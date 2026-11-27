@@ -2,11 +2,14 @@ import {beforeEach,afterEach,it,expect,vi} from 'vitest';
 import {createTestDatabase} from './helpers/database.js';
 import {getDb} from '../src/db/index.js';
 import * as stream from '../src/services/agents/codex/stream.js';
-import {initAccountStatus,collectAccountStatus,cachedAccountStatus,stopAccountStatus} from '../src/services/agents/codex/account-status.js';
-vi.mock('../src/services/agents/codex/environments.js',async original=>({...await original<typeof import('../src/services/agents/codex/environments.js')>(),engineForEnvironment:vi.fn(async(id:string)=>({environmentId:id}))}));
+import {currentCodexEngine} from '../src/services/agents/codex/engine-context.js';
+import {initAccountStatus,collectAccountStatus,cachedAccountStatus,stopAccountStatus,codexAccountRemaining,alternateCodexAccount,codexSubscriptionExhausted} from '../src/services/agents/codex/account-status.js';
+import type {AgentContext} from '../src/services/agents/types.js';
+import {createUser} from '../src/auth.js';
+vi.mock('../src/services/agents/codex/environments.js',async original=>({...await original<typeof import('../src/services/agents/codex/environments.js')>(),engineForEnvironment:vi.fn(async(id:string)=>({environmentId:id,socket:'/fixture/codex.sock'}))}));
 let fixture:ReturnType<typeof createTestDatabase>;
 const read=vi.fn();
-beforeEach(()=>{vi.clearAllMocks();fixture=createTestDatabase();initAccountStatus();read.mockImplementation(async(method:string)=>method==='account/read'?{account:{type:'chatgpt',email:'fixture@example.invalid',planType:'pro',secret:'never-cache'}}:{rateLimits:{secondary:{usedPercent:30,windowDurationMins:10080,resetsAt:123}},rateLimitResetCredits:{availableCount:2,credits:[{expiresAt:456,grantedAt:123,status:'available',secret:'never-cache'}]}});vi.spyOn(stream,'withCodexConnection').mockImplementation(async callback=>callback(read));});
+beforeEach(()=>{vi.clearAllMocks();fixture=createTestDatabase();initAccountStatus();read.mockImplementation(async(method:string)=>method==='account/read'?{account:{type:'chatgpt',email:'fixture@example.invalid',planType:'pro',secret:'never-cache'}}:method==='config/read'?{config:{}}:{rateLimits:{secondary:{usedPercent:30,windowDurationMins:10080,resetsAt:123}},rateLimitResetCredits:{availableCount:2,credits:[{expiresAt:456,grantedAt:123,status:'available',secret:'never-cache'}]}});vi.spyOn(stream,'withCodexConnection').mockImplementation(async callback=>callback(read));});
 afterEach(async()=>{
  const usage=await import('../src/services/agents/codex/account-usage.js');
  await usage.stopAccountUsage();
@@ -18,9 +21,9 @@ afterEach(async()=>{
 });
 it('keeps all cache reads inert, and sanitizes a shared quota/reset snapshot after one background collection',async()=>{
  for(let n=0;n<5;n++)expect(cachedAccountStatus('native')).toMatchObject({quota:null,resets:null,pending:true});expect(read).not.toHaveBeenCalled();
- await Promise.all([collectAccountStatus('native'),collectAccountStatus('native')]);expect(read).toHaveBeenCalledTimes(2);
+ await Promise.all([collectAccountStatus('native'),collectAccountStatus('native')]);expect(read).toHaveBeenCalledTimes(3);
  for(let n=0;n<5;n++)expect(cachedAccountStatus('native')).toMatchObject({pending:false,quota:{remainingPercent:70},resets:{availableCount:2,credits:[{expiresAt:456,grantedAt:123,status:'available'}]}});
- expect(read).toHaveBeenCalledTimes(2);expect((getDb().prepare('SELECT data FROM codex_account_status').get() as any).data).not.toContain('never-cache');
+ expect(read).toHaveBeenCalledTimes(3);expect((getDb().prepare('SELECT data FROM codex_account_status').get() as any).data).not.toContain('never-cache');
 });
 it('retains successful data on failures, marks it stale and replaces it when logged out',async()=>{
  await collectAccountStatus('native');const checked=cachedAccountStatus('native').checked_at;
@@ -28,10 +31,10 @@ it('retains successful data on failures, marks it stale and replaces it when log
  read.mockResolvedValueOnce({account:null});await collectAccountStatus('native');expect(cachedAccountStatus('native')).toMatchObject({reason:'not_applicable',quota:null,resets:null});
 });
 it('never refreshes on cache reads, even after the five minute interval',async()=>{
- vi.useFakeTimers();await collectAccountStatus('native');expect(read).toHaveBeenCalledTimes(2);
+ vi.useFakeTimers();await collectAccountStatus('native');expect(read).toHaveBeenCalledTimes(3);
  await vi.advanceTimersByTimeAsync(900000);
  for(let n=0;n<10;n++)expect(cachedAccountStatus('native').stale).toBe(true);
- expect(read).toHaveBeenCalledTimes(2);
+ expect(read).toHaveBeenCalledTimes(3);
 });
 it('records bounded weekly samples without persisting unrelated account fields',async()=>{
  vi.useFakeTimers();vi.setSystemTime(new Date('2026-01-01T00:00:00Z'));
@@ -75,10 +78,8 @@ it('allocates the observed quota by each model’s displayed USD amount after bo
 });
 
 it('uses the most constrained live window and chooses an enabled, distinct account without fetching quota',async()=>{
- const {codexAccountRemaining,alternateCodexAccount}=await import('../src/services/agents/codex/account-status.js');
- const {createUser}=await import('../src/auth.js');
  const owner=createUser({username:'quota-test',password:'test-password',role:'admin'});
- const context={session:{agent_environment_id:null},actorUserId:owner.id} as import('../src/services/agents/types.js').AgentContext;
+ const context={session:{agent_environment_id:null},actorUserId:owner.id} as AgentContext;
  vi.useFakeTimers();
  vi.setSystemTime(new Date('2026-01-01T00:00:00Z'));
  vi.stubEnv('CODEX_HOME',fixture.dir);
@@ -86,11 +87,11 @@ it('uses the most constrained live window and chooses an enabled, distinct accou
   const db=getDb(),future=Date.now()/1000+3600;
   const row=db.prepare('INSERT INTO agent_environments(id,agent_id,name,kind,enabled,config,allowed_user_ids) VALUES(?,?,?, ?,?,?,?)');
   const sample=db.prepare('INSERT INTO codex_account_status(account,identity,data,checked_at,error) VALUES(?,?,?,?,NULL)');
-  sample.run('native',JSON.stringify(['native',fixture.dir]),JSON.stringify({account:{email:'source@example.invalid'},windows:[{usedPercent:100,resetsAt:future},{usedPercent:25,resetsAt:future}]}),new Date().toISOString());
+  sample.run('native',JSON.stringify(['native',fixture.dir]),JSON.stringify({official_subscription:true,account:{email:'source@example.invalid'},windows:[{usedPercent:100,resetsAt:future},{usedPercent:25,resetsAt:future}]}),new Date().toISOString());
   function add(id:string,email:string,used:number,reset:number,enabled=true,age=0){
    const home=`/home/${id}/.codex`;
    row.run(`account:${id}`,'codex',id,'account',Number(enabled),JSON.stringify({host:'127.0.0.1',username:id,codexHome:home,port:22,authMethod:'key'}),'[]');
-   sample.run(`account:${id}`,JSON.stringify([id,home]),JSON.stringify({account:{email},windows:[{usedPercent:used,resetsAt:reset}]}),new Date(Date.now()-age).toISOString());
+   sample.run(`account:${id}`,JSON.stringify([id,home]),JSON.stringify({official_subscription:true,account:{email},windows:[{usedPercent:used,resetsAt:reset}]}),new Date(Date.now()-age).toISOString());
   }
   add('same','SOURCE@example.invalid',0,future);
   add('expired','expired@example.invalid',0,Date.now()/1000-1);
@@ -103,4 +104,49 @@ it('uses the most constrained live window and chooses an enabled, distinct accou
   expect(alternateCodexAccount(context)).toEqual({id:'account:backup',label:'backup'});
   expect(read).not.toHaveBeenCalled();
  } finally {vi.unstubAllEnvs();}
+});
+
+it('only allows handoff between confirmed official subscriptions with live capacity on the target',async()=>{
+ const owner=createUser({username:'official-quota-test',password:'test-password',role:'admin'});
+ vi.stubEnv('CODEX_HOME',fixture.dir);
+ const db=getDb(),future=Date.now()/1000+3600;
+ const context=(id:string)=>({session:{agent_environment_id:id},actorUserId:owner.id} as AgentContext);
+ const addAccount=db.prepare("INSERT INTO agent_environments(id,agent_id,name,kind,enabled,config,allowed_user_ids) VALUES(?,'codex',?,'account',1,?,'[]')");
+ const accounts={
+  native:{type:'chatgpt',used:100,config:{model_provider:'openai'}},
+  'account:backup':{type:'chatgptAuthTokens',used:100,config:{}},
+  'account:custom':{type:'chatgpt',used:0,config:{model_provider:'third-party'}},
+  'account:proxy':{type:'chatgpt',used:0,config:{model_provider:'openai',chatgpt_base_url:'https://proxy.example.invalid'}},
+  'account:api':{type:'apiKey',used:0,config:{}},
+  'account:unknown':{type:'chatgpt',used:0,config:null},
+  'account:legacy':{type:'chatgpt',used:0,config:{}},
+ };
+ for(const id of Object.keys(accounts).filter(id=>id!=='native')){
+  const username=id.split(':')[1];
+  addAccount.run(id,id,JSON.stringify({host:'127.0.0.1',username,codexHome:`/${username}`,port:22,authMethod:'key'}));
+ }
+ db.prepare('INSERT INTO codex_account_status(account,identity,data,checked_at) VALUES(?,?,?,?)').run(
+  'account:legacy',JSON.stringify(['legacy','/legacy']),
+  JSON.stringify({account:{email:'legacy@example.invalid'},windows:[{usedPercent:0,resetsAt:future}]}),new Date().toISOString(),
+ );
+ read.mockImplementation(async(method:string)=>{
+  const id=currentCodexEngine().environmentId as keyof typeof accounts;
+  const {type,used,config}=accounts[id];
+  if(method==='account/read')return {account:{type,email:`${id}@example.invalid`}};
+  if(method==='config/read')return {config};
+  return {rateLimits:{secondary:{usedPercent:used,windowDurationMins:10080,resetsAt:future}}};
+ });
+ for(const id of Object.keys(accounts).filter(id=>id!=='account:legacy'))await collectAccountStatus(id);
+ const error={codexErrorInfo:'usageLimitExceeded'};
+ expect(codexSubscriptionExhausted(context('native'),error)).toBe(true);
+ expect(codexAccountRemaining(context('native'))).toBe(0);
+ expect(alternateCodexAccount(context('native'))).toBeNull();
+ accounts['account:backup'].used=25;
+ await collectAccountStatus('account:backup');
+ expect(alternateCodexAccount(context('native'))).toEqual({id:'account:backup',label:'account:backup'});
+ for(const id of ['account:custom','account:proxy','account:api','account:unknown','account:legacy']){
+  expect(codexAccountRemaining(context(id))).toBeNull();
+  expect(codexSubscriptionExhausted(context(id),error)).toBe(false);
+  expect(alternateCodexAccount(context(id))).toBeNull();
+ }
 });

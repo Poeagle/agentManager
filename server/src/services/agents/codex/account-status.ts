@@ -12,6 +12,10 @@ const pending=new Map<string,Promise<void>>();
 const exhaustedAccounts=new Map<string,number>();
 const SAMPLE_MAX_AGE=600000;
 const identity=(e:CodexEnvironment)=>JSON.stringify(e.kind==='account'?[e.connection?.username,e.connection?.codexHome]:['native',localHome(e)]);
+function officialEndpoint(value:unknown,origin:string):boolean {
+ return value==null||typeof value==='string'&&URL.canParse(value)&&new URL(value).origin===origin;
+}
+
 export function initAccountStatus(){getDb().exec(`CREATE TABLE IF NOT EXISTS codex_account_status(account TEXT PRIMARY KEY,identity TEXT NOT NULL,data TEXT,checked_at TEXT,error TEXT); CREATE TABLE IF NOT EXISTS codex_quota_samples(account TEXT NOT NULL,identity TEXT NOT NULL,email TEXT NOT NULL,checked_at TEXT NOT NULL,reset_at REAL NOT NULL,used REAL NOT NULL,PRIMARY KEY(account,checked_at)); CREATE INDEX IF NOT EXISTS codex_quota_samples_account ON codex_quota_samples(account,identity,checked_at);`);}
 /** Only the scheduler contacts account APIs. Both HTTP views read this snapshot. */
 export async function collectAccountStatus(id:string,collectionStartedAt=new Date().toISOString()):Promise<void>{
@@ -23,10 +27,18 @@ export async function collectAccountStatus(id:string,collectionStartedAt=new Dat
    const data=await runInCodexEngine(await engineForEnvironment(id),()=>withCodexConnection(async request=>{
     const auth=await request('account/read',{});
     if(!auth.account||auth.account.type==='apiKey')return {account:{email:null,plan:null},windows:[],resets:null,quota:null,reason:'not_applicable'};
-    const limits=await request('account/rateLimits/read',{}),raw=limits.rateLimitResetCredits,snapshot=limits.rateLimitsByLimitId?.codex??limits.rateLimits;
+    const [limits,runtime]=await Promise.all([request('account/rateLimits/read',{}),request('config/read',{}).catch(()=>null)]);
+    const config=runtime?.config,provider=config?.model_providers?.openai;
+    const official_subscription=(auth.account.type==='chatgpt'||auth.account.type==='chatgptAuthTokens')
+     &&!!config&&(config.model_provider==null||config.model_provider==='openai')
+     &&!provider?.env_key&&provider?.requires_openai_auth!==false
+     &&officialEndpoint(provider?.base_url,'https://api.openai.com')
+     &&officialEndpoint(config.openai_base_url,'https://api.openai.com')
+     &&officialEndpoint(config.chatgpt_base_url,'https://chatgpt.com');
+    const raw=limits.rateLimitResetCredits,snapshot=limits.rateLimitsByLimitId?.codex??limits.rateLimits;
     let quota=null;try{quota=codexWeeklyQuotaFromResponse(limits);}catch{/* Reset cards may be available without a weekly window. */}
     const finite=(v:unknown)=>typeof v==='number'&&Number.isFinite(v)?v:null;
-    return {account:{email:typeof auth.account.email==='string'?auth.account.email:null,plan:typeof auth.account.planType==='string'?auth.account.planType:typeof snapshot?.planType==='string'?snapshot.planType:null},quota,windows:[snapshot?.primary,snapshot?.secondary].filter(w=>w&&Number.isFinite(w.usedPercent)).map(w=>({usedPercent:w.usedPercent,windowDurationMins:finite(w.windowDurationMins),resetsAt:finite(w.resetsAt)})),resets:raw&&Number.isInteger(raw.availableCount)&&raw.availableCount>=0?{availableCount:raw.availableCount,credits:Array.isArray(raw.credits)?raw.credits.slice(0,100).map((c:any)=>({expiresAt:finite(c.expiresAt),grantedAt:finite(c.grantedAt),status:typeof c.status==='string'?c.status:null})):null}:null};
+    return {official_subscription,account:{email:typeof auth.account.email==='string'?auth.account.email:null,plan:typeof auth.account.planType==='string'?auth.account.planType:typeof snapshot?.planType==='string'?snapshot.planType:null},quota,windows:[snapshot?.primary,snapshot?.secondary].filter(w=>w&&Number.isFinite(w.usedPercent)).map(w=>({usedPercent:w.usedPercent,windowDurationMins:finite(w.windowDurationMins),resetsAt:finite(w.resetsAt)})),resets:raw&&Number.isInteger(raw.availableCount)&&raw.availableCount>=0?{availableCount:raw.availableCount,credits:Array.isArray(raw.credits)?raw.credits.slice(0,100).map((c:any)=>({expiresAt:finite(c.expiresAt),grantedAt:finite(c.grantedAt),status:typeof c.status==='string'?c.status:null})):null}:null};
    }));
    const latest=getCodexEnvironment(id);
    if(!latest.enabled||identity(latest)!==source)return;
@@ -50,29 +62,31 @@ export function cachedAccountStatus(id:string,environment=getCodexEnvironment(id
  const stale=!!row?.error||!!row?.checked_at&&Date.now()-Date.parse(row.checked_at)>SAMPLE_MAX_AGE;
  return {...data,quota:data.quota?{...data.quota,...stale?{stale:true}:{}}:null,checked_at:row?.checked_at??null,error:row?.error??null,stale,pending:!row?.data};
 }
-function quotaIdentity(environment: CodexEnvironment, status: ReturnType<typeof cachedAccountStatus>): string {
- const email=typeof status.account?.email==='string'?status.account.email.trim().toLowerCase():null;
- return email || JSON.stringify([environment.id,identity(environment)]);
-}
-export function codexSubscriptionExhausted(context: AgentContext, error: unknown) {
- if(!codexQuotaExhausted(error))return false;
- const environment=getCodexEnvironment(sessionEnvironmentId(context.session));
- const status=cachedAccountStatus(environment.id,environment);
- return environment.enabled&&environment.kind!=='provider'&&status.reason!=='not_applicable';
-}
-export function observeCodexExhaustion(context: AgentContext) {
- const environment=getCodexEnvironment(sessionEnvironmentId(context.session)),now=Date.now();
- for(const [key,time] of exhaustedAccounts)if(now-time>SAMPLE_MAX_AGE)exhaustedAccounts.delete(key);
- exhaustedAccounts.set(quotaIdentity(environment,cachedAccountStatus(environment.id,environment)),now);
-}
-function quotaCapacity(environment: CodexEnvironment, now: number) {
+function officialAccount(environment: CodexEnvironment) {
  if(!environment.enabled||environment.kind==='provider')return null;
  const status=cachedAccountStatus(environment.id,environment);
+ if(status.official_subscription!==true||status.stale||!status.checked_at)return null;
  const email=typeof status.account?.email==='string'?status.account.email.trim().toLowerCase():null;
- const exhaustedAt=exhaustedAccounts.get(quotaIdentity(environment,status));
+ return email?{status,email}:null;
+}
+export function codexSubscriptionExhausted(context: AgentContext, error: unknown) {
+ return codexQuotaExhausted(error)&&!!officialAccount(getCodexEnvironment(sessionEnvironmentId(context.session)));
+}
+export function observeCodexExhaustion(context: AgentContext) {
+ const account=officialAccount(getCodexEnvironment(sessionEnvironmentId(context.session)));
+ if(!account)return;
+ const now=Date.now();
+ for(const [key,time] of exhaustedAccounts)if(now-time>SAMPLE_MAX_AGE)exhaustedAccounts.delete(key);
+ exhaustedAccounts.set(account.email,now);
+}
+function quotaCapacity(environment: CodexEnvironment, now: number) {
+ const account=officialAccount(environment);
+ if(!account)return null;
+ const {status,email}=account;
+ const exhaustedAt=exhaustedAccounts.get(email);
  if(exhaustedAt!==undefined&&now-exhaustedAt<=SAMPLE_MAX_AGE)return {remaining:0,email};
- if(status.stale||!status.checked_at||!status.windows.length)return null;
  const windows=status.windows as Array<{usedPercent:number;resetsAt:number|null}>;
+ if(!windows.length)return null;
  const current=windows.filter(window=>window.resetsAt===null?window.usedPercent<100:window.resetsAt*1000>now);
  const remaining=Math.min(...current.map(window=>Math.max(0,100-window.usedPercent)));
  // An exhausted window proves exhaustion. Positive capacity requires every
@@ -91,12 +105,13 @@ export function alternateCodexAccount(context: AgentContext) {
  const currentId=sessionEnvironmentId(context.session),now=Date.now();
  const environments=allCodexEnvironments();
  const current=environments.find(environment=>environment.id===currentId);
- const currentEmail=current?cachedAccountStatus(currentId,current).account?.email?.trim().toLowerCase():null;
+ const source=current&&officialAccount(current);
+ if(!source)return null;
  const candidates=environments.flatMap(environment=>{
   if(environment.id===currentId||!environment.enabled||environment.kind==='provider'
    ||!canUseEnvironment('codex',environment.id,userId)||!canControlEnvironment(environment.id,userId))return [];
   const capacity=quotaCapacity(environment,now);
-  if(!capacity?.email||capacity.email===currentEmail||capacity.remaining<=0)return [];
+  if(!capacity||capacity.email===source.email||capacity.remaining<=0)return [];
   return [{id:environment.id,label:environment.name,remaining:capacity.remaining}];
  });
  candidates.sort((a,b)=>b.remaining-a.remaining||a.id.localeCompare(b.id));
