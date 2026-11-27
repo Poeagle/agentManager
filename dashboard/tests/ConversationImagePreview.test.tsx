@@ -27,7 +27,12 @@ describe('conversation image preview',()=>{
     const button=screen.getByRole('button',{name:'打开附件 截图.png'});button.focus();fireEvent.click(button);
     const dialog=screen.getByRole('dialog',{name:'图片预览 · 截图.png'});expect(open).not.toHaveBeenCalled();expect(document.body.style.overflow).toBe('hidden');
     const full=within(dialog).getByRole('img',{name:'截图.png'});Object.defineProperties(full,{naturalWidth:{value:1600},naturalHeight:{value:900}});fireEvent.load(full);
+    const stage=within(dialog).getByLabelText('图片预览区域');
+    const frame={width:dialog.style.width,height:stage.style.height};
     const initial=within(dialog).getByLabelText('图片缩放比例').textContent;fireEvent.click(within(dialog).getByRole('button',{name:'放大图片'}));expect(within(dialog).getByLabelText('图片缩放比例').textContent).not.toBe(initial);
+    expect({width:dialog.style.width,height:stage.style.height}).toEqual(frame);
+    fireEvent.click(within(dialog).getByRole('button',{name:'缩小图片'}));
+    expect({width:dialog.style.width,height:stage.style.height}).toEqual(frame);
     fireEvent.click(within(dialog).getByRole('button',{name:'适应窗口'}));expect(within(dialog).getByLabelText('图片缩放比例')).toHaveTextContent(initial!);
     fireEvent.keyDown(dialog,{key:'Escape'});expect(screen.queryByRole('dialog')).not.toBeInTheDocument();expect(button).toHaveFocus();expect(document.body.style.overflow).toBe('');
   });

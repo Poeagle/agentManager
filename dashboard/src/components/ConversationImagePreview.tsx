@@ -87,8 +87,10 @@ export function useConversationImagePreview(){return useContext(Preview)?.image;
 export function useConversationFilePreview(){return useContext(Preview)?.file;}
 export function useConversationImageHover(){return useContext(Preview)?.hover;}
 
+const imageDialogWidth=960;
+
 export function ImagePreview({image,onClose}:{image:PreviewImage;onClose:()=>void}) {
-  const stage=useRef<HTMLDivElement>(null),[natural,setNatural]=useState({width:0,height:0}),[available,setAvailable]=useState({width:800,height:500});
+  const stage=useRef<HTMLDivElement>(null),[natural,setNatural]=useState({width:0,height:0});
   const [viewport,setViewport]=useState(()=>({width:window.innerWidth,height:window.innerHeight}));
   const [zoom,setZoom]=useState<number|null>(null),[failed,setFailed]=useState(false);
   const [format,setFormat]=useState<ImageExportFormat>('png'),[exporting,setExporting]=useState(false),[exportError,setExportError]=useState(''),[exportNotice,setExportNotice]=useState('');
@@ -105,15 +107,16 @@ export function ImagePreview({image,onClose}:{image:PreviewImage;onClose:()=>voi
     finally{exportController.current=null;if(!controller.signal.aborted)setExporting(false);}
   }
   useEffect(()=>{
-    const node=stage.current;if(!node)return;
-    const measure=()=>{setViewport({width:window.innerWidth,height:window.innerHeight});if(node.clientWidth&&node.clientHeight)setAvailable({width:node.clientWidth,height:node.clientHeight});};measure();
-    const observer=typeof ResizeObserver==='undefined'?null:new ResizeObserver(measure);observer?.observe(node);window.addEventListener('resize',measure);
-    return ()=>{observer?.disconnect();window.removeEventListener('resize',measure);};
+    const measure=()=>setViewport({width:window.innerWidth,height:window.innerHeight});
+    window.addEventListener('resize',measure);
+    return ()=>window.removeEventListener('resize',measure);
   },[]);
-  const maxWidth=Math.max(100,Math.min(1600,viewport.width*.92)-34),maxHeight=Math.max(80,Math.min(900,viewport.height*.72,viewport.height-190));
-  const fit=natural.width?Math.min(1,(maxWidth-24)/natural.width,(maxHeight-24)/natural.height):1;
+  // Size the frame at fit scale so zoom only changes the scrollable image.
+  const maxWidth=Math.max(1,Math.min(imageDialogWidth,viewport.width-32)-58);
+  const maxHeight=Math.max(24,Math.min(560,viewport.height*.65,viewport.height-156));
+  const fit=natural.width&&natural.height?Math.min(1,maxWidth/natural.width,Math.max(1,maxHeight-24)/natural.height):1;
   const scale=zoom??fit;
-  const width=natural.width?Math.max(720,natural.width*scale+58):720,height=natural.height?Math.min(maxHeight,Math.max(240,natural.height*scale+24)):Math.min(240,maxHeight);
+  const height=Math.min(maxHeight,Math.max(240,natural.height*fit+24));
   const toolbar=(
     <div className="conversation-image-preview-toolbar" role="group" aria-label="图片缩放">
       <span>{natural.width?`${natural.width} × ${natural.height}`:'正在加载…'}</span>
@@ -125,9 +128,9 @@ export function ImagePreview({image,onClose}:{image:PreviewImage;onClose:()=>voi
       <button type="button" aria-label="下载图片" disabled={!natural.width||failed||exporting} onClick={()=>void download()}>{exporting?<Loader2 size={15} className="animate-spin"/>:<Download size={15}/>}下载</button>
     </div>
   );
-  return <Dialog title={`图片预览 · ${image.name}`} size="image" width={width} onClose={onClose} busy={exporting} className="conversation-image-dialog" actions={toolbar}>
+  return <Dialog title={`图片预览 · ${image.name}`} size="image" maxWidth={`${imageDialogWidth}px`} onClose={onClose} busy={exporting} className="conversation-image-dialog" actions={toolbar}>
     <div ref={stage} className="conversation-image-preview-stage" style={{height}} tabIndex={0} aria-label="图片预览区域">
-      {failed?<p role="alert">图片加载失败，请关闭后重试。</p>:<div className="conversation-image-preview-canvas" style={{width:Math.max(available.width,natural.width*scale),height:Math.max(available.height,natural.height*scale)}}>
+      {failed?<p role="alert">图片加载失败，请关闭后重试。</p>:<div className="conversation-image-preview-canvas">
         <img src={image.src} alt={image.name} draggable={false} onLoad={event=>setNatural({width:event.currentTarget.naturalWidth,height:event.currentTarget.naturalHeight})} onError={()=>setFailed(true)} style={{width:natural.width?natural.width*scale:undefined,height:natural.height?natural.height*scale:undefined}}/>
       </div>}
     </div>
