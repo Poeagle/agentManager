@@ -7,7 +7,7 @@ import { api, type AuthUser } from './lib/api';
 import { AuthGate } from './components/AuthGate';
 import { cleanupProjectStorage } from './lib/project-view-storage';
 import { confirmDiscardProject } from './lib/unsaved-files';
-import { X, LayoutGrid, ArrowUpCircle, Plus, Loader2, Folders, ChevronRight } from 'lucide-react';
+import { X, LayoutGrid, ArrowUpCircle, Plus, Loader2, Folders, ChevronRight, UserRound } from 'lucide-react';
 import { hasPermission, usePermissions } from './lib/permissions';
 import type { PlatformSection } from './components/PlatformCenter';
 import { CloseTabModal } from './components/CloseTabModal';
@@ -500,7 +500,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
     <div className="h-screen flex flex-col" style={{ background: 'var(--bg-primary)' }}>
       {/* Header */}
       <header
-        className="workspace-header flex items-center justify-between border-b shrink-0"
+        className="workspace-header flex items-center border-b shrink-0"
         style={{ borderColor: 'var(--border)', background: 'var(--bg-primary)' }}
       >
         <div className="workspace-header-primary">
@@ -514,9 +514,11 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
           </button>
           <div ref={setProjectToolbarHost} className="workspace-header-project-tools" />
         </div>
-        <div className="workspace-header-tools flex min-w-0 items-center overflow-x-auto [scrollbar-width:none] [&>*]:shrink-0">
+        <div className="workspace-header-providers" role="region" aria-label="Agent Provider 状态" tabIndex={0}>
           <NotificationCenter userId={authUser.id} projects={projects} onOpen={openNotification} onDetailChange={setNotificationDetailOpen}/>
           <AgentQuotaIndicators agents={projectsData?.agents} isAdmin={authUser.role==='admin'} canReadSettings={hasPermission(permissionsQuery.data,'settings')}/>
+        </div>
+        <div className="workspace-header-tools">
           {hasPermission(permissionsQuery.data, 'monitor') && <ServerResourceIndicator />}
           <div className="workspace-account">
             <button
@@ -526,6 +528,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
               title="My account"
             >
               <span role="status" aria-label={connected ? 'Connected' : 'Disconnected'} title={connected ? 'Connected' : 'Disconnected · reconnecting'} className="h-1.5 w-1.5 shrink-0 rounded-full" style={{background:connected?'var(--success)':'var(--error)'}} />
+              <UserRound className="workspace-account-icon" size={14} aria-hidden="true" />
               <span className="workspace-account-name">{authUser.display_name || authUser.username}</span>
             </button>
           </div>
