@@ -43,7 +43,7 @@ flowchart LR
  C -->|由其担保| E
 \`\`\``;
  const content='# 数据流程\n\n```mermaid\nflowchart TD\n A[客户端业务对象 / DataFrame / Vector] --> B[类型校验、批处理、序列化]\n B --> C[接收数据]\n C --> D[按分区拆分本批数据]\n D --> E[查找分区位置和副本]\n E --> F[向数据副本执行写入]\n F --> G[事务日志与缓存]\n G --> H[事务提交与版本确认]\n H --> I[向客户端返回成功]\n H --> J[后台排序、合并缓存]\n J --> K[写入 Level File]\n K --> L[更新引擎元数据]\n L --> M[后台合并]\n```\n\n```js\nconst n = 42;\n```';
- writeFileSync(join(dir,'mermaid-harness.tsx'),`import React from 'react';import {createRoot} from 'react-dom/client';import {ConversationMarkdown} from '../../src/components/ConversationMarkdown';import {AiReply} from '../../src/components/AiReply';import {MarkdownVisualEditor} from '../../src/components/MarkdownVisualEditor';import '../../src/components/SessionConversation.css';const content=${JSON.stringify(content)};window.changes=[];createRoot(document.getElementById('root')!).render(<><section id="chat"><ConversationMarkdown content={content} messageId="proof" projectId={null} onNavigate={()=>{}}/></section><section id="branches"><ConversationMarkdown content={${JSON.stringify(branches)}} messageId="branches" projectId={null} onNavigate={()=>{}}/></section><section id="sequence"><ConversationMarkdown content={${JSON.stringify(sequence)}} messageId="sequence" projectId={null} onNavigate={()=>{}}/></section><section id="platform"><AiReply content={content}/></section><section id="editor"><MarkdownVisualEditor value={content} onChange={v=>window.changes.push(v)} filesApi={{}} resolveLocalPath={()=>null} onOpenFile={()=>{}}/></section></>);`);
+ writeFileSync(join(dir,'mermaid-harness.tsx'),`import React from 'react';import {createRoot} from 'react-dom/client';import {ConversationMarkdown} from '../../src/components/ConversationMarkdown';import {AiReply} from '../../src/components/AiReply';import {MarkdownVisualEditor} from '../../src/components/MarkdownVisualEditor';import '../../src/index.css';import '../../src/components/SessionConversation.css';const content=${JSON.stringify(content)};window.changes=[];createRoot(document.getElementById('root')!).render(<><section id="chat"><ConversationMarkdown content={content} messageId="proof" projectId={null} onNavigate={()=>{}}/></section><section id="branches"><ConversationMarkdown content={${JSON.stringify(branches)}} messageId="branches" projectId={null} onNavigate={()=>{}}/></section><section id="sequence"><ConversationMarkdown content={${JSON.stringify(sequence)}} messageId="sequence" projectId={null} onNavigate={()=>{}}/></section><section id="platform"><AiReply content={content}/></section><section id="editor"><MarkdownVisualEditor value={content} onChange={v=>window.changes.push(v)} filesApi={{}} resolveLocalPath={()=>null} onOpenFile={()=>{}}/></section></>);`);
  await page.route('**/mermaid-proof',route=>route.fulfill({contentType:'text/html',body:'<!doctype html><html data-theme="light"><head><style>body{font-family:Arial;--border:#ddd;--bg-primary:white;--accent:#2563eb;--text-secondary:#555}section{max-width:900px;margin:20px auto}</style></head><script type="module">import RefreshRuntime from "/@react-refresh";RefreshRuntime.injectIntoGlobalHook(window);window.$RefreshReg$=()=>{};window.$RefreshSig$=()=>type=>type;window.__vite_plugin_react_preamble_installed__=true;</script><body><div id="root"></div><script type="module" src="/@fs'+join(dir,'mermaid-harness.tsx')+'"></script></body></html>'}));
  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));await page.goto('/mermaid-proof');
  for(const id of ['chat','platform','editor']){const section=page.locator(`#${id}`);await expect(section.getByRole('img',{name:'Mermaid 图表'})).toBeVisible();expect(await section.getByRole('img',{name:'Mermaid 图表'}).evaluate((img:HTMLImageElement)=>img.naturalWidth)).toBeGreaterThan(50);await expect(section.getByText('const n = 42;',{exact:true})).toBeVisible();}
@@ -132,6 +132,41 @@ flowchart LR
  await page.locator('#chat').getByRole('button',{name:'查看源码'}).click();await expect(page.locator('#chat .mermaid-diagram-source')).toContainText('flowchart TD');
  await page.locator('#platform').getByRole('button',{name:'放大 Mermaid 图表'}).click();
  const preview=page.getByRole('dialog',{name:'图片预览 · Mermaid 图表'});await expect(preview).toBeVisible();
+ const diagram=preview.getByRole('img');
+ await expect.poll(()=>diagram.evaluate((img:HTMLImageElement)=>img.naturalWidth)).toBeGreaterThan(0);
+ const frame=await preview.boundingBox();
+ const image=await diagram.boundingBox();
+ const maximize=preview.getByRole('button',{name:'最大化预览窗口'});
+ const restore=preview.getByRole('button',{name:'还原预览窗口'});
+ const close=preview.getByRole('button',{name:'关闭图片预览 · Mermaid 图表'});
+ await maximize.click();
+ await expect(restore).toBeFocused();
+ const expanded=await preview.boundingBox();
+ expect(expanded!.width).toBeGreaterThan(frame!.width);
+ expect(expanded!.height).toBeGreaterThan(frame!.height);
+ await expect.poll(async()=>(await diagram.boundingBox())!.height).toBeGreaterThan(image!.height);
+
+ const scale=preview.getByLabel('图片缩放比例');
+ await preview.getByRole('button',{name:'放大图片',exact:true}).click();
+ const manualScale=await scale.textContent();
+ expect(await preview.boundingBox()).toEqual(expanded);
+ await restore.click();
+ await expect(scale).toHaveText(manualScale!);
+ expect(await preview.boundingBox()).toEqual(frame);
+ await preview.getByRole('button',{name:'适应窗口'}).click();
+ await maximize.click();
+
+ const desktop=page.viewportSize()!;
+ await page.setViewportSize({width:390,height:700});
+ const mobileRestore=await restore.boundingBox(),mobileClose=await close.boundingBox();
+ expect(mobileRestore!.y).toBe(mobileClose!.y);
+ expect(mobileRestore!.x+mobileRestore!.width).toBeLessThanOrEqual(mobileClose!.x);
+ const stage=preview.getByLabel('图片预览区域');
+ await expect.poll(()=>stage.evaluate(node=>[node.scrollWidth-node.clientWidth,node.scrollHeight-node.clientHeight])).toEqual([0,0]);
+ await restore.click();
+ await page.setViewportSize(desktop);
+ await expect.poll(()=>preview.boundingBox()).toEqual(frame);
+
  const dimensions=await preview.getByRole('img').evaluate((img:HTMLImageElement)=>({width:img.naturalWidth,height:img.naturalHeight}));
  await preview.getByRole('button',{name:'放大图片',exact:true}).click();
  for(const [format,extension,mime] of [['png','png','image/png'],['jpeg','jpg','image/jpeg'],['webp','webp','image/webp'],['svg','svg','image/svg+xml'],['original','svg','image/svg+xml']]){

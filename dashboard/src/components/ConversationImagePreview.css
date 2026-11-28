@@ -27,16 +27,23 @@
 
 .conversation-image-dialog>header {gap:8px;padding:10px 12px;}
 .conversation-image-dialog>header>h3 {flex:0 1 160px;min-width:80px;font:500 11px/18px var(--app-font-family);}
-.conversation-image-dialog>header>button {display:flex;align-items:center;justify-content:center;width:24px;height:26px;color:var(--text-secondary);}
+.conversation-image-dialog>header>button {display:flex;flex-shrink:0;align-items:center;justify-content:center;width:24px;height:26px;color:var(--text-secondary);}
+.conversation-image-window-toggle:hover {background:var(--bg-secondary);border-radius:5px;}
+.conversation-image-dialog-maximized {height:calc(100dvh - 32px);}
+.conversation-image-dialog-maximized>div {display:flex;flex:1;flex-direction:column;}
+.conversation-image-dialog-maximized .conversation-image-preview-stage {flex:1;min-height:0;}
 .conversation-image-dialog .conversation-image-preview-toolbar button,
 .conversation-image-dialog .conversation-image-export-format select {height:26px;padding:3px 6px;border:1px solid var(--border);border-radius:5px;background:var(--bg-primary);color:var(--text-primary);font:inherit;}
 .conversation-image-dialog .conversation-image-preview-toolbar svg {width:13px;height:13px;}
 .conversation-image-preview-toolbar button:focus-visible,
+.conversation-image-window-toggle:focus-visible,
 .conversation-image-export-format select:focus-visible {outline:2px solid var(--accent);outline-offset:1px;}
 
 @media (max-width:650px) {
-  .conversation-image-dialog>header {display:grid;grid-template-columns:minmax(0,1fr) auto;}
+  .conversation-image-dialog>header {display:grid;grid-template-columns:minmax(0,1fr) auto auto;}
   .conversation-image-dialog>header>h3 {min-width:0;}
-  .conversation-image-dialog>header>button {grid-column:2;grid-row:1;}
+  .conversation-image-dialog>header>button {grid-row:1;}
+  .conversation-image-window-toggle {grid-column:2;}
+  .conversation-image-dialog>header>button:last-child {grid-column:3;}
   .conversation-image-dialog .conversation-image-preview-toolbar {grid-column:1/-1;grid-row:2;flex-wrap:wrap;overflow:visible;}
 }

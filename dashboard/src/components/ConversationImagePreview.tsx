@@ -1,5 +1,5 @@
-import {createContext,useCallback,useContext,useEffect,useRef,useState,useMemo,type ReactNode} from 'react';
-import {Download,Loader2,Minus,Plus,Scan} from 'lucide-react';
+import {createContext,useCallback,useContext,useEffect,useLayoutEffect,useRef,useState,useMemo,type ReactNode} from 'react';
+import {Download,Loader2,Maximize2,Minimize2,Minus,Plus,Scan} from 'lucide-react';
 import {createPortal} from 'react-dom';
 import {Dialog} from './Dialog';
 import {ConversationFilePreview,type ConversationPreviewFile} from './ConversationFilePreview';
@@ -92,6 +92,8 @@ const imageDialogWidth=960;
 export function ImagePreview({image,onClose}:{image:PreviewImage;onClose:()=>void}) {
   const stage=useRef<HTMLDivElement>(null),[natural,setNatural]=useState({width:0,height:0});
   const [viewport,setViewport]=useState(()=>({width:window.innerWidth,height:window.innerHeight}));
+  const [maximized,setMaximized]=useState(false);
+  const [expandedStage,setExpandedStage]=useState({width:0,height:0});
   const [zoom,setZoom]=useState<number|null>(null),[failed,setFailed]=useState(false);
   const [format,setFormat]=useState<ImageExportFormat>('png'),[exporting,setExporting]=useState(false),[exportError,setExportError]=useState(''),[exportNotice,setExportNotice]=useState('');
   const exportController=useRef<AbortController|null>(null);
@@ -111,12 +113,22 @@ export function ImagePreview({image,onClose}:{image:PreviewImage;onClose:()=>voi
     window.addEventListener('resize',measure);
     return ()=>window.removeEventListener('resize',measure);
   },[]);
+  useLayoutEffect(()=>{
+    const node=stage.current;
+    if(!maximized||!node)return;
+    const measure=()=>setExpandedStage({width:node.offsetWidth,height:node.offsetHeight});
+    measure();
+    const observer=new ResizeObserver(measure);
+    observer.observe(node,{box:'border-box'});
+    return ()=>observer.disconnect();
+  },[maximized]);
   // Size the frame at fit scale so zoom only changes the scrollable image.
-  const maxWidth=Math.max(1,Math.min(imageDialogWidth,viewport.width-32)-58);
-  const maxHeight=Math.max(24,Math.min(560,viewport.height*.65,viewport.height-156));
+  const maxWidth=Math.max(1,maximized?expandedStage.width-24:Math.min(imageDialogWidth,viewport.width-32)-58);
+  const maxHeight=Math.max(24,maximized?expandedStage.height:Math.min(560,viewport.height*.65,viewport.height-156));
   const fit=natural.width&&natural.height?Math.min(1,maxWidth/natural.width,Math.max(1,maxHeight-24)/natural.height):1;
   const scale=zoom??fit;
   const height=Math.min(maxHeight,Math.max(240,natural.height*fit+24));
+  const windowAction=maximized?'还原预览窗口':'最大化预览窗口';
   const toolbar=(
     <div className="conversation-image-preview-toolbar" role="group" aria-label="图片缩放">
       <span>{natural.width?`${natural.width} × ${natural.height}`:'正在加载…'}</span>
@@ -128,8 +140,12 @@ export function ImagePreview({image,onClose}:{image:PreviewImage;onClose:()=>voi
       <button type="button" aria-label="下载图片" disabled={!natural.width||failed||exporting} onClick={()=>void download()}>{exporting?<Loader2 size={15} className="animate-spin"/>:<Download size={15}/>}下载</button>
     </div>
   );
-  return <Dialog title={`图片预览 · ${image.name}`} size="image" maxWidth={`${imageDialogWidth}px`} onClose={onClose} busy={exporting} className="conversation-image-dialog" actions={toolbar}>
-    <div ref={stage} className="conversation-image-preview-stage" style={{height}} tabIndex={0} aria-label="图片预览区域">
+  return <Dialog title={`图片预览 · ${image.name}`} size="image" maxWidth={maximized?'none':`${imageDialogWidth}px`} onClose={onClose} busy={exporting}
+    className={`conversation-image-dialog${maximized?' conversation-image-dialog-maximized':''}`}
+    actions={<>{toolbar}<button type="button" className="conversation-image-window-toggle" aria-label={windowAction} title={windowAction} onClick={()=>setMaximized(value=>!value)}>
+      {maximized?<Minimize2 size={15}/>:<Maximize2 size={15}/>}
+    </button></>}>
+    <div ref={stage} className="conversation-image-preview-stage" style={maximized?undefined:{height}} tabIndex={0} aria-label="图片预览区域">
       {failed?<p role="alert">图片加载失败，请关闭后重试。</p>:<div className="conversation-image-preview-canvas">
         <img src={image.src} alt={image.name} draggable={false} onLoad={event=>setNatural({width:event.currentTarget.naturalWidth,height:event.currentTarget.naturalHeight})} onError={()=>setFailed(true)} style={{width:natural.width?natural.width*scale:undefined,height:natural.height?natural.height*scale:undefined}}/>
       </div>}
