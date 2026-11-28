@@ -1,14 +1,13 @@
 import { cleanMermaidSource } from './mermaid-render';
 
-export type ImageExportFormat = 'png' | 'jpeg' | 'webp' | 'svg' | 'pdf' | 'html' | 'mmd' | 'drawio' | 'xml' | 'drawio.svg' | 'drawio.png' | 'excalidraw' | 'vsdx' | 'fodg' | 'original';
+export type ImageExportFormat = 'png' | 'jpeg' | 'webp' | 'svg' | 'pdf' | 'mmd' | 'drawio' | 'excalidraw' | 'vsdx' | 'fodg' | 'original';
 export interface ExportableImage { src: string; name: string; mimeType?: string; mermaidSource?: string }
 const mime = { png: 'image/png', jpeg: 'image/jpeg', webp: 'image/webp', svg: 'image/svg+xml' };
 const extension: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/svg+xml': 'svg', 'image/gif': 'gif', 'image/avif': 'avif', 'image/bmp': 'bmp' };
 const formats = [
   {value:'png',label:'PNG'}, {value:'jpeg',label:'JPEG'}, {value:'webp',label:'WebP'},
-  {value:'svg',label:'SVG（矢量）'}, {value:'pdf',label:'PDF'}, {value:'html',label:'HTML'},
-  {value:'drawio',label:'draw.io（可编辑）'}, {value:'xml',label:'draw.io XML'},
-  {value:'drawio.svg',label:'draw.io SVG（可编辑）'}, {value:'drawio.png',label:'draw.io PNG（可编辑）'},
+  {value:'svg',label:'SVG（矢量）'}, {value:'pdf',label:'PDF'},
+  {value:'drawio',label:'draw.io（可编辑）'},
   {value:'vsdx',label:'Visio（VSDX）'}, {value:'excalidraw',label:'Excalidraw（可编辑）'},
   {value:'fodg',label:'LibreOffice Draw（FODG）'}, {value:'mmd',label:'Mermaid 源码'},
   {value:'original',label:'原图'},
@@ -20,9 +19,10 @@ export function imageExportFormats(image: ExportableImage) {
   const excalidraw = diagram && /^(?:flowchart|graph|swimlane-beta|sequenceDiagram|classDiagram(?:-v2)?|erDiagram|stateDiagram(?:-v2)?|gantt|quadrantChart|timeline)\b/i.test(diagram);
   return formats.filter(({value}) => {
     if (value === 'svg') return isSvgImage(image);
-    if (value === 'drawio' || value === 'xml' || value.startsWith('drawio.')) return Boolean(drawio);
+    if (value === 'drawio') return Boolean(drawio);
+    if (value === 'jpeg' || value === 'webp' || value === 'original') return !diagram;
     if (value === 'excalidraw') return Boolean(excalidraw);
-    if (value === 'mmd' || value === 'html' || value === 'vsdx' || value === 'fodg') return Boolean(diagram);
+    if (value === 'mmd' || value === 'vsdx' || value === 'fodg') return Boolean(diagram);
     return true;
   });
 }
@@ -38,15 +38,6 @@ export function imageExportName(name: string, format: ImageExportFormat, sourceT
   const suffix = format === 'original' ? extension[sourceType?.split(';')[0] || ''] || originalExtension : format === 'jpeg' ? 'jpg' : format;
   if (!suffix) return safe;
   return `${safe.replace(/\.(?:png|jpe?g|webp|svg|gif|avif|bmp|ico)$/i, '')}.${suffix}`;
-}
-
-function imageDataUrl(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result));
-    reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(blob);
-  });
 }
 
 function loadImage(src: string, signal?: AbortSignal): Promise<HTMLImageElement> {
@@ -79,21 +70,11 @@ export async function imageExportBlob(image: ExportableImage, format: ImageExpor
     const scene = convertToExcalidrawElements(elements, { regenerateIds: false });
     return new Blob([serializeAsJSON(scene, {}, files ?? {}, 'local')], { type: 'application/vnd.excalidraw+json' });
   }
-  if (format === 'drawio' || format === 'xml' || format === 'drawio.svg' || format === 'drawio.png') {
+  if (format === 'drawio') {
     if (!image.mermaidSource) throw new Error('需要 Mermaid 源码才能导出可编辑图表。');
-    const { mermaidToDrawio, embedDrawioInPng } = await import('./drawio-export');
+    const { mermaidToDrawio } = await import('./drawio-export');
     const xml = await mermaidToDrawio(cleanMermaidSource(image.mermaidSource), image.name, options.signal);
-    if (format === 'drawio' || format === 'xml') {
-      return new Blob([format === 'xml' ? '<?xml version="1.0" encoding="UTF-8"?>\n' : '', xml], {
-        type: format === 'xml' ? 'application/xml' : 'application/vnd.jgraph.mxfile',
-      });
-    }
-    if (format === 'drawio.png') return embedDrawioInPng(await imageExportBlob(image, 'png', options), xml);
-    const svg = await imageExportBlob(image, 'svg', options);
-    const document = new DOMParser().parseFromString(await svg.text(), 'image/svg+xml');
-    if (document.documentElement.localName !== 'svg') throw new Error('图表 SVG 无效，无法添加 draw.io 数据。');
-    document.documentElement.setAttribute('content', xml);
-    return new Blob([new XMLSerializer().serializeToString(document)], { type: mime.svg });
+    return new Blob([xml], { type: 'application/vnd.jgraph.mxfile' });
   }
   if (format === 'mmd' || format === 'excalidraw') throw new Error('此图片没有可导出的 Mermaid 源码。');
 
@@ -110,13 +91,6 @@ export async function imageExportBlob(image: ExportableImage, format: ImageExpor
     if (!image.mermaidSource || !vector) throw new Error('此格式需要 Mermaid 图表。');
     const { exportOfficeDiagram } = await import('./office-diagram-export');
     return exportOfficeDiagram(await source.text(), format, options.signal);
-  }
-  if (format === 'html') {
-    if (!image.mermaidSource || !vector) throw new Error('HTML 导出需要 Mermaid 图表。');
-    const dataUrl = await imageDataUrl(new Blob([source], { type: mime.svg }));
-    const title = document.createElement('span');
-    title.textContent = image.name;
-    return new Blob([`<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title.innerHTML}</title><body style="margin:16px"><img src="${dataUrl}" alt="Mermaid" style="display:block;max-width:100%;height:auto;margin:auto"></body></html>`], { type: 'text/html;charset=utf-8' });
   }
   const url = URL.createObjectURL(source);
   try {

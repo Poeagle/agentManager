@@ -1,3 +1,10 @@
+/** Fetch bundled converter code as text for use only inside the sandbox. */
+export async function loadDiagramScript(url: string, signal?: AbortSignal): Promise<string> {
+  const response = await fetch(url, { signal, redirect: 'error' });
+  if (!response.ok) throw new Error('无法加载 draw.io 组件，请重试。');
+  return response.text();
+}
+
 /** Run local third-party converters without application or network access. */
 export async function runDiagramExport(scripts: string[], operation: string, label: string, signal?: AbortSignal): Promise<unknown> {
   signal?.throwIfAborted();

@@ -158,7 +158,7 @@ flowchart LR
  await maximize.click();
 
  const desktop=page.viewportSize()!;
- await page.setViewportSize({width:390,height:420});
+ await page.setViewportSize({width:390,height:300});
  const mobileRestore=await restore.boundingBox(),mobileClose=await close.boundingBox();
  expect(mobileRestore!.y).toBe(mobileClose!.y);
  expect(mobileRestore!.x+mobileRestore!.width).toBeLessThanOrEqual(mobileClose!.x);
@@ -173,10 +173,13 @@ flowchart LR
  expect(menuBounds!.x).toBeGreaterThanOrEqual(dialogBounds!.x);
  expect(menuBounds!.x+menuBounds!.width).toBeLessThanOrEqual(dialogBounds!.x+dialogBounds!.width);
  expect(menuBounds!.y+menuBounds!.height).toBeLessThanOrEqual(dialogBounds!.y+dialogBounds!.height);
- expect(await options.evaluate(menu=>menu.scrollHeight)).toBeGreaterThan(menuBounds!.height);
+ expect(await options.evaluate(menu=>menu.scrollHeight>menu.clientHeight)).toBe(true);
+ await expect(options.getByRole('option')).toHaveText([
+  'PNG','SVG（矢量）','PDF','draw.io（可编辑）','Visio（VSDX）','Excalidraw（可编辑）','LibreOffice Draw（FODG）','Mermaid 源码',
+ ]);
  await picker.press('End');
  await picker.press('Enter');
- await expect(picker).toHaveText('原图');
+ await expect(picker).toHaveText('Mermaid 源码');
  await picker.press('ArrowDown');
  await expect(options).toBeVisible();
  await picker.press('Escape');
@@ -204,32 +207,23 @@ flowchart LR
   expect(download.suggestedFilename()).toBe(`Mermaid 图表.${extension}`);
   return readFileSync((await download.path())!);
  };
- for(const [label,extension,mime] of [['PNG','png','image/png'],['JPEG','jpg','image/jpeg'],['WebP','webp','image/webp'],['SVG（矢量）','svg','image/svg+xml'],['原图','svg','image/svg+xml']]){
-  const bytes=await downloadFormat(label,extension);
-  if(extension==='svg'){expect(bytes.toString()).toContain('<svg');expect(bytes.toString()).toContain('viewBox=');expect(bytes.toString()).toMatch(/<rect[^>]* rx="6"[^>]* ry="6"/);}
-  else{
-   if(extension==='png')expect([...bytes.subarray(0,8)]).toEqual([137,80,78,71,13,10,26,10]);
-   if(extension==='jpg')expect([...bytes.subarray(0,2)]).toEqual([255,216]);
-   if(extension==='webp'){expect(bytes.subarray(0,4).toString()).toBe('RIFF');expect(bytes.subarray(8,12).toString()).toBe('WEBP');}
-   const decoded=await page.evaluate(async({base64,mime})=>{const blob=await(await fetch(`data:${mime};base64,${base64}`)).blob(),image=await createImageBitmap(blob);return {width:image.width,height:image.height};},{base64:bytes.toString('base64'),mime});expect(decoded).toEqual(dimensions);
-  }
- }
+ const png=await downloadFormat('PNG','png');
+ expect([...png.subarray(0,8)]).toEqual([137,80,78,71,13,10,26,10]);
+ const decoded=await page.evaluate(async base64=>{
+  const image=await createImageBitmap(await(await fetch(`data:image/png;base64,${base64}`)).blob());
+  return {width:image.width,height:image.height};
+ },png.toString('base64'));
+ expect(decoded).toEqual(dimensions);
+ const svg=(await downloadFormat('SVG（矢量）','svg')).toString();
+ expect(svg).toContain('<svg');
+ expect(svg).toContain('viewBox=');
+ expect(svg).toMatch(/<rect[^>]* rx="6"[^>]* ry="6"/);
  const pdf=await downloadFormat('PDF','pdf');
  expect(pdf.subarray(0,5).toString()).toBe('%PDF-');
- const html=(await downloadFormat('HTML','html')).toString();
- expect(html).toContain('src="data:image/svg+xml;base64,');
- expect(html).not.toContain('<script');
  expect((await downloadFormat('Mermaid 源码','mmd')).toString()).toContain('flowchart TD');
- const xml=(await downloadFormat('draw.io XML','xml')).toString();
- expect(xml).toMatch(/^<\?xml [^>]+>\s*<mxfile>/);
- const editableSvg=(await downloadFormat('draw.io SVG（可编辑）','drawio.svg')).toString();
- expect(await page.evaluate(svg=>new DOMParser().parseFromString(svg,'image/svg+xml').documentElement.getAttribute('content'),editableSvg)).toContain('<mxGraphModel>');
- const editablePng=await downloadFormat('draw.io PNG（可编辑）','drawio.png');
- const diagramText=editablePng.indexOf('tEXtmxfile\0');
- expect(diagramText).toBeGreaterThan(0);
- expect(diagramText).toBeLessThan(editablePng.indexOf('IDAT'));
- const textLength=editablePng.readUInt32BE(diagramText-4);
- expect(decodeURIComponent(editablePng.toString('ascii',diagramText+11,diagramText+4+textLength))).toContain('<mxGraphModel>');
+ const flowchart=(await downloadFormat('draw.io（可编辑）','drawio')).toString();
+ expect(flowchart).toContain('客户端业务对象');
+ expect(flowchart).toMatch(/<mxCell[^>]* edge="1"/);
  await page.keyboard.press('Escape');
 
  await page.locator('#sequence').getByRole('button',{name:'放大 Mermaid 图表'}).click();
@@ -247,6 +241,7 @@ flowchart LR
  expect(cells.edges).toBeGreaterThanOrEqual(2);
  expect(drawio).toContain('交易员');
  expect(drawio).toContain('读取历史行情');
+ expect((await downloadFormat('draw.io（可编辑）','drawio')).toString()).toBe(drawio);
  const visio=await downloadFormat('Visio（VSDX）','vsdx');
  const {unzipSync,strFromU8}=createRequire(import.meta.url)('../dashboard/node_modules/fflate');
  const visioFiles=unzipSync(visio);

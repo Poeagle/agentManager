@@ -1,11 +1,17 @@
-import { diagramScriptInput, runDiagramExport } from './diagram-export-sandbox';
+import viewerUrl from '../vendor/drawio/viewer-static.min.js.txt?url';
+import elkUrl from '../vendor/drawio/drawio-elk.min.js.txt?url';
+import converterUrl from '../vendor/drawio/drawio-mermaid.min.js.txt?url';
+import { diagramScriptInput, loadDiagramScript, runDiagramExport } from './diagram-export-sandbox';
+
+let lastExport: { source: string; name: string; xml: string } | undefined;
 
 export async function mermaidToDrawio(source: string, name: string, signal?: AbortSignal): Promise<string> {
-  const [{ default: viewer }, { default: elk }, { default: converter }] = await Promise.all([
-    import('../vendor/drawio/viewer-static.min.js?raw'),
-    import('../vendor/drawio/drawio-elk.min.js?raw'),
-    import('../vendor/drawio/drawio-mermaid.min.js?raw'),
-  ]);
+  signal?.throwIfAborted();
+  if (lastExport?.source === source && lastExport.name === name) return lastExport.xml;
+
+  const [viewer, elk, converter] = await Promise.all(
+    [viewerUrl, elkUrl, converterUrl].map(url => loadDiagramScript(url, signal)),
+  );
   const model = await runDiagramExport(['window.MathJax = {};', viewer, elk, converter],
     `mxMermaidToDrawio.parseText(${diagramScriptInput(source)}, null, { version: '12' })`, 'draw.io', signal);
   signal?.throwIfAborted();
@@ -26,30 +32,7 @@ export async function mermaidToDrawio(source: string, name: string, signal?: Abo
   page.setAttribute('name', name);
   page.append(file.importNode(xml.documentElement, true));
   file.documentElement.append(page);
-  return new XMLSerializer().serializeToString(file);
-}
-
-/** Insert the draw.io text chunk before image data, leaving all pixels unchanged. */
-export async function embedDrawioInPng(png: Blob, xml: string): Promise<Blob> {
-  const bytes = new Uint8Array(await png.arrayBuffer());
-  const header = new DataView(bytes.buffer);
-  let offset = 8;
-  while (offset + 12 <= bytes.length && header.getUint32(offset + 4) !== 0x49444154) {
-    offset += header.getUint32(offset) + 12;
-  }
-  if (offset + 12 > bytes.length) throw new Error('无法在 PNG 中写入 draw.io 数据。');
-
-  const payload = new TextEncoder().encode(`mxfile\0${encodeURIComponent(xml)}`);
-  const chunk = new Uint8Array(payload.length + 12);
-  const fields = new DataView(chunk.buffer);
-  fields.setUint32(0, payload.length);
-  fields.setUint32(4, 0x74455874); // tEXt
-  chunk.set(payload, 8);
-  let crc = 0xffffffff;
-  for (const byte of chunk.subarray(4, -4)) {
-    crc ^= byte;
-    for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1));
-  }
-  fields.setUint32(chunk.length - 4, crc ^ 0xffffffff);
-  return new Blob([bytes.subarray(0, offset), chunk, bytes.subarray(offset)], { type: 'image/png' });
+  const output = new XMLSerializer().serializeToString(file);
+  lastExport = { source, name, xml: output };
+  return output;
 }

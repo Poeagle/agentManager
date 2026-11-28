@@ -1,7 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { api, type FilePreviewType,type PreviewFontReport } from '../lib/api';
-import { buildDrawioPreview } from '../lib/drawio-preview';
 import { parseDelimitedFile, parseSpreadsheetHtml, type PreviewSheet } from '../lib/spreadsheet-preview';
 import { SpreadsheetPreview } from './SpreadsheetPreview';
 import { ImagePreview } from './ImagePreview';
@@ -32,8 +31,8 @@ export function DocumentPreview({ path, type, content, filesApi, onDownload }: P
           const sheets = parseDelimitedFile(content, path.split('/').pop() || 'CSV');
           if (!cancelled) setPreview({ sheets });
         } else if (type === 'drawio') {
-          const { default: viewer } = await import('../vendor/drawio/viewer-static.min.js?raw');
-          const html = buildDrawioPreview(content, viewer);
+          const { loadDrawioPreview } = await import('../lib/drawio-preview');
+          const html = await loadDrawioPreview(content, controller.signal);
           if (!cancelled) setPreview({ html });
         } else {
           const blob = await filesApi.preview(path, controller.signal,undefined,report=>{if(!cancelled)setFonts(report);});

@@ -5,7 +5,7 @@ Unmodified local viewer from https://github.com/jgraph/drawio, commit
 `src/main/webapp/js/viewer-static.min.js`. The upstream Apache-2.0 license is
 included as `LICENSE`; embedded third-party notices remain in the source.
 
-Loaded lazily as raw text and executed only inside a sandboxed opaque-origin
+Served as static `.js.txt` assets, fetched on demand and executed only inside a sandboxed opaque-origin
 iframe. Document XML never goes to diagrams.net. Its CSP denies network access;
 external images, fonts, links, dynamically fetched stencils and math resources
 are intentionally unavailable. Standard bundled shapes, compressed/uncompressed
