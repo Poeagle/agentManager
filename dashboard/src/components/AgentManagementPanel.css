@@ -598,18 +598,6 @@
   background: currentColor;
   transition: width .18s ease;
 }
-.agent-management-operation-steps {
-  display: grid;
-  max-height: 150px;
-  overflow-y: auto;
-  gap: 3px;
-  margin: 7px 0 0;
-  padding: 0 0 0 18px;
-  color: var(--text-muted);
-  font-size: 10px;
-  line-height: 16px;
-}
-.agent-management-operation-steps span { display: inline-block; min-width: 34px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
 .agent-management-operation.busy { color: var(--text-secondary); background: var(--bg-secondary); }
 .agent-management-operation.success { color: var(--success, #22c55e); border-color: color-mix(in srgb, var(--success, #22c55e) 30%, var(--border)); background: color-mix(in srgb, var(--success, #22c55e) 5%, var(--bg-primary)); }
 .agent-management-operation.error { color: var(--error); border-color: color-mix(in srgb, var(--error) 30%, var(--border)); background: color-mix(in srgb, var(--error) 5%, var(--bg-primary)); }
@@ -688,3 +676,8 @@
 .codex-account-quota progress::-webkit-progress-bar {background:var(--border);}
 .codex-account-quota progress::-webkit-progress-value {background:var(--accent);border-radius:999px;}
 .codex-account-quota progress::-moz-progress-bar {background:var(--accent);border-radius:999px;}
+
+.provider-editor .provider-model-table input[type="number"] {
+  width: 100%;
+  min-width: 6rem;
+}

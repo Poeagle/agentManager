@@ -116,22 +116,6 @@ it.each(['native','account'] as const)('uses the Provider model table for the %s
  act(()=>{client.setQueryData(['codex-account-details',id],{details:{...details,settings:{model_context_window:null}}});});
  expect(await within(model).findByText('500,000')).toBeInTheDocument();
 });
-it('opens native Provider editing and shows the detected model catalog there',async()=>{
- provider={...provider,id:'native',name:'Fixture API',kind:'native',models:['stale-model'],defaultModel:'stale-model',fields:[
-  {key:'baseUrl',label:'OpenAI 兼容 API 地址',type:'text',value:'https://fixture.invalid/v1'},
-  {key:'envKey',label:'API Key',type:'password',value:'',configured:true},
-  {key:'models',label:'模型',type:'string-list',value:['stale-model']},
-  {key:'defaultModel',label:'默认模型',type:'text',value:'stale-model'},
- ]};
- state={...state,providers:[provider]};
- mount();fireEvent.click(await screen.findByRole('button',{name:/展开Provider Fixture API 的模型/}));await screen.findByRole('table',{name:'Provider 模型'});
- vi.mocked(api.agentManagement.detectProvider).mockResolvedValueOnce({protocol:'responses',models:[{model:'gpt-current',name:'GPT Current',description:'',efforts:[],defaultEffort:''}]});
- fireEvent.click(screen.getByRole('button',{name:'探测 Fixture API 模型'}));
- const dialog=await screen.findByRole('dialog',{name:'编辑 Provider · Fixture API'});
- expect(within(dialog).getAllByLabelText('模型').at(-1)).toHaveValue('gpt-current');
- expect(api.agentManagement.detectProvider).toHaveBeenCalledWith('codex',{providerId:'native'});
- expect(api.agentManagement.updateProvider).not.toHaveBeenCalled();
-});
 it('edits native Codex connection settings without exposing the stored API key',async()=>{
  provider={...createFixture().provider,id:'native',name:'Native API',kind:'native',models:['model-a'],defaultModel:'model-a',codexHome:'/fixture/.codex',fields:[
   {key:'baseUrl',label:'OpenAI 兼容 API 地址',type:'text',value:'https://fixture.invalid/v1',required:true},
@@ -160,40 +144,37 @@ it('edits native Codex connection settings without exposing the stored API key',
  }),expect.any(Function)));
  vi.unstubAllGlobals();
 });
-it('keeps model rows out of Provider editing and places them under the Provider parent row',async()=>{
- const dialog=await open();expect(within(dialog).queryByRole('table',{name:'Provider 模型'})).not.toBeInTheDocument();expect(within(dialog).getByRole('textbox',{name:'OpenAI 兼容 API 地址'})).toHaveValue('https://fixture.invalid/v1');
- expect(within(dialog).getByRole('button',{name:'保存并探测模型'})).toBeVisible();
+it('loads saved model rows when Provider editing opens',async()=>{
+ const dialog=await open();expect(await within(dialog).findByRole('checkbox',{name:'启用 model-a'})).toBeChecked();expect(within(dialog).getByRole('textbox',{name:'OpenAI 兼容 API 地址'})).toHaveValue('https://fixture.invalid/v1');
+ expect(within(dialog).getByRole('button',{name:'保存并重启'})).toBeVisible();
  fireEvent.click(within(dialog).getByRole('button',{name:'运行信息'}));expect(screen.getByRole('dialog',{name:'Engine 运行信息'})).toHaveTextContent('codex app-server --fixture');
 });
 it('saves connection edits only after a successful probe and updates the model list',async()=>{
  const dialog=await open();fireEvent.change(within(dialog).getByRole('textbox',{name:'OpenAI 兼容 API 地址'}),{target:{value:'https://new.invalid/v1'}});
  vi.mocked(api.agentManagement.detectProvider).mockResolvedValueOnce({protocol:'chat_completions',models:[{model:'new-model',name:'New',description:'',efforts:[],defaultEffort:'',context_window:500000,input_modalities:['text','image']}]});
- fireEvent.click(within(dialog).getByRole('button',{name:'保存并探测模型'}));await waitFor(()=>expect(api.agentManagement.updateProviderStream).toHaveBeenCalledTimes(1));
+ fireEvent.click(within(dialog).getByRole('button',{name:'保存并重启'}));await waitFor(()=>expect(api.agentManagement.updateProviderStream).toHaveBeenCalledTimes(1));
  expect(api.agentManagement.detectProvider).toHaveBeenCalledWith('codex',{providerId:'fixture',endpoint:'https://new.invalid/v1',apiKey:undefined});
  expect(api.agentManagement.updateProviderStream).toHaveBeenCalledWith('codex','fixture',expect.objectContaining({fields:expect.objectContaining({baseUrl:'https://new.invalid/v1',models:['new-model'],defaultModel:'new-model'})}),expect.any(Function));
  expect(JSON.parse(String(vi.mocked(api.agentManagement.updateProviderStream).mock.lastCall?.[2].fields?.modelCapabilities))).toEqual({'new-model':{context_window:500000,input_modalities:['text','image']}});
 });
 it('does not save changed connection details if model detection fails',async()=>{
  const dialog=await open();fireEvent.change(within(dialog).getByRole('textbox',{name:'OpenAI 兼容 API 地址'}),{target:{value:'https://invalid.invalid/v1'}});
- vi.mocked(api.agentManagement.detectProvider).mockRejectedValueOnce(Error('Provider 探测失败'));fireEvent.click(within(dialog).getByRole('button',{name:'保存并探测模型'}));
- expect(await within(dialog).findByRole('alert')).toHaveTextContent('Provider 探测失败');expect(api.agentManagement.updateProviderStream).not.toHaveBeenCalled();
+ vi.mocked(api.agentManagement.detectProvider).mockRejectedValueOnce(Error('Provider 探测失败'));fireEvent.click(within(dialog).getByRole('button',{name:'保存并重启'}));
+ expect(await within(await screen.findByRole('dialog',{name:'Provider 保存进度'})).findByRole('alert')).toHaveTextContent('Provider 探测失败');expect(api.agentManagement.updateProviderStream).not.toHaveBeenCalled();
 });
-it('probes a Provider from the list in its editable model catalog',async()=>{
+it('probes in the editor without saving or changing enabled models',async()=>{
  const freshCatalog={protocol:'chat_completions' as const,models:[{model:'model-a',name:'Model A',description:'',efforts:[],defaultEffort:'',context_window:300000},{model:'new-model',name:'New',description:'',efforts:[],defaultEffort:'',context_window:500000}]};
  vi.mocked(api.agentManagement.detectProvider).mockResolvedValue(freshCatalog);
- mount();fireEvent.click(await screen.findByRole('button',{name:/展开Provider Fixture API 的模型/}));
- const row=within(await screen.findByRole('table',{name:'Agent Provider'})).getByRole('row',{name:/Fixture API/});
- fireEvent.click(within(row).getByRole('button',{name:'探测 Fixture API 模型'}));
- const dialog=await screen.findByRole('dialog',{name:'编辑 Provider · Fixture API'});
- const table=await within(dialog).findByRole('table',{name:'Provider 模型'});
- await within(table).findByRole('checkbox',{name:'启用 model-a'});
- expect(within(table).getByRole('checkbox',{name:'启用 model-a'})).toBeChecked();
- expect(within(table).getByRole('checkbox',{name:'启用 new-model'})).toBeChecked();
- expect(within(dialog).getByText(/OpenAI Chat Completions/)).toBeInTheDocument();
- expect(within(table).getByRole('spinbutton',{name:'model-a 上下文长度'})).toBeInTheDocument();
+ const dialog=within(await open());
+ const table=within(await dialog.findByRole('table',{name:'Provider 模型'}));
+ expect(api.agentManagement.detectProvider).not.toHaveBeenCalled();
+ fireEvent.click(dialog.getByRole('button',{name:'探测模型'}));
+ expect(await table.findByRole('checkbox',{name:'启用 new-model'})).not.toBeChecked();
+ expect(table.getByRole('checkbox',{name:'启用 model-a'})).toBeChecked();
+ expect(table.getByRole('checkbox',{name:'启用 model-b'})).toBeChecked();
+ expect(dialog.getByText(/OpenAI Chat Completions/)).toBeInTheDocument();
  expect(api.agentManagement.detectProvider).toHaveBeenCalledWith('codex',{providerId:'fixture',endpoint:'https://fixture.invalid/v1',apiKey:undefined});
- expect(api.agentManagement.updateProvider).not.toHaveBeenCalled();
- await waitFor(()=>expect(api.agentManagement.updateProviderStream).toHaveBeenCalledWith('codex','fixture',expect.objectContaining({fields:expect.objectContaining({models:['model-a','new-model']})}),expect.any(Function)));
+ expect(api.agentManagement.updateProviderStream).not.toHaveBeenCalled();
 });
 it('shows the rate read-only and saves a rate-only edit while the Engine is busy',async()=>{
  provider={...provider,fields:[...provider.fields,{key:'providerRateMultiplier',label:'Provider 计费倍率',type:'text',value:'1.2'}]};state={...state,providers:[provider]};
@@ -221,12 +202,12 @@ it('saves model parameter edits together with a changed provider rate',async()=>
  fireEvent.change(within(table).getByRole('spinbutton',{name:'model-a 上下文长度'}),{target:{value:'300000'}});
  fireEvent.change(within(dialog).getByRole('textbox',{name:'Provider 计费倍率'}),{target:{value:'1.5'}});
  expect(api.agentManagement.updateProviderStream).not.toHaveBeenCalled();
- fireEvent.click(within(dialog).getByRole('button',{name:'保存模型参数'}));
+ fireEvent.click(within(dialog).getByRole('button',{name:'保存并重启'}));
  await waitFor(()=>expect(api.agentManagement.updateProviderStream).toHaveBeenCalledWith('codex','fixture',expect.objectContaining({
   fields:expect.objectContaining({providerRateMultiplier:'1.5'}),
  }),expect.any(Function)));
  expect(api.agentManagement.updateProvider).not.toHaveBeenCalled();
- expect(JSON.parse(String(vi.mocked(api.agentManagement.updateProviderStream).mock.lastCall?.[2].fields?.modelCapabilities))).toMatchObject({'model-a':{context_window:300000}});
+ expect(JSON.parse(String(vi.mocked(api.agentManagement.updateProviderStream).mock.lastCall?.[2].fields?.modelContextOverrides))).toMatchObject({'model-a':{context_window:300000}});
 });
 it('shows errors from a rejected rate-only save without updating the table',async()=>{
  provider={...provider,fields:[...provider.fields,{key:'providerRateMultiplier',label:'Provider 计费倍率',type:'text',value:'1.2'}]};state={...state,providers:[provider]};
@@ -238,25 +219,22 @@ it('shows errors from a rejected rate-only save without updating the table',asyn
  expect(screen.getByRole('cell',{name:'1.2×'})).toBeVisible();
  expect(api.agentManagement.updateProviderStream).not.toHaveBeenCalled();
 });
-it('replaces old model selections with the discovered catalog and preserves it on probe failure',async()=>{
+it('keeps discovered models and manual changes when a later probe fails',async()=>{
  vi.mocked(api.agentManagement.detectProvider).mockResolvedValueOnce({protocol:'chat_completions',models:[{model:'fresh-a',name:'Fresh A',description:'',efforts:[],defaultEffort:''},{model:'fresh-b',name:'Fresh B',description:'',efforts:[],defaultEffort:''}]});
- mount();fireEvent.click(await screen.findByRole('button',{name:/展开Provider Fixture API 的模型/}));await screen.findByRole('table',{name:'Provider 模型'});
- const providerRow=within(await screen.findByRole('table',{name:'Agent Provider'})).getByRole('row',{name:/Fixture API/});
- fireEvent.click(within(providerRow).getByRole('button',{name:'探测 Fixture API 模型'}));
- const dialog=await screen.findByRole('dialog',{name:'编辑 Provider · Fixture API'});
- const catalog=await within(dialog).findByRole('table',{name:'Provider 模型'});
- await within(catalog).findByRole('checkbox',{name:'启用 fresh-a'});
- expect(within(catalog).getByRole('checkbox',{name:'启用 fresh-a'})).toBeChecked();
- expect(within(catalog).getByRole('checkbox',{name:'启用 fresh-b'})).toBeChecked();
- expect(within(catalog).queryByRole('checkbox',{name:'启用 model-a'})).not.toBeInTheDocument();
- expect(api.agentManagement.updateProvider).not.toHaveBeenCalled();
+ const dialog=within(await open());
+ fireEvent.click(dialog.getByRole('button',{name:'探测模型'}));
+ const fresh=await dialog.findByRole('checkbox',{name:'启用 fresh-a'});
+ expect(fresh).not.toBeChecked();
+ fireEvent.click(fresh);
+ expect(dialog.getByRole('checkbox',{name:'启用 model-a'})).toBeChecked();
  vi.mocked(api.agentManagement.detectProvider).mockRejectedValueOnce(Error('探测失败'));
- fireEvent.click(within(dialog).getByRole('button',{name:'探测模型'}));
- expect(await within(dialog).findByText('探测失败')).toBeInTheDocument();
- expect(api.agentManagement.updateProvider).not.toHaveBeenCalled();
+ fireEvent.click(dialog.getByRole('button',{name:'探测模型'}));
+ expect(await dialog.findByRole('alert')).toHaveTextContent('探测失败');
+ expect(fresh).toBeChecked();
+ expect(api.agentManagement.updateProviderStream).not.toHaveBeenCalled();
 });
 it('isolates model settings by Provider and keeps all editing disabled in read-only mode',async()=>{
- configs.push({...configs[0],provider:'other',model:'private-other'});mount(true);fireEvent.click(await screen.findByRole('button',{name:/展开Provider Fixture API 的模型/}));const table=await screen.findByRole('table',{name:'Provider 模型'});await within(table).findByText('model-a');expect(screen.queryByText('private-other')).toBeNull();expect(within(table).queryByRole('checkbox')).toBeNull();expect(within(table).queryByRole('spinbutton')).toBeNull();expect(screen.getByRole('button',{name:/探测.*模型/})).toBeDisabled();expect(within(table).queryByRole('button',{name:'编辑'})).toBeNull();
+ configs.push({...configs[0],provider:'other',model:'private-other'});mount(true);fireEvent.click(await screen.findByRole('button',{name:/展开Provider Fixture API 的模型/}));const table=await screen.findByRole('table',{name:'Provider 模型'});await within(table).findByText('model-a');expect(screen.queryByText('private-other')).toBeNull();expect(within(table).queryByRole('checkbox')).toBeNull();expect(within(table).queryByRole('spinbutton')).toBeNull();expect(screen.queryByRole('button',{name:/探测.*模型/})).not.toBeInTheDocument();expect(within(table).queryByRole('button',{name:'编辑'})).toBeNull();
 });
 it('shows model capabilities read-only until the explicit model edit action',async()=>{
  mount();fireEvent.click(await screen.findByRole('button',{name:/展开Provider Fixture API 的模型/}));const table=await screen.findByRole('table',{name:'Provider 模型'});await within(table).findByRole('checkbox',{name:'启用 model-a'});
@@ -333,21 +311,53 @@ it.each([true, false])('shows a saved Provider image setting (%s) after reloadin
  vi.mocked(api.agentManagement.detectProvider).mockResolvedValue({ protocol: 'responses', models: provider.models.map(model => ({
   model, name: model, description: '', efforts: [], defaultEffort: '', input_modalities: observed,
  })) });
- fireEvent.click(screen.getByRole('button', { name: '探测 Fixture API 模型' }));
+ fireEvent.click(screen.getByRole('button', { name: '编辑 Fixture API · Codex' }));
  const dialog = await screen.findByRole('dialog', { name: '编辑 Provider · Fixture API' });
+ fireEvent.click(within(dialog).getByRole('button', { name: '探测模型' }));
  const image = await within(dialog).findByRole('checkbox', { name: 'model-a 图片输入' });
  expect(image).toHaveProperty('checked', supportsImages);
 });
 
 it('saves the probe editor image setting separately from observed modalities', async () => {
- mount();
- fireEvent.click(await screen.findByRole('button', { name: '探测 Fixture API 模型' }));
- const dialog = within(await screen.findByRole('dialog', { name: '编辑 Provider · Fixture API' }));
+ const dialog = within(await open());
+ fireEvent.click(dialog.getByRole('button', { name: '探测模型' }));
+ await dialog.findByText('Provider 模型探测完成');
  fireEvent.click(await dialog.findByRole('checkbox', { name: 'model-a 图片输入' }));
- fireEvent.click(dialog.getByRole('button', { name: '保存模型参数' }));
+ fireEvent.click(dialog.getByRole('button', { name: '保存并重启' }));
  await waitFor(() => expect(api.agentManagement.updateProviderStream).toHaveBeenCalledWith('codex', 'fixture', expect.objectContaining({
   fields: expect.objectContaining({ modelImageOverrides: JSON.stringify({ 'model-a': true }) }),
  }), expect.any(Function)));
  const fields = vi.mocked(api.agentManagement.updateProviderStream).mock.lastCall?.[2].fields;
  expect(JSON.parse(String(fields?.modelCapabilities))['model-a'].input_modalities).toEqual(['text']);
+});
+
+it('edits saved model rows and confirms the restart in a centered dialog', async () => {
+ const dialog = within(await open());
+ const table = await dialog.findByRole('table', { name: 'Provider 模型' });
+ const models = within(table);
+ expect(models.getByRole('checkbox', { name: '启用 model-a' })).toBeChecked();
+ expect(models.getByRole('spinbutton', { name: 'model-a 上下文长度' })).toHaveValue(200000);
+ expect(screen.queryByRole('button', { name: '探测 Fixture API 模型' })).not.toBeInTheDocument();
+ fireEvent.click(models.getByRole('checkbox', { name: '启用 model-b' }));
+ fireEvent.click(models.getByRole('checkbox', { name: 'model-a 图片输入' }));
+ fireEvent.change(models.getByRole('spinbutton', { name: 'model-a 上下文长度' }), { target: { value: '320000' } });
+ let finish!: () => void;
+ vi.mocked(api.agentManagement.updateProviderStream).mockImplementationOnce((_agent, _provider, _input, progress) => {
+  progress?.({ stage: 'restart', message: '正在重启 Codex Engine', progress: 45 });
+  return new Promise(resolve => { finish = () => resolve({ provider, state }); });
+ });
+ fireEvent.click(dialog.getByRole('button', { name: '保存并重启' }));
+ const operation = within(await screen.findByRole('dialog', { name: 'Provider 保存进度' }));
+ expect(operation.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '45');
+ expect(dialog.queryByRole('progressbar')).not.toBeInTheDocument();
+ expect(operation.queryByRole('button', { name: '确定' })).not.toBeInTheDocument();
+ expect(api.agentManagement.detectProvider).not.toHaveBeenCalled();
+ expect(api.agentManagement.updateProviderStream).toHaveBeenCalledWith('codex', 'fixture', expect.objectContaining({
+  fields: expect.objectContaining({ models: ['model-a'], availableModels: ['model-a', 'model-b'],
+   modelImageOverrides: JSON.stringify({ 'model-a': true }), modelContextOverrides: JSON.stringify({ 'model-a': { context_window: 320000 } }) }),
+ }), expect.any(Function));
+ await act(async () => finish());
+ expect(operation.getByText('Provider 已保存，Engine 已重启')).toBeVisible();
+ fireEvent.click(operation.getByRole('button', { name: '确定' }));
+ expect(screen.queryByRole('dialog', { name: 'Provider 保存进度' })).not.toBeInTheDocument();
 });

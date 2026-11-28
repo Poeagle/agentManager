@@ -136,6 +136,72 @@ test('keeps Codex image settings across browser reload and conflicting discovery
   }
 });
 
+test('persists model edits from the Codex Provider editor and restores a disabled model', async ({ page }, testInfo) => {
+  const status = await (await page.request.get('/api/auth/status')).json();
+  expect((await page.request.post(status.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
+    data: { username: 'e2e-admin', password: 'test-password' },
+  })).ok()).toBeTruthy();
+  const id = `model-editor-${testInfo.retry}`;
+  const name = 'Model Editor Fixture';
+  const primary = 'fixture-primary';
+  const secondary = 'fixture-secondary';
+  const providers = '/api/agent-management/codex/providers';
+  const created = await page.request.post(providers, { data: { id, name, enabled: false, fields: {
+    baseUrl: 'https://model-gateway.invalid/v1', models: [primary, secondary], defaultModel: primary,
+    modelCapabilities: JSON.stringify({ [secondary]: { context_window: 123456, input_modalities: ['text', 'image'] } }),
+  } } });
+  expect(created.ok(), await created.text()).toBeTruthy();
+  try {
+    const { state } = await created.json();
+    const catalogPath = state.providers.find((item: { id: string }) => item.id === id).configFiles
+      .find((file: { path: string }) => file.path.endsWith('/model-catalog.json')).path;
+    const readCatalog = async () => {
+      const response = await page.request.post('/api/agent-management/codex/config-file', { data: { path: catalogPath } });
+      expect(response.ok(), await response.text()).toBeTruthy();
+      const { file } = await response.json();
+      return JSON.parse(file.content).models;
+    };
+    const openEditor = async () => {
+      await page.getByTitle('My account').click();
+      await page.getByRole('button', { name: 'Agent 配置' }).click();
+      await page.getByRole('button', { name: `编辑 ${name} · Codex` }).click();
+      return page.getByRole('region', { name: 'Provider 模型配置' });
+    };
+    const save = async () => {
+      await page.getByRole('button', { name: '保存', exact: true }).click();
+      const progress = page.getByRole('dialog', { name: 'Provider 保存进度' });
+      await expect(progress).toContainText('Provider 已保存，Engine 已停用');
+      await progress.getByRole('button', { name: '确定' }).click();
+      await expect(progress).toHaveCount(0);
+    };
+    await page.goto('/');
+    let models = await openEditor();
+    await expect(models.getByRole('checkbox', { name: `启用 ${primary}` })).toBeChecked();
+    await models.getByRole('checkbox', { name: `启用 ${secondary}` }).uncheck();
+    await models.getByRole('spinbutton', { name: `${primary} 上下文长度` }).fill('234567');
+    await models.getByRole('checkbox', { name: `${primary} 图片输入` }).check();
+    await save();
+    expect(await readCatalog()).toEqual([expect.objectContaining({
+      slug: primary, context_window: 234567, input_modalities: ['text', 'image'],
+    })]);
+    await page.reload();
+    models = await openEditor();
+    await expect(models.getByRole('checkbox', { name: `启用 ${secondary}` })).not.toBeChecked();
+    await expect(models.getByRole('spinbutton', { name: `${primary} 上下文长度` })).toHaveValue('234567');
+    await expect(models.getByRole('checkbox', { name: `${primary} 图片输入` })).toBeChecked();
+    await expect(models.getByRole('spinbutton', { name: `${secondary} 上下文长度` })).toHaveValue('123456');
+    await expect(models.getByRole('checkbox', { name: `${secondary} 图片输入` })).toBeChecked();
+    await models.getByRole('checkbox', { name: `启用 ${secondary}` }).check();
+    await save();
+    expect(await readCatalog()).toContainEqual(expect.objectContaining({
+      slug: secondary, context_window: 123456, input_modalities: ['text', 'image'],
+    }));
+  } finally {
+    const deleted = await page.request.delete(`${providers}/${id}`);
+    expect(deleted.ok(), await deleted.text()).toBeTruthy();
+  }
+});
+
 function descriptor(id: string, label: string) {
   return { id, label, presentation: { icon: id, color: '#60a5fa' }, capabilities: {} };
 }

@@ -58,13 +58,13 @@ test('keeps Provider actions aligned and models and config files on one line', a
 
  const accountEdit=accountRow.getByRole('button',{name:'编辑 Fixture Account · Codex'});
  const apiEdit=apiRow.getByRole('button',{name:'编辑 Fixture Gateway · Codex'});
- const probe=apiRow.getByRole('button',{name:'探测 Fixture Gateway 模型'});
+ await expect(apiRow.getByRole('button',{name:/探测/})).toHaveCount(0);
  const providerRegion=page.getByRole('region',{name:/Agent Provider，/});
  for(const width of [1500,390]){
   await page.setViewportSize({width,height:1000});
   await expect.poll(async()=>{
-   const [accountBox,apiBox,probeBox]=await Promise.all([accountEdit.boundingBox(),apiEdit.boundingBox(),probe.boundingBox()]);
-   return accountBox&&apiBox&&probeBox&&Math.abs(accountBox.x-apiBox.x)<1&&Math.abs(apiBox.y-probeBox.y)<1;
+   const [accountBox,apiBox]=await Promise.all([accountEdit.boundingBox(),apiEdit.boundingBox()]);
+   return accountBox&&apiBox&&Math.abs(accountBox.x-apiBox.x)<1;
   }).toBe(true);
  }
  await expect.poll(()=>providerRegion.evaluate(el=>el.scrollWidth>el.clientWidth)).toBe(true);
@@ -138,7 +138,6 @@ test('saves the read-only Provider multiplier through the edit dialog',async({pa
  await page.getByTitle('My account').click();
  await page.getByRole('button',{name:'Agent 配置'}).click();
  const region=page.getByRole('region',{name:/Agent Provider，/});
- await expect.poll(()=>region.evaluate(el=>el.scrollWidth>el.clientWidth)).toBe(true);
  for(const {agent} of agents){
   const name=`${agent.label} Gateway`;
   const row=region.getByRole('row').filter({hasText:name});
@@ -278,8 +277,8 @@ test('switches from account Providers to native and API Providers without becomi
  };
  for(const name of ['账号 A','原生测试 Provider','账号 B','API 测试 Provider','账号 A']) await close(await open(name));
  const gateway=await open('API 测试 Provider');
- await expect(gateway.getByRole('textbox',{name:'Responses API 地址'})).toBeVisible();
- await expect(gateway.getByRole('table',{name:'Provider 模型'})).toHaveCount(0);
+ await expect(gateway.getByRole('textbox',{name:'OpenAI 兼容 API 地址'})).toBeVisible();
+ await expect(gateway.getByRole('checkbox',{name:'启用 fixture-model'})).toBeChecked();
  await close(gateway);
  expect(unexpectedDialogs).toBe(0);
  const account=await open('账号 A');

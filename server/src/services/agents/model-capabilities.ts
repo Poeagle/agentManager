@@ -32,16 +32,16 @@ export function storedModelCapabilities(value: unknown): Record<string, ModelCap
   } catch { return {}; }
 }
 
-export function saveModelCapabilities(next:StoredProvider['fields'], previous?:StoredProvider['fields'], supplied?:unknown) {
-  const prior = next.baseUrl === previous?.baseUrl ? storedModelCapabilities(previous?.modelCapabilities) : {};
+export function saveModelCapabilities(next:StoredProvider['fields'], previous?:StoredProvider['fields'], supplied?:unknown,
+  models = Array.isArray(next.models) ? next.models : [], key: 'modelCapabilities' | 'modelContextOverrides' = 'modelCapabilities') {
+  const prior = next.baseUrl === previous?.baseUrl ? storedModelCapabilities(previous?.[key]) : {};
   const observed = storedModelCapabilities(supplied);
-  const models = Array.isArray(next.models) ? next.models : [];
   const entries = models.flatMap(model => {
     const caps = {...(Object.hasOwn(prior,model)?prior[model]:{}),...(Object.hasOwn(observed,model)?observed[model]:{})};
     return Object.keys(caps).length ? [[model,caps]] : [];
   });
-  delete next.modelCapabilities;
-  if (entries.length) next.modelCapabilities = JSON.stringify(Object.fromEntries(entries));
+  delete next[key];
+  if (entries.length) next[key] = JSON.stringify(Object.fromEntries(entries));
 }
 
 export function storedModelImageOverrides(value: unknown): Record<string, boolean> {
@@ -53,10 +53,10 @@ export function storedModelImageOverrides(value: unknown): Record<string, boolea
   } catch { return {}; }
 }
 
-export function saveModelImageOverrides(next: StoredProvider['fields'], previous?: StoredProvider['fields'], supplied?: unknown) {
+export function saveModelImageOverrides(next: StoredProvider['fields'], previous?: StoredProvider['fields'], supplied?: unknown,
+  models = Array.isArray(next.models) ? next.models : []) {
   const prior = next.baseUrl === previous?.baseUrl ? storedModelImageOverrides(previous?.modelImageOverrides) : {};
   const combined = { ...prior, ...storedModelImageOverrides(supplied) };
-  const models = Array.isArray(next.models) ? next.models : [];
   const entries = models.filter(model => Object.hasOwn(combined, model)).map(model => [model, combined[model]]);
   delete next.modelImageOverrides;
   if (entries.length) next.modelImageOverrides = JSON.stringify(Object.fromEntries(entries));

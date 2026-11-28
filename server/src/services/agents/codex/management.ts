@@ -22,7 +22,7 @@ import { expandHome } from '../management-common.js';
 import { managedLaunchCommand, openAgentSecret, readAgentManagement, sealAgentSecret, updateAgentManagement, writeAgentManagement, type StoredProvider } from '../management-store.js';
 import {detectedModelMetadata,providerRateFields,providerModelMetadata,saveModelRates} from '../provider-pricing.js';
 import {refreshStoredProviderBilling} from '../provider-billing.js';
-import {applyImageOverride,modelImageOverride,saveModelCapabilities,saveModelImageOverrides,storedModelImageOverrides} from '../model-capabilities.js';
+import {applyImageOverride,modelImageOverride,saveModelCapabilities,saveModelImageOverrides,storedModelImageOverrides,storedModelCapabilities} from '../model-capabilities.js';
 import { configuredCodexEngines } from './engine-context.js';
 import { clearManagedCodexRuntimeSocket, managedCodexSocket, managedCodexRuntimeSocket, setManagedCodexRuntimeSocket } from './provider-config.js';
 import {
@@ -153,15 +153,18 @@ export async function readModelConfigsForProvider(providerId: string): Promise<A
 async function readModelSettings(providerId:string,fields?:StoredProvider['fields']):Promise<AgentModelConfig[]> {
   const catalog=await readModelConfigsForProvider(providerId).catch(()=>[]);
   const configured=Array.isArray(fields?.models)?fields.models:[];
+  const available=Array.isArray(fields?.availableModels)?fields.availableModels:[];
+  const windows=new Map(Object.entries(storedModelCapabilities(fields?.modelContextOverrides)));
   const byModel=new Map(catalog.map(model=>[model.model,model]));
-  return [...new Set([...byModel.keys(),...configured])].map(model=>{
+  return [...new Set([...byModel.keys(),...configured,...available])].map(model=>{
     const details=providerModelMetadata(model,fields?.baseUrl,fields);
     const config=byModel.get(model)??{
       model,provider:providerId,name:model,contextWindow:null,maxContextWindow:null,effectiveContextWindowPercent:null,
       inputModalities:details.input_modalities??[],supportsImages:details.input_modalities?.length?details.input_modalities.includes('image'):null,sourceFile:null,
     };
     const imageInputOverride=modelImageOverride(fields,model);
-    return {...details,...config,...(imageInputOverride===undefined?{}:{
+    const window=windows.get(model)?.context_window;
+    return {...details,...config,...(window===undefined?{}:{contextWindow:window,maxContextWindow:window}),...(imageInputOverride===undefined?{}:{
       imageInputOverride,supportsImages:imageInputOverride,
       inputModalities:applyImageOverride(byModel.get(model)?.inputModalities??details.input_modalities,imageInputOverride),
     })};
@@ -727,8 +730,16 @@ function validateProvider(input: AgentProviderInput, prior?: StoredProvider): St
   if(input.fields?.defaultModel!==undefined&&
      (typeof fields.defaultModel!=='string'||fields.defaultModel&&!models.includes(fields.defaultModel)))
     throw Object.assign(Error('默认模型必须来自已选模型'),{statusCode:400});
-  saveModelCapabilities(fields,prior?.fields,input.fields?.modelCapabilities);
-  saveModelImageOverrides(fields,prior?.fields,input.fields?.modelImageOverrides);
+  const previousOptions = baseUrl === prior?.fields.baseUrl && Array.isArray(prior.fields.availableModels)
+    ? prior.fields.availableModels : [];
+  const requestedOptions = input.fields?.availableModels;
+  const available = [...new Set([...models,...(Array.isArray(requestedOptions)?requestedOptions:previousOptions)
+    .filter(model=>typeof model==='string'&&model.trim()&&model.trim().length<=200).map(model=>model.trim())])].slice(0,256);
+  delete fields.availableModels;
+  if (available.some(model=>!models.includes(model))) fields.availableModels=available;
+  saveModelCapabilities(fields,prior?.fields,input.fields?.modelCapabilities,available);
+  saveModelImageOverrides(fields,prior?.fields,input.fields?.modelImageOverrides,available);
+  saveModelCapabilities(fields,prior?.fields,input.fields?.modelContextOverrides,available,'modelContextOverrides');
   saveModelRates(fields,prior?.fields);
   return {
     id,
@@ -837,7 +848,8 @@ function providerStartupLog(codexHome: string): string {
 }
 
 /** Persist provider config into its own CODEX_HOME before a restart. */
-async function writeProviderConfigFile(provider: StoredProvider, resetImageModels: ReadonlySet<string> = new Set()): Promise<void> {
+async function writeProviderConfigFile(provider: StoredProvider, resetImageModels: ReadonlySet<string> = new Set(),
+  resetContextModels: ReadonlySet<string> = new Set()): Promise<void> {
   const home = providerCodexHome(provider);
   mkdirSync(home, { recursive: true, mode: 0o700 });
   const models = listField(provider, 'models');
@@ -849,9 +861,11 @@ async function writeProviderConfigFile(provider: StoredProvider, resetImageModel
   const previousModels = new Map((previous?.models || []).flatMap(item =>
     typeof item.slug === 'string' ? [[item.slug, item] as const] : []));
   const instructions = await catalogInstructions();
+  const windows=new Map(Object.entries(storedModelCapabilities(provider.fields.modelContextOverrides)));
   const modelConfig = (model: string) => {
     const details=providerModelMetadata(model,provider.fields.baseUrl,provider.fields);
-    const window=details.context_window??200000;
+    const contextOverride=windows.get(model)?.context_window;
+    const window=contextOverride??details.context_window??200000;
     // Codex's catalog accepts its native text and image modalities.
     const inputs=details.input_modalities?.includes('image')?['text','image']:['text'];
     const previous=previousModels.get(model);
@@ -875,6 +889,7 @@ async function writeProviderConfigFile(provider: StoredProvider, resetImageModel
     // Legacy catalogs can contain manually edited context and modalities.
     ...previous,
     ...(resetImageModels.has(model)?{input_modalities:inputs}:{}),
+    ...(contextOverride!==undefined||resetContextModels.has(model)?{context_window:window,max_context_window:window}:{}),
     ...(imageInputOverride===undefined?{}:{input_modalities:applyImageOverride(previous?.input_modalities??inputs,imageInputOverride)}),
     };
   };
@@ -1302,20 +1317,45 @@ export function codexManagement(descriptor: AgentDescriptor): AgentManagementPor
       }
       let updated: StoredProvider | undefined;
       const resetImageModels = new Set<string>();
+      const resetContextModels = new Set<string>();
+      const priorProvider=readAgentManagement('codex').providers.find(item=>item.id===providerId);
+      const previousModels=input.fields?.availableModels!==undefined&&priorProvider
+        ? await readModelConfigsForProvider(providerId).catch(()=>[]) : [];
       report?.({ stage: 'validate', message: '校验 Provider 配置', progress: 10 });
       updateAgentManagement('codex', current => {
         const prior = current.providers.find(item => item.id === providerId);
         if (!prior) throw Object.assign(Error('原生 Provider 只能在 Codex config.toml 中编辑'), { statusCode: 409 });
-        updated = validateProvider({ ...input, id: providerId }, prior);
+        let fields=input.fields;
+        if (Array.isArray(fields?.availableModels) && Array.isArray(fields.models)
+          && (fields.baseUrl===undefined || fields.baseUrl===prior.fields.baseUrl)) {
+          const options = new Set(fields.availableModels);
+          const enabled = new Set(fields.models);
+          const disabled = previousModels.filter(model=>options.has(model.model)&&!enabled.has(model.model));
+          // The runtime catalog contains enabled models only. Carry forward
+          // a disabled model's effective settings so it can be enabled again.
+          fields={...fields,
+            modelContextOverrides:JSON.stringify({
+              ...Object.fromEntries(disabled.filter(model=>model.contextWindow!=null).map(model=>[model.model,{context_window:model.contextWindow}])),
+              ...storedModelCapabilities(fields?.modelContextOverrides),
+            }),
+            modelImageOverrides:JSON.stringify({
+              ...Object.fromEntries(disabled.filter(model=>model.supportsImages!=null).map(model=>[model.model,model.supportsImages])),
+              ...storedModelImageOverrides(fields?.modelImageOverrides),
+            }),
+          };
+        }
+        updated = validateProvider({ ...input, fields, id: providerId }, prior);
         if (updated.fields.baseUrl !== prior.fields.baseUrl) {
           for (const model of Object.keys(storedModelImageOverrides(prior.fields.modelImageOverrides))) resetImageModels.add(model);
+          for (const model of Object.keys(storedModelCapabilities(prior.fields.modelContextOverrides))) resetContextModels.add(model);
         }
         return { ...current, providers: current.providers.map(item => item.id === providerId ? updated! : item) };
       });
       saveProviderApiKey(providerId, input.apiKey);
-      if (updated && (updated.enabled || input.fields?.modelImageOverrides !== undefined || resetImageModels.size)) {
+      if (updated && (updated.enabled || input.fields?.availableModels !== undefined || input.fields?.modelImageOverrides !== undefined
+        || input.fields?.modelContextOverrides !== undefined || resetImageModels.size || resetContextModels.size)) {
         report?.({ stage: 'save', message: '写入 Provider 配置与模型目录', progress: 25 });
-        await writeProviderConfigFile(updated, resetImageModels);
+        await writeProviderConfigFile(updated, resetImageModels, resetContextModels);
       }
       if (updated?.enabled) {
         report?.({ stage: 'stop', message: '停止现有 Provider Engine', progress: 35 });
@@ -1458,7 +1498,8 @@ export function codexManagement(descriptor: AgentDescriptor): AgentManagementPor
       for (const [providerId, values] of grouped) {
         await updateModelConfigsForProvider(providerId, values);
         const imageUpdates = values.filter(update => update.supportsImages !== undefined);
-        if (providerId === 'native' || !imageUpdates.length) continue;
+        const contextUpdates = values.filter(update => update.contextWindow !== undefined);
+        if (providerId === 'native' || (!imageUpdates.length&&!contextUpdates.length)) continue;
         updateAgentManagement('codex', current => ({
           ...current, providers: current.providers.map(provider => {
             if (provider.id !== providerId) return provider;
@@ -1468,7 +1509,16 @@ export function codexManagement(descriptor: AgentDescriptor): AgentManagementPor
               else overrides.delete(update.model);
             }
             const fields = { ...provider.fields };
-            saveModelImageOverrides(fields, { ...fields, modelImageOverrides: JSON.stringify(Object.fromEntries(overrides)) });
+            const available = [...listField(provider,'models'),...listField(provider,'availableModels')];
+            saveModelImageOverrides(fields, { ...fields, modelImageOverrides: JSON.stringify(Object.fromEntries(overrides)) }, undefined, available);
+            if (contextUpdates.length) {
+              const windows = new Map(Object.entries(storedModelCapabilities(fields.modelContextOverrides)));
+              for (const update of contextUpdates) windows.delete(update.model);
+              // A file edit is authoritative for the row it edited. Other
+              // overrides, including those for disabled rows, stay intact.
+              saveModelCapabilities(fields, {...fields,modelContextOverrides:JSON.stringify(Object.fromEntries(windows))},
+                undefined,available,'modelContextOverrides');
+            }
             return { ...provider, fields };
           }),
         }));
