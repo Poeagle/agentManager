@@ -28,7 +28,7 @@ export function ClaudeProviderEditor({provider,readOnly,onSaved,onCancel,onDirty
   const saved=byModel.get(model),probe=byProbe.get(model);
   const metadata={...saved,...probe};
   return {model,name:probe?.name??saved?.name,metadata,context:probe?.context_window??saved?.contextWindow,
-    images:probe?.input_modalities?.length?probe.input_modalities.includes('image'):metadata.input_modalities?.length?metadata.input_modalities.includes('image'):saved?.supportsImages??null};
+    images:saved?.imageInputOverride??(probe?.input_modalities?.length?probe.input_modalities.includes('image'):saved?.supportsImages??null)};
  });
  const original=provider?fromProvider(provider):empty();
  const rate=provider?.authentication.mode!=='account'&&provider?rateField(provider):undefined;

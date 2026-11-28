@@ -288,6 +288,24 @@ describe('Claude managed providers',()=>{
   fetchMock.mockResolvedValueOnce(new Response('private upstream body',{status:502}));
   await expect(detectClaudeProviderModels({providerId:'gateway'})).rejects.toThrow('502');
  });
+it.each([true, false])('keeps a Claude model image override (%s) when detection disagrees', async supportsImages => {
+  create();
+  create('other');
+  const management = claudeManagement({ id: 'claude', label: 'Claude' } as any);
+  const modalities = supportsImages ? ['text'] : ['text', 'image'];
+  const modelCapabilities = JSON.stringify({ 'claude-a': { input_modalities: modalities } });
+  updateClaudeProvider('gateway', { fields: { modelImageOverrides: JSON.stringify({ 'claude-a': supportsImages }) } });
+  updateClaudeProvider('gateway', { fields: { modelCapabilities } });
+  updateClaudeProvider('other', { fields: { modelCapabilities } });
+  const models = await management.readModelConfigs!();
+  expect(models).toEqual(expect.arrayContaining([
+    expect.objectContaining({ provider: 'gateway', model: 'claude-a', supportsImages, imageInputOverride: supportsImages }),
+    expect.objectContaining({ provider: 'other', model: 'claude-a', supportsImages: !supportsImages, inputModalities: modalities }),
+  ]));
+  updateClaudeProvider('gateway', { fields: { baseUrl: 'https://other.invalid' } });
+  const changed = (await management.readModelConfigs!()).find(model => model.provider === 'gateway' && model.model === 'claude-a');
+  expect(changed?.imageInputOverride).toBeUndefined();
+});
 it('falls back from a Claude prefix to its origin model catalog without naming a vendor',async()=>{
  create();
  const fetchMock=vi.fn(async(url:string)=>url.endsWith('/anthropic/models')

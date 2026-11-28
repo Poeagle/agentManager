@@ -2,7 +2,7 @@ import {useEffect,useMemo,useState} from 'react';
 import {useMutation,useQuery,useQueryClient} from '@tanstack/react-query';
 import {CircleAlert} from 'lucide-react';
 import {api,type AgentManagementState, type AgentModelConfig,type AgentModelMetadata,type AgentProviderState,type DetectedAgentModel} from '../lib/api';
-import {modelCapabilitiesPayload} from './ModelPricing';
+import {modelCapabilitiesPayload,modelImageOverridesPayload} from './ModelPricing';
 import {ProviderModelTable} from './ProviderModelTable';
 
 type ModelOption=Pick<DetectedAgentModel,'model'|'name'>&AgentModelMetadata;
@@ -24,10 +24,10 @@ export function ProviderModelsExpansion({agentId,provider,readOnly,detected,onCh
   return {model,name:observation?.name??model,...metadata,...observation};
   });
  },[catalog,detected,provider.models]);
- const updateState=(state:AgentManagementState)=>{
+ const updateState=async(state:AgentManagementState)=>{
   client.setQueryData(['agent-management',agentId],{state});
   onChanged(state);
-  void Promise.all([
+  await Promise.all([
    client.invalidateQueries({queryKey:['agent-management-list']}),
    client.invalidateQueries({queryKey:['agent-model-configs',agentId]}),
    client.invalidateQueries({queryKey:['agent-model-catalog']}),
@@ -35,20 +35,23 @@ export function ProviderModelsExpansion({agentId,provider,readOnly,detected,onCh
   ]);
  };
  const save=useMutation({mutationFn:async(patches:ModelPatch[])=>{
-  const configs=await api.agentManagement.modelConfigs(agentId);
-  const byModel=new Map(configs.models.map(model=>[model.model,model]));
-  const filePatches=patches.filter(patch=>byModel.get(patch.model)?.sourceFile);
+  const activePatches=patches.filter(patch=>selected.includes(patch.model));
+  const nativeCodex=agentId==='codex'&&provider.id==='native';
+  const imageOverrides=nativeCodex?{}:modelImageOverridesPayload(activePatches);
+  const parameterPatches=activePatches.map(({supportsImages,...patch})=>nativeCodex?{...patch,supportsImages}:patch);
+  const hasParameters=(patch:ModelPatch)=>patch.contextWindow!==undefined||patch.maxContextWindow!==undefined||
+    patch.effectiveContextWindowPercent!==undefined||patch.supportsImages!==undefined;
+  const settings=parameterPatches.filter(hasParameters);
+  const configs=settings.length?(await api.agentManagement.modelConfigs(agentId)).models:[];
+  const filePatches=settings.filter(patch=>configs.some(config=>
+    config.provider===patch.provider&&config.model===patch.model&&config.sourceFile));
   if(filePatches.length)await api.agentManagement.updateModelConfigs(agentId,filePatches);
-  const capabilityPatches=patches.filter(patch=>!byModel.get(patch.model)?.sourceFile);
-  const capabilities=options.map(model=>{
-   const patch=capabilityPatches.find(item=>item.model===model.model);
-   return {...model,
-    ...(patch?.contextWindow!==undefined?{context_window:patch.contextWindow??undefined}:{}),
-    ...(patch?.supportsImages!==undefined?(patch.supportsImages===null?{input_modalities:undefined}:{input_modalities:patch.supportsImages?['text','image']:['text']}):{}),
-   };
-  });
-  const result=await api.agentManagement.updateProvider(agentId,provider.id,{fields:{models:selected,defaultModel:defaultModel||selected[0]||'',...modelCapabilitiesPayload(capabilities)}});
-  updateState(result.state);setDirty(false);
+  const observations=detected.filter(model=>selected.includes(model.model));
+  const capabilities=[...observations,...settings.flatMap(patch=>patch.contextWindow==null||filePatches.includes(patch)?[]:
+    [{...observations.find(model=>model.model===patch.model),model:patch.model,context_window:patch.contextWindow}])];
+  const result=await api.agentManagement.updateProvider(agentId,provider.id,{fields:{models:selected,defaultModel:defaultModel||selected[0]||'',
+    ...modelCapabilitiesPayload(capabilities),...imageOverrides}});
+  await updateState(result.state);setDirty(false);
  }});
  const busy=save.isPending;
  return <div className="provider-model-expansion">

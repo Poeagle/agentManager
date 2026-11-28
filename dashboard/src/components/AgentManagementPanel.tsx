@@ -5,7 +5,7 @@ import {ProviderDeleteDialog} from './ProviderDeleteDialog';
 import {AgentModelInformation} from './AgentModelInformation';
 import {ProviderModelsExpansion} from './ProviderModelsExpansion';
 import {ModelCatalogTable,ProviderModelActions} from './ModelCatalogTable';
-import {modelCapabilitiesPayload} from './ModelPricing';
+import {modelCapabilitiesPayload,modelImageOverridesPayload} from './ModelPricing';
 import {ProviderAdvancedSettings,ProviderConnectionFields} from './ProviderConnectionFields';
 import {useProviderUsage} from '../lib/use-provider-usage';
 import {CodexAccountModelExpansion,CodexAccountProvider,useCodexAccountQuota} from './CodexAccountProvider';
@@ -647,6 +647,8 @@ function ProviderEditor({
   const [selectedModels, setSelectedModels] = useState<string[]>(
     provider.models,
   );
+  const modelConfigs=useQuery({queryKey:['agent-model-configs',agentId,provider.id],
+    queryFn:()=>api.agentManagement.modelConfigs(agentId),enabled:provider.id!=='native',retry:false});
   const [detectedModelPatches,setDetectedModelPatches]=useState<Record<string,{contextWindow?:number|null;supportsImages?:boolean|null}>>({});
   const rateOnly = rateChanged && !saveApiKey && displayName.trim()===provider.name &&
     JSON.stringify(selectedModels)===JSON.stringify(provider.models) &&
@@ -761,8 +763,7 @@ function ProviderEditor({
       const edited=new Map(patches?.map(patch=>[patch.model,patch]));
       const observations=discovery.models.map(model=>{
         const patch=edited.get(model.model);
-        return {...model,context_window:patch?.contextWindow===undefined?model.context_window:patch.contextWindow,
-          input_modalities:patch?.supportsImages===undefined?model.input_modalities:patch.supportsImages===null?[]:patch.supportsImages?['image']:[]};
+        return {...model,context_window:patch?.contextWindow===undefined?model.context_window:patch.contextWindow};
       });
       const detectedProtocol=(discovery as {protocol?:'responses'|'chat_completions'}).protocol;
       const result=await api.agentManagement.updateProviderStream(agentId, provider.id, {
@@ -786,7 +787,7 @@ function ProviderEditor({
                     : splitLines(fields[field.key] || "")
                   : fields[field.key] || "",
           ]),
-        ),...modelCapabilitiesPayload(observations),...(detectedProtocol?{protocol:detectedProtocol}:{}),...(rateChanged?{providerRateMultiplier:rate}:{})},
+        ),...modelCapabilitiesPayload(observations),...modelImageOverridesPayload(patches??[]),...(detectedProtocol?{protocol:detectedProtocol}:{}),...(rateChanged?{providerRateMultiplier:rate}:{})},
       }, recordEngineProgress);
       return {provider:result.provider,state:undefined,nextModels,nextDefault};
     },
@@ -794,8 +795,9 @@ function ProviderEditor({
       if (updated) queryClient.setQueryData(["agent-provider", agentId, provider.id], updated);
       if (state) queryClient.setQueryData(["agent-management", agentId], {state});
       else void queryClient.invalidateQueries({queryKey:["agent-management", agentId]});
+      void queryClient.invalidateQueries({queryKey:['agent-model-configs',agentId]});
       if (rateChanged) {
-        for (const key of ['agent-model-configs','agent-model-catalog','conversation-usage-intervals','conversation-metadata-details']) {
+        for (const key of ['agent-model-catalog','conversation-usage-intervals','conversation-metadata-details']) {
           void queryClient.invalidateQueries({queryKey:[key]});
         }
       }
@@ -967,7 +969,17 @@ function ProviderEditor({
   useEffect(() => { onBusyChange(busy); }, [busy, onBusyChange]);
   const detected = detect.data?.endpoint===fields.baseUrl?detect.data?.models??[]:[];
   const displayedProtocol=(detect.data as {protocol?:'responses'|'chat_completions'}|undefined)?.protocol;
-  const detectedRows=detected.map(model=>({model:model.model,name:model.name,metadata:model,context:detectedModelPatches[model.model]?.contextWindow??model.context_window,images:detectedModelPatches[model.model]?.supportsImages??(model.input_modalities?.length?model.input_modalities.includes('image'):null)}));
+  const savedModels=fields.baseUrl===initialFields.baseUrl
+    ?modelConfigs.data?.models.filter(model=>model.provider===provider.id):undefined;
+  const detectedRows=detected.map(model=>{
+    const saved=savedModels?.find(config=>config.model===model.model);
+    const legacyOverride=saved?.sourceFile&&saved.input_modalities?.length&&
+      saved.supportsImages!==saved.input_modalities.includes('image')?saved.supportsImages:undefined;
+    return {model:model.model,name:model.name,metadata:model,
+      context:detectedModelPatches[model.model]?.contextWindow??model.context_window,
+      images:detectedModelPatches[model.model]?.supportsImages??saved?.imageInputOverride??legacyOverride
+        ??(model.input_modalities?.length?model.input_modalities.includes('image'):null)};
+  });
   const files = (liveProvider.configFiles||[]).filter(file=>file.exists&&file.writable!==false&&!file.sensitive);
   return (
     <div className="agent-management-provider-detail provider-editor">

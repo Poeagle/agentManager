@@ -293,3 +293,61 @@ it('discards detected models whenever the endpoint or key changes, including lat
  vi.mocked(api.agentManagement.detectProvider).mockResolvedValueOnce({protocol:'responses',models:[{model:'fresh',name:'Fresh',description:'',efforts:[],defaultEffort:''}]});await waitFor(()=>expect(dialog.getByRole('button',{name:/探测.*模型/})).toBeEnabled());fireEvent.click(dialog.getByRole('button',{name:/探测.*模型/}));expect((await screen.findAllByText('Fresh')).length).toBeGreaterThan(0);expect(screen.getAllByRole('button',{name:'添加 Provider'}).at(-1)).toBeEnabled();
  fireEvent.change(screen.getByLabelText('API Key'),{target:{value:'another-fixture'}});expect(screen.queryByText('Fresh')).toBeNull();expect(screen.getAllByRole('button',{name:'添加 Provider'}).at(-1)).toBeDisabled();
 });
+
+it.each([true, false])('shows a saved Provider image setting (%s) after reloading despite conflicting catalog metadata', async supportsImages => {
+ configs[0] = { ...configs[0], supportsImages: !supportsImages, inputModalities: supportsImages ? ['text'] : ['text', 'image'] };
+ const observed = configs[0].inputModalities;
+ vi.mocked(api.agentManagement.modelCatalog).mockResolvedValue({ models: [{
+  vendor: 'DeepSeek', model: 'model-a', providers: [provider.name], input_modalities: observed,
+ }] });
+ const otherProvider = { ...configs[0], provider: 'other' };
+ configs.push(otherProvider);
+ const updateProvider = vi.mocked(api.agentManagement.updateProvider).getMockImplementation()!;
+ vi.mocked(api.agentManagement.updateProvider).mockImplementation(async (agentId, providerId, update) => {
+  const overrides = JSON.parse(String(update.fields?.modelImageOverrides));
+  configs = configs.map(config => config.provider === providerId && Object.hasOwn(overrides, config.model)
+   ? { ...config, imageInputOverride: overrides[config.model], supportsImages: overrides[config.model] }
+   : config);
+  return updateProvider(agentId, providerId, update);
+ });
+ const view = mount();
+ const expand = async () => {
+  fireEvent.click(await screen.findByRole('button', { name: /展开Provider Fixture API 的模型/ }));
+  const table = await screen.findByRole('table', { name: 'Provider 模型' });
+  return within(await within(table).findByRole('row', { name: /model-a/ }));
+ };
+ const row = await expand();
+ fireEvent.click(row.getByRole('button', { name: '编辑' }));
+ const input = row.getByRole('checkbox', { name: 'model-a 图片输入' });
+ fireEvent.click(input);
+ fireEvent.click(row.getByRole('button', { name: '保存并重启' }));
+ await waitFor(() => expect(api.agentManagement.updateProvider).toHaveBeenCalledWith('codex', 'fixture', {
+  fields: { models: ['model-a', 'model-b'], defaultModel: 'model-a', modelImageOverrides: JSON.stringify({ 'model-a': supportsImages }) },
+ }));
+ expect(configs.at(-1)).toEqual(otherProvider);
+ expect(api.agentManagement.updateModelConfigs).not.toHaveBeenCalled();
+ view.unmount();
+ client.clear();
+ mount();
+ expect((await expand()).getByRole('cell', { name: supportsImages ? '支持' : '不支持', exact: true })).toBeVisible();
+ vi.mocked(api.agentManagement.detectProvider).mockResolvedValue({ protocol: 'responses', models: provider.models.map(model => ({
+  model, name: model, description: '', efforts: [], defaultEffort: '', input_modalities: observed,
+ })) });
+ fireEvent.click(screen.getByRole('button', { name: '探测 Fixture API 模型' }));
+ const dialog = await screen.findByRole('dialog', { name: '编辑 Provider · Fixture API' });
+ const image = await within(dialog).findByRole('checkbox', { name: 'model-a 图片输入' });
+ expect(image).toHaveProperty('checked', supportsImages);
+});
+
+it('saves the probe editor image setting separately from observed modalities', async () => {
+ mount();
+ fireEvent.click(await screen.findByRole('button', { name: '探测 Fixture API 模型' }));
+ const dialog = within(await screen.findByRole('dialog', { name: '编辑 Provider · Fixture API' }));
+ fireEvent.click(await dialog.findByRole('checkbox', { name: 'model-a 图片输入' }));
+ fireEvent.click(dialog.getByRole('button', { name: '保存模型参数' }));
+ await waitFor(() => expect(api.agentManagement.updateProviderStream).toHaveBeenCalledWith('codex', 'fixture', expect.objectContaining({
+  fields: expect.objectContaining({ modelImageOverrides: JSON.stringify({ 'model-a': true }) }),
+ }), expect.any(Function)));
+ const fields = vi.mocked(api.agentManagement.updateProviderStream).mock.lastCall?.[2].fields;
+ expect(JSON.parse(String(fields?.modelCapabilities))['model-a'].input_modalities).toEqual(['text']);
+});

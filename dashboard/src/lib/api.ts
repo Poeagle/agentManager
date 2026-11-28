@@ -314,6 +314,7 @@ export interface AgentModelConfig extends AgentModelMetadata {
   effectiveContextWindowPercent: number | null;
   inputModalities: string[];
   supportsImages: boolean | null;
+  imageInputOverride?: boolean;
   sourceFile: string | null;
 }
 

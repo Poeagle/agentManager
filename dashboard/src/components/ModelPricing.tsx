@@ -38,6 +38,11 @@ export function modelCapabilitiesPayload(models:Array<AgentModelMetadata & {mode
   return rows.length?{modelCapabilities:JSON.stringify(Object.fromEntries(rows))}:{};
 }
 
+export function modelImageOverridesPayload(patches: Array<{model: string; supportsImages?: boolean | null}>): Record<string, string> {
+  const entries = patches.flatMap(({ model, supportsImages }) => typeof supportsImages === 'boolean' ? [[model, supportsImages]] : []);
+  return entries.length ? { modelImageOverrides: JSON.stringify(Object.fromEntries(entries)) } : {};
+}
+
 export function modelImageLabel(inputs?:string[]) {
   return inputs?.length?inputs.includes('image')?'支持':'不支持':'未提供';
 }

@@ -14,7 +14,7 @@ import type {
 import { environmentUserOverride } from '../environment-access.js';
 import { readManagedEnvironment, updateManagedEnvironment } from '../environment-store.js';
 import {detectedModelMetadata,providerRateFields,providerModelMetadata,saveModelRates} from '../provider-pricing.js';
-import {saveModelCapabilities} from '../model-capabilities.js';
+import {saveModelImageOverrides,saveModelCapabilities} from '../model-capabilities.js';
 import type {AgentModelMetadata} from '../types.js';
 
 const ID_RE = /^[a-z][a-z0-9_.-]{0,63}$/;
@@ -350,6 +350,7 @@ export function updateNativeClaudeProvider(input: AgentProviderInput): void {
       {
         id:'anthropic',name:'Anthropic',kind:'official',enabled:true,
         fields:validateFields({baseUrl,models,defaultModel,adaptiveThinking,contextWindow,maxOutputTokens,...optionalFields,
+          ...(input.fields?.modelImageOverrides!==undefined?{modelImageOverrides:input.fields.modelImageOverrides}:{}),
           ...(input.fields?.modelCapabilities!==undefined?{modelCapabilities:input.fields.modelCapabilities}:{}),
           ...(input.fields?.modelRateMultipliers!==undefined?{modelRateMultipliers:input.fields.modelRateMultipliers}:{}),
           ...(input.fields?.providerRateMultiplier!==undefined?{providerRateMultiplier:input.fields.providerRateMultiplier}:{})},
@@ -483,6 +484,7 @@ function validateFields(
     }
   }
   saveModelCapabilities(next,current?.fields,fields?.modelCapabilities);
+  saveModelImageOverrides(next,current?.fields,fields?.modelImageOverrides);
   saveModelRates(next,current?.fields);
   return next;
 }

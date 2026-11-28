@@ -43,3 +43,33 @@ export function saveModelCapabilities(next:StoredProvider['fields'], previous?:S
   delete next.modelCapabilities;
   if (entries.length) next.modelCapabilities = JSON.stringify(Object.fromEntries(entries));
 }
+
+export function storedModelImageOverrides(value: unknown): Record<string, boolean> {
+  if (typeof value !== 'string' || value.length > 64_000) return {};
+  try {
+    return Object.fromEntries(Object.entries(object(JSON.parse(value))).slice(0, 256).filter(
+      (entry): entry is [string, boolean] => entry[0].length <= 200 && typeof entry[1] === 'boolean',
+    ));
+  } catch { return {}; }
+}
+
+export function saveModelImageOverrides(next: StoredProvider['fields'], previous?: StoredProvider['fields'], supplied?: unknown) {
+  const prior = next.baseUrl === previous?.baseUrl ? storedModelImageOverrides(previous?.modelImageOverrides) : {};
+  const combined = { ...prior, ...storedModelImageOverrides(supplied) };
+  const models = Array.isArray(next.models) ? next.models : [];
+  const entries = models.filter(model => Object.hasOwn(combined, model)).map(model => [model, combined[model]]);
+  delete next.modelImageOverrides;
+  if (entries.length) next.modelImageOverrides = JSON.stringify(Object.fromEntries(entries));
+}
+
+export function modelImageOverride(fields: StoredProvider['fields'] | undefined, model: string): boolean | undefined {
+  const overrides = storedModelImageOverrides(fields?.modelImageOverrides);
+  return Object.hasOwn(overrides, model) ? overrides[model] : undefined;
+}
+
+export function applyImageOverride(inputs: unknown, supportsImages: boolean): string[] {
+  const modalities = Array.isArray(inputs)
+    ? inputs.filter((value): value is string => typeof value === 'string' && value !== 'image')
+    : ['text'];
+  return supportsImages ? [...modalities, 'image'] : modalities;
+}

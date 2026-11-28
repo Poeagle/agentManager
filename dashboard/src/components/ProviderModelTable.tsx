@@ -25,15 +25,15 @@ export function ProviderModelTable({agentId,providerId,options,selected,readOnly
   const config=configs.find(m=>m.model===model),option=byModel.get(model);
   const name=option?.name&&option.name!==model?option.name:config?.name||model;
   const metadata=option?.context_window||option?.input_modalities||option?.api_pricing?option:config??option;
-  const context=option?.context_window,inputs=option?.input_modalities;
+  const context=option?.context_window;
+  const inputs=config?.input_modalities??option?.input_modalities;
+  const images=config?.supportsImages??(inputs?.length?inputs.includes('image'):null);
   const editable=config?{...config,
    ...(config.contextWindow==null&&context?{contextWindow:context}:{}),
    ...(config.maxContextWindow==null&&context?{maxContextWindow:context}:{}),
-   ...(config.supportsImages==null&&inputs?.length?{supportsImages:inputs.includes('image')}:{}),...patches[model],
+   supportsImages:images,...patches[model],
   }:undefined;
-  const confirmedImages=metadata?.input_modalities?.length?metadata.input_modalities.includes('image'):undefined;
-  return {model,name,metadata,config:editable,context:editable?.contextWindow??metadata?.context_window,
-    images:inputs?.length?inputs.includes('image'):confirmedImages??editable?.supportsImages??null};
+  return {model,name,metadata,config:editable,context:editable?.contextWindow??metadata?.context_window,images};
  });
  const save=useMutation({mutationFn:()=>onSave(configs.filter(c=>patches[c.model]).map(c=>({provider:c.provider,model:c.model,...patches[c.model]}))),onSuccess:()=>setPatches({})});
  const locked=readOnly||busy||save.isPending;
@@ -59,6 +59,6 @@ export function ProviderModelTable({agentId,providerId,options,selected,readOnly
     {!readOnly&&!editing&&<TableActionButton onClick={()=>setEditing(true)}><Pencil size={12}/>编辑</TableActionButton>}
     {editing&&<><TableActionButton onClick={()=>{setPatches({});setEditing(false);}}><X size={12}/>取消</TableActionButton><TableActionButton onClick={()=>save.mutate()} disabled={locked||!canSave}><Save size={12}/>{save.isPending?'保存中…':'保存并重启'}</TableActionButton></>}
    </TableActions>}/>
-  {editing&&<p className="provider-models-note">上下文和图片能力来自探测结果；保存后重启 Engine 生效。默认模型会随所选模型自动维护。</p>}
+  {editing&&<p className="provider-models-note">手动设置的图片输入优先于探测结果。默认模型会随所选模型自动维护。</p>}
  </form>;
 }

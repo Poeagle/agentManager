@@ -85,6 +85,57 @@ test('shows Agent-specific settings for Codex and Claude', async ({ page }) => {
   await page.screenshot({ path: 'test-results/agent-management-claude.png', fullPage: true });
 });
 
+test('keeps Codex image settings across browser reload and conflicting discovery results', async ({ page }, testInfo) => {
+  const status = await (await page.request.get('/api/auth/status')).json();
+  expect((await page.request.post(status.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
+    data: { username: 'e2e-admin', password: 'test-password' },
+  })).ok()).toBeTruthy();
+  const id = `image-settings-${testInfo.retry}`;
+  const name = 'Image Settings Fixture';
+  const model = 'deepseek-v4-pro';
+  const providers = '/api/agent-management/codex/providers';
+  const capabilities = (enabled: boolean) => JSON.stringify({ [model]: { input_modalities: enabled ? ['text', 'image'] : ['text'] } });
+  const created = await page.request.post(providers, { data: { id, name, enabled: false, fields: {
+    baseUrl: 'https://model-gateway.invalid/v1', models: [model], defaultModel: model, modelCapabilities: capabilities(false),
+  } } });
+  expect(created.ok(), await created.text()).toBeTruthy();
+  try {
+    const { state } = await created.json();
+    const catalogPath = state.providers.find((item: { id: string }) => item.id === id).configFiles
+      .find((file: { path: string }) => file.path.endsWith('/model-catalog.json')).path;
+    await page.goto('/');
+    const expand = async () => {
+      await page.getByTitle('My account').click();
+      await page.getByRole('button', { name: 'Agent 配置' }).click();
+      await page.getByRole('button', { name: `展开Provider ${name} 的模型` }).click();
+      return page.getByRole('table', { name: 'Provider 模型' }).getByRole('row').filter({ hasText: model });
+    };
+    let row = await expand();
+    await expect(row.getByRole('cell', { name: '不支持', exact: true })).toBeVisible();
+    for (const enabled of [true, false]) {
+      await row.getByRole('button', { name: '编辑' }).click();
+      await row.getByRole('checkbox', { name: `${model} 图片输入` }).setChecked(enabled);
+      const saved = page.waitForResponse(response => response.url().endsWith(`${providers}/${id}`) && response.request().method() === 'PUT');
+      await row.getByRole('button', { name: '保存并重启' }).click();
+      expect((await saved).ok()).toBeTruthy();
+      const detected = await page.request.put(`${providers}/${id}`, { data: { fields: { modelCapabilities: capabilities(!enabled) } } });
+      expect(detected.ok(), await detected.text()).toBeTruthy();
+      const catalog = await page.request.post('/api/agent-management/codex/config-file', { data: { path: catalogPath } });
+      expect(catalog.ok(), await catalog.text()).toBeTruthy();
+      const { file } = await catalog.json();
+      expect(JSON.parse(file.content).models).toContainEqual(expect.objectContaining({
+        slug: model, input_modalities: enabled ? ['text', 'image'] : ['text'],
+      }));
+      await page.reload();
+      row = await expand();
+      await expect(row.getByRole('cell', { name: enabled ? '支持' : '不支持', exact: true })).toBeVisible();
+    }
+  } finally {
+    const deleted = await page.request.delete(`${providers}/${id}`);
+    expect(deleted.ok(), await deleted.text()).toBeTruthy();
+  }
+});
+
 function descriptor(id: string, label: string) {
   return { id, label, presentation: { icon: id, color: '#60a5fa' }, capabilities: {} };
 }

@@ -22,7 +22,7 @@ import { expandHome } from '../management-common.js';
 import { managedLaunchCommand, openAgentSecret, readAgentManagement, sealAgentSecret, updateAgentManagement, writeAgentManagement, type StoredProvider } from '../management-store.js';
 import {detectedModelMetadata,providerRateFields,providerModelMetadata,saveModelRates} from '../provider-pricing.js';
 import {refreshStoredProviderBilling} from '../provider-billing.js';
-import {saveModelCapabilities,storedModelCapabilities} from '../model-capabilities.js';
+import {applyImageOverride,modelImageOverride,saveModelCapabilities,saveModelImageOverrides,storedModelImageOverrides} from '../model-capabilities.js';
 import { configuredCodexEngines } from './engine-context.js';
 import { clearManagedCodexRuntimeSocket, managedCodexSocket, managedCodexRuntimeSocket, setManagedCodexRuntimeSocket } from './provider-config.js';
 import {
@@ -156,9 +156,14 @@ async function readModelSettings(providerId:string,fields?:StoredProvider['field
   const byModel=new Map(catalog.map(model=>[model.model,model]));
   return [...new Set([...byModel.keys(),...configured])].map(model=>{
     const details=providerModelMetadata(model,fields?.baseUrl,fields);
-    return {...details,...(byModel.get(model)??{
+    const config=byModel.get(model)??{
       model,provider:providerId,name:model,contextWindow:null,maxContextWindow:null,effectiveContextWindowPercent:null,
-      inputModalities:[],supportsImages:null,sourceFile:null,
+      inputModalities:details.input_modalities??[],supportsImages:details.input_modalities?.length?details.input_modalities.includes('image'):null,sourceFile:null,
+    };
+    const imageInputOverride=modelImageOverride(fields,model);
+    return {...details,...config,...(imageInputOverride===undefined?{}:{
+      imageInputOverride,supportsImages:imageInputOverride,
+      inputModalities:applyImageOverride(byModel.get(model)?.inputModalities??details.input_modalities,imageInputOverride),
     })};
   });
 }
@@ -181,8 +186,7 @@ async function updateModelConfigsForProvider(providerId: string, updates: AgentM
     if (update.supportsImages === null) {
       delete next.input_modalities;
     } else if (update.supportsImages !== undefined) {
-      const modalities = Array.isArray(next.input_modalities) ? next.input_modalities.filter((value): value is string => typeof value === 'string' && value !== 'image') : ['text'];
-      next.input_modalities = update.supportsImages ? [...new Set([...modalities, 'image'])] : modalities;
+      next.input_modalities = applyImageOverride(next.input_modalities, update.supportsImages);
     }
     return next;
   });
@@ -724,6 +728,7 @@ function validateProvider(input: AgentProviderInput, prior?: StoredProvider): St
      (typeof fields.defaultModel!=='string'||fields.defaultModel&&!models.includes(fields.defaultModel)))
     throw Object.assign(Error('默认模型必须来自已选模型'),{statusCode:400});
   saveModelCapabilities(fields,prior?.fields,input.fields?.modelCapabilities);
+  saveModelImageOverrides(fields,prior?.fields,input.fields?.modelImageOverrides);
   saveModelRates(fields,prior?.fields);
   return {
     id,
@@ -832,7 +837,7 @@ function providerStartupLog(codexHome: string): string {
 }
 
 /** Persist provider config into its own CODEX_HOME before a restart. */
-async function writeProviderConfigFile(provider: StoredProvider, detected?:unknown): Promise<void> {
+async function writeProviderConfigFile(provider: StoredProvider, resetImageModels: ReadonlySet<string> = new Set()): Promise<void> {
   const home = providerCodexHome(provider);
   mkdirSync(home, { recursive: true, mode: 0o700 });
   const models = listField(provider, 'models');
@@ -844,13 +849,13 @@ async function writeProviderConfigFile(provider: StoredProvider, detected?:unkno
   const previousModels = new Map((previous?.models || []).flatMap(item =>
     typeof item.slug === 'string' ? [[item.slug, item] as const] : []));
   const instructions = await catalogInstructions();
-  const explicitlyDetected=storedModelCapabilities(detected);
   const modelConfig = (model: string) => {
     const details=providerModelMetadata(model,provider.fields.baseUrl,provider.fields);
     const window=details.context_window??200000;
     // Codex's catalog accepts its native text and image modalities.
     const inputs=details.input_modalities?.includes('image')?['text','image']:['text'];
-    const observed=Object.hasOwn(explicitlyDetected,model)?explicitlyDetected[model]:undefined;
+    const previous=previousModels.get(model);
+    const imageInputOverride=modelImageOverride(provider.fields,model);
     return {
     slug: model, display_name: model, description: `${model} via ${provider.name}`,
     default_reasoning_level: 'medium',
@@ -867,11 +872,10 @@ async function writeProviderConfigFile(provider: StoredProvider, detected?:unkno
     input_modalities: inputs, supports_search_tool: true, supports_image_detail_original: true,
     use_responses_lite: false, tool_mode: null, multi_agent_version: 'v2',
     ...instructions,
-    ...(observed?.context_window?{context_window:observed.context_window,max_context_window:observed.context_window}:{}),
-    ...(observed?.input_modalities?{input_modalities:inputs}:{}),
-    // A saved catalog may contain a user-edited capability. Keep it when a
-    // restart reuses an older detection snapshot.
-    ...previousModels.get(model),
+    // Legacy catalogs can contain manually edited context and modalities.
+    ...previous,
+    ...(resetImageModels.has(model)?{input_modalities:inputs}:{}),
+    ...(imageInputOverride===undefined?{}:{input_modalities:applyImageOverride(previous?.input_modalities??inputs,imageInputOverride)}),
     };
   };
   await writeFile(catalogPath, JSON.stringify({
@@ -1297,17 +1301,23 @@ export function codexManagement(descriptor: AgentDescriptor): AgentManagementPor
         return inspect(false);
       }
       let updated: StoredProvider | undefined;
+      const resetImageModels = new Set<string>();
       report?.({ stage: 'validate', message: '校验 Provider 配置', progress: 10 });
       updateAgentManagement('codex', current => {
         const prior = current.providers.find(item => item.id === providerId);
         if (!prior) throw Object.assign(Error('原生 Provider 只能在 Codex config.toml 中编辑'), { statusCode: 409 });
         updated = validateProvider({ ...input, id: providerId }, prior);
+        if (updated.fields.baseUrl !== prior.fields.baseUrl) {
+          for (const model of Object.keys(storedModelImageOverrides(prior.fields.modelImageOverrides))) resetImageModels.add(model);
+        }
         return { ...current, providers: current.providers.map(item => item.id === providerId ? updated! : item) };
       });
       saveProviderApiKey(providerId, input.apiKey);
-      if (updated?.enabled) {
+      if (updated && (updated.enabled || input.fields?.modelImageOverrides !== undefined || resetImageModels.size)) {
         report?.({ stage: 'save', message: '写入 Provider 配置与模型目录', progress: 25 });
-        await writeProviderConfigFile(updated,input.fields?.modelCapabilities);
+        await writeProviderConfigFile(updated, resetImageModels);
+      }
+      if (updated?.enabled) {
         report?.({ stage: 'stop', message: '停止现有 Provider Engine', progress: 35 });
         await stopProvider(providerId);
         await startProvider(updated, progress => report?.({ ...progress, progress: 35 + progress.progress * 0.65 }));
@@ -1432,8 +1442,8 @@ export function codexManagement(descriptor: AgentDescriptor): AgentManagementPor
       const grouped = new Map<string, AgentModelConfigUpdate[]>();
       const available = await Promise.all([
         readModelConfigsForProvider('native').catch(() => []),
-        ...configuredCodexEngines().flatMap(engine => engine.provider
-          ? [readModelConfigsForProvider(engine.provider).catch(() => [])] : []),
+        ...readAgentManagement('codex').providers.filter(provider=>provider.id!=='native').map(provider=>
+          readModelConfigsForProvider(provider.id).catch(() => [])),
       ]);
       const all = available.flat();
       const providerIdFor = (config: AgentModelConfig) => config.provider || 'native';
@@ -1445,7 +1455,24 @@ export function codexManagement(descriptor: AgentDescriptor): AgentManagementPor
         const providerId = providerIdFor(config);
         grouped.set(providerId, [...(grouped.get(providerId) || []), update]);
       }
-      for (const [providerId, values] of grouped) await updateModelConfigsForProvider(providerId, values);
+      for (const [providerId, values] of grouped) {
+        await updateModelConfigsForProvider(providerId, values);
+        const imageUpdates = values.filter(update => update.supportsImages !== undefined);
+        if (providerId === 'native' || !imageUpdates.length) continue;
+        updateAgentManagement('codex', current => ({
+          ...current, providers: current.providers.map(provider => {
+            if (provider.id !== providerId) return provider;
+            const overrides = new Map(Object.entries(storedModelImageOverrides(provider.fields.modelImageOverrides)));
+            for (const update of imageUpdates) {
+              if (typeof update.supportsImages === 'boolean') overrides.set(update.model, update.supportsImages);
+              else overrides.delete(update.model);
+            }
+            const fields = { ...provider.fields };
+            saveModelImageOverrides(fields, { ...fields, modelImageOverrides: JSON.stringify(Object.fromEntries(overrides)) });
+            return { ...provider, fields };
+          }),
+        }));
+      }
       const providers=readAgentManagement('codex').providers;
       return (await Promise.all([readModelSettings('native'),...providers.map(provider=>readModelSettings(provider.id,provider.fields))])).flat();
     },

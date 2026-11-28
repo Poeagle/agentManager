@@ -19,7 +19,13 @@ mkdirSync(fakeHome, { recursive: true });
 mkdirSync(fixtureBin, { recursive: true });
 // Reload verifies the installed client version before attaching the fake TUI.
 // The browser suite supplies that version without launching an installed CLI.
-writeFileSync(join(fixtureBin,'codex'), '#!/bin/sh\n[ "$1" = "--version" ] || exit 1\nprintf "codex-cli 0.167.0\\n"\n', {mode:0o700});
+writeFileSync(join(fixtureBin, 'codex'), `#!/bin/sh
+case "$*" in
+  --version) echo 'codex-cli 0.167.0' ;;
+  'debug models --bundled') echo '{"models":[{"model_messages":{"instructions_template":"Fixture instructions"}}]}' ;;
+  *) exit 1 ;;
+esac
+`, {mode:0o700});
 for (const projectPath of projectPaths) mkdirSync(projectPath, { recursive: true });
 // Prevent zsh's first-run wizard from consuming the first terminal keystroke
 // in browser tests that exercise draft input.
