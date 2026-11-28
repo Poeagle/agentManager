@@ -8,13 +8,13 @@ import {
 
 afterEach(() => vi.unstubAllGlobals());
 
-it('normalizes provider URLs and detects a Chat Completions-only gateway without generating output', async () => {
+it('normalizes provider URLs and falls back when Responses cannot generate', async () => {
   expect(providerApiUrl('https://gateway.example/v1/chat/completions', 'models'))
     .toBe('https://gateway.example/v1/models');
   const fetchMock = vi.fn()
     .mockResolvedValueOnce(Response.json({ data: [{ id: 'deepseek-v4.1-flash' }] }))
-    .mockResolvedValueOnce(new Response('not found', { status: 404 }))
-    .mockResolvedValueOnce(new Response(null, { status: 405 }));
+    .mockResolvedValueOnce(Response.json({ error: { message: 'upstream unavailable' } }, { status: 502 }))
+    .mockResolvedValueOnce(Response.json({ choices: [{ message: { content: 'OK' } }] }));
   vi.stubGlobal('fetch', fetchMock);
 
   const result = await detectProviderProtocol('https://gateway.example/v1', 'fixture-key');
@@ -26,8 +26,11 @@ it('normalizes provider URLs and detects a Chat Completions-only gateway without
     'https://gateway.example/v1/responses',
     'https://gateway.example/v1/chat/completions',
   ]);
-  expect(fetchMock.mock.calls.slice(1).map(([, options]) => options?.method)).toEqual(['OPTIONS', 'OPTIONS']);
-  expect(fetchMock.mock.calls.slice(1).every(([, options]) => !options?.body)).toBe(true);
+  expect(fetchMock.mock.calls.slice(1).map(([, options]) => options?.method)).toEqual(['POST', 'POST']);
+  expect(fetchMock.mock.calls.slice(1).map(([, options]) => JSON.parse(String(options?.body)))).toEqual([
+    { model: 'deepseek-v4.1-flash', input: 'Reply with OK.', max_output_tokens: 8, stream: false },
+    { model: 'deepseek-v4.1-flash', messages: [{ role: 'user', content: 'Reply with OK.' }], max_tokens: 8, stream: false },
+  ]);
 });
 
 it('reports a bounded upstream authentication code when model discovery is rejected', async () => {
@@ -39,7 +42,7 @@ it('reports a bounded upstream authentication code when model discovery is rejec
     .rejects.toThrow('模型探测失败 (403: qq_bind_required)');
 });
 
-it('preserves a Chat Completions authentication error when the other protocol is absent', async () => {
+it('reports a denied generation probe without claiming that the API key is invalid', async () => {
   const fetchMock = vi.fn()
     .mockResolvedValueOnce(Response.json({ data: [{ id: 'model-a' }] }))
     .mockResolvedValueOnce(new Response('not found', { status: 404 }))
@@ -49,7 +52,7 @@ it('preserves a Chat Completions authentication error when the other protocol is
   vi.stubGlobal('fetch', fetchMock);
 
   await expect(detectProviderProtocol('https://gateway.example/v1', 'fixture-key'))
-    .rejects.toThrow('上游认证失败 (403: qq_bind_required)');
+    .rejects.toThrow('模型请求被上游拒绝 (403: qq_bind_required)');
 });
 
 it('lowers Responses instructions, messages, tools and generation settings to Chat Completions', () => {

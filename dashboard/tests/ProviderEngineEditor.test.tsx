@@ -17,7 +17,7 @@ beforeEach(()=>{
  vi.mocked(api.agentManagement.modelCatalog).mockImplementation(async()=>({models:provider.models.map(model=>({vendor:'OpenAI',model,providers:[provider.name],context_window:200000,api_pricing:{currency:'USD',source:'official',reference_only:true,bands:[{rates:{input:2,cached:0.2,output:8}}]}}))}));
  vi.mocked(api.agentManagement.updateModelConfigs).mockImplementation(async(_id,patches)=>{configs=configs.map(c=>({...c,...patches.find(p=>p.model===c.model)}));return {models:configs};});
  vi.mocked(api.agentManagement.detectModels).mockResolvedValue({models:['model-a','model-b'].map(model=>({model,name:model,description:'',efforts:[],defaultEffort:'',context_window:200000,input_modalities:['text']}))});
- vi.mocked(api.agentManagement.detectProvider).mockResolvedValue({protocol:'responses',models:['model-a','model-b'].map(model=>({model,name:model,description:'',efforts:[],defaultEffort:'',context_window:200000,input_modalities:['text']}))});
+ vi.mocked(api.agentManagement.detectProvider).mockReset().mockResolvedValue({protocol:'responses',models:['model-a','model-b'].map(model=>({model,name:model,description:'',efforts:[],defaultEffort:'',context_window:200000,input_modalities:['text']}))});
  vi.mocked(api.agentManagement.updateProvider).mockImplementation(async(_agentId,_providerId,input)=>{provider={...provider,models:input.fields?.models as string[]??provider.models,defaultModel:String(input.fields?.defaultModel??provider.defaultModel),fields:provider.fields.map(field=>({...field,value:input.fields?.[field.key]??field.value}))};state={...state,providers:[provider]};return {state} as any;});
  vi.mocked(api.agentManagement.updateProviderStream).mockImplementation(async(_id,_p,input)=>{provider={...provider,models:input.fields?.models as string[]||provider.models,fields:provider.fields.map(f=>({...f,value:input.fields?.[f.key]??f.value}))};state={...state,providers:[provider]};return {provider,state};});
  vi.mocked(api.codexEnvironments.management).mockResolvedValue({environments:[],users:[]});vi.mocked(api.codexEnvironments.usage).mockResolvedValue({tabs:[],busy:false,verified:true});
@@ -179,7 +179,8 @@ it('does not save changed connection details if model detection fails',async()=>
  expect(await within(dialog).findByRole('alert')).toHaveTextContent('Provider 探测失败');expect(api.agentManagement.updateProviderStream).not.toHaveBeenCalled();
 });
 it('probes a Provider from the list in its editable model catalog',async()=>{
- vi.mocked(api.agentManagement.detectProvider).mockResolvedValueOnce({protocol:'chat_completions',models:[{model:'model-a',name:'Model A',description:'',efforts:[],defaultEffort:'',context_window:300000},{model:'new-model',name:'New',description:'',efforts:[],defaultEffort:'',context_window:500000}]});
+ const freshCatalog={protocol:'chat_completions' as const,models:[{model:'model-a',name:'Model A',description:'',efforts:[],defaultEffort:'',context_window:300000},{model:'new-model',name:'New',description:'',efforts:[],defaultEffort:'',context_window:500000}]};
+ vi.mocked(api.agentManagement.detectProvider).mockResolvedValue(freshCatalog);
  mount();fireEvent.click(await screen.findByRole('button',{name:/展开Provider Fixture API 的模型/}));
  const row=within(await screen.findByRole('table',{name:'Agent Provider'})).getByRole('row',{name:/Fixture API/});
  fireEvent.click(within(row).getByRole('button',{name:'探测 Fixture API 模型'}));
@@ -187,11 +188,12 @@ it('probes a Provider from the list in its editable model catalog',async()=>{
  const table=await within(dialog).findByRole('table',{name:'Provider 模型'});
  await within(table).findByRole('checkbox',{name:'启用 model-a'});
  expect(within(table).getByRole('checkbox',{name:'启用 model-a'})).toBeChecked();
- expect(within(table).getByRole('checkbox',{name:'启用 new-model'})).not.toBeChecked();
+ expect(within(table).getByRole('checkbox',{name:'启用 new-model'})).toBeChecked();
  expect(within(dialog).getByText(/OpenAI Chat Completions/)).toBeInTheDocument();
  expect(within(table).getByRole('spinbutton',{name:'model-a 上下文长度'})).toBeInTheDocument();
  expect(api.agentManagement.detectProvider).toHaveBeenCalledWith('codex',{providerId:'fixture',endpoint:'https://fixture.invalid/v1',apiKey:undefined});
  expect(api.agentManagement.updateProvider).not.toHaveBeenCalled();
+ await waitFor(()=>expect(api.agentManagement.updateProviderStream).toHaveBeenCalledWith('codex','fixture',expect.objectContaining({fields:expect.objectContaining({models:['model-a','new-model']})}),expect.any(Function)));
 });
 it('shows the rate read-only and saves a rate-only edit while the Engine is busy',async()=>{
  provider={...provider,fields:[...provider.fields,{key:'providerRateMultiplier',label:'Provider 计费倍率',type:'text',value:'1.2'}]};state={...state,providers:[provider]};
@@ -212,11 +214,13 @@ it('shows the rate read-only and saves a rate-only edit while the Engine is busy
 });
 it('saves model parameter edits together with a changed provider rate',async()=>{
  provider={...provider,fields:[...provider.fields,{key:'providerRateMultiplier',label:'Provider 计费倍率',type:'text',value:'1.2'}]};state={...state,providers:[provider]};
+ vi.mocked(api.agentManagement.detectProvider).mockResolvedValueOnce({protocol:'responses',models:['model-a','model-b'].map(model=>({model,name:model,description:'',efforts:[],defaultEffort:'',context_window:200000,input_modalities:['text']}))});
  const dialog=await open();
  fireEvent.click(within(dialog).getByRole('button',{name:'探测模型'}));
  const table=await within(dialog).findByRole('table',{name:'Provider 模型'});
  fireEvent.change(within(table).getByRole('spinbutton',{name:'model-a 上下文长度'}),{target:{value:'300000'}});
  fireEvent.change(within(dialog).getByRole('textbox',{name:'Provider 计费倍率'}),{target:{value:'1.5'}});
+ expect(api.agentManagement.updateProviderStream).not.toHaveBeenCalled();
  fireEvent.click(within(dialog).getByRole('button',{name:'保存模型参数'}));
  await waitFor(()=>expect(api.agentManagement.updateProviderStream).toHaveBeenCalledWith('codex','fixture',expect.objectContaining({
   fields:expect.objectContaining({providerRateMultiplier:'1.5'}),
@@ -234,7 +238,7 @@ it('shows errors from a rejected rate-only save without updating the table',asyn
  expect(screen.getByRole('cell',{name:'1.2×'})).toBeVisible();
  expect(api.agentManagement.updateProviderStream).not.toHaveBeenCalled();
 });
-it('keeps existing selections when discovery has no overlap and leaves them unchanged on probe failure',async()=>{
+it('replaces old model selections with the discovered catalog and preserves it on probe failure',async()=>{
  vi.mocked(api.agentManagement.detectProvider).mockResolvedValueOnce({protocol:'chat_completions',models:[{model:'fresh-a',name:'Fresh A',description:'',efforts:[],defaultEffort:''},{model:'fresh-b',name:'Fresh B',description:'',efforts:[],defaultEffort:''}]});
  mount();fireEvent.click(await screen.findByRole('button',{name:/展开Provider Fixture API 的模型/}));await screen.findByRole('table',{name:'Provider 模型'});
  const providerRow=within(await screen.findByRole('table',{name:'Agent Provider'})).getByRole('row',{name:/Fixture API/});
@@ -242,6 +246,8 @@ it('keeps existing selections when discovery has no overlap and leaves them unch
  const dialog=await screen.findByRole('dialog',{name:'编辑 Provider · Fixture API'});
  const catalog=await within(dialog).findByRole('table',{name:'Provider 模型'});
  await within(catalog).findByRole('checkbox',{name:'启用 fresh-a'});
+ expect(within(catalog).getByRole('checkbox',{name:'启用 fresh-a'})).toBeChecked();
+ expect(within(catalog).getByRole('checkbox',{name:'启用 fresh-b'})).toBeChecked();
  expect(within(catalog).queryByRole('checkbox',{name:'启用 model-a'})).not.toBeInTheDocument();
  expect(api.agentManagement.updateProvider).not.toHaveBeenCalled();
  vi.mocked(api.agentManagement.detectProvider).mockRejectedValueOnce(Error('探测失败'));

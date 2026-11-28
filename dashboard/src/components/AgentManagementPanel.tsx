@@ -900,6 +900,7 @@ function ProviderEditor({
     onMutate:()=>setError(''),
     mutationFn: async () => {
       const endpoint=fields.baseUrl;
+      const savedEndpoint=provider.fields.find(field=>field.key==='baseUrl')?.value;
       const options={
         providerId: provider.id,
         ...((provider.id !== "native" && provider.managed) || (provider.id === "native" && provider.authentication.mode === 'uninitialized')
@@ -912,17 +913,41 @@ function ProviderEditor({
       const result=agentId==='codex'&&(provider.id!=='native'||nativeApi)
         ? await api.agentManagement.detectProvider(agentId,options)
         : await api.agentManagement.detectModels(agentId,options);
-      return {...result,endpoint};
+      return {...result,endpoint,canPersist:provider.id!=='native'&&provider.managed&&endpoint===savedEndpoint&&!saveApiKey};
     },
-    onSuccess: (result) => {
-      const discovered=result.models.map(item=>item.model);
-      const overlap=provider.models.filter(model=>discovered.includes(model));
-      const next=overlap.length?overlap:discovered;
+    onSuccess: async (result) => {
+      const discovered=[...new Set(result.models.map(item=>item.model))];
+      const next=discovered;
       setSelectedModels(next);
       setDetectedModelPatches({});
       setFields(current=>({...current,models:discovered.join('\n'),defaultModel:next.includes(current.defaultModel)?current.defaultModel:next[0]||''}));
       const detectedProtocol=(result as {protocol?:'responses'|'chat_completions'}).protocol;
       if (detectedProtocol) setFields(current=>({...current,protocol:detectedProtocol}));
+      const sameModels=provider.models.length===discovered.length
+        && provider.models.every(model=>discovered.includes(model));
+      const savedProtocol=provider.fields.find(field=>field.key==='protocol')?.value;
+      const sameProtocol=!detectedProtocol||(savedProtocol??'responses')===detectedProtocol;
+      if(result.canPersist&&(!sameModels||!sameProtocol)){
+        const savedDefault=provider.defaultModel||'';
+        const nextDefault=discovered.includes(savedDefault)?savedDefault:discovered[0]||'';
+        beginEngineOperation('正在同步上游模型目录…');
+        try{
+          const updated=await api.agentManagement.updateProviderStream(agentId,provider.id,{
+            fields:{models:discovered,defaultModel:nextDefault,
+              ...modelCapabilitiesPayload(result.models),
+              ...(detectedProtocol?{protocol:detectedProtocol}:{})},
+          },recordEngineProgress);
+          queryClient.setQueryData(['agent-provider',agentId,provider.id],updated.provider);
+          setSaved(true);
+          setSaveApiKey(false);
+          setFields(current=>({...current,defaultModel:nextDefault}));
+          setEngineOperation(current=>({...current,busy:false,success:true,message:'上游模型已更新，Engine 已重启',progress:100}));
+        }catch(failure){
+          const message=failure instanceof Error?failure.message:'同步上游模型失败';
+          setError(message);
+          setEngineOperation(current=>({...current,busy:false,success:false,error:message}));
+        }
+      }
       void queryClient.invalidateQueries({
         queryKey: ["agent-management", agentId],
       });

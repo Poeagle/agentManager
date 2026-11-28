@@ -119,54 +119,62 @@ export async function probeProviderModels(
 async function probeGenerationRoute(
   endpoint: string,
   apiKey: string,
+  model: string,
   protocol: ProviderWireApi,
 ): Promise<boolean> {
   const chat = protocol === 'chat_completions';
   const response = await fetch(providerApiUrl(endpoint, chat ? 'chat/completions' : 'responses'), {
-    method: 'OPTIONS',
+    method: 'POST',
     headers: {
       authorization: `Bearer ${apiKey}`,
+      'content-type': 'application/json',
     },
+    body: JSON.stringify(chat
+      ? { model, messages: [{ role: 'user', content: 'Reply with OK.' }], max_tokens: 8, stream: false }
+      : { model, input: 'Reply with OK.', max_output_tokens: 8, stream: false }),
     redirect: 'error',
-    signal: AbortSignal.timeout(10_000),
+    signal: AbortSignal.timeout(30_000),
   });
-  if ([404, 501].includes(response.status)) return false;
+  if (response.ok) {
+    await response.body?.cancel().catch(() => {});
+    return true;
+  }
   if (response.status === 401 || response.status === 403) {
     const code = await providerErrorCode(response);
-    throw Object.assign(Error(`上游认证失败 (${response.status}${code ? `: ${code}` : ''})`), { statusCode: 502 });
+    throw Object.assign(
+      Error(`模型请求被上游拒绝 (${response.status}${code ? `: ${code}` : ''})`),
+      { statusCode: 502 },
+    );
   }
   await response.body?.cancel().catch(() => {});
-  return response.ok || [400, 405, 422].includes(response.status);
+  return false;
 }
 
-/** Verify the model directory and generation routes without sending model input. */
+/** Verify the model directory and one generation route with a bounded request. */
 export async function detectProviderProtocol(
   endpoint: string,
   apiKey: string,
 ): Promise<AgentProviderDetection> {
   const models = await probeProviderModels(endpoint, apiKey);
   if (!models.length) throw Error('Provider 未返回可用模型，无法确认接口模式');
-  const routes = await Promise.allSettled([
-    probeGenerationRoute(endpoint, apiKey, 'responses'),
-    probeGenerationRoute(endpoint, apiKey, 'chat_completions'),
-  ]);
-  const rejected = routes.filter((result): result is PromiseRejectedResult => result.status === 'rejected');
-  if (rejected.length === routes.length) {
-    const error = rejected[0].reason;
+  const model = models[0].model;
+  let responses = false;
+  try {
+    responses = await probeGenerationRoute(endpoint, apiKey, model, 'responses');
+  } catch (error) {
     if (error && typeof error === 'object' && 'statusCode' in error) throw error;
-    throw Object.assign(Error('无法连接 Provider 的生成接口'), { statusCode: 502 });
   }
-  const responses = routes[0].status === 'fulfilled' && routes[0].value;
-  const chatCompletions = routes[1].status === 'fulfilled' && routes[1].value;
-  if (!responses && !chatCompletions) {
-    const authenticationFailure = rejected.find(result =>
-      result.reason && typeof result.reason === 'object' && 'statusCode' in result.reason,
-    );
-    if (authenticationFailure) throw authenticationFailure.reason;
+  if (!responses) {
+    try {
+      const chatCompletions = await probeGenerationRoute(endpoint, apiKey, model, 'chat_completions');
+      if (chatCompletions) return { protocol: 'chat_completions', models };
+    } catch (error) {
+      if (error && typeof error === 'object' && 'statusCode' in error) throw error;
+    }
     throw Object.assign(
-      Error('该地址提供模型列表，但 Responses 与 Chat Completions 生成接口均不可用'),
+      Error(`模型 ${model} 已列出，但 Responses 与 Chat Completions 均无法完成最小生成请求`),
       { statusCode: 409 },
     );
   }
-  return { protocol: responses ? 'responses' : 'chat_completions', models };
+  return { protocol: 'responses', models };
 }
