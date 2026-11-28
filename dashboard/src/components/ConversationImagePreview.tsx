@@ -3,11 +3,12 @@ import {Download,Loader2,Maximize2,Minimize2,Minus,Plus,Scan} from 'lucide-react
 import {createPortal} from 'react-dom';
 import {Dialog} from './Dialog';
 import {ConversationFilePreview,type ConversationPreviewFile} from './ConversationFilePreview';
+import {ImageExportFormatPicker} from './ImageExportFormatPicker';
 import {exportBlobToLocalFolder} from '../lib/file-export';
-import {imageExportBlob,imageExportName,isSvgImage,type ImageExportFormat} from '../lib/image-export';
+import {imageExportBlob,imageExportFormats,imageExportName,isSvgImage,type ExportableImage,type ImageExportFormat} from '../lib/image-export';
 import './ConversationImagePreview.css';
 
-interface PreviewImage {src:string;name:string;mimeType?:string}
+type PreviewImage=ExportableImage;
 type Selection=({kind:'image'}&PreviewImage)|({kind:'file'}&ConversationPreviewFile);
 const Preview=createContext<{image:(image:PreviewImage)=>void;file:(file:ConversationPreviewFile)=>void;hover:{show:(image:PreviewImage,anchor:HTMLElement)=>void;hide:()=>void}}|null>(null);
 const sidebarWidthKey='conversation-preview-width';
@@ -96,6 +97,8 @@ export function ImagePreview({image,onClose}:{image:PreviewImage;onClose:()=>voi
   const [expandedStage,setExpandedStage]=useState({width:0,height:0});
   const [zoom,setZoom]=useState<number|null>(null),[failed,setFailed]=useState(false);
   const [format,setFormat]=useState<ImageExportFormat>('png'),[exporting,setExporting]=useState(false),[exportError,setExportError]=useState(''),[exportNotice,setExportNotice]=useState('');
+  const formats=useMemo(()=>imageExportFormats(image),[image]);
+  const selectedFormat=formats.some(option=>option.value===format)?format:'png';
   const exportController=useRef<AbortController|null>(null);
   useEffect(()=>()=>exportController.current?.abort(),[]);
   async function download() {
@@ -103,7 +106,7 @@ export function ImagePreview({image,onClose}:{image:PreviewImage;onClose:()=>voi
     const controller=new AbortController();exportController.current=controller;setExporting(true);setExportError('');setExportNotice('');
     try {
       const background=stage.current?getComputedStyle(stage.current).backgroundColor:undefined;
-      const result=await exportBlobToLocalFolder(()=>imageExportBlob(image,format,{signal:controller.signal,background}),imageExportName(image.name,format,image.mimeType|| (isSvgImage(image)?'image/svg+xml':undefined)),{signal:controller.signal});
+      const result=await exportBlobToLocalFolder(()=>imageExportBlob(image,selectedFormat,{signal:controller.signal,background}),imageExportName(image.name,selectedFormat,image.mimeType|| (isSvgImage(image)?'image/svg+xml':undefined)),{signal:controller.signal});
       if(!controller.signal.aborted&&result.kind!=='cancelled')setExportNotice(result.kind==='saved'?'图片已保存':'已开始下载图片');
     }catch(error){if(!controller.signal.aborted)setExportError(error instanceof Error?error.message:'图片下载失败，请重试。');}
     finally{exportController.current=null;if(!controller.signal.aborted)setExporting(false);}
@@ -136,7 +139,7 @@ export function ImagePreview({image,onClose}:{image:PreviewImage;onClose:()=>voi
       <output aria-label="图片缩放比例">{Math.round(scale*100)}%</output>
       <button type="button" disabled={!natural.width||scale>=4} aria-label="放大图片" onClick={()=>setZoom(Math.min(4,scale*1.25))}><Plus size={15}/></button>
       <button type="button" disabled={!natural.width} onClick={()=>setZoom(null)}><Scan size={15}/>适应窗口</button>
-      <label className="conversation-image-export-format"><span className="sr-only">图片下载格式</span><select aria-label="图片下载格式" value={format} disabled={exporting} onChange={event=>{setFormat(event.target.value as ImageExportFormat);setExportNotice('');setExportError('');}}><option value="png">PNG</option><option value="jpeg">JPEG</option><option value="webp">WebP</option>{isSvgImage(image)&&<option value="svg">SVG（矢量）</option>}<option value="original">原图</option></select></label>
+      <ImageExportFormatPicker formats={formats} value={selectedFormat} disabled={exporting} onChange={value=>{setFormat(value);setExportNotice('');setExportError('');}}/>
       <button type="button" aria-label="下载图片" disabled={!natural.width||failed||exporting} onClick={()=>void download()}>{exporting?<Loader2 size={15} className="animate-spin"/>:<Download size={15}/>}下载</button>
     </div>
   );

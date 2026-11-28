@@ -1,5 +1,5 @@
 import {afterEach,describe,expect,it,vi} from 'vitest';
-import {imageExportName,imageExportBlob,isSvgImage} from '../src/lib/image-export';
+import {imageExportName,imageExportBlob,imageExportFormats,isSvgImage} from '../src/lib/image-export';
 
 afterEach(()=>vi.unstubAllGlobals());
 describe('image export',()=>{
@@ -8,8 +8,18 @@ describe('image export',()=>{
     expect(imageExportName('流程.png','webp')).toBe('流程.webp');
     expect(imageExportName('Mermaid 图表','original','image/svg+xml')).toBe('Mermaid 图表.svg');
     expect(imageExportName('asset.dat','original')).toBe('asset.dat');
+    expect(imageExportName('流程.svg','drawio.svg')).toBe('流程.drawio.svg');
     expect(isSvgImage({name:'图表',src:'/api/files/preview?path=/project/flow.svg&project_id=p'})).toBe(true);
     expect(isSvgImage({name:'photo.png',src:'/photo.png'})).toBe(false);
+  });
+  it('only offers editable formats when the preview has Mermaid source',()=>{
+    const raster={name:'photo.png',src:'/photo.png'};
+    const svg={name:'flow.svg',src:'/flow.svg'};
+    const formats=(image:Parameters<typeof imageExportFormats>[0])=>imageExportFormats(image).map(format=>format.value);
+    expect(formats(raster)).toEqual(['png','jpeg','webp','pdf','original']);
+    expect(formats(svg)).toEqual(['png','jpeg','webp','svg','pdf','original']);
+    expect(formats({...svg,mermaidSource:'%% example\nsequenceDiagram\nA->>B: test'})).toEqual(expect.arrayContaining(['drawio','drawio.svg','drawio.png','xml','mmd','excalidraw','vsdx','fodg']));
+    expect(formats({...svg,mermaidSource:'pie\n"A": 1'})).not.toContain('excalidraw');
   });
   it('preserves original bytes, rejects fake raster-to-SVG exports and reports fetch failures',async()=>{
     const original=new Blob(['original pixels'],{type:'image/png'});

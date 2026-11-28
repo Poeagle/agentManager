@@ -13,3 +13,10 @@ diagrams and multiple pages use the upstream viewer.
 
 Official self-hosting instructions:
 https://www.drawio.com/docs/integrations/atlassian/confluence/customise/configure-javascript-viewer-drawio-confluence-server/
+
+Mermaid export also loads unmodified `drawio-elk.min.js` and
+`drawio-mermaid.min.js` from draw.io commit
+`44dc33fb1ec64c9675b4346e667191a4e0de24de`
+(`src/main/webapp/js/elk/` and `src/main/webapp/js/mermaid/`).
+The bundles run with the viewer in a separate, network-blocked iframe only when
+an editable draw.io export is requested.

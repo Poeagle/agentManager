@@ -72,11 +72,15 @@ function intrinsicSvg(svg:string, container:HTMLElement, diagramType:string) {
   }
   return new XMLSerializer().serializeToString(root);
 }
+export function cleanMermaidSource(source: string): string {
+  return source.replace(/^\s*---\r?\n[\s\S]*?\r?\n---\s*\r?\n/,'').replace(/%%\{[\s\S]*?\}%%/g,'');
+}
+
 export function renderMermaid(source:string,dark:boolean):Promise<string> {
   if(source.length>40000)return Promise.reject(Error('图表源码超过 40 KB，请拆成较小的图表。'));
   if(/@\{[^}]*\bimg\s*:|<\s*(?:img|image)\b/i.test(source))return Promise.reject(Error('图表不支持加载外部图片，请使用文字节点。'));
   // Document directives must not override application security or inject CSS.
-  const clean=source.replace(/^\s*---\r?\n[\s\S]*?\r?\n---\s*\r?\n/,'').replace(/%%\{[\s\S]*?\}%%/g,'');
+  const clean=cleanMermaidSource(source);
   const key=JSON.stringify([clean,dark]);const saved=cache.get(key);if(saved)return Promise.resolve(saved);
   const work=queue.catch(()=>{}).then(async()=>{
     const again=cache.get(key);if(again)return again;
