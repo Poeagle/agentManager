@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 
-test('keeps session context collapsed and pinned above paginated messages in injection order', async ({ page }) => {
+test('keeps chat scroll and the editor separate with pinned context and inline knowledge updates', async ({ page }) => {
   const auth = await (await page.request.get('/api/auth/status')).json();
   const login = await page.request.post(auth.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
     data: { username: 'e2e-admin', password: 'test-password' },
@@ -32,9 +32,9 @@ test('keeps session context collapsed and pinned above paginated messages in inj
       '<filesystem><workspace_roots><root>/project</root><root>/another/workspace</root></workspace_roots>' +
       '<permission_profile type="disabled"><file_system type="unrestricted"/></permission_profile></filesystem></environment_context>',
   ].join('\n\n');
-  const message = (id: string, text: string, role = 'user') => JSON.stringify({
+  const message = (id: string, text: string, role = 'user', timestamp = '2026-11-23T08:40:42Z') => JSON.stringify({
     type: 'response_item',
-    timestamp: '2026-11-23T08:40:42Z',
+    timestamp,
     payload: { type: 'message', id, role, content: [{ type: role === 'assistant' ? 'output_text' : 'input_text', text }] },
   });
   const resourceNotice = '<octoally_shared_resources>\n凭据文件：/project/.env\n使用说明。\n</octoally_shared_resources>';
@@ -62,8 +62,16 @@ test('keeps session context collapsed and pinned above paginated messages in inj
     ...Array.from({ length: 50 }, (_, index) => message(`reply-${index}`, `历史回答 ${index + 1}`, 'assistant')),
     message('updated-resource', resourceNotice.replace('使用说明。', '更新后的说明。'), 'developer'),
     message('current-catalog', catalog.replace('Old catalog entry', 'ppt-generator'), 'developer'),
+    message('long-input', '长消息\n' + Array.from({ length: 100 }, (_, index) => `历史内容 ${index + 1}`).join('\n'), 'user'),
+    message('knowledge-input', '请保存这次经验', 'user'),
     JSON.stringify(scheduledInput),
   ].join('\n') + '\n');
+  const change = { scope: 'project', kind: 'memory', id: 'layout', revision: 2, title: '对话布局经验',
+    operation: 'write', published_at: '2026-11-23T08:40:42.500Z' };
+  await page.route(`**/api/knowledge/tabs/${session.id}/changes`, route => route.fulfill({ json: { changes: [change] } }));
+  await page.route(`**/api/knowledge/tabs/${session.id}/changes/project/memory/layout/2`, route => route.fulfill({
+    json: { change, reason: '记录验证结果', before: '旧版本', after: '新版本' },
+  }));
 
   const Database = createRequire(import.meta.url)('../server/node_modules/better-sqlite3');
   const db = new Database(join(root, 'agentmanager.db'));
@@ -94,6 +102,50 @@ test('keeps session context collapsed and pinned above paginated messages in inj
     await expect(panel).toBeHidden();
     await expect(scroll.getByRole('button', { name: /自动信息.*项目规则/ })).toHaveCount(0);
     await expect(scheduled).toBeVisible();
+    const editor = chat.getByRole('textbox', { name: '发送给当前 Agent 的消息' });
+    const update = scroll.getByRole('button', { name: /对话布局经验.*更新记忆/ });
+    const checkUpdateOrder = async () => {
+      const elements = [scroll.getByText('请保存这次经验', { exact: true }), update, scheduled];
+      for (const element of elements) await expect(element).toHaveCount(1);
+      const tops = await Promise.all(elements.map(element => element.evaluate(node => node.getBoundingClientRect().top)));
+      expect(tops[0]).toBeLessThan(tops[1]);
+      expect(tops[1]).toBeLessThan(tops[2]);
+    };
+    const checkComposer = async () => {
+      await scroll.evaluate(element => { element.scrollTop = element.scrollHeight; });
+      const box = (await scroll.boundingBox())!;
+      const composer = (await chat.locator('.session-chat-composer').boundingBox())!;
+      expect(box.y + box.height).toBeLessThanOrEqual(composer.y + 1);
+      const bottom = await scroll.evaluate(element => element.scrollTop);
+      expect(bottom).toBeGreaterThan(0);
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.wheel(0, -200);
+      await expect.poll(() => scroll.evaluate(element => element.scrollTop)).toBeLessThan(bottom);
+      await expect(editor).toBeInViewport();
+      await editor.click();
+      await expect(editor).toBeFocused();
+      await editor.fill('可编辑的草稿');
+      await expect(editor).toHaveText('可编辑的草稿');
+      await editor.fill('');
+    };
+    await checkComposer();
+    await checkUpdateOrder();
+    await update.click();
+    const changeDetails = page.getByRole('dialog', { name: '对话布局经验' });
+    await expect(changeDetails).toContainText('旧版本');
+    await expect(changeDetails).toContainText('新版本');
+    await page.keyboard.press('Escape');
+    const rawButton = page.getByRole('button', { name: '原始终端', exact: true });
+    await rawButton.click();
+    const terminal = page.locator('.session-pane-content .xterm').filter({ visible: true });
+    await expect(terminal).toBeVisible();
+    await expect.poll(() => terminal.evaluate(node => {
+      const pane = node.closest('.session-pane-content')!.getBoundingClientRect();
+      const viewport = node.querySelector('.xterm-viewport')!.getBoundingClientRect();
+      return Math.abs(pane.bottom - viewport.bottom);
+    })).toBeLessThan(24);
+    await page.getByRole('button', { name: '对话', exact: true }).click();
+    await expect(editor).toBeInViewport();
 
     const pinned = (await header.boundingBox())!;
     const reading = (await scroll.boundingBox())!;
@@ -155,6 +207,8 @@ test('keeps session context collapsed and pinned above paginated messages in inj
     await page.reload();
     await expect(header).toBeVisible();
     await expect(panel).toBeHidden();
+    await checkComposer();
+    await checkUpdateOrder();
     await header.click();
     await expect(platformInfo).toHaveCount(1);
     await platformInfo.click();

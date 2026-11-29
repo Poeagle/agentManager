@@ -3,7 +3,7 @@ import type {QuotaHandoffProgress} from '../../../server/src/shared/quota-handof
 import {useConversationNotificationVisibility} from '../lib/use-conversation-notification-visibility';
 import type {ConversationFocus} from '../lib/notifications';
 import {ConversationBatchCard} from './ConversationBatchCard';
-import {SessionKnowledgeCards} from './SessionKnowledgeCards';
+import {knowledgeChangesByNextInput, SessionKnowledgeCards, useSessionKnowledgeChanges} from './SessionKnowledgeCards';
 import {composerKey,loadComposer,saveComposer,emptyComposer,combinedBatch,type ComposerState,type BatchEntry} from '../lib/batch-composer';
 import {
   ConversationStreamCursor,
@@ -49,6 +49,7 @@ import {
 } from "./ConversationInteraction";
 import type { QuestionAttachmentMap } from "./ConversationQuestionEditor";
 import {
+  Fragment,
   memo,
   useCallback,
   useEffect,
@@ -2264,6 +2265,16 @@ export function SessionConversation({
     return {generatedImagesByTurn, duplicateImages};
   }, [displayed]);
   const groups = groupConversationProgress(duplicateImages.size ? displayed.filter(message=>!duplicateImages.has(message.id)) : displayed);
+  const showKnowledgeChanges = active && canRead && !notificationView && !!session.project_id && session.mode === 'session';
+  const { data: knowledgeUpdates } = useSessionKnowledgeChanges(session.id, showKnowledgeChanges);
+  const changesByInput = useMemo(() => showKnowledgeChanges && knowledgeUpdates?.changes.length
+    ? knowledgeChangesByNextInput(knowledgeUpdates.changes, displayed.filter(message =>
+      message.role === 'user' && !isWaitingConversationInput(message) && !automaticConversationContext(message.text)), hasMore)
+    : undefined, [showKnowledgeChanges, knowledgeUpdates, displayed, hasMore]);
+  const knowledgeCards = (nextInput: string | null) => {
+    const changes = changesByInput?.get(nextInput);
+    return changes && <SessionKnowledgeCards tabId={session.id} changes={changes} />;
+  };
   const splitSegments = splitProgressSegments(groups);
   const displayedLastUser=displayed.reduce((index,message,current)=>message.role==='user'&&!isWaitingConversationInput(message)&&!automaticConversationContext(message.text)?current:index,-1);
   const previousSegment=[...displayed.slice(0,Math.max(0,displayedLastUser))].reverse().find(message=>message.role==='assistant'&&message.statistics?.segment)?.statistics?.segment;
@@ -2661,8 +2672,6 @@ export function SessionConversation({
             }}
           >
             <div className={`session-chat-feed${loading && canRead && !groups.length ? " session-chat-feed-loading" : ""}`}>
-              {active && canRead && !notificationView && session.project_id && session.mode === 'session' &&
-                <SessionKnowledgeCards key={session.id} tabId={session.id} />}
               {hasMore && (
                 <button
                   className="session-chat-older"
@@ -2691,6 +2700,12 @@ export function SessionConversation({
                   if (message.phase === 'final' && !message.async_questions?.length) {
                     return bubble(message, false, group.id, notices.length ? notices : undefined);
                   }
+                  const updates = knowledgeCards(message.id);
+                  if (updates) return <Fragment key={group.id}>
+                    {updates}
+                    {bubble(message, false, group.id)}
+                    {notices}
+                  </Fragment>;
                   return notices.length ? <div key={group.id}>
                     {bubble(message,false,group.id)}
                     {notices}
@@ -2794,6 +2809,7 @@ export function SessionConversation({
                   </ProgressSection>
                 );
               })}
+              {knowledgeCards(null)}
               {waitingForText && !showLiveProgress && (!continuingAfterFollowup || sending) && (
                 <div className="session-chat-thinking" role="status">
                   <span aria-hidden="true" className="session-chat-thinking-icon"><AgentIcon session={{agent:sessionAgent(session)}} className="h-[13px] w-[13px]" /></span>
