@@ -371,6 +371,17 @@ describe('native Codex conversation streaming',()=>{
     await createStreamingCodexThread('/project','scheduled prompt',undefined,undefined,'scheduled-client');
     expect(requestParams.find(frame=>frame.method==='turn/start')?.params).toMatchObject({clientUserMessageId:'scheduled-client',input:[{text:'scheduled prompt'}]});
   });
+  it('injects the current Skill directory before input on fresh and existing threads', async () => {
+    const initial = '<octoally_platform_skills>\n## Available platform skills\n- first-skill\n</octoally_platform_skills>';
+    const updated = initial.replace('first-skill', 'ppt-generator');
+    const id = await createStreamingCodexThread('/project','first task',undefined,undefined,undefined,undefined,undefined,initial);
+    await submitStreamingCodexInput(id, 'what skills can I use?', undefined, [], undefined, false, false, updated);
+    await submitStreamingCodexInput(id, 'read a skill', undefined, [], undefined, false, false, updated);
+    const context = requestParams.filter(frame => frame.method === 'thread/inject_items');
+    expect(context.map(frame => frame.params.items[0].content[0].text)).toEqual([initial, updated]);
+    expect(requestParams.indexOf(context[1])).toBeLessThan(requestParams.findIndex(frame => frame.method === 'turn/start' && frame.params.input[0].text === 'what skills can I use?'));
+    expect(submissions.map(turn => turn.input[0].text)).toEqual(['first task', 'what skills can I use?', 'read a skill']);
+  });
   it('passes shared-resource discovery as configuration, never as a human message or extra model turn',async()=>{
     requestParams=[];
     const instructions='<octoally_shared_resources>entry only</octoally_shared_resources>';

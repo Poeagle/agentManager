@@ -39,6 +39,7 @@ test('keeps session context collapsed and pinned above paginated messages in inj
   });
   const resourceNotice = '<octoally_shared_resources>\n凭据文件：/project/.env\n使用说明。\n</octoally_shared_resources>';
   const skillIndex = 'You are in an Agent Manager tab. The platform skill agent-docs covers finding tabs, delegating work, reading progress and returning results. Load /project/agent-docs/SKILL.md only when this task calls for collaboration. The platform supplies the scoped tab credential to the included client automatically.';
+  const catalog = '<octoally_platform_skills>\n## Available platform skills\n- Old catalog entry\n</octoally_platform_skills>';
   const scheduledInput = {
     type: 'event_msg',
     timestamp: '2026-11-23T08:40:43Z',
@@ -56,9 +57,11 @@ test('keeps session context collapsed and pinned above paginated messages in inj
   writeFileSync(join(logDirectory, `rollout-layout-${native}.jsonl`), [
     message('platform-context', `${resourceNotice}\n\n${skillIndex}`, 'developer'),
     message('rules', rules),
+    message('old-catalog', catalog, 'developer'),
     message('duplicate-resource', resourceNotice, 'developer'),
     ...Array.from({ length: 50 }, (_, index) => message(`reply-${index}`, `历史回答 ${index + 1}`, 'assistant')),
     message('updated-resource', resourceNotice.replace('使用说明。', '更新后的说明。'), 'developer'),
+    message('current-catalog', catalog.replace('Old catalog entry', 'ppt-generator'), 'developer'),
     JSON.stringify(scheduledInput),
   ].join('\n') + '\n');
 
@@ -83,7 +86,7 @@ test('keeps session context collapsed and pinned above paginated messages in inj
     await page.goto('/');
 
     const chat = page.getByRole('region', { name: '会话对话' }).filter({ visible: true });
-    const header = chat.getByText('会话上下文 · 5', { exact: true });
+    const header = chat.getByText('会话上下文 · 6', { exact: true });
     const panel = chat.getByRole('list', { name: '已注入的上下文' });
     const scheduled = chat.getByRole('button', { name: /定时任务 每日会话布局与详情弹窗巡检/ });
     const scroll = chat.locator('.session-chat-scroll');
@@ -100,7 +103,7 @@ test('keeps session context collapsed and pinned above paginated messages in inj
     await header.press('Enter');
     await expect(panel).toBeVisible();
     await expect(panel.getByRole('button')).toHaveText([
-      /共享资源/, /agent-docs/, /项目规则/, /运行环境/, /共享资源/,
+      /共享资源/, /agent-docs/, /项目规则/, /运行环境/, /共享资源/, /平台 Skills/,
     ]);
 
     await panel.getByRole('button', { name: /agent-docs/ }).click();
@@ -108,6 +111,12 @@ test('keeps session context collapsed and pinned above paginated messages in inj
     await page.keyboard.press('Escape');
     await panel.getByRole('button', { name: /共享资源/ }).last().click();
     await expect(page.getByRole('dialog', { name: '自动信息 · 共享资源' })).toContainText('更新后的说明。');
+    await page.keyboard.press('Escape');
+
+    await panel.getByRole('button', { name: '平台 Skills', exact: true }).click();
+    const skillDetails = page.getByRole('dialog', { name: '自动信息 · 平台 Skills' });
+    await expect(skillDetails).toContainText('ppt-generator');
+    await expect(skillDetails).not.toContainText('Old catalog entry');
     await page.keyboard.press('Escape');
 
     await panel.getByRole('button', { name: /运行环境/ }).click();

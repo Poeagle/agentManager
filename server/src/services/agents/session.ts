@@ -1,4 +1,5 @@
 import { getDb } from '../../db/index.js';
+import { platformSkillCatalog } from '../platform-skills.js';
 import { agentContext, agentForSession } from './index.js';
 import { canUseSessionEnvironment } from './environment-access.js';
 import type { AgentSession, AgentContext, AgentRuntime } from './types.js';
@@ -18,6 +19,19 @@ export function sessionAgentContext(session: AgentSession, options: Partial<Agen
         ...(actor?{environmentAccess:(environmentId:string)=>canUseSessionEnvironment({...session,agent_environment_id:environmentId},actor)}:{}),
     });
 }
+export async function sessionPlatformSkills(session: AgentSession) {
+    if (!session.created_by_user_id || !(await import('../agent-docs.js')).agentDocsAllowed(session)) return;
+    return platformSkillCatalog(session.created_by_user_id);
+}
+
+export async function sessionPlatformTools(session: AgentSession): Promise<Partial<AgentContext>> {
+    if (!agentForSession(session).launch.supportsPlatformTools) return {};
+    const docs = (await import('../agent-docs.js')).agentDocsLaunch(session);
+    if (!docs) return {};
+    return { platformToolInstructions: docs.instructions, platformToolEnvironment: docs.environment,
+        platformSkillInstructions: await platformSkillCatalog(session.created_by_user_id!) };
+}
+
 export function presentAgentSession(session: AgentSession) { const adapter = agentForSession(session); return { agent: adapter.descriptor, agent_id: adapter.descriptor.id, native_session_id: session.native_session_id ?? adapter.identity.read(session) }; }
 export function sessionAccountLabels() {
     const labels = new Map<string, string | undefined>();

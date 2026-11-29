@@ -1,15 +1,16 @@
 const AGENTS_OPENING = /^# AGENTS\.md instructions(?: for ([^\r\n]+))?\r?\n\s*<INSTRUCTIONS>/;
-const CONTEXT_OPENING = /^<(environment_context|permissions|skills_instructions|task_notification|turn_aborted|octoally_shared_resources|octoally_agent_docs)(?:\s[^>]*)?>/;
+const CONTEXT_OPENING = /^<(environment_context|permissions|skills_instructions|task_notification|turn_aborted|octoally_shared_resources|octoally_agent_docs|octoally_platform_skills)(?:\s[^>]*)?>/;
 const SHARED_RESOURCES_BLOCK = /^<octoally_shared_resources>\n[\s\S]*?\n<\/octoally_shared_resources>(?=\s|$)/;
 const AGENT_DOCS_BLOCK = /^<octoally_agent_docs>\n[\s\S]*?\n<\/octoally_agent_docs>(?=\s|$)/;
 const AGENT_DOCS_PREFIX = 'You are in an Agent Manager tab. The platform skill agent-docs covers finding tabs, delegating work, reading progress and returning results. Load ';
 const AGENT_DOCS_CREDENTIAL_NOTICE = ' The platform supplies the scoped tab credential to the included client automatically.';
-const AGENT_DOCS_SUFFIX = ' only when you need to collaborate or discover built-in skills and your downloaded skills for the current task.' + AGENT_DOCS_CREDENTIAL_NOTICE;
+const AGENT_DOCS_SUFFIX = ' only when this task calls for collaboration.' + AGENT_DOCS_CREDENTIAL_NOTICE;
 const AGENT_DOCS_SUFFIXES = [
   AGENT_DOCS_SUFFIX,
   ' only when you need to collaborate or discover built-in skills for the current task.' + AGENT_DOCS_CREDENTIAL_NOTICE,
-  ' only when this task calls for collaboration.' + AGENT_DOCS_CREDENTIAL_NOTICE,
+  ' only when you need to collaborate or discover built-in skills and your downloaded skills for the current task.' + AGENT_DOCS_CREDENTIAL_NOTICE,
 ];
+const PLATFORM_SKILLS_BLOCK = /^<octoally_platform_skills>\n[\s\S]*?\n<\/octoally_platform_skills>(?=\s|$)/;
 
 export function agentDocsLaunchInstructions(skillPath: string): string {
   return `${AGENT_DOCS_PREFIX}${skillPath}${AGENT_DOCS_SUFFIX}`;
@@ -22,10 +23,10 @@ export function displayablePlatformDeveloperContext(text: string): string {
   const sections: string[] = [];
   let rest = text.trim();
   while (rest) {
-    const shared = SHARED_RESOURCES_BLOCK.exec(rest)?.[0];
-    if (shared) {
-      sections.push(shared);
-      rest = rest.slice(shared.length).trimStart();
+    const wrapped = SHARED_RESOURCES_BLOCK.exec(rest)?.[0] ?? PLATFORM_SKILLS_BLOCK.exec(rest)?.[0];
+    if (wrapped) {
+      sections.push(wrapped);
+      rest = rest.slice(wrapped.length).trimStart();
       continue;
     }
 
@@ -111,6 +112,9 @@ function singleContext(text:string):AutomaticContext|null {
   }
   if(/^<octoally_agent_docs>\n[\s\S]*\n<\/octoally_agent_docs>$/.test(value))
     return {kind:'agent_docs',label:'agent-docs',source:''};
+  if(PLATFORM_SKILLS_BLOCK.exec(value)?.[0] === value) {
+    return {kind:'platform_skills',label:'平台 Skills',source:''};
+  }
   const agents=AGENTS_OPENING.exec(value);
   if(agents&&value.endsWith('</INSTRUCTIONS>'))
     return {kind:'project_rules',label:'项目规则',source:agents[1]?`AGENTS.md · ${agents[1].trim()}`:'AGENTS.md'};

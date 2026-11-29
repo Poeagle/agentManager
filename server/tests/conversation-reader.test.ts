@@ -160,6 +160,15 @@ describe('public conversation pages',()=>{
     expect(response.json().messages.map((message: { text: string }) => message.text)).toEqual([expected, rules, 'Start up', 'Ready']);
     expect(response.body).not.toContain('private');
   });
+  it('records the platform Skill catalog as context outside the user conversation', async () => {
+    const catalog = '<octoally_platform_skills>\n## Available platform skills\n- ppt-generator\n</octoally_platform_skills>';
+    writeFileSync(file, line('response_item', { type: 'message', role: 'developer', id: 'catalog', content: [
+      {type:'input_text',text:catalog}, {type:'input_text',text:'private runtime instructions'},
+    ] }) + user('what skills can I use?') + final('ppt-generator'));
+    const result = await readConversation(binding, {includeContext:true});
+    expect(result.startup_context?.map(message => message.text)).toContain(catalog);
+    expect(JSON.stringify(result)).not.toContain('private runtime instructions');
+  });
   it('returns Codex compaction summaries with an explicit presentation marker',async()=>{
     const summary='Another language model summarized the session.\n\n## Current Goal\nFix duplicate messages.';
     const before=line('event_msg',{type:'token_count',info:{last_token_usage:{total_tokens:141965}}});

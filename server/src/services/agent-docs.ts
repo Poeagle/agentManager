@@ -74,6 +74,13 @@ export function verifyAgentDocsToken(session: AgentSession, token: string) {
   return timingSafeEqual(Buffer.from(signature(session)), Buffer.from(token));
 }
 
+export function authenticatedPlatformTab<T extends AgentSession>(header: string | undefined, lookup: (id: string) => T | null | undefined): T | undefined {
+  const match = /^Bearer ad1\.([\w-]{1,100})\.([\w-]{43})$/.exec(header || '');
+  if (!match) return;
+  const session = lookup(match[1]);
+  if (session?.created_by_user_id && session.project_id && verifyAgentDocsToken(session, match[2])) return session;
+}
+
 /** Call only for a platform-owned Agent launch. The credential stays in process configuration. */
 export function agentDocsLaunch(session: AgentSession) {
   if (!agentDocsAllowed(session)) return undefined;
@@ -82,6 +89,7 @@ export function agentDocsLaunch(session: AgentSession) {
   return {
     instructions: agentDocsLaunchInstructions(skillPath) + (session.parent_session_id ? `\n${CHILD_AGENT_INSTRUCTIONS} Route questions and requests for approval to your parent tab.` : ''),
     environment: {
+      AGENT_MANAGER_SKILLS_URL: `http://${host}:${config.port}/api/skills/tab`,
       AGENT_MANAGER_COLLABORATION_URL: `http://${host}:${config.port}${agentDocsApiPath}`,
       AGENT_MANAGER_COLLABORATION_SESSION: `ad1.${session.id}.${signature(session)}`,
     },

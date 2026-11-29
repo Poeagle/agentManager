@@ -12,8 +12,6 @@ python3 scripts/platform_api.py capabilities
 
 | 已声明的操作 | 接口 | 用途 |
 |---|---|---|
-| `list-skills` | `GET /skills` | 列出平台内置和当前标签页账号下载的 Skill。 |
-| `read-skill` | `GET /skills/{source}/{id}` | 查看文件目录，用 `file` 读取单个文件。带 `download=1` 时返回原始字节。 |
 | `list-tabs` | `GET /tabs` | 查找可合作的标签页。 |
 | `read-tab` | `GET /tabs/{tab_id}` | 读取状态和少量近期公开消息。 |
 | `tab-controls` | `GET /tabs/{tab_id}/controls` | 查看目标当前执行设置、待应用设置和绑定内的可用选项。 |

@@ -2,7 +2,7 @@ import {submissionFailure,AgentSubmissionError} from '../submission.js';
 import {runInCodexEngine,engineForProvider,currentCodexEngine,type CodexEngine} from './engine-context.js';
 import {validateModelPreference,readCodexModels} from './controls.js';
 import type {ModelPreference} from '../types.js';
-import {withCodexConnection,rememberStreamingSharedResources,persistIdleCodexThread} from './stream.js';
+import {withCodexConnection,rememberStreamingSharedResources,persistIdleCodexThread,injectCodexPlatformSkills} from './stream.js';
 
 /** Native RPCs only: no PTY keystrokes and no synthetic model turn. */
 export async function compactCodexConversation(threadId:string) {
@@ -19,7 +19,7 @@ export async function compactCodexConversation(threadId:string) {
 
 /** Persist an otherwise empty thread without generating a reply. The native
  * client cannot resume an empty thread until its rollout has been flushed. */
-export async function prepareFreshCodexConversation(threadId:string,cwd:string,sharedInstructions?:string,preference?:ModelPreference,environmentEngine?:CodexEngine,toolEnvironment?:Record<string,string>,toolInstructions?:string) {
+export async function prepareFreshCodexConversation(threadId:string,cwd:string,sharedInstructions?:string,preference?:ModelPreference,environmentEngine?:CodexEngine,toolEnvironment?:Record<string,string>,toolInstructions?:string,skillInstructions?:string) {
   return withCodexConnection(async request=>{
     const current=await request('thread/read',{threadId});
     if(!current.thread)throw Error('原生会话不存在，历史已保留');
@@ -57,6 +57,7 @@ export async function prepareFreshCodexConversation(threadId:string,cwd:string,s
     const id=result.thread?.id;
     if(typeof id!=='string'||!/^[a-f0-9-]{36}$/i.test(id)||id===threadId)throw Error('新会话未创建，原会话已保留');
     try {
+      if (skillInstructions) await injectCodexPlatformSkills(target,id,skillInstructions);
       await persistIdleCodexThread(target,id);
       if(sharedInstructions)rememberStreamingSharedResources(id,sharedInstructions);
       return id;

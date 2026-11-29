@@ -215,11 +215,18 @@ class ClaudeRuntime {
     resume = false,
     provider: ClaudeProviderRuntime | null = null,
     private platformToolEnvironment?: Record<string, string>,
+    private skillInstructions?: string,
   ) {
     this.model = preference?.model || undefined;
     this.resumeOnNextQuery = resume;
     this.provider = provider;
     this.rememberProviderAliases();
+  }
+
+  configurePlatformContext(instructions?: string, environment?: Record<string, string>, skillInstructions?: string) {
+    if (instructions !== undefined) this.instructions = instructions;
+    if (environment !== undefined) this.platformToolEnvironment = environment;
+    if (skillInstructions !== undefined) this.skillInstructions = skillInstructions;
   }
 
   private rememberProviderAliases() {
@@ -1209,6 +1216,7 @@ class ClaudeRuntime {
             model,
           )
         : undefined;
+      const instructions = [this.instructions, this.skillInstructions].filter(Boolean).join('\n\n');
       const options: Options = {
         cwd: this.cwd,
         includePartialMessages: true,
@@ -1224,12 +1232,12 @@ class ClaudeRuntime {
         ...(this.provider?.adaptiveThinking
           ? { thinking: { type: "adaptive" as const } }
           : {}),
-        ...(this.instructions
+        ...(instructions
           ? {
               systemPrompt: {
                 type: "preset",
                 preset: "claude_code",
-                append: this.instructions,
+                append: instructions,
               },
             }
           : {}),
@@ -1476,13 +1484,15 @@ export function ensureClaudeRuntime(
   resume = false,
   provider: ClaudeProviderRuntime | null = null,
   platformToolEnvironment?: Record<string, string>,
+  skillInstructions?: string,
 ) {
   let runtime = runtimes.get(id);
   if (!runtime) {
-    runtime = new ClaudeRuntime(id, cwd, instructions, preference, resume, provider, platformToolEnvironment);
+    runtime = new ClaudeRuntime(id, cwd, instructions, preference, resume, provider, platformToolEnvironment, skillInstructions);
     runtimes.set(id, runtime);
   } else {
     runtime.configure(provider, preference);
+    runtime.configurePlatformContext(instructions, platformToolEnvironment, skillInstructions);
   }
   return runtime;
 }

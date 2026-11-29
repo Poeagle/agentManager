@@ -1,7 +1,7 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import websocket from '@fastify/websocket';
 import { readFile } from 'node:fs/promises';
-import { dirname, resolve } from 'node:path';
+
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { authHook, createSession, createUser, sessionCookieName, setProjectToolAccess } from '../src/auth.js';
 import { getDb } from '../src/db/index.js';
@@ -11,6 +11,7 @@ import { sessionRoutes } from '../src/routes/sessions.js';
 import { notificationRoutes } from '../src/routes/notifications.js';
 import { skillsRoutes } from '../src/routes/skills.js';
 import { agentDocsLaunch } from '../src/services/agent-docs.js';
+import { sessionPlatformTools } from '../src/services/agents/session.js';
 import { ensureClaudeRuntime, releaseClaudeRuntime } from '../src/services/agents/claude/sdk-runtime.js';
 import { createClaudeProvider } from '../src/services/agents/claude/providers.js';
 import * as codexControls from '../src/services/agents/codex/controls.js';
@@ -177,25 +178,19 @@ it('serves a task-writing example from the dispatch link in the built-in skill',
   expect(guidance).toMatch(/^> .+/m);
 });
 
-it.each(['dev-one', 'dev-two'])('lets %s discover and read the bundled project workflow skill on demand', async id => {
-  const launch = agentDocsLaunch(manager.getSession(id)!)!;
-  expect(launch.instructions).toContain('discover built-in skills');
-  const indexPath = launch.instructions.match(/Load (.+?agent-docs[\\/]SKILL\.md) /)?.[1];
-  expect(indexPath).toBeDefined();
-  const entry = await app.inject({
-    url: '/api/integrations/agent-docs',
-    query: { file: 'SKILL.md' },
-    headers: { cookie: `${sessionCookieName()}=${createSession(owner)}` },
-  });
-  expect(entry.statusCode).toBe(200);
-  const index = await readFile(indexPath!, 'utf8');
-  expect(entry.json().content).toBe(index);
-  const path = index.match(/^\| `project-workflow-bootstrap` \| [^\n]+ \| `([^`]+)` \|$/m)?.[1];
+it.each(['dev-one', 'dev-two'])('supplies %s a separate platform Skill catalog alongside collaboration', async id => {
+  const context = await sessionPlatformTools(manager.getSession(id)!);
+  expect(context.platformToolInstructions).toContain('only when this task calls for collaboration');
+  expect(context.platformToolInstructions).not.toContain('project-workflow-bootstrap');
+  const catalog = context.platformSkillInstructions!;
+  expect(catalog).toMatch(/^<octoally_platform_skills>/);
+  expect(catalog).toContain('Available platform skills');
+  const path = catalog.match(/entry: "([^"]+project-workflow-bootstrap[\\/]SKILL\.md)"/)?.[1];
   expect(path).toBeDefined();
-  const skill = await readFile(resolve(dirname(indexPath!), path!), 'utf8');
+  const skill = await readFile(path!, 'utf8');
   expect(skill).toMatch(/^name: project-workflow-bootstrap$/m);
-  expect(skill).toContain('scripts/workflow.py');
-  expect(launch.instructions).not.toContain(skill);
+  expect(catalog).not.toContain('scripts/workflow.py');
+  expect(catalog).not.toContain(context.platformToolEnvironment!.AGENT_MANAGER_COLLABORATION_SESSION);
 });
 
 it('publishes independent completion, escalation and both delivery modes in the built-in skill', async () => {

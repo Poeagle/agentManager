@@ -3,7 +3,7 @@ import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { findUserById, userCanUseToolForProject } from '../auth.js';
 import { getDb } from '../db/index.js';
-import { agentDocsAllowed, agentDocsTabAccessible, CHILD_AGENT_INSTRUCTIONS, verifyAgentDocsToken, withAgentDocsCreation, withAgentDocsHandoff } from '../services/agent-docs.js';
+import { agentDocsAllowed, agentDocsTabAccessible, CHILD_AGENT_INSTRUCTIONS, authenticatedPlatformTab, withAgentDocsCreation, withAgentDocsHandoff } from '../services/agent-docs.js';
 import type { NotificationInput, NotificationSession } from '../services/notifications.js';
 import { agentDocsBatchLimits, agentDocsBatchScheduler, agentDocsBatchSnapshot, getAgentDocsBatch,
   initAgentDocsBatches, openAgentDocsBatch, rebindActiveAgentDocsBatches, reserveAgentDocsBatch, sealAgentDocsBatch, type AgentDocsBatch } from '../services/agent-docs-batches.js';
@@ -23,8 +23,6 @@ import { canQueueSessionRecordDeletion, consumePendingSpawn, getSession, killSes
 import { platformApi, PlatformApiError } from '../services/platform-ai/tools.js';
 import { removeSessionTabs } from '../services/session-tabs.js';
 import { sessionRecordDeletionState } from '../services/session-record-deletion.js';
-import { listPlatformSkills } from '../services/platform-skills.js';
-import { sendPlatformSkill } from './skills.js';
 
 const LIMITS = { page_size: 50, targets: 8, pending_submissions: 20, message_bytes: 48 * 1024,
   operation_retention_seconds: 7 * 24 * 60 * 60, retained_children: 500, ...agentDocsBatchLimits };
@@ -83,11 +81,8 @@ interface Operation { fingerprint: string; state: 'pending' | 'settled'; result:
 type Json = Record<string, unknown>;
 
 function scopeFor(req: FastifyRequest): Scope | undefined {
-  const match = /^Bearer ad1\.([\w-]{1,100})\.([\w-]{43})$/.exec(req.headers.authorization || '');
-  if (!match) return;
-  const source = getSession(match[1]);
-  if (!source || !source.created_by_user_id || !source.project_id || !verifyAgentDocsToken(source, match[2])) return;
-  return { source, userId: source.created_by_user_id, projectId: source.project_id };
+  const source = authenticatedPlatformTab(req.headers.authorization, getSession);
+  if (source) return { source, userId: source.created_by_user_id!, projectId: source.project_id! };
 }
 
 function sourceExecution(session: Session) {
@@ -523,17 +518,11 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
     scoped.get('/capabilities', async req => {
       const scope = readScope(req);
       const user = findUserById(scope.userId);
-      const operations = ['list-tabs', 'read-tab', 'tab-controls', 'inbox', 'read-message', 'execution-options', 'operation', 'read-batch', 'list-skills', 'read-skill'];
+      const operations = ['list-tabs', 'read-tab', 'tab-controls', 'inbox', 'read-message', 'execution-options', 'operation', 'read-batch'];
       if (agentDocsAllowed(scope.source, 'write')) operations.push('create-tab', 'update-tab-controls', 'send-message', 'delete-tab', 'stop-child-turn', 'open-batch', 'seal-batch');
-      return { version: '1.10.0', source_tab_id: scope.source.id, parent_tab_id: scope.source.parent_session_id ?? null, project_id: scope.projectId,
+      return { version: '1.11.0', source_tab_id: scope.source.id, parent_tab_id: scope.source.parent_session_id ?? null, project_id: scope.projectId,
         user: { id: user?.id, display_name: user?.display_name || user?.username }, operations, limits: LIMITS };
     });
-
-    scoped.get('/skills', async req => ({ skills: await listPlatformSkills(readScope(req).userId) }));
-
-    scoped.get<{ Params: { source: string; id: string }; Querystring: { file?: string; download?: string } }>(
-      '/skills/:source/:id', async (req, reply) => sendPlatformSkill(reply, readScope(req).userId, req.params, req.query),
-    );
 
     scoped.post('/batches', async (req, reply) => {
       const parsed = openBatch.safeParse(req.body);

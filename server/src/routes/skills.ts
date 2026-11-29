@@ -9,8 +9,9 @@ import { unzipSync, type UnzipFileInfo } from 'fflate';
 import { getDb } from '../db/index.js';
 import { userOwnsProject } from '../auth.js';
 import { requirePermission } from '../services/rbac.js';
+import { getSession } from '../services/session-manager.js';
 import { privateResourcePath } from '../services/shared-resources/path-guard.js';
-import { agentDocsRoot } from '../services/agent-docs.js';
+import { agentDocsRoot, authenticatedPlatformTab } from '../services/agent-docs.js';
 import {
   deletePersonalSkill, isSkillFilePath, isValidSkillName, listPlatformSkills, listSkillPackageFiles,
   MAX_SKILL_FILE_BYTES, MAX_SKILL_FILES, parseSkillFrontmatter, personalSkillDirectory, platformSkillSummary, readPlatformSkill,
@@ -522,7 +523,7 @@ async function listSkillsIn(loc: SkillLocation) {
 
 
 
-export async function sendPlatformSkill(reply: FastifyReply, userId: string,
+async function sendPlatformSkill(reply: FastifyReply, userId: string,
   params: { source: string; id: string }, query: { file?: string; download?: string }) {
   reply.header('Cache-Control', 'private, no-store');
   if (query.file !== undefined && typeof query.file !== 'string') return reply.code(400).send({ error: '无效的 Skill 文件' });
@@ -546,6 +547,21 @@ export const skillsRoutes: FastifyPluginAsync = async (app) => {
     const path = file.split('/').map(encodeURIComponent).join('/');
     return { file, content: await readFile(new URL(path, agentDocsRoot), 'utf8') };
   });
+
+  app.get('/skills/tab', async (req, reply) => {
+    const session = authenticatedPlatformTab(req.headers.authorization, getSession);
+    if (!session) return reply.code(401).send({ error: '标签页凭据无效' });
+    reply.header('Cache-Control', 'private, no-store');
+    return { skills: await listPlatformSkills(session.created_by_user_id!) };
+  });
+
+  app.get<{ Params: { source: string; id: string }; Querystring: { file?: string; download?: string } }>(
+    '/skills/tab/:source/:id', async (req, reply) => {
+      const session = authenticatedPlatformTab(req.headers.authorization, getSession);
+      if (!session) return reply.code(401).send({ error: '标签页凭据无效' });
+      return sendPlatformSkill(reply, session.created_by_user_id!, req.params, req.query);
+    },
+  );
 
   app.get('/skills/library', async (req, reply) => {
     if (!requirePermission(req, reply, 'agent_api')) return;

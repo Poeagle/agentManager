@@ -87,6 +87,7 @@ export const codexAdapter: AgentAdapter = {
         submit: async (context, text, clientId, attachments, options) => {
             assertSessionEnvironment(context.session,context.actorUserId);
             const stream = await import('./stream.js');
+            const { sessionPlatformSkills } = await import('../session.js');
             const manager = await import('../../session-manager.js');
             const threadId = requireNative(context);
             const session = context.session;
@@ -102,8 +103,8 @@ export const codexAdapter: AgentAdapter = {
                 }
                 assertSessionEnvironment(current, context.actorUserId);
             };
-            const submit = () => inCodexThread(threadId, () =>
-                stream.submitStreamingCodexInput(threadId, text, clientId, attachments, confirmReconnect, options?.afterCurrentTurn, options?.immediate));
+            const submit = () => inCodexThread(threadId, async () =>
+                stream.submitStreamingCodexInput(threadId, text, clientId, attachments, confirmReconnect, options?.afterCurrentTurn, options?.immediate, await sessionPlatformSkills(session)));
             let result = process.env.AGENTMANAGER_CODEX_STREAM_SOCKET ? await submit() : false;
             if (!result && !options?.afterCurrentTurn && session.id && await manager.ensureCodexConversationStreaming(session.id))
                 result = await submit();
@@ -127,13 +128,13 @@ export const codexAdapter: AgentAdapter = {
             (await import('./identity.js')).persistCodexBinding(context.session.id, nativeId); },
         preflight: async (context) => context.nativeId?inCodexThread(context.nativeId,async()=>(await import('./version.js')).prepareCodexReload(!!context.sharedAccess && !!currentCodexEngine().socket)):(await import('./version.js')).prepareCodexReload(!!context.sharedAccess && !!currentCodexEngine().socket),
         compact: async (context) => inCodexThread(requireNative(context),async()=>(await import('./actions.js')).compactCodexConversation(requireNative(context))),
-        prepareFresh: async (context, instructions, preference) => inCodexThread(requireNative(context),async()=>(await import('./actions.js')).prepareFreshCodexConversation(requireNative(context), context.projectPath!, instructions,preference,undefined,context.platformToolEnvironment,context.platformToolInstructions)),
+        prepareFresh: async (context, instructions, preference) => inCodexThread(requireNative(context),async()=>(await import('./actions.js')).prepareFreshCodexConversation(requireNative(context), context.projectPath!, instructions,preference,undefined,context.platformToolEnvironment,context.platformToolInstructions,context.platformSkillInstructions)),
         prepareFreshInEnvironment: async (context, environmentId, instructions, preference) => {
             const environments=await import('./environments.js');
             const target=environments.getCodexEnvironment(environmentId);
             if(target.kind==='account')await (await import('./account-transport.js')).checkAccountProject(environments.environmentConnection(target),context.projectPath!);
             const engine=await environments.engineForEnvironment(environmentId);
-            return inCodexThread(requireNative(context),async()=>(await import('./actions.js')).prepareFreshCodexConversation(requireNative(context),context.projectPath!,instructions,preference,engine,context.platformToolEnvironment,context.platformToolInstructions));
+            return inCodexThread(requireNative(context),async()=>(await import('./actions.js')).prepareFreshCodexConversation(requireNative(context),context.projectPath!,instructions,preference,engine,context.platformToolEnvironment,context.platformToolInstructions,context.platformSkillInstructions));
         },
         discardFresh: async context => inCodexThread(requireNative(context),async()=>{await (await import('./stream.js')).withCodexConnection(request=>request('thread/archive',{threadId:requireNative(context)}));}),
         stopTurn: async (context, turnId) => inCodexThread(requireNative(context),async()=>{if(!currentCodexEngine().socket)throw Object.assign(Error('此会话未连接支持停止的原生服务'),{statusCode:409});return (await import('./stream.js')).stopStreamingCodexTurn(requireNative(context),turnId);}),
@@ -177,7 +178,7 @@ async function prepareCodexLaunch(context:import('../types.js').AgentContext,tas
                 }
                 else if (!resume) {
                     const preference=context.session.created_by_user_id&&context.session.id?(await import('./controls.js')).readModelPreference(context.session.created_by_user_id,context.session.id):null;
-                    nativeId = await module.createStreamingCodexThread(context.projectPath!, task, instructions, preference,initialClientId,context.platformToolEnvironment,context.platformToolInstructions);
+                    nativeId = await module.createStreamingCodexThread(context.projectPath!, task, instructions, preference,initialClientId,context.platformToolEnvironment,context.platformToolInstructions,context.platformSkillInstructions);
                 }
             }
             if (!streamSocket && !resume && context.session.created_by_user_id && context.session.id && (await import('./controls.js')).readModelPreference(context.session.created_by_user_id,context.session.id)) throw Error('所选模型无法在当前 Engine 启动');

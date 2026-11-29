@@ -306,6 +306,7 @@ export interface AgentContext {
   /** Private shell environment for platform-owned collaboration tools. */
   platformToolEnvironment?: Record<string, string>;
   platformToolInstructions?: string;
+  platformSkillInstructions?: string;
   environmentAccess?: (environmentId: string) => boolean;
 }
 export interface AgentAsyncQuestion {

@@ -9,8 +9,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { authHook, createSession, createUser, sessionCookieName, setProjectToolAccess } from '../src/auth.js';
 import { fileRoutes } from '../src/routes/files.js';
 import { agentDocsRoutes } from '../src/routes/agent-docs.js';
-import { agentDocsLaunch, agentDocsRoot } from '../src/services/agent-docs.js';
+import { agentDocsLaunch } from '../src/services/agent-docs.js';
 import { getSession } from '../src/services/session-manager.js';
+import { sessionPlatformTools } from '../src/services/agents/session.js';
+import { bundledSkillsRoot } from '../src/services/platform-skills.js';
 import { getDb } from '../src/db/index.js';
 import { skillsRoutes, unpackSkillArchive } from '../src/routes/skills.js';
 import { createTestDatabase } from './helpers/database.js';
@@ -134,33 +136,41 @@ describe('Skill marketplace packages', () => {
       expect(existsSync(join(projectPath, location))).toBe(false);
     }
 
-    const docs = '/api/agent-docs/skills';
+    const docs = '/api/skills/tab';
     const useSkill = (id: string, suffix = '') => app.inject({ url: docs + suffix,
       headers: { authorization: 'Bearer ' + tabToken(id) } });
     const untouched = getDb().prepare('SELECT * FROM sessions ORDER BY id').all();
     for (const id of ['claude-tab', 'codex-tab']) {
       const catalog = (await useSkill(id)).json().skills;
       expect(catalog).toContainEqual(skill);
+      const injection = (await sessionPlatformTools(getSession(id)!)).platformSkillInstructions;
+      expect(injection).toContain('react-helper');
+      expect(injection).not.toContain('# React helper');
       expect(catalog.find(entry => entry.id === skill.id)).not.toHaveProperty('content');
       expect((await useSkill(id, `/personal/${skill.id}?file=SKILL.md`)).json().content).toContain('# React helper');
     }
     expect((await useSkill('other-tab')).json().skills).not.toContainEqual(skill);
+    expect((await sessionPlatformTools(getSession('other-tab')!)).platformSkillInstructions).not.toContain('react-helper');
     expect((await useSkill('other-tab', `/personal/${skill.id}`)).statusCode).toBe(404);
     expect((await app.inject({ url: docs, headers: { cookie: ownerCookie } })).statusCode).toBe(401);
     expect(getDb().prepare('SELECT * FROM sessions ORDER BY id').all()).toEqual(untouched);
     expect(getDb().prepare('SELECT COUNT(*) AS count FROM agent_docs_handoffs').get()).toEqual({ count: 0 });
 
     const address = await app.listen({ host: '127.0.0.1', port: 0 });
-    const client = fileURLToPath(new URL('scripts/platform_api.py', agentDocsRoot));
-    const env = { ...process.env, AGENT_MANAGER_COLLABORATION_URL: address + '/api/agent-docs',
+    const client = fileURLToPath(new URL('platform_skills.py', bundledSkillsRoot));
+    const env = { ...process.env, AGENT_MANAGER_SKILLS_URL: address + '/api/skills/tab', AGENT_MANAGER_COLLABORATION_URL: address + '/api/agent-docs',
       AGENT_MANAGER_COLLABORATION_SESSION: tabToken('codex-tab') };
     const runClient = (...args: string[]) => promisify(execFile)('python3', [client, ...args], { env, timeout: 5000 });
-    expect(JSON.parse((await runClient('list-skills')).stdout).skills).toContainEqual(skill);
-    expect(JSON.parse((await runClient('read-skill', 'personal', skill.id)).stdout).content).toContain('# React helper');
+    expect(JSON.parse((await runClient('list')).stdout).skills).toContainEqual(skill);
+    const legacyRuntime = await promisify(execFile)('python3', [client, 'list'], {
+      env: { ...env, AGENT_MANAGER_SKILLS_URL: '' }, timeout: 5000,
+    });
+    expect(JSON.parse(legacyRuntime.stdout).skills).toContainEqual(skill);
+    expect(JSON.parse((await runClient('read', 'personal', skill.id)).stdout).content).toContain('# React helper');
     const localCopy = join(projectPath, 'tab-local-copy');
-    await runClient('copy-skill', 'personal', skill.id, localCopy);
+    await runClient('copy', 'personal', skill.id, localCopy);
     expect(readFileSync(join(localCopy, 'assets/data.bin'))).toEqual(Buffer.from([0, 255, 127]));
-    await expect(runClient('copy-skill', 'personal', skill.id, localCopy)).rejects.toMatchObject({ code: 1 });
+    await expect(runClient('copy', 'personal', skill.id, localCopy)).rejects.toMatchObject({ code: 1 });
 
     const oldLocation = join(projectPath, '.agents', 'skills');
     mkdirSync(join(projectPath, '.agents'));

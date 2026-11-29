@@ -358,7 +358,8 @@ export async function authHook(req: FastifyRequest, reply: FastifyReply) {
   const path = req.url.split('?')[0];
   if (!path.startsWith('/api/')) return; // static assets, SPA, etc.
   // The dedicated Agent Docs router authenticates a launch-issued tab capability.
-  if (req.routeOptions.url?.startsWith('/api/agent-docs/')) return;
+  if (req.routeOptions.url?.startsWith('/api/agent-docs/') ||
+      req.routeOptions.url === '/api/skills/tab' || req.routeOptions.url === '/api/skills/tab/:source/:id') return;
   // Codex's local Chat Completions compatibility route validates its own
   // per-Provider capability and loopback peer before forwarding any request.
   if (req.routeOptions.url?.startsWith('/api/codex-providers/')) return;

@@ -41,6 +41,22 @@ describe('Claude Agent SDK runtime',()=>{
     expect(JSON.stringify(sdk.queries[0].options.systemPrompt)).not.toContain('private-fixture');
     expect(sdk.queries[0].options.systemPrompt.append).toContain('agent-docs');
   });
+  it('uses the refreshed platform Skill directory when resuming the same SDK conversation', async () => {
+    sdk.messages = [{ type: 'result', subtype: 'success', uuid: assistant, session_id: session }];
+    const first = '<octoally_platform_skills>\n- First skill\n</octoally_platform_skills>';
+    const current = first.replace('First skill', 'ppt-generator');
+    const runtime = ensureClaudeRuntime(session, '/tmp', 'Existing platform instructions', undefined, false, null, undefined, first);
+    await runtime.submit('first prompt');
+    await vi.waitFor(() => expect(runtime.runtime().state).toBe('idle'));
+    expect(sdk.queries[0].options.systemPrompt.append).toContain(first);
+    ensureClaudeRuntime(session, '/tmp', undefined, undefined, true, null, undefined, current);
+    await runtime.submit('what skills can I use?');
+    await vi.waitFor(() => expect(sdk.queries).toHaveLength(2));
+    expect(sdk.queries[1].options).toMatchObject({
+      resume: session,
+      systemPrompt: { append: 'Existing platform instructions\n\n' + current },
+    });
+  });
   it('classifies insufficient balance and unavailable models as terminal errors',async()=>{
     sdk.messages=[
       {type:'result',subtype:'error_during_execution',uuid:assistant,session_id:session,errors:['API Error: 402 {"error":{"message":"insufficient balance","type":"insufficient_balance"}}']},

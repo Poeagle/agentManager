@@ -2167,13 +2167,15 @@ export function SessionConversation({
     }
     return { transcript, injected };
   }, [messages]);
-  const contextEntries = useMemo(() => omitRepeatedSharedResourceNotices(
-    mergeConversationTimeline(page?.startup_context ?? [], injected).flatMap(message =>
+  const contextEntries = useMemo(() => {
+    const entries = mergeConversationTimeline(page?.startup_context ?? [], injected).flatMap(message =>
       sessionContextParts(message.text).map(({ context, text }, index) => ({
         ...message, context, text, id: `${message.id}:${index}`,
       })),
-    ),
-  ), [page?.startup_context, injected]);
+    );
+    const latestCatalog = entries.filter(entry => entry.context.kind === 'platform_skills').at(-1);
+    return omitRepeatedSharedResourceNotices(entries.filter(entry => entry.context.kind !== 'platform_skills' || entry === latestCatalog));
+  }, [page?.startup_context, injected]);
   const displayed = useMemo(
     () =>
       omitRepeatedSharedResourceNotices(transcript.flatMap((message) => {
