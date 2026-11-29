@@ -1,114 +1,113 @@
-import { useMemo, useState, type ReactNode } from 'react';
-import { diffChars, diffLines } from 'diff';
+import { useMemo } from 'react';
+import { diffArrays, diffChars, diffLines } from 'diff';
 import type { KnowledgeRevisionMetadata } from '../lib/shared-knowledge';
 
-const colors = { added: 'var(--success)', removed: 'var(--error)', modified: 'var(--warning)' };
+const statuses = {
+  added: { color: '--success', label: '新增' },
+  removed: { color: '--error', label: '删除' },
+  modified: { color: '--warning', label: '修改' },
+} as const;
 
-function ChangeLine({ type, label, text }: { type: keyof typeof colors; label: string; text: ReactNode }) {
-  const color = colors[type];
-  return <div data-change={type} className="flex items-start gap-2 border-s-2 px-2 py-1 text-xs"
-    style={{ borderInlineStartColor: color, background: `color-mix(in srgb, ${color} 12%, transparent)` }}>
-    <span className="shrink-0 font-medium">{label}</span>
-    <code className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{text || '（空）'}</code>
-  </div>;
+function changeColor(kind: keyof typeof statuses) {
+  return `color-mix(in srgb, var(${statuses[kind].color}) 68%, var(--text-primary))`;
 }
 
-function ValueChange({ before, after }: { before: string | null; after: string | null }) {
-  if (before === after) return null;
-  if (after === null) return <ChangeLine type="removed" label="− 删除" text={before} />;
-  if (before === null) return <ChangeLine type="added" label="+ 新增" text={after} />;
-  const parts = diffChars(before, after, { maxEditLength: 240 });
-  const emphasize = (side: 'added' | 'removed', fallback: string) => parts?.map((part, index) => {
-    if (part[side]) return <mark key={index} className="bg-[color-mix(in_srgb,var(--warning)_36%,transparent)] text-inherit">{part.value}</mark>;
-    return !part.added && !part.removed ? part.value : null;
-  }) ?? fallback;
-  return <>
-    <ChangeLine type="modified" label="~ 修改前" text={before ? emphasize('removed', before) : before} />
-    <ChangeLine type="modified" label="~ 修改后" text={after ? emphasize('added', after) : after} />
-  </>;
-}
+type Delta<T> = { value: T; added: boolean; removed: boolean };
+type Shown<T> = { kind: 'unchanged' | 'added' | 'modified'; value: T } | { kind: 'removed' };
 
-const withoutFinalNewline = (text: string) => text.replace(/\n$/, '');
-
-function compareBody(before: string, after: string): BodyChange[] {
-  // Keep large, completely rewritten Skills responsive.
-  const chunks = diffLines(before, after, { maxEditLength: 1200, stripTrailingCr: true });
-  if (!chunks) return [{ removed: withoutFinalNewline(before) }, { added: withoutFinalNewline(after) }];
-  return chunks.flatMap<BodyChange>((chunk, index) => {
-    if (!chunk.added && !chunk.removed) return [{ context: withoutFinalNewline(chunk.value) }];
-    if (chunk.added && chunks[index - 1]?.removed) return [];
-    const next = chunks[index + 1];
-    if (!chunk.removed || !next?.added) {
-      return [chunk.removed ? { removed: withoutFinalNewline(chunk.value) } : { added: withoutFinalNewline(chunk.value) }];
+function showCurrent<T>(deltas: Delta<T>[], replacements: (previous: T, current: T) => Shown<T>[]): Shown<T>[] {
+  return deltas.flatMap<Shown<T>>((delta, index) => {
+    if (delta.removed) {
+      const next = deltas[index + 1];
+      return next?.added ? replacements(delta.value, next.value) : [{ kind: 'removed' }];
     }
-    const beforeLines = withoutFinalNewline(chunk.value).split('\n');
-    const afterLines = withoutFinalNewline(next.value).split('\n');
-    const paired = Math.min(beforeLines.length, afterLines.length);
-    const rows: BodyChange[] = [{ before: beforeLines.slice(0, paired).join('\n'), after: afterLines.slice(0, paired).join('\n') }];
-    if (beforeLines.length > paired) rows.push({ removed: beforeLines.slice(paired).join('\n') });
-    if (afterLines.length > paired) rows.push({ added: afterLines.slice(paired).join('\n') });
-    return rows;
+    if (delta.added) return deltas[index - 1]?.removed ? [] : [{ kind: 'added', value: delta.value }];
+    return [{ kind: 'unchanged', value: delta.value }];
   });
 }
 
-type BodyChange = { context: string } | { before: string; after: string } | { added: string } | { removed: string };
+function showReplacement<T>(_previous: T, value: T): Shown<T>[] {
+  return [{ kind: 'modified', value }];
+}
+
+function showText(previous: string, current: string): Shown<string>[] {
+  if (!previous) return current ? [{ kind: 'added', value: current }] : [];
+  if (!current) return [{ kind: 'removed' }];
+  const deltas = diffChars(previous, current, { maxEditLength: 240 });
+  return deltas ? showCurrent(deltas, showReplacement) : showReplacement(previous, current);
+}
+
+function showBody(previous: string, current: string): Shown<string>[] {
+  if (!previous || !current) return showText(previous, current);
+  // Compare lines first so unchanged paragraphs stay intact and large Skills remain responsive.
+  const deltas = diffLines(previous, current, { maxEditLength: 1200 });
+  return deltas ? showCurrent(deltas, showText) : showReplacement(previous, current);
+}
+
+function showKeywords(previous: string[], current: string[]): Shown<string>[] {
+  let first = true;
+  return showCurrent(diffArrays(previous, current), showReplacement).flatMap<Shown<string>>(part => {
+    if (part.kind === 'removed') return [part];
+    if (part.value.length === 0) return [];
+    const separator: Shown<string>[] = first ? [] : [{ kind: 'unchanged', value: '、' }];
+    first = false;
+    return [...separator, { kind: part.kind, value: part.value.join('、') }];
+  });
+}
+
+function DocumentText({ parts }: { parts: Shown<string>[] }) {
+  return <>{parts.map((part, index) => {
+    if (part.kind === 'unchanged') return part.value;
+    if (part.kind === 'removed') {
+      return <span key={index} role="img" aria-label="此处有删除" title="此处有删除"
+        data-change="removed" className="mx-0.5 select-none font-semibold before:content-['−']"
+        style={{ color: changeColor('removed') }} />;
+    }
+    return <span key={index} data-change={part.kind} title={statuses[part.kind].label}
+      style={{ color: changeColor(part.kind) }}>{part.value}</span>;
+  })}</>;
+}
+
+function startupText(metadata: KnowledgeRevisionMetadata | null) {
+  return metadata ? (metadata.startup ? '是' : '否') : undefined;
+}
 
 export function KnowledgeChangeDiff({ before, after, beforeMetadata, afterMetadata, kind }: {
   before: string | null; after: string | null; kind: 'memory' | 'skill';
   beforeMetadata: KnowledgeRevisionMetadata | null; afterMetadata: KnowledgeRevisionMetadata | null;
 }) {
-  const [showContext, setShowContext] = useState(false);
-  const rows = useMemo(() => compareBody(before ?? '', after ?? ''), [before, after]);
-  const bodyChanged = rows.some(row => !('context' in row));
+  const body = useMemo(() => showBody(before ?? '', after ?? ''), [before, after]);
   const fields = [
-    { label: '标题', before: beforeMetadata?.title ?? null, after: afterMetadata?.title ?? null },
-    { label: '用途', before: beforeMetadata?.description ?? null, after: afterMetadata?.description ?? null },
+    { label: '标题', before: beforeMetadata?.title, after: afterMetadata?.title },
+    { label: '用途', before: beforeMetadata?.description, after: afterMetadata?.description },
     ...(kind === 'memory' ? [{ label: '新会话常用记忆', before: startupText(beforeMetadata), after: startupText(afterMetadata) }] : []),
-  ].filter(field => field.before !== field.after);
-  const oldKeywords = beforeMetadata?.keywords ?? [];
-  const newKeywords = afterMetadata?.keywords ?? [];
-  const removedKeywords = oldKeywords.filter(word => !newKeywords.includes(word));
-  const addedKeywords = newKeywords.filter(word => !oldKeywords.includes(word));
-  const keywordOrderChanged = !removedKeywords.length && !addedKeywords.length
-    && (oldKeywords.length !== newKeywords.length || oldKeywords.some((word, index) => word !== newKeywords[index]));
-  const keywordsChanged = removedKeywords.length > 0 || addedKeywords.length > 0 || keywordOrderChanged;
+  ].filter(field => field.before !== undefined || field.after !== undefined);
+  const keywords = showKeywords(beforeMetadata?.keywords ?? [], afterMetadata?.keywords ?? []);
 
   return <div className="space-y-3">
-    {(fields.length > 0 || keywordsChanged) && <section aria-label="条目信息差异" className="space-y-2">
-      {fields.map(field => <div key={field.label}>
-        <h4 className="mb-1 text-xs font-semibold">{field.label}</h4>
-        <ValueChange before={field.before} after={field.after} />
-      </div>)}
-      {keywordsChanged && <div>
-        <h4 className="mb-1 text-xs font-semibold">关键词</h4>
-        {!!removedKeywords.length && <ChangeLine type="removed" label="− 删除" text={removedKeywords.join('、')} />}
-        {!!addedKeywords.length && <ChangeLine type="added" label="+ 新增" text={addedKeywords.join('、')} />}
-        {keywordOrderChanged && <ValueChange before={oldKeywords.join('、')} after={newKeywords.join('、')} />}
-      </div>}
-    </section>}
-    <section aria-label="正文差异">
-      <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
-        <h4 className="text-xs font-semibold">正文差异</h4>
-        {rows.some(row => 'context' in row && row.context) && <button type="button"
-          className="rounded border border-[var(--border)] px-2 py-1 text-xs hover:bg-[var(--bg-tertiary)]"
-          aria-expanded={showContext} onClick={() => setShowContext(value => !value)}>
-          {showContext ? '隐藏上下文' : '显示上下文'}
-        </button>}
+    <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+      <h4 className="text-sm font-semibold">更新后</h4>
+      <div aria-label="变更颜色" className="flex gap-3 text-xs">
+        {Object.entries(statuses).map(([status, { label }]) =>
+          <span key={status} style={{ color: changeColor(status as keyof typeof statuses) }}>{label}</span>)}
       </div>
-      {!bodyChanged && <p className="text-xs text-[var(--text-secondary)]">正文无变化。</p>}
-      {(bodyChanged || showContext) && <div className="overflow-hidden rounded border border-[var(--border)]">
-        {rows.map((row, index) => {
-          if ('context' in row) return showContext && <pre key={index}
-            className="whitespace-pre-wrap px-2 py-1 text-xs [overflow-wrap:anywhere]">{row.context}</pre>;
-          if ('added' in row) return <ChangeLine key={index} type="added" label="+ 新增" text={row.added} />;
-          if ('removed' in row) return <ChangeLine key={index} type="removed" label="− 删除" text={row.removed} />;
-          return <ValueChange key={index} before={row.before} after={row.after} />;
-        })}
-      </div>}
+    </div>
+    {(fields.length > 0 || keywords.length > 0) && <section aria-label="条目信息">
+      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs [overflow-wrap:anywhere]">
+        {fields.map(field => <div key={field.label} className="contents">
+          <dt className="text-[var(--text-secondary)]">{field.label}</dt>
+          <dd className="whitespace-pre-wrap"><DocumentText parts={showText(field.before ?? '', field.after ?? '')} /></dd>
+        </div>)}
+        {keywords.length > 0 && <div className="contents">
+          <dt className="text-[var(--text-secondary)]">关键词</dt>
+          <dd><DocumentText parts={keywords} /></dd>
+        </div>}
+      </dl>
+    </section>}
+    <section aria-label="正文">
+      <pre className="min-w-0 whitespace-pre-wrap rounded border border-[var(--border)] p-2 text-xs leading-relaxed [overflow-wrap:anywhere]">
+        <DocumentText parts={body} />
+      </pre>
     </section>
   </div>;
-}
-
-function startupText(metadata: KnowledgeRevisionMetadata | null) {
-  return metadata ? (metadata.startup ? '是' : '否') : null;
 }

@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
@@ -99,7 +99,11 @@ test('the existing Skills toolbar shows built-ins and account downloads across p
   await expect(knowledge.getByText('暂无匹配条目')).toBeVisible();
 });
 
-test('a tab sees live knowledge cards and opens colored body and keyword changes', async ({ page }) => {
+for (const client of ['claude', 'codex'] as const) {
+  test(`${client} tab opens the complete saved knowledge with inline change colors`, ({ page }) => verifyKnowledgeCard(page, client));
+}
+
+async function verifyKnowledgeCard(page: Page, client: 'claude' | 'codex') {
   const status = await (await page.request.get('/api/auth/status')).json();
   const auth = await page.request.post(status.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
     data: { username: 'e2e-admin', password: 'test-password' },
@@ -118,7 +122,8 @@ test('a tab sees live knowledge cards and opens colored body and keyword changes
   const db = new Database(dbPath);
   try {
     db.prepare(`INSERT INTO sessions(id,project_id,task,status,mode,cli_type,native_session_id,claude_session_id,created_by_user_id)
-      VALUES(?,?,?,'running','session','claude',?,?,?)`).run(tabId, project.id, '知识卡片验收', nativeId, nativeId, user.id);
+      VALUES(?,?,?,'running','session',?,?,?,?)`).run(tabId, project.id, '知识卡片验收', client, nativeId,
+        client === 'claude' ? nativeId : null, user.id);
   } finally { db.close(); }
   const fixtureCredential = execFileSync(process.execPath, ['--import', 'tsx', '--input-type=module', '--eval', `
     import { initDb, closeDb } from './src/db/index.ts';
@@ -164,42 +169,48 @@ test('a tab sees live knowledge cards and opens colored body and keyword changes
   const initialBody = ['记录原约定 390 px。', '保留操作列。', '旧视口。', '保留焦点检查。'].join('\n');
   const currentBody = ['更新窄屏集合 360 px 和 390 px。', '保留操作列。', '保留焦点检查。', '增加横向滚动检查。'].join('\n');
   await write('memory', 'viewport', '项目视口约定', initialBody);
-  await write('memory', 'viewport', '项目视口约定', currentBody, 1, ['视口']);
+  await write('memory', 'viewport', '项目视口约定', currentBody, 1, ['旧关键词', '视口']);
   const updated = cards.getByRole('button', { name: /项目视口约定.*更新记忆.*v2/ });
   await expect(updated).toBeVisible();
   expect(detailRequests).toBe(0);
   await updated.click();
   const detail = page.getByRole('dialog', { name: '项目视口约定' });
   await expect(detail.getByLabel('文件路径')).toHaveText(/\/MEMORY\.md$/);
-  const body = detail.getByRole('region', { name: '正文差异' });
-  await expect(body.locator('[data-change=modified]').filter({ hasText: '记录原约定 390 px。' })).toContainText('修改前');
-  await expect(body.locator('[data-change=modified]').filter({ hasText: '更新窄屏集合 360 px 和 390 px。' })).toContainText('修改后');
-  await expect(body.locator('[data-change=removed]').filter({ hasText: '旧视口。' })).toContainText('删除');
-  await expect(body.locator('[data-change=added]').filter({ hasText: '增加横向滚动检查。' })).toContainText('新增');
-  await expect(body.locator('[data-change=modified] mark').first()).toBeVisible();
-  const diffColors = await body.locator('[data-change]').evaluateAll(rows =>
-    new Set(rows.map(row => getComputedStyle(row).borderInlineStartColor)).size);
+  const body = detail.getByRole('region', { name: '正文', exact: true });
+  const bodyText = body.locator('pre');
+  await expect(bodyText).toHaveJSProperty('textContent', currentBody + '\n');
+  await expect(body.getByText('记录原约定 390 px。')).toHaveCount(0);
+  await expect(body.getByText('旧视口。')).toHaveCount(0);
+  await expect(body.locator('[data-change=modified]').first()).toBeVisible();
+  const removed = body.getByRole('img', { name: '此处有删除' }).first();
+  await expect(removed).toBeVisible();
+  expect(await removed.evaluate(marker => getComputedStyle(marker, '::before').content)).toBe('"−"');
+  await expect(body.locator('[data-change=added]').filter({ hasText: '增加横向滚动检查。' })).toBeVisible();
+  await expect(body.getByRole('button', { name: '显示上下文' })).toHaveCount(0);
+  const diffColors = await body.locator('[data-change]').evaluateAll(parts =>
+    new Set(parts.map(part => getComputedStyle(part).color)).size);
   expect(diffColors).toBe(3);
-  await expect(body.getByText('保留操作列。')).toHaveCount(0);
-  await body.getByRole('button', { name: '显示上下文' }).click();
-  await expect(body.getByText('保留操作列。')).toBeVisible();
   expect(detailRequests).toBe(1);
   await detail.getByRole('button', { name: '关闭项目视口约定' }).click();
 
   await write('memory', 'viewport', '项目视口约定', currentBody, 2, ['视口', '怎么推送']);
   const metadataOnly = cards.getByRole('button', { name: /项目视口约定.*更新记忆.*v3/ });
   await metadataOnly.click();
-  await expect(detail.getByText('正文无变化。')).toBeVisible();
-  await expect(detail.locator('[data-change=added]').filter({ hasText: '怎么推送' })).toContainText('新增');
-  await expect(detail.getByText('更新窄屏集合 360 px 和 390 px。')).toHaveCount(0);
+  await expect(bodyText).toHaveJSProperty('textContent', currentBody + '\n');
+  await expect(body.locator('[data-change]')).toHaveCount(0);
+  const metadata = detail.getByRole('region', { name: '条目信息' });
+  await expect(metadata.getByText('视口、怎么推送', { exact: true })).toBeVisible();
+  await expect(metadata.getByText('旧关键词', { exact: true })).toHaveCount(0);
+  await expect(metadata.getByRole('img', { name: '此处有删除' })).toBeVisible();
+  await expect(metadata.locator('[data-change=added]').filter({ hasText: '怎么推送' })).toHaveText('怎么推送');
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await detail.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
   await detail.getByRole('button', { name: '关闭项目视口约定' }).click();
   await cards.getByRole('button', { name: /焦点回归流程.*新建Skill.*v1/ }).click();
   const skillDetail = page.getByRole('dialog', { name: '焦点回归流程' });
   await expect(skillDetail.getByLabel('文件路径')).toHaveText(/\/SKILL\.md$/);
-  await expect(skillDetail.getByRole('region', { name: '正文差异' }).locator('[data-change=added]'))
+  await expect(skillDetail.getByRole('region', { name: '正文', exact: true }).locator('[data-change=added]'))
     .toContainText('使用键盘逐个验证操作控件。');
   await page.reload();
   await expect(metadataOnly).toBeVisible();
-});
+}
