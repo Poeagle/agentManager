@@ -7,7 +7,10 @@ describe('Agent API contract', () => {
     const keys = contract.endpoints.map((endpoint) => `${endpoint.method} ${endpoint.path}`);
 
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('3.60.0');
+    expect(contract.version).toBe('3.61.0');
+    const skillFiles = contract.endpoints.find(e => e.path === '/api/knowledge/items/skill/:id/files');
+    expect(skillFiles).toMatchObject({ method: 'GET', request: { project_id: expect.any(Object), revision: expect.any(Object), file: expect.any(Object) } });
+    expect(skillFiles?.description).toContain('Browser-session API');
     const closeChild = contract.endpoints.find(e=>e.path==='/api/agent-docs/tabs/:id/delete')?.description;
     expect(closeChild).toContain('reviewed_result_id');
     expect(closeChild).toContain('child_close_not_ready');

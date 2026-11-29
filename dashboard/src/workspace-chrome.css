@@ -330,7 +330,7 @@
     border-bottom: 1px solid var(--border);
   }
   .workspace-navigation[data-mobile-open="true"] { display: flex; }
-  .workspace-navigation-resize:not(.skills-navigation-resize) { display: none; }
+  .workspace-navigation-resize { display: none; }
   .workspace-header .workspace-mobile-project-toggle { display: grid; }
   .workspace-session-sidebar,
   .workspace-project-toolbar .workspace-session-sidebar-toggle { display: none; }

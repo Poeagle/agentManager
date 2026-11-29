@@ -308,6 +308,24 @@ it('writes project and platform knowledge immediately and exposes the source tab
     body_path: join(dirname(config.dbPath), 'knowledge', 'projects', 'p', 'skills', savedId, 'SKILL.md'),
   });
 
+  const directoryUrl = '/api/knowledge/items/skill/verify-table/files';
+  const filePath = join(dirname(config.dbPath), 'knowledge', 'projects', 'p', 'skills', savedId, 'references', 'guide.md');
+  await mkdir(dirname(filePath));
+  await writeFile(filePath, 'Project Skill fixture guide.');
+  expect((await cards(directoryUrl + '?project_id=p')).json()).toEqual({
+    root: item.title, files: ['SKILL.md', 'references/guide.md'],
+  });
+  expect((await cards(`${directoryUrl}?project_id=p&file=references%2Fguide.md`)).json()).toMatchObject({
+    file_path: filePath, content: 'Project Skill fixture guide.',
+  });
+  const attachment = await cards(`${directoryUrl}?project_id=p&file=references%2Fguide.md&download=1`);
+  expect(attachment.headers['content-disposition']).toContain('attachment;');
+  expect(attachment.body).toBe('Project Skill fixture guide.');
+  expect((await cards(directoryUrl + '?project_id=q')).statusCode).toBe(404);
+  expect((await cards(directoryUrl + '?project_id=p&file=..%2Findex.json')).statusCode).toBe(404);
+  expect((await cards(directoryUrl + '?scope=platform&revision=1')).statusCode).toBe(403);
+  expect((await cards(directoryUrl + '?project_id=p&revision=1', ownerCookie)).statusCode).toBe(200);
+
   const memory = { ...item, item_id: 'table-defaults', kind: 'memory', request_id: 'pinned-note',
     startup: true, content: 'Pinned fixture project convention.' };
   expect((await write('project', memory)).json().item).toMatchObject({ revision: 1, startup: true });
@@ -317,6 +335,11 @@ it('writes project and platform knowledge immediately and exposes the source tab
     expect(details.platformToolInstructions).not.toContain(item.content);
   }
   expect((await sessionPlatformTools(manager.getSession('different-project')!)).platformToolInstructions).not.toContain(memory.content);
+  const twoPages = await Promise.all([0, 1].map(offset => cards(`/api/knowledge?project_id=p&limit=1&offset=${offset}&preview=1`)));
+  expect(twoPages.map(page => page.json().items[0])).toEqual(expect.arrayContaining([
+    expect.objectContaining({ id: 'table-defaults', preview: memory.content }),
+    expect.objectContaining({ id: 'verify-table', preview: item.content }),
+  ]));
   const revised = { ...memory, base_revision: 1, request_id: 'pinned-note-update', content: 'Updated fixture project convention.' };
   expect((await write('project', revised)).json().item.revision).toBe(2);
   expect((await cards(cardPath + '/project/memory/table-defaults/2')).json()).toMatchObject({
@@ -363,6 +386,8 @@ it('writes project and platform knowledge immediately and exposes the source tab
   };
   await lifecycle('archive', 2);
   expect((await app.inject({ url: skillUrl, headers: header('dev-two') })).statusCode).toBe(404);
+  expect((await cards(directoryUrl + '?project_id=p')).statusCode).toBe(404);
+  expect((await cards(directoryUrl + '?project_id=p&revision=1', ownerCookie)).statusCode).toBe(200);
   const historyUrl = `${base}/knowledge/project/skill/verify-table`;
   const history = (await app.inject({ url: historyUrl + '?history=1', headers: header('learner-tab') })).json();
   expect(history).toMatchObject({ item: { archived: true }, history: [

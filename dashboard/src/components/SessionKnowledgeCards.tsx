@@ -1,11 +1,9 @@
 import { useQuery } from '@tanstack/react-query';
 import { BookOpen, ChevronRight } from 'lucide-react';
-import type { ReactNode } from 'react';
 import { ApiError } from '../lib/api';
 import { knowledgeApi, type TabKnowledgeChange } from '../lib/shared-knowledge';
 import { ConversationDialogCard } from './ConversationDialogCard';
-import { Dialog } from './Dialog';
-import { KnowledgeFilePath } from './KnowledgeFilePath';
+import { KnowledgeFileDialog } from './KnowledgeFileDialog';
 import { SkillPackagePreview } from './CollaborationSkillPanel';
 
 function label(change: TabKnowledgeChange) {
@@ -42,13 +40,6 @@ export function knowledgeChangesByNextInput(
   return result;
 }
 
-function KnowledgeFileDialog({ title, path, onClose, children }: { title: string; path?: string; onClose: () => void; children: ReactNode }) {
-  return <Dialog title={title} size="image" width={840} onClose={onClose}
-    actions={path && <div className="min-w-0 max-w-[58%] text-right"><KnowledgeFilePath path={path} /></div>}>
-    {children}
-  </Dialog>;
-}
-
 function KnowledgeContentDialog({ tabId, change, onClose }: { tabId: string; change: TabKnowledgeChange; onClose: () => void }) {
   const update = useQuery({ queryKey: ['tab-knowledge-change', tabId, change.scope, change.kind, change.id, change.revision],
     queryFn: () => knowledgeApi.tabChange(tabId, change) });
@@ -73,7 +64,7 @@ export function SessionKnowledgeCards({ tabId, changes }: { tabId: string; chang
         <strong title={change.title}>{change.title}</strong>
         <ChevronRight size={14} aria-hidden="true" /></>}
       renderDialog={onClose => change.kind === 'skill'
-        ? <SkillPackagePreview endpoint={knowledgeApi.tabChangeFiles(tabId, change)} download
+        ? <SkillPackagePreview endpoint={knowledgeApi.tabChangeFiles(tabId, change)} download raw
             renderLayout={(children, path) => <KnowledgeFileDialog title={change.title} path={path} onClose={onClose}>{children}</KnowledgeFileDialog>} />
         : <KnowledgeContentDialog tabId={tabId} change={change} onClose={onClose} />} />)}
   </section>;

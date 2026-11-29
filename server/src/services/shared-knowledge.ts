@@ -228,9 +228,10 @@ export async function saveLegacyKnowledgeDraft(scope: KnowledgeScope, id: string
   });
 }
 
-export async function listKnowledge(scope: KnowledgeScope, filter: KnowledgeFilter, options: { includeArchived?: boolean; includePreview?: boolean } = {}) {
+export async function listKnowledge(scope: KnowledgeScope, filter: KnowledgeFilter, options: { includeArchived?: boolean; includePreview?: boolean; offset?: number } = {}) {
   const { items } = await catalog(scope);
   const words = filter.q?.toLowerCase().split(/\s+/).filter(Boolean) ?? [];
+  const offset = options.offset ?? 0;
   const matches = items.flatMap(item => {
     const version = item.versions.at(-1);
     if (!version || (version.archived && !options.includeArchived) || (filter.kind && item.kind !== filter.kind)) return [];
@@ -240,7 +241,7 @@ export async function listKnowledge(scope: KnowledgeScope, filter: KnowledgeFilt
     return [{ score: scores.reduce((sum, score) => sum + score, 0), reference: version.reference,
       item: { scope: scope.scope, kind: item.kind, id: item.id, ...publicRevision(version) } }];
   }).sort((a, b) => b.score - a.score || b.item.published_at.localeCompare(a.item.published_at) || a.item.id.localeCompare(b.item.id))
-    .slice(0, filter.limit);
+    .slice(offset, offset + filter.limit);
   if (!options.includePreview) return matches.map(({ item }) => item);
   return Promise.all(matches.map(async ({ item, reference }) => {
     if (item.archived) return item;

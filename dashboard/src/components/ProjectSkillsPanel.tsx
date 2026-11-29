@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
-  Sparkles, Plus, Trash2, Lock, RefreshCw, Loader2, Search, X,
-  Download, ExternalLink, PackageSearch, ShieldAlert, CheckCircle2, TrendingUp, BookOpen, PanelLeftClose, PanelLeftOpen, List,
+  Sparkles, Plus, RefreshCw, Loader2, Search, X,
+  Download, ExternalLink, PackageSearch, ShieldAlert, CheckCircle2, TrendingUp, BookOpen, List,
 } from 'lucide-react';
 import {
   api,
@@ -14,32 +14,41 @@ import {
 import { ConfirmModal } from './ConfirmModal';
 import { FileExplorer } from './FileExplorer';
 import { SkillPackagePreview } from './CollaborationSkillPanel';
-import { KnowledgeFilePath } from './KnowledgeFilePath';
-import { NavigationResizeHandle } from './WorkspaceNavigationResizeHandle';
-import { ProjectKnowledgePanel, type KnowledgeSelection } from './ProjectKnowledgePanel';
-import { knowledgeApi, knowledgeItemsKey } from '../lib/shared-knowledge';
+import { KnowledgeArchiveDialog } from './KnowledgeArchiveDialog';
+import { KnowledgeFileDialog } from './KnowledgeFileDialog';
+import { ProjectKnowledgePanel } from './ProjectKnowledgePanel';
+import { DataTable } from './table/DataTable';
+import { useTableModel, type TableColumn } from './table/use-table-model';
+import { knowledgeApi, knowledgeItemsKey, type KnowledgeEntry, type KnowledgeScope } from '../lib/shared-knowledge';
 import { formatDisplayTimestamp } from '../lib/display-clock';
+import { hasPermission, usePermissions } from '../lib/permissions';
 
-interface Selected {
-  groupKey: string; tool: string; scope: string;
-  dirName: string; name: string; path: string; readOnly: boolean;
-}
+type DirectorySkill = { kind: 'directory'; tool: string; scope: string; dirName: string; name: string; path: string; readOnly: boolean };
+type LibrarySkill = { kind: 'library'; skill: PlatformSkill };
+type SharedSkill = { kind: 'shared'; scope: KnowledgeScope; item: KnowledgeEntry };
+type SkillTarget = DirectorySkill | LibrarySkill | SharedSkill;
+type SkillRow = {
+  id: string; type: string; name: string; description?: string; updatedAt?: string;
+  target: SkillTarget; canDelete: boolean;
+};
 
-/**
- * Browse the platform library alongside existing project and global skills.
- * Project skill files continue to use the shared FileExplorer.
- */
+const columns: TableColumn<SkillRow>[] = [
+  { key: 'type', title: '类型', value: row => row.type },
+  { key: 'name', title: '名称', value: row => row.name, filterMode: 'text' },
+  { key: 'updated', title: '更新时间', value: row => row.updatedAt, kind: 'date', filterMode: 'text',
+    format: value => formatDisplayTimestamp(value == null ? undefined : String(value)) },
+];
+const toolbarButton = 'inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded px-2 text-xs hover:bg-[var(--bg-tertiary)] aria-pressed:bg-[var(--bg-tertiary)] aria-pressed:text-[var(--accent)]';
+const rowButton = 'rounded border border-[var(--border)] px-2 py-1 text-xs whitespace-nowrap hover:bg-[var(--bg-tertiary)]';
+
 export function ProjectSkillsPanel({ projectId, projectName, currentUserId }: { projectId: string; projectName?: string; currentUserId: string }) {
   const qc = useQueryClient();
-  const [knowledgeView, setKnowledgeView] = useState<KnowledgeSelection>();
-  const [selected, setSelected] = useState<Selected | null>(null);
-  const [platformSkill, setPlatformSkill] = useState<PlatformSkill | null>(null);
-  const [confirmDelete, setConfirmDelete] = useState(false);
+  const permissions = usePermissions();
+  const [view, setView] = useState<'library' | 'market' | 'knowledge'>('library');
+  const [selected, setSelected] = useState<SkillTarget>();
+  const [confirmDelete, setConfirmDelete] = useState<SkillRow>();
   const [creating, setCreating] = useState(false);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const layout = useRef<HTMLDivElement>(null);
   const [error, setError] = useState<string | null>(null);
-  const [marketVisible, setMarketVisible] = useState(false);
   const [searchInput, setSearchInput] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [lastInstalled, setLastInstalled] = useState<string | null>(null);
@@ -47,14 +56,12 @@ export function ProjectSkillsPanel({ projectId, projectName, currentUserId }: { 
   const marketKey = ['skill-marketplace', currentUserId];
   const library = useQuery({ queryKey: libraryKey, queryFn: api.skills.library });
   const projectSkills = useQuery({ queryKey: knowledgeItemsKey('project', projectId, 'skill'),
-    queryFn: () => knowledgeApi.list('project', projectId, 'skill', ''), retry: false });
+    queryFn: ({ signal }) => knowledgeApi.list('project', projectId, 'skill', '', false, signal), retry: false });
   const sharedPlatformSkills = useQuery({ queryKey: knowledgeItemsKey('platform', projectId, 'skill'),
-    queryFn: () => knowledgeApi.list('platform', projectId, 'skill', ''), retry: false });
-
+    queryFn: ({ signal }) => knowledgeApi.list('platform', projectId, 'skill', '', false, signal), retry: false });
   const groupsQuery = useQuery({ queryKey: ['skills', projectId], queryFn: () => api.skills.list(projectId) });
   const groups = groupsQuery.data?.groups ?? [];
   const createLocations = groups.filter(group => !group.readOnly);
-  const navigationId = `skills-navigation-${projectId}`;
 
   useEffect(() => {
     const timer = window.setTimeout(() => setSearchQuery(searchInput.trim()), 320);
@@ -65,44 +72,33 @@ export function ProjectSkillsPanel({ projectId, projectName, currentUserId }: { 
   const marketSearch = useQuery({
     queryKey: [...marketKey, projectId, searchQuery],
     queryFn: () => api.skills.marketplaceSearch(projectId, searchQuery),
-    enabled: marketVisible && searchReady && !knowledgeView,
+    enabled: view === 'market' && searchReady,
     staleTime: 5 * 60 * 1000,
     retry: 1,
   });
-
-  // Keep selection valid as the list refreshes (e.g. after create/delete).
-  useEffect(() => {
-    if (!selected) return;
-    const stillThere = groups
-      .find((g) => g.key === selected.groupKey)?.skills
-      .some((s) => s.dirName === selected.dirName);
-    // A refresh can remove the directory outside this component (delete, git change).
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    if (groups.length > 0 && !stillThere) setSelected(null);
-  }, [groups]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const refreshLibrary = () => {
     void qc.invalidateQueries({ queryKey: libraryKey });
     void qc.invalidateQueries({ queryKey: marketKey });
   };
-
+  const refreshRows = () => {
+    void groupsQuery.refetch();
+    refreshLibrary();
+    void qc.invalidateQueries({ queryKey: ['shared-knowledge', projectId] });
+  };
   const deleteMutation = useMutation({
-    mutationFn: (target: PlatformSkill | Selected) => 'source' in target
-      ? api.skills.removePersonal(target.id)
+    mutationFn: (target: DirectorySkill | LibrarySkill) => target.kind === 'library'
+      ? api.skills.removePersonal(target.skill.id)
       : api.skills.remove(projectId, target.tool, target.scope, target.dirName),
     onSuccess: (_result, target) => {
-      if ('source' in target) {
-        qc.removeQueries({ queryKey: ['skill-package', currentUserId, `/skills/library/personal/${encodeURIComponent(target.id)}`] });
+      if (target.kind === 'library') {
+        qc.removeQueries({ queryKey: ['skill-package', currentUserId, librarySkillEndpoint(target.skill)] });
         refreshLibrary();
       } else {
         void qc.invalidateQueries({ queryKey: ['skills', projectId] });
       }
-      setConfirmDelete(false);
-      setSelected(null);
-      setPlatformSkill(null);
-      setMarketVisible(true);
+      setConfirmDelete(undefined);
     },
-    onError: (e: Error) => { setConfirmDelete(false); setError(e.message); },
   });
 
   const installMutation = useMutation({
@@ -118,300 +114,129 @@ export function ProjectSkillsPanel({ projectId, projectName, currentUserId }: { 
     onError: (e: Error) => { setError(`下载失败：${e.message}`); refreshLibrary(); },
   });
 
-  const selectSkill = (local: Selected | null, platform: PlatformSkill | null = null) => {
-    setSelected(local);
-    setPlatformSkill(platform);
-    setMarketVisible(false);
-    setSearchInput('');
-    setSearchQuery('');
-    setLastInstalled(null);
-    setError(null);
-  };
-
-  if (knowledgeView) return <ProjectKnowledgePanel key={projectId} projectId={projectId} projectName={projectName} initialSelection={knowledgeView} onBack={() => setKnowledgeView(undefined)} />;
   const sharedGroups = [{ scope: 'project', label: '项目共享 Skills', data: projectSkills.data },
     { scope: 'platform', label: '平台共享 Skills', data: sharedPlatformSkills.data }] as const;
-  const rows = [
-    ...sharedGroups.flatMap(({ scope, label, data }) => (data?.items ?? []).filter(skill => !skill.archived).map(skill => ({
+  const rows: SkillRow[] = [
+    ...sharedGroups.flatMap(({ scope, label, data }) => (data?.items ?? []).filter(skill => !skill.archived).map((skill): SkillRow => ({
       id: `${scope}:${skill.id}`, type: label, name: skill.title, description: skill.description, updatedAt: skill.published_at,
-      open: () => setKnowledgeView({ scope, kind: 'skill', id: skill.id }),
+      target: { kind: 'shared', scope, item: skill }, canDelete: !!data?.can_write,
     }))),
-    ...(library.data?.skills ?? []).map(skill => ({
+    ...(library.data?.skills ?? []).map((skill): SkillRow => ({
       id: `${skill.source}:${skill.id}`, type: skill.source === 'builtin' ? '平台内置' : '我的 Skills',
-      name: skill.name, description: skill.description, updatedAt: skill.updated_at, open: () => selectSkill(null, skill),
+      name: skill.name, description: skill.description, updatedAt: skill.updated_at,
+      target: { kind: 'library', skill }, canDelete: skill.source === 'personal' && hasPermission(permissions.data, 'agent_api', 'write'),
     })),
-    ...groups.flatMap(group => group.skills.map(skill => ({
+    ...groups.flatMap(group => group.skills.map((skill): SkillRow => ({
       id: `${group.key}:${skill.dirName}`, type: `${group.toolLabel} · ${group.scope === 'project' ? '项目目录' : group.scope === 'system' ? '系统' : '全局'}`,
       name: skill.name, description: skill.description, updatedAt: skill.updated_at,
-      open: () => selectSkill({ groupKey: group.key, tool: group.tool, scope: group.scope, dirName: skill.dirName,
-        name: skill.name, path: skill.path, readOnly: group.readOnly }),
+      target: { kind: 'directory', tool: group.tool, scope: group.scope, dirName: skill.dirName, name: skill.name, path: skill.path, readOnly: group.readOnly },
+      canDelete: !group.readOnly,
     }))),
   ];
-  const navigationLabel = sidebarCollapsed ? '展开 Skills 目录' : '折叠 Skills 目录';
-  const navigationToggle = <button type="button" aria-expanded={!sidebarCollapsed} aria-controls={navigationId} title={navigationLabel}
-    aria-label={navigationLabel} onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
-    className="inline-flex size-8 shrink-0 items-center justify-center rounded border border-[var(--border)] text-[var(--text-secondary)] hover:bg-[var(--bg-tertiary)]">
-    {sidebarCollapsed ? <PanelLeftOpen size={15} aria-hidden="true" /> : <PanelLeftClose size={15} aria-hidden="true" />}
-  </button>;
-  return (
-    <div ref={layout} className="h-full flex" style={{ background: 'var(--bg-primary)' }}>
-      {/* ---- Left: grouped skill tree ---- */}
-      <aside id={navigationId} aria-label="Skills 目录" className={`${sidebarCollapsed ? 'hidden' : 'flex'} w-[var(--skills-navigation-width,144px)] shrink-0 flex-col overflow-hidden bg-[var(--bg-secondary)]`}>
-        <div className="flex items-center justify-between px-3 py-2.5 border-b shrink-0" style={{ borderColor: 'var(--border)' }}>
-          <div className="flex items-center gap-1.5">
-            <Sparkles className="w-4 h-4" style={{ color: 'var(--accent)' }} />
-            <span className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>Skills</span>
-          </div>
-          <div className="flex items-center gap-0.5">
-            {createLocations.length > 0 && (
-              <button type="button" onClick={() => setCreating(true)} title="新建项目 Skill" aria-label="新建项目 Skill"
-                className="p-1 rounded hover:bg-white/10 focus-visible:outline-none focus-visible:ring-1" style={{ color: 'var(--text-secondary)' }}>
-                <Plus className="w-3.5 h-3.5" />
-              </button>
-            )}
-            <button type="button" onClick={() => { void groupsQuery.refetch(); refreshLibrary(); void qc.invalidateQueries({ queryKey: ['shared-knowledge', projectId] }); }} className="p-1 rounded hover:bg-[var(--bg-tertiary)] focus-visible:outline-none focus-visible:ring-1" style={{ color: 'var(--text-secondary)' }} title="刷新" aria-label="刷新技能列表">
-              <RefreshCw className={`w-3.5 h-3.5 ${(groupsQuery.isFetching || library.isFetching || projectSkills.isFetching || sharedPlatformSkills.isFetching) ? 'animate-spin' : ''}`} />
-            </button>
-          </div>
+  const model = useTableModel(rows, columns, { key: 'updated', direction: 'desc' });
+  const isLoading = groupsQuery.isLoading || library.isLoading || projectSkills.isLoading || sharedPlatformSkills.isLoading;
+  const loadError = groupsQuery.error ?? library.error ?? projectSkills.error ?? sharedPlatformSkills.error;
+
+  if (view === 'knowledge') return <ProjectKnowledgePanel key={projectId} projectId={projectId} projectName={projectName} onBack={() => setView('library')} />;
+  return <section className="flex h-full min-h-0 min-w-0 flex-col bg-[var(--bg-primary)]" aria-label="Skills 管理">
+    <header className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-[var(--border)] px-3 py-2">
+      <nav aria-label="Skills 导航" className="flex flex-1 flex-wrap items-center gap-1">
+        <button type="button" className={toolbarButton} aria-pressed={view === 'library'} onClick={() => setView('library')}>
+          <List size={14} aria-hidden="true" />技能库
+        </button>
+        <button type="button" className={toolbarButton} onClick={() => setView('knowledge')}>
+          <BookOpen size={14} aria-hidden="true" />共享知识
+        </button>
+        <button type="button" className={toolbarButton} aria-label="浏览 Skill 市场" aria-pressed={view === 'market'} onClick={() => setView('market')}>
+          <PackageSearch size={14} aria-hidden="true" />市场
+        </button>
+      </nav>
+      {view === 'library' && <>
+        <button type="button" aria-label="刷新技能列表" title="刷新技能列表" className={toolbarButton} onClick={refreshRows}>
+          <RefreshCw size={14} aria-hidden="true" className={groupsQuery.isFetching || library.isFetching || projectSkills.isFetching || sharedPlatformSkills.isFetching ? 'animate-spin' : ''} />
+        </button>
+        {createLocations.length > 0 && <button type="button" className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md bg-[var(--accent)] px-2.5 text-xs font-medium text-white"
+          onClick={() => setCreating(true)}><Plus size={14} aria-hidden="true" />新建项目 Skill</button>}
+      </>}
+    </header>
+    {view === 'market' ? <>
+      <div className="shrink-0 border-b border-[var(--border)] bg-[var(--bg-secondary)] px-4 py-2.5">
+        <div className="relative max-w-2xl">
+          <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-[var(--text-secondary)]" aria-hidden="true" />
+          <input value={searchInput} onChange={event => { setSearchInput(event.target.value); setLastInstalled(null); setError(null); }}
+            placeholder="搜索 React、测试、设计或自动化 Skills…" aria-label="搜索 Skill 市场"
+            className="h-9 w-full rounded-md border border-[var(--border)] bg-[var(--bg-primary)] pr-9 pl-9 text-xs focus-visible:ring-1" />
+          {searchInput && <button type="button" aria-label="清除搜索" className="absolute top-1/2 right-2 -translate-y-1/2 rounded p-1 hover:bg-[var(--bg-tertiary)]"
+            onClick={() => { setSearchInput(''); setSearchQuery(''); setLastInstalled(null); }}><X size={14} aria-hidden="true" /></button>}
         </div>
+      </div>
+      {error && <p role="alert" className="px-4 py-2 text-xs text-[var(--error)]">{error}</p>}
+      <MarketplaceBrowser query={searchQuery} searchReady={searchReady} data={marketSearch.data}
+        isLoading={marketSearch.isLoading} error={marketSearch.error}
+        installingId={installMutation.isPending ? installMutation.variables?.id ?? null : null}
+        installBusy={installMutation.isPending} lastInstalled={lastInstalled} onInstall={skill => installMutation.mutate(skill)} />
+    </> : <div className="min-h-0 flex-1 overflow-auto bg-[var(--bg-secondary)] p-3 sm:p-5">
+      {loadError && rows.length > 0 && <p role="alert" className="mb-2 text-xs text-[var(--error)]">部分 Skills 加载失败：{loadError.message}</p>}
+      <DataTable label="Skills" model={model} actions actionsWidth={127} minWidth={555}
+        columnWidths={['w-[28%]', '', 'w-[160px]']} className="bg-[var(--bg-primary)]"
+        loading={isLoading && !rows.length} empty={!model.rows.length} emptyMessage={rows.length ? '暂无匹配条目' : '暂无可用 Skill'}
+        error={!rows.length ? loadError?.message : undefined} onRetry={refreshRows}>
+        {model.rows.map(row => <tr key={row.id}>
+          <td className="break-words text-[var(--text-secondary)]">{row.type}</td>
+          <td className="break-words font-semibold">
+            {row.name}{row.description && <span className="mt-0.5 line-clamp-1 font-normal text-[var(--text-secondary)]" title={row.description}>{row.description}</span>}
+          </td>
+          <td className="whitespace-nowrap text-[var(--text-secondary)]">{row.updatedAt ? <time dateTime={row.updatedAt}>{formatDisplayTimestamp(row.updatedAt)}</time> : '—'}</td>
+          <td><div className="inline-flex gap-1">
+            <button type="button" aria-label={`查看 ${row.name}`} aria-haspopup="dialog" className={rowButton + ' text-[var(--accent)]'}
+              onClick={() => setSelected(row.target)}>详情</button>
+            {row.canDelete && <button type="button" aria-label={`删除 ${row.name}`} aria-haspopup="dialog" className={rowButton + ' text-[var(--error)]'}
+              onClick={() => { deleteMutation.reset(); setConfirmDelete(row); }}>删除</button>}
+          </div></td>
+        </tr>)}
+      </DataTable>
+    </div>}
+    {selected && <SkillDetails target={selected} projectId={projectId} ownerKey={currentUserId}
+      onFileSaved={() => void groupsQuery.refetch()} onClose={() => setSelected(undefined)} />}
+    {confirmDelete?.target.kind === 'shared' && <KnowledgeArchiveDialog projectId={projectId} scope={confirmDelete.target.scope} item={confirmDelete.target.item}
+      onClose={() => setConfirmDelete(undefined)} />}
+    {confirmDelete && confirmDelete.target.kind !== 'shared' && <ConfirmModal title="删除技能" variant="danger"
+      message={`删除「${confirmDelete.name}」？整个技能目录及其中的文件都会被移除。`}
+      confirmLabel={deleteMutation.isPending ? '删除中…' : '删除'} cancelLabel="取消" confirmDisabled={deleteMutation.isPending}
+      onConfirm={() => { if (confirmDelete.target.kind !== 'shared') deleteMutation.mutate(confirmDelete.target); }}
+      onCancel={() => { if (!deleteMutation.isPending) setConfirmDelete(undefined); }}>
+      {deleteMutation.error && <p role="alert" className="mt-2 text-xs text-[var(--error)]">{deleteMutation.error.message}</p>}
+    </ConfirmModal>}
+    {creating && createLocations.length > 0 && <NewSkillModal projectId={projectId} locations={createLocations}
+      onClose={() => setCreating(false)} onCreated={(skill, group) => {
+        setCreating(false);
+        void qc.invalidateQueries({ queryKey: ['skills', projectId] });
+        setSelected({ kind: 'directory', tool: group.tool, scope: group.scope, dirName: skill.dirName,
+          name: skill.dirName, path: skill.path, readOnly: group.readOnly });
+      }} />}
+  </section>;
+}
 
-        <nav aria-label="Skills 导航" className="flex shrink-0 flex-wrap gap-1 border-b border-[var(--border)] p-2">
-          <button type="button" aria-pressed={!marketVisible && !platformSkill && !selected} onClick={() => selectSkill(null)}
-            className="flex min-w-fit flex-1 items-center gap-1.5 whitespace-nowrap rounded px-2 py-1.5 text-left text-xs hover:bg-[var(--bg-tertiary)] aria-pressed:bg-[var(--bg-tertiary)] aria-pressed:text-[var(--accent)]">
-            <List size={14} aria-hidden="true" />技能库
-          </button>
-          <button type="button" onClick={() => setKnowledgeView({ scope: 'project', kind: 'memory' })}
-            className="flex min-w-fit flex-1 items-center gap-1.5 whitespace-nowrap rounded px-2 py-1.5 text-left text-xs hover:bg-[var(--bg-tertiary)]">
-            <BookOpen size={14} aria-hidden="true" />共享知识
-          </button>
-          <button type="button" aria-label="浏览 Skill 市场" aria-pressed={marketVisible}
-            onClick={() => { setMarketVisible(true); setSearchInput(''); setSearchQuery(''); setLastInstalled(null); setError(null); }}
-            className="flex min-w-fit flex-1 items-center gap-1.5 whitespace-nowrap rounded px-2 py-1.5 text-left text-xs hover:bg-[var(--bg-tertiary)] aria-pressed:bg-[var(--bg-tertiary)] aria-pressed:text-[var(--accent)]">
-            <PackageSearch size={14} aria-hidden="true" />市场
-          </button>
-        </nav>
+function librarySkillEndpoint(skill: PlatformSkill) {
+  return `/skills/library/${skill.source}/${encodeURIComponent(skill.id)}`;
+}
 
-        <div className="flex-1 overflow-y-auto py-1">
-          {groupsQuery.isLoading && <div className="flex items-center gap-2 px-3 py-4 text-xs" style={{ color: 'var(--text-secondary)' }}><Loader2 className="w-3.5 h-3.5 animate-spin" /> 加载中…</div>}
-          {groupsQuery.isError && <div className="px-3 py-4 text-xs" style={{ color: 'var(--error)' }}>加载失败：{(groupsQuery.error as Error)?.message}</div>}
-          {library.isError && <div role="alert" className="px-3 py-2 text-xs" style={{ color: 'var(--error)' }}>Skill 库加载失败</div>}
-          {sharedGroups.map(({ scope, label, data }) => {
-            const skills = data?.items?.filter(skill => !skill.archived);
-            if (!skills?.length) return null;
-            return <div key={scope} className="mb-1">
-              <h2 className="px-3 py-1.5 text-[11px] font-semibold text-[var(--text-secondary)]">{label}</h2>
-              {skills.map(skill => <button type="button" key={skill.id} title={skill.title}
-                onClick={() => setKnowledgeView({ scope, kind: 'skill', id: skill.id })}
-                className="flex w-full items-center gap-2 py-1.5 pr-3 pl-5 text-left text-xs hover:bg-[var(--bg-tertiary)]">
-                <Sparkles size={14} className="shrink-0 text-[var(--accent)]" aria-hidden="true" />
-                <span className="truncate font-medium">{skill.title}</span>
-              </button>)}
-            </div>;
-          })}
-          {([{ source: 'builtin', label: '平台内置' }, { source: 'personal', label: '我的 Skills' }] as const).map(({ source, label }) => {
-            const skills = library.data?.skills.filter(skill => skill.source === source);
-            if (!skills?.length) return null;
-            return <div key={source} className="mb-1">
-              <h2 className="px-3 py-1.5 text-[11px] font-semibold" style={{ color: 'var(--text-secondary)' }}>{label}</h2>
-              {skills.map(skill => (
-                <button type="button" key={skill.id} onClick={() => selectSkill(null, skill)} aria-label={skill.name}
-                  aria-current={!marketVisible && platformSkill?.source === source && platformSkill.id === skill.id}
-                  className="w-full text-left flex items-start gap-2 pl-5 pr-3 py-1.5"
-                  style={{ background: !marketVisible && platformSkill?.source === source && platformSkill.id === skill.id ? 'var(--bg-tertiary)' : 'transparent' }}>
-                  <Sparkles className="w-3.5 h-3.5 mt-0.5 shrink-0" aria-hidden="true" />
-                  <span className="min-w-0">
-                    <span className="block text-xs font-medium truncate">{skill.name}</span>
-                    {skill.description && <span className="block text-[10px] truncate" style={{ color: 'var(--text-secondary)' }}>{skill.description}</span>}
-                  </span>
-                </button>
-              ))}
-            </div>;
-          })}
-          {groups.filter(group => group.skills.length > 0).map((g) => (
-            <div key={g.key} className="mb-1">
-              <div className="flex items-center gap-1.5 px-3 py-1.5" title={`${g.toolLabel} · ${g.label}`}>
-                <span className="truncate text-[11px] font-semibold text-[var(--text-secondary)]">{g.toolLabel} · {g.scope === 'project' ? '项目目录' : g.scope === 'system' ? '系统' : '全局'}</span>
-                {g.readOnly && <Lock className="w-3 h-3 shrink-0" style={{ color: 'var(--text-secondary)', opacity: 0.7 }} />}
-              </div>
-              {g.skills.map((s) => {
-                  const isSel = selected?.groupKey === g.key && selected?.dirName === s.dirName;
-                  return (
-                    <button
-                      key={s.dirName}
-                      onClick={() => selectSkill({ groupKey: g.key, tool: g.tool, scope: g.scope, dirName: s.dirName, name: s.name, path: s.path, readOnly: g.readOnly })}
-                      className="w-full text-left flex items-start gap-2 pl-5 pr-3 py-1.5 transition-colors"
-                      style={{ background: isSel ? 'var(--bg-tertiary)' : 'transparent' }}
-                    >
-                      <Sparkles className="w-3.5 h-3.5 mt-0.5 shrink-0" style={{ color: isSel ? 'var(--accent)' : 'var(--text-secondary)' }} />
-                      <span className="min-w-0">
-                        <span className="block text-xs font-medium truncate" style={{ color: 'var(--text-primary)' }}>{s.name}</span>
-                        {s.description && <span className="block text-[10px] truncate" style={{ color: 'var(--text-secondary)' }}>{s.description}</span>}
-                      </span>
-                    </button>
-                  );
-              })}
-            </div>
-          ))}
-        </div>
-      </aside>
-      {!sidebarCollapsed && <NavigationResizeHandle layout={layout} storageKey={`agentmanager-skills-width:${currentUserId}`}
-        controls={navigationId} label="调整 Skills 目录宽度" widthProperty="--skills-navigation-width" minimum={140}
-        className="workspace-navigation-resize skills-navigation-resize" />}
-
-      {/* ---- Right: marketplace browser or selected local skill ---- */}
-      <section className="flex-1 min-w-0 flex flex-col">
-        {marketVisible && <div className="flex items-center gap-3 px-4 py-3 border-b shrink-0" style={{ borderColor: 'var(--border)', background: 'var(--bg-secondary)' }}>
-          {navigationToggle}
-          <h2 className="hidden shrink-0 items-center gap-1.5 text-xs font-semibold sm:flex">
-            <PackageSearch className="w-4 h-4" aria-hidden="true" /> Skill 市场
-          </h2>
-          <div className="relative flex-1 max-w-2xl">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 pointer-events-none" style={{ color: 'var(--text-secondary)' }} />
-            <input
-              value={searchInput}
-              onFocus={() => setMarketVisible(true)}
-              onChange={(event) => { setSearchInput(event.target.value); setMarketVisible(true); setLastInstalled(null); setError(null); }}
-              placeholder="搜索 React、测试、设计或自动化 Skills…"
-              aria-label="搜索 Skill 市场"
-              className="w-full h-9 pl-9 pr-9 rounded-md text-xs outline-none focus-visible:ring-1"
-              style={{ background: 'var(--bg-primary)', color: 'var(--text-primary)', border: '1px solid var(--border)' }}
-            />
-            {searchInput && (
-              <button
-                type="button"
-                onClick={() => { setSearchInput(''); setSearchQuery(''); setMarketVisible(true); setLastInstalled(null); }}
-                className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded hover:bg-white/10 focus-visible:outline-none focus-visible:ring-1"
-                style={{ color: 'var(--text-secondary)' }}
-                aria-label="清除搜索"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
-        </div>}
-
-        {error && (
-          <div className="flex items-center gap-2 px-5 py-2 text-xs shrink-0" style={{ color: 'var(--error)', background: 'rgba(239,68,68,0.08)' }}>
-            <span className="flex-1">{error}</span>
-            <button type="button" onClick={() => setError(null)} className="p-0.5 rounded hover:bg-white/10" aria-label="关闭错误提示"><X className="w-3.5 h-3.5" /></button>
-          </div>
-        )}
-
-        {marketVisible ? (
-          <MarketplaceBrowser
-            query={searchQuery}
-            searchReady={searchReady}
-            data={marketSearch.data}
-            isLoading={marketSearch.isLoading}
-            error={marketSearch.error as Error | null}
-            installingId={installMutation.isPending ? installMutation.variables?.id || null : null}
-            installBusy={installMutation.isPending}
-            lastInstalled={lastInstalled}
-            onInstall={(skill) => installMutation.mutate(skill)}
-          />
-        ) : platformSkill ? (
-          <div className="flex-1 min-h-0 overflow-auto">
-            <div className="flex items-center gap-3 border-b px-4 py-2.5" style={{ borderColor: 'var(--border)' }}>
-              {navigationToggle}
-              <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">{platformSkill.name}</h2>
-              {platformSkill.source === 'personal' && <button type="button"
-                className="flex items-center gap-1.5 rounded px-2 py-1 text-xs" style={{ color: 'var(--error)' }}
-                onClick={() => { setConfirmDelete(true); setError(null); }}>
-                <Trash2 className="w-3.5 h-3.5" /> 移除 Skill
-              </button>}
-            </div>
-            <SkillPackagePreview key={`${currentUserId}:${platformSkill.source}:${platformSkill.id}`}
-              endpoint={`/skills/library/${platformSkill.source}/${encodeURIComponent(platformSkill.id)}`}
-              ownerKey={currentUserId} download />
-          </div>
-        ) : !selected ? (
-          <>
-            <div className="flex shrink-0 items-center gap-3 border-b border-[var(--border)] px-4 py-2.5">
-              {navigationToggle}<h2 className="text-sm font-semibold">技能库</h2>
-            </div>
-            <div className="min-h-0 flex-1 overflow-auto bg-[var(--bg-secondary)] p-3 sm:p-5">
-              <div className="overflow-x-auto rounded-lg border border-[var(--border)] bg-[var(--bg-primary)]" tabIndex={0} aria-label="技能列表">
-                <table aria-label="Skills" className="w-full min-w-[470px] text-left text-xs">
-                  <thead className="border-b border-[var(--border)] bg-[var(--bg-secondary)] text-[var(--text-secondary)]"><tr>
-                    <th scope="col" className="w-[24%] px-3 py-2.5 font-medium">类型</th>
-                    <th scope="col" className="px-3 py-2.5 font-medium">名称</th>
-                    <th scope="col" className="w-36 px-3 py-2.5 font-medium">更新时间</th>
-                    <th scope="col" className="w-16 px-3 py-2.5 text-right font-medium">操作</th>
-                  </tr></thead>
-                  <tbody>{rows.map(row => <tr key={row.id} className="border-b border-[var(--border)] last:border-b-0 hover:bg-[var(--bg-secondary)]">
-                    <td className="px-3 py-2.5 text-[var(--text-secondary)]">{row.type}</td>
-                    <th scope="row" className="max-w-xs px-3 py-2.5 font-semibold"><span className="break-words">{row.name}</span>
-                      {row.description && <span className="mt-0.5 line-clamp-1 break-words font-normal text-[var(--text-secondary)]" title={row.description}>{row.description}</span>}</th>
-                    <td className="whitespace-nowrap px-3 py-2.5 text-[var(--text-secondary)]">{row.updatedAt ? <time dateTime={row.updatedAt}>{formatDisplayTimestamp(row.updatedAt)}</time> : '—'}</td>
-                    <td className="px-3 py-2.5 text-right"><button type="button" aria-label={`查看 ${row.name}`} className="whitespace-nowrap rounded px-1 py-1 text-[var(--accent)] hover:bg-[var(--bg-tertiary)]" onClick={row.open}>详情</button></td>
-                  </tr>)}</tbody>
-                </table>
-                {!rows.length && <p className="p-4 text-xs text-[var(--text-secondary)]">{groupsQuery.isLoading || library.isLoading || projectSkills.isLoading || sharedPlatformSkills.isLoading ? '正在读取 Skills…' : '暂无可用 Skill'}</p>}
-              </div>
-            </div>
-          </>
-        ) : (
-          <>
-            {/* Skill header */}
-            <div className="flex flex-wrap items-center gap-3 px-4 py-2.5 border-b shrink-0" style={{ borderColor: 'var(--border)' }}>
-              {navigationToggle}
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2">
-                  <h2 className="text-sm font-semibold truncate" style={{ color: 'var(--text-primary)' }}>{selected.name}</h2>
-                  {selected.readOnly && (
-                    <span className="flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium shrink-0" style={{ background: 'var(--bg-tertiary)', color: 'var(--text-secondary)' }}>
-                      <Lock className="w-2.5 h-2.5" /> 全局 · 只读
-                    </span>
-                  )}
-                </div>
-              </div>
-              <KnowledgeFilePath path={`${selected.path}/SKILL.md`} />
-              {!selected.readOnly && (
-                <button onClick={() => { setConfirmDelete(true); setError(null); }} className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors shrink-0" style={{ background: 'transparent', color: 'var(--error)', border: '1px solid var(--border)' }} title="删除整个技能">
-                  <Trash2 className="w-3.5 h-3.5" /> 删除技能
-                </button>
-              )}
-            </div>
-
-            {/* The skill's files — reuse the app's FileExplorer (read-only for global skills). */}
-            <div className="flex-1 min-h-0">
-              <FileExplorer
-                key={selected.path}
-                rootPath={selected.path}
-                instanceId={`skill-${projectId}-${selected.tool}-${selected.scope}-${selected.dirName}`}
-                readOnly={selected.readOnly}
-              />
-            </div>
-          </>
-        )}
-      </section>
-
-      {confirmDelete && (selected || platformSkill) && (
-        <ConfirmModal
-          title="删除技能"
-          message={`确定删除技能 "${(platformSkill ?? selected)?.name}"？这会移除整个技能目录（含全部文件），且不可撤销。`}
-          confirmLabel={deleteMutation.isPending ? '删除中…' : '删除'}
-          variant="danger"
-          onConfirm={() => deleteMutation.mutate((platformSkill ?? selected)!)}
-          onCancel={() => setConfirmDelete(false)}
-        />
-      )}
-
-      {creating && createLocations.length > 0 && (
-        <NewSkillModal
-          projectId={projectId}
-          locations={createLocations}
-          onClose={() => setCreating(false)}
-          onCreated={(skill, group) => {
-            setCreating(false);
-            qc.invalidateQueries({ queryKey: ['skills', projectId] });
-            selectSkill({ groupKey: group.key, tool: group.tool, scope: group.scope, dirName: skill.dirName, name: skill.dirName, path: skill.path, readOnly: group.readOnly });
-            setMarketVisible(false);
-          }}
-        />
-      )}
-    </div>
-  );
+function SkillDetails({ target, projectId, ownerKey, onClose, onFileSaved }: {
+  target: SkillTarget; projectId: string; ownerKey: string; onClose: () => void; onFileSaved: () => void;
+}) {
+  if (target.kind === 'directory') {
+    return <KnowledgeFileDialog title={target.name} wide onClose={onClose}>
+      <div className="h-[min(66dvh,720px)] overflow-hidden rounded border border-[var(--border)]">
+        <FileExplorer rootPath={target.path} instanceId={`skill-${projectId}-${target.tool}-${target.scope}-${target.dirName}`}
+          readOnly={target.readOnly} openFileRequest={{ path: `${target.path}/SKILL.md`, key: 1 }} onFileSaved={onFileSaved} stackOnNarrow />
+      </div>
+    </KnowledgeFileDialog>;
+  }
+  const shared = target.kind === 'shared';
+  const title = shared ? target.item.title : target.skill.name;
+  const endpoint = shared ? knowledgeApi.skillFiles(target.scope, projectId, target.item.id) : librarySkillEndpoint(target.skill);
+  return <SkillPackagePreview endpoint={endpoint} ownerKey={shared ? `${ownerKey}:${target.item.revision}` : ownerKey} download raw={shared}
+    renderLayout={(content, path) => <KnowledgeFileDialog title={title} path={path} wide onClose={onClose}>{content}</KnowledgeFileDialog>} />;
 }
 
 function formatMarketCount(value: number): string {

@@ -54,6 +54,7 @@ interface FileExplorerProps {
   onFileSaved?: (filePath: string) => void; // notify parent when a file is saved
   readOnly?: boolean; // when true, disable all writes (save/rename/delete/paste) — view-only
   uploadRequest?: FileUploadRequest | null;
+  stackOnNarrow?: boolean;
   workspace?: {
     treeHost: HTMLElement | null;
     tabsHost: HTMLElement | null;
@@ -580,7 +581,7 @@ function TreeItem({
   );
 }
 
-export function FileExplorer({ rootPath, projectId, instanceId, active = true, refreshFileRequest, openFileRequest, onFileSaved, readOnly = false, uploadRequest, workspace }: FileExplorerProps) {
+export function FileExplorer({ rootPath, projectId, instanceId, active = true, refreshFileRequest, openFileRequest, onFileSaved, readOnly = false, uploadRequest, workspace, stackOnNarrow = false }: FileExplorerProps) {
   const fileOnly=readOnly && workspace?.treeHost===null;
   const filesApi = useMemo(() => scopeProjectFiles(api.files, projectId), [projectId]);
   // Resolve initial path from persisted state or prop
@@ -1595,7 +1596,7 @@ export function FileExplorer({ rootPath, projectId, instanceId, active = true, r
   const treePanel = <>
       <div
         ref={treePanelRef}
-        className="h-full min-w-0 flex flex-col shrink-0 relative"
+        className={`h-full min-w-0 flex flex-col shrink-0 relative${stackOnNarrow ? ' max-sm:h-[34%] max-sm:w-full! max-sm:border-b max-sm:border-[var(--border)]' : ''}`}
         aria-label="文件上传区域"
         onDragOver={(event) => {
           if (!isFileDrag(event.dataTransfer)) return;
@@ -1760,7 +1761,7 @@ export function FileExplorer({ rootPath, projectId, instanceId, active = true, r
       <div
         onMouseDown={startDragging}
         role="separator" aria-label="调整文件树宽度" aria-orientation="vertical"
-        className="shrink-0 h-full"
+        className={`shrink-0 h-full${stackOnNarrow ? ' max-sm:hidden' : ''}`}
         style={{
           width: 4,
           cursor: 'col-resize',
@@ -1862,12 +1863,12 @@ export function FileExplorer({ rootPath, projectId, instanceId, active = true, r
   ) : null;
 
   return (
-    <div ref={containerRef} className="h-full flex">
+    <div ref={containerRef} className={`h-full flex${stackOnNarrow ? ' max-sm:flex-col' : ''}`}>
       {uploadPreview&&<Suspense fallback={null}><UploadDirectoryPreview file={{path:uploadPreview,rootPath:uploadPreview,projectId:projectId||null,name:'上传文件'}} onClose={()=>setUploadPreview(null)}/></Suspense>}
       {workspace ? workspace.treeHost && createPortal(treePanel, workspace.treeHost) : treePanel}
 
       {/* File editor / preview with tab bar */}
-      <div className="flex-1 min-w-0 h-full flex flex-col" style={{ background: 'var(--bg-primary)' }}>
+      <div className={`flex-1 min-w-0 h-full flex flex-col${stackOnNarrow ? ' max-sm:min-h-0' : ''}`} style={{ background: 'var(--bg-primary)' }}>
         {/* Tab bar */}
         {workspace ? workspace.tabsHost && createPortal(fileTabs, workspace.tabsHost) : fileTabs}
 

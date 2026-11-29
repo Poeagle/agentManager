@@ -23,11 +23,13 @@ const selector = { scope: knowledgeScope.default('project'), project_id: safeId.
 const browse = { kind: kind.optional(), q: searchText.optional(),
   limit: z.string().regex(positiveDecimal).transform(Number).pipe(knowledgePageSize).default(20) };
 const projectQuery = z.object(selector).strict();
-const browserList = z.object({ ...selector, ...browse, preview: z.literal('1').optional() }).strict();
+const listOffset = z.string().regex(/^\d+$/).transform(Number).pipe(z.number().int().nonnegative()).default(0);
+const browserList = z.object({ ...selector, ...browse, offset: listOffset, preview: z.literal('1').optional() }).strict();
 const itemParams = z.object({ kind, id: knowledgeChangeFields.item_id });
 const draftParams = z.object({ id: draftId });
 const revisionQuery = z.string().regex(positiveDecimal).transform(Number).pipe(revision).optional();
 const detailQuery = z.object({ ...selector, revision: revisionQuery }).strict();
+const fileQuery = { file: z.string().max(500).optional(), download: z.literal('1').optional() };
 const agentDetail = z.object({ revision: revisionQuery, history: z.literal('1').optional() }).strict();
 const changeParams = itemParams.extend({ tabId: safeId, scope: selector.scope, revision: revisionQuery });
 const abilityQuery = z.object({ scope: knowledgeScope.optional(), ...browse,
@@ -73,6 +75,14 @@ function browserAccess(userId: string, query: z.output<typeof projectQuery>) {
     canRecover: canWrite && managesProject, canPromote: canWrite && managesProject && platformWrite };
 }
 
+async function sendKnowledgeSkillFiles(reply: FastifyReply, bodyPath: string, title: string, { file, download }: z.output<z.ZodObject<typeof fileQuery>>) {
+  const root = dirname(resolve(config.dbPath));
+  const directory = join(await realpath(root), relative(root, dirname(bodyPath)));
+  if (await realpath(directory) !== directory) throw new KnowledgeError(404, '找不到该 Skill 目录');
+  const result = await readSkillPackage(directory, title, { file, download: download === '1', includeFilePath: true, hideDotfiles: true });
+  return sendSkillPackageResult(reply, result, file);
+}
+
 export const sharedKnowledgeRoutes: FastifyPluginAsync = async app => {
   function sourceTab(req: FastifyRequest, tabId: string) {
     const session = getSession(tabId);
@@ -99,22 +109,18 @@ export const sharedKnowledgeRoutes: FastifyPluginAsync = async app => {
 
   app.get('/knowledge/tabs/:tabId/changes/:scope/skill/:id/:revision/files', (req, reply) => respond(reply, async () => {
     const { tabId, scope, id, revision } = parse(changeParams.omit({ kind: true }), req.params);
-    const { file, download } = parse(z.strictObject({ file: z.string().max(500).optional(), download: z.literal('1').optional() }), req.query);
+    const query = parse(z.strictObject(fileQuery), req.query);
     const tab = sourceTab(req, tabId);
     const target: KnowledgeScope = scope === 'project' ? { scope, projectId: tab.projectId } : { scope };
     const revisionData = revision && await locateTabKnowledgeChange(target, tab.id, 'skill', id, revision);
     if (!revisionData) throw new KnowledgeError(404, '找不到该标签页的 Skill 版本');
-    const root = dirname(resolve(config.dbPath));
-    const directory = join(await realpath(root), relative(root, dirname(revisionData.body_path)));
-    if (await realpath(directory) !== directory) throw new KnowledgeError(404, '找不到该标签页的 Skill 目录');
-    const result = await readSkillPackage(directory, revisionData.version.title, { file, download: download === '1', includeFilePath: true, hideDotfiles: true });
-    return sendSkillPackageResult(reply, result, file);
+    return sendKnowledgeSkillFiles(reply, revisionData.body_path, revisionData.version.title, query);
   }));
 
   app.get('/knowledge', (req, reply) => respond(reply, async () => {
     const query = parse(browserList, req.query);
     const access = browserAccess(req.user!.id, query);
-    return { items: await listKnowledge(access.scope, query, { includeArchived: access.canWrite, includePreview: query.preview === '1' }), can_write: access.canWrite,
+    return { items: await listKnowledge(access.scope, query, { includeArchived: access.canWrite, includePreview: query.preview === '1', offset: query.offset }), can_write: access.canWrite,
       can_recover_drafts: access.canRecover, can_promote: access.canPromote };
   }));
 
@@ -126,6 +132,16 @@ export const sharedKnowledgeRoutes: FastifyPluginAsync = async app => {
     const result = await getKnowledge(access.scope, params.kind, params.id, { history: access.canWrite, revision: query.revision, includeBodyPath: true });
     if (!result) throw new KnowledgeError(404, '找不到共享知识条目');
     return result;
+  }));
+
+  app.get('/knowledge/items/skill/:id/files', (req, reply) => respond(reply, async () => {
+    const { id } = parse(itemParams.pick({ id: true }), req.params);
+    const query = parse(detailQuery.extend(fileQuery), req.query);
+    const access = browserAccess(req.user!.id, query);
+    if (query.revision !== undefined && !access.canWrite) throw new KnowledgeError(403, '缺少查看历史版本的权限');
+    const result = await getKnowledge(access.scope, 'skill', id, { history: access.canWrite, revision: query.revision, includeBodyPath: true });
+    if (!result?.body_path || result.item.archived) throw new KnowledgeError(404, '找不到共享 Skill 条目或版本');
+    return sendKnowledgeSkillFiles(reply, result.body_path, result.item.title, query);
   }));
 
   app.post('/knowledge/revisions', (req, reply) => respond(reply, async () => {

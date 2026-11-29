@@ -57,19 +57,20 @@ export function CollaborationSkillPanel() {
   return <SkillPackagePreview endpoint="/integrations/agent-docs" />;
 }
 
-export function SkillPackagePreview({ endpoint, ownerKey, download, renderLayout }: {
-  endpoint: string; ownerKey?: string; download?: boolean;
+export function SkillPackagePreview({ endpoint, ownerKey, download, raw, renderLayout }: {
+  endpoint: string; ownerKey?: string; download?: boolean; raw?: boolean;
   renderLayout?: (content: ReactNode, filePath?: string) => ReactNode;
 }) {
   const [file, setFile] = useState('SKILL.md');
   const [source, setSource] = useState(false);
+  const fileEndpoint = `${endpoint}${endpoint.includes('?') ? '&' : '?'}file=${encodeURIComponent(file)}`;
   const manifest = useQuery({
     queryKey: ['skill-package', ownerKey, endpoint, 'files'],
     queryFn: ({ signal }) => fetchJSON<{ root: string; files: string[] }>(endpoint, { signal }),
   });
   const document = useQuery({
     queryKey: ['skill-package', ownerKey, endpoint, 'file', file],
-    queryFn: ({ signal }) => fetchJSON<{ content: string | null; file_path?: string }>(`${endpoint}?file=${encodeURIComponent(file)}`, { signal }),
+    queryFn: ({ signal }) => fetchJSON<{ content: string | null; file_path?: string }>(fileEndpoint, { signal }),
     enabled: manifest.data?.files.includes(file) === true,
   });
   const select = (path: string) => { setFile(path); setSource(false); };
@@ -90,15 +91,15 @@ export function SkillPackagePreview({ endpoint, ownerKey, download, renderLayout
         </details>
       </nav>
       <section className="min-w-0" aria-label="文件内容">
-        {!renderLayout && <div className="mb-2 flex flex-wrap items-center gap-2 border-b pb-2" style={{ borderColor: 'var(--border)' }}>
-          {markdown && document.data?.content != null && <button type="button" aria-pressed={source} onClick={() => setSource(value => !value)}
+        {(!renderLayout || markdown && !raw && document.data?.content != null) && <div className="mb-2 flex flex-wrap items-center gap-2 border-b pb-2" style={{ borderColor: 'var(--border)' }}>
+          {markdown && !raw && document.data?.content != null && <button type="button" aria-pressed={source} onClick={() => setSource(value => !value)}
             className="rounded border px-2" style={{ borderColor: 'var(--border)' }}>查看源码</button>}
-          <KnowledgeFilePath path={document.data?.file_path ?? `${manifest.data.root}/${file}`} />
+          {!renderLayout && <KnowledgeFilePath path={document.data?.file_path ?? `${manifest.data.root}/${file}`} />}
         </div>}
         {document.isLoading && <p role="status">正在加载文件…</p>}
         {document.data && (document.data.content === null
-          ? <p className="text-sm">此文件可下载后查看。 {download && <a className="underline" href={`/api${endpoint}?file=${encodeURIComponent(file)}&download=1`}>下载文件</a>}</p>
-          : markdown && !source && !renderLayout
+          ? <p className="text-sm">此文件可下载后查看。 {download && <a className="underline" href={`/api${fileEndpoint}&download=1`}>下载文件</a>}</p>
+          : markdown && !source && !raw
           ? <article className="markdown-preview min-w-0 max-w-4xl break-words [&_pre]:max-w-full [&_pre]:overflow-x-auto">
             <ReactMarkdown skipHtml remarkPlugins={[remarkGfm]} components={{
               table: ({ children }) => <MarkdownTable>{children}</MarkdownTable>,

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProjectSkillsPanel } from '../src/components/ProjectSkillsPanel';
@@ -14,6 +14,7 @@ vi.mock('../src/lib/api', async () => {
     fetchJSON: vi.fn(),
     api: {
       ...actual.api,
+      rbac: { ...actual.api.rbac, me: vi.fn() },
       skills: {
         ...actual.api.skills,
         library: vi.fn(),
@@ -55,6 +56,7 @@ const marketResponse: SkillMarketplaceSearchResponse = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(api.rbac.me).mockResolvedValue({ permissions: { agent_api: 'write' } } as Awaited<ReturnType<typeof api.rbac.me>>);
   vi.mocked(api.skills.list).mockResolvedValue({ groups: [] });
   vi.mocked(api.skills.library).mockResolvedValue({ skills: [builtin] });
   vi.mocked(api.skills.marketplaceSearch).mockResolvedValue(marketResponse);
@@ -67,7 +69,8 @@ beforeEach(() => {
   });
   vi.mocked(fetchJSON).mockImplementation(async (endpoint) => {
     if (endpoint.startsWith('/knowledge?')) return { items: [], can_write: true, can_recover_drafts: false, can_promote: false };
-    return endpoint.includes('?file=') ? { content: '# Read on demand' } : { root: 'Skill', files: ['SKILL.md', 'references/guide.md'] };
+    const file = new URL(endpoint, 'http://test.invalid').searchParams.get('file');
+    return file ? { content: '# Read on demand', file_path: `/fixture/${file}` } : { root: 'Skill', files: ['SKILL.md', 'references/guide.md'] };
   });
 });
 
@@ -83,8 +86,7 @@ describe('Platform Skill library', () => {
 
     await user.click(screen.getByRole('button', { name: '浏览 Skill 市场' }));
     expect(await screen.findByText('React Helper')).toBeInTheDocument();
-    expect(await screen.findByText('平台内置')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /agent-docs/ })).toBeInTheDocument();
+    expect(screen.queryByRole('complementary', { name: 'Skills 目录' })).not.toBeInTheDocument();
     expect(vi.mocked(fetchJSON).mock.calls.some(([url]) => url.startsWith('/skills/library/'))).toBe(false);
     await user.click(screen.getByRole('button', { name: '下载到我的 Skills' }));
     await waitFor(() => expect(api.skills.marketplaceInstall).toHaveBeenCalledWith(
@@ -94,15 +96,15 @@ describe('Platform Skill library', () => {
     expect(vi.mocked(fetchJSON).mock.calls.some(([url]) => url.startsWith('/skills/library/'))).toBe(false);
 
     panel.rerender(<QueryClientProvider client={client}>{view('project-two')}</QueryClientProvider>);
-    await user.click(await screen.findByRole('button', { name: 'React Helper', exact: true }));
+    await user.click(await screen.findByRole('button', { name: '查看 React Helper', exact: true }));
     expect(await screen.findByRole('heading', { name: 'Read on demand' })).toBeInTheDocument();
     expect(fetchJSON).toHaveBeenCalledWith('/skills/library/personal/fixture-package?file=SKILL.md', expect.anything());
     await user.click(screen.getByRole('button', { name: 'guide.md' }));
-    expect(await screen.findByText('Skill/references/guide.md')).toBeInTheDocument();
+    expect(await screen.findByText('/fixture/references/guide.md')).toBeInTheDocument();
 
     vi.mocked(api.skills.library).mockResolvedValue({ skills: [builtin] });
     panel.rerender(<QueryClientProvider client={client}>{view('project-two', 'other')}</QueryClientProvider>);
-    expect(screen.queryByRole('button', { name: 'React Helper', exact: true })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '查看 React Helper', exact: true })).not.toBeInTheDocument();
   });
 
   it('omits empty Skill directories and keeps the project creation action available', async () => {
@@ -114,14 +116,14 @@ describe('Platform Skill library', () => {
     const user = userEvent.setup();
     render(<QueryClientProvider client={client}>{view('project-one')}</QueryClientProvider>);
 
-    expect(await screen.findByRole('button', { name: 'agent-docs' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: '查看 agent-docs' })).toBeInTheDocument();
     expect(screen.queryByText('本项目 · .agents/skills')).not.toBeInTheDocument();
     expect(screen.queryByText('我的 Skills', { exact: true })).not.toBeInTheDocument();
     await user.click(await screen.findByRole('button', { name: '新建项目 Skill' }));
     expect(await screen.findByRole('combobox', { name: '目录' })).toHaveTextContent('本项目 · .agents/skills');
   });
 
-  it('previews built-ins and exposes removal only for personal downloads', async () => {
+  it('opens details in a dialog and offers deletion only for writable rows', async () => {
     vi.mocked(api.skills.library).mockResolvedValue({ skills: [builtin, downloaded] });
     vi.mocked(api.skills.removePersonal).mockImplementation(async () => {
       vi.mocked(api.skills.library).mockResolvedValue({ skills: [builtin] });
@@ -130,13 +132,16 @@ describe('Platform Skill library', () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const user = userEvent.setup();
     render(<QueryClientProvider client={client}>{view('project-one')}</QueryClientProvider>);
-    await user.click(await screen.findByRole('button', { name: '查看 agent-docs', exact: true }));
-    expect(await screen.findByRole('heading', { name: 'Read on demand' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '移除 Skill' })).not.toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'React Helper', exact: true }));
-    await user.click(screen.getByRole('button', { name: '移除 Skill' }));
-    await user.click(screen.getByRole('button', { name: '删除', exact: true }));
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'React Helper', exact: true })).not.toBeInTheDocument());
+    const open = await screen.findByRole('button', { name: '查看 agent-docs', exact: true });
+    await user.click(open);
+    const detail = await screen.findByRole('dialog', { name: 'agent-docs' });
+    expect(await within(detail).findByRole('heading', { name: 'Read on demand' })).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    expect(open).toHaveFocus();
+    expect(screen.queryByRole('button', { name: '删除 agent-docs' })).not.toBeInTheDocument();
+    await user.click(await screen.findByRole('button', { name: '删除 React Helper' }));
+    await user.click(within(screen.getByRole('dialog', { name: '删除技能' })).getByRole('button', { name: '删除', exact: true }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: '查看 React Helper', exact: true })).not.toBeInTheDocument());
     expect(api.skills.removePersonal).toHaveBeenCalledWith(downloaded.id);
   });
 });

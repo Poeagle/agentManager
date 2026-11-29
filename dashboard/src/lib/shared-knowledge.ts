@@ -52,9 +52,24 @@ export const knowledgeApi = {
       tabRevisionEndpoint(tabId, change));
   },
   tabChangeFiles(tabId: string, change: TabKnowledgeChange) { return tabRevisionEndpoint(tabId, change) + '/files'; },
-  list(scope: KnowledgeScope, projectId: string, kind: KnowledgeKind, search: string, preview = false) {
-    return fetchJSON<{ items: KnowledgeEntry[]; can_write: boolean; can_recover_drafts: boolean; can_promote: boolean }>(
-      endpoint(scope, projectId, '', { kind, limit: '50', ...(preview ? { preview: '1' } : {}), ...(search ? { q: search } : {}) }));
+  async list(scope: KnowledgeScope, projectId: string, kind: KnowledgeKind, search: string, preview = false, signal?: AbortSignal) {
+    type Page = { items: KnowledgeEntry[]; can_write: boolean; can_recover_drafts: boolean; can_promote: boolean };
+    const limit = 50;
+    const params: Record<string, string> = { kind, limit: String(limit) };
+    if (preview) params.preview = '1';
+    if (search) params.q = search;
+    const readPage = (offset: number) => fetchJSON<Page>(endpoint(scope, projectId, '', { ...params, offset: String(offset) }), { signal });
+    const first = await readPage(0);
+    const items = new Map(first.items.map(item => [item.id, item]));
+    for (let offset = limit, size = first.items.length; size === limit; offset += limit) {
+      const page = await readPage(offset);
+      size = page.items.length;
+      for (const item of page.items) items.set(item.id, item);
+    }
+    return { ...first, items: [...items.values()] };
+  },
+  skillFiles(scope: KnowledgeScope, projectId: string, id: string, revision?: number) {
+    return endpoint(scope, projectId, `/items/skill/${encodeURIComponent(id)}/files`, revision === undefined ? undefined : { revision: String(revision) });
   },
   read(scope: KnowledgeScope, projectId: string, kind: KnowledgeKind, id: string, revision?: number) {
     return fetchJSON<{ item: KnowledgeEntry; content: string | null; history?: KnowledgeEntry[]; body_path?: string }>(
