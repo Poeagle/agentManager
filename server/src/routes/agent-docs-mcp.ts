@@ -70,10 +70,10 @@ const agents = z.strictObject({
   text: send.shape.text.optional(),
   after_current_turn: send.shape.after_current_turn,
   retain_child_tab_ids: send.shape.retain_child_tab_ids,
-  message_id: tabId.optional(),
+  message_id: tabId.optional().describe('For read_message, use the ID from the inbox or handoff notification.'),
   native_id: stopChildTurn.shape.native_id.optional().describe('For stop, use the native conversation ID from the blocker.'),
   turn_id: stopChildTurn.shape.turn_id.optional(),
-  reviewed_result_id: deleteTab.shape.reviewed_result_id.describe('For close, the result already reviewed by the parent.'),
+  reviewed_result_id: deleteTab.shape.reviewed_result_id.describe('For close, use the result message ID already reviewed by the parent.'),
   batch_id: create.shape.batch_id,
   timeout_seconds: batchTimeout.optional(),
 });
@@ -176,7 +176,7 @@ function agentsAction(call: TabApi, input: z.infer<typeof agents>) {
 
 function registerTools(server: McpServer, call: TabApi) {
   server.registerTool('agents', {
-    description: 'Find and message the current user’s tabs across accessible projects. List direct children and reuse a suitable tab through send. Use create for a new child, reply for an existing handoff, and close only after reviewing the result. Close preserves history. Check operation with the original request_id when delivery is uncertain.',
+    description: 'Find and message the current user’s tabs across accessible projects. Use these actions directly. List with children=true before dispatch and send to a suitable child or create a new one. Use inbox and read_message for handoffs, and reply to the original task with intent=result or blocker. Close an idle child after reviewing its result and confirming no follow-up is needed. Close preserves history. Check operation with the original request_id when delivery is uncertain.',
     inputSchema: agents,
     annotations: { openWorldHint: false },
   }, input => agentsAction(call, input));

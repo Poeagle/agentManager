@@ -222,6 +222,12 @@ it('creates, reuses, collects results from and closes a child via the agents MCP
   const clients = mcpClients(await app.listen({ host: '127.0.0.1', port: 0 }));
   try {
     const [parent, outsider] = await Promise.all([clients.connect('dev-one'), clients.connect('different-project')]);
+    const agentsTool = (await parent.listTools()).tools.find(tool => tool.name === 'agents');
+    expect(agentsTool?.description).toContain('Use these actions directly');
+    expect(agentsTool?.inputSchema.properties).toMatchObject({
+      reply_to: { description: expect.stringContaining('original handoff message ID') },
+      reviewed_result_id: { description: expect.stringContaining('result message ID') },
+    });
     const call = async (client: McpClient, action: string, args: Record<string, unknown> = {}) =>
       client.callTool({ name: 'agents', arguments: { action, ...args } });
     const create = { request_id: 'child-create', name: 'Review work', initial_message: 'Check the fixture.' };
@@ -555,7 +561,10 @@ it.each(['claude', 'codex'])('requires internal handoffs for direct input to a %
   expect(handoff.json().result.results[0].status).toBe('submitted');
   expect(submit).toHaveBeenCalledTimes(1);
   expect(agentDocsLaunch(manager.getSession(child)!)?.instructions).toContain('Route questions and requests for approval to your parent tab');
-  expect(submit.mock.calls[0][1]).toMatch(/child_tab=You are a child Agent\. Use the platform agents MCP tool.*agent-docs\/SKILL\.md/);
+  const handoffText = submit.mock.calls[0][1];
+  expect(handoffText).toContain('Use the platform agents MCP tool directly');
+  expect(handoffText).toContain('reply_to=message_id from the original task');
+  expect(handoffText).toMatch(/Use agent-docs only if the needed MCP tool or action is unavailable\./);
   const handed = handoff.json().result.results[0];
   const visible = linkConversationInputs(child, native, [{ id: 'echo', role: 'user', text: submit.mock.calls[0][1],
     timestamp: null, client_id: handed.message_id }]);
@@ -615,6 +624,11 @@ it.each([
   expect(identity && JSON.parse(identity)).toEqual({ source_tab_id: tabId, project_id: projectId });
   expect(context[instructions]).toContain('target_session_id');
   expect(context[instructions]).not.toContain(context.platformToolEnvironment!.AGENT_MANAGER_COLLABORATION_SESSION);
+  for (const prompt of [context.platformToolInstructions, context[instructions]]) {
+    expect(prompt).toContain('call the matching MCP tool directly using its action schema');
+    expect(prompt).toContain('Use agent-docs only when the needed MCP tool or action is unavailable');
+    expect(prompt).not.toContain('Consult agent-docs for the operation');
+  }
   expect(await sessionPlatformTools({ ...session, mode: 'terminal' })).toEqual({});
 });
 
@@ -627,6 +641,7 @@ it('discovers agent-docs from the platform Skill catalog without a second launch
   expect(catalog).toMatch(/^<octoally_platform_skills>/);
   expect(catalog).toContain('Available platform skills');
   expect(catalog).toMatch(/source: builtin, id: agent-docs, entry:/);
+  expect(catalog).toContain('MCP 未覆盖或不可用时');
   const path = catalog.match(/entry: "([^"]+project-workflow-bootstrap[\\/]SKILL\.md)"/)?.[1];
   expect(path).toBeDefined();
   const skill = await readFile(path!, 'utf8');
@@ -1043,8 +1058,8 @@ it.each([['dev-one', 'claude'], ['dev-two', 'codex']])('prompts %s to close the 
   const initial = await assign('task-before-close');
   const reviewed = await result('first-review', initial);
   const direct = submit.mock.calls.at(-1)![1];
-  expect(direct).toContain('closeout=');
-  expect(direct).toContain('delete-tab');
+  expect(direct).toContain('closeout=验收后用 agents 的 close');
+  expect(direct).toContain('MCP 未加载时用 agent-docs 的 delete-tab');
   expect(linkConversationInputs(parent, native, [{ id: 'return-echo', role: 'user', text: direct,
     timestamp: null, client_id: reviewed }])[0].text).toBe('窄屏布局通过。');
 

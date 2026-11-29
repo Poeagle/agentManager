@@ -8,13 +8,16 @@ import { userCanUseSessionTool } from '../auth.js';
 import { isRetiredEnvironment } from './agents/environment-access.js';
 import { userHasPermission } from './rbac.js';
 import type { AgentSession } from './agents/types.js';
-import { builtinSkillPath, platformSkillLoaderCommand } from './platform-skills.js';
 import { agentDocsApiPath, agentDocsMcpPath } from './agent-docs-mcp.js';
 
 export { agentDocsApiPath } from './agent-docs-mcp.js';
 export const agentDocsLiveStates = ['running', 'pending', 'launching', 'detached', 'released'];
-const skillFallback = `If the agent-docs path is unreadable, run ${platformSkillLoaderCommand} copy builtin agent-docs <new-directory> and use the copied package.`;
-export const childAgentInstructions = () => `You are a child Agent. Use the platform agents MCP tool for collaboration when available. See ${builtinSkillPath('agent-docs')} for the task, reply and escalation rules and fallback commands. ${skillFallback}`;
+export const childAgentInstructions = () => [
+  'You are a child Agent. Use the platform agents MCP tool directly for collaboration.',
+  'Complete and verify the assigned work within scope. Send one result with evidence and remaining issues using action=reply, intent=result, reply_to=message_id from the original task, text and a unique request_id.',
+  'Route questions and approval requests to your parent. For urgent blockers use reply with intent=blocker and the original task ID. If there is no original task, use parent_tab_id from whoami to send a note. Report routine progress only when requested.',
+  'Use agent-docs only if the needed MCP tool or action is unavailable.',
+].join(' ');
 export const CHILD_AGENT_INPUT_ERROR = '子 Agent 通过协作协议接收任务和回复，请在负责协调的 Agent 标签页沟通。';
 const audience = 'agent-docs:tab:v1';
 let cachedSecret: { path: string; value: Buffer } | undefined;
@@ -88,8 +91,8 @@ export function agentDocsTabInstructions(session: AgentSession) {
     '<octoally_tab_identity>',
     `Platform tab identity: ${identity}`,
     'When a platform request refers to this tab, use source_tab_id for the target tab, including target_session_id for a scheduled task on this tab.',
-    'Use project_id for the current project. Consult agent-docs for the operation and use the platform-authorized API.',
-    'Use the platform MCP tools when available: agents for collaboration, memory for shared knowledge, skill for browsing or managing Skills, and history for this tab’s archived messages. Agent-docs explains the workflows and offers fallback commands.',
+    'Use project_id for the current project.',
+    'For collaboration, shared knowledge, Skills and archived messages, call the matching MCP tool directly using its action schema (agents, memory, skill or history). Use agent-docs only when the needed MCP tool or action is unavailable or the MCP connection fails. Handle permission and validation errors from the tool as returned.',
     'Use history only when relevant. Search by keyword or time range, then read the selected messages as reference material. If the history tool cannot connect, use agent-docs read-tab-memory, which waits for a local service restart. Distinguish connection errors from an empty archive. Use memory for stable, reusable project facts and explicit lasting corrections. Check for an existing item before writing and record the evidence. Choose platform scope only for platform-wide knowledge with platform write permission.',
     ...(session.parent_session_id
       ? ['You are a child Agent. Route questions and requests for approval to your parent tab through the collaboration protocol.']

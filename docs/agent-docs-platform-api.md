@@ -1,13 +1,13 @@
 # `agent-docs` 全平台能力设计
 
-`agent-docs` 是 Agent 操作 AgentManager 的统一入口。目标是让 Agent 从用户的任务直接找到对应的能力，并在当前用户、项目和标签页的授权范围内完成操作。平台每次交付新的用户能力，Skill 就能通过更新后的运行实例发现和使用它。
+受管 Agent 使用已加载的 MCP 工具直接执行所需动作。`agent-docs` 提供 MCP 未覆盖操作的 API 查询，以及工具或动作不可用时的备用命令。各入口都遵守当前用户、项目和标签页的授权范围。
 
 ## 现状
 
 | 入口 | 当前覆盖 | 缺口 |
 |---|---|---|
 | `agent-docs` 的快速路由、`search-api`、`describe-api` | 常用任务可直达专用命令。关键词查询已注册且已发布的 Agent API 和一组平台管理接口。按接口 ID 读取单项契约。 | 实际调用仍走接口原有认证和客户端，内部或未发布的路由需要先登记可公开的契约。 |
-| 受管会话的 MCP | `POST /api/agent-docs/mcp` 提供 `agents`、`memory`、`skill` 和 `history` 四个工具。 | 使用本机受管标签页凭据，操作沿用对应 Agent API 的权限、回执和数据范围。 [可用动作](../server/src/data/agent-skills/agent-docs/references/mcp.md) |
+| 受管会话的 MCP | `POST /api/agent-docs/mcp` 提供 `agents`、`memory`、`skill` 和 `history` 四个工具，通过工具本身的参数说明直接调用。 | 使用本机受管标签页凭据，操作沿用对应 Agent API 的权限、回执和数据范围。 [可用动作](../server/src/data/agent-skills/agent-docs/references/mcp.md) |
 | `GET /api/agent/capabilities` | 外部 Agent API 契约，包括项目、会话和定时任务等 | 平台管理及部分 Dashboard API 在契约范围之外。读取需要该接口认可的认证。 |
 | 平台 AI 的 `platform_capabilities` / `platform_request` | 从 Fastify 的路由登记发现更广的 API，按接口 ID 获取详情和发起受控调用 | 目录支持分页及按 ID 查询。普通受管标签页通过 `agent-docs` 查找已发布的接口。 |
 
@@ -18,13 +18,16 @@ Python 客户端和 MCP 都调用现有标签页接口，由该接口统一执�
 ```mermaid
 flowchart LR
     registration[Fastify 路由和契约元数据] --> catalog[平台 API 目录和搜索索引]
-    task[用户任务] --> skill[agent-docs]
+    task[用户任务] --> availability{MCP 动作可用}
+    availability -->|是| mcp[按工具参数直接调用]
+    availability -->|否| skill[agent-docs]
     skill --> search[按意图搜索或按 ID 查询]
     search --> catalog
     catalog --> detail[少量候选与单个接口详情]
     detail --> skill
     skill --> invokeApi[通用调用或专用工作流]
     invokeApi --> authorize[服务端核对用户和资源权限]
+    mcp --> authorize
     authorize --> handler[现有路由处理器]
 ```
 

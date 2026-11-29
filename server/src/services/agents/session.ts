@@ -55,7 +55,7 @@ export async function sessionPlatformTools(session: AgentSession): Promise<Parti
         listKnowledge({ scope: 'platform' }, { kind: 'skill', limit: 4 }),
     ])).flatMap(result => result.status === 'fulfilled' ? result.value : [])
         .map(({ scope, id, description }) => ({ scope, id, description: description.slice(0, 120) })) : [];
-    const guide = sharedSkills.length ? knowledgeNotice('Shared Skills available on demand through agent-docs:', sharedSkills) : '';
+    const guide = sharedSkills.length ? knowledgeNotice('Shared Skills available via the skill MCP tool. Use read with item_id and scope.', sharedSkills) : '';
     return {
         platformToolEnvironment: docs.environment,
         platformToolInstructions: `${docs.instructions}${memory}${guide}`,

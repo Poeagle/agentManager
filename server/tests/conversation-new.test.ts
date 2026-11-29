@@ -71,7 +71,7 @@ describe('fresh conversation in the same tab',()=>{
    const current = getSession('new-test')!;
    expect(current).toMatchObject({id:'new-test',project_id:'new-project',codex_session_id:replaces?defaultFresh:native});
    expect((await sessionPlatformTools(current)).platformToolInstructions).toContain(identity);
-   expect((await sessionPlatformTools(current)).platformToolInstructions).toContain('history for this tab’s archived messages');
+   expect((await sessionPlatformTools(current)).platformToolInstructions).toContain(CONVERSATION_HISTORY_HINT);
    expect((await listTabConversationMemory('new-test',{limit:10})).messages.map(message=>message.text)).toEqual(['归档问题','归档答复']);
    if (replaces) {
     const launchInstructions = vi.mocked(prepareFreshCodexConversation).mock.calls[0][6];

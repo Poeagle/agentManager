@@ -253,7 +253,7 @@ function handoffText(sourceId: string, messageId: string, text: string, replyTo?
   const fields = [`source_tab_id=${sourceId}`, `message_id=${messageId}`];
   if (replyTo) fields.push(`reply_to=${replyTo}`);
   if (child) fields.push(`child_tab=${childAgentInstructions()}`);
-  if (closeout) fields.push('closeout=验收后用 agent-docs 的 delete-tab --reviewed-result-id 立即关闭已空闲且无后续工作的子标签。');
+  if (closeout) fields.push('closeout=验收后用 agents 的 close 立即关闭已空闲且无后续工作的子标签。tab_id 用 source_tab_id，reviewed_result_id 用 message_id，并传 request_id。MCP 未加载时用 agent-docs 的 delete-tab --reviewed-result-id。');
   return `[Agent Manager handoff · ${fields.join(' · ')}]\n${text}`;
 }
 
@@ -392,7 +392,7 @@ export async function relayChildAgentAttention(app: Parameters<typeof platformAp
     .all(child.id, parent.id) as { id: string; batch_id: string | null }[];
   const task = tasks.length === 1 ? tasks[0] : undefined;
   const guidance = notice.kind === 'approval' ? '原生工具权限仍需遵守平台授权。请协调已授权的替代做法，必要时在你自己的会话向用户请示。'
-    : '请先核查并协调。确需用户决定时，在你的会话集中提问，再通过 agent-docs 把结论回传给子 Agent。';
+    : '请先核查并协调。确需用户决定时，在你的会话集中提问，再用 agents 的 send 将结论发给子 Agent。';
   const text = `${notice.title}\n\n${notice.body.slice(0, 10000)}\n\n来源子标签页 ID：${child.id}${notice.turn_id ? `\n原生会话 ID：${native}\n执行轮次 ID：${notice.turn_id}` : ''}\n${guidance}`;
   const stored = db.prepare(`INSERT OR IGNORE INTO agent_docs_handoffs(id,target_tab_id,source_tab_id,source_label,request_id,reply_to,status,content,intent,batch_id)
     VALUES(?,?,?,?,?,?,'stored',?,'blocker',?)`).run(id, parent.id, child.id, label, id, task?.id ?? null, text, task?.batch_id ?? null);

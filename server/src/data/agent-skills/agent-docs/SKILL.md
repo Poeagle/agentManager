@@ -1,13 +1,13 @@
 ---
 name: agent-docs
-description: 按任务直达 Agent Manager 的协作、项目、会话、定时任务和 Skills 指引，按关键词查询其他已发布的平台 API。
+description: MCP 未覆盖或不可用时，查找 Agent Manager 的项目、会话和定时任务等已发布 API，或使用协作、共享记忆、Skills 和历史的备用命令。
 ---
 
 # Agent Manager 使用说明
 
 ## 快速路由
 
-已加载平台 MCP 时直接调用 [MCP 工具](references/mcp.md)，下表说明工作流和 Python 备用命令。已有可信的目标 ID 时，从对应操作开始。只有需要核对身份、父标签或权限限制时才查 `agents.whoami` 或 `capabilities`。备用命令在本 Skill 目录下运行，客户端自动使用标签页凭据。
+平台 MCP 已提供所需动作时，按工具参数直接调用 `agents`、`memory`、`skill` 或 `history`。工具或动作不可用时再查下表的指引和 Python 备用命令。[MCP 动作参考](references/mcp.md)可供核对。已有可信的目标 ID 时，从对应操作开始。只有需要核对身份、父标签或权限限制时才查 `agents.whoami` 或 `capabilities`。备用命令在本 Skill 目录下运行，客户端自动使用标签页凭据。
 
 | 用户要做的事 | 直接使用 |
 |---|---|
