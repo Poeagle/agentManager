@@ -688,7 +688,7 @@ print('verified')
   expect(result.stdout.trim()).toBe('verified');
 });
 
-it('inherits the creator and restricts the credential to Agent Docs, the same project, and live tabs', async () => {
+it('inherits the creator and limits the credential to Agent Docs and entitled tabs', async () => {
   const headers = header('dev-one');
   const endpoint = base + '/capabilities';
   expect((await app.inject(endpoint)).statusCode).toBe(401);
@@ -699,12 +699,61 @@ it('inherits the creator and restricts the credential to Agent Docs, the same pr
   expect(result.json()).toMatchObject({ user: { id: owner, display_name: 'Owner' }, project_id: 'p', source_tab_id: 'dev-one' });
   expect((await app.inject({ url: '/api/projects', headers })).statusCode).toBe(401);
   const tabs = await app.inject({ url: base + '/tabs', headers });
-  expect(tabs.json().tabs.map((item: { tab_id: string }) => item.tab_id)).toEqual(['dev-one', 'dev-two', 'test']);
+  expect(tabs.json().tabs.map((item: { tab_id: string }) => item.tab_id)).toEqual(['dev-one', 'dev-two', 'test', 'different-project']);
   for (const id of ['different-owner', 'different-project']) {
     expect((await app.inject({ url: base + '/tabs/' + id, headers })).statusCode).toBe(404);
   }
   getDb().prepare("UPDATE sessions SET status='cancelled' WHERE id='dev-one'").run();
   expect((await app.inject({ url: endpoint, headers })).statusCode).toBe(401);
+});
+
+it('discovers, dispatches and replies across entitled projects and rechecks target access', async () => {
+  const member = createUser({ username: 'cross-project', password: 'isolated-password' }).id;
+  const grant = (projectId: string, access: boolean) => setProjectToolAccess({ projectId, userId: member,
+    canSession: access, canTerminal: false, sessionClients: ['claude'], grantedBy: owner });
+  grant('p', true);
+  grant('q', true);
+  const path = (getDb().prepare("SELECT path FROM projects WHERE id='p'").get() as { path: string }).path;
+  getDb().prepare("INSERT INTO projects(id,name,path,owner_id) VALUES('r','Restricted',?,?)").run(path + '/restricted', owner);
+  tab('cross-source', member);
+  tab('cross-target', member, 'q');
+  tab('cross-restricted', member, 'r');
+  const submit = vi.spyOn(getAgent('claude').input, 'submit').mockResolvedValue(true);
+  const clients = mcpClients(await app.listen({ host: '127.0.0.1', port: 0 }));
+  try {
+    const [source, target] = await Promise.all([clients.connect('cross-source'), clients.connect('cross-target')]);
+    const call = (client: McpClient, action: string, args: Record<string, unknown> = {}) =>
+      client.callTool({ name: 'agents', arguments: { action, ...args } });
+    expect((await call(source, 'list')).structuredContent).toMatchObject({ tabs: [
+      expect.objectContaining({ tab_id: 'cross-source', project_id: 'p', project_name: 'p' }),
+      expect.objectContaining({ tab_id: 'cross-target', project_id: 'q', project_name: 'q', can_delete: false }),
+    ], next_cursor: null });
+    expect((await call(source, 'list', { project_id: 'q' })).structuredContent).toMatchObject({ tabs: [expect.objectContaining({ tab_id: 'cross-target' })] });
+    expect((await call(source, 'list', { project_id: 'r' })).structuredContent).toMatchObject({ tabs: [] });
+    const opened = await call(source, 'open_batch', { request_id: 'open-cross' });
+    const { batch_id } = opened.structuredContent!.result as { batch_id: string };
+    const delivery = { request_id: 'cross-send', target_tab_ids: ['cross-target', 'cross-restricted', 'different-project'],
+      batch_id, intent: 'task', text: 'Cross-project task' };
+    const sent = await call(source, 'send', delivery);
+    expect(sent.structuredContent).toMatchObject({ result: { results: [
+      { tab_id: 'cross-target', status: 'submitted', message_id: expect.any(String) },
+      { tab_id: 'cross-restricted', status: 'rejected' }, { tab_id: 'different-project', status: 'rejected' },
+    ] } });
+    const { message_id } = (sent.structuredContent!.result as { results: Array<{ message_id: string }> }).results[0];
+    expect(await call(source, 'send', delivery)).toEqual(sent);
+    expect(submit).toHaveBeenCalledTimes(1);
+    expect((await call(target, 'read_message', { message_id })).structuredContent).toMatchObject({ message: { content: 'Cross-project task' } });
+    const returned = await call(target, 'reply', { request_id: 'cross-result', reply_to: message_id, intent: 'result', text: 'Done' });
+    expect(returned.structuredContent).toMatchObject({ result: { results: [{ tab_id: 'cross-source', status: 'stored' }] } });
+    expect((await call(source, 'read_batch', { batch_id })).structuredContent).toMatchObject({ tasks: expect.arrayContaining([
+      expect.objectContaining({ state: 'result' }),
+    ]) });
+    grant('q', false);
+    expect((await call(source, 'list', { project_id: 'q' })).structuredContent).toMatchObject({ tabs: [] });
+    expect((await call(source, 'send', { request_id: 'revoked-send', target_tab_ids: ['cross-target'], text: 'Should be rejected' })).structuredContent)
+      .toMatchObject({ result: { results: [{ status: 'rejected' }] } });
+    expect(submit).toHaveBeenCalledTimes(1);
+  } finally { await clients.close(); }
 });
 
 it('lists only the caller’s direct children and bounds in-place settings to those children', async () => {

@@ -14,7 +14,7 @@ python3 scripts/platform_api.py capabilities
 
 | 已声明的操作 | 接口 | 用途 |
 |---|---|---|
-| `list-tabs` | `GET /tabs` | 查找可合作的标签页。 |
+| `list-tabs` | `GET /tabs` | 查找当前用户在有权访问的项目中的标签页，支持 `--project-id`。 |
 | `read-tab` | `GET /tabs/{tab_id}` | 读取状态和少量近期公开消息。 |
 | `tab-controls` | `GET /tabs/{tab_id}/controls` | 查看目标当前执行设置、待应用设置和绑定内的可用选项。 |
 | `update-tab-controls` | `POST /tabs/{tab_id}/controls` | 原地修改自己创建的直属子标签页。 |
@@ -24,7 +24,7 @@ python3 scripts/platform_api.py capabilities
 | `create-tab` | `POST /tabs` | 以创建者身份启动新标签页并可选投递首条任务。 |
 | `delete-tab` | `POST /tabs/{tab_id}/delete` | 关闭同用户同项目的其他标签页。用已验收的结果 ID 可关闭空闲直属子标签并保留历史。 |
 | `stop-child-turn` | `POST /tabs/{tab_id}/stop` | 按已确认的原生会话和轮次停止直属子标签执行。 |
-| `send-message` | `POST /messages` | 向一个或多个同项目标签页投递工作、问题或结果。 |
+| `send-message` | `POST /messages` | 向同一用户在有权访问的项目中的标签页投递工作、问题或结果。 |
 | `open-batch` | `POST /batches` | 开启本轮并行任务的回传批次。 |
 | `seal-batch` | `POST /batches/{batch_id}/seal` | 结束登记，等待本轮结果。 |
 | `read-batch` | `GET /batches/{batch_id}` | 原派发标签页核对任务、结果和唤醒状态。 |

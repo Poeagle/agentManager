@@ -7,7 +7,7 @@
 | 工作 | action 和参数 |
 |---|---|
 | 读取身份和权限 | `whoami`。 |
-| 查找可复用的子标签页 | `list`，参数 `children: true`、`include_ended: true`。翻页传 `cursor`。 |
+| 查找可用于协作的标签页 | `list`，按 `project_id` 筛选可访问的项目。查直属子标签页传 `children: true`，查看已结束的标签页传 `include_ended: true`。翻页传 `cursor`。 |
 | 读取当前状态和近期公开消息 | `read`，传 `tab_id`。 |
 | 查启动选项或当前模型配置 | `execution_options` 可传 `agent_id`、`include_quota`。`controls` 传 `tab_id`。 |
 | 创建直属子 Agent | `create`，传 `name` 和 `request_id`。可带 `initial_message`、`execution`、`batch_id` 和 `retain_child_tab_ids`。默认继承所在标签页的 Agent、Provider 和账号。 |
@@ -19,6 +19,8 @@
 | 验收后回收 | `close`，传 `tab_id`、`request_id`，并用已验收的 `reviewed_result_id` 核对结果。关闭保留对话记录。 |
 | 查询写操作回执 | `operation`，传原始 `request_id`。请求超时或结果未知时先查回执。 |
 | 并行回传汇总 | `open_batch` 传 `request_id`，可传 `timeout_seconds`。`read_batch` 传 `batch_id`。`seal_batch` 传 `batch_id` 和独立的 `request_id`。 |
+
+发消息和回传支持同一用户在有权访问的项目中的标签页。收发时分别校验两个项目及目标标签页权限。直属子 Agent 的创建、设置、停止和回收仍受原有归属限制。
 
 创建和派工遇到 `child_cleanup_required` 时，根据结果中的 `cleanup_candidates` 验收，决定回收或在原操作中传入 `retain_child_tab_ids`。复用已有子标签页直接用 `send`。完整流程见[协作](collaboration.md)和[批次](batches.md)。
 

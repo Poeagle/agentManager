@@ -55,6 +55,7 @@ def parse_args():
     write.add_argument("--scope", choices=["project", "platform"], default="project")
     tabs = commands.add_parser("list-tabs")
     tabs.add_argument("--cursor")
+    tabs.add_argument("--project-id")
     tabs.add_argument("--include-ended", action="store_true")
     tabs.add_argument("--children", action="store_true")
     read = commands.add_parser("read-tab")
@@ -155,6 +156,8 @@ def make_request(args):
         if args.cursor:
             query["cursor"] = args.cursor
         if command == "list-tabs":
+            if args.project_id:
+                query["project_id"] = args.project_id
             if args.include_ended:
                 query["include_ended"] = "true"
             if args.children:

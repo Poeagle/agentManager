@@ -57,6 +57,7 @@ const agents = z.strictObject({
   cursor: z.string().optional().describe('Pass next_cursor from the previous page.'),
   children: z.boolean().optional(),
   include_ended: z.boolean().optional(),
+  project_id: tabId.optional().describe('Optional filter for list. Only projects accessible to the current user are listed.'),
   tab_id: tabId.optional(),
   agent_id: create.shape.execution.unwrap().shape.agent_id,
   include_quota: z.boolean().optional(),
@@ -149,7 +150,7 @@ function agentsAction(call: TabApi, input: z.infer<typeof agents>) {
   const write = (path: string, fields: Fields = {}) => call('POST', root + path, undefined, { request_id, ...fields });
   switch (action) {
     case 'whoami': return read('/capabilities');
-    case 'list': return read('/tabs', { cursor, children: input.children, include_ended: input.include_ended });
+    case 'list': return read('/tabs', { cursor, children: input.children, include_ended: input.include_ended, project_id: input.project_id });
     case 'read': return tab_id ? read(`/tabs/${tab_id}`) : invalid('需要 tab_id');
     case 'execution_options': return read('/execution-options', { agent_id: input.agent_id, include_quota: input.include_quota });
     case 'controls': return tab_id ? read(`/tabs/${tab_id}/controls`) : invalid('需要 tab_id');
@@ -175,7 +176,7 @@ function agentsAction(call: TabApi, input: z.infer<typeof agents>) {
 
 function registerTools(server: McpServer, call: TabApi) {
   server.registerTool('agents', {
-    description: 'Coordinate Agent Manager tabs. List direct children and reuse a suitable tab through send. Use create for a new child, reply for an existing handoff, and close only after reviewing the result. Close preserves history. Check operation with the original request_id when delivery is uncertain.',
+    description: 'Find and message the current user’s tabs across accessible projects. List direct children and reuse a suitable tab through send. Use create for a new child, reply for an existing handoff, and close only after reviewing the result. Close preserves history. Check operation with the original request_id when delivery is uncertain.',
     inputSchema: agents,
     annotations: { openWorldHint: false },
   }, input => agentsAction(call, input));
