@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   Sparkles, Plus, Trash2, Lock, RefreshCw, Loader2, Search, X,
-  Download, ExternalLink, PackageSearch, ShieldAlert, CheckCircle2, TrendingUp,
+  Download, ExternalLink, PackageSearch, ShieldAlert, CheckCircle2, TrendingUp, BookOpen,
 } from 'lucide-react';
 import {
   api,
@@ -15,6 +15,7 @@ import { ConfirmModal } from './ConfirmModal';
 import { FileExplorer } from './FileExplorer';
 import { SkillPackagePreview } from './CollaborationSkillPanel';
 import { NavigationResizeHandle } from './WorkspaceNavigationResizeHandle';
+import { ProjectKnowledgePanel } from './ProjectKnowledgePanel';
 
 interface Selected {
   groupKey: string; tool: string; scope: string;
@@ -27,6 +28,7 @@ interface Selected {
  */
 export function ProjectSkillsPanel({ projectId, currentUserId }: { projectId: string; currentUserId: string }) {
   const qc = useQueryClient();
+  const [knowledgeVisible, setKnowledgeVisible] = useState(false);
   const [selected, setSelected] = useState<Selected | null>(null);
   const [platformSkill, setPlatformSkill] = useState<PlatformSkill | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -55,7 +57,7 @@ export function ProjectSkillsPanel({ projectId, currentUserId }: { projectId: st
   const marketSearch = useQuery({
     queryKey: [...marketKey, projectId, searchQuery],
     queryFn: () => api.skills.marketplaceSearch(projectId, searchQuery),
-    enabled: marketVisible && searchReady,
+    enabled: marketVisible && searchReady && !knowledgeVisible,
     staleTime: 5 * 60 * 1000,
     retry: 1,
   });
@@ -118,6 +120,7 @@ export function ProjectSkillsPanel({ projectId, currentUserId }: { projectId: st
     setError(null);
   };
 
+  if (knowledgeVisible) return <ProjectKnowledgePanel key={projectId} projectId={projectId} onBack={() => setKnowledgeVisible(false)} />;
   return (
     <div ref={layout} className="h-full flex" style={{ background: 'var(--bg-primary)' }}>
       {/* ---- Left: grouped skill tree ---- */}
@@ -148,6 +151,10 @@ export function ProjectSkillsPanel({ projectId, currentUserId }: { projectId: st
             </button>
           </div>
         </div>
+
+        <button type="button" onClick={() => setKnowledgeVisible(true)}
+          className="mx-2 mt-2 flex shrink-0 items-center gap-1.5 rounded px-2 py-1.5 text-left text-xs hover:bg-[var(--bg-tertiary)]"
+          style={{ color: 'var(--text-primary)' }}><BookOpen size={14} />共享知识</button>
 
         <div className="flex-1 overflow-y-auto py-1">
           {groupsQuery.isLoading && <div className="flex items-center gap-2 px-3 py-4 text-xs" style={{ color: 'var(--text-secondary)' }}><Loader2 className="w-3.5 h-3.5 animate-spin" /> 加载中…</div>}

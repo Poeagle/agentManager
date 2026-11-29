@@ -9,6 +9,7 @@ import {observeConversationFile} from './conversation-file-stream.js';
 import {activityResultPreview} from './conversation-activity.js';
 import {hasScheduledConversationInput,isConversationInput,linkConversationInputs,precedingScheduledInput} from './conversation-input-links.js';
 import {nativeConversationId} from './session-identity.js';
+import {captureTabConversationMemory} from './tab-conversation-memory.js';
 import {personalQuestionRuntime,ignoredQuestionIds} from './question-attention.js';
 import {
   canReadNotifications,notificationSession,putNotification,updateNotificationState,pruneNotifications,
@@ -17,7 +18,7 @@ import {
 
 const ACTIVE=new Set(['pending','launching','running','detached','released']);
 const MAX_WATCHES=512;
-type Watch={native:string;stop:()=>void;questions:Set<string>;interactions:Set<string>;seen:Set<string>;checkingOutcomes:Set<string>;running:boolean;completed:boolean;outcomes:Map<string,AgentMessage>;turnInputs:Map<string,boolean>;endTimer?:ReturnType<typeof setTimeout>};
+type Watch={native:string;stop:()=>void;questions:Set<string>;interactions:Set<string>;seen:Set<string>;checkingOutcomes:Set<string>;running:boolean;completed:boolean;outcomes:Map<string,AgentMessage>;turnInputs:Map<string,boolean>;archiveSignals:Set<string>;archivePending:Set<string>;archiving?:Promise<void>;endTimer?:ReturnType<typeof setTimeout>};
 
 /** Shared stream leases observe native events regardless of the selected tab. */
 export class NotificationObserver {
@@ -29,6 +30,7 @@ export class NotificationObserver {
   private pruneAt=0;
   private pending=new Set<string>();
   private relays=new Set<Promise<void>>();
+  private archives=new Set<Promise<void>>();
   private timer:ReturnType<typeof setTimeout>|undefined;
   constructor(private onError:(error:unknown)=>void, private relayChild:(session:NotificationSession,notice:NotificationInput)=>Promise<void>) {
     const row=getDb().prepare("SELECT value FROM settings WHERE key='notification-center-since'").get() as {value:string}|undefined;
@@ -91,14 +93,18 @@ export class NotificationObserver {
     // A changed native identity makes old pending actions historical.
     const changed=getDb().prepare("UPDATE notifications SET state='resolved',updated_at=? WHERE session_id=? AND native_id!=? AND state!='info' AND state!='resolved'").run(new Date().toISOString(),id,native);
     if(changed.changes)notificationChanged(session.created_by_user_id);
-    const entry:Watch={native,stop:()=>{},questions:new Set(),interactions:new Set(),seen:new Set(),checkingOutcomes:new Set(),running:false,completed:false,outcomes:new Map(),turnInputs:new Map()};
+    const entry:Watch={native,stop:()=>{},questions:new Set(),interactions:new Set(),seen:new Set(),checkingOutcomes:new Set(),running:false,completed:false,outcomes:new Map(),turnInputs:new Map(),archiveSignals:new Set(),archivePending:new Set()};
     this.watches.set(id,entry);
     const context=sessionAgentContext(session),stops:Array<()=>void>=[];
     try {
       stops.push(observeConversationFile({...session,cli_type:session.cli_type??null,codex_session_id:session.codex_session_id??null,claude_session_id:session.claude_session_id??null,project_path:context.projectPath??null},frame=>{
         if(frame.type!=='history')return;
         const current=this.current(id,native);if(!current)return;
-        try{this.runtime(current,frame.runtime,entry);this.messages(current,frame.messages,entry,false,true);}catch(error){this.onError(error);}
+        try{
+          const boundary=frame.messages.filter(message=>message.presentation==='compaction_summary').at(-1);
+          if(boundary)this.archive(current,entry,`history:${boundary.id}`);
+          this.runtime(current,frame.runtime,entry);this.messages(current,frame.messages,entry,false,true);
+        }catch(error){this.onError(error);}
       }));
       // The shared native stream also carries live approvals and questions that
       // do not yet have durable history records.
@@ -109,10 +115,37 @@ export class NotificationObserver {
     }catch(error){this.onError(error);}
     entry.stop=()=>{clearTimeout(entry.endTimer);for(const stop of stops)stop();};
   }
+  private archive(session:NotificationSession,entry:Watch,signal:string) {
+    if(entry.archiveSignals.has(signal)||entry.archivePending.has(signal)||!ACTIVE.has(session.status))return;
+    entry.archivePending.add(signal);
+    if(entry.archiving)return;
+    const current=()=>{
+      const latest=this.current(session.id,entry.native);
+      return !!latest&&ACTIVE.has(latest.status)&&this.watches.get(session.id)===entry&&
+        latest.agent_environment_id===session.agent_environment_id;
+    };
+    const task=Promise.resolve().then(async()=>{
+      while(entry.archivePending.size&&current()){
+        const captured=[...entry.archivePending];
+        entry.archivePending.clear();
+        for(const key of captured)entry.archiveSignals.add(key);
+        while(entry.archiveSignals.size>32)entry.archiveSignals.delete(entry.archiveSignals.values().next().value!);
+        try{
+          if(await captureTabConversationMemory(sessionAgentContext(session),current)!=='unavailable')continue;
+        }catch(error){this.onError(error);}
+        for(const key of captured)entry.archiveSignals.delete(key);
+      }
+    }).finally(()=>{entry.archiving=undefined;this.archives.delete(task);});
+    entry.archiving=task;
+    this.archives.add(task);
+  }
   private frame(session:NotificationSession,frame:AgentStreamFrame,entry:Watch) {
     if(frame.type==='snapshot'||frame.type==='patch'){
       const state=frame.type==='snapshot'?frame:frame.state;
       if(!state){this.messages(session,frame.type==='patch'?frame.upserts:[],entry,!frame.baseline);return;}
+      if(state.compaction?.status==='running'||state.compaction?.status==='completed'){
+        this.archive(session,entry,`${state.compaction.status}:${state.compaction.id}`);
+      }
       if(state.busy){entry.running=true;entry.completed=false;this.recovering(session);}
       else if(state.stage==='idle'&&(entry.running||!!state.completed_at&&Date.parse(state.completed_at)>=this.since)){entry.completed=true;entry.running=false;}
       const active=new Set<string>();
@@ -248,6 +281,9 @@ export class NotificationObserver {
   }
   private runtime(session:NotificationSession,raw:AgentRuntime,entry:Watch) {
     if(raw.session_id!==entry.native)return;
+    if(raw.compaction?.status==='running'||raw.compaction?.status==='completed'){
+      this.archive(session,entry,`${raw.compaction.status}:${raw.compaction.id}`);
+    }
     const runtime=personalQuestionRuntime(raw,session.created_by_user_id!);
     // Unknown/unavailable runtime does not prove an unanswered question vanished.
     if(runtime.pending_questions){
@@ -289,7 +325,7 @@ export class NotificationObserver {
   async stop() {
     this.stopped=true;this.unsubscribe();clearTimeout(this.timer);this.pending.clear();
     for(const watch of this.watches.values())watch.stop();this.watches.clear();
-    await Promise.all(this.relays);
+    await Promise.all([...this.relays,...this.archives]);
   }
   limited(userId:string) {
     if(this.watches.size<MAX_WATCHES)return 0;

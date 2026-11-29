@@ -25,6 +25,7 @@ import {withSharedResourceInstructions} from './cli-command.js';
 import {sharedResourceLaunch} from './shared-resources/store.js';
 
 import {snapshotConversation,activateFreshConversation,restoreConversationSnapshot} from './conversation-history.js';
+import {captureTabConversationMemory,removeTabConversationMemory,transferTabConversationMemory} from './tab-conversation-memory.js';
 import {retainDeletedChildUsage,retainTabUsage} from './session-tab-usage.js';
 import {enqueueSessionRecordDeletion,sessionRecordDeletionState} from './session-record-deletion.js';
 import {removeSessionTabs} from './session-tabs.js';
@@ -2937,6 +2938,8 @@ export function reloadAgentSessionById(sessionId:string,options:{idleOnly?:boole
       const version=await adapter.lifecycle.preflight(context);
       if(cancelledSessionLifecycles.has(sessionId))throw Error('重载已取消');
       if(options.idleOnly&&(await adapter.runtime.read(context)).state!=='idle'){recordReload('failed');return {ok:false,error:'会话仍在执行或等待交互，已保留当前任务，请完成后再接入实时输出'};}
+      await captureTabConversationMemory(context);
+      if(cancelledSessionLifecycles.has(sessionId))throw Error('重载已取消');
       const worker=activeSessions.get(sessionId)?.worker;
       let exited=!worker||worker.exitCode!==null||worker.signalCode!==null;
       const onExit=()=>{exited=true;};worker?.once('exit',onExit);
@@ -2979,12 +2982,17 @@ export function compactSessionConversation(sessionId:string,expectedNativeId?:st
     if(expectedNativeId&&nativeConversationId(session)!==expectedNativeId)return {ok:false,error:'原生会话已变化，请重新检查后再压缩',submission:'rejected'};
     const adapter=agentForSession(session),context=sessionAgentContext(session,{sharedAccess:!session.created_by_user_id||isAdmin(session.created_by_user_id)});
     const recordCompact=beginSessionAction(context,'compact');
-    try {await adapter.lifecycle.compact(context);recordCompact('accepted');return {ok:true};}
+    try {
+      await captureTabConversationMemory(context);
+      if(cancelledSessionLifecycles.has(sessionId))throw Error('压缩已取消');
+      await adapter.lifecycle.compact(context);
+      recordCompact('accepted');return {ok:true};
+    }
     catch(error){const submission=(error as {submission?:'rejected'|'unknown'})?.submission||'rejected';recordCompact(submission==='unknown'?'unknown':'failed');return {ok:false,error:error instanceof Error?error.message:'压缩请求失败',submission};}
   },()=>({ok:false,error:'此标签页正在处理其他会话操作，请稍后重试'}));
 }
 
-export function newSessionConversation(sessionId:string,preference?:import('./agents/types.js').ModelPreference,replacement?:{environmentId:string;prepare:(context:import('./agents/types.js').AgentContext)=>Promise<string>},expectedNativeId?:string,targetEnvironmentId?:string,options?:{preserveHistory?:boolean;verifySource?:()=>Promise<void>}):Promise<SessionReloadResult&{history_id?:string;previous_conversation_deletion?:'pending'|'failed'}> {
+export function newSessionConversation(sessionId:string,preference?:import('./agents/types.js').ModelPreference,replacement?:{environmentId:string;copiesHistory?:boolean;prepare:(context:import('./agents/types.js').AgentContext)=>Promise<string>},expectedNativeId?:string,targetEnvironmentId?:string,options?:{preserveHistory?:boolean;verifySource?:()=>Promise<void>}):Promise<SessionReloadResult&{history_id?:string;previous_conversation_deletion?:'pending'|'failed';warning?:string}> {
   if(sessionLifecyclePromises.has(sessionId))return Promise.resolve({ok:false,error:'此标签页正在处理其他会话操作，请稍后重试'});
   return runSessionLifecycle(sessionId,async()=>{
     const session=getSession(sessionId);
@@ -3013,6 +3021,7 @@ export function newSessionConversation(sessionId:string,preference?:import('./ag
     if(!project?.path)return {ok:false,error:'找不到项目目录，原会话已保留'};
     const recordNew=beginSessionAction(context,replacement?'environment':'new');
     let fresh:string|undefined,history:string|undefined,activated=false,stopped=false,restoreFresh:(()=>void)|undefined;
+    let memoryUnavailable = false;
     const binding=(id:string)=>adapter.lifecycle.bind(context,id);
     try {
       restoreFresh=adapter.lifecycle.freshRollback?.(context);
@@ -3023,7 +3032,7 @@ export function newSessionConversation(sessionId:string,preference?:import('./ag
       }
       const instructions=adapter.descriptor.capabilities.sharedResources?sharedResourceLaunch(session.created_by_user_id, project.path)?.instructions:undefined;
       const launchContext={...context,projectPath:project.path,...await sessionPlatformTools(session)};
-      const prepared=replacement?await replacement.prepare({...context,projectPath:project.path}):environmentChange
+      const prepared=replacement?await replacement.prepare(launchContext):environmentChange
         ?await adapter.lifecycle.prepareFreshInEnvironment!(launchContext,targetEnvironmentId!,instructions,preference)
         :await adapter.lifecycle.prepareFresh(launchContext,instructions,preference);
       const existingIdentity=getDb().prepare(`SELECT 1 FROM sessions WHERE COALESCE(agent_id,cli_type)=?
@@ -3063,6 +3072,9 @@ export function newSessionConversation(sessionId:string,preference?:import('./ag
       if(cancelledSessionLifecycles.has(sessionId))throw Error('新开已取消');
       await waitForSessionReplayFinalization(sessionId);
       checkSource();
+      if (!replacement?.copiesHistory) memoryUnavailable = await captureTabConversationMemory(context) === 'unavailable';
+      if(cancelledSessionLifecycles.has(sessionId))throw Error('新开已取消');
+      checkSource();
       getDb().prepare('DELETE FROM session_snapshots WHERE session_id=?').run(sessionId);
       getDb().transaction(()=>{
         activateFreshConversation(sessionId,history!,fresh!);
@@ -3089,6 +3101,7 @@ export function newSessionConversation(sessionId:string,preference?:import('./ag
       recordNew('completed',{related_native_id:fresh});
       recordSessionBinding(current,fresh,context.nativeId);
       if(replacement)beginSessionAction(sessionAgentContext(current),'environment',{related_native_id:context.nativeId??undefined})('completed');
+      if(replacement?.copiesHistory)await transferTabConversationMemory(context,fresh,replacement.environmentId);
     } catch(error) {
       recordNew('unknown');
       try{restoreFresh?.();}catch{/* Preserve the original failure. */}
@@ -3126,6 +3139,8 @@ export function newSessionConversation(sessionId:string,preference?:import('./ag
       return {ok:true,history_id:history,...warning?{warning}:{}};
     }
     // The old row retains its original native binding for background cleanup.
+    if (memoryUnavailable) return {ok:true,history_id:history,previous_conversation_deletion:'failed',
+      warning:'未能读取旧会话进行归档，旧会话仍保留在项目历史中。'};
     try {
       const db=getDb();
       const queued=db.transaction(()=>{
@@ -3241,6 +3256,7 @@ export async function purgeSessionRecord(sessionId: string, options?: {backgroun
     }
     const current=getSession(sessionId);
     if(!current||activeSessions.has(sessionId)||sessionStatusMayHaveProcess(current.status)){recordDelete('unknown');return {ok:false,error:'会话状态已变化，原记录已保留，请确认会话已停止后重试'};}
+    await removeTabConversationMemory(sessionId);
     try{adapter.identity.purge?.(context);}catch{/* non-fatal platform binding cleanup */}
     db.transaction(()=>{
       try { db.prepare('DELETE FROM pty_output WHERE session_id = ?').run(sessionId); } catch { /* ignore */ }

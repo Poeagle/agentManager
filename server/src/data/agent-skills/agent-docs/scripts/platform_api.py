@@ -26,6 +26,29 @@ def parse_args():
     search.add_argument("--limit", type=int, choices=range(1, 11), default=5)
     describe = commands.add_parser("describe-api", help="Read one API definition by endpoint ID")
     describe.add_argument("endpoint_id")
+    memory = commands.add_parser("read-tab-memory", help="Read archived public dialogue from the current tab")
+    search_pattern = memory.add_mutually_exclusive_group()
+    search_pattern.add_argument("--query")
+    search_pattern.add_argument("--regex")
+    memory.add_argument("--from", dest="from_date")
+    memory.add_argument("--to", dest="to_date")
+    memory.add_argument("--from-entry", type=int)
+    memory.add_argument("--to-entry", type=int)
+    memory.add_argument("--before")
+    memory.add_argument("--limit", type=int, choices=range(1, 21))
+    memory.add_argument("--message")
+    memory.add_argument("--offset", type=int)
+    knowledge = commands.add_parser("find-knowledge", help="Search published project and platform memory and Skills")
+    knowledge.add_argument("query", nargs="?")
+    knowledge.add_argument("--scope", choices=["project", "platform"])
+    knowledge.add_argument("--kind", choices=["memory", "skill"])
+    knowledge.add_argument("--limit", type=int, choices=range(1, 51))
+    read_knowledge = commands.add_parser("read-knowledge", help="Read one published shared item")
+    read_knowledge.add_argument("scope", choices=["project", "platform"])
+    read_knowledge.add_argument("kind", choices=["memory", "skill"])
+    read_knowledge.add_argument("item_id")
+    propose = commands.add_parser("propose-knowledge", help="Submit a shared knowledge proposal from JSON stdin")
+    propose.add_argument("--scope", choices=["project", "platform"], default="project")
     tabs = commands.add_parser("list-tabs")
     tabs.add_argument("--cursor")
     tabs.add_argument("--include-ended", action="store_true")
@@ -99,6 +122,26 @@ def make_request(args):
     elif command == "describe-api":
         route = "/apis"
         query = {"endpoint_id": args.endpoint_id}
+    elif command == "read-tab-memory":
+        route = "/memory"
+        filters = {"q": args.query, "regex": args.regex, "from": args.from_date, "to": args.to_date,
+                   "from_entry": args.from_entry, "to_entry": args.to_entry, "before": args.before, "limit": args.limit}
+        query = {key: value for key, value in filters.items() if value is not None}
+        if args.message:
+            if args.message in (".", "..") or query:
+                raise ValueError("读取单条消息时只能同时使用 --offset")
+            route += "/" + quote(args.message, safe="")
+            if args.offset is not None:
+                query["offset"] = args.offset
+        elif args.offset is not None:
+            raise ValueError("--offset 需要与 --message 一起使用")
+    elif command == "find-knowledge":
+        route = "/knowledge"
+        query = {key: value for key, value in {"q": args.query, "scope": args.scope, "kind": args.kind, "limit": args.limit}.items() if value is not None}
+    elif command == "read-knowledge":
+        if not args.item_id or args.item_id in (".", ".."):
+            raise ValueError("需要有效的知识条目标识")
+        route = f"/knowledge/{args.scope}/{args.kind}/" + quote(args.item_id, safe="")
     elif command in ("list-tabs", "inbox"):
         route = "/tabs" if command == "list-tabs" else "/inbox"
         if args.cursor:
@@ -159,6 +202,8 @@ def make_request(args):
             raise ValueError("请求正文必须是 JSON 对象") from None
         if not isinstance(value, dict) or not isinstance(value.get("request_id"), str) or not value["request_id"].strip():
             raise ValueError("请求正文必须包含 request_id")
+        if command == "propose-knowledge":
+            return f"/knowledge/{args.scope}/proposals", "", body
         return {"create-tab": "/tabs", "send-message": "/messages", "open-batch": "/batches"}[command], "", body
     return route, urlencode(query), None
 

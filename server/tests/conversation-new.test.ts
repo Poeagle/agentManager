@@ -10,11 +10,16 @@ vi.mock('child_process',async original=>{
  return {...actual,fork:vi.fn(()=>{const worker:any=new EventEmitter();worker.connected=true;worker.exitCode=null;worker.signalCode=null;worker.kill=vi.fn(()=>{worker.connected=false;worker.exitCode=0;queueMicrotask(()=>worker.emit('exit',0));});worker.send=vi.fn((message:any)=>{if(message.type==='spawn')queueMicrotask(()=>worker.emit('message',{type:'ready',pid:90000001}));if(message.type==='kill')worker.kill();});queueMicrotask(()=>worker.emit('message',{type:'worker-ready'}));return worker;})};
 });
 import {fork} from 'child_process';
-import {existsSync,mkdirSync,writeFileSync} from 'node:fs';
+import {appendFileSync,existsSync,mkdirSync,readFileSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import Fastify from 'fastify';
 import * as claudeArchive from '../src/services/agents/claude/archive.js';
 import {sessionRoutes} from '../src/routes/sessions.js';
+import {agentDocsRoutes} from '../src/routes/agent-docs.js';
+import {agentDocsLaunch} from '../src/services/agent-docs.js';
+import {listTabConversationMemory} from '../src/services/tab-conversation-memory.js';
+import {NotificationObserver} from '../src/services/notification-observer.js';
+import type {AgentStreamFrame} from '../src/services/agents/events.js';
 import {getDb} from '../src/db/index.js';
 import {config} from '../src/config.js';
 import {createTestDatabase} from './helpers/database.js';
@@ -36,6 +41,10 @@ let cleanup:()=>void;
 let historyDir:string;
 const defaultFresh='019ff001-3333-7333-8333-333333333333';
 const rollout=(id:string)=>join(historyDir,`rollout-${id}.jsonl`);
+const codexRecord=(type:string,payload:object,timestamp='2026-11-26T10:00:00Z')=>JSON.stringify({type,payload,timestamp})+'\n';
+const codexMessage=(id:string,phase:'commentary'|'final_answer',text:string,timestamp?:string)=>
+ codexRecord('response_item',{type:'message',id,role:'assistant',phase,content:[{type:'output_text',text}]},timestamp);
+const archivePath=()=>join(historyDir,'..','tab-memory','new-test','conversation.md');
 function startCleanupWorker(){
  const worker=createSessionRecordDeletionWorker(id=>purgeSessionRecord(id,{background:true}),error=>{throw error;});
  worker.wake();
@@ -48,6 +57,7 @@ describe('fresh conversation in the same tab',()=>{
  it.each(['new', 'brief', 'reload', 'compact'] as const)('keeps the platform identity through %s', async operation => {
   const user = createUser({username:'tab-owner',password:'password1',role:'admin'});
   getDb().prepare("UPDATE sessions SET created_by_user_id=? WHERE id='new-test'").run(user.id);
+  writeFileSync(rollout(native),codexRecord('event_msg',{type:'user_message',message:'归档问题'})+codexMessage('archive-final','final_answer','归档答复'));
   const runtime = vi.spyOn(getAgent('codex').runtime,'read').mockResolvedValue({state:'idle'} as any);
   const identity = 'Platform tab identity: {"source_tab_id":"new-test","project_id":"new-project"}';
   const replaces = operation === 'new' || operation === 'brief';
@@ -60,6 +70,8 @@ describe('fresh conversation in the same tab',()=>{
    const current = getSession('new-test')!;
    expect(current).toMatchObject({id:'new-test',project_id:'new-project',codex_session_id:replaces?defaultFresh:native});
    expect((await sessionPlatformTools(current)).platformToolInstructions).toContain(identity);
+   expect((await sessionPlatformTools(current)).platformToolInstructions).toContain('read-tab-memory');
+   expect((await listTabConversationMemory('new-test',{limit:10})).messages.map(message=>message.text)).toEqual(['归档问题','归档答复']);
    if (replaces) expect(vi.mocked(prepareFreshCodexConversation).mock.calls[0][6]).toContain(identity);
    if (operation === 'reload') expect(configureStreamingPlatformSkills).toHaveBeenCalledWith(native,expect.stringContaining(identity));
   } finally { runtime.mockRestore(); }
@@ -93,7 +105,10 @@ describe('fresh conversation in the same tab',()=>{
   finally{getDb().prepare("UPDATE sessions SET agent_environment_id=NULL WHERE id='new-test'").run();runtime.mockRestore();discard.mockRestore();}
  });
  it('returns the new tab through HTTP before purging the old Codex rollout and platform history',async()=>{
-  writeFileSync(rollout(native),'{}\n');
+  writeFileSync(rollout(native),codexRecord('event_msg',{type:'user_message',message:'修表格焦点'},'2026-11-26T10:00:00Z')
+   +codexMessage('table-progress','commentary','正在检查表格。','2026-11-26T10:01:00Z')
+   +codexRecord('response_item',{type:'function_call_output',output:'raw_tool_omit'})
+   +codexMessage('table-final','final_answer','已完成焦点回归。','2026-11-26T10:02:00Z'));
   writeFileSync(rollout(defaultFresh),'{}\n');
   getDb().prepare("INSERT INTO tasks(id,title,session_id) VALUES('old-task','Old task','new-test')").run();
   const user=createUser({username:'new-owner',password:'password1',role:'admin'});
@@ -104,6 +119,7 @@ describe('fresh conversation in the same tab',()=>{
   const app=Fastify();
   app.addHook('onRequest',authHook);
   await app.register(sessionRoutes,{prefix:'/api'});
+  await app.register(agentDocsRoutes,{prefix:'/api'});
   try{
    const response=await app.inject({method:'POST',url:'/api/sessions/new-test/new-conversation',payload:{},
     headers:{cookie:`agentmanager_session=${createAuthSession(user.id)}`}});
@@ -122,6 +138,24 @@ describe('fresh conversation in the same tab',()=>{
    expect(getDb().prepare("SELECT session_id FROM tasks WHERE id='old-task'").get()).toEqual({session_id:null});
    expect(existsSync(rollout(native))).toBe(false);
    expect(existsSync(rollout(defaultFresh))).toBe(true);
+   const text=readFileSync(archivePath(),'utf8');
+   expect(text).toContain('修表格焦点');expect(text).toContain('正在检查表格。');expect(text).toContain('已完成焦点回归。');
+   expect(text).not.toContain('raw_tool_omit');
+   vi.useRealTimers();
+   const credentials=agentDocsLaunch(getSession('new-test')!)!.environment.AGENT_MANAGER_COLLABORATION_SESSION;
+   const memory=async(query:string)=>app.inject({url:'/api/agent-docs/memory'+query,headers:{authorization:'Bearer '+credentials}});
+   const scoped=await memory('?from=2026-11-26T10:01:00Z&to=2026-11-26T10:02:00Z');
+   expect(scoped.json().messages).toEqual([expect.objectContaining({phase:'commentary',entry_number:2,text:'正在检查表格。'})]);
+   const keyword=(await memory('?q='+encodeURIComponent('焦点')+'&limit=1')).json();
+   expect(keyword.messages).toEqual([expect.objectContaining({phase:'final',entry_number:3})]);
+   expect((await memory('?q='+encodeURIComponent('焦点')+'&before='+keyword.next_before)).json().messages)
+    .toEqual([expect.objectContaining({role:'user',entry_number:1})]);
+   const regex=await memory('?from_entry=2&to_entry=3&regex='+encodeURIComponent('完成.+回归'));
+   expect(regex.json().messages).toEqual([expect.objectContaining({entry_number:3,text:'已完成焦点回归。'})]);
+   expect((await memory('?regex=%5B')).statusCode).toBe(422);
+   expect((await memory('/'+regex.json().messages[0].id)).json()).toMatchObject({text:'已完成焦点回归。',next_offset:null});
+   expect((await memory('?tab_id=unrelated')).statusCode).toBe(400);
+   expect((await app.inject({url:'/api/agent-docs/memory'})).statusCode).toBe(401);
    expect(releaseCodexConversation).toHaveBeenCalledWith(native);
    const worker=vi.mocked(fork).mock.results[0].value as any;
    expect(worker.send).toHaveBeenCalledWith(expect.objectContaining({resumeSessionId:defaultFresh}));
@@ -129,9 +163,16 @@ describe('fresh conversation in the same tab',()=>{
   }finally{releaseUsage();await app.close();preserve.mockRestore();}
  });
  it('purges the original Claude log after the managed replacement is ready',async()=>{
-  getDb().prepare("UPDATE sessions SET cli_type='claude',codex_session_id=NULL,claude_session_id=? WHERE id='new-test'").run(native);
+  const user=createUser({username:'claude-archive-owner',password:'password1',role:'admin'});
+  getDb().prepare("UPDATE sessions SET cli_type='claude',codex_session_id=NULL,claude_session_id=?,created_by_user_id=? WHERE id='new-test'").run(native,user.id);
   const oldFile=join(historyDir,`${native}.jsonl`),newFile=join(historyDir,`${defaultFresh}.jsonl`);
-  writeFileSync(oldFile,'{}\n');
+  const ts='2026-11-26T10:00:00Z';
+  const line=(record:object)=>JSON.stringify({timestamp:ts,...record})+'\n';
+  writeFileSync(oldFile,line({type:'user',uuid:'claude-input',message:{role:'user',content:'检查键盘操作'}})
+   +line({type:'assistant',uuid:'claude-progress',parentUuid:'claude-input',message:{role:'assistant',id:'api-progress',stop_reason:'tool_use',content:[
+    {type:'thinking',thinking:'internal_thinking_omit'},{type:'text',text:'开始检查'},
+    {type:'tool_use',id:'api-tool',name:'Bash',input:{command:'internal_command_omit'}}]}})
+   +line({type:'assistant',uuid:'claude-final',parentUuid:'claude-input',message:{role:'assistant',id:'api-final',stop_reason:'end_turn',content:[{type:'text',text:'键盘操作通过'}]}}));
   writeFileSync(newFile,'{}\n');
   vi.spyOn(claudeArchive,'resolveClaudeDir').mockReturnValue(historyDir);
   const adapter=getAgent('claude');
@@ -148,7 +189,63 @@ describe('fresh conversation in the same tab',()=>{
    await vi.waitFor(()=>expect(getSession(result.history_id!)).toBeNull());
    expect(existsSync(oldFile)).toBe(false);
    expect(existsSync(newFile)).toBe(true);
+   expect((await listTabConversationMemory('new-test',{limit:10})).messages.map(message=>[message.phase,message.text]))
+    .toEqual([[null,'检查键盘操作'],['commentary','开始检查'],['final','键盘操作通过']]);
+   expect(readFileSync(archivePath(),'utf8')).not.toMatch(/internal_thinking_omit|internal_command_omit/);
   }finally{await worker.close();}
+ });
+ it('appends incrementally to the same archive across native compactions and a new conversation',async()=>{
+  const user=createUser({username:'incremental-archive-owner',password:'password1',role:'admin'});
+  getDb().prepare("UPDATE sessions SET created_by_user_id=? WHERE id='new-test'").run(user.id);
+  writeFileSync(rollout(native),codexMessage('one','final_answer','阶段一，第一条。'));
+  expect((await compactSessionConversation('new-test',native)).ok).toBe(true);
+  const first=readFileSync(archivePath(),'utf8');
+  appendFileSync(rollout(native),codexRecord('compacted',{message:'内部压缩摘要'})+codexMessage('two','final_answer','阶段一，第二条。'));
+  expect((await compactSessionConversation('new-test',native)).ok).toBe(true);
+  const second=readFileSync(archivePath(),'utf8');
+  expect(second.startsWith(first)).toBe(true);
+  expect((await newSessionConversation('new-test')).ok).toBe(true);
+  writeFileSync(rollout(defaultFresh),codexMessage('three','final_answer','阶段二，第一条。'));
+  expect((await compactSessionConversation('new-test',defaultFresh)).ok).toBe(true);
+  const third=readFileSync(archivePath(),'utf8');
+  expect(third.startsWith(second)).toBe(true);
+  expect(third.match(/## 会话阶段/g)).toHaveLength(2);
+  expect(third).not.toContain('内部压缩摘要');
+  expect((await listTabConversationMemory('new-test',{limit:10})).messages.map(message=>message.text))
+   .toEqual(['阶段一，第一条。','阶段一，第二条。','阶段二，第一条。']);
+ });
+ it.each(['codex','claude'])('captures %s self-compaction from live and file events without a browser',async agent=>{
+  vi.useRealTimers();
+  const user=createUser({username:'native-archive-owner',password:'password1',role:'admin'});
+  getDb().prepare("UPDATE sessions SET cli_type=?,codex_session_id=?,claude_session_id=?,created_by_user_id=? WHERE id='new-test'")
+   .run(agent,agent==='codex'?native:null,agent==='claude'?native:null,user.id);
+  const adapter=getAgent(agent);
+  const claude=vi.spyOn(claudeArchive,'resolveClaudeDir').mockReturnValue(historyDir);
+  const runtime=vi.spyOn(adapter.runtime,'read').mockResolvedValue({state:'idle',session_id:native} as any);
+  let emit:((frame:AgentStreamFrame)=>void)|undefined;
+  const stream=vi.spyOn(adapter.stream,'observe').mockImplementation((_context,callback)=>{
+   emit=callback;return Object.assign(()=>{},{respond:vi.fn()});
+  });
+  const file=agent==='codex'?rollout(native):join(historyDir,native+'.jsonl');
+  const stamp='2026-11-26T10:00:00Z';
+  const claudeLine=(record:object)=>JSON.stringify({timestamp:stamp,...record})+'\n';
+  const answer=(id:string,text:string)=>agent==='codex'?codexMessage(id,'final_answer',text):claudeLine({type:'assistant',uuid:id,
+   message:{id,role:'assistant',stop_reason:'end_turn',content:[{type:'text',text}]}});
+  const observer=new NotificationObserver(vi.fn(),async()=>{});
+  writeFileSync(file,answer('first','压缩前公开答复'));
+  observer.start();
+  try{
+   await expect.poll(()=>!!emit).toBe(true);
+   emit!({type:'snapshot',compaction:{id:'native-compaction',status:'running',started_at:stamp,completed_at:null,duration_ms:null},
+    busy:true,connected:true,turn_id:'compact-turn',started_at:stamp,completed_at:null,stage:'tools',messages:[],activities:[],interactions:[]});
+   const messages=async()=>(await listTabConversationMemory('new-test',{limit:20})).messages.map(message=>message.text);
+   await expect.poll(messages).toEqual(['压缩前公开答复']);
+   const summary=agent==='codex'?codexRecord('compacted',{message:'原生摘要，不归档'}):claudeLine({type:'system',
+    subtype:'compact_boundary',uuid:'native-boundary',content:'原生摘要，不归档',compactMetadata:{trigger:'auto',preTokens:100}});
+   appendFileSync(file,answer('second','压缩时落盘的公开答复')+summary);
+   await expect.poll(messages,{timeout:5000}).toEqual(['压缩前公开答复','压缩时落盘的公开答复']);
+   expect(readFileSync(archivePath(),'utf8')).not.toContain('原生摘要，不归档');
+  }finally{await observer.stop();stream.mockRestore();runtime.mockRestore();claude.mockRestore();}
  });
  it('keeps the old conversation and its attachments in project history after scheduled compaction',async()=>{
   writeFileSync(rollout(native),'{}\n');
@@ -252,6 +349,7 @@ describe('environment replacement lifecycle',()=>{
 it('creates an empty conversation in the selected account without copying old attachments',async()=>{
  const user=createUser({username:'brief-owner',password:'password1',role:'admin'}).id;
  getDb().prepare('UPDATE sessions SET created_by_user_id=? WHERE id=?').run(user,'new-test');
+ writeFileSync(rollout(native),codexMessage('before-account-switch','final_answer','账号切换前的答复'));
  getDb().prepare("INSERT INTO agent_environments(id,agent_id,name,kind,enabled,config,allowed_user_ids) VALUES('account:brief','codex','Brief','account',1,?, '[]')").run(JSON.stringify({username:'fixture',port:22,identityFile:'',codexCommand:'codex',codexHome:''}));
  const adapter=getAgent('codex'),runtime=vi.spyOn(adapter.runtime,'read').mockResolvedValue({state:'idle'} as any);
  const prepare=vi.spyOn(adapter.lifecycle,'prepareFreshInEnvironment').mockResolvedValue('019ff001-4444-7444-8444-444444444444');
@@ -270,6 +368,15 @@ it('creates an empty conversation in the selected account without copying old at
    expect(getDb().prepare('SELECT session_id FROM conversation_attachments').all()).toEqual([]);
   }finally{await worker.close();}
  }finally{runtime.mockRestore();prepare.mockRestore();}
+});
+
+it('leaves the previous native binding recoverable when its history is unavailable',async()=>{
+ const user=createUser({username:'archive-unavailable-owner',password:'password1',role:'admin'}).id;
+ getDb().prepare("UPDATE sessions SET created_by_user_id=? WHERE id='new-test'").run(user);
+ const result=await newSessionConversation('new-test');
+ expect(result).toMatchObject({ok:true,previous_conversation_deletion:'failed',warning:expect.stringContaining('旧会话仍保留')});
+ expect(getSession(result.history_id!)?.codex_session_id).toBe(native);
+ expect(getSession('new-test')?.codex_session_id).toBe(defaultFresh);
 });
 
 it('rejects an unauthorized target account before preparing a conversation',async()=>{

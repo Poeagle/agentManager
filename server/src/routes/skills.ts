@@ -523,10 +523,10 @@ async function listSkillsIn(loc: SkillLocation) {
 
 
 async function sendPlatformSkill(reply: FastifyReply, userId: string,
-  params: { source: string; id: string }, query: { file?: string; download?: string }) {
+  params: { source: string; id: string }, query: { file?: string; download?: string }, projectId?: string | null) {
   reply.header('Cache-Control', 'private, no-store');
   if (query.file !== undefined && typeof query.file !== 'string') return reply.code(400).send({ error: '无效的 Skill 文件' });
-  const result = await readPlatformSkill(userId, params.source, params.id, query.file, query.download === '1');
+  const result = await readPlatformSkill(userId, params.source, params.id, query.file, query.download === '1', projectId);
   if (result === undefined) return reply.code(404).send({ error: '找不到 Skill 或文件' });
   if (result === null) return reply.code(413).send({ error: 'Skill 文件超过下载大小上限' });
   if (!Buffer.isBuffer(result)) return result;
@@ -545,14 +545,14 @@ export const skillsRoutes: FastifyPluginAsync = async (app) => {
     const session = authenticatedPlatformTab(req.headers.authorization, getSession);
     if (!session) return reply.code(401).send({ error: '标签页凭据无效' });
     reply.header('Cache-Control', 'private, no-store');
-    return { skills: await listPlatformSkills(session.created_by_user_id!) };
+    return { skills: await listPlatformSkills(session.created_by_user_id!, session.project_id) };
   });
 
   app.get<{ Params: { source: string; id: string }; Querystring: { file?: string; download?: string } }>(
     '/skills/tab/:source/:id', async (req, reply) => {
       const session = authenticatedPlatformTab(req.headers.authorization, getSession);
       if (!session) return reply.code(401).send({ error: '标签页凭据无效' });
-      return sendPlatformSkill(reply, session.created_by_user_id!, req.params, req.query);
+      return sendPlatformSkill(reply, session.created_by_user_id!, req.params, req.query, session.project_id);
     },
   );
 

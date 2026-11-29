@@ -62,4 +62,25 @@ test('the existing Skills toolbar shows built-ins and account downloads across p
   await page.getByRole('button', { name: '删除', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Fixture Skill', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'project-workflow-bootstrap', exact: true })).toBeVisible();
+
+  await page.getByRole('button', { name: '共享知识', exact: true }).click();
+  const knowledge = page.getByRole('region', { name: '共享知识' });
+  await knowledge.getByRole('button', { name: '新建提案' }).click();
+  await knowledge.getByLabel('条目 ID').fill('keyboard-review');
+  await knowledge.getByLabel('标题', { exact: true }).fill('键盘回归约定');
+  await knowledge.getByLabel('用途', { exact: true }).fill('发布前验证标签切换。');
+  await knowledge.getByLabel('关键词（逗号分隔）').fill('键盘, 回归');
+  await knowledge.getByLabel('Markdown 正文').fill('确认键盘可以切换并恢复焦点。');
+  await knowledge.getByLabel('变更原因与验证依据').fill('已完成项目内的键盘组合验证。');
+  await knowledge.getByRole('button', { name: '提交审核' }).click();
+  await expect(knowledge.getByText('暂无匹配条目')).toBeVisible();
+  await knowledge.getByRole('button', { name: '键盘回归约定 · 记忆' }).click();
+  await expect(knowledge.getByRole('heading', { name: '审核前' })).toBeVisible();
+  await expect(knowledge.getByText('确认键盘可以切换并恢复焦点。')).toBeVisible();
+  await knowledge.getByRole('button', { name: '发布提案' }).click();
+  await expect(knowledge.getByText('已发布。', { exact: true })).toBeVisible();
+  await knowledge.getByRole('button', { name: /键盘回归约定.*v1/ }).click();
+  await expect(knowledge.getByRole('heading', { name: '键盘回归约定 · v1' })).toBeVisible();
+  await knowledge.getByLabel('知识作用域').selectOption('platform');
+  await expect(knowledge.getByText('暂无匹配条目')).toBeVisible();
 });

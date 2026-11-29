@@ -3,6 +3,7 @@ import websocket from '@fastify/websocket';
 import { readFile } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -13,6 +14,8 @@ import { agentRoutes } from '../src/routes/agent.js';
 import { sessionRoutes } from '../src/routes/sessions.js';
 import { notificationRoutes } from '../src/routes/notifications.js';
 import { skillsRoutes } from '../src/routes/skills.js';
+import { sharedKnowledgeRoutes } from '../src/routes/shared-knowledge.js';
+import { config } from '../src/config.js';
 import { projectRoutes } from '../src/routes/projects.js';
 import { scheduledTaskRoutes } from '../src/routes/scheduled-tasks.js';
 import { userRoutes } from '../src/routes/users.js';
@@ -78,11 +81,102 @@ async function testApp() {
   await app.register(sessionRoutes, { prefix: '/api' });
   await app.register(agentDocsRoutes, { prefix: '/api' });
   await app.register(skillsRoutes, { prefix: '/api' });
+  await app.register(sharedKnowledgeRoutes, { prefix: '/api' });
   await app.register(projectRoutes, { prefix: '/api' });
   await app.register(scheduledTaskRoutes, { prefix: '/api' });
   await app.register(userRoutes, { prefix: '/api' });
   return app.ready();
 }
+
+it('shares approved knowledge across Codex and Claude tabs while preserving project and reviewer boundaries', async () => {
+  const member = createUser({ username: 'learner', password: 'isolated-password' }).id;
+  setProjectToolAccess({ projectId: 'p', userId: member, canSession: true, canTerminal: false,
+    sessionClients: ['claude'], grantedBy: owner });
+  tab('learner-tab', member);
+  const ownerCookie = `${sessionCookieName()}=${createSession(owner)}`;
+  const memberCookie = `${sessionCookieName()}=${createSession(member)}`;
+  const browse = (tabId: string, q: string) => app.inject({ url: `${base}/knowledge?q=${encodeURIComponent(q)}`, headers: header(tabId) });
+  const submit = (scope: string, payload: object, id = 'learner-tab') => app.inject({ method: 'POST',
+    url: `${base}/knowledge/${scope}/proposals`, payload, headers: header(id) });
+  const review = (id: string, cookie = ownerCookie, scope = 'project&project_id=p', decision = 'publish') => app.inject({ method: 'POST',
+    url: `/api/knowledge/proposals/${id}/review?scope=${scope}`, payload: { decision }, headers: { cookie } });
+
+  const draft = { operation: 'write', item_id: 'verify-table', kind: 'skill', base_revision: 0,
+    request_id: 'skill-first', reason: 'Confirmed by isolated keyboard test', title: 'Keyboard table workflow',
+    description: 'Verify keyboard interaction before release.', keywords: ['表格', '回归'], content: 'Use the fixture keyboard harness.' };
+  const created = await submit('project', draft);
+  expect(created.statusCode).toBe(200);
+  const { proposal } = created.json();
+  expect(proposal).toMatchObject({ status: 'pending', source: { project_id: 'p', tab_id: 'learner-tab' } });
+  expect((await submit('project', draft)).json().proposal.id).toBe(proposal.id);
+  expect((await submit('project', { ...draft, content: 'Changed request' })).statusCode).toBe(409);
+  expect((await submit('platform', draft)).statusCode).toBe(403);
+  expect((await browse('dev-two', '表格')).json().items).toEqual([]);
+  expect((await review(proposal.id, memberCookie)).statusCode).toBe(403);
+  const reviewURL = `/api/knowledge/proposals/${proposal.id}?scope=project&project_id=p`;
+  expect((await app.inject({ url: reviewURL, headers: { cookie: memberCookie } })).statusCode).toBe(403);
+  expect((await app.inject({ url: reviewURL, headers: { cookie: ownerCookie } })).json()).toMatchObject({
+    before: null, after: expect.stringContaining('Use the fixture keyboard harness.'),
+  });
+  expect((await app.inject({ method: 'POST', url: reviewURL.replace('?', '/review?'), headers: header('dev-one'),
+    payload: { decision: 'publish' } })).statusCode).toBe(403);
+  expect((await review(proposal.id)).json().proposal).toMatchObject({ status: 'published', published_revision: 1 });
+  expect((await browse('dev-two', '表格 回归')).json().items).toEqual([expect.objectContaining({ id: 'verify-table', revision: 1 })]);
+  expect((await browse('different-project', '表格')).json().items).toEqual([]);
+  expect((await browse('dev-two', 'keyboard harness')).json().items).toEqual([]);
+  expect((await app.inject({ url: `${base}/knowledge?scope=project&project_id=q`, headers: header('learner-tab') })).statusCode).toBe(400);
+  const skillUrl = '/api/skills/tab/project/verify-table?file=SKILL.md';
+  expect((await app.inject({ url: skillUrl, headers: header('dev-two') })).json().content).toContain('Use the fixture keyboard harness.');
+  expect((await app.inject({ url: skillUrl, headers: header('different-project') })).statusCode).toBe(404);
+  expect(await readFile(join(dirname(config.dbPath), 'knowledge', 'projects', 'p', 'skills', proposal.id, 'SKILL.md'), 'utf8')).toContain('name: verify-table');
+
+  const memory = { ...draft, item_id: 'table-defaults', kind: 'memory', request_id: 'pinned-note',
+    startup: true, content: 'Pinned fixture project convention.' };
+  const pendingMemory = (await submit('project', memory)).json().proposal;
+  expect((await sessionPlatformTools(manager.getSession('dev-two')!)).platformToolInstructions).not.toContain(memory.content);
+  expect((await review(pendingMemory.id)).statusCode).toBe(200);
+  for (const id of ['dev-one', 'dev-two']) {
+    const details = await sessionPlatformTools(manager.getSession(id)!);
+    expect(details.platformToolInstructions).toContain(memory.content);
+    expect(details.platformToolInstructions).not.toContain(draft.content);
+  }
+  expect((await sessionPlatformTools(manager.getSession('different-project')!)).platformToolInstructions).not.toContain(memory.content);
+  expect(await readFile(join(dirname(config.dbPath), 'knowledge', 'projects', 'p', 'memory', pendingMemory.id, 'MEMORY.md'), 'utf8')).toContain(memory.content);
+
+  const promotion = await app.inject({ method: 'POST', url: '/api/knowledge/promote', headers: { cookie: ownerCookie }, payload: {
+    project_id: 'p', source_kind: 'memory', source_id: 'table-defaults', source_revision: 1,
+    change: { ...memory, content: 'Generalized platform convention.', request_id: 'platform-promotion' },
+  } });
+  expect(promotion.statusCode).toBe(200);
+  expect(promotion.json().proposal.source).toMatchObject({ project_id: 'p', item_id: 'table-defaults', item_revision: 1 });
+  expect((await browse('different-project', 'table-defaults')).json().items).toEqual([]);
+  expect((await review(promotion.json().proposal.id, ownerCookie, 'platform')).statusCode).toBe(200);
+  expect((await browse('different-project', 'table-defaults')).json().items).toEqual([expect.objectContaining({ scope: 'platform' })]);
+  expect((await sessionPlatformTools(manager.getSession('different-project')!)).platformToolInstructions).toContain('Generalized platform convention.');
+
+  const update = async (request_id: string, content: string) => (await submit('project', {
+    ...draft, request_id, content, base_revision: 1,
+  })).json().proposal;
+  const updateOne = await update('skill-update-one', 'Revised instructions.');
+  const updateTwo = await update('skill-update-two', 'Competing instructions.');
+  expect((await review(updateOne.id)).json().proposal.published_revision).toBe(2);
+  expect((await review(updateTwo.id)).statusCode).toBe(409);
+  expect((await review(updateTwo.id, ownerCookie, undefined, 'reject')).json().proposal.status).toBe('rejected');
+  const lifecycle = async (operation: 'archive' | 'restore', base_revision: number, revision?: number) => {
+    const proposed = await submit('project', { item_id: 'verify-table', kind: 'skill', operation, base_revision,
+      request_id: `skill-${operation}`, reason: 'Verified package lifecycle', ...(revision ? { revision } : {}) });
+    expect(proposed.statusCode).toBe(200);
+    expect((await review(proposed.json().proposal.id)).json().proposal.published_revision).toBe(base_revision + 1);
+  };
+  await lifecycle('archive', 2);
+  expect((await app.inject({ url: skillUrl, headers: header('dev-two') })).statusCode).toBe(404);
+  await lifecycle('restore', 3, 1);
+  expect((await app.inject({ url: skillUrl, headers: header('dev-two') })).json().content).toContain(draft.content);
+  const apiSearch = await app.inject({ url: `${base}/apis?q=${encodeURIComponent('学习 已验证')}`, headers: header('dev-two') });
+  expect(apiSearch.json().endpoints).toEqual(expect.arrayContaining([
+    expect.objectContaining({ endpoint_id: `POST ${base}/knowledge/:scope/proposals` }),
+  ]));
+});
 
 it.each(['claude', 'codex'])('routes %s child questions and errors to the parent inbox once', async agent => {
   await app.close();

@@ -3,6 +3,7 @@ import { platformSkillCatalog, platformSkillDirectories } from '../platform-skil
 import { agentContext, agentForSession } from './index.js';
 import { canUseSessionEnvironment } from './environment-access.js';
 import type { AgentSession, AgentContext, AgentRuntime } from './types.js';
+import { knowledgeStartupContext, listKnowledge } from '../shared-knowledge.js';
 export function sessionAgentContext(session: AgentSession, options: Partial<AgentContext> = {}): AgentContext {
     let projectPath = session.project_path ?? null;
     if (!projectPath && session.project_id)
@@ -20,14 +21,25 @@ export function sessionAgentContext(session: AgentSession, options: Partial<Agen
     });
 }
 // Existing Codex threads may still have the startup instructions from before tab identity was injected.
-async function platformSkillContext(userId: string, tabInstructions: string, localEntries = false) {
-    return `${await platformSkillCatalog(userId, localEntries)}\n\n${tabInstructions}`;
+async function platformSkillContext(session: AgentSession, tabInstructions: string, localEntries = false) {
+    return `${await platformSkillCatalog(session.created_by_user_id!, localEntries, session.project_id)}\n\n${tabInstructions}`;
+}
+
+function knowledgeNotice(heading: string, data: unknown) {
+    const json = JSON.stringify(data).replace(/</g, '\\u003c').replace(/>/g, '\\u003e');
+    return `\n\n<octoally_knowledge>\n${heading}\n${json}\n</octoally_knowledge>`;
+}
+
+async function sharedMemory(projectId: string) {
+    const data = await knowledgeStartupContext(projectId);
+    return data.platform.length || data.project.length
+      ? knowledgeNotice('Published shared memory for this tab. Project conventions refine platform defaults.', data) : '';
 }
 
 export async function sessionPlatformSkills(session: AgentSession, localEntries = false) {
     const { agentDocsTabInstructions } = await import('../agent-docs.js');
     const tabInstructions = agentDocsTabInstructions(session);
-    if (tabInstructions) return platformSkillContext(session.created_by_user_id!, tabInstructions, localEntries);
+    if (tabInstructions) return platformSkillContext(session, tabInstructions + await sharedMemory(session.project_id!), localEntries);
 }
 
 export async function sessionPlatformTools(session: AgentSession): Promise<Partial<AgentContext>> {
@@ -37,12 +49,19 @@ export async function sessionPlatformTools(session: AgentSession): Promise<Parti
     if (!docs) return {};
     const userId = session.created_by_user_id!;
     const nativeSkills = launch.platformSkillDiscovery === 'directories';
+    const memory = await sharedMemory(session.project_id!);
+    const sharedSkills = nativeSkills ? (await Promise.allSettled([
+        listKnowledge({ scope: 'project', projectId: session.project_id! }, { kind: 'skill', limit: 8 }),
+        listKnowledge({ scope: 'platform' }, { kind: 'skill', limit: 4 }),
+    ])).flatMap(result => result.status === 'fulfilled' ? result.value : [])
+        .map(({ scope, id, description }) => ({ scope, id, description: description.slice(0, 120) })) : [];
+    const guide = sharedSkills.length ? knowledgeNotice('Shared Skills available on demand through agent-docs:', sharedSkills) : '';
     return {
         platformToolEnvironment: docs.environment,
-        platformToolInstructions: docs.instructions,
+        platformToolInstructions: `${docs.instructions}${memory}${guide}`,
         ...(nativeSkills
             ? { platformSkillDirectories: await platformSkillDirectories(userId) }
-            : { platformSkillInstructions: await platformSkillContext(userId, docs.instructions) }),
+            : { platformSkillInstructions: await platformSkillContext(session, `${docs.instructions}${memory}`) }),
     };
 }
 

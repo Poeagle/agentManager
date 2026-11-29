@@ -695,11 +695,11 @@ async function readStartupContext(
  * bodies or tool output; only the requested page's public text is read. */
 export async function readConversation(
   session: PromptContextSession & {id?: string},
-  query: { after?: string; before?: string; limit?: number; includeContext?: boolean } = {},
+  query: { after?: string; before?: string; limit?: number; includeContext?: boolean; plainText?: boolean } = {},
 ) {
   const adapter = agentForSession(session);
   const context = agentContext(session);
-  const durable = sessionFactsEnabled(context);
+  const durable = !query.plainText && sessionFactsEnabled(context);
   const includeContext = query.includeContext && !query.after && !query.before;
   const nativePage = await adapter.history.read(context, query);
   if (nativePage) return {...nativePage, metadata: null, cache_drops: []};
@@ -711,7 +711,7 @@ export async function readConversation(
     reset: false,
     available: false,
     generation: null as string | null,
-    metadata: readSessionMetadata(context, false),
+    metadata: query.plainText ? null : readSessionMetadata(context, false),
     cache_drops: [],
   };
   if (!file) return empty;
@@ -928,9 +928,9 @@ export async function readConversation(
           const available = await updateSessionFacts(context, file.path).catch(() => false);
           metadata = readSessionMetadata(context, available);
           statistics = readSessionItemStatistics(context, selected.filter(item => item.role === "assistant"));
-        } else {
+        } else if (!query.plainText) {
           statistics = await adapter.statistics.read(context, file.path).catch(() => []);
-        }
+        } else statistics = [];
         const byOffset = new Map(
           statistics.map((item) => [item.sequence, item]),
         );
@@ -958,7 +958,7 @@ export async function readConversation(
             file.kind,
             item.questionCallId,
             item.projectionIndex,
-            !!session.id && !!context.projectPath,
+            !query.plainText && !!session.id && !!context.projectPath,
           );
           if (parsed) {
             const image = parsed.generatedImage;
@@ -1019,7 +1019,7 @@ export async function readConversation(
           ...(includeContext ? { startup_context: await readStartupContext(handle, stats.size, file.kind, context.nativeId) } : {}),
           statistics,
           metadata,
-          cache_drops: readSessionCacheDrops(context,
+          cache_drops: query.plainText ? [] : readSessionCacheDrops(context,
             messages.map(message => message.id),
             messages.flatMap(message => message.presentation === "compaction_summary" && message.timestamp ? [message.timestamp] : []),
             messages.filter(message => message.role === "user").map(message => message.id)),

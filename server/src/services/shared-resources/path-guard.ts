@@ -15,9 +15,14 @@ function canonical(path: string): string {
 export function privateResourcePath(path: string, includeAncestors = false): boolean {
   const targets = [resolve(path), canonical(path)];
   const legacySkills = join(dirname(resolve(config.dbPath)), 'personal-skills');
+  const instanceData = dirname(resolve(config.dbPath));
   const protectedRoots = [
     canonical(join(dirname(resolve(config.dbPath)), 'shared-resource-keys')),
     platformSkillsRoot(), canonical(platformSkillsRoot()), legacySkills, canonical(legacySkills),
+    ...['knowledge', 'tab-memory'].flatMap(name => {
+      const path = join(instanceData, name);
+      return [path, canonical(path)];
+    }),
   ];
   const files = (getDb().prepare("SELECT env_file FROM user_shared_resources WHERE env_file <> ''").all() as Array<{env_file:string}>).map(row=>canonical(row.env_file));
   return targets.some(target => target.split(sep).includes('.octoally-shared')

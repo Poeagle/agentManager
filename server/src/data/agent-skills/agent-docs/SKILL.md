@@ -13,6 +13,8 @@ description: 按任务直达 Agent Manager 的协作、项目、会话、定时�
 |---|---|
 | 委派、复用或新建子 Agent | [派工与验收](references/collaboration.md#派工与验收)。先用 `list-tabs --children --include-ended` 核查直属子标签，再用 `send-message` 或 `create-tab`。 |
 | 查看标签页或子 Agent 进展 | 已知 ID 用 [`read-tab`](references/tabs.md#读取进展)。按名称定位先用 [`list-tabs`](references/tabs.md#查找现有标签页)。 |
+| 回查当前标签页以往的对话 | 用 [`read-tab-memory`](references/memory.md) 按需搜索，随后读取相关消息。 |
+| 查找项目或平台经验，提交已验证的经验 | 用 [`find-knowledge`、`read-knowledge` 或 `propose-knowledge`](references/knowledge.md)。 |
 | 读来信、回传、核对提交结果 | 按需选 [`inbox`、`read-message`、`send-message` 或 `operation`](references/messages.md)。 |
 | 多项并行派工、收齐结果 | [批次指引](references/batches.md)。使用 `open-batch`、`seal-batch`、`read-batch`。 |
 | 调整子标签模型、推理强度或 Fast | [原地更新](references/allocation.md#已有子标签页)。先读 `tab-controls`，再按返回选项执行 `update-tab-controls`。 |

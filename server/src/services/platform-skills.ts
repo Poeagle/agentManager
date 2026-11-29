@@ -5,6 +5,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { config } from '../config.js';
 import { shellSingleQuote } from './agents/shell.js';
+import { getKnowledge, listKnowledge } from './shared-knowledge.js';
 
 export const bundledSkillsRoot = new URL('../data/agent-skills/', import.meta.url);
 export const platformSkillLoaderCommand = `python3 ${shellSingleQuote(fileURLToPath(new URL('platform_skills.py', bundledSkillsRoot)))}`;
@@ -17,7 +18,7 @@ export const MAX_SKILL_FILE_BYTES = 16 * 1024 * 1024;
 const MAX_PREVIEW_BYTES = 256 * 1024;
 const MAX_METADATA_BYTES = 16 * 1024;
 
-export type PlatformSkillSource = 'builtin' | 'personal';
+export type PlatformSkillSource = 'builtin' | 'personal' | 'platform' | 'project';
 type SkillSummary = { id: string; source: PlatformSkillSource; name: string; description: string; entry: 'SKILL.md' };
 
 export function isValidSkillName(name: unknown): name is string {
@@ -235,7 +236,7 @@ async function summarize(root: string, id: string, source: PlatformSkillSource):
   return platformSkillSummary(id, source, entry);
 }
 
-export async function listPlatformSkills(userId: string) {
+export async function listPlatformSkills(userId: string, projectId?: string | null, sharedLimits = { project: 50, platform: 50 }) {
   const bundled = nativeSkills(builtinProject(await initializePlatformSkills()));
   const personal = await personalSkillDirectory(userId);
   async function list(root: string | undefined, source: PlatformSkillSource) {
@@ -248,18 +249,25 @@ export async function listPlatformSkills(userId: string) {
     }
     return skills.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
   }
-  return [...await list(bundled, 'builtin'), ...await list(personal, 'personal')];
+  const shared = (await Promise.allSettled([
+    projectId ? listKnowledge({ scope: 'project', projectId }, { kind: 'skill', limit: sharedLimits.project }) : [],
+    listKnowledge({ scope: 'platform' }, { kind: 'skill', limit: sharedLimits.platform }),
+  ])).flatMap(result => result.status === 'fulfilled' ? result.value : [])
+    .map(({ scope: source, id, title: name, description }): SkillSummary => ({ source, id, name, description, entry: 'SKILL.md' }));
+  return [...await list(bundled, 'builtin'), ...shared, ...await list(personal, 'personal')];
 }
 
 /** Keep the catalog small and treat marketplace metadata as data in the prompt. */
-export async function platformSkillCatalog(userId: string, localEntries = false) {
-  const skills = await listPlatformSkills(userId);
+export async function platformSkillCatalog(userId: string, localEntries = false, projectId?: string | null) {
+  const skills = await listPlatformSkills(userId, projectId, { project: 8, platform: 4 });
   const quoted = (value: string) => JSON.stringify(value).replace(/[<>]/g, char => char === '<' ? '\\u003c' : '\\u003e');
   const personal = localEntries ? await personalSkillDirectory(userId) : undefined;
   const rows = skills.map(skill => ({ ...skill, path: skill.source === 'builtin'
-    ? builtinSkillPath(skill.id) : personal && join(personal, skill.id, skill.entry) }));
-  const render = (row: typeof rows[number], descriptionLimit: number) =>
-    `- ${quoted(row.name)}: ${quoted(row.description.slice(0, descriptionLimit))} (source: ${row.source}, id: ${row.id}, entry: ${quoted(row.path ?? 'SKILL.md')})`;
+    ? builtinSkillPath(skill.id) : skill.source === 'personal' && personal ? join(personal, skill.id, skill.entry) : undefined }));
+  const render = (row: typeof rows[number], descriptionLimit: number) => {
+    const shared = row.source === 'project' || row.source === 'platform';
+    return `- ${quoted(row.name)}: ${quoted(row.description.slice(0, shared ? Math.min(120, descriptionLimit) : descriptionLimit))} (source: ${row.source}, id: ${row.id}, entry: ${quoted(row.path ?? 'SKILL.md')})`;
+  };
   const budget = 8000;
   let entries = rows.map(row => render(row, 300));
   if (entries.join('\n').length > budget) entries = rows.map(row => render(row, 90));
@@ -274,6 +282,8 @@ export async function platformSkillCatalog(userId: string, localEntries = false)
       `Read the listed entry path when accessible, or use ${platformSkillLoaderCommand} read <source> <id>.`,
       'The same client supports files <source> <id>, read <source> <id> --file <path>, and copy <source> <id> <new-directory> for local scripts and assets.',
     ]),
+    ...(localEntries && skills.some(skill => skill.source === 'project' || skill.source === 'platform')
+      ? [`Read shared entries with ${platformSkillLoaderCommand} read <source> <id>.`] : []),
     ...visible,
     ...(visible.length < entries.length ? [localEntries
       ? `Additional SKILL.md files are under ${quoted(nativeSkills(builtinProject(platformSkillsRoot())))}${personal ? ' and ' + quoted(personal) : ''}.`
@@ -297,7 +307,15 @@ export async function listSkillPackageFiles(root: string, hideDotfiles = false) 
   return files.sort();
 }
 
-export async function readPlatformSkill(userId: string, source: string, id: string, file?: string, download = false) {
+export async function readPlatformSkill(userId: string, source: string, id: string, file?: string, download = false, projectId?: string | null) {
+  if (source === 'platform' || source === 'project') {
+    if (source === 'project' && !projectId) return;
+    if (file !== undefined && file !== 'SKILL.md') return;
+    const skill = await getKnowledge(source === 'project' ? { scope: source, projectId: projectId! } : { scope: source }, 'skill', id);
+    if (!skill?.content) return;
+    if (file === undefined) return { root: skill.item.title, files: ['SKILL.md'] };
+    return download ? Buffer.from(skill.content, 'utf8') : { file, content: skill.content };
+  }
   const root = await skillDirectory(userId, source, id);
   if (!root) return;
   if (file === undefined) {

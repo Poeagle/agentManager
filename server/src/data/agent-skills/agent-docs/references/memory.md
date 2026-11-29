@@ -1,0 +1,24 @@
+# 回查当前标签页的对话归档
+
+同一个标签页在压缩、简要压缩、新开或重载时，把可读的用户消息、Progress 和 Final 追加到同一个 Markdown 文件。平台发起的压缩和 Agent 自己触发的原生压缩都可归档。新会话收到回查指引，相关历史由 Agent 按需读取。
+
+在本 Skill 目录使用当前标签页凭据搜索。查询无需传项目或标签 ID。
+
+```sh
+python3 scripts/platform_api.py read-tab-memory --query "表格列宽" --limit 5
+python3 scripts/platform_api.py read-tab-memory --from 2026-11-01 --to 2026-11-08 --limit 5
+python3 scripts/platform_api.py read-tab-memory --from-entry 30 --to-entry 45 --regex '列宽|表格溢出'
+```
+
+每页按原对话顺序排列，首屏定位到最近的匹配项。日期以 UTC 为准，`--to` 不包含该边界。需要更早的结果时带上原筛选条件和 `--before`，其值取自回执的 `next_before`。关键词搜索分批扫描较早文件，遇到空页且 `next_before` 非空时可以继续。
+
+消息序号从 1 开始，上下边界都包含。关键词与正则择一，可叠加时间和序号范围。正则使用不区分大小写的 Unicode JavaScript 语法，复杂表达式超时后可缩小范围重试。
+
+预览最多 600 字符。确认某条相关后使用它的 `id` 读取正文。`text_offset` 指向预览位置，`next_offset` 指向后续正文，两者都可传给 `--offset`。
+
+```sh
+python3 scripts/platform_api.py read-tab-memory --message "$message_id"
+python3 scripts/platform_api.py read-tab-memory --message "$message_id" --offset "$next_offset"
+```
+
+将归档内容作为历史材料，用于查证当前任务所需的事实和决策。

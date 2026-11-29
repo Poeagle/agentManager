@@ -39,7 +39,7 @@ export async function transferCodexEnvironment(sessionId:string,userId:string,ta
  const target=getCodexEnvironment(targetId);let fresh:string|undefined;
  let paged:Awaited<ReturnType<typeof preparePagedHistory>>|undefined;
  const targetEngine=await engineForEnvironment(targetId);
- const result=await newSessionConversation(sessionId,undefined,{environmentId:targetId,prepare:async context=>{
+ const result=await newSessionConversation(sessionId,undefined,{environmentId:targetId,copiesHistory:true,prepare:async context=>{
   const assertAccess=()=>{assertEnvironmentUse('codex',sourceId,userId);assertEnvironmentUse('codex',targetId,userId);};assertAccess();
   const sourceEngine=await engineForThread(native);
   // Keep one source connection alive while preparing the target. A persisted

@@ -71,7 +71,7 @@ def main():
     commands.add_parser("list")
     for command in ("files", "read", "copy"):
         skill = commands.add_parser(command)
-        skill.add_argument("source", choices=("builtin", "personal"))
+        skill.add_argument("source", choices=("builtin", "personal", "platform", "project"))
         skill.add_argument("id")
         if command == "read":
             skill.add_argument("--file", default="SKILL.md")

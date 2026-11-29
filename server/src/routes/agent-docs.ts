@@ -25,6 +25,8 @@ import { removeSessionTabs } from '../services/session-tabs.js';
 import { sessionRecordDeletionState } from '../services/session-record-deletion.js';
 import { buildAgentDocsApiSearch } from '../services/agent-docs-api-search.js';
 import { effectivePermissions } from '../services/rbac.js';
+import { listTabConversationMemory, readTabConversationMemory, tabMemoryLimits, TabMemoryRegexError } from '../services/tab-conversation-memory.js';
+import { registerAgentKnowledgeRoutes } from './shared-knowledge.js';
 
 const LIMITS = { page_size: 50, targets: 8, pending_submissions: 20, message_bytes: 48 * 1024,
   operation_retention_seconds: 7 * 24 * 60 * 60, retained_children: 500, ...agentDocsBatchLimits };
@@ -81,6 +83,19 @@ const apiLookup = z.union([
     limit: z.string().regex(/^(?:[1-9]|10)$/).transform(Number).optional().default(5) }).strict(),
   z.object({ endpoint_id: z.string().trim().min(1).max(160) }).strict(),
 ]);
+const memoryId = z.string().regex(/^[1-9]\d{0,9}-[a-f0-9]{32}$/);
+const memoryDate = z.union([z.iso.date(), z.iso.datetime({ offset: true })]);
+const memoryEntry = z.string().regex(/^[1-9]\d{0,8}$/).transform(Number);
+const memoryQuery = z.object({
+  before: memoryId.optional(), q: z.string().trim().min(1).max(160).optional(),
+  regex: z.string().min(1).max(160).optional(),
+  from: memoryDate.optional(), to: memoryDate.optional(),
+  from_entry: memoryEntry.optional(), to_entry: memoryEntry.optional(),
+  limit: z.string().regex(/^(?:[1-9]|1\d|20)$/).transform(Number).optional().default(12),
+}).strict().refine(query => !(query.q && query.regex)
+  && (!query.from || !query.to || Date.parse(query.from) < Date.parse(query.to))
+  && (!query.from_entry || !query.to_entry || query.from_entry <= query.to_entry));
+const memoryOffset = z.object({ offset: z.string().regex(/^\d{1,9}$/).transform(Number).optional().default(0) }).strict();
 
 interface Scope { source: Session; userId: string; projectId: string }
 interface Handoff { id: string; target_tab_id: string; source_tab_id: string; source_label: string; request_id: string; reply_to: string | null; batch_id: string | null; status: string; preview: string; intent: string; result_replied: number; created_at: string; cursor: number }
@@ -521,6 +536,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
     });
     const scopes = new WeakMap<FastifyRequest, Scope>();
     const readScope = (req: FastifyRequest) => scopes.get(req)!;
+    registerAgentKnowledgeRoutes(scoped, readScope);
     let apiSearch: ReturnType<typeof buildAgentDocsApiSearch>;
     scoped.addHook('onReady', async () => { apiSearch = buildAgentDocsApiSearch(scoped); });
 
@@ -537,13 +553,33 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       return endpoint ? { catalog_version, endpoint } : reply.code(404).send({ error: '当前身份下找不到该接口' });
     });
 
+    scoped.get('/memory', async (req, reply) => {
+      const query = memoryQuery.safeParse(req.query);
+      if (!query.success) return reply.code(400).send({ error: '无效的标签页记忆筛选条件' });
+      try {
+        const result = await listTabConversationMemory(readScope(req).source.id, query.data);
+        return result ?? reply.code(404).send({ error: '找不到归档分页位置' });
+      } catch (error) {
+        if (error instanceof TabMemoryRegexError) return reply.code(422).send({ error: error.message });
+        throw error;
+      }
+    });
+
+    scoped.get<{ Params: { id: string } }>('/memory/:id', async (req, reply) => {
+      const id = memoryId.safeParse(req.params.id);
+      const query = memoryOffset.safeParse(req.query);
+      if (!id.success || !query.success) return reply.code(400).send({ error: '无效的归档消息参数' });
+      const result = await readTabConversationMemory(readScope(req).source.id, id.data, query.data.offset);
+      return result ?? reply.code(404).send({ error: '找不到归档消息' });
+    });
+
     scoped.get('/capabilities', async req => {
       const scope = readScope(req);
       const user = findUserById(scope.userId);
-      const operations = ['list-tabs', 'read-tab', 'tab-controls', 'inbox', 'read-message', 'execution-options', 'operation', 'read-batch', 'search-api', 'describe-api'];
-      if (agentDocsAllowed(scope.source, 'write')) operations.push('create-tab', 'update-tab-controls', 'send-message', 'delete-tab', 'stop-child-turn', 'open-batch', 'seal-batch');
-      return { version: '1.12.0', source_tab_id: scope.source.id, parent_tab_id: scope.source.parent_session_id ?? null, project_id: scope.projectId,
-        user: { id: user?.id, display_name: user?.display_name || user?.username }, operations, limits: LIMITS };
+      const operations = ['list-tabs', 'read-tab', 'tab-controls', 'inbox', 'read-message', 'execution-options', 'operation', 'read-batch', 'search-api', 'describe-api', 'read-tab-memory', 'find-knowledge', 'read-knowledge'];
+      if (agentDocsAllowed(scope.source, 'write')) operations.push('create-tab', 'update-tab-controls', 'send-message', 'delete-tab', 'stop-child-turn', 'open-batch', 'seal-batch', 'propose-knowledge');
+      return { version: '1.13.0', source_tab_id: scope.source.id, parent_tab_id: scope.source.parent_session_id ?? null, project_id: scope.projectId,
+        user: { id: user?.id, display_name: user?.display_name || user?.username }, operations, limits: { ...LIMITS, tab_memory: tabMemoryLimits } };
     });
 
     scoped.post('/batches', async (req, reply) => {

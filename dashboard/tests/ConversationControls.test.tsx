@@ -145,7 +145,7 @@ describe('compact conversation controls',()=>{
   render(<QueryClientProvider client={client}><ConversationControls sessionId="s" active onNewConversation={open}/></QueryClientProvider>);
   fireEvent.click(await screen.findByRole('button',{name:'新开',exact:true}));
   const dialog=screen.getByRole('dialog');
-  expect(within(dialog).getByText(/永久删除旧会话记录/)).toBeVisible();
+  expect(within(dialog).getByText(/保留在当前标签页的对话归档中/)).toBeVisible();
   fireEvent.click(within(dialog).getByRole('button',{name:'停止旧会话并新开'}));
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   expect(screen.getByRole('button',{name:'新开中…'})).toBeDisabled();
