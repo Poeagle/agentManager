@@ -2171,18 +2171,34 @@ export function SessionConversation({
     const entries = mergeConversationTimeline(page?.startup_context ?? [], injected).flatMap(message =>
       sessionContextParts(message.text)
         .filter(({ context }) => context.kind !== 'agent_docs' && context.kind !== 'tab_identity')
-        .map(({ context, text }, index) => ({ ...message, context, text, id: `${message.id}:${index}` })),
+        .map(({ context, text, body }, index) => ({ ...message, context, text, body, id: `${message.id}:${index}` })),
     );
     const latestCatalog = entries.filter(entry => entry.context.kind === 'platform_skills').at(-1);
     const visible = omitRepeatedSharedResourceNotices(entries.filter(entry => entry.context.kind !== 'platform_skills' || entry === latestCatalog));
-    if (session.mode !== 'session' || !session.project_id) return visible;
+    const platformSections = new Map<string, string[]>();
+    if (session.mode === 'session' && session.project_id) {
+      platformSections.set('标签页身份', [
+        `- **标签页 ID** \`${session.id}\`\n- **项目 ID** \`${session.project_id}\``,
+      ]);
+    }
+    const otherEntries = visible.filter(({ context, text, body }) => {
+      // The context parser has already validated these platform wrappers.
+      if (!text.startsWith('<octoally_')) return true;
+      const contents = platformSections.get(context.label) ?? [];
+      contents.push(context.kind === 'platform_skills' ? body.replace(/^## Available platform skills\n+/, '') : body);
+      platformSections.set(context.label, contents);
+      return false;
+    });
+    if (!platformSections.size) return otherEntries;
     return [{
-      id: `tab-identity:${session.id}`,
+      id: `platform-info:${session.id}`,
       role: 'user' as const,
       timestamp: null,
-      text: `- **标签页 ID** \`${session.id}\`\n- **项目 ID** \`${session.project_id}\``,
-      context: { kind: 'tab_identity', label: '标签页身份', source: '' },
-    }, ...visible];
+      text: [...platformSections].map(([label, contents]) =>
+        `## ${label}\n\n${contents.join('\n\n---\n\n')}`,
+      ).join('\n\n'),
+      context: { kind: 'platform_info', label: '平台信息', source: '' },
+    }, ...otherEntries];
   }, [page?.startup_context, injected, session.id, session.mode, session.project_id]);
   const displayed = useMemo(
     () =>

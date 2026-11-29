@@ -86,7 +86,7 @@ test('keeps session context collapsed and pinned above paginated messages in inj
     await page.goto('/');
 
     const chat = page.getByRole('region', { name: '会话对话' }).filter({ visible: true });
-    const header = chat.getByText('会话上下文 · 6', { exact: true });
+    const header = chat.getByText('会话上下文 · 3', { exact: true });
     const panel = chat.getByRole('list', { name: '已注入的上下文' });
     const scheduled = chat.getByRole('button', { name: /定时任务 每日会话布局与详情弹窗巡检/ });
     const scroll = chat.locator('.session-chat-scroll');
@@ -102,26 +102,21 @@ test('keeps session context collapsed and pinned above paginated messages in inj
     expect((await header.boundingBox())!.y).toBeCloseTo(pinned.y, 0);
     await header.press('Enter');
     await expect(panel).toBeVisible();
-    await expect(panel.getByRole('button')).toHaveText([
-      /标签页身份/, /共享资源/, /项目规则/, /运行环境/, /共享资源/, /平台 Skills/,
-    ]);
+    await expect(panel.getByRole('button')).toHaveText(['平台信息', /项目规则/, '运行环境']);
 
-    const identity = panel.getByRole('button', { name: '标签页身份', exact: true });
-    await expect(panel.getByRole('button', { name: 'agent-docs', exact: true })).toHaveCount(0);
-    await identity.click();
-    const identityDetails = page.getByRole('dialog', { name: '自动信息 · 标签页身份' });
-    await expect(identityDetails).toContainText(session.id);
-    await expect(identityDetails).toContainText(project.id);
-    await page.keyboard.press('Escape');
-    await panel.getByRole('button', { name: /共享资源/ }).last().click();
-    await expect(page.getByRole('dialog', { name: '自动信息 · 共享资源' })).toContainText('更新后的说明。');
-    await page.keyboard.press('Escape');
-
-    await panel.getByRole('button', { name: '平台 Skills', exact: true }).click();
-    const skillDetails = page.getByRole('dialog', { name: '自动信息 · 平台 Skills' });
-    await expect(skillDetails).toContainText('ppt-generator');
-    await expect(skillDetails).toContainText('agent-docs');
-    await expect(skillDetails).not.toContainText('Old catalog entry');
+    const platformInfo = panel.getByRole('button', { name: '平台信息', exact: true });
+    await platformInfo.click();
+    const platformDetails = page.getByRole('dialog', { name: '自动信息 · 平台信息' });
+    await expect(platformDetails).toContainText(session.id);
+    await expect(platformDetails).toContainText(project.id);
+    await expect(platformDetails.getByRole('heading', { name: '共享资源', exact: true })).toHaveCount(1);
+    await expect(platformDetails).toContainText('/project/.env');
+    await expect(platformDetails).toContainText('使用说明。');
+    await expect(platformDetails).toContainText('更新后的说明。');
+    await expect(platformDetails).toContainText('ppt-generator');
+    await expect(platformDetails).toContainText('agent-docs');
+    await expect(platformDetails).not.toContainText('Old catalog entry');
+    await expect(platformDetails).not.toContainText('/project/agent-docs/SKILL.md');
     await page.keyboard.press('Escape');
 
     await panel.getByRole('button', { name: /运行环境/ }).click();
@@ -161,9 +156,9 @@ test('keeps session context collapsed and pinned above paginated messages in inj
     await expect(header).toBeVisible();
     await expect(panel).toBeHidden();
     await header.click();
-    await expect(identity).toHaveCount(1);
-    await identity.click();
-    await expect(identityDetails).toContainText(session.id);
+    await expect(platformInfo).toHaveCount(1);
+    await platformInfo.click();
+    await expect(platformDetails).toContainText(session.id);
   } finally {
     await page.request.delete(`/api/sessions/${session.id}`);
   }
