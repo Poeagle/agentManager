@@ -39,7 +39,7 @@ test('keeps session context collapsed and pinned above paginated messages in inj
   });
   const resourceNotice = '<octoally_shared_resources>\n凭据文件：/project/.env\n使用说明。\n</octoally_shared_resources>';
   const skillIndex = 'You are in an Agent Manager tab. The platform skill agent-docs covers finding tabs, delegating work, reading progress and returning results. Load /project/agent-docs/SKILL.md only when this task calls for collaboration. The platform supplies the scoped tab credential to the included client automatically.';
-  const catalog = '<octoally_platform_skills>\n## Available platform skills\n- Old catalog entry\n</octoally_platform_skills>';
+  const catalog = '<octoally_platform_skills>\n## Available platform skills\n- agent-docs\n- Old catalog entry\n</octoally_platform_skills>';
   const scheduledInput = {
     type: 'event_msg',
     timestamp: '2026-11-23T08:40:43Z',
@@ -68,7 +68,7 @@ test('keeps session context collapsed and pinned above paginated messages in inj
   const Database = createRequire(import.meta.url)('../server/node_modules/better-sqlite3');
   const db = new Database(join(root, 'agentmanager.db'));
   try {
-    db.prepare('UPDATE sessions SET cli_type=?,codex_session_id=? WHERE id=?').run('codex', native, session.id);
+    db.prepare('UPDATE sessions SET mode=?,cli_type=?,codex_session_id=? WHERE id=?').run('session', 'codex', native, session.id);
     db.prepare('INSERT INTO conversation_input_sources(session_id,client_id,kind,label) VALUES(?,?,?,?)')
       .run(session.id, scheduledInput.payload.item.client_id, 'scheduled', '每日会话布局与详情弹窗巡检');
   } finally {
@@ -103,11 +103,15 @@ test('keeps session context collapsed and pinned above paginated messages in inj
     await header.press('Enter');
     await expect(panel).toBeVisible();
     await expect(panel.getByRole('button')).toHaveText([
-      /共享资源/, /agent-docs/, /项目规则/, /运行环境/, /共享资源/, /平台 Skills/,
+      /标签页身份/, /共享资源/, /项目规则/, /运行环境/, /共享资源/, /平台 Skills/,
     ]);
 
-    await panel.getByRole('button', { name: /agent-docs/ }).click();
-    await expect(page.getByRole('dialog', { name: '自动信息 · agent-docs' })).toContainText('/project/agent-docs/SKILL.md');
+    const identity = panel.getByRole('button', { name: '标签页身份', exact: true });
+    await expect(panel.getByRole('button', { name: 'agent-docs', exact: true })).toHaveCount(0);
+    await identity.click();
+    const identityDetails = page.getByRole('dialog', { name: '自动信息 · 标签页身份' });
+    await expect(identityDetails).toContainText(session.id);
+    await expect(identityDetails).toContainText(project.id);
     await page.keyboard.press('Escape');
     await panel.getByRole('button', { name: /共享资源/ }).last().click();
     await expect(page.getByRole('dialog', { name: '自动信息 · 共享资源' })).toContainText('更新后的说明。');
@@ -116,6 +120,7 @@ test('keeps session context collapsed and pinned above paginated messages in inj
     await panel.getByRole('button', { name: '平台 Skills', exact: true }).click();
     const skillDetails = page.getByRole('dialog', { name: '自动信息 · 平台 Skills' });
     await expect(skillDetails).toContainText('ppt-generator');
+    await expect(skillDetails).toContainText('agent-docs');
     await expect(skillDetails).not.toContainText('Old catalog entry');
     await page.keyboard.press('Escape');
 
@@ -155,6 +160,10 @@ test('keeps session context collapsed and pinned above paginated messages in inj
     await page.reload();
     await expect(header).toBeVisible();
     await expect(panel).toBeHidden();
+    await header.click();
+    await expect(identity).toHaveCount(1);
+    await identity.click();
+    await expect(identityDetails).toContainText(session.id);
   } finally {
     await page.request.delete(`/api/sessions/${session.id}`);
   }

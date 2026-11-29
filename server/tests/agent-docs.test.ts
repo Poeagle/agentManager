@@ -142,7 +142,7 @@ it.each(['claude', 'codex'])('requires internal handoffs for direct input to a %
     payload: { request_id: 'internal-only', target_tab_ids: [child], text: '请先核对范围' } });
   expect(handoff.json().result.results[0].status).toBe('submitted');
   expect(submit).toHaveBeenCalledTimes(1);
-  expect(agentDocsLaunch(manager.getSession(child)!)?.instructions).toMatch(/You are a child Agent\. Read .*agent-docs\/SKILL\.md before working/);
+  expect(agentDocsLaunch(manager.getSession(child)!)?.instructions).toContain('Route questions and requests for approval to your parent tab');
   expect(submit.mock.calls[0][1]).toMatch(/child_tab=You are a child Agent\. Read .*agent-docs\/SKILL\.md before working/);
   const handed = handoff.json().result.results[0];
   const visible = linkConversationInputs(child, native, [{ id: 'echo', role: 'user', text: submit.mock.calls[0][1],
@@ -206,13 +206,15 @@ it.each([
   expect(await sessionPlatformTools({ ...session, mode: 'terminal' })).toEqual({});
 });
 
-it('supplies Codex a separate platform Skill catalog alongside collaboration', async () => {
+it('discovers agent-docs from the platform Skill catalog without a second launch notice', async () => {
   const context = await sessionPlatformTools(manager.getSession('dev-two')!);
-  expect(context.platformToolInstructions).toContain('quick task routes or a keyword search');
-  expect(context.platformToolInstructions).not.toContain('project-workflow-bootstrap');
+  expect(context.platformToolInstructions).toMatch(/^<octoally_tab_identity>/);
+  expect(context.platformToolInstructions).not.toContain('agent-docs/SKILL.md');
+  expect(context.platformToolInstructions).not.toContain('quick task routes or a keyword search');
   const catalog = context.platformSkillInstructions!;
   expect(catalog).toMatch(/^<octoally_platform_skills>/);
   expect(catalog).toContain('Available platform skills');
+  expect(catalog).toMatch(/source: builtin, id: agent-docs, entry:/);
   const path = catalog.match(/entry: "([^"]+project-workflow-bootstrap[\\/]SKILL\.md)"/)?.[1];
   expect(path).toBeDefined();
   const skill = await readFile(path!, 'utf8');

@@ -39,10 +39,10 @@ export async function sessionPlatformTools(session: AgentSession): Promise<Parti
     const nativeSkills = launch.platformSkillDiscovery === 'directories';
     return {
         platformToolEnvironment: docs.environment,
-        platformToolInstructions: `${docs.instructions}\n\n${docs.tabInstructions}`,
+        platformToolInstructions: docs.instructions,
         ...(nativeSkills
             ? { platformSkillDirectories: await platformSkillDirectories(userId) }
-            : { platformSkillInstructions: await platformSkillContext(userId, docs.tabInstructions) }),
+            : { platformSkillInstructions: await platformSkillContext(userId, docs.instructions) }),
     };
 }
 

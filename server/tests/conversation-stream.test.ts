@@ -396,7 +396,7 @@ describe('native Codex conversation streaming',()=>{
     expect(submissions).toEqual([]);
   });
   it.each(['platform action', 'native notification'] as const)('restores the tab context after compaction from %s', async mode => {
-    const identity = '<octoally_agent_docs>\nPlatform tab identity: {"source_tab_id":"tab","project_id":"project"}\n</octoally_agent_docs>';
+    const identity = '<octoally_tab_identity>\nPlatform tab identity: {"source_tab_id":"tab","project_id":"project"}\n</octoally_tab_identity>';
     await configureStreamingPlatformSkills('thread', identity);
     if (mode === 'platform action') await compactCodexConversation('thread');
     else {

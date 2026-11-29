@@ -2169,13 +2169,21 @@ export function SessionConversation({
   }, [messages]);
   const contextEntries = useMemo(() => {
     const entries = mergeConversationTimeline(page?.startup_context ?? [], injected).flatMap(message =>
-      sessionContextParts(message.text).map(({ context, text }, index) => ({
-        ...message, context, text, id: `${message.id}:${index}`,
-      })),
+      sessionContextParts(message.text)
+        .filter(({ context }) => context.kind !== 'agent_docs' && context.kind !== 'tab_identity')
+        .map(({ context, text }, index) => ({ ...message, context, text, id: `${message.id}:${index}` })),
     );
     const latestCatalog = entries.filter(entry => entry.context.kind === 'platform_skills').at(-1);
-    return omitRepeatedSharedResourceNotices(entries.filter(entry => entry.context.kind !== 'platform_skills' || entry === latestCatalog));
-  }, [page?.startup_context, injected]);
+    const visible = omitRepeatedSharedResourceNotices(entries.filter(entry => entry.context.kind !== 'platform_skills' || entry === latestCatalog));
+    if (session.mode !== 'session' || !session.project_id) return visible;
+    return [{
+      id: `tab-identity:${session.id}`,
+      role: 'user' as const,
+      timestamp: null,
+      text: `- **标签页 ID** \`${session.id}\`\n- **项目 ID** \`${session.project_id}\``,
+      context: { kind: 'tab_identity', label: '标签页身份', source: '' },
+    }, ...visible];
+  }, [page?.startup_context, injected, session.id, session.mode, session.project_id]);
   const displayed = useMemo(
     () =>
       omitRepeatedSharedResourceNotices(transcript.flatMap((message) => {

@@ -11,7 +11,6 @@ import {conversationMessageId,readConversation} from '../src/services/conversati
 import {projectAttachmentDirectory} from '../src/services/attachment-storage.js';
 import {nativeConversationInput,rememberConversationAttachments} from '../src/services/conversation-attachments.js';
 import {parseBriefContext,prepareBriefSend} from '../src/shared/conversation-brief.js';
-import {agentDocsLaunchInstructions} from '../src/shared/conversation-context.js';
 
 const id='019ff001-6666-7666-8666-666666666666';
 let app:FastifyInstance,cleanup:()=>void,file:string,cookie:string,dbDirPath:string;
@@ -140,9 +139,10 @@ describe('public conversation pages',()=>{
   });
   it.each(['combined','separate','skill only','reversed','legacy'])('restores startup notices in native order from %s developer text', async (shape) => {
     const notice = '<octoally_shared_resources>\n凭据文件：/work/.env\n通过本地程序按需读取凭据。\n</octoally_shared_resources>';
-    const index = shape === 'legacy'
-      ? 'You are in an Agent Manager tab. The platform skill agent-docs covers finding tabs, delegating work, reading progress and returning results. Load /work/agent-docs/SKILL.md only when this task calls for collaboration. The platform supplies the scoped tab credential to the included client automatically.'
-      : agentDocsLaunchInstructions('/work/agent-docs/SKILL.md');
+    const guidance = shape === 'legacy' ? 'only when this task calls for collaboration.'
+      : 'when the task needs collaboration or a platform API. Start with the quick task routes or a keyword search.';
+    const index = 'You are in an Agent Manager tab. The platform skill agent-docs covers finding tabs, delegating work, reading progress and returning results. Load /work/agent-docs/SKILL.md '
+      + guidance + ' The platform supplies the scoped tab credential to the included client automatically.';
     const input = shape === 'reversed' ? [index, notice] : shape === 'skill only' ? [index] : [notice, index];
     const blocks = shape === 'separate' ? input : [input.join('\n\n')];
     const displayIndex = `<octoally_agent_docs>\n${index}\n</octoally_agent_docs>`;

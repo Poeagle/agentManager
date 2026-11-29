@@ -6,7 +6,6 @@ import { config } from '../config.js';
 import { userCanUseSessionTool } from '../auth.js';
 import { isRetiredEnvironment } from './agents/environment-access.js';
 import { userHasPermission } from './rbac.js';
-import { agentDocsLaunchInstructions } from '../shared/conversation-context.js';
 import type { AgentSession } from './agents/types.js';
 import { builtinSkillPath, platformSkillLoaderCommand } from './platform-skills.js';
 
@@ -84,24 +83,25 @@ export function agentDocsTabInstructions(session: AgentSession) {
   const identity = JSON.stringify({ source_tab_id: session.id, project_id: session.project_id })
     .replace(/</g, '\\u003c').replace(/>/g, '\\u003e');
   return [
-    '<octoally_agent_docs>',
+    '<octoally_tab_identity>',
     `Platform tab identity: ${identity}`,
     'When a platform request refers to this tab, use source_tab_id for the target tab, including target_session_id for a scheduled task on this tab.',
     'Use project_id for the current project. Consult agent-docs for the operation and use the platform-authorized API.',
-    '</octoally_agent_docs>',
+    ...(session.parent_session_id
+      ? ['You are a child Agent. Route questions and requests for approval to your parent tab through the collaboration protocol.']
+      : []),
+    '</octoally_tab_identity>',
   ].join('\n');
 }
 
 /** Call only for a platform-owned Agent launch. The credential stays in process configuration. */
 export function agentDocsLaunch(session: AgentSession) {
-  const tabInstructions = agentDocsTabInstructions(session);
-  if (!tabInstructions) return;
+  const instructions = agentDocsTabInstructions(session);
+  if (!instructions) return;
   const ipv6Only = config.host.includes(':') && config.host !== '::';
   const host = ipv6Only ? '[::1]' : '127.0.0.1';
   return {
-    instructions: [agentDocsLaunchInstructions(builtinSkillPath('agent-docs')),
-      session.parent_session_id ? `${childAgentInstructions()} Route questions and requests for approval to your parent tab.` : skillFallback].join('\n'),
-    tabInstructions,
+    instructions,
     environment: {
       AGENT_MANAGER_SKILLS_URL: `http://${host}:${config.port}/api/skills/tab`,
       AGENT_MANAGER_COLLABORATION_URL: `http://${host}:${config.port}${agentDocsApiPath}`,

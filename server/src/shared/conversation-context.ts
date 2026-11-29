@@ -1,5 +1,5 @@
 const AGENTS_OPENING = /^# AGENTS\.md instructions(?: for ([^\r\n]+))?\r?\n\s*<INSTRUCTIONS>/;
-const CONTEXT_OPENING = /^<(environment_context|permissions|skills_instructions|task_notification|turn_aborted|octoally_shared_resources|octoally_agent_docs|octoally_platform_skills)(?:\s[^>]*)?>/;
+const CONTEXT_OPENING = /^<(environment_context|permissions|skills_instructions|task_notification|turn_aborted|octoally_shared_resources|octoally_agent_docs|octoally_tab_identity|octoally_platform_skills)(?:\s[^>]*)?>/;
 const SHARED_RESOURCES_BLOCK = /^<octoally_shared_resources>\n[\s\S]*?\n<\/octoally_shared_resources>(?=\s|$)/;
 const AGENT_DOCS_BLOCK = /^<octoally_agent_docs>\n[\s\S]*?\n<\/octoally_agent_docs>(?=\s|$)/;
 const AGENT_DOCS_PREFIX = 'You are in an Agent Manager tab. The platform skill agent-docs covers finding tabs, delegating work, reading progress and returning results. Load ';
@@ -13,12 +13,8 @@ const AGENT_DOCS_SUFFIXES = [
 ];
 const PLATFORM_SKILLS_BLOCK = /^<octoally_platform_skills>\n[\s\S]*?\n<\/octoally_platform_skills>(?=\s|$)/;
 
-export function agentDocsLaunchInstructions(skillPath: string): string {
-  return `${AGENT_DOCS_PREFIX}${skillPath}${AGENT_DOCS_SUFFIX}`;
-}
-
-/** Extract the two public launch instructions from a native developer text block.
- * The skill notice is matched against the installed index wording, including in old histories.
+/** Extract public launch notices from a native developer text block.
+ * Recognize the legacy Agent Docs notice in existing histories.
  * Private text and the separately configured tool credentials never become transcript content. */
 export function displayablePlatformDeveloperContext(text: string): string {
   const sections: string[] = [];
@@ -113,6 +109,8 @@ function singleContext(text:string):AutomaticContext|null {
   }
   if(/^<octoally_agent_docs>\n[\s\S]*\n<\/octoally_agent_docs>$/.test(value))
     return {kind:'agent_docs',label:'agent-docs',source:''};
+  if(/^<octoally_tab_identity>\n[\s\S]*\n<\/octoally_tab_identity>$/.test(value))
+    return {kind:'tab_identity',label:'标签页身份',source:''};
   if(PLATFORM_SKILLS_BLOCK.exec(value)?.[0] === value) {
     return {kind:'platform_skills',label:'平台 Skills',source:''};
   }
