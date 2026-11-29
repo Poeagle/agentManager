@@ -2,7 +2,7 @@
 
 同一个标签页在压缩、简要压缩、新开或重载时，把可读的用户消息、Progress 和 Final 追加到同一个 Markdown 文件。平台发起的压缩和 Agent 自己触发的原生压缩都可归档。新会话收到回查指引，相关历史由 Agent 按需读取。
 
-在本 Skill 目录使用当前标签页凭据搜索。查询无需传项目或标签 ID。
+优先调用平台 MCP 的 `history`。遇到连接失败时，在本 Skill 目录用当前标签页凭据运行 `read-tab-memory`。本机连接因服务重载被拒绝时，命令最多等待 45 秒。连接错误和查询成功返回空结果分别表示不同状态。查询无需传项目或标签 ID。
 
 ```sh
 python3 scripts/platform_api.py read-tab-memory --query "表格列宽" --limit 5

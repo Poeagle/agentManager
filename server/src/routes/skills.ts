@@ -1,5 +1,5 @@
 import { FastifyPluginAsync, type FastifyReply } from 'fastify';
-import { readdir, readFile, writeFile, mkdir, rm, mkdtemp, rename } from 'fs/promises';
+import { readdir, readFile, writeFile, mkdir, rm, mkdtemp, rename, stat } from 'fs/promises';
 import { join, resolve, dirname } from 'path';
 import { createHash } from 'node:crypto';
 import { homedir } from 'os';
@@ -497,7 +497,7 @@ async function countFiles(dir: string): Promise<number> {
 }
 
 async function listSkillsIn(loc: SkillLocation) {
-  const out: { name: string; dirName: string; description: string; fileCount: number; path: string }[] = [];
+  const out: { name: string; dirName: string; description: string; fileCount: number; path: string; updated_at?: string }[] = [];
   if (!existsSync(loc.dir)) return out;
   let entries;
   try { entries = await readdir(loc.dir, { withFileTypes: true }); } catch { return out; }
@@ -509,12 +509,15 @@ async function listSkillsIn(loc: SkillLocation) {
     if (!existsSync(skillMd)) continue; // only dirs with a SKILL.md count as skills
     let name = e.name;
     let description = '';
+    let updatedAt: string | undefined;
     try {
-      const fm = parseSkillFrontmatter(await readFile(skillMd, 'utf-8'));
+      const [source, metadata] = await Promise.all([readFile(skillMd, 'utf-8'), stat(skillMd)]);
+      const fm = parseSkillFrontmatter(source);
+      updatedAt = metadata.mtime.toISOString();
       if (fm.name) name = fm.name;
       if (fm.description) description = fm.description;
     } catch {}
-    out.push({ name, dirName: e.name, description, fileCount: await countFiles(skillDir), path: skillDir });
+    out.push({ name, dirName: e.name, description, fileCount: await countFiles(skillDir), path: skillDir, updated_at: updatedAt });
   }
   out.sort((a, b) => a.name.localeCompare(b.name));
   return out;
@@ -678,7 +681,8 @@ export const skillsRoutes: FastifyPluginAsync = async (app) => {
         const manifest = files.find(file => file.path === 'SKILL.md')!;
         const skill = platformSkillSummary(id, 'personal', manifest.contents);
         await writeSkillPackage(directory, target, files);
-        return { ok: true, skill };
+        const metadata = await stat(join(target, 'SKILL.md')).catch(() => undefined);
+        return { ok: true, skill: { ...skill, ...(metadata && { updated_at: metadata.mtime.toISOString() }) } };
       } catch (error) {
         const safe = error instanceof MarketplaceError ? error : safeRemoteError(provider, error);
         req.log.warn({ provider, slug, err: error }, 'Skill marketplace install failed');

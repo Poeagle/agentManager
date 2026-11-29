@@ -1975,7 +1975,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
             style={{ display: activeMode === 'skills' ? 'block' : 'none' }}
           >
             {activeMode === 'skills' && (
-              <ProjectSkillsPanel projectId={projectId} currentUserId={currentUserId} />
+              <ProjectSkillsPanel projectId={projectId} projectName={project?.name} currentUserId={currentUserId} />
             )}
           </div>
 

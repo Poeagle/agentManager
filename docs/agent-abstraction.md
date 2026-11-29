@@ -290,7 +290,7 @@ Codex 压缩记录中的 `replacement_history` 是模型后续使用的上下文
 
 「平台管理 → 集成 → agent-docs」展示内置 [agent-docs](../server/src/data/agent-skills/agent-docs/SKILL.md) 的目录树。Agent API 读取权限允许查看包中的 Markdown 和脚本。文件按选择加载，正文和参考随服务端构建打包。技能目录由平台管理，不参与外部客户端的全局技能扫描。
 
-项目工具栏的「Skills」可查看平台内置与当前账号下载的 Skill，也可浏览项目和全局 Skill。平台运行时的包都位于数据库旁的 `platform-skills/`。启动时由发布包更新内置 Skill，并把旧 `personal-skills/` 中的下载迁入新目录，保留原包标识和文件。
+项目工具栏的「Skills」默认显示技能库表格，涵盖项目与平台共享、内置、个人下载以及目录型 Skill。共享 Skill 使用当前版本的发布时间，目录型 Skill 使用入口文件的修改时间。共享知识表格显示正文摘要、更新时间和版本，支持展开详情、编辑和归档。平台运行时的包都位于数据库旁的 `platform-skills/`。启动时由发布包更新内置 Skill，并把旧 `personal-skills/` 中的下载迁入新目录，保留原包标识和文件。
 
 ```text
 platform-skills/

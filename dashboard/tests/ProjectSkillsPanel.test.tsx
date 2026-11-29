@@ -65,9 +65,10 @@ beforeEach(() => {
     });
     return { ok: true, skill: downloaded };
   });
-  vi.mocked(fetchJSON).mockImplementation(async (endpoint) => endpoint.includes('?file=')
-    ? { content: '# Read on demand' }
-    : { root: 'Skill', files: ['SKILL.md', 'references/guide.md'] });
+  vi.mocked(fetchJSON).mockImplementation(async (endpoint) => {
+    if (endpoint.startsWith('/knowledge?')) return { items: [], can_write: true, can_recover_drafts: false, can_promote: false };
+    return endpoint.includes('?file=') ? { content: '# Read on demand' } : { root: 'Skill', files: ['SKILL.md', 'references/guide.md'] };
+  });
 });
 
 function view(projectId: string, currentUserId = 'owner') {
@@ -80,16 +81,17 @@ describe('Platform Skill library', () => {
     const user = userEvent.setup();
     const panel = render(<QueryClientProvider client={client}>{view('project-one')}</QueryClientProvider>);
 
+    await user.click(screen.getByRole('button', { name: '浏览 Skill 市场' }));
     expect(await screen.findByText('React Helper')).toBeInTheDocument();
     expect(await screen.findByText('平台内置')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /agent-docs/ })).toBeInTheDocument();
-    expect(fetchJSON).not.toHaveBeenCalled();
+    expect(vi.mocked(fetchJSON).mock.calls.some(([url]) => url.startsWith('/skills/library/'))).toBe(false);
     await user.click(screen.getByRole('button', { name: '下载到我的 Skills' }));
     await waitFor(() => expect(api.skills.marketplaceInstall).toHaveBeenCalledWith(
       'project-one', expect.objectContaining({ slug: 'react-helper' }),
     ));
     expect(await screen.findByRole('button', { name: '已下载' })).toBeDisabled();
-    expect(fetchJSON).not.toHaveBeenCalled();
+    expect(vi.mocked(fetchJSON).mock.calls.some(([url]) => url.startsWith('/skills/library/'))).toBe(false);
 
     panel.rerender(<QueryClientProvider client={client}>{view('project-two')}</QueryClientProvider>);
     await user.click(await screen.findByRole('button', { name: 'React Helper', exact: true }));
@@ -128,7 +130,7 @@ describe('Platform Skill library', () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const user = userEvent.setup();
     render(<QueryClientProvider client={client}>{view('project-one')}</QueryClientProvider>);
-    await user.click(await screen.findByRole('button', { name: /agent-docs/ }));
+    await user.click(await screen.findByRole('button', { name: '查看 agent-docs', exact: true }));
     expect(await screen.findByRole('heading', { name: 'Read on demand' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '移除 Skill' })).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'React Helper', exact: true }));

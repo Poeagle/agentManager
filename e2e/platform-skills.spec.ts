@@ -50,6 +50,10 @@ test('the existing Skills toolbar shows built-ins and account downloads across p
   await expect(divider).toHaveAttribute('aria-valuenow', String(before + 72));
   await divider.press('ArrowRight');
   await expect(divider).toHaveAttribute('aria-valuenow', String(before + 88));
+  await page.getByRole('button', { name: '折叠 Skills 目录' }).click();
+  await expect(page.getByRole('complementary', { name: 'Skills 目录' })).toBeHidden();
+  await page.getByRole('button', { name: '展开 Skills 目录' }).click();
+  await expect(divider).toHaveAttribute('aria-valuenow', String(before + 88));
   await page.getByRole('button', { name: 'project-workflow-bootstrap', exact: true }).click();
   await expect(page.getByRole('heading', { name: '项目工作流改造' })).toBeVisible();
   await expect(page.getByLabel('文件路径')).toHaveText(/\/project-workflow-bootstrap\/SKILL\.md$/);
@@ -82,7 +86,15 @@ test('the existing Skills toolbar shows built-ins and account downloads across p
   await knowledge.getByRole('button', { name: '保存', exact: true }).click();
   await expect(knowledge.getByText('已保存并生效。', { exact: true })).toBeVisible();
   await expect(knowledge.getByRole('heading', { name: '键盘回归约定 · v1' })).toBeVisible();
-  await expect(knowledge.getByText('确认键盘可以切换并恢复焦点。')).toBeVisible();
+  const knowledgeDetail = knowledge.getByRole('region', { name: '知识详情' });
+  const row = knowledge.getByRole('row', { name: /Skills Project Two.*键盘回归约定/ });
+  await expect(row.getByRole('cell', { name: '确认键盘可以切换并恢复焦点。' })).toBeVisible();
+  await expect(row.getByRole('cell', { name: 'v1', exact: true })).toBeVisible();
+  await expect(knowledgeDetail.getByText('确认键盘可以切换并恢复焦点。')).toBeVisible();
+  await knowledge.getByRole('button', { name: '放大知识详情' }).click();
+  await expect(knowledge.getByRole('table', { name: '共享记忆' })).toBeHidden();
+  await knowledge.getByRole('button', { name: '恢复列表与详情' }).click();
+  await expect(row.getByRole('button', { name: '删除' })).toBeVisible();
   await knowledge.getByRole('button', { name: '编辑', exact: true }).click();
   await knowledge.getByLabel('Markdown 正文').fill('确认键盘切换并验证焦点顺序。');
   await knowledge.getByLabel('变更原因与验证依据').fill('补充焦点顺序回归。');
@@ -94,13 +106,13 @@ test('the existing Skills toolbar shows built-ins and account downloads across p
   await knowledge.getByLabel('历史版本').selectOption('1');
   await expect(latestPath).toHaveText(/\/MEMORY\.md$/);
   await expect(latestPath).not.toHaveText(v2Path);
-  await expect(knowledge.getByText('确认键盘可以切换并恢复焦点。')).toBeVisible();
+  await expect(knowledgeDetail.getByText('确认键盘可以切换并恢复焦点。')).toBeVisible();
   await knowledge.getByLabel('知识作用域').selectOption('platform');
   await expect(knowledge.getByText('暂无匹配条目')).toBeVisible();
 });
 
 for (const client of ['claude', 'codex'] as const) {
-  test(`${client} tab shows compact knowledge notices and opens the full diff on demand`, ({ page }) => verifyKnowledgeCard(page, client));
+  test(`${client} tab shows MCP knowledge notices and opens shared Skills and diffs`, ({ page }) => verifyKnowledgeCard(page, client));
 }
 
 async function verifyKnowledgeCard(page: Page, client: 'claude' | 'codex') {
@@ -154,15 +166,31 @@ async function verifyKnowledgeCard(page: Page, client: 'claude' | 'codex') {
   expect(await (await queried).json()).toEqual({ changes: [] });
   const cards = page.getByRole('region', { name: '知识更新' });
   await expect(cards).toHaveCount(0);
+  if (client === 'codex') {
+    // The live event can arrive while the list endpoint is briefly unavailable.
+    let interrupted = false;
+    await page.route(`**${changePath}`, async route => {
+      if (interrupted) return route.continue();
+      const actual = await route.fetch();
+      if (!interrupted && (await actual.json()).changes.some((change: { id: string }) => change.id === 'focus-workflow')) {
+        interrupted = true;
+        await route.fulfill({ status: 503, json: { error: 'Temporary unavailability' } });
+      } else await route.fulfill({ response: actual });
+    });
+  }
 
   const write = async (kind: 'skill' | 'memory', item_id: string, title: string, content: string, base_revision = 0, keywords: string[] = []) => {
-    const response = await page.request.post('/api/agent-docs/knowledge/project/revisions', {
-      headers: { authorization: `Bearer ${fixtureCredential}` }, data: {
-        operation: 'write', request_id: randomUUID(), kind, item_id, title, content, base_revision,
+    const response = await page.request.post('/api/agent-docs/mcp', {
+      headers: { authorization: `Bearer ${fixtureCredential}`, accept: 'application/json, text/event-stream' },
+      data: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: kind, arguments: {
+        action: base_revision > 0 ? 'update' : kind === 'skill' ? 'create' : 'add',
+        scope: 'project', request_id: randomUUID(), item_id, title, content, base_revision,
         description: 'Browser fixture', reason: '已验证设置。', keywords,
+      } },
       },
     });
     expect(response.ok()).toBeTruthy();
+    expect((await response.json()).result).toMatchObject({ structuredContent: { item: { id: item_id, revision: base_revision + 1 } } });
   };
   await write('skill', 'focus-workflow', '焦点回归流程', '使用键盘逐个验证操作控件。');
   const createdSkill = cards.getByRole('button', { name: '已创建 Skill · 焦点回归流程', exact: true });
@@ -227,4 +255,15 @@ async function verifyKnowledgeCard(page: Page, client: 'claude' | 'codex') {
     .toContainText('使用键盘逐个验证操作控件。');
   await page.reload();
   await expect(metadataOnly).toBeVisible();
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.getByTitle('Skills', { exact: true }).click();
+  await expect(page.getByRole('heading', { name: '项目共享 Skills' })).toBeVisible();
+  const skillRow = page.getByRole('table', { name: 'Skills', exact: true }).getByRole('row', { name: /项目共享 Skills.*焦点回归流程/ });
+  await expect(skillRow.locator('time')).toBeVisible();
+  await skillRow.getByRole('button', { name: '查看 焦点回归流程' }).click();
+  const knowledge = page.getByRole('region', { name: '共享知识' });
+  await expect(knowledge.getByRole('button', { name: 'Skills', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(knowledge.getByRole('heading', { name: '焦点回归流程 · v1' })).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await knowledge.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
 }

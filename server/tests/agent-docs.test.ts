@@ -654,6 +654,40 @@ it('runs search and exact lookup through the bundled tab client', async () => {
   expect(await run('describe-api', search.endpoints[0].endpoint_id)).toMatchObject({ endpoint: { response: { runs: expect.any(String) } } });
 });
 
+it('lets the bundled archive reader wait for a restarting local API without replaying writes', async () => {
+  const client = fileURLToPath(new URL('../src/data/agent-skills/agent-docs/scripts/platform_api.py', import.meta.url));
+  const result = await promisify(execFile)('python3', ['-c', `
+import runpy, sys
+from unittest.mock import patch
+from urllib.error import URLError
+from urllib.request import Request
+
+open_request = runpy.run_path(sys.argv[1])['open_request']
+
+class RestartingOpener:
+    def __init__(self): self.calls = 0
+    def open(self, request, timeout):
+        self.calls += 1
+        if self.calls == 1: raise URLError(ConnectionRefusedError())
+        return 'archive available'
+
+with patch('time.sleep') as sleep:
+    opener = RestartingOpener()
+    assert open_request(opener, Request('http://127.0.0.1:1/api/agent-docs/memory')) == 'archive available'
+    assert opener.calls == 2 and sleep.call_count == 1
+    for request in (Request('http://127.0.0.1:1/api/agent-docs/messages', data=b'{}'),
+                    Request('https://example.invalid/api/agent-docs/memory')):
+        opener = RestartingOpener()
+        try:
+            open_request(opener, request)
+            raise AssertionError('unexpected retry')
+        except URLError:
+            assert opener.calls == 1
+print('verified')
+`, client], { timeout: 5000 });
+  expect(result.stdout.trim()).toBe('verified');
+});
+
 it('inherits the creator and restricts the credential to Agent Docs, the same project, and live tabs', async () => {
   const headers = header('dev-one');
   const endpoint = base + '/capabilities';

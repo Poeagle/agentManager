@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { BookOpen, ChevronRight } from 'lucide-react';
+import { ApiError } from '../lib/api';
 import { knowledgeApi, type TabKnowledgeChange } from '../lib/shared-knowledge';
 import { ConversationDialogCard } from './ConversationDialogCard';
 import { KnowledgeChangeDiff } from './KnowledgeChangeDiff';
@@ -15,7 +16,8 @@ function label(change: TabKnowledgeChange) {
 
 export function useSessionKnowledgeChanges(tabId: string, enabled: boolean) {
   return useQuery({ queryKey: ['tab-knowledge-changes', tabId],
-    queryFn: () => knowledgeApi.tabChanges(tabId), enabled, retry: false });
+    queryFn: () => knowledgeApi.tabChanges(tabId), enabled,
+    retry: (count, error) => count < 2 && (error instanceof TypeError || error instanceof ApiError && error.status >= 500) });
 }
 
 export function knowledgeChangesByNextInput(

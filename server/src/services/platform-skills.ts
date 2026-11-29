@@ -20,7 +20,7 @@ const MAX_METADATA_BYTES = 16 * 1024;
 
 export const platformSkillSources = ['builtin', 'personal', 'platform', 'project'] as const;
 export type PlatformSkillSource = typeof platformSkillSources[number];
-type SkillSummary = { id: string; source: PlatformSkillSource; name: string; description: string; entry: 'SKILL.md' };
+type SkillSummary = { id: string; source: PlatformSkillSource; name: string; description: string; entry: 'SKILL.md'; updated_at?: string };
 
 export function isValidSkillName(name: unknown): name is string {
   return typeof name === 'string' && /^[A-Za-z0-9._-]{1,100}$/.test(name) && name !== '.' && name !== '..';
@@ -234,7 +234,8 @@ export function platformSkillSummary(id: string, source: PlatformSkillSource, co
 async function summarize(root: string, id: string, source: PlatformSkillSource): Promise<SkillSummary | undefined> {
   const entry = await readRegularFile(root, 'SKILL.md', MAX_METADATA_BYTES, true);
   if (!entry) return;
-  return platformSkillSummary(id, source, entry);
+  const metadata = await lstat(join(root, 'SKILL.md')).catch(() => undefined);
+  return { ...platformSkillSummary(id, source, entry), ...(metadata?.isFile() && { updated_at: metadata.mtime.toISOString() }) };
 }
 
 export async function listPlatformSkills(userId: string, projectId?: string | null, sharedLimits = { project: 50, platform: 50 }) {
@@ -254,7 +255,7 @@ export async function listPlatformSkills(userId: string, projectId?: string | nu
     projectId ? listKnowledge({ scope: 'project', projectId }, { kind: 'skill', limit: sharedLimits.project }) : [],
     listKnowledge({ scope: 'platform' }, { kind: 'skill', limit: sharedLimits.platform }),
   ])).flatMap(result => result.status === 'fulfilled' ? result.value : [])
-    .map(({ scope: source, id, title: name, description }): SkillSummary => ({ source, id, name, description, entry: 'SKILL.md' }));
+    .map(({ scope: source, id, title: name, description, published_at }): SkillSummary => ({ source, id, name, description, entry: 'SKILL.md', updated_at: published_at }));
   return [...await list(bundled, 'builtin'), ...shared, ...await list(personal, 'personal')];
 }
 

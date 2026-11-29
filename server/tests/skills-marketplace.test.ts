@@ -166,7 +166,7 @@ describe('Skill marketplace packages', () => {
     const installations = await Promise.all([install(), install()]);
     expect(installations.map(result => result.statusCode).sort()).toEqual([200, 409]);
     const skill = installations.find(result => result.statusCode === 200)!.json().skill;
-    expect(skill).toMatchObject({ name: 'react-helper', description: 'React help', source: 'personal', entry: 'SKILL.md' });
+    expect(skill).toMatchObject({ name: 'react-helper', description: 'React help', source: 'personal', entry: 'SKILL.md', updated_at: expect.any(String) });
     expect((await call(market + 'project-2')).json().skills[0].installed).toBe(true);
     expect((await call(market + 'project-1', otherCookie)).json().skills[0].installed).toBe(false);
     expect((await call(library, otherCookie)).json().skills).not.toContainEqual(skill);

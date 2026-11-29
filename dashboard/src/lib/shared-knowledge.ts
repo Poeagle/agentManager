@@ -5,7 +5,7 @@ export type KnowledgeKind = 'memory' | 'skill';
 export type KnowledgeEntry = {
   id: string; kind: KnowledgeKind; title: string; description: string; keywords: string[];
   revision: number; startup: boolean; archived: boolean; published_at: string;
-  reason?: string; source?: KnowledgeSource;
+  reason?: string; source?: KnowledgeSource; preview?: string;
 };
 export type KnowledgeRevisionMetadata = Pick<KnowledgeEntry, 'title' | 'description' | 'keywords' | 'startup'>;
 type KnowledgeSource = { user_id: string; project_id?: string; tab_id?: string; message_id?: string; item_id?: string; item_revision?: number };
@@ -23,6 +23,10 @@ export type TabKnowledgeChange = {
   scope: KnowledgeScope; kind: KnowledgeKind; id: string; revision: number; title: string;
   operation: KnowledgeChange['operation']; published_at: string;
 };
+
+export function knowledgeItemsKey(scope: KnowledgeScope, projectId: string, kind: KnowledgeKind, query = '', preview = false) {
+  return ['shared-knowledge', projectId, scope, 'items', kind, query, preview] as const;
+}
 
 function endpoint(scope: KnowledgeScope, projectId: string, path = '', values?: Record<string, string>) {
   const params = new URLSearchParams({ scope, ...values });
@@ -44,9 +48,9 @@ export const knowledgeApi = {
       before_metadata?: KnowledgeRevisionMetadata | null; after_metadata?: KnowledgeRevisionMetadata | null; body_path?: string }>(
       `/knowledge/tabs/${encodeURIComponent(tabId)}/changes/${path}`);
   },
-  list(scope: KnowledgeScope, projectId: string, kind: KnowledgeKind, search: string) {
+  list(scope: KnowledgeScope, projectId: string, kind: KnowledgeKind, search: string, preview = false) {
     return fetchJSON<{ items: KnowledgeEntry[]; can_write: boolean; can_recover_drafts: boolean; can_promote: boolean }>(
-      endpoint(scope, projectId, '', { kind, limit: '50', ...(search ? { q: search } : {}) }));
+      endpoint(scope, projectId, '', { kind, limit: '50', ...(preview ? { preview: '1' } : {}), ...(search ? { q: search } : {}) }));
   },
   read(scope: KnowledgeScope, projectId: string, kind: KnowledgeKind, id: string, revision?: number) {
     return fetchJSON<{ item: KnowledgeEntry; content: string | null; history?: KnowledgeEntry[]; body_path?: string }>(

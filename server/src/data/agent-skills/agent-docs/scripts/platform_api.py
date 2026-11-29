@@ -4,12 +4,14 @@ import argparse
 import json
 import os
 import sys
+import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode, urlsplit, urlunsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 MAX_INPUT_BYTES = 256 * 1024
 MAX_RESPONSE_BYTES = 1024 * 1024
+READ_STARTUP_WAIT_SECONDS = 45
 
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
@@ -230,8 +232,25 @@ def print_response(response, token):
     print(result)
 
 
+def open_request(opener, request):
+    # The listener can briefly disappear during a local platform reload.
+    if request.get_method() != "GET" or urlsplit(request.full_url).hostname not in ("127.0.0.1", "::1"):
+        return opener.open(request, timeout=30)
+
+    deadline = time.monotonic() + READ_STARTUP_WAIT_SECONDS
+    while True:
+        try:
+            return opener.open(request, timeout=min(30, max(0.1, deadline - time.monotonic())))
+        except URLError as error:
+            remaining = deadline - time.monotonic()
+            if not isinstance(error.reason, ConnectionRefusedError) or remaining <= 0:
+                raise
+            time.sleep(min(1, remaining))
+
+
 def main():
     args = parse_args()
+    body = None
     try:
         base, token = platform_connection()
         route, query, body = make_request(args)
@@ -241,7 +260,7 @@ def main():
             headers["Content-Type"] = "application/json"
         request = Request(url, data=body, headers=headers)
         opener = build_opener(ProxyHandler({}), NoRedirect())
-        with opener.open(request, timeout=30) as response:
+        with open_request(opener, request) as response:
             print_response(response, token)
         return 0
     except HTTPError as error:
@@ -253,7 +272,10 @@ def main():
             error.close()
         print(f"协作 API 返回 HTTP {error.code}", file=sys.stderr)
     except (URLError, OSError, TimeoutError):
-        print("协作 API 连接未确认。提交操作请用原 request_id 查询状态。", file=sys.stderr)
+        if body is None:
+            print("平台 API 暂时无法连接，查询未完成。", file=sys.stderr)
+        else:
+            print("协作 API 连接未确认。提交操作请用原 request_id 查询状态。", file=sys.stderr)
     except ValueError as error:
         print(str(error), file=sys.stderr)
     return 1

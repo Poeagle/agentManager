@@ -18,7 +18,7 @@ const selector = { scope: knowledgeScope.default('project'), project_id: safeId.
 const browse = { kind: kind.optional(), q: searchText.optional(),
   limit: z.string().regex(positiveDecimal).transform(Number).pipe(knowledgePageSize).default(20) };
 const projectQuery = z.object(selector).strict();
-const browserList = z.object({ ...selector, ...browse }).strict();
+const browserList = z.object({ ...selector, ...browse, preview: z.literal('1').optional() }).strict();
 const itemParams = z.object({ kind, id: knowledgeChangeFields.item_id });
 const draftParams = z.object({ id: draftId });
 const revisionQuery = z.string().regex(positiveDecimal).transform(Number).pipe(revision).optional();
@@ -95,7 +95,7 @@ export const sharedKnowledgeRoutes: FastifyPluginAsync = async app => {
   app.get('/knowledge', (req, reply) => respond(reply, async () => {
     const query = parse(browserList, req.query);
     const access = browserAccess(req.user!.id, query);
-    return { items: await listKnowledge(access.scope, query, access.canWrite), can_write: access.canWrite,
+    return { items: await listKnowledge(access.scope, query, { includeArchived: access.canWrite, includePreview: query.preview === '1' }), can_write: access.canWrite,
       can_recover_drafts: access.canRecover, can_promote: access.canPromote };
   }));
 

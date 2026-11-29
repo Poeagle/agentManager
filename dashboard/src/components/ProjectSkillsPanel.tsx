@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   Sparkles, Plus, Trash2, Lock, RefreshCw, Loader2, Search, X,
-  Download, ExternalLink, PackageSearch, ShieldAlert, CheckCircle2, TrendingUp, BookOpen,
+  Download, ExternalLink, PackageSearch, ShieldAlert, CheckCircle2, TrendingUp, BookOpen, PanelLeftClose, PanelLeftOpen, List,
 } from 'lucide-react';
 import {
   api,
@@ -16,7 +16,9 @@ import { FileExplorer } from './FileExplorer';
 import { SkillPackagePreview } from './CollaborationSkillPanel';
 import { KnowledgeFilePath } from './KnowledgeFilePath';
 import { NavigationResizeHandle } from './WorkspaceNavigationResizeHandle';
-import { ProjectKnowledgePanel } from './ProjectKnowledgePanel';
+import { ProjectKnowledgePanel, type KnowledgeSelection } from './ProjectKnowledgePanel';
+import { knowledgeApi, knowledgeItemsKey } from '../lib/shared-knowledge';
+import { formatDisplayTimestamp } from '../lib/display-clock';
 
 interface Selected {
   groupKey: string; tool: string; scope: string;
@@ -27,22 +29,27 @@ interface Selected {
  * Browse the platform library alongside existing project and global skills.
  * Project skill files continue to use the shared FileExplorer.
  */
-export function ProjectSkillsPanel({ projectId, currentUserId }: { projectId: string; currentUserId: string }) {
+export function ProjectSkillsPanel({ projectId, projectName, currentUserId }: { projectId: string; projectName?: string; currentUserId: string }) {
   const qc = useQueryClient();
-  const [knowledgeVisible, setKnowledgeVisible] = useState(false);
+  const [knowledgeView, setKnowledgeView] = useState<KnowledgeSelection>();
   const [selected, setSelected] = useState<Selected | null>(null);
   const [platformSkill, setPlatformSkill] = useState<PlatformSkill | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [creating, setCreating] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const layout = useRef<HTMLDivElement>(null);
   const [error, setError] = useState<string | null>(null);
-  const [marketVisible, setMarketVisible] = useState(true);
+  const [marketVisible, setMarketVisible] = useState(false);
   const [searchInput, setSearchInput] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [lastInstalled, setLastInstalled] = useState<string | null>(null);
   const libraryKey = ['skill-library', currentUserId];
   const marketKey = ['skill-marketplace', currentUserId];
   const library = useQuery({ queryKey: libraryKey, queryFn: api.skills.library });
+  const projectSkills = useQuery({ queryKey: knowledgeItemsKey('project', projectId, 'skill'),
+    queryFn: () => knowledgeApi.list('project', projectId, 'skill', ''), retry: false });
+  const sharedPlatformSkills = useQuery({ queryKey: knowledgeItemsKey('platform', projectId, 'skill'),
+    queryFn: () => knowledgeApi.list('platform', projectId, 'skill', ''), retry: false });
 
   const groupsQuery = useQuery({ queryKey: ['skills', projectId], queryFn: () => api.skills.list(projectId) });
   const groups = groupsQuery.data?.groups ?? [];
@@ -58,7 +65,7 @@ export function ProjectSkillsPanel({ projectId, currentUserId }: { projectId: st
   const marketSearch = useQuery({
     queryKey: [...marketKey, projectId, searchQuery],
     queryFn: () => api.skills.marketplaceSearch(projectId, searchQuery),
-    enabled: marketVisible && searchReady && !knowledgeVisible,
+    enabled: marketVisible && searchReady && !knowledgeView,
     staleTime: 5 * 60 * 1000,
     retry: 1,
   });
@@ -121,11 +128,35 @@ export function ProjectSkillsPanel({ projectId, currentUserId }: { projectId: st
     setError(null);
   };
 
-  if (knowledgeVisible) return <ProjectKnowledgePanel key={projectId} projectId={projectId} onBack={() => setKnowledgeVisible(false)} />;
+  if (knowledgeView) return <ProjectKnowledgePanel key={projectId} projectId={projectId} projectName={projectName} initialSelection={knowledgeView} onBack={() => setKnowledgeView(undefined)} />;
+  const sharedGroups = [{ scope: 'project', label: '项目共享 Skills', data: projectSkills.data },
+    { scope: 'platform', label: '平台共享 Skills', data: sharedPlatformSkills.data }] as const;
+  const rows = [
+    ...sharedGroups.flatMap(({ scope, label, data }) => (data?.items ?? []).filter(skill => !skill.archived).map(skill => ({
+      id: `${scope}:${skill.id}`, type: label, name: skill.title, description: skill.description, updatedAt: skill.published_at,
+      open: () => setKnowledgeView({ scope, kind: 'skill', id: skill.id }),
+    }))),
+    ...(library.data?.skills ?? []).map(skill => ({
+      id: `${skill.source}:${skill.id}`, type: skill.source === 'builtin' ? '平台内置' : '我的 Skills',
+      name: skill.name, description: skill.description, updatedAt: skill.updated_at, open: () => selectSkill(null, skill),
+    })),
+    ...groups.flatMap(group => group.skills.map(skill => ({
+      id: `${group.key}:${skill.dirName}`, type: `${group.toolLabel} · ${group.scope === 'project' ? '项目目录' : group.scope === 'system' ? '系统' : '全局'}`,
+      name: skill.name, description: skill.description, updatedAt: skill.updated_at,
+      open: () => selectSkill({ groupKey: group.key, tool: group.tool, scope: group.scope, dirName: skill.dirName,
+        name: skill.name, path: skill.path, readOnly: group.readOnly }),
+    }))),
+  ];
+  const navigationLabel = sidebarCollapsed ? '展开 Skills 目录' : '折叠 Skills 目录';
+  const navigationToggle = <button type="button" aria-expanded={!sidebarCollapsed} aria-controls={navigationId} title={navigationLabel}
+    aria-label={navigationLabel} onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
+    className="inline-flex size-8 shrink-0 items-center justify-center rounded border border-[var(--border)] text-[var(--text-secondary)] hover:bg-[var(--bg-tertiary)]">
+    {sidebarCollapsed ? <PanelLeftOpen size={15} aria-hidden="true" /> : <PanelLeftClose size={15} aria-hidden="true" />}
+  </button>;
   return (
     <div ref={layout} className="h-full flex" style={{ background: 'var(--bg-primary)' }}>
       {/* ---- Left: grouped skill tree ---- */}
-      <aside id={navigationId} className="w-[var(--skills-navigation-width,144px)] shrink-0 flex flex-col overflow-hidden" style={{ background: 'var(--bg-secondary)' }}>
+      <aside id={navigationId} aria-label="Skills 目录" className={`${sidebarCollapsed ? 'hidden' : 'flex'} w-[var(--skills-navigation-width,144px)] shrink-0 flex-col overflow-hidden bg-[var(--bg-secondary)]`}>
         <div className="flex items-center justify-between px-3 py-2.5 border-b shrink-0" style={{ borderColor: 'var(--border)' }}>
           <div className="flex items-center gap-1.5">
             <Sparkles className="w-4 h-4" style={{ color: 'var(--accent)' }} />
@@ -138,29 +169,45 @@ export function ProjectSkillsPanel({ projectId, currentUserId }: { projectId: st
                 <Plus className="w-3.5 h-3.5" />
               </button>
             )}
-            <button
-              onClick={() => { setMarketVisible(true); setSearchInput(''); setSearchQuery(''); setLastInstalled(null); setError(null); }}
-              className="p-1 rounded hover:bg-white/10 focus-visible:outline-none focus-visible:ring-1"
-              style={{ color: marketVisible ? 'var(--accent)' : 'var(--text-secondary)' }}
-              title="浏览 Skill 市场"
-              aria-label="浏览 Skill 市场"
-            >
-              <PackageSearch className="w-3.5 h-3.5" />
-            </button>
-            <button onClick={() => { void groupsQuery.refetch(); refreshLibrary(); }} className="p-1 rounded hover:bg-white/10 focus-visible:outline-none focus-visible:ring-1" style={{ color: 'var(--text-secondary)' }} title="刷新" aria-label="刷新技能列表">
-              <RefreshCw className={`w-3.5 h-3.5 ${(groupsQuery.isFetching || library.isFetching) ? 'animate-spin' : ''}`} />
+            <button type="button" onClick={() => { void groupsQuery.refetch(); refreshLibrary(); void qc.invalidateQueries({ queryKey: ['shared-knowledge', projectId] }); }} className="p-1 rounded hover:bg-[var(--bg-tertiary)] focus-visible:outline-none focus-visible:ring-1" style={{ color: 'var(--text-secondary)' }} title="刷新" aria-label="刷新技能列表">
+              <RefreshCw className={`w-3.5 h-3.5 ${(groupsQuery.isFetching || library.isFetching || projectSkills.isFetching || sharedPlatformSkills.isFetching) ? 'animate-spin' : ''}`} />
             </button>
           </div>
         </div>
 
-        <button type="button" onClick={() => setKnowledgeVisible(true)}
-          className="mx-2 mt-2 flex shrink-0 items-center gap-1.5 rounded px-2 py-1.5 text-left text-xs hover:bg-[var(--bg-tertiary)]"
-          style={{ color: 'var(--text-primary)' }}><BookOpen size={14} />共享知识</button>
+        <nav aria-label="Skills 导航" className="flex shrink-0 flex-wrap gap-1 border-b border-[var(--border)] p-2">
+          <button type="button" aria-pressed={!marketVisible && !platformSkill && !selected} onClick={() => selectSkill(null)}
+            className="flex min-w-fit flex-1 items-center gap-1.5 whitespace-nowrap rounded px-2 py-1.5 text-left text-xs hover:bg-[var(--bg-tertiary)] aria-pressed:bg-[var(--bg-tertiary)] aria-pressed:text-[var(--accent)]">
+            <List size={14} aria-hidden="true" />技能库
+          </button>
+          <button type="button" onClick={() => setKnowledgeView({ scope: 'project', kind: 'memory' })}
+            className="flex min-w-fit flex-1 items-center gap-1.5 whitespace-nowrap rounded px-2 py-1.5 text-left text-xs hover:bg-[var(--bg-tertiary)]">
+            <BookOpen size={14} aria-hidden="true" />共享知识
+          </button>
+          <button type="button" aria-label="浏览 Skill 市场" aria-pressed={marketVisible}
+            onClick={() => { setMarketVisible(true); setSearchInput(''); setSearchQuery(''); setLastInstalled(null); setError(null); }}
+            className="flex min-w-fit flex-1 items-center gap-1.5 whitespace-nowrap rounded px-2 py-1.5 text-left text-xs hover:bg-[var(--bg-tertiary)] aria-pressed:bg-[var(--bg-tertiary)] aria-pressed:text-[var(--accent)]">
+            <PackageSearch size={14} aria-hidden="true" />市场
+          </button>
+        </nav>
 
         <div className="flex-1 overflow-y-auto py-1">
           {groupsQuery.isLoading && <div className="flex items-center gap-2 px-3 py-4 text-xs" style={{ color: 'var(--text-secondary)' }}><Loader2 className="w-3.5 h-3.5 animate-spin" /> 加载中…</div>}
           {groupsQuery.isError && <div className="px-3 py-4 text-xs" style={{ color: 'var(--error)' }}>加载失败：{(groupsQuery.error as Error)?.message}</div>}
           {library.isError && <div role="alert" className="px-3 py-2 text-xs" style={{ color: 'var(--error)' }}>Skill 库加载失败</div>}
+          {sharedGroups.map(({ scope, label, data }) => {
+            const skills = data?.items?.filter(skill => !skill.archived);
+            if (!skills?.length) return null;
+            return <div key={scope} className="mb-1">
+              <h2 className="px-3 py-1.5 text-[11px] font-semibold text-[var(--text-secondary)]">{label}</h2>
+              {skills.map(skill => <button type="button" key={skill.id} title={skill.title}
+                onClick={() => setKnowledgeView({ scope, kind: 'skill', id: skill.id })}
+                className="flex w-full items-center gap-2 py-1.5 pr-3 pl-5 text-left text-xs hover:bg-[var(--bg-tertiary)]">
+                <Sparkles size={14} className="shrink-0 text-[var(--accent)]" aria-hidden="true" />
+                <span className="truncate font-medium">{skill.title}</span>
+              </button>)}
+            </div>;
+          })}
           {([{ source: 'builtin', label: '平台内置' }, { source: 'personal', label: '我的 Skills' }] as const).map(({ source, label }) => {
             const skills = library.data?.skills.filter(skill => skill.source === source);
             if (!skills?.length) return null;
@@ -182,10 +229,8 @@ export function ProjectSkillsPanel({ projectId, currentUserId }: { projectId: st
           })}
           {groups.filter(group => group.skills.length > 0).map((g) => (
             <div key={g.key} className="mb-1">
-              <div className="flex items-center gap-1.5 px-3 py-1.5 group">
-                <span className="text-[11px] font-semibold uppercase tracking-wider truncate" style={{ color: 'var(--text-secondary)' }}>{g.toolLabel}</span>
-                <span className="text-[11px]" style={{ color: 'var(--text-secondary)', opacity: 0.5 }}>›</span>
-                <span className="text-[11px] font-medium truncate" style={{ color: 'var(--text-secondary)' }}>{g.label}</span>
+              <div className="flex items-center gap-1.5 px-3 py-1.5" title={`${g.toolLabel} · ${g.label}`}>
+                <span className="truncate text-[11px] font-semibold text-[var(--text-secondary)]">{g.toolLabel} · {g.scope === 'project' ? '项目目录' : g.scope === 'system' ? '系统' : '全局'}</span>
                 {g.readOnly && <Lock className="w-3 h-3 shrink-0" style={{ color: 'var(--text-secondary)', opacity: 0.7 }} />}
               </div>
               {g.skills.map((s) => {
@@ -209,21 +254,17 @@ export function ProjectSkillsPanel({ projectId, currentUserId }: { projectId: st
           ))}
         </div>
       </aside>
-      <NavigationResizeHandle layout={layout} storageKey={`agentmanager-skills-width:${currentUserId}`}
+      {!sidebarCollapsed && <NavigationResizeHandle layout={layout} storageKey={`agentmanager-skills-width:${currentUserId}`}
         controls={navigationId} label="调整 Skills 目录宽度" widthProperty="--skills-navigation-width" minimum={140}
-        className="workspace-navigation-resize skills-navigation-resize" />
+        className="workspace-navigation-resize skills-navigation-resize" />}
 
       {/* ---- Right: marketplace browser or selected local skill ---- */}
       <section className="flex-1 min-w-0 flex flex-col">
-        <div className="flex items-center gap-3 px-4 py-3 border-b shrink-0" style={{ borderColor: 'var(--border)', background: 'var(--bg-secondary)' }}>
-          <button
-            type="button"
-            onClick={() => { setMarketVisible(true); setLastInstalled(null); }}
-            className="hidden sm:flex items-center gap-1.5 text-xs font-semibold shrink-0 rounded focus-visible:outline-none focus-visible:ring-1"
-            style={{ color: marketVisible ? 'var(--accent)' : 'var(--text-secondary)' }}
-          >
-            <PackageSearch className="w-4 h-4" /> Skill 市场
-          </button>
+        {marketVisible && <div className="flex items-center gap-3 px-4 py-3 border-b shrink-0" style={{ borderColor: 'var(--border)', background: 'var(--bg-secondary)' }}>
+          {navigationToggle}
+          <h2 className="hidden shrink-0 items-center gap-1.5 text-xs font-semibold sm:flex">
+            <PackageSearch className="w-4 h-4" aria-hidden="true" /> Skill 市场
+          </h2>
           <div className="relative flex-1 max-w-2xl">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 pointer-events-none" style={{ color: 'var(--text-secondary)' }} />
             <input
@@ -247,7 +288,7 @@ export function ProjectSkillsPanel({ projectId, currentUserId }: { projectId: st
               </button>
             )}
           </div>
-        </div>
+        </div>}
 
         {error && (
           <div className="flex items-center gap-2 px-5 py-2 text-xs shrink-0" style={{ color: 'var(--error)', background: 'rgba(239,68,68,0.08)' }}>
@@ -271,6 +312,7 @@ export function ProjectSkillsPanel({ projectId, currentUserId }: { projectId: st
         ) : platformSkill ? (
           <div className="flex-1 min-h-0 overflow-auto">
             <div className="flex items-center gap-3 border-b px-4 py-2.5" style={{ borderColor: 'var(--border)' }}>
+              {navigationToggle}
               <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">{platformSkill.name}</h2>
               {platformSkill.source === 'personal' && <button type="button"
                 className="flex items-center gap-1.5 rounded px-2 py-1 text-xs" style={{ color: 'var(--error)' }}
@@ -283,16 +325,36 @@ export function ProjectSkillsPanel({ projectId, currentUserId }: { projectId: st
               ownerKey={currentUserId} download />
           </div>
         ) : !selected ? (
-          <div className="flex-1 flex flex-col items-center justify-center gap-2" style={{ color: 'var(--text-secondary)' }}>
-            <Sparkles className="w-8 h-8" style={{ opacity: 0.4 }} />
-            <p className="text-sm">从左侧选择一个技能</p>
-            <button type="button" onClick={() => setMarketVisible(true)} className="text-xs hover:underline" style={{ color: 'var(--accent)' }}>或浏览 Skill 市场</button>
-          </div>
+          <>
+            <div className="flex shrink-0 items-center gap-3 border-b border-[var(--border)] px-4 py-2.5">
+              {navigationToggle}<h2 className="text-sm font-semibold">技能库</h2>
+            </div>
+            <div className="min-h-0 flex-1 overflow-auto bg-[var(--bg-secondary)] p-3 sm:p-5">
+              <div className="overflow-x-auto rounded-lg border border-[var(--border)] bg-[var(--bg-primary)]" tabIndex={0} aria-label="技能列表">
+                <table aria-label="Skills" className="w-full min-w-[470px] text-left text-xs">
+                  <thead className="border-b border-[var(--border)] bg-[var(--bg-secondary)] text-[var(--text-secondary)]"><tr>
+                    <th scope="col" className="w-[24%] px-3 py-2.5 font-medium">类型</th>
+                    <th scope="col" className="px-3 py-2.5 font-medium">名称</th>
+                    <th scope="col" className="w-36 px-3 py-2.5 font-medium">更新时间</th>
+                    <th scope="col" className="w-16 px-3 py-2.5 text-right font-medium">操作</th>
+                  </tr></thead>
+                  <tbody>{rows.map(row => <tr key={row.id} className="border-b border-[var(--border)] last:border-b-0 hover:bg-[var(--bg-secondary)]">
+                    <td className="px-3 py-2.5 text-[var(--text-secondary)]">{row.type}</td>
+                    <th scope="row" className="max-w-xs px-3 py-2.5 font-semibold"><span className="break-words">{row.name}</span>
+                      {row.description && <span className="mt-0.5 line-clamp-1 break-words font-normal text-[var(--text-secondary)]" title={row.description}>{row.description}</span>}</th>
+                    <td className="whitespace-nowrap px-3 py-2.5 text-[var(--text-secondary)]">{row.updatedAt ? <time dateTime={row.updatedAt}>{formatDisplayTimestamp(row.updatedAt)}</time> : '—'}</td>
+                    <td className="px-3 py-2.5 text-right"><button type="button" aria-label={`查看 ${row.name}`} className="whitespace-nowrap rounded px-1 py-1 text-[var(--accent)] hover:bg-[var(--bg-tertiary)]" onClick={row.open}>详情</button></td>
+                  </tr>)}</tbody>
+                </table>
+                {!rows.length && <p className="p-4 text-xs text-[var(--text-secondary)]">{groupsQuery.isLoading || library.isLoading || projectSkills.isLoading || sharedPlatformSkills.isLoading ? '正在读取 Skills…' : '暂无可用 Skill'}</p>}
+              </div>
+            </div>
+          </>
         ) : (
           <>
             {/* Skill header */}
             <div className="flex flex-wrap items-center gap-3 px-4 py-2.5 border-b shrink-0" style={{ borderColor: 'var(--border)' }}>
-              <Sparkles className="w-4 h-4 shrink-0" style={{ color: 'var(--accent)' }} />
+              {navigationToggle}
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
                   <h2 className="text-sm font-semibold truncate" style={{ color: 'var(--text-primary)' }}>{selected.name}</h2>

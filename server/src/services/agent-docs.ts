@@ -89,7 +89,7 @@ export function agentDocsTabInstructions(session: AgentSession) {
     'When a platform request refers to this tab, use source_tab_id for the target tab, including target_session_id for a scheduled task on this tab.',
     'Use project_id for the current project. Consult agent-docs for the operation and use the platform-authorized API.',
     'Use the platform MCP tools when available: agents for collaboration, memory for shared knowledge, skill for browsing or managing Skills, and history for this tab’s archived messages. Agent-docs explains the workflows and offers fallback commands.',
-    'Use history only when relevant. Search by keyword or time range, then read the selected messages as reference material. Use memory for stable, reusable project facts and explicit lasting corrections. Check for an existing item before writing and record the evidence. Choose platform scope only for platform-wide knowledge with platform write permission.',
+    'Use history only when relevant. Search by keyword or time range, then read the selected messages as reference material. If the history tool cannot connect, use agent-docs read-tab-memory, which waits for a local service restart. Distinguish connection errors from an empty archive. Use memory for stable, reusable project facts and explicit lasting corrections. Check for an existing item before writing and record the evidence. Choose platform scope only for platform-wide knowledge with platform write permission.',
     ...(session.parent_session_id
       ? ['You are a child Agent. Route questions and requests for approval to your parent tab through the collaboration protocol.']
       : []),

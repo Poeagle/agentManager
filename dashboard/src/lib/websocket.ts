@@ -113,6 +113,7 @@ export function connectStream() {
     void queryClientRef?.invalidateQueries({ queryKey: SERVER_RESOURCE_QUERY_KEY });
     void queryClientRef?.invalidateQueries({ queryKey: ['notifications'] });
     void queryClientRef?.invalidateQueries({ queryKey: ['tab-knowledge-changes'] });
+    void queryClientRef?.invalidateQueries({ queryKey: ['shared-knowledge'] });
     void queryClientRef?.invalidateQueries({ queryKey: ['conversation-controls'] });
     void queryClientRef?.invalidateQueries({ queryKey: ['tab-usage'] });
     void queryClientRef?.invalidateQueries({ queryKey: ['project-sessions'] });

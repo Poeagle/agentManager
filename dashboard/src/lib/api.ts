@@ -1293,6 +1293,7 @@ export interface SkillSummary {
   description: string;
   fileCount: number;
   path: string; // absolute path to the skill directory (for FileExplorer)
+  updated_at?: string;
 }
 export interface SkillGroup {
   key: string;
@@ -1312,6 +1313,7 @@ export interface PlatformSkill {
   name: string;
   description: string;
   entry: 'SKILL.md';
+  updated_at?: string;
 }
 
 export interface SkillMarketplaceResult {
