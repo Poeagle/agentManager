@@ -20,8 +20,8 @@ flowchart LR
     search --> catalog
     catalog --> detail[少量候选与单个接口详情]
     detail --> skill
-    skill --> call[通用调用或专用工作流]
-    call --> authorize[服务端核对用户和资源权限]
+    skill --> invokeApi[通用调用或专用工作流]
+    invokeApi --> authorize[服务端核对用户和资源权限]
     authorize --> handler[现有路由处理器]
 ```
 
