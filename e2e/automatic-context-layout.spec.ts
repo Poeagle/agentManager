@@ -70,7 +70,7 @@ test('keeps chat scroll and the editor separate with pinned context and inline k
     operation: 'write', published_at: '2026-11-23T08:40:42.500Z' };
   await page.route(`**/api/knowledge/tabs/${session.id}/changes`, route => route.fulfill({ json: { changes: [change] } }));
   await page.route(`**/api/knowledge/tabs/${session.id}/changes/project/memory/layout/2`, route => route.fulfill({
-    json: { change, reason: '记录验证结果', before: '旧版本', after: '新版本', body_path: '/project/knowledge/MEMORY.md' },
+    json: { change, reason: '记录验证结果', is_current: true, after: '新版本', body_path: '/project/knowledge/MEMORY.md' },
   }));
 
   const Database = createRequire(import.meta.url)('../server/node_modules/better-sqlite3');

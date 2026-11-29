@@ -27,6 +27,7 @@ export function knowledgeChangesByNextInput(
     return Number.isFinite(time) ? [{ id: input.id, time }] : [];
   });
   const result = new Map<string | null, TabKnowledgeChange[]>();
+  if (!boundaries.length) return result;
   for (const change of [...changes].reverse()) {
     const savedAt = Date.parse(change.published_at);
     const previous = boundaries.reduce((last, input, index) => input.time <= savedAt ? index : last, -1);

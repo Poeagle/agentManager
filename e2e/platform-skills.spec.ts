@@ -158,7 +158,7 @@ test('the existing Skills toolbar shows built-ins and account downloads across p
 });
 
 for (const client of ['claude', 'codex'] as const) {
-  test(`${client} tab shows MCP knowledge notices and opens full files and shared Skills`, ({ page }) => verifyKnowledgeCard(page, client));
+  test(`${client} tab keeps MCP knowledge notices inline through refresh and opens full files`, ({ page }) => verifyKnowledgeCard(page, client));
 }
 
 async function verifyKnowledgeCard(page: Page, client: 'claude' | 'codex') {
@@ -202,6 +202,21 @@ async function verifyKnowledgeCard(page: Page, client: 'claude' | 'codex') {
   await page.request.put('/api/user-state/' + encodeURIComponent(`project:${project.id}`), { data: { value: {
     terminalInstances: [{ id: tabId, label: '知识卡片' }], activeTerminalId: tabId, explorerInstances: [], hiddenSessionIds: [],
   } } });
+  const conversationPath = `/api/sessions/${tabId}/conversation`;
+  const inputTime = new Date(Date.now() - 60_000).toISOString();
+  const input = { id: 'knowledge-input', role: 'user', text: '请将验证结果保存到共享知识。', timestamp: inputTime };
+  const reply = { id: 'knowledge-reply', role: 'assistant', text: '已完成验证。', phase: 'final', timestamp: inputTime };
+  let historyGate: Promise<void> | undefined;
+  let includeHistory = true;
+  await page.route(url => url.pathname === conversationPath, async route => {
+    await historyGate;
+    const query = new URL(route.request().url()).searchParams;
+    await route.fulfill({ json: {
+      messages: includeHistory && !query.has('after') ? [input, reply] : [],
+      statistics: [], has_more: false, reset: false, available: true, generation: 'knowledge-browser-fixture',
+      native_id: nativeId, session_active: true, session_status: 'running', runtime: { state: 'idle' }, interaction: null,
+    } });
+  });
   const changePath = `/api/knowledge/tabs/${tabId}/changes`;
   let detailRequests = 0;
   page.on('request', request => {
@@ -212,6 +227,9 @@ async function verifyKnowledgeCard(page: Page, client: 'claude' | 'codex') {
   expect(await (await queried).json()).toEqual({ changes: [] });
   const cards = page.getByRole('region', { name: '知识更新' });
   await expect(cards).toHaveCount(0);
+  const chat = page.getByRole('region', { name: '会话对话', exact: true });
+  const inputMessage = chat.getByText(input.text, { exact: true });
+  await expect(inputMessage).toBeVisible();
   if (client === 'codex') {
     // The live event can arrive while the list endpoint is briefly unavailable.
     let interrupted = false;
@@ -299,8 +317,37 @@ async function verifyKnowledgeCard(page: Page, client: 'claude' | 'codex') {
   await expect(skillDetail.getByLabel('文件路径')).toHaveText(/\/skills\/focus-workflow\/SKILL\.md$/);
   await expect(fileContent.locator('[data-change=added]')).toContainText(['检查恢复。']);
   await expect(files.getByRole('button', { name: 'workflow.md' })).toBeVisible();
-  await page.reload();
+  let releaseHistory!: () => void;
+  historyGate = new Promise(resolve => { releaseHistory = resolve; });
+  const changesOnReload = page.waitForResponse(response => new URL(response.url()).pathname === changePath && response.ok());
+  try {
+    await page.reload();
+    await (await changesOnReload).finished();
+    await expect(chat.locator('.session-chat-loading')).toBeVisible();
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(null)))));
+    await expect(cards).toHaveCount(0);
+  } finally {
+    releaseHistory();
+    historyGate = undefined;
+  }
+  await expect(inputMessage).toBeVisible();
   await expect(metadataOnly).toBeVisible();
+  await expect(createdSkill).toHaveCount(1);
+  const layout = await cards.evaluate(node => {
+    const feed = node.closest('.session-chat-feed')!;
+    const lastReply = feed.querySelector('[data-chat-message-id="knowledge-reply"]')!;
+    return { cardLeft: node.getBoundingClientRect().left, feedLeft: feed.getBoundingClientRect().left,
+      cardTop: node.getBoundingClientRect().top, replyBottom: lastReply.getBoundingClientRect().bottom };
+  });
+  expect(layout.cardLeft).toBeCloseTo(layout.feedLeft, 0);
+  expect(layout.cardTop).toBeGreaterThanOrEqual(layout.replyBottom);
+
+  includeHistory = false;
+  const orphanedChanges = page.waitForResponse(response => new URL(response.url()).pathname === changePath && response.ok());
+  await page.reload();
+  await (await orphanedChanges).finished();
+  await expect(chat.locator('.session-chat-empty')).toContainText('还没有对话记录。');
+  await expect(cards).toHaveCount(0);
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.getByTitle('Skills', { exact: true }).click();
   const skillRow = page.getByRole('table', { name: 'Skills', exact: true }).getByRole('row', { name: /项目共享 Skills.*焦点回归流程/ });

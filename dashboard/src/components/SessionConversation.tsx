@@ -2267,10 +2267,10 @@ export function SessionConversation({
   const groups = groupConversationProgress(duplicateImages.size ? displayed.filter(message=>!duplicateImages.has(message.id)) : displayed);
   const showKnowledgeChanges = active && canRead && !notificationView && !!session.project_id && session.mode === 'session';
   const { data: knowledgeUpdates } = useSessionKnowledgeChanges(session.id, showKnowledgeChanges);
-  const changesByInput = useMemo(() => showKnowledgeChanges && knowledgeUpdates?.changes.length
+  const changesByInput = useMemo(() => showKnowledgeChanges && !loading && knowledgeUpdates?.changes.length
     ? knowledgeChangesByNextInput(knowledgeUpdates.changes, displayed.filter(message =>
       message.role === 'user' && !isWaitingConversationInput(message) && !automaticConversationContext(message.text)), hasMore)
-    : undefined, [showKnowledgeChanges, knowledgeUpdates, displayed, hasMore]);
+    : undefined, [showKnowledgeChanges, loading, knowledgeUpdates, displayed, hasMore]);
   const knowledgeCards = (nextInput: string | null) => {
     const changes = changesByInput?.get(nextInput);
     return changes && <SessionKnowledgeCards tabId={session.id} changes={changes} />;
