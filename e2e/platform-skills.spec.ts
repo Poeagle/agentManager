@@ -52,6 +52,7 @@ test('the existing Skills toolbar shows built-ins and account downloads across p
   await expect(divider).toHaveAttribute('aria-valuenow', String(before + 88));
   await page.getByRole('button', { name: 'project-workflow-bootstrap', exact: true }).click();
   await expect(page.getByRole('heading', { name: '项目工作流改造' })).toBeVisible();
+  await expect(page.getByLabel('文件路径')).toHaveText(/\/project-workflow-bootstrap\/SKILL\.md$/);
 
   await page.getByRole('button', { name: 'Skills Project Two', exact: true }).first().click();
   await page.getByTitle('Skills', { exact: true }).click();
@@ -59,6 +60,7 @@ test('the existing Skills toolbar shows built-ins and account downloads across p
   await page.getByRole('button', { name: 'Fixture Skill', exact: true }).click();
   await page.getByRole('button', { name: 'Read the guide' }).click();
   await expect(page.getByRole('heading', { name: 'Fixture guide' })).toBeVisible();
+  await expect(page.getByLabel('文件路径').filter({ hasText: /\/fixture-skill\/references\/guide\.md$/ })).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.getByRole('heading', { name: 'Fixture guide' })).toBeVisible();
   expect(await page.locator('html').evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
@@ -86,13 +88,18 @@ test('the existing Skills toolbar shows built-ins and account downloads across p
   await knowledge.getByLabel('变更原因与验证依据').fill('补充焦点顺序回归。');
   await knowledge.getByRole('button', { name: '保存', exact: true }).click();
   await expect(knowledge.getByRole('heading', { name: '键盘回归约定 · v2' })).toBeVisible();
+  const latestPath = knowledge.getByLabel('文件路径');
+  await expect(latestPath).toHaveText(/\/MEMORY\.md$/);
+  const v2Path = (await latestPath.textContent())!;
   await knowledge.getByLabel('历史版本').selectOption('1');
+  await expect(latestPath).toHaveText(/\/MEMORY\.md$/);
+  await expect(latestPath).not.toHaveText(v2Path);
   await expect(knowledge.getByText('确认键盘可以切换并恢复焦点。')).toBeVisible();
   await knowledge.getByLabel('知识作用域').selectOption('platform');
   await expect(knowledge.getByText('暂无匹配条目')).toBeVisible();
 });
 
-test('a tab sees saved knowledge cards live and loads exact before and after text on click', async ({ page }) => {
+test('a tab sees live knowledge cards and opens colored body and keyword changes', async ({ page }) => {
   const status = await (await page.request.get('/api/auth/status')).json();
   const auth = await page.request.post(status.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
     data: { username: 'e2e-admin', password: 'test-password' },
@@ -143,26 +150,56 @@ test('a tab sees saved knowledge cards live and loads exact before and after tex
   const cards = page.getByRole('region', { name: '知识更新' });
   await expect(cards).toHaveCount(0);
 
-  const write = async (kind: 'skill' | 'memory', item_id: string, title: string, content: string, base_revision = 0) => {
+  const write = async (kind: 'skill' | 'memory', item_id: string, title: string, content: string, base_revision = 0, keywords: string[] = []) => {
     const response = await page.request.post('/api/agent-docs/knowledge/project/revisions', {
       headers: { authorization: `Bearer ${fixtureCredential}` }, data: {
         operation: 'write', request_id: randomUUID(), kind, item_id, title, content, base_revision,
-        description: 'Browser fixture', reason: '已验证设置。',
+        description: 'Browser fixture', reason: '已验证设置。', keywords,
       },
     });
     expect(response.ok()).toBeTruthy();
   };
   await write('skill', 'focus-workflow', '焦点回归流程', '使用键盘逐个验证操作控件。');
   await expect(cards.getByRole('button', { name: /焦点回归流程.*新建Skill.*v1/ })).toBeVisible();
-  await write('memory', 'viewport', '项目视口约定', '记录原约定 390 px。');
-  await write('memory', 'viewport', '项目视口约定', '更新窄屏集合 360 px 和 390 px。', 1);
+  const initialBody = ['记录原约定 390 px。', '保留操作列。', '旧视口。', '保留焦点检查。'].join('\n');
+  const currentBody = ['更新窄屏集合 360 px 和 390 px。', '保留操作列。', '保留焦点检查。', '增加横向滚动检查。'].join('\n');
+  await write('memory', 'viewport', '项目视口约定', initialBody);
+  await write('memory', 'viewport', '项目视口约定', currentBody, 1, ['视口']);
   const updated = cards.getByRole('button', { name: /项目视口约定.*更新记忆.*v2/ });
   await expect(updated).toBeVisible();
   expect(detailRequests).toBe(0);
   await updated.click();
-  await expect(cards.getByText('记录原约定 390 px。')).toBeVisible();
-  await expect(cards.getByText('更新窄屏集合 360 px 和 390 px。')).toBeVisible();
+  const detail = page.getByRole('dialog', { name: '项目视口约定' });
+  await expect(detail.getByLabel('文件路径')).toHaveText(/\/MEMORY\.md$/);
+  const body = detail.getByRole('region', { name: '正文差异' });
+  await expect(body.locator('[data-change=modified]').filter({ hasText: '记录原约定 390 px。' })).toContainText('修改前');
+  await expect(body.locator('[data-change=modified]').filter({ hasText: '更新窄屏集合 360 px 和 390 px。' })).toContainText('修改后');
+  await expect(body.locator('[data-change=removed]').filter({ hasText: '旧视口。' })).toContainText('删除');
+  await expect(body.locator('[data-change=added]').filter({ hasText: '增加横向滚动检查。' })).toContainText('新增');
+  await expect(body.locator('[data-change=modified] mark').first()).toBeVisible();
+  const diffColors = await body.locator('[data-change]').evaluateAll(rows =>
+    new Set(rows.map(row => getComputedStyle(row).borderInlineStartColor)).size);
+  expect(diffColors).toBe(3);
+  await expect(body.getByText('保留操作列。')).toHaveCount(0);
+  await body.getByRole('button', { name: '显示上下文' }).click();
+  await expect(body.getByText('保留操作列。')).toBeVisible();
   expect(detailRequests).toBe(1);
+  await detail.getByRole('button', { name: '关闭项目视口约定' }).click();
+
+  await write('memory', 'viewport', '项目视口约定', currentBody, 2, ['视口', '怎么推送']);
+  const metadataOnly = cards.getByRole('button', { name: /项目视口约定.*更新记忆.*v3/ });
+  await metadataOnly.click();
+  await expect(detail.getByText('正文无变化。')).toBeVisible();
+  await expect(detail.locator('[data-change=added]').filter({ hasText: '怎么推送' })).toContainText('新增');
+  await expect(detail.getByText('更新窄屏集合 360 px 和 390 px。')).toHaveCount(0);
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await detail.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+  await detail.getByRole('button', { name: '关闭项目视口约定' }).click();
+  await cards.getByRole('button', { name: /焦点回归流程.*新建Skill.*v1/ }).click();
+  const skillDetail = page.getByRole('dialog', { name: '焦点回归流程' });
+  await expect(skillDetail.getByLabel('文件路径')).toHaveText(/\/SKILL\.md$/);
+  await expect(skillDetail.getByRole('region', { name: '正文差异' }).locator('[data-change=added]'))
+    .toContainText('使用键盘逐个验证操作控件。');
   await page.reload();
-  await expect(updated).toBeVisible();
+  await expect(metadataOnly).toBeVisible();
 });

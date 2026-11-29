@@ -2,6 +2,8 @@ import { useQuery } from '@tanstack/react-query';
 import { BookOpen, ChevronRight } from 'lucide-react';
 import { knowledgeApi, type TabKnowledgeChange } from '../lib/shared-knowledge';
 import { ConversationDialogCard } from './ConversationDialogCard';
+import { KnowledgeChangeDiff } from './KnowledgeChangeDiff';
+import { KnowledgeFilePath } from './KnowledgeFilePath';
 
 function label(change: TabKnowledgeChange) {
   const kind = change.kind === 'skill' ? 'Skill' : '记忆';
@@ -44,16 +46,12 @@ function UpdateDetails({ tabId, change }: { tabId: string; change: TabKnowledgeC
     <span>{update.error.message}</span><button type="button" className="underline" onClick={() => void update.refetch()}>重试</button>
   </div>;
   return <>
-    <p className="mb-2 whitespace-pre-wrap break-words">{update.data.reason}</p>
-    <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
-      {[{ title: '更新前', content: update.data.before }, { title: '更新后', content: update.data.after }].map(({ title, content }) =>
-        <div key={title} className="min-w-0">
-          <h4>{title}</h4>
-          <pre className="mt-1 whitespace-pre-wrap break-words rounded border border-[var(--border)] p-2 text-xs">
-            {content ?? '无正文'}
-          </pre>
-        </div>)}
+    <div className="mb-3 flex flex-wrap items-start gap-2">
+      <p className="min-w-0 flex-1 basis-60 whitespace-pre-wrap break-words">{update.data.reason}</p>
+      {update.data.body_path && <KnowledgeFilePath path={update.data.body_path} />}
     </div>
+    <KnowledgeChangeDiff before={update.data.before} after={update.data.after} kind={change.kind}
+      beforeMetadata={update.data.before_metadata ?? null} afterMetadata={update.data.after_metadata ?? null} />
   </>;
 }
 

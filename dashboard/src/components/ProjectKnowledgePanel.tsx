@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, BookOpen, RefreshCw } from 'lucide-react';
 import { knowledgeApi, type KnowledgeChange, type KnowledgeEntry, type KnowledgeKind, type KnowledgeScope } from '../lib/shared-knowledge';
 import { conversationClientId } from '../lib/conversation-timeline';
+import { KnowledgeFilePath } from './KnowledgeFilePath';
 
 type Draft = {
   operation: 'write' | 'archive' | 'restore';
@@ -139,6 +140,7 @@ export function ProjectKnowledgePanel({ projectId, onBack }: { projectId: string
                 onClick={() => start({ ...makeDraft(kind, latest), operation: 'restore', revision: entry.revision })}>恢复此版本</button>}
               {items.data?.can_promote && entry.revision === latest.revision && !entry.archived && <button type="button" className={buttonClass}
                 onClick={() => start({ ...makeDraft(kind, entry, detail.data?.content), base: 0, promotion: entry })}>推广到平台</button>}
+              {detail.data?.body_path && <KnowledgeFilePath path={detail.data.body_path} />}
             </div>
             <p className={'my-2 text-xs ' + muted}>{entry.description}</p>
             {detail.data?.history && detail.data.history.length > 1 && <label className="text-xs flex items-center gap-2">版本

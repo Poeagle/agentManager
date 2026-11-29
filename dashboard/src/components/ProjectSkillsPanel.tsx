@@ -14,6 +14,7 @@ import {
 import { ConfirmModal } from './ConfirmModal';
 import { FileExplorer } from './FileExplorer';
 import { SkillPackagePreview } from './CollaborationSkillPanel';
+import { KnowledgeFilePath } from './KnowledgeFilePath';
 import { NavigationResizeHandle } from './WorkspaceNavigationResizeHandle';
 import { ProjectKnowledgePanel } from './ProjectKnowledgePanel';
 
@@ -290,7 +291,7 @@ export function ProjectSkillsPanel({ projectId, currentUserId }: { projectId: st
         ) : (
           <>
             {/* Skill header */}
-            <div className="flex items-center gap-3 px-4 py-2.5 border-b shrink-0" style={{ borderColor: 'var(--border)' }}>
+            <div className="flex flex-wrap items-center gap-3 px-4 py-2.5 border-b shrink-0" style={{ borderColor: 'var(--border)' }}>
               <Sparkles className="w-4 h-4 shrink-0" style={{ color: 'var(--accent)' }} />
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
@@ -301,8 +302,8 @@ export function ProjectSkillsPanel({ projectId, currentUserId }: { projectId: st
                     </span>
                   )}
                 </div>
-                <div className="text-[11px] font-mono truncate" style={{ color: 'var(--text-secondary)' }}>{selected.path}</div>
               </div>
+              <KnowledgeFilePath path={`${selected.path}/SKILL.md`} />
               {!selected.readOnly && (
                 <button onClick={() => { setConfirmDelete(true); setError(null); }} className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors shrink-0" style={{ background: 'transparent', color: 'var(--error)', border: '1px solid var(--border)' }} title="删除整个技能">
                   <Trash2 className="w-3.5 h-3.5" /> 删除技能

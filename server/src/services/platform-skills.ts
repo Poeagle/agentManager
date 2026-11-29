@@ -307,14 +307,18 @@ export async function listSkillPackageFiles(root: string, hideDotfiles = false) 
   return files.sort();
 }
 
-export async function readPlatformSkill(userId: string, source: string, id: string, file?: string, download = false, projectId?: string | null) {
+export async function readPlatformSkill(userId: string, source: string, id: string,
+  { file, download = false, projectId, includeFilePath = false }: {
+    file?: string; download?: boolean; projectId?: string | null; includeFilePath?: boolean;
+  }) {
   if (source === 'platform' || source === 'project') {
     if (source === 'project' && !projectId) return;
     if (file !== undefined && file !== 'SKILL.md') return;
-    const skill = await getKnowledge(source === 'project' ? { scope: source, projectId: projectId! } : { scope: source }, 'skill', id);
+    const skill = await getKnowledge(source === 'project' ? { scope: source, projectId: projectId! } : { scope: source },
+      'skill', id, { includeBodyPath: includeFilePath && file !== undefined && !download });
     if (!skill?.content) return;
     if (file === undefined) return { root: skill.item.title, files: ['SKILL.md'] };
-    return download ? Buffer.from(skill.content, 'utf8') : { file, content: skill.content };
+    return download ? Buffer.from(skill.content, 'utf8') : { file, content: skill.content, ...(skill.body_path ? { file_path: skill.body_path } : {}) };
   }
   const root = await skillDirectory(userId, source, id);
   if (!root) return;
@@ -332,11 +336,12 @@ export async function readPlatformSkill(userId: string, source: string, id: stri
   const content = await readRegularFile(root, file, download ? MAX_SKILL_FILE_BYTES : MAX_PREVIEW_BYTES);
   if (content === undefined) return;
   if (download) return content;
-  if (content === null || content.includes(0)) return { file, content: null };
+  const document = { file, ...(includeFilePath ? { file_path: join(root, file) } : {}), content: null };
+  if (content === null || content.includes(0)) return document;
   try {
-    return { file, content: new TextDecoder('utf-8', { fatal: true }).decode(content) };
+    return { ...document, content: new TextDecoder('utf-8', { fatal: true }).decode(content) };
   } catch {
-    return { file, content: null };
+    return document;
   }
 }
 

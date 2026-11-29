@@ -5,6 +5,7 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { fetchJSON } from '../lib/api';
 import { MarkdownTable } from './AiReply';
+import { KnowledgeFilePath } from './KnowledgeFilePath';
 
 interface SkillFile { name: string; path: string; children?: SkillFile[] }
 
@@ -65,7 +66,7 @@ export function SkillPackagePreview({ endpoint, ownerKey, download }: { endpoint
   });
   const document = useQuery({
     queryKey: ['skill-package', ownerKey, endpoint, 'file', file],
-    queryFn: ({ signal }) => fetchJSON<{ content: string | null }>(`${endpoint}?file=${encodeURIComponent(file)}`, { signal }),
+    queryFn: ({ signal }) => fetchJSON<{ content: string | null; file_path?: string }>(`${endpoint}?file=${encodeURIComponent(file)}`, { signal }),
     enabled: manifest.data?.files.includes(file) === true,
   });
   const select = (path: string) => { setFile(path); setSource(false); };
@@ -86,10 +87,10 @@ export function SkillPackagePreview({ endpoint, ownerKey, download }: { endpoint
         </details>
       </nav>
       <section className="min-w-0" aria-label="文件内容">
-        <div className="mb-2 flex flex-wrap items-center justify-between gap-2 border-b pb-2" style={{ borderColor: 'var(--border)' }}>
-          <code className="min-w-0 break-all">{manifest.data.root}/{file}</code>
+        <div className="mb-2 flex flex-wrap items-center gap-2 border-b pb-2" style={{ borderColor: 'var(--border)' }}>
           {markdown && document.data?.content != null && <button type="button" aria-pressed={source} onClick={() => setSource(value => !value)}
             className="rounded border px-2" style={{ borderColor: 'var(--border)' }}>查看源码</button>}
+          <KnowledgeFilePath path={document.data?.file_path ?? `${manifest.data.root}/${file}`} />
         </div>
         {document.isLoading && <p role="status">正在加载文件…</p>}
         {document.data && (document.data.content === null

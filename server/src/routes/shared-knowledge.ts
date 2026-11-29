@@ -111,7 +111,7 @@ export const sharedKnowledgeRoutes: FastifyPluginAsync = async app => {
     const query = parse(detailQuery, req.query);
     const access = browserAccess(req.user!.id, query);
     if (query.revision !== undefined && !access.canWrite) throw new KnowledgeError(403, '缺少查看历史版本的权限');
-    const result = await getKnowledge(access.scope, params.kind, params.id, { history: access.canWrite, revision: query.revision });
+    const result = await getKnowledge(access.scope, params.kind, params.id, { history: access.canWrite, revision: query.revision, includeBodyPath: true });
     if (!result) throw new KnowledgeError(404, '找不到共享知识条目');
     return result;
   }));

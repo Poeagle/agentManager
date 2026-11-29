@@ -7,6 +7,7 @@ export type KnowledgeEntry = {
   revision: number; startup: boolean; archived: boolean; published_at: string;
   reason?: string; source?: KnowledgeSource;
 };
+export type KnowledgeRevisionMetadata = Pick<KnowledgeEntry, 'title' | 'description' | 'keywords' | 'startup'>;
 type KnowledgeSource = { user_id: string; project_id?: string; tab_id?: string; message_id?: string; item_id?: string; item_revision?: number };
 export type LegacyKnowledgeDraft = {
   id: string; item_id: string; kind: KnowledgeKind; title: string; description: string;
@@ -39,7 +40,8 @@ export const knowledgeApi = {
   },
   tabChange(tabId: string, change: TabKnowledgeChange) {
     const path = `${change.scope}/${change.kind}/${encodeURIComponent(change.id)}/${change.revision}`;
-    return fetchJSON<{ change: TabKnowledgeChange; reason: string; before: string | null; after: string | null }>(
+    return fetchJSON<{ change: TabKnowledgeChange; reason: string; before: string | null; after: string | null;
+      before_metadata?: KnowledgeRevisionMetadata | null; after_metadata?: KnowledgeRevisionMetadata | null; body_path?: string }>(
       `/knowledge/tabs/${encodeURIComponent(tabId)}/changes/${path}`);
   },
   list(scope: KnowledgeScope, projectId: string, kind: KnowledgeKind, search: string) {
@@ -47,7 +49,7 @@ export const knowledgeApi = {
       endpoint(scope, projectId, '', { kind, limit: '50', ...(search ? { q: search } : {}) }));
   },
   read(scope: KnowledgeScope, projectId: string, kind: KnowledgeKind, id: string, revision?: number) {
-    return fetchJSON<{ item: KnowledgeEntry; content: string | null; history?: KnowledgeEntry[] }>(
+    return fetchJSON<{ item: KnowledgeEntry; content: string | null; history?: KnowledgeEntry[]; body_path?: string }>(
       endpoint(scope, projectId, `/items/${kind}/${encodeURIComponent(id)}`, revision === undefined ? undefined : { revision: String(revision) }));
   },
   legacyDrafts(scope: KnowledgeScope, projectId: string) {

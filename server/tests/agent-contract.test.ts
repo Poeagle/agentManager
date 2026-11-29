@@ -7,7 +7,7 @@ describe('Agent API contract', () => {
     const keys = contract.endpoints.map((endpoint) => `${endpoint.method} ${endpoint.path}`);
 
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('3.55.0');
+    expect(contract.version).toBe('3.56.0');
     const closeChild = contract.endpoints.find(e=>e.path==='/api/agent-docs/tabs/:id/delete')?.description;
     expect(closeChild).toContain('reviewed_result_id');
     expect(closeChild).toContain('child_close_not_ready');
@@ -64,6 +64,13 @@ describe('Agent API contract', () => {
     expect(contract.scope).toContain('scheduled tasks');
     expect(contract.endpoints.find(e=>e.path==='/api/codex-quota')?.description).toContain('refresh=true only rereads this cache');
     expect(contract.endpoints.find(endpoint=>endpoint.path==='/api/sessions/:id/input')?.request?.client_id?.description).toContain('409');
+
+    expect(contract.endpoints.find(endpoint => endpoint.path === '/api/knowledge/tabs/:tabId/changes/:scope/:kind/:id/:revision')?.response)
+      .toHaveProperty('after_metadata');
+    for (const [path, field] of [['/api/knowledge/items/:kind/:id', 'body_path'],
+      ['/api/skills/library/:source/:id', 'file_path'], ['/api/integrations/agent-docs', 'file_path']]) {
+      expect(contract.endpoints.find(endpoint => endpoint.path === path)?.response).toHaveProperty(field);
+    }
 
     expect(keys).toEqual(expect.arrayContaining([
       'GET /api/agent/capabilities',

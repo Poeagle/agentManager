@@ -124,14 +124,21 @@ it('writes project and platform knowledge immediately and exposes the source tab
   expect((await browse('dev-two', 'keyboard harness')).json().items).toEqual([]);
   expect((await app.inject({ url: `${base}/knowledge?scope=project&project_id=q`, headers: header('learner-tab') })).statusCode).toBe(400);
   const skillUrl = '/api/skills/tab/project/verify-table?file=SKILL.md';
-  expect((await app.inject({ url: skillUrl, headers: header('dev-two') })).json().content).toContain(item.content);
+  const skillForTab = (await app.inject({ url: skillUrl, headers: header('dev-two') })).json();
+  expect(skillForTab.content).toContain(item.content);
+  expect(skillForTab).not.toHaveProperty('file_path');
   expect((await app.inject({ url: skillUrl, headers: header('different-project') })).statusCode).toBe(404);
   const savedId = createHash('sha256').update(JSON.stringify([member, item.request_id])).digest('hex').slice(0, 32);
   expect(await readFile(join(dirname(config.dbPath), 'knowledge', 'projects', 'p', 'skills', savedId, 'SKILL.md'), 'utf8')).toContain('name: verify-table');
   expect((await cards()).json().changes).toEqual([expect.objectContaining({ id: 'verify-table', revision: 1, operation: 'write' })]);
   expect((await cards(cardPath, ownerCookie)).statusCode).toBe(404);
+  const builtin = (await cards('/api/skills/library/builtin/agent-docs?file=SKILL.md')).json();
+  expect(builtin.file_path).toMatch(/\/agent-docs\/SKILL\.md$/);
+  expect(await readFile(builtin.file_path, 'utf8')).toBe(builtin.content);
   expect((await cards(cardPath + '/project/skill/verify-table/1')).json()).toMatchObject({
     before: null, after: expect.stringContaining(item.content), reason: item.reason,
+    before_metadata: null, after_metadata: { title: item.title, keywords: item.keywords },
+    body_path: join(dirname(config.dbPath), 'knowledge', 'projects', 'p', 'skills', savedId, 'SKILL.md'),
   });
 
   const memory = { ...item, item_id: 'table-defaults', kind: 'memory', request_id: 'pinned-note',
@@ -148,6 +155,19 @@ it('writes project and platform knowledge immediately and exposes the source tab
   expect((await cards(cardPath + '/project/memory/table-defaults/2')).json()).toMatchObject({
     before: memory.content + '\n', after: revised.content + '\n', change: { revision: 2 },
   });
+  const metadataOnly = { ...revised, base_revision: 2, request_id: 'pinned-note-keywords', keywords: ['推送', '怎么推送'] };
+  expect((await write('project', metadataOnly)).json().item.revision).toBe(3);
+  const metadataDiff = await cards(cardPath + '/project/memory/table-defaults/3');
+  expect(metadataDiff.json()).toMatchObject({
+    before: revised.content + '\n', after: revised.content + '\n',
+    before_metadata: { title: revised.title, keywords: revised.keywords, startup: true },
+    after_metadata: { title: revised.title, keywords: metadataOnly.keywords, startup: true },
+  });
+  const historicalItem = await cards('/api/knowledge/items/memory/table-defaults?project_id=p&revision=2');
+  expect(historicalItem.json()).toMatchObject({ content: revised.content + '\n',
+    body_path: expect.stringMatching(/\/MEMORY\.md$/) });
+  expect(await readFile(historicalItem.json().body_path, 'utf8')).toBe(revised.content + '\n');
+  expect((await cards(cardPath + '/project/memory/table-defaults/3', ownerCookie)).statusCode).toBe(404);
   expect((await cards(cardPath + '/platform/memory/table-defaults/2')).statusCode).toBe(404);
 
   const global = { ...memory, content: 'Generalized platform convention.', request_id: 'platform-write' };

@@ -243,14 +243,16 @@ export async function listKnowledge(scope: KnowledgeScope, filter: KnowledgeFilt
 }
 
 export async function getKnowledge(scope: KnowledgeScope, kind: KnowledgeKind, id: string,
-  options: { history?: boolean; revision?: number } = {}) {
+  options: { history?: boolean; revision?: number; includeBodyPath?: boolean } = {}) {
   const item = itemFor(await catalog(scope), kind, id);
   const { history, revision } = options;
   const version = revision === undefined ? item?.versions.at(-1) : item?.versions.find(entry => entry.revision === revision);
   if (!item || !version || (version.archived && !history && revision === undefined)) return null;
-  const content = version.archived ? null : await readText(await bodyPath(scope, kind, version.reference));
+  const path = !version.archived || options.includeBodyPath ? await bodyPath(scope, kind, version.reference) : undefined;
+  const content = !version.archived && path ? await readText(path) : null;
   const { reference: _body, ...details } = version;
   return { item: { scope: scope.scope, kind, id, ...(history || revision !== undefined ? details : publicRevision(version)) }, content,
+    ...(options.includeBodyPath ? { body_path: path } : {}),
     ...(history ? { history: [...item.versions].reverse().map(({ reference: _body, ...entry }) => entry) } : {}) };
 }
 
@@ -282,10 +284,18 @@ export async function readTabKnowledgeChange(scope: KnowledgeScope, tabId: strin
   const version = item?.versions.find(entry => entry.revision === revision);
   if (!item || !version || version.source.tab_id !== tabId) return null;
   const previous = item.versions.find(entry => entry.revision === revision - 1);
-  const body = async (entry: Revision | undefined) => entry && !entry.archived
-    ? readText(await bodyPath(scope, kind, entry.reference)) : null;
-  const [before, after] = await Promise.all([body(previous), body(version)]);
-  return { change: tabChange(scope, item, version), reason: version.reason, before, after };
+  const body_path = await bodyPath(scope, kind, version.reference);
+  const [before, after] = await Promise.all([
+    previous && !previous.archived ? bodyPath(scope, kind, previous.reference).then(readText) : null,
+    version.archived ? null : readText(body_path),
+  ]);
+  const metadata = (entry: Revision | undefined): Summary | null => {
+    if (!entry || entry.archived) return null;
+    const { title, description, keywords, startup } = entry;
+    return { title, description, keywords, startup };
+  };
+  return { change: tabChange(scope, item, version), reason: version.reason, before, after, body_path,
+    before_metadata: metadata(previous), after_metadata: metadata(version) };
 }
 
 export async function listLegacyKnowledgeDrafts(scope: KnowledgeScope) {

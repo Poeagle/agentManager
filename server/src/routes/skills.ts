@@ -523,10 +523,10 @@ async function listSkillsIn(loc: SkillLocation) {
 
 
 async function sendPlatformSkill(reply: FastifyReply, userId: string,
-  params: { source: string; id: string }, query: { file?: string; download?: string }, projectId?: string | null) {
+  params: { source: string; id: string }, query: { file?: string; download?: string }, options: { projectId?: string | null; includeFilePath?: boolean }) {
   reply.header('Cache-Control', 'private, no-store');
   if (query.file !== undefined && typeof query.file !== 'string') return reply.code(400).send({ error: '无效的 Skill 文件' });
-  const result = await readPlatformSkill(userId, params.source, params.id, query.file, query.download === '1', projectId);
+  const result = await readPlatformSkill(userId, params.source, params.id, { ...options, file: query.file, download: query.download === '1' });
   if (result === undefined) return reply.code(404).send({ error: '找不到 Skill 或文件' });
   if (result === null) return reply.code(413).send({ error: 'Skill 文件超过下载大小上限' });
   if (!Buffer.isBuffer(result)) return result;
@@ -538,7 +538,7 @@ async function sendPlatformSkill(reply: FastifyReply, userId: string,
 export const skillsRoutes: FastifyPluginAsync = async (app) => {
   app.get<{ Querystring: { file?: string } }>('/integrations/agent-docs', async (req, reply) => {
     if (!requirePermission(req, reply, 'agent_api')) return;
-    return sendPlatformSkill(reply, req.user!.id, { source: 'builtin', id: 'agent-docs' }, { file: req.query.file });
+    return sendPlatformSkill(reply, req.user!.id, { source: 'builtin', id: 'agent-docs' }, { file: req.query.file }, { includeFilePath: true });
   });
 
   app.get('/skills/tab', async (req, reply) => {
@@ -552,7 +552,7 @@ export const skillsRoutes: FastifyPluginAsync = async (app) => {
     '/skills/tab/:source/:id', async (req, reply) => {
       const session = authenticatedPlatformTab(req.headers.authorization, getSession);
       if (!session) return reply.code(401).send({ error: '标签页凭据无效' });
-      return sendPlatformSkill(reply, session.created_by_user_id!, req.params, req.query, session.project_id);
+      return sendPlatformSkill(reply, session.created_by_user_id!, req.params, req.query, { projectId: session.project_id });
     },
   );
 
@@ -565,7 +565,7 @@ export const skillsRoutes: FastifyPluginAsync = async (app) => {
   app.get<{ Params: { source: string; id: string }; Querystring: { file?: string; download?: string } }>(
     '/skills/library/:source/:id', async (req, reply) => {
       if (!requirePermission(req, reply, 'agent_api')) return;
-      return sendPlatformSkill(reply, req.user!.id, req.params, req.query);
+      return sendPlatformSkill(reply, req.user!.id, req.params, req.query, { includeFilePath: true });
     },
   );
 
