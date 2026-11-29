@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   Sparkles, Plus, Trash2, Lock, RefreshCw, Loader2, Search, X,
@@ -14,6 +14,7 @@ import {
 import { ConfirmModal } from './ConfirmModal';
 import { FileExplorer } from './FileExplorer';
 import { SkillPackagePreview } from './CollaborationSkillPanel';
+import { NavigationResizeHandle } from './WorkspaceNavigationResizeHandle';
 
 interface Selected {
   groupKey: string; tool: string; scope: string;
@@ -29,7 +30,8 @@ export function ProjectSkillsPanel({ projectId, currentUserId }: { projectId: st
   const [selected, setSelected] = useState<Selected | null>(null);
   const [platformSkill, setPlatformSkill] = useState<PlatformSkill | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [createIn, setCreateIn] = useState<SkillGroup | null>(null);
+  const [creating, setCreating] = useState(false);
+  const layout = useRef<HTMLDivElement>(null);
   const [error, setError] = useState<string | null>(null);
   const [marketVisible, setMarketVisible] = useState(true);
   const [searchInput, setSearchInput] = useState('');
@@ -41,6 +43,8 @@ export function ProjectSkillsPanel({ projectId, currentUserId }: { projectId: st
 
   const groupsQuery = useQuery({ queryKey: ['skills', projectId], queryFn: () => api.skills.list(projectId) });
   const groups = groupsQuery.data?.groups ?? [];
+  const createLocations = groups.filter(group => !group.readOnly);
+  const navigationId = `skills-navigation-${projectId}`;
 
   useEffect(() => {
     const timer = window.setTimeout(() => setSearchQuery(searchInput.trim()), 320);
@@ -115,15 +119,21 @@ export function ProjectSkillsPanel({ projectId, currentUserId }: { projectId: st
   };
 
   return (
-    <div className="h-full flex" style={{ background: 'var(--bg-primary)' }}>
+    <div ref={layout} className="h-full flex" style={{ background: 'var(--bg-primary)' }}>
       {/* ---- Left: grouped skill tree ---- */}
-      <aside className="w-36 sm:w-60 shrink-0 flex flex-col border-r overflow-hidden" style={{ borderColor: 'var(--border)', background: 'var(--bg-secondary)' }}>
+      <aside id={navigationId} className="w-[var(--skills-navigation-width,144px)] shrink-0 flex flex-col overflow-hidden" style={{ background: 'var(--bg-secondary)' }}>
         <div className="flex items-center justify-between px-3 py-2.5 border-b shrink-0" style={{ borderColor: 'var(--border)' }}>
           <div className="flex items-center gap-1.5">
             <Sparkles className="w-4 h-4" style={{ color: 'var(--accent)' }} />
             <span className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>Skills</span>
           </div>
           <div className="flex items-center gap-0.5">
+            {createLocations.length > 0 && (
+              <button type="button" onClick={() => setCreating(true)} title="新建项目 Skill" aria-label="新建项目 Skill"
+                className="p-1 rounded hover:bg-white/10 focus-visible:outline-none focus-visible:ring-1" style={{ color: 'var(--text-secondary)' }}>
+                <Plus className="w-3.5 h-3.5" />
+              </button>
+            )}
             <button
               onClick={() => { setMarketVisible(true); setSearchInput(''); setSearchQuery(''); setLastInstalled(null); setError(null); }}
               className="p-1 rounded hover:bg-white/10 focus-visible:outline-none focus-visible:ring-1"
@@ -143,10 +153,12 @@ export function ProjectSkillsPanel({ projectId, currentUserId }: { projectId: st
           {groupsQuery.isLoading && <div className="flex items-center gap-2 px-3 py-4 text-xs" style={{ color: 'var(--text-secondary)' }}><Loader2 className="w-3.5 h-3.5 animate-spin" /> 加载中…</div>}
           {groupsQuery.isError && <div className="px-3 py-4 text-xs" style={{ color: 'var(--error)' }}>加载失败：{(groupsQuery.error as Error)?.message}</div>}
           {library.isError && <div role="alert" className="px-3 py-2 text-xs" style={{ color: 'var(--error)' }}>Skill 库加载失败</div>}
-          {([{ source: 'builtin', label: '平台内置' }, { source: 'personal', label: '我的 Skills' }] as const).map(({ source, label }) => (
-            <div key={source} className="mb-1">
+          {([{ source: 'builtin', label: '平台内置' }, { source: 'personal', label: '我的 Skills' }] as const).map(({ source, label }) => {
+            const skills = library.data?.skills.filter(skill => skill.source === source);
+            if (!skills?.length) return null;
+            return <div key={source} className="mb-1">
               <h2 className="px-3 py-1.5 text-[11px] font-semibold" style={{ color: 'var(--text-secondary)' }}>{label}</h2>
-              {library.data?.skills.filter(skill => skill.source === source).map(skill => (
+              {skills.map(skill => (
                 <button type="button" key={skill.id} onClick={() => selectSkill(null, skill)} aria-label={skill.name}
                   aria-current={!marketVisible && platformSkill?.source === source && platformSkill.id === skill.id}
                   className="w-full text-left flex items-start gap-2 pl-5 pr-3 py-1.5"
@@ -158,25 +170,17 @@ export function ProjectSkillsPanel({ projectId, currentUserId }: { projectId: st
                   </span>
                 </button>
               ))}
-            </div>
-          ))}
-          {groups.map((g) => (
+            </div>;
+          })}
+          {groups.filter(group => group.skills.length > 0).map((g) => (
             <div key={g.key} className="mb-1">
               <div className="flex items-center gap-1.5 px-3 py-1.5 group">
                 <span className="text-[11px] font-semibold uppercase tracking-wider truncate" style={{ color: 'var(--text-secondary)' }}>{g.toolLabel}</span>
                 <span className="text-[11px]" style={{ color: 'var(--text-secondary)', opacity: 0.5 }}>›</span>
                 <span className="text-[11px] font-medium truncate" style={{ color: 'var(--text-secondary)' }}>{g.label}</span>
                 {g.readOnly && <Lock className="w-3 h-3 shrink-0" style={{ color: 'var(--text-secondary)', opacity: 0.7 }} />}
-                {!g.readOnly && (
-                  <button onClick={() => { setCreateIn(g); setError(null); }} className="ml-auto p-0.5 rounded opacity-0 group-hover:opacity-100 hover:bg-white/10 transition-opacity" style={{ color: 'var(--text-secondary)' }} title={`在 ${g.toolLabel} / ${g.label} 新建技能`}>
-                    <Plus className="w-3.5 h-3.5" />
-                  </button>
-                )}
               </div>
-              {g.skills.length === 0 ? (
-                <div className="px-3 pb-1.5 pl-5 text-[11px]" style={{ color: 'var(--text-secondary)', opacity: 0.6 }}>（空）</div>
-              ) : (
-                g.skills.map((s) => {
+              {g.skills.map((s) => {
                   const isSel = selected?.groupKey === g.key && selected?.dirName === s.dirName;
                   return (
                     <button
@@ -192,12 +196,14 @@ export function ProjectSkillsPanel({ projectId, currentUserId }: { projectId: st
                       </span>
                     </button>
                   );
-                })
-              )}
+              })}
             </div>
           ))}
         </div>
       </aside>
+      <NavigationResizeHandle layout={layout} storageKey={`agentmanager-skills-width:${currentUserId}`}
+        controls={navigationId} label="调整 Skills 目录宽度" widthProperty="--skills-navigation-width" minimum={140}
+        className="workspace-navigation-resize skills-navigation-resize" />
 
       {/* ---- Right: marketplace browser or selected local skill ---- */}
       <section className="flex-1 min-w-0 flex flex-col">
@@ -321,15 +327,15 @@ export function ProjectSkillsPanel({ projectId, currentUserId }: { projectId: st
         />
       )}
 
-      {createIn && (
+      {creating && createLocations.length > 0 && (
         <NewSkillModal
           projectId={projectId}
-          group={createIn}
-          onClose={() => setCreateIn(null)}
-          onCreated={(skill) => {
-            setCreateIn(null);
+          locations={createLocations}
+          onClose={() => setCreating(false)}
+          onCreated={(skill, group) => {
+            setCreating(false);
             qc.invalidateQueries({ queryKey: ['skills', projectId] });
-            setSelected({ groupKey: createIn.key, tool: createIn.tool, scope: createIn.scope, dirName: skill.dirName, name: skill.dirName, path: skill.path, readOnly: createIn.readOnly });
+            selectSkill({ groupKey: group.key, tool: group.tool, scope: group.scope, dirName: skill.dirName, name: skill.dirName, path: skill.path, readOnly: group.readOnly });
             setMarketVisible(false);
           }}
         />
@@ -487,19 +493,21 @@ function MarketplaceBrowser({
   );
 }
 
-function NewSkillModal({ projectId, group, onClose, onCreated }: {
+function NewSkillModal({ projectId, locations, onClose, onCreated }: {
   projectId: string;
-  group: SkillGroup;
+  locations: SkillGroup[];
   onClose: () => void;
-  onCreated: (skill: { dirName: string; path: string }) => void;
+  onCreated: (skill: { dirName: string; path: string }, group: SkillGroup) => void;
 }) {
+  const [locationKey, setLocationKey] = useState(locations[0].key);
+  const group = locations.find(location => location.key === locationKey) ?? locations[0];
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [error, setError] = useState<string | null>(null);
 
   const createMutation = useMutation({
-    mutationFn: () => api.skills.create(projectId, group.tool, group.scope, { name: name.trim(), description: description.trim() || undefined }),
-    onSuccess: (res) => onCreated({ dirName: res.dirName, path: res.path }),
+    mutationFn: (target: SkillGroup) => api.skills.create(projectId, target.tool, target.scope, { name: name.trim(), description: description.trim() || undefined }),
+    onSuccess: (res, target) => onCreated({ dirName: res.dirName, path: res.path }, target),
     onError: (e: Error) => setError(e.message),
   });
   const nameValid = /^[A-Za-z0-9._-]+$/.test(name.trim()) && name.trim().length > 0;
@@ -518,7 +526,14 @@ function NewSkillModal({ projectId, group, onClose, onCreated }: {
           <h3 className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>新建技能</h3>
         </div>
         <div className="px-5 py-3 space-y-3">
-          <p className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>位置：{group.toolLabel} › {group.label}</p>
+          <label className="block text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+            目录
+            <select value={group.key} onChange={event => setLocationKey(event.target.value)} disabled={createMutation.isPending}
+              className="mt-1 block w-full rounded-md border px-2 py-1.5 text-xs"
+              style={{ background: 'var(--bg-secondary)', borderColor: 'var(--border)', color: 'var(--text-primary)' }}>
+              {locations.map(location => <option key={location.key} value={location.key}>{location.toolLabel} · {location.label}</option>)}
+            </select>
+          </label>
           <div>
             <label className="block text-[11px] font-medium mb-1" style={{ color: 'var(--text-secondary)' }}>技能名（目录名）</label>
             <input autoFocus value={name} onChange={(e) => { setName(e.target.value); setError(null); }} placeholder="my-skill"
@@ -534,7 +549,7 @@ function NewSkillModal({ projectId, group, onClose, onCreated }: {
         </div>
         <div className="flex items-center justify-end gap-2 px-5 py-3" style={{ borderTop: '1px solid var(--border)', background: 'var(--bg-secondary)' }}>
           <button onClick={onClose} className="px-3 py-1.5 rounded-md text-xs font-medium" style={{ background: 'var(--bg-tertiary)', color: 'var(--text-secondary)', border: '1px solid var(--border)' }}>取消</button>
-          <button onClick={() => createMutation.mutate()} disabled={!nameValid || createMutation.isPending} className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium disabled:opacity-50" style={{ background: 'var(--accent)', color: '#fff' }}>
+          <button onClick={() => createMutation.mutate(group)} disabled={!nameValid || createMutation.isPending} className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium disabled:opacity-50" style={{ background: 'var(--accent)', color: '#fff' }}>
             {createMutation.isPending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />} 创建
           </button>
         </div>

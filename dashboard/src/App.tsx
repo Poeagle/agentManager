@@ -19,7 +19,7 @@ import { ProjectTabLabel } from './lib/session-activity';
 import './workspace-chrome.css';
 import { ExportTransferOverlay } from './components/ExportTransferOverlay';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { WorkspaceNavigationResizeHandle } from './components/WorkspaceNavigationResizeHandle';
+import { NavigationResizeHandle } from './components/WorkspaceNavigationResizeHandle';
 import {AgentQuotaIndicators} from './components/AgentQuotaIndicator';
 import { ServerResourceIndicator } from './components/ServerResourceIndicator';
 import {mergeSessionRuntimeLists} from './lib/session-runtime-cache';
@@ -730,7 +730,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
             </div>
           </nav>
         </aside>
-        <WorkspaceNavigationResizeHandle layout={workspaceLayout} storageKey={`agentmanager-navigation-width:${authUser.id}`} />
+        <NavigationResizeHandle layout={workspaceLayout} storageKey={`agentmanager-navigation-width:${authUser.id}`} />
 
       {/* Keep visited workspaces mounted to preserve terminal state. */}
       <main className="flex-1 min-w-0 min-h-0 overflow-hidden relative isolate">

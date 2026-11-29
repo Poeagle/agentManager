@@ -4,9 +4,17 @@ const DEFAULT_WIDTH = 232;
 const MIN_WIDTH = 160;
 const MAX_WIDTH = 420;
 
-export function WorkspaceNavigationResizeHandle({ layout, storageKey }: {
+export function NavigationResizeHandle({ layout, storageKey, controls = 'workspace-navigation',
+  label = '调整工作区导航宽度', widthProperty = '--workspace-navigation-width',
+  minimum = MIN_WIDTH, className = 'workspace-navigation-resize',
+}: {
   layout: RefObject<HTMLDivElement | null>;
   storageKey: string;
+  controls?: string;
+  label?: string;
+  widthProperty?: string;
+  minimum?: number;
+  className?: string;
 }) {
   const preferredWidth = useRef(DEFAULT_WIDTH);
   const gesture = useRef<{ pointer: number; startX: number; startWidth: number } | null>(null);
@@ -15,15 +23,15 @@ export function WorkspaceNavigationResizeHandle({ layout, storageKey }: {
   const applyWidth = useCallback((candidate: number, save = false) => {
     const element = layout.current;
     if (!element) return;
-    const maximum = Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, Math.floor(element.clientWidth * .45)));
-    const width = Math.round(Math.min(maximum, Math.max(MIN_WIDTH, candidate)));
-    element.style.setProperty('--workspace-navigation-width', `${width}px`);
+    const maximum = Math.max(minimum, Math.min(MAX_WIDTH, Math.floor(element.clientWidth * .45)));
+    const width = Math.round(Math.min(maximum, Math.max(minimum, candidate)));
+    element.style.setProperty(widthProperty, `${width}px`);
     setSize({ width, maximum });
     if (save) {
       preferredWidth.current = width;
       try { localStorage.setItem(storageKey, String(width)); } catch { /* Preference is optional. */ }
     }
-  }, [layout, storageKey]);
+  }, [layout, minimum, storageKey, widthProperty]);
 
   useEffect(() => {
     preferredWidth.current = DEFAULT_WIDTH;
@@ -33,9 +41,14 @@ export function WorkspaceNavigationResizeHandle({ layout, storageKey }: {
     } catch { /* Preference is optional. */ }
     const resize = () => applyWidth(preferredWidth.current);
     resize();
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(resize);
+    if (layout.current) observer?.observe(layout.current);
     window.addEventListener('resize', resize);
-    return () => window.removeEventListener('resize', resize);
-  }, [applyWidth, storageKey]);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', resize);
+    };
+  }, [applyWidth, layout, storageKey]);
 
   function cancelDrag() {
     if (!gesture.current) return;
@@ -44,13 +57,13 @@ export function WorkspaceNavigationResizeHandle({ layout, storageKey }: {
   }
 
   return <div
-    className="workspace-navigation-resize"
+    className={className}
     role="separator"
     tabIndex={0}
-    aria-label="调整工作区导航宽度"
-    aria-controls="workspace-navigation"
+    aria-label={label}
+    aria-controls={controls}
     aria-orientation="vertical"
-    aria-valuemin={MIN_WIDTH}
+    aria-valuemin={minimum}
     aria-valuemax={size.maximum}
     aria-valuenow={size.width}
     title="拖动或按方向键调整宽度"
@@ -83,7 +96,7 @@ export function WorkspaceNavigationResizeHandle({ layout, storageKey }: {
       switch (event.key) {
         case 'ArrowLeft': next -= 16; break;
         case 'ArrowRight': next += 16; break;
-        case 'Home': next = MIN_WIDTH; break;
+        case 'Home': next = minimum; break;
         case 'End': next = size.maximum; break;
         default: return;
       }

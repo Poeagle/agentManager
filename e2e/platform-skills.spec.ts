@@ -34,11 +34,23 @@ test('the existing Skills toolbar shows built-ins and account downloads across p
   await page.getByTitle('Skills', { exact: true }).click();
   await expect(page.getByRole('heading', { name: '平台内置' })).toBeVisible();
   await expect(page.getByRole('heading', { name: '我的 Skills' })).toBeVisible();
+  await expect(page.getByText('（空）', { exact: true })).toHaveCount(0);
+  const divider = page.getByRole('separator', { name: '调整 Skills 目录宽度' });
+  const before = Number(await divider.getAttribute('aria-valuenow'));
+  const bounds = (await divider.boundingBox())!;
+  await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(bounds.x + bounds.width / 2 + 72, bounds.y + bounds.height / 2, { steps: 5 });
+  await page.mouse.up();
+  await expect(divider).toHaveAttribute('aria-valuenow', String(before + 72));
+  await divider.press('ArrowRight');
+  await expect(divider).toHaveAttribute('aria-valuenow', String(before + 88));
   await page.getByRole('button', { name: 'project-workflow-bootstrap', exact: true }).click();
   await expect(page.getByRole('heading', { name: '项目工作流改造' })).toBeVisible();
 
   await page.getByRole('button', { name: 'Skills Project Two', exact: true }).first().click();
   await page.getByTitle('Skills', { exact: true }).click();
+  await expect(divider).toHaveAttribute('aria-valuenow', String(before + 88));
   await page.getByRole('button', { name: 'Fixture Skill', exact: true }).click();
   await page.getByRole('button', { name: 'Read the guide' }).click();
   await expect(page.getByRole('heading', { name: 'Fixture guide' })).toBeVisible();

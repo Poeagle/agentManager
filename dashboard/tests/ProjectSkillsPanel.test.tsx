@@ -103,6 +103,22 @@ describe('Platform Skill library', () => {
     expect(screen.queryByRole('button', { name: 'React Helper', exact: true })).not.toBeInTheDocument();
   });
 
+  it('omits empty Skill directories and keeps the project creation action available', async () => {
+    vi.mocked(api.skills.list).mockResolvedValue({ groups: [{
+      key: 'codex:project', tool: 'codex', toolLabel: 'Codex / 通用 Agents', scope: 'project',
+      label: '本项目 · .agents/skills', dir: '/project/.agents/skills', readOnly: false, skills: [],
+    }] });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const user = userEvent.setup();
+    render(<QueryClientProvider client={client}>{view('project-one')}</QueryClientProvider>);
+
+    expect(await screen.findByRole('button', { name: 'agent-docs' })).toBeInTheDocument();
+    expect(screen.queryByText('本项目 · .agents/skills')).not.toBeInTheDocument();
+    expect(screen.queryByText('我的 Skills', { exact: true })).not.toBeInTheDocument();
+    await user.click(await screen.findByRole('button', { name: '新建项目 Skill' }));
+    expect(await screen.findByRole('combobox', { name: '目录' })).toHaveTextContent('本项目 · .agents/skills');
+  });
+
   it('previews built-ins and exposes removal only for personal downloads', async () => {
     vi.mocked(api.skills.library).mockResolvedValue({ skills: [builtin, downloaded] });
     vi.mocked(api.skills.removePersonal).mockImplementation(async () => {
