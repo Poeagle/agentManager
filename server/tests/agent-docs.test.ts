@@ -91,7 +91,20 @@ async function testApp() {
   return app.ready();
 }
 
-it('serves read-only MCP with the same search results and live project permissions as the tab API', async () => {
+function mcpClients(address: string) {
+  const clients: McpClient[] = [];
+  return {
+    async connect(id: string) {
+      const client = new McpClient({ name: 'tab-mcp-fixture', version: '1' });
+      clients.push(client);
+      await client.connect(new StreamableHTTPClientTransport(new URL(`${address}${base}/mcp`), { requestInit: { headers: header(id) } }));
+      return client;
+    },
+    async close() { await Promise.all(clients.map(client => client.close())); },
+  };
+}
+
+it('uses the same search results and live project permissions through MCP', async () => {
   const reader = createUser({ username: 'mcp-reader', password: 'isolated-password' }).id;
   setProjectToolAccess({ projectId: 'p', userId: reader, canSession: true, canTerminal: false,
     sessionClients: ['claude'], grantedBy: owner });
@@ -107,19 +120,11 @@ it('serves read-only MCP with the same search results and live project permissio
       headers: header(id), payload: id === 'dev-one' ? payload : { ...payload, item_id: 'other-project-rule' } });
     expect(written.statusCode).toBe(200);
   }
-  const address = await app.listen({ host: '127.0.0.1', port: 0 });
-  const url = new URL(`${address}${base}/mcp`);
-  const clients: McpClient[] = [];
-  const connect = async (id: string) => {
-    const client = new McpClient({ name: 'memory-fixture', version: '1' });
-    clients.push(client);
-    await client.connect(new StreamableHTTPClientTransport(url, { requestInit: { headers: header(id) } }));
-    return client;
-  };
+  const clients = mcpClients(await app.listen({ host: '127.0.0.1', port: 0 }));
   const search = { name: 'memory', arguments: { action: 'search', query: '推送', scope: 'project' } };
   try {
-    const [first, second] = await Promise.all([connect('mcp-reader-tab'), connect('different-project')]);
-    expect((await first.listTools()).tools.map(tool => tool.name)).toEqual(['memory']);
+    const [first, second] = await Promise.all([clients.connect('mcp-reader-tab'), clients.connect('different-project')]);
+    expect((await first.listTools()).tools.map(tool => tool.name)).toEqual(['agents', 'memory', 'skill', 'history']);
     const expected = await app.inject({ url: `${base}/knowledge`, headers: header('mcp-reader-tab'),
       query: { kind: 'memory', scope: 'project', q: '推送' } });
     expect(expected.statusCode).toBe(200);
@@ -127,7 +132,12 @@ it('serves read-only MCP with the same search results and live project permissio
     expect((await first.callTool(search)).structuredContent).toEqual(expected.json());
     expect((await second.callTool(search)).structuredContent).toEqual({ items: [expect.objectContaining({ id: 'other-project-rule' })] });
     expect((await first.callTool({ ...search, arguments: { ...search.arguments, project_id: 'q' } })).isError).toBe(true);
-    expect((await first.callTool({ ...search, arguments: { action: 'write' } })).isError).toBe(true);
+    const denied = await first.callTool({ name: 'memory', arguments: { action: 'add', item_id: 'new-fact', request_id: 'try-add',
+      title: 'New fact', description: 'Reusable fact', reason: 'Fixture', content: 'Observed fact' } });
+    expect(denied).toMatchObject({ isError: true, structuredContent: { status_code: 403 } });
+    expect(await first.callTool({ name: 'agents', arguments: { action: 'create', name: 'Unauthorized', request_id: 'try-create' } }))
+      .toMatchObject({ isError: true, structuredContent: { status_code: 403 } });
+    expect(await first.callTool({ name: 'history', arguments: { action: 'search', tab_id: 'dev-one' } })).toMatchObject({ isError: true });
     expect((await app.inject({ url: `${base}/apis`, headers: header('mcp-reader-tab'),
       query: { endpoint_id: `POST ${base}/mcp` } })).statusCode).toBe(200);
     expect((await app.inject({ method: 'POST', url: `${base}/mcp`, payload: {} })).statusCode).toBe(401);
@@ -136,8 +146,90 @@ it('serves read-only MCP with the same search results and live project permissio
     setRoleGrants('mcp-reader', {});
     await expect(first.callTool(search)).rejects.toMatchObject({ code: 401 });
   } finally {
-    await Promise.all(clients.map(client => client.close()));
+    await clients.close();
   }
+});
+
+it('creates, revises, archives and restores shared memory and Skills through MCP', async () => {
+  const member = createUser({ username: 'mcp-writer', password: 'isolated-password' }).id;
+  setProjectToolAccess({ projectId: 'p', userId: member, canSession: true, canTerminal: false,
+    sessionClients: ['claude'], grantedBy: owner });
+  tab('mcp-writer-tab', member);
+  const clients = mcpClients(await app.listen({ host: '127.0.0.1', port: 0 }));
+  try {
+    const [client, outsider] = await Promise.all([clients.connect('mcp-writer-tab'), clients.connect('different-project')]);
+    const call = (name: string, action: string, args: Record<string, unknown>) => client.callTool({ name, arguments: { action, ...args } });
+    for (const [name, action] of [['memory', 'add'], ['skill', 'create']]) {
+      const item_id = `mcp-test-${name}`;
+      const change = { item_id, request_id: `${name}-create`, reason: 'Verified in fixture', title: 'Reusable test',
+        description: 'Test routine', content: 'Use the project account.' };
+      const created = await call(name, action, change);
+      expect(created).toMatchObject({ structuredContent: { item: { id: item_id, scope: 'project', revision: 1, kind: name } } });
+      expect(await call(name, action, change)).toEqual(created);
+      expect(await outsider.callTool({ name, arguments: { action: 'read', item_id } })).toMatchObject({ isError: true, structuredContent: { status_code: 404 } });
+      expect(await call(name, action, { ...change, scope: 'platform', request_id: `${name}-platform` }))
+        .toMatchObject({ isError: true, structuredContent: { status_code: 403 } });
+      const update = { ...change, content: 'Review the fixture output.', request_id: `${name}-edit`, base_revision: 1 };
+      expect(await call(name, 'update', update)).toMatchObject({ structuredContent: { item: { revision: 2 } } });
+      expect(await call(name, 'update', { ...update, request_id: `${name}-outdated` })).toMatchObject({ isError: true, structuredContent: { status_code: 409 } });
+      expect(await call(name, 'read', { item_id, history: true })).toMatchObject({ structuredContent: { content: expect.stringContaining('Review the fixture') } });
+      if (name === 'skill') {
+        expect(await call('skill', 'list', {})).toMatchObject({ structuredContent: { skills: expect.arrayContaining([expect.objectContaining({ id: item_id, source: 'project' })]) } });
+        expect(await call('skill', 'read', { source: 'project', skill_id: item_id })).toMatchObject({ structuredContent: { files: ['SKILL.md'] } });
+        expect(await call('skill', 'read', { source: 'project', skill_id: item_id, file: 'SKILL.md' })).toMatchObject({ structuredContent: { content: expect.stringContaining('Review the fixture') } });
+      }
+      expect(await call(name, 'delete', { item_id, base_revision: 2, request_id: `${name}-archive`, reason: 'Archived in fixture' }))
+        .toMatchObject({ structuredContent: { item: { revision: 3, archived: true } } });
+      expect(await call(name, 'search', { query: 'Reusable test', scope: 'project' })).toMatchObject({ structuredContent: { items: [] } });
+      expect(await call(name, 'restore', { item_id, revision: 1, base_revision: 3, request_id: `${name}-restore`, reason: 'Recover fixture version' }))
+        .toMatchObject({ structuredContent: { item: { revision: 4, archived: false } } });
+      expect(await call(name, 'read', { item_id })).toMatchObject({ structuredContent: { content: expect.stringContaining('Use the project account') } });
+    }
+  } finally { await clients.close(); }
+});
+
+it('creates, reuses, collects results from and closes a child via the agents MCP tool', async () => {
+  const adapter = getAgent('claude');
+  const spawn = vi.spyOn(manager, 'spawnSession').mockImplementation(async id => {
+    getDb().prepare("UPDATE sessions SET status='running',native_session_id=? WHERE id=?").run(native, id);
+  });
+  vi.spyOn(adapter.input, 'submit').mockResolvedValue(true);
+  const clients = mcpClients(await app.listen({ host: '127.0.0.1', port: 0 }));
+  try {
+    const [parent, outsider] = await Promise.all([clients.connect('dev-one'), clients.connect('different-project')]);
+    const call = async (client: McpClient, action: string, args: Record<string, unknown> = {}) =>
+      client.callTool({ name: 'agents', arguments: { action, ...args } });
+    const create = { request_id: 'child-create', name: 'Review work', initial_message: 'Check the fixture.' };
+    const created = await call(parent, 'create', create);
+    expect(created).toMatchObject({ structuredContent: { result: { launch_status: 'ready', parent_tab_id: 'dev-one', initial_message_status: 'submitted' } } });
+    const { tab_id, initial_message_id } = created.structuredContent!.result as { tab_id: string; initial_message_id: string };
+    const child = await clients.connect(tab_id);
+    expect(await call(parent, 'create', create)).toEqual(created);
+    expect(spawn).toHaveBeenCalledTimes(1);
+    expect(await call(parent, 'list', { children: true })).toMatchObject({ structuredContent: { tabs: [expect.objectContaining({ tab_id })] } });
+    expect(await call(outsider, 'read', { tab_id })).toMatchObject({ isError: true, structuredContent: { status_code: 404 } });
+    expect(await call(child, 'read_message', { message_id: initial_message_id })).toMatchObject({ structuredContent: { message: { content: 'Check the fixture.' } } });
+    expect(await call(child, 'reply', { request_id: 'first-result', reply_to: initial_message_id, text: 'First check passed.', intent: 'result' }))
+      .toMatchObject({ structuredContent: { result: { results: [expect.objectContaining({ status: 'submitted' })] } } });
+    const open = await call(parent, 'open_batch', { request_id: 'open-review' });
+    const { batch_id } = open.structuredContent!.result as { batch_id: string };
+    expect(await call(outsider, 'read_batch', { batch_id })).toMatchObject({ isError: true, structuredContent: { status_code: 404 } });
+    const sent = await call(parent, 'send', { request_id: 'follow-up', intent: 'task', text: 'Check it again.', target_tab_ids: [tab_id], batch_id });
+    const { message_id } = (sent.structuredContent!.result as { results: Array<{ message_id: string }> }).results[0];
+    expect(await call(parent, 'operation', { request_id: 'follow-up' })).toEqual(sent);
+    const returned = await call(child, 'reply', { request_id: 'child-result', reply_to: message_id, text: 'The check passed.', intent: 'result' });
+    const resultId = (returned.structuredContent!.result as { results: Array<{ message_id: string }> }).results[0].message_id;
+    expect(await call(parent, 'inbox')).toMatchObject({ structuredContent: { messages: expect.arrayContaining([expect.objectContaining({ message_id: resultId })]) } });
+    expect(await call(parent, 'read_message', { message_id: resultId })).toMatchObject({ structuredContent: { message: { content: 'The check passed.' } } });
+    expect(await call(parent, 'seal_batch', { batch_id, request_id: 'seal-review' })).toMatchObject({ structuredContent: { result: { sealed: true } } });
+    expect(await call(parent, 'read_batch', { batch_id })).toMatchObject({ structuredContent: { batch_id, sealed: true } });
+    getDb().prepare("UPDATE sessions SET status='completed' WHERE id=?").run(tab_id);
+    getDb().prepare("INSERT INTO user_ui_state(user_id,key,value) VALUES(?,'project:p',?) ON CONFLICT(user_id,key) DO UPDATE SET value=excluded.value")
+      .run(owner, JSON.stringify({ terminalInstances: [{ id: tab_id }] }));
+    expect(await call(parent, 'close', { tab_id, request_id: 'close-child', reviewed_result_id: resultId }))
+      .toMatchObject({ structuredContent: { result: { status: 'closed', history_status: 'retained' } } });
+    expect(manager.getSession(tab_id)).toBeTruthy();
+  } finally { await clients.close(); }
 });
 
 it('writes project and platform knowledge immediately and exposes the source tab’s saved diffs', async () => {
@@ -346,7 +438,7 @@ it.each(['claude', 'codex'])('requires internal handoffs for direct input to a %
   expect(handoff.json().result.results[0].status).toBe('submitted');
   expect(submit).toHaveBeenCalledTimes(1);
   expect(agentDocsLaunch(manager.getSession(child)!)?.instructions).toContain('Route questions and requests for approval to your parent tab');
-  expect(submit.mock.calls[0][1]).toMatch(/child_tab=You are a child Agent\. Read .*agent-docs\/SKILL\.md before working/);
+  expect(submit.mock.calls[0][1]).toMatch(/child_tab=You are a child Agent\. Use the platform agents MCP tool.*agent-docs\/SKILL\.md/);
   const handed = handoff.json().result.results[0];
   const visible = linkConversationInputs(child, native, [{ id: 'echo', role: 'user', text: submit.mock.calls[0][1],
     timestamp: null, client_id: handed.message_id }]);
@@ -435,7 +527,8 @@ it('publishes independent completion, escalation and both delivery modes in the 
   };
 
   const entry = await read('SKILL.md');
-  expect(entry).toContain('只有需要确认当前身份、父标签、协作权限或限制时才查 `capabilities`');
+  expect(entry).toContain('才查 `agents.whoami` 或 `capabilities`');
+  expect(entry).toContain('references/mcp.md');
   expect(entry).toMatch(/查看标签页或子 Agent 进展.*read-tab.*#读取进展/);
   expect(entry).toMatch(/查项目、会话或定时任务.*#常用平台接口/);
   expect(entry).toContain('scripts/platform_api.py search-api');
@@ -454,6 +547,10 @@ it('publishes independent completion, escalation and both delivery modes in the 
   const batches = await read('references/batches.md');
   expect(batches).toContain('"after_current_turn":true');
   expect(batches).toMatch(/完成并验证整项委派后.*一次 `result` 回传/);
+
+  const mcp = await read('references/mcp.md');
+  expect(mcp).toContain('关闭保留对话记录');
+  expect(mcp).toMatch(/## history\s+`search` 查当前标签页归档/);
 });
 
 it('publishes the Codex child dispatch ceiling and standard speed in the built-in skill', async () => {

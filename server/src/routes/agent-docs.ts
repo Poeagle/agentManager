@@ -445,7 +445,7 @@ export async function relayChildAgentAttention(app: Parameters<typeof platformAp
   await withOrderedDelivery(parent.id, async () => {
     const target = ownedTab(scope, parent.id), targetNative = target && nativeConversationId(target);
     if (!target || !targetNative || !agentDocsAllowed(target, 'write') || deliveryBlocked(target, target.id)) return;
-    const wake = `子 Agent 有待协调事项。用 agent-docs 的 read-message ${id} 查看详情，按协作协议处理。`;
+    const wake = `子 Agent 有待协调事项。用 agents 的 read_message 读取 message_id=${id}，按协作协议处理。MCP 未加载时用 agent-docs 的 read-message。`;
     const receipt = await submitHandoff(app, { targetId: target.id, userId: scope.userId, clientId: id, label, native: targetNative,
       text: handoffText(child.id, id, wake, task?.id, !!target.parent_session_id), environment: target.agent_environment_id || 'native' });
     if (receipt.status === 'submitted' || receipt.status === 'queued')
@@ -541,7 +541,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
     const scopes = new WeakMap<FastifyRequest, Scope>();
     const readScope = (req: FastifyRequest) => scopes.get(req)!;
     registerAgentKnowledgeRoutes(scoped, readScope);
-    registerAgentDocsMcp(scoped, req => readScope(req).projectId);
+    registerAgentDocsMcp(scoped);
     let apiSearch: ReturnType<typeof buildAgentDocsApiSearch>;
     scoped.addHook('onReady', async () => { apiSearch = buildAgentDocsApiSearch(scoped); });
 

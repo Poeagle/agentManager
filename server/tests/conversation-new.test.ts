@@ -70,7 +70,7 @@ describe('fresh conversation in the same tab',()=>{
    const current = getSession('new-test')!;
    expect(current).toMatchObject({id:'new-test',project_id:'new-project',codex_session_id:replaces?defaultFresh:native});
    expect((await sessionPlatformTools(current)).platformToolInstructions).toContain(identity);
-   expect((await sessionPlatformTools(current)).platformToolInstructions).toContain('read-tab-memory');
+   expect((await sessionPlatformTools(current)).platformToolInstructions).toContain('history for this tab’s archived messages');
    expect((await listTabConversationMemory('new-test',{limit:10})).messages.map(message=>message.text)).toEqual(['归档问题','归档答复']);
    if (replaces) expect(vi.mocked(prepareFreshCodexConversation).mock.calls[0][6]).toContain(identity);
    if (operation === 'reload') expect(configureStreamingPlatformSkills).toHaveBeenCalledWith(native,expect.stringContaining(identity));
@@ -156,6 +156,13 @@ describe('fresh conversation in the same tab',()=>{
    expect((await memory('/'+regex.json().messages[0].id)).json()).toMatchObject({text:'已完成焦点回归。',next_offset:null});
    expect((await memory('?tab_id=unrelated')).statusCode).toBe(400);
    expect((await app.inject({url:'/api/agent-docs/memory'})).statusCode).toBe(401);
+   const historyTool=async(args:Record<string,unknown>)=>(await app.inject({method:'POST',url:'/api/agent-docs/mcp',
+    headers:{authorization:'Bearer '+credentials,accept:'application/json, text/event-stream'},
+    payload:{jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'history',arguments:args}}})).json().result;
+   expect((await historyTool({action:'search',query:'焦点',limit:1})).structuredContent).toEqual(keyword);
+   expect((await historyTool({action:'read',message_id:regex.json().messages[0].id})).structuredContent)
+    .toMatchObject({text:'已完成焦点回归。',next_offset:null});
+   expect(await historyTool({action:'search',regex:'['})).toMatchObject({isError:true,structuredContent:{status_code:422}});
    expect(releaseCodexConversation).toHaveBeenCalledWith(native);
    const worker=vi.mocked(fork).mock.results[0].value as any;
    expect(worker.send).toHaveBeenCalledWith(expect.objectContaining({resumeSessionId:defaultFresh}));

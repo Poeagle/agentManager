@@ -7,20 +7,20 @@ description: 按任务直达 Agent Manager 的协作、项目、会话、定时�
 
 ## 快速路由
 
-表中有对应任务时，直接走该行。已有可信的目标 ID 时，从对应的操作开始。只有需要确认当前身份、父标签、协作权限或限制时才查 `capabilities`。命令在本 Skill 目录下运行，客户端自动使用标签页凭据。
+已加载平台 MCP 时直接调用 [MCP 工具](references/mcp.md)，下表说明工作流和 Python 备用命令。已有可信的目标 ID 时，从对应操作开始。只有需要核对身份、父标签或权限限制时才查 `agents.whoami` 或 `capabilities`。备用命令在本 Skill 目录下运行，客户端自动使用标签页凭据。
 
 | 用户要做的事 | 直接使用 |
 |---|---|
 | 委派、复用或新建子 Agent | [派工与验收](references/collaboration.md#派工与验收)。先用 `list-tabs --children --include-ended` 核查直属子标签，再用 `send-message` 或 `create-tab`。 |
 | 查看标签页或子 Agent 进展 | 已知 ID 用 [`read-tab`](references/tabs.md#读取进展)。按名称定位先用 [`list-tabs`](references/tabs.md#查找现有标签页)。 |
 | 回查当前标签页以往的对话 | 用 [`read-tab-memory`](references/memory.md) 按需搜索，随后读取相关消息。 |
-| 查找项目或平台经验，保存已验证的经验 | 共享记忆搜索优先用已加载的 MCP `memory` 工具。其他操作见[共享知识](references/knowledge.md)。 |
+| 查找项目或平台经验，保存已验证的经验 | 用 `memory` 搜索、读取或更新可复用的经验。保存规则见[共享知识](references/knowledge.md)。 |
 | 读来信、回传、核对提交结果 | 按需选 [`inbox`、`read-message`、`send-message` 或 `operation`](references/messages.md)。 |
 | 多项并行派工、收齐结果 | [批次指引](references/batches.md)。使用 `open-batch`、`seal-batch`、`read-batch`。 |
 | 调整子标签模型、推理强度或 Fast | [原地更新](references/allocation.md#已有子标签页)。先读 `tab-controls`，再按返回选项执行 `update-tab-controls`。 |
 | 停止或关闭子标签 | [停止当前轮](references/tabs.md#继续原会话)或[验收后关闭](references/tabs.md#验收后关闭)。 |
 | 查项目、会话或定时任务 | [常用平台接口](references/access.md#常用平台接口)。按已有 ID 跳过列表，按需查单个接口契约。 |
-| 查看或读取可用的 Skill | [Skill 入口](references/access.md#查找和读取-skill)。 |
+| 查看、读取或维护共享 Skill | 用 `skill` 浏览、读取和管理共享 Skill。[操作参数](references/mcp.md#skill)。 |
 | 查询当前身份、父级、权限或重试条件 | [平台身份与 API](references/access.md)。 |
 
 ## 搜索 API

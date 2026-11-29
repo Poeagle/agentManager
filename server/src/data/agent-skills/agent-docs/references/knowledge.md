@@ -4,7 +4,7 @@
 
 ## 快速查找
 
-受管 Claude 和支持线程配置的 Codex 会话启动时连接平台 MCP。模型工具列表有 `memory` 时，可用 `{"action":"search","query":"部署约定","scope":"project","limit":5}` 直接查已发布的记忆摘要。省略范围时先返回本项目，再返回平台记忆。工具列表未加载时用 `find-knowledge --kind memory`。读取正文、保存以及 Skill 操作使用下面的命令。
+受管会话已加载 MCP 时，使用 [`memory` 和 `skill`](mcp.md)。搜索时省略范围会先返回本项目，再返回平台条目。未加载 MCP 时可以使用以下 Python 命令。
 
 先按当前任务的动作和对象搜索，已知条目 ID 可直接读取。搜索默认优先显示项目结果，并返回作用域、类型、ID、用途和当前版本。
 

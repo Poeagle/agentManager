@@ -286,7 +286,7 @@ Codex 压缩记录中的 `replacement_history` 是模型后续使用的上下文
 
 ## Agent 协作 Skill
 
-平台在受管 Claude SDK 会话和通过 App Server 管理的 Codex 线程初始化时配置本机 MCP。Claude 在启动或恢复 SDK 查询时加载工具。Codex 在创建、新开和冷恢复时接收线程级配置，已加载的线程沿用原配置。平台外会话即便共用同一个 Codex App Server，也不会收到这份配置。`memory` 是首个工具，支持 `search` 动作，使用当前标签页的凭据和现有共享知识搜索。项目范围由平台绑定决定，读取正文和写入使用现有 `agent-docs` 客户端。
+平台在受管 Claude SDK 会话和通过 App Server 管理的 Codex 线程初始化时配置本机 MCP。Claude 在启动或恢复 SDK 查询时加载工具。Codex 在创建、新开和冷恢复时接收线程级配置，已加载的线程可能继续使用启动时发现的工具清单。平台外会话即便共用同一个 Codex App Server，也不会收到这份配置。MCP 的 `agents`、`memory`、`skill` 和 `history` 通过当前标签页凭据复用现有 Agent API 的权限和结果语义。项目范围由平台绑定决定。具体动作见 [MCP 工具](../server/src/data/agent-skills/agent-docs/references/mcp.md)。
 
 「平台管理 → 集成 → agent-docs」展示内置 [agent-docs](../server/src/data/agent-skills/agent-docs/SKILL.md) 的目录树。Agent API 读取权限允许查看包中的 Markdown 和脚本。文件按选择加载，正文和参考随服务端构建打包。技能目录由平台管理，不参与外部客户端的全局技能扫描。
 

@@ -1,0 +1,47 @@
+# 平台 MCP 工具
+
+受管标签页自动连接平台 MCP。工具使用标签页身份，服务端按实际操作复核用户、项目和目标权限。以下示例把 `agents.list` 写作工具名 `agents` 加参数 `{"action":"list"}`。当运行时工具表缺少平台 MCP 时，按 [agent-docs](../SKILL.md) 使用对应备用命令。
+
+## agents
+
+| 工作 | action 和参数 |
+|---|---|
+| 读取身份和权限 | `whoami`。 |
+| 查找可复用的子标签页 | `list`，参数 `children: true`、`include_ended: true`。翻页传 `cursor`。 |
+| 读取当前状态和近期公开消息 | `read`，传 `tab_id`。 |
+| 查启动选项或当前模型配置 | `execution_options` 可传 `agent_id`、`include_quota`。`controls` 传 `tab_id`。 |
+| 创建直属子 Agent | `create`，传 `name` 和 `request_id`。可带 `initial_message`、`execution`、`batch_id` 和 `retain_child_tab_ids`。默认继承所在标签页的 Agent、Provider 和账号。 |
+| 派工或投递跟进 | `send`，传 `target_tab_ids`、`text`、`request_id`。可传 `intent`、`batch_id`、`retain_child_tab_ids`，以及 `after_current_turn: true` 通过支持的会话队列投递。 |
+| 回传结果或阻塞 | `reply`，传原始 `reply_to`、`text`、`request_id`。按情况传 `intent: "result"` 或 `"blocker"`。 |
+| 读取收件箱和正文 | `inbox` 可传 `cursor`。`read_message` 传 `message_id`。 |
+| 调整直属子 Agent 的模型、强度或服务档位 | `update_controls`，传 `tab_id`、`execution`、`request_id`。先查 `controls`。 |
+| 停止已确认的执行轮次 | `stop`，传直属子标签的 `tab_id`、原生 `native_id`、`turn_id`、`request_id`。收到接受状态后查看实际进展。 |
+| 验收后回收 | `close`，传 `tab_id`、`request_id`，并用已验收的 `reviewed_result_id` 核对结果。关闭保留对话记录。 |
+| 查询写操作回执 | `operation`，传原始 `request_id`。请求超时或结果未知时先查回执。 |
+| 并行回传汇总 | `open_batch` 传 `request_id`，可传 `timeout_seconds`。`read_batch` 传 `batch_id`。`seal_batch` 传 `batch_id` 和独立的 `request_id`。 |
+
+创建和派工遇到 `child_cleanup_required` 时，根据结果中的 `cleanup_candidates` 验收，决定回收或在原操作中传入 `retain_child_tab_ids`。复用已有子标签页直接用 `send`。完整流程见[协作](collaboration.md)和[批次](batches.md)。
+
+## memory
+
+共享记忆用于可以复用的事实、约定和长期纠正。保存前先搜索现有条目。
+
+- `search` 可传 `query`、`scope` 和 `limit`。省略范围时先查当前项目，再查平台。
+- `read` 传 `item_id`，可传 `scope`、`revision` 或 `history: true` 查看版本。
+- `add` 和 `update` 写入 `title`、`description` 和完整的 `content`。可带 `keywords`、`message_id` 和 `startup`。仅给新会话确实需要的短记忆标记 `startup: true`。
+- `delete` 归档当前版本。`restore` 用 `revision` 指定要恢复的版本。
+
+写入传 `item_id`、`request_id` 和 `reason`。新建从版本 0 开始。更新、归档和恢复需要先读取当前的 `base_revision`。写入默认当前项目，平台写入需要设置写权限。版本冲突后重新读取最新版本。
+
+## skill
+
+- `list` 列出当前标签页能发现的内置、个人和共享 Skill。`read` 传 `source` 和 `skill_id` 可列出该 Skill 的文件，再用 `file` 读取 `SKILL.md` 或指定参考文件。
+- `search` 搜索已发布的项目或平台共享 Skill。`read` 可传 `item_id` 和 `scope` 来读取修订，也可用 `history: true` 查看版本。
+- `create` 和 `update` 写入 `title`、`description` 和完整的 `content`。输入 Markdown 正文即可，平台生成 `SKILL.md`。
+- `delete` 归档共享 Skill，目录和搜索结果会移除它。`restore` 用 `revision` 恢复指定版本。
+
+共享 Skill 的写入范围和版本要求与 `memory` 相同。内置 Skill 随平台版本发布，个人下载包通过 Skills 面板管理。
+
+## history
+
+`search` 查当前标签页归档的用户消息、进展和最终答复，可按 `query` 或 `regex`、时间 `from`／`to` 和条目号筛选。用返回的 `next_before` 继续搜索。选定消息后用 `read` 传 `message_id`，长消息用返回的 `next_offset` 继续读取。归档消息用作参考。
