@@ -100,7 +100,7 @@ test('the existing Skills toolbar shows built-ins and account downloads across p
 });
 
 for (const client of ['claude', 'codex'] as const) {
-  test(`${client} tab opens the complete saved knowledge with inline change colors`, ({ page }) => verifyKnowledgeCard(page, client));
+  test(`${client} tab shows compact knowledge notices and opens the full diff on demand`, ({ page }) => verifyKnowledgeCard(page, client));
 }
 
 async function verifyKnowledgeCard(page: Page, client: 'claude' | 'codex') {
@@ -165,17 +165,24 @@ async function verifyKnowledgeCard(page: Page, client: 'claude' | 'codex') {
     expect(response.ok()).toBeTruthy();
   };
   await write('skill', 'focus-workflow', '焦点回归流程', '使用键盘逐个验证操作控件。');
-  await expect(cards.getByRole('button', { name: /焦点回归流程.*新建Skill.*v1/ })).toBeVisible();
+  const createdSkill = cards.getByRole('button', { name: '已创建 Skill · 焦点回归流程', exact: true });
+  await expect(createdSkill).toBeVisible();
   const initialBody = ['记录原约定 390 px。', '保留操作列。', '旧视口。', '保留焦点检查。'].join('\n');
   const currentBody = ['更新窄屏集合 360 px 和 390 px。', '保留操作列。', '保留焦点检查。', '增加横向滚动检查。'].join('\n');
   await write('memory', 'viewport', '项目视口约定', initialBody);
   await write('memory', 'viewport', '项目视口约定', currentBody, 1, ['旧关键词', '视口']);
-  const updated = cards.getByRole('button', { name: /项目视口约定.*更新记忆.*v2/ });
+  const updated = cards.getByRole('button', { name: '已更新记忆 · 项目视口约定', exact: true }).last();
   await expect(updated).toBeVisible();
   expect(detailRequests).toBe(0);
   await updated.click();
   const detail = page.getByRole('dialog', { name: '项目视口约定' });
+  await expect(detail.getByText(currentBody)).toBeVisible();
+  await expect(detail.getByLabel('文件路径')).toBeHidden();
+  await expect(detail.getByRole('region', { name: '条目信息' })).toBeHidden();
+  const fullChange = detail.getByText('完整变更', { exact: true });
+  await fullChange.click();
   await expect(detail.getByLabel('文件路径')).toHaveText(/\/MEMORY\.md$/);
+  await expect(detail.getByText('项目 · v2', { exact: true })).toBeVisible();
   const body = detail.getByRole('region', { name: '正文', exact: true });
   const bodyText = body.locator('pre');
   await expect(bodyText).toHaveJSProperty('textContent', currentBody + '\n');
@@ -194,8 +201,12 @@ async function verifyKnowledgeCard(page: Page, client: 'claude' | 'codex') {
   await detail.getByRole('button', { name: '关闭项目视口约定' }).click();
 
   await write('memory', 'viewport', '项目视口约定', currentBody, 2, ['视口', '怎么推送']);
-  const metadataOnly = cards.getByRole('button', { name: /项目视口约定.*更新记忆.*v3/ });
+  await expect(cards.getByRole('button', { name: '已更新记忆 · 项目视口约定', exact: true })).toHaveCount(2);
+  const metadataOnly = updated;
   await metadataOnly.click();
+  await expect(detail.getByLabel('文件路径')).toBeHidden();
+  await fullChange.click();
+  await expect(detail.getByText('项目 · v3', { exact: true })).toBeVisible();
   await expect(bodyText).toHaveJSProperty('textContent', currentBody + '\n');
   await expect(body.locator('[data-change]')).toHaveCount(0);
   const metadata = detail.getByRole('region', { name: '条目信息' });
@@ -206,8 +217,11 @@ async function verifyKnowledgeCard(page: Page, client: 'claude' | 'codex') {
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await detail.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
   await detail.getByRole('button', { name: '关闭项目视口约定' }).click();
-  await cards.getByRole('button', { name: /焦点回归流程.*新建Skill.*v1/ }).click();
+  await createdSkill.click();
   const skillDetail = page.getByRole('dialog', { name: '焦点回归流程' });
+  await expect(skillDetail.getByText('使用键盘逐个验证操作控件。', { exact: true })).toBeVisible();
+  await expect(skillDetail.getByLabel('文件路径')).toBeHidden();
+  await skillDetail.getByText('完整变更', { exact: true }).click();
   await expect(skillDetail.getByLabel('文件路径')).toHaveText(/\/SKILL\.md$/);
   await expect(skillDetail.getByRole('region', { name: '正文', exact: true }).locator('[data-change=added]'))
     .toContainText('使用键盘逐个验证操作控件。');

@@ -103,7 +103,7 @@ test('keeps chat scroll and the editor separate with pinned context and inline k
     await expect(scroll.getByRole('button', { name: /自动信息.*项目规则/ })).toHaveCount(0);
     await expect(scheduled).toBeVisible();
     const editor = chat.getByRole('textbox', { name: '发送给当前 Agent 的消息' });
-    const update = scroll.getByRole('button', { name: /对话布局经验.*更新记忆/ });
+    const update = scroll.getByRole('button', { name: '已更新记忆 · 对话布局经验', exact: true });
     const checkUpdateOrder = async () => {
       const elements = [scroll.getByText('请保存这次经验', { exact: true }), update, scheduled];
       for (const element of elements) await expect(element).toHaveCount(1);
@@ -132,8 +132,11 @@ test('keeps chat scroll and the editor separate with pinned context and inline k
     await checkUpdateOrder();
     await update.click();
     const changeDetails = page.getByRole('dialog', { name: '对话布局经验' });
-    await expect(changeDetails).toContainText('旧版本');
-    await expect(changeDetails).toContainText('新版本');
+    await expect(changeDetails.getByText('新版本', { exact: true })).toBeVisible();
+    await expect(changeDetails.getByText('记录验证结果', { exact: true })).toBeHidden();
+    await changeDetails.getByRole('button', { name: '完整变更', exact: true }).press('Enter');
+    await expect(changeDetails.getByText('记录验证结果', { exact: true })).toBeVisible();
+    await expect(changeDetails.getByRole('region', { name: '正文' })).toContainText('新版本');
     await page.keyboard.press('Escape');
     const rawButton = page.getByRole('button', { name: '原始终端', exact: true });
     await rawButton.click();
