@@ -13,7 +13,7 @@ import { readSharedSkillPackage } from '../services/platform-skills.js';
 import { sendSkillPackageResult } from './skills.js';
 
 import { knowledgeChangeFields, knowledgeKind as kind, knowledgePageSize, knowledgeScope, knowledgeWriteFields,
-  positiveDecimal, positiveRevision as revision, searchText, tabId as safeId } from './agent-docs-inputs.js';
+  positiveDecimal, positiveRevision as revision, searchText, searchTextOrEmpty, tabId as safeId } from './agent-docs-inputs.js';
 
 const draftId = z.string().regex(/^[a-f0-9]{32}$/);
 const selector = { scope: knowledgeScope.default('project'), project_id: safeId.optional() };
@@ -30,7 +30,7 @@ const fileQuery = { file: z.string().max(500).optional(), download: z.literal('1
 const agentDetail = z.object({ revision: revisionQuery, history: z.literal('1').optional() }).strict();
 const changeParams = itemParams.extend({ tabId: safeId, scope: selector.scope, revision: revisionQuery });
 const abilityQuery = z.object({ scope: knowledgeScope.optional(), ...browse,
-  limit: browse.limit.default(5) }).strict();
+  q: searchTextOrEmpty.optional(), limit: browse.limit.default(5) }).strict();
 const changeBase = { ...knowledgeChangeFields, kind };
 const writeFields = { ...knowledgeWriteFields, keywords: knowledgeWriteFields.keywords.default([]), startup: knowledgeWriteFields.startup.default(false) };
 const change = z.discriminatedUnion('operation', [

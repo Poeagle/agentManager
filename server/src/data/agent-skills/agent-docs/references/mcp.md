@@ -2,6 +2,15 @@
 
 受管标签页自动连接平台 MCP。从运行时工具表按动作和参数直接调用。工具使用标签页身份，服务端按实际操作复核用户、项目和目标权限。以下示例把 `agents.list` 写作工具名 `agents` 加参数 `{"action":"list"}`。工具或动作不可用时按 [agent-docs](../SKILL.md) 使用对应备用命令或查找其他已发布的 API。
 
+| Tool | First call | Next call |
+|---|---|---|
+| `agents` | `{"action":"list"}` finds accessible tabs. | `read` with the returned `tab_id` checks progress. |
+| `memory` | `{"action":"search","scope":"project"}` lists recent project memories. | `read` with the returned `scope` and `id` as `item_id`. |
+| `skill` | `{"action":"list"}` lists available Skills. | `read` with the returned `source` and `id` as `skill_id`, plus `"file":"SKILL.md"`. |
+| `history` | `{"action":"search","limit":5}` lists recent archived previews in this tab. | `read` with the returned `id` as `message_id`. |
+
+Omit `query` for an overview. A blank keyword has the same effect. A successful keyword search with no matches differs from a validation, permission, or connection error.
+
 ## agents
 
 | 工作 | action 和参数 |
@@ -28,7 +37,7 @@
 
 共享记忆用于可以复用的事实、约定和长期纠正。保存前先搜索现有条目。
 
-- `search` 可传 `query`、`scope` 和 `limit`。盘点本项目的重要记忆时，用 `scope: "project"` 并省略 `query`，再按需读取条目。查具体主题时用关键词。关键词结果为空仅说明没有匹配条目。省略范围时先查当前项目，再查平台。
+- `search` 可传 `query`、`scope` 和 `limit`。省略范围时先返回当前项目，再返回平台条目，合计默认最多 5 条。
 - `read` 传 `item_id`，可传 `scope`。具备写权限时可用 `history: true` 读取当前元数据，包括已归档条目。
 - `add` 和 `update` 写入 `title`、`description` 和完整的 `content`。可带 `keywords`、`message_id` 和 `startup`。仅给新会话确实需要的短记忆标记 `startup: true`。
 - `delete` 归档当前条目。`restore` 的 `revision` 和 `base_revision` 都使用归档后的当前变更编号。

@@ -58,7 +58,8 @@ const sealBatch = z.object({ request_id: tabId }).strict();
 
 export const collaborationInputs = { create, updateTabControls, deleteTab, stopChildTurn, send, openBatch, sealBatch, batchTimeout };
 
-export const searchText = z.string().trim().min(1).max(160);
+export const searchTextOrEmpty = z.string().trim().max(160);
+export const searchText = searchTextOrEmpty.min(1);
 export const memoryId = z.string().regex(/^[1-9]\d{0,9}-[a-f0-9]{32}$/);
 export const positiveDecimal = /^[1-9]\d{0,8}$/;
 export const positiveRevision = z.number().int().min(1).max(999999999);
@@ -68,7 +69,7 @@ export const archiveOffset = z.number().int().min(0).max(999999999);
 const archiveDate = z.union([z.iso.date(), z.iso.datetime({ offset: true })]);
 export const archiveSearchFields = {
   before: memoryId.optional(),
-  q: searchText.optional(),
+  q: searchTextOrEmpty.optional(),
   regex: z.string().min(1).max(160).optional(),
   from: archiveDate.optional(),
   to: archiveDate.optional(),

@@ -6,9 +6,10 @@
 
 受管会话已加载 MCP 时，使用 [`memory` 和 `skill`](mcp.md)。搜索时省略范围会先返回本项目，再返回平台条目。未加载 MCP 时可以使用以下 Python 命令。
 
-先按当前任务的动作和对象搜索，已知条目 ID 可直接读取。搜索默认优先显示项目结果，并返回作用域、类型、ID、用途和并发校验用的当前 `revision`。
+盘点本项目记忆时省略关键字。查具体主题时使用动作和对象作为关键字。已知条目 ID 时可直接读取。列表返回作用域、类型、ID、用途和当前 `revision`。
 
 ```sh
+python3 scripts/platform_api.py find-knowledge --scope project --kind memory
 python3 scripts/platform_api.py find-knowledge "表格 列宽" --kind skill --limit 3
 python3 scripts/platform_api.py read-knowledge project skill ui-table-layout
 python3 scripts/platform_api.py find-knowledge "窄屏" --scope project --kind memory

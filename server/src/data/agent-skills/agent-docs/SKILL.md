@@ -1,6 +1,6 @@
 ---
 name: agent-docs
-description: MCP 未覆盖或不可用时，查找 Agent Manager 的项目、会话和定时任务等已发布 API，或使用协作、共享记忆、Skills 和历史的备用命令。
+description: On-demand reference for AgentManager MCP tools. Find fallback commands or published APIs when a needed action is unavailable.
 ---
 
 # Agent Manager 使用说明
@@ -12,9 +12,9 @@ description: MCP 未覆盖或不可用时，查找 Agent Manager 的项目、会
 | 用户要做的事 | 直接使用 |
 |---|---|
 | 委派、复用或新建子 Agent | [派工与验收](references/collaboration.md#派工与验收)。先用 `list-tabs --children --include-ended` 核查直属子标签，再用 `send-message` 或 `create-tab`。 |
-| 查看标签页或子 Agent 进展 | 已知 ID 用 [`read-tab`](references/tabs.md#读取进展)。按名称定位先用 [`list-tabs`](references/tabs.md#查找现有标签页)。 |
-| 回查当前标签页以往的对话 | 用 [`read-tab-memory`](references/memory.md) 按需搜索，随后读取相关消息。 |
-| 查找项目或平台经验，保存已验证的经验 | 用 `memory` 搜索、读取或更新可复用的经验。保存规则见[共享知识](references/knowledge.md)。 |
+| 查看标签页或子 Agent 进展 | `agents` 先 `list` 再按 `tab_id` 调 `read`。备用命令见 [`read-tab`](references/tabs.md#读取进展)。 |
+| 回查当前标签页以往的对话 | `history` 先 `search` 再按 `message_id` 调 `read`。备用命令见 [`read-tab-memory`](references/memory.md)。 |
+| 查看当前项目有哪些记忆 | `memory {"action":"search","scope":"project"}`。查具体主题才传 `query`。[共享知识](references/knowledge.md) |
 | 读来信、回传、核对提交结果 | 按需选 [`inbox`、`read-message`、`send-message` 或 `operation`](references/messages.md)。 |
 | 多项并行派工、收齐结果 | [批次指引](references/batches.md)。使用 `open-batch`、`seal-batch`、`read-batch`。 |
 | 调整子标签模型、推理强度或 Fast | [原地更新](references/allocation.md#已有子标签页)。先读 `tab-controls`，再按返回选项执行 `update-tab-controls`。 |

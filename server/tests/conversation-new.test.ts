@@ -225,6 +225,10 @@ describe('fresh conversation in the same tab',()=>{
    const historyTool=async(args:Record<string,unknown>)=>(await app.inject({method:'POST',url:'/api/agent-docs/mcp',
     headers:{authorization:'Bearer '+credentials,accept:'application/json, text/event-stream'},
     payload:{jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'history',arguments:args}}})).json().result;
+   const recent = (await historyTool({action:'search',limit:2})).structuredContent;
+   expect(recent.messages).toHaveLength(2);
+   expect((await historyTool({action:'search',query:' ',limit:2})).structuredContent).toEqual(recent);
+   expect((await memory('?q=&limit=2')).json()).toEqual(recent);
    expect((await historyTool({action:'search',query:'焦点',limit:1})).structuredContent).toEqual(keyword);
    expect((await historyTool({action:'read',message_id:regex.json().messages[0].id})).structuredContent)
     .toMatchObject({text:'已完成焦点回归。',next_offset:null});

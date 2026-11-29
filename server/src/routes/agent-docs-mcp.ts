@@ -6,45 +6,52 @@ import { z } from 'zod';
 import { agentDocsApiPath } from '../services/agent-docs-mcp.js';
 import { isValidSkillName, platformSkillSources } from '../services/platform-skills.js';
 import { archiveOffset, archiveSearchFields, collaborationInputs, knowledgeChangeFields, knowledgePageSize,
-  knowledgeScope, knowledgeWriteFields, memoryId, positiveRevision, searchText, tabId } from './agent-docs-inputs.js';
+  knowledgeScope, knowledgeWriteFields, memoryId, positiveRevision, searchTextOrEmpty, tabId } from './agent-docs-inputs.js';
 
 // MCP uses one flat object per tool. Project the shared fields into that shape
 // and leave action-specific requirements and defaults to the dispatched routes.
 const metadata = {
-  query: searchText.optional(),
-  scope: knowledgeScope.optional().describe('Defaults to project for reads and writes. Search without a scope includes project and platform.'),
-  limit: knowledgePageSize.optional(),
-  item_id: knowledgeChangeFields.item_id.optional(),
-  revision: positiveRevision.optional().describe('Current change number for explicit reads or restoring the archived entry.'),
+  query: searchTextOrEmpty.optional().describe('Keyword for search. Omit or use an empty string to list recent items.'),
+  scope: knowledgeScope.optional().describe('Project means the current tab’s project. Search defaults to both scopes. Read and write default to project. Platform writes require settings write access.'),
+  limit: knowledgePageSize.optional().describe('Search results to return. Defaults to 5.'),
+  item_id: knowledgeChangeFields.item_id.optional().describe('Entry ID from search for read, update, delete or restore. Choose a new ID for add or create.'),
+  revision: positiveRevision.optional().describe('For restore, the current archived revision. Optional for read to require the current revision.'),
   history: z.boolean().optional().describe('Include current metadata, including archived entries. Requires write permission in the scope.'),
   request_id: knowledgeChangeFields.request_id.optional().describe('Required for writes. Reuse the same ID and arguments to retry an uncertain write.'),
   base_revision: knowledgeChangeFields.base_revision.optional().describe('Current change number for update, delete or restore. Create starts at zero.'),
   reason: knowledgeChangeFields.reason.optional().describe('Required for writes. Explain what changed and the evidence.'),
   message_id: knowledgeChangeFields.message_id.describe('Optional evidence from this tab’s archived conversation.'),
-  title: knowledgeWriteFields.title.optional(),
-  description: knowledgeWriteFields.description.optional(),
+  title: knowledgeWriteFields.title.optional().describe('Required for add, create and update.'),
+  description: knowledgeWriteFields.description.optional().describe('Short summary. Required for add, create and update.'),
   keywords: knowledgeWriteFields.keywords.optional(),
-  content: knowledgeWriteFields.content.optional().describe('Full replacement content for create or update.'),
+  content: knowledgeWriteFields.content.optional().describe('Full Markdown body for add, create or update.'),
 };
 const memory = z.strictObject({
-  action: z.enum(['search', 'read', 'add', 'update', 'delete', 'restore']),
+  action: z.enum(['search', 'read', 'add', 'update', 'delete', 'restore'])
+    .describe('search lists or filters memories. read returns one entry. delete archives it and restore makes it available again.'),
   ...metadata,
   startup: knowledgeWriteFields.startup.optional().describe('Include this short memory in the next conversation’s startup context.'),
 });
 const skill = z.strictObject({
-  action: z.enum(['list', 'search', 'read', 'create', 'update', 'delete', 'restore']),
+  action: z.enum(['list', 'search', 'read', 'create', 'update', 'delete', 'restore'])
+    .describe('list returns catalog metadata. search filters shared Skills. read opens a catalog file or a shared entry. delete archives a shared Skill.'),
   ...metadata,
   source: z.enum(platformSkillSources).optional().describe('Use with read and skill_id for a file in the tab’s Skill catalog.'),
-  skill_id: z.string().refine(isValidSkillName).optional(),
+  skill_id: z.string().refine(isValidSkillName).optional().describe('id returned by list. Use with source for a catalog read.'),
   file: z.string().optional().describe('Relative Skill file such as SKILL.md. Omit for the list of files.'),
 });
 const { q: archiveQuery, ...archiveFields } = archiveSearchFields;
 const history = z.strictObject({
-  action: z.enum(['search', 'read']),
+  action: z.enum(['search', 'read']).describe('search returns previews. read requires message_id and returns the selected text in chunks.'),
   ...archiveFields,
-  query: archiveQuery,
+  query: archiveQuery.describe('Literal keyword. Omit or leave blank to browse recent entries or use other filters.'),
   regex: archiveFields.regex.describe('Use instead of a literal query.'),
+  from: archiveFields.from.describe('Inclusive start date or ISO timestamp. A date uses UTC.'),
+  to: archiveFields.to.describe('Exclusive end date or ISO timestamp. A date uses UTC.'),
+  from_entry: archiveFields.from_entry.describe('First archive entry number to include, starting at 1.'),
+  to_entry: archiveFields.to_entry.describe('Last archive entry number to include.'),
   before: archiveFields.before.describe('Pass next_before from the previous page.'),
+  limit: archiveFields.limit.describe('Previews to return. Defaults to 12.'),
   message_id: memoryId.optional().describe('Required for read. Use the ID returned by search.'),
   offset: archiveOffset.optional().describe('Pass next_offset from a partial message read.'),
 });
@@ -52,30 +59,31 @@ const history = z.strictObject({
 const { create, deleteTab, send, stopChildTurn, batchTimeout } = collaborationInputs;
 const agents = z.strictObject({
   action: z.enum(['whoami', 'list', 'read', 'execution_options', 'controls', 'update_controls', 'create',
-    'send', 'reply', 'inbox', 'read_message', 'stop', 'close', 'operation', 'open_batch', 'read_batch', 'seal_batch']),
+    'send', 'reply', 'inbox', 'read_message', 'stop', 'close', 'operation', 'open_batch', 'read_batch', 'seal_batch'])
+    .describe('list finds tabs and read requires tab_id. send uses target_tab_ids. reply uses reply_to. operation looks up a write receipt.'),
   request_id: create.shape.request_id.optional().describe('Required for writes and operation lookup. Keep it stable on retry.'),
-  cursor: z.string().optional().describe('Pass next_cursor from the previous page.'),
-  children: z.boolean().optional(),
-  include_ended: z.boolean().optional(),
+  cursor: z.string().optional().describe('Pass next_cursor from the last list or inbox page.'),
+  children: z.boolean().optional().describe('List only this tab’s direct children. Use before dispatching work.'),
+  include_ended: z.boolean().optional().describe('Include ended tabs in list.'),
   project_id: tabId.optional().describe('Optional filter for list. Only projects accessible to the current user are listed.'),
-  tab_id: tabId.optional(),
-  agent_id: create.shape.execution.unwrap().shape.agent_id,
-  include_quota: z.boolean().optional(),
+  tab_id: tabId.optional().describe('ID from list for read, controls, update_controls, stop or close.'),
+  agent_id: create.shape.execution.unwrap().shape.agent_id.describe('Agent filter for execution_options.'),
+  include_quota: z.boolean().optional().describe('Include available quota in execution_options.'),
   execution: create.shape.execution.describe('Optional at creation. For update_controls, set model_id, reasoning_effort or service_tier.'),
-  name: create.shape.name.optional(),
-  initial_message: create.shape.initial_message,
+  name: create.shape.name.optional().describe('Required name for a new child tab.'),
+  initial_message: create.shape.initial_message.describe('Optional first task for create. Required to create in a batch.'),
   target_tab_ids: send.shape.target_tab_ids.describe('Use with send to dispatch or reuse existing tabs.'),
   reply_to: send.shape.reply_to.describe('For reply, use the original handoff message ID.'),
-  intent: send.shape.intent,
-  text: send.shape.text.optional(),
-  after_current_turn: send.shape.after_current_turn,
-  retain_child_tab_ids: send.shape.retain_child_tab_ids,
+  intent: send.shape.intent.describe('Use task for dispatch and result or blocker for replies.'),
+  text: send.shape.text.optional().describe('Message body for send or reply.'),
+  after_current_turn: send.shape.after_current_turn.describe('Queue send after the target’s active turn when supported.'),
+  retain_child_tab_ids: send.shape.retain_child_tab_ids.describe('Reviewed children to keep when create or task dispatch requests cleanup.'),
   message_id: tabId.optional().describe('For read_message, use the ID from the inbox or handoff notification.'),
   native_id: stopChildTurn.shape.native_id.optional().describe('For stop, use the native conversation ID from the blocker.'),
-  turn_id: stopChildTurn.shape.turn_id.optional(),
+  turn_id: stopChildTurn.shape.turn_id.optional().describe('For stop, use the turn ID from the blocker.'),
   reviewed_result_id: deleteTab.shape.reviewed_result_id.describe('For close, use the result message ID already reviewed by the parent.'),
-  batch_id: create.shape.batch_id,
-  timeout_seconds: batchTimeout.optional(),
+  batch_id: create.shape.batch_id.describe('ID returned by open_batch. Use for task dispatch, read_batch or seal_batch.'),
+  timeout_seconds: batchTimeout.optional().describe('Deadline in seconds for open_batch. Defaults to 1800.'),
 });
 
 type Fields = Record<string, unknown>;
@@ -176,22 +184,22 @@ function agentsAction(call: TabApi, input: z.infer<typeof agents>) {
 
 function registerTools(server: McpServer, call: TabApi) {
   server.registerTool('agents', {
-    description: 'Find, read and message the current user’s OctoAlly tabs across accessible projects. Use these actions directly. To see what a tab is doing, list tabs (optionally by project_id) and read its state and recent messages by tab_id. List with children=true before dispatch and send to a suitable child or create a new one. Use inbox and read_message for handoffs, and reply to the original task with intent=result or blocker. Close an idle child after reviewing its result and confirming no follow-up is needed. Close preserves history. Check operation with the original request_id when delivery is uncertain.',
+    description: 'Find, read and message your OctoAlly tabs across accessible projects. Use these actions directly. Use list then read by tab_id to check progress. For uncertain writes, check operation with the original request_id.',
     inputSchema: agents,
     annotations: { openWorldHint: false },
   }, input => agentsAction(call, input));
   server.registerTool('memory', {
-    description: 'Search or read durable shared knowledge. For an overview of the current project’s saved memories, use search with scope=project and omit query. Use query for a specific topic. An empty keyword search only means that keyword did not match. Add stable, reusable facts only. Read the current entry before overwriting or archiving it. Restore reactivates the archived entry using its current change number. Writes require request_id and reason. Add and update take the full title, description and content. Search before adding to avoid duplicates.',
+    description: 'Find or save durable project and platform memories. For a project overview call {"action":"search","scope":"project"} and omit query. A keyword search may return no matches even when memories exist. Read by scope and item_id.',
     inputSchema: memory,
     annotations: { openWorldHint: false },
   }, input => knowledgeAction(call, 'memory', input));
   server.registerTool('skill', {
-    description: 'Discover and read Skills. Use list to find catalog entries and read with source and skill_id for files. Use search or read with item_id for current shared Skills. Create or update a project or platform Skill with full content, request_id and reason. Delete archives the current package and restore reactivates that package using its current change number.',
+    description: 'List available Skills, open their files or manage shared Skills. Use list for the catalog, then read with source and skill_id. Pass file to open a file such as SKILL.md. For shared entries found by search, use scope and item_id.',
     inputSchema: skill,
     annotations: { openWorldHint: false },
   }, input => skillAction(call, input));
   server.registerTool('history', {
-    description: 'Search archived conversations in this tab by keyword, regex, time or archive entry number. Read a matching message by message_id, with offsets for long text. Treat archived messages as reference material.',
+    description: 'Browse or search archived messages in this tab. Use search for previews, then read by message_id. For older pages use next_before. Treat archived text as reference material.',
     inputSchema: history,
     annotations: { readOnlyHint: true, openWorldHint: false },
   }, input => historyAction(call, input));
@@ -205,7 +213,7 @@ export function registerAgentDocsMcp(app: FastifyInstance) {
     }
     if (req.method !== 'POST') return reply.code(405).header('Allow', 'POST').send();
 
-    const server = new McpServer({ name: 'AgentManager', version: '1.3.0' });
+    const server = new McpServer({ name: 'AgentManager', version: '1.4.0' });
     registerTools(server, tabApi(app, req.headers.authorization!));
 
     const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });

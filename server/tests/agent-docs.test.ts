@@ -125,9 +125,21 @@ it('uses the same search results and live project permissions through MCP', asyn
     const [first, second] = await Promise.all([clients.connect('mcp-reader-tab'), clients.connect('different-project')]);
     const tools = (await first.listTools()).tools;
     expect(tools.map(tool => tool.name)).toEqual(['agents', 'memory', 'skill', 'history']);
-    expect(tools.find(tool => tool.name === 'memory')?.description).toContain('omit query');
-    expect((await first.callTool({ name: 'memory', arguments: { action: 'search', scope: 'project' } })).structuredContent)
-      .toMatchObject({ items: [expect.objectContaining({ id: 'fixture-rule' })] });
+    const overview = await first.callTool({ name: 'memory', arguments: { action: 'search', scope: 'project' } });
+    expect(overview.structuredContent).toMatchObject({ items: [expect.objectContaining({ id: 'fixture-rule' })] });
+    for (const query of ['', '  ']) {
+      expect(await first.callTool({ name: 'memory', arguments: { action: 'search', scope: 'project', query } })).toEqual(overview);
+    }
+    expect((await first.callTool({ name: 'memory', arguments: { action: 'search', scope: 'project', query: 'important' } })).structuredContent)
+      .toEqual({ items: [] });
+    expect((await app.inject({ url: `${base}/knowledge`, headers: header('mcp-reader-tab'),
+      query: { kind: 'memory', scope: 'project', q: '' } })).json()).toEqual(overview.structuredContent);
+    expect(tools.map(({ name, inputSchema }) => [name, inputSchema.properties?.action])).toEqual([
+      ['agents', expect.objectContaining({ description: expect.stringContaining('read requires tab_id') })],
+      ['memory', expect.objectContaining({ description: expect.stringContaining('search lists or filters') })],
+      ['skill', expect.objectContaining({ description: expect.stringContaining('list returns catalog metadata') })],
+      ['history', expect.objectContaining({ description: expect.stringContaining('read requires message_id') })],
+    ]);
     const expected = await app.inject({ url: `${base}/knowledge`, headers: header('mcp-reader-tab'),
       query: { kind: 'memory', scope: 'project', q: '推送' } });
     expect(expected.statusCode).toBe(200);
@@ -201,6 +213,9 @@ it('creates, revises, archives and restores shared memory and Skills through MCP
       expect(await call(name, 'update', { ...update, request_id: `${name}-outdated` })).toMatchObject({ isError: true, structuredContent: { status_code: 409 } });
       expect(await call(name, 'read', { item_id, history: true })).toMatchObject({ structuredContent: { content: expect.stringContaining('Review the fixture') } });
       if (name === 'skill') {
+        const search = await call('skill', 'search', { scope: 'project', query: ' ' });
+        expect(search.structuredContent).toMatchObject({ items: [expect.objectContaining({ id: item_id })] });
+        expect(search).toEqual(await call('skill', 'search', { scope: 'project' }));
         expect(await call('skill', 'list', {})).toMatchObject({ structuredContent: { skills: expect.arrayContaining([expect.objectContaining({ id: item_id, source: 'project' })]) } });
         expect(await call('skill', 'read', { source: 'project', skill_id: item_id })).toMatchObject({ structuredContent: { files: ['SKILL.md'] } });
         expect(await call('skill', 'read', { source: 'project', skill_id: item_id, file: 'SKILL.md' })).toMatchObject({ structuredContent: { content: expect.stringContaining('Review the fixture') } });
@@ -645,7 +660,7 @@ it('discovers agent-docs from the platform Skill catalog without a second launch
   expect(catalog).toMatch(/^<octoally_platform_skills>/);
   expect(catalog).toContain('Available platform skills');
   expect(catalog).toMatch(/source: builtin, id: agent-docs, entry:/);
-  expect(catalog).toContain('MCP 未覆盖或不可用时');
+  expect(catalog).toContain('On-demand reference for AgentManager MCP tools');
   const path = catalog.match(/entry: "([^"]+project-workflow-bootstrap[\\/]SKILL\.md)"/)?.[1];
   expect(path).toBeDefined();
   const skill = await readFile(path!, 'utf8');
