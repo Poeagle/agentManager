@@ -398,6 +398,17 @@ it('writes project and platform knowledge immediately and exposes the source tab
   expect(previous.content).toContain(item.content);
   await lifecycle('restore', 3, 1);
   expect((await app.inject({ url: skillUrl, headers: header('dev-two') })).json().content).toContain(item.content);
+  const fileEndpoint = 'GET /api/knowledge/items/skill/:id/files';
+  const browseEndpoint = 'GET /api/knowledge';
+  const catalogLookup = (query: string) => app.inject({ url: `${base}/apis?${query}`, headers: header('dev-two') });
+  const byKeyword = await catalogLookup(new URLSearchParams({ q: '查看共享 Skill 文件', method: 'GET' }).toString());
+  expect(byKeyword.json().endpoints).toContainEqual(expect.objectContaining({ endpoint_id: fileEndpoint, access: 'user' }));
+  for (const endpoint_id of [fileEndpoint, browseEndpoint]) {
+    const details = await catalogLookup(new URLSearchParams({ endpoint_id }).toString());
+    expect(details.json().endpoint).toMatchObject({ endpoint_id, access: 'user' });
+  }
+  expect((await app.inject({ url: directoryUrl + '?project_id=p', headers: header('dev-two') })).statusCode).toBe(403);
+
   const apiSearch = await app.inject({ url: `${base}/apis?q=${encodeURIComponent('学习 已验证')}`, headers: header('dev-two') });
   expect(apiSearch.json().endpoints).toEqual(expect.arrayContaining([
     expect.objectContaining({ endpoint_id: `POST ${base}/knowledge/:scope/revisions` }),

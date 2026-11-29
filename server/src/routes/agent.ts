@@ -117,7 +117,7 @@ export function validateExecuteRequest(value: unknown): { ok: true; request: Val
 export function getAgentApiContract() {
   return {
     name: 'AgentManager Agent API',
-    version:'3.61.0',
+    version:'3.61.1',
     updatedAt:'2026-11-29',
     scope: 'Supported external automation API for authentication, project discovery and management, session lifecycle/control, scheduled tasks, agent quota reads, and configured prompt enhancement. Internal dashboard, administration, filesystem, Git, settings, and UI-state routes are intentionally outside this contract.',
     description: 'Authenticated automation API for permitted AgentManager projects, sessions, scheduled tasks, and configured prompt enhancement. This response is the single source of truth used by the dashboard guide and its copyable prompt.',
@@ -608,7 +608,7 @@ export function getAgentApiContract() {
           title:{type:'string',required:false,description:'Required for write'},description:{type:'string',required:false,description:'Required for write'},keywords:{type:'string[]',required:false},
           content:{type:'Markdown',required:false,description:'Required for write'},startup:{type:'boolean',required:false},revision:{type:'integer',required:false,description:'Required for restore'}},
         response:{item:'Metadata for the saved revision'},errors:{401:'Invalid tab credential',403:'Insufficient rights',409:'Conflicting revision or request ID'}},
-      {category:'Shared knowledge',method:'GET',path:'/api/knowledge',description:'Browser-session API to browse project or platform knowledge. Filter by scope, project_id, kind and q. Page through matching items with limit and offset. Use preview=1 to include a bounded plain-text excerpt of each active item. Reports can_write, can_recover_drafts and can_promote.'},
+      {category:'Shared knowledge',method:'GET',path:'/api/knowledge',userPermission:['agent_api','read'] as const,description:'Browser-session API to browse project or platform knowledge. Filter by scope, project_id, kind and q. Page through matching items with limit and offset. Use preview=1 to include a bounded plain-text excerpt of each active item. Reports can_write, can_recover_drafts and can_promote.'},
       {category:'Shared knowledge',method:'GET',path:'/api/knowledge/tabs/:tabId/changes',description:'Read summaries of the most recent eight revisions written from the given tab. Browser session of the originating tab owner with current project access is required.'},
       {category:'Shared knowledge',method:'GET',path:'/api/knowledge/tabs/:tabId/changes/:scope/:kind/:id/:revision',
         description:'Compare a saved knowledge revision from its originating tab. Browser session of the originating tab owner with current project access is required.',
@@ -619,7 +619,7 @@ export function getAgentApiContract() {
         description:'Browser-session API to read an item by scope and project_id. Users with write access can select a revision and view version history.',
         response:{item:'Selected revision metadata',content:'Markdown or null for archived revisions',history:'Version history for users with write access',
           body_path:'Absolute server path to the selected revision’s Markdown file'}},
-      {category:'Shared knowledge',method:'GET',path:'/api/knowledge/items/skill/:id/files',
+      {category:'Shared knowledge',method:'GET',path:'/api/knowledge/items/skill/:id/files',userPermission:['agent_api','read'] as const,
         keywords:['共享 Skill 目录', '查看 Skill 文件', '历史版本文件'],
         description:'Browser-session API to browse the files of a shared Skill. Requires Agent API read and access to project_id for project scope. By default selects the current version. Selecting a revision requires the same write permission as viewing item history.',
         request:{scope:{type:'project | platform',required:false,description:'Defaults to project'},project_id:{type:'string',required:false,description:'Required for project scope'},

@@ -48,6 +48,9 @@ export function buildAgentDocsApiSearch(app: FastifyInstance) {
     if (path.startsWith('/api/agent-docs/') || /^\/api\/skills\/tab(?:\/|$)/.test(path)) {
       access = 'tab';
       grant = ['agent_api', method === 'GET' || path === agentDocsMcpPath ? 'read' : 'write'];
+    } else if ('userPermission' in definition && definition.userPermission) {
+      access = 'user';
+      grant = [...definition.userPermission];
     } else if (path === '/api/health') {
       access = 'public';
       grant = null;
