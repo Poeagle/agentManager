@@ -47,8 +47,10 @@ def parse_args():
     read_knowledge.add_argument("scope", choices=["project", "platform"])
     read_knowledge.add_argument("kind", choices=["memory", "skill"])
     read_knowledge.add_argument("item_id")
-    propose = commands.add_parser("propose-knowledge", help="Submit a shared knowledge proposal from JSON stdin")
-    propose.add_argument("--scope", choices=["project", "platform"], default="project")
+    read_knowledge.add_argument("--history", action="store_true")
+    read_knowledge.add_argument("--revision", type=int)
+    write = commands.add_parser("write-knowledge", help="Apply a shared knowledge change from JSON stdin")
+    write.add_argument("--scope", choices=["project", "platform"], default="project")
     tabs = commands.add_parser("list-tabs")
     tabs.add_argument("--cursor")
     tabs.add_argument("--include-ended", action="store_true")
@@ -142,6 +144,10 @@ def make_request(args):
         if not args.item_id or args.item_id in (".", ".."):
             raise ValueError("需要有效的知识条目标识")
         route = f"/knowledge/{args.scope}/{args.kind}/" + quote(args.item_id, safe="")
+        if args.history:
+            query["history"] = "1"
+        if args.revision is not None:
+            query["revision"] = args.revision
     elif command in ("list-tabs", "inbox"):
         route = "/tabs" if command == "list-tabs" else "/inbox"
         if args.cursor:
@@ -202,8 +208,8 @@ def make_request(args):
             raise ValueError("请求正文必须是 JSON 对象") from None
         if not isinstance(value, dict) or not isinstance(value.get("request_id"), str) or not value["request_id"].strip():
             raise ValueError("请求正文必须包含 request_id")
-        if command == "propose-knowledge":
-            return f"/knowledge/{args.scope}/proposals", "", body
+        if command == "write-knowledge":
+            return f"/knowledge/{args.scope}/revisions", "", body
         return {"create-tab": "/tabs", "send-message": "/messages", "open-batch": "/batches"}[command], "", body
     return route, urlencode(query), None
 

@@ -6,7 +6,7 @@
 |---|---|---|
 | 平台业务状态 | `agentmanager.db` | SQLite 保存用户、权限、项目登记、标签和原生会话绑定、任务、通知、配置和会话统计。`-wal` 和 `-shm` 由 SQLite 管理。 |
 | 标签页对话归档 | `tab-memory/<标签页 ID>/conversation.md` | 用户消息、Progress 和 Final 追加到同一个 Markdown 文件。`index.json` 保存时间、消息编号和增量位置。 |
-| 项目共享记忆与 Skill | `knowledge/projects/<项目 ID>/` | `memory/<版本标识>/MEMORY.md` 与 `skills/<版本标识>/SKILL.md` 保存提案和已发布版本。`index.json` 记录版本、来源与审核状态。 |
+| 项目共享记忆与 Skill | `knowledge/projects/<项目 ID>/` | `memory/<版本标识>/MEMORY.md` 与 `skills/<版本标识>/SKILL.md` 保存内容版本。`index.json` 记录版本、来源和变更回执，并保留旧版草稿记录。 |
 | 平台共享记忆与 Skill | `knowledge/platform/` | 同一 Markdown 和索引格式。平台发布后对所有项目的授权标签页可用。 |
 | 平台附件 | `attachments/` | 原始文件，按项目存放。部署可以用 `AGENTMANAGER_ATTACHMENTS_DIR` 指向独立存储。 |
 | 内置与下载 Skill | `platform-skills/` | `builtin/.claude/skills/` 和 `personal/<账号 ID>/.claude/skills/` 下的独立文件。 |

@@ -1,6 +1,7 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import websocket from '@fastify/websocket';
-import { readFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
@@ -27,7 +28,7 @@ import { createClaudeProvider } from '../src/services/agents/claude/providers.js
 import * as codexControls from '../src/services/agents/codex/controls.js';
 import { getAgent } from '../src/services/agents/index.js';
 import { linkConversationInputs } from '../src/services/conversation-input-links.js';
-import { broadcastEphemeral } from '../src/services/event-store.js';
+import { broadcastEphemeral, subscribe } from '../src/services/event-store.js';
 import type { AgentStreamFrame } from '../src/services/agents/events.js';
 import * as history from '../src/services/conversation-reader.js';
 import { SEND_GUARD_KEY } from '../src/services/send-guard-policy.js';
@@ -88,7 +89,7 @@ async function testApp() {
   return app.ready();
 }
 
-it('shares approved knowledge across Codex and Claude tabs while preserving project and reviewer boundaries', async () => {
+it('writes project and platform knowledge immediately and exposes the source tab’s saved diffs', async () => {
   const member = createUser({ username: 'learner', password: 'isolated-password' }).id;
   setProjectToolAccess({ projectId: 'p', userId: member, canSession: true, canTerminal: false,
     sessionClients: ['claude'], grantedBy: owner });
@@ -96,86 +97,123 @@ it('shares approved knowledge across Codex and Claude tabs while preserving proj
   const ownerCookie = `${sessionCookieName()}=${createSession(owner)}`;
   const memberCookie = `${sessionCookieName()}=${createSession(member)}`;
   const browse = (tabId: string, q: string) => app.inject({ url: `${base}/knowledge?q=${encodeURIComponent(q)}`, headers: header(tabId) });
-  const submit = (scope: string, payload: object, id = 'learner-tab') => app.inject({ method: 'POST',
-    url: `${base}/knowledge/${scope}/proposals`, payload, headers: header(id) });
-  const review = (id: string, cookie = ownerCookie, scope = 'project&project_id=p', decision = 'publish') => app.inject({ method: 'POST',
-    url: `/api/knowledge/proposals/${id}/review?scope=${scope}`, payload: { decision }, headers: { cookie } });
-
-  const draft = { operation: 'write', item_id: 'verify-table', kind: 'skill', base_revision: 0,
+  const write = (scope: string, payload: object, id = 'learner-tab') => app.inject({ method: 'POST',
+    url: `${base}/knowledge/${scope}/revisions`, payload, headers: header(id) });
+  const item = { operation: 'write', item_id: 'verify-table', kind: 'skill', base_revision: 0,
     request_id: 'skill-first', reason: 'Confirmed by isolated keyboard test', title: 'Keyboard table workflow',
     description: 'Verify keyboard interaction before release.', keywords: ['表格', '回归'], content: 'Use the fixture keyboard harness.' };
-  const created = await submit('project', draft);
-  expect(created.statusCode).toBe(200);
-  const { proposal } = created.json();
-  expect(proposal).toMatchObject({ status: 'pending', source: { project_id: 'p', tab_id: 'learner-tab' } });
-  expect((await submit('project', draft)).json().proposal.id).toBe(proposal.id);
-  expect((await submit('project', { ...draft, content: 'Changed request' })).statusCode).toBe(409);
-  expect((await submit('platform', draft)).statusCode).toBe(403);
-  expect((await browse('dev-two', '表格')).json().items).toEqual([]);
-  expect((await review(proposal.id, memberCookie)).statusCode).toBe(403);
-  const reviewURL = `/api/knowledge/proposals/${proposal.id}?scope=project&project_id=p`;
-  expect((await app.inject({ url: reviewURL, headers: { cookie: memberCookie } })).statusCode).toBe(403);
-  expect((await app.inject({ url: reviewURL, headers: { cookie: ownerCookie } })).json()).toMatchObject({
-    before: null, after: expect.stringContaining('Use the fixture keyboard harness.'),
+  const cardPath = '/api/knowledge/tabs/learner-tab/changes';
+  const cards = (path = cardPath, cookie = memberCookie) => app.inject({ url: path, headers: { cookie } });
+  const signals: string[] = [];
+  const off = subscribe(event => {
+    if (event.type === 'knowledge.changed' && event.session_id) signals.push(event.session_id);
   });
-  expect((await app.inject({ method: 'POST', url: reviewURL.replace('?', '/review?'), headers: header('dev-one'),
-    payload: { decision: 'publish' } })).statusCode).toBe(403);
-  expect((await review(proposal.id)).json().proposal).toMatchObject({ status: 'published', published_revision: 1 });
+  try {
+    const created = await write('project', item);
+    expect(created.statusCode).toBe(200);
+    expect(created.json().item).toMatchObject({ id: 'verify-table', revision: 1 });
+    expect(signals).toEqual(['learner-tab']);
+  } finally { off(); }
+  expect((await write('project', item)).json().item.revision).toBe(1);
+  expect((await write('project', { ...item, content: 'Changed request' })).statusCode).toBe(409);
+  expect((await write('platform', item)).statusCode).toBe(403);
+  expect((await app.inject({ method: 'POST', url: '/api/knowledge/revisions?project_id=q', payload: item,
+    headers: { cookie: memberCookie } })).statusCode).toBe(404);
   expect((await browse('dev-two', '表格 回归')).json().items).toEqual([expect.objectContaining({ id: 'verify-table', revision: 1 })]);
   expect((await browse('different-project', '表格')).json().items).toEqual([]);
   expect((await browse('dev-two', 'keyboard harness')).json().items).toEqual([]);
   expect((await app.inject({ url: `${base}/knowledge?scope=project&project_id=q`, headers: header('learner-tab') })).statusCode).toBe(400);
   const skillUrl = '/api/skills/tab/project/verify-table?file=SKILL.md';
-  expect((await app.inject({ url: skillUrl, headers: header('dev-two') })).json().content).toContain('Use the fixture keyboard harness.');
+  expect((await app.inject({ url: skillUrl, headers: header('dev-two') })).json().content).toContain(item.content);
   expect((await app.inject({ url: skillUrl, headers: header('different-project') })).statusCode).toBe(404);
-  expect(await readFile(join(dirname(config.dbPath), 'knowledge', 'projects', 'p', 'skills', proposal.id, 'SKILL.md'), 'utf8')).toContain('name: verify-table');
+  const savedId = createHash('sha256').update(JSON.stringify([member, item.request_id])).digest('hex').slice(0, 32);
+  expect(await readFile(join(dirname(config.dbPath), 'knowledge', 'projects', 'p', 'skills', savedId, 'SKILL.md'), 'utf8')).toContain('name: verify-table');
+  expect((await cards()).json().changes).toEqual([expect.objectContaining({ id: 'verify-table', revision: 1, operation: 'write' })]);
+  expect((await cards(cardPath, ownerCookie)).statusCode).toBe(404);
+  expect((await cards(cardPath + '/project/skill/verify-table/1')).json()).toMatchObject({
+    before: null, after: expect.stringContaining(item.content), reason: item.reason,
+  });
 
-  const memory = { ...draft, item_id: 'table-defaults', kind: 'memory', request_id: 'pinned-note',
+  const memory = { ...item, item_id: 'table-defaults', kind: 'memory', request_id: 'pinned-note',
     startup: true, content: 'Pinned fixture project convention.' };
-  const pendingMemory = (await submit('project', memory)).json().proposal;
-  expect((await sessionPlatformTools(manager.getSession('dev-two')!)).platformToolInstructions).not.toContain(memory.content);
-  expect((await review(pendingMemory.id)).statusCode).toBe(200);
+  expect((await write('project', memory)).json().item).toMatchObject({ revision: 1, startup: true });
   for (const id of ['dev-one', 'dev-two']) {
     const details = await sessionPlatformTools(manager.getSession(id)!);
     expect(details.platformToolInstructions).toContain(memory.content);
-    expect(details.platformToolInstructions).not.toContain(draft.content);
+    expect(details.platformToolInstructions).not.toContain(item.content);
   }
   expect((await sessionPlatformTools(manager.getSession('different-project')!)).platformToolInstructions).not.toContain(memory.content);
-  expect(await readFile(join(dirname(config.dbPath), 'knowledge', 'projects', 'p', 'memory', pendingMemory.id, 'MEMORY.md'), 'utf8')).toContain(memory.content);
+  const revised = { ...memory, base_revision: 1, request_id: 'pinned-note-update', content: 'Updated fixture project convention.' };
+  expect((await write('project', revised)).json().item.revision).toBe(2);
+  expect((await cards(cardPath + '/project/memory/table-defaults/2')).json()).toMatchObject({
+    before: memory.content + '\n', after: revised.content + '\n', change: { revision: 2 },
+  });
+  expect((await cards(cardPath + '/platform/memory/table-defaults/2')).statusCode).toBe(404);
 
-  const promotion = await app.inject({ method: 'POST', url: '/api/knowledge/promote', headers: { cookie: ownerCookie }, payload: {
-    project_id: 'p', source_kind: 'memory', source_id: 'table-defaults', source_revision: 1,
-    change: { ...memory, content: 'Generalized platform convention.', request_id: 'platform-promotion' },
-  } });
-  expect(promotion.statusCode).toBe(200);
-  expect(promotion.json().proposal.source).toMatchObject({ project_id: 'p', item_id: 'table-defaults', item_revision: 1 });
-  expect((await browse('different-project', 'table-defaults')).json().items).toEqual([]);
-  expect((await review(promotion.json().proposal.id, ownerCookie, 'platform')).statusCode).toBe(200);
+  const global = { ...memory, content: 'Generalized platform convention.', request_id: 'platform-write' };
+  expect((await write('platform', global, 'dev-one')).json().item).toMatchObject({ scope: 'platform', revision: 1 });
   expect((await browse('different-project', 'table-defaults')).json().items).toEqual([expect.objectContaining({ scope: 'platform' })]);
-  expect((await sessionPlatformTools(manager.getSession('different-project')!)).platformToolInstructions).toContain('Generalized platform convention.');
+  expect((await sessionPlatformTools(manager.getSession('different-project')!)).platformToolInstructions).toContain(global.content);
+  const promote = (cookie: string) => app.inject({ method: 'POST', url: '/api/knowledge/promote', headers: { cookie }, payload: {
+    project_id: 'p', source_kind: 'skill', source_id: item.item_id, source_revision: 1,
+    change: { ...item, content: 'Generic cross-project keyboard workflow.', request_id: 'platform-promotion' },
+  } });
+  expect((await promote(memberCookie)).statusCode).toBe(403);
+  expect((await promote(ownerCookie)).json().item).toMatchObject({ scope: 'platform', revision: 1 });
+  const outside = (await browse('different-project', '表格')).json().items;
+  expect(outside.every((entry: { scope: string }) => entry.scope === 'platform')).toBe(true);
+  expect(outside).toContainEqual(expect.objectContaining({ scope: 'platform', id: 'verify-table' }));
 
-  const update = async (request_id: string, content: string) => (await submit('project', {
-    ...draft, request_id, content, base_revision: 1,
-  })).json().proposal;
-  const updateOne = await update('skill-update-one', 'Revised instructions.');
-  const updateTwo = await update('skill-update-two', 'Competing instructions.');
-  expect((await review(updateOne.id)).json().proposal.published_revision).toBe(2);
-  expect((await review(updateTwo.id)).statusCode).toBe(409);
-  expect((await review(updateTwo.id, ownerCookie, undefined, 'reject')).json().proposal.status).toBe('rejected');
+  const updates = await Promise.all(['Revised instructions.', 'Competing instructions.'].map((content, i) => write('project', {
+    ...item, request_id: `update-${i}`, content, base_revision: 1,
+  })));
+  expect(updates.map(response => response.statusCode).sort()).toEqual([200, 409]);
   const lifecycle = async (operation: 'archive' | 'restore', base_revision: number, revision?: number) => {
-    const proposed = await submit('project', { item_id: 'verify-table', kind: 'skill', operation, base_revision,
+    const change = await write('project', { item_id: 'verify-table', kind: 'skill', operation, base_revision,
       request_id: `skill-${operation}`, reason: 'Verified package lifecycle', ...(revision ? { revision } : {}) });
-    expect(proposed.statusCode).toBe(200);
-    expect((await review(proposed.json().proposal.id)).json().proposal.published_revision).toBe(base_revision + 1);
+    expect(change.statusCode).toBe(200);
+    expect(change.json().item.revision).toBe(base_revision + 1);
   };
   await lifecycle('archive', 2);
   expect((await app.inject({ url: skillUrl, headers: header('dev-two') })).statusCode).toBe(404);
+  const historyUrl = `${base}/knowledge/project/skill/verify-table`;
+  const history = (await app.inject({ url: historyUrl + '?history=1', headers: header('learner-tab') })).json();
+  expect(history).toMatchObject({ item: { archived: true }, history: [
+    { revision: 3 }, { revision: 2 }, { revision: 1, source: { tab_id: 'learner-tab' }, reason: item.reason },
+  ] });
+  const previous = (await app.inject({ url: historyUrl + '?revision=1', headers: header('learner-tab') })).json();
+  expect(previous).not.toHaveProperty('history');
+  expect(previous.content).toContain(item.content);
   await lifecycle('restore', 3, 1);
-  expect((await app.inject({ url: skillUrl, headers: header('dev-two') })).json().content).toContain(draft.content);
+  expect((await app.inject({ url: skillUrl, headers: header('dev-two') })).json().content).toContain(item.content);
   const apiSearch = await app.inject({ url: `${base}/apis?q=${encodeURIComponent('学习 已验证')}`, headers: header('dev-two') });
   expect(apiSearch.json().endpoints).toEqual(expect.arrayContaining([
-    expect.objectContaining({ endpoint_id: `POST ${base}/knowledge/:scope/proposals` }),
+    expect.objectContaining({ endpoint_id: `POST ${base}/knowledge/:scope/revisions` }),
   ]));
+});
+
+it('preserves old drafts and their exact versions until a user saves them explicitly', async () => {
+  const root = join(dirname(config.dbPath), 'knowledge', 'projects', 'p');
+  const id = '1'.repeat(32);
+  const draft = { id, reference: id, fingerprint: 'legacy', item_id: 'old-draft', kind: 'memory', operation: 'write',
+    base_revision: 0, reason: 'Old draft evidence', source: { user_id: owner, project_id: 'p', tab_id: 'dev-one' },
+    title: 'Old draft', description: 'Legacy fixture', keywords: [], startup: false,
+    created_at: '2026-11-29T10:00:00.000Z', status: 'pending' };
+  const directory = join(root, 'memory', id);
+  await mkdir(directory, { recursive: true });
+  await writeFile(join(directory, 'MEMORY.md'), 'Still available\n');
+  await writeFile(join(root, 'index.json'), JSON.stringify({ items: [], proposals: [draft] }));
+  const cookie = `${sessionCookieName()}=${createSession(owner)}`;
+  const read = (url: string) => app.inject({ url, headers: { cookie } });
+  const draftPath = `/api/knowledge/drafts/${id}`;
+  expect((await read('/api/knowledge?project_id=p')).json().items).toEqual([]);
+  expect((await read(`${draftPath}?project_id=p`)).json()).toMatchObject({ draft: { id }, after: 'Still available\n' });
+  const save = await app.inject({ method: 'POST', url: `${draftPath}/save?project_id=p`, headers: { cookie }, payload: {} });
+  expect(save.json().item).toMatchObject({ id: 'old-draft', revision: 1 });
+  expect((await read('/api/knowledge/drafts?project_id=p')).json().drafts).toEqual([]);
+  expect((await read('/api/knowledge/items/memory/old-draft?project_id=p')).json()).toMatchObject({
+    item: { source: draft.source }, content: 'Still available\n',
+  });
 });
 
 it.each(['claude', 'codex'])('routes %s child questions and errors to the parent inbox once', async agent => {

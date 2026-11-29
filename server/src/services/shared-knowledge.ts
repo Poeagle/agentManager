@@ -10,7 +10,8 @@ export type KnowledgeSource = { user_id: string; project_id?: string; tab_id?: s
 type Summary = { title: string; description: string; keywords: string[]; startup: boolean };
 type Body = { reference: string };
 type Revision = Summary & Body & {
-  revision: number; archived: boolean; proposal_id: string; reason: string;
+  revision: number; archived: boolean; proposal_id?: string; reason: string;
+  operation?: KnowledgeChange['operation'];
   source: KnowledgeSource; published_by: string; published_at: string;
 };
 type Item = { kind: KnowledgeKind; id: string; versions: Revision[] };
@@ -19,13 +20,14 @@ type Change = { item_id: string; kind: KnowledgeKind; base_revision: number; rea
   | { operation: 'archive' }
   | { operation: 'restore'; revision: number });
 export type KnowledgeChange = Change & { request_id: string };
-type Proposal = Summary & Partial<Body> & {
+type LegacyDraft = Summary & Partial<Body> & {
   id: string; fingerprint: string; item_id: string; kind: KnowledgeKind; operation: Change['operation'];
   base_revision: number; reason: string; source: KnowledgeSource; created_at: string;
   status: 'pending' | 'published' | 'rejected';
   reviewed_by?: string; reviewed_at?: string; review_note?: string; published_revision?: number;
 };
-type Catalog = { items: Item[]; proposals: Proposal[] };
+type Receipt = { id: string; fingerprint: string; revision: number };
+type Catalog = { items: Item[]; changes?: Receipt[]; proposals?: LegacyDraft[] };
 export type KnowledgeFilter = { kind?: KnowledgeKind; q?: string; limit: number };
 
 const safeName = /^[\w-]{1,100}$/;
@@ -95,12 +97,12 @@ async function atomicWrite(path: string, text: string) {
 }
 
 async function catalog(scope: KnowledgeScope): Promise<Catalog> {
-  if (!await scopeDirectory(scope)) return { items: [], proposals: [] };
+  if (!await scopeDirectory(scope)) return { items: [] };
   const text = await readText(join(location(scope), 'index.json')).catch(error => {
     if (missing(error)) return undefined;
     throw error;
   });
-  return text ? JSON.parse(text) as Catalog : { items: [], proposals: [] };
+  return text ? JSON.parse(text) as Catalog : { items: [] };
 }
 
 async function mutate<T>(scope: KnowledgeScope, action: (data: Catalog) => Promise<T>): Promise<T> {
@@ -133,7 +135,7 @@ function publicRevision(version: Revision) {
   return result;
 }
 
-function proposalView(proposal: Proposal) {
+function draftView(proposal: LegacyDraft) {
   const { fingerprint: _fingerprint, reference: _body, ...result } = proposal;
   return result;
 }
@@ -150,22 +152,25 @@ function skillDocument(id: string, description: string, content: string) {
   return `---\nname: ${id}\ndescription: ${JSON.stringify(description)}\n---\n\n${body}\n`;
 }
 
-export async function proposeKnowledge(scope: KnowledgeScope, input: KnowledgeChange, source: KnowledgeSource) {
+export async function writeKnowledge(scope: KnowledgeScope, input: KnowledgeChange, source: KnowledgeSource) {
   if (!safeName.test(input.item_id)) throw new KnowledgeError(400, '条目标识无效');
   if (input.kind === 'skill' && input.item_id === 'agent-docs') throw new KnowledgeError(409, '平台内置 agent-docs 随代码发布更新');
   const id = createHash('sha256').update(JSON.stringify([source.user_id, input.request_id])).digest('hex').slice(0, 32);
   const fingerprint = createHash('sha256').update(JSON.stringify([input, source])).digest('hex');
   return mutate(scope, async data => {
-    const previous = data.proposals.find(proposal => proposal.id === id);
+    let item = itemFor(data, input.kind, input.item_id);
+    const current = item?.versions.at(-1);
+    const previous = data.changes?.find(change => change.id === id);
     if (previous) {
       if (previous.fingerprint !== fingerprint) throw new KnowledgeError(409, '请求 ID 对应另一项变更');
-      return proposalView(previous);
+      const version = item?.versions.find(entry => entry.revision === previous.revision);
+      if (!item || !version) throw Error('共享知识变更的版本丢失');
+      return { scope: scope.scope, id: item.id, kind: item.kind, ...publicRevision(version) };
     }
-    const item = itemFor(data, input.kind, input.item_id);
-    const current = item?.versions.at(-1);
+    if (data.proposals?.some(draft => draft.id === id)) throw new KnowledgeError(409, '请求 ID 已用于旧版草稿');
     if ((current?.revision ?? 0) !== input.base_revision) throw new KnowledgeError(409, '条目已更新，请查看最新版再提交');
     let summary: Summary;
-    let reference: string | undefined;
+    let reference: string;
     if (input.operation === 'write') {
       let content = input.content.trim();
       if (input.kind === 'skill') content = skillDocument(input.item_id, input.description, content);
@@ -184,38 +189,42 @@ export async function proposeKnowledge(scope: KnowledgeScope, input: KnowledgeCh
       summary = { title, description, keywords, startup };
       reference = target.reference;
     }
-    const proposal: Proposal = { id, fingerprint, ...summary, reference, item_id: input.item_id,
-      kind: input.kind, operation: input.operation, base_revision: input.base_revision, reason: input.reason,
-      source, created_at: new Date().toISOString(), status: 'pending' };
-    data.proposals.push(proposal);
-    return proposalView(proposal);
+    if (!item) {
+      item = { id: input.item_id, kind: input.kind, versions: [] };
+      data.items.push(item);
+    }
+    const version: Revision = { ...summary, reference, revision: input.base_revision + 1, archived: input.operation === 'archive', operation: input.operation,
+      reason: input.reason, source, published_at: new Date().toISOString(), published_by: source.user_id };
+    item.versions.push(version);
+    (data.changes ??= []).push({ id, fingerprint, revision: version.revision });
+    return { scope: scope.scope, id: item.id, kind: item.kind, ...publicRevision(version) };
   });
 }
 
-export async function reviewKnowledge(scope: KnowledgeScope, id: string, decision: 'publish' | 'reject', reviewer: string, note?: string) {
+export async function saveLegacyKnowledgeDraft(scope: KnowledgeScope, id: string, userId: string) {
   return mutate(scope, async data => {
-    const proposal = data.proposals.find(candidate => candidate.id === id);
-    if (!proposal) throw new KnowledgeError(404, '找不到提案');
-    const status = decision === 'publish' ? 'published' : 'rejected';
-    if (proposal.status === status) return proposalView(proposal);
-    if (proposal.status !== 'pending') throw new KnowledgeError(409, '提案已处理');
-    const now = new Date().toISOString();
-    if (decision === 'publish') {
-      let item = itemFor(data, proposal.kind, proposal.item_id);
-      const revision = (item?.versions.at(-1)?.revision ?? 0) + 1;
-      if (revision !== proposal.base_revision + 1) throw new KnowledgeError(409, '发布基线已变化，请按当前版本重新提案');
-      const { title, description, keywords, startup, source, reason, reference } = proposal;
-      if (!reference) throw Error('提案正文版本丢失');
-      if (!item) {
-        item = { kind: proposal.kind, id: proposal.item_id, versions: [] };
-        data.items.push(item);
-      }
-      item.versions.push({ revision, archived: proposal.operation === 'archive', title, description, keywords, startup,
-        reference, source, reason, proposal_id: id, published_at: now, published_by: reviewer });
-      proposal.published_revision = revision;
+    const draft = data.proposals?.find(candidate => candidate.id === id);
+    if (!draft || draft.status === 'rejected') throw new KnowledgeError(404, '找不到旧版草稿');
+    let item = itemFor(data, draft.kind, draft.item_id);
+    if (draft.status === 'published') {
+      const version = item?.versions.find(entry => entry.proposal_id === id);
+      if (!version) throw Error('旧版草稿的版本丢失');
+      return { scope: scope.scope, id: draft.item_id, kind: draft.kind, ...publicRevision(version) };
     }
-    Object.assign(proposal, { status, reviewed_by: reviewer, reviewed_at: now, ...(note ? { review_note: note } : {}) });
-    return proposalView(proposal);
+    const revision = (item?.versions.at(-1)?.revision ?? 0) + 1;
+    if (revision !== draft.base_revision + 1) throw new KnowledgeError(409, '现行版本已变化，可参照旧草稿另行修订');
+    const { title, description, keywords, startup, source, reason, reference } = draft;
+    if (!reference) throw Error('旧版草稿正文丢失');
+    if (!item) {
+      item = { kind: draft.kind, id: draft.item_id, versions: [] };
+      data.items.push(item);
+    }
+    const version: Revision = { revision, archived: draft.operation === 'archive', operation: draft.operation, title, description, keywords, startup,
+      reference, source, reason, proposal_id: id, published_at: new Date().toISOString(), published_by: userId };
+    item.versions.push(version);
+    draft.status = 'published';
+    draft.published_revision = revision;
+    return { scope: scope.scope, id: item.id, kind: item.kind, ...publicRevision(version) };
   });
 }
 
@@ -233,27 +242,63 @@ export async function listKnowledge(scope: KnowledgeScope, filter: KnowledgeFilt
     .slice(0, filter.limit).map(({ item }) => item);
 }
 
-export async function getKnowledge(scope: KnowledgeScope, kind: KnowledgeKind, id: string, includeHistory = false, revision?: number) {
+export async function getKnowledge(scope: KnowledgeScope, kind: KnowledgeKind, id: string,
+  options: { history?: boolean; revision?: number } = {}) {
   const item = itemFor(await catalog(scope), kind, id);
+  const { history, revision } = options;
   const version = revision === undefined ? item?.versions.at(-1) : item?.versions.find(entry => entry.revision === revision);
-  if (!item || !version || (version.archived && !includeHistory)) return null;
+  if (!item || !version || (version.archived && !history && revision === undefined)) return null;
   const content = version.archived ? null : await readText(await bodyPath(scope, kind, version.reference));
-  const { reference: _body, ...reviewable } = version;
-  return { item: { scope: scope.scope, kind, id, ...(includeHistory ? reviewable : publicRevision(version)) }, content,
-    ...(includeHistory ? { history: [...item.versions].reverse().map(({ reference: _body, ...entry }) => entry) } : {}) };
+  const { reference: _body, ...details } = version;
+  return { item: { scope: scope.scope, kind, id, ...(history || revision !== undefined ? details : publicRevision(version)) }, content,
+    ...(history ? { history: [...item.versions].reverse().map(({ reference: _body, ...entry }) => entry) } : {}) };
 }
 
-export async function listKnowledgeProposals(scope: KnowledgeScope) {
+const tabUpdateLimit = 8;
+
+function tabChange(scope: KnowledgeScope, item: Item, version: Revision) {
+  const { revision, title, published_at } = version;
+  const operation = version.operation ?? (version.archived ? 'archive' : 'write');
+  return { scope: scope.scope, id: item.id, kind: item.kind, revision, title, operation, published_at };
+}
+
+function newestTabChanges<T extends { published_at: string }>(changes: T[]) {
+  return changes.sort((a, b) => b.published_at.localeCompare(a.published_at)).slice(0, tabUpdateLimit);
+}
+
+export async function listTabKnowledgeChanges(tabId: string, projectId: string) {
+  const scopes: KnowledgeScope[] = [{ scope: 'project', projectId }, { scope: 'platform' }];
+  const results = await Promise.all(scopes.map(async scope => {
+    const { items } = await catalog(scope);
+    return newestTabChanges(items.flatMap(item => item.versions
+      .filter(version => version.source.tab_id === tabId)
+      .map(version => tabChange(scope, item, version))));
+  }));
+  return newestTabChanges(results.flat());
+}
+
+export async function readTabKnowledgeChange(scope: KnowledgeScope, tabId: string, kind: KnowledgeKind, id: string, revision: number) {
+  const item = itemFor(await catalog(scope), kind, id);
+  const version = item?.versions.find(entry => entry.revision === revision);
+  if (!item || !version || version.source.tab_id !== tabId) return null;
+  const previous = item.versions.find(entry => entry.revision === revision - 1);
+  const body = async (entry: Revision | undefined) => entry && !entry.archived
+    ? readText(await bodyPath(scope, kind, entry.reference)) : null;
+  const [before, after] = await Promise.all([body(previous), body(version)]);
+  return { change: tabChange(scope, item, version), reason: version.reason, before, after };
+}
+
+export async function listLegacyKnowledgeDrafts(scope: KnowledgeScope) {
   const { proposals } = await catalog(scope);
-  return proposals.filter(entry => entry.status === 'pending').slice(-100).reverse().map(proposalView);
+  return (proposals ?? []).filter(entry => entry.status === 'pending').slice(-100).reverse().map(draftView);
 }
 
-export async function getKnowledgeProposal(scope: KnowledgeScope, id: string) {
+export async function getLegacyKnowledgeDraft(scope: KnowledgeScope, id: string) {
   const data = await catalog(scope);
-  const proposal = data.proposals.find(candidate => candidate.id === id);
+  const proposal = data.proposals?.find(candidate => candidate.id === id && candidate.status === 'pending');
   if (!proposal) return null;
   const previous = itemFor(data, proposal.kind, proposal.item_id)?.versions.find(version => version.revision === proposal.base_revision);
-  return { proposal: proposalView(proposal), before: previous && !previous.archived ? await readText(await bodyPath(scope, proposal.kind, previous.reference)) : null,
+  return { draft: draftView(proposal), before: previous && !previous.archived ? await readText(await bodyPath(scope, proposal.kind, previous.reference)) : null,
     after: proposal.reference && proposal.operation !== 'archive' ? await readText(await bodyPath(scope, proposal.kind, proposal.reference)) : null };
 }
 

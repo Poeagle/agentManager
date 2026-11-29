@@ -3,6 +3,7 @@ import type {QuotaHandoffProgress} from '../../../server/src/shared/quota-handof
 import {useConversationNotificationVisibility} from '../lib/use-conversation-notification-visibility';
 import type {ConversationFocus} from '../lib/notifications';
 import {ConversationBatchCard} from './ConversationBatchCard';
+import {SessionKnowledgeCards} from './SessionKnowledgeCards';
 import {composerKey,loadComposer,saveComposer,emptyComposer,combinedBatch,type ComposerState,type BatchEntry} from '../lib/batch-composer';
 import {
   ConversationStreamCursor,
@@ -2647,6 +2648,8 @@ export function SessionConversation({
             projectId={session.project_id}
             onNavigate={navigate}
           />}
+          {active && canRead && !notificationView && session.project_id && session.mode === 'session' &&
+            <SessionKnowledgeCards key={session.id} tabId={session.id} />}
           <div
             ref={list}
             className="session-chat-scroll"

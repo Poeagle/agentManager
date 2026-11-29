@@ -30,6 +30,13 @@ export const streamRoutes: FastifyPluginAsync = async (app) => {
         try{const data=JSON.parse(event.data||'{}');if(data.user_id!==userId||!userHasPermission(userId,'agent_api'))return;socket.send(JSON.stringify(event));}catch{/* Closed socket or malformed event. */}
         return;
       }
+      if(event.type==='knowledge.changed'){
+        try {
+          if(JSON.parse(event.data||'{}').user_id===userId && userHasPermission(userId,'agent_api') &&
+            userOwnsProject(userId,event.project_id) && userOwnsSession(userId,event.session_id)) socket.send(JSON.stringify(event));
+        } catch { /* Closed socket or malformed event. */ }
+        return;
+      }
       if(event.session_id){const s=getDb().prepare('SELECT agent_id,cli_type,agent_environment_id FROM sessions WHERE id=?').get(event.session_id) as AgentSession|undefined;if(s&&!canUseSessionEnvironment(s,userId))return;}
       if(event.type==='session.runtime'){
         const row=getDb().prepare('SELECT * FROM sessions WHERE id=?').get(event.session_id) as (AgentSession&{mode:string})|undefined;

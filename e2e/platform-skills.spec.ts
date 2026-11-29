@@ -1,6 +1,11 @@
 import { expect, test } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { createRequire } from 'node:module';
+import { randomUUID } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+
+const Database = createRequire(import.meta.url)('../server/node_modules/better-sqlite3');
 
 test('the existing Skills toolbar shows built-ins and account downloads across projects', async ({ page }) => {
   const status = await (await page.request.get('/api/auth/status')).json();
@@ -65,22 +70,99 @@ test('the existing Skills toolbar shows built-ins and account downloads across p
 
   await page.getByRole('button', { name: '共享知识', exact: true }).click();
   const knowledge = page.getByRole('region', { name: '共享知识' });
-  await knowledge.getByRole('button', { name: '新建提案' }).click();
+  await knowledge.getByRole('button', { name: '新建记忆' }).click();
   await knowledge.getByLabel('条目 ID').fill('keyboard-review');
   await knowledge.getByLabel('标题', { exact: true }).fill('键盘回归约定');
   await knowledge.getByLabel('用途', { exact: true }).fill('发布前验证标签切换。');
   await knowledge.getByLabel('关键词（逗号分隔）').fill('键盘, 回归');
   await knowledge.getByLabel('Markdown 正文').fill('确认键盘可以切换并恢复焦点。');
   await knowledge.getByLabel('变更原因与验证依据').fill('已完成项目内的键盘组合验证。');
-  await knowledge.getByRole('button', { name: '提交审核' }).click();
-  await expect(knowledge.getByText('暂无匹配条目')).toBeVisible();
-  await knowledge.getByRole('button', { name: '键盘回归约定 · 记忆' }).click();
-  await expect(knowledge.getByRole('heading', { name: '审核前' })).toBeVisible();
-  await expect(knowledge.getByText('确认键盘可以切换并恢复焦点。')).toBeVisible();
-  await knowledge.getByRole('button', { name: '发布提案' }).click();
-  await expect(knowledge.getByText('已发布。', { exact: true })).toBeVisible();
-  await knowledge.getByRole('button', { name: /键盘回归约定.*v1/ }).click();
+  await knowledge.getByRole('button', { name: '保存', exact: true }).click();
+  await expect(knowledge.getByText('已保存并生效。', { exact: true })).toBeVisible();
   await expect(knowledge.getByRole('heading', { name: '键盘回归约定 · v1' })).toBeVisible();
+  await expect(knowledge.getByText('确认键盘可以切换并恢复焦点。')).toBeVisible();
+  await knowledge.getByRole('button', { name: '编辑', exact: true }).click();
+  await knowledge.getByLabel('Markdown 正文').fill('确认键盘切换并验证焦点顺序。');
+  await knowledge.getByLabel('变更原因与验证依据').fill('补充焦点顺序回归。');
+  await knowledge.getByRole('button', { name: '保存', exact: true }).click();
+  await expect(knowledge.getByRole('heading', { name: '键盘回归约定 · v2' })).toBeVisible();
+  await knowledge.getByLabel('历史版本').selectOption('1');
+  await expect(knowledge.getByText('确认键盘可以切换并恢复焦点。')).toBeVisible();
   await knowledge.getByLabel('知识作用域').selectOption('platform');
   await expect(knowledge.getByText('暂无匹配条目')).toBeVisible();
+});
+
+test('a tab sees saved knowledge cards live and loads exact before and after text on click', async ({ page }) => {
+  const status = await (await page.request.get('/api/auth/status')).json();
+  const auth = await page.request.post(status.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
+    data: { username: 'e2e-admin', password: 'test-password' },
+  });
+  expect(auth.ok()).toBeTruthy();
+  const { user } = await auth.json();
+  const root = join(process.cwd(), '.test-data', 'e2e');
+  const nativeId = randomUUID();
+  const tabId = 'knowledge-' + nativeId;
+  const path = join(root, tabId);
+  const dbPath = join(root, 'agentmanager.db');
+  mkdirSync(path);
+  const created = await page.request.post('/api/projects', { data: { name: '知识卡片验收', path } });
+  expect(created.ok()).toBeTruthy();
+  const { project } = await created.json();
+  const db = new Database(dbPath);
+  try {
+    db.prepare(`INSERT INTO sessions(id,project_id,task,status,mode,cli_type,native_session_id,claude_session_id,created_by_user_id)
+      VALUES(?,?,?,'running','session','claude',?,?,?)`).run(tabId, project.id, '知识卡片验收', nativeId, nativeId, user.id);
+  } finally { db.close(); }
+  const fixtureCredential = execFileSync(process.execPath, ['--import', 'tsx', '--input-type=module', '--eval', `
+    import { initDb, closeDb } from './src/db/index.ts';
+    import { agentDocsLaunch } from './src/services/agent-docs.ts';
+    import { getSession } from './src/services/session-manager.ts';
+    initDb();
+    const launch = agentDocsLaunch(getSession(process.argv[1]));
+    if (!launch) throw Error('Isolated fixture cannot issue a tab credential');
+    process.stdout.write(launch.environment.AGENT_MANAGER_COLLABORATION_SESSION + '\\n');
+    closeDb();
+  `, tabId], { cwd: join(process.cwd(), 'server'), env: { NODE_ENV: 'test', AGENTMANAGER_DB_PATH: dbPath,
+    HOME: join(root, 'home'), PATH: process.env.PATH }, encoding: 'utf8' }).trim().split('\n').at(-1);
+
+  await page.request.put('/api/settings', { data: { settings: { statusline_prompted: 'true' } } });
+  await page.request.put('/api/user-state/app', { data: { value: {
+    projectTabs: [{ projectId: project.id, projectName: project.name }], activeTab: `project-${project.id}`,
+  } } });
+  await page.request.put('/api/user-state/' + encodeURIComponent(`project:${project.id}`), { data: { value: {
+    terminalInstances: [{ id: tabId, label: '知识卡片' }], activeTerminalId: tabId, explorerInstances: [], hiddenSessionIds: [],
+  } } });
+  const changePath = `/api/knowledge/tabs/${tabId}/changes`;
+  let detailRequests = 0;
+  page.on('request', request => {
+    if (new URL(request.url()).pathname.startsWith(changePath + '/')) detailRequests++;
+  });
+  const queried = page.waitForResponse(response => new URL(response.url()).pathname === changePath);
+  await page.goto('/');
+  expect(await (await queried).json()).toEqual({ changes: [] });
+  const cards = page.getByRole('region', { name: '知识更新' });
+  await expect(cards).toHaveCount(0);
+
+  const write = async (kind: 'skill' | 'memory', item_id: string, title: string, content: string, base_revision = 0) => {
+    const response = await page.request.post('/api/agent-docs/knowledge/project/revisions', {
+      headers: { authorization: `Bearer ${fixtureCredential}` }, data: {
+        operation: 'write', request_id: randomUUID(), kind, item_id, title, content, base_revision,
+        description: 'Browser fixture', reason: '已验证设置。',
+      },
+    });
+    expect(response.ok()).toBeTruthy();
+  };
+  await write('skill', 'focus-workflow', '焦点回归流程', '使用键盘逐个验证操作控件。');
+  await expect(cards.getByRole('button', { name: /焦点回归流程.*新建Skill.*v1/ })).toBeVisible();
+  await write('memory', 'viewport', '项目视口约定', '记录原约定 390 px。');
+  await write('memory', 'viewport', '项目视口约定', '更新窄屏集合 360 px 和 390 px。', 1);
+  const updated = cards.getByRole('button', { name: /项目视口约定.*更新记忆.*v2/ });
+  await expect(updated).toBeVisible();
+  expect(detailRequests).toBe(0);
+  await updated.click();
+  await expect(cards.getByText('记录原约定 390 px。')).toBeVisible();
+  await expect(cards.getByText('更新窄屏集合 360 px 和 390 px。')).toBeVisible();
+  expect(detailRequests).toBe(1);
+  await page.reload();
+  await expect(updated).toBeVisible();
 });

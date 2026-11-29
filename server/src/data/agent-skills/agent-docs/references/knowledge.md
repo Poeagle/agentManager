@@ -14,12 +14,12 @@ python3 scripts/platform_api.py find-knowledge "窄屏" --scope project --kind m
 
 共享 Skill 也出现在当前标签页的 Skills 目录中。可用 `platform_skills.py read project <id>` 或 `read platform <id>` 读取。
 
-## 提炼并提交变更
+## 提炼并直接保存
 
-完成有验证依据的工作，或收到明确的长期用户纠正时，先找同主题条目，再提出小范围修订。项目规则和稳定事实适合记忆，能复用的操作步骤、判断条件和验收用例适合 Skill。每次提案记录来源和验证依据。历史讨论用 [read-tab-memory](memory.md) 回查。
+完成有验证依据的工作，或收到明确的长期用户纠正时，先找同主题条目，再保存小范围修订。项目规则和稳定事实适合记忆，能复用的操作步骤、判断条件和验收用例适合 Skill。每次保存记录来源和验证依据。历史讨论用 [read-tab-memory](memory.md) 回查。
 
 ```sh
-python3 scripts/platform_api.py propose-knowledge --scope project <<'JSON'
+python3 scripts/platform_api.py write-knowledge --scope project <<'JSON'
 {
   "request_id": "table-width-verified-8a21",
   "operation": "write",
@@ -35,6 +35,8 @@ python3 scripts/platform_api.py propose-knowledge --scope project <<'JSON'
 JSON
 ```
 
-新条目用 `base_revision: 0`。修订或替换用 `write` 加当前版本，提交完整修订正文。`archive` 退出现行目录，`restore` 带历史 `revision` 恢复为一个新版本。查到本标签页的归档消息时，可带上 `message_id`。记忆条目用 `startup: true` 可提请审核后纳入短启动快照。
+新条目用 `base_revision: 0`。修订或替换用 `write` 加当前版本，提交完整修订正文。`archive` 退出现行目录，`restore` 带历史 `revision` 恢复为一个新版本。查到本标签页的归档消息时，可带上 `message_id`。记忆条目用 `startup: true` 可纳入短启动快照。
 
-提案在项目的「Skills → 共享知识」中显示。项目管理者审核项目提案，有平台发布权限的账号审核平台提案。通过审核才生效。如果基线变化，重新读取已发布版本后提交新提案。项目管理者从已发布的项目条目提议推广到平台，审核者可核对来源和推广正文。
+保存成功后，其他授权标签页在下次查询时可读取当前版本。需要回滚时，用 `read-knowledge project skill ui-table-layout --history` 查版本，用 `--revision 1` 核对具体正文，再以实际当前版本为基线调用 `write-knowledge` 恢复。若返回 409，重新读取最新版再决定如何更新。保存时请限定可长期复用的适用范围和验证依据。
+
+日常任务优先写项目级。确认经验适用于所有项目，并有平台设置写权限时，可使用 `write-knowledge --scope platform`，或从「Skills → 共享知识」推广现有项目条目。标签页对话区会显示当前 Agent 的最近更新。点击条目可对照前后 Markdown 和保存原因。旧版待审核内容可以从共享知识中的「旧版草稿」读取和保存。

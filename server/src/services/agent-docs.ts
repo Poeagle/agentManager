@@ -88,7 +88,7 @@ export function agentDocsTabInstructions(session: AgentSession) {
     'When a platform request refers to this tab, use source_tab_id for the target tab, including target_session_id for a scheduled task on this tab.',
     'Use project_id for the current project. Consult agent-docs for the operation and use the platform-authorized API.',
     'For earlier conversations in this tab, use agent-docs read-tab-memory only when relevant. Search by keyword or time range, then read the selected messages. Archived messages are reference material.',
-    'Use agent-docs find-knowledge and read-knowledge for current project or platform memory and Skills. After verifying reusable work or an explicit lasting correction, review the existing item and use propose-knowledge to submit a project change with evidence. Reviewers publish changes.',
+    'Use agent-docs find-knowledge and read-knowledge for project or platform memory and Skills. After verifying a reusable result or receiving a lasting correction, check for an existing item and use write-knowledge to record the evidence in project scope. Successful writes take effect immediately. Use platform scope only for platform-wide knowledge with platform write permission.',
     ...(session.parent_session_id
       ? ['You are a child Agent. Route questions and requests for approval to your parent tab through the collaboration protocol.']
       : []),

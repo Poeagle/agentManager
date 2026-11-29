@@ -7,7 +7,7 @@ describe('Agent API contract', () => {
     const keys = contract.endpoints.map((endpoint) => `${endpoint.method} ${endpoint.path}`);
 
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('3.54.0');
+    expect(contract.version).toBe('3.55.0');
     const closeChild = contract.endpoints.find(e=>e.path==='/api/agent-docs/tabs/:id/delete')?.description;
     expect(closeChild).toContain('reviewed_result_id');
     expect(closeChild).toContain('child_close_not_ready');
@@ -73,9 +73,11 @@ describe('Agent API contract', () => {
       'GET /api/agent-docs/memory/:id',
       'GET /api/agent-docs/knowledge',
       'GET /api/agent-docs/knowledge/:scope/:kind/:id',
-      'POST /api/agent-docs/knowledge/:scope/proposals',
-      'GET /api/knowledge/proposals/:id',
-      'POST /api/knowledge/proposals/:id/review',
+      'POST /api/agent-docs/knowledge/:scope/revisions',
+      'GET /api/knowledge/drafts/:id',
+      'POST /api/knowledge/drafts/:id/save',
+      'GET /api/knowledge/tabs/:tabId/changes',
+      'GET /api/knowledge/tabs/:tabId/changes/:scope/:kind/:id/:revision',
       'POST /api/knowledge/promote',
       'GET /api/skills/tab',
       'GET /api/skills/tab/:source/:id',

@@ -28,19 +28,20 @@ export function ProjectKnowledgePanel({ projectId, onBack }: { projectId: string
   const [query, setQuery] = useState('');
   const [selection, setSelection] = useState<string>();
   const [version, setVersion] = useState<number>();
-  const [proposalId, setProposalId] = useState<string>();
+  const [legacyDraftId, setLegacyDraftId] = useState<string>();
   const [draft, setDraft] = useState<Draft>();
   const [notice, setNotice] = useState('');
   const prefix = ['shared-knowledge'] as const;
   const key = [...prefix, projectId, scope];
   const items = useQuery({ queryKey: [...key, 'items', kind, query],
     queryFn: () => knowledgeApi.list(scope, projectId, kind, query) });
-  const canPublish = items.data?.can_publish ?? false;
-  const proposals = useQuery({ queryKey: [...key, 'proposals'], queryFn: () => knowledgeApi.proposals(scope, projectId), enabled: canPublish });
+  const canWrite = items.data?.can_write ?? false;
+  const canRecover = items.data?.can_recover_drafts ?? false;
+  const legacyDrafts = useQuery({ queryKey: [...key, 'drafts'], queryFn: () => knowledgeApi.legacyDrafts(scope, projectId), enabled: canRecover });
   const detail = useQuery({ queryKey: [...key, 'item', kind, selection, version], enabled: !!selection,
     queryFn: () => knowledgeApi.read(scope, projectId, kind, selection!, version) });
-  const proposal = useQuery({ queryKey: [...key, 'proposal', proposalId], enabled: !!proposalId && canPublish,
-    queryFn: () => knowledgeApi.proposal(scope, projectId, proposalId!) });
+  const legacy = useQuery({ queryKey: [...key, 'draft', legacyDraftId], enabled: !!legacyDraftId && canRecover,
+    queryFn: () => knowledgeApi.legacyDraft(scope, projectId, legacyDraftId!) });
   const refresh = () => client.invalidateQueries({ queryKey: prefix });
   const submit = useMutation({
     mutationFn: (value: Draft) => {
@@ -53,20 +54,29 @@ export function ProjectKnowledgePanel({ projectId, onBack }: { projectId: string
         : { ...base, operation: 'archive' };
       return value.promotion
         ? knowledgeApi.promote(projectId, value.promotion, change)
-        : knowledgeApi.propose(scope, projectId, change);
+        : knowledgeApi.write(scope, projectId, change);
     },
-    onSuccess: () => { setDraft(undefined); setNotice('提案已提交，等待发布。'); void refresh(); },
+    onSuccess: ({ item }, value) => {
+      setDraft(undefined);
+      setVersion(undefined);
+      setSelection(value.promotion ? undefined : item.id);
+      setNotice(value.promotion ? '平台版本已生效。' : item.archived ? '已归档。' : '已保存并生效。');
+      void refresh();
+    },
   });
-  const review = useMutation({
-    mutationFn: ({ id, decision }: { id: string; decision: 'publish' | 'reject' }) => knowledgeApi.review(scope, projectId, id, decision),
-    onSuccess: (_data, action) => { setNotice(action.decision === 'publish' ? '已发布。' : '提案已驳回。'); setProposalId(undefined); void refresh(); },
+  const saveLegacy = useMutation({
+    mutationFn: (id: string) => knowledgeApi.saveLegacyDraft(scope, projectId, id),
+    onSuccess: ({ item }) => {
+      setLegacyDraftId(undefined); setKind(item.kind); setSelection(item.id);
+      setNotice(item.archived ? '已归档。' : '已保存并生效。'); void refresh();
+    },
   });
   const resetSelection = () => {
-    setSelection(undefined); setVersion(undefined); setProposalId(undefined); setDraft(undefined);
-    setNotice(''); submit.reset(); review.reset();
+    setSelection(undefined); setVersion(undefined); setLegacyDraftId(undefined); setDraft(undefined);
+    setNotice(''); submit.reset(); saveLegacy.reset();
   };
-  const start = (value: Draft) => { submit.reset(); setNotice(''); setProposalId(undefined); setDraft(value); };
-  const error = items.error ?? proposals.error ?? detail.error ?? proposal.error ?? submit.error ?? review.error;
+  const start = (value: Draft) => { submit.reset(); setNotice(''); setLegacyDraftId(undefined); setDraft(value); };
+  const error = items.error ?? legacyDrafts.error ?? detail.error ?? legacy.error ?? submit.error ?? saveLegacy.error;
   const entry = detail.data?.item;
   const latest = detail.data?.history?.[0] ?? entry;
 
@@ -85,7 +95,7 @@ export function ProjectKnowledgePanel({ projectId, onBack }: { projectId: string
         <button className={buttonClass} type="submit">搜索</button>
       </form>
       <button className={buttonClass} type="button" aria-label="刷新共享知识" onClick={() => { void refresh(); }}><RefreshCw size={13} /></button>
-      {items.data?.can_propose && <button type="button" className={buttonClass} onClick={() => start(makeDraft(kind))}>新建提案</button>}
+      {canWrite && <button type="button" className={buttonClass} onClick={() => start(makeDraft(kind))}>{kind === 'memory' ? '新建记忆' : '新建 Skill'}</button>}
     </header>
     {notice && <p role="status" className="px-3 py-1.5 text-xs">{notice}</p>}
     {error && <p role="alert" className="px-3 py-1.5 text-xs text-[var(--error)]">{error.message}</p>}
@@ -99,44 +109,36 @@ export function ProjectKnowledgePanel({ projectId, onBack }: { projectId: string
           <span className="block text-sm break-words">{item.title}</span>
           <span className={'text-xs ' + muted}>v{item.revision}{item.archived ? ' · 已归档' : ''} · {item.description}</span>
         </button>)}
-        {canPublish && !!proposals.data?.proposals.length && <div className="mt-3 border-t border-[var(--border)] pt-2">
-          <h3 className="px-2 pb-1 text-xs font-semibold">待审核提案</h3>
-          {proposals.data.proposals.map(item => <button key={item.id} type="button" aria-current={proposalId === item.id}
+        {canRecover && !!legacyDrafts.data?.drafts.length && <div className="mt-3 border-t border-[var(--border)] pt-2">
+          <h3 className="px-2 pb-1 text-xs font-semibold">旧版草稿</h3>
+          {legacyDrafts.data.drafts.map(item => <button key={item.id} type="button" aria-current={legacyDraftId === item.id}
             className="w-full rounded px-2 py-2 text-left text-xs hover:bg-[var(--bg-tertiary)] aria-[current=true]:bg-[var(--bg-tertiary)]"
-            onClick={() => { resetSelection(); setProposalId(item.id); }}>{item.title} · {item.kind === 'skill' ? 'Skill' : '记忆'}</button>)}
+            onClick={() => { resetSelection(); setLegacyDraftId(item.id); }}>{item.title} · {item.kind === 'skill' ? 'Skill' : '记忆'}</button>)}
         </div>}
       </aside>
       <div className="min-w-0 p-3">
         {draft ? <KnowledgeDraft draft={draft} onChange={setDraft} disabled={submit.isPending}
           onSubmit={event => { event.preventDefault(); submit.mutate(draft); }} onCancel={() => setDraft(undefined)} />
-          : proposal.data ? <div>
-            <h3 className="font-semibold text-sm">{proposal.data.proposal.title}</h3>
-            <p className="my-2 whitespace-pre-wrap text-sm">{proposal.data.proposal.reason}</p>
-            <p className={'text-xs ' + muted}>基线 v{proposal.data.proposal.base_revision}
-              {proposal.data.proposal.source.project_id && ` · 来源项目 ${proposal.data.proposal.source.project_id}`}
-              {proposal.data.proposal.source.tab_id && ` · 来源标签 ${proposal.data.proposal.source.tab_id}`}
-              {proposal.data.proposal.source.message_id && ` · 归档消息 ${proposal.data.proposal.source.message_id}`}
-              {proposal.data.proposal.source.item_id && ` · ${proposal.data.proposal.source.item_id} v${proposal.data.proposal.source.item_revision}`}
-            </p>
+          : legacy.data ? <div>
+            <h3 className="font-semibold text-sm">{legacy.data.draft.title}</h3>
+            <p className="my-2 whitespace-pre-wrap text-sm">{legacy.data.draft.reason}</p>
+            <p className={'text-xs ' + muted}>基线 v{legacy.data.draft.base_revision}</p>
             <div className="my-3 grid gap-2 lg:grid-cols-2">
-              <div><h4 className="text-xs font-semibold">审核前</h4><KnowledgeText content={proposal.data.before} /></div>
-              <div><h4 className="text-xs font-semibold">提案正文</h4><KnowledgeText content={proposal.data.after} /></div>
+              <div><h4 className="text-xs font-semibold">原版本</h4><KnowledgeText content={legacy.data.before} /></div>
+              <div><h4 className="text-xs font-semibold">草稿正文</h4><KnowledgeText content={legacy.data.after} /></div>
             </div>
-            <div className="flex gap-2 flex-wrap">
-              <button type="button" className={buttonClass} disabled={review.isPending} onClick={() => review.mutate({ id: proposalId!, decision: 'publish' })}>发布提案</button>
-              <button type="button" className={buttonClass} disabled={review.isPending} onClick={() => review.mutate({ id: proposalId!, decision: 'reject' })}>驳回提案</button>
-            </div>
+            <button type="button" className={buttonClass} disabled={saveLegacy.isPending} onClick={() => saveLegacy.mutate(legacyDraftId!)}>保存为现行版本</button>
           </div> : entry && latest ? <div>
             <div className="flex flex-wrap items-center gap-2">
               <h3 className="font-semibold text-sm mr-1">{entry.title} · v{entry.revision}</h3>
-              {items.data?.can_propose && entry.revision === latest.revision && !entry.archived && <>
-                <button type="button" className={buttonClass} onClick={() => start(makeDraft(kind, entry, detail.data?.content))}>提议修订</button>
-                <button type="button" className={buttonClass} onClick={() => start({ ...makeDraft(kind, entry), operation: 'archive' })}>提议归档</button>
+              {canWrite && entry.revision === latest.revision && !entry.archived && <>
+                <button type="button" className={buttonClass} onClick={() => start(makeDraft(kind, entry, detail.data?.content))}>编辑</button>
+                <button type="button" className={buttonClass} onClick={() => start({ ...makeDraft(kind, entry), operation: 'archive' })}>归档</button>
               </>}
-              {canPublish && entry.revision < latest.revision && !entry.archived && <button type="button" className={buttonClass}
-                onClick={() => start({ ...makeDraft(kind, latest), operation: 'restore', revision: entry.revision })}>提议恢复此版本</button>}
-              {canPublish && scope === 'project' && entry.revision === latest.revision && !entry.archived && <button type="button" className={buttonClass}
-                onClick={() => start({ ...makeDraft(kind, entry, detail.data?.content), base: 0, promotion: entry })}>提议推广到平台</button>}
+              {canWrite && entry.revision < latest.revision && !entry.archived && <button type="button" className={buttonClass}
+                onClick={() => start({ ...makeDraft(kind, latest), operation: 'restore', revision: entry.revision })}>恢复此版本</button>}
+              {items.data?.can_promote && entry.revision === latest.revision && !entry.archived && <button type="button" className={buttonClass}
+                onClick={() => start({ ...makeDraft(kind, entry, detail.data?.content), base: 0, promotion: entry })}>推广到平台</button>}
             </div>
             <p className={'my-2 text-xs ' + muted}>{entry.description}</p>
             {detail.data?.history && detail.data.history.length > 1 && <label className="text-xs flex items-center gap-2">版本
@@ -145,9 +147,15 @@ export function ProjectKnowledgePanel({ projectId, onBack }: { projectId: string
                 {detail.data.history.slice(1).map(item => <option value={item.revision} key={item.revision}>v{item.revision}{item.archived ? ' · 已归档' : ''}</option>)}
               </select>
             </label>}
+            {entry.reason && <p className={'my-2 text-xs whitespace-pre-wrap ' + muted}>{entry.reason}</p>}
+            {(entry.source?.tab_id || entry.source?.item_id || entry.source?.message_id) && <p className={'my-2 text-xs ' + muted}>
+              {entry.source.tab_id && `来源标签 ${entry.source.tab_id} `}
+              {entry.source.item_id && `来源 ${entry.source.item_id} v${entry.source.item_revision} `}
+              {entry.source.message_id && `归档消息 ${entry.source.message_id}`}
+            </p>}
             <KnowledgeText content={detail.data?.content ?? null} />
-          </div> : (detail.isFetching || proposal.isFetching) ? <p role="status" className="text-xs">正在读取条目…</p>
-            : <p className={'flex items-center gap-2 text-sm ' + muted}><BookOpen size={15} />选择条目或提案查看</p>}
+          </div> : (detail.isFetching || legacy.isFetching) ? <p role="status" className="text-xs">正在读取条目…</p>
+            : <p className={'flex items-center gap-2 text-sm ' + muted}><BookOpen size={15} />选择条目查看</p>}
       </div>
     </div>
   </section>;
@@ -167,7 +175,7 @@ function KnowledgeDraft({ draft, onChange, onSubmit, onCancel, disabled }: {
   const fields = [{ key: 'id', label: '条目 ID', max: 64, required: true }, { key: 'title', label: '标题', max: 120, required: true },
     { key: 'description', label: '用途', max: 300, required: true }, { key: 'keywords', label: '关键词（逗号分隔）', max: 300, required: false }] as const;
   return <form onSubmit={onSubmit} className="flex flex-col gap-2">
-    <h3 className="font-semibold text-sm">{draft.promotion ? '推广到平台' : write ? '编写提案' : draft.operation === 'archive' ? '提议归档' : '提议恢复版本'}</h3>
+    <h3 className="font-semibold text-sm">{draft.promotion ? '推广到平台' : write ? '编辑共享知识' : draft.operation === 'archive' ? '归档条目' : '恢复版本'}</h3>
     {write && <>
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">{fields.map(({ key, label, max, required }) =>
         <label key={key} className="text-xs">{label}
@@ -188,7 +196,9 @@ function KnowledgeDraft({ draft, onChange, onSubmit, onCancel, disabled }: {
         onChange={event => onChange({ ...draft, reason: event.target.value })} />
     </label>
     <div className="flex flex-wrap gap-2">
-      <button className={buttonClass} type="submit" disabled={disabled}>提交审核</button>
+      <button className={buttonClass} type="submit" disabled={disabled}>
+        {draft.promotion ? '保存到平台' : draft.operation === 'archive' ? '确认归档' : draft.operation === 'restore' ? '确认恢复' : '保存'}
+      </button>
       <button className={buttonClass} type="button" onClick={onCancel} disabled={disabled}>取消</button>
     </div>
   </form>;
