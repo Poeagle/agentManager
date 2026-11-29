@@ -3,7 +3,7 @@ import {getDb} from '../src/db/index.js';
 import {createTestDatabase} from './helpers/database.js';
 const state=vi.hoisted(()=>({busy:new Set<string>(),failed:new Set<string>(),kill:vi.fn()}));
 vi.mock('../src/services/session-manager.js',()=>({killSession:state.kill,waitForStoppedSessionLifecycle:vi.fn(),isSessionActive:vi.fn(()=>false)}));
-vi.mock('../src/services/agents/codex/environments.js',()=>({engineForEnvironment:vi.fn(async()=>({socket:'/fixture'}))}));
+vi.mock(import('../src/services/agents/codex/environments.js'),async importOriginal=>({...await importOriginal(),engineForEnvironment:vi.fn(async()=>({socket:'/fixture'}))}));
 vi.mock('../src/services/agents/codex/engine-context.js',()=>({runInCodexEngine:(_engine:unknown,action:()=>unknown)=>action()}));
 vi.mock('../src/services/agents/codex/stream.js',()=>({withCodexConnection:async(action:any)=>action(async(_method:string,p:any)=>({thread:{id:p.threadId,model:'fixture-model',status:{type:state.busy.has(p.threadId)?'active':'idle'}}}))}));
 import {environmentTabs,environmentUsage,assertEnvironmentIdle,assertEnvironmentUnused,closeEnvironmentTabs} from '../src/services/agents/codex/environment-usage.js';

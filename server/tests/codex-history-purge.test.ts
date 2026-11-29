@@ -7,7 +7,8 @@ const fixture = vi.hoisted(() => ({
   forgotten: vi.fn(),
   accountCommand: vi.fn(),
 }));
-vi.mock('../src/services/agents/codex/environments.js', () => ({
+vi.mock(import('../src/services/agents/codex/environments.js'), async importOriginal => ({
+  ...await importOriginal(),
   getCodexEnvironment: vi.fn((id: string) => ({ id, kind: id === 'account:test' ? 'account' : id === 'native' ? 'native' : 'provider' })),
   environmentConnection: vi.fn(() => ({ username: 'codex-owner', codexHome: '/home/codex/.codex' })),
 }));

@@ -4,7 +4,7 @@ import {beforeEach,afterEach,describe,it,expect,vi} from 'vitest';
 import {createTestDatabase} from './helpers/database.js';
 const fixture=vi.hoisted(()=>({home:'',path:'',native:false,error:null as Error|null,command:vi.fn()}));
 vi.mock('../src/services/agents/codex/engine-context.js',()=>({engineForThread:vi.fn(async()=>fixture.native?{socket:'/fixture/socket'}:{environmentId:'account:fixture',accountHome:fixture.home,socket:'/fixture/socket'}),runInCodexEngine:(_engine:unknown,action:()=>unknown)=>action()}));
-vi.mock('../src/services/agents/codex/environments.js',()=>({environmentConnection:(e:any)=>e.connection,getCodexEnvironment:(id:string)=>id==='native'?{id,kind:'native'}:{id,kind:'account',connection:{username:'fixture',port:22,identityFile:'',codexCommand:'codex',codexHome:fixture.home}}}));
+vi.mock(import('../src/services/agents/codex/environments.js'),async importOriginal=>({...await importOriginal(),environmentConnection:(e:any)=>e.connection,getCodexEnvironment:(id:string)=>id==='native'?{id,kind:'native'}:{id,kind:'account',connection:{username:'fixture',port:22,identityFile:'',codexCommand:'codex',codexHome:fixture.home}}}));
 vi.mock('../src/services/agents/codex/stream.js',()=>({CodexRpcError:class extends Error{nativeMessage:string;constructor(message:string){super(message);this.nativeMessage=message;}},withCodexConnection:async(action:any)=>action(async()=>{if(fixture.error)throw fixture.error;return {thread:{path:fixture.path}};})}));
 vi.mock('../src/services/agents/codex/account-transport.js',()=>({accountCommand:fixture.command,sshArguments:vi.fn()}));
 import {environmentRollout,stageEnvironmentHistory,publishHistoryMirror} from '../src/services/agents/codex/account-files.js';

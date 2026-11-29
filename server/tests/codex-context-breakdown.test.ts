@@ -3,7 +3,7 @@ import {readCodexContextBreakdown} from '../src/services/agents/codex/context-br
 import type {AgentContext} from '../src/services/agents/types.js';
 const state=vi.hoisted(()=>({id:'a',calls:vi.fn(),local:vi.fn(),request:vi.fn()}));
 vi.mock('../src/services/agents/codex/engine-context.js',()=>({currentCodexEngine:()=>({socket:'/fixture/'+state.id,environmentId:state.id,accountHome:'/fixture/'+state.id})}));
-vi.mock('../src/services/agents/codex/environments.js',()=>({getCodexEnvironment:(id:string)=>({id,kind:'account',connection:{username:id,codexHome:'/fixture/'+id}}),environmentConnection:(e:any)=>e.connection}));
+vi.mock(import('../src/services/agents/codex/environments.js'),async importOriginal=>({...await importOriginal(),getCodexEnvironment:(id:string)=>({id,kind:'account',connection:{username:id,codexHome:'/fixture/'+id}}),environmentConnection:(e:any)=>e.connection}));
 vi.mock('../src/services/agents/codex/account-files.js',()=>({localHome:()=>'/fixture/native'}));
 vi.mock('../src/services/agents/codex/account-transport.js',()=>({accountCommandInput:state.calls,localCommandInput:state.local}));
 vi.mock('../src/services/agents/codex/stream.js',()=>({withCodexConnection:async(action:any)=>action(state.request)}));

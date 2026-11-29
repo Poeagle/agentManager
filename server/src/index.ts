@@ -1,4 +1,4 @@
-import {registerApiRoutes} from './routes/index.js';
+import {registerApiRoutes,registerApiWebsocket} from './routes/index.js';
 import {startAccountUsage,stopAccountUsage} from './services/agents/codex/account-usage.js';
 import {collectSessionStatisticsInventory,stopSessionStatistics} from './services/session-statistics.js';
 import {startEngineBalance,stopEngineBalance} from './services/agents/codex/engine-balance.js';
@@ -17,7 +17,6 @@ enrichProcessPath();
 import Fastify, { type FastifyInstance } from 'fastify';
 import cors from '@fastify/cors';
 import fastifyStatic from '@fastify/static';
-import fastifyWebsocket from '@fastify/websocket';
 import {resolve,dirname} from 'path';
 import {fileURLToPath} from 'url';
 import {closeDb,initDb,getDb} from './db/index.js';
@@ -116,7 +115,7 @@ async function start() {
   await app.register(cors, {
     origin: config.isDev ? true : false,
   });
-  await app.register(fastifyWebsocket);
+  await registerApiWebsocket(app);
 
   // Auth: gate every /api/* behind login (public allowlist lives in authHook).
   app.addHook('onRequest', authHook);
