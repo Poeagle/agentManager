@@ -190,7 +190,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
 
   // Fetch running sessions for this project
   // No refetchInterval — driven by WebSocket invalidation (websocket.ts).
-  const { data: sessionsData, isSuccess: sessionsLoaded, dataUpdatedAt: sessionsUpdatedAt } = useQuery({
+  const { data: sessionsData, dataUpdatedAt: sessionsUpdatedAt } = useQuery({
     queryKey: ['sessions'],
     queryFn: ({ signal }) => api.sessions.list(undefined, undefined, signal),
   });
@@ -377,37 +377,10 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
   const [activeTerminalId, setActiveTerminalId] = useState<string | null>(
     initialized?.activeTerminalId ?? null
   );
-  // Set once server project state has been read. Persisted tabs show history
-  // only when the authoritative state says their tab was still open.
-  const canonicalOpenSessionIdsRef = useRef<Set<string> | null>(null);
-  // Hydration runs once, so read the latest live-session set through a ref when
-  // its request resolves instead of capturing the first render's empty query.
+  // Hydration runs once. Read the latest live session set when the saved
+  // workspace arrives, even if the session queries finished first.
   const activeProjectSessionIdsRef = useRef(new Set<string>());
   activeProjectSessionIdsRef.current = new Set(projectSessions.map((session) => session.id));
-
-  // Server/browser state written before per-user isolation may contain another
-  // account's session IDs. A local ended tab is valid only when it is also in
-  // the authoritative server project state; live and just-created tabs remain.
-  useEffect(() => {
-    if (!sessionsLoaded || !projectHistoryLoaded || !projHydrated) return;
-    const knownSessionIds = new Set(allSessionLookup.keys());
-    const allowed = new Set(
-      [...allSessionLookup.values()]
-        .filter((session) => isLiveSessionStatus(session.status))
-        .map((session) => session.id),
-    );
-    for (const id of canonicalOpenSessionIdsRef.current ?? []) {
-      if (knownSessionIds.has(id)) allowed.add(id);
-    }
-    for (const id of locallyCreatedSessionIds.current) {
-      if (knownSessionIds.has(id)) locallyCreatedSessionIds.current.delete(id);
-    }
-    setTerminalInstances((prev) => {
-      const next = prev.filter((tab) => allowed.has(tab.id) || locallyCreatedSessionIds.current.has(tab.id));
-      return next.length === prev.length ? prev : next;
-    });
-    setActiveTerminalId((prev) => prev && !allowed.has(prev) && !locallyCreatedSessionIds.current.has(prev) ? null : prev);
-  }, [sessionsLoaded, projectHistoryLoaded, sessionsData, allSessionLookup, projHydrated]);
 
   // ── Inline tab rename ──────────────────────────────────────────────
   // ProjectView refocuses the active terminal (xterm) on session updates / tab
@@ -596,7 +569,6 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
       }
       if (detail.action === 'delete') {
         closedSessionIds.current.add(detail.sessionId);
-        canonicalOpenSessionIdsRef.current?.delete(detail.sessionId);
         locallyCreatedSessionIds.current.delete(detail.sessionId);
         delete terminalLabelsRef.current[detail.sessionId];
         setClosedIdsVersion((value) => value + 1);
@@ -610,91 +582,56 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
   // Counter to force re-render when closedSessionIds changes (refs don't trigger re-renders)
   const [closedIdsVersion, setClosedIdsVersion] = useState(0);
 
-  // Sync terminal instances with server sessions (auto-detect running sessions)
-  const syncedRef = useRef(false);
+  // The saved workspace decides which ended tabs were open. After hydration,
+  // keep every open tab whose session still belongs to this project across
+  // runtime status changes, including tabs discovered while the page is open.
   useEffect(() => {
-    if(!projHydrated||!projectHistoryLoaded)return;
-    if (projectSessions.length === 0 && syncedRef.current) return;
-    if (projectSessions.length === 0 && !syncedRef.current) {
-      syncedRef.current = true;
-      return;
-    }
-    syncedRef.current = true;
-
-    // Prune closed IDs that are no longer alive on the server (kill completed)
-    const allAliveIds = new Set(
-      [...allSessionLookup.values()]
-        .filter((session) => isLiveSessionStatus(session.status))
-        .map((session) => session.id)
-    );
-    let pruned = false;
+    if (!projHydrated || !projectHistoryLoaded) return;
+    const known = new Map([...allSessionLookup.values()]
+      .filter(session => session.project_id === projectId)
+      .map(session => [session.id, session]));
+    for (const id of known.keys()) locallyCreatedSessionIds.current.delete(id);
+    let prunedHidden = false;
     for (const id of closedSessionIds.current) {
-      if (!allAliveIds.has(id)) {
+      if (!known.has(id) && !locallyCreatedSessionIds.current.has(id)) {
         closedSessionIds.current.delete(id);
-        pruned = true;
+        prunedHidden = true;
       }
     }
-    if (pruned) setClosedIdsVersion((v) => v + 1);
+    if (prunedHidden) setClosedIdsVersion(value => value + 1);
 
-    setTerminalInstances((prev) => {
-      const existingIds = new Set(prev.map((t) => t.id));
-      const aliveIds = new Set(projectSessions.map((s) => s.id));
-      // Build set of all session IDs the server knows about (any status)
-      const knownSessions = [
-        ...(sessionsData?.sessions || []),
-        ...(projectHistoryData?.sessions || []),
-      ];
-      const allServerIds = new Set(knownSessions.map((session) => session.id));
-      // Sessions the server reports as ended — kept as tabs (in an ended state)
-      // so the user can view the last screen / resume, instead of being evicted.
-      const endedIds = new Set(
-        knownSessions
-          .filter((session) => session.status === 'completed' || session.status === 'failed' || session.status === 'cancelled')
-          .map((session) => session.id)
+    setTerminalInstances(previous => {
+      const retained = previous.filter(tab => !closedSessionIds.current.has(tab.id)
+        && (known.has(tab.id) || locallyCreatedSessionIds.current.has(tab.id)));
+      const instances = applySessionTabTasks(
+        retained.map(tab => {
+          const customLabel = terminalLabelsRef.current[tab.id];
+          return customLabel && customLabel !== tab.customLabel ? { ...tab, customLabel } : tab;
+        }),
+        Object.fromEntries([...known].map(([id, session]) => [id, session.task])),
+        Object.fromEntries([...known].map(([id, session]) => [id, session.native_title])),
       );
-
-      // Keep a tab if its session is still alive, ended (view/resume), or not yet
-      // seen by the server (just created locally, not in the poll response yet).
-      const filtered = prev.filter((t) => aliveIds.has(t.id) || endedIds.has(t.id) || (!sessionsLoaded && !allServerIds.has(t.id)));
-
-      // Explicit user names win. Native titles update only automatic labels.
-      const customTabs = filtered.map((t) => {
-        // Restore a synced custom name if one arrived from the server after this
-        // instance was first created locally.
-        const synced = terminalLabelsRef.current[t.id];
-        const withCustom = synced && synced !== t.customLabel ? { ...t, customLabel: synced } : t;
-        return withCustom;
-      });
-
-      const nativeTitles=Object.fromEntries(knownSessions.map(s=>[s.id,s.native_title]));
-      const relabeled=applySessionTabTasks(
-        customTabs,
-        Object.fromEntries(knownSessions.map(s=>[s.id,s.task])),
-        nativeTitles,
-      );
-
-      // Add new sessions not yet tracked (skip user-closed sessions)
-      const newTerminals: TerminalInstance[] = [];
-      for (const s of projectSessions) {
-        if (!existingIds.has(s.id) && !closedSessionIds.current.has(s.id)) {
-          newTerminals.push({ id: s.id, label: nextSessionTabLabel(s, [...relabeled, ...newTerminals]), customLabel: terminalLabelsRef.current[s.id] });
+      const included = new Set(instances.map(tab => tab.id));
+      for (const session of projectSessions) {
+        if (!included.has(session.id) && !closedSessionIds.current.has(session.id)) {
+          instances.push({
+            id: session.id,
+            label: nextSessionTabLabel(session, instances),
+            customLabel: terminalLabelsRef.current[session.id],
+          });
         }
       }
-
-      const result = [...relabeled, ...newTerminals];
-      // Check if anything actually changed
-      if (result.length === prev.length && newTerminals.length === 0 && result.every((t, i) => t.id === prev[i]?.id && t.label === prev[i]?.label && t.customLabel === prev[i]?.customLabel)) return prev;
-
-      return result;
+      return instances.length === previous.length && instances.every((tab, i) => tab === previous[i])
+        ? previous : instances;
     });
-  }, [projectSessions, sessionsLoaded, sessionsData, projectHistoryData, allSessionLookup,projHydrated,projectHistoryLoaded]);
+  }, [allSessionLookup, projectSessions, projectId, projHydrated, projectHistoryLoaded]);
 
-  // Select an existing terminal when no session is active.
+  // Select a tab after the current one was removed or access changed.
   useEffect(() => {
-    if (terminalInstances.length > 0 && (!activeTerminalId || projHydrated&&projectHistoryLoaded&&!terminalInstances.some(tab=>tab.id===activeTerminalId))) {
-      setActiveTerminalId(terminalInstances[0].id);
+    if (projHydrated && projectHistoryLoaded && !terminalInstances.some(tab => tab.id === activeTerminalId)) {
+      setActiveTerminalId(terminalInstances[0]?.id ?? null);
     }
-  }, [terminalInstances, activeTerminalId,projHydrated,projectHistoryLoaded]);
+  }, [terminalInstances, activeTerminalId, projHydrated, projectHistoryLoaded]);
 
   // Focus a specific session when requested (e.g. from the admin monitor or a quick-launch command)
   useEffect(() => {
@@ -742,7 +679,6 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
       const target = allSessionLookup.get(focusSessionId);
       if (target?.project_id === projectId) {
         closedSessionIds.current.delete(focusSessionId);
-        canonicalOpenSessionIdsRef.current?.add(focusSessionId);
         setClosedIdsVersion((value) => value + 1);
         setTerminalInstances((prev) => prev.some(tab=>tab.id===focusSessionId)?prev:[...prev, { id: focusSessionId, label: nextSessionTabLabel(target, prev), customLabel: terminalLabelsRef.current[focusSessionId] }]);
         setActiveTerminalId(focusSessionId);
@@ -794,6 +730,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
   );
   // Persist state to localStorage (instant-paint cache + offline fallback).
   useEffect(() => {
+    if (!projHydrated) return;
     persistState(currentUserId, projectId, {
       activeMode,
       showAllSessions,
@@ -807,101 +744,56 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
       activeTerminalId,
       hiddenSessionIds: [...closedSessionIds.current],
     });
-  }, [currentUserId, projectId, activeMode, showAllSessions, collapsedSessionBranches, harnessOpen, harnessTab, fileTreeOpen, explorerInstances, activeExplorerId, terminalInstances, activeTerminalId, closedIdsVersion]);
+  }, [currentUserId, projectId, activeMode, showAllSessions, collapsedSessionBranches, harnessOpen, harnessTab, fileTreeOpen, explorerInstances, activeExplorerId, terminalInstances, activeTerminalId, closedIdsVersion, projHydrated]);
 
-  // ── Cross-device sync: the terminal tab list uses stable AgentManager
-  // session IDs. Persisting it (plus hidden/active IDs) makes the tab-to-native
-  // conversation mapping survive browser, service and machine restarts.
+  // Wait for a successful read before treating the local cache as authoritative
+  // or writing it back. Reconnects can retry reads interrupted by a service restart.
+  const { data: savedView, isSuccess: savedViewLoaded, isFetchedAfterMount: savedViewFetched } = useQuery({
+    queryKey: ['project-tab-state', currentUserId, projectId],
+    queryFn: api.userState.getAll,
+    enabled: !projHydrated,
+    retry: 3,
+    refetchOnWindowFocus: true,
+  });
   useEffect(() => {
-    let cancelled = false;
-    api.userState.getAll()
-      .then(({ state }) => {
-        if (cancelled) return;
-        const ps = state?.[`project:${projectId}`] as {
-          terminalLabels?: Record<string, string>;
-          terminalInstances?: TerminalInstance[];
-          activeTerminalId?: string | null;
-          hiddenSessionIds?: string[];
-          explorerInstances?: ExplorerInstance[];
-        } | undefined;
-        if (!ps) {
-          // First run for this project: seed the server from local state.
-          canonicalOpenSessionIdsRef.current = new Set(terminalInstances.map((terminal) => terminal.id));
-          api.userState.set(`project:${projectId}`, {
-            terminalLabels: terminalLabelsRef.current,
-            terminalInstances,
-            activeTerminalId,
-            hiddenSessionIds: [...closedSessionIds.current],
-            explorerInstances,
-          }).catch(() => {});
-          return;
-        }
-        if (ps.terminalLabels) {
-          terminalLabelsRef.current = { ...terminalLabelsRef.current, ...ps.terminalLabels };
-          setTerminalInstances((prev) =>
-            prev.map((t) => {
-              const cl = terminalLabelsRef.current[t.id];
-              return cl && cl !== t.customLabel ? { ...t, customLabel: cl } : t;
-            }),
-          );
-        }
-        if (Array.isArray(ps.hiddenSessionIds)) {
-          closedSessionIds.current = new Set(ps.hiddenSessionIds);
-          setClosedIdsVersion((v) => v + 1);
-        }
-        if (Array.isArray(ps.terminalInstances)) {
-          canonicalOpenSessionIdsRef.current = new Set(
-            ps.terminalInstances
-              .filter((terminal) => !closedSessionIds.current.has(terminal.id))
-              .map((terminal) => terminal.id),
-          );
-          setTerminalInstances((prev) => {
-            const retainLocalIds = new Set(activeProjectSessionIdsRef.current);
-            for (const id of locallyCreatedSessionIds.current) retainLocalIds.add(id);
-            return reconcileHydratedTerminalInstances(
-              prev,
-              ps.terminalInstances!,
-              closedSessionIds.current,
-              retainLocalIds,
-            );
-          });
-        } else if (closedSessionIds.current.size > 0) {
-          canonicalOpenSessionIdsRef.current = new Set(
-            terminalInstances
-              .filter((terminal) => !closedSessionIds.current.has(terminal.id))
-              .map((terminal) => terminal.id),
-          );
-          setTerminalInstances((prev) => prev.filter((t) => !closedSessionIds.current.has(t.id)));
-        } else {
-          // Legacy server state without a tab list: preserve the local snapshot
-          // once, then the next write upgrades it to the canonical format.
-          canonicalOpenSessionIdsRef.current = new Set(terminalInstances.map((terminal) => terminal.id));
-        }
-        if (
-          ps.activeTerminalId
-          && !closedSessionIds.current.has(ps.activeTerminalId)
-        ) {
-          setActiveTerminalId(ps.activeTerminalId);
-
-        }
-        if (Array.isArray(ps.explorerInstances) && ps.explorerInstances.length) {
-          const ownedExplorers = ps.explorerInstances.filter((tab) =>
-            ownsExplorerTab(currentUserId, projectId, tab.id),
-          );
-          setExplorerInstances((prev) => {
-            const byId = new Map(prev.map((e) => [e.id, e]));
-            for (const e of ownedExplorers) byId.set(e.id, e);
-            return [...byId.values()];
-          });
-        }
-      })
-      .catch(() => { /* offline / unauthenticated: keep localStorage state */ })
-      .finally(() => { if (!cancelled) setProjHydrated(true); });
-    return () => { cancelled = true; };
-    // This is a one-time hydration for a project. Including the hydrated state
-    // itself would turn the server read into a write/read feedback loop.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentUserId, projectId]);
+    if (projHydrated || !savedViewLoaded || !savedViewFetched) return;
+    const saved = savedView.state?.[`project:${projectId}`] as {
+      terminalLabels?: Record<string, string>;
+      terminalInstances?: TerminalInstance[];
+      activeTerminalId?: string | null;
+      hiddenSessionIds?: string[];
+      explorerInstances?: ExplorerInstance[];
+    } | undefined;
+    if (saved?.terminalLabels) {
+      terminalLabelsRef.current = { ...terminalLabelsRef.current, ...saved.terminalLabels };
+    }
+    if (Array.isArray(saved?.hiddenSessionIds)) {
+      closedSessionIds.current = new Set(saved.hiddenSessionIds);
+      setClosedIdsVersion(value => value + 1);
+    }
+    if (Array.isArray(saved?.terminalInstances)) {
+      const serverTabs = saved.terminalInstances;
+      const retainLocal = new Set(activeProjectSessionIdsRef.current);
+      for (const id of locallyCreatedSessionIds.current) retainLocal.add(id);
+      setTerminalInstances(previous => reconcileHydratedTerminalInstances(
+        previous, serverTabs, closedSessionIds.current, retainLocal,
+      ));
+    } else if (closedSessionIds.current.size) {
+      setTerminalInstances(previous => previous.filter(tab => !closedSessionIds.current.has(tab.id)));
+    }
+    if (saved?.activeTerminalId && !closedSessionIds.current.has(saved.activeTerminalId)) {
+      setActiveTerminalId(saved.activeTerminalId);
+    }
+    if (Array.isArray(saved?.explorerInstances) && saved.explorerInstances.length) {
+      const owned = saved.explorerInstances.filter(tab => ownsExplorerTab(currentUserId, projectId, tab.id));
+      setExplorerInstances(previous => {
+        const byId = new Map(previous.map(tab => [tab.id, tab]));
+        for (const tab of owned) byId.set(tab.id, tab);
+        return [...byId.values()];
+      });
+    }
+    setProjHydrated(true);
+  }, [currentUserId, projectId, projHydrated, savedView, savedViewLoaded, savedViewFetched]);
 
   // Debounced write-back after hydration. The backend session row remains the
   // source of truth for whether a CLI exists; this state preserves presentation
@@ -935,7 +827,6 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
       }));
     }
     locallyCreatedSessionIds.current.add(session.id);
-    canonicalOpenSessionIdsRef.current?.add(session.id);
     setTerminalInstances((prev) => {
       if (prev.some((t) => t.id === session.id)) return prev;
       return [...prev, { id: session.id, label: nextSessionTabLabel(session, prev), customLabel: terminalLabelsRef.current[session.id] }];
@@ -1116,7 +1007,6 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
       ? remaining[0]?.id ?? null
       : activeTerminalId;
     closedSessionIds.current.add(id);
-    canonicalOpenSessionIdsRef.current?.delete(id);
     locallyCreatedSessionIds.current.delete(id);
     mountedTerminals.current.delete(id);
     sessionResume.forget(id);

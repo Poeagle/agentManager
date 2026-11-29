@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { join } from 'path';
+import { mkdirSync } from 'node:fs';
 
 test('Close session releases server resources, removes the tab, and persists the closure', async ({ page }, testInfo) => {
   const auth = await (await page.request.get('/api/auth/status')).json();
@@ -154,4 +155,92 @@ test('Resume shows failure, immediate retry feedback, and progress until termina
   await expect(page.getByRole('status').filter({ hasText: /Resuming|Session resumed/ })).toBeHidden();
   expect(requests).toBe(2);
   expect(extraSessions).toBe(0);
+});
+
+test('keeps opened Codex and Claude tabs when the saved workspace is temporarily unavailable', async ({ page }) => {
+  const { needsSetup } = await (await page.request.get('/api/auth/status')).json();
+  const { user } = await (await page.request.post(needsSetup ? '/api/auth/setup' : '/api/auth/login', {
+    data: { username: 'e2e-admin', password: 'test-password' },
+  })).json();
+  const projectPath = join(process.cwd(), '.test-data', 'e2e', 'interrupted-workspace');
+  mkdirSync(projectPath, { recursive: true });
+  const created = await page.request.post('/api/projects', {
+    data: { name: '中断会话测试', path: projectPath },
+  });
+  expect(created.ok()).toBeTruthy();
+  const { project } = await created.json();
+  const key = `project:${project.id}`;
+  const app = { projectTabs: [{ projectId: project.id, projectName: project.name }], activeTab: `project-${project.id}` };
+  const codex = { id: 'interrupted-codex', label: '重启前 Codex' };
+  const claude = { id: 'interrupted-claude', label: '重启前 Claude' };
+  const closed = { id: 'interrupted-closed', label: '已关闭历史' };
+  const discovered = { id: 'interrupted-discovered', label: '自动发现会话' };
+  const foreign = { id: 'interrupted-other-project', label: '其他项目标签' };
+  const snapshot = { terminalInstances: [codex, claude, foreign], activeTerminalId: codex.id, hiddenSessionIds: [closed.id], explorerInstances: [] };
+  await page.request.put('/api/settings', { data: { settings: { statusline_prompted: 'true' } } });
+  await page.request.put('/api/user-state/app', { data: { value: app } });
+  await page.request.put(`/api/user-state/${encodeURIComponent(key)}`, { data: { value: snapshot } });
+  await page.addInitScript(({ userId, projectId, app, state }) => {
+    localStorage.setItem(`agentmanager-app-state-v2:${userId}`, JSON.stringify(app));
+    localStorage.setItem(`agentmanager-project-${userId}-${projectId}`, JSON.stringify(state));
+  }, { userId: user.id, projectId: project.id, app, state: { ...snapshot, activeMode: 'terminal', terminalInstances: [...snapshot.terminalInstances, closed] } });
+
+  let discoveredStatus = 'running';
+  await page.route(url => url.pathname === '/api/sessions', async route => {
+    if (route.request().method() !== 'GET') return route.continue();
+    await route.fulfill({ json: { sessions: [
+      { ...codex, status: 'failed', cli_type: 'codex' },
+      { ...claude, status: 'failed', cli_type: 'claude' },
+      { ...closed, status: 'cancelled', cli_type: 'codex' },
+      { ...discovered, status: discoveredStatus, cli_type: 'claude' },
+      { ...foreign, status: 'failed', cli_type: 'codex' },
+    ].map(tab => ({ ...tab, project_id: tab.id === foreign.id ? 'another-project' : project.id, task: tab.label, mode: 'session', created_by_user_id: user.id })) } });
+  });
+  let lifecycle: (() => void) | undefined;
+  await page.routeWebSocket('**/api/stream', socket => {
+    lifecycle = () => socket.send(JSON.stringify({ type: 'session.ended', session_id: discovered.id }));
+  });
+  let stateAvailable = false;
+  let failedReads = 0;
+  const writes: string[][] = [];
+  await page.route('**/api/user-state**', async route => {
+    const { pathname } = new URL(route.request().url());
+    if (pathname === '/api/user-state' && !stateAvailable) {
+      failedReads++;
+      return route.fulfill({ status: 503, json: { error: 'Service restarting' } });
+    }
+    if (decodeURIComponent(pathname) === `/api/user-state/${key}`) {
+      writes.push(route.request().postDataJSON().value.terminalInstances.map((tab: { id: string }) => tab.id));
+    }
+    return route.continue();
+  });
+
+  await page.goto('/');
+  const list = page.getByRole('complementary', { name: '会话列表' });
+  await expect.poll(() => failedReads).toBeGreaterThanOrEqual(2);
+  await expect(list.getByText(codex.label, { exact: true })).toBeVisible();
+  await expect(list.getByText(claude.label, { exact: true })).toBeVisible();
+  await expect.poll(() => failedReads).toBeGreaterThanOrEqual(3);
+  expect(writes).toEqual([]);
+  stateAvailable = true;
+  await expect(list.getByText(discovered.label, { exact: true })).toBeVisible();
+  await expect(list.getByText(closed.label, { exact: true })).toHaveCount(0);
+  await expect(list.getByText(foreign.label, { exact: true })).toHaveCount(0);
+  await expect.poll(() => writes.at(-1)).toEqual([codex.id, claude.id, discovered.id]);
+
+  discoveredStatus = 'failed';
+  await expect.poll(() => !!lifecycle).toBe(true);
+  const refreshed = page.waitForResponse(response => {
+    const url = new URL(response.url());
+    return url.pathname === '/api/sessions' && url.searchParams.get('project_id') === project.id;
+  });
+  lifecycle!();
+  await refreshed;
+  await expect(list.getByText(discovered.label, { exact: true })).toBeVisible();
+  await page.reload();
+  for (const tab of [codex, claude, discovered]) {
+    await expect(list.getByText(tab.label, { exact: true })).toBeVisible();
+  }
+  await expect(list.getByText(closed.label, { exact: true })).toHaveCount(0);
+  expect(writes.every(ids => ids.includes(codex.id) && ids.includes(claude.id))).toBe(true);
 });

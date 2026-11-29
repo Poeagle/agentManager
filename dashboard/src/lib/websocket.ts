@@ -115,6 +115,7 @@ export function connectStream() {
     void queryClientRef?.invalidateQueries({ queryKey: ['conversation-controls'] });
     void queryClientRef?.invalidateQueries({ queryKey: ['tab-usage'] });
     void queryClientRef?.invalidateQueries({ queryKey: ['project-sessions'] });
+    void queryClientRef?.invalidateQueries({ queryKey: ['project-tab-state'] });
   };
 
   ws.onmessage = (msg) => {

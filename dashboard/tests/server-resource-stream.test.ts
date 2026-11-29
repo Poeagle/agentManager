@@ -64,6 +64,14 @@ describe('shared resource stream cache', () => {
     expect(client.getQueryState(second)?.isInvalidated).toBe(true);
   });
 
+  it('retries the saved workspace read when the platform connection returns', () => {
+    const key = ['project-tab-state', 'user-fixture', 'project-fixture'];
+    client.setQueryData(key, { state: {} });
+    expect(client.getQueryState(key)?.isInvalidated).toBe(false);
+    socket.onopen?.();
+    expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+  });
+
   it('updates the resource cache from a pushed sample without adding telemetry to session events', () => {
     const sample = resources(5);
     socket.onmessage?.({ data: JSON.stringify({ type: 'server.resources', data: JSON.stringify(sample) }) });
