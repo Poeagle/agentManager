@@ -176,12 +176,12 @@ function agentsAction(call: TabApi, input: z.infer<typeof agents>) {
 
 function registerTools(server: McpServer, call: TabApi) {
   server.registerTool('agents', {
-    description: 'Find and message the current user’s tabs across accessible projects. Use these actions directly. List with children=true before dispatch and send to a suitable child or create a new one. Use inbox and read_message for handoffs, and reply to the original task with intent=result or blocker. Close an idle child after reviewing its result and confirming no follow-up is needed. Close preserves history. Check operation with the original request_id when delivery is uncertain.',
+    description: 'Find, read and message the current user’s OctoAlly tabs across accessible projects. Use these actions directly. To see what a tab is doing, list tabs (optionally by project_id) and read its state and recent messages by tab_id. List with children=true before dispatch and send to a suitable child or create a new one. Use inbox and read_message for handoffs, and reply to the original task with intent=result or blocker. Close an idle child after reviewing its result and confirming no follow-up is needed. Close preserves history. Check operation with the original request_id when delivery is uncertain.',
     inputSchema: agents,
     annotations: { openWorldHint: false },
   }, input => agentsAction(call, input));
   server.registerTool('memory', {
-    description: 'Search or read durable shared knowledge. Add stable, reusable facts only. Read the current entry before overwriting or archiving it. Restore reactivates the archived entry using its current change number. Writes require request_id and reason. Add and update take the full title, description and content. Search before adding to avoid duplicates.',
+    description: 'Search or read durable shared knowledge. For an overview of the current project’s saved memories, use search with scope=project and omit query. Use query for a specific topic. An empty keyword search only means that keyword did not match. Add stable, reusable facts only. Read the current entry before overwriting or archiving it. Restore reactivates the archived entry using its current change number. Writes require request_id and reason. Add and update take the full title, description and content. Search before adding to avoid duplicates.',
     inputSchema: memory,
     annotations: { openWorldHint: false },
   }, input => knowledgeAction(call, 'memory', input));
@@ -205,7 +205,7 @@ export function registerAgentDocsMcp(app: FastifyInstance) {
     }
     if (req.method !== 'POST') return reply.code(405).header('Allow', 'POST').send();
 
-    const server = new McpServer({ name: 'AgentManager', version: '1.2.0' });
+    const server = new McpServer({ name: 'AgentManager', version: '1.3.0' });
     registerTools(server, tabApi(app, req.headers.authorization!));
 
     const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });

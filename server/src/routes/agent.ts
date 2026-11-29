@@ -117,7 +117,7 @@ export function validateExecuteRequest(value: unknown): { ok: true; request: Val
 export function getAgentApiContract() {
   return {
     name: 'AgentManager Agent API',
-    version:'3.63.0',
+    version:'3.64.0',
     updatedAt:'2026-11-29',
     scope: 'Supported external automation API for authentication, project discovery and management, session lifecycle/control, scheduled tasks, agent quota reads, and configured prompt enhancement. Internal dashboard, administration, filesystem, Git, settings, and UI-state routes are intentionally outside this contract.',
     description: 'Authenticated automation API for permitted AgentManager projects, sessions, scheduled tasks, and configured prompt enhancement. This response is the single source of truth used by the dashboard guide and its copyable prompt.',
@@ -655,7 +655,9 @@ export function getAgentApiContract() {
       {category:'Platform Skills',method:'GET',path:'/api/skills/tab',keywords:['查询可用技能', '技能列表', '列出已下载 Skill'],description:'With the source tab credential, list built-in, published project and platform, and tab-owner downloaded Skill metadata. Returns source, id, name, description, entry and updated_at when available. Skill contents are read on demand.'},
       {category:'Platform Skills',method:'GET',path:'/api/skills/tab/:source/:id',description:'With the source tab credential, list the selected Skill package files or read one file with the file query parameter. Set download=1 with file for original bytes. The owner is derived exclusively from the source tab.'},
       {category:'Agent Docs',method:'GET',path:'/api/agent-docs/tabs',keywords:['列出协作标签页', '查找直属子标签', '查找子 Agent', '跨项目查找标签页'],description:'List the owner’s Agent tabs in accessible projects, including project_id, project_name, parent_tab_id, can_delete and can_queue_follow_up. Filter by project_id, page with next_cursor, or use children=true for direct children in the source project with optional cleanup_review evidence. Use include_ended=true for ended tabs.'},
-      {category:'Agent Docs',method:'GET',path:'/api/agent-docs/tabs/:id',keywords:['查看子标签进展', '标签页状态', '查看 Agent 进度'],description:'Read parent_tab_id, state and recent public conversation text for an accessible tab.'},
+      {category:'Agent Docs',method:'GET',path:'/api/agent-docs/tabs/:id',keywords:['查看子标签进展', '标签页状态', '查看 Agent 进度', '查看其他项目标签页在做什么', '跨项目读取标签页进展'],
+        description:'Read parent_tab_id, state and up to four recent public conversation entries for a tab owned by the current user in any project they can access. Use the tab_id from the tabs list. Access to the target project, session and Agent account is checked when reading.',
+        errors:{404:'The tab is missing or outside the current user’s access.'}},
       {category:'Agent Docs',method:'GET',path:'/api/agent-docs/tabs/:id/controls',description:'Read the current execution, pending selection, supported fields and model choices for the authorized target tab’s current binding. can_update is true only for a writable direct child with editable controls.'},
       {category:'Agent Docs',method:'POST',path:'/api/agent-docs/tabs/:id/controls',keywords:['调整直属子标签推理强度', '切换子标签模型', '修改推理强度 Fast'],description:'Update a direct child in place through its existing Provider and account. The current model request continues. Result status is applied, saved for recovery, submitted pending confirmation, unsupported, rejected or unknown.',
         request:{request_id:{type:'string',required:true},execution:{type:'object',required:true,description:'At least one of model_id, reasoning_effort or service_tier. Use model and tier IDs returned by GET; default resets the speed tier.'}}},
@@ -701,6 +703,7 @@ export function getAgentApiContract() {
     ],
     tips: [
       'Agent Docs lookup: a launched tab can search GET /api/agent-docs/apis?q=scheduled+task+run+history and read a match through the same endpoint with endpoint_id. Use the credential stated for the selected operation.',
+      'Read another project’s tab through the agents MCP tool. Use list with the target project_id, then read with the returned tab_id. The current user must own the target tab and have access to it.',
       'Shared knowledge: search GET /api/agent-docs/knowledge?kind=skill&q=table+layout in a launched tab. Save a verified change with write-knowledge and inspect its version history in Skills → Shared Knowledge.',
       'Agent Docs dispatch: GET /api/agent-docs/tabs?children=true&include_ended=true, review cleanup_review entries and reuse suitable tabs. Close finished tabs with history retained or name the children being retained in retain_child_tab_ids. Create a child only if no existing tab fits.',
       'Agent Docs send example: POST /api/agent-docs/messages with '+JSON.stringify({request_id:'send-review',target_tab_ids:['review-tab-id'],intent:'task',text:'Review the change and report the findings'})+'. A submitted receipt with guard_action=brief means the platform continued the target conversation with brief history and delivered the original message. Check the original request_id if the receipt is unknown.',

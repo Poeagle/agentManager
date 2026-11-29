@@ -7,7 +7,10 @@ describe('Agent API contract', () => {
     const keys = contract.endpoints.map((endpoint) => `${endpoint.method} ${endpoint.path}`);
 
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('3.63.0');
+    expect(contract.version).toBe('3.64.0');
+    const readTab = contract.endpoints.find(endpoint => endpoint.method === 'GET' && endpoint.path === '/api/agent-docs/tabs/:id');
+    expect(readTab).toMatchObject({ description: expect.stringContaining('owned by the current user in any project they can access'),
+      errors: { 404: expect.stringContaining('outside the current user’s access') } });
     const skillFiles = contract.endpoints.find(e => e.path === '/api/knowledge/items/skill/:id/files');
     expect(skillFiles).toMatchObject({ method: 'GET', request: { project_id: expect.any(Object), revision: expect.any(Object), file: expect.any(Object) } });
     expect(skillFiles?.description).toContain('Browser-session API');

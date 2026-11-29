@@ -8,7 +8,7 @@
 |---|---|
 | 读取身份和权限 | `whoami`。 |
 | 查找可用于协作的标签页 | `list`，按 `project_id` 筛选可访问的项目。查直属子标签页传 `children: true`，查看已结束的标签页传 `include_ended: true`。翻页传 `cursor`。 |
-| 读取当前状态和近期公开消息 | `read`，传 `tab_id`。 |
+| 查看标签页在做什么，包括其他项目 | `read`，传 `list` 返回的 `tab_id`，取得状态和少量近期公开消息。支持当前用户自己创建且仍有权访问的标签页。 |
 | 查启动选项或当前模型配置 | `execution_options` 可传 `agent_id`、`include_quota`。`controls` 传 `tab_id`。 |
 | 创建直属子 Agent | `create`，传 `name` 和 `request_id`。可带 `initial_message`、`execution`、`batch_id` 和 `retain_child_tab_ids`。默认继承所在标签页的 Agent、Provider 和账号。 |
 | 派工或投递跟进 | `send`，传 `target_tab_ids`、`text`、`request_id`。可传 `intent`、`batch_id`、`retain_child_tab_ids`，以及 `after_current_turn: true` 通过支持的会话队列投递。 |
@@ -28,7 +28,7 @@
 
 共享记忆用于可以复用的事实、约定和长期纠正。保存前先搜索现有条目。
 
-- `search` 可传 `query`、`scope` 和 `limit`。省略范围时先查当前项目，再查平台。
+- `search` 可传 `query`、`scope` 和 `limit`。盘点本项目的重要记忆时，用 `scope: "project"` 并省略 `query`，再按需读取条目。查具体主题时用关键词。关键词结果为空仅说明没有匹配条目。省略范围时先查当前项目，再查平台。
 - `read` 传 `item_id`，可传 `scope`。具备写权限时可用 `history: true` 读取当前元数据，包括已归档条目。
 - `add` 和 `update` 写入 `title`、`description` 和完整的 `content`。可带 `keywords`、`message_id` 和 `startup`。仅给新会话确实需要的短记忆标记 `startup: true`。
 - `delete` 归档当前条目。`restore` 的 `revision` 和 `base_revision` 都使用归档后的当前变更编号。

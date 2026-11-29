@@ -123,7 +123,11 @@ it('uses the same search results and live project permissions through MCP', asyn
   const search = { name: 'memory', arguments: { action: 'search', query: '推送', scope: 'project' } };
   try {
     const [first, second] = await Promise.all([clients.connect('mcp-reader-tab'), clients.connect('different-project')]);
-    expect((await first.listTools()).tools.map(tool => tool.name)).toEqual(['agents', 'memory', 'skill', 'history']);
+    const tools = (await first.listTools()).tools;
+    expect(tools.map(tool => tool.name)).toEqual(['agents', 'memory', 'skill', 'history']);
+    expect(tools.find(tool => tool.name === 'memory')?.description).toContain('omit query');
+    expect((await first.callTool({ name: 'memory', arguments: { action: 'search', scope: 'project' } })).structuredContent)
+      .toMatchObject({ items: [expect.objectContaining({ id: 'fixture-rule' })] });
     const expected = await app.inject({ url: `${base}/knowledge`, headers: header('mcp-reader-tab'),
       query: { kind: 'memory', scope: 'project', q: '推送' } });
     expect(expected.statusCode).toBe(200);
@@ -238,7 +242,7 @@ it('creates, reuses, collects results from and closes a child via the agents MCP
     expect(await call(parent, 'create', create)).toEqual(created);
     expect(spawn).toHaveBeenCalledTimes(1);
     expect(await call(parent, 'list', { children: true })).toMatchObject({ structuredContent: { tabs: [expect.objectContaining({ tab_id })] } });
-    expect(await call(outsider, 'read', { tab_id })).toMatchObject({ isError: true, structuredContent: { status_code: 404 } });
+    expect(await call(outsider, 'read', { tab_id })).toMatchObject({ structuredContent: { tab_id, parent_tab_id: 'dev-one' } });
     expect(await call(child, 'read_message', { message_id: initial_message_id })).toMatchObject({ structuredContent: { message: { content: 'Check the fixture.' } } });
     expect(await call(child, 'reply', { request_id: 'first-result', reply_to: initial_message_id, text: 'First check passed.', intent: 'result' }))
       .toMatchObject({ structuredContent: { result: { results: [expect.objectContaining({ status: 'submitted' })] } } });
@@ -717,6 +721,8 @@ it('finds the intended API from a task and reads only the selected definition', 
     { endpoint_id: 'POST /api/agent-docs/tabs/:id/controls', access: 'tab' },
   ]);
   expect((await request({ q: '查看平台用户列表', limit: '1' })).json().endpoints[0].endpoint_id).toBe('GET /api/users');
+  expect((await request({ q: '查看其他项目标签页在做什么', method: 'GET', limit: '1' })).json().endpoints)
+    .toMatchObject([{ endpoint_id: 'GET /api/agent-docs/tabs/:id', access: 'tab' }]);
   const imageHistory = 'GET /api/sessions/:id/conversation';
   expect((await request({ q: '查看会话中生成的图片', method: 'GET' })).json().endpoints[0].endpoint_id).toBe(imageHistory);
   expect((await request({ endpoint_id: imageHistory })).json().endpoint.description).toContain('generated_image');
@@ -808,11 +814,46 @@ it('inherits the creator and limits the credential to Agent Docs and entitled ta
   expect((await app.inject({ url: '/api/projects', headers })).statusCode).toBe(401);
   const tabs = await app.inject({ url: base + '/tabs', headers });
   expect(tabs.json().tabs.map((item: { tab_id: string }) => item.tab_id)).toEqual(['dev-one', 'dev-two', 'test', 'different-project']);
-  for (const id of ['different-owner', 'different-project']) {
-    expect((await app.inject({ url: base + '/tabs/' + id, headers })).statusCode).toBe(404);
-  }
+  expect((await app.inject({ url: base + '/tabs/different-owner', headers })).statusCode).toBe(404);
+  expect((await app.inject({ url: base + '/tabs/different-project', headers })).json()).toMatchObject({ tab_id: 'different-project' });
   getDb().prepare("UPDATE sessions SET status='cancelled' WHERE id='dev-one'").run();
   expect((await app.inject({ url: endpoint, headers })).statusCode).toBe(401);
+});
+
+it.each(['claude', 'codex'])('reads %s tab progress across entitled projects and rechecks target access', async agent => {
+  const member = createUser({ username: 'cross-project-reader', password: 'isolated-password' }).id;
+  const grant = (projectId: string, access: boolean) => setProjectToolAccess({ projectId, userId: member,
+    canSession: access, canTerminal: false, sessionClients: ['claude', 'codex'], grantedBy: owner });
+  grant('p', true);
+  grant('q', true);
+  tab('read-source', member);
+  tab('read-target', member, 'q', agent);
+  const readConversation = vi.spyOn(history, 'readConversation').mockResolvedValue({
+    available: true, generation: 'fixture', has_more: false, reset: false, statistics: [], metadata: null, cache_drops: [],
+    messages: [
+      { id: 'question', role: 'user', text: '检查项目 UI 的进展', timestamp: null },
+      { id: 'private-context', role: 'user', text: '<octoally_platform_skills>\ninternal\n</octoally_platform_skills>', timestamp: null },
+      { id: 'progress', role: 'assistant', text: '正在验证列表和详情', timestamp: null },
+    ],
+  });
+  const clients = mcpClients(await app.listen({ host: '127.0.0.1', port: 0 }));
+  try {
+    const client = await clients.connect('read-source');
+    const call = (action: string, args: Record<string, unknown>) =>
+      client.callTool({ name: 'agents', arguments: { action, ...args } });
+    const list = await call('list', { project_id: 'q' });
+    const tabs = list.structuredContent?.tabs as { tab_id: string }[];
+    expect(tabs).toEqual([expect.objectContaining({ tab_id: 'read-target', agent_id: agent })]);
+    expect(await call('read', { tab_id: tabs[0].tab_id })).toMatchObject({ structuredContent: {
+      tab_id: 'read-target', state: 'running', messages: [
+        { role: 'user', text: '检查项目 UI 的进展' }, { role: 'assistant', text: '正在验证列表和详情' },
+      ],
+    } });
+    expect(await call('read', { tab_id: 'different-project' })).toMatchObject({ isError: true, structuredContent: { status_code: 404 } });
+    grant('q', false);
+    expect(await call('read', { tab_id: 'read-target' })).toMatchObject({ isError: true, structuredContent: { status_code: 404 } });
+    expect(readConversation).toHaveBeenCalledTimes(1);
+  } finally { await clients.close(); }
 });
 
 it('discovers, dispatches and replies across entitled projects and rechecks target access', async () => {
