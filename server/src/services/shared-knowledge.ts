@@ -33,7 +33,7 @@ export type KnowledgeFilter = { kind?: KnowledgeKind; q?: string; limit: number 
 const safeName = /^[\w-]{1,100}$/;
 const root = () => join(dirname(resolve(config.dbPath)), 'knowledge');
 const mutations = new Map<string, Promise<unknown>>();
-const maxBody = 48 * 1024;
+export const sharedKnowledgeMaxBodyBytes = 48 * 1024;
 const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT';
 
 export class KnowledgeError extends Error {
@@ -174,7 +174,7 @@ export async function writeKnowledge(scope: KnowledgeScope, input: KnowledgeChan
     if (input.operation === 'write') {
       let content = input.content.trim();
       if (input.kind === 'skill') content = skillDocument(input.item_id, input.description, content);
-      if (Buffer.byteLength(content) > maxBody || (input.kind === 'memory' && content.length > 2400)) {
+      if (Buffer.byteLength(content) > sharedKnowledgeMaxBodyBytes || (input.kind === 'memory' && content.length > 2400)) {
         throw new KnowledgeError(400, '正文超过限制，请将知识拆成可独立使用的条目');
       }
       summary = { title: input.title, description: input.description, keywords: input.keywords,

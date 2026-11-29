@@ -10,39 +10,32 @@ import { broadcastEphemeral } from '../services/event-store.js';
 import { agentDocsTabAccessible } from '../services/agent-docs.js';
 import { getSession } from '../services/session-manager.js';
 
-const safeId = z.string().regex(/^[\w-]{1,100}$/);
-const itemId = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/);
+import { knowledgeChangeFields, knowledgeKind as kind, knowledgePageSize, knowledgeScope, knowledgeWriteFields,
+  positiveDecimal, positiveRevision as revision, searchText, tabId as safeId } from './agent-docs-inputs.js';
+
 const draftId = z.string().regex(/^[a-f0-9]{32}$/);
-const memoryId = z.string().regex(/^[1-9]\d{0,9}-[a-f0-9]{32}$/);
-const kind = z.enum(['memory', 'skill']);
-const revision = z.number().int().min(1).max(999999999);
-const selector = { scope: z.enum(['platform', 'project']).default('project'), project_id: safeId.optional() };
-const browse = { kind: kind.optional(), q: z.string().trim().min(1).max(160).optional(),
-  limit: z.string().regex(/^[1-9]\d?$/).transform(Number).pipe(z.number().max(50)).default(20) };
+const selector = { scope: knowledgeScope.default('project'), project_id: safeId.optional() };
+const browse = { kind: kind.optional(), q: searchText.optional(),
+  limit: z.string().regex(positiveDecimal).transform(Number).pipe(knowledgePageSize).default(20) };
 const projectQuery = z.object(selector).strict();
 const browserList = z.object({ ...selector, ...browse }).strict();
-const itemParams = z.object({ kind, id: itemId });
+const itemParams = z.object({ kind, id: knowledgeChangeFields.item_id });
 const draftParams = z.object({ id: draftId });
-const revisionQuery = z.string().regex(/^[1-9]\d{0,8}$/).transform(Number).optional();
+const revisionQuery = z.string().regex(positiveDecimal).transform(Number).pipe(revision).optional();
 const detailQuery = z.object({ ...selector, revision: revisionQuery }).strict();
 const agentDetail = z.object({ revision: revisionQuery, history: z.literal('1').optional() }).strict();
 const changeParams = itemParams.extend({ tabId: safeId, scope: selector.scope, revision: revisionQuery });
-const abilityQuery = z.object({ scope: z.enum(['platform', 'project']).optional(), ...browse,
+const abilityQuery = z.object({ scope: knowledgeScope.optional(), ...browse,
   limit: browse.limit.default(5) }).strict();
-const changeBase = {
-  item_id: itemId, kind, base_revision: z.number().int().min(0).max(999999999), request_id: safeId,
-  reason: z.string().trim().min(1).max(600), message_id: memoryId.optional(),
-};
-const writeFields = { title: z.string().trim().min(1).max(120), description: z.string().trim().min(1).max(300),
-  keywords: z.array(z.string().trim().min(1).max(80)).max(12).default([]), startup: z.boolean().default(false),
-  content: z.string().trim().min(1).max(48 * 1024) };
+const changeBase = { ...knowledgeChangeFields, kind };
+const writeFields = { ...knowledgeWriteFields, keywords: knowledgeWriteFields.keywords.default([]), startup: knowledgeWriteFields.startup.default(false) };
 const change = z.discriminatedUnion('operation', [
   z.object({ ...changeBase, operation: z.literal('write'), ...writeFields }).strict(),
   z.object({ ...changeBase, operation: z.literal('archive') }).strict(),
   z.object({ ...changeBase, operation: z.literal('restore'), revision }).strict(),
 ]);
 const promotion = z.object({
-  project_id: safeId, source_kind: kind, source_id: itemId, source_revision: revision,
+  project_id: safeId, source_kind: kind, source_id: itemParams.shape.id, source_revision: revision,
   change: z.object({ ...changeBase, operation: z.literal('write'), ...writeFields }).strict(),
 }).strict();
 

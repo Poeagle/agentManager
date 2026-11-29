@@ -18,7 +18,8 @@ export const MAX_SKILL_FILE_BYTES = 16 * 1024 * 1024;
 const MAX_PREVIEW_BYTES = 256 * 1024;
 const MAX_METADATA_BYTES = 16 * 1024;
 
-export type PlatformSkillSource = 'builtin' | 'personal' | 'platform' | 'project';
+export const platformSkillSources = ['builtin', 'personal', 'platform', 'project'] as const;
+export type PlatformSkillSource = typeof platformSkillSources[number];
 type SkillSummary = { id: string; source: PlatformSkillSource; name: string; description: string; entry: 'SKILL.md' };
 
 export function isValidSkillName(name: unknown): name is string {

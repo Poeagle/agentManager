@@ -4,85 +4,77 @@ import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import { agentDocsApiPath } from '../services/agent-docs-mcp.js';
+import { isValidSkillName, platformSkillSources } from '../services/platform-skills.js';
+import { archiveOffset, archiveSearchFields, collaborationInputs, knowledgeChangeFields, knowledgePageSize,
+  knowledgeScope, knowledgeWriteFields, memoryId, positiveRevision, searchText, tabId } from './agent-docs-inputs.js';
 
-const id = z.string().regex(/^[\w-]{1,100}$/);
-const itemId = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/);
-const messageId = z.string().regex(/^[1-9]\d{0,9}-[a-f0-9]{32}$/);
-const query = z.string().trim().min(1).max(160);
-const page = z.string().regex(/^\d{1,16}$/);
-const scope = z.enum(['project', 'platform']);
-const revision = z.number().int().min(1).max(999999999);
+// MCP uses one flat object per tool. Project the shared fields into that shape
+// and leave action-specific requirements and defaults to the dispatched routes.
 const metadata = {
-  query: query.optional(),
-  scope: scope.optional().describe('Defaults to project for reads and writes. Search without a scope includes project and platform.'),
-  limit: z.number().int().min(1).max(50).optional(),
-  item_id: itemId.optional(),
-  revision: revision.optional().describe('Version to read or restore.'),
+  query: searchText.optional(),
+  scope: knowledgeScope.optional().describe('Defaults to project for reads and writes. Search without a scope includes project and platform.'),
+  limit: knowledgePageSize.optional(),
+  item_id: knowledgeChangeFields.item_id.optional(),
+  revision: positiveRevision.optional().describe('Version to read or restore.'),
   history: z.boolean().optional().describe('Include the version list when reading. Requires write permission in the scope.'),
-  request_id: id.optional().describe('Required for writes. Reuse the same ID and arguments to retry an uncertain write.'),
-  base_revision: z.number().int().min(0).max(999999999).optional().describe('Current version for update, delete or restore. Create starts at zero.'),
-  reason: z.string().trim().min(1).max(600).optional().describe('Required for writes. Explain what changed and the evidence.'),
-  message_id: messageId.optional().describe('Optional evidence from this tab’s archived conversation.'),
-  title: z.string().trim().min(1).max(120).optional(),
-  description: z.string().trim().min(1).max(300).optional(),
-  keywords: z.array(z.string().trim().min(1).max(80)).max(12).optional(),
-  content: z.string().trim().min(1).max(48 * 1024).optional().describe('Full replacement content for create or update.'),
+  request_id: knowledgeChangeFields.request_id.optional().describe('Required for writes. Reuse the same ID and arguments to retry an uncertain write.'),
+  base_revision: knowledgeChangeFields.base_revision.optional().describe('Current version for update, delete or restore. Create starts at zero.'),
+  reason: knowledgeChangeFields.reason.optional().describe('Required for writes. Explain what changed and the evidence.'),
+  message_id: knowledgeChangeFields.message_id.describe('Optional evidence from this tab’s archived conversation.'),
+  title: knowledgeWriteFields.title.optional(),
+  description: knowledgeWriteFields.description.optional(),
+  keywords: knowledgeWriteFields.keywords.optional(),
+  content: knowledgeWriteFields.content.optional().describe('Full replacement content for create or update.'),
 };
 const memory = z.strictObject({
   action: z.enum(['search', 'read', 'add', 'update', 'delete', 'restore']),
   ...metadata,
-  startup: z.boolean().optional().describe('Include this short memory in the next conversation’s startup context.'),
+  startup: knowledgeWriteFields.startup.optional().describe('Include this short memory in the next conversation’s startup context.'),
 });
 const skill = z.strictObject({
   action: z.enum(['list', 'search', 'read', 'create', 'update', 'delete', 'restore']),
   ...metadata,
-  source: z.enum(['builtin', 'personal', 'project', 'platform']).optional().describe('Use with read and skill_id for a file in the tab’s Skill catalog.'),
-  skill_id: z.string().regex(/^[\w-][\w.-]{0,99}$/).optional(),
-  file: z.string().min(1).max(1024).optional().describe('Relative Skill file such as SKILL.md. Omit for the list of files.'),
+  source: z.enum(platformSkillSources).optional().describe('Use with read and skill_id for a file in the tab’s Skill catalog.'),
+  skill_id: z.string().refine(isValidSkillName).optional(),
+  file: z.string().optional().describe('Relative Skill file such as SKILL.md. Omit for the list of files.'),
 });
+const { q: archiveQuery, ...archiveFields } = archiveSearchFields;
 const history = z.strictObject({
   action: z.enum(['search', 'read']),
-  query: query.optional(),
-  regex: z.string().min(1).max(160).optional().describe('Use instead of a literal query.'),
-  from: z.union([z.iso.date(), z.iso.datetime({ offset: true })]).optional(),
-  to: z.union([z.iso.date(), z.iso.datetime({ offset: true })]).optional(),
-  from_entry: z.number().int().min(1).max(999999999).optional(),
-  to_entry: z.number().int().min(1).max(999999999).optional(),
-  before: messageId.optional().describe('Pass next_before from the previous page.'),
-  limit: z.number().int().min(1).max(20).optional(),
-  message_id: messageId.optional().describe('Required for read. Use the ID returned by search.'),
-  offset: z.number().int().min(0).max(999999999).optional().describe('Pass next_offset from a partial message read.'),
+  ...archiveFields,
+  query: archiveQuery,
+  regex: archiveFields.regex.describe('Use instead of a literal query.'),
+  before: archiveFields.before.describe('Pass next_before from the previous page.'),
+  message_id: memoryId.optional().describe('Required for read. Use the ID returned by search.'),
+  offset: archiveOffset.optional().describe('Pass next_offset from a partial message read.'),
 });
+
+const { create, deleteTab, send, stopChildTurn, batchTimeout } = collaborationInputs;
 const agents = z.strictObject({
   action: z.enum(['whoami', 'list', 'read', 'execution_options', 'controls', 'update_controls', 'create',
     'send', 'reply', 'inbox', 'read_message', 'stop', 'close', 'operation', 'open_batch', 'read_batch', 'seal_batch']),
-  request_id: id.optional().describe('Required for writes and operation lookup. Keep it stable on retry.'),
-  cursor: page.optional(),
+  request_id: create.shape.request_id.optional().describe('Required for writes and operation lookup. Keep it stable on retry.'),
+  cursor: z.string().optional().describe('Pass next_cursor from the previous page.'),
   children: z.boolean().optional(),
   include_ended: z.boolean().optional(),
-  tab_id: id.optional(),
-  agent_id: id.optional(),
+  tab_id: tabId.optional(),
+  agent_id: create.shape.execution.unwrap().shape.agent_id,
   include_quota: z.boolean().optional(),
-  execution: z.strictObject({
-    agent_id: id.optional(), environment_id: z.string().min(1).max(160).optional(),
-    model_id: z.string().min(1).max(160).optional(),
-    reasoning_effort: z.string().min(1).max(50).optional(),
-    service_tier: z.string().min(1).max(50).optional(),
-  }).optional().describe('Optional at creation. For update_controls, set model_id, reasoning_effort or service_tier.'),
-  name: z.string().trim().min(1).max(120).optional(),
-  initial_message: z.string().trim().min(1).max(48 * 1024).optional(),
-  target_tab_ids: z.array(id).min(1).max(8).optional().describe('Use with send to dispatch or reuse existing tabs.'),
-  reply_to: id.optional().describe('For reply, use the original handoff message ID.'),
-  intent: z.enum(['task', 'progress', 'result', 'note', 'blocker']).optional(),
-  text: z.string().trim().min(1).max(48 * 1024).optional(),
-  after_current_turn: z.boolean().optional(),
-  retain_child_tab_ids: z.array(id).max(500).optional(),
-  message_id: id.optional(),
-  native_id: z.string().min(1).max(2048).optional().describe('For stop, use the native conversation ID from the blocker.'),
-  turn_id: z.string().min(1).max(512).optional(),
-  reviewed_result_id: id.optional().describe('For close, the result already reviewed by the parent.'),
-  batch_id: id.optional(),
-  timeout_seconds: z.number().int().min(1).optional(),
+  execution: create.shape.execution.describe('Optional at creation. For update_controls, set model_id, reasoning_effort or service_tier.'),
+  name: create.shape.name.optional(),
+  initial_message: create.shape.initial_message,
+  target_tab_ids: send.shape.target_tab_ids.describe('Use with send to dispatch or reuse existing tabs.'),
+  reply_to: send.shape.reply_to.describe('For reply, use the original handoff message ID.'),
+  intent: send.shape.intent,
+  text: send.shape.text.optional(),
+  after_current_turn: send.shape.after_current_turn,
+  retain_child_tab_ids: send.shape.retain_child_tab_ids,
+  message_id: tabId.optional(),
+  native_id: stopChildTurn.shape.native_id.optional().describe('For stop, use the native conversation ID from the blocker.'),
+  turn_id: stopChildTurn.shape.turn_id.optional(),
+  reviewed_result_id: deleteTab.shape.reviewed_result_id.describe('For close, the result already reviewed by the parent.'),
+  batch_id: create.shape.batch_id,
+  timeout_seconds: batchTimeout.optional(),
 });
 
 type Fields = Record<string, unknown>;
@@ -212,7 +204,7 @@ export function registerAgentDocsMcp(app: FastifyInstance) {
     }
     if (req.method !== 'POST') return reply.code(405).header('Allow', 'POST').send();
 
-    const server = new McpServer({ name: 'AgentManager', version: '1.1.0' });
+    const server = new McpServer({ name: 'AgentManager', version: '1.1.1' });
     registerTools(server, tabApi(app, req.headers.authorization!));
 
     const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });

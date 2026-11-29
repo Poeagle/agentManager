@@ -11,6 +11,8 @@
 | `GET /api/agent/capabilities` | 外部 Agent API 契约，包括项目、会话和定时任务等 | 平台管理及部分 Dashboard API 在契约范围之外。读取需要该接口认可的认证。 |
 | 平台 AI 的 `platform_capabilities` / `platform_request` | 从 Fastify 的路由登记发现更广的 API，按接口 ID 获取详情和发起受控调用 | 目录支持分页及按 ID 查询。普通受管标签页通过 `agent-docs` 查找已发布的接口。 |
 
+Python 客户端和 MCP 都调用现有标签页接口，由该接口统一执行授权、业务校验、状态更新和回执。MCP 的字段规则复用 [标签页接口的校验定义](../server/src/routes/agent-docs-inputs.ts)。HTTP 查询字符串的转换和 MCP 的动作映射分别由对应入口处理。Skill 说明使用时机和工作流。
+
 ## 一份目录，按权限提供不同入口
 
 ```mermaid

@@ -6,12 +6,12 @@ import { getDb } from '../db/index.js';
 import { agentDocsAllowed, agentDocsTabAccessible, childAgentInstructions, authenticatedPlatformTab, withAgentDocsCreation, withAgentDocsHandoff } from '../services/agent-docs.js';
 import { agentDocsMcpPath } from '../services/agent-docs-mcp.js';
 import type { NotificationInput, NotificationSession } from '../services/notifications.js';
-import { agentDocsBatchLimits, agentDocsBatchScheduler, agentDocsBatchSnapshot, getAgentDocsBatch,
+import { agentDocsBatchScheduler, agentDocsBatchSnapshot, getAgentDocsBatch,
   initAgentDocsBatches, openAgentDocsBatch, rebindActiveAgentDocsBatches, reserveAgentDocsBatch, sealAgentDocsBatch, type AgentDocsBatch } from '../services/agent-docs-batches.js';
 import { agentForSession, getAgent } from '../services/agents/index.js';
 import { readAgentRuntime, sessionAgentContext } from '../services/agents/session.js';
 import { canUseSessionEnvironment } from '../services/agents/environment-access.js';
-import { executionSettingsPatch, inPlaceModelChoices } from '../services/agents/model-preferences.js';
+import { inPlaceModelChoices } from '../services/agents/model-preferences.js';
 import type { AgentControls, ModelPreference } from '../services/agents/types.js';
 import { nativeConversationId } from '../services/session-identity.js';
 import { sessionPresenter } from '../services/session-labels.js';
@@ -29,75 +29,25 @@ import { effectivePermissions } from '../services/rbac.js';
 import { listTabConversationMemory, readTabConversationMemory, tabMemoryLimits, TabMemoryRegexError } from '../services/tab-conversation-memory.js';
 import { registerAgentKnowledgeRoutes } from './shared-knowledge.js';
 import { registerAgentDocsMcp } from './agent-docs-mcp.js';
+import { archiveEntryNumber, archiveOffset, archivePageSize, archiveSearchFields, collaborationInputs, LIMITS, memoryId, positiveDecimal,
+  searchText, tabId } from './agent-docs-inputs.js';
 
-const LIMITS = { page_size: 50, targets: 8, pending_submissions: 20, message_bytes: 48 * 1024,
-  operation_retention_seconds: 7 * 24 * 60 * 60, retained_children: 500, ...agentDocsBatchLimits };
-const tabId = z.string().regex(/^[\w-]{1,100}$/);
-const retainedChildren = z.array(tabId).max(LIMITS.retained_children).optional();
-const message = z.string().trim().min(1).refine(text => Buffer.byteLength(text) <= LIMITS.message_bytes);
-const create = z.object({
-  request_id: tabId,
-  name: z.string().trim().min(1).max(120),
-  execution: z.object({
-    agent_id: tabId.optional(),
-    environment_id: z.string().min(1).max(160).optional(),
-    model_id: z.string().min(1).max(160).optional(),
-    reasoning_effort: z.string().max(50).optional(),
-    service_tier: z.string().max(50).optional(),
-  }).strict().optional(),
-  initial_message: message.optional(),
-  retain_child_tab_ids: retainedChildren,
-  batch_id: tabId.optional(),
-}).strict().refine(input => !input.batch_id || !!input.initial_message);
-const updateTabControls = z.object({
-  request_id: tabId,
-  execution: executionSettingsPatch,
-}).strict();
-const deleteTab = z.object({
-  request_id: tabId,
-  delete_history: z.boolean().default(false),
-  reviewed_result_id: tabId.optional(),
-}).strict().refine(input => !input.reviewed_result_id || !input.delete_history);
-const stopChildTurn = z.object({
-  request_id: tabId,
-  native_id: z.string().min(1).max(2048),
-  turn_id: z.string().min(1).max(512).regex(/^[^\x00-\x1f\x7f]+$/),
-}).strict();
-const send = z.object({
-  request_id: tabId,
-  target_tab_ids: z.array(tabId).min(1).max(LIMITS.targets).refine(items => new Set(items).size === items.length).optional(),
-  reply_to: tabId.optional(),
-  intent: z.enum(['task', 'progress', 'result', 'note', 'blocker']).optional(),
-  batch_id: tabId.optional(),
-  text: message,
-  after_current_turn: z.boolean().optional(),
-  retain_child_tab_ids: retainedChildren,
-}).strict().refine(input => (!input.after_current_turn || !!input.target_tab_ids) && !!input.target_tab_ids !== !!input.reply_to &&
-  (!input.batch_id || (!!input.target_tab_ids && input.intent === 'task')) &&
-  (input.intent !== 'blocker' || !!input.reply_to));
-const openBatch = z.object({
-  request_id: tabId,
-  timeout_seconds: z.number().int().min(1).max(LIMITS.batch_timeout_max).default(LIMITS.batch_timeout_default),
-}).strict();
-const sealBatch = z.object({ request_id: tabId }).strict();
+const { create, updateTabControls, deleteTab, stopChildTurn, send, openBatch, sealBatch } = collaborationInputs;
+
 const apiLookup = z.union([
-  z.object({ q: z.string().trim().min(1).max(160), method: z.enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'WS']).optional(),
+  z.object({ q: searchText, method: z.enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'WS']).optional(),
     limit: z.string().regex(/^(?:[1-9]|10)$/).transform(Number).optional().default(5) }).strict(),
   z.object({ endpoint_id: z.string().trim().min(1).max(160) }).strict(),
 ]);
-const memoryId = z.string().regex(/^[1-9]\d{0,9}-[a-f0-9]{32}$/);
-const memoryDate = z.union([z.iso.date(), z.iso.datetime({ offset: true })]);
-const memoryEntry = z.string().regex(/^[1-9]\d{0,8}$/).transform(Number);
-const memoryQuery = z.object({
-  before: memoryId.optional(), q: z.string().trim().min(1).max(160).optional(),
-  regex: z.string().min(1).max(160).optional(),
-  from: memoryDate.optional(), to: memoryDate.optional(),
-  from_entry: memoryEntry.optional(), to_entry: memoryEntry.optional(),
-  limit: z.string().regex(/^(?:[1-9]|1\d|20)$/).transform(Number).optional().default(12),
-}).strict().refine(query => !(query.q && query.regex)
+const memoryQuery = z.strictObject({
+  ...archiveSearchFields,
+  from_entry: z.string().regex(positiveDecimal).transform(Number).pipe(archiveEntryNumber).optional(),
+  to_entry: z.string().regex(positiveDecimal).transform(Number).pipe(archiveEntryNumber).optional(),
+  limit: z.string().regex(positiveDecimal).transform(Number).pipe(archivePageSize).default(12),
+}).refine(query => !(query.q && query.regex)
   && (!query.from || !query.to || Date.parse(query.from) < Date.parse(query.to))
   && (!query.from_entry || !query.to_entry || query.from_entry <= query.to_entry));
-const memoryOffset = z.object({ offset: z.string().regex(/^\d{1,9}$/).transform(Number).optional().default(0) }).strict();
+const memoryOffset = z.strictObject({ offset: z.string().regex(/^\d{1,9}$/).transform(Number).pipe(archiveOffset).default(0) });
 
 interface Scope { source: Session; userId: string; projectId: string }
 interface Handoff { id: string; target_tab_id: string; source_tab_id: string; source_label: string; request_id: string; reply_to: string | null; batch_id: string | null; status: string; preview: string; intent: string; result_replied: number; created_at: string; cursor: number }

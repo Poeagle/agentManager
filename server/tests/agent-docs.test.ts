@@ -150,6 +150,30 @@ it('uses the same search results and live project permissions through MCP', asyn
   }
 });
 
+it('advertises the actual collaboration limits and rejects the same oversized inputs over HTTP and MCP', async () => {
+  const headers = header('dev-one');
+  const caps = (await app.inject({ url: `${base}/capabilities`, headers })).json();
+  const clients = mcpClients(await app.listen({ host: '127.0.0.1', port: 0 }));
+  try {
+    const client = await clients.connect('dev-one');
+    const tools = (await client.listTools()).tools;
+    expect(tools.find(tool => tool.name === 'agents')?.inputSchema.properties).toMatchObject({
+      timeout_seconds: { maximum: caps.limits.batch_timeout_max },
+      text: { maxLength: caps.limits.message_bytes },
+    });
+    expect(tools.find(tool => tool.name === 'history')?.inputSchema.properties).toMatchObject({
+      limit: { maximum: caps.limits.tab_memory.page_size },
+    });
+    const timeout = { request_id: 'invalid-timeout', timeout_seconds: caps.limits.batch_timeout_max + 1 };
+    const message = { request_id: 'invalid-text', target_tab_ids: ['dev-two'], text: '字'.repeat(Math.floor(caps.limits.message_bytes / 3) + 1) };
+    for (const [path, action, payload] of [['/batches', 'open_batch', timeout], ['/messages', 'send', message]] as const) {
+      expect((await app.inject({ method: 'POST', url: base + path, headers, payload })).statusCode).toBe(400);
+      expect(await client.callTool({ name: 'agents', arguments: { action, ...payload } })).toMatchObject({ isError: true });
+      expect((await app.inject({ url: `${base}/operations/${payload.request_id}`, headers })).statusCode).toBe(404);
+    }
+  } finally { await clients.close(); }
+});
+
 it('creates, revises, archives and restores shared memory and Skills through MCP', async () => {
   const member = createUser({ username: 'mcp-writer', password: 'isolated-password' }).id;
   setProjectToolAccess({ projectId: 'p', userId: member, canSession: true, canTerminal: false,

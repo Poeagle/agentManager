@@ -117,7 +117,7 @@ export function validateExecuteRequest(value: unknown): { ok: true; request: Val
 export function getAgentApiContract() {
   return {
     name: 'AgentManager Agent API',
-    version:'3.58.0',
+    version:'3.58.1',
     updatedAt:'2026-11-29',
     scope: 'Supported external automation API for authentication, project discovery and management, session lifecycle/control, scheduled tasks, agent quota reads, and configured prompt enhancement. Internal dashboard, administration, filesystem, Git, settings, and UI-state routes are intentionally outside this contract.',
     description: 'Authenticated automation API for permitted AgentManager projects, sessions, scheduled tasks, and configured prompt enhancement. This response is the single source of truth used by the dashboard guide and its copyable prompt.',
@@ -577,7 +577,7 @@ export function getAgentApiContract() {
       },
       {category:'Agent Docs',method:'GET',path:'/api/agent-docs/capabilities',description:'With a launch-issued tab credential, return the source tab, parent_tab_id, owner, project, callable operations and limits.'},
       {category:'Agent Docs',method:'POST',path:'/api/agent-docs/mcp',keywords:['模型工具 MCP', '子 Agent 协作', 'MCP 创建更新删除 Skill', '查找共享记忆', '搜索项目记忆', 'MCP 会话归档'],
-        description:'Local Streamable HTTP MCP for managed tabs. The bound tab credential supplies the identity. agents manages collaboration, memory manages durable shared knowledge, skill reads the tab catalog and manages shared Skills, and history reads the source tab archive. Use tools/list for action names and arguments. Read and write actions reuse existing tab API authorization. Platform-scope writes require settings write permission.',
+        description:'Local Streamable HTTP MCP for managed tabs. The bound tab credential supplies the identity. agents manages collaboration, memory manages durable shared knowledge, skill reads the tab catalog and manages shared Skills, and history reads the source tab archive. Use tools/list for action names and arguments. Tool schemas share field rules with the corresponding tab API. Read and write actions use existing tab API authorization. Platform-scope writes require settings write permission.',
         request:{jsonrpc:{type:'2.0',required:true},method:{type:'string',required:true,description:'MCP method, including initialize, tools/list and tools/call'}},
         response:{result:'MCP protocol result. Tool calls preserve the tab API result and receipts. Tab API HTTP errors return isError, status_code and any structured recovery information.'},
         errors:{401:'Invalid tab credential or permission revoked',403:'Origin or peer outside the local runtime boundary',405:'Only POST is supported for this stateless endpoint',413:'MCP request exceeds 384 KiB'}},
