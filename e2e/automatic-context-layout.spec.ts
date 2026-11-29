@@ -70,7 +70,7 @@ test('keeps chat scroll and the editor separate with pinned context and inline k
     operation: 'write', published_at: '2026-11-23T08:40:42.500Z' };
   await page.route(`**/api/knowledge/tabs/${session.id}/changes`, route => route.fulfill({ json: { changes: [change] } }));
   await page.route(`**/api/knowledge/tabs/${session.id}/changes/project/memory/layout/2`, route => route.fulfill({
-    json: { change, reason: '记录验证结果', before: '旧版本', after: '新版本' },
+    json: { change, reason: '记录验证结果', before: '旧版本', after: '新版本', body_path: '/project/knowledge/MEMORY.md' },
   }));
 
   const Database = createRequire(import.meta.url)('../server/node_modules/better-sqlite3');
@@ -134,8 +134,7 @@ test('keeps chat scroll and the editor separate with pinned context and inline k
     const changeDetails = page.getByRole('dialog', { name: '对话布局经验' });
     await expect(changeDetails.getByText('新版本', { exact: true })).toBeVisible();
     await expect(changeDetails.getByText('记录验证结果', { exact: true })).toBeHidden();
-    await changeDetails.getByRole('button', { name: '完整变更', exact: true }).press('Enter');
-    await expect(changeDetails.getByText('记录验证结果', { exact: true })).toBeVisible();
+    await expect(changeDetails.locator('header').getByLabel('文件路径')).toHaveText('/project/knowledge/MEMORY.md');
     await expect(changeDetails.getByRole('region', { name: '正文' })).toContainText('新版本');
     await page.keyboard.press('Escape');
     const rawButton = page.getByRole('button', { name: '原始终端', exact: true });

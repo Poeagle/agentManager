@@ -38,16 +38,20 @@ function post<T>(url: string, data: unknown) {
   return fetchJSON<T>(url, { method: 'POST', body: JSON.stringify(data) });
 }
 
+function tabRevisionEndpoint(tabId: string, change: TabKnowledgeChange) {
+  return `/knowledge/tabs/${encodeURIComponent(tabId)}/changes/${change.scope}/${change.kind}/${encodeURIComponent(change.id)}/${change.revision}`;
+}
+
 export const knowledgeApi = {
   tabChanges(tabId: string) {
     return fetchJSON<{ changes: TabKnowledgeChange[] }>(`/knowledge/tabs/${encodeURIComponent(tabId)}/changes`);
   },
   tabChange(tabId: string, change: TabKnowledgeChange) {
-    const path = `${change.scope}/${change.kind}/${encodeURIComponent(change.id)}/${change.revision}`;
     return fetchJSON<{ change: TabKnowledgeChange; reason: string; before: string | null; after: string | null;
       before_metadata?: KnowledgeRevisionMetadata | null; after_metadata?: KnowledgeRevisionMetadata | null; body_path?: string }>(
-      `/knowledge/tabs/${encodeURIComponent(tabId)}/changes/${path}`);
+      tabRevisionEndpoint(tabId, change));
   },
+  tabChangeFiles(tabId: string, change: TabKnowledgeChange) { return tabRevisionEndpoint(tabId, change) + '/files'; },
   list(scope: KnowledgeScope, projectId: string, kind: KnowledgeKind, search: string, preview = false) {
     return fetchJSON<{ items: KnowledgeEntry[]; can_write: boolean; can_recover_drafts: boolean; can_promote: boolean }>(
       endpoint(scope, projectId, '', { kind, limit: '50', ...(preview ? { preview: '1' } : {}), ...(search ? { q: search } : {}) }));

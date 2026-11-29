@@ -117,7 +117,7 @@ export function validateExecuteRequest(value: unknown): { ok: true; request: Val
 export function getAgentApiContract() {
   return {
     name: 'AgentManager Agent API',
-    version:'3.59.0',
+    version:'3.59.1',
     updatedAt:'2026-11-29',
     scope: 'Supported external automation API for authentication, project discovery and management, session lifecycle/control, scheduled tasks, agent quota reads, and configured prompt enhancement. Internal dashboard, administration, filesystem, Git, settings, and UI-state routes are intentionally outside this contract.',
     description: 'Authenticated automation API for permitted AgentManager projects, sessions, scheduled tasks, and configured prompt enhancement. This response is the single source of truth used by the dashboard guide and its copyable prompt.',
@@ -619,6 +619,9 @@ export function getAgentApiContract() {
         description:'Browser-session API to read an item by scope and project_id. Users with write access can select a revision and view version history.',
         response:{item:'Selected revision metadata',content:'Markdown or null for archived revisions',history:'Version history for users with write access',
           body_path:'Absolute server path to the selected revision’s Markdown file'}},
+      {category:'Shared knowledge',method:'GET',path:'/api/knowledge/tabs/:tabId/changes/:scope/skill/:id/:revision/files',
+        description:'Browse the files of one immutable Skill revision from a conversation card. The originating tab owner must use a browser session with access to the tab’s project. Omit file for the file list, pass a relative file for a preview, or pass download=1 with file to retrieve bytes.',
+        response:{root:'Skill title when listing',files:'Relative file paths',content:'File text or null',file_path:'Actual server path of the selected file'}},
       {category:'Platform Skills',method:'GET',path:'/api/skills',
         description:'List directory-based project and global Skills for an accessible project_id. Each group identifies its source and whether it is read-only. Entries include updated_at from the SKILL.md modification time when available.'},
       {category:'Platform Skills',method:'GET',path:'/api/skills/library',

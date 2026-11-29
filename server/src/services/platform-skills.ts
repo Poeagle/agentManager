@@ -327,14 +327,22 @@ export async function readPlatformSkill(userId: string, source: string, id: stri
   if (file === undefined) {
     const skill = await summarize(root, id, source as PlatformSkillSource);
     if (!skill) return;
-    try {
-      return { root: skill.name, files: await listSkillPackageFiles(root, source === 'builtin') };
-    } catch (error) {
+    return readSkillPackage(root, skill.name, { hideDotfiles: source === 'builtin' });
+  }
+  return readSkillPackage(root, id, { file, download, includeFilePath, hideDotfiles: source === 'builtin' });
+}
+
+export async function readSkillPackage(root: string, title: string, { file, download = false, includeFilePath = false, hideDotfiles = false }: {
+  file?: string; download?: boolean; includeFilePath?: boolean; hideDotfiles?: boolean;
+}) {
+  if (file === undefined) {
+    try { return { root: title, files: await listSkillPackageFiles(root, hideDotfiles) }; }
+    catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
       throw error;
     }
   }
-  if (!isSkillFilePath(file) || source === 'builtin' && file.split('/').some(part => part.startsWith('.'))) return;
+  if (!isSkillFilePath(file) || hideDotfiles && file.split('/').some(part => part.startsWith('.'))) return;
   const content = await readRegularFile(root, file, download ? MAX_SKILL_FILE_BYTES : MAX_PREVIEW_BYTES);
   if (content === undefined) return;
   if (download) return content;

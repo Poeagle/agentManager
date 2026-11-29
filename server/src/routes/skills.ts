@@ -530,10 +530,14 @@ async function sendPlatformSkill(reply: FastifyReply, userId: string,
   reply.header('Cache-Control', 'private, no-store');
   if (query.file !== undefined && typeof query.file !== 'string') return reply.code(400).send({ error: '无效的 Skill 文件' });
   const result = await readPlatformSkill(userId, params.source, params.id, { ...options, file: query.file, download: query.download === '1' });
+  return sendSkillPackageResult(reply, result, query.file);
+}
+
+export function sendSkillPackageResult(reply: FastifyReply, result: Awaited<ReturnType<typeof readPlatformSkill>>, file?: string) {
   if (result === undefined) return reply.code(404).send({ error: '找不到 Skill 或文件' });
   if (result === null) return reply.code(413).send({ error: 'Skill 文件超过下载大小上限' });
   if (!Buffer.isBuffer(result)) return result;
-  const filename = encodeURIComponent(query.file!.split('/').at(-1)!).replace(/['()*]/g, char => '%' + char.charCodeAt(0).toString(16));
+  const filename = encodeURIComponent(file!.split('/').at(-1)!).replace(/['()*]/g, char => '%' + char.charCodeAt(0).toString(16));
   return reply.header('Content-Disposition', `attachment; filename*=UTF-8''${filename}`)
     .header('X-Content-Type-Options', 'nosniff').type('application/octet-stream').send(result);
 }

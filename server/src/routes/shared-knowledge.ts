@@ -1,14 +1,19 @@
 import type { FastifyInstance, FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
+import { realpath } from 'node:fs/promises';
+import { dirname, join, relative, resolve } from 'node:path';
 import { z } from 'zod';
 import { isAdmin, userOwnsProject } from '../auth.js';
 import { getDb } from '../db/index.js';
+import { config } from '../config.js';
 import { getKnowledge, getLegacyKnowledgeDraft, KnowledgeError, listKnowledge, listLegacyKnowledgeDrafts,
-  listTabKnowledgeChanges, readTabKnowledgeChange, saveLegacyKnowledgeDraft, searchTabKnowledge, writeKnowledge, type KnowledgeChange, type KnowledgeScope } from '../services/shared-knowledge.js';
+  listTabKnowledgeChanges, locateTabKnowledgeChange, readTabKnowledgeChange, saveLegacyKnowledgeDraft, searchTabKnowledge, writeKnowledge, type KnowledgeChange, type KnowledgeScope } from '../services/shared-knowledge.js';
 import { userHasPermission } from '../services/rbac.js';
 import { readTabConversationMemory } from '../services/tab-conversation-memory.js';
 import { broadcastEphemeral } from '../services/event-store.js';
 import { agentDocsTabAccessible } from '../services/agent-docs.js';
 import { getSession } from '../services/session-manager.js';
+import { readSkillPackage } from '../services/platform-skills.js';
+import { sendSkillPackageResult } from './skills.js';
 
 import { knowledgeChangeFields, knowledgeKind as kind, knowledgePageSize, knowledgeScope, knowledgeWriteFields,
   positiveDecimal, positiveRevision as revision, searchText, tabId as safeId } from './agent-docs-inputs.js';
@@ -90,6 +95,20 @@ export const sharedKnowledgeRoutes: FastifyPluginAsync = async app => {
     const data = revision && await readTabKnowledgeChange(target, tab.id, kind, id, revision);
     if (!data) throw new KnowledgeError(404, '找不到该标签页的变更记录');
     return data;
+  }));
+
+  app.get('/knowledge/tabs/:tabId/changes/:scope/skill/:id/:revision/files', (req, reply) => respond(reply, async () => {
+    const { tabId, scope, id, revision } = parse(changeParams.omit({ kind: true }), req.params);
+    const { file, download } = parse(z.strictObject({ file: z.string().max(500).optional(), download: z.literal('1').optional() }), req.query);
+    const tab = sourceTab(req, tabId);
+    const target: KnowledgeScope = scope === 'project' ? { scope, projectId: tab.projectId } : { scope };
+    const revisionData = revision && await locateTabKnowledgeChange(target, tab.id, 'skill', id, revision);
+    if (!revisionData) throw new KnowledgeError(404, '找不到该标签页的 Skill 版本');
+    const root = dirname(resolve(config.dbPath));
+    const directory = join(await realpath(root), relative(root, dirname(revisionData.body_path)));
+    if (await realpath(directory) !== directory) throw new KnowledgeError(404, '找不到该标签页的 Skill 目录');
+    const result = await readSkillPackage(directory, revisionData.version.title, { file, download: download === '1', includeFilePath: true, hideDotfiles: true });
+    return sendSkillPackageResult(reply, result, file);
   }));
 
   app.get('/knowledge', (req, reply) => respond(reply, async () => {

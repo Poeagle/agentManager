@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { FileText, FolderOpen } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
@@ -57,7 +57,10 @@ export function CollaborationSkillPanel() {
   return <SkillPackagePreview endpoint="/integrations/agent-docs" />;
 }
 
-export function SkillPackagePreview({ endpoint, ownerKey, download }: { endpoint: string; ownerKey?: string; download?: boolean }) {
+export function SkillPackagePreview({ endpoint, ownerKey, download, renderLayout }: {
+  endpoint: string; ownerKey?: string; download?: boolean;
+  renderLayout?: (content: ReactNode, filePath?: string) => ReactNode;
+}) {
   const [file, setFile] = useState('SKILL.md');
   const [source, setSource] = useState(false);
   const manifest = useQuery({
@@ -73,7 +76,7 @@ export function SkillPackagePreview({ endpoint, ownerKey, download }: { endpoint
   const markdown = file.endsWith('.md');
   const failure = manifest.isError ? manifest : document.isError ? document : null;
 
-  return <div className="page-content min-w-0">
+  const panel = <div className={renderLayout ? 'min-w-0 text-sm' : 'page-content min-w-0'}>
     {manifest.isPending && <p role="status">正在加载文件目录…</p>}
     {failure && <div role="alert" className="mb-2 flex flex-wrap items-center gap-2">
       <span>加载失败。{failure.error?.message}</span>
@@ -87,15 +90,15 @@ export function SkillPackagePreview({ endpoint, ownerKey, download }: { endpoint
         </details>
       </nav>
       <section className="min-w-0" aria-label="文件内容">
-        <div className="mb-2 flex flex-wrap items-center gap-2 border-b pb-2" style={{ borderColor: 'var(--border)' }}>
+        {!renderLayout && <div className="mb-2 flex flex-wrap items-center gap-2 border-b pb-2" style={{ borderColor: 'var(--border)' }}>
           {markdown && document.data?.content != null && <button type="button" aria-pressed={source} onClick={() => setSource(value => !value)}
             className="rounded border px-2" style={{ borderColor: 'var(--border)' }}>查看源码</button>}
           <KnowledgeFilePath path={document.data?.file_path ?? `${manifest.data.root}/${file}`} />
-        </div>
+        </div>}
         {document.isLoading && <p role="status">正在加载文件…</p>}
         {document.data && (document.data.content === null
           ? <p className="text-sm">此文件可下载后查看。 {download && <a className="underline" href={`/api${endpoint}?file=${encodeURIComponent(file)}&download=1`}>下载文件</a>}</p>
-          : markdown && !source
+          : markdown && !source && !renderLayout
           ? <article className="markdown-preview min-w-0 max-w-4xl break-words [&_pre]:max-w-full [&_pre]:overflow-x-auto">
             <ReactMarkdown skipHtml remarkPlugins={[remarkGfm]} components={{
               table: ({ children }) => <MarkdownTable>{children}</MarkdownTable>,
@@ -108,8 +111,9 @@ export function SkillPackagePreview({ endpoint, ownerKey, download }: { endpoint
               },
             }}>{document.data.content.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '')}</ReactMarkdown>
           </article>
-          : <pre className="max-w-full overflow-x-auto rounded p-3 text-xs" style={{ background: 'var(--bg-secondary)' }}><code>{document.data.content}</code></pre>)}
+          : <pre className={renderLayout ? 'm-0 whitespace-pre-wrap text-sm leading-relaxed [overflow-wrap:anywhere]' : 'max-w-full overflow-x-auto rounded bg-[var(--bg-secondary)] p-3 text-xs'}><code>{document.data.content}</code></pre>)}
       </section>
     </div>}
   </div>;
+  return renderLayout ? renderLayout(panel, document.data?.file_path) : panel;
 }

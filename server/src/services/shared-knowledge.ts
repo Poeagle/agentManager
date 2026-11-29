@@ -299,12 +299,18 @@ export async function listTabKnowledgeChanges(tabId: string, projectId: string) 
   return newestTabChanges(results.flat());
 }
 
-export async function readTabKnowledgeChange(scope: KnowledgeScope, tabId: string, kind: KnowledgeKind, id: string, revision: number) {
+export async function locateTabKnowledgeChange(scope: KnowledgeScope, tabId: string, kind: KnowledgeKind, id: string, revision: number) {
   const item = itemFor(await catalog(scope), kind, id);
   const version = item?.versions.find(entry => entry.revision === revision);
   if (!item || !version || version.source.tab_id !== tabId) return null;
+  return { item, version, body_path: await bodyPath(scope, kind, version.reference) };
+}
+
+export async function readTabKnowledgeChange(scope: KnowledgeScope, tabId: string, kind: KnowledgeKind, id: string, revision: number) {
+  const record = await locateTabKnowledgeChange(scope, tabId, kind, id, revision);
+  if (!record) return null;
+  const { item, version, body_path } = record;
   const previous = item.versions.find(entry => entry.revision === revision - 1);
-  const body_path = await bodyPath(scope, kind, version.reference);
   const [before, after] = await Promise.all([
     previous && !previous.archived ? bodyPath(scope, kind, previous.reference).then(readText) : null,
     version.archived ? null : readText(body_path),
