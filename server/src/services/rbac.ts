@@ -75,7 +75,11 @@ export function effectivePermissions(userId: string): PermissionGrants {
 }
 
 export function userHasPermission(userId: string, permission: PermissionKey, level: PermissionLevel = 'read'): boolean {
-  const granted = effectivePermissions(userId)[permission];
+  return grantsAllow(effectivePermissions(userId), permission, level);
+}
+
+export function grantsAllow(grants: PermissionGrants, permission: PermissionKey, level: PermissionLevel): boolean {
+  const granted = grants[permission];
   return !!granted && RANK[granted] >= RANK[level];
 }
 

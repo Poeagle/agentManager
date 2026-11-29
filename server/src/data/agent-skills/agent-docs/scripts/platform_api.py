@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Call the collaboration API supplied to an Agent Manager tab."""
+"""Search platform APIs and run collaboration operations from an Agent Manager tab."""
 import argparse
 import json
 import os
@@ -20,6 +20,12 @@ def parse_args():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("capabilities")
+    search = commands.add_parser("search-api", help="Find documented APIs by keyword")
+    search.add_argument("query")
+    search.add_argument("--method", type=str.upper, choices=["GET", "POST", "PUT", "PATCH", "DELETE", "WS"])
+    search.add_argument("--limit", type=int, choices=range(1, 11), default=5)
+    describe = commands.add_parser("describe-api", help="Read one API definition by endpoint ID")
+    describe.add_argument("endpoint_id")
     tabs = commands.add_parser("list-tabs")
     tabs.add_argument("--cursor")
     tabs.add_argument("--include-ended", action="store_true")
@@ -85,6 +91,14 @@ def make_request(args):
     query = {}
     if command == "capabilities":
         route = "/capabilities"
+    elif command == "search-api":
+        route = "/apis"
+        query = {"q": args.query, "limit": args.limit}
+        if args.method:
+            query["method"] = args.method
+    elif command == "describe-api":
+        route = "/apis"
+        query = {"endpoint_id": args.endpoint_id}
     elif command in ("list-tabs", "inbox"):
         route = "/tabs" if command == "list-tabs" else "/inbox"
         if args.cursor:

@@ -23,6 +23,8 @@ import { canQueueSessionRecordDeletion, consumePendingSpawn, getSession, killSes
 import { platformApi, PlatformApiError } from '../services/platform-ai/tools.js';
 import { removeSessionTabs } from '../services/session-tabs.js';
 import { sessionRecordDeletionState } from '../services/session-record-deletion.js';
+import { buildAgentDocsApiSearch } from '../services/agent-docs-api-search.js';
+import { effectivePermissions } from '../services/rbac.js';
 
 const LIMITS = { page_size: 50, targets: 8, pending_submissions: 20, message_bytes: 48 * 1024,
   operation_retention_seconds: 7 * 24 * 60 * 60, retained_children: 500, ...agentDocsBatchLimits };
@@ -74,6 +76,11 @@ const openBatch = z.object({
   timeout_seconds: z.number().int().min(1).max(LIMITS.batch_timeout_max).default(LIMITS.batch_timeout_default),
 }).strict();
 const sealBatch = z.object({ request_id: tabId }).strict();
+const apiLookup = z.union([
+  z.object({ q: z.string().trim().min(1).max(160), method: z.enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'WS']).optional(),
+    limit: z.string().regex(/^(?:[1-9]|10)$/).transform(Number).optional().default(5) }).strict(),
+  z.object({ endpoint_id: z.string().trim().min(1).max(160) }).strict(),
+]);
 
 interface Scope { source: Session; userId: string; projectId: string }
 interface Handoff { id: string; target_tab_id: string; source_tab_id: string; source_label: string; request_id: string; reply_to: string | null; batch_id: string | null; status: string; preview: string; intent: string; result_replied: number; created_at: string; cursor: number }
@@ -514,13 +521,28 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
     });
     const scopes = new WeakMap<FastifyRequest, Scope>();
     const readScope = (req: FastifyRequest) => scopes.get(req)!;
+    let apiSearch: ReturnType<typeof buildAgentDocsApiSearch>;
+    scoped.addHook('onReady', async () => { apiSearch = buildAgentDocsApiSearch(scoped); });
+
+    scoped.get('/apis', async (req, reply) => {
+      const query = apiLookup.safeParse(req.query);
+      if (!query.success) return reply.code(400).send({ error: '提供关键词或接口 ID，搜索最多返回 10 项' });
+      const grants = effectivePermissions(readScope(req).userId);
+      const catalog_version = apiSearch.version;
+      if ('q' in query.data) {
+        const { q, limit, method } = query.data;
+        return { catalog_version, endpoints: apiSearch.search(q, grants, limit, method) };
+      }
+      const endpoint = apiSearch.describe(query.data.endpoint_id, grants);
+      return endpoint ? { catalog_version, endpoint } : reply.code(404).send({ error: '当前身份下找不到该接口' });
+    });
 
     scoped.get('/capabilities', async req => {
       const scope = readScope(req);
       const user = findUserById(scope.userId);
-      const operations = ['list-tabs', 'read-tab', 'tab-controls', 'inbox', 'read-message', 'execution-options', 'operation', 'read-batch'];
+      const operations = ['list-tabs', 'read-tab', 'tab-controls', 'inbox', 'read-message', 'execution-options', 'operation', 'read-batch', 'search-api', 'describe-api'];
       if (agentDocsAllowed(scope.source, 'write')) operations.push('create-tab', 'update-tab-controls', 'send-message', 'delete-tab', 'stop-child-turn', 'open-batch', 'seal-batch');
-      return { version: '1.11.0', source_tab_id: scope.source.id, parent_tab_id: scope.source.parent_session_id ?? null, project_id: scope.projectId,
+      return { version: '1.12.0', source_tab_id: scope.source.id, parent_tab_id: scope.source.parent_session_id ?? null, project_id: scope.projectId,
         user: { id: user?.id, display_name: user?.display_name || user?.username }, operations, limits: LIMITS };
     });
 

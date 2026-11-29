@@ -7,7 +7,7 @@ describe('Agent API contract', () => {
     const keys = contract.endpoints.map((endpoint) => `${endpoint.method} ${endpoint.path}`);
 
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('3.52.0');
+    expect(contract.version).toBe('3.53.0');
     const closeChild = contract.endpoints.find(e=>e.path==='/api/agent-docs/tabs/:id/delete')?.description;
     expect(closeChild).toContain('reviewed_result_id');
     expect(closeChild).toContain('child_close_not_ready');
@@ -68,6 +68,7 @@ describe('Agent API contract', () => {
     expect(keys).toEqual(expect.arrayContaining([
       'GET /api/agent/capabilities',
       'GET /api/agent-docs/capabilities',
+      'GET /api/agent-docs/apis',
       'GET /api/skills/tab',
       'GET /api/skills/tab/:source/:id',
       'GET /api/agent-docs/inbox',

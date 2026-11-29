@@ -1,6 +1,9 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import websocket from '@fastify/websocket';
 import { readFile } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { authHook, createSession, createUser, sessionCookieName, setProjectToolAccess } from '../src/auth.js';
@@ -10,6 +13,10 @@ import { agentRoutes } from '../src/routes/agent.js';
 import { sessionRoutes } from '../src/routes/sessions.js';
 import { notificationRoutes } from '../src/routes/notifications.js';
 import { skillsRoutes } from '../src/routes/skills.js';
+import { projectRoutes } from '../src/routes/projects.js';
+import { scheduledTaskRoutes } from '../src/routes/scheduled-tasks.js';
+import { userRoutes } from '../src/routes/users.js';
+import { installPlatformApiRegistry } from '../src/services/platform-ai/api-registry.js';
 import { agentDocsLaunch } from '../src/services/agent-docs.js';
 import { sessionPlatformTools } from '../src/services/agents/session.js';
 import { ensureClaudeRuntime, releaseClaudeRuntime } from '../src/services/agents/claude/sdk-runtime.js';
@@ -64,12 +71,16 @@ beforeEach(async () => {
 
 async function testApp() {
   const app = Fastify();
+  installPlatformApiRegistry(app);
   await app.register(websocket);
   app.addHook('onRequest', authHook);
   await app.register(agentRoutes, { prefix: '/api' });
   await app.register(sessionRoutes, { prefix: '/api' });
   await app.register(agentDocsRoutes, { prefix: '/api' });
   await app.register(skillsRoutes, { prefix: '/api' });
+  await app.register(projectRoutes, { prefix: '/api' });
+  await app.register(scheduledTaskRoutes, { prefix: '/api' });
+  await app.register(userRoutes, { prefix: '/api' });
   return app.ready();
 }
 
@@ -180,7 +191,7 @@ it('serves a task-writing example from the dispatch link in the built-in skill',
 
 it('supplies Codex a separate platform Skill catalog alongside collaboration', async () => {
   const context = await sessionPlatformTools(manager.getSession('dev-two')!);
-  expect(context.platformToolInstructions).toContain('only when this task calls for collaboration');
+  expect(context.platformToolInstructions).toContain('quick task routes or a keyword search');
   expect(context.platformToolInstructions).not.toContain('project-workflow-bootstrap');
   const catalog = context.platformSkillInstructions!;
   expect(catalog).toMatch(/^<octoally_platform_skills>/);
@@ -202,11 +213,14 @@ it('publishes independent completion, escalation and both delivery modes in the 
   };
 
   const entry = await read('SKILL.md');
-  expect(entry).toMatch(/自主完成.*一次回传/);
-  expect(entry).toMatch(/无法自行解决.*向父 Agent/);
-  expect(entry).toMatch(/子 Agent 之间.*紧急/);
+  expect(entry).toContain('只有需要确认当前身份、父标签、协作权限或限制时才查 `capabilities`');
+  expect(entry).toMatch(/查看标签页或子 Agent 进展.*read-tab.*#读取进展/);
+  expect(entry).toMatch(/查项目、会话或定时任务.*#常用平台接口/);
+  expect(entry).toContain('scripts/platform_api.py search-api');
 
   const collaboration = await read('references/collaboration.md');
+  expect(collaboration).toMatch(/自主完成.*一次回传/);
+  expect(collaboration).toMatch(/无法自行解决.*向父 Agent/);
   expect(collaboration).toMatch(/需要对方立即介入.*才.*联系其他子 Agent/);
   expect(collaboration).toMatch(/先继续.*独立完成/);
 
@@ -223,16 +237,75 @@ it('publishes independent completion, escalation and both delivery modes in the 
 it('publishes the Codex child dispatch ceiling and standard speed in the built-in skill', async () => {
   const cookie = `${sessionCookieName()}=${createSession(owner)}`;
   const url = '/api/integrations/agent-docs';
-  const entry = await app.inject({ url, query: { file: 'SKILL.md' }, headers: { cookie } });
-  expect(entry.statusCode).toBe(200);
-  expect(entry.json().content).toMatch(/`gpt-6\.2-sol`.*`high`.*关闭 Fast/);
-  expect(entry.json().content).toMatch(/`gpt-6-luna`.*`max`/);
+  const collaboration = await app.inject({ url, query: { file: 'references/collaboration.md' }, headers: { cookie } });
+  expect(collaboration.statusCode).toBe(200);
+  expect(collaboration.json().content).toMatch(/`gpt-6\.2-sol`.*`high`.*关闭 Fast/);
+  expect(collaboration.json().content).toMatch(/`gpt-6-luna`.*`max`/);
   const reference = await app.inject({ url, query: { file: 'references/allocation.md' }, headers: { cookie } });
   expect(reference.statusCode).toBe(200);
   const guidance = reference.json().content;
   expect(guidance).toContain('--reasoning-effort high --service-tier default');
   expect(guidance).toContain('"model_id": "gpt-6.2-sol", "reasoning_effort": "high", "service_tier": "default"');
   expect(guidance).toContain('"model_id": "gpt-6-luna", "reasoning_effort": "max", "service_tier": "default"');
+});
+
+it('finds the intended API from a task and reads only the selected definition', async () => {
+  const url = base + '/apis';
+  const headers = header('dev-one');
+  const request = (query: Record<string, string>) => app.inject({ url, query, headers });
+  const runs = 'GET /api/scheduled-tasks/:id/runs';
+  for (const q of ['查看定时任务最近运行记录', '定时任务 运行历史', '计划任务执行记录', 'scheduled task run history']) {
+    const response = await request({ q, method: 'GET' });
+    expect(response.statusCode).toBe(200);
+    expect(response.json().endpoints.length).toBeLessThanOrEqual(5);
+    expect(response.json().endpoints[0]).toEqual({ endpoint_id: runs, category: 'Scheduled tasks',
+      access: 'platform', description: expect.any(String) });
+  }
+  expect((await request({ q: runs })).json().endpoints).toHaveLength(1);
+  expect((await request({ q: '调整直属子标签推理强度', limit: '1' })).json().endpoints).toMatchObject([
+    { endpoint_id: 'POST /api/agent-docs/tabs/:id/controls', access: 'tab' },
+  ]);
+  expect((await request({ q: '查看平台用户列表', limit: '1' })).json().endpoints[0].endpoint_id).toBe('GET /api/users');
+  expect((await request({ q: 'zzunknown654' })).json().endpoints).toEqual([]);
+  expect((await request({ q: '定时任务', limit: '11' })).statusCode).toBe(400);
+  expect((await request({ q: ' ', endpoint_id: runs })).statusCode).toBe(400);
+  expect((await request({ endpoint_id: runs })).json()).toMatchObject({ endpoint: { endpoint_id: runs, response: { runs: expect.any(String) } } });
+  expect((await request({ endpoint_id: 'GET /api/no-such-endpoint' })).statusCode).toBe(404);
+  expect((await request({ endpoint_id: 'GET /api/health' })).statusCode).toBe(404);
+  expect((await app.inject({ url, query: { q: 'projects' } })).statusCode).toBe(401);
+  expect((await app.inject({ url: '/api/projects', headers })).statusCode).toBe(401);
+});
+
+it('filters search and details by current role grants, including changes after launch', async () => {
+  const url = base + '/apis';
+  const headers = header('dev-one');
+  const request = (query: Record<string, string>) => app.inject({ url, query, headers });
+  const users = 'GET /api/users';
+  const edit = 'POST /api/agent-docs/tabs/:id/controls';
+  expect((await request({ endpoint_id: users })).statusCode).toBe(200);
+  setProjectToolAccess({ projectId: 'p', userId: owner, canSession: true, canTerminal: false, sessionClients: ['claude'], grantedBy: owner });
+  getDb().prepare("UPDATE users SET role='member' WHERE id=?").run(owner);
+  getDb().prepare("INSERT INTO rbac_roles(id,name) VALUES ('docs-reader','Docs reader')").run();
+  setRoleGrants('docs-reader', { agent_api: 'read' });
+  setUserRoles(owner, ['docs-reader']);
+  for (const endpoint_id of [users, edit]) {
+    expect((await request({ endpoint_id })).statusCode).toBe(404);
+    expect((await request({ q: endpoint_id })).json().endpoints).toEqual([]);
+  }
+  expect((await request({ endpoint_id: 'GET /api/agent-docs/tabs/:id/controls' })).statusCode).toBe(200);
+  setRoleGrants('docs-reader', {});
+  expect((await request({ q: '项目' })).statusCode).toBe(401);
+});
+
+it('runs search and exact lookup through the bundled tab client', async () => {
+  const address = await app.listen({ host: '127.0.0.1', port: 0 });
+  const client = fileURLToPath(new URL('../src/data/agent-skills/agent-docs/scripts/platform_api.py', import.meta.url));
+  const env = { ...process.env, AGENT_MANAGER_COLLABORATION_URL: address + base,
+    AGENT_MANAGER_COLLABORATION_SESSION: header('dev-two').authorization.slice('Bearer '.length) };
+  const run = async (...args: string[]) => JSON.parse((await promisify(execFile)('python3', [client, ...args], { env, timeout: 5000 })).stdout);
+  const search = await run('search-api', '查看定时任务最近运行记录', '--method', 'get', '--limit', '1');
+  expect(search.endpoints).toMatchObject([{ endpoint_id: 'GET /api/scheduled-tasks/:id/runs' }]);
+  expect(await run('describe-api', search.endpoints[0].endpoint_id)).toMatchObject({ endpoint: { response: { runs: expect.any(String) } } });
 });
 
 it('inherits the creator and restricts the credential to Agent Docs, the same project, and live tabs', async () => {

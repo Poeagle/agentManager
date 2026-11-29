@@ -296,7 +296,7 @@ export function readSessionCookie(req: FastifyRequest): string | null {
 
 /** Explicit HTTP route families. Personal credentials and authentication
  * endpoints never accept bearer keys. Unknown routes fail closed. */
-function apiKeyRoute(method: string, path: string): [PermissionKey,PermissionLevel] | null {
+export function apiKeyRoutePermission(method: string, path: string): [PermissionKey,PermissionLevel] | null {
   if(!['GET','POST','PUT','PATCH','DELETE'].includes(method)||/%(?:2f|5c)/i.test(path))return null;
   const read=method==='GET', level:PermissionLevel=read?'read':method==='DELETE'?'delete':'write';
   if(/^\/api\/agent-management(?:\/|$)/.test(path))return ['settings',read?'read':'write'];
@@ -373,7 +373,7 @@ export async function authHook(req: FastifyRequest, reply: FastifyReply) {
   // Always resolve the user when a valid session cookie is present, so public
   // endpoints (e.g. /auth/status) can still report who is logged in.
   const authorization=req.headers.authorization;
-  const scope=authorization?apiKeyRoute(req.method,path):null;
+  const scope=authorization?apiKeyRoutePermission(req.method,path):null;
   if(authorization && !scope) return reply.code(403).send({error:'API Key 无权访问此接口'});
   const token = readSessionCookie(req);
   const apiKey=authorization?apiKeyUser(/^Bearer (\S+)$/.exec(authorization)?.[1] || ''):undefined;

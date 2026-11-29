@@ -14,6 +14,7 @@ import {compactProgressMessages, conversationProcessState, hasProgressObservatio
 import { detectWorkAgent, detectWorkAgents } from './agents.js';
 import { MAX_IMAGES, messageAttachments, ownedImage } from './attachments.js';
 import { sessionPresenter } from '../session-labels.js';
+import { platformApiExtras } from './api-registry.js';
 
 const objectParams = (properties: Record<string, unknown>, required: string[] = []) => ({ type: 'object', properties, required, additionalProperties: false });
 const stringParam = { type: 'string' };
@@ -54,17 +55,11 @@ export function platformCatalog(app?: FastifyInstance) {
   const excluded = new Set(['/api/auth/login', '/api/sessions', '/api/sessions/:id/execute', '/api/sessions/:id/input', '/api/sessions/:id/agent']);
   const endpoints = getAgentApiContract().endpoints.filter(endpoint => endpoint.method !== 'WS' && !endpoint.path.startsWith('/api/agent-docs/') && !('public' in endpoint && endpoint.public) && !(excluded.has(endpoint.path) && endpoint.method !== 'GET'));
   const documented = [
-    ...endpoints.map(endpoint => ({ ...endpoint, path: endpoint.path.split('?')[0], endpoint_id: `${endpoint.method} ${endpoint.path.split('?')[0]}` })),
-    ...[
-      { method: 'GET', path: '/api/settings', description: 'Read public platform settings; secrets are excluded.' },
-      { method: 'PUT', path: '/api/settings', description: 'Update supported platform settings; settings write permission required. Body: {settings: {key: string value}}.' },
-      { method: 'GET', path: '/api/admin/server-resources', description: 'Read server resource snapshot; monitor permission required.' },
-      { method: 'GET', path: '/api/health', description: 'Read platform health and uptime.' },
-      { method: 'GET', path: '/api/rbac/me', description: 'Read the current user permissions and roles.' },
-      { method: 'GET', path: '/api/users', description: 'List platform users; users read permission required.' },
-      { method: 'GET', path: '/api/rbac/roles', description: 'List platform roles; roles read permission required.' },
-    ].map(endpoint => ({ ...endpoint, path: endpoint.path.split('?')[0], endpoint_id: `${endpoint.method} ${endpoint.path.split('?')[0]}` })),
-  ].map(endpoint => ({...endpoint, callable: true, restriction: ''}));
+    ...endpoints, ...platformApiExtras,
+  ].map(endpoint => {
+    const path = endpoint.path.split('?')[0];
+    return {...endpoint, path, endpoint_id: `${endpoint.method} ${path}`, callable: true, restriction: ''};
+  });
   const combined = new Map<string, {endpoint_id: string; method: string; path: string; description: string; callable: boolean; restriction?: string}>(
     [...(app?.platformAiApiRegistry?.values() || [])].map(endpoint => [endpoint.endpoint_id, endpoint]));
   for (const endpoint of documented) combined.set(endpoint.endpoint_id, endpoint);

@@ -4,9 +4,10 @@ const SHARED_RESOURCES_BLOCK = /^<octoally_shared_resources>\n[\s\S]*?\n<\/octoa
 const AGENT_DOCS_BLOCK = /^<octoally_agent_docs>\n[\s\S]*?\n<\/octoally_agent_docs>(?=\s|$)/;
 const AGENT_DOCS_PREFIX = 'You are in an Agent Manager tab. The platform skill agent-docs covers finding tabs, delegating work, reading progress and returning results. Load ';
 const AGENT_DOCS_CREDENTIAL_NOTICE = ' The platform supplies the scoped tab credential to the included client automatically.';
-const AGENT_DOCS_SUFFIX = ' only when this task calls for collaboration.' + AGENT_DOCS_CREDENTIAL_NOTICE;
+const AGENT_DOCS_SUFFIX = ' when the task needs collaboration or a platform API. Start with the quick task routes or a keyword search.' + AGENT_DOCS_CREDENTIAL_NOTICE;
 const AGENT_DOCS_SUFFIXES = [
   AGENT_DOCS_SUFFIX,
+  ' only when this task calls for collaboration.' + AGENT_DOCS_CREDENTIAL_NOTICE,
   ' only when you need to collaborate or discover built-in skills for the current task.' + AGENT_DOCS_CREDENTIAL_NOTICE,
   ' only when you need to collaborate or discover built-in skills and your downloaded skills for the current task.' + AGENT_DOCS_CREDENTIAL_NOTICE,
 ];
@@ -31,7 +32,7 @@ export function displayablePlatformDeveloperContext(text: string): string {
     }
 
     if (!rest.startsWith(AGENT_DOCS_PREFIX)) break;
-    const path = /^(?:\/|[a-z]:[\\/])[^\r\n<>]+?[\\/]agent-docs[\\/]SKILL\.md(?= only )/i
+    const path = /^(?:\/|[a-z]:[\\/])[^\r\n<>]+?[\\/]agent-docs[\\/]SKILL\.md(?= (?:only )?when )/i
       .exec(rest.slice(AGENT_DOCS_PREFIX.length))?.[0];
     if (!path) break;
     const suffixStart = AGENT_DOCS_PREFIX.length + path.length;

@@ -1,5 +1,15 @@
 import type { FastifyInstance } from 'fastify';
 
+export const platformApiExtras = [
+  { method: 'GET', path: '/api/settings', category: 'Platform settings', description: 'Read public platform settings; secrets are excluded.', keywords: ['查看平台设置', '系统配置'] },
+  { method: 'PUT', path: '/api/settings', category: 'Platform settings', description: 'Update supported platform settings; settings write permission required. Body: {settings: {key: string value}}.', keywords: ['修改平台设置', '更新系统配置'] },
+  { method: 'GET', path: '/api/admin/server-resources', category: 'Monitoring', description: 'Read server resource snapshot; monitor permission required.', keywords: ['查看服务器资源', '系统监控', '内存 CPU'] },
+  { method: 'GET', path: '/api/health', category: 'Monitoring', description: 'Read platform health and uptime.', keywords: ['服务健康检查', '运行状态'] },
+  { method: 'GET', path: '/api/rbac/me', category: 'Access control', description: 'Read the current user permissions and roles.', keywords: ['查看当前用户权限', '我的角色'] },
+  { method: 'GET', path: '/api/users', category: 'Access control', description: 'List platform users; users read permission required.', keywords: ['查看平台用户列表', '用户管理'] },
+  { method: 'GET', path: '/api/rbac/roles', category: 'Access control', description: 'List platform roles; roles read permission required.', keywords: ['查看角色列表', '角色与权限'] },
+];
+
 export interface RegisteredPlatformApi {
   endpoint_id: string; method: string; path: string; description: string;
   schema?: unknown; callable: boolean; restriction?: string;
