@@ -30,7 +30,7 @@
 | 简要压缩 | 同一标签页的新会话 | 携带节选历史及当前草稿 |
 | 原生压缩 | 当前会话 | 由 Agent 执行原生上下文压缩 |
 
-当前 Codex 订阅账号的最紧额度窗口确认为 0% 时，服务器在下一次投递前先简要压缩，再在同一标签页切换到有额度的账号。尚未执行首轮的空会话直接换号。候选账号要已启用、登录身份不同、拥有可确认的剩余额度，并允许会话所有者使用和控制。平台优先选择剩余比例最高的候选，再检查项目访问和模型，保留旧会话历史。找不到候选、无法安全切换或结果未确认时，保留草稿。收到明确的 Codex 订阅额度错误时，即使背景采样尚未更新，也会尝试同一流程。[执行期间的错误处理](conversation-auto-retry.md#codex-订阅额度耗尽)
+当前 Codex 官方订阅账号的最紧额度窗口确认为 0% 时，服务器先检查是否有可用备用账号。源账号和候选账号都需要近期采样确认官方订阅登录和模型路由。候选还须已启用、登录身份不同、有可确认的剩余额度，并允许会话所有者使用和控制。平台优先选择剩余比例最高的候选，准备简要历史，再检查项目访问和模型，并在同一标签页换号。旧对话保留在项目历史中。尚未执行首轮的空会话可直接换号。所有合格账号额度耗尽或找不到可确认有额度的候选时，保留原会话和草稿。明确的原生订阅额度错误可在额度数值更新前触发同一检查。[执行期间的错误处理](conversation-auto-retry.md#codex-订阅额度耗尽)
 
 ```mermaid
 flowchart TD
@@ -106,7 +106,7 @@ Codex 在原生连接准备阶段遇到短暂断连时，会为同一会话和�
 - `POST /api/sessions/:id/input-check`：接受 `{input, attachments?, batch?}`，只读检查，要求会话访问和 Agent 写权限。不创建轮次、不恢复会话、不请求模型目录。
 - 返回 `needs_confirmation`、三值 `matched`、上下文和闲置指标、`can_compact`、`can_new`、`account_remaining_percent` 和 `token`。
 - `cache_miss_estimate` 仅在提醒时提供。返回可能改按普通输入计费的 `tokens` 和可空的 `cost: {amount, unit}`，无可用缓存命中量时整个字段为 `null`。
-- 自动规则命中或默认换号触发时，`required_action` 为 `new`、`brief` 或 `compact`，`token` 为 `null`。发送保护启用且当前账号剩余额度确认为 0% 时，`switch_account` 为真。`target_account` 为已确认的目标 `{id,label}` 或 `null`。旧配置中的 `target: available_account` 可继续读取，随下次在页面保存设置移除。
+- 自动规则命中或默认换号触发时，`required_action` 为 `new`、`brief` 或 `compact`，`token` 为 `null`。发送保护启用且当前官方 Codex 订阅额度确认为 0% 时，`switch_account` 为真。`target_account` 为已确认有剩余额度的官方账号 `{id,label}`，无可用账号时为 `null`。旧配置中的 `target: available_account` 可继续读取，随下次在页面保存设置移除。
 - 自动换号时带 `expected_native_id` 提交原输入，由服务端准备历史、确认可用账号并投递。成功返回 `guard_action: "brief"` 和新 `native_id`。手动新开和压缩仍接受 `expected_native_id`，手动跨账号新开还传入 `environment_id`。
 - 新开返回的 `previous_conversation_deletion: pending` 表示旧会话已提交后台删除，`history_id` 可用于跟踪这条记录。
 - 交互输入 `POST /api/sessions/:id/input` 增加可选 `guard_token`。仍命中自动规则，或命中提醒且没有有效确认时返回 `409`、`submission: rejected`、`send_guard`，尚未向 Agent 投递。

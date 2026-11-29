@@ -278,7 +278,9 @@ test('switches from account Providers to native and API Providers without becomi
  for(const name of ['账号 A','原生测试 Provider','账号 B','API 测试 Provider','账号 A']) await close(await open(name));
  const gateway=await open('API 测试 Provider');
  await expect(gateway.getByRole('textbox',{name:'OpenAI 兼容 API 地址'})).toBeVisible();
- await expect(gateway.getByRole('checkbox',{name:'启用 fixture-model'})).toBeChecked();
+ const modelSettings=gateway.getByRole('region',{name:'Provider 模型配置'});
+ await expect(modelSettings).toBeVisible();
+ await expect(modelSettings.getByRole('checkbox',{name:'启用 fixture-model'})).toBeChecked();
  await close(gateway);
  expect(unexpectedDialogs).toBe(0);
  const account=await open('账号 A');

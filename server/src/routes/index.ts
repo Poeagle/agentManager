@@ -1,5 +1,6 @@
 import {codexEnvironmentRoutes} from './codex-environments.js';
 import type {FastifyInstance} from 'fastify';
+import fastifyWebsocket from '@fastify/websocket';
 import {authRoutes} from './auth.js';
 import {userRoutes} from './users.js';
 import {rbacRoutes} from './rbac.js';
@@ -23,6 +24,24 @@ import {userStateRoutes} from './user-state.js';
 import {scheduledTaskRoutes} from './scheduled-tasks.js';
 import {notificationRoutes} from './notifications.js';
 import {codexProviderProxyRoutes} from './codex-provider-proxy.js';
+
+export async function registerApiWebsocket(app: FastifyInstance): Promise<void> {
+  const existingListeners = app.server.listeners('upgrade');
+  const websocketListeners: typeof existingListeners = [];
+
+  await app.register(fastifyWebsocket, {
+    // The default hook can signal completion twice, running later preClose
+    // hooks concurrently. Wait for the socket server before completing once.
+    preClose(done: (error?: Error) => void) {
+      for (const listener of websocketListeners) {
+        app.server.removeListener('upgrade', listener as Parameters<typeof app.server.removeListener>[1]);
+      }
+      for (const client of app.websocketServer.clients) client.close();
+      app.websocketServer.close(done);
+    },
+  });
+  websocketListeners.push(...app.server.listeners('upgrade').filter(listener => !existingListeners.includes(listener)));
+}
 
 /** Explicit route inventory shared by startup and reachability checks. */
 export const apiRoutePlugins = {codexEnvironmentRoutes,authRoutes, userRoutes, rbacRoutes, eventRoutes, hooksRoutes, sessionRoutes, taskRoutes, streamRoutes, projectRoutes, terminalRoutes, fileRoutes, gitRoutes, agentRoutes, agentDocsRoutes, settingsRoutes, sharedResourceRoutes, promptEnhancerRoutes, platformAiRoutes, skillsRoutes, userStateRoutes, scheduledTaskRoutes,notificationRoutes,codexProviderProxyRoutes};

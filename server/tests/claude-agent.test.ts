@@ -26,7 +26,7 @@ describe('Claude feature implementation without starting a CLI',()=>{
   createClaudeProvider({id:'fixture',apiKey:'fixture',fields:{baseUrl,models:['claude-sonnet-5-5[1m]','unlisted-model'],modelRateMultipliers:['claude-sonnet-5-5[1m]=1.2']}});
   const controls=await readClaudeControls({...context,session:{...context.session,agent_environment_id:'claude-provider:fixture'}});
   expect(controls.models[0]).toMatchObject({release_date:'2026-09-28',api_pricing:{reference_only:referenceOnly,currency:'USD',bands:[{rates:{input:2,cached:0.1,output:10,cache_write_5m:2.5,cache_write_1h:4}}]}});
-  expect(controls.models[0].api_pricing?.provider_multiplier).toBe(referenceOnly?1.2:undefined);
+  expect(controls.models[0].api_pricing?.provider_multiplier).toBe(referenceOnly?1.2:1);
   expect(controls.models[1].api_pricing).toBeUndefined();
  });
  it('reads real model and usage, handles partial records and native compaction completion without scanning processes for telemetry',async()=>{

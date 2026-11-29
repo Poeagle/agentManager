@@ -169,7 +169,7 @@ it('returns an available account for a quota rule and keeps blocking when no can
  expect((await preflight()).json()).toMatchObject({needs_confirmation:false,required_action:null,account_remaining_percent:null,token:expect.any(String)});
 });
 
-it('selects a funded account immediately after a failed turn on a depleted account',async()=>{
+it.each([44,100])('checks the official backup after a failed turn when its used quota is %i%%',async(used)=>{
  initAccountStatus();
  vi.stubEnv('CODEX_HOME','/fixture/native-codex');
  const db=getDb(),now=new Date(),reset=now.getTime()/1000+3600;
@@ -179,10 +179,10 @@ it('selects a funded account immediately after a failed turn on a depleted accou
  db.prepare("UPDATE sessions SET agent_environment_id=? WHERE id='s'").run(source);
  const sample=db.prepare('INSERT INTO codex_account_status(account,identity,data,checked_at) VALUES(?,?,?,?)');
  sample.run(source,JSON.stringify(['depleted','/fixture/depleted']),JSON.stringify({
-  account:{email:'depleted@example.invalid'},windows:[{usedPercent:100,resetsAt:reset}],
+  official_subscription:true,account:{email:'depleted@example.invalid'},windows:[{usedPercent:100,resetsAt:reset}],
  }),now.toISOString());
  sample.run('native',JSON.stringify(['native','/fixture/native-codex']),JSON.stringify({
-  account:{email:'funded@example.invalid'},windows:[{usedPercent:44,resetsAt:reset}],
+  official_subscription:true,account:{email:'backup@example.invalid'},windows:[{usedPercent:used,resetsAt:reset}],
  }),now.toISOString());
  vi.mocked(codexAdapter.runtime.read).mockResolvedValue({
   source:'fixture',session_id:'native',state:'failed',last_turn_ended_at:now.toISOString(),
@@ -191,8 +191,20 @@ it('selects a funded account immediately after a failed turn on a depleted accou
  const response=await app.inject({method:'POST',url:'/api/sessions/s/input-check',headers:{cookie},payload:{input:'hello'}});
  expect(response.statusCode).toBe(200);
  const check=response.json();
- expect(check).toMatchObject({required_action:'brief',can_new:true,switch_account:true,account_remaining_percent:0,target_account:{id:'native'}});
+ expect(check).toMatchObject({required_action:'brief',can_new:true,switch_account:true,account_remaining_percent:0,
+  target_account:used===100?null:{id:'native'}});
  expect(check.idle_minutes).toBeLessThan(1);
+ if(used===100){
+  const replace=vi.spyOn(manager,'newSessionConversation');
+  const read=vi.spyOn(history,'readConversation');
+  const result=await app.inject({method:'POST',url:'/api/sessions/s/input',headers:{cookie},payload:input});
+  expect(result.statusCode).toBe(409);
+  expect(result.json()).toMatchObject({submission:'rejected',send_guard:{target_account:null}});
+  expect(manager.getSession('s')).toMatchObject({agent_environment_id:source,codex_session_id:'native'});
+  expect(read).not.toHaveBeenCalled();
+  expect(replace).not.toHaveBeenCalled();
+  expect(stream.submitStreamingCodexInput).not.toHaveBeenCalled();
+ }
 });
 
 function stubQuotaHandoff() {

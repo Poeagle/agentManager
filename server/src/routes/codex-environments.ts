@@ -59,7 +59,7 @@ export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
   if(!account||account.kind==='native'&&!canControlEnvironment(account.id,req.user!.id))return reply.code(404).send({error:'账号不存在或无权访问'});
   if(req.user!.role!=='admin')return reply.code(403).send({error:'仅管理员可查看账号详情'});
   reply.header('Cache-Control','private, no-store');
-  const {quota:_,reason:__,...status}=cachedAccountStatus(account.id);return status;
+  const {quota:_,reason:__,official_subscription:___,...status}=cachedAccountStatus(account.id);return status;
  });
  app.get<{Params:{id:string}}>('/users/:id/codex-environments',async(req,reply)=>{
   if(!requirePermission(req,reply,'users','read')||!requirePermission(req,reply,'settings','read'))return;

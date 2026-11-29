@@ -23,14 +23,21 @@ function mount(canWrite = true, enabled = true) {
 }
 
 describe('project notification configuration', () => {
-  it('saves the selected project, recipient and independent event switches', async () => {
+  it.each([false,true])('saves independent event switches with completion enabled = %s', async onComplete => {
     mount();
     fireEvent.change(await screen.findByRole('combobox',{name:'项目'}),{target:{value:'p2'}});
     fireEvent.change(screen.getByRole('combobox',{name:'接收渠道'}),{target:{value:'binding:b1'}});
-    fireEvent.click(screen.getByLabelText('任务完成时通知'));
+    const completion = screen.getByLabelText('任务完成时通知');
+    const needsInput = screen.getByLabelText('需要输入时通知');
+    expect(completion).not.toBeChecked();
+    expect(needsInput).toBeChecked();
+    if (onComplete) {
+      fireEvent.click(completion);
+      fireEvent.click(needsInput);
+    }
     fireEvent.click(screen.getByRole('button',{name:'保存通知规则'}));
     await screen.findByText('通知规则已保存');
-    expect(platformAiApi.saveProjectNotification).toHaveBeenCalledWith({project_id:'p2',recipient_id:'binding:b1',enabled:true,on_complete:false,on_input:true},undefined);
+    expect(platformAiApi.saveProjectNotification).toHaveBeenCalledWith({project_id:'p2',recipient_id:'binding:b1',enabled:true,on_complete:onComplete,on_input:!onComplete},undefined);
     expect(screen.getByRole('combobox',{name:'项目'})).toHaveValue('');
   });
   it('edits, pauses and deletes a saved rule', async () => {

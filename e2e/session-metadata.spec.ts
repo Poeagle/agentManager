@@ -113,9 +113,9 @@ test('streams per-part USD-equivalent estimates as Codex token usage grows',asyn
   await expect(session.chat.getByText('正在执行模型请求',{exact:true})).toBeVisible();
   appendFileSync(session.log,usage(4,1100000));
   const live=session.chat.locator('.session-chat-progress summary .session-chat-message-statistics');
-  await expect(live).toContainText('1.1M ($1.29)｜100K ($0.20)｜900K ($0.09 | 90%)｜10K ($0.10)｜100K ($1.00)');
+  await expect(live).toContainText('1.1M (1.29)｜100K (0.20)｜900K (0.09 | 90%)｜10K (0.10)｜100K (1.00)');
   appendFileSync(session.log,usage(5,2200000));
-  await expect(live).toContainText('2.2M ($2.58)｜200K ($0.40)｜1.8M ($0.18 | 90%)｜20K ($0.20)｜200K ($2.00)');
+  await expect(live).toContainText('2.2M (2.58)｜200K (0.40)｜1.8M (0.18 | 90%)｜20K (0.20)｜200K (2.00)');
   appendFileSync(session.log,message(6,'priced-final','assistant','计费统计完成','final_answer')+event(7,'task_complete',{turn_id:'priced-live'}));
   await expect(session.chat.getByText('计费统计完成',{exact:true})).toBeVisible();
 });
@@ -150,7 +150,7 @@ test('shows the same persisted Codex estimates, request intervals and dated cach
   await expect(incident).toContainText('10K ｜ 0 (0.0%)');
   await expect(incident).toContainText('2026-11-20');
   const estimatedAmount=session.chat.locator('.conversation-total-credits');
-  await expect(estimatedAmount).toHaveText(/^Est\. \$[\d,]+\.\d\d(?:\*)?$/);
+  await expect(estimatedAmount).toHaveText(/^Est\. [\d,]+\.\d\d(?:\*)?$/);
   await expect(estimatedAmount).toHaveCSS('color','rgb(126, 34, 206)');
   const final=session.chat.locator('[data-phase=final]').filter({hasText:'第二问答复'});
   await expect(final.locator('.session-chat-message-statistics')).toContainText('1 round | 0 calls');
@@ -407,12 +407,12 @@ test('reconciles live Codex API Progress costs when a shared response crosses an
   const active=session.chat.getByRole('region',{name:'Codex 进展'}).filter({hasText:'Continue from the shared response'});
   const header=(group:typeof active)=>group.locator('summary .session-chat-message-statistics').first();
   await expect(header(oldGroup)).toHaveAttribute('title',/Total 21,500;/);
-  await expect(header(oldGroup)).toContainText('21.5K ($0.20)');
+  await expect(header(oldGroup)).toContainText('21.5K (0.20)');
   await expect(oldGroup.getByText(executionUsageLabel)).toHaveCount(0);
   await expect(header(active)).toHaveAttribute('title',/Total 126,800;/);
-  await expect(header(active)).toContainText('126.8K ($0.90)');
+  await expect(header(active)).toContainText('126.8K (0.90)');
   const step=active.getByRole('status',{name:'正在执行的进展 2'});
-  await expect(step).toContainText('42K ($0.30)');
+  await expect(step).toContainText('42K (0.30)');
   await expect(step).toContainText('1 round | 1 call');
 });
 
@@ -614,13 +614,13 @@ test('shows complete estimates with default speed and uses native Fast settings 
   await page.goto('/');
   const finalAmount=(text:string)=>session.chat.locator('[data-phase="final"]').filter({hasText:text})
     .locator('.session-chat-message-statistics .session-chat-estimated-cost').first();
-  await expect(finalAmount('默认速度答复')).toHaveText('<$0.01');
+  await expect(finalAmount('默认速度答复')).toHaveText('<0.01');
   appendFileSync(session.log,event(7,'thread_settings_applied',{thread_settings:{model:'gpt-6-luna',service_tier:'priority'}})+
     round(8,'fast','Fast 速度答复'));
-  await expect(finalAmount('Fast 速度答复')).toHaveText('<$0.01');
+  await expect(finalAmount('Fast 速度答复')).toHaveText('<0.01');
   await page.reload();
-  await expect(finalAmount('默认速度答复')).toHaveText('<$0.01');
-  await expect(finalAmount('Fast 速度答复')).toHaveText('<$0.01');
+  await expect(finalAmount('默认速度答复')).toHaveText('<0.01');
+  await expect(finalAmount('Fast 速度答复')).toHaveText('<0.01');
   const {metadata}=await read(page,session.api+'/conversation/metadata');
   expect(metadata.models).toEqual(expect.arrayContaining([
     expect.objectContaining({speed:'default',requests:1,cost:expect.objectContaining({complete:true})}),

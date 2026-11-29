@@ -305,8 +305,8 @@ it('resumes the latest quota failure on the backup account after native queue co
  initAccountStatus();
  const sample=db.prepare('INSERT INTO codex_account_status(account,identity,data,checked_at) VALUES(?,?,?,?)');
  const reset=Date.now()/1000+3600;
- sample.run('native',JSON.stringify(['native',process.env.CODEX_HOME]),JSON.stringify({account:{email:'depleted@example.invalid'},windows:[{usedPercent:100,resetsAt:reset}]}),new Date().toISOString());
- sample.run(target,JSON.stringify(['quota-backup','/fixture/backup']),JSON.stringify({account:{email:'funded@example.invalid'},windows:[{usedPercent:38,resetsAt:reset}]}),new Date().toISOString());
+ sample.run('native',JSON.stringify(['native',process.env.CODEX_HOME]),JSON.stringify({official_subscription:true,account:{email:'depleted@example.invalid'},windows:[{usedPercent:100,resetsAt:reset}]}),new Date().toISOString());
+ sample.run(target,JSON.stringify(['quota-backup','/fixture/backup']),JSON.stringify({official_subscription:true,account:{email:'funded@example.invalid'},windows:[{usedPercent:38,resetsAt:reset}]}),new Date().toISOString());
  db.prepare('INSERT INTO agent_queued_inputs VALUES(?,?,?,?)').run('codex','/fake',native,queuedClient);
  writeFileSync(rollout(native),'{}\n');
  const originalError={codexErrorInfo:'usageLimitExceeded',message:"You've hit your usage limit."};

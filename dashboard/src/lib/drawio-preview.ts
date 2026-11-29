@@ -1,3 +1,13 @@
+import viewerUrl from '../vendor/drawio/viewer-static.min.js.txt?url';
+import { loadDiagramScript } from './diagram-export-sandbox';
+
+export async function loadDrawioPreview(xml: string, signal: AbortSignal): Promise<string> {
+  signal.throwIfAborted();
+  const viewer = await loadDiagramScript(viewerUrl, signal);
+  signal.throwIfAborted();
+  return buildDrawioPreview(xml, viewer);
+}
+
 /** The diagram and renderer live in an opaque-origin iframe, without network access. */
 export function buildDrawioPreview(xml: string, viewer: string): string {
   const doc = new DOMParser().parseFromString(xml, 'application/xml');
