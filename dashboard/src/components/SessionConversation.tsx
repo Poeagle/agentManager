@@ -2648,8 +2648,6 @@ export function SessionConversation({
             projectId={session.project_id}
             onNavigate={navigate}
           />}
-          {active && canRead && !notificationView && session.project_id && session.mode === 'session' &&
-            <SessionKnowledgeCards key={session.id} tabId={session.id} />}
           <div
             ref={list}
             className="session-chat-scroll"
@@ -2663,6 +2661,8 @@ export function SessionConversation({
             }}
           >
             <div className={`session-chat-feed${loading && canRead && !groups.length ? " session-chat-feed-loading" : ""}`}>
+              {active && canRead && !notificationView && session.project_id && session.mode === 'session' &&
+                <SessionKnowledgeCards key={session.id} tabId={session.id} />}
               {hasMore && (
                 <button
                   className="session-chat-older"

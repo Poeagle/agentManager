@@ -288,7 +288,7 @@
 .session-chat-context-list .conversation-auto-context {margin:0;}
 .session-chat-context-list .conversation-card-trigger {border-color:transparent;padding-inline:7px;}
 .session-chat-context-list .conversation-card-trigger:hover {background:var(--bg-secondary);}
-.session-chat-scroll {height:100%;scroll-padding-top:20px;}
+.session-chat-scroll {scroll-padding-top:20px;}
 .session-chat-feed {width:min(var(--chat-reading-width,784px),calc(100% - 96px));max-width:none;padding:28px 0 24px;}
 .session-chat-composer>* {max-width:calc(var(--chat-reading-width,784px) + 32px);}
 .session-chat-action {max-width:calc(var(--chat-reading-width,784px) + 32px);}
