@@ -1,5 +1,6 @@
 import {getDb} from '../db/index.js';
 import {broadcastEphemeral} from './event-store.js';
+import {hasEnabledScheduledTasks} from './session-tabs.js';
 
 type DeletionState = 'pending' | 'failed';
 const QUEUE_LIMIT = 100;
@@ -11,6 +12,7 @@ export function sessionRecordDeletionState(id: string): DeletionState | undefine
 
 /** Persist the request before the caller reports that cleanup was accepted. */
 export function enqueueSessionRecordDeletion(id: string): boolean {
+  if (hasEnabledScheduledTasks(id)) return false;
   const result = getDb().prepare(`INSERT INTO session_record_deletions(session_id, state)
     SELECT ?, 'pending' WHERE (SELECT count(*) FROM session_record_deletions WHERE state='pending') < ?
     ON CONFLICT(session_id) DO UPDATE SET state='pending', requested_at=excluded.requested_at`).run(id, QUEUE_LIMIT);

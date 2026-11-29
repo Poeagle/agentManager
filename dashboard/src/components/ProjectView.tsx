@@ -13,7 +13,7 @@ import { droppedFiles, isFileDrag, type FileUploadRequest } from '../lib/file-up
 import { GitPanel } from './GitPanel';
 import { DeepSeekHarnessFrame } from './DeepSeekHarnessFrame';
 import type { HarnessModelSelection } from '../lib/deepseek-harness';
-import { api, type ScheduledTask, type Session } from '../lib/api';
+import { ApiError, api, type ScheduledTask, type Session } from '../lib/api';
 import { CloseTabModal } from './CloseTabModal';
 import { ConfirmModal } from './ConfirmModal';
 import { SessionHistoryPanel } from './SessionHistoryPanel';
@@ -543,6 +543,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
     id: string;
     label: string;
     type: 'session' | 'terminal';
+    blockedBySchedule?: boolean;
   } | null>(null);
 
   // Track sessions the user explicitly closed so the sync effect doesn't re-add them
@@ -1025,11 +1026,6 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
     // snapshot resurrect this tab on the next startup. Persist this user action
     // immediately; the normal debounced writer will still reconcile later UI.
     const hiddenSessionIds = [...closedSessionIds.current];
-    const terminalLabels: Record<string, string> = {};
-    for (const terminal of remaining) {
-      const customLabel = terminal.customLabel?.trim();
-      if (customLabel) terminalLabels[terminal.id] = customLabel;
-    }
     persistState(currentUserId, projectId, {
       activeMode,
       showAllSessions,
@@ -1042,17 +1038,11 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
       activeTerminalId: nextActiveTerminalId,
       hiddenSessionIds,
     });
-    api.userState.set(`project:${projectId}`, {
-      terminalLabels,
-      terminalInstances: remaining,
-      activeTerminalId: nextActiveTerminalId,
-      hiddenSessionIds,
-      explorerInstances,
-    }).catch((err) => console.error('Failed to persist closed terminal tab:', id, err));
   }
 
   async function closeTerminal(id:string,removeRecord=false) {
-    if(removeRecord)await api.sessions.queueRecordDeletion(id);else await api.sessions.kill(id);
+    if (removeRecord) await api.sessions.queueRecordDeletion(id);
+    else await api.sessions.closeTab(id);
     removeTerminalTabFromState(id);
     setCloseConfirm(null);
     void queryClient.invalidateQueries({queryKey:['sessions']});
@@ -1060,11 +1050,18 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
   }
 
   async function closeEndedSession(id: string) {
-    // Keep the tab and surface an error if the server cannot release resources.
-    await api.sessions.kill(id);
-    removeTerminalTabFromState(id);
-    void queryClient.invalidateQueries({ queryKey: ['sessions'] });
-    void queryClient.invalidateQueries({ queryKey: ['project-sessions', projectId] });
+    try {
+      await closeTerminal(id);
+    } catch (error) {
+      if (!(error instanceof ApiError) || error.code !== 'scheduled_tasks_enabled') throw error;
+      const tab = terminalInstances.find(entry => entry.id === id);
+      if (!tab) throw error;
+      setCloseConfirm({
+        id, label: tab.customLabel || tab.label,
+        type: allSessionLookup.get(id)?.mode === 'terminal' ? 'terminal' : 'session',
+        blockedBySchedule: true,
+      });
+    }
   }
 
   async function reconnectTerminal(oldId: string) {
@@ -1758,6 +1755,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
                     return;
                   }
                   setCloseConfirm({ id: inst.id, label, type: tabKind });
+                  void queryClient.invalidateQueries({ queryKey: scheduledTasksKey });
                 }}
                 className="workspace-tab-close"
                 style={{ color: 'var(--text-secondary)' }}
@@ -2014,6 +2012,11 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
         <CloseTabModal
           label={closeConfirm.label}
           type={closeConfirm.type}
+          scheduledTasksEnabled={closeConfirm.blockedBySchedule || scheduledTasksBySession.get(closeConfirm.id)?.some(task => task.enabled)}
+          onOpenScheduledTasks={() => {
+            setCloseConfirm(null);
+            setActiveMode('scheduled');
+          }}
           onStop={()=>closeTerminal(closeConfirm.id)}
           onDelete={()=>closeTerminal(closeConfirm.id,true)}
           onCancel={() => setCloseConfirm(null)}

@@ -32,7 +32,20 @@ export interface SendGuardCheck {
   token: string | null;
 }
 export interface SendGuardPayload {input:string;attachments?:ConversationAttachment[];batch?:Array<{length:number;attachments:number}>}
-export class ApiError extends Error {readonly status:number;readonly submission?:string;readonly sendGuard?:SendGuardCheck;constructor(message:string,status:number,submission?:string,sendGuard?:SendGuardCheck){super(message);this.status=status;this.submission=submission;this.sendGuard=sendGuard;}}
+export class ApiError extends Error {
+  readonly status: number;
+  readonly submission?: string;
+  readonly sendGuard?: SendGuardCheck;
+  readonly code?: string;
+
+  constructor(message: string, status: number, submission?: string, sendGuard?: SendGuardCheck, code?: string) {
+    super(message);
+    this.status = status;
+    this.submission = submission;
+    this.sendGuard = sendGuard;
+    this.code = code;
+  }
+}
 
 export async function fetchJSON<T>(url: string, init?: RequestInit): Promise<T> {
   const headers: Record<string, string> = {};
@@ -43,7 +56,7 @@ export async function fetchJSON<T>(url: string, init?: RequestInit): Promise<T> 
   });
   if (!res.ok) {
     const body = await res.json().catch(() => null);
-    throw new ApiError(body?.error || `API error: ${res.status}`,res.status,body?.submission,body?.send_guard);
+    throw new ApiError(body?.error || `API error: ${res.status}`,res.status,body?.submission,body?.send_guard,body?.code);
   }
   return res.json();
 }
@@ -445,6 +458,8 @@ export const api = {
       }),
     kill: (id: string) =>
       fetchJSON<{ ok: boolean }>(`/sessions/${id}`, { method: 'DELETE' }),
+    closeTab: (id: string) =>
+      fetchJSON<{ ok: boolean }>(`/sessions/${encodeURIComponent(id)}?close_tab=true`, { method: 'DELETE' }),
     reconnect: (id: string) =>
       fetchJSON<{ ok: boolean; session: Session }>(`/sessions/${id}/reconnect`, {
         method: 'POST',

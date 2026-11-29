@@ -13,6 +13,9 @@ import {readCodexWeeklyQuota} from '../services/agents/codex/quota.js';
 import {flattenTaskConditions,parseTaskConditions,validateTaskConditions,type TaskConditionGroup} from '../services/scheduled-task-conditions.js';
 import {runScheduledTask,type ScheduledInactivePolicy,type ScheduledNewMode,type ScheduledTargetType,type ScheduledTaskRow,} from '../services/scheduled-task-runner.js';
 
+import {isSessionRecordDeleting} from '../services/session-manager.js';
+import {isSessionTabHidden} from '../services/session-tabs.js';
+
 interface ScheduledTaskInput {
   project_id: string;
   name: string;
@@ -89,6 +92,10 @@ function validateTarget(userId: string, input: ScheduledTaskInput): string | nul
     `).get(input.target_session_id) as { project_id: string | null; created_by_user_id: string | null } | undefined;
     if (!session || session.project_id !== input.project_id || session.created_by_user_id !== userId) {
       return '目标标签页不存在或不属于当前用户';
+    }
+    if (input.enabled && (isSessionRecordDeleting(input.target_session_id)
+      || isSessionTabHidden(input.target_session_id, userId, input.project_id))) {
+      return '目标标签页已关闭或正在删除，请重新选择目标标签页';
     }
     return null;
   }

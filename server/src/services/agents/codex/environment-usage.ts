@@ -1,5 +1,5 @@
 import {getDb} from '../../../db/index.js';
-import {savedSessionTabs,removeSessionTabs} from '../../session-tabs.js';
+import {hasEnabledScheduledTasks, removeSessionTabs, savedSessionTabs, scheduledTabCloseConflict} from '../../session-tabs.js';
 import {nativeConversationId} from '../../session-identity.js';
 import {engineForEnvironment} from './environments.js';
 import {runInCodexEngine} from './engine-context.js';
@@ -29,8 +29,29 @@ export async function assertEnvironmentIdle(id:string):Promise<void>{const usage
 export function assertEnvironmentUnused(id:string):void {const tabs=environmentTabs(id);if(tabs.length)throw Object.assign(Error(`该 Provider 仍有 ${tabs.length} 个标签页被用户使用，请先关闭所有相关标签页`),{statusCode:409});}
 export async function closeEnvironmentTabs(id:string,ids:string[]):Promise<Array<{id:string;ok:boolean;error?:string}>> {
  const {killSession,waitForStoppedSessionLifecycle,isSessionActive}=await import('../../session-manager.js');
- const allowed=new Set(environmentTabs(id).map(tab=>tab.id));if(ids.some(id=>!allowed.has(id)))throw Object.assign(Error('所选标签页不属于此 Provider 或已关闭，请刷新列表'),{statusCode:409});
+ const tabs=new Map(environmentTabs(id).map(tab=>[tab.id, tab]));if(ids.some(id=>!tabs.has(id)))throw Object.assign(Error('所选标签页不属于此 Provider 或已关闭，请刷新列表'),{statusCode:409});
  const results:Array<{id:string;ok:boolean;error?:string}>=[];
- for(const sessionId of ids){try{await killSession(sessionId);await waitForStoppedSessionLifecycle(sessionId);if(isSessionActive(sessionId))throw Error('后台会话仍未停止');removeSessionTabs(sessionId);results.push({id:sessionId,ok:true});}catch{results.push({id:sessionId,ok:false,error:'停止会话失败，标签页已保留，请检查后台状态后重试'});}}
+ for (const sessionId of ids) {
+  const blocked = {id: sessionId, ok: false, error: scheduledTabCloseConflict.error};
+  if (hasEnabledScheduledTasks(sessionId)) {
+   results.push(blocked);
+   continue;
+  }
+  try {
+   await killSession(sessionId);
+   await waitForStoppedSessionLifecycle(sessionId);
+   if (hasEnabledScheduledTasks(sessionId)) {
+    results.push(blocked);
+    continue;
+   }
+   if (isSessionActive(sessionId)) throw Error('后台会话仍未停止');
+   const tab = tabs.get(sessionId)!;
+   if (tab.user_id && tab.project_id) removeSessionTabs(sessionId, {userId: tab.user_id, projectId: tab.project_id});
+   else removeSessionTabs(sessionId);
+   results.push({id: sessionId, ok: true});
+  } catch {
+   results.push({id: sessionId, ok: false, error: '停止会话失败，标签页已保留，请检查后台状态后重试'});
+  }
+ }
  return results;
 }

@@ -117,7 +117,7 @@ export function validateExecuteRequest(value: unknown): { ok: true; request: Val
 export function getAgentApiContract() {
   return {
     name: 'AgentManager Agent API',
-    version:'3.66.0',
+    version:'3.67.0',
     updatedAt:'2026-11-29',
     scope: 'Supported external automation API for authentication, project discovery and management, session lifecycle/control, scheduled tasks, agent quota reads, and configured prompt enhancement. Internal dashboard, administration, filesystem, Git, settings, and UI-state routes are intentionally outside this contract.',
     description: 'Authenticated automation API for permitted AgentManager projects, sessions, scheduled tasks, and configured prompt enhancement. This response is the single source of truth used by the dashboard guide and its copyable prompt.',
@@ -312,9 +312,11 @@ export function getAgentApiContract() {
         category: 'Sessions',
         method: 'DELETE',
         path: '/api/sessions/:id',
-        description: 'Kill a running session. This is creator-only: even an administrator cannot kill another user\'s session through this endpoint.',
+        description: 'Kill a running session. This is creator-only: even an administrator cannot kill another user\'s session through this endpoint. Pass close_tab=true in the query to close the tab and keep its history. Closing requires pausing every enabled scheduled task targeting the tab.',
+        keywords: ['关闭标签页', '定时任务阻止删除', '删除标签页之前停用定时任务'],
         response: { ok: 'true' },
-        errors: { 404: 'Session is not owned by the logged-in user or is not running' },
+        errors: { 400: 'Invalid close_tab value', 404: 'Session is not owned by the logged-in user or is not running',
+          409: 'scheduled_tasks_enabled: Pause all enabled tasks targeting the tab before closing it.' },
       },
       {
         category: 'Sessions',
@@ -555,7 +557,7 @@ export function getAgentApiContract() {
         category: 'Scheduled tasks',
         method: 'PATCH',
         path: '/api/scheduled-tasks/:id',
-        description: 'Update an owned scheduled task. Accepts any subset of the creation fields.',
+        description: 'Update an owned scheduled task. Accepts any subset of the creation fields. Enabled tasks cannot target a closed tab or a tab whose record is being deleted.',
       },
       {
         category: 'Scheduled tasks',
@@ -693,7 +695,7 @@ export function getAgentApiContract() {
       {category:'Agent Docs',method:'GET',path:'/api/agent-docs/batches/:id',description:'Read an owned batch’s deadline, sealed state, wake_status and wake_reason with per-task message_id, delivery and result_message_id.'},
       {category:'Agent Docs',method:'GET',path:'/api/agent-docs/execution-options',description:'Return source_execution and launch settings for the source tab’s bound Provider or account only. Optional agent_id filters results and include_quota=true adds available quota.'},
       {category:'Agent Docs',method:'POST',path:'/api/agent-docs/tabs',keywords:['新建子标签页', '创建子 Agent', '启动子标签'],description:'Create and launch one tab in the source project using the same Agent, Provider and account as the source tab. Body: request_id, name, optional execution, initial_message, batch_id (requires initial_message) and retain_child_tab_ids. A child_cleanup_required 409 includes cleanup_candidates and means the operation has not started. A different agent_id or environment_id is rejected before launch. The platform checks model settings before sending the first task.'},
-      {category:'Agent Docs',method:'POST',path:'/api/agent-docs/tabs/:id/delete',description:'Close another authorized tab belonging to the same user and project. Body: request_id, optional delete_history (default false), or reviewed_result_id to close an idle direct child after reviewing its latest result. A rejected child_close_not_ready means the result or current work must be checked again. Explicit history removal runs in the background and can be tracked via GET /api/agent-docs/operations/:id. No cascade to child tabs.'},
+      {category:'Agent Docs',method:'POST',path:'/api/agent-docs/tabs/:id/delete',keywords:['关闭协作标签页', '删除子标签页', '关闭前停用定时任务'],description:'Close another authorized tab belonging to the same user and project. Body: request_id, optional delete_history (default false), or reviewed_result_id to close an idle direct child after reviewing its latest result. A rejected child_close_not_ready means the result or current work must be checked again. A rejected scheduled_tasks_enabled result requires pausing all enabled tasks targeting the tab and retrying with a new request ID. Explicit history removal runs in the background and can be tracked via GET /api/agent-docs/operations/:id. No cascade to child tabs.'},
       {category:'Agent Docs',method:'POST',path:'/api/agent-docs/tabs/:id/stop',description:'Stop a confirmed native turn in a direct child tab using request_id, native_id and turn_id. Use the identities from an internal blocker. Accepted means interruption requested; verify the current turn is finished before reassigning.'},
       {category:'Agent Docs',method:'POST',path:'/api/agent-docs/messages',keywords:['派发任务', '向子标签发送消息', '回传任务结果', '跨项目发消息'],description:'Deliver text to target_tab_ids or to the original sender using reply_to. Both tabs must belong to the same user and remain authorized for their respective project and session. Body: request_id, text, optional intent and batch_id (only with direct task dispatch), retain_child_tab_ids for reviewed children to keep, and after_current_turn=true to queue a direct delivery through the native follow-up API. Direct task dispatch can return child_cleanup_required before submission. If a send protection rule matches, the platform attempts brief compaction of up to five recent turns with MCP history guidance in the target tab, preserves the old history, and retries with the same message ID. Confirmed Codex subscription exhaustion can switch to an authorized account with available quota. Successful direct deliveries report guard_action=brief. Replies to a batched task are stored immediately. A blocker reply additionally attempts immediate input and reports wake_status. An ordinary reply outside a batch is delivered immediately.'},
       {category:'Agent Docs',method:'GET',path:'/api/agent-docs/operations/:id',description:'Read settled or partial receipts for a request_id owned by the source tab.'},

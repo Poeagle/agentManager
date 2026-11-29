@@ -304,6 +304,8 @@ function createCurrentIndexes(): void {
     CREATE INDEX IF NOT EXISTS idx_project_user_access_user ON project_user_access(user_id);
     CREATE INDEX IF NOT EXISTS idx_project_user_access_project ON project_user_access(project_id);
     CREATE INDEX IF NOT EXISTS idx_pty_output_session_seq ON pty_output(session_id, seq);
+    CREATE INDEX IF NOT EXISTS idx_scheduled_tasks_enabled_target ON scheduled_tasks(target_session_id)
+      WHERE target_type='existing' AND enabled=1;
     CREATE INDEX IF NOT EXISTS idx_scheduled_tasks_due ON scheduled_tasks(enabled, next_run_at);
     CREATE INDEX IF NOT EXISTS idx_scheduled_tasks_user_project ON scheduled_tasks(user_id, project_id);
     CREATE INDEX IF NOT EXISTS idx_scheduled_task_runs_task ON scheduled_task_runs(task_id, started_at DESC);

@@ -22,7 +22,7 @@ import { broadcastEphemeral } from '../services/event-store.js';
 import { getTracker } from '../services/session-state.js';
 import { canQueueSessionRecordDeletion, consumePendingSpawn, getSession, killSession, newSessionConversation, spawnSession, waitForSessionLifecycle, waitForStoppedSessionLifecycle, type Session } from '../services/session-manager.js';
 import { platformApi, PlatformApiError } from '../services/platform-ai/tools.js';
-import { removeSessionTabs } from '../services/session-tabs.js';
+import { hasEnabledScheduledTasks, removeSessionTabs, scheduledTabCloseConflict } from '../services/session-tabs.js';
 import { sessionRecordDeletionState } from '../services/session-record-deletion.js';
 import { buildAgentDocsApiSearch } from '../services/agent-docs-api-search.js';
 import { effectivePermissions } from '../services/rbac.js';
@@ -894,6 +894,8 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
         if (!target || target.id === scope.source.id || !agentDocsTabAccessible(target, 'write')) {
           return { ...result, reason: '目标标签不可删除' };
         }
+        const scheduledBlock = { ...result, code: scheduledTabCloseConflict.code, reason: scheduledTabCloseConflict.error };
+        if (hasEnabledScheduledTasks(id)) return scheduledBlock;
         if (input.reviewed_result_id) {
           const reviewed = () => {
             const current = ownedTab(scope, id, true);
@@ -910,17 +912,21 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
             if (!idle || !reviewed()) return deferred;
           }
         }
+        if (hasEnabledScheduledTasks(id)) return scheduledBlock;
         if (input.delete_history) {
           try {
             await platformApi(app, scope.userId, 'DELETE', `/api/sessions/${encodeURIComponent(id)}/record?stop=true&background=true`);
           } catch (error) {
-            if (error instanceof PlatformApiError && error.statusCode < 500) return { ...result, reason: error.message };
+            if (error instanceof PlatformApiError && error.statusCode < 500) {
+              return error.response?.code === scheduledTabCloseConflict.code ? scheduledBlock : { ...result, reason: error.message };
+            }
             throw error;
           }
           return { tab_id: id, status: 'closed', history_status: 'pending' };
         }
         await killSession(id);
         await waitForStoppedSessionLifecycle(id);
+        if (hasEnabledScheduledTasks(id)) return scheduledBlock;
         const historyState = sessionRecordDeletionState(id);
         if (!getSession(id)) return { tab_id: id, status: 'closed', history_status: 'deleted' };
         if (historyState === 'pending') return { tab_id: id, status: 'closed', history_status: historyState };

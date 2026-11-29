@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { authHook, createSession as createAuthSession, createUser, hashApiKey, setProjectToolAccess } from '../src/auth.js';
 import { getDb } from '../src/db/index.js';
 import { sessionRoutes } from '../src/routes/sessions.js';
+import { scheduledTaskRoutes } from '../src/routes/scheduled-tasks.js';
 import { subscribe, type Event } from '../src/services/event-store.js';
 import * as sessionManager from '../src/services/session-manager.js';
 import * as agentHost from '../src/services/agents/host.js';
@@ -45,6 +46,7 @@ describe('session kill ownership', () => {
     app = Fastify({ logger: false });
     app.addHook('onRequest', authHook);
     await app.register(sessionRoutes, { prefix: '/api' });
+    await app.register(scheduledTaskRoutes, { prefix: '/api' });
   });
 
   afterEach(async () => {
@@ -124,6 +126,87 @@ describe('session kill ownership', () => {
     const result=await app.inject({method:'DELETE',url:'/api/sessions/delete-running/record?stop=true',headers:{cookie:ownerCookie}});
     expect(result.statusCode).toBe(200);expect(kill).toHaveBeenCalledExactlyOnceWith('delete-running');expect(sessionManager.getSession('delete-running')).toBeNull();
   });
+  it.each(['claude', 'codex'])('keeps a %s tab until every enabled task targeting it is paused', async agent => {
+    const db = getDb();
+    db.prepare(`INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id)
+      VALUES('scheduled-tab','project-1','Work','running','session',?,?)`).run(agent, ownerId);
+    db.prepare("INSERT INTO user_ui_state(user_id,key,value) VALUES(?,'project:project-1',?)")
+      .run(ownerId, JSON.stringify({ terminalInstances: [{ id: 'scheduled-tab' }] }));
+    const headers = { cookie: ownerCookie };
+    const createTask = (name: string, target_type: 'existing' | 'new' = 'existing') => app.inject({
+      method: 'POST', url: '/api/scheduled-tasks', headers, payload: {
+        project_id: 'project-1', name, prompt: 'fixture', timezone: 'UTC', target_type,
+        ...(target_type === 'existing' ? { target_session_id: 'scheduled-tab' } : {}),
+      },
+    });
+    const first = await createTask('First task');
+    const second = await createTask('Second task');
+    const unrelated = await createTask('New tab task', 'new');
+    expect([first.statusCode, second.statusCode, unrelated.statusCode]).toEqual([200, 200, 200]);
+    const update = (id: string, enabled: boolean) => app.inject({
+      method: 'PATCH', url: '/api/scheduled-tasks/' + id, headers, payload: { enabled },
+    });
+    const firstId = first.json().task.id, secondId = second.json().task.id;
+    const remove = (suffix: string, cookie = ownerCookie) => app.inject({
+      method: 'DELETE', url: '/api/sessions/scheduled-tab' + suffix, headers: { cookie },
+    });
+    const kill = vi.spyOn(sessionManager, 'killSession').mockImplementation(async id => {
+      db.prepare("UPDATE sessions SET status='cancelled' WHERE id=?").run(id);
+      return true;
+    });
+    expect((await remove('?close_tab=true', viewerCookie)).statusCode).toBe(404);
+    for (const suffix of ['?close_tab=true', '/record?stop=true', '/record?stop=true&background=true']) {
+      const blocked = await remove(suffix);
+      expect(blocked.statusCode).toBe(409);
+      expect(blocked.json()).toMatchObject({ code: 'scheduled_tasks_enabled', error: expect.stringContaining('停用') });
+    }
+    expect(kill).not.toHaveBeenCalled();
+    expect(sessionManager.getSession('scheduled-tab')?.status).toBe('running');
+    expect((await update(firstId, false)).statusCode).toBe(200);
+    expect((await remove('?close_tab=true')).statusCode).toBe(409);
+    expect((await update(secondId, false)).statusCode).toBe(200);
+    expect((await remove('?close_tab=true')).statusCode).toBe(200);
+    expect(kill).toHaveBeenCalledExactlyOnceWith('scheduled-tab');
+    expect(db.prepare("SELECT json_extract(value, '$.hiddenSessionIds') AS hidden FROM user_ui_state WHERE user_id=? AND key='project:project-1'")
+      .get(ownerId)).toEqual({ hidden: '["scheduled-tab"]' });
+    expect((await update(firstId, true)).statusCode).toBe(400);
+    expect((await remove('/record?stop=true&background=true')).statusCode).toBe(202);
+    await vi.waitFor(() => expect(sessionManager.getSession('scheduled-tab')).toBeNull());
+    expect(db.prepare('SELECT enabled, target_session_id FROM scheduled_tasks WHERE id=?').get(firstId))
+      .toEqual({ enabled: 0, target_session_id: null });
+  });
+
+  it('keeps a tab when a schedule is enabled while its session is stopping for deletion', async () => {
+    const db = getDb();
+    db.prepare(`INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id)
+      VALUES('stop-race','project-1','Work','running','terminal','claude',?)`).run(ownerId);
+    const headers = { cookie: ownerCookie };
+    let finishStop = () => {};
+    const kill = vi.spyOn(sessionManager, 'killSession').mockImplementation(id => new Promise(resolve => {
+      finishStop = () => {
+        db.prepare("UPDATE sessions SET status='cancelled' WHERE id=?").run(id);
+        resolve(true);
+      };
+    }));
+    const deletion = app.inject({ method: 'DELETE', url: '/api/sessions/stop-race/record?stop=true&background=true', headers });
+    try {
+      await vi.waitFor(() => expect(kill).toHaveBeenCalledOnce());
+      const created = await app.inject({ method: 'POST', url: '/api/scheduled-tasks', headers, payload: {
+        project_id: 'project-1', name: 'Added while stopping', prompt: 'Fixture', timezone: 'UTC',
+        target_type: 'existing', target_session_id: 'stop-race',
+      } });
+      expect(created.statusCode).toBe(200);
+      finishStop();
+      const response = await deletion;
+      expect(response.statusCode).toBe(409);
+      expect(response.json()).toMatchObject({ code: 'scheduled_tasks_enabled' });
+      expect(sessionManager.getSession('stop-race')).toMatchObject({ status: 'cancelled' });
+      expect(db.prepare("SELECT 1 FROM session_record_deletions WHERE session_id='stop-race'").get()).toBeUndefined();
+    } finally {
+      finishStop();
+    }
+  });
+
   describe.each(['claude','codex'])('%s native history', agentId => {
     it.each([
       {status:'running',query:'?stop=true&background=true',responseStatus:202},

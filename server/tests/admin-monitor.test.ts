@@ -235,6 +235,12 @@ describe('administrator monitoring', () => {
     expect(renamedState.terminalInstances.find((tab: any) => tab.id === 's1').customLabel).toBe('Renamed tab');
     expect(renamedState.terminalLabels.s1).toBe('Renamed tab');
 
+    db.prepare(`INSERT INTO scheduled_tasks(id,user_id,project_id,name,prompt,schedule_kind,schedule_value,
+      target_type,target_session_id) VALUES('monitor-schedule',?,'p1','Fixture','Fixture','daily','09:00','existing','s1')`).run(member.id);
+    const blocked = await app.inject({ method: 'DELETE', url: `/api/admin/monitor/users/${member.id}/projects/p1/tabs/s1`, headers: { 'x-test-role': 'admin' } });
+    expect(blocked.statusCode).toBe(409);
+    expect(blocked.json()).toMatchObject({ code: 'scheduled_tasks_enabled' });
+    expect(db.prepare("SELECT status FROM sessions WHERE id='s1'").get()).toEqual({ status: 'running' });
     const removed = await app.inject({
       method: 'DELETE',
       url: `/api/admin/monitor/users/${member.id}/projects/p1/tabs/legacy-session`,

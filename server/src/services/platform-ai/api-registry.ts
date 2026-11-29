@@ -16,6 +16,7 @@ export interface RegisteredPlatformApi {
 }
 
 declare module 'fastify' {
+  interface FastifySchema { description?: string }
   interface FastifyInstance { platformAiApiRegistry?: Map<string, RegisteredPlatformApi> }
 }
 
@@ -41,7 +42,7 @@ export function installPlatformApiRegistry(app: FastifyInstance): void {
       else if (method !== 'GET') restriction = 'Requires a documented command tool; query the endpoint definition';
       registry.set(`${method} ${path}`, {
         endpoint_id: `${method} ${path}`, method, path,
-        description: (route.schema as {description?: string} | undefined)?.description || `Platform API: ${method} ${path}`,
+        description: route.schema?.description || `Platform API: ${method} ${path}`,
         ...(route.schema ? { schema: route.schema } : {}),
         callable: !restriction, ...(restriction ? { restriction } : {}),
       });

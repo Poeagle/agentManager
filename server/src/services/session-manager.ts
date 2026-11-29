@@ -28,7 +28,7 @@ import {snapshotConversation,activateFreshConversation,restoreConversationSnapsh
 import {captureTabConversationMemory,removeTabConversationMemory,transferTabConversationMemory} from './tab-conversation-memory.js';
 import {retainDeletedChildUsage,retainTabUsage} from './session-tab-usage.js';
 import {enqueueSessionRecordDeletion,sessionRecordDeletionState} from './session-record-deletion.js';
-import {removeSessionTabs} from './session-tabs.js';
+import {hasEnabledScheduledTasks, removeSessionTabs, scheduledTabCloseConflict} from './session-tabs.js';
 import {beginSessionAction,flushSessionFactsBeforeDelete, recordSessionBinding} from './session-statistics.js';
 import {assertEnvironmentUse,canControlEnvironment} from './agents/environment-access.js';
 
@@ -323,7 +323,7 @@ function runSessionLifecycle<T>(
   operation: () => Promise<T>,
   afterExisting: () => T,
 ): Promise<T> {
-  if (purgingSessionRecords.has(sessionId) || sessionRecordDeletionState(sessionId) === 'pending') return Promise.resolve(afterExisting());
+  if (isSessionRecordDeleting(sessionId)) return Promise.resolve(afterExisting());
   const existing = sessionLifecyclePromises.get(sessionId);
   if (existing) return existing.then(afterExisting);
 
@@ -2873,7 +2873,7 @@ export function resumeCrashedSession(staleSession: Session, projectPath: string,
 export async function resumeSessionById(sessionId: string, skipCircuitBreaker = true): Promise<{ ok: boolean; error?: string }> {
   const session = getSession(sessionId);
   if (!session) return { ok: false, error: 'Session not found' };
-  if (purgingSessionRecords.has(sessionId) || sessionRecordDeletionState(sessionId) === 'pending') {
+  if (isSessionRecordDeleting(sessionId)) {
     return {ok:false,error:'会话正在后台删除'};
   }
   if (activeSessions.has(sessionId) || ['running', 'detached', 'pending', 'released'].includes(session.status)) {
@@ -3215,6 +3215,10 @@ export async function resumeAgentConversation(projectPath:string,projectId:strin
 /** Compatibility entry point for the existing Claude history route. */
 export function resumeClaudeSession(projectPath:string,projectId:string|null,nativeId:string,task:string,createdByUserId?:string):Promise<Session>{return resumeAgentConversation(projectPath,projectId,'claude',nativeId,task,createdByUserId);}
 
+export function isSessionRecordDeleting(sessionId: string): boolean {
+  return purgingSessionRecords.has(sessionId) || sessionRecordDeletionState(sessionId) === 'pending';
+}
+
 export function canQueueSessionRecordDeletion(sessionId: string): boolean {
   const session = getSession(sessionId);
   return !!session && !sessionStatusMayHaveProcess(session.status) && !activeSessions.has(sessionId) && !isManagedAgentActive(sessionId)
@@ -3229,6 +3233,7 @@ export async function purgeSessionRecord(sessionId: string, options?: {backgroun
   const db = getDb();
   const session = getSession(sessionId);
   if (!session) return { ok: false, error: 'Session not found' };
+  if (hasEnabledScheduledTasks(sessionId)) return {ok:false,error:scheduledTabCloseConflict.error};
   if (!options?.background && sessionRecordDeletionState(sessionId) === 'pending') {
     return {ok:false,error:'会话正在后台删除'};
   }

@@ -5,6 +5,23 @@ export function savedSessionTabs():SavedSessionTab[] {
  const rows=getDb().prepare("SELECT user_id,key,value FROM user_ui_state WHERE key LIKE 'project:%'").all() as Array<{user_id:string;key:string;value:string}>;
  return rows.flatMap(row=>{try{const state=JSON.parse(row.value);return (Array.isArray(state.terminalInstances)?state.terminalInstances:[]).filter((tab:any)=>typeof tab?.id==='string').map((tab:any)=>({sessionId:tab.id,userId:row.user_id,projectId:row.key.slice(8),name:tab.customLabel||state.terminalLabels?.[tab.id]||tab.label||tab.id}));}catch{return [];}});
 }
+export const scheduledTabCloseConflict = {
+  code: 'scheduled_tasks_enabled',
+  error: '此标签页有已启用的定时任务，请先停用所有关联任务，再关闭或删除标签页。',
+};
+
+export function hasEnabledScheduledTasks(sessionId: string): boolean {
+  return !!getDb().prepare(`SELECT 1 FROM scheduled_tasks
+    WHERE target_type='existing' AND target_session_id=? AND enabled=1 LIMIT 1`).get(sessionId);
+}
+
+export function isSessionTabHidden(sessionId: string, userId: string, projectId: string): boolean {
+  return !!getDb().prepare(`SELECT 1 FROM user_ui_state AS state,
+    json_each(CASE WHEN json_valid(state.value) THEN state.value ELSE '{}' END, '$.hiddenSessionIds') AS hidden
+    WHERE state.user_id=? AND state.key=? AND hidden.type='text' AND hidden.value=? LIMIT 1`)
+    .get(userId, `project:${projectId}`, sessionId);
+}
+
 /** Remove saved browser tabs after the runtime has stopped; keep conversation data. */
 export function removeSessionTabs(sessionId:string,scope?:{userId:string;projectId:string}):void {
  const db=getDb();

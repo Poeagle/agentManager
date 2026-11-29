@@ -7,7 +7,7 @@ describe('Agent API contract', () => {
     const keys = contract.endpoints.map((endpoint) => `${endpoint.method} ${endpoint.path}`);
 
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('3.66.0');
+    expect(contract.version).toBe('3.67.0');
     expect(contract.endpoints.find(endpoint => endpoint.method === 'POST' && endpoint.path === '/api/agent-docs/scheduled-tasks'))
       .toMatchObject({ request: { request_id: { required: true }, task: { type: 'object' } } });
     expect(contract.endpoints.find(endpoint => endpoint.path === '/api/agent-docs/knowledge')?.request).toHaveProperty('project_id');
@@ -147,6 +147,10 @@ describe('Agent API contract', () => {
 
     expect(kill?.description).toContain('creator-only');
     expect(kill?.description).toContain("cannot kill another user's session");
+    expect(kill?.description).toContain('close_tab=true');
+    expect(kill?.errors?.[409]).toContain('scheduled_tasks_enabled');
+    const tabClose = contract.endpoints.find(endpoint => endpoint.path === '/api/agent-docs/tabs/:id/delete');
+    expect(tabClose?.description).toContain('scheduled_tasks_enabled');
     expect(contract.authorization.sessions).toContain('may kill only a session created by the logged-in user');
     expect(scheduledCreate?.description).toContain("user's open tabs");
     expect(scheduledCreate?.request).toHaveProperty('new_environment_id');

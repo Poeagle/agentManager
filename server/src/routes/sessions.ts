@@ -31,7 +31,7 @@ import {readConversationPreview,humanSessionTask} from '../services/conversation
 import {personalQuestionRuntime,setIgnoredQuestions} from '../services/question-attention.js';
 import {watchSessionRuntime,stopSessionRuntimeWatches} from '../services/session-runtime-watch.js';
 import {createSessionRecordDeletionWorker,sessionRecordDeletionState} from '../services/session-record-deletion.js';
-import {removeSessionTabs,rememberNewTabName} from '../services/session-tabs.js';
+import {hasEnabledScheduledTasks, removeSessionTabs, rememberNewTabName, scheduledTabCloseConflict} from '../services/session-tabs.js';
 import {agentDocsParent} from '../services/agent-docs.js';
 import {broadcastEphemeral} from '../services/event-store.js';
 import {requirePermission,userHasPermission} from '../services/rbac.js';
@@ -385,7 +385,9 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
   });
 
   // The tab-close flow opts into queued cleanup after stopping the session.
-  app.delete<{ Params: { id: string }; Querystring: {stop?: string; background?: string} }>('/sessions/:id/record', async (req, reply) => {
+  app.delete<{ Params: { id: string }; Querystring: {stop?: string; background?: string} }>('/sessions/:id/record', {
+    schema: { description: 'Dashboard and internal tab cleanup. An enabled scheduled task targeting the tab blocks deletion with scheduled_tasks_enabled.' },
+  }, async (req, reply) => {
     const { id } = req.params;
     const session = sessionManager.getSession(id);
     // Match the personal session list and close endpoint: monitoring access
@@ -397,6 +399,7 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
     if (req.query.background !== undefined && (req.query.background !== 'true' || req.query.stop !== 'true')) {
       return reply.code(400).send({error:'background=true requires stop=true'});
     }
+    if (hasEnabledScheduledTasks(id)) return reply.code(409).send(scheduledTabCloseConflict);
     if (req.query.background === 'true') {
       const accept = () => reply.code(202).send({ok:true,accepted:true});
       if (sessionRecordDeletionState(id) === 'pending') return accept();
@@ -412,6 +415,7 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
       try { await stop; }
       catch { return reply.code(503).send({error:'停止会话失败，记录已保留，请重试'}); }
       if (sessionRecordDeletionState(id) === 'pending') return accept();
+      if (hasEnabledScheduledTasks(id)) return reply.code(409).send(scheduledTabCloseConflict);
       if (!sessionManager.canQueueSessionRecordDeletion(id)) {
         return reply.code(409).send({error:'会话尚未停止，记录已保留，请重试'});
       }
@@ -424,6 +428,7 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
       try {await sessionManager.killSession(id);await sessionManager.waitForStoppedSessionLifecycle(id);}
       catch {return reply.status(503).send({error:'停止会话失败，记录已保留，请重试'});}
     }
+    if (hasEnabledScheduledTasks(id)) return reply.code(409).send(scheduledTabCloseConflict);
     const result = await sessionManager.purgeSessionRecord(id);
     if (!result.ok) return reply.status(409).send({ error: result.error });
     return { ok: true };
@@ -698,7 +703,7 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
 
   // Kill a session — never blocks longer than 3s
   app.delete<{
-    Params: { id: string };
+    Params: { id: string }; Querystring: { close_tab?: string };
   }>('/sessions/:id', async (req, reply) => {
     const id = req.params.id;
     const session = sessionManager.getSession(id);
@@ -708,6 +713,11 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
     if (!session || session.created_by_user_id !== req.user!.id) {
       return reply.status(404).send({ error: 'Session not found' });
     }
+    if (req.query.close_tab !== undefined && !['true', 'false'].includes(req.query.close_tab)) {
+      return reply.code(400).send({ error: 'close_tab must be true or false' });
+    }
+    const closeTab = req.query.close_tab === 'true';
+    if (closeTab && hasEnabledScheduledTasks(id)) return reply.code(409).send(scheduledTabCloseConflict);
     let killTimeout: ReturnType<typeof setTimeout> | null = null;
     const recordClose=beginSessionAction(sessionAgentContext(session),'close');
     let confirmed=true;
@@ -740,6 +750,10 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
       }
     }
     recordClose(confirmed?'accepted':'unknown');
+    if (closeTab) {
+      if (hasEnabledScheduledTasks(id)) return reply.code(409).send(scheduledTabCloseConflict);
+      if (session.project_id) removeSessionTabs(id, { projectId: session.project_id, userId: req.user!.id });
+    }
     return { ok: true };
   });
 

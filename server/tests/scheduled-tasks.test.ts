@@ -6,6 +6,7 @@ const manager = vi.hoisted(() => ({
   spawnSession: vi.fn(),
   spawnTerminal: vi.fn(),
   getSession: vi.fn(),
+  isSessionRecordDeleting: vi.fn(() => false),
   isSessionActive: vi.fn(() => true),
   writeToSession: vi.fn(() => true),
   reconnectSession: vi.fn(),

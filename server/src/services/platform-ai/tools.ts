@@ -71,7 +71,7 @@ export function platformCatalog(app?: FastifyInstance) {
 export class PlatformApiError extends Error {
   constructor(message: string, public statusCode: number, public submission?: string,
     public sendGuard?: {needs_confirmation: boolean; can_new: boolean; native_id: string | null; required_action?: string; switch_account?: boolean},
-    public response?: { error: string; run?: unknown }) { super(message); }
+    public response?: { error: string; code?: string; run?: unknown }) { super(message); }
 }
 
 export async function platformApi(app: FastifyInstance, userId: string, method: string, url: string, body?: Record<string, unknown>): Promise<any> {
@@ -82,13 +82,14 @@ export async function platformApi(app: FastifyInstance, userId: string, method: 
     const response = await app.inject({ method: method as 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', url,
       headers: { cookie: `${sessionCookieName()}=${cookie}` }, ...(body ? { payload: body } : {}) });
     if (response.statusCode >= 400) {
-      let detail = '', submission: string | undefined;
+      let detail = '', submission: string | undefined, code: string | undefined;
       let sendGuard: PlatformApiError['sendGuard'];
       let receipt: unknown;
       try {
         const body = response.json();
         detail = typeof body.error === 'string' ? body.error : '';
         if (method === 'POST' && /^\/api\/scheduled-tasks\/[\w-]+\/run$/.test(url)) receipt = body.run;
+        if (typeof body.code === 'string') code = body.code;
         if (typeof body.submission === 'string') submission = body.submission;
         const guard = body.send_guard;
         if (guard && typeof guard.needs_confirmation === 'boolean' && typeof guard.can_new === 'boolean'
@@ -96,7 +97,7 @@ export async function platformApi(app: FastifyInstance, userId: string, method: 
           sendGuard = {needs_confirmation: guard.needs_confirmation, can_new: guard.can_new, native_id: guard.native_id, required_action: typeof guard.required_action === 'string' ? guard.required_action : undefined, ...(guard.switch_account === true && {switch_account: true})};
       } catch { /* avoid logging raw HTML/bodies */ }
       const reason = detail.slice(0, 300);
-      throw new PlatformApiError(`平台接口失败 (${response.statusCode})${reason ? ': ' + reason : ''}`, response.statusCode, submission, sendGuard, { error: reason, run: receipt });
+      throw new PlatformApiError(`平台接口失败 (${response.statusCode})${reason ? ': ' + reason : ''}`, response.statusCode, submission, sendGuard, { error: reason, ...(code && { code }), run: receipt });
     }
     return response.json();
   } finally { destroySession(cookie); }

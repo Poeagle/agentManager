@@ -1,3 +1,4 @@
+import {hasEnabledScheduledTasks, removeSessionTabs, scheduledTabCloseConflict} from '../services/session-tabs.js';
 import {readProcessBreakdown,readDirectoryBreakdown} from '../services/resource-breakdown.js';
 import {canUseSessionEnvironment} from '../services/agents/environment-access.js';
 import { runtimeNames } from '../services/runtime-namespace.js';
@@ -154,8 +155,6 @@ interface StoredMonitorTab {
 interface StoredProjectTabState {
   terminalInstances?: StoredMonitorTab[];
   terminalLabels?: Record<string, unknown>;
-  activeTerminalId?: unknown;
-  hiddenSessionIds?: unknown[];
   [key: string]: unknown;
 }
 
@@ -517,7 +516,9 @@ export const userRoutes: FastifyPluginAsync = async (app) => {
   // Stop a monitored session before removing its saved tab; retain history.
   app.delete<{
     Params: { userId: string; projectId: string; sessionId: string };
-  }>('/admin/monitor/users/:userId/projects/:projectId/tabs/:sessionId', async (req, reply) => {
+  }>('/admin/monitor/users/:userId/projects/:projectId/tabs/:sessionId', {
+    schema: { description: 'Close a monitored tab with monitor delete permission. An enabled scheduled task targeting the tab blocks closure.' },
+  }, async (req, reply) => {
     if (!requirePermission(req, reply, 'monitor', 'delete')) return;
     const { userId, projectId, sessionId } = req.params;
     if (!findUserById(userId)) return reply.code(404).send({ error: '用户不存在' });
@@ -527,23 +528,12 @@ export const userRoutes: FastifyPluginAsync = async (app) => {
     if (!current.some((value) => value?.id === sessionId)) return reply.code(404).send({ error: '会话标签不存在' });
     const ownedSession=getDb().prepare('SELECT project_id,created_by_user_id,status FROM sessions WHERE id=?').get(sessionId) as {project_id:string|null;created_by_user_id:string|null;status:string}|undefined;
     if(ownedSession&&(ownedSession.project_id!==projectId||ownedSession.created_by_user_id&&ownedSession.created_by_user_id!==userId))return reply.code(404).send({error:'会话与所选用户或项目不匹配'});
+    if (hasEnabledScheduledTasks(sessionId)) return reply.code(409).send(scheduledTabCloseConflict);
     if(ownedSession&&['pending','launching','running','detached','released'].includes(ownedSession.status)) {
       try{await killSession(sessionId);}catch{return reply.code(503).send({error:'停止会话失败，标签已保留'});}
     }
-    const remaining = current.filter((value) => value?.id !== sessionId);
-    state.terminalInstances = remaining;
-    if (state.terminalLabels && typeof state.terminalLabels === 'object') delete state.terminalLabels[sessionId];
-    if (state.activeTerminalId === sessionId) state.activeTerminalId = remaining.find((value) => typeof value?.id === 'string')?.id ?? null;
-    const hidden = new Set(Array.isArray(state.hiddenSessionIds) ? state.hiddenSessionIds.filter((id): id is string => typeof id === 'string') : []);
-    hidden.add(sessionId);
-    state.hiddenSessionIds = [...hidden];
-    writeStoredProjectTabState(userId, projectId, state);
-    broadcastEphemeral({
-      session_id: sessionId,
-      project_id: projectId,
-      type: 'user.tab_state',
-      data: { targetUserId: userId, projectId, sessionId, action: 'delete' },
-    });
+    if (hasEnabledScheduledTasks(sessionId)) return reply.code(409).send(scheduledTabCloseConflict);
+    removeSessionTabs(sessionId, { userId, projectId });
     return { ok: true, session_continues: false };
   });
 

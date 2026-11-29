@@ -1716,6 +1716,10 @@ it.each([
 
 it('closes only accessible tabs in the same project and reuses the receipt without restarting cleanup', async () => {
   const headers = header('dev-one');
+  const search = await app.inject({
+    url: base + '/apis', headers, query: { q: '关闭前停用定时任务', method: 'POST' },
+  });
+  expect(search.json().endpoints).toContainEqual(expect.objectContaining({ endpoint_id: `POST ${base}/tabs/:id/delete` }));
   const post = (id: string, requestId: string, deleteHistory = false) => app.inject({
     method: 'POST', url: base + '/tabs/' + id + '/delete', headers,
     payload: { request_id: requestId, delete_history: deleteHistory },
@@ -1730,6 +1734,18 @@ it('closes only accessible tabs in the same project and reuses the receipt witho
     getDb().prepare("UPDATE sessions SET status='cancelled' WHERE id=?").run(id);
     return true;
   });
+  getDb().prepare(`INSERT INTO scheduled_tasks(id,user_id,project_id,name,prompt,schedule_kind,schedule_value,
+    target_type,target_session_id) VALUES('close-blocker',?,'p','Fixture','Fixture','daily','09:00','existing','test')`).run(owner);
+  const blocked = await post('test', 'close-blocked');
+  expect(blocked.json()).toMatchObject({ state: 'settled', result: { status: 'rejected', code: 'scheduled_tasks_enabled' } });
+  expect((await post('test', 'purge-blocked', true)).json()).toMatchObject({ result: { status: 'rejected', code: 'scheduled_tasks_enabled' } });
+  expect(kill).not.toHaveBeenCalled();
+  const paused = await app.inject({
+    method: 'POST', url: base + '/scheduled-tasks', headers,
+    payload: { action: 'update', task_id: 'close-blocker', request_id: 'pause-before-close', task: { enabled: false } },
+  });
+  expect(paused.json()).toMatchObject({ result: { status: 'saved', task: { enabled: false } } });
+  expect((await post('test', 'close-blocked')).json()).toEqual(blocked.json());
   const response = await post('test', 'close-test');
   expect(response.json()).toMatchObject({ state: 'settled', result: { tab_id: 'test', status: 'closed', history_status: 'retained' } });
   expect((await post('test', 'close-test')).json()).toEqual(response.json());

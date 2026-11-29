@@ -19,7 +19,7 @@ test('Close session releases server resources, removes the tab, and persists the
     hiddenSessionIds: [], explorerInstances: [],
   } } });
   let closes = 0;
-  await page.route(`**/api/sessions/${session.id}`, async (route) => {
+  await page.route(url => url.pathname === `/api/sessions/${session.id}`, async (route) => {
     if (route.request().method() !== 'DELETE') return route.continue();
     closes++;
     if (closes === 1) await route.fulfill({ status: 500, json: { error: 'Test cleanup failure' } });

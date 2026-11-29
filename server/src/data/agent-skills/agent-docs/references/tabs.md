@@ -95,5 +95,6 @@ python3 scripts/platform_api.py delete-tab --request-id="$request_id" -- "$targe
 ```
 
 - 默认关闭标签页并保留会话历史。回执显示 `status: "closed"` 和 `history_status: "retained"`，用户可以从项目历史找回。
+- 如果回执为 `status: "rejected"`、`code: "scheduled_tasks_enabled"`，先用 `scheduled_tasks.list` 找到 `target_session_id` 对应该标签页的已启用任务。经用户授权后用 `scheduled_tasks.update` 将这些任务的 `enabled` 设为 `false`，核对结果后用新的 `request_id` 重试关闭。[MCP 和 Python 定时任务用法](scheduled-tasks.md)
 - 用户明确要求永久删除历史时，加 `--delete-history`，对应 JSON 参数 `delete_history: true`。收到 `history_status: "pending"` 表示标签已关闭且清理已排队，此时外层操作可已是 `state: "settled"`。用 `operation` 查询到 `deleted` 后再报告已永久删除。出现 `failed` 时报告清理失败和保留的记录，出现 `unknown` 时保留原请求并核对状态。
 - 父标签关闭或永久删除后，其子标签继续工作。在导航中仍打开的子标签会移到项目这一层，并保留创建来源标记。需要清理多个标签时，逐个核对并提交各自的 ID。
