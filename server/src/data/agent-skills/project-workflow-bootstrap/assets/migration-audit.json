@@ -1,0 +1,17 @@
+{
+  "baseline": [
+    {
+      "id": "R01",
+      "source": "{{旧文件路径或原提交与章节}}",
+      "rule": "{{旧条款的触发条件与必需动作}}"
+    }
+  ],
+  "decisions": [
+    {
+      "id": "R01",
+      "action": "{{keep、move、replace 或 pending}}",
+      "target": "{{现行项目相对路径或路径#章节}}",
+      "reason": "{{保留、迁移、替换或待决定的依据}}"
+    }
+  ]
+}

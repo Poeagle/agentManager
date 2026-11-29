@@ -1,9 +1,20 @@
 ---
 name: agent-docs
-description: 用于 Agent Manager 标签页间派工、查看进展、回传结果，以及管理子标签页的模型、推理强度、Fast 和生命周期。
+description: 查找 Agent Manager 内置 Skill 的用途和位置，以及标签页间派工、进度、回传和子标签页管理。
 ---
 
-# Agent 协作
+# Agent Manager 使用说明
+
+## 平台内置 Skill
+
+路径相对于本 `SKILL.md` 所在目录。根据当前任务选用对应 Skill，再按其入口读取所需的模板、样例或脚本。
+
+| Skill | 何时使用 | 入口 |
+|---|---|---|
+| `agent-docs` | 查找平台内置 Skill，或进行标签页间协作 | `./SKILL.md` |
+| `project-workflow-bootstrap` | 初始化、审计或整理项目协作与交付规范 | `../project-workflow-bootstrap/SKILL.md` |
+
+## Agent 协作
 
 使用平台提供的标签页身份。只要你向其他标签页派工，就对这部分交付负责。在明确的项目范围和授权内拆解工作、确认先后依赖、制定验收条件，并持续处理阻塞和核对结果。
 

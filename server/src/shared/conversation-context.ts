@@ -3,7 +3,9 @@ const CONTEXT_OPENING = /^<(environment_context|permissions|skills_instructions|
 const SHARED_RESOURCES_BLOCK = /^<octoally_shared_resources>\n[\s\S]*?\n<\/octoally_shared_resources>(?=\s|$)/;
 const AGENT_DOCS_BLOCK = /^<octoally_agent_docs>\n[\s\S]*?\n<\/octoally_agent_docs>(?=\s|$)/;
 const AGENT_DOCS_PREFIX = 'You are in an Agent Manager tab. The platform skill agent-docs covers finding tabs, delegating work, reading progress and returning results. Load ';
-const AGENT_DOCS_SUFFIX = ' only when this task calls for collaboration. The platform supplies the scoped tab credential to the included client automatically.';
+const AGENT_DOCS_CREDENTIAL_NOTICE = ' The platform supplies the scoped tab credential to the included client automatically.';
+const AGENT_DOCS_SUFFIX = ' only when you need to collaborate or discover built-in skills for the current task.' + AGENT_DOCS_CREDENTIAL_NOTICE;
+const LEGACY_AGENT_DOCS_SUFFIX = ' only when this task calls for collaboration.' + AGENT_DOCS_CREDENTIAL_NOTICE;
 
 export function agentDocsLaunchInstructions(skillPath: string): string {
   return `${AGENT_DOCS_PREFIX}${skillPath}${AGENT_DOCS_SUFFIX}`;
@@ -24,11 +26,14 @@ export function displayablePlatformDeveloperContext(text: string): string {
     }
 
     if (!rest.startsWith(AGENT_DOCS_PREFIX)) break;
-    const suffix = rest.indexOf(AGENT_DOCS_SUFFIX, AGENT_DOCS_PREFIX.length);
-    if (suffix < 0) break;
-    const path = rest.slice(AGENT_DOCS_PREFIX.length, suffix);
-    if (!/^(?:\/|[a-z]:[\\/])[^\r\n<>]+[\\/]agent-docs[\\/]SKILL\.md$/i.test(path)) break;
-    const end = suffix + AGENT_DOCS_SUFFIX.length;
+    const path = /^(?:\/|[a-z]:[\\/])[^\r\n<>]+?[\\/]agent-docs[\\/]SKILL\.md(?= only )/i
+      .exec(rest.slice(AGENT_DOCS_PREFIX.length))?.[0];
+    if (!path) break;
+    const suffixStart = AGENT_DOCS_PREFIX.length + path.length;
+    const suffix = [AGENT_DOCS_SUFFIX, LEGACY_AGENT_DOCS_SUFFIX]
+      .find(value => rest.startsWith(value, suffixStart));
+    if (!suffix) break;
+    const end = suffixStart + suffix.length;
     if (rest[end] && !/\s/.test(rest[end])) break;
     sections.push(`<octoally_agent_docs>\n${rest.slice(0, end)}\n</octoally_agent_docs>`);
     rest = rest.slice(end).trimStart();

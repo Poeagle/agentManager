@@ -1,0 +1,31 @@
+# 只展示配置的结构和角色关系。具体入口由目标项目替换。
+project: 示例项目
+
+tracking:
+  entry: 目标项目的任务记录入口
+  fields: [编号, 状态, 负责人, 当前候选, 交付终点, 证据]
+  states: [登记, 实施, 验证, 交付, 结项]
+
+roles:
+  implementation: 实施者
+  review: 审查者
+  acceptance: 验收者
+  recipient: 接收方
+
+locations:
+  workspace: 任务隔离工作区入口
+  temporary: 任务临时产物入口
+  evidence: 脱敏证据留存入口
+
+environments:
+  development: 项目开发入口
+  acceptance: 获准的验收入口
+  delivery: 约定的交付入口
+
+authorization:
+  credential_source: 目标项目已有的受控来源
+  approval: 按项目确认的权限边界执行
+
+delivery:
+  default_endpoint: 当前候选通过门禁并取得交付凭据
+  records: [候选标识, 验收证据, 审查结果, 交付凭据, 接收方]
