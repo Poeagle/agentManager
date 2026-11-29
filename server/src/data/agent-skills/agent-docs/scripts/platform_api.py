@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Search platform APIs and run collaboration operations from an Agent Manager tab."""
+"""Use AgentManager workflows from a managed tab."""
 import argparse
 import json
 import os
@@ -9,7 +9,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode, urlsplit, urlunsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
-MAX_INPUT_BYTES = 256 * 1024
+MAX_INPUT_BYTES = 384 * 1024
 MAX_RESPONSE_BYTES = 1024 * 1024
 READ_STARTUP_WAIT_SECONDS = 45
 
@@ -28,6 +28,19 @@ def parse_args():
     search.add_argument("--limit", type=int, choices=range(1, 11), default=5)
     describe = commands.add_parser("describe-api", help="Read one API definition by endpoint ID")
     describe.add_argument("endpoint_id")
+    for command in ("list-projects", "list-scheduled-tasks"):
+        listing = commands.add_parser(command)
+        listing.add_argument("--query", help="Filter by name")
+        listing.add_argument("--limit", type=int)
+        listing.add_argument("--offset", type=int)
+        if command == "list-scheduled-tasks":
+            listing.add_argument("--project-id")
+    project = commands.add_parser("read-project")
+    project.add_argument("project_id")
+    for command in ("read-scheduled-task", "scheduled-task-runs"):
+        tasks = commands.add_parser(command)
+        tasks.add_argument("task_id")
+    commands.add_parser("write-scheduled-task", help="Read a create, update or run request as JSON from stdin")
     memory = commands.add_parser("read-tab-memory", help="Read archived public dialogue from the current tab")
     search_pattern = memory.add_mutually_exclusive_group()
     search_pattern.add_argument("--query")
@@ -43,12 +56,14 @@ def parse_args():
     knowledge = commands.add_parser("find-knowledge", help="Search published project and platform memory and Skills")
     knowledge.add_argument("query", nargs="?")
     knowledge.add_argument("--scope", choices=["project", "platform"])
+    knowledge.add_argument("--project-id", help="Read an accessible project")
     knowledge.add_argument("--kind", choices=["memory", "skill"])
     knowledge.add_argument("--limit", type=int, choices=range(1, 51))
     read_knowledge = commands.add_parser("read-knowledge", help="Read one published shared item")
     read_knowledge.add_argument("scope", choices=["project", "platform"])
     read_knowledge.add_argument("kind", choices=["memory", "skill"])
     read_knowledge.add_argument("item_id")
+    read_knowledge.add_argument("--project-id", help="Read an accessible project")
     read_knowledge.add_argument("--history", action="store_true", help="Include current metadata and archived entries")
     read_knowledge.add_argument("--revision", type=int, help="Read only if this is the current change number")
     write = commands.add_parser("write-knowledge", help="Apply a shared knowledge change from JSON stdin")
@@ -127,6 +142,20 @@ def make_request(args):
     elif command == "describe-api":
         route = "/apis"
         query = {"endpoint_id": args.endpoint_id}
+    elif command in ("list-projects", "list-scheduled-tasks"):
+        route = "/projects" if command == "list-projects" else "/scheduled-tasks"
+        query = {key: value for key, value in {"q": args.query, "limit": args.limit, "offset": args.offset,
+                 "project_id": getattr(args, "project_id", None)}.items() if value is not None}
+    elif command == "read-project":
+        if not args.project_id or args.project_id in (".", ".."):
+            raise ValueError("需要有效的 project_id")
+        route = "/projects/" + quote(args.project_id, safe="")
+    elif command in ("read-scheduled-task", "scheduled-task-runs"):
+        if not args.task_id or args.task_id in (".", ".."):
+            raise ValueError("需要有效的 task_id")
+        route = "/scheduled-tasks/" + quote(args.task_id, safe="")
+        if command == "scheduled-task-runs":
+            route += "/runs"
     elif command == "read-tab-memory":
         route = "/memory"
         filters = {"q": args.query, "regex": args.regex, "from": args.from_date, "to": args.to_date,
@@ -142,11 +171,14 @@ def make_request(args):
             raise ValueError("--offset 需要与 --message 一起使用")
     elif command == "find-knowledge":
         route = "/knowledge"
-        query = {key: value for key, value in {"q": args.query, "scope": args.scope, "kind": args.kind, "limit": args.limit}.items() if value is not None}
+        query = {key: value for key, value in {"q": args.query, "scope": args.scope, "kind": args.kind, "limit": args.limit,
+                 "project_id": args.project_id}.items() if value is not None}
     elif command == "read-knowledge":
         if not args.item_id or args.item_id in (".", ".."):
             raise ValueError("需要有效的知识条目标识")
         route = f"/knowledge/{args.scope}/{args.kind}/" + quote(args.item_id, safe="")
+        if args.project_id:
+            query["project_id"] = args.project_id
         if args.history:
             query["history"] = "1"
         if args.revision is not None:
@@ -215,7 +247,8 @@ def make_request(args):
             raise ValueError("请求正文必须包含 request_id")
         if command == "write-knowledge":
             return f"/knowledge/{args.scope}/revisions", "", body
-        return {"create-tab": "/tabs", "send-message": "/messages", "open-batch": "/batches"}[command], "", body
+        return {"create-tab": "/tabs", "send-message": "/messages", "open-batch": "/batches",
+                "write-scheduled-task": "/scheduled-tasks"}[command], "", body
     return route, urlencode(query), None
 
 

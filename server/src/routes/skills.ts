@@ -6,11 +6,12 @@ import { homedir } from 'os';
 import { existsSync } from 'fs';
 import { unzipSync, type UnzipFileInfo } from 'fflate';
 import { getDb } from '../db/index.js';
-import { userOwnsProject } from '../auth.js';
+import { userOwnsProject, userProjectIds } from '../auth.js';
 import { requirePermission } from '../services/rbac.js';
 import { getSession } from '../services/session-manager.js';
 import { privateResourcePath } from '../services/shared-resources/path-guard.js';
 import { authenticatedPlatformTab } from '../services/agent-docs.js';
+import { tabId } from './agent-docs-inputs.js';
 import {
   deletePersonalSkill, isSkillFilePath, isValidSkillName, listPlatformSkills,
   MAX_SKILL_FILE_BYTES, MAX_SKILL_FILES, parseSkillFrontmatter, personalSkillDirectory, platformSkillSummary, readPlatformSkill,
@@ -555,11 +556,19 @@ export const skillsRoutes: FastifyPluginAsync = async (app) => {
     return { skills: await listPlatformSkills(session.created_by_user_id!, session.project_id) };
   });
 
-  app.get<{ Params: { source: string; id: string }; Querystring: { file?: string; download?: string } }>(
+  app.get<{ Params: { source: string; id: string }; Querystring: { file?: string; download?: string; project_id?: string } }>(
     '/skills/tab/:source/:id', async (req, reply) => {
       const session = authenticatedPlatformTab(req.headers.authorization, getSession);
       if (!session) return reply.code(401).send({ error: '标签页凭据无效' });
-      return sendPlatformSkill(reply, session.created_by_user_id!, req.params, req.query, { projectId: session.project_id });
+      const userId = session.created_by_user_id!;
+      const { project_id } = req.query;
+      if (project_id !== undefined) {
+        if (req.params.source !== 'project' || !tabId.safeParse(project_id).success) {
+          return reply.code(400).send({ error: 'project_id 只用于读取项目 Skill' });
+        }
+        if (!userProjectIds(userId).has(project_id)) return reply.code(404).send({ error: '找不到项目' });
+      }
+      return sendPlatformSkill(reply, userId, req.params, req.query, { projectId: project_id ?? session.project_id });
     },
   );
 

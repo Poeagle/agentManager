@@ -38,15 +38,12 @@ python3 scripts/platform_api.py capabilities
 
 ## 常用平台接口
 
-下列路径适用已有授权的平台登录会话或相应范围的 API Key。已有任务需要的 ID 时直接调用对应接口。需要字段定义时用 `describe-api "METHOD /api/path"`。
+通过 [MCP 工具](mcp.md) 查项目或管理定时任务。工具不可用时，使用 `list-projects`、`read-project` 和[定时任务 Python 命令](scheduled-tasks.md)。下列其他路径适用已有授权的平台登录会话或相应范围的 API Key。需要字段定义时用 `describe-api "METHOD /api/path"`。
 
 | 任务 | 调用 |
 |---|---|
-| 找可访问的项目 | `GET /api/projects`，或按已有项目 ID 调用 `GET /api/projects/:id`。 |
 | 查看会话状态 | 已有会话 ID 时读 `GET /api/sessions/:id/display`。需要定位会话时用 `GET /api/sessions`。协作标签的进展可直接用本 Skill 的 `read-tab`。 |
 | 查看会话中生成的图片 | 解析 `GET /api/sessions/:id/conversation` 的 `messages[].generated_image`。浏览器登录后，以对应项目 ID 和返回的 `path` 调用 `GET /api/files/preview?project_id=…&path=…`，`name` 用于显示。实时客户端从 `history` 帧取得同一条目。 |
-| 查看定时任务最近运行记录 | 已有任务 ID 时读 `GET /api/scheduled-tasks/:id/runs`。需要定位任务时用 `GET /api/scheduled-tasks`，可按 `project_id` 过滤。 |
-| 创建定时任务 | 按 `POST /api/scheduled-tasks` 的契约准备触发时间、目标会话和提示。仅在需要定位目标时查询项目或会话。 |
 | 查看平台设置、健康状态或权限 | 分别定位 `GET /api/settings`、`GET /api/health` 或 `GET /api/rbac/me`。`GET /api/health` 可直接查询。 |
 
 ## 查找和读取 Skill
@@ -56,6 +53,6 @@ Claude 从当前会话的 Skill 目录按需读取。Codex 按当前标签页的
 ## 查找平台 API
 
 - `search-api "动作 对象"` 使用 `GET /apis?q=...`。可用 `--method GET` 等方法过滤，默认最多返回 5 条，`--limit` 可取 1 到 10。空结果时用更具体的对象名或接口路径词再查一次。
-- `describe-api "METHOD /api/path"` 使用 `GET /apis?endpoint_id=...`，读取单个条目的契约。使用搜索结果中的 `endpoint_id`，例如 `GET /api/scheduled-tasks/:id/runs`。
+- `describe-api "METHOD /api/path"` 使用 `GET /apis?endpoint_id=...`，读取单个条目的契约。使用搜索结果中的 `endpoint_id`，例如 `GET /api/agent-docs/scheduled-tasks/:id/runs`。
 - 标签页凭据用于查阅已发布的接口定义。结果的 `access` 指明实际调用入口。`tab` 使用标签页凭据或专用客户端，`platform` 使用该接口接受的登录会话或授权 API Key，`public` 可直接调用，`user` 由用户完成认证等交互。目标项目、会话、适配器和操作状态仍由实际接口校验。
 - 有平台 AI 工具的对话可按 `endpoint_id` 查 `platform_capabilities`，再按定义使用 `platform_request` 或对应的专用工具。

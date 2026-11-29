@@ -62,6 +62,64 @@ export const searchTextOrEmpty = z.string().trim().max(160);
 export const searchText = searchTextOrEmpty.min(1);
 export const memoryId = z.string().regex(/^[1-9]\d{0,9}-[a-f0-9]{32}$/);
 export const positiveDecimal = /^[1-9]\d{0,8}$/;
+export const workspacePageFields = {
+  q: searchTextOrEmpty.optional(),
+  limit: z.string().regex(positiveDecimal).transform(Number).pipe(z.number().max(50)).default(20),
+  offset: z.string().regex(/^\d{1,9}$/).transform(Number).default(0),
+};
+
+// The scheduled-task routes validate business rules against the persisted task.
+const clock = z.string().regex(/^\d{2}:\d{2}$/);
+const conditionLeaf = z.discriminatedUnion('type', [
+  z.strictObject({ type: z.literal('time_after'), value: clock }),
+  z.strictObject({ type: z.literal('time_range'), value: z.strictObject({ start: clock, end: clock }) }),
+  z.strictObject({ type: z.literal('weekday'), value: z.enum(['workday', 'weekend']) }),
+  z.strictObject({ type: z.literal('target_idle'), value: z.boolean() }),
+  z.strictObject({ type: z.enum(['quota_below', 'successes_today', 'failures_today']), value: z.number().int().min(1).max(1_000_000) }),
+]);
+const conditionGroup = z.strictObject({
+  operator: z.enum(['and', 'or']),
+  get conditions(): z.ZodArray<z.ZodUnion<readonly [typeof conditionLeaf, typeof conditionGroup]>> {
+    return z.array(z.union([conditionLeaf, conditionGroup])).max(20);
+  },
+});
+export const scheduledTaskFields = z.strictObject({
+  project_id: tabId.describe('Defaults to the current project on create.'),
+  name: z.string().trim().min(1).max(120),
+  prompt: z.string().min(1).max(100_000).describe('Task instructions sent on every run.'),
+  schedule_kind: z.enum(['interval', 'daily', 'weekly', 'cron']),
+  schedule_value: z.string().trim().min(1).max(256).describe('Minutes for interval, HH:mm for daily, e.g. 1,3@09:00 for weekly (0 is Sunday), or five-field cron.'),
+  timezone: z.string().min(1).max(100).describe('IANA time zone, such as Asia/Taipei.'),
+  target_type: z.enum(['existing', 'new']).describe('Existing uses a tab ID. New creates a tab per run. Defaults to existing on create.'),
+  target_session_id: tabId.nullable().describe('Defaults to this tab on create for its own project.'),
+  new_mode: z.enum(['session', 'terminal']).nullable(),
+  new_cli_type: tabId.nullable(),
+  new_environment_id: z.string().min(1).max(160).nullable(),
+  new_model_preference: z.strictObject({ model: z.string().min(1).max(200), effort: z.string().max(100),
+    provider: z.string().max(200).optional(), service_tier: z.string().max(100).optional() }).nullable(),
+  inactive_policy: z.enum(['resume', 'fail']),
+  stop_at: z.iso.datetime({ offset: true }).nullable(),
+  daily_stop_time: clock.nullable(),
+  daily_start_time: clock.nullable(),
+  daily_end_time: clock.nullable(),
+  start_conditions: conditionGroup.nullable(),
+  daily_stop_conditions: conditionGroup.nullable(),
+  condition_unmet_policy: z.enum(['skip', 'wait']),
+  max_successful_runs: z.number().int().min(1).max(1_000_000).nullable(),
+  quota_remaining_below: z.number().int().min(1).max(100).nullable(),
+  max_consecutive_failures: z.number().int().min(1).max(1_000_000).nullable(),
+  stop_on_target_unavailable: z.boolean(),
+  enabled: z.boolean().describe('Set false to pause and true to resume.'),
+}).partial();
+export const scheduledWrite = z.discriminatedUnion('action', [
+  z.strictObject({ action: z.literal('create'), request_id: tabId, task: scheduledTaskFields.required({
+    name: true, prompt: true, schedule_kind: true, schedule_value: true, timezone: true,
+  }) }),
+  z.strictObject({ action: z.literal('update'), request_id: tabId, task_id: tabId,
+    task: scheduledTaskFields.refine(task => Object.keys(task).length > 0) }),
+  z.strictObject({ action: z.literal('run'), request_id: tabId, task_id: tabId }),
+]);
+
 export const positiveRevision = z.number().int().min(1).max(999999999);
 export const archiveEntryNumber = z.number().int().min(1).max(999999999);
 export const archivePageSize = z.number().int().min(1).max(tabMemoryLimits.page_size);

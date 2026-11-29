@@ -8,6 +8,8 @@
 | `memory` | `{"action":"search","scope":"project"}` lists recent project memories. | `read` with the returned `scope` and `id` as `item_id`. |
 | `skill` | `{"action":"list"}` lists available Skills. | `read` with the returned `source` and `id` as `skill_id`, plus `"file":"SKILL.md"`. |
 | `history` | `{"action":"search","limit":5}` lists recent archived previews in this tab. | `read` with the returned `id` as `message_id`. |
+| `projects` | `{"action":"list","query":"OctoAlly"}` finds projects by name. | `read` with the returned `id` as `project_id`. |
+| `scheduled_tasks` | `{"action":"list"}` lists your schedules. | `runs` with the returned `id` as `task_id`. See the [write actions](scheduled-tasks.md). |
 
 Omit `query` for an overview. A blank keyword has the same effect. A successful keyword search with no matches differs from a validation, permission, or connection error.
 
@@ -38,6 +40,7 @@ Omit `query` for an overview. A blank keyword has the same effect. A successful 
 共享记忆用于可以复用的事实、约定和长期纠正。保存前先搜索现有条目。
 
 - `search` 可传 `query`、`scope` 和 `limit`。省略范围时先返回当前项目，再返回平台条目，合计默认最多 5 条。
+- Search or read another project with `project_id` from `projects.list`. The search then covers only that project. Writes use the current tab’s project or platform scope.
 - `read` 传 `item_id`，可传 `scope`。具备写权限时可用 `history: true` 读取当前元数据，包括已归档条目。
 - `add` 和 `update` 写入 `title`、`description` 和完整的 `content`。可带 `keywords`、`message_id` 和 `startup`。仅给新会话确实需要的短记忆标记 `startup: true`。
 - `delete` 归档当前条目。`restore` 的 `revision` 和 `base_revision` 都使用归档后的当前变更编号。
@@ -48,6 +51,7 @@ Omit `query` for an overview. A blank keyword has the same effect. A successful 
 
 - `list` 列出当前标签页能发现的内置、个人和共享 Skill。`read` 传 `source` 和 `skill_id` 可列出该 Skill 的文件，再用 `file` 读取 `SKILL.md` 或指定参考文件。
 - `search` 搜索已发布的项目或平台共享 Skill。`read` 可传 `item_id` 和 `scope` 读取当前正文。使用 `source` 和 `skill_id` 浏览目录，再传 `file` 读取选中的参考文件或脚本。
+- To read a published Skill in another project, pass `project_id` to `search`, then use `read` with `source="project"`, `skill_id` and the same `project_id`. Omit `file` to list files.
 - `create` 和 `update` 写入 `title`、`description` 和完整的 `content`。输入 Markdown 正文即可，平台生成 `SKILL.md`。
 - `delete` 归档共享 Skill，目录和搜索结果会移除它。`restore` 重新启用当前归档的 Skill，参数规则同 `memory`。
 

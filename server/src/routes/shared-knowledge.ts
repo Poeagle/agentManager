@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { isAdmin, userOwnsProject } from '../auth.js';
+import { isAdmin, userOwnsProject, userProjectIds } from '../auth.js';
 import { getDb } from '../db/index.js';
 import { getKnowledge, getLegacyKnowledgeDraft, KnowledgeError, listKnowledge, listLegacyKnowledgeDrafts,
   listTabKnowledgeChanges, withTabKnowledgeChange, readTabKnowledgeChange, saveLegacyKnowledgeDraft, searchTabKnowledge, writeKnowledge, type KnowledgeChange, type KnowledgeScope } from '../services/shared-knowledge.js';
@@ -27,9 +27,9 @@ const draftParams = z.object({ id: draftId });
 const revisionQuery = z.string().regex(positiveDecimal).transform(Number).pipe(revision).optional();
 const detailQuery = z.object({ ...selector, revision: revisionQuery }).strict();
 const fileQuery = { file: z.string().max(500).optional(), download: z.literal('1').optional() };
-const agentDetail = z.object({ revision: revisionQuery, history: z.literal('1').optional() }).strict();
+const agentDetail = z.object({ revision: revisionQuery, history: z.literal('1').optional(), project_id: safeId.optional() }).strict();
 const changeParams = itemParams.extend({ tabId: safeId, scope: selector.scope, revision: revisionQuery });
-const abilityQuery = z.object({ scope: knowledgeScope.optional(), ...browse,
+const abilityQuery = z.object({ scope: knowledgeScope.optional(), project_id: safeId.optional(), ...browse,
   q: searchTextOrEmpty.optional(), limit: browse.limit.default(5) }).strict();
 const changeBase = { ...knowledgeChangeFields, kind };
 const writeFields = { ...knowledgeWriteFields, keywords: knowledgeWriteFields.keywords.default([]), startup: knowledgeWriteFields.startup.default(false) };
@@ -179,18 +179,28 @@ export const sharedKnowledgeRoutes: FastifyPluginAsync = async app => {
 
 type SourceScope = { userId: string; projectId: string; source: Pick<Session, 'id' | 'created_at'> };
 
+function knowledgeReadProject(scope: SourceScope, projectId?: string, selection?: 'project' | 'platform') {
+  if (!projectId) return scope.projectId;
+  if (selection === 'platform') throw new KnowledgeError(400, '平台共享知识无需指定项目');
+  if (!userProjectIds(scope.userId).has(projectId)) throw new KnowledgeError(404, '找不到项目');
+  return projectId;
+}
+
 export function registerAgentKnowledgeRoutes(app: FastifyInstance, scopeFor: (req: FastifyRequest) => SourceScope) {
   app.get('/knowledge', (req, reply) => respond(reply, async () => {
     const query = parse(abilityQuery, req.query);
-    return searchTabKnowledge(scopeFor(req).projectId, query);
+    const projectId = knowledgeReadProject(scopeFor(req), query.project_id, query.scope);
+    return searchTabKnowledge(projectId, { ...query, scope: query.project_id ? 'project' : query.scope });
   }));
 
   app.get('/knowledge/:scope/:kind/:id', (req, reply) => respond(reply, async () => {
     const params = parse(itemParams.extend({ scope: selector.scope }), req.params);
     const query = parse(agentDetail, req.query);
-    const { userId, projectId } = scopeFor(req);
+    const source = scopeFor(req);
+    const projectId = knowledgeReadProject(source, query.project_id, params.scope);
     const history = query.history === '1';
-    if ((history || query.revision !== undefined) && !userHasPermission(userId, params.scope === 'platform' ? 'settings' : 'agent_api', 'write')) {
+    if ((history || query.revision !== undefined) && (projectId !== source.projectId ||
+      !userHasPermission(source.userId, params.scope === 'platform' ? 'settings' : 'agent_api', 'write'))) {
       throw new KnowledgeError(403, '缺少按变更编号读取的权限');
     }
     const result = await getKnowledge(params.scope === 'project'

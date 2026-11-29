@@ -70,7 +70,8 @@ export function platformCatalog(app?: FastifyInstance) {
 /** Reuse real route authorization. The one-call cookie never reaches an LLM or network. */
 export class PlatformApiError extends Error {
   constructor(message: string, public statusCode: number, public submission?: string,
-    public sendGuard?: {needs_confirmation: boolean; can_new: boolean; native_id: string | null; required_action?: string; switch_account?: boolean}) { super(message); }
+    public sendGuard?: {needs_confirmation: boolean; can_new: boolean; native_id: string | null; required_action?: string; switch_account?: boolean},
+    public response?: { error: string; run?: unknown }) { super(message); }
 }
 
 export async function platformApi(app: FastifyInstance, userId: string, method: string, url: string, body?: Record<string, unknown>): Promise<any> {
@@ -83,16 +84,19 @@ export async function platformApi(app: FastifyInstance, userId: string, method: 
     if (response.statusCode >= 400) {
       let detail = '', submission: string | undefined;
       let sendGuard: PlatformApiError['sendGuard'];
+      let receipt: unknown;
       try {
         const body = response.json();
-        detail = body.error || '';
+        detail = typeof body.error === 'string' ? body.error : '';
+        if (method === 'POST' && /^\/api\/scheduled-tasks\/[\w-]+\/run$/.test(url)) receipt = body.run;
         if (typeof body.submission === 'string') submission = body.submission;
         const guard = body.send_guard;
         if (guard && typeof guard.needs_confirmation === 'boolean' && typeof guard.can_new === 'boolean'
           && (typeof guard.native_id === 'string' || guard.native_id === null))
           sendGuard = {needs_confirmation: guard.needs_confirmation, can_new: guard.can_new, native_id: guard.native_id, required_action: typeof guard.required_action === 'string' ? guard.required_action : undefined, ...(guard.switch_account === true && {switch_account: true})};
       } catch { /* avoid logging raw HTML/bodies */ }
-      throw new PlatformApiError(`平台接口失败 (${response.statusCode})${detail ? ': ' + String(detail).slice(0, 300) : ''}`, response.statusCode, submission, sendGuard);
+      const reason = detail.slice(0, 300);
+      throw new PlatformApiError(`平台接口失败 (${response.statusCode})${reason ? ': ' + reason : ''}`, response.statusCode, submission, sendGuard, { error: reason, run: receipt });
     }
     return response.json();
   } finally { destroySession(cookie); }

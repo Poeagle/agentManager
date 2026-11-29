@@ -7,7 +7,7 @@ description: On-demand reference for AgentManager MCP tools. Find fallback comma
 
 ## 快速路由
 
-平台 MCP 已提供所需动作时，按工具参数直接调用 `agents`、`memory`、`skill` 或 `history`。工具或动作不可用时再查下表的指引和 Python 备用命令。[MCP 动作参考](references/mcp.md)可供核对。已有可信的目标 ID 时，从对应操作开始。只有需要核对身份、父标签或权限限制时才查 `agents.whoami` 或 `capabilities`。备用命令在本 Skill 目录下运行，客户端自动使用标签页凭据。
+平台 MCP 已提供所需动作时，按工具参数直接调用。[MCP 动作参考](references/mcp.md)提供示例。工具或动作不可用时，可用下表的 Python 备用命令。已有可信的目标 ID 时从对应操作开始。只有需要核对身份、父标签或权限限制时才查 `agents.whoami` 或 `capabilities`。在本 Skill 目录运行备用命令，客户端自动使用标签页凭据。
 
 | 用户要做的事 | 直接使用 |
 |---|---|
@@ -19,7 +19,9 @@ description: On-demand reference for AgentManager MCP tools. Find fallback comma
 | 多项并行派工、收齐结果 | [批次指引](references/batches.md)。使用 `open-batch`、`seal-batch`、`read-batch`。 |
 | 调整子标签模型、推理强度或 Fast | [原地更新](references/allocation.md#已有子标签页)。先读 `tab-controls`，再按返回选项执行 `update-tab-controls`。 |
 | 停止或关闭子标签 | [停止当前轮](references/tabs.md#继续原会话)或[验收后关闭](references/tabs.md#验收后关闭)。 |
-| 查项目、会话或定时任务 | [常用平台接口](references/access.md#常用平台接口)。按已有 ID 跳过列表，按需查单个接口契约。 |
+| 查项目 | 用 `projects` 的 `list` 或 `read`。备用命令为 `list-projects` 和 `read-project`。 |
+| 查询、创建、调整、启停或运行定时任务 | 直接调用 `scheduled_tasks`。[参数与 Python 命令](references/scheduled-tasks.md) |
+| 查询其他平台接口 | [常用平台接口](references/access.md#常用平台接口)。 |
 | 查看、读取或维护共享 Skill | 用 `skill` 浏览、读取和管理共享 Skill。[操作参数](references/mcp.md#skill)。 |
 | 查询当前身份、父级、权限或重试条件 | [平台身份与 API](references/access.md)。 |
 

@@ -13,9 +13,11 @@ python3 scripts/platform_api.py find-knowledge --scope project --kind memory
 python3 scripts/platform_api.py find-knowledge "表格 列宽" --kind skill --limit 3
 python3 scripts/platform_api.py read-knowledge project skill ui-table-layout
 python3 scripts/platform_api.py find-knowledge "窄屏" --scope project --kind memory
+python3 scripts/platform_api.py find-knowledge --project-id "$project_id" --kind memory
+python3 scripts/platform_api.py read-knowledge project memory "$item_id" --project-id "$project_id"
 ```
 
-共享 Skill 也出现在当前标签页的 Skills 目录中。可用 `platform_skills.py read project <id>` 或 `read platform <id>` 读取。
+共享 Skill 也出现在当前标签页的 Skills 目录中。可用 `platform_skills.py read project <id>` 或 `read platform <id>` 读取。查询指定项目的 Skill 文件时，对 `files project <id>` 或 `read project <id>` 加 `--project-id`。
 
 ## 提炼并直接保存
 

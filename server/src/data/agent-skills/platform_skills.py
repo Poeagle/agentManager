@@ -73,6 +73,8 @@ def main():
         skill = commands.add_parser(command)
         skill.add_argument("source", choices=("builtin", "personal", "platform", "project"))
         skill.add_argument("id")
+        if command in ("files", "read"):
+            skill.add_argument("--project-id", help="Read a shared Skill from an accessible project")
         if command == "read":
             skill.add_argument("--file", default="SKILL.md")
         if command == "copy":
@@ -102,8 +104,10 @@ def main():
         if args.command == "copy":
             copy_skill(open_request, route, args.output, token)
         else:
-            query = urlencode({"file": args.file}) if args.command == "read" else ""
-            with open_request(route, query) as response:
+            query = {"file": args.file} if args.command == "read" else {}
+            if getattr(args, "project_id", None):
+                query["project_id"] = args.project_id
+            with open_request(route, urlencode(query)) as response:
                 print(json.dumps(json_response(response, token), ensure_ascii=False))
         return 0
     except HTTPError as error:

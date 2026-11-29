@@ -70,11 +70,11 @@ function validateRawInput(raw: unknown): string | null {
   return null;
 }
 
-function taskForUser(id: string, userId: string): ScheduledTaskRow | undefined {
+export function taskForUser(id: string, userId: string): ScheduledTaskRow | undefined {
   return getDb().prepare('SELECT * FROM scheduled_tasks WHERE id = ? AND user_id = ?').get(id, userId) as ScheduledTaskRow | undefined;
 }
 
-function taskResponse(task: ScheduledTaskRow | undefined) {
+export function taskResponse(task: ScheduledTaskRow | undefined) {
   return task && { ...task, new_model_preference: task.new_model_preference ? JSON.parse(task.new_model_preference) : null, start_conditions: parseTaskConditions(task.start_conditions), daily_stop_conditions: parseTaskConditions(task.daily_stop_conditions) };
 }
 

@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { findUserById, userCanUseToolForProject, userProjectIds } from '../auth.js';
+import { findUserById, userCanUseSessionTool, userCanUseToolForProject, userProjectIds } from '../auth.js';
 import { getDb } from '../db/index.js';
 import { agentDocsAllowed, agentDocsTabAccessible, childAgentInstructions, authenticatedPlatformTab, withAgentDocsCreation, withAgentDocsHandoff } from '../services/agent-docs.js';
 import { agentDocsMcpPath } from '../services/agent-docs-mcp.js';
@@ -29,8 +29,11 @@ import { effectivePermissions } from '../services/rbac.js';
 import { listTabConversationMemory, readTabConversationMemory, tabMemoryLimits, TabMemoryRegexError } from '../services/tab-conversation-memory.js';
 import { registerAgentKnowledgeRoutes } from './shared-knowledge.js';
 import { registerAgentDocsMcp } from './agent-docs-mcp.js';
+import { taskForUser, taskResponse } from './scheduled-tasks.js';
+import type { Project } from './projects.js';
+import type { ScheduledTaskRow } from '../services/scheduled-task-runner.js';
 import { archiveEntryNumber, archiveOffset, archivePageSize, archiveSearchFields, collaborationInputs, LIMITS, memoryId, positiveDecimal,
-  searchText, tabId } from './agent-docs-inputs.js';
+  scheduledWrite, searchText, tabId, workspacePageFields } from './agent-docs-inputs.js';
 
 const { create, updateTabControls, deleteTab, stopChildTurn, send, openBatch, sealBatch } = collaborationInputs;
 
@@ -48,11 +51,41 @@ const memoryQuery = z.strictObject({
   && (!query.from || !query.to || Date.parse(query.from) < Date.parse(query.to))
   && (!query.from_entry || !query.to_entry || query.from_entry <= query.to_entry));
 const memoryOffset = z.strictObject({ offset: z.string().regex(/^\d{1,9}$/).transform(Number).pipe(archiveOffset).default(0) });
+const projectDirectoryQuery = z.strictObject(workspacePageFields);
+const scheduledDirectoryQuery = projectDirectoryQuery.extend({ project_id: tabId.optional() });
 
 interface Scope { source: Session; userId: string; projectId: string }
 interface Handoff { id: string; target_tab_id: string; source_tab_id: string; source_label: string; request_id: string; reply_to: string | null; batch_id: string | null; status: string; preview: string; intent: string; result_replied: number; created_at: string; cursor: number }
 interface Operation { fingerprint: string; state: 'pending' | 'settled'; result: string | null }
 type Json = Record<string, unknown>;
+
+function directoryPage<T extends { name: string }>(items: T[], { q, limit, offset }: z.output<typeof projectDirectoryQuery>) {
+  const key = q?.normalize('NFKC').toLowerCase();
+  const matches = key ? items.filter(item => item.name.normalize('NFKC').toLowerCase().includes(key)) : items;
+  const end = offset + limit;
+  return { page: matches.slice(offset, end), next_offset: end < matches.length ? end : null };
+}
+
+function projectSummary({ id, name, description }: Project) {
+  return { id, name, description };
+}
+
+function scheduledSummary({ id, project_id, name, enabled, schedule_kind, schedule_value, timezone, target_type,
+  target_session_id, next_run_at, last_run_at, last_status }: ScheduledTaskRow) {
+  return { id, project_id, name, enabled: !!enabled, schedule_kind, schedule_value, timezone, target_type,
+    target_session_id, next_run_at, last_run_at, last_status };
+}
+
+function accessibleTask(scope: Scope, id: string) {
+  const task = taskForUser(id, scope.userId);
+  return task && userProjectIds(scope.userId).has(task.project_id) ? task : undefined;
+}
+
+function canScheduleInTab(scope: Scope, projectId: string, targetTabId: string | null | undefined) {
+  const target = targetTabId && getSession(targetTabId);
+  return !!target && target.project_id === projectId && target.created_by_user_id === scope.userId &&
+    userCanUseSessionTool(scope.userId, target.id, agentForSession(target).descriptor.id, target.mode === 'terminal' ? 'terminal' : 'session');
+}
 
 function scopeFor(req: FastifyRequest): Scope | undefined {
   const source = authenticatedPlatformTab(req.headers.authorization, getSession);
@@ -500,6 +533,82 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
     let apiSearch: ReturnType<typeof buildAgentDocsApiSearch>;
     scoped.addHook('onReady', async () => { apiSearch = buildAgentDocsApiSearch(scoped); });
 
+    scoped.get('/projects', async (req, reply) => {
+      const query = projectDirectoryQuery.safeParse(req.query);
+      if (!query.success) return reply.code(400).send({ error: '项目查询参数无效' });
+      const { userId } = readScope(req);
+      const { projects } = await platformApi(app, userId, 'GET', '/api/projects') as { projects: Project[] };
+      const allowed = userProjectIds(userId);
+      const { page, next_offset } = directoryPage(projects.filter(project => allowed.has(project.id)), query.data);
+      return { projects: page.map(projectSummary), next_offset };
+    });
+
+    scoped.get<{ Params: { id: string } }>('/projects/:id', async (req, reply) => {
+      if (!tabId.safeParse(req.params.id).success) return reply.code(400).send({ error: '项目标识无效' });
+      const { project } = await platformApi(app, readScope(req).userId, 'GET', `/api/projects/${req.params.id}`) as { project: Project };
+      return { project: projectSummary(project) };
+    });
+
+    scoped.get('/scheduled-tasks', async (req, reply) => {
+      const query = scheduledDirectoryQuery.safeParse(req.query);
+      if (!query.success) return reply.code(400).send({ error: '定时任务查询参数无效' });
+      const scope = readScope(req), allowed = userProjectIds(scope.userId);
+      const { project_id } = query.data;
+      if (project_id && !allowed.has(project_id)) return reply.code(404).send({ error: '找不到项目' });
+      const path = '/api/scheduled-tasks' + (project_id ? `?project_id=${project_id}` : '');
+      const { tasks } = await platformApi(app, scope.userId, 'GET', path) as { tasks: ScheduledTaskRow[] };
+      const { page, next_offset } = directoryPage(tasks.filter(task => allowed.has(task.project_id)), query.data);
+      return { tasks: page.map(scheduledSummary), next_offset };
+    });
+
+    scoped.get<{ Params: { id: string } }>('/scheduled-tasks/:id', async (req, reply) => {
+      const task = accessibleTask(readScope(req), req.params.id);
+      if (!task) return reply.code(404).send({ error: '找不到定时任务' });
+      return { task: taskResponse(task) };
+    });
+
+    scoped.get<{ Params: { id: string } }>('/scheduled-tasks/:id/runs', async (req, reply) => {
+      const scope = readScope(req), task = accessibleTask(scope, req.params.id);
+      if (!task) return reply.code(404).send({ error: '找不到定时任务' });
+      return platformApi(app, scope.userId, 'GET', `/api/scheduled-tasks/${encodeURIComponent(task.id)}/runs`);
+    });
+
+    scoped.post('/scheduled-tasks', async (req, reply) => {
+      const parsed = scheduledWrite.safeParse(req.body);
+      if (!parsed.success) return reply.code(400).send({ error: '定时任务操作参数无效', issues: parsed.error.issues.map(({ path, message }) => ({ path, message })) });
+      const input = parsed.data, scope = readScope(req);
+      const current = input.action === 'create' ? undefined : accessibleTask(scope, input.task_id);
+      if (input.action !== 'create' && !current) return reply.code(404).send({ error: '找不到定时任务' });
+      const changes = input.action === 'run' ? undefined : input.task;
+      const projectId = changes?.project_id ?? current?.project_id ?? scope.projectId;
+      const targetType = changes?.target_type ?? current?.target_type ?? 'existing';
+      const targetId = changes?.target_session_id !== undefined ? changes.target_session_id
+        : current ? current.target_session_id : projectId === scope.projectId ? scope.source.id : undefined;
+      if (!userProjectIds(scope.userId).has(projectId)) return reply.code(404).send({ error: '找不到项目' });
+      if (targetType === 'existing' && !canScheduleInTab(scope, projectId, targetId)) {
+        return reply.code(400).send({ error: '请指定该项目内有权使用的本人标签页' });
+      }
+      return mutate(scope, 'scheduled-task', input, async () => {
+        const path = '/api/scheduled-tasks' + (current ? `/${encodeURIComponent(current.id)}` : '');
+        try {
+          if (input.action === 'run') {
+            const { run } = await platformApi(app, scope.userId, 'POST', path + '/run');
+            return { status: run.status, run };
+          }
+          const body = input.action === 'create' ? { ...input.task, project_id: projectId, target_type: targetType,
+            ...(targetType === 'existing' ? { target_session_id: targetId } : {}) } : input.task;
+          const { task } = await platformApi(app, scope.userId, input.action === 'create' ? 'POST' : 'PATCH', path, body);
+          return { status: 'saved', task: scheduledSummary(task) };
+        } catch (error) {
+          if (!(error instanceof PlatformApiError)) throw error;
+          const run = input.action === 'run' ? error.response?.run : undefined;
+          if (run && typeof run === 'object' && 'status' in run) return { status: run.status, run };
+          if (error.statusCode >= 500) throw error;
+          return { status: 'rejected', status_code: error.statusCode, error: error.response?.error || error.message };
+        }
+      });
+    });
+
     scoped.get('/apis', async (req, reply) => {
       const query = apiLookup.safeParse(req.query);
       if (!query.success) return reply.code(400).send({ error: '提供关键词或接口 ID，搜索最多返回 10 项' });
@@ -536,9 +645,9 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
     scoped.get('/capabilities', async req => {
       const scope = readScope(req);
       const user = findUserById(scope.userId);
-      const operations = ['list-tabs', 'read-tab', 'tab-controls', 'inbox', 'read-message', 'execution-options', 'operation', 'read-batch', 'search-api', 'describe-api', 'read-tab-memory', 'find-knowledge', 'read-knowledge'];
-      if (agentDocsAllowed(scope.source, 'write')) operations.push('create-tab', 'update-tab-controls', 'send-message', 'delete-tab', 'stop-child-turn', 'open-batch', 'seal-batch', 'write-knowledge');
-      return { version: '1.16.0', source_tab_id: scope.source.id, parent_tab_id: scope.source.parent_session_id ?? null, project_id: scope.projectId,
+      const operations = ['list-tabs', 'read-tab', 'tab-controls', 'inbox', 'read-message', 'execution-options', 'operation', 'read-batch', 'search-api', 'describe-api', 'read-tab-memory', 'find-knowledge', 'read-knowledge', 'list-projects', 'read-project', 'list-scheduled-tasks', 'read-scheduled-task', 'scheduled-task-runs'];
+      if (agentDocsAllowed(scope.source, 'write')) operations.push('create-tab', 'update-tab-controls', 'send-message', 'delete-tab', 'stop-child-turn', 'open-batch', 'seal-batch', 'write-knowledge', 'write-scheduled-task');
+      return { version: '1.17.0', source_tab_id: scope.source.id, parent_tab_id: scope.source.parent_session_id ?? null, project_id: scope.projectId,
         user: { id: user?.id, display_name: user?.display_name || user?.username }, operations, limits: { ...LIMITS, tab_memory: tabMemoryLimits } };
     });
 

@@ -6,13 +6,14 @@ import { z } from 'zod';
 import { agentDocsApiPath } from '../services/agent-docs-mcp.js';
 import { isValidSkillName, platformSkillSources } from '../services/platform-skills.js';
 import { archiveOffset, archiveSearchFields, collaborationInputs, knowledgeChangeFields, knowledgePageSize,
-  knowledgeScope, knowledgeWriteFields, memoryId, positiveRevision, searchTextOrEmpty, tabId } from './agent-docs-inputs.js';
+  knowledgeScope, knowledgeWriteFields, memoryId, positiveRevision, scheduledTaskFields, searchTextOrEmpty, tabId } from './agent-docs-inputs.js';
 
 // MCP uses one flat object per tool. Project the shared fields into that shape
 // and leave action-specific requirements and defaults to the dispatched routes.
 const metadata = {
   query: searchTextOrEmpty.optional().describe('Keyword for search. Omit or use an empty string to list recent items.'),
-  scope: knowledgeScope.optional().describe('Project means the current tab’s project. Search defaults to both scopes. Read and write default to project. Platform writes require settings write access.'),
+  scope: knowledgeScope.optional().describe('Search defaults to both scopes. Read and write default to the current project. Platform writes require settings write access.'),
+  project_id: tabId.optional().describe('Select an accessible project for search or read. Use the ID from projects.'),
   limit: knowledgePageSize.optional().describe('Search results to return. Defaults to 5.'),
   item_id: knowledgeChangeFields.item_id.optional().describe('Entry ID from search for read, update, delete or restore. Choose a new ID for add or create.'),
   revision: positiveRevision.optional().describe('For restore, the current archived revision. Optional for read to require the current revision.'),
@@ -54,6 +55,25 @@ const history = z.strictObject({
   limit: archiveFields.limit.describe('Previews to return. Defaults to 12.'),
   message_id: memoryId.optional().describe('Required for read. Use the ID returned by search.'),
   offset: archiveOffset.optional().describe('Pass next_offset from a partial message read.'),
+});
+
+const listFields = {
+  query: searchTextOrEmpty.optional().describe('Optional name filter for list.'),
+  limit: knowledgePageSize.optional().describe('Page size for list. Defaults to 20.'),
+  offset: archiveOffset.optional().describe('Pass next_offset from the previous list page.'),
+};
+const projects = z.strictObject({
+  action: z.enum(['list', 'read']),
+  project_id: tabId.optional().describe('Required for read. Use the id returned by list.'),
+  ...listFields,
+});
+const scheduledTasks = z.strictObject({
+  action: z.enum(['list', 'read', 'runs', 'create', 'update', 'run', 'operation']),
+  task_id: tabId.optional().describe('Task id from list, required for read, runs, update and run.'),
+  project_id: tabId.optional().describe('Project filter for list. Use task.project_id when creating or updating.'),
+  ...listFields,
+  request_id: tabId.optional().describe('Required for writes and operation. Keep the same ID on retries.'),
+  task: scheduledTaskFields.optional().describe('For create, supply name, prompt, schedule_kind, schedule_value and timezone. For update, supply only changes, including enabled to pause or resume.'),
 });
 
 const { create, deleteTab, send, stopChildTurn, batchTimeout } = collaborationInputs;
@@ -112,13 +132,16 @@ function tabApi(app: FastifyInstance, authorization: string): TabApi {
 }
 
 function knowledgeAction(call: TabApi, kind: 'memory' | 'skill', input: z.infer<typeof memory> | z.infer<typeof skill>) {
-  const { action, item_id, request_id, base_revision, revision, reason, message_id, title, description, content, keywords } = input;
+  const { action, item_id, project_id, request_id, base_revision, revision, reason, message_id, title, description, content, keywords } = input;
   const root = `${agentDocsApiPath}/knowledge`;
   const selectedScope = input.scope ?? 'project';
-  if (action === 'search') return call('GET', root, { kind, scope: input.scope, q: input.query, limit: input.limit });
+  if (project_id && (selectedScope !== 'project' || (action !== 'search' && action !== 'read'))) {
+    return invalid('project_id 只用于读取或搜索项目共享知识');
+  }
+  if (action === 'search') return call('GET', root, { kind, scope: input.scope, project_id, q: input.query, limit: input.limit });
   if (!item_id) return invalid('需要 item_id');
   if (action === 'read') return call('GET', `${root}/${selectedScope}/${kind}/${item_id}`, {
-    revision, history: input.history ? 1 : undefined,
+    project_id, revision, history: input.history ? 1 : undefined,
   });
   const path = `${root}/${selectedScope}/revisions`;
   const creating = action === 'add' || action === 'create';
@@ -134,10 +157,10 @@ function knowledgeAction(call: TabApi, kind: 'memory' | 'skill', input: z.infer<
 }
 
 function skillAction(call: TabApi, input: z.infer<typeof skill>) {
-  if (input.action === 'list') return call('GET', '/api/skills/tab');
+  if (input.action === 'list') return input.project_id ? invalid('查询指定项目的共享 Skill 请使用 search') : call('GET', '/api/skills/tab');
   if (input.action === 'read' && input.source) {
     if (!input.skill_id) return invalid('从 Skill 清单读取需要 skill_id');
-    return call('GET', `/api/skills/tab/${input.source}/${encodeURIComponent(input.skill_id)}`, { file: input.file });
+    return call('GET', `/api/skills/tab/${input.source}/${encodeURIComponent(input.skill_id)}`, { file: input.file, project_id: input.project_id });
   }
   if (input.source || input.skill_id || input.file) return invalid('source、skill_id 和 file 只用于从 Skill 清单读取文件');
   return knowledgeAction(call, 'skill', input);
@@ -189,12 +212,12 @@ function registerTools(server: McpServer, call: TabApi) {
     annotations: { openWorldHint: false },
   }, input => agentsAction(call, input));
   server.registerTool('memory', {
-    description: 'Find or save durable project and platform memories. For a project overview call {"action":"search","scope":"project"} and omit query. A keyword search may return no matches even when memories exist. Read by scope and item_id.',
+    description: 'Find or save durable memories. For a project overview call {"action":"search","scope":"project"} and omit query. A keyword search may return no matches even when memories exist. Set project_id to search or read another accessible project.',
     inputSchema: memory,
     annotations: { openWorldHint: false },
   }, input => knowledgeAction(call, 'memory', input));
   server.registerTool('skill', {
-    description: 'List available Skills, open their files or manage shared Skills. Use list for the catalog, then read with source and skill_id. Pass file to open a file such as SKILL.md. For shared entries found by search, use scope and item_id.',
+    description: 'List available Skills, open files or manage shared Skills. Use list then read with source and skill_id. Use search with project_id for another accessible project. Pass file to open a file such as SKILL.md.',
     inputSchema: skill,
     annotations: { openWorldHint: false },
   }, input => skillAction(call, input));
@@ -203,6 +226,29 @@ function registerTools(server: McpServer, call: TabApi) {
     inputSchema: history,
     annotations: { readOnlyHint: true, openWorldHint: false },
   }, input => historyAction(call, input));
+  server.registerTool('projects', {
+    description: 'Find accessible projects by name, including projects without active tabs. Use list to get project IDs and read for one project.',
+    inputSchema: projects,
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  }, ({ action, project_id, query, limit, offset }) => {
+    const root = `${agentDocsApiPath}/projects`;
+    if (action === 'list') return call('GET', root, { q: query, limit, offset });
+    return project_id ? call('GET', `${root}/${project_id}`) : invalid('需要 project_id');
+  });
+  server.registerTool('scheduled_tasks', {
+    description: 'List, inspect or manage your scheduled tasks. Create defaults to this tab. Change enabled with update to pause or resume. Use runs for run history and operation to check a write receipt.',
+    inputSchema: scheduledTasks,
+    annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  }, ({ action, project_id, task_id, query, limit, offset, request_id, task }) => {
+    const root = `${agentDocsApiPath}/scheduled-tasks`;
+    if (action === 'list') return call('GET', root, { project_id, q: query, limit, offset });
+    if (action === 'operation') return request_id ? call('GET', `${agentDocsApiPath}/operations/${request_id}`) : invalid('需要 request_id');
+    if (action === 'read' || action === 'runs') {
+      return task_id ? call('GET', `${root}/${task_id}${action === 'runs' ? '/runs' : ''}`) : invalid('需要 task_id');
+    }
+    if (project_id) return invalid('创建或更新时请使用 task.project_id');
+    return call('POST', root, undefined, { action, request_id, task_id, task });
+  });
 }
 
 export function registerAgentDocsMcp(app: FastifyInstance) {
@@ -213,7 +259,7 @@ export function registerAgentDocsMcp(app: FastifyInstance) {
     }
     if (req.method !== 'POST') return reply.code(405).header('Allow', 'POST').send();
 
-    const server = new McpServer({ name: 'AgentManager', version: '1.4.0' });
+    const server = new McpServer({ name: 'AgentManager', version: '1.5.0' });
     registerTools(server, tabApi(app, req.headers.authorization!));
 
     const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });

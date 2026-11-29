@@ -35,6 +35,7 @@ import * as history from '../src/services/conversation-reader.js';
 import { SEND_GUARD_KEY } from '../src/services/send-guard-policy.js';
 import { parseBriefContext } from '../src/shared/conversation-brief.js';
 import * as manager from '../src/services/session-manager.js';
+import * as scheduler from '../src/services/scheduled-task-runner.js';
 import { setRoleGrants, setUserRoles } from '../src/services/rbac.js';
 import { createTestDatabase } from './helpers/database.js';
 
@@ -103,6 +104,120 @@ function mcpClients(address: string) {
   };
 }
 
+it('finds projects without tabs and reads another accessible project’s published knowledge through MCP and Python', async () => {
+  const member = createUser({ username: 'workspace-reader', password: 'isolated-password' }).id;
+  const allow = (projectId: string, canSession: boolean) => setProjectToolAccess({ projectId, userId: member,
+    canSession, canTerminal: false, sessionClients: ['claude'], grantedBy: owner });
+  const path = (getDb().prepare("SELECT path FROM projects WHERE id='p'").get() as { path: string }).path;
+  getDb().prepare("INSERT INTO projects(id,name,path,description,owner_id) VALUES('no-tab','No active tab',?,'Available workspace',?)")
+    .run(join(path, 'no-tab'), owner);
+  for (const id of ['p', 'q', 'no-tab']) allow(id, true);
+  tab('workspace-reader-tab', member);
+  for (const kind of ['memory', 'skill']) {
+    const response = await app.inject({ method: 'POST', url: base + '/knowledge/project/revisions', headers: header('different-project'),
+      payload: { kind, operation: 'write', request_id: kind, item_id: 'remote-entry', base_revision: 0, title: 'Remote entry',
+        description: 'Fixture', reason: 'Verified', content: 'Published in the selected project.' } });
+    expect(response.statusCode).toBe(200);
+  }
+  const address = await app.listen({ host: '127.0.0.1', port: 0 });
+  const clients = mcpClients(address);
+  try {
+    const client = await clients.connect('workspace-reader-tab');
+    const call = (name: string, action: string, fields: Record<string, unknown> = {}) => client.callTool({ name, arguments: { action, ...fields } });
+    expect(await call('projects', 'list', { query: 'NO ACTIVE' })).toMatchObject({ structuredContent: {
+      projects: [{ id: 'no-tab', name: 'No active tab', description: 'Available workspace' }], next_offset: null,
+    } });
+    expect(await call('projects', 'list', { limit: 1 })).toMatchObject({ structuredContent: { next_offset: 1 } });
+    expect(await call('projects', 'read', { project_id: 'no-tab' })).toMatchObject({ structuredContent: { project: { id: 'no-tab' } } });
+    for (const kind of ['memory', 'skill']) {
+      expect(await call(kind, 'search', { scope: 'project' })).toMatchObject({ structuredContent: { items: [] } });
+      expect(await call(kind, 'search', { project_id: 'q' })).toMatchObject({ structuredContent: { items: [{ id: 'remote-entry', kind }] } });
+      expect(await call(kind, 'read', { project_id: 'q', item_id: 'remote-entry' })).toMatchObject({
+        structuredContent: { content: expect.stringContaining('Published in the selected project.') },
+      });
+      expect(await call(kind, 'read', { project_id: 'q', item_id: 'remote-entry', history: true }))
+        .toMatchObject({ isError: true, structuredContent: { status_code: 403 } });
+      expect(await call(kind, 'delete', { project_id: 'q', item_id: 'remote-entry', request_id: kind, base_revision: 1, reason: 'fixture' }))
+        .toMatchObject({ isError: true, structuredContent: { status_code: 400 } });
+    }
+    const skill = { source: 'project', skill_id: 'remote-entry', project_id: 'q', file: 'SKILL.md' };
+    expect(await call('skill', 'read', skill)).toMatchObject({ structuredContent: { content: expect.stringContaining('Published in the selected project.') } });
+    const env = { ...process.env, AGENT_MANAGER_COLLABORATION_URL: address + base, AGENT_MANAGER_SKILLS_URL: address + '/api/skills/tab',
+      AGENT_MANAGER_COLLABORATION_SESSION: header('workspace-reader-tab').authorization.slice('Bearer '.length) };
+    const script = (file: string) => fileURLToPath(new URL('../src/data/agent-skills/' + file, import.meta.url));
+    const python = async (file: string, ...args: string[]) =>
+      JSON.parse((await promisify(execFile)('python3', [script(file), ...args], { env, timeout: 5000 })).stdout);
+    expect(await python('agent-docs/scripts/platform_api.py', 'read-project', 'no-tab')).toMatchObject({ project: { id: 'no-tab' } });
+    expect(await python('agent-docs/scripts/platform_api.py', 'find-knowledge', '--project-id', 'q', '--kind', 'memory'))
+      .toMatchObject({ items: [{ id: 'remote-entry' }] });
+    expect(await python('agent-docs/scripts/platform_api.py', 'read-knowledge', 'project', 'memory', 'remote-entry', '--project-id', 'q'))
+      .toMatchObject({ content: expect.stringContaining('Published in the selected project.') });
+    expect(await python('platform_skills.py', 'read', 'project', 'remote-entry', '--project-id', 'q'))
+      .toMatchObject({ content: expect.stringContaining('Published in the selected project.') });
+    allow('q', false);
+    expect(await call('projects', 'read', { project_id: 'q' })).toMatchObject({ isError: true, structuredContent: { status_code: 404 } });
+    expect(await call('memory', 'search', { project_id: 'q' })).toMatchObject({ isError: true, structuredContent: { status_code: 404 } });
+    expect(await call('skill', 'read', skill)).toMatchObject({ isError: true, structuredContent: { status_code: 404 } });
+  } finally { await clients.close(); }
+});
+
+it.each([['claude', 'dev-one'], ['codex', 'dev-two']])('manages %s scheduled tasks through the bound tab with durable receipts', async (_agent, sourceTab) => {
+  const address = await app.listen({ host: '127.0.0.1', port: 0 });
+  const clients = mcpClients(address);
+  try {
+    const [client, outsider] = await Promise.all([clients.connect(sourceTab), clients.connect('different-owner')]);
+    const call = (action: string, fields: Record<string, unknown> = {}, actor = client) =>
+      actor.callTool({ name: 'scheduled_tasks', arguments: { action, ...fields } });
+    const task = { name: 'Periodic review', prompt: 'Check the fixture.', schedule_kind: 'interval', schedule_value: '5',
+      timezone: 'Asia/Taipei', enabled: false, start_conditions: { operator: 'and', conditions: [
+        { operator: 'or', conditions: [{ type: 'target_idle', value: false }] },
+      ] } };
+    const args = { request_id: 'create-review', task };
+    const [created, duplicate] = await Promise.all([call('create', args), call('create', args)]);
+    const confirmed = created.structuredContent?.state === 'settled' ? created : duplicate;
+    expect(confirmed).toMatchObject({ structuredContent: { state: 'settled', result: {
+      status: 'saved', task: { id: expect.any(String), project_id: 'p', target_session_id: sourceTab, enabled: false, next_run_at: null },
+    } } });
+    const { task: { id: task_id } } = confirmed.structuredContent!.result as { task: { id: string } };
+    expect(await call('create', args)).toEqual(confirmed);
+    expect(await call('create', { ...args, task: { ...task, name: 'Changed request' } })).toMatchObject({ isError: true, structuredContent: { status_code: 409 } });
+    expect(await call('list', { project_id: 'p' })).toMatchObject({ structuredContent: { tasks: [{ id: task_id }], next_offset: null } });
+    expect(await call('read', { task_id })).toMatchObject({ structuredContent: { task: { prompt: task.prompt, start_conditions: task.start_conditions } } });
+    for (const action of ['read', 'runs', 'run']) {
+      expect(await call(action, { task_id, ...(action === 'run' ? { request_id: 'denied' } : {}) }, outsider))
+        .toMatchObject({ isError: true, structuredContent: { status_code: 404 } });
+    }
+    const script = fileURLToPath(new URL('../src/data/agent-skills/agent-docs/scripts/platform_api.py', import.meta.url));
+    const env = { ...process.env, AGENT_MANAGER_COLLABORATION_URL: address + base,
+      AGENT_MANAGER_COLLABORATION_SESSION: header(sourceTab).authorization.slice('Bearer '.length) };
+    const enabled = await new Promise<unknown>((resolve, reject) => {
+      const process = execFile('python3', [script, 'write-scheduled-task'], { env, timeout: 5000 },
+        (error, stdout) => error ? reject(error) : resolve(JSON.parse(stdout)));
+      process.stdin!.end(JSON.stringify({ action: 'update', task_id, request_id: 'enable-review', task: { enabled: true } }));
+    });
+    expect(enabled).toMatchObject({ result: { status: 'saved', task: { enabled: true, next_run_at: expect.any(String) } } });
+    expect((await call('update', { task_id, request_id: 'enable-review', task: { enabled: true } })).structuredContent).toEqual(enabled);
+    expect(await call('update', { task_id, request_id: 'pause-review', task: { enabled: false } })).toMatchObject({
+      structuredContent: { result: { status: 'saved', task: { enabled: false, next_run_at: null } } },
+    });
+    const run = await call('run', { task_id, request_id: 'manual-review' });
+    expect(run).toMatchObject({ structuredContent: { state: 'settled', result: { status: 'skipped', run: { runId: expect.any(String) } } } });
+    expect(await call('operation', { request_id: 'manual-review' })).toEqual(run);
+    expect(await call('run', { task_id, request_id: 'manual-review' })).toEqual(run);
+    expect(await call('runs', { task_id })).toMatchObject({ structuredContent: { runs: [{ status: 'skipped', trigger: 'manual' }] } });
+    const manual = vi.spyOn(scheduler, 'runScheduledTask')
+      .mockResolvedValueOnce({ status: 'queued', runId: 'queued-run', sessionId: sourceTab })
+      .mockResolvedValueOnce({ status: 'unknown', runId: 'unknown-run', sessionId: sourceTab });
+    expect(await call('run', { task_id, request_id: 'queue-review' })).toMatchObject({
+      structuredContent: { result: { status: 'queued', run: { runId: 'queued-run' } } },
+    });
+    const uncertain = await call('run', { task_id, request_id: 'uncertain-review' });
+    expect(uncertain).toMatchObject({ structuredContent: { result: { status: 'unknown', run: { runId: 'unknown-run' } } } });
+    expect(await call('run', { task_id, request_id: 'uncertain-review' })).toEqual(uncertain);
+    expect(manual).toHaveBeenCalledTimes(2);
+  } finally { await clients.close(); }
+});
+
 it('uses the same search results and live project permissions through MCP', async () => {
   const reader = createUser({ username: 'mcp-reader', password: 'isolated-password' }).id;
   setProjectToolAccess({ projectId: 'p', userId: reader, canSession: true, canTerminal: false,
@@ -124,7 +239,7 @@ it('uses the same search results and live project permissions through MCP', asyn
   try {
     const [first, second] = await Promise.all([clients.connect('mcp-reader-tab'), clients.connect('different-project')]);
     const tools = (await first.listTools()).tools;
-    expect(tools.map(tool => tool.name)).toEqual(['agents', 'memory', 'skill', 'history']);
+    expect(tools.map(tool => tool.name)).toEqual(['agents', 'memory', 'skill', 'history', 'projects', 'scheduled_tasks']);
     const overview = await first.callTool({ name: 'memory', arguments: { action: 'search', scope: 'project' } });
     expect(overview.structuredContent).toMatchObject({ items: [expect.objectContaining({ id: 'fixture-rule' })] });
     for (const query of ['', '  ']) {
@@ -134,7 +249,7 @@ it('uses the same search results and live project permissions through MCP', asyn
       .toEqual({ items: [] });
     expect((await app.inject({ url: `${base}/knowledge`, headers: header('mcp-reader-tab'),
       query: { kind: 'memory', scope: 'project', q: '' } })).json()).toEqual(overview.structuredContent);
-    expect(tools.map(({ name, inputSchema }) => [name, inputSchema.properties?.action])).toEqual([
+    expect(tools.slice(0, 4).map(({ name, inputSchema }) => [name, inputSchema.properties?.action])).toEqual([
       ['agents', expect.objectContaining({ description: expect.stringContaining('read requires tab_id') })],
       ['memory', expect.objectContaining({ description: expect.stringContaining('search lists or filters') })],
       ['skill', expect.objectContaining({ description: expect.stringContaining('list returns catalog metadata') })],
@@ -151,6 +266,9 @@ it('uses the same search results and live project permissions through MCP', asyn
       title: 'New fact', description: 'Reusable fact', reason: 'Fixture', content: 'Observed fact' } });
     expect(denied).toMatchObject({ isError: true, structuredContent: { status_code: 403 } });
     expect(await first.callTool({ name: 'agents', arguments: { action: 'create', name: 'Unauthorized', request_id: 'try-create' } }))
+      .toMatchObject({ isError: true, structuredContent: { status_code: 403 } });
+    expect(await first.callTool({ name: 'scheduled_tasks', arguments: { action: 'create', request_id: 'denied-schedule',
+      task: { name: 'Denied', prompt: 'fixture', schedule_kind: 'daily', schedule_value: '12:00', timezone: 'UTC' } } }))
       .toMatchObject({ isError: true, structuredContent: { status_code: 403 } });
     expect(await first.callTool({ name: 'history', arguments: { action: 'search', tab_id: 'dev-one' } })).toMatchObject({ isError: true });
     expect((await app.inject({ url: `${base}/apis`, headers: header('mcp-reader-tab'),
@@ -315,7 +433,7 @@ it('writes project and platform knowledge immediately and exposes the source tab
   expect((await browse('dev-two', '表格 回归')).json().items).toEqual([expect.objectContaining({ id: 'verify-table', revision: 1 })]);
   expect((await browse('different-project', '表格')).json().items).toEqual([]);
   expect((await browse('dev-two', 'keyboard harness')).json().items).toEqual([]);
-  expect((await app.inject({ url: `${base}/knowledge?scope=project&project_id=q`, headers: header('learner-tab') })).statusCode).toBe(400);
+  expect((await app.inject({ url: `${base}/knowledge?scope=project&project_id=q`, headers: header('learner-tab') })).statusCode).toBe(404);
   const skillUrl = '/api/skills/tab/project/verify-table?file=SKILL.md';
   const skillForTab = (await app.inject({ url: skillUrl, headers: header('dev-two') })).json();
   expect(skillForTab.content).toContain(item.content);
@@ -681,7 +799,8 @@ it('publishes independent completion, escalation and both delivery modes in the 
   expect(entry).toContain('才查 `agents.whoami` 或 `capabilities`');
   expect(entry).toContain('references/mcp.md');
   expect(entry).toMatch(/查看标签页或子 Agent 进展.*read-tab.*#读取进展/);
-  expect(entry).toMatch(/查项目、会话或定时任务.*#常用平台接口/);
+  expect(entry).toMatch(/查项目.*list-projects.*read-project/);
+  expect(entry).toMatch(/定时任务.*scheduled_tasks.*references\/scheduled-tasks\.md/);
   expect(entry).toContain('scripts/platform_api.py search-api');
 
   const collaboration = await read('references/collaboration.md');
@@ -723,13 +842,13 @@ it('finds the intended API from a task and reads only the selected definition', 
   const url = base + '/apis';
   const headers = header('dev-one');
   const request = (query: Record<string, string>) => app.inject({ url, query, headers });
-  const runs = 'GET /api/scheduled-tasks/:id/runs';
+  const runs = 'GET /api/agent-docs/scheduled-tasks/:id/runs';
   for (const q of ['查看定时任务最近运行记录', '定时任务 运行历史', '计划任务执行记录', 'scheduled task run history']) {
     const response = await request({ q, method: 'GET' });
     expect(response.statusCode).toBe(200);
     expect(response.json().endpoints.length).toBeLessThanOrEqual(5);
-    expect(response.json().endpoints[0]).toEqual({ endpoint_id: runs, category: 'Scheduled tasks',
-      access: 'platform', description: expect.any(String) });
+    expect(response.json().endpoints[0]).toEqual({ endpoint_id: runs, category: 'Agent Docs',
+      access: 'tab', description: expect.any(String) });
   }
   expect((await request({ q: runs })).json().endpoints).toHaveLength(1);
   expect((await request({ q: '调整直属子标签推理强度', limit: '1' })).json().endpoints).toMatchObject([
@@ -738,6 +857,10 @@ it('finds the intended API from a task and reads only the selected definition', 
   expect((await request({ q: '查看平台用户列表', limit: '1' })).json().endpoints[0].endpoint_id).toBe('GET /api/users');
   expect((await request({ q: '查看其他项目标签页在做什么', method: 'GET', limit: '1' })).json().endpoints)
     .toMatchObject([{ endpoint_id: 'GET /api/agent-docs/tabs/:id', access: 'tab' }]);
+  expect((await request({ q: '按名称找项目', method: 'GET', limit: '1' })).json().endpoints)
+    .toMatchObject([{ endpoint_id: 'GET /api/agent-docs/projects', access: 'tab' }]);
+  expect((await request({ q: '创建定时任务', method: 'POST', limit: '1' })).json().endpoints)
+    .toMatchObject([{ endpoint_id: 'POST /api/agent-docs/scheduled-tasks', access: 'tab' }]);
   const imageHistory = 'GET /api/sessions/:id/conversation';
   expect((await request({ q: '查看会话中生成的图片', method: 'GET' })).json().endpoints[0].endpoint_id).toBe(imageHistory);
   expect((await request({ endpoint_id: imageHistory })).json().endpoint.description).toContain('generated_image');
@@ -779,7 +902,7 @@ it('runs search and exact lookup through the bundled tab client', async () => {
     AGENT_MANAGER_COLLABORATION_SESSION: header('dev-two').authorization.slice('Bearer '.length) };
   const run = async (...args: string[]) => JSON.parse((await promisify(execFile)('python3', [client, ...args], { env, timeout: 5000 })).stdout);
   const search = await run('search-api', '查看定时任务最近运行记录', '--method', 'get', '--limit', '1');
-  expect(search.endpoints).toMatchObject([{ endpoint_id: 'GET /api/scheduled-tasks/:id/runs' }]);
+  expect(search.endpoints).toMatchObject([{ endpoint_id: 'GET /api/agent-docs/scheduled-tasks/:id/runs' }]);
   expect(await run('describe-api', search.endpoints[0].endpoint_id)).toMatchObject({ endpoint: { response: { runs: expect.any(String) } } });
 });
 

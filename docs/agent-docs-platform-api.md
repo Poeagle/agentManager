@@ -4,14 +4,14 @@
 
 MCP 按 Agent 需要完成的任务开放操作，例如查标签进展或读项目记忆。同一工具可以复用多个后端接口。工具的英文说明交代用途、关键参数和返回值。接口目录负责登记哪些入口可供 Agent 调用、需要浏览器会话或仅在平台内部使用。是否注册为 MCP 工具以 Agent 的实际任务为准。
 
-## MCP 迁移候选
+## 已接入的项目和定时任务工作流
 
-| 优先级 | 操作 | 工具与后端入口 |
+| 工作流 | 操作 | 工具与后端入口 |
 |---|---|---|
-| 先做 | 按名称找项目、获取项目 ID 和描述 | 增加只读 `projects`，复用 `GET /api/projects` 和 `GET /api/projects/:id`。没有活动标签页的项目也能定位。 |
-| 先做 | 查看本人有哪些定时任务、下次执行时间、最近运行结果 | 增加 `scheduled_tasks` 的 `list` 和 `runs`，复用定时任务列表和运行记录接口。 |
-| 随定时任务工具补齐 | 创建、调整、启停或手动运行本人的定时任务 | 复用创建、更新和运行入口。针对当前标签页的任务直接使用标签页身份。明确时区、目标、运行条件和回执。 |
-| 有具体任务时补 | 查看本人的会话用量。按明确项目范围查询记忆或 Skill | 用量扩展 `agents` 并复用标签页用量接口。跨项目知识读取扩展 `memory` 和 `skill`，按目标项目重新校验访问权限。 |
+| 项目发现 | 按名称找项目、获取项目 ID 和描述 | `projects.list` 和 `projects.read` 复用项目列表和详情接口，无活动标签页时也可查找。 |
+| 定时任务查询 | 查看设置、下次执行时间、最近运行记录 | `scheduled_tasks.list`、`read` 和 `runs` 读取本人在授权项目中的任务。 |
+| 定时任务管理 | 创建、调整、启停和手动运行 | 复用定时任务接口。创建默认绑定当前标签页。MCP 和 Python 共用按 `request_id` 查询的操作回执。 |
+| 跨项目共享知识 | 搜索或读取明确指定项目的记忆、Skill 及文件 | `memory` 和 `skill` 使用 `project_id` 选择目标项目并重新校验权限。跨项目入口仅访问已发布内容。 |
 
 标签页协作和近期进展、项目与平台记忆、Skill 目录与文件、当前标签页归档已有 MCP 工具。登录、账号凭据和权限配置、浏览器布局状态、终端及对话流、后台回调继续走原有入口。项目删除、会话历史永久删除等操作保留现有交互入口。
 
@@ -20,7 +20,7 @@ MCP 按 Agent 需要完成的任务开放操作，例如查标签进展或读项
 | 入口 | 当前覆盖 | 缺口 |
 |---|---|---|
 | `agent-docs` 的快速路由、`search-api`、`describe-api` | 常用任务可直达专用命令。关键词查询已注册且已发布的 Agent API 和一组平台管理接口。按接口 ID 读取单项契约。 | 实际调用仍走接口原有认证和客户端，内部或未发布的路由需要先登记可公开的契约。 |
-| 受管会话的 MCP | `POST /api/agent-docs/mcp` 提供 `agents`、`memory`、`skill` 和 `history` 四个工具，通过工具本身的参数说明直接调用。 | 使用本机受管标签页凭据，操作沿用对应 Agent API 的权限、回执和数据范围。 [可用动作](../server/src/data/agent-skills/agent-docs/references/mcp.md) |
+| 受管会话的 MCP | `POST /api/agent-docs/mcp` 提供 `agents`、`memory`、`skill`、`history`、`projects` 和 `scheduled_tasks`。 | 使用受管标签页凭据，复用平台权限、操作回执和原有数据范围。 [可用动作](../server/src/data/agent-skills/agent-docs/references/mcp.md) |
 | `GET /api/agent/capabilities` | 外部 Agent API 契约，包括项目、会话和定时任务等 | 平台管理及部分 Dashboard API 在契约范围之外。读取需要该接口认可的认证。 |
 | 平台 AI 的 `platform_capabilities` / `platform_request` | 从 Fastify 的路由登记发现更广的 API，按接口 ID 获取详情和发起受控调用 | 目录支持分页及按 ID 查询。普通受管标签页通过 `agent-docs` 查找已发布的接口。 |
 
