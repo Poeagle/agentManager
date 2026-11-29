@@ -1,9 +1,13 @@
 ---
 name: agent-docs
-description: 用于 Agent Manager 标签页间派工、查看进展、回传结果，以及管理子标签页的模型、推理强度、Fast 和生命周期。
+description: 查找 Agent Manager 平台能力和 API 的入口，提供标签页间派工、进展、回传和子标签页管理的操作流程，按当前授权判断可执行范围。
 ---
 
 # Agent Manager 使用说明
+
+## 查找平台能力
+
+从用户要执行的动作和对象出发，选择[平台身份与 API](references/access.md#查找平台-api)中对应的入口。标签页协作用本 Skill 的客户端查询当前权限。需要项目、定时任务等外部自动化接口时，按现有认证方式读取 Agent API 契约。有平台 AI 工具的运行环境可按接口 ID 定位定义。对于入口中找不到或当前身份无法调用的操作，指出缺失的能力、认证或权限。
 
 ## Agent 协作
 
