@@ -45,6 +45,8 @@ DeepSeek Harness 网页标签通过浏览器桥接连接独立的 Harness 实例
 
 Codex 压缩记录确认了先前输出属于内部摘要时，历史与实时通道都以 `compaction_summary` 卡片呈现。`compaction.replaces_message_id` 标识已展示的内部摘要回显。压缩请求的真实用量仍计入会话统计，压缩缓存对比取压缩前和压缩后相邻的普通请求。
 
+Codex 将原生历史里已经成功完成的生图事件映射为助手图片项。只接收有大小上限的 PNG 数据，按内容摘要保存到现有的项目文件存储。实时通道复用历史文件观察，分页和推送使用相同的消息 ID。两者都只传 `generated_image` 文件引用。原始保存路径只用于识别同一轮中助手重复引用的图片，文件预览继续由项目权限控制。
+
 ### 发送前上下文保护
 
 平台使用适配器的可选 `management.providerForSession` 从会话绑定解析已配置的 Provider，与 Agent ID 一起匹配规则范围。平台统一评估管理员配置的且／或规则，使用 `telemetry.read` 的最近原生用量、`runtime.read` 的可选 `last_turn_ended_at`，以及可选的 `quota.accountRemaining` 账号额度。适配器无法提供的指标保持未知。首条明确命中的自动规则可要求原生压缩、新开或简要压缩。发送保护启用时，`quota.accountRemaining` 确认当前账号剩余 0% 即触发平台默认换号，通过可选的 `quota.alternateAccount` 选择目标，并通过现有生命周期接口执行。额度大于 0% 或未知时，命中的操作使用当前账号。操作完成后复核目标会话，再提交原草稿。[发送保护](conversation-send-guard.md)

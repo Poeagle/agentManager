@@ -1,11 +1,12 @@
 import {constants} from 'node:fs';
-import {open,realpath,stat} from 'fs/promises';
-import {extname} from 'path';
+import {lstat,open,realpath,stat} from 'fs/promises';
+import {extname,join} from 'path';
+import {Readable} from 'node:stream';
 import {getDb} from '../db/index.js';
 import {createHash} from 'crypto';
-import {isProjectAttachment} from './attachment-storage.js';
+import {isProjectAttachment,isProjectUploadPath,projectUploadDirectory} from './attachment-storage.js';
 import {conversationQuestionReply} from './conversation-question-reply.js';
-import {MAX_FILE_UPLOAD_BYTES,MAX_FILE_UPLOAD_MB} from './file-upload.js';
+import {MAX_FILE_UPLOAD_BYTES,MAX_FILE_UPLOAD_MB,saveBinaryUpload} from './file-upload.js';
 
 export interface ConversationAttachment {kind:'image'|'file';name:string;path:string;offset?:number}
 export type ConversationAnswerAttachments=Record<string,ConversationAttachment[]>;
@@ -18,6 +19,32 @@ export async function validateConversationAnswerAttachments(sessionId:string,val
   return Object.fromEntries(groups.map(([id,files])=>{const result=normalized.slice(offset,offset+files.length);offset+=files.length;return [id,result];}));
 }
 const MIB=1024*1024;
+const maxGeneratedImageBytes = 10 * MIB;
+const pngSignature = Buffer.from('89504e470d0a1a0a', 'hex');
+
+/** Publish only the generated PNG bytes, in the already-authorized project file store. */
+export async function publishConversationGeneratedImage(projectPath: string, encoded: string): Promise<string | undefined> {
+  if (encoded.length > Math.ceil(maxGeneratedImageBytes / 3) * 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) return;
+  const bytes = Buffer.from(encoded, 'base64');
+  if (bytes.length > maxGeneratedImageBytes || bytes.length < 33 ||
+      !bytes.subarray(0, 8).equals(pngSignature) || bytes.toString('ascii', 12, 16) !== 'IHDR') return;
+
+  try {
+    const digest = createHash('sha256').update(bytes).digest('hex');
+    const path = join(projectUploadDirectory(projectPath, true), `generated-image-${digest}.png`);
+    if (!isProjectUploadPath(path, projectPath)) return;
+    const exists = await lstat(path).catch(error => {
+      if (error.code !== 'ENOENT') throw error;
+      return null;
+    });
+    if (!exists) await saveBinaryUpload(Readable.from([bytes]), path, bytes.length, 0o600).catch(error => {
+      if (error.code !== 'EEXIST') throw error;
+    });
+    const info = exists ?? await lstat(path);
+    if (info.isFile() && info.size === bytes.length) return path;
+  } catch { /* A missing or unavailable project file store cannot publish the image. */ }
+}
+
 export function formatConversationInput(text:string,attachments:ConversationAttachment[],includeImagePaths=false) {
   if(!attachments.length)return text;
   const files=attachments.filter(item=>includeImagePaths || item.kind==='file');

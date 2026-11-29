@@ -97,7 +97,7 @@ import {ConversationAttachmentPicker, ConversationMessageAttachments} from "./Co
 import {useConversationAttachments} from '../lib/use-conversation-attachments';
 import type {DraftAttachment} from '../lib/conversation-attachments';
 import {ConversationBatchResizeHandle} from "./ConversationBatchResizeHandle";
-import { ConversationMarkdown } from "./ConversationMarkdown";
+import { ConversationMarkdown, MarkdownImage } from "./ConversationMarkdown";
 import {
   ConversationWidthHandles,
   ConversationNavigator,
@@ -264,9 +264,11 @@ const Bubble = memo(function Bubble({
   onRaw,
   active,
   beforeAnswer,
+  generatedImages,
 }: {
   active: boolean;
   beforeAnswer?: ReactNode;
+  generatedImages?: ReadonlyMap<string,string>;
   allowRaw?: boolean;
   durationLabel?: string;
   retrying?: boolean;
@@ -646,6 +648,7 @@ const Bubble = memo(function Bubble({
                     projectId={projectId}
                     onOpenFile={onOpenFile}
                     onNavigate={onNavigate}
+                    generatedImages={generatedImages}
                   />
                 ),
               )
@@ -658,6 +661,7 @@ const Bubble = memo(function Bubble({
                 projectId={projectId}
                 onOpenFile={onOpenFile}
                 onNavigate={onNavigate}
+                generatedImages={generatedImages}
               />
             ) : null}
           </>
@@ -2244,7 +2248,21 @@ export function SessionConversation({
           null,
         )
       : null;
-  const groups = groupConversationProgress(displayed);
+  const {generatedImagesByTurn, duplicateImages} = useMemo(() => {
+    const generatedImagesByTurn = new Map<string, Map<string,string>>();
+    const duplicateImages = new Set<string>();
+    for (const message of displayed) {
+      const image = message.generated_image;
+      if (!image || !message.turn_id) continue;
+      const paths = generatedImagesByTurn.get(message.turn_id) ?? new Map<string,string>();
+      if (paths.has(image.path)) duplicateImages.add(message.id);
+      paths.set(image.path, image.path);
+      if (image.source_path) paths.set(image.source_path, image.path);
+      generatedImagesByTurn.set(message.turn_id, paths);
+    }
+    return {generatedImagesByTurn, duplicateImages};
+  }, [displayed]);
+  const groups = groupConversationProgress(duplicateImages.size ? displayed.filter(message=>!duplicateImages.has(message.id)) : displayed);
   const splitSegments = splitProgressSegments(groups);
   const displayedLastUser=displayed.reduce((index,message,current)=>message.role==='user'&&!isWaitingConversationInput(message)&&!automaticConversationContext(message.text)?current:index,-1);
   const previousSegment=[...displayed.slice(0,Math.max(0,displayedLastUser))].reverse().find(message=>message.role==='assistant'&&message.statistics?.segment)?.statistics?.segment;
@@ -2510,6 +2528,14 @@ export function SessionConversation({
     stableKey = message.id,
     beforeAnswer?: ReactNode,
   ) =>
+    message.generated_image ? (
+      <article key={stableKey} className="session-chat-message assistant" data-chat-message-id={message.id}>
+        <div className="markdown-preview conversation-markdown">
+          <MarkdownImage src={message.generated_image.path} alt={message.generated_image.name}
+            projectId={session.project_id} projectScoped />
+        </div>
+      </article>
+    ) :
     message.role==='user'&&!message.queued&&!(message as TimelineMessage).optimistic&&!message.attachments?.length&&message.question_replies?.length&&message.question_replies.every(reply=>visibleQuestionAnswers.get(reply.question_id)===reply.answer) ? null :
     message.async_questions?.length ? (childAgent ? null : (
       <ConversationQuestionSummary
@@ -2527,6 +2553,7 @@ export function SessionConversation({
         key={stableKey}
         active={active}
         beforeAnswer={beforeAnswer}
+        generatedImages={message.turn_id ? generatedImagesByTurn.get(message.turn_id) : undefined}
         message={message.id===streamingId&&streamingStatistics?{...message,statistics:streamingStatistics}:message}
         streaming={message.id === streamingId}
         retrying={
@@ -2570,7 +2597,7 @@ export function SessionConversation({
   for (const message of displayed) {
     if (isWaitingConversationInput(message) || !visibleIds.has(message.id)) continue;
     if (message.role === 'user') inputId = message.id;
-    else if (inputId && message.presentation !== 'compaction_summary' && message.phase !== 'error') {
+    else if (inputId && !message.generated_image && message.presentation !== 'compaction_summary' && message.phase !== 'error') {
       const items = itemsByInput.get(inputId) ?? [];
       items.push(message);
       itemsByInput.set(inputId, items);

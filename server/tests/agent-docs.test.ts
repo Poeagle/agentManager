@@ -285,6 +285,9 @@ it('finds the intended API from a task and reads only the selected definition', 
     { endpoint_id: 'POST /api/agent-docs/tabs/:id/controls', access: 'tab' },
   ]);
   expect((await request({ q: '查看平台用户列表', limit: '1' })).json().endpoints[0].endpoint_id).toBe('GET /api/users');
+  const imageHistory = 'GET /api/sessions/:id/conversation';
+  expect((await request({ q: '查看会话中生成的图片', method: 'GET' })).json().endpoints[0].endpoint_id).toBe(imageHistory);
+  expect((await request({ endpoint_id: imageHistory })).json().endpoint.description).toContain('generated_image');
   expect((await request({ q: 'zzunknown654' })).json().endpoints).toEqual([]);
   expect((await request({ q: '定时任务', limit: '11' })).statusCode).toBe(400);
   expect((await request({ q: ' ', endpoint_id: runs })).statusCode).toBe(400);

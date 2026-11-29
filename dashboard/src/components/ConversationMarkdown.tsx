@@ -1,3 +1,4 @@
+import type {Element, Root, RootContent} from 'hast';
 import {conversationFilePaths} from '../lib/conversation-file-paths';
 import {copyConversationText} from '../lib/conversation-clipboard';
 export {copyConversationText} from '../lib/conversation-clipboard';
@@ -17,11 +18,12 @@ import {MarkdownTable} from './AiReply';
 const Streaming=createContext(false);
 const SourceOffset=createContext(0);
 const Trailing=createContext<{content:ReactNode;end:number;kind?:string}|null>(null);
-const ImagePaths=createContext<{root?:string;projectId:string|null}>({projectId:null});
+const ImagePaths=createContext<{root?:string;projectId:string|null;generatedImages?:ReadonlyMap<string,string>}>({projectId:null});
 const MarkdownSegment=memo(function MarkdownSegment({source,offset,components,footer,kind}:{source:string;offset:number;components:Components;footer?:ReactNode;kind?:string}) {
-  const {root}=useContext(ImagePaths);
+  const {root,generatedImages}=useContext(ImagePaths);
+  const imagePreviews=useMemo(()=>planImagePreviews(root,generatedImages),[root,generatedImages]);
   const trailing=useMemo(()=>footer?{content:footer,end:source.trimEnd().length,kind}:null,[footer,source,kind]);
-  return <SourceOffset.Provider value={offset}><Trailing.Provider value={trailing}><ReactMarkdown remarkPlugins={[remarkGfm,conversationCjkStrong,[conversationFilePaths,{relativeImages:!!root}]]} components={components} urlTransform={url=>/^(?:file:|sandbox:\/)/i.test(url)?url:defaultUrlTransform(url)} skipHtml>{source}</ReactMarkdown></Trailing.Provider></SourceOffset.Provider>;
+  return <SourceOffset.Provider value={offset}><Trailing.Provider value={trailing}><ReactMarkdown remarkPlugins={[remarkGfm,conversationCjkStrong,[conversationFilePaths,{relativeImages:!!root}]]} rehypePlugins={[imagePreviews]} components={components} urlTransform={url=>/^(?:file:|sandbox:\/)/i.test(url)?url:defaultUrlTransform(url)} skipHtml>{source}</ReactMarkdown></Trailing.Provider></SourceOffset.Provider>;
 });
 const trailingKinds=new Set(['paragraph','list','blockquote']);
 function FooterParagraph({children,node,className,...props}:any){
@@ -30,14 +32,14 @@ function FooterParagraph({children,node,className,...props}:any){
   const parts=node?.children||[];
   const imageOnly=parts.some((part:any)=>part.type==='element')&&parts.every((part:any)=>
     part.type==='text'?!part.value.trim():part.type==='element'&&(part.tagName==='img'||part.tagName==='a'&&part.children?.length===1&&part.children[0].tagName==='img'));
-  const images=linkedImages(parts,root);
+  const images=linkedImages(parts);
   return <><p {...props} className={[className,imageOnly?'conversation-image-paragraph':'',show?'conversation-footer-line':''].filter(Boolean).join(' ')}>{show?<span>{children}</span>:children}{show&&<span className="conversation-inline-meta">{trailing!.content}</span>}</p><LinkedImagePreviews images={images} root={root} projectId={projectId}/></>;
 }
 function FooterListItem({children,node,className,...props}:any){
   const trailing=useContext(Trailing),show=!!trailing&&trailing.kind==='list'&&node?.position?.end.offset===trailing.end&&!node.children?.some((child:any)=>['ul','ol'].includes(child.tagName)||child.tagName==='p'&&child.position?.end.offset===trailing.end);
   const {root,projectId}=useContext(ImagePaths);
   // Paragraphs and nested lists render their own previews.
-  const images=linkedImages((node?.children||[]).filter((child:any)=>!['p','ul','ol','pre'].includes(child.tagName)),root);
+  const images=linkedImages(listItemInlineParts(node?.children||[]));
   return <li {...props} className={[className,show?'conversation-footer-line':''].filter(Boolean).join(' ')}>{children}{show&&<span className="conversation-inline-meta">{trailing!.content}</span>}<LinkedImagePreviews images={images} root={root} projectId={projectId}/></li>;
 }
 export function conversationLocalPath(source:string|undefined,root:string|undefined):string|null {
@@ -66,21 +68,66 @@ export function conversationFileLink(source:string|undefined,root:string|undefin
   }catch{return null;}
 }
 
-// Collect only local image links and inline paths, never code blocks or existing images.
-function linkedImages(parts:any[],root?:string):string[] {
-  const images:string[]=[];
-  const visit=(part:any)=>{
-    if(images.length>=16||part.type!=='element'||part.tagName==='img')return;
+const localImageExtension=/\.(?:png|jpe?g|gif|webp|bmp|svg|ico|avif)$/i;
+const imageMarkdown=/!\[|(?:\.|%2e)(?:png|jpe?g|gif|webp|bmp|svg|ico|avif)\b/i;
+
+function listItemInlineParts(parts:RootContent[]):RootContent[] {
+  return parts.filter(part=>part.type!=='element'||!['p','ul','ol','pre'].includes(part.tagName));
+}
+
+function* inlineImageCandidates(parts:RootContent[]):Generator<Element> {
+  for(const part of parts){
+    if(part.type!=='element'||part.tagName==='img')continue;
     if(part.tagName==='a'||part.tagName==='code'){
-      if(part.tagName==='a'&&part.children?.some((child:any)=>child.tagName==='img'))return;
-      const source=part.tagName==='a'?part.properties?.href:part.children?.map((child:any)=>child.value||'').join('');
-      const path=typeof source==='string'?conversationFileLink(source,root):null;
-      if(path&&/\.(?:png|jpe?g|gif|webp|bmp|svg|ico|avif)$/i.test(path)&&!images.includes(path))images.push(path);
-      return;
+      if(!part.children.some(child=>child.type==='element'&&child.tagName==='img'))yield part;
+      continue;
     }
-    part.children?.forEach(visit);
+    yield* inlineImageCandidates(part.children);
+  }
+}
+
+function linkedImages(parts:RootContent[]):string[] {
+  return [...inlineImageCandidates(parts)].flatMap(part=>{
+    const path=part.properties.dataConversationImagePreview;
+    return typeof path==='string'?[path]:[];
+  });
+}
+
+function* imageElements(parts:RootContent[]):Generator<Element> {
+  for(const part of parts){
+    if(part.type!=='element')continue;
+    yield part;
+    yield* imageElements(part.children);
+  }
+}
+
+/** Prefer the explicit image, retain ordinary links, and mark a single
+ * preview across paragraphs, lists and reference links in the message. */
+function planImagePreviews(root?:string, generatedImages?:ReadonlyMap<string,string>) {
+  return () => (tree:Root) => {
+    const claimed=new Set(generatedImages?.keys());
+    for(const node of imageElements(tree.children)){
+      if(node.tagName!=='img'||typeof node.properties.src!=='string')continue;
+      const key=conversationFileLink(node.properties.src,root)??node.properties.src;
+      if(claimed.has(key))node.properties.dataConversationImageHidden=true;
+      else claimed.add(key);
+    }
+    for(const container of imageElements(tree.children)){
+      const parts=container.tagName==='li'?listItemInlineParts(container.children)
+        :container.tagName==='p'?container.children:undefined;
+      if(!parts)continue;
+      let count=0;
+      for(const node of inlineImageCandidates(parts)){
+        const raw=node.tagName==='a'?node.properties.href
+          :node.children.map(child=>child.type==='text'?child.value:'').join('');
+        const path=typeof raw==='string'?conversationFileLink(raw,root):null;
+        if(!path||!localImageExtension.test(path)||claimed.has(path))continue;
+        node.properties.dataConversationImagePreview=path;
+        claimed.add(path);
+        if(++count===16)break;
+      }
+    }
   };
-  parts.forEach(visit);return images;
 }
 
 function LinkedImagePreviews({images,root,projectId}:{images:string[];root?:string;projectId:string|null}) {
@@ -109,9 +156,9 @@ const PlainCodeBlock=memo(function PlainCodeBlock({source,language}:{source:stri
     <pre tabIndex={0} className={wrap?'conversation-code-wrap':undefined}><code>{pieces}</code></pre>
   </div>;
 });
-function MarkdownImage({src,alt,root,projectId}:{src?:string;alt?:string;root?:string;projectId:string|null}) {
+export function MarkdownImage({src,alt,root,projectId,projectScoped=false}:{src?:string;alt?:string;root?:string;projectId:string|null;projectScoped?:boolean}) {
   const openPreview=useConversationImagePreview();
-  const local=conversationFileLink(src,root),inProject=!!local&&!!root&&isWithinExplorerRoot(local,root);const [preview,setPreview]=useState<{path:string;url:string}|null>(null);const [error,setError]=useState(false);
+  const local=conversationFileLink(src,root),inProject=projectScoped||!!local&&!!root&&isWithinExplorerRoot(local,root);const [preview,setPreview]=useState<{path:string;url:string}|null>(null);const [error,setError]=useState(false);
   useEffect(()=>{
     setError(false);if(!local)return;const controller=new AbortController();let objectUrl:string|undefined;
     void api.files.preview(local,controller.signal,inProject?projectId||undefined:undefined).then(blob=>{if(controller.signal.aborted)return;objectUrl=URL.createObjectURL(blob);setPreview({path:local,url:objectUrl});}).catch(()=>{if(!controller.signal.aborted)setError(true);});
@@ -121,12 +168,14 @@ function MarkdownImage({src,alt,root,projectId}:{src?:string;alt?:string;root?:s
   return error?<span className="conversation-image-error">图片加载失败{alt?`：${alt}`:''}</span>:<button type="button" className="conversation-inline-image" aria-label={`预览图片 ${alt||'图片'}`} disabled={!url} onClick={event=>{event.preventDefault();event.stopPropagation();if(url)openPreview?.({src:url,name:alt||'图片'});}}><img src={url} alt={alt||'图片'} loading="lazy" onError={()=>setError(true)}/></button>;
 }
 
-export const ConversationMarkdown=memo(function ConversationMarkdown({content,messageId,streaming=false,projectPath,projectId,onOpenFile,onNavigate,footer}:{
-  content:string;messageId:string;streaming?:boolean;projectPath?:string;projectId:string|null;onOpenFile?:(path:string)=>void;onNavigate:()=>void;footer?:ReactNode;
+export const ConversationMarkdown=memo(function ConversationMarkdown({content,messageId,streaming=false,projectPath,projectId,onOpenFile,onNavigate,footer,generatedImages}:{
+  content:string;messageId:string;streaming?:boolean;projectPath?:string;projectId:string|null;onOpenFile?:(path:string)=>void;onNavigate:()=>void;footer?:ReactNode;generatedImages?:ReadonlyMap<string,string>;
 }) {
   const blockReader=useRef<ConversationMarkdownBlocks|null>(null);
   blockReader.current??=new ConversationMarkdownBlocks();
-  const blocks=blockReader.current.update(content,streaming);
+  const chunks=blockReader.current.update(content,streaming);
+  // Keep one Markdown tree when image occurrences need a shared identity.
+  const blocks=imageMarkdown.test(content)?[{key:0,offset:0,source:content,kind:chunks.at(-1)?.kind}]:chunks;
   const components=useMemo<Components>(()=>{
     const heading=(level:1|2|3|4|5|6):Components['h1']=>function MarkdownHeading({children,node}){
       const offset=useContext(SourceOffset);
@@ -146,7 +195,8 @@ export const ConversationMarkdown=memo(function ConversationMarkdown({content,me
         const previewFile=useConversationFilePreview();
         const value=String(children??'');
         const looksLikePath=/^(?:\/|\.{1,2}\/|file:|sandbox:\/)/i.test(value)||/^[^\s]+\/[\w.-]+$/.test(value)||/^[^\s]+\.(?:tsx?|jsx?|py|go|rs|java|cpp|c|h|mdx?|txt|json|ya?ml|toml|ini|conf|csv|tsv|pdf|docx?|xlsx?|pptx?|png|jpe?g|gif|webp|svg|zip|tar|gz|sh|sql|log|html|css|ipynb|parquet|dos)(?::\d+(?::\d+)?)?$/i.test(value);
-        const path=!className&&looksLikePath?conversationFileLink(value,projectPath):null;
+        const original=!className&&looksLikePath?conversationFileLink(value,projectPath):null;
+        const path=original?generatedImages?.get(original)??original:null;
         if(!path)return <code className={className}>{children}</code>;
         const inProject=!!projectPath&&isWithinExplorerRoot(path,projectPath);
         return <code><a href={path} onClick={event=>{event.preventDefault();previewFile?.({path,rootPath:inProject?projectPath!:path.slice(0,path.lastIndexOf('/'))||'/',projectId:inProject?projectId:null,name:path.split('/').pop()||path});}}>{children}</a></code>;
@@ -154,11 +204,12 @@ export const ConversationMarkdown=memo(function ConversationMarkdown({content,me
       a:({href,children,title,node})=>{
         const previewFile=useConversationFilePreview();
         if(node?.children.some(child=>child.type==='element'&&child.tagName==='img'))return <>{children}</>;
-        const path=conversationFileLink(href,projectPath);
+        const original=conversationFileLink(href,projectPath);
+        const path=original?generatedImages?.get(original)??original:null;
         if(path){
           const inProject=!!projectPath&&isWithinExplorerRoot(path,projectPath);
           const rootPath=inProject?projectPath!:path.slice(0,path.lastIndexOf('/'))||'/';
-          return <a href={href} title={title||path} onClick={event=>{event.preventDefault();if(previewFile)previewFile({path,rootPath,projectId:inProject?projectId:null,name:path.split('/').pop()||path});else if(inProject)onOpenFile?.(path);}}>{children}</a>;
+          return <a href={path===original?href:path} title={title||path} onClick={event=>{event.preventDefault();if(previewFile)previewFile({path,rootPath,projectId:inProject?projectId:null,name:path.split('/').pop()||path});else if(inProject)onOpenFile?.(path);}}>{children}</a>;
         }
         if(href?.startsWith('#'))return <a href={href} onClick={event=>{
           const scope=event.currentTarget.closest('.session-chat-message, .session-chat-sourced-content');let fragment:string;try{fragment=decodeURIComponent(href.slice(1));}catch{return;}
@@ -169,9 +220,10 @@ export const ConversationMarkdown=memo(function ConversationMarkdown({content,me
         if(!/^(https?:|mailto:|tel:|\/\/)/i.test(href))return <span title="File path is outside the current project">{children} (<code>{href}</code>)</span>;
         return <a href={href} title={title} target="_blank" rel="noopener noreferrer">{children}</a>;
       },
-      img:({src,alt})=><MarkdownImage src={typeof src==='string'?src:undefined} alt={alt} root={projectPath} projectId={projectId}/>,
+      img:({src,alt,node})=>node?.properties.dataConversationImageHidden?null:
+        <MarkdownImage src={typeof src==='string'?src:undefined} alt={alt} root={projectPath} projectId={projectId}/>,
     };
-  },[messageId,projectPath,projectId,onOpenFile,onNavigate]);
+  },[messageId,projectPath,projectId,onOpenFile,onNavigate,generatedImages]);
   const inline=trailingKinds.has(blocks.at(-1)?.kind||'');
-  return <ConversationImagePreviewRoot><Streaming.Provider value={streaming}><ImagePaths.Provider value={{root:projectPath,projectId}}><div className="markdown-preview conversation-markdown">{blocks.map((block,index)=><MarkdownSegment key={block.key} source={block.source} offset={block.offset} components={components} kind={block.kind} footer={inline&&index===blocks.length-1?footer:undefined}/>)}{!inline&&footer&&<div className="conversation-footer-fallback">{footer}</div>}</div></ImagePaths.Provider></Streaming.Provider></ConversationImagePreviewRoot>;
+  return <ConversationImagePreviewRoot><Streaming.Provider value={streaming}><ImagePaths.Provider value={{root:projectPath,projectId,generatedImages}}><div className="markdown-preview conversation-markdown">{blocks.map((block,index)=><MarkdownSegment key={block.key} source={block.source} offset={block.offset} components={components} kind={block.kind} footer={inline&&index===blocks.length-1?footer:undefined}/>)}{!inline&&footer&&<div className="conversation-footer-fallback">{footer}</div>}</div></ImagePaths.Provider></Streaming.Provider></ConversationImagePreviewRoot>;
 });

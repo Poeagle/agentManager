@@ -8,6 +8,14 @@ import { decodeCodexText } from './text.js';
 import { codexCompactionSummaryBody } from './compaction.js';
 import { codexReasoningParts, codexReasoningText } from './reasoning.js';
 const MAX_RECORD = 512 * 1024;
+const MAX_IMAGE_RECORD = 16 * 1024 * 1024;
+
+function codexGeneratedImageRecord(header: string): boolean {
+    return /"type"\s*:\s*"event_msg"/.test(header)
+        && /"type"\s*:\s*"item_completed"/.test(header)
+        && /"type"\s*:\s*"Extension"/.test(header)
+        && /"kind"\s*:\s*"image_gen\.generation"/.test(header);
+}
 export function codexTurnBoundary(record: Buffer): {kind:'start'|'end';turnId:string} | null {
     if (record.length > MAX_RECORD || !/"type"\s*:\s*"(?:task_started|task_complete|turn_aborted|turn_context)"/.test(record.subarray(0,400).toString('utf8'))) return null;
     try {
@@ -34,7 +42,9 @@ export function codexHistoryReplacementIndexes(line: Buffer): number[] | null {
 export function codexRecordLimitWithCompaction(buffer: Buffer) {
     return /"type"\s*:\s*"compacted"/.test(buffer.subarray(0, 400).toString('utf8'))
         ? MAX_COMPACTED_RECORD
-        : codexRecordLimit(buffer);
+        : codexGeneratedImageRecord(buffer.subarray(0, 1024).toString('utf8'))
+            ? MAX_IMAGE_RECORD
+            : codexRecordLimit(buffer);
 }
 export function codexQuestionCall(record: Buffer) {
     if (record.length > MAX_RECORD || !/"name"\s*:\s*"request_user_input_async"/.test(record.subarray(0, 800).toString()))
@@ -52,7 +62,7 @@ export function codexQuestionCall(record: Buffer) {
         return null;
     }
 }
-export function parseCodexMessage(line: Buffer, questionCallId?: string, context?: {nativeId?: string | null; replacementIndex?: number}): AgentHistoryRecord | null {
+export function parseCodexMessage(line: Buffer, questionCallId?: string, context?: {nativeId?: string | null; replacementIndex?: number; generatedImageData?: boolean}): AgentHistoryRecord | null {
     if (line.length > codexRecordLimitWithCompaction(line))
         return null;
     if (typeof context?.replacementIndex === 'number') {
@@ -101,6 +111,33 @@ export function parseCodexMessage(line: Buffer, questionCallId?: string, context
         } catch {
             return null;
         }
+    }
+    if (codexGeneratedImageRecord(line.subarray(0, 1024).toString('utf8'))) {
+        try {
+            const entry = JSON.parse(line.toString('utf8'));
+            const payload = entry.payload, item = payload?.item;
+            if (entry.type !== 'event_msg' || payload?.type !== 'item_completed' ||
+                item?.type !== 'Extension' || item.kind !== 'image_gen.generation' || item.status !== 'completed' ||
+                typeof item.id !== 'string' || !item.id || item.id.length > 200 ||
+                typeof item.result !== 'string' || !item.result.startsWith('iVBORw0KGgo')) return null;
+            // Preview uses the bytes from the native event. The saved path
+            // identifies an existing image reference in the answer.
+            const sourcePath = typeof item.savedPath === 'string' && item.savedPath.length <= 4096 &&
+                /^\/[^\x00-\x1f]*\/generated_images\/[a-z0-9-]+\/[a-z0-9._-]+\.png$/i.test(item.savedPath)
+                ? item.savedPath as string : undefined;
+            return {
+                message: {role: 'assistant', phase: 'commentary', text: '', timestamp: typeof entry.timestamp === 'string' ? entry.timestamp : null},
+                itemId: item.id,
+                turnId: typeof payload.turn_id === 'string' && payload.turn_id !== context?.nativeId ? payload.turn_id : undefined,
+                recordType: 'generated_image',
+                imagePaths: [],
+                generatedImage: {
+                    name: sourcePath?.split('/').at(-1) ?? '生成的图片.png',
+                    ...(sourcePath ? {sourcePath} : {}),
+                    ...(context?.generatedImageData ? {pngBase64: item.result} : {}),
+                },
+            };
+        } catch { return null; }
     }
     let text = line.toString('utf8');
     if (line.length > MAX_RECORD)

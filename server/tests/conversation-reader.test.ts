@@ -1,5 +1,5 @@
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
-import {appendFileSync,mkdirSync,writeFileSync,renameSync} from 'fs';
+import {appendFileSync,mkdirSync,readFileSync,writeFileSync,renameSync} from 'fs';
 import {join} from 'path';
 import Fastify,{type FastifyInstance} from 'fastify';
 import websocket from '@fastify/websocket';
@@ -7,7 +7,8 @@ import {createTestDatabase} from './helpers/database.js';
 import {authHook,createSession,createUser} from '../src/auth.js';
 import {getDb} from '../src/db/index.js';
 import {agentRoutes} from '../src/routes/agent.js';
-import {conversationMessageId,readConversation} from '../src/services/conversation-reader.js';
+import {fileRoutes} from '../src/routes/files.js';
+import {conversationMessageId,readConversation,type ConversationMessage} from '../src/services/conversation-reader.js';
 import {projectAttachmentDirectory} from '../src/services/attachment-storage.js';
 import {nativeConversationInput,rememberConversationAttachments} from '../src/services/conversation-attachments.js';
 import {parseBriefContext,prepareBriefSend} from '../src/shared/conversation-brief.js';
@@ -25,10 +26,47 @@ beforeEach(async()=>{
   cookie=`agentmanager_session=${createSession(owner.id)}`;
   getDb().prepare("INSERT INTO projects(id,name,path,owner_id) VALUES ('p','Chat',?,?)").run(db.dir,owner.id);
   getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,codex_session_id,created_by_user_id) VALUES ('chat','p','Task','completed','session','codex',?,?)").run(id,owner.id);
-  app=Fastify();await app.register(websocket);app.addHook('onRequest',authHook);await app.register(agentRoutes,{prefix:'/api'});
+  app=Fastify();await app.register(websocket);app.addHook('onRequest',authHook);await app.register(agentRoutes,{prefix:'/api'});await app.register(fileRoutes,{prefix:'/api'});
 });
 afterEach(async()=>{await app.close();vi.unstubAllEnvs();cleanup();});
 describe('public conversation pages',()=>{
+  it('restores a completed Codex image from an incrementally written native extension', async () => {
+    const projectPath=join(dbDirPath,'image-project');
+    mkdirSync(projectPath);
+    vi.stubEnv('AGENTMANAGER_ATTACHMENTS_DIR',join(dbDirPath,'image-attachments'));
+    getDb().prepare("UPDATE projects SET path=? WHERE id='p'").run(projectPath);
+    const turn='generated-image-turn';
+    const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2uoAAAAASUVORK5CYII=','base64');
+    const sourcePath='/native/.codex/generated_images/thread/sample.png';
+    const imageItem={type:'Extension',kind:'image_gen.generation',id:'generated-item',status:'completed',
+      revisedPrompt:'x'.repeat(650*1024),result:png.toString('base64'),savedPath:sourcePath};
+    const extension=(item:typeof imageItem)=>line('event_msg',{type:'item_completed',turn_id:turn,item});
+    const event=extension(imageItem);
+    const getPage = async (query='') => (await app.inject({url:'/api/sessions/chat/conversation'+query,headers:{cookie}})).json<{messages:ConversationMessage[]}>();
+    writeFileSync(file,line('event_msg',{type:'task_started',turn_id:turn})+user('生成图片'));
+    const before=await getPage();
+    const cursor='?after='+before.messages.at(-1)!.id;
+    appendFileSync(file,event.slice(0,-1));
+    expect((await getPage(cursor)).messages).toEqual([]);
+    appendFileSync(file,'\n'+event+extension({...imageItem,id:'failed-image',status:'failed',revisedPrompt:''})+
+      line('response_item',{type:'custom_tool_call_output',output:[{type:'input_image',image_url:'data:image/png;base64,'+imageItem.result}]})+
+      final('图已生成'));
+    const page=await getPage(cursor);
+    const images=page.messages.filter(message=>message.generated_image);
+    expect(images).toHaveLength(1);
+    expect(images[0]).toMatchObject({id:conversationMessageId(turn,'assistant','generated-item'),turn_id:turn,
+      generated_image:{name:'sample.png',source_path:sourcePath}});
+    const path=images[0].generated_image!.path;
+    expect(readFileSync(path)).toEqual(png);
+    const previewUrl='/api/files/preview?project_id=p&path='+encodeURIComponent(path);
+    expect((await app.inject({url:previewUrl,headers:{cookie}})).rawPayload).toEqual(png);
+    const outsider=createUser({username:'image-outsider',password:'password1',role:'member'});
+    const outsiderCookie='agentmanager_session='+createSession(outsider.id);
+    expect((await app.inject({url:previewUrl,headers:{cookie:outsiderCookie}})).statusCode).toBe(403);
+    expect(page.messages.at(-1).text).toBe('图已生成');
+    expect(JSON.stringify(page)).not.toContain(png.toString('base64'));
+    expect((await getPage()).messages.filter(message=>message.generated_image)).toEqual(images);
+  });
   it('returns the initial public context with a recent page beyond the cold history window', async () => {
     const publicRules = '<environment_context>project runtime</environment_context>';
     const shared = '<octoally_shared_resources>\n说明可以显示。\n</octoally_shared_resources>';

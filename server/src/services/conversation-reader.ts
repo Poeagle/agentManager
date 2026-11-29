@@ -10,7 +10,7 @@ import {
   type PromptContextSession,
 } from "./prompt-context.js";
 import type { CliType } from "./session-identity.js";
-import { recoverConversationImageAttachments, type ConversationAttachment } from "./conversation-attachments.js";
+import { publishConversationGeneratedImage, recoverConversationImageAttachments, type ConversationAttachment } from "./conversation-attachments.js";
 import { sessionContextParts } from "../shared/conversation-context.js";
 
 import type { AgentStatistics as ConversationStatistics } from "./agents/types.js";
@@ -124,11 +124,12 @@ function publicMessage(
   kind: CliType,
   questionCallId?: string,
   projectionIndex?: number,
-  attachmentDigests?: boolean,
+  projectFiles?: boolean,
 ) {
   return getAgent(kind).history.file!.project(line, questionCallId, {
     replacementIndex: projectionIndex,
-    attachmentDigests,
+    attachmentDigests: projectFiles,
+    generatedImageData: projectFiles,
   });
 }
 
@@ -621,6 +622,7 @@ function dedupe(messages: IndexedMessage[]): IndexedMessage[] {
           message.role !== "assistant" ||
           message.recordType === "async_question" ||
           message.recordType === "reasoning" ||
+          message.recordType === "generated_image" ||
           message.phase === "error"
         )
           continue;
@@ -959,6 +961,11 @@ export async function readConversation(
             !!session.id && !!context.projectPath,
           );
           if (parsed) {
+            const image = parsed.generatedImage;
+            const generatedImagePath = image?.pngBase64 && context.projectPath
+              ? await publishConversationGeneratedImage(context.projectPath, image.pngBase64)
+              : undefined;
+            if (image && !generatedImagePath) continue;
             const restored = parsed.imageDigests && session.id && context.projectPath
               ? await recoverConversationImageAttachments(session.id, context.nativeId, item.id, context.projectPath, parsed.message.text, parsed.imageDigests)
               : undefined;
@@ -967,6 +974,10 @@ export async function readConversation(
               role: item.role,
               text: restored?.text ?? parsed.message.text,
               ...(restored ? { attachments: restored.attachments } : {}),
+              ...(image && generatedImagePath ? {generated_image:{
+                path: generatedImagePath, name: image.name,
+                ...(image.sourcePath ? {source_path: image.sourcePath} : {}),
+              }} : {}),
               timestamp: item.timestamp,
               turn_id: item.turn_id,
               ...(item.client_id ? { client_id: item.client_id } : {}),

@@ -365,6 +365,8 @@ export interface AgentMessage {
   sequence?: number;
   attachments?: ConversationAttachment[];
   image_paths?: string[];
+  /** Assistant image published in the session project's authorized file storage. */
+  generated_image?: { path: string; name: string; source_path?: string };
   async_questions?: AgentAsyncQuestion[];
   question_replies?: AgentQuestionReply[];
 }
@@ -566,6 +568,8 @@ export interface AgentHistoryRecord {
   asyncQuestions?: AgentMessage["async_questions"];
   questionReplies?: AgentMessage["question_replies"];
   imagePaths: string[];
+  /** Bounded media from a native artifact record, read only for the selected page. */
+  generatedImage?: { name: string; sourcePath?: string; pngBase64?: string };
   /** Native image checksums, used only to recover project-scoped upload references. */
   imageDigests?: string[];
   /** Provider-specific auxiliary record role retained for bounded indexing. */
@@ -583,7 +587,7 @@ export interface AgentFileHistoryPort {
   project(
     record: Buffer,
     questionCallId?: string,
-    context?: { nativeId?: string | null; replacementIndex?: number; attachmentDigests?: boolean },
+    context?: { nativeId?: string | null; replacementIndex?: number; attachmentDigests?: boolean; generatedImageData?: boolean },
   ): AgentHistoryRecord | null;
   /** Native log records that replace the preceding projected history. */
   replacementHistory?(record: Buffer): number[] | null;

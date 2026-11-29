@@ -90,3 +90,70 @@ await expect(chat.getByText('Ready for your next message',{exact:true})).toBeVis
   await expect(page.getByTitle('Codex 本轮已结束 · 等待输入').first()).toBeVisible({timeout:1500});expect(submitted).toHaveLength(1);
  }finally{if(sessionId)await page.request.delete(`/api/sessions/${sessionId}`).catch(()=>{});for(const client of wss.clients)client.terminate();await new Promise<void>(resolve=>wss.close(()=>resolve()));await new Promise<void>(resolve=>server.close(()=>resolve()));}
 });
+
+
+test('publishes generated Codex images during an active stream and after reload', async ({page}) => {
+ const root=join(process.cwd(),'.test-data/e2e'),require=createRequire(import.meta.url);
+ const {WebSocketServer}=require('../server/node_modules/ws'),Database=require('../server/node_modules/better-sqlite3');
+ const native='019ff001-2345-7345-8345-123456789abc',threadId=native;
+ const server=createServer(),wss=new WebSocketServer({server});
+ const emit=(method:string,params:unknown)=>{
+  for(const client of wss.clients)if(client.readyState===1)client.send(JSON.stringify({method,params}));
+ };
+ wss.on('connection',(socket:any)=>socket.on('message',(bytes:any)=>{
+  const request=JSON.parse(bytes);
+  if(!request.id||!request.method)return;
+  const result=request.method==='thread/read'?{thread:{status:{type:'idle'}}}
+   :request.method==='thread/turns/list'||request.method==='thread/queue/list'?{data:[]}:{};
+  socket.send(JSON.stringify({id:request.id,result}));
+ }));
+ await new Promise<void>(resolve=>server.listen(join(root,'codex.sock'),resolve));
+ let sessionId:string|undefined;
+ try {
+  const auth=await(await page.request.get('/api/auth/status')).json();
+  expect((await page.request.post(auth.needsSetup?'/api/auth/setup':'/api/auth/login',{data:{username:'e2e-admin',password:'test-password'}})).ok()).toBeTruthy();
+  const path=join(root,'generated-images-project'),logs=join(root,'home/.codex/sessions');
+  mkdirSync(path,{recursive:true});mkdirSync(logs,{recursive:true});
+  const log=join(logs,`rollout-${native}.jsonl`);
+  const record=(payload:unknown,type='event_msg')=>JSON.stringify({timestamp:new Date().toISOString(),type,payload})+'\n';
+  writeFileSync(log,record({type:'user_message',message:'生成图片'}));
+  const {project}=await(await page.request.post('/api/projects',{data:{name:'生图回归',path}})).json();
+  const {session}=await(await page.request.post('/api/sessions',{data:{project_id:project.id,project_path:path,mode:'terminal'}})).json();
+  sessionId=session.id;
+  const db=new Database(join(root,'agentmanager.db'));
+  try{db.prepare('UPDATE sessions SET cli_type=?,codex_session_id=? WHERE id=?').run('codex',native,session.id);}finally{db.close();}
+  await page.request.put('/api/settings',{data:{settings:{statusline_prompted:'true'}}});
+  await page.request.put('/api/user-state/app',{data:{value:{projectTabs:[{projectId:project.id,projectName:project.name}],activeTab:`project-${project.id}`}}});
+  await page.request.put(`/api/user-state/${encodeURIComponent(`project:${project.id}`)}`,{data:{value:{terminalInstances:[{id:session.id,label:'生图回归'}],activeTerminalId:session.id,explorerInstances:[],hiddenSessionIds:[]}}});
+  await page.goto('/');
+  const chat=page.getByRole('region',{name:'会话对话'}).filter({visible:true});
+  await expect(chat.getByText('生成图片',{exact:true})).toBeVisible();
+  await expect(chat.getByText('Event stream connected',{exact:true})).toBeVisible();
+  const imageTurn='image-turn', imageName='studio-preview.png';
+  const sourcePath=`/native/.codex/generated_images/thread/${imageName}`;
+  const png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9hZsEAAAAASUVORK5CYII=';
+  emit('turn/started',{threadId,turn:{id:imageTurn}});
+  appendFileSync(log,record({type:'task_started',turn_id:imageTurn})+
+   record({type:'item_completed',turn_id:imageTurn,item:{type:'Extension',kind:'image_gen.generation',id:'generated-image',status:'completed',savedPath:sourcePath,result:png}}));
+  const generated=chat.getByRole('img',{name:imageName,exact:true});
+  await expect(generated).toBeVisible();
+  await expect.poll(()=>generated.evaluate((img:HTMLImageElement)=>img.naturalWidth)).toBe(1);
+  const imageAnswer=`图片已生成。\n\n![重复预览](${sourcePath})\n\n[打开原图](${sourcePath})`;
+  emit('item/completed',{threadId,turnId:imageTurn,item:{type:'agentMessage',id:'image-answer',phase:'final',text:imageAnswer}});
+  emit('turn/completed',{threadId,turn:{id:imageTurn,status:'completed'}});
+  appendFileSync(log,record({type:'message',role:'assistant',id:'image-answer',phase:'final_answer',content:[{type:'output_text',text:imageAnswer}]},'response_item')+
+   record({type:'task_complete',turn_id:imageTurn,last_agent_message:imageAnswer}));
+  for (const replay of [false,true]) {
+    if (replay) await page.reload();
+    await expect(chat.getByText('图片已生成。',{exact:true})).toBeVisible();
+    await expect(generated).toHaveCount(1);
+    await expect(chat.getByRole('img',{name:'重复预览'})).toHaveCount(0);
+    await expect(chat.getByRole('link',{name:'打开原图'})).toHaveAttribute('href',/generated-image-[a-f0-9]+\.png$/);
+  }
+ } finally {
+  if(sessionId)await page.request.delete(`/api/sessions/${sessionId}`).catch(()=>{});
+  for(const client of wss.clients)client.terminate();
+  await new Promise<void>(resolve=>wss.close(()=>resolve()));
+  await new Promise<void>(resolve=>server.close(()=>resolve()));
+ }
+});

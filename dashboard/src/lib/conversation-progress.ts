@@ -45,7 +45,7 @@ type ConversationGroup={kind:'progress';id:string;messages:ConversationMessage[]
 
 export function isEmptyProgress(message:ConversationMessage) {
   return message.role==='assistant'&&message.phase==='commentary'&&message.presentation!=='compaction_summary'&&
-    !message.text.trim()&&!message.content_blocks?.length&&!message.async_questions?.length;
+    !message.generated_image&&!message.text.trim()&&!message.content_blocks?.length&&!message.async_questions?.length;
 }
 
 /** Use recorded Progress ownership when available. With older adapters,
@@ -66,7 +66,7 @@ export function groupConversationProgress(messages:TimelineMessage[]):Conversati
     // shared presentation rule applies after the platform strips tool data
     // from durable history, so do not require literal message text here.
     if(isEmptyProgress(message))continue;
-    const progressMessage=message.role==='assistant' && (message.phase==='commentary' || !message.phase && message.content_blocks?.length) && message.presentation!=='compaction_summary';
+    const progressMessage=message.role==='assistant' && !message.generated_image && (message.phase==='commentary' || !message.phase && message.content_blocks?.length) && message.presentation!=='compaction_summary';
     // Consecutive native retry notices in the same turn are updates to one
     // incident. Never infer a relationship across a turn or an intervening
     // message, and keep a different explicit error code as a separate error.

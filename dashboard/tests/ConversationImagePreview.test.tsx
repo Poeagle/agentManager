@@ -85,6 +85,16 @@ describe('conversation image preview',()=>{
       view.unmount();expect(revoke).toHaveBeenCalledTimes(2);
     }finally{preview.mockRestore();vi.unstubAllGlobals();}
   });
+  it('previews the same image once across paragraphs and keeps its links',async()=>{
+    const preview=vi.spyOn(api.files,'preview').mockRejectedValue(new Error('Forbidden'));
+    const content='[打开原图](./rain.png)\n\n![雨景](/project/rain.png)\n\n![重复](sandbox:/project/rain.png)\n\n- [再打开](/project/rain.png)';
+    render(<ConversationMarkdown content={content} messageId="m" projectPath="/project" projectId="p" onNavigate={()=>{}}/>);
+    await waitFor(()=>expect(preview).toHaveBeenCalledTimes(1));
+    expect(preview).toHaveBeenCalledWith('/project/rain.png',expect.any(AbortSignal),'p');
+    expect(screen.getByRole('link',{name:'打开原图'})).toBeVisible();
+    expect(screen.getByRole('link',{name:'再打开'})).toBeVisible();
+    expect(await screen.findByText('图片加载失败：雨景')).toBeVisible();
+  });
   it('does not create local previews for remote links, code blocks or existing Markdown images',()=>{
     const preview=vi.spyOn(api.files,'preview').mockRejectedValue(new Error('Forbidden'));
     try{

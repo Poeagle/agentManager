@@ -42,6 +42,7 @@ python3 scripts/platform_api.py capabilities
 |---|---|
 | 找可访问的项目 | `GET /api/projects`，或按已有项目 ID 调用 `GET /api/projects/:id`。 |
 | 查看会话状态 | 已有会话 ID 时读 `GET /api/sessions/:id/display`。需要定位会话时用 `GET /api/sessions`。协作标签的进展可直接用本 Skill 的 `read-tab`。 |
+| 查看会话中生成的图片 | 解析 `GET /api/sessions/:id/conversation` 的 `messages[].generated_image`。浏览器登录后，以对应项目 ID 和返回的 `path` 调用 `GET /api/files/preview?project_id=…&path=…`，`name` 用于显示。实时客户端从 `history` 帧取得同一条目。 |
 | 查看定时任务最近运行记录 | 已有任务 ID 时读 `GET /api/scheduled-tasks/:id/runs`。需要定位任务时用 `GET /api/scheduled-tasks`，可按 `project_id` 过滤。 |
 | 创建定时任务 | 按 `POST /api/scheduled-tasks` 的契约准备触发时间、目标会话和提示。仅在需要定位目标时查询项目或会话。 |
 | 查看平台设置、健康状态或权限 | 分别定位 `GET /api/settings`、`GET /api/health` 或 `GET /api/rbac/me`。`GET /api/health` 可直接查询。 |
