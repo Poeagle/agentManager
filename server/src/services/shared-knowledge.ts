@@ -16,6 +16,7 @@ type CurrentBody = { kind: KnowledgeKind; id: string; content: string };
 type Revision = Summary & Body & {
   revision: number; archived: boolean; proposal_id?: string; reason: string;
   operation?: KnowledgeChange['operation'];
+  conversation_started_at?: string;
   source: KnowledgeSource; published_by: string; published_at: string;
 };
 type Item = { kind: KnowledgeKind; id: string; versions: Revision[]; marks?: ChangeMarks };
@@ -260,7 +261,8 @@ function bodyMarks(before: string, after: string): KnowledgeMark[] {
 }
 
 function publicRevision(version: Revision) {
-  const { reference: _body, source: _source, published_by: _by, proposal_id: _proposal, reason: _reason, ...result } = version;
+  const { reference: _body, source: _source, published_by: _by, proposal_id: _proposal, reason: _reason,
+    conversation_started_at: _conversation, ...result } = version;
   return result;
 }
 
@@ -281,7 +283,7 @@ function skillDocument(id: string, description: string, content: string) {
   return `---\nname: ${id}\ndescription: ${JSON.stringify(description)}\n---\n\n${body}\n`;
 }
 
-export async function writeKnowledge(scope: KnowledgeScope, input: KnowledgeChange, source: KnowledgeSource) {
+export async function writeKnowledge(scope: KnowledgeScope, input: KnowledgeChange, source: KnowledgeSource, conversationStartedAt?: string) {
   if (!itemName.test(input.item_id)) throw new KnowledgeError(400, '条目标识无效');
   if (input.kind === 'skill' && input.item_id === 'agent-docs') throw new KnowledgeError(409, '平台内置 agent-docs 随代码发布更新');
   const id = createHash('sha256').update(JSON.stringify([source.user_id, input.request_id])).digest('hex').slice(0, 32);
@@ -328,7 +330,8 @@ export async function writeKnowledge(scope: KnowledgeScope, input: KnowledgeChan
       data.items.push(item);
     }
     const version: Revision = { ...summary, revision: input.base_revision + 1, archived: input.operation === 'archive', operation: input.operation,
-      reason: input.reason, source, published_at: new Date().toISOString(), published_by: source.user_id };
+      reason: input.reason, source, published_at: new Date().toISOString(), published_by: source.user_id,
+      ...(conversationStartedAt && { conversation_started_at: conversationStartedAt }) };
     item.versions.push(version);
     item.marks = marks;
     (data.changes ??= []).push({ id, fingerprint, revision: version.revision });
@@ -413,7 +416,7 @@ export async function getKnowledge(scope: KnowledgeScope, kind: KnowledgeKind, i
     if (!version || (revision !== undefined && revision !== version.revision) || (version.archived && !history && revision === undefined)) return null;
     const path = !version.archived || options.includeBodyPath ? await bodyPath(scope, kind, id) : undefined;
     const content = !version.archived && path ? await readText(path) : null;
-    const { reference: _body, ...details } = version;
+    const { reference: _body, conversation_started_at: _conversation, ...details } = version;
     return { item: { scope: scope.scope, kind, id, ...(history || revision !== undefined ? details : publicRevision(version)) }, content,
       ...(options.includeBodyPath ? { body_path: path } : {}), ...(history ? { history: [details] } : {}) };
   });
@@ -431,11 +434,15 @@ function newestTabChanges<T extends { published_at: string }>(changes: T[]) {
   return changes.sort((a, b) => b.published_at.localeCompare(a.published_at)).slice(0, tabUpdateLimit);
 }
 
-export async function listTabKnowledgeChanges(tabId: string, projectId: string) {
+export async function listTabKnowledgeChanges(tabId: string, projectId: string, conversationStartedAt: string) {
+  // Revisions saved before conversation scoping only have a publication timestamp.
+  const start = Date.parse(conversationStartedAt.includes(' ')
+    ? conversationStartedAt.replace(' ', 'T') + 'Z' : conversationStartedAt);
   const scopes: KnowledgeScope[] = [{ scope: 'project', projectId }, { scope: 'platform' }];
   const results = await Promise.all(scopes.map(scope => withCatalog(scope, async ({ items }) =>
     newestTabChanges(items.flatMap(item => item.versions
-      .filter(version => version.source.tab_id === tabId)
+      .filter(version => version.source.tab_id === tabId && (version.conversation_started_at
+        ? version.conversation_started_at === conversationStartedAt : Date.parse(version.published_at) >= start))
       .map(version => tabChange(scope, item, version)))))));
   return newestTabChanges(results.flat());
 }

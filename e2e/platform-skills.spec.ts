@@ -206,15 +206,17 @@ async function verifyKnowledgeCard(page: Page, client: 'claude' | 'codex') {
   const inputTime = new Date(Date.now() - 60_000).toISOString();
   const input = { id: 'knowledge-input', role: 'user', text: '请将验证结果保存到共享知识。', timestamp: inputTime };
   const reply = { id: 'knowledge-reply', role: 'assistant', text: '已完成验证。', phase: 'final', timestamp: inputTime };
+  let currentNativeId = nativeId;
+  let conversationMessages = [input, reply];
   let historyGate: Promise<void> | undefined;
   let includeHistory = true;
   await page.route(url => url.pathname === conversationPath, async route => {
     await historyGate;
     const query = new URL(route.request().url()).searchParams;
     await route.fulfill({ json: {
-      messages: includeHistory && !query.has('after') ? [input, reply] : [],
-      statistics: [], has_more: false, reset: false, available: true, generation: 'knowledge-browser-fixture',
-      native_id: nativeId, session_active: true, session_status: 'running', runtime: { state: 'idle' }, interaction: null,
+      messages: includeHistory && !query.has('after') ? conversationMessages : [],
+      statistics: [], has_more: false, reset: false, available: true, generation: currentNativeId,
+      native_id: currentNativeId, session_active: true, session_status: 'running', runtime: { state: 'idle' }, interaction: null,
     } });
   });
   const changePath = `/api/knowledge/tabs/${tabId}/changes`;
@@ -349,6 +351,41 @@ async function verifyKnowledgeCard(page: Page, client: 'claude' | 'codex') {
   await expect(chat.locator('.session-chat-empty')).toContainText('还没有对话记录。');
   await expect(cards).toHaveCount(0);
   await page.setViewportSize({ width: 1280, height: 720 });
+
+  includeHistory = true;
+  await page.route(url => url.pathname === `/api/sessions/${tabId}/controls`, async route => {
+    const response = await route.fetch();
+    const controls = await response.json();
+    await route.fulfill({ response, json: { ...controls, supports_fresh_model: false,
+      can_edit_features: { ...controls.can_edit_features, newConversation: true },
+    } });
+  });
+  await page.reload();
+  await expect(createdSkill).toBeVisible();
+  const freshInput = { id: 'fresh-input', role: 'user', text: '验证新会话只显示自己的知识更新。', timestamp: '' };
+  await page.route(`**/api/sessions/${tabId}/new-conversation`, async route => {
+    currentNativeId = randomUUID();
+    conversationMessages = [{ ...freshInput, timestamp: new Date().toISOString() }];
+    const database = new Database(dbPath);
+    try {
+      database.prepare(`UPDATE sessions SET native_session_id=?,claude_session_id=?,created_at=strftime('%Y-%m-%d %H:%M:%f','now')
+        WHERE id=?`).run(currentNativeId, client === 'claude' ? currentNativeId : null, tabId);
+      const session = database.prepare('SELECT * FROM sessions WHERE id=?').get(tabId);
+      await route.fulfill({ json: { ok: true, session } });
+    } finally { database.close(); }
+  });
+  await page.getByRole('button', { name: '新开', exact: true }).click();
+  await page.getByRole('button', { name: '停止旧会话并新开' }).click();
+  await expect(chat.getByText(freshInput.text, { exact: true })).toBeVisible();
+  await expect(cards).toHaveCount(0);
+  expect((await (await page.request.get(changePath)).json()).changes).toEqual([]);
+  await write('memory', 'fresh-viewport', '新会话视口约定', currentBody);
+  const freshCard = cards.getByRole('button', { name: '已创建记忆 · 新会话视口约定', exact: true });
+  await expect(freshCard).toBeVisible();
+  await page.reload();
+  await expect(freshCard).toBeVisible();
+  await expect(cards.getByRole('button')).toHaveCount(1);
+
   await page.getByTitle('Skills', { exact: true }).click();
   const skillRow = page.getByRole('table', { name: 'Skills', exact: true }).getByRole('row', { name: /项目共享 Skills.*焦点回归流程/ });
   await expect(skillRow.locator('time')).toBeVisible();

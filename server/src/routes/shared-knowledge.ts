@@ -8,7 +8,7 @@ import { userHasPermission } from '../services/rbac.js';
 import { readTabConversationMemory } from '../services/tab-conversation-memory.js';
 import { broadcastEphemeral } from '../services/event-store.js';
 import { agentDocsTabAccessible } from '../services/agent-docs.js';
-import { getSession } from '../services/session-manager.js';
+import { getSession, type Session } from '../services/session-manager.js';
 import { readSharedSkillPackage } from '../services/platform-skills.js';
 import { sendSkillPackageResult } from './skills.js';
 
@@ -78,13 +78,13 @@ export const sharedKnowledgeRoutes: FastifyPluginAsync = async app => {
     if (!session?.project_id || session.created_by_user_id !== req.user!.id || !agentDocsTabAccessible(session)) {
       throw new KnowledgeError(404, '标签页不可访问');
     }
-    return { id: session.id, projectId: session.project_id };
+    return { id: session.id, projectId: session.project_id, conversationStartedAt: session.created_at };
   }
 
   app.get('/knowledge/tabs/:tabId/changes', (req, reply) => respond(reply, async () => {
     const { tabId } = parse(z.object({ tabId: safeId }), req.params);
     const tab = sourceTab(req, tabId);
-    return { changes: await listTabKnowledgeChanges(tab.id, tab.projectId) };
+    return { changes: await listTabKnowledgeChanges(tab.id, tab.projectId, tab.conversationStartedAt) };
   }));
 
   app.get('/knowledge/tabs/:tabId/changes/:scope/:kind/:id/:revision', (req, reply) => respond(reply, async () => {
@@ -177,7 +177,7 @@ export const sharedKnowledgeRoutes: FastifyPluginAsync = async app => {
   }));
 };
 
-type SourceScope = { userId: string; projectId: string; source: { id: string } };
+type SourceScope = { userId: string; projectId: string; source: Pick<Session, 'id' | 'created_at'> };
 
 export function registerAgentKnowledgeRoutes(app: FastifyInstance, scopeFor: (req: FastifyRequest) => SourceScope) {
   app.get('/knowledge', (req, reply) => respond(reply, async () => {
@@ -208,7 +208,7 @@ export function registerAgentKnowledgeRoutes(app: FastifyInstance, scopeFor: (re
     const target: KnowledgeScope = scope === 'project' ? { scope, projectId } : { scope };
     const item = await writeKnowledge(target, input satisfies KnowledgeChange, {
       user_id: userId, project_id: projectId, tab_id: source.id, ...(message_id ? { message_id } : {}),
-    });
+    }, source.created_at);
     broadcastEphemeral({ type: 'knowledge.changed', session_id: source.id, project_id: projectId, data: { user_id: userId } });
     return { item };
   }));

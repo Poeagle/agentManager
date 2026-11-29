@@ -16,9 +16,11 @@ import Fastify from 'fastify';
 import * as claudeArchive from '../src/services/agents/claude/archive.js';
 import {sessionRoutes} from '../src/routes/sessions.js';
 import {agentDocsRoutes} from '../src/routes/agent-docs.js';
+import {sharedKnowledgeRoutes} from '../src/routes/shared-knowledge.js';
 import {agentDocsLaunch} from '../src/services/agent-docs.js';
 import {CONVERSATION_HISTORY_HINT} from '../src/shared/conversation-brief.js';
 import {listTabConversationMemory} from '../src/services/tab-conversation-memory.js';
+import {writeKnowledge} from '../src/services/shared-knowledge.js';
 import {NotificationObserver} from '../src/services/notification-observer.js';
 import type {AgentStreamFrame} from '../src/services/agents/events.js';
 import {getDb} from '../src/db/index.js';
@@ -81,6 +83,64 @@ describe('fresh conversation in the same tab',()=>{
    }
    if (operation === 'reload') expect(configureStreamingPlatformSkills).toHaveBeenCalledWith(native,expect.stringContaining(identity));
   } finally { runtime.mockRestore(); }
+ });
+ it.each([
+  ['codex','new'], ['codex','brief'], ['claude','new'], ['claude','brief'],
+ ] as const)('scopes %s knowledge cards to the conversation after %s', async (agent, operation) => {
+  const user = createUser({username:'knowledge-owner',password:'password1',role:'admin'});
+  getDb().prepare("UPDATE sessions SET cli_type=?,codex_session_id=?,claude_session_id=?,created_by_user_id=? WHERE id='new-test'")
+   .run(agent,agent==='codex'?native:null,agent==='claude'?native:null,user.id);
+  const adapter = getAgent(agent);
+  vi.spyOn(adapter.runtime,'read').mockResolvedValue({state:'idle'} as any);
+  if (agent === 'claude') {
+   vi.spyOn(claudeArchive,'resolveClaudeDir').mockReturnValue(historyDir);
+   vi.spyOn(adapter.lifecycle,'preflight').mockResolvedValue(null);
+   vi.spyOn(adapter.lifecycle,'prepareFresh').mockResolvedValue(defaultFresh);
+   vi.spyOn(adapter.launch,'prepare').mockResolvedValue({nativeId:defaultFresh});
+   vi.spyOn(adapter.stream,'observe').mockReturnValue(Object.assign(()=>{}, {respond:()=>{}}));
+   writeFileSync(join(historyDir,`${native}.jsonl`),'{}\n');
+  } else {
+   writeFileSync(rollout(native),'{}\n');
+  }
+  const app = Fastify();
+  app.addHook('onRequest',authHook);
+  await app.register(agentDocsRoutes,{prefix:'/api'});
+  await app.register(sharedKnowledgeRoutes,{prefix:'/api'});
+  const headers = {cookie:`agentmanager_session=${createAuthSession(user.id)}`};
+  const authorization = 'Bearer ' + agentDocsLaunch(getSession('new-test')!)!.environment.AGENT_MANAGER_COLLABORATION_SESSION;
+  const cardPath = '/api/knowledge/tabs/new-test/changes';
+  const cards = async () => (await app.inject({url:cardPath,headers})).json().changes;
+  const write = async (kind: 'memory' | 'skill', item_id: string) => app.inject({method:'POST',
+   url:'/api/agent-docs/knowledge/project/revisions',headers:{authorization},payload:{
+    operation:'write',kind,item_id,request_id:item_id,base_revision:0,title:item_id,
+    description:'Knowledge card fixture',reason:'Verified in isolation',content:'Knowledge body.',
+   }});
+  try {
+   expect((await write('memory','old-memory')).statusCode).toBe(200);
+   expect((await write('skill','old-skill')).statusCode).toBe(200);
+   await writeKnowledge({scope:'platform'},{
+    operation:'write',kind:'memory',item_id:'legacy-memory',base_revision:0,request_id:'legacy-memory',
+    title:'Legacy memory',description:'Revision saved before conversation scoping',reason:'Compatibility fixture',
+    content:'Existing platform knowledge.',keywords:[],startup:false,
+   },{user_id:user.id,project_id:'new-project',tab_id:'new-test'});
+   expect(await cards()).toEqual(expect.arrayContaining([
+    expect.objectContaining({id:'old-memory'}), expect.objectContaining({id:'old-skill'}),
+    expect.objectContaining({id:'legacy-memory',scope:'platform'}),
+   ]));
+   const result = await newSessionConversation('new-test',undefined,undefined,native,undefined,{preserveHistory:operation==='brief'});
+   expect(result.ok).toBe(true);
+   expect(await cards()).toEqual([]);
+   expect((await write('memory','old-memory')).statusCode).toBe(200);
+   expect((await write('skill','new-skill')).statusCode).toBe(200);
+   expect(await cards()).toEqual([expect.objectContaining({id:'new-skill'})]);
+   const shared = await app.inject({url:'/api/knowledge?project_id=new-project',headers});
+   expect(shared.json().items).toEqual(expect.arrayContaining([
+    expect.objectContaining({id:'old-memory'}), expect.objectContaining({id:'old-skill'}),
+   ]));
+  } finally {
+   await app.close();
+   vi.restoreAllMocks();
+  }
  });
  it('rejects a stale native identity before touching the current conversation',async()=>{
   const result=await newSessionConversation('new-test',undefined,undefined,'replaced-native');
