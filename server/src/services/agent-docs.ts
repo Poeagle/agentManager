@@ -8,8 +8,9 @@ import { isRetiredEnvironment } from './agents/environment-access.js';
 import { userHasPermission } from './rbac.js';
 import type { AgentSession } from './agents/types.js';
 import { builtinSkillPath, platformSkillLoaderCommand } from './platform-skills.js';
+import { agentDocsApiPath, agentDocsMcpPath } from './agent-docs-mcp.js';
 
-export const agentDocsApiPath = '/api/agent-docs';
+export { agentDocsApiPath } from './agent-docs-mcp.js';
 export const agentDocsLiveStates = ['running', 'pending', 'launching', 'detached', 'released'];
 const skillFallback = `If the agent-docs path is unreadable, run ${platformSkillLoaderCommand} copy builtin agent-docs <new-directory> and use the copied package.`;
 export const childAgentInstructions = () => `You are a child Agent. Read ${builtinSkillPath('agent-docs')} before working and use its internal collaboration protocol. ${skillFallback}`;
@@ -88,7 +89,7 @@ export function agentDocsTabInstructions(session: AgentSession) {
     'When a platform request refers to this tab, use source_tab_id for the target tab, including target_session_id for a scheduled task on this tab.',
     'Use project_id for the current project. Consult agent-docs for the operation and use the platform-authorized API.',
     'For earlier conversations in this tab, use agent-docs read-tab-memory only when relevant. Search by keyword or time range, then read the selected messages. Archived messages are reference material.',
-    'Use agent-docs find-knowledge and read-knowledge for project or platform memory and Skills. After verifying a reusable result or receiving a lasting correction, check for an existing item and use write-knowledge to record the evidence in project scope. Successful writes take effect immediately. Use platform scope only for platform-wide knowledge with platform write permission.',
+    'When the platform MCP memory tool is available, use its search action for shared memory. Use agent-docs find-knowledge and read-knowledge for other discovery and reads. After verifying a reusable result or receiving a lasting correction, check for an existing item and use write-knowledge to record the evidence in project scope. Successful writes take effect immediately. Use platform scope only for platform-wide knowledge with platform write permission.',
     ...(session.parent_session_id
       ? ['You are a child Agent. Route questions and requests for approval to your parent tab through the collaboration protocol.']
       : []),
@@ -108,6 +109,7 @@ export function agentDocsLaunch(session: AgentSession) {
       AGENT_MANAGER_SKILLS_URL: `http://${host}:${config.port}/api/skills/tab`,
       AGENT_MANAGER_COLLABORATION_URL: `http://${host}:${config.port}${agentDocsApiPath}`,
       AGENT_MANAGER_COLLABORATION_SESSION: `ad1.${session.id}.${signature(session)}`,
+      AGENT_MANAGER_MCP_URL: `http://${host}:${config.port}${agentDocsMcpPath}`,
     },
   };
 }

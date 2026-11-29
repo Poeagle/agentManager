@@ -19,6 +19,7 @@ import {activityResultPreview,conversationActivity,type ConversationActivity} fr
 import {nativeUsageFrame} from '../../conversation-usage.js';
 import {codexMessagePhase} from './text.js';
 import {CODEX_REASONING_LIMIT,CODEX_REASONING_PARTS,codexReasoningParts,codexReasoningText} from './reasoning.js';
+import {codexPlatformToolConfig} from './commands.js';
 import {getDb} from '../../../db/index.js';
 import {setLiveCodexRuntime,clearLiveCodexRuntime,rememberLiveCodexInput,liveCodexInput,rememberCodexQuestionReply,syncQueuedCodexQuestionReplies} from './runtime-signals.js';
 import type {CodexState} from './runtime.js';
@@ -111,7 +112,7 @@ export async function createStreamingCodexThread(cwd:string,task:string,sharedIn
   return withCodexConnection(async request=>{
     if (!preference) await (await import('./controls.js')).assertCodexLaunchModel(request);
     const config={...preference?{model_reasoning_effort:preference.effort}:{},
-      ...toolEnvironment?{shell_environment_policy:{set:toolEnvironment}}:{}};
+      ...codexPlatformToolConfig(toolEnvironment)};
     const developerInstructions=[sharedInstructions,toolInstructions].filter(Boolean).join('\n\n');
     const result=await request('thread/start',{cwd,approvalPolicy:'never',sandbox:'danger-full-access',...(developerInstructions?{developerInstructions}:{}),
       ...Object.keys(config).length?{config}:{},

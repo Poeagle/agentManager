@@ -3,6 +3,7 @@ import {runInCodexEngine,engineForProvider,currentCodexEngine,type CodexEngine} 
 import {validateModelPreference,readCodexModels} from './controls.js';
 import type {ModelPreference} from '../types.js';
 import {withCodexConnection,rememberStreamingSharedResources,persistIdleCodexThread,injectCodexPlatformSkills,invalidateCodexPlatformSkills} from './stream.js';
+import {codexPlatformToolConfig} from './commands.js';
 
 /** Native RPCs only: no PTY keystrokes and no synthetic model turn. */
 export async function compactCodexConversation(threadId:string) {
@@ -52,7 +53,7 @@ export async function prepareFreshCodexConversation(threadId:string,cwd:string,s
       ...(developerInstructions?{developerInstructions}:{}),
       approvalPolicy:settings.approvalPolicy,sandbox,...settings.approvalsReviewer?{approvalsReviewer:settings.approvalsReviewer}:{},...serviceTier?{serviceTier}:{},
       ...(settings.runtimeWorkspaceRoots?{runtimeWorkspaceRoots:settings.runtimeWorkspaceRoots}:{}),
-      config:{...toolEnvironment?{shell_environment_policy:{set:toolEnvironment}}:{},...((chosen?.effort||current.thread.reasoningEffort)?{model_reasoning_effort:chosen?.effort||current.thread.reasoningEffort}:{}),
+      config:{...codexPlatformToolConfig(toolEnvironment),...((chosen?.effort||current.thread.reasoningEffort)?{model_reasoning_effort:chosen?.effort||current.thread.reasoningEffort}:{}),
         ...(sandbox==='workspace-write'?{sandbox_workspace_write:{writable_roots:settings.sandbox.writableRoots||[],network_access:settings.sandbox.networkAccess===true,exclude_tmpdir_env_var:settings.sandbox.excludeTmpdirEnvVar===true,exclude_slash_tmp:settings.sandbox.excludeSlashTmp===true}}:{})},
     });
     const id=result.thread?.id;

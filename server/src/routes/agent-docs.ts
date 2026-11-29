@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { findUserById, userCanUseToolForProject } from '../auth.js';
 import { getDb } from '../db/index.js';
 import { agentDocsAllowed, agentDocsTabAccessible, childAgentInstructions, authenticatedPlatformTab, withAgentDocsCreation, withAgentDocsHandoff } from '../services/agent-docs.js';
+import { agentDocsMcpPath } from '../services/agent-docs-mcp.js';
 import type { NotificationInput, NotificationSession } from '../services/notifications.js';
 import { agentDocsBatchLimits, agentDocsBatchScheduler, agentDocsBatchSnapshot, getAgentDocsBatch,
   initAgentDocsBatches, openAgentDocsBatch, rebindActiveAgentDocsBatches, reserveAgentDocsBatch, sealAgentDocsBatch, type AgentDocsBatch } from '../services/agent-docs-batches.js';
@@ -27,6 +28,7 @@ import { buildAgentDocsApiSearch } from '../services/agent-docs-api-search.js';
 import { effectivePermissions } from '../services/rbac.js';
 import { listTabConversationMemory, readTabConversationMemory, tabMemoryLimits, TabMemoryRegexError } from '../services/tab-conversation-memory.js';
 import { registerAgentKnowledgeRoutes } from './shared-knowledge.js';
+import { registerAgentDocsMcp } from './agent-docs-mcp.js';
 
 const LIMITS = { page_size: 50, targets: 8, pending_submissions: 20, message_bytes: 48 * 1024,
   operation_retention_seconds: 7 * 24 * 60 * 60, retained_children: 500, ...agentDocsBatchLimits };
@@ -530,13 +532,16 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
     scoped.addHook('onRequest', async (req, reply) => {
       const scope = scopeFor(req);
       if (!scope) return reply.code(401).send({ error: 'Agent 协作凭据无效' });
-      if (req.method === 'POST' && !agentDocsAllowed(scope.source, 'write')) return reply.code(403).send({ error: 'Agent 协作写权限不足' });
+      if (req.method === 'POST' && req.routeOptions.url !== agentDocsMcpPath && !agentDocsAllowed(scope.source, 'write')) {
+        return reply.code(403).send({ error: 'Agent 协作写权限不足' });
+      }
       reply.header('Cache-Control', 'private, no-store');
       scopes.set(req, scope);
     });
     const scopes = new WeakMap<FastifyRequest, Scope>();
     const readScope = (req: FastifyRequest) => scopes.get(req)!;
     registerAgentKnowledgeRoutes(scoped, readScope);
+    registerAgentDocsMcp(scoped, req => readScope(req).projectId);
     let apiSearch: ReturnType<typeof buildAgentDocsApiSearch>;
     scoped.addHook('onReady', async () => { apiSearch = buildAgentDocsApiSearch(scoped); });
 

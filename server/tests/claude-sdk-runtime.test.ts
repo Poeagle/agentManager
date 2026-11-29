@@ -30,14 +30,18 @@ const stream=(event:any)=>({type:'stream_event',uuid:`019ff001-1212-7212-8212-${
 afterEach(()=>{releaseClaudeRuntime(session);sdk.queries=[];sdk.messages=[];sdk.interrupts=0;sdk.launchError=undefined;uuid=0;vi.unstubAllEnvs();});
 
 describe('Claude Agent SDK runtime',()=>{
-  it('passes a tab credential only through the SDK process environment',async()=>{
+  it('binds platform MCP to the managed SDK session without adding credentials to its prompt',async()=>{
     const runtime=ensureClaudeRuntime(session,'/tmp','Discover agent-docs on demand',undefined,false,null,{
       AGENT_MANAGER_COLLABORATION_URL:'http://127.0.0.1:1/api/agent-docs',
       AGENT_MANAGER_COLLABORATION_SESSION:'private-fixture',
+      AGENT_MANAGER_MCP_URL:'http://127.0.0.1:1/api/agent-docs/mcp',
     });
     await runtime.submit('normal task');
     await vi.waitFor(()=>expect(sdk.queries).toHaveLength(1));
     expect(sdk.queries[0].options.env.AGENT_MANAGER_COLLABORATION_SESSION).toBe('private-fixture');
+    expect(sdk.queries[0].options.mcpServers).toEqual({ agent_manager: {
+      type:'http', url:'http://127.0.0.1:1/api/agent-docs/mcp', headers:{Authorization:'Bearer private-fixture'}, alwaysLoad:true,
+    } });
     expect(JSON.stringify(sdk.queries[0].options.systemPrompt)).not.toContain('private-fixture');
     expect(sdk.queries[0].options.systemPrompt.append).toContain('agent-docs');
   });
@@ -49,6 +53,7 @@ describe('Claude Agent SDK runtime',()=>{
     await runtime.submit('first prompt');
     await vi.waitFor(() => expect(runtime.runtime().state).toBe('idle'));
     expect(sdk.queries[0].options.additionalDirectories).toEqual([builtin]);
+    expect(sdk.queries[0].options).not.toHaveProperty('mcpServers');
     ensureClaudeRuntime(session, '/tmp', undefined, undefined, true, null, undefined, [builtin, personal]);
     await runtime.submit('what skills can I use?');
     await vi.waitFor(() => expect(runtime.runtime().state).toBe('idle'));

@@ -43,12 +43,17 @@ describe('native Codex conversation streaming',()=>{
   it('passes only the new thread shell its tab credential and retains model settings',async()=>{
     await createStreamingCodexThread('/project','initial','Discover agent-docs',{model:'chosen',effort:'high'},undefined,{
       AGENT_MANAGER_COLLABORATION_SESSION:'private-fixture',
+      AGENT_MANAGER_MCP_URL:'http://127.0.0.1:1/api/agent-docs/mcp',
     });
     const started=requestParams.find(entry=>entry.method==='thread/start')!.params;
     expect(started).toMatchObject({developerInstructions:'Discover agent-docs',config:{
       model_reasoning_effort:'high',shell_environment_policy:{set:{AGENT_MANAGER_COLLABORATION_SESSION:'private-fixture'}},
+      'mcp_servers.agent_manager': {url:'http://127.0.0.1:1/api/agent-docs/mcp',http_headers:{Authorization:'Bearer private-fixture'}},
     }});
     expect(JSON.stringify(submissions)).not.toContain('private-fixture');
+    await createStreamingCodexThread('/project','unbound',undefined,{model:'chosen'});
+    const unbound=requestParams.filter(entry=>entry.method==='thread/start').at(-1)!.params;
+    expect(unbound.config).not.toHaveProperty(['mcp_servers.agent_manager']);
   });
   it('streams bounded tool previews with their progress boundary, without inserting tool output into messages',async()=>{
     stop=observeCodexConversation('thread',frame=>frames.push(frame));

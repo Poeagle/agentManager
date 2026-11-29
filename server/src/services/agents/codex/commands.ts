@@ -1,5 +1,16 @@
 import { shellSingleQuote } from '../shell.js';
+import { agentDocsMcpConnection } from '../../agent-docs-mcp.js';
 import type { AgentCommandOptions } from '../types.js';
+
+export function codexPlatformToolConfig(environment?: Record<string, string>) {
+    if (!environment) return {};
+    const mcp = agentDocsMcpConnection(environment);
+    return {
+        shell_environment_policy: { set: environment },
+        // Keep the server override on this thread, even when the daemon is shared.
+        ...(mcp && { 'mcp_servers.agent_manager': { url: mcp.url, http_headers: mcp.headers } }),
+    };
+}
 function codexTransport(command: string, socket?: string | null): string {
     const remote = socket && !/(?:^|\s)--remote(?:\s|=)/.test(command) ? ` --remote ${shellSingleQuote(`unix://${socket}`)}` : '';
     // Embedded TUI shares the user daemon: changing its feature flags blocks startup.

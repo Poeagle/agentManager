@@ -6,6 +6,8 @@ import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
+import { Client as McpClient } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { authHook, createSession, createUser, sessionCookieName, setProjectToolAccess } from '../src/auth.js';
@@ -88,6 +90,55 @@ async function testApp() {
   await app.register(userRoutes, { prefix: '/api' });
   return app.ready();
 }
+
+it('serves read-only MCP with the same search results and live project permissions as the tab API', async () => {
+  const reader = createUser({ username: 'mcp-reader', password: 'isolated-password' }).id;
+  setProjectToolAccess({ projectId: 'p', userId: reader, canSession: true, canTerminal: false,
+    sessionClients: ['claude'], grantedBy: owner });
+  getDb().prepare("INSERT INTO rbac_roles(id,name) VALUES ('mcp-reader','MCP reader')").run();
+  setRoleGrants('mcp-reader', { agent_api: 'read' });
+  setUserRoles(reader, ['mcp-reader']);
+  tab('mcp-reader-tab', reader);
+  const payload = { operation: 'write', item_id: 'fixture-rule', kind: 'memory', base_revision: 0,
+    request_id: 'memory-fixture', reason: 'isolated fixture', title: '检索项目约定',
+    description: 'Scoped memory fixture.', keywords: ['推送'], content: 'Use the project account.' };
+  for (const id of ['dev-one', 'different-project']) {
+    const written = await app.inject({ method: 'POST', url: `${base}/knowledge/project/revisions`,
+      headers: header(id), payload: id === 'dev-one' ? payload : { ...payload, item_id: 'other-project-rule' } });
+    expect(written.statusCode).toBe(200);
+  }
+  const address = await app.listen({ host: '127.0.0.1', port: 0 });
+  const url = new URL(`${address}${base}/mcp`);
+  const clients: McpClient[] = [];
+  const connect = async (id: string) => {
+    const client = new McpClient({ name: 'memory-fixture', version: '1' });
+    clients.push(client);
+    await client.connect(new StreamableHTTPClientTransport(url, { requestInit: { headers: header(id) } }));
+    return client;
+  };
+  const search = { name: 'memory', arguments: { action: 'search', query: '推送', scope: 'project' } };
+  try {
+    const [first, second] = await Promise.all([connect('mcp-reader-tab'), connect('different-project')]);
+    expect((await first.listTools()).tools.map(tool => tool.name)).toEqual(['memory']);
+    const expected = await app.inject({ url: `${base}/knowledge`, headers: header('mcp-reader-tab'),
+      query: { kind: 'memory', scope: 'project', q: '推送' } });
+    expect(expected.statusCode).toBe(200);
+    expect(expected.json().items).toEqual([expect.objectContaining({ id: 'fixture-rule' })]);
+    expect((await first.callTool(search)).structuredContent).toEqual(expected.json());
+    expect((await second.callTool(search)).structuredContent).toEqual({ items: [expect.objectContaining({ id: 'other-project-rule' })] });
+    expect((await first.callTool({ ...search, arguments: { ...search.arguments, project_id: 'q' } })).isError).toBe(true);
+    expect((await first.callTool({ ...search, arguments: { action: 'write' } })).isError).toBe(true);
+    expect((await app.inject({ url: `${base}/apis`, headers: header('mcp-reader-tab'),
+      query: { endpoint_id: `POST ${base}/mcp` } })).statusCode).toBe(200);
+    expect((await app.inject({ method: 'POST', url: `${base}/mcp`, payload: {} })).statusCode).toBe(401);
+    expect((await app.inject({ method: 'POST', url: `${base}/mcp`, payload: {},
+      headers: { ...header('dev-one'), origin: 'https://example.invalid' } })).statusCode).toBe(403);
+    setRoleGrants('mcp-reader', {});
+    await expect(first.callTool(search)).rejects.toMatchObject({ code: 401 });
+  } finally {
+    await Promise.all(clients.map(client => client.close()));
+  }
+});
 
 it('writes project and platform knowledge immediately and exposes the source tab’s saved diffs', async () => {
   const member = createUser({ username: 'learner', password: 'isolated-password' }).id;

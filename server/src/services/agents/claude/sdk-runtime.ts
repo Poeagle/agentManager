@@ -10,6 +10,7 @@ import { extname } from "path";
 import { randomUUID } from "crypto";
 import { AgentQueueOccupiedError, AgentSubmissionError } from "../submission.js";
 import { conversationMessageId } from "../../conversation-reader.js";
+import { agentDocsMcpConnection } from "../../agent-docs-mcp.js";
 import {
   formatConversationInput,
   type ConversationAttachment,
@@ -1216,6 +1217,7 @@ class ClaudeRuntime {
             model,
           )
         : undefined;
+      const platformMcp = agentDocsMcpConnection(this.platformToolEnvironment);
       const options: Options = {
         cwd: this.cwd,
         includePartialMessages: true,
@@ -1225,6 +1227,7 @@ class ClaudeRuntime {
         settingSources: ["user", "project", "local"],
         ...(this.skillDirectories?.length ? { additionalDirectories: this.skillDirectories } : {}),
         tools: { type: "preset", preset: "claude_code" },
+        ...(platformMcp && { mcpServers: { agent_manager: { type: "http", ...platformMcp, alwaysLoad: true } } }),
         persistSession: true,
         ...(providerEnvironment || this.platformToolEnvironment
           ? { env: { ...(providerEnvironment || process.env), ...this.platformToolEnvironment } }

@@ -117,7 +117,7 @@ export function validateExecuteRequest(value: unknown): { ok: true; request: Val
 export function getAgentApiContract() {
   return {
     name: 'AgentManager Agent API',
-    version:'3.56.0',
+    version:'3.57.0',
     updatedAt:'2026-11-29',
     scope: 'Supported external automation API for authentication, project discovery and management, session lifecycle/control, scheduled tasks, agent quota reads, and configured prompt enhancement. Internal dashboard, administration, filesystem, Git, settings, and UI-state routes are intentionally outside this contract.',
     description: 'Authenticated automation API for permitted AgentManager projects, sessions, scheduled tasks, and configured prompt enhancement. This response is the single source of truth used by the dashboard guide and its copyable prompt.',
@@ -576,6 +576,11 @@ export function getAgentApiContract() {
         description: 'Read the selected authorized Codex Engine model catalog for a permitted project.',
       },
       {category:'Agent Docs',method:'GET',path:'/api/agent-docs/capabilities',description:'With a launch-issued tab credential, return the source tab, parent_tab_id, owner, project, callable operations and limits.'},
+      {category:'Agent Docs',method:'POST',path:'/api/agent-docs/mcp',keywords:['模型工具 MCP', '查找共享记忆', '搜索项目记忆'],
+        description:'Local Streamable HTTP MCP for managed tabs with agent read permission and a launch-issued tab credential. The memory tool supports action=search, query, optional scope and limit. It searches the authenticated tab project and published platform memory. Managed runtime configuration supplies the address and credential.',
+        request:{jsonrpc:{type:'2.0',required:true},method:{type:'string',required:true,description:'MCP method, including initialize, tools/list and tools/call'}},
+        response:{result:'MCP protocol result; memory search returns items with published memory summaries'},
+        errors:{401:'Invalid tab credential or permission revoked',403:'Origin or peer outside the local runtime boundary',405:'Only POST is supported for this stateless endpoint'}},
       {category:'Agent Docs',method:'GET',path:'/api/agent-docs/memory',keywords:['回查标签页对话记忆', '搜索历史对话', '简要压缩前的会话'],
         description:'List recent archived user, Progress, and Final message previews for the authenticated source tab. Results are chronological within each page. Use the returned next_before token to read older matches.',
         request: { q:{type:'string',required:false,description:'Literal keyword, up to 160 characters'},

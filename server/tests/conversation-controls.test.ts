@@ -68,6 +68,8 @@ describe('native conversation controls',()=>{
   if(preference)expect(resumes[0]).toMatchObject({model:preference.model,config:{model_reasoning_effort:preference.effort}});
   const restored=restoredEnvironment.AGENT_MANAGER_COLLABORATION_SESSION;
   expect(restored===peer.AGENT_MANAGER_COLLABORATION_SESSION).toBe(false);
+  expect(resumes[0].config['mcp_servers.agent_manager']).toEqual({ url: environment.AGENT_MANAGER_MCP_URL,
+    http_headers: { Authorization: `Bearer ${restored}` } });
   const tabs=await app.inject({url:'/api/agent-docs/tabs',headers:{authorization:`Bearer ${restored}`}});
   expect(tabs.statusCode).toBe(200);
   expect(tabs.json().tabs).toEqual(expect.arrayContaining([expect.objectContaining({tab_id:'peer'})]));

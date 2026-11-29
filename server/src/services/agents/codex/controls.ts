@@ -17,6 +17,7 @@ import {execFile} from 'child_process';
 import {promisify} from 'util';
 import {publicTokenCounters} from '../../conversation-usage.js';
 import {safeGitEnv} from '../../git-config.js';
+import {codexPlatformToolConfig} from './commands.js';
 const execute=promisify(execFile);
 
 export interface ModelChoice extends AgentModelMetadata {input_modalities?:string[];default_service_tier?:string|null;service_tiers?:Array<{id:string;name:string;description:string}>;provider?:string;model:string;name:string;description:string;efforts:Array<{value:string;description:string}>;defaultEffort:string}
@@ -261,7 +262,7 @@ export async function prepareCodexModelRecovery(threadId:string,preference:Model
   if(thread?.status?.type==='notLoaded'&&(value||toolEnvironment)){
     await request('thread/resume',{threadId,excludeTurns:true,
       ...(value?{model:value.model,...value.provider?{modelProvider:value.provider}:{},...value.service_tier!==undefined?{serviceTier:value.service_tier}:{}}:{}),
-      config:{...(value?{model_reasoning_effort:value.effort}:{}),...(toolEnvironment?{shell_environment_policy:{set:toolEnvironment}}:{})},
+      config:{...(value?{model_reasoning_effort:value.effort}:{}),...codexPlatformToolConfig(toolEnvironment)},
     });
   }
   if(!value)return;

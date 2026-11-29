@@ -242,6 +242,14 @@ export async function listKnowledge(scope: KnowledgeScope, filter: KnowledgeFilt
     .slice(0, filter.limit).map(({ item }) => item);
 }
 
+export async function searchTabKnowledge(projectId: string, filter: KnowledgeFilter & { scope?: KnowledgeScope['scope'] }) {
+  const [project, platform] = await Promise.all([
+    filter.scope !== 'platform' ? listKnowledge({ scope: 'project', projectId }, filter) : [],
+    filter.scope !== 'project' ? listKnowledge({ scope: 'platform' }, filter) : [],
+  ]);
+  return { items: [...project, ...platform].slice(0, filter.limit) };
+}
+
 export async function getKnowledge(scope: KnowledgeScope, kind: KnowledgeKind, id: string,
   options: { history?: boolean; revision?: number; includeBodyPath?: boolean } = {}) {
   const item = itemFor(await catalog(scope), kind, id);

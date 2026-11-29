@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { apiKeyRoutePermission } from '../auth.js';
 import { getAgentApiContract } from '../routes/agent.js';
+import { agentDocsMcpPath } from './agent-docs-mcp.js';
 import { platformApiExtras } from './platform-ai/api-registry.js';
 import { grantsAllow, type PermissionGrants, type PermissionKey, type PermissionLevel } from './rbac.js';
 
@@ -46,7 +47,7 @@ export function buildAgentDocsApiSearch(app: FastifyInstance) {
     let grant: Grant | null;
     if (path.startsWith('/api/agent-docs/') || /^\/api\/skills\/tab(?:\/|$)/.test(path)) {
       access = 'tab';
-      grant = ['agent_api', method === 'GET' ? 'read' : 'write'];
+      grant = ['agent_api', method === 'GET' || path === agentDocsMcpPath ? 'read' : 'write'];
     } else if (path === '/api/health') {
       access = 'public';
       grant = null;

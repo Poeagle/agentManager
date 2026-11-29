@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { isAdmin, userOwnsProject } from '../auth.js';
 import { getDb } from '../db/index.js';
 import { getKnowledge, getLegacyKnowledgeDraft, KnowledgeError, listKnowledge, listLegacyKnowledgeDrafts,
-  listTabKnowledgeChanges, readTabKnowledgeChange, saveLegacyKnowledgeDraft, writeKnowledge, type KnowledgeChange, type KnowledgeScope } from '../services/shared-knowledge.js';
+  listTabKnowledgeChanges, readTabKnowledgeChange, saveLegacyKnowledgeDraft, searchTabKnowledge, writeKnowledge, type KnowledgeChange, type KnowledgeScope } from '../services/shared-knowledge.js';
 import { userHasPermission } from '../services/rbac.js';
 import { readTabConversationMemory } from '../services/tab-conversation-memory.js';
 import { broadcastEphemeral } from '../services/event-store.js';
@@ -162,13 +162,7 @@ type SourceScope = { userId: string; projectId: string; source: { id: string } }
 export function registerAgentKnowledgeRoutes(app: FastifyInstance, scopeFor: (req: FastifyRequest) => SourceScope) {
   app.get('/knowledge', (req, reply) => respond(reply, async () => {
     const query = parse(abilityQuery, req.query);
-    const project: KnowledgeScope = { scope: 'project', projectId: scopeFor(req).projectId };
-    const platform: KnowledgeScope = { scope: 'platform' };
-    const items = (await Promise.all([
-      query.scope !== 'platform' ? listKnowledge(project, query) : [],
-      query.scope !== 'project' ? listKnowledge(platform, query) : [],
-    ])).flat().slice(0, query.limit);
-    return { items };
+    return searchTabKnowledge(scopeFor(req).projectId, query);
   }));
 
   app.get('/knowledge/:scope/:kind/:id', (req, reply) => respond(reply, async () => {
