@@ -183,9 +183,19 @@ export async function configureStreamingSharedResources(threadId: string, instru
   });
 }
 
+const platformSkillContextKey = (threadId: string) => `${contextKey(threadId)}:platform-skills`;
+
+export function invalidateCodexPlatformSkills(threadId: string) {
+  const key = platformSkillContextKey(threadId);
+  sharedContextFingerprints.delete(key);
+  try {
+    getDb().prepare('DELETE FROM shared_resource_injections WHERE scope_key=?').run(key);
+  } catch { /* A file-only adapter has no platform journal. */ }
+}
+
 /** Refresh a reopened tab before its terminal attaches, including TUI input. */
 export async function configureStreamingPlatformSkills(threadId: string, instructions: string) {
-  const key = `${contextKey(threadId)}:platform-skills`;
+  const key = platformSkillContextKey(threadId);
   if (storedContextHash(key) === contextHash(instructions)) return;
   await withCodexConnection(async request => {
     await request('thread/resume', { threadId, excludeTurns: true });
@@ -195,7 +205,7 @@ export async function configureStreamingPlatformSkills(threadId: string, instruc
 
 /** Persist Skill discovery separately from shared resources and from user input. */
 export async function injectCodexPlatformSkills(request: CodexRequest, threadId: string, instructions: string) {
-  await updateContextHash(`${contextKey(threadId)}:platform-skills`, contextHash(instructions),
+  await updateContextHash(platformSkillContextKey(threadId), contextHash(instructions),
     () => injectDeveloperContext(request, threadId, instructions));
 }
 
@@ -576,7 +586,7 @@ export function observeCodexConversation(threadId:string,emit:(frame:Conversatio
       return;
     }
     if(frame.method==='thread/status/changed') {revision++;applyNativeState(data.status?.type);if(data.status?.type==='idle')void startOwnedCodexQueue(request,threadId).catch(()=>{});return;}
-    if(frame.method==='thread/compacted') {void syncNativeState();return;}
+    if(frame.method==='thread/compacted') {invalidateCodexPlatformSkills(threadId);void syncNativeState();return;}
     if(frame.method==='thread/settings/updated'&&typeof data.threadSettings?.model==='string') {
       rememberCodexSettings(threadId,data.threadSettings);
       if(!closed)emit({type:'settings',model:data.threadSettings.model,effort:data.threadSettings.effort??null,...Object.hasOwn(data.threadSettings,'serviceTier')?{service_tier:data.threadSettings.serviceTier}:{}});return;
@@ -605,7 +615,10 @@ export function observeCodexConversation(threadId:string,emit:(frame:Conversatio
       acceptItem(data.item,data.turnId,frame.method==='item/started',frame.method==='item/completed'?(data.completedAtMs??data.item?.completedAtMs??Date.now()):(data.startedAtMs??data.item?.startedAtMs));
       if(data.item?.type==='agentMessage' && data.item.text?.length) stage=frame.method==='item/completed'?(codexMessagePhase(data.item.phase,data.item.delivery)==='final'?'finishing':'tools'):'answering';
       else if(frame.method==='item/started' && ['commandExecution','mcpToolCall','dynamicToolCall','fileChange','webSearch','contextCompaction'].includes(data.item?.type)) {stage='tools';changed();}
-      if(frame.method==='item/completed'&&data.item?.type==='contextCompaction')void syncNativeState();
+      if(frame.method==='item/completed'&&data.item?.type==='contextCompaction'){
+        invalidateCodexPlatformSkills(threadId);
+        void syncNativeState();
+      }
     }
     else if(frame.method==='item/agentMessage/delta') {
       if(typeof data.itemId!=='string'||typeof data.delta!=='string')return;

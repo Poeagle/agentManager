@@ -2776,7 +2776,8 @@ async function resumeCrashedSessionUnlocked(staleSession: Session, projectPath: 
   const nativeSessionId=nativeConversationId(staleSession);if(!nativeSessionId)throw Error(`No native conversation id is stored for ${sessionId}`);
   const adapter=agentForSession(staleSession),shared=adapter.descriptor.capabilities.sharedResources?sharedResourceLaunch(staleSession.created_by_user_id,projectPath):null;
   const context=sessionAgentContext(staleSession,{projectPath,sharedAccess:!staleSession.created_by_user_id||isAdmin(staleSession.created_by_user_id),
-    ...await sessionPlatformTools(staleSession)});
+    // An explicit reload stops the old worker before preparing the new launch.
+    ...await sessionPlatformTools({...staleSession,status:'launching'})});
   const launch=await adapter.launch.prepare(context,'',shared?.instructions,true),streamSocket=launch.streamSocket;
   const task = staleSession.task;
 

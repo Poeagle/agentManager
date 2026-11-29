@@ -32,6 +32,7 @@ import { getDb } from '../src/db/index.js';
 import { scheduledTaskRoutes } from '../src/routes/scheduled-tasks.js';
 import { tickScheduledTasks } from '../src/services/scheduled-task-runner.js';
 import {getAgent} from '../src/services/agents/index.js';
+import {sessionPlatformTools} from '../src/services/agents/session.js';
 import {AgentQueueOccupiedError} from '../src/services/agents/submission.js';
 import { createTestDatabase } from './helpers/database.js';
 import {parseBriefContext} from '../src/shared/conversation-brief.js';
@@ -253,6 +254,20 @@ describe('scheduled task API', () => {
     expect(submit).toHaveBeenCalledOnce();
     expect(submit.mock.calls[0][0].nativeId).toBe('new-quota');
     expect(parseBriefContext(submit.mock.calls[0][1])).toMatchObject({input:'检查新版本',context:{turns:[{input:'检查旧版本'}]}});
+  });
+
+  it.each(['codex', 'claude'])('binds a 20-minute task to the %s platform identity', async agent => {
+    const native = '019ff001-1111-7111-8111-111111111111';
+    const session = {id:'schedule-tab',project_id:'project-1',created_by_user_id:ownerId,status:'running',mode:'session',cli_type:agent,native_session_id:native};
+    getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,native_session_id,created_by_user_id) VALUES ('schedule-tab','project-1','Work','running','session',?,?,?)").run(agent,native,ownerId);
+    const context = await sessionPlatformTools(session);
+    const identity = JSON.parse(context.platformToolInstructions!.match(/^Platform tab identity: (.+)$/m)![1]);
+    const task = await app.inject({method:'POST',url:'/api/scheduled-tasks',headers:{cookie},payload:{
+      project_id:identity.project_id,target_session_id:identity.source_tab_id,target_type:'existing',
+      name:'巡检',prompt:'执行本次巡检并返回结论',schedule_kind:'interval',schedule_value:'20',enabled:false,
+    }});
+    expect(task.statusCode).toBe(200);
+    expect(task.json().task).toMatchObject({project_id:'project-1',target_session_id:'schedule-tab',schedule_kind:'interval'});
   });
 
   it.each(['codex','claude'])('starts a fresh %s conversation with brief history before submitting a scheduled input',async(agent)=>{

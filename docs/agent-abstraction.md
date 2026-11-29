@@ -299,6 +299,8 @@ platform-skills/
 | Claude | SDK 的 `additionalDirectories` 指向内置目录和当前账号的目录，由 Claude 原生扫描并按需读取。 |
 | Codex | App Server 通过当前线程的开发者消息接收最新目录。Agent 通过标签页凭据用 `platform_skills.py` 按需读取和复制包。本地独立 CLI 由平台在启动参数中提供当前账号的可读入口。 |
 
+平台启动 Agent 标签页时从会话记录注入 `source_tab_id` 和 `project_id`，与 `agent-docs` 的 `capabilities` 返回值一致。用户说「这个标签页」时，Agent 用 `source_tab_id` 定位目标，例如将它填入已有标签页定时任务的 `target_session_id`。新开和简要压缩在新原生会话中重新注入同一平台身份，重载从原标签记录恢复，原生压缩后的平台输入会补齐 Codex 的发现上下文。API 调用仍由服务端按当前身份和权限校验。
+
 只有通过平台启动的授权 Agent 会话接收这些配置。全局 Skill 目录、项目文件和共享 Codex App Server 的进程级技能目录均无需改动。在「Skills」下载或移除后，新开的平台标签页读取当时的目录。内置包在界面中可浏览，下载包可按账号移除。
 
 `agent-docs` 的快速路由把常见任务直接指向专用命令或已知 API。受管标签页可用 `search-api` 按关键词查找已登记且已发布的接口，用 `describe-api` 按接口 ID 读取单项契约。索引随服务器启动建立，查找按当前角色权限过滤。实际调用使用各接口认可的凭据和资源权限。

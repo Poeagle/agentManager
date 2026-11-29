@@ -4,7 +4,7 @@ import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
 vi.mock('../src/services/agents/codex/terminal-bridge.js',()=>({ensureCodexTerminalBridge:vi.fn(async(path:string)=>path)}));
 vi.mock('../src/services/agents/codex/version.js',()=>({prepareCodexReload:vi.fn().mockResolvedValue('0.166.0')}));
 vi.mock('../src/services/agents/codex/actions.js',()=>({prepareFreshCodexConversation:vi.fn().mockResolvedValue('019ff001-3333-7333-8333-333333333333'),releaseCodexConversation:vi.fn().mockResolvedValue(undefined),compactCodexConversation:vi.fn().mockResolvedValue(undefined)}));
-vi.mock('../src/services/agents/codex/stream.js',()=>({interruptStreamingCodexThread:vi.fn().mockResolvedValue(undefined),withCodexConnection:vi.fn(),submitStreamingCodexInput:vi.fn()}));
+vi.mock('../src/services/agents/codex/stream.js',()=>({interruptStreamingCodexThread:vi.fn().mockResolvedValue(undefined),withCodexConnection:vi.fn(),submitStreamingCodexInput:vi.fn(),configureStreamingPlatformSkills:vi.fn().mockResolvedValue(undefined)}));
 vi.mock('child_process',async original=>{
  const actual=await original<typeof import('child_process')>(),{EventEmitter}=await import('events');
  return {...actual,fork:vi.fn(()=>{const worker:any=new EventEmitter();worker.connected=true;worker.exitCode=null;worker.signalCode=null;worker.kill=vi.fn(()=>{worker.connected=false;worker.exitCode=0;queueMicrotask(()=>worker.emit('exit',0));});worker.send=vi.fn((message:any)=>{if(message.type==='spawn')queueMicrotask(()=>worker.emit('message',{type:'ready',pid:90000001}));if(message.type==='kill')worker.kill();});queueMicrotask(()=>worker.emit('message',{type:'worker-ready'}));return worker;})};
@@ -18,12 +18,13 @@ import {sessionRoutes} from '../src/routes/sessions.js';
 import {getDb} from '../src/db/index.js';
 import {config} from '../src/config.js';
 import {createTestDatabase} from './helpers/database.js';
-import {newSessionConversation,getSession,killSession,compactSessionConversation,purgeSessionRecord} from '../src/services/session-manager.js';
+import {newSessionConversation,getSession,killSession,compactSessionConversation,purgeSessionRecord,reloadCodexSessionById} from '../src/services/session-manager.js';
 import {prepareFreshCodexConversation,releaseCodexConversation,compactCodexConversation} from '../src/services/agents/codex/actions.js';
 import {prepareCodexReload} from '../src/services/agents/codex/version.js';
 import {readConversationControls,validateModelPreference} from '../src/services/agents/codex/controls.js';
 import {getAgent} from '../src/services/agents/index.js';
-import {withCodexConnection,submitStreamingCodexInput} from '../src/services/agents/codex/stream.js';
+import {sessionPlatformTools} from '../src/services/agents/session.js';
+import {withCodexConnection,submitStreamingCodexInput,configureStreamingPlatformSkills} from '../src/services/agents/codex/stream.js';
 import {ConversationRetryManager,type AgentRetryObserver,type ConversationRetry} from '../src/services/conversation-retry.js';
 import {matchesQuotaHandoff,resumeQuotaFailedTurn} from '../src/services/conversation-quota-handoff.js';
 import {initAccountStatus} from '../src/services/agents/codex/account-status.js';
@@ -44,6 +45,25 @@ const saved={useTmux:config.useTmux,useDtach:config.useDtach},native='019ff001-3
 beforeEach(()=>{vi.useFakeTimers({toFake:['setTimeout','clearTimeout','setInterval','clearInterval']});vi.clearAllMocks();const db=createTestDatabase();cleanup=db.cleanup;vi.stubEnv('CODEX_HOME',db.dir);historyDir=join(db.dir,'sessions');mkdirSync(historyDir);config.useTmux=false;config.useDtach=false;vi.stubEnv('AGENTMANAGER_CODEX_STREAM_SOCKET','/fake');getDb().prepare("INSERT INTO projects(id,name,path) VALUES('new-project','New',?)").run(db.dir);getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,codex_session_id) VALUES('new-test','new-project','Do not submit old task','running','session','codex',?)").run(native);getDb().prepare("INSERT INTO conversation_attachments(session_id,client_id,input_key,input_text,attachments) VALUES('new-test','attachment','k','text','[]')").run();getDb().prepare("INSERT INTO pty_output(session_id,seq,data) VALUES('new-test',1,'old output')").run();});
 afterEach(async()=>{await killSession('new-test');vi.clearAllTimers();vi.useRealTimers();vi.unstubAllEnvs();Object.assign(config,saved);cleanup();});
 describe('fresh conversation in the same tab',()=>{
+ it.each(['new', 'brief', 'reload', 'compact'] as const)('keeps the platform identity through %s', async operation => {
+  const user = createUser({username:'tab-owner',password:'password1',role:'admin'});
+  getDb().prepare("UPDATE sessions SET created_by_user_id=? WHERE id='new-test'").run(user.id);
+  const runtime = vi.spyOn(getAgent('codex').runtime,'read').mockResolvedValue({state:'idle'} as any);
+  const identity = 'Platform tab identity: {"source_tab_id":"new-test","project_id":"new-project"}';
+  const replaces = operation === 'new' || operation === 'brief';
+  try {
+   const result = replaces
+     ? await newSessionConversation('new-test',undefined,undefined,native,undefined,{preserveHistory:operation==='brief'})
+     : operation === 'reload' ? await reloadCodexSessionById('new-test')
+     : await compactSessionConversation('new-test',native);
+   expect(result).toMatchObject({ok:true});
+   const current = getSession('new-test')!;
+   expect(current).toMatchObject({id:'new-test',project_id:'new-project',codex_session_id:replaces?defaultFresh:native});
+   expect((await sessionPlatformTools(current)).platformToolInstructions).toContain(identity);
+   if (replaces) expect(vi.mocked(prepareFreshCodexConversation).mock.calls[0][6]).toContain(identity);
+   if (operation === 'reload') expect(configureStreamingPlatformSkills).toHaveBeenCalledWith(native,expect.stringContaining(identity));
+  } finally { runtime.mockRestore(); }
+ });
  it('rejects a stale native identity before touching the current conversation',async()=>{
   const result=await newSessionConversation('new-test',undefined,undefined,'replaced-native');
   expect(result.ok).toBe(false);expect(result.error).toContain('原生会话已变化');

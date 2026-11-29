@@ -189,6 +189,23 @@ it('serves a task-writing example from the dispatch link in the built-in skill',
   expect(guidance).toMatch(/^> .+/m);
 });
 
+it.each([
+  ['dev-one', 'p', 'platformToolInstructions'],
+  ['dev-two', 'p', 'platformSkillInstructions'],
+  ['different-project', 'q', 'platformToolInstructions'],
+] as const)('injects the authorized platform identity for %s', async (tabId, projectId, instructions) => {
+  const session = manager.getSession(tabId)!;
+  const context = await sessionPlatformTools(session);
+  const identity = context[instructions]?.match(/^Platform tab identity: (.+)$/m)?.[1];
+  const capabilities = await app.inject({ url: base + '/capabilities', headers: header(tabId) });
+  expect(capabilities.statusCode).toBe(200);
+  expect(capabilities.json()).toMatchObject({ source_tab_id: tabId, project_id: projectId });
+  expect(identity && JSON.parse(identity)).toEqual({ source_tab_id: tabId, project_id: projectId });
+  expect(context[instructions]).toContain('target_session_id');
+  expect(context[instructions]).not.toContain(context.platformToolEnvironment!.AGENT_MANAGER_COLLABORATION_SESSION);
+  expect(await sessionPlatformTools({ ...session, mode: 'terminal' })).toEqual({});
+});
+
 it('supplies Codex a separate platform Skill catalog alongside collaboration', async () => {
   const context = await sessionPlatformTools(manager.getSession('dev-two')!);
   expect(context.platformToolInstructions).toContain('quick task routes or a keyword search');

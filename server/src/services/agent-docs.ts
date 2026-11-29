@@ -79,14 +79,29 @@ export function authenticatedPlatformTab<T extends AgentSession>(header: string 
   if (session?.created_by_user_id && session.project_id && verifyAgentDocsToken(session, match[2])) return session;
 }
 
+export function agentDocsTabInstructions(session: AgentSession) {
+  if (!agentDocsAllowed(session)) return;
+  const identity = JSON.stringify({ source_tab_id: session.id, project_id: session.project_id })
+    .replace(/</g, '\\u003c').replace(/>/g, '\\u003e');
+  return [
+    '<octoally_agent_docs>',
+    `Platform tab identity: ${identity}`,
+    'When a platform request refers to this tab, use source_tab_id for the target tab, including target_session_id for a scheduled task on this tab.',
+    'Use project_id for the current project. Consult agent-docs for the operation and use the platform-authorized API.',
+    '</octoally_agent_docs>',
+  ].join('\n');
+}
+
 /** Call only for a platform-owned Agent launch. The credential stays in process configuration. */
 export function agentDocsLaunch(session: AgentSession) {
-  if (!agentDocsAllowed(session)) return undefined;
+  const tabInstructions = agentDocsTabInstructions(session);
+  if (!tabInstructions) return;
   const ipv6Only = config.host.includes(':') && config.host !== '::';
   const host = ipv6Only ? '[::1]' : '127.0.0.1';
   return {
     instructions: [agentDocsLaunchInstructions(builtinSkillPath('agent-docs')),
       session.parent_session_id ? `${childAgentInstructions()} Route questions and requests for approval to your parent tab.` : skillFallback].join('\n'),
+    tabInstructions,
     environment: {
       AGENT_MANAGER_SKILLS_URL: `http://${host}:${config.port}/api/skills/tab`,
       AGENT_MANAGER_COLLABORATION_URL: `http://${host}:${config.port}${agentDocsApiPath}`,

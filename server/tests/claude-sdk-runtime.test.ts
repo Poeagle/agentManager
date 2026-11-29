@@ -355,15 +355,20 @@ describe('Claude Agent SDK runtime',()=>{
       {type:'system',subtype:'compact_boundary',uuid:'compact-1',session_id:session,compact_metadata:{trigger:'manual',pre_tokens:1000,post_tokens:200,duration_ms:3000}},
       {type:'result',subtype:'success',uuid:assistant,session_id:session},
     ];
-    const runtime=ensureClaudeRuntime(session,'/tmp');
+    const identity = 'Platform tab identity: {"source_tab_id":"tab","project_id":"project"}';
+    const runtime=ensureClaudeRuntime(session,'/tmp',identity);
     await runtime.compact();
     await vi.waitFor(()=>expect(sdk.queries).toHaveLength(1));
     expect((await sdk.queries[0].prompt[Symbol.asyncIterator]().next()).value).toMatchObject({message:{content:'/compact'}});
     await vi.waitFor(()=>expect(runtime.runtime().state).toBe('idle'));
+    expect(sdk.queries[0].options.systemPrompt.append).toBe(identity);
     expect(runtime.snapshot().compaction).toMatchObject({id:'compact-1',status:'completed',duration_ms:3000});
     expect(runtime.snapshot().messages.find(message=>message.presentation==='compaction_summary')).toMatchObject({
       role:'assistant',phase:'commentary',compaction:{before_tokens:1000,after_tokens:200,duration_ms:3000},
     });
+    await runtime.submit('Operate on this tab');
+    await vi.waitFor(()=>expect(sdk.queries).toHaveLength(2));
+    expect(sdk.queries[1].options.systemPrompt.append).toBe(identity);
   });
   it('launches idle until the first manually supplied message',async()=>{
     const {createTestDatabase}=await import('./helpers/database.js');const database=createTestDatabase();

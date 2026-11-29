@@ -2,7 +2,7 @@ import {submissionFailure,AgentSubmissionError} from '../submission.js';
 import {runInCodexEngine,engineForProvider,currentCodexEngine,type CodexEngine} from './engine-context.js';
 import {validateModelPreference,readCodexModels} from './controls.js';
 import type {ModelPreference} from '../types.js';
-import {withCodexConnection,rememberStreamingSharedResources,persistIdleCodexThread,injectCodexPlatformSkills} from './stream.js';
+import {withCodexConnection,rememberStreamingSharedResources,persistIdleCodexThread,injectCodexPlatformSkills,invalidateCodexPlatformSkills} from './stream.js';
 
 /** Native RPCs only: no PTY keystrokes and no synthetic model turn. */
 export async function compactCodexConversation(threadId:string) {
@@ -14,6 +14,7 @@ export async function compactCodexConversation(threadId:string) {
     // A failed/blocked native turn can leave systemError while the loaded
     // engine accepts /compact. Native RPC remains the authority for admission.
     dispatched=true;await request('thread/compact/start',{threadId});
+    invalidateCodexPlatformSkills(threadId);
   }).catch(error=>{throw submissionFailure(error,dispatched);});
 }
 

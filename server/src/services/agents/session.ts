@@ -19,9 +19,15 @@ export function sessionAgentContext(session: AgentSession, options: Partial<Agen
         ...(actor?{environmentAccess:(environmentId:string)=>canUseSessionEnvironment({...session,agent_environment_id:environmentId},actor)}:{}),
     });
 }
+// Existing Codex threads may still have the startup instructions from before tab identity was injected.
+async function platformSkillContext(userId: string, tabInstructions: string, localEntries = false) {
+    return `${await platformSkillCatalog(userId, localEntries)}\n\n${tabInstructions}`;
+}
+
 export async function sessionPlatformSkills(session: AgentSession, localEntries = false) {
-    if (!session.created_by_user_id || !(await import('../agent-docs.js')).agentDocsAllowed(session)) return;
-    return platformSkillCatalog(session.created_by_user_id, localEntries);
+    const { agentDocsTabInstructions } = await import('../agent-docs.js');
+    const tabInstructions = agentDocsTabInstructions(session);
+    if (tabInstructions) return platformSkillContext(session.created_by_user_id!, tabInstructions, localEntries);
 }
 
 export async function sessionPlatformTools(session: AgentSession): Promise<Partial<AgentContext>> {
@@ -30,10 +36,14 @@ export async function sessionPlatformTools(session: AgentSession): Promise<Parti
     const docs = (await import('../agent-docs.js')).agentDocsLaunch(session);
     if (!docs) return {};
     const userId = session.created_by_user_id!;
-    const skills = launch.platformSkillDiscovery === 'directories'
-        ? { platformSkillDirectories: await platformSkillDirectories(userId) }
-        : { platformSkillInstructions: await platformSkillCatalog(userId) };
-    return { platformToolInstructions: docs.instructions, platformToolEnvironment: docs.environment, ...skills };
+    const nativeSkills = launch.platformSkillDiscovery === 'directories';
+    return {
+        platformToolEnvironment: docs.environment,
+        platformToolInstructions: `${docs.instructions}\n\n${docs.tabInstructions}`,
+        ...(nativeSkills
+            ? { platformSkillDirectories: await platformSkillDirectories(userId) }
+            : { platformSkillInstructions: await platformSkillContext(userId, docs.tabInstructions) }),
+    };
 }
 
 export function presentAgentSession(session: AgentSession) { const adapter = agentForSession(session); return { agent: adapter.descriptor, agent_id: adapter.descriptor.id, native_session_id: session.native_session_id ?? adapter.identity.read(session) }; }

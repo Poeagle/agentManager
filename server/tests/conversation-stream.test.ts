@@ -5,6 +5,7 @@ import {tmpdir} from 'os';
 import {join} from 'path';
 import {WebSocketServer,type WebSocket} from 'ws';
 import {createStreamingCodexThread,interruptStreamingCodexThread,configureStreamingSharedResources,configureStreamingPlatformSkills,submitStreamingCodexInput,observeCodexConversation,type ConversationStreamFrame} from '../src/services/agents/codex/stream.js';
+import {compactCodexConversation} from '../src/services/agents/codex/actions.js';
 import {conversationMessageId} from '../src/services/conversation-reader.js';
 
 let server:Server,wss:WebSocketServer,peer:WebSocket,dir:string,stop:(()=>void)|undefined;
@@ -393,6 +394,25 @@ describe('native Codex conversation streaming',()=>{
     ]);
     expect(requests).not.toContain('skills/extraRoots/set');
     expect(submissions).toEqual([]);
+  });
+  it.each(['platform action', 'native notification'] as const)('restores the tab context after compaction from %s', async mode => {
+    const identity = '<octoally_agent_docs>\nPlatform tab identity: {"source_tab_id":"tab","project_id":"project"}\n</octoally_agent_docs>';
+    await configureStreamingPlatformSkills('thread', identity);
+    if (mode === 'platform action') await compactCodexConversation('thread');
+    else {
+      stop = observeCodexConversation('thread', frame => frames.push(frame));
+      await vi.waitFor(() => expect(requests).toContain('thread/turns/list'));
+      const reads = requests.filter(method => method === 'thread/read').length;
+      send('thread/compacted', {threadId:'thread'});
+      await vi.waitFor(() => expect(requests.filter(method => method === 'thread/read').length).toBeGreaterThan(reads));
+    }
+    const afterCompaction = requestParams.length;
+    await submitStreamingCodexInput('thread', 'Operate on this tab', undefined, [], undefined, false, false, identity);
+    const next = requestParams.slice(afterCompaction);
+    const context = next.find(frame => frame.method === 'thread/inject_items');
+    expect(context?.params.items[0].content[0].text).toBe(identity);
+    expect(next.indexOf(context!)).toBeLessThan(next.findIndex(frame => frame.method === 'turn/start'));
+    expect(submissions).toHaveLength(1);
   });
   it('passes shared-resource discovery as configuration, never as a human message or extra model turn',async()=>{
     requestParams=[];
