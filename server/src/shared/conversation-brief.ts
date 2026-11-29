@@ -34,12 +34,17 @@ export interface BriefContext {
 }
 
 const START = '以下是上一会话的记录节选，可能不完整，仅供当前需求参考：\n<agentmanager_brief_context>\n';
-const END = '\n</agentmanager_brief_context>\n\n当前需求：\n';
+export const BRIEF_TURN_LIMIT = 5;
+export const CONVERSATION_HISTORY_HINT = '如需查看更早的对话，请调用平台 MCP 的 `history` 工具。';
+const CLOSE = '\n</agentmanager_brief_context>';
+const REQUEST = '\n\n当前需求：\n';
+const GUIDED_END = `${CLOSE}\n\n${CONVERSATION_HISTORY_HINT}${REQUEST}`;
+const LEGACY_END = CLOSE + REQUEST;
 const MAX_CONTEXT_BYTES = 32 * 1024;
 const MAX_INPUT_BYTES = 64 * 1024;
 const MAX_HISTORY_ATTEMPTS = 3;
 const MAX_PAGES = 12;
-const MAX_TURNS = 1000;
+const LEGACY_MAX_TURNS = 1000;
 const MAX_EMPTY_PAGES = 12;
 const MAX_FIELD_CHARS = 8192;
 const MAX_PROGRESS_CHARS = 320;
@@ -57,13 +62,15 @@ function excerpt(value: string, limit: number): string {
 /** The JSON wrapper is part of the native user message; this only changes its presentation. */
 export function parseBriefContext(text: string): {context: BriefContext; input: string; prefixLength: number} | null {
   if (!text.startsWith(START)) return null;
-  const end = text.indexOf(END, START.length);
+  const end = text.indexOf(CLOSE, START.length);
   if (end < 0 || bytes(text.slice(0, end)) > MAX_CONTEXT_BYTES) return null;
+  const ending = text.startsWith(GUIDED_END, end) ? GUIDED_END : text.startsWith(LEGACY_END, end) ? LEGACY_END : null;
+  if (!ending) return null;
   try {
     const value: unknown = JSON.parse(text.slice(START.length, end));
     if (!value || typeof value !== 'object') return null;
     const context = value as BriefContext;
-    if (context.version !== 1 || !Array.isArray(context.turns) || context.turns.length > MAX_TURNS ||
+    if (context.version !== 1 || !Array.isArray(context.turns) || context.turns.length > LEGACY_MAX_TURNS ||
         typeof context.truncated !== 'boolean' || typeof context.older_omitted !== 'boolean' ||
         !Number.isSafeInteger(context.omitted_turns) || context.omitted_turns < 0 ||
         context.turns.some((turn, index) => !turn || typeof turn.input !== 'string' ||
@@ -79,7 +86,7 @@ export function parseBriefContext(text: string): {context: BriefContext; input: 
           (turn.conclusion !== undefined && typeof turn.conclusion !== 'string') ||
           (turn.attachments !== undefined && (!Array.isArray(turn.attachments) || turn.attachments.length > 8 ||
             turn.attachments.some(a => !a || !['image','file'].includes(a.kind) || typeof a.name !== 'string' || typeof a.path !== 'string'))))) return null;
-    const prefixLength = end + END.length;
+    const prefixLength = end + ending.length;
     return {context, input: text.slice(prefixLength), prefixLength};
   } catch { return null; }
 }
@@ -166,7 +173,7 @@ async function historyTurns(messages: CollectedMessage[], promptKey: PromptKey, 
 function makePrefix(turns: CollectedTurn[], inheritedTruncation: boolean, olderOmitted: boolean, draft: string): string {
   const budget = Math.min(MAX_CONTEXT_BYTES, MAX_INPUT_BYTES - bytes(draft));
   if (budget < 512) throw Error('当前草稿过长，无法携带简要历史；请缩短草稿后重试。');
-  let omitted = Math.max(0,turns.length-MAX_TURNS);
+  let omitted = Math.max(0, turns.length - BRIEF_TURN_LIMIT);
   const render = (limit: number) => {
     let truncated = inheritedTruncation;
     let precedingKey:number|undefined,groupStart=0;
@@ -190,7 +197,7 @@ function makePrefix(turns: CollectedTurn[], inheritedTruncation: boolean, olderO
         ...(progress ? {progress} : {}), ...(conclusion ? {conclusion} : {}), ...(attachments?.length ? {attachments} : {})};
     });
     const context: BriefContext = {version: 1, turns: selected, truncated, older_omitted: olderOmitted, omitted_turns: omitted};
-    return START + JSON.stringify(context) + END;
+    return START + JSON.stringify(context) + GUIDED_END;
   };
   if (bytes(render(32)) > budget) {
     let first = omitted, last = turns.length;
@@ -223,6 +230,7 @@ export async function prepareBriefSend(sessionId: string, nativeId: string, payl
 
 async function prepareBriefFromHistory(sessionId: string, nativeId: string, payload: BriefPayload, readPage: BriefHistoryReader, allowEmpty?: boolean): Promise<BriefPayload | null> {
   let before: string | undefined, generation: string | null | undefined, olderOmitted = false, collectedTruncation = false;
+  let visibleTurns = 0;
   const pages: CollectedMessage[][] = [], cursors = new Set<string>();
   // Compare original text before clipping. Persist the fingerprint of excerpts
   // so a later compression can recognize the same full prompt.
@@ -273,7 +281,10 @@ async function prepareBriefFromHistory(sessionId: string, nativeId: string, payl
       });
       const label = message.role === 'user' && message.input_source?.kind === 'scheduled' &&
         message.input_source.label && message.input_source.label.length <= 120 ? message.input_source.label : undefined;
-      const input=prior?.input??message.text;
+      const input = prior?.input ?? message.text;
+      if (message.role === 'user' && !message.queued && !message.streaming && message.phase !== 'error') {
+        visibleTurns += (prior?.context.turns.length ?? 0) + Number(!!(input.trim() || attachments?.length));
+      }
       const fingerprint = message.role === 'user' && input.trim() ? await inputFingerprint(input) : undefined;
       const key=message.role==='user'&&input.trim()?promptKey(label??'',input,fingerprint):undefined;
       return {id:message.id,role:message.role,timestamp:message.timestamp,text,phase:message.phase,
@@ -284,9 +295,12 @@ async function prepareBriefFromHistory(sessionId: string, nativeId: string, payl
         ...(key === undefined ? {} : {promptKey:key})};
     })));
     if (!page.has_more) break;
+    if (visibleTurns >= BRIEF_TURN_LIMIT || pageNumber === MAX_PAGES) {
+      olderOmitted = true;
+      break;
+    }
     cursors.add(next);
     before = next;
-    if (pageNumber === MAX_PAGES) olderOmitted = true;
   }
   const history = await historyTurns(pages.reverse().flat(), promptKey, freshKey);
   if (!history.turns.length) {

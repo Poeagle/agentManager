@@ -1,5 +1,5 @@
 import {Layers3} from 'lucide-react';
-import type {BriefContext} from '../lib/conversation-brief-context';
+import {CONVERSATION_HISTORY_HINT, type BriefContext} from '../lib/conversation-brief-context';
 import {ConversationDialogCard} from './ConversationDialogCard';
 import {ConversationMarkdown} from './ConversationMarkdown';
 import {ConversationMessageAttachments} from './ConversationAttachments';
@@ -17,7 +17,7 @@ export function ConversationBriefContext({context,messageId,active,projectId,pro
     </>}>
       <div className="conversation-brief-details">
         <p>根据旧对话记录整理的输入、结论和少量过程。历史附件仅保留引用，没有重新发送附件内容。</p>
-        {partial&&<p role="status" className="conversation-brief-partial">历史较长，部分文字或较早记录已截取；完整记录仍可在原会话中查看。</p>}
+        {partial&&<p role="status" className="conversation-brief-partial">部分文字或较早轮次已截取。</p>}
         <ol>
           {context.turns.map((turn,index)=><li key={index}>
             <h3>第 {index+1} 轮{turn.scheduled_task ? ` · 定时任务：${turn.scheduled_task}` : ''}</h3>
@@ -30,6 +30,7 @@ export function ConversationBriefContext({context,messageId,active,projectId,pro
             {turn.conclusion&&<div className="conversation-brief-section"><strong>结论</strong><ConversationMarkdown content={turn.conclusion} messageId={`${messageId}-brief-${index}-conclusion`} projectId={projectId} projectPath={projectPath} onNavigate={onNavigate}/></div>}
           </li>)}
         </ol>
+        <p>{CONVERSATION_HISTORY_HINT}</p>
       </div>
     </ConversationDialogCard>
   </article>;

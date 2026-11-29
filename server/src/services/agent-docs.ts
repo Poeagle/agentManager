@@ -3,6 +3,7 @@ import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { config } from '../config.js';
+import { CONVERSATION_HISTORY_HINT } from '../shared/conversation-brief.js';
 import { userCanUseSessionTool } from '../auth.js';
 import { isRetiredEnvironment } from './agents/environment-access.js';
 import { userHasPermission } from './rbac.js';
@@ -93,6 +94,7 @@ export function agentDocsTabInstructions(session: AgentSession) {
     ...(session.parent_session_id
       ? ['You are a child Agent. Route questions and requests for approval to your parent tab through the collaboration protocol.']
       : []),
+    CONVERSATION_HISTORY_HINT,
     '</octoally_tab_identity>',
   ].join('\n');
 }

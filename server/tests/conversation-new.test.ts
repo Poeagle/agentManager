@@ -17,6 +17,7 @@ import * as claudeArchive from '../src/services/agents/claude/archive.js';
 import {sessionRoutes} from '../src/routes/sessions.js';
 import {agentDocsRoutes} from '../src/routes/agent-docs.js';
 import {agentDocsLaunch} from '../src/services/agent-docs.js';
+import {CONVERSATION_HISTORY_HINT} from '../src/shared/conversation-brief.js';
 import {listTabConversationMemory} from '../src/services/tab-conversation-memory.js';
 import {NotificationObserver} from '../src/services/notification-observer.js';
 import type {AgentStreamFrame} from '../src/services/agents/events.js';
@@ -72,7 +73,12 @@ describe('fresh conversation in the same tab',()=>{
    expect((await sessionPlatformTools(current)).platformToolInstructions).toContain(identity);
    expect((await sessionPlatformTools(current)).platformToolInstructions).toContain('history for this tab’s archived messages');
    expect((await listTabConversationMemory('new-test',{limit:10})).messages.map(message=>message.text)).toEqual(['归档问题','归档答复']);
-   if (replaces) expect(vi.mocked(prepareFreshCodexConversation).mock.calls[0][6]).toContain(identity);
+   if (replaces) {
+    const launchInstructions = vi.mocked(prepareFreshCodexConversation).mock.calls[0][6];
+    expect(launchInstructions).toContain(identity);
+    expect(launchInstructions).toContain(CONVERSATION_HISTORY_HINT);
+    expect(launchInstructions).not.toContain('归档问题');
+   }
    if (operation === 'reload') expect(configureStreamingPlatformSkills).toHaveBeenCalledWith(native,expect.stringContaining(identity));
   } finally { runtime.mockRestore(); }
  });
@@ -185,11 +191,15 @@ describe('fresh conversation in the same tab',()=>{
   const adapter=getAgent('claude');
   vi.spyOn(adapter.lifecycle,'preflight').mockResolvedValue(null);
   vi.spyOn(adapter.lifecycle,'prepareFresh').mockResolvedValue(defaultFresh);
-  vi.spyOn(adapter.launch,'prepare').mockResolvedValue({nativeId:defaultFresh});
+  const launch = vi.spyOn(adapter.launch,'prepare').mockResolvedValue({nativeId:defaultFresh});
   vi.spyOn(adapter.stream,'observe').mockReturnValue(Object.assign(()=>{}, {respond:()=>{}}));
   const result=await newSessionConversation('new-test');
   expect(result).toMatchObject({ok:true,previous_conversation_deletion:'pending'});
   expect(getSession('new-test')).toMatchObject({native_session_id:defaultFresh,status:'running'});
+  const [launchContext, task] = launch.mock.calls[0];
+  expect(task).toBe('');
+  expect(launchContext.platformToolInstructions).toContain(CONVERSATION_HISTORY_HINT);
+  expect(launchContext.platformToolInstructions).not.toContain('检查键盘操作');
   expect(existsSync(oldFile)).toBe(true);
   const worker=startCleanupWorker();
   try{

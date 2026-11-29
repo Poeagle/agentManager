@@ -26,6 +26,7 @@ it('never sends after cancelling an in-flight compaction',async()=>{
 });
 it('waits for new-session confirmation then rechecks the current native session',async()=>{
  let resolve!:()=>void;newSession.mockReturnValue(new Promise<void>(r=>{resolve=r;}));render(<Harness/>);fireEvent.click(screen.getByRole('button',{name:'发送'}));fireEvent.click(await screen.findByRole('button',{name:'新开后发送'}));expect(screen.queryByRole('dialog')).not.toBeInTheDocument();expect(screen.getByText('正在创建新会话，确认完成后发送。')).toBeVisible();expect(done).not.toHaveBeenCalled();vi.mocked(api.agent.checkSend).mockResolvedValue({...check,native_id:'fresh',token:'fresh'});await act(async()=>resolve());await waitFor(()=>expect(done).toHaveBeenCalledExactlyOnceWith('fresh'));
+ expect(vi.mocked(api.agent.checkSend).mock.calls.map(([,payload])=>payload.input)).toEqual(['draft','draft']);
 });
 it('prepares history before replacing the expected session and checks the exact final payload',async()=>{
  vi.spyOn(api.agent,'conversation').mockResolvedValue({session_id:'s',native_id:'native',available:true,generation:'gen',reset:false,has_more:false,messages:[

@@ -339,11 +339,14 @@ describe('conversation send transaction', () => {
     const dialog=await screen.findByRole('dialog',{name:'发送前检查'});expect(submit).not.toHaveBeenCalled();expect(loadComposer(composerKey('local',session.id)).draft).toBe('protected draft');
     fireEvent.click(within(dialog).getByRole('button',{name:'原样发送'}));await waitFor(()=>expect(submit).toHaveBeenCalledOnce());expect(submit.mock.calls[0][1]).toBe('protected draft');expect(submit.mock.calls[0][5]).toBe('confirmed');
   });
-  it('sends a brief history and current draft once, then presents the history as an expandable first card',async()=>{
+  it('sends the latest five rounds and the current draft once, then shows the brief card',async()=>{
     const guard={needs_confirmation:true,matched:true,enabled:true,token:'before',native_id:'native',context_tokens:800,context_window:1000,context_percent:80,idle_minutes:40,last_completed_at:null,observed_at:null,checked_at:'',can_compact:true,can_new:true};
     vi.mocked(api.agent.checkSend).mockResolvedValueOnce(guard).mockResolvedValueOnce({...guard,native_id:'fresh',token:'after'});
     vi.mocked(api.agent.conversation).mockImplementation(async(_id,query)=>({
-      session_id:session.id,messages:query?.limit?[{id:'old-user',role:'user',text:'旧需求',timestamp:null},{id:'old-final',role:'assistant',phase:'final',text:'旧结论',timestamp:null}]:[],
+      session_id:session.id,messages:query?.limit?Array.from({length:6},(_,i)=>[
+        {id:`old-user-${i+1}`,role:'user',text:`旧需求 ${i+1}`,timestamp:null},
+        {id:`old-final-${i+1}`,role:'assistant',phase:'final',text:`旧结论 ${i+1}`,timestamp:null},
+      ]).flat():[],
       statistics:[],has_more:false,reset:false,available:true,generation:'generation',native_id:'native',session_active:true,session_status:'running',runtime:{state:'idle'},interaction:null,
     }) as ConversationPage);
     const submit=vi.spyOn(api.agent,'sendInput').mockResolvedValue({status:'submitted'} as SendResult),newSession=vi.fn().mockResolvedValue('fresh');
@@ -352,11 +355,12 @@ describe('conversation send transaction', () => {
     await waitFor(()=>expect(submit).toHaveBeenCalledOnce());
     expect(newSession).toHaveBeenCalledExactlyOnceWith(undefined,'native');
     const sent=submit.mock.calls[0][1],brief=parseBriefContext(sent)!;
-    expect(brief.input).toBe('这次的新需求');expect(brief.context.turns[0]).toEqual({input:'旧需求',conclusion:'旧结论'});
+    expect(brief.input).toBe('这次的新需求');expect(brief.context.turns.map(turn=>turn.input)).toEqual(['旧需求 2','旧需求 3','旧需求 4','旧需求 5','旧需求 6']);
+    expect(sent).toContain('如需查看更早的对话，请调用平台 MCP 的 `history` 工具。');
     expect(submit.mock.calls[0][5]).toBe('after');
     const card=await screen.findByRole('button',{name:/简要压缩.*查看详情/});expect(screen.getByText('这次的新需求')).toBeVisible();
-    expect(screen.queryByText('旧需求')).not.toBeInTheDocument();fireEvent.click(card);
-    const details=screen.getByRole('dialog',{name:'简要压缩详情'});expect(within(details).getByText('旧需求')).toBeVisible();expect(within(details).getByText('旧结论')).toBeVisible();
+    expect(screen.queryByText('旧需求 2')).not.toBeInTheDocument();fireEvent.click(card);
+    const details=screen.getByRole('dialog',{name:'简要压缩详情'});expect(within(details).getByText('旧需求 2')).toBeVisible();expect(within(details).getByText('旧结论 6')).toBeVisible();
   });
   it('preserves batch boundaries when brief history is prepended',async()=>{
     const guard={needs_confirmation:true,matched:true,enabled:true,token:'before',native_id:'native',context_tokens:800,context_window:1000,context_percent:80,idle_minutes:40,last_completed_at:null,observed_at:null,checked_at:'',can_compact:true,can_new:true};

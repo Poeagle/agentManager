@@ -34,6 +34,23 @@ it('deduplicates an identical scheduled prompt across consecutive brief rotation
   }
 });
 
+it('packs only the five newest rounds and adds the history lookup guide before the current request', async () => {
+  const history = Array.from({length: 7}, (_, i) => [
+    message(`u${i}`, 'user', `需求 ${i + 1}`),
+    message(`a${i}`, 'assistant', `答复 ${i + 1}`, 'final'),
+  ]).flat();
+  const read = vi.spyOn(api.agent, 'conversation').mockResolvedValueOnce(page(history, {has_more: true})).mockResolvedValue(page([]));
+  const result = await prepareBriefSend('session', 'native', {input: '下一项需求'}, new AbortController().signal);
+  const parsed = parseBriefContext(result.input)!;
+  expect(read).toHaveBeenCalledOnce();
+  expect(parsed.context.turns.map(turn => [turn.input, turn.conclusion])).toEqual([
+    ['需求 3', '答复 3'], ['需求 4', '答复 4'], ['需求 5', '答复 5'], ['需求 6', '答复 6'], ['需求 7', '答复 7'],
+  ]);
+  expect(parsed.context).toMatchObject({older_omitted: true, omitted_turns: 2});
+  expect(result.input).toMatch(/<\/agentmanager_brief_context>\n\n如需查看更早的对话，请调用平台 MCP 的 `history` 工具。\n\n当前需求：/);
+  expect(parsed.input).toBe('下一项需求');
+});
+
 it('collects every available input and conclusion, one visible progress item, and attachment references',async()=>{
   const read=vi.spyOn(api.agent,'conversation').mockResolvedValueOnce(page([
     message('u2','user','第二个需求'),message('p2','assistant','正在处理','commentary'),
@@ -69,6 +86,17 @@ it('keeps existing brief history on repeated compaction without nesting its wrap
   expect(parsed.input).toBe('再继续');
 });
 
+it('keeps the five-turn limit when earlier brief turns are carried forward again', async () => {
+  const history = Array.from({length: 5}, (_, i) => message(`u${i}`, 'user', `历史 ${i + 1}`));
+  const read = vi.spyOn(api.agent, 'conversation').mockResolvedValueOnce(page(history));
+  const first = await prepareBriefSend('session', 'native', {input: '第一条新消息'}, new AbortController().signal);
+  read.mockResolvedValueOnce(page([message('last', 'user', first.input), message('final', 'assistant', '新答复', 'final')]));
+  const result = await prepareBriefSend('session', 'native', {input: '继续'}, new AbortController().signal);
+  const brief = parseBriefContext(result.input)!;
+  expect(brief.context.turns.map(turn => turn.input)).toEqual(['历史 2', '历史 3', '历史 4', '历史 5', '第一条新消息']);
+  expect(brief.context.turns.at(-1)?.conclusion).toBe('新答复');
+});
+
 it('excludes long startup instructions from brief history before clipping messages',async()=>{
   const instructions='# AGENTS.md instructions\n\n<INSTRUCTIONS>\n'+
     '启动时注入的项目说明。\n'.repeat(3000)+'</INSTRUCTIONS>\n<environment_context>linux</environment_context>';
@@ -83,7 +111,7 @@ it('excludes long startup instructions from brief history before clipping messag
   expect(brief.input).toBe('换号后继续');
 });
 
-it('shares one verified scheduled prompt while preserving every result and attachment',async()=>{
+it('shares one verified scheduled prompt across the five retained results and attachments',async()=>{
   const prompt='请巡检服务并记录状态。'.repeat(20);
   const messages=Array.from({length:10},(_,i)=>[
     {...message(`u${i}`,'user',prompt),input_source:{kind:'scheduled',label:'每日巡检'},
@@ -94,15 +122,15 @@ it('shares one verified scheduled prompt while preserving every result and attac
   const result=await prepareBriefSend('session','native',{input:'下一项需求'},new AbortController().signal);
   const {context}=parseBriefContext(result.input)!;
   expect(result.input.split(prompt)).toHaveLength(2);
-  expect(context.turns).toHaveLength(10);
+  expect(context.turns).toHaveLength(5);
   const plainTurns=Array.from({length:10},(_,i)=>({input:prompt,conclusion:`第 ${i+1} 次结果`,
     attachments:[{kind:'file',name:`配置${i}.txt`,path:`/project/${i}.txt`}]}));
   expect(new TextEncoder().encode(JSON.stringify(context)).byteLength)
     .toBeLessThan(new TextEncoder().encode(JSON.stringify({...context,turns:plainTurns})).byteLength);
-  expect(context.turns[0]).toMatchObject({input:prompt,scheduled_task:'每日巡检',conclusion:'第 1 次结果'});
-  for(let i=1;i<10;i++)expect(context.turns[i]).toMatchObject({
+  expect(context.turns[0]).toMatchObject({input:prompt,scheduled_task:'每日巡检',conclusion:'第 6 次结果'});
+  for(let i=1;i<5;i++)expect(context.turns[i]).toMatchObject({
     input:'',input_ref:1,scheduled_task:'每日巡检',
-    conclusion:`第 ${i+1} 次结果`,attachments:[{name:`配置${i}.txt`,path:`/project/${i}.txt`}],
+    conclusion:`第 ${i+6} 次结果`,attachments:[{name:`配置${i+5}.txt`,path:`/project/${i+5}.txt`}],
   });
 });
 
@@ -127,19 +155,17 @@ it('compares full text before clipping and separates different task names and in
   vi.spyOn(api.agent,'conversation').mockResolvedValue(page([
     scheduled('a',longA),message('a1','assistant','结果一','final'),
     scheduled('b',longB),message('b1','assistant','结果二','final'),
-    scheduled('c',longA),message('c1','assistant','结果三','final'),
-    scheduled('d',longA,'另一任务'),message('d1','assistant','结果四','final'),
-    message('human','user',longA),message('human2','user',longA),
+    scheduled('d',longB,'另一任务'),message('d1','assistant','结果三','final'),
+    message('human','user',longB),message('human2','user',longB),
   ]));
   const parsed=parseBriefContext((await prepareBriefSend('session','native',{input:'继续'},new AbortController().signal)).input)!;
   const turns=parsed.context.turns;
-  expect(turns).toHaveLength(6);
+  expect(turns).toHaveLength(5);
   expect(turns[0].input_truncated).toBe(true);
   expect(turns[1].input_ref).toBeUndefined();
   expect(turns[2].input_ref).toBeUndefined();
-  expect(turns[3].input_ref).toBeUndefined();
-  expect(turns[4].input_ref).toBeUndefined();expect(turns[5].input_ref).toBe(5);
-  expect(turns.slice(0,4).map(t=>t.conclusion)).toEqual(['结果一','结果二','结果三','结果四']);
+  expect(turns[3].input_ref).toBeUndefined();expect(turns[4].input_ref).toBe(4);
+  expect(turns.slice(0,3).map(t=>t.conclusion)).toEqual(['结果一','结果二','结果三']);
 });
 
 it('retains adjacent groups and their results during another brief compaction',async()=>{

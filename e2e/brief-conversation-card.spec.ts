@@ -21,7 +21,7 @@ test('restores the brief-history card and current request after a reload',async(
    attachments:[{kind:'image',name:'截图.png',path:attachmentPath}]},
   {input:'同第 1 轮定时任务提示词',input_ref:1,scheduled_task:'每日巡检',conclusion:'本次结论'},
  ],truncated:false,older_omitted:false,omitted_turns:0};
- const text='以下是上一会话的记录节选，可能不完整，仅供当前需求参考：\n<agentmanager_brief_context>\n'+JSON.stringify(context)+'\n</agentmanager_brief_context>\n\n当前需求：\n继续新的工作';
+ const text='以下是上一会话的记录节选，可能不完整，仅供当前需求参考：\n<agentmanager_brief_context>\n'+JSON.stringify(context)+'\n</agentmanager_brief_context>\n\n如需查看更早的对话，请调用平台 MCP 的 `history` 工具。\n\n当前需求：\n继续新的工作';
  const userItem=(id:string,text:string)=>JSON.stringify({type:'response_item',timestamp:'2026-11-21T04:00:00Z',payload:{type:'message',id,role:'user',content:[{type:'input_text',text}]}})+'\n';
  writeFileSync(file,userItem('brief-user',text));
  const require=createRequire(import.meta.url),Database=require('../server/node_modules/better-sqlite3'),db=new Database(join(root,'agentmanager.db'));
@@ -60,6 +60,7 @@ test('restores the brief-history card and current request after a reload',async(
   await expect(dialog.getByText('上一轮结论',{exact:true})).toBeVisible();
   await expect(dialog.getByText('同第 1 轮定时任务提示词',{exact:true})).toBeVisible();
   await expect(dialog.getByText('本次结论',{exact:true})).toBeVisible();
+  await expect(dialog.getByText(/请调用平台 MCP 的 .*history.* 工具/)).toBeVisible();
   await page.screenshot({path:testInfo.outputPath('brief-details-desktop.png')});
   await page.keyboard.press('Escape');
   await page.reload();await expect(card).toBeVisible();await expect(context).toBeVisible();await expect(panel).toBeHidden();

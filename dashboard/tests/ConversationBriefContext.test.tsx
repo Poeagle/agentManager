@@ -19,7 +19,7 @@ it('opens a compact card with readable turns and an explicit truncation notice',
   expect(within(dialog).getByText('第一个结论')).toBeVisible();
   expect(within(dialog).getByText('正在处理')).toBeVisible();
   expect(within(dialog).getByText('/project/说明.txt')).toBeVisible();
-  expect(within(dialog).getByText(/完整记录仍可在原会话中查看/)).toBeVisible();
+  expect(within(dialog).getByText(/请调用平台 MCP 的 .*history.* 工具/)).toBeVisible();
   await user.keyboard('{Escape}');expect(screen.queryByRole('dialog')).toBeNull();expect(trigger).toHaveFocus();
 });
 
