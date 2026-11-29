@@ -247,7 +247,7 @@ export async function readConversationControls(threadId:string,sharedAccess:bool
 
 /** Explicit recovery selection wins over persisted unavailable model. Never
  * silently swap models or replay a failed user turn. */
-export async function prepareCodexModelRecovery(threadId:string,preference:ModelPreference|null) {
+export async function prepareCodexModelRecovery(threadId:string,preference:ModelPreference|null,toolEnvironment?:Record<string,string>) {
  const models=await readEngineModels();
  await withCodexConnection(async request=>{
   const {thread}=await request('thread/read',{threadId});
@@ -256,8 +256,15 @@ export async function prepareCodexModelRecovery(threadId:string,preference:Model
   const value=preference?await validateModelPreference(preference):null;
   if(value?.provider&&thread?.modelProvider&&value.provider!==thread.modelProvider)throw Error('跨模型服务恢复需要新开会话，原会话已保留');
   if(!value&&thread?.model&&!models.some(m=>m.model===thread.model))throw Error(`原会话模型 ${thread.model} 当前不可用，请在模型选择器中保存可用模型后再恢复`);
+  // Codex only applies config overrides when it loads the thread. Load it with
+  // the tab's shell environment before the TUI or context refresh can attach.
+  if(thread?.status?.type==='notLoaded'&&(value||toolEnvironment)){
+    await request('thread/resume',{threadId,excludeTurns:true,
+      ...(value?{model:value.model,...value.provider?{modelProvider:value.provider}:{},...value.service_tier!==undefined?{serviceTier:value.service_tier}:{}}:{}),
+      config:{...(value?{model_reasoning_effort:value.effort}:{}),...(toolEnvironment?{shell_environment_policy:{set:toolEnvironment}}:{})},
+    });
+  }
   if(!value)return;
-  if(thread?.status?.type==='notLoaded')await request('thread/resume',{threadId,model:value.model,...value.provider?{modelProvider:value.provider}:{},config:{model_reasoning_effort:value.effort},...value.service_tier!==undefined?{serviceTier:value.service_tier}:{},excludeTurns:true});
   await request('thread/settings/update',{threadId,model:value.model,effort:value.effort,...value.service_tier!==undefined?{serviceTier:value.service_tier}:{}});
     if(value.service_tier!==undefined){
       const settings=await request('thread/resume',{threadId,excludeTurns:true});rememberCodexSettings(threadId,settings);

@@ -167,7 +167,7 @@ async function prepareCodexLaunch(context:import('../types.js').AgentContext,tas
                 if(resume && nativeId) try {await inCodexThread(nativeId,async()=>{
                     const controls=await import('./controls.js');
                     const preference=context.session.created_by_user_id&&context.session.id?controls.readModelPreference(context.session.created_by_user_id,context.session.id):null;
-                    await controls.prepareCodexModelRecovery(nativeId!,preference);
+                    await controls.prepareCodexModelRecovery(nativeId!,preference,context.platformToolEnvironment);
                     if(instructions)await module.configureStreamingSharedResources(nativeId!,instructions,context.platformToolInstructions);
                     if (context.platformSkillInstructions)
                         await module.configureStreamingPlatformSkills(nativeId!, context.platformSkillInstructions);
