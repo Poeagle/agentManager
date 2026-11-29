@@ -4,7 +4,7 @@ import {mkdtempSync,rmSync} from 'fs';
 import {tmpdir} from 'os';
 import {join} from 'path';
 import {WebSocketServer,type WebSocket} from 'ws';
-import {createStreamingCodexThread,interruptStreamingCodexThread,configureStreamingSharedResources,submitStreamingCodexInput,observeCodexConversation,type ConversationStreamFrame} from '../src/services/agents/codex/stream.js';
+import {createStreamingCodexThread,interruptStreamingCodexThread,configureStreamingSharedResources,configureStreamingPlatformSkills,submitStreamingCodexInput,observeCodexConversation,type ConversationStreamFrame} from '../src/services/agents/codex/stream.js';
 import {conversationMessageId} from '../src/services/conversation-reader.js';
 
 let server:Server,wss:WebSocketServer,peer:WebSocket,dir:string,stop:(()=>void)|undefined;
@@ -381,6 +381,18 @@ describe('native Codex conversation streaming',()=>{
     expect(context.map(frame => frame.params.items[0].content[0].text)).toEqual([initial, updated]);
     expect(requestParams.indexOf(context[1])).toBeLessThan(requestParams.findIndex(frame => frame.method === 'turn/start' && frame.params.input[0].text === 'what skills can I use?'));
     expect(submissions.map(turn => turn.input[0].text)).toEqual(['first task', 'what skills can I use?', 'read a skill']);
+  });
+  it('refreshes the Skill catalog only on the reopened Codex thread without starting a turn', async () => {
+    const catalog = '<octoally_platform_skills>\n- current skill\n</octoally_platform_skills>';
+    await configureStreamingPlatformSkills('reopened-thread', catalog);
+    await configureStreamingPlatformSkills('reopened-thread', catalog);
+    expect(requestParams.filter(frame => frame.method === 'thread/resume').map(frame => frame.params.threadId))
+      .toEqual(['reopened-thread']);
+    expect(requestParams.filter(frame => frame.method === 'thread/inject_items')).toMatchObject([
+      { params: { threadId: 'reopened-thread', items: [{ role: 'developer', content: [{ text: catalog }] }] } },
+    ]);
+    expect(requests).not.toContain('skills/extraRoots/set');
+    expect(submissions).toEqual([]);
   });
   it('passes shared-resource discovery as configuration, never as a human message or extra model turn',async()=>{
     requestParams=[];

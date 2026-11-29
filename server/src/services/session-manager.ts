@@ -1658,7 +1658,7 @@ async function spawnSessionUnlocked(sessionId: string, projectPath: string, task
 
   const assignSessionId=launch.nativeId,bindingPath=launch.bindingPath;
 
-  const preparedCommand=streamSocket?sessionCommand:withSharedResourceInstructions(sessionCommand,cliType,shared?.instructions);
+  const preparedCommand=streamSocket?sessionCommand:withSharedResourceInstructions(sessionCommand,cliType,[shared?.instructions, launch.terminalInstructions].filter(Boolean).join('\n\n'));
   const agentCommand=adapter.commands.build({task,direct:config.useTmux,command:preparedCommand,assignId:assignSessionId,bindingPath,streamSocket});
 
   // Tell the worker to spawn the session
@@ -2822,7 +2822,7 @@ async function resumeCrashedSessionUnlocked(staleSession: Session, projectPath: 
     projectPath,
     streamSocket,
   );
-  const preparedCommand=streamSocket?sessionCommand:withSharedResourceInstructions(sessionCommand,sessionCliType,shared?.instructions);
+  const preparedCommand=streamSocket?sessionCommand:withSharedResourceInstructions(sessionCommand,sessionCliType,[shared?.instructions, launch.terminalInstructions].filter(Boolean).join('\n\n'));
   const agentCommand=adapter.commands.build({task:fresh?'':task,direct:config.useTmux,command:preparedCommand,resumeId:fresh&&launch.freshMode!=='resume'?undefined:nativeSessionId,assignId:fresh&&launch.freshMode!=='resume'?nativeSessionId:undefined,bindingPath:launch.bindingPath,streamSocket});
   worker.send({
     type: 'spawn',

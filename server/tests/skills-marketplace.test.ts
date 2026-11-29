@@ -1,9 +1,9 @@
 import Fastify, { type FastifyInstance } from 'fastify';
-import { existsSync, mkdirSync, readFileSync, symlinkSync } from 'fs';
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'fs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
-import { join } from 'path';
+import { dirname, join } from 'node:path';
 import { strToU8, zipSync } from 'fflate';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { authHook, createSession, createUser, sessionCookieName, setProjectToolAccess } from '../src/auth.js';
@@ -11,10 +11,12 @@ import { fileRoutes } from '../src/routes/files.js';
 import { agentDocsRoutes } from '../src/routes/agent-docs.js';
 import { agentDocsLaunch } from '../src/services/agent-docs.js';
 import { getSession } from '../src/services/session-manager.js';
-import { sessionPlatformTools } from '../src/services/agents/session.js';
-import { bundledSkillsRoot } from '../src/services/platform-skills.js';
+import { sessionAgentContext, sessionPlatformTools } from '../src/services/agents/session.js';
+import { getAgent } from '../src/services/agents/index.js';
+import { bundledSkillsRoot, platformSkillsRoot } from '../src/services/platform-skills.js';
 import { getDb } from '../src/db/index.js';
 import { skillsRoutes, unpackSkillArchive } from '../src/routes/skills.js';
+import { config } from '../src/config.js';
 import { createTestDatabase } from './helpers/database.js';
 
 let app: FastifyInstance;
@@ -68,6 +70,51 @@ describe('Skill marketplace packages', () => {
 
     const missingManifest = zipSync({ 'README.md': strToU8('# readme') });
     expect(() => unpackSkillArchive(missingManifest)).toThrow(/root SKILL\.md/);
+  });
+
+  it('migrates existing downloads into the same library as built-ins', async () => {
+    const legacy = join(dirname(config.dbPath), 'personal-skills', ownerId, 'previous-download');
+    mkdirSync(legacy, { recursive: true });
+    writeFileSync(join(legacy, 'SKILL.md'), '# Previous download');
+    const response = await app.inject({ url: '/api/skills/library', headers: { cookie: ownerCookie } });
+    expect(response.json().skills).toEqual(expect.arrayContaining([
+      expect.objectContaining({ source: 'builtin', id: 'agent-docs' }),
+      expect.objectContaining({ source: 'personal', id: 'previous-download' }),
+    ]));
+    expect(existsSync(legacy)).toBe(false);
+    const context = await sessionPlatformTools(getSession('claude-tab')!);
+    expect(context.platformSkillDirectories).toEqual([
+      join(platformSkillsRoot(), 'builtin'), join(platformSkillsRoot(), 'personal', ownerId),
+    ]);
+    expect(readFileSync(join(context.platformSkillDirectories![1], '.claude/skills/previous-download/SKILL.md'), 'utf8'))
+      .toBe('# Previous download');
+    expect(existsSync(join(context.platformSkillDirectories![0], '.claude/skills/agent-docs/SKILL.md'))).toBe(true);
+
+    const codex = getSession('codex-tab')!;
+    const launch = await getAgent('codex').launch.prepare(
+      sessionAgentContext(codex, { projectPath, ...await sessionPlatformTools(codex) }), '',
+    );
+    expect(launch.terminalInstructions).toContain(join(platformSkillsRoot(), 'personal', ownerId, '.claude/skills/previous-download/SKILL.md'));
+    expect(launch.terminalInstructions).not.toContain('# Previous download');
+    for (const session of [{ ...getSession('claude-tab')!, mode: 'terminal' }, { ...getSession('codex-tab')!, id: 'outside-platform' }] as const) {
+      expect(await sessionPlatformTools(session)).toEqual({});
+    }
+  });
+
+  it('retains conflicting legacy downloads outside the active catalog', async () => {
+    const id = 'duplicate-skill';
+    const legacy = join(dirname(config.dbPath), 'personal-skills', ownerId, id);
+    const current = join(platformSkillsRoot(), 'personal', ownerId, '.claude/skills', id);
+    for (const [path, content] of [[legacy, '# Legacy copy'], [current, '# Current copy']]) {
+      mkdirSync(path, { recursive: true });
+      writeFileSync(join(path, 'SKILL.md'), content);
+    }
+    const url = '/api/skills/library/personal/' + id;
+    const headers = { cookie: ownerCookie };
+    expect((await app.inject({ url: url + '?file=SKILL.md', headers })).json().content).toBe('# Current copy');
+    expect(existsSync(legacy)).toBe(false);
+    expect((await app.inject({ method: 'DELETE', url, headers })).statusCode).toBe(200);
+    expect((await app.inject({ url, headers })).statusCode).toBe(404);
   });
 
   it('downloads one snapshot for the account across projects and protects its files', async () => {
@@ -124,13 +171,24 @@ describe('Skill marketplace packages', () => {
     expect((await call(market + 'project-1', otherCookie)).json().skills[0].installed).toBe(false);
     expect((await call(library, otherCookie)).json().skills).not.toContainEqual(skill);
 
+    const newTabContext = async (id: string, agent: string, project: string) => {
+      getDb().prepare(`INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id)
+        VALUES (?,?,'','pending','session',?,?)`).run(id, project, agent, ownerId);
+      return sessionPlatformTools(getSession(id)!);
+    };
+    for (const [agent, project] of [['codex', 'project-2'], ['claude', 'project-1']]) {
+      const context = await newTabContext(`${agent}-after-install`, agent, project);
+      if (agent === 'codex') expect(context.platformSkillInstructions).toContain('react-helper');
+      else expect(existsSync(join(context.platformSkillDirectories![1], '.claude/skills', skill.id, 'SKILL.md'))).toBe(true);
+    }
+
     const detail = `${library}/personal/${skill.id}`;
     expect((await call(detail)).json().files).toEqual(['SKILL.md', 'assets/data.bin', 'references/guide.md']);
     expect((await call(detail + '?file=references%2Fguide.md')).json().content).toBe('# Guide');
     expect((await call(detail + '?file=assets%2Fdata.bin&download=1')).rawPayload).toEqual(Buffer.from([0, 255, 127]));
     expect((await call(detail, otherCookie)).statusCode).toBe(404);
     expect((await call(detail + '?file=..%2FSKILL.md')).statusCode).toBe(404);
-    expect((await call('/api/files/stat?path=' + encodeURIComponent(join(projectPath, '..', 'personal-skills')))).statusCode).toBe(403);
+    expect((await call('/api/files/stat?path=' + encodeURIComponent(platformSkillsRoot()))).statusCode).toBe(403);
     expect((await app.inject(library)).statusCode).toBe(401);
     for (const location of ['.claude/skills', '.agents/skills', 'skills']) {
       expect(existsSync(join(projectPath, location))).toBe(false);
@@ -143,14 +201,18 @@ describe('Skill marketplace packages', () => {
     for (const id of ['claude-tab', 'codex-tab']) {
       const catalog = (await useSkill(id)).json().skills;
       expect(catalog).toContainEqual(skill);
-      const injection = (await sessionPlatformTools(getSession(id)!)).platformSkillInstructions;
-      expect(injection).toContain('react-helper');
-      expect(injection).not.toContain('# React helper');
+      if (id === 'codex-tab') {
+        const injection = (await sessionPlatformTools(getSession(id)!)).platformSkillInstructions;
+        expect(injection).toContain('react-helper');
+        expect(injection).not.toContain('# React helper');
+      }
       expect(catalog.find(entry => entry.id === skill.id)).not.toHaveProperty('content');
       expect((await useSkill(id, `/personal/${skill.id}?file=SKILL.md`)).json().content).toContain('# React helper');
     }
     expect((await useSkill('other-tab')).json().skills).not.toContainEqual(skill);
-    expect((await sessionPlatformTools(getSession('other-tab')!)).platformSkillInstructions).not.toContain('react-helper');
+    expect((await sessionPlatformTools(getSession('other-tab')!)).platformSkillDirectories).toEqual([
+      join(platformSkillsRoot(), 'builtin'),
+    ]);
     expect((await useSkill('other-tab', `/personal/${skill.id}`)).statusCode).toBe(404);
     expect((await app.inject({ url: docs, headers: { cookie: ownerCookie } })).statusCode).toBe(401);
     expect(getDb().prepare('SELECT * FROM sessions ORDER BY id').all()).toEqual(untouched);
@@ -174,7 +236,7 @@ describe('Skill marketplace packages', () => {
 
     const oldLocation = join(projectPath, '.agents', 'skills');
     mkdirSync(join(projectPath, '.agents'));
-    symlinkSync(join(projectPath, '..', 'personal-skills', ownerId), oldLocation, 'dir');
+    symlinkSync(join(platformSkillsRoot(), 'personal', ownerId, '.claude/skills'), oldLocation, 'dir');
     const listProject = await call('/api/skills?project_id=project-1', otherCookie);
     expect(listProject.json().groups.some(group => group.scope === 'project' && group.tool === 'codex')).toBe(false);
     const removeViaProject = await app.inject({ method: 'DELETE',
@@ -186,5 +248,10 @@ describe('Skill marketplace packages', () => {
     expect((await remove(otherCookie)).statusCode).toBe(404);
     expect((await remove(ownerCookie)).statusCode).toBe(200);
     expect((await call(detail)).statusCode).toBe(404);
+    for (const [agent, project] of [['codex', 'project-2'], ['claude', 'project-1']]) {
+      const context = await newTabContext(`${agent}-after-delete`, agent, project);
+      if (agent === 'codex') expect(context.platformSkillInstructions).not.toContain('react-helper');
+      else expect(existsSync(join(context.platformSkillDirectories![1], '.claude/skills', skill.id, 'SKILL.md'))).toBe(false);
+    }
   });
 });

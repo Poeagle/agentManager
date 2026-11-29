@@ -14,7 +14,7 @@ test('the existing Skills toolbar shows built-ins and account downloads across p
     json: { query: '', skills: [], providers: [] },
   }));
   const testRoot = join(process.cwd(), '.test-data', 'e2e');
-  const fixture = join(testRoot, 'personal-skills', user.id, 'fixture-skill');
+  const fixture = join(testRoot, 'platform-skills', 'personal', user.id, '.claude', 'skills', 'fixture-skill');
   mkdirSync(join(fixture, 'references'), { recursive: true });
   writeFileSync(join(fixture, 'SKILL.md'), '---\nname: Fixture Skill\ndescription: Used by the browser test\n---\n# Fixture entry\n\n[Read the guide](references/guide.md)\n');
   writeFileSync(join(fixture, 'references', 'guide.md'), '# Fixture guide\n');
@@ -57,4 +57,9 @@ test('the existing Skills toolbar shows built-ins and account downloads across p
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.getByRole('heading', { name: 'Fixture guide' })).toBeVisible();
   expect(await page.locator('html').evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+
+  await page.getByRole('button', { name: '移除 Skill' }).click();
+  await page.getByRole('button', { name: '删除', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Fixture Skill', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'project-workflow-bootstrap', exact: true })).toBeVisible();
 });

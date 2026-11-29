@@ -41,21 +41,26 @@ describe('Claude Agent SDK runtime',()=>{
     expect(JSON.stringify(sdk.queries[0].options.systemPrompt)).not.toContain('private-fixture');
     expect(sdk.queries[0].options.systemPrompt.append).toContain('agent-docs');
   });
-  it('uses the refreshed platform Skill directory when resuming the same SDK conversation', async () => {
+  it('applies native Skill directories to the current SDK launch only', async () => {
     sdk.messages = [{ type: 'result', subtype: 'success', uuid: assistant, session_id: session }];
-    const first = '<octoally_platform_skills>\n- First skill\n</octoally_platform_skills>';
-    const current = first.replace('First skill', 'ppt-generator');
-    const runtime = ensureClaudeRuntime(session, '/tmp', 'Existing platform instructions', undefined, false, null, undefined, first);
+    const builtin = '/platform-skills/builtin';
+    const personal = '/platform-skills/personal/account';
+    const runtime = ensureClaudeRuntime(session, '/tmp', 'Existing platform instructions', undefined, false, null, undefined, [builtin]);
     await runtime.submit('first prompt');
     await vi.waitFor(() => expect(runtime.runtime().state).toBe('idle'));
-    expect(sdk.queries[0].options.systemPrompt.append).toContain(first);
-    ensureClaudeRuntime(session, '/tmp', undefined, undefined, true, null, undefined, current);
+    expect(sdk.queries[0].options.additionalDirectories).toEqual([builtin]);
+    ensureClaudeRuntime(session, '/tmp', undefined, undefined, true, null, undefined, [builtin, personal]);
     await runtime.submit('what skills can I use?');
-    await vi.waitFor(() => expect(sdk.queries).toHaveLength(2));
+    await vi.waitFor(() => expect(runtime.runtime().state).toBe('idle'));
     expect(sdk.queries[1].options).toMatchObject({
       resume: session,
-      systemPrompt: { append: 'Existing platform instructions\n\n' + current },
+      additionalDirectories: [builtin, personal],
+      systemPrompt: { append: 'Existing platform instructions' },
     });
+    ensureClaudeRuntime(session, '/tmp', undefined, undefined, true, null, undefined, []);
+    await runtime.submit('continue without platform directories');
+    await vi.waitFor(() => expect(runtime.runtime().state).toBe('idle'));
+    expect(sdk.queries[2].options).not.toHaveProperty('additionalDirectories');
   });
   it('classifies insufficient balance and unavailable models as terminal errors',async()=>{
     sdk.messages=[

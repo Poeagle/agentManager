@@ -142,7 +142,7 @@ export const codexAdapter: AgentAdapter = {
         interrupt: async (context) => { if (context.nativeId && process.env.AGENTMANAGER_CODEX_STREAM_SOCKET)
             await inCodexThread(context.nativeId,async()=>(await import('./stream.js')).interruptStreamingCodexThread(context.nativeId!)); },
     },
-    launch: { supportsPlatformTools:true, collaborationEnvironmentId:sessionEnvironmentId, collaborationOptions:codexCollaborationOptions, validateCollaborationLaunch:validateCodexCollaborationLaunch, supportsInitialClientId:true, prepare: async (context, task, instructions, resume, initialClientId) => {
+    launch: { supportsPlatformTools:true, platformSkillDiscovery:'catalog', collaborationEnvironmentId:sessionEnvironmentId, collaborationOptions:codexCollaborationOptions, validateCollaborationLaunch:validateCodexCollaborationLaunch, supportsInitialClientId:true, prepare: async (context, task, instructions, resume, initialClientId) => {
             assertSessionEnvironment(context.session);
             const owner=context.session.created_by_user_id;
             if(context.session.agent_environment_id&&owner&&canControlEnvironment(context.session.agent_environment_id,owner))context={...context,sharedAccess:true};
@@ -169,6 +169,8 @@ async function prepareCodexLaunch(context:import('../types.js').AgentContext,tas
                     const preference=context.session.created_by_user_id&&context.session.id?controls.readModelPreference(context.session.created_by_user_id,context.session.id):null;
                     await controls.prepareCodexModelRecovery(nativeId!,preference);
                     if(instructions)await module.configureStreamingSharedResources(nativeId!,instructions,context.platformToolInstructions);
+                    if (context.platformSkillInstructions)
+                        await module.configureStreamingPlatformSkills(nativeId!, context.platformSkillInstructions);
                 });} catch(error){
                     if(error instanceof Error&&/already has an active writer/i.test(error.message)){
                         let name='当前 Engine';try{name=(await import('./environments.js')).getCodexEnvironment(context.session.agent_environment_id||'native').name;}catch{/* Retain a useful error if configuration is unavailable. */}
@@ -192,6 +194,8 @@ async function prepareCodexLaunch(context:import('../types.js').AgentContext,tas
                 terminalProfile={home,readOnlyPaths:[dirname(terminalSocket)]};
             }
             const manager = await import('../../session-manager.js');
-            return { nativeId,terminalProfile, freshMode: 'resume' as const, streamSocket:terminalSocket, bindingPath: context.session.id ? manager.codexBindingPath(context.session.id) : undefined };
+            const terminalInstructions = !streamSocket && context.platformSkillInstructions
+                ? await (await import('../session.js')).sessionPlatformSkills(context.session, true) : undefined;
+            return { nativeId,terminalProfile, terminalInstructions, freshMode: 'resume' as const, streamSocket:terminalSocket, bindingPath: context.session.id ? manager.codexBindingPath(context.session.id) : undefined };
 
 }

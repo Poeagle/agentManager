@@ -215,7 +215,7 @@ class ClaudeRuntime {
     resume = false,
     provider: ClaudeProviderRuntime | null = null,
     private platformToolEnvironment?: Record<string, string>,
-    private skillInstructions?: string,
+    private skillDirectories?: string[],
   ) {
     this.model = preference?.model || undefined;
     this.resumeOnNextQuery = resume;
@@ -223,10 +223,10 @@ class ClaudeRuntime {
     this.rememberProviderAliases();
   }
 
-  configurePlatformContext(instructions?: string, environment?: Record<string, string>, skillInstructions?: string) {
+  configurePlatformContext(instructions?: string, environment?: Record<string, string>, skillDirectories?: string[]) {
     if (instructions !== undefined) this.instructions = instructions;
     if (environment !== undefined) this.platformToolEnvironment = environment;
-    if (skillInstructions !== undefined) this.skillInstructions = skillInstructions;
+    if (skillDirectories !== undefined) this.skillDirectories = skillDirectories;
   }
 
   private rememberProviderAliases() {
@@ -1216,7 +1216,6 @@ class ClaudeRuntime {
             model,
           )
         : undefined;
-      const instructions = [this.instructions, this.skillInstructions].filter(Boolean).join('\n\n');
       const options: Options = {
         cwd: this.cwd,
         includePartialMessages: true,
@@ -1224,6 +1223,7 @@ class ClaudeRuntime {
         permissionMode: "bypassPermissions",
         allowDangerouslySkipPermissions: true,
         settingSources: ["user", "project", "local"],
+        ...(this.skillDirectories?.length ? { additionalDirectories: this.skillDirectories } : {}),
         tools: { type: "preset", preset: "claude_code" },
         persistSession: true,
         ...(providerEnvironment || this.platformToolEnvironment
@@ -1232,12 +1232,12 @@ class ClaudeRuntime {
         ...(this.provider?.adaptiveThinking
           ? { thinking: { type: "adaptive" as const } }
           : {}),
-        ...(instructions
+        ...(this.instructions
           ? {
               systemPrompt: {
                 type: "preset",
                 preset: "claude_code",
-                append: instructions,
+                append: this.instructions,
               },
             }
           : {}),
@@ -1484,15 +1484,15 @@ export function ensureClaudeRuntime(
   resume = false,
   provider: ClaudeProviderRuntime | null = null,
   platformToolEnvironment?: Record<string, string>,
-  skillInstructions?: string,
+  skillDirectories?: string[],
 ) {
   let runtime = runtimes.get(id);
   if (!runtime) {
-    runtime = new ClaudeRuntime(id, cwd, instructions, preference, resume, provider, platformToolEnvironment, skillInstructions);
+    runtime = new ClaudeRuntime(id, cwd, instructions, preference, resume, provider, platformToolEnvironment, skillDirectories);
     runtimes.set(id, runtime);
   } else {
     runtime.configure(provider, preference);
-    runtime.configurePlatformContext(instructions, platformToolEnvironment, skillInstructions);
+    runtime.configurePlatformContext(instructions, platformToolEnvironment, skillDirectories);
   }
   return runtime;
 }

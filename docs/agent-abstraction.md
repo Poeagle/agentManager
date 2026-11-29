@@ -286,7 +286,20 @@ Codex 压缩记录中的 `replacement_history` 是模型后续使用的上下文
 
 「平台管理 → 集成 → agent-docs」展示内置 [agent-docs](../server/src/data/agent-skills/agent-docs/SKILL.md) 的目录树。Agent API 读取权限允许查看包中的 Markdown 和脚本。文件按选择加载，正文和参考随服务端构建打包。技能目录由平台管理，不参与外部客户端的全局技能扫描。
 
-项目工具栏的「Skills」列出平台内置、当前账号下载及现有项目和全局 Skill。平台把内置和下载包的名称、用途及入口注入受管会话的独立目录。Codex 在新会话开始或目录更新时通过原生开发者消息下发目录。Claude 在 SDK 查询的附加系统指令中接收目录。Agent 通过独立的 `platform_skills.py` 按需读文件或把选中的包复制到当前任务的临时目录。读取权限由当前标签页凭据确定。包正文不进入初始目录。
+项目工具栏的「Skills」可查看平台内置与当前账号下载的 Skill，也可浏览项目和全局 Skill。平台运行时的包都位于数据库旁的 `platform-skills/`。启动时由发布包更新内置 Skill，并把旧 `personal-skills/` 中的下载迁入新目录，保留原包标识和文件。
+
+```text
+platform-skills/
+├── builtin/.claude/skills/<skill>/SKILL.md
+└── personal/<平台账号 ID>/.claude/skills/<skill>/SKILL.md
+```
+
+| Agent | 平台标签页的发现方式 |
+| --- | --- |
+| Claude | SDK 的 `additionalDirectories` 指向内置目录和当前账号的目录，由 Claude 原生扫描并按需读取。 |
+| Codex | App Server 通过当前线程的开发者消息接收最新目录。Agent 通过标签页凭据用 `platform_skills.py` 按需读取和复制包。本地独立 CLI 由平台在启动参数中提供当前账号的可读入口。 |
+
+只有通过平台启动的授权 Agent 会话接收这些配置。全局 Skill 目录、项目文件和共享 Codex App Server 的进程级技能目录均无需改动。在「Skills」下载或移除后，新开的平台标签页读取当时的目录。内置包在界面中可浏览，下载包可按账号移除。
 
 受平台管理的 Codex Engine 会话和 Claude Harness 会话在启动时收到技能索引及仅供运行时使用的标签页凭据。凭据绑定标签页创建者与项目。协作 API 独立验证身份和权限，沿用平台的会话创建、启动配置和发送保护。打开原始终端或重新连接浏览器时不会另发一张凭据。已有 Codex 原生线程需要新开平台会话来加载其专用工具环境。DeepSeek 网页标签当前保留原有 iframe 会话模型，受管会话接入见下节。
 

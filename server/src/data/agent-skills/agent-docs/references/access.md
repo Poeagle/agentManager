@@ -39,6 +39,7 @@ python3 scripts/platform_api.py capabilities
 | 需要做什么 | 当前入口与调用条件 |
 |---|---|
 | 协作派工、查进度、发送结果、调整直属子标签 | 使用本 Skill 的 `capabilities` 和上表中的专用命令，自动使用当前标签页凭据。 |
+| 查找和读取平台 Skill | Claude 从当前会话的 Skill 目录按需读取。Codex 按当前标签页的清单调用 `platform_skills.py list` 或 `read <source> <id>`，使用标签页凭据。下载和移除在平台「Skills」面板中操作。 |
 | 注册项目、操作会话、管理定时任务等已公开的自动化能力 | 已有授权的平台 API Key 或登录会话可读取 `GET /api/agent/capabilities` 获取契约。按 `category`、`method`、`path` 或 `description` 就地筛选相关条目，再按契约调用。 |
 | 在提供平台 AI 工具的对话中查询更广的平台路由 | 用 `platform_capabilities` 查看目录。有明确接口 ID 时直接传 `endpoint_id`，按定义使用 `platform_request` 或对应的专用工具。路由是否可调用以及操作是否授权分别由运行实例判断。 |
 

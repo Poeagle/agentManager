@@ -23,6 +23,7 @@ import {closeDb,initDb,getDb} from './db/index.js';
 import {initProjects} from './routes/projects.js';
 import {installPlatformApiRegistry} from './services/platform-ai/api-registry.js';
 import {startScheduledTaskScheduler,stopScheduledTaskScheduler} from './services/scheduled-task-runner.js';
+import {initializePlatformSkills} from './services/platform-skills.js';
 import {memorySessionReaper} from './services/memory-session-reaper.js';
 import {serverResourceSampler} from './services/server-resources.js';
 import {sweepAllPastes} from './services/paste-cleanup.js';
@@ -89,6 +90,7 @@ async function start() {
 
   t = Date.now();
   await initProjects();
+  await initializePlatformSkills();
   tlog(`[STARTUP] initProjects: ${Date.now() - t}ms`);
   t = Date.now();
   await cleanupStaleRunningSessions();

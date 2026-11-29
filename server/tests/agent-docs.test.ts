@@ -178,8 +178,8 @@ it('serves a task-writing example from the dispatch link in the built-in skill',
   expect(guidance).toMatch(/^> .+/m);
 });
 
-it.each(['dev-one', 'dev-two'])('supplies %s a separate platform Skill catalog alongside collaboration', async id => {
-  const context = await sessionPlatformTools(manager.getSession(id)!);
+it('supplies Codex a separate platform Skill catalog alongside collaboration', async () => {
+  const context = await sessionPlatformTools(manager.getSession('dev-two')!);
   expect(context.platformToolInstructions).toContain('only when this task calls for collaboration');
   expect(context.platformToolInstructions).not.toContain('project-workflow-bootstrap');
   const catalog = context.platformSkillInstructions!;

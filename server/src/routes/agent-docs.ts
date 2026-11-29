@@ -3,7 +3,7 @@ import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { findUserById, userCanUseToolForProject } from '../auth.js';
 import { getDb } from '../db/index.js';
-import { agentDocsAllowed, agentDocsTabAccessible, CHILD_AGENT_INSTRUCTIONS, authenticatedPlatformTab, withAgentDocsCreation, withAgentDocsHandoff } from '../services/agent-docs.js';
+import { agentDocsAllowed, agentDocsTabAccessible, childAgentInstructions, authenticatedPlatformTab, withAgentDocsCreation, withAgentDocsHandoff } from '../services/agent-docs.js';
 import type { NotificationInput, NotificationSession } from '../services/notifications.js';
 import { agentDocsBatchLimits, agentDocsBatchScheduler, agentDocsBatchSnapshot, getAgentDocsBatch,
   initAgentDocsBatches, openAgentDocsBatch, rebindActiveAgentDocsBatches, reserveAgentDocsBatch, sealAgentDocsBatch, type AgentDocsBatch } from '../services/agent-docs-batches.js';
@@ -273,7 +273,7 @@ function deliveryBlocked(target: Session | undefined, id: string) {
 function handoffText(sourceId: string, messageId: string, text: string, replyTo?: string, child = false, closeout = false) {
   const fields = [`source_tab_id=${sourceId}`, `message_id=${messageId}`];
   if (replyTo) fields.push(`reply_to=${replyTo}`);
-  if (child) fields.push(`child_tab=${CHILD_AGENT_INSTRUCTIONS}`);
+  if (child) fields.push(`child_tab=${childAgentInstructions()}`);
   if (closeout) fields.push('closeout=验收后用 agent-docs 的 delete-tab --reviewed-result-id 立即关闭已空闲且无后续工作的子标签。');
   return `[Agent Manager handoff · ${fields.join(' · ')}]\n${text}`;
 }
@@ -458,7 +458,7 @@ function wakeBatchParent(app: Parameters<typeof platformApi>[0], batch: AgentDoc
     const blocked = deliveryBlocked(target, target.id);
     if (blocked) return { status: 'rejected', reason: blocked };
     return submitHandoff(app, { targetId: target.id, userId: target.created_by_user_id, clientId, label,
-      text: !scope && target.parent_session_id ? `${CHILD_AGENT_INSTRUCTIONS}\n\n${text}` : text,
+      text: !scope && target.parent_session_id ? `${childAgentInstructions()}\n\n${text}` : text,
       native: current.native_id, environment: current.environment_id }, scope);
   });
 }

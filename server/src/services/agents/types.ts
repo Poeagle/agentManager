@@ -307,6 +307,8 @@ export interface AgentContext {
   platformToolEnvironment?: Record<string, string>;
   platformToolInstructions?: string;
   platformSkillInstructions?: string;
+  /** Session-scoped roots an adapter can pass to native Skill discovery. */
+  platformSkillDirectories?: string[];
   environmentAccess?: (environmentId: string) => boolean;
 }
 export interface AgentAsyncQuestion {
@@ -798,6 +800,8 @@ export interface AgentLaunchPlan {
   streamSocket?: string | null;
   bindingPath?: string;
   preSpawnFiles?: Set<string>;
+  /** Instructions for a standalone CLI launched by this tab. */
+  terminalInstructions?: string;
 }
 export interface AgentCollaborationSelection {
   agent_id: string;
@@ -816,6 +820,7 @@ export interface AgentCollaborationEnvironment {
 }
 export interface AgentLaunchPort {
   supportsPlatformTools?: boolean;
+  platformSkillDiscovery?: 'catalog' | 'directories';
   /** The bound launch environment, including the adapter's implicit default for older sessions. */
   collaborationEnvironmentId?(session: AgentSession): string;
   collaborationOptions?(userId: string, projectId: string, includeQuota: boolean, environmentId: string): Promise<AgentCollaborationEnvironment[]>;

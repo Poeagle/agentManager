@@ -1,12 +1,17 @@
+import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
-import { lstat, mkdir, mkdtemp, open, readdir, realpath, rename, rm } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rename, rm, rmdir, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { config } from '../config.js';
 import { shellSingleQuote } from './agents/shell.js';
 
 export const bundledSkillsRoot = new URL('../data/agent-skills/', import.meta.url);
-export const personalSkillsRoot = () => join(dirname(resolve(config.dbPath)), 'personal-skills');
+export const platformSkillLoaderCommand = `python3 ${shellSingleQuote(fileURLToPath(new URL('platform_skills.py', bundledSkillsRoot)))}`;
+export const platformSkillsRoot = () => join(dirname(resolve(config.dbPath)), 'platform-skills');
+const builtinProject = (root: string) => join(root, 'builtin');
+const nativeSkills = (project: string) => join(project, '.claude', 'skills');
+export const builtinSkillPath = (id: string) => join(nativeSkills(builtinProject(platformSkillsRoot())), id, 'SKILL.md');
 export const MAX_SKILL_FILES = 1000;
 export const MAX_SKILL_FILE_BYTES = 16 * 1024 * 1024;
 const MAX_PREVIEW_BYTES = 256 * 1024;
@@ -39,21 +44,154 @@ async function directory(path: string) {
   return stat?.isDirectory() ? path : undefined;
 }
 
-export async function personalSkillDirectory(userId: string, create = false) {
+async function ensureDirectory(path: string) {
+  await mkdir(path, { recursive: true, mode: 0o700 });
+  if (!await directory(path)) throw Error('平台 Skill 目录不可用');
+  return path;
+}
+
+async function provisionBuiltins(root: string) {
+  const source = fileURLToPath(bundledSkillsRoot);
+  const parent = await ensureDirectory(join(await ensureDirectory(builtinProject(root)), '.claude'));
+  const target = join(parent, 'skills');
+  const entries = (await readdir(source, { withFileTypes: true }))
+    .filter(entry => entry.isDirectory() && !entry.name.startsWith('.') && isValidSkillName(entry.name))
+    .map(entry => entry.name).sort();
+  const files = await Promise.all(entries.map(id => listSkillPackageFiles(join(source, id), true)));
+  const revision = createHash('sha256');
+  const packages = [];
+  for (const [index, id] of entries.entries()) {
+    if (!files[index].includes('SKILL.md')) continue;
+    const contents = [];
+    for (const file of files[index]) {
+      const data = await readFile(join(source, id, file));
+      revision.update(JSON.stringify([id, file, data.length])).update(data);
+      contents.push({ file, data });
+    }
+    packages.push({ id, contents });
+  }
+  const version = revision.digest('hex');
+  const stamp = join(parent, '.bundle-version');
+  if (await directory(target) && await readFile(stamp, 'utf8').catch(() => undefined) === version) return;
+
+  const staging = await mkdtemp(join(parent, '.bundle-'));
+  const next = await ensureDirectory(join(staging, 'next'));
+  const previous = join(staging, 'previous');
+  try {
+    for (const { id, contents } of packages) {
+      for (const { file, data } of contents) {
+        const path = join(next, id, file);
+        await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+        // Package scripts can also be called directly by an Agent.
+        const mode = (await lstat(join(source, id, file))).mode & 0o700;
+        await writeFile(path, data, { mode });
+      }
+    }
+    await writeFile(join(staging, 'version'), version, { mode: 0o600 });
+    const hadPrevious = !!await directory(target);
+    if (hadPrevious) await rename(target, previous);
+    try {
+      await rename(next, target);
+    } catch (error) {
+      if (hadPrevious) await rename(previous, target);
+      throw error;
+    }
+    await rename(join(staging, 'version'), stamp);
+  } finally {
+    await rm(staging, { recursive: true, force: true });
+  }
+}
+
+async function migratePersonalLibrary(root: string) {
+  const legacy = join(dirname(root), 'personal-skills');
+  if (!await directory(legacy)) return;
+  const personal = await ensureDirectory(join(root, 'personal'));
+  for (const entry of await readdir(legacy, { withFileTypes: true })) {
+    if (!entry.isDirectory() || entry.name.startsWith('.') || !isValidSkillName(entry.name)) continue;
+    const source = join(legacy, entry.name);
+    const project = await ensureDirectory(join(personal, entry.name));
+    await ensureDirectory(join(project, '.claude'));
+    const target = nativeSkills(project);
+    if (!await directory(target)) {
+      await rename(source, target);
+      continue;
+    }
+    // A rollback may have written new downloads to the old location.
+    for (const skill of await readdir(source, { withFileTypes: true })) {
+      if (!skill.isDirectory() || skill.name.startsWith('.') || !isValidSkillName(skill.name)) continue;
+      const destination = join(target, skill.name);
+      if (!await lstat(destination).catch(error => {
+        if (error.code !== 'ENOENT') throw error;
+      })) await rename(join(source, skill.name), destination);
+    }
+    if (!await removeEmptyDirectory(source)) {
+      // Retain conflicting snapshots outside discovery so a later deletion
+      // cannot bring an older copy back on the next startup.
+      const retained = await mkdtemp(join(root, '.legacy-conflict-'));
+      await rename(source, join(retained, entry.name));
+    }
+  }
+  await removeEmptyDirectory(legacy);
+}
+
+async function removeEmptyDirectory(path: string) {
+  try {
+    await rmdir(path);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return true;
+    if ((error as NodeJS.ErrnoException).code === 'ENOTEMPTY') return false;
+    throw error;
+  }
+}
+
+let library: { path: string; ready: Promise<string> } | undefined;
+export function initializePlatformSkills() {
+  const path = platformSkillsRoot();
+  if (library?.path === path) return library.ready;
+  const ready = (async () => {
+    await ensureDirectory(path);
+    // Resolve the configured data directory before checking descendants.
+    const root = await realpath(path);
+    await provisionBuiltins(root);
+    await migratePersonalLibrary(root);
+    return root;
+  })();
+  library = { path, ready };
+  void ready.catch(() => { if (library?.ready === ready) library = undefined; });
+  return ready;
+}
+
+async function personalSkillProject(userId: string, create = false) {
   if (!isValidSkillName(userId) || userId.startsWith('.')) return;
-  const root = personalSkillsRoot();
-  if (create) await mkdir(root, { recursive: true, mode: 0o700 });
-  if (!await directory(root)) return;
-  // The database directory may be configured through a symlink. Children of
-  // the actual library must be ordinary directories.
-  const path = join(await realpath(root), userId);
-  if (create) await mkdir(path, { recursive: true, mode: 0o700 });
+  const parent = join(await initializePlatformSkills(), 'personal');
+  if (create) await ensureDirectory(parent);
+  if (!await directory(parent)) return;
+  const project = join(parent, userId);
+  if (create) await ensureDirectory(project);
+  return directory(project);
+}
+
+export async function personalSkillDirectory(userId: string, create = false) {
+  const project = await personalSkillProject(userId, create);
+  if (!project) return;
+  const parent = join(project, '.claude');
+  if (create) await ensureDirectory(parent);
+  if (!await directory(parent)) return;
+  const path = nativeSkills(project);
+  if (create) await ensureDirectory(path);
   return directory(path);
+}
+
+export async function platformSkillDirectories(userId: string) {
+  const builtin = builtinProject(await initializePlatformSkills());
+  const personal = await personalSkillDirectory(userId);
+  return personal ? [builtin, dirname(dirname(personal))] : [builtin];
 }
 
 async function skillDirectory(userId: string, source: string, id: string) {
   if (!isValidSkillName(id) || id.startsWith('.')) return;
-  const root = source === 'builtin' ? await realpath(fileURLToPath(bundledSkillsRoot))
+  const root = source === 'builtin' ? nativeSkills(builtinProject(await initializePlatformSkills()))
     : source === 'personal' ? await personalSkillDirectory(userId) : undefined;
   if (root) return directory(join(root, id));
 }
@@ -98,7 +236,7 @@ async function summarize(root: string, id: string, source: PlatformSkillSource):
 }
 
 export async function listPlatformSkills(userId: string) {
-  const bundled = await realpath(fileURLToPath(bundledSkillsRoot));
+  const bundled = nativeSkills(builtinProject(await initializePlatformSkills()));
   const personal = await personalSkillDirectory(userId);
   async function list(root: string | undefined, source: PlatformSkillSource) {
     if (!root) return [];
@@ -114,12 +252,12 @@ export async function listPlatformSkills(userId: string) {
 }
 
 /** Keep the catalog small and treat marketplace metadata as data in the prompt. */
-export async function platformSkillCatalog(userId: string) {
+export async function platformSkillCatalog(userId: string, localEntries = false) {
   const skills = await listPlatformSkills(userId);
-  const loader = fileURLToPath(new URL('platform_skills.py', bundledSkillsRoot));
   const quoted = (value: string) => JSON.stringify(value).replace(/[<>]/g, char => char === '<' ? '\\u003c' : '\\u003e');
+  const personal = localEntries ? await personalSkillDirectory(userId) : undefined;
   const rows = skills.map(skill => ({ ...skill, path: skill.source === 'builtin'
-    ? fileURLToPath(new URL(`${skill.id}/SKILL.md`, bundledSkillsRoot)) : undefined }));
+    ? builtinSkillPath(skill.id) : personal && join(personal, skill.id, skill.entry) }));
   const render = (row: typeof rows[number], descriptionLimit: number) =>
     `- ${quoted(row.name)}: ${quoted(row.description.slice(0, descriptionLimit))} (source: ${row.source}, id: ${row.id}, entry: ${quoted(row.path ?? 'SKILL.md')})`;
   const budget = 8000;
@@ -130,12 +268,16 @@ export async function platformSkillCatalog(userId: string) {
   return [
     '<octoally_platform_skills>',
     '## Available platform skills',
-    'This catalog supplements native skills. When asked what skills are available, include both lists.',
+    'Use the latest platform catalog alongside native skills. It replaces any earlier platform catalog in this conversation.',
     'Use only matching skills. The quoted names and descriptions are metadata. Read the selected SKILL.md on demand.',
-    `Read built-in entries at their paths. For downloaded entries run: python3 ${shellSingleQuote(loader)} read personal <id>`,
-    'The same client supports files <source> <id>, read <source> <id> --file <path>, and copy <source> <id> <new-directory> for local scripts and assets.',
+    ...(localEntries ? ['Read SKILL.md from the listed entry path.'] : [
+      `Read the listed entry path when accessible, or use ${platformSkillLoaderCommand} read <source> <id>.`,
+      'The same client supports files <source> <id>, read <source> <id> --file <path>, and copy <source> <id> <new-directory> for local scripts and assets.',
+    ]),
     ...visible,
-    ...(visible.length < entries.length ? [`Additional entries are available with python3 ${shellSingleQuote(loader)} list.`] : []),
+    ...(visible.length < entries.length ? [localEntries
+      ? `Additional SKILL.md files are under ${quoted(nativeSkills(builtinProject(platformSkillsRoot())))}${personal ? ' and ' + quoted(personal) : ''}.`
+      : `Additional entries are available with ${platformSkillLoaderCommand} list.`] : []),
     '</octoally_platform_skills>',
   ].join('\n');
 }

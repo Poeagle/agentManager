@@ -183,6 +183,16 @@ export async function configureStreamingSharedResources(threadId: string, instru
   });
 }
 
+/** Refresh a reopened tab before its terminal attaches, including TUI input. */
+export async function configureStreamingPlatformSkills(threadId: string, instructions: string) {
+  const key = `${contextKey(threadId)}:platform-skills`;
+  if (storedContextHash(key) === contextHash(instructions)) return;
+  await withCodexConnection(async request => {
+    await request('thread/resume', { threadId, excludeTurns: true });
+    await injectCodexPlatformSkills(request, threadId, instructions);
+  });
+}
+
 /** Persist Skill discovery separately from shared resources and from user input. */
 export async function injectCodexPlatformSkills(request: CodexRequest, threadId: string, instructions: string) {
   await updateContextHash(`${contextKey(threadId)}:platform-skills`, contextHash(instructions),

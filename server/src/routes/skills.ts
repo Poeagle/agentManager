@@ -2,7 +2,6 @@ import { FastifyPluginAsync, type FastifyReply } from 'fastify';
 import { readdir, readFile, writeFile, mkdir, rm, mkdtemp, rename } from 'fs/promises';
 import { join, resolve, dirname } from 'path';
 import { createHash } from 'node:crypto';
-import { fileURLToPath } from 'node:url';
 import { homedir } from 'os';
 import { existsSync } from 'fs';
 import { unzipSync, type UnzipFileInfo } from 'fflate';
@@ -11,9 +10,9 @@ import { userOwnsProject } from '../auth.js';
 import { requirePermission } from '../services/rbac.js';
 import { getSession } from '../services/session-manager.js';
 import { privateResourcePath } from '../services/shared-resources/path-guard.js';
-import { agentDocsRoot, authenticatedPlatformTab } from '../services/agent-docs.js';
+import { authenticatedPlatformTab } from '../services/agent-docs.js';
 import {
-  deletePersonalSkill, isSkillFilePath, isValidSkillName, listPlatformSkills, listSkillPackageFiles,
+  deletePersonalSkill, isSkillFilePath, isValidSkillName, listPlatformSkills,
   MAX_SKILL_FILE_BYTES, MAX_SKILL_FILES, parseSkillFrontmatter, personalSkillDirectory, platformSkillSummary, readPlatformSkill,
 } from '../services/platform-skills.js';
 
@@ -539,13 +538,7 @@ async function sendPlatformSkill(reply: FastifyReply, userId: string,
 export const skillsRoutes: FastifyPluginAsync = async (app) => {
   app.get<{ Querystring: { file?: string } }>('/integrations/agent-docs', async (req, reply) => {
     if (!requirePermission(req, reply, 'agent_api')) return;
-    const files = await listSkillPackageFiles(fileURLToPath(agentDocsRoot), true);
-    reply.header('Cache-Control', 'private, no-store');
-    const { file } = req.query;
-    if (file === undefined) return { root: 'agent-docs', files };
-    if (!files.includes(file)) return reply.code(404).send({ error: '找不到 Skill 文件' });
-    const path = file.split('/').map(encodeURIComponent).join('/');
-    return { file, content: await readFile(new URL(path, agentDocsRoot), 'utf8') };
+    return sendPlatformSkill(reply, req.user!.id, { source: 'builtin', id: 'agent-docs' }, { file: req.query.file });
   });
 
   app.get('/skills/tab', async (req, reply) => {

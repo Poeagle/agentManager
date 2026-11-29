@@ -2,20 +2,18 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { config } from '../config.js';
 import { userCanUseSessionTool } from '../auth.js';
 import { isRetiredEnvironment } from './agents/environment-access.js';
 import { userHasPermission } from './rbac.js';
 import { agentDocsLaunchInstructions } from '../shared/conversation-context.js';
 import type { AgentSession } from './agents/types.js';
-import { bundledSkillsRoot } from './platform-skills.js';
+import { builtinSkillPath, platformSkillLoaderCommand } from './platform-skills.js';
 
-export const agentDocsRoot = new URL('agent-docs/', bundledSkillsRoot);
 export const agentDocsApiPath = '/api/agent-docs';
 export const agentDocsLiveStates = ['running', 'pending', 'launching', 'detached', 'released'];
-const skillPath = fileURLToPath(new URL('SKILL.md', agentDocsRoot));
-export const CHILD_AGENT_INSTRUCTIONS = `You are a child Agent. Read ${skillPath} before working and use its internal collaboration protocol.`;
+const skillFallback = `If the agent-docs path is unreadable, run ${platformSkillLoaderCommand} copy builtin agent-docs <new-directory> and use the copied package.`;
+export const childAgentInstructions = () => `You are a child Agent. Read ${builtinSkillPath('agent-docs')} before working and use its internal collaboration protocol. ${skillFallback}`;
 export const CHILD_AGENT_INPUT_ERROR = '子 Agent 通过协作协议接收任务和回复，请在负责协调的 Agent 标签页沟通。';
 const audience = 'agent-docs:tab:v1';
 let cachedSecret: { path: string; value: Buffer } | undefined;
@@ -87,7 +85,8 @@ export function agentDocsLaunch(session: AgentSession) {
   const ipv6Only = config.host.includes(':') && config.host !== '::';
   const host = ipv6Only ? '[::1]' : '127.0.0.1';
   return {
-    instructions: agentDocsLaunchInstructions(skillPath) + (session.parent_session_id ? `\n${CHILD_AGENT_INSTRUCTIONS} Route questions and requests for approval to your parent tab.` : ''),
+    instructions: [agentDocsLaunchInstructions(builtinSkillPath('agent-docs')),
+      session.parent_session_id ? `${childAgentInstructions()} Route questions and requests for approval to your parent tab.` : skillFallback].join('\n'),
     environment: {
       AGENT_MANAGER_SKILLS_URL: `http://${host}:${config.port}/api/skills/tab`,
       AGENT_MANAGER_COLLABORATION_URL: `http://${host}:${config.port}${agentDocsApiPath}`,
