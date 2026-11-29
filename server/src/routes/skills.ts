@@ -1,13 +1,20 @@
-import { FastifyPluginAsync } from 'fastify';
+import { FastifyPluginAsync, type FastifyReply } from 'fastify';
 import { readdir, readFile, writeFile, mkdir, rm, mkdtemp, rename } from 'fs/promises';
 import { join, resolve, dirname } from 'path';
+import { createHash } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 import { homedir } from 'os';
 import { existsSync } from 'fs';
 import { unzipSync, type UnzipFileInfo } from 'fflate';
 import { getDb } from '../db/index.js';
 import { userOwnsProject } from '../auth.js';
 import { requirePermission } from '../services/rbac.js';
+import { privateResourcePath } from '../services/shared-resources/path-guard.js';
 import { agentDocsRoot } from '../services/agent-docs.js';
+import {
+  deletePersonalSkill, isSkillFilePath, isValidSkillName, listPlatformSkills, listSkillPackageFiles,
+  MAX_SKILL_FILE_BYTES, MAX_SKILL_FILES, parseSkillFrontmatter, personalSkillDirectory, platformSkillSummary, readPlatformSkill,
+} from '../services/platform-skills.js';
 
 /* ================================================================
    Skill manager — enumerate / create / delete SKILL.md-format skills
@@ -76,7 +83,7 @@ function getLocations(projectPath: string): SkillLocation[] {
 }
 
 function findLocation(projectPath: string, tool: string, scope: string): SkillLocation | undefined {
-  return getLocations(projectPath).find((l) => l.tool === tool && l.scope === scope);
+  return getLocations(projectPath).find(l => l.tool === tool && l.scope === scope && !privateResourcePath(l.dir));
 }
 
 /** Resolve { path } from a project id, enforcing ownership. */
@@ -86,14 +93,8 @@ function resolveProjectPath(userId: string, projectId: string | undefined):
   if (!projectId) return { ok: false, code: 400, error: 'project_id is required' };
   if (!userOwnsProject(userId, projectId)) return { ok: false, code: 404, error: 'Project not found' };
   const p = getDb().prepare('SELECT path FROM projects WHERE id = ?').get(projectId) as { path: string } | undefined;
-  if (!p?.path) return { ok: false, code: 404, error: 'Project path not found' };
+  if (!p?.path || privateResourcePath(p.path)) return { ok: false, code: 404, error: 'Project path not found' };
   return { ok: true, path: p.path };
-}
-
-const SKILL_NAME_RE = /^[A-Za-z0-9._-]+$/;
-function isValidSkillName(name: string | undefined): name is string {
-  return !!name && name.length <= 100 && name !== '.' && name !== '..'
-    && !name.includes('/') && !name.includes('\\') && SKILL_NAME_RE.test(name);
 }
 
 const CLAWHUB_BASE_URL = 'https://clawhub.ai';
@@ -102,45 +103,9 @@ const MARKETPLACE_TIMEOUT_MS = 15_000;
 const MAX_SEARCH_RESPONSE_BYTES = 2 * 1024 * 1024;
 const MAX_SKILL_RESPONSE_BYTES = 20 * 1024 * 1024;
 const MAX_ARCHIVE_BYTES = 20 * 1024 * 1024;
-const MAX_SKILL_FILES = 1_000;
-const MAX_SKILL_FILE_BYTES = 16 * 1024 * 1024;
 const MAX_SKILL_TOTAL_BYTES = 64 * 1024 * 1024;
 
 type MarketplaceProvider = 'clawhub' | 'skills.sh';
-type MarketplaceInstallTarget = 'claude-code' | 'codex' | 'openclaw';
-
-interface InstallTargetDefinition {
-  id: MarketplaceInstallTarget;
-  label: string;
-  description: string;
-  tool: SkillLocation['tool'];
-  scope: SkillLocation['scope'];
-}
-
-const INSTALL_TARGETS: InstallTargetDefinition[] = [
-  {
-    id: 'claude-code',
-    label: 'Claude Code',
-    description: '.claude/skills',
-    tool: 'claude',
-    scope: 'project',
-  },
-  {
-    id: 'codex',
-    label: 'Codex / 通用 Agents',
-    description: '.agents/skills · Cursor、OpenCode 等也可读取',
-    tool: 'codex',
-    scope: 'project',
-  },
-  {
-    id: 'openclaw',
-    label: 'OpenClaw',
-    description: 'skills',
-    tool: 'openclaw',
-    scope: 'project',
-  },
-];
-
 interface MarketplaceSkill {
   id: string;
   provider: MarketplaceProvider;
@@ -157,7 +122,6 @@ interface MarketplaceSkill {
   featured: boolean;
   official: boolean;
   installed: boolean;
-  installedTargets: MarketplaceInstallTarget[];
 }
 
 interface MarketplaceProviderStatus {
@@ -279,14 +243,7 @@ async function fetchRemoteBytes(url: URL, maxBytes: number): Promise<Uint8Array>
 }
 
 function validateSkillFilePath(path: string): string {
-  if (!path || path.length > 500 || path.includes('\\') || path.includes('\0')
-    || path.startsWith('/') || /^[A-Za-z]:/.test(path)) {
-    throw new MarketplaceError('Skill package contains an invalid file path', 422);
-  }
-  const segments = path.split('/');
-  if (segments.some((segment) => !segment || segment === '.' || segment === '..' || segment === '.git')) {
-    throw new MarketplaceError('Skill package contains an unsafe file path', 422);
-  }
+  if (!isSkillFilePath(path)) throw new MarketplaceError('Skill package contains an unsafe file path', 422);
   return path;
 }
 
@@ -347,51 +304,31 @@ function validateSkillFiles(files: SkillPackageFile[]): SkillPackageFile[] {
 
 const activeInstalls = new Set<string>();
 
-async function writeSkillPackage(loc: SkillLocation, slug: string, files: SkillPackageFile[]): Promise<string> {
+async function writeSkillPackage(dir: string, target: string, files: SkillPackageFile[]) {
   validateSkillFiles(files);
-  await mkdir(loc.dir, { recursive: true });
-  const target = resolveSkillDir(loc, slug)!;
-  if (existsSync(target) || activeInstalls.has(target)) {
-    throw new MarketplaceError('A project skill with this name already exists', 409);
-  }
-
-  activeInstalls.add(target);
-  const temporary = await mkdtemp(join(loc.dir, '.market-install-'));
+  const temporary = await mkdtemp(join(dir, '.market-install-'));
   try {
     for (const file of files) {
-      const output = resolve(temporary, file.path);
-      if (!output.startsWith(`${resolve(temporary)}/`)) {
-        throw new MarketplaceError('Skill package contains an unsafe file path', 422);
-      }
-      await mkdir(dirname(output), { recursive: true });
-      await writeFile(output, file.contents);
+      const output = join(temporary, file.path);
+      await mkdir(dirname(output), { recursive: true, mode: 0o700 });
+      await writeFile(output, file.contents, { mode: 0o600, flag: 'wx' });
     }
-    if (existsSync(target)) throw new MarketplaceError('A project skill with this name already exists', 409);
+    if (existsSync(target)) throw new MarketplaceError('This skill is already in your library', 409);
     await rename(temporary, target);
-    return target;
-  } catch (error) {
-    await rm(temporary, { recursive: true, force: true });
-    throw error;
   } finally {
-    activeInstalls.delete(target);
+    await rm(temporary, { recursive: true, force: true });
   }
 }
 
-type InstalledTargetSkills = Record<MarketplaceInstallTarget, Set<string>>;
-
-async function installedProjectSkillNames(projectPath: string): Promise<InstalledTargetSkills> {
-  const installed = {} as InstalledTargetSkills;
-  for (const target of INSTALL_TARGETS) {
-    const loc = findLocation(projectPath, target.tool, target.scope)!;
-    let entries: { name: string; isDirectory: () => boolean }[];
-    try { entries = await readdir(loc.dir, { withFileTypes: true }); } catch { entries = []; }
-    installed[target.id] = new Set(entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name));
-  }
-  return installed;
+function marketplacePackageId(provider: MarketplaceProvider, identifier: string) {
+  return provider.replace('.', '-') + '-' + createHash('sha256').update(identifier).digest('hex');
 }
 
-function installedTargetsFor(slug: string, installed: InstalledTargetSkills): MarketplaceInstallTarget[] {
-  return INSTALL_TARGETS.filter((target) => installed[target.id].has(slug)).map((target) => target.id);
+async function installedSkillIds(userId: string) {
+  const directory = await personalSkillDirectory(userId);
+  if (!directory) return new Set<string>();
+  return new Set((await readdir(directory, { withFileTypes: true }))
+    .filter(entry => entry.isDirectory() && existsSync(join(directory, entry.name, 'SKILL.md'))).map(entry => entry.name));
 }
 
 function clawHubPageUrl(entry: ClawHubSearchEntry, slug: string): string {
@@ -400,7 +337,7 @@ function clawHubPageUrl(entry: ClawHubSearchEntry, slug: string): string {
   return `${CLAWHUB_BASE_URL}/skills/${encodeURIComponent(slug)}`;
 }
 
-async function searchClawHub(query: string, installed: InstalledTargetSkills): Promise<MarketplaceSkill[]> {
+async function searchClawHub(query: string, installed: Set<string>): Promise<MarketplaceSkill[]> {
   if (query) {
     const url = new URL('/api/v1/search', CLAWHUB_BASE_URL);
     url.searchParams.set('q', query);
@@ -414,7 +351,6 @@ async function searchClawHub(query: string, installed: InstalledTargetSkills): P
         const slug = entry.slug?.trim();
         if (!isValidSkillName(slug)) return [];
         const author = entry.ownerHandle || entry.owner?.handle || null;
-        const installedTargets = installedTargetsFor(slug, installed);
         return [{
           id: entry.id || `clawhub:${author || ''}/${slug}`,
           provider: 'clawhub',
@@ -429,8 +365,7 @@ async function searchClawHub(query: string, installed: InstalledTargetSkills): P
           url: clawHubPageUrl(entry, slug),
           featured: entry.featured === true,
           official: entry.official === true,
-          installed: installedTargets.length > 0,
-          installedTargets,
+          installed: installed.has(marketplacePackageId('clawhub', slug)),
         }];
       });
   }
@@ -442,7 +377,6 @@ async function searchClawHub(query: string, installed: InstalledTargetSkills): P
   return (Array.isArray(data.items) ? data.items : []).flatMap((entry): MarketplaceSkill[] => {
     const slug = entry.slug?.trim();
     if (!isValidSkillName(slug)) return [];
-    const installedTargets = installedTargetsFor(slug, installed);
     return [{
       id: `clawhub:${slug}`,
       provider: 'clawhub',
@@ -457,13 +391,12 @@ async function searchClawHub(query: string, installed: InstalledTargetSkills): P
       url: `${CLAWHUB_BASE_URL}/skills/${encodeURIComponent(slug)}`,
       featured: false,
       official: false,
-      installed: installedTargets.length > 0,
-      installedTargets,
+      installed: installed.has(marketplacePackageId('clawhub', slug)),
     }];
   });
 }
 
-async function searchSkillsSh(query: string, installed: InstalledTargetSkills, token: string): Promise<MarketplaceSkill[]> {
+async function searchSkillsSh(query: string, installed: Set<string>, token: string): Promise<MarketplaceSkill[]> {
   const url = query
     ? new URL('/api/v1/skills/search', SKILLS_SH_BASE_URL)
     : new URL('/api/v1/skills', SKILLS_SH_BASE_URL);
@@ -485,7 +418,6 @@ async function searchSkillsSh(query: string, installed: InstalledTargetSkills, t
     const slug = entry.slug?.trim();
     const skillId = entry.id?.trim();
     if (!isValidSkillName(slug) || !skillId || skillId.length > 300) return [];
-    const installedTargets = installedTargetsFor(slug, installed);
     return [{
       id: `skills.sh:${skillId}`,
       provider: 'skills.sh',
@@ -501,8 +433,7 @@ async function searchSkillsSh(query: string, installed: InstalledTargetSkills, t
       url: entry.url?.startsWith('https://skills.sh/') ? entry.url : `${SKILLS_SH_BASE_URL}/${skillId}`,
       featured: false,
       official: false,
-      installed: installedTargets.length > 0,
-      installedTargets,
+      installed: installed.has(marketplacePackageId('skills.sh', skillId)),
     }];
   });
 }
@@ -553,16 +484,6 @@ function resolveSkillDir(loc: SkillLocation, name: string): string | null {
   return target;
 }
 
-/** Parse name/description from SKILL.md frontmatter (mirrors projects.ts). */
-function parseFrontmatter(content: string): { name?: string; description?: string } {
-  const m = content.match(/^---\n([\s\S]*?)\n---/);
-  if (!m) return {};
-  const fm = m[1];
-  const name = fm.match(/^name:\s*(.+)$/m)?.[1]?.trim()?.replace(/^["']|["']$/g, '');
-  const description = fm.match(/^description:\s*(.+)$/m)?.[1]?.trim()?.replace(/^["']|["']$/g, '');
-  return { name, description };
-}
-
 async function countFiles(dir: string): Promise<number> {
   let count = 0;
   let entries;
@@ -589,7 +510,7 @@ async function listSkillsIn(loc: SkillLocation) {
     let name = e.name;
     let description = '';
     try {
-      const fm = parseFrontmatter(await readFile(skillMd, 'utf-8'));
+      const fm = parseSkillFrontmatter(await readFile(skillMd, 'utf-8'));
       if (fm.name) name = fm.name;
       if (fm.description) description = fm.description;
     } catch {}
@@ -601,25 +522,48 @@ async function listSkillsIn(loc: SkillLocation) {
 
 
 
-async function agentDocsFiles(directory = agentDocsRoot, prefix = ''): Promise<string[]> {
-  const entries = await readdir(directory, { withFileTypes: true });
-  return (await Promise.all(entries.filter(entry => !entry.name.startsWith('.') && entry.name !== '__pycache__').map(entry => {
-    const path = prefix + entry.name;
-    if (entry.isDirectory()) return agentDocsFiles(new URL(encodeURIComponent(entry.name) + '/', directory), path + '/');
-    return entry.isFile() ? [path] : [];
-  }))).flat().sort();
+export async function sendPlatformSkill(reply: FastifyReply, userId: string,
+  params: { source: string; id: string }, query: { file?: string; download?: string }) {
+  reply.header('Cache-Control', 'private, no-store');
+  if (query.file !== undefined && typeof query.file !== 'string') return reply.code(400).send({ error: '无效的 Skill 文件' });
+  const result = await readPlatformSkill(userId, params.source, params.id, query.file, query.download === '1');
+  if (result === undefined) return reply.code(404).send({ error: '找不到 Skill 或文件' });
+  if (result === null) return reply.code(413).send({ error: 'Skill 文件超过下载大小上限' });
+  if (!Buffer.isBuffer(result)) return result;
+  const filename = encodeURIComponent(query.file!.split('/').at(-1)!).replace(/['()*]/g, char => '%' + char.charCodeAt(0).toString(16));
+  return reply.header('Content-Disposition', `attachment; filename*=UTF-8''${filename}`)
+    .header('X-Content-Type-Options', 'nosniff').type('application/octet-stream').send(result);
 }
 
 export const skillsRoutes: FastifyPluginAsync = async (app) => {
   app.get<{ Querystring: { file?: string } }>('/integrations/agent-docs', async (req, reply) => {
     if (!requirePermission(req, reply, 'agent_api')) return;
-    const files = await agentDocsFiles();
+    const files = await listSkillPackageFiles(fileURLToPath(agentDocsRoot), true);
     reply.header('Cache-Control', 'private, no-store');
     const { file } = req.query;
     if (file === undefined) return { root: 'agent-docs', files };
     if (!files.includes(file)) return reply.code(404).send({ error: '找不到 Skill 文件' });
     const path = file.split('/').map(encodeURIComponent).join('/');
     return { file, content: await readFile(new URL(path, agentDocsRoot), 'utf8') };
+  });
+
+  app.get('/skills/library', async (req, reply) => {
+    if (!requirePermission(req, reply, 'agent_api')) return;
+    reply.header('Cache-Control', 'private, no-store');
+    return { skills: await listPlatformSkills(req.user!.id) };
+  });
+
+  app.get<{ Params: { source: string; id: string }; Querystring: { file?: string; download?: string } }>(
+    '/skills/library/:source/:id', async (req, reply) => {
+      if (!requirePermission(req, reply, 'agent_api')) return;
+      return sendPlatformSkill(reply, req.user!.id, req.params, req.query);
+    },
+  );
+
+  app.delete<{ Params: { id: string } }>('/skills/library/personal/:id', async (req, reply) => {
+    if (!requirePermission(req, reply, 'agent_api', 'write')) return;
+    if (!await deletePersonalSkill(req.user!.id, req.params.id)) return reply.code(404).send({ error: '找不到 Skill' });
+    return { ok: true };
   });
 
   // List a project's skills grouped by location (project + global references).
@@ -629,6 +573,7 @@ export const skillsRoutes: FastifyPluginAsync = async (app) => {
 
     const groups = [];
     for (const loc of getLocations(r.path)) {
+      if (privateResourcePath(loc.dir)) continue;
       groups.push({
         key: loc.key,
         tool: loc.tool,
@@ -652,7 +597,9 @@ export const skillsRoutes: FastifyPluginAsync = async (app) => {
     if (query.length === 1) return reply.status(400).send({ error: 'Search query must contain at least 2 characters' });
     if (query.length > 100) return reply.status(400).send({ error: 'Search query is too long' });
 
-    const installed = await installedProjectSkillNames(r.path);
+    if (!requirePermission(req, reply, 'agent_api')) return;
+    reply.header('Cache-Control', 'private, no-store');
+    const installed = await installedSkillIds(req.user!.id);
     const token = skillsShToken();
     const clawHubPromise = searchClawHub(query, installed);
     const skillsShPromise = token ? searchSkillsSh(query, installed, token) : null;
@@ -685,70 +632,50 @@ export const skillsRoutes: FastifyPluginAsync = async (app) => {
       query,
       skills: skills.slice(0, 36),
       providers,
-      installTargets: INSTALL_TARGETS.map(({ id, label, description }) => ({ id, label, description })),
     };
   });
 
-  // Install one remote snapshot into one or more project-local agent stores.
-  app.post<{ Body: { project_id?: string; provider?: MarketplaceProvider; slug?: string; ownerHandle?: string; skillId?: string; targets?: MarketplaceInstallTarget[] } }>(
+  app.post<{ Body: { project_id?: string; provider?: string; slug?: string; ownerHandle?: string; skillId?: string } }>(
     '/skills/marketplace/install',
     async (req, reply) => {
-      const body = (req.body || {}) as { project_id?: string; provider?: MarketplaceProvider; slug?: string; ownerHandle?: string; skillId?: string; targets?: MarketplaceInstallTarget[] };
+      if (!requirePermission(req, reply, 'agent_api', 'write')) return;
+      const body = req.body ?? {};
       const r = resolveProjectPath(req.user!.id, body.project_id);
       if (!r.ok) return reply.status(r.code).send({ error: r.error });
-      if (!isValidSkillName(body.slug)) return reply.status(400).send({ error: 'Invalid skill name' });
-      if (body.ownerHandle && (!isValidSkillName(body.ownerHandle) || body.ownerHandle.length > 100)) {
-        return reply.status(400).send({ error: 'Invalid marketplace owner' });
+      const { provider, slug, ownerHandle, skillId } = body;
+      if (!isValidSkillName(slug)) return reply.code(400).send({ error: 'Invalid skill name' });
+      if (ownerHandle !== undefined && !isValidSkillName(ownerHandle)) {
+        return reply.code(400).send({ error: 'Invalid marketplace owner' });
       }
-      const requestedTargetIds = Array.from(new Set(Array.isArray(body.targets) ? body.targets : []));
-      if (requestedTargetIds.length === 0) return reply.status(400).send({ error: 'Choose at least one install target' });
-      const requestedTargets = requestedTargetIds.map((id) => INSTALL_TARGETS.find((target) => target.id === id));
-      if (requestedTargets.some((target) => !target)) return reply.status(400).send({ error: 'Unknown install target' });
-      const destinations = requestedTargets.map((target) => {
-        const definition = target!;
-        const loc = findLocation(r.path, definition.tool, definition.scope)!;
-        return { definition, loc, path: resolveSkillDir(loc, body.slug!)! };
-      });
-      const missingDestinations = destinations.filter((destination) => !existsSync(destination.path));
-      if (missingDestinations.length === 0) {
-        return reply.status(409).send({ error: 'This skill already exists in every selected target' });
+      if (provider !== 'clawhub' && provider !== 'skills.sh') {
+        return reply.code(400).send({ error: 'Unknown skill marketplace' });
       }
-
-      const writtenPaths: string[] = [];
+      if (provider === 'skills.sh' && (typeof skillId !== 'string' || !skillId.trim() || skillId.length > 300)) {
+        return reply.code(400).send({ error: 'Invalid skills.sh skill id' });
+      }
+      const id = marketplacePackageId(provider, provider === 'clawhub' ? slug : skillId!);
+      const directory = await personalSkillDirectory(req.user!.id, true);
+      if (!directory) return reply.code(500).send({ error: '个人 Skill 库不可用' });
+      const target = join(directory, id);
+      if (existsSync(target) || activeInstalls.has(target)) {
+        return reply.code(409).send({ error: '此 Skill 已下载或正在下载' });
+      }
+      activeInstalls.add(target);
       try {
-        let files: SkillPackageFile[];
-        if (body.provider === 'clawhub') {
-          files = await downloadClawHubSkill(body.slug, body.ownerHandle);
-        } else if (body.provider === 'skills.sh') {
-          const token = skillsShToken();
-          if (!token) throw new MarketplaceError('skills.sh is not configured on this server', 503);
-          files = await downloadSkillsShSkill(body.skillId || '', token);
-        } else {
-          return reply.status(400).send({ error: 'Unknown skill marketplace' });
-        }
-
-        for (const destination of missingDestinations) {
-          writtenPaths.push(await writeSkillPackage(destination.loc, body.slug, files));
-        }
-        const primary = missingDestinations[0];
-        const skillMd = await readFile(join(primary.path, 'SKILL.md'), 'utf8');
-        const frontmatter = parseFrontmatter(skillMd);
-        return {
-          ok: true,
-          tool: primary.loc.tool,
-          scope: primary.loc.scope,
-          dirName: body.slug,
-          path: primary.path,
-          name: frontmatter.name || body.slug,
-          description: frontmatter.description || '',
-          installedTargets: requestedTargetIds,
-          destinations: destinations.map(({ definition, path }) => ({ id: definition.id, label: definition.label, path })),
-        };
+        const token = provider === 'skills.sh' ? skillsShToken() : null;
+        if (provider === 'skills.sh' && !token) throw new MarketplaceError('skills.sh is not configured on this server', 503);
+        const files = provider === 'clawhub' ? await downloadClawHubSkill(slug, ownerHandle)
+          : await downloadSkillsShSkill(skillId!, token!);
+        const manifest = files.find(file => file.path === 'SKILL.md')!;
+        const skill = platformSkillSummary(id, 'personal', manifest.contents);
+        await writeSkillPackage(directory, target, files);
+        return { ok: true, skill };
       } catch (error) {
-        for (const path of writtenPaths) await rm(path, { recursive: true, force: true });
-        const safe = error instanceof MarketplaceError ? error : safeRemoteError(body.provider || 'Marketplace', error);
-        req.log.warn({ provider: body.provider, slug: body.slug, err: error }, 'Skill marketplace install failed');
+        const safe = error instanceof MarketplaceError ? error : safeRemoteError(provider, error);
+        req.log.warn({ provider, slug, err: error }, 'Skill marketplace install failed');
         return reply.status(safe.statusCode).send({ error: safe.message });
+      } finally {
+        activeInstalls.delete(target);
       }
     },
   );

@@ -81,7 +81,7 @@ export const fileRoutes: FastifyPluginAsync = async (app) => {
     if (typeof body.path === 'string' && typeof body.newName === 'string') paths.push(join(dirname(resolve(body.path)), body.newName));
     const recursiveOperation = /\/files\/(?:export|copy|move|delete|rename)$/.test(req.routeOptions.url || '');
     if (paths.some(path => privateResourcePath(path, recursiveOperation))) {
-      return reply.code(403).send({ error: '个人共享资源须通过当前账号的共享资源页面管理' });
+      return reply.code(403).send({ error: '该路径由平台按账号管理，请使用相应的管理入口' });
     }
     // External attachments grant only individual-file reads, scoped to an
     // authorized project. Never turn this exception into directory/write access.

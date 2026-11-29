@@ -7,13 +7,13 @@ import {
 import {
   api,
   type SkillGroup,
-  type SkillInstallTarget,
-  type SkillInstallTargetId,
+  type PlatformSkill,
   type SkillMarketplaceResult,
   type SkillMarketplaceSearchResponse,
 } from '../lib/api';
 import { ConfirmModal } from './ConfirmModal';
 import { FileExplorer } from './FileExplorer';
+import { SkillPackagePreview } from './CollaborationSkillPanel';
 
 interface Selected {
   groupKey: string; tool: string; scope: string;
@@ -21,13 +21,13 @@ interface Selected {
 }
 
 /**
- * Per-project skill manager. Lists the project's own skills
- * for Claude Code, Codex/universal agents and OpenClaw, plus global read-only
- * references. Files inside a skill are edited via the shared FileExplorer.
+ * Browse the platform library alongside existing project and global skills.
+ * Project skill files continue to use the shared FileExplorer.
  */
-export function ProjectSkillsPanel({ projectId }: { projectId: string }) {
+export function ProjectSkillsPanel({ projectId, currentUserId }: { projectId: string; currentUserId: string }) {
   const qc = useQueryClient();
   const [selected, setSelected] = useState<Selected | null>(null);
+  const [platformSkill, setPlatformSkill] = useState<PlatformSkill | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [createIn, setCreateIn] = useState<SkillGroup | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -35,7 +35,9 @@ export function ProjectSkillsPanel({ projectId }: { projectId: string }) {
   const [searchInput, setSearchInput] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [lastInstalled, setLastInstalled] = useState<string | null>(null);
-  const [installTargets, setInstallTargets] = useState<SkillInstallTargetId[]>(['claude-code', 'codex']);
+  const libraryKey = ['skill-library', currentUserId];
+  const marketKey = ['skill-marketplace', currentUserId];
+  const library = useQuery({ queryKey: libraryKey, queryFn: api.skills.library });
 
   const groupsQuery = useQuery({ queryKey: ['skills', projectId], queryFn: () => api.skills.list(projectId) });
   const groups = groupsQuery.data?.groups ?? [];
@@ -47,7 +49,7 @@ export function ProjectSkillsPanel({ projectId }: { projectId: string }) {
 
   const searchReady = searchQuery.length === 0 || searchQuery.length >= 2;
   const marketSearch = useQuery({
-    queryKey: ['skill-marketplace', projectId, searchQuery],
+    queryKey: [...marketKey, projectId, searchQuery],
     queryFn: () => api.skills.marketplaceSearch(projectId, searchQuery),
     enabled: marketVisible && searchReady,
     staleTime: 5 * 60 * 1000,
@@ -65,37 +67,46 @@ export function ProjectSkillsPanel({ projectId }: { projectId: string }) {
     if (groups.length > 0 && !stillThere) setSelected(null);
   }, [groups]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const refreshLibrary = () => {
+    void qc.invalidateQueries({ queryKey: libraryKey });
+    void qc.invalidateQueries({ queryKey: marketKey });
+  };
+
   const deleteMutation = useMutation({
-    mutationFn: () => api.skills.remove(projectId, selected!.tool, selected!.scope, selected!.dirName),
-    onSuccess: () => { setConfirmDelete(false); setSelected(null); setMarketVisible(true); qc.invalidateQueries({ queryKey: ['skills', projectId] }); },
+    mutationFn: (target: PlatformSkill | Selected) => 'source' in target
+      ? api.skills.removePersonal(target.id)
+      : api.skills.remove(projectId, target.tool, target.scope, target.dirName),
+    onSuccess: (_result, target) => {
+      if ('source' in target) {
+        qc.removeQueries({ queryKey: ['skill-package', currentUserId, `/skills/library/personal/${encodeURIComponent(target.id)}`] });
+        refreshLibrary();
+      } else {
+        void qc.invalidateQueries({ queryKey: ['skills', projectId] });
+      }
+      setConfirmDelete(false);
+      setSelected(null);
+      setPlatformSkill(null);
+      setMarketVisible(true);
+    },
     onError: (e: Error) => { setConfirmDelete(false); setError(e.message); },
   });
 
   const installMutation = useMutation({
-    mutationFn: ({ skill, targets }: { skill: SkillMarketplaceResult; targets: SkillInstallTargetId[] }) =>
-      api.skills.marketplaceInstall(projectId, skill, targets),
-    onSuccess: (_response, { skill, targets }) => {
+    mutationFn: (skill: SkillMarketplaceResult) => api.skills.marketplaceInstall(projectId, skill),
+    onSuccess: ({ skill }) => {
       setError(null);
       setLastInstalled(skill.name);
-      qc.setQueriesData<SkillMarketplaceSearchResponse>(
-        { queryKey: ['skill-marketplace', projectId] },
-        (old) => old ? {
-          ...old,
-          skills: old.skills.map((entry) => entry.slug === skill.slug ? {
-            ...entry,
-            installed: true,
-            installedTargets: Array.from(new Set([...entry.installedTargets, ...targets])),
-          } : entry),
-        } : old,
-      );
-      qc.invalidateQueries({ queryKey: ['skills', projectId] });
-      qc.invalidateQueries({ queryKey: ['skill-marketplace', projectId] });
+      qc.setQueryData<{ skills: PlatformSkill[] }>(libraryKey, current => current
+        ? { skills: [...current.skills.filter(item => item.source !== 'personal' || item.id !== skill.id), skill] }
+        : current);
+      refreshLibrary();
     },
-    onError: (e: Error) => setError(`安装失败：${e.message}`),
+    onError: (e: Error) => { setError(`下载失败：${e.message}`); refreshLibrary(); },
   });
 
-  const selectLocalSkill = (next: Selected) => {
-    setSelected(next);
+  const selectSkill = (local: Selected | null, platform: PlatformSkill | null = null) => {
+    setSelected(local);
+    setPlatformSkill(platform);
     setMarketVisible(false);
     setSearchInput('');
     setSearchQuery('');
@@ -106,7 +117,7 @@ export function ProjectSkillsPanel({ projectId }: { projectId: string }) {
   return (
     <div className="h-full flex" style={{ background: 'var(--bg-primary)' }}>
       {/* ---- Left: grouped skill tree ---- */}
-      <aside className="w-60 shrink-0 flex flex-col border-r overflow-hidden" style={{ borderColor: 'var(--border)', background: 'var(--bg-secondary)' }}>
+      <aside className="w-36 sm:w-60 shrink-0 flex flex-col border-r overflow-hidden" style={{ borderColor: 'var(--border)', background: 'var(--bg-secondary)' }}>
         <div className="flex items-center justify-between px-3 py-2.5 border-b shrink-0" style={{ borderColor: 'var(--border)' }}>
           <div className="flex items-center gap-1.5">
             <Sparkles className="w-4 h-4" style={{ color: 'var(--accent)' }} />
@@ -122,8 +133,8 @@ export function ProjectSkillsPanel({ projectId }: { projectId: string }) {
             >
               <PackageSearch className="w-3.5 h-3.5" />
             </button>
-            <button onClick={() => groupsQuery.refetch()} className="p-1 rounded hover:bg-white/10 focus-visible:outline-none focus-visible:ring-1" style={{ color: 'var(--text-secondary)' }} title="刷新" aria-label="刷新技能列表">
-              <RefreshCw className={`w-3.5 h-3.5 ${groupsQuery.isFetching ? 'animate-spin' : ''}`} />
+            <button onClick={() => { void groupsQuery.refetch(); refreshLibrary(); }} className="p-1 rounded hover:bg-white/10 focus-visible:outline-none focus-visible:ring-1" style={{ color: 'var(--text-secondary)' }} title="刷新" aria-label="刷新技能列表">
+              <RefreshCw className={`w-3.5 h-3.5 ${(groupsQuery.isFetching || library.isFetching) ? 'animate-spin' : ''}`} />
             </button>
           </div>
         </div>
@@ -131,6 +142,24 @@ export function ProjectSkillsPanel({ projectId }: { projectId: string }) {
         <div className="flex-1 overflow-y-auto py-1">
           {groupsQuery.isLoading && <div className="flex items-center gap-2 px-3 py-4 text-xs" style={{ color: 'var(--text-secondary)' }}><Loader2 className="w-3.5 h-3.5 animate-spin" /> 加载中…</div>}
           {groupsQuery.isError && <div className="px-3 py-4 text-xs" style={{ color: 'var(--error)' }}>加载失败：{(groupsQuery.error as Error)?.message}</div>}
+          {library.isError && <div role="alert" className="px-3 py-2 text-xs" style={{ color: 'var(--error)' }}>Skill 库加载失败</div>}
+          {([{ source: 'builtin', label: '平台内置' }, { source: 'personal', label: '我的 Skills' }] as const).map(({ source, label }) => (
+            <div key={source} className="mb-1">
+              <h2 className="px-3 py-1.5 text-[11px] font-semibold" style={{ color: 'var(--text-secondary)' }}>{label}</h2>
+              {library.data?.skills.filter(skill => skill.source === source).map(skill => (
+                <button type="button" key={skill.id} onClick={() => selectSkill(null, skill)} aria-label={skill.name}
+                  aria-current={!marketVisible && platformSkill?.source === source && platformSkill.id === skill.id}
+                  className="w-full text-left flex items-start gap-2 pl-5 pr-3 py-1.5"
+                  style={{ background: !marketVisible && platformSkill?.source === source && platformSkill.id === skill.id ? 'var(--bg-tertiary)' : 'transparent' }}>
+                  <Sparkles className="w-3.5 h-3.5 mt-0.5 shrink-0" aria-hidden="true" />
+                  <span className="min-w-0">
+                    <span className="block text-xs font-medium truncate">{skill.name}</span>
+                    {skill.description && <span className="block text-[10px] truncate" style={{ color: 'var(--text-secondary)' }}>{skill.description}</span>}
+                  </span>
+                </button>
+              ))}
+            </div>
+          ))}
           {groups.map((g) => (
             <div key={g.key} className="mb-1">
               <div className="flex items-center gap-1.5 px-3 py-1.5 group">
@@ -152,7 +181,7 @@ export function ProjectSkillsPanel({ projectId }: { projectId: string }) {
                   return (
                     <button
                       key={s.dirName}
-                      onClick={() => selectLocalSkill({ groupKey: g.key, tool: g.tool, scope: g.scope, dirName: s.dirName, name: s.name, path: s.path, readOnly: g.readOnly })}
+                      onClick={() => selectSkill({ groupKey: g.key, tool: g.tool, scope: g.scope, dirName: s.dirName, name: s.name, path: s.path, readOnly: g.readOnly })}
                       className="w-full text-left flex items-start gap-2 pl-5 pr-3 py-1.5 transition-colors"
                       style={{ background: isSel ? 'var(--bg-tertiary)' : 'transparent' }}
                     >
@@ -220,15 +249,25 @@ export function ProjectSkillsPanel({ projectId }: { projectId: string }) {
             data={marketSearch.data}
             isLoading={marketSearch.isLoading}
             error={marketSearch.error as Error | null}
-            selectedTargets={installTargets}
-            onToggleTarget={(targetId) => setInstallTargets((current) => current.includes(targetId)
-              ? current.filter((id) => id !== targetId)
-              : [...current, targetId])}
-            installingId={installMutation.isPending ? installMutation.variables?.skill.id || null : null}
+            installingId={installMutation.isPending ? installMutation.variables?.id || null : null}
             installBusy={installMutation.isPending}
             lastInstalled={lastInstalled}
-            onInstall={(skill) => installMutation.mutate({ skill, targets: installTargets })}
+            onInstall={(skill) => installMutation.mutate(skill)}
           />
+        ) : platformSkill ? (
+          <div className="flex-1 min-h-0 overflow-auto">
+            <div className="flex items-center gap-3 border-b px-4 py-2.5" style={{ borderColor: 'var(--border)' }}>
+              <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">{platformSkill.name}</h2>
+              {platformSkill.source === 'personal' && <button type="button"
+                className="flex items-center gap-1.5 rounded px-2 py-1 text-xs" style={{ color: 'var(--error)' }}
+                onClick={() => { setConfirmDelete(true); setError(null); }}>
+                <Trash2 className="w-3.5 h-3.5" /> 移除 Skill
+              </button>}
+            </div>
+            <SkillPackagePreview key={`${currentUserId}:${platformSkill.source}:${platformSkill.id}`}
+              endpoint={`/skills/library/${platformSkill.source}/${encodeURIComponent(platformSkill.id)}`}
+              ownerKey={currentUserId} download />
+          </div>
         ) : !selected ? (
           <div className="flex-1 flex flex-col items-center justify-center gap-2" style={{ color: 'var(--text-secondary)' }}>
             <Sparkles className="w-8 h-8" style={{ opacity: 0.4 }} />
@@ -271,13 +310,13 @@ export function ProjectSkillsPanel({ projectId }: { projectId: string }) {
         )}
       </section>
 
-      {confirmDelete && selected && (
+      {confirmDelete && (selected || platformSkill) && (
         <ConfirmModal
           title="删除技能"
-          message={`确定删除技能 "${selected.name}"？这会移除整个技能目录（含全部文件），且不可撤销。`}
+          message={`确定删除技能 "${(platformSkill ?? selected)?.name}"？这会移除整个技能目录（含全部文件），且不可撤销。`}
           confirmLabel={deleteMutation.isPending ? '删除中…' : '删除'}
           variant="danger"
-          onConfirm={() => deleteMutation.mutate()}
+          onConfirm={() => deleteMutation.mutate((platformSkill ?? selected)!)}
           onCancel={() => setConfirmDelete(false)}
         />
       )}
@@ -299,12 +338,6 @@ export function ProjectSkillsPanel({ projectId }: { projectId: string }) {
   );
 }
 
-const DEFAULT_INSTALL_TARGETS: SkillInstallTarget[] = [
-  { id: 'claude-code', label: 'Claude Code', description: '.claude/skills' },
-  { id: 'codex', label: 'Codex / 通用 Agents', description: '.agents/skills · Cursor、OpenCode 等也可读取' },
-  { id: 'openclaw', label: 'OpenClaw', description: 'skills' },
-];
-
 function formatMarketCount(value: number): string {
   return new Intl.NumberFormat('zh-CN', { notation: value >= 10_000 ? 'compact' : 'standard', maximumFractionDigits: 1 }).format(value);
 }
@@ -315,8 +348,6 @@ function MarketplaceBrowser({
   data,
   isLoading,
   error,
-  selectedTargets,
-  onToggleTarget,
   installingId,
   installBusy,
   lastInstalled,
@@ -327,16 +358,11 @@ function MarketplaceBrowser({
   data?: SkillMarketplaceSearchResponse;
   isLoading: boolean;
   error: Error | null;
-  selectedTargets: SkillInstallTargetId[];
-  onToggleTarget: (targetId: SkillInstallTargetId) => void;
   installingId: string | null;
   installBusy: boolean;
   lastInstalled: string | null;
   onInstall: (skill: SkillMarketplaceResult) => void;
 }) {
-  const targets = data?.installTargets || DEFAULT_INSTALL_TARGETS;
-  const targetLabels = new Map(targets.map((target) => [target.id, target.label]));
-
   return (
     <div className="flex-1 min-h-0 overflow-y-auto">
       <div className="page-content py-4 sm:py-6">
@@ -351,7 +377,7 @@ function MarketplaceBrowser({
                 {data && <span className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>{data.skills.length} 项</span>}
               </div>
               <p className="mt-1 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                从公开市场查找技能，并复制到当前项目的 Agent 目录。
+                下载到「我的 Skills」，该账号下的标签页可以按需使用。
               </p>
             </div>
             {data?.providers && (
@@ -376,51 +402,15 @@ function MarketplaceBrowser({
             )}
           </div>
 
-          <div className="rounded-lg p-3" style={{ background: 'var(--bg-secondary)', border: '1px solid var(--border)' }}>
-            <div className="flex items-start gap-3">
-              <div className="pt-0.5 shrink-0">
-                <span className="text-[10px] font-semibold uppercase tracking-wider" style={{ color: 'var(--text-secondary)' }}>安装到</span>
-              </div>
-              <div className="flex flex-wrap gap-2 flex-1">
-                {targets.map((target) => {
-                  const checked = selectedTargets.includes(target.id);
-                  return (
-                    <button
-                      key={target.id}
-                      type="button"
-                      role="checkbox"
-                      aria-checked={checked}
-                      onClick={() => onToggleTarget(target.id)}
-                      className="flex items-center gap-2 px-2.5 py-1.5 rounded-md text-left focus-visible:outline-none focus-visible:ring-1"
-                      style={{
-                        color: checked ? 'var(--text-primary)' : 'var(--text-secondary)',
-                        background: checked ? 'var(--bg-tertiary)' : 'transparent',
-                        border: `1px solid ${checked ? 'var(--accent)' : 'var(--border)'}`,
-                      }}
-                    >
-                      <span className="w-3.5 h-3.5 rounded-[3px] flex items-center justify-center shrink-0" style={{ background: checked ? 'var(--accent)' : 'transparent', border: checked ? 'none' : '1px solid var(--text-secondary)' }}>
-                        {checked && <CheckCircle2 className="w-3 h-3 text-white" />}
-                      </span>
-                      <span>
-                        <span className="block text-[11px] font-medium">{target.label}</span>
-                        <span className="block text-[9px] font-mono opacity-70">{target.description}</span>
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-
           <div className="flex items-start gap-2 px-3 py-2 rounded-md text-[10px]" style={{ color: 'var(--text-secondary)', background: 'rgba(234,179,8,0.07)', border: '1px solid rgba(234,179,8,0.18)' }}>
             <ShieldAlert className="w-3.5 h-3.5 mt-0.5 shrink-0" style={{ color: 'var(--warning)' }} />
-            <span>社区技能可能包含脚本和外部指令。安装包会经过路径与体积校验，但仍建议先查看来源和 SKILL.md。</span>
+            <span>社区技能可能包含脚本和外部指令。下载包会经过路径与体积校验，但仍建议先查看来源和 SKILL.md。</span>
           </div>
 
           {lastInstalled && (
             <div className="flex items-center gap-2 px-3 py-2 rounded-md text-xs" style={{ color: 'var(--success)', background: 'rgba(34,197,94,0.08)', border: '1px solid rgba(34,197,94,0.18)' }} role="status" aria-live="polite">
               <CheckCircle2 className="w-4 h-4 shrink-0" />
-              <span><strong>{lastInstalled}</strong> 已安装到所选项目 Agent 目录，可在左侧查看。</span>
+              <span><strong>{lastInstalled}</strong> 已下载到「我的 Skills」。</span>
             </div>
           )}
         </div>
@@ -448,8 +438,6 @@ function MarketplaceBrowser({
         ) : (
           <ul className="rounded-lg overflow-hidden" style={{ border: '1px solid var(--border)', background: 'var(--bg-secondary)' }}>
             {data.skills.map((skill) => {
-              const pendingTargets = selectedTargets.filter((target) => !skill.installedTargets.includes(target));
-              const allSelectedInstalled = selectedTargets.length > 0 && pendingTargets.length === 0;
               const isInstalling = installingId === skill.id;
               return (
                 <li key={skill.id} className="flex flex-col md:flex-row md:items-center gap-3 px-4 py-3 border-b last:border-b-0" style={{ borderColor: 'var(--border)' }}>
@@ -473,34 +461,21 @@ function MarketplaceBrowser({
                     <div className="mt-1.5 flex items-center gap-3 flex-wrap text-[10px]" style={{ color: 'var(--text-secondary)' }}>
                       <span className="inline-flex items-center gap-1"><Download className="w-3 h-3" /> {formatMarketCount(skill.downloads)} 次下载</span>
                       {skill.version && <span>v{skill.version}</span>}
-                      {skill.installedTargets.map((target) => (
-                        <span key={target} className="inline-flex items-center gap-1" style={{ color: 'var(--success)' }}>
-                          <CheckCircle2 className="w-3 h-3" /> {targetLabels.get(target) || target}
-                        </span>
-                      ))}
                     </div>
                   </div>
                   <button
                     type="button"
                     onClick={() => onInstall(skill)}
-                    disabled={installBusy || selectedTargets.length === 0 || allSelectedInstalled}
+                    disabled={installBusy || skill.installed}
                     className="self-stretch md:self-auto min-w-28 flex items-center justify-center gap-1.5 px-3 py-2 rounded-md text-[11px] font-semibold disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 shrink-0"
                     style={{
-                      color: allSelectedInstalled ? 'var(--success)' : '#fff',
-                      background: allSelectedInstalled ? 'var(--bg-tertiary)' : 'var(--accent)',
-                      border: `1px solid ${allSelectedInstalled ? 'var(--border)' : 'transparent'}`,
+                      color: skill.installed ? 'var(--success)' : '#fff',
+                      background: skill.installed ? 'var(--bg-tertiary)' : 'var(--accent)',
+                      border: `1px solid ${skill.installed ? 'var(--border)' : 'transparent'}`,
                     }}
                   >
-                    {isInstalling ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : allSelectedInstalled ? <CheckCircle2 className="w-3.5 h-3.5" /> : <Download className="w-3.5 h-3.5" />}
-                    {isInstalling
-                      ? '安装中…'
-                      : selectedTargets.length === 0
-                        ? '请选择目标'
-                        : allSelectedInstalled
-                          ? '所选目标已安装'
-                          : pendingTargets.length > 1
-                            ? `安装到 ${pendingTargets.length} 个目标`
-                            : skill.installedTargets.length > 0 ? '补充安装' : '安装'}
+                    {isInstalling ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : skill.installed ? <CheckCircle2 className="w-3.5 h-3.5" /> : <Download className="w-3.5 h-3.5" />}
+                    {isInstalling ? '下载中…' : skill.installed ? '已下载' : '下载到我的 Skills'}
                   </button>
                 </li>
               );

@@ -117,7 +117,7 @@ export function validateExecuteRequest(value: unknown): { ok: true; request: Val
 export function getAgentApiContract() {
   return {
     name: 'AgentManager Agent API',
-    version:'3.50.1',
+    version:'3.51.0',
     updatedAt:'2026-11-27',
     scope: 'Supported external automation API for authentication, project discovery and management, session lifecycle/control, scheduled tasks, agent quota reads, and configured prompt enhancement. Internal dashboard, administration, filesystem, Git, settings, and UI-state routes are intentionally outside this contract.',
     description: 'Authenticated automation API for permitted AgentManager projects, sessions, scheduled tasks, and configured prompt enhancement. This response is the single source of truth used by the dashboard guide and its copyable prompt.',
@@ -570,6 +570,8 @@ export function getAgentApiContract() {
         description: 'Read the selected authorized Codex Engine model catalog for a permitted project.',
       },
       {category:'Agent Docs',method:'GET',path:'/api/agent-docs/capabilities',description:'With a launch-issued tab credential, return the source tab, parent_tab_id, owner, project, callable operations and limits.'},
+      {category:'Agent Docs',method:'GET',path:'/api/agent-docs/skills',description:'With the source tab credential, list built-in and downloaded Skill metadata for the tab owner across projects. Returns source, id, name, description and entry. Skill contents are read on demand.'},
+      {category:'Agent Docs',method:'GET',path:'/api/agent-docs/skills/:source/:id',description:'With the source tab credential, list the selected Skill package files or read one file with the file query parameter. Set download=1 with file for original bytes. The owner is derived exclusively from the source tab.'},
       {category:'Agent Docs',method:'GET',path:'/api/agent-docs/tabs',description:'List the owner’s Agent tabs in the same project, including parent_tab_id, can_delete and can_queue_follow_up. Optional cursor from next_cursor, children=true for direct children with optional cleanup_review evidence, and include_ended=true for ended tabs.'},
       {category:'Agent Docs',method:'GET',path:'/api/agent-docs/tabs/:id',description:'Read parent_tab_id, state and recent public conversation text for an accessible tab.'},
       {category:'Agent Docs',method:'GET',path:'/api/agent-docs/tabs/:id/controls',description:'Read the current execution, pending selection, supported fields and model choices for the authorized target tab’s current binding. can_update is true only for a writable direct child with editable controls.'},

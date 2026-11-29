@@ -53,15 +53,19 @@ function linkedFile(current: string, href: string | undefined) {
 }
 
 export function CollaborationSkillPanel() {
+  return <SkillPackagePreview endpoint="/integrations/agent-docs" />;
+}
+
+export function SkillPackagePreview({ endpoint, ownerKey, download }: { endpoint: string; ownerKey?: string; download?: boolean }) {
   const [file, setFile] = useState('SKILL.md');
   const [source, setSource] = useState(false);
   const manifest = useQuery({
-    queryKey: ['agent-docs', 'files'],
-    queryFn: ({ signal }) => fetchJSON<{ root: string; files: string[] }>('/integrations/agent-docs', { signal }),
+    queryKey: ['skill-package', ownerKey, endpoint, 'files'],
+    queryFn: ({ signal }) => fetchJSON<{ root: string; files: string[] }>(endpoint, { signal }),
   });
   const document = useQuery({
-    queryKey: ['agent-docs', 'file', file],
-    queryFn: ({ signal }) => fetchJSON<{ content: string }>(`/integrations/agent-docs?file=${encodeURIComponent(file)}`, { signal }),
+    queryKey: ['skill-package', ownerKey, endpoint, 'file', file],
+    queryFn: ({ signal }) => fetchJSON<{ content: string | null }>(`${endpoint}?file=${encodeURIComponent(file)}`, { signal }),
     enabled: manifest.data?.files.includes(file) === true,
   });
   const select = (path: string) => { setFile(path); setSource(false); };
@@ -75,7 +79,7 @@ export function CollaborationSkillPanel() {
       <button type="button" className="underline" onClick={() => { void failure.refetch(); }}>重试</button>
     </div>}
     {manifest.data && <div className="grid min-w-0 gap-3 md:grid-cols-[minmax(10rem,15rem)_minmax(0,1fr)]">
-      <nav aria-label="agent-docs 文件目录" className="min-w-0 rounded border p-2" style={{ borderColor: 'var(--border)' }}>
+      <nav aria-label={`${manifest.data.root} 文件目录`} className="min-w-0 rounded border p-2" style={{ borderColor: 'var(--border)' }}>
         <details open>
           <summary className="cursor-pointer font-semibold"><FolderOpen className="mx-1 inline h-4 w-4" aria-hidden="true" />{manifest.data.root}/</summary>
           <FileTree nodes={buildTree(manifest.data.files)} selected={file} onSelect={select} />
@@ -84,14 +88,17 @@ export function CollaborationSkillPanel() {
       <section className="min-w-0" aria-label="文件内容">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2 border-b pb-2" style={{ borderColor: 'var(--border)' }}>
           <code className="min-w-0 break-all">{manifest.data.root}/{file}</code>
-          {markdown && <button type="button" aria-pressed={source} onClick={() => setSource(value => !value)}
+          {markdown && document.data?.content != null && <button type="button" aria-pressed={source} onClick={() => setSource(value => !value)}
             className="rounded border px-2" style={{ borderColor: 'var(--border)' }}>查看源码</button>}
         </div>
         {document.isLoading && <p role="status">正在加载文件…</p>}
-        {document.data && (markdown && !source
+        {document.data && (document.data.content === null
+          ? <p className="text-sm">此文件可下载后查看。 {download && <a className="underline" href={`/api${endpoint}?file=${encodeURIComponent(file)}&download=1`}>下载文件</a>}</p>
+          : markdown && !source
           ? <article className="markdown-preview min-w-0 max-w-4xl break-words [&_pre]:max-w-full [&_pre]:overflow-x-auto">
             <ReactMarkdown skipHtml remarkPlugins={[remarkGfm]} components={{
               table: ({ children }) => <MarkdownTable>{children}</MarkdownTable>,
+              ...(download ? { img: ({ alt }: { alt?: string }) => <span>{alt}</span> } : {}),
               a: ({ href, children }) => {
                 const target = linkedFile(file, href);
                 return target && manifest.data.files.includes(target)

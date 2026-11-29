@@ -1,15 +1,19 @@
 #!/usr/bin/env python3
-"""Call the collaboration API supplied to an Agent Manager tab."""
+"""Call the platform API supplied to an Agent Manager tab."""
 import argparse
 import json
 import os
+import shutil
 import sys
+from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode, urlsplit, urlunsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 MAX_INPUT_BYTES = 256 * 1024
 MAX_RESPONSE_BYTES = 1024 * 1024
+MAX_SKILL_FILE_BYTES = 16 * 1024 * 1024
+MAX_SKILL_BYTES = 64 * 1024 * 1024
 
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
@@ -20,6 +24,15 @@ def parse_args():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("capabilities")
+    commands.add_parser("list-skills", help="List the platform Skill catalog for this tab's account")
+    for action in ("skill-files", "read-skill", "copy-skill"):
+        skill = commands.add_parser(action)
+        skill.add_argument("source", choices=("builtin", "personal"))
+        skill.add_argument("id")
+        if action == "read-skill":
+            skill.add_argument("--file", default="SKILL.md")
+        if action == "copy-skill":
+            skill.add_argument("output", type=Path, help="New directory for this tab's local copy")
     tabs = commands.add_parser("list-tabs")
     tabs.add_argument("--cursor")
     tabs.add_argument("--include-ended", action="store_true")
@@ -85,6 +98,14 @@ def make_request(args):
     query = {}
     if command == "capabilities":
         route = "/capabilities"
+    elif command == "list-skills":
+        route = "/skills"
+    elif command in ("skill-files", "read-skill", "copy-skill"):
+        if not args.id or args.id.startswith("."):
+            raise ValueError("需要目录返回的有效 Skill ID")
+        route = "/skills/" + args.source + "/" + quote(args.id, safe="")
+        if command == "read-skill":
+            query["file"] = args.file
     elif command in ("list-tabs", "inbox"):
         route = "/tabs" if command == "list-tabs" else "/inbox"
         if args.cursor:
@@ -149,7 +170,7 @@ def make_request(args):
     return route, urlencode(query), None
 
 
-def print_response(response, token):
+def json_response(response, token):
     data = response.read(MAX_RESPONSE_BYTES + 1)
     if len(data) > MAX_RESPONSE_BYTES:
         raise ValueError("协作 API 响应过大")
@@ -162,7 +183,41 @@ def print_response(response, token):
             raise ValueError()
     except (ValueError, RecursionError):
         raise ValueError("协作 API 未返回可读取的 JSON 对象") from None
-    print(result)
+    return value
+
+
+def print_response(response, token):
+    print(json.dumps(json_response(response, token), ensure_ascii=False))
+
+
+def copy_skill(open_request, route, output, token):
+    with open_request(route) as response:
+        files = json_response(response, token).get("files")
+    if not isinstance(files, list) or "SKILL.md" not in files or len(files) > 1000:
+        raise ValueError("Skill 文件目录无效")
+    if any(not isinstance(file, str) or any(char in file for char in "\\:\x00")
+           or any(part in ("", ".", "..") or part.lower() == ".git" for part in file.split("/")) for file in files):
+        raise ValueError("Skill 文件目录包含无效路径")
+    if output.exists() or output.is_symlink():
+        raise ValueError("Skill 输出目录已存在，请使用新目录")
+    output.mkdir(mode=0o700)
+    try:
+        total = 0
+        for file in files:
+            query = urlencode({"file": file, "download": "1"})
+            with open_request(route, query) as response:
+                data = response.read(MAX_SKILL_FILE_BYTES + 1)
+            total += len(data)
+            if len(data) > MAX_SKILL_FILE_BYTES or total > MAX_SKILL_BYTES:
+                raise ValueError("Skill 文件超过下载大小上限")
+            destination = output.joinpath(*file.split("/"))
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            with destination.open("xb") as stream:
+                stream.write(data)
+    except BaseException:
+        shutil.rmtree(output)
+        raise
+    print(json.dumps({"path": str(output.resolve())}, ensure_ascii=False))
 
 
 def main():
@@ -170,13 +225,19 @@ def main():
     try:
         base, token = platform_connection()
         route, query, body = make_request(args)
-        url = urlunsplit((base.scheme, base.netloc, base.path.rstrip("/") + route, query, ""))
-        headers = {"Authorization": "Bearer " + token, "Accept": "application/json"}
-        if body is not None:
-            headers["Content-Type"] = "application/json"
-        request = Request(url, data=body, headers=headers)
         opener = build_opener(ProxyHandler({}), NoRedirect())
-        with opener.open(request, timeout=30) as response:
+
+        def open_request(path, params="", data=None):
+            url = urlunsplit((base.scheme, base.netloc, base.path.rstrip("/") + path, params, ""))
+            headers = {"Authorization": "Bearer " + token}
+            if data is not None:
+                headers["Content-Type"] = "application/json"
+            return opener.open(Request(url, data=data, headers=headers), timeout=30)
+
+        if args.command == "copy-skill":
+            copy_skill(open_request, route, args.output, token)
+            return 0
+        with open_request(route, query, body) as response:
             print_response(response, token)
         return 0
     except HTTPError as error:

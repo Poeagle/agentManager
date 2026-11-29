@@ -2,6 +2,7 @@ import { realpathSync } from 'fs';
 import { dirname, join, resolve, sep } from 'path';
 import { config } from '../../config.js';
 import { getDb } from '../../db/index.js';
+import { personalSkillsRoot } from '../platform-skills.js';
 
 function canonical(path: string): string {
   const absolute = resolve(path);
@@ -13,10 +14,13 @@ function canonical(path: string): string {
  * file reads/exports must never provide an alternate route to the keyring. */
 export function privateResourcePath(path: string, includeAncestors = false): boolean {
   const targets = [resolve(path), canonical(path)];
-  const keyring = canonical(join(dirname(resolve(config.dbPath)), 'shared-resource-keys'));
+  const protectedRoots = [
+    canonical(join(dirname(resolve(config.dbPath)), 'shared-resource-keys')),
+    resolve(personalSkillsRoot()), canonical(personalSkillsRoot()),
+  ];
   const files = (getDb().prepare("SELECT env_file FROM user_shared_resources WHERE env_file <> ''").all() as Array<{env_file:string}>).map(row=>canonical(row.env_file));
   return targets.some(target => target.split(sep).includes('.octoally-shared')
-    || target === keyring || target.startsWith(keyring + sep)
-    || files.some(file=>target===file || includeAncestors && file.startsWith(target+sep))
-    || includeAncestors && (keyring.startsWith(target + sep) || target === '/'));
+    || protectedRoots.some(root => target === root || target.startsWith(root + sep)
+      || includeAncestors && (root.startsWith(target + sep) || target === '/'))
+    || files.some(file=>target===file || includeAncestors && file.startsWith(target+sep)));
 }

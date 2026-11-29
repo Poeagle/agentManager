@@ -9,8 +9,9 @@ import { isRetiredEnvironment } from './agents/environment-access.js';
 import { userHasPermission } from './rbac.js';
 import { agentDocsLaunchInstructions } from '../shared/conversation-context.js';
 import type { AgentSession } from './agents/types.js';
+import { bundledSkillsRoot } from './platform-skills.js';
 
-export const agentDocsRoot = new URL('../data/agent-skills/agent-docs/', import.meta.url);
+export const agentDocsRoot = new URL('agent-docs/', bundledSkillsRoot);
 export const agentDocsApiPath = '/api/agent-docs';
 export const agentDocsLiveStates = ['running', 'pending', 'launching', 'detached', 'released'];
 const skillPath = fileURLToPath(new URL('SKILL.md', agentDocsRoot));

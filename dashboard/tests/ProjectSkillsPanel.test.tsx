@@ -3,7 +3,7 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProjectSkillsPanel } from '../src/components/ProjectSkillsPanel';
-import { api, type SkillMarketplaceSearchResponse } from '../src/lib/api';
+import { api, fetchJSON, type PlatformSkill, type SkillMarketplaceSearchResponse } from '../src/lib/api';
 
 vi.mock('../src/components/FileExplorer', () => ({ FileExplorer: () => <div>File explorer</div> }));
 
@@ -11,26 +11,30 @@ vi.mock('../src/lib/api', async () => {
   const actual = await vi.importActual<typeof import('../src/lib/api')>('../src/lib/api');
   return {
     ...actual,
+    fetchJSON: vi.fn(),
     api: {
       ...actual.api,
       skills: {
         ...actual.api.skills,
+        library: vi.fn(),
         list: vi.fn(),
         marketplaceSearch: vi.fn(),
         marketplaceInstall: vi.fn(),
+        removePersonal: vi.fn(),
       },
     },
   };
 });
 
+const downloaded: PlatformSkill = {
+  id: 'fixture-package', source: 'personal', name: 'React Helper', description: 'React help', entry: 'SKILL.md',
+};
+const builtin: PlatformSkill = {
+  id: 'agent-docs', source: 'builtin', name: 'agent-docs', description: 'Platform guide', entry: 'SKILL.md',
+};
 const marketResponse: SkillMarketplaceSearchResponse = {
   query: '',
   providers: [{ id: 'clawhub', label: 'ClawHub', enabled: true, ok: true }],
-  installTargets: [
-    { id: 'claude-code', label: 'Claude Code', description: '.claude/skills' },
-    { id: 'codex', label: 'Codex / 通用 Agents', description: '.agents/skills' },
-    { id: 'openclaw', label: 'OpenClaw', description: 'skills' },
-  ],
   skills: [{
     id: 'clawhub:react-helper',
     provider: 'clawhub',
@@ -46,52 +50,75 @@ const marketResponse: SkillMarketplaceSearchResponse = {
     featured: false,
     official: false,
     installed: false,
-    installedTargets: [],
   }],
 };
 
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(api.skills.list).mockResolvedValue({ groups: [] });
+  vi.mocked(api.skills.library).mockResolvedValue({ skills: [builtin] });
   vi.mocked(api.skills.marketplaceSearch).mockResolvedValue(marketResponse);
-  vi.mocked(api.skills.marketplaceInstall).mockResolvedValue({
-    ok: true,
-    tool: 'claude',
-    scope: 'project',
-    dirName: 'react-helper',
-    path: '/project/.claude/skills/react-helper',
-    name: 'React Helper',
-    description: 'Helps with React.',
-    installedTargets: ['claude-code', 'codex', 'openclaw'],
-    destinations: [],
+  vi.mocked(api.skills.marketplaceInstall).mockImplementation(async () => {
+    vi.mocked(api.skills.library).mockResolvedValue({ skills: [builtin, downloaded] });
+    vi.mocked(api.skills.marketplaceSearch).mockResolvedValue({
+      ...marketResponse, skills: [{ ...marketResponse.skills[0], installed: true }],
+    });
+    return { ok: true, skill: downloaded };
   });
+  vi.mocked(fetchJSON).mockImplementation(async (endpoint) => endpoint.includes('?file=')
+    ? { content: '# Read on demand' }
+    : { root: 'Skill', files: ['SKILL.md', 'references/guide.md'] });
 });
 
-describe('Project Skills marketplace', () => {
-  it('lets the user choose multiple agent targets before installing', async () => {
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+function view(projectId: string, currentUserId = 'owner') {
+  return <ProjectSkillsPanel key={currentUserId + projectId} projectId={projectId} currentUserId={currentUserId} />;
+}
+
+describe('Platform Skill library', () => {
+  it('downloads one copy and previews its files from another project', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const user = userEvent.setup();
-    render(
-      <QueryClientProvider client={client}>
-        <ProjectSkillsPanel projectId="project-1" />
-      </QueryClientProvider>,
-    );
+    const panel = render(<QueryClientProvider client={client}>{view('project-one')}</QueryClientProvider>);
 
     expect(await screen.findByText('React Helper')).toBeInTheDocument();
-    const claude = screen.getByRole('checkbox', { name: /Claude Code/ });
-    const codex = screen.getByRole('checkbox', { name: /Codex \/ 通用 Agents/ });
-    const openclaw = screen.getByRole('checkbox', { name: /OpenClaw/ });
-    expect(claude).toHaveAttribute('aria-checked', 'true');
-    expect(codex).toHaveAttribute('aria-checked', 'true');
-    expect(openclaw).toHaveAttribute('aria-checked', 'false');
-
-    await user.click(openclaw);
-    await user.click(screen.getByRole('button', { name: '安装到 3 个目标' }));
-
+    expect(await screen.findByText('平台内置')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /agent-docs/ })).toBeInTheDocument();
+    expect(fetchJSON).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: '下载到我的 Skills' }));
     await waitFor(() => expect(api.skills.marketplaceInstall).toHaveBeenCalledWith(
-      'project-1',
-      expect.objectContaining({ slug: 'react-helper' }),
-      ['claude-code', 'codex', 'openclaw'],
+      'project-one', expect.objectContaining({ slug: 'react-helper' }),
     ));
+    expect(await screen.findByRole('button', { name: '已下载' })).toBeDisabled();
+    expect(fetchJSON).not.toHaveBeenCalled();
+
+    panel.rerender(<QueryClientProvider client={client}>{view('project-two')}</QueryClientProvider>);
+    await user.click(await screen.findByRole('button', { name: 'React Helper', exact: true }));
+    expect(await screen.findByRole('heading', { name: 'Read on demand' })).toBeInTheDocument();
+    expect(fetchJSON).toHaveBeenCalledWith('/skills/library/personal/fixture-package?file=SKILL.md', expect.anything());
+    await user.click(screen.getByRole('button', { name: 'guide.md' }));
+    expect(await screen.findByText('Skill/references/guide.md')).toBeInTheDocument();
+
+    vi.mocked(api.skills.library).mockResolvedValue({ skills: [builtin] });
+    panel.rerender(<QueryClientProvider client={client}>{view('project-two', 'other')}</QueryClientProvider>);
+    expect(screen.queryByRole('button', { name: 'React Helper', exact: true })).not.toBeInTheDocument();
+  });
+
+  it('previews built-ins and exposes removal only for personal downloads', async () => {
+    vi.mocked(api.skills.library).mockResolvedValue({ skills: [builtin, downloaded] });
+    vi.mocked(api.skills.removePersonal).mockImplementation(async () => {
+      vi.mocked(api.skills.library).mockResolvedValue({ skills: [builtin] });
+      return { ok: true };
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const user = userEvent.setup();
+    render(<QueryClientProvider client={client}>{view('project-one')}</QueryClientProvider>);
+    await user.click(await screen.findByRole('button', { name: /agent-docs/ }));
+    expect(await screen.findByRole('heading', { name: 'Read on demand' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '移除 Skill' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'React Helper', exact: true }));
+    await user.click(screen.getByRole('button', { name: '移除 Skill' }));
+    await user.click(screen.getByRole('button', { name: '删除', exact: true }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'React Helper', exact: true })).not.toBeInTheDocument());
+    expect(api.skills.removePersonal).toHaveBeenCalledWith(downloaded.id);
   });
 });

@@ -594,7 +594,10 @@ export const api = {
       fetchJSON<{ ok: boolean }>(`/projects/${id}/access/${userId}`, { method: 'DELETE' }),
   },
   skills: {
-    // Project-scoped: lists the project's own skills + global read-only references.
+    library: () => fetchJSON<{ skills: PlatformSkill[] }>('/skills/library'),
+    removePersonal: (id: string) =>
+      fetchJSON<{ ok: boolean }>(`/skills/library/personal/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    // Project-scoped skills and global references.
     list: (projectId: string) =>
       fetchJSON<{ groups: SkillGroup[] }>(`/skills?project_id=${encodeURIComponent(projectId)}`),
     marketplaceSearch: (projectId: string, query: string) => {
@@ -605,9 +608,8 @@ export const api = {
     marketplaceInstall: (
       projectId: string,
       skill: Pick<SkillMarketplaceResult, 'provider' | 'slug' | 'author' | 'skillId'>,
-      targets: SkillInstallTargetId[],
     ) =>
-      fetchJSON<SkillMarketplaceInstallResponse>('/skills/marketplace/install', {
+      fetchJSON<{ ok: boolean; skill: PlatformSkill }>('/skills/marketplace/install', {
         method: 'POST',
         body: JSON.stringify({
           project_id: projectId,
@@ -615,7 +617,6 @@ export const api = {
           slug: skill.slug,
           ...(skill.provider === 'clawhub' && skill.author ? { ownerHandle: skill.author } : {}),
           ...(skill.skillId ? { skillId: skill.skillId } : {}),
-          targets,
         }),
       }),
     create: (projectId: string, tool: string, scope: string, data: { name: string; description?: string; content?: string }) =>
@@ -1305,7 +1306,13 @@ export interface SkillGroup {
 }
 
 export type SkillMarketplaceProviderId = 'clawhub' | 'skills.sh';
-export type SkillInstallTargetId = 'claude-code' | 'codex' | 'openclaw';
+export interface PlatformSkill {
+  id: string;
+  source: 'builtin' | 'personal';
+  name: string;
+  description: string;
+  entry: 'SKILL.md';
+}
 
 export interface SkillMarketplaceResult {
   id: string;
@@ -1323,7 +1330,6 @@ export interface SkillMarketplaceResult {
   featured: boolean;
   official: boolean;
   installed: boolean;
-  installedTargets: SkillInstallTargetId[];
 }
 
 export interface SkillMarketplaceProviderStatus {
@@ -1338,25 +1344,6 @@ export interface SkillMarketplaceSearchResponse {
   query: string;
   skills: SkillMarketplaceResult[];
   providers: SkillMarketplaceProviderStatus[];
-  installTargets: SkillInstallTarget[];
-}
-
-export interface SkillInstallTarget {
-  id: SkillInstallTargetId;
-  label: string;
-  description: string;
-}
-
-export interface SkillMarketplaceInstallResponse {
-  ok: boolean;
-  tool: string;
-  scope: string;
-  dirName: string;
-  path: string;
-  name: string;
-  description: string;
-  installedTargets: SkillInstallTargetId[];
-  destinations: { id: SkillInstallTargetId; label: string; path: string }[];
 }
 
 export interface BrowseResult {
