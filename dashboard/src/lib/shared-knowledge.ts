@@ -7,7 +7,7 @@ export type KnowledgeEntry = {
   revision: number; startup: boolean; archived: boolean; published_at: string;
   reason?: string; source?: KnowledgeSource; preview?: string;
 };
-export type KnowledgeRevisionMetadata = Pick<KnowledgeEntry, 'title' | 'description' | 'keywords' | 'startup'>;
+export type KnowledgeMark = { start: number; end: number; kind: 'added' | 'modified' | 'removed' };
 type KnowledgeSource = { user_id: string; project_id?: string; tab_id?: string; message_id?: string; item_id?: string; item_revision?: number };
 export type LegacyKnowledgeDraft = {
   id: string; item_id: string; kind: KnowledgeKind; title: string; description: string;
@@ -47,8 +47,8 @@ export const knowledgeApi = {
     return fetchJSON<{ changes: TabKnowledgeChange[] }>(`/knowledge/tabs/${encodeURIComponent(tabId)}/changes`);
   },
   tabChange(tabId: string, change: TabKnowledgeChange) {
-    return fetchJSON<{ change: TabKnowledgeChange; reason: string; before: string | null; after: string | null;
-      before_metadata?: KnowledgeRevisionMetadata | null; after_metadata?: KnowledgeRevisionMetadata | null; body_path?: string }>(
+    return fetchJSON<{ change: TabKnowledgeChange; reason: string; is_current: boolean; after: string | null; body_path: string;
+      marks?: { body: KnowledgeMark[]; keywords: KnowledgeMark[] }; keywords?: string[] }>(
       tabRevisionEndpoint(tabId, change));
   },
   tabChangeFiles(tabId: string, change: TabKnowledgeChange) { return tabRevisionEndpoint(tabId, change) + '/files'; },
@@ -68,12 +68,12 @@ export const knowledgeApi = {
     }
     return { ...first, items: [...items.values()] };
   },
-  skillFiles(scope: KnowledgeScope, projectId: string, id: string, revision?: number) {
-    return endpoint(scope, projectId, `/items/skill/${encodeURIComponent(id)}/files`, revision === undefined ? undefined : { revision: String(revision) });
+  skillFiles(scope: KnowledgeScope, projectId: string, id: string) {
+    return endpoint(scope, projectId, `/items/skill/${encodeURIComponent(id)}/files`);
   },
-  read(scope: KnowledgeScope, projectId: string, kind: KnowledgeKind, id: string, revision?: number) {
-    return fetchJSON<{ item: KnowledgeEntry; content: string | null; history?: KnowledgeEntry[]; body_path?: string }>(
-      endpoint(scope, projectId, `/items/${kind}/${encodeURIComponent(id)}`, revision === undefined ? undefined : { revision: String(revision) }));
+  read(scope: KnowledgeScope, projectId: string, kind: KnowledgeKind, id: string) {
+    return fetchJSON<{ item: KnowledgeEntry; content: string | null; body_path?: string }>(
+      endpoint(scope, projectId, `/items/${kind}/${encodeURIComponent(id)}`));
   },
   legacyDrafts(scope: KnowledgeScope, projectId: string) {
     return fetchJSON<{ drafts: LegacyKnowledgeDraft[] }>(endpoint(scope, projectId, '/drafts'));

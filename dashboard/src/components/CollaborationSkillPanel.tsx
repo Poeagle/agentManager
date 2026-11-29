@@ -57,9 +57,10 @@ export function CollaborationSkillPanel() {
   return <SkillPackagePreview endpoint="/integrations/agent-docs" />;
 }
 
-export function SkillPackagePreview({ endpoint, ownerKey, download, raw, renderLayout }: {
+export function SkillPackagePreview({ endpoint, ownerKey, download, raw, renderLayout, renderContent }: {
   endpoint: string; ownerKey?: string; download?: boolean; raw?: boolean;
   renderLayout?: (content: ReactNode, filePath?: string) => ReactNode;
+  renderContent?: (file: string, content: string) => ReactNode;
 }) {
   const [file, setFile] = useState('SKILL.md');
   const [source, setSource] = useState(false);
@@ -112,7 +113,7 @@ export function SkillPackagePreview({ endpoint, ownerKey, download, raw, renderL
               },
             }}>{document.data.content.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '')}</ReactMarkdown>
           </article>
-          : <pre className={renderLayout ? 'm-0 whitespace-pre-wrap text-sm leading-relaxed [overflow-wrap:anywhere]' : 'max-w-full overflow-x-auto rounded bg-[var(--bg-secondary)] p-3 text-xs'}><code>{document.data.content}</code></pre>)}
+          : <pre className={renderLayout ? 'm-0 whitespace-pre-wrap text-sm leading-relaxed [overflow-wrap:anywhere]' : 'max-w-full overflow-x-auto rounded bg-[var(--bg-secondary)] p-3 text-xs'}><code>{renderContent?.(file, document.data.content) ?? document.data.content}</code></pre>)}
       </section>
     </div>}
   </div>;

@@ -1,7 +1,6 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import websocket from '@fastify/websocket';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { createHash } from 'node:crypto';
+import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
@@ -205,9 +204,11 @@ it('creates, revises, archives and restores shared memory and Skills through MCP
       expect(await call(name, 'delete', { item_id, base_revision: 2, request_id: `${name}-archive`, reason: 'Archived in fixture' }))
         .toMatchObject({ structuredContent: { item: { revision: 3, archived: true } } });
       expect(await call(name, 'search', { query: 'Reusable test', scope: 'project' })).toMatchObject({ structuredContent: { items: [] } });
-      expect(await call(name, 'restore', { item_id, revision: 1, base_revision: 3, request_id: `${name}-restore`, reason: 'Recover fixture version' }))
+      expect(await call(name, 'restore', { item_id, revision: 1, base_revision: 3, request_id: `${name}-old`, reason: 'Try superseded content' }))
+        .toMatchObject({ isError: true, structuredContent: { status_code: 400 } });
+      expect(await call(name, 'restore', { item_id, revision: 3, base_revision: 3, request_id: `${name}-restore`, reason: 'Recover archived fixture' }))
         .toMatchObject({ structuredContent: { item: { revision: 4, archived: false } } });
-      expect(await call(name, 'read', { item_id })).toMatchObject({ structuredContent: { content: expect.stringContaining('Use the project account') } });
+      expect(await call(name, 'read', { item_id })).toMatchObject({ structuredContent: { content: expect.stringContaining('Review the fixture') } });
     }
   } finally { await clients.close(); }
 });
@@ -295,25 +296,26 @@ it('writes project and platform knowledge immediately and exposes the source tab
   expect(skillForTab.content).toContain(item.content);
   expect(skillForTab).not.toHaveProperty('file_path');
   expect((await app.inject({ url: skillUrl, headers: header('different-project') })).statusCode).toBe(404);
-  const savedId = createHash('sha256').update(JSON.stringify([member, item.request_id])).digest('hex').slice(0, 32);
-  expect(await readFile(join(dirname(config.dbPath), 'knowledge', 'projects', 'p', 'skills', savedId, 'SKILL.md'), 'utf8')).toContain('name: verify-table');
+  const skillDirectory = join(dirname(config.dbPath), 'knowledge', 'projects', 'p', 'skills', 'verify-table');
+  const skillFile = join(skillDirectory, 'SKILL.md');
+  expect(await readFile(skillFile, 'utf8')).toContain('name: verify-table');
+  await mkdir(join(skillDirectory, 'references'));
+  await writeFile(join(skillDirectory, 'references', 'checklist.md'), 'Keyboard checklist\n');
   expect((await cards()).json().changes).toEqual([expect.objectContaining({ id: 'verify-table', revision: 1, operation: 'write' })]);
   expect((await cards(cardPath, ownerCookie)).statusCode).toBe(404);
   const builtin = (await cards('/api/skills/library/builtin/agent-docs?file=SKILL.md')).json();
   expect(builtin.file_path).toMatch(/\/agent-docs\/SKILL\.md$/);
   expect(await readFile(builtin.file_path, 'utf8')).toBe(builtin.content);
   expect((await cards(cardPath + '/project/skill/verify-table/1')).json()).toMatchObject({
-    before: null, after: expect.stringContaining(item.content), reason: item.reason,
-    before_metadata: null, after_metadata: { title: item.title, keywords: item.keywords },
-    body_path: join(dirname(config.dbPath), 'knowledge', 'projects', 'p', 'skills', savedId, 'SKILL.md'),
+    is_current: true, after: expect.stringContaining(item.content), reason: item.reason,
+    keywords: item.keywords, marks: { body: [expect.objectContaining({ kind: 'added' })] }, body_path: skillFile,
   });
 
   const directoryUrl = '/api/knowledge/items/skill/verify-table/files';
-  const filePath = join(dirname(config.dbPath), 'knowledge', 'projects', 'p', 'skills', savedId, 'references', 'guide.md');
-  await mkdir(dirname(filePath));
+  const filePath = join(skillDirectory, 'references', 'guide.md');
   await writeFile(filePath, 'Project Skill fixture guide.');
   expect((await cards(directoryUrl + '?project_id=p')).json()).toEqual({
-    root: item.title, files: ['SKILL.md', 'references/guide.md'],
+    root: item.title, files: ['SKILL.md', 'references/checklist.md', 'references/guide.md'],
   });
   expect((await cards(`${directoryUrl}?project_id=p&file=references%2Fguide.md`)).json()).toMatchObject({
     file_path: filePath, content: 'Project Skill fixture guide.',
@@ -342,21 +344,28 @@ it('writes project and platform knowledge immediately and exposes the source tab
   ]));
   const revised = { ...memory, base_revision: 1, request_id: 'pinned-note-update', content: 'Updated fixture project convention.' };
   expect((await write('project', revised)).json().item.revision).toBe(2);
+  const memoryDirectory = join(dirname(config.dbPath), 'knowledge', 'projects', 'p', 'memory');
+  expect(await readdir(memoryDirectory)).toEqual(['table-defaults.md']);
+  expect(await readFile(join(memoryDirectory, 'table-defaults.md'), 'utf8')).toBe(revised.content + '\n');
   expect((await cards(cardPath + '/project/memory/table-defaults/2')).json()).toMatchObject({
-    before: memory.content + '\n', after: revised.content + '\n', change: { revision: 2 },
+    is_current: true, after: revised.content + '\n', change: { revision: 2 },
+    marks: { body: expect.arrayContaining([expect.objectContaining({ kind: 'modified' })]) },
   });
   const metadataOnly = { ...revised, base_revision: 2, request_id: 'pinned-note-keywords', keywords: ['推送', '怎么推送'] };
   expect((await write('project', metadataOnly)).json().item.revision).toBe(3);
   const metadataDiff = await cards(cardPath + '/project/memory/table-defaults/3');
   expect(metadataDiff.json()).toMatchObject({
-    before: revised.content + '\n', after: revised.content + '\n',
-    before_metadata: { title: revised.title, keywords: revised.keywords, startup: true },
-    after_metadata: { title: revised.title, keywords: metadataOnly.keywords, startup: true },
+    after: revised.content + '\n', marks: { body: [], keywords: expect.any(Array) }, keywords: metadataOnly.keywords,
   });
-  const historicalItem = await cards('/api/knowledge/items/memory/table-defaults?project_id=p&revision=2');
-  expect(historicalItem.json()).toMatchObject({ content: revised.content + '\n',
-    body_path: expect.stringMatching(/\/MEMORY\.md$/) });
-  expect(await readFile(historicalItem.json().body_path, 'utf8')).toBe(revised.content + '\n');
+  expect(metadataDiff.json()).not.toHaveProperty('before');
+  expect((await cards(cardPath + '/project/memory/table-defaults/2')).json()).toMatchObject({ is_current: false, after: null });
+  const historical = await cards('/api/knowledge/items/memory/table-defaults?project_id=p&revision=2');
+  expect(historical.statusCode).toBe(404);
+  const currentMemory = await cards('/api/knowledge/items/memory/table-defaults?project_id=p');
+  expect(currentMemory.json()).toMatchObject({ content: revised.content + '\n', body_path: join(memoryDirectory, 'table-defaults.md') });
+  const disk = await readFile(join(dirname(memoryDirectory), 'index.json'), 'utf8');
+  expect(disk).not.toContain(memory.content);
+  expect(disk).not.toContain(revised.content);
   expect((await cards(cardPath + '/project/memory/table-defaults/3', ownerCookie)).statusCode).toBe(404);
   expect((await cards(cardPath + '/platform/memory/table-defaults/2')).statusCode).toBe(404);
 
@@ -387,17 +396,20 @@ it('writes project and platform knowledge immediately and exposes the source tab
   await lifecycle('archive', 2);
   expect((await app.inject({ url: skillUrl, headers: header('dev-two') })).statusCode).toBe(404);
   expect((await cards(directoryUrl + '?project_id=p')).statusCode).toBe(404);
-  expect((await cards(directoryUrl + '?project_id=p&revision=1', ownerCookie)).statusCode).toBe(200);
+  expect((await cards(directoryUrl + '?project_id=p&revision=1', ownerCookie)).statusCode).toBe(404);
   const historyUrl = `${base}/knowledge/project/skill/verify-table`;
   const history = (await app.inject({ url: historyUrl + '?history=1', headers: header('learner-tab') })).json();
-  expect(history).toMatchObject({ item: { archived: true }, history: [
-    { revision: 3 }, { revision: 2 }, { revision: 1, source: { tab_id: 'learner-tab' }, reason: item.reason },
-  ] });
-  const previous = (await app.inject({ url: historyUrl + '?revision=1', headers: header('learner-tab') })).json();
-  expect(previous).not.toHaveProperty('history');
-  expect(previous.content).toContain(item.content);
-  await lifecycle('restore', 3, 1);
-  expect((await app.inject({ url: skillUrl, headers: header('dev-two') })).json().content).toContain(item.content);
+  expect(history).toMatchObject({ item: { archived: true }, history: [{ revision: 3 }] });
+  expect((await app.inject({ url: historyUrl + '?revision=1', headers: header('learner-tab') })).statusCode).toBe(404);
+  expect((await cards(cardPath + '/project/skill/verify-table/1/files')).statusCode).toBe(404);
+  await lifecycle('restore', 3, 3);
+  const latestSkill = (await app.inject({ url: skillUrl, headers: header('dev-two') })).json().content;
+  expect(latestSkill).toMatch(/(?:Revised|Competing) instructions/);
+  expect(await readFile(skillFile, 'utf8')).toBe(latestSkill);
+  expect(await readdir(dirname(skillDirectory))).toEqual(['verify-table']);
+  expect((await app.inject({ url: '/api/skills/tab/project/verify-table?file=references/checklist.md', headers: header('dev-two') })).json())
+    .toMatchObject({ content: 'Keyboard checklist\n' });
+  expect(await readFile(join(dirname(memoryDirectory), '.pending-write.json'), 'utf8').catch(error => error.code)).toBe('ENOENT');
   const fileEndpoint = 'GET /api/knowledge/items/skill/:id/files';
   const browseEndpoint = 'GET /api/knowledge';
   const catalogLookup = (query: string) => app.inject({ url: `${base}/apis?${query}`, headers: header('dev-two') });
@@ -413,6 +425,51 @@ it('writes project and platform knowledge immediately and exposes the source tab
   expect(apiSearch.json().endpoints).toEqual(expect.arrayContaining([
     expect.objectContaining({ endpoint_id: `POST ${base}/knowledge/:scope/revisions` }),
   ]));
+});
+
+it('migrates old memory and Skills to readable paths and retains current Skill assets', async () => {
+  const root = join(dirname(config.dbPath), 'knowledge', 'projects', 'p');
+  const oldMemory = 'a'.repeat(32);
+  const newMemory = 'b'.repeat(32);
+  const oldSkill = 'c'.repeat(32);
+  const version = (revision: number, reference: string, title: string) => ({ revision, reference, title,
+    archived: false, description: 'Fixture', keywords: [], startup: false, reason: 'Fixture',
+    source: { user_id: owner, tab_id: 'dev-one' }, published_by: owner, published_at: '2026-11-29T11:00:00.000Z' });
+  const data = { items: [
+    { id: 'saved-note', kind: 'memory', versions: [version(1, oldMemory, 'Note'), version(2, newMemory, 'Note')] },
+    { id: 'saved-skill', kind: 'skill', versions: [version(1, oldSkill, 'Skill')] },
+  ] };
+  for (const [id, content] of [[oldMemory, 'Previous note'], [newMemory, 'Current note']]) {
+    await mkdir(join(root, 'memory', id), { recursive: true });
+    await writeFile(join(root, 'memory', id, 'MEMORY.md'), content + '\n');
+  }
+  await mkdir(join(root, 'skills', oldSkill, 'scripts'), { recursive: true });
+  await writeFile(join(root, 'skills', oldSkill, 'SKILL.md'), 'Original Skill\n');
+  await writeFile(join(root, 'skills', oldSkill, 'scripts', 'guide.sh'), 'exit 0\n');
+  await writeFile(join(root, 'index.json'), JSON.stringify(data));
+  const cookie = `${sessionCookieName()}=${createSession(owner)}`;
+  const result = await app.inject({ url: '/api/knowledge/items/memory/saved-note?project_id=p', headers: { cookie } });
+  expect(result.json()).toMatchObject({ content: 'Current note\n', body_path: join(root, 'memory', 'saved-note.md') });
+  expect(await readdir(join(root, 'memory'))).toEqual(['saved-note.md']);
+  expect(await readdir(join(root, 'skills'))).toEqual(['saved-skill']);
+  expect(await readFile(join(root, '.legacy', 'memory', oldMemory, 'MEMORY.md'), 'utf8')).toBe('Previous note\n');
+  const script = await app.inject({ url: '/api/skills/tab/project/saved-skill?file=scripts/guide.sh', headers: header('dev-two') });
+  expect(script.json()).toMatchObject({ content: 'exit 0\n' });
+  expect((await app.inject({ url: '/api/knowledge/items/memory/saved-note?project_id=p&revision=1', headers: { cookie } })).statusCode).toBe(404);
+});
+
+it('finishes an interrupted file and index update before exposing the entry', async () => {
+  const root = join(dirname(config.dbPath), 'knowledge', 'projects', 'p');
+  const body = { id: 'recovered', kind: 'memory', content: 'Recovered text\n' };
+  const version = { revision: 2, title: 'Recovered note', description: 'Journal test', keywords: [], startup: false, archived: false,
+    reason: 'Fixture', source: { user_id: owner }, published_by: owner, published_at: '2026-11-29T11:00:00.000Z' };
+  await mkdir(root, { recursive: true });
+  const journal = join(root, '.pending-write.json');
+  await writeFile(journal, JSON.stringify({ body, data: { layout: 2, items: [{ id: body.id, kind: body.kind, versions: [version] }] } }));
+  const result = await app.inject({ url: `${base}/knowledge/project/memory/recovered`, headers: header('dev-two') });
+  expect(result.json()).toMatchObject({ content: body.content, item: { revision: 2 } });
+  expect(await readFile(join(root, 'memory', 'recovered.md'), 'utf8')).toBe(body.content);
+  await expect(readFile(journal)).rejects.toMatchObject({ code: 'ENOENT' });
 });
 
 it('preserves old drafts and their exact versions until a user saves them explicitly', async () => {

@@ -1,20 +1,24 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { lstat, mkdir, open, rename, rm } from 'node:fs/promises';
+import { cp, lstat, mkdir, open, rename, rm } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
+import { diffArrays, diffChars, diffLines } from 'diff';
 import { config } from '../config.js';
 
 export type KnowledgeScope = { scope: 'platform' } | { scope: 'project'; projectId: string };
 export type KnowledgeKind = 'memory' | 'skill';
 export type KnowledgeSource = { user_id: string; project_id?: string; tab_id?: string; message_id?: string; item_id?: string; item_revision?: number };
 type Summary = { title: string; description: string; keywords: string[]; startup: boolean };
-type Body = { reference: string };
+type Body = { reference?: string };
+export type KnowledgeMark = { start: number; end: number; kind: 'added' | 'modified' | 'removed' };
+type ChangeMarks = { body: KnowledgeMark[]; keywords: KnowledgeMark[] };
+type CurrentBody = { kind: KnowledgeKind; id: string; content: string };
 type Revision = Summary & Body & {
   revision: number; archived: boolean; proposal_id?: string; reason: string;
   operation?: KnowledgeChange['operation'];
   source: KnowledgeSource; published_by: string; published_at: string;
 };
-type Item = { kind: KnowledgeKind; id: string; versions: Revision[] };
+type Item = { kind: KnowledgeKind; id: string; versions: Revision[]; marks?: ChangeMarks };
 type Change = { item_id: string; kind: KnowledgeKind; base_revision: number; reason: string } &
   ({ operation: 'write'; title: string; description: string; keywords: string[]; startup: boolean; content: string }
   | { operation: 'archive' }
@@ -22,14 +26,16 @@ type Change = { item_id: string; kind: KnowledgeKind; base_revision: number; rea
 export type KnowledgeChange = Change & { request_id: string };
 type LegacyDraft = Summary & Partial<Body> & {
   id: string; fingerprint: string; item_id: string; kind: KnowledgeKind; operation: Change['operation'];
-  base_revision: number; reason: string; source: KnowledgeSource; created_at: string;
+  base_revision: number; base_reference?: string; reason: string; source: KnowledgeSource; created_at: string;
   status: 'pending' | 'published' | 'rejected';
   reviewed_by?: string; reviewed_at?: string; review_note?: string; published_revision?: number;
 };
 type Receipt = { id: string; fingerprint: string; revision: number };
-type Catalog = { items: Item[]; changes?: Receipt[]; proposals?: LegacyDraft[] };
+type Catalog = { layout?: 2; items: Item[]; changes?: Receipt[]; proposals?: LegacyDraft[] };
+type PendingWrite = { data: Catalog; body: CurrentBody };
 export type KnowledgeFilter = { kind?: KnowledgeKind; q?: string; limit: number };
 
+const itemName = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const safeName = /^[\w-]{1,100}$/;
 const root = () => join(dirname(resolve(config.dbPath)), 'knowledge');
 const mutations = new Map<string, Promise<unknown>>();
@@ -96,38 +102,161 @@ async function atomicWrite(path: string, text: string) {
   } finally { await rm(temporary, { force: true }); }
 }
 
-async function catalog(scope: KnowledgeScope): Promise<Catalog> {
-  if (!await scopeDirectory(scope)) return { items: [] };
-  const text = await readText(join(location(scope), 'index.json')).catch(error => {
-    if (missing(error)) return undefined;
-    throw error;
-  });
-  return text ? JSON.parse(text) as Catalog : { items: [] };
+async function readJson<T>(path: string): Promise<T | undefined> {
+  try { return JSON.parse(await readText(path)) as T; }
+  catch (error) { if (!missing(error)) throw error; }
 }
 
-async function mutate<T>(scope: KnowledgeScope, action: (data: Catalog) => Promise<T>): Promise<T> {
+function bodyDirectory(kind: KnowledgeKind) { return kind === 'skill' ? 'skills' : 'memory'; }
+
+async function bodyPath(scope: KnowledgeScope, kind: KnowledgeKind, id: string, create = false) {
+  if (!itemName.test(id)) throw Error('共享知识条目标识无效');
+  const bodies = join(location(scope), bodyDirectory(kind));
+  if (!await directory(bodies, create)) throw Error('共享知识正文目录丢失');
+  if (kind === 'memory') return join(bodies, `${id}.md`);
+  const skill = join(bodies, id);
+  if (!await directory(skill, create)) throw Error('共享 Skill 目录丢失');
+  return join(skill, 'SKILL.md');
+}
+
+function legacyDirectory(scope: KnowledgeScope, kind: KnowledgeKind, reference: string) {
+  if (!/^[a-f0-9]{32}$/.test(reference)) throw Error('旧版共享知识标识无效');
+  return join(location(scope), '.legacy', bodyDirectory(kind), reference);
+}
+
+async function legacyBodyPath(scope: KnowledgeScope, kind: KnowledgeKind, reference: string) {
+  const folder = legacyDirectory(scope, kind, reference);
+  const legacy = join(location(scope), '.legacy');
+  if (!await directory(legacy) || !await directory(dirname(folder)) || !await directory(folder)) {
+    throw Error('旧版共享知识目录丢失');
+  }
+  return join(folder, kind === 'skill' ? 'SKILL.md' : 'MEMORY.md');
+}
+
+async function copyLegacySkillFiles(source: string, target: string) {
+  await cp(source, target, { recursive: true, force: false, filter: async path => {
+    if (path === join(source, 'SKILL.md')) return false;
+    const stat = await lstat(path);
+    return stat.isDirectory() || stat.isFile();
+  } });
+}
+
+async function migrateCatalog(scope: KnowledgeScope, data: Catalog) {
+  const path = location(scope);
+  const legacy = join(path, '.legacy');
+  await directory(legacy, true);
+  const backup = join(legacy, 'index.json');
+  if (!await readJson<Catalog>(backup)) await atomicWrite(backup, JSON.stringify(data) + '\n');
+  const references = { memory: new Set<string>(), skill: new Set<string>() };
+  for (const item of data.items) {
+    for (const version of item.versions) if (version.reference) references[item.kind].add(version.reference);
+  }
+  for (const draft of data.proposals ?? []) {
+    draft.base_reference = itemFor(data, draft.kind, draft.item_id)?.versions.find(version => version.revision === draft.base_revision)?.reference;
+    if (draft.reference) references[draft.kind].add(draft.reference);
+  }
+  // Move known legacy packages before creating named Skill directories. The backup paths
+  // also let a restart resume safely after any individual move or copy.
+  for (const kind of ['memory', 'skill'] as const) {
+    for (const reference of references[kind]) {
+      const target = legacyDirectory(scope, kind, reference);
+      await directory(dirname(target), true);
+      if (await directory(target)) continue;
+      const source = join(path, bodyDirectory(kind), reference);
+      if (!await directory(dirname(source)) || !await directory(source)) throw Error('旧版共享知识目录丢失');
+      await rename(source, target);
+      await syncDirectory(dirname(source));
+      await syncDirectory(dirname(target));
+    }
+  }
+  for (const item of data.items) {
+    const current = item.versions.at(-1);
+    if (!current?.reference) continue;
+    const source = await legacyBodyPath(scope, item.kind, current.reference);
+    const target = await bodyPath(scope, item.kind, item.id, true);
+    if (item.kind === 'skill') await copyLegacySkillFiles(dirname(source), dirname(target));
+    await atomicWrite(target, await readText(source));
+    for (const version of item.versions) delete version.reference;
+  }
+  data.layout = 2;
+  await atomicWrite(join(path, 'index.json'), JSON.stringify(data) + '\n');
+}
+
+async function finishWrite(scope: KnowledgeScope, pendingPath: string, { data, body }: PendingWrite) {
+  await atomicWrite(await bodyPath(scope, body.kind, body.id, true), body.content);
+  await atomicWrite(join(location(scope), 'index.json'), JSON.stringify(data) + '\n');
+  await rm(pendingPath, { force: true });
+  await syncDirectory(location(scope));
+}
+
+async function withCatalog<T>(scope: KnowledgeScope, action: (data: Catalog) => Promise<T>) {
   const path = location(scope);
   const previous = mutations.get(path);
   const running = (previous ?? Promise.resolve()).catch(() => {}).then(async () => {
-    const data = await catalog(scope);
-    await scopeDirectory(scope, true);
-    const result = await action(data);
-    await atomicWrite(join(path, 'index.json'), JSON.stringify(data) + '\n');
-    return result;
+    if (!await scopeDirectory(scope)) return action({ layout: 2, items: [] });
+    const pendingPath = join(path, '.pending-write.json');
+    const pending = await readJson<PendingWrite>(pendingPath);
+    if (pending) await finishWrite(scope, pendingPath, pending);
+    const data = await readJson<Catalog>(join(path, 'index.json')) ?? { layout: 2, items: [] };
+    if (data.layout === undefined) await migrateCatalog(scope, data);
+    return action(data);
   });
   mutations.set(path, running);
-  try { return await running; } finally {
-    if (mutations.get(path) === running) mutations.delete(path);
-  }
+  try { return await running; } finally { if (mutations.get(path) === running) mutations.delete(path); }
 }
 
-async function bodyPath(scope: KnowledgeScope, kind: KnowledgeKind, reference: string, create = false) {
-  if (!/^[a-f0-9]{32}$/.test(reference)) throw Error('共享知识版本标识无效');
-  const bodies = join(location(scope), kind === 'skill' ? 'skills' : 'memory');
-  if (!await directory(bodies, create)) throw Error('共享知识正文目录丢失');
-  const revision = join(bodies, reference);
-  if (!await directory(revision, create)) throw Error('共享知识版本目录丢失');
-  return join(revision, kind === 'skill' ? 'SKILL.md' : 'MEMORY.md');
+async function mutate<T>(scope: KnowledgeScope, action: (data: Catalog, stage: (body: CurrentBody) => void) => Promise<T>) {
+  return withCatalog(scope, async data => {
+    let body: CurrentBody | undefined;
+    const result = await action(data, value => { body = value; });
+    await scopeDirectory(scope, true);
+    if (body) {
+      // Persist the new state before overwriting the visible file. Recovery only needs
+      // the incoming body and index, so no previous Markdown is written to the journal.
+      const pending = { data, body };
+      const path = join(location(scope), '.pending-write.json');
+      await atomicWrite(path, JSON.stringify(pending) + '\n');
+      await finishWrite(scope, path, pending);
+    } else {
+      await atomicWrite(join(location(scope), 'index.json'), JSON.stringify(data) + '\n');
+    }
+    return result;
+  });
+}
+
+type Delta<T> = { value: T; added: boolean; removed: boolean };
+
+function markChanges<T>(deltas: Delta<T>[], length: (value: T) => number,
+  replacements?: (before: T, after: T) => KnowledgeMark[]): KnowledgeMark[] {
+  let offset = 0;
+  const marks: KnowledgeMark[] = [];
+  for (const [index, delta] of deltas.entries()) {
+    const next = deltas[index + 1];
+    if (delta.removed) {
+      if (!next?.added) marks.push({ start: offset, end: offset, kind: 'removed' });
+      continue;
+    }
+    const end = offset + length(delta.value);
+    if (delta.added) {
+      const previous = deltas[index - 1];
+      if (previous?.removed && replacements) {
+        for (const mark of replacements(previous.value, delta.value)) {
+          marks.push({ ...mark, start: offset + mark.start, end: offset + mark.end });
+        }
+      } else marks.push({ start: offset, end, kind: previous?.removed ? 'modified' : 'added' });
+    }
+    offset = end;
+  }
+  return marks;
+}
+
+function bodyMarks(before: string, after: string): KnowledgeMark[] {
+  const modified = (text: string): KnowledgeMark[] => [{ start: 0, end: text.length, kind: 'modified' }];
+  const lines = diffLines(before, after, { maxEditLength: 400, timeout: 40 });
+  return lines ? markChanges(lines, text => text.length, (oldText, newText) => {
+    const chars = diffChars(oldText, newText, { maxEditLength: 240, timeout: 20 });
+    return chars ? markChanges(chars, text => text.length) : modified(newText);
+  }) : modified(after);
 }
 
 function publicRevision(version: Revision) {
@@ -136,7 +265,7 @@ function publicRevision(version: Revision) {
 }
 
 function draftView(proposal: LegacyDraft) {
-  const { fingerprint: _fingerprint, reference: _body, ...result } = proposal;
+  const { fingerprint: _fingerprint, reference: _body, base_reference: _base, ...result } = proposal;
   return result;
 }
 
@@ -153,11 +282,11 @@ function skillDocument(id: string, description: string, content: string) {
 }
 
 export async function writeKnowledge(scope: KnowledgeScope, input: KnowledgeChange, source: KnowledgeSource) {
-  if (!safeName.test(input.item_id)) throw new KnowledgeError(400, '条目标识无效');
+  if (!itemName.test(input.item_id)) throw new KnowledgeError(400, '条目标识无效');
   if (input.kind === 'skill' && input.item_id === 'agent-docs') throw new KnowledgeError(409, '平台内置 agent-docs 随代码发布更新');
   const id = createHash('sha256').update(JSON.stringify([source.user_id, input.request_id])).digest('hex').slice(0, 32);
   const fingerprint = createHash('sha256').update(JSON.stringify([input, source])).digest('hex');
-  return mutate(scope, async data => {
+  return mutate(scope, async (data, stage) => {
     let item = itemFor(data, input.kind, input.item_id);
     const current = item?.versions.at(-1);
     const previous = data.changes?.find(change => change.id === id);
@@ -170,7 +299,7 @@ export async function writeKnowledge(scope: KnowledgeScope, input: KnowledgeChan
     if (data.proposals?.some(draft => draft.id === id)) throw new KnowledgeError(409, '请求 ID 已用于旧版草稿');
     if ((current?.revision ?? 0) !== input.base_revision) throw new KnowledgeError(409, '条目已更新，请查看最新版再提交');
     let summary: Summary;
-    let reference: string;
+    let marks: ChangeMarks | undefined;
     if (input.operation === 'write') {
       let content = input.content.trim();
       if (input.kind === 'skill') content = skillDocument(input.item_id, input.description, content);
@@ -179,30 +308,36 @@ export async function writeKnowledge(scope: KnowledgeScope, input: KnowledgeChan
       }
       summary = { title: input.title, description: input.description, keywords: input.keywords,
         startup: input.kind === 'memory' && input.startup };
-      reference = id;
-      await atomicWrite(await bodyPath(scope, input.kind, reference, true), content.endsWith('\n') ? content : content + '\n');
+      if (!content.endsWith('\n')) content += '\n';
+      const before = current && !current.archived && source.tab_id
+        ? await readText(await bodyPath(scope, input.kind, input.item_id)) : '';
+      if (source.tab_id) marks = { body: bodyMarks(before, content),
+        keywords: markChanges(diffArrays(current?.archived ? [] : current?.keywords ?? [], input.keywords), words => words.length) };
+      stage({ id: input.item_id, kind: input.kind, content });
     } else {
       if (!current) throw new KnowledgeError(404, '找不到要变更的条目');
-      const target = input.operation === 'restore' ? item!.versions.find(version => version.revision === input.revision) : current;
-      if (!target || target.archived) throw new KnowledgeError(400, '请选择有正文的历史版本');
-      const { title, description, keywords, startup } = target;
+      if (input.operation === 'restore' && (!current.archived || input.revision !== current.revision)) {
+        throw new KnowledgeError(400, '只能恢复当前已归档的条目');
+      }
+      if (input.operation === 'archive' && current.archived) throw new KnowledgeError(409, '条目已归档');
+      const { title, description, keywords, startup } = current;
       summary = { title, description, keywords, startup };
-      reference = target.reference;
     }
     if (!item) {
       item = { id: input.item_id, kind: input.kind, versions: [] };
       data.items.push(item);
     }
-    const version: Revision = { ...summary, reference, revision: input.base_revision + 1, archived: input.operation === 'archive', operation: input.operation,
+    const version: Revision = { ...summary, revision: input.base_revision + 1, archived: input.operation === 'archive', operation: input.operation,
       reason: input.reason, source, published_at: new Date().toISOString(), published_by: source.user_id };
     item.versions.push(version);
+    item.marks = marks;
     (data.changes ??= []).push({ id, fingerprint, revision: version.revision });
     return { scope: scope.scope, id: item.id, kind: item.kind, ...publicRevision(version) };
   });
 }
 
 export async function saveLegacyKnowledgeDraft(scope: KnowledgeScope, id: string, userId: string) {
-  return mutate(scope, async data => {
+  return mutate(scope, async (data, stage) => {
     const draft = data.proposals?.find(candidate => candidate.id === id);
     if (!draft || draft.status === 'rejected') throw new KnowledgeError(404, '找不到旧版草稿');
     let item = itemFor(data, draft.kind, draft.item_id);
@@ -214,14 +349,20 @@ export async function saveLegacyKnowledgeDraft(scope: KnowledgeScope, id: string
     const revision = (item?.versions.at(-1)?.revision ?? 0) + 1;
     if (revision !== draft.base_revision + 1) throw new KnowledgeError(409, '现行版本已变化，可参照旧草稿另行修订');
     const { title, description, keywords, startup, source, reason, reference } = draft;
-    if (!reference) throw Error('旧版草稿正文丢失');
+    if (draft.operation !== 'archive') {
+      if (!reference) throw Error('旧版草稿正文丢失');
+      const source = await legacyBodyPath(scope, draft.kind, reference);
+      if (draft.kind === 'skill') await copyLegacySkillFiles(dirname(source), dirname(await bodyPath(scope, draft.kind, draft.item_id, true)));
+      stage({ id: draft.item_id, kind: draft.kind, content: await readText(source) });
+    } else if (!item) throw new KnowledgeError(409, '找不到草稿对应的条目');
     if (!item) {
       item = { kind: draft.kind, id: draft.item_id, versions: [] };
       data.items.push(item);
     }
     const version: Revision = { revision, archived: draft.operation === 'archive', operation: draft.operation, title, description, keywords, startup,
-      reference, source, reason, proposal_id: id, published_at: new Date().toISOString(), published_by: userId };
+      source, reason, proposal_id: id, published_at: new Date().toISOString(), published_by: userId };
     item.versions.push(version);
+    item.marks = undefined;
     draft.status = 'published';
     draft.published_revision = revision;
     return { scope: scope.scope, id: item.id, kind: item.kind, ...publicRevision(version) };
@@ -229,30 +370,31 @@ export async function saveLegacyKnowledgeDraft(scope: KnowledgeScope, id: string
 }
 
 export async function listKnowledge(scope: KnowledgeScope, filter: KnowledgeFilter, options: { includeArchived?: boolean; includePreview?: boolean; offset?: number } = {}) {
-  const { items } = await catalog(scope);
-  const words = filter.q?.toLowerCase().split(/\s+/).filter(Boolean) ?? [];
-  const offset = options.offset ?? 0;
-  const matches = items.flatMap(item => {
-    const version = item.versions.at(-1);
-    if (!version || (version.archived && !options.includeArchived) || (filter.kind && item.kind !== filter.kind)) return [];
-    const fields = [item.id, version.title, version.description, ...version.keywords].map(word => word.toLowerCase());
-    const scores = words.map(word => fields.reduce((score, field) => Math.max(score, field === word ? 2 : field.includes(word) ? 1 : 0), 0));
-    if (scores.some(score => !score)) return [];
-    return [{ score: scores.reduce((sum, score) => sum + score, 0), reference: version.reference,
-      item: { scope: scope.scope, kind: item.kind, id: item.id, ...publicRevision(version) } }];
-  }).sort((a, b) => b.score - a.score || b.item.published_at.localeCompare(a.item.published_at) || a.item.id.localeCompare(b.item.id))
-    .slice(offset, offset + filter.limit);
-  if (!options.includePreview) return matches.map(({ item }) => item);
-  return Promise.all(matches.map(async ({ item, reference }) => {
-    if (item.archived) return item;
-    const body = await bodyPath(scope, item.kind, reference).then(readText).catch(error => {
-      if (missing(error)) return '';
-      throw error;
-    });
-    const text = (item.kind === 'skill' ? body.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, '') : body).replace(/\s+/g, ' ').trim();
-    const preview = text.length > 160 ? text.slice(0, 160) + '…' : text;
-    return { ...item, preview };
-  }));
+  return withCatalog(scope, async ({ items }) => {
+    const words = filter.q?.toLowerCase().split(/\s+/).filter(Boolean) ?? [];
+    const offset = options.offset ?? 0;
+    const matches = items.flatMap(item => {
+      const version = item.versions.at(-1);
+      if (!version || (version.archived && !options.includeArchived) || (filter.kind && item.kind !== filter.kind)) return [];
+      const fields = [item.id, version.title, version.description, ...version.keywords].map(word => word.toLowerCase());
+      const scores = words.map(word => fields.reduce((score, field) => Math.max(score, field === word ? 2 : field.includes(word) ? 1 : 0), 0));
+      if (scores.some(score => !score)) return [];
+      return [{ score: scores.reduce((sum, score) => sum + score, 0),
+        item: { scope: scope.scope, kind: item.kind, id: item.id, ...publicRevision(version) } }];
+    }).sort((a, b) => b.score - a.score || b.item.published_at.localeCompare(a.item.published_at) || a.item.id.localeCompare(b.item.id))
+      .slice(offset, offset + filter.limit);
+    if (!options.includePreview) return matches.map(({ item }) => item);
+    return Promise.all(matches.map(async ({ item }) => {
+      if (item.archived) return item;
+      const body = await bodyPath(scope, item.kind, item.id).then(readText).catch(error => {
+        if (missing(error)) return '';
+        throw error;
+      });
+      const text = (item.kind === 'skill' ? body.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, '') : body).replace(/\s+/g, ' ').trim();
+      const preview = text.length > 160 ? text.slice(0, 160) + '…' : text;
+      return { ...item, preview };
+    }));
+  });
 }
 
 export async function searchTabKnowledge(projectId: string, filter: KnowledgeFilter & { scope?: KnowledgeScope['scope'] }) {
@@ -265,16 +407,16 @@ export async function searchTabKnowledge(projectId: string, filter: KnowledgeFil
 
 export async function getKnowledge(scope: KnowledgeScope, kind: KnowledgeKind, id: string,
   options: { history?: boolean; revision?: number; includeBodyPath?: boolean } = {}) {
-  const item = itemFor(await catalog(scope), kind, id);
-  const { history, revision } = options;
-  const version = revision === undefined ? item?.versions.at(-1) : item?.versions.find(entry => entry.revision === revision);
-  if (!item || !version || (version.archived && !history && revision === undefined)) return null;
-  const path = !version.archived || options.includeBodyPath ? await bodyPath(scope, kind, version.reference) : undefined;
-  const content = !version.archived && path ? await readText(path) : null;
-  const { reference: _body, ...details } = version;
-  return { item: { scope: scope.scope, kind, id, ...(history || revision !== undefined ? details : publicRevision(version)) }, content,
-    ...(options.includeBodyPath ? { body_path: path } : {}),
-    ...(history ? { history: [...item.versions].reverse().map(({ reference: _body, ...entry }) => entry) } : {}) };
+  return withCatalog(scope, async data => {
+    const version = itemFor(data, kind, id)?.versions.at(-1);
+    const { history, revision } = options;
+    if (!version || (revision !== undefined && revision !== version.revision) || (version.archived && !history && revision === undefined)) return null;
+    const path = !version.archived || options.includeBodyPath ? await bodyPath(scope, kind, id) : undefined;
+    const content = !version.archived && path ? await readText(path) : null;
+    const { reference: _body, ...details } = version;
+    return { item: { scope: scope.scope, kind, id, ...(history || revision !== undefined ? details : publicRevision(version)) }, content,
+      ...(options.includeBodyPath ? { body_path: path } : {}), ...(history ? { history: [details] } : {}) };
+  });
 }
 
 const tabUpdateLimit = 8;
@@ -291,65 +433,58 @@ function newestTabChanges<T extends { published_at: string }>(changes: T[]) {
 
 export async function listTabKnowledgeChanges(tabId: string, projectId: string) {
   const scopes: KnowledgeScope[] = [{ scope: 'project', projectId }, { scope: 'platform' }];
-  const results = await Promise.all(scopes.map(async scope => {
-    const { items } = await catalog(scope);
-    return newestTabChanges(items.flatMap(item => item.versions
+  const results = await Promise.all(scopes.map(scope => withCatalog(scope, async ({ items }) =>
+    newestTabChanges(items.flatMap(item => item.versions
       .filter(version => version.source.tab_id === tabId)
-      .map(version => tabChange(scope, item, version))));
-  }));
+      .map(version => tabChange(scope, item, version)))))));
   return newestTabChanges(results.flat());
 }
 
-export async function locateTabKnowledgeChange(scope: KnowledgeScope, tabId: string, kind: KnowledgeKind, id: string, revision: number) {
-  const item = itemFor(await catalog(scope), kind, id);
-  const version = item?.versions.find(entry => entry.revision === revision);
-  if (!item || !version || version.source.tab_id !== tabId) return null;
-  return { item, version, body_path: await bodyPath(scope, kind, version.reference) };
+export async function withTabKnowledgeChange<T>(scope: KnowledgeScope, tabId: string, kind: KnowledgeKind, id: string, revision: number,
+  read: (record: { item: Item; version: Revision; isCurrent: boolean; bodyPath: string }) => Promise<T>) {
+  return withCatalog(scope, async data => {
+    const item = itemFor(data, kind, id);
+    const version = item?.versions.find(entry => entry.revision === revision);
+    if (!item || !version || version.source.tab_id !== tabId) return;
+    return read({ item, version, isCurrent: version === item.versions.at(-1), bodyPath: await bodyPath(scope, kind, id) });
+  });
 }
 
-export async function readTabKnowledgeChange(scope: KnowledgeScope, tabId: string, kind: KnowledgeKind, id: string, revision: number) {
-  const record = await locateTabKnowledgeChange(scope, tabId, kind, id, revision);
-  if (!record) return null;
-  const { item, version, body_path } = record;
-  const previous = item.versions.find(entry => entry.revision === revision - 1);
-  const [before, after] = await Promise.all([
-    previous && !previous.archived ? bodyPath(scope, kind, previous.reference).then(readText) : null,
-    version.archived ? null : readText(body_path),
-  ]);
-  const metadata = (entry: Revision | undefined): Summary | null => {
-    if (!entry || entry.archived) return null;
-    const { title, description, keywords, startup } = entry;
-    return { title, description, keywords, startup };
-  };
-  return { change: tabChange(scope, item, version), reason: version.reason, before, after, body_path,
-    before_metadata: metadata(previous), after_metadata: metadata(version) };
+export function readTabKnowledgeChange(scope: KnowledgeScope, tabId: string, kind: KnowledgeKind, id: string, revision: number) {
+  return withTabKnowledgeChange(scope, tabId, kind, id, revision, async ({ item, version, isCurrent, bodyPath }) => ({
+    change: tabChange(scope, item, version), reason: version.reason, is_current: isCurrent,
+    after: isCurrent ? await readText(bodyPath) : null, body_path: bodyPath,
+    ...(isCurrent && item.marks ? { marks: item.marks, keywords: version.keywords } : {}),
+  }));
 }
 
-export async function listLegacyKnowledgeDrafts(scope: KnowledgeScope) {
-  const { proposals } = await catalog(scope);
-  return (proposals ?? []).filter(entry => entry.status === 'pending').slice(-100).reverse().map(draftView);
+export function listLegacyKnowledgeDrafts(scope: KnowledgeScope) {
+  return withCatalog(scope, async ({ proposals }) =>
+    (proposals ?? []).filter(entry => entry.status === 'pending').slice(-100).reverse().map(draftView));
 }
 
-export async function getLegacyKnowledgeDraft(scope: KnowledgeScope, id: string) {
-  const data = await catalog(scope);
-  const proposal = data.proposals?.find(candidate => candidate.id === id && candidate.status === 'pending');
-  if (!proposal) return null;
-  const previous = itemFor(data, proposal.kind, proposal.item_id)?.versions.find(version => version.revision === proposal.base_revision);
-  return { draft: draftView(proposal), before: previous && !previous.archived ? await readText(await bodyPath(scope, proposal.kind, previous.reference)) : null,
-    after: proposal.reference && proposal.operation !== 'archive' ? await readText(await bodyPath(scope, proposal.kind, proposal.reference)) : null };
+export function getLegacyKnowledgeDraft(scope: KnowledgeScope, id: string) {
+  return withCatalog(scope, async data => {
+    const proposal = data.proposals?.find(candidate => candidate.id === id && candidate.status === 'pending');
+    if (!proposal) return null;
+    const previous = itemFor(data, proposal.kind, proposal.item_id)?.versions.find(version => version.revision === proposal.base_revision);
+    return { draft: draftView(proposal), before: proposal.base_reference && !previous?.archived
+        ? await readText(await legacyBodyPath(scope, proposal.kind, proposal.base_reference)) : null,
+      after: proposal.reference && proposal.operation !== 'archive' ? await readText(await legacyBodyPath(scope, proposal.kind, proposal.reference)) : null };
+  });
 }
 
 export async function knowledgeStartupContext(projectId: string) {
   const scopes: KnowledgeScope[] = [{ scope: 'platform' }, { scope: 'project', projectId }];
-  const blocks = await Promise.allSettled(scopes.map(async scope => {
-    const records = (await catalog(scope)).items.flatMap(item => {
+  const blocks = await Promise.allSettled(scopes.map(scope => withCatalog(scope, async ({ items }) => {
+    const records = items.flatMap(item => {
       const entry = item.versions.at(-1);
       return item.kind === 'memory' && entry?.startup && !entry.archived ? [{ id: item.id, ...entry }] : [];
     }).sort((a, b) => b.published_at.localeCompare(a.published_at)).slice(0, 20);
     const result: { id: string; title: string; revision: number; content: string }[] = [];
     let chars = 0;
     for (const entry of records) {
-      const content = await readText(await bodyPath(scope, 'memory', entry.reference));
+      const content = await readText(await bodyPath(scope, 'memory', entry.id));
       const note = { id: entry.id, title: entry.title, revision: entry.revision, content: content.trim() };
       const size = JSON.stringify(note).length;
       if (chars + size > (scope.scope === 'platform' ? 650 : 1200)) continue;
@@ -357,7 +492,7 @@ export async function knowledgeStartupContext(projectId: string) {
       result.push(note);
     }
     return result;
-  }));
+  })));
   const [platform, project] = blocks.map(result => result.status === 'fulfilled' ? result.value : []);
   return { platform, project };
 }

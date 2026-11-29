@@ -13,7 +13,7 @@ import { formatDisplayTimestamp } from '../lib/display-clock';
 type Draft = {
   operation: 'write' | 'restore';
   id: string; kind: KnowledgeKind; base: number; title: string; description: string; keywords: string;
-  content: string; startup: boolean; reason: string; requestId: string; revision?: number; promotion?: KnowledgeEntry;
+  content: string; startup: boolean; reason: string; requestId: string; promotion?: KnowledgeEntry;
 };
 
 const fieldClass = 'w-full min-w-0 rounded border border-[var(--border)] bg-[var(--bg-primary)] px-2 py-1.5';
@@ -35,7 +35,6 @@ export function ProjectKnowledgePanel({ projectId, projectName, onBack }: {
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
   const [selection, setSelection] = useState<string>();
-  const [version, setVersion] = useState<number>();
   const [legacyDraftId, setLegacyDraftId] = useState<string>();
   const [draft, setDraft] = useState<Draft>();
   const [editRequestId, setEditRequestId] = useState<string>();
@@ -48,8 +47,8 @@ export function ProjectKnowledgePanel({ projectId, projectName, onBack }: {
   const canWrite = items.data?.can_write ?? false;
   const canRecover = items.data?.can_recover_drafts ?? false;
   const legacyDrafts = useQuery({ queryKey: [...key, 'drafts'], queryFn: () => knowledgeApi.legacyDrafts(scope, projectId), enabled: canRecover });
-  const detail = useQuery({ queryKey: [...key, 'item', kind, selection, version], enabled: !!selection && !draft,
-    queryFn: () => knowledgeApi.read(scope, projectId, kind, selection!, version) });
+  const detail = useQuery({ queryKey: [...key, 'item', kind, selection], enabled: !!selection && !draft,
+    queryFn: () => knowledgeApi.read(scope, projectId, kind, selection!) });
   const legacy = useQuery({ queryKey: [...key, 'draft', legacyDraftId], enabled: !!legacyDraftId && canRecover,
     queryFn: () => knowledgeApi.legacyDraft(scope, projectId, legacyDraftId!) });
   const refresh = () => client.invalidateQueries({ queryKey: prefix });
@@ -60,7 +59,7 @@ export function ProjectKnowledgePanel({ projectId, projectName, onBack }: {
       const change: KnowledgeChange = value.operation === 'write'
         ? { ...base, operation: 'write', title: value.title, description: value.description, content: value.content,
             keywords: value.keywords.split(/[,，]/).map(word => word.trim()).filter(Boolean), startup: value.startup }
-        : { ...base, operation: 'restore', revision: value.revision! };
+        : { ...base, operation: 'restore', revision: value.base };
       return value.promotion
         ? knowledgeApi.promote(projectId, value.promotion, change)
         : knowledgeApi.write(scope, projectId, change);
@@ -68,9 +67,8 @@ export function ProjectKnowledgePanel({ projectId, projectName, onBack }: {
     onSuccess: ({ item }, value) => {
       setDraft(undefined);
       setEditRequestId(undefined);
-      setVersion(undefined);
       setSelection(value.promotion ? undefined : item.id);
-      setNotice(value.promotion ? '平台版本已生效。' : item.archived ? '已归档。' : '已保存并生效。');
+      setNotice(value.promotion ? '平台条目已生效。' : item.archived ? '已归档。' : '已保存并生效。');
       void refresh();
     },
   });
@@ -82,12 +80,11 @@ export function ProjectKnowledgePanel({ projectId, projectName, onBack }: {
     },
   });
   const resetSelection = () => {
-    setSelection(undefined); setVersion(undefined); setLegacyDraftId(undefined); setDraft(undefined);
+    setSelection(undefined); setLegacyDraftId(undefined); setDraft(undefined);
     setEditRequestId(undefined); setNotice(''); submit.reset(); saveLegacy.reset();
   };
   const start = (value: Draft) => { submit.reset(); setNotice(''); setLegacyDraftId(undefined); setDraft(value); };
   const entry = detail.data?.item;
-  const latest = detail.data?.history?.[0] ?? entry;
   const editor = draft ?? (editRequestId && entry ? makeDraft(kind, entry, detail.data?.content, editRequestId) : undefined);
   const tableError = items.error ?? legacyDrafts.error;
   const detailError = detail.error ?? legacy.error ?? submit.error ?? saveLegacy.error;
@@ -99,37 +96,32 @@ export function ProjectKnowledgePanel({ projectId, projectName, onBack }: {
     { key: 'preview', title: '内容', value: knowledgePreview, filterMode: 'text' },
     { key: 'updated', title: '更新时间', value: item => item.published_at, kind: 'date', filterMode: 'text',
       format: value => formatDisplayTimestamp(String(value)) },
-    { key: 'version', title: '当前版本', value: item => item.revision, kind: 'number', filterMode: 'range' },
   ];
   const model = useTableModel(items.data?.items ?? [], columns, { key: 'updated', direction: 'desc' });
 
   let detailDialog: ReactNode;
   if (selection || legacyDraftId || editor) {
-    const versionControls = entry && latest && <header className="mb-3 flex flex-wrap items-center gap-2 border-y border-[var(--border)] py-2.5">
-      <span className="text-xs text-[var(--text-secondary)]">v{entry.revision}{entry.archived && ' · 已归档'}</span>
-      {detail.data?.history && detail.data.history.length > 1 && <select aria-label="历史版本" className={buttonClass} value={version ?? ''} onChange={event => setVersion(event.target.value ? Number(event.target.value) : undefined)}>
-        <option value="">当前版本</option>
-        {detail.data.history.slice(1).map(item => <option value={item.revision} key={item.revision}>v{item.revision}{item.archived ? ' · 已归档' : ''}</option>)}
-      </select>}
-      {canWrite && entry.revision < latest.revision && !entry.archived && <button type="button" className={buttonClass}
-        onClick={() => start({ ...makeDraft(kind, latest), operation: 'restore', revision: entry.revision })}>恢复此版本</button>}
-      {items.data?.can_promote && entry.revision === latest.revision && !entry.archived && <button type="button" className={buttonClass}
-        onClick={() => start({ ...makeDraft(kind, entry, detail.data?.content), base: 0, promotion: entry })}>推广到平台</button>}
-    </header>;
+    const actions = entry && ((canWrite && entry.archived) || (items.data?.can_promote && !entry.archived)) &&
+      <div className="mb-3 flex flex-wrap items-center gap-2 border-b border-[var(--border)] pb-2.5">
+        {canWrite && entry.archived && <button type="button" className={buttonClass}
+          onClick={() => start({ ...makeDraft(kind, entry), operation: 'restore' })}>恢复条目</button>}
+        {items.data?.can_promote && !entry.archived && <button type="button" className={buttonClass}
+          onClick={() => start({ ...makeDraft(kind, entry, detail.data?.content), base: 0, promotion: entry })}>推广到平台</button>}
+      </div>;
     const provenance = entry && (entry.reason || entry.source?.tab_id || entry.source?.item_id || entry.source?.message_id) && <details className={'mt-3 border-t border-[var(--border)] pt-2 text-xs ' + muted}>
       <summary className="cursor-pointer">保存依据与来源</summary>
       {entry.reason && <p className="mt-2 whitespace-pre-wrap break-words">{entry.reason}</p>}
       <p className="mt-1 break-words">
         {entry.source?.tab_id && `来源标签 ${entry.source.tab_id} `}
-        {entry.source?.item_id && `来源 ${entry.source.item_id} v${entry.source.item_revision} `}
+        {entry.source?.item_id && `来源 ${entry.source.item_id} `}
         {entry.source?.message_id && `归档消息 ${entry.source.message_id}`}
       </p>
     </details>;
     if (!editor && kind === 'skill' && entry && !entry.archived && !legacyDraftId) {
-      const endpoint = knowledgeApi.skillFiles(scope, projectId, entry.id, version);
+      const endpoint = knowledgeApi.skillFiles(scope, projectId, entry.id);
       detailDialog = <SkillPackagePreview key={endpoint} endpoint={endpoint} ownerKey={String(entry.revision)} download raw
-        renderLayout={(content, path) => <KnowledgeFileDialog title={detailTitle} path={path} onClose={resetSelection} wide>
-          {versionControls}{content}{provenance}
+        renderLayout={(content, path) => <KnowledgeFileDialog title={detailTitle} path={path ?? detail.data?.body_path} onClose={resetSelection} wide>
+          {actions}{content}{provenance}
         </KnowledgeFileDialog>} />;
     } else {
       detailDialog = <KnowledgeFileDialog title={detailTitle} path={editor ? undefined : detail.data?.body_path}
@@ -144,10 +136,10 @@ export function ProjectKnowledgePanel({ projectId, projectName, onBack }: {
               <div><h4 className="text-xs font-semibold">原版本</h4><KnowledgeText content={legacy.data.before} /></div>
               <div><h4 className="text-xs font-semibold">草稿正文</h4><KnowledgeText content={legacy.data.after} /></div>
             </div>
-            <button type="button" className={buttonClass} disabled={saveLegacy.isPending} onClick={() => saveLegacy.mutate(legacyDraftId!)}>保存为现行版本</button>
+            <button type="button" className={buttonClass} disabled={saveLegacy.isPending} onClick={() => saveLegacy.mutate(legacyDraftId!)}>保存草稿</button>
           </div> : legacyDraftId ? (legacy.isFetching && <p role="status" className="text-xs">正在读取草稿…</p>)
           : entry ? <article className="min-w-0">
-            {versionControls}
+            {actions}
             <KnowledgeText content={detail.data?.content ?? null} />
             {provenance}
           </article> : detail.isFetching && <p role="status" className="text-xs">正在读取条目…</p>}
@@ -231,7 +223,7 @@ function knowledgePreview(item: KnowledgeEntry) {
 
 function draftTitle(draft: Draft) {
   if (draft.promotion) return '推广到平台';
-  if (draft.operation === 'restore') return '恢复版本';
+  if (draft.operation === 'restore') return '恢复条目';
   return draft.base ? '编辑共享知识' : draft.kind === 'memory' ? '新建记忆' : '新建 Skill';
 }
 

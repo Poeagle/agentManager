@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { BookOpen, ChevronRight } from 'lucide-react';
 import { ApiError } from '../lib/api';
-import { knowledgeApi, type TabKnowledgeChange } from '../lib/shared-knowledge';
+import { knowledgeApi, type KnowledgeMark, type TabKnowledgeChange } from '../lib/shared-knowledge';
 import { ConversationDialogCard } from './ConversationDialogCard';
 import { KnowledgeFileDialog } from './KnowledgeFileDialog';
 import { SkillPackagePreview } from './CollaborationSkillPanel';
@@ -40,18 +40,69 @@ export function knowledgeChangesByNextInput(
   return result;
 }
 
+const changeColors = {
+  added: { text: '新增', color: 'var(--success)' },
+  removed: { text: '删除', color: 'var(--error)' },
+  modified: { text: '修改', color: 'var(--warning)' },
+};
+
+function MarkedText({ content, marks }: { content: string; marks: KnowledgeMark[] }) {
+  let offset = 0;
+  const parts = marks.map(({ start, end, kind }, index) => {
+    const plain = content.slice(offset, start);
+    offset = end;
+    const style = { color: changeColors[kind].color };
+    return <span key={index}>{plain}{kind === 'removed'
+      ? <span role="img" aria-label="此处有删除" title="此处有删除" data-change={kind}
+          className="mx-0.5 select-none font-semibold before:content-['−']" style={style} />
+      : <span data-change={kind} title={changeColors[kind].text} style={style}>{content.slice(start, end)}</span>}</span>;
+  });
+  return <>{parts}{content.slice(offset)}</>;
+}
+
+function ChangeLegend() {
+  return <div aria-label="变更颜色" className="mb-2 flex gap-3 text-xs">
+    {Object.entries(changeColors).map(([kind, { text, color }]) => <span key={kind} style={{ color }}>{text}</span>)}
+  </div>;
+}
+
+function ChangedKeywords({ keywords, marks }: { keywords: string[]; marks: KnowledgeMark[] }) {
+  const starts = [0];
+  for (const keyword of keywords) starts.push(starts.at(-1)! + keyword.length + 1);
+  const content = keywords.join('、');
+  const textMarks = marks.map(mark => ({ ...mark, start: Math.min(starts[mark.start], content.length),
+    end: mark.kind === 'removed' ? Math.min(starts[mark.end], content.length) : starts[mark.end] - 1 }));
+  return <p className="mb-2 text-xs">关键词 <MarkedText content={content} marks={textMarks} /></p>;
+}
+
 function KnowledgeContentDialog({ tabId, change, onClose }: { tabId: string; change: TabKnowledgeChange; onClose: () => void }) {
   const update = useQuery({ queryKey: ['tab-knowledge-change', tabId, change.scope, change.kind, change.id, change.revision],
     queryFn: () => knowledgeApi.tabChange(tabId, change) });
-  const path = update.data?.body_path;
-  const content = change.operation === 'archive' ? update.data?.before : update.data?.after;
-  return <KnowledgeFileDialog title={change.title} path={path} onClose={onClose}>
-    {update.isPending ? <p role="status" className="text-sm text-[var(--text-secondary)]">正在读取文件…</p>
+  const data = update.isFetching ? undefined : update.data;
+  const marks = data?.marks;
+  const summary = marks && <>
+    {(marks.body.length > 0 || marks.keywords.length > 0) && <ChangeLegend />}
+    {marks.keywords.length > 0 && <ChangedKeywords keywords={data.keywords ?? []} marks={marks.keywords} />}
+  </>;
+  if (change.kind === 'skill' && data?.is_current) return <SkillPackagePreview
+    endpoint={knowledgeApi.tabChangeFiles(tabId, change)} download raw
+    renderContent={(file, content) => file === 'SKILL.md' && content === data.after && marks
+      ? <MarkedText content={content} marks={marks.body} /> : content}
+    renderLayout={(children, path) => <KnowledgeFileDialog title={change.title} path={path ?? data.body_path} onClose={onClose} wide>
+      {summary}{children}
+    </KnowledgeFileDialog>} />;
+  return <KnowledgeFileDialog title={change.title} path={data?.body_path} onClose={onClose}>
+    {update.isFetching || update.isPending ? <p role="status" className="text-sm text-[var(--text-secondary)]">正在读取文件…</p>
       : update.isError ? <div className="flex items-center gap-2 text-xs" role="alert">
         <span>{update.error.message}</span><button type="button" className="underline" onClick={() => void update.refetch()}>重试</button>
+      </div> : !data?.is_current ? <div className="space-y-2 text-sm">
+        <p className="text-[var(--text-secondary)]">这次保存的正文已被后续更新覆盖。</p>
+        <p className="whitespace-pre-wrap break-words">{data?.reason}</p>
       </div> : <section aria-label="正文">
-        {content == null ? <p className="text-sm text-[var(--text-secondary)]">此版本无正文</p>
-          : <pre className="m-0 whitespace-pre-wrap border-t border-[var(--border)] pt-4 text-sm leading-relaxed [overflow-wrap:anywhere]">{content}</pre>}
+        {summary}
+        {data.after != null && <pre className="m-0 whitespace-pre-wrap border-t border-[var(--border)] pt-4 text-sm leading-relaxed [overflow-wrap:anywhere]">
+          <MarkedText content={data.after} marks={marks?.body ?? []} />
+        </pre>}
       </section>}
   </KnowledgeFileDialog>;
 }
@@ -63,9 +114,6 @@ export function SessionKnowledgeCards({ tabId, changes }: { tabId: string; chang
       summary={<><BookOpen size={14} aria-hidden="true" /><span>{label(change)} ·</span>
         <strong title={change.title}>{change.title}</strong>
         <ChevronRight size={14} aria-hidden="true" /></>}
-      renderDialog={onClose => change.kind === 'skill'
-        ? <SkillPackagePreview endpoint={knowledgeApi.tabChangeFiles(tabId, change)} download raw
-            renderLayout={(children, path) => <KnowledgeFileDialog title={change.title} path={path} onClose={onClose}>{children}</KnowledgeFileDialog>} />
-        : <KnowledgeContentDialog tabId={tabId} change={change} onClose={onClose} />} />)}
+      renderDialog={onClose => <KnowledgeContentDialog tabId={tabId} change={change} onClose={onClose} />} />)}
   </section>;
 }

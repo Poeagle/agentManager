@@ -113,6 +113,7 @@ export function connectStream() {
     void queryClientRef?.invalidateQueries({ queryKey: SERVER_RESOURCE_QUERY_KEY });
     void queryClientRef?.invalidateQueries({ queryKey: ['notifications'] });
     void queryClientRef?.invalidateQueries({ queryKey: ['tab-knowledge-changes'] });
+    void queryClientRef?.invalidateQueries({ queryKey: ['tab-knowledge-change'] });
     void queryClientRef?.invalidateQueries({ queryKey: ['shared-knowledge'] });
     void queryClientRef?.invalidateQueries({ queryKey: ['conversation-controls'] });
     void queryClientRef?.invalidateQueries({ queryKey: ['tab-usage'] });
@@ -132,6 +133,7 @@ export function connectStream() {
       }
       if(event.type==='knowledge.changed' && event.session_id){
         void queryClientRef?.invalidateQueries({ queryKey: ['tab-knowledge-changes', event.session_id] });
+        void queryClientRef?.invalidateQueries({ queryKey: ['tab-knowledge-change'] });
         void queryClientRef?.invalidateQueries({ queryKey: ['shared-knowledge'] });
         return;
       }

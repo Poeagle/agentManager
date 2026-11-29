@@ -29,20 +29,20 @@
 共享记忆用于可以复用的事实、约定和长期纠正。保存前先搜索现有条目。
 
 - `search` 可传 `query`、`scope` 和 `limit`。省略范围时先查当前项目，再查平台。
-- `read` 传 `item_id`，可传 `scope`、`revision` 或 `history: true` 查看版本。
+- `read` 传 `item_id`，可传 `scope`。具备写权限时可用 `history: true` 读取当前元数据，包括已归档条目。
 - `add` 和 `update` 写入 `title`、`description` 和完整的 `content`。可带 `keywords`、`message_id` 和 `startup`。仅给新会话确实需要的短记忆标记 `startup: true`。
-- `delete` 归档当前版本。`restore` 用 `revision` 指定要恢复的版本。
+- `delete` 归档当前条目。`restore` 的 `revision` 和 `base_revision` 都使用归档后的当前变更编号。
 
-写入传 `item_id`、`request_id` 和 `reason`。新建从版本 0 开始。更新、归档和恢复需要先读取当前的 `base_revision`。写入默认当前项目，平台写入需要设置写权限。版本冲突后重新读取最新版本。
+写入传 `item_id`、`request_id` 和 `reason`。新建时填 `base_revision: 0`。更新、归档和恢复用当前的 `revision` 作为 `base_revision`。写入默认当前项目，平台写入需要设置写权限。发生冲突时重新读取当前条目。
 
 ## skill
 
 - `list` 列出当前标签页能发现的内置、个人和共享 Skill。`read` 传 `source` 和 `skill_id` 可列出该 Skill 的文件，再用 `file` 读取 `SKILL.md` 或指定参考文件。
-- `search` 搜索已发布的项目或平台共享 Skill。`read` 可传 `item_id` 和 `scope` 来读取修订，也可用 `history: true` 查看版本。
+- `search` 搜索已发布的项目或平台共享 Skill。`read` 可传 `item_id` 和 `scope` 读取当前正文。使用 `source` 和 `skill_id` 浏览目录，再传 `file` 读取选中的参考文件或脚本。
 - `create` 和 `update` 写入 `title`、`description` 和完整的 `content`。输入 Markdown 正文即可，平台生成 `SKILL.md`。
-- `delete` 归档共享 Skill，目录和搜索结果会移除它。`restore` 用 `revision` 恢复指定版本。
+- `delete` 归档共享 Skill，目录和搜索结果会移除它。`restore` 重新启用当前归档的 Skill，参数规则同 `memory`。
 
-共享 Skill 的写入范围和版本要求与 `memory` 相同。内置 Skill 随平台版本发布，个人下载包通过 Skills 面板管理。
+共享 Skill 的写入范围和变更编号规则与 `memory` 相同。内置 Skill 随平台版本发布，个人下载包通过 Skills 面板管理。
 
 ## history
 

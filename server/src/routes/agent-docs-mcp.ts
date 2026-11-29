@@ -15,10 +15,10 @@ const metadata = {
   scope: knowledgeScope.optional().describe('Defaults to project for reads and writes. Search without a scope includes project and platform.'),
   limit: knowledgePageSize.optional(),
   item_id: knowledgeChangeFields.item_id.optional(),
-  revision: positiveRevision.optional().describe('Version to read or restore.'),
-  history: z.boolean().optional().describe('Include the version list when reading. Requires write permission in the scope.'),
+  revision: positiveRevision.optional().describe('Current change number for explicit reads or restoring the archived entry.'),
+  history: z.boolean().optional().describe('Include current metadata, including archived entries. Requires write permission in the scope.'),
   request_id: knowledgeChangeFields.request_id.optional().describe('Required for writes. Reuse the same ID and arguments to retry an uncertain write.'),
-  base_revision: knowledgeChangeFields.base_revision.optional().describe('Current version for update, delete or restore. Create starts at zero.'),
+  base_revision: knowledgeChangeFields.base_revision.optional().describe('Current change number for update, delete or restore. Create starts at zero.'),
   reason: knowledgeChangeFields.reason.optional().describe('Required for writes. Explain what changed and the evidence.'),
   message_id: knowledgeChangeFields.message_id.describe('Optional evidence from this tab’s archived conversation.'),
   title: knowledgeWriteFields.title.optional(),
@@ -181,12 +181,12 @@ function registerTools(server: McpServer, call: TabApi) {
     annotations: { openWorldHint: false },
   }, input => agentsAction(call, input));
   server.registerTool('memory', {
-    description: 'Search or read durable shared knowledge. Add stable, reusable facts only. Read the current item before update or recoverable delete. Writes require request_id and reason. Add and update take the full title, description and content. Search before adding to avoid duplicates.',
+    description: 'Search or read durable shared knowledge. Add stable, reusable facts only. Read the current entry before overwriting or archiving it. Restore reactivates the archived entry using its current change number. Writes require request_id and reason. Add and update take the full title, description and content. Search before adding to avoid duplicates.',
     inputSchema: memory,
     annotations: { openWorldHint: false },
   }, input => knowledgeAction(call, 'memory', input));
   server.registerTool('skill', {
-    description: 'Discover and read Skills. Use list to find catalog entries and read with source and skill_id for files. Use search or read with item_id for revisioned shared Skills. Create or update a project or platform Skill with full content, request_id and reason. Delete archives the shared Skill and restore recovers a saved revision.',
+    description: 'Discover and read Skills. Use list to find catalog entries and read with source and skill_id for files. Use search or read with item_id for current shared Skills. Create or update a project or platform Skill with full content, request_id and reason. Delete archives the current package and restore reactivates that package using its current change number.',
     inputSchema: skill,
     annotations: { openWorldHint: false },
   }, input => skillAction(call, input));
@@ -205,7 +205,7 @@ export function registerAgentDocsMcp(app: FastifyInstance) {
     }
     if (req.method !== 'POST') return reply.code(405).header('Allow', 'POST').send();
 
-    const server = new McpServer({ name: 'AgentManager', version: '1.1.1' });
+    const server = new McpServer({ name: 'AgentManager', version: '1.2.0' });
     registerTools(server, tabApi(app, req.headers.authorization!));
 
     const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });

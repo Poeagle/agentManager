@@ -1,18 +1,15 @@
 import type { FastifyInstance, FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
-import { realpath } from 'node:fs/promises';
-import { dirname, join, relative, resolve } from 'node:path';
 import { z } from 'zod';
 import { isAdmin, userOwnsProject } from '../auth.js';
 import { getDb } from '../db/index.js';
-import { config } from '../config.js';
 import { getKnowledge, getLegacyKnowledgeDraft, KnowledgeError, listKnowledge, listLegacyKnowledgeDrafts,
-  listTabKnowledgeChanges, locateTabKnowledgeChange, readTabKnowledgeChange, saveLegacyKnowledgeDraft, searchTabKnowledge, writeKnowledge, type KnowledgeChange, type KnowledgeScope } from '../services/shared-knowledge.js';
+  listTabKnowledgeChanges, withTabKnowledgeChange, readTabKnowledgeChange, saveLegacyKnowledgeDraft, searchTabKnowledge, writeKnowledge, type KnowledgeChange, type KnowledgeScope } from '../services/shared-knowledge.js';
 import { userHasPermission } from '../services/rbac.js';
 import { readTabConversationMemory } from '../services/tab-conversation-memory.js';
 import { broadcastEphemeral } from '../services/event-store.js';
 import { agentDocsTabAccessible } from '../services/agent-docs.js';
 import { getSession } from '../services/session-manager.js';
-import { readSkillPackage } from '../services/platform-skills.js';
+import { readSharedSkillPackage } from '../services/platform-skills.js';
 import { sendSkillPackageResult } from './skills.js';
 
 import { knowledgeChangeFields, knowledgeKind as kind, knowledgePageSize, knowledgeScope, knowledgeWriteFields,
@@ -75,14 +72,6 @@ function browserAccess(userId: string, query: z.output<typeof projectQuery>) {
     canRecover: canWrite && managesProject, canPromote: canWrite && managesProject && platformWrite };
 }
 
-async function sendKnowledgeSkillFiles(reply: FastifyReply, bodyPath: string, title: string, { file, download }: z.output<z.ZodObject<typeof fileQuery>>) {
-  const root = dirname(resolve(config.dbPath));
-  const directory = join(await realpath(root), relative(root, dirname(bodyPath)));
-  if (await realpath(directory) !== directory) throw new KnowledgeError(404, '找不到该 Skill 目录');
-  const result = await readSkillPackage(directory, title, { file, download: download === '1', includeFilePath: true, hideDotfiles: true });
-  return sendSkillPackageResult(reply, result, file);
-}
-
 export const sharedKnowledgeRoutes: FastifyPluginAsync = async app => {
   function sourceTab(req: FastifyRequest, tabId: string) {
     const session = getSession(tabId);
@@ -112,9 +101,11 @@ export const sharedKnowledgeRoutes: FastifyPluginAsync = async app => {
     const query = parse(z.strictObject(fileQuery), req.query);
     const tab = sourceTab(req, tabId);
     const target: KnowledgeScope = scope === 'project' ? { scope, projectId: tab.projectId } : { scope };
-    const revisionData = revision && await locateTabKnowledgeChange(target, tab.id, 'skill', id, revision);
-    if (!revisionData) throw new KnowledgeError(404, '找不到该标签页的 Skill 版本');
-    return sendKnowledgeSkillFiles(reply, revisionData.body_path, revisionData.version.title, query);
+    const result = revision === undefined ? undefined : await withTabKnowledgeChange(target, tab.id, 'skill', id, revision, ({ version, bodyPath, isCurrent }) => {
+      if (!isCurrent) throw new KnowledgeError(404, '此 Skill 的正文已被后续保存覆盖');
+      return readSharedSkillPackage(bodyPath, version.title, { file: query.file, download: query.download === '1', includeFilePath: true });
+    });
+    return sendSkillPackageResult(reply, result, query.file);
   }));
 
   app.get('/knowledge', (req, reply) => respond(reply, async () => {
@@ -128,7 +119,7 @@ export const sharedKnowledgeRoutes: FastifyPluginAsync = async app => {
     const params = parse(itemParams, req.params);
     const query = parse(detailQuery, req.query);
     const access = browserAccess(req.user!.id, query);
-    if (query.revision !== undefined && !access.canWrite) throw new KnowledgeError(403, '缺少查看历史版本的权限');
+    if (query.revision !== undefined && !access.canWrite) throw new KnowledgeError(403, '缺少按变更编号读取的权限');
     const result = await getKnowledge(access.scope, params.kind, params.id, { history: access.canWrite, revision: query.revision, includeBodyPath: true });
     if (!result) throw new KnowledgeError(404, '找不到共享知识条目');
     return result;
@@ -138,10 +129,11 @@ export const sharedKnowledgeRoutes: FastifyPluginAsync = async app => {
     const { id } = parse(itemParams.pick({ id: true }), req.params);
     const query = parse(detailQuery.extend(fileQuery), req.query);
     const access = browserAccess(req.user!.id, query);
-    if (query.revision !== undefined && !access.canWrite) throw new KnowledgeError(403, '缺少查看历史版本的权限');
+    if (query.revision !== undefined && !access.canWrite) throw new KnowledgeError(403, '缺少按变更编号读取的权限');
     const result = await getKnowledge(access.scope, 'skill', id, { history: access.canWrite, revision: query.revision, includeBodyPath: true });
-    if (!result?.body_path || result.item.archived) throw new KnowledgeError(404, '找不到共享 Skill 条目或版本');
-    return sendKnowledgeSkillFiles(reply, result.body_path, result.item.title, query);
+    if (!result?.body_path || result.item.archived) throw new KnowledgeError(404, '找不到当前的共享 Skill');
+    const file = await readSharedSkillPackage(result.body_path, result.item.title, { file: query.file, download: query.download === '1', includeFilePath: true });
+    return sendSkillPackageResult(reply, file, query.file);
   }));
 
   app.post('/knowledge/revisions', (req, reply) => respond(reply, async () => {
@@ -199,11 +191,11 @@ export function registerAgentKnowledgeRoutes(app: FastifyInstance, scopeFor: (re
     const { userId, projectId } = scopeFor(req);
     const history = query.history === '1';
     if ((history || query.revision !== undefined) && !userHasPermission(userId, params.scope === 'platform' ? 'settings' : 'agent_api', 'write')) {
-      throw new KnowledgeError(403, '缺少查看历史版本的权限');
+      throw new KnowledgeError(403, '缺少按变更编号读取的权限');
     }
     const result = await getKnowledge(params.scope === 'project'
       ? { scope: 'project', projectId } : { scope: 'platform' }, params.kind, params.id, { history, revision: query.revision });
-    if (!result) throw new KnowledgeError(404, '找不到共享知识条目或版本');
+    if (!result) throw new KnowledgeError(404, '找不到当前的共享知识条目');
     return result;
   }));
 

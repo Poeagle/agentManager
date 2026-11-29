@@ -6,7 +6,7 @@
 
 受管会话已加载 MCP 时，使用 [`memory` 和 `skill`](mcp.md)。搜索时省略范围会先返回本项目，再返回平台条目。未加载 MCP 时可以使用以下 Python 命令。
 
-先按当前任务的动作和对象搜索，已知条目 ID 可直接读取。搜索默认优先显示项目结果，并返回作用域、类型、ID、用途和当前版本。
+先按当前任务的动作和对象搜索，已知条目 ID 可直接读取。搜索默认优先显示项目结果，并返回作用域、类型、ID、用途和并发校验用的当前 `revision`。
 
 ```sh
 python3 scripts/platform_api.py find-knowledge "表格 列宽" --kind skill --limit 3
@@ -37,10 +37,8 @@ python3 scripts/platform_api.py write-knowledge --scope project <<'JSON'
 JSON
 ```
 
-新条目用 `base_revision: 0`。修订或替换用 `write` 加当前版本，提交完整修订正文。`archive` 退出现行目录，`restore` 带历史 `revision` 恢复为一个新版本。查到本标签页的归档消息时，可带上 `message_id`。记忆条目用 `startup: true` 可纳入短启动快照。
+新条目用 `base_revision: 0`。更新用 `write` 覆盖固定路径的正文，提交完整内容和当前 `revision` 作为 `base_revision`。`archive` 将条目从检索和 Skill 目录下线。`restore` 恢复当前归档的条目，`base_revision` 和 `revision` 都填归档后的当前变更编号。查到本标签页的归档消息时，可带上 `message_id`。记忆条目用 `startup: true` 可纳入短启动快照。
 
-保存成功后，其他授权标签页在下次查询时可读取当前版本。需要回滚时，用 `read-knowledge project skill ui-table-layout --history` 查版本，用 `--revision 1` 核对具体正文，再以实际当前版本为基线调用 `write-knowledge` 恢复。若返回 409，重新读取最新版再决定如何更新。保存时请限定可长期复用的适用范围和验证依据。
+保存成功后，授权标签页下次查询即读取当前正文。如果返回 409，先获取当前条目再决定如何更新。`read-knowledge --history` 为兼容入口，只提供当前元数据，可读取已归档条目的变更编号。旧正文随更新覆盖，旧卡片保留保存原因。
 
-日常任务优先写项目级。确认经验适用于所有项目，并有平台设置写权限时，可使用 `write-knowledge --scope platform`，或从「Skills → 共享知识」推广现有项目条目。标签页在相应对话轮次用一行显示保存动作和条目名。点击记忆卡片直接阅读保存的完整正文。点击 Skill 卡片在左侧浏览该版本的文件目录，默认打开 `SKILL.md`。右上角显示当前文件的实际路径。在「Skills → 共享知识」可以按列筛选、排序。点击「详情」在居中窗口查看文件内容，并可在有权限时切换历史版本。共享 Skill 的文件目录也可从技能库表格直接打开。共享条目的「删除」会归档，保留历史版本。Agent 按上述知识命令读取，浏览器详情接口使用浏览器会话。旧版待审核内容可以从共享知识中的「旧版草稿」读取和保存。
-
-用 `search-api "查看共享 Skill 文件" --method GET` 查找浏览器详情接口。目录中该接口标记为 `user`，需要已登录的浏览器会话。浏览器通过 `GET /api/knowledge/items/skill/:id/files` 列出共享 Skill 文件，或按相对路径读取文件。查看指定历史版本需要共享知识写权限。原生 Agent 继续通过 `skill` 工具和标签页 Skill 接口按需读取。
+日常任务优先写项目级。确认经验适用于所有项目，并有平台设置写权限时，可使用 `write-knowledge --scope platform`，或从「Skills → 共享知识」推广现有项目条目。当前卡片和详情展示固定正文路径。Skill 目录可浏览 `SKILL.md` 及同目录中的参考文件和脚本。旧版待审核内容可从「旧版草稿」读取和保存。

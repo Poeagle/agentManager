@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rename, rm, rmdir, writeFile } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { config } from '../config.js';
 import { shellSingleQuote } from './agents/shell.js';
@@ -315,12 +315,10 @@ export async function readPlatformSkill(userId: string, source: string, id: stri
   }) {
   if (source === 'platform' || source === 'project') {
     if (source === 'project' && !projectId) return;
-    if (file !== undefined && file !== 'SKILL.md') return;
     const skill = await getKnowledge(source === 'project' ? { scope: source, projectId: projectId! } : { scope: source },
-      'skill', id, { includeBodyPath: includeFilePath && file !== undefined && !download });
-    if (!skill?.content) return;
-    if (file === undefined) return { root: skill.item.title, files: ['SKILL.md'] };
-    return download ? Buffer.from(skill.content, 'utf8') : { file, content: skill.content, ...(skill.body_path ? { file_path: skill.body_path } : {}) };
+      'skill', id, { includeBodyPath: true });
+    if (!skill?.body_path) return;
+    return readSharedSkillPackage(skill.body_path, skill.item.title, { file, download, includeFilePath });
   }
   const root = await skillDirectory(userId, source, id);
   if (!root) return;
@@ -330,6 +328,15 @@ export async function readPlatformSkill(userId: string, source: string, id: stri
     return readSkillPackage(root, skill.name, { hideDotfiles: source === 'builtin' });
   }
   return readSkillPackage(root, id, { file, download, includeFilePath, hideDotfiles: source === 'builtin' });
+}
+
+export async function readSharedSkillPackage(bodyPath: string, title: string, options: {
+  file?: string; download?: boolean; includeFilePath?: boolean;
+}) {
+  const base = dirname(resolve(config.dbPath));
+  const directory = join(await realpath(base), relative(base, dirname(bodyPath)));
+  if (await realpath(directory) !== directory) return;
+  return readSkillPackage(directory, title, { ...options, hideDotfiles: true });
 }
 
 export async function readSkillPackage(root: string, title: string, { file, download = false, includeFilePath = false, hideDotfiles = false }: {

@@ -7,7 +7,7 @@ describe('Agent API contract', () => {
     const keys = contract.endpoints.map((endpoint) => `${endpoint.method} ${endpoint.path}`);
 
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('3.61.1');
+    expect(contract.version).toBe('3.62.0');
     const skillFiles = contract.endpoints.find(e => e.path === '/api/knowledge/items/skill/:id/files');
     expect(skillFiles).toMatchObject({ method: 'GET', request: { project_id: expect.any(Object), revision: expect.any(Object), file: expect.any(Object) } });
     expect(skillFiles?.description).toContain('Browser-session API');
@@ -68,8 +68,10 @@ describe('Agent API contract', () => {
     expect(contract.endpoints.find(e=>e.path==='/api/codex-quota')?.description).toContain('refresh=true only rereads this cache');
     expect(contract.endpoints.find(endpoint=>endpoint.path==='/api/sessions/:id/input')?.request?.client_id?.description).toContain('409');
 
-    expect(contract.endpoints.find(endpoint => endpoint.path === '/api/knowledge/tabs/:tabId/changes/:scope/:kind/:id/:revision')?.response)
-      .toHaveProperty('after_metadata');
+    const knowledgeChange = contract.endpoints.find(endpoint => endpoint.path === '/api/knowledge/tabs/:tabId/changes/:scope/:kind/:id/:revision')?.response;
+    expect(knowledgeChange).toHaveProperty('marks');
+    expect(knowledgeChange).toHaveProperty('is_current');
+    expect(knowledgeChange).not.toHaveProperty('before');
     for (const [path, field] of [['/api/knowledge/items/:kind/:id', 'body_path'],
       ['/api/skills/library/:source/:id', 'file_path'], ['/api/integrations/agent-docs', 'file_path']]) {
       expect(contract.endpoints.find(endpoint => endpoint.path === path)?.response).toHaveProperty(field);
