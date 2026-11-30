@@ -180,6 +180,96 @@ describe('fresh conversation in the same tab',()=>{
   try{const result=await newSessionConversation('new-test',undefined,undefined,native);expect(result).toMatchObject({ok:false,error:'原会话已变化，未发送简要历史'});expect(discard).toHaveBeenCalledOnce();expect(fork).not.toHaveBeenCalled();}
   finally{getDb().prepare("UPDATE sessions SET agent_environment_id=NULL WHERE id='new-test'").run();runtime.mockRestore();discard.mockRestore();}
  });
+ it('returns a ready conversation while its old history is still being archived', async () => {
+  const user = createUser({ username: 'archive-owner', password: 'password1', role: 'admin' });
+  getDb().prepare("UPDATE sessions SET created_by_user_id=? WHERE id='new-test'").run(user.id);
+  writeFileSync(rollout(native), codexRecord('event_msg', { type: 'user_message', message: 'Previous prompt' }) +
+    codexMessage('archive-finish', 'final_answer', 'Previous reply'));
+  writeFileSync(rollout(defaultFresh), '{}\n');
+
+  let pause!: () => void, resume!: () => void;
+  const started = new Promise<void>(resolve => { pause = resolve; });
+  const released = new Promise<void>(resolve => { resume = resolve; });
+  const readConversation = conversationReader.readConversation;
+  const reader = vi.spyOn(conversationReader, 'readConversation').mockImplementation(async (binding, query) => {
+    if (binding.native_session_id === native && query?.plainText) { pause(); await released; }
+    return readConversation(binding, query);
+  });
+  const app = Fastify();
+  app.addHook('onRequest', authHook);
+  await app.register(sessionRoutes, { prefix: '/api' });
+  await app.register(agentDocsRoutes, { prefix: '/api' });
+  const response = app.inject({ method: 'POST', url: '/api/sessions/new-test/new-conversation',
+    payload: {}, headers: { cookie: `agentmanager_session=${createAuthSession(user.id)}` } });
+  try {
+    await started;
+    expect(getSession('new-test')).toMatchObject({ codex_session_id: defaultFresh, status: 'running' });
+    const reply = await response;
+    expect(reply.statusCode).toBe(200);
+    const result = reply.json();
+    expect(result.previous_conversation_deletion).toBe('pending');
+    expect(getSession(result.history_id)).toMatchObject({ codex_session_id: native, status: 'cancelled' });
+    expect(existsSync(rollout(native))).toBe(true);
+    expect(existsSync(archivePath())).toBe(false);
+    const credentials=agentDocsLaunch(getSession('new-test')!)!.environment.AGENT_MANAGER_COLLABORATION_SESSION;
+    const memory = () => app.inject({ url: '/api/agent-docs/memory', headers: { authorization: 'Bearer ' + credentials } });
+    expect((await memory()).json()).toMatchObject({ messages: [], archive_state: 'pending' });
+
+    resume();
+    await vi.waitFor(() => expect(getSession(result.history_id)).toBeNull());
+    expect(existsSync(rollout(native))).toBe(false);
+    const archive = (await memory()).json();
+    expect(archive).not.toHaveProperty('archive_state');
+    expect(archive.messages.map((row: {text: string}) => row.text)).toEqual(['Previous prompt', 'Previous reply']);
+    expect(getSession('new-test')).toMatchObject({ codex_session_id: defaultFresh, status: 'running' });
+  } finally {
+    resume();
+    await response;
+    await app.close();
+    reader.mockRestore();
+  }
+ });
+
+ it('retains old history on a background archive failure and archives it before a retry can delete it', async () => {
+  const user = createUser({ username: 'retry-owner', password: 'password1', role: 'admin' });
+  getDb().prepare("UPDATE sessions SET created_by_user_id=? WHERE id='new-test'").run(user.id);
+  writeFileSync(rollout(native), codexRecord('event_msg', { type: 'user_message', message: 'Retryable history' }) +
+    codexMessage('archive-retry', 'final_answer', 'History before cleanup'));
+  writeFileSync(rollout(defaultFresh), '{}\n');
+  const original = conversationReader.readConversation;
+  const reader = vi.spyOn(conversationReader, 'readConversation').mockImplementation((binding, query) => {
+    if (binding.native_session_id === native && query?.plainText) return Promise.reject(Error('fixture archive failure'));
+    return original(binding, query);
+  });
+  const app = Fastify();
+  app.addHook('onRequest', authHook);
+  await app.register(sessionRoutes, { prefix: '/api' });
+  await app.register(agentDocsRoutes, { prefix: '/api' });
+  const headers = {cookie: `agentmanager_session=${createAuthSession(user.id)}`};
+  try {
+    const reply = await app.inject({ method:'POST', url:'/api/sessions/new-test/new-conversation', payload:{}, headers });
+    expect(reply.statusCode).toBe(200);
+    const { history_id } = reply.json();
+    await vi.waitFor(() => expect(sessionRecordDeletionState(history_id)).toBe('failed'));
+    expect(existsSync(rollout(native))).toBe(true);
+    expect(getSession(history_id)?.codex_session_id).toBe(native);
+    const credentials = agentDocsLaunch(getSession('new-test')!)!.environment.AGENT_MANAGER_COLLABORATION_SESSION;
+    const receipt = await app.inject({ url:'/api/agent-docs/memory', headers:{authorization:'Bearer '+credentials} });
+    expect(receipt.json()).toMatchObject({ archive_state:'failed' });
+
+    reader.mockRestore();
+    const retry = await app.inject({ method:'DELETE', url:`/api/sessions/${history_id}/record?stop=true&background=true`, headers });
+    expect(retry.statusCode).toBe(202);
+    await vi.waitFor(() => expect(getSession(history_id)).toBeNull());
+    expect(readFileSync(archivePath(),'utf8')).toContain('History before cleanup');
+    expect(existsSync(rollout(native))).toBe(false);
+    expect(getSession('new-test')?.codex_session_id).toBe(defaultFresh);
+  } finally {
+    await app.close();
+    reader.mockRestore();
+  }
+ });
+
  it('returns the new tab through HTTP before purging the old Codex rollout and platform history',async()=>{
   writeFileSync(rollout(native),codexRecord('event_msg',{type:'user_message',message:'修表格焦点'},'2026-11-26T10:00:00Z')
    +codexMessage('table-progress','commentary','正在检查表格。','2026-11-26T10:01:00Z')
@@ -267,7 +357,7 @@ describe('fresh conversation in the same tab',()=>{
   vi.spyOn(adapter.lifecycle,'prepareFresh').mockResolvedValue(defaultFresh);
   const launch = vi.spyOn(adapter.launch,'prepare').mockResolvedValue({nativeId:defaultFresh});
   vi.spyOn(adapter.stream,'observe').mockReturnValue(Object.assign(()=>{}, {respond:()=>{}}));
-  const result=await newSessionConversation('new-test');
+  const result=await newSessionConversation('new-test',undefined,undefined,undefined,undefined,{deferArchive:true});
   expect(result).toMatchObject({ok:true,previous_conversation_deletion:'pending'});
   expect(getSession('new-test')).toMatchObject({native_session_id:defaultFresh,status:'running'});
   const [launchContext, task] = launch.mock.calls[0];
@@ -275,6 +365,7 @@ describe('fresh conversation in the same tab',()=>{
   expect(launchContext.platformToolInstructions).toContain(CONVERSATION_HISTORY_HINT);
   expect(launchContext.platformToolInstructions).not.toContain('检查键盘操作');
   expect(existsSync(oldFile)).toBe(true);
+  expect(existsSync(archivePath())).toBe(false);
   const worker=startCleanupWorker();
   try{
    await vi.waitFor(()=>expect(getSession(result.history_id!)).toBeNull());

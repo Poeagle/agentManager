@@ -120,7 +120,7 @@ export function validateExecuteRequest(value: unknown): { ok: true; request: Val
 export function getAgentApiContract() {
   return {
     name: 'AgentManager Agent API',
-    version:'3.79.0',
+    version:'3.80.0',
     updatedAt:'2026-12-01',
     scope: 'Supported external automation API for authentication, project discovery and management, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted AgentManager projects, sessions, scheduled tasks, and configured prompt enhancement. This response is the single source of truth used by the dashboard guide and its copyable prompt.',
@@ -492,7 +492,7 @@ export function getAgentApiContract() {
         request:{expected_native_id:{type:'string',required:false,description:'Native conversation identity from input-check. If it changed, the compaction request is rejected.'}}},
       {category:'Session control',method:'POST',path:'/api/sessions/:id/environment',description:'Switch a session to an authorized environment through the dashboard session API. For Codex, copy and verify native history. Agent tabs should use POST /api/agent-docs/tabs/:id/environments.',
         request:{environment_id:{type:'string',required:true},model:{type:'string',required:true},effort:{type:'string',required:true},provider:{type:'string',required:false},expected_native_id:{type:'string',required:false,description:'Codex only. Reject a changed or busy native conversation and report an unconfirmed transfer as HTTP 503.'}}},
-      {category:'Session control',method:'POST',path:'/api/sessions/:id/new-conversation',description:'Create an empty native conversation in the same tab with guidance to look up earlier dialogue through the platform MCP history tool. Archive the previous public dialogue to Markdown before cleaning up the previous native and platform records. If the old history is unavailable for archiving, its existing project history is retained. The session owner must have agent write permission and be an administrator. Optional environment_id selects an authorized target environment and requires expected_native_id to match an idle source conversation. Unsupported targets are rejected.',
+      {category:'Session control',method:'POST',path:'/api/sessions/:id/new-conversation',description:'Create an empty native conversation in the same tab with guidance to look up earlier dialogue through the platform MCP history tool. Return once the new session is ready. Background cleanup writes the previous public dialogue to the tab archive before deleting old native and platform records. A failed archive leaves the previous history available in its project. During background work the history search can return archive_state=pending. The session owner must have agent write permission and be an administrator. Optional environment_id selects an authorized target environment and requires expected_native_id to match an idle source conversation. Unsupported targets are rejected.',
         request:{preference:{type:'object',required:false,description:'Optional model, effort, provider and service_tier preference; the current model is used when omitted.'},expected_native_id:{type:'string',required:false,description:'Expected source native conversation identity; required when environment_id is supplied.'},environment_id:{type:'string',required:false,description:'Authorized target Agent environment; omitted uses the current environment.'}},
         response:{session:'Fresh platform session with a new native identity',previous_conversation_deletion:'pending | failed — pending means durably queued for background cleanup',history_id:'Previous platform record ID for tracking the deletion',warning:'Optional warning when the new conversation is ready but deletion could not be scheduled'}},
       {category:'Sessions',method:'GET',path:'/api/sessions/:id/native-children',
@@ -632,7 +632,7 @@ export function getAgentApiContract() {
           from:{type:'ISO date or datetime',required:false}, to:{type:'ISO date or datetime, exclusive',required:false},
           from_entry:{type:'integer',required:false}, to_entry:{type:'integer',required:false,description:'Inclusive 1-based message number'},
           before:{type:'string',required:false}, limit:{type:'integer',required:false,default:12,description:'At most 20 previews'} },
-        response:{messages:'Archived dialogue previews with id, role, phase, timestamp, text_offset, text, and next_offset',next_before:'Cursor for older messages, or null'} },
+        response:{messages:'Archived dialogue previews with id, role, phase, timestamp, text_offset, text, and next_offset',next_before:'Cursor for older messages, or null',archive_state:'Optional pending or failed status of a previous conversation being archived to this tab'} },
       {category:'Agent Docs',method:'GET',path:'/api/agent-docs/memory/:id',keywords:['读取旧对话正文', '查看归档消息'],
         description:'Read one archived message from the authenticated source tab. Use offset to continue a long message in chunks.',
         request:{offset:{type:'integer',required:false,default:0}},

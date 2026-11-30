@@ -178,10 +178,10 @@ async function appendDialogue(path: string, index: Index, source: Source, spool:
 
 /** Page backwards through the canonical public history and append new messages
  * in chronological order. Only a small index stays in memory while scanning. */
-export function captureTabConversationMemory(context: AgentContext, current: () => boolean = () => true, includeGeneratedImages = false): Promise<CaptureResult> {
+export function captureTabConversationMemory(context: AgentContext, current: () => boolean = () => true, includeGeneratedImages = false, archiveTabId = context.session.id): Promise<CaptureResult> {
   const { session, nativeId } = context;
-  if (!nativeId || !session.id || !session.created_by_user_id) return Promise.resolve('unsupported');
-  const path = tabPath(session.id);
+  if (!nativeId || !session.id || !session.created_by_user_id || !archiveTabId) return Promise.resolve('unsupported');
+  const path = tabPath(archiveTabId);
   return writeArchive(path, () => current() ? captureDialogue(context, path, current, includeGeneratedImages) : Promise.resolve('unsupported'));
 }
 

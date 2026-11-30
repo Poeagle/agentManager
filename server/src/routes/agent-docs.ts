@@ -1,3 +1,4 @@
+import { sessionRecordArchiveState } from '../services/session-record-deletion.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
 import { z } from 'zod';
@@ -670,8 +671,11 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       const query = memoryQuery.safeParse(req.query);
       if (!query.success) return reply.code(400).send({ error: '无效的标签页记忆筛选条件' });
       try {
-        const result = await listTabConversationMemory(readScope(req).source.id, query.data);
-        return result ?? reply.code(404).send({ error: '找不到归档分页位置' });
+        const tabId = readScope(req).source.id;
+        const archiveState = sessionRecordArchiveState(tabId);
+        const result = await listTabConversationMemory(tabId, query.data);
+        if (!result) return reply.code(404).send({ error: '找不到归档分页位置' });
+        return archiveState ? { ...result, archive_state: archiveState } : result;
       } catch (error) {
         if (error instanceof TabMemoryRegexError) return reply.code(422).send({ error: error.message });
         throw error;

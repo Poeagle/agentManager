@@ -10,13 +10,33 @@ export function sessionRecordDeletionState(id: string): DeletionState | undefine
     {state: DeletionState} | undefined)?.state;
 }
 
-/** Persist the request before the caller reports that cleanup was accepted. */
-export function enqueueSessionRecordDeletion(id: string): boolean {
+/** Each cleanup job retains the original archive destination through retries. */
+export function enqueueSessionRecordDeletion(id: string, archiveTabId?: string): boolean {
   if (hasEnabledScheduledTasks(id)) return false;
-  const result = getDb().prepare(`INSERT INTO session_record_deletions(session_id, state)
-    SELECT ?, 'pending' WHERE (SELECT count(*) FROM session_record_deletions WHERE state='pending') < ?
-    ON CONFLICT(session_id) DO UPDATE SET state='pending', requested_at=excluded.requested_at`).run(id, QUEUE_LIMIT);
+  const result = getDb().prepare(`INSERT INTO session_record_deletions(session_id, state, archive_tab_id)
+    SELECT ?, 'pending', ? WHERE (SELECT count(*) FROM session_record_deletions WHERE state='pending') < ?
+    ON CONFLICT(session_id) DO UPDATE SET state='pending', requested_at=excluded.requested_at,
+      archive_tab_id=COALESCE(session_record_deletions.archive_tab_id,excluded.archive_tab_id)`).run(id, archiveTabId ?? null, QUEUE_LIMIT);
+  if (!result.changes && archiveTabId) {
+    getDb().prepare(`INSERT INTO session_record_deletions(session_id,state,archive_tab_id)
+      VALUES (?,'failed',?) ON CONFLICT(session_id) DO NOTHING`).run(id, archiveTabId);
+  }
   return result.changes > 0;
+}
+
+export function sessionRecordArchiveTarget(id: string): string | undefined {
+  return (getDb().prepare('SELECT archive_tab_id FROM session_record_deletions WHERE session_id=?').get(id) as
+    { archive_tab_id: string | null } | undefined)?.archive_tab_id ?? undefined;
+}
+
+export function completeSessionRecordArchive(id: string, archiveTabId: string): void {
+  getDb().prepare('UPDATE session_record_deletions SET archive_tab_id=NULL WHERE session_id=? AND archive_tab_id=?').run(id, archiveTabId);
+}
+
+export function sessionRecordArchiveState(tabId: string): DeletionState | undefined {
+  const row = getDb().prepare(`SELECT state FROM session_record_deletions WHERE archive_tab_id=?
+    ORDER BY state='pending' DESC LIMIT 1`).get(tabId) as {state: DeletionState} | undefined;
+  return row?.state;
 }
 
 export function createSessionRecordDeletionWorker(

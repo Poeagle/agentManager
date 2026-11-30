@@ -27,7 +27,7 @@ import {sharedResourceLaunch} from './shared-resources/store.js';
 import {snapshotConversation,activateFreshConversation,restoreConversationSnapshot} from './conversation-history.js';
 import {captureTabConversationMemory,removeTabConversationMemory,transferTabConversationMemory} from './tab-conversation-memory.js';
 import {retainDeletedChildUsage,retainTabUsage} from './session-tab-usage.js';
-import {enqueueSessionRecordDeletion,sessionRecordDeletionState} from './session-record-deletion.js';
+import {completeSessionRecordArchive,enqueueSessionRecordDeletion,sessionRecordArchiveState,sessionRecordArchiveTarget,sessionRecordDeletionState} from './session-record-deletion.js';
 import {hasEnabledScheduledTasks, removeSessionTabs, scheduledTabCloseConflict} from './session-tabs.js';
 import {beginSessionAction,flushSessionFactsBeforeDelete, recordSessionBinding} from './session-statistics.js';
 import {assertEnvironmentUse,canControlEnvironment} from './agents/environment-access.js';
@@ -2992,7 +2992,7 @@ export function compactSessionConversation(sessionId:string,expectedNativeId?:st
   },()=>({ok:false,error:'此标签页正在处理其他会话操作，请稍后重试'}));
 }
 
-export function newSessionConversation(sessionId:string,preference?:import('./agents/types.js').ModelPreference,replacement?:{environmentId:string;copiesHistory?:boolean;prepare:(context:import('./agents/types.js').AgentContext)=>Promise<string>},expectedNativeId?:string,targetEnvironmentId?:string,options?:{preserveHistory?:boolean;verifySource?:()=>Promise<void>}):Promise<SessionReloadResult&{history_id?:string;previous_conversation_deletion?:'pending'|'failed';warning?:string}> {
+export function newSessionConversation(sessionId:string,preference?:import('./agents/types.js').ModelPreference,replacement?:{environmentId:string;copiesHistory?:boolean;prepare:(context:import('./agents/types.js').AgentContext)=>Promise<string>},expectedNativeId?:string,targetEnvironmentId?:string,options?:{preserveHistory?:boolean;verifySource?:()=>Promise<void>;deferArchive?:boolean}):Promise<SessionReloadResult&{history_id?:string;previous_conversation_deletion?:'pending'|'failed';warning?:string}> {
   if(sessionLifecyclePromises.has(sessionId))return Promise.resolve({ok:false,error:'此标签页正在处理其他会话操作，请稍后重试'});
   return runSessionLifecycle(sessionId,async()=>{
     const session=getSession(sessionId);
@@ -3022,6 +3022,7 @@ export function newSessionConversation(sessionId:string,preference?:import('./ag
     const recordNew=beginSessionAction(context,replacement?'environment':'new');
     let fresh:string|undefined,history:string|undefined,activated=false,stopped=false,restoreFresh:(()=>void)|undefined;
     let memoryUnavailable = false, usageIncomplete = false;
+    const archiveInBackground = options?.deferArchive && !replacement && !options.preserveHistory;
     const binding=(id:string)=>adapter.lifecycle.bind(context,id);
     try {
       restoreFresh=adapter.lifecycle.freshRollback?.(context);
@@ -3072,7 +3073,7 @@ export function newSessionConversation(sessionId:string,preference?:import('./ag
       if(cancelledSessionLifecycles.has(sessionId))throw Error('新开已取消');
       await waitForSessionReplayFinalization(sessionId);
       checkSource();
-      if (!replacement?.copiesHistory) memoryUnavailable = await captureTabConversationMemory(context) === 'unavailable';
+      if (!replacement?.copiesHistory && !archiveInBackground) memoryUnavailable = await captureTabConversationMemory(context) === 'unavailable';
       if (replacement || options?.preserveHistory) {
         // Brief replacement keeps the old history, so there is no deletion job to flush its receipts.
         await flushSessionFactsBeforeDelete(context).catch(() => { usageIncomplete = true; });
@@ -3151,7 +3152,7 @@ export function newSessionConversation(sessionId:string,preference?:import('./ag
       const queued=db.transaction(()=>{
         db.prepare('DELETE FROM conversation_input_links WHERE session_id=? AND native_id=?')
           .run(sessionId,context.nativeId);
-        return enqueueSessionRecordDeletion(history!);
+        return enqueueSessionRecordDeletion(history!, archiveInBackground ? sessionId : undefined);
       })();
       if(queued)return {ok:true,previous_conversation_deletion:'pending',history_id:history};
     } catch {/* Leave the old record available if enqueueing failed. */}
@@ -3242,6 +3243,9 @@ export async function purgeSessionRecord(sessionId: string, options?: {backgroun
   if (!options?.background && sessionRecordDeletionState(sessionId) === 'pending') {
     return {ok:false,error:'会话正在后台删除'};
   }
+  if (sessionRecordArchiveState(sessionId) === 'pending') {
+    return { ok: false, error: '旧会话正在归档，请等待归档完成后再删除此标签页' };
+  }
   if (!canQueueSessionRecordDeletion(sessionId)) return {ok:false,error:'Stop the session before deleting it'};
   purgingSessionRecords.add(sessionId);
   const context=sessionAgentContext(session);
@@ -3256,6 +3260,16 @@ export async function purgeSessionRecord(sessionId: string, options?: {backgroun
         recordDelete('failed');
         return {ok:false,error:'同一原生会话仍在其他标签页执行，原始历史已保留'};
       }
+    }
+    const archiveTabId = sessionRecordArchiveTarget(sessionId);
+    if (archiveTabId) {
+      const target = getSession(archiveTabId);
+      if (!target || target.created_by_user_id !== session.created_by_user_id || target.project_id !== session.project_id) {
+        throw Error('原标签页不可用，旧会话历史已保留');
+      }
+      const archived = await captureTabConversationMemory(context, undefined, false, archiveTabId);
+      if (archived !== 'saved' && archived !== 'empty') throw Error('无法归档旧会话，原始历史已保留');
+      completeSessionRecordArchive(sessionId, archiveTabId);
     }
     await flushSessionFactsBeforeDelete(context);
     await adapter.statistics.facts?.preserveAccountUsage?.(context);

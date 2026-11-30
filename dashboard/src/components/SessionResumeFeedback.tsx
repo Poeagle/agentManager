@@ -33,7 +33,7 @@ export function SessionResumeFeedback({ state, onDismiss }: { state: SessionResu
         {busy && <span aria-live="off" style={{ color: 'var(--text-muted)' }}>{elapsed}s</span>}
         {(failed||state.warning)&&!busy && <button type="button" onClick={onDismiss} className="pointer-events-auto ml-2 rounded p-0.5 hover:bg-black/5 dark:hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2" aria-label={failed?'关闭错误提示':'关闭提示'}><X className="h-3.5 w-3.5" /></button>}
       </div>
-      {state.deletionQueued&&!busy&&!failed&&<p className="mt-1.5">旧会话已提交后台删除</p>}
+      {state.deletionQueued&&!busy&&!failed&&<p className="mt-1.5">旧会话将在后台归档和清理</p>}
       {state.warning&&<p className="mt-1.5 max-w-md break-words">{state.warning}</p>}
       {failed && <p className="mt-1.5 max-w-md break-words">{state.error}</p>}
       {busy && elapsed >= 15 && (
