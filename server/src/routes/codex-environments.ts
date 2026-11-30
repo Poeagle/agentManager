@@ -1,5 +1,6 @@
 import {accountConfigFiles} from '../services/agents/codex/account-config-files.js';
-import {accountUsageSources,cachedAccountUsage,cachedGroupUsage,collectAccountUsage,initAccountUsage} from '../services/agents/codex/account-usage.js';
+import {accountUsageSources,collectAccountUsage,initAccountUsage} from '../services/agents/codex/account-usage.js';
+import {readUsageReport,refreshUsageReports,usageReportPageSize,usageReportTarget} from '../services/agents/codex/usage-reports.js';
 import {cachedAccountStatus,initAccountStatus} from '../services/agents/codex/account-status.js';
 import {cachedEngineBalance,initEngineBalance} from '../services/agents/codex/engine-balance.js';
 import {readCodexAccountDetails} from '../services/agents/codex/account-details.js';
@@ -17,14 +18,13 @@ import {transferCodexEnvironment} from '../services/agents/codex/environment-tra
 import {validateAccountConnection,probeAccountConnection} from '../services/agents/codex/account-transport.js';
 
 const errorStatus=(e:unknown)=>Number((e as {statusCode?:number})?.statusCode)||409;
-const usagePageSize = 100;
 const usageDate = z.iso.date().optional();
 const usagePageNumber = z.string().regex(/^\d{1,4}$/).transform(Number);
 const accountInsightsQuery = z.object({
  granularity: z.enum(['day', 'hour']).optional(),
  from: usageDate,
  to: usageDate,
- limit: usagePageNumber.pipe(z.number().min(1).max(usagePageSize)).optional(),
+ limit: usagePageNumber.pipe(z.number().min(1).max(usageReportPageSize)).optional(),
  offset: usagePageNumber.pipe(z.number().max(5000)).optional(),
 }).refine(q => !q.from || !q.to || q.from <= q.to);
 
@@ -65,17 +65,9 @@ export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
   const query = accountInsightsQuery.safeParse(req.query);
   if (!query.success) return reply.code(400).send({ error: '无效的用量日期、粒度或分页参数' });
   reply.header('Cache-Control','private, no-store');
-  const { granularity, from, to, limit, offset } = query.data;
-  const range = { from, to };
-  const usage = granularity === 'hour'
-   ? cachedGroupUsage([account.id], 'hour', true, range)
-   : cachedAccountUsage(account.id, undefined, range);
-  const sources = [accountUsageSources(account.id)];
-  if (from === undefined && to === undefined && limit === undefined && offset === undefined) return { sources, usage };
-
-  const start = offset ?? 0;
-  const end = start + (limit ?? usagePageSize);
-  return { sources, usage: { ...usage, rows: usage.rows.slice(start, end), next_offset: end < usage.rows.length ? end : null } };
+  const { granularity = 'day', ...options } = query.data;
+  const usage = readUsageReport(usageReportTarget([account.id], false), granularity, options);
+  return { sources: [accountUsageSources(account.id)], usage };
  });
  app.get<{Params:{id:string}}>('/codex/environments/:id/reset-credits',async(req,reply)=>{
   if(!requirePermission(req,reply,'agent_api','read'))return;
@@ -123,7 +115,8 @@ export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
   if(!/^[a-f0-9]{64}$/.test(req.params.group))return reply.code(404).send({error:'上游不存在或无权访问'});
   const members=visibleCodexEnvironments(req.user!.id).filter(e=>e.enabled&&cachedEngineBalance(e.id).auth_mode==='api'&&cachedEngineBalance(e.id).groupKey===req.params.group);
   if(!members.length||members.length>100)return reply.code(404).send({error:'上游不存在或无权访问'});
-  reply.header('Cache-Control','private, no-store');return {sources:members.map(e=>accountUsageSources(e.id)),usage:cachedGroupUsage(members.map(e=>e.id),req.query.granularity==='hour'?'hour':'day')};
+  const usage = readUsageReport(usageReportTarget(members.map(e=>e.id), true), req.query.granularity==='hour'?'hour':'day');
+  reply.header('Cache-Control','private, no-store');return {sources:members.map(e=>accountUsageSources(e.id)),usage};
  });
  app.get<{Params:{id:string}}>('/codex/environments/:id/quota',async(req,reply)=>{
   if(!requirePermission(req,reply,'agent_api','read'))return;
@@ -158,7 +151,13 @@ export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
  app.post<{Params:{id:string}}>('/codex/environments/:id/insights/rebuild',async(req,reply)=>{
   if(!requirePermission(req,reply,'settings','write')||!requirePermission(req,reply,'agent_api','write'))return;
   if(req.user!.role!=='admin')return reply.code(403).send({error:'仅管理员可重建用量统计'});
-  try{getCodexEnvironment(req.params.id);await collectAccountUsage(req.params.id,{rebuild:true});reply.header('Cache-Control','private, no-store');return {ok:true};}
+  try{
+   getCodexEnvironment(req.params.id);
+   await collectAccountUsage(req.params.id,{rebuild:true});
+   await refreshUsageReports().catch(()=>app.log.warn('Codex usage report will be retried by the collector'));
+   reply.header('Cache-Control','private, no-store');
+   return {ok:true};
+  }
   catch(e){return reply.code(errorStatus(e)).send({error:e instanceof Error?e.message:'重建失败，原统计已保留'});}
  });
  app.post<{Params:{id:string};Body:{session_ids?:unknown}}>('/codex/environments/:id/close-tabs', {

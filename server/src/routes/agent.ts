@@ -119,7 +119,7 @@ export function validateExecuteRequest(value: unknown): { ok: true; request: Val
 export function getAgentApiContract() {
   return {
     name: 'AgentManager Agent API',
-    version:'3.74.2',
+    version:'3.75.0',
     updatedAt:'2026-11-30',
     scope: 'Supported external automation API for authentication, project discovery and management, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted AgentManager projects, sessions, scheduled tasks, and configured prompt enhancement. This response is the single source of truth used by the dashboard guide and its copyable prompt.',
@@ -737,7 +737,7 @@ export function getAgentApiContract() {
       {
         category: 'Agents', method: 'GET', path: '/api/codex/environments/:id/insights',
         keywords: ['按日期查 Codex 账号额度消耗项目', 'Codex 账号用量明细', '周额度项目分摊', 'Codex subscription quota usage by project date'],
-        description: 'Read cached Codex account usage by local date, project, and model. Requires an administrator with Agent API read access and access to the selected environment. Model actual_quota values estimate shares of observed account changes using reference costs.',
+        description: 'Read an in-memory Codex account report by local date, project, and model. The collector generates reports in the background. Requires an administrator with Agent API read access and access to the selected environment. Model actual_quota values estimate shares of observed account changes using reference costs.',
         request: {
           id: { type: 'string', required: true, description: 'Engine ID from GET /api/codex/environments.' },
           granularity: { type: 'day | hour', required: false, default: 'day' },
@@ -746,8 +746,19 @@ export function getAgentApiContract() {
           limit: { type: 'integer', required: false, description: 'Page size from 1 to 100. Any date or paging argument selects paginated mode with a default of 100 rows.' },
           offset: { type: 'integer', required: false, description: 'Start at 0. Continue from usage.next_offset using the same query.' },
         },
-        response: { usage: 'Usage rows, timezone, checked_at, partial status, and quota_hours for the selected dates. Include each quota_hours sample once across pages. Paginated responses include next_offset or null.' },
+        response: { usage: 'Usage rows, timezone, checked_at, partial status, and quota_hours for the selected dates. report_generated_at identifies a completed snapshot. report_pending=true and empty rows indicate initial generation. Include each quota_hours sample once across pages. Paginated responses include next_offset or null.' },
         errors: { 400: 'Invalid date range, granularity, or page parameters', 403: 'Administrator or Agent API read permission required', 404: 'Account unavailable or not visible' },
+      },
+      {
+        category: 'Agents', method: 'GET', path: '/api/codex/balance-groups/:group/insights',
+        keywords: ['Codex 上游用量', 'Codex 余额分组报表', 'Codex API provider group usage'],
+        description: 'Read the background-generated usage report for Codex API engines sharing an upstream. Requires an administrator with Agent API read access and access to the selected group.',
+        request: {
+          group: { type: 'string', required: true, description: 'Balance group identifier from the list of available Codex engines.' },
+          granularity: { type: 'day | hour', required: false, default: 'day' },
+        },
+        response: { usage: 'Usage rows and coverage. report_generated_at identifies a completed snapshot. An initial report can return report_pending=true and empty rows.' },
+        errors: { 403: 'Administrator or Agent API read permission required', 404: 'Unknown or inaccessible group' },
       },
       {
         category:'Agents',method:'GET',path:'/api/agent/providers',

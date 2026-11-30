@@ -1,5 +1,6 @@
 import {registerApiRoutes,registerApiWebsocket} from './routes/index.js';
 import {startAccountUsage,stopAccountUsage} from './services/agents/codex/account-usage.js';
+import {refreshUsageReports,stopUsageReports} from './services/agents/codex/usage-reports.js';
 import {collectSessionStatisticsInventory,stopSessionStatistics} from './services/session-statistics.js';
 import {startEngineBalance,stopEngineBalance} from './services/agents/codex/engine-balance.js';
 import {startModelPricing,stopModelPricing} from './services/agents/model-pricing.js';
@@ -110,7 +111,11 @@ async function start() {
   // before WebSocket connected, or spawn command hangs on registry check/npm install)
   startPendingSessionWatchdog();
   startScheduledTaskScheduler();
-  startAccountUsage(collectSessionStatisticsInventory);
+  const refreshReports = () => refreshUsageReports().catch(() => app.log.warn('Codex usage reports will be retried by the collector'));
+  startAccountUsage(async signal => {
+    await refreshReports();
+    if (!signal.aborted) await collectSessionStatisticsInventory(signal);
+  });
   startEngineBalance();
   startModelPricing();
   startProviderBillingSync();
@@ -127,6 +132,7 @@ async function start() {
   app.addHook('onRequest', authHook);
   installApiFallback(app);
   await registerApiRoutes(app);
+  void refreshReports();
 
   // Version check via GitHub releases — used by dashboard and desktop app
   // Supports ?channel=stable|beta|alpha query param (default: stable)
@@ -338,7 +344,7 @@ async function shutdown(exitCode = 0): Promise<void> {
       recordFailure('PTY flush', new Error('queued terminal output could not be persisted after retries'));
     }
   } catch (error) { recordFailure('PTY flush', error); }
-  try { await Promise.all([stopAccountUsage(),stopEngineBalance(),stopModelPricing(),stopProviderBillingSync()]);stopScheduledTaskScheduler(); } catch (error) { recordFailure('scheduler stop', error); }
+  try { await Promise.all([stopAccountUsage(),stopUsageReports(),stopEngineBalance(),stopModelPricing(),stopProviderBillingSync()]);stopScheduledTaskScheduler(); } catch (error) { recordFailure('scheduler stop', error); }
   try { killAllSessions(); } catch (error) { recordFailure('session detach', error); }
   try { detachManagedAgents();for(const descriptor of agentDescriptors())await getAgent(descriptor.id).quota.shutdown?.(); } catch (error) { recordFailure('quota reader stop', error); }
   if (closeServer) await closeServer;

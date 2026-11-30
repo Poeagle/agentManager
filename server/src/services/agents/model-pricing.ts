@@ -501,6 +501,10 @@ async function refreshCalendars(signal:AbortSignal){
 export function initModelPricing(){
  getDb().exec('CREATE TABLE IF NOT EXISTS agent_model_pricing (catalog TEXT NOT NULL, valid_from INTEGER NOT NULL, retrieved INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY(catalog,valid_from))');
  getDb().exec('CREATE TABLE IF NOT EXISTS agent_model_pricing_calendars (year INTEGER PRIMARY KEY, source TEXT NOT NULL, retrieved INTEGER NOT NULL, data TEXT NOT NULL)');
+ loadModelPricing();
+}
+
+export function loadModelPricing(){
  for(const catalog of catalogs)load(catalog);
  const stored=getDb().prepare("SELECT value FROM settings WHERE key='agent_claude_model_metadata'").get() as {value:string}|undefined;
  if(stored?.value)try{

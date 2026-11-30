@@ -4,6 +4,18 @@ import {it,expect,vi} from 'vitest';
 import {CodexAccountInsights} from '../src/components/CodexAccountInsights';
 import {fetchJSON} from '../src/lib/api';
 vi.mock('../src/lib/api',()=>({fetchJSON:vi.fn()}));
+it('shows the initial background report state until a memory snapshot is available',async()=>{
+ let ready=false;
+ vi.mocked(fetchJSON).mockImplementation(async url=>String(url).includes('/insights')?{usage:ready
+  ?{initialized:true,partial:false,timezone:'UTC',rows:[{date:'2026-11-30',cwd:'/ready',tokens:{total_tokens:12}}]}
+  :{report_pending:true,initialized:false,timezone:'UTC',rows:[]}}:{account:{},resets:null} as any);
+ render(<QueryClientProvider client={new QueryClient()}><CodexAccountInsights id="warmup" name="Warmup" onClose={()=>{}}/></QueryClientProvider>);
+ expect(await screen.findByText('等待后台生成报表')).toBeVisible();
+ ready=true;
+ fireEvent.click(screen.getByRole('button',{name:'刷新缓存'}));
+ expect(await screen.findByText('/ready')).toBeVisible();
+ expect(screen.queryByText('等待后台生成报表')).not.toBeInTheDocument();
+});
 it.each([{mode:'account',unit:'USD'},{mode:'api',unit:'CNY'}])('shows itemized $unit costs without currency symbols on date, project and model rows',async({mode,unit})=>{
  const tokens={input_tokens:100,cached_input_tokens:60,reasoning_output_tokens:5,output_tokens:20,total_tokens:120};
  const breakdown={input:0.01,cache:0.002,reasoning:0.001,output:0.018};

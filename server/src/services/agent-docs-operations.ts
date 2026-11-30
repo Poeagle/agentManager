@@ -59,7 +59,7 @@ const entries = [
     ['GET /api/codex/environments/:id/insights', '按日期查询 Codex 账号在各项目的用量和额度消耗'],
     ['GET /api/codex/environments/:id/reset-credits', '查看 Codex 账号重置卡和有效期'],
     ['GET /api/codex/environments/:id/balance', '查询 Codex 账号余额与认证模式'],
-    ['GET /api/codex/balance-groups/:group/insights', '查看 Codex 余额分组用量趋势', 'Query: granularity?'],
+    ['GET /api/codex/balance-groups/:group/insights', '读取后台生成的 Codex 余额分组用量报表'],
     ['GET /api/codex/environments/:id/quota', '查询指定 Codex 账号剩余额度'],
     ['GET /api/codex/environments/:id/config-files', '列出或读取 Codex 账号配置文件', 'Query: file?', 'secret'],
     ['PUT /api/codex/environments/:id/config-files', '按版本保存 Codex 账号配置文件', 'Body: file, content, revision', 'secret'],

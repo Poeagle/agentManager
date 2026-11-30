@@ -20,6 +20,8 @@ import { createTestDatabase } from './helpers/database.js';
 import { getSession } from '../src/services/session-manager.js';
 import { publishUsageCsv } from '../src/services/agents/codex/usage-csv.js';
 import { usageDay, usageTimezone } from '../src/services/agents/codex/usage-time.js';
+import { refreshUsageReports, stopUsageReports } from '../src/services/agents/codex/usage-reports.js';
+import { initModelPricing } from '../src/services/agents/model-pricing.js';
 
 let app: ReturnType<typeof Fastify>;
 let fixture: ReturnType<typeof createTestDatabase>;
@@ -49,6 +51,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await app.close();
+  await stopUsageReports();
   fixture.cleanup();
 });
 
@@ -133,6 +136,10 @@ it('finds and pages account usage for a date range through MCP when full history
     await client.connect(new StreamableHTTPClientTransport(new URL(base + '/api/agent-docs/mcp'),
       { requestInit: { headers: { authorization: 'Bearer ' + launch.environment.AGENT_MANAGER_COLLABORATION_SESSION } } }));
     const call = (arguments_: object) => client.callTool({ name: 'platform_api', arguments: { ...arguments_ } });
+    const cold = await call({ ...args, query });
+    expect(cold.structuredContent).toMatchObject({ data: { usage: { report_pending: true, rows: [] } } });
+    initModelPricing();
+    await refreshUsageReports();
     expect((await call({ ...args, query: { granularity: 'hour' } })).structuredContent).toMatchObject({ truncated: true });
     const first = await call({ ...args, query });
     expect(first.structuredContent).toMatchObject({ data: { usage: {
@@ -151,6 +158,16 @@ it('finds and pages account usage for a date range through MCP when full history
       rows: [expect.objectContaining({ cwd: '/fixture/project-a' }), expect.objectContaining({ cwd: '/fixture/project-b' })],
       quota_hours: [{ quota: 4 }],
     } } });
+    // A newly published disk generation is only visible after a background rebuild.
+    publishUsageCsv('native', { day, timezone, checkpoint, quota: [], observed: [],
+      history: [], current: [row(day, at, '/fixture/next-project')] });
+    const unchanged = await call({ ...args, query });
+    expect(unchanged.structuredContent).toEqual(first.structuredContent);
+    await refreshUsageReports();
+    const updated = await call({ ...args, query });
+    expect(updated.structuredContent).toMatchObject({ data: { usage: {
+      rows: [expect.objectContaining({ cwd: '/fixture/next-project' })], next_offset: null,
+    } } });
     for (const invalidQuery of [{ from: '2026-02-30' }, { from: day, to: earlier }, { limit: '101' }]) {
       const invalid = await call({ ...args, query: invalidQuery });
       expect(invalid.structuredContent).toMatchObject({ status_code: 400 });
@@ -163,7 +180,7 @@ it('finds and pages account usage for a date range through MCP when full history
   } finally {
     await client.close();
   }
-});
+}, 20000);
 
 it('streams attachments using the normal file scope and saves secret responses privately', async () => {
   const file = join(fixture.dir, 'source.txt');

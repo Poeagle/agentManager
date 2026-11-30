@@ -567,6 +567,13 @@ export function closeDb(): void {
   db = undefined as unknown as Database.Database;
 }
 
+/** Report workers open an existing database with migrations and writes disabled. */
+export function openReportDatabase(path: string): void {
+  if (db) throw new Error('Database already initialized');
+  config.dbPath = path;
+  db = new Database(path, { readonly: true, fileMustExist: true });
+}
+
 export function initDb(): void {
   mkdirSync(dirname(config.dbPath), { recursive: true, mode: 0o700 });
   const databaseExisted = existsSync(config.dbPath);
