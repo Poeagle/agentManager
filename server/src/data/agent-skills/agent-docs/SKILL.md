@@ -17,7 +17,8 @@ description: On-demand reference for AgentManager MCP tools. Find fallback comma
 | 查看当前项目有哪些记忆 | `memory {"action":"search","scope":"project"}`。查具体主题才传 `query`。[共享知识](references/knowledge.md) |
 | 读来信、回传、核对提交结果 | 按需选 [`inbox`、`read-message`、`send-message` 或 `operation`](references/messages.md)。 |
 | 多项并行派工、收齐结果 | [批次指引](references/batches.md)。使用 `open-batch`、`seal-batch`、`read-batch`。 |
-| 调整子标签模型、推理强度或 Fast | [原地更新](references/allocation.md#已有子标签页)。先读 `tab-controls`，再按返回选项执行 `update-tab-controls`。 |
+| 调整自己标签页的模型、推理强度或 Fast | `agents.controls` → `agents.update_controls`。[Python 原地更新](references/allocation.md#修改已有标签页的模型)。 |
+| 切换或批量切换已有 Codex 标签页的账号 | `agents.environments` → `agents.switch_environment`。[换号与验收](references/allocation.md#切换已有-codex-标签页的账号)。 |
 | 停止或关闭子标签 | [停止当前轮](references/tabs.md#继续原会话)或[验收后关闭](references/tabs.md#验收后关闭)。 |
 | 查项目 | 用 `projects` 的 `list` 或 `read`。备用命令为 `list-projects` 和 `read-project`。 |
 | 查询、创建、调整、启停或运行定时任务 | 直接调用 `scheduled_tasks`。[参数与 Python 命令](references/scheduled-tasks.md) |
@@ -34,6 +35,6 @@ python3 scripts/platform_api.py search-api "定时任务 运行历史" --method 
 python3 scripts/platform_api.py describe-api "GET /api/scheduled-tasks/:id/runs"
 ```
 
-按候选的调用方式使用对应客户端。对 `tab` 类型优先使用本 Skill 的专用命令。需要平台授权或更多参数时按[查找平台 API](references/access.md#查找平台-api)处理。
+受管 Agent 使用标签页的现有用户身份。优先按候选指向的专用工具执行，接口标有 `invoke: true` 时也能用 `call-api`，无需另建 API Key。按[查找并调用平台 API](references/access.md#查找和调用平台-api)传递参数。若用户已获授权而目录缺少可用入口，记录目标功能与缺失的入口。
 
 协作写操作使用独立的 `request_id`，超时先查回执。子 Agent 按[上报规则](references/collaboration.md#问题与报错如何上报)联系父 Agent，并用原任务的 `message_id` 回传结果。

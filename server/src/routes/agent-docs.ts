@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { findUserById, userCanUseSessionTool, userCanUseToolForProject, userProjectIds } from '../auth.js';
 import { getDb } from '../db/index.js';
 import { agentDocsAllowed, agentDocsTabAccessible, childAgentInstructions, authenticatedPlatformTab, withAgentDocsCreation, withAgentDocsHandoff } from '../services/agent-docs.js';
-import { agentDocsMcpPath } from '../services/agent-docs-mcp.js';
+import { agentDocsInvokePath, agentDocsMcpPath } from '../services/agent-docs-mcp.js';
 import type { NotificationInput, NotificationSession } from '../services/notifications.js';
 import { agentDocsBatchScheduler, agentDocsBatchSnapshot, getAgentDocsBatch,
   initAgentDocsBatches, openAgentDocsBatch, rebindActiveAgentDocsBatches, reserveAgentDocsBatch, sealAgentDocsBatch, type AgentDocsBatch } from '../services/agent-docs-batches.js';
@@ -32,10 +32,10 @@ import { registerAgentDocsMcp } from './agent-docs-mcp.js';
 import { taskForUser, taskResponse } from './scheduled-tasks.js';
 import type { Project } from './projects.js';
 import type { ScheduledTaskRow } from '../services/scheduled-task-runner.js';
-import { archiveEntryNumber, archiveOffset, archivePageSize, archiveSearchFields, collaborationInputs, LIMITS, memoryId, positiveDecimal,
+import { archiveEntryNumber, archiveOffset, archivePageSize, archiveSearchFields, collaborationInputs, environmentId, LIMITS, memoryId, platformInvocation, positiveDecimal,
   scheduledWrite, searchText, tabId, workspacePageFields } from './agent-docs-inputs.js';
 
-const { create, updateTabControls, deleteTab, stopChildTurn, send, openBatch, sealBatch } = collaborationInputs;
+const { create, updateTabControls, switchTabEnvironment, deleteTab, stopChildTurn, send, openBatch, sealBatch } = collaborationInputs;
 
 const apiLookup = z.union([
   z.object({ q: searchText, method: z.enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'WS']).optional(),
@@ -186,8 +186,8 @@ function childCleanupCandidates(scope: Scope, options: ChildCleanupOptions = {})
   return candidates;
 }
 
-function canUpdateControls(scope: Scope, target: Session) {
-  return target.parent_session_id === scope.source.id && agentDocsAllowed(scope.source, 'write') &&
+function canControlTab(scope: Scope, target: Session) {
+  return agentDocsAllowed(scope.source, 'write') &&
     agentDocsAllowed(target, 'write') && ['running', 'detached', 'released'].includes(target.status);
 }
 
@@ -520,7 +520,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
     scoped.addHook('onRequest', async (req, reply) => {
       const scope = scopeFor(req);
       if (!scope) return reply.code(401).send({ error: 'Agent 协作凭据无效' });
-      if (req.method === 'POST' && req.routeOptions.url !== agentDocsMcpPath && !agentDocsAllowed(scope.source, 'write')) {
+      if (req.method === 'POST' && req.routeOptions.url !== agentDocsMcpPath && req.routeOptions.url !== agentDocsInvokePath && !agentDocsAllowed(scope.source, 'write')) {
         return reply.code(403).send({ error: 'Agent 协作写权限不足' });
       }
       reply.header('Cache-Control', 'private, no-store');
@@ -622,6 +622,52 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       return endpoint ? { catalog_version, endpoint } : reply.code(404).send({ error: '当前身份下找不到该接口' });
     });
 
+    scoped.post('/invoke', { bodyLimit: 384 * 1024 }, async (req, reply) => {
+      const parsed = platformInvocation.safeParse(req.body);
+      if (!parsed.success) return reply.code(400).send({ error: '接口调用参数无效' });
+      const input = parsed.data, scope = readScope(req);
+      const endpoint = apiSearch.describe(input.endpoint_id, effectivePermissions(scope.userId));
+      if (!endpoint) return reply.code(404).send({ error: '当前身份下找不到该接口' });
+      if (!endpoint.invoke) return reply.code(422).send({ error: '此接口使用其专用入口' });
+      const writes = endpoint.method !== 'GET';
+      if (writes && !agentDocsAllowed(scope.source, 'write'))
+        return reply.code(403).send({ error: 'Agent 协作写权限不足' });
+      if (writes ? !input.request_id : input.body !== undefined)
+        return reply.code(400).send({ error: '写入需要 request_id，读取只接受路径与查询参数' });
+
+      const names = [...endpoint.path.matchAll(/:([A-Za-z_][A-Za-z_0-9]*)/g)].map(match => match[1]);
+      const params = input.path_params ?? {};
+      if (Object.keys(params).length !== names.length || names.some(name => {
+        const value = Object.hasOwn(params, name) ? params[name] : '';
+        return !value || value === '.' || value === '..' || /[\/\\\x00-\x1f\x7f]/.test(value);
+      })) return reply.code(400).send({ error: '缺少或无效的接口路径参数' });
+      const path = endpoint.path.replace(/:([A-Za-z_][A-Za-z_0-9]*)/g, (_, name: string) => encodeURIComponent(params[name]));
+      const query = new URLSearchParams(input.query).toString();
+      if (query.length > 16384) return reply.code(400).send({ error: '接口查询参数过长' });
+      const url = query ? `${path}?${query}` : path;
+      const call = () => platformApi(app, scope.userId, endpoint.method, url, input.body, endpoint.endpoint_id);
+      const result = (data: unknown) => Buffer.byteLength(JSON.stringify(data)) <= 960 * 1024
+        ? { data } : { truncated: true, guidance: '缩小查询范围或使用接口的分页参数' };
+
+      if (!writes) {
+        try { return result(await call()); }
+        catch (error) {
+          if (error instanceof PlatformApiError && error.statusCode < 500)
+            return reply.code(error.statusCode).send({ error: error.response?.error || error.message });
+          throw error;
+        }
+      }
+      const invocation = { ...input, request_id: input.request_id!, endpoint_id: endpoint.endpoint_id };
+      return mutate(scope, 'invoke', invocation, async () => {
+        try { return { status: 'responded', ...result(await call()) }; }
+        catch (error) {
+          if (error instanceof PlatformApiError && error.statusCode < 500)
+            return { status: 'rejected', status_code: error.statusCode, error: error.response?.error || error.message };
+          throw error;
+        }
+      });
+    });
+
     scoped.get('/memory', async (req, reply) => {
       const query = memoryQuery.safeParse(req.query);
       if (!query.success) return reply.code(400).send({ error: '无效的标签页记忆筛选条件' });
@@ -645,9 +691,9 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
     scoped.get('/capabilities', async req => {
       const scope = readScope(req);
       const user = findUserById(scope.userId);
-      const operations = ['list-tabs', 'read-tab', 'tab-controls', 'inbox', 'read-message', 'execution-options', 'operation', 'read-batch', 'search-api', 'describe-api', 'read-tab-memory', 'find-knowledge', 'read-knowledge', 'list-projects', 'read-project', 'list-scheduled-tasks', 'read-scheduled-task', 'scheduled-task-runs'];
-      if (agentDocsAllowed(scope.source, 'write')) operations.push('create-tab', 'update-tab-controls', 'send-message', 'delete-tab', 'stop-child-turn', 'open-batch', 'seal-batch', 'write-knowledge', 'write-scheduled-task');
-      return { version: '1.17.0', source_tab_id: scope.source.id, parent_tab_id: scope.source.parent_session_id ?? null, project_id: scope.projectId,
+      const operations = ['list-tabs', 'read-tab', 'tab-controls', 'tab-environments', 'inbox', 'read-message', 'execution-options', 'operation', 'read-batch', 'search-api', 'describe-api', 'read-tab-memory', 'find-knowledge', 'read-knowledge', 'list-projects', 'read-project', 'list-scheduled-tasks', 'read-scheduled-task', 'scheduled-task-runs'];
+      if (agentDocsAllowed(scope.source, 'write')) operations.push('create-tab', 'update-tab-controls', 'switch-tab-environment', 'send-message', 'delete-tab', 'stop-child-turn', 'open-batch', 'seal-batch', 'write-knowledge', 'write-scheduled-task');
+      return { version: '1.18.0', source_tab_id: scope.source.id, parent_tab_id: scope.source.parent_session_id ?? null, project_id: scope.projectId,
         user: { id: user?.id, display_name: user?.display_name || user?.username }, operations, limits: { ...LIMITS, tab_memory: tabMemoryLimits } };
     });
 
@@ -730,7 +776,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
     });
 
     scoped.get<{ Params: { id: string } }>('/tabs/:id/controls', async (req, reply) => {
-      const scope = readScope(req), target = ownedTab(scope, req.params.id, true);
+      const scope = readScope(req), target = accessibleOwnedTab(scope.userId, req.params.id, true);
       if (!target) return reply.code(404).send({ error: '找不到标签页' });
       const capabilities = agentForSession(target).descriptor.capabilities;
       const binding = { tab_id: target.id, parent_tab_id: target.parent_session_id ?? null, ...sourceExecution(target) };
@@ -739,12 +785,12 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       if (!native || !supported.model) return { ...binding, supported, can_update: false, loaded: false,
         execution: null, pending_execution: null, pending_status: null, models: [] };
       const data: SessionControls = await platformApi(app, scope.userId, 'GET', `/api/sessions/${encodeURIComponent(target.id)}/controls`);
-      const current = ownedTab(scope, target.id, true);
+      const current = accessibleOwnedTab(scope.userId, target.id, true);
       if (!current || nativeConversationId(current) !== native || current.agent_environment_id !== target.agent_environment_id)
         return reply.code(409).send({ error: '标签页已切换对话或账号，请重新读取' });
       const models = inPlaceModelChoices(data);
       return { ...binding, supported, loaded: data.loaded, execution: executionSelection(data),
-        can_update: canUpdateControls(scope, current) && data.can_edit && models.length > 0,
+        can_update: canControlTab(scope, current) && data.can_edit && models.length > 0,
         pending_execution: data.pending ? executionSelection(data.pending) : null, pending_status: data.pending_status,
         models: models.map(model => ({
           model_id: model.model, reasoning_efforts: supported.reasoning_effort ? model.efforts.map(effort => effort.value) : [],
@@ -760,9 +806,9 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
         return reply.code(400).send({ error: '无效的标签页设置请求' });
       const scope = readScope(req), id = req.params.id, input = { ...parsed.data, tab_id: id };
       return mutate(scope, 'update-tab-controls', input, async () => {
-        const target = ownedTab(scope, id);
+        const target = accessibleOwnedTab(scope.userId, id);
         const rejected = (reason: string) => ({ tab_id: id, status: 'rejected', reason });
-        if (!target || !canUpdateControls(scope, target)) return rejected('仅可修改当前标签页创建且有权控制的活动子标签页');
+        if (!target || !canControlTab(scope, target)) return rejected('仅可修改自己有权控制的活动标签页');
         const native = nativeConversationId(target);
         if (!native) return rejected('子标签页尚未连接原生会话');
         recordResult(scope, input.request_id, { tab_id: id });
@@ -775,6 +821,63 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
         } catch (error) {
           if (error instanceof PlatformApiError && error.statusCode === 422)
             return { tab_id: id, status: 'unsupported', reason: error.message };
+          if (error instanceof PlatformApiError && error.statusCode < 500) return rejected(error.message);
+          throw error;
+        }
+      });
+    });
+
+    scoped.get<{ Params: { id: string } }>('/tabs/:id/environments', async (req, reply) => {
+      const query = z.strictObject({ environment_id: environmentId.optional() }).safeParse(req.query);
+      if (!query.success) return reply.code(400).send({ error: '无效的环境标识' });
+      const scope = readScope(req), target = accessibleOwnedTab(scope.userId, req.params.id);
+      if (!target || target.cli_type !== 'codex') return reply.code(404).send({ error: '找不到可访问的 Codex 标签页' });
+      const path = `/api/sessions/${encodeURIComponent(target.id)}/environments`;
+      const native = nativeConversationId(target);
+      const binding = target.agent_environment_id;
+      const read = async (url: string) => platformApi(app, scope.userId, 'GET', url);
+      try {
+        const { current, environments } = await read(path) as { current: string;
+          environments: Array<{ id: string; name: string; kind: string; enabled: boolean; can_control: boolean }> };
+        const { environment_id } = query.data;
+        if (environment_id && !environments.some(item => item.id === environment_id && item.enabled && item.can_control))
+          return reply.code(403).send({ error: '无权控制目标账号或账号已停用' });
+        const models = environment_id ? (await read(`${path}/${encodeURIComponent(environment_id)}/models`)).models : undefined;
+        const latest = accessibleOwnedTab(scope.userId, target.id);
+        if (!latest || nativeConversationId(latest) !== native || latest.agent_environment_id !== binding)
+          return reply.code(409).send({ error: '标签页已切换对话或账号，请重新读取' });
+        return { tab_id: target.id, current, native_id: native, can_switch: !!native && canControlTab(scope, latest),
+          environments: environments.map(({ id, name, kind, enabled, can_control }) => ({ id, name, kind, enabled, can_control })),
+          ...(models ? { environment_id, models } : {}) };
+      } catch (error) {
+        if (error instanceof PlatformApiError && error.statusCode < 500)
+          return reply.code(error.statusCode).send({ error: error.message });
+        throw error;
+      }
+    });
+
+    scoped.post<{ Params: { id: string } }>('/tabs/:id/environments', async (req, reply) => {
+      const parsed = switchTabEnvironment.safeParse(req.body);
+      if (!parsed.success || !tabId.safeParse(req.params.id).success)
+        return reply.code(400).send({ error: '无效的 Codex 换号请求' });
+      const scope = readScope(req), id = req.params.id, input = { ...parsed.data, tab_id: id };
+      return mutate(scope, 'switch-tab-environment', input, async () => {
+        const target = accessibleOwnedTab(scope.userId, id);
+        const rejected = (reason: string) => ({ tab_id: id, status: 'rejected', reason });
+        if (!target || target.cli_type !== 'codex' || !canControlTab(scope, target))
+          return rejected('仅可切换自己有权控制的活动 Codex 标签页');
+        const { request_id, tab_id, ...selection } = input;
+        const current = sourceExecution(target).environment_id;
+        if (nativeConversationId(target) !== selection.expected_native_id)
+          return rejected('原生会话已变化，请重新读取');
+        if (current === selection.environment_id)
+          return { tab_id, status: 'unchanged', environment_id: current };
+        recordResult(scope, request_id, { tab_id });
+        try {
+          const result = await platformApi(app, scope.userId, 'POST', `/api/sessions/${encodeURIComponent(id)}/environment`, selection);
+          return { tab_id, status: 'applied', ...sourceExecution(result.session),
+            native_id: nativeConversationId(result.session), history_id: result.history_id };
+        } catch (error) {
           if (error instanceof PlatformApiError && error.statusCode < 500) return rejected(error.message);
           throw error;
         }

@@ -13,8 +13,12 @@ import { authHook, createSession, createUser, sessionCookieName, setProjectToolA
 import { getDb } from '../src/db/index.js';
 import { agentDocsRoutes } from '../src/routes/agent-docs.js';
 import { agentRoutes } from '../src/routes/agent.js';
+import { codexEnvironmentRoutes } from '../src/routes/codex-environments.js';
+import { saveCodexEnvironment } from '../src/services/agents/codex/environments.js';
+import * as environmentTransfer from '../src/services/agents/codex/environment-transfer.js';
 import { sessionRoutes } from '../src/routes/sessions.js';
 import { notificationRoutes } from '../src/routes/notifications.js';
+import { settingsRoutes } from '../src/routes/settings.js';
 import { skillsRoutes } from '../src/routes/skills.js';
 import { sharedKnowledgeRoutes } from '../src/routes/shared-knowledge.js';
 import { config } from '../src/config.js';
@@ -82,12 +86,15 @@ async function testApp() {
   app.addHook('onRequest', authHook);
   await app.register(agentRoutes, { prefix: '/api' });
   await app.register(sessionRoutes, { prefix: '/api' });
+  await app.register(codexEnvironmentRoutes, { prefix: '/api' });
   await app.register(agentDocsRoutes, { prefix: '/api' });
   await app.register(skillsRoutes, { prefix: '/api' });
   await app.register(sharedKnowledgeRoutes, { prefix: '/api' });
   await app.register(projectRoutes, { prefix: '/api' });
   await app.register(scheduledTaskRoutes, { prefix: '/api' });
   await app.register(userRoutes, { prefix: '/api' });
+  await app.register(settingsRoutes, { prefix: '/api' });
+  app.get('/api/projects/static-fixture', async () => ({ private_fixture: true }));
   return app.ready();
 }
 
@@ -874,6 +881,45 @@ it('finds the intended API from a task and reads only the selected definition', 
   expect((await app.inject({ url: '/api/projects', headers })).statusCode).toBe(401);
 });
 
+it('calls published JSON routes as the tab owner and applies the same role and route checks', async () => {
+  const headers = header('dev-one');
+  const invoke = (payload: object) => app.inject({ method: 'POST', url: base + '/invoke', headers, payload });
+  const get = { endpoint_id: 'GET /api/settings' };
+  const put = { endpoint_id: 'PUT /api/settings', request_id: 'change-font', body: { settings: { app_font_family: 'Fixture Font' } } };
+  expect((await app.inject({ url: base + '/apis', headers, query: { endpoint_id: put.endpoint_id } })).json())
+    .toMatchObject({ endpoint: { invoke: true } });
+  const applied = await invoke(put);
+  expect(applied.json()).toMatchObject({ state: 'settled', result: { status: 'responded' } });
+  expect((await invoke(put)).json()).toEqual(applied.json());
+  expect((await invoke({ ...put, body: { settings: { app_font_family: 'Another Font' } } })).statusCode).toBe(409);
+  expect((await invoke(get)).json()).toMatchObject({ data: { settings: { app_font_family: 'Fixture Font' } } });
+  expect((await invoke({ endpoint_id: 'GET /api/projects/:id', path_params: { id: 'p' } })).json())
+    .toMatchObject({ data: { project: { id: 'p' } } });
+  expect((await invoke({ endpoint_id: 'GET /api/projects/:id', path_params: { id: '..' } })).statusCode).toBe(400);
+  expect((await invoke({ endpoint_id: 'GET /api/projects/:id', path_params: { id: 'static-fixture' } })).statusCode).toBe(404);
+  expect((await invoke({ endpoint_id: 'POST /api/agent-docs/invoke' })).statusCode).toBe(422);
+  expect((await invoke({ endpoint_id: 'POST /api/auth/api-keys' })).statusCode).toBe(404);
+
+  const address = await app.listen({ host: '127.0.0.1', port: 0 });
+  const client = fileURLToPath(new URL('../src/data/agent-skills/agent-docs/scripts/platform_api.py', import.meta.url));
+  const env = { ...process.env, AGENT_MANAGER_COLLABORATION_URL: address + base,
+    AGENT_MANAGER_COLLABORATION_SESSION: headers.authorization.slice('Bearer '.length) };
+  const fromPython = await new Promise<string>((resolve, reject) => {
+    const call = execFile('python3', [client, 'call-api'], { env, timeout: 5000 }, (error, stdout) => error ? reject(error) : resolve(stdout));
+    call.stdin?.end(JSON.stringify(get));
+  });
+  expect(JSON.parse(fromPython)).toMatchObject({ data: { settings: { app_font_family: 'Fixture Font' } } });
+
+  setProjectToolAccess({ projectId: 'p', userId: owner, canSession: true, canTerminal: false, sessionClients: ['claude'], grantedBy: owner });
+  getDb().prepare("UPDATE users SET role='member' WHERE id=?").run(owner);
+  getDb().prepare("INSERT INTO rbac_roles(id,name) VALUES ('delegated-reader','Delegated reader')").run();
+  setRoleGrants('delegated-reader', { agent_api: 'read', settings: 'write' });
+  setUserRoles(owner, ['delegated-reader']);
+  expect((await invoke(get)).statusCode).toBe(200);
+  expect((await invoke({ ...put, request_id: 'denied' })).statusCode).toBe(403);
+  expect((await invoke({ endpoint_id: 'GET /api/users' })).statusCode).toBe(404);
+});
+
 it('filters search and details by current role grants, including changes after launch', async () => {
   const url = base + '/apis';
   const headers = header('dev-one');
@@ -1053,7 +1099,7 @@ it('discovers, dispatches and replies across entitled projects and rechecks targ
   } finally { await clients.close(); }
 });
 
-it('lists only the caller’s direct children and bounds in-place settings to those children', async () => {
+it('lists only direct children and denies controls for another owner', async () => {
   getDb().prepare("UPDATE sessions SET parent_session_id='dev-one' WHERE id IN ('test','different-owner','different-project')").run();
   const headers = header('dev-one');
   const children = (await app.inject({ url: base + '/tabs?children=true', headers })).json();
@@ -1062,10 +1108,8 @@ it('lists only the caller’s direct children and bounds in-place settings to th
   const update = (id: string, payload: object, auth = headers) =>
     app.inject({ method: 'POST', url: base + '/tabs/' + id + '/controls', headers: auth, payload });
   const controls = vi.spyOn(getAgent('claude').controls, 'apply');
-  for (const id of ['dev-one', 'dev-two', 'different-owner', 'different-project']) {
-    expect((await update(id, { request_id: id, execution: { model_id: 'haiku' } })).json())
-      .toMatchObject({ result: { status: 'rejected' } });
-  }
+  expect((await update('different-owner', { request_id: 'other-owner', execution: { model_id: 'haiku' } })).json())
+    .toMatchObject({ result: { status: 'rejected' } });
   const read = await app.inject({ url: base + '/tabs/test/controls', headers });
   expect(read.json()).toMatchObject({
     supported: { model: true, reasoning_effort: false, service_tier: false },
@@ -1077,21 +1121,72 @@ it('lists only the caller’s direct children and bounds in-place settings to th
   expect(controls).not.toHaveBeenCalled();
 });
 
-it('changes the Claude child model using its existing native session', async () => {
-  const fixture = manager.getSession('test')!;
-  getDb().prepare("UPDATE sessions SET parent_session_id='dev-one' WHERE id='test'").run();
+it.each([['dev-one','dev-one'], ['dev-one','test'], ['dev-one','different-project']])('changes a Claude model from %s to %s using the existing native session', async (source, target) => {
+  const fixture = manager.getSession(target)!;
   const project = getDb().prepare('SELECT path FROM projects WHERE id=?').get(fixture.project_id) as {path: string};
   const runtime = ensureClaudeRuntime(native, project.path, undefined, {model:'opus',effort:''});
   try {
-    const headers = header('dev-one'), url = base + '/tabs/test/controls';
+    const headers = header(source), url = base + '/tabs/' + target + '/controls';
+    expect((await app.inject({url,headers})).json()).toMatchObject({can_update:true});
     const update = await app.inject({method:'POST',url,headers,payload:{request_id:'claude-model',execution:{model_id:'haiku'}}});
-    expect(update.json()).toMatchObject({result:{tab_id:'test',status:'applied',execution:{
+    expect(update.json()).toMatchObject({result:{tab_id:target,status:'applied',execution:{
       model_id:'haiku',reasoning_effort:null,service_tier:null,
     }}});
     expect((await app.inject({url,headers})).json()).toMatchObject({loaded:true,execution:{model_id:'haiku'}});
     expect(runtime.selectedModel()).toBe('haiku');
-    expect(manager.getSession('test')).toMatchObject({native_session_id:native,status:'running'});
+    expect(manager.getSession(target)).toMatchObject({native_session_id:native,status:'running'});
   } finally { releaseClaudeRuntime(native); }
+});
+
+it('discovers and switches an owned Codex tab through Python and MCP without a platform API key', async () => {
+  tab('codex-other-owner', other, 'p', 'codex');
+  const target = await saveCodexEnvironment({ name: 'Target account', allowed_user_ids: [owner],
+    connection: { username: 'fixture', port: 22, codexCommand: 'codex' } });
+  const models = [{ model: 'test-model', name: 'Test model', description: 'Fixture', provider: 'openai',
+    efforts: [{ value: 'high', description: 'High' }], defaultEffort: 'high' }];
+  const readModels = vi.spyOn(codexControls, 'readEngineModelsForEnvironment').mockResolvedValue(models);
+  const transfer = vi.spyOn(environmentTransfer, 'transferCodexEnvironment').mockImplementation(async (id, userId, envId) => {
+    expect(userId).toBe(owner);
+    getDb().prepare('UPDATE sessions SET agent_environment_id=?,native_session_id=? WHERE id=?').run(envId, 'new-native', id);
+    return { ok: true, history_id: 'copied-history' };
+  });
+  const address = await app.listen({ host: '127.0.0.1', port: 0 });
+  const clients = mcpClients(address);
+  try {
+    const headers = header('dev-one');
+    const client = fileURLToPath(new URL('../src/data/agent-skills/agent-docs/scripts/platform_api.py', import.meta.url));
+    const env = { ...process.env, AGENT_MANAGER_COLLABORATION_URL: address + base,
+      AGENT_MANAGER_COLLABORATION_SESSION: headers.authorization.slice('Bearer '.length) };
+    const run = async (...args: string[]) => JSON.parse((await promisify(execFile)('python3', [client, ...args], { env, timeout: 5000 })).stdout);
+    const discovery = await run('search-api', '切换 Codex 账号', '--method', 'POST', '--limit', '1');
+    expect(discovery.endpoints).toMatchObject([{ endpoint_id: 'POST /api/agent-docs/tabs/:id/environments', access: 'tab' }]);
+    const options = await run('tab-environments', '--environment-id=' + target.id, '--', 'dev-two');
+    expect(options).toMatchObject({ current: 'native', native_id: native, can_switch: true, models,
+      environments: expect.arrayContaining([{ id: target.id, name: target.name, kind: 'account', enabled: true, can_control: true }]) });
+    expect(readModels).toHaveBeenCalledWith(target.id, true);
+
+    const payload = { request_id: 'transfer', environment_id: target.id, expected_native_id: native, model: 'test-model', effort: 'high' };
+    const attempt = (id: string, body: object) => app.inject({ method: 'POST', url: base + '/tabs/' + id + '/environments', headers, payload: body });
+    expect((await attempt('codex-other-owner', { ...payload, request_id: 'foreign' })).json()).toMatchObject({ result: { status: 'rejected' } });
+    expect((await attempt('dev-two', { ...payload, request_id: 'stale', expected_native_id: 'stale' })).json()).toMatchObject({ result: { status: 'rejected' } });
+    transfer.mockResolvedValueOnce({ ok: false, error: '原会话尚未结束' });
+    expect((await attempt('dev-two', { ...payload, request_id: 'busy' })).json()).toMatchObject({ result: { status: 'rejected', reason: expect.stringContaining('原会话尚未结束') } });
+    expect(manager.getSession('dev-two')?.native_session_id).toBe(native);
+
+    const receipt = await run('switch-tab-environment', '--request-id=transfer', '--environment-id=' + target.id,
+      '--expected-native-id=' + native, '--model=test-model', '--effort=high', '--', 'dev-two');
+    expect(receipt).toMatchObject({ state: 'settled', result: { status: 'applied', environment_id: target.id, native_id: 'new-native', history_id: 'copied-history' } });
+    expect((await attempt('dev-two', payload)).json()).toEqual(receipt);
+    expect(transfer).toHaveBeenCalledTimes(2);
+    expect(transfer).toHaveBeenLastCalledWith('dev-two', owner, target.id, expect.objectContaining({ model: 'test-model', effort: 'high' }), native);
+
+    const mcp = await clients.connect('dev-one');
+    const call = (action: string, fields: Record<string, unknown>) => mcp.callTool({ name: 'agents', arguments: { action, ...fields } });
+    expect((await call('environments', { tab_id: 'dev-two' })).structuredContent)
+      .toMatchObject({ current: target.id, native_id: 'new-native' });
+    expect((await call('switch_environment', { ...payload, tab_id: 'dev-two' })).structuredContent).toEqual(receipt);
+    expect(transfer).toHaveBeenCalledTimes(2);
+  } finally { await clients.close(); }
 });
 
 it('requires collaboration write permission to edit an owned child', async () => {

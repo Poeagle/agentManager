@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import type { FastifyInstance } from 'fastify';
 
 export const platformApiExtras = [
@@ -9,6 +10,10 @@ export const platformApiExtras = [
   { method: 'GET', path: '/api/users', category: 'Access control', description: 'List platform users; users read permission required.', keywords: ['查看平台用户列表', '用户管理'] },
   { method: 'GET', path: '/api/rbac/roles', category: 'Access control', description: 'List platform roles; roles read permission required.', keywords: ['查看角色列表', '角色与权限'] },
 ];
+
+export const documentedCommandRestriction = 'Requires a documented command tool; query the endpoint definition';
+
+export const platformInvocationRoute = new AsyncLocalStorage<string | undefined>();
 
 export interface RegisteredPlatformApi {
   endpoint_id: string; method: string; path: string; description: string;
@@ -24,6 +29,11 @@ declare module 'fastify' {
 export function installPlatformApiRegistry(app: FastifyInstance): void {
   const registry = new Map<string, RegisteredPlatformApi>();
   app.decorate('platformAiApiRegistry', registry);
+  app.addHook('onRequest', async (request, reply) => {
+    const expected = platformInvocationRoute.getStore();
+    if (expected && expected !== `${request.method} ${request.routeOptions.url}`)
+      return reply.code(404).send({ error: '请求没有匹配目录接口' });
+  });
   app.addHook('onRoute', route => {
     if (!route.url.startsWith('/api/')) return;
     const methods = Array.isArray(route.method) ? route.method : [route.method];
@@ -39,7 +49,7 @@ export function installPlatformApiRegistry(app: FastifyInstance): void {
       else if (/^\/api\/platform-ai\/(?:config|channels|bindings|notification-targets|callbacks|messages|attachments)/.test(path)) restriction = 'AI/channel credentials, identity bindings and ingress are managed directly in the platform';
       else if (/^\/api\/platform-ai\/(?:conversations|tools)/.test(path)) restriction = 'Use conversation context or platform_capabilities to avoid recursive requests';
       else if (/\/files\/(?:upload|preview|export)$/.test(path) || /\/sessions\/.*\/(?:paste-image|paste-file)$/.test(path)) restriction = 'Binary transfer or preview endpoint requires a dedicated client';
-      else if (method !== 'GET') restriction = 'Requires a documented command tool; query the endpoint definition';
+      else if (method !== 'GET') restriction = documentedCommandRestriction;
       registry.set(`${method} ${path}`, {
         endpoint_id: `${method} ${path}`, method, path,
         description: route.schema?.description || `Platform API: ${method} ${path}`,

@@ -229,11 +229,13 @@ export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
    return {...result,...result.ok?{models:await readEngineModelsForEnvironment(req.params.environment)}:{}};
   }catch(e){return reply.code(errorStatus(e)).send({error:e instanceof Error?e.message:'预检失败'});}
  });
- app.post<{Params:{id:string};Body:{environment_id:string;model:string;effort:string;provider?:string}}>('/sessions/:id/environment',async(req,reply)=>{
+ app.post<{Params:{id:string};Body:{environment_id:string;model:string;effort:string;provider?:string;expected_native_id?:string}}>('/sessions/:id/environment',async(req,reply)=>{
   if(!requirePermission(req,reply,'agent_api','write'))return;
   const session=own(req.params.id,req.user!.id);if(!session)return reply.code(404).send({error:'Session not found'});
   const p=req.body;if(!p||typeof p.environment_id!=='string'||typeof p.model!=='string'||typeof p.effort!=='string'||p.model.length>200||p.effort.length>30||p.provider!==undefined&&typeof p.provider!=='string')return reply.code(400).send({error:'请选择环境、模型和推理强度'});
   if(!/^[a-z][a-z0-9_.-]{0,63}(?::[a-z0-9][a-z0-9_.-]{0,63})?$/.test(p.environment_id)||p.environment_id!==p.environment_id.trim()||p.model!==p.model.trim()||/[\x00-\x1f\x7f]/.test(p.model))return reply.code(400).send({error:'Provider 或模型格式无效'});
+  if(p.expected_native_id!==undefined&&(session.cli_type!=='codex'||typeof p.expected_native_id!=='string'||!p.expected_native_id||p.expected_native_id.length>2048))
+   return reply.code(400).send({error:'无效的原生会话标识'});
   try{
    if(session.cli_type==='claude'){
     const {readAgentRuntime}=await import('../services/agents/session.js');
@@ -252,7 +254,7 @@ export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
     if(!result.ok)return reply.code(409).send({error:result.error});
     return {...result,session:getSession(req.params.id)};
    }
-   const result=await transferCodexEnvironment(req.params.id,req.user!.id,p.environment_id,p);if(!result.ok)return reply.code(409).send({error:result.error});return {...result,session:getSession(req.params.id)};
+   const result=await transferCodexEnvironment(req.params.id,req.user!.id,p.environment_id,p,p.expected_native_id);if(!result.ok)return reply.code(p.expected_native_id&&result.submission==='unknown'?503:409).send({error:result.error});return {...result,session:getSession(req.params.id)};
   }
   catch(e){return reply.code(errorStatus(e)).send({error:e instanceof Error?e.message:'环境切换失败，原会话已保留'});}
  });

@@ -6,12 +6,12 @@
 - 子标签页以标准速度执行。提供速度档位时，显式使用 `service_tier: "default"` 关闭 Fast。创建者的模型、推理强度或速度设置超出派工上限时，显式指定合规配置。
 - 尽量复用已有子标签页。新建和复用都在派工前核对配置。同一 Provider 或账号找不到确认符合要求的配置时，报告受阻。
 
-## 已有子标签页
+## 修改已有标签页的模型
 
-用 `tab-controls` 查询目标当前绑定的模型目录和执行设置。先从 `list-tabs --children` 确认目标。响应里的 `can_update` 标明当前标签页能否修改该直属子标签页，`supported` 标明可修改的参数。比较 `execution` 与 `pending_execution` 可以区分现有设置和待应用设置。
+用 `tab-controls` 查询目标当前绑定的模型目录和执行设置。从 `list-tabs` 确认目标，当前标签页直接用 `capabilities` 返回的 `source_tab_id`。响应里的 `can_update` 标明是否可修改，`supported` 标明可修改的参数。比较 `execution` 与 `pending_execution` 可以区分现有设置和待应用设置。
 
 ```sh
-python3 scripts/platform_api.py list-tabs --children
+python3 scripts/platform_api.py list-tabs
 python3 scripts/platform_api.py tab-controls -- "$target_tab_id"
 # 确认目标目录支持此组合后，按派工上限原地更新。
 python3 scripts/platform_api.py update-tab-controls --request-id="$request_id" \
@@ -21,9 +21,27 @@ python3 scripts/platform_api.py update-tab-controls --request-id="$request_id" \
 - `--model-id`、`--reasoning-effort`、`--service-tier` 可单独或组合提交。复用时发现当前配置或将应用的配置超出上限，先调整，再用 `tab-controls` 核对生效的设置后派工。
 - 省略参数时沿用原设置。换模型时，在 Agent 支持的字段中显式指定合规的推理强度和标准速度档位，避免新模型的默认设置超出上限。Agent 类型、账号、Provider、标签 ID、原生会话和历史都保留。
 - `applied` 表示运行时已接受设置，后续模型请求使用新设置，已发出的模型请求继续运行。Claude Harness 在下一次 SDK 查询启动时使用新模型。`saved` 表示等待恢复时应用，`submitted` 表示等待原生确认。用 `tab-controls` 查看最新设置。`unsupported` 表示该 Agent 无此能力，`rejected` 带具体原因，`unknown` 时查询原操作和当前设置。结果待确认时保留原会话，也保留原请求 ID。
-- 一次修改多个子标签时，逐个查询，每个目标使用独立请求 ID，并汇总实际回执。先核对设置，再按用户要求继续派单。
+- 一次修改多个标签时，逐个查询，每个目标使用独立请求 ID，并汇总实际回执。先核对设置，再按用户要求继续派单。
 
 HTTP 接口是 `GET /tabs/{tab_id}/controls` 和 `POST /tabs/{tab_id}/controls`。写请求包含 `request_id` 和 `execution`，后者接受 `model_id`、`reasoning_effort` 和 `service_tier`。回执与权限范围详见 [平台身份与 API](access.md)。
+
+## 切换已有 Codex 标签页的账号
+
+用当前标签页凭据列出用户有权访问的标签页。对批量任务逐页读取 `list`，根据各标签页的当前环境 ID 筛选源账号。解析目标账号时使用环境的显示名称找到唯一匹配的 `id`，只选启用且 `can_control: true` 的账号。按用户要求跳过正在运行的标签页。服务端会在迁移前和切换绑定前再次确认原生会话空闲。
+
+1. 用 `agents.environments` 传 `tab_id`，读取当前账号 `current`、原生会话 `native_id` 和可选账号。传目标 `environment_id` 再读，取得该账号的模型选项。缺少写权限或原生绑定时，`can_switch` 为 false。
+2. 用 `agents.switch_environment` 传 `tab_id`、独立的 `request_id`、目标 `environment_id`、刚读取的 `native_id` 作为 `expected_native_id`，以及目标支持的 `model`、`effort` 和可选 `provider`。尽可能保留原有模型与推理强度。平台复制并验证原生历史后，再把目标对话绑定到同一标签页。
+3. 按回执逐个核对。 `applied` 后再读当前绑定，`unchanged` 表示已绑定目标账号，`rejected` 表示本次切换被拒绝并带原因。返回 `unknown` 或超时时，查原操作和当前绑定，再决定下一步。
+
+Python 备用命令如下。凭据由平台提供。
+
+```sh
+python3 scripts/platform_api.py tab-environments -- "$target_tab_id"
+python3 scripts/platform_api.py tab-environments --environment-id="$target_environment_id" -- "$target_tab_id"
+python3 scripts/platform_api.py switch-tab-environment --request-id="$request_id" \
+  --environment-id="$target_environment_id" --expected-native-id="$native_id" \
+  --model="$model" --effort="$effort" -- "$target_tab_id"
+```
 
 ## 新建子标签页
 

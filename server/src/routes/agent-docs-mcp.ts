@@ -76,9 +76,9 @@ const scheduledTasks = z.strictObject({
   task: scheduledTaskFields.optional().describe('For create, supply name, prompt, schedule_kind, schedule_value and timezone. For update, supply only changes, including enabled to pause or resume.'),
 });
 
-const { create, deleteTab, send, stopChildTurn, batchTimeout } = collaborationInputs;
+const { create, deleteTab, send, stopChildTurn, switchTabEnvironment, batchTimeout } = collaborationInputs;
 const agents = z.strictObject({
-  action: z.enum(['whoami', 'list', 'read', 'execution_options', 'controls', 'update_controls', 'create',
+  action: z.enum(['whoami', 'list', 'read', 'execution_options', 'controls', 'update_controls', 'environments', 'switch_environment', 'create',
     'send', 'reply', 'inbox', 'read_message', 'stop', 'close', 'operation', 'open_batch', 'read_batch', 'seal_batch'])
     .describe('list finds tabs and read requires tab_id. send uses target_tab_ids. reply uses reply_to. operation looks up a write receipt.'),
   request_id: create.shape.request_id.optional().describe('Required for writes and operation lookup. Keep it stable on retry.'),
@@ -86,10 +86,15 @@ const agents = z.strictObject({
   children: z.boolean().optional().describe('List only this tab’s direct children. Use before dispatching work.'),
   include_ended: z.boolean().optional().describe('Include ended tabs in list.'),
   project_id: tabId.optional().describe('Optional filter for list. Only projects accessible to the current user are listed.'),
-  tab_id: tabId.optional().describe('ID from list for read, controls, update_controls, stop or close.'),
+  tab_id: tabId.optional().describe('ID from list, or source_tab_id when targeting the current tab.'),
   agent_id: create.shape.execution.unwrap().shape.agent_id.describe('Agent filter for execution_options.'),
   include_quota: z.boolean().optional().describe('Include available quota in execution_options.'),
   execution: create.shape.execution.describe('Optional at creation. For update_controls, set model_id, reasoning_effort or service_tier.'),
+  environment_id: switchTabEnvironment.shape.environment_id.optional().describe('Target environment. With environments, also return its model choices.'),
+  expected_native_id: switchTabEnvironment.shape.expected_native_id.optional().describe('Native ID returned by environments. Required for switch_environment.'),
+  model: switchTabEnvironment.shape.model.optional().describe('Target model for switch_environment.'),
+  effort: switchTabEnvironment.shape.effort.optional().describe('Target reasoning effort for switch_environment.'),
+  provider: switchTabEnvironment.shape.provider.describe('Optional model Provider for switch_environment.'),
   name: create.shape.name.optional().describe('Required name for a new child tab.'),
   initial_message: create.shape.initial_message.describe('Optional first task for create. Required to create in a batch.'),
   target_tab_ids: send.shape.target_tab_ids.describe('Use with send to dispatch or reuse existing tabs.'),
@@ -186,6 +191,10 @@ function agentsAction(call: TabApi, input: z.infer<typeof agents>) {
     case 'execution_options': return read('/execution-options', { agent_id: input.agent_id, include_quota: input.include_quota });
     case 'controls': return tab_id ? read(`/tabs/${tab_id}/controls`) : invalid('需要 tab_id');
     case 'update_controls': return tab_id ? write(`/tabs/${tab_id}/controls`, { execution }) : invalid('需要 tab_id');
+    case 'environments': return tab_id ? read(`/tabs/${tab_id}/environments`, { environment_id: input.environment_id }) : invalid('需要 tab_id');
+    case 'switch_environment':
+      return tab_id ? write(`/tabs/${tab_id}/environments`, { environment_id: input.environment_id,
+        expected_native_id: input.expected_native_id, model: input.model, effort: input.effort, provider: input.provider }) : invalid('需要 tab_id');
     case 'create': return write('/tabs', { name: input.name, initial_message: input.initial_message, execution, batch_id, retain_child_tab_ids });
     case 'send':
       if (input.reply_to || !input.target_tab_ids) return invalid('派工需要 target_tab_ids，回传请用 reply');

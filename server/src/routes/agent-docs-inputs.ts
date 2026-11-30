@@ -27,6 +27,15 @@ const updateTabControls = z.object({
   request_id: tabId,
   execution: executionSettingsPatch,
 }).strict();
+export const environmentId = z.string().regex(/^[a-z][a-z0-9_.-]{0,63}(?::[a-z0-9][a-z0-9_.-]{0,63})?$/);
+const switchTabEnvironment = z.strictObject({
+  request_id: tabId,
+  environment_id: environmentId,
+  expected_native_id: z.string().min(1).max(2048),
+  model: z.string().min(1).max(200),
+  effort: z.string().max(30),
+  provider: z.string().min(1).max(160).optional(),
+});
 const deleteTab = z.object({
   request_id: tabId,
   delete_history: z.boolean().default(false),
@@ -56,7 +65,15 @@ const openBatch = z.object({
 }).strict();
 const sealBatch = z.object({ request_id: tabId }).strict();
 
-export const collaborationInputs = { create, updateTabControls, deleteTab, stopChildTurn, send, openBatch, sealBatch, batchTimeout };
+export const collaborationInputs = { create, updateTabControls, switchTabEnvironment, deleteTab, stopChildTurn, send, openBatch, sealBatch, batchTimeout };
+
+export const platformInvocation = z.strictObject({
+  endpoint_id: z.string().min(1).max(160),
+  request_id: tabId.optional(),
+  path_params: z.record(z.string(), z.string().min(1).max(512)).optional(),
+  query: z.record(z.string(), z.string().max(4096)).optional(),
+  body: z.record(z.string(), z.unknown()).nullable().optional(),
+});
 
 export const searchTextOrEmpty = z.string().trim().max(160);
 export const searchText = searchTextOrEmpty.min(1);

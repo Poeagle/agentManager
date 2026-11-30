@@ -1,5 +1,7 @@
 import {tabFileAlias,tabFileDirectory} from '../../tab-storage.js';
 import {getDb} from '../../../db/index.js';
+import {userCanUseSessionTool} from '../../../auth.js';
+import {userHasPermission} from '../../rbac.js';
 import {assertEnvironmentUse,canControlEnvironment,environmentAccessChanged} from '../environment-access.js';
 import {getSession,newSessionConversation} from '../../session-manager.js';
 import {nativeConversationId} from '../../session-identity.js';
@@ -13,6 +15,8 @@ import {findCodexRollout} from '../../prompt-context.js';
 import {checkAccountProject,checkAccountAttachments} from './account-transport.js';
 import {readEngineModelsForEnvironment} from './controls.js';
 import type {ModelPreference} from '../types.js';
+import {agentForSession} from '../index.js';
+import {sessionAgentContext} from '../session.js';
 import {recordUsageImports,recordUsageFork} from './usage-provenance.js';
 
 async function turnIds(request:(method:string,params:unknown)=>Promise<any>,threadId:string):Promise<string[]>{
@@ -31,18 +35,27 @@ async function turnIds(request:(method:string,params:unknown)=>Promise<any>,thre
 /** Fork the full native rollout, never seed a lossy user/assistant summary.
  * The existing tab lifecycle supplies serialization, history snapshots and
  * rollback; a failed target is never made the active binding. */
-export async function transferCodexEnvironment(sessionId:string,userId:string,targetId:string,preference:ModelPreference) {
+export async function transferCodexEnvironment(sessionId:string,userId:string,targetId:string,preference:ModelPreference,expectedNativeId?:string) {
  const original=getSession(sessionId);
  if(!original||original.cli_type!=='codex'||original.created_by_user_id!==userId)throw Object.assign(Error('只能切换自己创建的 Codex 标签页'),{statusCode:403});
  const sourceId=sessionEnvironmentId(original);assertEnvironmentUse('codex',sourceId,userId);assertEnvironmentUse('codex',targetId,userId);
  if(!canControlEnvironment(targetId,userId))throw Object.assign(Error('该环境尚未授予你会话控制权限'),{statusCode:403});
  const native=nativeConversationId(original);if(!native)throw Object.assign(Error('会话尚未绑定 Codex，请先恢复会话'),{statusCode:409});
+ if(expectedNativeId!==undefined&&expectedNativeId!==native)throw Object.assign(Error('原生会话已变化，请重新读取'),{statusCode:409});
+ const verifySource=expectedNativeId===undefined?undefined:async()=>{
+  if(!userHasPermission(userId,'agent_api','write')||!userCanUseSessionTool(userId,sessionId,'codex','session')||
+    !canControlEnvironment(targetId,userId)||!getCodexEnvironment(targetId).enabled)throw Error('会话或目标账号权限已变化');
+  const adapter=agentForSession(original);
+  const context=sessionAgentContext(original,{sharedAccess:true});
+  if(await adapter.input.hasQueuedFollowUp?.(context))throw Error('原会话有待处理消息，请等待处理完成后切换');
+ };
  const target=getCodexEnvironment(targetId);let fresh:string|undefined;
  let paged:Awaited<ReturnType<typeof preparePagedHistory>>|undefined;
  const targetEngine=await engineForEnvironment(targetId);
  const result=await newSessionConversation(sessionId,undefined,{environmentId:targetId,copiesHistory:true,prepare:async context=>{
   const assertAccess=()=>{assertEnvironmentUse('codex',sourceId,userId);assertEnvironmentUse('codex',targetId,userId);};assertAccess();
   const sourceEngine=await engineForThread(native);
+  await verifySource?.();
   // Keep one source connection alive while preparing the target. A persisted
   // thread may be unloaded when its last terminal disconnected.
   return runInCodexEngine(sourceEngine,()=>withCodexConnection(async sourceRequest=>{
@@ -100,7 +113,7 @@ export async function transferCodexEnvironment(sessionId:string,userId:string,ta
    assertAccess();return fresh!;
   }finally{await staged.cleanup();}
   }));
- }});
+ }},expectedNativeId,undefined,{verifySource});
  if(paged)await paged.finish(result.ok);
  if(!result.ok&&fresh)await runInCodexEngine(targetEngine,()=>withCodexConnection(request=>request('thread/archive',{threadId:fresh}))).catch(()=>{});
  if(result.ok)environmentAccessChanged();

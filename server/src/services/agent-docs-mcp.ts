@@ -1,5 +1,6 @@
 export const agentDocsApiPath = '/api/agent-docs';
 export const agentDocsMcpPath = `${agentDocsApiPath}/mcp`;
+export const agentDocsInvokePath = `${agentDocsApiPath}/invoke`;
 
 export function agentDocsMcpConnection(environment?: Record<string, string>) {
   const url = environment?.AGENT_MANAGER_MCP_URL;

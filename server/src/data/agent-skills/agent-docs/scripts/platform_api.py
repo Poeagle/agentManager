@@ -53,6 +53,7 @@ def parse_args():
     memory.add_argument("--limit", type=int, choices=range(1, 21))
     memory.add_argument("--message")
     memory.add_argument("--offset", type=int)
+    commands.add_parser("call-api", help="Call a published API marked invoke=true with JSON arguments from stdin")
     knowledge = commands.add_parser("find-knowledge", help="Search published project and platform memory and Skills")
     knowledge.add_argument("query", nargs="?")
     knowledge.add_argument("--scope", choices=["project", "platform"])
@@ -77,12 +78,23 @@ def parse_args():
     read.add_argument("tab_id")
     controls = commands.add_parser("tab-controls", help="Read the target's current settings and available models")
     controls.add_argument("tab_id")
-    edit = commands.add_parser("update-tab-controls", help="Change an existing child tab's settings")
+    edit = commands.add_parser("update-tab-controls", help="Change an owned tab's settings")
     edit.add_argument("tab_id")
     edit.add_argument("--request-id", required=True)
     edit.add_argument("--model-id")
     edit.add_argument("--reasoning-effort")
     edit.add_argument("--service-tier")
+    environments = commands.add_parser("tab-environments", help="List usable Codex environments and optionally read the target model choices")
+    environments.add_argument("tab_id")
+    environments.add_argument("--environment-id")
+    switch = commands.add_parser("switch-tab-environment", help="Move an idle Codex tab to another authorized environment with its history")
+    switch.add_argument("tab_id")
+    switch.add_argument("--request-id", required=True)
+    switch.add_argument("--environment-id", required=True)
+    switch.add_argument("--expected-native-id", required=True)
+    switch.add_argument("--model", required=True)
+    switch.add_argument("--effort", required=True)
+    switch.add_argument("--provider")
     inbox = commands.add_parser("inbox")
     inbox.add_argument("--cursor")
     incoming = commands.add_parser("read-message")
@@ -200,10 +212,19 @@ def make_request(args):
             query["agent_id"] = args.agent_id
         if args.include_quota:
             query["include_quota"] = "true"
-    elif command in ("read-tab", "delete-tab", "tab-controls", "update-tab-controls", "stop-child-turn"):
+    elif command in ("read-tab", "delete-tab", "tab-controls", "update-tab-controls", "tab-environments", "switch-tab-environment", "stop-child-turn"):
         if not args.tab_id or args.tab_id in (".", ".."):
             raise ValueError("需要有效的 tab_id")
         route = "/tabs/" + quote(args.tab_id, safe="")
+        if command == "tab-environments":
+            if args.environment_id:
+                query["environment_id"] = args.environment_id
+            route += "/environments"
+        if command == "switch-tab-environment":
+            body = {key: getattr(args, key) for key in
+                    ("request_id", "environment_id", "expected_native_id", "model", "effort", "provider")
+                    if getattr(args, key) is not None}
+            return route + "/environments", "", json.dumps(body).encode()
         if command == "delete-tab":
             body = {"request_id": args.request_id, "delete_history": args.delete_history}
             if args.reviewed_result_id:
@@ -243,6 +264,10 @@ def make_request(args):
             value = json.loads(body)
         except (ValueError, RecursionError):
             raise ValueError("请求正文必须是 JSON 对象") from None
+        if command == "call-api":
+            if not isinstance(value, dict) or not isinstance(value.get("endpoint_id"), str):
+                raise ValueError("请求正文必须包含 endpoint_id")
+            return "/invoke", "", body
         if not isinstance(value, dict) or not isinstance(value.get("request_id"), str) or not value["request_id"].strip():
             raise ValueError("请求正文必须包含 request_id")
         if command == "write-knowledge":

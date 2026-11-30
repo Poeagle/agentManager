@@ -14,7 +14,7 @@ import {compactProgressMessages, conversationProcessState, hasProgressObservatio
 import { detectWorkAgent, detectWorkAgents } from './agents.js';
 import { MAX_IMAGES, messageAttachments, ownedImage } from './attachments.js';
 import { sessionPresenter } from '../session-labels.js';
-import { platformApiExtras } from './api-registry.js';
+import { platformApiExtras, platformInvocationRoute } from './api-registry.js';
 
 const objectParams = (properties: Record<string, unknown>, required: string[] = []) => ({ type: 'object', properties, required, additionalProperties: false });
 const stringParam = { type: 'string' };
@@ -74,13 +74,14 @@ export class PlatformApiError extends Error {
     public response?: { error: string; code?: string; run?: unknown }) { super(message); }
 }
 
-export async function platformApi(app: FastifyInstance, userId: string, method: string, url: string, body?: Record<string, unknown>): Promise<any> {
+export async function platformApi(app: FastifyInstance, userId: string, method: string, url: string, body?: Record<string, unknown> | null, expectedEndpoint?: string): Promise<any> {
   const user = findUserById(userId);
   if (!user || user.disabled || !userHasPermission(userId, 'agent_api', method === 'GET' ? 'read' : 'write')) throw new PlatformApiError('用户不可用或没有平台 AI 工具权限', 403);
   const cookie = createAuthSession(userId,{ip:null,userAgent:null,kind:'internal'});
   try {
-    const response = await app.inject({ method: method as 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', url,
-      headers: { cookie: `${sessionCookieName()}=${cookie}` }, ...(body ? { payload: body } : {}) });
+    const response = await platformInvocationRoute.run(expectedEndpoint, () => app.inject({ method: method as 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', url,
+      headers: { cookie: `${sessionCookieName()}=${cookie}`, ...(body === null && { 'content-type': 'application/json' }) },
+      ...(body === undefined ? {} : { payload: body === null ? 'null' : body }) }));
     if (response.statusCode >= 400) {
       let detail = '', submission: string | undefined, code: string | undefined;
       let sendGuard: PlatformApiError['sendGuard'];
@@ -99,7 +100,7 @@ export async function platformApi(app: FastifyInstance, userId: string, method: 
       const reason = detail.slice(0, 300);
       throw new PlatformApiError(`平台接口失败 (${response.statusCode})${reason ? ': ' + reason : ''}`, response.statusCode, submission, sendGuard, { error: reason, ...(code && { code }), run: receipt });
     }
-    return response.json();
+    return response.body ? response.json() : null;
   } finally { destroySession(cookie); }
 }
 

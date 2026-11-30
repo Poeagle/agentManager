@@ -187,6 +187,19 @@ describe('native conversation controls',()=>{
   expect(methods).not.toContain('turn/interrupt');
   expect(inputs).toHaveLength(0);
  });
+ it('lets a Codex tab change its own model through its tab credential', async () => {
+  getDb().prepare("UPDATE sessions SET mode='session' WHERE id='s'").run();
+  const token = agentDocsLaunch(manager.getSession('s')!)!.environment.AGENT_MANAGER_COLLABORATION_SESSION;
+  const headers = { authorization: 'Bearer ' + token };
+  const url = '/api/agent-docs/tabs/s/controls';
+  expect((await app.inject({ url, headers })).json()).toMatchObject({ can_update: true });
+  const response = await app.inject({ method: 'POST', url, headers, payload: {
+    request_id: 'own-model', execution: { model_id: 'model-b', service_tier: 'default' },
+  } });
+  expect(response.json()).toMatchObject({ result: { status: 'applied', execution: { model_id: 'model-b' } } });
+  expect((await get()).json()).toMatchObject({ model: 'model-b', native_id: native });
+  expect(inputs).toHaveLength(0);
+ });
  it('reports recovery settings separately and treats a native write failure as unknown',async()=>{
   getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id,native_session_id) VALUES ('parent','p','Parent','running','session','codex',?,?)").run(owner,'parent-native');
   getDb().prepare("UPDATE sessions SET mode='session',parent_session_id='parent' WHERE id='s'").run();

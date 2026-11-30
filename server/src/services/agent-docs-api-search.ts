@@ -1,15 +1,15 @@
 import type { FastifyInstance } from 'fastify';
 import { apiKeyRoutePermission } from '../auth.js';
 import { getAgentApiContract } from '../routes/agent.js';
-import { agentDocsMcpPath } from './agent-docs-mcp.js';
-import { platformApiExtras } from './platform-ai/api-registry.js';
+import { agentDocsInvokePath, agentDocsMcpPath } from './agent-docs-mcp.js';
+import { documentedCommandRestriction, platformApiExtras } from './platform-ai/api-registry.js';
 import { grantsAllow, type PermissionGrants, type PermissionKey, type PermissionLevel } from './rbac.js';
 
 type Access = 'tab' | 'platform' | 'public' | 'user';
 type Grant = [PermissionKey, PermissionLevel];
 type Definition = ReturnType<typeof getAgentApiContract>['endpoints'][number] | typeof platformApiExtras[number];
 type Entry = {
-  endpoint: Definition & { endpoint_id: string; access: Access };
+  endpoint: Definition & { endpoint_id: string; access: Access; invoke?: true };
   grant?: Grant;
 };
 
@@ -40,14 +40,14 @@ export function buildAgentDocsApiSearch(app: FastifyInstance) {
     const keywords = 'keywords' in definition ? definition.keywords.join(' ') : '';
     const path = definition.path.split('?')[0];
     const endpoint_id = `${method} ${path}`;
-    const registered = app.platformAiApiRegistry?.has(`${method === 'WS' ? 'GET' : method} ${path}`);
+    const registered = app.platformAiApiRegistry?.get(`${method === 'WS' ? 'GET' : method} ${path}`);
     if (!registered || catalog.has(normalize(endpoint_id))) continue;
 
     let access: Access = 'platform';
     let grant: Grant | null;
     if (path.startsWith('/api/agent-docs/') || /^\/api\/skills\/tab(?:\/|$)/.test(path)) {
       access = 'tab';
-      grant = ['agent_api', method === 'GET' || path === agentDocsMcpPath ? 'read' : 'write'];
+      grant = ['agent_api', method === 'GET' || path === agentDocsMcpPath || path === agentDocsInvokePath ? 'read' : 'write'];
     } else if ('userPermission' in definition && definition.userPermission) {
       access = 'user';
       grant = [...definition.userPermission];
@@ -63,7 +63,9 @@ export function buildAgentDocsApiSearch(app: FastifyInstance) {
       if (!grant) continue;
     }
 
-    const entry: Entry = { endpoint: { ...definition, endpoint_id, access }, ...(grant && { grant }) };
+    const invoke = access === 'platform' && method !== 'WS' && !path.includes('*') &&
+      (registered.callable || registered.restriction === documentedCommandRestriction);
+    const entry: Entry = { endpoint: { ...definition, endpoint_id, access, ...(invoke ? { invoke: true } : {}) }, ...(grant && { grant }) };
     catalog.set(normalize(endpoint_id), entry);
 
     const weighted = new Map<string, number>();
@@ -82,6 +84,7 @@ export function buildAgentDocsApiSearch(app: FastifyInstance) {
     endpoint_id: endpoint.endpoint_id, category: endpoint.category,
     description: endpoint.description.length > 160 ? endpoint.description.slice(0, 157) + '…' : endpoint.description,
     access: endpoint.access,
+    ...(endpoint.invoke && { invoke: true }),
   });
 
   return {

@@ -25,7 +25,8 @@ Omit `query` for an overview. A blank keyword has the same effect. A successful 
 | 派工或投递跟进 | `send`，传 `target_tab_ids`、`text`、`request_id`。可传 `intent`、`batch_id`、`retain_child_tab_ids`，以及 `after_current_turn: true` 通过支持的会话队列投递。 |
 | 回传结果或阻塞 | `reply`，传原始 `reply_to`、`text`、`request_id`。按情况传 `intent: "result"` 或 `"blocker"`。 |
 | 读取收件箱和正文 | `inbox` 可传 `cursor`。`read_message` 传 `message_id`。 |
-| 调整直属子 Agent 的模型、强度或服务档位 | `update_controls`，传 `tab_id`、`execution`、`request_id`。先查 `controls`。 |
+| 调整自己有权控制的标签页模型、强度或服务档位 | `update_controls`，传 `tab_id`、`execution`、`request_id`。先查 `controls`。 |
+| 切换已有 Codex 标签页的账号 | `environments` 传 `tab_id`，可选 `environment_id` 读取目标模型。然后用 `switch_environment`，参数见[换号与验收](allocation.md#切换已有-codex-标签页的账号)。 |
 | 停止已确认的执行轮次 | `stop`，传直属子标签的 `tab_id`、原生 `native_id`、`turn_id`、`request_id`。收到接受状态后查看实际进展。 |
 | 验收后回收 | `close`，传 `tab_id`、`request_id`，并用已验收的 `reviewed_result_id` 核对结果。关闭保留对话记录。 |
 | 查询写操作回执 | `operation`，传原始 `request_id`。请求超时或结果未知时先查回执。 |
