@@ -1,3 +1,4 @@
+import {stopSessionRuntimeWatch} from './session-runtime-watch.js';
 import {userInfo as hostUserInfo} from 'os';
 import {isManagedAgentActive,attachManagedAgent,detachManagedAgent} from './agents/host.js';
 import {storeAgentNativeId} from './agents/identity-store.js';
@@ -92,6 +93,7 @@ export function markSessionCancelledIfProcessBearing(sessionId: string): boolean
     WHERE id = ? AND status IN ('pending', 'launching', 'running', 'detached', 'released')
   `).run(sessionId);
   if (result.changes > 0) {
+    stopSessionRuntimeWatch(sessionId);
     broadcastSessionLifecycle(sessionId);
     return true;
   }
@@ -1474,8 +1476,10 @@ function wireWorker(sessionId: string, worker: ChildProcess, projectPath?: strin
           WHERE id = ? AND status NOT IN ('detached', 'cancelled', 'released')
         `).run(status, msg.exitCode, sessionId);
 
+        stopSessionRuntimeWatch(sessionId);
         insertEvent({
           session_id: sessionId,
+          project_id: getSession(sessionId)?.project_id ?? undefined,
           type: 'session_end',
           data: { exitCode: msg.exitCode, signal: msg.signal },
         });
@@ -1538,7 +1542,10 @@ function wireWorker(sessionId: string, worker: ChildProcess, projectPath?: strin
           UPDATE sessions SET status = 'failed', exit_code = ?, completed_at = datetime('now'), updated_at = datetime('now')
           WHERE id = ? AND status NOT IN ('detached', 'cancelled', 'completed', 'released')
         `).run(code ?? -1, sessionId);
-      if (result.changes) broadcastSessionLifecycle(sessionId);
+      if (result.changes) {
+        if (!tmuxAlive && !dtachAlive) stopSessionRuntimeWatch(sessionId);
+        broadcastSessionLifecycle(sessionId);
+      }
 
       for (const ws of active.subscribers) {
         try {
@@ -2401,6 +2408,7 @@ export async function killSession(sessionId: string, options?:{preserveLifecycle
   // Memory cleanup emits its own event once the pause reason has been recorded.
   if (result.changes && !options?.ifIdle) broadcastSessionLifecycle(sessionId);
 
+  stopSessionRuntimeWatch(sessionId);
   console.log(`[KILL] Session ${sessionId} killed (db_updated=${result.changes > 0})`);
   // Closing an already-ended session is a successful, idempotent cleanup.
   return true;

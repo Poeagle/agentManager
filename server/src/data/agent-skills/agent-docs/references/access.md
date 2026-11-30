@@ -44,7 +44,7 @@ python3 scripts/platform_api.py capabilities
 
 | 任务 | 调用 |
 |---|---|
-| 查看会话状态 | 已有会话 ID 时读 `GET /api/sessions/:id/display`。需要定位会话时调用 `GET /api/sessions`，可传 `"query":{"project_id":"项目 ID","view":"summary"}` 快速读取会话身份和已保存状态。需要原生状态或预览时使用默认视图。协作标签的进展可直接用本 Skill 的 `read-tab`。 |
+| 查看会话状态 | 已有会话 ID 时读 `GET /api/sessions/:id/display`。需要定位会话时调用 `GET /api/sessions`，可传 `"query":{"project_id":"项目 ID","view":"summary"}` 快速读取会话身份和已保存状态。需要原生状态或预览时使用默认视图。只刷新一条自己的会话时传 `"query":{"session_id":"会话 ID"}`。协作标签的进展可直接用本 Skill 的 `read-tab`。 |
 | 在同一标签页新开 | 调用 `POST /api/sessions/:id/new-conversation`。`previous_conversation_deletion: pending` 表示新会话已就绪，旧会话已提交后台归档和清理。按需用 `history.search` 查询归档进度。 |
 | 读取切号模型 | `GET /api/sessions/:id/environments/:environment/models` 读取目标账号的后台模型快照，含 `default_model`、`checked_at` 和 `state`。当 `state` 为 `pending` 时等待下一轮采集。Claude 返回已配置的模型目录。 |
 | 准备简要历史 | 调用 `GET /api/sessions/:id/conversation/brief`，传 `expected_native_id` 和草稿的 UTF-8 字节数 `draft_bytes`。返回可拼接到当前草稿前的 `prefix`。接口仅整理授权会话的历史。 |

@@ -17,6 +17,7 @@ vi.mock('../src/components/ConversationReadingTools', () => ({ ConversationWidth
 class Socket {
   static latest: Socket;
   readyState = 1;
+  onopen: (() => void) | null = null;
   onmessage: ((event: { data: string }) => void) | null = null;
   onclose: (() => void) | null = null;
   constructor() { Socket.latest = this; }
@@ -31,6 +32,9 @@ const controls:ConversationControlsData={
 };
 function deferred<T>() { let resolve!: (value: T) => void, reject!: (reason: Error) => void; const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; }
 type SendResult = Awaited<ReturnType<typeof api.agent.sendInput>>;
+function blocked(check:Partial<SendGuardCheck>) {
+  return new ApiError('需要发送确认',409,'rejected',check as SendGuardCheck);
+}
 function input(value: string) { const editor = screen.getByRole('textbox', { name: '发送给当前 Agent 的消息' }); editor.textContent = value; fireEvent.input(editor); return editor; }
 async function mount(target:Session=session,onNewConversation?:(preference?:import('../src/lib/api').AgentModelPreference,expectedNativeId?:string)=>Promise<string|void>,resuming=false) {
   Socket.latest=undefined as unknown as Socket;
@@ -206,18 +210,13 @@ describe('conversation send transaction', () => {
     expect(submit).not.toHaveBeenCalled();
     expect(loadComposer(composerKey('local',session.id)).draft).toBe('填入下一条草稿');
   });
-  it('distinguishes send preflight from submission while the draft is still pending', async () => {
-    const preflight=deferred<Awaited<ReturnType<typeof api.agent.checkSend>>>();
+  it.each(['claude','codex'] as const)('submits an ordinary %s send in one request', async agent => {
     const response=deferred<SendResult>();
-    vi.mocked(api.agent.checkSend).mockReturnValue(preflight.promise);
     const submit=vi.spyOn(api.agent,'sendInput').mockReturnValue(response.promise);
-    await mount();
+    await mount({...session,agent_id:agent,cli_type:agent,native_session_id:'native'});
     input('延迟发送的消息');
     fireEvent.click(screen.getByRole('button',{name:'发送消息',exact:true}));
-    expect(await screen.findByText('检查中…')).toBeVisible();
-    expect(submit).not.toHaveBeenCalled();
-
-    await act(async()=>preflight.resolve({needs_confirmation:false} as Awaited<ReturnType<typeof api.agent.checkSend>>));
+    expect(api.agent.checkSend).not.toHaveBeenCalled();
     expect(await screen.findByText('正在发送…')).toBeVisible();
     expect(submit).toHaveBeenCalledOnce();
     await act(async()=>response.resolve({status:'submitted'} as SendResult));
@@ -313,11 +312,24 @@ describe('conversation send transaction', () => {
     expect(label).toHaveTextContent('1 round | 0 calls');
   });
   it('closes the guard modal on compact-and-send and keeps a cancellable inline status',async()=>{
-    vi.mocked(api.agent.checkSend).mockResolvedValue({needs_confirmation:true,matched:true,token:'confirmed',native_id:'native',context_tokens:800,context_window:1000,context_percent:80,idle_minutes:40,observed_at:null,can_compact:true,can_new:false} as any);
-    const submit=vi.spyOn(api.agent,'sendInput');await mount();input('preserved while compacting');fireEvent.click(screen.getByRole('button',{name:'发送消息'}));fireEvent.click(await screen.findByRole('button',{name:'压缩后发送'}));expect(screen.queryByRole('dialog',{name:'发送前检查'})).not.toBeInTheDocument();expect(screen.getByText('正在压缩，确认完成后自动发送。')).toBeVisible();expect(submit).not.toHaveBeenCalled();expect(loadComposer(composerKey('local',session.id)).draft).toBe('preserved while compacting');
-    fireEvent.click(screen.getByRole('button',{name:'取消后续发送'}));await waitFor(()=>expect(screen.getByRole('button',{name:'发送消息'})).toBeEnabled());expect(submit).not.toHaveBeenCalled();expect(loadComposer(composerKey('local',session.id)).draft).toBe('preserved while compacting');
+    const guard={needs_confirmation:true,matched:true,token:'confirmed',native_id:'native',context_tokens:800,context_window:1000,context_percent:80,idle_minutes:40,observed_at:null,can_compact:true,can_new:false};
+    const submit=vi.spyOn(api.agent,'sendInput').mockRejectedValueOnce(blocked(guard));await mount();input('preserved while compacting');fireEvent.click(screen.getByRole('button',{name:'发送消息'}));fireEvent.click(await screen.findByRole('button',{name:'压缩后发送'}));expect(screen.queryByRole('dialog',{name:'发送前检查'})).not.toBeInTheDocument();expect(screen.getByText('正在压缩，确认完成后自动发送。')).toBeVisible();expect(submit).toHaveBeenCalledOnce();expect(loadComposer(composerKey('local',session.id)).draft).toBe('preserved while compacting');
+    fireEvent.click(screen.getByRole('button',{name:'取消后续发送'}));await waitFor(()=>expect(screen.getByRole('button',{name:'发送消息'})).toBeEnabled());expect(submit).toHaveBeenCalledOnce();expect(loadComposer(composerKey('local',session.id)).draft).toBe('preserved while compacting');
   });
 
+  it('reads history once when the initial socket snapshot repeats the loaded history',async()=>{
+    const initial=await api.agent.conversation(session.id);
+    const message={id:'final',role:'assistant' as const,phase:'final' as const,text:'已加载的历史',timestamp:null};
+    vi.mocked(api.agent.conversation).mockResolvedValue({...initial,messages:[message]});
+    vi.mocked(api.agent.conversation).mockClear();
+    await mount();
+    await act(async()=>{
+      Socket.latest.onopen?.();
+      Socket.latest.emit({type:'snapshot',messages:[message],busy:false,stage:'idle'});
+    });
+    expect(screen.getByText(message.text)).toBeVisible();
+    expect(api.agent.conversation).toHaveBeenCalledOnce();
+  });
   it('connects when the native binding arrives after the initial conversation response',async()=>{
     const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
     const view=render(<QueryClientProvider client={client}><SessionConversation session={{...session,codex_session_id:null,native_session_id:null}} active onRaw={()=>{}}/></QueryClientProvider>);
@@ -332,14 +344,16 @@ describe('conversation send transaction', () => {
     }finally{view.unmount();client.clear();}
   });
   it('keeps the draft until risk confirmation and submits the confirmed payload once',async()=>{
-    vi.mocked(api.agent.checkSend).mockResolvedValue({needs_confirmation:true,matched:true,token:'confirmed',context_tokens:800,context_window:1000,context_percent:80,idle_minutes:40,observed_at:null,can_compact:false,can_new:false} as any);
-    const submit=vi.spyOn(api.agent,'sendInput').mockResolvedValue({status:'submitted'} as SendResult);await mount();input('protected draft');fireEvent.click(screen.getByRole('button',{name:'发送消息'}));
-    const dialog=await screen.findByRole('dialog',{name:'发送前检查'});expect(submit).not.toHaveBeenCalled();expect(loadComposer(composerKey('local',session.id)).draft).toBe('protected draft');
-    fireEvent.click(within(dialog).getByRole('button',{name:'原样发送'}));await waitFor(()=>expect(submit).toHaveBeenCalledOnce());expect(submit.mock.calls[0][1]).toBe('protected draft');expect(submit.mock.calls[0][5]).toBe('confirmed');
+    const guard={needs_confirmation:true,matched:true,token:'confirmed',context_tokens:800,context_window:1000,context_percent:80,idle_minutes:40,observed_at:null,can_compact:false,can_new:false};
+    const submit=vi.spyOn(api.agent,'sendInput').mockRejectedValueOnce(blocked(guard)).mockResolvedValue({status:'submitted'} as SendResult);await mount();input('protected draft');fireEvent.click(screen.getByRole('button',{name:'发送消息'}));
+    const dialog=await screen.findByRole('dialog',{name:'发送前检查'});expect(submit).toHaveBeenCalledOnce();expect(loadComposer(composerKey('local',session.id)).draft).toBe('protected draft');
+    fireEvent.click(within(dialog).getByRole('button',{name:'原样发送'}));await waitFor(()=>expect(submit).toHaveBeenCalledTimes(2));expect(submit.mock.calls[1][1]).toBe('protected draft');expect(submit.mock.calls[1][5]).toBe('confirmed');
+    expect(api.agent.checkSend).not.toHaveBeenCalled();
+    expect(submit.mock.calls[0][2]).toBe(submit.mock.calls[1][2]);
   });
   it('sends the latest five rounds and the current draft once, then shows the brief card',async()=>{
     const guard={needs_confirmation:true,matched:true,enabled:true,token:'before',native_id:'native',context_tokens:800,context_window:1000,context_percent:80,idle_minutes:40,last_completed_at:null,observed_at:null,checked_at:'',can_compact:true,can_new:true};
-    vi.mocked(api.agent.checkSend).mockResolvedValueOnce(guard).mockResolvedValueOnce({...guard,native_id:'fresh',token:'after'});
+    vi.mocked(api.agent.checkSend).mockResolvedValueOnce({...guard,native_id:'fresh',token:'after'});
     vi.mocked(api.agent.conversation).mockImplementation(async(_id,query)=>({
       session_id:session.id,messages:query?.limit?Array.from({length:6},(_,i)=>[
         {id:`old-user-${i+1}`,role:'user',text:`旧需求 ${i+1}`,timestamp:null},
@@ -347,32 +361,32 @@ describe('conversation send transaction', () => {
       ]).flat():[],
       statistics:[],has_more:false,reset:false,available:true,generation:'generation',native_id:'native',session_active:true,session_status:'running',runtime:{state:'idle'},interaction:null,
     }) as ConversationPage);
-    const submit=vi.spyOn(api.agent,'sendInput').mockResolvedValue({status:'submitted'} as SendResult),newSession=vi.fn().mockResolvedValue('fresh');
+    const submit=vi.spyOn(api.agent,'sendInput').mockRejectedValueOnce(blocked(guard)).mockResolvedValue({status:'submitted'} as SendResult),newSession=vi.fn().mockResolvedValue('fresh');
     await mount(session,newSession);input('这次的新需求');fireEvent.click(screen.getByRole('button',{name:'发送消息'}));
-    fireEvent.click(within(await screen.findByRole('dialog',{name:'发送前检查'})).getByRole('button',{name:'简要压缩后发送'}));fireEvent.click(await screen.findByRole('button',{name:'开始简要压缩'}));
-    await waitFor(()=>expect(submit).toHaveBeenCalledOnce());
+    fireEvent.click(within(await screen.findByRole('dialog',{name:'发送前检查'})).getByRole('button',{name:'简要压缩后发送'}));
+    await waitFor(()=>expect(submit).toHaveBeenCalledTimes(2));
     expect(newSession).toHaveBeenCalledExactlyOnceWith(undefined,'native');
-    const sent=submit.mock.calls[0][1],brief=parseBriefContext(sent)!;
+    const sent=submit.mock.calls[1][1],brief=parseBriefContext(sent)!;
     expect(brief.input).toBe('这次的新需求');expect(brief.context.turns.map(turn=>turn.input)).toEqual(['旧需求 2','旧需求 3','旧需求 4','旧需求 5','旧需求 6']);
     expect(sent).toContain('如需查看更早的对话，请调用平台 MCP 的 `history` 工具。');
-    expect(submit.mock.calls[0][5]).toBe('after');
+    expect(submit.mock.calls[1][5]).toBe('after');
     const card=await screen.findByRole('button',{name:/简要压缩.*查看详情/});expect(screen.getByText('这次的新需求')).toBeVisible();
     expect(screen.queryByText('旧需求 2')).not.toBeInTheDocument();fireEvent.click(card);
     const details=screen.getByRole('dialog',{name:'简要压缩详情'});expect(within(details).getByText('旧需求 2')).toBeVisible();expect(within(details).getByText('旧结论 6')).toBeVisible();
   });
   it('preserves batch boundaries when brief history is prepended',async()=>{
     const guard={needs_confirmation:true,matched:true,enabled:true,token:'before',native_id:'native',context_tokens:800,context_window:1000,context_percent:80,idle_minutes:40,last_completed_at:null,observed_at:null,checked_at:'',can_compact:true,can_new:true};
-    vi.mocked(api.agent.checkSend).mockResolvedValueOnce(guard).mockResolvedValueOnce({...guard,native_id:'fresh',token:'after'});
+    vi.mocked(api.agent.checkSend).mockResolvedValueOnce({...guard,native_id:'fresh',token:'after'});
     vi.mocked(api.agent.conversation).mockImplementation(async(_id,query)=>({
       session_id:session.id,messages:query?.limit?[{id:'old',role:'user',text:'上一轮',timestamp:null}]:[],statistics:[],has_more:false,reset:false,available:true,generation:'generation',native_id:'native',session_active:true,session_status:'running',runtime:{state:'idle'},interaction:null,
     }) as ConversationPage);
-    const submit=vi.spyOn(api.agent,'sendInput').mockResolvedValue({status:'submitted'} as SendResult);
+    const submit=vi.spyOn(api.agent,'sendInput').mockRejectedValueOnce(blocked(guard)).mockResolvedValue({status:'submitted'} as SendResult);
     await mount(session,vi.fn().mockResolvedValue('fresh'));fireEvent.change(screen.getByRole('combobox',{name:'发送模式'}),{target:{value:'batch'}});
     input('one');fireEvent.click(screen.getByRole('button',{name:'加入批量'}));input('two');fireEvent.click(screen.getByRole('button',{name:'加入批量'}));
-    fireEvent.click(screen.getByRole('button',{name:'发送批量内容'}));fireEvent.click(within(await screen.findByRole('dialog',{name:'发送前检查'})).getByRole('button',{name:'简要压缩后发送'}));fireEvent.click(await screen.findByRole('button',{name:'开始简要压缩'}));
-    await waitFor(()=>expect(submit).toHaveBeenCalledOnce());
-    const sent=submit.mock.calls[0][1],brief=parseBriefContext(sent)!;
-    expect(brief.input).toBe('one\n\ntwo');expect(submit.mock.calls[0][4]).toEqual([{length:brief.prefixLength+3,attachments:0},{length:3,attachments:0}]);
+    fireEvent.click(screen.getByRole('button',{name:'发送批量内容'}));fireEvent.click(within(await screen.findByRole('dialog',{name:'发送前检查'})).getByRole('button',{name:'简要压缩后发送'}));
+    await waitFor(()=>expect(submit).toHaveBeenCalledTimes(2));
+    const sent=submit.mock.calls[1][1],brief=parseBriefContext(sent)!;
+    expect(brief.input).toBe('one\n\ntwo');expect(submit.mock.calls[1][4]).toEqual([{length:brief.prefixLength+3,attachments:0},{length:3,attachments:0}]);
     fireEvent.click(await screen.findByRole('button',{name:/批量消息/}));
     const batch=screen.getByRole('dialog',{name:'批量消息 · 2 条'});expect(within(batch).getByLabelText('第 1 条消息')).toHaveTextContent('one');expect(within(batch).getByLabelText('第 1 条消息')).not.toHaveTextContent('上一轮');
   });
@@ -384,8 +398,7 @@ describe('conversation send transaction', () => {
       token:null,switch_account:false,target_account:null,account_remaining_percent:null,matched:true,
       context_tokens:null,context_window:null,context_percent:null,idle_minutes:null,last_completed_at:null,observed_at:null,checked_at:'',
     };
-    vi.mocked(api.agent.checkSend).mockResolvedValueOnce(guard)
-      .mockResolvedValueOnce({...guard,native_id:'fresh',required_action:null,token:'after'});
+    vi.mocked(api.agent.checkSend).mockResolvedValueOnce({...guard,native_id:'fresh',required_action:null,token:'after'});
     const initial=await api.agent.conversation(session.id);
     const cursors:Array<string|undefined>=[];
     vi.mocked(api.agent.conversation).mockImplementation(async(_id,query)=>{
@@ -396,7 +409,7 @@ describe('conversation send transaction', () => {
       if(persistent||cursors.length===1)return {...latest,has_more:true,messages:[{id:'stale',role:'user',text:'失效的历史',timestamp:null}]};
       return {...latest,messages:[{id:'updated',role:'user',text:'恢复后的历史',timestamp:null}]};
     });
-    const submit=vi.spyOn(api.agent,'sendInput').mockResolvedValue({status:'submitted'} as SendResult);
+    const submit=vi.spyOn(api.agent,'sendInput').mockRejectedValueOnce(blocked(guard)).mockResolvedValue({status:'submitted'} as SendResult);
     const newSession=vi.fn().mockResolvedValue('fresh');
     const target:Session=agent==='claude'?{...session,cli_type:agent,codex_session_id:null,claude_session_id:'native'}:session;
     await mount(target,newSession);
@@ -408,12 +421,12 @@ describe('conversation send transaction', () => {
       expect(editor).toHaveTextContent('自动发送的原草稿');
       expect(loadComposer(composerKey('local',session.id)).draft).toBe('自动发送的原草稿');
       expect(newSession).not.toHaveBeenCalled();
-      expect(submit).not.toHaveBeenCalled();
+      expect(submit).toHaveBeenCalledOnce();
     }else{
-      await waitFor(()=>expect(submit).toHaveBeenCalledOnce());
+      await waitFor(()=>expect(submit).toHaveBeenCalledTimes(2));
       expect(cursors).toEqual([undefined,'stale',undefined]);
       expect(newSession).toHaveBeenCalledExactlyOnceWith(undefined,'native');
-      const brief=parseBriefContext(submit.mock.calls[0][1]);
+      const brief=parseBriefContext(submit.mock.calls[1][1]);
       expect(brief?.context.turns).toEqual([{input:'恢复后的历史'}]);
       expect(brief?.input).toBe('自动发送的原草稿');
       expect(screen.queryByText('会话历史已变化',{exact:false})).not.toBeInTheDocument();
@@ -421,29 +434,29 @@ describe('conversation send transaction', () => {
   });
   it('retains brief history with a rejected draft across reload and attaches it on retry',async()=>{
     const guard={needs_confirmation:true,matched:true,enabled:true,token:'before',native_id:'native',context_tokens:800,context_window:1000,context_percent:80,idle_minutes:40,last_completed_at:null,observed_at:null,checked_at:'',can_compact:true,can_new:true};
-    vi.mocked(api.agent.checkSend).mockResolvedValueOnce(guard).mockResolvedValueOnce({...guard,native_id:'fresh',token:'after'}).mockResolvedValue({...guard,needs_confirmation:false,native_id:'fresh',token:'retry'});
+    vi.mocked(api.agent.checkSend).mockResolvedValueOnce({...guard,native_id:'fresh',token:'after'}).mockResolvedValue({...guard,needs_confirmation:false,native_id:'fresh',token:'retry'});
     vi.mocked(api.agent.conversation).mockImplementation(async(_id,query)=>({
       session_id:session.id,messages:query?.limit?[{id:'old',role:'user',text:'旧需求',timestamp:null}]:[],statistics:[],has_more:false,reset:false,available:true,generation:'generation',native_id:'native',session_active:true,session_status:'running',runtime:{state:'idle'},interaction:null,
     }) as ConversationPage);
-    const submit=vi.spyOn(api.agent,'sendInput').mockRejectedValueOnce(new ApiError('not accepted',409,'rejected')).mockResolvedValue({status:'submitted'} as SendResult);
+    const submit=vi.spyOn(api.agent,'sendInput').mockRejectedValueOnce(blocked(guard)).mockRejectedValueOnce(new ApiError('not accepted',409,'rejected')).mockResolvedValue({status:'submitted'} as SendResult);
     const view=await mount(session,vi.fn().mockResolvedValue('fresh'));input('需要保留的草稿');fireEvent.click(screen.getByRole('button',{name:'发送消息'}));
-    fireEvent.click(within(await screen.findByRole('dialog',{name:'发送前检查'})).getByRole('button',{name:'简要压缩后发送'}));fireEvent.click(await screen.findByRole('button',{name:'开始简要压缩'}));
+    fireEvent.click(within(await screen.findByRole('dialog',{name:'发送前检查'})).getByRole('button',{name:'简要压缩后发送'}));
     expect(await screen.findByText('简要历史已保留，将与原草稿一起发送。')).toBeVisible();
-    await waitFor(()=>expect(submit).toHaveBeenCalledOnce());await waitFor(()=>expect(loadComposer(composerKey('local',session.id)).draft).toBe('需要保留的草稿'));
-    const first=submit.mock.calls[0][1],saved=loadComposer(composerKey('local',session.id)).briefContext;
+    await waitFor(()=>expect(submit).toHaveBeenCalledTimes(2));await waitFor(()=>expect(loadComposer(composerKey('local',session.id)).draft).toBe('需要保留的草稿'));
+    const first=submit.mock.calls[1][1],saved=loadComposer(composerKey('local',session.id)).briefContext;
     expect(saved?.nativeId).toBe('fresh');expect(parseBriefContext(first)?.input).toBe('需要保留的草稿');
     view.unmount();vi.mocked(api.agent.conversation).mockResolvedValue({session_id:session.id,messages:[],statistics:[],has_more:false,reset:false,available:true,generation:'new',native_id:'fresh',session_active:true,session_status:'running',runtime:{state:'idle'},interaction:null} as unknown as ConversationPage);
     await mount({...session,codex_session_id:'fresh',native_session_id:'fresh'});
     input('另一条输入');fireEvent.click(screen.getByRole('button',{name:'发送消息'}));
-    expect(await screen.findByRole('alert')).toHaveTextContent('当前内容与简要历史关联的原草稿不同');expect(submit).toHaveBeenCalledOnce();
+    expect(await screen.findByRole('alert')).toHaveTextContent('当前内容与简要历史关联的原草稿不同');expect(submit).toHaveBeenCalledTimes(2);
     input('需要保留的草稿');fireEvent.click(screen.getByRole('button',{name:'发送消息'}));
-    await waitFor(()=>expect(submit).toHaveBeenCalledTimes(2));expect(submit.mock.calls[1][1]).toBe(first);
+    await waitFor(()=>expect(submit).toHaveBeenCalledTimes(3));expect(submit.mock.calls[2][1]).toBe(first);
     await waitFor(()=>expect(loadComposer(composerKey('local',session.id)).briefContext).toBeUndefined());
   });
   it('cancels a batch warning and restores it after remount without dispatching',async()=>{
-    vi.mocked(api.agent.checkSend).mockResolvedValue({needs_confirmation:true,token:'confirmed',context_tokens:800,context_window:1000,context_percent:80,idle_minutes:null,observed_at:null,can_compact:false,can_new:false} as any);
-    const submit=vi.spyOn(api.agent,'sendInput');const view=await mount();fireEvent.change(screen.getByRole('combobox',{name:'发送模式'}),{target:{value:'batch'}});input('staged risk');fireEvent.click(screen.getByRole('button',{name:'加入批量'}));fireEvent.click(screen.getByRole('button',{name:'发送批量内容'}));
-    fireEvent.click(within(await screen.findByRole('dialog',{name:'发送前检查'})).getByRole('button',{name:'取消'}));expect(submit).not.toHaveBeenCalled();view.unmount();await mount();expect(loadComposer(composerKey('local',session.id)).entries[0].text).toBe('staged risk');expect(submit).not.toHaveBeenCalled();
+    const guard={needs_confirmation:true,token:'confirmed',context_tokens:800,context_window:1000,context_percent:80,idle_minutes:null,observed_at:null,can_compact:false,can_new:false};
+    const submit=vi.spyOn(api.agent,'sendInput').mockRejectedValueOnce(blocked(guard));const view=await mount();fireEvent.change(screen.getByRole('combobox',{name:'发送模式'}),{target:{value:'batch'}});input('staged risk');fireEvent.click(screen.getByRole('button',{name:'加入批量'}));fireEvent.click(screen.getByRole('button',{name:'发送批量内容'}));
+    fireEvent.click(within(await screen.findByRole('dialog',{name:'发送前检查'})).getByRole('button',{name:'取消'}));expect(submit).toHaveBeenCalledOnce();view.unmount();await mount();expect(loadComposer(composerKey('local',session.id)).entries[0].text).toBe('staged risk');expect(submit).toHaveBeenCalledOnce();
   });
   it('stages messages, restores draft and batch after reload, and sends one combined message',async()=>{
     const submit=vi.spyOn(api.agent,'sendInput').mockResolvedValue({status:'submitted'} as SendResult);

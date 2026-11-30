@@ -86,6 +86,7 @@ import {
   type ConversationStatistics,
   type Session,
   type SendGuardPayload,
+  type SendGuardCheck,
 } from "../lib/api";
 import {
   decodeQuestionReply,
@@ -718,7 +719,7 @@ export function SessionConversation({
     session.id,
     agentNativeId(session),
   );
-  const sendGuard=useConversationSendGuard(session.id,active,compaction,onNewConversation?(expectedNativeId,preference,environmentId)=>expectedNativeId?(environmentId?onNewConversation(preference,expectedNativeId,environmentId):onNewConversation(preference,expectedNativeId)):onNewConversation():undefined);
+  const sendGuard=useConversationSendGuard(session.id,active,compaction,onNewConversation?expectedNativeId=>onNewConversation(undefined,expectedNativeId):undefined);
   const permissions = usePermissions();
   const queryClient = useQueryClient();
   const liveUsageQuery=useQuery<ConversationUsageUpdate|null>({queryKey:["conversation-usage",session.id],queryFn:async()=>null,enabled:false});
@@ -1263,15 +1264,16 @@ export function SessionConversation({
           setLoading(false);
         }
       } finally {
-        if (!controller.signal.aborted)
-          timer = setTimeout(
-            () => void poll(),
-            pushAvailable.current && pageActive
-              ? 30000
-              : document.hidden
-                ? 10000
-                : 2000,
-          );
+        if (!controller.signal.aborted) {
+          const delay = () => pushAvailable.current && pageActive ? 30000 : document.hidden ? 10000 : 2000;
+          const completedAt = performance.now();
+          const schedule = () => {
+            const remaining = delay() - (performance.now() - completedAt);
+            if (remaining <= 0) void poll();
+            else timer = setTimeout(schedule, remaining);
+          };
+          schedule();
+        }
       }
     };
     void poll();
@@ -1283,9 +1285,8 @@ export function SessionConversation({
     receiveUpdates,
     canRead,
     session.id,
-    session.status,
+    ended,
     agentNativeId(session),
-    session.claude_session_id,
     refresh,
   ]);
 
@@ -1299,8 +1300,8 @@ export function SessionConversation({
       ended
     )
       return;
-    let disposed = false;
-    const settledIds = new Set<string>();
+    let disposed = false, opened = false;
+    const settledIds = new Set(timelineRef.current.filter(item=>item.role==='assistant'&&!item.streaming).map(item=>item.id));
     let socket: WebSocket;
     let retry: ReturnType<typeof setTimeout>;
     let raf: number | undefined;
@@ -1395,7 +1396,8 @@ export function SessionConversation({
       current.onopen = () => {
         if (!disposed && liveSocket.current === current) {
           lastMessageAt = performance.now();
-          setRefresh((value) => value + 1);
+          if (opened) setRefresh((value) => value + 1);
+          opened = true;
         }
       };
       setConnectionGeneration((value) => value + 1);
@@ -1883,8 +1885,8 @@ export function SessionConversation({
       setSendError("消息超过 64 KB，请缩短后发送。");
       return;
     }
-    const guardVersion=draftVersion.current,guardEntries=JSON.stringify(composerRef.current.value.entries.map(e=>e.id));
-    let guardToken:string|undefined,sendNativeId=agentNativeId(session),serverAccountSwitch=false;
+    const guardEntries=JSON.stringify(composerRef.current.value.entries.map(e=>e.id));
+    let guardToken:string|undefined,sendNativeId=page.native_id??agentNativeId(session);
     let sendPayload:SendGuardPayload={input,attachments:shiftInputOffsets(attached,prefix.length),...fromBatch?{batch:composerRef.current.value.entries.map(e=>({length:e.text.length,attachments:e.attachments.length}))}:{}};
     const inputIdentity=JSON.stringify(sendPayload);
     const savedBrief=(!fromQuestion||fromBatch)?composerRef.current.value.briefContext:undefined;
@@ -1893,182 +1895,203 @@ export function SessionConversation({
       if(savedBrief.inputIdentity!==inputIdentity){setSendError('当前内容与简要历史关联的原草稿不同，请恢复原草稿或移除简要历史。');return;}
       try{sendPayload=prependBriefPayload(sendPayload,savedBrief.prefix);}catch(failure){setSendError(failure instanceof Error?failure.message:'简要历史不可用');return;}
     }
-    if(!fromQuestion||fromBatch){
-      try{const confirmation=await sendGuard.confirm(sendPayload,brief?'brief':undefined);if(confirmation===null)return;guardToken=confirmation.token;serverAccountSwitch=confirmation.serverAccountSwitch===true;sendNativeId=confirmation.nativeId??sendNativeId;sendPayload=confirmation.payload;}
-      catch(failure){setSendError(failure instanceof Error?failure.message:'发送前检查失败，草稿已保留');return;}
+    async function resolveGuard(check?:SendGuardCheck) {
+      const version = draftVersion.current;
+      try {
+        const confirmation = await sendGuard.confirm(sendPayload, brief ? 'brief' : undefined, check);
+        if (!confirmation) return false;
+        if ((!fromQuestion && draftVersion.current !== version) ||
+            (fromBatch && guardEntries !== JSON.stringify(composerRef.current.value.entries.map(e=>e.id)))) {
+          setSendError('输入内容已变化，请重新发送以检查最新草稿。');
+          return false;
+        }
+        guardToken = confirmation.token;
+        sendNativeId = confirmation.nativeId ?? sendNativeId;
+        sendPayload = confirmation.payload;
+        return true;
+      } catch (failure) {
+        setSendError(failure instanceof Error ? failure.message : '发送前检查失败，草稿已保留');
+        return false;
+      }
     }
-    if(!fromQuestion&&draftVersion.current!==guardVersion||fromBatch&&guardEntries!==JSON.stringify(composerRef.current.value.entries.map(e=>e.id))){setSendError('输入内容已变化，请重新发送以检查最新草稿。');return;}
-    sendingRef.current = true;
-    setSending(true);
-    setSendError("");
-    const sendText=sendPayload.input,sendAttachments=sendPayload.attachments??[];
-    const prefixLength=sendText.length-input.length;
-    const sentBrief=parseBriefContext(sendText);
-    if(sentBrief&&sendNativeId&&prefixLength>0&&!persistComposer({briefContext:{prefix:sendText.slice(0,prefixLength),nativeId:sendNativeId,inputIdentity}})){
-      sendingRef.current=false;setSending(false);setSendError('简要历史保存失败，草稿已保留；请检查浏览器存储后从原会话重试。');return;
-    }
-    const fingerprint = JSON.stringify([
-      fromBatch,
-      sendNativeId,
-      sendText,
-      sendAttachments,
-    ]);
-    const clientId =
-      submissionIdentity.current?.fingerprint === fingerprint
-        ? submissionIdentity.current.id
-        : conversationClientId();
-    if(fromBatch&&!persistComposer({pending:{id:clientId,entryIds:composerRef.current.value.entries.map(e=>e.id),nativeId:sendNativeId}})){
-      sendingRef.current=false;setSending(false);return;
-    }
-    submissionIdentity.current = { fingerprint, id: clientId };
-    const parsedReply = decodeQuestionReply(sendText);
-    const timestamp = new Date(estimatedServerNow()).toISOString(),
-      visibleText =
-        parsedReply?.text ??
-        (sendText.trim() ? sendText : sendAttachments.length ? "请查看附件。" : sendText),
-      attachedIds = fromQuestion
+    if (brief && !await resolveGuard()) return;
+    const check = await submit(!brief && (!fromQuestion || fromBatch));
+    if (check && await resolveGuard(check)) await submit(false);
+
+    async function submit(canResolveGuard: boolean): Promise<SendGuardCheck | undefined> {
+      sendingRef.current = true;
+      setSending(true);
+      setSendError("");
+      const sendText=sendPayload.input,sendAttachments=sendPayload.attachments??[];
+      const prefixLength=sendText.length-input.length;
+      const sentBrief=parseBriefContext(sendText);
+      if(sentBrief&&sendNativeId&&prefixLength>0&&!persistComposer({briefContext:{prefix:sendText.slice(0,prefixLength),nativeId:sendNativeId,inputIdentity}})){
+        sendingRef.current=false;setSending(false);setSendError('简要历史保存失败，草稿已保留；请检查浏览器存储后从原会话重试。');return;
+      }
+      const fingerprint = JSON.stringify([
+        fromBatch,
+        sendNativeId,
+        sendText,
+        sendAttachments,
+      ]);
+      const clientId =
+        submissionIdentity.current?.fingerprint === fingerprint
+          ? submissionIdentity.current.id
+          : conversationClientId();
+      if(fromBatch&&!persistComposer({pending:{id:clientId,entryIds:composerRef.current.value.entries.map(e=>e.id),nativeId:sendNativeId}})){
+        sendingRef.current=false;setSending(false);return;
+      }
+      submissionIdentity.current = { fingerprint, id: clientId };
+      const parsedReply = decodeQuestionReply(sendText);
+      const timestamp = new Date(estimatedServerNow()).toISOString(),
+        visibleText =
+          parsedReply?.text ??
+          (sendText.trim() ? sendText : sendAttachments.length ? "请查看附件。" : sendText),
+        attachedIds = fromQuestion
+          ? []
+          : attachments.items.map((item) => item.id);
+      const batchParts=fromBatch?composerRef.current.value.entries.map(({text:partText,attachments},index)=>({
+        text:index===0&&prefixLength>0?sendText.slice(0,prefixLength)+partText:partText,
+        attachments:index===0&&prefixLength>0?attachments.map(item=>({...item,...(item.offset===undefined?{}:{offset:item.offset+prefixLength})})):attachments,
+      })):undefined;
+      const version = draftVersion.current;
+      const savedAttachments = fromQuestion
         ? []
-        : attachments.items.map((item) => item.id);
-    const batchParts=fromBatch?composerRef.current.value.entries.map(({text:partText,attachments},index)=>({
-      text:index===0&&prefixLength>0?sendText.slice(0,prefixLength)+partText:partText,
-      attachments:index===0&&prefixLength>0?attachments.map(item=>({...item,...(item.offset===undefined?{}:{offset:item.offset+prefixLength})})):attachments,
-    })):undefined;
-    const version = draftVersion.current;
-    const savedAttachments = fromQuestion
-      ? []
-      : attachments.items.map((item) => ({
-          ...item,
-          offset: positions?.get(item.id) ?? text.length,
-        }));
-    const accepted = timelineRef.current.find(
-      (item) =>
-        item.role === "user" && item.client_id === clientId && !item.optimistic,
-    );
-    const sendWaitingKey=waitingInputKey(userId,session.id,sendNativeId);
-    const matchesPending=(item:TimelineMessage)=>!!item.optimistic&&item.client_id===clientId;
-    if (!accepted) {
-      const pending:TimelineMessage={
-          id: `pending-${clientId}`,
-          client_id: clientId,
-          role: "user",
-          text: visibleText,
-          attachments: sendAttachments,
-          ...(batchParts?{batch:batchParts}:{}),
-          timestamp,
-          ...(parsedReply ? { question_replies: parsedReply.answers } : {}),
-          optimistic: {
-            afterSequence: timelineRef.current.reduce(
-              (last, item) => Math.max(last, item.sequence ?? -1),
-              -1,
-            ),
-          },
-      };
-      const remember=(previous:TimelineMessage[])=>previous.some(matchesPending)
-        ? previous.map(item=>matchesPending(item)?pending:item) : [...previous,pending];
-      setMessages(remember);
-      updateWaitingInputs(sendWaitingKey,remember);
-    }
-    // Move this exact draft into the send transaction immediately. The HTTP
-    // acknowledgement can arrive seconds after the native user-message echo.
-    if (!fromQuestion) {
-      draftRef.current = "";
-      setDraft("");
-      persistComposer({draft:"",draftQuote:undefined});
-      attachments.take(attachedIds);
-    }
-    pinned.current = true;
-    requestAnimationFrame(scrollBottom);
-    function acknowledged(status: string) {
-      if(fromBatch&&composerRef.current.key===sendStorageKey){const pending=composerRef.current.value.pending;if(pending?.id===clientId)persistComposer({pending:null,entries:composerRef.current.value.entries.filter(e=>!pending.entryIds.includes(e.id))});}
-      if(sentBrief&&composerRef.current.key===sendStorageKey&&composerRef.current.value.briefContext?.prefix===sendText.slice(0,prefixLength))persistComposer({briefContext:undefined});
-      submissionIdentity.current = null;
-      const settle=(previous:TimelineMessage[])=>previous.some(matchesPending)
-        ? previous.map((item) =>
-          matchesPending(item)
-            ? {
-                ...item,
-                optimistic: { ...item.optimistic!, accepted: true, uncertain:false },
-                queued: status === "queued",
-              }
-            : item,
-        ) : previous;
-      setMessages(settle);
-      updateWaitingInputs(sendWaitingKey,settle);
-      attachments.release(savedAttachments);
-      // The native turn/started event can precede this HTTP acknowledgement;
-      // only initialize the waiting state if a new turn has not arrived yet.
-      setLiveProgress((previous) =>
-        status !== "queued" && previous.stage === "idle"
-          ? {
-              turn_id: null,
-              started_at: new Date().toISOString(),
-              stage: "waiting",
-            }
-          : previous,
-      );
-      pinned.current = true;
-      setRefresh((value) => value + 1);
-      requestAnimationFrame(scrollBottom);
-    }
-    try {
-      const response = accepted
-        ? { status: accepted.queued ? "queued" : "submitted" }
-        : await (serverAccountSwitch?api.agent.sendInput(session.id,sendText,clientId,sendAttachments,sendPayload.batch,undefined,sendNativeId??undefined):guardToken?api.agent.sendInput(session.id,sendText,clientId,sendAttachments,sendPayload.batch,guardToken):batchParts?api.agent.sendInput(session.id,sendText,clientId,sendAttachments,sendPayload.batch):sendAttachments.length
-            ? api.agent.sendInput(session.id, sendText, clientId, sendAttachments)
-            : api.agent.sendInput(session.id, sendText, clientId));
-      acknowledged(response.status);
-      if ('native_id' in response && response.native_id && response.native_id!==sendNativeId) {
-        updateWaitingInputs(sendWaitingKey,previous=>previous.filter(item=>!matchesPending(item)));
-        setMessages(previous=>previous.filter(item=>!matchesPending(item)));
-        void queryClient.invalidateQueries({queryKey:['conversation-controls',session.id]});
-        void queryClient.invalidateQueries({queryKey:['session-environments',session.id]});
-      }
-    } catch (failure) {
-      // A successful native echo is stronger evidence than a late HTTP error.
-      const echoed = timelineRef.current.find(
+        : attachments.items.map((item) => ({
+            ...item,
+            offset: positions?.get(item.id) ?? text.length,
+          }));
+      const accepted = timelineRef.current.find(
         (item) =>
-          item.role === "user" &&
-          item.client_id === clientId &&
-          !item.optimistic,
+          item.role === "user" && item.client_id === clientId && !item.optimistic,
       );
-      if (echoed) {
-        acknowledged(echoed.queued ? "queued" : "submitted");
-        return;
+      const sendWaitingKey=waitingInputKey(userId,session.id,sendNativeId);
+      const matchesPending=(item:TimelineMessage)=>!!item.optimistic&&item.client_id===clientId;
+      if (!accepted) {
+        const pending:TimelineMessage={
+            id: `pending-${clientId}`,
+            client_id: clientId,
+            role: "user",
+            text: visibleText,
+            attachments: sendAttachments,
+            ...(batchParts?{batch:batchParts}:{}),
+            timestamp,
+            ...(parsedReply ? { question_replies: parsedReply.answers } : {}),
+            optimistic: {
+              afterSequence: timelineRef.current.reduce(
+                (last, item) => Math.max(last, item.sequence ?? -1),
+                -1,
+              ),
+            },
+        };
+        const remember=(previous:TimelineMessage[])=>previous.some(matchesPending)
+          ? previous.map(item=>matchesPending(item)?pending:item) : [...previous,pending];
+        setMessages(remember);
+        updateWaitingInputs(sendWaitingKey,remember);
       }
-      const rejected=failure instanceof ApiError&&(failure.submission==='rejected'||
-        failure.submission!=='unknown'&&[400,401,403,404,409,413,422].includes(failure.status));
-      const settle=(previous:TimelineMessage[])=>rejected?previous.filter(item=>!matchesPending(item)):
-        previous.map(item=>matchesPending(item)?{...item,optimistic:{...item.optimistic!,uncertain:true}}:item);
-      setMessages(settle);
-      updateWaitingInputs(sendWaitingKey,settle);
-      if(fromBatch&&composerRef.current.key===sendStorageKey&&rejected)persistComposer({pending:null});
-      if (fromQuestion) {
-        setSendError(
-          failure instanceof Error ? failure.message : "回答提交失败",
+      // Move this exact draft into the send transaction immediately. The HTTP
+      // acknowledgement can arrive seconds after the native user-message echo.
+      if (!fromQuestion) {
+        draftRef.current = "";
+        setDraft("");
+        persistComposer({draft:"",draftQuote:undefined});
+        attachments.take(attachedIds);
+      }
+      pinned.current = true;
+      requestAnimationFrame(scrollBottom);
+      function acknowledged(status: string) {
+        if(fromBatch&&composerRef.current.key===sendStorageKey){const pending=composerRef.current.value.pending;if(pending?.id===clientId)persistComposer({pending:null,entries:composerRef.current.value.entries.filter(e=>!pending.entryIds.includes(e.id))});}
+        if(sentBrief&&composerRef.current.key===sendStorageKey&&composerRef.current.value.briefContext?.prefix===sendText.slice(0,prefixLength))persistComposer({briefContext:undefined});
+        submissionIdentity.current = null;
+        const settle=(previous:TimelineMessage[])=>previous.some(matchesPending)
+          ? previous.map((item) =>
+            matchesPending(item)
+              ? {
+                  ...item,
+                  optimistic: { ...item.optimistic!, accepted: true, uncertain:false },
+                  queued: status === "queued",
+                }
+              : item,
+          ) : previous;
+        setMessages(settle);
+        updateWaitingInputs(sendWaitingKey,settle);
+        attachments.release(savedAttachments);
+        // The native turn/started event can precede this HTTP acknowledgement;
+        // only initialize the waiting state if a new turn has not arrived yet.
+        setLiveProgress((previous) =>
+          status !== "queued" && previous.stage === "idle"
+            ? {
+                turn_id: null,
+                started_at: new Date().toISOString(),
+                stage: "waiting",
+              }
+            : previous,
         );
-        throw failure;
+        pinned.current = true;
+        setRefresh((value) => value + 1);
+        requestAnimationFrame(scrollBottom);
       }
-      if (
-        draftVersion.current === version &&
-        !draftRef.current &&
-        !attachments.hasDraft()
-      ) {
-        changeDraft(text,{draftQuote:quote});
-        attachments.restore(savedAttachments);
-      } else
-        setFailedDrafts((previous) => [
-          ...previous,
-          { clientId, fingerprint, text, quote, attachments: savedAttachments },
-        ]);
-      setSendError(
-        failure instanceof ApiError &&
-          ["rejected", "unknown"].includes(failure.submission || "")
-          ? failure.message
-          : `${failure instanceof Error ? failure.message : "发送失败"}。${sessionAgent(session).sessionHost === "managed" ? "请核对会话记录后再重试。" : "请查看原始终端确认后再重试。"}`,
-      );
-    } finally {
-      sendingRef.current = false;
-      setSending(false);
+      try {
+        const response = accepted
+          ? { status: accepted.queued ? "queued" : "submitted" }
+          : await api.agent.sendInput(session.id, sendText, clientId, sendAttachments.length ? sendAttachments : undefined,
+              sendPayload.batch, guardToken, sendNativeId ?? undefined);
+        acknowledged(response.status);
+        if ('native_id' in response && response.native_id && response.native_id!==sendNativeId) {
+          updateWaitingInputs(sendWaitingKey,previous=>previous.filter(item=>!matchesPending(item)));
+          setMessages(previous=>previous.filter(item=>!matchesPending(item)));
+          void queryClient.invalidateQueries({queryKey:['conversation-controls',session.id]});
+          void queryClient.invalidateQueries({queryKey:['session-environments',session.id]});
+        }
+      } catch (failure) {
+        // A successful native echo is stronger evidence than a late HTTP error.
+        const echoed = timelineRef.current.find(
+          (item) =>
+            item.role === "user" &&
+            item.client_id === clientId &&
+            !item.optimistic,
+        );
+        if (echoed) {
+          acknowledged(echoed.queued ? "queued" : "submitted");
+          return;
+        }
+        const rejected=failure instanceof ApiError&&(failure.submission==='rejected'||
+          failure.submission!=='unknown'&&[400,401,403,404,409,413,422].includes(failure.status));
+        const settle=(previous:TimelineMessage[])=>rejected?previous.filter(item=>!matchesPending(item)):
+          previous.map(item=>matchesPending(item)?{...item,optimistic:{...item.optimistic!,uncertain:true}}:item);
+        setMessages(settle);
+        updateWaitingInputs(sendWaitingKey,settle);
+        if(fromBatch&&composerRef.current.key===sendStorageKey&&rejected)persistComposer({pending:null});
+        const draftUnchanged = composerRef.current.key === sendStorageKey &&
+          draftVersion.current === version && !draftRef.current && !attachments.hasDraft();
+        const requiresChoice = canResolveGuard && rejected && failure instanceof ApiError && failure.sendGuard;
+        if (fromBatch && requiresChoice && guardEntries === JSON.stringify(composerRef.current.value.entries.map(e=>e.id))) {
+          return requiresChoice;
+        }
+        if (fromQuestion) {
+          setSendError(failure instanceof Error ? failure.message : '回答提交失败');
+          throw failure;
+        }
+        if (draftUnchanged) {
+          changeDraft(text,{draftQuote:quote});
+          attachments.restore(savedAttachments);
+          if (requiresChoice) return requiresChoice;
+        } else {
+          setFailedDrafts((previous) => [
+            ...previous,
+            { clientId, fingerprint, text, quote, attachments: savedAttachments },
+          ]);
+        }
+        setSendError(
+          failure instanceof ApiError &&
+            ["rejected", "unknown"].includes(failure.submission || "")
+            ? failure.message
+            : `${failure instanceof Error ? failure.message : "发送失败"}。${sessionAgent(session).sessionHost === "managed" ? "请核对会话记录后再重试。" : "请查看原始终端确认后再重试。"}`,
+        );
+      } finally {
+        sendingRef.current = false;
+        setSending(false);
+      }
     }
   }
   function restoreFailedDraft(saved: FailedDraft) {

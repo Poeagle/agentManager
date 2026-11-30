@@ -120,7 +120,7 @@ export function validateExecuteRequest(value: unknown): { ok: true; request: Val
 export function getAgentApiContract() {
   return {
     name: 'AgentManager Agent API',
-    version:'3.81.0',
+    version:'3.82.0',
     updatedAt:'2026-12-01',
     scope: 'Supported external automation API for authentication, project discovery and management, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted AgentManager projects, sessions, scheduled tasks, and configured prompt enhancement. This response is the single source of truth used by the dashboard guide and its copyable prompt.',
@@ -253,10 +253,11 @@ export function getAgentApiContract() {
         request: {
           status: { type: 'string', required: false, description: 'Filter by session status.' },
           project_id: { type: 'string', required: false, description: 'Filter by project.' },
+          session_id: { type: 'string', required: false, description: 'Read at most one session owned by the caller. Intersects with status and project_id, and ignores the default recent-history limit.' },
           view: { type: 'summary | full', required: false, default: 'full', description: 'Summary returns identity, stored status, and task metadata without reading native runtime or conversation previews.' },
         },
         response: { sessions: 'Session[]', view: 'Present as summary when requested.' },
-        errors: { 400: 'Invalid view', 401: 'Authentication required' },
+        errors: { 400: 'Invalid view or session ID', 401: 'Authentication required' },
       },
       {
         category: 'Sessions',
@@ -443,7 +444,7 @@ export function getAgentApiContract() {
           client_id: {type:'string',required:false,description:'Client correlation ID for matching the native user-message echo. IDs already reserved by platform submissions are rejected with 409.'},
           expected_environment_id:{type:'string',required:false,description:'Expected Agent environment ID; defaults on existing sessions are native. A changed environment is rejected with 409 submission=rejected.'},
           expected_native_id:{type:'string',required:false,description:'Opaque native conversation ID expected by the caller, including after input-check. A changed or missing binding is rejected before input submission with 409 submission=rejected.'},
-          guard_token:{type:'string',required:false,description:'Short-lived input-check confirmation token, bound to user, native session, exact input/attachments/batch and current policy. Valid tokens acknowledge reminders only. An unresolved automatic rule or a missing/mismatched reminder confirmation returns 409 with submission=rejected and send_guard before dispatch.'},
+          guard_token:{type:'string',required:false,description:'Short-lived confirmation token returned in send_guard on rejection or by input-check, bound to user, native session, exact input/attachments/batch and current policy. Valid tokens acknowledge reminders only. An unresolved automatic rule or a missing/mismatched reminder confirmation returns 409 with submission=rejected and send_guard before dispatch.'},
           batch: {type:'array',required:false,description:'Optional 1–100 {length,attachments} segments of the input (UTF-16 lengths, attachment counts), separated by two newlines. Requires source=conversation and client_id. Persisted as message.batch parts for history and streaming cards.'},
           attachments: {type:'array',required:false,description:'Up to 8 {kind: image|file, name, path} references returned by this session’s paste-image/paste-file endpoints. New uploads are stored outside project/Git directories; paths are opaque and tab-authorized. Owned legacy attachment references remain readable. Images total at most 10 MiB, each file and all attachments at most 500 MiB. Session file uploads above 100 MiB use application/octet-stream with the filename query parameter.'},
         },

@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import type { QueryClient } from '@tanstack/react-query';
-import type { Event, Session } from './api';
+import { api, type Event, type Session } from './api';
 import { cacheServerResources, SERVER_RESOURCE_QUERY_KEY, type ServerResourceResponse } from './server-resource-cache';
 import {cacheSessionRuntime} from './session-runtime-cache';
 
@@ -56,6 +56,34 @@ let ws: WebSocket | null = null;
 let lastMessageAt = 0;
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 let watchdogInstalled = false;
+const rowUpdates = new Set(['session.final','session.title','session.identity','session.environment','session_resume','session_reconnect','session_reload']);
+
+async function refreshSessionRow(client:QueryClient,id:string,projectId?:string) {
+  const cached = client.getQueriesData<{sessions:Session[]}>({predicate: query =>
+    query.queryKey[0]==='sessions' || query.queryKey[0]==='project-sessions' && (!projectId || query.queryKey[1]===projectId),
+  }).filter(([, data])=>data?.sessions.some(session=>session.id===id));
+  if (!cached.length) return;
+  const queryKey = ['workspace-session-update', id];
+  // Cancel an older read that may have started before this event.
+  await client.cancelQueries({queryKey,exact:true});
+  const {sessions:[row]} = await client.fetchQuery({
+    queryKey,
+    queryFn:({signal})=>api.sessions.list(undefined,projectId,signal,undefined,id),
+    staleTime:0,
+    gcTime:0,
+    retry:false,
+  });
+  for (const [key] of cached) {
+    client.setQueryData<{sessions:Session[]}>(key, previous=>{
+      const index = previous?.sessions.findIndex(session=>session.id===id) ?? -1;
+      if (!previous || index < 0) return previous;
+      const sessions = [...previous.sessions];
+      if (row) sessions[index] = row;
+      else sessions.splice(index,1);
+      return {...previous,sessions};
+    }, { updatedAt: client.getQueryState(key)?.dataUpdatedAt });
+  }
+}
 
 // The server sends a heartbeat every ~25s. If nothing arrives for this long the
 // socket is treated as silently dead (e.g. an idle tunnel dropped it without a
@@ -267,26 +295,32 @@ export function connectStream() {
       }
 
       useStreamStore.getState().addEvent(event);
-      // Invalidate sessions query on session lifecycle events so we don't need aggressive polling
       const lifecycleChanged = lifecycleEvents.has(event.type);
-      if (lifecycleChanged || event.type?.startsWith('session.')) {
-        if (lifecycleChanged && event.session_id) {
-          useStreamStore.setState((state) => {
-            if (!state.liveStates[event.session_id]) return state;
-            const states = { ...state.liveStates };
-            delete states[event.session_id];
-            return { liveStates: states };
-          });
-        }
-        if (!queryClientRef) return;
-        refreshSessionLists(queryClientRef, lifecycleChanged, event.project_id);
-        if (event.session_id) {
-          const filter = { queryKey: ['session-record', event.session_id], exact: true };
-          if (lifecycleChanged) void queryClientRef.cancelQueries(filter);
-          void queryClientRef.invalidateQueries(filter);
-        }
-        queryClientRef.invalidateQueries({ queryKey: ['admin-monitor'] });
+      const rowChanged = rowUpdates.has(event.type);
+      if (!lifecycleChanged && !rowChanged) return;
+      if (lifecycleChanged && event.session_id) {
+        useStreamStore.setState((state) => {
+          if (!state.liveStates[event.session_id]) return state;
+          const states = { ...state.liveStates };
+          delete states[event.session_id];
+          return { liveStates: states };
+        });
       }
+      const client = queryClientRef;
+      if (!client) return;
+      if (rowChanged && event.session_id) {
+        void refreshSessionRow(client, event.session_id, event.project_id).catch(() => {
+          // A later event or reconnect reconciles a failed read.
+        });
+      } else if (lifecycleChanged) {
+        refreshSessionLists(client, true, event.project_id);
+      }
+      if (event.session_id) {
+        const filter = { queryKey: ['session-record', event.session_id], exact: true };
+        if (lifecycleChanged) void client.cancelQueries(filter);
+        void client.invalidateQueries(filter);
+      }
+      void client.invalidateQueries({ queryKey: ['admin-monitor'] });
     } catch {
       // Ignore parse errors
     }

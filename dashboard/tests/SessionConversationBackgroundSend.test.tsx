@@ -48,10 +48,9 @@ beforeEach(()=>{mockBriefRead();
   Socket.sessions.clear();vi.stubGlobal('WebSocket',Socket);
   Object.defineProperty(HTMLElement.prototype,'scrollIntoView',{configurable:true,value:vi.fn()});
   vi.spyOn(api.agent,'conversation').mockImplementation(async id=>({messages:[],statistics:[],has_more:false,reset:false,available:true,generation:id,native_id:`${id}-native`,session_active:true,session_status:'running',runtime:{state:'idle'},interaction:null}) as unknown as ConversationPage);
-  let checks=0;
-  vi.spyOn(api.agent,'checkSend').mockImplementation(async id=>id==='source'?++checks===1?check:{...check,needs_confirmation:false,token:'after',context_percent:20}:{...check,needs_confirmation:false,native_id:'other-native',token:'other'});
+  vi.spyOn(api.agent,'checkSend').mockImplementation(async id=>id==='source'?{...check,needs_confirmation:false,token:'after',context_percent:20}:{...check,needs_confirmation:false,native_id:'other-native',token:'other'});
   vi.spyOn(api.sessions,'compactConversation').mockResolvedValue({ok:true} as Awaited<ReturnType<typeof api.sessions.compactConversation>>);
-  vi.spyOn(api.agent,'sendInput').mockResolvedValue({status:'submitted'});
+  vi.spyOn(api.agent,'sendInput').mockRejectedValueOnce(new ApiError('需要发送确认',409,'rejected',check)).mockResolvedValue({status:'submitted'});
 });
 afterEach(()=>{for(const client of clients.splice(0))client.clear();vi.unstubAllGlobals();});
 
@@ -59,72 +58,71 @@ it.each([false,true])('automatically sends the original payload in the backgroun
   await mount();await start(batch);const original=Socket.sessions.get('source')!;
   fireEvent.click(screen.getByRole('button',{name:'其他会话',exact:true}));
   await waitFor(()=>expect(Socket.sessions.get('other')?.onmessage).toBeTruthy());
-  expect(original.close).not.toHaveBeenCalled();expect(api.agent.sendInput).not.toHaveBeenCalled();
+  expect(original.close).not.toHaveBeenCalled();expect(api.agent.sendInput).toHaveBeenCalledTimes(1);
   input('keep the other draft');complete(original);
-  await waitFor(()=>expect(api.agent.sendInput).toHaveBeenCalledOnce());
-  expect(vi.mocked(api.agent.sendInput).mock.calls[0]).toEqual(['source',batch?'first\n\nsecond':'source draft',expect.any(String),[],batch?[{length:5,attachments:0},{length:6,attachments:0}]:undefined,'after']);
+  await waitFor(()=>expect(api.agent.sendInput).toHaveBeenCalledTimes(2));
+  expect(vi.mocked(api.agent.sendInput).mock.calls[1]).toEqual(['source',batch?'first\n\nsecond':'source draft',expect.any(String),undefined,batch?[{length:5,attachments:0},{length:6,attachments:0}]:undefined,'after','source-native']);
   expect(screen.getByRole('textbox',{name:'发送给当前 Agent 的消息'})).toHaveTextContent('keep the other draft');
   await waitFor(()=>expect(original.close).toHaveBeenCalledOnce());
   if(batch)expect(loadComposer(composerKey('local','source')).entries).toHaveLength(0);
   else expect(loadComposer(composerKey('local','source')).draft).toBe('');
   fireEvent.click(screen.getByRole('button',{name:'源会话',exact:true}));
-  expect(api.agent.sendInput).toHaveBeenCalledOnce();
+  expect(api.agent.sendInput).toHaveBeenCalledTimes(2);
 });
 
 it('sends brief history only to the original tab after the user switches sessions',async()=>{
   vi.mocked(api.agent.conversation).mockImplementation(async(id,query)=>({session_id:id,messages:query?.limit?[{id:'old',role:'user',text:'旧任务',timestamp:null}]:[],statistics:[],has_more:false,reset:false,available:true,generation:id,native_id:`${id}-native`,session_active:true,session_status:'running',runtime:{state:'idle'},interaction:null}) as unknown as ConversationPage);
-  let checks=0;vi.mocked(api.agent.checkSend).mockImplementation(async id=>id==='source'?++checks===1?{...check,can_new:true}:{...check,native_id:'fresh-native',needs_confirmation:false,token:'brief-after'}:{...check,needs_confirmation:false,native_id:'other-native',token:'other'});
+  vi.mocked(api.agent.sendInput).mockReset().mockRejectedValueOnce(new ApiError('需要发送确认',409,'rejected',{...check,can_new:true})).mockResolvedValue({status:'submitted'});
+  vi.mocked(api.agent.checkSend).mockImplementation(async id=>id==='source'?{...check,native_id:'fresh-native',needs_confirmation:false,token:'brief-after'}:{...check,needs_confirmation:false,native_id:'other-native',token:'other'});
   let release!:(id:string)=>void;const onNew=vi.fn(()=>new Promise<string>(resolve=>{release=resolve;}));
-  await mount(onNew);input('原会话的新需求');fireEvent.click(screen.getByRole('button',{name:'发送消息'}));fireEvent.click(await screen.findByRole('button',{name:'简要压缩后发送'}));fireEvent.click(await screen.findByRole('button',{name:'开始简要压缩'}));
+  await mount(onNew);input('原会话的新需求');fireEvent.click(screen.getByRole('button',{name:'发送消息'}));fireEvent.click(await screen.findByRole('button',{name:'简要压缩后发送'}));
   await waitFor(()=>expect(onNew).toHaveBeenCalledOnce());fireEvent.click(screen.getByRole('button',{name:'其他会话',exact:true}));
   await waitFor(()=>expect(Socket.sessions.get('other')?.onmessage).toBeTruthy());input('其他会话的草稿');await act(async()=>release('fresh-native'));
-  await waitFor(()=>expect(api.agent.sendInput).toHaveBeenCalledOnce());
-  const call=vi.mocked(api.agent.sendInput).mock.calls[0];expect(call[0]).toBe('source');expect(parseBriefContext(call[1])?.input).toBe('原会话的新需求');expect(call[5]).toBe('brief-after');
+  await waitFor(()=>expect(api.agent.sendInput).toHaveBeenCalledTimes(2));
+  const call=vi.mocked(api.agent.sendInput).mock.calls[1];expect(call[0]).toBe('source');expect(parseBriefContext(call[1])?.input).toBe('原会话的新需求');expect(call[5]).toBe('brief-after');
   expect(screen.getByRole('textbox',{name:'发送给当前 Agent 的消息'})).toHaveTextContent('其他会话的草稿');
 });
 
 it('keeps the source subscription until a background submission is acknowledged',async()=>{
   let acknowledge!:(value:{status:string})=>void;vi.mocked(api.agent.sendInput).mockReturnValue(new Promise(resolve=>{acknowledge=resolve;}));
   await mount();await start();const original=Socket.sessions.get('source')!;fireEvent.click(screen.getByRole('button',{name:'其他会话',exact:true}));complete(original);
-  await waitFor(()=>expect(api.agent.sendInput).toHaveBeenCalledOnce());expect(original.close).not.toHaveBeenCalled();
+  await waitFor(()=>expect(api.agent.sendInput).toHaveBeenCalledTimes(2));expect(original.close).not.toHaveBeenCalled();
   await act(async()=>acknowledge({status:'submitted'}));await waitFor(()=>expect(original.close).toHaveBeenCalledOnce());
 });
 
 it('does not send after explicitly cancelling and switching away',async()=>{
   await mount();await start();const original=Socket.sessions.get('source')!;
   fireEvent.click(screen.getByRole('button',{name:'取消后续发送'}));fireEvent.click(screen.getByRole('button',{name:'其他会话',exact:true}));
-  await waitFor(()=>expect(original.close).toHaveBeenCalledOnce());expect(api.agent.sendInput).not.toHaveBeenCalled();expect(loadComposer(composerKey('local','source')).draft).toBe('source draft');
+  await waitFor(()=>expect(original.close).toHaveBeenCalledOnce());expect(api.agent.sendInput).toHaveBeenCalledTimes(1);expect(loadComposer(composerKey('local','source')).draft).toBe('source draft');
 });
 
 it('preserves the original draft on background compaction failure and releases its subscription',async()=>{
   await mount();await start();const original=Socket.sessions.get('source')!;fireEvent.click(screen.getByRole('button',{name:'其他会话',exact:true}));
   act(()=>original.emit({type:'snapshot',messages:[],busy:false,stage:'idle',compaction:{id:'current-compaction',status:'failed',started_at:new Date().toISOString(),completed_at:new Date(Date.now()+1000).toISOString(),duration_ms:null,error:'compaction failed'}}));
-  await waitFor(()=>expect(original.close).toHaveBeenCalledOnce());expect(api.agent.sendInput).not.toHaveBeenCalled();expect(loadComposer(composerKey('local','source')).draft).toBe('source draft');
+  await waitFor(()=>expect(original.close).toHaveBeenCalledOnce());expect(api.agent.sendInput).toHaveBeenCalledTimes(1);expect(loadComposer(composerKey('local','source')).draft).toBe('source draft');
   fireEvent.click(screen.getByRole('button',{name:'源会话',exact:true}));expect(within(screen.getByTestId('source')).getByRole('alert')).toHaveTextContent('compaction failed');
 });
 
 it('does not retry an unknown background submission when switching back',async()=>{
   vi.mocked(api.agent.sendInput).mockRejectedValue(new ApiError('delivery unknown',503,'unknown'));
   await mount();await start();const original=Socket.sessions.get('source')!;fireEvent.click(screen.getByRole('button',{name:'其他会话',exact:true}));complete(original);await waitFor(()=>expect(original.close).toHaveBeenCalledOnce());
-  expect(api.agent.sendInput).toHaveBeenCalledOnce();expect(loadComposer(composerKey('local','source')).draft).toBe('source draft');fireEvent.click(screen.getByRole('button',{name:'源会话',exact:true}));expect(api.agent.sendInput).toHaveBeenCalledOnce();
+  expect(api.agent.sendInput).toHaveBeenCalledTimes(2);expect(loadComposer(composerKey('local','source')).draft).toBe('source draft');fireEvent.click(screen.getByRole('button',{name:'源会话',exact:true}));expect(api.agent.sendInput).toHaveBeenCalledTimes(2);
 });
 it('releases a closed source tab without sending its preserved draft',async()=>{
   const view=await mount();await start();const original=Socket.sessions.get('source')!;fireEvent.click(screen.getByRole('button',{name:'其他会话',exact:true}));view.unmount();expect(original.close).toHaveBeenCalledOnce();
   act(()=>original.onmessage?.({data:JSON.stringify({type:'snapshot',messages:[],busy:false,stage:'idle',compaction:{id:'late',status:'completed',started_at:null,completed_at:new Date(Date.now()+1000).toISOString(),duration_ms:1000}})}));
-  expect(api.agent.sendInput).not.toHaveBeenCalled();expect(loadComposer(composerKey('local','source')).draft).toBe('source draft');
+  expect(api.agent.sendInput).toHaveBeenCalledTimes(1);expect(loadComposer(composerKey('local','source')).draft).toBe('source draft');
 });
 
 it('keeps a server-managed account switch bound to the original tab while switching tabs',async()=>{
- const sourceCheck={...check,can_new:true,required_action:'brief' as const,switch_account:true,target_account:{id:'account:backup',label:'备用账号'},account_remaining_percent:0,token:null};
- vi.mocked(api.agent.checkSend).mockResolvedValueOnce(sourceCheck);
  let release!:(receipt:{status:string;native_id:string;guard_action:'brief'})=>void;
- vi.mocked(api.agent.sendInput).mockReturnValueOnce(new Promise(resolve=>{release=resolve;}));
+ vi.mocked(api.agent.sendInput).mockReset().mockReturnValueOnce(new Promise(resolve=>{release=resolve;}));
  const onNew=vi.fn();
  await mount(onNew);
  input('继续原来的工作');
  fireEvent.click(screen.getByRole('button',{name:'发送消息'}));
  await waitFor(()=>expect(api.agent.sendInput).toHaveBeenCalledOnce());
- expect(api.agent.sendInput).toHaveBeenCalledWith('source','继续原来的工作',expect.any(String),[],undefined,undefined,'source-native');
+ expect(api.agent.sendInput).toHaveBeenCalledWith('source','继续原来的工作',expect.any(String),undefined,undefined,undefined,'source-native');
  expect(onNew).not.toHaveBeenCalled();
  expect(screen.queryByRole('dialog')).toBeNull();
  fireEvent.click(screen.getByRole('button',{name:'其他会话',exact:true}));
@@ -136,15 +134,15 @@ it('keeps a server-managed account switch bound to the original tab while switch
 });
 
 it('submits after a configured native compaction finishes and the rule clears',async()=>{
+ vi.mocked(api.agent.sendInput).mockReset().mockRejectedValueOnce(new ApiError('自动压缩',409,'rejected',{...check,required_action:'compact',token:null})).mockResolvedValue({status:'submitted'});
  vi.mocked(api.agent.checkSend)
-  .mockResolvedValueOnce({...check,required_action:'compact',token:null})
   .mockResolvedValueOnce({...check,needs_confirmation:false,context_percent:10,token:'after-automatic'});
  await mount();
  input('压缩后继续');
  fireEvent.click(screen.getByRole('button',{name:'发送消息'}));
  await waitFor(()=>expect(api.sessions.compactConversation).toHaveBeenCalledExactlyOnceWith('source','source-native'));
  expect(screen.queryByRole('dialog')).toBeNull();
- expect(api.agent.sendInput).not.toHaveBeenCalled();
+ expect(api.agent.sendInput).toHaveBeenCalledTimes(1);
  complete(Socket.sessions.get('source')!);
- await waitFor(()=>expect(api.agent.sendInput).toHaveBeenCalledExactlyOnceWith('source','压缩后继续',expect.any(String),[],undefined,'after-automatic'));
+ await waitFor(()=>expect(api.agent.sendInput).toHaveBeenLastCalledWith('source','压缩后继续',expect.any(String),undefined,undefined,'after-automatic','source-native'));
 });

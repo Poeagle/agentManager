@@ -31,6 +31,12 @@ it('returns authorized workspace identities without opening native history for t
   expect((await app.inject({url:'/api/sessions?view=summary'})).statusCode).toBe(401);
   expect((await app.inject({url:'/api/sessions?view=invalid',headers})).statusCode).toBe(400);
   expect(preview).not.toHaveBeenCalled();
+  const one=await app.inject({url:'/api/sessions?session_id=old-running',headers});
+  expect(one.json().sessions.map((row:{id:string})=>row.id)).toEqual(['old-running']);
+  expect(preview).toHaveBeenCalledOnce();
+  const foreign=await app.inject({url:'/api/sessions?session_id=foreign-0',headers});
+  expect(foreign.json().sessions).toEqual([]);
+  expect(preview).toHaveBeenCalledOnce();
   const full=await app.inject({url:'/api/sessions',headers});
   expect(full.statusCode).toBe(200);
   expect(full.json().sessions.map((row:{id:string})=>row.id)).toEqual(summary.json().sessions.map((row:{id:string})=>row.id));

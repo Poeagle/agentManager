@@ -16,8 +16,8 @@ test('a detached chat reconnects independently of the raw terminal and preserves
  await page.request.put('/api/settings',{data:{settings:{statusline_prompted:'true',app_theme:'light'}}});
  await page.request.put('/api/user-state/app',{data:{value:{projectTabs:[{projectId:project.id,projectName:project.name}],activeTab:`project-${project.id}`}}});
  await page.request.put(`/api/user-state/${encodeURIComponent(`project:${project.id}`)}`,{data:{value:{terminalInstances:[{id:session.id,label:'可视化友好'}],activeTerminalId:session.id,explorerInstances:[],hiddenSessionIds:[]}}});
- let disconnected=true,reconnects=0;const sent:Array<{input:string}>=[];
- await page.route(`**/api/sessions/${session.id}/input-check`,route=>route.fulfill({json:{needs_confirmation:false,enabled:false}}));
+ let disconnected=true,reconnects=0,preflights=0;const sent:Array<{input:string}>=[];
+ await page.route(`**/api/sessions/${session.id}/input-check`,route=>{preflights++;return route.fulfill({json:{needs_confirmation:false,enabled:false}});});
  await page.route(`**/api/sessions/${session.id}/input`,async route=>{sent.push(route.request().postDataJSON());await route.fulfill({status:202,json:{status:'submitted'}});});
  await page.route(`**/api/sessions/${session.id}/conversation?*`,async route=>{const response=await route.fetch();const data=await response.json();await route.fulfill({response,json:disconnected?{...data,session_active:false,session_status:'detached'}:data});});
  await page.routeWebSocket('**/conversation/stream*',socket=>socket.send(JSON.stringify({type:'snapshot',messages:[],busy:false,stage:'idle'})));
@@ -32,7 +32,7 @@ test('a detached chat reconnects independently of the raw terminal and preserves
   await expect(chat.getByRole('button',{name:'发送消息'})).toBeEnabled();await expect(input).toHaveText('继续处理，不丢草稿');expect(reconnects).toBe(2);
   await expect(page.getByRole('button',{name:'对话',exact:true})).toHaveAttribute('aria-pressed','true');
   await page.screenshot({path:testInfo.outputPath('chat-reconnected.png')});
-  await chat.getByRole('button',{name:'发送消息'}).click();await expect(input).toHaveText('');expect(sent).toHaveLength(1);expect(sent[0].input).toBe('继续处理，不丢草稿');
+  await chat.getByRole('button',{name:'发送消息'}).click();await expect(input).toHaveText('');expect(sent).toHaveLength(1);expect(preflights).toBe(0);expect(sent[0].input).toBe('继续处理，不丢草稿');
  }finally{
   await page.unrouteAll({behavior:'wait'});
   await page.request.delete(`/api/sessions/${session.id}`).catch(()=>{});

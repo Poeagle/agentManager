@@ -151,13 +151,21 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
   });
   // List sessions
   app.get<{
-    Querystring: { status?: string; project_id?: string; view?: 'summary' | 'full' };
+    Querystring: { status?: string; project_id?: string; view?: 'summary' | 'full'; session_id?: string };
   }>('/sessions', async (req, reply) => {
     if (req.query.view !== undefined && req.query.view !== 'summary' && req.query.view !== 'full') {
       return reply.code(400).send({ error: 'Invalid session list view' });
     }
     const summary = req.query.view === 'summary';
-    const all = sessionManager.listSessionsForUser(req.user!.id, req.query.status, req.query.project_id);
+    const {session_id: sessionId, status, project_id: projectId} = req.query;
+    if (sessionId !== undefined && (typeof sessionId !== 'string' || !sessionId || sessionId.length > 128)) {
+      return reply.code(400).send({ error: 'Invalid session_id' });
+    }
+    const one = sessionId ? sessionManager.getSession(sessionId) : null;
+    const all = sessionId
+      ? one && one.created_by_user_id === req.user!.id && (!status || one.status === status) &&
+        (!projectId || one.project_id === projectId) ? [one] : []
+      : sessionManager.listSessionsForUser(req.user!.id, status, projectId);
     const owned = userProjectIds(req.user!.id);
     const visible = all
       .filter((s: any) => !s.project_id || owned.has(s.project_id))
@@ -206,7 +214,7 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
         let native: ReturnType<typeof personalQuestionRuntime> | null = null;
         try {
           if(deletion!=='pending'&&nativeConversationId(s))native=personalQuestionRuntime(await readAgentRuntime(s,true),req.user!.id);
-          if(native&&['running','pending','launching','detached','released'].includes(s.status))await watchSessionRuntime(s);
+          if(native&&sessionManager.sessionStatusMayHaveProcess(s.status))await watchSessionRuntime(s);
         } catch { /* Preserve the record; unknown runtime stays absent. */ }
 
         return {

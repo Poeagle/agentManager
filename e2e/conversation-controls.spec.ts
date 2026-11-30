@@ -245,16 +245,20 @@ test('model controls use native capabilities and a docked file stays readable wh
   await page.setViewportSize({width:1280,height:720});
   await mode.selectOption('immediate');
   await page.route(`**/api/sessions/${session.id}/input-check`,route=>route.fulfill({json:{enabled:true,needs_confirmation:false,matched:false,native_id:native,can_new:true,can_compact:true,token:'fixture',context_tokens:1000,context_window:40000,context_percent:2.5,idle_minutes:0,observed_at:null}}));
-  await input.fill('尚未发送的草稿');await page.getByRole('button',{name:'简要压缩',exact:true}).click();
-  const brief=page.getByRole('dialog',{name:'简要压缩设置'});await expect(brief).toBeVisible();
-  await expect(brief.getByRole('combobox',{name:'简要压缩账号'})).toHaveValue('');
-  await expect(brief.getByRole('combobox',{name:'简要压缩模型'})).toHaveValue('');
-  await expect(brief.getByRole('option',{name:'Model B'})).toBeAttached();
-  await brief.getByRole('combobox',{name:'简要压缩模型'}).selectOption(modelKey('model-b'));
-  await page.setViewportSize({width:390,height:844});expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
-  await brief.getByRole('button',{name:'取消'}).click();await expect(input).toHaveText('尚未发送的草稿');
-  await page.setViewportSize({width:1280,height:720});await page.unroute(`**/api/sessions/${session.id}/input-check`);
-  await page.getByRole('button',{name:'新开',exact:true}).click();await expect(page.getByRole('dialog',{name:'在当前标签页新开会话'})).toContainText('永久删除旧会话记录和 Agent 原始对话文件');await page.getByRole('button',{name:'取消',exact:true}).click();await expect(input).toBeVisible();
+  let releaseBrief!:()=>void;
+  const preparingBrief=new Promise<void>(resolve=>{releaseBrief=resolve;});
+  await page.route(`**/api/sessions/${session.id}/conversation/brief?*`,async route=>{
+    await preparingBrief;
+    await route.fulfill({json:{prefix:''}});
+  });
+  try{
+    await input.fill('尚未发送的草稿');await page.getByRole('button',{name:'简要压缩',exact:true}).click();
+    await expect(page.getByText('正在整理已有对话记录…')).toBeVisible();
+    await expect(page.getByRole('dialog',{name:'简要压缩设置'})).toHaveCount(0);
+    await page.getByRole('button',{name:'取消后续发送'}).click();
+    await expect(input).toHaveText('尚未发送的草稿');
+  }finally{releaseBrief();}
+  await page.unroute(`**/api/sessions/${session.id}/input-check`);
   // Browser replacement contract; runtime preparation/rollback is exercised by
   // conversation-new.test.ts against the real manager lifecycle.
   const nextNative='019ff001-5656-7565-8565-565656565656';writeFileSync(join(directory,`rollout-${nextNative}.jsonl`),record('session_meta',{id:nextNative}));
@@ -272,7 +276,6 @@ test('model controls use native capabilities and a docked file stays readable wh
   try{
     await input.fill('新会话中的未发送草稿');
     await page.getByRole('button',{name:'新开',exact:true}).click();
-    await page.getByRole('button',{name:'停止旧会话并新开'}).click();
     await expect(page.getByRole('dialog',{name:'在当前标签页新开会话'})).toHaveCount(0);
     await expect(page.getByText('正在新开会话…',{exact:true})).toBeVisible();
     await expect(input).toHaveText('新会话中的未发送草稿');

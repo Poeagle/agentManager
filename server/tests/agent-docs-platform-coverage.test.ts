@@ -113,9 +113,13 @@ it('finds and invokes the lightweight session list using the source tab identity
     expect((await invoke({ action: 'search', query_text: '会话列表', limit: 3 })).structuredContent)
       .toMatchObject({ endpoints: expect.arrayContaining([expect.objectContaining({ endpoint_id })]) });
     expect((await invoke({ action: 'describe', endpoint_id })).structuredContent)
-      .toMatchObject({ endpoint: { request: { view: { default: 'full' } } } });
+      .toMatchObject({ endpoint: { request: { view: { default: 'full' }, session_id: { required: false } } } });
     const result = (await invoke({ action: 'call', endpoint_id, query: { view: 'summary' } })).structuredContent;
     expect(result).toMatchObject({ data: { view: 'summary', sessions: [{ id: 'tab' }] } });
+    const authorized = (await invoke({ action: 'call', endpoint_id, query: { session_id: 'tab' } })).structuredContent;
+    expect(authorized).toMatchObject({ data: { sessions: [{ id: 'tab' }] } });
+    const unauthorized = (await invoke({ action: 'call', endpoint_id, query: { session_id: 'other-tab' } })).structuredContent;
+    expect(unauthorized).toMatchObject({ data: { sessions: [] } });
   } finally {
     await client.close();
   }

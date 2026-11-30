@@ -447,11 +447,12 @@ export const api = {
       ),
   },
   sessions: {
-    list: (status?: string, projectId?: string, signal?: AbortSignal, view?: 'summary') => {
+    list: (status?: string, projectId?: string, signal?: AbortSignal, view?: 'summary', sessionId?: string) => {
       const query = new URLSearchParams();
       if (status) query.set('status', status);
       if (projectId) query.set('project_id', projectId);
       if (view) query.set('view', view);
+      if (sessionId) query.set('session_id', sessionId);
       const suffix = query.size ? `?${query.toString()}` : '';
       return fetchJSON<{ sessions: Session[]; view?: 'summary' }>(`/sessions${suffix}`, { signal });
     },

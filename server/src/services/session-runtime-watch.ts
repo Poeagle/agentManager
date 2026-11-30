@@ -5,14 +5,14 @@ import {watchNativeFile} from './agents/file-watch.js';
 import type {AgentSession} from './agents/types.js';
 import {broadcastEphemeral} from './event-store.js';
 type Binding=AgentSession&{id:string;project_id:string|null};
-const watches=new Map<string,{key:string;seen:number;stop:()=>void}>();
+const watches=new Map<string,{key:string;stop:()=>void}>();
 /** Runtime events are independent of rollout creation. A file observer is an
  * optional supplementary source, with recovery limited to observer failures. */
 export function watchSessionRuntime(session:Binding):Promise<void>{
  const native=nativeConversationId(session),adapter=agentForSession(session),key=JSON.stringify([adapter.descriptor.id,native,session.agent_environment_id]);
- const previous=watches.get(session.id);if(previous?.key===key){previous.seen=Date.now();return Promise.resolve();}
+ const previous=watches.get(session.id);if(previous?.key===key)return Promise.resolve();
  previous?.stop();watches.delete(session.id);if(!native)return Promise.resolve();
- for(const [id,entry] of watches)if(Date.now()-entry.seen>120000||watches.size>=256){entry.stop();watches.delete(id);}
+ for(const [id,entry] of watches)if(watches.size>=256){entry.stop();watches.delete(id);}
  const context=sessionAgentContext(session);let closed=false,reading=false,again=false,last='',timer:ReturnType<typeof setTimeout>|undefined;
  function changed(){if(closed)return;again=true;if(!reading&&!timer)timer=setTimeout(()=>void refresh(),50);}
  async function refresh(){timer=undefined;if(closed)return;reading=true;again=false;
@@ -34,6 +34,10 @@ export function watchSessionRuntime(session:Binding):Promise<void>{
    childrenTimer.unref();
  });
  const stop=()=>{closed=true;clearTimeout(timer);clearTimeout(childrenTimer);file?.stop();unsubscribe();stopChildren?.();};
- watches.set(session.id,{key,seen:Date.now(),stop});changed();return Promise.resolve();
+ watches.set(session.id,{key,stop});changed();return Promise.resolve();
+}
+export function stopSessionRuntimeWatch(sessionId:string){
+ watches.get(sessionId)?.stop();
+ watches.delete(sessionId);
 }
 export function stopSessionRuntimeWatches(){for(const entry of watches.values())entry.stop();watches.clear();}

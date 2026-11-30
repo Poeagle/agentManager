@@ -375,7 +375,6 @@ async function verifyKnowledgeCard(page: Page, client: 'claude' | 'codex') {
     } finally { database.close(); }
   });
   await page.getByRole('button', { name: '新开', exact: true }).click();
-  await page.getByRole('button', { name: '停止旧会话并新开' }).click();
   await expect(chat.getByText(freshInput.text, { exact: true })).toBeVisible();
   await expect(cards).toHaveCount(0);
   expect((await (await page.request.get(changePath)).json()).changes).toEqual([]);

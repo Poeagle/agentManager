@@ -109,7 +109,7 @@ describe('chat/raw terminal display',()=>{
     let finish!:()=>void;vi.mocked(api.sessions.reconnect).mockImplementation(()=>new Promise(resolve=>{finish=()=>{page={...page,session_active:true,session_status:'running'};resolve({ok:true,session});};}));
     mount();const input=await screen.findByRole('textbox',{name:'发送给当前 Agent 的消息'});typeDraft(input,'继续处理');
     await screen.findByRole('button',{name:'正在重新连接…'});expect(api.sessions.reconnect).toHaveBeenCalledExactlyOnceWith('chat');expect(screen.getByRole('button',{name:'发送消息'})).toBeDisabled();expect(screen.getByTestId('raw')).not.toBeVisible();
-    await act(async()=>finish());await waitFor(()=>expect(screen.getByRole('button',{name:'发送消息'})).toBeEnabled());expect(input).toHaveTextContent('继续处理');fireEvent.click(screen.getByRole('button',{name:'发送消息'}));await waitFor(()=>expect(api.agent.sendInput).toHaveBeenCalledExactlyOnceWith('chat','继续处理',expect.any(String)));
+    await act(async()=>finish());await waitFor(()=>expect(screen.getByRole('button',{name:'发送消息'})).toBeEnabled());expect(input).toHaveTextContent('继续处理');fireEvent.click(screen.getByRole('button',{name:'发送消息'}));await waitFor(()=>expect(api.agent.sendInput).toHaveBeenCalledExactlyOnceWith('chat','继续处理',expect.any(String),undefined,undefined,undefined,'native'));
   });
   it('shows a failed reattachment and retries explicitly instead of looping forever',async()=>{
     page={...page,session_active:false,session_status:'detached'};vi.mocked(api.sessions.reconnect).mockRejectedValueOnce(new Error('现有终端暂不可用'));
@@ -173,7 +173,7 @@ describe('chat/raw terminal display',()=>{
     page.messages=[page.messages[0],{id:'question-message',role:'assistant',phase:'final',text:'免费旅行，你最想去哪里？',timestamp:null,async_questions:[{id:'native-question',title:'免费旅行，你最想去哪里？',options:['太空','深海','森林']}]},{id:'after-question',role:'assistant',text:'问题已发出。',timestamp:null}];
     mount();await screen.findByRole('radio',{name:/太空/});fireEvent.click(screen.getByRole('button',{name:'稍后回答'}));const draft=screen.getByRole('textbox',{name:'发送给当前 Agent 的消息'});typeDraft(draft,'这份草稿先留着');
     fireEvent.click(screen.getByRole('button',{name:/^待回答/}));fireEvent.click(screen.getByRole('radio',{name:/太空/}));await act(async()=>fireEvent.click(screen.getByRole('button',{name:'提交回答',exact:true})));
-    expect(api.agent.sendInput).toHaveBeenCalledExactlyOnceWith('chat',expect.stringContaining('<send_user_message_question_reply>'),expect.any(String));expect(draft).toHaveTextContent('这份草稿先留着');expect(screen.queryByRole('button',{name:'提交回答',exact:true})).not.toBeInTheDocument();expect(screen.getByText('已提交 · 等待接收')).toBeVisible();
+    expect(api.agent.sendInput).toHaveBeenCalledExactlyOnceWith('chat',expect.stringContaining('<send_user_message_question_reply>'),expect.any(String),undefined,undefined,undefined,'native');expect(draft).toHaveTextContent('这份草稿先留着');expect(screen.queryByRole('button',{name:'提交回答',exact:true})).not.toBeInTheDocument();expect(screen.getByText('已提交 · 等待接收')).toBeVisible();
   });
   it('keeps an async answer editable after failure and unrelated followups on restore',async()=>{
     const question={id:'question',role:'assistant' as const,text:'哪个？',timestamp:null,async_questions:[{id:'native-id',title:'哪个？',options:['A','B']}]};page.messages=[page.messages[0],question];vi.mocked(api.agent.sendInput).mockRejectedValueOnce(new ApiError('回答被拒绝',400,'rejected'));
@@ -296,7 +296,7 @@ describe('chat/raw terminal display',()=>{
     await screen.findByText('检查已完成。');
     typeDraft(input,'继续修复');fireEvent.click(screen.getByRole('button',{name:'原始终端',exact:true}));fireEvent.click(screen.getByRole('button',{name:'对话',exact:true}));
     expect(input).toHaveTextContent('继续修复');fireEvent.click(screen.getByRole('button',{name:'发送消息',exact:true}));
-    await waitFor(()=>expect(api.agent.sendInput).toHaveBeenCalledWith('chat','继续修复',expect.any(String)));
+    await waitFor(()=>expect(api.agent.sendInput).toHaveBeenCalledWith('chat','继续修复',expect.any(String),undefined,undefined,undefined,'native'));
     expect(api.agent.sendInput).toHaveBeenCalledTimes(1);await waitFor(()=>expect(input).toHaveTextContent(''));
   });
   it('reserves send order after preflight and reconciles an echo and streamed answer before the HTTP response',async()=>{
@@ -342,7 +342,7 @@ describe('chat/raw terminal display',()=>{
     fireEvent.click(screen.getByRole('button',{name:'原始终端',exact:true}));fireEvent.click(screen.getByRole('button',{name:'对话',exact:true}));
     expect(screen.getByRole('button',{name:'预览待发送图片 截图.png'})).toHaveTextContent('图片 1');expect(screen.getByRole('button',{name:'预览待发送文件 报告.txt'})).toHaveTextContent('文件 1');
     fireEvent.click(screen.getByRole('button',{name:'发送消息',exact:true}));
-    await waitFor(()=>expect(api.agent.sendInput).toHaveBeenCalledWith('chat','',expect.any(String),[{kind:'image',name:'截图.png',path:'/project/.agentmanager/pastes/image.png',offset:0},{kind:'file',name:'报告.txt',path:'/project/.agentmanager/pastes/note.txt',offset:0}]));
+    await waitFor(()=>expect(api.agent.sendInput).toHaveBeenCalledWith('chat','',expect.any(String),[{kind:'image',name:'截图.png',path:'/project/.agentmanager/pastes/image.png',offset:0},{kind:'file',name:'报告.txt',path:'/project/.agentmanager/pastes/note.txt',offset:0}],undefined,undefined,'native'));
     await waitFor(()=>expect(screen.queryByLabelText('待发送附件')).not.toBeInTheDocument());expect(screen.getByRole('button',{name:'打开附件 截图.png'})).toBeVisible();expect(document.body.textContent).not.toContain('agentmanager_attachments');
   });
   it('keeps failed uploads and unsent drafts visible and never sends before upload completion',async()=>{

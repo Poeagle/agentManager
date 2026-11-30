@@ -2,7 +2,6 @@ import { ChevronDown } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type Session } from '../lib/api';
-import { environmentModelsQuery } from '../lib/environment-models';
 import { EnvironmentDiagnostic } from './CodexEnvironmentPanel';
 
 type RequestedModel = { provider: string; model: string; effort: string };
@@ -42,7 +41,12 @@ export function ConversationEnvironmentSelector({
 
     try {
       checkDraft();
-      const catalog = await client.fetchQuery(environmentModelsQuery(sessionId, environmentId));
+      const catalog = await client.fetchQuery({
+        queryKey: ['session-environment-models', sessionId, environmentId],
+        queryFn: ({ signal }) => api.codexEnvironments.sessionModels(sessionId, environmentId, signal),
+        staleTime: query => query.state.data?.models.length ? 30_000 : 0,
+        retry: false,
+      });
       if (!catalog.models.length) {
         throw Error(catalog.state === 'pending' ? '后台正在采集目标账号的模型，请稍后重试。' : '目标账号的模型目录暂不可用。');
       }

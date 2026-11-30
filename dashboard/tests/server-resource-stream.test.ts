@@ -1,3 +1,4 @@
+import { api, type Session } from '../src/lib/api';
 import { QueryClient } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cacheServerResources, newestServerResources, SERVER_RESOURCE_QUERY_KEY } from '../src/lib/server-resource-cache';
@@ -49,6 +50,26 @@ describe('shared resource stream cache', () => {
     expect((client.getQueryData(['sessions']) as any).sessions[0].agent_runtime.state).toBe('idle');
     push({...runtime,session_id:'old-binding',state:'running'});expect((client.getQueryData(['sessions']) as any).sessions[0].agent_runtime.state).toBe('idle');
     expect(useStreamStore.getState().events).toHaveLength(0);
+  });
+
+  it('reads only the session that completed a turn and preserves other rows',async()=>{
+    const audience={id:'a',project_id:'p',task:'initial'} as Session;
+    const sibling={id:'b',project_id:'p',task:'separate'} as Session;
+    const updated={...audience,content_summary:'latest reply'};
+    const list=vi.spyOn(api.sessions,'list').mockResolvedValue({sessions:[updated]});
+    try {
+      client.setQueryData(['sessions'],{sessions:[audience,sibling]});
+      client.setQueryData(['project-sessions','p'],{sessions:[audience,sibling]});
+      client.setQueryData(['project-sessions','other'],{sessions:[]});
+      socket.onmessage?.({data:JSON.stringify({type:'session.final',session_id:'a',project_id:'p'})});
+      await vi.advanceTimersByTimeAsync(0);
+      expect(list).toHaveBeenCalledExactlyOnceWith(undefined,'p',expect.any(AbortSignal),undefined,'a');
+      for(const key of [['sessions'],['project-sessions','p']]){
+        expect(client.getQueryData(key)).toEqual({sessions:[updated,sibling]});
+        expect(client.getQueryState(key)?.isInvalidated).toBe(false);
+      }
+      expect(client.getQueryState(['project-sessions','other'])?.isInvalidated).toBe(false);
+    } finally { list.mockRestore(); }
   });
 
   it('refreshes only the changed tab’s controls, and refreshes stale controls after reconnect', () => {

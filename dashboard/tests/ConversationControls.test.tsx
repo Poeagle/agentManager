@@ -139,14 +139,11 @@ describe('compact conversation controls',()=>{
   expect(within(view.container).queryByText('/project')).not.toBeInTheDocument();
   view.unmount();expect(slot).toBeEmptyDOMElement();slot.remove();
  });
- it('closes the confirmation immediately while a new session is starting',async()=>{
+ it('starts a new session on one click with no confirmation',async()=>{
   let ready!:()=>void;
   const open=vi.fn(()=>new Promise<void>(resolve=>{ready=resolve;}));
   render(<QueryClientProvider client={client}><ConversationControls sessionId="s" active onNewConversation={open}/></QueryClientProvider>);
   fireEvent.click(await screen.findByRole('button',{name:'新开',exact:true}));
-  const dialog=screen.getByRole('dialog');
-  expect(within(dialog).getByText(/保留在当前标签页的对话归档中/)).toBeVisible();
-  fireEvent.click(within(dialog).getByRole('button',{name:'停止旧会话并新开'}));
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   expect(screen.getByRole('button',{name:'新开中…'})).toBeDisabled();
   expect(open).toHaveBeenCalledOnce();
@@ -288,10 +285,10 @@ describe('compact conversation controls',()=>{
  it('retains the selected model and reports failed saves',async()=>{
   vi.mocked(api.agent.setControls).mockRejectedValueOnce(new Error('连接失败'));mount();const model=await screen.findByRole('combobox',{name:'选择模型'});fireEvent.change(model,{target:{value:'model-b'}});expect(await screen.findByRole('alert')).toHaveTextContent('连接失败');expect(model).toHaveValue('model-a');
  });
- it('compacts once and asks explicitly before replacing the current conversation',async()=>{
+ it('compacts once and starts a new conversation with the selected preference',async()=>{
   const open=vi.fn().mockResolvedValue(undefined);render(<QueryClientProvider client={client}><ConversationControls sessionId="s" active onNewConversation={open}/></QueryClientProvider>);
   fireEvent.click(await screen.findByRole('button',{name:'压缩',exact:true}));await waitFor(()=>expect(api.sessions.compactConversation).toHaveBeenCalledWith('s'));expect(screen.queryByText('已开始压缩，进度会在当前会话中显示。')).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button',{name:'新开',exact:true}));expect(open).not.toHaveBeenCalled();const dialog=screen.getByRole('dialog',{name:'在当前标签页新开会话'});fireEvent.click(within(dialog).getByRole('button',{name:'停止旧会话并新开'}));await waitFor(()=>expect(open).toHaveBeenCalledTimes(1));await waitFor(()=>expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  fireEvent.click(screen.getByRole('button',{name:'新开',exact:true}));await waitFor(()=>expect(open).toHaveBeenCalledTimes(1));await waitFor(()=>expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
  });
  it('sets and cancels Fast with a native catalog tier rather than guessing a provider setting',async()=>{
   data={...data,service_tier:'default',models:[{...data.models[0],service_tiers:[{id:'priority',name:'Fast',description:'Faster requests'}]},data.models[1]]};mount();
