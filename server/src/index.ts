@@ -26,6 +26,7 @@ import {startScheduledTaskScheduler,stopScheduledTaskScheduler} from './services
 import {initializePlatformSkills} from './services/platform-skills.js';
 import {memorySessionReaper} from './services/memory-session-reaper.js';
 import {serverResourceSampler} from './services/server-resources.js';
+import {backfillTabConversationMemory} from './services/tab-conversation-memory.js';
 import {migrateTabStorage} from './services/tab-storage.js';
 import {sweepAllPastes} from './services/paste-cleanup.js';
 import {killAllSessions,cleanupStaleRunningSessions,autoReconnectDetachedSessions,flushPendingPtyOutputWithRetry,getReconnectStatus,startPendingSessionWatchdog,} from './services/session-manager.js';
@@ -298,6 +299,9 @@ async function start() {
   await app.listen({ port: config.port, host: config.host });
   tlog(`[STARTUP] listen: ${Date.now() - t}ms`);
   tlog(`[STARTUP] server ready, accepting connections`);
+  void backfillTabConversationMemory(() => !shuttingDown).then(result => {
+    if (result) app.log.info(result,'Tab conversation archive backfill');
+  }, err => app.log.warn({err},'Tab conversation archive backfill failed'));
   console.log(`\n🌊 AgentManager running at http://localhost:${config.port}`);
   console.log(`   API: http://localhost:${config.port}/api`);
   if (config.isDev) {

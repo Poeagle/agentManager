@@ -695,7 +695,7 @@ async function readStartupContext(
  * bodies or tool output; only the requested page's public text is read. */
 export async function readConversation(
   session: PromptContextSession & {id?: string},
-  query: { after?: string; before?: string; limit?: number; includeContext?: boolean; plainText?: boolean } = {},
+  query: { after?: string; before?: string; limit?: number; includeContext?: boolean; plainText?: boolean; includeGeneratedImages?: boolean } = {},
 ) {
   const adapter = agentForSession(session);
   const context = agentContext(session);
@@ -958,7 +958,7 @@ export async function readConversation(
             file.kind,
             item.questionCallId,
             item.projectionIndex,
-            !query.plainText && !!session.id && !!context.projectPath,
+            (!query.plainText || query.includeGeneratedImages === true) && !!session.id && !!context.projectPath,
           );
           if (parsed) {
             const image = parsed.generatedImage;

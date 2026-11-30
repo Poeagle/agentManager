@@ -4,18 +4,22 @@ import { createHash, randomUUID } from 'node:crypto';
 import { join, relative } from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { StringDecoder } from 'node:string_decoder';
-import { legacyTabStorageRoot, preserveReferencedTabAttachments, tabStoragePath, tabStorageRoot, tabUserFile } from './tab-storage.js';
+import { legacyTabStorageRoot, preserveReferencedTabAttachments, tabFileDirectory, tabStoragePath, tabStorageRoot, tabUserFile } from './tab-storage.js';
 import { parseBriefContext } from '../shared/conversation-brief.js';
 import { automaticConversationContext } from '../shared/conversation-context.js';
 import type { AgentContext, AgentMessage } from './agents/types.js';
 import { canonicalStoragePath } from './attachment-storage.js';
 import { decorateConversationAttachments } from './conversation-attachments.js';
+import { sessionAgentContext } from './agents/session.js';
+import { getDb } from '../db/index.js';
+import { nativeConversationId } from './session-identity.js';
 import { readConversation } from './conversation-reader.js';
 
 type Kind = 'user' | 'progress' | 'final';
 type Source = { number: number; key: string; generation: string | null; head: string | null };
 type Entry = { id: string; kind: Kind; timestamp: string | null; start: number; bytes: number; files?: string[] };
 type Index = { bytes: number; sources: Source[]; entries: Entry[] };
+type CaptureResult = 'saved' | 'empty' | 'unavailable' | 'unsupported';
 type MemoryQuery = { before?: string; limit: number; q?: string; regex?: string; from?: string; to?: string; from_entry?: number; to_entry?: number };
 type Match = { index: number; text_offset: number; text: string; next_offset: number | null };
 
@@ -174,14 +178,14 @@ async function appendDialogue(path: string, index: Index, source: Source, spool:
 
 /** Page backwards through the canonical public history and append new messages
  * in chronological order. Only a small index stays in memory while scanning. */
-export function captureTabConversationMemory(context: AgentContext, current: () => boolean = () => true): Promise<'saved' | 'unavailable' | 'unsupported'> {
+export function captureTabConversationMemory(context: AgentContext, current: () => boolean = () => true, includeGeneratedImages = false): Promise<CaptureResult> {
   const { session, nativeId } = context;
-  if (!nativeId || !session.id || session.mode !== 'session' || !session.created_by_user_id) return Promise.resolve('unsupported');
+  if (!nativeId || !session.id || !session.created_by_user_id) return Promise.resolve('unsupported');
   const path = tabPath(session.id);
-  return writeArchive(path, () => current() ? captureDialogue(context, path) : Promise.resolve('unsupported'));
+  return writeArchive(path, () => current() ? captureDialogue(context, path, current, includeGeneratedImages) : Promise.resolve('unsupported'));
 }
 
-async function captureDialogue(context: AgentContext, path: string): Promise<'saved' | 'unavailable'> {
+async function captureDialogue(context: AgentContext, path: string, current: () => boolean, includeGeneratedImages: boolean): Promise<CaptureResult> {
   const { session, nativeId, projectPath } = context;
   const index = await readIndex(path);
   const key = sourceKey(context);
@@ -198,9 +202,10 @@ async function captureDialogue(context: AgentContext, path: string): Promise<'sa
 
   try {
     for (;;) {
+      if (!current()) return 'unsupported';
       const page = await readConversation({ ...session, native_session_id: nativeId, project_path: projectPath,
         cli_type: session.cli_type ?? null, claude_session_id: session.claude_session_id ?? null, codex_session_id: session.codex_session_id ?? null },
-      { before, limit: 80, plainText: true });
+      { before, limit: 80, plainText: true, includeGeneratedImages });
       if (!page.available && generation === undefined) return 'unavailable';
       if (!page.available || (generation !== undefined && (page.reset || generation !== page.generation))) {
         throw Error('原会话历史在归档时变化，请重试。');
@@ -240,10 +245,11 @@ async function captureDialogue(context: AgentContext, path: string): Promise<'sa
         spoolBytes += body.length;
         seen.add(id);
       }
-      if (!page.has_more || (source.head && generation === source.generation && page.messages.some(message => message.id === source.head))) break;
+      if (!page.has_more || (!includeGeneratedImages && source.head && generation === source.generation && page.messages.some(message => message.id === source.head))) break;
       before = next;
     }
 
+    if (!current()) return 'unsupported';
     if (spool) await appendDialogue(path, index, source, spool, pending, existing);
     if ((prior || pending.length) && newest && (pending.length || source.head !== newest || source.generation !== generation)) {
       source.head = newest;
@@ -252,11 +258,53 @@ async function captureDialogue(context: AgentContext, path: string): Promise<'sa
       await saveIndex(path, index);
       await syncDirectory(memoryRoot());
     }
-    return 'saved';
+    return prior || pending.length ? 'saved' : 'empty';
   } finally {
     if (spool) {
       await spool.close();
       await rm(temporary, { force: true });
+    }
+  }
+}
+
+/**
+ * The storage-layout migration copies existing Markdown. This one-time pass
+ * also captures readable native dialogue, even for tabs never compacted.
+ */
+export async function backfillTabConversationMemory(continueWork: () => boolean = () => true) {
+  const db = getDb();
+  const marker = 'tab_conversation_archive_backfill_v1';
+  const readMarker = db.prepare('SELECT value FROM settings WHERE key=?');
+  if (readMarker.get(marker)) return;
+  const report = { saved: 0, empty: 0, unavailable: 0, failed: 0, changed: 0, unbound: 0, unowned: 0 };
+  const highWater = (db.prepare('SELECT max(rowid) AS last FROM sessions').get() as { last: number | null }).last ?? 0;
+  const read = db.prepare('SELECT rowid AS position,* FROM sessions WHERE rowid>? AND rowid<=? ORDER BY rowid LIMIT 32');
+  const readBinding = db.prepare('SELECT * FROM sessions WHERE id=?');
+  let cursor = 0;
+  while (continueWork()) {
+    const rows = read.all(cursor,highWater) as Array<AgentContext['session'] & { id: string; position: number }>;
+    if (!rows.length) {
+      db.prepare('INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)').run(marker,JSON.stringify(report));
+      return report;
+    }
+    for (const row of rows) {
+      if (!continueWork()) return;
+      cursor = row.position;
+      if (!row.created_by_user_id || !row.project_id) { report.unowned++; continue; }
+      try {
+        tabFileDirectory(row.id,'attachments',true);
+        tabFileDirectory(row.id,'artifacts',true);
+        const nativeId = nativeConversationId(row);
+        if (!nativeId) { report.unbound++; continue; }
+        const current = () => {
+          if (!continueWork()) return false;
+          const live = readBinding.get(row.id) as AgentContext['session'] | undefined;
+          return !!live && live.created_by_user_id === row.created_by_user_id && live.project_id === row.project_id
+            && live.agent_environment_id === row.agent_environment_id && nativeConversationId(live) === nativeId;
+        };
+        const result = await captureTabConversationMemory(sessionAgentContext(row,{nativeId}),current,true);
+        report[result === 'unsupported' ? 'changed' : result]++;
+      } catch { report.failed++; }
     }
   }
 }

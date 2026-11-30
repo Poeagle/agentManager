@@ -125,7 +125,8 @@ export async function findCodexRollout(sessionId: string): Promise<string | null
   try {const {getDb}=await import('../db/index.js');environmentId=(getDb().prepare("SELECT agent_environment_id AS id FROM sessions WHERE (codex_session_id=? OR native_session_id=?) AND agent_environment_id LIKE 'account:%' LIMIT 1").get(sessionId,sessionId) as {id:string}|undefined)?.id;}catch{/* File-only readers have no application database. */}
   if(environmentId)return (await import('./agents/codex/account-files.js')).environmentRollout({nativeId:sessionId,session:{agent_environment_id:environmentId}});
   if (!NATIVE_SESSION_ID_RE.test(sessionId)) return null;
-  const roots = codexSessionRoots().map(home => join(home, 'sessions'));
+  const homes = codexSessionRoots();
+  const roots = ['sessions','archived_sessions'].flatMap(directory => homes.map(home => join(home,directory)));
   const cacheKey = `${roots.join('|')}:${sessionId}`;
   const cached = codexRolloutCache.get(cacheKey);
   if (cached) {

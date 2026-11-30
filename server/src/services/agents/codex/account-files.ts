@@ -138,7 +138,10 @@ export async function environmentRollout(context:{nativeId:string|null;session:{
      const configured=provider.fields.codexHome;
      const value=typeof configured==='string'&&configured.trim()?configured.trim():join(homedir(),`.codex-${provider.id}`);
      const candidate=value==='~'?homedir():value.startsWith('~/')?join(homedir(),value.slice(2)):value;
-     try{const root=await realpath(join(candidate,'sessions'));if(file.startsWith(root+sep)){home=candidate;authorized=true;break;}}catch{/* Unavailable provider home. */}
+     for(const name of ['sessions','archived_sessions']){
+      try{const root=await realpath(join(candidate,name));if(file.startsWith(root+sep)){home=candidate;authorized=true;break;}}catch{/* Unavailable provider home. */}
+     }
+     if(authorized)break;
     }
    }
    if(authorized){

@@ -67,6 +67,26 @@ describe('public conversation pages',()=>{
     expect(JSON.stringify(page)).not.toContain(png.toString('base64'));
     expect((await getPage()).messages.filter(message=>message.generated_image)).toEqual(images);
   });
+  it('reads archived Codex dialogue and publishes its existing generated image for backfill', async () => {
+    const projectPath=join(dbDirPath,'archived-project');
+    const directory=join(dbDirPath,'archived_sessions');
+    mkdirSync(projectPath);
+    mkdirSync(directory);
+    getDb().prepare("UPDATE projects SET path=? WHERE id='p'").run(projectPath);
+    const png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2uoAAAAASUVORK5CYII=';
+    const turn='archived-generated-image';
+    writeFileSync(join(directory,'rollout-'+id+'.jsonl'),user('Old request')+
+      line('event_msg',{type:'item_completed',turn_id:turn,item:{
+        type:'Extension',kind:'image_gen.generation',id:'archived-image',status:'completed',result:png,
+        savedPath:'/native/.codex/generated_images/thread/sample.png',
+      }})+final('Old reply'));
+
+    const page=await readConversation({...binding,id:'chat',project_path:projectPath},{plainText:true,includeGeneratedImages:true});
+    expect(page.messages.map(message=>message.text)).toEqual(expect.arrayContaining(['Old request','Old reply']));
+    const image=page.messages.find(message=>message.generated_image)?.generated_image;
+    expect(image?.path).toContain('/chat/artifacts/');
+    expect(readFileSync(image!.path).toString('base64')).toBe(png);
+  });
   it('returns the initial public context with a recent page beyond the cold history window', async () => {
     const publicRules = '<environment_context>project runtime</environment_context>';
     const shared = '<octoally_shared_resources>\n说明可以显示。\n</octoally_shared_resources>';
