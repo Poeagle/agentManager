@@ -2018,7 +2018,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
             className="h-full absolute inset-0"
             style={{ display: activeMode === 'git' ? 'block' : 'none' }}
           >
-            <GitPanel projectPath={projectPath} isVisible={activeMode === 'git'} onFileSaved={handleGitFileSaved} onOpenInExplorer={handleOpenInExplorer} />
+            <GitPanel projectPath={projectPath} isVisible={active && activeMode === 'git'} onFileSaved={handleGitFileSaved} onOpenInExplorer={handleOpenInExplorer} />
           </div>
 
           {/* Session history panel */}

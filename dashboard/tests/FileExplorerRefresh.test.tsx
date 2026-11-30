@@ -64,3 +64,15 @@ describe('frequent explorer operations',()=>{
     expect(api.files.upload).toHaveBeenCalledWith('/platform/uploads/p/folder/sub',file,expect.any(Function),'p');
   });
 });
+
+it('loads an empty workspace file browser only when first opened', async () => {
+  const workspace = { treeHost: null, tabsHost: null, editorActive: false };
+  const view = render(<FileExplorer rootPath="/p" instanceId="hidden" active={false} workspace={workspace}/>);
+  expect(api.files.list).not.toHaveBeenCalled();
+
+  view.rerender(<FileExplorer rootPath="/p" instanceId="hidden" active workspace={workspace}/>);
+  await waitFor(() => expect(api.files.list).toHaveBeenCalledTimes(1));
+  view.rerender(<FileExplorer rootPath="/p" instanceId="hidden" active={false} workspace={workspace}/>);
+  view.rerender(<FileExplorer rootPath="/p" instanceId="hidden" active workspace={workspace}/>);
+  expect(api.files.list).toHaveBeenCalledTimes(1);
+});

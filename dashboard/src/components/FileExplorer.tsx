@@ -586,6 +586,12 @@ export function FileExplorer({ rootPath, projectId, instanceId, active = true, r
   const filesApi = useMemo(() => scopeProjectFiles(api.files, projectId), [projectId]);
   // Resolve initial path from persisted state or prop
   const [initialState] = useState(() => instanceId ? loadExplorerState(instanceId, rootPath) : null);
+  const [loadTree, setLoadTree] = useState(() =>
+    active || !workspace || !!(initialState?.selectedFile || initialState?.openTabPaths?.length),
+  );
+  useEffect(() => {
+    if (active || openFileRequest || uploadRequest) setLoadTree(true);
+  }, [active, openFileRequest, uploadRequest]);
   const [currentPath, setCurrentPath] = useState(initialState?.currentPath ?? rootPath);
   const [pathInput, setPathInput] = useState(initialState?.currentPath ?? rootPath);
   const [tree, setTree] = useState<TreeNode[]>([]);
@@ -1156,6 +1162,7 @@ export function FileExplorer({ rootPath, projectId, instanceId, active = true, r
   const tabsRestoredRef = useRef(false);
   useEffect(() => {
     if(fileOnly){setRootLoaded(true);return;}
+    if (!loadTree) return;
     const requestSequence = ++rootLoadSequence.current;
     let cancelled = false;
 
@@ -1240,7 +1247,7 @@ export function FileExplorer({ rootPath, projectId, instanceId, active = true, r
     return () => {
       cancelled = true;
     };
-  }, [currentPath, instanceId, showHidden, filesApi, rootPath, fileOnly]);
+  }, [loadTree, currentPath, instanceId, showHidden, filesApi, rootPath, fileOnly]);
 
   function navigateTo(path: string) {
     const trimmed = normalizeExplorerPath(path.trim());

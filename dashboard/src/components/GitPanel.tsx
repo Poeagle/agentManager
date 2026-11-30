@@ -70,7 +70,7 @@ function errorMessage(error: unknown) {
    Main component
    ================================================================ */
 
-export function GitPanel({ projectPath, isVisible, onFileSaved, onOpenInExplorer }: GitPanelProps) {
+export function GitPanel({ projectPath, isVisible = true, onFileSaved, onOpenInExplorer }: GitPanelProps) {
   const [branch, setBranch] = useState('');
   const [ahead, setAhead] = useState(0);
   const [behind, setBehind] = useState(0);
@@ -149,8 +149,6 @@ export function GitPanel({ projectPath, isVisible, onFileSaved, onOpenInExplorer
     return () => setEditorDirty(dirtyRegistryId, projectPath, false);
   }, [diffDirty, dirtyRegistryId, projectPath]);
 
-  const hasLoadedOnce = useRef(false);
-
   const refresh = useCallback(async () => {
     try {
       setError(null);
@@ -168,8 +166,7 @@ export function GitPanel({ projectPath, isVisible, onFileSaved, onOpenInExplorer
     finally { setLoading(false); }
   }, [projectPath]);
 
-  useEffect(() => { refresh(); hasLoadedOnce.current = true; }, [refresh]);
-  useEffect(() => { if (isVisible && hasLoadedOnce.current) refresh(); }, [isVisible, refresh]);
+  useEffect(() => { if (isVisible) void refresh(); }, [isVisible, refresh]);
 
   const fetchDiff = useCallback(async (path: string, staged: boolean) => {
     const requestSequence = ++detailRequestSequence.current;
