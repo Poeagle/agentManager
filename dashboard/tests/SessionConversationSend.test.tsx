@@ -1,3 +1,4 @@
+import { mockBriefRead } from './brief-preparation-fixture';
 import {composerKey,loadComposer,saveComposer,emptyComposer} from '../src/lib/batch-composer';
 import {sessionAgent} from '../src/lib/agents';
 import { act, fireEvent, render, screen, waitFor,within } from '@testing-library/react';
@@ -41,6 +42,7 @@ async function mount(target:Session=session,onNewConversation?:(preference?:impo
   return view;
 }
 beforeEach(() => {
+  mockBriefRead();
   vi.spyOn(api.agent,'controls').mockResolvedValue(controls);
   vi.spyOn(api.codexEnvironments,'forSession').mockResolvedValue({current:'native',environments:[]});
   vi.spyOn(api.agent,'checkSend').mockResolvedValue({needs_confirmation:false,token:undefined} as any);

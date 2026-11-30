@@ -27,6 +27,13 @@ test('restores the brief-history card and current request after a reload',async(
  const require=createRequire(import.meta.url),Database=require('../server/node_modules/better-sqlite3'),db=new Database(join(root,'agentmanager.db'));
  try{db.prepare('UPDATE sessions SET cli_type=?,codex_session_id=? WHERE id=?').run('codex',native,session.id);}finally{db.close();}
  try{
+  const previous = await page.request.get(`/api/sessions/${session.id}/conversation/brief`, {
+    params: { expected_native_id: native, draft_bytes: Buffer.byteLength('继续任务') },
+  });
+  expect(previous.ok()).toBeTruthy();
+  const {prefix} = await previous.json();
+  expect(prefix).toContain('上一轮需求');
+  expect(prefix).toContain('继续新的工作');
   await page.request.put('/api/settings',{data:{settings:{statusline_prompted:'true'}}});
   await page.request.put('/api/user-state/app',{data:{value:{projectTabs:[{projectId:project.id,projectName:project.name}],activeTab:`project-${project.id}`}}});
   await page.request.put(`/api/user-state/${encodeURIComponent(`project:${project.id}`)}`,{data:{value:{terminalInstances:[{id:session.id,label:'简要压缩测试'}],activeTerminalId:session.id,explorerInstances:[]}}});

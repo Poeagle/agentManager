@@ -785,6 +785,10 @@ export const api = {
     contextBreakdown:(sessionId:string,refresh=false,signal?:AbortSignal)=>fetchJSON<{context:ConversationContextBreakdown}>(`/sessions/${encodeURIComponent(sessionId)}/context-breakdown${refresh?'?refresh=true':''}`,{signal}),
     setControls:(sessionId:string,value:AgentModelPreference|null)=>fetchJSON<{ok:boolean;pending:AgentModelPreference|null;pending_status?:'saved'|'submitted'|null;model?:string;effort?:string;provider?:string;service_tier?:string}>(`/sessions/${encodeURIComponent(sessionId)}/controls`,{method:'PUT',body:JSON.stringify(value)}),
     conversation:(sessionId:string,query:{after?:string;before?:string;limit?:string;include_context?:'true'}={},signal?:AbortSignal)=>fetchJSON<ConversationPage>(`/sessions/${encodeURIComponent(sessionId)}/conversation?${new URLSearchParams(query)}`,{signal}),
+    conversationBrief: (sessionId: string, nativeId: string, draftBytes: number, signal?: AbortSignal) =>
+      fetchJSON<{prefix:string}>(`/sessions/${encodeURIComponent(sessionId)}/conversation/brief?${new URLSearchParams({
+        expected_native_id: nativeId, draft_bytes: String(draftBytes),
+      })}`, {signal}),
     conversationMetadata:(sessionId:string,query:{event_before?:string;cache_before?:string}={},signal?:AbortSignal)=>fetchJSON<{metadata:SessionMetadataDetails|null}>(`/sessions/${encodeURIComponent(sessionId)}/conversation/metadata?${new URLSearchParams(query)}`,{signal}),
     conversationUsageReport:(sessionId:string,query:UsageReportQuery,signal?:AbortSignal)=>fetchJSON<{report:UsageReportPage|null}>(`/sessions/${encodeURIComponent(sessionId)}/conversation/usage-report?${new URLSearchParams({query:JSON.stringify(query)})}`,{signal}),
     conversationUsageIntervals:(sessionId:string,query:{scope?:'tab';parent?:string;before?:string},signal?:AbortSignal)=>fetchJSON<{intervals:SessionUsageIntervalPage|null}>(`/sessions/${encodeURIComponent(sessionId)}/conversation/usage-intervals?${new URLSearchParams(query)}`,{signal}),

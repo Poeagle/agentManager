@@ -1,7 +1,12 @@
 import {afterEach,expect,it,vi} from 'vitest';
 import {webcrypto} from 'node:crypto';
 import {api,type ConversationPage} from '../src/lib/api';
-import {parseBriefContext,prepareBriefSend} from '../src/lib/conversation-brief-context';
+import {parseBriefContext} from '../src/lib/conversation-brief-context';
+import {prepareBriefSend as prepare, type BriefPayload} from '../../server/src/shared/conversation-brief';
+
+function prepareBriefSend(sessionId: string, nativeId: string, payload: BriefPayload, signal: AbortSignal) {
+  return prepare(sessionId, nativeId, payload, query => api.agent.conversation(sessionId, query, signal));
+}
 
 const page = (messages: ConversationPage['messages'], extra: Partial<ConversationPage> = {}) => ({
   session_id:'session', native_id:'native', available:true, generation:'one', reset:false, has_more:false, messages, ...extra,

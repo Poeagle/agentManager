@@ -1,3 +1,4 @@
+import { prepareBriefPrefix } from '../shared/conversation-brief.js';
 import {tabArtifactDirectory} from '../services/tab-storage.js';
 import {agentDocsHandoff,CHILD_AGENT_INPUT_ERROR} from '../services/agent-docs.js';
 import {inspectSendGuard,checkSendGuardSubmission} from '../services/conversation-send-guard.js';
@@ -119,8 +120,8 @@ export function validateExecuteRequest(value: unknown): { ok: true; request: Val
 export function getAgentApiContract() {
   return {
     name: 'AgentManager Agent API',
-    version:'3.78.0',
-    updatedAt:'2026-11-30',
+    version:'3.79.0',
+    updatedAt:'2026-12-01',
     scope: 'Supported external automation API for authentication, project discovery and management, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted AgentManager projects, sessions, scheduled tasks, and configured prompt enhancement. This response is the single source of truth used by the dashboard guide and its copyable prompt.',
     authentication: {
@@ -285,6 +286,17 @@ export function getAgentApiContract() {
         description: 'Read recorded usage for this tab and its descendant tabs across native conversations. Transferred historical receipts are counted once. Estimates preserve their original units and pricing basis.',
         response: {usage:'{total_tokens: number | null, costs: AgentCostEstimate[], complete: boolean} | null'},
         errors: {404:'Session not found or not accessible'},
+      },
+      {
+        category: 'Sessions', method: 'GET', path: '/api/sessions/:id/conversation/brief',
+        keywords: ['整理简要压缩上下文', '准备简要历史', 'prepare brief conversation history'],
+        description: 'Prepare the recent conversation excerpt for brief compaction in a single read. Does not send input or change the session.',
+        request: {
+          expected_native_id: { type: 'string', required: true, description: 'Current native conversation ID from session details.' },
+          draft_bytes: { type: 'integer', required: true, description: 'UTF-8 length of the draft, from 0 to 65536 bytes. The server does not need the draft itself.' },
+        },
+        response: { prefix: 'The prepared brief context prefix. The caller can append the current draft and shift attachment offsets by the prefix length.' },
+        errors: { 400: 'Invalid parameters', 404: 'Session not found or not accessible', 409: 'History unavailable or native binding changed' },
       },
       {
         category: 'Sessions', method: 'GET', path: '/api/sessions/:id/conversation/metadata',
@@ -1671,6 +1683,38 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
       native_id:nativeConversationId(session),runtime,
       ...(session.mode==='session'&&project?{artifact_directory:tabArtifactDirectory(id)}:{}),
       interaction:state ? {processState:state.processState,promptType:state.promptType,isPermission:state.isPermission,choices:state.choices} : null});
+  });
+
+  app.get<{Params:{id:string};Querystring:{expected_native_id?:string;draft_bytes?:string}}>('/sessions/:id/conversation/brief', async (req, reply) => {
+    const { id } = req.params;
+    const session = getSession(id);
+    if (!session || !canAccessAgentSession(req.user!.id, id)) return reply.code(404).send({ error: 'Session not found' });
+    const { expected_native_id: expected, draft_bytes: size } = req.query;
+    if (!expected || typeof expected !== 'string' || expected.length > 2048 ||
+      typeof size !== 'string' || !/^\d{1,5}$/.test(size) || Number(size) > MAX_EXECUTE_INPUT_BYTES) {
+      return reply.code(400).send({ error: '无效的原生会话标识或草稿字节数' });
+    }
+    const native = nativeConversationId(session);
+    if (!native || native !== expected) return reply.code(409).send({ error: '原生会话已变化，请重新读取' });
+    const context = sessionAgentContext(session);
+    const binding = { ...session, cli_type: session.cli_type ?? null, project_path: context.projectPath ?? null };
+    try {
+      const prefix = await prepareBriefPrefix(id, native, Number(size), async ({ before, limit }) => {
+        if (req.raw.aborted || reply.raw.destroyed) throw Error('简要历史读取已取消');
+        const page = await readConversation(binding, { before, limit: Number(limit) });
+        return { ...page, session_id: id, native_id: native,
+          messages: decorateConversationAttachments(id, linkConversationInputs(id, native, page.messages)) };
+      });
+      const current = getSession(id);
+      if (!current || !canAccessAgentSession(req.user!.id, id)) return reply.code(404).send({ error: 'Session not found' });
+      if (nativeConversationId(current) !== native || current.agent_environment_id !== session.agent_environment_id ||
+        current.project_id !== session.project_id || current.agent_id !== session.agent_id) {
+        return reply.code(409).send({ error: '原生会话已变化，请重新读取' });
+      }
+      return reply.header('Cache-Control', 'private, no-store').send({ prefix });
+    } catch (error) {
+      return reply.code(409).send({ error: error instanceof Error ? error.message : '简要历史暂不可用' });
+    }
   });
 
   app.get<{Params: {id: string}}>('/sessions/:id/agent-messages', async (req, reply) => {

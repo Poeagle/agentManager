@@ -170,8 +170,8 @@ async function historyTurns(messages: CollectedMessage[], promptKey: PromptKey, 
   return {turns, truncated, olderOmitted};
 }
 
-function makePrefix(turns: CollectedTurn[], inheritedTruncation: boolean, olderOmitted: boolean, draft: string): string {
-  const budget = Math.min(MAX_CONTEXT_BYTES, MAX_INPUT_BYTES - bytes(draft));
+function makePrefix(turns: CollectedTurn[], inheritedTruncation: boolean, olderOmitted: boolean, draftBytes: number): string {
+  const budget = Math.min(MAX_CONTEXT_BYTES, MAX_INPUT_BYTES - draftBytes);
   if (budget < 512) throw Error('当前草稿过长，无法携带简要历史；请缩短草稿后重试。');
   let omitted = Math.max(0, turns.length - BRIEF_TURN_LIMIT);
   const render = (limit: number) => {
@@ -221,14 +221,19 @@ function makePrefix(turns: CollectedTurn[], inheritedTruncation: boolean, olderO
 
 /** Read existing paginated history only. Never start an Agent turn to summarize. */
 export async function prepareBriefSend(sessionId: string, nativeId: string, payload: BriefPayload, readPage: BriefHistoryReader, options?: {allowEmpty?: boolean}): Promise<BriefPayload> {
+  const prefix = await prepareBriefPrefix(sessionId, nativeId, bytes(payload.input), readPage, options);
+  return prefix ? prependBriefPayload(payload, prefix) : payload;
+}
+
+export async function prepareBriefPrefix(sessionId: string, nativeId: string, draftBytes: number, readPage: BriefHistoryReader, options?: {allowEmpty?: boolean}): Promise<string> {
   for (let attempt = 0; attempt < MAX_HISTORY_ATTEMPTS; attempt++) {
-    const prepared = await prepareBriefFromHistory(sessionId, nativeId, payload, readPage, options?.allowEmpty);
-    if (prepared !== null) return prepared;
+    const prefix = await prepareBriefFromHistory(sessionId, nativeId, draftBytes, readPage, options?.allowEmpty);
+    if (prefix !== null) return prefix;
   }
   throw Error('会话历史持续变化，暂时无法完成简要压缩，消息尚未发送。');
 }
 
-async function prepareBriefFromHistory(sessionId: string, nativeId: string, payload: BriefPayload, readPage: BriefHistoryReader, allowEmpty?: boolean): Promise<BriefPayload | null> {
+async function prepareBriefFromHistory(sessionId: string, nativeId: string, draftBytes: number, readPage: BriefHistoryReader, allowEmpty?: boolean): Promise<string | null> {
   let before: string | undefined, generation: string | null | undefined, olderOmitted = false, collectedTruncation = false;
   let visibleTurns = 0;
   const pages: CollectedMessage[][] = [], cursors = new Set<string>();
@@ -304,9 +309,8 @@ async function prepareBriefFromHistory(sessionId: string, nativeId: string, payl
   }
   const history = await historyTurns(pages.reverse().flat(), promptKey, freshKey);
   if (!history.turns.length) {
-    if (allowEmpty && !olderOmitted) return payload;
+    if (allowEmpty && !olderOmitted) return '';
     throw Error('没有可用的对话记录，简要压缩未执行。');
   }
-  const prefix = makePrefix(history.turns, history.truncated || collectedTruncation, olderOmitted || history.olderOmitted, payload.input);
-  return prependBriefPayload(payload, prefix);
+  return makePrefix(history.turns, history.truncated || collectedTruncation, olderOmitted || history.olderOmitted, draftBytes);
 }

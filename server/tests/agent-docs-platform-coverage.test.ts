@@ -8,7 +8,8 @@ import { gunzipSync } from 'node:zlib';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import WebSocket from 'ws';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import * as conversationReader from '../src/services/conversation-reader.js';
 import { authHook, createSession, createUser, setProjectToolAccess } from '../src/auth.js';
 import { getDb } from '../src/db/index.js';
 import { registerApiRoutes, registerApiWebsocket } from '../src/routes/index.js';
@@ -117,6 +118,40 @@ it('finds and invokes the lightweight session list using the source tab identity
     expect(result).toMatchObject({ data: { view: 'summary', sessions: [{ id: 'tab' }] } });
   } finally {
     await client.close();
+  }
+});
+
+it('prepares a bounded brief in one Agent call without changing the session', async () => {
+  const native = '021ff001-1234-7123-8123-123456789123';
+  const messages = [
+    { id: 'a'.repeat(32), role: 'user', text: '上轮需求', timestamp: null },
+    { id: 'b'.repeat(32), role: 'assistant', text: '上轮结论', phase: 'final', timestamp: null },
+  ] as const;
+  const read = vi.spyOn(conversationReader, 'readConversation').mockImplementation(async (_session, query) => ({
+    messages: [query?.before ? messages[0] : messages[1]],
+    has_more: !query?.before, available: true, generation: 'fixture', reset: false,
+  }) as Awaited<ReturnType<typeof conversationReader.readConversation>>);
+  getDb().prepare("UPDATE sessions SET claude_session_id=? WHERE id='tab'").run(native);
+  const args = { endpoint_id: 'GET /api/sessions/:id/conversation/brief', path_params: { id: 'tab' },
+    query: { expected_native_id: native, draft_bytes: '12' } };
+  try {
+    const response = await invocation(args);
+    expect(response.statusCode).toBe(200);
+    expect(response.json().data.prefix).toContain('上轮结论');
+    expect(response.json().data.prefix).toContain('上轮需求');
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(getSession('tab')).toMatchObject({ claude_session_id: native, status: 'running' });
+    expect((await invocation({ ...args, query: { ...args.query, expected_native_id: 'stale' } })).statusCode).toBe(409);
+    expect((await invocation({ ...args, query: { ...args.query, draft_bytes: '-1' } })).statusCode).toBe(400);
+    expect((await invocation({ ...args, path_params: { id: 'missing' } })).statusCode).toBe(404);
+    const anotherUser = await app.inject({
+      url: '/api/sessions/tab/conversation/brief?draft_bytes=12&expected_native_id=' + native,
+      headers: { cookie: 'agentmanager_session=' + createSession(other.id) },
+    });
+    expect(anotherUser.statusCode).toBe(404);
+    expect(read).toHaveBeenCalledTimes(2);
+  } finally {
+    read.mockRestore();
   }
 });
 

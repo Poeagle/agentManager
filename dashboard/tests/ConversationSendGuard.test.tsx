@@ -1,3 +1,4 @@
+import { mockBriefRead } from './brief-preparation-fixture';
 import {QueryClient,QueryClientProvider} from '@tanstack/react-query';
 import {act,cleanup,fireEvent,render as renderView,screen,waitFor} from '@testing-library/react';
 import {afterEach,beforeEach,expect,it,vi} from 'vitest';
@@ -12,7 +13,7 @@ function render(child:React.ReactElement) {
  return renderView(child,{wrapper:({children})=><QueryClientProvider client={client}>{children}</QueryClientProvider>});
 }
 function Harness({state=null,active=true,sessionId='s',observeResult=false}:{state?:CompactionPresentation|null;active?:boolean;sessionId?:string;observeResult?:boolean}){const guard=useConversationSendGuard(sessionId,active,{state,start},newSession);return <><output aria-label="后台等待">{String(guard.background)}</output><button onClick={()=>void guard.confirm({input:'draft'}).then(result=>done(observeResult?result:result?.token??null))}>发送</button>{guard.dialog}{guard.notice}</>;}
-beforeEach(()=>{client=new QueryClient({defaultOptions:{queries:{retry:false}}});vi.spyOn(api.agent,'checkSend').mockResolvedValue(check);start.mockResolvedValue(undefined);newSession.mockResolvedValue('fresh');});
+beforeEach(()=>{mockBriefRead();client=new QueryClient({defaultOptions:{queries:{retry:false}}});vi.spyOn(api.agent,'checkSend').mockResolvedValue(check);start.mockResolvedValue(undefined);newSession.mockResolvedValue('fresh');});
 afterEach(async()=>{cleanup();client.clear();await act(async()=>{});vi.restoreAllMocks();done.mockReset();start.mockReset();newSession.mockReset();});
 it('only submits after compaction completion, using a newly checked token',async()=>{
  const view=render(<Harness/>);fireEvent.click(screen.getByRole('button',{name:'发送'}));fireEvent.click(await screen.findByRole('button',{name:'压缩后发送'}));await waitFor(()=>expect(start).toHaveBeenCalledOnce());expect(screen.queryByRole('dialog')).not.toBeInTheDocument();expect(screen.getByText('正在压缩，确认完成后自动发送。')).toBeVisible();expect(done).not.toHaveBeenCalled();
@@ -38,6 +39,7 @@ it('prepares history before replacing the expected session and checks the exact 
  render(<Harness/>);fireEvent.click(screen.getByRole('button',{name:'发送'}));fireEvent.click(await screen.findByRole('button',{name:'简要压缩后发送'}));fireEvent.click(await screen.findByRole('button',{name:'开始简要压缩'}));
  await waitFor(()=>expect(done).toHaveBeenCalledExactlyOnceWith('brief-token'));
  expect(newSession).toHaveBeenCalledExactlyOnceWith('native');
+ expect(api.agent.conversationBrief).toHaveBeenCalledExactlyOnceWith('s', 'native', 5, expect.any(AbortSignal));
  const payload=vi.mocked(api.agent.checkSend).mock.calls[1][1],brief=parseBriefContext(payload.input)!;
  expect(brief.input).toBe('draft');expect(brief.context.turns).toEqual([{input:'旧需求',progress:'旧过程',conclusion:'旧结论'}]);
 });

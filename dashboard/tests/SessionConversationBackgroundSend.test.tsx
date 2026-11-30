@@ -1,3 +1,4 @@
+import { mockBriefRead } from './brief-preparation-fixture';
 import {useState} from 'react';
 import {act,fireEvent,render,screen,waitFor,within} from '@testing-library/react';
 import {QueryClient,QueryClientProvider} from '@tanstack/react-query';
@@ -43,7 +44,7 @@ async function start(batch=false){
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 }
 function complete(socket:Socket){act(()=>socket.emit({type:'snapshot',messages:[],busy:false,stage:'idle',compaction:{id:'current-compaction',status:'completed',started_at:new Date(Date.now()-500).toISOString(),completed_at:new Date(Date.now()+1000).toISOString(),duration_ms:1000}}));}
-beforeEach(()=>{
+beforeEach(()=>{mockBriefRead();
   Socket.sessions.clear();vi.stubGlobal('WebSocket',Socket);
   Object.defineProperty(HTMLElement.prototype,'scrollIntoView',{configurable:true,value:vi.fn()});
   vi.spyOn(api.agent,'conversation').mockImplementation(async id=>({messages:[],statistics:[],has_more:false,reset:false,available:true,generation:id,native_id:`${id}-native`,session_active:true,session_status:'running',runtime:{state:'idle'},interaction:null}) as unknown as ConversationPage);
