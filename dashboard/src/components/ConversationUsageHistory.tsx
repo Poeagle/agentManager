@@ -120,7 +120,7 @@ function ModelUsageTable({details, costHeading, loading, error, onRetry}: {
 }) {
   const models = usageByModel(details?.models ?? []);
   return <section className="conversation-metadata-section">
-    <h4>按模型用量</h4>
+    <h4>当前会话按模型用量</h4>
     <TableFrame label="按模型用量" className="conversation-metadata-scroll conversation-model-usage" style={{minWidth: 520}}
       loading={loading} header={<>
         <th scope="col">模型</th><th scope="col">速度</th><th scope="col">总量 Token</th>
@@ -160,7 +160,7 @@ function UsageLevel({scope,parent,depth=0}: {
     page?.native_id === nativeId && (!generation || page.generation === generation) ? page : null;
   const query = useQuery({
     queryKey: ['conversation-usage-intervals', sessionId, nativeId, generation, parentId],
-    queryFn: ({signal}) => api.agent.conversationUsageIntervals(sessionId, parentId ? {parent:parentId} : {}, signal),
+    queryFn: ({signal}) => api.agent.conversationUsageIntervals(sessionId, {scope:'tab',...(parentId ? {parent:parentId} : {})}, signal),
     enabled: enabled && !!nativeId, retry: false, refetchOnWindowFocus:false,
   });
   const first = matches(query.data?.intervals);
@@ -170,16 +170,16 @@ function UsageLevel({scope,parent,depth=0}: {
     return () => clearTimeout(timer);
   }, [enabled, revision, first?.revision, query.refetch]);
   const history = useEarlierRows({rows: first?.rows ?? [], next: first?.next_before ?? null}, async (before, signal) => {
-    const result = matches((await api.agent.conversationUsageIntervals(sessionId, parentId ? {parent:parentId,before} : {before}, signal)).intervals);
+    const result = matches((await api.agent.conversationUsageIntervals(sessionId, {scope:'tab',before,...(parentId ? {parent:parentId} : {})}, signal)).intervals);
     if (!result || result.generation !== first?.generation) throw new Error('Interval history changed');
     return {rows:result.rows,next:result.next_before};
   });
-  const rows = history.rows.filter(row => row.kind!=='open' && row.kind!=='unassigned' ||
+  const rows = history.rows.filter(row => row.historical || row.kind!=='open' && row.kind!=='unassigned' ||
     first?.rows.some(current => current.id===row.id));
   const loading = enabled && query.isFetching && !first;
   if (loading) return <TableStateRow columnCount={intervalColumnCount} loading>加载中…</TableStateRow>;
   if (query.isError && !first) return <TableStateRow columnCount={intervalColumnCount} error onRetry={()=>void query.refetch()}>无法读取区间用量</TableStateRow>;
-  if (!rows.length) return <TableStateRow columnCount={intervalColumnCount}>暂无区间用量记录</TableStateRow>;
+  if (!rows.length && !history.before) return <TableStateRow columnCount={intervalColumnCount}>暂无区间用量记录</TableStateRow>;
   const finalReply = parent?.kind === 'final' ? rows.find(row => row.phase === 'final') : undefined;
   return <>
     {finalReply&&<UsageRow key={finalReply.id} scope={scope} row={finalReply} depth={depth}/>}
@@ -197,7 +197,8 @@ function UsageRow({scope,row,depth}: {
   scope:UsageScope; row:SessionUsageIntervalRow; depth:number;
 }) {
   const [expanded,setExpanded]=useState(false);
-  const expandLabel=row.kind==='final'?'轮次用量':row.kind==='progress'?'进展用量':'未完成答复';
+  const openLabel = row.historical ? '历史未完成答复' : '未完成答复';
+  const expandLabel=row.kind==='final'?'轮次用量':row.kind==='progress'?'进展用量':openLabel;
   const role=row.kind==='progress'?'Progress':row.phase==='final'?'Final':null;
   const reference=row.usage?.shared_reference;
   const usage=reference?null:row.usage;
@@ -214,7 +215,7 @@ function UsageRow({scope,row,depth}: {
         <span className="conversation-interval-time">
           {row.expandable&&<TableExpandButton expanded={expanded} label={expandLabel} onClick={()=>setExpanded(value=>!value)}/>}
           <span>
-            {row.kind==='open'?'未完成答复':row.kind==='unassigned'
+            {row.kind==='open'?<>{row.at&&<><MetadataTime at={row.at}/>{' '}</>}{openLabel}</>:row.kind==='unassigned'
               ?<span title={unassignedUsageDescription}>{unassignedUsageLabel}</span>:<MetadataTime at={row.at}/>}
             {role&&<>{' '}<span className="conversation-interval-role">{role}</span></>}
             {reference&&<span className="conversation-interval-footnote" title="请求用量已计入同组 Item">共享请求</span>}
@@ -234,7 +235,8 @@ function UsageRow({scope,row,depth}: {
       </td>
       <td>{usage&&count(usage.requests)}</td>
       <td>{usage&&count(usage.tool_calls)}</td>
-      <td className={usage?.cost?.amount==null?undefined:'session-chat-estimated-cost'}>{usage&&(usage.cost?.amount==null?'—':formatConversationCost(usage.cost))}</td>
+      <td className={usage?.cost?.amount==null?undefined:'session-chat-estimated-cost'}
+        title={usage?.cost?.unit==='credits'?'USD 等值':usage?.cost?.unit}>{usage&&(usage.cost?.amount==null?'—':formatConversationCost(usage.cost))}</td>
     </tr>
     {expanded&&<UsageLevel scope={scope} parent={row} depth={depth+1}/>}
   </Fragment>;
@@ -249,7 +251,7 @@ export function ConversationUsageHistory({sessionId,nativeId,details,cost,billin
   return <>
     <ModelUsageTable details={details} costHeading={costHeading} loading={loading} error={error} onRetry={onRetry} />
     <section className="conversation-metadata-section">
-      <h4>逐区间用量</h4>
+      <h4>标签页逐区间用量</h4>
       <TableFrame label="逐区间用量" className="conversation-metadata-scroll conversation-interval-table" style={{minWidth:900}}
         header={<>
           {intervalColumns.map(({label,title})=><th key={label} scope="col" title={title}>{label}</th>)}

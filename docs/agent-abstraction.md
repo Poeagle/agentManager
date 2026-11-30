@@ -462,6 +462,8 @@ Claude 的同一请求可能将思考和正文分行写入 JSONL，并在每行�
 
 `GET /api/sessions/:id/conversation/usage-intervals` 分页读取持久化的用量树。根页的 `kind: "final"` 行汇总前后两个 Final 之间的轮次，并包含已记录的未完成区间组。轮次展开后，`kind: "item", phase: "final"` 表示 Final 自身的用量，与 Progress 同级。用可展开行的 `id` 作为 `parent` 读取子级，用 `next_before` 作为同级的 `before` 读取下一页。Progress 汇总所属 Item，包括正在执行且已有回执的部分。可用的 `last_request_at` 记录段内最后一笔请求时间，供对话和详情显示。原生文件可读时，旧检查点按批次重放以补齐 Item 归属。时间缺失时保持未知。
 
+浏览器在详情页使用 `?scope=tab`，先显示当前绑定，再分页读取同一标签页内较早的原生绑定。已保存的历史区间不依赖旧原生文件。历史未完成答复带有 `historical: true` 和最后已知时间。展开和翻页继续传入 `scope=tab`，并使用本层响应中的 `id` 或 `next_before`。服务端按当前平台标签页及其项目和所有者核对用量来源。账号切换复制的历史有原绑定可核对时，只显示其原绑定下的重复轮次。省略 `scope` 时按照当前原生会话读取。
+
 统计适配器可在原生压缩完成事实中关联执行压缩的请求。Codex 从原生压缩记录读取该关联。平台保留压缩请求的用量，并比较压缩前后普通请求的缓存命中输入 Token。命中输入减少时触发提示，命中率用于对照。
 
 前端用 Round 表示 `requests`，用 Call 表示 `tool_calls`。接口的 `tool_rounds` 表示产生过工具调用的模型响应数。Codex 的异步说明在实时和历史中映射为进展。Codex 的缺省速度按 Standard 解析，有记录的 Fast 等档位按请求所属的有效设置解析。多个 Item 共享一个响应时仅一个 Item 记录用量。相同 native ID 的实时与历史消息按适配器提供的稳定身份关联。`progress_statistics.step` 可提供活动 Item 的原生区间。同一轮内压缩后用相邻请求检测缓存下降。缓存异常以用量记录所属的消息为锚点，同一组 Progress 的异常按时间显示在组标题下方、第一条 Item 前。Final 的异常显示在正文前。由压缩触发的异常在对应请求条目可见时随该条目显示，否则随压缩记录显示。Code-mode 中只有包裹工具对平台可见时，统计计为该工具调用。详细规则见 [会话元信息与统计](session-metadata-requirements.md)。

@@ -904,6 +904,11 @@ it('runs search and exact lookup through the bundled tab client', async () => {
   const search = await run('search-api', '查看定时任务最近运行记录', '--method', 'get', '--limit', '1');
   expect(search.endpoints).toMatchObject([{ endpoint_id: 'GET /api/agent-docs/scheduled-tasks/:id/runs' }]);
   expect(await run('describe-api', search.endpoints[0].endpoint_id)).toMatchObject({ endpoint: { response: { runs: expect.any(String) } } });
+  const intervals = await run('search-api', '标签页完整生命周期 逐区间用量', '--method', 'get', '--limit', '1');
+  expect(intervals.endpoints).toMatchObject([{endpoint_id:'GET /api/sessions/:id/conversation/usage-intervals'}]);
+  expect(await run('describe-api', intervals.endpoints[0].endpoint_id)).toMatchObject({
+    endpoint:{request:{scope:{description:expect.stringContaining('previous native bindings')}}},
+  });
 });
 
 it('lets the bundled archive reader wait for a restarting local API without replaying writes', async () => {

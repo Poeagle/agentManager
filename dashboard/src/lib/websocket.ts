@@ -183,6 +183,7 @@ export function connectStream() {
       }
       if(event.type==='session.tab-usage'&&event.session_id){
         void queryClientRef?.invalidateQueries({queryKey:['tab-usage',event.session_id],exact:true});
+        void queryClientRef?.invalidateQueries({queryKey:['conversation-usage-intervals',event.session_id]});
         return;
       }
       if(event.type==='session.retry')return;

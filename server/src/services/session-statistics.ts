@@ -438,16 +438,27 @@ interface IntervalProjection extends IntervalAnchor {
   segment_id: string | null;
   last_item: number | null;
 }
+type IntervalCursor = [number, string, IntervalProjection['kind']];
 export interface SessionUsagePageQuery {
   parent?: string;
-  before?: [number, string, IntervalProjection['kind']];
+  before?: IntervalCursor;
 }
+export interface TabUsagePageQuery extends SessionUsagePageQuery {
+  source?: string;
+}
+type IntervalSource = Pick<Source,'db'|'key'>;
+interface TabIntervalRoot {
+  historical: boolean;
+  copiedFrom: string | null;
+  copiedThrough: number | null;
+}
+interface IntervalLevel { rows: SessionUsageIntervalRow[]; before: IntervalCursor | null }
 
 const finalBoundary = "json_type(facts, '$.conclusion') = 'object'";
 const upperBound = {position: Number.MAX_SAFE_INTEGER, item_id: ''};
 const lowerBound = {position:-1, item_id:''};
 
-function previousFinal(source: Source, before: IntervalAnchor): IntervalAnchor {
+function previousFinal(source: IntervalSource, before: IntervalAnchor): IntervalAnchor {
   return source.db.prepare(`SELECT position,item_id FROM session_statistics_items WHERE source=@source
     AND ${finalBoundary} AND (position,item_id) < (@position,@item_id) ORDER BY position DESC,item_id DESC LIMIT 1`)
     .get({source:source.key,...before}) as IntervalAnchor | undefined ?? lowerBound;
@@ -458,7 +469,7 @@ function intervalWithin(alias: string) {
     AND (${alias}.position,${alias}.item_id) <= (@high,@high_id)`;
 }
 
-function intervalChildren(source: Source, parent: string) {
+function intervalChildren(source: IntervalSource, parent: string) {
   const [kind, boundary, segment] = parent.split(':');
   const rootId = kind === 'final' ? boundary : kind === 'progress' ? boundary : 'open';
   const upper = rootId === 'open' ? upperBound :
@@ -497,17 +508,46 @@ export function readSessionUsageIntervals(context: AgentContext, {parent,before}
   const generation = saved ? readJson<SessionMetadata>(saved.summary).generation : undefined;
   const page = {native_id:source.id,generation,revision:saved?.revision ?? 0};
   if (saved?.codec_version !== checkpointVersion(source.codec)) return {...page,rows:[],next_before:null};
+  const level = readUsageLevel(source,{parent,before});
+  return {...page,rows:level.rows,next_before:level.before && json(level.before)};
+}
+
+function readUsageLevel(source: IntervalSource, {parent,before}:SessionUsagePageQuery,
+  limit=50, tabRoot?: TabIntervalRoot): IntervalLevel {
   const children = parent ? intervalChildren(source, parent) : null;
-  if (parent && !children) return {...page, rows:[], next_before:null};
+  if (parent && !children) return {rows:[], before:null};
+  const copy = tabRoot?.copiedFrom && tabRoot.copiedThrough!=null
+    ? {original:tabRoot.copiedFrom,through:tabRoot.copiedThrough} : null;
+  const copiedItem = (terminal: boolean) => copy ? `AND NOT (
+    i.position<=@through AND EXISTS (
+      SELECT 1 FROM session_statistics_items original WHERE original.source=@original AND original.item_id=i.item_id
+        ${terminal ? 'AND '+finalBoundary : ''}
+    )
+  )` : '';
   const select = children?.select ?? `SELECT position,item_id,facts,'final' kind,NULL segment_id,NULL last_item
-    FROM session_statistics_items WHERE source=@source AND ${finalBoundary}`;
+    FROM session_statistics_items i WHERE source=@source AND ${finalBoundary} ${copiedItem(true)}`;
   const cursor = before ? 'WHERE (position,item_id,kind) < (@cursor_position,@cursor_id,@cursor_kind)' : '';
   const results = source.db.prepare(`${children?.progress ?? ''} SELECT * FROM (${select}) ${cursor}
-    ORDER BY position DESC,item_id DESC,kind DESC LIMIT 51`)
-    .all({source:source.key,...children?.params,...(before ? {
+    ORDER BY position DESC,item_id DESC,kind DESC LIMIT @limit`)
+    .all({source:source.key,limit:limit+1,...copy,...children?.params,...(before ? {
       cursor_position:before[0],cursor_id:before[1],cursor_kind:before[2],
     } : {})}) as IntervalProjection[];
-  const rows: SessionUsageIntervalRow[] = results.slice(0,50).map(row => {
+  const rows: SessionUsageIntervalRow[] = [];
+  if (!parent && !before) {
+    // Copied Finals still separate the original prefix from this binding's open tail.
+    const latest = (copy ? previousFinal(source,upperBound) : results[0]) ?? lowerBound;
+    const open = source.db.prepare(`SELECT facts FROM session_statistics_items i WHERE source=@source
+      AND (position,item_id) > (@position,@item_id) ${copiedItem(false)} ORDER BY position DESC,item_id DESC LIMIT 1`)
+      .get({source:source.key,position:latest.position,item_id:latest.item_id,...copy}) as {facts:string}|undefined;
+    if (open) {
+      const stat = readJson<AgentStatistics>(open.facts);
+      rows.push({id:'open',kind:'open',at:tabRoot?.historical ? stat.segment?.last_request_at ?? stat.item_at ?? stat.segment?.end_at ?? stat.segment?.start_at ?? null : null,
+        usage:null,expandable:true,...(tabRoot?.historical ? {historical:true} : {})});
+    }
+  }
+  // The native-only reader has always included the open tail in addition to its Final page.
+  const take = limit - (tabRoot ? rows.length : 0);
+  rows.push(...results.slice(0,take).map((row):SessionUsageIntervalRow => {
     const stat = readJson<AgentStatistics>(row.facts);
     if (row.kind === 'progress') {
       const {id,end_at,start_at,last_request_at,elapsed_ms,end_reason,...usage} = stat.segment!;
@@ -520,22 +560,87 @@ export function readSessionUsageIntervals(context: AgentContext, {parent,before}
     }
     return {id:`item:${row.item_id}`,kind:row.kind,at:stat.item_at ?? stat.conclusion?.end_at ?? null,
       ...(stat.conclusion ? {phase:'final' as const} : {}),usage:stat.interval!,expandable:false};
-  });
-  if (!parent && !before) {
-    const latest = results[0] ?? lowerBound;
-    const open = source.db.prepare(`SELECT 1 FROM session_statistics_items WHERE source=@source
-      AND (position,item_id) > (@position,@item_id) LIMIT 1`)
-      .get({source:source.key,position:latest.position,item_id:latest.item_id});
-    if (open) rows.unshift({id:'open',kind:'open',at:null,usage:null,expandable:true});
-  }
+  }));
   if (parent?.startsWith('progress:') && children && !before) {
     const row = source.db.prepare(`${children.progress} SELECT facts FROM progress WHERE segment_id=@segment`)
       .get({source:source.key,...children.params}) as {facts:string}|undefined;
     const tail = row && readJson<AgentStatistics>(row.facts).segment?.unassigned;
     if (tail) rows.unshift({id:parent+':unassigned',kind:'unassigned',at:null,usage:tail,expandable:false});
   }
-  const last = results[49];
-  return {...page,rows,next_before:results.length>50 ? json([last.position,last.item_id,last.kind]) : null};
+  const last = results[take-1];
+  const next: IntervalCursor = last ? [last.position,last.item_id,last.kind] : [upperBound.position,'~','final'];
+  return {rows,before:results.length>take ? next : null};
+}
+
+const tabIntervalSources = `
+  WITH tab_sources(source) AS (
+    SELECT @current
+    UNION
+    SELECT source FROM session_tab_usage_sources
+      WHERE tab_id=@tab AND project_id IS @project AND owner_id IS @owner AND source<>''
+  )
+`;
+
+/** Read previous bindings from their saved projections, independently of the native files. */
+export function readTabUsageIntervals(context: AgentContext, {source,parent,before}:TabUsagePageQuery): SessionUsageIntervalPage | null {
+  const current = sourceFor(context);
+  if (!current) return null;
+  const {db,key} = current;
+  const saved = rowFor(current);
+  const page = {native_id:current.id,generation:saved && readJson<SessionMetadata>(saved.summary).generation,revision:saved?.revision ?? 0};
+  const scope = {current:key,tab:context.session.id??null,project:context.session.project_id??null,owner:current.owner};
+  if (parent) {
+    if (!source || !db.prepare(tabIntervalSources+'SELECT 1 FROM tab_sources WHERE source=@source').get({...scope,source}))
+      return null;
+    const level = readUsageLevel({db,key:source},{parent,before});
+    return {...page,rows:level.rows.map(row=>({...row,id:source+':'+row.id})),
+      next_before:level.before && json([source,level.before])};
+  }
+  const sources = db.prepare(`${tabIntervalSources}, ordered AS (
+    SELECT s.source, s.source=@current AS active, s.rowid AS sequence, COALESCE((
+      SELECT occurred_at FROM session_statistics_events e WHERE e.source=s.source AND e.evidence='platform'
+        AND e.owner_id IS @owner AND json_extract(e.fact,'$.platform_session_id')=@tab
+        AND json_extract(e.fact,'$.action') IN ('create','resume') AND json_extract(e.fact,'$.state')='accepted'
+      ORDER BY occurred_at LIMIT 1
+    ),(
+      SELECT occurred_at FROM session_statistics_events e WHERE e.source=s.source AND e.occurred_at IS NOT NULL
+      ORDER BY occurred_at LIMIT 1
+    ),'') AS started,
+    (SELECT MAX(r.position) FROM session_statistics_requests r
+      WHERE r.source=s.source AND r.generation=json_extract(s.summary,'$.generation')
+        AND json_extract(r.fact,'$.inherited')=1) AS copiedThrough,
+    (SELECT original.source FROM session_statistics_events e
+      JOIN session_statistics_sources original ON original.agent=s.agent
+        AND original.native_id=json_extract(e.fact,'$.related_native_id')
+      JOIN tab_sources origin ON origin.source=original.source
+      WHERE e.source=s.source AND e.evidence='platform' AND e.owner_id IS @owner
+        AND json_extract(e.fact,'$.platform_session_id')=@tab
+        AND json_extract(e.fact,'$.action')='environment' AND json_extract(e.fact,'$.state')='completed'
+        AND original.source<>s.source
+      ORDER BY e.occurred_at DESC LIMIT 1) AS copiedFrom
+    FROM tab_sources t JOIN session_statistics_sources s ON s.source=t.source
+    WHERE EXISTS (SELECT 1 FROM session_statistics_items i WHERE i.source=s.source)
+  )
+  SELECT source,copiedFrom,copiedThrough FROM ordered
+  WHERE @source IS NULL OR (active,started,sequence) <= (
+    SELECT active,started,sequence FROM ordered WHERE source=@source
+  )
+  ORDER BY active DESC,started DESC,sequence DESC LIMIT 51`).all({...scope,source:source??null}) as Array<Pick<TabIntervalRoot,'copiedFrom'|'copiedThrough'> & {source:string}>;
+  if (source && sources[0]?.source !== source) return null;
+  const rows: SessionUsageIntervalRow[] = [];
+  for (const [index,binding] of sources.slice(0,50).entries()) {
+    const id = binding.source;
+    const level = readUsageLevel({db,key:id},{before:id===source ? before : undefined},50-rows.length,
+      {...binding,historical:id!==key});
+    rows.push(...level.rows.map(row=>({...row,id:id+':'+row.id})));
+    if (level.before || rows.length >= 50) {
+      const next = sources[index+1]?.source;
+      const next_before = level.before ? json([id,level.before]) : next ? json([next,null]) : null;
+      return {...page,rows,next_before};
+    }
+  }
+  const next = sources[50]?.source;
+  return {...page,rows,next_before:next ? json([next,null]) : null};
 }
 
 export function readSessionCacheDrops(context: AgentContext, messageIds: string[], compactionTimes: string[] = [], inputIds: string[] = []): SessionCacheDrop[] {

@@ -1,3 +1,4 @@
+import { unlink, writeFile } from 'node:fs/promises';
 import Fastify from 'fastify';
 import websocket from '@fastify/websocket';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -8,7 +9,8 @@ import { factId } from '../src/services/agents/session-fact-values.js';
 import { activateFreshConversation, snapshotConversation } from '../src/services/conversation-history.js';
 import { subscribe } from '../src/services/event-store.js';
 import { getSession, purgeSessionRecord } from '../src/services/session-manager.js';
-import { recordSessionBinding } from '../src/services/session-statistics.js';
+import { sessionAgentContext } from '../src/services/agents/session.js';
+import { beginSessionAction, recordSessionBinding, updateSessionFacts } from '../src/services/session-statistics.js';
 import { notifyTabUsage, readTabUsage } from '../src/services/session-tab-usage.js';
 import { createTestDatabase } from './helpers/database.js';
 
@@ -105,5 +107,86 @@ it('reconstructs known tab bindings when upgrading a database and protects the p
     expect(response.headers['cache-control']).toBe('private, no-store');
     const unrelated=createUser({username:'unrelated',password:'password1'}).id;
     expect((await app.inject({url:privateTab,headers:{cookie:`agentmanager_session=${createSession(unrelated)}`}})).statusCode).toBeGreaterThanOrEqual(403);
+  } finally {await app.close();}
+});
+
+it.each(['codex','claude'])('reads %s interval details throughout the same tab lifecycle',async agent=>{
+  const work=tab('work','first',null,'own',agent);
+  const time=(step:number)=>new Date(Date.UTC(2026,10,20,0,0,step)).toISOString();
+  const usage=(input:number)=>({input_tokens:input,cached_input_tokens:20,output_tokens:10,total_tokens:input+10});
+  async function project(session:ReturnType<typeof tab>,native:string,index:number,final:boolean, copiedFrom?:string){
+    const at=(step:number)=>time(index*5+step);
+    const line=(step:number,type:string,payload:object)=>({timestamp:at(step),type,payload});
+    const message=(id:string,phase:string)=>({type:'message',role:'assistant',id,phase,content:[{type:'output_text',text:id}]});
+    const event=(step:number,type:string)=>line(step,'event_msg',{type,turn_id:'test-turn'});
+    const log=agent==='codex' ? [
+      line(0,'session_meta',{id:copiedFrom??native,timestamp:at(0)}),event(1,'task_started'),
+      line(2,'response_item',message('progress','commentary')),
+      line(3,'token_usage_record',{response_id:'progress',turn_id:'test-turn',usage:usage(index*100)}),
+      ...(final ? [line(4,'response_item',message('final','final_answer')),
+        line(5,'token_usage_record',{response_id:'final',turn_id:'test-turn',usage:usage(index*100+50)}),
+        event(6,'task_complete')] : []),
+    ] : [
+      {timestamp:at(1),type:'user',uuid:'input',message:{role:'user',content:'Run a check'}},
+      {timestamp:at(2),type:'assistant',uuid:'progress',message:{id:'progress',role:'assistant',model:'claude-sonnet-4-6',
+        stop_reason:final?'end_turn':null,content:[{type:'text',text:'Checked'}],usage:{input_tokens:index*100,cache_read_input_tokens:20,output_tokens:10}}},
+    ];
+    const path=fixture.dir+'/'+native+'.jsonl';
+    await writeFile(path,log.map(record=>JSON.stringify(record)+'\n').join(''));
+    await updateSessionFacts(sessionAgentContext(session),path);
+    return path;
+  }
+  const firstFile=await project(work,'first',1,true);
+  const archive=snapshotConversation(work.id);
+  activateFreshConversation(work.id,archive,'second');
+  expect(await purgeSessionRecord(archive)).toEqual({ok:true});
+  await unlink(firstFile);
+  // Brief replacement keeps its project history row while advancing the same tab.
+  await project(getSession(work.id)!,'second',2,agent==='claude');
+  activateFreshConversation(work.id,snapshotConversation(work.id),'third');
+  const foreign=tab('unrelated','unrelated',work.id,'other',agent);
+  await project(foreign,'unrelated',3,true);
+  closeDb();initDb();
+
+  const app=Fastify();
+  await app.register(websocket);
+  app.addHook('onRequest',authHook);
+  await app.register(agentRoutes,{prefix:'/api'});
+  const headers={cookie:`agentmanager_session=${createSession(owner)}`};
+  const url='/api/sessions/work/conversation/usage-intervals';
+  try {
+    const read=async(query:Record<string,string>={})=>{
+      const response=await app.inject({url:url+'?'+new URLSearchParams({scope:'tab',...query}),headers});
+      expect(response.statusCode).toBe(200);
+      return response.json().intervals;
+    };
+    const {rows,native_id}=await read();
+    expect(native_id).toBe('third');
+    expect(rows.map((row:{kind:string})=>row.kind)).toEqual([agent==='codex'?'open':'final','final']);
+    expect(new Set(rows.map((row:{id:string})=>row.id)).size).toBe(2);
+    expect(rows[1].usage.tokens.total_tokens).toBe(agent==='codex'?270:130);
+    const first=await read({parent:rows[1].id});
+    expect(first.rows).toContainEqual(expect.objectContaining({kind:'item',phase:'final'}));
+    if(agent==='codex'){
+      const previous=await read({parent:rows[0].id});
+      expect(previous.rows[0]).toMatchObject({kind:'progress',usage:{tokens:{total_tokens:210}}});
+      expect((await read({parent:previous.rows[0].id})).rows).toHaveLength(1);
+    }
+    expect((await app.inject({url,headers})).json().intervals.rows).toEqual([]);
+    if(agent==='codex'){
+      // A transfer can carry a copied Final and its original receipts. Its source
+      // binding still owns the archived row and its original pricing.
+      const current=getSession(work.id)!;
+      await project(current,'third',1,true,'first');
+      beginSessionAction(sessionAgentContext(current),'environment',{related_native_id:'first'})('completed');
+      expect((await read()).rows.map((row:{id:string})=>row.id)).toEqual(rows.map((row:{id:string})=>row.id));
+      expect((await app.inject({url,headers})).json().intervals.rows).toHaveLength(1);
+    }
+    const foreignSource=factId(agent,'native','unrelated');
+    expect((await app.inject({url:url+'?'+new URLSearchParams({scope:'tab',parent:foreignSource+':open'}),headers})).statusCode).toBe(404);
+    expect((await app.inject({url:url+'?'+new URLSearchParams({scope:'tab',before:JSON.stringify([foreignSource,null])}),headers})).statusCode).toBe(404);
+    expect((await app.inject({url:url+'?scope=unknown',headers})).statusCode).toBe(400);
+    const stranger=createUser({username:'interval-stranger',password:'password1'}).id;
+    expect((await app.inject({url:url+'?scope=tab',headers:{cookie:`agentmanager_session=${createSession(stranger)}`}})).statusCode).toBe(404);
   } finally {await app.close();}
 });

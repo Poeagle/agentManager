@@ -1,8 +1,8 @@
 import { expect, test, type Page } from '@playwright/test';
-import { appendFileSync, mkdirSync, renameSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 
 test.use({timezoneId:'Asia/Taipei'});
 test.afterEach(({page})=>page.unrouteAll({behavior:'wait'}));
@@ -319,6 +319,54 @@ test('loads exact earlier intervals and pages through the corresponding lifecycl
   const stats=first.locator('.session-chat-message-statistics');
   await expect(stats).toHaveAttribute('title',/Total 15,040/);
   await expect(stats).toContainText('2 rounds | 1 call');
+});
+
+test('shows retained interval pages and their details after a same-tab replacement and browser reload',async({page})=>{
+  const session=await setup(page,'codex','completed');
+  const turn=(i:number,final=true)=>{
+    const time=i*10, id='turn-'+i;
+    return event(time,'task_started',{turn_id:id})+
+      record(time+1,'turn_context',{turn_id:id,model:'gpt-6.1-sol'})+
+      message(time+2,'input-'+i,'user','问题 '+i)+
+      message(time+3,'progress-'+i,'assistant','核对 '+i,'commentary')+
+      request(time+4,id,'p-'+i,100+i,20)+
+      (final ? message(time+5,'final-'+i,'assistant','答复 '+i,'final_answer')+
+        request(time+6,id,'f-'+i,200+i,20)+event(time+7,'task_complete',{turn_id:id}) : '');
+  };
+  writeFileSync(session.log,record(0,'session_meta',{id:session.nativeId})+
+    Array.from({length:51},(_,i)=>turn(i+1)).join('')+turn(52,false));
+  await read(page,session.api+'/conversation/metadata');
+  const next=randomUUID();
+  const oldSource=createHash('sha256').update(JSON.stringify(['codex','native',session.nativeId])).digest('hex').slice(0,32);
+  const db=new Database(join(root,'agentmanager.db'));
+  try {
+    db.transaction(()=>{
+      db.prepare('INSERT INTO session_tab_usage_sources SELECT id,?,parent_session_id,project_id,created_by_user_id FROM sessions WHERE id=?')
+        .run(oldSource,session.id);
+      db.prepare('UPDATE sessions SET native_session_id=?,codex_session_id=? WHERE id=?').run(next,next,session.id);
+    })();
+  } finally {db.close();}
+  unlinkSync(session.log);
+  writeFileSync(join(root,'home/.codex/sessions','rollout-'+next+'.jsonl'),record(540,'session_meta',{id:next})+turn(55));
+  await page.goto('/');
+  const table=page.getByRole('table',{name:'逐区间用量'});
+  async function openDetails(){
+    await page.getByRole('button',{name:'Details',exact:true}).click();
+    await page.getByRole('tab',{name:'会话详情'}).click();
+    await expect(table.getByRole('cell',{name:'450',exact:true})).toBeVisible();
+    await expect(table.getByRole('button',{name:'展开历史未完成答复',exact:true})).toBeVisible();
+  }
+  await openDetails();
+  await expect(table.locator('tr[data-interval-kind="final"]')).toHaveCount(49);
+  await table.getByRole('button',{name:'展开历史未完成答复',exact:true}).click();
+  await expect(table.getByRole('cell',{name:'172',exact:true})).toBeVisible();
+  await table.getByRole('button',{name:'更早的用量'}).click();
+  await expect(table.locator('tr[data-interval-kind="final"]')).toHaveCount(52);
+  const earliest=table.locator('tr[data-interval-kind="final"]').last();
+  await earliest.getByRole('button',{name:'轮次用量'}).click();
+  await expect(table.getByRole('cell',{name:'221',exact:true})).toBeVisible();
+  await page.reload();
+  await openDetails();
 });
 
 test('keeps the shown Item counts and usage within their Progress across consecutive inserted inputs and refresh',async({page})=>{

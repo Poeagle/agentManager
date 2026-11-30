@@ -94,6 +94,7 @@ export interface SessionUsageIntervalRow {
   id: string;
   kind: 'final' | 'progress' | 'item' | 'open' | 'unassigned';
   phase?: 'final';
+  historical?: boolean;
   at: string | null;
   usage: ConversationInterval | null;
   expandable: boolean;

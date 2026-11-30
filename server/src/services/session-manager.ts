@@ -3021,7 +3021,7 @@ export function newSessionConversation(sessionId:string,preference?:import('./ag
     if(!project?.path)return {ok:false,error:'找不到项目目录，原会话已保留'};
     const recordNew=beginSessionAction(context,replacement?'environment':'new');
     let fresh:string|undefined,history:string|undefined,activated=false,stopped=false,restoreFresh:(()=>void)|undefined;
-    let memoryUnavailable = false;
+    let memoryUnavailable = false, usageIncomplete = false;
     const binding=(id:string)=>adapter.lifecycle.bind(context,id);
     try {
       restoreFresh=adapter.lifecycle.freshRollback?.(context);
@@ -3073,6 +3073,10 @@ export function newSessionConversation(sessionId:string,preference?:import('./ag
       await waitForSessionReplayFinalization(sessionId);
       checkSource();
       if (!replacement?.copiesHistory) memoryUnavailable = await captureTabConversationMemory(context) === 'unavailable';
+      if (replacement || options?.preserveHistory) {
+        // Brief replacement keeps the old history, so there is no deletion job to flush its receipts.
+        await flushSessionFactsBeforeDelete(context).catch(() => { usageIncomplete = true; });
+      }
       if(cancelledSessionLifecycles.has(sessionId))throw Error('新开已取消');
       checkSource();
       getDb().prepare('DELETE FROM session_snapshots WHERE session_id=?').run(sessionId);
@@ -3134,9 +3138,10 @@ export function newSessionConversation(sessionId:string,preference?:import('./ag
     // An automated replacement leaves the original conversation accessible.
     if(replacement||options?.preserveHistory){
       if(!replacement)getDb().prepare('DELETE FROM conversation_input_links WHERE session_id=? AND native_id=?').run(sessionId,context.nativeId);
-      let warning:string|undefined;
-      try{await adapter.lifecycle.release(context);}catch{warning='新会话已打开，旧会话后台终端回收未确认，请在历史中检查。';}
-      return {ok:true,history_id:history,...warning?{warning}:{}};
+      const warnings:string[]=[];
+      if (usageIncomplete) warnings.push('旧会话的区间用量尚未完整保存，原始历史已保留。');
+      try{await adapter.lifecycle.release(context);}catch{warnings.push('新会话已打开，旧会话后台终端回收未确认，请在历史中检查。');}
+      return {ok:true,history_id:history,...warnings.length?{warning:warnings.join(' ')}:{}};
     }
     // The old row retains its original native binding for background cleanup.
     if (memoryUnavailable) return {ok:true,history_id:history,previous_conversation_deletion:'failed',

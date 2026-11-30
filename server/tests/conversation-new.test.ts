@@ -31,7 +31,8 @@ import {prepareFreshCodexConversation,releaseCodexConversation,compactCodexConve
 import {prepareCodexReload} from '../src/services/agents/codex/version.js';
 import {readConversationControls,validateModelPreference} from '../src/services/agents/codex/controls.js';
 import {getAgent} from '../src/services/agents/index.js';
-import {sessionPlatformTools} from '../src/services/agents/session.js';
+import {sessionAgentContext,sessionPlatformTools} from '../src/services/agents/session.js';
+import {readTabUsageIntervals, updateSessionFacts} from '../src/services/session-statistics.js';
 import {withCodexConnection,submitStreamingCodexInput,configureStreamingPlatformSkills} from '../src/services/agents/codex/stream.js';
 import {ConversationRetryManager,type AgentRetryObserver,type ConversationRetry} from '../src/services/conversation-retry.js';
 import {matchesQuotaHandoff,resumeQuotaFailedTurn} from '../src/services/conversation-quota-handoff.js';
@@ -60,7 +61,13 @@ describe('fresh conversation in the same tab',()=>{
  it.each(['new', 'brief', 'reload', 'compact'] as const)('keeps the platform identity through %s', async operation => {
   const user = createUser({username:'tab-owner',password:'password1',role:'admin'});
   getDb().prepare("UPDATE sessions SET created_by_user_id=? WHERE id='new-test'").run(user.id);
-  writeFileSync(rollout(native),codexRecord('event_msg',{type:'user_message',message:'归档问题'})+codexMessage('archive-final','final_answer','归档答复'));
+  writeFileSync(rollout(native),codexRecord('session_meta',{id:native})+
+   codexRecord('event_msg',{type:'task_started',turn_id:'turn'})+
+   codexRecord('event_msg',{type:'user_message',turn_id:'turn',message:'归档问题'})+
+   codexMessage('archive-final','final_answer','归档答复')+
+   codexRecord('token_usage_record',{turn_id:'turn',response_id:'receipt',usage:{input_tokens:100,cached_input_tokens:30,output_tokens:10,total_tokens:110}})+
+   codexRecord('event_msg',{type:'task_complete',turn_id:'turn'}));
+  if(operation!=='brief') await updateSessionFacts(sessionAgentContext(getSession('new-test')!),rollout(native));
   const runtime = vi.spyOn(getAgent('codex').runtime,'read').mockResolvedValue({state:'idle'} as any);
   const identity = 'Platform tab identity: {"source_tab_id":"new-test","project_id":"new-project"}';
   const replaces = operation === 'new' || operation === 'brief';
@@ -72,6 +79,9 @@ describe('fresh conversation in the same tab',()=>{
    expect(result).toMatchObject({ok:true});
    const current = getSession('new-test')!;
    expect(current).toMatchObject({id:'new-test',project_id:'new-project',codex_session_id:replaces?defaultFresh:native});
+   expect(readTabUsageIntervals(sessionAgentContext(current),{})?.rows).toMatchObject([
+    {kind:'final',usage:{requests:1,tokens:{total_tokens:110}}},
+   ]);
    expect((await sessionPlatformTools(current)).platformToolInstructions).toContain(identity);
    expect((await sessionPlatformTools(current)).platformToolInstructions).toContain(CONVERSATION_HISTORY_HINT);
    expect((await listTabConversationMemory('new-test',{limit:10})).messages.map(message=>message.text)).toEqual(['归档问题','归档答复']);

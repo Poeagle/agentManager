@@ -42,7 +42,7 @@ import {matchesQuotaHandoff,quotaHandoffEvent,readQuotaHandoffProgress,resumeQuo
 import {ConversationProjection} from '../services/conversation-projection.js';
 import {rememberFirstSessionTask} from '../services/conversation-session-task.js';
 import {notificationInputBoundary,settleNotificationsForInput} from '../services/notifications.js';
-import {beginSessionAction, readSessionMetadataDetails, readSessionUsageIntervals, updateSessionFacts, type SessionUsagePageQuery} from '../services/session-statistics.js';
+import {beginSessionAction, readSessionMetadataDetails, readSessionUsageIntervals, readTabUsageIntervals, updateSessionFacts, type TabUsagePageQuery} from '../services/session-statistics.js';
 import {readTabUsage} from '../services/session-tab-usage.js';
 
 
@@ -117,7 +117,7 @@ export function validateExecuteRequest(value: unknown): { ok: true; request: Val
 export function getAgentApiContract() {
   return {
     name: 'AgentManager Agent API',
-    version:'3.67.0',
+    version:'3.68.0',
     updatedAt:'2026-11-29',
     scope: 'Supported external automation API for authentication, project discovery and management, session lifecycle/control, scheduled tasks, agent quota reads, and configured prompt enhancement. Internal dashboard, administration, filesystem, Git, settings, and UI-state routes are intentionally outside this contract.',
     description: 'Authenticated automation API for permitted AgentManager projects, sessions, scheduled tasks, and configured prompt enhancement. This response is the single source of truth used by the dashboard guide and its copyable prompt.',
@@ -286,9 +286,15 @@ export function getAgentApiContract() {
       },
       {
         category: 'Sessions', method: 'GET', path: '/api/sessions/:id/conversation/usage-intervals',
-        description: 'Read recorded usage in newest-first order. A root row with kind=final is the round total between Final boundaries. Expanding that row returns the reply itself as kind=item with phase=final, alongside its Progress groups. Pass an expandable row id as parent and next_before as before for the next page at that level. Each row carries its own usage and coverage. Progress time uses its latest recorded request, falling back to a known segment boundary.',
-        response: {intervals:'SessionUsageIntervalPage | null'},
-        errors: {400:'Invalid parent or cursor',404:'Session not found or not accessible'},
+        keywords: ['逐区间用量', '标签页完整生命周期', '查看新开或简要压缩前的用量', 'tab lifetime interval usage'],
+        description: 'Read recorded usage in newest-first order within each conversation. Set scope=tab for the current and retained conversations of this same tab, including after reload, starting fresh or brief compaction. Scope tab is limited to the accessible tab and uses its own persisted usage projections. The default scope is the current native conversation. A root row with kind=final is the round total between Final boundaries. Expanding that row returns the reply itself as kind=item with phase=final, alongside its Progress groups. Pass an expandable row id as parent and next_before as before for the next page at that level. Each row carries its own usage and coverage. Progress time uses its latest recorded request, falling back to a known segment boundary.',
+        request: {
+          scope:{type:'string',required:false,description:'Use tab to include previous native bindings of this tab. Omit for the current conversation.'},
+          parent:{type:'string',required:false,description:'Expandable row id from the same scope.'},
+          before:{type:'string',required:false,description:'Opaque next_before from the same scope and level.'},
+        },
+        response: {intervals:'SessionUsageIntervalPage | null. A historical open row has historical=true and includes its last known timestamp if available.'},
+        errors: {400:'Invalid scope, parent or cursor',404:'Session or interval source not found or not accessible'},
       },
       {
         category: 'Sessions',
@@ -1544,25 +1550,46 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
       readSessionMetadataDetails(binding.context,binding.available,{event:req.query.event_before,cache:req.query.cache_before})});
   });
 
-  app.get<{Params:{id:string};Querystring:{parent?:string;before?:string}}>('/sessions/:id/conversation/usage-intervals',async(req,reply)=>{
+  app.get<{Params:{id:string};Querystring:{scope?:string;parent?:string;before?:string}}>('/sessions/:id/conversation/usage-intervals',async(req,reply)=>{
     const session=getSession(req.params.id);
     if(!session||!canAccessAgentSession(req.user!.id,session.id))return reply.code(404).send({error:'Session not found'});
-    const {parent,before}=req.query;
-    if(![parent,before].every(validCursor)||parent&&!/^(?:open|final:[a-f0-9]{32}|progress:(?:open|[a-f0-9]{32}):\d+)$/.test(parent))
+    const {scope,parent,before}=req.query;
+    if((scope!==undefined&&scope!=='tab')||![parent,before].every(validCursor))
       return reply.code(400).send({error:'Invalid interval query'});
-    let cursor:SessionUsagePageQuery['before'];
+    const query:TabUsagePageQuery={};
+    const validParent=/^(?:open|final:[a-f0-9]{32}|progress:(?:open|[a-f0-9]{32}):\d+)$/;
+    const sourcePattern=/^[a-f0-9]{32}$/;
+    if(parent){
+      if(scope==='tab'){
+        query.source=parent.slice(0,32);
+        query.parent=parent.slice(33);
+        if(!sourcePattern.test(query.source)||parent[32]!==':')
+          return reply.code(400).send({error:'Invalid interval parent'});
+      } else query.parent=parent;
+      if(!validParent.test(query.parent))return reply.code(400).send({error:'Invalid interval parent'});
+    }
     if(before){
       let parts:unknown;
       try{parts=JSON.parse(before);}catch{return reply.code(400).send({error:'Invalid interval cursor'});}
-      if(!Array.isArray(parts)||parts.length!==3||!Number.isSafeInteger(parts[0])||parts[0]<0||
-        typeof parts[1]!=='string'||!parts[1].length||parts[1].length>128||!['final','progress','item'].includes(parts[2]))
-        return reply.code(400).send({error:'Invalid interval cursor'});
-      cursor=parts as SessionUsagePageQuery['before'];
+      if(scope==='tab'){
+        if(!Array.isArray(parts)||parts.length!==2||typeof parts[0]!=='string'||!sourcePattern.test(parts[0])
+          ||query.source&&query.source!==parts[0]||parent&&parts[1]===null)
+          return reply.code(400).send({error:'Invalid interval cursor'});
+        query.source=parts[0];
+        parts=parts[1];
+      }
+      if(parts!==null||scope!=='tab'){
+        if(!Array.isArray(parts)||parts.length!==3||!Number.isSafeInteger(parts[0])||parts[0]<0||
+          typeof parts[1]!=='string'||!parts[1].length||parts[1].length>128||!['final','progress','item'].includes(parts[2]))
+          return reply.code(400).send({error:'Invalid interval cursor'});
+        query.before=parts as TabUsagePageQuery['before'];
+      }
     }
     const binding=await refreshBoundStatistics(session,req.user!.id);
     if(!binding)return reply.code(404).send({error:'Session not found'});
-    return reply.header('Cache-Control','private, no-store').send({intervals:
-      readSessionUsageIntervals(binding.context,{parent,before:cursor})});
+    const intervals=scope==='tab' ? readTabUsageIntervals(binding.context,query) : readSessionUsageIntervals(binding.context,query);
+    if(query.source&&!intervals)return reply.code(404).send({error:'Interval source not found'});
+    return reply.header('Cache-Control','private, no-store').send({intervals});
   });
 
   app.get<{Params:{id:string};Querystring:{after?:string;before?:string;limit?:string;include_context?:string}}>('/sessions/:id/conversation',async(req,reply)=>{

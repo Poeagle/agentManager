@@ -162,6 +162,7 @@ export interface SessionUsageIntervalRow {
   id: string;
   kind: 'final' | 'progress' | 'item' | 'open' | 'unassigned';
   phase?: 'final';
+  historical?: boolean;
   at: string | null;
   usage: AgentStatisticsInterval | null;
   expandable: boolean;
