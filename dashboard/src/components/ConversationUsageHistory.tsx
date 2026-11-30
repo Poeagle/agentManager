@@ -135,39 +135,6 @@ function CoverageMark({usage}:{usage:UsageReportRow['usage']}) {
     title={[coverage,...(usage.reasons??[]).map(reason=>coverageReason[reason])].join(' · ')} aria-label={coverage}>*</span>;
 }
 
-function ModelUsageTable({scope,costHeading}:{scope:UsageScope;costHeading:string}) {
-  const [offset,setOffset]=useState(0);
-  const table=useReportHeaders([
-    {key:'label',title:'模型',filterMode:'text',value:row=>row.label},
-    {key:'detail',title:'速度',filterMode:'text',value:row=>row.detail},
-    tokenColumn('total','总量 Token'),...countColumns,tokenColumn('cost',costHeading,'按币种比较估算值，Codex Credits 按 USD 等值显示。'),
-  ]);
-  const options:UsageReportQuery={view:'models',offset,...reportFields(table)};
-  const query=useQuery({
-    queryKey:['conversation-usage-intervals',scope.sessionId,scope.nativeId,scope.generation,'models',options],
-    queryFn:({signal})=>api.agent.conversationUsageReport(scope.sessionId,options,signal),
-    enabled:scope.enabled&&!!scope.nativeId,retry:false,refetchOnWindowFocus:false,
-  });
-  const page=query.data?.report;
-  const headers={...table,toggleSort:(key:string)=>{setOffset(0);table.toggleSort(key);},
-    setFilter:(key:string,rule:ColumnFilter)=>{setOffset(0);table.setFilter(key,rule);}};
-  return <section className="conversation-metadata-section">
-    <h4>标签页累计按模型用量</h4>
-    <TableFrame label="按模型用量" className="conversation-metadata-scroll conversation-model-usage" style={{minWidth:570}}
-      loading={query.isFetching&&!page} header={<TableHeaders model={headers}/>}>
-      {query.isFetching&&!page ? <TableStateRow columnCount={6} loading>加载中…</TableStateRow>
-      : query.isError&&!page ? <TableStateRow columnCount={6} error onRetry={()=>void query.refetch()}>无法读取标签页模型用量</TableStateRow>
-      : !page?.rows.length ? <TableStateRow columnCount={6}>暂无匹配的模型用量</TableStateRow>
-      : page.rows.map(row=><tr key={row.id}>
-        <th scope="row">{row.label}</th><td>{row.detail}</td>
-        <td>{number(row.usage?.tokens?.total_tokens)}<CoverageMark usage={row.usage}/></td><td>{number(row.usage?.requests)}</td>
-        <td>{number(row.usage?.tool_calls)}</td><td><UsageMoney usage={row.usage}/></td>
-      </tr>)}
-    </TableFrame>
-    <ReportPageButtons offset={offset} next={page?.next_offset??null} onChange={setOffset}/>
-  </section>;
-}
-
 const metricColumns = [
   tokenColumn('input','总输入'),tokenColumn('cached','缓存输入'),tokenColumn('uncached','未缓存输入'),
   tokenColumn('hit','缓存率'),tokenColumn('reasoning','推理'),tokenColumn('output','输出'),tokenColumn('total','总量'),...countColumns,
@@ -299,23 +266,20 @@ export function ConversationUsageHistory({sessionId,nativeId,cost,billingMode,ge
   const report:UsageReportQuery|undefined=!interval||table.active||from||to
     ? {view,timezone,from:from||undefined,to:to||undefined,...reportFields(table)} : undefined;
   const scope={sessionId,nativeId,generation,revision,enabled:active&&supported};
-  return <>
-    <ModelUsageTable scope={scope} costHeading={costHeading}/>
-    <section className="conversation-metadata-section">
-      <h4>标签页逐区间用量</h4>
-      <div className="conversation-usage-toolbar">
-        <label>统计维度 <select aria-label="标签页用量统计维度" value={view} onChange={event=>{
-          setView(event.target.value as UsageView);table.reset();
-        }}>{Object.entries(views).map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label>
-        <label>开始日期 <input type="date" aria-label="用量开始日期" value={from} onChange={event=>setFrom(event.target.value)}/></label>
-        <label>结束日期 <input type="date" aria-label="用量结束日期" value={to} onChange={event=>setTo(event.target.value)}/></label>
-        {(table.active||from||to)&&<button type="button" onClick={()=>{table.reset();setFrom('');setTo('');}}>清除筛选和排序</button>}
-      </div>
-      <TableFrame label="逐区间用量" className="conversation-metadata-scroll conversation-interval-table" style={{minWidth:1120}}
-        header={<TableHeaders model={headers}/>}>
-        {reversed ? <TableStateRow columnCount={intervalColumnCount} error>结束日期应晚于或等于开始日期</TableStateRow>
-          : <UsageLevel key={JSON.stringify([nativeId,generation,report])} scope={{...scope,report}}/>}
-      </TableFrame>
-    </section>
-  </>;
+  return <section className="conversation-metadata-section">
+    <h4>标签页用量</h4>
+    <div className="conversation-usage-toolbar">
+      <label>统计维度 <select aria-label="标签页用量统计维度" value={view} onChange={event=>{
+        setView(event.target.value as UsageView);table.reset();
+      }}>{Object.entries(views).map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label>
+      <label>开始日期 <input type="date" aria-label="用量开始日期" value={from} onChange={event=>setFrom(event.target.value)}/></label>
+      <label>结束日期 <input type="date" aria-label="用量结束日期" value={to} onChange={event=>setTo(event.target.value)}/></label>
+      {(table.active||from||to)&&<button type="button" onClick={()=>{table.reset();setFrom('');setTo('');}}>清除筛选和排序</button>}
+    </div>
+    <TableFrame label="标签页用量" className="conversation-metadata-scroll conversation-interval-table" style={{minWidth:1120}}
+      header={<TableHeaders model={headers}/>}>
+      {reversed ? <TableStateRow columnCount={intervalColumnCount} error>结束日期应晚于或等于开始日期</TableStateRow>
+        : <UsageLevel key={JSON.stringify([nativeId,generation,report])} scope={{...scope,report}}/>}
+    </TableFrame>
+  </section>;
 }

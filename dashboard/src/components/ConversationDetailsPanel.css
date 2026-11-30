@@ -78,8 +78,6 @@
 .conversation-cache-table .data-table th:first-child { width: 28%; }
 .conversation-cache-table .data-table th:nth-child(4) { width: 12%; }
 .conversation-cache-table .data-table th:nth-child(5) { width: 25%; }
-.conversation-model-usage .data-table th:first-child { width: 26%; }
-.conversation-model-usage .data-table th:nth-child(4) { width: 13%; }
 .conversation-metadata-scroll .data-table td.conversation-time-cell { white-space: nowrap; }
 .conversation-interval-table .data-table { table-layout: auto; }
 .conversation-interval-table .data-table th:first-child { width: 228px; }
@@ -133,11 +131,7 @@
 .conversation-usage-pagination { justify-content: flex-end; margin: 5px 0; }
 .conversation-usage-pagination button:disabled { opacity: .45; }
 .conversation-interval-table .data-table thead th { padding-inline: 6px; }
-.conversation-interval-table .smart-table-heading,
-.conversation-model-usage .smart-table-heading { gap: 4px; }
+.conversation-interval-table .smart-table-heading { gap: 4px; }
 .conversation-interval-table .smart-table-sort { gap: 3px; }
 .conversation-interval-table .smart-table-filter { padding: 2px; }
-.conversation-model-usage .data-table tbody td:nth-child(n+3) { text-align: right; white-space: nowrap; }
-.conversation-model-usage .data-table thead th:nth-child(n+3) .smart-table-heading { justify-content: flex-end; }
 .conversation-interval-table { max-height: min(54dvh, 565px); }
-.conversation-model-usage { max-height: max(96px, 20dvh); }

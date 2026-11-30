@@ -202,7 +202,7 @@ describe('compact conversation controls',()=>{
   fireEvent.keyDown(cache,{key:'End'});
   const usage=within(dialog).getByRole('tab',{name:'会话详情'});
   expect(usage).toHaveAttribute('aria-selected','true');
-  expect(within(dialog).getByRole('table',{name:'逐区间用量'})).toBeVisible();
+  expect(within(dialog).getByRole('table',{name:'标签页用量'})).toBeVisible();
   fireEvent.keyDown(usage,{key:'Escape'});
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   expect(details).toHaveFocus();
@@ -229,7 +229,7 @@ describe('compact conversation controls',()=>{
   ['USD','预估金额','0.01'],
   ['CNY','预估金额','0.01'],
   ['credits','预估金额','<0.01'],
- ])('uses the recorded %s unit in the conversation footer and usage tables',async(unit,heading,amount)=>{
+ ])('uses the recorded %s unit in the conversation footer and usage views',async(unit,heading,amount)=>{
   const cost={unit,amount:0.012345,complete:true};
   const totals={tokens:{total_tokens:5010},requests:1,tool_rounds:0,tool_calls:0,cost};
   const metadata:SessionMetadata={native_id:'native',generation:'same',revision:1,observed_at:null,status:'complete',reasons:[],
@@ -246,11 +246,14 @@ describe('compact conversation controls',()=>{
   fireEvent.click(screen.getByRole('button',{name:'Details'}));
   expect(screen.getByRole('rowheader',{name:heading}).parentElement).toHaveTextContent(amount);
   fireEvent.click(screen.getByRole('tab',{name:'会话详情'}));
-  for (const label of ['按模型用量','逐区间用量']) {
-    const table=within(screen.getByRole('table',{name:label}));
-    expect(table.getByRole('columnheader',{name:heading})).toBeVisible();
-    expect(await table.findByRole('cell',{name:amount,exact:true})).toBeVisible();
-  }
+  expect(within(screen.getByRole('tabpanel')).getAllByRole('table')).toHaveLength(1);
+  const table=within(screen.getByRole('table',{name:'标签页用量'}));
+  expect(table.getByRole('columnheader',{name:heading})).toBeVisible();
+  expect(await table.findByRole('cell',{name:amount,exact:true})).toBeVisible();
+  fireEvent.change(screen.getByRole('combobox',{name:'标签页用量统计维度'}),{target:{value:'model'}});
+  expect(await table.findByRole('rowheader',{name:'model-a'})).toBeVisible();
+  expect(table.getByRole('columnheader',{name:heading})).toBeVisible();
+  expect(table.getByRole('cell',{name:amount,exact:true})).toBeVisible();
  });
  it('removes the open interval on settlement while retaining loaded earlier Final rows',async()=>{
   let settled=false;
@@ -265,7 +268,7 @@ describe('compact conversation controls',()=>{
   }}));
   mount();fireEvent.click(await screen.findByRole('button',{name:'Details'}));
   fireEvent.click(screen.getByRole('tab',{name:'会话详情'}));
-  const table=screen.getByRole('table',{name:'逐区间用量'});
+  const table=screen.getByRole('table',{name:'标签页用量'});
   expect(await within(table).findByText('未完成答复')).toBeVisible();
   fireEvent.click(within(table).getByRole('button',{name:'更早的用量'}));
   expect(await within(table).findByText('4,030')).toBeVisible();
