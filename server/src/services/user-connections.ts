@@ -1,5 +1,6 @@
 import { getDb } from '../db/index.js';
-import {getSessionUser} from '../auth.js';
+import type {FastifyRequest} from 'fastify';
+import {getSessionUser, managedTabTransport, readSessionCookie} from '../auth.js';
 
 interface ClosableSocket {
   readyState: number;
@@ -11,7 +12,8 @@ interface ClosableSocket {
 
 interface UserConnection {
   socket: ClosableSocket;
-  token: string;
+  token: string | null;
+  validate?: () => boolean;
   heartbeatAt?:number;
 }
 
@@ -44,7 +46,8 @@ function ensureValidationTimer(): void {
   validationTimer.unref?.();
 }
 
-function tokenIsActive(userId: string, token: string): boolean {
+function tokenIsActive(userId: string, token: string | null): boolean {
+  if (!token) return false;
   const row = getDb().prepare(`
     SELECT u.disabled
     FROM auth_sessions a
@@ -61,16 +64,17 @@ export function registerUserConnection(
   token: string | null,
   socket: ClosableSocket,
   presence=false,
+  validate?: () => boolean,
 ): (() => void) | null {
-  if (!token || !tokenIsActive(userId, token)) {
+  if (!(validate ? validate() : tokenIsActive(userId, token))) {
     try { socket.close(1008, 'Authentication revoked'); } catch { /* already closed */ }
     return null;
   }
 
-  const browser=presence&&(getDb().prepare("SELECT session_kind FROM auth_sessions WHERE token=?").get(token) as {session_kind:string}|undefined)?.session_kind==='browser';
-  const entry:UserConnection = { socket, token,...browser?{heartbeatAt:Date.now()}:{}};
+  const browser=presence&&!!token&&(getDb().prepare("SELECT session_kind FROM auth_sessions WHERE token=?").get(token) as {session_kind:string}|undefined)?.session_kind==='browser';
+  const entry:UserConnection = { socket, token, validate,...browser?{heartbeatAt:Date.now()}:{}};
   const heartbeat=()=>{
-    if(!browser||!tokenIsActive(userId,token))return;
+    if(!browser||!token||!tokenIsActive(userId,token))return;
     entry.heartbeatAt=Date.now();
     getSessionUser(token);
     getDb().prepare("UPDATE auth_sessions SET last_heartbeat_at=datetime('now') WHERE token=?").run(token);
@@ -94,6 +98,17 @@ export function registerUserConnection(
   };
   socket.once('close', unregister);
   return unregister;
+}
+
+export function registerRequestConnection(req: FastifyRequest, socket: ClosableSocket, presence = false) {
+  const userId = req.user?.id;
+  if (!userId) {
+    socket.close(1008, 'Authentication revoked');
+    return null;
+  }
+  const delegate = managedTabTransport(req);
+  return registerUserConnection(userId, delegate ? null : readSessionCookie(req), socket, presence,
+    delegate ? () => delegate()?.id === userId : undefined);
 }
 
 /** Close every live socket for a user, optionally preserving a freshly
@@ -134,7 +149,7 @@ export function revalidateUserConnections(): number {
   let closed = 0;
   for (const [userId, connections] of connectionsByUser) {
     for (const entry of [...connections]) {
-      if (tokenIsActive(userId, entry.token)) continue;
+      if (entry.validate ? entry.validate() : tokenIsActive(userId, entry.token)) continue;
       connections.delete(entry);
       try { entry.socket.close(1008, 'Authentication expired'); } catch { /* already closed */ }
       closed++;

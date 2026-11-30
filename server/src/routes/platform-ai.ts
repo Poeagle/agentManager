@@ -2,7 +2,7 @@ import type { FastifyPluginAsync } from 'fastify';
 import { nanoid } from 'nanoid';
 import { z, ZodError } from 'zod';
 import { getDb } from '../db/index.js';
-import { findUserById, getSessionUser, readSessionCookie } from '../auth.js';
+import { findUserById, requestSessionUser } from '../auth.js';
 import { requirePermission, userHasPermission } from '../services/rbac.js';
 import { readAiConfig, safeAiConfig, updateAiConfig, publicFailure } from '../services/platform-ai/config.js';
 import { ChannelError, decodeCallback, getChannel, listChannels, saveChannel, testChannelConnection } from '../services/platform-ai/channels.js';
@@ -193,7 +193,7 @@ export const platformAiRoutes: FastifyPluginAsync<{ runWorker?: boolean }> = asy
   });
   app.get<{Params: {id: string}}>('/platform-ai/conversations/:id/events', async (req, reply) => {
     if (!requirePermission(req, reply, 'agent_api')) return;
-    const id = req.params.id, userId = req.user!.id, token = readSessionCookie(req);
+    const id = req.params.id, userId = req.user!.id;
     if (getConversation(id)?.user_id !== userId) return reply.code(404).send({error: '对话不存在'});
     reply.hijack();
     reply.raw.writeHead(200, {'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', 'X-Accel-Buffering': 'no'});
@@ -205,7 +205,7 @@ export const platformAiRoutes: FastifyPluginAsync<{ runWorker?: boolean }> = asy
       if (closed) return;
       closed = true; clearInterval(heartbeat); unsubscribe?.(); liveClosers.delete(close); reply.raw.end();
     };
-    const authorized = () => token && getSessionUser(token)?.id === userId && userHasPermission(userId, 'agent_api') && getConversation(id)?.user_id === userId;
+    const authorized = () => requestSessionUser(req)?.id === userId && userHasPermission(userId, 'agent_api') && getConversation(id)?.user_id === userId;
     const send = (event: LiveEvent) => {
       if (closed) return;
       if (!authorized() || reply.raw.writableLength > 256 * 1024) {close(); return;}

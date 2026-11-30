@@ -246,7 +246,7 @@ it('uses the same search results and live project permissions through MCP', asyn
   try {
     const [first, second] = await Promise.all([clients.connect('mcp-reader-tab'), clients.connect('different-project')]);
     const tools = (await first.listTools()).tools;
-    expect(tools.map(tool => tool.name)).toEqual(['agents', 'memory', 'skill', 'history', 'projects', 'scheduled_tasks']);
+    expect(tools.map(tool => tool.name)).toEqual(['agents', 'memory', 'skill', 'platform_api', 'history', 'projects', 'scheduled_tasks']);
     const overview = await first.callTool({ name: 'memory', arguments: { action: 'search', scope: 'project' } });
     expect(overview.structuredContent).toMatchObject({ items: [expect.objectContaining({ id: 'fixture-rule' })] });
     for (const query of ['', '  ']) {
@@ -256,10 +256,11 @@ it('uses the same search results and live project permissions through MCP', asyn
       .toEqual({ items: [] });
     expect((await app.inject({ url: `${base}/knowledge`, headers: header('mcp-reader-tab'),
       query: { kind: 'memory', scope: 'project', q: '' } })).json()).toEqual(overview.structuredContent);
-    expect(tools.slice(0, 4).map(({ name, inputSchema }) => [name, inputSchema.properties?.action])).toEqual([
+    expect(tools.slice(0, 5).map(({ name, inputSchema }) => [name, inputSchema.properties?.action])).toEqual([
       ['agents', expect.objectContaining({ description: expect.stringContaining('read requires tab_id') })],
       ['memory', expect.objectContaining({ description: expect.stringContaining('search lists or filters') })],
       ['skill', expect.objectContaining({ description: expect.stringContaining('list returns catalog metadata') })],
+      ['platform_api', expect.objectContaining({ enum: ['search', 'describe', 'call'] })],
       ['history', expect.objectContaining({ description: expect.stringContaining('read requires message_id') })],
     ]);
     const expected = await app.inject({ url: `${base}/knowledge`, headers: header('mcp-reader-tab'),
@@ -564,10 +565,10 @@ it('writes project and platform knowledge immediately and exposes the source tab
   const browseEndpoint = 'GET /api/knowledge';
   const catalogLookup = (query: string) => app.inject({ url: `${base}/apis?${query}`, headers: header('dev-two') });
   const byKeyword = await catalogLookup(new URLSearchParams({ q: '查看共享 Skill 文件', method: 'GET' }).toString());
-  expect(byKeyword.json().endpoints).toContainEqual(expect.objectContaining({ endpoint_id: fileEndpoint, access: 'user' }));
+  expect(byKeyword.json().endpoints).toContainEqual(expect.objectContaining({ endpoint_id: fileEndpoint, access: 'platform', transport: 'http' }));
   for (const endpoint_id of [fileEndpoint, browseEndpoint]) {
     const details = await catalogLookup(new URLSearchParams({ endpoint_id }).toString());
-    expect(details.json().endpoint).toMatchObject({ endpoint_id, access: 'user' });
+    expect(details.json().endpoint).toMatchObject({ endpoint_id, access: 'platform' });
   }
   expect((await app.inject({ url: directoryUrl + '?project_id=p', headers: header('dev-two') })).statusCode).toBe(403);
 
@@ -916,7 +917,9 @@ it('calls published JSON routes as the tab owner and applies the same role and r
   setRoleGrants('delegated-reader', { agent_api: 'read', settings: 'write' });
   setUserRoles(owner, ['delegated-reader']);
   expect((await invoke(get)).statusCode).toBe(200);
-  expect((await invoke({ ...put, request_id: 'denied' })).statusCode).toBe(403);
+  expect((await invoke({ ...put, request_id: 'settings-write' })).json()).toMatchObject({ result: { status: 'responded' } });
+  setRoleGrants('delegated-reader', { agent_api: 'read', settings: 'read' });
+  expect((await invoke({ ...put, request_id: 'denied' })).json()).toMatchObject({ result: { status: 'rejected', status_code: 403 } });
   expect((await invoke({ endpoint_id: 'GET /api/users' })).statusCode).toBe(404);
 });
 

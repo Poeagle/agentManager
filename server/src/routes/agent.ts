@@ -24,8 +24,8 @@ import {RESIZE_MARKER} from '../services/session-manager.js';
 import {attachExistingSession} from '../services/session-attachment.js';
 import {getTracker,getOrCreateTracker} from '../services/session-state.js';
 import type {SessionState} from '../services/session-state.js';
-import {getSessionUser,readSessionCookie,sessionCookieName,userCanUseSessionTool,isAdmin} from '../auth.js';
-import {registerUserConnection} from '../services/user-connections.js';
+import {managedTabTransport,requestSessionUser,sessionCookieName,userCanUseSessionTool,isAdmin} from '../auth.js';
+import {registerRequestConnection} from '../services/user-connections.js';
 import {requirePermission,userHasPermission} from '../services/rbac.js';
 import {getDb} from '../db/index.js';
 import {loadRecentAgentMessages,loadRecentPromptContext,nativeConversationFile,type PromptContextSession} from '../services/prompt-context.js';
@@ -119,7 +119,7 @@ export function validateExecuteRequest(value: unknown): { ok: true; request: Val
 export function getAgentApiContract() {
   return {
     name: 'AgentManager Agent API',
-    version:'3.72.0',
+    version:'3.73.0',
     updatedAt:'2026-11-30',
     scope: 'Supported external automation API for authentication, project discovery and management, session lifecycle/control, scheduled tasks, agent quota reads, and configured prompt enhancement. Internal dashboard, administration, filesystem, Git, settings, and UI-state routes are intentionally outside this contract.',
     description: 'Authenticated automation API for permitted AgentManager projects, sessions, scheduled tasks, and configured prompt enhancement. This response is the single source of truth used by the dashboard guide and its copyable prompt.',
@@ -678,7 +678,7 @@ export function getAgentApiContract() {
           endpoint_id: { type:'string', required:false, description:'Query only. Exact identifier from search in METHOD /api/path form, without query parameters.' },
           method: { type:'GET | POST | PUT | PATCH | DELETE | WS', required:false, description:'Optional search filter.' },
           limit: { type:'integer', required:false, default:5, description:'Search result limit, from 1 to 10.' } },
-        response: { catalog_version:'Agent API contract version', endpoints:'Ranked endpoint summaries for q', endpoint:'Single endpoint definition for endpoint_id' },
+        response: { catalog_version:'Agent API contract version', endpoints:'Ranked endpoint summaries for q', endpoint:'Single endpoint definition for endpoint_id, including access, transport, parameters and invoke when available' },
         errors: { 400:'Invalid lookup parameters', 401:'Invalid tab credential', 404:'Endpoint unavailable to the current identity' } },
       {category:'Platform Skills',method:'GET',path:'/api/skills/tab',keywords:['查询可用技能', '技能列表', '列出已下载 Skill'],description:'With the source tab credential, list built-in, published project and platform, and tab-owner downloaded Skill metadata. Returns source, id, name, description, entry and updated_at when available. Skill contents are read on demand.'},
       {category:'Platform Skills',method:'GET',path:'/api/skills/tab/:source/:id',description:'List Skill files or read one file from the tab catalog. Set project_id with source=project to read an accessible project Skill. Set download=1 with file for original bytes.',
@@ -717,7 +717,7 @@ export function getAgentApiContract() {
       {category:'Agent Docs',method:'POST',path:'/api/agent-docs/tabs/:id/environments',keywords:['切换 Codex 账号', '批量切换标签页账号', '更换 Codex 账户', 'switch codex account'],description:'Switch an owned, authorized idle Codex tab using the existing history-preserving transfer. Running conversations and stale native identities are rejected. Check the operation receipt before retrying.',
         request:{request_id:{type:'string',required:true},environment_id:{type:'string',required:true},expected_native_id:{type:'string',required:true},model:{type:'string',required:true},effort:{type:'string',required:true},provider:{type:'string',required:false}},
         response:{request_id:'Operation ID',state:'pending or settled',result:'applied, unchanged, rejected or unknown. Applied includes the environment_id and native_id.'}},
-      {category:'Agent Docs',method:'POST',path:'/api/agent-docs/invoke',keywords:['按目录调用平台接口', '执行平台 API'],description:'Call a published JSON endpoint marked invoke=true as the tab’s platform user. Resource checks run in the target route. Reads return data. Writes require a request_id for an operation receipt.',
+      {category:'Agent Docs',method:'POST',path:'/api/agent-docs/invoke',keywords:['按目录调用平台接口', '执行平台 API'],description:'Call a published JSON endpoint marked invoke=true as the tab’s platform user. The actual dashboard handler checks permissions and resources. Reads return data. Writes require request_id for an operation receipt. The API catalog reports transport and parameter guidance for other endpoints.',
         request:{endpoint_id:{type:'string',required:true},path_params:{type:'object',required:false},query:{type:'object',required:false},body:{type:'object or null',required:false},request_id:{type:'string',required:false,description:'Required for writes.'}}},
       {category:'Agent Docs',method:'GET',path:'/api/agent-docs/inbox',keywords:['查看协作收件箱', '收取子标签回传结果', '读取子任务阻塞'],description:'Read the current tab’s handoffs in receipt order with verified source, message id, reply reference, optional batch_id and next_cursor. Native child questions, approval requests and errors are stored as internal blockers for the parent tab.'},
       {category:'Agent Docs',method:'GET',path:'/api/agent-docs/inbox/:id',description:'Read one submitted, queued or stored handoff addressed to the source tab, including batch replies before the parent wakes.'},
@@ -1468,7 +1468,7 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
   app.get<{Params:{id:string};Querystring:{protocol?:string}}>('/sessions/:id/conversation/stream',{websocket:true},(socket,req)=>{
     const id=req.params.id;
     if(!req.user || !canAccessAgentSession(req.user.id,id)) {socket.close(1008,'Session not found');return;}
-    if(!registerUserConnection(req.user.id,readSessionCookie(req),socket)) return;
+    if(!registerRequestConnection(req,socket)) return;
     const stopEnvironmentWatch=watchSessionEnvironment(id,req.user.id,()=>socket.close(1008,'Codex environment access changed'));socket.once('close',stopEnvironmentWatch);
     const session=getSession(id);
     if(!session||!nativeConversationId(session)||!agentForSession(session).descriptor.capabilities.stream) {
@@ -1534,7 +1534,7 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
       let error:string|undefined;
       try {
         const authorize=()=>{
-          if(getSessionUser(readSessionCookie(req)||'')?.id!==req.user!.id||!canAccessAgentSession(req.user!.id,id)||!userHasPermission(req.user!.id,'agent_api','write'))throw new Error('当前账号没有处理该会话交互的权限');
+          if(requestSessionUser(req)?.id!==req.user!.id||!canAccessAgentSession(req.user!.id,id)||!userHasPermission(req.user!.id,'agent_api','write'))throw new Error('当前账号没有处理该会话交互的权限');
           if(getSession(id)?.parent_session_id)throw new Error(CHILD_AGENT_INPUT_ERROR);
         };
         authorize();let answer=frame.answer;
@@ -1823,7 +1823,7 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
   } }, (socket, req) => {
     const { id } = req.params;
 
-    if (!registerUserConnection(req.user!.id, readSessionCookie(req), socket)) return;
+    if (!registerRequestConnection(req, socket)) return;
 
     if (!canAccessAgentSession(req.user!.id, id)) {
       socket.send(JSON.stringify({ type: 'error', message: 'Session not found or not running' }));
@@ -1861,6 +1861,8 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
 
     // Handle incoming messages
     socket.on('message', async (raw: Buffer | string) => {
+      const delegate = managedTabTransport(req);
+      if (delegate && delegate()?.id !== req.user!.id) { socket.close(1008, 'Authentication revoked'); return; }
       if (Buffer.byteLength(raw) > MAX_AGENT_MESSAGE_BYTES) {
         try { socket.close(1009, 'Agent message is too large'); } catch { /* already closed */ }
         return;

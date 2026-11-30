@@ -12,6 +12,7 @@ import {
   listUsers, createUserAsync, findUserById, findUserByUsername,
   getUserTabUsage, setUserPasswordAsync, destroyUserSessions, verifyPasswordAsync,
   passwordLengthError, createSession as createAuthSession, setSessionCookie,SESSION_TTL_DAYS,
+  managedTabTransport,
 } from '../auth.js';
 import { getTracker } from '../services/session-state.js';
 import { getSessionProcessRootPid, killSession } from '../services/session-manager.js';
@@ -716,7 +717,7 @@ export const userRoutes: FastifyPluginAsync = async (app) => {
     // underlying PTYs remain detached and reconnect under the fresh cookie.
     destroyUserSessions(req.user!.id);
     revokeUserConnections(req.user!.id);
-    setSessionCookie(reply, createAuthSession(req.user!.id,requestLoginMetadata(req)));
+    if (!managedTabTransport(req)) setSessionCookie(reply, createAuthSession(req.user!.id,requestLoginMetadata(req)));
     return { ok: true };
   });
 };

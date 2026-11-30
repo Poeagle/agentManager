@@ -3,10 +3,10 @@ import {nativeConversationId} from '../services/session-identity.js';
 import type {AgentSession} from '../services/agents/types.js';
 import {FastifyPluginAsync} from 'fastify';
 import {subscribe} from '../services/event-store.js';
-import {isAdmin,readSessionCookie,userOwnsProject,userOwnsSession,userCanUseSessionTool} from '../auth.js';
+import {isAdmin,userOwnsProject,userOwnsSession,userCanUseSessionTool} from '../auth.js';
 import {getDb} from '../db/index.js';
 import {personalQuestionRuntime} from '../services/question-attention.js';
-import {registerUserConnection} from '../services/user-connections.js';
+import {registerRequestConnection} from '../services/user-connections.js';
 import {userHasPermission} from '../services/rbac.js';
 import {quotaHandoffEvent} from '../services/conversation-quota-handoff.js';
 
@@ -17,7 +17,7 @@ import {quotaHandoffEvent} from '../services/conversation-quota-handoff.js';
 export const streamRoutes: FastifyPluginAsync = async (app) => {
   app.get('/stream', { websocket: true }, (socket, req) => {
     const userId = req.user?.id;
-    if (!userId || !registerUserConnection(userId, readSessionCookie(req), socket,true)) return;
+    if (!userId || !registerRequestConnection(req, socket, true)) return;
     // Subscribe to events
     const unsubscribe = subscribe((event: any) => {
       // Internal recovery observation; personalized notifications carry the UI update.

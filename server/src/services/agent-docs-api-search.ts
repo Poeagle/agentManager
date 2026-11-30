@@ -1,15 +1,17 @@
 import type { FastifyInstance } from 'fastify';
-import { apiKeyRoutePermission } from '../auth.js';
 import { getAgentApiContract } from '../routes/agent.js';
 import { agentDocsInvokePath, agentDocsMcpPath } from './agent-docs-mcp.js';
-import { documentedCommandRestriction, platformApiExtras } from './platform-ai/api-registry.js';
+import { platformApiExtras } from './platform-ai/api-registry.js';
+import { dashboardOperations, type OperationTransport } from './agent-docs-operations.js';
 import { grantsAllow, type PermissionGrants, type PermissionKey, type PermissionLevel } from './rbac.js';
 
-type Access = 'tab' | 'platform' | 'public' | 'user';
-type Grant = [PermissionKey, PermissionLevel];
-type Definition = ReturnType<typeof getAgentApiContract>['endpoints'][number] | typeof platformApiExtras[number];
+type Access = 'tab' | 'platform' | 'public' | 'user' | 'internal';
+type Grant = readonly [PermissionKey, PermissionLevel];
+type Definition = ReturnType<typeof getAgentApiContract>['endpoints'][number] | typeof platformApiExtras[number] | {
+  method: string; path: string; category: string; description: string;
+};
 type Entry = {
-  endpoint: Definition & { endpoint_id: string; access: Access; invoke?: true };
+  endpoint: Definition & { endpoint_id: string; access: Access; invoke?: true; transport: OperationTransport; parameters?: string };
   grant?: Grant;
 };
 
@@ -35,37 +37,39 @@ export function buildAgentDocsApiSearch(app: FastifyInstance) {
   const catalog = new Map<string, Entry>();
   const postings = new Map<string, Map<Entry, number>>();
 
+  const definitions = new Map<string, Definition>();
   for (const definition of [...contract.endpoints, ...platformApiExtras]) {
+    const id = `${definition.method} ${definition.path.split('?')[0]}`;
+    if (!definitions.has(id)) definitions.set(id, definition);
+  }
+  for (const [id, operation] of dashboardOperations) {
+    if (definitions.has(id)) continue;
+    const split = id.indexOf(' ');
+    definitions.set(id, { method: id.slice(0, split), path: id.slice(split + 1),
+      category: operation.category, description: operation.description });
+  }
+
+  for (const [endpoint_id, definition] of definitions) {
     const { method, category, description } = definition;
-    const keywords = 'keywords' in definition ? definition.keywords.join(' ') : '';
     const path = definition.path.split('?')[0];
-    const endpoint_id = `${method} ${path}`;
     const registered = app.platformAiApiRegistry?.get(`${method === 'WS' ? 'GET' : method} ${path}`);
-    if (!registered || catalog.has(normalize(endpoint_id))) continue;
-
-    let access: Access = 'platform';
-    let grant: Grant | null;
-    if (path.startsWith('/api/agent-docs/') || /^\/api\/skills\/tab(?:\/|$)/.test(path)) {
-      access = 'tab';
+    if (!registered) continue;
+    const operation = dashboardOperations.get(endpoint_id);
+    const keywords = [...('keywords' in definition ? definition.keywords : []), operation?.description ?? ''].join(' ');
+    const tab = path.startsWith('/api/agent-docs/') || /^\/api\/skills\/tab(?:\/|$)/.test(path);
+    const transport = operation?.transport ?? (tab ? 'tab' : path === '/api/health' ? 'public' : 'json');
+    const access: Access = ['json', 'http', 'socket', 'secret'].includes(transport) ? 'platform' : transport as Access;
+    let grant: Grant | undefined;
+    if (tab) {
       grant = ['agent_api', method === 'GET' || path === agentDocsMcpPath || path === agentDocsInvokePath ? 'read' : 'write'];
-    } else if ('userPermission' in definition && definition.userPermission) {
-      access = 'user';
-      grant = [...definition.userPermission];
-    } else if (path === '/api/health') {
-      access = 'public';
-      grant = null;
-    } else if (category === 'Authentication' && 'public' in definition && definition.public) {
-      access = 'user';
-      grant = null;
-    } else {
-      grant = method === 'WS' ? ['agent_api', 'write'] : apiKeyRoutePermission(method, path);
-      if (path === '/api/rbac/me') grant = ['agent_api', 'read'];
-      if (!grant) continue;
     }
+    if (path === '/api/users' && method === 'GET') grant = ['users', 'read'];
+    if (path === '/api/rbac/roles' && method === 'GET') grant = ['roles', 'read'];
 
-    const invoke = access === 'platform' && method !== 'WS' && !path.includes('*') &&
-      (registered.callable || registered.restriction === documentedCommandRestriction);
-    const entry: Entry = { endpoint: { ...definition, endpoint_id, access, ...(invoke ? { invoke: true } : {}) }, ...(grant && { grant }) };
+    const entry: Entry = { endpoint: { ...definition, path, endpoint_id, access, transport,
+      ...(transport === 'json' && { invoke: true }),
+      ...(operation?.parameters && { parameters: operation.parameters }),
+    }, ...(grant && { grant }) };
     catalog.set(normalize(endpoint_id), entry);
 
     const weighted = new Map<string, number>();
@@ -85,16 +89,19 @@ export function buildAgentDocsApiSearch(app: FastifyInstance) {
     description: endpoint.description.length > 160 ? endpoint.description.slice(0, 157) + '…' : endpoint.description,
     access: endpoint.access,
     ...(endpoint.invoke && { invoke: true }),
+    ...(!['tab', 'json'].includes(endpoint.transport) && { transport: endpoint.transport }),
   });
 
   return {
     version: contract.version,
+    endpointIds: new Set([...catalog.values()].map(({ endpoint }) =>
+      `${endpoint.method === 'WS' ? 'GET' : endpoint.method} ${endpoint.path}`)),
     describe(id: string, grants: PermissionGrants) {
       const entry = catalog.get(normalize(id));
       return entry && visible(entry, grants) ? entry.endpoint : undefined;
     },
     search(query: string, grants: PermissionGrants, limit: number, method?: string) {
-      const allowed = (entry: Entry) => (!method || entry.endpoint.method === method) && visible(entry, grants);
+      const allowed = (entry: Entry) => entry.endpoint.access !== 'internal' && (!method || entry.endpoint.method === method) && visible(entry, grants);
       const exact = catalog.get(normalize(query));
       if (exact) return allowed(exact) ? [summarize(exact)] : [];
       const tokens = terms(query);

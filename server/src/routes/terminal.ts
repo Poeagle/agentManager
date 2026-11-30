@@ -3,8 +3,8 @@ import {getAgent} from '../services/agents/index.js';
 import {FastifyPluginAsync} from 'fastify';
 import {attachTerminal,writeToSession,resizeSession,reconnectSession,getPendingSpawn,consumePendingSpawn,spawnSession,spawnTerminal,spawnAdopt,sendReplay,sendIncrementalReplay,terminalGeometryMatches,recoverSessionOnAttach,getSession,isSessionActive,isValidTerminalDimensions,subscribeSessionLifecycle,waitForSessionLifecycle,} from '../services/session-manager.js';
 import {getDb} from '../db/index.js';
-import {readSessionCookie,userCanUseSessionTool} from '../auth.js';
-import {registerUserConnection} from '../services/user-connections.js';
+import {managedTabTransport,userCanUseSessionTool} from '../auth.js';
+import {registerRequestConnection} from '../services/user-connections.js';
 import {CHILD_AGENT_INPUT_ERROR} from '../services/agent-docs.js';
 
 const MAX_TERMINAL_INPUT_BYTES = 256 * 1024;
@@ -232,13 +232,14 @@ export const terminalRoutes: FastifyPluginAsync = async (app) => {
     Querystring: { passive?: string; attempt?: string; cursor?: string };
   }>('/terminal/:sessionId', { websocket: true }, (socket, req) => {
     const { sessionId } = req.params;
-    if (!req.user?.id || !registerUserConnection(req.user.id, readSessionCookie(req), socket)) return;
+    if (!req.user?.id || !registerRequestConnection(req, socket)) return;
     if (!canAccessSession(req, sessionId)) {
       try { socket.close(1008, 'Unauthorized'); } catch { /* ignore */ }
       return;
     }
 
     if(getSession(sessionId)?.cli_type==='codex'){const stopEnvironmentWatch=watchSessionEnvironment(sessionId,req.user.id,()=>socket.close(1008,'Codex environment access changed'));socket.once('close',stopEnvironmentWatch);}
+    const delegate = managedTabTransport(req);
     const isPassive = req.query.passive === '1';
     const requestedCursor = typeof req.query.cursor === 'string' && /^\d+$/.test(req.query.cursor)
       ? Number(req.query.cursor)
@@ -258,6 +259,7 @@ export const terminalRoutes: FastifyPluginAsync = async (app) => {
       });
 
       socket.on('message', (raw: Buffer | string) => {
+        if (delegate && delegate()?.id !== req.user!.id) { socket.close(1008, 'Authentication revoked'); return; }
         const parsed = parseTerminalClientMessage(raw);
         if (!parsed.ok) return protocolError(socket, parsed.error, parsed.closeCode);
         if (parsed.message.type === 'ping') {
@@ -394,6 +396,7 @@ export const terminalRoutes: FastifyPluginAsync = async (app) => {
     };
 
     socket.on('message', (raw: Buffer | string) => {
+      if (delegate && delegate()?.id !== req.user!.id) { socket.close(1008, 'Authentication revoked'); return; }
       const parsed = parseTerminalClientMessage(raw);
       if (!parsed.ok) return protocolError(socket, parsed.error, parsed.closeCode);
       const msg = parsed.message;

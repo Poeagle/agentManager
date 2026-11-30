@@ -630,8 +630,6 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       if (!endpoint) return reply.code(404).send({ error: '当前身份下找不到该接口' });
       if (!endpoint.invoke) return reply.code(422).send({ error: '此接口使用其专用入口' });
       const writes = endpoint.method !== 'GET';
-      if (writes && !agentDocsAllowed(scope.source, 'write'))
-        return reply.code(403).send({ error: 'Agent 协作写权限不足' });
       if (writes ? !input.request_id : input.body !== undefined)
         return reply.code(400).send({ error: '写入需要 request_id，读取只接受路径与查询参数' });
 
@@ -693,7 +691,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       const user = findUserById(scope.userId);
       const operations = ['list-tabs', 'read-tab', 'tab-controls', 'tab-environments', 'inbox', 'read-message', 'execution-options', 'operation', 'read-batch', 'search-api', 'describe-api', 'read-tab-memory', 'find-knowledge', 'read-knowledge', 'list-projects', 'read-project', 'list-scheduled-tasks', 'read-scheduled-task', 'scheduled-task-runs'];
       if (agentDocsAllowed(scope.source, 'write')) operations.push('create-tab', 'update-tab-controls', 'switch-tab-environment', 'send-message', 'delete-tab', 'stop-child-turn', 'open-batch', 'seal-batch', 'write-knowledge', 'write-scheduled-task');
-      return { version: '1.18.0', source_tab_id: scope.source.id, parent_tab_id: scope.source.parent_session_id ?? null, project_id: scope.projectId,
+      return { version: '1.19.0', source_tab_id: scope.source.id, parent_tab_id: scope.source.parent_session_id ?? null, project_id: scope.projectId,
         user: { id: user?.id, display_name: user?.display_name || user?.username }, operations, limits: { ...LIMITS, tab_memory: tabMemoryLimits } };
     });
 

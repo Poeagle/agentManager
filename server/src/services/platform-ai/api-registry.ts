@@ -13,7 +13,7 @@ export const platformApiExtras = [
 
 export const documentedCommandRestriction = 'Requires a documented command tool; query the endpoint definition';
 
-export const platformInvocationRoute = new AsyncLocalStorage<string | undefined>();
+export const platformInvocationRoute = new AsyncLocalStorage<{ endpoint: string; userId: string; consumed?: boolean } | undefined>();
 
 export interface RegisteredPlatformApi {
   endpoint_id: string; method: string; path: string; description: string;
@@ -31,7 +31,7 @@ export function installPlatformApiRegistry(app: FastifyInstance): void {
   app.decorate('platformAiApiRegistry', registry);
   app.addHook('onRequest', async (request, reply) => {
     const expected = platformInvocationRoute.getStore();
-    if (expected && expected !== `${request.method} ${request.routeOptions.url}`)
+    if (expected && (expected.consumed || expected.endpoint !== `${request.method} ${request.routeOptions.url}`))
       return reply.code(404).send({ error: '请求没有匹配目录接口' });
   });
   app.addHook('onRoute', route => {

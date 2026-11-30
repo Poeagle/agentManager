@@ -22,7 +22,7 @@ description: On-demand reference for AgentManager MCP tools. Find fallback comma
 | 停止或关闭子标签 | [停止当前轮](references/tabs.md#继续原会话)或[验收后关闭](references/tabs.md#验收后关闭)。 |
 | 查项目 | 用 `projects` 的 `list` 或 `read`。备用命令为 `list-projects` 和 `read-project`。 |
 | 查询、创建、调整、启停或运行定时任务 | 直接调用 `scheduled_tasks`。[参数与 Python 命令](references/scheduled-tasks.md) |
-| 查询其他平台接口 | [常用平台接口](references/access.md#常用平台接口)。 |
+| 执行其他平台操作 | 已知接口 ID 直接用 `platform_api.call` 或 `call-api`。未知入口用 `platform_api.search` 或 `search-api`，再查看一条契约。[调用与传输](references/access.md#查找和调用平台-api) |
 | 查看、读取或维护共享 Skill | 用 `skill` 浏览、读取和管理共享 Skill。[操作参数](references/mcp.md#skill)。 |
 | 查询当前身份、父级、权限或重试条件 | [平台身份与 API](references/access.md)。 |
 
@@ -35,6 +35,6 @@ python3 scripts/platform_api.py search-api "定时任务 运行历史" --method 
 python3 scripts/platform_api.py describe-api "GET /api/scheduled-tasks/:id/runs"
 ```
 
-受管 Agent 使用标签页的现有用户身份。优先按候选指向的专用工具执行，接口标有 `invoke: true` 时也能用 `call-api`，无需另建 API Key。按[查找并调用平台 API](references/access.md#查找和调用平台-api)传递参数。若用户已获授权而目录缺少可用入口，记录目标功能与缺失的入口。
+受管 Agent 使用标签页的现有用户身份。优先调用任务已有的专用工具。已知接口 ID 和参数时直接调用。目录中的 `transport` 指明 JSON、文件及事件流、WebSocket、敏感结果或用户认证入口。按[查找和调用平台 API](references/access.md#查找和调用平台-api)传参。收到权限拒绝时说明原接口返回的原因。
 
 协作写操作使用独立的 `request_id`，超时先查回执。子 Agent 按[上报规则](references/collaboration.md#问题与报错如何上报)联系父 Agent，并用原任务的 `message_id` 回传结果。

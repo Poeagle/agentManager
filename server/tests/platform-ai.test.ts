@@ -5,7 +5,7 @@ import { mkdirSync, readFileSync, statSync } from 'fs';
 import { join } from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { authHook, createSession as createAuthSession, createUser, setProjectToolAccess, userCanUseSessionTool } from '../src/auth.js';
-import { projectAttachmentDirectory } from '../src/services/attachment-storage.js';
+import { tabFileDirectory } from '../src/services/tab-storage.js';
 import { getDb } from '../src/db/index.js';
 import { platformAiRoutes } from '../src/routes/platform-ai.js';
 import { projectRoutes } from '../src/routes/projects.js';
@@ -705,7 +705,7 @@ describe('durable platform AI tool execution', () => {
     expect(spawn).toHaveBeenCalledTimes(1);
     const prompt = spawn.mock.calls[0][2];
     const path = prompt.match(/图片 1：([^\n]+)/)?.[1];
-    expect(path).toContain(projectAttachmentDirectory(join(databaseDir,'project')) + '/');
+    expect(path).toContain(tabFileDirectory(spawn.mock.calls[0][0], 'attachments') + '/paste-');
     expect(readFileSync(path!).equals(png)).toBe(true);
     expect(prompt).toContain('[Platform task reference:');
     expect((getDb().prepare('SELECT task FROM sessions').get() as {task: string}).task).toBe(prompt);

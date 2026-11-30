@@ -6,6 +6,10 @@ import {expect,it} from 'vitest';
 import {authHook,createSession,createUser} from '../src/auth.js';
 import {apiRoutePlugins,registerApiRoutes,registerApiWebsocket} from '../src/routes/index.js';
 import {installApiFallback} from '../src/http-fallback.js';
+import {installPlatformApiRegistry,platformApiExtras} from '../src/services/platform-ai/api-registry.js';
+import {getAgentApiContract} from '../src/routes/agent.js';
+import {buildAgentDocsApiSearch} from '../src/services/agent-docs-api-search.js';
+import {dashboardOperations} from '../src/services/agent-docs-operations.js';
 import {createTestDatabase} from './helpers/database.js';
 
 it('registers every exported route plugin and keeps hooks/API errors reachable through startup and shutdown',async()=>{
@@ -25,6 +29,28 @@ it('registers every exported route plugin and keeps hooks/API errors reachable t
  }finally{
   try{await app.close();}finally{database.cleanup();}
  }
+});
+
+it('classifies every registered API route and rejects obsolete dashboard operation definitions', async () => {
+  const database = createTestDatabase(), app = Fastify();
+  try {
+    installPlatformApiRegistry(app);
+    app.get('/api/health', async () => ({ ok: true }));
+    await registerApiWebsocket(app);
+    await registerApiRoutes(app);
+    await app.ready();
+    const catalog = buildAgentDocsApiSearch(app);
+    const registered = app.platformAiApiRegistry!;
+    expect([...registered.keys()].filter(id => !catalog.endpointIds.has(id))).toEqual([]);
+    const published = [
+      ...dashboardOperations.keys(),
+      ...[...getAgentApiContract().endpoints, ...platformApiExtras].map(({ method, path }) => `${method} ${path.split('?')[0]}`),
+    ];
+    expect(published.filter(id => !registered.has(id.replace(/^WS /, 'GET ')))).toEqual([]);
+  } finally {
+    await app.close();
+    database.cleanup();
+  }
 });
 
 it('closes active sockets and removes the API upgrade listener on shutdown',async()=>{

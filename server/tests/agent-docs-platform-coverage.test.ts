@@ -1,0 +1,169 @@
+import Fastify from 'fastify';
+import { execFile } from 'node:child_process';
+import { mkdir, stat, readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { once } from 'node:events';
+import { fileURLToPath } from 'node:url';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import WebSocket from 'ws';
+import { afterEach, beforeEach, expect, it } from 'vitest';
+import { authHook, createSession, createUser, setProjectToolAccess } from '../src/auth.js';
+import { getDb } from '../src/db/index.js';
+import { registerApiRoutes, registerApiWebsocket } from '../src/routes/index.js';
+import { agentDocsLaunch } from '../src/services/agent-docs.js';
+import { broadcastEphemeral } from '../src/services/event-store.js';
+import { installPlatformApiRegistry } from '../src/services/platform-ai/api-registry.js';
+import { receiveMessage } from '../src/services/platform-ai/store.js';
+import { revalidateUserConnections } from '../src/services/user-connections.js';
+import { createTestDatabase } from './helpers/database.js';
+import { getSession } from '../src/services/session-manager.js';
+
+let app: ReturnType<typeof Fastify>;
+let fixture: ReturnType<typeof createTestDatabase>;
+let base: string;
+let member: ReturnType<typeof createUser>;
+let other: ReturnType<typeof createUser>;
+let memberToken: string;
+
+beforeEach(async () => {
+  fixture = createTestDatabase();
+  member = createUser({ username: 'managed-member', password: 'fixture-password' });
+  other = createUser({ username: 'different-member', password: 'different-fixture-password' });
+  const project = join(fixture.dir, 'project');
+  await mkdir(project);
+  getDb().prepare("INSERT INTO projects(id,name,path,owner_id) VALUES('fixture','Fixture project',?,?)").run(project, member.id);
+  setProjectToolAccess({ projectId: 'fixture', userId: member.id, canSession: true, canTerminal: true,
+    sessionClients: ['claude'], grantedBy: member.id });
+  getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id) VALUES('tab','fixture','Fixture','running','session','claude',?)").run(member.id);
+  memberToken = agentDocsLaunch(getSession('tab')!)!.environment.AGENT_MANAGER_COLLABORATION_SESSION;
+  app = Fastify();
+  installPlatformApiRegistry(app);
+  await registerApiWebsocket(app);
+  app.addHook('onRequest', authHook);
+  await registerApiRoutes(app);
+  base = await app.listen({ host: '127.0.0.1', port: 0 });
+});
+
+afterEach(async () => {
+  await app.close();
+  fixture.cleanup();
+});
+
+function invocation(payload: object) {
+  return app.inject({ method: 'POST', url: '/api/agent-docs/invoke', payload, headers: { authorization: 'Bearer ' + memberToken } });
+}
+
+function python(args: string[], value: object) {
+  const client = fileURLToPath(new URL('../src/data/agent-skills/agent-docs/scripts/platform_api.py', import.meta.url));
+  return new Promise<string>((resolve, reject) => {
+    const proc = execFile('python3', [client, ...args], {
+      env: { ...process.env, AGENT_MANAGER_COLLABORATION_URL: base + '/api/agent-docs', AGENT_MANAGER_COLLABORATION_SESSION: memberToken },
+      timeout: 10000,
+    }, (error, stdout) => error ? reject(error) : resolve(stdout));
+    proc.stdin!.end(JSON.stringify(value));
+  });
+}
+
+it('uses the dashboard user and permissions for previously browser-only reads and writes', async () => {
+  const otherCookie = 'agentmanager_session=' + createSession(other.id);
+  const before = await app.inject({ method: 'PUT', url: '/api/user-state/app', headers: { cookie: otherCookie }, payload: { value: 'other' } });
+  expect(before.statusCode).toBe(200);
+  const { count } = getDb().prepare('SELECT count(*) AS count FROM auth_sessions').get() as { count: number };
+  const call = await invocation({ endpoint_id: 'PUT /api/user-state/:key', path_params: { key: 'app' },
+    request_id: 'set-own-layout', body: { value: 'owner' } });
+  expect(call.json()).toMatchObject({ result: { status: 'responded', data: { ok: true } } });
+  expect((await invocation({ endpoint_id: 'GET /api/user-state' })).json()).toMatchObject({ data: { state: { app: 'owner' } } });
+  expect(getDb().prepare('SELECT count(*) AS count FROM auth_sessions').get()).toEqual({ count });
+  expect((await app.inject({ url: '/api/user-state', headers: { cookie: otherCookie } })).json()).toMatchObject({ state: { app: 'other' } });
+  expect((await invocation({ endpoint_id: 'POST /api/users', request_id: 'not-admin',
+    body: { username: 'unauthorized', password: 'fixture-password' } })).json()).toMatchObject({ result: { status: 'rejected', status_code: 403 } });
+  expect((await invocation({ endpoint_id: 'POST /api/events', request_id: 'internal', body: {} })).statusCode).toBe(422);
+
+  const client = new Client({ name: 'platform-fixture', version: '1' });
+  try {
+    await client.connect(new StreamableHTTPClientTransport(new URL(base + '/api/agent-docs/mcp'),
+      { requestInit: { headers: { authorization: 'Bearer ' + memberToken } } }));
+    const search = await client.callTool({ name: 'platform_api', arguments: {
+      action: 'search', query_text: '读取自己的网页工作区布局状态', limit: 1,
+    } });
+    expect(search.structuredContent).toMatchObject({ endpoints: [{ endpoint_id: 'GET /api/user-state', invoke: true }] });
+    const read = await client.callTool({ name: 'platform_api', arguments: { action: 'call', endpoint_id: 'GET /api/user-state' } });
+    expect(read.structuredContent).toMatchObject({ data: { state: { app: 'owner' } } });
+  } finally {
+    await client.close();
+  }
+});
+
+it('streams attachments using the normal file scope and saves secret responses privately', async () => {
+  const file = join(fixture.dir, 'source.txt');
+  await writeFile(file, 'streamed attachment');
+  const output = join(fixture.dir, 'receipt.json');
+  await python(['call-transport', '--upload', file, '--output', output], {
+    endpoint_id: 'POST /api/sessions/:id/paste-file', path_params: { id: 'tab' }, query: { filename: 'source.txt' },
+  });
+  const receipt = JSON.parse(await readFile(output, 'utf8'));
+  expect(receipt).toMatchObject({ ok: true, path: expect.any(String) });
+  const download = join(fixture.dir, 'download.txt');
+  await python(['call-transport', '--output', download], {
+    endpoint_id: 'GET /api/files/export', query: { path: receipt.path, project_id: 'fixture' },
+  });
+  expect(await readFile(download, 'utf8')).toBe('streamed attachment');
+  expect((await stat(download)).mode & 0o777).toBe(0o600);
+  const target = {
+    endpoint_id: 'POST /api/auth/api-keys',
+    body: { name: 'fixture key', expires_at: new Date(Date.now() + 3600000).toISOString(), grants: { agent_api: 'read' } },
+  };
+  expect((await invocation({ ...target, request_id: 'no-secret-receipt' })).statusCode).toBe(422);
+  const keyOutput = join(fixture.dir, 'key.json');
+  const result = await python(['call-transport', '--output', keyOutput], target);
+  expect(result).not.toContain('amk_');
+  expect(JSON.parse(await readFile(keyOutput, 'utf8')).key).toMatch(/^amk_/);
+  expect((await stat(keyOutput)).mode & 0o777).toBe(0o600);
+
+  const headers = { authorization: 'Bearer ' + memberToken, 'x-agent-docs-endpoint': 'GET /api/files/export' };
+  expect((await app.inject({ url: '/api/files/export', headers: { ...headers, origin: 'https://invalid.example' } })).statusCode).toBe(403);
+  expect((await app.inject({ url: '/api/files/export', headers, remoteAddress: '192.0.2.1' })).statusCode).toBe(403);
+  expect((await app.inject({ url: '/api/user-state', headers })).statusCode).toBe(403);
+  expect((await app.inject({ url: '/api/auth/api-keys', headers: { cookie: 'agentmanager_session=' + memberToken } })).statusCode).toBe(401);
+});
+
+it('streams an owned AI conversation through the normal SSE handler', async () => {
+  const owned = receiveMessage({ userId: member.id, externalUserId: member.id, chatId: 'fixture-sse', messageId: 'one', content: 'Fixture' });
+  const output = join(fixture.dir, 'events.txt');
+  await python(['call-transport', '--output', output, '--lines', '2'], {
+    endpoint_id: 'GET /api/platform-ai/conversations/:id/events', path_params: { id: owned.conversation_id },
+  });
+  expect(await readFile(output, 'utf8')).toBe('data: {"type":"refresh"}\n\n');
+  const foreign = receiveMessage({ userId: other.id, externalUserId: other.id, chatId: 'foreign-sse', messageId: 'two', content: 'Foreign' });
+  const denied = await app.inject({ url: '/api/platform-ai/conversations/' + foreign.conversation_id + '/events',
+    headers: { authorization: 'Bearer ' + memberToken, 'x-agent-docs-endpoint': 'GET /api/platform-ai/conversations/:id/events' } });
+  expect(denied.statusCode).toBe(404);
+});
+
+it('delivers socket events under the same user and closes when the source tab loses authority', async () => {
+  const url = base.replace(/^http/, 'ws') + '/api/stream';
+  const socket = new WebSocket(url, { headers: {
+    authorization: 'Bearer ' + memberToken, 'x-agent-docs-endpoint': 'WS /api/stream',
+  } });
+  try {
+    await once(socket, 'open');
+    const message = once(socket, 'message');
+    broadcastEphemeral({ type: 'fixture.event', session_id: 'tab', project_id: 'fixture' });
+    expect(JSON.parse(String((await message)[0]))).toMatchObject({ type: 'fixture.event' });
+
+    const client = python(['call-socket'], { endpoint_id: 'WS /api/stream', until_type: 'fixture.socket-client', timeout_ms: 3500 });
+    const timer = setInterval(() => broadcastEphemeral({ type: 'fixture.socket-client', session_id: 'tab', project_id: 'fixture' }), 50);
+    try {
+      expect((await client).split('\n').filter(Boolean).map(line => JSON.parse(line))).toContainEqual(expect.objectContaining({ type: 'fixture.socket-client' }));
+    } finally {
+      clearInterval(timer);
+    }
+    getDb().prepare("UPDATE sessions SET status='completed' WHERE id='tab'").run();
+    const closed = once(socket, 'close');
+    expect(revalidateUserConnections()).toBe(1);
+    expect((await closed)[0]).toBe(1008);
+  } finally {
+    socket.terminate();
+  }
+});

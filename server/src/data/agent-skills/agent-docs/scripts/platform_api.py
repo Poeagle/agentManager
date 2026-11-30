@@ -3,8 +3,12 @@
 import argparse
 import json
 import os
+import re
+import stat
+import subprocess
 import sys
 import time
+from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode, urlsplit, urlunsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
@@ -54,6 +58,14 @@ def parse_args():
     memory.add_argument("--message")
     memory.add_argument("--offset", type=int)
     commands.add_parser("call-api", help="Call a published API marked invoke=true with JSON arguments from stdin")
+    transfer = commands.add_parser("call-transport", help="Stream an HTTP operation to a new private output file")
+    upload = transfer.add_mutually_exclusive_group()
+    upload.add_argument("--upload", type=Path)
+    upload.add_argument("--json", type=Path, help="Stream JSON from a local file")
+    transfer.add_argument("--output", type=Path, required=True)
+    transfer.add_argument("--lines", type=int, help="Stop after collecting this many lines from an event stream")
+    transfer.add_argument("--timeout", type=int, default=30)
+    commands.add_parser("call-socket", help="Run a bounded managed WebSocket operation")
     knowledge = commands.add_parser("find-knowledge", help="Search published project and platform memory and Skills")
     knowledge.add_argument("query", nargs="?")
     knowledge.add_argument("--scope", choices=["project", "platform"])
@@ -309,11 +321,114 @@ def open_request(opener, request):
             time.sleep(min(1, remaining))
 
 
+def transport_request(base, value):
+    if not isinstance(value, dict):
+        raise ValueError("请求正文必须是 JSON 对象")
+    endpoint = value.get("endpoint_id", "")
+    match = re.fullmatch(r"(GET|WS|POST|PUT|PATCH|DELETE) (/api/[A-Za-z0-9_:/.-]+)", endpoint) if isinstance(endpoint, str) else None
+    if not match:
+        raise ValueError("需要目录中的接口 ID")
+    method, template = match.groups()
+    params = value.get("path_params", {})
+    names = re.findall(r":([A-Za-z_][A-Za-z_0-9]*)", template)
+    if not isinstance(params, dict) or set(params) != set(names):
+        raise ValueError("缺少或无效的接口路径参数")
+    for param in params.values():
+        if not isinstance(param, str) or not param or len(param) > 512 or param in (".", "..") or re.search(r"[/\\\x00-\x1f\x7f]", param):
+            raise ValueError("无效的接口路径参数")
+    path = re.sub(r":([A-Za-z_][A-Za-z_0-9]*)", lambda match: quote(params[match[1]], safe=""), template)
+    query = value.get("query", {})
+    if not isinstance(query, dict) or not all(isinstance(v, str) for v in query.values()):
+        raise ValueError("查询参数值必须是字符串")
+    query = urlencode(query)
+    if len(query) > 16384:
+        raise ValueError("接口查询参数过长")
+    return method, endpoint, urlunsplit((base.scheme, base.netloc, path, query, ""))
+
+
+def call_transport(args, base, token):
+    raw = sys.stdin.buffer.read(MAX_INPUT_BYTES + 1)
+    if len(raw) > MAX_INPUT_BYTES:
+        raise ValueError("请求正文过大")
+    try:
+        value = json.loads(raw)
+    except (ValueError, RecursionError):
+        raise ValueError("请求正文必须是 JSON 对象") from None
+    method, endpoint, url = transport_request(base, value)
+    if args.command == "call-socket":
+        if method not in ("GET", "WS") or set(value) - {"endpoint_id", "path_params", "query", "frames", "max_messages", "timeout_ms", "until_type"}:
+            raise ValueError("无效的 WebSocket 请求")
+        socket = Path(__file__).with_name("platform_socket.mjs")
+        return subprocess.run(["node", str(socket)], input=json.dumps({**value, "url": url}),
+                              text=True, timeout=70, check=False).returncode
+    allowed = {"endpoint_id", "path_params", "query", "body"}
+    source_path = args.upload or args.json
+    if method == "WS" or set(value) - allowed or (source_path and "body" in value):
+        raise ValueError("无效的 HTTP 传输请求")
+    if not 1 <= args.timeout <= 600 or args.lines is not None and not 1 <= args.lines <= 100000:
+        raise ValueError("无效的传输时间或行数上限")
+    if method == "GET" and (source_path or "body" in value):
+        raise ValueError("GET 请求不可带正文")
+    headers = {"Authorization": "Bearer " + token, "X-Agent-Docs-Endpoint": endpoint}
+    data = None
+    if "body" in value:
+        data = json.dumps(value["body"]).encode()
+        headers["Content-Type"] = "application/json"
+    opener = build_opener(ProxyHandler({}), NoRedirect())
+    # Reserve the output before dispatch so an existing file never causes an
+    # otherwise successful mutation to lose its authoritative response.
+    fd = os.open(args.output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(fd, "wb") as output:
+            if source_path:
+                if not source_path.is_file():
+                    raise ValueError("上传来源必须是普通文件")
+                with source_path.open("rb") as source:
+                    info = os.fstat(source.fileno())
+                    if not stat.S_ISREG(info.st_mode):
+                        raise ValueError("上传来源必须是普通文件")
+                    headers.update({"Content-Type": "application/json" if args.json else "application/octet-stream",
+                                    "Content-Length": str(info.st_size)})
+                    request = Request(url, method=method, headers=headers, data=source)
+                    with opener.open(request, timeout=args.timeout) as response:
+                        copy_transport_response(response, output, args.lines)
+            else:
+                request = Request(url, method=method, headers=headers, data=data)
+                with opener.open(request, timeout=args.timeout) as response:
+                    copy_transport_response(response, output, args.lines)
+        print(json.dumps({"output": str(args.output)}))
+        return 0
+    except BaseException:
+        args.output.unlink(missing_ok=True)
+        raise
+
+
+def copy_transport_response(response, output, lines):
+    remaining = 512 * 1024 * 1024
+    if lines is not None:
+        for _ in range(lines):
+            line = response.readline(MAX_RESPONSE_BYTES + 1)
+            if not line:
+                return
+            remaining -= len(line)
+            if remaining < 0 or len(line) > MAX_RESPONSE_BYTES:
+                raise ValueError("事件流超过大小上限")
+            output.write(line)
+        return
+    while chunk := response.read(min(remaining + 1, 65536)):
+        remaining -= len(chunk)
+        if remaining < 0:
+            raise ValueError("接口响应超过 512 MiB")
+        output.write(chunk)
+
+
 def main():
     args = parse_args()
     body = None
     try:
         base, token = platform_connection()
+        if args.command in ("call-transport", "call-socket"):
+            return call_transport(args, base, token)
         route, query, body = make_request(args)
         url = urlunsplit((base.scheme, base.netloc, base.path.rstrip("/") + route, query, ""))
         headers = {"Authorization": "Bearer " + token, "Accept": "application/json"}
@@ -326,13 +441,14 @@ def main():
         return 0
     except HTTPError as error:
         try:
-            print_response(error, token)
+            if args.command != "call-transport":
+                print_response(error, token)
         except (ValueError, OSError):
             pass
         finally:
             error.close()
         print(f"协作 API 返回 HTTP {error.code}", file=sys.stderr)
-    except (URLError, OSError, TimeoutError):
+    except (URLError, OSError, TimeoutError, subprocess.TimeoutExpired):
         if body is None:
             print("平台 API 暂时无法连接，查询未完成。", file=sys.stderr)
         else:

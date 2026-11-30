@@ -67,7 +67,8 @@ export function platformCatalog(app?: FastifyInstance) {
   return [...combined.values()];
 }
 
-/** Reuse real route authorization. The one-call cookie never reaches an LLM or network. */
+/** Reuse real route authorization. The catalog dispatch binds the user to
+ * exactly one internal request, without issuing a browser credential. */
 export class PlatformApiError extends Error {
   constructor(message: string, public statusCode: number, public submission?: string,
     public sendGuard?: {needs_confirmation: boolean; can_new: boolean; native_id: string | null; required_action?: string; switch_account?: boolean},
@@ -75,12 +76,15 @@ export class PlatformApiError extends Error {
 }
 
 export async function platformApi(app: FastifyInstance, userId: string, method: string, url: string, body?: Record<string, unknown> | null, expectedEndpoint?: string): Promise<any> {
-  const user = findUserById(userId);
-  if (!user || user.disabled || !userHasPermission(userId, 'agent_api', method === 'GET' ? 'read' : 'write')) throw new PlatformApiError('用户不可用或没有平台 AI 工具权限', 403);
-  const cookie = createAuthSession(userId,{ip:null,userAgent:null,kind:'internal'});
+  if (!expectedEndpoint) {
+    const user = findUserById(userId);
+    if (!user || user.disabled || !userHasPermission(userId, 'agent_api', method === 'GET' ? 'read' : 'write'))
+      throw new PlatformApiError('用户不可用或没有平台 AI 工具权限', 403);
+  }
+  const cookie = expectedEndpoint ? null : createAuthSession(userId,{ip:null,userAgent:null,kind:'internal'});
   try {
-    const response = await platformInvocationRoute.run(expectedEndpoint, () => app.inject({ method: method as 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', url,
-      headers: { cookie: `${sessionCookieName()}=${cookie}`, ...(body === null && { 'content-type': 'application/json' }) },
+    const response = await platformInvocationRoute.run(expectedEndpoint ? { endpoint: expectedEndpoint, userId } : undefined, () => app.inject({ method: method as 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', url,
+      headers: { ...(cookie && { cookie: `${sessionCookieName()}=${cookie}` }), ...(body === null && { 'content-type': 'application/json' }) },
       ...(body === undefined ? {} : { payload: body === null ? 'null' : body }) }));
     if (response.statusCode >= 400) {
       let detail = '', submission: string | undefined, code: string | undefined;
@@ -101,7 +105,7 @@ export async function platformApi(app: FastifyInstance, userId: string, method: 
       throw new PlatformApiError(`平台接口失败 (${response.statusCode})${reason ? ': ' + reason : ''}`, response.statusCode, submission, sendGuard, { error: reason, ...(code && { code }), run: receipt });
     }
     return response.body ? response.json() : null;
-  } finally { destroySession(cookie); }
+  } finally { if (cookie) destroySession(cookie); }
 }
 
 export async function copyImagesToSession(app:FastifyInstance,userId:string,sessionId:string,images:Array<{mime:string;data:Buffer}>):Promise<string> {

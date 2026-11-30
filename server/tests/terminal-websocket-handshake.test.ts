@@ -38,11 +38,11 @@ const manager = vi.hoisted(() => ({
 
 vi.mock('../src/services/session-manager.js', () => manager);
 vi.mock('../src/auth.js', () => ({
-  readSessionCookie: vi.fn(() => 'token'),
+  managedTabTransport: vi.fn(() => undefined),
   userCanUseSessionTool: vi.fn(() => true),
 }));
 vi.mock('../src/services/user-connections.js', () => ({
-  registerUserConnection: vi.fn(() => () => {}),
+  registerRequestConnection: vi.fn(() => () => {}),
 }));
 
 import { terminalRoutes } from '../src/routes/terminal.js';

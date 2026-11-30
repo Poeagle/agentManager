@@ -7,6 +7,7 @@
 | `agents` | `{"action":"list"}` finds accessible tabs. | `read` with the returned `tab_id` checks progress. |
 | `memory` | `{"action":"search","scope":"project"}` lists recent project memories. | `read` with the returned `scope` and `id` as `item_id`. |
 | `skill` | `{"action":"list"}` lists available Skills. | `read` with the returned `source` and `id` as `skill_id`, plus `"file":"SKILL.md"`. |
+| `platform_api` | Known endpoint: `{"action":"call","endpoint_id":"GET /api/settings"}`. Otherwise `search` with `query_text`. | `describe` with one result ID. For file or socket transport follow the returned protocol. |
 | `history` | `{"action":"search","limit":5}` lists recent archived previews in this tab. | `read` with the returned `id` as `message_id`. |
 | `projects` | `{"action":"list","query":"OctoAlly"}` finds projects by name. | `read` with the returned `id` as `project_id`. |
 | `scheduled_tasks` | `{"action":"list"}` lists your schedules. | `runs` with the returned `id` as `task_id`. See the [write actions](scheduled-tasks.md). |
@@ -32,7 +33,7 @@ Omit `query` for an overview. A blank keyword has the same effect. A successful 
 | 查询写操作回执 | `operation`，传原始 `request_id`。请求超时或结果未知时先查回执。 |
 | 并行回传汇总 | `open_batch` 传 `request_id`，可传 `timeout_seconds`。`read_batch` 传 `batch_id`。`seal_batch` 传 `batch_id` 和独立的 `request_id`。 |
 
-发消息和回传支持同一用户在有权访问的项目中的标签页。收发时分别校验两个项目及目标标签页权限。直属子 Agent 的创建、设置、停止和回收仍受原有归属限制。
+发消息和回传支持同一用户在有权访问的项目中的标签页。收发时分别校验两个项目及目标标签页权限。创建、停止和回收直属子 Agent 时按各自操作的归属校验执行。
 
 创建和派工遇到 `child_cleanup_required` 时，根据结果中的 `cleanup_candidates` 验收，决定回收或在原操作中传入 `retain_child_tab_ids`。复用已有子标签页直接用 `send`。完整流程见[协作](collaboration.md)和[批次](batches.md)。
 

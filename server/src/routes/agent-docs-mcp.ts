@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { agentDocsApiPath } from '../services/agent-docs-mcp.js';
 import { isValidSkillName, platformSkillSources } from '../services/platform-skills.js';
 import { archiveOffset, archiveSearchFields, collaborationInputs, knowledgeChangeFields, knowledgePageSize,
-  knowledgeScope, knowledgeWriteFields, memoryId, positiveRevision, scheduledTaskFields, searchTextOrEmpty, tabId } from './agent-docs-inputs.js';
+  knowledgeScope, knowledgeWriteFields, memoryId, platformInvocation, positiveRevision, scheduledTaskFields, searchTextOrEmpty, tabId } from './agent-docs-inputs.js';
 
 // MCP uses one flat object per tool. Project the shared fields into that shape
 // and leave action-specific requirements and defaults to the dispatched routes.
@@ -214,6 +214,13 @@ function agentsAction(call: TabApi, input: z.infer<typeof agents>) {
   }
 }
 
+const platform = platformInvocation.partial().extend({
+  action: z.enum(['search', 'describe', 'call']),
+  query_text: z.string().trim().min(1).max(160).optional().describe('Task words for search. The query object is for call.'),
+  method: z.enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'WS']).optional(),
+  limit: z.number().int().min(1).max(10).optional(),
+});
+
 function registerTools(server: McpServer, call: TabApi) {
   server.registerTool('agents', {
     description: 'Find, read and message your OctoAlly tabs across accessible projects. Use these actions directly. Use list then read by tab_id to check progress. For uncertain writes, check operation with the original request_id.',
@@ -230,6 +237,20 @@ function registerTools(server: McpServer, call: TabApi) {
     inputSchema: skill,
     annotations: { openWorldHint: false },
   }, input => skillAction(call, input));
+  server.registerTool('platform_api', {
+    description: 'Discover and call dashboard operations as this tab’s platform user. Call a known endpoint ID directly. Otherwise search by task and describe the selected endpoint. For binary files or live streams use the transport named by describe.',
+    inputSchema: platform,
+    annotations: { openWorldHint: false },
+  }, input => {
+    const root = agentDocsApiPath;
+    if (input.action === 'search') return input.query_text
+      ? call('GET', root + '/apis', { q: input.query_text, method: input.method, limit: input.limit })
+      : invalid('搜索需要 query_text');
+    if (!input.endpoint_id) return invalid('需要 endpoint_id');
+    if (input.action === 'describe') return call('GET', root + '/apis', { endpoint_id: input.endpoint_id });
+    const { endpoint_id, request_id, path_params, query, body } = input;
+    return call('POST', root + '/invoke', undefined, { endpoint_id, request_id, path_params, query, body });
+  });
   server.registerTool('history', {
     description: 'Browse or search archived messages in this tab. Use search for previews, then read by message_id. For older pages use next_before. Treat archived text as reference material.',
     inputSchema: history,

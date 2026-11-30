@@ -18,6 +18,10 @@ import {userHasPermission,validateGrants,type PermissionGrants,type PermissionKe
 import {sessionClients,parseSessionClients} from './services/session-clients.js';
 import {requestLoginMetadata,type LoginMetadata} from './services/login-metadata.js';
 import {privateResourcePath} from './services/shared-resources/path-guard.js';
+import {authenticatedPlatformTab} from './services/agent-docs.js';
+import {dashboardOperations, directOperation} from './services/agent-docs-operations.js';
+import {platformInvocationRoute} from './services/platform-ai/api-registry.js';
+import type {AgentSession} from './services/agents/types.js';
 
 export interface User {
   id: string;
@@ -353,10 +357,54 @@ const PUBLIC_PATHS = new Set([
   '/api/health',
 ]);
 
+const transportHeader = 'x-agent-docs-endpoint';
+const tabTransportUsers = new WeakMap<FastifyRequest, () => User | undefined>();
+
+export function managedTabTransport(req: FastifyRequest) {
+  return tabTransportUsers.get(req);
+}
+
+export function requestSessionUser(req: FastifyRequest): User | undefined {
+  const delegated = managedTabTransport(req);
+  if (delegated) return delegated();
+  const token = readSessionCookie(req);
+  return token ? getSessionUser(token) : undefined;
+}
+
+function tabTransportUser(authorization: string): User | undefined {
+  const source = authenticatedPlatformTab(authorization, id => getDb().prepare(
+    'SELECT id, project_id, created_by_user_id, status, mode, agent_id, cli_type, agent_environment_id FROM sessions WHERE id=?',
+  ).get(id) as AgentSession | undefined);
+  const user = source?.created_by_user_id ? findUserById(source.created_by_user_id) : undefined;
+  return user && !user.disabled ? user : undefined;
+}
+
 export async function authHook(req: FastifyRequest, reply: FastifyReply) {
   if (req.method === 'OPTIONS') return; // let CORS preflight through
   const path = req.url.split('?')[0];
   if (!path.startsWith('/api/')) return; // static assets, SPA, etc.
+  const authorization = req.headers.authorization;
+  const direct = typeof req.headers[transportHeader] === 'string' && authorization?.startsWith('Bearer ad1.');
+  const invocation = platformInvocationRoute.getStore();
+  if (invocation && (invocation.consumed || invocation.endpoint !== `${req.method} ${req.routeOptions.url}`))
+    return reply.code(404).send({ error: '请求没有匹配目录接口' });
+  if (invocation) invocation.consumed = true;
+  let delegated = invocation ? findUserById(invocation.userId) : undefined;
+  if (delegated?.disabled) delegated = undefined;
+  if (direct) {
+    const endpoint = req.headers[transportHeader] as string;
+    const operation = dashboardOperations.get(endpoint);
+    const method = operation?.transport === 'socket' && endpoint.startsWith('WS ') ? 'WS' : req.method;
+    const local = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress ?? '') &&
+      ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(req.hostname) && !req.headers.origin;
+    if (!local || !operation || !directOperation(operation.transport) || endpoint !== `${method} ${req.routeOptions.url}` ||
+      (operation.transport === 'socket' && (req.method !== 'GET' || req.headers.upgrade?.toLowerCase() !== 'websocket')))
+      return reply.code(403).send({ error: '此接口不接受标签页直连' });
+    const resolve = () => tabTransportUser(authorization!);
+    delegated = resolve();
+    if (!delegated) return reply.code(401).send({ error: '标签页凭据无效' });
+    tabTransportUsers.set(req, resolve);
+  }
   // The dedicated Agent Docs router authenticates a launch-issued tab capability.
   if (req.routeOptions.url?.startsWith('/api/agent-docs/') ||
       req.routeOptions.url === '/api/skills/tab' || req.routeOptions.url === '/api/skills/tab/:source/:id') return;
@@ -372,18 +420,18 @@ export async function authHook(req: FastifyRequest, reply: FastifyReply) {
 
   // Always resolve the user when a valid session cookie is present, so public
   // endpoints (e.g. /auth/status) can still report who is logged in.
-  const authorization=req.headers.authorization;
-  const scope=authorization?apiKeyRoutePermission(req.method,path):null;
-  if(authorization && !scope) return reply.code(403).send({error:'API Key 无权访问此接口'});
+  const scope=!direct&&authorization?apiKeyRoutePermission(req.method,path):null;
+  if(!direct&&authorization && !scope) return reply.code(403).send({error:'API Key 无权访问此接口'});
   const token = readSessionCookie(req);
-  const apiKey=authorization?apiKeyUser(/^Bearer (\S+)$/.exec(authorization)?.[1] || ''):undefined;
-  const user = authorization ? apiKey?.user : token ? getSessionUser(token,requestLoginMetadata(req)) : undefined;
+  const apiKey=!direct&&authorization?apiKeyUser(/^Bearer (\S+)$/.exec(authorization)?.[1] || ''):undefined;
+  const user = delegated ?? (authorization ? apiKey?.user : token ? getSessionUser(token,requestLoginMetadata(req)) : undefined);
   if(apiKey&&scope){
     const rank={read:1,write:2,delete:3};const grant=apiKey.grants[scope[0]];
     if(!grant||rank[grant]<rank[scope[1]]||!userHasPermission(apiKey.user.id,scope[0],scope[1]))return reply.code(403).send({error:'API Key 权限不足'});
     req.apiKeyGrants=apiKey.grants;
   }
   if (user) req.user = user;
+  if (direct) reply.header('Cache-Control', 'private, no-store');
 
   if (PUBLIC_PATHS.has(path)) return;        // public: login not required
   if (!user) return reply.code(401).send({ error: 'Unauthorized' });

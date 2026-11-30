@@ -32,7 +32,7 @@ python3 scripts/platform_api.py capabilities
 | `read-batch` | `GET /batches/{batch_id}` | 原派发标签页核对任务、结果和唤醒状态。 |
 | `operation` | `GET /operations/{request_id}` | 查询已有操作和逐目标回执。 |
 
-读取需要 Agent API 读权限。所有写操作还需要写权限，并受项目和目标会话授权约束。平台会根据 Agent 的适配能力列出操作和执行配置。配置变更、跨项目授权、对外发送等工作仍分别使用项目原有流程。收到授权失败时，子 Agent 把具体受阻操作回传父 Agent，由协调 Agent 判断是否需要用户决定。当前运行时没有注入协作能力时，仅使用已获授权的当前会话能力。
+标签页协作读取需要 Agent API 读权限，协作写入需要对应写权限。通用调用承接当前平台用户，授权与资源校验由原接口执行。平台会根据 Agent 的适配能力列出操作和执行配置。配置变更、跨项目授权、对外发送等工作仍分别使用项目原有流程。收到授权失败时，子 Agent 把具体受阻操作回传父 Agent，由协调 Agent 判断是否需要用户决定。当前运行时没有注入协作能力时，仅使用已获授权的当前会话能力。
 
 ## 回执与重试边界
 
@@ -40,13 +40,13 @@ python3 scripts/platform_api.py capabilities
 
 ## 常用平台接口
 
-通过 [MCP 工具](mcp.md) 查项目或管理定时任务。工具不可用时，使用 `list-projects`、`read-project` 和[定时任务 Python 命令](scheduled-tasks.md)。下列其他路径适用已有授权的平台登录会话或相应范围的 API Key。需要字段定义时用 `describe-api "METHOD /api/path"`。
+通过 [MCP 工具](mcp.md) 查项目或管理定时任务。工具不可用时，使用 `list-projects`、`read-project` 和[定时任务 Python 命令](scheduled-tasks.md)。下列路径使用当前用户的标签页凭据。需要字段定义时用 `describe-api "METHOD /api/path"`。
 
 | 任务 | 调用 |
 |---|---|
 | 查看会话状态 | 已有会话 ID 时读 `GET /api/sessions/:id/display`。需要定位会话时用 `GET /api/sessions`。协作标签的进展可直接用本 Skill 的 `read-tab`。 |
 | 保存标签页交付物 | 启动的标签页平台信息包含实际产物目录。也可从获授权的 `GET /api/sessions/:id/conversation` 响应读取 `artifact_directory`。把本次交付的文件写到这里，并在回复里链接文件。 |
-| 查看会话中生成的图片 | 解析 `GET /api/sessions/:id/conversation` 的 `messages[].generated_image`。浏览器登录后，以对应项目 ID 和返回的 `path` 调用 `GET /api/files/preview?project_id=…&path=…`，`name` 用于显示。实时客户端从 `history` 帧取得同一条目。 |
+| 查看会话中生成的图片 | 解析 `GET /api/sessions/:id/conversation` 的 `messages[].generated_image`。通过文件传输命令，以对应项目 ID 和返回的 `path` 调用 `GET /api/files/preview?project_id=…&path=…`，`name` 用于显示。实时客户端从 `history` 帧取得同一条目。 |
 | 查看平台设置、健康状态或权限 | 分别定位 `GET /api/settings`、`GET /api/health` 或 `GET /api/rbac/me`。`GET /api/health` 可直接查询。 |
 
 ## 查找和读取 Skill
@@ -57,9 +57,9 @@ Claude 从当前会话的 Skill 目录按需读取。Codex 按当前标签页的
 
 - `search-api "动作 对象"` 使用 `GET /apis?q=...`。可用 `--method GET` 等方法过滤，默认最多返回 5 条，`--limit` 可取 1 到 10。空结果时用更具体的对象名或接口路径词再查一次。
 - `describe-api "METHOD /api/path"` 使用 `GET /apis?endpoint_id=...`，读取单个条目的契约。使用搜索结果中的 `endpoint_id`，例如 `GET /api/agent-docs/scheduled-tasks/:id/runs`。
-- 标签页凭据用于查阅已发布的接口定义。结果的 `access` 指明接口原有认证方式。`tab` 使用标签页凭据或专用客户端，`platform` 使用该接口接受的登录会话或授权 API Key，`public` 可直接调用，`user` 由用户完成认证等交互。标有 `invoke: true` 的平台 JSON 接口也能用当前标签页身份调用。目标项目、会话、适配器和操作状态仍由实际接口校验。
-- 有平台 AI 工具的对话可按 `endpoint_id` 查 `platform_capabilities`，再按定义使用 `platform_request` 或对应的专用工具。
-
+- 普通 JSON 接口返回 `transport: json` 和 `invoke: true`。优先用 MCP `platform_api.call`，也可用 `call-api`。文件、事件流以及敏感结果使用 `call-transport`，WebSocket 使用 `call-socket`。
+- `tab` 对应 Skill 的专用命令，`public` 只需访问公开地址。`user` 是初始化、登录或退出浏览器的交互入口。`internal` 是运行时上报或协议处理入口。
+- 有平台 AI 工具的对话可按 `endpoint_id` 查 `platform_capabilities`，再按定义使用 `platform_request` 或对应专用工具。
 
 ### 用当前标签页身份调用
 
@@ -68,5 +68,26 @@ Claude 从当前会话的 Skill 目录按需读取。Codex 按当前标签页的
 ```sh
 python3 scripts/platform_api.py call-api <<'JSON'
 {"endpoint_id":"GET /api/projects/:id","path_params":{"id":"项目 ID"}}
+JSON
+```
+
+
+### 文件传输、事件流与敏感结果
+
+`call-transport` 接收相同的 `endpoint_id`、`path_params`、`query` 和可选 `body`。使用 `--upload` 从本地文件流式上传二进制，或用 `--json` 从本地文件发送较大的 JSON。输出只能写入新的文件，权限为 `0600`。凭据结果保存在私有目录。`--lines` 可限制 SSE 或 NDJSON 读取行数。`--timeout` 是连接和读取等待上限。直接传输沿用原接口的结果与重试语义，写入不明时先通过平台状态核对。
+
+```sh
+python3 scripts/platform_api.py call-transport --output ./export.zip <<'JSON'
+{"endpoint_id":"GET /api/files/export","query":{"path":"平台提供的授权目录","project_id":"项目 ID"}}
+JSON
+```
+
+### WebSocket
+
+在 Node.js 22 的受管运行时中使用 `call-socket`。传 `endpoint_id`、`path_params`、`query`，可选 `frames`、`until_type`、`max_messages` 和 `timeout_ms`。客户端输出逐行事件。终端被动观察用 `passive=1`，主动连接要先发送 `resize`，再按原协议提交输入。等待特定确认时使用 `until_type` 或消息数量上限，写入超时后先核对实际状态。
+
+```sh
+python3 scripts/platform_api.py call-socket <<'JSON'
+{"endpoint_id":"WS /api/terminal/:sessionId","path_params":{"sessionId":"标签页 ID"},"query":{"passive":"1"},"until_type":"ready","timeout_ms":10000}
 JSON
 ```
