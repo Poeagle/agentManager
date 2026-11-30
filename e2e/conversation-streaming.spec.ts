@@ -3,6 +3,7 @@ import {createServer} from 'node:http';
 import {createRequire} from 'node:module';
 import {mkdirSync,writeFileSync,appendFileSync} from 'node:fs';
 import {join} from 'node:path';
+import {crc32} from 'node:zlib';
 
 test('renders each native delta before the item completes and keeps one progress bubble',async({page},info)=>{
  const root=join(process.cwd(),'.test-data/e2e'),require=createRequire(import.meta.url),{WebSocketServer}=require('../server/node_modules/ws'),Database=require('../server/node_modules/better-sqlite3'),server=createServer(),wss=new WebSocketServer({server});
@@ -138,6 +139,19 @@ test('publishes generated Codex images during an active stream and after reload'
   const generated=chat.getByRole('img',{name:imageName,exact:true});
   await expect(generated).toBeVisible();
   await expect.poll(()=>generated.evaluate((img:HTMLImageElement)=>img.naturalWidth)).toBe(1);
+  const original=Buffer.from(png,'base64');
+  function distinctImage(index:number){
+   const data=Buffer.from(`tEXtPreview\0${index}`);
+   const size=Buffer.alloc(4),checksum=Buffer.alloc(4);
+   size.writeUInt32BE(data.length-4);checksum.writeUInt32BE(crc32(data));
+   return Buffer.concat([original.subarray(0,-12),size,data,checksum,original.subarray(-12)]).toString('base64');
+  }
+  appendFileSync(log, Array.from({length:15},(_,index)=>record({
+   type:'item_completed',turn_id:imageTurn,item:{
+    type:'Extension',kind:'image_gen.generation',id:`generated-image-${index+2}`,status:'completed',
+    savedPath:`/native/.codex/generated_images/thread/studio-preview-${index+2}.png`,result:distinctImage(index+2),
+   },
+  })).join(''));
   const imageAnswer=`图片已生成。\n\n![重复预览](${sourcePath})\n\n[打开原图](${sourcePath})`;
   emit('item/completed',{threadId,turnId:imageTurn,item:{type:'agentMessage',id:'image-answer',phase:'final',text:imageAnswer}});
   emit('turn/completed',{threadId,turn:{id:imageTurn,status:'completed'}});
@@ -147,9 +161,21 @@ test('publishes generated Codex images during an active stream and after reload'
     if (replay) await page.reload();
     await expect(chat.getByText('图片已生成。',{exact:true})).toBeVisible();
     await expect(generated).toHaveCount(1);
+    const gallery=chat.getByRole('group',{name:'图片缩略图'});
+    await expect(gallery.getByRole('img')).toHaveCount(16);
+    const rows=await gallery.getByRole('button').evaluateAll(buttons=>{
+     const tops=new Map<number,number>();
+     for(const button of buttons){
+      const top=Math.round(button.getBoundingClientRect().top);
+      tops.set(top,(tops.get(top)??0)+1);
+     }
+     return [...tops.values()];
+    });
+    expect(rows).toEqual([4,4,4,4]);
     await expect(chat.getByRole('img',{name:'重复预览'})).toHaveCount(0);
     await expect(chat.getByRole('link',{name:'打开原图'})).toHaveAttribute('href',/generated-image-[a-f0-9]+\.png$/);
   }
+  await galleryPreview(page,chat);
  } finally {
   if(sessionId)await page.request.delete(`/api/sessions/${sessionId}`).catch(()=>{});
   for(const client of wss.clients)client.terminate();
@@ -157,3 +183,16 @@ test('publishes generated Codex images during an active stream and after reload'
   await new Promise<void>(resolve=>server.close(()=>resolve()));
  }
 });
+
+async function galleryPreview(page:import('@playwright/test').Page,chat:import('@playwright/test').Locator){
+ const gallery=chat.getByRole('group',{name:'图片缩略图'});
+ await gallery.getByRole('button',{name:'预览图片 studio-preview-2.png'}).click();
+ const dialog=page.getByRole('dialog',{name:'studio-preview-2.png'});
+ await expect(dialog.getByRole('img')).toBeVisible();
+ await page.keyboard.press('Escape');
+ await expect(dialog).toHaveCount(0);
+ await page.setViewportSize({width:540,height:850});
+ await expect.poll(()=>gallery.getByRole('button').evaluateAll(buttons=>
+  new Set(buttons.map(button=>Math.round(button.getBoundingClientRect().top))).size,
+ )).toBeGreaterThan(4);
+}

@@ -2640,6 +2640,22 @@ export function SessionConversation({
     const drops=ids.flatMap(id => dropsByMessage.get(id) ?? []).sort((left, right) => left.at.localeCompare(right.at));
     return drops.length?[<ConversationCacheDropGroup key={drops[0].id} drops={drops}/>]:[];
   };
+  const renderMessageGroup = (group: Extract<(typeof groups)[number], {kind:'message'}>, index: number) => {
+    const thinking = finalThinking(groups[index-1], group.message);
+    const message = withPrecedingThinking(group.message, thinking);
+    const notices = cacheNotices([...thinking.map(item => item.id), message.id]);
+    if (message.phase === 'final' && !message.async_questions?.length) {
+      return bubble(message, false, group.id, notices.length ? notices : undefined);
+    }
+    const updates = knowledgeCards(message.id);
+    if (updates) return <Fragment key={group.id}>{updates}{bubble(message, false, group.id)}{notices}</Fragment>;
+    return notices.length ? <div key={group.id}>{bubble(message, false, group.id)}{notices}</div> : bubble(message, false, group.id);
+  };
+  const generatedImageAt = (index: number, turnId: string | undefined) => {
+    const entry = groups[index];
+    return entry?.kind === 'message' && entry.message.generated_image && entry.message.turn_id === turnId ? entry : undefined;
+  };
+
   return (
     <ConversationImagePreviewRoot active={active} onOpen={navigate}>
       <div className="session-chat-container" onKeyDownCapture={event=>{
@@ -2700,22 +2716,18 @@ export function SessionConversation({
               )}
               {groups.map((group, groupIndex) => {
                 if(group.kind === "message") {
-                  const thinking = finalThinking(groups[groupIndex-1],group.message);
-                  const message = withPrecedingThinking(group.message, thinking);
-                  const notices = cacheNotices([...thinking.map(item => item.id), message.id]);
-                  if (message.phase === 'final' && !message.async_questions?.length) {
-                    return bubble(message, false, group.id, notices.length ? notices : undefined);
+                  if (!group.message.generated_image) return renderMessageGroup(group, groupIndex);
+                  const turnId = group.message.turn_id;
+                  if (generatedImageAt(groupIndex - 1, turnId)) return null;
+                  const images = [renderMessageGroup(group, groupIndex)];
+                  for (let index = groupIndex + 1; index < groups.length; index++) {
+                    const next = generatedImageAt(index, turnId);
+                    if (!next) break;
+                    images.push(renderMessageGroup(next, index));
                   }
-                  const updates = knowledgeCards(message.id);
-                  if (updates) return <Fragment key={group.id}>
-                    {updates}
-                    {bubble(message, false, group.id)}
-                    {notices}
-                  </Fragment>;
-                  return notices.length ? <div key={group.id}>
-                    {bubble(message,false,group.id)}
-                    {notices}
-                  </div> : bubble(message,false,group.id);
+                  const multiple = images.length > 1;
+                  return <div key={group.id} className={multiple ? "conversation-image-grid" : undefined}
+                    role={multiple ? "group" : undefined} aria-label={multiple ? "图片缩略图" : undefined}>{images}</div>;
                 }
                 const last=[...group.messages].reverse().find(message=>!isThinkingOnly(message))??group.messages.at(-1),next=groups[groupIndex+1];
                 const pending=group.id===pendingGroupId;
