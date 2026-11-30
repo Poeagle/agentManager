@@ -1199,12 +1199,21 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
     queryFn: ({signal}) => api.sessions.nativeChildReplies(selectedChild!.root.id, selectedChild!.child.id, signal),
     enabled: !!selectedChild, retry: false,
   });
-  const navigationParent = (id: string) => nativeRows.get(id)?.parentId ?? allSessionLookup.get(id)?.parent_session_id;
+  const visibleNativeRows = [...nativeRows].filter(([, {child}]) => child.status !== 'completed');
+  const navigationParent = (id: string) => {
+    let parentId = nativeRows.get(id)?.parentId;
+    while (parentId) {
+      const parent = nativeRows.get(parentId);
+      if (parent?.child.status !== 'completed') break;
+      parentId = parent.parentId;
+    }
+    return parentId ?? allSessionLookup.get(id)?.parent_session_id;
+  };
   const tabBranches = sessionTabTree([
     ...sortedWorkspaceTabs,
-    ...[...nativeRows].map(([id, {child}]) => ({tab: {id, label: child.name, customLabel: undefined}, index: -1, sortAt: null})),
+    ...visibleNativeRows.map(([id, {child}]) => ({tab: {id, label: child.name, customLabel: undefined}, index: -1, sortAt: null})),
   ], navigationParent);
-  const showTreeMarkers = nativeRows.size > 0 || sortedWorkspaceTabs.some(({tab}) => navigationParent(tab.id));
+  const showTreeMarkers = visibleNativeRows.length > 0 || sortedWorkspaceTabs.some(({tab}) => navigationParent(tab.id));
   const previewBranches = tabBranches.filter((branch, index) =>
     index < SESSION_PREVIEW_LIMIT || branch.some(({ tab }) => (active && tab.id === activeWorkspaceTab) || tab.id === editingTabId),
   );
@@ -1663,12 +1672,12 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
             return next;
           });
           if (nativeRow) {
-            const {child, root, parentId} = nativeRow;
+            const {child, root} = nativeRow;
             const status = NATIVE_CHILD_STATUS[child.status];
             const signal = sessionSignal(child.status === 'interrupted' ? 'cancelled' : child.status === 'unknown' ? 'pending' : child.status,
               child.status === 'idle' ? {processState: 'idle', promptType: null, isPermission: false} : null);
             return <div key={inst.id} className="workspace-tab workspace-tab-native-child" data-native-child-id={child.id}
-              data-parent-session-id={parentId} style={{marginInlineStart: Math.min(depth, 4) * 12}}>
+              data-parent-session-id={navigationParent(inst.id) ?? undefined} style={{marginInlineStart: Math.min(depth, 4) * 12}}>
               {hasChildren && !sessionFilter ? <button type="button" className="workspace-session-disclosure"
                 aria-expanded={expanded} aria-label={toggleLabel} onClick={toggleBranch}><ChevronRight size={13} aria-hidden="true" /></button>
                 : <span className="workspace-tab-parent-link" aria-hidden="true"><CornerDownRight size={12} /></span>}

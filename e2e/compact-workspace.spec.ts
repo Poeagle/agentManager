@@ -480,7 +480,7 @@ test('toggles nested session tabs after refresh and keeps children visible when 
   await expectAligned(child, peer);
 });
 
-test('renders Codex native agents as live, nested sidebar rows', async ({page}) => {
+test('hides completed Codex native agents and keeps running descendants in the sidebar', async ({page}) => {
   await page.setViewportSize({width: 900, height: 650});
   const status = await (await page.request.get('/api/auth/status')).json();
   const login = await page.request.post(status.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
@@ -514,8 +514,9 @@ test('renders Codex native agents as live, nested sidebar rows', async ({page}) 
   });
   await page.route('**/api/sessions/native-sidebar-parent/native-children**', async route => {
     const child = {id: 'native-sql', parent_id: null, name: 'SQL 统计', status: childStatus, role: 'worker', model: null, updated_at: null};
+    const nested = {...child, id: 'native-child-running', parent_id: child.id, name: '数据校验', status: 'running'};
     await route.fulfill({json: new URL(route.request().url()).searchParams.has('child_id')
-      ? {replies: ['已核对统计结果。']} : {children: [child]}});
+      ? {replies: ['已核对统计结果。']} : {children: [child, nested]}});
   });
 
   await page.goto('/');
@@ -530,17 +531,22 @@ test('renders Codex native agents as live, nested sidebar rows', async ({page}) 
   expect(bounds.y).toBeGreaterThan(parentBounds.y);
   expect(bounds.x).toBeGreaterThan(parentBounds.x);
   await expect.poll(() => !!sendEvent).toBeTruthy();
-  childStatus = 'completed';
-  sendEvent!();
-  await expect(childButton).toHaveAccessibleDescription('已完成');
+  const nested = nav.locator('[data-native-child-id="native-child-running"]');
+  await expect(nested).toHaveAttribute('data-parent-session-id', 'native-child:native-sidebar-parent:native-sql');
   await childButton.click();
   const details = page.getByRole('dialog', {name: 'SQL 统计'});
   await expect(details.getByText('已核对统计结果。')).toBeVisible();
+  childStatus = 'completed';
+  sendEvent!();
+  await expect(child).toHaveCount(0);
+  await expect(nested).toHaveAttribute('data-parent-session-id', 'native-sidebar-parent');
+  await expect(details.getByText(/已完成/)).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(details).toHaveCount(0);
   await parent.getByRole('button', {name: '收起 开发 的子会话'}).click();
-  await expect(child).toHaveCount(0);
+  await expect(nested).toHaveCount(0);
   await page.reload();
   await parent.getByRole('button', {name: '展开 开发 的子会话'}).click();
-  await expect(childButton).toHaveAccessibleDescription('已完成');
+  await expect(nested).toBeVisible();
+  await expect(child).toHaveCount(0);
 });

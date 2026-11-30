@@ -100,9 +100,11 @@ describe('project workspace navigation', () => {
     const root = {...parent, agent: {...descriptor, capabilities: {...descriptor.capabilities, nativeChildren: true}}};
     const platformChild = {...oldSession, id: 'platform-child', task: '设计', parent_session_id: parent.id, status: 'running' as const};
     const child = {id: 'native-worker', parent_id: null, name: 'Ada', role: 'explorer', model: 'model-a', status: 'running' as const, updated_at: null};
-    const nested = {...child, id: 'nested-worker', parent_id: child.id, name: 'Rice', status: 'completed' as const};
+    const nested = {...child, id: 'nested-worker', parent_id: child.id, name: 'Rice'};
+    const finished = {...child, id: 'finished-worker', name: 'Finished', status: 'completed' as const};
+    const failed = {...child, id: 'failed-worker', name: 'Failed', status: 'failed' as const};
     vi.mocked(api.sessions.list).mockResolvedValue({sessions: [root, platformChild]});
-    vi.mocked(api.sessions.nativeChildren).mockResolvedValue({children: [child, nested]});
+    vi.mocked(api.sessions.nativeChildren).mockResolvedValue({children: [child, nested, finished, failed]});
     vi.mocked(api.sessions.nativeChildReplies).mockResolvedValue({replies: ['已核对 SQL 统计。']});
     vi.mocked(api.userState.getAll).mockResolvedValue({state: {'project:p1': {
       terminalInstances: [root, platformChild].map(session => ({id: session.id, label: session.task, customLabel: session.task})),
@@ -117,6 +119,8 @@ describe('project workspace navigation', () => {
       const navigation = await screen.findByRole('navigation', {name: '会话标签'});
       const ada = await within(navigation).findByRole('button', {name: 'Ada', exact: true});
       expect(ada).toHaveAccessibleDescription('运行中');
+      expect(within(navigation).queryByRole('button', {name: 'Finished', exact: true})).not.toBeInTheDocument();
+      expect(within(navigation).getByRole('button', {name: 'Failed', exact: true})).toHaveAccessibleDescription('失败');
       expect(ada.closest('.workspace-tab')).toHaveAttribute('data-parent-session-id', 'parent');
       expect(within(navigation).getByRole('button', {name: 'Rice', exact: true}).closest('.workspace-tab'))
         .toHaveAttribute('data-parent-session-id', 'native-child:parent:native-worker');
@@ -125,18 +129,22 @@ describe('project workspace navigation', () => {
       await user.click(within(navigation).getByRole('button', {name: '收起 开发 的子会话'}));
       expect(within(navigation).queryByRole('button', {name: 'Ada', exact: true})).not.toBeInTheDocument();
       await user.click(within(navigation).getByRole('button', {name: '展开 开发 的子会话'}));
-      vi.mocked(api.sessions.nativeChildren).mockResolvedValue({children: [{...child, status: 'completed'}, nested]});
-      await act(async () => { await client.invalidateQueries({queryKey: ['native-agent-children', root.id]}); });
-      const completed = within(navigation).getByRole('button', {name: 'Ada', exact: true});
-      await waitFor(() => expect(completed).toHaveAccessibleDescription('已完成'));
-      await user.click(completed);
-      expect(await within(screen.getByRole('dialog', {name: 'Ada'})).findByText('已核对 SQL 统计。')).toBeVisible();
+      await user.click(within(navigation).getByRole('button', {name: 'Ada', exact: true}));
+      const details = within(screen.getByRole('dialog', {name: 'Ada'}));
+      expect(await details.findByText('已核对 SQL 统计。')).toBeVisible();
       expect(api.sessions.nativeChildReplies).toHaveBeenCalledWith(root.id, child.id, expect.any(AbortSignal));
+      vi.mocked(api.sessions.nativeChildren).mockResolvedValue({children: [{...child, status: 'completed'}, nested, finished, failed]});
+      await act(async () => { await client.invalidateQueries({queryKey: ['native-agent-children', root.id]}); });
+      await waitFor(() => expect(within(navigation).queryByRole('button', {name: 'Ada', exact: true})).not.toBeInTheDocument());
+      expect(within(navigation).getByRole('button', {name: 'Rice', exact: true}).closest('.workspace-tab'))
+        .toHaveAttribute('data-parent-session-id', 'parent');
+      expect(details.getByText(/已完成/)).toBeVisible();
       expect(api.sessions.create).not.toHaveBeenCalled();
       view.unmount();
       client.clear();
       view = render(workspace());
-      expect(await screen.findByRole('button', {name: 'Ada', exact: true})).toHaveAccessibleDescription('已完成');
+      expect(await screen.findByRole('button', {name: 'Rice', exact: true})).toHaveAccessibleDescription('运行中');
+      expect(screen.queryByRole('button', {name: 'Ada', exact: true})).not.toBeInTheDocument();
     } finally { view.unmount(); client.clear(); }
   });
 
