@@ -68,9 +68,9 @@ describe('dashboard API client', () => {
     }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
     vi.stubGlobal('fetch', fetchMock);
 
-    await api.codexQuota.read();
+    await api.agentQuota.read('codex');
 
-    expect(fetchMock).toHaveBeenCalledWith('/api/codex-quota', expect.objectContaining({ headers: {} }));
+    expect(fetchMock).toHaveBeenCalledWith('/api/agent-quota/codex', expect.objectContaining({ headers: {} }));
   });
 
   it('requests project session history without filtering by runtime', async () => {

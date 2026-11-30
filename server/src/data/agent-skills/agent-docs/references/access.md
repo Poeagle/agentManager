@@ -47,6 +47,7 @@ python3 scripts/platform_api.py capabilities
 | 查看会话状态 | 已有会话 ID 时读 `GET /api/sessions/:id/display`。需要定位会话时用 `GET /api/sessions`。协作标签的进展可直接用本 Skill 的 `read-tab`。 |
 | 保存标签页交付物 | 启动的标签页平台信息包含实际产物目录。也可从获授权的 `GET /api/sessions/:id/conversation` 响应读取 `artifact_directory`。把本次交付的文件写到这里，并在回复里链接文件。 |
 | 查看会话中生成的图片 | 解析 `GET /api/sessions/:id/conversation` 的 `messages[].generated_image`。通过文件传输命令，以对应项目 ID 和返回的 `path` 调用 `GET /api/files/preview?project_id=…&path=…`，`name` 用于显示。实时客户端从 `history` 帧取得同一条目。 |
+| 查询 Codex 周额度 | 全局用 `GET /api/agent-quota/:agent`，`path_params.agent` 填 `codex`。定时任务用 `GET /api/scheduled-tasks/agent-quota`，`query` 传 `project_id` 和 `agent_id: codex`。 |
 | 查看平台设置、健康状态或权限 | 分别定位 `GET /api/settings`、`GET /api/health` 或 `GET /api/rbac/me`。`GET /api/health` 可直接查询。 |
 
 ## 查找和读取 Skill

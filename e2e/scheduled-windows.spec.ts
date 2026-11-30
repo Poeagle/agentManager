@@ -11,7 +11,7 @@ test('aligns host telemetry and separates scheduled task display from daily wind
   expect((await page.request.post(status.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
     data: { username: 'e2e-admin', password: 'test-password' },
   })).ok()).toBeTruthy();
-  await page.route('**/api/codex-quota', (route) => route.fulfill({ json: { quota: {
+  await page.route('**/api/agent-quota/codex', (route) => route.fulfill({ json: { quota: {
     usedPercent: 42, remainingPercent: 58, windowDurationMins: 10080,
     resetsAt: 1792202400, planType: 'pro', checkedAt: '2026-10-13T08:00:00Z',
   } } }));

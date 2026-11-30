@@ -577,13 +577,8 @@ export const api = {
       fetchJSON<{ ok: boolean; run: ScheduledTaskRun }>(`/scheduled-tasks/${id}/run`, { method: 'POST' }),
     runs: (id: string) =>
       fetchJSON<{ runs: ScheduledTaskRun[] }>(`/scheduled-tasks/${id}/runs`),
-    codexQuota: (projectId: string) =>
-      fetchJSON<AgentQuotaResponse>(`/scheduled-tasks/codex-quota?project_id=${encodeURIComponent(projectId)}`),
   },
   agentQuota:{read:(agentId:string,force=false)=>fetchJSON<AgentQuotaResponse>(`/agent-quota/${encodeURIComponent(agentId)}${force?'?refresh=true':''}`)},
-  codexQuota: {
-    read: (force = false) => fetchJSON<AgentQuotaResponse>(`/codex-quota${force ? '?refresh=true' : ''}`),
-  },
   projects: {
     list: async () => {const data=await fetchJSON<{projects:Project[];agents?:AgentDescriptor[]}>('/projects');return {...data,projects:data.projects.map(project=>({...project,agent_catalog:data.agents}))};},
     create: (data: { name: string; path: string; description?: string; session_prompt?: string; openclaw_prompt?: string; color?: string }) =>

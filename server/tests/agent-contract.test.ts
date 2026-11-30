@@ -7,7 +7,7 @@ describe('Agent API contract', () => {
     const keys = contract.endpoints.map((endpoint) => `${endpoint.method} ${endpoint.path}`);
 
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('3.73.0');
+    expect(contract.version).toBe('3.74.0');
     expect(contract.endpoints.find(endpoint => endpoint.method === 'POST' && endpoint.path === '/api/agent-docs/scheduled-tasks'))
       .toMatchObject({ request: { request_id: { required: true }, task: { type: 'object' } } });
     expect(contract.endpoints.find(endpoint => endpoint.path === '/api/agent-docs/knowledge')?.request).toHaveProperty('project_id');
@@ -83,7 +83,7 @@ describe('Agent API contract', () => {
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/input')?.request).toHaveProperty('expected_native_id');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/input')?.request).toHaveProperty('expected_environment_id');
     expect(contract.scope).toContain('scheduled tasks');
-    expect(contract.endpoints.find(e=>e.path==='/api/codex-quota')?.description).toContain('refresh=true only rereads this cache');
+    expect(contract.endpoints.find(e=>e.path==='/api/agent-quota/:agent')?.description).toContain('refresh=true only rereads this cache');
     expect(contract.endpoints.find(endpoint=>endpoint.path==='/api/sessions/:id/input')?.request?.client_id?.description).toContain('409');
 
     const knowledgeChange = contract.endpoints.find(endpoint => endpoint.path === '/api/knowledge/tabs/:tabId/changes/:scope/:kind/:id/:revision')?.response;
@@ -147,7 +147,7 @@ describe('Agent API contract', () => {
       'PATCH /api/scheduled-tasks/:id',
       'DELETE /api/scheduled-tasks/:id',
       'POST /api/scheduled-tasks/:id/run',
-      'GET /api/codex-quota',
+      'GET /api/agent-quota/:agent',
       'GET /api/codex/environments',
       'GET /api/scheduled-tasks/codex-models?project_id=:projectId&environment_id=:environmentId',
     ]));

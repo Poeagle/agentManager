@@ -119,7 +119,7 @@ export function validateExecuteRequest(value: unknown): { ok: true; request: Val
 export function getAgentApiContract() {
   return {
     name: 'AgentManager Agent API',
-    version:'3.73.0',
+    version:'3.74.0',
     updatedAt:'2026-11-30',
     scope: 'Supported external automation API for authentication, project discovery and management, session lifecycle/control, scheduled tasks, agent quota reads, and configured prompt enhancement. Internal dashboard, administration, filesystem, Git, settings, and UI-state routes are intentionally outside this contract.',
     description: 'Authenticated automation API for permitted AgentManager projects, sessions, scheduled tasks, and configured prompt enhancement. This response is the single source of truth used by the dashboard guide and its copyable prompt.',
@@ -740,23 +740,13 @@ export function getAgentApiContract() {
       },
       {
         category:'Agents',method:'GET',path:'/api/agent-quota/:agent',
-        description:'Read the account quota of a registered agent with quota capability.',
+        keywords:['查看 Agent 额度','查看 Codex 周额度'],
+        description:'Read account quota for a registered Agent. For Codex, read the persisted weekly quota snapshot and acquisition time. Background collection runs every five minutes. refresh=true only rereads this cache for Codex.',
       },
       {
         category:'Agents',method:'GET',path:'/api/scheduled-tasks/agent-quota?project_id=:projectId&agent_id=:agentId',
-        description:'Read quota after checking project ownership and permission to use the selected agent.',
-      },
-      {
-        category: 'Quota',
-        method: 'GET',
-        path: '/api/codex-quota',
-        description: 'Read the persisted Codex weekly quota snapshot and acquisition completion time. Background collection runs every five minutes; refresh=true only rereads this cache and never contacts the upstream quota API.',
-      },
-      {
-        category: 'Quota',
-        method: 'GET',
-        path: '/api/scheduled-tasks/codex-quota?project_id=:projectId',
-        description: 'Read Codex weekly quota after verifying the user owns the project and may use Codex there.',
+        keywords:['查询定时任务 Codex 额度','项目 Agent 额度'],
+        description:'Read quota after checking project ownership and permission to use the selected agent. Supply agent_id=codex for Codex.',
       },
     ],
     tips: [

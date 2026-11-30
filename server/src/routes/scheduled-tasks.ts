@@ -9,7 +9,6 @@ import {nanoid} from 'nanoid';
 import {getDb} from '../db/index.js';
 import {userCanUseToolForProject,userOwnsProject} from '../auth.js';
 import {nextScheduledAt,validateSchedule,validateDailyWindow,type ScheduleKind} from '../services/schedule.js';
-import {readCodexWeeklyQuota} from '../services/agents/codex/quota.js';
 import {flattenTaskConditions,parseTaskConditions,validateTaskConditions,type TaskConditionGroup} from '../services/scheduled-task-conditions.js';
 import {runScheduledTask,type ScheduledInactivePolicy,type ScheduledNewMode,type ScheduledTargetType,type ScheduledTaskRow,} from '../services/scheduled-task-runner.js';
 
@@ -201,25 +200,11 @@ export const scheduledTaskRoutes: FastifyPluginAsync = async (app) => {
     try { assertEnvironmentUse('codex',environment_id,req.user!.id); return {models:await readEngineModelsForEnvironment(environment_id)}; } catch(e) { return reply.code((e as {statusCode?:number}).statusCode || 503).send({error:e instanceof Error?e.message:'读取模型失败'}); }
   });
   app.get<{Params:{agent:string};Querystring:{refresh?:string}}>('/agent-quota/:agent',async(req,reply)=>sendAgentQuota(reply,()=>getAgent(req.params.agent).quota.read(req.query.refresh==='true')));
-  app.get<{ Querystring: { refresh?: string } }>('/codex-quota', async (req, reply) => {
-    return sendAgentQuota(reply,()=>readCodexWeeklyQuota({force:req.query.refresh === 'true'}));
-  });
-
   app.get<{Querystring:{project_id?:string;agent_id?:string}}>('/scheduled-tasks/agent-quota',async(req,reply)=>{
     const {project_id:project,agent_id:agent}=req.query;if(!project||!agent||!userOwnsProject(req.user!.id,project))return reply.code(404).send({error:'项目不存在或无权访问'});
     if(!userCanUseToolForProject(req.user!.id,project,'session',agent))return reply.code(403).send({error:'当前项目未授权使用此 Agent'});
     return sendAgentQuota(reply,()=>getAgent(agent).quota.read());
   });
-  app.get<{ Querystring: { project_id?: string } }>('/scheduled-tasks/codex-quota', async (req, reply) => {
-    const projectId = req.query.project_id;
-    if (!projectId || !userOwnsProject(req.user!.id, projectId)) {
-      return reply.status(404).send({ error: '项目不存在或无权访问' });
-    }
-    const canUseCodex = userCanUseToolForProject(req.user!.id, projectId, 'session', 'codex');
-    if (!canUseCodex) return reply.status(403).send({ error: '当前项目未授权使用 Codex' });
-    return sendAgentQuota(reply,()=>readCodexWeeklyQuota());
-  });
-
   app.get<{ Querystring: { project_id?: string } }>('/scheduled-tasks', async (req, reply) => {
     if (req.query.project_id && !userOwnsProject(req.user!.id, req.query.project_id)) {
       return reply.status(404).send({ error: 'Project not found' });

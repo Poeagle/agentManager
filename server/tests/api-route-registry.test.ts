@@ -41,6 +41,16 @@ it('classifies every registered API route and rejects obsolete dashboard operati
     await app.ready();
     const catalog = buildAgentDocsApiSearch(app);
     const registered = app.platformAiApiRegistry!;
+    for (const endpoint of ['GET /api/codex-quota', 'GET /api/scheduled-tasks/codex-quota']) {
+      expect(registered.has(endpoint)).toBe(false);
+      expect(catalog.describe(endpoint, { agent_api: 'write' })).toBeUndefined();
+    }
+    for (const [query, endpoint_id] of [
+      ['查看 Codex 周额度', 'GET /api/agent-quota/:agent'],
+      ['查询定时任务 Codex 额度', 'GET /api/scheduled-tasks/agent-quota'],
+    ]) {
+      expect(catalog.search(query, { agent_api: 'read' }, 1, 'GET')).toMatchObject([{ endpoint_id, invoke: true }]);
+    }
     expect([...registered.keys()].filter(id => !catalog.endpointIds.has(id))).toEqual([]);
     const published = [
       ...dashboardOperations.keys(),
