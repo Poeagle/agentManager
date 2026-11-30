@@ -226,7 +226,9 @@ it('groups requests in the selected timezone and totals each currency without mi
   const source=receipt('native-periods',300,0);
   const add=getDb().prepare("INSERT INTO session_statistics_requests VALUES(?,?,'generation',0,NULL,?,?)");
   const addRequest=(id:string,at:string,model:string,speed:string,cost:{unit:string;amount:number},tools:number,inherited=false)=>{
-    add.run(source,id,tools,JSON.stringify({id,at,dimensions:{model,speed},cost:{...cost,complete:true},inherited,
+    const {amount}=cost;
+    const breakdown={input:amount/2,cache:amount/4,output:amount/4,reasoning:id==='b'?null:amount/8};
+    add.run(source,id,tools,JSON.stringify({id,at,dimensions:{model,speed},cost:{...cost,complete:true,breakdown},inherited,
       tokens:{total_tokens:100,input_tokens:90,cached_input_tokens:40,output_tokens:10,reasoning_output_tokens:5}}));
   };
   addRequest('a','2026-11-29T15:30:00.000Z','first','default',{unit:'credits',amount:25},0);
@@ -237,7 +239,7 @@ it('groups requests in the selected timezone and totals each currency without mi
   const report=(query:Record<string,unknown>)=>readTabUsageReport(sessionAgentContext(work),
     tabUsageReportQuery.parse({timezone:'Asia/Taipei',...query}))!.rows;
   expect(report({view:'hour',from:'2026-11-30',to:'2026-11-30'})).toMatchObject([
-    {label:'2026-11-30 00:00',usage:{requests:1,tool_calls:2}},
+    {label:'2026-11-30 00:00',usage:{requests:1,tool_calls:2,cost:{unit:'USD',breakdown:{input:1,cache:0.5,output:0.5,reasoning:null}}}},
   ]);
   expect(report({view:'week'}).map(row=>row.label)).toEqual(['2026-11-30','2026-11-23']);
   expect(report({view:'month'}).map(row=>row.label)).toEqual(['2026-12','2026-11']);
@@ -249,7 +251,10 @@ it('groups requests in the selected timezone and totals each currency without mi
     .toEqual(['second']);
   expect(report({view:'models',filters:{label:{text:'FIRST'}}})).toMatchObject([
     {label:'first',detail:'default',usage:{tokens:{total_tokens:300,reasoning_output_tokens:15},requests:3,tool_calls:2,
-      cost:{amount:null},costs:[{unit:'CNY',amount:5,complete:true},{unit:'USD',amount:3,complete:true}]}},
+      cost:{amount:null},costs:[
+        {unit:'CNY',amount:5,complete:true,breakdown:{input:2.5,cache:1.25,output:1.25,reasoning:0.625}},
+        {unit:'USD',amount:3,complete:true,breakdown:{input:1.5,cache:0.75,output:0.75,reasoning:null}},
+      ]}},
   ]);
   expect(report({view:'models',filters:{cost:{min:4}}}).map(row=>row.label)).toEqual(['second']);
 });

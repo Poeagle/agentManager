@@ -230,8 +230,8 @@ describe('compact conversation controls',()=>{
   ['CNY','预估金额','0.01'],
   ['credits','预估金额','<0.01'],
  ])('uses the recorded %s unit in the conversation footer and usage views',async(unit,heading,amount)=>{
-  const cost={unit,amount:0.012345,complete:true};
-  const totals={tokens:{total_tokens:5010},requests:1,tool_rounds:0,tool_calls:0,cost};
+  const cost={unit,amount:0.012345,complete:true,breakdown:{input:0.004,cache:0.006,output:0.002345,reasoning:null}};
+  const totals={tokens:{input_tokens:5000,cached_input_tokens:4000,reasoning_output_tokens:5,output_tokens:10,total_tokens:5010},requests:1,tool_rounds:0,tool_calls:0,cost};
   const metadata:SessionMetadata={native_id:'native',generation:'same',revision:1,observed_at:null,status:'complete',reasons:[],
     totals,latest:null,user_inputs:1,completed_turns:1,cache_drop_count:0};
   vi.mocked(api.agent.conversationUsageReport).mockResolvedValueOnce({report:{next_offset:null,rows:[{
@@ -250,10 +250,14 @@ describe('compact conversation controls',()=>{
   const table=within(screen.getByRole('table',{name:'标签页用量'}));
   expect(table.getByRole('columnheader',{name:heading})).toBeVisible();
   expect(await table.findByRole('cell',{name:amount,exact:true})).toBeVisible();
+  expect(table.getByRole('cell',{name:/^5,010\s*\(/})).toHaveTextContent(`5,010 (${amount})`);
+  expect(table.getByRole('cell',{name:/^4,000\s*\(/})).toHaveTextContent('4,000 (<0.01)');
+  expect(table.getByRole('cell',{name:/^5\s*\(/})).toHaveTextContent('5 (—)');
   fireEvent.change(screen.getByRole('combobox',{name:'标签页用量统计维度'}),{target:{value:'model'}});
   expect(await table.findByRole('rowheader',{name:'model-a'})).toBeVisible();
   expect(table.getByRole('columnheader',{name:heading})).toBeVisible();
   expect(table.getByRole('cell',{name:amount,exact:true})).toBeVisible();
+  expect(table.getByRole('cell',{name:/^5,000\s*\(/})).toHaveTextContent(`5,000 (${amount})`);
  });
  it('removes the open interval on settlement while retaining loaded earlier Final rows',async()=>{
   let settled=false;

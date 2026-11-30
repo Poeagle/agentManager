@@ -128,6 +128,19 @@ export function registerUsageReportTime(db: Database.Database, zone: string) {
 }
 
 const reportAggregate = new WeakSet<Database.Database>();
+function reportCostBreakdown(previous: AgentCostEstimate | undefined, current: AgentCostEstimate) {
+  const next = current.breakdown;
+  if (!previous) return next;
+  const prior = previous.breakdown;
+  if (!prior || !next) return undefined;
+  return {
+    input: prior.input + next.input,
+    cache: prior.cache + next.cache,
+    output: prior.output + next.output,
+    reasoning: prior.reasoning === null || next.reasoning === null ? null : prior.reasoning + next.reasoning,
+  };
+}
+
 function registerUsageAggregate(db: Database.Database) {
   if (reportAggregate.has(db)) return;
   type State={counter:ReturnType<typeof emptyCounter>; costs:Map<string,AgentCostEstimate>; priced:number};
@@ -139,11 +152,13 @@ function registerUsageAggregate(db: Database.Database) {
       if (cost?.unit==='credits') {
         cost.unit='USD';
         if (cost.amount!=null) cost.amount/=25;
+        if (cost.breakdown) {
+          const { input, cache, output, reasoning } = cost.breakdown;
+          cost.breakdown = { input: input / 25, cache: cache / 25, output: output / 25,
+            reasoning: reasoning === null ? null : reasoning / 25 };
+        }
       }
-      if (cost) {
-        delete cost.basis;
-        delete cost.breakdown;
-      }
+      if (cost) delete cost.basis;
       countRequest(state.counter,{...request,cost},tools);
       if (!consistentUsage(request.tokens)) {
         const required: (keyof SessionTokens)[] = ['input_tokens','cached_input_tokens','output_tokens','total_tokens'];
@@ -154,6 +169,7 @@ function registerUsageAggregate(db: Database.Database) {
         state.priced++;
         const previous = state.costs.get(cost.unit);
         state.costs.set(cost.unit,{unit:cost.unit,amount:(previous?.amount??0)+cost.amount,
+          breakdown: reportCostBreakdown(previous, cost),
           complete:cost.complete&&(previous?.complete??true)});
       }
       return state;

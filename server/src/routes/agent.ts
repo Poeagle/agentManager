@@ -119,7 +119,7 @@ export function validateExecuteRequest(value: unknown): { ok: true; request: Val
 export function getAgentApiContract() {
   return {
     name: 'AgentManager Agent API',
-    version:'3.75.0',
+    version:'3.76.0',
     updatedAt:'2026-11-30',
     scope: 'Supported external automation API for authentication, project discovery and management, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted AgentManager projects, sessions, scheduled tasks, and configured prompt enhancement. This response is the single source of truth used by the dashboard guide and its copyable prompt.',
@@ -304,7 +304,7 @@ export function getAgentApiContract() {
         description: 'Analyze stored usage across the current and retained conversations of one accessible tab. Group native request receipts by local period, model or speed. The models view returns flat lifetime model and speed totals. Interval view sorts and filters Final or open rows across bindings and retains the Final, Progress and Item hierarchy. Copied request receipts marked inherited are excluded from request aggregates.',
         request: { query: {type:'JSON-encoded query parameter',required:true,description:
           'view: interval, hour, day, week, month, total, model, speed, or models. Optional timezone (IANA, default UTC), inclusive from/to (YYYY-MM-DD), sort {key,direction:asc|desc}, filters {column:{text?,min?,max?,missing?}}, and offset from next_offset. Columns: label, detail, input, cached, uncached, hit, reasoning, output, total, round, call, cost. Numeric filters apply to root rows. Group label text matches request dimensions before aggregation. Sort applies at each level. Expand using a row’s group array for aggregate views or parent=id for interval view.'} },
-        response: {report:'{ rows: UsageReportRow[], next_offset: number | null } | null. Each report row has its own coverage. Credits are converted to USD equivalent. Mixed currencies are listed individually; rows with mixed currency amounts do not have a comparable numeric cost.'},
+        response: {report:'{ rows: UsageReportRow[], next_offset: number | null } | null. Each row has usage coverage and an optional cost breakdown for uncached input, cached input, output, and reasoning. Credits including their breakdown are converted to USD equivalent in grouped views. Mixed currencies are listed separately with their own breakdowns.'},
         errors: {400:'Invalid usage report query',404:'Session or interval source not found or not accessible'},
       },
       {

@@ -6,7 +6,7 @@ import {
   type SessionCacheDrop, type SessionMetadataDetails,
   type SessionUsageIntervalPage, type UsageReportQuery, type UsageReportRow, type UsageView,
 } from '../lib/session-metadata';
-import { conversationCostHeading, formatConversationCost } from './estimated-token-cost';
+import { conversationCostHeading, formatConversationCost, formatEstimatedTokenCost } from './estimated-token-cost';
 import { CacheDropTable, MetadataTime } from './ConversationCacheDrop';
 import { formatSessionNumber as number } from './ConversationDetailsPanel';
 import { TableDetailRow, TableExpandButton, TableFrame, TableHeaders, TableStateRow } from './table/DataTable';
@@ -128,6 +128,27 @@ function UsageMoney({usage}:{usage:UsageReportRow['usage']}) {
   </Fragment>);
 }
 
+function TokenAmount({value, metric, usage}: {
+  value: number | null | undefined; metric: 'total' | 'input' | 'uncached' | 'cache' | 'output' | 'reasoning';
+  usage: UsageReportRow['usage'];
+}) {
+  if (!usage) return null;
+  const costs = usage.costs ?? (usage.cost?.amount != null ? [usage.cost] : []);
+  const amounts = costs.map(cost => {
+    const breakdown = cost.breakdown;
+    const amount = metric === 'total' ? cost.amount : !breakdown ? null
+      : metric === 'input' ? breakdown.input + breakdown.cache
+      : metric === 'uncached' ? breakdown.input : breakdown[metric];
+    const text = formatEstimatedTokenCost(amount, cost.unit, !cost.complete);
+    return costs.length > 1 && ['CNY', 'USD'].includes(cost.unit) && text !== '—' ? `${cost.unit} ${text}` : text;
+  });
+  const estimated = amounts.some(amount => amount !== '—');
+  return <>{number(value)}{value != null && costs.length > 0 && <span className="conversation-token-cost"
+    title={estimated ? `预估金额（${costs.map(cost => cost.unit === 'credits' ? 'USD 等值' : cost.unit).join(' / ')}）` : '该项预估金额未知'}>
+    {' '}({estimated ? amounts.join(' / ') : '—'})
+  </span>}</>;
+}
+
 function CoverageMark({usage}:{usage:UsageReportRow['usage']}) {
   if (!usage || usage.complete) return null;
   const coverage=intervalCoverageText(usage.coverage??'partial',usage.reasons);
@@ -228,15 +249,15 @@ function UsageRow({scope,row,depth}: {
           </span>
         </span>
       </th>
-      <td>{usage&&number(tokens?.input_tokens)}</td>
-      <td>{usage&&number(tokens?.cached_input_tokens)}</td>
-      <td>{usage&&number(uncached)}</td>
+      <td><TokenAmount value={tokens?.input_tokens} metric="input" usage={usage}/></td>
+      <td><TokenAmount value={tokens?.cached_input_tokens} metric="cache" usage={usage}/></td>
+      <td><TokenAmount value={uncached} metric="uncached" usage={usage}/></td>
       <td>{usage&&(cacheRate===null?'—':cacheRate.toFixed(2)+'%')}</td>
-      <td>{usage&&number(tokens?.reasoning_output_tokens)}</td>
+      <td><TokenAmount value={tokens?.reasoning_output_tokens} metric="reasoning" usage={usage}/></td>
       <td><span title={tokens?.reasoning_output_tokens==null?undefined:`含推理输出 ${number(tokens.reasoning_output_tokens)} Token`}>
-        {usage&&number(tokens?.output_tokens)}
+        <TokenAmount value={tokens?.output_tokens} metric="output" usage={usage}/>
       </span></td>
-      <td>{usage&&number(tokens?.total_tokens)}<CoverageMark usage={usage}/></td>
+      <td><TokenAmount value={tokens?.total_tokens} metric="total" usage={usage}/><CoverageMark usage={usage}/></td>
       <td>{usage&&count(usage.requests)}</td>
       <td>{usage&&count(usage.tool_calls)}</td>
       <td><UsageMoney usage={usage}/></td>
