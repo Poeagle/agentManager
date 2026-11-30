@@ -389,7 +389,11 @@ function accountRequestEventEstimates(id:string,days:Set<string>){
  }
  return {groups,models};
 }
-export function cachedAccountUsage(id:string,projection?:UsageCsvSnapshot|null){
+type UsageDateRange = { from?: string; to?: string };
+const inUsageDateRange = (day: string, { from, to }: UsageDateRange) =>
+ (!from || day >= from) && (!to || day <= to);
+
+export function cachedAccountUsage(id:string,projection?:UsageCsvSnapshot|null,range:UsageDateRange={}){
  const db=getDb(),timezone=usageStoredTimezone(id),timezone_pending=timezone!==usageTimezone()?usageTimezone():null;
  const environment=getCodexEnvironment(id),basis=environment.kind==='provider'?'credits':'subscription',unassigned=unassignedUsage(id,basis);
  const source=db.prepare('SELECT identity FROM codex_usage_sources WHERE account=?').get(id) as {identity:string}|undefined;
@@ -401,7 +405,8 @@ export function cachedAccountUsage(id:string,projection?:UsageCsvSnapshot|null){
  const projected=projection===undefined?pendingUsageProjection(id):projection;
  const fileBreakdown=status?.checked_at?csvUsageBreakdown(id,status.checked_at,timezone,projected):null;
  const directoryFor=usageDirectoryPresenter();
- const breakdown=(fileBreakdown??usageAggregates(id).map(row=>{const tokens=JSON.parse(row.tokens);return {...row,...tokens,requests:tokens.requests??1};})).map(row=>({...row,cwd:directoryFor(row.cwd).cwd}));
+ const breakdown=(fileBreakdown??usageAggregates(id).map(row=>{const tokens=JSON.parse(row.tokens);return {...row,...tokens,requests:tokens.requests??1};}))
+  .filter(row=>inUsageDateRange(row.day,range)).map(row=>({...row,cwd:directoryFor(row.cwd).cwd}));
  const officialApi=officialApiEstimates(id,timezone,breakdown,directoryFor);
  const groups=new Map<string,Record<string,any>>();for(const row of breakdown){const key=JSON.stringify([row.day,row.cwd]);let group=groups.get(key);if(!group){group={day:row.day,cwd:row.cwd,...Object.fromEntries(tokenFields.map(k=>[k,row[k]??null]))};groups.set(key,group);}else for(const k of tokenFields)group[k]=group[k]==null||row[k]==null?null:group[k]+row[k];}
  const dayRows=[...groups.values()].sort((a,b)=>b.day.localeCompare(a.day)||a.cwd.localeCompare(b.cwd)).slice(0,5001);
@@ -428,7 +433,8 @@ export function cachedAccountUsage(id:string,projection?:UsageCsvSnapshot|null){
    model.usd_coverage={covered:complete?estimate.coverage.covered:0,total:model.usd_coverage.total};
   }
  }
- const quota_range:{start:string|null;end:string|null}={start:null,end:null},quota_hours:Array<{hour:string;quota:number}>=[],allocation=allocatedQuota(id,quota_range,quota_hours,timezone,projected);
+ const quota_range:{start:string|null;end:string|null}={start:null,end:null},hours:Array<{hour:string;quota:number}>=[],allocation=allocatedQuota(id,quota_range,hours,timezone,projected);
+ const quota_hours=hours.filter(sample=>inUsageDateRange(sample.hour.slice(0,10),range));
  const dailyQuota=new Map<string,number>(),dailyUsd=new Map<string,number>();
  for(const h of quota_hours)dailyQuota.set(h.hour.slice(0,10),(dailyQuota.get(h.hour.slice(0,10))??0)+h.quota);
  for(const [key,entries] of models){
@@ -493,7 +499,7 @@ function addApiCost(target:ApiCost,source:ApiCost){
 }
 /** Combine per-request snapshots using their content fingerprints. Conflicting
  * copies are excluded and marked partial rather than counted twice. */
-export function cachedGroupUsage(ids:string[],granularity:'day'|'hour'='day',single=false){
+export function cachedGroupUsage(ids:string[],granularity:'day'|'hour'='day',single=false,range:UsageDateRange={}){
  type GroupEvent={day:string;hour:string|null;at?:string|null;cwd:string;model:string|null;tier:string|null;provider:string|null;tokens:string};
  const official=!single&&ids.length>0&&ids.every(id=>balanceGroup(id)===deepseekGroup);
  const apiProviders=new Map(ids.map(id=>{
@@ -527,7 +533,7 @@ export function cachedGroupUsage(ids:string[],granularity:'day'|'hour'='day',sin
   if(!single&&(!home||all.some(other=>{const otherHome=homeFor(other);return other.id!==id&&!!otherHome&&canonical(otherHome)===canonical(home)&&(!group||balanceGroup(other.id)!==group);}))){partial=true;continue;}
   const projection=pendingUsageProjection(id);
   if(single)singleProjection=projection;
-  const snapshot=cachedAccountUsage(id,projection);
+  const snapshot=cachedAccountUsage(id,projection,range);
   const ready=db.prepare('SELECT ready FROM codex_usage_dedup_status WHERE account=?').get(id) as {ready:number}|undefined;
   if(!snapshot.initialized||!ready?.ready||snapshot.timezone!==timezone){partial=true;continue;}if(snapshot.partial)partial=true;if(snapshot.checked_at)checked.push(snapshot.checked_at);
   const fileRows=single&&snapshot.checked_at?csvHourlyEvents(id,snapshot.checked_at,timezone,projection):null;
@@ -562,7 +568,7 @@ export function cachedGroupUsage(ids:string[],granularity:'day'|'hour'='day',sin
  const grouped=new Map<string,{date:string;hour?:string|null;cwd:string;tokens:Record<string,number|null>;requests:number;models:Map<string,ModelUsage>;api_cost?:ApiCost}>();
  let unknownTodayTime=false;
  for(const [requestId,event] of events){
-  if(!event)continue;const cwd=directoryFor(event.cwd).cwd,hour=granularity==='hour'?event.hour:null;if(granularity==='hour'&&!hour)partial=true;const key=JSON.stringify([event.day,hour,cwd]);let row=grouped.get(key);
+  if(!event||!inUsageDateRange(event.day,range))continue;const cwd=directoryFor(event.cwd).cwd,hour=granularity==='hour'?event.hour:null;if(granularity==='hour'&&!hour)partial=true;const key=JSON.stringify([event.day,hour,cwd]);let row=grouped.get(key);
   if(!row){row={date:event.day,...granularity==='hour'?{hour}:{},cwd,tokens:Object.fromEntries(tokenFields.map(k=>[k,0])),requests:0,models:new Map()};grouped.set(key,row);}
   const tokens=JSON.parse(event.tokens);const requests=tokens.requests??1;row.requests+=requests;
   const modelKey=JSON.stringify(event.model);let model=row.models.get(modelKey);
@@ -587,12 +593,13 @@ export function cachedGroupUsage(ids:string[],granularity:'day'|'hour'='day',sin
  }
  if(grouped.size>5000)partial=true;
  if(single&&granularity==='hour'){
-  const daily=cachedAccountUsage(ids[0],singleProjection);
+  const daily=cachedAccountUsage(ids[0],singleProjection,range);
   const knownDaily=daily.rows.reduce((sum,row)=>sum+(row.tokens.total_tokens??0),0);
   const knownHourly=[...grouped.values()].reduce((sum,row)=>sum+(row.tokens.total_tokens??0),0);
   if(knownDaily!==knownHourly||daily.rows.some(row=>row.tokens.total_tokens==null))partial=true;
  }
- const quota_range:{start:string|null;end:string|null}={start:null,end:null},quota_hours:Array<{hour:string;quota:number}>=[],allocation=single?allocatedQuota(ids[0],quota_range,quota_hours,timezone,singleProjection):new Map<string,number>();
+ const quota_range:{start:string|null;end:string|null}={start:null,end:null},hours:Array<{hour:string;quota:number}>=[],allocation=single?allocatedQuota(ids[0],quota_range,hours,timezone,singleProjection):new Map<string,number>();
+ const quota_hours=hours.filter(sample=>inUsageDateRange(sample.hour.slice(0,10),range));
  if(single&&granularity==='hour'){
   const hourTotals=new Map(quota_hours.map(h=>[h.hour,h.quota])),hourUsd=new Map<string,number>();
   for(const row of grouped.values())for(const model of row.models.values()){
@@ -608,7 +615,7 @@ export function cachedGroupUsage(ids:string[],granularity:'day'|'hour'='day',sin
  }
 
   const api_pricing=currency&&today.coverage.covered?{currency,timezone:billingTimezone,today:{...today,date:todayDate,partial:partial||unknownTodayTime||today.coverage.covered<today.coverage.total}}:undefined;
-  return {storage,initialized:checked.length>0,checked_at:checked.sort()[0]??null,quota_range,quota_hours,timezone,unassigned:single?unassignedUsage(ids[0],basis):retained.requests?retained:null,credit_rate_date:creditRateDate(),usd_rate_date:usdReferenceRateDate(),partial,...api_pricing?{api_pricing}:{},error:partial?(granularity==='hour'?'小时统计尚未完整：部分历史记录不可读取或时间未知；按日统计不受影响。':'部分环境尚未完成采集或存在无法去重的记录'):null,rows:[...grouped.values()].sort((a,b)=>b.date.localeCompare(a.date)||(b.hour||'').localeCompare(a.hour||'')).slice(0,5000).map(({models,...row})=>{const entries=[...models.values()].map(model=>({...model,actual_quota:quotaByModel(allocation,row.date,row.cwd,model.model,row.hour)})),known=entries.filter(m=>m.estimated_credits!==null),money=entries.filter(m=>m.estimated_usd!==null);return {...row,...directoryFor(row.cwd),models:entries,estimated_credits:known.length?known.reduce((s,m)=>s+m.estimated_credits!,0):null,credit_coverage:{covered:entries.reduce((s,m)=>s+m.credit_coverage.covered,0),total:entries.reduce((s,m)=>s+m.credit_coverage.total,0)},estimated_usd:money.length?money.reduce((s,m)=>s+m.estimated_usd!,0):null,usd_coverage:{covered:entries.reduce((s,m)=>s+m.usd_coverage.covered,0),total:entries.reduce((s,m)=>s+m.usd_coverage.total,0)}};})};
+  return {storage,initialized:checked.length>0,checked_at:checked.sort()[0]??null,quota_range,quota_hours,timezone,unassigned:single?unassignedUsage(ids[0],basis):retained.requests?retained:null,credit_rate_date:creditRateDate(),usd_rate_date:usdReferenceRateDate(),partial,...api_pricing?{api_pricing}:{},error:partial?(granularity==='hour'?'小时统计尚未完整：部分历史记录不可读取或时间未知；按日统计不受影响。':'部分环境尚未完成采集或存在无法去重的记录'):null,rows:[...grouped.values()].sort((a,b)=>b.date.localeCompare(a.date)||(b.hour||'').localeCompare(a.hour||'')||a.cwd.localeCompare(b.cwd)).slice(0,5000).map(({models,...row})=>{const entries=[...models.values()].map(model=>({...model,actual_quota:quotaByModel(allocation,row.date,row.cwd,model.model,row.hour)})),known=entries.filter(m=>m.estimated_credits!==null),money=entries.filter(m=>m.estimated_usd!==null);return {...row,...directoryFor(row.cwd),models:entries,estimated_credits:known.length?known.reduce((s,m)=>s+m.estimated_credits!,0):null,credit_coverage:{covered:entries.reduce((s,m)=>s+m.credit_coverage.covered,0),total:entries.reduce((s,m)=>s+m.credit_coverage.total,0)},estimated_usd:money.length?money.reduce((s,m)=>s+m.estimated_usd!,0):null,usd_coverage:{covered:entries.reduce((s,m)=>s+m.usd_coverage.covered,0),total:entries.reduce((s,m)=>s+m.usd_coverage.total,0)}};})};
 }
 /** Re-read with the current rule version, replacing only a proven superset of
  * the existing cache. A failed check retains all old data and retries later. */

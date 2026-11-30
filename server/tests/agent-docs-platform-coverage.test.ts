@@ -18,6 +18,8 @@ import { receiveMessage } from '../src/services/platform-ai/store.js';
 import { revalidateUserConnections } from '../src/services/user-connections.js';
 import { createTestDatabase } from './helpers/database.js';
 import { getSession } from '../src/services/session-manager.js';
+import { publishUsageCsv } from '../src/services/agents/codex/usage-csv.js';
+import { usageDay, usageTimezone } from '../src/services/agents/codex/usage-time.js';
 
 let app: ReturnType<typeof Fastify>;
 let fixture: ReturnType<typeof createTestDatabase>;
@@ -90,6 +92,74 @@ it('uses the dashboard user and permissions for previously browser-only reads an
     expect(search.structuredContent).toMatchObject({ endpoints: [{ endpoint_id: 'GET /api/user-state', invoke: true }] });
     const read = await client.callTool({ name: 'platform_api', arguments: { action: 'call', endpoint_id: 'GET /api/user-state' } });
     expect(read.structuredContent).toMatchObject({ data: { state: { app: 'owner' } } });
+  } finally {
+    await client.close();
+  }
+});
+
+it('finds and pages account usage for a date range through MCP when full history exceeds the response limit', async () => {
+  const admin = createUser({ username: 'usage-admin', password: 'fixture-password', role: 'admin' });
+  getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id) VALUES('usage-tab','fixture','Usage','running','session','claude',?)").run(admin.id);
+  const launch = agentDocsLaunch(getSession('usage-tab')!)!;
+  const checkpoint = '2026-11-30T15:00:00.000Z';
+  const timezone = usageTimezone();
+  const at = '2026-11-30T08:00:00.000Z';
+  const day = usageDay(Date.parse(at), timezone);
+  const hourParts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: timezone, hour: '2-digit', hourCycle: 'h23', timeZoneName: 'longOffset',
+  }).formatToParts(new Date(at));
+  const hour = hourParts.find(part => part.type === 'hour')!.value;
+  const offset = hourParts.find(part => part.type === 'timeZoneName')!.value.replace('GMT', '') || '+00:00';
+  const earlier = '2026-11-01';
+  const earlierAt = '2026-11-01T12:00:00.000Z';
+  const tokens = { input_tokens: 120, cached_input_tokens: 20, output_tokens: 30, reasoning_output_tokens: 5, total_tokens: 150 };
+  const row = (date: string, timestamp: string, cwd: string) => [date, timestamp, cwd, 'gpt-6.2-sol', null, tokens, 1];
+  getDb().prepare("INSERT INTO codex_usage_status VALUES('native',?,NULL,0)").run(checkpoint);
+  getDb().prepare("INSERT INTO codex_usage_snapshots VALUES('native',1)").run();
+  getDb().prepare("INSERT INTO codex_usage_dedup_status(account,ready) VALUES('native',1)").run();
+  getDb().prepare("INSERT INTO codex_usage_ledger(account,last_day,timezone) VALUES('native',?,?)").run(day, timezone);
+  publishUsageCsv('native', {
+    day, timezone, checkpoint, quota: [],
+    observed: [[`${earlier}T12:00:00+00:00`, 2], [`${day}T${hour}:00:00${offset}`, 4]],
+    history: Array.from({ length: 1600 }, (_, i) => row(earlier, earlierAt, `/fixture/old-project-${i}`)),
+    current: [row(day, at, '/fixture/project-b'), row(day, at, '/fixture/project-a')],
+  });
+
+  const endpoint_id = 'GET /api/codex/environments/:id/insights';
+  const query = { granularity: 'hour', from: day, to: day, limit: '1' };
+  const args = { action: 'call', endpoint_id, path_params: { id: 'native' } };
+  const client = new Client({ name: 'usage-fixture', version: '1' });
+  try {
+    await client.connect(new StreamableHTTPClientTransport(new URL(base + '/api/agent-docs/mcp'),
+      { requestInit: { headers: { authorization: 'Bearer ' + launch.environment.AGENT_MANAGER_COLLABORATION_SESSION } } }));
+    const call = (arguments_: object) => client.callTool({ name: 'platform_api', arguments: { ...arguments_ } });
+    expect((await call({ ...args, query: { granularity: 'hour' } })).structuredContent).toMatchObject({ truncated: true });
+    const first = await call({ ...args, query });
+    expect(first.structuredContent).toMatchObject({ data: { usage: {
+      rows: [expect.objectContaining({ date: day, cwd: '/fixture/project-a', models: [expect.objectContaining({ actual_quota: 2 })] })],
+      quota_hours: [{ quota: 4 }],
+      next_offset: 1,
+    } } });
+    const second = await call({ ...args, query: { ...query, offset: '1' } });
+    expect(second.structuredContent).toMatchObject({ data: { usage: {
+      rows: [expect.objectContaining({ date: day, cwd: '/fixture/project-b', models: [expect.objectContaining({ actual_quota: 2 })] })],
+      quota_hours: [{ quota: 4 }],
+      next_offset: null,
+    } } });
+    const daily = await call({ ...args, query: { from: day, to: day } });
+    expect(daily.structuredContent).toMatchObject({ data: { usage: {
+      rows: [expect.objectContaining({ cwd: '/fixture/project-a' }), expect.objectContaining({ cwd: '/fixture/project-b' })],
+      quota_hours: [{ quota: 4 }],
+    } } });
+    for (const invalidQuery of [{ from: '2026-02-30' }, { from: day, to: earlier }, { limit: '101' }]) {
+      const invalid = await call({ ...args, query: invalidQuery });
+      expect(invalid.structuredContent).toMatchObject({ status_code: 400 });
+    }
+    const search = await call({ action: 'search', query_text: '按日期查 Codex 账号额度消耗项目', limit: 1 });
+    expect(search.structuredContent).toMatchObject({ endpoints: [{ endpoint_id, invoke: true }] });
+    const description = await call({ action: 'describe', endpoint_id });
+    expect(description.structuredContent).toMatchObject({ endpoint: { request: { from: { required: false }, offset: { required: false } } } });
+    expect((await invocation({ endpoint_id, path_params: { id: 'native' }, query })).statusCode).toBe(404);
   } finally {
     await client.close();
   }

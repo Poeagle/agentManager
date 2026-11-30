@@ -48,6 +48,7 @@ python3 scripts/platform_api.py capabilities
 | 保存标签页交付物 | 启动的标签页平台信息包含实际产物目录。也可从获授权的 `GET /api/sessions/:id/conversation` 响应读取 `artifact_directory`。把本次交付的文件写到这里，并在回复里链接文件。 |
 | 查看会话中生成的图片 | 解析 `GET /api/sessions/:id/conversation` 的 `messages[].generated_image`。通过文件传输命令，以对应项目 ID 和返回的 `path` 调用 `GET /api/files/preview?project_id=…&path=…`，`name` 用于显示。实时客户端从 `history` 帧取得同一条目。 |
 | 查询 Codex 周额度 | 全局用 `GET /api/agent-quota/:agent`，`path_params.agent` 填 `codex`。定时任务用 `GET /api/scheduled-tasks/agent-quota`，`query` 传 `project_id` 和 `agent_id: codex`。 |
+| 查看 Codex 账号的额度消耗分布 | 从 `GET /api/codex/environments` 取得账号 ID，再由管理员按日期分页读取 `GET /api/codex/environments/:id/insights`。 |
 | 查看平台设置、健康状态或权限 | 分别定位 `GET /api/settings`、`GET /api/health` 或 `GET /api/rbac/me`。`GET /api/health` 可直接查询。 |
 
 ## 查找和读取 Skill
@@ -72,6 +73,13 @@ python3 scripts/platform_api.py call-api <<'JSON'
 JSON
 ```
 
+查询某个 Codex 账号近期的项目消耗时，把同一个请求对象用于 `platform_api.call` 或 `call-api`。日期按响应的 `usage.timezone` 解释，包含开始与结束日。使用 `usage.next_offset` 翻页并保留其余查询参数。每页的 `quota_hours` 都覆盖同一日期范围，汇总时只计一次。项目和模型的 `actual_quota` 是按请求预估费用分摊的百分点。
+
+```sh
+python3 scripts/platform_api.py call-api <<'JSON'
+{"endpoint_id":"GET /api/codex/environments/:id/insights","path_params":{"id":"native"},"query":{"granularity":"hour","from":"2026-11-27","to":"2026-11-30","limit":"100"}}
+JSON
+```
 
 ### 文件传输、事件流与敏感结果
 

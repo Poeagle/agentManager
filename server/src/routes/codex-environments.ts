@@ -5,6 +5,7 @@ import {cachedEngineBalance,initEngineBalance} from '../services/agents/codex/en
 import {readCodexAccountDetails} from '../services/agents/codex/account-details.js';
 import {environmentUsage,closeEnvironmentTabs} from '../services/agents/codex/environment-usage.js';
 import type {FastifyPluginAsync} from 'fastify';
+import {z} from 'zod';
 import {getDb} from '../db/index.js';
 import {requirePermission,userHasPermission,userRoleIds} from '../services/rbac.js';
 import {userCanUseSessionTool,userCanUseToolForProject} from '../auth.js';
@@ -16,6 +17,17 @@ import {transferCodexEnvironment} from '../services/agents/codex/environment-tra
 import {validateAccountConnection,probeAccountConnection} from '../services/agents/codex/account-transport.js';
 
 const errorStatus=(e:unknown)=>Number((e as {statusCode?:number})?.statusCode)||409;
+const usagePageSize = 100;
+const usageDate = z.iso.date().optional();
+const usagePageNumber = z.string().regex(/^\d{1,4}$/).transform(Number);
+const accountInsightsQuery = z.object({
+ granularity: z.enum(['day', 'hour']).optional(),
+ from: usageDate,
+ to: usageDate,
+ limit: usagePageNumber.pipe(z.number().min(1).max(usagePageSize)).optional(),
+ offset: usagePageNumber.pipe(z.number().max(5000)).optional(),
+}).refine(q => !q.from || !q.to || q.from <= q.to);
+
 const claudeEnvironmentSummary=async(userId:string)=>import('../services/agents/claude/providers.js').then(({enabledClaudeProviders,claudeEnvironmentName,canControlClaudeEnvironment})=>({
  environments:[
   {id:'claude-provider:anthropic',name:'Anthropic 原生',kind:'native' as const,enabled:true,auth_mode:'api' as const,provider:'anthropic',can_control:canControlClaudeEnvironment('claude-provider:anthropic',userId)},
@@ -45,13 +57,25 @@ export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
    }))],
   };
  });
- app.get<{Params:{id:string};Querystring:{granularity?:string}}>('/codex/environments/:id/insights',async(req,reply)=>{
+ app.get<{Params:{id:string}}>('/codex/environments/:id/insights',async(req,reply)=>{
   if(!requirePermission(req,reply,'agent_api','read'))return;
   const account=visibleCodexEnvironments(req.user!.id).find(e=>e.id===req.params.id&&e.enabled);
   if(!account||account.kind==='native'&&!canControlEnvironment(account.id,req.user!.id))return reply.code(404).send({error:'账号不存在或无权访问'});
   if(req.user!.role!=='admin')return reply.code(403).send({error:'仅管理员可查看账号详情'});
+  const query = accountInsightsQuery.safeParse(req.query);
+  if (!query.success) return reply.code(400).send({ error: '无效的用量日期、粒度或分页参数' });
   reply.header('Cache-Control','private, no-store');
-  return {sources:[accountUsageSources(account.id)],usage:req.query.granularity==='hour'?cachedGroupUsage([account.id],'hour',true):cachedAccountUsage(account.id)};
+  const { granularity, from, to, limit, offset } = query.data;
+  const range = { from, to };
+  const usage = granularity === 'hour'
+   ? cachedGroupUsage([account.id], 'hour', true, range)
+   : cachedAccountUsage(account.id, undefined, range);
+  const sources = [accountUsageSources(account.id)];
+  if (from === undefined && to === undefined && limit === undefined && offset === undefined) return { sources, usage };
+
+  const start = offset ?? 0;
+  const end = start + (limit ?? usagePageSize);
+  return { sources, usage: { ...usage, rows: usage.rows.slice(start, end), next_offset: end < usage.rows.length ? end : null } };
  });
  app.get<{Params:{id:string}}>('/codex/environments/:id/reset-credits',async(req,reply)=>{
   if(!requirePermission(req,reply,'agent_api','read'))return;
