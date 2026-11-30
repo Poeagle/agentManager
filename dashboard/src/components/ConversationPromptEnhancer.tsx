@@ -1,7 +1,9 @@
 import {useEffect,useRef,useState} from 'react';
+import {LoaderCircle} from 'lucide-react';
 import {api} from '../lib/api';
 import {Dialog} from './Dialog';
 import {copyConversationText} from './ConversationMarkdown';
+import './ConversationPromptEnhancer.css';
 
 import type {DraftAttachment} from '../lib/conversation-attachments';
 
@@ -32,16 +34,36 @@ export function ConversationPromptEnhancer({sessionId,active,canEdit,value,onApp
   if(!preview||!active)return null;
   const changed=value!==preview.original||signature(attachments)!==(preview.attachmentSignature??signature([]));
   return <Dialog title="优化当前输入" size="lg" onClose={close}>
-    <div className="grid gap-4 md:grid-cols-2 text-sm">
-      <div><p className="mb-2 font-medium">原始输入</p><pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words">{preview.original||'尚未输入文字'}</pre></div>
-      <label className="flex flex-col gap-2">优化结果<textarea aria-label="优化结果" className="min-h-48 rounded border p-2" style={{background:'var(--bg-primary)',borderColor:'var(--border)'}} disabled={preview.loading} value={preview.result} onChange={event=>setPreview({...preview,result:event.target.value,copied:false})}/></label>
+    <div className="prompt-enhancer-panels">
+      <section className="prompt-enhancer-panel" aria-label="原始输入">
+        <header className="prompt-enhancer-panel-header">原始输入</header>
+        <pre className="prompt-enhancer-original" tabIndex={0}>{preview.original || '尚未输入文字'}</pre>
+      </section>
+      <section className="prompt-enhancer-panel" aria-label="优化结果" aria-busy={preview.loading}>
+        <header className="prompt-enhancer-panel-header">
+          <span>优化结果</span>
+          {preview.rounds !== undefined && <span className="prompt-enhancer-context">
+            {preview.rounds ? `已参考最近 ${preview.rounds} 轮对话` : '本次仅参考当前输入'}
+          </span>}
+        </header>
+        {preview.loading
+          ? <div className="prompt-enhancer-progress" role="status">
+              <LoaderCircle className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+              <span>正在优化…</span>
+            </div>
+          : <textarea
+              className="prompt-enhancer-result"
+              aria-label="优化结果"
+              value={preview.result}
+              placeholder="优化后的文字会显示在这里"
+              onChange={event => setPreview({...preview, result: event.target.value, copied: false})}
+            />}
+      </section>
     </div>
-    {!!preview.attachmentNames?.length&&<p className="mt-3 text-xs">附件将保留在输入框：{preview.attachmentNames.join('、')}</p>}
-    {preview.warnings?.map(warning=><p key={warning} role="status" className="mt-2 text-xs">{warning}</p>)}
-    {preview.loading&&<p role="status" className="mt-3 text-sm">正在优化…</p>}
-    {preview.rounds!==undefined&&<p className="mt-2 text-xs">已参考最近 {preview.rounds} 轮对话</p>}
-    {preview.error&&<p role="alert" className="session-chat-error mt-3">{preview.error}</p>}
-    {changed&&<p role="status" className="mt-3 text-sm">输入已变化，请关闭后重新优化，当前草稿已保留。</p>}
+    {!!preview.attachmentNames?.length && <p className="prompt-enhancer-note">附件将保留在输入框 · {preview.attachmentNames.join('、')}</p>}
+    {preview.warnings?.map(warning => <p key={warning} role="status" className="prompt-enhancer-note">{warning}</p>)}
+    {preview.error && <p role="alert" className="session-chat-error mt-3">{preview.error}</p>}
+    {changed && <p role="status" className="prompt-enhancer-note">输入已变化，请关闭后重新优化，当前草稿已保留。</p>}
     <footer className="conversation-dialog-actions">
       <button type="button" className="conversation-action-button" onClick={close}>取消</button>
       <button type="button" className="conversation-action-button" disabled={!preview.result.trim()||preview.loading} onClick={()=>void copyConversationText(preview.result).then(()=>setPreview(current=>current===preview?{...preview,copied:true}:current)).catch(()=>setPreview(current=>current===preview?{...preview,error:'复制失败，请手动选择结果复制。'}:current))}>{preview.copied?'已复制':'复制优化结果'}</button>
