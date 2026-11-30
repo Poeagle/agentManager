@@ -13,7 +13,7 @@ export function ConversationEnvironmentSelector({sessionId,busy,active=true,onTr
  const fieldId=useId();
  const modelKey=(m:Model)=>JSON.stringify([m.provider||'',m.model]);const model=models.find(m=>modelKey(m)===selection);
  useEffect(()=>{if(!requested||!query.data)return;const destination=query.data.environments.find(e=>e.kind==='provider'&&e.provider===requested.provider)||query.data.environments.find(e=>e.kind==='native');if(!destination||!destination.can_control){setError('目标模型服务尚未授权，请联系管理员');return;}setTarget(destination.id);setModels([]);setSelection('');setChecks([]);setError('');},[requested,query.data]);
- const close=()=>{setTarget('');onRequestHandled?.();};
+ const close=()=>{setTarget('');setError('');onRequestHandled?.();};
  const isClaude=query.data?.environments.some(e=>e.id==='anthropic'||e.id==='claude-provider:anthropic');
  async function preflight(){setOperation('preflight');setError('');setModels([]);setChecks([]);try{const r=await api.codexEnvironments.sessionPreflight(sessionId,target,isClaude&&requested?{model:requested.model}:{});setChecks(r.checks);if(r.ok){setModels(r.models||[]);const m=requested?r.models?.find(m=>m.model===requested.model&&m.provider===requested.provider):r.models?.[0];setSelection(m?modelKey(m):'');setEffort(m&&requested&&m.efforts.some(e=>e.value===requested.effort)?requested.effort:m?.defaultEffort||'');if(!m)setError('目标环境没有所选模型，请重新选择');}}catch(e){setError(e instanceof Error?e.message:'预检失败');}finally{setOperation(null);}}
  async function transfer(){
@@ -91,5 +91,5 @@ export function ConversationEnvironmentSelector({sessionId,busy,active=true,onTr
     </button>
    </footer>
   </div>
- </Dialog>}{!target&&error&&<span role="alert"><EnvironmentDiagnostic message={error}/></span>}</>;
+ </Dialog>}{!target&&error&&<span role="alert">{error}</span>}</>;
 }

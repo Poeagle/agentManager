@@ -71,6 +71,10 @@ test('model controls use native capabilities and a docked file stays readable wh
    ok: true, checks: [{ stage: 'codex_authentication', ok: true, message: '已登录' }],
    models: [{ model: 'model-a', name: 'Model A', efforts: [{ value: 'high' }], defaultEffort: 'high' }],
   } }));
+  const attachmentPath='/fixture/private/attachments/'+ 'a'.repeat(160)+'/pastes/paste.png';
+  await page.route(`**/api/sessions/${session.id}/environment`,route=>route.fulfill({status:409,json:{error:[
+   '目标系统用户无法访问历史附件。','历史附件：'+attachmentPath,'原会话已保留。',
+  ].join('\n')}}));
   await page.goto('/');const modelSelect=page.getByRole('combobox',{name:'选择模型'}),strength=page.getByRole('combobox',{name:'选择推理强度'}),input=page.getByRole('textbox',{name:'发送给当前 Agent 的消息'});await expect(modelSelect).toHaveValue(modelKey('model-a'));await expect(page.getByText('Context 40K | 30%',{exact:true})).toBeVisible();await expect(page.getByLabel('Weekly remaining 75%')).toHaveCount(0);
   await page.getByRole('button',{name:'开启 Fast 模式'}).click();await expect(page.getByRole('button',{name:'关闭 Fast 模式'})).toHaveAttribute('aria-pressed','true');expect(tier).toBe('priority');
   await page.getByRole('button',{name:'关闭 Fast 模式'}).click();await expect(page.getByRole('button',{name:'开启 Fast 模式'})).toHaveAttribute('aria-pressed','false');expect(tier).toBe('default');expect(inputs).toHaveLength(0);
@@ -111,8 +115,15 @@ test('model controls use native capabilities and a docked file stays readable wh
   expect.soft(cancelBounds.y).toBe(confirmBounds.y);
   expect.soft(confirmBounds.x - (cancelBounds.x + cancelBounds.width)).toBeGreaterThanOrEqual(8);
   await page.evaluate(() => { document.documentElement.dataset.theme = 'light'; });
+  await confirmSwitch.click();
+  await expect(switchDialog.getByRole('alert')).toContainText(attachmentPath);
+  const copyDiagnostics=switchDialog.getByRole('button',{name:'复制诊断与命令'});
+  await expect(copyDiagnostics).toBeVisible();
+  expect(await switchDialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
   await cancelSwitch.click();
   await expect(switchDialog).toHaveCount(0);
+  await expect(page.getByText(attachmentPath,{exact:false})).toHaveCount(0);
+  await expect(page.getByRole('combobox',{name:'选择 Codex 账号环境'})).toHaveValue('native');
   await page.setViewportSize({ width: 1280, height: 720 });
   const settings=(await (await page.request.get('/api/settings')).json()).settings;
   const warningPolicy={enabled:true,conditions:{operator:'and',conditions:[{type:'context_percent',value:30}]}};

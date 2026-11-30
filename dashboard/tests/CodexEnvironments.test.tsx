@@ -71,6 +71,26 @@ describe('Codex environments UI',()=>{
   fireEvent.click(within(dialog).getByRole('button',{name:'预检连接、登录、模型与项目权限'}));await within(dialog).findByRole('combobox',{name:'目标环境模型'});
   fireEvent.click(within(dialog).getByRole('button',{name:'复制历史并切换'}));await waitFor(()=>expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
  });
+ it.each(['codex','claude'] as const)('removes %s transfer diagnostics when the switch dialog is dismissed',async(agent)=>{
+  const isClaude=agent==='claude';
+  const source=isClaude?{...native,id:'claude-provider:anthropic'}:native;
+  const target=isClaude?{...account,id:'claude-provider:other',kind:'provider' as const}:account;
+  vi.mocked(api.codexEnvironments.forSession).mockResolvedValueOnce({current:source.id,
+   environments:[{...source,can_control:true},{...target,can_control:true}]});
+  vi.mocked(api.codexEnvironments.transfer).mockRejectedValueOnce(Error('目标系统用户无法访问历史附件。\n路径：/fixture/paste.png'));
+  mount(<ConversationEnvironmentSelector sessionId="s" busy={false}/>);
+  const select=await screen.findByRole('combobox',{name:isClaude?'选择 Claude Provider':'选择 Codex 账号环境'});
+  fireEvent.change(select,{target:{value:target.id}});
+  const dialog=within(screen.getByRole('dialog'));
+  fireEvent.click(dialog.getByRole('button',{name:isClaude?'读取 Provider 模型':'预检连接、登录、模型与项目权限'}));
+  await dialog.findByRole('combobox',{name:'目标环境模型'});
+  fireEvent.click(dialog.getByRole('button',{name:isClaude?'切换 Provider':'复制历史并切换',exact:true}));
+  expect(await dialog.findByRole('alert')).toHaveTextContent('目标系统用户无法访问历史附件');
+  fireEvent.click(dialog.getByRole('button',{name:'取消',exact:true}));
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(select).toHaveValue(source.id);
+ });
  it('keeps diagnostics selectable when clipboard access fails',async()=>{
   vi.mocked(copyConversationText).mockRejectedValueOnce(Error('clipboard denied'));
   mount(<EnvironmentDiagnostic message={'权限不足\nsudo repair-command'}/>);
