@@ -1,3 +1,5 @@
+export interface FileSourcePosition { line: number; column?: number }
+
 /** Match the heading anchors commonly emitted in Markdown, including CJK
  * text and the numbered suffixes used for repeated headings. */
 export function documentHeadingSlug(text:string) {

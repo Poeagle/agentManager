@@ -2,10 +2,11 @@ import {lazy,Suspense,useEffect,useMemo,useState} from 'react';
 import {Dialog} from './Dialog';
 import {PanelRight,Maximize2,Loader2} from 'lucide-react';
 import {ApiError,fetchJSON} from '../lib/api';
+import type {FileSourcePosition} from '../lib/document-links';
 import {isWithinExplorerRoot} from '../lib/explorer-path';
 import './ConversationFilePreview.css';
 const FileExplorer=lazy(()=>import('./FileExplorer').then(module=>({default:module.FileExplorer})));
-export interface ConversationPreviewFile {path:string;rootPath:string;projectId:string|null;name:string;fileOnly?:boolean}
+export interface ConversationPreviewFile {path:string;rootPath:string;projectId:string|null;name:string;fileOnly?:boolean;position?:FileSourcePosition}
 interface PathInfo {path:string;type:'file'|'directory'|'other'}
 interface PreviewProps {file:ConversationPreviewFile;onClose:()=>void;dock?:{left:number;top:number;width:number;height:number};onDock?:()=>void;canDock?:boolean}
 /** Reuse the workspace's read-only tree and renderers without changing its tabs. */
@@ -34,7 +35,7 @@ function ScopedFilePreview({file,onClose,dock,onDock,canDock=true}:PreviewProps)
   const current=!allowed?{error:'只能访问当前项目目录及其子目录',info:undefined}:result?.requestKey===requestKey?result:null;
   const directory=current?.info?.type==='directory';
   const info=current?.info;
-  const request=useMemo(()=>info?.type==='file'?{path:info.path,key:1}:null,[info]);
+  const request=useMemo(()=>info?.type==='file'?{path:info.path,key:Symbol(),position:file.position}:null,[info,file.position]);
   return <Dialog title={`${directory?'目录':'文件'}预览 · ${file.name}`} size="image" onClose={onClose} dock={dock} actions={onDock&&<button type="button" className="conversation-preview-dock" onClick={onDock} disabled={!dock&&!canDock} title={!canDock&&!dock?'窗口较窄，请使用居中预览':undefined}>{dock?<Maximize2 size={15}/>:<PanelRight size={15}/>}<span>{dock?'居中显示':'显示到侧边'}</span></button>}>
     {!directory&&<div ref={setTabsHost} className="flex shrink-0 overflow-x-auto border-b" style={{borderColor:'var(--border)'}} aria-label="预览文件标签"/>}
     <div className={`conversation-file-preview-stage${directory?' conversation-directory-preview':''}`} style={{height:dock?undefined:'min(74dvh,950px)',flex:dock?1:undefined,minHeight:0,position:'relative',overflow:'hidden'}}>

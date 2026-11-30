@@ -2,7 +2,7 @@ import {HtmlPreview} from './HtmlPreview';
 import {ImagePreview} from './ConversationImagePreview';
 import {MarkdownDiagramPre} from './MermaidDiagram';
 import { useState, useCallback, useEffect, useLayoutEffect, useRef, useMemo, lazy, Suspense } from 'react';
-import {followDocumentLink,scrollDocumentFragment} from '../lib/document-links';
+import {followDocumentLink,scrollDocumentFragment, type FileSourcePosition} from '../lib/document-links';
 import { createPortal } from 'react-dom';
 import { Folder, FolderOpen, File, ChevronRight, ChevronDown, ChevronUp, Loader2, Save, Circle, Eye, EyeOff, Pencil, Home, X, ArrowLeft, ArrowRight, ArrowUp, ArrowDown, GitCompareArrows, Scissors, Copy as CopyIcon, Clipboard, Trash2, Edit3, Download, RefreshCw, Upload } from 'lucide-react';
 import { api, scopeProjectFiles, type FileEntry, type FilePreviewType } from '../lib/api';
@@ -50,7 +50,7 @@ interface FileExplorerProps {
   instanceId?: string; // unique ID for localStorage persistence
   active?: boolean;
   refreshFileRequest?: FileRefreshRequest | null; // reload matching clean tabs whenever revision changes
-  openFileRequest?: { path: string; key: number } | null; // when key changes, open & reveal this file
+  openFileRequest?: { path: string; key: number | symbol; position?: FileSourcePosition } | null; // when key changes, open & reveal this file
   onFileSaved?: (filePath: string) => void; // notify parent when a file is saved
   readOnly?: boolean; // when true, disable all writes (save/rename/delete/paste) — view-only
   uploadRequest?: FileUploadRequest | null;
@@ -617,6 +617,7 @@ export function FileExplorer({ rootPath, projectId, instanceId, active = true, r
   const [tabs, setTabs] = useState<FileTab[]>([]);
   const tabsRef=useRef(tabs); tabsRef.current=tabs;
   const [activeTabPath, setActiveTabPath] = useState<string | null>(null);
+  const [sourceEditor,setSourceEditor]=useState<{path:string;view:EditorView}|null>(null);
   const [documentAnchor,setDocumentAnchor]=useState<{path:string;fragment:string}|null>(null);
 
   // Resizable tree panel
@@ -766,7 +767,7 @@ export function FileExplorer({ rootPath, projectId, instanceId, active = true, r
 
   // Open a file as a preview (single-click) or pinned (double-click)
   const openFileRequestSequence = useRef(0);
-  async function openFile(path: string, pin: boolean, fragment?:string) {
+  async function openFile(path: string, pin: boolean, fragment?:string, position?:FileSourcePosition) {
     if (!isWithinExplorerRoot(path, rootPath)) {
       setActionMessage({ kind: 'error', text: '只能访问当前项目目录及其子目录' });
       return;
@@ -777,7 +778,10 @@ export function FileExplorer({ rootPath, projectId, instanceId, active = true, r
     // If already open, just switch to it (and pin if double-click)
     const existing = tabs.find(t => t.path === path);
     if (existing) {
-      if (pin || fragment) updateTab(path, { ...(pin?{pinned:true}:{}),...(fragment && isMarkdownFile(existing.extension)?{viewMode:'preview' as const}:{}) });
+      if (pin || fragment || position) updateTab(path, {
+        ...(pin?{pinned:true}:{}),
+        ...(position?{viewMode:'edit' as const}:fragment&&isMarkdownFile(existing.extension)?{viewMode:'preview' as const}:{}),
+      });
       setActiveTabPath(path);
       setFileLoading(false);
       setFileError(null);
@@ -798,7 +802,7 @@ export function FileExplorer({ rootPath, projectId, instanceId, active = true, r
         extension: data.extension,
         size: data.size,
         previewType: data.previewType,
-        viewMode: isPageFile(data.extension) ? 'preview' : 'edit',
+        viewMode: !position && isPageFile(data.extension) ? 'preview' : 'edit',
       };
 
       setTabs(prev => {
@@ -1092,15 +1096,32 @@ export function FileExplorer({ rootPath, projectId, instanceId, active = true, r
   }, [active, handleSave, editorActive]);
 
   // External "open this file" request — e.g. user clicked an icon in the git panel
-  const lastOpenRequestKey = useRef<number | null>(null);
+  const lastOpenRequestKey = useRef<number | symbol | null>(null);
   useEffect(() => {
     if (!openFileRequest || !rootLoaded) return;
     if (openFileRequest.key === lastOpenRequestKey.current) return;
     lastOpenRequestKey.current = openFileRequest.key;
-    void openFile(openFileRequest.path, true);
+    void openFile(openFileRequest.path,true,undefined,openFileRequest.position);
     // openFile sets activeTabPath, which the existing reveal effect picks up
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openFileRequest, rootLoaded]);
+
+  const revealedSourceRequest=useRef<number | symbol | null>(null);
+  useEffect(()=>{
+    const position=openFileRequest?.position;
+    if(!openFileRequest||!position||!sourceEditor||sourceEditor.path!==activeTabPath||openFileRequest.path!==activeTabPath||
+      activeTab?.viewMode!=='edit'||!sourceEditor.view.dom.isConnected||revealedSourceRequest.current===openFileRequest.key)return;
+    const frame=requestAnimationFrame(()=>{
+      const {view}=sourceEditor;
+      if(!view.dom.isConnected)return;
+      const line=view.state.doc.line(Math.max(1,Math.min(position.line,view.state.doc.lines)));
+      const anchor=Math.min(line.to,line.from+(position.column??1)-1);
+      view.dispatch({selection:{anchor},effects:EditorView.scrollIntoView(anchor,{y:'center'})});
+      revealedSourceRequest.current=openFileRequest.key;
+    });
+    return ()=>cancelAnimationFrame(frame);
+  },[activeTab?.viewMode,activeTabPath,openFileRequest,sourceEditor]);
+
 
   // Refresh open tab when another view (e.g. git diff) saved it
   const lastRefreshRevision = useRef<number | null>(null);
@@ -1587,6 +1608,9 @@ export function FileExplorer({ rootPath, projectId, instanceId, active = true, r
 
   const activeExtension = activeTab?.extension;
   const activePreviewType = activeTab?.previewType ?? 'text';
+  const linkedLine = activePreviewType==='text'&&activeTab?.viewMode==='edit'&&
+    openFileRequest?.path===activeTabPath&&sourceEditor?.path===activeTabPath&&openFileRequest.position
+      ? Math.min(openFileRequest.position.line,sourceEditor.view.state.doc.lines) : null;
   const extensions = useMemo(() => {
     const languageExtension = activeExtension ? getLanguageExtension(activeExtension) : null;
     return [EditorView.lineWrapping, EditorView.theme({
@@ -1906,6 +1930,7 @@ export function FileExplorer({ rootPath, projectId, instanceId, active = true, r
             >
               <div className="flex items-center gap-2 truncate">
                 <span className="truncate">{activeTab.path}</span>
+                {linkedLine&&<span className="shrink-0 font-medium" style={{color:'var(--accent)'}}>第 {linkedLine} 行</span>}
               </div>
               <div className="flex items-center gap-2 shrink-0 ml-2">
                 {saveMessage && (
@@ -2003,6 +2028,7 @@ export function FileExplorer({ rootPath, projectId, instanceId, active = true, r
                   key={activeTab.path}
                   value={activeTab.editedContent}
                   onChange={handleEditorChange}
+                  onCreateEditor={view=>setSourceEditor({path:activeTab.path,view})}
                   readOnly={readOnly}
                   editable={!readOnly}
                   extensions={extensions}

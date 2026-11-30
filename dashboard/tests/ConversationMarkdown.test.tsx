@@ -1,9 +1,11 @@
 import {fireEvent,render,screen,waitFor} from '@testing-library/react';
 import {describe,expect,it,vi} from 'vitest';
 import {ConversationMarkdown,conversationLocalPath,conversationFileLink} from '../src/components/ConversationMarkdown';
+import * as apiModule from '../src/lib/api';
 import {ConversationMarkdownBlocks} from '../src/lib/conversation-markdown-blocks';
 
-vi.mock('../src/components/FileExplorer',()=>({FileExplorer:({openFileRequest}:{openFileRequest:{path:string}})=><div>{openFileRequest.path}</div>}));
+vi.mock('../src/components/FileExplorer',()=>({FileExplorer:({openFileRequest}:{openFileRequest:{path:string;position?:{line:number;column?:number}}})=>
+  <div data-testid="source-preview" data-line={openFileRequest.position?.line} data-column={openFileRequest.position?.column}>{openFileRequest.path}</div>}));
 const props={messageId:'message',projectId:'project',projectPath:'/work/project',onNavigate:()=>{}};
 describe('conversation Markdown',()=>{
   it('keeps consecutive image paragraphs inline as streamed content grows and settles',()=>{
@@ -60,6 +62,23 @@ describe('conversation Markdown',()=>{
       fireEvent.click(screen.getByRole('button',{name:'关闭文件预览 · '+title}));
     }
     expect(screen.getByText('Object.values').closest('a')).toBeNull();
+  });
+  it.each([
+    ['[源码](src/main.ts:24:5)','源码','24','5'],
+    ['[源码](file:///work/project/src/main.ts#L85)','源码','85',undefined],
+    ['在 /work/project/src/main.ts:53。','/work/project/src/main.ts:53','53',undefined],
+    ['`src/main.ts:17`','src/main.ts:17','17',undefined],
+  ])('forwards source positions without including them in the file path: %s',async(content,link,line,column)=>{
+    const stat=vi.spyOn(apiModule,'fetchJSON').mockResolvedValue({path:'/work/project/src/main.ts',type:'file'});
+    try {
+      render(<ConversationMarkdown {...props} content={content}/>);
+      fireEvent.click(screen.getByRole('link',{name:link}));
+      const preview=await screen.findByTestId('source-preview');
+      expect(preview).toHaveTextContent('/work/project/src/main.ts');
+      expect(preview).toHaveAttribute('data-line',line);
+      if(column)expect(preview).toHaveAttribute('data-column',column);
+      expect(stat).toHaveBeenCalledWith('/files/stat?path=%2Fwork%2Fproject%2Fsrc%2Fmain.ts&project_id=project',expect.anything());
+    } finally {stat.mockRestore();}
   });
   it('accepts local links without accepting remote file hosts or unsafe schemes',()=>{
     expect(conversationFileLink('/data/project/x.py:24','/work/project')).toBe('/data/project/x.py');
