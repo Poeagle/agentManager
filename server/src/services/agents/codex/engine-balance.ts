@@ -1,3 +1,4 @@
+import {loadEnvironmentModelCatalog} from './controls.js';
 import {createHash} from 'crypto';
 import {statSync} from 'fs';
 import {homedir} from 'os';
@@ -24,6 +25,43 @@ function sourceIdentity(id:string):string {
  const files=e.kind==='native'?['config.toml','auth.json'].map(file=>{try{const stat=statSync(join(home,file));return [stat.mtimeMs,stat.size];}catch{return null;}}):null;
  return createHash('sha256').update(JSON.stringify([e.kind,e.connection,p?.fields,sealed,env,home,files])).digest('hex');
 }
+type ModelSnapshot = Awaited<ReturnType<typeof loadEnvironmentModelCatalog>>;
+const modelCatalogs = new Map<string, { identity: string; data?: ModelSnapshot; checked_at: string | null; failed?: boolean }>();
+const loadingModels = new Map<string, Promise<void>>();
+
+export function cachedEngineModelCatalog(id: string) {
+ const cached = modelCatalogs.get(id);
+ const entry = cached && cached.identity === sourceIdentity(id) ? cached : undefined;
+ const checked_at = entry?.checked_at ?? null;
+ const stale = entry?.failed || (checked_at && Date.now()-Date.parse(checked_at)>600_000);
+ return {
+  models: entry?.data?.models ?? [],
+  default_model: entry?.data?.default_model ?? null,
+  state: entry?.data ? stale ? 'stale' as const : 'ready' as const : entry?.failed ? 'unavailable' as const : 'pending' as const,
+  checked_at,
+ };
+}
+
+export function refreshEngineModelCatalog(id: string): Promise<void> {
+ const pending = loadingModels.get(id);
+ if (pending) return pending;
+ const identity = sourceIdentity(id);
+ const refresh = (async () => {
+  try {
+   const data = await loadEnvironmentModelCatalog(id);
+   if (sourceIdentity(id) === identity) modelCatalogs.set(id, {identity,data,checked_at:new Date().toISOString()});
+  } catch {
+   const previous = modelCatalogs.get(id);
+   if (sourceIdentity(id) === identity) {
+    modelCatalogs.set(id, {...(previous?.identity===identity?previous:{identity,checked_at:null}),failed:true});
+   }
+  }
+  if(modelCatalogs.size>100)modelCatalogs.delete(modelCatalogs.keys().next().value!);
+ })().finally(() => loadingModels.delete(id));
+ loadingModels.set(id,refresh);
+ return refresh;
+}
+
 export function initEngineBalance(){getDb().exec('CREATE TABLE IF NOT EXISTS codex_engine_balance (id TEXT PRIMARY KEY, identity TEXT NOT NULL, data TEXT NOT NULL)');}
 const script=`import json,os,pathlib,sys
 try:
@@ -113,5 +151,5 @@ export function cachedEngineBalance(id:string):Cached{
  if(data.status==='available'&&data.checkedAt&&Date.now()-Date.parse(data.checkedAt)>600000)return {...data,status:'stale'};
  return data;
 }
-export function startEngineBalance(){initEngineBalance();stopped=false;const configured=Number(process.env.AGENTMANAGER_CODEX_BALANCE_INTERVAL_MS);const interval=Number.isSafeInteger(configured)&&configured>=60000&&configured<=86400000?configured:300000;const tick=async()=>{try{for(const e of allCodexEnvironments()){if(stopped)break;if(e.enabled)await collectEngineBalance(e.id).catch(()=>{});}}catch{/* Retry on the next pass. */}finally{if(!stopped){timer=setTimeout(()=>void tick(),interval);timer.unref();}}};timer=setTimeout(()=>void tick(),1000);timer.unref();}
-export async function stopEngineBalance(){stopped=true;clearTimeout(timer);await Promise.allSettled([...pending.values()]);}
+export function startEngineBalance(){initEngineBalance();stopped=false;const configured=Number(process.env.AGENTMANAGER_CODEX_BALANCE_INTERVAL_MS);const interval=Number.isSafeInteger(configured)&&configured>=60000&&configured<=86400000?configured:300000;const tick=async()=>{try{for(const e of allCodexEnvironments()){if(stopped)break;if(e.enabled)await Promise.allSettled([collectEngineBalance(e.id),refreshEngineModelCatalog(e.id)]);}}catch{/* Retry on the next pass. */}finally{if(!stopped){timer=setTimeout(()=>void tick(),interval);timer.unref();}}};timer=setTimeout(()=>void tick(),1000);timer.unref();}
+export async function stopEngineBalance(){stopped=true;clearTimeout(timer);await Promise.allSettled([...pending.values(),...loadingModels.values()]);modelCatalogs.clear();}

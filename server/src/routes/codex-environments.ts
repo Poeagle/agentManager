@@ -2,7 +2,7 @@ import {accountConfigFiles} from '../services/agents/codex/account-config-files.
 import {accountUsageSources,collectAccountUsage,initAccountUsage} from '../services/agents/codex/account-usage.js';
 import {readUsageReport,refreshUsageReports,usageReportPageSize,usageReportTarget} from '../services/agents/codex/usage-reports.js';
 import {cachedAccountStatus,initAccountStatus} from '../services/agents/codex/account-status.js';
-import {cachedEngineBalance,initEngineBalance} from '../services/agents/codex/engine-balance.js';
+import {cachedEngineBalance,cachedEngineModelCatalog,initEngineBalance} from '../services/agents/codex/engine-balance.js';
 import {readCodexAccountDetails} from '../services/agents/codex/account-details.js';
 import {environmentUsage,closeEnvironmentTabs} from '../services/agents/codex/environment-usage.js';
 import { promisify } from 'node:util';
@@ -227,13 +227,17 @@ export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
   try{
    const session=getSession(req.params.id)!;
    if(session.cli_type==='claude'){
-    const {canUseClaudeEnvironment,claudeProviderModelsForEnvironment,claudeModelChoice}=await import('../services/agents/claude/providers.js');
+    const {canUseClaudeEnvironment,claudeProviderModelsForEnvironment,claudeModelChoice,claudeProviderChoiceForEnvironment}=await import('../services/agents/claude/providers.js');
     if(!canUseClaudeEnvironment(req.params.environment,req.user!.id))throw Object.assign(Error('无权使用所选 Claude Provider'),{statusCode:403});
     const models=claudeProviderModelsForEnvironment(req.params.environment);
-    return {models:models.map(model=>claudeModelChoice(req.params.environment,model))};
+    const preferred=claudeProviderChoiceForEnvironment(req.params.environment)?.defaultModel;
+    return reply.header('Cache-Control','private, no-store').send({
+      models:models.map(model=>claudeModelChoice(req.params.environment,model)),state:'ready',
+      default_model:preferred??models[0]??null,checked_at:null,
+    });
    }
    assertEnvironmentUse(session.cli_type||'codex',req.params.environment,req.user!.id);
-   return {models:await readEngineModelsForEnvironment(req.params.environment,true)};
+   return reply.header('Cache-Control','private, no-store').send(cachedEngineModelCatalog(req.params.environment));
   }
   catch(e){return reply.code(errorStatus(e)).send({error:e instanceof Error?e.message:'模型预检失败'});}
  });

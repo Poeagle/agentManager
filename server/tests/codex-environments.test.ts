@@ -31,6 +31,38 @@ describe('Codex account environments and platform ACLs',()=>{
  });
  afterEach(async()=>{await app.close();db.cleanup();vi.restoreAllMocks();});
  const create=()=>saveCodexEnvironment({name:'ymchen Codex',connection,allowed_user_ids:[owner.id]});
+ it('reads target models from a background snapshot without connecting from the session picker', async () => {
+  const account = await create();
+  getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id) VALUES('chooser','p','task','running','session','codex',?)").run(owner.id);
+  vi.mocked(transport.ensureAccountTransport).mockClear();
+  const request = vi.fn(async (method: string) => method === 'config/read' ? {config:{model:'cached-model',model_provider:'openai'}} : {
+    data:[{model:'cached-model',displayName:'Cached model',supportedReasoningEfforts:[{reasoningEffort:'medium'}],defaultReasoningEffort:'medium'}],
+  });
+  const connect = vi.spyOn(stream, 'withCodexConnection').mockImplementation(async action => action(request,{userAgent:null}));
+  const url = `/api/sessions/chooser/environments/${encodeURIComponent(account.id)}/models`;
+  let response = await app.inject({url,headers:{cookie:cookies.owner}});
+  expect(response.json()).toMatchObject({models:[],state:'pending',checked_at:null});
+  expect(connect).not.toHaveBeenCalled();
+  expect(transport.ensureAccountTransport).not.toHaveBeenCalled();
+  const { refreshEngineModelCatalog } = await import('../src/services/agents/codex/engine-balance.js');
+  connect.mockRejectedValueOnce(Error('fixture cold engine'));
+  await refreshEngineModelCatalog(account.id);
+  expect((await app.inject({url,headers:{cookie:cookies.owner}})).json()).toMatchObject({state:'unavailable',models:[]});
+  const { readEngineModelsForEnvironment } = await import('../src/services/agents/codex/controls.js');
+  expect(await readEngineModelsForEnvironment(account.id)).toMatchObject([{model:'cached-model'}]);
+  connect.mockClear();
+  await refreshEngineModelCatalog(account.id);
+  expect(connect).toHaveBeenCalledOnce();
+  connect.mockClear();
+  vi.mocked(transport.ensureAccountTransport).mockClear();
+  response = await app.inject({url,headers:{cookie:cookies.owner}});
+  expect(response.json()).toMatchObject({
+    state:'ready',default_model:'cached-model',models:[{model:'cached-model'}],checked_at:expect.any(String),
+  });
+  expect((await app.inject({url,headers:{cookie:cookies.other}})).statusCode).toBe(404);
+  expect(connect).not.toHaveBeenCalled();
+  expect(transport.ensureAccountTransport).not.toHaveBeenCalled();
+ });
  it('uses the displayed native Engine for legacy null bindings even if an account route was cached',async()=>{
   vi.stubEnv('AGENTMANAGER_CODEX_STREAM_SOCKET','/fixture/native.sock');const account=await create(),native=randomUUID();
   try{

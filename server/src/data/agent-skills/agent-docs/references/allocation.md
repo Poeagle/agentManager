@@ -43,6 +43,9 @@ python3 scripts/platform_api.py switch-tab-environment --request-id="$request_id
   --model="$model" --effort="$effort" -- "$target_tab_id"
 ```
 
+读取目标模型时会同时返回最近采集时间 `checked_at`、`default_model` 和 `state`。状态为 `pending` 时等待下一次后台采集。
+
+
 ## 新建子标签页
 
 **子标签页沿用创建者的 Agent 类型、Provider 和账号。** 新建 Codex 子标签页时显式填写 `execution`，指定合规的模型、推理强度与标准速度。遇到额度不足或绑定不可用时报告阻塞，保持本次派发的 Provider 和账号不变。

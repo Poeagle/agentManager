@@ -97,10 +97,10 @@ except Exception:print('[]')`;
   const data=JSON.parse(await readFile(path,'utf8'));return Array.isArray(data?.models)?data.models.slice(0,300):[];
  } catch{return [];}
 }
-const catalogs=new Map<string,{until:number;data:ModelChoice[]}>();
+const catalogs=new Map<string,{until:number;data:ModelChoice[];defaultModel:string|null}>();
 const loadingCatalogs=new Map<string,Promise<ModelChoice[]>>();
 const catalogFailures=new Map<string,{until:number;error:unknown}>();
-async function readEngineModels(force=false,codexContextOnly=false):Promise<ModelChoice[]> {
+async function readEngineModels(force=false,codexContextOnly=false,options:{cacheFailure?:boolean}={}):Promise<ModelChoice[]> {
   const engine=currentCodexEngine(),key=JSON.stringify([engine.socket,engine.models,codexContextOnly]);
   const catalog=catalogs.get(key);if(!force&&catalog&&catalog.until>Date.now())return catalog.data;
   const loading=loadingCatalogs.get(key);if(loading)return loading;
@@ -140,8 +140,8 @@ async function readEngineModels(force=false,codexContextOnly=false):Promise<Mode
       if(!response.nextCursor)break;cursor=response.nextCursor;
     }
     if(!data.length)throw Error('Codex 未返回可用模型，请稍后刷新');
-    catalogs.set(key,{until:Date.now()+300000,data});if(catalogs.size>17)catalogs.delete(catalogs.keys().next().value!);return data;
-  });loadingCatalogs.set(key,promise);try{const result=await promise;catalogFailures.delete(key);return result;}catch(error){if(!(error instanceof Error&&error.message.includes('未返回可用模型')))catalogFailures.set(key,{until:Date.now()+30000,error});if(catalogFailures.size>17)catalogFailures.delete(catalogFailures.keys().next().value!);throw error;}finally{if(loadingCatalogs.get(key)===promise)loadingCatalogs.delete(key);}
+    catalogs.set(key,{until:Date.now()+300000,data,defaultModel:typeof config.model==='string'?config.model:null});if(catalogs.size>17)catalogs.delete(catalogs.keys().next().value!);return data;
+  });loadingCatalogs.set(key,promise);try{const result=await promise;catalogFailures.delete(key);return result;}catch(error){if(options.cacheFailure!==false&&!(error instanceof Error&&error.message.includes('未返回可用模型')))catalogFailures.set(key,{until:Date.now()+30000,error});if(catalogFailures.size>17)catalogFailures.delete(catalogFailures.keys().next().value!);throw error;}finally{if(loadingCatalogs.get(key)===promise)loadingCatalogs.delete(key);}
 }
 
 /** Probe one explicit engine. Provider isolation is preserved; callers that
@@ -290,4 +290,13 @@ export async function assertCodexLaunchModel(request:(method:string,params:unkno
 export async function readEngineModelsForEnvironment(id:string,force=false,codexContextOnly=false):Promise<ModelChoice[]> {
  const {engineForEnvironment}=await import('./environments.js');
  return runInCodexEngine(await engineForEnvironment(id),()=>readEngineModels(force,codexContextOnly));
+}
+
+
+export async function loadEnvironmentModelCatalog(id: string) {
+ const {engineForEnvironment}=await import('./environments.js');
+ const engine = await engineForEnvironment(id);
+ const models = await runInCodexEngine(engine, () => readEngineModels(true,false,{cacheFailure:false}));
+ const catalog = catalogs.get(JSON.stringify([engine.socket,engine.models,false]));
+ return { models, default_model: catalog?.defaultModel ?? null };
 }

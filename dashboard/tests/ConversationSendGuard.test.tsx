@@ -45,7 +45,7 @@ it('prepares history before replacing the expected session and checks the exact 
 });
 it('uses the chosen authorized account and model for the new brief conversation',async()=>{
  vi.spyOn(api.codexEnvironments,'forSession').mockResolvedValue({current:'native',environments:[{id:'native',name:'当前账号',enabled:true,can_control:true},{id:'account:other',name:'另一账号',enabled:true,can_control:true}]} as any);
- vi.spyOn(api.codexEnvironments,'sessionPreflight').mockResolvedValue({ok:true,checks:[],models:[{model:'target-model',provider:'target',name:'目标模型',defaultEffort:'high',efforts:[{value:'high'}]}]} as any);
+ vi.spyOn(api.codexEnvironments,'sessionModels').mockResolvedValue({state:'ready',models:[{model:'target-model',provider:'target',name:'目标模型',defaultEffort:'high',efforts:[{value:'high'}]}]} as any);
  vi.spyOn(api.agent,'conversation').mockResolvedValue({session_id:'s',native_id:'native',available:true,generation:'gen',reset:false,has_more:false,messages:[{id:'old',role:'user',text:'旧需求',timestamp:null}]} as any);
  vi.mocked(api.agent.checkSend).mockResolvedValueOnce(check).mockResolvedValueOnce({...check,native_id:'fresh',token:'after'});
  render(<Harness/>);fireEvent.click(screen.getByRole('button',{name:'发送'}));fireEvent.click(await screen.findByRole('button',{name:'简要压缩后发送'}));

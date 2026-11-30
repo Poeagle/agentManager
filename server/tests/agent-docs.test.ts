@@ -30,6 +30,7 @@ import { agentDocsLaunch } from '../src/services/agent-docs.js';
 import { sessionPlatformTools } from '../src/services/agents/session.js';
 import { ensureClaudeRuntime, releaseClaudeRuntime } from '../src/services/agents/claude/sdk-runtime.js';
 import { createClaudeProvider } from '../src/services/agents/claude/providers.js';
+import * as engineBalance from '../src/services/agents/codex/engine-balance.js';
 import * as codexControls from '../src/services/agents/codex/controls.js';
 import { getAgent } from '../src/services/agents/index.js';
 import { linkConversationInputs } from '../src/services/conversation-input-links.js';
@@ -1147,7 +1148,7 @@ it('discovers and switches an owned Codex tab through Python and MCP without a p
     connection: { username: 'fixture', port: 22, codexCommand: 'codex' } });
   const models = [{ model: 'test-model', name: 'Test model', description: 'Fixture', provider: 'openai',
     efforts: [{ value: 'high', description: 'High' }], defaultEffort: 'high' }];
-  const readModels = vi.spyOn(codexControls, 'readEngineModelsForEnvironment').mockResolvedValue(models);
+  const readModels = vi.spyOn(engineBalance, 'cachedEngineModelCatalog').mockReturnValue({models, state:'ready', default_model:'test-model',checked_at:'2026-12-01T00:00:00Z'});
   const transfer = vi.spyOn(environmentTransfer, 'transferCodexEnvironment').mockImplementation(async (id, userId, envId) => {
     expect(userId).toBe(owner);
     getDb().prepare('UPDATE sessions SET agent_environment_id=?,native_session_id=? WHERE id=?').run(envId, 'new-native', id);
@@ -1164,9 +1165,9 @@ it('discovers and switches an owned Codex tab through Python and MCP without a p
     const discovery = await run('search-api', '切换 Codex 账号', '--method', 'POST', '--limit', '1');
     expect(discovery.endpoints).toMatchObject([{ endpoint_id: 'POST /api/agent-docs/tabs/:id/environments', access: 'tab' }]);
     const options = await run('tab-environments', '--environment-id=' + target.id, '--', 'dev-two');
-    expect(options).toMatchObject({ current: 'native', native_id: native, can_switch: true, models,
+    expect(options).toMatchObject({ current: 'native', native_id: native, can_switch: true, state:'ready',default_model:'test-model',models,
       environments: expect.arrayContaining([{ id: target.id, name: target.name, kind: 'account', enabled: true, can_control: true }]) });
-    expect(readModels).toHaveBeenCalledWith(target.id, true);
+    expect(readModels).toHaveBeenCalledWith(target.id);
 
     const payload = { request_id: 'transfer', environment_id: target.id, expected_native_id: native, model: 'test-model', effort: 'high' };
     const attempt = (id: string, body: object) => app.inject({ method: 'POST', url: base + '/tabs/' + id + '/environments', headers, payload: body });

@@ -135,7 +135,7 @@
 .conversation-action-button--compact {min-height:26px;padding:3px 8px;font-size:12px;line-height:16px;}
 .conversation-action-button:hover:not(:disabled) {--action-fill:12%;border-color:var(--action-color);}
 .conversation-action-button--primary:hover:not(:disabled) {--action-fill:19%;}
-.conversation-action-button:focus-visible,.conversation-environment-fields select:focus-visible {
+.conversation-action-button:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
@@ -154,21 +154,7 @@
   padding-top: 12px;
   border-top: 1px solid var(--border);
 }
-.conversation-environment-form {display:grid;gap:10px;font-size:13px;line-height:1.6;overflow-wrap:anywhere;}
-.conversation-environment-form > button {justify-self:start;}
-.conversation-environment-form > .conversation-dialog-actions {margin-top:2px;}
-.conversation-environment-form > [role="alert"] {color:var(--error);}
 .conversation-environment-fields {display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:8px 12px;}
-.conversation-environment-fields select {
-  width: 100%;
-  min-height: 32px;
-  padding: 4px 8px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--bg-secondary);
-  color: var(--text-primary);
-}
-.conversation-environment-fields select:disabled {cursor:not-allowed;}
 .session-chat-caret {display:inline-block;width:7px;height:16px;margin-left:3px;border-radius:2px;background:var(--accent);vertical-align:text-bottom;animation:chat-pulse 1.1s ease-in-out infinite;}
 .session-chat-thinking {display:flex;align-items:center;gap:9px;color:var(--text-secondary);font-size:13px;padding:0 0 24px;}
 .session-chat-thinking {align-items:flex-start;line-height:20px;}

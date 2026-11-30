@@ -75,8 +75,8 @@ describe('conversation send transaction', () => {
     ]});
     const setControls=vi.spyOn(api.agent,'setControls').mockResolvedValue({ok:true,pending:null,model:'model-b',effort:'high'});
     const submit=vi.spyOn(api.agent,'sendInput').mockResolvedValue({status:'submitted'} as SendResult);
-    const preflight=vi.spyOn(api.codexEnvironments,'sessionPreflight').mockResolvedValue({
-      ok:true,checks:[{stage:'project_access',ok:true,message:'可访问项目'}],models,
+    const readModels=vi.spyOn(api.codexEnvironments,'sessionModels').mockResolvedValue({
+      state:'ready',default_model:'model-a',checked_at:null,models,
     });
     const transfer=vi.spyOn(api.codexEnvironments,'transfer').mockResolvedValue({ok:true});
     await mount(target);
@@ -104,13 +104,9 @@ describe('conversation send transaction', () => {
     const environment=await screen.findByRole('combobox',{name:agent==='claude'?'选择 Claude Provider':'选择 Codex 账号环境'});
     expect(environment).toBeEnabled();
     fireEvent.change(environment,{target:{value:nextEnvironment}});
-    const dialog=screen.getByRole('dialog',{name:agent==='claude'?'切换 Claude Provider':'保留上下文切换 Codex 环境'});
-    fireEvent.click(within(dialog).getByRole('button',{name:agent==='claude'?'读取 Provider 模型':'预检连接、登录、模型与项目权限'}));
-    expect(await within(dialog).findByRole('combobox',{name:'目标环境模型'})).toHaveValue(within(dialog).getByRole<HTMLOptionElement>('option',{name:'model-a'}).value);
-    fireEvent.click(within(dialog).getByRole('button',{name:agent==='claude'?'切换 Provider':'复制历史并切换'}));
-    await waitFor(()=>expect(transfer).toHaveBeenCalledWith(target.id,expect.objectContaining({environment_id:nextEnvironment,model:'model-a'})));
-    expect(preflight).toHaveBeenCalledWith(target.id,nextEnvironment,{});
-    await waitFor(()=>expect(dialog).not.toBeInTheDocument());
+    await waitFor(()=>expect(transfer).toHaveBeenCalledWith(target.id,expect.objectContaining({environment_id:nextEnvironment,model:expect.any(String)})));
+    expect(readModels).toHaveBeenCalledWith(target.id,nextEnvironment,expect.any(AbortSignal));
+    expect(screen.queryByRole('dialog',{name:agent==='claude'?'切换 Claude Provider':'保留上下文切换 Codex 环境'})).not.toBeInTheDocument();
     expect(editor).toHaveTextContent('这是保留在子标签页的草稿');
 
     fireEvent.change(screen.getByRole('combobox',{name:'发送模式'}),{target:{value:'batch'}});

@@ -14,6 +14,7 @@ import {readAgentManagement} from '../management-store.js';
 import {findCodexRollout} from '../../prompt-context.js';
 import {checkAccountProject,checkAccountAttachments} from './account-transport.js';
 import {readEngineModelsForEnvironment} from './controls.js';
+import {cachedEngineModelCatalog} from './engine-balance.js';
 import type {ModelPreference} from '../types.js';
 import {agentForSession} from '../index.js';
 import {sessionAgentContext} from '../session.js';
@@ -63,9 +64,10 @@ export async function transferCodexEnvironment(sessionId:string,userId:string,ta
   if(before.thread?.status?.type==='active')throw Error('当前任务仍在执行，请等待本轮结束后切换 Codex 环境');
   if(!before.thread)throw Error('原会话不存在或无法读取，原会话保持不变');
   const sourceTurns=before.thread.historyMode==='paginated'?await turnIds(sourceRequest,native):null;
-  const models=await readEngineModelsForEnvironment(targetId,true);
+  const snapshot=cachedEngineModelCatalog(targetId);
+  const models=snapshot.models.length?snapshot.models:await readEngineModelsForEnvironment(targetId);
   const choice=models.find(m=>m.model===preference.model&&(!preference.provider||m.provider===preference.provider));
-  if(!choice||!choice.efforts.some(e=>e.value===preference.effort))throw Error('目标环境不支持所选模型或推理强度，请重新预检模型列表');
+  if(!choice||!choice.efforts.some(e=>e.value===preference.effort))throw Error('目标环境不支持所选模型或推理强度，请重新读取目标账号模型列表');
   if(preference.service_tier!==undefined&&preference.service_tier!=='default'&&!choice.service_tiers?.some(t=>t.id===preference.service_tier))throw Error('目标模型不支持该服务档位');
   if(target.kind==='account') {
    const connection=environmentConnection(target);

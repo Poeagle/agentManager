@@ -67,8 +67,8 @@ test('model controls use native capabilities and a docked file stays readable wh
     { id: 'account:review', name: 'Review Account', kind: 'account', enabled: true, can_control: true },
    ],
   } }));
-  await page.route(`**/api/sessions/${session.id}/environments/*/preflight`, route => route.fulfill({ json: {
-   ok: true, checks: [{ stage: 'codex_authentication', ok: true, message: '已登录' }],
+  await page.route(`**/api/sessions/${session.id}/environments/*/models`, route => route.fulfill({ json: {
+   state: 'ready', default_model: 'model-a', checked_at: null,
    models: [{ model: 'model-a', name: 'Model A', efforts: [{ value: 'high' }], defaultEffort: 'high' }],
   } }));
   const attachmentPath='/fixture/private/attachments/'+ 'a'.repeat(160)+'/pastes/paste.png';
@@ -90,41 +90,22 @@ test('model controls use native capabilities and a docked file stays readable wh
   broadcastSettings=true;
   await page.getByRole('button',{name:'关闭 Fast 模式'}).click();
   await expect(page.getByRole('button',{name:'开启 Fast 模式'})).toHaveAttribute('aria-pressed','false');
-  await page.getByRole('combobox', { name: '选择 Codex 账号环境' }).selectOption('account:review');
-  const switchDialog = page.getByRole('dialog', { name: '保留上下文切换 Codex 环境' });
-  const preflight = switchDialog.getByRole('button', { name: '预检连接、登录、模型与项目权限' });
-  const cancelSwitch = switchDialog.getByRole('button', { name: '取消', exact: true });
-  const confirmSwitch = switchDialog.getByRole('button', { name: '复制历史并切换' });
-  await expect(confirmSwitch).toBeDisabled();
-  await expectReadableAction(confirmSwitch, 13, 32);
-  await expect.soft(preflight).toBeFocused({ timeout: 1000 });
-  await preflight.click();
-  await expect(confirmSwitch).toBeEnabled();
-  await page.setViewportSize({ width: 360, height: 740 });
-  for (const theme of themes) {
-   await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
-   const preflightStyle = await expectReadableAction(preflight, 13, 32);
-   const cancelStyle = await expectReadableAction(cancelSwitch, 13, 32);
-   const confirmStyle = await expectReadableAction(confirmSwitch, 13, 32);
-   expect.soft(preflightStyle.foreground[2]).toBeGreaterThan(preflightStyle.foreground[0]);
-   expect.soft(confirmStyle.background).not.toEqual(cancelStyle.background);
-  }
-  expect(await switchDialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
-  const cancelBounds = (await cancelSwitch.boundingBox())!;
-  const confirmBounds = (await confirmSwitch.boundingBox())!;
-  expect.soft(cancelBounds.y).toBe(confirmBounds.y);
-  expect.soft(confirmBounds.x - (cancelBounds.x + cancelBounds.width)).toBeGreaterThanOrEqual(8);
-  await page.evaluate(() => { document.documentElement.dataset.theme = 'light'; });
-  await confirmSwitch.click();
-  await expect(switchDialog.getByRole('alert')).toContainText(attachmentPath);
-  const copyDiagnostics=switchDialog.getByRole('button',{name:'复制诊断与命令'});
-  await expect(copyDiagnostics).toBeVisible();
-  expect(await switchDialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
-  await cancelSwitch.click();
-  await expect(switchDialog).toHaveCount(0);
-  await expect(page.getByText(attachmentPath,{exact:false})).toHaveCount(0);
-  await expect(page.getByRole('combobox',{name:'选择 Codex 账号环境'})).toHaveValue('native');
-  await page.setViewportSize({ width: 1280, height: 720 });
+  const selector = page.getByRole('combobox', { name: '选择 Codex 账号环境' });
+  const preflightRequests: string[] = [];
+  page.on('request', request => {
+    if (new URL(request.url()).pathname.endsWith('/preflight')) preflightRequests.push(request.url());
+  });
+  const switchRequest = page.waitForRequest(request => new URL(request.url()).pathname === `/api/sessions/${session.id}/environment`
+    && request.method() === 'POST');
+  await selector.selectOption('account:review');
+  expect((await switchRequest).postDataJSON()).toMatchObject({
+   environment_id:'account:review',model:'model-a',effort:'high',expected_native_id:native,
+  });
+  await expect(page.getByRole('dialog', { name: '保留上下文切换 Codex 环境' })).toHaveCount(0);
+  await expect(page.getByRole('alert').filter({hasText:attachmentPath})).toBeVisible();
+  await expect(page.getByRole('button',{name:'复制诊断与命令'})).toBeVisible();
+  await expect(selector).toHaveValue('native');
+  expect(preflightRequests).toEqual([]);
   const settings=(await (await page.request.get('/api/settings')).json()).settings;
   const warningPolicy={enabled:true,conditions:{operator:'and',conditions:[{type:'context_percent',value:30}]}};
   expect((await page.request.put('/api/settings',{data:{settings:{conversation_send_guard:JSON.stringify(warningPolicy)}}})).ok()).toBe(true);

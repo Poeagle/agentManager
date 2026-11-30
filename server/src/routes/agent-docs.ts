@@ -844,13 +844,14 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
         const { environment_id } = query.data;
         if (environment_id && !environments.some(item => item.id === environment_id && item.enabled && item.can_control))
           return reply.code(403).send({ error: '无权控制目标账号或账号已停用' });
-        const models = environment_id ? (await read(`${path}/${encodeURIComponent(environment_id)}/models`)).models : undefined;
+        const catalog = environment_id ? await read(`${path}/${encodeURIComponent(environment_id)}/models`) : undefined;
         const latest = accessibleOwnedTab(scope.userId, target.id);
         if (!latest || nativeConversationId(latest) !== native || latest.agent_environment_id !== binding)
           return reply.code(409).send({ error: '标签页已切换对话或账号，请重新读取' });
         return { tab_id: target.id, current, native_id: native, can_switch: !!native && canControlTab(scope, latest),
           environments: environments.map(({ id, name, kind, enabled, can_control }) => ({ id, name, kind, enabled, can_control })),
-          ...(models ? { environment_id, models } : {}) };
+          ...(catalog ? { environment_id, models: catalog.models, default_model: catalog.default_model,
+            state: catalog.state, checked_at: catalog.checked_at } : {}) };
       } catch (error) {
         if (error instanceof PlatformApiError && error.statusCode < 500)
           return reply.code(error.statusCode).send({ error: error.message });

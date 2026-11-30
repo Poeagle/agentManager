@@ -96,7 +96,7 @@ def parse_args():
     edit.add_argument("--model-id")
     edit.add_argument("--reasoning-effort")
     edit.add_argument("--service-tier")
-    environments = commands.add_parser("tab-environments", help="List usable Codex environments and optionally read the target model choices")
+    environments = commands.add_parser("tab-environments", help="List usable Codex environments and optionally read the target model snapshot")
     environments.add_argument("tab_id")
     environments.add_argument("--environment-id")
     switch = commands.add_parser("switch-tab-environment", help="Move an idle Codex tab to another authorized environment with its history")
