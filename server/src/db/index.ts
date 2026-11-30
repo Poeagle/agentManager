@@ -65,6 +65,7 @@ function createCurrentSchema(): void {
       agent_id TEXT,
       native_session_id TEXT,
       agent_environment_id TEXT,
+      agent_session_host TEXT,
       terminal_cols INTEGER DEFAULT 120,
       terminal_rows INTEGER DEFAULT 40,
       external_socket TEXT,
@@ -328,6 +329,7 @@ function reconcileAgentIdentity(): void {
   addColumn('sessions','codex_session_id','TEXT');
   addColumn('sessions','claude_session_id','TEXT');
   addColumn('sessions','agent_environment_id','TEXT');
+  addColumn('sessions','agent_session_host','TEXT');
   db.exec(`CREATE TABLE IF NOT EXISTS agent_environments (id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, config TEXT NOT NULL DEFAULT '{}', allowed_user_ids TEXT)`);
   db.exec(`CREATE TABLE IF NOT EXISTS agent_environment_user_access (environment_id TEXT NOT NULL, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, allowed INTEGER NOT NULL CHECK (allowed IN (0,1)), PRIMARY KEY(environment_id,user_id))`);
   addColumn('sessions','agent_id','TEXT');

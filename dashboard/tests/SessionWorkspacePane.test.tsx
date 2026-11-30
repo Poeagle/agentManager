@@ -71,6 +71,21 @@ describe('chat/raw terminal display',()=>{
     await screen.findByText('检查已完成。');expect(screen.queryByRole('button',{name:'原始终端',exact:true})).not.toBeInTheDocument();expect(terminal).not.toHaveBeenCalled();
   });
 
+  it('sends from managed Codex and mounts its terminal only while requested',async()=>{
+    const descriptor=sessionAgent(session);
+    const managed={...session,agent:{...descriptor,sessionHost:'managed' as const,terminal:{...descriptor.terminal!,onDemand:true}}};
+    render(<QueryClientProvider client={client}><SessionWorkspacePane session={managed} userId="u" active renderTerminal={(visible,suspended,ready)=><Raw visible={visible} suspended={suspended} ready={ready}/>} /></QueryClientProvider>);
+    await screen.findByText('检查已完成。');
+    expect(screen.queryByTestId('raw')).not.toBeInTheDocument();
+    typeDraft(screen.getByRole('textbox',{name:'发送给当前 Agent 的消息'}),'直接提交');
+    fireEvent.click(screen.getByRole('button',{name:'发送消息'}));
+    await waitFor(()=>expect(api.agent.sendInput).toHaveBeenCalledOnce());
+    fireEvent.click(screen.getByRole('button',{name:'原始终端',exact:true}));
+    expect(await screen.findByTestId('raw')).toHaveAttribute('data-visible','true');
+    fireEvent.click(screen.getByRole('button',{name:'对话',exact:true}));
+    expect(screen.queryByTestId('raw')).not.toBeInTheDocument();
+  });
+
   it('shows statistics during streaming while keeping completion time until the message finishes',async()=>{
     const sockets:Array<{onmessage:((event:{data:string})=>void)|null}>=[];
     vi.stubGlobal('WebSocket',class{onmessage=null;onclose=null;onerror=null;close=vi.fn();constructor(){sockets.push(this);}});

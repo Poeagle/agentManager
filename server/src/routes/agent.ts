@@ -13,7 +13,7 @@ import {observeAgentConversation} from '../services/agents/host.js';
 import {readModelPreference,saveModelPreference,modelPreferenceSubmittedAt,inPlaceControlUpdate,mergeExecutionSettings} from '../services/agents/model-preferences.js';
 import {agentForSession,agentDescriptors,getAgent} from '../services/agents/index.js';
 import {readAgentModelCatalog} from '../services/agents/model-catalog.js';
-import {sessionAgentContext,readAgentRuntime,presentAgentSession} from '../services/agents/session.js';
+import {sessionAgentContext,sessionAgentHost,readAgentRuntime,presentAgentSession} from '../services/agents/session.js';
 import {nativeConversationId} from '../services/session-identity.js';
 import {rememberConversationInput,linkConversationInputs,boundConversationInputs,rememberInputSource,bindInputSourceMessage} from '../services/conversation-input-links.js';
 import {FastifyPluginAsync} from 'fastify';
@@ -120,7 +120,7 @@ export function validateExecuteRequest(value: unknown): { ok: true; request: Val
 export function getAgentApiContract() {
   return {
     name: 'AgentManager Agent API',
-    version:'3.82.0',
+    version:'3.83.0',
     updatedAt:'2026-12-01',
     scope: 'Supported external automation API for authentication, project discovery and management, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted AgentManager projects, sessions, scheduled tasks, and configured prompt enhancement. This response is the single source of truth used by the dashboard guide and its copyable prompt.',
@@ -263,7 +263,7 @@ export function getAgentApiContract() {
         category: 'Sessions',
         method: 'GET',
         path: '/api/sessions/:id',
-        description: 'Read one session visible to the authenticated user. Optional record_deletion reports pending or failed dashboard deletion. Optional agent_account_label and stop_reason=memory_pressure follow the same rules as the session list.',
+        description: 'Read one session visible to the authenticated user. agent.sessionHost describes the effective host for this session. Optional record_deletion reports pending or failed dashboard deletion. Optional agent_account_label and stop_reason=memory_pressure follow the same rules as the session list.',
         response: { session: 'Session' },
         errors: { 404: 'Session not found or not visible' },
       },
@@ -330,7 +330,7 @@ export function getAgentApiContract() {
         category: 'Sessions',
         method: 'POST',
         path: '/api/sessions',
-        description: 'Create a session in a registered project using a mode and CLI permitted by the authenticated user.',
+        description: 'Create a session in a registered project using a mode and CLI permitted by the authenticated user. Managed conversations start on the server and return once their native thread is ready. Sessions that require a terminal wait for its connection.',
         request: {
           project_id: { type: 'string', required: false, recommended: true, description: 'ID returned by GET /api/projects.' },
           project_path: { type: 'string', required: true, description: 'Must match the registered project path.' },
@@ -341,7 +341,7 @@ export function getAgentApiContract() {
           cli_type: { type:'registered Agent ID', required: false, default: 'claude', description: 'Used by Session mode.' },
           environment_id: { type:'string', required:false, description:'Authorized Codex Engine ID for a new Codex session. If omitted, the default native environment must be authorized.' },
         },
-        response: { ok: 'true', session: 'Created session with optional agent_account_label as in the session list. Use session.id for control endpoints.' },
+        response: { ok: 'true', session: 'Created session with its effective agent.sessionHost, native identity when ready, and optional agent_account_label. A managed host can declare terminal.onDemand for an optional browser client. Use session.id for control endpoints.' },
         errors: { 400: 'Missing required fields', 401: 'Not authenticated', 403: 'Project or requested tool combination is not permitted', 429: 'Active tab/session limit reached' },
       },
       {
@@ -436,11 +436,11 @@ export function getAgentApiContract() {
         category: 'Session control',
         method: 'POST',
         path: '/api/sessions/:id/input',
-        description: 'Submit a follow-up immediately, including while busy or another execute request is waiting. Uses bracketed paste plus Enter, like typing in the dashboard. Does not cancel the current operation, reset output, or wait for an agent reply. Session ownership and project write access are required. Direct input to child Agent tabs is rejected with 403; use an authorized Agent Docs handoff. On a confirmed Codex subscription exhaustion, conversation input may be briefly compacted and delivered on an authorized alternate account in the same tab. Successful switches return guard_action=brief and the resulting native_id.',
+        description: 'Submit a follow-up immediately, including while busy or another execute request is waiting. Terminal sessions support bracketed paste plus Enter. Managed sessions use the native conversation source. Does not cancel the current operation, reset output, or wait for an agent reply. Session ownership and project write access are required. Direct input to child Agent tabs is rejected with 403; use an authorized Agent Docs handoff. On a confirmed Codex subscription exhaustion, conversation input may be briefly compacted and delivered on an authorized alternate account in the same tab. Successful switches return guard_action=brief and the resulting native_id.',
         request: {
           input: {type:'string',required:true,description:'Text, at most 64 KiB; may be empty when attachments are present.'},
           after_current_turn: {type:'boolean',required:false,description:'Use true with conversation source to dispatch through the native queue without falling back to terminal text. A busy target without queue capacity rejects the input.'},
-          source: {type:'string',required:false,description:'Use conversation to submit directly to the bound native engine when available. Codex may reconnect once before dispatch. A lost receipt after dispatch remains unknown without automatic replay.'},
+          source: {type:'string',required:false,description:'Use conversation to submit directly to the bound native engine. Required for managed sessions. Codex may reconnect once before dispatch. A lost receipt after dispatch remains unknown without automatic replay.'},
           client_id: {type:'string',required:false,description:'Client correlation ID for matching the native user-message echo. IDs already reserved by platform submissions are rejected with 409.'},
           expected_environment_id:{type:'string',required:false,description:'Expected Agent environment ID; defaults on existing sessions are native. A changed environment is rejected with 409 submission=rejected.'},
           expected_native_id:{type:'string',required:false,description:'Opaque native conversation ID expected by the caller, including after input-check. A changed or missing binding is rejected before input submission with 409 submission=rejected.'},
@@ -1215,6 +1215,8 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
     try{batch=validateBatch(req.body?.batch,input,attachments);if(batch&&(typeof clientId!=='string'||req.body?.source!=='conversation'))throw Error('Batch requires conversation source and client_id');}
     catch(error){return reply.code(400).send({error:error instanceof Error?error.message:'Invalid batch',submission:'rejected'});}
     const target=getSession(id);
+    if(target&&sessionAgentHost(target)==='managed'&&req.body?.source!=='conversation')
+      return reply.code(409).send({error:'受管会话请使用对话输入 source=conversation',submission:'rejected'});
     const guarded=req.body?.source==='conversation'&&!conversationQuestionReply(input);
     const guardPayload={input,attachments,batch:req.body?.batch??null};
     const guardToken=req.body?.guard_token;
@@ -1322,7 +1324,7 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
           rememberFirstSessionTask(id,conversationQuestionReply(input)?.text??input);
           return native==='queued'?'queued':'submitted';
         }
-        if(switchedAccount||agentForSession(session).descriptor.sessionHost==='managed')
+        if(switchedAccount||sessionAgentHost(session)==='managed')
           throw new AgentSubmissionError('Agent 服务未接受输入，消息尚未提交','rejected');
       }
       if(afterCurrentTurn)throw new AgentSubmissionError('原生队列不可用，消息尚未提交','rejected');
@@ -1387,7 +1389,10 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
     if (!canAccessAgentSession(req.user!.id, id)) {
       return reply.status(404).send({ error: 'Session not found or not running' });
     }
-    if (getSession(id)?.parent_session_id) return reply.code(403).send({error:CHILD_AGENT_INPUT_ERROR});
+    const session=getSession(id);
+    if (session?.parent_session_id) return reply.code(403).send({error:CHILD_AGENT_INPUT_ERROR});
+    if (session&&sessionAgentHost(session)==='managed')
+      return reply.code(409).send({error:'受管会话请使用 /input 的 conversation 来源，并读取对话结果'});
     if (!isSessionActive(id)) {
       return reply.status(404).send({ error: 'Session not found or not running' });
     }
@@ -1944,8 +1949,13 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
 
         switch (msg.type) {
           case 'execute': {
-            if (getSession(id)?.parent_session_id) {
+            const session=getSession(id);
+            if (session?.parent_session_id) {
               socket.send(JSON.stringify({ type: 'execute_result', requestId: msg.requestId, error: CHILD_AGENT_INPUT_ERROR }));
+              return;
+            }
+            if (session&&sessionAgentHost(session)==='managed') {
+              socket.send(JSON.stringify({type:'execute_result',requestId:msg.requestId,error:'受管会话请使用对话输入'}));
               return;
             }
             if (tracker.hasPendingExecute) {

@@ -1,4 +1,4 @@
-import {sessionAgent,agentNativeId,agentSupports} from '../lib/agents';
+import {sessionAgent,agentNativeId,agentHasTerminal,agentSupports} from '../lib/agents';
 import {useEffect,useRef,useState,type ReactNode} from 'react';
 import {createPortal} from 'react-dom';
 import type {Session} from '../lib/api';
@@ -21,7 +21,8 @@ export function SessionWorkspacePane({session,userId,active,renderTerminal,onRes
 }) {
   const queryClient=useQueryClient();
   function terminalReady(){setReady(true);const key=['conversation-controls',session.id],cached=queryClient.getQueryData<ConversationControlsData>(key);if(cached?.loaded&&!cached.can_edit)void queryClient.invalidateQueries({queryKey:key});}
-  const terminalAvailable=!session.parent_session_id&&(session.mode==='terminal'||sessionAgent(session).sessionHost!=='managed');
+  const managed=sessionAgent(session).sessionHost==='managed';
+  const terminalAvailable=!session.parent_session_id&&(session.mode==='terminal'||agentHasTerminal(session));
   const canChat=session.mode!=='terminal'||!!agentNativeId(session);
   const key=`agentmanager-session-view:${userId}:${session.id}`;
   const [view,setView]=useState<'chat'|'terminal'>(()=>{
@@ -62,7 +63,7 @@ export function SessionWorkspacePane({session,userId,active,renderTerminal,onRes
     {switchError && <p role="alert" className="session-pane-warning">{switchError}</p>}
     <div className="session-pane-content">
       <div className="absolute inset-0" style={{visibility:active&&raw?'visible':'hidden',pointerEvents:active&&raw?'auto':'none'}} aria-hidden={!raw}>
-        {terminalAvailable&&(!ended||openedRaw||raw) && renderTerminal(active&&raw,!raw&&ready,terminalReady)}
+        {terminalAvailable&&(managed?raw:!ended||openedRaw||raw) && renderTerminal(active&&raw,!raw&&ready,terminalReady)}
       </div>
       {canChat && <div className="absolute inset-0" style={{display:raw?'none':'block'}}><SessionConversation session={session} userId={userId} projectPath={projectPath} onOpenFile={onOpenFile} active={active&&!raw} onRaw={()=>choose('terminal')} onResume={onResume} onNewConversation={onNewConversation} onClose={onClose} resuming={resuming} resumeFailed={resumeFailed} focusTarget={focusTarget}/></div>}
     </div>

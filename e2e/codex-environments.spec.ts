@@ -1,3 +1,5 @@
+import {createRequire} from 'node:module';
+import {randomUUID} from 'node:crypto';
 import {mkdirSync} from 'node:fs';
 import {join} from 'node:path';
 import {test,expect,request as playwrightRequest} from '@playwright/test';
@@ -214,12 +216,19 @@ test('idle tabs appear in the Provider deletion dialog until removed',async({pag
  const other=await playwrightRequest.newContext({baseURL:`http://127.0.0.1:${process.env.E2E_API_PORT || '43110'}`});
  try{
   expect((await other.post('/api/auth/login',{data:{username:'occupancy-member',password:'test-password'}})).ok()).toBeTruthy();
-  const sessions=[];
-  for(const [request,user] of [[page.request,owner],[other,member]] as const){
-   const {session}=await(await request.post('/api/sessions',{data:{project_id:project.id,project_path:path,mode:'session',cli_type:'codex',environment_id:environment.id,task:'Unstarted occupancy fixture'}})).json();sessions.push(session);
+  // Seed idle records directly. Creating a Codex tab now connects its Engine.
+  const Database=createRequire(import.meta.url)('../server/node_modules/better-sqlite3');
+  const db=new Database(join(process.cwd(),'.test-data/e2e/agentmanager.db'));
+  const sessions=[{id:randomUUID()},{id:randomUUID()}];
+  try {
+   const insert=db.prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,agent_environment_id,created_by_user_id) VALUES(?,?,'Unstarted occupancy fixture','pending','session','codex',?,?)");
+   insert.run(sessions[0].id,project.id,environment.id,owner.id);
+   insert.run(sessions[1].id,project.id,environment.id,member.id);
+  } finally {db.close();}
+  for(const [request,user,index] of [[page.request,owner,0],[other,member,1]] as const){
+   const session=sessions[index];
    await request.put('/api/user-state/'+encodeURIComponent('project:'+project.id),{data:{value:{terminalInstances:[{id:session.id,label:'Tab '+user.username}],activeTerminalId:session.id}}});
   }
-  // Do not attach a terminal: deterministic fixtures never launch a real CLI.
   expect((await page.request.put(providerPath,{data:{connection}})).status()).toBe(409);
   expect((await page.request.delete('/api/sessions/'+sessions[0].id)).ok()).toBeTruthy();
   expect((await other.delete('/api/sessions/'+sessions[1].id)).ok()).toBeTruthy();

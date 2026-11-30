@@ -37,6 +37,7 @@ export interface AgentDescriptor {
   terminal?: {
     composer: boolean;
     repaintOnResize: boolean;
+    onDemand?: boolean;
   };
   sessionHost: "terminal" | "managed";
   id: AgentId;
@@ -282,6 +283,7 @@ export interface AgentManagementPort {
 export interface AgentSession {
   mode?: string | null;
   agent_environment_id?: string | null;
+  agent_session_host?: AgentDescriptor["sessionHost"] | null;
   id?: string;
   agent_id?: string | null;
   cli_type?: string | null;
@@ -811,6 +813,7 @@ export interface AgentLifecyclePort {
 }
 export interface AgentTerminalProfile {home:string;readOnlyPaths:string[]}
 export interface AgentLaunchPlan {
+  sessionHost?: AgentDescriptor["sessionHost"];
   /** Durable public message identity for the first submitted input, when known. */
   initialMessageId?: string;
   /** Thin terminal clients use a separate HOME and only their authorized transport paths. */
@@ -845,6 +848,10 @@ export interface AgentLaunchPort {
   collaborationEnvironmentId?(session: AgentSession): string;
   collaborationOptions?(userId: string, projectId: string, includeQuota: boolean, environmentId: string): Promise<AgentCollaborationEnvironment[]>;
   validateCollaborationLaunch?(userId: string, projectId: string, selection: AgentCollaborationSelection): Promise<{preference?: ModelPreference; error?: string}>;
+  /** Environments that support starting a conversation without attaching a terminal. */
+  managedAvailable?(session: AgentSession): boolean;
+  /** Optional terminal client for an already managed conversation. */
+  prepareTerminal?(context: AgentContext): Promise<AgentLaunchPlan>;
   /** Fresh launch preserves a platform-generated UUID for its first user message. */
   supportsInitialClientId?: boolean;
   prepare(

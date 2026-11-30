@@ -10,6 +10,7 @@ vi.mock('child_process',async original=>{
  return {...actual,fork:vi.fn(()=>{const worker:any=new EventEmitter();worker.connected=true;worker.exitCode=null;worker.signalCode=null;worker.kill=vi.fn(()=>{worker.connected=false;worker.exitCode=0;queueMicrotask(()=>worker.emit('exit',0));});worker.send=vi.fn((message:any)=>{if(message.type==='spawn')queueMicrotask(()=>worker.emit('message',{type:'ready',pid:90000001}));if(message.type==='kill')worker.kill();});queueMicrotask(()=>worker.emit('message',{type:'worker-ready'}));return worker;})};
 });
 import {fork} from 'child_process';
+import {EventEmitter} from 'node:events';
 import {appendFileSync,existsSync,mkdirSync,readFileSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import Fastify from 'fastify';
@@ -26,10 +27,10 @@ import type {AgentStreamFrame} from '../src/services/agents/events.js';
 import {getDb} from '../src/db/index.js';
 import {config} from '../src/config.js';
 import {createTestDatabase} from './helpers/database.js';
-import {newSessionConversation,getSession,killSession,compactSessionConversation,purgeSessionRecord,reloadCodexSessionById} from '../src/services/session-manager.js';
+import {newSessionConversation,getSession,killSession,compactSessionConversation,purgeSessionRecord,reloadCodexSessionById,isSessionActive,openManagedTerminal,attachTerminal} from '../src/services/session-manager.js';
 import {prepareFreshCodexConversation,releaseCodexConversation,compactCodexConversation} from '../src/services/agents/codex/actions.js';
 import {prepareCodexReload} from '../src/services/agents/codex/version.js';
-import {readConversationControls,validateModelPreference} from '../src/services/agents/codex/controls.js';
+import {prepareCodexModelRecovery,readConversationControls,validateModelPreference} from '../src/services/agents/codex/controls.js';
 import {getAgent} from '../src/services/agents/index.js';
 import {sessionAgentContext,sessionPlatformTools} from '../src/services/agents/session.js';
 import {readTabUsageIntervals, updateSessionFacts} from '../src/services/session-statistics.js';
@@ -151,6 +152,23 @@ describe('fresh conversation in the same tab',()=>{
    await app.close();
    vi.restoreAllMocks();
   }
+ });
+ it('opens and closes the optional terminal without stopping the managed thread',async()=>{
+  const adapter=getAgent('codex');
+  const terminal=vi.spyOn(adapter.launch,'prepareTerminal').mockImplementation(async context=>({nativeId:context.nativeId!,streamSocket:'/fake'}));
+  const observe=vi.spyOn(adapter.stream,'observe').mockReturnValue(Object.assign(()=>{}, {respond:()=>{}}));
+  try {
+    expect((await newSessionConversation('new-test')).ok).toBe(true);
+    expect(fork).not.toHaveBeenCalled();
+    expect(await openManagedTerminal('new-test','fixture',120,40)).toBe(true);
+    const socket=Object.assign(new EventEmitter(),{readyState:1,send:vi.fn(),close:vi.fn()});
+    expect(attachTerminal('new-test',socket as any,{skipReplay:true})).toBe(true);
+    socket.emit('close');
+    const worker=vi.mocked(fork).mock.results[0].value as any;
+    expect(worker.kill).toHaveBeenCalled();
+    expect(isSessionActive('new-test')).toBe(true);
+    expect(getSession('new-test')).toMatchObject({codex_session_id:defaultFresh,status:'running',pid:null,agent:{sessionHost:'managed'}});
+  } finally {terminal.mockRestore();observe.mockRestore();}
  });
  it('rejects a stale native identity before touching the current conversation',async()=>{
   const result=await newSessionConversation('new-test',undefined,undefined,'replaced-native');
@@ -334,9 +352,8 @@ describe('fresh conversation in the same tab',()=>{
     .toMatchObject({text:'已完成焦点回归。',next_offset:null});
    expect(await historyTool({action:'search',regex:'['})).toMatchObject({isError:true,structuredContent:{status_code:422}});
    expect(releaseCodexConversation).toHaveBeenCalledWith(native);
-   const worker=vi.mocked(fork).mock.results[0].value as any;
-   expect(worker.send).toHaveBeenCalledWith(expect.objectContaining({resumeSessionId:defaultFresh}));
-   expect(fork).toHaveBeenCalledTimes(1);
+   expect(getSession('new-test')).toMatchObject({pid:null,agent:{sessionHost:'managed'}});
+   expect(fork).not.toHaveBeenCalled();
   }finally{releaseUsage();await app.close();preserve.mockRestore();}
  });
  it('purges the original Claude log after the managed replacement is ready',async()=>{
@@ -443,6 +460,7 @@ describe('fresh conversation in the same tab',()=>{
   }finally{reader.mockRestore();}
  });
  it('restores the original thread, file and attachments if the replacement worker fails',async()=>{
+  vi.stubEnv('AGENTMANAGER_CODEX_STREAM_SOCKET','');
   writeFileSync(rollout(native),'{}\n');
   vi.mocked(fork).mockImplementationOnce(()=>{throw Error('worker failed');});
   expect((await newSessionConversation('new-test')).ok).toBe(false);
@@ -505,7 +523,7 @@ describe('fresh conversation in the same tab',()=>{
   try{expect((await newSessionConversation('new-test',{model:'fixture-model',effort:'high'})).ok).toBe(true);expect(readConversationControls).toHaveBeenCalledOnce();}
   finally{lifecycle.supportsFreshModel=previous;}
  });
- it('serializes new and compact requests before affecting runtimes',async()=>{let release!:(v:string)=>void,entered!:()=>void;const ready=new Promise<void>(r=>entered=r);vi.mocked(prepareCodexReload).mockImplementationOnce(()=>new Promise(r=>{release=r;entered();}));const first=newSessionConversation('new-test');await ready;expect((await newSessionConversation('new-test')).ok).toBe(false);expect((await compactSessionConversation('new-test')).ok).toBe(false);release('0.166.0');expect((await first).ok).toBe(true);expect(fork).toHaveBeenCalledTimes(1);});
+ it('serializes new and compact requests before affecting runtimes',async()=>{let release!:(v:string)=>void,entered!:()=>void;const ready=new Promise<void>(r=>entered=r);vi.mocked(prepareCodexReload).mockImplementationOnce(()=>new Promise(r=>{release=r;entered();}));const first=newSessionConversation('new-test');await ready;expect((await newSessionConversation('new-test')).ok).toBe(false);expect((await compactSessionConversation('new-test')).ok).toBe(false);release('0.166.0');expect((await first).ok).toBe(true);expect(fork).not.toHaveBeenCalled();});
  it('compacts through the native action without creating or replacing a thread',async()=>{expect((await compactSessionConversation('new-test')).ok).toBe(true);expect(compactCodexConversation).toHaveBeenCalledWith(native);expect(fork).not.toHaveBeenCalled();expect(getSession('new-test')?.codex_session_id).toBe(native);});
 });
 
@@ -520,7 +538,7 @@ describe('environment replacement lifecycle',()=>{
   expect(prepareFreshCodexConversation).not.toHaveBeenCalled();
  });
  it('restores source environment, native identity and attachments when target activation fails',async()=>{
-  target();vi.mocked(fork).mockImplementationOnce(()=>{throw Error('target worker unavailable');});
+  target();vi.mocked(prepareCodexModelRecovery).mockRejectedValueOnce(Error('target engine unavailable'));
   const result=await newSessionConversation('new-test',undefined,{environmentId:'account:fixture',prepare:async()=>fresh});expect(result.ok).toBe(false);
   expect(getSession('new-test')).toMatchObject({agent_environment_id:null,codex_session_id:native,status:'running'});
   expect(getDb().prepare('SELECT session_id FROM conversation_attachments').all()).toEqual([{session_id:'new-test'}]);
@@ -580,7 +598,7 @@ it('restores the source binding and discards the target if target startup fails'
  const adapter=getAgent('codex'),runtime=vi.spyOn(adapter.runtime,'read').mockResolvedValue({state:'idle'} as any);
  const prepare=vi.spyOn(adapter.lifecycle,'prepareFreshInEnvironment').mockResolvedValue('019ff001-4444-7444-8444-444444444444');
  const discard=vi.spyOn(adapter.lifecycle,'discardFresh').mockResolvedValue();
- vi.mocked(fork).mockImplementationOnce(()=>{throw Error('target startup failed');});
+ vi.mocked(prepareCodexModelRecovery).mockRejectedValueOnce(Error('target startup failed'));
  try{
   const result=await newSessionConversation('new-test',undefined,undefined,native,'account:rollback');
   expect(result.ok).toBe(false);expect(discard).toHaveBeenCalledOnce();

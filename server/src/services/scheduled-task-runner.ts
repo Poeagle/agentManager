@@ -14,7 +14,7 @@ import {rememberConversationInput,rememberInputSource,bindInputSourceMessage,lin
 import {decorateConversationAttachments} from './conversation-attachments.js';
 import {readConversation} from './conversation-reader.js';
 import {prepareBriefSend} from '../shared/conversation-brief.js';
-import {readAgentRuntime,sessionAgentContext} from './agents/session.js';
+import {readAgentRuntime,sessionAgentHost,sessionAgentContext} from './agents/session.js';
 import {AgentQueueOccupiedError,AgentQuotaExhaustedError,AgentSubmissionError} from './agents/submission.js';
 import {withTerminalInput} from './agents/terminal-input.js';
 import {matchesQuotaHandoff,switchExhaustedConversation} from './conversation-quota-handoff.js';
@@ -469,12 +469,12 @@ async function sendToExistingSession(task: ScheduledTaskRow, sessionId:string): 
         discardScheduledInput(session.id,clientId);
         throw new ScheduledTargetBusyError('目标会话的队列当前不可用，本次未发送');
       }
-      if(adapter.descriptor.sessionHost==='managed'){
+      if(sessionAgentHost(current,adapter)==='managed'){
         discardScheduledInput(session.id,clientId);
         throw new TargetUnavailableError('目标 Agent 未接受提示词');
       }
     }
-    if(adapter.descriptor.sessionHost==='managed'){
+    if(sessionAgentHost(current,adapter)==='managed'){
       discardScheduledInput(session.id,clientId);
       throw new TargetUnavailableError('此 Agent 不支持关联定时输入');
     }

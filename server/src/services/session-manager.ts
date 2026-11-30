@@ -3,7 +3,7 @@ import {userInfo as hostUserInfo} from 'os';
 import {isManagedAgentActive,attachManagedAgent,detachManagedAgent} from './agents/host.js';
 import {storeAgentNativeId} from './agents/identity-store.js';
 import {agentForSession,getAgent,agentDescriptors} from './agents/index.js';
-import {sessionAgentContext, sessionPlatformTools,presentAgentSession,canReplaceAgentConversation} from './agents/session.js';
+import {sessionAgentHost,sessionAgentContext, sessionPlatformTools,presentAgentSession,canReplaceAgentConversation} from './agents/session.js';
 import {runtimeNames} from './runtime-namespace.js';
 import {fork,execFile,execFileSync,spawn,type ChildProcess} from 'child_process';
 import {promisify} from 'util';
@@ -162,6 +162,7 @@ function pushSystemEvent(text: string): void {
 
 export interface Session {
   agent_environment_id?: string | null;
+  agent_session_host?: 'terminal' | 'managed' | null;
   id: string;
   project_id: string | null;
   task: string;
@@ -184,6 +185,7 @@ export interface Session {
 }
 
 interface ActiveSession {
+  auxiliary?: boolean;
   worker: ChildProcess;
   businessReady: boolean;
   lifecycleReady: Promise<void>;
@@ -1263,8 +1265,8 @@ const dashboardActivityBroadcasters = new WeakMap<object, (at: number) => void>(
  * The worker runs in a separate process, isolating all blocking PTY/tmux
  * operations from the main Fastify event loop.
  */
-function wireWorker(sessionId: string, worker: ChildProcess, projectPath?: string, preSpawnFiles?: Set<string>): ActiveSession {
-  const tracker = getOrCreateTracker(sessionId);
+function wireWorker(sessionId: string, worker: ChildProcess, projectPath?: string, preSpawnFiles?: Set<string>, auxiliary = false): ActiveSession {
+  const tracker = auxiliary ? null : getOrCreateTracker(sessionId);
   let readySettled = false;
   let resolveReadyPromise!: () => void;
   let rejectReadyPromise!: (error: Error) => void;
@@ -1291,14 +1293,14 @@ function wireWorker(sessionId: string, worker: ChildProcess, projectPath?: strin
   );
   readyTimeout.unref();
 
-  if (projectPath) {
+  if (projectPath && tracker) {
     tracker.setProjectPath(projectPath, preSpawnFiles);
   }
 
   // Broadcast live process-state changes to the dashboard stream so session tabs
   // can show real-time signal lights (busy / waiting / idle). Wire once per
   // tracker instance (getOrCreateTracker may return an existing one on reconnect).
-  if (!broadcastWiredTrackers.has(tracker)) {
+  if (tracker && !broadcastWiredTrackers.has(tracker)) {
     broadcastWiredTrackers.add(tracker);
     let projectId: string | null | undefined; // undefined = not yet resolved
     let lastActivityBroadcastAt = 0;
@@ -1355,7 +1357,7 @@ function wireWorker(sessionId: string, worker: ChildProcess, projectPath?: strin
   } catch { /* fresh session */ }
 
   const active: ActiveSession = {
-    worker,
+    worker, auxiliary,
     businessReady: false,
     lifecycleReady,
     resolveLifecycleReady,
@@ -1379,7 +1381,7 @@ function wireWorker(sessionId: string, worker: ChildProcess, projectPath?: strin
 
   const identityContext=sessionAgentContext({...getSession(sessionId)!,project_path:projectPath});
   const identityPort=agentForSession(identityContext.session).identity;
-  identityPort.watchTerminal?.(identityContext,preSpawnFiles);
+  if (!auxiliary) identityPort.watchTerminal?.(identityContext,preSpawnFiles);
 
   // Handle IPC messages from the worker
   worker.on('message', (msg: any) => {
@@ -1392,7 +1394,7 @@ function wireWorker(sessionId: string, worker: ChildProcess, projectPath?: strin
         // supplies durable replay. Direct/dtach output performs both jobs.
         if (msg.persist !== false) {
           active.seq++;
-          queuePtyInsert(sessionId, active.seq, msg.data);
+          if (!auxiliary) queuePtyInsert(sessionId, active.seq, msg.data);
 
           // Maintain replay buffer (last ~200KB) for instant replay without tmux capture-pane
           active.replayBuffer.push(msg.data);
@@ -1403,7 +1405,7 @@ function wireWorker(sessionId: string, worker: ChildProcess, projectPath?: strin
           }
         }
 
-        if (msg.track) {
+        if (msg.track && tracker) {
           tracker.onData(msg.data);
           dashboardActivityBroadcasters.get(tracker)?.(tracker.state.lastActivity);
           identityPort.captureTerminal?.(identityContext);
@@ -1428,6 +1430,11 @@ function wireWorker(sessionId: string, worker: ChildProcess, projectPath?: strin
       }
 
       case 'ready': {
+        if (auxiliary) {
+          active.businessReady = true;
+          active.resolveLifecycleReady();
+          break;
+        }
         // Worker has spawned the PTY
         const db = getDb();
         const result = db.prepare(`
@@ -1452,6 +1459,10 @@ function wireWorker(sessionId: string, worker: ChildProcess, projectPath?: strin
 
       case 'exit': {
         active.rejectLifecycleReady(new Error('PTY exited before ready'));
+        if (auxiliary) {
+          closeAuxiliaryTerminal(sessionId, active);
+          break;
+        }
         flushWebSocketOutput(sessionId, active);
         // Capture a final-screen snapshot BEFORE deleting the replay data, so
         // this session can be reopened later and restored to how it looked when
@@ -1519,6 +1530,10 @@ function wireWorker(sessionId: string, worker: ChildProcess, projectPath?: strin
   worker.on('exit', async (code, _signal) => {
     active.rejectLifecycleReady(new Error(`PTY worker exited before ready (${code ?? -1})`));
     if (activeSessions.get(sessionId) === active) {
+      if (auxiliary) {
+        closeAuxiliaryTerminal(sessionId, active);
+        return;
+      }
       // Worker died unexpectedly — clean up
       if (pendingInserts.has(sessionId)) {
         flushPtyInserts();
@@ -1643,6 +1658,10 @@ async function spawnSessionUnlocked(sessionId: string, projectPath: string, task
     ...await sessionPlatformTools(session)});
   const canPreserveInitialIdentity=!!initialClientId&&!!adapter.input.supportsInitialClientIdentity;
   const launch=await adapter.launch.prepare(context,task,shared?.instructions,false,canPreserveInitialIdentity?initialClientId:undefined),streamSocket=launch.streamSocket;
+  if (cancelledSessionLifecycles.has(sessionId)) {
+    if (launch.nativeId) await adapter.lifecycle.discardFresh?.({...context,nativeId:launch.nativeId}).catch(()=>{});
+    throw Error('会话启动已取消');
+  }
   const boundInitialMessageId=launch.initialMessageId??(canPreserveInitialIdentity?adapter.input.messageId?.(initialClientId):undefined);
   if(initialClientId&&boundInitialMessageId){
     const links=await import('./conversation-input-links.js');
@@ -1651,9 +1670,12 @@ async function spawnSessionUnlocked(sessionId: string, projectPath: string, task
   }
   if(launch.nativeId)storeAgentNativeId({...context.session,id:sessionId},launch.nativeId);
   const preSpawnFiles=launch.preSpawnFiles;
-  if(adapter.descriptor.sessionHost==='managed'){
+  if(launch.sessionHost==='managed'||sessionAgentHost(session,adapter)==='managed'){
     if(!launch.nativeId)throw Error('Agent service did not return a native identity');
-    attachManagedAgent(getSession(sessionId)!);insertEvent({session_id:sessionId,type:'session_start',data:{task,projectPath,cliType}});return;
+    if (launch.sessionHost) getDb().prepare('UPDATE sessions SET agent_session_host=? WHERE id=?').run(launch.sessionHost,sessionId);
+    attachManagedAgent(getSession(sessionId)!);
+    insertEvent({session_id:sessionId,project_id:session.project_id??undefined,type:'session_start',data:{task,projectPath,cliType}});
+    return;
   }
 
   const worker = await forkWorker();
@@ -1902,6 +1924,7 @@ export function attachTerminal(sessionId: string, ws: WebSocket, options?: { ski
     active.subscribers.add(ws);
     ws.on('close', () => {
       active.subscribers.delete(ws);
+      if (active.auxiliary && !active.subscribers.size) closeAuxiliaryTerminal(sessionId,active);
     });
   }
 
@@ -1999,7 +2022,7 @@ export async function sendReplay(sessionId: string, ws: WebSocket, preferCapture
 
   // When tmux is available and capture is preferred (e.g. after resize),
   // use capture-pane for a pixel-perfect rendering at the current dimensions.
-  if (preferCapture && config.useTmux) {
+  if (preferCapture && config.useTmux && !active.auxiliary) {
     // Invalidate stale capture cache so we get a fresh capture at new dimensions
     captureCache.delete(captureCacheKey(sessionId, captureMode));
     tlog(`[REPLAY] ${sessionId}: preferCapture — using tmux capture-pane`);
@@ -2024,7 +2047,7 @@ export async function sendReplay(sessionId: string, ws: WebSocket, preferCapture
 
   // Fallback: tmux capture-pane (only needed right after reconnect before
   // pipe-pane data arrives — typically fast at that point)
-  await requestCapture(sessionId, ws, captureMode).catch(() => {});
+  if (!active.auxiliary) await requestCapture(sessionId, ws, captureMode).catch(() => {});
 }
 
 /** Convert a tmux pane snapshot into an xterm-safe, geometry-preserving stream. */
@@ -2212,7 +2235,7 @@ export function resizeSession(sessionId: string, cols: number, rows: number): bo
 
   // Store resize event in the PTY output stream
   active.seq++;
-  queuePtyInsert(sessionId, active.seq, `${RESIZE_MARKER}${cols},${rows}`);
+  if(!active.auxiliary) queuePtyInsert(sessionId, active.seq, `${RESIZE_MARKER}${cols},${rows}`);
 
   // Persist last known dimensions
   try {
@@ -2282,6 +2305,63 @@ function killPidTree(pid: number): void {
   }, 3000);
 }
 
+function closeAuxiliaryTerminal(sessionId:string, active:ActiveSession) {
+  if (activeSessions.get(sessionId)!==active) return;
+  activeSessions.delete(sessionId);
+  clearWebSocketOutput(active);
+  removeTracker(sessionId);
+  active.rejectLifecycleReady(Error('原始终端已关闭'));
+  for (const socket of active.subscribers) {
+    try { socket.close(1000,'Terminal detached'); } catch { /* Already disconnected. */ }
+  }
+  active.subscribers.clear();
+  if (active.worker.connected) {
+    try { active.worker.send({type:'kill'}); } catch { /* Worker may already have exited. */ }
+  }
+}
+
+export function openManagedTerminal(sessionId:string, userId:string, cols:number, rows:number):Promise<boolean> {
+  if (activeSessions.get(sessionId)?.businessReady) return Promise.resolve(true);
+  if (sessionLifecyclePromises.has(sessionId))
+    return waitForSessionLifecycle(sessionId).then(()=>!!activeSessions.get(sessionId)?.businessReady);
+  return runSessionLifecycle(sessionId,async()=>{
+    if (activeSessions.get(sessionId)?.businessReady) return true;
+    const session=getSession(sessionId);
+    if (!session || sessionAgentHost(session)!=='managed' || !isManagedAgentActive(sessionId)) return false;
+    const adapter=agentForSession(session);
+    if (!adapter.launch.prepareTerminal) return false;
+    const context=sessionAgentContext(session,{actorUserId:userId});
+    const plan=await adapter.launch.prepareTerminal(context);
+    const thread=plan.nativeId;
+    if (!thread||thread!==context.nativeId||!plan.streamSocket||!context.projectPath) return false;
+    const worker=await forkWorker();
+    rejectCancelledLifecycle(sessionId,worker);
+    const current=getSession(sessionId);
+    if (!current||nativeConversationId(current)!==thread||current.agent_environment_id!==session.agent_environment_id||!isManagedAgentActive(sessionId)) {
+      worker.kill('SIGTERM');
+      return false;
+    }
+    const active=wireWorker(sessionId,worker,context.projectPath,undefined,true);
+    active.cols=cols;active.rows=rows;active.cliType=adapter.descriptor.id;
+    try {
+      const cliType=adapter.descriptor.id;
+      const sessionCommand=projectCliCommand('session_'+cliType+'_command',cliType,context.projectPath,plan.streamSocket);
+      const agentCommand=adapter.commands.build({task:'',direct:false,command:sessionCommand,resumeId:thread,streamSocket:plan.streamSocket});
+      worker.send({type:'spawn',sessionId,projectPath:context.projectPath,task:'',mode:'session',cols,rows,useTmux:false,useDtach:false,
+        cliType,sessionCommand,agentCommand,streamSocket:plan.streamSocket,terminalProfile:plan.terminalProfile,
+        ...workerSandboxPolicy(session.created_by_user_id)});
+      await active.lifecycleReady;
+      // A caller can leave before connecting to the worker; bound that idle lifetime.
+      const idle=setTimeout(()=>{if(!active.subscribers.size)closeAuxiliaryTerminal(sessionId,active);},5000);
+      idle.unref();
+      return true;
+    } catch(error) {
+      closeAuxiliaryTerminal(sessionId,active);
+      throw error;
+    }
+  },()=>false);
+}
+
 const stoppingWorkers = new Map<string, ChildProcess>();
 
 export async function killSession(sessionId: string, options?:{preserveLifecycle?:boolean; ifIdle?:()=>boolean}): Promise<boolean> {
@@ -2293,6 +2373,9 @@ export async function killSession(sessionId: string, options?:{preserveLifecycle
     const active = activeSessions.get(sessionId);
     if (!active?.businessReady || active.externalSocket || sessionLifecyclePromises.has(sessionId) || !options.ifIdle()) return false;
   }
+  const managed=sessionAgentHost(session)==='managed';
+  const terminal=activeSessions.get(sessionId);
+  if (managed&&terminal?.auxiliary) closeAuxiliaryTerminal(sessionId,terminal);
   // Ended sessions may retain an identity whose native runtime is gone.
   // Their local cleanup must not depend on contacting that old runtime.
   if(!options?.ifIdle && nativeConversationId(session) && (sessionStatusMayHaveProcess(session.status) || activeSessions.has(sessionId) || isManagedAgentActive(sessionId))) {
@@ -2316,6 +2399,10 @@ export async function killSession(sessionId: string, options?:{preserveLifecycle
     cancelledSessionLifecycles.add(sessionId);
   }
   if (!active) notifySessionLifecycleListeners(sessionId, false);
+  if (managed) {
+    markSessionCancelledIfProcessBearing(sessionId);
+    return true;
+  }
 
   // 1. Notify all subscribers of termination
   for (const ws of active?.subscribers ?? []) {
@@ -2550,7 +2637,7 @@ export async function cleanupStaleRunningSessions(): Promise<void> {
   // the server died. Ingest those durable files before deciding which stale
   // sessions are resumable.
   for(const descriptor of agentDescriptors())getAgent(descriptor.id).identity.recover?.();
-  for(const session of db.prepare("SELECT * FROM sessions WHERE status IN ('running','detached')").all() as Session[]){const adapter=adapterForKnownSession(session);if(adapter?.descriptor.sessionHost==='managed'&&nativeConversationId(session))try{attachManagedAgent(session);}catch{/* Persisted identity remains available for explicit reconnect. */}}
+  for(const session of db.prepare("SELECT * FROM sessions WHERE status IN ('running','detached')").all() as Session[]){const adapter=adapterForKnownSession(session);if(adapter&&sessionAgentHost(session,adapter)==='managed'&&nativeConversationId(session))try{attachManagedAgent(session);}catch{/* Persisted identity remains available for explicit reconnect. */}}
 
   if (config.useDtach || config.useTmux) {
     const stale = db.prepare(`
@@ -2559,7 +2646,7 @@ export async function cleanupStaleRunningSessions(): Promise<void> {
       WHERE s.status IN ('running', 'pending', 'launching', 'detached')
       OR (s.status = 'failed' AND (s.completed_at IS NULL OR s.completed_at > datetime('now', '-1 hour')))
     `).all() as Array<Session & { project_path: string | null }>;
-    const terminals=stale.filter(session=>adapterForKnownSession(session)?.descriptor.sessionHost==='terminal');
+    const terminals=stale.filter(session=>{const adapter=adapterForKnownSession(session);return adapter&&sessionAgentHost(session,adapter)==='terminal';});
 
     if (stale.length === 0) { tlog(`[CLEANUP] no stale sessions, done in ${Date.now() - t0}ms`); return; }
 
@@ -2610,7 +2697,7 @@ export async function cleanupStaleRunningSessions(): Promise<void> {
       SELECT * FROM sessions WHERE status IN ('running', 'pending', 'launching', 'detached')
     `).all() as Session[];
 
-    const terminals=stale.filter(session=>adapterForKnownSession(session)?.descriptor.sessionHost==='terminal');
+    const terminals=stale.filter(session=>{const adapter=adapterForKnownSession(session);return adapter&&sessionAgentHost(session,adapter)==='terminal';});
     for (const { id, pid } of terminals) {
       if (pid) killOrphanedProcess(pid, id);
     }
@@ -2797,6 +2884,7 @@ async function resumeCrashedSessionUnlocked(staleSession: Session, projectPath: 
     // An explicit reload stops the old worker before preparing the new launch.
     ...await sessionPlatformTools({...staleSession,status:'launching'})});
   const launch=await adapter.launch.prepare(context,'',shared?.instructions,true),streamSocket=launch.streamSocket;
+  if (cancelledSessionLifecycles.has(sessionId)) throw Error('会话恢复已取消');
   const task = staleSession.task;
 
   // Per-session circuit breaker: don't resume sessions that keep crashing.
@@ -2817,8 +2905,9 @@ async function resumeCrashedSessionUnlocked(staleSession: Session, projectPath: 
 
   console.log(`  Recovering crashed session ${sessionId} (${sessionCliType} conversation ${nativeSessionId}, attempt ${resumeCount + 1}/${MAX_SESSION_RESUMES})`);
 
-  if (adapter.descriptor.sessionHost === 'managed') {
+  if (launch.sessionHost==='managed'||sessionAgentHost(staleSession,adapter)==='managed') {
     if (launch.nativeId && launch.nativeId !== nativeSessionId) throw Error('Agent resume changed the native identity');
+    if (launch.sessionHost) getDb().prepare('UPDATE sessions SET agent_session_host=? WHERE id=?').run(launch.sessionHost,sessionId);
     attachManagedAgent(getSession(sessionId)!);
     insertEvent({ session_id: sessionId, project_id: staleSession.project_id ?? undefined, type: 'session_resume', data: {
       task, projectPath, cliType: sessionCliType, nativeSessionId, via: 'native-resume',
@@ -2964,13 +3053,14 @@ export function reloadAgentSessionById(sessionId:string,options:{idleOnly?:boole
       if(options.idleOnly&&(await adapter.runtime.read(context)).state!=='idle'){recordReload('failed');return {ok:false,error:'会话仍在执行或等待交互，已保留当前任务，请完成后再接入实时输出'};}
       await captureTabConversationMemory(context);
       if(cancelledSessionLifecycles.has(sessionId))throw Error('重载已取消');
-      const worker=activeSessions.get(sessionId)?.worker;
+      const terminalHosted=sessionAgentHost(session,adapter)==='terminal';
+      const worker=terminalHosted?activeSessions.get(sessionId)?.worker:undefined;
       let exited=!worker||worker.exitCode!==null||worker.signalCode!==null;
       const onExit=()=>{exited=true;};worker?.once('exit',onExit);
       try {
         await killSession(sessionId,{preserveLifecycle:true});
         const deadline=Date.now()+7000;
-        while(true) {
+        while(terminalHosted) {
           const tmuxAlive=config.useTmux?await tmuxExistsAsync(sessionId):false;
           const dtachAlive=config.useDtach?await dtachExistsAsync(sessionId):false;
           if(exited&&!tmuxAlive&&!dtachAlive)break;
@@ -3086,10 +3176,11 @@ export function newSessionConversation(sessionId:string,preference?:import('./ag
       history=snapshotConversation(sessionId);
       // This row is the rollback source until the replacement is ready.
       sessionLifecyclePromises.set(history,sessionLifecyclePromises.get(sessionId)!);
-      const worker=activeSessions.get(sessionId)?.worker;
+      const terminalHosted=sessionAgentHost(session,adapter)==='terminal';
+      const worker=terminalHosted?activeSessions.get(sessionId)?.worker:undefined;
       await killSession(sessionId,{preserveLifecycle:true});
       const deadline=Date.now()+7000;
-      while((worker&&worker.exitCode===null&&worker.signalCode===null)||(config.useTmux&&await tmuxExistsAsync(sessionId))||(config.useDtach&&await dtachExistsAsync(sessionId))) {
+      while(terminalHosted&&((worker&&worker.exitCode===null&&worker.signalCode===null)||(config.useTmux&&await tmuxExistsAsync(sessionId))||(config.useDtach&&await dtachExistsAsync(sessionId)))) {
         if(Date.now()>=deadline)throw Error('原终端尚未完全退出，请稍后重试');
         await new Promise(resolve=>setTimeout(resolve,100));
       }
@@ -3191,7 +3282,7 @@ export function newSessionConversation(sessionId:string,preference?:import('./ag
  */
 export function recoverSessionOnAttach(sessionId: string): Promise<boolean> {
   if (sessionRecordDeletionState(sessionId) === 'pending') return Promise.resolve(false);
-  const remote=getSession(sessionId);if(remote&&['running','detached'].includes(remote.status)&&agentForSession(remote).descriptor.sessionHost==='managed'&&nativeConversationId(remote)){attachManagedAgent(remote);return Promise.resolve(true);}
+  const remote=getSession(sessionId);if(remote&&['running','detached'].includes(remote.status)&&sessionAgentHost(remote)==='managed'&&nativeConversationId(remote)){attachManagedAgent(remote);return Promise.resolve(true);}
   if (isSessionActive(sessionId)) return Promise.resolve(true);
   const existing = sessionRecoveryPromises.get(sessionId);
   if (existing) return existing;

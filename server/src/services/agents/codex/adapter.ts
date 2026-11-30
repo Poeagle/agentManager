@@ -18,7 +18,7 @@ import { parseCodexMessage, codexRecordLimitWithCompaction, codexQuestionCall,co
 import { subscribeCodexRuntimeSignals } from './runtime-signals.js';
 import { shellSingleQuote } from '../shell.js';
 import { codexCommand, codexPermissions, codexResources } from './commands.js';
-import { capabilities, requireNative, type AgentAdapter } from '../types.js';
+import { capabilities, requireNative, type AgentAdapter, type AgentContext, type AgentSession, type AgentLaunchPlan } from '../types.js';
 import {ensureCodexTerminalBridge} from './terminal-bridge.js';
 import {codexCollaborationOptions,validateCodexCollaborationLaunch} from './collaboration.js';
 import {codexManagement} from './management.js';
@@ -107,8 +107,9 @@ export const codexAdapter: AgentAdapter = {
             };
             const submit = () => inCodexThread(threadId, async () =>
                 stream.submitStreamingCodexInput(threadId, text, clientId, attachments, confirmReconnect, options?.afterCurrentTurn, options?.immediate, await sessionPlatformSkills(session)));
-            let result = process.env.AGENTMANAGER_CODEX_STREAM_SOCKET ? await submit() : false;
-            if (!result && !options?.afterCurrentTurn && session.id && await manager.ensureCodexConversationStreaming(session.id))
+            const managed = session.agent_session_host === 'managed';
+            let result = managed || session.agent_environment_id || process.env.AGENTMANAGER_CODEX_STREAM_SOCKET ? await submit() : false;
+            if (!result && !managed && !options?.afterCurrentTurn && session.id && await manager.ensureCodexConversationStreaming(session.id))
                 result = await submit();
             return result;
         },
@@ -128,7 +129,11 @@ export const codexAdapter: AgentAdapter = {
         supportsFreshModel: true,
         bind: async (context, nativeId) => { if (context.session.id)
             (await import('./identity.js')).persistCodexBinding(context.session.id, nativeId); },
-        preflight: async (context) => context.nativeId?inCodexThread(context.nativeId,async()=>(await import('./version.js')).prepareCodexReload(!!context.sharedAccess && !!currentCodexEngine().socket)):(await import('./version.js')).prepareCodexReload(!!context.sharedAccess && !!currentCodexEngine().socket),
+        preflight: async (context) => {
+            const {prepareCodexReload}=await import('./version.js');
+            const prepare=()=>prepareCodexReload(!!context.sharedAccess&&!!currentCodexEngine().socket,canManageCodexSession(context.session));
+            return context.nativeId?inCodexThread(context.nativeId,prepare):prepare();
+        },
         compact: async (context) => inCodexThread(requireNative(context),async()=>(await import('./actions.js')).compactCodexConversation(requireNative(context))),
         prepareFresh: async (context, instructions, preference) => inCodexThread(requireNative(context),async()=>(await import('./actions.js')).prepareFreshCodexConversation(requireNative(context), context.projectPath!, instructions,preference,undefined,context.platformToolEnvironment,context.platformToolInstructions,context.platformSkillInstructions)),
         prepareFreshInEnvironment: async (context, environmentId, instructions, preference) => {
@@ -141,10 +146,10 @@ export const codexAdapter: AgentAdapter = {
         discardFresh: async context => inCodexThread(requireNative(context),async()=>{await (await import('./stream.js')).withCodexConnection(request=>request('thread/archive',{threadId:requireNative(context)}));}),
         stopTurn: async (context, turnId) => inCodexThread(requireNative(context),async()=>{if(!currentCodexEngine().socket)throw Object.assign(Error('此会话未连接支持停止的原生服务'),{statusCode:409});return (await import('./stream.js')).stopStreamingCodexTurn(requireNative(context),turnId);}),
         release: async (context) => inCodexThread(requireNative(context),async()=>(await import('./actions.js')).releaseCodexConversation(requireNative(context))),
-        interrupt: async (context) => { if (context.nativeId && process.env.AGENTMANAGER_CODEX_STREAM_SOCKET)
+        interrupt: async (context) => { if (context.nativeId && (context.session.agent_session_host==='managed'||context.session.agent_environment_id||process.env.AGENTMANAGER_CODEX_STREAM_SOCKET))
             await inCodexThread(context.nativeId,async()=>(await import('./stream.js')).interruptStreamingCodexThread(context.nativeId!)); },
     },
-    launch: { supportsPlatformTools:true, platformSkillDiscovery:'catalog', collaborationEnvironmentId:sessionEnvironmentId, collaborationOptions:codexCollaborationOptions, validateCollaborationLaunch:validateCodexCollaborationLaunch, supportsInitialClientId:true, prepare: async (context, task, instructions, resume, initialClientId) => {
+    launch: { supportsPlatformTools:true, platformSkillDiscovery:'catalog', collaborationEnvironmentId:sessionEnvironmentId, collaborationOptions:codexCollaborationOptions, validateCollaborationLaunch:validateCodexCollaborationLaunch, supportsInitialClientId:true, managedAvailable:canManageCodexSession, prepareTerminal:prepareCodexTerminal, prepare: async (context, task, instructions, resume, initialClientId) => {
             assertSessionEnvironment(context.session);
             const owner=context.session.created_by_user_id;
             if(context.session.agent_environment_id&&owner&&canControlEnvironment(context.session.agent_environment_id,owner))context={...context,sharedAccess:true};
@@ -159,45 +164,67 @@ export const codexAdapter: AgentAdapter = {
     management: codexManagement({ launchCommand: 'codex --dangerously-bypass-approvals-and-sandbox', terminal: { composer: true, repaintOnResize: true }, sessionHost: 'terminal', id: 'codex', label: 'Codex', presentation: { icon: 'codex', order: 20, color: '#60a5fa' }, capabilities: capabilities(['history', 'runtime', 'input', 'cancelQueuedInput', 'stream', 'controls', 'serviceTier', 'model', 'effort', 'compact', 'newConversation', 'reload', 'interrupt', 'stopTurn', 'questions', 'usage', 'statistics', 'retry', 'launch', 'resume', 'attachments', 'sharedResources', 'quota']) }),
 
 };
-async function prepareCodexLaunch(context:import('../types.js').AgentContext,task:string,instructions:string|undefined,resume?:boolean,initialClientId?:string) {
-            const streamSocket = context.sharedAccess ? (resume&&context.nativeId?(await engineForThread(context.nativeId)).socket:currentCodexEngine().socket)||null : null;
-            if(initialClientId && !resume && !streamSocket)throw Error('当前 Codex 环境无法关联定时消息，请先启用原生会话连接');
-            const terminalSocket=streamSocket?await ensureCodexTerminalBridge(streamSocket):null;
-            const module = await import('./stream.js');
-            let nativeId = resume ? context.nativeId || undefined : undefined;
-            if (streamSocket) {
-                if(resume && nativeId) try {await inCodexThread(nativeId,async()=>{
-                    const controls=await import('./controls.js');
-                    const preference=context.session.created_by_user_id&&context.session.id?controls.readModelPreference(context.session.created_by_user_id,context.session.id):null;
-                    await controls.prepareCodexModelRecovery(nativeId!,preference,context.platformToolEnvironment);
-                    if(instructions)await module.configureStreamingSharedResources(nativeId!,instructions,context.platformToolInstructions);
-                    if (context.platformSkillInstructions)
-                        await module.configureStreamingPlatformSkills(nativeId!, context.platformSkillInstructions);
-                });} catch(error){
-                    if(error instanceof Error&&/already has an active writer/i.test(error.message)){
-                        let name='当前 Engine';try{name=(await import('./environments.js')).getCodexEnvironment(context.session.agent_environment_id||'native').name;}catch{/* Retain a useful error if configuration is unavailable. */}
-                        throw Error(`会话绑定的 Engine（${name}）无法恢复：原生会话已被其他 Codex 进程占用。请回到原会话继续，或先在原位置停止该会话后重试。`);
-                    }
-                    throw error;
-                }
-                else if (!resume) {
-                    const preference=context.session.created_by_user_id&&context.session.id?(await import('./controls.js')).readModelPreference(context.session.created_by_user_id,context.session.id):null;
-                    nativeId = await module.createStreamingCodexThread(context.projectPath!, task, instructions, preference,initialClientId,context.platformToolEnvironment,context.platformToolInstructions,context.platformSkillInstructions);
-                }
-            }
-            if (!streamSocket && !resume && context.session.created_by_user_id && context.session.id && (await import('./controls.js')).readModelPreference(context.session.created_by_user_id,context.session.id)) throw Error('所选模型无法在当前 Engine 启动');
-            let terminalProfile:import('../types.js').AgentTerminalProfile|undefined;
-            if(context.session.agent_environment_id&&terminalSocket){
-                const tag=createHash('sha256').update(JSON.stringify([config.dbPath,context.session.created_by_user_id,context.session.agent_environment_id])).digest('hex').slice(0,16);
-                const home=join(tmpdir(),`octo-client-${process.getuid?.()??'user'}-${tag}`);
-                mkdirSync(home,{recursive:true,mode:0o700});const info=lstatSync(home);
-                if(!info.isDirectory()||info.isSymbolicLink()||process.getuid&&info.uid!==process.getuid())throw Error('账号终端客户端目录不可用');chmodSync(home,0o700);mkdirSync(join(home,'.codex'),{recursive:true,mode:0o700});
-                try{writeFileSync(join(home,'.zshrc'),'',{flag:'wx',mode:0o600});}catch(error){if((error as NodeJS.ErrnoException).code!=='EEXIST')throw error;}
-                terminalProfile={home,readOnlyPaths:[dirname(terminalSocket)]};
-            }
-            const manager = await import('../../session-manager.js');
-            const terminalInstructions = !streamSocket && context.platformSkillInstructions
-                ? await (await import('../session.js')).sessionPlatformSkills(context.session, true) : undefined;
-            return { nativeId,terminalProfile, terminalInstructions, freshMode: 'resume' as const, streamSocket:terminalSocket, bindingPath: context.session.id ? manager.codexBindingPath(context.session.id) : undefined };
+function canManageCodexSession(session:AgentSession):boolean {
+    if (session.mode==='terminal') return false;
+    const environment=sessionEnvironmentId(session);
+    if (environment==='native'&&!currentCodexEngine().socket) return false;
+    return !session.created_by_user_id || canControlEnvironment(environment,session.created_by_user_id);
+}
 
+async function prepareCodexLaunch(context:AgentContext,task:string,instructions:string|undefined,resume?:boolean,initialClientId?:string):Promise<AgentLaunchPlan> {
+    const {session}=context;
+    const managed=canManageCodexSession(session)&&!!currentCodexEngine().socket;
+    if (!managed && session.agent_session_host==='managed') throw Error('Codex 原生会话服务暂不可用');
+    if (managed) {
+        const stream=await import('./stream.js');
+        const controls=await import('./controls.js');
+        const preference=session.created_by_user_id&&session.id?controls.readModelPreference(session.created_by_user_id,session.id):null;
+        if (!resume) {
+            const nativeId=await stream.createStreamingCodexThread(context.projectPath!,task,instructions,preference,initialClientId,
+                context.platformToolEnvironment,context.platformToolInstructions,context.platformSkillInstructions);
+            return {nativeId,sessionHost:'managed'};
+        }
+        const nativeId=requireNative(context);
+        // Reconfigure the saved thread on its own engine before publishing readiness.
+        try {
+            await inCodexThread(nativeId,async()=>{
+                await controls.prepareCodexModelRecovery(nativeId,preference,context.platformToolEnvironment);
+                if (instructions) await stream.configureStreamingSharedResources(nativeId,instructions,context.platformToolInstructions);
+                if (context.platformSkillInstructions) await stream.configureStreamingPlatformSkills(nativeId,context.platformSkillInstructions);
+            });
+        } catch (error) {
+            if (!(error instanceof Error && /already has an active writer/i.test(error.message))) throw error;
+            let engine='当前 Engine';
+            try {engine=getCodexEnvironment(sessionEnvironmentId(session)).name;} catch { /* Keep an actionable error. */ }
+            throw Error('会话绑定的 Engine（'+engine+'）无法恢复：原生会话已被其他 Codex 进程占用。请回到原会话继续，或先在原位置停止该会话后重试。');
+        }
+        return {nativeId,sessionHost:'managed'};
+    }
+    if (initialClientId && !resume) throw Error('当前 Codex 环境无法关联定时消息，请先启用原生会话连接');
+    if (!resume && session.created_by_user_id && session.id && (await import('./controls.js')).readModelPreference(session.created_by_user_id,session.id))
+        throw Error('所选模型无法在当前 Engine 启动');
+    const terminalInstructions=context.platformSkillInstructions ? await (await import('../session.js')).sessionPlatformSkills(session,true) : undefined;
+    return {nativeId:resume?context.nativeId??undefined:undefined,terminalInstructions,freshMode:'resume',streamSocket:null,
+        bindingPath:session.id?codexBindingFile(session.id):undefined};
+}
+
+async function prepareCodexTerminal(context:AgentContext):Promise<AgentLaunchPlan> {
+    const {session}=context;
+    const nativeId=requireNative(context);
+    const actor=context.actorUserId||session.created_by_user_id;
+    assertSessionEnvironment(session,actor??undefined);
+    if (actor&&!canControlEnvironment(sessionEnvironmentId(session),actor)) throw Error('无权打开此账号的原始终端');
+    const engine=await engineForThread(nativeId);
+    if (!engine.socket) throw Error('Codex 原生会话服务暂不可用');
+    const streamSocket=await ensureCodexTerminalBridge(engine.socket);
+    if (!streamSocket) throw Error('无法连接原始终端');
+    // Isolate the terminal client from local Codex settings and credentials.
+    const tag=createHash('sha256').update(JSON.stringify([config.dbPath,session.created_by_user_id,sessionEnvironmentId(session)])).digest('hex').slice(0,16);
+    const home=join(tmpdir(),`octo-client-${process.getuid?.()??'user'}-${tag}`);
+    mkdirSync(home,{recursive:true,mode:0o700});
+    const info=lstatSync(home);
+    if(!info.isDirectory()||info.isSymbolicLink()||process.getuid&&info.uid!==process.getuid())throw Error('账号终端客户端目录不可用');
+    chmodSync(home,0o700);mkdirSync(join(home,'.codex'),{recursive:true,mode:0o700});
+    try{writeFileSync(join(home,'.zshrc'),'',{flag:'wx',mode:0o600});}catch(error){if((error as NodeJS.ErrnoException).code!=='EEXIST')throw error;}
+    return {nativeId,streamSocket,terminalProfile:{home,readOnlyPaths:[dirname(streamSocket)]}};
 }

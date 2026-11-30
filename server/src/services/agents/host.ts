@@ -1,5 +1,5 @@
 import {agentForSession} from './index.js';
-import {sessionAgentContext} from './session.js';
+import {sessionAgentContext,sessionAgentHost} from './session.js';
 import {getDb} from '../../db/index.js';
 import {broadcastEphemeral} from '../event-store.js';
 import type {AgentSession,AgentConnection} from './types.js';
@@ -11,7 +11,7 @@ export function isManagedAgentActive(id:string){return hosts.has(id);}
  * stream hub owns connection fan-out and replay for browsers and monitors. */
 export function attachManagedAgent(session:AgentSession&{id:string}):void {
  const adapter=agentForSession(session),context=sessionAgentContext(session);
- if(adapter.descriptor.sessionHost!=='managed'||!context.nativeId)throw Error('Agent service identity is unavailable');
+ if(sessionAgentHost(session,adapter)!=='managed'||!context.nativeId)throw Error('Agent service identity is unavailable');
  const current=hosts.get(session.id);if(current?.nativeId===context.nativeId&&current.agentId===adapter.descriptor.id)return;
  detachManagedAgent(session.id);
  let closed=false,reading=false,again=false,timer:ReturnType<typeof setTimeout>|undefined,last='',scheduled='';
@@ -29,11 +29,11 @@ export function attachManagedAgent(session:AgentSession&{id:string}):void {
  const connection=adapter.stream.observe({...context,streamFormat:'state'},notify);
  const stop=Object.assign(()=>{closed=true;clearTimeout(timer);connection();},{respond:connection.respond});
  hosts.set(session.id,{agentId:adapter.descriptor.id,nativeId:context.nativeId,stop});
- try{getDb().prepare("UPDATE sessions SET status='running',pid=NULL,completed_at=NULL,exit_code=NULL,updated_at=datetime('now') WHERE id=?").run(session.id);}catch(error){detachManagedAgent(session.id);throw error;}
+ try{getDb().prepare("UPDATE sessions SET status='running',pid=NULL,started_at=COALESCE(started_at,datetime('now')),completed_at=NULL,exit_code=NULL,updated_at=datetime('now') WHERE id=?").run(session.id);}catch(error){detachManagedAgent(session.id);throw error;}
  void publish();
 }
 export function observeAgentConversation(session:AgentSession&{id:string},emit:(frame:AgentStreamFrame)=>void,onFailure?:Parameters<import('./types.js').AgentStreamPort['observe']>[2],format:'incremental'|'snapshot'='snapshot'):AgentConnection{
- const adapter=agentForSession(session);if(adapter.descriptor.sessionHost==='managed')attachManagedAgent(session);
+ const adapter=agentForSession(session);if(sessionAgentHost(session,adapter)==='managed')attachManagedAgent(session);
  return adapter.stream.observe({...sessionAgentContext(session),streamFormat:format},emit,onFailure);
 }
 export function detachManagedAgent(id:string){const host=hosts.get(id);if(!host)return;hosts.delete(id);host.stop();}

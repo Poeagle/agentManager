@@ -1,7 +1,7 @@
 import { getDb } from '../db/index.js';
 import { getSetting } from '../routes/settings.js';
 import { agentForSession } from './agents/index.js';
-import { readAgentRuntime, sessionAgentContext } from './agents/session.js';
+import { readAgentRuntime, sessionAgentHost, sessionAgentContext } from './agents/session.js';
 import { nativeConversationId } from './session-identity.js';
 import { insertEvent } from './event-store.js';
 import { MEMORY_REAPER_DEFAULTS, memoryCleanupSettingError } from './memory-session-reaper-config.js';
@@ -36,7 +36,7 @@ function idleCandidates(idleMs: number) {
     if (lastActivity === null) return [];
     try {
       const { descriptor } = agentForSession(session);
-      return descriptor.sessionHost === 'terminal' && descriptor.capabilities.resume && nativeConversationId(session)
+      return sessionAgentHost(session) === 'terminal' && descriptor.capabilities.resume && nativeConversationId(session)
         ? [{ session, lastActivity }] : [];
     } catch { return []; }
   }).sort((a, b) => a.lastActivity - b.lastActivity || a.session.id.localeCompare(b.session.id));

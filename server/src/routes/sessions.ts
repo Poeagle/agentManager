@@ -738,8 +738,15 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
       ? getAgent(cliType).environment?.storageId?.(environmentId)||environmentId
       : undefined;
     if(storedEnvironmentId)getDb().prepare('UPDATE sessions SET agent_environment_id=? WHERE id=?').run(storedEnvironmentId,session.id);
-    if(getAgent(cliType).descriptor.sessionHost==='managed')await sessionManager.spawnSession(session.id,canonicalProjectPath,initialTask,120,40,cliType,client_id);
-    else registerPendingSpawn(session.id, { projectPath: canonicalProjectPath, task: initialTask, mode: 'session', projectId: resolvedProjectId, cliType });
+    const adapter=getAgent(cliType);
+    const pending=sessionManager.getSession(session.id)!;
+    if(adapter.descriptor.sessionHost==='managed'||adapter.launch.managedAvailable?.(pending)){
+      try { await sessionManager.spawnSession(session.id,canonicalProjectPath,initialTask,120,40,cliType,client_id); }
+      catch (error) {
+        getDb().prepare("UPDATE sessions SET status='failed',completed_at=datetime('now'),updated_at=datetime('now') WHERE id=? AND status='pending'").run(session.id);
+        return reply.code(409).send({error:error instanceof Error?error.message:'会话启动失败'});
+      }
+    } else registerPendingSpawn(session.id, { projectPath: canonicalProjectPath, task: initialTask, mode: 'session', projectId: resolvedProjectId, cliType });
 
     const created = sessionManager.getSession(session.id);
     if (!created || !canUseSessionEnvironment(created, req.user!.id)) return {ok:true,session:created};

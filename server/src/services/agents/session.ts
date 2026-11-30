@@ -65,7 +65,21 @@ export async function sessionPlatformTools(session: AgentSession): Promise<Parti
     };
 }
 
-export function presentAgentSession(session: AgentSession) { const adapter = agentForSession(session); return { agent: adapter.descriptor, agent_id: adapter.descriptor.id, native_session_id: session.native_session_id ?? adapter.identity.read(session) }; }
+export function sessionAgentHost(session: AgentSession, adapter = agentForSession(session)): 'terminal' | 'managed' {
+    return session.mode === 'terminal' ? 'terminal' : session.agent_session_host ?? adapter.descriptor.sessionHost;
+}
+
+export function presentAgentSession(session: AgentSession) {
+    const adapter = agentForSession(session);
+    const host = sessionAgentHost(session, adapter);
+    const descriptor = adapter.descriptor;
+    const onDemand = host === 'managed' && descriptor.terminal && adapter.launch.prepareTerminal;
+    const agent = host === descriptor.sessionHost && !onDemand ? descriptor : {
+        ...descriptor, sessionHost: host,
+        ...(onDemand && descriptor.terminal ? { terminal: { ...descriptor.terminal, onDemand: true } } : {}),
+    };
+    return { agent, agent_id: agent.id, native_session_id: session.native_session_id ?? adapter.identity.read(session) };
+}
 export function sessionAccountLabels() {
     const labels = new Map<string, string | undefined>();
     // Callers authorize access to the session environment before reading its name.

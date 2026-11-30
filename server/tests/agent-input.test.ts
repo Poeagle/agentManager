@@ -189,6 +189,18 @@ describe('immediate session input',()=>{
     const result=await app.inject({method:'POST',url:'/api/sessions/own/input',headers:{cookie},payload:{input:'能否再详细一下',source:'conversation'}});
     expect(result.statusCode).toBe(202);expect(submit.mock.calls[0].slice(0,5)).toEqual(['019ff001-8888-7888-8888-888888888888','能否再详细一下',undefined,[],expect.any(Function)]);expect(manager.writeToSession).not.toHaveBeenCalled();
   });
+  it('uses native input for a managed Codex tab and rejects the raw transport',async()=>{
+    vi.stubEnv('AGENTMANAGER_CODEX_STREAM_SOCKET','/tmp/test-preview.sock');
+    getDb().prepare("UPDATE sessions SET mode='session',agent_session_host='managed',codex_session_id='019ff001-8888-7888-8888-888888888888' WHERE id='own'").run();
+    const native=vi.spyOn(conversation,'submitStreamingCodexInput').mockResolvedValue(true);
+    const raw=await app.inject({method:'POST',url:'/api/sessions/own/input',headers:{cookie},payload:{input:'managed send'}});
+    expect(raw.statusCode).toBe(409);
+    expect((await app.inject({method:'POST',url:'/api/sessions/own/execute',headers:{cookie},payload:{input:'managed send'}})).statusCode).toBe(409);
+    const response=await app.inject({method:'POST',url:'/api/sessions/own/input',headers:{cookie},payload:{input:'managed send',source:'conversation'}});
+    expect(response.statusCode).toBe(202);
+    expect(native).toHaveBeenCalledOnce();
+    expect(manager.writeToSession).not.toHaveBeenCalled();
+  });
   it.each(['unchanged', 'before reconnect', 'during reconnect'] as const)('handles a first brief send disconnect on the selected account (binding: %s)', async (binding) => {
     const db = getDb();
     const nativeId = '019ff001-2525-7888-8888-888888888888';

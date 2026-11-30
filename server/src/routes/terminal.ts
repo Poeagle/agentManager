@@ -1,7 +1,8 @@
-import {watchSessionEnvironment} from '../services/agents/environment-access.js';
-import {getAgent} from '../services/agents/index.js';
+import {canControlEnvironment,watchSessionEnvironment} from '../services/agents/environment-access.js';
+import {sessionAgentHost} from '../services/agents/session.js';
+import {agentForSession,getAgent} from '../services/agents/index.js';
 import {FastifyPluginAsync} from 'fastify';
-import {attachTerminal,writeToSession,resizeSession,reconnectSession,getPendingSpawn,consumePendingSpawn,spawnSession,spawnTerminal,spawnAdopt,sendReplay,sendIncrementalReplay,terminalGeometryMatches,recoverSessionOnAttach,getSession,isSessionActive,isValidTerminalDimensions,subscribeSessionLifecycle,waitForSessionLifecycle,} from '../services/session-manager.js';
+import {attachTerminal,writeToSession,resizeSession,reconnectSession,getPendingSpawn,consumePendingSpawn,spawnSession,spawnTerminal,spawnAdopt,sendReplay,sendIncrementalReplay,terminalGeometryMatches,recoverSessionOnAttach,openManagedTerminal,getSession,isSessionActive,isValidTerminalDimensions,subscribeSessionLifecycle,waitForSessionLifecycle,} from '../services/session-manager.js';
 import {getDb} from '../db/index.js';
 import {managedTabTransport,userCanUseSessionTool} from '../auth.js';
 import {registerRequestConnection} from '../services/user-connections.js';
@@ -240,6 +241,17 @@ export const terminalRoutes: FastifyPluginAsync = async (app) => {
       return;
     }
 
+    const session=getSession(sessionId)!;
+    const managed=sessionAgentHost(session)==='managed';
+    if (managed) {
+      const adapter=agentForSession(session);
+      if (!adapter.launch.prepareTerminal || session.parent_session_id ||
+          !canControlEnvironment(session.agent_environment_id||'native',req.user.id,adapter.descriptor.id)) {
+        protocolError(socket,'此会话无可用的原始终端',1008);
+        return;
+      }
+    }
+
     if(getSession(sessionId)?.cli_type==='codex'){const stopEnvironmentWatch=watchSessionEnvironment(sessionId,req.user.id,()=>socket.close(1008,'Codex environment access changed'));socket.once('close',stopEnvironmentWatch);}
     const delegate = managedTabTransport(req);
     const isPassive = req.query.passive === '1';
@@ -313,7 +325,7 @@ export const terminalRoutes: FastifyPluginAsync = async (app) => {
         sendJson(socket, { type: 'ready', sessionId, passive: true });
       }).catch((err) => {
         if (!socketIsOpen(socket)) return;
-        markSpawnFailed(sessionId);
+        if (!managed) markSpawnFailed(sessionId);
         protocolError(socket, err instanceof Error ? err.message : 'Session not found or not running', 1011);
       });
       return;
@@ -328,7 +340,9 @@ export const terminalRoutes: FastifyPluginAsync = async (app) => {
       if (attachPromise) return attachPromise;
       attachPromise = (async () => {
         const info = consumePendingSpawn(sessionId);
-        if (info) {
+        if (managed) {
+          if (!await openManagedTerminal(sessionId,req.user!.id,cols,rows)) throw Error('原始终端暂不可用');
+        } else if (info) {
           if (info.mode === 'adopt' && info.socketPath) {
             await spawnAdopt(sessionId, info.socketPath, info.projectPath, info.task, cols, rows);
           } else if (info.mode === 'terminal') {
@@ -388,7 +402,7 @@ export const terminalRoutes: FastifyPluginAsync = async (app) => {
         return true;
       })().catch((err) => {
         pendingInputs.clear();
-        markSpawnFailed(sessionId);
+        if (!managed) markSpawnFailed(sessionId);
         if (socketIsOpen(socket)) {
           protocolError(socket, err instanceof Error ? err.message : 'Failed to attach terminal', 1011);
         }

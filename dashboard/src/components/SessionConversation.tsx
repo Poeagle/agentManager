@@ -10,7 +10,7 @@ import {
   applyConversationPatches,
   type ConversationPatch,
 } from "../lib/conversation-stream";
-import { sessionAgent, agentNativeId, agentSupports, type AgentDescriptor } from "../lib/agents";
+import { sessionAgent, agentNativeId, agentHasTerminal, agentSupports, type AgentDescriptor } from "../lib/agents";
 import { isSessionEnded } from '../lib/session-signal-model';
 import { AgentIcon } from "./AgentIcon";
 import {
@@ -2626,7 +2626,7 @@ export function SessionConversation({
         onQuote={active&&canEditDraft&&!questionActive&&!sending?setDraftQuote:undefined}
         onQuoteJump={jumpToQuote}
         onRaw={onRaw}
-        allowRaw={!childAgent && sessionAgent(session).sessionHost !== "managed"}
+        allowRaw={!childAgent && agentHasTerminal(session)}
       />
     );
   const currentMetadata=metadata?.summary.native_id===(agentNativeId(session)??page?.native_id)?metadata:null;
@@ -2875,7 +2875,7 @@ export function SessionConversation({
                     {page?.available
                       ? "还没有对话记录。"
                       : "尚未读取到绑定的原生对话记录。"}
-                    {!childAgent && sessionAgent(session).sessionHost !== "managed" && (
+                    {!childAgent && agentHasTerminal(session) && (
                       <button onClick={onRaw}>查看原始终端</button>
                     )}
                   </p>

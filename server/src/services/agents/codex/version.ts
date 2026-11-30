@@ -14,15 +14,16 @@ export async function installedCodexVersion(force=false):Promise<string> {
 }
 /** Preflight before stopping anything. A tab reload must never restart the
  * shared engine or claim a client reconnect upgraded an old engine. */
-export async function prepareCodexReload(shared:boolean) {
-  const installed=await installedCodexVersion(true);
-  if(shared&&currentCodexEngine().socket) {
+export async function prepareCodexReload(shared:boolean, managed=false) {
+  const installed=managed?null:await installedCodexVersion(true);
+  if(managed||shared&&currentCodexEngine().socket) {
     const engine=await withCodexConnection(async(request,server)=>{await request('config/read',{});return codexVersion(server.userAgent);});
     if(!engine)throw Error('无法确认 Codex 服务版本，原会话已保留，请稍后重试');
+    if(managed)return engine;
     // A successful native handshake/read permits reconnecting this client.
     // Version differences describe deployment state, not a reason to restart
     // an engine that owns other active tasks. Actual protocol failures abort
     // this preflight before the terminal is touched.
   }
-  return installed;
+  return installed!;
 }

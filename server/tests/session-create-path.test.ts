@@ -2,6 +2,7 @@ import { getAgent } from '../src/services/agents/index.js';
 import { installPlatformApiRegistry } from '../src/services/platform-ai/api-registry.js';
 import { buildAgentDocsApiSearch } from '../src/services/agent-docs-api-search.js';
 import * as agentSession from '../src/services/agents/session.js';
+import * as codexStream from '../src/services/agents/codex/stream.js';
 import * as previews from '../src/services/conversation-preview.js';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { mkdirSync } from 'fs';
@@ -14,6 +15,7 @@ import { consumePendingSpawn } from '../src/services/session-manager.js';
 import * as sessionManager from '../src/services/session-manager.js';
 import { createTestDatabase } from './helpers/database.js';
 import { createClaudeProvider, nativeClaudeProviderState, updateNativeClaudeProvider } from '../src/services/agents/claude/providers.js';
+import * as accountTransport from '../src/services/agents/codex/account-transport.js';
 import { saveCodexEnvironment } from '../src/services/agents/codex/environments.js';
 
 describe('session creation project identity', () => {
@@ -45,6 +47,25 @@ describe('session creation project identity', () => {
     await app.close();
     cleanup();
     vi.restoreAllMocks();
+  });
+
+  it('returns an App Server Codex conversation ready before any terminal connects', async () => {
+    vi.stubEnv('AGENTMANAGER_CODEX_STREAM_SOCKET', '/tmp/codex-managed-test.sock');
+    const nativeId = '019ff001-1111-7111-8111-111111111111';
+    const create = vi.spyOn(codexStream, 'createStreamingCodexThread').mockResolvedValue(nativeId);
+    const adapter = getAgent('codex');
+    vi.spyOn(adapter.stream, 'observe').mockReturnValue(Object.assign(() => {}, {respond() { return false; }}));
+    vi.spyOn(adapter.runtime, 'read').mockResolvedValue({state:'idle',source:'fixture',session_id:nativeId} as any);
+    try {
+      const response = await app.inject({method:'POST', url:'/api/sessions', headers:{cookie},
+        payload:{project_id:'project-1',project_path:projectPath,mode:'session',cli_type:'codex'}});
+      expect(response.statusCode).toBe(200);
+      const {session} = response.json();
+      expect(session).toMatchObject({status:'running',pid:null,native_session_id:nativeId,agent:{sessionHost:'managed'}});
+      expect(sessionManager.getPendingSpawn(session.id)).toBeUndefined();
+      expect(sessionManager.isSessionActive(session.id)).toBe(true);
+      expect(create).toHaveBeenCalledOnce();
+    } finally { vi.unstubAllEnvs(); }
   });
 
   it('keeps empty and healthy records visible when one native runtime is unavailable',async()=>{
@@ -225,6 +246,10 @@ describe('session creation project identity', () => {
     const codex = await saveCodexEnvironment({
       name: 'Review account', connection: { username: 'review', port: 22 }, allowed_user_ids: [adminId],
     });
+    vi.spyOn(accountTransport,'ensureAccountTransport').mockResolvedValue({socket:'/tmp/codex-managed-account.sock',home:projectPath});
+    vi.spyOn(codexStream,'createStreamingCodexThread').mockResolvedValue('019ff001-2222-7222-8222-222222222222');
+    vi.spyOn(getAgent('codex').stream,'observe').mockReturnValue(Object.assign(()=>{}, {respond() { return false; }}));
+    vi.spyOn(getAgent('codex').runtime,'read').mockResolvedValue({state:'idle'} as any);
     createClaudeProvider({ id: 'fixture', name: 'Claude Gateway', apiKey: 'fixture-token',
       fields: { baseUrl: 'https://fixture.example', models: ['fixture-model'] } });
     const created = await app.inject({ method: 'POST', url: '/api/sessions', headers: { cookie }, payload: {
@@ -232,7 +257,7 @@ describe('session creation project identity', () => {
     } });
     expect(created.statusCode).toBe(200);
     expect(created.json().session).toHaveProperty('agent_account_label', 'Review account');
-    consumePendingSpawn(created.json().session.id);
+    expect(sessionManager.getPendingSpawn(created.json().session.id)).toBeUndefined();
     const insert = getDb().prepare(`
       INSERT INTO sessions (id, project_id, task, status, mode, cli_type, agent_environment_id, created_by_user_id)
       VALUES (?, 'project-1', 'Review', 'completed', ?, ?, ?, ?)

@@ -74,7 +74,7 @@ export async function deleteCodexEnvironment(id:string):Promise<void>{
 /** Restore the shared terminal endpoint for each active Codex environment.
  * This lets existing clients reconnect even before a browser opens the tab. */
 export async function restoreActiveTerminalTransports():Promise<void> {
- const rows=getDb().prepare("SELECT DISTINCT COALESCE(agent_environment_id,'native') AS id FROM sessions WHERE cli_type='codex' AND status IN ('running','detached') LIMIT 100").all() as {id:string}[];
+ const rows=getDb().prepare("SELECT DISTINCT COALESCE(agent_environment_id,'native') AS id FROM sessions WHERE cli_type='codex' AND agent_session_host IS NOT 'managed' AND status IN ('running','detached') LIMIT 100").all() as {id:string}[];
  const {ensureCodexTerminalBridge}=await import('./terminal-bridge.js');
  for(const {id} of rows){
   try{const environment=getCodexEnvironment(id);if(!environment.enabled)continue;const engine=await engineForEnvironment(id);await ensureCodexTerminalBridge(engine.socket);}catch{/* Later access can retry without blocking platform startup. */}

@@ -7,6 +7,7 @@ import {join} from 'path';
 import {inCodexThread,engineForProvider,rememberCodexProvider,runInCodexEngine} from '../src/services/agents/codex/engine-context.js';
 import {withCodexConnection,publicCodexRpcMessage,createStreamingCodexThread} from '../src/services/agents/codex/stream.js';
 import {prepareCodexModelRecovery,readCodexModels,readConversationControls,validateModelPreference} from '../src/services/agents/codex/controls.js';
+import {ensureCodexTerminalBridge} from '../src/services/agents/codex/terminal-bridge.js';
 import {codexAdapter} from '../src/services/agents/codex/adapter.js';
 import {agentContext} from '../src/services/agents/index.js';
 vi.mock('../src/services/agents/codex/terminal-bridge.js',()=>({ensureCodexTerminalBridge:vi.fn(async(path:string)=>path)}));
@@ -58,12 +59,12 @@ it('reuses the initialized connection when a fresh thread uses the same engine',
  expect(source).toBeDefined();expect(created?.connection).toBe(source?.connection);
  expect(calls.filter(c=>c.method==='thread/inject_items')).toMatchObject([{provider:'provider-a'}]);expect(calls.some(c=>c.method==='turn/start')).toBe(false);
 });
-it('recovers a cold thread route from native metadata and uses it for live streaming and terminal resume',async()=>{
+it('recovers a cold thread route from native metadata and uses it for live streaming and managed resume',async()=>{
  const cold='019ff001-1414-7414-8414-141414141414';mkdirSync(join(dir,'sessions'));writeFileSync(join(dir,'sessions',`rollout-${cold}.jsonl`),JSON.stringify({type:'session_meta',payload:{id:cold,model_provider:'provider-b'}})+'\n');
  const context=agentContext({cli_type:'codex',codex_session_id:cold},{projectPath:dir,sharedAccess:true});
  const stop=codexAdapter.stream.observe(context,()=>{});
  try {await vi.waitFor(()=>expect(calls.some(c=>c.provider==='provider-b'&&c.method==='thread/read')).toBe(true));expect(calls.filter(c=>c.method==='thread/read').every(c=>c.provider==='provider-b')).toBe(true);}finally{stop();}
- const plan=await codexAdapter.launch.prepare(context,'do not replay',undefined,true);expect(plan.streamSocket).toBe(join(dir,'b'));expect(plan.nativeId).toBe(cold);expect(calls.some(c=>c.method==='turn/start')).toBe(false);
+ const plan=await codexAdapter.launch.prepare(context,'do not replay',undefined,true);expect(plan).toEqual({nativeId:cold,sessionHost:'managed'});expect(ensureCodexTerminalBridge).not.toHaveBeenCalled();expect(calls.filter(c=>c.method==='thread/read').every(c=>c.provider==='provider-b')).toBe(true);expect(calls.some(c=>c.method==='turn/start')).toBe(false);
 });
 it('blocks an unavailable persisted model and resumes an unloaded session with an explicit correction before updating settings',async()=>{
  model='removed-model';loaded=false;
