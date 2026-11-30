@@ -15,6 +15,10 @@ import { activityContext, modelTotals, newProjection, projectProgress, projectSu
   SessionStatisticsProjection, type ProjectionSink, type SessionProjectionState } from './session-statistics-projection.js';
 import { countRequest, emptyCounter, type StatisticsCounter } from './session-statistics-totals.js';
 import { notifyTabUsage } from './session-tab-usage.js';
+import {
+  readTabRequestUsageReport, readUsageReportPage, registerUsageReportTime, tabUsageSourcesSql,
+  type TabUsageReportQuery, type UsageReportPage,
+} from './session-usage-report.js';
 
 const RECORD_MAX = 16 * 1024 * 1024;
 const CHUNK = 256 * 1024;
@@ -572,31 +576,7 @@ function readUsageLevel(source: IntervalSource, {parent,before}:SessionUsagePage
   return {rows,before:results.length>take ? next : null};
 }
 
-const tabIntervalSources = `
-  WITH tab_sources(source) AS (
-    SELECT @current
-    UNION
-    SELECT source FROM session_tab_usage_sources
-      WHERE tab_id=@tab AND project_id IS @project AND owner_id IS @owner AND source<>''
-  )
-`;
-
-/** Read previous bindings from their saved projections, independently of the native files. */
-export function readTabUsageIntervals(context: AgentContext, {source,parent,before}:TabUsagePageQuery): SessionUsageIntervalPage | null {
-  const current = sourceFor(context);
-  if (!current) return null;
-  const {db,key} = current;
-  const saved = rowFor(current);
-  const page = {native_id:current.id,generation:saved && readJson<SessionMetadata>(saved.summary).generation,revision:saved?.revision ?? 0};
-  const scope = {current:key,tab:context.session.id??null,project:context.session.project_id??null,owner:current.owner};
-  if (parent) {
-    if (!source || !db.prepare(tabIntervalSources+'SELECT 1 FROM tab_sources WHERE source=@source').get({...scope,source}))
-      return null;
-    const level = readUsageLevel({db,key:source},{parent,before});
-    return {...page,rows:level.rows.map(row=>({...row,id:source+':'+row.id})),
-      next_before:level.before && json([source,level.before])};
-  }
-  const sources = db.prepare(`${tabIntervalSources}, ordered AS (
+const tabIntervalBindings = `${tabUsageSourcesSql}, ordered AS (
     SELECT s.source, s.source=@current AS active, s.rowid AS sequence, COALESCE((
       SELECT occurred_at FROM session_statistics_events e WHERE e.source=s.source AND e.evidence='platform'
         AND e.owner_id IS @owner AND json_extract(e.fact,'$.platform_session_id')=@tab
@@ -620,7 +600,24 @@ export function readTabUsageIntervals(context: AgentContext, {source,parent,befo
       ORDER BY e.occurred_at DESC LIMIT 1) AS copiedFrom
     FROM tab_sources t JOIN session_statistics_sources s ON s.source=t.source
     WHERE EXISTS (SELECT 1 FROM session_statistics_items i WHERE i.source=s.source)
-  )
+  )`;
+
+/** Read previous bindings from their saved projections, independently of the native files. */
+export function readTabUsageIntervals(context: AgentContext, {source,parent,before}:TabUsagePageQuery): SessionUsageIntervalPage | null {
+  const current = sourceFor(context);
+  if (!current) return null;
+  const {db,key} = current;
+  const saved = rowFor(current);
+  const page = {native_id:current.id,generation:saved && readJson<SessionMetadata>(saved.summary).generation,revision:saved?.revision ?? 0};
+  const scope = {current:key,tab:context.session.id??null,project:context.session.project_id??null,owner:current.owner};
+  if (parent) {
+    if (!source || !db.prepare(tabUsageSourcesSql+'SELECT 1 FROM tab_sources WHERE source=@source').get({...scope,source}))
+      return null;
+    const level = readUsageLevel({db,key:source},{parent,before});
+    return {...page,rows:level.rows.map(row=>({...row,id:source+':'+row.id})),
+      next_before:level.before && json([source,level.before])};
+  }
+  const sources = db.prepare(`${tabIntervalBindings}
   SELECT source,copiedFrom,copiedThrough FROM ordered
   WHERE @source IS NULL OR (active,started,sequence) <= (
     SELECT active,started,sequence FROM ordered WHERE source=@source
@@ -641,6 +638,77 @@ export function readTabUsageIntervals(context: AgentContext, {source,parent,befo
   }
   const next = sources[50]?.source;
   return {...page,rows,next_before:next ? json([next,null]) : null};
+}
+
+/** Sort and filter across every retained binding. Expand historical rows through the same scoped ids. */
+export function readTabUsageReport(context: AgentContext, query: TabUsageReportQuery): UsageReportPage | null {
+  const current=sourceFor(context);
+  if (!current) return null;
+  const {db,key}=current;
+  const scope={current:key,tab:context.session.id??null,project:context.session.project_id??null,owner:current.owner};
+  if (query.view!=='interval') return readTabRequestUsageReport(db,scope,query);
+  if (query.parent) {
+    const match=/^([a-f0-9]{32}):(open|final:[a-f0-9]{32}|progress:(?:open|[a-f0-9]{32}):\d+)$/.exec(query.parent);
+    if (!match) return null;
+    const [,source,parent]=match;
+    if (!db.prepare(tabUsageSourcesSql+'SELECT 1 FROM tab_sources WHERE source=@source').get({...scope,source})) return null;
+    const children=intervalChildren({db,key:source},parent);
+    if (!children) return {rows:[],next_offset:null};
+    const stamp=`CASE WHEN kind='progress'
+      THEN COALESCE(json_extract(facts,'$.segment.last_request_at'),json_extract(facts,'$.segment.end_at'),json_extract(facts,'$.segment.start_at'))
+      ELSE COALESCE(json_extract(facts,'$.item_at'),json_extract(facts,'$.conclusion.end_at')) END`;
+    const parentTail=parent.startsWith('progress:') ? `
+      UNION ALL SELECT @parentId||':unassigned','unassigned',NULL,NULL,position,
+        json_extract(facts,'$.segment.unassigned'),NULL,0
+      FROM progress WHERE segment_id=@segment AND json_type(facts,'$.segment.unassigned')='object'
+    ` : '';
+    const sql=`${children.progress}, intervals AS (
+      SELECT @source||':'||CASE WHEN kind='progress' THEN 'progress:'||@rootId||':'||segment_id ELSE 'item:'||item_id END AS id,
+        kind,${stamp} AS at,NULL AS label,position,
+        CASE WHEN kind='progress' THEN json_set(json_extract(facts,'$.segment'),'$.shared_messages',1)
+          ELSE json_extract(facts,'$.interval') END AS usage,
+        CASE WHEN kind='item' AND ${finalBoundary} THEN 'final' END AS phase,
+        kind='progress' AND (last_item IS NOT NULL OR json_type(facts,'$.segment.unassigned')='object') AS expandable
+      FROM (${children.select})${parentTail}
+    ), report_rows AS (
+      SELECT *,NULL AS detail,json_object('id',id,'kind',kind,'at',at,'usage',json(usage),'phase',phase,
+        'expandable',json(CASE WHEN expandable THEN 'true' ELSE 'false' END)) AS payload FROM intervals
+    )`;
+    return readUsageReportPage(db,sql,{source,rootId:children.rootId,parentId:query.parent,...children.params},query,
+      {filter:false,defaultOrder:"kind='unassigned' DESC,position DESC,id DESC"});
+  }
+  registerUsageReportTime(db,query.timezone);
+  const copied=(terminal:boolean)=>`NOT (
+    b.copiedFrom IS NOT NULL AND b.copiedThrough IS NOT NULL AND i.position<=b.copiedThrough
+    AND EXISTS (SELECT 1 FROM session_statistics_items original WHERE original.source=b.copiedFrom
+      AND original.item_id=i.item_id ${terminal?'AND '+finalBoundary:''})
+  )`;
+  const sql=`${tabIntervalBindings}, intervals AS (
+    SELECT b.source||':final:'||i.item_id AS id,'final' AS kind,json_extract(i.facts,'$.conclusion.end_at') AS at,
+      json_extract(i.facts,'$.conclusion') AS usage,0 AS historical
+    FROM ordered b JOIN session_statistics_items i ON i.source=b.source
+    WHERE ${finalBoundary} AND ${copied(true)}
+    UNION ALL
+    SELECT b.source||':open','open',
+      COALESCE(json_extract(i.facts,'$.segment.last_request_at'),json_extract(i.facts,'$.item_at'),
+        json_extract(i.facts,'$.segment.end_at'),json_extract(i.facts,'$.segment.start_at')),
+      NULL,b.source<>@current
+    FROM ordered b JOIN session_statistics_items i ON i.source=b.source AND i.item_id=(
+      SELECT i.item_id FROM session_statistics_items i WHERE i.source=b.source AND ${copied(false)}
+        AND NOT EXISTS (
+          SELECT 1 FROM session_statistics_items f WHERE f.source=b.source AND ${finalBoundary}
+            AND (f.position,f.item_id)>=(i.position,i.item_id)
+        )
+      ORDER BY i.position DESC,i.item_id DESC LIMIT 1
+    )
+  ), report_rows AS (
+    SELECT *,NULL AS label,NULL AS detail,json_object('id',id,'kind',kind,'at',at,'usage',json(usage),
+      'historical',json(CASE WHEN historical THEN 'true' ELSE 'false' END),'expandable',json('true')) AS payload
+    FROM intervals
+    WHERE (@from IS NULL OR tab_usage_period(at,'day')>=@from) AND
+      (@to IS NULL OR (at IS NOT NULL AND tab_usage_period(at,'day')<=@to))
+  )`;
+  return readUsageReportPage(db,sql,{...scope,from:query.from??null,to:query.to??null},query);
 }
 
 export function readSessionCacheDrops(context: AgentContext, messageIds: string[], compactionTimes: string[] = [], inputIds: string[] = []): SessionCacheDrop[] {

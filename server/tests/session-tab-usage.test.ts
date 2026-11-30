@@ -10,7 +10,8 @@ import { activateFreshConversation, snapshotConversation } from '../src/services
 import { subscribe } from '../src/services/event-store.js';
 import { getSession, purgeSessionRecord } from '../src/services/session-manager.js';
 import { sessionAgentContext } from '../src/services/agents/session.js';
-import { beginSessionAction, recordSessionBinding, updateSessionFacts } from '../src/services/session-statistics.js';
+import { beginSessionAction, readTabUsageReport, recordSessionBinding, updateSessionFacts } from '../src/services/session-statistics.js';
+import { tabUsageReportQuery } from '../src/services/session-usage-report.js';
 import { notifyTabUsage, readTabUsage } from '../src/services/session-tab-usage.js';
 import { createTestDatabase } from './helpers/database.js';
 
@@ -173,20 +174,82 @@ it.each(['codex','claude'])('reads %s interval details throughout the same tab l
       expect((await read({parent:previous.rows[0].id})).rows).toHaveLength(1);
     }
     expect((await app.inject({url,headers})).json().intervals.rows).toEqual([]);
+    const usageReport=async(query:Record<string,unknown>)=>{
+      const response=await app.inject({url:url.replace('usage-intervals','usage-report'),
+        query:{query:JSON.stringify(query)},headers});
+      expect(response.statusCode,response.body).toBe(200);
+      return response.json().report;
+    };
+    const lifetimeTokens=agent==='codex'?480:360;
+    expect((await usageReport({view:'models'})).rows).toMatchObject([
+      {usage:{tokens:{total_tokens:lifetimeTokens}}},
+    ]);
+    const day=await usageReport({view:'day',from:'2026-11-20',to:'2026-11-20',timezone:'Asia/Taipei'});
+    expect(day.rows).toMatchObject([{group:['2026-11-20'],usage:{tokens:{total_tokens:lifetimeTokens}},expandable:true}]);
+    const group=await usageReport({view:'day',group:day.rows[0].group});
+    expect(group.rows).toHaveLength(1);
+    expect((await usageReport({view:'day',group:group.rows[0].group})).rows).toMatchObject([
+      {usage:{tokens:{total_tokens:lifetimeTokens}},expandable:false},
+    ]);
+    const filtered=await usageReport({view:'interval',sort:{key:'total',direction:'desc'},filters:{total:{min:250}}});
+    expect(filtered.rows).toHaveLength(agent==='codex'?1:0);
     if(agent==='codex'){
+      expect(filtered.rows[0]).toMatchObject({id:rows[1].id,usage:{tokens:{total_tokens:270}}});
+      expect((await usageReport({view:'interval',parent:filtered.rows[0].id,sort:{key:'total',direction:'asc'}})).rows)
+        .toMatchObject([{kind:'progress',usage:{tokens:{total_tokens:110}}},{kind:'item',phase:'final',usage:{tokens:{total_tokens:160}}}]);
       // A transfer can carry a copied Final and its original receipts. Its source
       // binding still owns the archived row and its original pricing.
       const current=getSession(work.id)!;
       await project(current,'third',1,true,'first');
       beginSessionAction(sessionAgentContext(current),'environment',{related_native_id:'first'})('completed');
       expect((await read()).rows.map((row:{id:string})=>row.id)).toEqual(rows.map((row:{id:string})=>row.id));
+      expect((await usageReport({view:'models'})).rows).toMatchObject([{usage:{tokens:{total_tokens:lifetimeTokens}}}]);
+      expect((await usageReport({view:'interval',sort:{key:'total',direction:'asc'}})).rows.map((row:{id:string})=>row.id)).toEqual([rows[1].id,rows[0].id]);
       expect((await app.inject({url,headers})).json().intervals.rows).toHaveLength(1);
     }
     const foreignSource=factId(agent,'native','unrelated');
     expect((await app.inject({url:url+'?'+new URLSearchParams({scope:'tab',parent:foreignSource+':open'}),headers})).statusCode).toBe(404);
     expect((await app.inject({url:url+'?'+new URLSearchParams({scope:'tab',before:JSON.stringify([foreignSource,null])}),headers})).statusCode).toBe(404);
     expect((await app.inject({url:url+'?scope=unknown',headers})).statusCode).toBe(400);
+    const reportUrl=url.replace('usage-intervals','usage-report');
+    expect((await app.inject({url:reportUrl,query:{query:JSON.stringify({view:'interval',parent:foreignSource+':open'})},headers})).statusCode).toBe(404);
+    expect((await app.inject({url:reportUrl,query:{query:JSON.stringify({view:'models',sort:{key:'invalid',direction:'asc'}})},headers})).statusCode).toBe(400);
     const stranger=createUser({username:'interval-stranger',password:'password1'}).id;
-    expect((await app.inject({url:url+'?scope=tab',headers:{cookie:`agentmanager_session=${createSession(stranger)}`}})).statusCode).toBe(404);
+    const unapproved={cookie:`agentmanager_session=${createSession(stranger)}`};
+    expect((await app.inject({url:url+'?scope=tab',headers:unapproved})).statusCode).toBe(404);
+    expect((await app.inject({url:reportUrl,query:{query:'{"view":"models"}'},headers:unapproved})).statusCode).toBe(404);
   } finally {await app.close();}
+});
+
+it('groups requests in the selected timezone and totals each currency without mixing units',()=>{
+  const work=tab('periods','native-periods');
+  const source=receipt('native-periods',300,0);
+  const add=getDb().prepare("INSERT INTO session_statistics_requests VALUES(?,?,'generation',0,NULL,?,?)");
+  const addRequest=(id:string,at:string,model:string,speed:string,cost:{unit:string;amount:number},tools:number,inherited=false)=>{
+    add.run(source,id,tools,JSON.stringify({id,at,dimensions:{model,speed},cost:{...cost,complete:true},inherited,
+      tokens:{total_tokens:100,input_tokens:90,cached_input_tokens:40,output_tokens:10,reasoning_output_tokens:5}}));
+  };
+  addRequest('a','2026-11-29T15:30:00.000Z','first','default',{unit:'credits',amount:25},0);
+  addRequest('b','2026-11-29T16:30:00.000Z','first','default',{unit:'USD',amount:2},2);
+  addRequest('c','2026-11-30T17:00:00.000Z','first','default',{unit:'CNY',amount:5},0);
+  addRequest('copied','2026-11-30T17:00:00.000Z','inherited','fast',{unit:'USD',amount:200},0,true);
+  addRequest('fast','2026-11-30T17:00:00.000Z','second','fast',{unit:'USD',amount:4},1);
+  const report=(query:Record<string,unknown>)=>readTabUsageReport(sessionAgentContext(work),
+    tabUsageReportQuery.parse({timezone:'Asia/Taipei',...query}))!.rows;
+  expect(report({view:'hour',from:'2026-11-30',to:'2026-11-30'})).toMatchObject([
+    {label:'2026-11-30 00:00',usage:{requests:1,tool_calls:2}},
+  ]);
+  expect(report({view:'week'}).map(row=>row.label)).toEqual(['2026-11-30','2026-11-23']);
+  expect(report({view:'month'}).map(row=>row.label)).toEqual(['2026-12','2026-11']);
+  expect(report({view:'speed',group:['fast']}).map(row=>row.label)).toEqual(['second']);
+  expect(report({view:'day',filters:{label:{text:'second'}}})).toMatchObject([
+    {label:'2026-12-01',usage:{tokens:{total_tokens:100}}},
+  ]);
+  expect(report({view:'day',group:['2026-12-01'],filters:{label:{text:'second'}}}).map(row=>row.label))
+    .toEqual(['second']);
+  expect(report({view:'models',filters:{label:{text:'FIRST'}}})).toMatchObject([
+    {label:'first',detail:'default',usage:{tokens:{total_tokens:300,reasoning_output_tokens:15},requests:3,tool_calls:2,
+      cost:{amount:null},costs:[{unit:'CNY',amount:5,complete:true},{unit:'USD',amount:3,complete:true}]}},
+  ]);
+  expect(report({view:'models',filters:{cost:{min:4}}}).map(row=>row.label)).toEqual(['second']);
 });

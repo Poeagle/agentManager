@@ -203,9 +203,9 @@ function ControlDetails({sessionId,metadata,billingMode,data,onClose,onRefresh,r
     overview: <ConversationDetailsPanel usage={data.usage} model={data.model} state={state} statusTitle={data.warning} metadata={summary} billingMode={billingMode}/>,
     cache: <ConversationCacheHistory key={details?.summary.generation??data.native_id} sessionId={sessionId}
       details={details} loading={loading} error={error} onRetry={retry}/>,
-    usage: <ConversationUsageHistory sessionId={sessionId} nativeId={data.native_id} details={details} cost={summary?.totals?.cost} billingMode={billingMode}
+    usage: <ConversationUsageHistory sessionId={sessionId} nativeId={data.native_id} cost={summary?.totals?.cost} billingMode={billingMode}
       generation={summary?.generation} revision={summary?.revision}
-      active={tab==='usage'} supported={supported} loading={loading} error={error} onRetry={retry}/>,
+      active={tab==='usage'} supported={supported}/>,
   };
   function navigateTabs(event:KeyboardEvent<HTMLDivElement>) {
     const current=detailTabs.findIndex(option=>option.id===tab);
@@ -224,7 +224,7 @@ function ControlDetails({sessionId,metadata,billingMode,data,onClose,onRefresh,r
     void queryClient.invalidateQueries({queryKey:['conversation-usage-intervals',sessionId,data.native_id]});
   }
   const refreshingDetails=refreshing||query.isFetching;
-  return <Dialog title="会话详情" size="image" width={1120} maxWidth="calc(100vw - 32px)"
+  return <Dialog title="会话详情" size="image" width={tab==='usage'?1460:1120} maxWidth="calc(100vw - 32px)"
     className={`conversation-details-dialog${tab==='usage'?' conversation-usage-dialog':''}`} initialFocus={initialTab} onClose={onClose}
     actions={<button className="conversation-preview-dock" type="button" onClick={refreshDetails} disabled={refreshingDetails}><RefreshCw size={14} className={refreshingDetails?'animate-spin':''}/>刷新</button>}>
     <div className="conversation-detail-tabs" role="tablist" aria-label="会话详情分类" onKeyDown={navigateTabs}>

@@ -108,6 +108,27 @@ export interface SessionUsageIntervalPage {
   next_before: string | null;
 }
 
+export type UsageView = 'interval' | 'hour' | 'day' | 'week' | 'month' | 'total' | 'model' | 'speed';
+export interface UsageReportQuery {
+  view: UsageView | 'models';
+  timezone?: string;
+  from?: string;
+  to?: string;
+  sort?: {key: string; direction: 'asc' | 'desc'};
+  filters?: Record<string,{text?: string; min?: number; max?: number; missing?: boolean}>;
+  offset?: number;
+  group?: string[];
+  parent?: string;
+}
+export interface UsageReportRow extends Omit<SessionUsageIntervalRow,'kind'|'usage'> {
+  kind: SessionUsageIntervalRow['kind'] | 'group';
+  usage: (ConversationInterval & {costs?: ConversationCostEstimate[]}) | null;
+  label?: string;
+  detail?: string | null;
+  group?: string[];
+}
+export interface UsageReportPage {rows: UsageReportRow[]; next_offset: number | null}
+
 export const coverageText: Record<StatisticsCoverage, string> = {
   complete: '完整', pending: '等待用量回执', partial: '记录不完整', unavailable: '来源不可用',
 };

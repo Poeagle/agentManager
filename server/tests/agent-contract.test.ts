@@ -7,7 +7,7 @@ describe('Agent API contract', () => {
     const keys = contract.endpoints.map((endpoint) => `${endpoint.method} ${endpoint.path}`);
 
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('3.68.0');
+    expect(contract.version).toBe('3.69.0');
     expect(contract.endpoints.find(endpoint => endpoint.method === 'POST' && endpoint.path === '/api/agent-docs/scheduled-tasks'))
       .toMatchObject({ request: { request_id: { required: true }, task: { type: 'object' } } });
     expect(contract.endpoints.find(endpoint => endpoint.path === '/api/agent-docs/knowledge')?.request).toHaveProperty('project_id');
@@ -58,6 +58,10 @@ describe('Agent API contract', () => {
     expect(intervals).toMatchObject({
       keywords:expect.arrayContaining(['标签页完整生命周期']),
       request:{scope:{description:expect.stringContaining('previous native bindings')},parent:expect.any(Object),before:expect.any(Object)},
+    });
+    expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/conversation/usage-report')).toMatchObject({
+      request:{query:{description:expect.stringContaining('next_offset')}},
+      keywords:expect.arrayContaining(['标签页累计按模型用量']),
     });
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/conversation/stream')?.description).toContain('last_request_at');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/conversation/stream')?.description).toContain('quota_handoff');
@@ -126,6 +130,7 @@ describe('Agent API contract', () => {
       'PUT /api/sessions/:id/controls',
       'GET /api/sessions/:id/conversation/metadata',
       'GET /api/sessions/:id/conversation/usage-intervals',
+      'GET /api/sessions/:id/conversation/usage-report',
       'GET /api/sessions/:id/completed-turn',
       'POST /api/sessions/:id/execute',
       'POST /api/sessions/:id/input',

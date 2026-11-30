@@ -42,7 +42,8 @@ import {matchesQuotaHandoff,quotaHandoffEvent,readQuotaHandoffProgress,resumeQuo
 import {ConversationProjection} from '../services/conversation-projection.js';
 import {rememberFirstSessionTask} from '../services/conversation-session-task.js';
 import {notificationInputBoundary,settleNotificationsForInput} from '../services/notifications.js';
-import {beginSessionAction, readSessionMetadataDetails, readSessionUsageIntervals, readTabUsageIntervals, updateSessionFacts, type TabUsagePageQuery} from '../services/session-statistics.js';
+import {beginSessionAction, readSessionMetadataDetails, readSessionUsageIntervals, readTabUsageIntervals, readTabUsageReport, updateSessionFacts, type TabUsagePageQuery} from '../services/session-statistics.js';
+import { tabUsageReportQuery } from '../services/session-usage-report.js';
 import {readTabUsage} from '../services/session-tab-usage.js';
 
 
@@ -117,7 +118,7 @@ export function validateExecuteRequest(value: unknown): { ok: true; request: Val
 export function getAgentApiContract() {
   return {
     name: 'AgentManager Agent API',
-    version:'3.68.0',
+    version:'3.69.0',
     updatedAt:'2026-11-29',
     scope: 'Supported external automation API for authentication, project discovery and management, session lifecycle/control, scheduled tasks, agent quota reads, and configured prompt enhancement. Internal dashboard, administration, filesystem, Git, settings, and UI-state routes are intentionally outside this contract.',
     description: 'Authenticated automation API for permitted AgentManager projects, sessions, scheduled tasks, and configured prompt enhancement. This response is the single source of truth used by the dashboard guide and its copyable prompt.',
@@ -295,6 +296,15 @@ export function getAgentApiContract() {
         },
         response: {intervals:'SessionUsageIntervalPage | null. A historical open row has historical=true and includes its last known timestamp if available.'},
         errors: {400:'Invalid scope, parent or cursor',404:'Session or interval source not found or not accessible'},
+      },
+      {
+        category: 'Sessions', method: 'GET', path: '/api/sessions/:id/conversation/usage-report',
+        keywords: ['标签页累计按模型用量', '多维度用量统计', '逐区间排序筛选', 'tab lifetime usage report'],
+        description: 'Analyze stored usage across the current and retained conversations of one accessible tab. Group native request receipts by local period, model or speed. The models view returns flat lifetime model and speed totals. Interval view sorts and filters Final or open rows across bindings and retains the Final, Progress and Item hierarchy. Copied request receipts marked inherited are excluded from request aggregates.',
+        request: { query: {type:'JSON-encoded query parameter',required:true,description:
+          'view: interval, hour, day, week, month, total, model, speed, or models. Optional timezone (IANA, default UTC), inclusive from/to (YYYY-MM-DD), sort {key,direction:asc|desc}, filters {column:{text?,min?,max?,missing?}}, and offset from next_offset. Columns: label, detail, input, cached, uncached, hit, reasoning, output, total, round, call, cost. Numeric filters apply to root rows. Group label text matches request dimensions before aggregation. Sort applies at each level. Expand using a row’s group array for aggregate views or parent=id for interval view.'} },
+        response: {report:'{ rows: UsageReportRow[], next_offset: number | null } | null. Each report row has its own coverage. Credits are converted to USD equivalent. Mixed currencies are listed individually; rows with mixed currency amounts do not have a comparable numeric cost.'},
+        errors: {400:'Invalid usage report query',404:'Session or interval source not found or not accessible'},
       },
       {
         category: 'Sessions',
@@ -1590,6 +1600,22 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
     const intervals=scope==='tab' ? readTabUsageIntervals(binding.context,query) : readSessionUsageIntervals(binding.context,query);
     if(query.source&&!intervals)return reply.code(404).send({error:'Interval source not found'});
     return reply.header('Cache-Control','private, no-store').send({intervals});
+  });
+
+  app.get<{Params:{id:string};Querystring:{query?:string}}>('/sessions/:id/conversation/usage-report',async(req,reply)=>{
+    const session=getSession(req.params.id);
+    if (!session||!canAccessAgentSession(req.user!.id,session.id)) return reply.code(404).send({error:'Session not found'});
+    const input=req.query.query;
+    if (typeof input!=='string'||input.length>4096) return reply.code(400).send({error:'Invalid usage report query'});
+    let decoded:unknown;
+    try { decoded=JSON.parse(input); } catch { return reply.code(400).send({error:'Invalid usage report query'}); }
+    const query=tabUsageReportQuery.safeParse(decoded);
+    if (!query.success) return reply.code(400).send({error:'Invalid usage report query'});
+    const binding=await refreshBoundStatistics(session,req.user!.id);
+    if (!binding) return reply.code(404).send({error:'Session not found'});
+    const report=readTabUsageReport(binding.context,query.data);
+    if (!report&&query.data.parent) return reply.code(404).send({error:'Interval source not found'});
+    return reply.header('Cache-Control','private, no-store').send({report});
   });
 
   app.get<{Params:{id:string};Querystring:{after?:string;before?:string;limit?:string;include_context?:string}}>('/sessions/:id/conversation',async(req,reply)=>{

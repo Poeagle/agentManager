@@ -1,0 +1,229 @@
+import type Database from 'better-sqlite3';
+import { z } from 'zod';
+import type { AgentCostEstimate, AgentStatisticsInterval } from './agents/types.js';
+import type { NativeRequestFact, SessionTokens } from './agents/session-facts.js';
+import { consistentUsage } from './agents/session-fact-values.js';
+import { countRequest, emptyCounter, recordedInterval } from './session-statistics-totals.js';
+
+const view = z.enum(['interval', 'hour', 'day', 'week', 'month', 'total', 'model', 'speed', 'models']);
+const metric = z.enum(['label','detail','input','cached','uncached','hit','reasoning','output','total','round','call','cost']);
+const date = z.iso.date();
+const timezone = z.string().max(80).refine(value => {
+  try { new Intl.DateTimeFormat('en', {timeZone:value}); return true; } catch { return false; }
+});
+export const tabUsageReportQuery = z.strictObject({
+  view,
+  sort: z.strictObject({key:metric,direction:z.enum(['asc','desc'])}).optional(),
+  filters: z.partialRecord(metric, z.strictObject({
+    text: z.string().max(120).optional(),
+    min: z.number().finite().optional(),
+    max: z.number().finite().optional(),
+    missing: z.boolean().optional(),
+  })).optional(),
+  from: date.optional(),
+  to: date.optional(),
+  timezone: timezone.default('UTC'),
+  offset: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).default(0),
+  group: z.array(z.string().max(160)).min(1).max(2).optional(),
+  parent: z.string().max(128).optional(),
+}).refine(q => !q.from || !q.to || q.from <= q.to)
+  .refine(q => q.view === 'interval' ? !q.group : !q.parent && (q.view !== 'models' || !q.group));
+
+export type TabUsageReportQuery = z.output<typeof tabUsageReportQuery>;
+type Metric = z.infer<typeof metric>;
+export interface UsageReportMetrics extends AgentStatisticsInterval {
+  costs?: AgentCostEstimate[];
+}
+export interface UsageReportRow {
+  id: string;
+  kind: 'group' | 'final' | 'progress' | 'item' | 'open' | 'unassigned';
+  phase?: 'final' | null;
+  historical?: boolean;
+  at: string | null;
+  usage: UsageReportMetrics | null;
+  expandable: boolean;
+  label?: string;
+  detail?: string | null;
+  group?: string[];
+}
+export interface UsageReportPage {rows: UsageReportRow[]; next_offset: number | null}
+export interface TabUsageSourceScope {current:string; tab:string|null; project:string|null; owner:string|null}
+
+export const tabUsageSourcesSql = `
+  WITH tab_sources(source) AS (
+    SELECT @current
+    UNION
+    SELECT source FROM session_tab_usage_sources
+      WHERE tab_id=@tab AND project_id IS @project AND owner_id IS @owner AND source<>''
+  )
+`;
+
+const token = (field: string) => `json_extract(usage,'$.tokens.${field}')`;
+const input = token('input_tokens'), cached = token('cached_input_tokens');
+const validCache = `${cached} BETWEEN 0 AND ${input} AND NOT EXISTS (
+  SELECT 1 FROM json_each(usage,'$.reasons') WHERE value='counter_mismatch'
+)`;
+const cost = "json_extract(usage,'$.cost.amount')";
+const unit = "json_extract(usage,'$.cost.unit')";
+const metrics: Record<Metric,string> = {
+  label: "COALESCE(at, NULLIF(label,''))", detail: "NULLIF(detail,'')",
+  input, cached, uncached: `CASE WHEN ${validCache} THEN ${input}-${cached} END`,
+  hit: `CASE WHEN ${validCache} AND ${input}>0 THEN 100.0*${cached}/${input} END`,
+  reasoning: token('reasoning_output_tokens'), output:token('output_tokens'), total:token('total_tokens'),
+  round: "CASE WHEN json_extract(usage,'$.coverage') IS NOT 'pending' OR json_extract(usage,'$.requests')>0 THEN json_extract(usage,'$.requests') END",
+  call: "CASE WHEN json_extract(usage,'$.coverage') IS NOT 'pending' OR json_extract(usage,'$.requests')>0 OR json_extract(usage,'$.tool_calls')>0 THEN json_extract(usage,'$.tool_calls') END",
+  cost: `CASE WHEN ${unit}='credits' THEN ${cost}/25.0 ELSE ${cost} END`,
+};
+
+/** Each input row has a unique id and carries only one level of a report. Numeric predicates apply before pagination. */
+export function readUsageReportPage(
+  db: Database.Database, withSql: string, params: Record<string,unknown>, query: TabUsageReportQuery,
+  {filter=true, defaultOrder='at DESC,id DESC'}: {filter?:boolean; defaultOrder?:string} = {},
+): UsageReportPage {
+  const clauses: string[] = [];
+  const args = {...params, offset:query.offset};
+  const bound: Record<string,unknown> = args;
+  if (filter) for (const [key, rule] of Object.entries(query.filters ?? {}) as [Metric,NonNullable<TabUsageReportQuery['filters']>[Metric]][]) {
+    if (!rule) continue;
+    const expression = metrics[key];
+    if (rule.missing) { clauses.push(`${expression} IS NULL`); continue; }
+    if (rule.text && (key==='label' || key==='detail')) {
+      clauses.push(`instr(lower(COALESCE(${expression},'')),lower(@${key}_text))>0`);
+      bound[key+'_text'] = rule.text;
+    }
+    if (rule.min !== undefined) { clauses.push(`${expression}>=@${key}_min`); bound[key+'_min'] = rule.min; }
+    if (rule.max !== undefined) { clauses.push(`${expression}<=@${key}_max`); bound[key+'_max'] = rule.max; }
+  }
+  const sort = query.sort;
+  const value = sort && metrics[sort.key];
+  const currency = sort?.key==='cost' ? `CASE WHEN ${unit}='credits' THEN 'USD' ELSE ${unit} END,` : '';
+  const order = value
+    ? `${value} IS NULL,${currency}${value} COLLATE NOCASE ${sort!.direction==='asc'?'ASC':'DESC'},${defaultOrder}`
+    : defaultOrder;
+  const results = db.prepare(`${withSql}
+    SELECT id, payload FROM report_rows ${clauses.length ? 'WHERE '+clauses.join(' AND ') : ''}
+    ORDER BY ${order} LIMIT 51 OFFSET @offset`).all(bound) as {id:string;payload:string}[];
+  return {rows:results.slice(0,50).map(row=>JSON.parse(row.payload) as UsageReportRow),
+    next_offset:results.length>50 ? query.offset+50 : null};
+}
+
+export function registerUsageReportTime(db: Database.Database, zone: string) {
+  const format = new Intl.DateTimeFormat('en-CA', {
+    timeZone:zone, year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', hourCycle:'h23',
+  });
+  db.function('tab_usage_period', {deterministic:true}, (at: string|null, period: string) => {
+    if (!at || !Number.isFinite(Date.parse(at))) return '';
+    const parts = format.formatToParts(new Date(at));
+    const part = (type: Intl.DateTimeFormatPartTypes) => parts.find(p=>p.type===type)?.value ?? '';
+    const date = `${part('year')}-${part('month')}-${part('day')}`;
+    if (period==='hour') return `${date} ${part('hour')}:00`;
+    if (period==='month') return date.slice(0,7);
+    if (period==='week') {
+      const monday = new Date(date+'T00:00:00Z');
+      monday.setUTCDate(monday.getUTCDate()-(monday.getUTCDay()+6)%7);
+      return monday.toISOString().slice(0,10);
+    }
+    return date;
+  });
+}
+
+const reportAggregate = new WeakSet<Database.Database>();
+function registerUsageAggregate(db: Database.Database) {
+  if (reportAggregate.has(db)) return;
+  type State={counter:ReturnType<typeof emptyCounter>; costs:Map<string,AgentCostEstimate>; priced:number};
+  db.aggregate<State>('tab_usage_aggregate', {
+    start:()=>({counter:emptyCounter(),costs:new Map(),priced:0}),
+    step(state, value) {
+      const {report_tools:tools,...request} = JSON.parse(value as unknown as string) as NativeRequestFact&{report_tools:number};
+      const cost = request.cost ? {...request.cost} : null;
+      if (cost?.unit==='credits') {
+        cost.unit='USD';
+        if (cost.amount!=null) cost.amount/=25;
+      }
+      if (cost) {
+        delete cost.basis;
+        delete cost.breakdown;
+      }
+      countRequest(state.counter,{...request,cost},tools);
+      if (!consistentUsage(request.tokens)) {
+        const required: (keyof SessionTokens)[] = ['input_tokens','cached_input_tokens','output_tokens','total_tokens'];
+        const reason = required.every(key=>request.tokens?.[key]!=null) ? 'counter_mismatch' : 'missing_usage';
+        state.counter.gaps[reason]=(state.counter.gaps[reason]??0)+1;
+      }
+      if (cost?.amount!=null) {
+        state.priced++;
+        const previous = state.costs.get(cost.unit);
+        state.costs.set(cost.unit,{unit:cost.unit,amount:(previous?.amount??0)+cost.amount,
+          complete:cost.complete&&(previous?.complete??true)});
+      }
+      return state;
+    },
+    result(state) {
+      const usage:UsageReportMetrics=recordedInterval(state.counter,undefined);
+      if (state.costs.size>1) usage.costs=[...state.costs.values()].sort((a,b)=>a.unit.localeCompare(b.unit))
+        .map(cost=>({...cost,complete:cost.complete&&usage.complete&&state.priced===usage.requests}));
+      return JSON.stringify(usage);
+    },
+  });
+  reportAggregate.add(db);
+}
+
+const paths = {
+  hour:['period','model','speed'],
+  day:['period','model','speed'],
+  week:['period','model','speed'],
+  month:['period','model','speed'],
+  total:['period','model','speed'],
+  model:['model','speed','day'],
+  speed:['speed','model','day'],
+  models:['model','speed'],
+} as const;
+
+export function readTabRequestUsageReport(db: Database.Database, scope: TabUsageSourceScope, query: TabUsageReportQuery): UsageReportPage {
+  if (query.view==='interval') return {rows:[],next_offset:null};
+  registerUsageReportTime(db,query.timezone);
+  registerUsageAggregate(db);
+  const path = paths[query.view];
+  const depth = query.group?.length ?? 0;
+  const flat = query.view==='models';
+  const dimension = path[depth];
+  const period = query.view==='total' ? "'全部'" : 'tab_usage_period(at,@period)';
+  const keyword=flat ? null : query.filters?.label?.text || null;
+  const params: Record<string,unknown> = {...scope,from:query.from??null,to:query.to??null,period:query.view,keyword};
+  const groupScope = (query.group??[]).map((value,index) => {
+    params['level'+index] = value;
+    return `AND ${path[index]}=@level${index}`;
+  }).join(' ');
+  const groupedColumns = flat ? 'model,speed' : dimension;
+  const labels = {
+    period:`COALESCE(NULLIF(period,''),'时间未知')`, model:`COALESCE(NULLIF(model,''),'未知模型')`,
+    speed:`COALESCE(NULLIF(speed,''),'未知速度')`, day:`COALESCE(NULLIF(day,''),'日期未知')`,
+  };
+  const label = labels[dimension];
+  const detail = flat ? labels.speed : 'NULL';
+  const at = !flat && ['period','day'].includes(dimension) && query.view!=='total' ? `NULLIF(${dimension},'')` : 'NULL';
+  const expandable = !flat && depth+1<path.length;
+  const group = `json_array(${[...Array.from({length:depth},(_,i)=>'@level'+i),groupedColumns].join(',')})`;
+  const sql = `${tabUsageSourcesSql}, receipts AS (
+    SELECT fact, tool_calls, json_extract(fact,'$.at') AS at,
+      COALESCE(json_extract(fact,'$.dimensions.model'),'') AS model,
+      COALESCE(json_extract(fact,'$.dimensions.speed'),'') AS speed
+    FROM tab_sources t JOIN session_statistics_requests r ON r.source=t.source
+    WHERE json_extract(fact,'$.inherited') IS NOT 1
+  ), buckets AS (
+    SELECT *,tab_usage_period(at,'day') AS day,${period} AS period FROM receipts
+  ), grouped AS (
+    SELECT ${groupedColumns},tab_usage_aggregate(json_set(fact,'$.report_tools',tool_calls)) AS usage
+    FROM buckets WHERE (@from IS NULL OR day>=@from) AND (@to IS NULL OR (day<>'' AND day<=@to))
+      AND (@keyword IS NULL OR instr(lower(day||' '||${labels.period}||' '||${labels.model}||' '||${labels.speed}),lower(@keyword))>0)
+      ${groupScope} GROUP BY ${groupedColumns}
+  ), report_rows AS (
+    SELECT ${group} AS id,${label} AS label,${detail} AS detail,${at} AS at,usage,
+      json_object('id',${group},'group',json(${group}),'kind','group','label',${label},'detail',${detail},
+        'at',${at},'usage',json(usage),'expandable',json('${expandable}')) AS payload
+    FROM grouped
+  )`;
+  const chronological = !flat && (dimension==='period' || dimension==='day');
+  const pagination=keyword ? {...query,filters:{...query.filters,label:{...query.filters?.label,text:undefined}}} : query;
+  return readUsageReportPage(db,sql,params,pagination,{filter:depth===0,defaultOrder:chronological?'at DESC,id DESC':'json_extract(usage,\'$.requests\') DESC,id ASC'});
+}

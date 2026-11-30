@@ -909,6 +909,11 @@ it('runs search and exact lookup through the bundled tab client', async () => {
   expect(await run('describe-api', intervals.endpoints[0].endpoint_id)).toMatchObject({
     endpoint:{request:{scope:{description:expect.stringContaining('previous native bindings')}}},
   });
+  const report = await run('search-api', '标签页累计按模型用量 多维度用量统计', '--method', 'get', '--limit', '1');
+  expect(report.endpoints).toMatchObject([{endpoint_id:'GET /api/sessions/:id/conversation/usage-report'}]);
+  expect(await run('describe-api', report.endpoints[0].endpoint_id)).toMatchObject({
+    endpoint:{request:{query:{description:expect.stringContaining('next_offset')}}},
+  });
 });
 
 it('lets the bundled archive reader wait for a restarting local API without replaying writes', async () => {
