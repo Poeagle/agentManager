@@ -452,3 +452,18 @@ it('can confirm quota after switching out of the scope of a quota rule',async()=
  getDb().prepare("UPDATE sessions SET agent_environment_id=NULL WHERE id='s'").run();
  expect((await check()).json()).toMatchObject({required_action:null,needs_confirmation:false,account_remaining_percent:65});
 });
+
+it('uses cached positive quota to avoid repeating native telemetry after an acknowledged reminder', async () => {
+  const policy = {enabled:true,conditions:{operator:'or',conditions:[{type:'context_percent',value:10}]}};
+  getDb().prepare('INSERT INTO settings(key,value) VALUES(?,?)').run(SEND_GUARD_KEY,JSON.stringify(policy));
+  vi.spyOn(codexAdapter.quota, 'accountRemaining').mockReturnValue(65);
+  const checked = await app.inject({method:'POST',url:'/api/sessions/s/input-check',headers:{cookie},payload:{input:'hello'}});
+  expect(checked.json()).toMatchObject({needs_confirmation:true,required_action:null,token:expect.any(String)});
+  expect(codexAdapter.telemetry.read).toHaveBeenCalledTimes(1);
+  expect(codexAdapter.runtime.read).toHaveBeenCalledTimes(1);
+  const sent = await app.inject({method:'POST',url:'/api/sessions/s/input',headers:{cookie},
+    payload:{input:'hello',source:'conversation',guard_token:checked.json().token}});
+  expect(sent.statusCode).toBe(202);
+  expect(codexAdapter.telemetry.read).toHaveBeenCalledTimes(1);
+  expect(codexAdapter.runtime.read).toHaveBeenCalledTimes(1);
+});

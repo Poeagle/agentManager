@@ -19,6 +19,9 @@ function sessionProviderKey(session:AgentSession,adapter:AgentAdapter){
  const provider=adapter.management.providerForSession?.(session);
  return provider?sendGuardProviderKey(adapter.descriptor.id,provider):null;
 }
+function appliesToProvider(rule: SendGuardRule, provider: string | null): boolean {
+ return !rule.provider_ids || (provider !== null && rule.provider_ids.includes(provider));
+}
 function scope(session:AgentSession,userId:string,payload:unknown,policy=sendGuardPolicy()){
  return createHash('sha256').update(JSON.stringify([
   userId,session.id,nativeConversationId(session),session.agent_environment_id??null,
@@ -41,7 +44,7 @@ export async function inspectSendGuard(session:AgentSession,userId:string,payloa
  const idle=!!runtime&&['idle','interrupted','failed'].includes(runtime.state),last=idle&&runtime?.last_turn_ended_at?Date.parse(runtime.last_turn_ended_at):NaN;
  const idleMinutes=Number.isFinite(last)&&last<=now?(now-last)/60000:null;
  const provider=sessionProviderKey(session,adapter);
- const applicable=policy.enabled?policy.rules.filter(rule=>!rule.provider_ids||(provider!==null&&rule.provider_ids.includes(provider))):[];
+ const applicable=policy.enabled?policy.rules.filter(rule=>appliesToProvider(rule,provider)):[];
  const reminders=policy.reminder_enabled===false?[]:applicable.filter(rule=>rule.action==='remind');
  const automatic=applicable.filter((rule):rule is SendGuardRule&{action:SendGuardAction}=>rule.action!=='remind');
  let accountRemaining:number|null=null;
@@ -89,7 +92,19 @@ export async function checkSendGuardSubmission(session:AgentSession,userId:strin
  const policy=sendGuardPolicy();
  if(!policy.enabled&&token===undefined)return null;
  const valid=validGuardToken(token,session,userId,payload,Date.now(),policy);
- if(valid&&!(queued&&policy.enabled&&(agentForSession(session).quota.accountRemaining||policy.rules.some(rule=>rule.action!=='remind'))))return null;
+ if(valid){
+  if(!queued||!policy.enabled)return null;
+  const adapter=agentForSession(session),provider=sessionProviderKey(session,adapter);
+  const hasAutomaticRule=policy.rules.some(rule=>rule.action!=='remind'&&appliesToProvider(rule,provider));
+  if(!hasAutomaticRule){
+   // The adapter reads a synchronous account snapshot. Only confirmed
+   // exhaustion can require native telemetry after a reminder was acknowledged.
+   let exhausted=false;
+   try{exhausted=adapter.quota.accountRemaining?.(sessionAgentContext(session,{actorUserId:userId}))===0;}
+   catch{/* No confirmed quota sample. */}
+   if(!exhausted)return null;
+  }
+ }
  const check=await inspectSendGuard(session,userId,payload,policy);
  const policyChanged=JSON.stringify(policy)!==JSON.stringify(sendGuardPolicy());
  if(check.required_action||policyChanged)return check;
