@@ -1,10 +1,12 @@
 import { FastifyPluginAsync, type FastifyRequest } from 'fastify';
-import { readdir, stat, lstat, readFile, writeFile, rm, rename, cp, realpath, mkdir } from 'fs/promises';
-import { createReadStream, realpathSync } from 'fs';
+import { readdir, stat, lstat, open, readFile, writeFile, rm, rename, cp, realpath, mkdir, type FileHandle } from 'fs/promises';
+import { constants, createReadStream, realpathSync } from 'fs';
 import { Readable } from 'node:stream';
 import { join, resolve, extname, dirname, basename, relative, isAbsolute, sep } from 'path';
 import { execFile } from 'child_process';
-import { userOwnsFilesystemPath, userOwnsProject, userProjectIds } from '../auth.js';
+import { userOwnsFilesystemPath, userOwnsProject, userProjectIds, userCanUseSessionTool } from '../auth.js';
+import { getSession } from '../services/session-manager.js';
+import { tabFileAlias, tabFileAliasOwners, tabUserFile } from '../services/tab-storage.js';
 import { getDb } from '../db/index.js';
 import { isProjectAttachment, isProjectUploadPath, projectUploadDirectory } from '../services/attachment-storage.js';
 import { privateResourcePath } from '../services/shared-resources/path-guard.js';
@@ -70,6 +72,14 @@ async function withinProjectScope(path: string, scope: ProjectFileScope): Promis
 
 export const fileRoutes: FastifyPluginAsync = async (app) => {
   const projectScopes = new WeakMap<FastifyRequest, ProjectFileScope>();
+  const tabFiles = new WeakMap<FastifyRequest, FileHandle>();
+  const releaseTabFile = async (req: FastifyRequest) => {
+    const file = tabFiles.get(req);
+    if (!file) return;
+    tabFiles.delete(req);
+    await file.close().catch(() => {});
+  };
+  app.addHook('onResponse', releaseTabFile);
   // Scoped to the file API; upload raw bytes without base64 expansion.
   app.addContentTypeParser('application/octet-stream', binaryUploadParser);
   app.addHook('preHandler', async (req, reply) => {
@@ -80,6 +90,37 @@ export const fileRoutes: FastifyPluginAsync = async (app) => {
     if (typeof query.path === 'string' && typeof query.filename === 'string' && !req.routeOptions.url?.endsWith('/files/upload')) paths.push(join(query.path, query.filename));
     if (typeof body.path === 'string' && typeof body.newName === 'string') paths.push(join(dirname(resolve(body.path)), body.newName));
     const recursiveOperation = /\/files\/(?:export|copy|move|delete|rename)$/.test(req.routeOptions.url || '');
+    if (req.method === 'GET' && /\/files\/(?:read|preview|stat|export)$/.test(req.routeOptions.url || '')
+      && typeof query.path === 'string') {
+      const original = query.path;
+      const direct = tabUserFile(original);
+      const aliases = direct ? [] : tabFileAliasOwners(original);
+      const candidates = direct ? [direct] : aliases.flatMap(id => {
+        const file = tabUserFile(tabFileAlias(id, original));
+        return file ? [file] : [];
+      });
+      for (const candidate of candidates) {
+        const session = getSession(candidate.id);
+        if (!session || query.project_id !== undefined && session.project_id !== query.project_id
+          || !userCanUseSessionTool(req.user!.id, session.id, session.agent_id || session.cli_type || 'claude', session.mode === 'terminal' ? 'terminal' : 'session')) continue;
+        let file: FileHandle | undefined;
+        try {
+          file = await open(candidate.path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+          const info = await file.stat();
+          const current = await lstat(candidate.path);
+          if (!info.isFile() || current.ino !== info.ino || current.dev !== info.dev
+            || await realpath(process.platform === 'linux' ? `/proc/self/fd/${file.fd}` : candidate.path) !== candidate.path)
+            throw Error('标签页文件在读取时发生变化');
+          tabFiles.set(req, file);
+          reply.raw.once('close', () => void releaseTabFile(req));
+          query.path = candidate.path;
+          return;
+        } catch {
+          await file?.close().catch(() => {});
+        }
+      }
+      if (aliases.length) return reply.code(403).send({error:'标签页文件不可访问'});
+    }
     if (paths.some(path => privateResourcePath(path, recursiveOperation))) {
       return reply.code(403).send({ error: '该路径由平台按账号管理，请使用相应的管理入口' });
     }
@@ -274,7 +315,7 @@ export const fileRoutes: FastifyPluginAsync = async (app) => {
     const path=req.query.path;
     if(typeof path!=='string'||!path||path.includes('\0'))return reply.code(400).send({error:'有效的路径参数不能为空'});
     try {
-      const resolved=resolve(path),info=await stat(resolved);
+      const resolved=resolve(path),info=await (tabFiles.get(req)?.stat() ?? stat(resolved));
       return {path:resolved,type:info.isDirectory()?'directory':info.isFile()?'file':'other'};
     } catch(error:any) {
       if(error.code==='ENOENT'||error.code==='ENOTDIR')return reply.code(404).send({error:'路径不存在或已被删除'});
@@ -293,7 +334,8 @@ export const fileRoutes: FastifyPluginAsync = async (app) => {
     const resolved = resolve(filePath);
 
     try {
-      const stats = await stat(resolved);
+      const tabFile = tabFiles.get(req);
+      const stats = await (tabFile?.stat() ?? stat(resolved));
       if (!stats.isFile()) return reply.status(400).send({ error: 'Path is not a file' });
       const ext = extname(resolved).slice(1).toLowerCase();
       const kind = filePreviewType(ext);
@@ -332,7 +374,10 @@ export const fileRoutes: FastifyPluginAsync = async (app) => {
     const extension = extname(path).slice(1).toLowerCase();
     if (extension !== 'pdf' && !OFFICE_EXTENSIONS.has(extension) && !IMAGE_TYPES[extension] && !MEDIA_TYPES[extension] && !FONT_TYPES[extension]) return reply.status(415).send({ error: 'Unsupported document preview' });
     try {
-      const info = await stat(path);
+      const tabFile = tabFiles.get(req);
+      const info = await (tabFile?.stat() ?? stat(path));
+      const stream = (range?: {start:number;end:number}) =>
+        tabFile?.createReadStream({ ...range, autoClose: false }) ?? createReadStream(path, range);
       if (!info.isFile()) return reply.status(400).send({ error: 'Path is not a file' });
       const office = OFFICE_EXTENSIONS.has(extension);
       if (info.size > (office ? 20 : 50) * 1024 * 1024) {
@@ -350,12 +395,12 @@ export const fileRoutes: FastifyPluginAsync = async (app) => {
           const match=/^bytes=(\d*)-(\d*)$/.exec(req.headers.range);let start=0,end=info.size-1;
           if(match){if(match[1]){start=Number(match[1]);if(match[2])end=Math.min(end,Number(match[2]));}else if(match[2])start=Math.max(0,info.size-Number(match[2]));}
           if(!match||start>end||start<0||start>=info.size||!Number.isSafeInteger(start)||!Number.isSafeInteger(end)){return reply.header('Content-Range',`bytes */${info.size}`).code(416).send();}
-          return reply.header('Content-Range',`bytes ${start}-${end}/${info.size}`).header('Content-Length',end-start+1).code(206).send(createReadStream(path,{start,end}));
+          return reply.header('Content-Range',`bytes ${start}-${end}/${info.size}`).header('Content-Length',end-start+1).code(206).send(stream({start,end}));
         }
         reply.header('Content-Length',info.size);
       }
-      if (!office) return reply.send(createReadStream(path));
-      const document = await previewOfficeDocumentDetailed(await readFile(path), extension);
+      if (!office) return reply.send(stream());
+      const document = await previewOfficeDocumentDetailed(await (tabFile?.readFile() ?? readFile(path)), extension);
       const fonts={...document.fonts,substitutions:document.fonts.substitutions.slice(0,8),omitted:Math.max(0,document.fonts.substitutions.length-8)};
       while(encodeURIComponent(JSON.stringify(fonts)).length>6000&&fonts.substitutions.length){fonts.substitutions.pop();fonts.omitted++;}
       reply.header('X-Preview-Fonts',encodeURIComponent(JSON.stringify(fonts)));
@@ -378,9 +423,10 @@ export const fileRoutes: FastifyPluginAsync = async (app) => {
     if (!targetPath) return reply.status(400).send({ error: 'path query parameter is required' });
 
     const resolved = resolve(targetPath);
+    const tabFile = tabFiles.get(req);
     let stats;
     try {
-      stats = await lstat(resolved);
+      stats = await (tabFile?.stat() ?? lstat(resolved));
     } catch (err: any) {
       if (err.code === 'ENOENT') return reply.status(404).send({ error: 'Path not found' });
       return reply.status(500).send({ error: 'Failed to inspect export path' });
@@ -392,7 +438,7 @@ export const fileRoutes: FastifyPluginAsync = async (app) => {
       reply.header('Content-Length', stats.size);
       reply.header('Content-Disposition', attachmentHeader(fileName));
       reply.header('Cache-Control', 'no-store');
-      return reply.send(createReadStream(resolved));
+      return reply.send(tabFile?.createReadStream({autoClose:false}) ?? createReadStream(resolved));
     }
 
     if (!stats.isDirectory()) {

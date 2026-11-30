@@ -46,6 +46,7 @@ Object.assign(process.env, {
   LOG_LEVEL: 'silent',
   NODE_ENV: 'development',
   AGENTMANAGER_ATTACHMENTS_DIR: attachmentRoot,
+  AGENTMANAGER_TAB_STORAGE_DIR: join(attachmentRoot, 'tabs'),
   AGENTMANAGER_DB_PATH: join(testRoot, 'agentmanager.db'),
   AGENTMANAGER_CODEX_STREAM_SOCKET: join(testRoot, 'codex.sock'),
   AGENTMANAGER_MANAGE_CODEX_ENGINES: 'false',

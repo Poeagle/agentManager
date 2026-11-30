@@ -963,7 +963,7 @@ export async function readConversation(
           if (parsed) {
             const image = parsed.generatedImage;
             const generatedImagePath = image?.pngBase64 && context.projectPath
-              ? await publishConversationGeneratedImage(context.projectPath, image.pngBase64)
+              ? await publishConversationGeneratedImage(session.id!, image.pngBase64)
               : undefined;
             if (image && !generatedImagePath) continue;
             const restored = parsed.imageDigests && session.id && context.projectPath

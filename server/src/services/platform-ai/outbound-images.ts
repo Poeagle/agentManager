@@ -1,3 +1,5 @@
+import {tabUserFile} from '../tab-storage.js';
+import {userCanUseSessionTool} from '../../auth.js';
 import {createHash} from 'crypto';
 import {constants} from 'fs';
 import {open,realpath,stat} from 'fs/promises';
@@ -76,6 +78,11 @@ function imageLinks(text:string,blocks:CodeBlock[],projectPath?:string):Link[] {
 }
 
 function canReadImage(userId:string,path:string):boolean {
+  const tabFile=tabUserFile(path);
+  if (tabFile) {
+    const row=getDb().prepare('SELECT mode,COALESCE(agent_id,cli_type) AS agent FROM sessions WHERE id=?').get(tabFile.id) as {mode:string;agent:string}|undefined;
+    return !!row&&userCanUseSessionTool(userId,tabFile.id,row.agent||'claude',row.mode==='terminal'?'terminal':'session');
+  }
   if(privateResourcePath(path))return false;
   if(userOwnsFilesystemPath(userId,path))return true;
   const allowed=userProjectIds(userId);

@@ -1,18 +1,20 @@
 import { constants } from 'node:fs';
 import { lstat, mkdir, open, rename, rm, type FileHandle } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
-import { dirname, join, resolve } from 'node:path';
+import { join, relative } from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { StringDecoder } from 'node:string_decoder';
-import { config } from '../config.js';
+import { legacyTabStorageRoot, preserveReferencedTabAttachments, tabStoragePath, tabStorageRoot, tabUserFile } from './tab-storage.js';
 import { parseBriefContext } from '../shared/conversation-brief.js';
 import { automaticConversationContext } from '../shared/conversation-context.js';
 import type { AgentContext, AgentMessage } from './agents/types.js';
+import { canonicalStoragePath } from './attachment-storage.js';
+import { decorateConversationAttachments } from './conversation-attachments.js';
 import { readConversation } from './conversation-reader.js';
 
 type Kind = 'user' | 'progress' | 'final';
 type Source = { number: number; key: string; generation: string | null; head: string | null };
-type Entry = { id: string; kind: Kind; timestamp: string | null; start: number; bytes: number };
+type Entry = { id: string; kind: Kind; timestamp: string | null; start: number; bytes: number; files?: string[] };
 type Index = { bytes: number; sources: Source[]; entries: Entry[] };
 type MemoryQuery = { before?: string; limit: number; q?: string; regex?: string; from?: string; to?: string; from_entry?: number; to_entry?: number };
 type Match = { index: number; text_offset: number; text: string; next_offset: number | null };
@@ -21,16 +23,13 @@ export const tabMemoryLimits = { page_size: 20, preview_chars: 600, message_char
 const scanLimit = 120;
 const maxMessageBytes = 16 * 1024 * 1024;
 const scanBytes = 2 * maxMessageBytes;
-const memoryRoot = () => join(dirname(resolve(config.dbPath)), 'tab-memory');
+const memoryRoot = tabStorageRoot;
 const writes = new Map<string, Promise<unknown>>();
 let activeRegexSearches = 0;
 
 export class TabMemoryRegexError extends Error {}
 
-function tabPath(tabId: string): string {
-  if (!/^[\w-]{1,100}$/.test(tabId)) throw Error('无效的标签页标识');
-  return join(memoryRoot(), tabId);
-}
+const tabPath = tabStoragePath;
 
 function missing(error: unknown): boolean {
   return (error as NodeJS.ErrnoException).code === 'ENOENT';
@@ -217,7 +216,7 @@ async function captureDialogue(context: AgentContext, path: string): Promise<'sa
       const next = page.messages[0].id;
       if (!next || next === before) throw Error('原会话历史分页未推进，已暂停归档。');
 
-      for (const message of [...page.messages].reverse()) {
+      for (const message of decorateConversationAttachments(session.id!, [...page.messages].reverse())) {
         const hash = createHash('sha256').update(message.id).digest('hex').slice(0, 32);
         const id = source.number + '-' + hash;
         if (seen.has(id)) continue;
@@ -232,8 +231,12 @@ async function captureDialogue(context: AgentContext, path: string): Promise<'sa
         if (body.length > maxMessageBytes) throw Error('单条消息超出归档可读范围，已保留原会话。');
         await writeAt(spool, body, spoolBytes);
         const time = message.timestamp ? Date.parse(message.timestamp) : NaN;
+        const files = (message.attachments ?? []).flatMap(item => {
+          const file = tabUserFile(item.path);
+          return file && file.id === session.id ? [relative(path, file.path)] : [];
+        });
         pending.push({ id, kind: content.kind, timestamp: Number.isFinite(time) ? new Date(time).toISOString() : null,
-          start: spoolBytes, bytes: body.length });
+          start: spoolBytes, bytes: body.length, ...(files.length ? { files } : {}) });
         spoolBytes += body.length;
         seen.add(id);
       }
@@ -276,7 +279,10 @@ export async function transferTabConversationMemory(context: AgentContext, nativ
 export async function removeTabConversationMemory(tabId: string) {
   const path = tabPath(tabId);
   await writeArchive(path, async () => {
+    await preserveReferencedTabAttachments(tabId);
     if (await ensureDirectory(memoryRoot())) await rm(path, { recursive: true, force: true });
+    const legacy = canonicalStoragePath(legacyTabStorageRoot());
+    if (legacy !== memoryRoot() && await ensureDirectory(legacy)) await rm(join(legacy,tabId), { recursive: true, force: true });
   });
 }
 

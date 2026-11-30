@@ -71,8 +71,8 @@ test('screenshot and file paste reach only the active input; text stays single a
   const secondWrites = () => writes.get(sessions[1].id) || [];
 
   await paste(page, { name: 'screenshot.png', type: 'image/png', base64: PNG });
-  await expect.poll(() => firstWrites().filter(item => item.data?.includes('/pastes/paste-')).length).toBe(1);
-  const imageInput = firstWrites().find(item => item.data?.includes('/pastes/paste-'))!.data!;
+  await expect.poll(() => firstWrites().filter(item => item.data?.includes('/attachments/paste-')).length).toBe(1);
+  const imageInput = firstWrites().find(item => item.data?.includes('/attachments/paste-'))!.data!;
   expect(imageInput).not.toContain('\r');
   expect(readFileSync(imageInput.trim())).toEqual(Buffer.from(PNG, 'base64'));
 
@@ -86,7 +86,7 @@ test('screenshot and file paste reach only the active input; text stays single a
     } });
     element.dispatchEvent(event);
   }, PNG);
-  await expect.poll(() => firstWrites().filter(item => item.data?.includes('/pastes/paste-')).length).toBe(2);
+  await expect.poll(() => firstWrites().filter(item => item.data?.includes('/attachments/paste-')).length).toBe(2);
 
   await paste(page, undefined, 'one plain text paste');
   await expect.poll(() => firstWrites().filter(item => item.data === 'one plain text paste').length).toBe(1);

@@ -1451,6 +1451,7 @@ export interface ConversationControlsData {
 export interface ConversationPage {
   metadata?:SessionMetadata|null;cache_drops?:SessionCacheDrop[];
   startup_context?:ConversationMessage[];
+  artifact_directory?:string;
   messages:ConversationMessage[];statistics?:ConversationStatistics[];has_more:boolean;reset:boolean;available:boolean;generation:string|null;
   agent?:AgentDescriptor;agent_id?:string;native_session_id?:string|null;session_id:string;session_status:Session['status'];session_active:boolean;native_id:string|null;
   runtime:Session['agent_runtime']|null;

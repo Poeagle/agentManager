@@ -21,9 +21,8 @@ import {NATIVE_SESSION_ID_RE} from '../services/agents/native-identifiers.js';
 import {randomUUID} from 'crypto';
 import {writeFileSync} from 'fs';
 import {Readable} from 'node:stream';
-import {projectAttachmentDirectory} from '../services/attachment-storage.js';
+import {tabFileDirectory} from '../services/tab-storage.js';
 import {join} from 'path';
-import {prunePastesDir} from '../services/paste-cleanup.js';
 import {pasteUploadError} from '../services/paste-error.js';
 import {sessionPresenter} from '../services/session-labels.js';
 import {readConversationPreview,humanSessionTask} from '../services/conversation-preview.js';
@@ -324,13 +323,12 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
       if (!ext) return reply.status(400).send({ error: 'Unsupported or invalid image (png/jpeg/gif/webp)' });
 
       try {
-        const dir = projectAttachmentDirectory(project.path, true);
+        const dir = tabFileDirectory(session.id, 'attachments', true);
         const path = join(dir, `paste-${randomUUID()}.${ext}`);
         writeFileSync(path, data.bytes, { flag: 'wx', mode: 0o644 });
-        prunePastesDir(dir);
         return { ok: true, path };
       } catch (error: any) {
-        return reply.status(500).send({ error: pasteUploadError('image',project.path,error) });
+        return reply.status(500).send({ error: pasteUploadError('image',session.id,error) });
       }
     },
   );
@@ -356,18 +354,17 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
 
       try {
         const expected = stream ? binaryUploadLength(req.headers['content-length']) : undefined;
-        const dir = projectAttachmentDirectory(project.path, true);
+        const dir = tabFileDirectory(session.id, 'attachments', true);
         const path = join(dir, `paste-${randomUUID()}-${safeName}`);
         if (stream) await saveBinaryUpload(stream, path, expected, 0o644);
         else writeFileSync(path, data!.bytes, { flag: 'wx', mode: 0o644 });
-        prunePastesDir(dir);
         return { ok: true, path };
       } catch (error: any) {
         if (error instanceof BinaryUploadError) {
           if (error.statusCode === 413) reply.header('Connection', 'close');
           return reply.code(error.statusCode).send({ error: error.message });
         }
-        return reply.status(500).send({ error: pasteUploadError('file',project.path,error) });
+        return reply.status(500).send({ error: pasteUploadError('file',session.id,error) });
       }
     },
   );

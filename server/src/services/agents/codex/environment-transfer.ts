@@ -1,3 +1,4 @@
+import {tabFileAlias,tabFileDirectory} from '../../tab-storage.js';
 import {getDb} from '../../../db/index.js';
 import {assertEnvironmentUse,canControlEnvironment,environmentAccessChanged} from '../environment-access.js';
 import {getSession,newSessionConversation} from '../../session-manager.js';
@@ -54,10 +55,12 @@ export async function transferCodexEnvironment(sessionId:string,userId:string,ta
   if(!choice||!choice.efforts.some(e=>e.value===preference.effort))throw Error('目标环境不支持所选模型或推理强度，请重新预检模型列表');
   if(preference.service_tier!==undefined&&preference.service_tier!=='default'&&!choice.service_tiers?.some(t=>t.id===preference.service_tier))throw Error('目标模型不支持该服务档位');
   if(target.kind==='account') {
-   await checkAccountProject(environmentConnection(target),context.projectPath!);
+   const connection=environmentConnection(target);
+   await checkAccountProject(connection,context.projectPath!);
+   if (process.env.AGENTMANAGER_TAB_STORAGE_DIR) await checkAccountProject(connection,tabFileDirectory(sessionId,'artifacts',true));
    const attachments=getDb().prepare('SELECT attachments FROM conversation_attachments WHERE session_id=?').all(sessionId) as Array<{attachments:string}>;
    const paths=[...new Set(attachments.flatMap(row=>{try{return (JSON.parse(row.attachments) as Array<{path:string}>).map(x=>x.path);}catch{return [];}}))];
-   await checkAccountAttachments(environmentConnection(target),paths);
+   await checkAccountAttachments(connection, paths.map(path=>tabFileAlias(sessionId,path)));
   }
   const source=before.thread.historyMode==='paginated'?before.thread.path:await findCodexRollout(native);if(typeof source!=='string'||!source.startsWith('/'))throw Error('找不到可完整复制的原生会话历史，原会话保持不变');
   const settings=await sourceRequest('thread/resume',{threadId:native,excludeTurns:true});
@@ -79,7 +82,7 @@ export async function transferCodexEnvironment(sessionId:string,userId:string,ta
   const staged=paged?{path:paged.path,cleanup:async()=>{}}:await stageEnvironmentHistory(targetId,source);
   try {
    fresh=await runInCodexEngine(targetEngine,()=>withCodexConnection(async request=>{
-    const fork=await request('thread/fork',{threadId:native,path:staged.path,model:choice.model,...choice.provider?{modelProvider:choice.provider}:{},cwd:context.projectPath,approvalPolicy:settings.approvalPolicy,sandbox,...settings.approvalsReviewer?{approvalsReviewer:settings.approvalsReviewer}:{},...preference.service_tier!==undefined?{serviceTier:preference.service_tier}:settings.serviceTier?{serviceTier:settings.serviceTier}:{},deferGoalContinuation:true,excludeTurns:true,...settings.runtimeWorkspaceRoots?{runtimeWorkspaceRoots:settings.runtimeWorkspaceRoots}:{},config:{model_reasoning_effort:preference.effort,...sandbox==='workspace-write'?{sandbox_workspace_write:{writable_roots:settings.sandbox.writableRoots||[],network_access:settings.sandbox.networkAccess===true,exclude_tmpdir_env_var:settings.sandbox.excludeTmpdirEnvVar===true,exclude_slash_tmp:settings.sandbox.excludeSlashTmp===true}}:{}}});
+    const fork=await request('thread/fork',{threadId:native,path:staged.path,model:choice.model,...choice.provider?{modelProvider:choice.provider}:{},cwd:context.projectPath,approvalPolicy:settings.approvalPolicy,sandbox,...settings.approvalsReviewer?{approvalsReviewer:settings.approvalsReviewer}:{},...preference.service_tier!==undefined?{serviceTier:preference.service_tier}:settings.serviceTier?{serviceTier:settings.serviceTier}:{},deferGoalContinuation:true,excludeTurns:true,...settings.runtimeWorkspaceRoots?{runtimeWorkspaceRoots:settings.runtimeWorkspaceRoots}:{},config:{model_reasoning_effort:preference.effort,...sandbox==='workspace-write'?{sandbox_workspace_write:{writable_roots:[...new Set([...(settings.sandbox.writableRoots||[]),tabFileDirectory(sessionId,'artifacts',true)])],network_access:settings.sandbox.networkAccess===true,exclude_tmpdir_env_var:settings.sandbox.excludeTmpdirEnvVar===true,exclude_slash_tmp:settings.sandbox.excludeSlashTmp===true}}:{}}});
     const id=fork.thread?.id;if(typeof id!=='string'||id===native)throw Error('目标引擎未创建独立的历史副本');
     fresh=id;
     recordUsageFork(targetId,id,forkBoundary);

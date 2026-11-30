@@ -4,14 +4,14 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'path';
 import { config } from '../config.js';
 import { getDb } from '../db/index.js';
 
-function canonical(path: string): string {
+export function canonicalStoragePath(path: string): string {
   const absolute = resolve(path);
   try { return realpathSync(absolute); }
   catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     const parent = dirname(absolute);
     if (parent === absolute) throw error;
-    return join(canonical(parent), absolute.slice(parent.length + (parent === sep ? 0 : 1)));
+    return join(canonicalStoragePath(parent), absolute.slice(parent.length + (parent === sep ? 0 : 1)));
   }
 }
 
@@ -22,7 +22,7 @@ function within(path: string, root: string): boolean {
 
 /** Resolve without creating anything: a misplaced data directory must never
  * cause an upload (or its cleanup) to modify a project or Git working tree. */
-function assertOutsideProjects(root: string): void {
+export function assertOutsideProjects(root: string): void {
   for (let current = root; ; current = dirname(current)) {
     const marker = join(current, '.git');
     try {
@@ -33,12 +33,12 @@ function assertOutsideProjects(root: string): void {
   }
   const projects = getDb().prepare('SELECT path FROM projects WHERE path IS NOT NULL').all() as Array<{path: string}>;
   for (const project of projects) {
-    if (within(root, canonical(project.path))) throw new Error('附件存储目录不能位于项目内，请将 AGENTMANAGER_ATTACHMENTS_DIR 配置到项目之外');
+    if (within(root, canonicalStoragePath(project.path))) throw new Error('附件存储目录不能位于项目内，请将 AGENTMANAGER_ATTACHMENTS_DIR 配置到项目之外');
   }
 }
 
 export function attachmentStorageRoot(): string {
-  const root = canonical(process.env.AGENTMANAGER_ATTACHMENTS_DIR || join(dirname(config.dbPath), 'attachments'));
+  const root = canonicalStoragePath(process.env.AGENTMANAGER_ATTACHMENTS_DIR || join(dirname(config.dbPath), 'attachments'));
   assertOutsideProjects(root);
   return root;
 }
@@ -51,7 +51,7 @@ function projectStorageDirectory(projectPath: string, kind: 'pastes' | 'uploads'
   const root = attachmentStorageRoot();
   const key = createHash('sha256').update(realpathSync(projectPath)).digest('hex');
   const directory = join(root, key, kind);
-  assertOutsideProjects(canonical(directory));
+  assertOutsideProjects(canonicalStoragePath(directory));
   // Do not follow project-specific symlinks into another project's storage.
   for (const path of [join(root, key), directory]) {
     try { if (lstatSync(path).isSymbolicLink()) throw new Error('附件存储目录不能使用符号链接'); }
@@ -69,7 +69,7 @@ export function isProjectUploadPath(path: string, projectPath: string): boolean 
   if (path.length > 4096 || path.includes('\0')) return false;
   try {
     const root = projectUploadDirectory(projectPath);
-    const target = canonical(path);
+    const target = canonicalStoragePath(path);
     assertOutsideProjects(target);
     return within(resolve(path), root) && within(target, root);
   } catch { return false; }

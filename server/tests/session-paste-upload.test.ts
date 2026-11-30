@@ -1,3 +1,4 @@
+import {legacyTabStorageRoot,migrateTabStorage,tabFileAlias,tabFileDirectory,tabStoragePath} from '../src/services/tab-storage.js';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'fs';
 import { join, relative } from 'path';
@@ -7,8 +8,9 @@ import {Readable} from 'node:stream';
 import {projectAttachmentDirectory} from '../src/services/attachment-storage.js';
 import {fileRoutes} from '../src/routes/files.js';
 import {sweepAllPastes} from '../src/services/paste-cleanup.js';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { authHook, createSession, createUser } from '../src/auth.js';
+import { removeTabConversationMemory } from '../src/services/tab-conversation-memory.js';
 import { getDb } from '../src/db/index.js';
 import { sessionRoutes } from '../src/routes/sessions.js';
 import { prunePastesDir } from '../src/services/paste-cleanup.js';
@@ -42,7 +44,7 @@ describe('session clipboard uploads', () => {
     await app.register(fileRoutes, { prefix: '/api' });
   });
 
-  afterEach(async () => { await app.close(); cleanup(); });
+  afterEach(async () => { await app.close(); cleanup(); vi.unstubAllEnvs(); });
 
   const dataUrl = (mime: string, bytes: Buffer) => `data:${mime};base64,${bytes.toString('base64')}`;
   function upload(kind: 'image' | 'file', body: object, cookie = ownerCookie) {
@@ -50,7 +52,7 @@ describe('session clipboard uploads', () => {
   }
 
   it.skipIf(process.getuid?.()===0).each(['image','file'] as const)('identifies the actual service user when the platform attachment directory denies %s uploads',async kind=>{
-    const directory=projectAttachmentDirectory(project,true);chmodSync(directory,0o500);
+    const directory=tabFileDirectory('paste-session','attachments',true);chmodSync(directory,0o500);
     try {
       const response=await upload(kind,kind==='image'?{dataUrl:dataUrl('image/png',png)}:{dataUrl:dataUrl('text/plain',Buffer.from('hello')),filename:'notes.txt'});
       expect(response.statusCode).toBe(500);expect(response.json().error).toContain('平台运行用户 '+userInfo().username);expect(response.json().error).toContain(directory);expect(response.json().error).toContain('目录读写权限');
@@ -64,12 +66,47 @@ describe('session clipboard uploads', () => {
     expect(second.statusCode).toBe(200);
     const paths = [first.json().path, second.json().path] as string[];
     expect(paths[0]).not.toBe(paths[1]);
+    expect(paths[0]).toContain('/paste-session/attachments/');
     for (const path of paths) {
-      expect(relative(projectAttachmentDirectory(project), path)).toMatch(/^paste-[\w-]+\.png$/);
+      expect(relative(tabFileDirectory('paste-session','attachments'), path)).toMatch(/^paste-[\w-]+\.png$/);
       expect(path.startsWith(project + '/')).toBe(false);
       expect(readFileSync(path)).toEqual(png);
     }
     expect(readdirSync(project)).toEqual([]);
+  });
+
+  it('migrates old dialogue and attachment files, keeps old links readable, and preserves shared attachments on deletion', async () => {
+    vi.stubEnv('AGENTMANAGER_TAB_STORAGE_DIR',join(project,'..','tabs'));
+    const archive = join(legacyTabStorageRoot(),'paste-session');
+    mkdirSync(archive,{recursive:true});
+    writeFileSync(join(archive,'conversation.md'),'# old dialogue\n');
+    writeFileSync(join(archive,'index.json'),JSON.stringify({bytes:15,sources:[],entries:[]}));
+    const oldPath = join(projectAttachmentDirectory(project,true),'paste-legacy.png');
+    writeFileSync(oldPath,png);
+    const db = getDb();
+    db.prepare(`INSERT INTO conversation_attachments (session_id,client_id,input_key,input_text,attachments)
+      VALUES ('paste-session','uploaded','key','See image',?)`).run(JSON.stringify([{kind:'image',name:'shot.png',path:oldPath}]));
+
+    expect(await migrateTabStorage()).toMatchObject({archives:1,attachments:1,failed:0});
+    expect(await migrateTabStorage()).toMatchObject({archives:0,attachments:0,failed:0});
+    expect(readFileSync(join(tabStoragePath('paste-session'),'conversation.md'),'utf8')).toBe('# old dialogue\n');
+    const newPath = tabFileAlias('paste-session',oldPath);
+    expect(newPath).toContain('/paste-session/attachments/');
+    expect(readFileSync(newPath)).toEqual(png);
+    const preview = (value:string,cookie=ownerCookie) => app.inject({method:'GET',
+      url:'/api/files/preview?project_id=project-1&path='+encodeURIComponent(value),headers:{cookie}});
+    expect((await preview(oldPath)).rawPayload).toEqual(png);
+    expect((await preview(newPath,otherCookie)).statusCode).toBe(403);
+
+    db.prepare(`INSERT INTO sessions (id,project_id,task,status,mode,cli_type,created_by_user_id)
+      SELECT 'retained',project_id,task,'completed',mode,cli_type,created_by_user_id FROM sessions WHERE id='paste-session'`).run();
+    db.prepare(`INSERT INTO conversation_attachments (session_id,client_id,input_key,input_text,attachments)
+      VALUES ('retained','uploaded','key','See image',?)`).run(JSON.stringify([{kind:'image',name:'shot.png',path:newPath}]));
+    await removeTabConversationMemory('paste-session');
+    db.prepare("DELETE FROM sessions WHERE id='paste-session'").run();
+    expect(existsSync(tabStoragePath('paste-session'))).toBe(false);
+    expect((await preview(newPath)).rawPayload).toEqual(png);
+    expect(tabFileAlias('retained',newPath)).toContain('/retained/attachments/');
   });
 
   it('rejects inaccessible sessions and invalid or oversized images', async () => {
@@ -87,7 +124,7 @@ describe('session clipboard uploads', () => {
     expect(response.statusCode).toBe(200);
     expect(response.json().path).toMatch(/paste-[\w-]+-notes\.txt$/);
     expect(readFileSync(response.json().path, 'utf8')).toBe('hello');
-    expect(readdirSync(projectAttachmentDirectory(project))).toHaveLength(1);
+    expect(readdirSync(tabFileDirectory('paste-session','attachments'))).toHaveLength(1);
   });
 
   it('saves a 500 MB raw file as an authorized session attachment',async()=>{

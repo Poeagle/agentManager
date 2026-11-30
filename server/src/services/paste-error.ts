@@ -1,12 +1,12 @@
 import {userInfo} from 'os';
-import {projectAttachmentDirectory} from './attachment-storage.js';
+import {tabFileDirectory} from './tab-storage.js';
 
 /** Platform uploads run as the service OS user, independently of the selected
  * Codex account or the platform login. Tell the administrator which boundary
  * needs repair instead of returning a raw filesystem exception. */
-export function pasteUploadError(kind:'image'|'file',projectPath:string,error:unknown):string {
+export function pasteUploadError(kind:'image'|'file',tabId:string,error:unknown):string {
   let directory='平台附件存储目录';
-  try {directory=projectAttachmentDirectory(projectPath);} catch {/* Report the original configuration failure below. */}
+  try {directory=tabFileDirectory(tabId,'attachments');} catch {/* Report the original configuration failure below. */}
   const failure=error as NodeJS.ErrnoException;
   const item=kind==='image'?'图片':'文件';
   if(failure?.code==='EACCES'||failure?.code==='EPERM') {

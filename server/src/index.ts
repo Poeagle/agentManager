@@ -26,6 +26,7 @@ import {startScheduledTaskScheduler,stopScheduledTaskScheduler} from './services
 import {initializePlatformSkills} from './services/platform-skills.js';
 import {memorySessionReaper} from './services/memory-session-reaper.js';
 import {serverResourceSampler} from './services/server-resources.js';
+import {migrateTabStorage} from './services/tab-storage.js';
 import {sweepAllPastes} from './services/paste-cleanup.js';
 import {killAllSessions,cleanupStaleRunningSessions,autoReconnectDetachedSessions,flushPendingPtyOutputWithRetry,getReconnectStatus,startPendingSessionWatchdog,} from './services/session-manager.js';
 import {agentDescriptors,getAgent} from './services/agents/index.js';
@@ -95,6 +96,8 @@ async function start() {
   t = Date.now();
   await cleanupStaleRunningSessions();
   tlog(`[STARTUP] cleanupStale: ${Date.now() - t}ms`);
+  const migrated = await migrateTabStorage();
+  if (Object.values(migrated).some(Boolean)) app.log.info(migrated, 'Tab storage migration');
   sweepAllPastes();
   setInterval(sweepAllPastes, 12 * 60 * 60 * 1000).unref();
   // Auto-reconnect detached sessions in background — don't block server startup.

@@ -2,6 +2,7 @@ import { realpathSync } from 'fs';
 import { dirname, join, resolve, sep } from 'path';
 import { config } from '../../config.js';
 import { getDb } from '../../db/index.js';
+import { tabStorageRoot } from '../tab-storage.js';
 import { platformSkillsRoot } from '../platform-skills.js';
 
 function canonical(path: string): string {
@@ -17,6 +18,7 @@ export function privateResourcePath(path: string, includeAncestors = false): boo
   const legacySkills = join(dirname(resolve(config.dbPath)), 'personal-skills');
   const instanceData = dirname(resolve(config.dbPath));
   const protectedRoots = [
+    tabStorageRoot(),
     canonical(join(dirname(resolve(config.dbPath)), 'shared-resource-keys')),
     platformSkillsRoot(), canonical(platformSkillsRoot()), legacySkills, canonical(legacySkills),
     ...['knowledge', 'tab-memory'].flatMap(name => {

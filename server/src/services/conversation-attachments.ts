@@ -4,7 +4,8 @@ import {extname,join} from 'path';
 import {Readable} from 'node:stream';
 import {getDb} from '../db/index.js';
 import {createHash} from 'crypto';
-import {isProjectAttachment,isProjectUploadPath,projectUploadDirectory} from './attachment-storage.js';
+import {isProjectAttachment} from './attachment-storage.js';
+import {tabFileDirectory,tabFileAlias,tabUserFile} from './tab-storage.js';
 import {conversationQuestionReply} from './conversation-question-reply.js';
 import {MAX_FILE_UPLOAD_BYTES,MAX_FILE_UPLOAD_MB,saveBinaryUpload} from './file-upload.js';
 
@@ -23,7 +24,7 @@ const maxGeneratedImageBytes = 10 * MIB;
 const pngSignature = Buffer.from('89504e470d0a1a0a', 'hex');
 
 /** Publish only the generated PNG bytes, in the already-authorized project file store. */
-export async function publishConversationGeneratedImage(projectPath: string, encoded: string): Promise<string | undefined> {
+export async function publishConversationGeneratedImage(sessionId: string, encoded: string): Promise<string | undefined> {
   if (encoded.length > Math.ceil(maxGeneratedImageBytes / 3) * 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) return;
   const bytes = Buffer.from(encoded, 'base64');
   if (bytes.length > maxGeneratedImageBytes || bytes.length < 33 ||
@@ -31,13 +32,12 @@ export async function publishConversationGeneratedImage(projectPath: string, enc
 
   try {
     const digest = createHash('sha256').update(bytes).digest('hex');
-    const path = join(projectUploadDirectory(projectPath, true), `generated-image-${digest}.png`);
-    if (!isProjectUploadPath(path, projectPath)) return;
+    const path = join(tabFileDirectory(sessionId, 'artifacts', true), `generated-image-${digest}.png`);
     const exists = await lstat(path).catch(error => {
       if (error.code !== 'ENOENT') throw error;
       return null;
     });
-    if (!exists) await saveBinaryUpload(Readable.from([bytes]), path, bytes.length, 0o600).catch(error => {
+    if (!exists) await saveBinaryUpload(Readable.from([bytes]), path, bytes.length, 0o644).catch(error => {
       if (error.code !== 'EEXIST') throw error;
     });
     const info = exists ?? await lstat(path);
@@ -95,6 +95,15 @@ export function conversationImagePaths(content:unknown):string[] {
   });
 }
 
+function attachmentPaths(sessionId:string, encoded:string): ConversationAttachment[] {
+  return (JSON.parse(encoded) as ConversationAttachment[]).map(file=>({...file,path:tabFileAlias(sessionId,file.path)}));
+}
+
+function validAttachmentPath(sessionId:string,path:string,projectPath:string) {
+  const tabFile=tabUserFile(path);
+  return tabFile ? tabFile.id===sessionId&&tabFile.kind==='attachments' : isProjectAttachment(path,projectPath,true);
+}
+
 export function decorateConversationAttachments<T extends {role:string;text:string;client_id?:string;image_paths?:string[];attachments?:ConversationAttachment[]}>(sessionId:string,messages:T[]):T[] {
   return messages.map(message=>{
     const {image_paths,...visible}=message;
@@ -103,7 +112,7 @@ export function decorateConversationAttachments<T extends {role:string;text:stri
       (client_id=? OR input_key=?) ORDER BY rowid DESC LIMIT 1`).get(sessionId,message.client_id||'',inputKey(message.text,image_paths||[])) as {input_text:string;attachments:string}|undefined;
     if(!row)return visible as T;
     const reply=conversationQuestionReply(row.input_text);
-    return {...visible,text:reply?.text??row.input_text,attachments:JSON.parse(row.attachments),...(reply?{question_replies:reply.answers}:{})} as T;
+    return {...visible,text:reply?.text??row.input_text,attachments:attachmentPaths(sessionId,row.attachments),...(reply?{question_replies:reply.answers}:{})} as T;
   });
 }
 
@@ -114,7 +123,7 @@ export async function recoverConversationImageAttachments(sessionId:string,nativ
   const linked=nativeId && db.prepare(`SELECT a.input_text,a.attachments FROM conversation_input_links l
     JOIN conversation_attachments a USING (session_id,client_id)
     WHERE l.session_id=? AND l.native_id=? AND l.message_id=?`).get(sessionId,nativeId,messageId) as {input_text:string;attachments:string}|undefined;
-  if(linked)return {text:linked.input_text,attachments:JSON.parse(linked.attachments) as ConversationAttachment[]};
+  if(linked)return {text:linked.input_text,attachments:attachmentPaths(sessionId,linked.attachments)};
   const footer=text.lastIndexOf('\n\n附件：\n');
   const original=footer<0?text:text.slice(0,footer).trim();
   const candidates=db.prepare(`SELECT input_text,attachments FROM conversation_attachments
@@ -123,7 +132,7 @@ export async function recoverConversationImageAttachments(sessionId:string,nativ
   let match: {text:string; attachments:ConversationAttachment[]} | undefined;
   for(const row of candidates) {
     try {
-      const attachments:ConversationAttachment[]=JSON.parse(row.attachments);
+      const attachments=attachmentPaths(sessionId,row.attachments);
       if(!Array.isArray(attachments)||attachments.length>8)continue;
       const files=attachments.filter(item=>item.kind==='file');
       const images=attachments.filter(item=>item.kind==='image');
@@ -131,7 +140,7 @@ export async function recoverConversationImageAttachments(sessionId:string,nativ
       let remaining=10*MIB, verified=true;
       for(const [index,image] of images.entries()) {
         const path=await realpath(image.path);
-        if(!isProjectAttachment(path,projectPath,true)){verified=false;break;}
+        if(!validAttachmentPath(sessionId,path,projectPath)){verified=false;break;}
         const handle=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
         try {
           const info=await handle.stat();
@@ -169,7 +178,7 @@ export async function validateConversationAttachments(sessionId:string,value:unk
     const attachments:ConversationAttachment[]=[];let total=0,images=0;
     for(const item of value) {
       if(!item || !['image','file'].includes(item.kind) || typeof item.name!=='string' || !item.name.trim() || item.name.length>255 || /[\0\r\n]/.test(item.name) || typeof item.path!=='string' || item.path.length>4096)throw new Error();
-      const path=await realpath(item.path);if(!isProjectAttachment(path,project.path,true))throw new Error();
+      const path=await realpath(tabFileAlias(sessionId,item.path));if(!validAttachmentPath(sessionId,path,project.path))throw new Error();
       const info=await stat(path);if(!info.isFile())throw new Error();
       total+=info.size;
       if(item.kind==='image') {

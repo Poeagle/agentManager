@@ -91,6 +91,14 @@ function createCurrentSchema(): void {
     );
     CREATE INDEX IF NOT EXISTS idx_conversation_attachments_input ON conversation_attachments(session_id,input_key);
 
+    CREATE TABLE IF NOT EXISTS tab_file_migrations (
+      session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+      old_path TEXT NOT NULL,
+      relative_path TEXT NOT NULL,
+      PRIMARY KEY (session_id,old_path)
+    );
+    CREATE INDEX IF NOT EXISTS idx_tab_file_migrations_source ON tab_file_migrations(old_path);
+
     CREATE TABLE IF NOT EXISTS conversation_input_links (
       session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
       native_id TEXT NOT NULL,

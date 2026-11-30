@@ -2187,6 +2187,12 @@ export function SessionConversation({
         `- **标签页 ID** \`${session.id}\`\n- **项目 ID** \`${session.project_id}\``,
       ]);
     }
+    if (page?.artifact_directory) {
+      platformSections.set('标签页产物', [
+        `- **保存目录** \`${page.artifact_directory}\`
+- 请将交付给用户的图片、PDF、报告等文件保存到此目录，并在最终回复中提供文件链接。`,
+      ]);
+    }
     const otherEntries = visible.filter(({ context, text, body }) => {
       // The context parser has already validated these platform wrappers.
       if (!text.startsWith('<octoally_')) return true;
@@ -2205,7 +2211,7 @@ export function SessionConversation({
       ).join('\n\n'),
       context: { kind: 'platform_info', label: '平台信息', source: '' },
     }, ...otherEntries];
-  }, [page?.startup_context, injected, session.id, session.mode, session.project_id]);
+  }, [page?.startup_context, page?.artifact_directory, injected, session.id, session.mode, session.project_id]);
   const displayed = useMemo(
     () =>
       omitRepeatedSharedResourceNotices(transcript.flatMap((message) => {

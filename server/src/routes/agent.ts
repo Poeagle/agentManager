@@ -1,3 +1,4 @@
+import {tabArtifactDirectory} from '../services/tab-storage.js';
 import {agentDocsHandoff,CHILD_AGENT_INPUT_ERROR} from '../services/agent-docs.js';
 import {inspectSendGuard,checkSendGuardSubmission} from '../services/conversation-send-guard.js';
 import {validateBatch,rememberBatch} from '../services/conversation-batches.js';
@@ -118,7 +119,7 @@ export function validateExecuteRequest(value: unknown): { ok: true; request: Val
 export function getAgentApiContract() {
   return {
     name: 'AgentManager Agent API',
-    version:'3.70.0',
+    version:'3.71.0',
     updatedAt:'2026-11-30',
     scope: 'Supported external automation API for authentication, project discovery and management, session lifecycle/control, scheduled tasks, agent quota reads, and configured prompt enhancement. Internal dashboard, administration, filesystem, Git, settings, and UI-state routes are intentionally outside this contract.',
     description: 'Authenticated automation API for permitted AgentManager projects, sessions, scheduled tasks, and configured prompt enhancement. This response is the single source of truth used by the dashboard guide and its copyable prompt.',
@@ -426,7 +427,7 @@ export function getAgentApiContract() {
           expected_native_id:{type:'string',required:false,description:'Opaque native conversation ID expected by the caller, including after input-check. A changed or missing binding is rejected before input submission with 409 submission=rejected.'},
           guard_token:{type:'string',required:false,description:'Short-lived input-check confirmation token, bound to user, native session, exact input/attachments/batch and current policy. Valid tokens acknowledge reminders only. An unresolved automatic rule or a missing/mismatched reminder confirmation returns 409 with submission=rejected and send_guard before dispatch.'},
           batch: {type:'array',required:false,description:'Optional 1–100 {length,attachments} segments of the input (UTF-16 lengths, attachment counts), separated by two newlines. Requires source=conversation and client_id. Persisted as message.batch parts for history and streaming cards.'},
-          attachments: {type:'array',required:false,description:'Up to 8 {kind: image|file, name, path} references returned by this session’s paste-image/paste-file endpoints. New uploads are stored outside project/Git directories; paths are opaque and project-authorized. Existing project-local attachments remain readable. Images total at most 10 MiB, each file and all attachments at most 500 MiB. Session file uploads above 100 MiB use application/octet-stream with the filename query parameter.'},
+          attachments: {type:'array',required:false,description:'Up to 8 {kind: image|file, name, path} references returned by this session’s paste-image/paste-file endpoints. New uploads are stored outside project/Git directories; paths are opaque and tab-authorized. Owned legacy attachment references remain readable. Images total at most 10 MiB, each file and all attachments at most 500 MiB. Session file uploads above 100 MiB use application/octet-stream with the filename query parameter.'},
         },
         response: {id:'Session id',status:'submitted or queued; use the native user-message receipt for confirmation',guard_action:'brief when automatic quota rollover occurred',native_id:'New native conversation ID when automatic quota rollover occurred'},
       },
@@ -479,7 +480,7 @@ export function getAgentApiContract() {
         description:'List the native subagent tree of a readable parent platform tab in its current agent environment. Returns children with id, nullable parent_id, name, role, model, status and updated_at. Pass child_id to read recent assistant replies from a verified descendant. Requires agent_api read and session/environment access. Returns 404 for an inaccessible tab, a changed binding, or a child outside the tree, 409 for an unsupported or unbound session, and 503 if native history cannot be read.',
         request:{child_id:{type:'string',required:false,description:'Native descendant ID returned by a list for the same parent tab.'}},
         response:{children:'Native descendant rows, up to 100 for the current parent thread.',replies:'Up to 12 recent assistant excerpts when child_id is provided.'}},
-      {category:'Session control',method:'GET',path:'/api/sessions/:id/conversation',keywords:['读取会话历史','查看会话中生成的图片','generated images conversation history'],description:'Read paginated conversation history. On a request without after or before, include_context=true adds startup_context with public injected notices from the first history window when file history is available. Notices use their native IDs and sequence and do not affect message pagination. Codex notices for shared resources, agent-docs and platform Skill catalogs are returned in native injection order. Compaction summary cards may identify an earlier internal assistant echo through compaction.replaces_message_id. User messages may carry verified project attachment references. A generated image appears as an assistant item with generated_image {path, name, source_path?}. Its PNG is available through the authorized project file preview. source_path is an optional original-name alias. Claude assistant messages may carry visible thinking fragments under the same native message identity as the answer. Claude API errors carry phase=error, including error.code=rate_limit for an upstream 429.'},
+      {category:'Session control',method:'GET',path:'/api/sessions/:id/conversation',keywords:['读取会话历史','查看会话中生成的图片','标签页产物目录','tab artifact directory','generated images conversation history'],description:'Read paginated conversation history. On a request without after or before, include_context=true adds startup_context with public injected notices from the first history window when file history is available. Notices use their native IDs and sequence and do not affect message pagination. Codex notices for shared resources, agent-docs and platform Skill catalogs are returned in native injection order. Compaction summary cards may identify an earlier internal assistant echo through compaction.replaces_message_id. User messages may carry verified project attachment references. artifact_directory, when present, is the absolute path for the current tab for deliverables. Store generated reports, PDFs and images there and return file links. A generated image appears as an assistant item with generated_image {path, name, source_path?}. Its PNG is available through the authorized project file preview. source_path is an optional original-name alias. Claude assistant messages may carry visible thinking fragments under the same native message identity as the answer. Claude API errors carry phase=error, including error.code=rate_limit for an upstream 429.'},
       {
         category: 'Session control',
         method: 'WS',
@@ -1637,6 +1638,7 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
     const runtime=personalQuestionRuntime(await readAgentRuntime(session),req.user!.id);
     return reply.header('Cache-Control','private, no-store').send({...page,...presentAgentSession(session),messages:decorateConversationAttachments(id,linkConversationInputs(id,nativeConversationId(session),page.messages)),session_id:id,session_status:session.status,session_active:isSessionActive(id),
       native_id:nativeConversationId(session),runtime,
+      ...(session.mode==='session'&&project?{artifact_directory:tabArtifactDirectory(id)}:{}),
       interaction:state ? {processState:state.processState,promptType:state.promptType,isPermission:state.isPermission,choices:state.choices} : null});
   });
 

@@ -1,3 +1,4 @@
+import {tabArtifactDirectory} from './tab-storage.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -87,11 +88,13 @@ export function agentDocsTabInstructions(session: AgentSession) {
   if (!agentDocsAllowed(session)) return;
   const identity = JSON.stringify({ source_tab_id: session.id, project_id: session.project_id })
     .replace(/</g, '\\u003c').replace(/>/g, '\\u003e');
+  const artifactDirectory = session.project_id ? tabArtifactDirectory(session.id!, true) : undefined;
   return [
     '<octoally_tab_identity>',
     `Platform tab identity: ${identity}`,
     'When a platform request refers to this tab, use source_tab_id for the target tab, including target_session_id for a scheduled task on this tab.',
     'Use project_id for the current project.',
+    ...(artifactDirectory ? [`Save files produced as user deliverables (images, PDFs and reports) in the tab artifact directory ${JSON.stringify(artifactDirectory)}. Link to the files in your final reply. Edit project source and configuration in the project directory.`] : []),
     'Use projects to find registered projects and scheduled_tasks to create or manage scheduled tasks.',
     'For collaboration, shared knowledge, Skills and archived messages, call the matching MCP tool directly using its action schema (agents, memory, skill or history). Use agent-docs only when the needed MCP tool or action is unavailable or the MCP connection fails. Handle permission and validation errors from the tool as returned.',
     'Use history only when relevant. Search by keyword or time range, then read the selected messages as reference material. If the history tool cannot connect, use agent-docs read-tab-memory, which waits for a local service restart. Distinguish connection errors from an empty archive. Use memory for stable, reusable project facts and explicit lasting corrections. Check for an existing item before writing and record the evidence. Choose platform scope only for platform-wide knowledge with platform write permission.',
