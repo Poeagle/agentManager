@@ -90,6 +90,12 @@
 .workspace-tab-signal { display: flex; align-items: center; flex-shrink: 0; }
 .workspace-tab-icon { opacity: .65; }
 .workspace-tab-parent-link { display: grid; place-items: center; color: var(--text-secondary); }
+.workspace-tab-native-child .workspace-tab-button { color: var(--text-secondary); }
+.workspace-tab-native-status { margin-inline-start: auto; font-size: 10px; white-space: nowrap; }
+.workspace-native-child-details { font-size: 13px; }
+.workspace-native-child-details > p { margin: 0 0 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.workspace-native-child-details button { color: var(--accent); }
+
 .workspace-tab[data-active="true"] .workspace-tab-icon { opacity: 1; }
 .workspace-subtab-action {
   display: grid;

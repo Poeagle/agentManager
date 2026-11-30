@@ -118,6 +118,7 @@ export function connectStream() {
     void queryClientRef?.invalidateQueries({ queryKey: ['conversation-controls'] });
     void queryClientRef?.invalidateQueries({ queryKey: ['tab-usage'] });
     void queryClientRef?.invalidateQueries({ queryKey: ['project-sessions'] });
+    void queryClientRef?.invalidateQueries({ queryKey: ['native-agent-children'] });
     void queryClientRef?.invalidateQueries({ queryKey: ['project-tab-state'] });
   };
 
@@ -176,6 +177,9 @@ export function connectStream() {
       if (event.type === 'session.controls' && event.session_id) {
         void queryClientRef?.invalidateQueries({ queryKey: ['conversation-controls', event.session_id], exact: true });
         return;
+      }
+      if(event.type==='session.native-children' && event.session_id){
+        void queryClientRef?.invalidateQueries({queryKey:['native-agent-children',event.session_id]});return;
       }
       if(event.type==='session.environment'&&event.session_id){
         void queryClientRef?.invalidateQueries({queryKey:['conversation-controls',event.session_id],exact:true});

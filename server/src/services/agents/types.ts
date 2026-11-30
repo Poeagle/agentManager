@@ -28,6 +28,7 @@ export const AGENT_FEATURES = [
   "attachments",
   "sharedResources",
   "quota",
+  "nativeChildren",
 ] as const;
 export type AgentFeature = (typeof AGENT_FEATURES)[number];
 export type AgentCapabilities = Record<AgentFeature, boolean>;
@@ -627,6 +628,21 @@ export interface AgentHistoryPort {
     }>
   >;
 }
+export interface AgentNativeChild {
+  id: string;
+  parent_id: string | null;
+  name: string;
+  role: string | null;
+  model: string | null;
+  status: "running" | "completed" | "failed" | "interrupted" | "idle" | "unknown";
+  updated_at: string | null;
+}
+export interface AgentNativeChildrenPort {
+  list(context: AgentContext): Promise<AgentNativeChild[]>;
+  recentReplies(context: AgentContext, childId: string): Promise<string[] | null>;
+  subscribe(context: AgentContext, changed: () => void): () => void;
+}
+
 export interface AgentRuntimePort {
   read(context: AgentContext): Promise<AgentRuntime>;
   subscribe(context: AgentContext, changed: () => void): () => void;
@@ -871,6 +887,7 @@ export interface AgentIdentityPort {
 /** Resolved ports used by the platform. Unsupported optional operations have
  * one shared implementation that reports an explicit capability error. */
 export interface AgentAdapter {
+  nativeChildren?: AgentNativeChildrenPort;
   descriptor: AgentDescriptor;
   identity: AgentIdentityPort;
   history: AgentHistoryPort;
@@ -891,6 +908,7 @@ export interface AgentAdapter {
 /** New providers implement conversation ports and only the optional features
  * they advertise. Managed providers need no CLI command or file codec. */
 export interface AgentDefinition {
+  nativeChildren?: AgentNativeChildrenPort;
   descriptor: AgentDescriptor;
   identity?: AgentAdapter["identity"];
   history: Partial<AgentHistoryPort>;

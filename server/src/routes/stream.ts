@@ -38,6 +38,15 @@ export const streamRoutes: FastifyPluginAsync = async (app) => {
         return;
       }
       if(event.session_id){const s=getDb().prepare('SELECT agent_id,cli_type,agent_environment_id FROM sessions WHERE id=?').get(event.session_id) as AgentSession|undefined;if(s&&!canUseSessionEnvironment(s,userId))return;}
+      if(event.type==='session.native-children'){
+        const row=getDb().prepare('SELECT * FROM sessions WHERE id=?').get(event.session_id) as (AgentSession&{mode:string})|undefined;
+        if(!row||!userHasPermission(userId,'agent_api')||!userCanUseSessionTool(userId,event.session_id,row.cli_type||'claude',row.mode==='terminal'?'terminal':'session'))return;
+        try{
+          const data=JSON.parse(event.data);
+          if(data.native_id===nativeConversationId(row)&&data.environment_id===(row.agent_environment_id??null))socket.send(JSON.stringify(event));
+        }catch{/* Ignore malformed or stale bindings. */}
+        return;
+      }
       if(event.type==='session.runtime'){
         const row=getDb().prepare('SELECT * FROM sessions WHERE id=?').get(event.session_id) as (AgentSession&{mode:string})|undefined;
         if(!row||!userCanUseSessionTool(userId,event.session_id,row.cli_type||'claude',row.mode==='terminal'?'terminal':'session'))return;

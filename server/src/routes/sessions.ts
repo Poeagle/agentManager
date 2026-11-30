@@ -260,6 +260,37 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
       ...(deletion ? {record_deletion:deletion} : {}), ...(paused ? {stop_reason:'memory_pressure'} : {})} };
   });
 
+  app.get<{Params: {id: string}; Querystring: {child_id?: string}}>('/sessions/:id/native-children', {
+    schema: {
+      description: 'List the native subagent tree for the current binding of an authorized parent tab. Pass child_id to read a verified descendant’s recent assistant replies.',
+      querystring: {type: 'object', properties: {child_id: {type: 'string', minLength: 1, maxLength: 200}}},
+    },
+  }, async (req, reply) => {
+    if (!requirePermission(req, reply, 'agent_api', 'read')) return reply;
+    const userId = req.user!.id;
+    const session = sessionManager.getSession(req.params.id);
+    if (!session || !canAccessSessionByRow(userId, session) || !canUseSessionEnvironment(session, userId))
+      return reply.code(404).send({error: '会话不可访问'});
+    const adapter = agentForSession(session);
+    const context = sessionAgentContext(session, {actorUserId: userId});
+    if (!adapter.nativeChildren || !context.nativeId)
+      return reply.code(409).send({code: 'AGENT_FEATURE_UNSUPPORTED', error: '当前会话没有可读取的原生子 Agent'});
+    try {
+      const childId = req.query.child_id;
+      const data = childId ? await adapter.nativeChildren.recentReplies(context, childId)
+        : await adapter.nativeChildren.list(context);
+      const current = sessionManager.getSession(session.id);
+      if (!current || !userHasPermission(userId, 'agent_api') || !canAccessSessionByRow(userId, current) ||
+          !canUseSessionEnvironment(current, userId) || current.agent_environment_id !== session.agent_environment_id ||
+          nativeConversationId(current) !== context.nativeId)
+        return reply.code(404).send({error: '会话已切换或不可访问'});
+      if (childId && data === null) return reply.code(404).send({error: '该子 Agent 不属于当前会话'});
+      return childId ? {replies: data} : {children: data};
+    } catch {
+      return reply.code(503).send({error: '原生子 Agent 记录暂时无法读取'});
+    }
+  });
+
   app.post<{Params:{id:string};Body:{question_ids:string[];ignored?:boolean}}>('/sessions/:id/questions/ignore',async(req,reply)=>{
     const session=sessionManager.getSession(req.params.id);
     if(!session||!canAccessSessionByRow(req.user!.id,session))return reply.code(404).send({error:'Session not found'});

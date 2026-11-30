@@ -1,3 +1,6 @@
+import { getAgent } from '../src/services/agents/index.js';
+import { installPlatformApiRegistry } from '../src/services/platform-ai/api-registry.js';
+import { buildAgentDocsApiSearch } from '../src/services/agent-docs-api-search.js';
 import * as agentSession from '../src/services/agents/session.js';
 import * as previews from '../src/services/conversation-preview.js';
 import Fastify, { type FastifyInstance } from 'fastify';
@@ -33,6 +36,7 @@ describe('session creation project identity', () => {
       .run('project-1', 'Project', projectPath, admin.id);
 
     app = Fastify({ logger: false });
+    installPlatformApiRegistry(app);
     app.addHook('onRequest', authHook);
     await app.register(sessionRoutes, { prefix: '/api' });
   });
@@ -52,6 +56,34 @@ describe('session creation project identity', () => {
     expect(response.statusCode).toBe(200);
     expect(response.json().sessions).toEqual(expect.arrayContaining([expect.objectContaining({id:'empty',task:''}),expect.objectContaining({id:'healthy'})]));
     expect(response.json().sessions.find((s:{id:string})=>s.id==='empty')).not.toHaveProperty('agent_runtime');
+  });
+
+  it('publishes scoped native subagents and rechecks the parent binding before returning replies', async () => {
+    const other = createUser({username: 'another-member', password: 'password1', role: 'member'});
+    const otherCookie = `agentmanager_session=${createAuthSession(other.id)}`;
+    const port = getAgent('codex').nativeChildren!;
+    const list = vi.spyOn(port, 'list').mockResolvedValue([{id: 'child', parent_id: null, name: 'Ada', role: null, model: null, status: 'running', updated_at: null}]);
+    const replies = vi.spyOn(port, 'recentReplies').mockImplementation(async (_context, id) => id === 'child' ? ['Found'] : null);
+    const insert = getDb().prepare("INSERT INTO sessions(id,project_id,task,mode,status,cli_type,native_session_id,created_by_user_id) VALUES(?,'project-1','','session','running',?,'root',?)");
+    insert.run('parent', 'codex', adminId);
+    insert.run('unsupported', 'claude', adminId);
+    const url = '/api/sessions/parent/native-children';
+    expect(await app.inject({url, headers: {cookie: otherCookie}})).toMatchObject({statusCode: 404});
+    expect(list).not.toHaveBeenCalled();
+    const accessible = await app.inject({url, headers: {cookie}});
+    expect(accessible.statusCode).toBe(200);
+    expect(accessible.json()).toMatchObject({children: [{id: 'child', status: 'running'}]});
+    expect((await app.inject({url: url+'?child_id=child', headers: {cookie}})).json()).toEqual({replies: ['Found']});
+    expect((await app.inject({url: url+'?child_id=foreign', headers: {cookie}})).statusCode).toBe(404);
+    expect((await app.inject({url: '/api/sessions/unsupported/native-children', headers: {cookie}})).statusCode).toBe(409);
+    replies.mockImplementationOnce(async () => {
+      getDb().prepare("UPDATE sessions SET native_session_id='new-root' WHERE id='parent'").run();
+      return ['Stale'];
+    });
+    expect((await app.inject({url: url+'?child_id=child', headers: {cookie}})).statusCode).toBe(404);
+    const search = buildAgentDocsApiSearch(app);
+    expect(search.search('查看 Codex 原生子 Agent', {agent_api: 'read'}, 1)[0]?.endpoint_id)
+      .toBe('GET /api/sessions/:id/native-children');
   });
 
   it('rejects a project_id paired with a different filesystem path', async () => {

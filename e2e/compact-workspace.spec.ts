@@ -479,3 +479,68 @@ test('toggles nested session tabs after refresh and keeps children visible when 
   await expect(peer).toBeVisible();
   await expectAligned(child, peer);
 });
+
+test('renders Codex native agents as live, nested sidebar rows', async ({page}) => {
+  await page.setViewportSize({width: 900, height: 650});
+  const status = await (await page.request.get('/api/auth/status')).json();
+  const login = await page.request.post(status.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
+    data: {username: 'e2e-admin', password: 'test-password'},
+  });
+  expect(login.ok()).toBeTruthy();
+  const {user} = await login.json();
+  const root = join(process.cwd(), '.test-data', 'e2e');
+  const projectPath = join(root, 'native-child-sidebar');
+  mkdirSync(projectPath, {recursive: true});
+  const {project} = await (await page.request.post('/api/projects', {data: {name: 'Native sidebar', path: projectPath}})).json();
+  const Database = createRequire(import.meta.url)('../server/node_modules/better-sqlite3');
+  const db = new Database(join(root, 'agentmanager.db'));
+  const nativeId = '019ff111-8888-7888-8888-888888888888';
+  try {
+    db.prepare(`INSERT INTO sessions(id,project_id,created_by_user_id,task,status,cli_type,native_session_id,mode)
+      VALUES('native-sidebar-parent',?,?,'开发','completed','codex',?,'session')`).run(project.id, user.id, nativeId);
+  } finally { db.close(); }
+  await page.request.put('/api/settings', {data: {settings: {statusline_prompted: 'true'}}});
+  await page.request.put('/api/user-state/app', {
+    data: {value: {projectTabs: [{projectId: project.id, projectName: project.name}], activeTab: `project-${project.id}`}},
+  });
+  await page.request.put(`/api/user-state/project%3A${project.id}`, {data: {value: {
+    terminalInstances: [{id: 'native-sidebar-parent', label: '开发', customLabel: '开发'}],
+    activeTerminalId: 'native-sidebar-parent',
+  }}});
+  let childStatus = 'running';
+  let sendEvent: (() => void) | undefined;
+  await page.routeWebSocket('**/api/stream', socket => {
+    sendEvent = () => socket.send(JSON.stringify({type: 'session.native-children', session_id: 'native-sidebar-parent'}));
+  });
+  await page.route('**/api/sessions/native-sidebar-parent/native-children**', async route => {
+    const child = {id: 'native-sql', parent_id: null, name: 'SQL 统计', status: childStatus, role: 'worker', model: null, updated_at: null};
+    await route.fulfill({json: new URL(route.request().url()).searchParams.has('child_id')
+      ? {replies: ['已核对统计结果。']} : {children: [child]}});
+  });
+
+  await page.goto('/');
+  const nav = page.getByRole('navigation', {name: '会话标签'}).filter({visible: true});
+  const parent = nav.locator('[data-session-id="native-sidebar-parent"]');
+  const child = nav.locator('[data-native-child-id="native-sql"]');
+  const childButton = child.getByRole('button', {name: 'SQL 统计', exact: true});
+  await expect(childButton).toHaveAccessibleDescription('运行中');
+  await expect(child).toHaveAttribute('data-parent-session-id', 'native-sidebar-parent');
+  const bounds = (await child.boundingBox())!;
+  const parentBounds = (await parent.boundingBox())!;
+  expect(bounds.y).toBeGreaterThan(parentBounds.y);
+  expect(bounds.x).toBeGreaterThan(parentBounds.x);
+  await expect.poll(() => !!sendEvent).toBeTruthy();
+  childStatus = 'completed';
+  sendEvent!();
+  await expect(childButton).toHaveAccessibleDescription('已完成');
+  await childButton.click();
+  const details = page.getByRole('dialog', {name: 'SQL 统计'});
+  await expect(details.getByText('已核对统计结果。')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(details).toHaveCount(0);
+  await parent.getByRole('button', {name: '收起 开发 的子会话'}).click();
+  await expect(child).toHaveCount(0);
+  await page.reload();
+  await parent.getByRole('button', {name: '展开 开发 的子会话'}).click();
+  await expect(childButton).toHaveAccessibleDescription('已完成');
+});

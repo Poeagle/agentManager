@@ -2,7 +2,7 @@ import {AgentIcon} from './AgentIcon';
 import {sessionAgent,agentNativeId,agentSupports} from '../lib/agents';
 import { useState, useEffect, useCallback, useRef, useMemo, memo } from 'react';
 import { createPortal } from 'react-dom';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useShallow } from 'zustand/react/shallow';
 import { Monitor, FolderTree, GitBranch, X, Download, TerminalSquare, History, Sparkles, CalendarClock, Globe, Trash2, Loader2, List, PanelLeft, Search, CornerDownRight, ChevronRight } from 'lucide-react';
 import { Terminal } from './Terminal';
@@ -13,7 +13,8 @@ import { droppedFiles, isFileDrag, type FileUploadRequest } from '../lib/file-up
 import { GitPanel } from './GitPanel';
 import { DeepSeekHarnessFrame } from './DeepSeekHarnessFrame';
 import type { HarnessModelSelection } from '../lib/deepseek-harness';
-import { ApiError, api, type ScheduledTask, type Session } from '../lib/api';
+import { ApiError, api, type NativeAgentChild, type ScheduledTask, type Session } from '../lib/api';
+import { Dialog } from './Dialog';
 import { CloseTabModal } from './CloseTabModal';
 import { ConfirmModal } from './ConfirmModal';
 import { SessionHistoryPanel } from './SessionHistoryPanel';
@@ -22,7 +23,8 @@ import { SessionResumeFeedback } from './SessionResumeFeedback';
 import { useSessionResume } from '../lib/use-session-resume';
 import { ProjectSkillsPanel } from './ProjectSkillsPanel';
 import { ScheduledTasksPanel } from './ScheduledTasksPanel';
-import { LiveSessionSignalDot } from '../lib/session-signal';
+import { sessionSignal } from '../lib/session-signal-model';
+import { LiveSessionSignalDot, SessionSignalDot } from '../lib/session-signal';
 import { SessionScheduleButton, SessionTabBadges, SessionTabLabel, type SessionScheduleAction } from '../lib/session-activity';
 import { sessionActivityMs } from '../lib/session-activity-model';
 import { sessionTabTree } from '../lib/session-tab-tree';
@@ -59,6 +61,9 @@ interface ProjectViewProps {
   onActivateProject?: (projectId: string) => void;
 }
 
+const NATIVE_CHILD_STATUS = {
+  running: '运行中', completed: '已完成', failed: '失败', interrupted: '已中断', idle: '空闲', unknown: '状态未知',
+} satisfies Record<NativeAgentChild['status'], string>;
 const SESSION_PREVIEW_LIMIT = 5;
 const SESSION_ORDER_REFRESH_MS = 60_000;
 /** A restored tab can load independently of expensive list/history enrichment. */
@@ -1167,14 +1172,43 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
   const sessionTabList = useRef<HTMLElement>(null);
   const sessionFilter = sessionSearch.trim().toLocaleLowerCase();
   const activeWorkspaceTab = activeMode === 'harness' ? HARNESS_TAB.id : activeMode === 'terminal' ? activeTerminalId : null;
-  const tabBranches = useMemo(() => sessionTabTree(
-    sortedWorkspaceTabs, id => allSessionLookup.get(id)?.parent_session_id,
-  ), [sortedWorkspaceTabs, allSessionLookup]);
-  const showTreeMarkers = sortedWorkspaceTabs.some(({ tab }) => allSessionLookup.get(tab.id)?.parent_session_id);
+  const nativeParents = sessionSidebarOpen ? workspaceTabs.flatMap(({id}) => {
+    const parent = allSessionLookup.get(id);
+    return parent && agentNativeId(parent) && agentSupports(parent, 'nativeChildren') ? [parent] : [];
+  }) : [];
+  const nativeQueries = useQueries({
+    queries: nativeParents.map(parent => ({
+      queryKey: ['native-agent-children', parent.id, agentNativeId(parent), parent.agent_environment_id],
+      queryFn: ({signal}: {signal: AbortSignal}) => api.sessions.nativeChildren(parent.id, signal),
+      retry: false,
+    })),
+  });
+  const nativeRows = new Map<string, {child: NativeAgentChild; root: Session; parentId: string}>();
+  const nativeRowId = (rootId: string, childId: string) => `native-child:${rootId}:${childId}`;
+  nativeParents.forEach((root, index) => {
+    for (const child of nativeQueries[index]?.data?.children ?? []) {
+      const parentId = child.parent_id ? nativeRowId(root.id, child.parent_id) : root.id;
+      nativeRows.set(nativeRowId(root.id, child.id), {child, root, parentId});
+    }
+  });
+  const [selectedNativeChild, setSelectedNativeChild] = useState<string | null>(null);
+  const selectedChild = selectedNativeChild ? nativeRows.get(selectedNativeChild) : undefined;
+  const childReplies = useQuery({
+    queryKey: ['native-agent-children', selectedChild?.root.id, selectedChild && agentNativeId(selectedChild.root),
+      selectedChild?.root.agent_environment_id, selectedChild?.child.id],
+    queryFn: ({signal}) => api.sessions.nativeChildReplies(selectedChild!.root.id, selectedChild!.child.id, signal),
+    enabled: !!selectedChild, retry: false,
+  });
+  const navigationParent = (id: string) => nativeRows.get(id)?.parentId ?? allSessionLookup.get(id)?.parent_session_id;
+  const tabBranches = sessionTabTree([
+    ...sortedWorkspaceTabs,
+    ...[...nativeRows].map(([id, {child}]) => ({tab: {id, label: child.name, customLabel: undefined}, index: -1, sortAt: null})),
+  ], navigationParent);
+  const showTreeMarkers = nativeRows.size > 0 || sortedWorkspaceTabs.some(({tab}) => navigationParent(tab.id));
   const previewBranches = tabBranches.filter((branch, index) =>
     index < SESSION_PREVIEW_LIMIT || branch.some(({ tab }) => (active && tab.id === activeWorkspaceTab) || tab.id === editingTabId),
   );
-  const remainingSessions = workspaceTabs.length - previewBranches.reduce((total, branch) => total + branch.length, 0);
+  const remainingSessions = workspaceTabs.length - previewBranches.reduce((total, branch) => total + branch.filter(({index}) => index >= 0).length, 0);
   const visibleWorkspaceTabs = sessionFilter
     ? tabBranches.flatMap(branch => {
       const matching = new Set(branch.filter(({ tab }) =>
@@ -1182,7 +1216,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
       ).map(({ tab }) => tab.id));
       for (const { tab, depth } of [...branch].reverse()) {
         if (depth && matching.has(tab.id)) {
-          const parent = allSessionLookup.get(tab.id)?.parent_session_id;
+          const parent = navigationParent(tab.id);
           if (parent) matching.add(parent);
         }
       }
@@ -1282,6 +1316,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
   function selectWorkspaceTab(id: string) {
     setSessionSearch('');
     setShowSessionSearch(false);
+    if (nativeRows.has(id)) { setSelectedNativeChild(id); return; }
     onActivateProject?.(projectId);
     if (id === HARNESS_TAB.id) {
       openHarness();
@@ -1618,13 +1653,38 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
       {scheduledToggleError && <p role="alert" className="px-2 py-1 text-xs text-[var(--error)]">{scheduledToggleError}</p>}
       <nav ref={sessionTabList} aria-label="会话标签" className="workspace-session-list">
         {visibleWorkspaceTabs.map(({ tab: inst, index, sortAt, depth, hasChildren }) => {
+          const nativeRow = nativeRows.get(inst.id);
+          const expanded = !collapsedSessionBranches.has(inst.id);
+          const label = inst.customLabel?.trim() || inst.label;
+          const toggleLabel = `${expanded ? '收起' : '展开'} ${label} 的子会话`;
+          const toggleBranch = () => setCollapsedSessionBranches(previous => {
+            const next = new Set(previous);
+            if (!next.delete(inst.id)) next.add(inst.id);
+            return next;
+          });
+          if (nativeRow) {
+            const {child, root, parentId} = nativeRow;
+            const status = NATIVE_CHILD_STATUS[child.status];
+            const signal = sessionSignal(child.status === 'interrupted' ? 'cancelled' : child.status === 'unknown' ? 'pending' : child.status,
+              child.status === 'idle' ? {processState: 'idle', promptType: null, isPermission: false} : null);
+            return <div key={inst.id} className="workspace-tab workspace-tab-native-child" data-native-child-id={child.id}
+              data-parent-session-id={parentId} style={{marginInlineStart: Math.min(depth, 4) * 12}}>
+              {hasChildren && !sessionFilter ? <button type="button" className="workspace-session-disclosure"
+                aria-expanded={expanded} aria-label={toggleLabel} onClick={toggleBranch}><ChevronRight size={13} aria-hidden="true" /></button>
+                : <span className="workspace-tab-parent-link" aria-hidden="true"><CornerDownRight size={12} /></span>}
+              <span className="workspace-tab-signal"><SessionSignalDot signal={signal && {...signal, title: status}} /></span>
+              <button type="button" className="workspace-tab-button" aria-description={status} onClick={() => selectWorkspaceTab(inst.id)}
+                title={`${label} · ${status}`}>
+                <AgentIcon session={root} className="workspace-tab-icon w-3 h-3 shrink-0" />
+                <span className="truncate">{label}</span>
+                <span className="workspace-tab-native-status" aria-hidden="true">{status}</span>
+              </button>
+            </div>;
+          }
           const activityAt = workspaceActivity[index];
           const isHarness = inst.id === HARNESS_TAB.id;
           const isActive = (!nestedSessionNavigation || active) && inst.id === activeWorkspaceTab;
-          const label = inst.customLabel?.trim() || inst.label;
           const schedule = isHarness ? undefined : scheduleForSession(inst.id, label);
-          const expanded = !collapsedSessionBranches.has(inst.id);
-          const toggleLabel = `${expanded ? '收起' : '展开'} ${label} 的子会话`;
           const parentLabel = depth ? '由上级标签页创建' : '由其他标签页创建，上级当前未打开';
           const session = sessionLookup.get(inst.id) || allSessionLookup.get(inst.id);
           const account = session?.agent_account_label;
@@ -1679,11 +1739,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
                   aria-expanded={expanded}
                   aria-label={toggleLabel}
                   title={session?.parent_session_id ? `${toggleLabel} · ${parentLabel}` : toggleLabel}
-                  onClick={() => setCollapsedSessionBranches(previous => {
-                    const next = new Set(previous);
-                    if (!next.delete(inst.id)) next.add(inst.id);
-                    return next;
-                  })}
+                  onClick={toggleBranch}
                 ><ChevronRight size={13} aria-hidden="true" /></button>
               ) : showTreeMarkers && <span
                 className="workspace-tab-parent-link"
@@ -1798,6 +1854,16 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
 
   return (
     <div className="workspace-project h-full flex flex-col">
+      {selectedChild && <Dialog title={selectedChild.child.name} onClose={() => setSelectedNativeChild(null)} size="lg">
+        <div className="workspace-native-child-details">
+          <p>{[NATIVE_CHILD_STATUS[selectedChild.child.status], selectedChild.child.role, selectedChild.child.model]
+            .filter(Boolean).join(' · ')}</p>
+          {childReplies.isPending ? <p role="status">正在读取子 Agent 回复…</p>
+            : childReplies.isError ? <p role="alert">暂时无法读取子 Agent 回复。 <button type="button" onClick={() => void childReplies.refetch()}>重试</button></p>
+            : childReplies.data.replies.length ? childReplies.data.replies.map((text, index) => <p key={index}>{text}</p>)
+            : <p>暂无已记录的回复。</p>}
+        </div>
+      </Dialog>}
       {toolbarHost === undefined ? projectToolbar : toolbarHost && createPortal(projectToolbar, toolbarHost)}
       <div className="flex-1 min-w-0 min-h-0 flex flex-col">
         <div className="workspace-project-body flex flex-1 min-h-0 min-w-0">

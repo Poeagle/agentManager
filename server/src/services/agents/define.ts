@@ -26,6 +26,7 @@ export function resolveAgent(definition: AgentDefinition): AgentAdapter {
             writeConfigFile: async () => unsupported('launch'),
             ...definition.management,
         },
+        ...(definition.nativeChildren ? { nativeChildren: definition.nativeChildren } : {}),
         ...(definition.environment ? { environment: definition.environment } : {}),
     };
 }

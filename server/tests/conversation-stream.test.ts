@@ -5,6 +5,7 @@ import {tmpdir} from 'os';
 import {join} from 'path';
 import {WebSocketServer,type WebSocket} from 'ws';
 import {createStreamingCodexThread,interruptStreamingCodexThread,configureStreamingSharedResources,configureStreamingPlatformSkills,submitStreamingCodexInput,observeCodexConversation,type ConversationStreamFrame} from '../src/services/agents/codex/stream.js';
+import {codexNativeChildren} from '../src/services/agents/codex/native-children.js';
 import {compactCodexConversation} from '../src/services/agents/codex/actions.js';
 import {conversationMessageId} from '../src/services/conversation-reader.js';
 
@@ -54,6 +55,18 @@ describe('native Codex conversation streaming',()=>{
     await createStreamingCodexThread('/project','unbound',undefined,{model:'chosen'});
     const unbound=requestParams.filter(entry=>entry.method==='thread/start').at(-1)!.params;
     expect(unbound.config).not.toHaveProperty(['mcp_servers.agent_manager']);
+  });
+  it('signals changes for both Codex subagent event formats on the observed root', async () => {
+    const changed = vi.fn();
+    const unsubscribe = codexNativeChildren.subscribe({nativeId: 'thread', session: {}, projectPath: null}, changed);
+    try {
+      stop = observeCodexConversation('thread', frame => frames.push(frame));
+      await vi.waitFor(() => expect(requests).toContain('thread/turns/list'));
+      send('item/completed', {threadId: 'unrelated', turnId: 'turn', item: {type: 'subAgentActivity', kind: 'started'}});
+      send('item/completed', {threadId: 'thread', turnId: 'turn', item: {type: 'collabAgentToolCall', tool: 'spawnAgent'}});
+      send('item/completed', {threadId: 'thread', turnId: 'turn', item: {type: 'subAgentActivity', kind: 'completed'}});
+      await vi.waitFor(() => expect(changed).toHaveBeenCalledTimes(2));
+    } finally { unsubscribe(); }
   });
   it('streams bounded tool previews with their progress boundary, without inserting tool output into messages',async()=>{
     stop=observeCodexConversation('thread',frame=>frames.push(frame));

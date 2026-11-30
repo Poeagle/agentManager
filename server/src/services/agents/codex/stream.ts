@@ -2,6 +2,7 @@ import {rememberCodexTitle} from './thread-title.js';
 import {AgentQueueOccupiedError,AgentQuotaExhaustedError,AgentSubmissionError,submissionFailure} from '../submission.js';
 import {rememberCodexSettings} from './settings-state.js';
 import {currentCodexEngine,rememberCodexThread} from './engine-context.js';
+import {signalCodexNativeChildren} from './native-children.js';
 import {readCodexBaseline,markOversizedBaseline} from './baseline.js';
 import {readCodexQueue,ownCodexQueuedInput,startOwnedCodexQueue} from './queue.js';
 import WebSocket from 'ws';
@@ -568,6 +569,10 @@ export function observeCodexConversation(threadId:string,emit:(frame:Conversatio
     if(waiting) {pending.delete(frame.id);clearTimeout(waiting.timer);if(frame.error) waiting.reject(new Error('Codex 事件接口不可用'));else {if(frame.result?.thread)rememberCodexThread(frame.result.thread);waiting.resolve(frame.result);}return;}
     const data=frame.params;
     if(data?.threadId!==threadId) return;
+    if (frame.method === 'turn/completed' || frame.method === 'item/completed' &&
+        ['collabAgentToolCall', 'subAgentActivity'].includes(data.item?.type)) {
+      signalCodexNativeChildren(path, threadId);
+    }
     if(frame.method==='item/commandExecution/outputDelta') {
       if(data.turnId!==turnId || typeof data.delta!=='string')return;
       const activity=activities.get(data.itemId);

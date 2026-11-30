@@ -9,7 +9,7 @@ const watches=new Map<string,{key:string;seen:number;stop:()=>void}>();
 /** Runtime events are independent of rollout creation. A file observer is an
  * optional supplementary source, with recovery limited to observer failures. */
 export function watchSessionRuntime(session:Binding):Promise<void>{
- const native=nativeConversationId(session),adapter=agentForSession(session),key=JSON.stringify([adapter.descriptor.id,native]);
+ const native=nativeConversationId(session),adapter=agentForSession(session),key=JSON.stringify([adapter.descriptor.id,native,session.agent_environment_id]);
  const previous=watches.get(session.id);if(previous?.key===key){previous.seen=Date.now();return Promise.resolve();}
  previous?.stop();watches.delete(session.id);if(!native)return Promise.resolve();
  for(const [id,entry] of watches)if(Date.now()-entry.seen>120000||watches.size>=256){entry.stop();watches.delete(id);}
@@ -23,7 +23,17 @@ export function watchSessionRuntime(session:Binding):Promise<void>{
  }
  const file=adapter.history.file?watchNativeFile(()=>adapter.history.file!.locate(context),changed):undefined;
  const unsubscribe=adapter.runtime.subscribe(context,()=>{file?.poke();changed();});
- const stop=()=>{closed=true;clearTimeout(timer);file?.stop();unsubscribe();};
+ let childrenTimer: ReturnType<typeof setTimeout> | undefined;
+ const stopChildren=adapter.nativeChildren?.subscribe(context,()=>{
+   if(closed||childrenTimer)return;
+   childrenTimer=setTimeout(()=>{
+     childrenTimer=undefined;
+     if(!closed)broadcastEphemeral({type:'session.native-children',session_id:session.id,project_id:session.project_id??undefined,
+       data:{native_id:native,environment_id:session.agent_environment_id??null}});
+   },100);
+   childrenTimer.unref();
+ });
+ const stop=()=>{closed=true;clearTimeout(timer);clearTimeout(childrenTimer);file?.stop();unsubscribe();stopChildren?.();};
  watches.set(session.id,{key,seen:Date.now(),stop});changed();return Promise.resolve();
 }
 export function stopSessionRuntimeWatches(){for(const entry of watches.values())entry.stop();watches.clear();}

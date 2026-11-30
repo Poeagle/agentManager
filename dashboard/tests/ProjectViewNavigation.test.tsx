@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProjectView } from '../src/components/ProjectView';
 import { api, type Session } from '../src/lib/api';
 import { useStreamStore } from '../src/lib/websocket';
+import { sessionAgent } from '../src/lib/agents';
 
 vi.mock('../src/components/Terminal', () => ({ Terminal: ({ sessionId, onConnectionError }: { sessionId: string; onConnectionError?:(id:string,message:string)=>void }) => <div>Live terminal {sessionId}<button onClick={()=>onConnectionError?.(sessionId,'Session not found or not running')}>模拟连接失败</button></div> }));
 vi.mock('../src/components/SessionWorkspacePane', () => ({SessionWorkspacePane: ({session,renderTerminal}: {session:Session;renderTerminal:(visible:boolean,suspend:boolean,onReady:()=>void)=>React.ReactNode})=><div data-testid="session-pane" data-native-id={session.codex_session_id||''}>{renderTerminal(true,false,()=>{})}</div>}));
@@ -17,7 +18,7 @@ vi.mock('../src/lib/api', async (original) => {
   const actual = await original<typeof import('../src/lib/api')>();
   return { ...actual, api: { ...actual.api, codexEnvironments: { ...actual.api.codexEnvironments, list: vi.fn(async()=>({environments:[{id:"native",name:"默认 Codex",kind:"native",enabled:true,allowed_user_ids:null}]})) },
     projects: { ...actual.api.projects, list: vi.fn() },
-    sessions: { ...actual.api.sessions, list: vi.fn(), create: vi.fn(), get: vi.fn() },
+    sessions: { ...actual.api.sessions, list: vi.fn(), create: vi.fn(), get: vi.fn(), nativeChildren: vi.fn(), nativeChildReplies: vi.fn() },
     userState: { ...actual.api.userState, getAll: vi.fn(), set: vi.fn() },
   } };
 });
@@ -91,6 +92,52 @@ describe('project workspace navigation', () => {
       useStreamStore.setState({ activityAt: {} });
       vi.useRealTimers();
     }
+  });
+
+  it('shows native children in the sidebar tree, updates their state and presents read-only replies', async () => {
+    const parent = {...oldSession, id: 'parent', task: '开发', status: 'running' as const};
+    const descriptor = sessionAgent(parent);
+    const root = {...parent, agent: {...descriptor, capabilities: {...descriptor.capabilities, nativeChildren: true}}};
+    const platformChild = {...oldSession, id: 'platform-child', task: '设计', parent_session_id: parent.id, status: 'running' as const};
+    const child = {id: 'native-worker', parent_id: null, name: 'Ada', role: 'explorer', model: 'model-a', status: 'running' as const, updated_at: null};
+    const nested = {...child, id: 'nested-worker', parent_id: child.id, name: 'Rice', status: 'completed' as const};
+    vi.mocked(api.sessions.list).mockResolvedValue({sessions: [root, platformChild]});
+    vi.mocked(api.sessions.nativeChildren).mockResolvedValue({children: [child, nested]});
+    vi.mocked(api.sessions.nativeChildReplies).mockResolvedValue({replies: ['已核对 SQL 统计。']});
+    vi.mocked(api.userState.getAll).mockResolvedValue({state: {'project:p1': {
+      terminalInstances: [root, platformChild].map(session => ({id: session.id, label: session.task, customLabel: session.task})),
+      activeTerminalId: root.id,
+    }}});
+    const client = new QueryClient({defaultOptions: {queries: {retry: false}}});
+    const workspace = () => <QueryClientProvider client={client}><ProjectView currentUserId="u1"
+      projectId="p1" projectPath="/workspace/p1" projectName="Workspace" sessionNavigationExpanded /></QueryClientProvider>;
+    const user = userEvent.setup();
+    let view = render(workspace());
+    try {
+      const navigation = await screen.findByRole('navigation', {name: '会话标签'});
+      const ada = await within(navigation).findByRole('button', {name: 'Ada', exact: true});
+      expect(ada).toHaveAccessibleDescription('运行中');
+      expect(ada.closest('.workspace-tab')).toHaveAttribute('data-parent-session-id', 'parent');
+      expect(within(navigation).getByRole('button', {name: 'Rice', exact: true}).closest('.workspace-tab'))
+        .toHaveAttribute('data-parent-session-id', 'native-child:parent:native-worker');
+      expect(within(navigation).getByRole('button', {name: '设计', exact: true}).closest('.workspace-tab'))
+        .toHaveAttribute('data-parent-session-id', 'parent');
+      await user.click(within(navigation).getByRole('button', {name: '收起 开发 的子会话'}));
+      expect(within(navigation).queryByRole('button', {name: 'Ada', exact: true})).not.toBeInTheDocument();
+      await user.click(within(navigation).getByRole('button', {name: '展开 开发 的子会话'}));
+      vi.mocked(api.sessions.nativeChildren).mockResolvedValue({children: [{...child, status: 'completed'}, nested]});
+      await act(async () => { await client.invalidateQueries({queryKey: ['native-agent-children', root.id]}); });
+      const completed = within(navigation).getByRole('button', {name: 'Ada', exact: true});
+      await waitFor(() => expect(completed).toHaveAccessibleDescription('已完成'));
+      await user.click(completed);
+      expect(await within(screen.getByRole('dialog', {name: 'Ada'})).findByText('已核对 SQL 统计。')).toBeVisible();
+      expect(api.sessions.nativeChildReplies).toHaveBeenCalledWith(root.id, child.id, expect.any(AbortSignal));
+      expect(api.sessions.create).not.toHaveBeenCalled();
+      view.unmount();
+      client.clear();
+      view = render(workspace());
+      expect(await screen.findByRole('button', {name: 'Ada', exact: true})).toHaveAccessibleDescription('已完成');
+    } finally { view.unmount(); client.clear(); }
   });
 
   it('uses a newer project snapshot to bind a newly launched session despite a stale global cache',async()=>{
