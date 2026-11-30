@@ -48,7 +48,7 @@ const entries = [
     ['PATCH /api/admin/monitor/users/:userId/projects/:projectId/tabs/:sessionId', '从监控页重命名标签页', 'Body: name'],
     ['DELETE /api/admin/monitor/users/:userId/projects/:projectId/tabs/:sessionId', '从监控页移除指定标签页'],
     ['GET /api/events', '查询项目或会话历史事件', 'Query: session_id?, project_id?, project_path?, limit?'],
-    ['WS /api/stream', '订阅平台会话和项目事件流', undefined, 'socket'],
+    ['WS /api/stream', '订阅平台会话和项目事件流。session.lifecycle 通知授权会话的生命周期已变化，按 session_id 重新读取会话取得最新状态', undefined, 'socket'],
     ['GET /api/hooks/events-status', '检查 Hook 事件配置状态', 'Query: path'],
     ['POST /api/hooks/events', '安装或调整项目 Hook 事件配置', 'Body: path, action=install|uninstall'],
     ['POST /api/events', 'Claude Hook 事件上报，由运行时发送', undefined, 'internal'],

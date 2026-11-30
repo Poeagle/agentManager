@@ -24,7 +24,8 @@ import { SessionResumeFeedback } from './SessionResumeFeedback';
 import { useSessionResume } from '../lib/use-session-resume';
 import { ProjectSkillsPanel } from './ProjectSkillsPanel';
 import { ScheduledTasksPanel } from './ScheduledTasksPanel';
-import { sessionSignal } from '../lib/session-signal-model';
+import { isSessionEnded, sessionSignal } from '../lib/session-signal-model';
+import { mergeSessionSnapshots } from '../lib/session-runtime-cache';
 import { LiveSessionSignalDot, SessionSignalDot } from '../lib/session-signal';
 import { SessionScheduleButton, SessionTabBadges, SessionTabLabel, type SessionScheduleAction } from '../lib/session-activity';
 import { sessionActivityMs } from '../lib/session-activity-model';
@@ -204,7 +205,12 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
   // Let the most recently fetched snapshot supply its native binding/status.
   const allSessionLookup = useMemo(() => {
     const global=sessionsData?.sessions||[],project=projectHistoryData?.sessions||[];
-    return new Map([...(!projectHistoryLoaded?Object.values(restoredRecords):[]),...(projectHistoryUpdatedAt>=sessionsUpdatedAt?[...global,...project]:[...project,...global])].map(session=>[session.id,session]));
+    const records = new Map(Object.values(!projectHistoryLoaded ? restoredRecords : {}).map(session => [session.id, session]));
+    const snapshots = projectHistoryUpdatedAt >= sessionsUpdatedAt ? [global, project] : [project, global];
+    for (const sessions of snapshots) {
+      for (const session of sessions) records.set(session.id, mergeSessionSnapshots(records.get(session.id), session));
+    }
+    return records;
   },[sessionsData,projectHistoryData,sessionsUpdatedAt,projectHistoryUpdatedAt,restoredRecords,projectHistoryLoaded]);
   const projectSessions = useMemo(
     () => [...allSessionLookup.values()].filter(s=>s.project_id===projectId&&isLiveSessionStatus(s.status)),
@@ -1693,7 +1699,8 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
           const account = session?.agent_account_label;
           // Status signal light — a leaf component subscribes to just this
           // session's live state, so a state tick doesn't re-render the view.
-          const sigSession = allSessionLookup.get(inst.id);
+          const resumeState = sessionResume.states[inst.id];
+          const resuming = resumeState?.action === 'resume' && (resumeState.phase === 'starting' || resumeState.phase === 'connecting');
           const tabKind = session ? sessionTabKind(session) : 'session';
           const isTerminal = tabKind === 'terminal';
           const iconClass = 'workspace-tab-icon w-3 h-3 shrink-0';
@@ -1749,9 +1756,9 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
                 title={session?.parent_session_id ? parentLabel : undefined}
                 aria-hidden="true"
               >{session?.parent_session_id && <CornerDownRight size={12} />}</span>}
-              {sigSession && (
+              {session && (
                 <span className="workspace-tab-signal">
-                  <LiveSessionSignalDot session={sigSession} active={isActive} />
+                  <LiveSessionSignalDot session={session} active={isActive} resuming={resuming} />
                   {!!notificationUnread?.[inst.id]&&<span className="notification-tab-count" aria-label={`${notificationUnread[inst.id]} 条未读通知`}>{notificationUnread[inst.id]}</span>}
                 </span>
               )}
@@ -1799,7 +1806,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
                 >
                   {tabIcon}
                   {isHarness ? <span className="truncate">{label}</span>
-                    : <SessionTabLabel session={sigSession} label={label} detail={`${isTerminal ? 'Terminal' : 'Session'} · ${sessionAgent(session || {}).label}`} activityAt={activityAt} />}
+                    : <SessionTabLabel session={session} label={label} detail={`${isTerminal ? 'Terminal' : 'Session'} · ${sessionAgent(session || {}).label}`} activityAt={activityAt} />}
                   {!isHarness && <SessionTabBadges account={account} activityAt={nestedSessionNavigation && !schedule ? activityAt : null} />}
                 </button>
               )}
@@ -1897,11 +1904,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
                   const endedSession = allSessionLookup.get(term.id);
                   const resumeState = sessionResume.states[term.id];
                   const resuming = resumeState?.phase === 'starting' || resumeState?.phase === 'connecting';
-                  const isEnded = !!endedSession && (
-                    endedSession.status === 'completed'
-                    || endedSession.status === 'failed'
-                    || endedSession.status === 'cancelled'
-                  );
+                  const isEnded = !!endedSession && isSessionEnded(endedSession.status);
                   const canResume=isEnded&&agentSupports(endedSession!,'resume')&&!!agentNativeId(endedSession!);
 
                   const renderTerminal = (rawVisible: boolean, chatSuspended: boolean, markReady: () => void) => (

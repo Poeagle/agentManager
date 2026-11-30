@@ -9,6 +9,7 @@ import type {ConversationControlsData} from '../lib/api';
 import {RotateCw} from 'lucide-react';
 import {hasPermission,usePermissions} from '../lib/permissions';
 import type {ConversationFocus} from '../lib/notifications';
+import { isSessionEnded } from '../lib/session-signal-model';
 
 export function SessionWorkspacePane({session,userId,active,renderTerminal,onResume,onReload,onNewConversation,onClose,resuming,resumeFailed,controlsHost,projectPath,onOpenFile,focusTarget}: {
   session:Session;userId:string;active:boolean;
@@ -37,7 +38,7 @@ export function SessionWorkspacePane({session,userId,active,renderTerminal,onRes
   useEffect(()=>{if(!active&&!reloading)setReloadOpen(false);},[active,reloading]);
   useEffect(()=>{if(resuming||session.status==='pending'||session.status==='launching'||session.status==='detached') setReady(false);},[resuming,session.status]);
   const raw=terminalAvailable&&(view==='terminal'||!canChat);
-  const ended=['completed','failed','cancelled'].includes(session.status);
+  const ended=isSessionEnded(session.status);
   function choose(next:'chat'|'terminal') {
     if(next==='chat' && raw && !ended) {
       let hasDraft=false;

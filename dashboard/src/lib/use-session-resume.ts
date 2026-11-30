@@ -51,11 +51,11 @@ export function useSessionResume(projectId: string) {
         }));
       }
       const managed=session.agent?.sessionHost==='managed';
-      if(managed&&(action==='new'||action==='reload'))pending.current.delete(sessionId);
+      if(managed)pending.current.delete(sessionId);
       const warning='warning' in result&&typeof result.warning==='string'?result.warning:undefined;
       const deletionQueued='previous_conversation_deletion' in result&&result.previous_conversation_deletion==='pending';
-      setStates((current) => ({ ...current, [sessionId]: { phase: managed&&(action==='new'||action==='reload')?'ready':'connecting', startedAt,action,warning,deletionQueued } }));
-      if(managed&&(action==='new'||action==='reload')&&!warning)successTimers.current.set(sessionId,setTimeout(()=>{
+      setStates((current) => ({ ...current, [sessionId]: { phase: managed?'ready':'connecting', startedAt,action,warning,deletionQueued } }));
+      if(managed&&!warning)successTimers.current.set(sessionId,setTimeout(()=>{
         setStates((current)=>{const next={...current};delete next[sessionId];return next;});
         successTimers.current.delete(sessionId);
       },3000));

@@ -48,7 +48,7 @@ export const useStreamStore = create<StreamState>((set) => ({
     set((state) => (state.activityAt[sessionId] ?? 0) >= at
       ? state
       : { activityAt: { ...state.activityAt, [sessionId]: at } }),
-  setConnected: (connected) => set({ connected }),
+  setConnected: (connected) => set({ connected, liveStates: {} }),
   clearEvents: () => set({ events: [] }),
 }));
 
@@ -61,6 +61,19 @@ let watchdogInstalled = false;
 // socket is treated as silently dead (e.g. an idle tunnel dropped it without a
 // close frame) and recycled.
 const STALE_MS = 60_000;
+const lifecycleEvents = new Set([
+  'session_start', 'session_end', 'session_resume', 'session_reconnect',
+  'session_reload', 'session_adopt', 'conversation_new', 'session.memory_cleanup', 'session.lifecycle',
+  'session.identity', 'session.started', 'session.ended', 'session.completed', 'session.environment',
+]);
+
+function refreshSessionLists(client: QueryClient, cancelInFlight: boolean, projectId?: string) {
+  for (const queryKey of [['sessions'], projectId ? ['project-sessions', projectId] : ['project-sessions']]) {
+    // An in-flight initial read may have captured the row before this event.
+    if (cancelInFlight) void client.cancelQueries({ queryKey });
+    void client.invalidateQueries({ queryKey });
+  }
+}
 
 function scheduleReconnect(delay = 3000) {
   if (reconnectTimer) return;
@@ -117,7 +130,7 @@ export function connectStream() {
     void queryClientRef?.invalidateQueries({ queryKey: ['shared-knowledge'] });
     void queryClientRef?.invalidateQueries({ queryKey: ['conversation-controls'] });
     void queryClientRef?.invalidateQueries({ queryKey: ['tab-usage'] });
-    void queryClientRef?.invalidateQueries({ queryKey: ['project-sessions'] });
+    if (queryClientRef) refreshSessionLists(queryClientRef, true);
     void queryClientRef?.invalidateQueries({ queryKey: ['native-agent-children'] });
     void queryClientRef?.invalidateQueries({ queryKey: ['project-tab-state'] });
   };
@@ -255,9 +268,23 @@ export function connectStream() {
 
       useStreamStore.getState().addEvent(event);
       // Invalidate sessions query on session lifecycle events so we don't need aggressive polling
-      if (event.type?.startsWith('session.') && queryClientRef) {
-        queryClientRef.invalidateQueries({ queryKey: ['sessions'] });
-        queryClientRef.invalidateQueries({ queryKey: ['project-sessions'] });
+      const lifecycleChanged = lifecycleEvents.has(event.type);
+      if (lifecycleChanged || event.type?.startsWith('session.')) {
+        if (lifecycleChanged && event.session_id) {
+          useStreamStore.setState((state) => {
+            if (!state.liveStates[event.session_id]) return state;
+            const states = { ...state.liveStates };
+            delete states[event.session_id];
+            return { liveStates: states };
+          });
+        }
+        if (!queryClientRef) return;
+        refreshSessionLists(queryClientRef, lifecycleChanged, event.project_id);
+        if (event.session_id) {
+          const filter = { queryKey: ['session-record', event.session_id], exact: true };
+          if (lifecycleChanged) void queryClientRef.cancelQueries(filter);
+          void queryClientRef.invalidateQueries(filter);
+        }
         queryClientRef.invalidateQueries({ queryKey: ['admin-monitor'] });
       }
     } catch {

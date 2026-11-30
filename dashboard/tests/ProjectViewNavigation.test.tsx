@@ -9,7 +9,7 @@ import { sessionAgent } from '../src/lib/agents';
 
 vi.mock('../src/components/Terminal', () => ({ Terminal: ({ sessionId, onConnectionError }: { sessionId: string; onConnectionError?:(id:string,message:string)=>void }) => <div>Live terminal {sessionId}<button onClick={()=>onConnectionError?.(sessionId,'Session not found or not running')}>模拟连接失败</button></div> }));
 vi.mock('../src/components/SessionWorkspacePane', () => ({SessionWorkspacePane: ({session,renderTerminal}: {session:Session;renderTerminal:(visible:boolean,suspend:boolean,onReady:()=>void)=>React.ReactNode})=><div data-testid="session-pane" data-native-id={session.codex_session_id||''}>{renderTerminal(true,false,()=>{})}</div>}));
-vi.mock('../src/components/HistoryViewer', () => ({ HistoryViewer: ({ sessionId }: { sessionId: string }) => <div>History {sessionId}</div> }));
+vi.mock('../src/components/HistoryViewer', () => ({ HistoryViewer: ({ sessionId, onResume }: { sessionId: string; onResume?: () => void }) => <div>History {sessionId}{onResume && <button onClick={onResume}>恢复会话</button>}</div> }));
 vi.mock('../src/components/FileExplorer', () => ({ FileExplorer: () => null }));
 vi.mock('../src/components/GitPanel', () => ({ GitPanel: () => null }));
 vi.mock('../src/components/ProjectSkillsPanel', () => ({ ProjectSkillsPanel: () => null }));
@@ -18,7 +18,7 @@ vi.mock('../src/lib/api', async (original) => {
   const actual = await original<typeof import('../src/lib/api')>();
   return { ...actual, api: { ...actual.api, codexEnvironments: { ...actual.api.codexEnvironments, list: vi.fn(async()=>({environments:[{id:"native",name:"默认 Codex",kind:"native",enabled:true,allowed_user_ids:null}]})) },
     projects: { ...actual.api.projects, list: vi.fn() },
-    sessions: { ...actual.api.sessions, list: vi.fn(), create: vi.fn(), get: vi.fn(), nativeChildren: vi.fn(), nativeChildReplies: vi.fn() },
+    sessions: { ...actual.api.sessions, list: vi.fn(), create: vi.fn(), get: vi.fn(), resume: vi.fn(), nativeChildren: vi.fn(), nativeChildReplies: vi.fn() },
     userState: { ...actual.api.userState, getAll: vi.fn(), set: vi.fn() },
   } };
 });
@@ -37,6 +37,29 @@ beforeEach(() => {
 });
 
 describe('project workspace navigation', () => {
+  it('clears the restoring indicator as soon as a managed Claude session is ready', async () => {
+    const original = { ...oldSession, cli_type: 'claude', native_session_id: 'managed-native' };
+    const descriptor = sessionAgent(original);
+    const ended: Session = { ...original, agent: { ...descriptor, sessionHost: 'managed', capabilities: { ...descriptor.capabilities, runtime: true } },
+      agent_runtime: { source: 'claude', session_id: 'managed-native', state: 'idle', observed_at: '2026-10-01T07:59:00Z', last_activity_at: null, reason: 'fixture' } };
+    const running: Session = { ...ended, status: 'running', completed_at: null };
+    vi.mocked(api.sessions.list).mockResolvedValue({ sessions: [ended] });
+    vi.mocked(api.sessions.resume).mockImplementation(async () => {
+      vi.mocked(api.sessions.list).mockResolvedValue({ sessions: [running] });
+      return { ok: true, session: running };
+    });
+    vi.mocked(api.userState.getAll).mockResolvedValue({ state: { 'project:p1': {
+      terminalInstances: [{ id: ended.id, label: ended.task }], activeTerminalId: ended.id,
+    } } });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = render(<QueryClientProvider client={client}><ProjectView currentUserId="u1" projectId="p1" projectPath="/workspace/p1" projectName="P1" sessionNavigationExpanded /></QueryClientProvider>);
+    try {
+      expect(await screen.findByRole('img', { name: '会话已停止 · 可恢复' })).toBeVisible();
+      await userEvent.click(screen.getByRole('button', { name: '恢复会话' }));
+      expect(await screen.findByRole('img', { name: 'Claude 本轮已结束 · 等待输入' })).toBeVisible();
+      expect(screen.queryByRole('img', { name: '正在恢复会话' })).not.toBeInTheDocument();
+    } finally { view.unmount(); client.clear(); }
+  });
   it('sorts by activity when the project opens and refreshes the order once per minute', async () => {
     const sessions: Session[] = [
       { ...oldSession, id: 'unknown-a', task: 'Unknown A' },

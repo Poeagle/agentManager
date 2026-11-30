@@ -102,9 +102,36 @@ describe('shared resource stream cache', () => {
     socket.onmessage?.({ data: JSON.stringify({ type: 'session.state', session_id: 's1', data: JSON.stringify({ processState: 'idle' }) }) });
     expect(client.getQueryState(['sessions'])?.isInvalidated).toBe(false);
     expect(client.getQueryState(['project-sessions', 'p1'])?.isInvalidated).toBe(false);
-    socket.onmessage?.({ data: JSON.stringify({ type: 'session.completed', session_id: 's1' }) });
+    socket.onmessage?.({ data: JSON.stringify({ type: 'session_end', session_id: 's1' }) });
     expect(client.getQueryState(['sessions'])?.isInvalidated).toBe(true);
     expect(client.getQueryState(['project-sessions', 'p1'])?.isInvalidated).toBe(true);
+    expect(useStreamStore.getState().liveStates.s1).toBeUndefined();
+  });
+
+  it('drops old PTY state and refreshes the global and project lists after a stream reconnect', () => {
+    client.setQueryData(['sessions'], { sessions: [] });
+    client.setQueryData(['project-sessions', 'p1'], { sessions: [] });
+    socket.onmessage?.({ data: JSON.stringify({ type: 'session.state', session_id: 's1', data: JSON.stringify({ processState: 'idle' }) }) });
+    socket.onopen?.();
+    expect(client.getQueryState(['sessions'])?.isInvalidated).toBe(true);
+    expect(client.getQueryState(['project-sessions', 'p1'])?.isInvalidated).toBe(true);
+    expect(useStreamStore.getState().liveStates.s1).toBeUndefined();
+  });
+
+  it('cancels the initial read for the affected project when lifecycle changes', async () => {
+    const affected = ['project-sessions', 'p1'];
+    const other = ['project-sessions', 'p2'];
+    client.setQueryData(other, { sessions: [] });
+    let complete!: (value: { sessions: { id: string; status: string }[] }) => void;
+    const initial = client.fetchQuery({ queryKey: affected, queryFn: ({ signal }) => new Promise(resolve => {
+      signal.addEventListener('abort', () => resolve({ sessions: [] }));
+      complete = resolve;
+    }) }).catch(() => undefined);
+    socket.onmessage?.({ data: JSON.stringify({ type: 'session.lifecycle', session_id: 's1', project_id: 'p1' }) });
+    complete({ sessions: [{ id: 's1', status: 'running' }] });
+    await initial;
+    expect(client.getQueryData(affected)).toBeUndefined();
+    expect(client.getQueryState(other)?.isInvalidated).toBe(false);
   });
 
   it('applies deletion results to their own project and refreshes lists only when that project drains', () => {

@@ -1,25 +1,10 @@
-import {agentSupports} from './agents';
-// Session status "signal lights" shown on session tabs (and aggregated on
-// project tabs). Maps the server's live process-state + persistent lifecycle
-// status onto a colored dot:
-//
-//   🔵 busy            running / producing output         (intrinsic gentle pulse)
-//   🟡 waiting_for_input  needs you — input / authorization (🔒)  (pulses until you open it)
-//   🟢 idle / completed  done, your move / cleanly ended    (static)
-//   🔴 failed            errored / non-zero exit            (pulses until you open it)
-//   ⚪ pending/detached/cancelled  neutral                  (static)
-//
-// "Live" process-state takes precedence over the DB lifecycle status: a session
-// that is `running` in the DB but `waiting_for_input` live shows yellow.
-
 import { useSyncExternalStore } from 'react';
 import { Lock } from 'lucide-react';
 import type { Session } from './api';
 import { useStreamStore } from './websocket';
 import {
-  liveFromSession,
+  isSessionEnded,
   rollupSignal,
-  sessionSignal,
   signalForSession,
   type Signal,
 } from './session-signal-model';
@@ -31,6 +16,7 @@ const clockListeners = new Set<() => void>();
 function subscribeClock(listener: () => void): () => void {
   clockListeners.add(listener);
   if (!clockTimer) {
+    clockSnapshot = Date.now();
     clockTimer = setInterval(() => {
       clockSnapshot = Date.now();
       for (const notify of clockListeners) notify();
@@ -57,15 +43,17 @@ function getClockSnapshot(): number {
  * only the dot whose session actually changed re-renders.
  */
 export function LiveSessionSignalDot({
-  session, active, size,
+  session, active, size, resuming,
 }: {
   session: Session;
   active?: boolean;
   size?: number;
+  resuming?: boolean;
 }) {
   const live = useStreamStore((s) => s.liveStates[session.id]);
-  const terminal = session.status === 'completed' || session.status === 'failed' || session.status === 'cancelled';
-  const signal = agentSupports(session,'runtime') ? signalForSession(session, {}) : sessionSignal(session.status, terminal ? undefined : (live ?? liveFromSession(session)));
+  const signal = resuming
+    ? { color: '#6b7280', pulse: true, attention: false, lock: false, title: '正在恢复会话' }
+    : signalForSession(session, live);
   return <SessionSignalDot signal={signal} active={active} size={size} />;
 }
 
@@ -87,15 +75,14 @@ export function ProjectRollupDot({
   const rollup = rollupSignal(
     sessions
       .filter((s) => {
-        if (liveStates[s.id]) return true;
-        if (s.status === 'running' || s.status === 'pending' || s.status === 'detached') return true;
+        if (!isSessionEnded(s.status)) return true;
         if (s.status === 'failed' && s.completed_at) {
           const t = Date.parse(s.completed_at + (s.completed_at.endsWith('Z') ? '' : 'Z'));
           if (!Number.isNaN(t) && now - t < 10 * 60 * 1000) return true;
         }
         return false;
       })
-      .map((s) => signalForSession(s, liveStates))
+      .map((s) => signalForSession(s, liveStates[s.id]))
   );
   if (!rollup) return null;
   return (
@@ -119,7 +106,7 @@ export function SessionSignalDot({
   if (signal.lock) {
     return (
       <span
-        title={signal.title}
+        role="img" aria-label={signal.title} title={signal.title}
         className={`shrink-0 inline-flex ${animate ? 'animate-pulse' : ''}`}
         style={{ color: signal.color }}
       >
@@ -129,7 +116,7 @@ export function SessionSignalDot({
   }
   return (
     <span
-      title={signal.title}
+      role="img" aria-label={signal.title} title={signal.title}
       className={`shrink-0 rounded-full ${animate ? 'animate-pulse' : ''}`}
       style={{
         width: size,

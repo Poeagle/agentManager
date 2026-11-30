@@ -91,9 +91,17 @@ export function markSessionCancelledIfProcessBearing(sessionId: string): boolean
     UPDATE sessions SET status = 'cancelled', completed_at = datetime('now'), updated_at = datetime('now')
     WHERE id = ? AND status IN ('pending', 'launching', 'running', 'detached', 'released')
   `).run(sessionId);
-  if (result.changes > 0) return true;
+  if (result.changes > 0) {
+    broadcastSessionLifecycle(sessionId);
+    return true;
+  }
   const row = db.prepare('SELECT status FROM sessions WHERE id = ?').get(sessionId) as { status: string } | undefined;
   return row?.status === 'cancelled';
+}
+
+export function broadcastSessionLifecycle(sessionId: string): void {
+  const row = getDb().prepare('SELECT project_id FROM sessions WHERE id = ?').get(sessionId) as { project_id: string | null } | undefined;
+  if (row) broadcastEphemeral({ type: 'session.lifecycle', session_id: sessionId, project_id: row.project_id ?? undefined });
 }
 
 function recordServerStart(): void {
@@ -1521,17 +1529,16 @@ function wireWorker(sessionId: string, worker: ChildProcess, projectPath?: strin
       const dtachAlive = config.useDtach ? await dtachExistsAsync(sessionId) : false;
 
       const db = getDb();
-      if (tmuxAlive || dtachAlive) {
-        db.prepare(`
+      const result = tmuxAlive || dtachAlive
+        ? db.prepare(`
           UPDATE sessions SET status = 'detached', updated_at = datetime('now')
           WHERE id = ? AND status = 'running'
-        `).run(sessionId);
-      } else {
-        db.prepare(`
+        `).run(sessionId)
+        : db.prepare(`
           UPDATE sessions SET status = 'failed', exit_code = ?, completed_at = datetime('now'), updated_at = datetime('now')
           WHERE id = ? AND status NOT IN ('detached', 'cancelled', 'completed', 'released')
         `).run(code ?? -1, sessionId);
-      }
+      if (result.changes) broadcastSessionLifecycle(sessionId);
 
       for (const ws of active.subscribers) {
         try {
@@ -1849,10 +1856,9 @@ async function reconnectSessionUnlocked(sessionId: string, opts?: { skipPipePane
       } catch { /* tmux might not be ready yet */ }
     }
 
-    db.prepare(`
-      UPDATE sessions SET status = 'running', updated_at = datetime('now')
-      WHERE id = ?
-    `).run(sessionId);
+    // The worker already recorded readiness. Replay preparation may have
+    // yielded to a stop or exit, so never write "running" again here.
+    if (activeSessions.get(sessionId) !== active || getSession(sessionId)?.status !== 'running') return false;
 
     insertEvent({
       session_id: sessionId,
@@ -2392,6 +2398,8 @@ export async function killSession(sessionId: string, options?:{preserveLifecycle
     WHERE id = ? AND status IN ('running', 'pending', 'launching', 'detached', 'released')
   `).run(sessionId);
   db.prepare('UPDATE sessions SET pid = NULL WHERE id = ?').run(sessionId);
+  // Memory cleanup emits its own event once the pause reason has been recorded.
+  if (result.changes && !options?.ifIdle) broadcastSessionLifecycle(sessionId);
 
   console.log(`[KILL] Session ${sessionId} killed (db_updated=${result.changes > 0})`);
   // Closing an already-ended session is a successful, idempotent cleanup.
@@ -2691,7 +2699,7 @@ export function startPendingSessionWatchdog(): void {
         // Clean up any pending spawn record
         pendingSpawns.delete(id);
         notifySessionLifecycleListeners(id, false);
-        db.prepare(`
+        const result = db.prepare(`
           UPDATE sessions SET status = 'failed', exit_code = -1,
             completed_at = datetime('now'), updated_at = datetime('now')
           WHERE id = ? AND status = 'pending'
@@ -2707,6 +2715,7 @@ export function startPendingSessionWatchdog(): void {
           removeTracker(id);
           stopTerminalCliMonitor(id);
         }
+        if (result.changes) broadcastSessionLifecycle(id);
         console.log(`[WATCHDOG] Auto-failed stale pending session ${id}`);
       }
     } catch { /* non-fatal */ }
@@ -2800,7 +2809,14 @@ async function resumeCrashedSessionUnlocked(staleSession: Session, projectPath: 
 
   console.log(`  Recovering crashed session ${sessionId} (${sessionCliType} conversation ${nativeSessionId}, attempt ${resumeCount + 1}/${MAX_SESSION_RESUMES})`);
 
-  if(adapter.descriptor.sessionHost==='managed'){if(launch.nativeId&&launch.nativeId!==nativeSessionId)throw Error('Agent resume changed the native identity');attachManagedAgent(getSession(sessionId)!);return;}
+  if (adapter.descriptor.sessionHost === 'managed') {
+    if (launch.nativeId && launch.nativeId !== nativeSessionId) throw Error('Agent resume changed the native identity');
+    attachManagedAgent(getSession(sessionId)!);
+    insertEvent({ session_id: sessionId, project_id: staleSession.project_id ?? undefined, type: 'session_resume', data: {
+      task, projectPath, cliType: sessionCliType, nativeSessionId, via: 'native-resume',
+    } });
+    return;
+  }
   const preSpawnFiles=launch.preSpawnFiles;
   const worker = await forkWorker();
   rejectCancelledLifecycle(sessionId, worker);

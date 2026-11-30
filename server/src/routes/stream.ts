@@ -38,6 +38,10 @@ export const streamRoutes: FastifyPluginAsync = async (app) => {
         return;
       }
       if(event.session_id){const s=getDb().prepare('SELECT agent_id,cli_type,agent_environment_id FROM sessions WHERE id=?').get(event.session_id) as AgentSession|undefined;if(s&&!canUseSessionEnvironment(s,userId))return;}
+      if (event.type === 'session.lifecycle') {
+        const row = getDb().prepare('SELECT cli_type, mode FROM sessions WHERE id = ?').get(event.session_id) as { cli_type: string | null; mode: string } | undefined;
+        if (!row || !userCanUseSessionTool(userId, event.session_id, row.cli_type || 'claude', row.mode === 'terminal' ? 'terminal' : 'session')) return;
+      }
       if(event.type==='session.native-children'){
         const row=getDb().prepare('SELECT * FROM sessions WHERE id=?').get(event.session_id) as (AgentSession&{mode:string})|undefined;
         if(!row||!userHasPermission(userId,'agent_api')||!userCanUseSessionTool(userId,event.session_id,row.cli_type||'claude',row.mode==='terminal'?'terminal':'session'))return;

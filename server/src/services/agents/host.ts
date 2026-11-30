@@ -29,7 +29,7 @@ export function attachManagedAgent(session:AgentSession&{id:string}):void {
  const connection=adapter.stream.observe({...context,streamFormat:'state'},notify);
  const stop=Object.assign(()=>{closed=true;clearTimeout(timer);connection();},{respond:connection.respond});
  hosts.set(session.id,{agentId:adapter.descriptor.id,nativeId:context.nativeId,stop});
- try{getDb().prepare("UPDATE sessions SET status='running',pid=NULL,updated_at=datetime('now') WHERE id=?").run(session.id);}catch(error){detachManagedAgent(session.id);throw error;}
+ try{getDb().prepare("UPDATE sessions SET status='running',pid=NULL,completed_at=NULL,exit_code=NULL,updated_at=datetime('now') WHERE id=?").run(session.id);}catch(error){detachManagedAgent(session.id);throw error;}
  void publish();
 }
 export function observeAgentConversation(session:AgentSession&{id:string},emit:(frame:AgentStreamFrame)=>void,onFailure?:Parameters<import('./types.js').AgentStreamPort['observe']>[2],format:'incremental'|'snapshot'='snapshot'):AgentConnection{

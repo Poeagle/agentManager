@@ -6,6 +6,7 @@ import {getDb} from '../db/index.js';
 import {managedTabTransport,userCanUseSessionTool} from '../auth.js';
 import {registerRequestConnection} from '../services/user-connections.js';
 import {CHILD_AGENT_INPUT_ERROR} from '../services/agent-docs.js';
+import { broadcastSessionLifecycle } from '../services/session-manager.js';
 
 const MAX_TERMINAL_INPUT_BYTES = 256 * 1024;
 const PROMPT_REPLACEMENT_WRAPPER_BYTES = 14;
@@ -207,11 +208,12 @@ function protocolError(
 
 function markSpawnFailed(sessionId: string): void {
   try {
-    getDb().prepare(`
+    const result = getDb().prepare(`
       UPDATE sessions SET status = 'failed', exit_code = -1,
         completed_at = datetime('now'), updated_at = datetime('now')
       WHERE id = ? AND status IN ('pending', 'launching', 'detached')
     `).run(sessionId);
+    if (result.changes) broadcastSessionLifecycle(sessionId);
   } catch { /* the route still reports the spawn error */ }
 }
 

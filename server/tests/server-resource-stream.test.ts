@@ -10,6 +10,7 @@ import { setRoleGrants, setUserRoles } from '../src/services/rbac.js';
 import { getDb } from '../src/db/index.js';
 import { createTestDatabase } from './helpers/database.js';
 import {setIgnoredQuestions} from '../src/services/question-attention.js';
+import { killSession, markSessionCancelledIfProcessBearing } from '../src/services/session-manager.js';
 
 it('pushes host samples only to users with monitor access, including permission changes', async () => {
   const database = createTestDatabase();
@@ -80,11 +81,34 @@ it('pushes native status with per-user reminders and rejects inaccessible sessio
     const own=await connect(owner.id),view=await connect(viewer.id),other=await connect(outsider.id);
     const runtime={source:'codex_rollout',session_id:'native',state:'idle',last_activity_at:null,observed_at:new Date().toISOString(),reason:'native',pending_questions:[{id:'call',timestamp:null,questions:[{id:'q',title:'Question',options:null}]}]};
     broadcastEphemeral({type:'session.runtime',session_id:'runtime-s',data:{runtime}});
+    expect(markSessionCancelledIfProcessBearing('runtime-s')).toBe(true);
+    expect(markSessionCancelledIfProcessBearing('runtime-s')).toBe(true);
     const barriers=sockets.map(socket=>new Promise<void>(resolve=>{const onMessage=(bytes:any)=>{if(JSON.parse(bytes.toString()).type==='barrier'){socket.off('message',onMessage);resolve();}};socket.on('message',onMessage);}));broadcastEphemeral({type:'barrier'});await Promise.all(barriers);
     expect(JSON.parse(own.find(e=>e.type==='session.runtime').data).runtime).toMatchObject({pending_question_count:0,ignored_question_ids:['q']});
     expect(JSON.parse(view.find(e=>e.type==='session.runtime').data).runtime).toMatchObject({pending_question_count:1,ignored_question_ids:[]});
     expect(other.some(e=>e.type==='session.runtime')).toBe(false);
+    expect(own.filter(e=>e.type==='session.lifecycle')).toMatchObject([{session_id:'runtime-s'}]);
+    expect(other.some(e=>e.type==='session.lifecycle')).toBe(false);
     getDb().prepare("UPDATE sessions SET codex_session_id='next' WHERE id='runtime-s'").run();broadcastEphemeral({type:'session.runtime',session_id:'runtime-s',data:{runtime}});
     await new Promise(resolve=>setTimeout(resolve,20));expect(own.filter(e=>e.type==='session.runtime')).toHaveLength(1);
   }finally{await Promise.all(sockets.map(async socket=>{const closed=once(socket,'close');socket.terminate();await closed;}));await app.close();database.cleanup();}
+});
+
+it.each(['codex','claude'])('publishes a stopped %s row after cancellation commits', async cliType => {
+  const database=createTestDatabase();
+  try {
+    getDb().prepare("INSERT INTO sessions(id,task,status,cli_type,mode) VALUES('tab','Work','pending',?,'session')").run(cliType);
+    const {subscribe}=await import('../src/services/event-store.js');
+    const statuses: string[]=[];
+    const unsubscribe=subscribe(event=>{
+      if(event.type==='session.lifecycle'&&event.session_id==='tab') {
+        statuses.push((getDb().prepare('SELECT status FROM sessions WHERE id=?').get('tab') as {status:string}).status);
+      }
+    });
+    try {
+      await killSession('tab');
+      await killSession('tab');
+      expect(statuses).toEqual(['cancelled']);
+    } finally { unsubscribe(); }
+  } finally { database.cleanup(); }
 });

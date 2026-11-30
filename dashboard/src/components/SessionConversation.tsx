@@ -11,6 +11,7 @@ import {
   type ConversationPatch,
 } from "../lib/conversation-stream";
 import { sessionAgent, agentNativeId, agentSupports, type AgentDescriptor } from "../lib/agents";
+import { isSessionEnded } from '../lib/session-signal-model';
 import { AgentIcon } from "./AgentIcon";
 import {
   ConversationStatisticsLabel,
@@ -1063,7 +1064,7 @@ export function SessionConversation({
     updateWaitingInputs(inputStorageKey,rows=>rows.some(row=>row.client_id&&received.has(row.client_id))
       ? rows.filter(row=>!row.client_id||!received.has(row.client_id)) : rows);
   },[inputStorageKey,receivedInputKey]);
-  const ended = ["completed", "failed", "cancelled"].includes(session.status);
+  const ended = isSessionEnded(session.status);
   const pausedForMemory = ended && session.stop_reason === "memory_pressure";
   const observingStream =
     receiveUpdates &&
