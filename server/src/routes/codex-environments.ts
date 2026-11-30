@@ -5,7 +5,9 @@ import {cachedAccountStatus,initAccountStatus} from '../services/agents/codex/ac
 import {cachedEngineBalance,initEngineBalance} from '../services/agents/codex/engine-balance.js';
 import {readCodexAccountDetails} from '../services/agents/codex/account-details.js';
 import {environmentUsage,closeEnvironmentTabs} from '../services/agents/codex/environment-usage.js';
-import type {FastifyPluginAsync} from 'fastify';
+import { promisify } from 'node:util';
+import { gzip } from 'node:zlib';
+import type { FastifyPluginAsync, onSendHookHandler } from 'fastify';
 import {z} from 'zod';
 import {getDb} from '../db/index.js';
 import {requirePermission,userHasPermission,userRoleIds} from '../services/rbac.js';
@@ -16,6 +18,24 @@ import {readEngineModelsForEnvironment} from '../services/agents/codex/controls.
 import {getSession} from '../services/session-manager.js';
 import {transferCodexEnvironment} from '../services/agents/codex/environment-transfer.js';
 import {validateAccountConnection,probeAccountConnection} from '../services/agents/codex/account-transport.js';
+
+const gzipReport = promisify(gzip);
+const compressUsageReport: onSendHookHandler = async (request, reply, payload) => {
+  if (reply.statusCode !== 200 || typeof payload !== 'string' || Buffer.byteLength(payload) < 16 * 1024) return payload;
+  const vary = String(reply.getHeader('vary') ?? '').split(',').map(value => value.trim()).filter(Boolean);
+  if (!vary.some(value => value === '*' || value.toLowerCase() === 'accept-encoding')) {
+    reply.header('Vary', [...vary, 'Accept-Encoding'].join(', '));
+  }
+  const encodings = new Map((request.headers['accept-encoding'] ?? '').toLowerCase().split(',').map(entry => {
+    const [coding, ...parameters] = entry.split(';').map(value => value.trim());
+    const weight = parameters.find(value => /^q\s*=/.test(value))?.split('=')[1];
+    return [coding, weight === undefined ? 1 : Number(weight)] as const;
+  }));
+  if (!((encodings.get('gzip') ?? encodings.get('*') ?? 0) > 0)) return payload;
+  const compressed = await gzipReport(payload, { level: 3 });
+  reply.header('Content-Encoding', 'gzip');
+  return compressed;
+};
 
 const errorStatus=(e:unknown)=>Number((e as {statusCode?:number})?.statusCode)||409;
 const usageDate = z.iso.date().optional();
@@ -57,7 +77,7 @@ export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
    }))],
   };
  });
- app.get<{Params:{id:string}}>('/codex/environments/:id/insights',async(req,reply)=>{
+ app.get<{Params:{id:string}}>('/codex/environments/:id/insights',{onSend:compressUsageReport},async(req,reply)=>{
   if(!requirePermission(req,reply,'agent_api','read'))return;
   const account=visibleCodexEnvironments(req.user!.id).find(e=>e.id===req.params.id&&e.enabled);
   if(!account||account.kind==='native'&&!canControlEnvironment(account.id,req.user!.id))return reply.code(404).send({error:'账号不存在或无权访问'});
@@ -109,7 +129,7 @@ export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
   if(req.user!.role!=='admin')return reply.code(403).send({error:'仅管理员可查看余额'});
   reply.header('Cache-Control','private, no-store');return cachedEngineBalance(e.id);
  });
- app.get<{Params:{group:string};Querystring:{granularity?:string}}>('/codex/balance-groups/:group/insights',async(req,reply)=>{
+ app.get<{Params:{group:string};Querystring:{granularity?:string}}>('/codex/balance-groups/:group/insights',{onSend:compressUsageReport},async(req,reply)=>{
   if(!requirePermission(req,reply,'agent_api','read'))return;
   if(req.user!.role!=='admin')return reply.code(403).send({error:'仅管理员可查看余额详情'});
   if(!/^[a-f0-9]{64}$/.test(req.params.group))return reply.code(404).send({error:'上游不存在或无权访问'});

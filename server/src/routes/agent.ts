@@ -119,7 +119,7 @@ export function validateExecuteRequest(value: unknown): { ok: true; request: Val
 export function getAgentApiContract() {
   return {
     name: 'AgentManager Agent API',
-    version:'3.76.0',
+    version:'3.77.0',
     updatedAt:'2026-11-30',
     scope: 'Supported external automation API for authentication, project discovery and management, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted AgentManager projects, sessions, scheduled tasks, and configured prompt enhancement. This response is the single source of truth used by the dashboard guide and its copyable prompt.',
@@ -737,7 +737,7 @@ export function getAgentApiContract() {
       {
         category: 'Agents', method: 'GET', path: '/api/codex/environments/:id/insights',
         keywords: ['按日期查 Codex 账号额度消耗项目', 'Codex 账号用量明细', '周额度项目分摊', 'Codex subscription quota usage by project date'],
-        description: 'Read an in-memory Codex account report by local date, project, and model. The collector generates reports in the background. Requires an administrator with Agent API read access and access to the selected environment. Model actual_quota values estimate shares of observed account changes using reference costs.',
+        description: 'Read an in-memory Codex account report by local date, project, and model. The collector generates reports in the background. Large direct HTTP responses support gzip negotiation. Requires an administrator with Agent API read access and access to the selected environment. Model actual_quota values estimate shares of observed account changes using reference costs.',
         request: {
           id: { type: 'string', required: true, description: 'Engine ID from GET /api/codex/environments.' },
           granularity: { type: 'day | hour', required: false, default: 'day' },
@@ -752,7 +752,7 @@ export function getAgentApiContract() {
       {
         category: 'Agents', method: 'GET', path: '/api/codex/balance-groups/:group/insights',
         keywords: ['Codex 上游用量', 'Codex 余额分组报表', 'Codex API provider group usage'],
-        description: 'Read the background-generated usage report for Codex API engines sharing an upstream. Requires an administrator with Agent API read access and access to the selected group.',
+        description: 'Read the background-generated usage report for Codex API engines sharing an upstream. Large direct HTTP responses support gzip negotiation. Requires an administrator with Agent API read access and access to the selected group.',
         request: {
           group: { type: 'string', required: true, description: 'Balance group identifier from the list of available Codex engines.' },
           granularity: { type: 'day | hour', required: false, default: 'day' },

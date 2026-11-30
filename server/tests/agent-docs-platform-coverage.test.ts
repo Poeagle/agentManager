@@ -4,6 +4,7 @@ import { mkdir, stat, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
+import { gunzipSync } from 'node:zlib';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import WebSocket from 'ws';
@@ -141,6 +142,21 @@ it('finds and pages account usage for a date range through MCP when full history
     initModelPricing();
     await refreshUsageReports();
     expect((await call({ ...args, query: { granularity: 'hour' } })).structuredContent).toMatchObject({ truncated: true });
+    const url = '/api/codex/environments/native/insights?granularity=hour';
+    const cookie = 'agentmanager_session=' + createSession(admin.id);
+    const plain = await app.inject({ url, headers: { cookie, 'accept-encoding': 'gzip;q=0, *' } });
+    const encoded = await app.inject({ url, headers: { cookie, 'accept-encoding': 'gzip, br' } });
+    expect(plain.statusCode).toBe(200);
+    expect(plain.headers['content-encoding']).toBeUndefined();
+    expect(encoded.statusCode).toBe(200);
+    expect(encoded.headers['vary']).toMatch(/accept-encoding/i);
+    expect(encoded.headers['content-encoding']).toBe('gzip');
+    expect(Number(encoded.headers['content-length'])).toBe(encoded.rawPayload.length);
+    expect(encoded.rawPayload.length).toBeLessThan(plain.rawPayload.length / 4);
+    expect(JSON.parse(gunzipSync(encoded.rawPayload).toString())).toEqual(plain.json());
+    const unauthorized = await app.inject({ url, headers: { 'accept-encoding': 'gzip' } });
+    expect(unauthorized.statusCode).toBe(401);
+    expect(unauthorized.headers['content-encoding']).toBeUndefined();
     const first = await call({ ...args, query });
     expect(first.structuredContent).toMatchObject({ data: { usage: {
       rows: [expect.objectContaining({ date: day, cwd: '/fixture/project-a', models: [expect.objectContaining({ actual_quota: 2 })] })],
