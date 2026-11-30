@@ -1,4 +1,5 @@
-import {afterEach,beforeEach,expect,it} from 'vitest';
+import {afterEach,beforeEach,expect,it,vi} from 'vitest';
+import * as previews from '../src/services/conversation-preview.js';
 import {createTestDatabase} from './helpers/database.js';
 import {authHook,createSession as createAuthSession,createUser} from '../src/auth.js';
 import Fastify from 'fastify';
@@ -10,6 +11,35 @@ beforeEach(()=>{const fixture=createTestDatabase();cleanup=fixture.cleanup;owner
 afterEach(()=>cleanup());
 it('retains every process-bearing old session beyond the 50-record history window',()=>{for(const rows of [listSessions(),listSessionsForUser(owner)])for(const status of ['running','pending','launching','detached','released'])expect(rows.some(row=>row.id===`old-${status}`)).toBe(true);});
 it('applies the history limit within the owner and never imports another account into their tabs',()=>{const rows=listSessionsForUser(owner);expect(rows).toHaveLength(55);expect(rows.every(row=>row.created_by_user_id===owner)).toBe(true);expect(listSessionsForUser(owner,'detached').map(row=>row.id)).toEqual(['old-detached']);});
+
+it('returns authorized workspace identities without opening native history for the summary view',async()=>{
+ const db=getDb();
+ db.prepare("UPDATE sessions SET cli_type='codex',mode='session' WHERE id='old-running'").run();
+ const preview=vi.spyOn(previews,'readConversationPreview').mockResolvedValue(null);
+ const app=Fastify();
+ app.addHook('onRequest',authHook);
+ await app.register(sessionRoutes,{prefix:'/api'});
+ try{
+  const headers={cookie:`agentmanager_session=${createAuthSession(owner)}`};
+  const summary=await app.inject({url:'/api/sessions?view=summary',headers});
+  expect(summary.statusCode).toBe(200);
+  const result=summary.json<{view:string;sessions:Array<{id:string;created_by_user_id:string}>}>();
+  expect(result.view).toBe('summary');
+  expect(result.sessions.find(row=>row.id==='old-running')).toMatchObject({agent:{id:'codex',presentation:{icon:'codex'}}});
+  expect(result.sessions).toHaveLength(55);
+  expect(result.sessions.every(row=>row.created_by_user_id===owner)).toBe(true);
+  expect((await app.inject({url:'/api/sessions?view=summary'})).statusCode).toBe(401);
+  expect((await app.inject({url:'/api/sessions?view=invalid',headers})).statusCode).toBe(400);
+  expect(preview).not.toHaveBeenCalled();
+  const full=await app.inject({url:'/api/sessions',headers});
+  expect(full.statusCode).toBe(200);
+  expect(full.json().sessions.map((row:{id:string})=>row.id)).toEqual(summary.json().sessions.map((row:{id:string})=>row.id));
+  expect(preview).toHaveBeenCalled();
+ }finally{
+  preview.mockRestore();
+  await app.close();
+ }
+});
 
 it('shows the latest terminal sequence time and falls back to the session row without output', async () => {
  const db = getDb();

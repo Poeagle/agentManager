@@ -119,7 +119,7 @@ export function validateExecuteRequest(value: unknown): { ok: true; request: Val
 export function getAgentApiContract() {
   return {
     name: 'AgentManager Agent API',
-    version:'3.77.0',
+    version:'3.78.0',
     updatedAt:'2026-11-30',
     scope: 'Supported external automation API for authentication, project discovery and management, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted AgentManager projects, sessions, scheduled tasks, and configured prompt enhancement. This response is the single source of truth used by the dashboard guide and its copyable prompt.',
@@ -249,7 +249,13 @@ export function getAgentApiContract() {
         path: '/api/sessions',
         keywords: ['列出会话', '会话列表', '查找运行中的会话'],
         description: 'List sessions visible to the authenticated user. Optional ?status=running filter. Session records with a dashboard deletion request may include record_deletion: pending or failed. When known and visible to the caller, agent_account_label is the configured name of the bound Agent account or provider. stop_reason=memory_pressure identifies a session paused by automatic memory cleanup.',
-        response: { sessions: 'Session[]' },
+        request: {
+          status: { type: 'string', required: false, description: 'Filter by session status.' },
+          project_id: { type: 'string', required: false, description: 'Filter by project.' },
+          view: { type: 'summary | full', required: false, default: 'full', description: 'Summary returns identity, stored status, and task metadata without reading native runtime or conversation previews.' },
+        },
+        response: { sessions: 'Session[]', view: 'Present as summary when requested.' },
+        errors: { 400: 'Invalid view', 401: 'Authentication required' },
       },
       {
         category: 'Sessions',

@@ -151,8 +151,12 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
   });
   // List sessions
   app.get<{
-    Querystring: { status?: string; project_id?: string };
-  }>('/sessions', async (req) => {
+    Querystring: { status?: string; project_id?: string; view?: 'summary' | 'full' };
+  }>('/sessions', async (req, reply) => {
+    if (req.query.view !== undefined && req.query.view !== 'summary' && req.query.view !== 'full') {
+      return reply.code(400).send({ error: 'Invalid session list view' });
+    }
+    const summary = req.query.view === 'summary';
     const all = sessionManager.listSessionsForUser(req.user!.id, req.query.status, req.query.project_id);
     const owned = userProjectIds(req.user!.id);
     const visible = all
@@ -183,6 +187,19 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
       .map(async (s: any) => {
         const deletion = sessionRecordDeletionState(s.id);
         const st = getTracker(s.id)?.state;
+        const lastActivityAt = st?.lastActivity
+          ? new Date(st.lastActivity).toISOString()
+          : sqliteUtcToIso(outputActivity.get(s.id) ?? s.updated_at ?? s.completed_at ?? s.started_at ?? s.created_at);
+        const record = {
+          ...s,
+          ...present(s),...presentAgentSession(s),...account(s),
+          ...(deletion ? {record_deletion:deletion} : {}),
+          ...(paused.has(s.id) ? {stop_reason:'memory_pressure'} : {}),
+          last_activity_at: lastActivityAt,
+          content_summary: humanSessionTask(s.task),
+          ...(st ? { processState: st.processState, promptType: st.promptType, isPermission: st.isPermission } : {}),
+        };
+        if (summary) return record;
         const preview = deletion === 'pending' ? null : await readConversationPreview(s);
         // Runtime/history can be absent before the first message or after a
         // native process exits. One unavailable runtime must not hide the project.
@@ -192,21 +209,13 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
           if(native&&['running','pending','launching','detached','released'].includes(s.status))await watchSessionRuntime(s);
         } catch { /* Preserve the record; unknown runtime stays absent. */ }
 
-        const lastActivityAt = st?.lastActivity
-          ? new Date(st.lastActivity).toISOString()
-          : sqliteUtcToIso(outputActivity.get(s.id) ?? s.updated_at ?? s.completed_at ?? s.started_at ?? s.created_at);
         return {
-          ...s,
-          ...present(s),...presentAgentSession(s),...account(s),
-          ...(deletion ? {record_deletion:deletion} : {}),
-          ...(paused.has(s.id) ? {stop_reason:'memory_pressure'} : {}),
-          last_activity_at: native ? native.last_activity_at : lastActivityAt,
-          ...(native ? {agent_runtime:native} : {}),
-          content_summary: preview?.text||humanSessionTask(s.task),
-          ...(st ? { processState: st.processState, promptType: st.promptType, isPermission: st.isPermission } : {}),
+          ...record,
+          ...(native ? {agent_runtime:native,last_activity_at:native.last_activity_at} : {}),
+          content_summary: preview?.text || record.content_summary,
         };
       }));
-    return { sessions };
+    return { sessions, ...(summary ? {view:'summary'} : {}) };
   });
 
   // Discover external detached sessions available for adoption

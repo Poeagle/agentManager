@@ -1,3 +1,4 @@
+import { useWorkspaceSessionList } from '../lib/workspace-session-list';
 import { TableActionButton, TableActions } from './table/TableActions';
 import { Fragment, useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
@@ -41,6 +42,7 @@ import { Dialog } from './Dialog';
 import {FolderBrowser} from './FolderBrowser';
 
 interface ProjectDashboardProps {
+  addProjectRequest?: number;
   onOpenProject: (projectId: string, projectName: string, quickLaunch?: 'session' | 'terminal', cliType?: string) => void;
   onOpenHarness?: (projectId: string, projectName: string) => void;
   onOpenSession?: (projectId: string, sessionId: string) => void;
@@ -1148,7 +1150,7 @@ function CreateRepoModal({ projectPath, onClose, onCreated }: {
   );
 }
 
-export function ProjectDashboard({ onOpenProject, onOpenSession, onOpenHarness, projectOrder, onProjectOrderChange }: ProjectDashboardProps) {
+export function ProjectDashboard({ onOpenProject, onOpenSession, onOpenHarness, projectOrder, onProjectOrderChange, addProjectRequest = 0 }: ProjectDashboardProps) {
   const [view, setView] = useState<ViewState>({ mode: 'list' });
   const queryClient = useQueryClient();
   const { data: authStatus } = useQuery({ queryKey: ['auth-status'], queryFn: () => api.auth.status(), staleTime: 60_000 });
@@ -1166,12 +1168,13 @@ export function ProjectDashboard({ onOpenProject, onOpenSession, onOpenHarness, 
     return () => window.removeEventListener('agentmanager:open-project', handler);
   }, [onOpenProject]);
 
-  // Listen for "add project" requests (from the project-tab "+" button)
+  const handledAddProjectRequest = useRef(0);
   useEffect(() => {
-    const handler = () => { if (canCreateProjects) setView({ mode: 'add' }); };
-    window.addEventListener('agentmanager:add-project', handler);
-    return () => window.removeEventListener('agentmanager:add-project', handler);
-  }, [canCreateProjects]);
+    if (canCreateProjects && addProjectRequest !== handledAddProjectRequest.current) {
+      handledAddProjectRequest.current = addProjectRequest;
+      setView({ mode: 'add' });
+    }
+  }, [addProjectRequest, canCreateProjects]);
 
   const { data: projectsData, isLoading: loadingProjects, error: projectsError } = useQuery({
     queryKey: ['projects'],
@@ -1212,10 +1215,7 @@ export function ProjectDashboard({ onOpenProject, onOpenSession, onOpenHarness, 
     && settingsData?.settings?.statusline_prompted === 'false';
 
   // Sessions — driven by WebSocket invalidation, no polling needed
-  const { data: sessionsData } = useQuery({
-    queryKey: ['sessions'],
-    queryFn: ({ signal }) => api.sessions.list(undefined, undefined, signal),
-  });
+  const { data: sessionsData } = useWorkspaceSessionList();
 
   const activeSessionsByProject = useMemo(() => {
     const map: Record<string, { session: number; terminal: number; total: number }> = {};

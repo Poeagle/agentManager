@@ -1,5 +1,5 @@
 import { HARNESS_URL_SETTING, harnessModelSelection } from './lib/deepseek-harness';
-import {agentSupports} from './lib/agents';
+import { useWorkspaceSessionList } from './lib/workspace-session-list';
 import { lazy, Suspense, useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
 import { connectStream, useStreamStore, setQueryClient } from './lib/websocket';
@@ -43,6 +43,7 @@ const queryClient = new QueryClient({
     },
   },
 });
+queryClient.setQueryDefaults(['projects'], { staleTime: 30_000 });
 queryClient.setQueryDefaults(['sessions'],{structuralSharing:mergeSessionRuntimeLists});
 queryClient.setQueryDefaults(['project-sessions'],{structuralSharing:mergeSessionRuntimeLists});
 interface ProjectTab {
@@ -191,13 +192,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
     queryFn: () => api.projects.list(),
   });
 
-  // Lifecycle events invalidate sessions. Codex native logs can advance while
-  // the terminal stays quiet, so read their cached runtime snapshots every 5s.
-  const { data: sessionsData } = useQuery({
-    queryKey: ['sessions'],
-    queryFn: ({ signal }) => api.sessions.list(undefined, undefined, signal),
-    refetchInterval: (query) => query.state.data?.sessions.some((session) => agentSupports(session,'runtime')) ? 5000 : 60_000,
-  });
+  const { data: sessionsData } = useWorkspaceSessionList(undefined, { background: true });
 
 
   // Version check — poll every 30 minutes
@@ -247,6 +242,9 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
     ? activeTabState
     : 'home';
   const activeProjectId = activeTab === 'home' ? null : activeTab.replace(/^project-/, '');
+  const [homeVisited, setHomeVisited] = useState(false);
+  const [addProjectRequest, setAddProjectRequest] = useState(0);
+  useEffect(() => { if (activeTab === 'home' && serverHydrated) setHomeVisited(true); }, [activeTab, serverHydrated]);
   const projectExpanded = (projectId: string) => projectExpansion.get(projectId) ?? (projectId === activeProjectId);
   useEffect(() => {
     if (!activeProjectId || !serverHydrated) return;
@@ -423,7 +421,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
       (s) => s.project_id === projectId && isActiveSessionStatus(s.status)
     );
     try {
-      const fresh = await api.sessions.list();
+      const fresh = await api.sessions.list(undefined, projectId, undefined, 'summary');
       runningSessions = (fresh.sessions || []).filter(
         (s) => s.project_id === projectId && isActiveSessionStatus(s.status)
       );
@@ -479,7 +477,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
       (s) => s.project_id === projectId && isActiveSessionStatus(s.status)
     );
     try {
-      const fresh = await api.sessions.list();
+      const fresh = await api.sessions.list(undefined, projectId, undefined, 'summary');
       const freshRunning = (fresh.sessions || []).filter(
         (s) => s.project_id === projectId && isActiveSessionStatus(s.status)
       );
@@ -598,7 +596,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
 
               {/* New-project "+" — jump home to add a project */}
               {hasPermission(permissionsQuery.data, 'projects_create', 'write') && <button
-                onClick={() => { setActiveTab('home'); setPlatformSection(null); setMobileProjectsOpen(false); window.dispatchEvent(new CustomEvent('agentmanager:add-project')); }}
+                onClick={() => { setActiveTab('home'); setPlatformSection(null); setMobileProjectsOpen(false); setAddProjectRequest(value => value + 1); }}
                 className="flex items-center justify-center rounded-md shrink-0 transition-colors ml-0.5"
                 style={{ width: 26, height: 26, color: 'var(--text-secondary)', background: 'transparent' }}
                 title="添加项目"
@@ -734,13 +732,14 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
 
       {/* Keep visited workspaces mounted to preserve terminal state. */}
       <main className="flex-1 min-w-0 min-h-0 overflow-hidden relative isolate">
-        <div
+        {(homeVisited || activeTab === 'home') && serverHydrated && <div
           className="h-full"
           style={{ display: activeTab === 'home' ? 'block' : 'none' }}
         >
           <ErrorBoundary label="Projects">
             <Suspense fallback={<div className="h-full" style={{ background: 'var(--bg-primary)' }} />}>
               <ProjectDashboard
+                addProjectRequest={addProjectRequest}
                 onOpenProject={handleOpenProject}
                 onOpenHarness={openHarnessProject}
                 onOpenSession={(projectId, sessionId) => {
@@ -754,7 +753,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
               />
             </Suspense>
           </ErrorBoundary>
-        </div>
+        </div>}
         {mountedProjectTabs.map((tab) => {
           const tabId = `project-${tab.projectId}`;
           const isActive = activeTab === tabId;

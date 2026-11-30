@@ -101,6 +101,25 @@ it('uses the dashboard user and permissions for previously browser-only reads an
   }
 });
 
+it('finds and invokes the lightweight session list using the source tab identity', async () => {
+  getDb().prepare("INSERT INTO sessions(id,task,status,created_by_user_id) VALUES('other-tab','private','completed',?)").run(other.id);
+  const client = new Client({ name: 'session-list-fixture', version: '1' });
+  try {
+    await client.connect(new StreamableHTTPClientTransport(new URL(base + '/api/agent-docs/mcp'),
+      { requestInit: { headers: { authorization: 'Bearer ' + memberToken } } }));
+    const invoke = (arguments_: object) => client.callTool({ name: 'platform_api', arguments: { ...arguments_ } });
+    const endpoint_id = 'GET /api/sessions';
+    expect((await invoke({ action: 'search', query_text: '会话列表', limit: 3 })).structuredContent)
+      .toMatchObject({ endpoints: expect.arrayContaining([expect.objectContaining({ endpoint_id })]) });
+    expect((await invoke({ action: 'describe', endpoint_id })).structuredContent)
+      .toMatchObject({ endpoint: { request: { view: { default: 'full' } } } });
+    const result = (await invoke({ action: 'call', endpoint_id, query: { view: 'summary' } })).structuredContent;
+    expect(result).toMatchObject({ data: { view: 'summary', sessions: [{ id: 'tab' }] } });
+  } finally {
+    await client.close();
+  }
+});
+
 it('finds and pages account usage for a date range through MCP when full history exceeds the response limit', async () => {
   const admin = createUser({ username: 'usage-admin', password: 'fixture-password', role: 'admin' });
   getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id) VALUES('usage-tab','fixture','Usage','running','session','claude',?)").run(admin.id);

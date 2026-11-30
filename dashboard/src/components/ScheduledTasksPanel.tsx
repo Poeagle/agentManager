@@ -1,3 +1,4 @@
+import { useWorkspaceSessionList } from '../lib/workspace-session-list';
 import {agentSupports,builtinAgentDescriptors} from '../lib/agents';
 import { TableActions, TableActionButton } from './table/TableActions';
 import { useTableModel } from './table/use-table-model';
@@ -260,10 +261,7 @@ export function ScheduledTasksPanel({
     queryFn: () => api.scheduledTasks.list(projectId),
     refetchInterval: 15_000,
   });
-  const sessionsQuery = useQuery({
-    queryKey: ['sessions'],
-    queryFn: ({ signal }) => api.sessions.list(undefined, undefined, signal),
-  });
+  const sessionsQuery = useWorkspaceSessionList();
   const tasks = tasksQuery.data?.tasks ?? [];
   const tabNames = useMemo(() => new Map(
     sessionTabs.map((tab) => [tab.id, tab.customLabel?.trim() || tab.label]),

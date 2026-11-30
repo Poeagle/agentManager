@@ -68,12 +68,47 @@ test('compact workspace preserves readable labels, activity details and keyboard
       projectHistoryRequests.add(projectId);
     }
   });
+  let holdSummary!: () => void;
+  let holdEnrichment!: () => void;
+  const summaryGate = new Promise<void>(resolve => { holdSummary = resolve; });
+  const enrichmentGate = new Promise<void>(resolve => { holdEnrichment = resolve; });
+  let requestedEnrichment = false;
+  let hiddenHomeRequests = 0;
+  page.on('request', request => {
+    const url = new URL(request.url());
+    if (url.pathname === '/api/git/status' && url.searchParams.get('path')?.endsWith('/modulepublish')) hiddenHomeRequests++;
+  });
+  const isSessionList = (url: URL) => url.pathname === '/api/sessions';
+  await page.route(isSessionList, async route => {
+    const url = new URL(route.request().url());
+    if (route.request().method() === 'GET') {
+      if (url.searchParams.get('view') === 'summary') {
+        await summaryGate;
+      } else {
+        requestedEnrichment = true;
+        await enrichmentGate;
+      }
+    }
+    await route.continue();
+  });
   await page.goto('/');
   const header = page.locator('.workspace-header');
   const projectTabs = page.getByRole('navigation',{name:'项目标签'});
   const firstBranch = projectTabs.locator('.workspace-project-item').filter({has:page.getByRole('button',{name:'dolphindb_manager',exact:true})});
   const sessions = firstBranch.getByRole('navigation',{name:'会话标签'});
   await expect(sessions.getByRole('button',{name:'jira',exact:true})).toBeVisible();
+  const inactiveCodexTab = sessions.locator('[data-session-id="compact-4"]');
+  try {
+    await expect(inactiveCodexTab).toBeVisible();
+    await expect(inactiveCodexTab.locator('svg.workspace-tab-icon')).toHaveCount(0);
+    holdSummary();
+    await expect(inactiveCodexTab.locator('svg.workspace-tab-icon[clip-rule="evenodd"]')).toBeVisible();
+    await expect.poll(() => requestedEnrichment).toBe(true);
+    expect(hiddenHomeRequests).toBe(0);
+  } finally {
+    holdSummary();
+    holdEnrichment();
+  }
   expect((await header.boundingBox())!.height).toBe(32);
   const projectRows = projectTabs.locator('.workspace-project-row');
   const firstProject = (await projectRows.nth(0).boundingBox())!;
@@ -210,7 +245,8 @@ test('compact workspace preserves readable labels, activity details and keyboard
   const closeProject = secondProject.getByTitle('Close tab');
   let releaseCheck!: () => void;
   const pendingCheck = new Promise<void>(resolve => { releaseCheck = resolve; });
-  await page.route(url => url.pathname === '/api/sessions' && !url.search, async route => {
+  await page.route(url => url.pathname === '/api/sessions' && url.searchParams.get('project_id') === projects[1].id
+    && url.searchParams.get('view') === 'summary', async route => {
     await pendingCheck;
     await route.continue();
   });

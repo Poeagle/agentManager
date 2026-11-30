@@ -27,7 +27,7 @@ test('project creation stays centered over the current list on desktop and mobil
   await page.screenshot({ path: testInfo.outputPath('centered-add-project.png') });
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
-  await page.evaluate(() => window.dispatchEvent(new CustomEvent('agentmanager:add-project')));
+  await page.getByRole('button', { name: '添加项目', exact: true }).click();
   await expect(dialog).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   const mobile = (await dialog.boundingBox())!;

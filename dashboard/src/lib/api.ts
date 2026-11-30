@@ -442,12 +442,13 @@ export const api = {
       ),
   },
   sessions: {
-    list: (status?: string, projectId?: string, signal?: AbortSignal) => {
+    list: (status?: string, projectId?: string, signal?: AbortSignal, view?: 'summary') => {
       const query = new URLSearchParams();
       if (status) query.set('status', status);
       if (projectId) query.set('project_id', projectId);
+      if (view) query.set('view', view);
       const suffix = query.size ? `?${query.toString()}` : '';
-      return fetchJSON<{ sessions: Session[] }>(`/sessions${suffix}`, { signal });
+      return fetchJSON<{ sessions: Session[]; view?: 'summary' }>(`/sessions${suffix}`, { signal });
     },
     get: (id: string) => fetchJSON<{ session: Session }>(`/sessions/${id}`),
     nativeChildren: (id: string, signal?: AbortSignal) => fetchJSON<{children: NativeAgentChild[]}>(`/sessions/${encodeURIComponent(id)}/native-children`, {signal}),

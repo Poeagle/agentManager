@@ -1,3 +1,4 @@
+import { useWorkspaceSessionList } from '../lib/workspace-session-list';
 import {AgentIcon} from './AgentIcon';
 import {sessionAgent,agentNativeId,agentSupports} from '../lib/agents';
 import { useState, useEffect, useCallback, useRef, useMemo, memo } from 'react';
@@ -195,17 +196,10 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
 
   // Fetch running sessions for this project
   // No refetchInterval — driven by WebSocket invalidation (websocket.ts).
-  const { data: sessionsData, dataUpdatedAt: sessionsUpdatedAt } = useQuery({
-    queryKey: ['sessions'],
-    queryFn: ({ signal }) => api.sessions.list(undefined, undefined, signal),
-  });
+  const { data: sessionsData, dataUpdatedAt: sessionsUpdatedAt } = useWorkspaceSessionList();
   // Keep the complete project record set available for the project sessions
   // view and for naming/restoring older tabs beyond the global history window.
-  const { data: projectHistoryData, isSuccess: projectHistoryLoaded, isFetched: projectHistorySettled, dataUpdatedAt: projectHistoryUpdatedAt } = useQuery({
-    queryKey: ['project-sessions', projectId],
-    queryFn: ({ signal }) => api.sessions.list(undefined, projectId, signal),
-    refetchInterval:(query)=>active && query.state.data?.sessions.some(session=>agentSupports(session,'runtime')) ? 5000 : false,
-  });
+  const { data: projectHistoryData, isSuccess: projectHistoryLoaded, isFetched: projectHistorySettled, dataUpdatedAt: projectHistoryUpdatedAt } = useWorkspaceSessionList(projectId, { background: true, active });
   // A newly launched session first appears as pending in the global cache.
   // Let the most recently fetched snapshot supply its native binding/status.
   const allSessionLookup = useMemo(() => {
@@ -1705,7 +1699,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
           const iconClass = 'workspace-tab-icon w-3 h-3 shrink-0';
           const tabIcon = isHarness ? <Globe className={iconClass} aria-hidden="true" />
             : isTerminal ? <TerminalSquare className={iconClass} style={{ color: '#f59e0b' }} />
-            : <AgentIcon session={session || {}} className={iconClass} />;
+            : session ? <AgentIcon session={session} className={iconClass} /> : <span className={iconClass} aria-hidden="true" />;
           return (
             <div
               key={inst.id}

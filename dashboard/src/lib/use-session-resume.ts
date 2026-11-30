@@ -45,7 +45,8 @@ export function useSessionResume(projectId: string) {
       // resumed row and leave the user looking at history after a successful POST.
       for (const queryKey of [['sessions'], ['project-sessions', projectId]]) {
         void queryClient.cancelQueries({queryKey,exact:true});
-        queryClient.setQueryData<{ sessions: Session[] }>(queryKey, (current) => ({
+        queryClient.setQueryData<{ sessions: Session[]; view?: 'summary' }>(queryKey, (current) => ({
+          ...current,
           sessions: [session, ...(current?.sessions ?? []).filter((row) => row.id !== sessionId)],
         }));
       }
