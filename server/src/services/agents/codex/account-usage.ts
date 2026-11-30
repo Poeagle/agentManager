@@ -403,7 +403,8 @@ export function cachedAccountUsage(id:string,projection?:UsageCsvSnapshot|null,r
  const rule=db.prepare('SELECT version,state,reason FROM codex_usage_rule_versions WHERE account=?').get(id) as {version:number;state:string;reason:string|null}|undefined;
  const ruleWarning=!rule||rule.version!==USAGE_RULE_VERSION?'统计规则已更新，历史缓存等待校验':rule.state==='blocked'?`历史缓存无法完整核对（${rule.reason||'原因未知'}），已保留旧数据；部分估算可能使用旧规则`:rule.state==='ready_partial'?'历史部分记录不可读取；已核对的数据已按新规则更新':rule.state==='pending'?'正在校验统计规则和历史缓存':null;
  const projected=projection===undefined?pendingUsageProjection(id):projection;
- const fileBreakdown=status?.checked_at?csvUsageBreakdown(id,status.checked_at,timezone,projected):null;
+ const csv=projected===undefined?safeUsageCsv(id):projected;
+ const fileBreakdown=status?.checked_at?csvUsageBreakdown(id,status.checked_at,timezone,csv):null;
  const directoryFor=usageDirectoryPresenter();
  const breakdown=(fileBreakdown??usageAggregates(id).map(row=>{const tokens=JSON.parse(row.tokens);return {...row,...tokens,requests:tokens.requests??1};}))
   .filter(row=>inUsageDateRange(row.day,range)).map(row=>({...row,cwd:directoryFor(row.cwd).cwd}));
@@ -433,7 +434,7 @@ export function cachedAccountUsage(id:string,projection?:UsageCsvSnapshot|null,r
    model.usd_coverage={covered:complete?estimate.coverage.covered:0,total:model.usd_coverage.total};
   }
  }
- const quota_range:{start:string|null;end:string|null}={start:null,end:null},hours:Array<{hour:string;quota:number}>=[],allocation=allocatedQuota(id,quota_range,hours,timezone,projected);
+ const quota_range:{start:string|null;end:string|null}={start:null,end:null},hours:Array<{hour:string;quota:number}>=[],allocation=allocatedQuota(id,quota_range,hours,timezone,csv);
  const quota_hours=hours.filter(sample=>inUsageDateRange(sample.hour.slice(0,10),range));
  const dailyQuota=new Map<string,number>(),dailyUsd=new Map<string,number>();
  for(const h of quota_hours)dailyQuota.set(h.hour.slice(0,10),(dailyQuota.get(h.hour.slice(0,10))??0)+h.quota);
@@ -513,7 +514,7 @@ export function cachedGroupUsage(ids:string[],granularity:'day'|'hour'='day',sin
  const today=emptyApiCost(),todayDate=billingDay(Date.now()),ambiguousTimes=new Set<string>();
  const basis=single&&getCodexEnvironment(ids[0]).kind!=='provider'?'subscription':'credits';
  let storage:ReturnType<typeof databaseStorage>|ReturnType<typeof csvStorage>=databaseStorage();
- let singleProjection:UsageCsvSnapshot|null|undefined;
+ let singleAccountUsage:ReturnType<typeof cachedAccountUsage>|undefined;
  const db=getDb(),events=new Map<string,GroupEvent|null>(),legacy:Array<{key:string;event:GroupEvent;unassigned?:boolean}>=[],aliases=new Map<string,string|null>();let partial=false,processed=0;const checked:string[]=[],unassignedEvents=new Map<string,GroupEvent|null>();
  const merge=(key:string,event:GroupEvent)=>{
   if(!events.has(key)){events.set(key,event);return;}
@@ -532,11 +533,12 @@ export function cachedGroupUsage(ids:string[],granularity:'day'|'hour'='day',sin
   if(!single&&!providerId){partial=true;continue;}
   if(!single&&(!home||all.some(other=>{const otherHome=homeFor(other);return other.id!==id&&!!otherHome&&canonical(otherHome)===canonical(home)&&(!group||balanceGroup(other.id)!==group);}))){partial=true;continue;}
   const projection=pendingUsageProjection(id);
-  if(single)singleProjection=projection;
-  const snapshot=cachedAccountUsage(id,projection,range);
+  const csv=single&&projection===undefined?safeUsageCsv(id):projection;
+  const snapshot=cachedAccountUsage(id,csv,range);
+  if(single)singleAccountUsage=snapshot;
   const ready=db.prepare('SELECT ready FROM codex_usage_dedup_status WHERE account=?').get(id) as {ready:number}|undefined;
   if(!snapshot.initialized||!ready?.ready||snapshot.timezone!==timezone){partial=true;continue;}if(snapshot.partial)partial=true;if(snapshot.checked_at)checked.push(snapshot.checked_at);
-  const fileRows=single&&snapshot.checked_at?csvHourlyEvents(id,snapshot.checked_at,timezone,projection):null;
+  const fileRows=single&&snapshot.checked_at?csvHourlyEvents(id,snapshot.checked_at,timezone,csv):null;
   if(fileRows!==null&&projection===undefined)storage=csvStorage(id);
   const rows=fileRows??db.prepare(`SELECT event_key,day,hour,at,cwd,model,tier,provider,tokens FROM codex_usage_dedup_events WHERE account=? LIMIT ${USAGE_EVENT_LIMIT+1}`).all(id) as Array<GroupEvent&{event_key:string}>;
   if(rows.length>USAGE_EVENT_LIMIT){partial=true;continue;}
@@ -592,20 +594,20 @@ export function cachedGroupUsage(ids:string[],granularity:'day'|'hour'='day',sin
   for(const field of tokenFields){row.tokens[field]=row.tokens[field]===null||tokens[field]===null?null:row.tokens[field]!+tokens[field];model.tokens[field]=model.tokens[field]===null||tokens[field]===null?null:model.tokens[field]!+tokens[field];}
  }
  if(grouped.size>5000)partial=true;
- if(single&&granularity==='hour'){
-  const daily=cachedAccountUsage(ids[0],singleProjection,range);
-  const knownDaily=daily.rows.reduce((sum,row)=>sum+(row.tokens.total_tokens??0),0);
+ if(singleAccountUsage&&granularity==='hour'){
+  const daily=singleAccountUsage.rows;
+  const knownDaily=daily.reduce((sum,row)=>sum+(row.tokens.total_tokens??0),0);
   const knownHourly=[...grouped.values()].reduce((sum,row)=>sum+(row.tokens.total_tokens??0),0);
-  if(knownDaily!==knownHourly||daily.rows.some(row=>row.tokens.total_tokens==null))partial=true;
+  if(knownDaily!==knownHourly||daily.some(row=>row.tokens.total_tokens==null))partial=true;
  }
- const quota_range:{start:string|null;end:string|null}={start:null,end:null},hours:Array<{hour:string;quota:number}>=[],allocation=single?allocatedQuota(ids[0],quota_range,hours,timezone,singleProjection):new Map<string,number>();
- const quota_hours=hours.filter(sample=>inUsageDateRange(sample.hour.slice(0,10),range));
- if(single&&granularity==='hour'){
+ const quota_range=singleAccountUsage?.quota_range??{start:null,end:null};
+ const quota_hours=singleAccountUsage?.quota_hours??[];
+ const allocation=new Map<string,number>();
+ if(singleAccountUsage&&granularity==='hour'){
   const hourTotals=new Map(quota_hours.map(h=>[h.hour,h.quota])),hourUsd=new Map<string,number>();
   for(const row of grouped.values())for(const model of row.models.values()){
    if(row.hour&&model.estimated_usd!==null)hourUsd.set(row.hour,(hourUsd.get(row.hour)??0)+model.estimated_usd);
   }
-  allocation.clear();
   for(const row of grouped.values()){
    if(!row.hour)continue;
    const total=hourTotals.get(row.hour),amount=hourUsd.get(row.hour);
