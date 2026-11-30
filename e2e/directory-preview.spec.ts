@@ -7,7 +7,16 @@ test('directory links open a navigable readonly tree with file previews and reta
  const root=join(process.cwd(),'.test-data/e2e'),directory=join(root,'directory-preview-project'),docs=join(directory,'docs'),native='019ff001-4141-7414-8414-414141414142';
  mkdirSync(join(docs,'nested'),{recursive:true});mkdirSync(join(docs,'empty'));mkdirSync(join(docs,'reports.md'));writeFileSync(join(docs,'nested','README.md'),'# 从目录打开的文档\n\n目录树中的文件可以直接预览。');writeFileSync(join(docs,'index.html'),'<!doctype html><html><body><h1>目录内网页</h1></body></html>');
  writeFileSync(join(docs,'source.ts'),Array.from({length:180},(_,i)=>'export const line'+(i+1)+' = '+(i+1)+';').join('\n'));
- const logs=join(root,'home/.codex/sessions');mkdirSync(logs,{recursive:true});const record=(type:string,payload:unknown)=>JSON.stringify({timestamp:new Date().toISOString(),type,payload})+'\n';writeFileSync(join(logs,`rollout-${native}.jsonl`),record('event_msg',{type:'user_message',message:'浏览目录'})+record('event_msg',{type:'task_complete',last_agent_message:'[浏览目录](docs/) · [空目录](docs/empty/) · [带扩展名的目录](docs/reports.md/) · [第一个源码位置](docs/source.ts:105:8) · [第二个源码位置](docs/source.ts#L150)'}));
+ const columns=['环境','模型','执行结果','更新时间','版本','负责小组','产物','进度','备注','校验结果'];
+ const table=[columns.join(' | '),columns.map(()=>'---').join(' | '),
+  ...Array.from({length:35},(_,row)=>columns.map(col=>`${col}记录 ${row+1}`).join(' | '))].join('\n');
+ const code=Array.from({length:35},(_,i)=>`const result${i+1} = '${'very-long-value-'.repeat(12)}';`).join('\n');
+ const content=[
+  '[浏览目录](docs/) · [空目录](docs/empty/) · [带扩展名的目录](docs/reports.md/) · [第一个源码位置](docs/source.ts:105:8) · [第二个源码位置](docs/source.ts#L150)',
+  table,
+  '```ts\n'+code+'\n```',
+ ].join('\n\n');
+ const logs=join(root,'home/.codex/sessions');mkdirSync(logs,{recursive:true});const record=(type:string,payload:unknown)=>JSON.stringify({timestamp:new Date().toISOString(),type,payload})+'\n';writeFileSync(join(logs,`rollout-${native}.jsonl`),record('event_msg',{type:'user_message',message:'浏览目录'})+record('event_msg',{type:'task_complete',last_agent_message:content}));
  const auth=await(await page.request.get('/api/auth/status')).json();expect((await page.request.post(auth.needsSetup?'/api/auth/setup':'/api/auth/login',{data:{username:'e2e-admin',password:'test-password'}})).ok()).toBeTruthy();
  const {project}=await(await page.request.post('/api/projects',{data:{name:'目录预览验证',path:directory}})).json();const {session}=await(await page.request.post('/api/sessions',{data:{project_id:project.id,project_path:directory,mode:'terminal'}})).json();
  const db=new Database(join(root,'agentmanager.db'));try{db.prepare('UPDATE sessions SET cli_type=?,codex_session_id=? WHERE id=?').run('codex',native,session.id);}finally{db.close();}
@@ -33,6 +42,40 @@ test('directory links open a navigable readonly tree with file previews and reta
   await page.getByRole('link',{name:'第二个源码位置'}).click();
   await expect(dockedSource.locator('.cm-line.cm-activeLine')).toHaveText('export const line150 = 150;');
   await expect(dockedSource.locator('.cm-line.cm-activeLine')).toBeInViewport();
+  await dockedSource.getByRole('button',{name:'关闭文件预览 · source.ts'}).click();
+  await page.setViewportSize({width:860,height:850});
+  const firstReference=page.getByRole('link',{name:'第一个源码位置'});
+  await expect(firstReference).toContainText('source.ts:105:8');
+  await expect(firstReference).toHaveAttribute('title',join(docs,'source.ts')+':105:8');
+  const tableRegion=page.getByRole('region',{name:'横向滚动表格'});
+  await tableRegion.scrollIntoViewIfNeeded();
+  const scroll=await tableRegion.evaluate(region=>{
+   const header=region.querySelector('th')!;
+   const before=header.getBoundingClientRect().top-region.getBoundingClientRect().top;
+   region.scrollTop=250;
+   region.scrollLeft=100;
+   const after=header.getBoundingClientRect().top-region.getBoundingClientRect().top;
+   return {before,after,top:region.scrollTop,left:region.scrollLeft};
+  });
+  expect(scroll.top).toBeGreaterThan(0);
+  expect(scroll.left).toBeGreaterThan(0);
+  expect(scroll.after).toBeCloseTo(scroll.before,0);
+  const expand=page.getByRole('button',{name:'放大代码',exact:true});
+  await expand.click();
+  const expanded=page.getByRole('dialog',{name:'代码预览 · ts'});
+  await expect(expanded).toBeVisible();
+  const codeContent=expanded.getByLabel('代码内容');
+  await expect(codeContent).toContainText('const result35');
+  expect(await codeContent.evaluate(node=>node.scrollWidth>node.clientWidth&&node.scrollHeight>node.clientHeight)).toBe(true);
+  await expanded.getByRole('button',{name:'代码自动换行'}).click();
+  expect(await codeContent.evaluate(node=>node.scrollWidth<=node.clientWidth)).toBe(true);
+  await page.keyboard.press('Escape');
+  await expect(expanded).toBeHidden();
+  await expect(expand).toBeFocused();
+  await expect(page.getByRole('button',{name:'代码自动换行'})).toHaveAttribute('aria-pressed','true');
+  const feed=page.getByRole('region',{name:'会话对话'}).locator('.session-chat-scroll');
+  expect(await feed.evaluate(node=>node.scrollWidth<=node.clientWidth)).toBe(true);
+
 
  }finally{await page.request.delete(`/api/sessions/${session.id}`).catch(()=>{});}
 });

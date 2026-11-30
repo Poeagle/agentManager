@@ -92,13 +92,13 @@ for(const agent of ['claude','codex'] as const)test(`renders ${agent} streaming 
   await expect(final.getByLabel(`${agentLabel} 的思考过程`)).toBeAttached();
   await expect(page.getByLabel(`${agentLabel} 正在思考`)).toHaveCount(0);
   await expect(page.locator('.session-chat-tool summary').last()).toContainText('Read');
-  await expect(page.getByText('final',{exact:true})).toBeVisible();
+  await expect(page.getByText('Final answer',{exact:true})).toBeVisible();
   await expect(page.locator('.session-chat-tool-compact')).toHaveCount(0);
   await expect(page.locator('.session-chat-message[data-phase="final"] .session-chat-tool summary').last()).toContainText('Read完成');
   await expect(page.getByText('Inspection complete.',{exact:true}).last()).toBeVisible();
   await expect(page.locator('.claudian-message')).toHaveCount(0);
   await expect(final).toBeVisible();
-  await expect(page.getByText('final',{exact:true})).toBeVisible();
+  await expect(page.getByText('Final answer',{exact:true})).toBeVisible();
   await expect(page.getByText('# Project')).not.toBeVisible();
   const summary=final.getByLabel(`${agentLabel} 的思考过程`);
   const answer=final.getByText('Inspection complete.',{exact:true});

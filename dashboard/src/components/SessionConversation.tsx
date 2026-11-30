@@ -72,6 +72,7 @@ import {
   Square,
   ChevronDown,
   CalendarClock,
+  CircleCheck,
   MessagesSquare,
   Clock3,
   Quote,
@@ -354,6 +355,19 @@ const Bubble = memo(function Bubble({
       setCopied(false);
     }
   }
+  const headerMetadata = message.role === "assistant" && !compact && message.phase === "final";
+  const agentHeading = <>
+    <span aria-hidden="true"><AgentIcon session={{agent}} className="h-[13px] w-[13px]" /></span>
+    <span>{agentName}</span>
+    {headerMetadata && <span className="session-chat-kind"><CircleCheck size={13} aria-hidden="true" />Final answer</span>}
+    {streaming && <span className="session-chat-writing">正在输出</span>}
+  </>;
+  const usage = showStatistics && message.role === "assistant" && (message.statistics || compact || message.phase === "final") && (
+    <ConversationStatisticsLabel
+      statistics={message.statistics??null}
+      interval={message.phase === "commentary"||!!message.streaming}
+    />
+  );
   const metadata =
     compact && streaming ? (
       <span className="session-chat-message-meta">
@@ -362,6 +376,7 @@ const Bubble = memo(function Bubble({
       </span>
     ) : (
       <span className="session-chat-message-meta">
+        {headerMetadata && <span className="session-chat-final-identity">{agentHeading}</span>}
         {message.queued && onCancelQueued && (
               <button
                 type="button"
@@ -391,12 +406,7 @@ const Bubble = memo(function Bubble({
             Time pending
           </span>
         ) : null}
-        {showStatistics && message.role === "assistant" && (message.statistics || compact || message.phase === "final") && (
-          <ConversationStatisticsLabel
-            statistics={message.statistics??null}
-            interval={message.phase === "commentary"||!!message.streaming}
-          />
-        )}
+        {!headerMetadata && usage}
         {showStatistics && durationLabel && (
           <span
             className="session-chat-message-duration"
@@ -420,12 +430,11 @@ const Bubble = memo(function Bubble({
             {copied ? <Check size={13} /> : <Copy size={13} />}
           </button>
         )}
+        {headerMetadata && usage}
       </span>
     );
   const automatic =
     message.role === "user" ? automaticConversationContext(message.text) : null;
-  const headerMetadata =
-    message.role === "assistant" && !compact && message.phase === "final";
   if (message.presentation === "compaction_summary")
     return (
       <ConversationAutomaticContext
@@ -585,7 +594,7 @@ const Bubble = memo(function Bubble({
   return <>
     {briefCard}
     <article
-      className={`session-chat-message ${message.role}`}
+      className={`session-chat-message ${message.role}${headerMetadata ? " session-chat-message-final" : ""}`}
       data-phase={message.phase}
       data-streaming={streaming}
       data-chat-message-id={message.id}
@@ -594,17 +603,9 @@ const Bubble = memo(function Bubble({
         <div
           className={`session-chat-agent${headerMetadata ? " session-chat-final-heading" : ""}`}
         >
-          <span aria-hidden="true"><AgentIcon session={{agent}} className="h-[13px] w-[13px]" /></span>
-          <span>{agentName}</span>
-          {message.phase === "final" && (
-            <span className="session-chat-kind">final</span>
-          )}
-          {streaming && <span className="session-chat-writing">正在输出</span>}
-          {headerMetadata && (
-            <div className="session-chat-metadata-row session-chat-final-meta">
-              {metadata}
-            </div>
-          )}
+          {headerMetadata ? <div className="session-chat-metadata-row session-chat-final-meta">
+            {metadata}
+          </div> : agentHeading}
         </div>
       )}
       <div className={displayBatch?.length ? "session-chat-body session-chat-body--batch" : "session-chat-body"}>

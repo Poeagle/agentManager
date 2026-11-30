@@ -107,7 +107,7 @@ describe('conversation image preview',()=>{
     try{
       render(<ConversationMarkdown content={'截图：`/tmp/private.png`'} messageId="m" projectPath="/project" projectId="p" onNavigate={()=>{}}/>);
       expect(await screen.findByText('图片加载失败：private.png')).toBeVisible();
-      expect(screen.getByRole('link',{name:'/tmp/private.png'})).toBeVisible();
+      expect(screen.getByRole('link',{name:'private.png'})).toBeVisible();
     }finally{preview.mockRestore();}
   });
   it('previews plain relative image paths against the project as the stream grows',async()=>{
@@ -118,7 +118,7 @@ describe('conversation image preview',()=>{
       await waitFor(()=>expect(preview).toHaveBeenCalledTimes(2));
       expect(preview).toHaveBeenCalledWith('/project/screenshots/report.final.png',expect.any(AbortSignal),'p');
       expect(preview).toHaveBeenCalledWith('/project/images/第二张.JPG',expect.any(AbortSignal),'p');
-      expect(screen.getByRole('link',{name:'screenshots/report.final.png'})).toBeVisible();
+      expect(screen.getByRole('link',{name:'report.final.png'})).toBeVisible();
       view.rerender(<ConversationMarkdown content={first+'，文件名 third.webp。'} messageId="m" projectPath="/project" projectId="p" onNavigate={()=>{}}/>);
       await waitFor(()=>expect(preview).toHaveBeenCalledTimes(3));
       expect(preview).toHaveBeenCalledWith('/project/third.webp',expect.any(AbortSignal),'p');
@@ -128,7 +128,7 @@ describe('conversation image preview',()=>{
     const preview=vi.spyOn(api.files,'preview').mockRejectedValue(new Error('Forbidden'));
     try{
       const view=render(<ConversationMarkdown content={'screenshots/a.png\n\n```\nscreenshots/b.png\n```\n\nhttps://example.com/assets/c.png'} messageId="m" projectId={null} onNavigate={()=>{}}/>);
-      expect(screen.queryByRole('link',{name:'screenshots/a.png'})).toBeNull();expect(preview).not.toHaveBeenCalled();
+      expect(screen.queryByRole('link',{name:'a.png'})).toBeNull();expect(preview).not.toHaveBeenCalled();
       view.rerender(<ConversationMarkdown content={'普通文字和 report.png.txt。\n\n```\nscreenshots/b.png\n```\n\nhttps://example.com/assets/c.png'} messageId="m" projectPath="/project" projectId="p" onNavigate={()=>{}}/>);
       expect(preview).not.toHaveBeenCalled();
     }finally{preview.mockRestore();}

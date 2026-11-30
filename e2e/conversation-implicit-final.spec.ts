@@ -51,7 +51,7 @@ test('renders an unphased Codex completion as the conclusion across reload',asyn
       +record('event_msg',{type:'task_complete',turn_id:turn,last_agent_message:answer}));
     const conclusions=chat.locator('article[data-phase="final"]').filter({hasText:answer});
     await expect(conclusions).toHaveCount(1);
-    await expect(conclusions.getByText('final',{exact:true})).toBeVisible();
+    await expect(conclusions.getByText('Final answer',{exact:true})).toBeVisible();
     await expect(chat.locator('.session-chat-progress-entry').filter({hasText:answer})).toHaveCount(0);
     const history=await(await page.request.get(`/api/sessions/${sessionId}/conversation`)).json();
     const replies=history.messages.filter((message:any)=>message.role==='assistant'&&message.text===answer);

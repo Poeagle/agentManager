@@ -1,6 +1,7 @@
-import {fireEvent,render,screen,waitFor} from '@testing-library/react';
+import {fireEvent,render,screen,waitFor,within} from '@testing-library/react';
 import {describe,expect,it,vi} from 'vitest';
 import {ConversationMarkdown,conversationLocalPath,conversationFileLink} from '../src/components/ConversationMarkdown';
+import {ConversationImagePreviewRoot} from '../src/components/ConversationImagePreview';
 import * as apiModule from '../src/lib/api';
 import {ConversationMarkdownBlocks} from '../src/lib/conversation-markdown-blocks';
 
@@ -41,6 +42,40 @@ describe('conversation Markdown',()=>{
     expect(view.container.querySelector('pre')).toBe(pre);expect(pre).toHaveClass('conversation-code-wrap');
     await waitFor(()=>expect(pre?.querySelector('.tok-keyword')).toHaveTextContent('const'));
   });
+  it('expands a live code block, preserves wrap and focus, and dismisses it when the session is hidden',()=>{
+    const code=(content:string,active=true)=><ConversationImagePreviewRoot active={active}>
+      <ConversationMarkdown {...props} streaming content={content}/>
+    </ConversationImagePreviewRoot>;
+    const first='```ts\nconst value = 1;';
+    const view=render(code(first));
+    const expand=screen.getByRole('button',{name:'放大代码'});
+    expand.focus();
+    fireEvent.click(expand);
+    const dialog=screen.getByRole('dialog',{name:'代码预览 · ts'});
+    expect(within(dialog).getByLabelText('代码内容')).toHaveTextContent('const value = 1;');
+    fireEvent.click(within(dialog).getByRole('button',{name:'代码自动换行'}));
+    const next=first+'\nconsole.log(value);\n```';
+    view.rerender(code(next));
+    expect(within(dialog).getByLabelText('代码内容')).toHaveTextContent('console.log(value);');
+    fireEvent.keyDown(dialog,{key:'Escape'});
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(expand).toHaveFocus();
+    expect(screen.getByLabelText('代码内容')).toHaveClass('conversation-code-wrap');
+    fireEvent.click(expand);
+    view.rerender(code(next,false));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    view.rerender(code(next));
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+  it('preserves authored link labels and compacts paths inside linked code without nested links',()=>{
+    render(<ConversationMarkdown {...props} content={'[**验证**](src/main.ts#L25C4) · [`src/main.ts:17`](src/main.ts:17) · [`README.md`](https://example.com)'}/>);
+    const check=screen.getByRole('link',{name:'验证'});
+    expect(within(check).getByText('验证').tagName).toBe('STRONG');
+    expect(check).toHaveTextContent('main.ts:25:4');
+    expect(screen.getByRole('link',{name:'main.ts:17'})).toBeVisible();
+    expect(screen.getByRole('link',{name:'README.md'})).toHaveAttribute('href','https://example.com');
+    expect(document.querySelectorAll('a a')).toHaveLength(0);
+  });
   it('renders tables, task lists and file links while treating raw HTML as inert',()=>{
     const onOpenFile=vi.fn();const view=render(<ConversationMarkdown {...props} onOpenFile={onOpenFile} content={'## 内容\n\n| 列名 | 数值 |\n| --- | --- |\n| 测试 | 42 |\n\n- [x] 完成\n- [ ] 待处理\n\n[说明](README.md)\n\n<script>window.bad=1</script>'}/>);
     expect(screen.getByRole('region',{name:'横向滚动表格'})).toContainElement(screen.getByRole('table'));
@@ -57,7 +92,7 @@ describe('conversation Markdown',()=>{
   });
   it('opens plain paths, inline-code files and sandbox image links through server authorization',()=>{
     render(<ConversationMarkdown {...props} content={'文件在 /tmp/output.csv。源码：`/data/source.py:24`，图片：[查看](sandbox:/tmp/chart.png)。命令：`Object.values`。'}/>);
-    for(const [name,title] of [[/output.csv/,'output.csv'],['/data/source.py:24','source.py'],[/查看/,'chart.png']] as const){
+    for(const [name,title] of [[/output.csv/,'output.csv'],['source.py:24','source.py'],[/查看/,'chart.png']] as const){
       fireEvent.click(screen.getByRole('link',{name}));expect(screen.getByRole('dialog',{name:'文件预览 · '+title})).toBeVisible();
       fireEvent.click(screen.getByRole('button',{name:'关闭文件预览 · '+title}));
     }
@@ -66,13 +101,17 @@ describe('conversation Markdown',()=>{
   it.each([
     ['[源码](src/main.ts:24:5)','源码','24','5'],
     ['[源码](file:///work/project/src/main.ts#L85)','源码','85',undefined],
-    ['在 /work/project/src/main.ts:53。','/work/project/src/main.ts:53','53',undefined],
-    ['`src/main.ts:17`','src/main.ts:17','17',undefined],
+    ['在 /work/project/src/main.ts:53。','main.ts:53','53',undefined],
+    ['`src/main.ts:17`','main.ts:17','17',undefined],
   ])('forwards source positions without including them in the file path: %s',async(content,link,line,column)=>{
     const stat=vi.spyOn(apiModule,'fetchJSON').mockResolvedValue({path:'/work/project/src/main.ts',type:'file'});
     try {
       render(<ConversationMarkdown {...props} content={content}/>);
-      fireEvent.click(screen.getByRole('link',{name:link}));
+      const reference=screen.getByRole('link',{name:link});
+      const suffix=column?`:${line}:${column}`:`:${line}`;
+      expect(reference).toHaveTextContent('main.ts'+suffix);
+      expect(reference).toHaveAttribute('title','/work/project/src/main.ts'+suffix);
+      fireEvent.click(reference);
       const preview=await screen.findByTestId('source-preview');
       expect(preview).toHaveTextContent('/work/project/src/main.ts');
       expect(preview).toHaveAttribute('data-line',line);

@@ -3,11 +3,11 @@ import {conversationFilePaths} from '../lib/conversation-file-paths';
 import {copyConversationText} from '../lib/conversation-clipboard';
 export {copyConversationText} from '../lib/conversation-clipboard';
 import {MermaidDiagram,isMermaidCode} from './MermaidDiagram';
-import {ConversationImagePreviewRoot,useConversationImagePreview,useConversationFilePreview} from './ConversationImagePreview';
+import {ConversationImagePreviewRoot,useConversationImagePreview,useConversationFilePreview,useConversationPreviewActive} from './ConversationImagePreview';
 import {Children,createContext,isValidElement,memo,useContext,useEffect,useMemo,useRef,useState,type ReactNode} from 'react';
 import ReactMarkdown,{defaultUrlTransform,type Components} from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import {Check,Copy,Download,WrapText} from 'lucide-react';
+import {Check,Copy,Download,FileCode2,Maximize2,WrapText} from 'lucide-react';
 import {api} from '../lib/api';
 import type {FileSourcePosition} from '../lib/document-links';
 import {isWithinExplorerRoot,normalizeExplorerPath} from '../lib/explorer-path';
@@ -15,8 +15,10 @@ import {highlightConversationCode,type CodeToken} from '../lib/conversation-high
 import {ConversationMarkdownBlocks} from '../lib/conversation-markdown-blocks';
 import {conversationCjkStrong} from '../lib/conversation-cjk-strong';
 import {MarkdownTable} from './AiReply';
+import {Dialog} from './Dialog';
 
 const Streaming=createContext(false);
+const InsideLink=createContext(false);
 const SourceOffset=createContext(0);
 const Trailing=createContext<{content:ReactNode;end:number;kind?:string}|null>(null);
 const ImagePaths=createContext<{root?:string;projectId:string|null;generatedImages?:ReadonlyMap<string,string>}>({projectId:null});
@@ -84,6 +86,27 @@ function conversationFileLocation(source:string|undefined,root:string|undefined)
 
 export function conversationFileLink(source:string|undefined,root:string|undefined):string|null {
   return conversationFileLocation(source,root)?.path??null;
+}
+
+function FileReference({path,position,href,projectPath,projectId,label,title,onOpenFile}:{
+  path:string;position?:FileSourcePosition;href?:string;projectPath?:string;projectId:string|null;
+  label?:ReactNode;title?:string;onOpenFile?:(path:string)=>void;
+}) {
+  const previewFile=useConversationFilePreview();
+  const name=path.split('/').pop()||path;
+  const suffix=position?`:${position.line}${position.column?`:${position.column}`:''}`:'';
+  const reference=<span className="conversation-file-reference" aria-hidden={label!=null||undefined}>
+    <FileCode2 size={12} aria-hidden="true"/><span>{name}{suffix}</span>
+  </span>;
+  const inProject=!!projectPath&&isWithinExplorerRoot(path,projectPath);
+  const rootPath=inProject?projectPath:path.slice(0,path.lastIndexOf('/'))||'/';
+  return <a href={href||path} title={title?`${path}${suffix} · ${title}`:`${path}${suffix}`} onClick={event=>{
+    event.preventDefault();
+    if(previewFile)previewFile({path,position,rootPath,projectId:inProject?projectId:null,name});
+    else if(inProject)onOpenFile?.(path);
+  }}>
+    {label==null?reference:<InsideLink.Provider value>{label}{position&&<> {reference}</>}</InsideLink.Provider>}
+  </a>;
 }
 
 const localImageExtension=/\.(?:png|jpe?g|gif|webp|bmp|svg|ico|avif)$/i;
@@ -156,6 +179,9 @@ const CodeBlock=memo(function DiagramOrCode({source,language}:{source:string;lan
 const PlainCodeBlock=memo(function PlainCodeBlock({source,language}:{source:string;language:string}) {
   const streaming=useContext(Streaming);const [wrap,setWrap]=useState(false);const [copied,setCopied]=useState(false);const [copyError,setCopyError]=useState(false);
   const [highlighted,setHighlighted]=useState<{source:string;tokens:CodeToken[]}|null>(null);
+  const [expanded,setExpanded]=useState(false);
+  const active=useConversationPreviewActive();
+  useEffect(()=>{if(!active)setExpanded(false);},[active]);
   const code=source.endsWith('\n')?source.slice(0,-1):source;
   useEffect(()=>{
     let disposed=false;const timer=setTimeout(()=>{void highlightConversationCode(code,language).then(tokens=>{if(!disposed)setHighlighted({source:code,tokens});});},streaming?150:0);
@@ -165,14 +191,36 @@ const PlainCodeBlock=memo(function PlainCodeBlock({source,language}:{source:stri
   const tokens=highlighted?.source===code?highlighted.tokens:[];const pieces:ReactNode[]=[];let offset=0;
   for(const token of tokens){if(token.from>offset)pieces.push(code.slice(offset,token.from));pieces.push(<span key={token.from} className={token.className}>{code.slice(token.from,token.to)}</span>);offset=token.to;}
   if(offset<code.length)pieces.push(code.slice(offset));
-  return <div className="conversation-code" data-language={language||'text'}>
-    <div className="conversation-code-toolbar"><span>{language||'text'}</span><div>
-      <button aria-label="代码自动换行" aria-pressed={wrap} title="代码自动换行" onClick={()=>setWrap(value=>!value)}><WrapText size={13}/></button>
-      <button aria-label="下载代码" title="下载代码" onClick={()=>{const url=URL.createObjectURL(new Blob([code],{type:'text/plain;charset=utf-8'}));const link=document.createElement('a');link.href=url;link.download=`code.${/^[a-z\d]+$/i.test(language)?language:'txt'}`;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}}><Download size={13}/></button>
-      <button aria-label={copied?'代码已复制':'复制代码'} title={copyError?'复制失败，请手动选择代码':copied?'已复制':'复制代码'} onClick={()=>{void copyConversationText(code).then(()=>{setCopied(true);setCopyError(false);}).catch(()=>setCopyError(true));}}>{copied?<Check size={13}/>:<Copy size={13}/>}</button>
-    </div></div>
-    <pre tabIndex={0} className={wrap?'conversation-code-wrap':undefined}><code>{pieces}</code></pre>
-  </div>;
+  const actions=<>
+    <button type="button" aria-label="代码自动换行" aria-pressed={wrap} title="代码自动换行" onClick={()=>setWrap(value=>!value)}><WrapText size={14}/></button>
+    <button type="button" aria-label="下载代码" title="下载代码" onClick={()=>{
+      const url=URL.createObjectURL(new Blob([code],{type:'text/plain;charset=utf-8'}));
+      const link=document.createElement('a');
+      link.href=url;
+      link.download=`code.${/^[a-z\d]+$/i.test(language)?language:'txt'}`;
+      link.click();
+      setTimeout(()=>URL.revokeObjectURL(url),1000);
+    }}><Download size={14}/></button>
+    <button type="button" aria-label={copied?'代码已复制':'复制代码'} title={copyError?'复制失败，请手动选择代码':copied?'已复制':'复制代码'} onClick={()=>{
+      void copyConversationText(code).then(()=>{setCopied(true);setCopyError(false);}).catch(()=>setCopyError(true));
+    }}>{copied?<Check size={14}/>:<Copy size={14}/>}</button>
+  </>;
+  const content=<pre tabIndex={0} aria-label="代码内容" className={wrap?'conversation-code-wrap':undefined}><code>{pieces}</code></pre>;
+  return <>
+    <div className="conversation-code" data-language={language||'text'}>
+      <div className="conversation-code-toolbar">
+        <span>{language||'text'}</span>
+        <div>{actions}
+          <button type="button" aria-label="放大代码" title="放大代码" onClick={()=>setExpanded(true)}><Maximize2 size={14}/></button>
+        </div>
+      </div>
+      {content}
+    </div>
+    {expanded&&active&&<Dialog title={language?`代码预览 · ${language}`:'代码预览'} size="image" maxWidth="min(100%, 1400px)"
+      onClose={()=>setExpanded(false)} actions={<div className="conversation-code-actions">{actions}</div>}>
+      <div className="conversation-code conversation-code-expanded">{content}</div>
+    </Dialog>}
+  </>;
 });
 export function MarkdownImage({src,alt,root,projectId,projectScoped=false}:{src?:string;alt?:string;root?:string;projectId:string|null;projectScoped?:boolean}) {
   const openPreview=useConversationImagePreview();
@@ -210,35 +258,34 @@ export const ConversationMarkdown=memo(function ConversationMarkdown({content,me
       },
       table:({children})=><MarkdownTable className="conversation-table-scroll">{children}</MarkdownTable>,
       code:({children,className})=>{
-        const previewFile=useConversationFilePreview();
+        const insideLink=useContext(InsideLink);
         const value=String(children??'');
         const looksLikePath=/^(?:\/|\.{1,2}\/|file:|sandbox:\/)/i.test(value)||/^[^\s]+\/[\w.-]+$/.test(value)||/^[^\s]+\.(?:tsx?|jsx?|py|go|rs|java|cpp|c|h|mdx?|txt|json|ya?ml|toml|ini|conf|csv|tsv|pdf|docx?|xlsx?|pptx?|png|jpe?g|gif|webp|svg|zip|tar|gz|sh|sql|log|html|css|ipynb|parquet|dos)(?::\d+(?::\d+)?)?$/i.test(value);
-        const location=!className&&looksLikePath?conversationFileLocation(value,projectPath):null;
-        const original=location?.path;
-        const path=original?generatedImages?.get(original)??original:null;
-        if(!path)return <code className={className}>{children}</code>;
-        const inProject=!!projectPath&&isWithinExplorerRoot(path,projectPath);
-        return <code><a href={path} onClick={event=>{event.preventDefault();previewFile?.({path,position:location?.position,rootPath:inProject?projectPath!:path.slice(0,path.lastIndexOf('/'))||'/',projectId:inProject?projectId:null,name:path.split('/').pop()||path});}}>{children}</a></code>;
+        const location=!insideLink&&!className&&looksLikePath?conversationFileLocation(value,projectPath):null;
+        if(!location)return <code className={className}>{children}</code>;
+        const path=generatedImages?.get(location.path)??location.path;
+        return <FileReference path={path} position={location.position} projectPath={projectPath} projectId={projectId}/>;
       },
       a:({href,children,title,node})=>{
-        const previewFile=useConversationFilePreview();
         if(node?.children.some(child=>child.type==='element'&&child.tagName==='img'))return <>{children}</>;
         const location=conversationFileLocation(href,projectPath);
-        const original=location?.path;
-        const path=original?generatedImages?.get(original)??original:null;
-        if(path){
-          const inProject=!!projectPath&&isWithinExplorerRoot(path,projectPath);
-          const rootPath=inProject?projectPath!:path.slice(0,path.lastIndexOf('/'))||'/';
-          return <a href={path===original&&href&&!bareSourceReference.test(href)?href:path} title={title||(location?.position?path+':'+location.position.line:path)} onClick={event=>{event.preventDefault();if(previewFile)previewFile({path,position:location?.position,rootPath,projectId:inProject?projectId:null,name:path.split('/').pop()||path});else if(inProject)onOpenFile?.(path);}}>{children}</a>;
+        if(location){
+          const path=generatedImages?.get(location.path)??location.path;
+          const [first,...rest]=node?.children??[];
+          const text=first?.type==='element'&&first.tagName==='code'&&first.children.length===1?first.children[0]:first;
+          const targetLabel=!rest.length&&text?.type==='text'&&conversationFileLocation(text.value.trim(),projectPath)?.path===location.path;
+          return <FileReference path={path} position={location.position} projectPath={projectPath} projectId={projectId}
+            href={path===location.path&&href&&!bareSourceReference.test(href)?href:undefined}
+            label={targetLabel?undefined:children} title={title} onOpenFile={onOpenFile}/>;
         }
         if(href?.startsWith('#'))return <a href={href} onClick={event=>{
           const scope=event.currentTarget.closest('.session-chat-message, .session-chat-sourced-content');let fragment:string;try{fragment=decodeURIComponent(href.slice(1));}catch{return;}
           const target=[...(scope?.querySelectorAll<HTMLElement>('[id]')||[])].find(node=>node.id===fragment || node.id===`user-content-${fragment}` || node.dataset.chatHeading && (node.textContent||'').trim().toLowerCase().replace(/\s+/g,'-')===fragment);
           if(target){event.preventDefault();onNavigate();target.scrollIntoView({block:'start'});}
-        }}>{children}</a>;
+        }}><InsideLink.Provider value>{children}</InsideLink.Provider></a>;
         if(!href)return <span>{children}</span>;
         if(!/^(https?:|mailto:|tel:|\/\/)/i.test(href))return <span title="File path is outside the current project">{children} (<code>{href}</code>)</span>;
-        return <a href={href} title={title} target="_blank" rel="noopener noreferrer">{children}</a>;
+        return <a href={href} title={title} target="_blank" rel="noopener noreferrer"><InsideLink.Provider value>{children}</InsideLink.Provider></a>;
       },
       img:({src,alt,node})=>node?.properties.dataConversationImageHidden?null:
         <MarkdownImage src={typeof src==='string'?src:undefined} alt={alt} root={projectPath} projectId={projectId}/>,

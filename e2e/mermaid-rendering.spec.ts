@@ -62,6 +62,8 @@ flowchart LR
   expect.soft(appearance.shadow).toContain('-drop-shadow');
  }
  const chatImage = page.locator('#chat').getByRole('img', { name: 'Mermaid 图表' });
+ await expect(page.locator('#chat').getByRole('button',{name:'放大 Mermaid 图表'})).toContainText('放大');
+
  const branchImage = page.locator('#branches').getByRole('img', { name: 'Mermaid 图表' });
  await expect(branchImage).toBeVisible();
  const branchLabels = await branchImage.evaluate(async (image: HTMLImageElement) => {
