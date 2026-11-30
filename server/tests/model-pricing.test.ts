@@ -147,6 +147,34 @@ Long context: >272K input tokens.`;
  expect(estimatePublicApiCost('openai','gpt-5.5',stamp,{...short,input_tokens:272001},undefined,'priority')).toBeNull();
 });
 
+it('refreshes Gemini standard rates when the published price changes and preserves earlier estimates',async()=>{
+ const id='gemini-3.8-flash';
+ const document=`## Gemini 3.8 Flash {% id="${id}" %}
+{% tab title="Standard" %}
+  * Input price
+  * Free of charge
+  * $0.75 through December 31, 2026.
+  $1.50 starting January 1, 2027.
+  ---
+  * Output price (including thinking tokens)
+  * Free of charge
+  * $3.75 through December 31, 2026.
+  $7.50 starting January 1, 2027.
+  ---
+  * Context caching price
+  * Free of charge
+  * $0.075 through December 31, 2026.
+  $0.15 starting January 1, 2027.
+  $0.50 / 1,000,000 tokens per hour (storage price) through December 31, 2026.
+{% /tab %}`;
+ const fetcher:typeof fetch=async url=>String(url)===pricingSources.gemini?new Response(document):new Response(null,{status:404});
+ const before='2026-12-31T23:59:59Z',after='2027-01-01T00:00:00Z';
+ await refreshModelPricing(fetcher,undefined,epoch(before));
+ await refreshModelPricing(fetcher,undefined,epoch(after));
+ expect(estimatePublicApiCost('gemini',id,before,tokens)?.amount).toBeCloseTo(0.7875);
+ expect(estimatePublicApiCost('gemini',id,after,tokens)?.amount).toBeCloseTo(1.575);
+});
+
 it('parses full holiday ranges without treating compensatory workdays as holidays',()=>{
  const notice='<title>国务院办公厅关于2027年部分节假日安排的通知</title><b>一、</b>元旦：1月1日（周五）至3日（周日）放假。二、春节：2月5日至2月13日放假。三、清明节：4月3日至5日放假。四、劳动节：5月1日至5日放假。五、端午节：6月9日放假。六、中秋节：9月15日放假。七、国庆节：10月1日至7日放假，10月9日上班。';
  expect(parseHolidayNotice(2027,notice)).toEqual([['01-01','01-03'],['02-05','02-13'],['04-03','04-05'],['05-01','05-05'],['06-09','06-09'],['09-15','09-15'],['10-01','10-07']]);

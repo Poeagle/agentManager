@@ -146,7 +146,8 @@ Engine 设置分别读取单个 Provider 状态，Provider 卡片和设置页共
 不同 Provider 之间不共享运行状态或操作状态。每页显示实际 argv，并允许设置无 shell 的
 启动命令和每行一个的附加参数；参数保存后重启目标 Engine。主动启动、停止、重启和配置保存
 通过 NDJSON 进度流返回校验、准备、启动、等待 socket、确认和清理等阶段，前端按阶段显示
-进度条与历史步骤，只有目标 Provider 的缓存会更新。
+进度条与历史步骤，只有目标 Provider 的缓存会更新。重新生成 Provider 配置时保留其既有的
+`web_search` 模式，第三方网关无法同时处理内置搜索与函数调用时，可在对应 Engine 关闭内置搜索。
 
 模型悬停详情展示 Engine 提供的模型元数据和可核验的官方费率。模型契约可选返回 `release_date` 与 `api_pricing`，费率按百万 Token 表示，附币种和来源。官方费率仅用于可确认的官方端点和模型 ID；第三方网关的自定义别名或无法确认的费率保持未知，不套用相似模型价格。ChatGPT 账号用量按官方 Codex Credits 模型费率及速度倍率估算，再按 25 Credits = 1 USD 换算为 API 等值金额；该估算用于比较，不代表订阅账单。官方 API 单价用对应币种表示。DeepSeek 官方 API 接入展示已核验的模型版本发布日期及峰谷价。
 
@@ -413,7 +414,7 @@ Agent API 契约版本为 `3.39.0`，上传响应 `path` 为不透明绝对路�
 
 会话统计的 `cost.breakdown` 可按 `cost.unit` 返回未命中输入、缓存命中、输出和推理的预估耗费，支持 Credits 和官方 API 币种。推理费用是输出费用的子集，未单独记录推理用量时为 `null`。
 
-会话悬停和 Engine 模型表共用模型资料。`release_date` 和 `official_context_window` 来自已确认的官方模型资料，Engine 运行窗口可单独返回。`canonical_model` 表示官方目录确认的当前模型 ID； Provider 配置中的旧别名可继续用于请求和计费，但模型资料按该 ID 合并并展示当前名称。`api_pricing.reference_only` 标识第三方连接上的官方参考价，`provider_pricing` 表示已读取的第三方目录费率。目录与节假日规则每小时同步一次，保留已校验的版本。
+会话悬停和 Engine 模型表共用模型资料。`release_date` 和 `official_context_window` 来自已确认的官方模型资料，官方快照缺少字段时使用随构建发布的目录。Engine 提供的运行窗口与输入类型单独展示。`canonical_model` 表示官方目录确认的当前模型 ID； Provider 配置中的旧别名可继续用于请求和计费，但模型资料按该 ID 合并并展示当前名称。`api_pricing.reference_only` 标识第三方连接上的官方参考价，`provider_pricing` 表示已读取的第三方目录费率。目录与节假日规则每小时同步一次，保留已校验的版本。Gemini 标准价含公布切换日期时，同步按 UTC 日期选取报价并保留历史费率快照。
 
 Agent 配置分为 Provider 和模型资料两个页面。模型资料由随构建发布的静态官方目录与当前 Agent Provider 的已配置模型合并而成：静态目录覆盖各主要厂商的常见模型，使新部署在尚未配置 Provider 时仍能展示完整资料；构建时目录文件复制到服务端产物，运行时按每小时官方目录快照补充或更新发布时间、上下文窗口、输入模态和费率，快照不可用时沿用静态基线。不同 Provider 上的同名模型在资料页合并，Provider 页面保留各自倍率或上游费率；用量估算仍按请求对应 Provider、模型、时间和历史费率版本分别计算。DeepSeek 价格文档中的旧模型别名沿用其官方映射与峰谷价，并在模型资料中归并到当前官方 ID（如 `deepseek-v4.1-flash` 展示为 `deepseek-flash`）。
 

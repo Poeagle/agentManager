@@ -69,6 +69,7 @@ describe('agent management routes', () => {
   let admin: { cookie: string }, member: { cookie: string };
   beforeEach(async () => {
     database = createTestDatabase();
+    vi.stubEnv('CODEX_HOME', database.dir);
     root = mkdtempSync(join(tmpdir(), 'agent-management-'));
     writeFileSync(join(root, 'config.toml'), 'model = "test"\n');
     writeFileSync(join(root, 'settings.json'), '{}\n');
@@ -92,6 +93,7 @@ describe('agent management routes', () => {
   });
   afterEach(async () => {
     await app?.close(); unregister?.(); database?.cleanup(); rmSync(root, { recursive: true, force: true });
+    vi.unstubAllEnvs();
   });
 
   it('returns the bundled official model catalog without configured Provider models', async () => {
@@ -248,6 +250,29 @@ describe('codex provider catalog migration', () => {
       });
       expect(typeof model.base_instructions).toBe('string');
       expect(typeof model.model_messages.instructions_template).toBe('string');
+    } finally {
+      database.cleanup();
+    }
+  });
+
+  it('keeps a Provider’s web search mode when saving a new model list', async () => {
+    const database = createTestDatabase();
+    const home = join(database.dir, 'catalog-provider');
+    const configFile = join(home, 'config.toml');
+    mkdirSync(home, { recursive: true });
+    writeFileSync(configFile, 'web_search = "disabled"\n');
+    updateAgentManagement('codex', current => ({ ...current, providers: [{
+      id: 'catalog-provider', name: 'Catalog Provider', kind: 'responses', enabled: false,
+      fields: { baseUrl: 'https://example.com/v1', codexHome: home, models: ['model-a'] },
+    }] }));
+    try {
+      const management = codexManagement({id:'codex',label:'Codex'} as any);
+      await management.updateProvider('catalog-provider', {
+        fields: { models: ['model-a', 'model-b'], availableModels: ['model-a', 'model-b'] },
+      });
+      expect(readFileSync(configFile, 'utf8').split('[model_providers.', 1)[0]).toContain('web_search = "disabled"');
+      const catalog = JSON.parse(readFileSync(join(home, 'model-catalog.json'), 'utf8'));
+      expect(catalog.models.map((model: {slug: string}) => model.slug)).toEqual(['model-a', 'model-b']);
     } finally {
       database.cleanup();
     }

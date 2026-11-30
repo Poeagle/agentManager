@@ -1,4 +1,5 @@
 import {getDb} from '../../db/index.js';
+import {readFileSync} from 'node:fs';
 import {parseModelCapabilities,type ModelCapabilities} from './model-capabilities.js';
 import type {AgentModelMetadata} from './types.js';
 
@@ -11,6 +12,26 @@ type Snapshot={from:number;checked:number;data:PricingData};
 export type PublicApiCatalog='openai'|'claude'|'xai'|'gemini'|'kimi'|'glm';
 type TokenCatalog=PublicApiCatalog|'openrouter';
 type Catalog=TokenCatalog|'codex'|'deepseek';
+
+export interface BundledModelRecord {
+ vendor:string;
+ model:string;
+ catalog?:PublicApiCatalog|'deepseek';
+ release_date?:string|null;
+ context_window?:number;
+ input_modalities?:string[];
+ pricing?:ModelPricing;
+}
+
+export const bundledModelRecords:readonly BundledModelRecord[]=(()=>{
+ try{
+  const data=JSON.parse(readFileSync(new URL('./static-model-catalog.json',import.meta.url),'utf8')) as {models?:BundledModelRecord[]}|null;
+  if(Array.isArray(data?.models))return data.models.filter(model=>model&&typeof model.vendor==='string'&&model.vendor&&typeof model.model==='string'&&model.model);
+ }catch(error){
+  console.warn('Failed to load static model catalog:',error instanceof Error?error.message:error);
+ }
+ return [];
+})();
 
 export const pricingSources={
  codex:'https://learn.chatgpt.com/docs/pricing.md',
@@ -93,8 +114,15 @@ export function publicApiModel(catalog:TokenCatalog,model:string){
  const models=pricingSnapshot(catalog)?.data.models;
  const id=apiModelId(catalog,model);
  const tariff=models&&Object.hasOwn(models,id)?models[id]:catalog==='claude'&&id==='claude-sonnet-5-5'?sonnet55:undefined;
- const modalities=catalog==='claude'?(tariff?.input_modalities??confirmedClaudeInputModalities(id)):tariff?.input_modalities;
- return tariff?{release_date:tariff.release_date??(catalog==='claude'&&id==='claude-sonnet-5-5'?sonnet55.release_date:undefined),context_window:tariff.context_window,input_modalities:modalities,api_pricing:{currency:'USD',source:pricingSources[catalog],bands:tariff.bands} satisfies ModelPricing}:undefined;
+ const bundled=bundledModelRecords.find(record=>record.catalog===catalog&&record.model===id);
+ const api_pricing:ModelPricing|undefined=tariff?{currency:'USD',source:pricingSources[catalog],bands:tariff.bands}:bundled?.pricing;
+ if(!api_pricing)return;
+ return {
+  release_date:tariff?.release_date??bundled?.release_date??undefined,
+  context_window:tariff?.context_window??bundled?.context_window,
+  input_modalities:tariff?.input_modalities??(catalog==='claude'?confirmedClaudeInputModalities(id):undefined)??bundled?.input_modalities,
+  api_pricing,
+ };
 }
 
 export function apiTariffAt(catalog:TokenCatalog,model:string,at:number,serviceTier?:string|null){
@@ -295,19 +323,34 @@ function parseKimi(text:string):PricingData{
  return {models};
 }
 
-function parseGemini(text:string):PricingData{
+function parseGemini(text:string,now:number):PricingData{
  const models:PricingData['models']={};
  for(const section of text.split(/^## /m)){
   const id=/\{% id="(gemini-[\w.-]+)" %\}/.exec(section.split('\n')[0])?.[1];
   if(!id||/(?:live|transcribe|audio|image|tts|omni|robotics)/.test(id))continue;
   const standard=section.split('{% tab title="Standard" %}')[1]?.split('{% /tab %}')[0]??'';
   const features=standard.split(/^\s*---\s*$/m);
-  const price=(label:RegExp)=>features.find(part=>label.test(part))?.trim().split('\n').filter(line=>/^\s*\* /.test(line)).at(2)?.trim().slice(2)??'';
-  const textPrice=(value:string)=>decimals(/^\$[\d.]+(?=\s|$)/.exec(value)?.[0]??'');
-  const input=price(/\* Input price/),output=price(/\* Output price/),cache=price(/\* Context caching price/);
-  // Preserve the standard text rates only when the source identifies a single rate.
-  if([input,output,cache].some(value=>/\bthrough\b|\bstarting\b|prompt|context length/i.test(value)))continue;
-  const rate=rates(textPrice(input),textPrice(cache),textPrice(output));
+  const price=(label:RegExp)=>{
+   const lines=features.find(part=>label.test(part))?.trim().split('\n')??[];
+   const paid=lines.map((line,index)=>/^\s*\* /.test(line)?index:-1).filter(index=>index>=0)[2];
+   if(paid===undefined)return null;
+   const value=lines[paid].trim().slice(2);
+   if(/\bthrough\b|\bstarting\b/i.test(value)){
+    // Date-only cutovers use UTC. Storage fees and modality tiers have other formats.
+    const dated=/^(\$[\d.]+) (through|starting) ([A-Za-z]+ \d{1,2}, \d{4})\.?$/;
+    const matches=[value,...lines.slice(paid+1).map(line=>line.trim())].flatMap(line=>{
+     const match=dated.exec(line);
+     if(!match)return [];
+     const day=Date.parse(`${match[3]} UTC`);
+     const active=match[2]==='through'?now<day+86_400_000:now>=day;
+     return active?[match[1]]:[];
+    });
+    return matches.length===1?decimals(matches[0]):null;
+   }
+   if(/prompt|context length/i.test(value))return null;
+   return decimals(/^\$[\d.]+(?=\s|$)/.exec(value)?.[0]??'');
+  };
+  const rate=rates(price(/\* Input price/),price(/\* Context caching price/),price(/\* Output price/));
   if(rate)models[id]={bands:[{rates:rate}]};
  }
  return {models};
@@ -356,8 +399,8 @@ function parseDeepseek(text:string):PricingData{
 }
 
 const parsers={codex:parseCodex,openai:parseOpenAI,claude:parseClaude,deepseek:parseDeepseek,xai:parseXai,gemini:parseGemini,kimi:parseKimi,glm:parseGlm,openrouter:parseOpenRouter};
-export function parseOfficialPricing(catalog:Catalog,text:string):PricingData{
- const data=parsers[catalog](text);
+export function parseOfficialPricing(catalog:Catalog,text:string,now=Date.now()):PricingData{
+ const data=parsers[catalog](text,now);
  if(!Object.keys(data.models).length)throw Error(`No price table for ${catalog}`);
  return data;
 }
@@ -389,7 +432,7 @@ export async function refreshModelPricing(fetcher=fetch,signal=new AbortControll
   try{
    const previous=pricingSnapshot(catalog)?.data.models;
    const data=await (async()=>{
-    try{return parseOfficialPricing(catalog,await download(pricingSources[catalog],fetcher,signal,undefined,catalog==='kimi',catalog==='openrouter'?4*1024*1024:undefined));}
+    try{return parseOfficialPricing(catalog,await download(pricingSources[catalog],fetcher,signal,undefined,catalog==='kimi',catalog==='openrouter'?4*1024*1024:undefined),now);}
     catch(error){if(catalog!=='claude'||signal.aborted)throw error;return parseClaude(await download(claudeFull,fetcher,signal,claudeHeader));}
    })();
    if(catalog==='openai'||catalog==='xai'){

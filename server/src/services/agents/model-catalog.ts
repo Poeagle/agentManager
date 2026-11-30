@@ -2,15 +2,10 @@ import {agentDescriptors,getAgent} from './index.js';
 import {providerModelMetadata} from './provider-pricing.js';
 import {
  confirmedClaudeContextWindow,confirmedClaudeInputModalities,confirmedClaudeMetadata,
- publicApiModel,type ModelPricing,type PublicApiCatalog,
+ bundledModelRecords,publicApiModel,type BundledModelRecord,
 } from './model-pricing.js';
 import {deepseekCatalogModel} from './deepseek-pricing.js';
 import type {AgentModelConfig,AgentModelMetadata,AgentProviderState} from './types.js';
-import {readFile} from 'node:fs/promises';
-import {fileURLToPath} from 'node:url';
-import {dirname,join} from 'node:path';
-
-const __dirname=dirname(fileURLToPath(import.meta.url));
 
 export interface AgentModelCatalogEntry extends AgentModelMetadata {
  vendor:string;
@@ -97,25 +92,7 @@ export function buildAgentModelCatalog(sources:Array<{agent:string;providers:Age
  return [...entries.values()].sort((a,b)=>a.vendor.localeCompare(b.vendor)||a.model.localeCompare(b.model));
 }
 
-type StaticCatalogId=PublicApiCatalog|'deepseek';
-
-interface StaticModelRecord {
- vendor:string;
- model:string;
- catalog?:StaticCatalogId;
- release_date?:string|null;
- context_window?:number;
- input_modalities?:string[];
- pricing?:ModelPricing;
-}
-
-interface StaticModelCatalog {
- version:string;
- last_updated:string;
- models:StaticModelRecord[];
-}
-
-function staticMetadata(record:StaticModelRecord):AgentModelMetadata {
+function staticMetadata(record:BundledModelRecord):AgentModelMetadata {
  return {
   release_date:record.release_date??undefined,
   official_context_window:record.context_window,
@@ -146,7 +123,7 @@ function mergeFreshMetadata(base:AgentModelMetadata,fresh:AgentModelMetadata|und
  };
 }
 
-function officialStaticMetadata(record:StaticModelRecord):AgentModelMetadata|undefined {
+function officialStaticMetadata(record:BundledModelRecord):AgentModelMetadata|undefined {
  if(!record.catalog)return;
  if(record.catalog==='deepseek'){
   const official=deepseekCatalogModel(record.model);
@@ -171,23 +148,15 @@ function officialStaticMetadata(record:StaticModelRecord):AgentModelMetadata|und
 }
 
 export async function loadStaticModelCatalog():Promise<AgentModelCatalogEntry[]>{
- try{
-  const catalog=JSON.parse(await readFile(join(__dirname,'static-model-catalog.json'),'utf-8')) as StaticModelCatalog;
-  if(!Array.isArray(catalog.models))return [];
-  const entries=new Map<string,AgentModelCatalogEntry>();
-  for(const record of catalog.models){
-   if(!record||typeof record.vendor!=='string'||typeof record.model!=='string'||!record.vendor||!record.model)continue;
-   let official:AgentModelMetadata|undefined;
-   try{official=officialStaticMetadata(record);}catch{/* Keep the bundled baseline when the official snapshot is unavailable. */}
-   const metadata=mergeFreshMetadata(staticMetadata(record),official);
-   const model=metadata.canonical_model??record.model;
-   entries.set(`${record.vendor}\u0000${model}`,{...metadata,vendor:record.vendor,model,providers:[]});
-  }
-  return [...entries.values()].sort((a,b)=>a.vendor.localeCompare(b.vendor)||a.model.localeCompare(b.model));
- }catch(error){
-  console.warn('Failed to load static model catalog:',error instanceof Error?error.message:error);
-  return [];
+ const entries=new Map<string,AgentModelCatalogEntry>();
+ for(const record of bundledModelRecords){
+  let official:AgentModelMetadata|undefined;
+  try{official=officialStaticMetadata(record);}catch{/* Keep the bundled baseline when the official snapshot is unavailable. */}
+  const metadata=mergeFreshMetadata(staticMetadata(record),official);
+  const model=metadata.canonical_model??record.model;
+  entries.set(`${record.vendor}\u0000${model}`,{...metadata,vendor:record.vendor,model,providers:[]});
  }
+ return [...entries.values()].sort((a,b)=>a.vendor.localeCompare(b.vendor)||a.model.localeCompare(b.model));
 }
 
 /** Dynamic entries describe currently configured Providers and may carry a

@@ -852,6 +852,12 @@ async function writeProviderConfigFile(provider: StoredProvider, resetImageModel
   resetContextModels: ReadonlySet<string> = new Set()): Promise<void> {
   const home = providerCodexHome(provider);
   mkdirSync(home, { recursive: true, mode: 0o700 });
+  const configFile = join(home, 'config.toml');
+  const previousConfig = await readFile(configFile, 'utf8').catch(error => {
+    if (error.code === 'ENOENT') return '';
+    throw error;
+  });
+  const webSearch = /^\s*web_search\s*=\s*["'](disabled|cached|indexed|live)["']\s*(?:#.*)?$/m.exec(previousConfig.split(/^\s*\[/m, 1)[0])?.[1];
   const models = listField(provider, 'models');
   const catalogPath = join(home, 'model-catalog.json');
   const defaultModel = stringField(provider, 'defaultModel') || models[0] || '';
@@ -896,10 +902,11 @@ async function writeProviderConfigFile(provider: StoredProvider, resetImageModel
   await writeFile(catalogPath, JSON.stringify({
     models: models.map(modelConfig),
   }, null, 2) + '\n', { encoding: 'utf8', mode: 0o600 });
-  await writeFile(join(home, 'config.toml'), [
+  await writeFile(configFile, [
     `model_provider = ${JSON.stringify(provider.id)}`,
     `model = ${JSON.stringify(defaultModel)}`,
     `model_catalog_json = ${JSON.stringify(catalogPath)}`,
+    ...(webSearch ? [`web_search = ${JSON.stringify(webSearch)}`] : []),
     `[model_providers.${provider.id}]`,
     `name = ${JSON.stringify(provider.name)}`,
     `base_url = ${JSON.stringify(stringField(provider, 'baseUrl'))}`,

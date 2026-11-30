@@ -10,7 +10,7 @@ const expectedModels=[
  'gpt-6.2-sol','gpt-6.2-astra','gpt-6.1-sol','gpt-6.1-terra',
  'claude-fable-5-2','claude-opus-5-5','claude-sonnet-5-5','claude-haiku-5-5','claude-opus-5','claude-sonnet-5',
  'deepseek-flash','deepseek-v4-pro','kimi-k3.1-pro','kimi-k3','grok-4.7',
- 'gemini-4-carbon','gemini-4-argon','gemini-4-neon','gemini-4-hydrogen','gemini-3.5-flash-lite',
+ 'gemini-4-carbon','gemini-4-argon','gemini-4-neon','gemini-4-hydrogen','gemini-3.8-flash','gemini-3.5-flash-lite',
  'glm-5.3','glm-5.3-flash',
 ];
 const legacyModels=['deepseek-v4.1-flash','grok-4.8','gemini-3.0-pro','gemini-3.0-flash','glm-5-plus','glm-5-flash','kimi-k3.1'];
@@ -89,6 +89,10 @@ describe('bundled official model catalog',()=>{
   });
   expect(models.find(model=>model.model==='gemini-4-neon')).toMatchObject({
    release_date:'2026-11-18',context_window:1_048_576,
+  });
+  expect(models.find(model=>model.model==='gemini-3.8-flash')).toMatchObject({
+   release_date:'2026-09-02',context_window:1_048_576,input_modalities:['text','image','video','audio','pdf'],
+   pricing:{bands:[{rates:{input:0.75,cached:0.075,output:3.75}}]},
   });
   expect(models.find(model=>model.model==='glm-5.3')?.release_date).toBe('2026-08-18');
  });

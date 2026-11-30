@@ -1,6 +1,6 @@
 {
-  "version": "2.0.0",
-  "last_updated": "2026-11-22",
+  "version": "2.1.0",
+  "last_updated": "2026-11-30",
   "models": [
     {
       "vendor": "OpenAI",
@@ -486,6 +486,27 @@
               "input": 1.5,
               "cached": 0.075,
               "output": 7.5
+            }
+          }
+        ]
+      }
+    },
+    {
+      "vendor": "Google",
+      "model": "gemini-3.8-flash",
+      "catalog": "gemini",
+      "release_date": "2026-09-02",
+      "context_window": 1048576,
+      "input_modalities": ["text", "image", "video", "audio", "pdf"],
+      "pricing": {
+        "currency": "USD",
+        "source": "https://aistudio.google.com/docs/pricing#gemini-3.8-flash",
+        "bands": [
+          {
+            "rates": {
+              "input": 0.75,
+              "cached": 0.075,
+              "output": 3.75
             }
           }
         ]
