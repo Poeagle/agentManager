@@ -16,22 +16,23 @@ import {agentRoutes} from '../src/routes/agent.js';
 import * as manager from '../src/services/session-manager.js';
 import {prepareCodexModelRecovery,readConversationTelemetry,readModelPreference,saveModelPreference,readCodexModels} from '../src/services/agents/codex/controls.js';
 import {saveCodexEnvironment} from '../src/services/agents/codex/environments.js';
-import {runInCodexEngine} from '../src/services/agents/codex/engine-context.js';
+import {rememberCodexProvider,runInCodexEngine} from '../src/services/agents/codex/engine-context.js';
 import {getAgent} from '../src/services/agents/index.js';
 import * as accountTransport from '../src/services/agents/codex/account-transport.js';
 import {setRoleGrants,setUserRoles} from '../src/services/rbac.js';
 
 const native='019ff001-9999-7999-8999-999999999999';
 let app:FastifyInstance,server:Server,wss:WebSocketServer,cleanup:()=>void,cookie:string,owner:string,dir:string,log:string;
-let inputs:any[],methods:string[],resumes:any[],active:boolean,loaded:boolean,fail:boolean,noModels:boolean,modelCatalogIds:string[],model:string,effort:string,tier:string,nativeCwd:string;
+let inputs:any[],methods:string[],resumes:any[],active:boolean,loaded:boolean,fail:boolean,noModels:boolean,modelCatalogIds:string[],model:string,effort:string,tier:string,nativeCwd:string,catalogProvider:string|undefined;
 const record=(type:string,payload:unknown)=>JSON.stringify({type,payload,timestamp:'2026-10-31T02:00:00Z'})+'\n';
 beforeEach(async()=>{
   const fixture=createTestDatabase();initAccountStatus();cleanup=fixture.cleanup;dir=fixture.dir;vi.stubEnv('CODEX_HOME',dir);vi.stubEnv('AGENTMANAGER_CODEX_PROVIDER_ENGINES','');const socket=join(dir,'controls.sock');vi.stubEnv('AGENTMANAGER_CODEX_STREAM_SOCKET',socket);
   writeFileSync(join(dir,'models_cache.json'),JSON.stringify({models:[{slug:'model-a',context_window:128000,input_modalities:['text','image'],release_date:'2026-01-01',private_token:'PRIVATE MODEL SECRET'}]}));
   mkdirSync(join(dir,'sessions'));log=join(dir,'sessions',`rollout-${native}.jsonl`);
   writeFileSync(log,record('turn_context',{model:'model-a',effort:'high',approval_policy:'never',sandbox_policy:{type:'workspace-write',private:'PRIVATE CONFIG'},service_tier:'priority'})+record('event_msg',{type:'token_count',info:{total_token_usage:{input_tokens:1000000,cached_input_tokens:900000,output_tokens:12000,total_tokens:1012000},last_token_usage:{input_tokens:11000,cached_input_tokens:9000,output_tokens:1000,total_tokens:12000},model_context_window:40000},rate_limits:{primary:{used_percent:25,window_minutes:10080,resets_at:1900000000},credits:{balance:'PRIVATE BALANCE'}}})+record('response_item',{type:'function_call_output',output:'PRIVATE TOOL OUTPUT'}));
-  inputs=[];methods=[];resumes=[];active=false;loaded=true;fail=false;noModels=false;modelCatalogIds=[];model='model-a';effort='high';tier='default';nativeCwd='/project';server=createServer();wss=new WebSocketServer({server});
+  inputs=[];methods=[];resumes=[];active=false;loaded=true;fail=false;noModels=false;modelCatalogIds=[];model='model-a';effort='high';tier='default';nativeCwd='/project';catalogProvider=undefined;server=createServer();wss=new WebSocketServer({server});
   wss.on('connection',ws=>ws.on('message',bytes=>{const f=JSON.parse(bytes.toString());if(!f.method||!f.id)return;methods.push(f.method);let result:any={};
+    if(f.method==='config/read'&&catalogProvider)result={config:{model_provider:catalogProvider}};
     if(f.method==='thread/read')result={thread:{id:native,status:{type:loaded?active?'active':'idle':'notLoaded'},model,reasoningEffort:effort,modelProvider:'openai',cwd:nativeCwd,cliVersion:'0.test'}};
     if(f.method==='model/list')result={data:[{model:'model-a',displayName:'Model A',supportedReasoningEfforts:[{reasoningEffort:'high'},{reasoningEffort:'max'}],defaultReasoningEffort:'high',serviceTiers:[{id:'priority',name:'Fast',description:'Faster requests'}]},{model:'model-b',displayName:'Model B',supportedReasoningEfforts:[{reasoningEffort:'low'},{reasoningEffort:'medium'}],defaultReasoningEffort:'low'},{model:'hidden',displayName:'Hidden',hidden:true,supportedReasoningEfforts:[{reasoningEffort:'low'}]}]};
     if(f.method==='model/list'&&noModels)result={data:[]};
@@ -221,6 +222,33 @@ describe('native conversation controls',()=>{
   const enabled=await set({model:'model-a',effort:'high',service_tier:'priority'});expect(enabled.statusCode).toBe(200);expect(enabled.json().service_tier).toBe('priority');expect((await get()).json().service_tier).toBe('priority');
   const disabled=await set({model:'model-a',effort:'high',service_tier:'default'});expect(disabled.statusCode).toBe(200);expect((await get()).json().service_tier).toBe('default');
   expect((await set({model:'model-b',effort:'low',service_tier:'priority'})).statusCode).toBe(400);expect(inputs).toHaveLength(0);expect(methods).not.toContain('turn/start');
+ });
+ it('toggles Fast using an account Engine catalog after the native provider was refreshed',async()=>{
+  const environment=await saveCodexEnvironment({
+   name:'Account fixture',allowed_user_ids:[owner],
+   connection:{username:'fixture',port:22,authMethod:'key',identityFile:'',codexHome:'',codexCommand:'codex'},
+  });
+  const accountSocket=join(dir,'controls.sock'),nativeSocket=join(dir,'native.sock');
+  vi.stubEnv('AGENTMANAGER_CODEX_STREAM_SOCKET',nativeSocket);
+  vi.spyOn(accountTransport,'ensureAccountTransport').mockResolvedValue({socket:accountSocket,home:dir});
+  vi.spyOn(accountTransport,'accountCommand').mockResolvedValue('[]');
+  getDb().prepare("UPDATE sessions SET agent_environment_id=? WHERE id='s'").run(environment.id);
+  catalogProvider='openai';
+  expect((await get()).json()).toMatchObject({
+   provider:'openai',can_edit:true,models:[{model:'model-a',provider:'openai',service_tiers:[{id:'priority'}]},{model:'model-b'}],
+  });
+  runInCodexEngine({socket:nativeSocket},()=>rememberCodexProvider('another-provider'));
+  const value={model:'model-a',effort:'high',provider:'openai'};
+
+  const enabled=await set({...value,service_tier:'priority'});
+  expect(enabled.statusCode,enabled.body).toBe(200);
+  expect((await get()).json()).toMatchObject({native_id:native,provider:'openai',service_tier:'priority'});
+  expect((await set({...value,provider:'another-provider',service_tier:'priority'})).statusCode).toBe(400);
+  expect((await set({...value,service_tier:'default'})).statusCode).toBe(200);
+  expect((await get()).json()).toMatchObject({native_id:native,provider:'openai',service_tier:'default'});
+  expect(getDb().prepare("SELECT agent_environment_id FROM sessions WHERE id='s'").pluck().get()).toBe(environment.id);
+  expect(methods.filter(method=>method==='thread/settings/update')).toHaveLength(2);
+  expect(inputs).toHaveLength(0);
  });
  it('updates settings while a task is active without interrupting it or waiting for another task',async()=>{
   active=true;expect((await set({model:'model-b',effort:'low'})).statusCode).toBe(200);expect(inputs).toHaveLength(0);expect(methods).not.toContain('turn/interrupt');expect((await get()).json()).toMatchObject({model:'model-b',effort:'low',pending:null});

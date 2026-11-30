@@ -119,7 +119,7 @@ export function validateExecuteRequest(value: unknown): { ok: true; request: Val
 export function getAgentApiContract() {
   return {
     name: 'AgentManager Agent API',
-    version:'3.74.0',
+    version:'3.74.1',
     updatedAt:'2026-11-30',
     scope: 'Supported external automation API for authentication, project discovery and management, session lifecycle/control, scheduled tasks, agent quota reads, and configured prompt enhancement. Internal dashboard, administration, filesystem, Git, settings, and UI-state routes are intentionally outside this contract.',
     description: 'Authenticated automation API for permitted AgentManager projects, sessions, scheduled tasks, and configured prompt enhancement. This response is the single source of truth used by the dashboard guide and its copyable prompt.',
@@ -267,7 +267,7 @@ export function getAgentApiContract() {
       },
       {
         category: 'Sessions', method: 'PUT', path: '/api/sessions/:id/controls',
-        description: 'Update model parameters for an owned, authorized session. Send a full preference, JSON null to clear a pending preference, or a partial execution object with both expected identities to change subsequent model requests in place. An unloaded supported session can save a preference for recovery.',
+        description: 'Update model parameters for an owned, authorized session using its current account or Provider engine catalog. An account catalog can advertise a Provider without a separately configured engine. Send a full preference, JSON null to clear a pending preference, or a partial execution object with both expected identities to change subsequent model requests in place. An unloaded supported session can save a preference for recovery.',
         request: { model: {type:'string',required:false,description:'Required with effort for a full preference.'}, effort: {type:'string',required:false,description:'Required with model for a full preference.'}, provider: {type:'string',required:false}, service_tier: {type:'string',required:false},
           execution: {type:'object',required:false,description:'Partial edit with model_id, reasoning_effort and/or service_tier.'},
           expected_native_id:{type:'string',required:false,description:'Required with execution.'},
@@ -710,7 +710,7 @@ export function getAgentApiContract() {
         description:'Read parent_tab_id, state and up to four recent public conversation entries for a tab owned by the current user in any project they can access. Use the tab_id from the tabs list. Access to the target project, session and Agent account is checked when reading.',
         errors:{404:'The tab is missing or outside the current user’s access.'}},
       {category:'Agent Docs',method:'GET',path:'/api/agent-docs/tabs/:id/controls',description:'Read the current execution, pending selection, supported fields and model choices for the authorized target tab’s current binding. can_update reflects ownership, write access and editable controls.'},
-      {category:'Agent Docs',method:'POST',path:'/api/agent-docs/tabs/:id/controls',keywords:['调整直属子标签推理强度', '切换子标签模型', '修改推理强度 Fast', '修改当前标签页模型', '修改自己标签页模型'],description:'Update an owned, authorized tab in place through its existing Provider and account. The current model request continues. Result status is applied, saved for recovery, submitted pending confirmation, unsupported, rejected or unknown.',
+      {category:'Agent Docs',method:'POST',path:'/api/agent-docs/tabs/:id/controls',keywords:['调整直属子标签推理强度', '切换子标签模型', '修改推理强度 Fast', '修改当前标签页模型', '修改自己标签页模型'],description:'Update an owned, authorized tab in place using its bound account or Provider engine catalog. The current model request continues. Result status is applied, saved for recovery, submitted pending confirmation, unsupported, rejected or unknown.',
         request:{request_id:{type:'string',required:true},execution:{type:'object',required:true,description:'At least one of model_id, reasoning_effort or service_tier. Use model and tier IDs returned by GET; default resets the speed tier.'}}},
       {category:'Agent Docs',method:'GET',path:'/api/agent-docs/tabs/:id/environments',keywords:['列出可切换的 Codex 账号', '查询目标账号模型'],description:'List visible Codex environments for an owned, accessible tab, its current binding and native ID. Optional environment_id returns the model choices for a controllable target. can_switch reports write eligibility. The switch checks whether the native conversation is idle.',
         response:{tab_id:'Tab ID',current:'Current environment ID',native_id:'Current native conversation ID or null',can_switch:'Write eligibility',environments:'id, name, kind, enabled and can_control',models:'AgentModel[] when environment_id is supplied'}},
