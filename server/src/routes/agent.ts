@@ -271,9 +271,9 @@ export function getAgentApiContract() {
         response: { session: 'Session' },
         errors: { 404: 'Session not found or not visible' },
       },
-      {category:'Sessions',method:'GET',path:'/api/sessions/:id/access',description:'List direct tab grants, effective levels, grantors and eligible project members. Only the tab creator or administrator may manage sharing.'},
-      {category:'Sessions',method:'PUT',path:'/api/sessions/:id/access/:userId',description:'Share one tab with an eligible project member at read, write or delete level. Requires the creator or administrator with tab write access. Project permission caps the effective level.',request:{level:{type:'read | write | delete',required:true}}},
-      {category:'Sessions',method:'DELETE',path:'/api/sessions/:id/access/:userId',description:'Revoke one direct tab grant. Requires the creator or administrator with tab write access. Active tab sockets close when access is lost.'},
+      {category:'Sessions',method:'GET',path:'/api/sessions/:id/access',keywords:['查看标签页授权','标签页共享成员','只读 可编辑 可删除'],description:'List direct tab grants, effective levels, grantors and eligible project members. Only the tab creator or administrator may manage sharing.'},
+      {category:'Sessions',method:'PUT',path:'/api/sessions/:id/access/:userId',keywords:['标签页授权','分享标签页给他人','给用户授权标签页','只读 可编辑 可删除','标签页权限级别'],description:'Share one tab with an eligible project member at read, write or delete level. Requires the creator or administrator with tab write access. Project permission caps the effective level.',request:{level:{type:'read | write | delete',required:true}}},
+      {category:'Sessions',method:'DELETE',path:'/api/sessions/:id/access/:userId',keywords:['撤销标签页授权','取消分享标签页','收回用户标签页权限'],description:'Revoke one direct tab grant. Requires the creator or administrator with tab write access. Active tab sockets close when access is lost.'},
       {
         category: 'Sessions', method: 'GET', path: '/api/sessions/:id/controls',
         description: 'Read the accessible session model, runtime controls and available models. Optional ?refresh=true refreshes native data. Model metadata can include release_date, context_window, official_context_window, input_modalities, reference_credits, official api_pricing and separately available provider_pricing. A manually configured provider_multiplier applies to the official tariff fallback.',

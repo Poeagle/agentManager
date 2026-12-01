@@ -164,6 +164,9 @@ it('lists a directly shared tab for the current tab user and removes it on revok
   const catalog=await app.inject({url:'/api/agent-docs/apis?q='+encodeURIComponent('标签页授权')+'&method=PUT&limit=10',headers});
   expect(catalog.statusCode).toBe(200);
   expect(catalog.json().endpoints).toEqual(expect.arrayContaining([expect.objectContaining({endpoint_id:'PUT /api/sessions/:id/access/:userId'})]));
+  const taskSearch=await app.inject({url:'/api/agent-docs/apis?q='+encodeURIComponent('标签页授权 只读 可编辑 删除')+'&limit=3',headers});
+  expect(taskSearch.statusCode).toBe(200);
+  expect(taskSearch.json().endpoints).toEqual(expect.arrayContaining([expect.objectContaining({endpoint_id:'PUT /api/sessions/:id/access/:userId'})]));
   const directRead=await app.inject({url:'/api/sessions/shared-tab/conversation',headers:{cookie:'agentmanager_session='+createSession(member.id)}});
   expect(directRead.statusCode,directRead.body).toBe(200);
   const readShared=await app.inject({url:'/api/agent-docs/tabs/shared-tab',headers});

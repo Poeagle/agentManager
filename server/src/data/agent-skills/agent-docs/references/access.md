@@ -36,7 +36,7 @@ python3 scripts/platform_api.py capabilities
 
 ## 分层权限与分享
 
-平台功能角色、项目实例级别、标签页直授和 Agent 环境使用权共同决定最终权限。项目与标签页级别均为 `read < write < delete`；项目级别是标签页直授的上限。创建者在项目可写时仍可删除自己创建的标签页，项目降为只读后不可修改。同项目成员不会自动看到彼此的标签页。标签页创建者或管理员可以通过网页分享入口，或在接口目录查询 `GET /api/sessions/:id/access`、`PUT /api/sessions/:id/access/:userId`、`DELETE /api/sessions/:id/access/:userId` 管理直授。授权目标必须有项目访问权和当前 Agent 环境使用权。读取授权列表可看到授予级别、有效级别、授权人和时间；授权变更写入事件历史。
+平台功能角色、项目实例级别、标签页直授和 Agent 环境使用权共同决定最终权限。项目与标签页级别均为 `read < write < delete`；项目级别是标签页直授的上限。创建者在项目可写时仍可删除自己创建的标签页，项目降为只读后不可修改。同项目成员不会自动看到彼此的标签页。标签页创建者或管理员可以通过网页分享入口，或以“标签页授权 只读 可编辑 删除”在接口目录查找 `GET /api/sessions/:id/access`、`PUT /api/sessions/:id/access/:userId`、`DELETE /api/sessions/:id/access/:userId` 管理直授。授权目标必须有项目访问权和当前 Agent 环境使用权。读取授权列表可看到授予级别、有效级别、授权人和时间；授权变更写入事件历史。
 
 项目授权由项目所有者、管理员或具备 `project_access` 写权限的人管理。接口为 `GET /api/projects/:id/access`、`PUT /api/projects/:id/access/:userId` 和 `DELETE /api/projects/:id/access/:userId`。写入体包含 `access_level`（`read`、`write`、`delete` 或 `null`）、`can_session`、`can_terminal` 与 `session_clients`。只读项目不能创建会话或终端；终端输入与项目文件、Git 写入需要项目写权限。Agent 环境的“可使用”允许托管会话；“可控制”还允许打开原始终端及账号级控制。撤销环境使用权会停止该用户在该环境运行的会话；已结束的本人记录仍可读取和删除。
 
