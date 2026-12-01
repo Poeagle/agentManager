@@ -1,3 +1,4 @@
+import { useWorkspaceState } from '../lib/workspace-state';
 import { useWorkspaceSessionList } from '../lib/workspace-session-list';
 import {AgentIcon} from './AgentIcon';
 import {sessionAgent,agentNativeId,agentSupports} from '../lib/agents';
@@ -107,6 +108,7 @@ interface PersistedState {
   activeExplorerId: string | null;
   terminalInstances: TerminalInstance[];
   activeTerminalId: string | null;
+  pendingSelection?: boolean;
   /** Running sessions whose tabs the user explicitly hid without killing. */
   hiddenSessionIds?: string[];
 }
@@ -382,6 +384,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
   const [activeTerminalId, setActiveTerminalId] = useState<string | null>(
     initialized?.activeTerminalId ?? null
   );
+  const [syncedActiveTerminalId, setSyncedActiveTerminalId] = useState<string | null>(null);
   // Hydration runs once. Read the latest live session set when the saved
   // workspace arrives, even if the session queries finished first.
   const activeProjectSessionIdsRef = useRef(new Set<string>());
@@ -748,21 +751,16 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
       activeExplorerId,
       terminalInstances,
       activeTerminalId,
+      pendingSelection: activeTerminalId !== syncedActiveTerminalId,
       hiddenSessionIds: [...closedSessionIds.current],
     });
-  }, [currentUserId, projectId, activeMode, showAllSessions, collapsedSessionBranches, harnessOpen, harnessTab, fileTreeOpen, explorerInstances, activeExplorerId, terminalInstances, activeTerminalId, closedIdsVersion, projHydrated]);
+  }, [currentUserId, projectId, activeMode, showAllSessions, collapsedSessionBranches, harnessOpen, harnessTab, fileTreeOpen, explorerInstances, activeExplorerId, terminalInstances, activeTerminalId, syncedActiveTerminalId, closedIdsVersion, projHydrated]);
 
   // Wait for a successful read before treating the local cache as authoritative
-  // or writing it back. Reconnects can retry reads interrupted by a service restart.
-  const { data: savedView, isSuccess: savedViewLoaded, isFetchedAfterMount: savedViewFetched } = useQuery({
-    queryKey: ['project-tab-state', currentUserId, projectId],
-    queryFn: api.userState.getAll,
-    enabled: !projHydrated,
-    retry: 3,
-    refetchOnWindowFocus: true,
-  });
+  // or writing it back. Reuse the same snapshot that selected the active project.
+  const { data: savedView, isSuccess: savedViewLoaded } = useWorkspaceState(currentUserId);
   useEffect(() => {
-    if (projHydrated || !savedViewLoaded || !savedViewFetched) return;
+    if (projHydrated || !savedViewLoaded) return;
     const saved = savedView.state?.[`project:${projectId}`] as {
       terminalLabels?: Record<string, string>;
       terminalInstances?: TerminalInstance[];
@@ -787,7 +785,12 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
     } else if (closedSessionIds.current.size) {
       setTerminalInstances(previous => previous.filter(tab => !closedSessionIds.current.has(tab.id)));
     }
-    if (saved?.activeTerminalId && !closedSessionIds.current.has(saved.activeTerminalId)) {
+    setSyncedActiveTerminalId(saved?.activeTerminalId ?? null);
+    const localSelection = initialized?.pendingSelection && initialized.activeTerminalId;
+    const keepLocalSelection = localSelection && !closedSessionIds.current.has(localSelection)
+      && (!Array.isArray(saved?.terminalInstances) || saved.terminalInstances.some(tab => tab.id === localSelection)
+        || activeProjectSessionIdsRef.current.has(localSelection));
+    if (!keepLocalSelection && saved?.activeTerminalId && !closedSessionIds.current.has(saved.activeTerminalId)) {
       setActiveTerminalId(saved.activeTerminalId);
     }
     if (Array.isArray(saved?.explorerInstances) && saved.explorerInstances.length) {
@@ -799,13 +802,14 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
       });
     }
     setProjHydrated(true);
-  }, [currentUserId, projectId, projHydrated, savedView, savedViewLoaded, savedViewFetched]);
+  }, [currentUserId, projectId, projHydrated, savedView, savedViewLoaded, initialized]);
 
   // Debounced write-back after hydration. The backend session row remains the
   // source of truth for whether a CLI exists; this state preserves presentation
   // order, active selection and explicit hidden tabs.
   useEffect(() => {
     if (!projHydrated||!projectHistoryLoaded) return;
+    let cancelled = false;
     const h = setTimeout(() => {
       const terminalLabels: Record<string, string> = {};
       for (const t of terminalInstances) {
@@ -818,9 +822,11 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
         activeTerminalId,
         hiddenSessionIds: [...closedSessionIds.current],
         explorerInstances,
+      }).then(() => {
+        if (!cancelled) setSyncedActiveTerminalId(activeTerminalId);
       }).catch(() => {});
     }, 600);
-    return () => clearTimeout(h);
+    return () => { cancelled = true; clearTimeout(h); };
   }, [projHydrated, projectHistoryLoaded, projectId, terminalInstances, activeTerminalId, closedIdsVersion, explorerInstances]);
 
   function handleSessionCreated(session: Session) {

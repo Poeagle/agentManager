@@ -1,5 +1,6 @@
 import { HARNESS_URL_SETTING, harnessModelSelection } from './lib/deepseek-harness';
 import { useWorkspaceSessionList } from './lib/workspace-session-list';
+import { useWorkspaceState } from './lib/workspace-state';
 import { lazy, Suspense, useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
 import { connectStream, useStreamStore, setQueryClient } from './lib/websocket';
@@ -287,46 +288,35 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
     connectStream();
   }, [queryClient]);
 
-  // ── Cross-device sync: pull the open project tabs and active project. This
-  // server-side copy is the durable fallback when browser storage is lost.
+  const workspaceState = useWorkspaceState(authUser.id);
   useEffect(() => {
-    let cancelled = false;
-    api.userState.getAll()
-      .then(({ state }) => {
-        if (cancelled || savedState?.pendingSync) return;
-        const serverApp = state?.app as { projectTabs?: ProjectTab[]; activeTab?: string; projectOrder?: string[] } | undefined;
-        const tabs = serverApp?.projectTabs;
-        if (Array.isArray(tabs)) {
-          const seen = new Set<string>();
-          const deduped = tabs.filter((t) => {
-            if (!t || typeof t.projectId !== 'string' || seen.has(t.projectId)) return false;
-            seen.add(t.projectId);
-            return true;
-          });
-          setProjectTabs(deduped);
-          setProjectOrder(normalizeOrder(serverApp?.projectOrder));
-          const serverActive = serverApp?.activeTab;
-          if (
-            serverActive === 'home'
-            || (typeof serverActive === 'string' && deduped.some((t) => `project-${t.projectId}` === serverActive))
-          ) {
-            setActiveTab(serverActive);
-          } else {
-            // If neither server nor local selection points at an open tab,
-            // recover safely to Home.
-            setActiveTab((cur) =>
-              cur !== 'home' && !deduped.some((t) => `project-${t.projectId}` === cur) ? 'home' : cur,
-            );
-          }
+    if (serverHydrated || !workspaceState.isSuccess) return;
+    if (!savedState?.pendingSync) {
+      const serverApp = workspaceState.data.state?.app as {
+        projectTabs?: ProjectTab[]; activeTab?: string; projectOrder?: string[];
+      } | undefined;
+      if (Array.isArray(serverApp?.projectTabs)) {
+        const seen = new Set<string>();
+        const tabs = serverApp.projectTabs.filter(tab => {
+          if (!tab || typeof tab.projectId !== 'string' || seen.has(tab.projectId)) return false;
+          seen.add(tab.projectId);
+          return true;
+        });
+        setProjectTabs(tabs);
+        setProjectOrder(normalizeOrder(serverApp.projectOrder));
+        const isOpenProject = (tabId: string) => tabs.some(tab => `project-${tab.projectId}` === tabId);
+        const active = serverApp.activeTab;
+        if (active === 'home' || (typeof active === 'string' && isOpenProject(active))) {
+          setActiveTab(active);
         } else {
-          // First run for this user: seed the server from whatever we have locally.
-          api.userState.set('app', initialAppStateRef.current).catch(() => {});
+          setActiveTab(current => current !== 'home' && !isOpenProject(current) ? 'home' : current);
         }
-      })
-      .catch(() => { /* offline / unauthenticated: keep using localStorage */ })
-      .finally(() => { if (!cancelled) setServerHydrated(true); });
-    return () => { cancelled = true; };
-  }, [authUser.id, savedState?.pendingSync]);
+      } else {
+        api.userState.set('app', initialAppStateRef.current).catch(() => {});
+      }
+    }
+    setServerHydrated(true);
+  }, [serverHydrated, workspaceState.data, workspaceState.isSuccess, savedState?.pendingSync]);
 
   // Debounced write-back of the shared tab set to the server (after hydration).
   useEffect(() => {
@@ -732,7 +722,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
 
       {/* Keep visited workspaces mounted to preserve terminal state. */}
       <main className="flex-1 min-w-0 min-h-0 overflow-hidden relative isolate">
-        {(homeVisited || activeTab === 'home') && serverHydrated && <div
+        {(homeVisited || activeTab === 'home') && (serverHydrated || workspaceState.isError) && <div
           className="h-full"
           style={{ display: activeTab === 'home' ? 'block' : 'none' }}
         >

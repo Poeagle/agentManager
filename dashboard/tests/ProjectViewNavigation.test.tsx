@@ -183,6 +183,31 @@ describe('project workspace navigation', () => {
       expect(client.getQueryData<{sessions:Session[]}>(['sessions'])?.sessions[0].codex_session_id).toBeNull();
     }finally{view.unmount();client.clear();}
   });
+  it('restores a selected tab when the browser reloads before it reached the server', async () => {
+    const left = { ...oldSession, id: 'left', task: 'Left' };
+    const focused = { ...oldSession, id: 'focused', task: 'Focused' };
+    const terminalInstances = [left, focused].map(session => ({ id: session.id, label: session.task }));
+    const saved = { activeMode: 'terminal', terminalInstances, activeTerminalId: left.id, explorerInstances: [] };
+    localStorage.setItem('agentmanager-project-u1-p1', JSON.stringify({
+      ...saved, activeTerminalId: focused.id, pendingSelection: true,
+    }));
+    vi.mocked(api.userState.getAll).mockResolvedValue({ state: { 'project:p1': saved } });
+    vi.mocked(api.sessions.list).mockResolvedValue({ sessions: [left, focused] });
+    const client = new QueryClient();
+    const view = render(<QueryClientProvider client={client}>
+      <ProjectView currentUserId="u1" projectId="p1" projectPath="/workspace/p1" projectName="P1" sessionNavigationExpanded />
+    </QueryClientProvider>);
+    try {
+      expect(await screen.findByText('History focused')).toBeVisible();
+      await waitFor(() => expect(api.userState.set).toHaveBeenCalledWith('project:p1',
+        expect.objectContaining({ activeTerminalId: focused.id })));
+      await waitFor(() => expect(JSON.parse(localStorage.getItem('agentmanager-project-u1-p1')!).pendingSelection).toBe(false));
+    } finally {
+      view.unmount();
+      client.clear();
+    }
+  });
+
   it('opens a freshly created native-pending session from workspace navigation', async () => {
     const current = { ...oldSession, id: 'current', status: 'running' as const };
     const created = { ...oldSession, id: 'created', status: 'pending' as const, codex_session_id: null, native_session_id: null };

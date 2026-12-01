@@ -1,5 +1,5 @@
 import { api, type Session } from '../src/lib/api';
-import { QueryClient } from '@tanstack/react-query';
+import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cacheServerResources, newestServerResources, SERVER_RESOURCE_QUERY_KEY } from '../src/lib/server-resource-cache';
 import { connectStream, setQueryClient, useStreamStore } from '../src/lib/websocket';
@@ -85,12 +85,27 @@ describe('shared resource stream cache', () => {
     expect(client.getQueryState(second)?.isInvalidated).toBe(true);
   });
 
-  it('retries the saved workspace read when the platform connection returns', () => {
-    const key = ['project-tab-state', 'user-fixture', 'project-fixture'];
-    client.setQueryData(key, { state: {} });
-    expect(client.getQueryState(key)?.isInvalidated).toBe(false);
-    socket.onopen?.();
-    expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+  it('retries an interrupted workspace read when the platform connection returns', async () => {
+    const key = ['workspace-state', 'user-fixture'];
+    const available = ['workspace-state', 'another-user'];
+    const load = vi.fn()
+      .mockRejectedValueOnce(new Error('Service restarting'))
+      .mockResolvedValue({ state: { app: {} } });
+    const options = { queryKey: key, queryFn: load, retry: false, retryOnMount: false, staleTime: Infinity };
+    await expect(client.fetchQuery(options)).rejects.toThrow('Service restarting');
+    const observer = new QueryObserver(client, options);
+    const unsubscribe = observer.subscribe(() => {});
+    try {
+      client.setQueryData(available, { state: {} });
+      expect(load).toHaveBeenCalledTimes(1);
+      socket.onopen?.();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(load).toHaveBeenCalledTimes(2);
+      expect(observer.getCurrentResult().data).toEqual({ state: { app: {} } });
+      expect(client.getQueryState(available)?.isInvalidated).toBe(false);
+    } finally {
+      unsubscribe();
+    }
   });
 
   it('updates the resource cache from a pushed sample without adding telemetry to session events', () => {

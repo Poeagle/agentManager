@@ -1,3 +1,4 @@
+import { WORKSPACE_STATE_QUERY_KEY } from './workspace-state';
 import { create } from 'zustand';
 import type { QueryClient } from '@tanstack/react-query';
 import { api, type Event, type Session } from './api';
@@ -160,7 +161,9 @@ export function connectStream() {
     void queryClientRef?.invalidateQueries({ queryKey: ['tab-usage'] });
     if (queryClientRef) refreshSessionLists(queryClientRef, true);
     void queryClientRef?.invalidateQueries({ queryKey: ['native-agent-children'] });
-    void queryClientRef?.invalidateQueries({ queryKey: ['project-tab-state'] });
+    void queryClientRef?.invalidateQueries({
+      queryKey: WORKSPACE_STATE_QUERY_KEY, predicate: query => query.state.status === 'error',
+    });
   };
 
   ws.onmessage = (msg) => {

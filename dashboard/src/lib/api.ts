@@ -454,9 +454,9 @@ export const api = {
       if (view) query.set('view', view);
       if (sessionId) query.set('session_id', sessionId);
       const suffix = query.size ? `?${query.toString()}` : '';
-      return fetchJSON<{ sessions: Session[]; view?: 'summary' }>(`/sessions${suffix}`, { signal });
+      return fetchJSON<{ sessions: Session[]; view?: 'summary' }>(`/sessions${suffix}`, { signal, priority: sessionId ? 'auto' : 'low' });
     },
-    get: (id: string) => fetchJSON<{ session: Session }>(`/sessions/${id}`),
+    get: (id: string) => fetchJSON<{ session: Session }>(`/sessions/${id}`, { priority: 'high' }),
     nativeChildren: (id: string, signal?: AbortSignal) => fetchJSON<{children: NativeAgentChild[]}>(`/sessions/${encodeURIComponent(id)}/native-children`, {signal}),
     nativeChildReplies: (id: string, childId: string, signal?: AbortSignal) => fetchJSON<{replies: string[]}>(`/sessions/${encodeURIComponent(id)}/native-children?child_id=${encodeURIComponent(childId)}`, {signal}),
     ignoreQuestions:(id:string,questionIds:string[],ignored=true)=>fetchJSON<{ok:boolean;ignored_question_ids:string[]}>(`/sessions/${encodeURIComponent(id)}/questions/ignore`,{method:'POST',body:JSON.stringify({question_ids:questionIds,ignored})}),
@@ -790,7 +790,7 @@ export const api = {
     controls:(sessionId:string,refresh=false)=>fetchJSON<ConversationControlsData>(`/sessions/${encodeURIComponent(sessionId)}/controls${refresh?'?refresh=true':''}`),
     contextBreakdown:(sessionId:string,refresh=false,signal?:AbortSignal)=>fetchJSON<{context:ConversationContextBreakdown}>(`/sessions/${encodeURIComponent(sessionId)}/context-breakdown${refresh?'?refresh=true':''}`,{signal}),
     setControls:(sessionId:string,value:AgentModelPreference|null)=>fetchJSON<{ok:boolean;pending:AgentModelPreference|null;pending_status?:'saved'|'submitted'|null;model?:string;effort?:string;provider?:string;service_tier?:string}>(`/sessions/${encodeURIComponent(sessionId)}/controls`,{method:'PUT',body:JSON.stringify(value)}),
-    conversation:(sessionId:string,query:{after?:string;before?:string;limit?:string;include_context?:'true'}={},signal?:AbortSignal)=>fetchJSON<ConversationPage>(`/sessions/${encodeURIComponent(sessionId)}/conversation?${new URLSearchParams(query)}`,{signal}),
+    conversation:(sessionId:string,query:{after?:string;before?:string;limit?:string;include_context?:'true'}={},signal?:AbortSignal)=>fetchJSON<ConversationPage>(`/sessions/${encodeURIComponent(sessionId)}/conversation?${new URLSearchParams(query)}`,{signal, priority: query.before || query.after ? 'auto' : 'high'}),
     conversationBrief: (sessionId: string, nativeId: string, draftBytes: number, signal?: AbortSignal) =>
       fetchJSON<{prefix:string}>(`/sessions/${encodeURIComponent(sessionId)}/conversation/brief?${new URLSearchParams({
         expected_native_id: nativeId, draft_bytes: String(draftBytes),
@@ -933,7 +933,7 @@ export const api = {
   },
   // Per-user UI view state — cross-device sync of open tabs + custom names.
   userState: {
-    getAll: () => fetchJSON<{ state: Record<string, unknown> }>('/user-state'),
+    getAll: () => fetchJSON<{ state: Record<string, unknown> }>('/user-state', { priority: 'high' }),
     set: (key: string, value: unknown) =>
       fetchJSON<{ ok: boolean }>(`/user-state/${encodeURIComponent(key)}`, {
         method: 'PUT',
