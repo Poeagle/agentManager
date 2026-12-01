@@ -24,7 +24,7 @@ export function KnowledgeArchiveDialog({ projectId, scope, item, onArchive, onCl
     <p className="break-words text-sm">删除「{item.title}」？条目将归档，可从历史版本恢复。</p>
     {archive.error && <p role="alert" className="mt-2 text-xs text-[var(--error)]">{archive.error.message}</p>}
     <div className="mt-4 flex justify-end gap-2 text-xs">
-      <button type="button" className="table-button" disabled={archive.isPending} onClick={onClose}>取消</button>
+      <button type="button" className="rounded border border-[var(--border)] px-3 py-1.5 hover:bg-[var(--bg-secondary)] disabled:opacity-50" disabled={archive.isPending} onClick={onClose}>取消</button>
       <button type="button" className="rounded bg-[var(--error)] px-3 py-1.5 text-white disabled:opacity-50"
         disabled={archive.isPending} onClick={() => archive.mutate()}>{archive.isPending ? '删除中…' : '删除'}</button>
     </div>

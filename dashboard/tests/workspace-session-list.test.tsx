@@ -3,22 +3,33 @@ import { act, render } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { api, type Session } from '../src/lib/api';
 import { useWorkspaceSessionList } from '../src/lib/workspace-session-list';
+import { useStreamStore } from '../src/lib/websocket';
 
-it.each(['completed','running'])('polls only lists with live native sessions (%s)', async status => {
+it.each([true, false])('enriches the summary and only polls as a fallback (connected: %s)', async connected => {
   vi.useFakeTimers();
+  const wasConnected = useStreamStore.getState().connected;
+  useStreamStore.getState().setConnected(connected);
   const client = new QueryClient();
-  const session = {id:'tab',status,cli_type:'codex'} as Session;
-  const list = vi.spyOn(api.sessions,'list').mockResolvedValue({sessions:[session]});
-  function View() { useWorkspaceSessionList('project',{background:true}); return null; }
-  const view = render(<QueryClientProvider client={client}><View/></QueryClientProvider>);
+  const session = { id: 'tab', status: 'running', cli_type: 'codex' } as Session;
+  const list = vi.spyOn(api.sessions, 'list').mockImplementation(async (_status, _project, _signal, view) =>
+    view === 'summary' ? { sessions: [session], view } : { sessions: [session] });
+  function View() { useWorkspaceSessionList('project', { background: true }); return null; }
+  const view = render(<QueryClientProvider client={client}><View /></QueryClientProvider>);
   try {
-    await act(async () => { await vi.advanceTimersByTimeAsync(11_000); });
-    if (status === 'running') expect(list.mock.calls.length).toBeGreaterThan(1);
-    else expect(list).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(list).toHaveBeenCalledTimes(1);
+    expect(list.mock.calls[0][3]).toBe('summary');
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(list.mock.calls.map(call => call[3])).toEqual(['summary', undefined]);
+    await act(async () => { await vi.advanceTimersByTimeAsync(14_999); });
+    expect(list).toHaveBeenCalledTimes(2);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(list).toHaveBeenCalledTimes(connected ? 2 : 3);
   } finally {
     view.unmount();
     client.clear();
     list.mockRestore();
+    useStreamStore.getState().setConnected(wasConnected);
     vi.useRealTimers();
   }
 });
