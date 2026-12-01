@@ -165,6 +165,13 @@ it('returns an available account for a quota rule and keeps blocking when no can
  const denied=await app.inject({method:'POST',url:'/api/sessions/s/input',headers:{cookie},payload:input});
  expect(denied.statusCode).toBe(409);
  expect(stream.submitStreamingCodexInput).not.toHaveBeenCalled();
+ const refreshed={id:'account:backup',label:'已刷新备用账号'};
+ const refresh=vi.spyOn(codexAdapter.quota,'refreshHandoffQuota').mockImplementation(async()=>{
+  alternate.mockReturnValue(refreshed);
+ });
+ expect((await preflight()).json()).toMatchObject({switch_account:true,target_account:refreshed});
+ expect(refresh).toHaveBeenCalledOnce();
+ expect(stream.submitStreamingCodexInput).not.toHaveBeenCalled();
  remaining.mockReturnValue(null);
  expect((await preflight()).json()).toMatchObject({needs_confirmation:false,required_action:null,account_remaining_percent:null,token:expect.any(String)});
 });
@@ -292,8 +299,14 @@ it('streams the authorized account names during a quota switch and replays the a
  } finally {rebound.terminate();}
 });
 
-it.each(['unfinished','failure details pending','status pending','has final','queued','newer turn','stale history'] as const)('resumes a quota-failed task only when safe (%s)',async condition=>{
- const {replace,read}=stubQuotaHandoff();
+it.each(['unfinished','failure details pending','status pending','stale quota refreshed','stale quota unavailable','has final','queued','newer turn','stale history'] as const)('resumes a quota-failed task only when safe (%s)',async condition=>{
+ const {replace,read,candidate}=stubQuotaHandoff();
+ if(condition==='stale quota refreshed'||condition==='stale quota unavailable'){
+   const alternate=vi.mocked(codexAdapter.quota.alternateAccount!).mockReturnValue(null);
+   vi.spyOn(codexAdapter.quota,'refreshHandoffQuota').mockImplementation(async()=>{
+     if(condition==='stale quota refreshed')alternate.mockReturnValue(candidate);
+   });
+ }
  if(condition==='stale history')read.mockResolvedValue({available:true,has_more:false,reset:false,generation:'fixture',
    messages:[{id:'previous',role:'user',text:'另一个轮次的任务',timestamp:null,turn_id:'older'}],statistics:[],metadata:null,cache_drops:[]});
  const turn={id:condition==='newer turn'?'another':'last-turn',status:'failed' as const,
@@ -306,13 +319,15 @@ it.each(['unfinished','failure details pending','status pending','has final','qu
  const job={session_id:'s',native_id:'native',root_turn_id:'last-turn',failed_turn_ids:['last-turn'],user_id:userId,
    action:'quota_handoff',attempt:1,max_attempts:1,status:'submitting',client_id:'quota-handoff-test',
    next_retry_at:null,retry_turn_id:null} as const;
- if(!['unfinished','failure details pending','status pending'].includes(condition)){
+ if(!['unfinished','failure details pending','status pending','stale quota refreshed'].includes(condition)){
    await expect(resumeQuotaFailedTurn({...job,failed_turn_ids:[...job.failed_turn_ids]},()=>true)).rejects.toThrow();
    expect(replace).not.toHaveBeenCalled();
    expect(stream.submitStreamingCodexInput).not.toHaveBeenCalled();
+   if(condition==='stale quota unavailable')expect(codexAdapter.quota.refreshHandoffQuota).toHaveBeenCalledOnce();
    return;
  }
  await resumeQuotaFailedTurn({...job,failed_turn_ids:[...job.failed_turn_ids]},()=>true);
+ if(condition==='stale quota refreshed')expect(codexAdapter.quota.refreshHandoffQuota).toHaveBeenCalledOnce();
  expect(replace).toHaveBeenCalledOnce();
  const [native,text,client]=vi.mocked(stream.submitStreamingCodexInput).mock.calls.at(-1)!;
  expect([native,client]).toEqual(['fresh','quota-handoff-test']);

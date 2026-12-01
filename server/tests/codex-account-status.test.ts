@@ -3,6 +3,7 @@ import {createTestDatabase} from './helpers/database.js';
 import {getDb} from '../src/db/index.js';
 import * as stream from '../src/services/agents/codex/stream.js';
 import {currentCodexEngine} from '../src/services/agents/codex/engine-context.js';
+import * as accountStatus from '../src/services/agents/codex/account-status.js';
 import {initAccountStatus,collectAccountStatus,cachedAccountStatus,stopAccountStatus,codexAccountRemaining,alternateCodexAccount,codexSubscriptionExhausted} from '../src/services/agents/codex/account-status.js';
 import type {AgentContext} from '../src/services/agents/types.js';
 import {createUser} from '../src/auth.js';
@@ -35,6 +36,47 @@ it('never refreshes on cache reads, even after the five minute interval',async()
  await vi.advanceTimersByTimeAsync(900000);
  for(let n=0;n<10;n++)expect(cachedAccountStatus('native').stale).toBe(true);
  expect(read).toHaveBeenCalledTimes(3);
+});
+
+it.each(['available','unreachable','slow'] as const)('refreshes an expired backup once for simultaneous handoffs (%s)',async outcome=>{
+ vi.useFakeTimers();
+ vi.stubEnv('CODEX_HOME',fixture.dir);
+ const owner=createUser({username:'handoff-owner',password:'test-password',role:'admin'});
+ const db=getDb(),reset=Date.now()/1000+3600;
+ const context={session:{agent_environment_id:'native'},actorUserId:owner.id} as AgentContext;
+ const add=db.prepare("INSERT INTO agent_environments(id,agent_id,name,kind,enabled,config,allowed_user_ids) VALUES(?,'codex',?,'account',?,?,'[]')");
+ const sample=db.prepare('INSERT INTO codex_account_status(account,identity,data,checked_at) VALUES(?,?,?,?)');
+ for(const [name,enabled] of [['backup',1],['disabled',0]] as const){
+  add.run(`account:${name}`,name,enabled,JSON.stringify({host:'127.0.0.1',username:name,codexHome:fixture.dir,port:22,authMethod:'key'}));
+ }
+ sample.run('native',JSON.stringify(['native',fixture.dir]),JSON.stringify({official_subscription:true,account:{email:'source@example.invalid'},windows:[{usedPercent:100,resetsAt:reset}]}),new Date().toISOString());
+ sample.run('account:backup',JSON.stringify(['backup',fixture.dir]),JSON.stringify({official_subscription:true,account:{email:'backup@example.invalid'},windows:[{usedPercent:20,resetsAt:reset}]}),new Date(Date.now()-11*60000).toISOString());
+ let finishSlowRead=()=>{};
+ const slowRead=new Promise<void>(resolve=>{finishSlowRead=resolve;});
+ read.mockImplementation(async(method:string)=>{
+  expect(currentCodexEngine().environmentId).toBe('account:backup');
+  if(outcome==='unreachable')throw Error('fixture upstream timeout');
+  if(outcome==='slow'&&method==='account/read')await slowRead;
+  if(method==='account/read')return {account:{type:'chatgpt',email:'backup@example.invalid'}};
+  if(method==='config/read')return {config:{}};
+  return {rateLimits:{secondary:{usedPercent:40,windowDurationMins:10080,resetsAt:reset}}};
+ });
+ expect(alternateCodexAccount(context)).toBeNull();
+ expect(read).not.toHaveBeenCalled();
+ try {
+  const handoffs=Promise.all([accountStatus.refreshCodexHandoffQuota(context),accountStatus.refreshCodexHandoffQuota(context)]);
+  if(outcome==='slow')await vi.advanceTimersByTimeAsync(8000);
+  await handoffs;
+  expect(read.mock.calls.filter(([method])=>method==='account/read')).toHaveLength(1);
+  expect(alternateCodexAccount(context)).toEqual(outcome==='available'?{id:'account:backup',label:'backup'}:null);
+  if(outcome==='unreachable'){
+   await accountStatus.refreshCodexHandoffQuota(context);
+   expect(read).toHaveBeenCalledOnce();
+   expect(cachedAccountStatus('account:backup').stale).toBe(true);
+  }
+ } finally {
+  finishSlowRead();
+ }
 });
 it('records bounded weekly samples without persisting unrelated account fields',async()=>{
  vi.useFakeTimers();vi.setSystemTime(new Date('2026-01-01T00:00:00Z'));

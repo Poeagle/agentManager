@@ -100,7 +100,14 @@ export async function switchExhaustedConversation(
   try{
     if(options.definitiveError)adapter.quota.observeExhaustion?.(context);
     if(!adapter.lifecycle.prepareFreshInEnvironment)throw new RetrySuperseded('quota_no_account');
-    const target=adapter.quota.alternateAccount?.(context);
+    let target=adapter.quota.alternateAccount?.(context);
+    if(!target&&adapter.quota.refreshHandoffQuota){
+      await adapter.quota.refreshHandoffQuota(context);
+      validateSource();
+      await options.verify?.();
+      if(options.definitiveError)adapter.quota.observeExhaustion?.(context);
+      target=adapter.quota.alternateAccount?.(context);
+    }
     if(!target||target.id===environment||options.visited?.has(target.id))throw new RetrySuperseded('quota_no_account');
     const binding=historyBinding(session);
     let prepared:BriefPayload;

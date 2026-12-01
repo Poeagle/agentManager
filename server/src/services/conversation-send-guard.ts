@@ -60,8 +60,13 @@ export async function inspectSendGuard(session:AgentSession,userId:string,payloa
  const canNew=canTransform&&canReplaceAgentConversation(runtime)&&!!adapter.descriptor.capabilities.newConversation;
  let targetAccount:{id:string;label:string}|null=null;
  try{
-  if(switchAccount&&canNew&&adapter.lifecycle.prepareFreshInEnvironment)
+  if(switchAccount&&canNew&&adapter.lifecycle.prepareFreshInEnvironment){
    targetAccount=adapter.quota.alternateAccount?.(context)??null;
+   if(!targetAccount&&adapter.quota.refreshHandoffQuota){
+    await adapter.quota.refreshHandoffQuota(context);
+    targetAccount=adapter.quota.alternateAccount?.(context)??null;
+   }
+  }
  }catch{/* No authorized candidate with confirmed quota. */}
  const inputTokens=finite(usage?.usage?.last.input_tokens);
  const cachedTokens=finite(usage?.usage?.last.cached_input_tokens);

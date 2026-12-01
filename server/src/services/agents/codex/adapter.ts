@@ -23,7 +23,7 @@ import {ensureCodexTerminalBridge} from './terminal-bridge.js';
 import {codexCollaborationOptions,validateCodexCollaborationLaunch} from './collaboration.js';
 import {codexManagement} from './management.js';
 import {codexSessionFacts} from './session-facts.js';
-import {alternateCodexAccount,codexAccountRemaining,codexSubscriptionExhausted,observeCodexExhaustion} from './account-status.js';
+import {alternateCodexAccount,codexAccountRemaining,codexSubscriptionExhausted,observeCodexExhaustion,refreshCodexHandoffQuota} from './account-status.js';
 import {codexNativeChildren} from './native-children.js';
 import {applyManagedCommandDefaults} from '../management-store.js';
 export const codexAdapter: AgentAdapter = {
@@ -77,6 +77,7 @@ export const codexAdapter: AgentAdapter = {
         exhausted: codexSubscriptionExhausted,
         observeExhaustion: observeCodexExhaustion,
         alternateAccount: alternateCodexAccount,
+        refreshHandoffQuota: refreshCodexHandoffQuota,
     },
     retry: { retryable:retryableConversationError,inspect: async (id) => inCodexThread(id,async()=>(await import('./retry.js')).inspectCodexRetry(id)), start: async (id, failed, client) => inCodexThread(id,async()=>(await import('./retry.js')).startRetryTurn(id, failed, client)) },
     input: {
