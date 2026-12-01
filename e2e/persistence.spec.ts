@@ -7,8 +7,6 @@ test('restores project and terminal tabs from server state after browser storage
     data: { username: 'e2e-admin', display_name: 'E2E Admin', password: 'test-password' },
   });
   expect(auth.ok()).toBeTruthy();
-  await page.goto('/');
-  await expect(page.getByText('Projects', { exact: true }).first()).toBeVisible();
 
   const projectPath = join(process.cwd(), '.test-data', 'e2e', 'persistence-project');
   const projectResponse = await page.request.post('/api/projects', {
@@ -23,12 +21,7 @@ test('restores project and terminal tabs from server state after browser storage
   expect(sessionResponse.ok()).toBeTruthy();
   const { session } = await sessionResponse.json();
 
-  // Stop the mounted empty dashboard from racing these authoritative server
-  // state writes with its own initial persistence effect.
-  await page.goto('about:blank');
-
-  // The home-page prompt can unmount as saved project tabs hydrate. Seed its
-  // dismissal instead of racing a click against that navigation.
+  // Seed saved state before mounting the dashboard so its persistence cannot overwrite the fixture.
   expect((await page.request.put('/api/settings', {
     data: { settings: { statusline_prompted: 'true' } },
   })).ok()).toBeTruthy();

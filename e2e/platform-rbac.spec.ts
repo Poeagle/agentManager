@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
+import { createRequire } from 'node:module';
 
 test('Platform management provides role configuration and enforces a monitoring-only account', async ({ page }, testInfo) => {
   test.setTimeout(90_000);
@@ -91,10 +92,19 @@ test('Project ownership, client selection and monitoring all use compact expanda
   const project = existing ?? (await (await page.request.post('/api/projects', { data: { name: 'Table Review Project', path: projectPath } })).json()).project;
   const { user: member } = await (await page.request.post('/api/users', { data: { username: 'table-member', password: 'test-password', display_name: '表格测试用户' } })).json();
   const sessionIds: string[] = [];
+  // Seed both agent rows for the monitoring screen without launching external engines.
+  const Database = createRequire(import.meta.url)('../server/node_modules/better-sqlite3');
+  const db = new Database(join(process.cwd(), '.test-data', 'e2e', 'agentmanager.db'));
   try {
-    for (const cli_type of ['claude', 'codex']) {
-      const { session } = await (await page.request.post('/api/sessions', { data: { project_id: project.id, project_path: projectPath, task: `Table test ${cli_type}`, mode: 'session', cli_type } })).json();
+    for (const cliType of ['claude', 'codex']) {
+      const created = await page.request.post('/api/sessions', {
+        data: { project_id: project.id, project_path: projectPath, mode: 'terminal' },
+      });
+      expect(created.ok()).toBe(true);
+      const { session } = await created.json();
       sessionIds.push(session.id);
+      db.prepare("UPDATE sessions SET cli_type=?, mode='session', task=? WHERE id=?")
+        .run(cliType, `Table test ${cliType}`, session.id);
     }
     await page.request.put('/api/settings', { data: { settings: { statusline_prompted: 'true' } } });
     await page.request.put('/api/user-state/app', { data: { value: { activeTab: 'home', projectTabs: [{ projectId: project.id, projectName: project.name }] } } });
@@ -141,6 +151,7 @@ test('Project ownership, client selection and monitoring all use compact expanda
     for (const name of ['Agent 会话', '重启服务器']) await expect(dialog.getByRole('button', { name, exact: true })).toBeHidden();
     await expect(dialog.getByText('服务端口', { exact: true })).toBeHidden();
   } finally {
+    db.close();
     for (const id of sessionIds) await page.request.delete(`/api/sessions/${id}`,{timeout:3000}).catch(()=>{});
   }
 });

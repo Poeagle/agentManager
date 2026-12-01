@@ -191,7 +191,8 @@ test('compact workspace preserves readable labels, activity details and keyboard
   expect(await sessions.locator('.workspace-tab').first().locator('svg').count()).toBe(2); // Agent + close, with a separate status dot.
   await expect(sessions.getByText('jira',{exact:true})).toHaveAttribute('title',/最后活跃：/);
   await expect(projectTabs.getByText('dolphindb_manager',{exact:true})).toHaveAttribute('title',/最后活跃：/);
-  await expect(sessions.locator('[title="Codex 原生状态未知"]').first()).toBeVisible();
+  await expect(sessions.locator('[data-session-id="compact-0"]').getByRole('img',{name:'已结束',exact:true})).toBeVisible();
+  await expect(sessions.locator('[data-session-id="compact-2"]').getByRole('img',{name:'出错',exact:true})).toBeVisible();
   await expect(sessions.getByText(/· (刚刚|\d+[分时天])/)).toHaveCount(0);
   const tab = sessions.locator('.workspace-tab').first();
   const bounds = await tab.boundingBox();

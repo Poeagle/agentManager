@@ -54,7 +54,7 @@ test('creates, discovers, edits and selects the same Claude Provider in a new se
   ]},
  }));
  await page.route('**/api/agent-management/claude/model-configs',route=>route.fulfill({json:{models:[{
-  provider:'xindu-real',model:'claude-fable-5-1',name:'Claude Fable 5.1',release_date:'2026-09-01',official_context_window:1000000,contextWindow:500000,input_modalities:['text','image'],
+  provider:'xindu-real',model:'claude-fable-5-1',name:'Claude Fable 5.1',release_date:'2026-09-01',official_context_window:1000000,contextWindow:500000,input_modalities:['text','image'],supportsImages:true,
   api_pricing:{currency:'USD',reference_only:true,provider_multiplier:1.2,source:'https://platform.claude.com/docs/en/about-claude/pricing',bands:[{rates:{input:8,cached:0.8,output:40}}]},
  }]}}));
  await page.route('**/api/claude/environments',route=>route.fulfill({json:{

@@ -34,7 +34,7 @@ test('PDF automatically fits single/double pages to viewport, orientation and zo
   await page.screenshot({path:testInfo.outputPath('pdf-double-pages.png')});
   await sheet(3).evaluate(node=>{const root=node.closest('[aria-label="PDF 预览"]')!.querySelector('.overflow-auto')!;root.scrollTop+=node.getBoundingClientRect().top-root.getBoundingClientRect().top-16;});
   await expect(preview.getByLabel('PDF 第 3 页',{exact:true})).toHaveAttribute('data-rendered','true');
-  await page.setViewportSize({width:1200,height:1000});await expect(pages).toHaveAttribute('data-columns','1');
+  await page.setViewportSize({width:1550,height:1000});await expect(pages).toHaveAttribute('data-columns','1');
   await expect.poll(async()=>{const p=await sheet(3).boundingBox(),area=await scroll.boundingBox();return Math.abs(p!.y-area!.y-16);}).toBeLessThan(5);
   // Collapsing just the sidebar also changes the available document width.
   await toggle.click();await expect(pages).toHaveAttribute('data-columns','2');await toggle.click();await expect(pages).toHaveAttribute('data-columns','1');

@@ -37,20 +37,31 @@ socket.on('message',bytes=>{const frame=JSON.parse(bytes.toString());if(frame.id
  try{
   const auth=await(await page.request.get('/api/auth/status')).json();expect((await page.request.post(auth.needsSetup?'/api/auth/setup':'/api/auth/login',{data:{username:'e2e-admin',password:'test-password'}})).ok()).toBeTruthy();
   const {project}=await(await page.request.post('/api/projects',{data:{name:'问题终端同步',path}})).json(),{session}=await(await page.request.post('/api/sessions',{data:{project_id:project.id,project_path:path,mode:'terminal'}})).json();id=session.id;
-  const db=new Database(join(root,'agentmanager.db'));try{db.prepare('UPDATE sessions SET cli_type=?,codex_session_id=? WHERE id=?').run('codex',native,id);}finally{db.close();}
+  const db=new Database(join(root,'agentmanager.db'));try{db.prepare("UPDATE sessions SET mode='session',cli_type=?,codex_session_id=? WHERE id=?").run('codex',native,id);}finally{db.close();}
   await page.request.put('/api/settings',{data:{settings:{session_codex_command:`node '${fake}'`,statusline_prompted:'true',app_theme:'light'}}});
   const reload=await page.request.post(`/api/sessions/${id}/reload`);
-  expect(reload.ok(),await reload.text()).toBeTruthy();await expect.poll(()=>state()?.pending.length).toBe(2);expect(state().remote).not.toBe('unix://'+join(root,'codex.sock'));
+  expect(reload.ok(),await reload.text()).toBeTruthy();
   await page.request.put('/api/user-state/app',{data:{value:{projectTabs:[{projectId:project.id,projectName:project.name}],activeTab:`project-${project.id}`}}});await page.request.put(`/api/user-state/${encodeURIComponent(`project:${project.id}`)}`,{data:{value:{terminalInstances:[{id,label:'问题终端同步'}],activeTerminalId:id,explorerInstances:[],hiddenSessionIds:[]}}});
-  await page.setViewportSize({width:1600,height:1000});await page.goto('/');const card=page.getByRole('region',{name:'Codex 向你提问'}).filter({visible:true}),answer=card.getByRole('textbox',{name:'请提供截图和日志',exact:true});await answer.fill('见附件');
+  await page.setViewportSize({width:1600,height:1000});await page.goto('/');
+  await page.getByRole('button',{name:'原始终端',exact:true}).click();
+  await expect.poll(()=>state()?.pending.length).toBe(2);
+  expect(state().remote).not.toBe('unix://'+join(root,'codex.sock'));
+  await page.getByRole('button',{name:'对话',exact:true}).click();
+  const card=page.getByRole('region',{name:'Codex 向你提问'}).filter({visible:true}),answer=card.getByRole('textbox',{name:'请提供截图和日志',exact:true});await answer.fill('见附件');
   await answer.evaluate(element=>{const transfer=new DataTransfer();transfer.items.add(new File([Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9hZsEAAAAASUVORK5CYII='),c=>c.charCodeAt(0))],'proof.png',{type:'image/png'}));transfer.items.add(new File(['test log'],'proof.txt',{type:'text/plain'}));element.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:transfer}));});
   await expect(card.locator('[data-attachment-id][data-status="ready"]')).toHaveCount(2);await card.getByRole('button',{name:'提交回答',exact:true}).click();
-  await expect.poll(()=>state()?.pending).toEqual([JSON.stringify(['request_user_input_async','other',0])]);expect(submissions).toHaveLength(1);expect(submissions[0].input.some((part:any)=>part.type==='localImage')).toBe(true);expect(submissions[0].input[0].text).toContain('proof.txt');expect(submissions[0].input[0].text.startsWith('<send_user_message_question_reply>')).toBe(true);
-  await expect(card.getByRole('textbox',{name:'还需要回答的另一个问题',exact:true})).toBeVisible();await page.getByRole('button',{name:'原始终端',exact:true}).click();await expect(page.locator('.xterm').filter({visible:true})).toBeVisible();await page.screenshot({path:info.outputPath('terminal-one-unanswered-question.png')});await page.getByRole('button',{name:'对话',exact:true}).click();await page.reload();await expect(page.locator('.session-chat-question-summary')).toContainText(['待回答','已回答']);
-  const previousPid=state().pid;expect((await page.request.post(`/api/sessions/${id}/reload`)).ok()).toBeTruthy();await expect.poll(()=>state()?.pid).not.toBe(previousPid);await expect.poll(()=>state()?.pending).toEqual([JSON.stringify(['request_user_input_async','other',0])]);expect(submissions).toHaveLength(1);
-  await page.reload();await card.getByRole('textbox',{name:'还需要回答的另一个问题',exact:true}).fill('继续验证');await card.getByRole('button',{name:'提交回答',exact:true}).click();await expect.poll(()=>state()?.pending).toEqual([]);expect(submissions).toHaveLength(2);
+  await expect.poll(()=>submissions.length).toBe(1);expect(submissions[0].input.some((part:any)=>part.type==='localImage')).toBe(true);expect(submissions[0].input[0].text).toContain('proof.txt');expect(submissions[0].input[0].text.startsWith('<send_user_message_question_reply>')).toBe(true);
+  await expect(card.getByRole('textbox',{name:'还需要回答的另一个问题',exact:true})).toBeVisible();await page.getByRole('button',{name:'原始终端',exact:true}).click();await expect(page.locator('.xterm').filter({visible:true})).toBeVisible();await expect.poll(()=>state()?.pending).toEqual([JSON.stringify(['request_user_input_async','other',0])]);await page.screenshot({path:info.outputPath('terminal-one-unanswered-question.png')});await page.getByRole('button',{name:'对话',exact:true}).click();await page.reload();await expect(page.locator('.session-chat-question-summary')).toContainText(['待回答','已回答']);
+  const previousPid=state().pid;
+  expect((await page.request.post(`/api/sessions/${id}/reload`)).ok()).toBeTruthy();
+  await page.getByRole('button',{name:'原始终端',exact:true}).click();
+  await expect.poll(()=>state()?.pid).not.toBe(previousPid);
+  await expect.poll(()=>state()?.pending).toEqual([JSON.stringify(['request_user_input_async','other',0])]);
+  await page.getByRole('button',{name:'对话',exact:true}).click();
+  expect(submissions).toHaveLength(1);
+  await page.reload();await card.getByRole('textbox',{name:'还需要回答的另一个问题',exact:true}).fill('继续验证');await card.getByRole('button',{name:'提交回答',exact:true}).click();await expect.poll(()=>submissions.length).toBe(2);
   await expect.poll(async()=>{const response=await page.request.get('/api/sessions');return (await response.json()).sessions.find((session:any)=>session.id===id).agent_runtime.pending_question_count;}).toBe(0);
   await expect(page.getByTitle('Codex 本轮已结束 · 等待输入',{exact:true}).first()).toBeVisible();
-  await page.getByRole('button',{name:'原始终端',exact:true}).click();await expect(page.locator('.xterm').filter({visible:true})).toBeVisible();await page.screenshot({path:info.outputPath('terminal-no-pending-questions.png')});
+  await page.getByRole('button',{name:'原始终端',exact:true}).click();await expect(page.locator('.xterm').filter({visible:true})).toBeVisible();await expect.poll(()=>state()?.pending).toEqual([]);await page.screenshot({path:info.outputPath('terminal-no-pending-questions.png')});
  }finally{if(id)await page.request.delete(`/api/sessions/${id}`,{timeout:3000}).catch(()=>{});await page.request.put('/api/settings',{data:{settings:{session_codex_command:'codex'}},timeout:3000}).catch(()=>{});for(const client of wss.clients)client.terminate();await new Promise<void>(resolve=>wss.close(()=>resolve()));await new Promise<void>(resolve=>server.close(()=>resolve()));}
 });

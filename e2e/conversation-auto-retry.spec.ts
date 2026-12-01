@@ -39,7 +39,7 @@ test('capacity failures retry in the same tab and can be stopped',async({page},t
   await expect(chat.getByText('已自动恢复（1/3）')).toBeVisible({timeout:18000});expect(inputs).toHaveLength(1);expect(inputs[0].threadId).toBe(native);expect(inputs[0].input[0].text).toContain('避免重复执行');
   // A distinct manual turn gets its own budget. Cancelling prevents dispatch.
   turn={id:'second',status:'inProgress',items:[]};state='active';broadcast('turn/started',{threadId:native,turn});fail('second');
-  await chat.getByRole('button',{name:'停止自动重试'}).click();await expect(chat.getByText('自动重试已停止（已尝试 0/3 次）。')).toBeVisible();await expect(chat.getByText('停止原因：你已停止自动重试。')).toBeVisible();await page.waitForTimeout(11000);expect(inputs).toHaveLength(1);
+  await chat.getByRole('button',{name:'停止自动重试'}).click();const cancelled=chat.getByText('自动重试已停止（已尝试 0/3 次）。');await expect(cancelled).toBeVisible();await expect(cancelled).toHaveAttribute('title','你已停止自动重试。');await page.waitForTimeout(11000);expect(inputs).toHaveLength(1);
   await page.screenshot({path:testInfo.outputPath('retry-recovered-and-stopped.png')});
  }finally{
   await page.request.delete(`/api/sessions/${session.id}`).catch(()=>{});for(const peer of wss.clients)peer.terminate();await new Promise<void>(resolve=>wss.close(()=>resolve()));await new Promise<void>(resolve=>server.close(()=>resolve()));

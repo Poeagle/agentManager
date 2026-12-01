@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import type { Locator } from '@playwright/test';
 import { appendFileSync, mkdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
@@ -68,6 +69,10 @@ async function setup(page: Page, agent: 'codex' | 'claude', status: 'detached' |
     });
   }
   return {nativeId,id,log,api:'/api/sessions/'+id,chat:page.getByRole('region',{name:'会话对话'}).filter({visible:true})};
+}
+
+function tokenCell(row: Locator, amount: string) {
+  return row.getByRole('cell', { name: new RegExp(`^${amount}(?: \\([^)]*\\))?$`) });
 }
 
 test('restores split Claude thinking after reload and uses secondary text colors in both themes',async({page})=>{
@@ -175,7 +180,7 @@ test('shows the same persisted Codex estimates, request intervals and dated cach
   await firstRound.getByRole('button',{name:'展开轮次用量'}).click();
   const finalRow=usage.getByRole('row').filter({has:page.getByText('Final',{exact:true})});
   await expect(finalRow).toHaveAttribute('data-interval-depth','1');
-  await expect(finalRow.getByRole('cell',{name:'11,020',exact:true})).toBeVisible();
+  await expect(tokenCell(finalRow, '11,020')).toBeVisible();
   await expect(finalRow.getByRole('cell',{name:'0',exact:true})).toBeVisible();
   await expect(finalRow.getByRole('cell',{name:'1',exact:true})).toBeVisible();
   const progress=usage.locator('[data-interval-kind="progress"]');
@@ -187,9 +192,9 @@ test('shows the same persisted Codex estimates, request intervals and dated cach
   await progress.getByRole('button',{name:'展开进展用量'}).click();
   const item=usage.locator('[data-interval-depth="2"]');
   await expect(item).toContainText('10,020');
-  await expect(item.getByRole('cell',{name:'200',exact:true})).toHaveCount(1);
+  await expect(tokenCell(item, '200')).toHaveCount(1);
   await expect(item.getByRole('cell',{name:'98.00%',exact:true})).toBeVisible();
-  const totalCell=item.getByRole('cell',{name:'10,020',exact:true});
+  const totalCell=tokenCell(item, '10,020');
   await expect(totalCell).toHaveCSS('white-space','nowrap');
   await expect(totalCell).toHaveCSS('text-align','right');
   const dates=await Promise.all([firstRound,progress,item].map(row=>row.locator('time').boundingBox()));
@@ -356,18 +361,18 @@ test('shows retained interval pages and their details after a same-tab replaceme
   async function openDetails(){
     await page.getByRole('button',{name:'Details',exact:true}).click();
     await page.getByRole('tab',{name:'会话详情'}).click();
-    await expect(table.getByRole('cell',{name:'450',exact:true})).toBeVisible();
+    await expect(tokenCell(table, '450')).toBeVisible();
     await expect(table.getByRole('button',{name:'展开历史未完成答复',exact:true})).toBeVisible();
   }
   await openDetails();
   await expect(table.locator('tr[data-interval-kind="final"]')).toHaveCount(49);
   await table.getByRole('button',{name:'展开历史未完成答复',exact:true}).click();
-  await expect(table.getByRole('cell',{name:'172',exact:true})).toBeVisible();
+  await expect(tokenCell(table, '172')).toBeVisible();
   await table.getByRole('button',{name:'更早的用量'}).click();
   await expect(table.locator('tr[data-interval-kind="final"]')).toHaveCount(52);
   const earliest=table.locator('tr[data-interval-kind="final"]').last();
   await earliest.getByRole('button',{name:'轮次用量'}).click();
-  await expect(table.getByRole('cell',{name:'221',exact:true})).toBeVisible();
+  await expect(tokenCell(table, '221')).toBeVisible();
   await table.getByRole('button',{name:'总量排序',exact:true}).click();
   await expect(table.locator('tr[data-interval-depth="0"]').first()).toContainText('342');
   await table.getByRole('button',{name:'筛选总输入',exact:true}).click();
@@ -382,10 +387,10 @@ test('shows retained interval pages and their details after a same-tab replaceme
   await dimension.selectOption('model');
   await expect(page.getByRole('tabpanel').getByRole('table')).toHaveCount(1);
   const model=table.getByRole('row').filter({has:page.getByText('gpt-6.1-sol',{exact:true})});
-  await expect(model.getByRole('cell',{name:'20,614',exact:true})).toBeVisible();
+  await expect(tokenCell(model, '20,614')).toBeVisible();
   await model.getByRole('button',{name:'展开gpt-6.1-sol',exact:true}).click();
   const speed=table.getByRole('row').filter({has:page.getByText('default',{exact:true})});
-  await expect(speed.getByRole('cell',{name:'20,614',exact:true})).toBeVisible();
+  await expect(tokenCell(speed, '20,614')).toBeVisible();
   const modelFilterButton=table.getByRole('button',{name:'筛选模型 / 速度 / 日期',exact:true});
   await modelFilterButton.click();
   const modelFilter=page.getByRole('dialog',{name:'模型 / 速度 / 日期筛选'});
@@ -394,9 +399,9 @@ test('shows retained interval pages and their details after a same-tab replaceme
   await expect(table.getByText('暂无匹配的用量记录')).toBeVisible();
   await modelFilterButton.click();
   await modelFilter.getByRole('button',{name:'重置',exact:true}).click();
-  await expect(model.getByRole('cell',{name:'20,614',exact:true})).toBeVisible();
+  await expect(tokenCell(model, '20,614')).toBeVisible();
   await dimension.selectOption('day');
-  await expect(table.getByRole('cell',{name:'20,614',exact:true})).toBeVisible();
+  await expect(tokenCell(table, '20,614')).toBeVisible();
   await table.getByRole('button',{name:'展开2026-11-20',exact:true}).click();
   await table.getByRole('button',{name:'展开gpt-6.1-sol',exact:true}).click();
   await expect(table.locator('tr[data-interval-depth="2"]')).toContainText('default');
@@ -450,7 +455,7 @@ test('keeps the shown Item counts and usage within their Progress across consecu
   const executionLabel=execution.getByText(executionUsageLabel,{exact:true});
   await expect(execution.getByRole('rowheader')).toHaveText(executionUsageLabel);
   await expect(executionLabel).toHaveAttribute('title',/调用工具或推理/);
-  await expect(execution.getByRole('cell',{name:'15,040',exact:true})).toBeVisible();
+  await expect(tokenCell(execution, '15,040')).toBeVisible();
   await expect(execution.getByRole('cell',{name:'1',exact:true})).toBeVisible();
   await expect(execution.getByRole('cell',{name:'2',exact:true})).toBeVisible();
   await dialog.getByRole('button',{name:'刷新',exact:true}).click();

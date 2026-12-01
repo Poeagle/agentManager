@@ -18,7 +18,7 @@ it('keeps platform table structures and expand controls in the shared component'
     // implement platform list sorting, pagination or expandable detail rows.
     if (file === 'table/DataTable.tsx' || file === 'table/TableActions.tsx' || file === 'SpreadsheetPreview.tsx' || file === 'AiReply.tsx') continue;
     const source = readFileSync(path, 'utf8');
-    const tree = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    const tree = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, false, ts.ScriptKind.TSX);
     function visit(node: ts.Node) {
       if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
         const tag = node.tagName.getText(tree);

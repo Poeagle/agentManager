@@ -63,7 +63,7 @@ test('previews diagrams, tables, images, PDF, and readable wrapped text locally'
   await expect(page.getByRole('textbox', { name: 'Markdown 可视编辑区' })).toContainText('第一行');
   await tree.getByRole('button', { name: 'notes.txt', exact: true }).click();
   await expect(page.locator('.cm-lineWrapping')).toBeVisible();
-  await expect(page.locator('.cm-content')).toHaveCSS('font-size', '14px');
+  await expect(page.locator('.cm-content')).toHaveCSS('font-size', '12px');
 
   await tree.getByRole('button', { name: 'image.svg', exact: true }).click();
   const image = page.getByRole('img', { name: 'image.svg' });

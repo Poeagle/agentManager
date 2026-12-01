@@ -1,27 +1,14 @@
 import { expect, test } from '@playwright/test';
 import { join } from 'path';
 
-async function authenticate(page: import('@playwright/test').Page) {
-  await page.goto('/');
-  const createHeading = page.getByRole('heading', { name: '创建管理员账户' });
-  if (await createHeading.isVisible().catch(() => false)) {
-    await page.getByLabel('用户名').fill('e2e-admin');
-    await page.getByLabel('显示名(可选)').fill('E2E Admin');
-    await page.getByLabel('密码').fill('test-password');
-    await page.getByRole('button', { name: '创建并进入' }).click();
-  } else {
-    await page.getByLabel('用户名').fill('e2e-admin');
-    await page.getByLabel('密码').fill('test-password');
-    await page.getByRole('button', { name: '登录' }).click();
-  }
-  await expect(page.getByText('Projects', { exact: true }).first()).toBeVisible();
-}
-
 test('copying an enhanced prompt keeps the preview open and never writes to the terminal', async ({ page }) => {
-  await authenticate(page);
-  // Keep the mounted dashboard from persisting its initial empty tab state
-  // over the server state this test is about to create.
-  await page.goto('about:blank');
+  const auth = await (await page.request.get('/api/auth/status')).json();
+  expect((await page.request.post(auth.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
+    data: { username: 'e2e-admin', display_name: 'E2E Admin', password: 'test-password' },
+  })).ok()).toBe(true);
+  expect((await page.request.put('/api/settings', {
+    data: { settings: { statusline_prompted: 'true' } },
+  })).ok()).toBe(true);
 
   const projectPath = join(process.cwd(), '.test-data', 'e2e', 'prompt-copy-project');
   const projectResponse = await page.request.post('/api/projects', {
@@ -80,11 +67,6 @@ test('copying an enhanced prompt keeps the preview open and never writes to the 
   });
 
   await page.goto('/');
-  const dismissStatusline = page.getByRole('button', { name: 'No thanks' });
-  if (await dismissStatusline.isVisible().catch(() => false)) {
-    await dismissStatusline.click();
-    await expect(dismissStatusline).toBeHidden();
-  }
   const terminalInput = page.locator('.xterm-helper-textarea').last();
   await expect(terminalInput).toBeVisible();
   await terminalInput.click();

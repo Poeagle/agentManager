@@ -53,8 +53,10 @@ test('aligns host telemetry and separates scheduled task display from daily wind
   await page.getByRole('button', { name: '创建任务', exact: true }).click();
   await expect(page.getByLabel('定时任务展示', { exact: true })).toBeVisible();
   await expect(page.getByRole('table', { name: '定时任务列表' }).getByText('每 30 分钟 · 按条件执行')).toBeVisible();
-  const tableBounds = await page.getByRole('table', { name: '定时任务列表' }).boundingBox();
-  expect(tableBounds!.width).toBeGreaterThan(1600);
+  const taskList = page.getByLabel('定时任务展示', { exact: true });
+  const tableBounds = await taskList.getByRole('table', { name: '定时任务列表' }).boundingBox();
+  const listBounds = await taskList.boundingBox();
+  expect(Math.abs(tableBounds!.width - listBounds!.width)).toBeLessThan(4);
   const { tasks } = await (await page.request.get(`/api/scheduled-tasks?project_id=${project.id}`)).json();
   expect(tasks[0]).toMatchObject({ daily_start_time: null, daily_end_time: null, schedule_value: '30', enabled: 0,
     start_conditions: { operator: 'and', conditions: [{ type: 'time_after', value: '09:00' }] },
@@ -85,7 +87,8 @@ test('aligns host telemetry and separates scheduled task display from daily wind
   await page.getByRole('button', { name: 'Projects', exact: true }).click();
   const projectHeader = page.locator('.page-content.sticky').filter({ has: page.getByRole('heading', { name: '项目', exact: true }) });
   await expect(projectHeader).toBeVisible();
-  expect((await projectHeader.boundingBox())!.width).toBeGreaterThan(1700);
+  const availableWidth = await projectHeader.locator('..').evaluate(node => node.clientWidth);
+  expect(Math.abs((await projectHeader.boundingBox())!.width - availableWidth)).toBeLessThan(4);
   await page.getByTitle('My account', { exact: true }).click();
   const platform = page.getByRole('dialog', { name: '平台管理', exact: true });
   await expect(platform).toBeVisible();
