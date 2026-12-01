@@ -119,7 +119,10 @@ describe('member PTY sandbox', () => {
       'session-1', '/project', '/bin/sh', ['-i'],
       ['/other-project', '-/home/member/.ssh'], true,
     );
-    expect(member.program).toBe('systemd-run');
+    expect(member.program).toBe('env');
+    expect(member.args).toContain(`XDG_RUNTIME_DIR=/run/user/${process.getuid()}`);
+    expect(member.args).toContain(`DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/${process.getuid()}/bus`);
+    expect(member.args).toContain('systemd-run');
     expect(member.args).toContain('PrivateTmp=yes');
     expect(member.args).toContain('InaccessiblePaths=-/other-project');
     expect(member.args).toContain('InaccessiblePaths=-/home/member/.ssh');

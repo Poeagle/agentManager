@@ -112,6 +112,16 @@ function sandboxUnitName(sessionId: string): string {
   return `${runtime.sandboxPrefix}${sessionId.replace(/[^A-Za-z0-9_.-]/g, '-')}`;
 }
 
+function systemdUserBusEnvironment(): Record<string, string> {
+  const uid = process.getuid?.();
+  if (uid === undefined) return {};
+  const runtimeDir = `/run/user/${uid}`;
+  return {
+    XDG_RUNTIME_DIR: runtimeDir,
+    DBUS_SESSION_BUS_ADDRESS: `unix:path=${runtimeDir}/bus`,
+  };
+}
+
 export function buildSandboxCommand(
   sessionId: string,
   projectPath: string,
@@ -123,10 +133,15 @@ export function buildSandboxCommand(
 ): { program: string; args: string[] } {
   if (!sandboxRequired) return { program, args };
   const properties = inaccessiblePaths.flatMap((path) => ['-p', `InaccessiblePaths=${path.startsWith('-')?path:'-'+path}`]);
+  // tmux starts panes from its server environment, which can predate the
+  // current login. Give systemd-run the current user's bus explicitly.
+  const bus = Object.entries(systemdUserBusEnvironment()).map(([key, value]) => `${key}=${value}`);
 
   return {
-    program: 'systemd-run',
+    program: bus.length ? 'env' : 'systemd-run',
     args: [
+      ...bus,
+      ...(bus.length ? ['systemd-run'] : []),
       '--user', '--quiet', '--wait', '--collect', '--pty', '--service-type=exec',
       `--unit=${sandboxUnitName(sessionId)}`,
       `--working-directory=${projectPath}`,
@@ -145,7 +160,8 @@ export function buildSandboxCommand(
 }
 
 async function stopSandbox(sessionId: string): Promise<void> {
-  await execFileAsync('systemctl', ['--user', 'stop', `${sandboxUnitName(sessionId)}.service`]).catch(() => {});
+  await execFileAsync('systemctl', ['--user', 'stop', `${sandboxUnitName(sessionId)}.service`],
+    {env: {...process.env, ...systemdUserBusEnvironment()}}).catch(() => {});
 }
 
 /** Find which tmux server hosts a session (checks legacy servers too) */
