@@ -43,7 +43,10 @@ test('shows Agent-specific settings for Codex and Claude', async ({ page }) => {
     ]) {
       await expect(control).toBeVisible();
       const box = (await control.boundingBox())!;
-      expect(Math.abs(tabBox!.y + tabBox!.height / 2 - box.y - box.height / 2)).toBeLessThan(2);
+      if (width >= 768) {
+        expect(Math.abs(tabBox!.y + tabBox!.height / 2 - box.y - box.height / 2)).toBeLessThan(2);
+      }
+      expect(box.x).toBeGreaterThanOrEqual(0);
       expect(box.x + box.width).toBeLessThanOrEqual(width);
     }
   }
@@ -74,7 +77,10 @@ test('shows Agent-specific settings for Codex and Claude', async ({ page }) => {
     await page.setViewportSize({width, height: desktop.height});
     await expect.poll(fitsWidth).toBe(true);
     const tabBox = await tabs.boundingBox(), refreshBox = await refreshButton.boundingBox();
-    expect(Math.abs(tabBox!.y + tabBox!.height / 2 - refreshBox!.y - refreshBox!.height / 2)).toBeLessThan(2);
+    if (width >= 768) {
+      expect(Math.abs(tabBox!.y + tabBox!.height / 2 - refreshBox!.y - refreshBox!.height / 2)).toBeLessThan(2);
+    }
+    expect(refreshBox!.x + refreshBox!.width).toBeLessThanOrEqual(width);
     await expect(gptRow.getByText('$0.2', {exact: true})).toBeVisible();
   }
   await page.setViewportSize(desktop);

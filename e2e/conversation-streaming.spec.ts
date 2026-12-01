@@ -7,7 +7,7 @@ import {crc32} from 'node:zlib';
 
 test('renders each native delta before the item completes and keeps one progress bubble',async({page},info)=>{
  const root=join(process.cwd(),'.test-data/e2e'),require=createRequire(import.meta.url),{WebSocketServer}=require('../server/node_modules/ws'),Database=require('../server/node_modules/better-sqlite3'),server=createServer(),wss=new WebSocketServer({server});
- const native='019ff001-1234-7234-8234-123456789abe',submitted:any[]=[];let nativeActive=false,nativeItems:any[]=[],queue:any[]=[];
+ const native=`019ff001-1234-7234-8234-123456789ab${info.retry}`,submitted:any[]=[];let nativeActive=false,nativeItems:any[]=[],queue:any[]=[];
  const emit=(method:string,params:unknown)=>{if(method==='turn/started')nativeActive=true;if(method==='turn/completed')nativeActive=false;for(const client of wss.clients)if(client.readyState===1)client.send(JSON.stringify({method,params}));};
  wss.on('connection',(socket:any)=>socket.on('message',(bytes:any)=>{
   const f=JSON.parse(bytes);if(!f.id||!f.method)return;
@@ -19,7 +19,7 @@ test('renders each native delta before the item completes and keeps one progress
  await new Promise<void>(resolve=>server.listen(join(root,'codex.sock'),resolve));let sessionId:string|undefined;
  try{
   const auth=await(await page.request.get('/api/auth/status')).json();expect((await page.request.post(auth.needsSetup?'/api/auth/setup':'/api/auth/login',{data:{username:'e2e-admin',password:'test-password'}})).ok()).toBeTruthy();
-  const path=join(root,'streaming-project'),logs=join(root,'home/.codex/sessions');mkdirSync(path,{recursive:true});mkdirSync(logs,{recursive:true});writeFileSync(join(logs,`rollout-${native}.jsonl`),JSON.stringify({type:'event_msg',timestamp:new Date(Date.now()-10000).toISOString(),payload:{type:'task_complete',turn_id:'prior',last_agent_message:'等待开始。'}})+'\n');
+  const path=join(root,`streaming-project-${info.retry}`),logs=join(root,'home/.codex/sessions');mkdirSync(path,{recursive:true});mkdirSync(logs,{recursive:true});writeFileSync(join(logs,`rollout-${native}.jsonl`),JSON.stringify({type:'event_msg',timestamp:new Date(Date.now()-10000).toISOString(),payload:{type:'task_complete',turn_id:'prior',last_agent_message:'等待开始。'}})+'\n');
   const {project}=await(await page.request.post('/api/projects',{data:{name:'逐段流式回归',path}})).json(),{session}=await(await page.request.post('/api/sessions',{data:{project_id:project.id,project_path:path,mode:'terminal'}})).json();sessionId=session.id;const db=new Database(join(root,'agentmanager.db'));try{db.prepare('UPDATE sessions SET cli_type=?,codex_session_id=? WHERE id=?').run('codex',native,session.id);}finally{db.close();}
   await page.request.put('/api/settings',{data:{settings:{app_theme:'light',statusline_prompted:'true'}}});await page.request.put('/api/user-state/app',{data:{value:{projectTabs:[{projectId:project.id,projectName:project.name}],activeTab:`project-${project.id}`}}});await page.request.put(`/api/user-state/${encodeURIComponent(`project:${project.id}`)}`,{data:{value:{terminalInstances:[{id:session.id,label:'逐段流式回归'}],activeTerminalId:session.id,explorerInstances:[],hiddenSessionIds:[]}}});
   await page.goto('/');const chat=page.getByRole('region',{name:'会话对话'}).filter({visible:true});await expect(chat.getByText('等待开始。',{exact:true})).toBeVisible();await expect(chat.getByText('Event stream connected',{exact:true})).toBeVisible();await chat.getByRole('textbox',{name:'发送给当前 Agent 的消息'}).fill('检查逐段流式输出');await chat.getByRole('button',{name:'发送消息',exact:true}).click();
@@ -37,11 +37,11 @@ test('renders each native delta before the item completes and keeps one progress
   const metricsLog=join(logs,`rollout-${native}.jsonl`),metricRecord=(type:string,payload:unknown)=>JSON.stringify({timestamp:new Date().toISOString(),type,payload})+'\n';
   const metricUsage=(total:number)=>metricRecord('event_msg',{type:'token_count',info:{total_token_usage:{total_tokens:total},last_token_usage:{input_tokens:10000,cached_input_tokens:9999,output_tokens:200,reasoning_output_tokens:50,total_tokens:10200}}});
   appendFileSync(metricsLog,metricRecord('turn_context',{turn_id:turnId,model:'gpt-6.1-sol',service_tier:'default'})+metricRecord('event_msg',{type:'task_started',turn_id:turnId})+metricRecord('response_item',{type:'message',id:itemId,role:'assistant',phase:'commentary',content:[{type:'output_text',text:'第一段已经到达。第二段继续到达。'}]})+metricUsage(10200)+metricRecord('response_item',{type:'function_call',call_id:'live-command'}));
-  await expect(bubble.locator('.session-chat-message-statistics')).toContainText('10.2K (<$0.01)',{timeout:1000});
+  await expect(bubble.locator('.session-chat-message-statistics')).toContainText('10.2K (<0.01)',{timeout:1000});
   const currentStats=chat.locator('.session-chat-progress-pending .session-chat-message-statistics');
   await expect(currentStats).toContainText('— rounds | 1 call',{timeout:1000});
   dispatched=performance.now();appendFileSync(metricsLog,metricUsage(20400));
-  await expect(currentStats).toContainText('10.2K (<$0.01)',{timeout:1000});expect(performance.now()-dispatched).toBeLessThan(1000);
+  await expect(currentStats).toContainText('10.2K (<0.01)',{timeout:1000});expect(performance.now()-dispatched).toBeLessThan(1000);
   await expect(currentStats).toContainText('1 round | 1 call');
   await expect(currentStats).not.toContainText('step ·');await expect(currentStats.locator('.session-chat-estimated-cost').first()).toHaveCSS('color','rgb(126, 34, 206)');
   await expect(currentStats.locator('.session-chat-tool-counts')).toHaveCSS('color','rgb(29, 78, 216)');
@@ -50,7 +50,7 @@ test('renders each native delta before the item completes and keeps one progress
   await expect(currentStats.locator('.session-chat-estimated-cost').first()).toHaveCSS('color','rgb(196, 161, 255)');await expect(currentStats.locator('.session-chat-tool-counts')).toHaveCSS('color','rgb(121, 180, 255)');
   const dark=await currentStats.locator('.session-chat-cache-hit').evaluate(node=>getComputedStyle(node).color);expect(dark.match(/[\d.]+/g)!.map(Number)[1]).toBeGreaterThan(channels[1]);
   await page.evaluate(()=>document.documentElement.setAttribute('data-theme','light'));
-  await expect(bubble.locator('.session-chat-message-statistics')).toContainText('10.2K (<$0.01)');
+  await expect(bubble.locator('.session-chat-message-statistics')).toContainText('10.2K (<0.01)');
 
   dispatched=performance.now();emit('item/completed',{threadId,turnId,item:{type:'commandExecution',id:'live-command',command:'npm run live-check',status:'completed',aggregatedOutput:'check passed'}});
   await expect(toolRow).toContainText('Waiting',{timeout:1000});expect(performance.now()-dispatched).toBeLessThan(1000);
