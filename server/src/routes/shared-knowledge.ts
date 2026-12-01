@@ -177,10 +177,13 @@ export const sharedKnowledgeRoutes: FastifyPluginAsync = async app => {
   }));
 };
 
-type SourceScope = { userId: string; projectId: string; source: Pick<Session, 'id' | 'created_at'> };
+type SourceScope = { userId: string; projectId?: string; source?: Pick<Session, 'id' | 'created_at'> };
 
 function knowledgeReadProject(scope: SourceScope, projectId?: string, selection?: 'project' | 'platform') {
-  if (!projectId) return scope.projectId;
+  if (!projectId) {
+    if (!scope.projectId && selection === 'project') throw new KnowledgeError(422, '项目共享知识需要 project_id 或 context_tab_id');
+    return scope.projectId;
+  }
   if (selection === 'platform') throw new KnowledgeError(400, '平台共享知识无需指定项目');
   if (!userProjectIds(scope.userId).has(projectId)) throw new KnowledgeError(404, '找不到项目');
   return projectId;
@@ -204,7 +207,7 @@ export function registerAgentKnowledgeRoutes(app: FastifyInstance, scopeFor: (re
       throw new KnowledgeError(403, '缺少按变更编号读取的权限');
     }
     const result = await getKnowledge(params.scope === 'project'
-      ? { scope: 'project', projectId } : { scope: 'platform' }, params.kind, params.id, { history, revision: query.revision });
+      ? { scope: 'project', projectId: projectId! } : { scope: 'platform' }, params.kind, params.id, { history, revision: query.revision });
     if (!result) throw new KnowledgeError(404, '找不到当前的共享知识条目');
     return result;
   }));
@@ -212,6 +215,7 @@ export function registerAgentKnowledgeRoutes(app: FastifyInstance, scopeFor: (re
   app.post('/knowledge/:scope/revisions', (req, reply) => respond(reply, async () => {
     const { scope } = parse(z.object({ scope: selector.scope }), req.params);
     const { userId, projectId, source } = scopeFor(req);
+    if (!source || !projectId) throw new KnowledgeError(422, '写入共享知识需要 context_tab_id');
     if (scope === 'platform' && !userHasPermission(userId, 'settings', 'write')) throw new KnowledgeError(403, '缺少平台共享知识写权限');
     const { message_id, ...input } = parse(change, req.body);
     if (message_id && !await readTabConversationMemory(source.id, message_id, 0)) throw new KnowledgeError(400, '找不到本标签页的归档消息');

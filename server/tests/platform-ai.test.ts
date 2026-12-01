@@ -505,14 +505,17 @@ describe('platform AI configuration and access boundaries', () => {
     expect(result).toMatchObject({process_state:'busy',messages_available:false,messages:[]});
     expect(JSON.stringify(result)).not.toContain(display.output);
   });
-  it('inventories actual API routes, exposes scoped state reads and keeps credential routes out of generic calls', async () => {
+  it('publishes the shared capability directory and keeps credential routes out of generic calls', async () => {
     const result = await app.inject({url:'/api/platform-ai/tools',headers:{cookie}});
-    const endpoints = result.json().endpoints;
-    expect(endpoints.find((item: any) => item.endpoint_id==='GET /api/sessions/:id/display').callable).toBe(true);
-    expect(endpoints.find((item: any) => item.endpoint_id==='GET /api/platform-ai/config').callable).toBe(false);
-    expect(endpoints.find((item: any) => item.endpoint_id==='POST /api/platform-ai/config/models').callable).toBe(false);
-    expect(endpoints.find((item: any) => item.endpoint_id==='POST /api/platform-ai/config/test').callable).toBe(false);
-    expect(endpoints.find((item: any) => item.endpoint_id==='POST /api/platform-ai/bindings').callable).toBe(false);
+    const { tools, endpoints, catalog_version } = result.json();
+    expect(catalog_version).toBe('3.84.0');
+    expect(tools.map((tool: any) => tool.function.name)).toContain('platform_api');
+    expect(tools.map((tool: any) => tool.function.name)).not.toContain('platform_request');
+    expect(endpoints).toEqual(expect.arrayContaining([expect.objectContaining({ endpoint_id: 'GET /api/projects', invoke: true })]));
+    for (const id of ['GET /api/platform-ai/config', 'POST /api/platform-ai/config/models',
+      'POST /api/platform-ai/config/test', 'POST /api/platform-ai/bindings']) {
+      expect(endpoints.find((item: any) => item.endpoint_id === id)?.invoke).not.toBe(true);
+    }
     expect(new Set(endpoints.map((item: any) => item.endpoint_id)).size).toBe(endpoints.length);
   });
   it('is disabled by default and requires login outside exact signed callback paths', async () => {

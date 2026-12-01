@@ -400,9 +400,9 @@ export async function listKnowledge(scope: KnowledgeScope, filter: KnowledgeFilt
   });
 }
 
-export async function searchTabKnowledge(projectId: string, filter: KnowledgeFilter & { scope?: KnowledgeScope['scope'] }) {
+export async function searchTabKnowledge(projectId: string | undefined, filter: KnowledgeFilter & { scope?: KnowledgeScope['scope'] }) {
   const [project, platform] = await Promise.all([
-    filter.scope !== 'platform' ? listKnowledge({ scope: 'project', projectId }, filter) : [],
+    projectId && filter.scope !== 'platform' ? listKnowledge({ scope: 'project', projectId }, filter) : [],
     filter.scope !== 'project' ? listKnowledge({ scope: 'platform' }, filter) : [],
   ]);
   return { items: [...project, ...platform].slice(0, filter.limit) };

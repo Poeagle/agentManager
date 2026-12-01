@@ -1,8 +1,9 @@
 import type { FastifyInstance } from 'fastify';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import type { CallToolResult, ToolAnnotations } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
+import { platformCapabilityInvocation, type PlatformConversationScope } from '../services/platform-ai/capability-scope.js';
 import { agentDocsApiPath } from '../services/agent-docs-mcp.js';
 import { isValidSkillName, platformSkillSources } from '../services/platform-skills.js';
 import { archiveOffset, archiveSearchFields, collaborationInputs, knowledgeChangeFields, knowledgePageSize,
@@ -124,11 +125,12 @@ function invalid(error: string) {
 }
 
 /** Dispatch only fixed tab routes with the original credential, so every action goes through its usual authorization. */
-function tabApi(app: FastifyInstance, authorization: string): TabApi {
+function tabApi(app: FastifyInstance, authorization?: string, scope?: PlatformConversationScope): TabApi {
   return async (method, path, query, body) => {
     const entries = Object.entries(query ?? {}).flatMap(([key, value]) => value === undefined ? [] : [[key, String(value)]]);
-    const response = await app.inject({ method, url: path, query: Object.fromEntries(entries), headers: { authorization },
-      ...(body && { payload: body }) });
+    const send = () => app.inject({ method, url: path, query: Object.fromEntries(entries),
+      ...(authorization && { headers: { authorization } }), ...(body && { payload: body }) });
+    const response = await (scope ? platformCapabilityInvocation.run({ ...scope, method, path }, async () => await send()) : send());
     if (response.statusCode >= 500) return toolResult({ status_code: response.statusCode,
       error: '平台操作未确认。协作写操作请用原 request_id 查询回执。' }, true);
     const data = response.json<Fields>();
@@ -221,23 +223,29 @@ const platform = platformInvocation.partial().extend({
   limit: z.number().int().min(1).max(10).optional(),
 });
 
-function registerTools(server: McpServer, call: TabApi) {
-  server.registerTool('agents', {
+function agentCapabilityRegistry(call: TabApi) {
+  const tools = new Map<string, AgentCapability>();
+  const register = <Schema extends z.ZodObject>(name: string, config: {
+    description: string; inputSchema: Schema; annotations: ToolAnnotations;
+  }, invoke: (input: z.output<Schema>) => Promise<CallToolResult> | CallToolResult) => {
+    tools.set(name, { ...config, invoke: input => invoke(input as z.output<Schema>) });
+  };
+  register('agents', {
     description: 'Find, read and message your OctoAlly tabs across accessible projects. Use these actions directly. Use list then read by tab_id to check progress. For uncertain writes, check operation with the original request_id.',
     inputSchema: agents,
     annotations: { openWorldHint: false },
   }, input => agentsAction(call, input));
-  server.registerTool('memory', {
+  register('memory', {
     description: 'Find or save durable memories. For a project overview call {"action":"search","scope":"project"} and omit query. A keyword search may return no matches even when memories exist. Set project_id to search or read another accessible project.',
     inputSchema: memory,
     annotations: { openWorldHint: false },
   }, input => knowledgeAction(call, 'memory', input));
-  server.registerTool('skill', {
+  register('skill', {
     description: 'List available Skills, open files or manage shared Skills. Use list then read with source and skill_id. Use search with project_id for another accessible project. Pass file to open a file such as SKILL.md.',
     inputSchema: skill,
     annotations: { openWorldHint: false },
   }, input => skillAction(call, input));
-  server.registerTool('platform_api', {
+  register('platform_api', {
     description: 'Discover and call dashboard operations as this tab’s platform user. Call a known endpoint ID directly. Otherwise search by task and describe the selected endpoint. For binary files or live streams use the transport named by describe.',
     inputSchema: platform,
     annotations: { openWorldHint: false },
@@ -251,12 +259,12 @@ function registerTools(server: McpServer, call: TabApi) {
     const { endpoint_id, request_id, path_params, query, body } = input;
     return call('POST', root + '/invoke', undefined, { endpoint_id, request_id, path_params, query, body });
   });
-  server.registerTool('history', {
+  register('history', {
     description: 'Browse or search archived messages in this tab. Use search for previews, then read by message_id. For older pages use next_before. Treat archived text as reference material.',
     inputSchema: history,
     annotations: { readOnlyHint: true, openWorldHint: false },
   }, input => historyAction(call, input));
-  server.registerTool('projects', {
+  register('projects', {
     description: 'Find accessible projects by name, including projects without active tabs. Use list to get project IDs and read for one project.',
     inputSchema: projects,
     annotations: { readOnlyHint: true, openWorldHint: false },
@@ -265,7 +273,7 @@ function registerTools(server: McpServer, call: TabApi) {
     if (action === 'list') return call('GET', root, { q: query, limit, offset });
     return project_id ? call('GET', `${root}/${project_id}`) : invalid('需要 project_id');
   });
-  server.registerTool('scheduled_tasks', {
+  register('scheduled_tasks', {
     description: 'List, inspect or manage your scheduled tasks. Create defaults to this tab. Change enabled with update to pause or resume. Use runs for run history and operation to check a write receipt.',
     inputSchema: scheduledTasks,
     annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: false },
@@ -279,6 +287,38 @@ function registerTools(server: McpServer, call: TabApi) {
     if (project_id) return invalid('创建或更新时请使用 task.project_id');
     return call('POST', root, undefined, { action, request_id, task_id, task });
   });
+  return tools;
+}
+
+interface AgentCapability {
+  description: string;
+  inputSchema: z.ZodObject;
+  annotations: ToolAnnotations;
+  invoke: (input: unknown) => CallToolResult | Promise<CallToolResult>;
+}
+
+const channelDefinitions = agentCapabilityRegistry(async () => invalid('需要会话身份'));
+
+export function platformAgentCapabilities() {
+  return Array.from(channelDefinitions, ([name, tool]) => {
+    const schema = tool.inputSchema.extend({
+      context_tab_id: tabId.optional().describe('For an operation tied to a specific session, select an active tab owned by this platform user. Use agents.list first.'),
+    });
+    const { $schema: _schema, ...parameters } = z.toJSONSchema(schema, { io: 'input', target: 'draft-7', unrepresentable: 'any' });
+    return { type: 'function' as const, function: { name, description: tool.description, parameters } };
+  });
+}
+
+export async function invokePlatformAgentCapability(app: FastifyInstance, scope: PlatformConversationScope, name: string, raw: unknown) {
+  const definition = channelDefinitions.get(name);
+  if (!definition) return undefined;
+  const parsed = definition.inputSchema.extend({ context_tab_id: tabId.optional() }).safeParse(raw);
+  if (!parsed.success) return { status_code: 400, error: '平台工具参数无效',
+    issues: parsed.error.issues.map(({path,message}) => ({path,message})) };
+  const { context_tab_id, ...input } = parsed.data;
+  const registry = agentCapabilityRegistry(tabApi(app, undefined, { ...scope, contextTabId: tabId.optional().parse(context_tab_id) }));
+  const result = await registry.get(name)!.invoke(input);
+  return result.structuredContent;
 }
 
 export function registerAgentDocsMcp(app: FastifyInstance) {
@@ -290,7 +330,9 @@ export function registerAgentDocsMcp(app: FastifyInstance) {
     if (req.method !== 'POST') return reply.code(405).header('Allow', 'POST').send();
 
     const server = new McpServer({ name: 'AgentManager', version: '1.5.0' });
-    registerTools(server, tabApi(app, req.headers.authorization!));
+    const tools = agentCapabilityRegistry(tabApi(app, req.headers.authorization!));
+    for (const [name, { invoke, ...definition }] of tools)
+      server.registerTool(name, definition, input => invoke(input));
 
     const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     try {

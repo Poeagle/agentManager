@@ -25,6 +25,8 @@ import { config } from '../src/config.js';
 import { projectRoutes } from '../src/routes/projects.js';
 import { scheduledTaskRoutes } from '../src/routes/scheduled-tasks.js';
 import { userRoutes } from '../src/routes/users.js';
+import { executePlatformTool, PLATFORM_TOOLS } from '../src/services/platform-ai/tools.js';
+import { getConversation, receiveMessage } from '../src/services/platform-ai/store.js';
 import { installPlatformApiRegistry } from '../src/services/platform-ai/api-registry.js';
 import { agentDocsLaunch } from '../src/services/agent-docs.js';
 import { sessionPlatformTools } from '../src/services/agents/session.js';
@@ -98,6 +100,52 @@ async function testApp() {
   app.get('/api/projects/static-fixture', async () => ({ private_fixture: true }));
   return app.ready();
 }
+
+it('uses the managed tab contracts and authorization from a platform AI conversation', async () => {
+  getDb().prepare("INSERT INTO platform_ai_channels(id,name,kind,enabled) VALUES('parity','Fixture','webhook',1)").run();
+  getDb().prepare("INSERT INTO platform_ai_bindings(id,channel_id,external_user_id,user_id) VALUES('parity-binding','parity','parity-fixture',?)").run(owner);
+  const received = receiveMessage({ userId: owner, channelId: 'parity', chatId: 'parity-fixture',
+    messageId: 'notice-1', externalUserId: 'parity-fixture', content: 'Compare platform capabilities' });
+  const conversation = getConversation(received.conversation_id)!;
+  const invoke = (name: string, input: object) => executePlatformTool(app, conversation, name,
+    JSON.stringify(input), 'fixture-operation', received.message_id);
+  expect(PLATFORM_TOOLS.map(tool => tool.function.name)).toEqual(expect.arrayContaining([
+    'agents', 'projects', 'platform_api', 'memory', 'skill', 'history', 'scheduled_tasks',
+  ]));
+  const tab = await app.inject({ url: base + '/apis?q=scheduled+tasks', headers: header('dev-one') });
+  expect(tab.statusCode).toBe(200);
+  expect(await invoke('platform_api', { action: 'search', query_text: 'scheduled tasks' })).toEqual(tab.json());
+  expect(await invoke('projects', { action: 'list' })).toMatchObject({ projects: expect.arrayContaining([
+    expect.objectContaining({ id: 'p' }),
+  ]) });
+  expect(await invoke('skill', { action: 'read', source: 'builtin', skill_id: 'agent-docs', file: 'SKILL.md' }))
+    .toMatchObject({ content: expect.stringContaining('agent-docs') });
+  expect(await invoke('agents', { action: 'whoami', context_tab_id: 'dev-one' })).toMatchObject({ source_tab_id: 'dev-one', project_id: 'p' });
+  expect(await invoke('agents', { action: 'whoami', context_tab_id: 'different-owner' })).toMatchObject({ status_code: 404 });
+  const history = await invoke('history', { action: 'search', regex: 'Compare.*capabilities' });
+  expect(history.messages).toEqual([expect.objectContaining({ role: 'user', text: 'Compare platform capabilities' })]);
+  const id = (history.messages as {id:string}[])[0].id;
+  expect(await invoke('history', { action: 'read', message_id: id })).toMatchObject({ text: 'Compare platform capabilities' });
+  const task = { action: 'create', request_id: 'shared-schedule-receipt', task: { name: 'Channel schedule',
+    prompt: 'Check progress', project_id: 'p', target_session_id: 'dev-one', schedule_kind: 'interval', schedule_value: '600', timezone: 'UTC', enabled: false } };
+  const created = await invoke('scheduled_tasks', task);
+  expect(created).toMatchObject({ state: 'settled', result: { status: 'saved', task: { name: 'Channel schedule' } } });
+  expect(await invoke('scheduled_tasks', task)).toEqual(created);
+  expect(await invoke('scheduled_tasks', { action: 'operation', request_id: task.request_id })).toEqual(created);
+  expect(getDb().prepare('SELECT COUNT(*) AS count FROM platform_ai_schedule_links WHERE conversation_id=?').get(conversation.id)).toEqual({ count: 1 });
+  expect((await app.inject({ url: base + '/projects', headers: { 'x-platform-conversation': conversation.id } })).statusCode).toBe(401);
+  getDb().prepare("UPDATE users SET role='member' WHERE id=?").run(owner);
+  getDb().prepare("INSERT INTO rbac_roles(id,name) VALUES ('channel-reader','Channel reader')").run();
+  setRoleGrants('channel-reader', { agent_api: 'read', settings: 'write' });
+  setUserRoles(owner, ['channel-reader']);
+  const settings = { action: 'call', endpoint_id: 'PUT /api/settings', body: { settings: { app_font_family: 'Fixture Font' } } };
+  expect(await invoke('platform_api', { ...settings, request_id: 'channel-settings-write' })).toMatchObject({ result: { status: 'responded' } });
+  setRoleGrants('channel-reader', { agent_api: 'read', settings: 'read' });
+  expect(await invoke('platform_api', { ...settings, request_id: 'channel-settings-denied' }))
+    .toMatchObject({ result: { status: 'rejected', status_code: 403 } });
+  getDb().prepare("DELETE FROM platform_ai_bindings WHERE id='parity-binding'").run();
+  expect(await invoke('projects', { action: 'list' })).toMatchObject({ status_code: 401 });
+});
 
 function mcpClients(address: string) {
   const clients: McpClient[] = [];

@@ -9,6 +9,8 @@ description: On-demand reference for AgentManager MCP tools. Find fallback comma
 
 平台 MCP 已提供所需动作时，按工具参数直接调用。[MCP 动作参考](references/mcp.md)提供示例。工具或动作不可用时，可用下表的 Python 备用命令。已有可信的目标 ID 时从对应操作开始。只有需要核对身份、父标签或权限限制时才查 `agents.whoami` 或 `capabilities`。在本 Skill 目录运行备用命令，客户端自动使用标签页凭据。
 
+消息渠道 AI 与受管标签页共用平台工具。渠道默认使用绑定用户和当前消息对话的身份。需要项目或标签页时，先查真实 ID，再传 `project_id` 或 `context_tab_id`。[渠道调用说明](references/mcp.md)
+
 | 用户要做的事 | 直接使用 |
 |---|---|
 | 委派、复用或新建子 Agent | [派工与验收](references/collaboration.md#派工与验收)。先用 `list-tabs --children --include-ended` 核查直属子标签，再用 `send-message` 或 `create-tab`。 |

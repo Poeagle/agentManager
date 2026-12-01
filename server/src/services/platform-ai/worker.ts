@@ -331,7 +331,7 @@ export class PlatformAiWorker {
         const answered = new Set(messages.slice(lastAssistant + 1).map(item => item.tool_call_id));
         for (const call of pendingCalls) {
           if (answered.has(call.id)) continue;
-          const labels: Record<string, string> = {list_projects:'读取可访问的项目', list_project_tabs: '读取项目标签页名称与状态', read_tab: '读取标签页可见内容与进度', platform_capabilities: '探测 Agent 与平台能力', platform_request: '查询或操作平台接口', start_work: '校验并启动工作 Agent', send_to_session: '向工作 Agent 发送需求', track_session: '建立任务跟踪', list_tracked_tasks: '查询任务进度'};
+          const labels: Record<string, string> = {list_projects:'读取可访问的项目', list_project_tabs: '读取项目标签页名称与状态', read_tab: '读取标签页可见内容与进度', projects: '读取项目', agents: '调用标签页能力', platform_api: '查询或调用平台接口', scheduled_tasks: '管理定时任务', start_work: '校验并启动工作 Agent', send_to_session: '向工作 Agent 发送需求', track_session: '建立任务跟踪', list_tracked_tasks: '查询任务进度'};
           progress(`正在${labels[call.function.name] || '调用平台工具'}…`);
           const content = await this.runTool(conversation, message.id, call);
           messages.push({ role: 'tool', tool_call_id: call.id, content });

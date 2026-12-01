@@ -3,14 +3,15 @@ import { nanoid } from 'nanoid';
 import { z, ZodError } from 'zod';
 import { getDb } from '../db/index.js';
 import { findUserById, requestSessionUser } from '../auth.js';
-import { requirePermission, userHasPermission } from '../services/rbac.js';
+import { effectivePermissions, requirePermission, userHasPermission } from '../services/rbac.js';
 import { readAiConfig, safeAiConfig, updateAiConfig, publicFailure } from '../services/platform-ai/config.js';
 import { ChannelError, decodeCallback, getChannel, listChannels, saveChannel, testChannelConnection } from '../services/platform-ai/channels.js';
 import { acceptChannelMessage } from '../services/platform-ai/ingress.js';
 import { WecomBotManager } from '../services/platform-ai/wecom-bot.js';
 import { channelsChanged } from '../services/platform-ai/channel-runtime.js';
 import { getConversation, receiveMessage } from '../services/platform-ai/store.js';
-import { platformCatalog, PLATFORM_TOOLS } from '../services/platform-ai/tools.js';
+import { buildAgentDocsApiSearch } from '../services/agent-docs-api-search.js';
+import { PLATFORM_TOOLS } from '../services/platform-ai/tools.js';
 import { PlatformAiWorker } from '../services/platform-ai/worker.js';
 import { discoverModels, testModelConnection } from '../services/platform-ai/model-probes.js';
 import { detectWorkAgents } from '../services/platform-ai/agents.js';
@@ -77,7 +78,9 @@ export const platformAiRoutes: FastifyPluginAsync<{ runWorker?: boolean }> = asy
   });
   app.get('/platform-ai/tools', async (req, reply) => {
     if (!requirePermission(req, reply, 'agent_api')) return;
-    return { tools: PLATFORM_TOOLS, endpoints: platformCatalog(app) };
+    const catalog = buildAgentDocsApiSearch(app);
+    return { tools: PLATFORM_TOOLS, catalog_version: catalog.version,
+      endpoints: catalog.list(effectivePermissions(req.user!.id)) };
   });
 
   app.get('/platform-ai/channels', async (req, reply) => {

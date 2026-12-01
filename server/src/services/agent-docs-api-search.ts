@@ -96,6 +96,9 @@ export function buildAgentDocsApiSearch(app: FastifyInstance) {
     version: contract.version,
     endpointIds: new Set([...catalog.values()].map(({ endpoint }) =>
       `${endpoint.method === 'WS' ? 'GET' : endpoint.method} ${endpoint.path}`)),
+    list(grants: PermissionGrants) {
+      return [...catalog.values()].filter(entry => entry.endpoint.access !== 'internal' && visible(entry, grants)).map(summarize);
+    },
     describe(id: string, grants: PermissionGrants) {
       const entry = catalog.get(normalize(id));
       return entry && visible(entry, grants) ? entry.endpoint : undefined;

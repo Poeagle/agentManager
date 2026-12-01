@@ -1,3 +1,5 @@
+import { takePlatformCapabilityScope } from '../services/platform-ai/capability-scope.js';
+import { agentDocsAllowed } from '../services/agent-docs.js';
 import { FastifyPluginAsync, type FastifyReply } from 'fastify';
 import { readdir, readFile, writeFile, mkdir, rm, mkdtemp, rename, stat } from 'fs/promises';
 import { join, resolve, dirname } from 'path';
@@ -543,6 +545,18 @@ export function sendSkillPackageResult(reply: FastifyReply, result: Awaited<Retu
     .header('X-Content-Type-Options', 'nosniff').type('application/octet-stream').send(result);
 }
 
+function skillContext(req: import('fastify').FastifyRequest) {
+  const channel = takePlatformCapabilityScope(req);
+  if (!channel) {
+    const tab = authenticatedPlatformTab(req.headers.authorization, getSession);
+    return tab ? { userId: tab.created_by_user_id!, projectId: tab.project_id } : undefined;
+  }
+  if (!channel.contextTabId) return { userId: channel.userId };
+  const tab = getSession(channel.contextTabId);
+  if (tab?.created_by_user_id === channel.userId && agentDocsAllowed(tab))
+    return { userId: channel.userId, projectId: tab.project_id };
+}
+
 export const skillsRoutes: FastifyPluginAsync = async (app) => {
   app.get<{ Querystring: { file?: string } }>('/integrations/agent-docs', async (req, reply) => {
     if (!requirePermission(req, reply, 'agent_api')) return;
@@ -550,17 +564,17 @@ export const skillsRoutes: FastifyPluginAsync = async (app) => {
   });
 
   app.get('/skills/tab', async (req, reply) => {
-    const session = authenticatedPlatformTab(req.headers.authorization, getSession);
-    if (!session) return reply.code(401).send({ error: '标签页凭据无效' });
+    const context = skillContext(req);
+    if (!context) return reply.code(401).send({ error: 'Skill 会话身份无效' });
     reply.header('Cache-Control', 'private, no-store');
-    return { skills: await listPlatformSkills(session.created_by_user_id!, session.project_id) };
+    return { skills: await listPlatformSkills(context.userId, context.projectId) };
   });
 
   app.get<{ Params: { source: string; id: string }; Querystring: { file?: string; download?: string; project_id?: string } }>(
     '/skills/tab/:source/:id', async (req, reply) => {
-      const session = authenticatedPlatformTab(req.headers.authorization, getSession);
-      if (!session) return reply.code(401).send({ error: '标签页凭据无效' });
-      const userId = session.created_by_user_id!;
+      const context = skillContext(req);
+      if (!context) return reply.code(401).send({ error: 'Skill 会话身份无效' });
+      const userId = context.userId;
       const { project_id } = req.query;
       if (project_id !== undefined) {
         if (req.params.source !== 'project' || !tabId.safeParse(project_id).success) {
@@ -568,7 +582,7 @@ export const skillsRoutes: FastifyPluginAsync = async (app) => {
         }
         if (!userProjectIds(userId).has(project_id)) return reply.code(404).send({ error: '找不到项目' });
       }
-      return sendPlatformSkill(reply, userId, req.params, req.query, { projectId: project_id ?? session.project_id });
+      return sendPlatformSkill(reply, userId, req.params, req.query, { projectId: project_id ?? context.projectId });
     },
   );
 

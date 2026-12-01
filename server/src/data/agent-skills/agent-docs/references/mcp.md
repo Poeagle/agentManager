@@ -2,6 +2,8 @@
 
 受管标签页自动连接平台 MCP。从运行时工具表按动作和参数直接调用。工具使用标签页身份，服务端按实际操作复核用户、项目和目标权限。以下示例把 `agents.list` 写作工具名 `agents` 加参数 `{"action":"list"}`。工具或动作不可用时按 [agent-docs](../SKILL.md) 使用对应备用命令或查找其他已发布的 API。
 
+网页平台 AI 和绑定的外部消息渠道提供相同的工具名与动作。渠道用 `agents.whoami` 确认当前消息对话，`history` 默认回查该对话。需要活动标签页上下文时，先用 `agents.list`，然后在请求中显式带上该用户自己的 `context_tab_id`。例如 `{"action":"inbox","context_tab_id":"目标标签页ID"}`。需要在该上下文查询写回执时，沿用同一个 `context_tab_id` 和原始 `request_id`。受管标签页的 MCP 和备用命令自动使用所在标签页身份。
+
 | Tool | First call | Next call |
 |---|---|---|
 | `agents` | `{"action":"list"}` finds accessible tabs. | `read` with the returned `tab_id` checks progress. |
