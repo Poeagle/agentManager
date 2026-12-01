@@ -34,6 +34,7 @@ import { setEditorDirty } from '../lib/unsaved-files';
 import { droppedFiles, isFileDrag, MAX_FILE_UPLOAD_BYTES, MAX_FILE_UPLOAD_MB, safeUploadPath, type FileUploadRequest } from '../lib/file-upload';
 import { compareFileEntries, type FileSort } from '../lib/file-sort';
 import { isWithinExplorerRoot, normalizeExplorerPath } from '../lib/explorer-path';
+import { copyConversationText } from '../lib/conversation-clipboard';
 
 const UploadDirectoryPreview = lazy(() => import('./ConversationFilePreview').then(module=>({default:module.ConversationFilePreview})));
 const MarkdownVisualEditor = lazy(() => import('./MarkdownVisualEditor').then((module) => ({ default: module.MarkdownVisualEditor })));
@@ -605,6 +606,27 @@ function TreeItem({
         />
       ))}
     </>
+  );
+}
+
+function FilePreviewCopyButton({ content, partial }: { content: string; partial: boolean }) {
+  const [result, setResult] = useState('');
+  const label = partial ? '复制预览文本' : '复制文本';
+
+  async function copy() {
+    try {
+      await copyConversationText(content);
+      setResult('已复制');
+    } catch {
+      setResult('复制失败');
+    }
+  }
+
+  return (
+    <button type="button" onClick={copy} title={label} className="flex items-center gap-1 whitespace-nowrap rounded px-2 py-0.5 text-xs hover:opacity-75">
+      <CopyIcon className="h-3 w-3" aria-hidden="true" />
+      <span aria-live="polite">{result || label}</span>
+    </button>
   );
 }
 
@@ -1970,23 +1992,30 @@ export function FileExplorer({ rootPath, projectId, instanceId, active = true, r
         {!compareState && activeTab && (
           <>
             <div
-              className="flex items-center justify-between px-4 py-1.5 text-xs shrink-0"
+              className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 px-4 py-1.5 text-xs"
               style={{
                 borderBottom: '1px solid var(--border)',
                 color: 'var(--text-secondary)',
                 background: 'var(--bg-secondary)',
               }}
             >
-              <div className="flex items-center gap-2 truncate">
+              <div className="flex min-w-0 flex-1 basis-40 items-center gap-2 truncate">
                 <span className="truncate">{activeTab.path}</span>
                 {localLine && <span className="shrink-0 font-medium" style={{color:'var(--accent)'}}>第 {linkPosition?.line} 行</span>}
                 {lineWindow && <span className="shrink-0" title="本次加载的原文件行范围">预览 {lineWindow.firstLine}–{lineWindow.lastLine} 行</span>}
               </div>
-              <div className="flex items-center gap-2 shrink-0 ml-2">
+              <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-1">
                 {saveMessage && (
                   <span style={{ color: saveMessage === 'Saved' ? 'var(--success)' : 'var(--error)' }}>
                     {saveMessage}
                   </span>
+                )}
+                {readOnly && activePreviewType === 'text' && (
+                  <FilePreviewCopyButton
+                    key={`${activeTab.path}:${activeTab.previewRevision ?? 0}:${lineWindow?.targetLine ?? ''}`}
+                    content={activeTab.content}
+                    partial={!!lineWindow}
+                  />
                 )}
                 {(readOnly || activePreviewType !== 'text') && (
                   <span className="text-[10px] px-1.5 py-0.5 rounded" style={{ background: 'var(--bg-tertiary)', color: 'var(--text-secondary)' }}>

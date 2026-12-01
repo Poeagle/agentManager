@@ -3,7 +3,7 @@ import {createRequire} from 'node:module';
 import {mkdirSync,writeFileSync,readFileSync} from 'node:fs';
 import {join} from 'node:path';
 const require=createRequire(import.meta.url),Database=require('../server/node_modules/better-sqlite3');
-test('directory links open a navigable readonly tree with file previews and retain state when docked',async({page},info)=>{
+test('directory links open a navigable readonly tree with file previews and retain state when docked',async({page,context},info)=>{
  const root=join(process.cwd(),'.test-data/e2e'),directory=join(root,'directory-preview-project'),docs=join(directory,'docs'),native='019ff001-4141-7414-8414-414141414142';
  mkdirSync(join(docs,'nested'),{recursive:true});mkdirSync(join(docs,'empty'));mkdirSync(join(docs,'reports.md'));writeFileSync(join(docs,'nested','README.md'),'# 从目录打开的文档\n\n目录树中的文件可以直接预览。');writeFileSync(join(docs,'index.html'),'<!doctype html><html><body><h1>目录内网页</h1></body></html>');
  writeFileSync(join(docs,'source.ts'),Array.from({length:180},(_,i)=>'export const line'+(i+1)+' = '+(i+1)+';').join('\n'));
@@ -35,6 +35,7 @@ test('directory links open a navigable readonly tree with file previews and reta
  await page.request.put('/api/settings',{data:{settings:{statusline_prompted:'true',app_theme:'light'}}});await page.request.put('/api/user-state/app',{data:{value:{projectTabs:[{projectId:project.id,projectName:project.name}],activeTab:`project-${project.id}`}}});await page.request.put(`/api/user-state/${encodeURIComponent(`project:${project.id}`)}`,{data:{value:{terminalInstances:[{id:session.id,label:'目录预览'}],activeTerminalId:session.id,explorerInstances:[],hiddenSessionIds:[]}}});
  const readDirectories:string[]=[];page.on('request',request=>{const url=new URL(request.url());if(url.pathname==='/api/files/read'&&[docs,join(docs,'nested')].includes(url.searchParams.get('path')||''))readDirectories.push(url.toString());});
  try{
+  await context.grantPermissions(['clipboard-read','clipboard-write']);
   await page.addInitScript(()=>Object.defineProperty(window,'showSaveFilePicker',{value:undefined,configurable:true}));
   await page.setViewportSize({width:1600,height:950});await page.goto('/');await page.getByRole('link',{name:'浏览目录',exact:true}).click();const modal=page.getByRole('dialog',{name:'目录预览 · docs'});await expect(modal).toBeVisible();await modal.getByRole('button',{name:'nested',exact:true}).click();await modal.getByRole('button',{name:'README.md',exact:true}).click();await expect(modal.getByRole('heading',{name:'从目录打开的文档'})).toBeVisible();expect(readDirectories).toEqual([]);await expect(modal.getByRole('button',{name:'上传文件',exact:true})).toHaveCount(0);
   const downloadEvent=page.waitForEvent('download');await modal.getByRole('button',{name:'下载原文件',exact:true}).click();const download=await downloadEvent;expect(download.suggestedFilename()).toBe('README.md');expect(readFileSync((await download.path())!)).toEqual(readFileSync(join(docs,'nested','README.md')));
@@ -70,6 +71,14 @@ test('directory links open a navigable readonly tree with file previews and reta
   expect(density.visible).toBeGreaterThanOrEqual(density.capacity-2);
   expect(density.offset).toBeLessThan(1);
 
+  await page.setViewportSize({width:390,height:850});
+  const copySource=source.getByRole('button',{name:'复制文本',exact:true});
+  await expect(copySource).toBeInViewport({ratio:1});
+  await copySource.press('Enter');
+  await expect(source.getByRole('button',{name:'已复制',exact:true})).toBeVisible();
+  expect(await page.evaluate(()=>navigator.clipboard.readText())).toBe(readFileSync(join(docs,'source.ts'),'utf8'));
+  await page.setViewportSize({width:1600,height:950});
+
   await source.getByRole('button',{name:'显示到侧边'}).click();
   const dockedSource=page.getByRole('complementary',{name:'文件预览 · source.ts'});
   await page.getByRole('link',{name:'第二个源码位置'}).click();
@@ -84,6 +93,9 @@ test('directory links open a navigable readonly tree with file previews and reta
   await expect(logTarget).toBeInViewport();
   await expect(log.locator('.cm-lineNumbers .cm-activeLineGutter')).toHaveText('1500');
   await expect(logTarget).toHaveCSS('font-weight','700');
+  await log.getByRole('button',{name:'复制预览文本',exact:true}).click();
+  await expect(log.getByRole('button',{name:'已复制',exact:true})).toBeVisible();
+  expect(await page.evaluate(()=>navigator.clipboard.readText())).toBe(logLines.slice(499,2500).join('\n'));
   await log.getByText('日志记录 1501',{exact:true}).click();
   await expect(logTarget).toHaveText('日志记录 1500');
   await log.getByRole('button',{name:'显示到侧边'}).click();
@@ -93,6 +105,11 @@ test('directory links open a navigable readonly tree with file previews and reta
   await expect(dockedLog.locator('.cm-line.cm-linkedLine')).toHaveText('日志记录 4200');
   await expect(dockedLog.locator('.cm-line.cm-linkedLine')).toBeInViewport();
   await expect(dockedLog.locator('.cm-lineNumbers .cm-activeLineGutter')).toHaveText('4200');
+  // Exercise the plain HTTP copy path while keeping the test's clipboard read available.
+  await page.evaluate(()=>Object.defineProperty(window,'isSecureContext',{value:false,configurable:true}));
+  await dockedLog.getByRole('button',{name:'复制预览文本',exact:true}).click();
+  await expect(dockedLog.getByRole('button',{name:'已复制',exact:true})).toBeVisible();
+  expect(await page.evaluate(()=>navigator.clipboard.readText())).toBe(logLines.slice(3199).join('\n'));
   await dockedLog.getByRole('button',{name:'关闭文件预览 · server.log'}).click();
   await page.setViewportSize({width:860,height:850});
   const unavailablePath=page.getByText('./runtime/libExample.so',{exact:true});
