@@ -1,7 +1,9 @@
 import {automaticConversationContext} from '../lib/conversation-context';
-import {memo,useEffect,useId,useMemo,useRef,useState,type RefObject} from 'react';
-import {ChevronUp} from 'lucide-react';
+import {memo,useEffect,useId,useMemo,useRef,useState,type RefObject,type ReactNode} from 'react';
+import {ChevronUp,ExternalLink,FolderOpen,ListTree,LocateFixed,Search,X} from 'lucide-react';
 import {parseConversationInput} from '../lib/conversation-attachments';
+import {parseBriefContext} from '../lib/conversation-brief-context';
+import {formatConversationTimestamp} from '../lib/conversation-timing';
 import type {ConversationMessage} from '../lib/api';
 
 const DEFAULT_WIDTH=784;
@@ -98,6 +100,214 @@ export function conversationOutline(messages:ConversationMessage[]):Conversation
   return items;
 }
 
+function conversationNode(area: HTMLElement | null, id: string) {
+  return [...(area?.querySelectorAll<HTMLElement>('[data-chat-message-id]') ?? [])]
+    .find(node => node.dataset.chatMessageId === id) ?? null;
+}
+
+function jumpToConversationNode(area: HTMLElement | null, node: HTMLElement | null, onNavigate: () => void) {
+  if (!area || !node) return;
+  onNavigate();
+  for (let parent = node.parentElement; parent && parent !== area; parent = parent.parentElement)
+    if (parent instanceof HTMLDetailsElement) parent.open = true;
+  const top = area.scrollTop + node.getBoundingClientRect().top - area.getBoundingClientRect().top - 20;
+  const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  area.scrollTo({ top: Math.max(0, top), behavior: reducedMotion ? 'auto' : 'smooth' });
+}
+
+type ReadingPanel = 'search' | 'artifacts' | 'outline';
+const readingPanels = {
+  search: { name: '搜索对话', action: '搜索对话', icon: Search },
+  artifacts: { name: '交付物索引', action: '交付物索引', icon: FolderOpen },
+  outline: { name: '章节目录', action: '固定章节目录', icon: ListTree },
+} as const;
+const searchBatchPages = 5;
+const searchResultsPerPage = 40;
+
+function searchConversation(messages: ConversationMessage[], query: string) {
+  if (!query) return [];
+  const needle = query.toLowerCase();
+  return messages.flatMap(message => {
+    if (message.queued || automaticConversationContext(message.text) || message.presentation) return [];
+    const body = message.role === 'user'
+      ? parseConversationInput(message.text).text.slice(parseBriefContext(message.text)?.prefixLength ?? 0)
+      : message.content_blocks?.filter(block => block.type === 'text').map(block => block.text).join('\n') || message.text;
+    const index = body.toLowerCase().indexOf(needle);
+    if (index < 0) return [];
+    const start = Math.max(0, index - 38), end = Math.min(body.length, index + query.length + 72);
+    const preview = `${start ? '…' : ''}${body.slice(start, end).replace(/\s+/g, ' ')}${end < body.length ? '…' : ''}`;
+    return [{ id: message.id, role: message.role, timestamp: message.timestamp, preview }];
+  }).reverse();
+}
+
+type Artifact = { key: string; name: string; detail: string; node: HTMLElement; disabled: boolean };
+
+function conversationArtifacts(area: HTMLElement) {
+  const artifacts = new Map<string, Artifact>();
+  const nodes = area.querySelectorAll<HTMLElement>('article.assistant[data-chat-message-id] [data-chat-artifact]');
+  for (const node of nodes) {
+    const value = node.dataset.chatArtifact!;
+    const messageId = node.closest<HTMLElement>('[data-chat-message-id]')!.dataset.chatMessageId;
+    const key = value ? `file:${value}` : `diagram:${messageId}:${artifacts.size}`;
+    if (artifacts.has(key)) continue;
+    artifacts.set(key, { key, name: node.dataset.chatArtifactName || value, detail: value, node, disabled: node instanceof HTMLButtonElement && node.disabled });
+  }
+  return [...artifacts.values()].reverse();
+}
+
+export function ConversationReadingWorkspace({ enabled, active, messages, scroll, hasMore, loadingOlder, onLoadOlder, onNavigate, context, children }: {
+  enabled: boolean; active: boolean; messages: ConversationMessage[]; scroll: RefObject<HTMLDivElement | null>;
+  hasMore: boolean; loadingOlder: boolean; onLoadOlder: () => Promise<boolean | undefined>; onNavigate: () => void;
+  context?: ReactNode; children: ReactNode;
+}) {
+  const [panel, setPanel] = useState<ReadingPanel | null>(null);
+  const [draft, setDraft] = useState('');
+  const [query, setQuery] = useState('');
+  const [remaining, setRemaining] = useState(0);
+  const [limit, setLimit] = useState(searchResultsPerPage);
+  const [scopeRevision, refreshScope] = useState(0);
+  const [artifacts, setArtifacts] = useState<Artifact[]>([]);
+  const controls = useRef<HTMLDivElement>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
+  const load = useRef(onLoadOlder);
+  load.current = onLoadOlder;
+  const panelId = useId();
+
+  const results = useMemo(() => panel === 'search' ? searchConversation(messages, query) : [], [messages, panel, query]);
+  const outline = useMemo(() => panel === 'outline' ? conversationOutline(messages) : [], [messages, panel]);
+
+  useEffect(() => {
+    if (!enabled || !active || panel !== 'search' || !query || !remaining || loadingOlder || !hasMore) return;
+    const frame = requestAnimationFrame(() => {
+      setRemaining(value => value - 1);
+      void load.current().then(loaded => { if (!loaded) setRemaining(0); });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [enabled, active, panel, query, remaining, loadingOlder, hasMore]);
+
+  useEffect(() => {
+    if (panel === 'search' && active) searchInput.current?.focus();
+  }, [panel, active]);
+
+  useEffect(() => {
+    const area = scroll.current;
+    if (!enabled || !active || !area || (panel !== 'artifacts' && panel !== 'outline')) return;
+    let frame: number | undefined;
+    const update = () => {
+      frame = undefined;
+      if (panel === 'artifacts') {
+        const current = conversationArtifacts(area);
+        setArtifacts(previous => current.length === previous.length && current.every((item, i) =>
+          item.node === previous[i].node && item.key === previous[i].key && item.name === previous[i].name && item.disabled === previous[i].disabled) ? previous : current);
+      } else refreshScope(value => value + 1);
+    };
+    update();
+    const observer = new MutationObserver(() => { frame ??= requestAnimationFrame(update); });
+    observer.observe(area, { subtree: true, childList: true, characterData: true, attributeFilter: ['disabled', 'data-chat-artifact', 'data-chat-artifact-name'] });
+    // Renders may replace headings and references while a response streams.
+    return () => { observer.disconnect(); if (frame != null) cancelAnimationFrame(frame); };
+  }, [scroll, panel, enabled, active]);
+
+  const headings = useMemo(() => {
+    const byMessage = new Map<string, HTMLElement[]>();
+    if (panel === 'outline') for (const node of scroll.current?.querySelectorAll<HTMLElement>('[data-chat-heading]') ?? []) {
+      const id = node.closest<HTMLElement>('[data-chat-message-id]')?.dataset.chatMessageId;
+      if (!id) continue;
+      const group = byMessage.get(id) ?? [];
+      group.push(node);
+      byMessage.set(id, group);
+    }
+    return byMessage;
+  }, [scroll, panel, outline, scopeRevision]);
+
+  function jump(node: HTMLElement | null) {
+    if (!node?.isConnected) return;
+    const area = scroll.current;
+    area?.querySelector('[data-reading-focus]')?.removeAttribute('data-reading-focus');
+    node.dataset.readingFocus = 'true';
+    jumpToConversationNode(area, node, onNavigate);
+  }
+
+  function close() {
+    controls.current?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus();
+    setPanel(null);
+    setRemaining(0);
+  }
+
+  return <>
+    {(enabled || context) && <div className="conversation-reading-toolbar">
+      {enabled && <div ref={controls} className="conversation-reading-actions" role="group" aria-label="对话阅读工具">
+        {(Object.keys(readingPanels) as ReadingPanel[]).map(kind => {
+          const { action, icon: Icon } = readingPanels[kind];
+          return <button key={kind} type="button" aria-pressed={panel === kind} aria-controls={panel === kind ? panelId : undefined}
+            aria-label={action} title={action} onClick={() => {
+              setRemaining(0);
+              setPanel(value => value === kind ? null : kind);
+            }}><Icon size={14} aria-hidden="true" /></button>;
+        })}
+      </div>}
+      {context}
+    </div>}
+    <div className="conversation-reading-layout" data-panel={enabled && panel ? panel : undefined}>
+      <div className="conversation-reading-main">{children}</div>
+      {enabled && panel && <aside id={panelId} className="conversation-reading-panel" aria-label={readingPanels[panel].name}
+        onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); close(); } }}>
+        <header><h2>{readingPanels[panel].name}</h2><button type="button" onClick={close}
+          aria-label={`关闭${readingPanels[panel].name}`}><X size={15} aria-hidden="true" /></button></header>
+        {panel === 'search' && <>
+          <form role="search" onSubmit={event => {
+            event.preventDefault();
+            setQuery(draft.trim());
+            setLimit(searchResultsPerPage);
+            setRemaining(draft.trim() ? searchBatchPages : 0);
+          }}>
+            <input ref={searchInput} type="search" maxLength={160} aria-label="对话关键词" placeholder="输入关键词" value={draft} onChange={event => setDraft(event.target.value)} />
+            <button type="submit" disabled={!draft.trim()} aria-label="查找关键词" title="查找关键词"><Search size={14} aria-hidden="true" /></button>
+          </form>
+          {query && <p className="conversation-reading-status" role="status">
+            {remaining > 0 && hasMore ? '正在查找更早的对话…' : `找到 ${results.length} 条匹配`}
+          </p>}
+          <div className="conversation-reading-panel-list">
+            {results.slice(0, limit).map(result => <button type="button" key={result.id} className="conversation-reading-hit"
+              onClick={() => jump(conversationNode(scroll.current, result.id))}>
+              <span>{result.role === 'user' ? '你的消息' : 'Agent 回复'}{result.timestamp && <time>{formatConversationTimestamp(result.timestamp)}</time>}</span>
+              <strong>{result.preview}</strong>
+            </button>)}
+            {results.length > limit && <button type="button" className="conversation-reading-more" onClick={() => setLimit(value => value + searchResultsPerPage)}>显示更多匹配</button>}
+            {query && hasMore && remaining === 0 && <button type="button" className="conversation-reading-more"
+              disabled={loadingOlder} onClick={() => setRemaining(searchBatchPages)}>继续搜索更早对话</button>}
+          </div>
+        </>}
+        {panel === 'artifacts' && <div className="conversation-reading-panel-list">
+          {!artifacts.length && <p className="conversation-reading-status">当前对话还没有文件或图表。</p>}
+          {artifacts.map(item => <div className="conversation-reading-artifact" key={item.key}>
+            <button type="button" title={item.detail || '定位图表出处'}
+              aria-label={item.detail ? item.name : `定位 ${item.name}出处`} onClick={() => jump(item.node)}>
+              <LocateFixed size={13} aria-hidden="true" /><span>{item.name}</span>
+            </button>
+            <button type="button" aria-label={`打开 ${item.name}`} title={`打开 ${item.name}`}
+              disabled={item.disabled}
+              onClick={() => item.node.isConnected && item.node.click()}><ExternalLink size={13} aria-hidden="true" /></button>
+          </div>)}
+          {hasMore && <button type="button" className="conversation-reading-more" disabled={loadingOlder}
+            onClick={() => void load.current()}>{loadingOlder ? '正在读取…' : '加载更早对话的交付物'}</button>}
+        </div>}
+        {panel === 'outline' && <div className="conversation-reading-panel-list">
+          {hasMore && <button type="button" className="conversation-reading-more" disabled={loadingOlder}
+            onClick={() => void load.current()}>{loadingOlder ? '正在读取…' : '加载更早对话'}</button>}
+          {outline.map(item => <div className="conversation-reading-outline" key={item.id}>
+            <button type="button" title={item.prompt} onClick={() => jump(conversationNode(scroll.current, item.id))}>{item.prompt}</button>
+            {item.answers.flatMap(answer => headings.get(answer) ?? []).map(heading =>
+              <button key={heading.id} type="button" className="conversation-reading-heading"
+                style={{ paddingInlineStart: 8 + Math.min(Number(heading.dataset.chatHeading) - 1, 3) * 8 }}
+                title={heading.textContent} onClick={() => jump(heading)}>{heading.textContent}</button>)}
+          </div>)}
+        </div>}
+      </aside>}
+    </div>
+  </>;
+}
+
 export const ConversationNavigator=memo(function ConversationNavigator({messages,scroll,active,hasMore,loadingOlder,onLoadOlder,onNavigate}:{
   messages:ConversationMessage[];scroll:RefObject<HTMLDivElement|null>;active:boolean;hasMore:boolean;loadingOlder:boolean;onLoadOlder:()=>void;onNavigate:()=>void;
 }) {
@@ -108,7 +318,7 @@ export const ConversationNavigator=memo(function ConversationNavigator({messages
   const [current,setCurrent]=useState<string|null>(null);
   const [preview,setPreview]=useState<{id:string;top:number;headings:Array<{id:string;text:string;level:number}>}|null>(null);
   const nav=useRef<HTMLElement>(null);const ladder=useRef<HTMLDivElement>(null);const hovering=useRef(false);const previewId=useId();
-  function target(id:string) {return [...(scroll.current?.querySelectorAll<HTMLElement>('[data-chat-message-id]')||[])].find(node=>node.dataset.chatMessageId===id)||null;}
+  function target(id:string) {return conversationNode(scroll.current,id);}
   useEffect(()=>{
     const area=scroll.current;if(!active||!area)return;
     let frame:number|null=null;
@@ -136,10 +346,7 @@ export const ConversationNavigator=memo(function ConversationNavigator({messages
     setPreview({id:item.id,top:Math.max((area?.top||0)-(bounds?.top||0)+8,Math.min(top,(area?.bottom||innerHeight)-(bounds?.top||0)-height-8)),headings});
   }
   function jump(node:HTMLElement|null) {
-    const area=scroll.current;if(!node||!area)return;onNavigate();
-    for(let parent=node.parentElement;parent&&parent!==area;parent=parent.parentElement)if(parent instanceof HTMLDetailsElement)parent.open=true;
-    const reduce=window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    area.scrollTo({top:Math.max(0,area.scrollTop+node.getBoundingClientRect().top-area.getBoundingClientRect().top-20),behavior:reduce?'auto':'smooth'});
+    jumpToConversationNode(scroll.current, node, onNavigate);
     setPreview(null);
   }
   const item=items.find(entry=>entry.id===preview?.id);

@@ -12,11 +12,18 @@ test('directory links open a navigable readonly tree with file previews and reta
   ...Array.from({length:35},(_,row)=>columns.map(col=>`${col}记录 ${row+1}`).join(' | '))].join('\n');
  const code=Array.from({length:55},(_,i)=>`const result${i+1} = '${'very-long-value-'.repeat(12)}';`).join('\n');
  const content=[
+  '## 验收资料',
   '[浏览目录](docs/) · [空目录](docs/empty/) · [带扩展名的目录](docs/reports.md/) · [第一个源码位置](docs/source.ts:105:8) · [第二个源码位置](docs/source.ts#L150)',
+  '### 数据表',
   table,
+  '### 流程图',
+  '```mermaid\nflowchart TD\nA[提交] --> B[验收]\n```',
   '```ts\n'+code+'\n```',
  ].join('\n\n');
- const logs=join(root,'home/.codex/sessions');mkdirSync(logs,{recursive:true});const record=(type:string,payload:unknown)=>JSON.stringify({timestamp:new Date().toISOString(),type,payload})+'\n';writeFileSync(join(logs,`rollout-${native}.jsonl`),record('event_msg',{type:'user_message',message:'浏览目录'})+record('event_msg',{type:'task_complete',last_agent_message:content}));
+ const logs=join(root,'home/.codex/sessions');mkdirSync(logs,{recursive:true});const record=(type:string,payload:unknown)=>JSON.stringify({timestamp:new Date().toISOString(),type,payload})+'\n';const olderHistory=Array.from({length:48},(_,i)=>
+  record('event_msg',{type:'user_message',message:`历史问题 ${i+1}`})+
+  record('event_msg',{type:'task_complete',last_agent_message:i===0?'隔离的历史检索词早期验收':'历史回复 '+(i+1)})).join('');
+ writeFileSync(join(logs,`rollout-${native}.jsonl`),olderHistory+record('event_msg',{type:'user_message',message:'浏览目录'})+record('event_msg',{type:'task_complete',last_agent_message:content}));
  const auth=await(await page.request.get('/api/auth/status')).json();expect((await page.request.post(auth.needsSetup?'/api/auth/setup':'/api/auth/login',{data:{username:'e2e-admin',password:'test-password'}})).ok()).toBeTruthy();
  const {project}=await(await page.request.post('/api/projects',{data:{name:'目录预览验证',path:directory}})).json();const {session}=await(await page.request.post('/api/sessions',{data:{project_id:project.id,project_path:directory,mode:'terminal'}})).json();
  const db=new Database(join(root,'agentmanager.db'));try{db.prepare('UPDATE sessions SET cli_type=?,codex_session_id=? WHERE id=?').run('codex',native,session.id);}finally{db.close();}
@@ -96,6 +103,36 @@ test('directory links open a navigable readonly tree with file previews and reta
   await expect(page.getByRole('button',{name:'代码自动换行'})).toHaveAttribute('aria-pressed','true');
   const feed=page.getByRole('region',{name:'会话对话'}).locator('.session-chat-scroll');
   expect(await feed.evaluate(node=>node.scrollWidth<=node.clientWidth)).toBe(true);
+
+  await page.setViewportSize({width:1600,height:950});
+  await expect(feed.getByText('隔离的历史检索词早期验收',{exact:true})).toHaveCount(0);
+  await page.getByRole('button',{name:'搜索对话',exact:true}).click();
+  const searchPanel=page.getByRole('complementary',{name:'搜索对话'});
+  const query=searchPanel.getByRole('searchbox');
+  await query.fill('历史检索词');
+  await query.press('Enter');
+  await searchPanel.getByRole('button',{name:/早期验收/}).click();
+  await expect(feed.getByText('隔离的历史检索词早期验收',{exact:true})).toBeInViewport();
+
+  await page.getByRole('button',{name:'交付物索引',exact:true}).click();
+  const index=page.getByRole('complementary',{name:'交付物索引'});
+  await expect(index.getByRole('button',{name:'source.ts',exact:true})).toHaveCount(1);
+  await index.getByRole('button',{name:'定位 Mermaid 图表出处'}).click();
+  const diagram=feed.getByRole('button',{name:'放大 Mermaid 图表'});
+  await expect(diagram).toBeInViewport();
+  await index.getByRole('button',{name:'打开 Mermaid 图表'}).click();
+  const chart=page.getByRole('dialog',{name:'图片预览 · Mermaid 图表'});
+  await expect(chart).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(chart).toBeHidden();
+
+  await page.getByRole('button',{name:'固定章节目录',exact:true}).click();
+  const outline=page.getByRole('complementary',{name:'章节目录'});
+  await outline.getByRole('button',{name:'数据表',exact:true}).click();
+  await expect(feed.getByRole('heading',{name:'数据表'})).toBeInViewport();
+  await outline.getByRole('button',{name:'验收资料',exact:true}).click();
+  await expect(feed.getByRole('heading',{name:'验收资料'})).toBeInViewport();
+  await expect(outline).toBeVisible();
 
 
  }finally{await page.request.delete(`/api/sessions/${session.id}`).catch(()=>{});}

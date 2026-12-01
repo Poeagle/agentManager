@@ -269,16 +269,14 @@
 /* Shared reading width for the transcript, composer and side handles. */
 .session-chat {container-type:inline-size;}
 .session-chat-reading {position:relative;display:flex;flex-direction:column;flex:1;min-height:0;}
-.session-chat-reading:has(.session-chat-context-panel) {padding-top:30px;}
 .session-chat-knowledge-changes {display:grid;justify-items:start;gap:6px;margin:0 0 12px;}
 .session-chat-knowledge-changes .conversation-card-trigger {width:fit-content;max-width:100%;border-color:transparent;background:transparent;padding-inline:6px;}
 .session-chat-knowledge-changes .conversation-card-trigger:hover {background:var(--bg-secondary);}
 .session-chat-knowledge-changes .conversation-card-trigger>span {flex-shrink:0;}
 .session-chat-knowledge-changes .conversation-card-trigger>strong {font-weight:500;color:var(--text-primary);}
 .session-chat-context-panel {
-  position:absolute;
-  top:3px;
-  right:16px;
+  position:relative;
+  margin-inline-start:auto;
   z-index:7;
   color:var(--text-secondary);
   font-size:12px;
@@ -342,6 +340,83 @@
 .conversation-nav-headings {border-top:1px solid var(--border);margin-top:8px;padding-top:6px;max-height:120px;overflow-y:auto;}
 .conversation-nav-headings>button {display:block;width:100%;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;color:var(--text-secondary);padding-top:3px;padding-bottom:3px;border-radius:3px;}
 .conversation-nav-headings>button:hover {color:var(--accent);background:var(--bg-secondary);}
+
+/* Conversation search, artifact references and the persistent outline. */
+.conversation-reading-toolbar {
+  display:flex;
+  flex:none;
+  align-items:center;
+  justify-content:flex-end;
+  gap:8px;
+  padding:3px 16px;
+}
+.conversation-reading-actions {display:flex;gap:3px;}
+.conversation-reading-actions button,.conversation-reading-panel header button,.conversation-reading-artifact button:last-child,
+.conversation-reading-panel form button {
+  display:grid;
+  place-items:center;
+  width:26px;
+  height:24px;
+  flex:none;
+  border-radius:5px;
+  color:var(--text-secondary);
+}
+.conversation-reading-actions button[aria-pressed=true],.conversation-reading-actions button:hover,
+.conversation-reading-panel button:hover {background:var(--bg-tertiary);color:var(--text-primary);}
+.conversation-reading-actions button[aria-pressed=true] {color:var(--accent);}
+.conversation-reading-actions button:focus-visible,.conversation-reading-panel button:focus-visible,
+.conversation-reading-panel input:focus-visible {outline:2px solid var(--accent);outline-offset:-2px;}
+.conversation-reading-panel button:disabled {opacity:.45;}
+.conversation-reading-layout {display:flex;flex:1;min-height:0;min-width:0;}
+.conversation-reading-main {position:relative;display:flex;flex-direction:column;flex:1;min-width:0;min-height:0;container-type:inline-size;}
+.conversation-reading-layout[data-panel] .conversation-width-handle,
+.conversation-reading-layout[data-panel] .conversation-navigator {display:none;}
+.conversation-reading-panel {
+  display:flex;
+  flex-direction:column;
+  width:min(290px,39%);
+  flex:none;
+  min-width:0;
+  border-inline-start:1px solid var(--border);
+  background:var(--bg-secondary);
+  font-size:12px;
+}
+.conversation-reading-panel header {display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;}
+.conversation-reading-panel h2 {font-weight:600;}
+.conversation-reading-panel form {
+  display:flex;
+  align-items:center;
+  gap:3px;
+  margin:0 10px 6px;
+  border:1px solid var(--border);
+  border-radius:6px;
+  background:var(--bg-primary);
+}
+.conversation-reading-panel input {flex:1;min-width:0;padding:5px 8px;outline:0;border-radius:5px;}
+.conversation-reading-status {padding:4px 10px 6px;color:var(--text-secondary);}
+.conversation-reading-panel-list {min-height:0;overflow:auto;overscroll-behavior:contain;padding:2px 7px 8px;}
+.conversation-reading-panel-list button {border-radius:5px;}
+.conversation-reading-hit,.conversation-reading-outline button {
+  display:block;
+  width:100%;
+  padding:6px 8px;
+  text-align:start;
+  overflow-wrap:anywhere;
+}
+.conversation-reading-hit>span {display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:2px 6px;color:var(--text-secondary);font-size:10px;}
+.conversation-reading-hit strong {font-weight:500;}
+.conversation-reading-more {margin:4px 0;padding:4px 8px;color:var(--accent);text-align:start;}
+.conversation-reading-artifact {display:flex;align-items:center;gap:4px;}
+.conversation-reading-artifact button:first-child {display:flex;align-items:center;gap:6px;min-width:0;flex:1;padding:5px 7px;text-align:start;}
+.conversation-reading-artifact button:first-child svg {flex:none;color:var(--text-secondary);}
+.conversation-reading-artifact button:first-child span {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.conversation-reading-outline {margin-bottom:4px;}
+.conversation-reading-outline>button:first-child {font-weight:600;}
+.conversation-reading-outline .conversation-reading-heading {padding-block:3px;color:var(--text-secondary);}
+[data-reading-focus] {outline:2px solid color-mix(in srgb,var(--accent) 55%,transparent);outline-offset:3px;border-radius:4px;}
+@media (max-width: 759px) {
+  .conversation-reading-actions,.conversation-reading-panel,.conversation-reading-toolbar:not(:has(.session-chat-context-panel)) {display:none;}
+}
 
 /* Scoped renderer: document typography without changing explorer previews. */
 .session-chat-message .conversation-markdown {max-width:none;min-width:0;overflow-wrap:anywhere;}
@@ -434,7 +509,7 @@ a:focus-visible .conversation-file-reference {outline:2px solid var(--accent);ou
 }
 .conversation-code pre:focus-visible {outline:2px solid var(--accent);outline-offset:-2px;}
 .conversation-code pre code {font:inherit;white-space:inherit;}
-.conversation-code .conversation-code-wrap,.conversation-code .conversation-code-wrap code {white-space:pre-wrap;overflow-wrap:anywhere;}
+.conversation-code pre.conversation-code-wrap,.conversation-code .conversation-code-wrap code {white-space:pre-wrap;overflow-wrap:anywhere;}
 .conversation-code-expanded {margin:0;}
 .conversation-code-expanded pre {max-height:calc(100dvh - 110px);}
 .conversation-code .tok-keyword,.conversation-code .tok-operator {color:color-mix(in srgb,#9455d8 85%,var(--text-primary));}

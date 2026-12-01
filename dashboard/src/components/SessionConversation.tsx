@@ -106,6 +106,7 @@ import { ConversationMarkdown, MarkdownImage } from "./ConversationMarkdown";
 import {
   ConversationWidthHandles,
   ConversationNavigator,
+  ConversationReadingWorkspace,
 } from "./ConversationReadingTools";
 import { hasPermission, usePermissions } from "../lib/permissions";
 import {
@@ -1741,8 +1742,10 @@ export function SessionConversation({
     };
   }, [receiveUpdates, canRead, session.id, session.cli_type, agentNativeId(session), page?.native_id, ended]);
 
+  const loadingHistory = useRef(false);
   async function loadOlder() {
-    if (older) return;
+    if (loadingHistory.current) return;
+    loadingHistory.current = true;
     setOlder(true);
     const previousHeight = list.current?.scrollHeight || 0;
     const previousTop = list.current?.scrollTop || 0;
@@ -1767,9 +1770,11 @@ export function SessionConversation({
           list.current.scrollTop =
             previousTop + list.current.scrollHeight - previousHeight;
       });
+      return result.messages.length > 0 || !result.has_more;
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "历史加载失败");
     } finally {
+      loadingHistory.current = false;
       setOlder(false);
     }
   }
@@ -2699,13 +2704,24 @@ export function SessionConversation({
           onApply={changeDraft}
         />}
         <div className="session-chat-reading">
-          {active && canRead && contextEntries.length > 0 && <ConversationSessionContext
+          <ConversationReadingWorkspace
+            key={`${session.id}:${page?.native_id ?? agentNativeId(session)}`}
+            enabled={canRead && !notificationView}
+            active={active}
+            messages={displayed}
+            scroll={list}
+            hasMore={hasMore}
+            loadingOlder={older}
+            onLoadOlder={loadOlder}
+            onNavigate={navigate}
+            context={active && canRead && contextEntries.length > 0 && <ConversationSessionContext
             key={`${session.id}:${page?.native_id ?? agentNativeId(session)}:${page?.generation}`}
             entries={contextEntries}
             projectPath={projectPath}
             projectId={session.project_id}
             onNavigate={navigate}
           />}
+          >
           <div
             ref={list}
             className="session-chat-scroll"
@@ -2910,6 +2926,7 @@ export function SessionConversation({
               onNavigate={navigate}
             />
           )}
+          </ConversationReadingWorkspace>
         </div>
         {unread && (
           <button className="session-chat-new" onClick={scrollBottom}>

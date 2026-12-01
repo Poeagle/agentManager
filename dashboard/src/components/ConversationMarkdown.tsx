@@ -100,7 +100,7 @@ function FileReference({path,position,href,projectPath,projectId,label,title,onO
   </span>;
   const inProject=!!projectPath&&isWithinExplorerRoot(path,projectPath);
   const rootPath=inProject?projectPath:path.slice(0,path.lastIndexOf('/'))||'/';
-  return <a href={href||path} title={title?`${path}${suffix} · ${title}`:`${path}${suffix}`} onClick={event=>{
+  return <a href={href||path} data-chat-artifact={path} data-chat-artifact-name={name} title={title?`${path}${suffix} · ${title}`:`${path}${suffix}`} onClick={event=>{
     event.preventDefault();
     if(previewFile)previewFile({path,position,rootPath,projectId:inProject?projectId:null,name});
     else if(inProject)onOpenFile?.(path);
@@ -231,7 +231,7 @@ export function MarkdownImage({src,alt,root,projectId,projectScoped=false}:{src?
     return ()=>{controller.abort();if(objectUrl)URL.revokeObjectURL(objectUrl);};
   },[local,projectId,src,inProject]);
   const url=local?(preview?.path===local?preview.url:undefined):src && /^https?:\/\//i.test(src)?src:undefined;
-  return error?<span className="conversation-image-error">图片加载失败{alt?`：${alt}`:''}</span>:<button type="button" className="conversation-inline-image" aria-label={`预览图片 ${alt||'图片'}`} disabled={!url} onClick={event=>{event.preventDefault();event.stopPropagation();if(url)openPreview?.({src:url,name:alt||'图片'});}}><img src={url} alt={alt||'图片'} loading="lazy" onError={()=>setError(true)}/></button>;
+  return error?<span className="conversation-image-error">图片加载失败{alt?`：${alt}`:''}</span>:<button type="button" className="conversation-inline-image" data-chat-artifact={local??url} data-chat-artifact-name={alt||'图片'} aria-label={`预览图片 ${alt||'图片'}`} disabled={!url} onClick={event=>{event.preventDefault();event.stopPropagation();if(url)openPreview?.({src:url,name:alt||'图片'});}}><img src={url} alt={alt||'图片'} loading="lazy" onError={()=>setError(true)}/></button>;
 }
 
 export const ConversationMarkdown=memo(function ConversationMarkdown({content,messageId,streaming=false,projectPath,projectId,onOpenFile,onNavigate,footer,generatedImages}:{
