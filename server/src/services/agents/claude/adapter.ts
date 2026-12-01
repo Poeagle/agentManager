@@ -140,11 +140,13 @@ export const claudeAdapter: AgentDefinition = {
       await runtime.cancelQueued(clientId);
     },
     submit: async (context, text, clientId, attachments, options) => {
-      const { sessionPlatformTools, saveManagedKnowledgeContext } = await import('../session.js');
+      const { sessionPlatformTools, saveManagedKnowledgeContext, managedPlatformPrefix } = await import('../session.js');
       const platform = await sessionPlatformTools(context.session);
+      const nativeId = requireNative(context);
+      const prefix = managedPlatformPrefix(context.session.id, nativeId, platform.platformToolInstructions);
       if (options?.afterCurrentTurn) {
-        const runtime = (await import("./sdk-runtime.js")).claudeRuntime(requireNative(context));
-        runtime?.configurePlatformContext(undefined, platform.platformToolEnvironment, platform.platformSkillDirectories ?? [], platform.platformToolInstructions);
+        const runtime = (await import("./sdk-runtime.js")).claudeRuntime(nativeId);
+        runtime?.configurePlatformContext(undefined, platform.platformToolEnvironment, platform.platformSkillDirectories ?? [], platform.platformToolInstructions, undefined, prefix);
         if (runtime) saveManagedKnowledgeContext({ ...context, ...platform }, runtime.id);
         return runtime?.submit(text, clientId, attachments, undefined, true) ?? false;
       }
@@ -154,7 +156,7 @@ export const claudeAdapter: AgentDefinition = {
       if (!provider && !context.session.agent_environment_id)
         provider = (await import("./providers.js")).claudeNativeRuntimeProvider(context.environmentAccess);
       const runtime = (await import("./sdk-runtime.js")).ensureClaudeRuntime(
-        requireNative(context),
+        nativeId,
         context.projectPath!,
         undefined,
         provider
@@ -173,6 +175,7 @@ export const claudeAdapter: AgentDefinition = {
         platform.platformToolEnvironment,
         platform.platformSkillDirectories ?? [],
         platform.platformToolInstructions,
+        prefix,
       );
       saveManagedKnowledgeContext({ ...context, ...platform }, runtime.id);
       let userId=clientId && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(clientId) ? clientId : undefined;
@@ -283,7 +286,9 @@ export const claudeAdapter: AgentDefinition = {
     refreshPlatformKnowledge: async (context, update) => {
       const runtime = (await import("./sdk-runtime.js")).claudeRuntime(requireNative(context));
       if (!runtime) throw Error('Claude managed runtime is not connected');
-      runtime.configurePlatformContext(undefined, context.platformToolEnvironment, context.platformSkillDirectories, context.platformToolInstructions, update);
+      const { managedPlatformPrefix } = await import('../session.js');
+      const prefix = managedPlatformPrefix(context.session.id, runtime.id, context.platformToolInstructions);
+      runtime.configurePlatformContext(undefined, context.platformToolEnvironment, context.platformSkillDirectories, context.platformToolInstructions, update, prefix);
     },
     collaborationEnvironmentId: session => claudeEnvironmentId(session.agent_environment_id || 'anthropic'),
     collaborationOptions: claudeCollaborationOptions,
@@ -323,6 +328,7 @@ export const claudeAdapter: AgentDefinition = {
         context.platformToolEnvironment,
         context.platformSkillDirectories,
         context.platformToolInstructions,
+        (await import('../session.js')).managedPlatformPrefix(context.session.id, nativeId, context.platformToolInstructions),
       );
       const userId = !resume && task.trim() && initialClientId ? randomUUID() : undefined;
       if(selectedPreference)

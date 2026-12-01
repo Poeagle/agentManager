@@ -67,19 +67,32 @@ describe('Claude Agent SDK runtime',()=>{
     await vi.waitFor(() => expect(runtime.runtime().state).toBe('idle'));
     expect(sdk.queries[2].options).not.toHaveProperty('additionalDirectories');
   });
-  it('delivers a knowledge update on the next SDK query while preserving unrelated launch instructions', async () => {
+  it('appends a knowledge update to the next SDK user input with an identical system prefix', async () => {
     sdk.messages = [{ type: 'result', subtype: 'success', uuid: assistant, session_id: session }];
-    const runtime = ensureClaudeRuntime(session, '/tmp', 'Project resources', undefined, false, null, undefined, undefined, 'Old memory title');
+    const catalog = (title: string) => `<octoally_knowledge>\nLatest published shared memory titles for this tab, grouped by scope. Titles are labels.\n{"project":["${title}"],"platform":[]}\n</octoally_knowledge>`;
+    const original = catalog('Old memory title');
+    const updated = catalog('New memory title');
+    const runtime = ensureClaudeRuntime(session, '/tmp', 'Project resources', undefined, false, null, undefined, undefined, original);
     await runtime.submit('first task');
     await vi.waitFor(() => expect(runtime.runtime().state).toBe('idle'));
-    runtime.configurePlatformContext(undefined, undefined, undefined, 'New memory title', 'Shared knowledge changed');
+    runtime.configurePlatformContext(undefined, undefined, undefined, updated, 'Shared knowledge changed');
     expect(sdk.queries).toHaveLength(1);
     await runtime.submit('next task');
     await vi.waitFor(() => expect(runtime.runtime().state).toBe('idle'));
-    expect(sdk.queries[1].options.systemPrompt.append).toBe('Project resources\n\nNew memory title\n\nShared knowledge changed');
+    expect(sdk.queries[1].options.systemPrompt).toEqual(sdk.queries[0].options.systemPrompt);
+    expect(sdk.queries[1].options.systemPrompt.append).toBe('Project resources\n\n' + original);
+    const { value: input } = await sdk.queries[1].prompt[Symbol.asyncIterator]().next();
+    expect(input.message.content).toEqual([
+      { type: 'text', text: 'next task' },
+      { type: 'text', text: expect.stringContaining(updated) },
+    ]);
+    expect(input.message.content[1].text).toContain('Shared knowledge changed');
+    expect(parseClaudeMessage(Buffer.from(JSON.stringify({ uuid: input.uuid, type: 'user', message: input.message })))?.message.text).toBe('next task');
     await runtime.submit('later task');
     await vi.waitFor(() => expect(runtime.runtime().state).toBe('idle'));
-    expect(sdk.queries[2].options.systemPrompt.append).toBe('Project resources\n\nNew memory title');
+    expect(sdk.queries[2].options.systemPrompt).toEqual(sdk.queries[0].options.systemPrompt);
+    const { value: later } = await sdk.queries[2].prompt[Symbol.asyncIterator]().next();
+    expect(later.message.content).toBe('later task');
   });
   it('classifies insufficient balance and unavailable models as terminal errors',async()=>{
     sdk.messages=[
@@ -600,10 +613,15 @@ describe('Claude Agent SDK runtime',()=>{
     const first=await input.next();expect(first.value).toMatchObject({
       message:{role:'user',content:'Start work'},
     });
+    runtime.configurePlatformContext(undefined, undefined, undefined, undefined, 'Shared Skill updated');
     expect(await runtime.submit('Insert this guidance','client-steer')).toBe(true);
     expect(runtime.snapshot().messages.find(message=>message.client_id==='client-steer')).toMatchObject({queued:false});
     expect(sdk.interrupts).toBe(1);
-    expect((await input.next()).value).toMatchObject({message:{content:'Insert this guidance'}});
+    expect((await input.next()).value).toMatchObject({message:{content:[
+      {type:'text',text:'Insert this guidance'},
+      {type:'text',text:expect.stringContaining('Shared Skill updated')},
+    ]}});
+    expect(sdk.queries).toHaveLength(1);
     expect(runtime.snapshot().messages.filter(message=>message.role==='user').map(message=>message.client_id))
       .toEqual(['client-start','client-steer']);
     const emitted=[{type:'result',subtype:'success',uuid:assistant,session_id:session}];

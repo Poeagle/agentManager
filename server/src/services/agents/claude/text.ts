@@ -1,4 +1,21 @@
 import { isRecord, contentText, textCollector } from '../history-text.js';
+
+const knowledgeUpdate = /^<octoally_knowledge_update>\n[\s\S]+\n<\/octoally_knowledge_update>$/;
+
+export function withoutClaudeKnowledgeUpdate(content: unknown) {
+    if (Array.isArray(content) && content.length > 1) {
+        const last = content.at(-1);
+        if (isRecord(last) && last.type === 'text' && typeof last.text === 'string' && knowledgeUpdate.test(last.text)) {
+            return content.slice(0, -1);
+        }
+    }
+    return content;
+}
+
+export function claudeUserText(content: unknown) {
+    return contentText(withoutClaudeKnowledgeUpdate(content), 'text');
+}
+
 export function decodeClaudeText(entries: Iterable<unknown>, limit = 8000) {
     const { messages, append } = textCollector(limit);
     for (const entry of entries) {
@@ -8,7 +25,7 @@ export function decodeClaudeText(entries: Iterable<unknown>, limit = 8000) {
         if (entry.type === 'user' && m.role === 'user') {
             const origin = isRecord(entry.origin) ? entry.origin : null;
             if (!origin || !origin.kind || origin.kind === 'human')
-                append('user', 'user', contentText(m.content, 'text'), entry.timestamp);
+                append('user', 'user', claudeUserText(m.content), entry.timestamp);
         }
         if (entry.type === 'assistant' && m.role === 'assistant')
             append('assistant', m.stop_reason === 'end_turn' ? 'final' : 'commentary', contentText(m.content, 'text'), entry.timestamp);

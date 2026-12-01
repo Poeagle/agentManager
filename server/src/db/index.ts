@@ -8,7 +8,7 @@ import {migrateNotifications} from '../services/notification-schema.js';
 import {migrateSessionStatistics} from './session-statistics.js';
 
 let db: Database.Database;
-const SCHEMA_VERSION = 33;
+const SCHEMA_VERSION = 34;
 
 function tableColumns(table: string): Set<string> {
   const rows = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
@@ -153,7 +153,8 @@ function createCurrentSchema(): void {
     CREATE TABLE IF NOT EXISTS managed_knowledge_context (
       session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
       native_id TEXT NOT NULL,
-      notice TEXT NOT NULL
+      notice TEXT NOT NULL,
+      platform_prefix TEXT
     );
 
     CREATE TABLE IF NOT EXISTS tasks (
@@ -504,6 +505,7 @@ function runMigrations(): void {
 
   const migrate = db.transaction(() => {
     createCurrentSchema();
+    addColumn('managed_knowledge_context', 'platform_prefix', 'TEXT');
     addColumn('sessions', 'parent_session_id', 'TEXT');
     addColumn('session_record_deletions', 'archive_tab_id', 'TEXT');
     db.exec('CREATE INDEX IF NOT EXISTS idx_session_record_deletions_archive ON session_record_deletions(archive_tab_id,state) WHERE archive_tab_id IS NOT NULL');

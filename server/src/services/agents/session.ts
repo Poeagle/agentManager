@@ -4,7 +4,7 @@ import { agentContext, agentForSession } from './index.js';
 import { canUseSessionEnvironment } from './environment-access.js';
 import type { AgentSession, AgentContext, AgentRuntime } from './types.js';
 import { knowledgeStartupTitles, listKnowledge } from '../shared-knowledge.js';
-import { MEMORY_TITLE_NOTICE, SHARED_SKILL_NOTICE, sessionContextParts } from '../../shared/conversation-context.js';
+import { MEMORY_TITLE_NOTICE, SHARED_SKILL_NOTICE, platformKnowledgeNotices, sessionContextParts } from '../../shared/conversation-context.js';
 export function sessionAgentContext(session: AgentSession, options: Partial<AgentContext> = {}): AgentContext {
     let projectPath = session.project_path ?? null;
     if (!projectPath && session.project_id)
@@ -43,14 +43,25 @@ async function sharedMemory(projectId: string) {
 export function saveManagedKnowledgeContext(context: AgentContext, nativeId: string) {
     const { session, platformToolInstructions } = context;
     if (!session.id || !platformToolInstructions || agentForSession(session).launch.platformSkillDiscovery !== 'directories') return;
-    const notice = sessionContextParts(platformToolInstructions)
-        .filter(({ context }) => context.kind === 'memory_titles' || context.kind === 'shared_skill_catalog')
-        .map(part => part.text).join('\n\n');
+    const notice = platformKnowledgeNotices(platformToolInstructions);
     if (!notice) return;
+    const prefix = managedPlatformPrefix(session.id, nativeId, platformToolInstructions);
     getDb().prepare(`
-      INSERT INTO managed_knowledge_context (session_id, native_id, notice) VALUES (?, ?, ?)
-      ON CONFLICT (session_id) DO UPDATE SET native_id = excluded.native_id, notice = excluded.notice
-    `).run(session.id, nativeId, notice);
+      INSERT INTO managed_knowledge_context (session_id, native_id, notice, platform_prefix) VALUES (?, ?, ?, ?)
+      ON CONFLICT (session_id) DO UPDATE SET native_id = excluded.native_id, notice = excluded.notice,
+        platform_prefix = excluded.platform_prefix
+    `).run(session.id, nativeId, notice, prefix);
+}
+
+/** Legacy bindings already have the last public launch catalog. Preserve it when sealing their prefix. */
+export function managedPlatformPrefix(sessionId: string | undefined, nativeId: string, current: string | undefined) {
+    if (!sessionId || current === undefined) return current;
+    const row = getDb().prepare('SELECT notice, platform_prefix FROM managed_knowledge_context WHERE session_id = ? AND native_id = ?')
+      .get(sessionId, nativeId) as { notice: string; platform_prefix: string | null } | undefined;
+    if (!row) return current;
+    if (row.platform_prefix !== null) return row.platform_prefix;
+    const identity = sessionContextParts(current).find(part => part.context.kind === 'tab_identity')?.text;
+    return [identity, row.notice].filter(Boolean).join('\n\n');
 }
 
 export function managedKnowledgeContext(sessionId: string, nativeId: string | null) {

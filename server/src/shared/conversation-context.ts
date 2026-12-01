@@ -110,6 +110,12 @@ export function sessionContextParts(text: string): ContextPart[] {
   const parts = splitAutomaticContext(text);
   return parts.every(({ context }) => context.kind !== 'task_notice' && context.kind !== 'execution_notice') ? parts : [];
 }
+
+export function platformKnowledgeNotices(text: string) {
+  return sessionContextParts(text)
+    .filter(({ context }) => context.kind === 'memory_titles' || context.kind === 'shared_skill_catalog')
+    .map(part => part.text).join('\n\n');
+}
 function singleContext(text:string):AutomaticContext|null {
   const value=text.trim();
   if(/^<octoally_shared_resources>\n[\s\S]*\n<\/octoally_shared_resources>$/.test(value)) {

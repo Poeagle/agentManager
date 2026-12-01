@@ -30,6 +30,8 @@ import type {
 import type { AgentCompaction, AgentStreamSnapshot } from "../events.js";
 import type { ClaudeProviderRuntime } from "./providers.js";
 import { claudeErrorCode, isClaudeExecutionDiagnostic } from "./errors.js";
+import { withoutClaudeKnowledgeUpdate } from "./text.js";
+import { platformKnowledgeNotices } from "../../../shared/conversation-context.js";
 
 type Listener = (frame: AgentStreamSnapshot) => void;
 type Pending = {
@@ -207,6 +209,8 @@ class ClaudeRuntime {
   private providerAliases = new Set<string>();
   private resumeOnNextQuery: boolean;
   private provider: ClaudeProviderRuntime | null;
+  private systemPlatformInstructions?: string;
+  private sentKnowledge?: string;
   private knowledgeUpdate?: string;
 
   constructor(
@@ -219,19 +223,51 @@ class ClaudeRuntime {
     private platformToolEnvironment?: Record<string, string>,
     private skillDirectories?: string[],
     private platformInstructions?: string,
+    systemPlatformInstructions = platformInstructions,
   ) {
     this.model = preference?.model || undefined;
     this.resumeOnNextQuery = resume;
     this.provider = provider;
+    this.setPlatformPrefix(systemPlatformInstructions);
     this.rememberProviderAliases();
   }
 
-  configurePlatformContext(instructions?: string, environment?: Record<string, string>, skillDirectories?: string[], platformInstructions?: string, knowledgeUpdate?: string) {
+  configurePlatformContext(instructions?: string, environment?: Record<string, string>, skillDirectories?: string[],
+    platformInstructions?: string, knowledgeUpdate?: string, systemPlatformInstructions = platformInstructions) {
     if (instructions !== undefined) this.instructions = instructions;
     if (environment !== undefined) this.platformToolEnvironment = environment;
     if (skillDirectories !== undefined) this.skillDirectories = skillDirectories;
     if (platformInstructions !== undefined) this.platformInstructions = platformInstructions;
     if (knowledgeUpdate !== undefined) this.knowledgeUpdate = knowledgeUpdate;
+    this.setPlatformPrefix(systemPlatformInstructions);
+  }
+
+  private setPlatformPrefix(prefix?: string) {
+    if (prefix === undefined || this.systemPlatformInstructions !== undefined) return;
+    this.systemPlatformInstructions = prefix;
+    this.sentKnowledge = platformKnowledgeNotices(prefix);
+  }
+
+  private appendKnowledgeUpdate(input: SDKUserMessage) {
+    const catalog = platformKnowledgeNotices(this.platformInstructions ?? '');
+    const change = this.knowledgeUpdate;
+    if (catalog === this.sentKnowledge && !change) return;
+    const text = [
+      '<octoally_knowledge_update>',
+      'Platform knowledge update. This snapshot replaces the earlier shared memory and shared Skill catalogs. An absent shared Skill list means no shared Skills were selected.',
+      catalog,
+      change,
+      '</octoally_knowledge_update>',
+    ].filter(Boolean).join('\n');
+    const content = input.message.content;
+    input.message.content = [
+      ...(typeof content === 'string' ? [{ type: 'text' as const, text: content }] : content),
+      { type: 'text', text },
+    ];
+    return () => {
+      this.sentKnowledge = catalog;
+      if (this.knowledgeUpdate === change) this.knowledgeUpdate = undefined;
+    };
   }
 
   private rememberProviderAliases() {
@@ -387,7 +423,10 @@ class ClaudeRuntime {
       // next user message starts the continuation turn in that same session.
       let accepted = false;
       try {
-        this.input.push(await userMessage(pending, this.id));
+        const message = await userMessage(pending, this.id);
+        const sent = this.appendKnowledgeUpdate(message);
+        this.input.push(message);
+        sent?.();
         this.submitted.push(pending);
         accepted = true;
       } catch {
@@ -895,7 +934,7 @@ class ClaudeRuntime {
         this.publish();
         return;
       }
-      const nativeText = textContent(message.message.content);
+      const nativeText = textContent(withoutClaudeKnowledgeUpdate(message.message.content));
       const submitted = this.submitted.find(
         (item) => matchesSubmittedInput(item, message),
       ) ?? this.submitted.find((item, index) =>
@@ -1212,7 +1251,6 @@ class ClaudeRuntime {
       if (!pending.nativeUuid)
         pending.nativeUuid = randomUUID() as Pending["nativeUuid"];
       const currentInput = await userMessage(pending, sessionId, pending.priority);
-      input.push(currentInput);
       const resume = this.resumeOnNextQuery;
       const model = this.queryModel = this.model;
       const providerEnvironment = this.provider
@@ -1222,7 +1260,8 @@ class ClaudeRuntime {
           )
         : undefined;
       const platformMcp = agentDocsMcpConnection(this.platformToolEnvironment);
-      const instructions = [this.instructions, this.platformInstructions, this.knowledgeUpdate].filter(Boolean).join('\n\n');
+      this.setPlatformPrefix('');
+      const instructions = [this.instructions, this.systemPlatformInstructions].filter(Boolean).join('\n\n');
       const options: Options = {
         cwd: this.cwd,
         includePartialMessages: true,
@@ -1253,8 +1292,10 @@ class ClaudeRuntime {
         ...(resume ? { resume: this.id } : { sessionId: this.id }),
       };
       this.currentInputUuid = currentInput.uuid;
+      const sent = this.appendKnowledgeUpdate(currentInput);
+      input.push(currentInput);
       const conversation = query({ prompt: input, options });
-      this.knowledgeUpdate = undefined;
+      sent?.();
       this.resumeOnNextQuery = true;
       this.active = conversation;
       for await (const message of conversation) {
@@ -1495,14 +1536,15 @@ export function ensureClaudeRuntime(
   platformToolEnvironment?: Record<string, string>,
   skillDirectories?: string[],
   platformInstructions?: string,
+  systemPlatformInstructions = platformInstructions,
 ) {
   let runtime = runtimes.get(id);
   if (!runtime) {
-    runtime = new ClaudeRuntime(id, cwd, instructions, preference, resume, provider, platformToolEnvironment, skillDirectories, platformInstructions);
+    runtime = new ClaudeRuntime(id, cwd, instructions, preference, resume, provider, platformToolEnvironment, skillDirectories, platformInstructions, systemPlatformInstructions);
     runtimes.set(id, runtime);
   } else {
     runtime.configure(provider, preference);
-    runtime.configurePlatformContext(instructions, platformToolEnvironment, skillDirectories, platformInstructions);
+    runtime.configurePlatformContext(instructions, platformToolEnvironment, skillDirectories, platformInstructions, undefined, systemPlatformInstructions);
   }
   return runtime;
 }
