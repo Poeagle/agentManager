@@ -1,5 +1,5 @@
 import {fireEvent,render,screen,waitFor,within} from '@testing-library/react';
-import {describe,expect,it,vi} from 'vitest';
+import {beforeEach,describe,expect,it,vi} from 'vitest';
 import {ConversationMarkdown,conversationLocalPath,conversationFileLink} from '../src/components/ConversationMarkdown';
 import {ConversationImagePreviewRoot} from '../src/components/ConversationImagePreview';
 import * as apiModule from '../src/lib/api';
@@ -9,6 +9,11 @@ vi.mock('../src/components/FileExplorer',()=>({FileExplorer:({openFileRequest}:{
   <div data-testid="source-preview" data-line={openFileRequest.position?.line} data-column={openFileRequest.position?.column}>{openFileRequest.path}</div>}));
 const props={messageId:'message',projectId:'project',projectPath:'/work/project',onNavigate:()=>{}};
 describe('conversation Markdown',()=>{
+  beforeEach(()=>{
+    vi.spyOn(apiModule,'fetchJSON').mockImplementation(async url=>({
+      path:new URL(url,'http://test').searchParams.get('path'),type:'file'
+    }) as never);
+  });
   it('keeps consecutive image paragraphs inline as streamed content grows and settles',()=>{
     const first='说明。\n\n![第一张](https://example.com/one.png)';
     const view=render(<ConversationMarkdown {...props} streaming content={first}/>);
@@ -67,33 +72,51 @@ describe('conversation Markdown',()=>{
     view.rerender(code(next));
     expect(screen.queryByRole('dialog')).toBeNull();
   });
-  it('preserves authored link labels and compacts paths inside linked code without nested links',()=>{
+  it('preserves authored link labels and compacts paths inside linked code without nested links',async()=>{
     render(<ConversationMarkdown {...props} content={'[**验证**](src/main.ts#L25C4) · [`src/main.ts:17`](src/main.ts:17) · [`README.md`](https://example.com)'}/>);
-    const check=screen.getByRole('link',{name:'验证'});
+    const check=await screen.findByRole('link',{name:'验证'});
     expect(within(check).getByText('验证').tagName).toBe('STRONG');
     expect(check).toHaveTextContent('main.ts:25:4');
-    expect(screen.getByRole('link',{name:'main.ts:17'})).toBeVisible();
+    expect(await screen.findByRole('link',{name:'main.ts:17'})).toBeVisible();
     expect(screen.getByRole('link',{name:'README.md'})).toHaveAttribute('href','https://example.com');
     expect(document.querySelectorAll('a a')).toHaveLength(0);
   });
-  it('renders tables, task lists and file links while treating raw HTML as inert',()=>{
+  it('renders tables, task lists and file links while treating raw HTML as inert',async()=>{
     const onOpenFile=vi.fn();const view=render(<ConversationMarkdown {...props} onOpenFile={onOpenFile} content={'## 内容\n\n| 列名 | 数值 |\n| --- | --- |\n| 测试 | 42 |\n\n- [x] 完成\n- [ ] 待处理\n\n[说明](README.md)\n\n<script>window.bad=1</script>'}/>);
     expect(screen.getByRole('region',{name:'横向滚动表格'})).toContainElement(screen.getByRole('table'));
     expect(screen.getAllByRole('checkbox')).toHaveLength(2);expect(view.container.querySelector('script')).toBeNull();
-    fireEvent.click(screen.getByRole('link',{name:'说明'}));expect(onOpenFile).not.toHaveBeenCalled();expect(screen.getByRole('dialog',{name:'文件预览 · README.md'})).toBeVisible();
+    fireEvent.click(await screen.findByRole('link',{name:'说明'}));expect(onOpenFile).not.toHaveBeenCalled();expect(screen.getByRole('dialog',{name:'文件预览 · README.md'})).toBeVisible();
   });
-  it('opens external absolute paths and file URLs through the authorized file preview',()=>{
+  it('renders unavailable file references as their original text',async()=>{
+    const stat=vi.spyOn(apiModule,'fetchJSON').mockImplementation(async url=>{
+      const path=new URL(url,'http://test').searchParams.get('path');
+      if(path==='/work/project/README.md')return {path,type:'file'} as never;
+      if(path==='/tmp/special')return {path,type:'other'} as never;
+      const status=path?.startsWith('/restricted')?403:404;
+      throw new apiModule.ApiError('Unavailable',status);
+    });
+    render(<ConversationMarkdown {...props} content={'映射：`/tmp/libExample.so`，源码：/tmp/missing.ts:24。 [**受限文档**](/restricted/notes.txt) · [特殊路径](/tmp/special) · [项目说明](README.md)'}/>);
+    expect(await screen.findByRole('link',{name:'项目说明'})).toBeVisible();
+    expect(screen.getByText('/tmp/libExample.so')).toBeVisible();
+    expect(screen.getByText(/源码：\/tmp\/missing\.ts:24/)).toBeVisible();
+    expect(screen.getByText('受限文档').tagName).toBe('STRONG');
+    expect(screen.getByText(/· 特殊路径 ·/)).toBeVisible();
+    expect(screen.getAllByRole('link')).toHaveLength(1);
+    expect(stat).toHaveBeenCalledWith('/files/stat?path=%2Ftmp%2FlibExample.so',expect.anything());
+    expect(stat).toHaveBeenCalledWith('/files/stat?path=%2Fwork%2Fproject%2FREADME.md&project_id=project',expect.anything());
+  });
+  it('opens external absolute paths and file URLs through the authorized file preview',async()=>{
     render(<ConversationMarkdown {...props} content={'[脚本](/data/ymchen/dolphindb_exporter/scripts/export_cpu_metrics.py)\n\n[截图](file:///tmp/ops945.png)'}/>);
-    expect(screen.getByRole('link',{name:'脚本'})).toHaveTextContent(/^脚本$/);
-    expect(screen.getByRole('link',{name:'截图'})).toHaveTextContent(/^截图$/);
+    expect(await screen.findByRole('link',{name:'脚本'})).toHaveTextContent(/^脚本$/);
+    expect(await screen.findByRole('link',{name:'截图'})).toHaveTextContent(/^截图$/);
     fireEvent.click(screen.getByRole('link',{name:/脚本/}));expect(screen.getByRole('dialog',{name:'文件预览 · export_cpu_metrics.py'})).toBeVisible();
     fireEvent.click(screen.getByRole('button',{name:'关闭文件预览 · export_cpu_metrics.py'}));
     fireEvent.click(screen.getByRole('link',{name:/截图/}));expect(screen.getByRole('dialog',{name:'文件预览 · ops945.png'})).toBeVisible();
   });
-  it('opens plain paths, inline-code files and sandbox image links through server authorization',()=>{
+  it('opens plain paths, inline-code files and sandbox image links through server authorization',async()=>{
     render(<ConversationMarkdown {...props} content={'文件在 /tmp/output.csv。源码：`/data/source.py:24`，图片：[查看](sandbox:/tmp/chart.png)。命令：`Object.values`。'}/>);
     for(const [name,title] of [[/output.csv/,'output.csv'],['source.py:24','source.py'],[/查看/,'chart.png']] as const){
-      fireEvent.click(screen.getByRole('link',{name}));expect(screen.getByRole('dialog',{name:'文件预览 · '+title})).toBeVisible();
+      fireEvent.click(await screen.findByRole('link',{name}));expect(screen.getByRole('dialog',{name:'文件预览 · '+title})).toBeVisible();
       fireEvent.click(screen.getByRole('button',{name:'关闭文件预览 · '+title}));
     }
     expect(screen.getByText('Object.values').closest('a')).toBeNull();
@@ -107,7 +130,7 @@ describe('conversation Markdown',()=>{
     const stat=vi.spyOn(apiModule,'fetchJSON').mockResolvedValue({path:'/work/project/src/main.ts',type:'file'});
     try {
       render(<ConversationMarkdown {...props} content={content}/>);
-      const reference=screen.getByRole('link',{name:link});
+      const reference=await screen.findByRole('link',{name:link});
       const suffix=column?`:${line}:${column}`:`:${line}`;
       expect(reference).toHaveTextContent('main.ts'+suffix);
       expect(reference).toHaveAttribute('title','/work/project/src/main.ts'+suffix);

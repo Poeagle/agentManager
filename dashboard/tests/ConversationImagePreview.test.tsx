@@ -4,7 +4,7 @@ import {describe,expect,it,vi} from 'vitest';
 import {ConversationMessageAttachments} from '../src/components/ConversationAttachments';
 import {ConversationImagePreviewRoot} from '../src/components/ConversationImagePreview';
 import {ConversationMarkdown} from '../src/components/ConversationMarkdown';
-import {api} from '../src/lib/api';
+import {api,ApiError,fetchJSON} from '../src/lib/api';
 vi.mock('../src/components/FileExplorer',()=>({FileExplorer:({openFileRequest,readOnly}:{openFileRequest:{path:string};readOnly:boolean})=><div data-testid="preview-file" data-readonly={readOnly}>{openFileRequest.path}</div>}));
 const image={kind:'image' as const,name:'截图.png',path:'/project/.agentmanager/pastes/test.png'};
 describe('conversation image preview',()=>{
@@ -76,9 +76,9 @@ describe('conversation image preview',()=>{
       await waitFor(()=>expect(preview).toHaveBeenCalledTimes(2));
       expect(preview).toHaveBeenCalledWith('/tmp/dialog.png',expect.any(AbortSignal),undefined);
       expect(preview).toHaveBeenCalledWith('/project/report.jpg',expect.any(AbortSignal),'p');
-      expect(screen.getByRole('link',{name:/弹窗/})).toBeVisible();
+      expect(await screen.findByRole('link',{name:/弹窗/})).toBeVisible();
       const row=view.container.querySelector('.conversation-linked-images')!;
-      expect(within(row).getAllByRole('button')).toHaveLength(2);
+      expect(await within(row).findAllByRole('button')).toHaveLength(2);
       view.rerender(<ConversationMarkdown content={first+' · [重复](/tmp/dialog.png) · [文本](/tmp/readme.txt)'} messageId="m" projectPath="/project" projectId="p" onNavigate={()=>{}}/>);
       expect(within(row).getAllByRole('button')).toHaveLength(2);expect(preview).toHaveBeenCalledTimes(2);
       fireEvent.click(await screen.findByRole('button',{name:'预览图片 dialog.png'}));expect(screen.getByRole('dialog',{name:'图片预览 · dialog.png'})).toBeVisible();
@@ -91,8 +91,8 @@ describe('conversation image preview',()=>{
     render(<ConversationMarkdown content={content} messageId="m" projectPath="/project" projectId="p" onNavigate={()=>{}}/>);
     await waitFor(()=>expect(preview).toHaveBeenCalledTimes(1));
     expect(preview).toHaveBeenCalledWith('/project/rain.png',expect.any(AbortSignal),'p');
-    expect(screen.getByRole('link',{name:'打开原图'})).toBeVisible();
-    expect(screen.getByRole('link',{name:'再打开'})).toBeVisible();
+    expect(await screen.findByRole('link',{name:'打开原图'})).toBeVisible();
+    expect(await screen.findByRole('link',{name:'再打开'})).toBeVisible();
     expect(await screen.findByText('图片加载失败：雨景')).toBeVisible();
   });
   it('does not create local previews for remote links, code blocks or existing Markdown images',()=>{
@@ -102,12 +102,16 @@ describe('conversation image preview',()=>{
       expect(preview).not.toHaveBeenCalled();expect(screen.getAllByRole('button',{name:/预览图片/})).toHaveLength(1);
     }finally{preview.mockRestore();}
   });
-  it('keeps the link usable when an inline image path is denied',async()=>{
+  it('shows only the original text when an inline image path is denied',async()=>{
+    vi.mocked(fetchJSON).mockRejectedValueOnce(new ApiError('Forbidden',403));
     const preview=vi.spyOn(api.files,'preview').mockRejectedValue(new Error('Forbidden'));
     try{
       render(<ConversationMarkdown content={'截图：`/tmp/private.png`'} messageId="m" projectPath="/project" projectId="p" onNavigate={()=>{}}/>);
-      expect(await screen.findByText('图片加载失败：private.png')).toBeVisible();
-      expect(screen.getByRole('link',{name:'private.png'})).toBeVisible();
+      await waitFor(()=>expect(preview).toHaveBeenCalledWith('/tmp/private.png',expect.any(AbortSignal),undefined));
+      expect(screen.getByText('/tmp/private.png')).toBeVisible();
+      expect(screen.queryByRole('link')).toBeNull();
+      expect(screen.queryByRole('button',{name:/预览图片/})).toBeNull();
+      expect(screen.queryByText(/图片加载失败/)).toBeNull();
     }finally{preview.mockRestore();}
   });
   it('previews plain relative image paths against the project as the stream grows',async()=>{
@@ -118,7 +122,7 @@ describe('conversation image preview',()=>{
       await waitFor(()=>expect(preview).toHaveBeenCalledTimes(2));
       expect(preview).toHaveBeenCalledWith('/project/screenshots/report.final.png',expect.any(AbortSignal),'p');
       expect(preview).toHaveBeenCalledWith('/project/images/第二张.JPG',expect.any(AbortSignal),'p');
-      expect(screen.getByRole('link',{name:'report.final.png'})).toBeVisible();
+      expect(await screen.findByRole('link',{name:'report.final.png'})).toBeVisible();
       view.rerender(<ConversationMarkdown content={first+'，文件名 third.webp。'} messageId="m" projectPath="/project" projectId="p" onNavigate={()=>{}}/>);
       await waitFor(()=>expect(preview).toHaveBeenCalledTimes(3));
       expect(preview).toHaveBeenCalledWith('/project/third.webp',expect.any(AbortSignal),'p');

@@ -8,6 +8,12 @@ import './ConversationFilePreview.css';
 const FileExplorer=lazy(()=>import('./FileExplorer').then(module=>({default:module.FileExplorer})));
 export interface ConversationPreviewFile {path:string;rootPath:string;projectId:string|null;name:string;fileOnly?:boolean;position?:FileSourcePosition}
 interface PathInfo {path:string;type:'file'|'directory'|'other'}
+
+export function getConversationPathInfo(path:string,projectId:string|null,signal:AbortSignal) {
+  const query=new URLSearchParams({path});
+  if(projectId)query.set('project_id',projectId);
+  return fetchJSON<PathInfo>(`/files/stat?${query}`,{signal});
+}
 interface PreviewProps {file:ConversationPreviewFile;onClose:()=>void;dock?:{left:number;top:number;width:number;height:number};onDock?:()=>void;canDock?:boolean}
 /** Reuse the workspace's read-only tree and renderers without changing its tabs. */
 export function ConversationFilePreview(props:PreviewProps) {
@@ -24,8 +30,7 @@ function ScopedFilePreview({file,onClose,dock,onDock,canDock=true}:PreviewProps)
   useEffect(()=>{
     if(!allowed)return;
     const controller=new AbortController();
-    const query=new URLSearchParams({path:file.path});if(file.projectId)query.set('project_id',file.projectId);
-    void fetchJSON<PathInfo>(`/files/stat?${query}`,{signal:controller.signal}).then(info=>{
+    void getConversationPathInfo(file.path,file.projectId,controller.signal).then(info=>{
       if(!controller.signal.aborted)setResult((info.type==='other'||file.fileOnly&&info.type!=='file')?{requestKey,error:'该路径不是普通文件或目录，暂不支持预览'}:{requestKey,info});
     }).catch(error=>{
       if(!controller.signal.aborted)setResult({requestKey,error:error instanceof ApiError&&error.status===404?'路径不存在或已被删除':error instanceof ApiError&&error.status===403?'没有权限访问此路径':error instanceof Error?error.message:'无法读取路径信息'});

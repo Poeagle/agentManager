@@ -16,6 +16,7 @@ import {ConversationMarkdownBlocks} from '../lib/conversation-markdown-blocks';
 import {conversationCjkStrong} from '../lib/conversation-cjk-strong';
 import {MarkdownTable} from './AiReply';
 import {Dialog} from './Dialog';
+import {getConversationPathInfo} from './ConversationFilePreview';
 
 const Streaming=createContext(false);
 const InsideLink=createContext(false);
@@ -59,7 +60,7 @@ const bareSourceReference=/^[^/?#:\s]+\.[^/?#:\s]+:\d+(?::\d+)?(?:[?#]|$)/;
 const pathPosition= /:(\d+)(?::(\d+))?$/;
 const anchorPosition= /^#L(\d+)(?:C(\d+))?(?:-L\d+(?:C\d+)?)?$/i;
 
-/** Resolve the file separately from its editor position. The file API authorizes the path on click. */
+/** Resolve the file separately from its editor position. */
 function conversationFileLocation(source:string|undefined,root:string|undefined):{path:string;position?:FileSourcePosition}|null {
   if(!source||source.startsWith('#')||source.startsWith('?')||source.startsWith('//'))return null;
   try {
@@ -88,21 +89,37 @@ export function conversationFileLink(source:string|undefined,root:string|undefin
   return conversationFileLocation(source,root)?.path??null;
 }
 
-function FileReference({path,position,href,projectPath,projectId,label,title,onOpenFile}:{
+function FileReference({path,position,href,projectPath,projectId,label,fallback,title,onOpenFile}:{
   path:string;position?:FileSourcePosition;href?:string;projectPath?:string;projectId:string|null;
-  label?:ReactNode;title?:string;onOpenFile?:(path:string)=>void;
+  label?:ReactNode;fallback:ReactNode;title?:string;onOpenFile?:(path:string)=>void;
 }) {
   const previewFile=useConversationFilePreview();
+  const active=useConversationPreviewActive();
+  const inProject=!!projectPath&&isWithinExplorerRoot(path,projectPath);
+  const scope=inProject?projectId:null;
+  const [available,setAvailable]=useState<{path:string;scope:string|null}|null>(null);
+
+  useEffect(()=>{
+    setAvailable(null);
+    if(!active)return;
+    const controller=new AbortController();
+    void getConversationPathInfo(path,scope,controller.signal).then(info=>{
+      if(!controller.signal.aborted&&(info.type==='file'||info.type==='directory'))setAvailable({path,scope});
+    }).catch(()=>{/* Keep the original text when the path cannot be verified. */});
+    return ()=>controller.abort();
+  },[active,path,scope]);
+
+  if(!active||available?.path!==path||available.scope!==scope)return <InsideLink.Provider value>{fallback}</InsideLink.Provider>;
+
   const name=path.split('/').pop()||path;
   const suffix=position?`:${position.line}${position.column?`:${position.column}`:''}`:'';
   const reference=<span className="conversation-file-reference" aria-hidden={label!=null||undefined}>
     <FileCode2 size={12} aria-hidden="true"/><span>{name}{suffix}</span>
   </span>;
-  const inProject=!!projectPath&&isWithinExplorerRoot(path,projectPath);
   const rootPath=inProject?projectPath:path.slice(0,path.lastIndexOf('/'))||'/';
   return <a href={href||path} data-chat-artifact={path} data-chat-artifact-name={name} title={title?`${path}${suffix} · ${title}`:`${path}${suffix}`} onClick={event=>{
     event.preventDefault();
-    if(previewFile)previewFile({path,position,rootPath,projectId:inProject?projectId:null,name});
+    if(previewFile)previewFile({path,position,rootPath,projectId:scope,name});
     else if(inProject)onOpenFile?.(path);
   }}>
     {label==null?reference:<InsideLink.Provider value>{label}{position&&<> {reference}</>}</InsideLink.Provider>}
@@ -172,7 +189,7 @@ function planImagePreviews(root?:string, generatedImages?:ReadonlyMap<string,str
 }
 
 function LinkedImagePreviews({images,root,projectId}:{images:string[];root?:string;projectId:string|null}) {
-  return images.length>0?<div className="conversation-linked-images">{images.map(path=><MarkdownImage key={path} src={path} alt={path.split('/').pop()} root={root} projectId={projectId}/>)}</div>:null;
+  return images.length>0?<div className="conversation-linked-images">{images.map(path=><MarkdownImage key={path} src={path} alt={path.split('/').pop()} root={root} projectId={projectId} optional/>)}</div>:null;
 }
 
 const CodeBlock=memo(function DiagramOrCode({source,language}:{source:string;language:string}){const streaming=useContext(Streaming);return isMermaidCode(source,language)?<MermaidDiagram source={source} streaming={streaming}/>:<PlainCodeBlock source={source} language={language}/>;});
@@ -222,7 +239,7 @@ const PlainCodeBlock=memo(function PlainCodeBlock({source,language}:{source:stri
     </Dialog>}
   </>;
 });
-export function MarkdownImage({src,alt,root,projectId,projectScoped=false}:{src?:string;alt?:string;root?:string;projectId:string|null;projectScoped?:boolean}) {
+export function MarkdownImage({src,alt,root,projectId,projectScoped=false,optional=false}:{src?:string;alt?:string;root?:string;projectId:string|null;projectScoped?:boolean;optional?:boolean}) {
   const openPreview=useConversationImagePreview();
   const local=conversationFileLink(src,root),inProject=projectScoped||!!local&&!!root&&isWithinExplorerRoot(local,root);const [preview,setPreview]=useState<{path:string;url:string}|null>(null);const [error,setError]=useState(false);
   useEffect(()=>{
@@ -231,6 +248,7 @@ export function MarkdownImage({src,alt,root,projectId,projectScoped=false}:{src?
     return ()=>{controller.abort();if(objectUrl)URL.revokeObjectURL(objectUrl);};
   },[local,projectId,src,inProject]);
   const url=local?(preview?.path===local?preview.url:undefined):src && /^https?:\/\//i.test(src)?src:undefined;
+  if(optional&&(!url||error))return null;
   return error?<span className="conversation-image-error">图片加载失败{alt?`：${alt}`:''}</span>:<button type="button" className="conversation-inline-image" data-chat-artifact={local??url} data-chat-artifact-name={alt||'图片'} aria-label={`预览图片 ${alt||'图片'}`} disabled={!url} onClick={event=>{event.preventDefault();event.stopPropagation();if(url)openPreview?.({src:url,name:alt||'图片'});}}><img src={url} alt={alt||'图片'} loading="lazy" onError={()=>setError(true)}/></button>;
 }
 
@@ -262,9 +280,10 @@ export const ConversationMarkdown=memo(function ConversationMarkdown({content,me
         const value=String(children??'');
         const looksLikePath=/^(?:\/|\.{1,2}\/|file:|sandbox:\/)/i.test(value)||/^[^\s]+\/[\w.-]+$/.test(value)||/^[^\s]+\.(?:tsx?|jsx?|py|go|rs|java|cpp|c|h|mdx?|txt|json|ya?ml|toml|ini|conf|csv|tsv|pdf|docx?|xlsx?|pptx?|png|jpe?g|gif|webp|svg|zip|tar|gz|sh|sql|log|html|css|ipynb|parquet|dos)(?::\d+(?::\d+)?)?$/i.test(value);
         const location=!insideLink&&!className&&looksLikePath?conversationFileLocation(value,projectPath):null;
-        if(!location)return <code className={className}>{children}</code>;
+        const fallback=<code className={className}>{children}</code>;
+        if(!location)return fallback;
         const path=generatedImages?.get(location.path)??location.path;
-        return <FileReference path={path} position={location.position} projectPath={projectPath} projectId={projectId}/>;
+        return <FileReference path={path} position={location.position} projectPath={projectPath} projectId={projectId} fallback={fallback}/>;
       },
       a:({href,children,title,node})=>{
         if(node?.children.some(child=>child.type==='element'&&child.tagName==='img'))return <>{children}</>;
@@ -276,15 +295,14 @@ export const ConversationMarkdown=memo(function ConversationMarkdown({content,me
           const targetLabel=!rest.length&&text?.type==='text'&&conversationFileLocation(text.value.trim(),projectPath)?.path===location.path;
           return <FileReference path={path} position={location.position} projectPath={projectPath} projectId={projectId}
             href={path===location.path&&href&&!bareSourceReference.test(href)?href:undefined}
-            label={targetLabel?undefined:children} title={title} onOpenFile={onOpenFile}/>;
+            label={targetLabel?undefined:children} fallback={children} title={title} onOpenFile={onOpenFile}/>;
         }
         if(href?.startsWith('#'))return <a href={href} onClick={event=>{
           const scope=event.currentTarget.closest('.session-chat-message, .session-chat-sourced-content');let fragment:string;try{fragment=decodeURIComponent(href.slice(1));}catch{return;}
           const target=[...(scope?.querySelectorAll<HTMLElement>('[id]')||[])].find(node=>node.id===fragment || node.id===`user-content-${fragment}` || node.dataset.chatHeading && (node.textContent||'').trim().toLowerCase().replace(/\s+/g,'-')===fragment);
           if(target){event.preventDefault();onNavigate();target.scrollIntoView({block:'start'});}
         }}><InsideLink.Provider value>{children}</InsideLink.Provider></a>;
-        if(!href)return <span>{children}</span>;
-        if(!/^(https?:|mailto:|tel:|\/\/)/i.test(href))return <span title="File path is outside the current project">{children} (<code>{href}</code>)</span>;
+        if(!href||!/^(https?:|mailto:|tel:|\/\/)/i.test(href))return <InsideLink.Provider value>{children}</InsideLink.Provider>;
         return <a href={href} title={title} target="_blank" rel="noopener noreferrer"><InsideLink.Provider value>{children}</InsideLink.Provider></a>;
       },
       img:({src,alt,node})=>node?.properties.dataConversationImageHidden?null:

@@ -14,6 +14,7 @@ test('directory links open a navigable readonly tree with file previews and reta
  const content=[
   '## 验收资料',
   '[浏览目录](docs/) · [空目录](docs/empty/) · [带扩展名的目录](docs/reports.md/) · [第一个源码位置](docs/source.ts:105:8) · [第二个源码位置](docs/source.ts#L150)',
+  '运行时映射：`./runtime/libExample.so`。',
   '### 数据表',
   table,
   '### 流程图',
@@ -69,6 +70,9 @@ test('directory links open a navigable readonly tree with file previews and reta
   await expect(dockedSource.locator('.cm-line.cm-activeLine')).toBeInViewport();
   await dockedSource.getByRole('button',{name:'关闭文件预览 · source.ts'}).click();
   await page.setViewportSize({width:860,height:850});
+  const unavailablePath=page.getByText('./runtime/libExample.so',{exact:true});
+  await expect(unavailablePath).toBeVisible();
+  expect(await unavailablePath.evaluate(node=>node.closest('a'))).toBeNull();
   const firstReference=page.getByRole('link',{name:'第一个源码位置'});
   await expect(firstReference).toContainText('source.ts:105:8');
   await expect(firstReference).toHaveAttribute('title',join(docs,'source.ts')+':105:8');
@@ -117,6 +121,7 @@ test('directory links open a navigable readonly tree with file previews and reta
   await page.getByRole('button',{name:'交付物索引',exact:true}).click();
   const index=page.getByRole('complementary',{name:'交付物索引'});
   await expect(index.getByRole('button',{name:'source.ts',exact:true})).toHaveCount(1);
+  await expect(index.getByRole('button',{name:'libExample.so',exact:true})).toHaveCount(0);
   await index.getByRole('button',{name:'定位 Mermaid 图表出处'}).click();
   const diagram=feed.getByRole('button',{name:'放大 Mermaid 图表'});
   await expect(diagram).toBeInViewport();
