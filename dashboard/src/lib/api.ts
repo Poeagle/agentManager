@@ -656,9 +656,10 @@ export const api = {
       ),
     list: (path: string, showHidden?: boolean, projectId?: string) =>
       fetchJSON<{ path: string; files: FileEntry[] }>(fileEndpoint(`/files?path=${encodeURIComponent(path)}${showHidden ? '&showHidden=true' : ''}`, projectId)),
-    read: (path: string, projectId?: string) =>
-      fetchJSON<{ path: string; content: string; extension: string; size: number; previewType?: FilePreviewType }>(
-        fileEndpoint(`/files/read?path=${encodeURIComponent(path)}`, projectId)
+    read: (path: string, projectId?: string, options?: { line: number; signal?: AbortSignal }) =>
+      fetchJSON<{ path: string; content: string; extension: string; size: number; previewType?: FilePreviewType; lineWindow?: FileLineWindow }>(
+        fileEndpoint(`/files/read?path=${encodeURIComponent(path)}${options ? '&line=' + options.line : ''}`, projectId),
+        options?.signal ? { signal: options.signal } : undefined,
       ),
     previewUrl:(path:string,projectId?:string)=>`${API_BASE}${fileEndpoint(`/files/preview?path=${encodeURIComponent(path)}`,projectId)}`,
     preview: async (path: string, signal?: AbortSignal, projectId?: string,onFonts?:(report:PreviewFontReport)=>void) => {
@@ -954,7 +955,7 @@ export function scopeProjectFiles(files: typeof api.files, projectId?: string): 
     createUploadDirectory: (path, child) => files.createUploadDirectory(path,child,projectId),
     createDirectory: (path) => files.createDirectory(path, projectId),
     list: (path, hidden) => files.list(path, hidden, projectId),
-    read: (path) => files.read(path, projectId),
+    read: (path, _projectId, options) => options ? files.read(path, projectId, options) : files.read(path, projectId),
     previewUrl: (path) => files.previewUrl(path,projectId),
     preview: (path, signal,_projectId,onFonts) => onFonts?files.preview(path, signal, projectId,onFonts):files.preview(path, signal, projectId),
     upload: (path, file, progress) => files.upload(path, file, progress, projectId),
@@ -1274,6 +1275,12 @@ export interface ProjectUserAccess extends ProjectToolPermissions {
   granted_by?: string | null;
   created_at?: string;
   updated_at?: string;
+}
+
+export interface FileLineWindow {
+  firstLine: number;
+  lastLine: number;
+  targetLine: number;
 }
 
 export type FilePreviewType = 'text' | 'pdf' | 'word' | 'presentation' | 'spreadsheet' | 'csv' | 'image' | 'drawio' | 'video' | 'audio';

@@ -13,6 +13,7 @@ import { privateResourcePath } from '../services/shared-resources/path-guard.js'
 import { createDirectoryExport } from '../services/file-export-process.js';
 import { DocumentPreviewError, previewOfficeDocumentDetailed, OFFICE_EXTENSIONS, SPREADSHEET_EXTENSIONS } from '../services/document-preview.js';
 import { BinaryUploadError, binaryUploadLength, binaryUploadParser, saveBinaryUpload } from '../services/file-upload.js';
+import { readFullPreviewText, readTextLineWindow, TextPreviewError } from '../services/text-file-preview.js';
 
 const IMAGE_TYPES: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', bmp: 'image/bmp', svg: 'image/svg+xml', ico: 'image/x-icon', avif: 'image/avif' };
 
@@ -326,44 +327,47 @@ export const fileRoutes: FastifyPluginAsync = async (app) => {
 
   // Read file contents (for the file viewer)
   app.get<{
-    Querystring: { path: string };
+    Querystring: { path: string; line?: string };
   }>('/files/read', async (req, reply) => {
-    const filePath = req.query.path;
+    const { path: filePath, line } = req.query;
     if (!filePath) return reply.status(400).send({ error: 'path query parameter is required' });
+    const targetLine = Number(line);
+    if (line !== undefined && (typeof line !== 'string' || !/^[1-9]\d*$/.test(line) || !Number.isSafeInteger(targetLine))) {
+      return reply.status(400).send({ error: 'line must be a positive integer' });
+    }
 
     const resolved = resolve(filePath);
-
+    const tabFile = tabFiles.get(req);
+    let file: FileHandle | undefined;
     try {
-      const tabFile = tabFiles.get(req);
-      const stats = await (tabFile?.stat() ?? stat(resolved));
+      file = tabFile ?? await open(resolved, constants.O_RDONLY | constants.O_NONBLOCK);
+      const stats = await file.stat();
       if (!stats.isFile()) return reply.status(400).send({ error: 'Path is not a file' });
       const ext = extname(resolved).slice(1).toLowerCase();
       const kind = filePreviewType(ext);
+      const info = { path: resolved, extension: ext, size: stats.size };
       if (kind !== 'text' && kind !== 'csv') {
-        return { path: resolved, content: '', extension: ext, size: stats.size, previewType: kind };
+        return { ...info, content: '', previewType: kind };
       }
       if (stats.size > 5 * 1024 * 1024) {
-        return reply.status(413).send({ error: 'Text preview too large (max 5MB)' });
+        if (line === undefined) return reply.status(413).send({ error: 'Text preview too large (max 5MB)' });
+        const window = await readTextLineWindow(file, stats.size, targetLine, () => reply.raw.destroyed);
+        if (reply.raw.destroyed) return;
+        if (!window) return reply.status(416).send({ error: `文件中找不到第 ${targetLine} 行` });
+        return { ...info, ...window, previewType: 'text' };
       }
 
-      const bytes = await readFile(resolved);
-      let content: string;
-      try {
-        const encoding = bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf-16le'
-          : bytes[0] === 0xfe && bytes[1] === 0xff ? 'utf-16be' : 'utf-8';
-        content = new TextDecoder(encoding, { fatal: true }).decode(bytes);
-      } catch {
-        return reply.status(415).send({ error: '无法按 UTF-8 / UTF-16 文本读取此文件，请下载后查看' });
-      }
-      if (content.includes('\0')) {
-        return reply.status(415).send({ error: '此二进制文件暂不支持预览，请下载后查看' });
-      }
+      const content = await readFullPreviewText(file, stats.size);
       const previewType = ext === 'drawio' || /^\s*(?:<\?xml[^>]*>\s*)?<(?:mxfile|mxGraphModel)(?:\s|>)/.test(content) ? 'drawio' : kind;
 
-      return { path: resolved, content, extension: ext, size: stats.size, previewType };
+      return { ...info, content, previewType };
     } catch (err: any) {
+      if (reply.raw.destroyed) return;
+      if (err instanceof TextPreviewError) return reply.status(415).send({ error: err.message });
       if (err.code === 'ENOENT') return reply.status(404).send({ error: 'File not found' });
       return reply.status(500).send({ error: 'Failed to read file' });
+    } finally {
+      if (file && !tabFile) await file.close();
     }
   });
 

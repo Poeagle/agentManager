@@ -51,6 +51,7 @@ python3 scripts/platform_api.py capabilities
 | 准备简要历史 | 调用 `GET /api/sessions/:id/conversation/brief`，传 `expected_native_id` 和草稿的 UTF-8 字节数 `draft_bytes`。返回可拼接到当前草稿前的 `prefix`。接口仅整理授权会话的历史。 |
 | 查询标签页各项预估金额 | `GET /api/sessions/:id/conversation/usage-report` 的 `query.query` 传 JSON 字符串，如 `{"view":"day","timezone":"Asia/Taipei"}`。如有费用分项，从行内 `usage.cost.breakdown` 读取；混币种时读取各自的 `usage.costs[].breakdown`。 |
 | 保存标签页交付物 | 启动的标签页平台信息包含实际产物目录。也可从获授权的 `GET /api/sessions/:id/conversation` 响应读取 `artifact_directory`。把本次交付的文件写到这里，并在回复里链接文件。 |
+| 按行号预览大日志 | 查找并调用 `GET /api/files/read`，查询参数填 `path`、`project_id` 和正整数行号 `line`。超过 5 MiB 时返回有界的上下文，`lineWindow` 给出原文件首行、末行和目标行。5 MiB 以内仍返回全文。 |
 | 查看会话中生成的图片 | 解析 `GET /api/sessions/:id/conversation` 的 `messages[].generated_image`。通过文件传输命令，以对应项目 ID 和返回的 `path` 调用 `GET /api/files/preview?project_id=…&path=…`，`name` 用于显示。实时客户端从 `history` 帧取得同一条目。 |
 | 查询 Codex 周额度 | 全局用 `GET /api/agent-quota/:agent`，`path_params.agent` 填 `codex`。定时任务用 `GET /api/scheduled-tasks/agent-quota`，`query` 传 `project_id` 和 `agent_id: codex`。 |
 | 查看 Codex 账号的额度消耗分布 | 从 `GET /api/codex/environments` 取得账号 ID，再由管理员按日期分页读取 `GET /api/codex/environments/:id/insights`。 |
@@ -75,6 +76,14 @@ Claude 从当前会话的 Skill 目录按需读取。Codex 按当前标签页的
 ```sh
 python3 scripts/platform_api.py call-api <<'JSON'
 {"endpoint_id":"GET /api/projects/:id","path_params":{"id":"项目 ID"}}
+JSON
+```
+
+读取授权项目里的大日志时，用对话链接的原文件行号作为 `line`。超过 5 MiB 的文本每侧最多返回 1,000 行，内容也受长度限制。响应中的 `lineWindow.firstLine`、`lastLine` 和 `targetLine` 都从 1 开始，长行以省略号标出截断位置。超出文件行数返回 416。省略 `line` 请求超过 5 MiB 的全文时返回 413。
+
+```sh
+python3 scripts/platform_api.py call-api <<'JSON'
+{"endpoint_id":"GET /api/files/read","query":{"project_id":"项目 ID","path":"/授权项目/server.log","line":"1500"}}
 JSON
 ```
 

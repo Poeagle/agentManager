@@ -5,7 +5,7 @@ import { useState, useCallback, useEffect, useLayoutEffect, useRef, useMemo, laz
 import {followDocumentLink,scrollDocumentFragment, type FileSourcePosition} from '../lib/document-links';
 import { createPortal } from 'react-dom';
 import { Folder, FolderOpen, File, ChevronRight, ChevronDown, ChevronUp, Loader2, Save, Circle, Eye, EyeOff, Pencil, Home, X, ArrowLeft, ArrowRight, ArrowUp, ArrowDown, GitCompareArrows, Scissors, Copy as CopyIcon, Clipboard, Trash2, Edit3, Download, RefreshCw, Upload } from 'lucide-react';
-import { api, scopeProjectFiles, type FileEntry, type FilePreviewType } from '../lib/api';
+import { api, scopeProjectFiles, type FileEntry, type FileLineWindow, type FilePreviewType } from '../lib/api';
 import { isExportTransferActive, startExportTransfer, useExportTransferStore } from '../lib/export-transfer';
 import { ConfirmModal } from './ConfirmModal';
 import { ErrorBoundary } from './ErrorBoundary';
@@ -16,7 +16,7 @@ import {
   parseSplitRows,
   HUNK_HIGHLIGHT,
 } from '../lib/diff-model';
-import CodeMirror, { EditorView } from '@uiw/react-codemirror';
+import CodeMirror, { Decoration, EditorView, lineNumbers } from '@uiw/react-codemirror';
 import { DocumentPreview } from './DocumentPreview';
 import { javascript } from '@codemirror/lang-javascript';
 import { python } from '@codemirror/lang-python';
@@ -38,24 +38,32 @@ import { isWithinExplorerRoot, normalizeExplorerPath } from '../lib/explorer-pat
 const UploadDirectoryPreview = lazy(() => import('./ConversationFilePreview').then(module=>({default:module.ConversationFilePreview})));
 const MarkdownVisualEditor = lazy(() => import('./MarkdownVisualEditor').then((module) => ({ default: module.MarkdownVisualEditor })));
 
-const sourceEditorTheme = EditorView.theme({
-  '&': { fontSize: 'var(--code-font-size)' },
-  '.cm-scroller': { fontFamily: 'var(--code-font-family)', lineHeight: 'var(--code-line-height)' },
-  '.cm-content': { padding: '6px 0' },
-  '.cm-line': { padding: '0 8px' },
-  '.cm-gutters': {
-    backgroundColor: editorColors.darkBackground,
-    color: `color-mix(in srgb, ${editorColors.stone} 66%, ${editorColors.ivory})`,
-    borderInlineEnd: `1px solid ${editorColors.highlightBackground}`,
-  },
-  '.cm-lineNumbers .cm-gutterElement': {
-    fontSize: 'var(--code-line-number-size)',
-    minWidth: '18px',
-    paddingInline: '4px 3px',
-  },
-  '.cm-foldGutter': { fontSize: 'var(--code-line-number-size)' },
-  '.cm-lineNumbers .cm-activeLineGutter': { color: editorColors.malibu },
-});
+function createSourceEditorTheme(fontSize: string, lineHeight: string, lineNumberSize: string) {
+  return EditorView.theme({
+    '&': { fontSize },
+    '.cm-scroller': { fontFamily: 'var(--code-font-family)', lineHeight },
+    '.cm-content': { padding: '6px 0' },
+    '.cm-line': { padding: '0 8px' },
+    '.cm-gutters': {
+      backgroundColor: editorColors.darkBackground,
+      color: `color-mix(in srgb, ${editorColors.stone} 66%, ${editorColors.ivory})`,
+      borderInlineEnd: `1px solid ${editorColors.highlightBackground}`,
+    },
+    '.cm-lineNumbers .cm-gutterElement': {
+      fontSize: lineNumberSize,
+      minWidth: '18px',
+      paddingInline: '4px 3px',
+    },
+    '.cm-foldGutter': { fontSize: lineNumberSize },
+    '.cm-lineNumbers .cm-activeLineGutter': { color: editorColors.malibu },
+    '.cm-line.cm-linkedLine': { color: '#ff9a9e', fontWeight: 'bold', backgroundColor: '#422e37' },
+    '.cm-line.cm-linkedLine span': { color: 'inherit !important' },
+  });
+}
+
+const sourceEditorTheme = createSourceEditorTheme('var(--code-font-size)', 'var(--code-line-height)', 'var(--code-line-number-size)');
+const readonlySourceEditorTheme = createSourceEditorTheme('0.9375rem', '1.375rem', '0.75rem');
+const linkedLineDecoration = Decoration.line({ class: 'cm-linkedLine' });
 
 export interface FileRefreshRequest {
   path: string;
@@ -153,6 +161,7 @@ interface FileTab {
   size: number;
   viewMode: 'edit' | 'preview';
   previewType?: FilePreviewType;
+  lineWindow?: FileLineWindow;
   previewRevision?: number;
 }
 
@@ -785,6 +794,8 @@ export function FileExplorer({ rootPath, projectId, instanceId, active = true, r
 
   // Open a file as a preview (single-click) or pinned (double-click)
   const openFileRequestSequence = useRef(0);
+  const positionedRead = useRef<AbortController | null>(null);
+  useEffect(() => () => positionedRead.current?.abort(), []);
   async function openFile(path: string, pin: boolean, fragment?:string, position?:FileSourcePosition) {
     if (!isWithinExplorerRoot(path, rootPath)) {
       setActionMessage({ kind: 'error', text: '只能访问当前项目目录及其子目录' });
@@ -793,9 +804,11 @@ export function FileExplorer({ rootPath, projectId, instanceId, active = true, r
     workspace?.onActivate();
     setDocumentAnchor(fragment?{path,fragment}:null);
     const requestSequence = ++openFileRequestSequence.current;
-    // If already open, just switch to it (and pin if double-click)
+    positionedRead.current?.abort();
+    positionedRead.current = null;
+    // A link to another line of a partial file needs a fresh window.
     const existing = tabs.find(t => t.path === path);
-    if (existing) {
+    if (existing && (!existing.lineWindow || !position || existing.lineWindow.targetLine === position.line)) {
       if (pin || fragment || position) updateTab(path, {
         ...(pin?{pinned:true}:{}),
         ...(position?{viewMode:'edit' as const}:fragment&&isMarkdownFile(existing.extension)?{viewMode:'preview' as const}:{}),
@@ -808,9 +821,13 @@ export function FileExplorer({ rootPath, projectId, instanceId, active = true, r
 
     setFileLoading(true);
     setFileError(null);failedPreviewPath.current=path;
+    const controller = readOnly && position ? new AbortController() : null;
+    positionedRead.current = controller;
     try {
-      const data = await filesApi.read(path);
-      if (requestSequence !== openFileRequestSequence.current) return;
+      const data = controller && position
+        ? await filesApi.read(path, undefined, { line: position.line, signal: controller.signal })
+        : await filesApi.read(path);
+      if (requestSequence !== openFileRequestSequence.current || controller?.signal.aborted) return;
       const newTab: FileTab = {
         path: data.path,
         name: path.split('/').pop() || path,
@@ -820,10 +837,12 @@ export function FileExplorer({ rootPath, projectId, instanceId, active = true, r
         extension: data.extension,
         size: data.size,
         previewType: data.previewType,
+        lineWindow: data.lineWindow,
         viewMode: !position && isPageFile(data.extension) ? 'preview' : 'edit',
       };
 
       setTabs(prev => {
+        if (existing) return prev.map(tab => tab.path === existing.path ? { ...newTab, pinned: tab.pinned || pin } : tab);
         if (!pin) {
           // Replace existing preview tab (if not dirty)
           const previewIdx = prev.findIndex(t => !t.pinned);
@@ -843,10 +862,13 @@ export function FileExplorer({ rootPath, projectId, instanceId, active = true, r
       });
       setActiveTabPath(data.path);
     } catch (error) {
-      if (requestSequence !== openFileRequestSequence.current) return;
+      if (requestSequence !== openFileRequestSequence.current || controller?.signal.aborted) return;
       setFileError(getErrorMessage(error, 'Failed to read file'));
     } finally {
-      if (requestSequence === openFileRequestSequence.current) setFileLoading(false);
+      if (requestSequence === openFileRequestSequence.current && !controller?.signal.aborted) {
+        positionedRead.current = null;
+        setFileLoading(false);
+      }
     }
   }
 
@@ -1124,23 +1146,6 @@ export function FileExplorer({ rootPath, projectId, instanceId, active = true, r
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openFileRequest, rootLoaded]);
 
-  const revealedSourceRequest=useRef<number | symbol | null>(null);
-  useEffect(()=>{
-    const position=openFileRequest?.position;
-    if(!openFileRequest||!position||!sourceEditor||sourceEditor.path!==activeTabPath||openFileRequest.path!==activeTabPath||
-      activeTab?.viewMode!=='edit'||!sourceEditor.view.dom.isConnected||revealedSourceRequest.current===openFileRequest.key)return;
-    const frame=requestAnimationFrame(()=>{
-      const {view}=sourceEditor;
-      if(!view.dom.isConnected)return;
-      const line=view.state.doc.line(Math.max(1,Math.min(position.line,view.state.doc.lines)));
-      const anchor=Math.min(line.to,line.from+(position.column??1)-1);
-      view.dispatch({selection:{anchor},effects:EditorView.scrollIntoView(anchor,{y:'center'})});
-      revealedSourceRequest.current=openFileRequest.key;
-    });
-    return ()=>cancelAnimationFrame(frame);
-  },[activeTab?.viewMode,activeTabPath,openFileRequest,sourceEditor]);
-
-
   // Refresh open tab when another view (e.g. git diff) saved it
   const lastRefreshRevision = useRef<number | null>(null);
   useEffect(() => {
@@ -1150,7 +1155,7 @@ export function FileExplorer({ rootPath, projectId, instanceId, active = true, r
 
     // Find any open tab matching this path that isn't dirty
     const tab = tabs.find(t => t.path === refreshFilePath);
-    if (tab && tab.editedContent === tab.content) {
+    if (tab && !tab.lineWindow && tab.editedContent === tab.content) {
       const expectedContent = tab.content;
       const expectedRevision = refreshFileRequest.revision;
       filesApi.read(refreshFilePath).then((data) => {
@@ -1398,12 +1403,16 @@ export function FileExplorer({ rootPath, projectId, instanceId, active = true, r
       setTree(refreshed);
       let keptDraft=!!snapshot && snapshot.editedContent!==snapshot.content;
       if(snapshot && !keptDraft) {
-        const data=await filesApi.read(snapshot.path);
+        const line = snapshot.lineWindow?.targetLine ??
+          (readOnly && openFileRequest?.path === snapshot.path ? openFileRequest.position?.line : undefined);
+        const data = line ? await filesApi.read(snapshot.path, undefined, { line }) : await filesApi.read(snapshot.path);
         if(sequence!==rootLoadSequence.current) return;
         const latest=tabsRef.current.find(tab=>tab.path===snapshot.path);
-        if(latest && (latest.editedContent!==latest.content || latest.content!==snapshot.content)) keptDraft=true;
-        setTabs(current=>current.map(tab=>tab.path!==snapshot.path || tab.content!==snapshot.content || tab.editedContent!==tab.content ? tab : {
-          ...tab,content:data.content,editedContent:data.content,size:data.size,extension:data.extension,previewType:data.previewType,previewRevision:(tab.previewRevision || 0)+1,
+        if (latest && latest.lineWindow === snapshot.lineWindow &&
+          (latest.editedContent !== latest.content || latest.content !== snapshot.content)) keptDraft = true;
+        setTabs(current=>current.map(tab=>tab.path!==snapshot.path || tab.content!==snapshot.content || tab.editedContent!==tab.content || tab.lineWindow!==snapshot.lineWindow ? tab : {
+          ...tab,content:data.content,editedContent:data.content,size:data.size,extension:data.extension,previewType:data.previewType,
+          lineWindow:data.lineWindow,previewRevision:(tab.previewRevision || 0)+1,
         }));
       }
       setActionMessage({kind:'info',text:keptDraft ? '目录已刷新；当前文件有未保存修改，已保留编辑内容' : '目录和当前文件已刷新'});
@@ -1626,13 +1635,39 @@ export function FileExplorer({ rootPath, projectId, instanceId, active = true, r
 
   const activeExtension = activeTab?.extension;
   const activePreviewType = activeTab?.previewType ?? 'text';
-  const linkedLine = activePreviewType==='text'&&activeTab?.viewMode==='edit'&&
-    openFileRequest?.path===activeTabPath&&sourceEditor?.path===activeTabPath&&openFileRequest.position
-      ? Math.min(openFileRequest.position.line,sourceEditor.view.state.doc.lines) : null;
+  const lineWindow = activeTab?.lineWindow;
+  const firstLine = lineWindow?.firstLine ?? 1;
+  const linkPosition = activePreviewType === 'text' && activeTab?.viewMode === 'edit' && openFileRequest?.path === activeTabPath
+    ? openFileRequest.position : undefined;
+  const localLine = linkPosition && (!lineWindow || lineWindow.targetLine === linkPosition.line)
+    ? linkPosition.line - firstLine + 1 : undefined;
+  const linkColumn = linkPosition?.column;
+  const sourceRequestKey = openFileRequest?.key;
+  const revealedSourceRequest = useRef<number | symbol | undefined>(undefined);
+  useEffect(() => {
+    if (!localLine || !sourceEditor || sourceEditor.path !== activeTabPath ||
+      !sourceEditor.view.dom.isConnected || revealedSourceRequest.current === sourceRequestKey) return;
+    const { view } = sourceEditor;
+    const frame = requestAnimationFrame(() => {
+      if (!view.dom.isConnected || localLine > view.state.doc.lines) return;
+      const line = view.state.doc.line(localLine);
+      const anchor = Math.min(line.to, line.from + (linkColumn ?? 1) - 1);
+      view.dispatch({ selection: { anchor }, effects: EditorView.scrollIntoView(anchor, { y: 'center' }) });
+      revealedSourceRequest.current = sourceRequestKey;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [activeTabPath, linkColumn, localLine, sourceEditor, sourceRequestKey]);
+
   const extensions = useMemo(() => {
     const languageExtension = activeExtension ? getLanguageExtension(activeExtension) : null;
-    return [EditorView.lineWrapping, sourceEditorTheme, ...(languageExtension ? [languageExtension] : [])];
-  }, [activeExtension]);
+    return [
+      EditorView.lineWrapping, readOnly ? readonlySourceEditorTheme : sourceEditorTheme,
+      ...(firstLine !== 1 ? [lineNumbers({ formatNumber: number => String(number + firstLine - 1) })] : []),
+      ...(localLine ? [EditorView.decorations.compute(['doc'], state =>
+        localLine <= state.doc.lines ? Decoration.set(linkedLineDecoration.range(state.doc.line(localLine).from)) : Decoration.none)] : []),
+      ...(languageExtension ? [languageExtension] : []),
+    ];
+  }, [activeExtension, firstLine, localLine, readOnly]);
 
   const handleEditorChange = useCallback((value: string) => {
     if (activeTabPath) updateTab(activeTabPath, { editedContent: value });
@@ -1944,7 +1979,8 @@ export function FileExplorer({ rootPath, projectId, instanceId, active = true, r
             >
               <div className="flex items-center gap-2 truncate">
                 <span className="truncate">{activeTab.path}</span>
-                {linkedLine&&<span className="shrink-0 font-medium" style={{color:'var(--accent)'}}>第 {linkedLine} 行</span>}
+                {localLine && <span className="shrink-0 font-medium" style={{color:'var(--accent)'}}>第 {linkPosition?.line} 行</span>}
+                {lineWindow && <span className="shrink-0" title="本次加载的原文件行范围">预览 {lineWindow.firstLine}–{lineWindow.lastLine} 行</span>}
               </div>
               <div className="flex items-center gap-2 shrink-0 ml-2">
                 {saveMessage && (
@@ -2039,7 +2075,7 @@ export function FileExplorer({ rootPath, projectId, instanceId, active = true, r
             ) : (
               <div className="flex-1 overflow-auto">
                 <CodeMirror
-                  key={activeTab.path}
+                  key={`${activeTab.path}:${lineWindow?.targetLine ?? ''}`}
                   value={activeTab.editedContent}
                   onChange={handleEditorChange}
                   onCreateEditor={view=>setSourceEditor({path:activeTab.path,view})}
@@ -2050,7 +2086,7 @@ export function FileExplorer({ rootPath, projectId, instanceId, active = true, r
                   height="100%"
                   style={{ height: '100%' }}
                   basicSetup={{
-                    lineNumbers: true,
+                    lineNumbers: firstLine === 1,
                     foldGutter: true,
                     highlightActiveLine: true,
                     highlightSelectionMatches: true,

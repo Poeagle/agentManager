@@ -125,6 +125,31 @@ it('finds and invokes the lightweight session list using the source tab identity
   }
 });
 
+it('discovers and reads a large project log by line under the current tab identity', async () => {
+  const path = join(fixture.dir, 'project', 'server.log');
+  const logLines = Array.from({ length: 1100 }, (_, i) => `entry ${i + 1}`);
+  await writeFile(path, [...logLines, 'x'.repeat(5 * 1024 * 1024)].join('\n'));
+  const client = new Client({ name: 'log-preview-fixture', version: '1' });
+  try {
+    await client.connect(new StreamableHTTPClientTransport(new URL(base + '/api/agent-docs/mcp'),
+      { requestInit: { headers: { authorization: 'Bearer ' + memberToken } } }));
+    const call = (args: object) => client.callTool({ name: 'platform_api', arguments: { ...args } });
+    const endpoint_id = 'GET /api/files/read';
+    expect((await call({ action: 'search', query_text: '按行号预览大日志', limit: 1 })).structuredContent)
+      .toMatchObject({ endpoints: [{ endpoint_id, invoke: true }] });
+    expect((await call({ action: 'describe', endpoint_id })).structuredContent)
+      .toMatchObject({ endpoint: { parameters: expect.stringContaining('lineWindow') } });
+    const query = { path, project_id: 'fixture', line: '10' };
+    expect((await call({ action: 'call', endpoint_id, query })).structuredContent).toMatchObject({
+      data: { content: logLines.slice(0, 1010).join('\n'), lineWindow: { firstLine: 1, lastLine: 1010, targetLine: 10 } },
+    });
+    const denied = await invocation({ endpoint_id, query: { ...query, path: join(fixture.dir, 'not-allowed.log') } });
+    expect(denied.statusCode).toBe(403);
+  } finally {
+    await client.close();
+  }
+});
+
 it('prepares a bounded brief in one Agent call without changing the session', async () => {
   const native = '021ff001-1234-7123-8123-123456789123';
   const messages = [

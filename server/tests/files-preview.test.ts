@@ -34,8 +34,8 @@ beforeEach(async () => {
 });
 
 afterEach(async () => { await app.close(); cleanup(); });
-function request(route: string, file: string) {
-  return app.inject({ method: 'GET', url: `/api/files/${route}?project_id=p1&path=${encodeURIComponent(file)}`, headers: { cookie } });
+function request(route: string, file: string, line?: string) {
+  return app.inject({ method: 'GET', url: `/api/files/${route}?project_id=p1&path=${encodeURIComponent(file)}${line === undefined ? '' : '&line=' + line}`, headers: { cookie } });
 }
 
 describe('document previews', () => {
@@ -115,6 +115,54 @@ describe('document previews', () => {
     const csv = join(root, 'data.csv');
     writeFileSync(csv, 'name,value\n"multi\nline",42');
     expect((await request('read', csv)).json().previewType).toBe('csv');
+  });
+
+  it('returns up to 1000 original lines on either side of a target in a large log', async () => {
+    const path = join(root, 'server.log');
+    const lines = Array.from({ length: 3500 }, (_, i) => `log entry ${i + 1}`);
+    // Oversize lines outside the window must not be retained or sent.
+    lines[0] = 'x'.repeat(6 * 1024 * 1024);
+    writeFileSync(path, lines.join('\n'));
+    expect((await request('read', path)).statusCode).toBe(413);
+    const response = await request('read', path, '1500');
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({
+      previewType: 'text', content: lines.slice(499, 2500).join('\n'),
+      lineWindow: { firstLine: 500, lastLine: 2500, targetLine: 1500 },
+    });
+    expect((await request('read', path, '3501')).statusCode).toBe(416);
+    for (const line of ['0', '-1', '1.5', '9007199254740992', '1&line=2']) {
+      expect((await request('read', path, line)).statusCode).toBe(400);
+    }
+    const member = createUser({ username: 'member', password: 'password1' });
+    cookie = `agentmanager_session=${createSession(member.id)}`;
+    expect((await request('read', path, '1500')).statusCode).toBe(403);
+  });
+
+  it('bounds oversized lines, supports UTF-16 and counts CRLF across read boundaries', async () => {
+    const path = join(root, 'wide.log');
+    // The BOM and first line place CR at the end of the first 64 KiB chunk.
+    const bytes = Buffer.from(`\ufeff${'x'.repeat(32766)}\r\n目标😀\r${'y'.repeat(3 * 1024 * 1024)}\n`, 'utf16le');
+    writeFileSync(path, bytes.swap16());
+    const response = await request('read', path, '2');
+    expect(response.statusCode).toBe(200);
+    const { content, lineWindow } = response.json();
+    expect(lineWindow).toEqual({ firstLine: 1, lastLine: 4, targetLine: 2 });
+    expect(content.split('\n')).toEqual([expect.stringMatching(/^x+…$/), '目标😀', expect.stringMatching(/^y+…$/), '']);
+    expect(content.length).toBeLessThan(10_000);
+  });
+
+  it('keeps the target and an accurate range when nearby lines exhaust the preview budget', async () => {
+    const path = join(root, 'dense.log');
+    const lines = Array.from({ length: 2001 }, (_, i) => `${i + 1} ${'日志'.repeat(1500)}`);
+    writeFileSync(path, lines.join('\n'));
+    const response = await request('read', path, '1001');
+    expect(response.statusCode).toBe(200);
+    const { content, lineWindow } = response.json();
+    expect(lineWindow.firstLine).toBeGreaterThan(1);
+    expect(lineWindow.lastLine).toBeLessThan(2001);
+    expect(content).toBe(lines.slice(lineWindow.firstLine - 1, lineWindow.lastLine).join('\n'));
+    expect(content.split('\n')[1001 - lineWindow.firstLine]).toBe(lines[1000]);
   });
 
   it('rejects unsupported binary data instead of displaying NUL bytes', async () => {

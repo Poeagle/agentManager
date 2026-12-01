@@ -7,6 +7,9 @@ test('directory links open a navigable readonly tree with file previews and reta
  const root=join(process.cwd(),'.test-data/e2e'),directory=join(root,'directory-preview-project'),docs=join(directory,'docs'),native='019ff001-4141-7414-8414-414141414142';
  mkdirSync(join(docs,'nested'),{recursive:true});mkdirSync(join(docs,'empty'));mkdirSync(join(docs,'reports.md'));writeFileSync(join(docs,'nested','README.md'),'# 从目录打开的文档\n\n目录树中的文件可以直接预览。');writeFileSync(join(docs,'index.html'),'<!doctype html><html><body><h1>目录内网页</h1></body></html>');
  writeFileSync(join(docs,'source.ts'),Array.from({length:180},(_,i)=>'export const line'+(i+1)+' = '+(i+1)+';').join('\n'));
+ const logLines=Array.from({length:5200},(_,i)=>`日志记录 ${i+1}`);
+ logLines[0]='x'.repeat(6*1024*1024);
+ writeFileSync(join(docs,'server.log'),logLines.join('\n'));
  const columns=['环境','模型','执行结果','更新时间','版本','负责小组','产物','进度','备注','校验结果'];
  const table=[columns.join(' | '),columns.map(()=>'---').join(' | '),
   ...Array.from({length:35},(_,row)=>columns.map(col=>`${col}记录 ${row+1}`).join(' | '))].join('\n');
@@ -14,6 +17,7 @@ test('directory links open a navigable readonly tree with file previews and reta
  const content=[
   '## 验收资料',
   '[浏览目录](docs/) · [空目录](docs/empty/) · [带扩展名的目录](docs/reports.md/) · [第一个源码位置](docs/source.ts:105:8) · [第二个源码位置](docs/source.ts#L150)',
+  '[定位大日志](docs/server.log:1500) · [跳到日志后段](docs/server.log#L4200)',
   '运行时映射：`./runtime/libExample.so`。',
   '### 数据表',
   table,
@@ -41,24 +45,27 @@ test('directory links open a navigable readonly tree with file previews and reta
   await page.getByRole('dialog',{name:'目录预览 · reports.md'}).getByRole('button',{name:'关闭目录预览 · reports.md'}).click();
   await page.getByRole('link',{name:'第一个源码位置'}).click();
   const source=page.getByRole('dialog',{name:'文件预览 · source.ts'});
-  const currentLine=source.locator('.cm-line.cm-activeLine');
+  const currentLine=source.locator('.cm-line.cm-linkedLine');
   await expect(currentLine).toHaveText('export const line105 = 105;');
   await expect(currentLine).toBeInViewport();
   await expect(source.getByText('第 105 行')).toBeVisible();
   const gutter=source.locator('.cm-lineNumbers .cm-activeLineGutter');
   await expect(gutter).toHaveText('105');
-  await expect(currentLine).toHaveCSS('font-size','12px');
-  await expect(currentLine).toHaveCSS('line-height','18px');
-  await expect(gutter).toHaveCSS('font-size','10px');
+  await expect(currentLine).toHaveCSS('font-size','15px');
+  await expect(currentLine).toHaveCSS('line-height','22px');
+  await expect(currentLine).toHaveCSS('font-weight','700');
+  await expect(currentLine.locator('span').first()).toHaveCSS('color','rgb(255, 154, 158)');
+  await expect(gutter).toHaveCSS('font-size','12px');
+  await expect(source.getByText(/预览 \d+–\d+ 行/)).toHaveCount(0);
   const density=await source.locator('.cm-scroller').evaluate(scroller=>{
    const rect=scroller.getBoundingClientRect();
    const lines=[...scroller.querySelectorAll('.cm-line')].filter(line=>{
     const bounds=line.getBoundingClientRect();
     return bounds.top>=rect.top && bounds.bottom<=rect.bottom;
    });
-   const contentLine=scroller.querySelector('.cm-activeLine')!.getBoundingClientRect();
+   const contentLine=scroller.querySelector('.cm-linkedLine')!.getBoundingClientRect();
    const lineNumber=scroller.querySelector('.cm-lineNumbers .cm-activeLineGutter')!.getBoundingClientRect();
-   return {visible:lines.length,capacity:Math.floor(rect.height/18),offset:Math.abs(contentLine.top-lineNumber.top)};
+   return {visible:lines.length,capacity:Math.floor(rect.height/22),offset:Math.abs(contentLine.top-lineNumber.top)};
   });
   expect(density.visible).toBeGreaterThanOrEqual(density.capacity-2);
   expect(density.offset).toBeLessThan(1);
@@ -66,9 +73,27 @@ test('directory links open a navigable readonly tree with file previews and reta
   await source.getByRole('button',{name:'显示到侧边'}).click();
   const dockedSource=page.getByRole('complementary',{name:'文件预览 · source.ts'});
   await page.getByRole('link',{name:'第二个源码位置'}).click();
-  await expect(dockedSource.locator('.cm-line.cm-activeLine')).toHaveText('export const line150 = 150;');
-  await expect(dockedSource.locator('.cm-line.cm-activeLine')).toBeInViewport();
+  await expect(dockedSource.locator('.cm-line.cm-linkedLine')).toHaveText('export const line150 = 150;');
+  await expect(dockedSource.locator('.cm-line.cm-linkedLine')).toBeInViewport();
   await dockedSource.getByRole('button',{name:'关闭文件预览 · source.ts'}).click();
+  await page.getByRole('link',{name:'定位大日志'}).click();
+  const log=page.getByRole('dialog',{name:'文件预览 · server.log'});
+  const logTarget=log.locator('.cm-line.cm-linkedLine');
+  await expect(log.getByText('预览 500–2500 行')).toBeVisible();
+  await expect(logTarget).toHaveText('日志记录 1500');
+  await expect(logTarget).toBeInViewport();
+  await expect(log.locator('.cm-lineNumbers .cm-activeLineGutter')).toHaveText('1500');
+  await expect(logTarget).toHaveCSS('font-weight','700');
+  await log.getByText('日志记录 1501',{exact:true}).click();
+  await expect(logTarget).toHaveText('日志记录 1500');
+  await log.getByRole('button',{name:'显示到侧边'}).click();
+  const dockedLog=page.getByRole('complementary',{name:'文件预览 · server.log'});
+  await page.getByRole('link',{name:'跳到日志后段'}).click();
+  await expect(dockedLog.getByText('预览 3200–5200 行')).toBeVisible();
+  await expect(dockedLog.locator('.cm-line.cm-linkedLine')).toHaveText('日志记录 4200');
+  await expect(dockedLog.locator('.cm-line.cm-linkedLine')).toBeInViewport();
+  await expect(dockedLog.locator('.cm-lineNumbers .cm-activeLineGutter')).toHaveText('4200');
+  await dockedLog.getByRole('button',{name:'关闭文件预览 · server.log'}).click();
   await page.setViewportSize({width:860,height:850});
   const unavailablePath=page.getByText('./runtime/libExample.so',{exact:true});
   await expect(unavailablePath).toBeVisible();
