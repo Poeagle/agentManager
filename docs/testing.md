@@ -64,6 +64,19 @@ sharing their optimizer cache can load two React runtimes in lazy editors.
 On loaded hosts, `npm --prefix dashboard run test:coverage -- --maxWorkers=2`
 limits concurrency while running the complete component suite and thresholds.
 
+### Process isolation and cleanup
+
+Set `AGENTMANAGER_MANAGE_CODEX_ENGINES=false` before the server reads its runtime
+configuration in tests that start a listening Fastify app. The E2E launcher
+already sets it. Tests that exercise Engine lifecycle should use a fixture
+executable or fake protocol server and explicitly own the processes they start.
+
+Register teardown at startup. Keep the process handle, PID, or service unit
+name and the test-only socket or port. On success, failure, timeout, or runner
+termination, stop the owned processes and wait for them to exit before deleting
+their temporary directories. Verify that the PID or unit is gone and that the
+listener has been released. Apply the same check to detached processes.
+
 ## WeCom outbound image coverage
 
 `platform-ai-outbound-images.test.ts` covers local Markdown links, file access, fingerprints, Mermaid fences and the shared image limit. `platform-ai-wecom.test.ts` connects the official SDK to a local WebSocket peer and checks text-before-image ordering, uploaded bytes, media reuse, render failures and permission revocation. It supplies a fixture PNG for diagram delivery so the suite runs without installing Chromium. Test files, sockets, sessions and databases are isolated and released.

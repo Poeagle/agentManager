@@ -14,6 +14,8 @@ AgentManager 是管理多个 AI Agent 的本地协作平台，由 React/Vite das
 
 **开发、测试或验证产生的临时资源也必须在同一轮清理。** 包括临时文件、临时目录、测试数据库、测试账号与会话、进程、端口及其他测试环境。清理范围涵盖任务 worktree 之外的路径、外部平台和服务器。仅清理能确认属于本次任务的资源，保留已有数据。交付前验证清理结果，无法清理时说明残留及原因。详细要求见 [开发流程](docs/development-workflow.md)。
 
+**自动化测试默认关闭真实 Agent Engine 的自动启动。** 测试必须在成功、失败或超时后停止自己启动的子进程，包括独立运行的进程。交付前确认进程已退出、端口和 Socket 已释放。详见 [测试进程的隔离与清理](docs/development-workflow.md#测试进程的隔离与清理)。
+
 ## 平台与 Skill 共同演进
 
 AgentManager 通过 MCP 提供 Agent 需要执行的操作。工具按用户任务组织，英文说明写清用途、关键参数和返回结果。Agent 按参数直接调用工具，[内置 `agent-docs` Skill](server/src/data/agent-skills/agent-docs/SKILL.md) 提供简明用法、示例与备用命令。平台 API 按用途登记调用边界。网页专用及内部接口保留各自的入口，MCP 只注册需要由 Agent 调用的操作。
