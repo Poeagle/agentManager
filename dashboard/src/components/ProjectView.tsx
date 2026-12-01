@@ -760,9 +760,9 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
 
   // Wait for a successful read before treating the local cache as authoritative
   // or writing it back. Reuse the same snapshot that selected the active project.
-  const { data: savedView, isSuccess: savedViewLoaded } = useWorkspaceState(currentUserId);
+  const { data: savedView, isSuccess: savedViewLoaded, isFetching: refreshingSavedView } = useWorkspaceState(currentUserId);
   useEffect(() => {
-    if (projHydrated || !savedViewLoaded) return;
+    if (projHydrated || !savedViewLoaded || refreshingSavedView) return;
     const saved = savedView.state?.[`project:${projectId}`] as {
       terminalLabels?: Record<string, string>;
       terminalInstances?: TerminalInstance[];
@@ -805,7 +805,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
       });
     }
     setProjHydrated(true);
-  }, [currentUserId, projectId, projHydrated, savedView, savedViewLoaded, initialized]);
+  }, [currentUserId, projectId, projHydrated, savedView, savedViewLoaded, refreshingSavedView, initialized]);
 
   // Debounced write-back after hydration. The backend session row remains the
   // source of truth for whether a CLI exists; this state preserves presentation

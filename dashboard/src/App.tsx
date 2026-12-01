@@ -1,6 +1,6 @@
 import { HARNESS_URL_SETTING, harnessModelSelection } from './lib/deepseek-harness';
 import { useWorkspaceSessionList } from './lib/workspace-session-list';
-import { useWorkspaceState } from './lib/workspace-state';
+import { WORKSPACE_STATE_QUERY_KEY, useWorkspaceState } from './lib/workspace-state';
 import { lazy, Suspense, useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
 import { connectStream, useStreamStore, setQueryClient } from './lib/websocket';
@@ -355,6 +355,12 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
     setMobileProjectsOpen(false);
   }, []);
 
+  const refreshWorkspaceState = useCallback(() => {
+    void queryClient.invalidateQueries({
+      queryKey: [...WORKSPACE_STATE_QUERY_KEY, authUser.id],
+    }, { cancelRefetch: false });
+  }, [queryClient, authUser.id]);
+
   const handleOpenProject = useCallback((
     projectId: string,
     projectName: string,
@@ -368,6 +374,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
       const cliAllowed = quickLaunch === 'terminal' || !access || access.session_clients.includes(cliType ?? 'claude');
       if (!modeAllowed || !cliAllowed) return;
     }
+    if (!projectTabs.some(tab => tab.projectId === projectId)) refreshWorkspaceState();
     setProjectTabs((prev) => prev.some((tab) => tab.projectId === projectId)
       ? prev
       : [...prev, { projectId, projectName }]);
@@ -376,7 +383,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
       const suffix = cliType ? `_${cliType}` : '';
       setFocusSessionId(`__voice_create_${quickLaunch}${suffix}`);
     }
-  }, [activateProject, projects]);
+  }, [activateProject, projectTabs, projects, refreshWorkspaceState]);
 
   const [focusHarnessProjectId, setFocusHarnessProjectId] = useState<string | null>(null);
   const clearHarnessFocus = useCallback(() => setFocusHarnessProjectId(null), []);
@@ -650,7 +657,10 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
                         aria-label={`${expanded ? '收起' : '展开'} ${label} 的会话`}
                         aria-expanded={expanded}
                         aria-controls={`project-session-branch-${tab.projectId}`}
-                        onClick={() => setProjectExpanded(tab.projectId, !expanded)}
+                        onClick={() => {
+                          if (!expanded && !isActive && !visitedProjectIds.has(tab.projectId)) refreshWorkspaceState();
+                          setProjectExpanded(tab.projectId, !expanded);
+                        }}
                       >
                         <ChevronRight size={13} aria-hidden="true" />
                       </button>

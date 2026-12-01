@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { join } from 'path';
+import { mkdirSync } from 'node:fs';
 
 test('restores project and terminal tabs from server state after browser storage is lost', async ({ page }) => {
   const status = await (await page.request.get('/api/auth/status')).json();
@@ -64,4 +65,46 @@ test('restores project and terminal tabs from server state after browser storage
   const { state } = await stateResponse.json();
   expect(state.app.activeTab).toBe(`project-${project.id}`);
   expect(state[`project:${project.id}`].activeTerminalId).toBe(session.id);
+});
+
+
+test('reopening a project restores a tab name saved while that project was closed', async ({ page }) => {
+  const status = await (await page.request.get('/api/auth/status')).json();
+  expect((await page.request.post(status.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
+    data: { username: 'e2e-admin', password: 'test-password' },
+  })).ok()).toBe(true);
+  const path = join(process.cwd(), '.test-data', 'e2e', 'workspace-reopen');
+  mkdirSync(path, { recursive: true });
+  const { project } = await (await page.request.post('/api/projects', {
+    data: { name: 'Workspace Reopen', path },
+  })).json();
+  const { session } = await (await page.request.post('/api/sessions', {
+    data: { project_id: project.id, project_path: path, mode: 'terminal' },
+  })).json();
+  expect((await page.request.delete(`/api/sessions/${session.id}`)).ok()).toBe(true);
+
+  const stateUrl = `/api/user-state/${encodeURIComponent(`project:${project.id}`)}`;
+  const saveTabName = async (name: string) => {
+    expect((await page.request.put(stateUrl, { data: { value: {
+      terminalInstances: [{ id: session.id, label: 'Terminal', customLabel: name }],
+      terminalLabels: { [session.id]: name },
+      activeTerminalId: session.id,
+      hiddenSessionIds: [],
+    } } })).ok()).toBe(true);
+  };
+  await saveTabName('Original saved tab');
+  await page.request.put('/api/settings', { data: { settings: { statusline_prompted: 'true' } } });
+  await page.request.put('/api/user-state/app', { data: { value: {
+    projectTabs: [{ projectId: project.id, projectName: project.name }],
+    activeTab: `project-${project.id}`,
+  } } });
+
+  await page.goto('/');
+  await expect(page.getByRole('button', { name: 'Original saved tab', exact: true })).toBeVisible();
+  await page.getByTitle('Close tab').click();
+  const projects = page.getByRole('table', { name: '项目列表' });
+  await expect(projects).toBeVisible();
+  await saveTabName('Updated saved tab');
+  await projects.getByRole('button', { name: project.name, exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Updated saved tab', exact: true })).toBeVisible();
 });
