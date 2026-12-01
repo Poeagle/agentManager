@@ -10,7 +10,11 @@ import {parseBriefContext} from '../src/lib/conversation-brief-context';
 
 vi.mock('../src/lib/permissions',()=>({usePermissions:()=>({data:{},isPending:false}),hasPermission:()=>true}));
 vi.mock('../src/components/ConversationControls',()=>({ConversationControls:()=>null}));
-vi.mock('../src/components/ConversationReadingTools',()=>({ConversationWidthHandles:()=>null,ConversationNavigator:()=>null}));
+vi.mock('../src/components/ConversationReadingTools', async importOriginal => ({
+  ...await importOriginal<typeof import('../src/components/ConversationReadingTools')>(),
+  ConversationWidthHandles: () => null,
+  ConversationNavigator: () => null,
+}));
 
 class Socket {
   static sessions=new Map<string,Socket>();

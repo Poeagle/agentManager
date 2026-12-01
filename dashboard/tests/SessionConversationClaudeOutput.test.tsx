@@ -8,7 +8,11 @@ type ConvMessage=NonNullable<ConversationPage['messages']>[number];
 
 vi.mock('../src/lib/permissions',()=>({usePermissions:()=>({data:{},isPending:false}),hasPermission:()=>true}));
 vi.mock('../src/components/ConversationControls',()=>({ConversationControls:()=>null}));
-vi.mock('../src/components/ConversationReadingTools',()=>({ConversationWidthHandles:()=>null,ConversationNavigator:()=>null}));
+vi.mock('../src/components/ConversationReadingTools', async importOriginal => ({
+  ...await importOriginal<typeof import('../src/components/ConversationReadingTools')>(),
+  ConversationWidthHandles: () => null,
+  ConversationNavigator: () => null,
+}));
 vi.mock('../src/lib/use-conversation-compaction',()=>({useConversationCompaction:()=>({state:null,running:false,start:vi.fn(),usage:vi.fn(),observe:vi.fn(),disconnected:vi.fn()})}));
 
 class Socket {
