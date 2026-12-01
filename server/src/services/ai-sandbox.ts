@@ -38,7 +38,8 @@ export async function prepareAiSandbox(directory:string,executable:string,args:s
   const sandbox=['--unshare-all','--die-with-parent','--new-session','--cap-drop','ALL','--ro-bind','/usr','/usr','--symlink','usr/bin','/bin'];
   for(const path of ['/lib','/lib64','/etc/ssl/certs','/etc/ld.so.cache','/etc/nsswitch.conf'])if(existsSync(path))sandbox.push('--ro-bind',path,path);
   sandbox.push('--proc','/proc','--dev','/dev','--size','67108864','--tmpfs','/tmp','--size','67108864','--tmpfs','/home','--dir','/home/ai','--size','67108864','--tmpfs','/work','--ro-bind',directory,directory);
-  for(const path of [command,...args.filter(value=>isAbsolute(value)&&/\.(?:cjs|mjs|js|py|sh)$/.test(value))]){if(path.startsWith('/usr/')||path.startsWith(directory+'/'))continue;const info=await stat(path).catch(()=>null);if(info?.isFile())sandbox.push('--ro-bind',path,path);}
+  // The bootstrap and script shebangs need the host Node even when it lives outside /usr.
+  for(const path of new Set([process.execPath,command,...args.filter(value=>isAbsolute(value)&&/\.(?:cjs|mjs|js|py|sh)$/.test(value))])){if(path.startsWith('/usr/')||path.startsWith(directory+'/'))continue;const info=await stat(path).catch(()=>null);if(info?.isFile())sandbox.push('--ro-bind',path,path);}
   const processes=(await exec('/bin/ps',['-u',String(process.getuid?.()??0),'-o','pid='],{timeout:2000,maxBuffer:1024*1024})).stdout.trim().split(/\s+/).length;
   sandbox.push('--chdir','/work','--clearenv','--setenv','PATH','/usr/local/bin:/usr/bin:/bin','--setenv','LANG','C.UTF-8','/usr/bin/prlimit','--cpu=45',`--nproc=${processes+64}`,'--fsize=33554432','--core=0','--',process.execPath,join(directory,'bootstrap.cjs'));
   return {executable:'/usr/bin/bwrap',args:sandbox,env:{PATH:'/usr/bin:/bin'},close};

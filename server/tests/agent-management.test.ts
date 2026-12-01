@@ -1,9 +1,9 @@
 import Fastify, { type FastifyInstance } from 'fastify';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { openAgentSecret, readAgentManagement, sealAgentSecret, updateAgentManagement } from '../src/services/agents/management-store.js';
 import { codexManagement, ensureManagedProviderCatalog, removeManagedProviderStorage, renameCodexProvider } from '../src/services/agents/codex/management.js';
-import { join } from 'path';
+import { delimiter, join } from 'path';
 import { tmpdir } from 'os';
 import { authHook, createSession, createUser, hashApiKey } from '../src/auth.js';
 import { agentRoutes } from '../src/routes/agent.js';
@@ -12,6 +12,11 @@ import { capabilities, type AgentDefinition, type AgentManagementPort, type Agen
 import { createTestDatabase } from './helpers/database.js';
 import { commonManagement } from '../src/services/agents/management-common.js';
 import { getDb } from '../src/db/index.js';
+
+vi.mock('../src/services/agents/codex/native-engine.js', async importOriginal => ({
+  ...await importOriginal<typeof import('../src/services/agents/codex/native-engine.js')>(),
+  restartNativeCodexEngine: vi.fn(),
+}));
 
 const configFiles = (root: string) => [
   { path: join(root, 'config.toml'), format: 'TOML', description: 'test config' },
@@ -63,6 +68,28 @@ function management(root: string): AgentManagementPort {
     inspect: base.inspect,
   };
 }
+
+let codexFixture: string;
+beforeEach(() => {
+  vi.clearAllMocks();
+  codexFixture = mkdtempSync(join(tmpdir(), 'codex-model-catalog-fixture-'));
+  const catalog = JSON.stringify({ models: [{
+    base_instructions: 'Fixture Codex instructions',
+    model_messages: { instructions_template: 'Fixture model template' },
+  }] });
+  writeFileSync(join(codexFixture, 'codex'), `#!/bin/sh
+case "$*" in
+  "--version") printf '%s\n' 'codex-cli 0.167.0' ;;
+  "debug models --bundled") printf '%s\n' '${catalog}' ;;
+  *) exit 1 ;;
+esac
+`, { mode: 0o700 });
+  vi.stubEnv('PATH', [codexFixture, process.env.PATH].filter(Boolean).join(delimiter));
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+  rmSync(codexFixture, { recursive: true, force: true });
+});
 
 describe('agent management routes', () => {
   let app: FastifyInstance, root: string, database: ReturnType<typeof createTestDatabase>, unregister: () => void;

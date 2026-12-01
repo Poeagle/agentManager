@@ -169,7 +169,7 @@ describe('Skill marketplace packages', () => {
     expect(skill).toMatchObject({ name: 'react-helper', description: 'React help', source: 'personal', entry: 'SKILL.md', updated_at: expect.any(String) });
     expect((await call(market + 'project-2')).json().skills[0].installed).toBe(true);
     expect((await call(market + 'project-1', otherCookie)).json().skills[0].installed).toBe(false);
-    expect((await call(library, otherCookie)).json().skills).not.toContainEqual(skill);
+    expect((await call(library, otherCookie)).json().skills).not.toContainEqual(expect.objectContaining({ id: skill.id }));
 
     const newTabContext = async (id: string, agent: string, project: string) => {
       getDb().prepare(`INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id)
@@ -198,9 +198,9 @@ describe('Skill marketplace packages', () => {
     const useSkill = (id: string, suffix = '') => app.inject({ url: docs + suffix,
       headers: { authorization: 'Bearer ' + tabToken(id) } });
     const untouched = getDb().prepare('SELECT * FROM sessions ORDER BY id').all();
-    for (const id of ['claude-tab', 'codex-tab']) {
+    for (const [agentReadCount, id] of ['claude-tab', 'codex-tab'].entries()) {
       const catalog = (await useSkill(id)).json().skills;
-      expect(catalog).toContainEqual(skill);
+      expect(catalog).toContainEqual({ ...skill, agent_read_count: agentReadCount });
       if (id === 'codex-tab') {
         const injection = (await sessionPlatformTools(getSession(id)!)).platformSkillInstructions;
         expect(injection).toContain('react-helper');
@@ -209,7 +209,7 @@ describe('Skill marketplace packages', () => {
       expect(catalog.find(entry => entry.id === skill.id)).not.toHaveProperty('content');
       expect((await useSkill(id, `/personal/${skill.id}?file=SKILL.md`)).json().content).toContain('# React helper');
     }
-    expect((await useSkill('other-tab')).json().skills).not.toContainEqual(skill);
+    expect((await useSkill('other-tab')).json().skills).not.toContainEqual(expect.objectContaining({ id: skill.id }));
     expect((await sessionPlatformTools(getSession('other-tab')!)).platformSkillDirectories).toEqual([
       join(platformSkillsRoot(), 'builtin'),
     ]);
@@ -223,11 +223,11 @@ describe('Skill marketplace packages', () => {
     const env = { ...process.env, AGENT_MANAGER_SKILLS_URL: address + '/api/skills/tab', AGENT_MANAGER_COLLABORATION_URL: address + '/api/agent-docs',
       AGENT_MANAGER_COLLABORATION_SESSION: tabToken('codex-tab') };
     const runClient = (...args: string[]) => promisify(execFile)('python3', [client, ...args], { env, timeout: 5000 });
-    expect(JSON.parse((await runClient('list')).stdout).skills).toContainEqual(skill);
+    expect(JSON.parse((await runClient('list')).stdout).skills).toContainEqual({ ...skill, agent_read_count: 2 });
     const legacyRuntime = await promisify(execFile)('python3', [client, 'list'], {
       env: { ...env, AGENT_MANAGER_SKILLS_URL: '' }, timeout: 5000,
     });
-    expect(JSON.parse(legacyRuntime.stdout).skills).toContainEqual(skill);
+    expect(JSON.parse(legacyRuntime.stdout).skills).toContainEqual({ ...skill, agent_read_count: 2 });
     expect(JSON.parse((await runClient('read', 'personal', skill.id)).stdout).content).toContain('# React helper');
     const localCopy = join(projectPath, 'tab-local-copy');
     await runClient('copy', 'personal', skill.id, localCopy);
