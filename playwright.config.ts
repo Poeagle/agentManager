@@ -9,7 +9,7 @@ export default defineConfig({
   workers: 1,
   retries: process.env.CI ? 2 : 0,
   reporter: process.env.CI
-    ? [['line'], ['html', { open: 'never' }]]
+    ? [['line'], ['github'], ['html', { open: 'never' }]]
     : [['list'], ['html', { open: 'never' }]],
   outputDir: 'test-results/playwright',
   timeout: 45_000,

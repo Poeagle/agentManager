@@ -45,6 +45,10 @@ jobs:
             dashboard/coverage
 
   browser:
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -66,13 +70,13 @@ jobs:
         run: npx playwright install --with-deps chromium
 
       - name: Browser end-to-end tests
-        run: npm run test:e2e
+        run: npm run test:e2e -- --shard=${{ matrix.shard }}/3
 
       - name: Upload browser test artifacts
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: browser-test-artifacts
+          name: browser-test-artifacts-${{ matrix.shard }}
           if-no-files-found: ignore
           path: |
             playwright-report
