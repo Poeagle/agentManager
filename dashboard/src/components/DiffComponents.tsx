@@ -6,12 +6,9 @@ import { FileDiff } from 'lucide-react';
 import './DiffComponents.css';
 import {
   extractFileName,
-  GUTTER_W,
   HUNK_HIGHLIGHT,
   lineStyle,
-  MONO,
   parseSplitRows,
-  ROW_H,
   type MarkerType,
 } from '../lib/diff-model';
 
@@ -44,7 +41,7 @@ export const SplitHalf = forwardRef<HTMLDivElement, {
 }>(function SplitHalf({ num, text, type, isCurrentHunk, isEditable, isEdited, onEdit, onClick }, ref) {
   if (type === 'separator') {
     return (
-      <div ref={ref} className="diff-half flex min-w-0 items-center px-2 text-xs font-semibold" style={{ minHeight: ROW_H + 8, background: 'var(--accent)', color: '#fff', letterSpacing: '0.02em' }}>
+      <div ref={ref} className="diff-half diff-file-header flex min-w-0 items-center px-2 font-semibold" style={{ background: 'var(--accent)', color: '#fff', letterSpacing: '0.02em' }}>
         <FileDiff className="w-3.5 h-3.5 mr-1.5 shrink-0" />
         <span className="truncate">{text}</span>
       </div>
@@ -53,8 +50,7 @@ export const SplitHalf = forwardRef<HTMLDivElement, {
 
   if (type === 'header') {
     return (
-      <div ref={ref} className="diff-half diff-line text-xs leading-5 px-1" style={{
-        minHeight: ROW_H,
+      <div ref={ref} className="diff-half diff-line px-1" style={{
         color: 'var(--accent)',
         background: isCurrentHunk ? HUNK_HIGHLIGHT : 'var(--bg-secondary)',
         cursor: onClick ? 'pointer' : undefined,
@@ -93,13 +89,13 @@ export const SplitHalf = forwardRef<HTMLDivElement, {
   };
 
   return (
-    <div ref={ref} className="diff-half flex min-w-0 text-xs" style={{ minHeight: ROW_H, background: bg, outline: isCurrentHunk ? `1px solid rgba(234,179,8,0.15)` : undefined }}>
-      <span className="shrink-0 text-right pr-1.5 select-none leading-5" style={{ width: GUTTER_W, color: 'var(--text-tertiary)', background: gutterBg }}>
+    <div ref={ref} className="diff-half flex min-w-0" style={{ background: bg, outline: isCurrentHunk ? `1px solid rgba(234,179,8,0.15)` : undefined }}>
+      <span className="diff-gutter select-none" style={{ background: gutterBg }}>
         {num ?? ''}
       </span>
-      <span className="shrink-0 w-4 text-center select-none leading-5" style={{ color: textColor }}>{num !== null ? marker : ''}</span>
+      <span className="diff-marker select-none" style={{ color: textColor }}>{num !== null ? marker : ''}</span>
       <span
-        className="diff-line flex-1 min-w-0 leading-5"
+        className="diff-line flex-1 min-w-0"
         style={{
           color: textColor,
           outline: 'none',
@@ -265,7 +261,7 @@ export function UnifiedDiff({ diff, currentHunk, onHunkClick, revertedHunks }: {
 
   return (
     <div className="flex-1 min-h-0 flex">
-      <div ref={scrollRef} className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden" style={{ fontFamily: MONO }}>
+      <div ref={scrollRef} className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden">
         <div className="w-full min-w-0">
           {lines.map((line, i) => {
             const isFileSep = line.startsWith('diff --git');
@@ -285,7 +281,7 @@ export function UnifiedDiff({ diff, currentHunk, onHunkClick, revertedHunks }: {
                 const displayLine = ' ' + line.slice(1);
                 const { color: ctxColor } = lineStyle(displayLine);
                 return (
-                  <div key={i} data-diff-row={i} className="diff-line px-3 text-xs leading-5"
+                  <div key={i} data-diff-row={i} className="diff-line px-2"
                     style={{ color: ctxColor, background: isCurrentHunk ? HUNK_HIGHLIGHT : 'transparent' }}>
                     {displayLine}
                   </div>
@@ -309,7 +305,7 @@ export function UnifiedDiff({ diff, currentHunk, onHunkClick, revertedHunks }: {
                 key={i}
                 data-diff-row={i}
                 ref={refCallback}
-                className="diff-line px-3 text-xs leading-5"
+                className="diff-line px-2"
                 style={{ color, background: highlightBg, cursor: isHunkHeader ? 'pointer' : undefined }}
                 onClick={isHunkHeader && hunkIdx !== undefined ? () => onHunkClick(hunkIdx) : undefined}
               >
@@ -354,7 +350,7 @@ export function SplitDiff({ diff, currentHunk, onHunkClick, isEditable, onLineEd
 
   let hunkRefIdx = -1;
   return <div className="flex min-h-0 min-w-0 flex-1">
-    <div ref={scrollRef} role="region" aria-label="左右内容对比" className="min-w-0 flex-1 overflow-y-auto overflow-x-hidden" style={{ fontFamily: MONO }}>
+    <div ref={scrollRef} role="region" aria-label="左右内容对比" className="min-w-0 flex-1 overflow-y-auto overflow-x-hidden">
       <div className="w-full min-w-0">{rows.map((row, index) => {
         const hunkHeader = row.leftType === 'header' && row.leftText.startsWith('@@');
         const reverted = row.hunkIndex !== null && revertedHunks.has(row.hunkIndex) && !hunkHeader && row.leftType !== 'separator';

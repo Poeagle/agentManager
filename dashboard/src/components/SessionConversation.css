@@ -81,7 +81,7 @@
 @media(prefers-reduced-motion:reduce){.session-chat-thinking-caret{animation:none}}
 .session-chat-message .markdown-preview {font-size:14px;line-height:1.6;}
 .session-chat-message .markdown-preview p {margin:0 0 6px;}
-.session-chat-message .markdown-preview pre {border:1px solid var(--border);border-radius:10px;font-size:12px;}
+.session-chat-message .markdown-preview pre {border:1px solid var(--border);border-radius:10px;}
 .session-chat-message .markdown-preview a {color:var(--accent);text-decoration:none;text-underline-offset:3px;}
 .session-chat-message .markdown-preview a:hover {text-decoration:underline;}
 .session-chat-user-text {white-space:pre-wrap;overflow-wrap:anywhere;}
@@ -422,22 +422,21 @@ a:focus-visible .conversation-file-reference {outline:2px solid var(--accent);ou
 .conversation-code-toolbar button:focus-visible,.conversation-code-actions button:focus-visible {outline:2px solid var(--accent);outline-offset:-2px;}
 .conversation-markdown .conversation-code pre,.conversation-code-expanded pre {
   margin: 0;
-  padding: 10px 14px;
+  padding: 8px 12px;
   border: 0;
   border-radius: 0;
   background: transparent;
   overflow: auto;
   max-height: min(55dvh, 540px);
-  line-height: 1.7;
+  font: var(--code-font-size)/var(--code-line-height) var(--code-font-family);
   white-space: pre;
   overscroll-behavior-x: contain;
 }
 .conversation-code pre:focus-visible {outline:2px solid var(--accent);outline-offset:-2px;}
-.conversation-code pre code {font:12px/1.7 'JetBrains Mono',ui-monospace,SFMono-Regular,Consolas,monospace;white-space:inherit;}
+.conversation-code pre code {font:inherit;white-space:inherit;}
 .conversation-code .conversation-code-wrap,.conversation-code .conversation-code-wrap code {white-space:pre-wrap;overflow-wrap:anywhere;}
 .conversation-code-expanded {margin:0;}
 .conversation-code-expanded pre {max-height:calc(100dvh - 110px);}
-.conversation-code-expanded pre code {font-size:13px;}
 .conversation-code .tok-keyword,.conversation-code .tok-operator {color:color-mix(in srgb,#9455d8 85%,var(--text-primary));}
 .conversation-code .tok-string,.conversation-code .tok-string2 {color:color-mix(in srgb,#27804b 85%,var(--text-primary));}
 .conversation-code .tok-comment {color:var(--text-muted);font-style:italic;}

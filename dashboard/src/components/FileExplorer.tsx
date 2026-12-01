@@ -14,7 +14,6 @@ import {
   type HunkInfo,
   parseHunks,
   parseSplitRows,
-  MONO,
   HUNK_HIGHLIGHT,
 } from '../lib/diff-model';
 import CodeMirror, { EditorView } from '@uiw/react-codemirror';
@@ -28,7 +27,7 @@ import { markdown as markdownLang } from '@codemirror/lang-markdown';
 import { rust } from '@codemirror/lang-rust';
 import { java } from '@codemirror/lang-java';
 import { cpp } from '@codemirror/lang-cpp';
-import { oneDark } from '@codemirror/theme-one-dark';
+import { color as editorColors, oneDark } from '@codemirror/theme-one-dark';
 import ReactMarkdown,{type Components} from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { setEditorDirty } from '../lib/unsaved-files';
@@ -38,6 +37,25 @@ import { isWithinExplorerRoot, normalizeExplorerPath } from '../lib/explorer-pat
 
 const UploadDirectoryPreview = lazy(() => import('./ConversationFilePreview').then(module=>({default:module.ConversationFilePreview})));
 const MarkdownVisualEditor = lazy(() => import('./MarkdownVisualEditor').then((module) => ({ default: module.MarkdownVisualEditor })));
+
+const sourceEditorTheme = EditorView.theme({
+  '&': { fontSize: 'var(--code-font-size)' },
+  '.cm-scroller': { fontFamily: 'var(--code-font-family)', lineHeight: 'var(--code-line-height)' },
+  '.cm-content': { padding: '6px 0' },
+  '.cm-line': { padding: '0 8px' },
+  '.cm-gutters': {
+    backgroundColor: editorColors.darkBackground,
+    color: `color-mix(in srgb, ${editorColors.stone} 66%, ${editorColors.ivory})`,
+    borderInlineEnd: `1px solid ${editorColors.highlightBackground}`,
+  },
+  '.cm-lineNumbers .cm-gutterElement': {
+    fontSize: 'var(--code-line-number-size)',
+    minWidth: '18px',
+    paddingInline: '4px 3px',
+  },
+  '.cm-foldGutter': { fontSize: 'var(--code-line-number-size)' },
+  '.cm-lineNumbers .cm-activeLineGutter': { color: editorColors.malibu },
+});
 
 export interface FileRefreshRequest {
   path: string;
@@ -1613,11 +1631,7 @@ export function FileExplorer({ rootPath, projectId, instanceId, active = true, r
       ? Math.min(openFileRequest.position.line,sourceEditor.view.state.doc.lines) : null;
   const extensions = useMemo(() => {
     const languageExtension = activeExtension ? getLanguageExtension(activeExtension) : null;
-    return [EditorView.lineWrapping, EditorView.theme({
-      '&': { fontSize: '14px' },
-      '.cm-content': { lineHeight: '1.7', padding: '12px 0' },
-      '.cm-line': { padding: '0 12px' },
-    }), ...(languageExtension ? [languageExtension] : [])];
+    return [EditorView.lineWrapping, sourceEditorTheme, ...(languageExtension ? [languageExtension] : [])];
   }, [activeExtension]);
 
   const handleEditorChange = useCallback((value: string) => {
@@ -2242,7 +2256,7 @@ function FileCompareView({
       </div>
 
       <div className="flex min-h-0 min-w-0 flex-1">
-        <div ref={scrollRef} role="region" aria-label="文件内容对比" className="min-w-0 flex-1 overflow-y-auto overflow-x-hidden" style={{ fontFamily: MONO }}>
+        <div ref={scrollRef} role="region" aria-label="文件内容对比" className="min-w-0 flex-1 overflow-y-auto overflow-x-hidden">
           <div className="w-full min-w-0">{rows.map((row, index) => {
             const applied = row.hunkIndex !== null ? compareState.appliedHunks.get(row.hunkIndex) : undefined;
             const current = row.hunkIndex === currentHunk;

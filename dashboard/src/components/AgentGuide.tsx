@@ -356,7 +356,7 @@ function CodeBlock({ text }: { text: string }) {
   }
   return (
     <div className="relative group mt-2 mb-2">
-      <pre className="text-xs font-mono p-3 pr-10 rounded-lg overflow-x-auto" style={{ background: 'var(--bg-primary)', color: 'var(--text-primary)' }}>
+      <pre className="source-code px-3 py-2 pr-10 rounded-lg overflow-x-auto" style={{ background: 'var(--bg-primary)', color: 'var(--text-primary)' }}>
         {text}
       </pre>
       <button onClick={copy} className="absolute top-2 right-2 p-1 rounded opacity-60 group-hover:opacity-100" style={{ background: 'var(--bg-tertiary)' }}>

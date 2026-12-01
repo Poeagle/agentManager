@@ -29,7 +29,7 @@ export function MermaidDiagram({source,streaming=false}:{source:string;streaming
     {image&&<button type="button" className="mermaid-diagram-image" aria-label="放大 Mermaid 图表" onClick={()=>preview?preview(image):setExpanded(true)}><img src={image.src} alt="Mermaid 图表"/><span className="mermaid-diagram-zoom" aria-hidden="true"><Maximize2 size={13}/>放大</span></button>}
     {!image&&!error&&<p role="status">{streaming?'正在接收图表…':'正在绘制图表…'}</p>}
     {error&&<p role={streaming?'status':'alert'}>{error}</p>}
-    {(showSource||!!error&&!streaming)&&<pre className="mermaid-diagram-source"><code>{source}</code></pre>}
+    {(showSource||!!error&&!streaming)&&<pre className="mermaid-diagram-source source-code"><code>{source}</code></pre>}
     {expanded&&image&&<ImagePreview image={image} onClose={()=>setExpanded(false)}/>}
   </figure>;
 }

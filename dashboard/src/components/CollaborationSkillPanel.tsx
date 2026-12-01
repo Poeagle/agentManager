@@ -113,7 +113,7 @@ export function SkillPackagePreview({ endpoint, ownerKey, download, raw, renderL
               },
             }}>{document.data.content.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '')}</ReactMarkdown>
           </article>
-          : <pre className={renderLayout ? 'm-0 whitespace-pre-wrap text-sm leading-relaxed [overflow-wrap:anywhere]' : 'max-w-full overflow-x-auto rounded bg-[var(--bg-secondary)] p-3 text-xs'}><code>{renderContent?.(file, document.data.content) ?? document.data.content}</code></pre>)}
+          : <pre className={renderLayout ? 'source-code m-0 whitespace-pre-wrap [overflow-wrap:anywhere]' : 'source-code max-w-full overflow-x-auto rounded bg-[var(--bg-secondary)] px-3 py-2'}><code>{renderContent?.(file, document.data.content) ?? document.data.content}</code></pre>)}
       </section>
     </div>}
   </div>;

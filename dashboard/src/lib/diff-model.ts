@@ -195,7 +195,4 @@ export function lineStyle(line: string) {
   return { color: 'inherit', bg: 'transparent' };
 }
 
-export const GUTTER_W = 44;
-export const ROW_H = 20;
-export const MONO = "var(--font-mono, 'JetBrains Mono', 'Fira Code', monospace)";
 export const HUNK_HIGHLIGHT = 'rgba(234,179,8,0.08)';

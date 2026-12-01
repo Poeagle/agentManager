@@ -10,7 +10,7 @@ test('directory links open a navigable readonly tree with file previews and reta
  const columns=['环境','模型','执行结果','更新时间','版本','负责小组','产物','进度','备注','校验结果'];
  const table=[columns.join(' | '),columns.map(()=>'---').join(' | '),
   ...Array.from({length:35},(_,row)=>columns.map(col=>`${col}记录 ${row+1}`).join(' | '))].join('\n');
- const code=Array.from({length:35},(_,i)=>`const result${i+1} = '${'very-long-value-'.repeat(12)}';`).join('\n');
+ const code=Array.from({length:55},(_,i)=>`const result${i+1} = '${'very-long-value-'.repeat(12)}';`).join('\n');
  const content=[
   '[浏览目录](docs/) · [空目录](docs/empty/) · [带扩展名的目录](docs/reports.md/) · [第一个源码位置](docs/source.ts:105:8) · [第二个源码位置](docs/source.ts#L150)',
   table,
@@ -37,6 +37,24 @@ test('directory links open a navigable readonly tree with file previews and reta
   await expect(currentLine).toHaveText('export const line105 = 105;');
   await expect(currentLine).toBeInViewport();
   await expect(source.getByText('第 105 行')).toBeVisible();
+  const gutter=source.locator('.cm-lineNumbers .cm-activeLineGutter');
+  await expect(gutter).toHaveText('105');
+  await expect(currentLine).toHaveCSS('font-size','12px');
+  await expect(currentLine).toHaveCSS('line-height','18px');
+  await expect(gutter).toHaveCSS('font-size','10px');
+  const density=await source.locator('.cm-scroller').evaluate(scroller=>{
+   const rect=scroller.getBoundingClientRect();
+   const lines=[...scroller.querySelectorAll('.cm-line')].filter(line=>{
+    const bounds=line.getBoundingClientRect();
+    return bounds.top>=rect.top && bounds.bottom<=rect.bottom;
+   });
+   const contentLine=scroller.querySelector('.cm-activeLine')!.getBoundingClientRect();
+   const lineNumber=scroller.querySelector('.cm-lineNumbers .cm-activeLineGutter')!.getBoundingClientRect();
+   return {visible:lines.length,capacity:Math.floor(rect.height/18),offset:Math.abs(contentLine.top-lineNumber.top)};
+  });
+  expect(density.visible).toBeGreaterThanOrEqual(density.capacity-2);
+  expect(density.offset).toBeLessThan(1);
+
   await source.getByRole('button',{name:'显示到侧边'}).click();
   const dockedSource=page.getByRole('complementary',{name:'文件预览 · source.ts'});
   await page.getByRole('link',{name:'第二个源码位置'}).click();
@@ -60,12 +78,15 @@ test('directory links open a navigable readonly tree with file previews and reta
   expect(scroll.top).toBeGreaterThan(0);
   expect(scroll.left).toBeGreaterThan(0);
   expect(scroll.after).toBeCloseTo(scroll.before,0);
+  await expect(page.getByLabel('代码内容').locator('code')).toHaveCSS('line-height','18px');
   const expand=page.getByRole('button',{name:'放大代码',exact:true});
   await expand.click();
   const expanded=page.getByRole('dialog',{name:'代码预览 · ts'});
   await expect(expanded).toBeVisible();
   const codeContent=expanded.getByLabel('代码内容');
-  await expect(codeContent).toContainText('const result35');
+  await expect(codeContent).toContainText('const result55');
+  await expect(codeContent.locator('code')).toHaveCSS('font-size','12px');
+  await expect(codeContent.locator('code')).toHaveCSS('line-height','18px');
   expect(await codeContent.evaluate(node=>node.scrollWidth>node.clientWidth&&node.scrollHeight>node.clientHeight)).toBe(true);
   await expanded.getByRole('button',{name:'代码自动换行'}).click();
   expect(await codeContent.evaluate(node=>node.scrollWidth<=node.clientWidth)).toBe(true);

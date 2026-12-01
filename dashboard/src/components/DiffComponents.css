@@ -1,3 +1,23 @@
+.diff-half, .diff-line {
+  min-height: var(--code-line-height);
+  font: var(--code-font-size)/var(--code-line-height) var(--code-font-family);
+}
+.diff-file-header {
+  min-height: calc(var(--code-line-height) + 8px);
+  font-weight: 600;
+}
+.diff-gutter {
+  flex: none;
+  width: calc(6ch + 4px);
+  padding-inline-end: 3px;
+  color: var(--text-secondary);
+  font-size: var(--code-line-number-size);
+  text-align: end;
+}
+.diff-marker {
+  flex: 0 0 12px;
+  text-align: center;
+}
 .diff-line {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
