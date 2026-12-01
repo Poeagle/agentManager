@@ -104,6 +104,13 @@ function refreshSessionLists(client: QueryClient, cancelInFlight: boolean, proje
   }
 }
 
+function refreshTabKnowledgeChanges(client: QueryClient, tabId?: string) {
+  const queryKey = tabId ? ['tab-knowledge-changes', tabId] : ['tab-knowledge-changes'];
+  // The first list request may still be returning the state before the save.
+  void client.cancelQueries({ queryKey });
+  void client.invalidateQueries({ queryKey });
+}
+
 function scheduleReconnect(delay = 3000) {
   if (reconnectTimer) return;
   reconnectTimer = setTimeout(() => {
@@ -154,7 +161,7 @@ export function connectStream() {
     useStreamStore.getState().setConnected(true);
     void queryClientRef?.invalidateQueries({ queryKey: SERVER_RESOURCE_QUERY_KEY });
     void queryClientRef?.invalidateQueries({ queryKey: ['notifications'] });
-    void queryClientRef?.invalidateQueries({ queryKey: ['tab-knowledge-changes'] });
+    if (queryClientRef) refreshTabKnowledgeChanges(queryClientRef);
     void queryClientRef?.invalidateQueries({ queryKey: ['tab-knowledge-change'] });
     void queryClientRef?.invalidateQueries({ queryKey: ['shared-knowledge'] });
     void queryClientRef?.invalidateQueries({ queryKey: ['conversation-controls'] });
@@ -177,7 +184,7 @@ export function connectStream() {
         void queryClientRef?.invalidateQueries({queryKey:['notifications']});return;
       }
       if(event.type==='knowledge.changed' && event.session_id){
-        void queryClientRef?.invalidateQueries({ queryKey: ['tab-knowledge-changes', event.session_id] });
+        if (queryClientRef) refreshTabKnowledgeChanges(queryClientRef, event.session_id);
         void queryClientRef?.invalidateQueries({ queryKey: ['tab-knowledge-change'] });
         void queryClientRef?.invalidateQueries({ queryKey: ['shared-knowledge'] });
         return;

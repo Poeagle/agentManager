@@ -44,8 +44,8 @@ function tabRevisionEndpoint(tabId: string, change: TabKnowledgeChange) {
 }
 
 export const knowledgeApi = {
-  tabChanges(tabId: string) {
-    return fetchJSON<{ changes: TabKnowledgeChange[] }>(`/knowledge/tabs/${encodeURIComponent(tabId)}/changes`);
+  tabChanges(tabId: string, signal: AbortSignal) {
+    return fetchJSON<{ changes: TabKnowledgeChange[] }>(`/knowledge/tabs/${encodeURIComponent(tabId)}/changes`, { signal });
   },
   tabChange(tabId: string, change: TabKnowledgeChange) {
     return fetchJSON<{ change: TabKnowledgeChange; reason: string; is_current: boolean; after: string | null; body_path: string;

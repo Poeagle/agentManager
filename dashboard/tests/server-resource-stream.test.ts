@@ -85,6 +85,28 @@ describe('shared resource stream cache', () => {
     expect(client.getQueryState(second)?.isInvalidated).toBe(true);
   });
 
+  it('loads saved knowledge when a change arrives before the tab’s first list response', async () => {
+    const key = ['tab-knowledge-changes', 'tab-a', 'native-a'];
+    const sibling = ['tab-knowledge-changes', 'tab-b', 'native-b'];
+    let finishInitialList!: (value: { changes: unknown[] }) => void;
+    const initialList = new Promise<{ changes: unknown[] }>(resolve => { finishInitialList = resolve; });
+    const saved = { changes: [{ id: 'writing-rule', revision: 1 }] };
+    const load = vi.fn().mockReturnValueOnce(initialList).mockResolvedValue(saved);
+    const observer = new QueryObserver(client, { queryKey: key, queryFn: load });
+    const unsubscribe = observer.subscribe(() => {});
+    try {
+      client.setQueryData(sibling, { changes: [] });
+      expect(load).toHaveBeenCalledTimes(1);
+      socket.onmessage?.({ data: JSON.stringify({ type: 'knowledge.changed', session_id: 'tab-a' }) });
+      finishInitialList({ changes: [] });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(observer.getCurrentResult().data).toEqual(saved);
+      expect(client.getQueryState(sibling)?.isInvalidated).toBe(false);
+    } finally {
+      unsubscribe();
+    }
+  });
+
   it('retries an interrupted workspace read when the platform connection returns', async () => {
     const key = ['workspace-state', 'user-fixture'];
     const available = ['workspace-state', 'another-user'];

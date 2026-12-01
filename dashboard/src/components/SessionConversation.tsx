@@ -54,6 +54,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -2315,6 +2316,10 @@ export function SessionConversation({
     ? knowledgeChangesByNextInput(knowledgeUpdates.changes, displayed.filter(message =>
       message.role === 'user' && !isWaitingConversationInput(message) && !automaticConversationContext(message.text)), hasMore)
     : undefined, [showKnowledgeChanges, loading, knowledgeUpdates, displayed, hasMore]);
+  const latestKnowledgeChange = changesByInput?.get(null)?.at(-1);
+  useLayoutEffect(() => {
+    if (latestKnowledgeChange && pinned.current) bottom.current?.scrollIntoView({ block: 'nearest' });
+  }, [latestKnowledgeChange]);
   const knowledgeCards = (nextInput: string | null) => {
     const changes = changesByInput?.get(nextInput);
     return changes && <SessionKnowledgeCards tabId={session.id} changes={changes} />;

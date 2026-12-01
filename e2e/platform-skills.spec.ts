@@ -210,7 +210,8 @@ async function verifyKnowledgeCard(page: Page, client: 'claude' | 'codex') {
   const conversationPath = `/api/sessions/${tabId}/conversation`;
   const inputTime = new Date(Date.now() - 60_000).toISOString();
   const input = { id: 'knowledge-input', role: 'user', text: '请将验证结果保存到共享知识。', timestamp: inputTime };
-  const reply = { id: 'knowledge-reply', role: 'assistant', text: '已完成验证。', phase: 'final', timestamp: inputTime };
+  const reply = { id: 'knowledge-reply', role: 'assistant', text: ['已完成验证。', ...Array.from({ length: 20 }, (_, i) => `验证步骤 ${i + 1} 已完成。`)].join('\n\n'),
+    phase: 'final', timestamp: inputTime };
   let currentNativeId = nativeId;
   let conversationMessages = [input, reply];
   let historyGate: Promise<void> | undefined;
@@ -235,6 +236,11 @@ async function verifyKnowledgeCard(page: Page, client: 'claude' | 'codex') {
   const cards = page.getByRole('region', { name: '知识更新' });
   await expect(cards).toHaveCount(0);
   const chat = page.getByRole('region', { name: '会话对话', exact: true });
+  const scroll = chat.locator('.session-chat-scroll');
+  await expect.poll(() => scroll.evaluate(element => element.scrollHeight - element.clientHeight)).toBeGreaterThan(100);
+  await expect(chat.getByText('验证步骤 20 已完成。', { exact: true })).toBeInViewport();
+  await scroll.evaluate(element => { element.scrollTop = element.scrollHeight - element.clientHeight - 60; });
+  await expect.poll(() => scroll.evaluate(element => element.scrollHeight - element.scrollTop - element.clientHeight)).toBe(60);
   const inputMessage = chat.getByText(input.text, { exact: true });
   await expect(inputMessage).toBeVisible();
   if (client === 'codex') {
@@ -271,10 +277,14 @@ async function verifyKnowledgeCard(page: Page, client: 'claude' | 'codex') {
   const filesPath = `${changePath}/project/skill/focus-workflow/1/files`;
   expect((await page.request.get(filesPath, { params: { file: '../index.json' } })).status()).toBe(404);
   const createdSkill = cards.getByRole('button', { name: '已创建 Skill · 焦点回归流程', exact: true });
-  await expect(createdSkill).toBeVisible();
+  await expect(createdSkill).toBeInViewport({ ratio: 1 });
+  await scroll.evaluate(element => { element.scrollTop = 0; });
+  await expect(inputMessage).toBeInViewport();
   const initialBody = ['记录原约定 390 px。', '保留操作列。', '旧视口。', '保留焦点检查。'].join('\n');
   const currentBody = ['更新窄屏集合 360 px 和 390 px。', '保留操作列。', '保留焦点检查。', '增加横向滚动检查。'].join('\n');
   await write('memory', 'viewport', '项目视口约定', initialBody);
+  await expect(cards.getByRole('button', { name: '已创建记忆 · 项目视口约定', exact: true })).toBeVisible();
+  await expect(inputMessage).toBeInViewport();
   await write('memory', 'viewport', '项目视口约定', currentBody, 1, ['旧关键词', '视口']);
   const updated = cards.getByRole('button', { name: '已更新记忆 · 项目视口约定', exact: true }).last();
   await expect(updated).toBeVisible();

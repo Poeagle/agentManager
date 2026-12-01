@@ -15,7 +15,7 @@ function label(change: TabKnowledgeChange) {
 
 export function useSessionKnowledgeChanges(tabId: string, nativeId: string | null, enabled: boolean) {
   return useQuery({ queryKey: ['tab-knowledge-changes', tabId, nativeId],
-    queryFn: () => knowledgeApi.tabChanges(tabId), enabled,
+    queryFn: ({ signal }) => knowledgeApi.tabChanges(tabId, signal), enabled,
     retry: (count, error) => count < 2 && (error instanceof TypeError || error instanceof ApiError && error.status >= 500) });
 }
 
