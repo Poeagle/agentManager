@@ -47,6 +47,7 @@
 .ci-usage-table .ci-usage-col-cwd{width:auto;}
 .ci-usage-table .ci-usage-col-uncached{width:100px;}
 .ci-usage-table .ci-usage-col-hit{width:68px;}
+.ci-usage-table .ci-usage-col-total{width:120px;}
 .ci-usage-table .ci-usage-col-cost{width:160px;}
 .ci-usage-table .ci-usage-col-share{width:58px;}
 .ci-table th{position:sticky;top:0;z-index:1;text-align:left;border-bottom:1px solid var(--border);}

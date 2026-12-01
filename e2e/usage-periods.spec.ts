@@ -37,6 +37,7 @@ test('allocates one line to project names, paths and numeric values at desktop a
   :{account:{email:'fixture@example.invalid',plan:'pro'},resets:null}}));
  await page.setViewportSize({width:1548,height:850});
  await page.goto('/tests/fixtures/usage-insights.html');
+ await page.addStyleTag({content:'.ci-usage-table td:nth-child(n+3) { font-family: monospace; }'});
 
  const table=page.getByRole('table',{name:'用量统计'});
  const scroll=page.getByRole('region',{name:'用量统计，可横向滚动查看全部列'});
@@ -50,7 +51,8 @@ test('allocates one line to project names, paths and numeric values at desktop a
  await expect(path).toHaveAttribute('title',directory);
  expect(await label.evaluate(node=>node.scrollWidth<=node.clientWidth)).toBe(true);
  expect(await path.evaluate(node=>node.scrollWidth<=node.clientWidth)).toBe(true);
- expect(await row.locator('td').evaluateAll(cells=>cells.slice(2).every(cell=>cell.scrollWidth<=cell.clientWidth))).toBe(true);
+ await expect.poll(() => row.locator('td').evaluateAll(cells => cells.slice(2)
+  .filter(cell => cell.scrollWidth > cell.clientWidth).map(cell => cell.textContent))).toEqual([]);
  expect(await scroll.evaluate(node=>node.scrollWidth<=node.clientWidth+1)).toBe(true);
  await page.screenshot({path:info.outputPath('combined-usage-cost.png')});
 
