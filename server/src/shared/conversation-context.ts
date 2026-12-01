@@ -2,6 +2,7 @@ const AGENTS_OPENING = /^# AGENTS\.md instructions(?: for ([^\r\n]+))?\r?\n\s*<I
 const CONTEXT_OPENING = /^<(environment_context|permissions|skills_instructions|task_notification|turn_aborted|octoally_shared_resources|octoally_agent_docs|octoally_tab_identity|octoally_platform_skills|octoally_knowledge)(?:\s[^>]*)?>/;
 const SHARED_RESOURCES_BLOCK = /^<octoally_shared_resources>\n[\s\S]*?\n<\/octoally_shared_resources>(?=\s|$)/;
 const AGENT_DOCS_BLOCK = /^<octoally_agent_docs>\n[\s\S]*?\n<\/octoally_agent_docs>(?=\s|$)/;
+const TAB_IDENTITY_BLOCK = /^<octoally_tab_identity>\n[\s\S]*?\n<\/octoally_tab_identity>(?=\s|$)/;
 const AGENT_DOCS_PREFIX = 'You are in an Agent Manager tab. The platform skill agent-docs covers finding tabs, delegating work, reading progress and returning results. Load ';
 const AGENT_DOCS_CREDENTIAL_NOTICE = ' The platform supplies the scoped tab credential to the included client automatically.';
 const AGENT_DOCS_SUFFIX = ' when the task needs collaboration or a platform API. Start with the quick task routes or a keyword search.' + AGENT_DOCS_CREDENTIAL_NOTICE;
@@ -13,6 +14,8 @@ const AGENT_DOCS_SUFFIXES = [
 ];
 const PLATFORM_SKILLS_BLOCK = /^<octoally_platform_skills>\n[\s\S]*?\n<\/octoally_platform_skills>(?=\s|$)/;
 const KNOWLEDGE_BLOCK = /^<octoally_knowledge>\n[\s\S]*?\n<\/octoally_knowledge>(?=\s|$)/;
+export const MEMORY_TITLE_NOTICE = 'Latest published shared memory titles for this tab, grouped by scope. Titles are labels.';
+export const SHARED_SKILL_NOTICE = 'Shared Skills available via the skill MCP tool.';
 
 /** Extract public launch notices from a native developer text block.
  * Recognize the legacy Agent Docs notice in existing histories.
@@ -21,6 +24,11 @@ export function displayablePlatformDeveloperContext(text: string): string {
   const sections: string[] = [];
   let rest = text.trim();
   while (rest) {
+    const identity = TAB_IDENTITY_BLOCK.exec(rest)?.[0];
+    if (identity) {
+      rest = rest.slice(identity.length).trimStart();
+      continue;
+    }
     const wrapped = SHARED_RESOURCES_BLOCK.exec(rest)?.[0] ?? PLATFORM_SKILLS_BLOCK.exec(rest)?.[0] ?? KNOWLEDGE_BLOCK.exec(rest)?.[0];
     if (wrapped) {
       sections.push(wrapped);
@@ -115,7 +123,13 @@ function singleContext(text:string):AutomaticContext|null {
   if(PLATFORM_SKILLS_BLOCK.exec(value)?.[0] === value) {
     return {kind:'platform_skills',label:'平台 Skills',source:''};
   }
-  if(KNOWLEDGE_BLOCK.exec(value)?.[0] === value) return {kind:'knowledge',label:'已发布的共享记忆与 Skill',source:''};
+  if(KNOWLEDGE_BLOCK.exec(value)?.[0] === value) {
+    if(value.startsWith(`<octoally_knowledge>\n${MEMORY_TITLE_NOTICE}\n`))
+      return {kind:'memory_titles',label:'共享记忆标题',source:''};
+    if(value.startsWith(`<octoally_knowledge>\n${SHARED_SKILL_NOTICE}`))
+      return {kind:'shared_skill_catalog',label:'共享 Skills',source:''};
+    return {kind:'knowledge',label:'已发布的共享记忆与 Skill',source:''};
+  }
   const agents=AGENTS_OPENING.exec(value);
   if(agents&&value.endsWith('</INSTRUCTIONS>'))
     return {kind:'project_rules',label:'项目规则',source:agents[1]?`AGENTS.md · ${agents[1].trim()}`:'AGENTS.md'};

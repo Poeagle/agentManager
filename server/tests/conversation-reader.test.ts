@@ -218,14 +218,17 @@ describe('public conversation pages',()=>{
     expect(response.json().messages.map((message: { text: string }) => message.text)).toEqual([expected, rules, 'Start up', 'Ready']);
     expect(response.body).not.toContain('private');
   });
-  it('records the platform Skill catalog as context outside the user conversation', async () => {
+  it('records the platform Skill catalog and shared memory titles outside the user conversation', async () => {
     const catalog = '<octoally_platform_skills>\n## Available platform skills\n- ppt-generator\n</octoally_platform_skills>';
+    const identity = '<octoally_tab_identity>\nprivate identity instructions\n</octoally_tab_identity>';
+    const memory = '<octoally_knowledge>\nLatest published shared memory titles for this tab, grouped by scope. Titles are labels.\nRead related memories first.\n{"project":["项目发布约定"],"platform":[]}\n</octoally_knowledge>';
     writeFileSync(file, line('response_item', { type: 'message', role: 'developer', id: 'catalog', content: [
-      {type:'input_text',text:catalog}, {type:'input_text',text:'private runtime instructions'},
+      {type:'input_text',text:[catalog, identity, memory].join('\n\n')}, {type:'input_text',text:'private runtime instructions'},
     ] }) + user('what skills can I use?') + final('ppt-generator'));
     const result = await readConversation(binding, {includeContext:true});
-    expect(result.startup_context?.map(message => message.text)).toContain(catalog);
+    expect(result.startup_context?.map(message => message.text)).toContain([catalog, memory].join('\n\n'));
     expect(JSON.stringify(result)).not.toContain('private runtime instructions');
+    expect(JSON.stringify(result)).not.toContain('private identity instructions');
   });
   it('returns Codex compaction summaries with an explicit presentation marker',async()=>{
     const summary='Another language model summarized the session.\n\n## Current Goal\nFix duplicate messages.';

@@ -207,6 +207,7 @@ class ClaudeRuntime {
   private providerAliases = new Set<string>();
   private resumeOnNextQuery: boolean;
   private provider: ClaudeProviderRuntime | null;
+  private knowledgeUpdate?: string;
 
   constructor(
     readonly id: string,
@@ -217,6 +218,7 @@ class ClaudeRuntime {
     provider: ClaudeProviderRuntime | null = null,
     private platformToolEnvironment?: Record<string, string>,
     private skillDirectories?: string[],
+    private platformInstructions?: string,
   ) {
     this.model = preference?.model || undefined;
     this.resumeOnNextQuery = resume;
@@ -224,10 +226,12 @@ class ClaudeRuntime {
     this.rememberProviderAliases();
   }
 
-  configurePlatformContext(instructions?: string, environment?: Record<string, string>, skillDirectories?: string[]) {
+  configurePlatformContext(instructions?: string, environment?: Record<string, string>, skillDirectories?: string[], platformInstructions?: string, knowledgeUpdate?: string) {
     if (instructions !== undefined) this.instructions = instructions;
     if (environment !== undefined) this.platformToolEnvironment = environment;
     if (skillDirectories !== undefined) this.skillDirectories = skillDirectories;
+    if (platformInstructions !== undefined) this.platformInstructions = platformInstructions;
+    if (knowledgeUpdate !== undefined) this.knowledgeUpdate = knowledgeUpdate;
   }
 
   private rememberProviderAliases() {
@@ -1218,6 +1222,7 @@ class ClaudeRuntime {
           )
         : undefined;
       const platformMcp = agentDocsMcpConnection(this.platformToolEnvironment);
+      const instructions = [this.instructions, this.platformInstructions, this.knowledgeUpdate].filter(Boolean).join('\n\n');
       const options: Options = {
         cwd: this.cwd,
         includePartialMessages: true,
@@ -1235,12 +1240,12 @@ class ClaudeRuntime {
         ...(this.provider?.adaptiveThinking
           ? { thinking: { type: "adaptive" as const } }
           : {}),
-        ...(this.instructions
+        ...(instructions
           ? {
               systemPrompt: {
                 type: "preset",
                 preset: "claude_code",
-                append: this.instructions,
+                append: instructions,
               },
             }
           : {}),
@@ -1249,6 +1254,7 @@ class ClaudeRuntime {
       };
       this.currentInputUuid = currentInput.uuid;
       const conversation = query({ prompt: input, options });
+      this.knowledgeUpdate = undefined;
       this.resumeOnNextQuery = true;
       this.active = conversation;
       for await (const message of conversation) {
@@ -1488,14 +1494,15 @@ export function ensureClaudeRuntime(
   provider: ClaudeProviderRuntime | null = null,
   platformToolEnvironment?: Record<string, string>,
   skillDirectories?: string[],
+  platformInstructions?: string,
 ) {
   let runtime = runtimes.get(id);
   if (!runtime) {
-    runtime = new ClaudeRuntime(id, cwd, instructions, preference, resume, provider, platformToolEnvironment, skillDirectories);
+    runtime = new ClaudeRuntime(id, cwd, instructions, preference, resume, provider, platformToolEnvironment, skillDirectories, platformInstructions);
     runtimes.set(id, runtime);
   } else {
     runtime.configure(provider, preference);
-    runtime.configurePlatformContext(instructions, platformToolEnvironment, skillDirectories);
+    runtime.configurePlatformContext(instructions, platformToolEnvironment, skillDirectories, platformInstructions);
   }
   return runtime;
 }

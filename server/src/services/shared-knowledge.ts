@@ -4,6 +4,8 @@ import { cp, lstat, mkdir, open, rename, rm } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { diffArrays, diffChars, diffLines } from 'diff';
 import { config } from '../config.js';
+import { knowledgeReadCounts, withKnowledgeReadCounts } from './knowledge-usage.js';
+import { broadcastEphemeral } from './event-store.js';
 
 export type KnowledgeScope = { scope: 'platform' } | { scope: 'project'; projectId: string };
 export type KnowledgeKind = 'memory' | 'skill';
@@ -283,12 +285,21 @@ function skillDocument(id: string, description: string, content: string) {
   return `---\nname: ${id}\ndescription: ${JSON.stringify(description)}\n---\n\n${body}\n`;
 }
 
+function publishKnowledgeChange(scope: KnowledgeScope, item: { id: string; kind: KnowledgeKind; title: string; revision: number }) {
+  const projectId = scope.scope === 'project' ? scope.projectId : undefined;
+  broadcastEphemeral({
+    type: 'knowledge.published', project_id: projectId,
+    data: { scope: scope.scope, project_id: projectId, id: item.id, kind: item.kind, title: item.title, revision: item.revision },
+  });
+}
+
 export async function writeKnowledge(scope: KnowledgeScope, input: KnowledgeChange, source: KnowledgeSource, conversationStartedAt?: string) {
   if (!itemName.test(input.item_id)) throw new KnowledgeError(400, '条目标识无效');
   if (input.kind === 'skill' && input.item_id === 'agent-docs') throw new KnowledgeError(409, '平台内置 agent-docs 随代码发布更新');
   const id = createHash('sha256').update(JSON.stringify([source.user_id, input.request_id])).digest('hex').slice(0, 32);
   const fingerprint = createHash('sha256').update(JSON.stringify([input, source])).digest('hex');
-  return mutate(scope, async (data, stage) => {
+  let changed = false;
+  const result = await mutate(scope, async (data, stage) => {
     let item = itemFor(data, input.kind, input.item_id);
     const current = item?.versions.at(-1);
     const previous = data.changes?.find(change => change.id === id);
@@ -335,12 +346,16 @@ export async function writeKnowledge(scope: KnowledgeScope, input: KnowledgeChan
     item.versions.push(version);
     item.marks = marks;
     (data.changes ??= []).push({ id, fingerprint, revision: version.revision });
+    changed = true;
     return { scope: scope.scope, id: item.id, kind: item.kind, ...publicRevision(version) };
   });
+  if (changed) publishKnowledgeChange(scope, result);
+  return result;
 }
 
 export async function saveLegacyKnowledgeDraft(scope: KnowledgeScope, id: string, userId: string) {
-  return mutate(scope, async (data, stage) => {
+  let changed = false;
+  const result = await mutate(scope, async (data, stage) => {
     const draft = data.proposals?.find(candidate => candidate.id === id);
     if (!draft || draft.status === 'rejected') throw new KnowledgeError(404, '找不到旧版草稿');
     let item = itemFor(data, draft.kind, draft.item_id);
@@ -368,23 +383,34 @@ export async function saveLegacyKnowledgeDraft(scope: KnowledgeScope, id: string
     item.marks = undefined;
     draft.status = 'published';
     draft.published_revision = revision;
+    changed = true;
     return { scope: scope.scope, id: item.id, kind: item.kind, ...publicRevision(version) };
   });
+  if (changed) publishKnowledgeChange(scope, result);
+  return result;
 }
 
-export async function listKnowledge(scope: KnowledgeScope, filter: KnowledgeFilter, options: { includeArchived?: boolean; includePreview?: boolean; offset?: number } = {}) {
+export async function listKnowledge(scope: KnowledgeScope, filter: KnowledgeFilter, options: {
+  includeArchived?: boolean; includePreview?: boolean; offset?: number; preferRead?: boolean;
+} = {}) {
   return withCatalog(scope, async ({ items }) => {
     const words = filter.q?.toLowerCase().split(/\s+/).filter(Boolean) ?? [];
+    const queryTitle = words.join(' ');
     const offset = options.offset ?? 0;
-    const matches = items.flatMap(item => {
+    const candidates = items.flatMap(item => {
       const version = item.versions.at(-1);
       if (!version || (version.archived && !options.includeArchived) || (filter.kind && item.kind !== filter.kind)) return [];
       const fields = [item.id, version.title, version.description, ...version.keywords].map(word => word.toLowerCase());
       const scores = words.map(word => fields.reduce((score, field) => Math.max(score, field === word ? 2 : field.includes(word) ? 1 : 0), 0));
       if (scores.some(score => !score)) return [];
-      return [{ score: scores.reduce((sum, score) => sum + score, 0),
+      const exactTitleBonus = fields[1].replace(/\s+/g, ' ') === queryTitle ? words.length * 2 : 0;
+      return [{ score: exactTitleBonus + scores.reduce((sum, score) => sum + score, 0),
         item: { scope: scope.scope, kind: item.kind, id: item.id, ...publicRevision(version) } }];
-    }).sort((a, b) => b.score - a.score || b.item.published_at.localeCompare(a.item.published_at) || a.item.id.localeCompare(b.item.id))
+    });
+    const count = options.preferRead ? knowledgeReadCounts(scope, candidates.map(({ item }) => item.id)) : () => 0;
+    const matches = candidates.sort((a, b) => b.score - a.score
+      || count(b.item.kind, b.item.id) - count(a.item.kind, a.item.id)
+      || b.item.published_at.localeCompare(a.item.published_at) || a.item.id.localeCompare(b.item.id))
       .slice(offset, offset + filter.limit);
     if (!options.includePreview) return matches.map(({ item }) => item);
     return Promise.all(matches.map(async ({ item }) => {
@@ -401,11 +427,14 @@ export async function listKnowledge(scope: KnowledgeScope, filter: KnowledgeFilt
 }
 
 export async function searchTabKnowledge(projectId: string | undefined, filter: KnowledgeFilter & { scope?: KnowledgeScope['scope'] }) {
+  const projectScope = projectId ? { scope: 'project', projectId } as const : undefined;
+  const platformScope = { scope: 'platform' } as const;
   const [project, platform] = await Promise.all([
-    projectId && filter.scope !== 'platform' ? listKnowledge({ scope: 'project', projectId }, filter) : [],
-    filter.scope !== 'project' ? listKnowledge({ scope: 'platform' }, filter) : [],
+    projectScope && filter.scope !== 'platform' ? listKnowledge(projectScope, filter) : [],
+    filter.scope !== 'project' ? listKnowledge(platformScope, filter) : [],
   ]);
-  return { items: [...project, ...platform].slice(0, filter.limit) };
+  const projectItems = projectScope ? withKnowledgeReadCounts(projectScope, project) : [];
+  return { items: [...projectItems, ...withKnowledgeReadCounts(platformScope, platform)].slice(0, filter.limit) };
 }
 
 export async function getKnowledge(scope: KnowledgeScope, kind: KnowledgeKind, id: string,
@@ -481,25 +510,20 @@ export function getLegacyKnowledgeDraft(scope: KnowledgeScope, id: string) {
   });
 }
 
-export async function knowledgeStartupContext(projectId: string) {
+export async function knowledgeStartupTitles(projectId: string) {
   const scopes: KnowledgeScope[] = [{ scope: 'platform' }, { scope: 'project', projectId }];
-  const blocks = await Promise.allSettled(scopes.map(scope => withCatalog(scope, async ({ items }) => {
-    const records = items.flatMap(item => {
-      const entry = item.versions.at(-1);
-      return item.kind === 'memory' && entry?.startup && !entry.archived ? [{ id: item.id, ...entry }] : [];
-    }).sort((a, b) => b.published_at.localeCompare(a.published_at)).slice(0, 20);
-    const result: { id: string; title: string; revision: number; content: string }[] = [];
+  const blocks = await Promise.allSettled(scopes.map(async scope => {
+    const records = await listKnowledge(scope, { kind: 'memory', limit: 20 }, { preferRead: true });
+    const titles: string[] = [];
     let chars = 0;
-    for (const entry of records) {
-      const content = await readText(await bodyPath(scope, 'memory', entry.id));
-      const note = { id: entry.id, title: entry.title, revision: entry.revision, content: content.trim() };
-      const size = JSON.stringify(note).length;
+    for (const { title } of records) {
+      const size = JSON.stringify(title).length + 1;
       if (chars + size > (scope.scope === 'platform' ? 650 : 1200)) continue;
       chars += size;
-      result.push(note);
+      titles.push(title);
     }
-    return result;
-  })));
+    return titles;
+  }));
   const [platform, project] = blocks.map(result => result.status === 'fulfilled' ? result.value : []);
   return { platform, project };
 }

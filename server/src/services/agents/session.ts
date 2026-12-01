@@ -3,7 +3,8 @@ import { platformSkillCatalog, platformSkillDirectories } from '../platform-skil
 import { agentContext, agentForSession } from './index.js';
 import { canUseSessionEnvironment } from './environment-access.js';
 import type { AgentSession, AgentContext, AgentRuntime } from './types.js';
-import { knowledgeStartupContext, listKnowledge } from '../shared-knowledge.js';
+import { knowledgeStartupTitles, listKnowledge } from '../shared-knowledge.js';
+import { MEMORY_TITLE_NOTICE, SHARED_SKILL_NOTICE, sessionContextParts } from '../../shared/conversation-context.js';
 export function sessionAgentContext(session: AgentSession, options: Partial<AgentContext> = {}): AgentContext {
     let projectPath = session.project_path ?? null;
     if (!projectPath && session.project_id)
@@ -31,9 +32,32 @@ function knowledgeNotice(heading: string, data: unknown) {
 }
 
 async function sharedMemory(projectId: string) {
-    const data = await knowledgeStartupContext(projectId);
-    return data.platform.length || data.project.length
-      ? knowledgeNotice('Published shared memory for this tab. Project conventions refine platform defaults.', data) : '';
+    const data = await knowledgeStartupTitles(projectId);
+    return knowledgeNotice([
+        MEMORY_TITLE_NOTICE,
+        'Use this latest list. When a task matches a title, use memory with action search, the title as query and its scope. Then use action read with the matching item_id and scope to read the current body before proceeding.',
+        'Search by task keywords for relevant memories outside this list. Project conventions refine platform defaults.',
+    ].join('\n'), data);
+}
+
+export function saveManagedKnowledgeContext(context: AgentContext, nativeId: string) {
+    const { session, platformToolInstructions } = context;
+    if (!session.id || !platformToolInstructions || agentForSession(session).launch.platformSkillDiscovery !== 'directories') return;
+    const notice = sessionContextParts(platformToolInstructions)
+        .filter(({ context }) => context.kind === 'memory_titles' || context.kind === 'shared_skill_catalog')
+        .map(part => part.text).join('\n\n');
+    if (!notice) return;
+    getDb().prepare(`
+      INSERT INTO managed_knowledge_context (session_id, native_id, notice) VALUES (?, ?, ?)
+      ON CONFLICT (session_id) DO UPDATE SET native_id = excluded.native_id, notice = excluded.notice
+    `).run(session.id, nativeId, notice);
+}
+
+export function managedKnowledgeContext(sessionId: string, nativeId: string | null) {
+    if (!nativeId) return;
+    const row = getDb().prepare('SELECT notice FROM managed_knowledge_context WHERE session_id = ? AND native_id = ?')
+      .get(sessionId, nativeId) as { notice: string } | undefined;
+    if (row) return { id: `shared-knowledge:${nativeId}`, role: 'user' as const, text: row.notice, timestamp: null };
 }
 
 export async function sessionPlatformSkills(session: AgentSession, localEntries = false) {
@@ -49,19 +73,21 @@ export async function sessionPlatformTools(session: AgentSession): Promise<Parti
     if (!docs) return {};
     const userId = session.created_by_user_id!;
     const nativeSkills = launch.platformSkillDiscovery === 'directories';
-    const memory = await sharedMemory(session.project_id!);
     const sharedSkills = nativeSkills ? (await Promise.allSettled([
-        listKnowledge({ scope: 'project', projectId: session.project_id! }, { kind: 'skill', limit: 8 }),
-        listKnowledge({ scope: 'platform' }, { kind: 'skill', limit: 4 }),
+        listKnowledge({ scope: 'project', projectId: session.project_id! }, { kind: 'skill', limit: 8 }, { preferRead: true }),
+        listKnowledge({ scope: 'platform' }, { kind: 'skill', limit: 4 }, { preferRead: true }),
     ])).flatMap(result => result.status === 'fulfilled' ? result.value : [])
-        .map(({ scope, id, description }) => ({ scope, id, description: description.slice(0, 120) })) : [];
-    const guide = sharedSkills.length ? knowledgeNotice('Shared Skills available via the skill MCP tool. Use read with item_id and scope.', sharedSkills) : '';
+        .map(({ scope, id, title, description }) => ({ scope, id, title, description: description.slice(0, 120) })) : [];
+    const guide = sharedSkills.length ? knowledgeNotice(
+        `${SHARED_SKILL_NOTICE} Use read with source, skill_id and file SKILL.md.`, sharedSkills,
+    ) : '';
+    const instructions = `${docs.instructions}${await sharedMemory(session.project_id!)}`;
     return {
         platformToolEnvironment: docs.environment,
-        platformToolInstructions: `${docs.instructions}${memory}${guide}`,
+        platformToolInstructions: `${instructions}${guide}`,
         ...(nativeSkills
             ? { platformSkillDirectories: await platformSkillDirectories(userId) }
-            : { platformSkillInstructions: await platformSkillContext(session, `${docs.instructions}${memory}`) }),
+            : { platformSkillInstructions: await platformSkillContext(session, instructions) }),
     };
 }
 

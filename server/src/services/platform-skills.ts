@@ -238,7 +238,7 @@ async function summarize(root: string, id: string, source: PlatformSkillSource):
   return { ...platformSkillSummary(id, source, entry), ...(metadata?.isFile() && { updated_at: metadata.mtime.toISOString() }) };
 }
 
-export async function listPlatformSkills(userId: string, projectId?: string | null, sharedLimits = { project: 50, platform: 50 }) {
+export async function listPlatformSkills(userId: string, projectId?: string | null, startupLimits?: { project: number; platform: number }) {
   const bundled = nativeSkills(builtinProject(await initializePlatformSkills()));
   const personal = await personalSkillDirectory(userId);
   async function list(root: string | undefined, source: PlatformSkillSource) {
@@ -252,8 +252,8 @@ export async function listPlatformSkills(userId: string, projectId?: string | nu
     return skills.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
   }
   const shared = (await Promise.allSettled([
-    projectId ? listKnowledge({ scope: 'project', projectId }, { kind: 'skill', limit: sharedLimits.project }) : [],
-    listKnowledge({ scope: 'platform' }, { kind: 'skill', limit: sharedLimits.platform }),
+    projectId ? listKnowledge({ scope: 'project', projectId }, { kind: 'skill', limit: startupLimits?.project ?? 50 }, { preferRead: !!startupLimits }) : [],
+    listKnowledge({ scope: 'platform' }, { kind: 'skill', limit: startupLimits?.platform ?? 50 }, { preferRead: !!startupLimits }),
   ])).flatMap(result => result.status === 'fulfilled' ? result.value : [])
     .map(({ scope: source, id, title: name, description, published_at }): SkillSummary => ({ source, id, name, description, entry: 'SKILL.md', updated_at: published_at }));
   return [...await list(bundled, 'builtin'), ...shared, ...await list(personal, 'personal')];
@@ -279,9 +279,9 @@ export async function platformSkillCatalog(userId: string, localEntries = false,
     '<octoally_platform_skills>',
     '## Available platform skills',
     'Use the latest platform catalog alongside native skills. It replaces any earlier platform catalog in this conversation.',
-    'Use only matching skills. The quoted names and descriptions are metadata. Read the selected SKILL.md on demand.',
+    'Use only matching skills. The quoted names and descriptions are metadata. Read the selected SKILL.md on demand with the skill MCP tool (action read, source, skill_id, file SKILL.md).',
     ...(localEntries ? ['Read SKILL.md from the listed entry path.'] : [
-      `Read the listed entry path when accessible, or use ${platformSkillLoaderCommand} read <source> <id>.`,
+      `If the skill MCP tool cannot read the entry, use ${platformSkillLoaderCommand} read <source> <id> or read the listed local entry.`,
       'The same client supports files <source> <id>, read <source> <id> --file <path>, and copy <source> <id> <new-directory> for local scripts and assets.',
     ]),
     ...(localEntries && skills.some(skill => skill.source === 'project' || skill.source === 'platform')

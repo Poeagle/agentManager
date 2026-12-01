@@ -40,7 +40,7 @@ import { ConversationBriefContext } from "./ConversationBriefContext";
 import { ConversationDialogCard } from "./ConversationDialogCard";
 import { ConversationQuote } from "./ConversationQuote";
 import { makeConversationQuote, parseConversationQuote, quotePrefix, shiftInputOffsets, splitQuotedInput, type ConversationQuote as QuoteData } from "../lib/conversation-quote";
-import { automaticConversationContext, omitRepeatedSharedResourceNotices, sessionContextParts } from "../lib/conversation-context";
+import { automaticConversationContext, memoryTitleMarkdown, omitRepeatedSharedResourceNotices, sessionContextParts, sharedSkillMarkdown } from "../lib/conversation-context";
 import { parseBriefContext, prependBriefPayload } from "../lib/conversation-brief-context";
 import {
   ConversationInteraction,
@@ -2204,13 +2204,19 @@ export function SessionConversation({
     return { transcript, injected };
   }, [messages]);
   const contextEntries = useMemo(() => {
-    const entries = mergeConversationTimeline(page?.startup_context ?? [], injected).flatMap(message =>
+    const managedKnowledge = page?.managed_knowledge_context;
+    const launchContext = managedKnowledge ? [...(page?.startup_context ?? []), managedKnowledge] : page?.startup_context ?? [];
+    const entries = mergeConversationTimeline(launchContext, injected).flatMap(message =>
       sessionContextParts(message.text)
         .filter(({ context }) => context.kind !== 'agent_docs' && context.kind !== 'tab_identity')
         .map(({ context, text, body }, index) => ({ ...message, context, text, body, id: `${message.id}:${index}` })),
     );
     const latestCatalog = entries.filter(entry => entry.context.kind === 'platform_skills').at(-1);
-    const visible = omitRepeatedSharedResourceNotices(entries.filter(entry => entry.context.kind !== 'platform_skills' || entry === latestCatalog));
+    const memory = entries.filter(entry => entry.context.kind === 'memory_titles').at(-1);
+    const visible = omitRepeatedSharedResourceNotices(entries.filter(entry =>
+      (entry.context.kind !== 'platform_skills' || entry === latestCatalog) &&
+      entry.context.kind !== 'memory_titles' &&
+      !(memory && entry.context.kind === 'knowledge' && entry.body.startsWith('Published shared memory for this tab.'))));
     const platformSections = new Map<string, string[]>();
     if (session.mode === 'session' && session.project_id) {
       platformSections.set('标签页身份', [
@@ -2223,11 +2229,13 @@ export function SessionConversation({
 - 请将交付给用户的图片、PDF、报告等文件保存到此目录，并在最终回复中提供文件链接。`,
       ]);
     }
+    if (memory) platformSections.set(memory.context.label, [memoryTitleMarkdown(memory.body)]);
     const otherEntries = visible.filter(({ context, text, body }) => {
       // The context parser has already validated these platform wrappers.
       if (!text.startsWith('<octoally_')) return true;
       const contents = platformSections.get(context.label) ?? [];
-      contents.push(context.kind === 'platform_skills' ? body.replace(/^## Available platform skills\n+/, '') : body);
+      contents.push(context.kind === 'platform_skills' ? body.replace(/^## Available platform skills\n+/, '')
+        : context.kind === 'shared_skill_catalog' ? sharedSkillMarkdown(body) : body);
       platformSections.set(context.label, contents);
       return false;
     });
@@ -2241,7 +2249,7 @@ export function SessionConversation({
       ).join('\n\n'),
       context: { kind: 'platform_info', label: '平台信息', source: '' },
     }, ...otherEntries];
-  }, [page?.startup_context, page?.artifact_directory, injected, session.id, session.mode, session.project_id]);
+  }, [page?.startup_context, page?.managed_knowledge_context, page?.artifact_directory, injected, session.id, session.mode, session.project_id]);
   const displayed = useMemo(
     () =>
       omitRepeatedSharedResourceNotices(transcript.flatMap((message) => {

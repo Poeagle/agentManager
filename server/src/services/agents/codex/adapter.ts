@@ -155,6 +155,13 @@ export const codexAdapter: AgentAdapter = {
             if(context.session.agent_environment_id&&owner&&canControlEnvironment(context.session.agent_environment_id,owner))context={...context,sharedAccess:true};
             if(context.session.agent_environment_id)return runInCodexEngine(await engineForEnvironment(context.session.agent_environment_id),()=>prepareCodexLaunch(context,task,instructions,resume,initialClientId));
             return prepareCodexLaunch(context,task,instructions,resume,initialClientId);
+        }, refreshPlatformKnowledge: async (context, update) => {
+            if (!context.platformSkillInstructions) return;
+            const nativeId = requireNative(context);
+            await inCodexThread(nativeId, async () => {
+                const { configureStreamingPlatformSkills } = await import('./stream.js');
+                await configureStreamingPlatformSkills(nativeId, `${context.platformSkillInstructions}\n\n${update}`, false);
+            });
         }, ready: async (context) => { if (context.session.id)
             (await import('../../session-manager.js')).watchCodexSessionBinding(context.session.id); } },
     commands: { configure: (command, projectPath, streamSocket) => {

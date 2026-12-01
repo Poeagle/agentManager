@@ -3,7 +3,7 @@ import {userInfo as hostUserInfo} from 'os';
 import {isManagedAgentActive,attachManagedAgent,detachManagedAgent} from './agents/host.js';
 import {storeAgentNativeId} from './agents/identity-store.js';
 import {agentForSession,getAgent,agentDescriptors} from './agents/index.js';
-import {sessionAgentHost,sessionAgentContext, sessionPlatformTools,presentAgentSession,canReplaceAgentConversation} from './agents/session.js';
+import {sessionAgentHost,sessionAgentContext, sessionPlatformTools,presentAgentSession,canReplaceAgentConversation,saveManagedKnowledgeContext} from './agents/session.js';
 import {runtimeNames} from './runtime-namespace.js';
 import {fork,execFile,execFileSync,spawn,type ChildProcess} from 'child_process';
 import {promisify} from 'util';
@@ -1672,6 +1672,7 @@ async function spawnSessionUnlocked(sessionId: string, projectPath: string, task
   const preSpawnFiles=launch.preSpawnFiles;
   if(launch.sessionHost==='managed'||sessionAgentHost(session,adapter)==='managed'){
     if(!launch.nativeId)throw Error('Agent service did not return a native identity');
+    saveManagedKnowledgeContext(context, launch.nativeId);
     if (launch.sessionHost) getDb().prepare('UPDATE sessions SET agent_session_host=? WHERE id=?').run(launch.sessionHost,sessionId);
     attachManagedAgent(getSession(sessionId)!);
     insertEvent({session_id:sessionId,project_id:session.project_id??undefined,type:'session_start',data:{task,projectPath,cliType}});
@@ -2907,6 +2908,7 @@ async function resumeCrashedSessionUnlocked(staleSession: Session, projectPath: 
 
   if (launch.sessionHost==='managed'||sessionAgentHost(staleSession,adapter)==='managed') {
     if (launch.nativeId && launch.nativeId !== nativeSessionId) throw Error('Agent resume changed the native identity');
+    saveManagedKnowledgeContext(context, nativeSessionId);
     if (launch.sessionHost) getDb().prepare('UPDATE sessions SET agent_session_host=? WHERE id=?').run(launch.sessionHost,sessionId);
     attachManagedAgent(getSession(sessionId)!);
     insertEvent({ session_id: sessionId, project_id: staleSession.project_id ?? undefined, type: 'session_resume', data: {

@@ -4,7 +4,8 @@ export type KnowledgeScope = 'platform' | 'project';
 export type KnowledgeKind = 'memory' | 'skill';
 export type KnowledgeEntry = {
   id: string; kind: KnowledgeKind; title: string; description: string; keywords: string[];
-  revision: number; startup: boolean; archived: boolean; published_at: string;
+  revision: number; archived: boolean; published_at: string;
+  agent_read_count?: number;
   reason?: string; source?: KnowledgeSource; preview?: string;
 };
 export type KnowledgeMark = { start: number; end: number; kind: 'added' | 'modified' | 'removed' };
@@ -17,7 +18,7 @@ export type LegacyKnowledgeDraft = {
 export type KnowledgeChange = {
   request_id: string; kind: KnowledgeKind; item_id: string; base_revision: number; reason: string;
 } & ({
-  operation: 'write'; title: string; description: string; keywords: string[]; startup: boolean; content: string;
+  operation: 'write'; title: string; description: string; keywords: string[]; content: string;
 } | { operation: 'archive' } | { operation: 'restore'; revision: number });
 export type TabKnowledgeChange = {
   scope: KnowledgeScope; kind: KnowledgeKind; id: string; revision: number; title: string;

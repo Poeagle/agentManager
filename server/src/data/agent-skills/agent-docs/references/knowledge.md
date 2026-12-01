@@ -1,15 +1,17 @@
 # 项目与平台共享知识
 
-项目级记忆、Skill 供同一项目的标签页复用。平台级知识对所有项目可用。项目工作约定可细化平台默认做法，实际权限由服务端校验。新会话会收到少量已发布的常用记忆，Skill 正文按任务读取。
+项目级记忆、Skill 供同一项目的标签页复用。平台级知识对所有项目可用。项目工作约定可细化平台默认做法，实际权限由服务端校验。新会话会收到已发布记忆的标题。遇到相关任务时，先在对应作用域按标题搜索，再用结果的 ID 读取正文。Skill 入口文件同样按任务读取。
 
 ## 快速查找
 
 受管会话已加载 MCP 时，使用 [`memory` 和 `skill`](mcp.md)。搜索时省略范围会先返回本项目，再返回平台条目。未加载 MCP 时可以使用以下 Python 命令。
 
-盘点本项目记忆时省略关键字。查具体主题时使用动作和对象作为关键字。已知条目 ID 时可直接读取。列表返回作用域、类型、ID、用途和当前 `revision`。
+盘点本项目记忆时省略关键字。查具体主题时使用动作和对象作为关键字。已知条目 ID 时可直接读取。列表返回作用域、类型、ID、用途、当前 `revision` 和 `agent_read_count`。平台上的 Agent 正文读取会增加次数。清理时将读取次数作为重要依据，并核对条目是否仍然适用或已被其他知识覆盖。
 
 ```sh
 python3 scripts/platform_api.py find-knowledge --scope project --kind memory
+python3 scripts/platform_api.py find-knowledge "表格窄屏约定" --scope project --kind memory
+python3 scripts/platform_api.py read-knowledge project memory "$item_id"
 python3 scripts/platform_api.py find-knowledge "表格 列宽" --kind skill --limit 3
 python3 scripts/platform_api.py read-knowledge project skill ui-table-layout
 python3 scripts/platform_api.py find-knowledge "窄屏" --scope project --kind memory
@@ -40,7 +42,7 @@ python3 scripts/platform_api.py write-knowledge --scope project <<'JSON'
 JSON
 ```
 
-新条目用 `base_revision: 0`。更新用 `write` 覆盖固定路径的正文，提交完整内容和当前 `revision` 作为 `base_revision`。`archive` 将条目从检索和 Skill 目录下线。`restore` 恢复当前归档的条目，`base_revision` 和 `revision` 都填归档后的当前变更编号。查到本标签页的归档消息时，可带上 `message_id`。记忆条目用 `startup: true` 可纳入短启动快照。
+新条目用 `base_revision: 0`。更新用 `write` 覆盖固定路径的正文，提交完整内容和当前 `revision` 作为 `base_revision`。`archive` 将条目从检索和启动目录下线。`restore` 恢复当前归档的条目，`base_revision` 和 `revision` 都填归档后的当前变更编号。查到本标签页的归档消息时，可带上 `message_id`。已发布的记忆自动参与启动目录排序。
 
 保存成功后，授权标签页下次查询即读取当前正文。如果返回 409，先获取当前条目再决定如何更新。`read-knowledge --history` 为兼容入口，只提供当前元数据，可读取已归档条目的变更编号。旧正文随更新覆盖，旧卡片保留保存原因。
 

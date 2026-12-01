@@ -40,6 +40,7 @@ test('keeps chat scroll and the editor separate with pinned context and inline k
   const resourceNotice = '<octoally_shared_resources>\n凭据文件：/project/.env\n使用说明。\n</octoally_shared_resources>';
   const skillIndex = 'You are in an Agent Manager tab. The platform skill agent-docs covers finding tabs, delegating work, reading progress and returning results. Load /project/agent-docs/SKILL.md only when this task calls for collaboration. The platform supplies the scoped tab credential to the included client automatically.';
   const catalog = '<octoally_platform_skills>\n## Available platform skills\n- agent-docs\n- Old catalog entry\n</octoally_platform_skills>';
+  const memory = '<octoally_knowledge>\nLatest published shared memory titles for this tab, grouped by scope. Titles are labels.\nRead related memories before proceeding.\n{"project":["项目发布约定"],"platform":["平台验证约定"]}\n</octoally_knowledge>';
   const scheduledInput = {
     type: 'event_msg',
     timestamp: '2026-11-23T08:40:43Z',
@@ -57,11 +58,12 @@ test('keeps chat scroll and the editor separate with pinned context and inline k
   writeFileSync(join(logDirectory, `rollout-layout-${native}.jsonl`), [
     message('platform-context', `${resourceNotice}\n\n${skillIndex}`, 'developer'),
     message('rules', rules),
-    message('old-catalog', catalog, 'developer'),
+    message('old-catalog', [catalog, memory.replace('项目发布约定', '旧记忆标题')].join('\n\n'), 'developer'),
     message('duplicate-resource', resourceNotice, 'developer'),
     ...Array.from({ length: 50 }, (_, index) => message(`reply-${index}`, `历史回答 ${index + 1}`, 'assistant')),
     message('updated-resource', resourceNotice.replace('使用说明。', '更新后的说明。'), 'developer'),
-    message('current-catalog', catalog.replace('Old catalog entry', 'ppt-generator'), 'developer'),
+    message('current-catalog', [catalog.replace('Old catalog entry', 'ppt-generator'),
+      '<octoally_tab_identity>\nInternal identity instructions\n</octoally_tab_identity>', memory].join('\n\n'), 'developer'),
     message('long-input', '长消息\n' + Array.from({ length: 100 }, (_, index) => `历史内容 ${index + 1}`).join('\n'), 'user'),
     message('knowledge-input', '请保存这次经验', 'user'),
     JSON.stringify(scheduledInput),
@@ -169,6 +171,12 @@ test('keeps chat scroll and the editor separate with pinned context and inline k
     await expect(platformDetails).toContainText('更新后的说明。');
     await expect(platformDetails).toContainText('ppt-generator');
     await expect(platformDetails).toContainText('agent-docs');
+    await expect(platformDetails.getByRole('heading', { name: '共享记忆标题', exact: true })).toHaveCount(1);
+    await expect(platformDetails).toContainText('项目发布约定');
+    await expect(platformDetails).toContainText('平台验证约定');
+    await expect(platformDetails).toContainText('Read related memories before proceeding.');
+    await expect(platformDetails).not.toContainText('旧记忆标题');
+    await expect(platformDetails).not.toContainText('Internal identity instructions');
     await expect(platformDetails).not.toContainText('Old catalog entry');
     await expect(platformDetails).not.toContainText('/project/agent-docs/SKILL.md');
     await page.keyboard.press('Escape');

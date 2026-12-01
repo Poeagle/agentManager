@@ -13,10 +13,11 @@ import { requirePermission } from '../services/rbac.js';
 import { getSession } from '../services/session-manager.js';
 import { privateResourcePath } from '../services/shared-resources/path-guard.js';
 import { authenticatedPlatformTab } from '../services/agent-docs.js';
+import { knowledgeReadCounts, recordKnowledgeRead, type KnowledgeUsageScope } from '../services/knowledge-usage.js';
 import { tabId } from './agent-docs-inputs.js';
 import {
   deletePersonalSkill, isSkillFilePath, isValidSkillName, listPlatformSkills,
-  MAX_SKILL_FILE_BYTES, MAX_SKILL_FILES, parseSkillFrontmatter, personalSkillDirectory, platformSkillSummary, readPlatformSkill,
+  MAX_SKILL_FILE_BYTES, MAX_SKILL_FILES, parseSkillFrontmatter, personalSkillDirectory, platformSkillSources, platformSkillSummary, readPlatformSkill,
 } from '../services/platform-skills.js';
 
 /* ================================================================
@@ -528,11 +529,38 @@ async function listSkillsIn(loc: SkillLocation) {
 
 
 
+function skillUsageScope(source: string, userId: string, projectId?: string | null): KnowledgeUsageScope | undefined {
+  if (source === 'project' && projectId) return { scope: source, projectId };
+  if (source === 'personal') return { scope: source, userId };
+  if (source === 'platform' || source === 'builtin') return { scope: source };
+}
+
+async function skillCatalogWithReadCounts(userId: string, projectId?: string | null) {
+  const skills = await listPlatformSkills(userId, projectId);
+  const countBySource = new Map(platformSkillSources.map(source => {
+    const scope = skillUsageScope(source, userId, projectId);
+    const ids = skills.filter(skill => skill.source === source).map(skill => skill.id);
+    return [source, scope && knowledgeReadCounts(scope, ids)] as const;
+  }));
+  return skills.map(skill => ({
+    ...skill, agent_read_count: countBySource.get(skill.source)?.('skill', skill.id) ?? 0,
+  }));
+}
+
 async function sendPlatformSkill(reply: FastifyReply, userId: string,
-  params: { source: string; id: string }, query: { file?: string; download?: string }, options: { projectId?: string | null; includeFilePath?: boolean }) {
+  params: { source: string; id: string }, query: { file?: string; download?: string },
+  options: { projectId?: string | null; includeFilePath?: boolean; agentRead?: boolean }) {
   reply.header('Cache-Control', 'private, no-store');
   if (query.file !== undefined && typeof query.file !== 'string') return reply.code(400).send({ error: '无效的 Skill 文件' });
   const result = await readPlatformSkill(userId, params.source, params.id, { ...options, file: query.file, download: query.download === '1' });
+  if (options.agentRead && query.file === 'SKILL.md' && result
+    && (Buffer.isBuffer(result) || ('content' in result && result.content !== null))) {
+    const scope = skillUsageScope(params.source, userId, options.projectId);
+    if (scope) {
+      const agent_read_count = recordKnowledgeRead(scope, 'skill', params.id);
+      if (!Buffer.isBuffer(result)) return { ...result, agent_read_count };
+    }
+  }
   return sendSkillPackageResult(reply, result, query.file);
 }
 
@@ -567,7 +595,7 @@ export const skillsRoutes: FastifyPluginAsync = async (app) => {
     const context = skillContext(req);
     if (!context) return reply.code(401).send({ error: 'Skill 会话身份无效' });
     reply.header('Cache-Control', 'private, no-store');
-    return { skills: await listPlatformSkills(context.userId, context.projectId) };
+    return { skills: await skillCatalogWithReadCounts(context.userId, context.projectId) };
   });
 
   app.get<{ Params: { source: string; id: string }; Querystring: { file?: string; download?: string; project_id?: string } }>(
@@ -582,14 +610,14 @@ export const skillsRoutes: FastifyPluginAsync = async (app) => {
         }
         if (!userProjectIds(userId).has(project_id)) return reply.code(404).send({ error: '找不到项目' });
       }
-      return sendPlatformSkill(reply, userId, req.params, req.query, { projectId: project_id ?? context.projectId });
+      return sendPlatformSkill(reply, userId, req.params, req.query, { projectId: project_id ?? context.projectId, agentRead: req.method === 'GET' });
     },
   );
 
   app.get('/skills/library', async (req, reply) => {
     if (!requirePermission(req, reply, 'agent_api')) return;
     reply.header('Cache-Control', 'private, no-store');
-    return { skills: await listPlatformSkills(req.user!.id) };
+    return { skills: await skillCatalogWithReadCounts(req.user!.id) };
   });
 
   app.get<{ Params: { source: string; id: string }; Querystring: { file?: string; download?: string } }>(

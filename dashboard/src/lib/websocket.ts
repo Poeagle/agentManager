@@ -179,6 +179,11 @@ export function connectStream() {
         void queryClientRef?.invalidateQueries({ queryKey: ['shared-knowledge'] });
         return;
       }
+      if (event.type === 'knowledge.published') {
+        void queryClientRef?.invalidateQueries({ queryKey: ['shared-knowledge'] });
+        void queryClientRef?.invalidateQueries({ queryKey: ['skill-library'] });
+        return;
+      }
       if (event.type === 'session.record-deletion') {
         const client = queryClientRef;
         if (!client) return;

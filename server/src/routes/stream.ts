@@ -37,6 +37,12 @@ export const streamRoutes: FastifyPluginAsync = async (app) => {
         } catch { /* Closed socket or malformed event. */ }
         return;
       }
+      if (event.type === 'knowledge.published') {
+        if (userHasPermission(userId, 'agent_api') && (!event.project_id || userOwnsProject(userId, event.project_id))) {
+          socket.send(JSON.stringify(event));
+        }
+        return;
+      }
       if(event.session_id){const s=getDb().prepare('SELECT agent_id,cli_type,agent_environment_id FROM sessions WHERE id=?').get(event.session_id) as AgentSession|undefined;if(s&&!canUseSessionEnvironment(s,userId))return;}
       if (event.type === 'session.lifecycle') {
         const row = getDb().prepare('SELECT cli_type, mode FROM sessions WHERE id = ?').get(event.session_id) as { cli_type: string | null; mode: string } | undefined;

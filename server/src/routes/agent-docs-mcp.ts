@@ -32,7 +32,7 @@ const memory = z.strictObject({
   action: z.enum(['search', 'read', 'add', 'update', 'delete', 'restore'])
     .describe('search lists or filters memories. read returns one entry. delete archives it and restore makes it available again.'),
   ...metadata,
-  startup: knowledgeWriteFields.startup.optional().describe('Include this short memory in the next conversation’s startup context.'),
+  startup: knowledgeWriteFields.startup.optional().describe('Deprecated compatibility field. New conversations discover published memory titles automatically.'),
 });
 const skill = z.strictObject({
   action: z.enum(['list', 'search', 'read', 'create', 'update', 'delete', 'restore'])
@@ -236,7 +236,7 @@ function agentCapabilityRegistry(call: TabApi) {
     annotations: { openWorldHint: false },
   }, input => agentsAction(call, input));
   register('memory', {
-    description: 'Find or save durable memories. For a project overview call {"action":"search","scope":"project"} and omit query. A keyword search may return no matches even when memories exist. Set project_id to search or read another accessible project.',
+    description: 'Find or save durable memories. For a relevant startup title, search by title and scope, then read the matching item_id before proceeding. For a project overview call {"action":"search","scope":"project"} and omit query. Set project_id to search or read another accessible project.',
     inputSchema: memory,
     annotations: { openWorldHint: false },
   }, input => knowledgeAction(call, 'memory', input));

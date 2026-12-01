@@ -1,12 +1,55 @@
 import {agentForSession} from './index.js';
-import {sessionAgentContext,sessionAgentHost} from './session.js';
+import {saveManagedKnowledgeContext,sessionAgentContext,sessionAgentHost,sessionPlatformTools} from './session.js';
 import {getDb} from '../../db/index.js';
-import {broadcastEphemeral} from '../event-store.js';
+import {broadcastEphemeral,subscribe} from '../event-store.js';
+import {agentDocsAllowed} from '../agent-docs.js';
+import {canUseSessionEnvironment} from './environment-access.js';
 import type {AgentSession,AgentConnection} from './types.js';
 import type {AgentStreamFrame} from './events.js';
 type Host={agentId:string;nativeId:string;stop:AgentConnection};
 const hosts=new Map<string,Host>();
 export function isManagedAgentActive(id:string){return hosts.has(id);}
+
+function subscribeKnowledgeUpdates(session: AgentSession & { id: string }, nativeId: string) {
+  const adapter = agentForSession(session);
+  const refresh = adapter.launch.refreshPlatformKnowledge;
+  if (!refresh) return () => {};
+  let stopped = false, refreshing = false, pending: string | undefined;
+  function current() {
+    const row = getDb().prepare('SELECT * FROM sessions WHERE id = ?').get(session.id) as AgentSession | undefined;
+    if (row && (row.native_session_id ?? adapter.identity.read(row)) === nativeId && row.project_id === session.project_id
+      && (row.agent_environment_id ?? null) === (session.agent_environment_id ?? null) && row.created_by_user_id === session.created_by_user_id
+      && agentForSession(row) === adapter && agentDocsAllowed(row) && canUseSessionEnvironment(row, row.created_by_user_id!)) return row;
+  }
+  async function deliver(update: string) {
+    const row = current();
+    if (!row) return;
+    const platform = await sessionPlatformTools(row);
+    if (stopped || !current() || !platform.platformToolInstructions) return;
+    const context = sessionAgentContext(row, platform);
+    await refresh!(context, update);
+    if (!stopped && current()) saveManagedKnowledgeContext(context, nativeId);
+  }
+  async function flush() {
+    refreshing = true;
+    try {
+      while (!stopped && pending) {
+        const next = pending;
+        pending = undefined;
+        await deliver(next).catch(() => { /* The next launch or input rebuilds the discovery context. */ });
+      }
+    } finally { refreshing = false; }
+  }
+  const unsubscribe = subscribe(event => {
+    if (event.type !== 'knowledge.published' || !event.data) return;
+    const changed = JSON.parse(event.data) as { scope: string; project_id?: string };
+    if (changed.scope !== 'platform' && changed.project_id !== session.project_id) return;
+    const facts = event.data.replace(/</g, '\\u003c').replace(/>/g, '\\u003e');
+    pending = `Shared knowledge has changed. Refresh any previously read entries before relying on them. Published change metadata: ${facts}`;
+    if (!refreshing) void flush();
+  });
+  return () => { stopped = true; unsubscribe(); };
+}
 /** Keep one state-only lease while the managed runtime is active. The shared
  * stream hub owns connection fan-out and replay for browsers and monitors. */
 export function attachManagedAgent(session:AgentSession&{id:string}):void {
@@ -27,7 +70,8 @@ export function attachManagedAgent(session:AgentSession&{id:string}):void {
   if(fingerprint!==null&&scheduled!==fingerprint){scheduled=fingerprint;changed();}
  }
  const connection=adapter.stream.observe({...context,streamFormat:'state'},notify);
- const stop=Object.assign(()=>{closed=true;clearTimeout(timer);connection();},{respond:connection.respond});
+ const stopKnowledge=subscribeKnowledgeUpdates(session,context.nativeId);
+ const stop=Object.assign(()=>{closed=true;clearTimeout(timer);stopKnowledge();connection();},{respond:connection.respond});
  hosts.set(session.id,{agentId:adapter.descriptor.id,nativeId:context.nativeId,stop});
  try{getDb().prepare("UPDATE sessions SET status='running',pid=NULL,started_at=COALESCE(started_at,datetime('now')),completed_at=NULL,exit_code=NULL,updated_at=datetime('now') WHERE id=?").run(session.id);}catch(error){detachManagedAgent(session.id);throw error;}
  void publish();

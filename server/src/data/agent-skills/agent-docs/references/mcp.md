@@ -43,17 +43,17 @@ Omit `query` for an overview. A blank keyword has the same effect. A successful 
 
 共享记忆用于可以复用的事实、约定和长期纠正。保存前先搜索现有条目。
 
-- `search` 可传 `query`、`scope` 和 `limit`。省略范围时先返回当前项目，再返回平台条目，合计默认最多 5 条。
+- `search` 可传 `query`、`scope` 和 `limit`。遇到相关的启动记忆标题时，用它作为 `query` 并指定对应作用域。省略范围时先返回当前项目，再返回平台条目，合计默认最多 5 条。结果包含累计 `agent_read_count`。
 - Search or read another project with `project_id` from `projects.list`. The search then covers only that project. Writes use the current tab’s project or platform scope.
-- `read` 传 `item_id`，可传 `scope`。具备写权限时可用 `history: true` 读取当前元数据，包括已归档条目。
-- `add` 和 `update` 写入 `title`、`description` 和完整的 `content`。可带 `keywords`、`message_id` 和 `startup`。仅给新会话确实需要的短记忆标记 `startup: true`。
+- `read` 传 `item_id` 和相应的 `scope`，成功取得正文会增加读取次数。具备写权限时可用 `history: true` 读取当前元数据，包括已归档条目。
+- `add` 和 `update` 写入 `title`、`description` 和完整的 `content`。可带 `keywords` 和 `message_id`。标题应描述记忆适用的任务，发布后自动进入启动目录的候选项。
 - `delete` 归档当前条目。`restore` 的 `revision` 和 `base_revision` 都使用归档后的当前变更编号。
 
 写入传 `item_id`、`request_id` 和 `reason`。新建时填 `base_revision: 0`。更新、归档和恢复用当前的 `revision` 作为 `base_revision`。写入默认当前项目，平台写入需要设置写权限。发生冲突时重新读取当前条目。
 
 ## skill
 
-- `list` 列出当前标签页能发现的内置、个人和共享 Skill。`read` 传 `source` 和 `skill_id` 可列出该 Skill 的文件，再用 `file` 读取 `SKILL.md` 或指定参考文件。
+- `list` 列出当前标签页能发现的内置、个人和共享 Skill 及其累计 `agent_read_count`。`read` 传 `source` 和 `skill_id` 可列出该 Skill 的文件。应用 Skill 前用 `file: "SKILL.md"` 读取入口文件，成功后读取次数加一。参考文件可按需读取。
 - `search` 搜索已发布的项目或平台共享 Skill。`read` 可传 `item_id` 和 `scope` 读取当前正文。使用 `source` 和 `skill_id` 浏览目录，再传 `file` 读取选中的参考文件或脚本。
 - To read a published Skill in another project, pass `project_id` to `search`, then use `read` with `source="project"`, `skill_id` and the same `project_id`. Omit `file` to list files.
 - `create` 和 `update` 写入 `title`、`description` 和完整的 `content`。输入 Markdown 正文即可，平台生成 `SKILL.md`。

@@ -196,11 +196,11 @@ export function invalidateCodexPlatformSkills(threadId: string) {
 }
 
 /** Refresh a reopened tab before its terminal attaches, including TUI input. */
-export async function configureStreamingPlatformSkills(threadId: string, instructions: string) {
+export async function configureStreamingPlatformSkills(threadId: string, instructions: string, resume = true) {
   const key = platformSkillContextKey(threadId);
   if (storedContextHash(key) === contextHash(instructions)) return;
   await withCodexConnection(async request => {
-    await request('thread/resume', { threadId, excludeTurns: true });
+    if (resume) await request('thread/resume', { threadId, excludeTurns: true });
     await injectCodexPlatformSkills(request, threadId, instructions);
   });
 }

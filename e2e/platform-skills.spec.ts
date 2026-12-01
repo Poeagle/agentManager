@@ -62,6 +62,7 @@ test('the existing Skills toolbar shows built-ins and account downloads across p
   await table.getByRole('button', { name: '查看 project-workflow-bootstrap' }).click();
   const builtin = page.getByRole('dialog', { name: 'project-workflow-bootstrap' });
   await expect(builtin.getByRole('heading', { name: '项目工作流改造' })).toBeVisible();
+  await expect(builtin.getByText('Agent 读取 0 次', { exact: true })).toBeVisible();
   await expect(builtin.getByLabel('文件路径')).toHaveText(/\/project-workflow-bootstrap\/SKILL\.md$/);
   await builtin.getByRole('button', { name: '关闭project-workflow-bootstrap' }).click();
 
@@ -104,6 +105,7 @@ test('the existing Skills toolbar shows built-ins and account downloads across p
   const knowledge = page.getByRole('region', { name: '共享知识' });
   await knowledge.getByRole('button', { name: '新建记忆' }).click();
   const create = page.getByRole('dialog', { name: '新建记忆', exact: true });
+  await expect(create.getByRole('checkbox')).toHaveCount(0);
   await create.getByLabel('条目 ID').fill('keyboard-review');
   await create.getByLabel('标题', { exact: true }).fill('键盘回归约定');
   await create.getByLabel('用途', { exact: true }).fill('发布前验证标签切换。');
@@ -114,6 +116,7 @@ test('the existing Skills toolbar shows built-ins and account downloads across p
   await expect(knowledge.getByText('已保存并生效。', { exact: true })).toBeVisible();
   const knowledgeDetail = page.getByRole('dialog', { name: '键盘回归约定', exact: true });
   await expect(knowledgeDetail.getByText('确认键盘可以切换并恢复焦点。')).toBeVisible();
+  await expect(knowledgeDetail.getByText('Agent 读取 0 次', { exact: true })).toBeVisible();
   const fixedPath = await knowledgeDetail.getByLabel('文件路径').textContent();
   expect(fixedPath).toMatch(/\/memory\/keyboard-review\.md$/);
   await knowledgeDetail.getByRole('button', { name: '关闭键盘回归约定' }).click();
@@ -126,10 +129,12 @@ test('the existing Skills toolbar shows built-ins and account downloads across p
   await expect(row.getByRole('cell', { name: '确认键盘可以切换并恢复焦点。' })).toBeVisible();
   await row.getByRole('button', { name: '编辑', exact: true }).click();
   const edit = page.getByRole('dialog', { name: '编辑共享知识' });
+  await expect(edit.getByRole('checkbox')).toHaveCount(0);
   await edit.getByLabel('Markdown 正文').fill('确认键盘切换并验证焦点顺序。');
   await edit.getByLabel('变更原因与验证依据').fill('补充焦点顺序回归。');
   await edit.getByRole('button', { name: '保存', exact: true }).click();
   await expect(knowledgeDetail.getByText('确认键盘切换并验证焦点顺序。')).toBeVisible();
+  await expect(knowledgeDetail.getByText('Agent 读取 0 次', { exact: true })).toBeVisible();
   await expect(knowledgeDetail.getByLabel('文件路径')).toHaveText(fixedPath!);
   await expect(knowledgeDetail.getByLabel('历史版本')).toHaveCount(0);
   await knowledgeDetail.getByRole('button', { name: '关闭键盘回归约定' }).click();

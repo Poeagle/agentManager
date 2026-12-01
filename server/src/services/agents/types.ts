@@ -844,6 +844,8 @@ export interface AgentCollaborationEnvironment {
 export interface AgentLaunchPort {
   supportsPlatformTools?: boolean;
   platformSkillDiscovery?: 'catalog' | 'directories';
+  /** Refresh public knowledge discovery for an already connected runtime without starting a turn. */
+  refreshPlatformKnowledge?(context: AgentContext, update: string): Promise<void>;
   /** The bound launch environment, including the adapter's implicit default for older sessions. */
   collaborationEnvironmentId?(session: AgentSession): string;
   collaborationOptions?(userId: string, projectId: string, includeQuota: boolean, environmentId: string): Promise<AgentCollaborationEnvironment[]>;

@@ -140,10 +140,12 @@ export const claudeAdapter: AgentDefinition = {
       await runtime.cancelQueued(clientId);
     },
     submit: async (context, text, clientId, attachments, options) => {
-      const platform = await (await import('../session.js')).sessionPlatformTools(context.session);
+      const { sessionPlatformTools, saveManagedKnowledgeContext } = await import('../session.js');
+      const platform = await sessionPlatformTools(context.session);
       if (options?.afterCurrentTurn) {
         const runtime = (await import("./sdk-runtime.js")).claudeRuntime(requireNative(context));
-        runtime?.configurePlatformContext(undefined, platform.platformToolEnvironment, platform.platformSkillDirectories ?? []);
+        runtime?.configurePlatformContext(undefined, platform.platformToolEnvironment, platform.platformSkillDirectories ?? [], platform.platformToolInstructions);
+        if (runtime) saveManagedKnowledgeContext({ ...context, ...platform }, runtime.id);
         return runtime?.submit(text, clientId, attachments, undefined, true) ?? false;
       }
       let provider = (
@@ -170,7 +172,9 @@ export const claudeAdapter: AgentDefinition = {
         provider,
         platform.platformToolEnvironment,
         platform.platformSkillDirectories ?? [],
+        platform.platformToolInstructions,
       );
+      saveManagedKnowledgeContext({ ...context, ...platform }, runtime.id);
       let userId=clientId && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(clientId) ? clientId : undefined;
       if (context.session.id && clientId && attachments?.length) {
         userId ??= randomUUID();
@@ -235,8 +239,8 @@ export const claudeAdapter: AgentDefinition = {
       const nativeId=randomUUID();
       let provider=(await import("./providers.js")).claudeRuntimeProvider(context.session,context.environmentAccess);
       if(!provider&&!context.session.agent_environment_id)provider=(await import("./providers.js")).claudeNativeRuntimeProvider(context.environmentAccess);
-      const runtime=(await import("./sdk-runtime.js")).ensureClaudeRuntime(nativeId,context.projectPath,[instructions,context.platformToolInstructions].filter(Boolean).join("\n\n")||undefined,
-        provider?{model:runtimeModel(provider,preference),effort:""}:preference,false,provider,context.platformToolEnvironment,context.platformSkillDirectories);
+      const runtime=(await import("./sdk-runtime.js")).ensureClaudeRuntime(nativeId,context.projectPath,instructions,
+        provider?{model:runtimeModel(provider,preference),effort:""}:preference,false,provider,context.platformToolEnvironment,context.platformSkillDirectories,context.platformToolInstructions);
       if(preference)
         (await import("./controls.js")).saveClaudeSessionModelPreference(
           {...context,nativeId},
@@ -276,6 +280,11 @@ export const claudeAdapter: AgentDefinition = {
   launch: {
     supportsPlatformTools: true,
     platformSkillDiscovery: 'directories',
+    refreshPlatformKnowledge: async (context, update) => {
+      const runtime = (await import("./sdk-runtime.js")).claudeRuntime(requireNative(context));
+      if (!runtime) throw Error('Claude managed runtime is not connected');
+      runtime.configurePlatformContext(undefined, context.platformToolEnvironment, context.platformSkillDirectories, context.platformToolInstructions, update);
+    },
     collaborationEnvironmentId: session => claudeEnvironmentId(session.agent_environment_id || 'anthropic'),
     collaborationOptions: claudeCollaborationOptions,
     validateCollaborationLaunch: validateClaudeCollaborationLaunch,
@@ -307,12 +316,13 @@ export const claudeAdapter: AgentDefinition = {
       const runtime = (await import("./sdk-runtime.js")).ensureClaudeRuntime(
         nativeId,
         context.projectPath,
-        [instructions, context.platformToolInstructions].filter(Boolean).join("\n\n") || undefined,
+        instructions,
         selectedPreference,
         !!resume,
         provider,
         context.platformToolEnvironment,
         context.platformSkillDirectories,
+        context.platformToolInstructions,
       );
       const userId = !resume && task.trim() && initialClientId ? randomUUID() : undefined;
       if(selectedPreference)

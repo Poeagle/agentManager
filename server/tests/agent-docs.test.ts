@@ -29,12 +29,13 @@ import { executePlatformTool, PLATFORM_TOOLS } from '../src/services/platform-ai
 import { getConversation, receiveMessage } from '../src/services/platform-ai/store.js';
 import { installPlatformApiRegistry } from '../src/services/platform-ai/api-registry.js';
 import { agentDocsLaunch } from '../src/services/agent-docs.js';
-import { sessionPlatformTools } from '../src/services/agents/session.js';
+import { saveManagedKnowledgeContext, sessionAgentContext, sessionPlatformTools } from '../src/services/agents/session.js';
 import { ensureClaudeRuntime, releaseClaudeRuntime } from '../src/services/agents/claude/sdk-runtime.js';
 import { createClaudeProvider } from '../src/services/agents/claude/providers.js';
 import * as engineBalance from '../src/services/agents/codex/engine-balance.js';
 import * as codexControls from '../src/services/agents/codex/controls.js';
 import { getAgent } from '../src/services/agents/index.js';
+import { attachManagedAgent, detachManagedAgent } from '../src/services/agents/host.js';
 import { linkConversationInputs } from '../src/services/conversation-input-links.js';
 import { broadcastEphemeral, subscribe } from '../src/services/event-store.js';
 import type { AgentStreamFrame } from '../src/services/agents/events.js';
@@ -379,6 +380,16 @@ it('creates, revises, archives and restores shared memory and Skills through MCP
         description: 'Test routine', content: 'Use the project account.' };
       const created = await call(name, action, change);
       expect(created).toMatchObject({ structuredContent: { item: { id: item_id, scope: 'project', revision: 1, kind: name } } });
+      if (name === 'memory') {
+        const context = await sessionPlatformTools(manager.getSession('mcp-writer-tab')!);
+        expect(context.platformToolInstructions).toContain(JSON.stringify({ platform: [], project: [change.title] }));
+        expect(context.platformToolInstructions).toContain('before proceeding');
+        expect(context.platformToolInstructions).not.toContain(change.content);
+        const matches = await call('memory', 'search', { scope: 'project', query: change.title });
+        expect(matches.structuredContent).toMatchObject({ items: [{ id: item_id, title: change.title, agent_read_count: 0 }] });
+        expect(await call('memory', 'read', { scope: 'project', item_id }))
+          .toMatchObject({ structuredContent: { content: change.content + '\n', item: { agent_read_count: 1 } } });
+      }
       expect(await call(name, action, change)).toEqual(created);
       expect(await outsider.callTool({ name, arguments: { action: 'read', item_id } })).toMatchObject({ isError: true, structuredContent: { status_code: 404 } });
       expect(await call(name, action, { ...change, scope: 'platform', request_id: `${name}-platform` }))
@@ -393,11 +404,18 @@ it('creates, revises, archives and restores shared memory and Skills through MCP
         expect(search).toEqual(await call('skill', 'search', { scope: 'project' }));
         expect(await call('skill', 'list', {})).toMatchObject({ structuredContent: { skills: expect.arrayContaining([expect.objectContaining({ id: item_id, source: 'project' })]) } });
         expect(await call('skill', 'read', { source: 'project', skill_id: item_id })).toMatchObject({ structuredContent: { files: ['SKILL.md'] } });
-        expect(await call('skill', 'read', { source: 'project', skill_id: item_id, file: 'SKILL.md' })).toMatchObject({ structuredContent: { content: expect.stringContaining('Review the fixture') } });
+        expect(await call('skill', 'read', { source: 'project', skill_id: item_id, file: 'SKILL.md' }))
+          .toMatchObject({ structuredContent: { content: expect.stringContaining('Review the fixture'), agent_read_count: 2 } });
+        expect(await call('skill', 'search', { query: change.title, scope: 'project' }))
+          .toMatchObject({ structuredContent: { items: [{ id: item_id, agent_read_count: 2 }] } });
       }
       expect(await call(name, 'delete', { item_id, base_revision: 2, request_id: `${name}-archive`, reason: 'Archived in fixture' }))
         .toMatchObject({ structuredContent: { item: { revision: 3, archived: true } } });
       expect(await call(name, 'search', { query: 'Reusable test', scope: 'project' })).toMatchObject({ structuredContent: { items: [] } });
+      if (name === 'memory') {
+        const context = await sessionPlatformTools(manager.getSession('mcp-writer-tab')!);
+        expect(context.platformToolInstructions).not.toContain(change.title);
+      }
       expect(await call(name, 'restore', { item_id, revision: 1, base_revision: 3, request_id: `${name}-old`, reason: 'Try superseded content' }))
         .toMatchObject({ isError: true, structuredContent: { status_code: 400 } });
       expect(await call(name, 'restore', { item_id, revision: 3, base_revision: 3, request_id: `${name}-restore`, reason: 'Recover archived fixture' }))
@@ -494,6 +512,7 @@ it('writes project and platform knowledge immediately and exposes the source tab
   const skillUrl = '/api/skills/tab/project/verify-table?file=SKILL.md';
   const skillForTab = (await app.inject({ url: skillUrl, headers: header('dev-two') })).json();
   expect(skillForTab.content).toContain(item.content);
+  expect(skillForTab.agent_read_count).toBe(1);
   expect(skillForTab).not.toHaveProperty('file_path');
   expect((await app.inject({ url: skillUrl, headers: header('different-project') })).statusCode).toBe(404);
   const skillDirectory = join(dirname(config.dbPath), 'knowledge', 'projects', 'p', 'skills', 'verify-table');
@@ -529,14 +548,26 @@ it('writes project and platform knowledge immediately and exposes the source tab
   expect((await cards(directoryUrl + '?project_id=p&revision=1', ownerCookie)).statusCode).toBe(200);
 
   const memory = { ...item, item_id: 'table-defaults', kind: 'memory', request_id: 'pinned-note',
-    startup: true, content: 'Pinned fixture project convention.' };
+    title: 'Project table convention', startup: true, content: 'Pinned fixture project convention.' };
   expect((await write('project', memory)).json().item).toMatchObject({ revision: 1, startup: true });
   for (const id of ['dev-one', 'dev-two']) {
     const details = await sessionPlatformTools(manager.getSession(id)!);
-    expect(details.platformToolInstructions).toContain(memory.content);
+    expect(details.platformToolInstructions).toContain(JSON.stringify({ platform: [], project: [memory.title] }));
+    expect(details.platformToolInstructions).not.toContain(memory.content);
     expect(details.platformToolInstructions).not.toContain(item.content);
+    if (id === 'dev-two') {
+      expect(details.platformSkillInstructions).toContain(JSON.stringify({ platform: [], project: [memory.title] }));
+      expect(details.platformSkillInstructions).not.toContain(memory.content);
+    }
   }
-  expect((await sessionPlatformTools(manager.getSession('different-project')!)).platformToolInstructions).not.toContain(memory.content);
+  const claude = manager.getSession('dev-one')!;
+  saveManagedKnowledgeContext(sessionAgentContext(claude, await sessionPlatformTools(claude)), native);
+  const platformInfo = await cards('/api/sessions/dev-one/conversation?include_context=true', ownerCookie);
+  expect(platformInfo.statusCode).toBe(200);
+  expect(platformInfo.json().managed_knowledge_context.text).toContain(memory.title);
+  expect(platformInfo.json().managed_knowledge_context.text).toContain(item.title);
+  expect(platformInfo.body).not.toContain(memory.content);
+  expect((await sessionPlatformTools(manager.getSession('different-project')!)).platformToolInstructions).not.toContain(memory.title);
   const twoPages = await Promise.all([0, 1].map(offset => cards(`/api/knowledge?project_id=p&limit=1&offset=${offset}&preview=1`)));
   expect(twoPages.map(page => page.json().items[0])).toEqual(expect.arrayContaining([
     expect.objectContaining({ id: 'table-defaults', preview: memory.content }),
@@ -562,17 +593,24 @@ it('writes project and platform knowledge immediately and exposes the source tab
   const historical = await cards('/api/knowledge/items/memory/table-defaults?project_id=p&revision=2');
   expect(historical.statusCode).toBe(404);
   const currentMemory = await cards('/api/knowledge/items/memory/table-defaults?project_id=p');
-  expect(currentMemory.json()).toMatchObject({ content: revised.content + '\n', body_path: join(memoryDirectory, 'table-defaults.md') });
+  expect(currentMemory.json()).toMatchObject({ content: revised.content + '\n', body_path: join(memoryDirectory, 'table-defaults.md'),
+    item: { agent_read_count: 0 } });
+  expect((await cards('/api/knowledge?project_id=p&kind=memory&preview=1')).json().items)
+    .toMatchObject([{ id: memory.item_id, agent_read_count: 0 }]);
+  expect((await cards('/api/knowledge?project_id=p&kind=skill&preview=1')).json().items)
+    .toMatchObject([{ id: item.item_id, agent_read_count: 1 }]);
   const disk = await readFile(join(dirname(memoryDirectory), 'index.json'), 'utf8');
   expect(disk).not.toContain(memory.content);
   expect(disk).not.toContain(revised.content);
   expect((await cards(cardPath + '/project/memory/table-defaults/3', ownerCookie)).statusCode).toBe(404);
   expect((await cards(cardPath + '/platform/memory/table-defaults/2')).statusCode).toBe(404);
 
-  const global = { ...memory, content: 'Generalized platform convention.', request_id: 'platform-write' };
+  const global = { ...memory, title: 'Shared platform convention', startup: false, content: 'Generalized platform convention.', request_id: 'platform-write' };
   expect((await write('platform', global, 'dev-one')).json().item).toMatchObject({ scope: 'platform', revision: 1 });
   expect((await browse('different-project', 'table-defaults')).json().items).toEqual([expect.objectContaining({ scope: 'platform' })]);
-  expect((await sessionPlatformTools(manager.getSession('different-project')!)).platformToolInstructions).toContain(global.content);
+  const globalContext = (await sessionPlatformTools(manager.getSession('different-project')!)).platformToolInstructions;
+  expect(globalContext).toContain(JSON.stringify({ platform: [global.title], project: [] }));
+  expect(globalContext).not.toContain(global.content);
   const promote = (cookie: string) => app.inject({ method: 'POST', url: '/api/knowledge/promote', headers: { cookie }, payload: {
     project_id: 'p', source_kind: 'skill', source_id: item.item_id, source_revision: 1,
     change: { ...item, content: 'Generic cross-project keyboard workflow.', request_id: 'platform-promotion' },
@@ -625,6 +663,78 @@ it('writes project and platform knowledge immediately and exposes the source tab
   expect(apiSearch.json().endpoints).toEqual(expect.arrayContaining([
     expect.objectContaining({ endpoint_id: `POST ${base}/knowledge/:scope/revisions` }),
   ]));
+});
+
+it('keeps heavily used memory and shared Skills in a bounded startup catalog while other entries stay searchable', async () => {
+  const headers = header('dev-two');
+  const publish = async (kind: 'memory' | 'skill', count: number) => {
+    for (let i = 0; i < count; i++) {
+      const item_id = `${kind}-${i}`;
+      const response = await app.inject({ method: 'POST', url: `${base}/knowledge/project/revisions`, headers, payload: {
+        kind, item_id, title: `Catalog ${item_id}`, description: 'Test startup capacity', content: 'Fixture content',
+        reason: 'Test startup capacity', operation: 'write', request_id: item_id, base_revision: 0,
+      } });
+      expect(response.statusCode).toBe(200);
+      if (i === 0) {
+        const path = `${base}/knowledge/project/${kind}/${item_id}`;
+        await Promise.all([app.inject({ url: path, headers }), app.inject({ url: path, headers })]);
+      }
+    }
+  };
+  await publish('memory', 21);
+  await publish('skill', 9);
+  const context = await sessionPlatformTools(manager.getSession('dev-two')!);
+  expect(context.platformSkillInstructions).toContain('"project":["Catalog memory-0",');
+  expect(context.platformSkillInstructions).toContain('"Catalog skill-0"');
+  expect(context.platformSkillInstructions).not.toContain('"Catalog memory-1"');
+  expect(context.platformSkillInstructions).not.toContain('"Catalog skill-1"');
+  expect(context.platformSkillInstructions).not.toContain('Fixture content');
+  const search = await app.inject({ url: `${base}/knowledge`, query: { kind: 'memory', q: 'Catalog memory-1' }, headers });
+  expect(search.json().items[0]).toMatchObject({ id: 'memory-1', agent_read_count: 0 });
+  const popular = await app.inject({ url: `${base}/knowledge`, query: { kind: 'memory', q: 'Catalog memory-0' }, headers });
+  expect(popular.json().items[0]).toMatchObject({ id: 'memory-0', agent_read_count: 2 });
+});
+
+it('refreshes authorized online project tabs on publication and does not replay a retried revision', async () => {
+  const refresh = ['claude', 'codex'].map(id => {
+    const adapter = getAgent(id);
+    vi.spyOn(adapter.stream, 'observe').mockReturnValue(Object.assign(() => {}, { respond: () => false }));
+    vi.spyOn(adapter.runtime, 'read').mockResolvedValue({
+      source: 'fixture', state: 'idle', session_id: native, last_activity_at: null,
+      observed_at: new Date().toISOString(), reason: 'Isolated runtime',
+    });
+    return vi.spyOn(adapter.launch, 'refreshPlatformKnowledge').mockResolvedValue(undefined);
+  });
+  const ids = ['dev-one', 'dev-two', 'different-project'];
+  const headers = header('dev-one');
+  try {
+    for (const id of ids) {
+      getDb().prepare("UPDATE sessions SET agent_session_host = 'managed' WHERE id = ?").run(id);
+      attachManagedAgent(manager.getSession(id)!);
+    }
+    const payload = { operation: 'write', kind: 'memory', item_id: 'recent-rule', request_id: 'recent-rule', base_revision: 0,
+      title: 'Project publication rule', description: 'Fixture', content: 'Private fixture body', reason: 'Fixture' };
+    const write = (scope: string, data: object) => app.inject({ method: 'POST', url: `${base}/knowledge/${scope}/revisions`, headers, payload: data });
+    expect((await write('project', payload)).statusCode).toBe(200);
+    await vi.waitFor(() => {
+      for (const call of refresh) expect(call).toHaveBeenCalledTimes(1);
+    });
+    for (const [index, call] of refresh.entries()) {
+      const [context, update] = call.mock.calls[0];
+      expect(context.session.id).toBe(ids[index]);
+      expect(update).toContain(payload.title);
+      expect(context.platformToolInstructions).toContain(payload.title);
+      expect(context.platformToolInstructions).not.toContain(payload.content);
+    }
+    expect((await write('project', payload)).statusCode).toBe(200);
+    expect((await write('platform', { ...payload, kind: 'skill', request_id: 'global-rule' })).statusCode).toBe(200);
+    await vi.waitFor(() => {
+      expect(refresh[0]).toHaveBeenCalledTimes(3);
+      expect(refresh[1]).toHaveBeenCalledTimes(2);
+    });
+    expect(refresh[0].mock.calls.slice(1).map(([context]) => context.session.id).sort())
+      .toEqual(['dev-one', 'different-project']);
+  } finally { for (const id of ids) detachManagedAgent(id); }
 });
 
 it('migrates old memory and Skills to readable paths and retains current Skill assets', async () => {

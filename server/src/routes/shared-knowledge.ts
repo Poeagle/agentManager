@@ -10,6 +10,7 @@ import { broadcastEphemeral } from '../services/event-store.js';
 import { agentDocsTabAccessible } from '../services/agent-docs.js';
 import { getSession, type Session } from '../services/session-manager.js';
 import { readSharedSkillPackage } from '../services/platform-skills.js';
+import { recordKnowledgeRead, withKnowledgeReadCounts } from '../services/knowledge-usage.js';
 import { sendSkillPackageResult } from './skills.js';
 
 import { knowledgeChangeFields, knowledgeKind as kind, knowledgePageSize, knowledgeScope, knowledgeWriteFields,
@@ -111,7 +112,8 @@ export const sharedKnowledgeRoutes: FastifyPluginAsync = async app => {
   app.get('/knowledge', (req, reply) => respond(reply, async () => {
     const query = parse(browserList, req.query);
     const access = browserAccess(req.user!.id, query);
-    return { items: await listKnowledge(access.scope, query, { includeArchived: access.canWrite, includePreview: query.preview === '1', offset: query.offset }), can_write: access.canWrite,
+    const items = await listKnowledge(access.scope, query, { includeArchived: access.canWrite, includePreview: query.preview === '1', offset: query.offset });
+    return { items: withKnowledgeReadCounts(access.scope, items), can_write: access.canWrite,
       can_recover_drafts: access.canRecover, can_promote: access.canPromote };
   }));
 
@@ -122,7 +124,7 @@ export const sharedKnowledgeRoutes: FastifyPluginAsync = async app => {
     if (query.revision !== undefined && !access.canWrite) throw new KnowledgeError(403, '缺少按变更编号读取的权限');
     const result = await getKnowledge(access.scope, params.kind, params.id, { history: access.canWrite, revision: query.revision, includeBodyPath: true });
     if (!result) throw new KnowledgeError(404, '找不到共享知识条目');
-    return result;
+    return { ...result, item: withKnowledgeReadCounts(access.scope, [result.item])[0] };
   }));
 
   app.get('/knowledge/items/skill/:id/files', (req, reply) => respond(reply, async () => {
@@ -206,10 +208,13 @@ export function registerAgentKnowledgeRoutes(app: FastifyInstance, scopeFor: (re
       !userHasPermission(source.userId, params.scope === 'platform' ? 'settings' : 'agent_api', 'write'))) {
       throw new KnowledgeError(403, '缺少按变更编号读取的权限');
     }
-    const result = await getKnowledge(params.scope === 'project'
-      ? { scope: 'project', projectId: projectId! } : { scope: 'platform' }, params.kind, params.id, { history, revision: query.revision });
+    const scope: KnowledgeScope = params.scope === 'project' ? { scope: 'project', projectId: projectId! } : { scope: 'platform' };
+    const result = await getKnowledge(scope, params.kind, params.id, { history, revision: query.revision });
     if (!result) throw new KnowledgeError(404, '找不到当前的共享知识条目');
-    return result;
+    const item = req.method === 'GET' && result.content !== null
+      ? { ...result.item, agent_read_count: recordKnowledgeRead(scope, params.kind, params.id) }
+      : withKnowledgeReadCounts(scope, [result.item])[0];
+    return { ...result, item };
   }));
 
   app.post('/knowledge/:scope/revisions', (req, reply) => respond(reply, async () => {

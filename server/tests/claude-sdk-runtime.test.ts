@@ -67,6 +67,20 @@ describe('Claude Agent SDK runtime',()=>{
     await vi.waitFor(() => expect(runtime.runtime().state).toBe('idle'));
     expect(sdk.queries[2].options).not.toHaveProperty('additionalDirectories');
   });
+  it('delivers a knowledge update on the next SDK query while preserving unrelated launch instructions', async () => {
+    sdk.messages = [{ type: 'result', subtype: 'success', uuid: assistant, session_id: session }];
+    const runtime = ensureClaudeRuntime(session, '/tmp', 'Project resources', undefined, false, null, undefined, undefined, 'Old memory title');
+    await runtime.submit('first task');
+    await vi.waitFor(() => expect(runtime.runtime().state).toBe('idle'));
+    runtime.configurePlatformContext(undefined, undefined, undefined, 'New memory title', 'Shared knowledge changed');
+    expect(sdk.queries).toHaveLength(1);
+    await runtime.submit('next task');
+    await vi.waitFor(() => expect(runtime.runtime().state).toBe('idle'));
+    expect(sdk.queries[1].options.systemPrompt.append).toBe('Project resources\n\nNew memory title\n\nShared knowledge changed');
+    await runtime.submit('later task');
+    await vi.waitFor(() => expect(runtime.runtime().state).toBe('idle'));
+    expect(sdk.queries[2].options.systemPrompt.append).toBe('Project resources\n\nNew memory title');
+  });
   it('classifies insufficient balance and unavailable models as terminal errors',async()=>{
     sdk.messages=[
       {type:'result',subtype:'error_during_execution',uuid:assistant,session_id:session,errors:['API Error: 402 {"error":{"message":"insufficient balance","type":"insufficient_balance"}}']},

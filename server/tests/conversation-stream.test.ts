@@ -413,6 +413,14 @@ describe('native Codex conversation streaming',()=>{
     expect(requests).not.toContain('skills/extraRoots/set');
     expect(submissions).toEqual([]);
   });
+  it('adds a knowledge update to a connected Codex thread without reopening it or starting work', async () => {
+    await configureStreamingPlatformSkills('connected-thread', 'Updated knowledge catalog', false);
+    expect(requests).not.toContain('thread/resume');
+    expect(requestParams.find(frame => frame.method === 'thread/inject_items')?.params).toMatchObject({
+      threadId: 'connected-thread', items: [{ role: 'developer', content: [{ text: 'Updated knowledge catalog' }] }],
+    });
+    expect(submissions).toEqual([]);
+  });
   it.each(['platform action', 'native notification'] as const)('restores the tab context after compaction from %s', async mode => {
     const identity = '<octoally_tab_identity>\nPlatform tab identity: {"source_tab_id":"tab","project_id":"project"}\n</octoally_tab_identity>';
     await configureStreamingPlatformSkills('thread', identity);

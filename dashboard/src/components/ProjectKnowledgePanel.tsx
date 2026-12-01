@@ -13,7 +13,7 @@ import { formatDisplayTimestamp } from '../lib/display-clock';
 type Draft = {
   operation: 'write' | 'restore';
   id: string; kind: KnowledgeKind; base: number; title: string; description: string; keywords: string;
-  content: string; startup: boolean; reason: string; requestId: string; promotion?: KnowledgeEntry;
+  content: string; reason: string; requestId: string; promotion?: KnowledgeEntry;
 };
 
 const fieldClass = 'w-full min-w-0 rounded border border-[var(--border)] bg-[var(--bg-primary)] px-2 py-1.5';
@@ -22,7 +22,7 @@ const muted = 'text-[var(--text-secondary)]';
 
 function makeDraft(kind: KnowledgeKind, entry?: KnowledgeEntry, content?: string | null, requestId = conversationClientId()): Draft {
   return { operation: 'write', kind, id: entry?.id ?? '', base: entry?.revision ?? 0, title: entry?.title ?? '',
-    description: entry?.description ?? '', keywords: entry?.keywords.join(', ') ?? '', startup: entry?.startup ?? false,
+    description: entry?.description ?? '', keywords: entry?.keywords.join(', ') ?? '',
     content: content ?? '', reason: '', requestId };
 }
 
@@ -58,7 +58,7 @@ export function ProjectKnowledgePanel({ projectId, projectName, onBack }: {
         base_revision: value.base, reason: value.reason };
       const change: KnowledgeChange = value.operation === 'write'
         ? { ...base, operation: 'write', title: value.title, description: value.description, content: value.content,
-            keywords: value.keywords.split(/[,，]/).map(word => word.trim()).filter(Boolean), startup: value.startup }
+            keywords: value.keywords.split(/[,，]/).map(word => word.trim()).filter(Boolean) }
         : { ...base, operation: 'restore', revision: value.base };
       return value.promotion
         ? knowledgeApi.promote(projectId, value.promotion, change)
@@ -94,6 +94,7 @@ export function ProjectKnowledgePanel({ projectId, projectName, onBack }: {
     { key: 'project', title: '所属项目', value: () => projectLabel },
     { key: 'title', title: '标题', value: item => item.title, filterMode: 'text' },
     { key: 'preview', title: '内容', value: knowledgePreview, filterMode: 'text' },
+    { key: 'reads', title: 'Agent 读取', value: item => item.agent_read_count ?? 0, kind: 'number' },
     { key: 'updated', title: '更新时间', value: item => item.published_at, kind: 'date', filterMode: 'text',
       format: value => formatDisplayTimestamp(String(value)) },
   ];
@@ -101,6 +102,7 @@ export function ProjectKnowledgePanel({ projectId, projectName, onBack }: {
 
   let detailDialog: ReactNode;
   if (selection || legacyDraftId || editor) {
+    const reads = entry && <p className={'mb-2 text-xs tabular-nums ' + muted}>Agent 读取 {entry.agent_read_count ?? 0} 次</p>;
     const actions = entry && ((canWrite && entry.archived) || (items.data?.can_promote && !entry.archived)) &&
       <div className="mb-3 flex flex-wrap items-center gap-2 border-b border-[var(--border)] pb-2.5">
         {canWrite && entry.archived && <button type="button" className={buttonClass}
@@ -121,7 +123,7 @@ export function ProjectKnowledgePanel({ projectId, projectName, onBack }: {
       const endpoint = knowledgeApi.skillFiles(scope, projectId, entry.id);
       detailDialog = <SkillPackagePreview key={endpoint} endpoint={endpoint} ownerKey={String(entry.revision)} download raw
         renderLayout={(content, path) => <KnowledgeFileDialog title={detailTitle} path={path ?? detail.data?.body_path} onClose={resetSelection} wide>
-          {actions}{content}{provenance}
+          {actions}{reads}{content}{provenance}
         </KnowledgeFileDialog>} />;
     } else {
       detailDialog = <KnowledgeFileDialog title={detailTitle} path={editor ? undefined : detail.data?.body_path}
@@ -139,7 +141,7 @@ export function ProjectKnowledgePanel({ projectId, projectName, onBack }: {
             <button type="button" className={buttonClass} disabled={saveLegacy.isPending} onClick={() => saveLegacy.mutate(legacyDraftId!)}>保存草稿</button>
           </div> : legacyDraftId ? (legacy.isFetching && <p role="status" className="text-xs">正在读取草稿…</p>)
           : entry ? <article className="min-w-0">
-            {actions}
+            {actions}{reads}
             <KnowledgeText content={detail.data?.content ?? null} />
             {provenance}
           </article> : detail.isFetching && <p role="status" className="text-xs">正在读取条目…</p>}
@@ -182,13 +184,14 @@ export function ProjectKnowledgePanel({ projectId, projectName, onBack }: {
     {notice && <p role="status" className="px-3 py-1.5 text-xs">{notice}</p>}
     <div className="min-h-0 flex-1 overflow-auto bg-[var(--bg-secondary)] p-3 sm:p-5">
       <DataTable label={kind === 'memory' ? '共享记忆' : '共享 Skills'} model={model} actions actionsWidth={160} minWidth={855}
-        className="bg-[var(--bg-primary)]" columnWidths={['w-[112px]', 'w-[20%]', '', 'w-[160px]', 'w-[108px]']}
+        className="bg-[var(--bg-primary)]" columnWidths={['w-[112px]', 'w-[20%]', '', 'w-[92px]', 'w-[160px]', 'w-[108px]']}
         loading={items.isLoading} empty={!model.rows.length} emptyMessage="暂无匹配条目" error={tableError?.message}
         onRetry={() => void refresh()}>
         {model.rows.map(item => <tr key={item.id}>
           <td><span className="block truncate" title={projectLabel}>{projectLabel}</span></td>
           <td className="break-words font-semibold">{item.title}{item.archived && <span className="ml-1 font-normal text-[var(--text-secondary)]">已归档</span>}</td>
           <td><span className="line-clamp-2 break-words leading-relaxed" title={item.preview}>{knowledgePreview(item) || '—'}</span></td>
+          <td className="tabular-nums">{item.agent_read_count ?? 0}</td>
           <td className="whitespace-nowrap"><time dateTime={item.published_at}>{formatDisplayTimestamp(item.published_at)}</time></td>
           <td className="tabular-nums">v{item.revision}</td>
           <td><div className="inline-flex gap-1 whitespace-nowrap">
@@ -248,9 +251,6 @@ function KnowledgeDraft({ draft, onChange, onSubmit, onCancel, disabled }: {
             pattern={key === 'id' ? '[a-z0-9][a-z0-9_\\-]{0,63}' : undefined}
             onChange={event => onChange({ ...draft, [key]: event.target.value })} />
         </label>)}</div>
-      {draft.kind === 'memory' && <label className="flex items-center gap-1 text-xs">
-        <input type="checkbox" checked={draft.startup} onChange={event => onChange({ ...draft, startup: event.target.checked })} />纳入新会话常用记忆
-      </label>}
       <label className="text-xs">Markdown 正文
         <textarea className={fieldClass} required rows={8} value={draft.content} maxLength={draft.kind === 'memory' ? 2400 : 48000}
           onChange={event => onChange({ ...draft, content: event.target.value })} />

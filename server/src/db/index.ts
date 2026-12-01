@@ -8,7 +8,7 @@ import {migrateNotifications} from '../services/notification-schema.js';
 import {migrateSessionStatistics} from './session-statistics.js';
 
 let db: Database.Database;
-const SCHEMA_VERSION = 32;
+const SCHEMA_VERSION = 33;
 
 function tableColumns(table: string): Set<string> {
   const rows = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
@@ -139,6 +139,21 @@ function createCurrentSchema(): void {
       tool_name TEXT,
       data TEXT,
       timestamp TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS knowledge_read_counts (
+      scope TEXT NOT NULL,
+      owner_id TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      item_id TEXT NOT NULL,
+      agent_read_count INTEGER NOT NULL,
+      PRIMARY KEY (scope, owner_id, kind, item_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS managed_knowledge_context (
+      session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+      native_id TEXT NOT NULL,
+      notice TEXT NOT NULL
     );
 
     CREATE TABLE IF NOT EXISTS tasks (

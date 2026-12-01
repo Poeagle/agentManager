@@ -29,12 +29,14 @@ type SharedSkill = { kind: 'shared'; scope: KnowledgeScope; item: KnowledgeEntry
 type SkillTarget = DirectorySkill | LibrarySkill | SharedSkill;
 type SkillRow = {
   id: string; type: string; name: string; description?: string; updatedAt?: string;
+  readCount?: number;
   target: SkillTarget; canDelete: boolean;
 };
 
 const columns: TableColumn<SkillRow>[] = [
   { key: 'type', title: '类型', value: row => row.type },
   { key: 'name', title: '名称', value: row => row.name, filterMode: 'text' },
+  { key: 'reads', title: 'Agent 读取', value: row => row.readCount, kind: 'number' },
   { key: 'updated', title: '更新时间', value: row => row.updatedAt, kind: 'date', filterMode: 'text',
     format: value => formatDisplayTimestamp(value == null ? undefined : String(value)) },
 ];
@@ -119,11 +121,13 @@ export function ProjectSkillsPanel({ projectId, projectName, currentUserId }: { 
   const rows: SkillRow[] = [
     ...sharedGroups.flatMap(({ scope, label, data }) => (data?.items ?? []).filter(skill => !skill.archived).map((skill): SkillRow => ({
       id: `${scope}:${skill.id}`, type: label, name: skill.title, description: skill.description, updatedAt: skill.published_at,
+      readCount: skill.agent_read_count ?? 0,
       target: { kind: 'shared', scope, item: skill }, canDelete: !!data?.can_write,
     }))),
     ...(library.data?.skills ?? []).map((skill): SkillRow => ({
       id: `${skill.source}:${skill.id}`, type: skill.source === 'builtin' ? '平台内置' : '我的 Skills',
       name: skill.name, description: skill.description, updatedAt: skill.updated_at,
+      readCount: skill.agent_read_count ?? 0,
       target: { kind: 'library', skill }, canDelete: skill.source === 'personal' && hasPermission(permissions.data, 'agent_api', 'write'),
     })),
     ...groups.flatMap(group => group.skills.map((skill): SkillRow => ({
@@ -178,7 +182,7 @@ export function ProjectSkillsPanel({ projectId, projectName, currentUserId }: { 
     </> : <div className="min-h-0 flex-1 overflow-auto bg-[var(--bg-secondary)] p-3 sm:p-5">
       {loadError && rows.length > 0 && <p role="alert" className="mb-2 text-xs text-[var(--error)]">部分 Skills 加载失败：{loadError.message}</p>}
       <DataTable label="Skills" model={model} actions actionsWidth={127} minWidth={555}
-        columnWidths={['w-[28%]', '', 'w-[160px]']} className="bg-[var(--bg-primary)]"
+        columnWidths={['w-[26%]', '', 'w-[92px]', 'w-[160px]']} className="bg-[var(--bg-primary)]"
         loading={isLoading && !rows.length} empty={!model.rows.length} emptyMessage={rows.length ? '暂无匹配条目' : '暂无可用 Skill'}
         error={!rows.length ? loadError?.message : undefined} onRetry={refreshRows}>
         {model.rows.map(row => <tr key={row.id}>
@@ -186,6 +190,7 @@ export function ProjectSkillsPanel({ projectId, projectName, currentUserId }: { 
           <td className="break-words font-semibold">
             {row.name}{row.description && <span className="mt-0.5 line-clamp-1 font-normal text-[var(--text-secondary)]" title={row.description}>{row.description}</span>}
           </td>
+          <td className="tabular-nums">{row.readCount ?? '—'}</td>
           <td className="whitespace-nowrap text-[var(--text-secondary)]">{row.updatedAt ? <time dateTime={row.updatedAt}>{formatDisplayTimestamp(row.updatedAt)}</time> : '—'}</td>
           <td><div className="inline-flex gap-1">
             <button type="button" aria-label={`查看 ${row.name}`} aria-haspopup="dialog" className={rowButton + ' text-[var(--accent)]'}
@@ -234,9 +239,13 @@ function SkillDetails({ target, projectId, ownerKey, onClose, onFileSaved }: {
   }
   const shared = target.kind === 'shared';
   const title = shared ? target.item.title : target.skill.name;
+  const readCount = (shared ? target.item.agent_read_count : target.skill.agent_read_count) ?? 0;
   const endpoint = shared ? knowledgeApi.skillFiles(target.scope, projectId, target.item.id) : librarySkillEndpoint(target.skill);
   return <SkillPackagePreview endpoint={endpoint} ownerKey={shared ? `${ownerKey}:${target.item.revision}` : ownerKey} download raw={shared}
-    renderLayout={(content, path) => <KnowledgeFileDialog title={title} path={path} wide onClose={onClose}>{content}</KnowledgeFileDialog>} />;
+    renderLayout={(content, path) => <KnowledgeFileDialog title={title} path={path} wide onClose={onClose}>
+      <p className="mb-2 text-xs tabular-nums text-[var(--text-secondary)]">Agent 读取 {readCount} 次</p>
+      {content}
+    </KnowledgeFileDialog>} />;
 }
 
 function formatMarketCount(value: number): string {

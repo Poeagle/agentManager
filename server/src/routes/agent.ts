@@ -13,7 +13,7 @@ import {observeAgentConversation} from '../services/agents/host.js';
 import {readModelPreference,saveModelPreference,modelPreferenceSubmittedAt,inPlaceControlUpdate,mergeExecutionSettings} from '../services/agents/model-preferences.js';
 import {agentForSession,agentDescriptors,getAgent} from '../services/agents/index.js';
 import {readAgentModelCatalog} from '../services/agents/model-catalog.js';
-import {sessionAgentContext,sessionAgentHost,readAgentRuntime,presentAgentSession} from '../services/agents/session.js';
+import {sessionAgentContext,sessionAgentHost,readAgentRuntime,presentAgentSession,managedKnowledgeContext} from '../services/agents/session.js';
 import {nativeConversationId} from '../services/session-identity.js';
 import {rememberConversationInput,linkConversationInputs,boundConversationInputs,rememberInputSource,bindInputSourceMessage} from '../services/conversation-input-links.js';
 import {FastifyPluginAsync} from 'fastify';
@@ -120,7 +120,7 @@ export function validateExecuteRequest(value: unknown): { ok: true; request: Val
 export function getAgentApiContract() {
   return {
     name: 'AgentManager Agent API',
-    version:'3.84.0',
+    version:'3.85.0',
     updatedAt:'2026-12-01',
     scope: 'Supported external automation API for authentication, project discovery and management, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted AgentManager projects, sessions, scheduled tasks, and configured prompt enhancement. This response is the single source of truth used by the dashboard guide and its copyable prompt.',
@@ -506,7 +506,7 @@ export function getAgentApiContract() {
         description:'List the native subagent tree of a readable parent platform tab in its current agent environment. Returns children with id, nullable parent_id, name, role, model, status and updated_at. Pass child_id to read recent assistant replies from a verified descendant. Requires agent_api read and session/environment access. Returns 404 for an inaccessible tab, a changed binding, or a child outside the tree, 409 for an unsupported or unbound session, and 503 if native history cannot be read.',
         request:{child_id:{type:'string',required:false,description:'Native descendant ID returned by a list for the same parent tab.'}},
         response:{children:'Native descendant rows, up to 100 for the current parent thread.',replies:'Up to 12 recent assistant excerpts when child_id is provided.'}},
-      {category:'Session control',method:'GET',path:'/api/sessions/:id/conversation',keywords:['读取会话历史','查看会话中生成的图片','标签页产物目录','tab artifact directory','generated images conversation history'],description:'Read paginated conversation history. On a request without after or before, include_context=true adds startup_context with public injected notices from the first history window when file history is available. Notices use their native IDs and sequence and do not affect message pagination. Codex notices for shared resources, agent-docs and platform Skill catalogs are returned in native injection order. Compaction summary cards may identify an earlier internal assistant echo through compaction.replaces_message_id. User messages may carry verified project attachment references. artifact_directory, when present, is the absolute path for the current tab for deliverables. Store generated reports, PDFs and images there and return file links. A generated image appears as an assistant item with generated_image {path, name, source_path?}. Its PNG is available through the authorized project file preview. source_path is an optional original-name alias. Claude assistant messages may carry visible thinking fragments under the same native message identity as the answer. Claude API errors carry phase=error, including error.code=rate_limit for an upstream 429.'},
+      {category:'Session control',method:'GET',path:'/api/sessions/:id/conversation',keywords:['读取会话历史','查看会话中生成的图片','标签页产物目录','tab artifact directory','generated images conversation history'],description:'Read paginated conversation history. On a request without after or before, include_context=true adds startup_context with public injected notices from the first history window when file history is available. Notices use their native IDs and sequence and do not affect message pagination. Codex notices include shared resources, agent-docs, platform Skill catalogs and shared memory titles in native injection order. Managed SDK sessions also return their current configured knowledge catalog in managed_knowledge_context. Compaction summary cards may identify an earlier internal assistant echo through compaction.replaces_message_id. User messages may carry verified project attachment references. artifact_directory, when present, is the absolute path for the current tab for deliverables. Store generated reports, PDFs and images there and return file links. A generated image appears as an assistant item with generated_image {path, name, source_path?}. Its PNG is available through the authorized project file preview. source_path is an optional original-name alias. Claude assistant messages may carry visible thinking fragments under the same native message identity as the answer. Claude API errors carry phase=error, including error.code=rate_limit for an upstream 429.'},
       {
         category: 'Session control',
         method: 'WS',
@@ -643,24 +643,24 @@ export function getAgentApiContract() {
         description:'Read one archived message from the authenticated source tab. Use offset to continue a long message in chunks.',
         request:{offset:{type:'integer',required:false,default:0}},
         response:{message:'Archived message identity, role, phase and timestamp',offset:'Start of the current chunk',text:'Markdown text for this chunk',next_offset:'Offset of the next chunk, or null'} },
-      {category:'Agent Docs',method:'GET',path:'/api/agent-docs/knowledge',keywords:['查找项目记忆', '搜索平台 Skill', '共享知识'],
+      {category:'Agent Docs',method:'GET',path:'/api/agent-docs/knowledge',keywords:['查找项目记忆', '搜索平台 Skill', '共享知识', 'Agent 读取次数'],
         description:'Search published memory and Skills in the current project and platform. Set project_id to search only an accessible project, including other projects.',
         request:{scope:{type:'project | platform',required:false},kind:{type:'memory | skill',required:false},
           project_id:{type:'string',required:false,description:'Limit search to this accessible project. Incompatible with platform scope.'},
           q:{type:'string',required:false,description:'Optional keyword. Omit or leave blank to list recent entries.'},limit:{type:'integer',required:false,default:5}},
-        response:{items:'Published item summaries with scope, kind, id, revision and description'}},
+        response:{items:'Published item summaries with scope, kind, id, revision, description and agent_read_count'}},
       {category:'Agent Docs',method:'GET',path:'/api/agent-docs/knowledge/:scope/:kind/:id',keywords:['读取项目经验', '读取共享 Skill'],
-        description:'Read current shared memory or Skill. Set project_id in project scope to read another accessible project. History and revision require write access and stay in the source project or platform scope.',
+        description:'Read current shared memory or Skill. A successful read of the current body increments agent_read_count. Set project_id in project scope to read another accessible project. History and revision require write access and stay in the source project or platform scope.',
         request:{project_id:{type:'string',required:false},history:{type:'1',required:false},revision:{type:'integer',required:false}},
-        response:{item:'Current entry metadata and change number',content:'Current Markdown or null for an archived entry',history:'Current metadata only, returned as a one-item array with history=1'}},
+        response:{item:'Current entry metadata, change number and agent_read_count',content:'Current Markdown or null for an archived entry',history:'Current metadata only, returned as a one-item array with history=1'}},
       {category:'Agent Docs',method:'POST',path:'/api/agent-docs/knowledge/:scope/revisions',keywords:['学习已验证的经验', '更新项目记忆', '修订项目 Skill', '发布共享知识', '恢复归档知识'],
         description:'Create or replace the current shared note or Skill, or archive or restore its current files. Updates overwrite the same Markdown file. Project scope requires source project Agent API write access. Platform scope also requires settings write access.',
         request:{request_id:{type:'string',required:true},item_id:{type:'string',required:true},kind:{type:'memory | skill',required:true},base_revision:{type:'integer',required:true,description:'Current change number for concurrency checks, zero for new items'},
           operation:{type:'write | archive | restore',required:true},reason:{type:'string',required:true},message_id:{type:'string',required:false,description:'Reference to an archived message in this tab'},
           title:{type:'string',required:false,description:'Required for write'},description:{type:'string',required:false,description:'Required for write'},keywords:{type:'string[]',required:false},
-          content:{type:'Markdown',required:false,description:'Required for write'},startup:{type:'boolean',required:false},revision:{type:'integer',required:false,description:'For restore, the current archived change number, equal to base_revision'}},
+          content:{type:'Markdown',required:false,description:'Required for write'},startup:{type:'boolean',required:false,description:'Deprecated. Published memory titles are discovered automatically.'},revision:{type:'integer',required:false,description:'For restore, the current archived change number, equal to base_revision'}},
         response:{item:'Metadata and change number of the saved entry'},errors:{400:'Restore requires the currently archived entry',401:'Invalid tab credential',403:'Insufficient rights',409:'Stale change number or conflicting request ID'}},
-      {category:'Shared knowledge',method:'GET',path:'/api/knowledge',userPermission:['agent_api','read'] as const,description:'Browser-session API to browse project or platform knowledge. Filter by scope, project_id, kind and q. Page through matching items with limit and offset. Use preview=1 to include a bounded plain-text excerpt of each active item. Reports can_write, can_recover_drafts and can_promote.'},
+      {category:'Shared knowledge',method:'GET',path:'/api/knowledge',userPermission:['agent_api','read'] as const,description:'Browser-session API to browse project or platform knowledge and agent_read_count. Filter by scope, project_id, kind and q. Page through matching items with limit and offset. Use preview=1 to include a bounded plain-text excerpt of each active item. Reports can_write, can_recover_drafts and can_promote.'},
       {category:'Shared knowledge',method:'GET',path:'/api/knowledge/tabs/:tabId/changes',description:'Read up to eight summaries of shared knowledge changes written in the tab’s current conversation. A new conversation or brief compaction starts a new list. Browser session of the originating tab owner with current project access is required.'},
       {category:'Shared knowledge',method:'GET',path:'/api/knowledge/tabs/:tabId/changes/:scope/:kind/:id/:revision',
         description:'Read a knowledge change from its originating tab. Only the latest change has a body and highlight offsets. Browser session of the originating tab owner with current project access is required.',
@@ -669,7 +669,7 @@ export function getAgentApiContract() {
           body_path:'Fixed absolute Markdown path for the entry'}},
       {category:'Shared knowledge',method:'GET',path:'/api/knowledge/items/:kind/:id',
         description:'Browser-session API to read the current item by scope and project_id. Query revision, when supplied by a writer, must match the current change number.',
-        response:{item:'Current entry metadata',content:'Current Markdown or null for an archived entry',history:'One current metadata entry for writers',
+        response:{item:'Current entry metadata and agent_read_count',content:'Current Markdown or null for an archived entry',history:'One current metadata entry for writers',
           body_path:'Fixed absolute Markdown path for the entry'}},
       {category:'Shared knowledge',method:'GET',path:'/api/knowledge/items/skill/:id/files',userPermission:['agent_api','read'] as const,
         keywords:['共享 Skill 目录', '查看 Skill 文件', 'Skill 参考文件'],
@@ -684,7 +684,7 @@ export function getAgentApiContract() {
       {category:'Platform Skills',method:'GET',path:'/api/skills',
         description:'List directory-based project and global Skills for an accessible project_id. Each group identifies its source and whether it is read-only. Entries include updated_at from the SKILL.md modification time when available.'},
       {category:'Platform Skills',method:'GET',path:'/api/skills/library',
-        description:'List bundled Skills and personal downloads for the current user with Agent API read permission. Entries include updated_at when available.'},
+        description:'List bundled Skills and personal downloads for the current user with Agent API read permission. Entries include agent_read_count and updated_at when available.'},
       {category:'Platform Skills',method:'GET',path:'/api/skills/library/:source/:id',
         description:'Browser-session API to list a selected built-in, personal or platform Skill package or preview a file by its relative file query parameter. Requires Agent API read permission.',
         response:{root:'Skill name when listing files',files:'Relative paths when listing files',file:'Selected relative file path',content:'Preview text or null',file_path:'Absolute server path of the previewed file'}},
@@ -704,8 +704,8 @@ export function getAgentApiContract() {
           limit: { type:'integer', required:false, default:5, description:'Search result limit, from 1 to 10.' } },
         response: { catalog_version:'Agent API contract version', endpoints:'Ranked endpoint summaries for q', endpoint:'Single endpoint definition for endpoint_id, including access, transport, parameters and invoke when available' },
         errors: { 400:'Invalid lookup parameters', 401:'Invalid tab credential', 404:'Endpoint unavailable to the current identity' } },
-      {category:'Platform Skills',method:'GET',path:'/api/skills/tab',keywords:['查询可用技能', '技能列表', '列出已下载 Skill'],description:'With the source tab credential, list built-in, published project and platform, and tab-owner downloaded Skill metadata. Returns source, id, name, description, entry and updated_at when available. Skill contents are read on demand.'},
-      {category:'Platform Skills',method:'GET',path:'/api/skills/tab/:source/:id',description:'List Skill files or read one file from the tab catalog. Set project_id with source=project to read an accessible project Skill. Set download=1 with file for original bytes.',
+      {category:'Platform Skills',method:'GET',path:'/api/skills/tab',keywords:['查询可用技能', '技能列表', '列出已下载 Skill'],description:'With the source tab credential, list built-in, published project and platform, and tab-owner downloaded Skill metadata. Returns source, id, name, description, entry, agent_read_count and updated_at when available. Skill contents are read on demand.'},
+      {category:'Platform Skills',method:'GET',path:'/api/skills/tab/:source/:id',description:'List Skill files or read one file from the tab catalog. A successful read with file=SKILL.md increments agent_read_count. Set project_id with source=project to read an accessible project Skill. Set download=1 with file for original bytes.',
         request:{project_id:{type:'string',required:false},file:{type:'string',required:false},download:{type:'1',required:false}}},
       {category:'Agent Docs',method:'GET',path:'/api/agent-docs/projects',keywords:['查找项目', '项目列表', '按名称找项目'],
         description:'Use projects.list or this tab endpoint to find accessible projects by name, including projects without active tabs.',
@@ -802,7 +802,7 @@ export function getAgentApiContract() {
     tips: [
       'Agent Docs lookup: a launched tab can search GET /api/agent-docs/apis?q=scheduled+task+run+history and read a match through the same endpoint with endpoint_id. Use the credential stated for the selected operation.',
       'Read another project’s tab through the agents MCP tool. Use list with the target project_id, then read with the returned tab_id. The current user must own the target tab and have access to it.',
-      'Shared knowledge: search GET /api/agent-docs/knowledge?kind=skill&q=table+layout in a launched tab. Save a verified change with write-knowledge and inspect its version history in Skills → Shared Knowledge.',
+      'Shared knowledge: search GET /api/agent-docs/knowledge?scope=project&kind=memory&q=project+conventions in a launched tab, then read the matching item ID. Search summaries include agent_read_count. Save a verified change with write-knowledge and inspect its version history in Skills → Shared Knowledge.',
       'Agent Docs dispatch: GET /api/agent-docs/tabs?children=true&include_ended=true, review cleanup_review entries and reuse suitable tabs. Close finished tabs with history retained or name the children being retained in retain_child_tab_ids. Create a child only if no existing tab fits.',
       'Agent Docs send example: POST /api/agent-docs/messages with '+JSON.stringify({request_id:'send-review',target_tab_ids:['review-tab-id'],intent:'task',text:'Review the change and report the findings'})+'. A submitted receipt with guard_action=brief means the platform continued the target conversation with brief history and delivered the original message. Check the original request_id if the receipt is unknown.',
       'Agent Docs child question example: send a blocker referencing the original task message. The parent resolves it internally or consolidates questions in its own conversation, then answers through an internal handoff.',
@@ -1690,8 +1690,11 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
       {after:req.query.after,before:req.query.before,limit:Number(req.query.limit)||40,includeContext:req.query.include_context==='true'});
     const state=getTracker(id)?.state;
     const runtime=personalQuestionRuntime(await readAgentRuntime(session),req.user!.id);
+    const knowledgeContext = agentForSession(session).launch.platformSkillDiscovery === 'directories'
+      ? managedKnowledgeContext(id,nativeConversationId(session)) : undefined;
     return reply.header('Cache-Control','private, no-store').send({...page,...presentAgentSession(session),messages:decorateConversationAttachments(id,linkConversationInputs(id,nativeConversationId(session),page.messages)),session_id:id,session_status:session.status,session_active:isSessionActive(id),
       native_id:nativeConversationId(session),runtime,
+      ...(knowledgeContext ? { managed_knowledge_context: knowledgeContext } : {}),
       ...(session.mode==='session'&&project?{artifact_directory:tabArtifactDirectory(id)}:{}),
       interaction:state ? {processState:state.processState,promptType:state.promptType,isPermission:state.isPermission,choices:state.choices} : null});
   });
