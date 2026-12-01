@@ -126,10 +126,13 @@ print(json.dumps({'socket':path,'home':${JSON.stringify(c.codexHome)} or str(hom
 const tunnels=new Map<string,{child:ChildProcess;socket:string;home:string;fingerprint:string}>();
 const starting=new Map<string,Promise<{socket:string;home:string}>>();
 export async function ensureAccountTransport(id:string,connection:AccountConnection):Promise<{socket:string;home:string}> {
- const fingerprint=createHash('sha256').update(JSON.stringify([config.dbPath,connection])).digest('hex');const current=tunnels.get(id);
- if(current&&current.fingerprint===fingerprint&&current.child.exitCode===null&&!current.child.killed&&await waitForSocketReady(current.socket,100))return current;
+ const fingerprint=createHash('sha256').update(JSON.stringify([config.dbPath,connection])).digest('hex');
  if(starting.has(id))return starting.get(id)!;
  const work=(async()=>{
+  // Keep the readiness check inside the per-account lock. Otherwise one call
+  // can hand out a tunnel while another call is about to close and replace it.
+  const current=tunnels.get(id);
+  if(current&&current.fingerprint===fingerprint&&current.child.exitCode===null&&!current.child.killed&&await waitForSocketReady(current.socket,100))return current;
   await closeAccountTransport(id);
   const tag=createHash('sha256').update(config.dbPath+':'+id).digest('hex').slice(0,12);
   const remote=JSON.parse(await accountCommand(connection,launchScript(connection,tag))) as {socket:string;home:string};

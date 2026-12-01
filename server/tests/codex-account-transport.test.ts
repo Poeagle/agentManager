@@ -140,6 +140,21 @@ describe('same-machine account SSH transport',()=>{
   const launch=state.execute.mock.calls[0][1].at(-1) as string;expect(launch).toContain('CODEX_LOGIN_REQUIRED');expect(launch).not.toContain('SIGKILL');
   const child=state.forward.mock.results[0].value;await closeAccountTransports();expect(child.kill).toHaveBeenCalledWith('SIGTERM');
  });
+ it('does not return a tunnel while another caller is replacing it',async()=>{
+  await ensureAccountTransport('account:fixture',connection);
+  let finishCheck!:(ready:boolean)=>void;
+  state.ready.mockImplementationOnce(()=>new Promise<boolean>(resolve=>{finishCheck=resolve;}));
+  const replacing=ensureAccountTransport('account:fixture',connection);
+  await vi.waitFor(()=>expect(finishCheck).toBeTypeOf('function'));
+  let secondSettled=false;
+  const concurrent=ensureAccountTransport('account:fixture',connection).then(value=>{secondSettled=true;return value;});
+  await new Promise(resolve=>setTimeout(resolve,0));
+  expect(secondSettled).toBe(false);
+  finishCheck(false);
+  await Promise.all([replacing,concurrent]);
+  expect(state.forward).toHaveBeenCalledTimes(2);
+  expect(state.forward.mock.results[0].value.kill).toHaveBeenCalledWith('SIGTERM');
+ });
  it('isolates two accounts into different forwarding sockets',async()=>{const a=await ensureAccountTransport('account:a',connection),b=await ensureAccountTransport('account:b',{...connection,username:'second'});expect(a.socket).not.toBe(b.socket);expect(state.forward.mock.calls.map(c=>c[1].at(-1))).toEqual(['fixture@127.0.0.1','second@127.0.0.1']);});
  it('uses password askpass without including a password in argv or helper files',async()=>{
   const secret="fixture password '$() test";const c={...connection,authMethod:'password' as const,password:secret};const env=await sshEnvironment(c);
