@@ -385,6 +385,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
     initialized?.activeTerminalId ?? null
   );
   const [syncedActiveTerminalId, setSyncedActiveTerminalId] = useState<string | null>(null);
+  const selectedBeforeHydration = useRef<string | null>(null);
   // Hydration runs once. Read the latest live session set when the saved
   // workspace arrives, even if the session queries finished first.
   const activeProjectSessionIdsRef = useRef(new Set<string>());
@@ -649,6 +650,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
     // Voice command / quick-launch: create new terminal or session (optionally with cli type)
     const createMatch = focusSessionId.match(/^__voice_create_(terminal|session)(?:_([a-z][a-z0-9_-]{0,63}))?$/);
     if (createMatch) {
+      if (!projectPath) return;
       const type = createMatch[1] as 'terminal' | 'session';
       const cliType = (createMatch[2] as string | undefined) || 'claude';
       console.log(`[QuickLaunch] Creating new ${type} (${cliType})`);
@@ -786,7 +788,8 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
       setTerminalInstances(previous => previous.filter(tab => !closedSessionIds.current.has(tab.id)));
     }
     setSyncedActiveTerminalId(saved?.activeTerminalId ?? null);
-    const localSelection = initialized?.pendingSelection && initialized.activeTerminalId;
+    const localSelection = selectedBeforeHydration.current
+      ?? (initialized?.pendingSelection ? initialized.activeTerminalId : null);
     const keepLocalSelection = localSelection && !closedSessionIds.current.has(localSelection)
       && (!Array.isArray(saved?.terminalInstances) || saved.terminalInstances.some(tab => tab.id === localSelection)
         || activeProjectSessionIdsRef.current.has(localSelection));
@@ -1178,7 +1181,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
   const sessionTabList = useRef<HTMLElement>(null);
   const sessionFilter = sessionSearch.trim().toLocaleLowerCase();
   const activeWorkspaceTab = activeMode === 'harness' ? HARNESS_TAB.id : activeMode === 'terminal' ? activeTerminalId : null;
-  const nativeParents = sessionSidebarOpen ? workspaceTabs.flatMap(({id}) => {
+  const nativeParents = sessionSidebarOpen && projectHistorySettled ? workspaceTabs.flatMap(({id}) => {
     const parent = allSessionLookup.get(id);
     return parent && agentNativeId(parent) && agentSupports(parent, 'nativeChildren') ? [parent] : [];
   }) : [];
@@ -1337,6 +1340,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
       openHarness();
       return;
     }
+    if (!projHydrated) selectedBeforeHydration.current = id;
     setActiveTerminalId(id);
     setActiveMode('terminal');
     focusTerminalById(id);
@@ -1840,7 +1844,9 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
           );
         })}
         {sessionFilter && visibleWorkspaceTabs.length === 0 && <p className="workspace-session-empty" role="status">没有匹配的会话</p>}
-        {nestedSessionNavigation && projHydrated && projectHistoryLoaded && workspaceTabs.length === 0 && <p className="workspace-session-empty">暂无会话</p>}
+        {nestedSessionNavigation && workspaceTabs.length === 0 && <p className="workspace-session-empty">
+          {projHydrated && projectHistoryLoaded ? '暂无会话' : '正在恢复会话…'}
+        </p>}
       </nav>
       {nestedSessionNavigation && (workspaceTabs.length > SESSION_PREVIEW_LIMIT || showSessionSearch) && (
         <div className="workspace-session-navigation-actions">
@@ -1896,7 +1902,9 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
         <div className="flex-1 min-h-0 relative">
           {/* Terminal mode */}
           <div className="h-full absolute inset-0" style={{visibility:activeMode==='terminal'?'visible':'hidden',pointerEvents:activeMode==='terminal'?'auto':'none'}}>
-              {terminalInstances.length === 0 && <div className="flex h-full items-center justify-center text-xs" style={{ color: 'var(--text-secondary)' }}>暂无打开的会话，点击项目行右侧的「＋」新建。</div>}
+              {terminalInstances.length === 0 && <div role="status" className="flex h-full items-center justify-center text-xs" style={{ color: 'var(--text-secondary)' }}>
+                {projHydrated && projectHistoryLoaded ? '暂无打开的会话，点击项目行右侧的「＋」新建。' : '正在恢复会话…'}
+              </div>}
 
               {/* Terminal instances stay mounted so tab switches preserve terminal state. */}
               <div className="h-full absolute inset-0" style={{ pointerEvents: 'none' }}>
@@ -1990,7 +1998,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
           </div>}
 
           {/* Explorer instances retain edits while their trees/tabs are docked. */}
-          {mountedExplorerInstances.map((expl) => (
+          {projectPath && mountedExplorerInstances.map((expl) => (
             <div
               key={expl.id}
               className="h-full absolute inset-0"
@@ -2021,13 +2029,15 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
             </div>
           ))}
 
+          {!projectPath && (activeMode === 'explorer' || activeMode === 'git' || activeMode === 'history') &&
+            <div role="status" className="absolute inset-0 grid place-items-center text-xs">正在加载项目资料…</div>}
           {/* Events panel */}
           {/* Git panel */}
           <div
             className="h-full absolute inset-0"
             style={{ display: activeMode === 'git' ? 'block' : 'none' }}
           >
-            <GitPanel projectPath={projectPath} isVisible={active && activeMode === 'git'} onFileSaved={handleGitFileSaved} onOpenInExplorer={handleOpenInExplorer} />
+            {projectPath && <GitPanel projectPath={projectPath} isVisible={active && activeMode === 'git'} onFileSaved={handleGitFileSaved} onOpenInExplorer={handleOpenInExplorer} />}
           </div>
 
           {/* Session history panel */}
@@ -2035,7 +2045,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
             className="h-full absolute inset-0"
             style={{ display: activeMode === 'history' ? 'block' : 'none' }}
           >
-            {activeMode === 'history' && (
+            {projectPath && activeMode === 'history' && (
               <SessionHistoryPanel
                 projectId={projectId} projectPath={projectPath}
                 openTabIds={new Set(terminalInstances.map((t) => t.id))}

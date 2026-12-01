@@ -22,7 +22,7 @@ test('the focused conversation renders while workspace lists are still loading',
   })).json();
 
   const db = new Database(join(root, 'agentmanager.db'));
-  const tabs: { id: string; label: string }[] = [];
+  const tabs: { id: string; label: string; customLabel: string }[] = [];
   try {
     for (const [index, text] of ['背景会话的历史', '焦点会话的历史'].entries()) {
       const created = await page.request.post('/api/sessions', {
@@ -36,7 +36,7 @@ test('the focused conversation renders while workspace lists are still loading',
         timestamp: new Date().toISOString(), type: 'event_msg',
         payload: { type: 'task_complete', last_agent_message: text },
       }) + '\n');
-      tabs.push({ id: session.id, label: text });
+      tabs.push({ id: session.id, label: text, customLabel: text });
     }
   } finally {
     db.close();
@@ -52,17 +52,26 @@ test('the focused conversation renders while workspace lists are still loading',
   await page.goto('/');
   const chat = page.getByRole('region', { name: '会话对话' }).filter({ visible: true });
   await expect(chat.getByText('焦点会话的历史', { exact: true })).toBeVisible();
-  await page.evaluate(() => window.localStorage.clear());
+  const navigation = page.locator(`#project-session-branch-${project.id}`).getByRole('navigation', { name: '会话标签' });
+  const activeTab = navigation.getByRole('button', { name: '焦点会话的历史', exact: true });
+  await expect(activeTab).toHaveAttribute('aria-current', 'true');
   let releaseLists!: () => void;
   const lists = new Promise<void>(resolve => { releaseLists = resolve; });
+  let releaseHistory!: () => void;
+  const history = new Promise<void>(resolve => { releaseHistory = resolve; });
   let stateReads = 0;
+  let holdState = true;
   const historyRequests: string[] = [];
   await page.route(url => url.pathname === '/api/user-state', async route => {
-    if (++stateReads > 1) await lists;
+    if (++stateReads > 1 || holdState) await lists;
     await route.continue();
   });
-  await page.route(url => url.pathname === '/api/sessions', async route => {
+  await page.route(url => ['/api/projects', '/api/sessions'].includes(url.pathname), async route => {
     await lists;
+    await route.continue();
+  });
+  await page.route(url => url.pathname === `/api/sessions/${tabs[1].id}/conversation`, async route => {
+    await history;
     await route.continue();
   });
   page.on('request', request => {
@@ -71,11 +80,26 @@ test('the focused conversation renders while workspace lists are still loading',
   });
   try {
     await page.reload();
+    await expect(page.getByRole('button', { name: `收起 ${project.name} 的会话` }))
+      .toHaveAttribute('aria-expanded', 'true');
+    await expect(activeTab).toHaveAttribute('aria-current', 'true');
+    await expect(navigation.getByRole('button', { name: '背景会话的历史', exact: true })).toBeVisible();
+    await expect(chat.getByText('焦点会话的历史', { exact: true })).toHaveCount(0);
+    releaseHistory();
+    await expect(chat.getByText('焦点会话的历史', { exact: true })).toBeVisible();
+    expect(stateReads).toBe(1);
+    await page.evaluate(() => window.localStorage.clear());
+    holdState = false;
+    stateReads = 0;
+    historyRequests.length = 0;
+    await page.reload();
+    await expect(activeTab).toHaveAttribute('aria-current', 'true');
     await expect(chat.getByText('焦点会话的历史', { exact: true })).toBeVisible();
     expect(stateReads).toBe(1);
     expect(historyRequests[0]).toBe(`/api/sessions/${tabs[1].id}/conversation`);
     expect(historyRequests).not.toContain(`/api/sessions/${tabs[0].id}/conversation`);
   } finally {
+    releaseHistory();
     releaseLists();
   }
 });

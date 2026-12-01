@@ -124,7 +124,11 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
   const [mobileProjectsOpen, setMobileProjectsOpen] = useState(false);
   const [projectToolbarHost, setProjectToolbarHost] = useState<HTMLDivElement | null>(null);
   const [sessionNavigationHosts, setSessionNavigationHosts] = useState(() => new Map<string, HTMLDivElement>());
-  const [projectExpansion, setProjectExpansion] = useState(() => loadProjectExpansion(authUser.id));
+  const [projectExpansion, setProjectExpansion] = useState(() => {
+    const expansion = loadProjectExpansion(authUser.id);
+    if (activeTabState.startsWith('project-')) expansion.set(activeTabState.slice('project-'.length), true);
+    return expansion;
+  });
   const setSessionNavigationHost = useCallback((projectId: string, host: HTMLDivElement | null) => {
     setSessionNavigationHosts(current => {
       if (current.get(projectId) === (host ?? undefined)) return current;
@@ -308,6 +312,9 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
         const active = serverApp.activeTab;
         if (active === 'home' || (typeof active === 'string' && isOpenProject(active))) {
           setActiveTab(active);
+          if (active.startsWith('project-') && active !== initialAppStateRef.current.activeTab) {
+            setProjectExpanded(active.slice('project-'.length), true);
+          }
         } else {
           setActiveTab(current => current !== 'home' && !isOpenProject(current) ? 'home' : current);
         }
@@ -316,7 +323,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
       }
     }
     setServerHydrated(true);
-  }, [serverHydrated, workspaceState.data, workspaceState.isSuccess, savedState?.pendingSync]);
+  }, [serverHydrated, workspaceState.data, workspaceState.isSuccess, savedState?.pendingSync, setProjectExpanded]);
 
   // Debounced write-back of the shared tab set to the server (after hydration).
   useEffect(() => {
@@ -759,39 +766,31 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
               className="h-full"
               style={{ display: isActive ? 'block' : 'none' }}
             >
-              {!projectPath ? (
-                <div className="h-full flex items-center justify-center">
-                  <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>
-                    Loading project...
-                  </p>
-                </div>
-              ) : (
-                <ErrorBoundary label={projectName}>
-                  <Suspense fallback={<div className="h-full" style={{ background: 'var(--bg-primary)' }} />}>
-                    <ProjectView
-                      currentUserId={authUser.id}
-                      projectId={tab.projectId}
-                      projectPath={projectPath}
-                      projectName={projectName}
-                      active={isActive && !showPlatformCenter && !notificationDetailOpen}
-                      toolbarHost={isActive ? projectToolbarHost : null}
-                      sessionNavigationHost={sessionNavigationHosts.get(tab.projectId) ?? null}
-                      sessionNavigationExpanded={expanded}
-                      onSetSessionNavigationExpanded={setProjectExpanded}
-                      onActivateProject={activateProject}
-                      conversationTarget={conversationTarget}
-                      notificationUnread={notifications.data?.unread_by_session}
-                      terminalsSuspended={showPlatformCenter}
-                      focusSessionId={isActive ? focusSessionId : null}
-                      onFocusSessionHandled={handleFocusSessionHandled}
-                      configuredHarnessUrl={harnessUrl}
-                      configuredHarnessModel={harnessModelSelection(appSettings?.settings)}
-                      focusHarness={isActive && focusHarnessProjectId === tab.projectId}
-                      onFocusHarnessHandled={clearHarnessFocus}
-                    />
-                  </Suspense>
-                </ErrorBoundary>
-              )}
+              <ErrorBoundary label={projectName}>
+                <Suspense fallback={<div className="h-full" style={{ background: 'var(--bg-primary)' }} />}>
+                  <ProjectView
+                    currentUserId={authUser.id}
+                    projectId={tab.projectId}
+                    projectPath={projectPath}
+                    projectName={projectName}
+                    active={isActive && !showPlatformCenter && !notificationDetailOpen}
+                    toolbarHost={isActive ? projectToolbarHost : null}
+                    sessionNavigationHost={sessionNavigationHosts.get(tab.projectId) ?? null}
+                    sessionNavigationExpanded={expanded}
+                    onSetSessionNavigationExpanded={setProjectExpanded}
+                    onActivateProject={activateProject}
+                    conversationTarget={conversationTarget}
+                    notificationUnread={notifications.data?.unread_by_session}
+                    terminalsSuspended={showPlatformCenter}
+                    focusSessionId={isActive ? focusSessionId : null}
+                    onFocusSessionHandled={handleFocusSessionHandled}
+                    configuredHarnessUrl={harnessUrl}
+                    configuredHarnessModel={harnessModelSelection(appSettings?.settings)}
+                    focusHarness={isActive && focusHarnessProjectId === tab.projectId}
+                    onFocusHarnessHandled={clearHarnessFocus}
+                  />
+                </Suspense>
+              </ErrorBoundary>
             </div>
           );
         })}
