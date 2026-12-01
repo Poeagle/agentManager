@@ -28,26 +28,52 @@ jobs:
       - name: Install dependencies
         run: npm run install:all
 
-      - name: Install Chromium
-        run: npx playwright install --with-deps chromium
-
       - name: Unit, integration and coverage tests
         run: npm run test:coverage
 
       - name: TypeScript and production builds
         run: npm run build
 
-      - name: Browser end-to-end tests
-        run: npm run test:e2e
-
-      - name: Upload test artifacts
+      - name: Upload coverage
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: test-artifacts
+          name: unit-test-coverage
           if-no-files-found: ignore
           path: |
             server/coverage
             dashboard/coverage
+
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            server/package-lock.json
+            dashboard/package-lock.json
+
+      - name: Install dependencies
+        run: npm run install:all
+
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Browser end-to-end tests
+        run: npm run test:e2e
+
+      - name: Upload browser test artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-test-artifacts
+          if-no-files-found: ignore
+          path: |
             playwright-report
             test-results
