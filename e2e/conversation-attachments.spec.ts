@@ -7,14 +7,28 @@ let nativeServer:any,nativeWss:any,nativeInputs:any[]=[];
 test.beforeEach(async()=>{nativeInputs=[];const require=createRequire(import.meta.url),{WebSocketServer}=require('../server/node_modules/ws');nativeServer=createServer();nativeWss=new WebSocketServer({server:nativeServer});nativeWss.on('connection',(socket:any)=>socket.on('message',(bytes:any)=>{const f=JSON.parse(bytes.toString());if(!f.method)return;if(f.method==='turn/start')nativeInputs.push(f.params);socket.send(JSON.stringify({id:f.id,result:f.method==='thread/read'?{thread:{status:{type:'idle'}}}:f.method==='thread/turns/list'?{data:[]}: {}}));}));await new Promise<void>(resolve=>nativeServer.listen(join(process.cwd(),'.test-data/e2e/codex.sock'),resolve));});
 test.afterEach(async()=>{for(const client of nativeWss.clients)client.terminate();await new Promise<void>(resolve=>nativeWss.close(()=>resolve()));await new Promise<void>(resolve=>nativeServer.close(()=>resolve()));});
 
+function publishFinal(threadId: string, turnId: string, itemId: string, text: string) {
+  for (const client of nativeWss.clients) {
+    if (client.readyState !== 1) continue;
+    client.send(JSON.stringify({ method: 'item/completed', params: {
+      threadId, turnId, item: { type: 'agentMessage', id: itemId, phase: 'final_answer', text },
+    } }));
+    client.send(JSON.stringify({ method: 'turn/completed', params: {
+      threadId, turn: { id: turnId, status: 'completed' },
+    } }));
+  }
+}
+
 test('chat uploads pasted images and dropped files, retains drafts, and restores attachment history',async({page},testInfo)=>{
   test.setTimeout(90_000);
   const status=await(await page.request.get('/api/auth/status')).json();
   expect((await page.request.post(status.needsSetup?'/api/auth/setup':'/api/auth/login',{data:{username:'e2e-admin',password:'test-password'}})).ok()).toBeTruthy();
-  const root=join(process.cwd(),'.test-data','e2e'),path=join(root,'attachments-project');mkdirSync(path,{recursive:true});
-  const {project}=await(await page.request.post('/api/projects',{data:{name:'Chat Attachments',path}})).json();
+  const root=join(process.cwd(),'.test-data','e2e'),path=join(root,`attachments-project-${testInfo.retry}`);mkdirSync(path,{recursive:true});
+  const created=await page.request.post('/api/projects',{data:{name:'Chat Attachments',path}});
+  expect(created.ok()).toBe(true);
+  const {project}=await created.json();
   const {session}=await(await page.request.post('/api/sessions',{data:{project_id:project.id,project_path:path,mode:'terminal'}})).json();
-  const id='019ff001-7777-7777-8777-777777777778',directory=join(root,'home','.codex','sessions');mkdirSync(directory,{recursive:true});
+  const id=`019ff001-7777-7777-8777-77777777777${testInfo.retry}`,directory=join(root,'home','.codex','sessions');mkdirSync(directory,{recursive:true});
   const log=join(directory,`rollout-attachments-${id}.jsonl`),entry=(type:string,payload:unknown)=>JSON.stringify({timestamp:new Date().toISOString(),type,payload})+'\n';
   writeFileSync(log,entry('event_msg',{type:'user_message',message:'附件测试'})+entry('event_msg',{type:'task_complete',last_agent_message:'可以发附件。'}));
   const require=createRequire(import.meta.url),Database=require('../server/node_modules/better-sqlite3'),db=new Database(join(root,'agentmanager.db'));
@@ -63,6 +77,7 @@ test('chat uploads pasted images and dropped files, retains drafts, and restores
   await page.keyboard.press('Escape');await expect(input).toContainText('图片 1');
   await page.getByRole('button',{name:'原始终端',exact:true}).click();await expect(page.locator('.xterm').filter({visible:true})).toBeVisible();
   await page.getByRole('button',{name:'对话',exact:true}).click();await expect(input).toContainText('图片 1');
+  await expect(chat.getByText('Event stream connected',{exact:true})).toBeVisible();
   await expect(send).toBeEnabled();
   let posted:any;
   await page.route(`**/api/sessions/${session.id}/input`,async route=>{posted=route.request().postDataJSON();await route.fulfill({response:await route.fetch()});});
@@ -72,19 +87,21 @@ test('chat uploads pasted images and dropped files, retains drafts, and restores
   expect(readFileSync(posted.attachments[1].path,'utf8')).toBe('attachment payload');
   const text=nativeInputs.at(-1).input[0].text;expect(text).toContain('前文[Image #1]后文');expect(nativeInputs.at(-1).input[0].text_elements).toEqual([{byteRange:{start:6,end:16},placeholder:'[Image #1]'}]);
   appendFileSync(log,entry('response_item',{type:'message',role:'user',content:[{type:'input_text',text},...posted.attachments.filter((item:any)=>item.kind==='image').flatMap((item:any,index:number)=>[{type:'input_text',text:`<image name=[Image #${index+1}] path="${item.path}">`},{type:'input_image',image_url:'data:image/png;base64,'}])]})+entry('event_msg',{type:'task_complete',last_agent_message:'已接收图片和文件。'}));
+  publishFinal(id,'attachment-turn','attachment-final','已接收图片和文件。');
   await expect(chat.getByText('已接收图片和文件。',{exact:true})).toBeVisible();
   await expect(chat.getByRole('button',{name:'打开附件 截图.png'})).toHaveCount(1);
   await expect(chat).not.toContainText('agentmanager_attachments');
   await expect(chat.locator('.session-chat-message-attachment img')).toHaveCount(0);
   await page.route(`**/api/sessions/${session.id}/conversation?*`,async route=>{const response=await route.fetch(),body=await response.json();body.messages=body.messages.map((item:any)=>item.role==='user'&&item.attachments?.length?{...item,text:item.text+'\n\n'}:item);await route.fulfill({response,json:body});});
   await page.reload();await expect(chat.getByRole('button',{name:'打开附件 说明.txt'})).toHaveCount(1);
+  await expect(chat.getByText('Event stream connected',{exact:true})).toBeVisible();
   await expect(chat.getByRole('button',{name:'打开附件 截图.png'})).toHaveCount(1);
   await input.fill('预览后保留草稿');
   const thumb=chat.getByRole('button',{name:'打开附件 截图.png'});await thumb.scrollIntoViewIfNeeded();await expect(thumb).toHaveText('图片 1');await expect(thumb.locator('xpath=ancestor::*[contains(@class,"session-chat-user-text")]')).toContainText('前文图片 1文件 1后文');const sentLayout=await thumb.evaluate(node=>{const text=node.previousSibling!,range=document.createRange();range.setStart(text,(text.textContent?.length||1)-1);range.setEnd(text,text.textContent?.length||1);const label=document.createRange();label.selectNodeContents(node);return {text:range.getBoundingClientRect().y,image:label.getBoundingClientRect().y};});expect(Math.abs(sentLayout.text-sentLayout.image)).toBeLessThan(3);await page.screenshot({path:testInfo.outputPath('sent-inline-image.png')});await expect(thumb.locator('img')).toHaveCount(0);
   const location=page.url(),tabs=page.context().pages().length,area=chat.locator('.session-chat-scroll'),position=await area.evaluate(node=>node.scrollTop);
   await thumb.hover();const sentHover=page.getByRole('tooltip',{name:'图片缩略预览 · 截图.png'});await expect(sentHover).toBeVisible();await expect.poll(()=>sentHover.getByRole('img').evaluate((img:HTMLImageElement)=>img.naturalWidth)).toBe(1008);expect(page.url()).toBe(location);await expect(input).toHaveText('预览后保留草稿');await thumb.click();await expect(sentHover).toHaveCount(0);const image=page.getByRole('dialog',{name:'图片预览 · 截图.png'});await expect(image).toBeVisible();await image.getByRole('button',{name:'放大图片'}).click();await expect(image.getByLabel('图片缩放比例')).toContainText('%');await page.screenshot({path:testInfo.outputPath('image-centered.png')});await page.keyboard.press('Escape');await expect(image).toHaveCount(0);expect(page.url()).toBe(location);expect(page.context().pages()).toHaveLength(tabs);await expect(input).toHaveText('预览后保留草稿');expect(await area.evaluate(node=>node.scrollTop)).toBe(position);
   await chat.getByRole('button',{name:'打开附件 说明.txt'}).click();const file=page.getByRole('dialog',{name:'文件预览 · 说明.txt'});await expect(file).toContainText('attachment payload');await page.keyboard.press('Control+w');await expect(file).toHaveCount(0);await expect(input).toHaveText('预览后保留草稿');
-  writeFileSync(join(path,'REPORT.md'),'# 完整审查报告\n\n结果已经核对。\n');appendFileSync(log,entry('response_item',{type:'message',id:'report-link',role:'assistant',phase:'final_answer',internal_chat_message_metadata_passthrough:{turn_id:'report-turn'},content:[{type:'output_text',text:'报告已生成：[查看完整报告](REPORT.md)'}]}));await chat.getByRole('link',{name:'查看完整报告'}).click();const report=page.getByRole('dialog',{name:'文件预览 · REPORT.md'});await expect(report.getByRole('heading',{name:'完整审查报告'})).toBeVisible();await page.screenshot({path:testInfo.outputPath('file-centered.png')});await page.keyboard.press('Escape');await expect(report).toHaveCount(0);await expect(input).toHaveText('预览后保留草稿');
+  writeFileSync(join(path,'REPORT.md'),'# 完整审查报告\n\n结果已经核对。\n');appendFileSync(log,entry('response_item',{type:'message',id:'report-link',role:'assistant',phase:'final_answer',internal_chat_message_metadata_passthrough:{turn_id:'report-turn'},content:[{type:'output_text',text:'报告已生成：[查看完整报告](REPORT.md)'}]}));publishFinal(id,'report-turn','report-link','报告已生成：[查看完整报告](REPORT.md)');await chat.getByRole('link',{name:'查看完整报告'}).click();const report=page.getByRole('dialog',{name:'文件预览 · REPORT.md'});await expect(report.getByRole('heading',{name:'完整审查报告'})).toBeVisible();await page.screenshot({path:testInfo.outputPath('file-centered.png')});await page.keyboard.press('Escape');await expect(report).toHaveCount(0);await expect(input).toHaveText('预览后保留草稿');
   await expect.poll(async()=>{const value=await(await page.request.get(`/api/sessions?project_id=${project.id}`)).json();return value.sessions.find((s:any)=>s.id===session.id)?.content_summary;}).toContain('报告已生成');
   const enhanceButton=chat.getByRole('button',{name:'优化当前输入',exact:true}),enhanceBox=await enhanceButton.boundingBox(),sendBox=await send.boundingBox();expect(enhanceBox!.x+enhanceBox!.width).toBeLessThanOrEqual(sendBox!.x);expect(Math.abs(enhanceBox!.y-sendBox!.y)).toBeLessThan(2);await expect(page.locator('.workspace-sidebar-button[aria-label="优化当前输入"]')).toHaveCount(0);let enhanceRequest:any;await page.route('**/api/prompt-enhancer/enhance',async route=>{enhanceRequest=route.request().postDataJSON();await route.fulfill({json:{prompt:'优化后的反馈',context:{requested_rounds:2,included_rounds:1}}});});await page.getByRole('button',{name:'优化当前输入',exact:true}).click();const enhance=page.getByRole('dialog',{name:'优化当前输入'});await expect(enhance.getByRole('textbox',{name:'优化结果'})).toHaveValue('优化后的反馈');expect(enhanceRequest).toMatchObject({session_id:session.id,prompt:'预览后保留草稿'});await expect(input).toHaveText('预览后保留草稿');await enhance.getByRole('button',{name:'应用到输入框'}).click();await expect(input).toHaveText('优化后的反馈');await expect(enhance).toHaveCount(0);
   await input.fill('保留这个草稿');
