@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { platformCapabilityInvocation, type PlatformConversationScope } from '../services/platform-ai/capability-scope.js';
 import { agentDocsApiPath } from '../services/agent-docs-mcp.js';
 import { isValidSkillName, platformSkillSources } from '../services/platform-skills.js';
+import { MEMORY_BODY_GUIDANCE } from '../shared/conversation-context.js';
 import { archiveOffset, archiveSearchFields, collaborationInputs, knowledgeChangeFields, knowledgePageSize,
   knowledgeScope, knowledgeWriteFields, memoryId, platformInvocation, positiveRevision, scheduledTaskFields, searchTextOrEmpty, tabId } from './agent-docs-inputs.js';
 
@@ -32,6 +33,9 @@ const memory = z.strictObject({
   action: z.enum(['search', 'read', 'add', 'update', 'delete', 'restore'])
     .describe('search lists or filters memories. read returns one entry. delete archives it and restore makes it available again.'),
   ...metadata,
+  description: metadata.description.describe('One sentence describing when the memory applies. Required for add and update.'),
+  content: metadata.content.describe(`Complete Markdown body for add or update. ${MEMORY_BODY_GUIDANCE}`),
+  reason: metadata.reason.describe('Required for writes. Briefly record what changed and its source or evidence.'),
   startup: knowledgeWriteFields.startup.optional().describe('Deprecated compatibility field. New conversations discover published memory titles automatically.'),
 });
 const skill = z.strictObject({
@@ -236,7 +240,7 @@ function agentCapabilityRegistry(call: TabApi) {
     annotations: { openWorldHint: false },
   }, input => agentsAction(call, input));
   register('memory', {
-    description: 'Find or save durable memories. For a relevant startup title, search by title and scope, then read the matching item_id before proceeding. For a project overview call {"action":"search","scope":"project"} and omit query. Set project_id to search or read another accessible project.',
+    description: 'Find or save durable memories. For a relevant startup title, search by title and scope, then read by item_id. Before writing, search and read any matching entry. Update the same item when the topic already exists. Omit query for a project overview with scope=project. Set project_id to search or read another accessible project.',
     inputSchema: memory,
     annotations: { openWorldHint: false },
   }, input => knowledgeAction(call, 'memory', input));

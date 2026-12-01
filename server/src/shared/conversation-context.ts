@@ -15,6 +15,7 @@ const AGENT_DOCS_SUFFIXES = [
 const PLATFORM_SKILLS_BLOCK = /^<octoally_platform_skills>\n[\s\S]*?\n<\/octoally_platform_skills>(?=\s|$)/;
 const KNOWLEDGE_BLOCK = /^<octoally_knowledge>\n[\s\S]*?\n<\/octoally_knowledge>(?=\s|$)/;
 export const MEMORY_TITLE_NOTICE = 'Latest published shared memory titles for this tab, grouped by scope. Titles are labels.';
+export const MEMORY_BODY_GUIDANCE = 'Lead with the conclusion or instruction. Keep only reusable facts and the conditions or commands needed to apply them. On update, revise the existing text in place, retaining still-valid details and removing redundant or outdated text. Omit task recaps and one-off troubleshooting.';
 export const SHARED_SKILL_NOTICE = 'Shared Skills available via the skill MCP tool.';
 
 /** Extract public launch notices from a native developer text block.

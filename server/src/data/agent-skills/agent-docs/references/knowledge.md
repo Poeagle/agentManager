@@ -23,7 +23,9 @@ python3 scripts/platform_api.py read-knowledge project memory "$item_id" --proje
 
 ## 提炼并直接保存
 
-完成有验证依据的工作，或收到明确的长期用户纠正时，先找同主题条目，再保存小范围修订。项目规则和稳定事实适合记忆，能复用的操作步骤、判断条件和验收用例适合 Skill。每次保存记录来源和验证依据。历史讨论用 [read-tab-memory](memory.md) 回查。
+完成有验证依据的工作，或收到明确的长期用户纠正时，先查同主题条目并读取正文。项目规则和稳定事实适合记忆，成套操作步骤和验收用例适合 Skill。
+
+记忆正文开头直接写结论或做法，只保留日后用得上的条件、命令和例外。已有条目就原地更新，保留仍有用的内容，删去重复和过时说明。比如用户纠正了一行命令，就改原来的命令。过程留在对话归档，`reason` 一句话交代改动和依据，必要时用 `message_id` 指向来源。[归档回查](memory.md)
 
 ```sh
 python3 scripts/platform_api.py write-knowledge --scope project <<'JSON'

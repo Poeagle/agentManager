@@ -46,7 +46,7 @@ Omit `query` for an overview. A blank keyword has the same effect. A successful 
 - `search` 可传 `query`、`scope` 和 `limit`。遇到相关的启动记忆标题时，用它作为 `query` 并指定对应作用域。省略范围时先返回当前项目，再返回平台条目，合计默认最多 5 条。结果包含累计 `agent_read_count`。
 - Search or read another project with `project_id` from `projects.list`. The search then covers only that project. Writes use the current tab’s project or platform scope.
 - `read` 传 `item_id` 和相应的 `scope`，成功取得正文会增加读取次数。具备写权限时可用 `history: true` 读取当前元数据，包括已归档条目。
-- `add` 和 `update` 写入 `title`、`description` 和完整的 `content`。可带 `keywords` 和 `message_id`。标题应描述记忆适用的任务，发布后自动进入启动目录的候选项。
+- `add` 和 `update` 写入 `title`、`description` 和完整的 `content`。标题说明适用情形，正文只留结论和必要条件。更新时改原条目并删去重复和过时内容。可带 `keywords` 和 `message_id`。[写法与示例](knowledge.md#提炼并直接保存)
 - `delete` 归档当前条目。`restore` 的 `revision` 和 `base_revision` 都使用归档后的当前变更编号。
 
 写入传 `item_id`、`request_id` 和 `reason`。新建时填 `base_revision: 0`。更新、归档和恢复用当前的 `revision` 作为 `base_revision`。写入默认当前项目，平台写入需要设置写权限。发生冲突时重新读取当前条目。

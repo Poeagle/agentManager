@@ -18,6 +18,7 @@ description: On-demand reference for AgentManager MCP tools. Find fallback comma
 | 回查当前标签页以往的对话 | `history` 先 `search` 再按 `message_id` 调 `read`。备用命令见 [`read-tab-memory`](references/memory.md)。 |
 | 查看当前项目有哪些记忆 | `memory {"action":"search","scope":"project"}`。查具体主题才传 `query`。[共享知识](references/knowledge.md) |
 | 使用相关记忆或比较使用次数 | 按启动标题调用 `memory.search`，再用结果的 `item_id` 调用 `memory.read`。记忆及 Skill 的 Agent 读取次数见 `agent_read_count`。[共享知识](references/knowledge.md) |
+| 创建或更新记忆 | 先查同主题条目，读到匹配项就原地更新。正文先写可复用的结论，保留必要条件和命令。[写法与备用命令](references/knowledge.md#提炼并直接保存) |
 | 读来信、回传、核对提交结果 | 按需选 [`inbox`、`read-message`、`send-message` 或 `operation`](references/messages.md)。 |
 | 多项并行派工、收齐结果 | [批次指引](references/batches.md)。使用 `open-batch`、`seal-batch`、`read-batch`。 |
 | 调整自己标签页的模型、推理强度或 Fast | `agents.controls` → `agents.update_controls`。[Python 原地更新](references/allocation.md#修改已有标签页的模型)。 |

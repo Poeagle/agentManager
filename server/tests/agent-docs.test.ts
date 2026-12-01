@@ -297,6 +297,15 @@ it('uses the same search results and live project permissions through MCP', asyn
     const [first, second] = await Promise.all([clients.connect('mcp-reader-tab'), clients.connect('different-project')]);
     const tools = (await first.listTools()).tools;
     expect(tools.map(tool => tool.name)).toEqual(['agents', 'memory', 'skill', 'platform_api', 'history', 'projects', 'scheduled_tasks']);
+    const memoryTool = tools.find(tool => tool.name === 'memory')!;
+    expect(memoryTool.description).toContain('search and read any matching entry');
+    expect(memoryTool.inputSchema.properties?.content).toMatchObject({
+      description: expect.stringMatching(/Lead with the conclusion.*revise the existing text in place.*redundant or outdated text/),
+    });
+    const channelMemoryTool = PLATFORM_TOOLS.find(tool => tool.function.name === 'memory')!.function;
+    expect(channelMemoryTool).toMatchObject({ description: memoryTool.description,
+      parameters: { properties: { content: memoryTool.inputSchema.properties?.content } },
+    });
     const overview = await first.callTool({ name: 'memory', arguments: { action: 'search', scope: 'project' } });
     expect(overview.structuredContent).toMatchObject({ items: [expect.objectContaining({ id: 'fixture-rule' })] });
     for (const query of ['', '  ']) {
@@ -932,6 +941,8 @@ it.each([
     expect(prompt).toContain('call the matching MCP tool directly using its action schema');
     expect(prompt).toContain('Use agent-docs only when the needed MCP tool or action is unavailable');
     expect(prompt).not.toContain('Consult agent-docs for the operation');
+    const memoryNotice = prompt?.match(/<octoally_knowledge>\nLatest published shared memory titles[\s\S]*?<\/octoally_knowledge>/)?.[0];
+    expect(memoryNotice).toMatch(/Lead with the conclusion.*revise the existing text in place.*redundant or outdated text/);
   }
   expect(await sessionPlatformTools({ ...session, mode: 'terminal' })).toEqual({});
 });

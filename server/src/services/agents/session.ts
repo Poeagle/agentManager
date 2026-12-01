@@ -4,7 +4,7 @@ import { agentContext, agentForSession } from './index.js';
 import { canUseSessionEnvironment } from './environment-access.js';
 import type { AgentSession, AgentContext, AgentRuntime } from './types.js';
 import { knowledgeStartupTitles, listKnowledge } from '../shared-knowledge.js';
-import { MEMORY_TITLE_NOTICE, SHARED_SKILL_NOTICE, platformKnowledgeNotices, sessionContextParts } from '../../shared/conversation-context.js';
+import { MEMORY_BODY_GUIDANCE, MEMORY_TITLE_NOTICE, SHARED_SKILL_NOTICE, platformKnowledgeNotices, sessionContextParts } from '../../shared/conversation-context.js';
 export function sessionAgentContext(session: AgentSession, options: Partial<AgentContext> = {}): AgentContext {
     let projectPath = session.project_path ?? null;
     if (!projectPath && session.project_id)
@@ -37,6 +37,7 @@ async function sharedMemory(projectId: string) {
         MEMORY_TITLE_NOTICE,
         'Use this latest list. When a task matches a title, use memory with action search, the title as query and its scope. Then use action read with the matching item_id and scope to read the current body before proceeding.',
         'Search by task keywords for relevant memories outside this list. Project conventions refine platform defaults.',
+        `When writing a memory, follow this guidance. ${MEMORY_BODY_GUIDANCE}`,
     ].join('\n'), data);
 }
 
