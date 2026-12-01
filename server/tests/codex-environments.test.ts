@@ -12,6 +12,7 @@ import {sessionRoutes} from '../src/routes/sessions.js';
 import {saveCodexEnvironment,visibleCodexEnvironments,engineForEnvironment,environmentConnection,restoreActiveTerminalTransports} from '../src/services/agents/codex/environments.js';
 import {watchSessionEnvironment,canUseEnvironment} from '../src/services/agents/environment-access.js';
 import {engineForThread,rememberCodexThread,runInCodexEngine} from '../src/services/agents/codex/engine-context.js';
+import {getAgent} from '../src/services/agents/index.js';
 import {updateAgentManagement} from '../src/services/agents/management-store.js';
 import * as transport from '../src/services/agents/codex/account-transport.js';
 import * as bridge from '../src/services/agents/codex/terminal-bridge.js';
@@ -31,6 +32,14 @@ describe('Codex account environments and platform ACLs',()=>{
  });
  afterEach(async()=>{await app.close();db.cleanup();vi.restoreAllMocks();});
  const create=()=>saveCodexEnvironment({name:'ymchen Codex',connection,allowed_user_ids:[owner.id]});
+ const prepareManagedAccount=()=>{
+  const nativeId='019ff001-2222-7222-8222-222222222222';
+  vi.spyOn(stream,'createStreamingCodexThread').mockResolvedValue(nativeId);
+  const adapter=getAgent('codex');
+  vi.spyOn(adapter.stream,'observe').mockReturnValue(Object.assign(()=>{}, {respond() { return false; }}));
+  vi.spyOn(adapter.runtime,'read').mockResolvedValue({state:'idle'} as any);
+  return nativeId;
+ };
  it('reads target models from a background snapshot without connecting from the session picker', async () => {
   const account = await create();
   getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id) VALUES('chooser','p','task','running','session','codex',?)").run(owner.id);
@@ -209,14 +218,14 @@ describe('Codex account environments and platform ACLs',()=>{
   expect(userCanUseSessionTool(other.id,'s','codex','session')).toBe(false);
  });
  it('allows administrators to select and create sessions with a private account without an explicit grant',async()=>{
-  const e=await create();const r=await app.inject({method:'POST',url:'/api/sessions',headers:{cookie:cookies.admin},payload:{project_path:'/tmp/fixture-project',project_id:'p',cli_type:'codex',task:'admin test',environment_id:e.id}});expect(r.statusCode).toBe(200);expect(r.json().session.agent_environment_id).toBe(e.id);
+  const nativeId=prepareManagedAccount();const e=await create();const r=await app.inject({method:'POST',url:'/api/sessions',headers:{cookie:cookies.admin},payload:{project_path:'/tmp/fixture-project',project_id:'p',cli_type:'codex',task:'admin test',environment_id:e.id}});expect(r.statusCode,r.body).toBe(200);expect(r.json().session).toMatchObject({agent_environment_id:e.id,native_session_id:nativeId,pid:null,status:'running'});
   const list=await app.inject({url:'/api/codex/environments',headers:{cookie:cookies.admin}});expect(list.json().environments.some((x:any)=>x.id===e.id)).toBe(true);
   expect(userCanUseSessionTool(admin.id,r.json().session.id,'codex','session')).toBe(true);
   const invalidated=vi.fn(),stop=watchSessionEnvironment(r.json().session.id,admin.id,invalidated);
   try{await saveCodexEnvironment({name:e.name,allowed_user_ids:[]},e.id);expect(invalidated).not.toHaveBeenCalled();expect(canUseEnvironment('codex',e.id,admin.id)).toBe(true);}finally{stop();}
  });
- it('binds an authorized new tab before any worker is spawned',async()=>{
-  const e=await create();const r=await app.inject({method:'POST',url:'/api/sessions',headers:{cookie:cookies.owner},payload:{project_path:'/tmp/fixture-project',project_id:'p',cli_type:'codex',task:'work',environment_id:e.id}});expect(r.statusCode).toBe(200);expect(r.json().session.agent_environment_id).toBe(e.id);
+ it('binds an authorized new tab without creating a terminal worker',async()=>{
+  const nativeId=prepareManagedAccount();const e=await create();const r=await app.inject({method:'POST',url:'/api/sessions',headers:{cookie:cookies.owner},payload:{project_path:'/tmp/fixture-project',project_id:'p',cli_type:'codex',task:'work',environment_id:e.id}});expect(r.statusCode,r.body).toBe(200);expect(r.json().session).toMatchObject({agent_environment_id:e.id,native_session_id:nativeId,pid:null,status:'running'});
  });
  it('revokes existing tabs immediately and never contacts another account as a fallback',async()=>{
   const e=await create();getDb().prepare("INSERT INTO sessions(id,project_id,task,status,cli_type,created_by_user_id,agent_environment_id) VALUES('s','p','work','failed','codex',?,?)").run(owner.id,e.id);
