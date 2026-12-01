@@ -266,12 +266,18 @@ describe('native conversation controls',()=>{
  it('allows an unloaded session to save a recovery model without loading a second engine',async()=>{
   loaded=false;const response=await get();expect(response.json()).toMatchObject({loaded:false,can_edit:true,model:'model-a'});const saved=await set({model:'model-b',effort:'low'});expect(saved.statusCode).toBe(200);expect(saved.json()).toMatchObject({pending:{model:'model-b',effort:'low'},pending_status:'saved'});expect(methods).not.toContain('thread/resume');expect(methods).not.toContain('thread/settings/update');expect(inputs).toHaveLength(0);
  });
- it('does not expose the host catalog or quotas to a member or allow a member to write engine settings',async()=>{
+ it('lets an Engine user change their managed tab settings',async()=>{
   getDb().prepare("UPDATE users SET role='member' WHERE id=?").run(owner);getDb().prepare("INSERT INTO rbac_roles(id,name) VALUES ('controls','Controls')").run();setRoleGrants('controls',{agent_api:'write'});setUserRoles(owner,['controls']);setProjectToolAccess({projectId:'p',userId:owner,canSession:true,canTerminal:true,sessionClients:['codex'],grantedBy:owner});
-  const response=await get();expect(response.statusCode).toBe(200);expect(response.json()).toMatchObject({can_edit:false,models:[],limits:[]});expect(methods).toEqual([]);expect((await set({model:'model-a',effort:'high'})).statusCode).toBe(403);
+  const response=await get();expect(response.statusCode).toBe(200);expect(response.json()).toMatchObject({can_edit:true,limits:[]});expect(response.json().models).toEqual(expect.arrayContaining([expect.objectContaining({model:'model-a'})]));expect((await set({model:'model-a',effort:'high'})).statusCode).toBe(200);
  });
- it('rejects another session owner before any native request',async()=>{
-  const other=createUser({username:'other',password:'password1',role:'admin'});getDb().prepare('UPDATE sessions SET created_by_user_id=? WHERE id=?').run(other.id,'s');const response=await set({model:'model-b',effort:'low'});expect([403,404]).toContain(response.statusCode);expect(methods).toHaveLength(0);
+ it('rejects an unshared peer tab before any native request',async()=>{
+  const other=createUser({username:'other',password:'password1',role:'admin'});
+  getDb().prepare("UPDATE users SET role='member' WHERE id=?").run(owner);
+  getDb().prepare("INSERT INTO rbac_roles(id,name) VALUES ('peer-denied','Peer denied')").run();
+  setRoleGrants('peer-denied',{agent_api:'write'});setUserRoles(owner,['peer-denied']);
+  setProjectToolAccess({projectId:'p',userId:owner,canSession:true,canTerminal:true,sessionClients:['codex'],grantedBy:owner});
+  getDb().prepare('UPDATE sessions SET created_by_user_id=? WHERE id=?').run(other.id,'s');
+  const response=await set({model:'model-b',effort:'low'});expect([403,404]).toContain(response.statusCode);expect(methods).toHaveLength(0);
  });
  it('updates counters on append and does not fabricate missing values',async()=>{
   await readConversationTelemetry(native);appendFileSync(log,record('event_msg',{type:'token_count',info:{last_token_usage:{total_tokens:20000},model_context_window:40000}}));const value=await readConversationTelemetry(native);expect(value.usage?.last.total_tokens).toBe(20000);expect(value.usage?.last.input_tokens).toBeNull();expect(value.usage?.total.total_tokens).toBeNull();appendFileSync(log,JSON.stringify({type:'event_msg',timestamp:'2030-01-01T00:00:00Z',payload:{type:'token_count',info:null,rate_limits:{primary:{used_percent:55,window_minutes:10080}}}})+'\n');const unchanged=await readConversationTelemetry(native);expect(unchanged.observed_at).toBe('2026-10-31T02:00:00Z');expect(unchanged.limits[0].used_percent).toBe(55);

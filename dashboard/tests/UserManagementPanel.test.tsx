@@ -49,7 +49,7 @@ beforeEach(() => {
   vi.mocked(api.users.engineAccess).mockResolvedValue({administrator:false,environments:[{id:'native',name:'Main Engine',kind:'native',enabled:true,access:'inherit',effective:true}]});
   vi.mocked(api.users.setEngineAccess).mockResolvedValue({ok:true});
   vi.mocked(api.projects.list).mockResolvedValue({projects:[{id:'p',name:'Project',path:'/tmp/p'} as any]});
-  vi.mocked(api.projects.access).mockResolvedValue({access:[],clients:[{id:'codex',label:'codex'}]});
+  vi.mocked(api.projects.access).mockResolvedValue({access:[],clients:[{id:'codex',label:'codex'}],users:[]});
   vi.mocked(api.projects.setAccess).mockResolvedValue({ok:true,access:{user_id:'member',can_session:true,can_terminal:false,session_clients:['codex']} as any});
 });
 
@@ -162,9 +162,10 @@ it('edits a user project and Engine access together without changing another use
  await user.click(row('member').getByRole('button',{name:'编辑'}));
  const dialog=screen.getByRole('dialog',{name:'用户 · 普通成员'});
  expect(await within(dialog).findByRole('combobox',{name:'选择项目'})).toBeVisible();
+ await user.selectOptions(within(dialog).getByRole('combobox',{name:'项目权限级别'}),'write');
  await user.click(await within(dialog).findByRole('checkbox',{name:'codex'}));
  await user.click(within(dialog).getByRole('button',{name:'保存项目权限'}));
- await waitFor(()=>expect(api.projects.setAccess).toHaveBeenCalledWith('p','member',{can_session:true,can_terminal:false,session_clients:['codex']}));
+ await waitFor(()=>expect(api.projects.setAccess).toHaveBeenCalledWith('p','member',{access_level:'write',can_session:true,can_terminal:false,session_clients:['codex']}));
  await user.selectOptions(await within(dialog).findByRole('combobox',{name:'Main Engine Engine 权限'}),'deny');
  await user.click(within(dialog).getByRole('button',{name:'保存 Engine 权限'}));
  await waitFor(()=>expect(api.users.setEngineAccess).toHaveBeenCalledWith('member',[{id:'native',access:'deny'}]));

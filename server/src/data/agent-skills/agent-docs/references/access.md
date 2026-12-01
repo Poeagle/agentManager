@@ -14,7 +14,7 @@ python3 scripts/platform_api.py capabilities
 
 | 已声明的操作 | 接口 | 用途 |
 |---|---|---|
-| `list-tabs` | `GET /tabs` | 查找当前用户在有权访问的项目中的标签页，支持 `--project-id`。 |
+| `list-tabs` | `GET /tabs` | 查找自己创建或被直接分享、且仍有项目权限的标签页，支持 `--project-id`。 |
 | `read-tab` | `GET /tabs/{tab_id}` | 读取状态和少量近期公开消息。 |
 | `tab-controls` | `GET /tabs/{tab_id}/controls` | 查看目标当前执行设置、待应用设置和绑定内的可用选项。 |
 | `update-tab-controls` | `POST /tabs/{tab_id}/controls` | 原地修改自己有权控制的标签页。 |
@@ -24,7 +24,7 @@ python3 scripts/platform_api.py capabilities
 | `read-message` | `GET /inbox/{message_id}` | 读取自己已收到的指定消息完整正文。 |
 | `execution-options` | `GET /execution-options` | 按需查询当前标签页绑定的 Provider、模型和额度。 |
 | `create-tab` | `POST /tabs` | 以创建者身份启动新标签页并可选投递首条任务。 |
-| `delete-tab` | `POST /tabs/{tab_id}/delete` | 关闭同用户同项目的其他标签页。用已验收的结果 ID 可关闭空闲直属子标签并保留历史。 |
+| `delete-tab` | `POST /tabs/{tab_id}/delete` | 关闭同项目且有效权限为可删除的其他标签页。用已验收的结果 ID 可关闭空闲直属子标签并保留历史。 |
 | `stop-child-turn` | `POST /tabs/{tab_id}/stop` | 按已确认的原生会话和轮次停止直属子标签执行。 |
 | `send-message` | `POST /messages` | 向同一用户在有权访问的项目中的标签页投递工作、问题或结果。 |
 | `open-batch` | `POST /batches` | 开启本轮并行任务的回传批次。 |
@@ -33,6 +33,12 @@ python3 scripts/platform_api.py capabilities
 | `operation` | `GET /operations/{request_id}` | 查询已有操作和逐目标回执。 |
 
 标签页协作读取需要 Agent API 读权限，协作写入需要对应写权限。通用调用承接当前平台用户，授权与资源校验由原接口执行。平台会根据 Agent 的适配能力列出操作和执行配置。配置变更、跨项目授权、对外发送等工作仍分别使用项目原有流程。收到授权失败时，子 Agent 把具体受阻操作回传父 Agent，由协调 Agent 判断是否需要用户决定。当前运行时没有注入协作能力时，仅使用已获授权的当前会话能力。
+
+## 分层权限与分享
+
+平台功能角色、项目实例级别、标签页直授和 Agent 环境使用权共同决定最终权限。项目与标签页级别均为 `read < write < delete`；项目级别是标签页直授的上限。创建者在项目可写时仍可删除自己创建的标签页，项目降为只读后不可修改。同项目成员不会自动看到彼此的标签页。标签页创建者或管理员可以通过网页分享入口，或在接口目录查询 `GET /api/sessions/:id/access`、`PUT /api/sessions/:id/access/:userId`、`DELETE /api/sessions/:id/access/:userId` 管理直授。授权目标必须有项目访问权和当前 Agent 环境使用权。读取授权列表可看到授予级别、有效级别、授权人和时间；授权变更写入事件历史。
+
+项目授权由项目所有者、管理员或具备 `project_access` 写权限的人管理。接口为 `GET /api/projects/:id/access`、`PUT /api/projects/:id/access/:userId` 和 `DELETE /api/projects/:id/access/:userId`。写入体包含 `access_level`（`read`、`write`、`delete` 或 `null`）、`can_session`、`can_terminal` 与 `session_clients`。只读项目不能创建会话或终端；终端输入与项目文件、Git 写入需要项目写权限。Agent 环境的“可使用”允许托管会话；“可控制”还允许打开原始终端及账号级控制。撤销环境使用权会停止该用户在该环境运行的会话；已结束的本人记录仍可读取和删除。
 
 ## 回执与重试边界
 

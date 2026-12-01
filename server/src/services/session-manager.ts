@@ -19,7 +19,7 @@ import {getSetting} from '../routes/settings.js';
 import {nanoid} from 'nanoid';
 import type {WebSocket} from 'ws';
 import {getOrCreateTracker,getTracker,removeTracker,recoverFromBuffer} from './session-state.js';
-import {inaccessibleProjectPaths,isAdmin} from '../auth.js';
+import {inaccessibleProjectPaths,readOnlyProjectPaths,isAdmin} from '../auth.js';
 import {tmuxCursorRestoreSequence} from '../lib/terminal-cursor.js';
 import {tmuxClientArgs} from '../lib/terminal-environment.js';
 import {withSharedResourceInstructions} from './cli-command.js';
@@ -306,10 +306,11 @@ function hostUserHome():string{try{return hostUserInfo().homedir;}catch{return h
 
 function workerSandboxPolicy(createdByUserId: string | null | undefined): {
   inaccessiblePaths: string[];
+  readOnlyPaths: string[];
   sandboxRequired: boolean;
 } {
   if (!createdByUserId || isAdmin(createdByUserId)) {
-    return { inaccessiblePaths: [], sandboxRequired: false };
+    return { inaccessiblePaths: [],readOnlyPaths:[], sandboxRequired: false };
   }
   return {
     inaccessiblePaths: [...new Set([
@@ -317,6 +318,7 @@ function workerSandboxPolicy(createdByUserId: string | null | undefined): {
       ...sensitiveHostPathsForSandbox(config.dbPath,hostUserHome(),process.env.AGENTMANAGER_CODEX_STREAM_SOCKET),
       ...sensitiveHostPathsForSandbox(config.dbPath, homedir(),process.env.AGENTMANAGER_CODEX_STREAM_SOCKET),
     ])],
+    readOnlyPaths:readOnlyProjectPaths(createdByUserId),
     sandboxRequired: true,
   };
 }

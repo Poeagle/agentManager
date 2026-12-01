@@ -90,7 +90,7 @@ describe('HistoryViewer resume controls', () => {
   it('provides a close action even when the session cannot resume', async () => {
     const onClose = vi.fn();
     render(<HistoryViewer sessionId="session-1" onClose={onClose} ended />);
-    expect(screen.getByRole('button', { name: '恢复会话' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: '恢复会话' })).not.toBeInTheDocument();
     await userEvent.setup().click(screen.getByRole('button', { name: '关闭会话' }));
     expect(onClose).toHaveBeenCalledOnce();
   });

@@ -16,6 +16,7 @@ describe('agent capabilities in shared UI',()=>{
  it('builds authorized creation choices from the registered provider catalog',()=>{
   const project={id:'p',name:'Plugin project',path:'/project',agent_catalog:[provider],tool_access:{can_session:true,can_terminal:false,session_clients:['third_agent']}} as Project;
   expect(projectOpenModes(project).map(option=>({id:option.id,label:option.label,cli:option.cli}))).toEqual([{id:'third_agent',label:'Third Agent',cli:'third_agent'}]);
+  expect(projectOpenModes({...project,tool_access:{...project.tool_access!,access_level:'read'}})).toEqual([]);
   render(<ProjectOpenDialog project={project} onClose={()=>{}} onOpen={()=>{}}/>);expect(screen.getByRole('combobox',{name:'选择打开方式'})).toHaveDisplayValue('Third Agent');expect(screen.queryByRole('option',{name:'Claude'})).not.toBeInTheDocument();
  });
 });

@@ -6,7 +6,7 @@ import { useState, useEffect, useCallback, useRef, useMemo, memo } from 'react';
 import { createPortal } from 'react-dom';
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useShallow } from 'zustand/react/shallow';
-import { Monitor, FolderTree, GitBranch, X, Download, TerminalSquare, History, Sparkles, CalendarClock, Globe, Trash2, Loader2, List, PanelLeft, Search, CornerDownRight, ChevronRight } from 'lucide-react';
+import { Monitor, FolderTree, GitBranch, X, Download, TerminalSquare, History, Sparkles, CalendarClock, Globe, Trash2, Loader2, List, PanelLeft, Search, CornerDownRight, ChevronRight, Users } from 'lucide-react';
 import { Terminal } from './Terminal';
 import { SessionWorkspacePane } from './SessionWorkspacePane';
 import { SessionTabSwitcher } from './SessionTabSwitcher';
@@ -17,6 +17,9 @@ import { DeepSeekHarnessFrame } from './DeepSeekHarnessFrame';
 import type { HarnessModelSelection } from '../lib/deepseek-harness';
 import { ApiError, api, type NativeAgentChild, type ScheduledTask, type Session } from '../lib/api';
 import { Dialog } from './Dialog';
+import {TabAccessDialog} from './TabAccessDialog';
+import {ProjectAccessDialog} from './ProjectAccessDialog';
+import {hasPermission,usePermissions} from '../lib/permissions';
 import { CloseTabModal } from './CloseTabModal';
 import { ConfirmModal } from './ConfirmModal';
 import { SessionHistoryPanel } from './SessionHistoryPanel';
@@ -191,7 +194,9 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
     queryFn: () => api.projects.list(),
   });
   const project = projectsData?.projects.find((p) => p.id === projectId);
-  const harnessUrl = project && project.tool_access !== null && (project.tool_access?.can_session ?? true)
+  const permissions=usePermissions();
+  const canManageProjectAccess=project?.owner_id===currentUserId||hasPermission(permissions.data,'project_access','write');
+  const harnessUrl = project && project.tool_access !== null && project.tool_access?.access_level !== 'read' && (project.tool_access?.can_session ?? true)
     ? configuredHarnessUrl : '';
 
   const [restoredRecords,setRestoredRecords]=useState<Record<string,Session>>({});
@@ -401,6 +406,8 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
   const [editingTabValue, setEditingTabValue] = useState('');
   const [draggingTabId, setDraggingTabId] = useState<string | null>(null);
   const [tabDropTargetId, setTabDropTargetId] = useState<string | null>(null);
+  const [sharingTab,setSharingTab]=useState<{id:string;label:string}|null>(null);
+  const [sharingProject,setSharingProject]=useState(false);
   const renameInputRef = useRef<HTMLInputElement>(null);
   const beginTabRename = useCallback((tab: TerminalInstance) => {
     setEditingTabId(tab.id);
@@ -1377,6 +1384,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
         <List className="h-4 w-4" aria-hidden="true" />
       </button>}
       <div role="toolbar" aria-label="项目工具栏" className="workspace-project-tools">
+        {canManageProjectAccess&&<button type="button" className="workspace-project-tool flex items-center justify-center rounded" aria-label="项目授权" title="项目授权" onClick={()=>setSharingProject(true)}><Users className="w-4 h-4"/></button>}
         {projectToolButtons.map(({ id, icon: Icon, title }) => {
           const isActive = id==='explorer'?fileTreeOpen && showSessionWorkspace:activeMode === id;
           return (
@@ -1821,6 +1829,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
                 </button>
               )}
               {schedule && editingTabId !== inst.id && <SessionScheduleButton {...schedule} />}
+              {!isHarness&&session?.can_manage_access&&<button type="button" onClick={()=>setSharingTab({id:inst.id,label})} className="workspace-tab-close" aria-label={`授权 ${label}`} title="标签页授权"><Users className="w-3 h-3" /></button>}
               <button
                 type="button"
                 onClick={(e) => {
@@ -1830,13 +1839,14 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
                     setActiveMode(mode => mode === 'harness' ? 'terminal' : mode);
                     return;
                   }
+                  if(session?.my_access_level==='read'){removeTerminalTabFromState(inst.id);return;}
                   setCloseConfirm({ id: inst.id, label, type: tabKind });
                   void queryClient.invalidateQueries({ queryKey: scheduledTasksKey });
                 }}
                 className="workspace-tab-close"
                 style={{ color: 'var(--text-secondary)' }}
-                aria-label={isHarness ? `关闭 ${label}` : undefined}
-                title={isHarness ? undefined : 'Close session'}
+                aria-label={session?.my_access_level==='read'?`从我的视图移除 ${label}`:`关闭 ${label}`}
+                title={session?.my_access_level==='read'?'从我的视图移除':'Close session'}
               >
                 <X className="w-3 h-3" />
               </button>
@@ -1919,7 +1929,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
                   const resumeState = sessionResume.states[term.id];
                   const resuming = resumeState?.phase === 'starting' || resumeState?.phase === 'connecting';
                   const isEnded = !!endedSession && isSessionEnded(endedSession.status);
-                  const canResume=isEnded&&agentSupports(endedSession!,'resume')&&!!agentNativeId(endedSession!);
+                  const canResume=isEnded&&endedSession?.my_access_level!=='read'&&agentSupports(endedSession!,'resume')&&!!agentNativeId(endedSession!);
 
                   const renderTerminal = (rawVisible: boolean, chatSuspended: boolean, markReady: () => void) => (
                     (isEnded || resumeState?.phase === 'starting') ? (
@@ -1931,7 +1941,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
                             onResume={canResume || resuming ? () => { void sessionResume.resume(term.id); } : undefined}
                             resuming={resuming}
                             resumeFailed={resumeState?.phase === 'error'}
-                            onClose={() => closeEndedSession(term.id)}
+                            onClose={endedSession?.my_access_level==='read'?undefined:() => closeEndedSession(term.id)}
                           />
                         </div>
                       ) : (
@@ -1940,6 +1950,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
                           sessionId={term.id}
                           visible={rawVisible}
                           suspended={terminalsSuspended || !warmTerminalIds.has(term.id) || chatSuspended}
+                          passiveResize={endedSession?.my_access_level==='read'}
                           hideCursor={projectSessions.find((session) => session.id === term.id)?.task !== 'Terminal' && projectSessions.some((session) => session.id === term.id)}
                           cliType={sessionLookup.get(term.id)?.cli_type as string | undefined}
                           agent={sessionLookup.get(term.id)?.agent}
@@ -1980,9 +1991,9 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
                         projectPath={projectPath} onOpenFile={handleOpenInExplorer}
                         renderTerminal={renderTerminal} resuming={resuming} resumeFailed={resumeState?.phase==='error'}
                         onResume={canResume || resuming ? () => { void sessionResume.resume(term.id); } : undefined}
-                        onNewConversation={agentSupports(endedSession,'newConversation')&&agentNativeId(endedSession)?async(preference,expectedNativeId,environmentId)=>{const nativeId=await sessionResume.newConversation(term.id,preference,expectedNativeId,environmentId);setTerminalConnectionVersions(current=>({...current,[term.id]:(current[term.id]??0)+1}));return nativeId;}:undefined}
-                        onReload={agentSupports(endedSession,'newConversation')&&agentNativeId(endedSession)?async()=>{await sessionResume.reload(term.id);setTerminalConnectionVersions(current=>({...current,[term.id]:(current[term.id]??0)+1}));}:undefined}
-                        onClose={isEnded ? () => closeEndedSession(term.id) : undefined}
+                        onNewConversation={endedSession.my_access_level!=='read'&&agentSupports(endedSession,'newConversation')&&agentNativeId(endedSession)?async(preference,expectedNativeId,environmentId)=>{const nativeId=await sessionResume.newConversation(term.id,preference,expectedNativeId,environmentId);setTerminalConnectionVersions(current=>({...current,[term.id]:(current[term.id]??0)+1}));return nativeId;}:undefined}
+                        onReload={endedSession.my_access_level!=='read'&&agentSupports(endedSession,'newConversation')&&agentNativeId(endedSession)?async()=>{await sessionResume.reload(term.id);setTerminalConnectionVersions(current=>({...current,[term.id]:(current[term.id]??0)+1}));}:undefined}
+                        onClose={isEnded&&endedSession.my_access_level!=='read' ? () => closeEndedSession(term.id) : undefined}
                       /> : <RestoreSessionRecord sessionId={term.id} projectId={projectId} onRestore={restoreRecord}/>)}
                       {shouldMount && resumeState && <SessionResumeFeedback state={resumeState} onDismiss={() => sessionResume.forget(term.id)} />}
                     </div>
@@ -2009,6 +2020,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
               <FileExplorer
                 rootPath={projectPath}
                 projectId={projectId}
+                readOnly={project?.tool_access?.access_level==='read'}
                 instanceId={expl.id}
                 active={active && activeExplorerId === expl.id && (activeMode === 'explorer' || fileTreeOpen && showSessionWorkspace)}
                 workspace={{
@@ -2095,6 +2107,8 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
         onClose={() => setShowTabSwitcher(false)}
       />}
 
+      {sharingTab&&<TabAccessDialog sessionId={sharingTab.id} label={sharingTab.label} onClose={()=>setSharingTab(null)}/>}
+      {sharingProject&&project&&<ProjectAccessDialog projectId={projectId} name={project.name} ownerId={project.owner_id??null} onClose={()=>setSharingProject(false)}/>}
       {/* Close tab confirmation modal */}
       {closeConfirm && (
         <CloseTabModal
@@ -2106,7 +2120,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
             setActiveMode('scheduled');
           }}
           onStop={()=>closeTerminal(closeConfirm.id)}
-          onDelete={()=>closeTerminal(closeConfirm.id,true)}
+          onDelete={allSessionLookup.get(closeConfirm.id)?.my_access_level==='read'||allSessionLookup.get(closeConfirm.id)?.my_access_level==='write'?undefined:()=>closeTerminal(closeConfirm.id,true)}
           onCancel={() => setCloseConfirm(null)}
         />
       )}

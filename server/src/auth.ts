@@ -311,6 +311,7 @@ export function apiKeyRoutePermission(method: string, path: string): [Permission
   if(path==='/api/projects'&&method==='POST')return ['projects_create','write'];
   if(/^\/api\/projects\/[^/]+\/access(?:\/|$)/.test(path))return ['project_access',read?'read':'write'];
   if(/^\/api\/projects(?:\/|$)/.test(path))return [read?'agent_api':'project_access',read?'read':'write'];
+  if(path==='/api/files/diff'&&method==='POST')return ['agent_api','read'];
   if(/^\/api\/(?:agent|sessions|scheduled-tasks|agent-quota|context|files|git|tasks|skills|events)(?:\/|$)/.test(path))return ['agent_api',read?'read':'write'];
   if(path==='/api/prompt-enhancer/enhance')return ['agent_api',read?'read':'write'];
   if(/^\/api\/(?:prompt-enhancer|ai-sources)(?:\/|$)/.test(path))return ['settings',read?'read':'write'];
@@ -437,8 +438,11 @@ export async function authHook(req: FastifyRequest, reply: FastifyReply) {
   if (!user) return reply.code(401).send({ error: 'Unauthorized' });
   const match=/^\/api\/sessions\/([^/]+)/.exec(path);
   if(match){let id:string;try{id=decodeURIComponent(match[1]);}catch{return reply.code(400).send({error:'无效的会话地址'});}
-    const session=getDb().prepare('SELECT agent_id,cli_type,agent_environment_id FROM sessions WHERE id=?').get(id) as {agent_id:string|null;cli_type:string|null;agent_environment_id:string|null}|undefined;
-    if(session&&!canUseSessionEnvironment(session,user.id))return reply.code(403).send({error:'无权使用该会话的 Codex 环境'});
+    const session=getDb().prepare('SELECT agent_id,cli_type,agent_environment_id,created_by_user_id,status FROM sessions WHERE id=?').get(id) as {agent_id:string|null;cli_type:string|null;agent_environment_id:string|null;created_by_user_id:string|null;status:string}|undefined;
+    const ownHistoricalRequest=session?.created_by_user_id===user.id&&['completed','failed','cancelled'].includes(session.status)&&
+      (req.method==='GET'&&/^\/api\/sessions\/[^/]+(?:\/(?:conversation|output|rendered-output|display))?$/.test(path)||
+        req.method==='DELETE'&&/^\/api\/sessions\/[^/]+\/record$/.test(path));
+    if(session&&!ownHistoricalRequest&&!canUseSessionEnvironment(session,user.id))return reply.code(403).send({error:'无权使用该会话的 Codex 环境'});
     if(session&&isRetiredEnvironment(session.agent_environment_id)&&!['GET','DELETE'].includes(req.method))return reply.code(410).send({error:'Provider 已删除，该会话仅支持查看历史'});
   }
 }
@@ -447,12 +451,14 @@ export async function authHook(req: FastifyRequest, reply: FastifyReply) {
 
 export interface ProjectToolAccess {
   project_id: string;
+  accessLevel: SessionAccessLevel;
   canSession: boolean;
   canTerminal: boolean;
   sessionClients: string[];
 }
 
 type RawProjectAccess = {
+  access_level:string|null;
   can_session: number;
   can_terminal: number;
   session_clients: string;
@@ -481,13 +487,15 @@ export function getUserTabUsage(userId: string): { limit: number; used: number; 
 
 function mapProjectToolAccess(projectId: string, row: RawProjectAccess | undefined): ProjectToolAccess | null {
   if (!row) return null;
+  const level=row.access_level==='read'||row.access_level==='write'||row.access_level==='delete'?row.access_level:null;
+  if(!level)return null;
   const access: ProjectToolAccess = {
     project_id: projectId,
+    accessLevel:level,
     canSession: bool(row.can_session),
     canTerminal: bool(row.can_terminal),
     sessionClients: bool(row.can_session) ? parseSessionClients(row.session_clients) : [],
   };
-  if (!access.canSession && !access.canTerminal) return null;
   return access;
 }
 
@@ -496,6 +504,7 @@ export function getProjectToolAccess(userId: string, projectId: string | null | 
   if (isAdmin(userId)) {
     return {
       project_id: projectId,
+      accessLevel:'delete',
       canSession: true,
       canTerminal: true,
       sessionClients: sessionClients().map((client) => client.id),
@@ -503,7 +512,7 @@ export function getProjectToolAccess(userId: string, projectId: string | null | 
   }
 
   const explicit = getDb()
-    .prepare('SELECT can_session, can_terminal, session_clients FROM project_user_access WHERE project_id = ? AND user_id = ?')
+    .prepare('SELECT access_level,can_session, can_terminal, session_clients FROM project_user_access WHERE project_id = ? AND user_id = ?')
     .get(projectId, userId) as RawProjectAccess | undefined;
   if (explicit) return mapProjectToolAccess(projectId, explicit);
 
@@ -512,6 +521,7 @@ export function getProjectToolAccess(userId: string, projectId: string | null | 
   if (ownerMatch) {
     return {
       project_id: projectId,
+      accessLevel:'delete',
       canSession: true,
       canTerminal: true,
       sessionClients: sessionClients().map((client) => client.id),
@@ -529,8 +539,7 @@ export function userProjectIds(userId: string): Set<string> {
   const accessRows = getDb().prepare(`
     SELECT project_id AS id
     FROM project_user_access
-    WHERE user_id = ?
-      AND (can_session = 1 OR can_terminal = 1)
+    WHERE user_id = ? AND access_level IS NOT NULL
   `).all(userId) as { id: string }[];
   const ownerRows = getDb().prepare(`
     SELECT p.id
@@ -549,6 +558,11 @@ export function userOwnsProject(userId: string, projectId: string | null | undef
   return getProjectToolAccess(userId, projectId) !== null;
 }
 
+export function userHasProjectLevel(userId:string,projectId:string|null|undefined,required:SessionAccessLevel):boolean {
+  const access=getProjectToolAccess(userId,projectId);
+  return !!access&&sessionAccessRank[access.accessLevel]>=sessionAccessRank[required];
+}
+
 export function userOwnsProjectPath(userId: string, path: string | null | undefined): boolean {
   if (!path) return false;
   const row = getDb().prepare('SELECT id FROM projects WHERE path = ?').get(path) as { id: string } | undefined;
@@ -559,7 +573,7 @@ export function userOwnsProjectPath(userId: string, path: string | null | undefi
  * Authorize an existing filesystem path (or a not-yet-created child) against
  * the user's assigned project roots. realpath closes symlink-based escapes.
  */
-export function userOwnsFilesystemPath(userId: string, path: string | null | undefined): boolean {
+export function userOwnsFilesystemPath(userId: string, path: string | null | undefined,required:SessionAccessLevel='read'): boolean {
   if (!path) return false;
   if (privateResourcePath(path)) return false;
   if (isAdmin(userId)) return true;
@@ -585,7 +599,7 @@ export function userOwnsFilesystemPath(userId: string, path: string | null | und
   // most specific project wins, so access to /work never implies access to a
   // separately registered /work/secret project.
   matches.sort((a, b) => b.root.length - a.root.length);
-  return matches.length > 0 && getProjectToolAccess(userId, matches[0].id) !== null;
+  return matches.length > 0 && userHasProjectLevel(userId,matches[0].id,required);
 }
 
 /** Registered project roots hidden from a member's spawned shell/agent. */
@@ -599,6 +613,14 @@ export function inaccessibleProjectPaths(userId: string): string[] {
     .filter((path, index, all) => all.indexOf(path) === index);
 }
 
+/** Project roots granted for reading but not for writing by a member shell. */
+export function readOnlyProjectPaths(userId:string):string[] {
+  if(isAdmin(userId))return [];
+  return (getDb().prepare('SELECT id,path FROM projects').all() as Array<{id:string;path:string}>)
+    .filter(project=>getProjectToolAccess(userId,project.id)?.accessLevel==='read')
+    .map(project=>resolve(project.path));
+}
+
 export function userOwnsSession(userId: string, sessionId: string | null | undefined): boolean {
   if (!sessionId) return false;
   if (isAdmin(userId)) return true;
@@ -610,6 +632,48 @@ export function userOwnsSession(userId: string, sessionId: string | null | undef
   return session.created_by_user_id === userId;
 }
 
+export type SessionAccessLevel = 'read' | 'write' | 'delete';
+const sessionAccessRank: Record<SessionAccessLevel,number> = {read:1,write:2,delete:3};
+
+/** The creator retains ownership; a direct grant never bypasses project access. */
+export function sessionAccessLevel(userId:string,sessionId:string):SessionAccessLevel|null {
+  const session=getDb().prepare('SELECT project_id,mode,cli_type,created_by_user_id FROM sessions WHERE id=?').get(sessionId) as
+    {project_id:string|null;mode:string|null;cli_type:string|null;created_by_user_id:string|null}|undefined;
+  if(!session)return null;
+  if(isAdmin(userId))return session.created_by_user_id===userId?'delete':'write';
+  const project=session.project_id?getProjectToolAccess(userId,session.project_id):null;
+  if(session.project_id&&!project)return null;
+  const ceiling=project?.accessLevel??'delete';
+  // A project editor may clean up tabs they created. Downgrading the project
+  // to read-only still removes all tab mutations.
+  if(session.created_by_user_id===userId)return ceiling==='read'?'read':'delete';
+  if(!session.project_id)return null;
+  const grant=getDb().prepare('SELECT level FROM session_user_access WHERE session_id=? AND user_id=?').get(sessionId,userId) as {level:SessionAccessLevel}|undefined;
+  if(!grant)return null;
+  return sessionAccessRank[grant.level]<=sessionAccessRank[ceiling]?grant.level:ceiling;
+}
+
+export function userCanAccessSession(userId:string,sessionId:string,required:SessionAccessLevel='read'):boolean {
+  const level=sessionAccessLevel(userId,sessionId);
+  return !!level&&sessionAccessRank[level]>=sessionAccessRank[required]&&userHasPermission(userId,'agent_api',required==='read'?'read':'write');
+}
+
+/** Preserve access to one's own finished record after Engine use is revoked. */
+export function userCanReadArchivedOwnedSession(userId:string,sessionId:string):boolean {
+  const session=getDb().prepare('SELECT created_by_user_id,status FROM sessions WHERE id=?').get(sessionId) as
+    {created_by_user_id:string|null;status:string}|undefined;
+  return !!session&&session.created_by_user_id===userId&&['completed','failed','cancelled'].includes(session.status)&&
+    userCanAccessSession(userId,sessionId,'read');
+}
+
+const sessionAccessListeners=new Set<(sessionId:string)=>void>();
+export function sessionAccessChanged(sessionId:string):void {for(const listener of [...sessionAccessListeners])listener(sessionId);}
+export function watchSessionAccess(sessionId:string,userId:string,required:SessionAccessLevel,onChanged:()=>void):()=>void {
+  const check=(changedId:string)=>{if(changedId===sessionId&&!userCanAccessSession(userId,sessionId,required))onChanged();};
+  sessionAccessListeners.add(check);
+  return ()=>sessionAccessListeners.delete(check);
+}
+
 export function userCanUseToolForProject(
   userId: string,
   projectId: string | null | undefined,
@@ -617,22 +681,15 @@ export function userCanUseToolForProject(
   cliType: string = 'claude',
 ): boolean {
   const access = getProjectToolAccess(userId, projectId);
-  if (!access) return false;
+  if (!access || sessionAccessRank[access.accessLevel]<sessionAccessRank.write) return false;
   return toolMode === 'terminal' ? access.canTerminal : access.canSession && access.sessionClients.includes(cliType);
 }
 
-export function userCanUseSessionTool(userId: string, sessionId: string, cliType: string, toolMode: 'session' | 'terminal'): boolean {
+export function userCanUseSessionTool(userId: string, sessionId: string, cliType: string, toolMode: 'session' | 'terminal',required:SessionAccessLevel='read'): boolean {
   const row = getDb().prepare('SELECT project_id, mode, created_by_user_id, agent_id, cli_type, agent_environment_id FROM sessions WHERE id = ?').get(sessionId) as
     | { project_id: string | null; mode: string | null; created_by_user_id: string | null;agent_id:string|null;cli_type:string|null;agent_environment_id:string|null }
     | undefined;
-  if (!row || !canUseSessionEnvironment(row,userId)) return false;
-  if (isAdmin(userId)) return true;
-  // Project membership grants permission to create a session, not permission
-  // to inspect or control another user's session in the same project.
-  if (row.created_by_user_id !== userId) return false;
-  if (!row.project_id) return true;
-  const resolvedMode = row.mode === 'terminal' ? 'terminal' : 'session';
-  return userCanUseToolForProject(userId, row.project_id, resolvedMode as 'session' | 'terminal', cliType);
+  return !!row&&canUseSessionEnvironment(row,userId)&&userCanAccessSession(userId,sessionId,required);
 }
 
 export function setProjectToolAccess(params: {
@@ -640,16 +697,20 @@ export function setProjectToolAccess(params: {
   userId: string;
   canSession: boolean;
   canTerminal: boolean;
+  accessLevel?:SessionAccessLevel|null;
   sessionClients: string[];
   grantedBy: string;
 }): void {
+  const owner=getDb().prepare('SELECT owner_id FROM projects WHERE id=?').get(params.projectId) as {owner_id:string|null}|undefined;
+  const defaultLevel=params.canSession||params.canTerminal?(owner?.owner_id===params.userId?'delete':'write'):null;
   getDb().prepare(`
-    INSERT INTO project_user_access (project_id, user_id, can_session, can_terminal, session_clients, granted_by, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, datetime('now'))
+    INSERT INTO project_user_access (project_id, user_id, can_session, can_terminal, access_level, session_clients, granted_by, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'))
     ON CONFLICT(project_id, user_id) DO UPDATE SET
       can_session = excluded.can_session, can_terminal = excluded.can_terminal,
-      session_clients = excluded.session_clients, granted_by = excluded.granted_by, updated_at = datetime('now')
+      access_level=excluded.access_level,session_clients = excluded.session_clients, granted_by = excluded.granted_by, updated_at = datetime('now')
   `).run(params.projectId, params.userId, params.canSession ? 1 : 0, params.canTerminal ? 1 : 0,
+    params.accessLevel===undefined?defaultLevel:params.accessLevel,
     JSON.stringify(params.canSession ? [...new Set(params.sessionClients)] : []), params.grantedBy);
 }
 

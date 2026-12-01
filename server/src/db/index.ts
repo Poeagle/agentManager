@@ -8,7 +8,7 @@ import {migrateNotifications} from '../services/notification-schema.js';
 import {migrateSessionStatistics} from './session-statistics.js';
 
 let db: Database.Database;
-const SCHEMA_VERSION = 34;
+const SCHEMA_VERSION = 35;
 
 function tableColumns(table: string): Set<string> {
   const rows = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
@@ -73,6 +73,17 @@ function createCurrentSchema(): void {
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       updated_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
+
+    CREATE TABLE IF NOT EXISTS session_user_access (
+      session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      level TEXT NOT NULL CHECK(level IN ('read','write','delete')),
+      granted_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      PRIMARY KEY (session_id,user_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_session_user_access_user ON session_user_access(user_id,session_id);
 
     CREATE TABLE IF NOT EXISTS session_record_deletions (
       session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
@@ -250,6 +261,7 @@ function createCurrentSchema(): void {
       user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       can_session INTEGER NOT NULL DEFAULT 1,
       can_terminal INTEGER NOT NULL DEFAULT 1,
+      access_level TEXT CHECK(access_level IN ('read','write','delete')),
       session_clients TEXT NOT NULL DEFAULT '["claude","codex"]',
       granted_by TEXT REFERENCES users(id),
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
@@ -542,6 +554,10 @@ function runMigrations(): void {
     // Some existing databases were stamped v7 before this column was added.
     // Reconcile the actual schema even when the version already matches.
     addColumn('users', 'can_create_projects', 'INTEGER NOT NULL DEFAULT 0');
+    addColumn('project_user_access','access_level',"TEXT CHECK(access_level IN ('read','write','delete'))");
+    if(current<35)db.exec(`UPDATE project_user_access SET access_level=CASE
+      WHEN user_id=(SELECT owner_id FROM projects WHERE id=project_id) THEN 'delete' ELSE 'write' END
+      WHERE access_level IS NULL AND (can_session=1 OR can_terminal=1)`);
     migrateRbac(db, current < 9);
     if (current < 12) {
       // Remove the retired browser configuration without touching projects,

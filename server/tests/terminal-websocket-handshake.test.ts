@@ -40,6 +40,7 @@ vi.mock('../src/services/session-manager.js', () => manager);
 vi.mock('../src/auth.js', () => ({
   managedTabTransport: vi.fn(() => undefined),
   userCanUseSessionTool: vi.fn(() => true),
+  watchSessionAccess: vi.fn(() => () => {}),
 }));
 vi.mock('../src/services/user-connections.js', () => ({
   registerRequestConnection: vi.fn(() => () => {}),

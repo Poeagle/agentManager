@@ -42,7 +42,7 @@ describe('Session clients and Terminal authorization', () => {
     expect(projects.json().projects[0].owner).toEqual({ id: adminId, username: 'owner', display_name: 'Project owner' });
     const response = await app.inject({ url: '/api/projects/project-1/access', headers: adminHeaders });
     expect(response.json().clients).toEqual([{ id: 'claude', label: 'Claude' }, { id: 'codex', label: 'Codex' }]);
-    expect(projects.json().projects[0].tool_access).toEqual({ can_session: true, can_terminal: true, session_clients: ['claude', 'codex'] });
+    expect(projects.json().projects[0].tool_access).toEqual({ access_level: 'delete', can_session: true, can_terminal: true, session_clients: ['claude', 'codex'] });
   });
 
   it('enforces a Codex-only Session grant while Terminal remains independently available', async () => {

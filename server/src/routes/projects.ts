@@ -7,10 +7,11 @@ import {access,readdir,mkdir,readFile,realpath,rename,rm,stat,writeFile} from 'f
 import {dirname,join,resolve,basename} from 'path';
 import {homedir} from 'os';
 
-import {getProjectToolAccess,isAdmin as isAdminUser,setProjectToolAccess,removeProjectUserAccess,userOwnsProject,userProjectIds,userCanCreateProjects} from '../auth.js';
-import {userHasPermission} from '../services/rbac.js';
+import {getProjectToolAccess,isAdmin as isAdminUser,setProjectToolAccess,removeProjectUserAccess,userOwnsProject,userHasProjectLevel,userProjectIds,userCanCreateProjects,sessionAccessChanged,type SessionAccessLevel} from '../auth.js';
+import {requirePermission,userHasPermission} from '../services/rbac.js';
 import {sessionClients,parseSessionClients} from '../services/session-clients.js';
 import {killSession} from '../services/session-manager.js';
+import {insertEvent} from '../services/event-store.js';
 import {config} from '../config.js';
 
 export interface Project {
@@ -28,6 +29,7 @@ export interface Project {
 
 interface ProjectAccessRow {
   user_id: string;
+  access_level: SessionAccessLevel|null;
   can_session: number;
   can_terminal: number;
   session_clients: string;
@@ -96,12 +98,13 @@ function canReadProject(userId: string, projectId: string): boolean {
 
 function canWriteProject(userId: string, project: Project): boolean {
   if (!project) return false;
-  return isProjectManager(userId, project.owner_id);
+  return isProjectManager(userId, project.owner_id)||userHasProjectLevel(userId,project.id,'write');
 }
 
 function parseAccessRow(row: ProjectAccessRow | undefined) {
   if (!row) return null;
   return {
+    access_level:row.access_level,
     can_session: toBool(row.can_session),
     can_terminal: toBool(row.can_terminal),
     session_clients: toBool(row.can_session) ? parseSessionClients(row.session_clients) : [],
@@ -191,7 +194,8 @@ export async function initProjects(): Promise<void> {
 
 export const projectRoutes: FastifyPluginAsync = async (app) => {
   // List projects
-  app.get('/projects', async (req) => {
+  app.get('/projects', async (req,reply) => {
+    if(!userHasPermission(req.user!.id,'agent_api','read')&&!requirePermission(req,reply,'project_access','read'))return reply;
     const db = getDb();
     const isAdmin = isAdminUser(req.user!.id) || userHasPermission(req.user!.id, 'project_access');
     const allowedProjectIds = [...userProjectIds(req.user!.id)];
@@ -207,6 +211,7 @@ export const projectRoutes: FastifyPluginAsync = async (app) => {
           ...project,
           owner: project.owner_id ? db.prepare('SELECT id, username, display_name FROM users WHERE id = ?').get(project.owner_id) ?? null : null,
           tool_access: access ? {
+            access_level: access.accessLevel,
             can_session: access.canSession,
             can_terminal: access.canTerminal,
             session_clients: access.sessionClients,
@@ -218,6 +223,7 @@ export const projectRoutes: FastifyPluginAsync = async (app) => {
 
   // Get single project
   app.get<{ Params: { id: string } }>('/projects/:id', async (req, reply) => {
+    if(!userHasPermission(req.user!.id,'agent_api','read')&&!requirePermission(req,reply,'project_access','read'))return reply;
     const db = getDb();
     const project = findProjectById(db, req.params.id);
     if (!project || !canReadProject(req.user!.id, req.params.id)) return reply.status(404).send({ error: 'Project not found' });
@@ -305,7 +311,7 @@ export const projectRoutes: FastifyPluginAsync = async (app) => {
   app.delete<{ Params: { id: string } }>('/projects/:id', async (req, reply) => {
     const db = getDb();
     const project = findProjectById(db, req.params.id);
-    if (!project || !canWriteProject(req.user!.id, project)) return reply.status(404).send({ error: 'Project not found' });
+    if (!project || !(isProjectManager(req.user!.id,project.owner_id)||userHasProjectLevel(req.user!.id,project.id,'delete'))) return reply.status(404).send({ error: 'Project not found' });
 
     // A live process must never outlive the project registration that defines
     // its filesystem boundary. Stop it before removing the foreign key.
@@ -339,7 +345,7 @@ export const projectRoutes: FastifyPluginAsync = async (app) => {
   }>('/projects/:id/access', async (req, reply) => {
     const db = getDb();
     const project = findProjectById(db, req.params.id);
-    if (!project || (!userHasPermission(req.user!.id, 'project_access', 'read') && !canWriteProject(req.user!.id, project))) {
+    if (!project || (!userHasPermission(req.user!.id, 'project_access', 'read') && !isProjectManager(req.user!.id, project.owner_id))) {
       return reply.status(404).send({ error: 'Project not found' });
     }
 
@@ -348,6 +354,7 @@ export const projectRoutes: FastifyPluginAsync = async (app) => {
         a.user_id,
         a.can_session,
         a.can_terminal,
+        a.access_level,
         a.session_clients,
         a.granted_by,
         a.updated_at,
@@ -370,13 +377,15 @@ export const projectRoutes: FastifyPluginAsync = async (app) => {
       owner_id: project.owner_id,
     }));
 
-    return { access, clients: sessionClients() };
+    const users=db.prepare('SELECT id,username,display_name,role FROM users WHERE disabled=0 ORDER BY username').all();
+    return { access, clients: sessionClients(),users };
   });
 
   // Update/create a project's user grant
   app.put<{
     Params: { id: string; userId: string };
     Body: {
+      access_level?: SessionAccessLevel|null;
       can_session: boolean;
       can_terminal: boolean;
       session_clients: string[];
@@ -384,7 +393,7 @@ export const projectRoutes: FastifyPluginAsync = async (app) => {
   }>('/projects/:id/access/:userId', async (req, reply) => {
     const db = getDb();
     const project = findProjectById(db, req.params.id);
-    if (!project || (!userHasPermission(req.user!.id, 'project_access', 'write') && !canWriteProject(req.user!.id, project))) {
+    if (!project || (!userHasPermission(req.user!.id, 'project_access', 'write') && !isProjectManager(req.user!.id, project.owner_id))) {
       return reply.status(404).send({ error: 'Project not found' });
     }
 
@@ -403,17 +412,26 @@ export const projectRoutes: FastifyPluginAsync = async (app) => {
       || (body.can_session && body.session_clients.length === 0)) {
       return reply.status(400).send({ error: 'Session 必须选择至少一个有效客户端' });
     }
+    const level=body.access_level===undefined?(body.can_session||body.can_terminal?'write':null):body.access_level;
+    if(level!==null&&level!=='read'&&level!=='write'&&level!=='delete')return reply.code(400).send({error:'项目权限级别无效'});
+    if((level===null||level==='read')&&(body.can_session||body.can_terminal))return reply.code(400).send({error:'项目无权限或只读权限不能创建会话或终端'});
     setProjectToolAccess({
       projectId: req.params.id,
       userId: req.params.userId,
       canSession: body.can_session,
       canTerminal: body.can_terminal,
+      accessLevel:level,
       sessionClients: body.session_clients,
       grantedBy: req.user!.id,
     });
+    for(const row of db.prepare(`SELECT s.id FROM sessions s WHERE s.project_id=? AND
+      (s.created_by_user_id=? OR EXISTS(SELECT 1 FROM session_user_access a WHERE a.session_id=s.id AND a.user_id=?))`)
+      .all(req.params.id,req.params.userId,req.params.userId) as Array<{id:string}>)sessionAccessChanged(row.id);
     // The hidden-path list is fixed when a process starts, so grant changes
     // terminate this user's live sessions and take effect immediately.
     await stopUserSessions(req.params.userId);
+    insertEvent({type:'project.access.changed',project_id:req.params.id,
+      data:{targetUserId:req.params.userId,actorUserId:req.user!.id,action:'grant',level}});
 
     return {
       ok: true,
@@ -421,6 +439,7 @@ export const projectRoutes: FastifyPluginAsync = async (app) => {
         user_id: req.params.userId,
         can_session: body.can_session,
         can_terminal: body.can_terminal,
+        access_level:level,
         session_clients: body.can_session ? [...new Set(body.session_clients)] : [],
       },
     };
@@ -432,13 +451,18 @@ export const projectRoutes: FastifyPluginAsync = async (app) => {
   }>('/projects/:id/access/:userId', async (req, reply) => {
     const db = getDb();
     const project = findProjectById(db, req.params.id);
-    if (!project || (!userHasPermission(req.user!.id, 'project_access', 'write') && !canWriteProject(req.user!.id, project))) {
+    if (!project || (!userHasPermission(req.user!.id, 'project_access', 'write') && !isProjectManager(req.user!.id, project.owner_id))) {
       return reply.status(404).send({ error: 'Project not found' });
     }
 
     const removed = removeProjectUserAccess(req.params.id, req.params.userId);
     if (removed === 0) return reply.status(404).send({ error: 'Grant not found' });
+    for(const row of db.prepare(`SELECT s.id FROM sessions s WHERE s.project_id=? AND
+      (s.created_by_user_id=? OR EXISTS(SELECT 1 FROM session_user_access a WHERE a.session_id=s.id AND a.user_id=?))`)
+      .all(req.params.id,req.params.userId,req.params.userId) as Array<{id:string}>)sessionAccessChanged(row.id);
     await stopUserSessions(req.params.userId);
+    insertEvent({type:'project.access.changed',project_id:req.params.id,
+      data:{targetUserId:req.params.userId,actorUserId:req.user!.id,action:'revoke'}});
     return { ok: true };
   });
 

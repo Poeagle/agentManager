@@ -15,7 +15,7 @@ beforeEach(() => {
   vi.clearAllMocks(); grants = [];
   vi.mocked(api.projects.list).mockResolvedValue({ projects: [{ id: 'project-1', name: 'Project', path: '/workspace', description: null, session_prompt: null, openclaw_prompt: null, color: '', created_at: '' }] });
   vi.mocked(api.users.list).mockResolvedValue({ users: [{ id: 'member-1', username: 'member', display_name: 'Member', role: 'member' }] });
-  vi.mocked(api.projects.access).mockImplementation(async () => ({ access: grants, clients }));
+  vi.mocked(api.projects.access).mockImplementation(async () => ({ access: grants, clients, users:[{id:'member-1',username:'member',display_name:'Member',role:'member'}] }));
   vi.mocked(api.projects.setAccess).mockImplementation(async (_projectId, userId, access: ProjectToolPermissions) => {
     const row: ProjectUserAccess = { ...access, user_id: userId, username: 'member', display_name: 'Member', role: 'member' };
     grants = [row]; return { ok: true, access: row };
@@ -48,7 +48,7 @@ describe('project authorization with Session clients and Terminal', () => {
   });
 
   it('renders additional clients from the server catalog without additional tool columns', async () => {
-    vi.mocked(api.projects.access).mockResolvedValue({ access: [], clients: [...clients, { id: 'future-client', label: 'Future client' }] });
+    vi.mocked(api.projects.access).mockResolvedValue({ access: [], clients: [...clients, { id: 'future-client', label: 'Future client' }],users:[{id:'member-1',username:'member',display_name:'Member',role:'member'}] });
     const user = userEvent.setup(); render(<ProjectAccessAdmin />);
     await user.click(await screen.findByRole('button', { name: '配置 member 的 Session 客户端' }));
     expect(screen.getByRole('checkbox', { name: 'Future client' })).toBeEnabled();

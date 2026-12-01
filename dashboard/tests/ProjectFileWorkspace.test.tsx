@@ -22,7 +22,7 @@ vi.mock('../src/lib/api',async original=>{
     files:{...actual.api.files,list:vi.fn(),read:vi.fn(),write:vi.fn()},
   }};
 });
-const session={id:'current',project_id:'p',task:'Terminal',mode:'terminal',cli_type:'codex',status:'running',pid:1,started_at:null,completed_at:null,exit_code:null,created_at:'2026-10-30T00:00:00Z'} satisfies Session;
+const session={id:'current',project_id:'p',task:'Terminal',mode:'terminal',cli_type:'codex',status:'running',pid:1,started_at:null,completed_at:null,exit_code:null,created_at:'2026-10-30T00:00:00Z',my_access_level:'delete'} satisfies Session;
 let client:QueryClient;
 beforeEach(()=>{
   vi.clearAllMocks();localStorage.clear();lifecycle.mounts=0;lifecycle.unmounts=0;Element.prototype.scrollIntoView=vi.fn();
@@ -78,7 +78,7 @@ describe('file sidebar in the session workspace',()=>{
     const files=screen.getByLabelText('打开的文件标签'),sessions=screen.getByLabelText('会话标签');
     expect(sessions).not.toContainElement(files);expect(files).not.toContainElement(sessions);
     fireEvent.change(editor,{target:{value:'unsaved file draft'}});
-    fireEvent.click(within(sessions).getByRole('button',{name:/Terminal 1/}));
+    fireEvent.click(sessions.querySelector('.workspace-tab-button')!);
     expect(raw).toBeVisible();expect(raw).toHaveValue('unfinished command');expect(editor).not.toBeVisible();expect(tree).toBeVisible();
     fireEvent.click(treeToggle);expect(tree).not.toBeVisible();expect(files).not.toBeVisible();expect(raw).toBeVisible();
     fireEvent.click(treeToggle);expect(tree).toBeVisible();expect(files).toBeVisible();expect(raw).toHaveValue('unfinished command');
@@ -97,6 +97,6 @@ describe('file sidebar in the session workspace',()=>{
     fireEvent.click(screen.getByRole('button',{name:'Source Control',exact:true}));expect(raw).not.toBeVisible();
     fireEvent.click(screen.getByRole('button',{name:'打开关联文件'}));expect(await screen.findByLabelText('文件编辑')).toBeVisible();
     expect(screen.getByLabelText('会话标签')).toBeVisible();expect(screen.queryByText('Explorer 1')).not.toBeInTheDocument();
-    fireEvent.click(within(screen.getByLabelText('会话标签')).getByRole('button',{name:/Terminal 1/}));expect(raw).toBeVisible();expect(raw).toHaveValue('keep me');expect(lifecycle.mounts).toBe(1);
+    fireEvent.click(screen.getByLabelText('会话标签').querySelector('.workspace-tab-button')!);expect(raw).toBeVisible();expect(raw).toHaveValue('keep me');expect(lifecycle.mounts).toBe(1);
   });
 });

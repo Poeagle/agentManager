@@ -29,7 +29,7 @@ python3 scripts/platform_api.py list-tabs --include-ended
 
 ## 读取进展
 
-用 `agents` 的 `read` 读取状态和少量近期用户与 Agent 消息。目标可以是当前用户在任何有权访问的项目里创建的标签页。从 `list` 取得 `tab_id`，已知 ID 时直接读取。返回的节选用于了解当前工作，任务的验收结论仍由执行方回传。MCP 不可用时，对应接口为 `GET /tabs/{tab_id}`。
+用 `agents` 的 `read` 读取状态和少量近期用户与 Agent 消息。目标可以是当前用户在有权访问的项目里创建或获直授只读权限的标签页。从 `list` 取得 `tab_id`，已知 ID 时直接读取。直授写入和删除还分别受项目级别约束。返回的节选用于了解当前工作，任务的验收结论仍由执行方回传。MCP 不可用时，对应接口为 `GET /tabs/{tab_id}`。
 
 ```sh
 python3 scripts/platform_api.py read-tab -- "$target_tab_id"

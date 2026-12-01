@@ -1058,7 +1058,7 @@ describe('session observation and notification reliability', () => {
   it('suspends observation immediately after project access is revoked', async () => {
     configure();seedSession();const received=inbound();
     const task=trackTask(getConversation(received.conversation_id)!,'session-1','实现导出');
-    getDb().prepare('UPDATE project_user_access SET can_session=0,can_terminal=0,session_clients=? WHERE user_id=?').run('[]',member);
+    getDb().prepare('UPDATE project_user_access SET access_level=NULL,can_session=0,can_terminal=0,session_clients=? WHERE user_id=?').run('[]',member);
     const fetchMock=vi.fn();vi.stubGlobal('fetch',fetchMock);
     await worker.observe(task,readAiConfig());
     expect(fetchMock).not.toHaveBeenCalled();

@@ -2,7 +2,7 @@ import {getAgent} from '../services/agents/index.js';
 import type {FastifyPluginAsync} from 'fastify';
 import {insertEvent,getEvents} from '../services/event-store.js';
 import {getDb} from '../db/index.js';
-import {eventHookSecretMatches,isAdmin,userProjectIds,userCanUseSessionTool,userOwnsSession,} from '../auth.js';
+import {eventHookSecretMatches,isAdmin,userProjectIds,userCanUseSessionTool} from '../auth.js';
 import {config} from '../config.js';
 
 const HOOK_SECRET_HEADER = 'x-agentmanager-hook-secret';
@@ -197,11 +197,14 @@ export const eventRoutes: FastifyPluginAsync = async (app) => {
       limit: Math.max(1, Math.min(limit ? parseInt(limit, 10) || 100 : 100, 500)),
       since,
     });
-    // Project membership is not session ownership: members only receive events
-    // attached to sessions they created. Admins retain the project-wide view.
+    // A project member sees events only for tabs they can currently read.
     const result = isAdmin(req.user!.id)
       ? events
-      : events.filter((e: any) => e.session_id && userOwnsSession(req.user!.id, e.session_id));
+      : events.filter((e: any) => {
+        if(!e.session_id)return false;
+        const row=getDb().prepare('SELECT mode,cli_type FROM sessions WHERE id=?').get(e.session_id) as {mode:string|null;cli_type:string|null}|undefined;
+        return !!row&&userCanUseSessionTool(req.user!.id,e.session_id,normalizeCliType(row.cli_type),normalizeMode(row.mode));
+      });
     return { events: result };
   });
 };

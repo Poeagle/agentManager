@@ -25,7 +25,7 @@ import {RESIZE_MARKER} from '../services/session-manager.js';
 import {attachExistingSession} from '../services/session-attachment.js';
 import {getTracker,getOrCreateTracker} from '../services/session-state.js';
 import type {SessionState} from '../services/session-state.js';
-import {managedTabTransport,requestSessionUser,sessionCookieName,userCanUseSessionTool,isAdmin} from '../auth.js';
+import {managedTabTransport,requestSessionUser,sessionCookieName,userCanUseSessionTool,userCanAccessSession,userCanReadArchivedOwnedSession,watchSessionAccess,isAdmin} from '../auth.js';
 import {registerRequestConnection} from '../services/user-connections.js';
 import {requirePermission,userHasPermission} from '../services/rbac.js';
 import {getDb} from '../db/index.js';
@@ -136,9 +136,9 @@ export function getAgentApiContract() {
       security: 'Keep API Keys, passwords and cookies in a private credential store. API Key grants and the account’s current permissions are both checked for each request.',
     },
     authorization: {
-      platform: 'Platform functions use RBAC role grants. Agent API inspection requires agent_api read; execute/cancel and agent WebSocket connections require agent_api write. Project/tool permissions and session ownership are checked separately.',
-      projects: 'GET /api/projects returns only visible projects plus tool_access flags for the authenticated user.',
-      sessions: 'Members can create only permitted mode/CLI combinations and can control only their own sessions. Administrators can monitor and interact with permitted sessions, but DELETE /api/sessions/:id may kill only a session created by the logged-in user.',
+      platform: 'Platform functions use RBAC role grants. Agent API reads require agent_api read; mutations require agent_api write. Project, tab and Agent environment permissions are checked separately.',
+      projects: 'GET /api/projects returns visible projects plus tool_access. Project instance levels are read, write and delete. The project level caps any direct tab grant; session and terminal creation remain separate flags.',
+      sessions: 'A tab creator with project write access may also delete their own tab; project read access makes it read-only. A direct tab grant gives read, write or delete within the project ceiling. Unshared peer tabs remain private. Tab grants do not confer account control or project-wide access. Administrators can monitor and interact with permitted sessions, but DELETE /api/sessions/:id may kill only their own session.',
       scheduledTasks: 'Scheduled tasks, their run history, and existing-session targets are always restricted to the logged-in user.',
       promptEnhancer: 'Prompt enhancement can target only a tab created by the logged-in user. Its LLM configuration and API key require platform settings write permission and are never exposed by this API.',
       createSession: 'The project must already be registered. Supply project_id and its matching project_path; project_path alone is resolved only when it exactly matches a registered project. Codex Engine access is checked against the current user, including per-user overrides.',
@@ -151,7 +151,7 @@ export function getAgentApiContract() {
       'The display and execute response "output" fields contain clean rendered text — trust them.',
       'Use the state embedded in GET /api/sessions/:id/display (or GET /state) to check prompt type and choices before responding.',
       'The state "choices" array gives you exact option text for choice prompts — use it.',
-      'DELETE /api/sessions/:id can kill only a session created by the logged-in user, including for administrators.',
+      'DELETE /api/sessions/:id can kill a tab shared with write access; administrators may kill only their own sessions through this endpoint.',
       'Scheduled tasks can target only the logged-in user\'s open tabs or create a permitted new tab.',
       'Prompt enhancement operates only on a supplied draft and never reads native terminal input or another user\'s tab.',
     ],
@@ -236,14 +236,18 @@ export function getAgentApiContract() {
         category: 'Projects',
         method: 'PATCH',
         path: '/api/projects/:id',
-        description: 'Update project metadata. Project owner or administrator only.',
+        description: 'Update project metadata. Requires project write level.',
       },
       {
         category: 'Projects',
         method: 'DELETE',
         path: '/api/projects/:id',
-        description: 'Stop its active sessions and remove the project registration. Project owner or administrator only; session history is retained.',
+        description: 'Stop its active sessions and remove the project registration. Requires project delete level; session history is retained.',
       },
+      { category:'Projects',method:'GET',path:'/api/projects/:id/access',description:'List project user grants and available Agent clients. Project owner, administrator or project_access reader only.' },
+      { category:'Projects',method:'PUT',path:'/api/projects/:id/access/:userId',description:'Grant a user read, write or delete access to one project. Owner, administrator or project_access writer only. Read-only grants cannot create sessions or terminals.',
+        request:{access_level:{type:'read | write | delete | null',required:false},can_session:{type:'boolean',required:true},can_terminal:{type:'boolean',required:true},session_clients:{type:'string[]',required:true}} },
+      { category:'Projects',method:'DELETE',path:'/api/projects/:id/access/:userId',description:'Revoke one project grant. Owner, administrator or project_access writer only.' },
       {
         category: 'Sessions',
         method: 'GET',
@@ -253,7 +257,7 @@ export function getAgentApiContract() {
         request: {
           status: { type: 'string', required: false, description: 'Filter by session status.' },
           project_id: { type: 'string', required: false, description: 'Filter by project.' },
-          session_id: { type: 'string', required: false, description: 'Read at most one session owned by the caller. Intersects with status and project_id, and ignores the default recent-history limit.' },
+          session_id: { type: 'string', required: false, description: 'Read at most one accessible session, including a directly shared tab. Intersects with status and project_id, and ignores the default recent-history limit.' },
           view: { type: 'summary | full', required: false, default: 'full', description: 'Summary returns identity, stored status, and task metadata without reading native runtime or conversation previews.' },
         },
         response: { sessions: 'Session[]', view: 'Present as summary when requested.' },
@@ -263,10 +267,13 @@ export function getAgentApiContract() {
         category: 'Sessions',
         method: 'GET',
         path: '/api/sessions/:id',
-        description: 'Read one session visible to the authenticated user. agent.sessionHost describes the effective host for this session. Optional record_deletion reports pending or failed dashboard deletion. Optional agent_account_label and stop_reason=memory_pressure follow the same rules as the session list.',
+        description: 'Read one owned or directly shared session. my_access_level reports the effective tab level; can_manage_access is true for the owner or administrator. agent.sessionHost describes the effective host. Optional record_deletion, agent_account_label and stop_reason follow session list rules.',
         response: { session: 'Session' },
         errors: { 404: 'Session not found or not visible' },
       },
+      {category:'Sessions',method:'GET',path:'/api/sessions/:id/access',description:'List direct tab grants, effective levels, grantors and eligible project members. Only the tab creator or administrator may manage sharing.'},
+      {category:'Sessions',method:'PUT',path:'/api/sessions/:id/access/:userId',description:'Share one tab with an eligible project member at read, write or delete level. Requires the creator or administrator with tab write access. Project permission caps the effective level.',request:{level:{type:'read | write | delete',required:true}}},
+      {category:'Sessions',method:'DELETE',path:'/api/sessions/:id/access/:userId',description:'Revoke one direct tab grant. Requires the creator or administrator with tab write access. Active tab sockets close when access is lost.'},
       {
         category: 'Sessions', method: 'GET', path: '/api/sessions/:id/controls',
         description: 'Read the accessible session model, runtime controls and available models. Optional ?refresh=true refreshes native data. Model metadata can include release_date, context_window, official_context_window, input_modalities, reference_credits, official api_pricing and separately available provider_pricing. A manually configured provider_multiplier applies to the official tariff fallback.',
@@ -275,7 +282,7 @@ export function getAgentApiContract() {
       },
       {
         category: 'Sessions', method: 'PUT', path: '/api/sessions/:id/controls',
-        description: 'Update model parameters for an owned, authorized session using its current account or Provider engine catalog. An account catalog can advertise a Provider without a separately configured engine. Send a full preference, JSON null to clear a pending preference, or a partial execution object with both expected identities to change subsequent model requests in place. An unloaded supported session can save a preference for recovery.',
+        description: 'Update model parameters for a session with tab write access using its current account or Provider engine catalog. An account catalog can advertise a Provider without a separately configured engine. Send a full preference, JSON null to clear a pending preference, or a partial execution object with both expected identities to change subsequent model requests in place. An unloaded supported session can save a preference for recovery.',
         request: { model: {type:'string',required:false,description:'Required with effort for a full preference.'}, effort: {type:'string',required:false,description:'Required with model for a full preference.'}, provider: {type:'string',required:false}, service_tier: {type:'string',required:false},
           execution: {type:'object',required:false,description:'Partial edit with model_id, reasoning_effort and/or service_tier.'},
           expected_native_id:{type:'string',required:false,description:'Required with execution.'},
@@ -348,10 +355,10 @@ export function getAgentApiContract() {
         category: 'Sessions',
         method: 'DELETE',
         path: '/api/sessions/:id',
-        description: 'Kill a running session. This is creator-only: even an administrator cannot kill another user\'s session through this endpoint. Pass close_tab=true in the query to close the tab and keep its history. Closing requires pausing every enabled scheduled task targeting the tab.',
+        description: 'Kill a running session with effective tab write access. Administrators cannot kill another user\'s session through this endpoint. Pass close_tab=true in the query to close the tab and keep its history. Closing requires pausing every enabled scheduled task targeting the tab.',
         keywords: ['关闭标签页', '定时任务阻止删除', '删除标签页之前停用定时任务'],
         response: { ok: 'true' },
-        errors: { 400: 'Invalid close_tab value', 404: 'Session is not owned by the logged-in user or is not running',
+        errors: { 400: 'Invalid close_tab value', 404: 'Session is not writable by the logged-in user or is not running',
           409: 'scheduled_tasks_enabled: Pause all enabled tasks targeting the tab before closing it.' },
       },
       {
@@ -436,7 +443,7 @@ export function getAgentApiContract() {
         category: 'Session control',
         method: 'POST',
         path: '/api/sessions/:id/input',
-        description: 'Submit a follow-up immediately, including while busy or another execute request is waiting. Terminal sessions support bracketed paste plus Enter. Managed sessions use the native conversation source. Does not cancel the current operation, reset output, or wait for an agent reply. Session ownership and project write access are required. Direct input to child Agent tabs is rejected with 403; use an authorized Agent Docs handoff. On a confirmed Codex subscription exhaustion, conversation input may be briefly compacted and delivered on an authorized alternate account in the same tab. Successful switches return guard_action=brief and the resulting native_id.',
+        description: 'Submit a follow-up immediately, including while busy or another execute request is waiting. Terminal sessions support bracketed paste plus Enter. Managed sessions use the native conversation source. Does not cancel the current operation, reset output, or wait for an agent reply. Tab write access and project write access are required. Direct input to child Agent tabs is rejected with 403; use an authorized Agent Docs handoff. On a confirmed Codex subscription exhaustion, conversation input may be briefly compacted and delivered on an authorized alternate account in the same tab. Successful switches return guard_action=brief and the resulting native_id.',
         request: {
           input: {type:'string',required:true,description:'Text, at most 64 KiB; may be empty when attachments are present.'},
           after_current_turn: {type:'boolean',required:false,description:'Use true with conversation source to dispatch through the native queue without falling back to terminal text. A busy target without queue capacity rejects the input.'},
@@ -729,16 +736,16 @@ export function getAgentApiContract() {
           task:{type:'object',required:false,description:'Create requires name, prompt, schedule_kind, schedule_value and timezone. Update supplies changed scheduled-task fields.'}},
         response:{request_id:'Use the same ID for retries and operation lookup',state:'pending or settled',result:'Save or run receipt, including queued, skipped, failed, stopped or unknown status when applicable.'},
         errors:{400:'Invalid request or tab target',403:'Tab is read-only',404:'Unknown or inaccessible task or project',409:'Request ID reused with different arguments'}},
-      {category:'Agent Docs',method:'GET',path:'/api/agent-docs/tabs',keywords:['列出协作标签页', '查找直属子标签', '查找子 Agent', '跨项目查找标签页'],description:'List the owner’s Agent tabs in accessible projects, including project_id, project_name, parent_tab_id, can_delete and can_queue_follow_up. Filter by project_id, page with next_cursor, or use children=true for direct children in the source project with optional cleanup_review evidence. Use include_ended=true for ended tabs.'},
+      {category:'Agent Docs',method:'GET',path:'/api/agent-docs/tabs',keywords:['列出协作标签页', '查找直属子标签', '查找子 Agent', '跨项目查找标签页'],description:'List owned or directly shared Agent tabs in accessible projects, including project_id, project_name, parent_tab_id, can_delete and can_queue_follow_up. Filter by project_id, page with next_cursor, or use children=true for direct children in the source project with optional cleanup_review evidence. Use include_ended=true for ended tabs.'},
       {category:'Agent Docs',method:'GET',path:'/api/agent-docs/tabs/:id',keywords:['查看子标签进展', '标签页状态', '查看 Agent 进度', '查看其他项目标签页在做什么', '跨项目读取标签页进展'],
-        description:'Read parent_tab_id, state and up to four recent public conversation entries for a tab owned by the current user in any project they can access. Use the tab_id from the tabs list. Access to the target project, session and Agent account is checked when reading.',
+        description:'Read parent_tab_id, state and up to four recent public conversation entries for an owned or directly shared tab in an accessible project. Use the tab_id from the tabs list. Project, tab and Agent environment access are checked when reading.',
         errors:{404:'The tab is missing or outside the current user’s access.'}},
       {category:'Agent Docs',method:'GET',path:'/api/agent-docs/tabs/:id/controls',description:'Read the current execution, pending selection, supported fields and model choices for the authorized target tab’s current binding. can_update reflects ownership, write access and editable controls.'},
-      {category:'Agent Docs',method:'POST',path:'/api/agent-docs/tabs/:id/controls',keywords:['调整直属子标签推理强度', '切换子标签模型', '修改推理强度 Fast', '修改当前标签页模型', '修改自己标签页模型'],description:'Update an owned, authorized tab in place using its bound account or Provider engine catalog. The current model request continues. Result status is applied, saved for recovery, submitted pending confirmation, unsupported, rejected or unknown.',
+      {category:'Agent Docs',method:'POST',path:'/api/agent-docs/tabs/:id/controls',keywords:['调整直属子标签推理强度', '切换子标签模型', '修改推理强度 Fast', '修改当前标签页模型', '修改自己标签页模型'],description:'Update an authorized tab with effective write access in place using its bound account or Provider engine catalog. The current model request continues. Result status is applied, saved for recovery, submitted pending confirmation, unsupported, rejected or unknown.',
         request:{request_id:{type:'string',required:true},execution:{type:'object',required:true,description:'At least one of model_id, reasoning_effort or service_tier. Use model and tier IDs returned by GET; default resets the speed tier.'}}},
-      {category:'Agent Docs',method:'GET',path:'/api/agent-docs/tabs/:id/environments',keywords:['列出可切换的 Codex 账号', '查询目标账号模型'],description:'List visible Codex environments for an owned, accessible tab, its current binding and native ID. Optional environment_id returns the background model snapshot for a controllable target. can_switch reports write eligibility. The switch checks whether the native conversation is idle.',
+      {category:'Agent Docs',method:'GET',path:'/api/agent-docs/tabs/:id/environments',keywords:['列出可切换的 Codex 账号', '查询目标账号模型'],description:'List visible Codex environments for an accessible tab, its current binding and native ID. Optional environment_id returns the background model snapshot for a controllable target. can_switch reports write eligibility. The switch checks whether the native conversation is idle.',
         response:{tab_id:'Tab ID',current:'Current environment ID',native_id:'Current native conversation ID or null',can_switch:'Write eligibility',environments:'id, name, kind, enabled and can_control',models:'AgentModel[] when environment_id is supplied',state:'Snapshot state when a target is supplied',default_model:'Configured target default or null',checked_at:'Last successful collection time or null'}},
-      {category:'Agent Docs',method:'POST',path:'/api/agent-docs/tabs/:id/environments',keywords:['切换 Codex 账号', '批量切换标签页账号', '更换 Codex 账户', 'switch codex account'],description:'Switch an owned, authorized idle Codex tab using the existing history-preserving transfer. Running conversations and stale native identities are rejected. Check the operation receipt before retrying.',
+      {category:'Agent Docs',method:'POST',path:'/api/agent-docs/tabs/:id/environments',keywords:['切换 Codex 账号', '批量切换标签页账号', '更换 Codex 账户', 'switch codex account'],description:'Switch an authorized idle Codex tab with effective write access using the existing history-preserving transfer. Running conversations and stale native identities are rejected. Check the operation receipt before retrying.',
         request:{request_id:{type:'string',required:true},environment_id:{type:'string',required:true},expected_native_id:{type:'string',required:true},model:{type:'string',required:true},effort:{type:'string',required:true},provider:{type:'string',required:false}},
         response:{request_id:'Operation ID',state:'pending or settled',result:'applied, unchanged, rejected or unknown. Applied includes the environment_id and native_id.'}},
       {category:'Agent Docs',method:'POST',path:'/api/agent-docs/invoke',keywords:['按目录调用平台接口', '执行平台 API'],description:'Call a published JSON endpoint marked invoke=true as the tab’s platform user. The actual dashboard handler checks permissions and resources. Reads return data. Writes require request_id for an operation receipt. The API catalog reports transport and parameter guidance for other endpoints.',
@@ -888,7 +895,13 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
     }
   });
   app.addHook('preHandler', async (req, reply) => {
-    requirePermission(req, reply, 'agent_api', req.method === 'GET' && !req.routeOptions.url?.endsWith('/agent') ? 'read' : 'write');
+    const required=req.method === 'GET' && !req.routeOptions.url?.endsWith('/agent') ? 'read' : 'write';
+    if(!requirePermission(req, reply, 'agent_api', required))return;
+    const id=(req.params as {id?:unknown}|undefined)?.id;
+    if(typeof id==='string'&&req.routeOptions.url?.includes('/sessions/:id')&&getSession(id)&&!userCanAccessSession(req.user!.id,id,required)){
+      const visible=userCanAccessSession(req.user!.id,id,'read');
+      reply.code(visible?403:404).send({error:visible?'标签页权限不足':'Session not found',...visible?{required}:{}});
+    }
   });
   app.get('/agent/capabilities', async () => ({...getAgentApiContract(),agents:agentDescriptors()}));
   app.get('/agent/providers',async()=>({agents:agentDescriptors()}));
@@ -1103,12 +1116,12 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
     const session=getSession(req.params.id);
     if(!session||!canAccessAgentSession(req.user!.id,session.id))return reply.code(404).send({error:'Session not found'});
     const adapter=agentForSession(session),context=sessionAgentContext(session);if(!context.nativeId)return reply.code(409).send({error:'当前会话尚未绑定原生会话'});
-    const shared=session.agent_environment_id?canControlEnvironment(session.agent_environment_id,req.user!.id,adapter.descriptor.id):req.user!.role==='admin'&&(!session.created_by_user_id||isAdmin(session.created_by_user_id));
+    const shared=userCanAccessSession(req.user!.id,session.id,'write');
     if(req.query.refresh!==undefined&&req.query.refresh!=='true')return reply.code(400).send({error:'Invalid refresh flag'});
     const data=await adapter.controls.read({...context,actorUserId:req.user!.id,sharedAccess:shared,force:req.query.refresh==='true'});
     let pending=readModelPreference(req.user!.id,session.id);const submittedAt=modelPreferenceSubmittedAt(req.user!.id,session.id);
     if(pending&&adapter.controls.confirmed?.(context,pending,data,submittedAt||'')){saveModelPreference(req.user!.id,session.id,null);pending=null;}
-    const owned=!session.created_by_user_id||session.created_by_user_id===req.user!.id;
+    const owned=userCanAccessSession(req.user!.id,session.id,'write');
     return reply.header('Cache-Control','private, no-store').send({...data,agent:adapter.descriptor,can_edit_features:Object.fromEntries(Object.entries(adapter.descriptor.capabilities).map(([feature,supported])=>[feature,supported&&shared&&owned&&(['model','effort','newConversation'].includes(feature)?data.models.length>0&&(data.supports_model_recovery||data.loaded):data.loaded)&&userHasPermission(req.user!.id,'agent_api','write')])),pending,pending_status:pending?(submittedAt?'submitted':'saved'):null,
       can_edit:adapter.descriptor.capabilities.model&&shared&&owned&&data.models.length>0&&(data.supports_model_recovery||data.loaded)&&userHasPermission(req.user!.id,'agent_api','write')});
   });
@@ -1117,9 +1130,7 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
     if(!session||!canAccessAgentSession(userId,id))return reply.code(404).send({error:'Session not found'});
     if(!requirePermission(req,reply,'agent_api','write'))return;
     const adapter=agentForSession(session),context=sessionAgentContext(session,{actorUserId:userId,sharedAccess:true});
-    const canControl=(target:typeof session)=>(target.agent_environment_id
-      ?canControlEnvironment(target.agent_environment_id,userId,adapter.descriptor.id):req.user!.role==='admin')
-      &&(!target.created_by_user_id||target.created_by_user_id===userId);
+    const canControl=(target:typeof session)=>userCanAccessSession(userId,target.id,'write');
     if(!canControl(session))return reply.code(403).send({error:'只能修改自己的会话设置'});
     if(!context.nativeId)return reply.code(409).send({error:'当前会话不可修改，请先恢复会话'});
     const isPatch=!!req.body&&typeof req.body==='object'&&'execution' in req.body;
@@ -1173,7 +1184,7 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
   app.delete<{Params:{id:string;client:string}}>('/sessions/:id/queue/:client',async(req,reply)=>{
     const session=getSession(req.params.id);
     if(!session||!canAccessAgentSession(req.user!.id,session.id))return reply.code(404).send({error:'Session not found'});
-    if(session.created_by_user_id&&session.created_by_user_id!==req.user!.id)return reply.code(403).send({error:'只能取消自己会话的排队输入'});
+    if(!userCanAccessSession(req.user!.id,session.id,'write'))return reply.code(403).send({error:'无权取消排队输入'});
     const adapter=agentForSession(session),context=sessionAgentContext(session);
     if(!context.nativeId||!adapter.descriptor.capabilities.cancelQueuedInput||!adapter.input.cancelQueued)return reply.code(409).send({error:'此 Agent 不支持取消排队输入'});
     if(!req.params.client||req.params.client.length>200)return reply.code(400).send({error:'Invalid queued input identity'});
@@ -1364,7 +1375,7 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
 
   app.post<{Params:{id:string}}>('/sessions/:id/streaming/enable',async(req,reply)=>{
     const session=getSession(req.params.id);
-    if(!session||session.created_by_user_id!==req.user!.id||!canAccessAgentSession(req.user!.id,session.id))return reply.code(404).send({error:'Session not found'});
+    if(!session||!userCanAccessSession(req.user!.id,session.id,'write')||!canAccessAgentSession(req.user!.id,session.id))return reply.code(404).send({error:'Session not found'});
     if(!requirePermission(req,reply,'agent_api','write'))return reply;
     if(!await agentForSession(session).stream.enable?.(sessionAgentContext(session)))return reply.code(409).send({error:'此会话暂不支持接入实时输出'});
     return {ok:true,scheduled:true};
@@ -1477,7 +1488,7 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
 
   app.post<{Params:{id:string};Body:{turn_id?:unknown;expected_native_id?:unknown}}>('/sessions/:id/conversation/stop',async(req,reply)=>{
     const session=getSession(req.params.id);
-    if(!session||session.created_by_user_id!==req.user!.id||!canAccessAgentSession(req.user!.id,session.id))return reply.code(404).send({error:'Session not found'});
+    if(!session||!userCanAccessSession(req.user!.id,session.id,'write')||!canAccessAgentSession(req.user!.id,session.id))return reply.code(404).send({error:'Session not found'});
     if(!['running','detached'].includes(session.status))return reply.code(409).send({error:'会话当前未运行'});
     const turnId=req.body?.turn_id;
     if(typeof turnId!=='string'||!turnId.trim()||turnId.length>512||/[\x00-\x1f\x7f]/.test(turnId))return reply.code(400).send({error:'Invalid turn_id'});
@@ -1514,6 +1525,7 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
     const id=req.params.id;
     if(!req.user || !canAccessAgentSession(req.user.id,id)) {socket.close(1008,'Session not found');return;}
     if(!registerRequestConnection(req,socket)) return;
+    const stopAccessWatch=watchSessionAccess(id,req.user.id,'read',()=>socket.close(1008,'Session access changed'));socket.once('close',stopAccessWatch);
     const stopEnvironmentWatch=watchSessionEnvironment(id,req.user.id,()=>socket.close(1008,'Codex environment access changed'));socket.once('close',stopEnvironmentWatch);
     const session=getSession(id);
     if(!session||!nativeConversationId(session)||!agentForSession(session).descriptor.capabilities.stream) {
@@ -1579,7 +1591,7 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
       let error:string|undefined;
       try {
         const authorize=()=>{
-          if(requestSessionUser(req)?.id!==req.user!.id||!canAccessAgentSession(req.user!.id,id)||!userHasPermission(req.user!.id,'agent_api','write'))throw new Error('当前账号没有处理该会话交互的权限');
+          if(requestSessionUser(req)?.id!==req.user!.id||!userCanAccessSession(req.user!.id,id,'write')||!canAccessAgentSession(req.user!.id,id))throw new Error('当前账号没有处理该会话交互的权限');
           if(getSession(id)?.parent_session_id)throw new Error(CHILD_AGENT_INPUT_ERROR);
         };
         authorize();let answer=frame.answer;
@@ -1680,7 +1692,7 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
 
   app.get<{Params:{id:string};Querystring:{after?:string;before?:string;limit?:string;include_context?:string}}>('/sessions/:id/conversation',async(req,reply)=>{
     const id=req.params.id;
-    if(!canAccessAgentSession(req.user!.id,id)) return reply.code(404).send({error:'Session not found'});
+    if(!canAccessAgentSession(req.user!.id,id)&&!userCanReadArchivedOwnedSession(req.user!.id,id)) return reply.code(404).send({error:'Session not found'});
     if(req.query.after && req.query.before) return reply.code(400).send({error:'只能选择一种分页方向'});
     if([req.query.after,req.query.before].some(cursor=>cursor && !/^[a-f0-9]{32}$/.test(cursor))) return reply.code(400).send({error:'分页标识无效'});
     const session=getSession(id);
@@ -1766,7 +1778,7 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
   }>('/sessions/:id/display', async (req, reply) => {
     const { id } = req.params;
 
-    if (!canAccessAgentSession(req.user!.id, id)) {
+    if (!canAccessAgentSession(req.user!.id, id) && !userCanReadArchivedOwnedSession(req.user!.id,id)) {
       return reply.status(404).send({ error: 'Session not found' });
     }
     const session = getSession(id);

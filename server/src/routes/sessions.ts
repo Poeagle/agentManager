@@ -13,7 +13,7 @@ import * as sessionManager from '../services/session-manager.js';
 import {RESIZE_MARKER,registerPendingSpawn} from '../services/session-manager.js';
 import {getTracker} from '../services/session-state.js';
 import {getDb} from '../db/index.js';
-import {getUserTabUsage,isAdmin,userCanUseSessionTool,userCanUseToolForProject,userOwnsProject,userOwnsProjectPath,userProjectIds,hashApiKey} from '../auth.js';
+import {getUserTabUsage,isAdmin,userCanUseSessionTool,userCanAccessSession,sessionAccessLevel,sessionAccessChanged,userHasProjectLevel,userCanUseToolForProject,userOwnsProject,userOwnsProjectPath,userProjectIds,hashApiKey,type SessionAccessLevel} from '../auth.js';
 import {listClaudeSessions,deleteClaudeSession} from '../services/claude-history.js';
 import {beginSessionAction,flushSessionFactsBeforeDelete} from '../services/session-statistics.js';
 import {NATIVE_SESSION_ID_RE} from '../services/agents/native-identifiers.js';
@@ -32,7 +32,7 @@ import {watchSessionRuntime,stopSessionRuntimeWatches} from '../services/session
 import {createSessionRecordDeletionWorker,sessionRecordDeletionState} from '../services/session-record-deletion.js';
 import {hasEnabledScheduledTasks, removeSessionTabs, rememberNewTabName, scheduledTabCloseConflict} from '../services/session-tabs.js';
 import {agentDocsParent} from '../services/agent-docs.js';
-import {broadcastEphemeral} from '../services/event-store.js';
+import {broadcastEphemeral,insertEvent} from '../services/event-store.js';
 import {requirePermission,userHasPermission} from '../services/rbac.js';
 import {attachExistingSession} from '../services/session-attachment.js';
 import {BinaryUploadError,binaryUploadLength,binaryUploadParser,saveBinaryUpload} from '../services/file-upload.js';
@@ -73,10 +73,7 @@ function canAccessSessionByRow(userId: string, row: {
   cli_type?: string | null;
   created_by_user_id: string | null;
 }): boolean {
-  if (isAdmin(userId)) return true;
-  if (row.created_by_user_id !== userId) return false;
-  if (!row.project_id) return true;
-  return userCanUseToolForProject(userId, row.project_id, normalizeMode(row.mode), normalizeCliType(row.cli_type));
+  return userCanAccessSession(userId,row.id);
 }
 
 function canAccessSessionById(userId: string, sessionId: string, mode: 'session' | 'terminal', cliType: string): boolean {
@@ -105,6 +102,16 @@ function memoryPausedSessions(sessions: Pick<sessionManager.Session, 'id' | 'sta
 }
 
 export const sessionRoutes: FastifyPluginAsync = async (app) => {
+  app.addHook('preHandler', async (req,reply) => {
+    if(!requirePermission(req,reply,'agent_api',req.method==='GET'?'read':'write'))return;
+    const id=(req.params as {id?:unknown}|undefined)?.id;
+    if(typeof id!=='string'||!req.routeOptions.url?.includes('/sessions/:id'))return;
+    const required:SessionAccessLevel=req.method==='GET'?'read':req.method==='DELETE'&&req.routeOptions.url.endsWith('/record')?'delete':'write';
+    if(sessionManager.getSession(id)&&!userCanAccessSession(req.user!.id,id,required)){
+      const visible=userCanAccessSession(req.user!.id,id,'read');
+      reply.code(visible?403:404).send({error:visible?'标签页权限不足':'Session not found',...visible?{required}:{}});
+    }
+  });
   app.addContentTypeParser('application/octet-stream', binaryUploadParser);
   const deletions = createSessionRecordDeletionWorker(
     id => sessionManager.purgeSessionRecord(id, {background:true}),
@@ -163,13 +170,17 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
     }
     const one = sessionId ? sessionManager.getSession(sessionId) : null;
     const all = sessionId
-      ? one && one.created_by_user_id === req.user!.id && (!status || one.status === status) &&
+      ? one && userCanAccessSession(req.user!.id,one.id) && (!status || one.status === status) &&
         (!projectId || one.project_id === projectId) ? [one] : []
-      : sessionManager.listSessionsForUser(req.user!.id, status, projectId);
+      : [...sessionManager.listSessionsForUser(req.user!.id, status, projectId),
+        ...getDb().prepare(`SELECT s.* FROM sessions s JOIN session_user_access a ON a.session_id=s.id
+          WHERE a.user_id=? AND s.created_by_user_id IS NOT ? AND (? IS NULL OR s.status=?) AND (? IS NULL OR s.project_id=?)
+          ORDER BY s.created_at DESC LIMIT 100`).all(req.user!.id,req.user!.id,status??null,status??null,projectId??null,projectId??null) as sessionManager.Session[]];
     const owned = userProjectIds(req.user!.id);
     const visible = all
       .filter((s: any) => !s.project_id || owned.has(s.project_id))
-      .filter((s: any) => canAccessSessionByRow(req.user!.id, s)&&canUseSessionEnvironment(s,req.user!.id));
+      .filter((s: any) => canAccessSessionByRow(req.user!.id, s)&&
+        (canUseSessionEnvironment(s,req.user!.id)||s.created_by_user_id===req.user!.id&&['completed','failed','cancelled'].includes(s.status)));
     const outputActivity = new Map<string, string>();
     if (visible.length > 0) {
       // The (session_id, seq) index can seek directly to the newest chunk per
@@ -199,7 +210,7 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
           ? new Date(st.lastActivity).toISOString()
           : sqliteUtcToIso(outputActivity.get(s.id) ?? s.updated_at ?? s.completed_at ?? s.started_at ?? s.created_at);
         const record = {
-          ...s,
+          ...s,my_access_level:sessionAccessLevel(req.user!.id,s.id),can_manage_access:canManageTabAccess(req.user!.id,s),
           ...present(s),...presentAgentSession(s),...account(s),
           ...(deletion ? {record_deletion:deletion} : {}),
           ...(paused.has(s.id) ? {stop_reason:'memory_pressure'} : {}),
@@ -264,6 +275,49 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
   });
 
   // Get single session
+  const canManageTabAccess=(userId:string,session:NonNullable<ReturnType<typeof sessionManager.getSession>>)=>
+    session.created_by_user_id===userId||isAdmin(userId);
+  app.get<{Params:{id:string}}>('/sessions/:id/access',async(req,reply)=>{
+    const session=sessionManager.getSession(req.params.id);
+    if(!session||!canManageTabAccess(req.user!.id,session))return reply.code(404).send({error:'Session not found'});
+    const grants=(getDb().prepare(`SELECT a.user_id,u.username,u.display_name,a.level,a.granted_by,a.created_at,a.updated_at
+      FROM session_user_access a JOIN users u ON u.id=a.user_id WHERE a.session_id=? ORDER BY u.username`).all(session.id) as
+      Array<{user_id:string;username:string;display_name:string;level:SessionAccessLevel;granted_by:string;created_at:string;updated_at:string}>)
+      .map(grant=>({...grant,effective_level:userCanAccessSession(grant.user_id,session.id,'read')&&canUseSessionEnvironment(session,grant.user_id)
+        ? sessionAccessLevel(grant.user_id,session.id):null}));
+    const users=(getDb().prepare('SELECT id,username,display_name FROM users WHERE disabled=0 ORDER BY username').all() as
+      Array<{id:string;username:string;display_name:string}>).filter(user=>user.id!==session.created_by_user_id&&
+      (!session.project_id||userHasProjectLevel(user.id,session.project_id,'read'))&&
+      canUseSessionEnvironment(session,user.id));
+    return {grants,users};
+  });
+  app.put<{Params:{id:string;userId:string};Body:{level?:unknown}}>('/sessions/:id/access/:userId',async(req,reply)=>{
+    const session=sessionManager.getSession(req.params.id);
+    if(!session||!canManageTabAccess(req.user!.id,session))return reply.code(404).send({error:'Session not found'});
+    if(!session.project_id)return reply.code(409).send({error:'只有项目内的标签页可以分享'});
+    const level=req.body?.level;
+    if(level!=='read'&&level!=='write'&&level!=='delete')return reply.code(400).send({error:'标签页授权级别无效'});
+    const target=getDb().prepare('SELECT id,disabled FROM users WHERE id=?').get(req.params.userId) as {id:string;disabled:number}|undefined;
+    if(!target||target.disabled||target.id===session.created_by_user_id)return reply.code(400).send({error:'目标用户无效'});
+    if(session.project_id&&!userHasProjectLevel(target.id,session.project_id,'read'))
+      return reply.code(403).send({error:'目标用户尚无项目访问权限'});
+    if(!canUseSessionEnvironment(session,target.id))return reply.code(403).send({error:'目标用户尚无 Agent 环境使用权限'});
+    getDb().prepare(`INSERT INTO session_user_access(session_id,user_id,level,granted_by) VALUES(?,?,?,?)
+      ON CONFLICT(session_id,user_id) DO UPDATE SET level=excluded.level,granted_by=excluded.granted_by,updated_at=datetime('now')`)
+      .run(session.id,target.id,level,req.user!.id);
+    sessionAccessChanged(session.id);
+    insertEvent({type:'session.access.changed',session_id:session.id,project_id:session.project_id??undefined,
+      data:{targetUserId:target.id,actorUserId:req.user!.id,action:'grant',level}});
+    return {ok:true};
+  });
+  app.delete<{Params:{id:string;userId:string}}>('/sessions/:id/access/:userId',async(req,reply)=>{
+    const session=sessionManager.getSession(req.params.id);
+    if(!session||!canManageTabAccess(req.user!.id,session))return reply.code(404).send({error:'Session not found'});
+    const changed=getDb().prepare('DELETE FROM session_user_access WHERE session_id=? AND user_id=?').run(session.id,req.params.userId).changes;
+    if(changed){sessionAccessChanged(session.id);insertEvent({type:'session.access.changed',session_id:session.id,project_id:session.project_id??undefined,
+      data:{targetUserId:req.params.userId,actorUserId:req.user!.id,action:'revoke'}});}
+    return {ok:true};
+  });
   app.get<{
     Params: { id: string };
   }>('/sessions/:id', async (req, reply) => {
@@ -272,7 +326,7 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
     const deletion = sessionRecordDeletionState(session.id);
     const account = canUseSessionEnvironment(session, req.user!.id) ? sessionAccountLabels()(session) : {};
     const paused = memoryPausedSessions([session]).has(session.id);
-    return { session: {...session, ...sessionPresenter(req.user!.id)(session), ...account,
+    return { session: {...session,my_access_level:sessionAccessLevel(req.user!.id,session.id),can_manage_access:canManageTabAccess(req.user!.id,session), ...sessionPresenter(req.user!.id)(session), ...account,
       ...(deletion ? {record_deletion:deletion} : {}), ...(paused ? {stop_reason:'memory_pressure'} : {})} };
   });
 
@@ -404,7 +458,7 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
 
   app.post<{Params:{id:string};Body?:{when_idle?:boolean}}>('/sessions/:id/reload',async(req,reply)=>{
     const session=sessionManager.getSession(req.params.id);
-    if(!session||session.created_by_user_id!==req.user!.id||!canAccessSessionByRow(req.user!.id,session))return reply.code(404).send({error:'Session not found'});
+    if(!session||!userCanAccessSession(req.user!.id,session.id,'write')||!canAccessSessionByRow(req.user!.id,session))return reply.code(404).send({error:'Session not found'});
     if(!requirePermission(req,reply,'agent_api','write'))return reply;
     if(req.body?.when_idle===true){const token=req.apiKeyGrants?/^Bearer (\S+)$/.exec(req.headers.authorization||'')?.[1]:undefined;if(!reloadWhenIdle(session,req.user!.id,token?hashApiKey(token):null))return reply.code(409).send({error:'无法安排空闲后恢复'});return reply.code(202).send({ok:true,scheduled:true});}
     deferredReloads.get(session.id)?.();
@@ -437,7 +491,7 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
     const session = sessionManager.getSession(id);
     // Match the personal session list and close endpoint: monitoring access
     // does not grant permission to delete another user's conversation.
-    if (!session || session.created_by_user_id !== req.user!.id || !canAccessSessionByRow(req.user!.id, session)) {
+    if (!session || !userCanAccessSession(req.user!.id,session.id,'delete') || !canAccessSessionByRow(req.user!.id, session)) {
       return reply.status(404).send({ error: 'Session not found' });
     }
     if(req.query.stop!==undefined&&!['true','false'].includes(req.query.stop))return reply.status(400).send({error:'stop must be true or false'});
@@ -762,7 +816,8 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
     // Viewing and terminating are separate permissions. Administrators may
     // inspect another user's session for monitoring, but closing a tab must
     // never stop a process owned by that other user.
-    if (!session || session.created_by_user_id !== req.user!.id) {
+    if (!session || isAdmin(req.user!.id) && session.created_by_user_id !== req.user!.id ||
+      !userCanAccessSession(req.user!.id,id,'write')) {
       return reply.status(404).send({ error: 'Session not found' });
     }
     if (req.query.close_tab !== undefined && !['true', 'false'].includes(req.query.close_tab)) {

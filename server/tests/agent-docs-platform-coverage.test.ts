@@ -150,6 +150,28 @@ it('discovers and reads a large project log by line under the current tab identi
   }
 });
 
+it('lists a directly shared tab for the current tab user and removes it on revoke', async () => {
+  setProjectToolAccess({projectId:'fixture',userId:other.id,canSession:true,canTerminal:false,
+    sessionClients:['claude'],grantedBy:member.id});
+  getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id,claude_session_id) VALUES('shared-tab','fixture','Shared','running','session','claude',?,'11111111-1111-4111-8111-111111111111')").run(other.id);
+  const ownerCookie='agentmanager_session='+createSession(other.id);
+  expect((await app.inject({method:'PUT',url:`/api/sessions/shared-tab/access/${member.id}`,
+    headers:{cookie:ownerCookie},payload:{level:'read'}})).statusCode).toBe(200);
+  const headers={authorization:'Bearer '+memberToken};
+  const list=await app.inject({url:'/api/agent-docs/tabs',headers});
+  expect(list.statusCode).toBe(200);
+  expect(list.json().tabs).toEqual(expect.arrayContaining([expect.objectContaining({tab_id:'shared-tab',can_receive:false,can_delete:false})]));
+  const catalog=await app.inject({url:'/api/agent-docs/apis?q='+encodeURIComponent('标签页授权')+'&method=PUT&limit=10',headers});
+  expect(catalog.statusCode).toBe(200);
+  expect(catalog.json().endpoints).toEqual(expect.arrayContaining([expect.objectContaining({endpoint_id:'PUT /api/sessions/:id/access/:userId'})]));
+  const directRead=await app.inject({url:'/api/sessions/shared-tab/conversation',headers:{cookie:'agentmanager_session='+createSession(member.id)}});
+  expect(directRead.statusCode,directRead.body).toBe(200);
+  const readShared=await app.inject({url:'/api/agent-docs/tabs/shared-tab',headers});
+  expect(readShared.statusCode,readShared.body).toBe(200);
+  expect((await app.inject({method:'DELETE',url:`/api/sessions/shared-tab/access/${member.id}`,headers:{cookie:ownerCookie}})).statusCode).toBe(200);
+  expect((await app.inject({url:'/api/agent-docs/tabs/shared-tab',headers})).statusCode).toBe(404);
+});
+
 it('prepares a bounded brief in one Agent call without changing the session', async () => {
   const native = '021ff001-1234-7123-8123-123456789123';
   const messages = [

@@ -728,7 +728,7 @@ export function SessionConversation({
   const liveUsageQuery=useQuery<ConversationUsageUpdate|null>({queryKey:["conversation-usage",session.id],queryFn:async()=>null,enabled:false});
   const canRead = hasPermission(permissions.data, "agent_api");
   const childAgent = !!session.parent_session_id;
-  const canWrite = hasPermission(permissions.data, "agent_api", "write");
+  const canWrite = hasPermission(permissions.data, "agent_api", "write") && session.my_access_level!=='read';
   const canSend = canWrite && !childAgent;
   const canAttach = agentSupports(session, "attachments");
   const inputStorageKey=waitingInputKey(userId,session.id,agentNativeId(session));

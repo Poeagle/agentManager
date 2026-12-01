@@ -25,6 +25,7 @@ description: On-demand reference for AgentManager MCP tools. Find fallback comma
 | 切换或批量切换已有 Codex 标签页的账号 | `agents.environments` → `agents.switch_environment`。[换号与验收](references/allocation.md#切换已有-codex-标签页的账号)。 |
 | 停止或关闭子标签 | [停止当前轮](references/tabs.md#继续原会话)或[验收后关闭](references/tabs.md#验收后关闭)。 |
 | 查项目 | 用 `projects` 的 `list` 或 `read`。备用命令为 `list-projects` 和 `read-project`。 |
+| 核对项目或标签页分享 | 用 `platform_api` 搜索“项目授权”或“标签页授权”，读取对应接口说明；当前用户必须有管理该授权的权限。[分层权限](references/access.md#分层权限与分享) |
 | 查询、创建、调整、启停或运行定时任务 | 直接调用 `scheduled_tasks`。[参数与 Python 命令](references/scheduled-tasks.md) |
 | 执行其他平台操作 | 已知接口 ID 直接用 `platform_api.call` 或 `call-api`。未知入口用 `platform_api.search` 或 `search-api`，再查看一条契约。[调用与传输](references/access.md#查找和调用平台-api) |
 | 查看、读取或维护共享 Skill | 用 `skill` 浏览、读取和管理共享 Skill。[操作参数](references/mcp.md#skill)。 |

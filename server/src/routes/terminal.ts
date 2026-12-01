@@ -4,7 +4,7 @@ import {agentForSession,getAgent} from '../services/agents/index.js';
 import {FastifyPluginAsync} from 'fastify';
 import {attachTerminal,writeToSession,resizeSession,reconnectSession,getPendingSpawn,consumePendingSpawn,spawnSession,spawnTerminal,spawnAdopt,sendReplay,sendIncrementalReplay,terminalGeometryMatches,recoverSessionOnAttach,openManagedTerminal,getSession,isSessionActive,isValidTerminalDimensions,subscribeSessionLifecycle,waitForSessionLifecycle,} from '../services/session-manager.js';
 import {getDb} from '../db/index.js';
-import {managedTabTransport,userCanUseSessionTool} from '../auth.js';
+import {managedTabTransport,userCanUseSessionTool,watchSessionAccess,type SessionAccessLevel} from '../auth.js';
 import {registerRequestConnection} from '../services/user-connections.js';
 import {CHILD_AGENT_INPUT_ERROR} from '../services/agent-docs.js';
 import { broadcastSessionLifecycle } from '../services/session-manager.js';
@@ -170,7 +170,7 @@ function normalizeCliType(cliType: string | null | undefined): string {
   return getAgent(cliType||'claude').descriptor.id;
 }
 
-function canAccessSession(req: { user?: { id?: string } } | undefined, sessionId: string): boolean {
+function canAccessSession(req: { user?: { id?: string } } | undefined, sessionId: string,required:SessionAccessLevel): boolean {
   if (!req?.user?.id) return false;
   const session = getSession(sessionId);
   if (!session) return false;
@@ -179,6 +179,7 @@ function canAccessSession(req: { user?: { id?: string } } | undefined, sessionId
     sessionId,
     normalizeCliType(session.cli_type),
     normalizeMode(session.mode),
+    required,
   );
 }
 
@@ -236,25 +237,32 @@ export const terminalRoutes: FastifyPluginAsync = async (app) => {
   }>('/terminal/:sessionId', { websocket: true }, (socket, req) => {
     const { sessionId } = req.params;
     if (!req.user?.id || !registerRequestConnection(req, socket)) return;
-    if (!canAccessSession(req, sessionId)) {
+    const required:SessionAccessLevel=req.query.passive==='1'?'read':'write';
+    if (!canAccessSession(req, sessionId,required)) {
       try { socket.close(1008, 'Unauthorized'); } catch { /* ignore */ }
       return;
     }
 
     const session=getSession(sessionId)!;
+    const isPassive=req.query.passive==='1';
+    const stopAccessWatch=watchSessionAccess(sessionId,req.user.id,required,()=>socket.close(1008,'Session access changed'));
+    socket.once('close',stopAccessWatch);
     const managed=sessionAgentHost(session)==='managed';
     if (managed) {
       const adapter=agentForSession(session);
       if (!adapter.launch.prepareTerminal || session.parent_session_id ||
-          !canControlEnvironment(session.agent_environment_id||'native',req.user.id,adapter.descriptor.id)) {
+          !isPassive&&!canControlEnvironment(session.agent_environment_id||'native',req.user.id,adapter.descriptor.id)) {
         protocolError(socket,'此会话无可用的原始终端',1008);
         return;
       }
     }
+    if(!isPassive&&session.mode==='terminal'&&agentForSession(session).descriptor.id==='codex'&&
+      !canControlEnvironment(session.agent_environment_id||'native',req.user.id,'codex')){
+      protocolError(socket,'无权控制此账号的终端',1008);return;
+    }
 
     if(getSession(sessionId)?.cli_type==='codex'){const stopEnvironmentWatch=watchSessionEnvironment(sessionId,req.user.id,()=>socket.close(1008,'Codex environment access changed'));socket.once('close',stopEnvironmentWatch);}
     const delegate = managedTabTransport(req);
-    const isPassive = req.query.passive === '1';
     const requestedCursor = typeof req.query.cursor === 'string' && /^\d+$/.test(req.query.cursor)
       ? Number(req.query.cursor)
       : null;

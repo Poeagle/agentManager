@@ -12,7 +12,7 @@ import {join} from 'path';
 afterEach(()=>vi.unstubAllEnvs());
 it('interrupts only the requested active native turn after authorization',async()=>{
  const fixture=createTestDatabase(),app=Fastify(),server=createServer(),wss=new WebSocketServer({server});
- const owner=createUser({username:'stop-owner',password:'password1',role:'admin'}),other=createUser({username:'stop-other',password:'password1',role:'admin'});
+ const owner=createUser({username:'stop-owner',password:'password1',role:'admin'}),other=createUser({username:'stop-other',password:'password1'});
  const cookie=`agentmanager_session=${createSession(owner.id)}`,native='019ff001-1515-7515-8515-151515151515';
  getDb().prepare("INSERT INTO projects(id,name,path,owner_id) VALUES('stop-project','Stop',?,?)").run(fixture.dir,owner.id);
  getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,codex_session_id,created_by_user_id) VALUES('stop-session','stop-project','Task','running','session','codex',?,?)").run(native,owner.id);

@@ -17,7 +17,7 @@ describe('Agent API contract', () => {
       method: 'GET', request: {child_id: {required: false}}, response: {children: expect.any(String), replies: expect.any(String)},
     });
     const readTab = contract.endpoints.find(endpoint => endpoint.method === 'GET' && endpoint.path === '/api/agent-docs/tabs/:id');
-    expect(readTab).toMatchObject({ description: expect.stringContaining('owned by the current user in any project they can access'),
+    expect(readTab).toMatchObject({ description: expect.stringContaining('owned or directly shared tab in an accessible project'),
       errors: { 404: expect.stringContaining('outside the current user’s access') } });
     const skillFiles = contract.endpoints.find(e => e.path === '/api/knowledge/items/skill/:id/files');
     expect(skillFiles).toMatchObject({ method: 'GET', request: { project_id: expect.any(Object), revision: expect.any(Object), file: expect.any(Object) } });
@@ -44,7 +44,7 @@ describe('Agent API contract', () => {
       const description = contract.endpoints.find(endpoint=>endpoint.method==='GET'&&endpoint.path===path)?.description;
       expect(description).toContain('record_deletion');
       expect(description).toContain('agent_account_label');
-      expect(description).toContain('stop_reason=memory_pressure');
+      expect(description).toContain('stop_reason');
     }
     expect(contract.endpoints.find(e=>e.method==='POST'&&e.path==='/api/sessions')?.response?.session).toContain('agent_account_label');
     expect(contract.endpoints.find(e=>e.path==='/api/files/upload')?.description).toContain('maximum 500 MiB');
@@ -155,18 +155,18 @@ describe('Agent API contract', () => {
     ]));
   });
 
-  it('states creator-only kill and user-owned schedule boundaries', () => {
+  it('states effective tab write access, creator-only administrator kill, and user-owned schedule boundaries', () => {
     const contract = getAgentApiContract();
     const kill = contract.endpoints.find((endpoint) => endpoint.method === 'DELETE' && endpoint.path === '/api/sessions/:id');
     const scheduledCreate = contract.endpoints.find((endpoint) => endpoint.method === 'POST' && endpoint.path === '/api/scheduled-tasks');
 
-    expect(kill?.description).toContain('creator-only');
+    expect(kill?.description).toContain('effective tab write access');
     expect(kill?.description).toContain("cannot kill another user's session");
     expect(kill?.description).toContain('close_tab=true');
     expect(kill?.errors?.[409]).toContain('scheduled_tasks_enabled');
     const tabClose = contract.endpoints.find(endpoint => endpoint.path === '/api/agent-docs/tabs/:id/delete');
     expect(tabClose?.description).toContain('scheduled_tasks_enabled');
-    expect(contract.authorization.sessions).toContain('may kill only a session created by the logged-in user');
+    expect(contract.authorization.sessions).toContain('may kill only their own session');
     expect(scheduledCreate?.description).toContain("user's open tabs");
     expect(scheduledCreate?.request).toHaveProperty('new_environment_id');
     expect(scheduledCreate?.request).toHaveProperty('new_model_preference');

@@ -3,6 +3,7 @@ import { execFile } from 'child_process';
 import { promisify } from 'util';
 import {gitConfig,safeGitEnv} from '../services/git-config.js';
 import { isAdmin, userOwnsFilesystemPath } from '../auth.js';
+import {requirePermission} from '../services/rbac.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -48,10 +49,11 @@ function validGitRefInput(value: unknown): value is string {
 export const gitRoutes: FastifyPluginAsync = async (app) => {
   app.setErrorHandler((error,_req,reply)=>{if(error instanceof Error&&(error as Error&{code?:string}).code==='GIT_REPOSITORY_UNAVAILABLE')return reply.code(503).send({error:error.message});return reply.send(error);});
   app.addHook('preHandler', async (req, reply) => {
+    if(!requirePermission(req,reply,'agent_api',req.method==='GET'?'read':'write'))return;
     const query = (req.query || {}) as Record<string, unknown>;
     const body = (req.body || {}) as Record<string, unknown>;
     const path = typeof query.path === 'string' ? query.path : typeof body.path === 'string' ? body.path : null;
-    if (path && !userOwnsFilesystemPath(req.user!.id, path)) {
+    if (path && !userOwnsFilesystemPath(req.user!.id, path,req.method==='GET'?'read':'write')) {
       return reply.status(403).send({ error: 'Project not assigned to this user' });
     }
     if (!path && req.url.startsWith('/git/gh-accounts') && !isAdmin(req.user!.id)) {

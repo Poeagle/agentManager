@@ -13,7 +13,7 @@ afterEach(()=>vi.unstubAllEnvs());
 it('cancels only the selected pending native message, rejects consumed messages and checks permissions before RPC',async()=>{
  const fixture=createTestDatabase(),app=Fastify(),server=createServer(),wss=new WebSocketServer({server});
  const owner=createUser({username:'queue-owner',password:'password1',role:'admin'});
- const other=createUser({username:'queue-other',password:'password1',role:'admin'});
+ const other=createUser({username:'queue-other',password:'password1'});
  const cookie=`agentmanager_session=${createSession(owner.id)}`,native='019ff001-1515-7515-8515-151515151515';
  getDb().prepare("INSERT INTO projects(id,name,path,owner_id) VALUES('q-project','Queue',?,?)").run(fixture.dir,owner.id);
  getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,codex_session_id,created_by_user_id) VALUES('queued','q-project','Task','running','session','codex',?,?)").run(native,owner.id);

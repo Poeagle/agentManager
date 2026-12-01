@@ -59,6 +59,8 @@ export const rbacRoutes: FastifyPluginAsync = async (app) => {
       db.prepare('UPDATE rbac_roles SET name = ?, description = ? WHERE id = ?').run(name.trim(), description.trim(), role.id);
       setRoleGrants(role.id, permissions);
     })();
+    for(const row of db.prepare('SELECT user_id FROM rbac_user_roles WHERE role_id=?').all(role.id) as Array<{user_id:string}>)
+      revokeUserConnections(row.user_id);
     changed();
     return { role: roles().find((item) => item.id === role.id) };
   });
@@ -85,6 +87,7 @@ export const rbacRoutes: FastifyPluginAsync = async (app) => {
       if (count <= 1) return reply.code(409).send({ error: '不能移除最后一个有效管理员' });
     }
     db.transaction(() => setUserRoles(target.id, role_ids))();
+    revokeUserConnections(target.id);
     if (target.role === 'admin' && !role_ids.includes('admin')) {
       destroyUserSessions(target.id);
       revokeUserConnections(target.id);

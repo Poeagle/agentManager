@@ -35,6 +35,8 @@ DeepSeek Harness 网页标签通过浏览器桥接连接独立的 Harness 实例
 | `commands` | CLI 命令构造、权限和共享资源参数 | 仅终端宿主需要 |
 | `environment` | 适配器自有运行环境的使用与控制授权 | 按需实现；通用层不解析环境 ID |
 
+会话授权由平台统一计算：平台 Agent API 权限、项目级别、标签页创建者或直授级别相交；适配器只判断自身环境的 `use` 和 `control`。Codex 的 `use` 允许启动托管会话，`control` 用于原始终端和账号级操作。创建者在项目可写时可清理自己的标签页，项目降为只读时不能修改；项目成员不会自动读取其他成员标签页。接口矩阵见 [权限模型](permissions.md)。
+
 `lifecycle.supportsFreshModel` 可由适配器声明新会话是否接受模型偏好，避免仅为判断能力而读取完整控制面板；未声明时兼容现有控制结果。模型仍须通过对应 Agent 的验证，新会话准备与原会话保护流程不变。
 
 `statistics.readProgress` 是可选能力，返回上一条结论完成以来、当前原生会话已记录的累计 Token 与工具调用统计；实时流通过 `progress_statistics` 推送变化。未完成的请求尚无 Token 时保持未知，历史不完整时标记为下限。Codex 同时提供可选的 per-input `segment`：原生用户输入或新轮次开始新段，后续输入、中断或完成关闭该段并记录耗时；跨输入边界尚未完成的请求不做虚假的 Token 归属。Claude 使用原生 assistant 记录中的 request usage 与 tool_use 块投影统一统计；其 JSONL 不提供 Codex 等价的分段耗时，因而不伪造 `segment`。旧数据或未提供该能力的 Agent 保持未知。适配器不能通过汇总重复消息估算这些数据。

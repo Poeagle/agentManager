@@ -63,6 +63,8 @@ interface SpawnMessage {
   /** Project roots this member is not allowed to see. Linux systemd masks
    *  these paths inside the spawned terminal/agent mount namespace. */
   inaccessiblePaths?: string[];
+  /** Project roots readable but not writable by this member. */
+  readOnlyPaths?: string[];
   /** Members must always use the explicit systemd sandbox, even when there are
    * currently no other registered project roots to mask. */
   sandboxRequired?: boolean;
@@ -130,6 +132,7 @@ export function buildSandboxCommand(
   inaccessiblePaths: string[] = [],
   sandboxRequired = false,
   terminalProfile?:import('./agents/types.js').AgentTerminalProfile,
+  readOnlyPaths:string[] = [],
 ): { program: string; args: string[] } {
   if (!sandboxRequired) return { program, args };
   const properties = inaccessiblePaths.flatMap((path) => ['-p', `InaccessiblePaths=${path.startsWith('-')?path:'-'+path}`]);
@@ -148,6 +151,7 @@ export function buildSandboxCommand(
       '-p', 'NoNewPrivileges=yes',
       '-p', 'PrivateTmp=yes',
       '-p', `BindPaths=${JSON.stringify(projectPath)}`,
+      ...readOnlyPaths.flatMap(path=>['-p',`BindReadOnlyPaths=-${JSON.stringify(path)}`]),
       ...(terminalProfile?['-p',`BindPaths=${JSON.stringify(terminalProfile.home)}`,...terminalProfile.readOnlyPaths.flatMap(path=>['-p',`BindReadOnlyPaths=${JSON.stringify(path)}`]),`--setenv=HOME=${terminalProfile.home}`,`--setenv=CODEX_HOME=${join(terminalProfile.home,'.codex')}`,`--setenv=PATH=${process.env.PATH||'/usr/local/bin:/usr/bin:/bin'}`,`--setenv=TERM=xterm-256color`]:[]),
       '-p', 'PrivateDevices=yes',
       '-p', 'ProtectKernelTunables=yes',
@@ -189,6 +193,7 @@ async function tmuxCreate(
   inaccessiblePaths: string[] = [],
   sandboxRequired = false,
   terminalProfile?:import('./agents/types.js').AgentTerminalProfile,
+  readOnlyPaths:string[] = [],
 ): Promise<void> {
   const name = tmuxSessionName(sessionId);
   if (tmuxExists(sessionId)) {
@@ -211,7 +216,7 @@ async function tmuxCreate(
     ? [envCmd, ...envArgs, shell, '-i', '-c', command]
     : [envCmd, ...envArgs, shell, '-i'];
   await stopSandbox(sessionId);
-  const sandboxed = buildSandboxCommand(sessionId, projectPath, baseRunArgs[0], baseRunArgs.slice(1), inaccessiblePaths, sandboxRequired,terminalProfile);
+  const sandboxed = buildSandboxCommand(sessionId, projectPath, baseRunArgs[0], baseRunArgs.slice(1), inaccessiblePaths, sandboxRequired,terminalProfile,readOnlyPaths);
 
   await execFileAsync('tmux', [
     ...tmuxBaseArgs, 'new-session', '-d', '-s', name,
@@ -266,14 +271,14 @@ function dtachExists(sessionId: string): boolean {
   }
 }
 
-async function dtachCreate(sessionId: string, projectPath: string, command: string, inaccessiblePaths: string[] = [], sandboxRequired = false,terminalProfile?:import('./agents/types.js').AgentTerminalProfile): Promise<void> {
+async function dtachCreate(sessionId: string, projectPath: string, command: string, inaccessiblePaths: string[] = [], sandboxRequired = false,terminalProfile?:import('./agents/types.js').AgentTerminalProfile,readOnlyPaths:string[]=[]): Promise<void> {
   const sock = dtachSocket(sessionId);
   if (existsSync(sock)) {
     try { unlinkSync(sock); } catch { /* ignore */ }
   }
   const shell = process.env.SHELL || '/bin/bash';
   await stopSandbox(sessionId);
-  const sandboxed = buildSandboxCommand(sessionId, projectPath, shell, ['-i', '-c', command], inaccessiblePaths, sandboxRequired,terminalProfile);
+  const sandboxed = buildSandboxCommand(sessionId, projectPath, shell, ['-i', '-c', command], inaccessiblePaths, sandboxRequired,terminalProfile,readOnlyPaths);
   await execFileAsync('dtach', [
     '-n', sock, '-Ez', sandboxed.program, ...sandboxed.args,
   ], {
@@ -301,7 +306,7 @@ async function dtachKill(sessionId: string): Promise<void> {
 }
 
 function spawnDirect(msg: SpawnMessage, program: string, args: string[]): pty.IPty {
-  const sandboxed = buildSandboxCommand(msg.sessionId, msg.projectPath, program, args, msg.inaccessiblePaths, msg.sandboxRequired,msg.terminalProfile);
+  const sandboxed = buildSandboxCommand(msg.sessionId, msg.projectPath, program, args, msg.inaccessiblePaths, msg.sandboxRequired,msg.terminalProfile,msg.readOnlyPaths);
   return pty.spawn(sandboxed.program, sandboxed.args, {
     name: 'xterm-256color', cols: msg.cols, rows: msg.rows, cwd: msg.projectPath,
     env: sessionEnv(),
@@ -551,7 +556,7 @@ async function handleSpawn(msg: SpawnMessage): Promise<LifecycleReady> {
   try {
     if (msg.mode === 'terminal') {
       if (msg.useTmux) {
-        await tmuxCreate(msg.sessionId, msg.projectPath, msg.cols, msg.rows, undefined, msg.inaccessiblePaths, msg.sandboxRequired,msg.terminalProfile);
+        await tmuxCreate(msg.sessionId, msg.projectPath, msg.cols, msg.rows, undefined, msg.inaccessiblePaths, msg.sandboxRequired,msg.terminalProfile,msg.readOnlyPaths);
         const pp = setupPipePane(msg.sessionId);
         if (pp) {
           pipePaneStream = pp.stream;
@@ -563,7 +568,7 @@ async function handleSpawn(msg: SpawnMessage): Promise<LifecycleReady> {
           env: sessionEnv(),
         });
       } else if (msg.useDtach) {
-        await dtachCreate(msg.sessionId, msg.projectPath, shell, msg.inaccessiblePaths, msg.sandboxRequired,msg.terminalProfile);
+        await dtachCreate(msg.sessionId, msg.projectPath, shell, msg.inaccessiblePaths, msg.sandboxRequired,msg.terminalProfile,msg.readOnlyPaths);
         await new Promise(r => setTimeout(r, 100));
         ptyProcess = pty.spawn(shell, ['-c', `dtach -a ${dtachSocket(msg.sessionId)} -Ez`], {
           name: 'xterm-256color', cols: msg.cols, rows: msg.rows, cwd: msg.projectPath,
@@ -576,7 +581,7 @@ async function handleSpawn(msg: SpawnMessage): Promise<LifecycleReady> {
       // Old parent processes may still send the earlier message shape.
       const command=msg.agentCommand??(await import('./cli-command.js')).buildSessionCommand(msg.task,msg.useTmux,sessionCmd,cliType,msg.resumeSessionId,msg.assignSessionId,msg.bindingPath??msg.codexBindingPath,msg.streamSocket??msg.codexStreamSocket);
       if (msg.useTmux) {
-        await tmuxCreate(msg.sessionId, msg.projectPath, msg.cols, msg.rows, command, msg.inaccessiblePaths, msg.sandboxRequired,msg.terminalProfile);
+        await tmuxCreate(msg.sessionId, msg.projectPath, msg.cols, msg.rows, command, msg.inaccessiblePaths, msg.sandboxRequired,msg.terminalProfile,msg.readOnlyPaths);
         const pp = setupPipePane(msg.sessionId);
         if (pp) {
           pipePaneStream = pp.stream;
@@ -588,7 +593,7 @@ async function handleSpawn(msg: SpawnMessage): Promise<LifecycleReady> {
           env: sessionEnv(),
         });
       } else if (msg.useDtach) {
-        await dtachCreate(msg.sessionId, msg.projectPath, command, msg.inaccessiblePaths, msg.sandboxRequired,msg.terminalProfile);
+        await dtachCreate(msg.sessionId, msg.projectPath, command, msg.inaccessiblePaths, msg.sandboxRequired,msg.terminalProfile,msg.readOnlyPaths);
         await new Promise(r => setTimeout(r, 100));
         ptyProcess = pty.spawn(shell, ['-c', `dtach -a ${dtachSocket(msg.sessionId)} -Ez`], {
           name: 'xterm-256color', cols: msg.cols, rows: msg.rows, cwd: msg.projectPath,

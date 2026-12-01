@@ -5,7 +5,7 @@ import {tmpdir} from 'os';
 import {config} from '../../../config.js';
 import {AgentSubmissionError} from '../submission.js';
 import {assertSessionEnvironment,engineForEnvironment,getCodexEnvironment,sessionEnvironmentId} from './environments.js';
-import {canControlEnvironment} from '../environment-access.js';
+import {canControlEnvironment,canUseSessionEnvironment} from '../environment-access.js';
 import {runInCodexEngine,inCodexThread,engineForThread,currentCodexEngine} from './engine-context.js';
 import {retryableConversationError} from '../../conversation-retry.js';
 import { unlinkSync } from 'fs';
@@ -175,7 +175,7 @@ function canManageCodexSession(session:AgentSession):boolean {
     if (session.mode==='terminal') return false;
     const environment=sessionEnvironmentId(session);
     if (environment==='native'&&!currentCodexEngine().socket) return false;
-    return !session.created_by_user_id || canControlEnvironment(environment,session.created_by_user_id);
+    return !session.created_by_user_id || canUseSessionEnvironment(session,session.created_by_user_id);
 }
 
 async function prepareCodexLaunch(context:AgentContext,task:string,instructions:string|undefined,resume?:boolean,initialClientId?:string):Promise<AgentLaunchPlan> {

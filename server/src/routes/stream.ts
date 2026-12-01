@@ -26,6 +26,14 @@ export const streamRoutes: FastifyPluginAsync = async (app) => {
         try { if (JSON.parse(event.data || '{}').user_id === userId) socket.send(JSON.stringify(event)); } catch { /* Closed socket or malformed event. */ }
         return;
       }
+      if(event.type==='session.access.changed'){
+        try{const data=JSON.parse(event.data||'{}');if(data.targetUserId===userId||data.actorUserId===userId)socket.send(JSON.stringify(event));}catch{/* Closed socket or malformed event. */}
+        return;
+      }
+      if(event.type==='project.access.changed'){
+        try{const data=JSON.parse(event.data||'{}');if(data.targetUserId===userId||data.actorUserId===userId)socket.send(JSON.stringify(event));}catch{/* Closed socket or malformed event. */}
+        return;
+      }
       if(event.type==='notification.changed'){
         try{const data=JSON.parse(event.data||'{}');if(data.user_id!==userId||!userHasPermission(userId,'agent_api'))return;socket.send(JSON.stringify(event));}catch{/* Closed socket or malformed event. */}
         return;
@@ -79,7 +87,8 @@ export const streamRoutes: FastifyPluginAsync = async (app) => {
       // project_id are system-level (e.g. pings) and pass through.
       if (event.project_id && (!userId || !userOwnsProject(userId, event.project_id))) return;
       if (event.project_id && userId && !isAdmin(userId)) {
-        if (!event.session_id || !userOwnsSession(userId, event.session_id)) return;
+        const row=event.session_id?getDb().prepare('SELECT cli_type,mode FROM sessions WHERE id=?').get(event.session_id) as {cli_type:string|null;mode:string}|undefined:undefined;
+        if(!row||!userCanUseSessionTool(userId,event.session_id,row.cli_type||'claude',row.mode==='terminal'?'terminal':'session'))return;
       }
       try {
         socket.send(JSON.stringify(event));

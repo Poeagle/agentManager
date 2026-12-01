@@ -2,7 +2,7 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'fs';
 import { join } from 'path';
-import { authHook, createSession, createUser } from '../src/auth.js';
+import { authHook, createSession, createUser, setProjectToolAccess } from '../src/auth.js';
 import { sharedResourceRoutes } from '../src/routes/shared-resources.js';
 import { fileRoutes } from '../src/routes/files.js';
 import { getDb } from '../src/db/index.js';
@@ -25,7 +25,7 @@ describe('shared .env file and separate usage instructions', () => {
     cookie = `agentmanager_session=${createSession(owner)}`; memberCookie = `agentmanager_session=${createSession(member)}`;
     getDb().prepare('INSERT INTO projects (id,name,path,owner_id) VALUES (?,?,?,?)').run('project', 'Project', project, owner);
     getDb().prepare('INSERT INTO projects (id,name,path,owner_id) VALUES (?,?,?,?)').run('other', 'Other', other, owner);
-    getDb().prepare('INSERT INTO project_user_access (project_id,user_id) VALUES (?,?)').run('project', member);
+    setProjectToolAccess({ projectId: 'project', userId: member, accessLevel: 'write', canSession: false, canTerminal: false, sessionClients: [], grantedBy: owner });
     input = { directory: root, scope_path: root, env_file: join(root, '.env'), instructions: '用本地程序读取 CONFLUENCE_EMAIL 和 CONFLUENCE_TOKEN，通过 Basic 认证访问 Jira 和 Confluence。', enabled: true, revision: 0 };
     app = Fastify({ logger: false }); app.addHook('onRequest', authHook);
     await app.register(sharedResourceRoutes, { prefix: '/api' }); await app.register(fileRoutes, { prefix: '/api' });

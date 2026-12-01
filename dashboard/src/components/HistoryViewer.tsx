@@ -8,7 +8,7 @@ import '@xterm/xterm/css/xterm.css';
 
 interface HistoryViewerProps {
   sessionId: string;
-  onClose: () => void | Promise<void>;
+  onClose?: () => void | Promise<void>;
   /** Show session actions in the center instead of the history toolbar. */
   ended?: boolean;
   stopReason?: Session['stop_reason'];
@@ -144,7 +144,7 @@ export function HistoryViewer({ sessionId, onClose, ended = false, stopReason, t
   }, [sessionId]);
 
   async function handleClose() {
-    if (resuming || closingRef.current) return;
+    if (!onClose || resuming || closingRef.current) return;
     closingRef.current = true;
     setClosing(true);
     setCloseError(null);
@@ -182,14 +182,14 @@ export function HistoryViewer({ sessionId, onClose, ended = false, stopReason, t
             {resuming ? 'Resuming…' : resumeFailed ? 'Retry Resume' : 'Resume'}
           </button>
         )}
-        <button
+        {onClose && <button
           onClick={onClose}
           className="p-1.5 rounded-md hover:opacity-80 transition-opacity"
           style={{ background: 'var(--bg-tertiary)', color: 'var(--text-secondary)' }}
           title={closeTitle || 'Close History (back to live terminal)'}
         >
           <X className="w-4 h-4" />
-        </button>
+        </button>}
       </div>}
 
       {ended && (
@@ -206,21 +206,21 @@ export function HistoryViewer({ sessionId, onClose, ended = false, stopReason, t
               {loading ? '正在加载最后的终端画面…' : empty ? '此会话没有保存的终端画面。' : '已保留最后的终端画面。'}
               {stopReason === 'memory_pressure'
                 ? onResume && '可以恢复原会话继续工作。'
-                : onResume ? '可以恢复会话继续工作，或关闭会话释放资源。' : '可以关闭会话释放资源。'}
+                : onResume ? '可以恢复会话继续工作，或关闭会话释放资源。' : onClose ? '可以关闭会话释放资源。' : ''}
             </div>
             <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
-              <button
+              {onResume && <button
                 onClick={onResume}
-                disabled={!onResume || resuming || closing}
+                disabled={resuming || closing}
                 aria-busy={resuming}
-                title={onResume ? '恢复会话并继续工作' : '此会话没有可恢复的对话记录'}
+                title="恢复会话并继续工作"
                 className="flex items-center gap-2 rounded-md px-4 py-2 text-sm font-medium transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
                 style={{ background: 'var(--success)', color: 'white' }}
               >
                 {resuming ? <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" /> : <Play className="h-4 w-4" />}
                 {resuming ? '正在恢复…' : resumeFailed ? '重试恢复会话' : '恢复会话'}
-              </button>
-              <button
+              </button>}
+              {onClose && <button
                 onClick={() => { void handleClose(); }}
                 disabled={resuming || closing}
                 aria-busy={closing}
@@ -230,7 +230,7 @@ export function HistoryViewer({ sessionId, onClose, ended = false, stopReason, t
               >
                 {closing ? <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" /> : <X className="h-4 w-4" />}
                 {closing ? '正在关闭…' : '关闭会话'}
-              </button>
+              </button>}
             </div>
             {closeError && <div role="alert" className="mt-3 text-xs" style={{ color: 'var(--error)' }}>{closeError}</div>}
           </div>

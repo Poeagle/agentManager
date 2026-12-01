@@ -94,6 +94,7 @@ const lifecycleEvents = new Set([
   'session_start', 'session_end', 'session_resume', 'session_reconnect',
   'session_reload', 'session_adopt', 'conversation_new', 'session.memory_cleanup', 'session.lifecycle',
   'session.identity', 'session.started', 'session.ended', 'session.completed', 'session.environment',
+  'session.access.changed',
 ]);
 
 function refreshSessionLists(client: QueryClient, cancelInFlight: boolean, projectId?: string) {
@@ -307,6 +308,19 @@ export function connectStream() {
           void queryClientRef?.invalidateQueries({ queryKey: [key] });
         }
         return;
+      }
+
+      if(event.type==='project.access.changed'){
+        const client=queryClientRef;
+        if(client){
+          void client.invalidateQueries({queryKey:['projects']});
+          void client.invalidateQueries({queryKey:['project-access',event.project_id]});
+          refreshSessionLists(client,true,event.project_id);
+        }
+        return;
+      }
+      if(event.type==='session.access.changed'&&event.session_id){
+        void queryClientRef?.invalidateQueries({queryKey:['session-access',event.session_id]});
       }
 
       useStreamStore.getState().addEvent(event);

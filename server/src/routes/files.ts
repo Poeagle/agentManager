@@ -4,7 +4,7 @@ import { constants, createReadStream, realpathSync } from 'fs';
 import { Readable } from 'node:stream';
 import { join, resolve, extname, dirname, basename, relative, isAbsolute, sep } from 'path';
 import { execFile } from 'child_process';
-import { userOwnsFilesystemPath, userOwnsProject, userProjectIds, userCanUseSessionTool } from '../auth.js';
+import { userOwnsFilesystemPath, userOwnsProject, userHasProjectLevel, userProjectIds, userCanUseSessionTool,userCanReadArchivedOwnedSession } from '../auth.js';
 import { getSession } from '../services/session-manager.js';
 import { tabFileAlias, tabFileAliasOwners, tabUserFile } from '../services/tab-storage.js';
 import { getDb } from '../db/index.js';
@@ -14,6 +14,7 @@ import { createDirectoryExport } from '../services/file-export-process.js';
 import { DocumentPreviewError, previewOfficeDocumentDetailed, OFFICE_EXTENSIONS, SPREADSHEET_EXTENSIONS } from '../services/document-preview.js';
 import { BinaryUploadError, binaryUploadLength, binaryUploadParser, saveBinaryUpload } from '../services/file-upload.js';
 import { readFullPreviewText, readTextLineWindow, TextPreviewError } from '../services/text-file-preview.js';
+import {requirePermission} from '../services/rbac.js';
 
 const IMAGE_TYPES: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', bmp: 'image/bmp', svg: 'image/svg+xml', ico: 'image/x-icon', avif: 'image/avif' };
 
@@ -84,6 +85,8 @@ export const fileRoutes: FastifyPluginAsync = async (app) => {
   // Scoped to the file API; upload raw bytes without base64 expansion.
   app.addContentTypeParser('application/octet-stream', binaryUploadParser);
   app.addHook('preHandler', async (req, reply) => {
+    const required=req.method==='GET'||req.routeOptions.url?.endsWith('/files/diff')?'read':'write';
+    if(!requirePermission(req,reply,'agent_api',required))return;
     const query = (req.query || {}) as Record<string, unknown>;
     const body = (req.body || {}) as Record<string, unknown>;
     const paths = [query.path, body.path, body.pathA, body.pathB, body.src, body.destDir]
@@ -103,7 +106,8 @@ export const fileRoutes: FastifyPluginAsync = async (app) => {
       for (const candidate of candidates) {
         const session = getSession(candidate.id);
         if (!session || query.project_id !== undefined && session.project_id !== query.project_id
-          || !userCanUseSessionTool(req.user!.id, session.id, session.agent_id || session.cli_type || 'claude', session.mode === 'terminal' ? 'terminal' : 'session')) continue;
+          || !userCanUseSessionTool(req.user!.id, session.id, session.agent_id || session.cli_type || 'claude', session.mode === 'terminal' ? 'terminal' : 'session')
+            && !userCanReadArchivedOwnedSession(req.user!.id,session.id)) continue;
         let file: FileHandle | undefined;
         try {
           file = await open(candidate.path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -139,7 +143,7 @@ export const fileRoutes: FastifyPluginAsync = async (app) => {
     // determines the root. Even administrators cannot escape this view's root.
     // Unscoped clients (e.g. the existing global skills viewer) keep their own access rules.
     if (query.project_id !== undefined) {
-      if (typeof query.project_id !== 'string' || !userOwnsProject(req.user!.id, query.project_id)) {
+      if (typeof query.project_id !== 'string' || !userHasProjectLevel(req.user!.id, query.project_id,required)) {
         return reply.status(403).send({ error: 'Project access denied' });
       }
       const project = getDb().prepare('SELECT path FROM projects WHERE id = ?').get(query.project_id) as { path: string } | undefined;
@@ -163,9 +167,9 @@ export const fileRoutes: FastifyPluginAsync = async (app) => {
         return reply.status(403).send({ error: '不能删除、重命名或移动项目根目录' });
       }
     }
-    const allowedProjects = userProjectIds(req.user!.id);
+    const allowedProjects = new Set([...userProjectIds(req.user!.id)].filter(id=>userHasProjectLevel(req.user!.id,id,required)));
     const uploadProjects = getDb().prepare('SELECT id,path FROM projects').all() as Array<{id:string;path:string}>;
-    if (paths.some((path) => !userOwnsFilesystemPath(req.user!.id, path)
+    if (paths.some((path) => !userOwnsFilesystemPath(req.user!.id, path,required)
       && !uploadProjects.some(project => allowedProjects.has(project.id) && isProjectUploadPath(path, project.path)))) {
       return reply.status(403).send({ error: 'Path is outside your assigned projects' });
     }
@@ -183,7 +187,7 @@ export const fileRoutes: FastifyPluginAsync = async (app) => {
       } catch { return []; }
     }).sort((a,b)=>b.root.length-a.root.length);
     const project = candidates[0];
-    if (!project || !userOwnsProject(req.user!.id, project.id)) throw Object.assign(new Error('Project access denied'),{code:'EACCES'});
+    if (!project || !userHasProjectLevel(req.user!.id, project.id,'write')) throw Object.assign(new Error('Project access denied'),{code:'EACCES'});
     if (!(await stat(absolute)).isDirectory()) throw Object.assign(new Error('Upload path is not a directory'),{code:'ENOTDIR'});
     const target = isProjectUploadPath(absolute, project.root) ? absolute
       : join(projectUploadDirectory(project.root, true), relative(project.root, absolute));

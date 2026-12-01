@@ -10,7 +10,7 @@ import {getDb} from '../src/db/index.js';
 import {codexEnvironmentRoutes} from '../src/routes/codex-environments.js';
 import {sessionRoutes} from '../src/routes/sessions.js';
 import {saveCodexEnvironment,visibleCodexEnvironments,engineForEnvironment,environmentConnection,restoreActiveTerminalTransports} from '../src/services/agents/codex/environments.js';
-import {watchSessionEnvironment,canUseEnvironment} from '../src/services/agents/environment-access.js';
+import {watchSessionEnvironment,canUseEnvironment,canControlEnvironment} from '../src/services/agents/environment-access.js';
 import {engineForThread,rememberCodexThread,runInCodexEngine} from '../src/services/agents/codex/engine-context.js';
 import {getAgent} from '../src/services/agents/index.js';
 import {updateAgentManagement} from '../src/services/agents/management-store.js';
@@ -40,6 +40,15 @@ describe('Codex account environments and platform ACLs',()=>{
   vi.spyOn(adapter.runtime,'read').mockResolvedValue({state:'idle'} as any);
   return nativeId;
  };
+ it('uses native Engine permission for managed launch while reserving raw terminal control',()=>{
+  vi.stubEnv('AGENTMANAGER_CODEX_STREAM_SOCKET','/fixture/native.sock');
+  try{
+    expect(canUseEnvironment('codex','native',other.id)).toBe(true);
+    expect(canControlEnvironment('native',other.id)).toBe(false);
+    expect(getAgent('codex').launch.managedAvailable?.({agent_id:'codex',cli_type:'codex',mode:'session',
+      agent_environment_id:'native',created_by_user_id:other.id} as any)).toBe(true);
+  }finally{vi.unstubAllEnvs();}
+ });
  it('reads target models from a background snapshot without connecting from the session picker', async () => {
   const account = await create();
   getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id) VALUES('chooser','p','task','running','session','codex',?)").run(owner.id);

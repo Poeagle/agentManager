@@ -286,11 +286,11 @@ describe('session creation project identity', () => {
       VALUES ('restricted-codex', 'Review', 'completed', 'session', 'codex', ?, ?)
     `).run(codex.id, member.id);
     const detail = await app.inject({ url: '/api/sessions/restricted-codex', headers: { cookie: memberCookie } });
-    expect(detail.statusCode).toBe(403);
+    expect(detail.statusCode).toBe(200);
     expect(detail.body).not.toContain('Review account');
     const memberList = await app.inject({ url: '/api/sessions', headers: { cookie: memberCookie } });
     expect(memberList.statusCode).toBe(200);
-    expect(memberList.json().sessions).toEqual([]);
+    expect(memberList.json().sessions).toEqual([expect.objectContaining({id:'restricted-codex'})]);
   });
 
   it('keeps healthy sessions visible when a Claude Provider-bound record is unavailable', async () => {
@@ -307,8 +307,9 @@ describe('session creation project identity', () => {
     });
 
     expect(response.statusCode).toBe(200);
-    expect(response.json().sessions).toEqual([
+    expect(response.json().sessions).toEqual(expect.arrayContaining([
       expect.objectContaining({ id: 'healthy-codex' }),
-    ]);
+      expect.objectContaining({ id: 'orphaned-claude' }),
+    ]));
   });
 });

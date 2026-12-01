@@ -38,8 +38,11 @@ const entries = [
     ['DELETE /api/rbac/roles/:id', '删除自定义平台角色'],
     ['PUT /api/rbac/users/:id/roles', '给用户分配平台角色', 'Body: role_ids[]'],
     ['GET /api/projects/:id/access', '查询项目共享成员和工具授权'],
-    ['PUT /api/projects/:id/access/:userId', '授予成员项目会话或终端权限', 'Body: can_session, can_terminal, session_clients[]'],
+    ['PUT /api/projects/:id/access/:userId', '授予成员项目读、写或删除权限及会话或终端创建能力', 'Body: access_level=read|write|delete|null, can_session, can_terminal, session_clients[]'],
     ['DELETE /api/projects/:id/access/:userId', '撤销成员项目权限'],
+    ['GET /api/sessions/:id/access', '查看一个标签页的直授、有效权限及可授权用户'],
+    ['PUT /api/sessions/:id/access/:userId', '授予同项目用户一个标签页的读、写或删除权限', 'Body: level=read|write|delete'],
+    ['DELETE /api/sessions/:id/access/:userId', '撤销一个标签页的直授权限'],
     ['GET /api/browse', '浏览用于注册项目的目录', 'Query: path?'],
   ]),
   ...operations('系统监控', [

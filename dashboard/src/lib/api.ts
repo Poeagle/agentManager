@@ -149,7 +149,7 @@ function uploadWithProgress<T>(url: string, file: File, onProgress?: (fraction: 
   });
 }
 
-export interface UserEngineAccess { id:string;name:string;kind:'native'|'provider'|'account';enabled:boolean;access:'inherit'|'allow'|'deny';effective:boolean }
+export interface UserEngineAccess { id:string;name:string;kind:'native'|'provider'|'account';enabled:boolean;access:'inherit'|'allow'|'deny';effective:boolean;can_control:boolean }
 export interface AuthUser { id: string; username: string; display_name: string; role: 'admin' | 'member'; role_ids?: string[]; disabled?: number; max_tabs?: number; can_create_projects?: number; created_at?: string; }
 export type PermissionLevel = 'read' | 'write' | 'delete';
 export type PermissionGrants = Record<string, PermissionLevel>;
@@ -457,6 +457,9 @@ export const api = {
       return fetchJSON<{ sessions: Session[]; view?: 'summary' }>(`/sessions${suffix}`, { signal, priority: sessionId ? 'auto' : 'low' });
     },
     get: (id: string) => fetchJSON<{ session: Session }>(`/sessions/${id}`, { priority: 'high' }),
+    access:(id:string)=>fetchJSON<{grants:TabUserAccess[];users:Array<{id:string;username:string;display_name:string}>}>(`/sessions/${encodeURIComponent(id)}/access`),
+    setAccess:(id:string,userId:string,level:SessionAccessLevel)=>fetchJSON<{ok:boolean}>(`/sessions/${encodeURIComponent(id)}/access/${encodeURIComponent(userId)}`,{method:'PUT',body:JSON.stringify({level})}),
+    removeAccess:(id:string,userId:string)=>fetchJSON<{ok:boolean}>(`/sessions/${encodeURIComponent(id)}/access/${encodeURIComponent(userId)}`,{method:'DELETE'}),
     nativeChildren: (id: string, signal?: AbortSignal) => fetchJSON<{children: NativeAgentChild[]}>(`/sessions/${encodeURIComponent(id)}/native-children`, {signal}),
     nativeChildReplies: (id: string, childId: string, signal?: AbortSignal) => fetchJSON<{replies: string[]}>(`/sessions/${encodeURIComponent(id)}/native-children?child_id=${encodeURIComponent(childId)}`, {signal}),
     ignoreQuestions:(id:string,questionIds:string[],ignored=true)=>fetchJSON<{ok:boolean;ignored_question_ids:string[]}>(`/sessions/${encodeURIComponent(id)}/questions/ignore`,{method:'POST',body:JSON.stringify({question_ids:questionIds,ignored})}),
@@ -603,7 +606,7 @@ export const api = {
     browse: (path?: string) =>
       fetchJSON<BrowseResult>(`/browse${path ? `?path=${encodeURIComponent(path)}` : ''}`),
     access: (id: string) =>
-      fetchJSON<{ access: ProjectUserAccess[]; clients: SessionClient[] }>(`/projects/${id}/access`),
+      fetchJSON<{ access: ProjectUserAccess[]; clients: SessionClient[]; users:Array<{id:string;username:string;display_name:string;role:'admin'|'member'}> }>(`/projects/${id}/access`),
     setAccess: (id: string, userId: string, access: ProjectToolPermissions) =>
       fetchJSON<{ ok: boolean; access: ProjectUserAccess }>(`/projects/${id}/access/${userId}`, {
         method: 'PUT',
@@ -981,6 +984,9 @@ export interface NativeAgentChild {
 }
 
 export interface Session {
+  created_by_user_id?:string|null;
+  my_access_level?:SessionAccessLevel|null;
+  can_manage_access?:boolean;
   parent_session_id?: string | null;
   native_title?:string|null;
   agent_environment_id?: string | null;
@@ -1261,6 +1267,7 @@ export interface Project {
 export interface SessionClient { id: string; label: string; }
 
 export interface ProjectToolPermissions {
+  access_level?:SessionAccessLevel|null;
   session_clients: string[];
   can_session: boolean;
   can_terminal: boolean;
@@ -1282,6 +1289,8 @@ export interface FileLineWindow {
   lastLine: number;
   targetLine: number;
 }
+export type SessionAccessLevel='read'|'write'|'delete';
+export interface TabUserAccess {user_id:string;username:string;display_name:string;level:SessionAccessLevel;effective_level:SessionAccessLevel|null;granted_by:string|null;created_at:string;updated_at:string}
 
 export type FilePreviewType = 'text' | 'pdf' | 'word' | 'presentation' | 'spreadsheet' | 'csv' | 'image' | 'drawio' | 'video' | 'audio';
 

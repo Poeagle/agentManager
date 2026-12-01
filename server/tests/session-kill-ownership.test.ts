@@ -78,10 +78,10 @@ describe('session kill ownership', () => {
     expect(result.statusCode).toBe(200);expect(result.json()).toMatchObject({ok:true,session:{id:'attached',status:'running'}});expect(reconnect).not.toHaveBeenCalled();
   });
 
-  it('reload is restricted to the owner and requires Agent write permission',async()=>{
+  it('reload requires effective tab write and Agent write permission',async()=>{
     getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,codex_session_id,created_by_user_id) VALUES('reload-owned','project-1','Work','running','session','codex','019ff001-3434-7434-8434-343434343434',?)").run(ownerId);
     const reload=vi.spyOn(sessionManager,'reloadAgentSessionById').mockResolvedValue({ok:true,client_version:'0.166.0'});
-    const denied=await app.inject({method:'POST',url:'/api/sessions/reload-owned/reload',headers:{cookie:viewerCookie}});expect(denied.statusCode).toBe(404);expect(reload).not.toHaveBeenCalled();
+    const admin=await app.inject({method:'POST',url:'/api/sessions/reload-owned/reload',headers:{cookie:viewerCookie}});expect(admin.statusCode).toBe(200);expect(reload).toHaveBeenCalledOnce();reload.mockClear();
     getDb().prepare("UPDATE users SET role='member' WHERE id=?").run(ownerId);getDb().prepare('DELETE FROM rbac_user_roles WHERE user_id=?').run(ownerId);expect((await app.inject({method:'POST',url:'/api/sessions/reload-owned/reload',headers:{cookie:ownerCookie}})).statusCode).toBe(403);expect(reload).not.toHaveBeenCalled();
     getDb().prepare("UPDATE users SET role='admin' WHERE id=?").run(ownerId);const result=await app.inject({method:'POST',url:'/api/sessions/reload-owned/reload',headers:{cookie:ownerCookie}});expect(result.statusCode).toBe(200);expect(result.json().session.id).toBe('reload-owned');expect(reload).toHaveBeenCalledExactlyOnceWith('reload-owned');
   });
@@ -245,7 +245,7 @@ describe('session kill ownership', () => {
     let finish!: (result: {ok:boolean}) => void;
     const purge = vi.spyOn(sessionManager, 'purgeSessionRecord').mockImplementation((_id, ...options) => options.length ? new Promise(resolve => { finish = resolve; }) : Promise.resolve({ok:false}));
     const request = (cookie: string) => app.inject({method:'DELETE',url:'/api/sessions/queued/record?stop=true&background=true',headers:{cookie}});
-    expect((await request(viewerCookie)).statusCode).toBe(404);
+    expect((await request(viewerCookie)).statusCode).toBe(403);
     try {
       const accepted = await request(ownerCookie);
       expect(accepted.statusCode).toBe(202);
@@ -380,7 +380,7 @@ describe('session kill ownership', () => {
   it('checks ownership before stopping, and retains the record if stopping fails',async()=>{
     getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id) VALUES('delete-running','project-1','Task','running','session','codex',?)").run(ownerId);
     const kill=vi.spyOn(sessionManager,'killSession').mockRejectedValue(new Error('stop unavailable'));
-    expect((await app.inject({method:'DELETE',url:'/api/sessions/delete-running/record?stop=true',headers:{cookie:viewerCookie}})).statusCode).toBe(404);expect(kill).not.toHaveBeenCalled();
+    expect((await app.inject({method:'DELETE',url:'/api/sessions/delete-running/record?stop=true',headers:{cookie:viewerCookie}})).statusCode).toBe(403);expect(kill).not.toHaveBeenCalled();
     expect((await app.inject({method:'DELETE',url:'/api/sessions/delete-running/record?stop=invalid',headers:{cookie:ownerCookie}})).statusCode).toBe(400);expect(kill).not.toHaveBeenCalled();
     const result=await app.inject({method:'DELETE',url:'/api/sessions/delete-running/record?stop=true',headers:{cookie:ownerCookie}});expect(result.statusCode).toBe(503);expect(result.json().error).toContain('记录已保留');expect(sessionManager.getSession('delete-running')?.status).toBe('running');
   });
@@ -459,7 +459,7 @@ describe('session kill ownership', () => {
     getDb().prepare(`INSERT INTO sessions (id, project_id, task, status, mode, cli_type, created_by_user_id)
       VALUES ('other-record', 'project-1', 'Ended work', 'cancelled', 'session', 'codex', ?)`).run(ownerId);
     const response = await app.inject({ method: 'DELETE', url: '/api/sessions/other-record/record', headers: { cookie: viewerCookie } });
-    expect(response.statusCode).toBe(404);
+    expect(response.statusCode).toBe(403);
     expect(getDb().prepare("SELECT id FROM sessions WHERE id = 'other-record'").get()).toEqual({ id: 'other-record' });
   });
 

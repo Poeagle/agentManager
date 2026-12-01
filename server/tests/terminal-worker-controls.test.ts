@@ -137,6 +137,11 @@ describe('member PTY sandbox', () => {
     const command=buildSandboxCommand('s','/tmp/test project','/bin/sh',['-i'],['/private'],true,{home:'/tmp/client',readOnlyPaths:['/tmp/bridge']});
     expect(command.args).toContain('PrivateTmp=yes');expect(command.args).toContain('BindPaths="/tmp/test project"');expect(command.args).toContain('BindPaths="/tmp/client"');expect(command.args).toContain('BindReadOnlyPaths="/tmp/bridge"');expect(command.args).toContain('--setenv=HOME=/tmp/client');expect(command.args).toContain('InaccessiblePaths=-/private');
   });
+  it('mounts another read-only project without write access in the member namespace',()=>{
+    const command=buildSandboxCommand('s','/writable','/bin/sh',['-i'],[],true,undefined,['/read only']);
+    expect(command.args).toContain('BindPaths="/writable"');
+    expect(command.args).toContain('BindReadOnlyPaths=-"/read only"');
+  });
   it('includes the service DB directory and common credential paths', () => {
     expect(sensitiveHostPathsForSandbox('/state/agentmanager.db','/home/member','/state/codex/codex.sock')).toContain('-/state/codex');
     expect(sensitiveHostPathsForSandbox('/state/agentmanager.db', '/home/member')).toEqual([
