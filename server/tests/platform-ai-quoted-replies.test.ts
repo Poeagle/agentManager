@@ -172,23 +172,28 @@ describe('quoted notification quick replies',()=>{
 
  it('shows the source once and resolves a rendered Markdown quote within its original chat',async()=>{
   const quoted=await notice();
-  expect(quoted).toBe('**Project / a**\n\nAgent 的问题');
+  expect(quoted).toBe('**Project | a**\n\nAgent 的问题');
   expect(quoted).not.toContain('AM-');
-  expect(quotedReplyRoute('Project / a\nAgent 的问题')).toBe(quotedReplyRoute(quoted));
+  expect(quotedReplyRoute('Project | a\nAgent 的问题')).toBe(quotedReplyRoute(quoted));
   expect(()=>resolveQuotedReplyRoute(quoted,{channelId:channel.id,externalUserId:'wx-other',chatId:'wx-other'})).toThrow('没有可识别');
   expect(()=>resolveQuotedReplyRoute(quoted,{channelId:channel.id,externalUserId:'wx-owner',chatId:'another-chat'})).toThrow('没有可识别');
   const route=quotedReplyRoute(quoted);
   expect(quotedReplyRoute(`【Project / a · AM-${route}】\nAgent 的问题`)).toBe(route);
  });
+ it('converts an older queued heading once before its first delivery',async()=>{
+  const quoted=await notice('a','**Project / a**\n\nAgent 的问题');
+  expect(quoted).toBe('**Project | a**\n\nAgent 的问题');
+  expect(quotedReplyRoute(quoted)).toBeTruthy();
+ });
  it('matches escaped source names and rendered links without exposing routing identifiers',async()=>{
   getDb().prepare("UPDATE projects SET name='dolphindb_manager' WHERE id='p'").run();
   const quoted=await notice('a','**文档**：[查看说明](https://example.com/docs)');
-  expect(quotedReplyRoute('dolphindb_manager / a\n文档：查看说明')).toBe(quotedReplyRoute(quoted));
+  expect(quotedReplyRoute('dolphindb_manager | a\n文档：查看说明')).toBe(quotedReplyRoute(quoted));
  });
  it.each(['·','•','●'])('matches the actual WeCom rendered %s list callback against the sent Markdown',async bullet=>{
   getDb().prepare("UPDATE projects SET name='dolphindb_manager' WHERE id='p'").run();
   const quoted=await notice('a','这是一条企微往返测试通知。\n\n- **Markdown**：加粗与列表显示检查。\n- **引用回复**：请引用本条通知回复“不用”。\n\n是否需要继续？');
-  const rendered=`dolphindb\\_manager / a\n\n这是一条企微往返测试通知。\n\n${bullet} Markdown：加粗与列表显示检查。\n${bullet} 引用回复：请引用本条通知回复“不用”。\n\n是否需要继续？`;
+  const rendered=`dolphindb\\_manager | a\n\n这是一条企微往返测试通知。\n\n${bullet} Markdown：加粗与列表显示检查。\n${bullet} 引用回复：请引用本条通知回复“不用”。\n\n是否需要继续？`;
   expect(quotedReplyRoute(rendered)).toBe(quotedReplyRoute(quoted));
   reply(rendered,'不用');await process();expect(inputs).toHaveLength(1);expect(inputs[0].id).toBe('a');
   expect(inputs[0].body.input).toMatch(/^不用\n\n\[Platform task reference: quoted_/);
@@ -220,7 +225,7 @@ describe('quoted notification quick replies',()=>{
   const task=getDb().prepare("SELECT * FROM platform_ai_tasks WHERE session_id='a' AND status='running'").get() as any;
   currentRef.a='quoted_'+received.message_id;finalText='好的。';
   await worker.observe(task,readAiConfig());await deliverAfterGrace();
-  expect(delivered.at(-1)).toBe('**Project / a**\n\n好的。');
+  expect(delivered.at(-1)).toBe('**Project | a**\n\n好的。');
   expect(fetch).not.toHaveBeenCalled();
  });
  it('routes two tabs by their quoted content, preserves reply text and tracks the follow-up without a model',async()=>{

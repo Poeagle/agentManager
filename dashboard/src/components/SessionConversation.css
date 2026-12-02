@@ -737,6 +737,10 @@ a:focus-visible .conversation-file-reference {outline:2px solid var(--accent);ou
 
 .session-chat-input-delivery {display:inline-flex;align-items:center;gap:3px;color:var(--text-secondary);font-size:10px;white-space:nowrap;}
 .session-chat-input-delivery.delivered {color:var(--success);}
+.session-chat-unconfirmed-input {border:0;background:transparent;}
+.session-chat-unconfirmed-input > summary {min-height:16px;padding:0;gap:4px;}
+.session-chat-unconfirmed-input[open] > summary > svg {transform:rotate(180deg);}
+.session-chat-unconfirmed-input > .session-chat-user-text {margin-top:5px;}
 
 .session-chat-input-tools>span {margin-right:auto;}
 .session-chat-send-actions {display:flex;align-items:center;gap:8px;margin-left:auto;flex-shrink:0;}

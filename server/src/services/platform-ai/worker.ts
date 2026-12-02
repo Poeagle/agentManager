@@ -53,7 +53,7 @@ function taskLocation(task: TrackedTask): string {
   const session = getSession(task.session_id);
   if (!session) return task.requirement.split('\n')[0].slice(0,100) || '工作任务';
   const label = sessionPresenter(task.user_id)(session);
-  return [label.project_name, label.tab_name].filter(Boolean).join(' / ');
+  return [label.project_name, label.tab_name].filter(Boolean).join(' | ');
 }
 
 /** Extract only text added since the last successful assessment, even after
@@ -788,7 +788,7 @@ failed 的 evidence 可来自 output 或 native_final_answer。普通输入框�
         }
         closeHandoffTab = isHandoffResult && report.close_tab === true;
         const label = sourceSession ? sessionPresenter(destination.conversation.user_id)(sourceSession) : null;
-        const location = [label?.project_name, label?.tab_name].filter(Boolean).join(' / ');
+        const location = [label?.project_name, label?.tab_name].filter(Boolean).join(' | ');
         reportedBody = report.content === item.content || !location ? report.content : formatTaskNotification(location, report.content);
       }
       let deliveredContent: string | null = evaluatesReport && !destination.channel ? reportedBody : null;

@@ -264,6 +264,34 @@ describe('conversation send transaction', () => {
     expect(screen.queryByRole('status',{name:'发送结果待确认'})).not.toBeInTheDocument();
     expect(submit).toHaveBeenCalledOnce();
   });
+  it.each(['claude','codex'] as const)('keeps an older unconfirmed %s submission in its history position', async agent => {
+    const submit = vi.spyOn(api.agent,'sendInput').mockRejectedValue(new ApiError('接收结果暂未确认',503,'unknown'));
+    const bound = {...session,agent_id:agent,cli_type:agent,native_session_id:'native'};
+    await mount(bound);
+    input('检查其他场景');
+    fireEvent.click(screen.getByRole('button',{name:'发送消息',exact:true}));
+    const pending = await screen.findByRole('status',{name:'发送结果待确认'});
+    const pendingBubble = pending.closest('article')!;
+    const submittedAt = Date.parse(pendingBubble.querySelector('time')!.dateTime);
+    const newInput = {
+      id:'later-input',client_id:'different-send',role:'user',text:'检查其他场景',
+      timestamp:new Date(submittedAt+1).toISOString(),sequence:2,
+    };
+    act(()=>Socket.latest.emit({type:'snapshot',messages:[newInput],busy:true,stage:'waiting',turn_id:'turn'}));
+    const received = await screen.findByRole('status',{name:'已发送'});
+    expect(pendingBubble.compareDocumentPosition(received.closest('article')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const oldText = within(pendingBubble).getByText('检查其他场景');
+    expect(oldText).not.toBeVisible();
+    fireEvent.click(pendingBubble.querySelector('summary')!);
+    expect(oldText).toBeVisible();
+    expect(submit).toHaveBeenCalledOnce();
+    const clientId = submit.mock.calls[0][2];
+    act(()=>Socket.latest.emit({type:'input_reconciliation',native_id:'native',messages:[{
+      ...newInput,id:'original-echo',client_id:clientId,timestamp:new Date(submittedAt).toISOString(),sequence:1,
+    }]}));
+    await waitFor(()=>expect(screen.queryByRole('status',{name:'发送结果待确认'})).not.toBeInTheDocument());
+    expect(screen.getAllByRole('status',{name:'已发送'})).toHaveLength(2);
+  });
   it('shows the batch panel only while entries need sending and hides it after acceptance',async()=>{
     const response=deferred<SendResult>(),submit=vi.spyOn(api.agent,'sendInput').mockReturnValue(response.promise);await mount();
     const panel=()=>screen.queryByRole('complementary',{name:'批量待发内容'});

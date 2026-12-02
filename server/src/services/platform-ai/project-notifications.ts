@@ -291,7 +291,7 @@ export class ProjectNotifications {
       const dedupe = `project-notice:${rule.id}:${watch.session_id}:${kind}:${rule.since_ms}:${key}`;
       const recipient = authorizeProjectNotice(dedupe, rule.conversation_id);
       const label = sessionPresenter(watch.user_id)(session);
-      const content = formatTaskNotification(`${label.project_name} / ${label.tab_name}`, body);
+      const content = formatTaskNotification(`${label.project_name} | ${label.tab_name}`, body);
       getDb().prepare(`INSERT OR IGNORE INTO platform_ai_messages (id,conversation_id,external_id,role,content,status) VALUES (?,?,?,'notice',?,'done')`)
         .run(nanoid(16), rule.conversation_id, dedupe, content);
       getDb().prepare(`INSERT OR IGNORE INTO platform_ai_outbox (id,conversation_id,dedupe_key,content,destination_channel_id,reply_context)
@@ -370,7 +370,7 @@ export class ProjectNotifications {
           const session = getSession(watch.session_id);
           if (session) {
             const label = sessionPresenter(watch.user_id)(session);
-            const content = formatTaskNotification(`${label.project_name} / ${label.tab_name}`, message.text);
+            const content = formatTaskNotification(`${label.project_name} | ${label.tab_name}`, message.text);
             const prefix = `project-notice:${watch.id}:${watch.session_id}:`;
             const prior = getDb().prepare(`SELECT 1 FROM platform_ai_outbox WHERE conversation_id=? AND substr(dedupe_key,1,?)=? AND content=? AND status IN ('sent','pending','sending') LIMIT 1`)
               .get(watch.conversation_id, prefix.length, prefix, content);

@@ -383,7 +383,7 @@ function deliverChannelHandoff(source: Session, channel: NonNullable<ReturnType<
     db.prepare(`INSERT INTO agent_docs_handoffs(id,target_tab_id,source_tab_id,source_label,request_id,reply_to,status,content,intent,batch_id)
       VALUES(?,?,?,?,?,?,'stored',?,?,?)`).run(messageId,id,source.id,label.tab_name,requestId,replyTo,text,intent || 'note',batchId ?? null);
     if (intent === 'result') enqueueNotice(channel.id, 'channel-handoff:' + messageId,
-      formatTaskNotification([label.project_name,label.tab_name].join(' / '),text), {handoff_session_id:source.id});
+      formatTaskNotification([label.project_name,label.tab_name].join(' | '),text), {handoff_session_id:source.id});
   })();
   if (intent === 'result') refreshConversation(channel.id);
   return {tab_id:id,message_id:messageId,status:'stored'};

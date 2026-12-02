@@ -1,5 +1,6 @@
 import type {ConversationCostEstimate,ConversationInterval,ConversationMessage,ConversationProgressStatistics,ConversationProgressSegment,ConversationStatistics} from './api';
 import {isWaitingConversationInput, type TimelineMessage} from './conversation-timeline';
+import {automaticConversationContext} from '../../../server/src/shared/conversation-context';
 
 export function mergeConversationStatistics(previous:ConversationStatistics[],incoming:ConversationStatistics[]):ConversationStatistics[] {
   if (!incoming.length) return previous;
@@ -41,7 +42,7 @@ export function pendingProgressStatistics(live:ConversationProgressStatistics|nu
   return {cost,sequence:0,turn_id:live!.turn_id,tokens,requests,tool_calls:calls,tool_rounds:rounds,complete:current.complete,interval:{cost,tokens,requests,tool_calls:calls,tool_rounds:rounds,complete:current.complete,shared_messages:1}};
 }
 
-type ConversationGroup={kind:'progress';id:string;messages:ConversationMessage[]}|{kind:'message';id:string;message:ConversationMessage};
+type ConversationGroup={kind:'progress';id:string;messages:ConversationMessage[]}|{kind:'message';id:string;message:TimelineMessage};
 
 export function isEmptyProgress(message:ConversationMessage) {
   return message.role==='assistant'&&message.phase==='commentary'&&message.presentation!=='compaction_summary'&&
@@ -52,7 +53,8 @@ export function isEmptyProgress(message:ConversationMessage) {
  * accepted inputs and finals provide the presentation boundaries. */
 export function groupConversationProgress(messages:TimelineMessage[]):ConversationGroup[] {
   const groups:ConversationGroup[]=[];
-  const waitingInputs:ConversationGroup[]=[];
+  const waitingInputs:Extract<ConversationGroup,{kind:'message'}>[]=[];
+  let latestInputAt = -Infinity;
   const byProgressId=new Map<string,{group:Extract<ConversationGroup,{kind:'progress'}>;input:ConversationMessage|undefined}>();
   let lastInput:ConversationMessage|undefined;
   let progressClosed=false;
@@ -97,11 +99,30 @@ export function groupConversationProgress(messages:TimelineMessage[]):Conversati
       progressClosed=!!(message.phase==='final'||message.phase==='error'||message.presentation==='compaction_summary'||message.async_questions?.length);
     }else {
       groups.push({kind:'message',id:message.id,message});
-      if(message.role==='user')lastInput=message;
+      if(message.role==='user'){
+        lastInput=message;
+        if(!message.input_source && !automaticConversationContext(message.text)){
+          const at = Date.parse(message.timestamp ?? '');
+          if(Number.isFinite(at))latestInputAt = Math.max(latestInputAt, at);
+        }
+      }
       progressClosed=!(message.role==='assistant'&&message.phase==='error'&&message.error?.will_retry);
     }
   }
-  return [...groups,...waitingInputs];
+  // A later input gives the old uncertain attempt a place in history, without
+  // settling it or inferring a receipt from the text of another submission.
+  for(const waiting of waitingInputs){
+    const {message} = waiting;
+    const pending = message.optimistic;
+    const submittedAt = Date.parse(message.timestamp ?? '');
+    const historical = !message.queued && pending?.uncertain && !pending.accepted && submittedAt < latestInputAt;
+    const next = historical ? groups.findIndex(group => group.kind === 'message' &&
+      group.message.role === 'user' && !isWaitingConversationInput(group.message) &&
+      Date.parse(group.message.timestamp ?? '') > submittedAt) : -1;
+    if(next < 0)groups.push(waiting);
+    else groups.splice(next,0,{...waiting,message:{...message,historicalUnconfirmed:true}});
+  }
+  return groups;
 }
 
 type Usage = Pick<ConversationInterval,'tokens'|'requests'|'tool_calls'|'tool_rounds'|'complete'|'coverage'|'reasons'|'cost'>;

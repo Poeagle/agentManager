@@ -65,10 +65,14 @@ export function prepareReplyNotification(input:{noticeId:string;noticeKey:string
   if(route.user_id!==input.userId||route.channel_id!==input.channelId||route.external_user_id!==input.externalUserId||route.chat_id!==input.chatId)throw new ChannelError('通知接收身份或聊天已变化，请等待最新通知。',409,true);
   const session=getSession(route.session_id);
   const label=session?sessionPresenter(input.userId)(session):null;
-  const name=[label?.project_name,label?.tab_name].filter(Boolean).join(' / ')||'工作会话';
+  const names=[label?.project_name,label?.tab_name].filter(Boolean);
+  const heading=formatTaskNotification(names.join(' | ')||'工作会话','');
+  const legacyHeading=formatTaskNotification(names.join(' / ')||'工作会话','');
   const row=db.prepare('SELECT reply_context FROM platform_ai_outbox WHERE id=?').get(input.noticeId) as {reply_context:string};
   const metadata=JSON.parse(row.reply_context);
-  const content=metadata.wecom_quote_text||compactText(input.content.startsWith(formatTaskNotification(name,''))?input.content:formatTaskNotification(name,input.content),4000);
+  const body=input.content.startsWith(heading)?input.content
+    : heading+(input.content.startsWith(legacyHeading)?input.content.slice(legacyHeading.length):input.content);
+  const content=metadata.wecom_quote_text||compactText(body,4000);
   db.prepare("UPDATE platform_ai_outbox SET reply_context=json_set(reply_context,'$.wecom_quote_text',?,'$.wecom_quote_hash',?) WHERE id=?").run(content,quoteHash(content),input.noticeId);
   return content;
 }

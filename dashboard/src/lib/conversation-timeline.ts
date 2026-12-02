@@ -2,6 +2,7 @@ import type {ConversationMessage} from './api';
 
 export interface TimelineMessage extends ConversationMessage {
   optimistic?: {afterSequence:number;accepted?:boolean;uncertain?:boolean};
+  historicalUnconfirmed?: true;
 }
 
 export function isWaitingConversationInput(message: TimelineMessage) {

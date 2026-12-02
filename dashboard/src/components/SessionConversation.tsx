@@ -621,8 +621,26 @@ const Bubble = memo(function Bubble({
       </article>
     );
   }
+  const userContent = message.role === 'user' && (
+    <div className="session-chat-user-text">
+      {quoteCard}
+      {displayBatch?.length?<ConversationBatchCard sentAt={message.timestamp} parts={displayBatch} projectId={projectId} projectPath={projectPath} onOpenFile={onOpenFile} agentName={agentName} onQuoteJump={onQuoteJump}/>:<ConversationMessageAttachments
+        text={
+          parsed.attachments.length &&
+          !parsed.attachments.some((item) => item.offset !== undefined)
+            ? parsed.text.trimEnd()
+            : parsed.text
+        }
+        items={parsed.attachments}
+        projectId={projectId}
+        projectPath={projectPath}
+        onOpenFile={onOpenFile}
+      />}
+    </div>
+  );
+  const historicalUnconfirmed = (message as TimelineMessage).historicalUnconfirmed;
   return <>
-    {briefCard}
+    {!historicalUnconfirmed && briefCard}
     <ConversationMessageFrame id={message.id} role={message.role} phase={message.phase}
       streaming={streaming} final={headerMetadata}
       heading={message.role === "assistant" && !compact
@@ -631,22 +649,10 @@ const Bubble = memo(function Bubble({
       bodyClass={displayBatch?.length ? "session-chat-body session-chat-body--batch" : undefined}>
         {message.role === "user" ? (
           <>
-            <div className="session-chat-user-text">
-              {quoteCard}
-              {displayBatch?.length?<ConversationBatchCard sentAt={message.timestamp} parts={displayBatch} projectId={projectId} projectPath={projectPath} onOpenFile={onOpenFile} agentName={agentName} onQuoteJump={onQuoteJump}/>:<ConversationMessageAttachments
-                text={
-                  parsed.attachments.length &&
-                  !parsed.attachments.some((item) => item.offset !== undefined)
-                    ? parsed.text.trimEnd()
-                    : parsed.text
-                }
-                items={parsed.attachments}
-                projectId={projectId}
-                projectPath={projectPath}
-                onOpenFile={onOpenFile}
-              />}
-            </div>
-            {metadata}
+            {historicalUnconfirmed
+              ? <ConversationCard className="session-chat-unconfirmed-input"
+                  summary={<>{metadata}<ChevronDown size={13} aria-hidden="true" /></>}>{briefCard}{userContent}</ConversationCard>
+              : <>{userContent}{metadata}</>}
           </>
         ) : (
           <>

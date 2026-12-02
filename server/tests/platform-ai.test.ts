@@ -203,9 +203,9 @@ describe('project-wide automatic notifications', () => {
     vi.mocked(channelSession.readOrQueueChannelReport).mockReturnValue({action:'send',content:'验收通过'});
     const fetchMock = provider();
     await checkAndDeliver();
-    expect(notices()).toEqual([expect.objectContaining({status:'sent',content:'**Project / 交互体验**\n\n验收通过'})]);
+    expect(notices()).toEqual([expect.objectContaining({status:'sent',content:'**Project | 交互体验**\n\n验收通过'})]);
     const outbound = fetchMock.mock.calls.find(call=>String(call[0]).startsWith('https://notify.example'));
-    expect(JSON.parse(outbound![1].body).content).toBe('**Project / 交互体验**\n\n验收通过');
+    expect(JSON.parse(outbound![1].body).content).toBe('**Project | 交互体验**\n\n验收通过');
   });
 
   it('lets the Super Agent send a queued result read on the web before assessment', async () => {
@@ -382,7 +382,7 @@ describe('project-wide automatic notifications', () => {
     display.processState = 'waiting_for_input'; display.promptType = 'confirmation';
     const fetchMock = provider();
     await checkAndDeliver();
-    expect(notices()[0].content).toContain('**Project / Work**');
+    expect(notices()[0].content).toContain('**Project | Work**');
     expect(fetchMock.mock.calls.filter(call => String(call[0]).startsWith('https://model.example'))).toHaveLength(0);
     getDb().prepare('UPDATE platform_ai_project_notification_watches SET next_check_at=0').run();
     await checkAndDeliver(); expect(notices()).toHaveLength(1);
@@ -1144,7 +1144,7 @@ describe('session observation and notification reliability', () => {
     await worker.observe(task,readAiConfig());
     expect(getDb().prepare('SELECT status,evidence FROM platform_ai_tasks WHERE id=?').get(task.id)).toEqual({status:'reported_complete',evidence:display.output});
     const notice=getDb().prepare("SELECT content FROM platform_ai_outbox WHERE dedupe_key LIKE 'task:%'").get() as any;
-    expect(notice.content).toContain('**Project / Work**');expect(notice.content).toContain(nativeTurns[0].assistant);
+    expect(notice.content).toContain('**Project | Work**');expect(notice.content).toContain(nativeTurns[0].assistant);
     expect(notice.content).not.toContain('请查看验证情况');expect(notice.content).not.toContain('###');
   });
   it('does not revive a task cancelled during model assessment', async () => {

@@ -283,8 +283,8 @@ describe('project notification classification through the native adapter and WeC
     expect(getDb().prepare('SELECT status,error FROM platform_ai_outbox').all()).toEqual([expect.objectContaining({status:'sent',error:null})]);
     const sent = frames.filter(frame => frame.cmd === 'aibot_send_msg');
     expect(sent).toHaveLength(1);
-    expect(sent[0].body).toMatchObject({chatid:'wx-member',msgtype:'markdown',markdown:{content:expect.stringContaining(`**通知项目 / 文档**\n\n${text}`)}});
-    expect(sent[0].body.markdown.content).toBe(`**通知项目 / 文档**\n\n${text}`);
+    expect(sent[0].body).toMatchObject({chatid:'wx-member',msgtype:'markdown',markdown:{content:expect.stringContaining(`**通知项目 | 文档**\n\n${text}`)}});
+    expect(sent[0].body.markdown.content).toBe(`**通知项目 | 文档**\n\n${text}`);
     expect(sent[0].body.markdown.content).not.toContain('AM-');
     expect(getDb().prepare('SELECT status,attempts,error FROM platform_ai_outbox').get()).toEqual({status:'sent',attempts:1,error:null});
     expect(getDb().prepare('SELECT failures,error FROM platform_ai_project_notification_watches WHERE rule_id=?').get(rule.id)).toEqual({failures:0,error:null});
@@ -315,7 +315,7 @@ describe('project notification classification through the native adapter and WeC
     expect(api.mock.calls.find(call=>call[2]==='POST')![4]?.input).toMatch(/^不用\n\n\[Platform task reference: quoted_/);
     const followups = frames.filter(frame=>frame.cmd==='aibot_send_msg');
     expect(followups).toHaveLength(2);
-    expect(followups[1].body).toMatchObject({msgtype:'markdown',markdown:{content:'**通知项目 / 文档**\n\n好的。'}});
+    expect(followups[1].body).toMatchObject({msgtype:'markdown',markdown:{content:'**通知项目 | 文档**\n\n好的。'}});
     expect(getDb().prepare("SELECT count(*) n FROM platform_ai_outbox WHERE status='sent'").get()).toEqual({n:2});
 
     getDb().prepare("UPDATE sessions SET parent_session_id='parent-tab' WHERE id='notice-tab'").run();
@@ -436,7 +436,7 @@ describe('WeCom quoted notification direct routing',()=>{
   enqueueNotice(received.conversation_id,`task:${task.id}:done`,'是否使用测试环境？',{notification_target:notificationReplyTarget('quick-tab','ref:turn-quick')});
   worker.tick();await worker.drain();
   const notification=frames.find(frame=>frame.cmd==='aibot_send_msg').body.markdown.content;
-  expect(notification).toBe('**Project / Work**\n\n是否使用测试环境？');
+  expect(notification).toBe('**Project | Work**\n\n是否使用测试环境？');
   const api=vi.spyOn(platformTools,'platformApi').mockImplementation(async(_app,_user,method,url)=>{
    if(url.endsWith('/agent-messages'))return {messages:[{role:'user',phase:'user',text:'work',timestamp:null,task_reference:'turn-quick'}]};
    if(url.includes('/display'))return {processState:'idle',promptType:null,cursor:0};
