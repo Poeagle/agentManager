@@ -303,6 +303,13 @@
 .workspace-session-navigation-host:empty { display: none; }
 .workspace-session-navigation-host > .workspace-session-sidebar { display: flex; border: 0; }
 .workspace-session-navigation-host .workspace-session-list { padding: 0; overflow: visible; }
+.workspace-session-navigation-host :is(.workspace-session-disclosure, .workspace-tab-parent-link) {
+  position: absolute;
+  inset-inline-start: -9px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 16px;
+}
 .workspace-session-navigation-host .workspace-session-search { padding: 2px 2px 4px; }
 .workspace-session-navigation-host .workspace-session-search input { height: 24px; }
 .workspace-project-row:hover,

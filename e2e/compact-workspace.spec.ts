@@ -421,6 +421,11 @@ test('toggles nested session tabs after refresh and keeps children visible when 
   const { project } = await (await page.request.post('/api/projects', {
     data: { name: 'Tab lineage', path: projectPath },
   })).json();
+  const flatPath = join(root, 'flat-tabs');
+  mkdirSync(flatPath, {recursive:true});
+  const {project: flatProject} = await (await page.request.post('/api/projects', {
+    data:{name:'Flat tabs',path:flatPath},
+  })).json();
   const Database = createRequire(import.meta.url)('../server/node_modules/better-sqlite3');
   const db = new Database(join(root, 'agentmanager.db'));
   const tabs = [
@@ -436,17 +441,23 @@ test('toggles nested session tabs after refresh and keeps children visible when 
     tabs.forEach(({ id, label, parent }, index) => {
       insert.run(id, project.id, user.id, label, parent, `2026-01-01T00:00:0${index}.000Z`);
     });
+    insert.run('lineage-flat',flatProject.id,user.id,'平级会话',null,'2026-01-01T00:00:00.000Z');
     db.prepare('UPDATE sessions SET codex_session_id=? WHERE id=?').run(childNativeId, 'lineage-child');
   } finally { db.close(); }
   await page.request.put('/api/settings', { data: { settings: { statusline_prompted: 'true' } } });
   await page.request.put('/api/user-state/app', {
-    data: { value: { projectTabs: [{ projectId: project.id, projectName: project.name }], activeTab: `project-${project.id}` } },
+    data: { value: { projectTabs: [project, flatProject].map(({id,name})=>({projectId:id,projectName:name})), activeTab: `project-${project.id}` } },
   });
   await page.request.put(`/api/user-state/project%3A${project.id}`, {
     data: { value: { terminalInstances: tabs.map(({ id, label }) => ({ id, label, customLabel: label })), activeTerminalId: 'lineage-child' } },
   });
 
+  await page.request.put(`/api/user-state/project%3A${flatProject.id}`, {
+    data:{value:{terminalInstances:[{id:'lineage-flat',label:'平级会话',customLabel:'平级会话'}]}},
+  });
   await page.goto('/');
+  const flatToggle = page.getByRole('button',{name:/^(?:展开|收起) Flat tabs 的会话$/});
+  if (await flatToggle.getAttribute('aria-expanded') === 'false') await flatToggle.click();
   const nav = page.getByRole('navigation', { name: '会话标签' }).filter({ visible: true });
   const parent = nav.locator('[data-session-id="lineage-parent"]');
   const child = nav.locator('[data-session-id="lineage-child"]');
@@ -477,6 +488,9 @@ test('toggles nested session tabs after refresh and keeps children visible when 
   expect((await grandchild.boundingBox())!.x).toBeGreaterThan((await child.boundingBox())!.x);
 
   await expectAligned(parent, peer);
+  const flat = nav.locator('[data-session-id="lineage-flat"]');
+  await expect(flat).toBeVisible();
+  await expectAligned(peer, flat);
   await expectAligned(child, sibling);
 
   const parentToggle = parent.getByRole('button', { name: /子会话/ });

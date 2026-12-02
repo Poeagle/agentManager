@@ -1769,7 +1769,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
                   title={session?.parent_session_id ? `${toggleLabel} · ${parentLabel}` : toggleLabel}
                   onClick={toggleBranch}
                 ><ChevronRight size={13} aria-hidden="true" /></button>
-              ) : showTreeMarkers && <span
+              ) : (session?.parent_session_id || !nestedSessionNavigation && showTreeMarkers) && <span
                 className="workspace-tab-parent-link"
                 title={session?.parent_session_id ? parentLabel : undefined}
                 aria-hidden="true"
