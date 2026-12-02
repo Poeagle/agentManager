@@ -10,7 +10,7 @@ test('project descriptions have a separate column and long values stay inside de
  const response=await page.request.post('/api/projects',{data:{name,path,description}});expect(response.ok()).toBeTruthy();const {project}=await response.json();
  const branch='release300-Python-API-1926-with-an-extra-long-branch-name';
  await page.route('**/api/git/status?*',route=>route.fulfill({json:{branch,ahead:0,behind:0,files:[],remoteUrl:null}}));
- await page.request.put('/api/settings',{data:{settings:{statusline_prompted:'true',app_theme:'light'}}});await page.goto('/');await page.getByRole('button',{name:'Projects',exact:true}).click();
+ await page.request.put('/api/settings',{data:{settings:{statusline_prompted:'true',app_theme:'light'}}});await page.goto('/');await page.getByRole('button',{name:'项目列表',exact:true}).click();
  const table=page.getByRole('table',{name:'项目列表',exact:true}),row=table.locator(`tr[data-project-id="${project.id}"]`);
  await expect(table.getByRole('button',{name:'描述排序',exact:true})).toBeVisible();
  await expect(row.getByRole('button',{name:branch,exact:false})).toBeVisible();

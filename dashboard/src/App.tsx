@@ -8,7 +8,7 @@ import { api, type AuthUser } from './lib/api';
 import { AuthGate } from './components/AuthGate';
 import { cleanupProjectStorage } from './lib/project-view-storage';
 import { confirmDiscardProject } from './lib/unsaved-files';
-import { X, LayoutGrid, ArrowUpCircle, Plus, Loader2, Folders, ChevronRight, UserRound, Radio } from 'lucide-react';
+import { X, LayoutGrid, ArrowUpCircle, Plus, Loader2, FolderOpen, Folders, ChevronRight, UserRound, Radio } from 'lucide-react';
 import { hasPermission, usePermissions } from './lib/permissions';
 import type { PlatformSection } from './components/PlatformCenter';
 import { CloseTabModal } from './components/CloseTabModal';
@@ -66,6 +66,7 @@ function isActiveSessionStatus(status: string): boolean {
   return ACTIVE_SESSION_STATUSES.has(status);
 }
 
+const PROJECT_DIRECTORY_VIEW = 'directory';
 const CHANNELS_VIEW = 'channel-workspace';
 type ChannelEditor = {kind: 'directory'} | {kind: 'add'; directory: ChannelDirectory}
   | {kind: 'bot' | 'binding'; tabId: string} | {kind: 'conversation'; tabId: string; chatId?: string};
@@ -102,7 +103,15 @@ function normalizeOrder(value: unknown): string[] {
   });
 }
 
-function loadAppState(userId: string): { activeTab: string; projectTabs: ProjectTab[]; projectOrder?: string[]; pendingSync?: boolean } | null {
+interface AppState {
+  activeTab: string;
+  projectTabs: ProjectTab[];
+  projectOrder?: string[];
+  lastProjectId?: string | null;
+  pendingSync?: boolean;
+}
+
+function loadAppState(userId: string): AppState | null {
   try {
     const raw = localStorage.getItem(appStateKey(userId));
     if (!raw) return null;
@@ -114,9 +123,9 @@ function loadAppState(userId: string): { activeTab: string; projectTabs: Project
   return null;
 }
 
-function saveAppState(userId: string, activeTab: string, projectTabs: ProjectTab[], projectOrder: string[], pendingSync: boolean) {
+function saveAppState(userId: string, state: AppState, pendingSync: boolean) {
   try {
-    localStorage.setItem(appStateKey(userId), JSON.stringify({ activeTab, projectTabs, projectOrder, pendingSync }));
+    localStorage.setItem(appStateKey(userId), JSON.stringify({ ...state, pendingSync }));
   } catch { /* storage quota or privacy mode */ }
 }
 
@@ -137,6 +146,9 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
     const t = savedState?.activeTab ?? 'home';
     return t === 'skills' ? 'home' : t;
   });
+  const [lastProjectId, setLastProjectId] = useState(() =>
+    savedState?.activeTab.startsWith('project-') ? savedState.activeTab.slice('project-'.length) : savedState?.lastProjectId,
+  );
   const [focusSessionId, setFocusSessionId] = useState<string | null>(null);
   const [createSessionProjectId, setCreateSessionProjectId] = useState<string | null>(null);
   const [mobileProjectsOpen, setMobileProjectsOpen] = useState(false);
@@ -188,7 +200,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
     });
   });
   const [projectOrder, setProjectOrder] = useState<string[]>(() => normalizeOrder(savedState?.projectOrder));
-  const initialAppStateRef = useRef({ activeTab: activeTabState, projectTabs: projectTabsState, projectOrder });
+  const initialAppStateRef = useRef({ activeTab: activeTabState, projectTabs: projectTabsState, projectOrder, lastProjectId });
   const [draggingProjectTabId, setDraggingProjectTabId] = useState<string | null>(null);
   const [projectTabDropTargetId, setProjectTabDropTargetId] = useState<string | null>(null);
 
@@ -293,16 +305,21 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
     || (channelSettingsMode === 'binding' && !!editChannelTab?.channel_id && canManageChannels)
     || (channelSettingsMode === 'conversation' && editChannelTab?.id === activeChannelTab?.id && canEditChannelChat)
   );
-  const projectViewTab = !projectsLoaded || allowedProjectIds.has(activeTabState.replace(/^project-/, '')) ? activeTabState : 'home';
+  const lastProject = projectTabs.find(tab => tab.projectId === lastProjectId) ?? projectTabs[0];
+  const lastProjectTab = lastProject ? `project-${lastProject.projectId}` : 'home';
+  const hasActiveProject = projectTabs.some(tab => `project-${tab.projectId}` === activeTabState);
+  const projectViewTab = activeTabState === PROJECT_DIRECTORY_VIEW || hasActiveProject ? activeTabState : lastProjectTab;
   const channelViewTab = activeChannelTab ? channelWorkspaceTab(activeChannelTab.id) : CHANNELS_VIEW;
   const activeTab = channelsView ? (channelTabs.isPending ? activeTabState : channelViewTab) : projectViewTab;
   useEffect(() => {
     if (activeChannelTab) lastChannelTabId.current = activeChannelTab.id;
   }, [activeChannelTab]);
   const activeProjectId = activeTab.startsWith('project-') ? activeTab.slice('project-'.length) : null;
-  const [homeVisited, setHomeVisited] = useState(false);
-  const [addProjectRequest, setAddProjectRequest] = useState(0);
-  useEffect(() => { if (activeTab === 'home' && serverHydrated) setHomeVisited(true); }, [activeTab, serverHydrated]);
+  const showProjectDirectory = activeTab === PROJECT_DIRECTORY_VIEW;
+  const [projectDirectoryVisited, setProjectDirectoryVisited] = useState(false);
+  useEffect(() => {
+    if (showProjectDirectory && serverHydrated) setProjectDirectoryVisited(true);
+  }, [showProjectDirectory, serverHydrated]);
   const projectExpanded = (projectId: string) => projectExpansion.get(projectId) ?? (projectId === activeProjectId);
   useEffect(() => {
     if (!activeProjectId || !serverHydrated) return;
@@ -360,9 +377,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
   useEffect(() => {
     if (serverHydrated || !workspaceState.isSuccess) return;
     if (!savedState?.pendingSync) {
-      const serverApp = workspaceState.data.state?.app as {
-        projectTabs?: ProjectTab[]; activeTab?: string; projectOrder?: string[];
-      } | undefined;
+      const serverApp = workspaceState.data.state?.app as Partial<AppState> | undefined;
       if (Array.isArray(serverApp?.projectTabs)) {
         const seen = new Set<string>();
         const tabs = serverApp.projectTabs.filter(tab => {
@@ -372,15 +387,15 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
         });
         setProjectTabs(tabs);
         setProjectOrder(normalizeOrder(serverApp.projectOrder));
-        const isOpenProject = (tabId: string) => tabs.some(tab => `project-${tab.projectId}` === tabId);
         const active = serverApp.activeTab;
-        if (active === 'home' || (typeof active === 'string' && (isOpenProject(active) || isChannelWorkspace(active)))) {
-          setActiveTab(active);
-          if (active.startsWith('project-') && active !== initialAppStateRef.current.activeTab) {
-            setProjectExpanded(active.slice('project-'.length), true);
+        const activeProject = tabs.find(tab => `project-${tab.projectId}` === active);
+        const previousProject = tabs.find(tab => tab.projectId === serverApp.lastProjectId);
+        setLastProjectId((activeProject ?? previousProject)?.projectId);
+        if (active === 'home' || active === PROJECT_DIRECTORY_VIEW || activeProject || (typeof active === 'string' && isChannelWorkspace(active))) {
+          setActiveTab(current => current === initialAppStateRef.current.activeTab ? (active ?? 'home') : current);
+          if (activeProject && active !== initialAppStateRef.current.activeTab) {
+            setProjectExpanded(activeProject.projectId, true);
           }
-        } else {
-          setActiveTab(current => current !== 'home' && !isOpenProject(current) && !isChannelWorkspace(current) ? 'home' : current);
         }
       } else {
         api.userState.set('app', initialAppStateRef.current).catch(() => {});
@@ -393,15 +408,16 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
   useEffect(() => {
     if (!serverHydrated) return;
     // Retain the browser's selection if it reloads before the shared write completes.
-    saveAppState(authUser.id, activeTab, projectTabs, projectOrder, true);
+    const state = { projectTabs, activeTab, projectOrder, lastProjectId: activeProjectId ?? lastProject?.projectId ?? null };
+    saveAppState(authUser.id, state, true);
     let cancelled = false;
     const timeout = setTimeout(() => {
-      api.userState.set('app', { projectTabs, activeTab, projectOrder }).then(() => {
-        if (!cancelled) saveAppState(authUser.id, activeTab, projectTabs, projectOrder, false);
+      api.userState.set('app', state).then(() => {
+        if (!cancelled) saveAppState(authUser.id, state, false);
       }).catch(() => {});
     }, 500);
     return () => { cancelled = true; clearTimeout(timeout); };
-  }, [authUser.id, serverHydrated, projectTabs, activeTab, projectOrder]);
+  }, [authUser.id, serverHydrated, projectTabs, activeTab, projectOrder, activeProjectId, lastProject]);
 
   const reorderProjectTabs = useCallback((targetProjectId: string) => {
     if (!draggingProjectTabId || draggingProjectTabId === targetProjectId) return;
@@ -439,7 +455,21 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
     setPlatformSection(null);
   }
 
+  function showProjects() {
+    setActiveTab(activeProjectId ? activeTab : lastProjectTab);
+    setChannelEditor(null);
+    setPlatformSection(null);
+  }
+
+  function openProjectDirectory() {
+    setActiveTab(PROJECT_DIRECTORY_VIEW);
+    setChannelEditor(null);
+    setPlatformSection(null);
+    setMobileProjectsOpen(false);
+  }
+
   const activateProject = useCallback((projectId: string) => {
+    setLastProjectId(projectId);
     setActiveTab(`project-${projectId}`);
     setChannelEditor(null);
     setPlatformSection(null);
@@ -605,6 +635,10 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
             onClick={() => setMobileProjectsOpen(open => !open)}>
             <Folders className="h-4 w-4" aria-hidden="true" />
           </button>
+          <button type="button" className="workspace-subtab-action workspace-project-directory-button"
+            aria-label="项目列表" aria-pressed={showProjectDirectory} title="项目列表" onClick={openProjectDirectory}>
+            <FolderOpen size={16} aria-hidden="true" />
+          </button>
           <div ref={setProjectToolbarHost} className="workspace-header-project-tools" />
         </div>
         <div className="workspace-header-providers" role="region" aria-label="Agent Provider 状态" tabIndex={0}>
@@ -677,8 +711,8 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
             <div className="workspace-project-navigation-header">
               <div role="group" aria-label="工作区视图" className="workspace-view-selector">
                 <button type="button" className="workspace-tab-button workspace-tab-standalone rounded"
-                  aria-current={!channelsView ? 'page' : undefined}
-                  onClick={() => { setActiveTab('home'); setChannelEditor(null); setPlatformSection(null); }}>
+                  aria-current={!channelsView && !showProjectDirectory ? 'page' : undefined}
+                  onClick={showProjects}>
                   <LayoutGrid size={14} aria-hidden="true" />
                   Projects
                 </button>
@@ -688,14 +722,9 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
                   Channels
                 </button>}
               </div>
-              {channelsView ? availableDirectories.length > 0 && <button type="button"
+              {channelsView && availableDirectories.length > 0 && <button type="button"
                 className="workspace-project-create flex shrink-0 items-center justify-center rounded-md"
                 aria-label="添加渠道目录" title="添加渠道目录" onClick={() => setChannelEditor({kind:'directory'})}>
-                <Plus size={16} aria-hidden="true" />
-              </button> : hasPermission(permissionsQuery.data, 'projects_create', 'write') && <button type="button"
-                className="workspace-project-create flex shrink-0 items-center justify-center rounded-md"
-                title="添加项目" aria-label="添加项目"
-                onClick={() => { setActiveTab('home'); setPlatformSection(null); setMobileProjectsOpen(false); setAddProjectRequest(value => value + 1); }}>
                 <Plus size={16} aria-hidden="true" />
               </button>}
             </div>
@@ -835,28 +864,31 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
 
       {/* Keep visited workspaces mounted to preserve terminal state. */}
       <main className="flex-1 min-w-0 min-h-0 overflow-hidden relative isolate">
-        {(homeVisited || activeTab === 'home') && (serverHydrated || workspaceState.isError) && <div
-          className="h-full"
-          style={{ display: activeTab === 'home' ? 'block' : 'none' }}
-        >
-          <ErrorBoundary label="Projects">
-            <Suspense fallback={<div className="h-full" style={{ background: 'var(--bg-primary)' }} />}>
-              <ProjectDashboard
-                addProjectRequest={addProjectRequest}
-                onOpenProject={handleOpenProject}
-                onOpenHarness={openHarnessProject}
-                onOpenSession={(projectId, sessionId) => {
-                  const project = projects.find((item) => item.id === projectId);
-                  if (!project) return;
-                  handleOpenProject(projectId, project.name);
-                  setFocusSessionId(sessionId);
-                }}
-                projectOrder={projectOrder}
-                onProjectOrderChange={setProjectOrder}
-              />
-            </Suspense>
-          </ErrorBoundary>
-        </div>}
+        {activeTab === 'home' && (serverHydrated || workspaceState.isError) && (
+          <p className="h-full grid place-items-center p-4 text-center text-xs" style={{ color: 'var(--text-secondary)' }}>
+            暂无打开的项目，点击顶部的「项目列表」选择项目。
+          </p>
+        )}
+        {(projectDirectoryVisited || showProjectDirectory) && (serverHydrated || workspaceState.isError) && (
+          <div className="h-full" hidden={!showProjectDirectory}>
+            <ErrorBoundary label="Projects">
+              <Suspense fallback={<div className="h-full" style={{ background: 'var(--bg-primary)' }} />}>
+                <ProjectDashboard
+                  onOpenProject={handleOpenProject}
+                  onOpenHarness={openHarnessProject}
+                  onOpenSession={(projectId, sessionId) => {
+                    const project = projects.find((item) => item.id === projectId);
+                    if (!project) return;
+                    handleOpenProject(projectId, project.name);
+                    setFocusSessionId(sessionId);
+                  }}
+                  projectOrder={projectOrder}
+                  onProjectOrderChange={setProjectOrder}
+                />
+              </Suspense>
+            </ErrorBoundary>
+          </div>
+        )}
         {activeChannelTab && <Suspense fallback={<div className="h-full" />}><ChannelWorkspace key={activeChannelTab.id} tab={activeChannelTab} selected={activeChannelConversation} canWrite={canWriteChannels} userId={authUser.id}
           onRenameChat={canWriteChannels ? (chatId, name) => renameChannel(activeChannelTab.id, name, chatId) : undefined}
           onEdit={canEditChannelChat ? () => setChannelEditor({kind:'conversation', tabId:activeChannelTab.id, chatId:activeChannelConversation?.id})
@@ -892,7 +924,6 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
                     toolbarHost={isActive ? projectToolbarHost : null}
                     sessionNavigationHost={sessionNavigationHosts.get(tab.projectId) ?? null}
                     sessionNavigationExpanded={expanded}
-                    onSetSessionNavigationExpanded={setProjectExpanded}
                     onActivateProject={activateProject}
                     conversationTarget={conversationTarget}
                     notificationUnread={notifications.data?.unread_by_session}

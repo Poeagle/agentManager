@@ -103,6 +103,11 @@ test('reopening a project restores a tab name saved while that project was close
   await expect(page.getByRole('button', { name: 'Original saved tab', exact: true })).toBeVisible();
   await page.getByTitle('Close tab').click();
   const projects = page.getByRole('table', { name: '项目列表' });
+  await expect(page.getByRole('button', { name: 'Original saved tab', exact: true })).toBeHidden();
+  await page.getByRole('button', { name: 'Projects', exact: true }).click();
+  await expect(projects).toBeHidden();
+  await expect(page.getByText('暂无打开的项目，点击顶部的「项目列表」选择项目。')).toBeVisible();
+  await page.getByRole('button', { name: '项目列表', exact: true }).click();
   await expect(projects).toBeVisible();
   await saveTabName('Updated saved tab');
   await projects.getByRole('button', { name: project.name, exact: true }).click();

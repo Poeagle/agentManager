@@ -20,7 +20,7 @@ test('jumps to a typed server path and registers a directory through its link', 
     })).ok()).toBeTruthy();
     await page.request.put('/api/settings', { data: { settings: { statusline_prompted: 'true' } } });
     await page.goto('/');
-    await page.getByRole('button', { name: 'Projects', exact: true }).click();
+    await page.getByRole('button', { name: '项目列表', exact: true }).click();
     await page.getByRole('button', { name: '新增项目', exact: true }).click();
     await page.setViewportSize({ width: 390, height: 844 });
     const dialog = page.getByRole('dialog', { name: '新增项目', exact: true });

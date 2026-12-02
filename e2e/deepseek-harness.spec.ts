@@ -92,6 +92,7 @@ async function openHarness(page: Page, name: string, throughPlus = false) {
   if (throughPlus) {
     await page.getByRole('button', { name: `在 ${name} 新建标签页`, exact: true }).click();
   } else {
+    await page.getByRole('button', { name: '项目列表', exact: true }).click();
     await page.getByRole('button', { name: '打开项目 ' + name }).click();
   }
   await page.getByRole('combobox', { name: '选择打开方式' }).selectOption('deepseek-harness');
@@ -151,8 +152,10 @@ test('configures Harness and restores its workspace, custom tab name and order',
     await configure(page, url);
     await openHarness(page, projects[0], true);
     await expect(visibleHarness(page).getByLabel('Project path')).toHaveText(paths[0]);
-    await page.getByTitle('Terminal', { exact: true }).filter({ visible: true }).click();
-    await page.getByRole('button', { name: 'DeepSeek Harness', exact: true }).click();
+    await page.getByRole('button', { name: 'File Explorer', exact: true }).click();
+    await expect(page.getByRole('complementary', { name: '项目文件树' })).toBeVisible();
+    await expect(page.locator('iframe[title="DeepSeek Harness"]:visible')).toHaveCount(0);
+    await page.getByRole('toolbar', { name: '项目工具栏' }).getByRole('button', { name: 'Terminal', exact: true }).click();
     await expect(visibleHarness(page).getByLabel('Project path')).toHaveText(paths[0]);
     expect(received.filter(path => path === paths[0])).toHaveLength(1);
 
@@ -193,7 +196,6 @@ test('configures Harness and restores its workspace, custom tab name and order',
     await expectTabOrder([codexLabel, harnessLabel, claudeLabel]);
     await expect(visibleHarness(page).getByLabel('Project path')).toHaveText(paths[0]);
 
-    await page.getByRole('navigation', { name: '项目标签' }).getByRole('button', { name: 'Projects', exact: true }).click();
     await openHarness(page, projects[1]);
     await expect(visibleHarness(page).getByLabel('Project path')).toHaveText(paths[1]);
     const projectTabs = page.getByRole('navigation', { name: '项目标签' });
@@ -330,7 +332,6 @@ test('manages multiple upstreams and applies the selected model to newly opened 
     await expect(visibleHarness(page).getByLabel('Harness current model')).toHaveText('upstream-b / shared-model');
     await page.reload();
     await expect(visibleHarness(page).getByLabel('Harness current model')).toHaveText('upstream-b / shared-model');
-    await page.getByRole('navigation', { name: '项目标签' }).getByRole('button', { name: 'Projects', exact: true }).click();
     await openHarness(page, projects[1]);
     await expect(visibleHarness(page).getByLabel('Harness current model')).toHaveText('upstream-a / shared-model');
   } finally {
@@ -368,7 +369,6 @@ test('opens both projects through the real Harness Web bridge', async ({ page })
   if (!modelId) await expect(frame.getByRole('button', { name: /^(Select model|选择模型)/ })).toContainText(fixtureModel);
 
   const tabs = page.getByRole('navigation', { name: '项目标签' });
-  await tabs.getByRole('button', { name: 'Projects', exact: true }).click();
   await openHarness(page, projects[1]);
   await expect(visibleHarness(page).getByRole('button', { name: /Choose workspace|选择工作区/ }).filter({ hasText: projects[1] })).toBeVisible();
   await tabs.getByText(projects[0], { exact: true }).click();

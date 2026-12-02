@@ -11,7 +11,7 @@ test('project creation stays centered over the current list on desktop and mobil
   })).ok()).toBeTruthy();
   await page.request.put('/api/settings', { data: { settings: { statusline_prompted: 'true', app_theme: 'light' } } });
   await page.goto('/');
-  await page.getByRole('button', { name: 'Projects', exact: true }).click();
+  await page.getByRole('button', { name: '项目列表', exact: true }).click();
   await expect(page.getByRole('table', { name: '项目列表', exact: true })).toBeVisible();
   const url = page.url();
   await page.getByRole('button', { name: '新增项目', exact: true }).click();
@@ -27,7 +27,7 @@ test('project creation stays centered over the current list on desktop and mobil
   await page.screenshot({ path: testInfo.outputPath('centered-add-project.png') });
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
-  await page.getByRole('button', { name: '添加项目', exact: true }).click();
+  await page.getByRole('button', { name: '新增项目', exact: true }).click();
   await expect(dialog).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   const mobile = (await dialog.boundingBox())!;
@@ -83,6 +83,7 @@ test('all platform lists and expanded lists retain the same table structure', as
     projectTabs: [{ projectId: project.id, projectName: project.name }], activeTab: 'home',
   } } });
   await page.goto('/');
+  await page.getByRole('button', { name: '项目列表', exact: true }).click();
   const projects = page.getByRole('table', { name: '项目列表', exact: true });
   await expect(projects.getByRole('button', { name: `打开项目 ${project.name}` })).toBeVisible();
   const baseline = await structure(projects);

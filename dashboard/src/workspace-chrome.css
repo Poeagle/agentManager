@@ -108,6 +108,10 @@
 }
 .workspace-subtab-action:hover:not(:disabled) { background: var(--bg-tertiary); }
 .workspace-subtab-action:disabled { opacity: .45; }
+.workspace-project-directory-button[aria-pressed="true"] {
+  background: var(--bg-tertiary);
+  color: var(--accent);
+}
 .workspace-project-toolbar {
   display: flex;
   flex-shrink: 0;
@@ -359,8 +363,19 @@
 }
 @media (max-width: 767px) {
   .workspace-header-primary { flex: 1 1 0; min-width: min-content; }
-  .workspace-header-project-tools { contain: inline-size; min-width: 24px; }
-  .workspace-header-providers { max-width: 24%; }
+  .workspace-header-project-tools { contain: inline-size; min-width: 50px; }
+  .workspace-header-project-tools:has(.workspace-compact-session-switcher) { min-width: 76px; }
+  .workspace-header-project-tools .workspace-project-tools { flex: none; overflow: visible; }
+  .workspace-header-project-tools .workspace-project-tool { width: 24px; }
+  .workspace-header-providers { min-width: 12px; max-width: 24%; }
+  .workspace-header-tools { flex: 0 1 auto; min-width: 0; }
+  .workspace-header-tools > .workspace-indicator {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .workspace-header-tools > .workspace-indicator > button { flex-shrink: 0; }
   .workspace-app-layout { flex-direction: column; }
   .workspace-navigation {
     display: none;
@@ -372,15 +387,15 @@
   .workspace-navigation[data-mobile-open="true"] { display: flex; }
   .workspace-navigation-resize { display: none; }
   .workspace-header .workspace-mobile-project-toggle { display: grid; }
-  .workspace-session-sidebar,
-  .workspace-project-toolbar .workspace-session-sidebar-toggle { display: none; }
+  .workspace-session-sidebar { display: none; }
   .workspace-project-toolbar .workspace-compact-session-switcher { display: grid; }
 }
 
-/* File trees stay beside the same session/file workspace. */
+/* The file view shows the directory beside the editor on wider screens. */
 .workspace-project { position: relative; min-width: 0; }
 .workspace-project-body { position: relative; }
 .workspace-file-tree {
+  display: flex;
   flex-shrink: 0;
   flex-direction: column;
   min-width: 0;
@@ -393,10 +408,16 @@
 .workspace-file-tabs-host { display: flex; align-items: center; flex-shrink: 0; min-width: 0; overflow-x: auto; height: 28px; background: var(--bg-secondary); border-bottom: 1px solid var(--border); scrollbar-width: none; }
 .workspace-file-tabs-host::-webkit-scrollbar { display: none; }
 .workspace-file-tabs { display: flex; align-items: center; flex-shrink: 0; gap: 2px; padding: 0 4px; }
+.workspace-file-tree[hidden],
+.workspace-file-tabs-host[hidden],
 .workspace-file-tabs-host:empty { display: none; }
 .workspace-file-tabs .workspace-tab-button { max-width: 160px; }
 @media (max-width: 639px) {
-  .workspace-file-tree { position: absolute; z-index: 20; left: 0; top: 0; bottom: 0; max-width: calc(100% - 12px); box-shadow: 5px 0 16px #0002; }
+  .workspace-file-tree { flex: 1; max-width: none; border-right: 0; }
+  .workspace-file-tree-host > [aria-label="文件上传区域"] { width: 100% !important; max-width: none !important; }
+  .workspace-file-tree-host > [role="separator"],
+  .workspace-project-body[data-file-view="editor"] .workspace-file-tree,
+  .workspace-project-body[data-file-view="tree"] .workspace-project-content { display: none; }
 }
 
 /* Align account quota and server metrics on the same text baseline. */

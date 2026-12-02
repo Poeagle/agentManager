@@ -6,7 +6,7 @@ import { useState, useEffect, useCallback, useRef, useMemo, memo } from 'react';
 import { createPortal } from 'react-dom';
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useShallow } from 'zustand/react/shallow';
-import { Monitor, FolderTree, GitBranch, X, Download, TerminalSquare, History, Sparkles, CalendarClock, Globe, Trash2, Loader2, List, PanelLeft, Search, CornerDownRight, ChevronRight, Users } from 'lucide-react';
+import { Monitor, FolderTree, GitBranch, X, Download, TerminalSquare, History, Sparkles, CalendarClock, Globe, Trash2, Loader2, List, Search, CornerDownRight, ChevronRight, Users } from 'lucide-react';
 import { Terminal } from './Terminal';
 import { SessionWorkspacePane } from './SessionWorkspacePane';
 import { SessionTabSwitcher } from './SessionTabSwitcher';
@@ -63,7 +63,6 @@ interface ProjectViewProps {
   toolbarHost?: HTMLElement | null;
   sessionNavigationHost?: HTMLElement | null;
   sessionNavigationExpanded?: boolean;
-  onSetSessionNavigationExpanded?: (projectId: string, expanded: boolean) => void;
   onActivateProject?: (projectId: string) => void;
 }
 
@@ -91,7 +90,9 @@ interface ExplorerInstance {
   label: string;
 }
 
-type ActiveMode = 'terminal' | 'explorer' | 'events' | 'git' | 'history' | 'skills' | 'scheduled' | 'harness';
+type SessionMode = 'terminal' | 'harness';
+
+type ActiveMode = SessionMode | 'explorer' | 'events' | 'git' | 'history' | 'skills' | 'scheduled';
 
 const HARNESS_TAB = { id: 'deepseek-harness', label: 'DeepSeek Harness' };
 
@@ -102,9 +103,9 @@ interface HarnessTabState {
 
 interface PersistedState {
   activeMode: ActiveMode;
+  lastSessionMode?: SessionMode;
   showAllSessions?: boolean;
   collapsedSessionBranches?: string[];
-  fileTreeOpen?: boolean;
   harnessOpen?: boolean;
   harnessTab?: HarnessTabState;
   explorerInstances: ExplorerInstance[];
@@ -184,7 +185,7 @@ const projectToolButtons = [
 // handlers), so the shallow compare holds.
 export const ProjectView = memo(ProjectViewImpl);
 
-function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true, terminalsSuspended = false, focusSessionId, onFocusSessionHandled, configuredHarnessUrl = '', configuredHarnessModel, focusHarness, onFocusHarnessHandled, conversationTarget, notificationUnread, toolbarHost, sessionNavigationHost, sessionNavigationExpanded, onSetSessionNavigationExpanded, onActivateProject }: ProjectViewProps) {
+function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true, terminalsSuspended = false, focusSessionId, onFocusSessionHandled, configuredHarnessUrl = '', configuredHarnessModel, focusHarness, onFocusHarnessHandled, conversationTarget, notificationUnread, toolbarHost, sessionNavigationHost, sessionNavigationExpanded, onActivateProject }: ProjectViewProps) {
   const queryClient = useQueryClient();
   const sessionResume = useSessionResume(projectId);
   const [terminalConnectionVersions, setTerminalConnectionVersions] = useState<Record<string, number>>({});
@@ -265,21 +266,26 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
   // written even when nothing else changes afterward.
   const [projHydrated, setProjHydrated] = useState(false);
 
-  const [activeMode, setActiveMode] = useState<ActiveMode>(
-    initialized?.activeMode ?? 'terminal'
+  const [activeMode, setViewMode] = useState<ActiveMode>(initialized?.activeMode ?? 'terminal');
+  const [lastSessionMode, setLastSessionMode] = useState<SessionMode>(
+    initialized?.lastSessionMode ?? (initialized?.activeMode === 'harness' ? 'harness' : 'terminal'),
   );
+  const setActiveMode = useCallback((mode: ActiveMode) => {
+    setViewMode(mode);
+    if (mode === 'terminal' || mode === 'harness') setLastSessionMode(mode);
+  }, []);
   const [harnessOpen, setHarnessOpen] = useState(initialized?.harnessOpen === true);
   const [harnessTab, setHarnessTab] = useState<HarnessTabState>(initialized?.harnessTab ?? {});
   const openHarness = useCallback(() => {
     setHarnessOpen(true);
     setActiveMode('harness');
-  }, []);
+  }, [setActiveMode]);
   useEffect(() => {
     if (!projHydrated || !focusHarness || !project || !harnessUrl) return;
     openHarness();
     onFocusHarnessHandled?.();
   }, [projHydrated, focusHarness, project, harnessUrl, openHarness, onFocusHarnessHandled]);
-  const [fileTreeOpen,setFileTreeOpen]=useState(initialized?.fileTreeOpen ?? initialized?.activeMode==='explorer');
+  const [showMobileFileEditor, setShowMobileFileEditor] = useState(false);
   const [fileTreeHost,setFileTreeHost]=useState<HTMLDivElement|null>(null);
   const [fileTabsHost,setFileTabsHost]=useState<HTMLDivElement|null>(null);
 
@@ -712,7 +718,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
       onFocusSessionHandled?.();
       focusTerminalById(focusSessionId);
     }
-  }, [focusSessionId, onFocusSessionHandled, projectId, projectPath, queryClient, allSessionLookup, terminalInstances, projHydrated]);
+  }, [focusSessionId, onFocusSessionHandled, projectId, projectPath, queryClient, allSessionLookup, terminalInstances, projHydrated, setActiveMode]);
 
   // Explorer instances
   const [explorerInstances, setExplorerInstances] = useState<ExplorerInstance[]>(() => {
@@ -751,11 +757,11 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
     if (!projHydrated) return;
     persistState(currentUserId, projectId, {
       activeMode,
+      lastSessionMode,
       showAllSessions,
       collapsedSessionBranches: [...collapsedSessionBranches],
       harnessOpen,
       harnessTab,
-      fileTreeOpen,
       explorerInstances,
       activeExplorerId,
       terminalInstances,
@@ -763,7 +769,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
       pendingSelection: activeTerminalId !== syncedActiveTerminalId,
       hiddenSessionIds: [...closedSessionIds.current],
     });
-  }, [currentUserId, projectId, activeMode, showAllSessions, collapsedSessionBranches, harnessOpen, harnessTab, fileTreeOpen, explorerInstances, activeExplorerId, terminalInstances, activeTerminalId, syncedActiveTerminalId, closedIdsVersion, projHydrated]);
+  }, [currentUserId, projectId, activeMode, lastSessionMode, showAllSessions, collapsedSessionBranches, harnessOpen, harnessTab, explorerInstances, activeExplorerId, terminalInstances, activeTerminalId, syncedActiveTerminalId, closedIdsVersion, projHydrated]);
 
   // Wait for a successful read before treating the local cache as authoritative
   // or writing it back. Reuse the same snapshot that selected the active project.
@@ -1049,6 +1055,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
     const hiddenSessionIds = [...closedSessionIds.current];
     persistState(currentUserId, projectId, {
       activeMode,
+      lastSessionMode,
       showAllSessions,
       collapsedSessionBranches: [...collapsedSessionBranches],
       harnessOpen,
@@ -1165,7 +1172,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
   const handleOpenInExplorer = useCallback((filePath: string) => {
     setActiveMode('explorer');
     setOpenInExplorerRequest({ path: filePath, key: Date.now() });
-  }, []);
+  }, [setActiveMode]);
 
   const prevMode = useRef(activeMode);
   useEffect(() => {
@@ -1175,14 +1182,12 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
     prevMode.current = activeMode;
   }, [activeMode, explorerSavedFile]);
 
-  // The file tree belongs to the shared session and document workspace.
-  const showSessionWorkspace = activeMode === 'terminal' || activeMode === 'explorer' || activeMode === 'harness';
+  const showFileWorkspace = activeMode === 'explorer';
   const [sessionControlsHost,setSessionControlsHost]=useState<HTMLDivElement|null>(null);
   const [showTabSwitcher, setShowTabSwitcher] = useState(false);
-  const [localSessionSidebarOpen, setLocalSessionSidebarOpen] = useState(true);
   const [showSessionSearch, setShowSessionSearch] = useState(false);
   const nestedSessionNavigation = sessionNavigationExpanded !== undefined;
-  const sessionSidebarOpen = sessionNavigationExpanded ?? localSessionSidebarOpen;
+  const sessionSidebarOpen = sessionNavigationExpanded ?? true;
   const [sessionSearch, setSessionSearch] = useState('');
   const sessionSearchToggle = useRef<HTMLButtonElement>(null);
   const sessionTabList = useRef<HTMLElement>(null);
@@ -1359,20 +1364,6 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
 
   const projectToolbar = (
     <div className="workspace-project-toolbar">
-      <button
-        type="button"
-        className="workspace-subtab-action workspace-session-sidebar-toggle"
-        aria-label={sessionSidebarOpen ? '收起会话列表' : '展开会话列表'}
-        aria-expanded={sessionSidebarOpen}
-        aria-controls={nestedSessionNavigation ? `project-session-branch-${projectId}` : `project-session-sidebar-${projectId}`}
-        title={sessionSidebarOpen ? '收起会话列表' : '展开会话列表'}
-        onClick={() => {
-          if (onSetSessionNavigationExpanded) onSetSessionNavigationExpanded(projectId, !sessionSidebarOpen);
-          else setLocalSessionSidebarOpen(open => !open);
-        }}
-      >
-        <PanelLeft className="h-4 w-4" aria-hidden="true" />
-      </button>
       {workspaceTabs.length > 0 && <button
         type="button"
         className="workspace-subtab-action workspace-compact-session-switcher"
@@ -1384,42 +1375,36 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
         <List className="h-4 w-4" aria-hidden="true" />
       </button>}
       <div role="toolbar" aria-label="项目工具栏" className="workspace-project-tools">
-        {canManageProjectAccess&&<button type="button" className="workspace-project-tool flex items-center justify-center rounded" aria-label="项目授权" title="项目授权" onClick={()=>setSharingProject(true)}><Users className="w-4 h-4"/></button>}
         {projectToolButtons.map(({ id, icon: Icon, title }) => {
-          const isActive = id==='explorer'?fileTreeOpen && showSessionWorkspace:activeMode === id;
+          const isActive = activeMode === id || (id === 'terminal' && activeMode === 'harness');
           return (
             <button
               key={id}
               type="button"
               onClick={() => {
-                if(id==='explorer') {
-                  setFileTreeOpen(open=>!open);
-                  if(!showSessionWorkspace)setActiveMode('terminal');
-                } else {
-                  setActiveMode(id);
-                  if(id==='terminal' && activeTerminalId)focusTerminalById(activeTerminalId);
-                }
+                const mode = id === 'terminal' && harnessOpen ? lastSessionMode : id;
+                setActiveMode(mode);
+                if (mode === 'explorer') setShowMobileFileEditor(false);
+                if (mode === 'terminal' && activeTerminalId) focusTerminalById(activeTerminalId);
               }}
-              aria-expanded={id==='explorer'?fileTreeOpen && showSessionWorkspace:undefined}
-              aria-controls={id==='explorer'?`project-file-tree-${projectId}`:undefined}
               onDragOver={id === 'explorer' ? (event) => {
                 if (!isFileDrag(event.dataTransfer)) return;
                 event.preventDefault();
                 event.dataTransfer.dropEffect = 'copy';
-                setFileTreeOpen(true);
-                if(!showSessionWorkspace)setActiveMode('terminal');
+                setActiveMode('explorer');
+                setShowMobileFileEditor(false);
               } : undefined}
               onDrop={id === 'explorer' ? (event) => {
                 if (!isFileDrag(event.dataTransfer)) return;
                 event.preventDefault();
                 event.stopPropagation();
-                setFileTreeOpen(true);
-                if(!showSessionWorkspace)setActiveMode('terminal');
+                setActiveMode('explorer');
+                setShowMobileFileEditor(false);
                 const files = droppedFiles(event.dataTransfer);
                 setExplorerUploadRequest((previous) => ({ ...files, explorerId: activeExplorerId, key: (previous?.key ?? 0) + 1 }));
               } : undefined}
               aria-label={title}
-              aria-pressed={id === 'explorer' ? undefined : isActive}
+              aria-pressed={isActive}
               title={title}
               className="workspace-project-tool flex items-center justify-center rounded transition-colors"
               style={{
@@ -1431,6 +1416,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
             </button>
           );
         })}
+        {canManageProjectAccess&&<button type="button" className="workspace-project-tool flex items-center justify-center rounded" aria-label="项目授权" title="项目授权" onClick={()=>setSharingProject(true)}><Users className="w-4 h-4"/></button>}
       </div>
       <div className="workspace-session-actions">
         {/* Adopt external session button — on-demand scan */}
@@ -1836,7 +1822,8 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
                   e.stopPropagation();
                   if (isHarness) {
                     setHarnessOpen(false);
-                    setActiveMode(mode => mode === 'harness' ? 'terminal' : mode);
+                    setLastSessionMode('terminal');
+                    if (activeMode === 'harness') setActiveMode('terminal');
                     return;
                   }
                   if(session?.my_access_level==='read'){removeTerminalTabFromState(inst.id);return;}
@@ -1898,15 +1885,15 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
       </Dialog>}
       {toolbarHost === undefined ? projectToolbar : toolbarHost && createPortal(projectToolbar, toolbarHost)}
       <div className="flex-1 min-w-0 min-h-0 flex flex-col">
-        <div className="workspace-project-body flex flex-1 min-h-0 min-w-0">
+        <div className="workspace-project-body flex flex-1 min-h-0 min-w-0"
+          data-file-view={showFileWorkspace ? (showMobileFileEditor ? 'editor' : 'tree') : undefined}>
           {sessionNavigationHost === undefined ? sessionNavigation : sessionNavigationHost && sessionSidebarOpen && createPortal(sessionNavigation, sessionNavigationHost)}
-          <aside id={`project-file-tree-${projectId}`} aria-label="项目文件树"
-            className="workspace-file-tree" style={{display:fileTreeOpen && showSessionWorkspace?'flex':'none'}}>
+          <aside aria-label="项目文件树" className="workspace-file-tree" hidden={!showFileWorkspace}>
             <div ref={setFileTreeHost} className="workspace-file-tree-host"/>
           </aside>
 
-          <div className="flex-1 min-w-0 min-h-0 flex flex-col">
-            <div ref={setFileTabsHost} className="workspace-file-tabs-host" aria-label="打开的文件标签" style={{display:fileTreeOpen && showSessionWorkspace?undefined:'none'}}/>
+          <div className="workspace-project-content flex-1 min-w-0 min-h-0 flex flex-col">
+            <div ref={setFileTabsHost} className="workspace-file-tabs-host" aria-label="打开的文件标签" hidden={!showFileWorkspace} />
 
         {/* Panel content */}
         <div className="flex-1 min-h-0 relative">
@@ -2022,16 +2009,17 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
                 projectId={projectId}
                 readOnly={project?.tool_access?.access_level==='read'}
                 instanceId={expl.id}
-                active={active && activeExplorerId === expl.id && (activeMode === 'explorer' || fileTreeOpen && showSessionWorkspace)}
+                active={active && activeExplorerId === expl.id && showFileWorkspace}
                 workspace={{
                   treeHost:activeExplorerId===expl.id?fileTreeHost:null,
                   tabsHost:fileTabsHost,
-                  editorActive:active && activeMode==='explorer' && activeExplorerId===expl.id,
-                  onActivate:()=>{
-                    setActiveExplorerId(expl.id);setActiveMode('explorer');
-                    if(window.matchMedia?.('(max-width: 639px)').matches)setFileTreeOpen(false);
+                  editorActive:active && showFileWorkspace && activeExplorerId===expl.id,
+                  onActivate: () => {
+                    setActiveExplorerId(expl.id);
+                    setActiveMode('explorer');
+                    setShowMobileFileEditor(true);
                   },
-                  onEmpty:()=>{setActiveMode('terminal');if(activeTerminalId)focusTerminalById(activeTerminalId);},
+                  onEmpty: () => setShowMobileFileEditor(false),
                 }}
                 refreshFileRequest={gitSavedFile}
                 openFileRequest={expl.id === activeExplorerId ? openInExplorerRequest : null}

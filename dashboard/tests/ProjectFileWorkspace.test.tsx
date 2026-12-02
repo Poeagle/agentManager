@@ -36,7 +36,7 @@ beforeEach(()=>{
 });
 afterEach(()=>{client.clear();vi.restoreAllMocks();});
 const mount=()=>render(<QueryClientProvider client={client}><ProjectView currentUserId="u" projectId="p" projectPath="/workspace/p" projectName="Project"/></QueryClientProvider>);
-describe('file sidebar in the session workspace',()=>{
+describe('project file and session views',()=>{
   it.each([false,true])('stops or deletes only after confirmation and keeps the terminal mounted until success (delete=%s)',async deleting=>{
     let complete!:()=>void;
     const accepted=new Promise<void>(resolve=>{complete=resolve;});
@@ -51,7 +51,7 @@ describe('file sidebar in the session workspace',()=>{
   it('retains a failed stop in the open tab instead of hiding it',async()=>{
     vi.mocked(api.sessions.closeTab).mockRejectedValue(new Error('停止失败'));mount();const raw=await screen.findByLabelText('终端草稿');fireEvent.click(screen.getByTitle('Close session'));fireEvent.click(screen.getByRole('button',{name:'停止并关闭',exact:true}));expect(await screen.findByRole('alert')).toHaveTextContent('停止失败');expect(raw).toBeInTheDocument();expect(screen.getByRole('button',{name:'停止并关闭',exact:true})).toBeEnabled();
   });
-  it('offers tree actions and delete confirmation while the terminal is active and no file has been opened',async()=>{
+  it('offers tree actions and delete confirmation before a file has been opened',async()=>{
     mount();const raw=await screen.findByLabelText('终端草稿');
     fireEvent.click(screen.getByRole('button',{name:'File Explorer',exact:true}));
     const tree=screen.getByRole('complementary',{name:'项目文件树'}),file=await within(tree).findByRole('button',{name:'a.txt',exact:true});
@@ -65,12 +65,13 @@ describe('file sidebar in the session workspace',()=>{
     fireEvent.contextMenu(file);fireEvent.click(screen.getByRole('button',{name:'Delete',exact:true}));
     expect(screen.getByRole('heading',{name:'Delete file?',exact:true})).toBeVisible();
     fireEvent.click(screen.getByRole('button',{name:'Cancel',exact:true}));
-    expect(raw).toBeVisible();expect(api.files.read).not.toHaveBeenCalled();
+    expect(raw).not.toBeVisible();expect(api.files.read).not.toHaveBeenCalled();
   });
-  it('toggles only the tree, keeps separate file/session rows and retains terminal and unsaved file drafts',async()=>{
+  it('switches views while retaining the terminal and unsaved file drafts',async()=>{
     mount();const raw=await screen.findByLabelText('终端草稿');fireEvent.change(raw,{target:{value:'unfinished command'}});
     const treeToggle=screen.getByRole('button',{name:'File Explorer',exact:true});
-    fireEvent.click(treeToggle);expect(treeToggle).toHaveAttribute('aria-expanded','true');expect(raw).toBeVisible();
+    const sessionView=screen.getByRole('button',{name:'Terminal',exact:true});
+    fireEvent.click(treeToggle);expect(treeToggle).toHaveAttribute('aria-pressed','true');expect(sessionView).toHaveAttribute('aria-pressed','false');expect(raw).not.toBeVisible();
     const tree=screen.getByRole('complementary',{name:'项目文件树'});expect(tree).toBeVisible();
     expect(screen.queryByText('Explorer 1')).not.toBeInTheDocument();expect(screen.queryByTitle('New Explorer')).not.toBeInTheDocument();
     fireEvent.click(await within(tree).findByRole('button',{name:'a.txt',exact:true}));
@@ -78,19 +79,17 @@ describe('file sidebar in the session workspace',()=>{
     const files=screen.getByLabelText('打开的文件标签'),sessions=screen.getByLabelText('会话标签');
     expect(sessions).not.toContainElement(files);expect(files).not.toContainElement(sessions);
     fireEvent.change(editor,{target:{value:'unsaved file draft'}});
-    fireEvent.click(sessions.querySelector('.workspace-tab-button')!);
-    expect(raw).toBeVisible();expect(raw).toHaveValue('unfinished command');expect(editor).not.toBeVisible();expect(tree).toBeVisible();
-    fireEvent.click(treeToggle);expect(tree).not.toBeVisible();expect(files).not.toBeVisible();expect(raw).toBeVisible();
-    fireEvent.click(treeToggle);expect(tree).toBeVisible();expect(files).toBeVisible();expect(raw).toHaveValue('unfinished command');
+    fireEvent.click(sessionView);
+    expect(raw).toBeVisible();expect(raw).toHaveValue('unfinished command');expect(editor).not.toBeVisible();expect(tree).not.toBeVisible();expect(files).not.toBeVisible();
+    expect(sessionView).toHaveAttribute('aria-pressed','true');expect(treeToggle).toHaveAttribute('aria-pressed','false');
     fireEvent.keyDown(window,{key:'s',ctrlKey:true});expect(api.files.write).not.toHaveBeenCalled();
-    fireEvent.click(within(files).getByRole('button',{name:'a.txt',exact:true}));
-    expect(editor).toBeVisible();expect(editor).toHaveValue('unsaved file draft');expect(raw).not.toBeVisible();
-    fireEvent.click(treeToggle);expect(tree).not.toBeVisible();expect(files).not.toBeVisible();expect(editor).toBeVisible();
-    fireEvent.click(treeToggle);expect(tree).toBeVisible();expect(files).toBeVisible();expect(editor).toHaveValue('unsaved file draft');
+    fireEvent.click(treeToggle);expect(tree).toBeVisible();expect(files).toBeVisible();expect(raw).not.toBeVisible();
+    expect(editor).toBeVisible();expect(editor).toHaveValue('unsaved file draft');
+    fireEvent.click(treeToggle);expect(tree).toBeVisible();expect(editor).toBeVisible();
     const confirm=vi.spyOn(window,'confirm').mockReturnValue(false);
     fireEvent.click(within(files).getByRole('button',{name:'关闭文件 a.txt'}));expect(confirm).toHaveBeenCalled();expect(editor).toBeVisible();
     confirm.mockReturnValue(true);fireEvent.click(within(files).getByRole('button',{name:'关闭文件 a.txt'}));
-    expect(raw).toBeVisible();expect(files).toBeEmptyDOMElement();expect(lifecycle.mounts).toBe(1);expect(lifecycle.unmounts).toBe(0);expect(api.sessions.create).not.toHaveBeenCalled();
+    expect(raw).not.toBeVisible();expect(tree).toBeVisible();expect(files).toBeEmptyDOMElement();expect(lifecycle.mounts).toBe(1);expect(lifecycle.unmounts).toBe(0);expect(api.sessions.create).not.toHaveBeenCalled();
   });
   it('opens linked files from another tool while retaining the same terminal instance',async()=>{
     mount();const raw=await screen.findByLabelText('终端草稿');fireEvent.change(raw,{target:{value:'keep me'}});

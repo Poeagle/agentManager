@@ -82,7 +82,7 @@ test('keeps right-side reminders actionable across closed projects without a bel
     await expect.poll(async()=>{const data=await(await page.request.get('/api/notifications')).json();return data.pending;}).toBe(0);
     expect((await(await page.request.get('/api/sessions')).json()).sessions).toHaveLength(2);
     await page.setViewportSize({width:1280,height:860});
-    await page.getByRole('button',{name:'Projects',exact:true}).click();
+    await page.getByRole('button',{name:'项目列表',exact:true}).click();
     await expect(original).not.toBeVisible();
     await page.setViewportSize({width:320,height:780});
 

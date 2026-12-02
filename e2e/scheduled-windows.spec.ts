@@ -84,7 +84,7 @@ test('aligns host telemetry and separates scheduled task display from daily wind
   await expect(save).toBeVisible();
   await page.setViewportSize({ width: 1800, height: 1000 });
   await page.getByRole('dialog',{name:'编辑定时任务'}).getByRole('button',{name:'关闭编辑定时任务'}).click();
-  await page.getByRole('button', { name: 'Projects', exact: true }).click();
+  await page.getByRole('button', { name: '项目列表', exact: true }).click();
   const projectHeader = page.locator('.page-content.sticky').filter({ has: page.getByRole('heading', { name: '项目', exact: true }) });
   await expect(projectHeader).toBeVisible();
   const availableWidth = await projectHeader.locator('..').evaluate(node => node.clientWidth);

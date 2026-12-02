@@ -390,10 +390,7 @@ test('Channels has one persistent workspace per bot and can switch chats and add
   await expect(pinnedProject).toBeVisible();
   const separator = page.getByRole('separator',{name:'调整工作区导航宽度'});
   await separator.press('Home');
-  const [sidebarBounds, createBounds] = await Promise.all([
-    sidebar.boundingBox(), sidebar.getByRole('button',{name:'添加项目',exact:true}).boundingBox(),
-  ]);
-  expect(createBounds!.x + createBounds!.width).toBeLessThanOrEqual(sidebarBounds!.x + sidebarBounds!.width);
+  const sidebarBounds = await sidebar.boundingBox();
   await channels.click();
   await expect(pinnedProject).toHaveCount(0);
   await expect(channels).toHaveAttribute('aria-current','page');
@@ -491,7 +488,8 @@ test('Channels has one persistent workspace per bot and can switch chats and add
   await projects.click();
   await expect(projects).toHaveAttribute('aria-current','page');
   await expect(pinnedProject).toBeVisible();
-  await expect(page.getByRole('main').getByText('视图切换项目',{exact:true})).toBeVisible();
+  await expect(pinnedProject).toHaveAttribute('aria-current','page');
+  await expect(page.getByRole('table',{name:'项目列表',exact:true})).toBeHidden();
   await expect(nav).toHaveCount(0);
   await channels.click();
   await expect(blueChat).toHaveAttribute('aria-current','page');
@@ -505,7 +503,7 @@ test('Channels has one persistent workspace per bot and can switch chats and add
   await page.getByRole('button',{name:'项目导航',exact:true}).click();
   await projects.click();
   await expect(projects).toBeVisible();
-  await expect(sidebar.getByRole('button',{name:'添加项目',exact:true})).toBeVisible();
+  await expect(pinnedProject).toHaveAttribute('aria-current','page');
   await channels.click();
   await expect(channels).toBeVisible();
   await expect(nav.getByRole('button',{name:'验收企微',exact:true})).toBeVisible();

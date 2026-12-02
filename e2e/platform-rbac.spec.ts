@@ -110,6 +110,7 @@ test('Project ownership, client selection and monitoring all use compact expanda
     await page.request.put('/api/user-state/app', { data: { value: { activeTab: 'home', projectTabs: [{ projectId: project.id, projectName: project.name }] } } });
     await page.request.put(`/api/user-state/${encodeURIComponent(`project:${project.id}`)}`, { data: { value: { terminalInstances: sessionIds.map((id, index) => ({ id, label: `表格会话 ${index + 1}`, customLabel: `表格会话 ${index + 1}` })), activeTerminalId: null, hiddenSessionIds: [], explorerInstances: [], showLauncher: true } } });
     await page.goto('/');
+    await page.getByRole('button', { name: '项目列表', exact: true }).click();
     const projectsTable = page.getByRole('table', { name: '项目列表' });
     await expect(projectsTable.getByRole('columnheader', { name: '所属用户' })).toBeVisible();
     await expect(projectsTable.getByText(`@${admin.username}`, { exact: true }).first()).toBeVisible();
@@ -123,6 +124,7 @@ test('Project ownership, client selection and monitoring all use compact expanda
     await users.getByRole('row').filter({hasText:'table-member'}).getByRole('button',{name:'编辑',exact:true}).click();
     const memberDialog = page.getByRole('dialog',{name:'用户 · 表格测试用户'});
     await memberDialog.getByLabel('选择项目').selectOption(project.id);
+    await memberDialog.getByLabel('项目权限级别').selectOption('write');
     await memberDialog.getByRole('checkbox',{name:'Codex',exact:true}).check();
     await memberDialog.getByRole('checkbox',{name:'Terminal',exact:true}).check();
     await memberDialog.getByRole('button',{name:'保存项目权限'}).click();
