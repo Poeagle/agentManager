@@ -770,7 +770,8 @@ describe('WeCom configuration, group subscriptions and migration', () => {
     const secret = (getDb().prepare('SELECT secrets FROM platform_ai_channels WHERE id=?').get(channel.id) as {secrets: string}).secrets;
     getDb().pragma('foreign_keys = OFF');
     getDb().exec(`CREATE TABLE old_channels (id TEXT PRIMARY KEY,name TEXT NOT NULL,kind TEXT NOT NULL CHECK(kind IN ('webhook','wecom','wechat','qq')),enabled INTEGER NOT NULL DEFAULT 0,config TEXT NOT NULL DEFAULT '{}',secrets TEXT NOT NULL DEFAULT '',created_at TEXT NOT NULL DEFAULT (datetime('now')));
-      INSERT INTO old_channels SELECT * FROM platform_ai_channels; DROP TABLE platform_ai_channels; ALTER TABLE old_channels RENAME TO platform_ai_channels; PRAGMA user_version=15;`);
+      INSERT INTO old_channels SELECT id,name,kind,enabled,config,secrets,created_at FROM platform_ai_channels;
+      DROP TABLE platform_ai_channels; ALTER TABLE old_channels RENAME TO platform_ai_channels; PRAGMA user_version=15;`);
     closeDb(); initDb();
     expect(getDb().pragma('user_version', {simple: true})).toBe(36);
     expect(getDb().pragma('foreign_key_check')).toEqual([]);
