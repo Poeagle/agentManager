@@ -112,12 +112,17 @@ export async function platformApi(app: FastifyInstance, userId: string, method: 
   } finally { if (cookie) destroySession(cookie); }
 }
 
-export async function copyImagesToSession(app:FastifyInstance,userId:string,sessionId:string,images:Array<{mime:string;data:Buffer}>):Promise<string> {
+export async function uploadChannelImages(app:FastifyInstance,userId:string,sessionId:string,images:Array<{mime:string;data:Buffer}>):Promise<string[]> {
   const paths:string[]=[];
   for(const image of images){
     const result=await platformApi(app,userId,'POST',`/api/sessions/${encodeURIComponent(sessionId)}/paste-image`,{dataUrl:`data:${image.mime};base64,${image.data.toString('base64')}`});
     paths.push(result.path);
   }
+  return paths;
+}
+
+export async function copyImagesToSession(app:FastifyInstance,userId:string,sessionId:string,images:Array<{mime:string;data:Buffer}>):Promise<string> {
+  const paths=await uploadChannelImages(app,userId,sessionId,images);
   return paths.length?'\n\n用户提供的参考图片（请打开原图查看，不要仅根据文字猜测）：\n'+paths.map((path,index)=>`图片 ${index+1}：${path}`).join('\n'):'';
 }
 

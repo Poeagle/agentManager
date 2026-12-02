@@ -1,5 +1,6 @@
 import { createHash } from 'crypto';
 import type { AgentTextMessage } from './types.js';
+import { conversationQuestionReply, questionReplyReference } from '../conversation-question-reply.js';
 export function isRecord(value: unknown): value is Record<string, unknown> {
     return !!value && typeof value === 'object' && !Array.isArray(value);
 }
@@ -44,7 +45,9 @@ export function textCollector(messageLimit: number, includeEnvironmentContext = 
             // legitimately contain references from earlier scheduled turns.
             let reference: string | undefined;
             for (const match of text.matchAll(/\[Platform task reference: ([A-Za-z0-9_-]+)\]/g)) reference = match[1];
-            taskReference = reference || 'native:' + createHash('sha256').update(JSON.stringify([timestamp || null, text])).digest('hex').slice(0, 40);
+            const reply = conversationQuestionReply(text);
+            taskReference = reply ? questionReplyReference(reply.answers)
+                : reference || 'native:' + createHash('sha256').update(JSON.stringify([timestamp || null, text])).digest('hex').slice(0, 40);
         }
         messages.push({ role, phase, text: clipped(text, messageLimit), timestamp: typeof timestamp === 'string' ? timestamp : null, task_reference: taskReference });
     };

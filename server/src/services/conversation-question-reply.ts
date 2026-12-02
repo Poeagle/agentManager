@@ -1,6 +1,20 @@
+import { createHash } from 'node:crypto';
+
 const object=(value:unknown):value is Record<string,any>=>!!value && typeof value==='object' && !Array.isArray(value);
 
 export interface ConversationQuestionReply {question_id:string;question:string;answer:string}
+const start='<send_user_message_question_reply>',end='</send_user_message_question_reply>';
+
+export function encodeConversationQuestionReply(answers: ConversationQuestionReply[]): string {
+  const items=answers.map(({question_id,question,answer})=>({questionItemId:question_id,question,answer}));
+  return `${start}\n${JSON.stringify(items)}\n${end}`;
+}
+
+/** Correlate a structured answer with later native messages without changing its body. */
+export function questionReplyReference(answers: ConversationQuestionReply[]): string {
+  const key=JSON.stringify(answers.map(answer=>[answer.question_id,answer.answer]));
+  return 'native:question-'+createHash('sha256').update(key).digest('hex').slice(0,40);
+}
 /** Match Codex's complete reply envelope. It resolves the same question in
  * other attached clients; quoted/partial JSON remains ordinary user text. */
 export function conversationQuestionReply(text:string,repairNativeImages=false):{text:string;answers:ConversationQuestionReply[]}|undefined {
@@ -10,7 +24,6 @@ export function conversationQuestionReply(text:string,repairNativeImages=false):
   if(repairNativeImages)return conversationQuestionReply(text)??conversationQuestionReply(text.replace(/\[Image #\d+\]/g,''));
   let value=text.trim();
   if(value.startsWith('# Context from my IDE setup:\n')) {const marker='\n## My request for Codex:\n',offset=value.lastIndexOf(marker);if(offset<0)return;value=value.slice(offset+marker.length).trim();}
-  const start='<send_user_message_question_reply>',end='</send_user_message_question_reply>';
   if(!value.startsWith(start))return;
   const boundary=value.lastIndexOf(end);if(boundary<start.length)return;
   // Native image spans and file references are appended to the user input.

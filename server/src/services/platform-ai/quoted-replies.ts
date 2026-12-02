@@ -1,19 +1,23 @@
 import type {FastifyInstance} from 'fastify';
 import {createHash} from 'crypto';
+import {basename} from 'node:path';
 import {customAlphabet} from 'nanoid';
 import {getDb} from '../../db/index.js';
 import {userCanUseSessionTool} from '../../auth.js';
 import {agentForSession} from '../agents/index.js';
 import {getSession,getLiveWorkAgent} from '../session-manager.js';
+import {readAgentRuntime} from '../agents/session.js';
 import {nativeConversationId} from '../session-identity.js';
 import {getTracker} from '../session-state.js';
 import {sessionPresenter} from '../session-labels.js';
 import type {AgentTextMessage} from '../prompt-context.js';
 import {ChannelError,compactText} from './channels.js';
-import {platformApi,PlatformApiError,copyImagesToSession} from './tools.js';
+import {platformApi,PlatformApiError,copyImagesToSession,uploadChannelImages} from './tools.js';
 import {messageAttachments,ownedImage,prepareImages} from './attachments.js';
 import {formatTaskNotification,trackTask,type Conversation,type InboxMessage} from './store.js';
 import {notificationInputBoundary,settleNotificationsForInput,markNotificationsRead} from '../notifications.js';
+import {encodeConversationQuestionReply,questionReplyReference,type ConversationQuestionReply} from '../conversation-question-reply.js';
+import type {ConversationAttachment} from '../conversation-attachments.js';
 import {prepareBriefSend} from '../../shared/conversation-brief.js';
 
 const token = customAlphabet('23456789abcdefghjkmnpqrstuvwxyz',12);
@@ -113,6 +117,18 @@ export function recentWecomNotices(conversation: Conversation, receivedAt: numbe
   });
 }
 
+/** Old routes can recover a missing turn only from the exact structured question. */
+function quotedQuestion(route: ReplyRoute) {
+  if (!route.notice_key.startsWith('project-notice:') || !route.notice_key.includes(':input:')) return;
+  const row=getDb().prepare(`SELECT n.id,n.source_id,n.message_id,n.turn_id,n.state FROM platform_ai_outbox o
+    JOIN notifications n ON n.id=json_extract(o.reply_context,'$.personal_notification_id')
+    WHERE o.id=? AND o.dedupe_key=? AND n.kind='question' AND n.message_id IS NOT NULL
+      AND n.user_id=? AND n.session_id=? AND n.native_id=?`)
+    .get(route.notice_id,route.notice_key,route.user_id,route.session_id,route.native_id) as
+      {id:number;source_id:string;message_id:string;turn_id:string|null;state:string}|undefined;
+  if (row?.source_id.startsWith('question:') && route.notice_key.endsWith(`:structured:${row.id}:${row.message_id}`)) return row;
+}
+
 /** Does not invoke a model or retry a possibly submitted write. Durable operation records fence restarts. */
 export async function dispatchQuotedReply(app:FastifyInstance,conversation:Conversation,message:InboxMessage,authorizeProjectNotice:ProjectNoticeAuthorizer,assertAuthorized:()=>void,signal?:AbortSignal, routeId?:string):Promise<string> {
   const id=routeId ?? JSON.parse(message.reply_context).direct_route;
@@ -142,22 +158,46 @@ export async function dispatchQuotedReply(app:FastifyInstance,conversation:Conve
     return session;
   };
   let session=checkSession();
-  if(!route.turn_key)throw new ChannelError('原通知缺少任务轮次依据，请打开标签页核对后回复。',409,true);
+  const expectedQuestionTurn=route.turn_key?.startsWith('turn:')?route.turn_key.slice(5):undefined;
+  const question=!route.turn_key||expectedQuestionTurn?quotedQuestion(route):undefined;
+  const questionTurn=question?.turn_id;
+  const pendingQuestionError=()=>new ChannelError('原问题已更新、已回答或无法确认，请打开原标签页核对',409,true);
+  if(expectedQuestionTurn&&questionTurn!==expectedQuestionTurn)throw pendingQuestionError();
+  if(!route.turn_key&&!questionTurn)throw new ChannelError('原通知缺少任务轮次依据，请打开标签页核对后回复',409,true);
+  if(question?.turn_id&&question.state!=='pending')throw pendingQuestionError();
   await prepareImages(message.id,signal);
   const attachments=messageAttachments(message.id);
   if(attachments.some(image=>image.status!=='ready'))throw new ChannelError('图片接收失败，文字和图片均未投递，请重新发送。',400,true);
   assertAuthorized();assertSource();session=checkSession();
   const images=attachments.map(image=>ownedImage(image.id,conversation.user_id,conversation.id));
   if(images.some(image=>!image))throw new ChannelError('图片不可用或无权访问，文字和图片均未投递。',403,true);
-  let imagePrompt:string;
-  try{imagePrompt=await copyImagesToSession(app,conversation.user_id,session.id,images.filter(image=>image!==undefined));}
-  catch{throw new ChannelError('图片保存到会话失败，文字和图片均未投递，请重新发送。',400,true);}
-  const native=await platformApi(app,conversation.user_id,'GET',`/api/sessions/${encodeURIComponent(session.id)}/agent-messages`);
-  const latest=[...(native.messages||[])].reverse().find((m:AgentTextMessage)=>m.role==='user');
-  if(replyTurnKey(latest)!==route.turn_key)throw new ChannelError('标签页已经进入其他任务轮次，请引用最新通知，未投递。',409,true);
+  let imagePrompt='';
+  let questionAttachments:ConversationAttachment[]=[];
+  try {
+    const files=images.filter(image=>image!==undefined);
+    if(questionTurn) {
+      const paths=await uploadChannelImages(app,conversation.user_id,session.id,files);
+      questionAttachments=paths.map(path=>({kind:'image',name:basename(path),path}));
+    } else imagePrompt=await copyImagesToSession(app,conversation.user_id,session.id,files);
+  } catch {throw new ChannelError('图片保存到会话失败，文字和图片均未投递。',400,true);}
+  if(!questionTurn) {
+    const native=await platformApi(app,conversation.user_id,'GET',`/api/sessions/${encodeURIComponent(session.id)}/agent-messages`);
+    const latest=[...(native.messages||[])].reverse().find((m:AgentTextMessage)=>m.role==='user');
+    if(replyTurnKey(latest)!==route.turn_key)throw new ChannelError('标签页已经进入其他任务轮次，请引用最新通知，未投递。',409,true);
+  }
   const display=await platformApi(app,conversation.user_id,'GET',`/api/sessions/${encodeURIComponent(session.id)}/display?lines=1`);
   if(getTracker(session.id)?.state.isPermission||['confirmation','choice'].includes(display.promptType))throw new ChannelError('该标签页正在等待授权或交互选择，请在网页处理；本条文字未投递。',409,true);
   if(session.mode==='terminal'&&!await getLiveWorkAgent(session.id))throw new ChannelError('标签页当前没有运行工作 Agent，请先恢复会话。',409,true);
+  let answers:ConversationQuestionReply[]|undefined;
+  if(question&&questionTurn) {
+    const runtime=await readAgentRuntime(session);
+    const updated=quotedQuestion(route);
+    const id=question.source_id.slice('question:'.length);
+    const pending=runtime.session_id===route.native_id && runtime.pending_questions
+      ?.filter(group=>group.turn_id===questionTurn).flatMap(group=>group.questions).find(item=>item.id===id);
+    if(!pending||updated?.source_id!==question.source_id||updated.state!=='pending'||updated.turn_id!==questionTurn)throw pendingQuestionError();
+    answers=[{question_id:id,question:pending.title,answer:message.content}];
+  }
   session=checkSession();
   assertAuthorized();
   assertSource();
@@ -178,20 +218,21 @@ export async function dispatchQuotedReply(app:FastifyInstance,conversation:Conve
   const inputUrl=`/api/sessions/${encodeURIComponent(session.id)}/input`;
   // The current operation reference must remain the final marker, even when
   // older messages in the brief history contain their own task references.
-  const input=message.content+imagePrompt+`\n\n[Platform task reference: ${operationId}]`;
+  const input=answers?encodeConversationQuestionReply(answers):message.content+imagePrompt+`\n\n[Platform task reference: ${operationId}]`;
   const submit=async(body:Record<string,unknown>)=>{
     inputOutcome='unknown';
     try{const sent=await platformApi(app,conversation.user_id,'POST',inputUrl,body);inputOutcome='accepted';return sent;}
     catch(error){if(error instanceof PlatformApiError&&error.statusCode<500)inputOutcome='rejected';throw error;}
   };
   try {
-    const body={input,source:'conversation',client_id:'quoted_'+message.id,expected_native_id:route.native_id,expected_environment_id:route.environment_id};
+    const body={input,source:'conversation',client_id:'quoted_'+message.id,expected_native_id:route.native_id,expected_environment_id:route.environment_id,
+      ...(questionAttachments.length?{attachments:questionAttachments}:{})};
     let sent;
     try{sent=await submit(body);}
     catch(error){
       // A generic 409 may mean stale identity, revoked access, or a busy
       // operation. Only a confirmed guard rejection proves input was not sent.
-      if(!(error instanceof PlatformApiError&&error.statusCode===409&&error.submission==='rejected'
+      if(answers||!(error instanceof PlatformApiError&&error.statusCode===409&&error.submission==='rejected'
         &&error.sendGuard?.needs_confirmation&&error.sendGuard.native_id===route.native_id))throw error;
       if(error.sendGuard.required_action)throw new PlatformApiError('已命中发送保护自动规则，请从对应的网页会话发送',409,'rejected');
       if(!error.sendGuard.can_new)throw new PlatformApiError('已触发发送保护，但当前会话尚不能新开，请在平台处理后重试',409,'rejected');
@@ -246,7 +287,7 @@ export async function dispatchQuotedReply(app:FastifyInstance,conversation:Conve
     try{getDb().transaction(()=>{
       const previous=sourceTaskId?getDb().prepare('SELECT requirement FROM platform_ai_tasks WHERE id=?').get(sourceTaskId) as {requirement:string}|undefined:undefined;
       if(sourceTaskId)getDb().prepare("UPDATE platform_ai_tasks SET status='superseded',updated_at=datetime('now') WHERE id=? AND status IN ('running','blocked','uncertain')").run(sourceTaskId);
-      const task=trackTask(conversation,session.id,((previous?.requirement||'')+'\n\n用户回复：'+message.content).slice(-24000),trackCursor,operationId);
+      const task=trackTask(conversation,session.id,((previous?.requirement||'')+'\n\n用户回复：'+message.content).slice(-24000),trackCursor,answers?questionReplyReference(answers):operationId);
       if(result.startsWith('投递结果待核对'))getDb().prepare("UPDATE platform_ai_tasks SET status='uncertain' WHERE id=?").run(task.id);
     })();}catch{quietSuccess=false;result+=' 任务跟踪未能更新，请到原标签页核对后续结果。';}
   }

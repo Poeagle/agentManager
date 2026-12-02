@@ -6,6 +6,7 @@ import {authHook,createUser,setProjectToolAccess} from '../src/auth.js';
 import {getDb} from '../src/db/index.js';
 import {saveChannel} from '../src/services/platform-ai/channels.js';
 import {acceptChannelMessage} from '../src/services/platform-ai/ingress.js';
+import {storeUploadedImages} from '../src/services/platform-ai/attachments.js';
 import {readAiConfig,updateAiConfig} from '../src/services/platform-ai/config.js';
 import {setBotTransport} from '../src/services/platform-ai/channel-runtime.js';
 import {enqueueNotice,getConversation,receiveMessage,trackTask,claimMessage} from '../src/services/platform-ai/store.js';
@@ -14,6 +15,8 @@ import {textCollector} from '../src/services/agents/history-text.js';
 import {parseBriefContext} from '../src/shared/conversation-brief.js';
 import {PlatformAiWorker} from '../src/services/platform-ai/worker.js';
 import {saveProjectNotification} from '../src/services/platform-ai/project-notifications.js';
+import * as agentSession from '../src/services/agents/session.js';
+import {conversationQuestionReply} from '../src/services/conversation-question-reply.js';
 
 let cleanup:()=>void,app:ReturnType<typeof Fastify>,worker:PlatformAiWorker,user:string,other:string,channel:ReturnType<typeof saveChannel>,conversation:string;
 let inputs:Array<{id:string;body:any}>,delivered:string[],currentRef:Record<string,string>,promptType:string|null,inputStatus:number,inputReceipt:'submitted'|'queued';
@@ -87,7 +90,56 @@ async function deliverAfterGrace(){
 }
 function response(){return (getDb().prepare("SELECT content FROM platform_ai_messages WHERE role='assistant' ORDER BY rowid DESC LIMIT 1").get() as {content:string}|undefined)?.content||'';}
 
+const questionId='["request_user_input_async","call-release",0]';
+const questionTitle='是否调整发布范围？';
+async function structuredNotice() {
+ saveProjectNotification(user,{project_id:'p',recipient_id:'binding:wx-owner',enabled:true,on_complete:false,on_input:true});
+ const time=new Date(Date.now()+100).toISOString();
+ const {lastInsertRowid}=getDb().prepare(`INSERT INTO notifications(user_id,session_id,native_id,source_id,message_id,turn_id,kind,state,title,body,created_at,updated_at)
+  VALUES (?,'a','native-a',?,'question-message','native-question-turn','question','pending',?,?,?,?)`)
+  .run(user,'question:'+questionId,questionTitle,questionTitle,time,time);
+ await process();await process();
+ const body=delivered.at(-1)!;
+ const route=quotedReplyRoute(body);
+ const runtime=vi.spyOn(agentSession,'readAgentRuntime').mockResolvedValue({source:'fixture',session_id:'native-a',state:'running',
+  last_activity_at:time,observed_at:time,reason:'fixture',pending_questions:[{id:'call-release',turn_id:'native-question-turn',
+   timestamp:time,questions:[{id:questionId,title:questionTitle,options:null}]}]});
+ return {body,route,runtime,id:lastInsertRowid};
+}
+
 describe('quoted notification quick replies',()=>{
+ it.each(['new','already delivered'] as const)('answers the exact native question for the %s notice without matching the history summary text',async kind=>{
+  const {body,route}=await structuredNotice();
+  if(kind==='new')expect(getDb().prepare('SELECT turn_key FROM platform_ai_reply_routes WHERE id=?').get(route)).toEqual({turn_key:'turn:native-question-turn'});
+  else getDb().prepare('UPDATE platform_ai_reply_routes SET turn_key=NULL WHERE id=?').run(route);
+  const received=reply(body,'请将版本调到 1.0.2');
+  await process();await process();
+  expect(inputs).toHaveLength(1);
+  expect(inputs[0]).toMatchObject({id:'a',body:{expected_native_id:'native-a',client_id:'quoted_'+received.message_id}});
+  expect(conversationQuestionReply(inputs[0].body.input)?.answers).toEqual([{question_id:questionId,question:questionTitle,answer:'请将版本调到 1.0.2'}]);
+  expect(response()).toContain('已提交');
+  const collector=textCollector(8000);
+  collector.append('user','user',inputs[0].body.input,new Date().toISOString());
+  expect(getDb().prepare("SELECT source_ref FROM platform_ai_tasks WHERE session_id='a'").get()).toEqual({source_ref:collector.messages[0].task_reference});
+ });
+ it('sends quoted question images as attachments without changing the answer',async()=>{
+  const {body}=await structuredNotice();
+  const received=reply(body,'参考附图');
+  storeUploadedImages(received.message_id,['iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jEUsAAAAASUVORK5CYII=']);
+  await process();await process();
+  expect(inputs).toHaveLength(1);
+  expect(inputs[0].body.attachments).toEqual([{kind:'image',name:'paste.png',path:'/fixture/paste.png'}]);
+  expect(conversationQuestionReply(inputs[0].body.input)?.answers[0].answer).toBe('参考附图');
+ });
+ it.each(['wrong turn','already answered','old message'] as const)('rejects a structured quote for %s without submitting',async kind=>{
+  const {body,runtime,id}=await structuredNotice();
+  if(kind==='old message')getDb().prepare("UPDATE notifications SET message_id='new-message' WHERE id=?").run(id);
+  else runtime.mockResolvedValue({source:'fixture',session_id:'native-a',state:'running',last_activity_at:null,observed_at:'',reason:'fixture',
+   pending_questions:kind==='already answered'?[]:[{id:'call-release',turn_id:'another-turn',timestamp:null,questions:[{id:questionId,title:questionTitle,options:null}]}]});
+  reply(body);await process();await process();
+  expect(inputs).toHaveLength(0);
+  expect(response()).toContain('未投递');
+ });
  it.each([[400,'未投递'],[503,'投递结果待核对']] as const)('still delivers a failed or uncertain receipt for HTTP %s',async(status,text)=>{
   const quoted=await notice();inputStatus=status;const received=reply(quoted);await process();await process();
   expect(getDb().prepare('SELECT status,content FROM platform_ai_outbox WHERE dedupe_key=?').get('reply:'+received.message_id)).toMatchObject({status:'sent',content:expect.stringContaining(text)});

@@ -325,18 +325,18 @@ export class ProjectNotifications {
         }
       }
       if(nativeId){
-        const rows=getDb().prepare(`SELECT id,kind,body,message_id FROM notifications
+        const rows=getDb().prepare(`SELECT id,kind,body,message_id,turn_id FROM notifications
           WHERE user_id=? AND session_id=? AND native_id=? AND kind IN ('question','approval','error') AND state='pending' AND created_at>=?
           AND NOT EXISTS (SELECT 1 FROM platform_ai_project_notification_receipts r WHERE r.rule_id=? AND r.session_id=notifications.session_id AND r.event_key=('structured:'||notifications.id||':'||COALESCE(notifications.message_id,''))) ORDER BY id LIMIT 100`)
-          .all(watch.user_id,watch.session_id,nativeId,new Date(Math.max(watch.since_ms,this.structuredSince)).toISOString(),watch.id) as Array<{id:number;kind:string;body:string;message_id:string|null}>;
+          .all(watch.user_id,watch.session_id,nativeId,new Date(Math.max(watch.since_ms,this.structuredSince)).toISOString(),watch.id) as Array<{id:number;kind:string;body:string;message_id:string|null;turn_id:string|null}>;
         for(const row of rows){
           const key='structured:'+row.id+':'+(row.message_id||'');if(this.seen(watch,key))continue;
           if(row.kind==='error'&&await isScheduledProjectError(watch.user_id,watch.session_id,row.message_id)){
             this.record(watch,key);
             continue;
           }
-          let turnKey:string|null=null;
-          if(row.kind==='question'&&row.message_id&&session&&latestUser){
+          let turnKey=row.kind==='question'&&row.message_id&&row.turn_id?'turn:'+row.turn_id:null;
+          if(!turnKey&&row.kind==='question'&&row.message_id&&session&&latestUser){
             // A quote may target a turn only when the native history proves
             // which user message owns this exact question.
             const project=session.project_id?getDb().prepare('SELECT path FROM projects WHERE id=?').get(session.project_id) as {path:string}|undefined:undefined;
