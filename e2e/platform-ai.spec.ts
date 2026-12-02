@@ -249,6 +249,9 @@ test('Channels guides QQ robot setup and shows its saved callback on a narrow sc
   await expect(add.getByText('QQ 官方机器人',{exact:true})).toBeVisible();
   await expect(add.getByRole('combobox',{name:'渠道类型'})).toHaveCount(0);
   await expect(add.getByRole('link',{name:'QQ 机器人管理后台'})).toBeVisible();
+  await expect(add.getByRole('combobox',{name:'接入方式'})).toHaveValue('websocket');
+  await expect(add.getByText(/AgentManager 会主动连接 QQ/)).toBeVisible();
+  await add.getByRole('combobox',{name:'接入方式'}).selectOption('webhook');
   await add.getByLabel('渠道名称').fill('E2E QQ 机器人');
   await add.getByLabel('App ID').fill('fixture-qq-app');
   await add.getByLabel('App Secret').fill('fixture-qq-secret');
@@ -263,6 +266,13 @@ test('Channels guides QQ robot setup and shows its saved callback on a narrow sc
   await expect(settings.getByText(/^\/api\/platform-ai\/callbacks\//)).toBeVisible();
   await expect(settings.getByText(/C2C_MESSAGE_CREATE.*GROUP_AT_MESSAGE_CREATE/)).toBeVisible();
   expect(await settings.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+  await settings.getByRole('combobox',{name:'接入方式'}).selectOption('websocket');
+  // Store the new mode without starting a real QQ gateway session in this test.
+  await settings.getByLabel('启用此渠道').uncheck();
+  await settings.getByRole('button',{name:'保存渠道'}).click();
+  await expect(settings.getByText('Webhook 回调路径',{exact:true})).toHaveCount(0);
+  await expect(settings.getByRole('button',{name:'重新连接'})).toBeDisabled();
+  await expect(settings.getByText(/连接状态：渠道已停用/)).toBeVisible();
 });
 
 test('Native Channels displays persisted channel images through the authenticated attachment endpoint', async ({page}, testInfo) => {

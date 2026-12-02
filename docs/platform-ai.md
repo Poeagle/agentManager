@@ -81,7 +81,7 @@ flowchart LR
 | 企业微信自建应用 | 文本消息回调、URL 校验、AES 解密、签名与应用身份校验 | 应用 Markdown 消息 | 成员 UserID |
 | 企业微信智能机器人 | 官方 SDK 长连接认证、文字/图片/图文混排、原生轮次回复 | 原会话主动 Markdown 通知及本地 PNG/JPEG 截图 | 回调中的 userid，可能为加密身份 |
 | 企业微信群机器人 | 仅出站 Webhook；指定平台用户的任务通知订阅 | 群 Markdown 消息 | 不接收入站指令，无身份绑定 |
-| QQ | 官方机器人 Webhook，Ed25519 验签和验证握手，C2C/群 @ 文本 | 在允许窗口被动回复，超出窗口尝试主动发送 | user_openid / member_openid |
+| QQ | WebSocket 长连接或 Ed25519 验签的 Webhook，接收单聊和群内 @ 文字 | 在允许窗口被动回复，超出窗口尝试主动发送 | user_openid / member_openid |
 | 微信 | 公众号文本回调，明文签名或安全模式 AES 验签解密 | 客服文本消息 | 公众号 OpenID |
 | 通用 Webhook | 时间戳 + HMAC-SHA256 签名的统一消息 | 对管理员配置的固定地址发送签名 JSON | 网关定义的稳定用户 ID |
 
@@ -89,16 +89,23 @@ flowchart LR
 
 ### 接入 QQ 官方机器人
 
-1. 在 [QQ 机器人管理后台](https://q.qq.com/qqbot/) 创建机器人，从开发设置复制 App ID 和 App Secret。机器人未上线时，先配置沙箱成员。按 QQ 管理后台的要求，将 AgentManager 服务器的公网出口 IP 加入白名单。参见 [QQ 官方接入示例](https://github.com/tencent-connect/botgo#一quick-start)。
-2. 在 AgentManager 的「Channels → QQ → ＋」填写渠道名称、App ID 和 App Secret，勾选「启用此渠道」并保存。重新打开机器人旁的齿轮，找到「Webhook 回调路径」。
-3. 在 QQ 的「事件订阅与回调」填写 `https://你的公网域名` 加上完整回调路径，并订阅单聊 `C2C_MESSAGE_CREATE` 或群内 @ `GROUP_AT_MESSAGE_CREATE`。公网 HTTPS 入口需要将此路径转发到 AgentManager，内网 IP 无法直接供 QQ 回调。参见 [QQ 官方事件订阅文档](https://bot.q.qq.com/wiki/develop/api-v2/dev-prepare/interface-framework/event-emit.html#回调地址及事件监听配置)。
-4. 在 QQ 向机器人发一条文字。在 AgentManager 点击机器人旁的「＋」，从「最近发消息的用户」选中对应 OpenID，绑定平台用户，然后再发一条文字确认收到回复。机器人设置里的「测试连接」用于核对凭据，实际收发以这次对话为准。
+1. 在 [QQ 机器人管理后台](https://q.qq.com/qqbot/) 创建机器人，从「开发设置」复制 App ID 和 App Secret。机器人未上线时，先添加沙箱成员。按 QQ 后台要求配置服务器公网出口 IP 白名单。 [QQ 官方接入示例](https://github.com/tencent-connect/botgo#一quick-start)
+2. 在 AgentManager 的「Channels → QQ → ＋」填写渠道名称、App ID 和 App Secret，然后选择接入方式、勾选「启用此渠道」并保存。编辑已有机器人时，从机器人旁的齿轮切换接入方式，当前凭据在 Secret 留空时保留。
+3. 在 QQ 后台的「开发设置 → 事件订阅与回调」选择相同的接入方式。 [QQ 官方事件订阅文档](https://bot.q.qq.com/wiki/develop/api-v2/dev-prepare/interface-framework/event-emit.html)
+4. 给机器人发一条文字，然后在 AgentManager 点击机器人旁的「＋」，从「最近发消息的用户」选中对应 OpenID 并绑定平台用户。再发一条文字确认收到回复。
+
+| 接入方式 | 收消息 | 测试连接 |
+| --- | --- | --- |
+| WebSocket | AgentManager 从内网主动连接 QQ 网关，订阅单聊消息和群内 @，断线时自动重连并尝试恢复会话 | 查看连接状态。通过认证后显示「已连接 QQ WebSocket 并通过认证」 |
+| Webhook | QQ 向公网 HTTPS 地址推送。把公网域名与机器人设置中的完整回调路径拼接，订阅 `C2C_MESSAGE_CREATE` 或 `GROUP_AT_MESSAGE_CREATE` | 核对应用凭据，回调地址由 QQ 后台验证 |
+
+既有 QQ 渠道沿用原来的 Webhook 配置。两种接入方式都通过 QQ 消息 API 投递回复。
 
 企业微信智能机器人支持图片消息、图文混排和文字引用的图片：消息先持久保存，临时图片立即下载解密并保存，网页可查看缩略图和原图。每条最多 4 张，每张最多 8 MB，支持 PNG/JPEG/GIF/WebP。图片读取接口校验登录和对话所有者；临时媒体地址与解密密钥不返回前端或发给模型，接收完成后移除。
 
 企微图片走普通原生会话的附件输入。图片下载、验证或提交失败时，平台保留接收记录并显示失败原因。引用图片和文字同时提交到原任务标签页。
 
-其他渠道当前仍只接文本。语音、通用文件附件、企业微信智能机器人 HTTP 回调模式、QQ WebSocket 网关和个人微信桥接尚未实现。真实渠道上线前需要使用对应账号进行收发联调；自动化测试使用签名回调样本、模拟 HTTP 服务，以及官方 SDK 连接本地 WebSocket 对端，不代表已经通过腾讯侧账号审核或实际投递验证。
+其他渠道当前仍只接文本。语音、通用文件附件、企业微信智能机器人 HTTP 回调模式和个人微信桥接尚未实现。真实渠道上线前需要使用对应账号进行收发联调；自动化测试使用签名回调样本、模拟 HTTP 服务，以及模拟的 WebSocket 网关。
 
 企业微信任务通知只显示一次项目与标签名称，正文按 Markdown 发送。智能机器人中引用通知并回复文字或图片时，由独立快速通道按实际投递正文查找后台关联、校验后投递到原标签页，不调用平台调度模型；普通消息进入已绑定的原生会话。图片接收或保存失败时整条回复不投递。引用回复的本轮最终答复直接回传，包括简短的“好的。”；会话/账号或任务轮次变化、权限撤销、正文歧义及关联失效会明确拒绝，不猜测投递。详见 [引用任务通知直接回复](./wecom-integration.md#引用任务通知直接回复)。
 
@@ -201,7 +208,7 @@ Signed callback / Web chat
 
 参考 [Hermes Gateway Internals](https://hermes-agent.nousresearch.com/docs/developer-guide/gateway-internals/) 的渠道适配、会话身份与后台投递职责划分；此实现沿用本平台 TypeScript/Fastify/SQLite 栈，不依赖运行 Hermes。
 
-QQ 回调协议核对自 [腾讯官方 Node SDK](https://github.com/tencent-connect/qqbot-nodejs/tree/main/src/protocol/transport)。
+QQ 接入遵循 [QQ 事件订阅与通知文档](https://bot.q.qq.com/wiki/develop/api-v2/dev-prepare/interface-framework/event-emit.html)。
 
 ## 验证
 

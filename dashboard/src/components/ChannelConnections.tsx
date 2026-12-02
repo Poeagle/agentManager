@@ -12,7 +12,7 @@ const channelFields: Record<ChannelKind, {name: string; config: Array<[string, s
   wecom_bot: {name: '企业微信智能机器人（长连接）', config: [['bot_id', 'Bot ID']], secrets: [['bot_secret', '机器人 Secret']], hint: '选择智能机器人的 API 长连接模式。平台主动连接企业微信，无需公网回调；支持文本指令、流式回复和任务主动通知。'},
   wecom_webhook: {name: '企业微信群机器人（通知）', config: [], secrets: [['webhook_url', '群机器人 Webhook 地址']], hint: '在企业微信群中添加 Webhook 机器人并复制地址。保存后添加任务通知订阅；仅推送通知，群里发送的指令不会传入平台。'},
   wecom: {name: '企业微信自建应用', config: [['corp_id', '企业 ID'], ['agent_id', 'Agent ID']], secrets: [['app_secret', '应用 Secret'], ['token', '回调 Token'], ['aes_key', 'EncodingAESKey']], hint: '使用应用的“接收消息”API 回调，支持成员单聊和应用主动通知。需公网回调地址，并按企业微信要求配置企业可信 IP。'},
-  qq: {name: 'QQ 官方机器人', config: [['app_id', 'App ID']], secrets: [['app_secret', 'App Secret']], hint: '使用官方 Webhook 回调，支持单聊和群内 @。主动通知受 QQ 平台权限与额度限制。'},
+  qq: {name: 'QQ 官方机器人', config: [['app_id', 'App ID']], secrets: [['app_secret', 'App Secret']], hint: '支持 QQ 单聊和群内 @。主动通知受 QQ 平台权限与额度限制。'},
   wechat: {name: '微信公众号', config: [['app_id', 'App ID']], secrets: [['app_secret', 'App Secret'], ['token', '回调 Token'], ['aes_key', 'EncodingAESKey（加密模式填写）']], hint: '使用公众号消息回调与客服消息接口。客服回复受微信互动时限和账号权限限制。'},
   webhook: {name: '通用 Webhook / 外部网关', config: [['outbound_url', '回复接收地址']], secrets: [['signing_secret', 'HMAC 签名密钥（至少 32 字符）']], hint: '用于自有渠道适配器或外部消息网关；收发消息均使用时间戳和 HMAC 签名。'},
 };
@@ -87,13 +87,15 @@ function ChannelForm({channel, kinds, canRevealStored, onSaved}: {
   const [busy, setBusy] = useState(false);
   const helpId = useId();
   const fields = channelFields[value.kind];
+  const transport = value.config.transport ?? (channel ? 'webhook' : 'websocket');
   async function save() {
     if (busy) return;
     setBusy(true);
     setError('');
     setNotice('');
     try {
-      const saved = await platformAiApi.saveChannel(value, channel?.id);
+      const input = value.kind === 'qq' ? {...value, config: {...value.config, transport}} : value;
+      const saved = await platformAiApi.saveChannel(input, channel?.id);
       await onSaved(saved.channel.id);
       setValue(current => ({...current, secrets: {}}));
       setNotice('连接参数已保存');
@@ -126,8 +128,20 @@ function ChannelForm({channel, kinds, canRevealStored, onSaved}: {
       <p id={helpId + '-kind'} className="text-xs leading-5" style={muted}>{fields.hint}</p>
       {!channel && value.kind === 'qq' && <p className="text-xs leading-5" style={muted}>
         在 <a className="underline" href="https://q.qq.com/qqbot/" target="_blank" rel="noreferrer">QQ 机器人管理后台</a>创建机器人并获取 App ID 和 App Secret。
-        填写凭据并启用渠道。保存后，在机器人设置中查看 Webhook 回调路径，并用公网 HTTPS 地址配置 QQ 事件订阅。
       </p>}
+      {value.kind === 'qq' && <div className="min-w-0 text-sm">
+        <label htmlFor={helpId + '-transport-field'}>接入方式</label>
+        <select id={helpId + '-transport-field'} className={fieldClass + ' mt-2'} style={fieldStyle} value={transport} aria-describedby={helpId + '-transport'}
+          onChange={event => setValue({...value, config: {...value.config, transport: event.target.value}})}>
+          <option value="websocket">WebSocket 长连接（无需公网回调）</option>
+          <option value="webhook">Webhook（公网 HTTPS 回调）</option>
+        </select>
+        <span id={helpId + '-transport'} className="mt-1 block text-xs leading-5" style={muted}>
+          {transport === 'websocket'
+            ? '在 QQ 后台的「开发设置 → 事件订阅与回调」选择 WebSocket。保存并启用后，AgentManager 会主动连接 QQ。'
+            : '在 QQ 后台选择 Webhook。保存后，在机器人设置中查看回调路径，用公网 HTTPS 地址配置事件订阅。'}
+        </span>
+      </div>}
       <div className="grid gap-3 sm:grid-cols-2">
         {fields.config.map(([key, label]) => <label key={key} className="min-w-0 text-sm">{label}
           <input required={value.enabled} aria-label={label} aria-describedby={key === 'bot_id' ? helpId + '-bot-id' : undefined}
@@ -195,11 +209,12 @@ export function ChannelConnections({channelId, kinds, userId, onCreated}: {
         await refresh();
         if (!channelId) onCreated(savedId);
       }} />
-    {channel && <ChannelConnectionStatus channel={channel} refresh={refresh} />}
+    {channel && <ChannelConnectionStatus key={channel.config.transport} channel={channel} refresh={refresh} />}
   </div>;
 }
 
 function ChannelConnectionStatus({channel, refresh}: {channel: AiChannel; refresh: () => Promise<void>}) {
+  const qqSocket = channel.kind === 'qq' && channel.config.transport === 'websocket';
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -228,7 +243,7 @@ function ChannelConnectionStatus({channel, refresh}: {channel: AiChannel; refres
           return result.message;
         });
       }}>{channel.kind === 'wecom_webhook' || channel.kind === 'webhook' ? '发送测试通知' : '测试连接'}</button>
-      {channel.kind === 'wecom_bot' && <button type="button" disabled={busy || !channel.enabled} className={buttonClass} style={fieldStyle}
+      {(channel.kind === 'wecom_bot' || qqSocket) && <button type="button" disabled={busy || !channel.enabled} className={buttonClass} style={fieldStyle}
         onClick={() => void action(async () => {
           await platformAiApi.reconnectChannel(channel.id);
           return '已开始重新连接';
@@ -239,9 +254,11 @@ function ChannelConnectionStatus({channel, refresh}: {channel: AiChannel; refres
       <code className="block break-all">{channel.callback_path}</code>
       {channel.kind === 'qq' && <p>
         将公网 HTTPS 地址与此路径拼接，填入 QQ 的事件订阅与回调。订阅单聊消息（C2C_MESSAGE_CREATE）或群内 @ 消息（GROUP_AT_MESSAGE_CREATE）。
-        在 QQ 发一条测试消息后，从机器人旁的「＋」选择最近发消息的用户并绑定平台账号。
       </p>}
     </div>}
+    {channel.kind === 'qq' && <p className="text-xs leading-5" style={muted}>
+      {qqSocket ? '连接成功后，' : '回调配置完成后，'}在 QQ 发一条文字，从机器人旁的「＋」选择最近发消息的用户并绑定平台账号。
+    </p>}
     {error && <p role="alert" className="text-sm text-red-500">{error}</p>}
     {notice && <p role="status" className="text-sm">{notice}</p>}
   </section>;

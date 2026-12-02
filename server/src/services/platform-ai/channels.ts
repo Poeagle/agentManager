@@ -3,7 +3,7 @@ import { nanoid } from 'nanoid';
 import { z } from 'zod';
 import { getDb } from '../../db/index.js';
 import { openSecret, sealSecret, validateHttpUrl } from './config.js';
-import { channelsChanged, getBotTransport } from './channel-runtime.js';
+import { channelsChanged, getBotTransport, getChannelConnection } from './channel-runtime.js';
 import type { ImageSource } from './attachments.js';
 
 export const channelKinds = ['webhook', 'wecom', 'wecom_bot', 'wecom_webhook', 'wechat', 'qq'] as const;
@@ -27,7 +27,7 @@ const fields: Record<Channel['kind'], { config: string[]; secrets: string[] }> =
   wecom_bot: { config: ['bot_id'], secrets: ['bot_secret'] },
   wecom_webhook: { config: [], secrets: ['webhook_url'] },
   wechat: { config: ['app_id'], secrets: ['app_secret', 'token', 'aes_key'] },
-  qq: { config: ['app_id'], secrets: ['app_secret'] },
+  qq: { config: ['app_id', 'transport'], secrets: ['app_secret'] },
 };
 
 export function getChannel(id: string): Channel | undefined {
@@ -37,12 +37,17 @@ export function getChannel(id: string): Channel | undefined {
   return { ...channel, config: JSON.parse(row.config), secrets: JSON.parse(openSecret(row.secrets, `channel:${id}`) || '{}') };
 }
 
+export function isQqWebSocket(channel: Channel): boolean {
+  return channel.kind === 'qq' && channel.config.transport === 'websocket';
+}
+
 export function safeChannel(channel: Channel) {
   const { secrets, ...safe } = channel;
-  const callback = !['wecom_bot', 'wecom_webhook'].includes(channel.kind);
+  const longConnection = channel.kind === 'wecom_bot' || isQqWebSocket(channel);
+  const callback = !longConnection && channel.kind !== 'wecom_webhook';
   return { ...safe, secret_fields_configured: Object.keys(secrets).filter(key => !!secrets[key]),
     callback_path: callback ? `/api/platform-ai/callbacks/${channel.id}` : null,
-    connection: channel.kind === 'wecom_bot' ? getBotTransport(channel.id)?.status || {state: 'disconnected', message: channel.enabled ? '等待连接' : '渠道已停用', updated_at: ''} : undefined };
+    connection: longConnection ? getChannelConnection(channel.id) || {state: 'disconnected', message: channel.enabled ? '等待连接' : '渠道已停用', updated_at: ''} : undefined };
 }
 
 export function listChannels() {
@@ -63,6 +68,9 @@ export function saveChannel(input: unknown, id?: string, ownerId?: string) {
     throw new ChannelError('包含不支持的渠道配置字段');
   }
   const config = { ...previous?.config, ...parsed.config };
+  if (parsed.kind === 'qq' && config.transport !== undefined && !['webhook', 'websocket'].includes(config.transport)) {
+    throw new ChannelError('QQ 接入方式必须为 webhook 或 websocket');
+  }
   if (config.bot_id) {
     config.bot_id = config.bot_id.trim();
     if (config.bot_id.length > 256 || /[\s\x00-\x1f]/.test(config.bot_id)) throw new ChannelError('Bot ID 格式无效');
@@ -85,11 +93,16 @@ export function saveChannel(input: unknown, id?: string, ownerId?: string) {
     throw new ChannelError('EncodingAESKey 必须为 43 位 Base64 字符');
   }
   if (parsed.enabled) {
-    const requiredConfig = allowed.config;
+    const requiredConfig = parsed.kind === 'qq' ? ['app_id'] : allowed.config;
     const requiredSecrets = parsed.kind === 'wechat' ? ['app_secret', 'token'] : allowed.secrets;
     if (requiredConfig.some(key => !config[key]) || requiredSecrets.some(key => !secrets[key])) throw new ChannelError('请先补齐该渠道的连接参数和凭据');
     if (parsed.kind === 'webhook' && secrets.signing_secret.length < 32) throw new ChannelError('Webhook 签名密钥至少需要 32 个字符');
     if (parsed.kind === 'wecom' && !/^\d+$/.test(config.agent_id)) throw new ChannelError('企业微信 Agent ID 必须为数字');
+    if (parsed.kind === 'qq' && config.transport === 'websocket') {
+      const duplicate = getDb().prepare(`SELECT 1 FROM platform_ai_channels WHERE kind='qq' AND enabled=1 AND id<>?
+        AND json_extract(config,'$.transport')='websocket' AND json_extract(config,'$.app_id')=?`).get(channelId, config.app_id);
+      if (duplicate) throw new ChannelError('该 App ID 已在另一个启用的 QQ WebSocket 渠道中使用');
+    }
     if (parsed.kind === 'wecom_bot') {
       const duplicate = getDb().prepare("SELECT 1 FROM platform_ai_channels WHERE kind='wecom_bot' AND enabled=1 AND id<>? AND json_extract(config,'$.bot_id')=?").get(channelId, config.bot_id);
       if (duplicate) throw new ChannelError('该 Bot ID 已在另一个启用的渠道中使用');
@@ -166,7 +179,7 @@ function qqPrivateKey(secret: string) {
 export function decodeCallback(channel: Channel, method: string, query: Record<string, string>, headers: Record<string, string | string[] | undefined>, raw = ''):
   { response: unknown; message?: InboundMessage } {
   if (!channel.enabled) throw new ChannelError('渠道未启用', 404);
-  if (channel.kind === 'wecom_bot' || channel.kind === 'wecom_webhook') throw new ChannelError('此渠道不接受 HTTP 回调', 405);
+  if (channel.kind === 'wecom_bot' || channel.kind === 'wecom_webhook' || isQqWebSocket(channel)) throw new ChannelError('此渠道不接受 HTTP 回调', 405);
   if (channel.kind === 'webhook') {
     if (method !== 'POST') throw new ChannelError('Method not allowed', 405);
     const timestamp = String(headers['x-platform-timestamp'] || '');
@@ -189,16 +202,8 @@ export function decodeCallback(channel: Channel, method: string, query: Record<s
     const signature = String(headers['x-signature-ed25519'] || '');
     if (!/^[a-f0-9]{128}$/i.test(signature) || !verify(null, Buffer.from(timestamp + raw), createPublicKey(key), Buffer.from(signature, 'hex'))) throw new ChannelError('消息签名无效', 401);
     const response = { op: 12, d: 0 };
-    if (data.op !== 0 || !['C2C_MESSAGE_CREATE', 'GROUP_AT_MESSAGE_CREATE'].includes(data.t)) return { response };
-    const d = data.d || {};
-    const isGroup = data.t === 'GROUP_AT_MESSAGE_CREATE';
-    const externalUserId = isGroup ? d.author?.member_openid : d.author?.user_openid;
-    const message = { externalUserId, chatId: isGroup ? d.group_openid : externalUserId, messageId: d.id,
-      content: typeof d.content === 'string' ? d.content.replace(/<@!?\d+>/g, '').trim() : '',
-      replyContext: { kind: isGroup ? 'group' : 'c2c', msg_id: d.id, received_at: Date.now() } };
-    if (!message.content) return { response };
-    validateInbound(message);
-    return { response, message };
+    const message = decodeQqMessage(data);
+    return message ? {response, message} : {response};
   }
   const receiver = channel.kind === 'wecom' ? channel.config.corp_id : channel.config.app_id;
   if (method === 'GET') {
@@ -217,6 +222,19 @@ export function decodeCallback(channel: Channel, method: string, query: Record<s
   const message = { externalUserId: user, chatId: user, messageId: xmlText(xml, 'MsgId'), content: xmlText(xml, 'Content').trim(), replyContext: {} };
   validateInbound(message);
   return { response: 'success', message };
+}
+
+export function decodeQqMessage(data: {op?: unknown; t?: unknown; d?: any}): InboundMessage | undefined {
+  if (data.op !== 0 || (data.t !== 'C2C_MESSAGE_CREATE' && data.t !== 'GROUP_AT_MESSAGE_CREATE')) return;
+  const d = data.d || {};
+  const isGroup = data.t === 'GROUP_AT_MESSAGE_CREATE';
+  const externalUserId = isGroup ? d.author?.member_openid : d.author?.user_openid;
+  const message = { externalUserId, chatId: isGroup ? d.group_openid : externalUserId, messageId: d.id,
+    content: typeof d.content === 'string' ? d.content.replace(/<@!?\d+>/g, '').trim() : '',
+    replyContext: { kind: isGroup ? 'group' : 'c2c', msg_id: d.id, received_at: Date.now() } };
+  if (!message.content) return;
+  validateInbound(message);
+  return message;
 }
 
 function validateInbound(message: InboundMessage): void {
@@ -261,9 +279,28 @@ async function accessToken(channel: Channel, signal?: AbortSignal): Promise<stri
   return result.access_token;
 }
 
+export function clearQqAccessToken(channelId: string): void {
+  tokenCache.delete(channelId);
+}
+
+export async function qqGateway(channel: Channel, signal: AbortSignal): Promise<{ url: string; token: string }> {
+  const token = await accessToken(channel, signal);
+  const result = await requestJson('https://api.sgroup.qq.com/gateway', {
+    signal, headers: {Authorization: `QQBot ${token}`, 'X-Union-Appid': channel.config.app_id},
+  });
+  let url: URL;
+  try { url = new URL(result.url); }
+  catch { throw new ChannelError('QQ 未返回有效网关地址', 502); }
+  if (url.protocol !== 'wss:' || !['api.bot.qq.com', 'api.sgroup.qq.com'].includes(url.hostname) ||
+      url.port || url.username || url.password || url.hash) {
+    throw new ChannelError('QQ 未返回有效的官方 WSS 网关地址', 502);
+  }
+  return {url: url.href, token};
+}
+
 export async function testChannelConnection(channel: Channel): Promise<{ok: boolean; message: string}> {
   if (!channel.enabled) throw new ChannelError('请先补齐配置并启用渠道');
-  if (channel.kind === 'wecom_bot') throw new ChannelError('智能机器人需要通过长连接测试');
+  if (channel.kind === 'wecom_bot' || isQqWebSocket(channel)) throw new ChannelError('此机器人需要通过长连接测试');
   if (channel.kind === 'wecom_webhook' || channel.kind === 'webhook') {
     await deliverMessage(channel, 'connection-test', 'connection-test', '平台 AI 渠道测试通知：消息投递成功。', {}, `test-${nanoid(16)}`);
     return {ok: true, message: '测试通知已获渠道确认，请在目标会话检查接收情况'};

@@ -6,8 +6,9 @@ import { getDb } from '../db/index.js';
 import { findUserById, managedTabTransport, requestSessionUser, sessionAccessChanged } from '../auth.js';
 import { effectivePermissions, requirePermission, userHasPermission } from '../services/rbac.js';
 import { readAiConfig, safeAiConfig, updateAiConfig, publicFailure } from '../services/platform-ai/config.js';
-import { ChannelError, decodeCallback, getChannel, listChannels, safeChannel, saveChannel, testChannelConnection } from '../services/platform-ai/channels.js';
+import { ChannelError, decodeCallback, getChannel, listChannels, isQqWebSocket, safeChannel, saveChannel, testChannelConnection } from '../services/platform-ai/channels.js';
 import { acceptChannelMessage } from '../services/platform-ai/ingress.js';
+import { QqBotManager } from '../services/platform-ai/qq-bot.js';
 import { WecomBotManager } from '../services/platform-ai/wecom-bot.js';
 import { channelsChanged } from '../services/platform-ai/channel-runtime.js';
 import { findOrCreateConversation, getConversation, receiveMessage } from '../services/platform-ai/store.js';
@@ -56,6 +57,7 @@ function refreshChannelAccess(channelId: string, externalUserId?: string) {
 
 export const platformAiRoutes: FastifyPluginAsync<{ runWorker?: boolean }> = async (app, options) => {
   const bots = options.runWorker !== false ? new WecomBotManager() : undefined;
+  const qq = options.runWorker !== false ? new QqBotManager() : undefined;
   const liveClosers = new Set<() => void>();
   app.addHook('preClose', async () => { for (const close of [...liveClosers]) close(); });
   app.setErrorHandler((error, _request, reply) => {
@@ -172,14 +174,21 @@ export const platformAiRoutes: FastifyPluginAsync<{ runWorker?: boolean }> = asy
       if(input.mode==='image_card')return bots.testImageCard(channel.id,req.user!.id,input.recipient_id!);
       return bots.test(channel.id);
     }
+    if (isQqWebSocket(channel)) {
+      if (!qq) return reply.code(503).send({error: 'QQ 连接服务未启动'});
+      return qq.test(channel.id);
+    }
     return testChannelConnection(channel);
   });
   app.post<{Params: {id: string}}>('/platform-ai/channels/:id/reconnect', async (req, reply) => {
     if (!requirePermission(req, reply, 'settings', 'write') || !requirePermission(req, reply, 'roles', 'write')) return;
     const channel = getChannel(req.params.id);
-    if (!channel || !channel.enabled || channel.kind !== 'wecom_bot') return reply.code(400).send({error: '请选择已启用的智能机器人渠道'});
-    if (!bots) return reply.code(503).send({error: '机器人连接服务未启动'});
-    bots.reconnect(channel.id);
+    if (!channel || !channel.enabled || (channel.kind !== 'wecom_bot' && !isQqWebSocket(channel))) {
+      return reply.code(400).send({error: '请选择已启用的长连接机器人渠道'});
+    }
+    const manager = isQqWebSocket(channel) ? qq : bots;
+    if (!manager) return reply.code(503).send({error: '机器人连接服务未启动'});
+    manager.reconnect(channel.id);
     return {ok: true};
   });
   app.post('/platform-ai/notification-targets', async (req, reply) => {
@@ -387,7 +396,7 @@ export const platformAiRoutes: FastifyPluginAsync<{ runWorker?: boolean }> = asy
 
   if (options.runWorker !== false) {
     const worker = new PlatformAiWorker(app);
-    app.addHook('onReady', async () => { bots!.start(); worker.start(); });
-    app.addHook('preClose', async () => { bots!.stop(); await worker.stop(); });
+    app.addHook('onReady', async () => { bots!.start(); qq!.start(); worker.start(); });
+    app.addHook('preClose', async () => { qq!.stop(); bots!.stop(); await worker.stop(); });
   }
 };
