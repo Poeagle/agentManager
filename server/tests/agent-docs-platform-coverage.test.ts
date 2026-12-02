@@ -125,6 +125,22 @@ it('finds and invokes the lightweight session list using the source tab identity
   }
 });
 
+it('uses the same authenticated batch API from the Agent Docs fallback client', async () => {
+  const calls = [
+    {tool:'projects',arguments:{action:'list'}},
+    {tool:'platform_api',arguments:{action:'call',endpoint_id:'GET /api/sessions',query:{view:'summary'}}},
+    {tool:'agents',arguments:{action:'read',tab_id:'inaccessible'}},
+    {tool:'platform_api',arguments:{action:'batch',calls:[]}},
+  ];
+  const output = JSON.parse(await python(['call-batch'], {calls}));
+  expect(output.results).toMatchObject([
+    {index:0,status:'returned',result:{projects:[{id:'fixture'}]}},
+    {index:1,status:'returned',result:{data:{view:'summary',sessions:[{id:'tab'}]}}},
+    {index:2,status:'rejected',result:{status_code:404}},
+    {index:3,status:'rejected',error:'批量调用不能嵌套'},
+  ]);
+});
+
 it('discovers and reads a large project log by line under the current tab identity', async () => {
   const path = join(fixture.dir, 'project', 'server.log');
   const logLines = Array.from({ length: 1100 }, (_, i) => `entry ${i + 1}`);

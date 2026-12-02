@@ -220,8 +220,17 @@ function agentsAction(call: TabApi, input: z.infer<typeof agents>) {
   }
 }
 
+const batchToolNames = ['agents','projects','scheduled_tasks','platform_api','memory','skill','history'] as const;
+const platformBatch = z.strictObject({
+  calls: z.array(z.strictObject({
+    tool: z.enum(batchToolNames),
+    arguments: z.record(z.string(), z.unknown()),
+    sequence: tabId.optional().describe('Use the same sequence for calls that must run in input order.'),
+  })).min(1).max(32),
+});
 const platform = platformInvocation.partial().extend({
-  action: z.enum(['search', 'describe', 'call']),
+  action: z.enum(['search', 'describe', 'call', 'batch']),
+  calls: platformBatch.shape.calls.optional().describe('Batch only: up to 32 existing tool calls. Independent targets run concurrently; preserve a request_id per write.'),
   query_text: z.string().trim().min(1).max(160).optional().describe('Task words for search. The query object is for call.'),
   method: z.enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'WS']).optional(),
   limit: z.number().int().min(1).max(10).optional(),
@@ -250,11 +259,12 @@ function agentCapabilityRegistry(call: TabApi) {
     annotations: { openWorldHint: false },
   }, input => skillAction(call, input));
   register('platform_api', {
-    description: 'Discover and call dashboard operations as this tab’s platform user. Call a known endpoint ID directly. Otherwise search by task and describe the selected endpoint. For binary files or live streams use the transport named by describe.',
+    description: 'Discover and call dashboard operations as this tab’s platform user. Use batch to run independent calls from any platform tool concurrently (including tab account switches). For known single operations call directly. Search and describe unknown endpoints; use the documented transport for binary files and streams.',
     inputSchema: platform,
     annotations: { openWorldHint: false },
   }, input => {
     const root = agentDocsApiPath;
+    if (input.action === 'batch') return input.calls ? runToolBatch(tools, {calls:input.calls}) : invalid('批量调用需要 calls');
     if (input.action === 'search') return input.query_text
       ? call('GET', root + '/apis', { q: input.query_text, method: input.method, limit: input.limit })
       : invalid('搜索需要 query_text');
@@ -301,12 +311,92 @@ interface AgentCapability {
   invoke: (input: unknown) => CallToolResult | Promise<CallToolResult>;
 }
 
+const batchConcurrency = 8;
+let activeBatchCalls = 0;
+let activeBatches = 0;
+const waitingBatchCalls: Array<() => void> = [];
+async function withBatchSlot<T>(run: () => Promise<T>): Promise<T> {
+  if (activeBatchCalls >= batchConcurrency) await new Promise<void>(resolve => waitingBatchCalls.push(resolve));
+  else activeBatchCalls++;
+  try {return await run();}
+  finally {
+    const next = waitingBatchCalls.shift();
+    if (next) next();
+    else activeBatchCalls--;
+  }
+}
+
+function batchTargets({tool, arguments: input, sequence}: z.infer<typeof platformBatch>['calls'][number]): string[] {
+  const targets = sequence ? [`sequence:${sequence}`] : [];
+  const add = (namespace: string, value: unknown) => {
+    if (typeof value === 'string' && value) targets.push(`${namespace}:${value}`);
+  };
+  if (tool === 'agents') {
+    add('tab', input.tab_id);
+    if (Array.isArray(input.target_tab_ids)) for (const id of input.target_tab_ids) add('tab', id);
+  }
+  if (tool === 'scheduled_tasks') add('schedule', input.task_id);
+  if (tool === 'platform_api' && input.action === 'call' && typeof input.endpoint_id === 'string') {
+    const path = input.endpoint_id.split(' ')[1] || '';
+    const params = input.path_params as Record<string, unknown> | undefined;
+    const id = params?.id;
+    add(path.startsWith('/api/sessions/') ? 'tab' : path.startsWith('/api/scheduled-tasks/') ? 'schedule' : path, id);
+  }
+  return targets;
+}
+
+async function runToolBatch(tools: Map<string, AgentCapability>, input: z.infer<typeof platformBatch>): Promise<CallToolResult> {
+  if (activeBatches >= 16) return toolResult({status_code:503,error:'批量队列已满，请稍后重试'},true);
+  activeBatches++;
+  try {return await runBatchCalls(tools,input);}
+  finally {activeBatches--;}
+}
+
+async function runBatchCalls(tools: Map<string, AgentCapability>, input: z.infer<typeof platformBatch>): Promise<CallToolResult> {
+  const tails = new Map<string, Promise<unknown>>();
+  const count = input.calls.length;
+  const fullBytes = Math.floor(10500 / count);
+  const calls = input.calls.map((call, index) => {
+    const {tool, arguments: args} = call;
+    const capability = tools.get(tool)!;
+    const targets = batchTargets(call);
+    const execute = async () => {
+      const requestId = tabId.safeParse(args.request_id).data;
+      const targetTab = tabId.safeParse(args.tab_id).data;
+      const receipt = {index, ...(requestId && {request_id:requestId}), ...(targetTab && {tab_id:targetTab})};
+      if (tool === 'platform_api' && args.action === 'batch') return {...receipt,status:'rejected',error:'批量调用不能嵌套'};
+      const parsed = capability.inputSchema.safeParse(args);
+      if (!parsed.success) return {...receipt,status:'rejected',error:'调用参数无效'};
+      try {
+        const response = await capability.invoke(parsed.data);
+        const result = response.structuredContent ?? {};
+        const status = response.isError ? Number(result.status_code) >= 500 ? 'unknown' : 'rejected' : 'returned';
+        if (Buffer.byteLength(JSON.stringify(result)) <= fullBytes) return {...receipt,status,result};
+        const details = result.result && typeof result.result === 'object' ? result.result as Fields : result;
+        const reason = details.reason ?? details.error ?? result.error;
+        return {...receipt,status, truncated:true, result:{
+          ...(typeof details.status === 'string' && {status:details.status.slice(0,40)}),
+          ...(typeof reason === 'string' && {reason:reason.slice(0,80)}),
+          ...(typeof result.status_code === 'number' && {status_code:result.status_code}),
+          ...(typeof details.environment_id === 'string' && {environment_id:details.environment_id}),
+        }};
+      } catch {
+        return {...receipt,status:'unknown',error:'操作结果待核对，请用原 request_id 查询回执'};
+      }
+    };
+    const promise = Promise.all(targets.map(key => tails.get(key))).then(() => withBatchSlot(execute));
+    for (const key of targets) tails.set(key, promise);
+    return promise;
+  });
+  return toolResult({results:await Promise.all(calls)});
+}
+
 const channelDefinitions = agentCapabilityRegistry(async () => invalid('需要会话身份'));
 
 export function platformAgentCapabilities() {
   return Array.from(channelDefinitions, ([name, tool]) => {
     const schema = tool.inputSchema.extend({
-      context_tab_id: tabId.optional().describe('For an operation tied to a specific session, select an active tab owned by this platform user. Use agents.list first.'),
+      context_tab_id: tabId.optional().describe('For collaboration actions that require a source tab, select an active tab owned by this platform user. Use agents.list first.'),
     });
     const { $schema: _schema, ...parameters } = z.toJSONSchema(schema, { io: 'input', target: 'draft-7', unrepresentable: 'any' });
     return { type: 'function' as const, function: { name, description: tool.description, parameters } };
@@ -326,6 +416,12 @@ export async function invokePlatformAgentCapability(app: FastifyInstance, scope:
 }
 
 export function registerAgentDocsMcp(app: FastifyInstance) {
+  app.post('/invoke-batch', {bodyLimit:384 * 1024}, async (req, reply) => {
+    const input = platformBatch.safeParse(req.body);
+    if (!input.success) return reply.code(400).send({error:'批量调用参数无效'});
+    const batch = await runToolBatch(agentCapabilityRegistry(tabApi(app, req.headers.authorization)), input.data);
+    return batch.isError ? reply.code(503).send(batch.structuredContent) : batch.structuredContent;
+  });
   app.route({ method: ['POST', 'GET', 'DELETE'], url: '/mcp', bodyLimit: 384 * 1024, handler: async (req, reply) => {
     const localPeer = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress ?? '');
     if (!localPeer || req.headers.origin || !['localhost', '127.0.0.1', '::1', '[::1]'].includes(req.hostname)) {

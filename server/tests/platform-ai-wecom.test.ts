@@ -12,6 +12,7 @@ import { platformAiRoutes } from '../src/routes/platform-ai.js';
 import { getBotTransport } from '../src/services/platform-ai/channel-runtime.js';
 import { compactText, decodeCallback, deliverMessage, getChannel, saveChannel } from '../src/services/platform-ai/channels.js';
 import { updateAiConfig } from '../src/services/platform-ai/config.js';
+import { conversationHistoryForModel } from '../src/services/platform-ai/context.js';
 import { publishMessage } from '../src/services/platform-ai/live.js';
 import { enqueueNotice, receiveMessage, getConversation, trackTask } from '../src/services/platform-ai/store.js';
 import { WecomBotManager } from '../src/services/platform-ai/wecom-bot.js';
@@ -386,7 +387,16 @@ describe('WeCom quoted notification direct routing',()=>{
     expect(JSON.parse(explicitDispatch.mock.calls[0][3])).toEqual({session_id: 'wrong', instruction: userText});
   }
   expect(fetch).toHaveBeenCalledTimes(1);
-  expect(getConversation(conversationId)?.context).not.toContain('750 股一批从 203 ms 降到 82 ms');
+  const stored = JSON.parse(getConversation(conversationId)!.context);
+  expect(JSON.stringify(conversationHistoryForModel(stored))).not.toContain('750 股一批从 203 ms 降到 82 ms');
+  const visible = await app.inject({url:`/api/platform-ai/conversations/${conversationId}/context`,headers:{cookie:memberCookie}});
+  expect(visible.statusCode).toBe(200);
+  expect(visible.json()).toMatchObject({source:'retained',messages:expect.arrayContaining([
+    expect.objectContaining({role:'user',content:userText,notices:expect.arrayContaining([
+      expect.objectContaining({project:'dolphindb_manager',tab:'LibTorch 优化',content:expect.stringContaining('750 股一批从 203 ms 降到 82 ms')}),
+    ])}),
+  ])});
+  expect(visible.body).not.toContain(route.id);
   const expected = {continue:'已排队提交到「dolphindb_manager / LibTorch 优化」', ambiguous:'你想继续 LibTorch 优化，还是平台开发？',
     uncertain:'dolphindb_manager / LibTorch 优化', stale:'已经进入其他任务轮次', 'wrong-tab':'请明确要继续的项目或标签页',
     'unknown-route':'请明确要继续的项目或标签页', 'switch-project':'已转发到「octoally-app / 平台开发」',

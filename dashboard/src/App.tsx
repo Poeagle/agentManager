@@ -798,7 +798,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
             </Suspense>
           </ErrorBoundary>
         </div>}
-        {activeChannelTab && <Suspense fallback={<div className="h-full" />}><ChannelWorkspace key={activeChannelTab.id} tab={activeChannelTab} canWrite={canWriteChannels}
+        {activeChannelTab && <Suspense fallback={<div className="h-full" />}><ChannelWorkspace key={activeChannelTab.id} tab={activeChannelTab} canWrite={canWriteChannels} userId={authUser.id}
           onEdit={() => setChannelEditor(activeChannelTab.id)} /></Suspense>}
         {channelsView && !activeChannelTab && <div className="p-4 text-sm" style={{color:'var(--text-secondary)'}}>
           {channelTabs.isError ? <button type="button" className="underline" onClick={() => void channelTabs.refetch()}>渠道加载失败，重试</button>

@@ -1,5 +1,6 @@
 import { nanoid } from 'nanoid';
 import { getDb } from '../../db/index.js';
+import { announceInboxArrival } from './live.js';
 import { findUserById } from '../../auth.js';
 import { storeImageSources, storeUploadedImages, type ImageSource } from './attachments.js';
 
@@ -38,7 +39,7 @@ export function receiveMessage(input: {
   messageId: string; content: string; replyContext?: Record<string, unknown>; images?: ImageSource[]; uploads?: string[];
 }) {
   assertLiveUser(input.userId);
-  return getDb().transaction(() => {
+  const result = getDb().transaction(() => {
     let conversation = getDb().prepare(`SELECT * FROM platform_ai_conversations
       WHERE COALESCE(channel_id,'')=? AND external_chat_id=? AND external_user_id=? AND user_id=?`)
       .get(input.channelId || '', input.chatId, input.externalUserId, input.userId) as Conversation | undefined;
@@ -63,6 +64,8 @@ export function receiveMessage(input: {
       .get(conversation.id, input.messageId) as { id: string; status: string };
     return { conversation_id: conversation.id, message_id: message.id, status: message.status, duplicate: !inserted.changes };
   })();
+  if (!result.duplicate) announceInboxArrival();
+  return result;
 }
 
 export function enqueueNotice(conversationId: string, dedupeKey: string, content: string, replyContext?: Record<string,unknown>, externalAvailableAt=0): void {

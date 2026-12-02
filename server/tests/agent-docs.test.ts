@@ -320,7 +320,7 @@ it('uses the same search results and live project permissions through MCP', asyn
       ['agents', expect.objectContaining({ description: expect.stringContaining('read requires tab_id') })],
       ['memory', expect.objectContaining({ description: expect.stringContaining('search lists or filters') })],
       ['skill', expect.objectContaining({ description: expect.stringContaining('list returns catalog metadata') })],
-      ['platform_api', expect.objectContaining({ enum: ['search', 'describe', 'call'] })],
+      ['platform_api', expect.objectContaining({ enum: ['search', 'describe', 'call', 'batch'] })],
       ['history', expect.objectContaining({ description: expect.stringContaining('read requires message_id') })],
     ]);
     const expected = await app.inject({ url: `${base}/knowledge`, headers: header('mcp-reader-tab'),
@@ -1361,6 +1361,69 @@ it('discovers and switches an owned Codex tab through Python and MCP without a p
     expect((await call('switch_environment', { ...payload, tab_id: 'dev-two' })).structuredContent).toEqual(receipt);
     expect(transfer).toHaveBeenCalledTimes(2);
   } finally { await clients.close(); }
+});
+
+it('runs independent account switches concurrently and serializes operations on the same tab', async () => {
+  tab('batch-first',owner,'p','codex');
+  tab('batch-second',owner,'q','codex');
+  tab('batch-foreign',other,'p','codex');
+  const target = await saveCodexEnvironment({name:'Batch account',allowed_user_ids:[owner],
+    connection:{username:'fixture',port:22,codexCommand:'codex'}});
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => {release=resolve;});
+  const entered: string[] = [];
+  const transfer = vi.spyOn(environmentTransfer,'transferCodexEnvironment').mockImplementation(async (tabId, userId, envId) => {
+    expect(userId).toBe(owner);
+    entered.push(tabId);
+    await gate;
+    getDb().prepare('UPDATE sessions SET agent_environment_id=?,native_session_id=? WHERE id=?').run(envId,'migrated-'+tabId,tabId);
+    return {ok:true,history_id:'history-'+tabId};
+  });
+  const swap = (tab_id: string, request_id: string) => ({tool:'agents',arguments:{
+    action:'switch_environment',tab_id,request_id,environment_id:target.id,expected_native_id:native,model:'test-model',effort:'high',
+  }});
+  const calls = [swap('batch-first','first'),swap('batch-first','stale-same-tab'),swap('batch-second','second'),swap('batch-foreign','forbidden')];
+  const address = await app.listen({host:'127.0.0.1',port:0});
+  const clients = mcpClients(address);
+  try {
+    const mcp = await clients.connect('dev-one');
+    const run = () => mcp.callTool({name:'platform_api',arguments:{action:'batch',calls}});
+    const pending = run();
+    try {await expect.poll(() => [...entered].sort(),{timeout:2000}).toEqual(['batch-first','batch-second']);}
+    finally {release();}
+    const result = await pending;
+    expect(result.structuredContent).toMatchObject({results:[
+      {request_id:'first',result:{result:{status:'applied'}}},
+      {request_id:'stale-same-tab',result:{result:{status:'rejected'}}},
+      {request_id:'second',result:{result:{status:'applied'}}},
+      {request_id:'forbidden',result:{result:{status:'rejected'}}},
+    ]});
+    expect((await run()).structuredContent).toEqual(result.structuredContent);
+    expect(transfer).toHaveBeenCalledTimes(2);
+    tab('channel-batch-first',owner,'p','codex');
+    tab('channel-batch-second',owner,'q','codex');
+    const inbox = receiveMessage({userId:owner,externalUserId:owner,chatId:'batch-channel',messageId:'batch-msg',content:'批量换号'});
+    const channel = getConversation(inbox.conversation_id)!;
+    const channelBatch = (calls: object[]) => executePlatformTool(app,channel,'platform_api',
+      JSON.stringify({action:'batch',calls}),'batch',inbox.message_id);
+    const inspection = await channelBatch(['channel-batch-first','channel-batch-second'].map(tab_id => ({
+      tool:'agents',arguments:{action:'environments',tab_id},
+    })));
+    expect(inspection.results).toMatchObject([
+      {result:{tab_id:'channel-batch-first',native_id:native,can_switch:true}},
+      {result:{tab_id:'channel-batch-second',native_id:native,can_switch:true}},
+    ]);
+    const channelResult = await channelBatch([swap('channel-batch-first','channel-first'),swap('channel-batch-second','channel-second'),
+      swap('batch-foreign','channel-forbidden')]);
+    expect(channelResult.results).toMatchObject([
+      {result:{result:{status:'applied'}}},
+      {result:{result:{status:'applied'}}},
+      {result:{result:{status:'rejected'}}},
+    ]);
+    expect(transfer).toHaveBeenCalledTimes(4);
+    const unauthenticated = await app.inject({method:'POST',url:base+'/invoke-batch',payload:{calls}});
+    expect(unauthenticated.statusCode).toBe(401);
+  } finally {release(); await clients.close();}
 });
 
 it('requires collaboration write permission to edit an owned child', async () => {

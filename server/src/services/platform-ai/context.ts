@@ -18,16 +18,23 @@ export function compactConversation(messages: ModelMessage[]): ModelMessage[] {
   return messages.slice(start);
 }
 
+export function conversationHistoryForModel(messages: ModelMessage[]): ModelMessage[] {
+  return compactConversation(messages.map(withoutNoticeCandidates));
+}
+
+function withoutNoticeCandidates(message: ModelMessage): ModelMessage {
+  if (!message.wecom_notices) return message;
+  const {wecom_notices, ...historyMessage} = message;
+  return historyMessage;
+}
+
 export function completedConversation(messages: ModelMessage[], content: string): ModelMessage[] {
   const last = messages.at(-1);
   const transcript = last?.role === 'assistant' && !last.tool_calls?.length
     ? [...messages.slice(0, -1), {...last, content}]
     : [...messages, {role: 'assistant' as const, content}];
-  // Notice candidates are rechecked for the current turn, rather than
-  // retained in history after access or the original task has changed.
-  return compactConversation(transcript.map(message => {
-    if (!message.wecom_notices) return message;
-    const {wecom_notices, ...historyMessage} = message;
-    return historyMessage;
-  }));
+  // Keep only the latest turn's candidates for inspection. Each new model
+  // turn resolves its own candidates using the current chat and its access.
+  const latestUser = transcript.map(message => message.role).lastIndexOf('user');
+  return compactConversation(transcript.map((message, index) => index === latestUser ? message : withoutNoticeCandidates(message)));
 }

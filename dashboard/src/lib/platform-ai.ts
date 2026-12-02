@@ -38,6 +38,15 @@ export interface ChannelTabConversation {id: string; title: string; updated_at: 
 export const channelTabsKey = ['platform-ai-channel-tabs'] as const;
 export interface ChannelTab {preferred_account: string | null; id: string; name: string; channel_id: string | null; enabled: boolean; prompt: string; conversations: ChannelTabConversation[]}
 export interface AiMessage { id: string; role: 'user' | 'assistant' | 'notice'; content: string; status: string; error: string | null; created_at: string; progress?: string; partial_content?: string; attachments?: AiAttachment[]; report?: {status: string; error: string | null; content: string | null} }
+export interface AiConversationContext {
+  source: 'active' | 'retained';
+  prompt: string;
+  messages: Array<{
+    role: 'user' | 'assistant'; content: string | null; runtime_context?: string;
+    attachments?: number; tools?: string[];
+    notices?: Array<{project?: string; tab?: string; content: string; delivered_at: string}>;
+  }>;
+}
 export interface WorkAgent { cli_type: string; label: string; status: 'available' | 'unavailable' | 'unknown'; reason: string }
 export interface AiTask { id: string; conversation_id: string; session_id: string; project_id: string | null; requirement: string; status: string; summary: string; evidence: string; updated_at: string }
 export interface AiDelivery { id: string; conversation_id: string; status: string; attempts: number; error: string | null; created_at: string; channel_name?: string | null }
@@ -58,7 +67,8 @@ export const platformAiApi = {
   saveChannelTab: (value: {name?: string; prompt: string}, id?: string) => fetchJSON<{id: string}>(
     `${base}/channel-tabs${id ? '/' + encodeURIComponent(id) : ''}`, json(id ? 'PUT' : 'POST', value)),
   conversations: () => fetchJSON<{conversations: AiConversation[]}>(`${base}/conversations`),
-  conversation: (id: string) => fetchJSON<{conversation: AiConversation; messages: AiMessage[]}>(`${base}/conversations/${encodeURIComponent(id)}`),
+  conversation: (id: string, signal?: AbortSignal) => fetchJSON<{conversation: AiConversation; messages: AiMessage[]}>(`${base}/conversations/${encodeURIComponent(id)}`, {signal}),
+  conversationContext: (id: string, signal?: AbortSignal) => fetchJSON<AiConversationContext>(`${base}/conversations/${encodeURIComponent(id)}/context`, {signal}),
   send: (value: {content: string; request_id: string; conversation_id?: string; images?: string[]}) => fetchJSON<{conversation_id: string; message_id: string; duplicate: boolean}>(`${base}/messages`, json('POST', value)),
   tasks: () => fetchJSON<{tasks: AiTask[]}>(`${base}/tasks`),
   stopTracking: (id: string) => fetchJSON<{ok: boolean}>(`${base}/tasks/${encodeURIComponent(id)}/stop-tracking`, json('POST', {})),

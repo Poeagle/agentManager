@@ -5,9 +5,19 @@ import {api} from '../lib/api';
 import type {ConversationAttachment} from '../lib/conversation-attachments';
 
 
-export function ConversationAttachmentPicker({disabled,onFiles,label='对话'}:{label?:string;disabled:boolean;onFiles:(files:File[])=>void}) {
+export function ConversationAttachmentPicker({disabled,onFiles,label='对话',accept}:{label?:string;disabled:boolean;onFiles:(files:File[])=>void;accept?:string}) {
   const input=useRef<HTMLInputElement>(null),directory=useRef<HTMLInputElement>(null);
-  return <><input ref={input} type="file" multiple hidden aria-label={`选择${label}附件`} disabled={disabled} onChange={event=>{onFiles(Array.from(event.target.files||[]));event.target.value='';}}/><input ref={directory} type="file" multiple hidden {...{webkitdirectory:''}} aria-label={`选择${label}目录`} disabled={disabled} onChange={event=>{onFiles(Array.from(event.target.files||[]));event.target.value='';}}/><button type="button" className="session-chat-attach" aria-label="上传图片或文件" title="上传图片或文件，也可粘贴截图、拖入目录" disabled={disabled} onClick={()=>input.current?.click()}><Paperclip size={17}/></button><button type="button" className="session-chat-attach" aria-label="上传目录" title="选择目录，平台自动打包为 ZIP" disabled={disabled} onClick={()=>directory.current?.click()}><FolderOpen size={17}/></button></>;
+  function select(event: React.ChangeEvent<HTMLInputElement>) {
+    onFiles(Array.from(event.currentTarget.files || []));
+    event.currentTarget.value = '';
+  }
+  const action = accept ? '添加图片' : '上传图片或文件';
+  return <>
+    <input ref={input} type="file" multiple hidden accept={accept} aria-label={`选择${label}附件`} disabled={disabled} onChange={select}/>
+    {!accept && <input ref={directory} type="file" multiple hidden {...{webkitdirectory:''}} aria-label={`选择${label}目录`} disabled={disabled} onChange={select}/>}
+    <button type="button" className="session-chat-attach" aria-label={action} title={action} disabled={disabled} onClick={()=>input.current?.click()}><Paperclip size={17}/></button>
+    {!accept && <button type="button" className="session-chat-attach" aria-label="上传目录" title="选择目录，平台自动打包为 ZIP" disabled={disabled} onClick={()=>directory.current?.click()}><FolderOpen size={17}/></button>}
+  </>;
 }
 
 export function ConversationMessageAttachments({items,projectId,onOpenFile,projectPath,text}:{text?:string;items:ConversationAttachment[];projectId:string|null;projectPath?:string;onOpenFile?:(path:string)=>void}) {

@@ -57,6 +57,7 @@ def parse_args():
     memory.add_argument("--limit", type=int, choices=range(1, 21))
     memory.add_argument("--message")
     memory.add_argument("--offset", type=int)
+    commands.add_parser("call-batch", help="Run existing Agent Docs calls in parallel with a JSON calls array from stdin")
     commands.add_parser("call-api", help="Call a published API marked invoke=true with JSON arguments from stdin")
     transfer = commands.add_parser("call-transport", help="Stream an HTTP operation to a new private output file")
     upload = transfer.add_mutually_exclusive_group()
@@ -276,6 +277,10 @@ def make_request(args):
             value = json.loads(body)
         except (ValueError, RecursionError):
             raise ValueError("请求正文必须是 JSON 对象") from None
+        if command == "call-batch":
+            if not isinstance(value, dict) or not isinstance(value.get("calls"), list):
+                raise ValueError("请求正文必须包含 calls 数组")
+            return "/invoke-batch", "", body
         if command == "call-api":
             if not isinstance(value, dict) or not isinstance(value.get("endpoint_id"), str):
                 raise ValueError("请求正文必须包含 endpoint_id")

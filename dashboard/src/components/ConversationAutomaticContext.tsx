@@ -7,7 +7,7 @@ import { copyConversationText } from '../lib/conversation-clipboard';
 import {ConversationMarkdown} from './ConversationMarkdown';
 import {ConversationDialogCard} from './ConversationDialogCard';
 import {automaticContextMarkdown} from '../lib/conversation-context';
-type ContextEntry = ConversationMessage & { context: { kind: string; label: string; source: string } };
+export type ContextEntry = ConversationMessage & { context: { kind: string; label: string; source: string; plainText?: boolean } };
 type ContextLocation = { projectPath?: string; projectId: string | null; onNavigate: () => void };
 
 const environmentFields = [
@@ -71,7 +71,7 @@ export function ConversationAutomaticContext({message,context,copied,onCopy,proj
   const isSummary=context.kind==='compaction_summary';
   const heading=isSummary?'Conversation summary':`自动信息 · ${context.label}`;
   const metrics=message.compaction;
-  const markdown = <ConversationMarkdown content={isSummary?message.text:automaticContextMarkdown(message.text)}
+  const markdown = context.plainText ? <div className="whitespace-pre-wrap break-words">{message.text}</div> : <ConversationMarkdown content={isSummary?message.text:automaticContextMarkdown(message.text)}
     messageId={`${message.id}-details`} projectPath={projectPath} projectId={projectId} onNavigate={onNavigate}/>;
   const tokenCount=(value:number)=>new Intl.NumberFormat('zh-CN').format(value);
   return <article className="conversation-auto-context" data-chat-message-id={message.id} data-context-kind={context.kind}>
@@ -81,17 +81,20 @@ export function ConversationAutomaticContext({message,context,copied,onCopy,proj
   </article>;
 }
 
-export function ConversationSessionContext({ entries, ...location }: ContextLocation & { entries: ContextEntry[] }) {
+export function ConversationSessionContext({entries, onOpenChange, status, ...location}: ContextLocation & {
+  entries: ContextEntry[]; onOpenChange?: (open: boolean) => void; status?: ReactNode;
+}) {
   const [copiedId, setCopiedId] = useState<string>();
-  return <details className="session-chat-context-panel" onKeyDown={event => {
+  return <details className="session-chat-context-panel" onToggle={event => onOpenChange?.(event.currentTarget.open)} onKeyDown={event => {
     if (event.key !== 'Escape' || !event.currentTarget.open
       || !(event.target instanceof Node) || !event.currentTarget.contains(event.target)) return;
     event.stopPropagation();
     event.currentTarget.open = false;
     event.currentTarget.querySelector('summary')?.focus();
   }}>
-    <summary>会话上下文 · {entries.length}</summary>
+    <summary>会话上下文{entries.length > 0 && ` · ${entries.length}`}</summary>
     <ul className="session-chat-context-list" aria-label="已注入的上下文">
+      {status && <li>{status}</li>}
       {entries.map(entry => <li key={entry.id}>
         <ConversationAutomaticContext {...location}
           message={entry}

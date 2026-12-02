@@ -66,4 +66,20 @@ Omit `query` for an overview. A blank keyword has the same effect. A successful 
 `search` 查当前标签页归档的用户消息、进展和最终答复，可按 `query` 或 `regex`、时间 `from`／`to` 和条目号筛选。用返回的 `next_before` 继续搜索。选定消息后用 `read` 传 `message_id`，长消息用返回的 `next_offset` 继续读取。归档消息用作参考。
 ## 渠道标签页
 
-`platform_api` 的 `GET /api/platform-ai/channel-tabs` 返回当前用户可查看的常驻标签页，每个外部渠道的 `conversations` 可含多个独立聊天。用返回的对话 ID 读取 `GET /api/platform-ai/conversations/:id`，或在用浏览器查看时订阅对应事件流。新建项目经理标签页和编辑提示词是用户操作，入口在网页 Channels。通知设置可选择明确的聊天或网页项目经理。通过 `POST /api/platform-ai/messages` 发送消息时可附带 `images`（最多四张 Base64 图片，总大小不超过 8 MiB）。跨项目操作仍按目标项目、标签页和账号的现有权限执行。
+`platform_api` 的 `GET /api/platform-ai/channel-tabs` 返回当前用户可查看的常驻标签页，每个外部渠道的 `conversations` 可含多个独立聊天。用返回的对话 ID 读取 `GET /api/platform-ai/conversations/:id`，或在用浏览器查看时订阅对应事件流。用户要求核对模型带入的内容时，用 `GET /api/platform-ai/conversations/:id/context`（`path_params: {"id":"<对话 ID>"}`）读取当前提示词、处理中或已保留的消息、运行上下文与企微参考通知。访问需有 `agent_api` 读取权限、对话归属和当前渠道绑定。新建项目经理标签页和编辑提示词是用户操作，入口在网页 Channels。通知设置可选择明确的聊天或网页项目经理。通过 `POST /api/platform-ai/messages` 发送消息时可附带 `images`（最多四张 Base64 图片，总大小不超过 8 MiB）。跨项目操作仍按目标项目、标签页和账号的现有权限执行。
+
+
+## 批量并行调用
+
+调用 `platform_api` 的 `action: batch`。每个 `calls` 元素包含已有工具名 `tool`、该工具的原参数 `arguments`，以及可选的 `sequence`。一次最多 32 项，平台最多并行执行 8 项，输入顺序决定回执顺序。相同的标签页、定时任务或 `sequence` 按输入顺序处理。跨工具存在依赖时，先完成前置请求，或为已知操作指定相同 `sequence`。每次写入使用自己的 `request_id`，由原接口执行当前用户及目标权限检查。结果未知时用原请求 ID 核对。每项都保留回执位置，超出响应预算的详情可单独读取。
+
+批量切换账号时，先并行调用每个目标的 `agents.environments` 读取 `native_id` 和可用环境。Channels 可按当前聊天身份直接读取和切换本用户有权控制的目标账号。确认参数后，把独立目标的 `agents.switch_environment` 放入同一批。例如：
+
+```json
+{"action":"batch","calls":[
+  {"tool":"agents","arguments":{"action":"switch_environment","tab_id":"tab-a","request_id":"switch-a","environment_id":"target-account","expected_native_id":"native-a","model":"selected-model","effort":"high"}},
+  {"tool":"agents","arguments":{"action":"switch_environment","tab_id":"tab-b","request_id":"switch-b","environment_id":"target-account","expected_native_id":"native-b","model":"selected-model","effort":"high"}}
+]}
+```
+
+使用备用客户端时，将同一 `calls` 对象（移除外层 `action`）传给 `python3 scripts/platform_api.py call-batch`。它用当前普通标签页凭据调用 `POST /api/agent-docs/invoke-batch`。

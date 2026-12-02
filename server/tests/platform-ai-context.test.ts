@@ -3,7 +3,7 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {createUser} from '../src/auth.js';
 import {getDb} from '../src/db/index.js';
 import {updateAiConfig} from '../src/services/platform-ai/config.js';
-import {compactConversation} from '../src/services/platform-ai/context.js';
+import {compactConversation,completedConversation,conversationHistoryForModel} from '../src/services/platform-ai/context.js';
 import {PLATFORM_SYSTEM_PROMPT, type ModelMessage} from '../src/services/platform-ai/model.js';
 import * as scheduled from '../src/services/platform-ai/scheduled-observation.js';
 import * as tools from '../src/services/platform-ai/tools.js';
@@ -130,4 +130,16 @@ describe('platform queue fault isolation', () => {
     worker.tick(); await worker.drain(); // The observation lane cannot block outbox delivery.
     expect(deliver).toHaveBeenCalledTimes(1);
   });
+});
+
+
+it('keeps the latest referenced notices visible without forwarding stale candidates on later turns', () => {
+  const noticed = (content: string) => ({
+    role:'user' as const, content,
+    wecom_notices:[{project:'project',tab:'tab',route_id:content,content,delivered_at:'2026-12-02'}],
+  });
+  const saved = completedConversation([noticed('old'),noticed('latest')],'reply');
+  expect(saved.map(message => message.wecom_notices?.[0].content)).toEqual([undefined,'latest',undefined]);
+  expect(conversationHistoryForModel(saved).every(message => !message.wecom_notices)).toBe(true);
+  expect(completedConversation([...saved,{role:'user',content:'next'}],'done').every(message => !message.wecom_notices)).toBe(true);
 });

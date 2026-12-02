@@ -25,6 +25,8 @@ import {
   type ConversationRetry,
 } from "./ConversationRetryStatus";
 import { ConversationPromptEnhancer } from "./ConversationPromptEnhancer";
+import { ConversationMessageFrame } from "./ConversationMessageFrame";
+import { ConversationSendButton } from "./ConversationSendButton";
 import { ConversationComposerEditor } from "./ConversationComposerEditor";
 import { ConversationImagePreviewRoot } from "./ConversationImagePreview";
 import {
@@ -595,22 +597,12 @@ const Bubble = memo(function Bubble({
   }
   return <>
     {briefCard}
-    <article
-      className={`session-chat-message ${message.role}${headerMetadata ? " session-chat-message-final" : ""}`}
-      data-phase={message.phase}
-      data-streaming={streaming}
-      data-chat-message-id={message.id}
-    >
-      {message.role === "assistant" && !compact && (
-        <div
-          className={`session-chat-agent${headerMetadata ? " session-chat-final-heading" : ""}`}
-        >
-          {headerMetadata ? <div className="session-chat-metadata-row session-chat-final-meta">
-            {metadata}
-          </div> : agentHeading}
-        </div>
-      )}
-      <div className={displayBatch?.length ? "session-chat-body session-chat-body--batch" : "session-chat-body"}>
+    <ConversationMessageFrame id={message.id} role={message.role} phase={message.phase}
+      streaming={streaming} final={headerMetadata}
+      heading={message.role === "assistant" && !compact
+        ? headerMetadata ? <div className="session-chat-metadata-row session-chat-final-meta">{metadata}</div> : agentHeading
+        : undefined}
+      bodyClass={displayBatch?.length ? "session-chat-body session-chat-body--batch" : undefined}>
         {message.role === "user" ? (
           <>
             <div className="session-chat-user-text">
@@ -676,8 +668,7 @@ const Bubble = memo(function Bubble({
         {streaming && !isThinkingOnly(message) && (
           <span className="session-chat-caret" aria-label="正在输出" />
         )}
-      </div>
-    </article>
+    </ConversationMessageFrame>
   </>;
 });
 
@@ -3281,27 +3272,11 @@ export function SessionConversation({
                   <Sparkles size={17} />
                 </button>}
                 {!questionActive&&stopButton}
-                <button
-                  type="submit"
-                  aria-label={batchMode?'加入批量':'发送消息'}
-                  title={batchMode?undefined:childSendHint}
-                  disabled={
-                    sending ||
-                    (resuming && !batchMode) ||
-                    attachments.uploading ||
-                    attachments.failed ||
-                    (!draft.trim() && !attachments.items.length) ||
-                    !page?.session_active ||
-                    !canEditDraft ||
-                    (!batchMode&&!canSend)
-                  }
-                >
-                  {sending || sendGuard.checking ? (
-                    <Loader2 size={17} className="animate-spin" />
-                  ) : (
-                    <ArrowUp size={18} />
-                  )}
-                </button>
+                <ConversationSendButton label={batchMode?'加入批量':'发送消息'}
+                  title={batchMode?undefined:childSendHint} pending={sending || sendGuard.checking}
+                  disabled={sending || (resuming && !batchMode) || attachments.uploading || attachments.failed ||
+                    (!draft.trim() && !attachments.items.length) || !page?.session_active || !canEditDraft || (!batchMode && !canSend)}
+                />
               </div>
             </div>
           </form>

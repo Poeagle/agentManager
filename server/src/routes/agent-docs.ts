@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { findUserById, userCanUseSessionTool, userCanUseToolForProject, userProjectIds, type SessionAccessLevel } from '../auth.js';
 import { getDb } from '../db/index.js';
 import { agentDocsAllowed, agentDocsTabAccessible, childAgentInstructions, authenticatedPlatformTab, withAgentDocsCreation, withAgentDocsHandoff } from '../services/agent-docs.js';
-import { agentDocsInvokePath, agentDocsMcpPath } from '../services/agent-docs-mcp.js';
+import { agentDocsBatchPath, agentDocsInvokePath, agentDocsMcpPath } from '../services/agent-docs-mcp.js';
 import type { NotificationInput, NotificationSession } from '../services/notifications.js';
 import { agentDocsBatchScheduler, agentDocsBatchSnapshot, getAgentDocsBatch,
   initAgentDocsBatches, openAgentDocsBatch, rebindActiveAgentDocsBatches, reserveAgentDocsBatch, sealAgentDocsBatch, type AgentDocsBatch } from '../services/agent-docs-batches.js';
@@ -192,9 +192,9 @@ function childCleanupCandidates(scope: Scope, options: ChildCleanupOptions = {})
   return candidates;
 }
 
-function canControlTab(scope: Scope, target: Session) {
-  return agentDocsAllowed(scope.source, 'write') &&
-    agentDocsAllowed(target, 'write') && !!accessibleOwnedTab(scope.userId,target.id,false,'write') &&
+function canControlTab(scope: RequestScope, target: Session) {
+  const canWrite = scope.source ? agentDocsAllowed(scope.source,'write') : userHasPermission(scope.userId,'agent_api','write');
+  return canWrite && agentDocsAllowed(target, 'write') && !!accessibleOwnedTab(scope.userId,target.id,false,'write') &&
     ['running', 'detached', 'released'].includes(target.status);
 }
 
@@ -555,7 +555,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
         scope = { source, userId: channel.userId, projectId: source.project_id };
       } else if (channel) scope = channel;
       if (!scope) return reply.code(401).send({ error: 'Agent 协作凭据无效' });
-      if (req.method === 'POST' && req.routeOptions.url !== agentDocsMcpPath && req.routeOptions.url !== agentDocsInvokePath &&
+      if (req.method === 'POST' && req.routeOptions.url !== agentDocsMcpPath && req.routeOptions.url !== agentDocsInvokePath && req.routeOptions.url !== agentDocsBatchPath &&
         !(scope.source ? agentDocsAllowed(scope.source, 'write') : userHasPermission(scope.userId, 'agent_api', 'write'))) {
         return reply.code(403).send({ error: 'Agent 协作写权限不足' });
       }
@@ -841,7 +841,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
         return reply.code(409).send({ error: '标签页已切换对话或账号，请重新读取' });
       const models = inPlaceModelChoices(data);
       return { ...binding, supported, loaded: data.loaded, execution: executionSelection(data),
-        can_update: !!scope.source && canControlTab(scope, current) && data.can_edit && models.length > 0,
+        can_update: canControlTab(scope, current) && data.can_edit && models.length > 0,
         pending_execution: data.pending ? executionSelection(data.pending) : null, pending_status: data.pending_status,
         models: models.map(model => ({
           model_id: model.model, reasoning_efforts: supported.reasoning_effort ? model.efforts.map(effort => effort.value) : [],
@@ -855,7 +855,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       const parsed = updateTabControls.safeParse(req.body);
       if (!parsed.success || !tabId.safeParse(req.params.id).success)
         return reply.code(400).send({ error: '无效的标签页设置请求' });
-      const scope = readScope(req), id = req.params.id, input = { ...parsed.data, tab_id: id };
+      const scope = readActor(req), id = req.params.id, input = { ...parsed.data, tab_id: id };
       return mutate(scope, 'update-tab-controls', input, async () => {
         const target = accessibleOwnedTab(scope.userId, id);
         const rejected = (reason: string) => ({ tab_id: id, status: 'rejected', reason });
@@ -881,7 +881,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
     scoped.get<{ Params: { id: string } }>('/tabs/:id/environments', async (req, reply) => {
       const query = z.strictObject({ environment_id: environmentId.optional() }).safeParse(req.query);
       if (!query.success) return reply.code(400).send({ error: '无效的环境标识' });
-      const scope = readScope(req), target = accessibleOwnedTab(scope.userId, req.params.id);
+      const scope = readActor(req), target = accessibleOwnedTab(scope.userId, req.params.id);
       if (!target || target.cli_type !== 'codex') return reply.code(404).send({ error: '找不到可访问的 Codex 标签页' });
       const path = `/api/sessions/${encodeURIComponent(target.id)}/environments`;
       const native = nativeConversationId(target);
@@ -912,7 +912,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       const parsed = switchTabEnvironment.safeParse(req.body);
       if (!parsed.success || !tabId.safeParse(req.params.id).success)
         return reply.code(400).send({ error: '无效的 Codex 换号请求' });
-      const scope = readScope(req), id = req.params.id, input = { ...parsed.data, tab_id: id };
+      const scope = readActor(req), id = req.params.id, input = { ...parsed.data, tab_id: id };
       return mutate(scope, 'switch-tab-environment', input, async () => {
         const target = accessibleOwnedTab(scope.userId, id);
         const rejected = (reason: string) => ({ tab_id: id, status: 'rejected', reason });

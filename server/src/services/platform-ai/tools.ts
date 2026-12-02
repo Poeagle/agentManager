@@ -22,6 +22,8 @@ const stringParam = { type: 'string' };
 const attachmentParam = {type: 'array', items: stringParam, maxItems: MAX_IMAGES, description: 'Image attachment IDs from this conversation to give to the work agent.'};
 const sourceMessagesParam = {type: 'array', items: stringParam, maxItems: 4, description: 'Optional original user message IDs needed for a multi-turn request. Their text is forwarded verbatim in chronological order, always including the current message. Never write or expand the requirement yourself.'};
 const REPORT_TIME_ZONE = 'Asia/Shanghai';
+const reportTime = new Intl.DateTimeFormat('sv-SE', {timeZone:REPORT_TIME_ZONE,year:'numeric',month:'2-digit',day:'2-digit',
+  hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
 
 /** Format once on the server: UTC native timestamps must not look like local time. */
 function tabUpdateTime(activity: unknown, messages: Array<{timestamp?: unknown}>) {
@@ -37,11 +39,11 @@ function tabUpdateTime(activity: unknown, messages: Array<{timestamp?: unknown}>
   const times = messageTimes.length ? messageTimes : parseTimes([activity]);
   const date = times.length ? new Date(Math.max(...times)) : null;
   return {latest_update_at: date?.toISOString() || null,
-    latest_update_local: date ? new Intl.DateTimeFormat('sv-SE', {timeZone: REPORT_TIME_ZONE,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).format(date) : null,
+    latest_update_local: date ? reportTime.format(date) : null,
     time_zone: REPORT_TIME_ZONE, utc_offset: '+08:00'};
 }
 export const PLATFORM_TOOLS: ModelTool[] = [
-  {type: 'function', function: {name: 'list_project_tabs', description: 'Read tab names, live state and a short latest public conversation message. Usually sufficient for project progress; do not read every tab again. No tools or reasoning. Unchanged text is reused from this conversation history.', parameters: objectParams({project_id: stringParam, project_name: stringParam, include_ended: {type: 'boolean'}})}},
+  {type: 'function', function: {name: 'list_project_tabs', description: 'Read tab names and live state. Set include_latest=false for a fast status-only view with no history reads. For progress use short latest public messages and a small limit; do not read every tab again. Unchanged text is reused from conversation history.', parameters: objectParams({project_id: stringParam, project_name: stringParam, include_ended: {type: 'boolean'}, include_latest: {type:'boolean'}, limit: {type:'integer',minimum:1,maximum:50}})}},
   {type: 'function', function: {name: 'read_tab', description: 'READ ONLY: read the same public conversation as the dashboard. Default: latest progress (1000 characters), brief user request, state and update time; unchanged text is omitted when already in this conversation. Set detail=true ONLY when the user asks for detail or the short excerpt is insufficient. No tools/reasoning or terminal output. Works without tracking.', parameters: objectParams({session_id: stringParam, detail: {type: 'boolean'}}, ['session_id'])}},
   ...platformAgentCapabilities(),
   { type: 'function', function: { name: 'start_work', description: 'Forward the original user request verbatim into a new registered Agent project tab and register observation. Uses the same permissions and tab limits as manual tab creation; other busy tabs in the project do not block creation.', parameters: objectParams({ project_id: stringParam, requirement: stringParam, cli_type: {type:'string',description:'Registered Agent ID returned by the available work-agent catalog'}, attachment_ids: attachmentParam, source_message_ids: sourceMessagesParam }, ['project_id', 'requirement', 'cli_type']) } },
@@ -165,20 +167,26 @@ export async function executePlatformTool(app: FastifyInstance, conversation: Co
     return {total:projects.length,has_more:projects.length>100,projects:projects.slice(0,100).map((project:{id:string;name:string})=>({id:project.id,name:project.name}))};
   }
   if (name === 'list_project_tabs') {
-    const input = z.object({project_id: z.string().min(1).optional(), project_name: z.string().trim().min(1).optional(), include_ended: z.boolean().default(false)}).strict().parse(args);
+    const input = z.object({project_id: z.string().min(1).optional(), project_name: z.string().trim().min(1).optional(),
+      include_ended: z.boolean().default(false), include_latest:z.boolean().default(true), limit:z.number().int().min(1).max(50).default(50)}).strict().parse(args);
     let projectId = input.project_id;
+    let projectName: string | undefined;
     if (!projectId && input.project_name) {
       const {projects} = await platformApi(app, userId, 'GET', '/api/projects');
       const matches = projects.filter((project: {name: string}) => project.name.toLowerCase() === input.project_name!.toLowerCase());
       if (matches.length !== 1) return {error: matches.length ? '项目名称不唯一，请按项目 ID 选择' : '没有找到可访问的同名项目', projects: projects.map((project: {id: string; name: string}) => ({id: project.id, name: project.name}))};
       projectId = matches[0].id;
+      projectName = matches[0].name;
     }
-    const {sessions} = await platformApi(app, userId, 'GET', '/api/sessions' + (projectId ? '?project_id=' + encodeURIComponent(projectId) : ''));
+    const query = new URLSearchParams({view:'summary', ...(projectId && {project_id:projectId})});
+    const {sessions} = await platformApi(app, userId, 'GET', '/api/sessions?' + query);
     const present = sessionPresenter(userId);
-    const tabs = sessions.filter((session: {status: string}) => input.include_ended || ['running','detached','pending','launching','released'].includes(session.status))
-      .slice(0,50).map((session: any) => ({session_id: session.id, ...present(session), mode: session.mode, status: session.status,
+    const visible = sessions.filter((session: {status: string}) => input.include_ended || ['running','detached','pending','launching','released'].includes(session.status));
+    const tabs = visible.slice(0,input.limit).map((session: any) => ({session_id: session.id, ...present(session), mode: session.mode, status: session.status,
         process_state: session.processState || 'unknown', prompt_type: session.promptType || null, last_activity_at: session.last_activity_at,
-        started_at: session.started_at}));
+        started_at: session.started_at, ...tabUpdateTime(session.last_activity_at, [])}));
+    const result = {tabs,total:visible.length,has_more:visible.length > tabs.length,project_name:projectName};
+    if (!input.include_latest) return result;
     const history = retainedHistory();
     for (let offset = 0; offset < tabs.length; offset += 4) {
       const batch = tabs.slice(offset, offset + 4);
@@ -200,7 +208,7 @@ export async function executePlatformTool(app: FastifyInstance, conversation: Co
         } else Object.assign(tab, {...tabUpdateTime(tab.last_activity_at, []), agent_messages_available: null, message_read_error: '对话消息读取暂不可用'});
       });
     }
-    return {tabs};
+    return result;
   }
   if (name === 'read_tab') {
     // lines remains accepted for older checkpoints; it no longer reads PTY output.
@@ -333,7 +341,7 @@ export function isMutatingTool(name: string, rawArguments: string): boolean {
   if (['agents', 'memory', 'skill', 'scheduled_tasks', 'platform_api'].includes(name)) {
     try {
       const { action, endpoint_id } = JSON.parse(rawArguments);
-      if (name === 'platform_api') return action === 'call' && !String(endpoint_id).startsWith('GET ');
+      if (name === 'platform_api') return action === 'batch' || (action === 'call' && !String(endpoint_id).startsWith('GET '));
       return ['add', 'create', 'update', 'delete', 'restore', 'run', 'update_controls', 'switch_environment',
         'send', 'reply', 'stop', 'close', 'open_batch', 'seal_batch'].includes(action);
     } catch { return false; }

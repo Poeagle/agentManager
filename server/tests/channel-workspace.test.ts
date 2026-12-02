@@ -10,6 +10,7 @@ import { authorizeProjectNotice, saveProjectNotification } from '../src/services
 import { installPlatformApiRegistry } from '../src/services/platform-ai/api-registry.js';
 import { effectivePermissions } from '../src/services/rbac.js';
 import { buildAgentDocsApiSearch } from '../src/services/agent-docs-api-search.js';
+import { AiClientBusyError, AiClientUnavailableError } from '../src/services/ai-source.js';
 import { PlatformAiWorker } from '../src/services/platform-ai/worker.js';
 import * as codex from '../src/services/agents/codex/channel-model.js';
 import { getConversation, enqueueNotice, trackTask } from '../src/services/platform-ai/store.js';
@@ -78,6 +79,72 @@ describe('persistent channel workspace', () => {
     expect(() => authorizeProjectNotice(`project-notice:${rule.id}:s-channel:complete:${rule.since_ms}:event`, first.conversation_id)).toThrow();
   });
 
+  it('answers bare greetings promptly and falls back to the configured model when Luna times out', async () => {
+    const created = await app.inject({url:endpoint+'/channel-tabs',method:'POST',headers:{cookie},payload:{name:'协调'}});
+    const {id} = created.json();
+    const luna = vi.spyOn(codex,'runChannelModel').mockRejectedValue(new AiClientUnavailableError('本机 AI 请求超时'));
+    const fallback = vi.fn().mockResolvedValue(new Response(JSON.stringify({choices:[{message:{content:'已收到项目查询。'}}]})));
+    vi.stubGlobal('fetch', fallback);
+    const send = (content: string, request_id: string) => app.inject({url:endpoint+'/messages',method:'POST',headers:{cookie},payload:{conversation_id:id,request_id,content}});
+    await send('你好！','greeting');
+    worker.tick(); await worker.drain();
+    expect(luna).not.toHaveBeenCalled();
+    expect(fallback).not.toHaveBeenCalled();
+    await send('你好，请总结项目进展','normal');
+    worker.tick(); await worker.drain();
+    expect(luna).toHaveBeenCalledTimes(1);
+    expect(fallback).toHaveBeenCalledTimes(1);
+    const history = (await app.inject({url:endpoint+'/conversations/'+id,headers:{cookie}})).json();
+    expect(history.messages.map((message: {content:string;status:string}) => [message.content,message.status])).toEqual([
+      ['你好！','done'], ['你好！有什么项目需要我帮你协调？','done'],
+      ['你好，请总结项目进展','done'], ['已收到项目查询。','done'],
+    ]);
+  });
+
+  it('processes inbox and delivers direct replies without waiting for the polling interval', async () => {
+    vi.useFakeTimers({toFake:['setInterval','clearInterval']});
+    try {
+      const created = await app.inject({url:endpoint+'/channel-tabs',method:'POST',headers:{cookie},payload:{name:'即时响应'}});
+      const {id} = created.json();
+      worker.start();
+      const request = {conversation_id:id,request_id:'immediate-greeting',content:'你好'};
+      expect((await app.inject({url:endpoint+'/messages',method:'POST',headers:{cookie},payload:request})).statusCode).toBe(202);
+      expect((await app.inject({url:endpoint+'/messages',method:'POST',headers:{cookie},payload:request})).json().duplicate).toBe(true);
+      // The reconciliation interval is frozen while the real event loop drains the inbox.
+      await new Promise<void>(resolve => setImmediate(resolve));
+      await worker.drain();
+      const answers = getDb().prepare("SELECT content FROM platform_ai_messages WHERE role='assistant' AND conversation_id=?").all(id);
+      expect(answers).toEqual([{content:'你好！有什么项目需要我帮你协调？'}]);
+      expect(getDb().prepare("SELECT status FROM platform_ai_outbox WHERE conversation_id=?").all(id)).toEqual([{status:'sent'}]);
+    } finally {await worker.stop();vi.useRealTimers();}
+  });
+
+  it('shows the selected chat context with current binding and ownership checks', async () => {
+    const channel = boundChannel();
+    const first = incoming(channel, 'first', '我的问题');
+    const second = incoming(channel, 'second', '另一段聊天');
+    const checkpoint = [
+      {role:'user',content:'我的问题',runtime_context:'平台运行信息',wecom_notices:[{route_id:'internal-route',project:'研发',tab:'交付',content:'上一份报告',delivered_at:'2026-12-02'}]},
+      {role:'assistant',content:null,tool_calls:[{function:{name:'read_tab',arguments:'private-operation'}}]},
+      {role:'tool',content:'private-result'},
+    ];
+    getDb().prepare("UPDATE platform_ai_messages SET status='processing',checkpoint=? WHERE id=?").run(JSON.stringify(checkpoint),first.message_id);
+    const url = (id: string) => endpoint+'/conversations/'+id+'/context';
+    const discovery = buildAgentDocsApiSearch(app).search('会话上下文',effectivePermissions(userId),5);
+    expect(discovery).toContainEqual(expect.objectContaining({endpoint_id:'GET /api/platform-ai/conversations/:id/context',invoke:true}));
+    const active = await app.inject({url:url(first.conversation_id),headers:{cookie}});
+    expect(active.statusCode).toBe(200);
+    expect(active.json()).toMatchObject({source:'active',prompt:expect.any(String),messages:[
+      {role:'user',content:'我的问题',runtime_context:'平台运行信息',notices:[{project:'研发',tab:'交付',content:'上一份报告'}]},
+      {role:'assistant',tools:['read_tab']},
+    ]});
+    expect(active.body).not.toMatch(/private-operation|private-result|internal-route|另一段聊天/);
+    expect((await app.inject({url:url(second.conversation_id),headers:{cookie}})).json()).toMatchObject({source:'retained',messages:[]});
+    expect((await app.inject({url:url(first.conversation_id),headers:{cookie:otherCookie}})).statusCode).toBe(404);
+    getDb().prepare("DELETE FROM platform_ai_bindings WHERE id='binding1'").run();
+    expect((await app.inject({url:url(first.conversation_id),headers:{cookie}})).statusCode).toBe(404);
+  });
+
   it('creates an independent manager and uses its prompt while keeping report verdicts and source material', async () => {
     const req = {url:endpoint + '/channel-tabs',headers:{cookie}};
     expect(buildAgentDocsApiSearch(app).describe('GET /api/platform-ai/channel-tabs',effectivePermissions(userId))).toMatchObject({access:'platform'});
@@ -103,11 +170,17 @@ describe('persistent channel workspace', () => {
     const task = trackTask(getConversation(id)!,'s-channel','协调',0,'ref');
     getDb().prepare("UPDATE platform_ai_tasks SET status='reported_complete' WHERE id=?").run(task.id);
     enqueueNotice(id,`task:${task.id}:done`,'完整原文');
-    model.mockResolvedValueOnce({reply:{role:'assistant',content:JSON.stringify({action:'hold',content:''})},account:'测试账号'});
+    model.mockRejectedValueOnce(new AiClientBusyError())
+      .mockResolvedValueOnce({reply:{role:'assistant',content:JSON.stringify({action:'hold',content:''})},account:'测试账号'});
+    worker.tick(); await worker.drain();
+    const outbox = getDb().prepare('SELECT status, attempts, error FROM platform_ai_outbox WHERE dedupe_key=?');
+    expect(outbox.get(`task:${task.id}:done`)).toEqual({status:'pending',attempts:0,error:null});
+    getDb().prepare('UPDATE platform_ai_outbox SET available_at=0 WHERE dedupe_key=?').run(`task:${task.id}:done`);
     worker.tick(); await worker.drain();
     const history = (await app.inject({url:endpoint+'/conversations/'+id,headers:{cookie}})).json().messages;
     expect(history).toContainEqual(expect.objectContaining({role:'notice',content:'完整原文',report:{status:'cancelled',error:'项目经理已保留在网页',content:''}}));
     expect(JSON.stringify(model.mock.calls[1][1].messages[0])).toContain('只汇报已交付的结论');
     expect(model.mock.calls[1][1].tools).toBeUndefined();
+    expect(model.mock.calls[1][4]?.background).toBe(true);
   });
 });

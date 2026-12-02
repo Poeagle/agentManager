@@ -17,7 +17,8 @@ import { discoverModels, testModelConnection } from '../services/platform-ai/mod
 import { detectWorkAgents } from '../services/platform-ai/agents.js';
 import { publicMessageColumns, subscribeConversation, type LiveEvent } from '../services/platform-ai/live.js';
 import { MAX_IMAGES, MAX_IMAGE_BYTES, messageAttachments, ownedImage } from '../services/platform-ai/attachments.js';
-import { canReadChannelConversation, channelTabs, saveChannelTab } from '../services/platform-ai/channel-tabs.js';
+import { canReadChannelConversation, channelManagerPrompt, channelTabs, saveChannelTab } from '../services/platform-ai/channel-tabs.js';
+import { platformConversationPrompt, type ModelMessage } from '../services/platform-ai/model.js';
 import { projectNotificationSettings, saveProjectNotification } from '../services/platform-ai/project-notifications.js';
 
 const idSchema = z.string().min(1).max(256);
@@ -212,6 +213,28 @@ export const platformAiRoutes: FastifyPluginAsync<{ runWorker?: boolean }> = asy
         id, ...message, attachments: messageAttachments(id), ...(report_status ? {report: {status: report_status, error: report_error, content: report_content}} : {}),
       })),
     };
+  });
+  app.get<{Params: {id: string}}>('/platform-ai/conversations/:id/context', async (req, reply) => {
+    if (!requirePermission(req, reply, 'agent_api')) return;
+    const conversation = getConversation(req.params.id);
+    if (!conversation || !canReadChannelConversation(conversation, req.user!.id)) return reply.code(404).send({error: '对话不存在'});
+    const pending = getDb().prepare(`
+      SELECT checkpoint FROM platform_ai_messages WHERE conversation_id=? AND role='user'
+        AND status IN ('processing','queued') AND checkpoint<>'[]' ORDER BY rowid LIMIT 1
+    `).get(conversation.id) as {checkpoint: string} | undefined;
+    const messages = JSON.parse(pending?.checkpoint ?? conversation.context) as ModelMessage[];
+    return reply.header('Cache-Control', 'private, no-store').send({
+      source: pending ? 'active' : 'retained',
+      prompt: platformConversationPrompt(channelManagerPrompt(conversation)),
+      messages: messages.filter(message => message.role === 'user' || message.role === 'assistant').map(message => ({
+        role: message.role,
+        content: message.content,
+        ...(message.runtime_context && {runtime_context: message.runtime_context}),
+        ...(message.attachment_ids?.length && {attachments: message.attachment_ids.length}),
+        ...(message.tool_calls?.length && {tools: message.tool_calls.map(call => call.function.name)}),
+        ...(message.wecom_notices?.length && {notices: message.wecom_notices.map(({project, tab, delivered_at, content}) => ({project, tab, delivered_at, content}))}),
+      })),
+    });
   });
   app.get<{Params: {id: string}}>('/platform-ai/attachments/:id', async (req, reply) => {
     if (!requirePermission(req, reply, 'agent_api')) return;

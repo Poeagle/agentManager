@@ -225,6 +225,7 @@ const entries = [
     ['PUT /api/platform-ai/channel-tabs/:id', '修改项目经理标签页名称和提示词或已绑定渠道的个人提示词', 'Body: {name, prompt?} for web tabs or {prompt} for channel tabs', 'user'],
     ['GET /api/platform-ai/conversations', '列出自己的平台 AI 对话'],
     ['GET /api/platform-ai/conversations/:id', '查看指定平台 AI 对话历史'],
+    ['GET /api/platform-ai/conversations/:id/context', '查看自己 Channels 对话的会话上下文、系统提示词和参考通知', 'Path: conversation id. Requires agent_api read and current chat access.'],
     ['GET /api/platform-ai/conversations/:id/events', '订阅平台 AI 对话事件流', undefined, 'http'],
     ['GET /api/platform-ai/attachments/:id', '下载平台 AI 对话的图片附件', undefined, 'http'],
     ['POST /api/platform-ai/messages', '发送平台 AI 消息或向现有对话追问', 'Body: content, request_id, conversation_id?, images? (up to four base64 images, 8 MiB total)'],

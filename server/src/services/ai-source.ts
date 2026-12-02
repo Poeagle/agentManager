@@ -20,14 +20,18 @@ export interface ModelResponseFormat {
  type:'json_schema'; json_schema:{name:string;strict:true;schema:Record<string,unknown>};
 }
 let active=0;
+export class AiClientUnavailableError extends Error {}
+export class AiClientBusyError extends AiClientUnavailableError {
+ constructor() {super('本机 AI 正忙，请稍后重试');}
+}
 export class AiClientQuotaError extends Error {
  constructor() {super('Codex 账号额度已用尽');}
 }
-type CodexModelOptions = {credentials: Record<string, unknown>; effort: 'max'; tier: 'priority'};
+type CodexModelOptions = {credentials: Record<string, unknown>; effort: 'max'; tier: 'priority'; background?: boolean};
 /** One-shot model adapters. Built-in clients have no host tools; platform
  * tool requests are returned as data and executed by the existing RBAC loop. */
 export async function runAiClient(source:AiSource,input:{messages:unknown[];tools?:unknown[];model?:string;tool_choice?:string;response_format?:ModelResponseFormat},timeout:number,signal?:AbortSignal,codex?:CodexModelOptions) {
- const config=aiSourceSchema.parse(source);if(config.kind==='api')throw Error('请选择本机客户端');if(active>=2)throw Error('本机 AI 正忙，请稍后重试');signal?.throwIfAborted();active++;
+ const config=aiSourceSchema.parse(source);if(config.kind==='api')throw Error('请选择本机客户端');if(active >= (codex?.background ? 1 : 2)) throw new AiClientBusyError();signal?.throwIfAborted();active++;
  let directory:string|undefined;let sandbox:Awaited<ReturnType<typeof prepareAiSandbox>>|undefined;
  try{
   const outputSchema=input.response_format?.json_schema.schema||replySchema;
@@ -48,12 +52,13 @@ export async function runAiClient(source:AiSource,input:{messages:unknown[];tool
    if(config.kind==='claude'){args.push('--input-format','stream-json');stdin=JSON.stringify({type:'user',message:{role:'user',content:[{type:'text',text},...blocks]}})+'\n';}else stdin=text;
   }
   sandbox=await prepareAiSandbox(directory,executable,args,config.allowed_hosts_json,config.kind==='codex'||config.kind==='claude'?config.kind:config.credential_profile||'none',codex?.credentials);
+  signal?.throwIfAborted();
   const raw=await new Promise<string>((resolve,reject)=>{
    const child=spawn(sandbox!.executable,sandbox!.args,{cwd:directory,stdio:['pipe','pipe','pipe'],shell:false,detached:process.platform!=='win32',env:sandbox!.env});let output='',size=0,finished=false;
    const kill=()=>{try{if(process.platform!=='win32'&&child.pid)process.kill(-child.pid,'SIGKILL');else child.kill('SIGKILL');}catch{}};
    const finish=(error?:Error)=>{if(finished)return;finished=true;clearTimeout(timer);signal?.removeEventListener('abort',abort);if(error){kill();reject(error);}else resolve(output);};
-   const abort=()=>finish(Error('AI 请求已取消'));const timer=setTimeout(()=>finish(Error('本机 AI 请求超时')),timeout);signal?.addEventListener('abort',abort,{once:true});if(signal?.aborted)abort();
-   child.on('error',()=>finish(Error('无法启动 AI 客户端，请检查安装及程序路径')));child.stdout.on('data',bytes=>{size+=bytes.length;if(size>2*1024*1024)finish(Error('AI 响应超过大小限制'));else output+=bytes.toString();});child.stderr.on('data',()=>{});child.stdin.on('error',()=>{});child.on('close',code=>finish(code===0?undefined:codex&&codexQuotaExhausted({message: output})?new AiClientQuotaError():Error('AI 客户端运行失败，请检查登录、模型权限及客户端版本')));child.stdin.end(stdin);
+   const abort=()=>finish(Error('AI 请求已取消'));const timer=setTimeout(()=>finish(new AiClientUnavailableError('本机 AI 请求超时')),timeout);signal?.addEventListener('abort',abort,{once:true});if(signal?.aborted)abort();
+   child.on('error',()=>finish(new AiClientUnavailableError('无法启动 AI 客户端，请检查安装及程序路径')));child.stdout.on('data',bytes=>{size+=bytes.length;if(size>2*1024*1024)finish(Error('AI 响应超过大小限制'));else output+=bytes.toString();});child.stderr.on('data',()=>{});child.stdin.on('error',()=>{});child.on('close',code=>finish(code===0?undefined:codex&&codexQuotaExhausted({message: output})?new AiClientQuotaError():new AiClientUnavailableError('AI 客户端运行失败，请检查登录、模型权限及客户端版本')));child.stdin.end(stdin);
   });
   let data:any;if(config.kind==='codex'){const records=raw.split('\n').flatMap(line=>{try{return [JSON.parse(line)];}catch{return [];}});const message=records.filter(entry=>entry.type==='item.completed'&&entry.item?.type==='agent_message').at(-1);if(!message)throw Error('Codex 未返回有效模型回复');data=JSON.parse(message.item.text);}else {data=JSON.parse(raw);if(config.kind==='claude'){if(data.is_error)throw Error('Claude 请求失败，请检查登录和额度');data=data.structured_output??JSON.parse(data.result||'null');}}
   if(input.response_format){

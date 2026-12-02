@@ -79,8 +79,12 @@ process.stdin.on('end', () => console.log(JSON.stringify({type:'item.completed',
   type:'agent_message',text:JSON.stringify({content:'ok',tool_calls:[]}),
 }})));
 `, {mode:0o700});
-  await expect(ai.runAiClient({kind:'codex',executable:wrapper}, {
+  const run = (background = false) => ai.runAiClient({kind:'codex',executable:wrapper}, {
     messages:[{role:'user',content:'fixture'}],model:'gpt-6-luna',
-  },6000,undefined,{credentials:{tokens:{access_token:'synthetic',refresh_token:''}},
-    effort:'max', tier:'priority'})).resolves.toEqual({role:'assistant',content:'ok'});
+  },6000,undefined,{credentials:{tokens:{access_token:'synthetic',refresh_token:''}},effort:'max',tier:'priority',background});
+  const [firstReport, secondReport, foreground] = await Promise.allSettled([run(true),run(true),run()]);
+  const reply = {status:'fulfilled',value:{role:'assistant',content:'ok'}};
+  expect(firstReport).toEqual(reply);
+  expect(secondReport).toMatchObject({status:'rejected',reason:expect.any(ai.AiClientBusyError)});
+  expect(foreground).toEqual(reply);
 });

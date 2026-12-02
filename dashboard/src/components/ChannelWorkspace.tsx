@@ -5,7 +5,6 @@ import { channelTabsKey, platformAiApi, type ChannelTab } from '../lib/platform-
 import { AiChat } from './PlatformAiPanel';
 import { ProjectNotificationsPanel } from './ProjectNotificationsPanel';
 import { Dialog } from './Dialog';
-import './SessionConversation.css';
 
 const field = 'min-w-0 rounded-md border px-2 py-1.5 text-sm disabled:opacity-40';
 const style = {background: 'var(--bg-primary)', borderColor: 'var(--border)'};
@@ -46,8 +45,8 @@ export function ChannelTabDialog({tab, onClose, onSaved}: {
   </Dialog>;
 }
 
-export function ChannelWorkspace({tab, canWrite, onEdit}: {
-  tab: ChannelTab; canWrite: boolean; onEdit: () => void;
+export function ChannelWorkspace({tab, canWrite, onEdit, userId}: {
+  tab: ChannelTab; canWrite: boolean; onEdit: () => void; userId: string;
 }) {
   const [selectedId, setSelectedId] = useState<string | undefined>(() => {
     try {return sessionStorage.getItem('channel-conversation:' + tab.id) || undefined;}
@@ -85,7 +84,7 @@ export function ChannelWorkspace({tab, canWrite, onEdit}: {
     <div className="min-h-0 flex-1 overflow-hidden">
       {notifications ? <div className="h-full overflow-auto">
         <ProjectNotificationsPanel key={recipientId || tab.id} canWrite={canWrite} enabled={!!status.data?.enabled} initialRecipient={recipientId} />
-      </div> : selected ? <AiChat key={selected.id} conversationId={selected.id} channelName={tab.name}
+      </div> : selected ? <AiChat key={selected.id} conversationId={selected.id} channelName={tab.name} userId={userId}
         enabled={!!status.data?.enabled && tab.enabled} canSend={canWrite && selected.can_send} />
         : status.isPending ? <p role="status" className="flex items-center gap-1 p-4 text-sm"><Loader2 size={14} className="animate-spin" />正在加载</p>
         : <p className="p-4 text-sm" style={{color:'var(--text-secondary)'}}>此渠道还没有会话。收到第一条渠道消息后，可以在这里查看。</p>}

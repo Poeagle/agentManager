@@ -64,7 +64,7 @@ test('Platform AI chats through real platform tools and a signed external gatewa
   try {
     const auth=await (await page.request.get('/api/auth/status')).json();
     expect((await page.request.post(auth.needsSetup?'/api/auth/setup':'/api/auth/login',{data:{username:'e2e-admin',password:'test-password'}})).ok()).toBeTruthy();
-    await page.request.put('/api/settings',{data:{settings:{statusline_prompted:'true'}}});
+    expect((await page.request.put('/api/settings',{data:{settings:{statusline_prompted:'true'}}})).ok()).toBe(true);
     const projectPath=join(resolve(dirname(fileURLToPath(import.meta.url)),'..'),'.test-data','e2e','platform-ai-project');
     mkdirSync(projectPath,{recursive:true});
     const created=await page.request.post('/api/projects',{data:{name:'平台 AI 验证项目',path:projectPath}});
@@ -216,12 +216,20 @@ test('Channels has one persistent workspace per bot and can switch chats and add
   const db = new Database(join(resolve(dirname(fileURLToPath(import.meta.url)), '..'), '.test-data', 'e2e', 'agentmanager.db'));
   try {
     for (const [chat, title, text] of [['red','研发群', '仅研发群可见的消息'], ['blue','交付群', '仅交付群可见的消息']]) {
-      db.prepare('INSERT INTO platform_ai_conversations (id,user_id,channel_id,external_chat_id,external_user_id,title) VALUES (?,?,?,?,?,?)')
-        .run('test-chat-'+chat,user.id,channelId,chat,'fixture-owner',title);
+      const context = [{role:'user',content:'上下文中独有的'+title,runtime_context:'本轮的运行信息'}];
+      db.prepare('INSERT INTO platform_ai_conversations (id,user_id,channel_id,external_chat_id,external_user_id,title,context) VALUES (?,?,?,?,?,?,?)')
+        .run('test-chat-'+chat,user.id,channelId,chat,'fixture-owner',title,JSON.stringify(context));
       db.prepare("INSERT INTO platform_ai_messages (id,conversation_id,external_id,role,content,status) VALUES (?,?,'fixture','user',?,'done')")
         .run('test-msg-'+chat,'test-chat-'+chat,text);
+      const insertResult = db.prepare("INSERT INTO platform_ai_messages (id,conversation_id,external_id,role,content,status) VALUES (?,?,?,'notice',?,'done')");
+      insertResult.run('test-report-'+chat,'test-chat-'+chat,'report-'+chat,'**fixture\\_project / 研发交付**\n\n'+'长报告段落。\n\n'.repeat(60));
+      db.prepare("INSERT INTO platform_ai_outbox (id,conversation_id,dedupe_key,content,reply_context,status) VALUES (?,?,?,?,?,'sent')")
+        .run('reported-'+chat,'test-chat-'+chat,'report-'+chat,'完整报告',JSON.stringify({manager_report:{content:'已汇报交付结果'}}));
+      for (let index=0;index<30;index++) insertResult.run(`notice-${chat}-${index}`,'test-chat-'+chat,'notice-'+index,
+        `**fixture\\_project / 工作标签 ${index+1}**\n\n最新结果 ${index+1}`);
     }
   } finally {db.close();}
+  await page.request.put('/api/settings',{data:{settings:{statusline_prompted:'true'}}});
   const fixtureProjectPath = join(resolve(dirname(fileURLToPath(import.meta.url)), '..'), '.test-data', 'e2e', 'channel-switcher-project');
   mkdirSync(fixtureProjectPath, {recursive:true});
   const projectResponse = await page.request.post('/api/projects',{data:{name:'视图切换项目',path:fixtureProjectPath}});
@@ -254,10 +262,37 @@ test('Channels has one persistent workspace per bot and can switch chats and add
   await nav.getByRole('button',{name:'验收企微',exact:true}).click();
   const select = page.getByRole('combobox',{name:'切换渠道会话'});
   await select.selectOption('test-chat-red');
-  await expect(page.getByText('仅研发群可见的消息',{exact:true})).toBeVisible();
+  const workspace = page.getByRole('region',{name:'验收企微 渠道工作区'});
+  await expect(workspace.locator('.session-chat-message.user')).toHaveText('仅研发群可见的消息');
+  const resultCard = workspace.getByRole('button',{name:'fixture_project | 研发交付',exact:true});
+  await resultCard.scrollIntoViewIfNeeded();
+  const [resultRect, feedRect] = await Promise.all([resultCard.boundingBox(),workspace.locator('.session-chat-feed').boundingBox()]);
+  expect(Math.abs(resultRect!.x+resultRect!.width-feedRect!.x-feedRect!.width)).toBeLessThan(4);
+  await expect(workspace.getByText('长报告段落。')).toHaveCount(0);
+  await resultCard.click();
+  const result = page.getByRole('dialog',{name:'fixture_project | 研发交付'});
+  await expect(result.getByText('长报告段落。').first()).toBeVisible();
+  await expect(result.getByText('已投递',{exact:true})).toBeVisible();
+  await result.getByText('Super Agent 汇报',{exact:true}).click();
+  await expect(result.getByText('已汇报交付结果',{exact:true})).toBeVisible();
+  const resultBounds = await result.boundingBox();
+  expect(Math.abs(resultBounds!.x+resultBounds!.width/2-page.viewportSize()!.width/2)).toBeLessThan(3);
+  await result.getByRole('button',{name:'关闭fixture_project | 研发交付'}).click();
+  await expect(result).toHaveCount(0);
+  await workspace.getByText('会话上下文',{exact:true}).click();
+  await workspace.getByText('已保留的会话历史',{exact:true}).click();
+  const history = page.getByRole('dialog',{name:'自动信息 · 已保留的会话历史'});
+  await expect(history.getByText(/上下文中独有的研发群/)).toBeVisible();
+  await expect(history.getByText(/上下文中独有的交付群/)).toHaveCount(0);
+  await history.getByRole('button',{name:'关闭自动信息 · 已保留的会话历史'}).click();
   await select.selectOption('test-chat-blue');
   await expect(page.getByText('仅交付群可见的消息',{exact:true})).toBeVisible();
   await expect(page.getByText('仅研发群可见的消息',{exact:true})).toHaveCount(0);
+  await workspace.getByText('会话上下文',{exact:true}).click();
+  await workspace.getByText('已保留的会话历史',{exact:true}).click();
+  await expect(history.getByText(/上下文中独有的交付群/)).toBeVisible();
+  await expect(history.getByText(/上下文中独有的研发群/)).toHaveCount(0);
+  await history.getByRole('button',{name:'关闭自动信息 · 已保留的会话历史'}).click();
   await projects.click();
   await expect(projects).toHaveAttribute('aria-current','page');
   await expect(pinnedProject).toBeVisible();
@@ -275,6 +310,15 @@ test('Channels has one persistent workspace per bot and can switch chats and add
   await channels.click();
   await expect(channels).toBeVisible();
   await expect(nav.getByRole('button',{name:'验收企微',exact:true})).toBeVisible();
+  await nav.getByRole('button',{name:'验收企微',exact:true}).click();
+  const scroll = workspace.locator('.session-chat-scroll');
+  const composer = workspace.getByRole('textbox',{name:'发送给平台 AI 的消息'});
+  await expect(composer).toBeInViewport();
+  await expect.poll(() => scroll.evaluate(node => node.scrollTop)).toBeGreaterThan(0);
+  await scroll.hover();
+  await page.mouse.wheel(0,-650);
+  await expect.poll(() => scroll.evaluate(node => node.scrollHeight-node.clientHeight-node.scrollTop)).toBeGreaterThan(100);
+  await expect(composer).toBeInViewport();
   await page.setViewportSize({width:1280,height:720});
   await sidebar.getByRole('button',{name:'新建项目经理标签页'}).click();
   const dialog = page.getByRole('dialog',{name:'新建项目经理标签页'});
@@ -303,9 +347,16 @@ test('Channels has one persistent workspace per bot and can switch chats and add
     const picker = manager.locator('input[type=file]');
     const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6CsAAAAAASUVORK5CYII=','base64');
     await picker.setInputFiles({name:'test.png',mimeType:'image/png',buffer:png});
-    await manager.getByRole('button',{name:'发送消息'}).click();
+    const editor = manager.getByRole('textbox',{name:'发送给平台 AI 的消息'});
+    await expect(editor.getByRole('button',{name:'预览待发送图片 test.png'})).toBeVisible();
+    await editor.press('End');
+    await page.keyboard.insertText('参考附件');
+    await editor.press('Enter');
     await expect(manager.getByRole('img',{name:'用户发送的图片 1'})).toBeVisible();
     await expect(manager.getByText('收到独立管理标签页中的图片。',{exact:true})).toBeVisible();
+    await editor.fill('你好');
+    await editor.press('Enter');
+    await expect(manager.getByText('你好！有什么项目需要我帮你协调？',{exact:true})).toBeVisible({timeout:6000});
   } finally {
     await page.request.put('/api/platform-ai/config',{data:{enabled:false}}).catch(()=>{});
     await new Promise<void>(resolveClose => provider.close(()=>resolveClose()));

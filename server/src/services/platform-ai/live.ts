@@ -17,3 +17,10 @@ export function publishMessage(id: string): void {
   bus.emit(conversation_id, {type: 'message', message: {...message, attachments: messageAttachments(String((message as Record<string, unknown>).id))}});
 }
 export function refreshConversation(id: string): void { bus.emit(id, {type: 'refresh'}); }
+
+const inboxEvent = 'inbox:arrival';
+export function onInboxArrival(listener: () => void): () => void {
+  bus.on(inboxEvent,listener);
+  return () => bus.off(inboxEvent,listener);
+}
+export function announceInboxArrival(): void {bus.emit(inboxEvent);}

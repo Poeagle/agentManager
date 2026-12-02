@@ -1,23 +1,24 @@
 import { channelManagerPrompt } from './channel-tabs.js';
 import {agentForSession,agentDescriptors} from '../agents/index.js';
-import {quickQuery,configuredModelReply,projectListReply} from './quick-queries.js';
-import {compactConversation,completedConversation} from './context.js';
+import {channelGreeting,quickQuery,quickChannelTabQuery,configuredModelReply,projectListReply,projectTabsReply} from './quick-queries.js';
+import {conversationHistoryForModel,completedConversation} from './context.js';
 import {isScheduledObservation,reconcileScheduledObservations} from './scheduled-observation.js';
 import type {FastifyInstance} from 'fastify';
 import {createHash} from 'crypto';
 import {nanoid} from 'nanoid';
 import {z} from 'zod';
 import {getDb} from '../../db/index.js';
+import {AiClientBusyError} from '../ai-source.js';
 import {userCanUseSessionTool} from '../../auth.js';
 import {getTracker} from '../session-state.js';
 import {readAiConfig,publicFailure,type AiConfig} from './config.js';
 import {ChannelError,deliverMessage,getChannel} from './channels.js';
-import {callModel,ModelRequestError,PLATFORM_SYSTEM_PROMPT,type ModelMessage,type ModelTool,type ToolCall} from './model.js';
+import {callModel,ModelRequestError,platformConversationPrompt,type ModelMessage,type ModelTool,type ToolCall} from './model.js';
 import {messageAttachments,prepareImages} from './attachments.js';
 import {boundedToolResult,executePlatformTool,isMutatingTool,operationKey,platformApi,PlatformApiError,PLATFORM_TOOLS} from './tools.js';
 import {userHasPermission} from '../rbac.js';
 import {assertLiveUser,claimMessage,enqueueNotice,formatTaskNotification,getConversation,trackTask,type Conversation,type InboxMessage,type TrackedTask} from './store.js';
-import {publishMessage,refreshConversation} from './live.js';
+import {onInboxArrival,publishMessage,refreshConversation} from './live.js';
 import {subscribe,type Event as PlatformEvent} from '../event-store.js';
 import {getSession} from '../session-manager.js';
 import {nativeConversationId} from '../session-identity.js';
@@ -105,6 +106,9 @@ export class PlatformAiWorker {
   private directReplies = new Set<string>();
   private observations = new Set<string>();
   private deliveries = new Set<string>();
+  private replyDeliveries = new Set<string>();
+  private interactiveWake: ReturnType<typeof setImmediate> | null = null;
+  private unsubscribeInbox: (() => void) | null = null;
   private stopped = false;
   private lastLeaseSweep = 0;
   private unsubscribeEvents: (() => void) | null = null;
@@ -132,6 +136,8 @@ export class PlatformAiWorker {
       catch (error) { this.app.log.error({ error: publicFailure(error) }, 'Platform AI queue tick failed'); }
     }, 1000);
     this.timer.unref();
+    this.unsubscribeInbox = onInboxArrival(() => this.wakeInteractive());
+    this.wakeInteractive();
   }
 
   private onSessionEvent(event: PlatformEvent): void {
@@ -198,22 +204,7 @@ export class PlatformAiWorker {
         for (const id of this.nativeRechecks.keys()) if (!active.has(id)) this.nativeRechecks.delete(id);
       }
     }
-    this.runQueueStep('quoted-replies',()=>{
-      while(this.directReplies.size<2){
-        const message=claimMessage(now,60000,true);
-        if(!message)break;
-        this.directReplies.add(message.id);
-        this.launch(this.processQuotedReply(message),()=>this.directReplies.delete(message.id));
-      }
-    });
-    this.runQueueStep('messages', () => {
-      while (this.messages.size < 2) {
-        const message = claimMessage(now, (config.timeout_ms + 30000) * (config.max_tool_rounds + 2));
-        if (!message) break;
-        this.messages.add(message.id);
-        this.launch(this.processMessage(message, config), () => this.messages.delete(message.id));
-      }
-    });
+    this.runInbox(config,now);
     this.runQueueStep('observations', () => {
       const tasks = getDb().prepare(`SELECT * FROM platform_ai_tasks WHERE status IN ('running','blocked','uncertain') AND next_observe_at<=? ORDER BY next_observe_at,rowid LIMIT 10`)
         .all(now) as TrackedTask[];
@@ -227,15 +218,56 @@ export class PlatformAiWorker {
         this.launch(this.observe(task, config, urgent), () => this.observations.delete(task.id));
       }
     });
-    this.runQueueStep('deliveries', () => {
+    this.runDeliveries(now,true);
+    this.runDeliveries(now,false);
+  }
+
+  private wakeInteractive(): void {
+    if (this.stopped || !this.timer || this.interactiveWake) return;
+    this.interactiveWake = setImmediate(() => {
+      this.interactiveWake = null;
+      this.runQueueStep('interactive-wake', () => {
+        const config = readAiConfig();
+        if (!config.enabled) return;
+        const now = Date.now();
+        this.runInbox(config,now);
+        this.runDeliveries(now,true);
+      });
+    });
+  }
+
+  private runInbox(config: AiConfig, now: number): void {
+    this.runQueueStep('quoted-replies',()=>{
+      while(this.directReplies.size<2){
+        const message=claimMessage(now,60000,true);
+        if(!message)break;
+        this.directReplies.add(message.id);
+        this.launch(this.processQuotedReply(message),()=>{this.directReplies.delete(message.id);this.wakeInteractive();});
+      }
+    });
+    this.runQueueStep('messages', () => {
+      while (this.messages.size < 2) {
+        const message = claimMessage(now, (config.timeout_ms + 30000) * (config.max_tool_rounds + 2));
+        if (!message) break;
+        this.messages.add(message.id);
+        this.launch(this.processMessage(message, config), () => {this.messages.delete(message.id);this.wakeInteractive();});
+      }
+    });
+  }
+
+  private runDeliveries(now: number, replies: boolean): void {
+    const inFlight = replies ? this.replyDeliveries : this.deliveries;
+    if(inFlight.size>=2)return;
+    this.runQueueStep(replies ? 'reply-deliveries' : 'deliveries', () => {
       const outbox = getDb().prepare(`SELECT * FROM platform_ai_outbox o WHERE status='pending' AND available_at<=?
+        AND (o.dedupe_key LIKE 'reply:%')=?
         AND NOT EXISTS (SELECT 1 FROM platform_ai_outbox prior WHERE prior.id=json_extract(o.reply_context,'$.outbound_image.after_id')
-          AND prior.status IN ('pending','sending')) ORDER BY rowid LIMIT 10`).all(now) as any[];
+          AND prior.status IN ('pending','sending')) ORDER BY rowid LIMIT 10`).all(now, replies ? 1 : 0) as any[];
       for (const item of outbox) {
-        if (this.deliveries.size >= 2) break;
-        if (this.deliveries.has(item.id)) continue;
-        this.deliveries.add(item.id);
-        this.launch(this.deliver(item), () => this.deliveries.delete(item.id));
+        if (inFlight.size >= 2) break;
+        if (inFlight.has(item.id)) continue;
+        inFlight.add(item.id);
+        this.launch(this.deliver(item), () => {inFlight.delete(item.id);if(replies)this.wakeInteractive();});
       }
     });
   }
@@ -246,6 +278,9 @@ export class PlatformAiWorker {
   async stop(): Promise<void> {
     this.stopped = true;
     this.unsubscribeEvents?.(); this.unsubscribeEvents = null;
+    this.unsubscribeInbox?.(); this.unsubscribeInbox = null;
+    if (this.interactiveWake) clearImmediate(this.interactiveWake);
+    this.interactiveWake = null;
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
     this.abort.abort();
@@ -306,7 +341,8 @@ export class PlatformAiWorker {
       const conversation = getConversation(message.conversation_id);
       if (!conversation) throw new Error('对话不存在');
       this.assertConversation(conversation);
-      if (messageAttachments(message.id).some(image => image.status === 'pending')) {
+      const attachments = messageAttachments(message.id);
+      if (attachments.some(image => image.status === 'pending')) {
         progress('正在接收图片…');
         await prepareImages(message.id, this.abort.signal);
         this.assertConversation(conversation);
@@ -316,6 +352,13 @@ export class PlatformAiWorker {
       const history = JSON.parse(conversation.context) as ModelMessage[];
       let messages = JSON.parse(message.checkpoint) as ModelMessage[];
       if (!messages.length) {
+        const current = userMessage(message);
+        const prior = conversationHistoryForModel(history);
+        const greeting = managerPrompt && !attachments.length ? channelGreeting(message.content) : undefined;
+        if (greeting) {
+          this.finishMessage(message, conversation, [...prior, current], greeting);
+          return;
+        }
         const tasks = getDb().prepare('SELECT id,session_id,status,summary FROM platform_ai_tasks WHERE conversation_id=? ORDER BY rowid DESC LIMIT 5').all(conversation.id);
         const {received_at} = JSON.parse(message.reply_context);
         const notices = conversation.channel_id && getChannel(conversation.channel_id)?.kind === 'wecom_bot' && typeof received_at === 'number'
@@ -325,9 +368,8 @@ export class PlatformAiWorker {
           `本对话近期任务：${JSON.stringify(tasks)}`,
           `当前平台配置的 AI 来源：${config.source?.kind || 'api'}；模型：${config.model || '客户端默认（未指定名称）'}`,
         ];
-        const current = {...userMessage(message), runtime_context: runtime.join('\n'),
-          ...(notices.length ? {wecom_notices: notices} : {})};
-        messages = [...compactConversation(history), current];
+        messages = [...prior, {...current, runtime_context: runtime.join('\n'),
+          ...(notices.length ? {wecom_notices: notices} : {})}];
         // Persist the timestamp and snapshot once: retries reuse identical input.
         this.checkpoint(message.id, messages);
       }
@@ -340,17 +382,26 @@ export class PlatformAiWorker {
         this.finishMessage(message, conversation, messages, savedFinal.content.trim());
         return;
       }
-      if(!managerPrompt&&messages.length===turnStart+1&&!messageAttachments(message.id).length) {
-        const intent=quickQuery(message.content);let quick:string|null=null;
-        if(intent==='model')quick=configuredModelReply(config);
-        if(intent==='projects') {
-          progress('正在读取可访问的项目…');
-          const call:ToolCall={id:'quick-project-list',type:'function',function:{name:'list_projects',arguments:'{}'}};
-          const content=await this.runTool(conversation,message.id,call);
-          messages.push({role:'assistant',content:null,tool_calls:[call]},{role:'tool',tool_call_id:call.id,content});this.checkpoint(message.id,messages);
-          try{quick=projectListReply(JSON.parse(content));}catch{/* Fall back to model handling with the audited result. */}
+      if (messages.length === turnStart + 1 && !attachments.length) {
+        const intent = quickQuery(message.content);
+        const tabQuery = managerPrompt ? quickChannelTabQuery(message.content) : undefined;
+        let quick = intent === 'model' && !managerPrompt ? configuredModelReply(config) : null;
+        if (intent === 'projects' || tabQuery) {
+          const name = tabQuery ? 'list_project_tabs' : 'list_projects';
+          progress(tabQuery ? '正在读取项目标签页状态…' : '正在读取可访问的项目…');
+          const call: ToolCall = {id:'quick-'+name,type:'function',function:{name,arguments:JSON.stringify(tabQuery ?? {})}};
+          const content = await this.runTool(conversation,message.id,call);
+          try {quick = (tabQuery ? projectTabsReply : projectListReply)(JSON.parse(content));}
+          catch {/* Continue with the scoped tool result when a model needs to interpret it. */}
+          messages.push({role:'assistant',content:null,tool_calls:[call]},{role:'tool',tool_call_id:call.id,content});
+          this.checkpoint(message.id,messages);
         }
-        if(quick){messages.push({role:'assistant',content:quick});this.checkpoint(message.id,messages);this.finishMessage(message,conversation,messages,quick);return;}
+        if (quick) {
+          messages.push({role:'assistant',content:quick});
+          this.checkpoint(message.id,messages);
+          this.finishMessage(message,conversation,messages,quick);
+          return;
+        }
       }
       let usedToolRounds = messages.slice(turnStart).filter(item => item.role === 'assistant' && item.tool_calls?.length).length;
       for (let round = 0; round <= config.max_tool_rounds; round++) {
@@ -415,11 +466,15 @@ export class PlatformAiWorker {
           partial = content.slice(0, 16000);
           if (Date.now() - lastFlush >= 100) {progress('正在生成回复…', partial); lastFlush = Date.now();}
         };
-        const ask = () => {const started=Date.now();return callModel(config, [{role: 'system', content: managerPrompt ? PLATFORM_SYSTEM_PROMPT + '\n\n' + managerPrompt : PLATFORM_SYSTEM_PROMPT},
+        const ask = () => {const started=Date.now();return callModel(config, [{role: 'system', content: platformConversationPrompt(managerPrompt)},
           ...messages.map(message => visionUnavailable ? {...message, attachment_ids: undefined} : message),
           ...(visionUnavailable ? [{role: 'user' as const, content: '[平台提示] 当前模型接口拒绝图片输入。图片已保存在附件中；明确告诉用户当前不能识图，不得猜测图片内容。如用户要求开发，可把附件交给工作 Agent。'}] : [])],
           tools, this.abort.signal, {userId: conversation.user_id, onContent, channelManager: !!managerPrompt,
-            onAccount: account => progress(`正在生成回复 · ${account} / Luna Max Fast…`), toolChoice: toolsAllowed ? 'auto' : 'none',
+            onAccount: account => progress(`正在等待 ${account} / Luna Max Fast 回复…`),
+            onFallback: reason => {
+              progress(`${reason}，正在使用平台模型…`);
+              this.app.log.info({message_id:message.id,reason}, 'Channels model fallback');
+            }, toolChoice: toolsAllowed ? 'auto' : 'none',
             onUsage: usage => this.app.log.info({conversation_id: conversation.id, message_id: message.id, kind: 'conversation', model: config.model, ...usage}, 'Platform AI model usage')}).finally(()=>this.app.log.info({message_id:message.id,source:config.source?.kind||'api',model:config.model,round:round+1,elapsed_ms:Date.now()-started},'Platform AI model request timing'));};
         let response: ModelMessage;
         try {response = await ask();}
@@ -458,7 +513,7 @@ export class PlatformAiWorker {
 
   private hasExplicitWecomTarget(conversation: Conversation, message: InboxMessage, call: ToolCall): boolean {
     const tool = call.function.name;
-    if (!['send_to_session', 'start_work', 'agents'].includes(tool)) return true;
+    if (!['send_to_session', 'start_work', 'agents', 'platform_api'].includes(tool)) return true;
     const userText = message.content.toLowerCase();
     const mentions = (name: unknown) => typeof name === 'string' && !!name.trim() && userText.includes(name.toLowerCase());
     const mentionsTab = (id: unknown) => {
@@ -473,6 +528,13 @@ export class PlatformAiWorker {
       if (tool === 'start_work') {
         const project = getDb().prepare('SELECT name FROM projects WHERE id=?').get(String(args.project_id || '')) as {name: string} | undefined;
         return mentions(project?.name) || mentions(args.project_id);
+      }
+      if (tool === 'platform_api' && args.action === 'batch') {
+        return Array.isArray(args.calls) && args.calls.every((operation: {tool?: string; arguments?: {action?: string}}) =>
+          operation?.tool && (operation.tool !== 'platform_api' || operation.arguments?.action !== 'batch') &&
+          this.hasExplicitWecomTarget(conversation,message,{...call,function:{
+            name:operation.tool,arguments:JSON.stringify(operation.arguments ?? {}),
+          }}));
       }
       if (args.action === 'send') return Array.isArray(args.target_tab_ids) && args.target_tab_ids.every(mentionsTab);
       return true;
@@ -507,6 +569,7 @@ export class PlatformAiWorker {
         })();
         publishMessage(message.id);
         refreshConversation(conversation.id);
+        this.wakeInteractive();
   }
 
   async observe(task: TrackedTask, config: AiConfig, urgent = false): Promise<void> {
@@ -867,6 +930,12 @@ failed 的 evidence 可来自 output 或 native_final_answer。普通输入框�
         reply_context=CASE WHEN json_extract(reply_context,'$.wecom_quote_text') IS NOT NULL
           THEN json_set(reply_context,'$.wecom_sent_at',?) ELSE reply_context END WHERE id=?`).run(Date.now(),item.id);
     } catch (error) {
+      if (error instanceof AiClientBusyError) {
+        getDb().prepare(`UPDATE platform_ai_outbox SET status='pending', attempts=attempts-1,
+          available_at=?, error=NULL, lease_until=0 WHERE id=? AND status='sending'`).run(Date.now()+5000,item.id);
+        refreshConversation(item.conversation_id);
+        return;
+      }
       const attempts = item.attempts + 1;
       const failed = attempts >= 8 || (error instanceof ChannelError && error.permanent);
       getDb().prepare('UPDATE platform_ai_outbox SET status=?,available_at=?,error=?,lease_until=0 WHERE id=?')

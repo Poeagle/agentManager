@@ -599,12 +599,12 @@ a:focus-visible .conversation-file-reference {outline:2px solid var(--accent);ou
   background: color-mix(in srgb, var(--accent) 8%, var(--bg-secondary));
 }
 .session-chat-sourced .conversation-card-trigger strong {max-width: min(21ch, 100%);}
-.session-chat-sourced[data-input-source="agent_handoff"] .conversation-card-trigger {
+.session-chat-sourced:is([data-input-source="agent_handoff"],[data-input-source="project_result"]) .conversation-card-trigger {
   flex-wrap: nowrap;
   gap: 6px;
   padding-inline: 8px;
 }
-.session-chat-sourced[data-input-source="agent_handoff"] .conversation-card-trigger strong {max-width: none;}
+.session-chat-sourced:is([data-input-source="agent_handoff"],[data-input-source="project_result"]) .conversation-card-trigger strong {max-width: none;}
 @container (max-width: 255px) {
   .session-chat-sourced[data-input-source="agent_handoff"] .conversation-card-trigger time {
     min-width: 0;
