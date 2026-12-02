@@ -81,7 +81,7 @@ flowchart LR
 | 企业微信自建应用 | 文本消息回调、URL 校验、AES 解密、签名与应用身份校验 | 应用 Markdown 消息 | 成员 UserID |
 | 企业微信智能机器人 | 官方 SDK 长连接认证、文字/图片/图文混排、原生轮次回复 | 原会话主动 Markdown 通知及本地 PNG/JPEG 截图 | 回调中的 userid，可能为加密身份 |
 | 企业微信群机器人 | 仅出站 Webhook；指定平台用户的任务通知订阅 | 群 Markdown 消息 | 不接收入站指令，无身份绑定 |
-| QQ | WebSocket 长连接或 Ed25519 验签的 Webhook，接收单聊和群内 @ 文字 | 在允许窗口被动回复，超出窗口尝试主动发送 | user_openid / member_openid |
+| QQ | WebSocket 长连接或 Ed25519 验签的 Webhook，接收单聊和群内 @ 文字 | 以原生 Markdown 回复和发送主动通知 | user_openid / member_openid |
 | 微信 | 公众号文本回调，明文签名或安全模式 AES 验签解密 | 客服文本消息 | 公众号 OpenID |
 | 通用 Webhook | 时间戳 + HMAC-SHA256 签名的统一消息 | 对管理员配置的固定地址发送签名 JSON | 网关定义的稳定用户 ID |
 
@@ -99,7 +99,7 @@ flowchart LR
 | WebSocket | AgentManager 从内网主动连接 QQ 网关，订阅单聊消息和群内 @，断线时自动重连并尝试恢复会话 | 查看连接状态。通过认证后显示「已连接 QQ WebSocket 并通过认证」 |
 | Webhook | QQ 向公网 HTTPS 地址推送。把公网域名与机器人设置中的完整回调路径拼接，订阅 `C2C_MESSAGE_CREATE` 或 `GROUP_AT_MESSAGE_CREATE` | 核对应用凭据，回调地址由 QQ 后台验证 |
 
-既有 QQ 渠道沿用原来的 Webhook 配置。两种接入方式都通过 QQ 消息 API 投递回复。
+既有 QQ 渠道沿用原来的 Webhook 配置。两种接入方式都通过 QQ 消息 API 发送原生 Markdown 回复和主动通知，单聊和群聊均无需配置 Markdown 模板。 [QQ 官方 Markdown 格式说明](https://bot.q.qq.com/wiki/develop/api-v2/server-inter/message/type/markdown.html)
 
 企业微信智能机器人支持图片消息、图文混排和文字引用的图片：消息先持久保存，临时图片立即下载解密并保存，网页可查看缩略图和原图。每条最多 4 张，每张最多 8 MB，支持 PNG/JPEG/GIF/WebP。图片读取接口校验登录和对话所有者；临时媒体地址与解密密钥不返回前端或发给模型，接收完成后移除。
 

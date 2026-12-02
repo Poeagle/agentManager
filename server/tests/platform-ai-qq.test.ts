@@ -120,10 +120,23 @@ it('authenticates one QQ socket, discovers and binds the sender, and resumes wit
 
   const fetch = vi.fn().mockResolvedValueOnce(Response.json({access_token: 'rest-token'})).mockResolvedValueOnce(Response.json({id: 'qq-reply'}));
   vi.stubGlobal('fetch', fetch);
-  await expect(channels.deliverMessage(channels.getChannel(channel.id)!, 'fixture-group', 'fixture-openid', '已收到', JSON.parse(group.reply_context), 'delivery-id')).resolves.toBe('已收到');
-  expect(fetch).toHaveBeenLastCalledWith('https://api.sgroup.qq.com/v2/groups/fixture-group/messages', expect.objectContaining({
-    body: expect.stringContaining('"msg_id":"group-1"'),
-  }));
+  const reply = '**已收到**';
+  await expect(channels.deliverMessage(channels.getChannel(channel.id)!, 'fixture-group', 'fixture-openid', reply, JSON.parse(group.reply_context), 'delivery-id')).resolves.toBe(reply);
+  expect(fetch).toHaveBeenLastCalledWith('https://api.sgroup.qq.com/v2/groups/fixture-group/messages', expect.any(Object));
+  expect(JSON.parse(fetch.mock.lastCall![1].body)).toEqual({
+    msg_type: 2, markdown: {content: reply}, msg_id: 'group-1', msg_seq: expect.any(Number),
+  });
+});
+
+it('sends QQ private notifications as Markdown for legacy Webhook channels', async () => {
+  const {id} = channels.saveChannel({...channelInput, config: {app_id: 'legacy-direct-app'}});
+  const fetch = vi.fn().mockResolvedValueOnce(Response.json({access_token: 'rest-token'})).mockResolvedValueOnce(Response.json({id: 'qq-notice'}));
+  vi.stubGlobal('fetch', fetch);
+
+  const notice = '# 任务完成\n\n- **运行成功**';
+  await expect(channels.deliverMessage(channels.getChannel(id)!, 'fixture-openid', 'fixture-openid', notice, {}, 'notice-id')).resolves.toBe(notice);
+  expect(fetch).toHaveBeenLastCalledWith('https://api.sgroup.qq.com/v2/users/fixture-openid/messages', expect.any(Object));
+  expect(JSON.parse(fetch.mock.lastCall![1].body)).toEqual({msg_type: 2, markdown: {content: notice}});
 });
 
 it('keeps old webhook channels intact, protects mode changes, and stops sockets when switching back', async () => {

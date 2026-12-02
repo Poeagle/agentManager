@@ -361,7 +361,7 @@ export async function deliverMessage(channel: Channel, chatId: string, externalU
     const group = replyContext.kind === 'group';
     url = `https://api.sgroup.qq.com/v2/${group ? 'groups' : 'users'}/${encodeURIComponent(chatId)}/messages`;
     const age = Date.now() - Number(replyContext.received_at || 0);
-    payload = { content: text, msg_type: 0 };
+    payload = { msg_type: 2, markdown: { content: text } };
     if (replyContext.msg_id && age >= 0 && age < (group ? 5 : 60) * 60_000) {
       payload.msg_id = replyContext.msg_id;
       payload.msg_seq = parseInt(createHash('sha256').update(deliveryId).digest('hex').slice(0, 7), 16) + 1;
