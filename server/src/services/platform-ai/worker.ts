@@ -36,6 +36,12 @@ import {getBotTransport} from './channel-runtime.js';
 
 const OBSERVATION_FALLBACK_MS = 5 * 60 * 1000;
 
+function completionBindingChanged(completion: CompletionNotice | undefined): boolean {
+  if (!completion) return false;
+  const session = getSession(completion.session_id);
+  return !session || nativeConversationId(session) !== completion.native_id;
+}
+
 const assessmentSchema = z.object({
   status: z.enum(['running', 'blocked', 'reported_complete', 'failed', 'uncertain']),
   summary: z.string().min(1).max(1500), evidence: z.string().max(3000),
@@ -247,7 +253,15 @@ export class PlatformAiWorker {
         const conversation = getConversation(message.conversation_id);
         if (!conversation) continue;
         this.channelInputs.add(message.id);
-        this.launch(submitChannelIngress(this.app, conversation, message, this.abort.signal),
+        this.launch(submitChannelIngress(this.app, conversation, message, this.abort.signal, reportId => {
+          const item = getDb().prepare("SELECT * FROM platform_ai_outbox WHERE id=? AND conversation_id=? AND status IN ('pending','sending')")
+            .get(reportId, conversation.id) as {dedupe_key:string;reply_context:string}|undefined;
+          if (!item) throw new ChannelError('项目汇报已结束或不可访问', 409, true);
+          this.deliveryDestination(item);
+          const completion = JSON.parse(item.reply_context).completion as CompletionNotice|undefined;
+          if (item.dedupe_key.startsWith('project-notice:') && completionBindingChanged(completion))
+            throw new ChannelError('结果所属对话已变更', 409, true);
+        }),
           () => {this.channelInputs.delete(message.id);this.wakeInteractive();});
       }
     });
@@ -727,12 +741,7 @@ failed 的 evidence 可来自 output 或 native_final_answer。普通输入框�
         cancel('本轮来源为子 Agent');return;
       }
       const isProjectNotice=noticeType==='project-notice';
-      const completionBindingChanged=()=>{
-        if(!isProjectNotice||!completion)return false;
-        const current=getSession(completion.session_id);
-        return !current||nativeConversationId(current)!==completion.native_id;
-      };
-      if(completionBindingChanged()){cancel('结果所属对话已变更');return;}
+      if(isProjectNotice && completionBindingChanged(completion)){cancel('结果所属对话已变更');return;}
       let destination=this.deliveryDestination(item);
       let personalId=Number.isSafeInteger(metadata.personal_notification_id)?metadata.personal_notification_id as number:null;
       const structuredNotice=isProjectNotice&&projectEvent==='structured'&&projectNoticeId===String(personalId);
@@ -754,7 +763,7 @@ failed 的 evidence 可来自 output 或 native_final_answer。普通输入框�
       const evaluatesReport = !metadata.outbound_image && (isProjectNotice || isHandoffResult || !!task) && nativeChannelConversation(destination.conversation);
       let resultReadOnWeb = false;
       const skipNotice=()=>{
-        if(completionBindingChanged()){cancel('结果所属对话已变更');return true;}
+        if(isProjectNotice && completionBindingChanged(completion)){cancel('结果所属对话已变更');return true;}
         if(!personalId)return false;
         const notice=getDb().prepare('SELECT kind,read_at,dismissed_at,state,message_id,native_id FROM notifications WHERE id=? AND user_id=?')
           .get(personalId,destination.conversation.user_id) as Pick<Notification,'kind'|'read_at'|'dismissed_at'|'state'|'message_id'|'native_id'>|undefined;

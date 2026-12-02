@@ -16,7 +16,10 @@ import { agentRoutes } from '../src/routes/agent.js';
 import { skillsRoutes } from '../src/routes/skills.js';
 import { agentDocsRoutes } from '../src/routes/agent-docs.js';
 import { getAgent } from '../src/services/agents/index.js';
+import { detachManagedAgent } from '../src/services/agents/host.js';
+import { AgentSubmissionError } from '../src/services/agents/submission.js';
 import { agentDocsLaunch } from '../src/services/agent-docs.js';
+import { listTabConversationMemory } from '../src/services/tab-conversation-memory.js';
 import * as manager from '../src/services/session-manager.js';
 import * as reader from '../src/services/conversation-reader.js';
 import { PlatformAiWorker } from '../src/services/platform-ai/worker.js';
@@ -24,8 +27,10 @@ import { reconcileChannelSession, wakeChannelSession } from '../src/services/pla
 import { getConversation, enqueueNotice, trackTask } from '../src/services/platform-ai/store.js';
 import { createTestDatabase } from './helpers/database.js';
 import { displayablePlatformDeveloperContext } from '../src/shared/conversation-context.js';
+import { parseBriefContext } from '../src/shared/conversation-brief.js';
 
 let cleanup: () => void;
+let managedSession: string | undefined;
 let app: FastifyInstance;
 let worker: PlatformAiWorker;
 let userId: string;
@@ -34,6 +39,7 @@ let cookie: string;
 let otherCookie: string;
 beforeEach(async () => {
   ({cleanup} = createTestDatabase());
+  managedSession = undefined;
   userId = createUser({username: 'channels-owner', password: 'test-password', role:'admin'}).id;
   otherUserId = createUser({username: 'other-owner', password: 'test-password', role:'admin'}).id;
   cookie = 'agentmanager_session=' + createSession(userId);
@@ -52,6 +58,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   await worker.stop();
+  if (managedSession) detachManagedAgent(managedSession);
   await app.close();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -353,31 +360,114 @@ describe('persistent channel workspace', () => {
     expect((await app.inject({url:'/api/sessions/'+sessionId+'/conversation',headers:{cookie}})).statusCode).toBe(404);
   });
 
-  it('keeps automatic send rules in force for background report assessment', async () => {
-    const response = await app.inject({url:endpoint+'/channel-tabs',method:'POST',headers:{cookie},payload:{name:'项目经理'}});
-    const {id} = response.json();
+  it.each([
+    {action:'brief', result:'confirmed'},
+    {action:'compact', result:'confirmed'},
+    {action:'new', result:'confirmed'},
+    {action:'brief', result:'unknown submission'},
+    {action:'brief', result:'revoked subscription'},
+  ])('keeps a $action report pending and handles $result when the channel is ready', async ({action,result}) => {
+    const channel = boundChannel();
+    const {conversation_id:id} = incoming(channel, 'receiver', '请核对交付证据');
     vi.spyOn(manager,'spawnSession').mockImplementation(async sessionId => {
       getDb().prepare("UPDATE sessions SET native_session_id='native-protected',status='running' WHERE id=?").run(sessionId);
     });
-    const submit = vi.spyOn(getAgent('codex').input,'submit').mockResolvedValue(true);
-    vi.spyOn(getAgent('codex').telemetry, 'read').mockResolvedValue({
-      usage:{total:{},last:{total_tokens:800},window:1000},observed_at:null,
+    const adapter = getAgent('codex');
+    const submit = vi.spyOn(adapter.input,'submit').mockResolvedValue(true);
+    vi.spyOn(adapter.telemetry, 'read').mockImplementation(async context => ({
+      usage:{total:{},last:{total_tokens:context.nativeId === 'native-protected' ? 800 : 0},window:1000},observed_at:null,
+    }));
+    let state: 'running'|'idle' = 'running';
+    vi.spyOn(adapter.runtime,'read').mockImplementation(async context => ({
+      source:'fixture',session_id:context.nativeId,state,observed_at:new Date().toISOString(),last_activity_at:null,reason:'',
+    }));
+    vi.spyOn(adapter.input,'hasQueuedFollowUp').mockResolvedValue(false);
+    vi.spyOn(adapter.lifecycle,'preflight').mockResolvedValue(null);
+    vi.spyOn(adapter.lifecycle,'bind').mockImplementation(() => {});
+    vi.spyOn(adapter.lifecycle,'release').mockResolvedValue(undefined);
+    vi.spyOn(adapter.lifecycle,'interrupt').mockResolvedValue(undefined);
+    vi.spyOn(adapter.launch,'prepare').mockResolvedValue({nativeId:'native-brief',sessionHost:'managed'});
+    vi.spyOn(adapter.stream,'observe').mockReturnValue(Object.assign(() => {}, {respond:() => {}}));
+    vi.spyOn(adapter.history.file!,'locate').mockResolvedValue(null);
+    const replace = vi.spyOn(adapter.lifecycle,'prepareFresh').mockResolvedValue('native-brief');
+    const read = vi.spyOn(reader,'readConversation').mockResolvedValue({
+      messages:[
+        {id:'prior-input',role:'user',text:'上次核对渠道',timestamp:null},
+        {id:'prior-result',role:'assistant',phase:'final',text:'上次交付证据',timestamp:null},
+      ],metadata:null,cache_drops:[],has_more:false,statistics:[],reset:false,generation:'test',available:true,
     });
     getDb().prepare('INSERT INTO settings(key,value) VALUES(?,?)').run(SEND_GUARD_KEY,JSON.stringify({
-      enabled:true,rules:[{action:'brief',conditions:{operator:'and',conditions:[{type:'context_percent',value:80}]}}],
+      enabled:true,rules:[{action,conditions:{operator:'and',conditions:[{type:'context_percent',value:80}]}}],
     }));
     createProject();
-    const task = trackTask(getConversation(id)!,'s-channel','协调',0,'ref');
-    getDb().prepare("UPDATE platform_ai_tasks SET status='reported_complete' WHERE id=?").run(task.id);
-    enqueueNotice(id,`task:${task.id}:done`,'完整项目结果');
+    const rule = saveProjectNotification(userId,{project_id:'p-channel',recipient_id:'chat:'+id,
+      enabled:true,on_complete:true,on_input:false});
+    const key = `project-notice:${rule.id}:s-channel:complete:${rule.since_ms}:fixture`;
+    enqueueNotice(id,key,'完整项目结果',{completion:completionNotice('s-channel','完整项目结果',null)});
     for (let turn = 0; turn < 3; turn++) {
       worker.tick(); await worker.drain();
     }
     expect(submit).not.toHaveBeenCalled();
-    const {messages} = (await app.inject({url:endpoint+'/conversations/'+id,headers:{cookie}})).json();
-    expect(messages).toEqual([expect.objectContaining({role:'notice',content:'完整项目结果',report:{
-      status:'failed',error:expect.stringContaining('命中发送保护自动规则'),content:'',delivered_content:null,
-    }})]);
+    expect(replace).not.toHaveBeenCalled();
+    const history = async () => {
+      const data = (await app.inject({url:endpoint+'/conversations/'+id,headers:{cookie}})).json();
+      return data.messages.filter((item: {role:string}) => item.role === 'notice');
+    };
+    expect(await history()).toEqual([expect.objectContaining({role:'notice',content:'完整项目结果',report:expect.objectContaining({status:'pending'})})]);
+
+    const sessionId = managedSession = getConversation(id)!.session_id!;
+    state = 'idle';
+    if (result === 'revoked subscription')
+      getDb().prepare('UPDATE platform_ai_project_notifications SET enabled=0 WHERE id=?').run(rule.id);
+    if (result === 'unknown submission') submit.mockRejectedValueOnce(new AgentSubmissionError('缺少原生回执','unknown'));
+    expect(wakeChannelSession(sessionId)).toBe(1);
+    worker.tick(); await worker.drain();
+    if (result === 'revoked subscription') {
+      worker.tick(); await worker.drain();
+      expect(replace).not.toHaveBeenCalled();
+      expect(submit).not.toHaveBeenCalled();
+      expect(await history()).toEqual([expect.objectContaining({report:expect.objectContaining({
+        status:'failed',error:expect.stringContaining('项目通知已停用'),delivered_content:null,
+      })})]);
+      return;
+    }
+    expect(replace).toHaveBeenCalledOnce();
+    expect(submit).toHaveBeenCalledOnce();
+    const [context, input, clientId] = submit.mock.calls[0];
+    expect(context.nativeId).toBe('native-brief');
+    expect(getDb().prepare('SELECT id FROM platform_ai_messages WHERE conversation_id=? AND external_id LIKE ?').all(id,'report:%')).toEqual([{id:clientId}]);
+    const brief = parseBriefContext(input);
+    expect(brief?.context.turns).toMatchObject([{input:'上次核对渠道',conclusion:'上次交付证据'}]);
+    expect(brief?.input).toContain('完整项目结果');
+    expect((await listTabConversationMemory(sessionId,{limit:10})).messages.map(item => item.text)).toEqual(['上次核对渠道','上次交付证据']);
+    if (result === 'unknown submission') {
+      worker.tick(); await worker.drain();
+      expect(submit).toHaveBeenCalledOnce();
+      expect(await history()).toEqual([expect.objectContaining({report:expect.objectContaining({status:'pending'})})]);
+    }
+
+    read.mockResolvedValue({
+      messages:[
+        {id:'report-input',role:'user',client_id:clientId,turn_id:'report-turn',text:input,timestamp:null},
+        {id:'report-output',role:'assistant',phase:'final',turn_id:'report-turn',text:'{"action":"send","content":"已验收"}',timestamp:null},
+      ],metadata:null,cache_drops:[],has_more:false,statistics:[],reset:false,generation:'test',available:true,
+    });
+    wakeChannelSession(sessionId);
+    await reconcileChannelSession(sessionId, Date.now());
+    const delivered = '**研发 | 开发**\n\n已验收';
+    const deliver = vi.fn(async () => delivered);
+    setBotTransport(channel.id, {status:{state:'connected',message:'',updated_at:''}, deliver});
+    try {
+      for (let turn = 0; turn < 2; turn++) {
+        worker.tick(); await worker.drain();
+      }
+      expect(deliver).toHaveBeenCalledExactlyOnceWith('receiver',delivered,{},expect.any(String));
+      expect(submit).toHaveBeenCalledOnce();
+      expect(await history()).toEqual([expect.objectContaining({report:{status:'sent',error:null,content:'已验收',delivered_content:delivered}})]);
+      expect((await app.inject({url:endpoint+'/conversations/'+id,headers:{cookie:otherCookie}})).statusCode).toBe(404);
+    } finally {
+      setBotTransport(channel.id);
+    }
   });
 
   it.each([

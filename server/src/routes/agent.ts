@@ -10,6 +10,7 @@ import {canControlEnvironment,assertEnvironmentUse,canUseSessionEnvironment,watc
 import {AgentQuotaExhaustedError,AgentSubmissionError} from '../services/agents/submission.js';
 import {sendAgentQuota} from '../services/agents/quota-response.js';
 import {withTerminalInput} from '../services/agents/terminal-input.js';
+import {withConversationInput} from '../services/conversation-input-queue.js';
 import {observeAgentConversation} from '../services/agents/host.js';
 import {readModelPreference,saveModelPreference,modelPreferenceSubmittedAt,inPlaceControlUpdate,mergeExecutionSettings} from '../services/agents/model-preferences.js';
 import {agentForSession,agentDescriptors,getAgent} from '../services/agents/index.js';
@@ -78,7 +79,6 @@ const MAX_EXECUTE_TIMEOUT = 120_000;
 const MAX_EXECUTE_QUIESCENCE = 30_000;
 const MAX_AGENT_MESSAGE_BYTES = 128 * 1024;
 const updatingControls = new Set<string>();
-const pendingInputs = new Map<string, Promise<unknown>>();
 
 interface ValidatedExecuteRequest {
   input: string;
@@ -126,7 +126,7 @@ export function validateExecuteRequest(value: unknown): { ok: true; request: Val
 export function getAgentApiContract() {
   return {
     name: 'AgentManager Agent API',
-    version:'3.98.1',
+    version:'3.98.2',
     updatedAt:'2026-12-03',
     scope: 'Supported external automation API for authentication, project discovery and management, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted AgentManager projects, sessions, scheduled tasks, and configured prompt enhancement. This response is the single source of truth used by the dashboard guide and its copyable prompt.',
@@ -1276,11 +1276,10 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
     // Serialize only the brief paste/Enter pair, never the agent's execution.
     // A second caller must not paste its text before the first caller's Enter.
     getTracker(id)?.recordInput();
-    const prior = pendingInputs.get(id) || Promise.resolve();
     let recordInput: ReturnType<typeof beginSessionAction> | undefined;
     let switchedAccount=false;
     let switchedNativeId:string|null=null;
-    const submission = prior.catch(() => {}).then(async () => {
+    const submission = withConversationInput(id, async () => {
       let session=getSession(id);
       if(session?.parent_session_id&&!handoff)throw new AgentSubmissionError(CHILD_AGENT_INPUT_ERROR,'rejected');
       if(typeof expectedEnvironment==='string'&&(!session||(session.agent_environment_id||'native')!==expectedEnvironment))throw Object.assign(Error('标签页已更换账号，请引用最新通知'),{submission:'rejected'});
@@ -1390,7 +1389,6 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
       });
       if(req.body?.source==='conversation'&&session)void agentForSession(session).input.afterTerminalSubmit(sessionAgentContext(session)).catch(()=>{});
     });
-    pendingInputs.set(id,submission);
     try {
       const status=await submission;
       recordInput?.(status==='queued'?'requested':'accepted');
@@ -1403,8 +1401,6 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
       if(error instanceof Error&&(error as Error&{submission?:string}).submission==='rejected')return reply.code(409).send({error:error.message,submission:'rejected',...(error as Error&{send_guard?:unknown}).send_guard?{send_guard:(error as Error&{send_guard?:unknown}).send_guard}:{}});
       req.log.warn({session_id:id,submission:'unknown'},'Agent input dispatched without a confirmed receipt');
       return reply.code(503).send({error:'消息接收结果暂未确认，连接恢复后会自动核对；请勿重复提交',submission:'unknown'});
-    } finally {
-      if (pendingInputs.get(id) === submission) pendingInputs.delete(id);
     }
   });
 

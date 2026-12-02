@@ -5,13 +5,17 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { getDb } from '../../db/index.js';
-import { userCanUseSessionTool } from '../../auth.js';
+import { isAdmin, userCanUseSessionTool } from '../../auth.js';
+import { prepareBriefSend } from '../../shared/conversation-brief.js';
+import { agentForSession } from '../agents/index.js';
 import { rankedChannelCodexAccounts } from '../agents/codex/account-status.js';
 import { saveModelPreference } from '../agents/model-preferences.js';
-import { createSession, getSession, resumeSessionById, spawnSession } from '../session-manager.js';
+import { createSession, getSession, newSessionConversation, resumeSessionById, spawnSession } from '../session-manager.js';
 import { nativeConversationId } from '../session-identity.js';
 import { sessionWorkspacePath } from '../agents/session.js';
 import { readConversation, type ConversationMessage } from '../conversation-reader.js';
+import { withConversationInput } from '../conversation-input-queue.js';
+import { inspectSendGuard, sendGuardPolicy } from '../conversation-send-guard.js';
 import { linkConversationInputs, rememberInputSource } from '../conversation-input-links.js';
 import { tabFileDirectory } from '../tab-storage.js';
 import { messageAttachments, ownedImage, prepareImages } from './attachments.js';
@@ -137,14 +141,83 @@ export function recordChannelSubmission(session: Session, clientId: string, text
   };
 }
 
-export async function submitChannelIngress(app: FastifyInstance, conversation: Conversation, message: InboxMessage, signal: AbortSignal) {
+class ChannelReportRetry extends Error {}
+
+function reportSendGuard(error: unknown, nativeId: string | null) {
+  if (!nativeId || !(error instanceof PlatformApiError) || error.statusCode !== 409 || error.submission !== 'rejected') return;
+  const guard = error.sendGuard;
+  if (guard?.needs_confirmation && guard.native_id === nativeId) return guard;
+}
+
+async function prepareChannelReportBrief(app: FastifyInstance, conversation: Conversation, message: InboxMessage,
+  session: Session, nativeId: string, input: string, signal: AbortSignal, assertReportSource: () => void) {
+  const { user_id: userId } = conversation;
+  const environment = session.agent_environment_id || 'native';
+  const adapter = agentForSession(session);
+  const assertBinding = (expectedNative?: string) => {
+    signal.throwIfAborted();
+    const current = getConversation(conversation.id);
+    if (!current) throw new ChannelError('渠道会话不可访问', 404, true);
+    assertChannelWrite(current, userId);
+    const target = current.session_id === session.id && getSession(session.id);
+    if (!target || (target.agent_environment_id || 'native') !== environment ||
+        agentForSession(target) !== adapter || (expectedNative && nativeConversationId(target) !== expectedNative))
+      throw new ChannelReportRetry('渠道会话已变化，等待重新核对');
+    if (target.created_by_user_id !== userId || !isAdmin(userId) ||
+        !userCanUseSessionTool(userId, target.id, adapter.descriptor.id, 'session', 'write') ||
+        !adapter.descriptor.capabilities.newConversation)
+      throw new ChannelError('当前渠道会话无法由平台自动执行简要压缩，请在网页处理', 409, true);
+    return target;
+  };
+  return withConversationInput(session.id, async () => {
+    const policy = sendGuardPolicy();
+    const target = assertBinding(nativeId);
+    const guard = await inspectSendGuard(target, userId, {input, attachments:[], batch:null}, policy);
+    if (!guard.required_action) return {input, nativeId};
+    if (!guard.can_new) throw new ChannelReportRetry('等待渠道会话空闲后自动简要压缩');
+    const verifySource = async () => {
+      assertBinding(nativeId);
+      assertReportSource();
+      const db = getDb();
+      const claimed = db.prepare("SELECT 1 FROM platform_ai_messages WHERE id=? AND status='processing' AND attempts=?")
+        .get(message.id, message.attempts);
+      const awaitingReply = db.prepare("SELECT 1 FROM platform_ai_messages WHERE conversation_id=? AND status='native_pending' LIMIT 1")
+        .get(conversation.id);
+      if (!claimed || awaitingReply || JSON.stringify(policy) !== JSON.stringify(sendGuardPolicy()))
+        throw new ChannelReportRetry('等待渠道会话的输入完成并重新核对发送规则');
+    };
+    await verifySource();
+    let prepared;
+    try {
+      prepared = await prepareBriefSend(session.id, nativeId, {input}, query => {
+        signal.throwIfAborted();
+        return platformApi(app, userId, 'GET', `/api/sessions/${encodeURIComponent(session.id)}/conversation?${new URLSearchParams(query)}`);
+      }, {allowEmpty:true});
+    } catch (error) {
+      if (error instanceof PlatformApiError && [401, 403].includes(error.statusCode)) throw error;
+      throw new ChannelReportRetry(error instanceof Error ? error.message : '简要历史暂不可用');
+    }
+    const fresh = await newSessionConversation(session.id, undefined, undefined, nativeId, undefined, {preserveHistory:true, verifySource});
+    if (!fresh.ok) throw new ChannelReportRetry(fresh.error || '暂时无法完成简要压缩');
+    const nextNative = nativeConversationId(assertBinding());
+    if (!nextNative || nextNative === nativeId) throw new ChannelReportRetry('简要压缩后的会话身份尚未确认');
+    return {input:prepared.input, nativeId:nextNative};
+  });
+}
+
+export async function submitChannelIngress(app: FastifyInstance, conversation: Conversation, message: InboxMessage,
+  signal: AbortSignal, verifyReport: (reportId: string) => void) {
   try {
+    const {report_id:reportId} = JSON.parse(message.reply_context) as {report_id?:string};
+    const assertReportSource = () => { if (reportId) verifyReport(reportId); };
     assertChannelWrite(conversation, conversation.user_id);
+    assertReportSource();
     await prepareImages(message.id, signal);
-    const session = await ensureChannelSession(conversation, conversation.user_id);
+    let session = await ensureChannelSession(conversation, conversation.user_id);
     if (['completed','failed','cancelled'].includes(session.status)) {
       const result = await resumeSessionById(session.id);
       if (!result.ok) throw new ChannelError(result.error || '渠道会话恢复失败', 409, true);
+      session = getSession(session.id) ?? session;
     }
     const attachments = await Promise.all(messageAttachments(message.id).map(async image => {
       const stored = ownedImage(image.id, conversation.user_id, conversation.id);
@@ -158,28 +231,55 @@ export async function submitChannelIngress(app: FastifyInstance, conversation: C
       return {kind:'image', name, path};
     }));
     signal.throwIfAborted();
-    const path = `/api/sessions/${session.id}/input`;
+    const path = `/api/sessions/${encodeURIComponent(session.id)}/input`;
     const payload = {input:message.content, source:'conversation', client_id:message.id, attachments, after_current_turn:true};
-    await ingress.run(message, async () => {
-      try {
-        await platformApi(app, conversation.user_id, 'POST', path, payload);
-      } catch (error) {
-        const guard = error instanceof PlatformApiError ? error.sendGuard : undefined;
-        // This inbox record was created by the report worker, with no user at the input prompt.
-        // Reuse the route's token for this reminder only, after a confirmed rejection.
-        if (!JSON.parse(message.reply_context).report_id || !(error instanceof PlatformApiError) ||
-            error.statusCode !== 409 || error.submission !== 'rejected' || !guard?.needs_confirmation ||
-            guard.required_action || !guard.token || guard.native_id !== nativeConversationId(session)) throw error;
+    const nativeId = nativeConversationId(session);
+    const submitReport = async (input: string, expectedNative: string) => {
+      const body = {...payload, input, expected_native_id:expectedNative, expected_environment_id:session.agent_environment_id || 'native'};
+      const submit = (token?: string) => {
+        assertChannelWrite(conversation, conversation.user_id);
         signal.throwIfAborted();
-        await platformApi(app, conversation.user_id, 'POST', path, {...payload, guard_token:guard.token});
+        assertReportSource();
+        return platformApi(app, conversation.user_id, 'POST', path, token ? {...body, guard_token:token} : body);
+      };
+      try {
+        await submit();
+      } catch (error) {
+        const guard = reportSendGuard(error, expectedNative);
+        if (!guard?.token || guard.required_action) throw error;
+        await submit(guard.token);
+      }
+    };
+    await ingress.run(message, async () => {
+      if (!reportId || !nativeId) {
+        assertReportSource();
+        await platformApi(app, conversation.user_id, 'POST', path, payload);
+        return;
+      }
+      try {
+        await submitReport(payload.input, nativeId);
+      } catch (error) {
+        if (!reportSendGuard(error, nativeId)?.required_action) throw error;
+        const prepared = await prepareChannelReportBrief(app, conversation, message, session, nativeId, payload.input, signal, assertReportSource);
+        await submitReport(prepared.input, prepared.nativeId);
       }
     });
   } catch (error) {
     if (error instanceof PlatformApiError && error.submission === 'unknown') return;
     const failure = error instanceof Error ? error.message : '渠道原生会话暂不可用';
-    const current = getDb().prepare('SELECT status FROM platform_ai_messages WHERE id=?').get(message.id) as {status:string}|undefined;
-    if (current?.status === 'native_pending') return;
-    if ((signal.aborted || /队列/.test(failure)) && current?.status === 'processing') {
+    const current = getDb().prepare('SELECT status,attempts FROM platform_ai_messages WHERE id=?').get(message.id) as {status:string;attempts:number}|undefined;
+    if (current?.status !== 'processing' || current.attempts !== message.attempts) return;
+    if (error instanceof ChannelReportRetry && !signal.aborted) {
+      const now = Date.now();
+      const delay = Math.min(60_000, 5_000 * 2 ** Math.min(message.attempts - 1, 4));
+      const queued = getDb().prepare(`UPDATE platform_ai_messages SET status='queued',lease_until=0,available_at=?
+        WHERE id=? AND status='processing' AND attempts=? AND unixepoch(created_at)*1000+?>?`)
+        .run(now + delay, message.id, message.attempts, inputDeadline, now);
+      if (queued.changes) return;
+      finishChannelTransport(conversation, message, '自动简要压缩等待超时：' + failure, 'failed');
+      return;
+    }
+    if (signal.aborted || /队列/.test(failure)) {
       getDb().prepare("UPDATE platform_ai_messages SET status='queued',lease_until=0,available_at=? WHERE id=?").run(Date.now() + 1_000, message.id);
       return;
     }
@@ -217,7 +317,8 @@ export function dueChannelSessions(now: number) {
 }
 
 export function wakeChannelSession(sessionId: string) {
-  return getDb().prepare(`UPDATE platform_ai_messages SET available_at=0 WHERE status='native_pending'
+  return getDb().prepare(`UPDATE platform_ai_messages SET available_at=0 WHERE available_at>0
+    AND (status='native_pending' OR status='queued' AND json_extract(reply_context,'$.report_id') IS NOT NULL)
     AND conversation_id=(SELECT id FROM platform_ai_conversations WHERE session_id=?)`).run(sessionId).changes;
 }
 
