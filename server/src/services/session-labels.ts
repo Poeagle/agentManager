@@ -1,5 +1,6 @@
 import {nativeSessionTitle} from './native-session-titles.js';
 import { getDb } from '../db/index.js';
+import { LEGACY_FRESH_SESSION_TASK } from './conversation-session-task.js';
 
 interface LabelledSession {
   id: string; project_id?: string | null; created_by_user_id?: string | null;
@@ -11,6 +12,10 @@ interface TabState {
   hiddenSessionIds?: unknown[];
 }
 const text = (value: unknown) => typeof value === 'string' ? value.trim().slice(0,160) : '';
+function automaticTitle(value: unknown) {
+  const title = text(value);
+  return title === LEGACY_FRESH_SESSION_TASK ? '' : title;
+}
 
 /** Call only after session access has been checked. Cache UI rows per response. */
 export function sessionPresenter(viewerId: string) {
@@ -25,12 +30,13 @@ export function sessionPresenter(viewerId: string) {
     return states.get(key)!;
   };
   return (session: LabelledSession) => {
-    let name = '', isOpen = false;const nativeTitle=nativeSessionTitle(session.id);
+    let name = '', isOpen = false;
+    const nativeTitle = automaticTitle(nativeSessionTitle(session.id));
     if (session.project_id) {
       for (const userId of [...new Set([viewerId, session.created_by_user_id].filter(Boolean) as string[])]) {
         const state = readState(userId, session.project_id);
         const tab = Array.isArray(state.terminalInstances) ? state.terminalInstances.find(tab => tab?.id === session.id) : undefined;
-        name = text(tab?.customLabel) || text(state.terminalLabels?.[session.id]) || nativeTitle || text(tab?.label);
+        name = text(tab?.customLabel) || text(state.terminalLabels?.[session.id]) || nativeTitle || automaticTitle(tab?.label);
         isOpen = !!tab && !(Array.isArray(state.hiddenSessionIds) && state.hiddenSessionIds.includes(session.id));
         if (name) break;
       }
@@ -40,7 +46,8 @@ export function sessionPresenter(viewerId: string) {
       }
     }
     if (!name&&nativeTitle) name=nativeTitle;
-    if (!name) name = session.task && session.task !== 'Terminal' ? session.task.split('\n')[0].slice(0,100) : session.mode === 'terminal' ? '终端' : '工作会话';
-    return {native_title:nativeTitle,display_name: name, tab_name: name, project_name: session.project_id ? projects.get(session.project_id) || '' : '', is_open_tab: isOpen};
+    const taskTitle = automaticTitle(session.task?.split('\n')[0]).slice(0,100);
+    if (!name) name = taskTitle && taskTitle !== 'Terminal' ? taskTitle : session.mode === 'terminal' ? '终端' : '工作会话';
+    return {native_title:nativeTitle || null,display_name: name, tab_name: name, project_name: session.project_id ? projects.get(session.project_id) || '' : '', is_open_tab: isOpen};
   };
 }

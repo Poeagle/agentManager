@@ -80,6 +80,7 @@ describe('fresh conversation in the same tab',()=>{
    expect(result).toMatchObject({ok:true});
    const current = getSession('new-test')!;
    expect(current).toMatchObject({id:'new-test',project_id:'new-project',codex_session_id:replaces?defaultFresh:native});
+   expect(current.task).toBe(operation === 'new' ? '' : 'Do not submit old task');
    expect(readTabUsageIntervals(sessionAgentContext(current),{})?.rows).toMatchObject([
     {kind:'final',usage:{requests:1,tokens:{total_tokens:110}}},
    ]);

@@ -6,9 +6,9 @@ import {rememberFirstSessionTask} from '../src/services/conversation-session-tas
 let database:ReturnType<typeof createTestDatabase>|undefined;
 afterEach(()=>{database?.cleanup();database=undefined;});
 
-it('names an idle-created session from its first conversation input only',()=>{
+it.each(['', '新会话'])('uses the first real input when the stored task is %j', task=>{
   database=createTestDatabase();
-  getDb().prepare("INSERT INTO sessions(id,task,status,cli_type) VALUES('empty','','running','claude'),('named','Keep this','running','claude')").run();
+  getDb().prepare("INSERT INTO sessions(id,task,status,cli_type) VALUES('empty',?,'running','claude'),('named','Keep this','running','claude')").run(task);
   expect(rememberFirstSessionTask('empty','  介绍一下\n这个项目  ')).toBe('介绍一下 这个项目');
   expect(getDb().prepare('SELECT task FROM sessions WHERE id=?').get('empty')).toEqual({task:'介绍一下 这个项目'});
   expect(rememberFirstSessionTask('empty','后续消息')).toBeNull();

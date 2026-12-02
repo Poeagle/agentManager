@@ -37,7 +37,7 @@ export function activateFreshConversation(sessionId:string,historyId:string,nati
     db.prepare('UPDATE events SET session_id=? WHERE session_id=?').run(historyId,sessionId);
     moveHistoricalLinks(sessionId,historyId);
     db.prepare('UPDATE user_ui_state SET key=? WHERE key=?').run(`session-control:${historyId}`,`session-control:${sessionId}`);
-    db.prepare(`UPDATE sessions SET task='新会话',status='cancelled',pid=NULL,external_socket=NULL,started_at=NULL,
+    db.prepare(`UPDATE sessions SET task='',status='cancelled',pid=NULL,external_socket=NULL,started_at=NULL,
       completed_at=NULL,exit_code=NULL,created_at=strftime('%Y-%m-%d %H:%M:%f','now'),updated_at=datetime('now') WHERE id=?`).run(sessionId);
   })();
 }

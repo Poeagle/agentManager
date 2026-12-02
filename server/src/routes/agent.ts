@@ -1361,7 +1361,8 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
         }
         if(native){
           if(switchedAccount)switchedNativeId=nativeConversationId(session);
-          rememberFirstSessionTask(id,conversationQuestionReply(input)?.text??input);
+          const taskInput = handoff ? input.slice(input.indexOf('\n') + 1) : conversationQuestionReply(input)?.text ?? input;
+          rememberFirstSessionTask(id,taskInput);
           return native==='queued'?'queued':'submitted';
         }
         if(switchedAccount||sessionAgentHost(session)==='managed')

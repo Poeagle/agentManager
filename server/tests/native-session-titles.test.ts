@@ -15,3 +15,15 @@ it('presents generated titles while preserving explicit user labels',async()=>{
 it('supports a Codex API-provider environment without overwriting another engine title',()=>{
  const db=getDb();db.prepare("INSERT INTO sessions(id,task,cli_type,codex_session_id,agent_environment_id) VALUES('api','Terminal','codex','same','provider:api')").run();rememberCodexTitle('same','API generated title','provider:api');expect(nativeSessionTitle('api')).toBe('API generated title');expect(nativeSessionTitle('a')).toBeNull();expect(nativeSessionTitle('b')).toBeNull();
 });
+
+it('uses a neutral fallback for old automatic placeholders and keeps intentional tab names',async()=>{
+ const {sessionPresenter}=await import('../src/services/session-labels.js');
+ rememberCodexTitle('same','新会话','one');
+ expect(sessionPresenter('viewer')({id:'a',task:'新会话',mode:'session'})).toMatchObject({native_title:null,tab_name:'工作会话'});
+ const db=getDb();
+ db.prepare("INSERT INTO users(id,username,password_hash) VALUES('viewer','viewer','fixture')").run();
+ db.prepare("INSERT INTO projects(id,name,path) VALUES('p','P','/fixture')").run();
+ db.prepare('INSERT INTO user_ui_state(user_id,key,value) VALUES(?,?,?)').run('viewer','project:p',
+   JSON.stringify({terminalInstances:[{id:'a',label:'新会话',customLabel:'新会话'}]}));
+ expect(sessionPresenter('viewer')({id:'a',project_id:'p',task:'新会话'}).tab_name).toBe('新会话');
+});

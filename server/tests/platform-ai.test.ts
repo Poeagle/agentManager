@@ -24,6 +24,7 @@ import * as agents from '../src/services/platform-ai/agents.js';
 import { broadcastEphemeral } from '../src/services/event-store.js';
 import { executePlatformTool } from '../src/services/platform-ai/tools.js';
 import { saveProjectNotification } from '../src/services/platform-ai/project-notifications.js';
+import { saveNativeSessionTitle } from '../src/services/native-session-titles.js';
 
 const providerResponse = (message: Record<string, unknown>) => new Response(JSON.stringify({choices: [{message}]}), {status: 200});
 const toolResponse = (name: string, args: unknown, id = 'call-1') => providerResponse({content: null, tool_calls: [{id, type: 'function', function: {name, arguments: JSON.stringify(args)}}]});
@@ -190,6 +191,21 @@ describe('project-wide automatic notifications', () => {
     await checkAndDeliver();
     expect(notices()).toEqual([expect.objectContaining({status:'sent',content:expect.stringContaining('这是操作说明。')})]);
     expect(fetchMock.mock.calls.filter(call=>String(call[0]).startsWith('https://model.example'))).toHaveLength(0);
+  });
+
+  it('uses the saved project tab name when the new conversation still has automatic placeholder titles', async () => {
+    configure(); subscription(); seedSession();
+    getDb().prepare("UPDATE sessions SET task='新会话' WHERE id='session-1'").run();
+    saveNativeSessionTitle('session-1','新会话');
+    getDb().prepare('INSERT INTO user_ui_state(user_id,key,value) VALUES (?,?,?)').run(member,'project:p',
+      JSON.stringify({terminalInstances:[{id:'session-1',label:'交互体验'}]}));
+    nativeMessages = [finalMessage('验收通过')];
+    vi.mocked(channelSession.readOrQueueChannelReport).mockReturnValue({action:'send',content:'验收通过'});
+    const fetchMock = provider();
+    await checkAndDeliver();
+    expect(notices()).toEqual([expect.objectContaining({status:'sent',content:'**Project / 交互体验**\n\n验收通过'})]);
+    const outbound = fetchMock.mock.calls.find(call=>String(call[0]).startsWith('https://notify.example'));
+    expect(JSON.parse(outbound![1].body).content).toBe('**Project / 交互体验**\n\n验收通过');
   });
 
   it('lets the Super Agent send a queued result read on the web before assessment', async () => {
