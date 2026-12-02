@@ -190,7 +190,8 @@ test('Platform AI chats through real platform tools and a signed external gatewa
     await page.getByRole('button',{name:'添加Webhook渠道'}).click();
     const connections=page.getByRole('dialog',{name:'添加Webhook渠道'});
     await connections.getByLabel('渠道名称',{exact:true}).fill('E2E 外部网关');
-    await expect(connections.getByRole('combobox',{name:'渠道类型'})).toHaveValue('webhook');
+    await expect(connections.getByText('通用 Webhook / 外部网关',{exact:true})).toBeVisible();
+    await expect(connections.getByRole('combobox',{name:'渠道类型'})).toHaveCount(0);
     await connections.getByLabel('回复接收地址',{exact:true}).fill(provider+'/delivery');
     const secret='e2e-gateway-signing-secret-'.repeat(2);
     await connections.getByLabel('HMAC 签名密钥（至少 32 字符）',{exact:true}).fill(secret);
@@ -229,6 +230,39 @@ test('Platform AI chats through real platform tools and a signed external gatewa
     await new Promise<void>(resolveClose=>server.close(()=>resolveClose()));
     await engine.close();
   }
+});
+
+test('Channels guides QQ robot setup and shows its saved callback on a narrow screen', async ({page}) => {
+  const auth = await (await page.request.get('/api/auth/status')).json();
+  expect((await page.request.post(auth.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
+    data: {username:'e2e-admin', password:'test-password'},
+  })).ok()).toBeTruthy();
+  await page.goto('/');
+  await page.getByRole('button',{name:'Channels',exact:true}).click();
+  await page.getByRole('button',{name:'添加渠道目录'}).click();
+  const directory = page.getByRole('dialog',{name:'添加渠道目录'});
+  await directory.getByRole('combobox',{name:'渠道目录'}).selectOption('qq');
+  await directory.getByRole('button',{name:'添加目录'}).click();
+  await page.getByRole('button',{name:'添加QQ渠道'}).click();
+  await page.setViewportSize({width:390,height:720});
+  const add = page.getByRole('dialog',{name:'添加QQ渠道'});
+  await expect(add.getByText('QQ 官方机器人',{exact:true})).toBeVisible();
+  await expect(add.getByRole('combobox',{name:'渠道类型'})).toHaveCount(0);
+  await expect(add.getByRole('link',{name:'QQ 机器人管理后台'})).toBeVisible();
+  await add.getByLabel('渠道名称').fill('E2E QQ 机器人');
+  await add.getByLabel('App ID').fill('fixture-qq-app');
+  await add.getByLabel('App Secret').fill('fixture-qq-secret');
+  await add.getByLabel('启用此渠道').check();
+  await add.getByRole('button',{name:'保存渠道'}).click();
+  await expect(add).toHaveCount(0);
+  await page.setViewportSize({width:1280,height:720});
+  await page.getByRole('button',{name:'机器人设置：E2E QQ 机器人'}).click();
+  await page.setViewportSize({width:390,height:720});
+  const settings = page.getByRole('dialog',{name:'机器人设置'});
+  await expect(settings.getByText('Webhook 回调路径',{exact:true})).toBeVisible();
+  await expect(settings.getByText(/^\/api\/platform-ai\/callbacks\//)).toBeVisible();
+  await expect(settings.getByText(/C2C_MESSAGE_CREATE.*GROUP_AT_MESSAGE_CREATE/)).toBeVisible();
+  expect(await settings.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
 });
 
 test('Native Channels displays persisted channel images through the authenticated attachment endpoint', async ({page}, testInfo) => {

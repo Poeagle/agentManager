@@ -111,14 +111,23 @@ function ChannelForm({channel, kinds, canRevealStored, onSaved}: {
             onChange={event => setValue({...value, name: event.target.value})} />
           <span id={helpId + '-name'} className="mt-1 block text-xs" style={muted}>显示在侧栏。创建后双击名称即可修改显示名。</span>
         </label>}
-        <label className="min-w-0 text-sm">渠道类型
-          <select aria-label="渠道类型" aria-describedby={helpId + '-kind'} disabled={!!channel || kinds.length === 1} className={fieldClass + ' mt-2'} style={fieldStyle} value={value.kind}
-            onChange={event => setValue({...value, kind: event.target.value as ChannelKind, config: {}, secrets: {}})}>
-            {(channel ? [channel.kind] : kinds).map(kind => <option key={kind} value={kind}>{channelFields[kind].name}</option>)}
-          </select>
-        </label>
+        {!channel && kinds.length > 1
+          ? <label className="min-w-0 text-sm">渠道类型
+            <select aria-describedby={helpId + '-kind'} className={fieldClass + ' mt-2'} style={fieldStyle} value={value.kind}
+              onChange={event => setValue({...value, kind: event.target.value as ChannelKind, config: {}, secrets: {}})}>
+              {kinds.map(kind => <option key={kind} value={kind}>{channelFields[kind].name}</option>)}
+            </select>
+          </label>
+          : <div className="min-w-0 text-sm">
+            <p>渠道类型</p>
+            <p className="mt-2 py-2">{fields.name}</p>
+          </div>}
       </div>
       <p id={helpId + '-kind'} className="text-xs leading-5" style={muted}>{fields.hint}</p>
+      {!channel && value.kind === 'qq' && <p className="text-xs leading-5" style={muted}>
+        在 <a className="underline" href="https://q.qq.com/qqbot/" target="_blank" rel="noreferrer">QQ 机器人管理后台</a>创建机器人并获取 App ID 和 App Secret。
+        填写凭据并启用渠道。保存后，在机器人设置中查看 Webhook 回调路径，并用公网 HTTPS 地址配置 QQ 事件订阅。
+      </p>}
       <div className="grid gap-3 sm:grid-cols-2">
         {fields.config.map(([key, label]) => <label key={key} className="min-w-0 text-sm">{label}
           <input required={value.enabled} aria-label={label} aria-describedby={key === 'bot_id' ? helpId + '-bot-id' : undefined}
@@ -225,7 +234,14 @@ function ChannelConnectionStatus({channel, refresh}: {channel: AiChannel; refres
           return '已开始重新连接';
         })}>重新连接</button>}
     </div>
-    {channel.callback_path && <p className="break-all text-xs" style={muted}>{channel.callback_path}</p>}
+    {channel.callback_path && <div className="space-y-1 text-xs leading-5" style={muted}>
+      <p>Webhook 回调路径</p>
+      <code className="block break-all">{channel.callback_path}</code>
+      {channel.kind === 'qq' && <p>
+        将公网 HTTPS 地址与此路径拼接，填入 QQ 的事件订阅与回调。订阅单聊消息（C2C_MESSAGE_CREATE）或群内 @ 消息（GROUP_AT_MESSAGE_CREATE）。
+        在 QQ 发一条测试消息后，从机器人旁的「＋」选择最近发消息的用户并绑定平台账号。
+      </p>}
+    </div>}
     {error && <p role="alert" className="text-sm text-red-500">{error}</p>}
     {notice && <p role="status" className="text-sm">{notice}</p>}
   </section>;

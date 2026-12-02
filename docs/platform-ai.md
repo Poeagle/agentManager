@@ -87,6 +87,13 @@ flowchart LR
 
 微信指公众号入口，不是个人微信账号。QQ 主动消息、公众号客服消息均受各自平台账号权限、额度和互动时限约束。失败保留在“通知记录”，自动退避重试，达到次数上限后标记失败。长文本在原渠道精简，完整内容保留在平台对话中。
 
+### 接入 QQ 官方机器人
+
+1. 在 [QQ 机器人管理后台](https://q.qq.com/qqbot/) 创建机器人，从开发设置复制 App ID 和 App Secret。机器人未上线时，先配置沙箱成员。按 QQ 管理后台的要求，将 AgentManager 服务器的公网出口 IP 加入白名单。参见 [QQ 官方接入示例](https://github.com/tencent-connect/botgo#一quick-start)。
+2. 在 AgentManager 的「Channels → QQ → ＋」填写渠道名称、App ID 和 App Secret，勾选「启用此渠道」并保存。重新打开机器人旁的齿轮，找到「Webhook 回调路径」。
+3. 在 QQ 的「事件订阅与回调」填写 `https://你的公网域名` 加上完整回调路径，并订阅单聊 `C2C_MESSAGE_CREATE` 或群内 @ `GROUP_AT_MESSAGE_CREATE`。公网 HTTPS 入口需要将此路径转发到 AgentManager，内网 IP 无法直接供 QQ 回调。参见 [QQ 官方事件订阅文档](https://bot.q.qq.com/wiki/develop/api-v2/dev-prepare/interface-framework/event-emit.html#回调地址及事件监听配置)。
+4. 在 QQ 向机器人发一条文字。在 AgentManager 点击机器人旁的「＋」，从「最近发消息的用户」选中对应 OpenID，绑定平台用户，然后再发一条文字确认收到回复。机器人设置里的「测试连接」用于核对凭据，实际收发以这次对话为准。
+
 企业微信智能机器人支持图片消息、图文混排和文字引用的图片：消息先持久保存，临时图片立即下载解密并保存，网页可查看缩略图和原图。每条最多 4 张，每张最多 8 MB，支持 PNG/JPEG/GIF/WebP。图片读取接口校验登录和对话所有者；临时媒体地址与解密密钥不返回前端或发给模型，接收完成后移除。
 
 企微图片走普通原生会话的附件输入。图片下载、验证或提交失败时，平台保留接收记录并显示失败原因。引用图片和文字同时提交到原任务标签页。

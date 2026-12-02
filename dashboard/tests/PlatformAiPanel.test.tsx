@@ -245,6 +245,28 @@ describe('platform AI user flows', () => {
     await screen.findByText('接口返回的模型列表为空，可手动填写模型名称。');
     expect(screen.getByLabelText('模型 API 地址')).toBeEnabled();
   });
+  it('shows the sole QQ channel type as text and explains setup before saving', async () => {
+    const directory = CHANNEL_DIRECTORIES.find(item => item.id === 'qq')!;
+    const channel = {id:'qq-1', name:'测试 QQ', kind:'qq' as const, enabled:1, config:{app_id:'fixture-app'},
+      secret_fields_configured:['app_secret'], callback_path:'/api/platform-ai/callbacks/qq-1'};
+    const onCreated = vi.fn();
+    vi.mocked(platformAiApi.saveChannel).mockResolvedValueOnce({channel});
+    render(<QueryClientProvider client={client}>
+      <ChannelConnections kinds={directory.kinds} userId="u1" onCreated={onCreated} />
+    </QueryClientProvider>);
+    expect(screen.getByText('QQ 官方机器人', {exact:true})).toBeVisible();
+    expect(screen.queryByRole('combobox', {name:'渠道类型'})).not.toBeInTheDocument();
+    expect(screen.getByRole('link', {name:'QQ 机器人管理后台'})).toHaveAttribute('href', 'https://q.qq.com/qqbot/');
+    expect(screen.getByText(/保存后，在机器人设置中查看 Webhook 回调路径/)).toBeVisible();
+    fireEvent.change(screen.getByLabelText('渠道名称'), {target:{value:channel.name}});
+    fireEvent.change(screen.getByLabelText('App ID'), {target:{value:'fixture-app'}});
+    fireEvent.change(screen.getByLabelText('App Secret'), {target:{value:'fixture-secret'}});
+    fireEvent.click(screen.getByLabelText('启用此渠道'));
+    fireEvent.click(screen.getByRole('button', {name:'保存渠道'}));
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith(channel.id));
+    expect(platformAiApi.saveChannel).toHaveBeenCalledWith({name:channel.name, kind:'qq', enabled:true,
+      config:{app_id:'fixture-app'}, secrets:{app_secret:'fixture-secret'}}, undefined);
+  });
   it('creates a channel and binds its external identity to a selected platform user', async () => {
     const channel={id:'channel-1',name:'团队企业微信',kind:'wecom' as const,enabled:0,config:{},secret_fields_configured:[],callback_path:'/api/platform-ai/callbacks/channel-1'};
     vi.mocked(platformAiApi.saveChannel).mockImplementation(async () => {
@@ -275,7 +297,8 @@ describe('platform AI user flows', () => {
     fireEvent.click(screen.getByRole('button', {name: '重新连接'}));
     await waitFor(() => expect(platformAiApi.reconnectChannel).toHaveBeenCalledWith('bot-1'));
     expect(screen.queryByLabelText('渠道连接')).not.toBeInTheDocument();
-    expect(screen.getByLabelText('渠道类型')).toHaveValue('wecom_bot');
+    expect(screen.getByText('企业微信智能机器人（长连接）', {exact:true})).toBeVisible();
+    expect(screen.queryByRole('combobox', {name:'渠道类型'})).not.toBeInTheDocument();
     expect(screen.getByLabelText('Bot ID')).toHaveValue('wx-bot');
     expect(screen.getByLabelText('Bot Secret')).toHaveAttribute('type', 'password');
     expect(platformAiApi.revealBotSecret).not.toHaveBeenCalled();
