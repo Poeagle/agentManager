@@ -1,6 +1,8 @@
 import {expect,it} from 'vitest';
 import {DEFAULT_SEND_GUARD,evaluateSendGuard,validateSendGuard} from '../src/services/send-guard-policy.js';
-const evaluate=(context_percent:number|null,idle_minutes:number|null)=>evaluateSendGuard(DEFAULT_SEND_GUARD.conditions,{context_percent,idle_minutes,context_tokens:null});
+import {normalizeSendGuardPolicy} from '../src/shared/send-guard.js';
+const defaultCondition=normalizeSendGuardPolicy(DEFAULT_SEND_GUARD).rules[0].conditions;
+const evaluate=(context_percent:number|null,idle_minutes:number|null)=>evaluateSendGuard(defaultCondition,{context_percent,idle_minutes,context_tokens:null});
 it.each([
  [80,0], [30,30], [50,20], [60,10], [20,60],
 ])('matches when occupancy %s and idle %s reach a default branch', (percent,minutes)=>{
@@ -20,14 +22,11 @@ it('validates bounded groups and numeric limits',()=>{
  let group:any={operator:'and',conditions:[{type:'idle_minutes',value:1}]};for(let i=0;i<4;i++)group={operator:'or',conditions:[group]};expect(()=>validateSendGuard({enabled:true,conditions:group})).toThrow();
 });
 
-it('validates automatic targets and treats unavailable quota as unknown',()=>{
+it('validates saved quota rules and drops them from the effective policy',()=>{
  const conditions={operator:'and' as const,conditions:[{type:'account_remaining_percent' as const,value:0}]};
- const values={context_percent:80,context_tokens:800,idle_minutes:10};
- expect(evaluateSendGuard(conditions,values)).toBeNull();
- expect(evaluateSendGuard(conditions,{...values,account_remaining_percent:0.4})).toBe(false);
- expect(evaluateSendGuard(conditions,{...values,account_remaining_percent:0})).toBe(true);
- const rule={action:'brief',target:'available_account',conditions};
+ const rule={action:'brief',target:'available_account',conditions} as const;
  expect(()=>validateSendGuard({...DEFAULT_SEND_GUARD,automatic_rules:[rule]})).not.toThrow();
+ expect(normalizeSendGuardPolicy({...DEFAULT_SEND_GUARD,automatic_rules:[rule]}).rules.map(rule=>rule.action)).toEqual(['remind']);
  for(const invalid of [{...rule,action:'compact'},{...rule,action:'constructor'},{...rule,target:'arbitrary'},{...rule,conditions:{...conditions,conditions:[{type:'account_remaining_percent',value:-1}]}}]){
   expect(()=>validateSendGuard({...DEFAULT_SEND_GUARD,automatic_rules:[invalid]})).toThrow();
  }

@@ -370,7 +370,7 @@ async function prepareGuardedHandoff(app: Parameters<typeof platformApi>[0], inp
   }
 
   const check = await inspectSendGuard(assertTarget(input.native), input.userId, { input: input.text, attachments: [], batch: null }, policy);
-  if (!check.needs_confirmation || !check.can_new || check.switch_account || JSON.stringify(policy) !== JSON.stringify(sendGuardPolicy()))
+  if (!check.needs_confirmation || !check.can_new || JSON.stringify(policy) !== JSON.stringify(sendGuardPolicy()))
     throw rejectHandoff('发送保护规则或会话状态已变化，消息尚未发送');
   assertTarget(input.native);
   assertNoOtherTasks();
@@ -399,7 +399,6 @@ async function submitHandoff(app: Parameters<typeof platformApi>[0], input: Hand
       const guard = error instanceof PlatformApiError ? error.sendGuard : undefined;
       if (!(error instanceof PlatformApiError) || error.statusCode !== 409 || error.submission !== 'rejected'
         || guard?.native_id !== input.native || !guard.needs_confirmation) throw error;
-      if (guard.switch_account) throw rejectHandoff('目标账号额度已用尽，消息尚未发送');
       if (!guard.can_new) throw rejectHandoff('目标会话当前无法简要压缩，请核对会话状态和权限，消息尚未发送');
       const prepared = await prepareGuardedHandoff(app, input, scope);
       guardAction = 'brief';

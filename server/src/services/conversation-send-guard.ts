@@ -34,7 +34,7 @@ export function guardToken(session:AgentSession,userId:string,payload:unknown,no
 export function validGuardToken(token:unknown,session:AgentSession,userId:string,payload:unknown,now=Date.now(),policy=sendGuardPolicy()){
  if(typeof token!=='string'||token.length>1000)return false;try{const parts=token.split('.');if(parts.length!==2)return false;const [body,signature]=parts;const actual=Buffer.from(signature||'','base64url'),expected=createHmac('sha256',secret).update(body).digest();if(actual.length!==expected.length||!timingSafeEqual(actual,expected))return false;const data=JSON.parse(Buffer.from(body,'base64url').toString());return Number.isFinite(data.expires)&&data.expires>now&&data.expires<=now+TTL&&data.scope===scope(session,userId,payload,policy);}catch{return false;}
 }
-/** Read neutral telemetry, runtime and cached quota without changing the session. */
+/** Read neutral telemetry and runtime without changing the session. */
 export async function inspectSendGuard(session:AgentSession,userId:string,payload:unknown,policy=sendGuardPolicy()){
  const adapter=agentForSession(session),context=sessionAgentContext(session,{actorUserId:userId});
  const now=Date.now();let usage:Awaited<ReturnType<typeof adapter.telemetry.read>>|null=null,runtime:Awaited<ReturnType<typeof adapter.runtime.read>>|null=null;
@@ -47,27 +47,12 @@ export async function inspectSendGuard(session:AgentSession,userId:string,payloa
  const applicable=policy.enabled?policy.rules.filter(rule=>appliesToProvider(rule,provider)):[];
  const reminders=policy.reminder_enabled===false?[]:applicable.filter(rule=>rule.action==='remind');
  const automatic=applicable.filter((rule):rule is SendGuardRule&{action:SendGuardAction}=>rule.action!=='remind');
- let accountRemaining:number|null=null;
- try{if(policy.enabled)accountRemaining=finite(adapter.quota.accountRemaining?.(context));}catch{/* No confirmed quota snapshot. */}
- const values={context_percent:percent,context_tokens:tokens,idle_minutes:runtime&&['running','waiting_for_input'].includes(runtime.state)?0:idleMinutes,account_remaining_percent:accountRemaining};
+ const values={context_percent:percent,context_tokens:tokens,idle_minutes:runtime&&['running','waiting_for_input'].includes(runtime.state)?0:idleMinutes};
  const rule=automatic.find(rule=>evaluateSendGuard(rule.conditions,values)===true);
- const switchAccount=accountRemaining===0;
- const requiredAction:SendGuardAction|null=switchAccount
-  ? (runtime?.state==='ready'?'new':'brief')
-  : rule?.action??null;
+ const requiredAction=rule?.action??null;
  const matched=requiredAction?true:evaluateSendGuard({operator:'or',conditions:reminders.map(rule=>rule.conditions)},values);
  const canTransform=isAdmin(userId)&&session.created_by_user_id===userId;
  const canNew=canTransform&&canReplaceAgentConversation(runtime)&&!!adapter.descriptor.capabilities.newConversation;
- let targetAccount:{id:string;label:string}|null=null;
- try{
-  if(switchAccount&&canNew&&adapter.lifecycle.prepareFreshInEnvironment){
-   targetAccount=adapter.quota.alternateAccount?.(context)??null;
-   if(!targetAccount&&adapter.quota.refreshHandoffQuota){
-    await adapter.quota.refreshHandoffQuota(context);
-    targetAccount=adapter.quota.alternateAccount?.(context)??null;
-   }
-  }
- }catch{/* No authorized candidate with confirmed quota. */}
  const inputTokens=finite(usage?.usage?.last.input_tokens);
  const cachedTokens=finite(usage?.usage?.last.cached_input_tokens);
  const cacheMissEstimate=matched===true&&!requiredAction&&inputTokens!==null&&Number.isSafeInteger(inputTokens)
@@ -77,9 +62,6 @@ export async function inspectSendGuard(session:AgentSession,userId:string,payloa
  return {
   needs_confirmation:matched===true,
   required_action:requiredAction,
-  switch_account:switchAccount,
-  target_account:targetAccount,
-  account_remaining_percent:accountRemaining,
   cache_miss_estimate:cacheMissEstimate,
   matched,enabled:policy.enabled,
   context_tokens:tokens,context_window:window,context_percent:percent,
@@ -101,14 +83,7 @@ export async function checkSendGuardSubmission(session:AgentSession,userId:strin
   if(!queued||!policy.enabled)return null;
   const adapter=agentForSession(session),provider=sessionProviderKey(session,adapter);
   const hasAutomaticRule=policy.rules.some(rule=>rule.action!=='remind'&&appliesToProvider(rule,provider));
-  if(!hasAutomaticRule){
-   // The adapter reads a synchronous account snapshot. Only confirmed
-   // exhaustion can require native telemetry after a reminder was acknowledged.
-   let exhausted=false;
-   try{exhausted=adapter.quota.accountRemaining?.(sessionAgentContext(session,{actorUserId:userId}))===0;}
-   catch{/* No confirmed quota sample. */}
-   if(!exhausted)return null;
-  }
+  if(!hasAutomaticRule)return null;
  }
  const check=await inspectSendGuard(session,userId,payload,policy);
  const policyChanged=JSON.stringify(policy)!==JSON.stringify(sendGuardPolicy());

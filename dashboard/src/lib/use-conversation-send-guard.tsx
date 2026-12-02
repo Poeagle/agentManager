@@ -36,17 +36,14 @@ export function useConversationSendGuard(sessionId:string,active:boolean,compact
      p.automatic=check.required_action;
      p.action=check.required_action;
      p.phase='choice';
-     const canRun=check.switch_account?check.can_new:p.automatic==='compact'?check.can_compact:check.can_new&&!!onNew;
-     const missingAccount=check.switch_account&&!check.target_account;
-     if(!canRun||!check.native_id||missingAccount){
+     const canRun=p.automatic==='compact'?check.can_compact:check.can_new&&!!onNew;
+     if(!canRun||!check.native_id){
       p.phase='unknown';
-      const reason=canRun&&missingAccount?'当前账号额度已用尽，且没有可确认有剩余额度的其他账号':'当前会话暂不能执行该操作';
-      p.error=`自动${SEND_GUARD_ACTION_LABELS[p.automatic]}未执行，${reason}，草稿已保留。`;
+      p.error=`自动${SEND_GUARD_ACTION_LABELS[p.automatic]}未执行，当前会话暂不能执行该操作，草稿已保留。`;
       publish(p);
       return;
      }
-     if(check.switch_account)finish(p,undefined);
-     else void choose(p.automatic);
+     void choose(p.automatic);
      return;
     }
     // Disabled send protection does not collect runtime; the new-session
@@ -127,14 +124,13 @@ export function useConversationSendGuard(sessionId:string,active:boolean,compact
  const notice=view?.action&&check&&!showDialog?<div className="session-chat-guard-status" role={view.error?'alert':'status'}>
   <span>{view.error||<>
    {view.automatic&&`自动${SEND_GUARD_ACTION_LABELS[view.automatic]} · `}
-   {check.target_account&&`${check.target_account.label} · `}
    {view.action==='brief'?briefStatus:view.action==='new'?newStatus:compactStatus}
   </>}</span>
   <button type="button" onClick={()=>{if(current.current)finish(current.current,null);}}>{view.error?'关闭提示':'取消后续发送'}</button>
  </div>:null;
  const dialog=showDialog?<Dialog title="发送前检查" size="lg" onClose={()=>{if(current.current)finish(current.current,null);}}>
   <p className="text-sm" style={{color:'var(--text-secondary)'}}>{check.matched===null?'部分会话用量或闲置状态无法核实。':check.matched?'当前会话达到平台设置的发送提醒条件。':''}请选择如何发送；草稿会保留到实际提交。</p>
-  <dl className="my-4 grid grid-cols-2 gap-x-6 gap-y-2 text-xs"><dt>当前上下文 / 窗口</dt><dd>{check.context_tokens??'未知'} / {check.context_window??'未知'} Token</dd><dt>窗口占用</dt><dd>{check.context_percent===null?'未知':`${check.context_percent.toFixed(1)}%`}</dd><dt>上轮结束后闲置</dt><dd>{check.idle_minutes===null?'未知':`${Math.floor(check.idle_minutes)} 分钟`}</dd><dt>用量采集时间</dt><dd>{formatDisplayTimestamp(check.observed_at)}</dd>{typeof check.account_remaining_percent==='number'&&<><dt>账号额度剩余</dt><dd>{check.account_remaining_percent}%</dd></>}</dl>
+  <dl className="my-4 grid grid-cols-2 gap-x-6 gap-y-2 text-xs"><dt>当前上下文 / 窗口</dt><dd>{check.context_tokens??'未知'} / {check.context_window??'未知'} Token</dd><dt>窗口占用</dt><dd>{check.context_percent===null?'未知':`${check.context_percent.toFixed(1)}%`}</dd><dt>上轮结束后闲置</dt><dd>{check.idle_minutes===null?'未知':`${Math.floor(check.idle_minutes)} 分钟`}</dd><dt>用量采集时间</dt><dd>{formatDisplayTimestamp(check.observed_at)}</dd></dl>
   {check.needs_confirmation&&<p className="text-sm font-medium" style={{color:'var(--error)'}}>
    {cacheMissWarning(check.cache_miss_estimate)}
   </p>}

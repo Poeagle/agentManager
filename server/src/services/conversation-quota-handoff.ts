@@ -81,11 +81,11 @@ export function matchesQuotaHandoff(session: Session,error: unknown): boolean {
   return agentForSession(session).quota.exhausted?.(sessionAgentContext(session),error)===true;
 }
 
-/** Change only the authenticated tab binding, after the brief and the source
- * checks are ready. The existing lifecycle owns rollback and source history. */
+/** Continue after a definitive subscription error by changing the tab binding.
+ * The existing lifecycle owns rollback and source history. */
 export async function switchExhaustedConversation(
   session: Session,userId: string,payload: BriefPayload,
-  options: {definitiveError?:boolean; failedTurn?:{id:string; clientIds:Array<string|null>}; relatedTurnId?:string; visited?:ReadonlySet<string>; verify?:()=>Promise<void>} = {},
+  options: {failedTurn?:{id:string; clientIds:Array<string|null>}; relatedTurnId?:string; visited?:ReadonlySet<string>; verify?:()=>Promise<void>} = {},
 ) {
   const adapter=agentForSession(session),native=nativeConversationId(session),environment=session.agent_environment_id||'native';
   const context=sessionAgentContext(session,{actorUserId:userId});
@@ -98,14 +98,14 @@ export async function switchExhaustedConversation(
   validateSource();
   const report=startQuotaHandoffProgress(session,userId,native!,options.failedTurn?.id??options.relatedTurnId);
   try{
-    if(options.definitiveError)adapter.quota.observeExhaustion?.(context);
+    adapter.quota.observeExhaustion?.(context);
     if(!adapter.lifecycle.prepareFreshInEnvironment)throw new RetrySuperseded('quota_no_account');
     let target=adapter.quota.alternateAccount?.(context);
     if(!target&&adapter.quota.refreshHandoffQuota){
       await adapter.quota.refreshHandoffQuota(context);
       validateSource();
       await options.verify?.();
-      if(options.definitiveError)adapter.quota.observeExhaustion?.(context);
+      adapter.quota.observeExhaustion?.(context);
       target=adapter.quota.alternateAccount?.(context);
     }
     if(!target||target.id===environment||options.visited?.has(target.id))throw new RetrySuperseded('quota_no_account');
@@ -182,7 +182,7 @@ export async function resumeQuotaFailedTurn(job: ConversationRetry,current:()=>b
   assertFailed(state);
   const visited=new Set([session.agent_environment_id||'native']);
   let next=await switchExhaustedConversation(session,job.user_id,{input:continuation},{
-    definitiveError:true,failedTurn:{id:job.root_turn_id,clientIds:state.turn!.user_client_ids},verify:async()=>assertFailed(await inspect()),
+    failedTurn:{id:job.root_turn_id,clientIds:state.turn!.user_client_ids},verify:async()=>assertFailed(await inspect()),
   });
   while(current()){
     visited.add(next.environmentId);
@@ -194,7 +194,7 @@ export async function resumeQuotaFailedTurn(job: ConversationRetry,current:()=>b
     }catch(error){
       if(!(error instanceof AgentQuotaExhaustedError)||!matchesQuotaHandoff(next.session,error))throw error;
       next=await switchExhaustedConversation(next.session,job.user_id,next.payload,{
-        definitiveError:true,visited,relatedTurnId:job.root_turn_id,verify:async()=>{if(!current())throw new RetrySuperseded('new_input');},
+        visited,relatedTurnId:job.root_turn_id,verify:async()=>{if(!current())throw new RetrySuperseded('new_input');},
       });
     }
   }

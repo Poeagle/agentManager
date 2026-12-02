@@ -37,6 +37,7 @@ import {sessionPlatformTools} from '../src/services/agents/session.js';
 import {AgentQueueOccupiedError} from '../src/services/agents/submission.js';
 import { createTestDatabase } from './helpers/database.js';
 import {parseBriefContext} from '../src/shared/conversation-brief.js';
+import {AgentQuotaExhaustedError} from '../src/services/agents/submission.js';
 import {rememberInputSource} from '../src/services/conversation-input-links.js';
 
 describe('scheduled task API', () => {
@@ -227,7 +228,7 @@ describe('scheduled task API', () => {
     expect(source).toMatchObject({kind:'scheduled',label:'终端巡检'});expect(submit.mock.calls[0][2]).toBe(source.client_id);
   });
 
-  it('moves an exhausted scheduled Codex task to an authorized account after reading history',async()=>{
+  it('moves a scheduled Codex task after native submission rejects it for quota',async()=>{
     const db=getDb(),agent=getAgent('codex'),target='account:backup';
     db.prepare("UPDATE users SET role='admin' WHERE id=?").run(ownerId);
     db.prepare("INSERT INTO agent_environments(id,agent_id,name,kind,enabled,config,allowed_user_ids) VALUES (?,'codex','Backup','account',1,?,?)")
@@ -236,25 +237,31 @@ describe('scheduled task API', () => {
     db.prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,native_session_id,created_by_user_id) VALUES (?,?,'Scheduled','running','session','codex',?,?)")
       .run(source.id,source.project_id,source.native_session_id,ownerId);
     manager.getSession.mockReturnValue(source);
-    vi.spyOn(agent.quota,'accountRemaining').mockReturnValue(0);
-    vi.spyOn(agent.quota,'alternateAccount').mockReturnValue({id:target,label:'Backup'});
-    readHistory.mockResolvedValue({available:true,has_more:false,reset:false,generation:'fixture',
-      messages:[{id:'earlier',role:'user',text:'检查旧版本',timestamp:null}]});
+    vi.spyOn(agent.quota,'exhausted').mockImplementation((_context,error)=>error instanceof AgentQuotaExhaustedError);
+    vi.spyOn(agent.quota,'observeExhaustion').mockImplementation(()=>{});
+    const alternate=vi.spyOn(agent.quota,'alternateAccount').mockReturnValue({id:target,label:'Backup'});
+    const page={available:true,has_more:false,reset:false,generation:'fixture',
+      messages:[{id:'earlier',role:'user',text:'检查旧版本',timestamp:null}]};
+    readHistory.mockResolvedValue(page).mockResolvedValueOnce({...page,messages:[]});
     manager.newSessionConversation.mockImplementation(async(id,_preference,_migration,native,env)=>{
       expect(readHistory).toHaveBeenCalled();
       expect([id,native,env]).toEqual([source.id,source.native_session_id,target]);
       manager.getSession.mockReturnValue({...source,native_session_id:'new-quota',agent_environment_id:env});
       return {ok:true};
     });
-    const submit=vi.spyOn(agent.input,'submit').mockResolvedValue(true);
+    const submit=vi.spyOn(agent.input,'submit').mockResolvedValue(true).mockImplementationOnce(async()=>{
+      expect(alternate).not.toHaveBeenCalled();
+      throw new AgentQuotaExhaustedError();
+    });
     const created=await app.inject({method:'POST',url:'/api/scheduled-tasks',headers:{cookie},payload:{
       project_id:'project-1',name:'配额巡检',prompt:'检查新版本',schedule_kind:'daily',schedule_value:'09:00',
       target_type:'existing',target_session_id:source.id}});
     const response=await app.inject({method:'POST',url:`/api/scheduled-tasks/${created.json().task.id}/run`,headers:{cookie}});
     expect(response.json().run).toMatchObject({status:'success',sessionId:source.id});
-    expect(submit).toHaveBeenCalledOnce();
-    expect(submit.mock.calls[0][0].nativeId).toBe('new-quota');
-    expect(parseBriefContext(submit.mock.calls[0][1])).toMatchObject({input:'检查新版本',context:{turns:[{input:'检查旧版本'}]}});
+    expect(submit).toHaveBeenCalledTimes(2);
+    expect(submit.mock.calls.map(([context])=>context.nativeId)).toEqual(['old-quota','new-quota']);
+    expect(submit.mock.calls[0][2]).toBe(submit.mock.calls[1][2]);
+    expect(parseBriefContext(submit.mock.calls[1][1])).toMatchObject({input:'检查新版本',context:{turns:[{input:'检查旧版本'}]}});
   });
 
   it.each(['codex', 'claude'])('binds a 20-minute task to the %s platform identity', async agent => {

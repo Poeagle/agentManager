@@ -18,7 +18,6 @@ import {readAgentRuntime,sessionAgentHost,sessionAgentContext} from './agents/se
 import {AgentQueueOccupiedError,AgentQuotaExhaustedError,AgentSubmissionError} from './agents/submission.js';
 import {withTerminalInput} from './agents/terminal-input.js';
 import {matchesQuotaHandoff,switchExhaustedConversation} from './conversation-quota-handoff.js';
-import {sendGuardPolicy} from './conversation-send-guard.js';
 import {nativeConversationId} from './session-identity.js';
 
 import {getTracker} from './session-state.js';
@@ -359,22 +358,7 @@ async function sendToExistingSession(task: ScheduledTaskRow, sessionId:string): 
   let prompt=task.prompt;
   const nativeId=nativeConversationId(current);
   let followUp = !!nativeId && await needsScheduledFollowUp(current);
-  let switched=false;
-  const switchAccount=async (definitiveError:boolean)=>{
-    const verify=async()=>{await assertStartConditions(task);assertExecutionWindow(task);};
-    const next=await switchExhaustedConversation(current,task.user_id,{input:prompt},{definitiveError,verify});
-    current=next.session;
-    prompt=next.payload.input;
-    switched=true;
-    await verify();
-  };
-  const quota=agentForSession(current).quota;
-  let exhausted=false;
-  try{exhausted=sendGuardPolicy().enabled&&quota.accountRemaining?.(sessionAgentContext(current))===0;}
-  catch{/* An unavailable background sample is not a quota rejection. */}
-  if(nativeId&&!followUp&&exhausted){
-    await switchAccount(false);
-  }else if(nativeId && !followUp){
+  if(nativeId && !followUp){
     const adapter=agentForSession(current);
     const binding={...current,cli_type:current.cli_type??null,codex_session_id:current.codex_session_id??null,claude_session_id:current.claude_session_id??null,project_path:sessionAgentContext(current).projectPath??null};
     const prepared=await prepareBriefSend(session.id,nativeId,{input:prompt},async({before,limit})=>{
@@ -458,9 +442,12 @@ async function sendToExistingSession(task: ScheduledTaskRow, sessionId:string): 
       let result;
       try{result=await submit();}
       catch(error){
-        if(switched||followUp||!(error instanceof AgentQuotaExhaustedError)||!matchesQuotaHandoff(expected,error))throw error;
-        await switchAccount(true);
-        expected=current;
+        if(followUp||!(error instanceof AgentQuotaExhaustedError)||!matchesQuotaHandoff(expected,error))throw error;
+        const verify=async()=>{await assertStartConditions(task);assertExecutionWindow(task);};
+        const next=await switchExhaustedConversation(expected,task.user_id,{input:prompt},{verify});
+        expected=current=next.session;
+        prompt=next.payload.input;
+        await verify();
         ({context,binding}=await bind());
         result=await submit();
       }

@@ -399,7 +399,7 @@ describe('conversation send transaction', () => {
   ] as const)('handles an automatic %s brief send when history changes (persistent: %s)',async(agent,persistent)=>{
     const guard:SendGuardCheck={
       needs_confirmation:false,required_action:'brief',enabled:true,native_id:'native',can_new:true,can_compact:true,
-      token:null,switch_account:false,target_account:null,account_remaining_percent:null,matched:true,
+      token:null,matched:true,
       context_tokens:null,context_window:null,context_percent:null,idle_minutes:null,last_completed_at:null,observed_at:null,checked_at:'',
     };
     vi.mocked(api.agent.checkSend).mockResolvedValueOnce({...guard,native_id:'fresh',required_action:null,token:'after'});

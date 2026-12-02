@@ -26,7 +26,7 @@ class Socket {
 }
 const source={id:'source',project_id:'p',status:'running',cli_type:'codex',codex_session_id:'source-native',claude_session_id:null} as Session;
 const other={...source,id:'other',codex_session_id:'other-native'};
-const check:SendGuardCheck={needs_confirmation:true,required_action:null,switch_account:false,target_account:null,account_remaining_percent:null,matched:true,enabled:true,context_tokens:800,context_window:1000,context_percent:80,idle_minutes:40,last_completed_at:null,observed_at:null,native_id:'source-native',checked_at:'',can_compact:true,can_new:false,token:'before'};
+const check:SendGuardCheck={needs_confirmation:true,required_action:null,matched:true,enabled:true,context_tokens:800,context_window:1000,context_percent:80,idle_minutes:40,last_completed_at:null,observed_at:null,native_id:'source-native',checked_at:'',can_compact:true,can_new:false,token:'before'};
 const clients:QueryClient[]=[];
 function Harness({onNew}:{onNew?:()=>Promise<string|void>}){
   const [selected,setSelected]=useState('source');

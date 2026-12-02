@@ -15,6 +15,7 @@ import { agentDocsRoutes } from '../src/routes/agent-docs.js';
 import { agentRoutes } from '../src/routes/agent.js';
 import { codexEnvironmentRoutes } from '../src/routes/codex-environments.js';
 import { saveCodexEnvironment } from '../src/services/agents/codex/environments.js';
+import { AgentQuotaExhaustedError } from '../src/services/agents/submission.js';
 import * as environmentTransfer from '../src/services/agents/codex/environment-transfer.js';
 import { sessionRoutes } from '../src/routes/sessions.js';
 import { notificationRoutes } from '../src/routes/notifications.js';
@@ -1682,7 +1683,7 @@ it('keeps the old child conversation when protected dispatch encounters outstand
   expect(manager.getSession(child)?.native_session_id).toBe(native);
 });
 
-it('briefly compacts and switches an exhausted collaboration target without changing the message identity', async()=>{
+it('switches a collaboration target after a definite quota rejection using the same message identity', async()=>{
   const target='dev-two',agent=getAgent('codex'),environment='account:backup',freshId='quota-fresh';
   const db=getDb();
   db.prepare("INSERT INTO agent_environments(id,agent_id,name,kind,enabled,config,allowed_user_ids) VALUES (?,'codex','Backup','account',1,?,?)")
@@ -1690,15 +1691,19 @@ it('briefly compacts and switches an exhausted collaboration target without chan
   db.prepare('INSERT INTO settings(key,value) VALUES(?,?)').run(SEND_GUARD_KEY,JSON.stringify({enabled:true,rules:[]}));
   vi.spyOn(agent.runtime,'read').mockResolvedValue({source:'fixture',session_id:native,state:'idle',
     observed_at:new Date().toISOString(),last_activity_at:null,reason:''});
-  vi.spyOn(agent.quota,'accountRemaining').mockImplementation(context=>context.nativeId===freshId?80:0);
-  vi.spyOn(agent.quota,'alternateAccount').mockReturnValue({id:environment,label:'Backup'});
+  vi.spyOn(agent.quota,'exhausted').mockImplementation((_context,error)=>error instanceof AgentQuotaExhaustedError);
+  vi.spyOn(agent.quota,'observeExhaustion').mockImplementation(()=>{});
+  const alternate=vi.spyOn(agent.quota,'alternateAccount').mockReturnValue({id:environment,label:'Backup'});
   vi.spyOn(history,'readConversation').mockResolvedValue({available:true,generation:'fixture',has_more:false,reset:false,
     statistics:[],metadata:null,cache_drops:[],messages:[{id:'prior',role:'user',text:'核对旧版本',timestamp:null}]});
   const replace=vi.spyOn(manager,'newSessionConversation').mockImplementation(async(id,_model,_replacement,_native,account)=>{
     db.prepare('UPDATE sessions SET native_session_id=?,agent_environment_id=? WHERE id=?').run(freshId,account,id);
     return {ok:true};
   });
-  const submit=vi.spyOn(agent.input,'submit').mockResolvedValue(true);
+  const submit=vi.spyOn(agent.input,'submit').mockResolvedValue(true).mockImplementationOnce(async()=>{
+    expect(alternate).not.toHaveBeenCalled();
+    throw new AgentQuotaExhaustedError();
+  });
   const send=()=>app.inject({method:'POST',url:base+'/messages',headers:header('dev-one'),
     payload:{request_id:'quota-handoff',target_tab_ids:[target],text:'复核新版本'}});
   const result=(await send()).json();
@@ -1706,8 +1711,9 @@ it('briefly compacts and switches an exhausted collaboration target without chan
   expect(receipt).toMatchObject({status:'submitted',guard_action:'brief',message_id:expect.any(String)});
   expect((await send()).json()).toEqual(result);
   expect(replace).toHaveBeenCalledOnce();
-  expect(submit).toHaveBeenCalledOnce();
-  const [context,text,clientId]=submit.mock.calls[0];
+  expect(submit).toHaveBeenCalledTimes(2);
+  expect(submit.mock.calls[0][2]).toBe(receipt.message_id);
+  const [context,text,clientId]=submit.mock.calls[1];
   expect(context.nativeId).toBe(freshId);
   expect(clientId).toBe(receipt.message_id);
   const headerEnd=text.indexOf('\n');
@@ -1715,7 +1721,7 @@ it('briefly compacts and switches an exhausted collaboration target without chan
   expect(parseBriefContext(text.slice(headerEnd+1))).toMatchObject({input:'复核新版本',context:{turns:[{input:'核对旧版本'}]}});
 });
 
-it.each(['busy', 'exhausted', 'unreadable', 'still-matches'])('bounds protected handoff when the target is %s', async situation => {
+it.each(['busy', 'unreadable', 'still-matches'])('bounds protected handoff when the target is %s', async situation => {
   const target = 'dev-two', adapter = getAgent('codex'), freshId = 'guarded-fresh-id';
   getDb().prepare('INSERT INTO settings(key,value) VALUES(?,?)').run(SEND_GUARD_KEY, JSON.stringify({
     enabled: true, rules: [{ action: 'remind', conditions: { operator: 'and', conditions: [{ type: 'context_percent', value: 50 }] } }],
@@ -1727,7 +1733,6 @@ it.each(['busy', 'exhausted', 'unreadable', 'still-matches'])('bounds protected 
     source: 'fixture', session_id: native, state: situation === 'busy' ? 'running' : 'idle',
     observed_at: new Date().toISOString(), last_activity_at: null, reason: '',
   });
-  vi.spyOn(adapter.quota, 'accountRemaining').mockReturnValue(situation === 'exhausted' ? 0 : 100);
   const read = vi.spyOn(history, 'readConversation').mockResolvedValue({
     available: situation !== 'unreadable', generation: 'fixture', has_more: false, reset: false,
     statistics: [], metadata: null, cache_drops: [],

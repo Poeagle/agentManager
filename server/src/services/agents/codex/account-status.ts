@@ -101,10 +101,6 @@ function quotaCapacity(environment: CodexEnvironment, now: number) {
  return {remaining,email};
 }
 
-export function codexAccountRemaining(context: AgentContext): number | null {
- return quotaCapacity(getCodexEnvironment(sessionEnvironmentId(context.session)),Date.now())?.remaining??null;
-}
-
 function allowedHandoffTarget(environment: CodexEnvironment,userId: string) {
  return environment.enabled&&environment.kind!=='provider'&&
    canUseEnvironment('codex',environment.id,userId)&&canControlEnvironment(environment.id,userId);

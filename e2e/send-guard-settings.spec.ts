@@ -58,7 +58,8 @@ test('shows complete rules per row and edits Provider scope in the centered edit
  const add=page.getByRole('dialog',{name:'添加规则'});
  await add.getByLabel('执行动作').selectOption('brief');
  await expect(add.getByRole('checkbox')).toHaveCount(0);
- await add.getByLabel('触发条件 1',{exact:true}).selectOption('account_remaining_percent');
+ await expect(add.getByRole('option',{name:'账号额度剩余 ≤'})).toHaveCount(0);
+ await add.getByLabel('触发条件 1',{exact:true}).selectOption('idle_minutes');
  await add.getByLabel('Provider 范围').selectOption('selected');
  await add.getByLabel('Codex · 备用').check();
  expect(await add.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
@@ -68,19 +69,19 @@ test('shows complete rules per row and edits Provider scope in the centered edit
  await expect(action).toHaveText('简要压缩');
  await action.click();
  const edit=page.getByRole('dialog',{name:'编辑规则 1'});
- await expect(edit.getByLabel('触发条件 1数值')).toHaveValue('0');
+ await expect(edit.getByLabel('触发条件 1数值')).toHaveValue('30');
  await edit.getByLabel('触发条件 1数值').fill('15');
  await page.keyboard.press('Escape');
  await expect(edit).toHaveCount(0);
  await expect(platform).toBeVisible();
- await expect(table.getByRole('row').nth(1)).toContainText('账号额度剩余 ≤ 0%');
+ await expect(table.getByRole('row').nth(1)).toContainText('闲置时间 ≥ 30 分钟');
 
  await page.setViewportSize({width:1280,height:720});
  await platform.getByRole('button',{name:'保存发送保护规则'}).click();
  await expect(platform.getByText('发送保护规则已保存')).toBeVisible();
  const saved=await (await page.request.get('/api/settings')).json();
  const policy=JSON.parse(saved.settings.conversation_send_guard);
- expect(policy.rules[0]).toEqual({action:'brief',provider_ids:['codex:backup'],conditions:{operator:'and',conditions:[{type:'account_remaining_percent',value:0}]}});
+ expect(policy.rules[0]).toEqual({action:'brief',provider_ids:['codex:backup'],conditions:{operator:'and',conditions:[{type:'idle_minutes',value:30}]}});
  expect(policy.rules[1]).toMatchObject({action:'remind',provider_ids:['codex:native','claude:anthropic'],conditions:{operator:'or'}});
  expect(policy.rules[1].conditions.conditions).toHaveLength(5);
  expect(policy.rules[1].conditions.conditions[1]).toEqual({operator:'and',conditions:[{type:'idle_minutes',value:30},{type:'context_percent',value:35}]});

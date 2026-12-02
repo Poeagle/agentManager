@@ -4,7 +4,7 @@ import {getDb} from '../src/db/index.js';
 import * as stream from '../src/services/agents/codex/stream.js';
 import {currentCodexEngine} from '../src/services/agents/codex/engine-context.js';
 import * as accountStatus from '../src/services/agents/codex/account-status.js';
-import {initAccountStatus,collectAccountStatus,cachedAccountStatus,stopAccountStatus,codexAccountRemaining,alternateCodexAccount,codexSubscriptionExhausted} from '../src/services/agents/codex/account-status.js';
+import {initAccountStatus,collectAccountStatus,cachedAccountStatus,stopAccountStatus,alternateCodexAccount,codexSubscriptionExhausted} from '../src/services/agents/codex/account-status.js';
 import type {AgentContext} from '../src/services/agents/types.js';
 import {createUser} from '../src/auth.js';
 vi.mock('../src/services/agents/codex/environments.js',async original=>({...await original<typeof import('../src/services/agents/codex/environments.js')>(),engineForEnvironment:vi.fn(async(id:string)=>({environmentId:id,socket:'/fixture/codex.sock'}))}));
@@ -142,7 +142,6 @@ it('uses the most constrained live window and chooses an enabled, distinct accou
   add('full','full@example.invalid',100,future);
   add('lower','lower@example.invalid',55,future);
   add('backup','backup@example.invalid',25,future);
-  expect(codexAccountRemaining(context)).toBe(0);
   expect(alternateCodexAccount(context)).toEqual({id:'account:backup',label:'backup'});
   expect(read).not.toHaveBeenCalled();
  } finally {vi.unstubAllEnvs();}
@@ -181,13 +180,11 @@ it('only allows handoff between confirmed official subscriptions with live capac
  for(const id of Object.keys(accounts).filter(id=>id!=='account:legacy'))await collectAccountStatus(id);
  const error={codexErrorInfo:'usageLimitExceeded'};
  expect(codexSubscriptionExhausted(context('native'),error)).toBe(true);
- expect(codexAccountRemaining(context('native'))).toBe(0);
  expect(alternateCodexAccount(context('native'))).toBeNull();
  accounts['account:backup'].used=25;
  await collectAccountStatus('account:backup');
  expect(alternateCodexAccount(context('native'))).toEqual({id:'account:backup',label:'account:backup'});
  for(const id of ['account:custom','account:proxy','account:api','account:unknown','account:legacy']){
-  expect(codexAccountRemaining(context(id))).toBeNull();
   expect(codexSubscriptionExhausted(context(id),error)).toBe(false);
   expect(alternateCodexAccount(context(id))).toBeNull();
  }

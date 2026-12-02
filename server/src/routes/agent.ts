@@ -120,7 +120,7 @@ export function validateExecuteRequest(value: unknown): { ok: true; request: Val
 export function getAgentApiContract() {
   return {
     name: 'AgentManager Agent API',
-    version:'3.87.0',
+    version:'3.88.0',
     updatedAt:'2026-12-01',
     scope: 'Supported external automation API for authentication, project discovery and management, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted AgentManager projects, sessions, scheduled tasks, and configured prompt enhancement. This response is the single source of truth used by the dashboard guide and its copyable prompt.',
@@ -443,7 +443,7 @@ export function getAgentApiContract() {
         category: 'Session control',
         method: 'POST',
         path: '/api/sessions/:id/input',
-        description: 'Submit a follow-up immediately, including while busy or another execute request is waiting. Terminal sessions support bracketed paste plus Enter. Managed sessions use the native conversation source. Does not cancel the current operation, reset output, or wait for an agent reply. Tab write access and project write access are required. Direct input to child Agent tabs is rejected with 403; use an authorized Agent Docs handoff. On a confirmed Codex subscription exhaustion, conversation input may be briefly compacted and delivered on an authorized alternate account in the same tab. Successful switches return guard_action=brief and the resulting native_id.',
+        description: 'Submit a follow-up immediately, including while busy or another execute request is waiting. Terminal sessions support bracketed paste plus Enter. Managed sessions use the native conversation source. Does not cancel the current operation, reset output, or wait for an agent reply. Tab write access and project write access are required. Direct input to child Agent tabs is rejected with 403; use an authorized Agent Docs handoff. Conversation input first uses the current account, including at zero displayed quota. If Codex explicitly rejects submission because its subscription quota is exhausted, the platform may deliver the same input with brief history on an authorized alternate account. Successful switches return guard_action=brief and the resulting native_id.',
         request: {
           input: {type:'string',required:true,description:'Text, at most 64 KiB; may be empty when attachments are present.'},
           after_current_turn: {type:'boolean',required:false,description:'Use true with conversation source to dispatch through the native queue without falling back to terminal text. A busy target without queue capacity rejects the input.'},
@@ -494,8 +494,8 @@ export function getAgentApiContract() {
         path: '/api/context',
         description: 'Return a concise, low-token summary of the logged-in user\'s active sessions.',
       },
-      {category:'Session control',method:'POST',path:'/api/sessions/:id/input-check',description:'Check sending risk without modifying the conversation or submitting input. Accepts input, attachments and batch. Rules apply to all Providers or the selected Provider identities for the session. With send protection enabled, confirmed exhaustion on an official Codex subscription requires a funded official Codex subscription before delivery. The server can briefly refresh stale or missing quota evidence for eligible backups. When target_account is present, submit the original payload with the checked expected_native_id to let the server prepare brief history and switch accounts. Other automatic rules take precedence over reminders.',
-        response:{needs_confirmation:'Whether a reminder or an automatic rule matched',required_action:'new | brief | compact | null. A non-null action requires resolving the matched rule before input can be sent.',token:'Short-lived confirmation token, or null when an automatic rule matches',switch_account:'True when send protection is enabled and the current official Codex subscription has confirmed zero remaining quota. This does not require a configured rule.',target_account:'Authorized official Codex alternative {id, label} with confirmed remaining quota, or null. A null target with switch_account=true preserves the current conversation and blocks delivery.',account_remaining_percent:'Remaining capacity in the most constrained current subscription window, or null',cache_miss_estimate:'Reminder-only scenario for the next request. {tokens, cost: {amount, unit} | null} compares charging the previous cached input at the ordinary input rate with retaining its cache hits, using recorded rates. Null if no positive cache count can be estimated.',can_compact:'Whether native compaction is currently available',can_new:'Whether a fresh conversation can currently be created',context_percent:'Latest observed context occupancy or null',idle_minutes:'Minutes since the last completed turn or null'}},
+      {category:'Session control',method:'POST',path:'/api/sessions/:id/input-check',description:'Optional read-only check of context and idle rules. Accepts input, attachments and batch. Rules apply to all Providers or the selected Provider identities for the session. Automatic rules take precedence over reminders. The check does not read account quota. Submit regular messages directly to /input. To bind a confirmed input to the checked conversation, pass its native_id as expected_native_id.',
+        response:{needs_confirmation:'Whether a reminder or an automatic rule matched',required_action:'new | brief | compact | null. A non-null action requires resolving the matched rule before input can be sent.',token:'Short-lived confirmation token, or null when an automatic rule matches',cache_miss_estimate:'Reminder-only scenario for the next request. {tokens, cost: {amount, unit} | null} compares charging the previous cached input at the ordinary input rate with retaining its cache hits, using recorded rates. Null if no positive cache count can be estimated.',can_compact:'Whether native compaction is currently available',can_new:'Whether a fresh conversation can currently be created',context_percent:'Latest observed context occupancy or null',idle_minutes:'Minutes since the last completed turn or null'}},
       {category:'Session control',method:'POST',path:'/api/sessions/:id/compact',description:'Request native compaction in the same conversation. Requires an administrator who owns the session and has agent write permission. Await native completion before sending new input.',
         request:{expected_native_id:{type:'string',required:false,description:'Native conversation identity from input-check. If it changed, the compaction request is rejected.'}}},
       {category:'Session control',method:'GET',path:'/api/sessions/:id/environments/:environment/models',
@@ -759,7 +759,7 @@ export function getAgentApiContract() {
       {category:'Agent Docs',method:'POST',path:'/api/agent-docs/tabs',keywords:['新建子标签页', '创建子 Agent', '启动子标签'],description:'Create and launch one tab in the source project using the same Agent, Provider and account as the source tab. Body: request_id, name, optional execution, initial_message, batch_id (requires initial_message) and retain_child_tab_ids. A child_cleanup_required 409 includes cleanup_candidates and means the operation has not started. A different agent_id or environment_id is rejected before launch. The platform checks model settings before sending the first task.'},
       {category:'Agent Docs',method:'POST',path:'/api/agent-docs/tabs/:id/delete',keywords:['关闭协作标签页', '删除子标签页', '关闭前停用定时任务'],description:'Close another authorized tab belonging to the same user and project. Body: request_id, optional delete_history (default false), or reviewed_result_id to close an idle direct child after reviewing its latest result. A rejected child_close_not_ready means the result or current work must be checked again. A rejected scheduled_tasks_enabled result requires pausing all enabled tasks targeting the tab and retrying with a new request ID. Explicit history removal runs in the background and can be tracked via GET /api/agent-docs/operations/:id. No cascade to child tabs.'},
       {category:'Agent Docs',method:'POST',path:'/api/agent-docs/tabs/:id/stop',description:'Stop a confirmed native turn in a direct child tab using request_id, native_id and turn_id. Use the identities from an internal blocker. Accepted means interruption requested; verify the current turn is finished before reassigning.'},
-      {category:'Agent Docs',method:'POST',path:'/api/agent-docs/messages',keywords:['派发任务', '向子标签发送消息', '回传任务结果', '跨项目发消息'],description:'Deliver text to target_tab_ids or to the original sender using reply_to. Both tabs must belong to the same user and remain authorized for their respective project and session. Body: request_id, text, optional intent and batch_id (only with direct task dispatch), retain_child_tab_ids for reviewed children to keep, and after_current_turn=true to queue a direct delivery through the native follow-up API. Direct task dispatch can return child_cleanup_required before submission. If a send protection rule matches, the platform attempts brief compaction of up to five recent turns with MCP history guidance in the target tab, preserves the old history, and retries with the same message ID. Confirmed Codex subscription exhaustion can switch to an authorized account with available quota. Successful direct deliveries report guard_action=brief. Replies to a batched task are stored immediately. A blocker reply additionally attempts immediate input and reports wake_status. An ordinary reply outside a batch is delivered immediately.'},
+      {category:'Agent Docs',method:'POST',path:'/api/agent-docs/messages',keywords:['派发任务', '向子标签发送消息', '回传任务结果', '跨项目发消息'],description:'Deliver text to target_tab_ids or to the original sender using reply_to. Both tabs must belong to the same user and remain authorized for their respective project and session. Body: request_id, text, optional intent and batch_id (only with direct task dispatch), retain_child_tab_ids for reviewed children to keep, and after_current_turn=true to queue a direct delivery through the native follow-up API. Direct task dispatch can return child_cleanup_required before submission. If a send protection rule matches, the platform attempts brief compaction of up to five recent turns with MCP history guidance in the target tab, preserves the old history, and retries with the same message ID. A definitive Codex subscription quota rejection can switch to an authorized account with available quota. Successful direct deliveries report guard_action=brief. Replies to a batched task are stored immediately. A blocker reply additionally attempts immediate input and reports wake_status. An ordinary reply outside a batch is delivered immediately.'},
       {category:'Agent Docs',method:'GET',path:'/api/agent-docs/operations/:id',description:'Read settled or partial receipts for a request_id owned by the source tab.'},
       {
         category: 'Agents', method: 'GET', path: '/api/codex/environments',
@@ -1233,7 +1233,7 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
     const guardToken=req.body?.guard_token;
     if(target&&guarded){
       const check=await checkSendGuardSubmission(target,req.user!.id,guardPayload,guardToken);
-      if(check&&!(check.switch_account&&check.can_new&&check.target_account))
+      if(check)
         return reply.code(409).send({error:check.required_action?'当前会话命中发送保护自动规则，处理后才能发送':'请确认当前会话上下文用量后再发送',submission:'rejected',send_guard:check});
     }
     if(req.body?.source==='conversation'&&attachments.length&&target&&!agentForSession(target).descriptor.capabilities.attachments)return reply.code(409).send({error:'此 Agent 不支持附件',submission:'rejected'});
@@ -1264,13 +1264,13 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
       if(typeof expectedNative==='string'&&(!session||nativeConversationId(session)!==expectedNative))throw Object.assign(Error('标签页已更换对话，请引用最新通知'),{submission:'rejected'});
       let text=input,files=attachments,parts=batch;
       const visitedAccounts=new Set<string>();
-      const switchAccount=async(definitiveError:boolean)=>{
+      const switchAccount=async()=>{
         if(!session)throw new AgentSubmissionError('目标会话已变化，消息尚未发送','rejected');
         try{
           visitedAccounts.add(session.agent_environment_id||'native');
           const next=await switchExhaustedConversation(session,req.user!.id,
             {input:text,attachments:files,batch:parts?.map(part=>({length:part.text.length,attachments:part.attachments.length}))},
-            {definitiveError,visited:visitedAccounts});
+            {visited:visitedAccounts});
           session=next.session;
           switchedAccount=true;
           const prefix=next.payload.input.slice(0,next.payload.input.length-text.length);
@@ -1290,13 +1290,13 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
         const check=await checkSendGuardSubmission(session,req.user!.id,guardPayload,guardToken,true);
         const nativeId=nativeConversationId(session);
         const latest=getSession(id);
-        if(check&&!(check.switch_account&&check.can_new&&check.target_account)||
+        if(check||
           !latest||nativeConversationId(latest)!==nativeId||latest.agent_environment_id!==session.agent_environment_id
           ||target&&(nativeConversationId(target)!==nativeId||target.agent_environment_id!==session.agent_environment_id))
           throw Object.assign(Error(check?.required_action?'当前会话命中发送保护自动规则，处理后才能发送':'会话或规则已变化，请重新检查后发送'),{submission:'rejected',send_guard:check});
-        if(check?.switch_account)await switchAccount(false);
       }
       if(req.body?.source==='conversation'&&session&&nativeConversationId(session)) {
+        let handoffSourceRecorded=false;
         const submitNative=async(bound:NonNullable<typeof session>)=>{
           const adapter=agentForSession(bound),context=sessionAgentContext(bound,{actorUserId:req.user!.id});
           if(afterCurrentTurn&&!adapter.input.supportsFollowUp)
@@ -1313,7 +1313,10 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
           const message_id=identity?adapter.input.messageId?.(identity):undefined;
           recordInput=beginSessionAction(context,'input',{message_id,client_id:identity});
           if(handoff){
-            rememberInputSource(id,handoff.clientId,{kind:'agent_handoff',label:handoff.label});
+            if(!handoffSourceRecorded){
+              rememberInputSource(id,handoff.clientId,{kind:'agent_handoff',label:handoff.label});
+              handoffSourceRecorded=true;
+            }
             if(message_id)bindInputSourceMessage(id,handoff.clientId,message_id);
           }
           const native=await adapter.input.submit(context,text,identity,files,afterCurrentTurn?{afterCurrentTurn}:handoff?{immediate:true}:undefined);
@@ -1327,7 +1330,7 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
             if(!guarded||!(error instanceof AgentQuotaExhaustedError)||!matchesQuotaHandoff(session,error))throw error;
             recordInput?.('failed');
             recordInput=undefined;
-            await switchAccount(true);
+            await switchAccount();
           }
         }
         if(native){

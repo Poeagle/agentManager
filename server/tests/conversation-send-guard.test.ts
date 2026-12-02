@@ -151,32 +151,42 @@ it.each(['codex','claude'] as const)('enforces ordered automatic rules for %s ev
  expect(submit).not.toHaveBeenCalled();
 });
 
-it('returns an available account for a quota rule and keeps blocking when no candidate exists',async()=>{
- const remaining=vi.spyOn(codexAdapter.quota,'accountRemaining').mockReturnValue(0);
- const alternate=vi.spyOn(codexAdapter.quota,'alternateAccount').mockReturnValue({id:'account:backup',label:'备用账号'});
+it('submits on the current account at zero quota without checking backup accounts',async()=>{
+ initAccountStatus();
+ vi.stubEnv('CODEX_HOME','/fixture/native-codex');
+ getDb().prepare('INSERT INTO codex_account_status(account,identity,data,checked_at) VALUES(?,?,?,?)').run(
+  'native',JSON.stringify(['native','/fixture/native-codex']),JSON.stringify({
+   official_subscription:true,account:{email:'source@example.invalid'},windows:[{usedPercent:100,resetsAt:Date.now()/1000+3600}],
+  }),new Date().toISOString());
+ const alternate=vi.spyOn(codexAdapter.quota,'alternateAccount').mockReturnValue(null);
+ const refresh=vi.spyOn(codexAdapter.quota,'refreshHandoffQuota').mockResolvedValue(undefined);
+ getDb().prepare('INSERT INTO settings(key,value) VALUES(?,?)').run(SEND_GUARD_KEY,JSON.stringify({enabled:true,rules:[]}));
+ const sent=await app.inject({method:'POST',url:'/api/sessions/s/input',headers:{cookie},payload:input});
+ expect(sent.statusCode).toBe(202);
+ expect(stream.submitStreamingCodexInput).toHaveBeenCalledOnce();
+ expect(vi.mocked(stream.submitStreamingCodexInput).mock.calls[0].slice(0,3)).toEqual(['native',input.input,input.client_id]);
+ expect(alternate).not.toHaveBeenCalled();
+ expect(refresh).not.toHaveBeenCalled();
+});
+
+it('ignores legacy quota-only rules and rules requiring quota alongside context',async()=>{
+ const quota={type:'account_remaining_percent',value:0};
  const policy={...DEFAULT_SEND_GUARD,reminder_enabled:false,automatic_rules:[{
-  action:'brief',target:'available_account',conditions:{operator:'and',conditions:[{type:'account_remaining_percent',value:0}]},
+  action:'brief',target:'available_account',conditions:{operator:'and',conditions:[quota]},
+ },{
+  action:'new',conditions:{operator:'and',conditions:[{type:'context_percent',value:80},{operator:'or',conditions:[quota]}]},
  }]};
  getDb().prepare('INSERT INTO settings(key,value) VALUES(?,?)').run(SEND_GUARD_KEY,JSON.stringify(policy));
  const preflight=()=>app.inject({method:'POST',url:'/api/sessions/s/input-check',headers:{cookie},payload:{input:'hello'}});
- expect((await preflight()).json()).toMatchObject({required_action:'brief',switch_account:true,account_remaining_percent:0,target_account:{id:'account:backup',label:'备用账号'},token:null});
- alternate.mockReturnValue(null);
- expect((await preflight()).json()).toMatchObject({required_action:'brief',switch_account:true,target_account:null,token:null});
- const denied=await app.inject({method:'POST',url:'/api/sessions/s/input',headers:{cookie},payload:input});
- expect(denied.statusCode).toBe(409);
- expect(stream.submitStreamingCodexInput).not.toHaveBeenCalled();
- const refreshed={id:'account:backup',label:'已刷新备用账号'};
- const refresh=vi.spyOn(codexAdapter.quota,'refreshHandoffQuota').mockImplementation(async()=>{
-  alternate.mockReturnValue(refreshed);
- });
- expect((await preflight()).json()).toMatchObject({switch_account:true,target_account:refreshed});
- expect(refresh).toHaveBeenCalledOnce();
- expect(stream.submitStreamingCodexInput).not.toHaveBeenCalled();
- remaining.mockReturnValue(null);
- expect((await preflight()).json()).toMatchObject({needs_confirmation:false,required_action:null,account_remaining_percent:null,token:expect.any(String)});
+ const check=(await preflight()).json();
+ expect(check).toMatchObject({needs_confirmation:false,required_action:null,token:expect.any(String)});
+ expect(check).not.toHaveProperty('switch_account');
+ expect(check).not.toHaveProperty('target_account');
+ expect(check).not.toHaveProperty('account_remaining_percent');
+ expect((await app.inject({method:'POST',url:'/api/sessions/s/input',headers:{cookie},payload:input})).statusCode).toBe(202);
 });
 
-it.each([44,100])('checks the official backup after a failed turn when its used quota is %i%%',async(used)=>{
+it('keeps the current binding after actual exhaustion when the official backup is exhausted',async()=>{
  initAccountStatus();
  vi.stubEnv('CODEX_HOME','/fixture/native-codex');
  const db=getDb(),now=new Date(),reset=now.getTime()/1000+3600;
@@ -189,29 +199,26 @@ it.each([44,100])('checks the official backup after a failed turn when its used 
   official_subscription:true,account:{email:'depleted@example.invalid'},windows:[{usedPercent:100,resetsAt:reset}],
  }),now.toISOString());
  sample.run('native',JSON.stringify(['native','/fixture/native-codex']),JSON.stringify({
-  official_subscription:true,account:{email:'backup@example.invalid'},windows:[{usedPercent:used,resetsAt:reset}],
+  official_subscription:true,account:{email:'backup@example.invalid'},windows:[{usedPercent:100,resetsAt:reset}],
  }),now.toISOString());
  vi.mocked(codexAdapter.runtime.read).mockResolvedValue({
   source:'fixture',session_id:'native',state:'failed',last_turn_ended_at:now.toISOString(),
   last_activity_at:now.toISOString(),observed_at:now.toISOString(),reason:'usage limit',
  });
- const response=await app.inject({method:'POST',url:'/api/sessions/s/input-check',headers:{cookie},payload:{input:'hello'}});
- expect(response.statusCode).toBe(200);
- const check=response.json();
- expect(check).toMatchObject({required_action:'brief',can_new:true,switch_account:true,account_remaining_percent:0,
-  target_account:used===100?null:{id:'native'}});
- expect(check.idle_minutes).toBeLessThan(1);
- if(used===100){
-  const replace=vi.spyOn(manager,'newSessionConversation');
-  const read=vi.spyOn(history,'readConversation');
-  const result=await app.inject({method:'POST',url:'/api/sessions/s/input',headers:{cookie},payload:input});
-  expect(result.statusCode).toBe(409);
-  expect(result.json()).toMatchObject({submission:'rejected',send_guard:{target_account:null}});
-  expect(manager.getSession('s')).toMatchObject({agent_environment_id:source,codex_session_id:'native'});
-  expect(read).not.toHaveBeenCalled();
-  expect(replace).not.toHaveBeenCalled();
-  expect(stream.submitStreamingCodexInput).not.toHaveBeenCalled();
- }
+ db.prepare('INSERT INTO settings(key,value) VALUES(?,?)').run(SEND_GUARD_KEY,JSON.stringify({enabled:false,rules:[]}));
+ vi.spyOn(environments,'engineForEnvironment').mockResolvedValue({socket:'/fixture/source-socket',environmentId:source});
+ vi.mocked(stream.submitStreamingCodexInput).mockRejectedValueOnce(new AgentQuotaExhaustedError());
+ const refresh=vi.spyOn(codexAdapter.quota,'refreshHandoffQuota').mockResolvedValue(undefined);
+ const replace=vi.spyOn(manager,'newSessionConversation');
+ const read=vi.spyOn(history,'readConversation');
+ const result=await app.inject({method:'POST',url:'/api/sessions/s/input',headers:{cookie},payload:input});
+ expect(result.statusCode).toBe(409);
+ expect(result.json()).toMatchObject({submission:'rejected',error:expect.stringContaining('没有可确认有额度的其他账号')});
+ expect(manager.getSession('s')).toMatchObject({agent_environment_id:source,codex_session_id:'native'});
+ expect(read).not.toHaveBeenCalled();
+ expect(replace).not.toHaveBeenCalled();
+ expect(stream.submitStreamingCodexInput).toHaveBeenCalledOnce();
+ expect(refresh).toHaveBeenCalledOnce();
 });
 
 function stubQuotaHandoff() {
@@ -236,11 +243,9 @@ function stubQuotaHandoff() {
  return {read,replace,candidate,page};
 }
 
-it.each(['cached','native rejection','uncertain'] as const)('recovers eligible quota exhaustion during input with evidence %s',async evidence=>{
+it.each(['native rejection','uncertain'] as const)('recovers eligible quota exhaustion during input with evidence %s',async evidence=>{
  const {replace,candidate}=stubQuotaHandoff();
- const remaining=vi.spyOn(codexAdapter.quota,'accountRemaining').mockImplementation(context=>context.nativeId==='fresh'?50:25);
  const checked=await app.inject({method:'POST',url:'/api/sessions/s/input-check',headers:{cookie},payload:{input:'hello'}});
- if(evidence==='cached')remaining.mockImplementation(context=>context.nativeId==='fresh'?50:0);
  if(evidence==='native rejection')vi.mocked(stream.submitStreamingCodexInput).mockRejectedValueOnce(new AgentQuotaExhaustedError());
  if(evidence==='uncertain')vi.mocked(stream.submitStreamingCodexInput).mockRejectedValueOnce(new Error('socket closed'));
  const result=await app.inject({method:'POST',url:'/api/sessions/s/input',headers:{cookie},payload:{...input,expected_native_id:'native',guard_token:checked.json().token}});
@@ -254,7 +259,7 @@ it.each(['cached','native rejection','uncertain'] as const)('recovers eligible q
  expect(result.json()).toMatchObject({native_id:'fresh',guard_action:'brief',status:'submitted'});
  expect(manager.getSession('s')?.agent_environment_id).toBe(candidate.id);
  expect(replace).toHaveBeenCalledOnce();
- expect(stream.submitStreamingCodexInput).toHaveBeenCalledTimes(evidence==='cached'?1:2);
+ expect(stream.submitStreamingCodexInput).toHaveBeenCalledTimes(2);
  const [native,text,client]=vi.mocked(stream.submitStreamingCodexInput).mock.calls.at(-1)!;
  expect([native,client]).toEqual(['fresh',input.client_id]);
  expect(parseBriefContext(text)).toMatchObject({input:'hello',context:{turns:[{input:'整理项目文件'}]}});
@@ -262,7 +267,8 @@ it.each(['cached','native rejection','uncertain'] as const)('recovers eligible q
 
 it('streams the authorized account names during a quota switch and replays the actual outcome after rebind',async()=>{
  const {read,page}=stubQuotaHandoff();
- vi.spyOn(codexAdapter.quota,'accountRemaining').mockReturnValue(0);
+ getDb().prepare('INSERT INTO settings(key,value) VALUES(?,?)').run(SEND_GUARD_KEY,JSON.stringify({enabled:false,rules:[]}));
+ vi.mocked(stream.submitStreamingCodexInput).mockRejectedValueOnce(new AgentQuotaExhaustedError());
  vi.spyOn(codexAdapter.identity,'accountLabel').mockReturnValue('原订阅账号');
  vi.spyOn(codexAdapter.stream,'observe').mockImplementation(()=>Object.assign(()=>{}, {respond:async()=>{}}));
  let releaseHistory!:()=>void;
@@ -334,38 +340,11 @@ it.each(['unfinished','failure details pending','status pending','stale quota re
  expect(parseBriefContext(text)).toMatchObject({input:expect.stringContaining('避免重复执行'),context:{turns:[{input:'整理项目文件'}]}});
 });
 
-it.each(['new','compact'] as const)('prioritizes a brief on depletion over a matched %s rule',async action=>{
- vi.spyOn(codexAdapter.quota,'accountRemaining').mockReturnValue(0);
- vi.spyOn(codexAdapter.quota,'alternateAccount').mockReturnValue({id:'account:backup',label:'备用账号'});
- const policy={enabled:true,rules:[{action,conditions:{operator:'and',conditions:[{type:'context_percent',value:80}]}}]};
- getDb().prepare('INSERT INTO settings(key,value) VALUES(?,?)').run(SEND_GUARD_KEY,JSON.stringify(policy));
- const response=await app.inject({method:'POST',url:'/api/sessions/s/input-check',headers:{cookie},payload:{input:'hello'}});
- expect(response.json()).toMatchObject({required_action:'brief',switch_account:true,target_account:{id:'account:backup'}});
-});
-
-it('chooses a fresh conversation when a depleted account has yet to run its first turn',async()=>{
- vi.spyOn(codexAdapter.quota,'accountRemaining').mockReturnValue(0);
- vi.spyOn(codexAdapter.quota,'alternateAccount').mockReturnValue({id:'account:backup',label:'备用账号'});
- vi.mocked(codexAdapter.runtime.read).mockResolvedValue({
-  source:'fixture',session_id:'native',state:'ready',last_activity_at:null,observed_at:new Date().toISOString(),reason:'fresh',
- });
- const response=await app.inject({method:'POST',url:'/api/sessions/s/input-check',headers:{cookie},payload:{input:'hello'}});
- expect(response.json()).toMatchObject({required_action:'new',can_new:true,can_compact:false,switch_account:true,target_account:{id:'account:backup'}});
-});
-
-it('keeps automatic account switching under the send protection master switch',async()=>{
- const remaining=vi.spyOn(codexAdapter.quota,'accountRemaining').mockReturnValue(0);
- getDb().prepare('INSERT INTO settings(key,value) VALUES(?,?)').run(SEND_GUARD_KEY,JSON.stringify({enabled:false,rules:[]}));
- const response=await app.inject({method:'POST',url:'/api/sessions/s/input-check',headers:{cookie},payload:{input:'hello'}});
- expect(response.json()).toMatchObject({required_action:null,switch_account:false,token:expect.any(String)});
- expect(remaining).not.toHaveBeenCalled();
-});
-
 it.each([
- ['codex','new',25],
- ['codex','brief',null],
- ['claude','new',null],
-] as const)('keeps the %s %s action on the current account when remaining quota is %s',async(agentId,action,remaining)=>{
+ ['codex','new'],
+ ['codex','compact'],
+ ['claude','new'],
+] as const)('preserves an independent context branch for the %s %s rule',async(agentId,action)=>{
  const adapter=getAgent(agentId);
  const alternate=vi.fn(()=>({id:'account:backup',label:'备用账号'}));
  if(agentId==='claude'){
@@ -373,18 +352,17 @@ it.each([
   vi.spyOn(adapter.telemetry,'read').mockImplementation(codexAdapter.telemetry.read);
   vi.spyOn(adapter.runtime,'read').mockImplementation(codexAdapter.runtime.read);
  }else{
-  vi.spyOn(codexAdapter.quota,'accountRemaining').mockReturnValue(remaining);
   vi.spyOn(codexAdapter.quota,'alternateAccount').mockImplementation(alternate);
  }
  const policy={enabled:true,rules:[{
-  action,target:'available_account',conditions:{operator:'or',conditions:[
+  action,conditions:{operator:'or',conditions:[
    {type:'context_percent',value:80},{type:'account_remaining_percent',value:0},
   ]},
  }]};
  getDb().prepare('INSERT INTO settings(key,value) VALUES(?,?)').run(SEND_GUARD_KEY,JSON.stringify(policy));
  const check=await app.inject({method:'POST',url:'/api/sessions/s/input-check',headers:{cookie},payload:{input:'hello'}});
  expect(check.statusCode).toBe(200);
- expect(check.json()).toMatchObject({required_action:action,can_new:true,switch_account:false,target_account:null,account_remaining_percent:remaining,token:null});
+ expect(check.json()).toMatchObject({required_action:action,can_new:true,token:null});
  expect(alternate).not.toHaveBeenCalled();
 });
 
@@ -451,27 +429,9 @@ it.each(['codex','claude'] as const)('matches whole rules only for selected Prov
  expect((await check()).json()).toMatchObject({needs_confirmation:false,required_action:null});
 });
 
-it('can confirm quota after switching out of the scope of a quota rule',async()=>{
- updateAgentManagement('codex',()=>({defaults:{},providers:[{id:'source',name:'source',kind:'fixture',enabled:true,fields:{}}]}));
- const quota=vi.spyOn(codexAdapter.quota,'accountRemaining').mockReturnValue(0);
- vi.spyOn(codexAdapter.quota,'alternateAccount').mockReturnValue({id:'native',label:'native'});
- const settings={enabled:true,rules:[{
-  action:'brief',target:'available_account',provider_ids:['codex:source'],
-  conditions:{operator:'and',conditions:[{type:'account_remaining_percent',value:0}]},
- }]};
- getDb().prepare('INSERT INTO settings(key,value) VALUES(?,?)').run(SEND_GUARD_KEY,JSON.stringify(settings));
- getDb().prepare("UPDATE sessions SET agent_environment_id='provider:source' WHERE id='s'").run();
- const check=()=>app.inject({method:'POST',url:'/api/sessions/s/input-check',headers:{cookie},payload:{input:'hello'}});
- expect((await check()).json()).toMatchObject({required_action:'brief',switch_account:true,account_remaining_percent:0});
- quota.mockReturnValue(65);
- getDb().prepare("UPDATE sessions SET agent_environment_id=NULL WHERE id='s'").run();
- expect((await check()).json()).toMatchObject({required_action:null,needs_confirmation:false,account_remaining_percent:65});
-});
-
-it('uses cached positive quota to avoid repeating native telemetry after an acknowledged reminder', async () => {
+it('avoids repeating native telemetry after an acknowledged reminder', async () => {
   const policy = {enabled:true,conditions:{operator:'or',conditions:[{type:'context_percent',value:10}]}};
   getDb().prepare('INSERT INTO settings(key,value) VALUES(?,?)').run(SEND_GUARD_KEY,JSON.stringify(policy));
-  vi.spyOn(codexAdapter.quota, 'accountRemaining').mockReturnValue(65);
   const checked = await app.inject({method:'POST',url:'/api/sessions/s/input-check',headers:{cookie},payload:{input:'hello'}});
   expect(checked.json()).toMatchObject({needs_confirmation:true,required_action:null,token:expect.any(String)});
   expect(codexAdapter.telemetry.read).toHaveBeenCalledTimes(1);

@@ -17,7 +17,6 @@ const conditions = {
   context_percent: {label:'窗口占用率 ≥', unit:'%', min:1, max:100, initial:80},
   context_tokens: {label:'上下文 Token ≥', unit:'Token', min:1, max:2000000, initial:100000},
   idle_minutes: {label:'闲置时间 ≥', unit:'分钟', min:1, max:10080, initial:30},
-  account_remaining_percent: {label:'账号额度剩余 ≤', unit:'%', min:0, max:99, initial:0},
 };
 const makeCondition = ():SendGuardCondition => ({type:'context_percent', value:80});
 const renderCondition = (rule:SendGuardCondition, change:(next:SendGuardCondition)=>void, label:string) => {
@@ -100,7 +99,7 @@ export function SendGuardSettings({value,canEdit}:{value:string|undefined;canEdi
     <div className="settings-panel-section-heading">
       <div>
         <h4 className="text-sm font-semibold">发送保护</h4>
-        <p className="mt-1 text-xs leading-5" style={{color:'var(--text-secondary)'}}>当前账号额度用尽时自动换号。发送前按当前 Provider 检查规则，首条命中的自动规则优先执行。</p>
+        <p className="mt-1 text-xs leading-5" style={{color:'var(--text-secondary)'}}>按当前 Provider 应用上下文和闲置规则。首条命中的自动规则优先执行。</p>
       </div>
     </div>
     {!canEdit&&<p className="mb-3 text-xs" style={{color:'var(--text-muted)'}}>只有管理员可以修改此平台规则。</p>}

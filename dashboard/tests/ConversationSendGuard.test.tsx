@@ -6,13 +6,13 @@ import {useConversationSendGuard} from '../src/lib/use-conversation-send-guard';
 import {api,ApiError,type SendGuardCheck} from '../src/lib/api';
 import type {CompactionPresentation} from '../src/lib/use-conversation-compaction';
 import {parseBriefContext} from '../src/lib/conversation-brief-context';
-const check:SendGuardCheck={needs_confirmation:true,required_action:null,switch_account:false,target_account:null,account_remaining_percent:null,matched:true,enabled:true,context_tokens:800,context_window:1000,context_percent:80,idle_minutes:40,last_completed_at:null,observed_at:null,native_id:'native',checked_at:'',can_compact:true,can_new:true,token:'original'};
+const check:SendGuardCheck={needs_confirmation:true,required_action:null,matched:true,enabled:true,context_tokens:800,context_window:1000,context_percent:80,idle_minutes:40,last_completed_at:null,observed_at:null,native_id:'native',checked_at:'',can_compact:true,can_new:true,token:'original'};
 const done=vi.fn(),start=vi.fn(),newSession=vi.fn();
 let client:QueryClient;
 function render(child:React.ReactElement) {
  return renderView(child,{wrapper:({children})=><QueryClientProvider client={client}>{children}</QueryClientProvider>});
 }
-function Harness({state=null,active=true,sessionId='s',observeResult=false}:{state?:CompactionPresentation|null;active?:boolean;sessionId?:string;observeResult?:boolean}){const guard=useConversationSendGuard(sessionId,active,{state,start},newSession);return <><output aria-label="后台等待">{String(guard.background)}</output><button onClick={()=>void guard.confirm({input:'draft'}).then(result=>done(observeResult?result:result?.token??null))}>发送</button>{guard.dialog}{guard.notice}</>;}
+function Harness({state=null,active=true,sessionId='s'}:{state?:CompactionPresentation|null;active?:boolean;sessionId?:string}){const guard=useConversationSendGuard(sessionId,active,{state,start},newSession);return <><output aria-label="后台等待">{String(guard.background)}</output><button onClick={()=>void guard.confirm({input:'draft'}).then(result=>done(result?.token??null))}>发送</button>{guard.dialog}{guard.notice}</>;}
 beforeEach(()=>{mockBriefRead();client=new QueryClient({defaultOptions:{queries:{retry:false}}});vi.spyOn(api.agent,'checkSend').mockResolvedValue(check);start.mockResolvedValue(undefined);newSession.mockResolvedValue('fresh');});
 afterEach(async()=>{cleanup();client.clear();await act(async()=>{});vi.restoreAllMocks();done.mockReset();start.mockReset();newSession.mockReset();});
 it('only submits after compaction completion, using a newly checked token',async()=>{
@@ -141,10 +141,10 @@ it('does not transfer compact-and-send to a replaced native conversation',async(
  const view=render(<Harness/>);fireEvent.click(screen.getByRole('button',{name:'发送'}));fireEvent.click(await screen.findByRole('button',{name:'压缩后发送'}));vi.mocked(api.agent.checkSend).mockResolvedValue({...check,native_id:'replacement'});view.rerender(<Harness active={false} state={{id:'compact',status:'completed',started_at:null,completed_at:new Date(Date.now()+1000).toISOString(),duration_ms:100,before:80,after:20}}/>);expect(await screen.findByRole('alert')).toHaveTextContent('原生会话已变化');expect(done).not.toHaveBeenCalled();expect(screen.getByLabelText('后台等待')).toHaveTextContent('false');
 });
 
-it.each([['new',25],['brief',null]] as const)('applies the required %s action on the current account with remaining quota %s',async(action,remaining)=>{
+it.each(['new','brief'] as const)('applies the required %s action on the current account',async action=>{
  const history=vi.spyOn(api.agent,'conversation').mockResolvedValue({session_id:'s',native_id:'native',available:true,generation:'gen',reset:false,has_more:false,messages:[{id:'old',role:'user',text:'旧需求',timestamp:null}]} as any);
  vi.mocked(api.agent.checkSend)
-  .mockResolvedValueOnce({...check,required_action:action,account_remaining_percent:remaining,token:null})
+  .mockResolvedValueOnce({...check,required_action:action,token:null})
   .mockResolvedValueOnce({...check,required_action:null,native_id:'fresh',token:'after-automatic'});
  render(<Harness/>);
  fireEvent.click(screen.getByRole('button',{name:'发送'}));
@@ -181,24 +181,6 @@ it('preserves the draft and offers no override when the required action is unava
  expect(newSession).not.toHaveBeenCalled();
  fireEvent.click(screen.getByRole('button',{name:'关闭提示'}));
  await waitFor(()=>expect(done).toHaveBeenCalledExactlyOnceWith(null));
-});
-
-it('keeps the draft when quota is exhausted and no backup account is available',async()=>{
- vi.mocked(api.agent.checkSend).mockResolvedValue({...check,required_action:'new',switch_account:true,account_remaining_percent:0,token:null});
- render(<Harness/>);
- fireEvent.click(screen.getByRole('button',{name:'发送'}));
- expect(await screen.findByRole('alert')).toHaveTextContent('当前账号额度已用尽，且没有可确认有剩余额度的其他账号，草稿已保留');
- expect(newSession).not.toHaveBeenCalled();
- expect(done).not.toHaveBeenCalled();
-});
-
-it('hands the original draft to the server for the quota switch',async()=>{
- vi.mocked(api.agent.checkSend).mockResolvedValueOnce({...check,required_action:'brief',switch_account:true,target_account:{id:'account:backup',label:'备用账号'},account_remaining_percent:0,token:null});
- render(<Harness observeResult/>);
- fireEvent.click(screen.getByRole('button',{name:'发送'}));
- await waitFor(()=>expect(done).toHaveBeenCalledWith(expect.objectContaining({token:undefined,nativeId:'native'})));
- expect(newSession).not.toHaveBeenCalled();
- expect(api.agent.checkSend).toHaveBeenCalledTimes(1);
 });
 
 it.each([

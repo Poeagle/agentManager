@@ -13,9 +13,6 @@ function fileEndpoint(url: string, projectId?: string): string {
 export interface SendGuardCheck {
   needs_confirmation: boolean;
   required_action: SendGuardAction | null;
-  switch_account: boolean;
-  target_account: {id:string;label:string} | null;
-  account_remaining_percent: number | null;
   cache_miss_estimate?: {tokens:number;cost:{amount:number;unit:string}|null} | null;
   matched: boolean | null;
   enabled: boolean;
