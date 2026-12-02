@@ -7,7 +7,7 @@ export interface ChannelConnection {
 }
 export interface BotTransport {
   status: ChannelConnection;
-  deliver(chatId: string, content: string, context: Record<string, unknown>, deliveryId: string): Promise<void>;
+  deliver(chatId: string, content: string, context: Record<string, unknown>, deliveryId: string): Promise<string>;
   uploadImage?(data:Buffer,filename:string):Promise<string>;
   sendImage?(chatId:string,mediaId:string):Promise<void>;
 }

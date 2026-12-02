@@ -791,6 +791,7 @@ failed 的 evidence 可来自 output 或 native_final_answer。普通输入框�
         const location = [label?.project_name, label?.tab_name].filter(Boolean).join(' / ');
         reportedBody = report.content === item.content || !location ? report.content : formatTaskNotification(location, report.content);
       }
+      let deliveredContent: string | null = evaluatesReport && !destination.channel ? reportedBody : null;
       image=metadata.outbound_image as OutboundImage|undefined;
       if(image){
         if(destination.channel?.kind!=='wecom_bot')throw new ChannelError('此渠道不支持图片主动发送',400,true);
@@ -842,11 +843,14 @@ failed 的 evidence 可来自 output 或 native_final_answer。普通输入框�
         const target=metadata.notification_target;
         const content=channel.kind==='wecom_bot'&&target?prepareReplyNotification({noticeId:item.id,noticeKey:item.dedupe_key,target,userId:conversation.user_id,channelId:channel.id,externalUserId:projectRecipient?.external_user_id||conversation.external_user_id,chatId:projectRecipient?.chat_id||conversation.external_chat_id,content:body}):body;
         if(skipNotice())return;
-        await deliverMessage(channel, projectRecipient?.chat_id || conversation.external_chat_id, projectRecipient?.external_user_id || conversation.external_user_id, content, context, item.id, this.abort.signal);
+        const deliveredText = await deliverMessage(channel, projectRecipient?.chat_id || conversation.external_chat_id, projectRecipient?.external_user_id || conversation.external_user_id, content, context, item.id, this.abort.signal);
+        if (isProjectNotice || isHandoffResult || task || noticeType === 'observation-error') deliveredContent = deliveredText;
       }
       getDb().prepare(`UPDATE platform_ai_outbox SET status='sent',error=NULL,lease_until=0,
-        reply_context=CASE WHEN json_extract(reply_context,'$.wecom_quote_text') IS NOT NULL
-          THEN json_set(reply_context,'$.wecom_sent_at',?) ELSE reply_context END WHERE id=?`).run(Date.now(),item.id);
+        reply_context=json_patch(reply_context, json_object(
+          'wecom_sent_at', CASE WHEN json_extract(reply_context,'$.wecom_quote_text') IS NOT NULL THEN ? END,
+          'delivered_content', ?
+        )) WHERE id=?`).run(Date.now(),deliveredContent,item.id);
       if (closeHandoffTab && sourceSession && destination.conversation.session_id) {
         // Delivery is already settled. A busy or unauthorized tab stays open.
         try {

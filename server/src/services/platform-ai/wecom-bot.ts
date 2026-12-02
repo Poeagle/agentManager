@@ -203,7 +203,7 @@ export class WecomBotManager {
     await stream.sending;
   }
 
-  private async finishStream(channelId: string, connection: Connection, stream: Stream, content: string): Promise<void> {
+  private async finishStream(channelId: string, connection: Connection, stream: Stream, content: string): Promise<string> {
     if (connection.streams.get(stream.messageId) !== stream) throw new ChannelError('临时回复流已结束', 409);
     // Claim finalization before awaiting an in-flight partial update. A timeout
     // and an outbox delivery must never both finish the same stream.
@@ -211,19 +211,23 @@ export class WecomBotManager {
     clearTimeout(stream.timer); clearTimeout(stream.expires); stream.unsubscribe();
     await stream.sending;
     if (!this.allowed(channelId, stream)) { this.clearStream(connection, stream); throw new ChannelError('渠道或用户绑定已失效', 403, true); }
-    try { await connection.client.replyStream(stream.frame, stream.id, compactText(content, 20000), true); }
+    const text = compactText(content, 20000);
+    try { await connection.client.replyStream(stream.frame, stream.id, text, true); }
     finally { this.clearStream(connection, stream); }
+    return text;
   }
 
-  private async deliver(channelId: string, connection: Connection, chatId: string, content: string, context: Record<string, unknown>, _deliveryId: string): Promise<void> {
+  private async deliver(channelId: string, connection: Connection, chatId: string, content: string, context: Record<string, unknown>, _deliveryId: string): Promise<string> {
     const stream = typeof context.bot_message_id === 'string' ? connection.streams.get(context.bot_message_id) : undefined;
     if (stream) {
-      try { await this.finishStream(channelId, connection, stream, content); return; }
+      try { return await this.finishStream(channelId, connection, stream, content); }
       catch (error) { if (error instanceof ChannelError && error.permanent) throw error; }
       // A temporary reply may have expired. Fall back to an active message.
     }
-    try { await connection.client.sendMessage(chatId, {msgtype: 'markdown', markdown: {content: compactText(content, 4000)}}); }
+    const text = compactText(content, 4000);
+    try { await connection.client.sendMessage(chatId, {msgtype: 'markdown', markdown: {content: text}}); }
     catch { throw new ChannelError('智能机器人消息未获确认，平台将自动重试', 502); }
+    return text;
   }
 
   private clearStream(connection: Connection, stream: Stream): void {

@@ -65,7 +65,7 @@ beforeEach(async()=>{
  app.post('/api/sessions/:id/input-check',()=>{beforeFreshCheck?.();return {native_id:checkNative,needs_confirmation:freshNeedsConfirmation,token:'fresh-token'};});
  app.post('/api/sessions/:id/paste-image',()=>({path:'/fixture/paste.png'}));
  await app.ready();worker=new PlatformAiWorker(app);
- setBotTransport(channel.id,{status:{state:'connected',message:'fixture',updated_at:''},deliver:async(_chat,content)=>{delivered.push(content);}});
+ setBotTransport(channel.id,{status:{state:'connected',message:'fixture',updated_at:''},deliver:async(_chat,content)=>{delivered.push(content);return content;}});
  vi.stubGlobal('fetch',vi.fn(()=>{throw Error('Model must not run for a quoted reply');}));
 });
 afterEach(async()=>{await worker.stop();await app.close();setBotTransport(channel.id);vi.unstubAllGlobals();vi.restoreAllMocks();cleanup();});

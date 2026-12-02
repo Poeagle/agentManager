@@ -282,23 +282,23 @@ export function compactText(content: string, limit = 1850): string {
   return result + '\n…完整内容请在平台 AI 中查看。';
 }
 
-export async function deliverMessage(channel: Channel, chatId: string, externalUserId: string, content: string, replyContext: Record<string, unknown>, deliveryId: string, signal?: AbortSignal): Promise<void> {
+export async function deliverMessage(channel: Channel, chatId: string, externalUserId: string, content: string, replyContext: Record<string, unknown>, deliveryId: string, signal?: AbortSignal): Promise<string> {
   if (!channel.enabled) throw new ChannelError('渠道已停用', 403, true);
   if (channel.kind === 'wecom_bot') {
     const transport = getBotTransport(channel.id);
     if (!transport || transport.status.state !== 'connected') throw new ChannelError('企业微信智能机器人尚未连接，通知将自动重试', 503);
-    await transport.deliver(chatId, content, replyContext, deliveryId);
-    return;
+    return transport.deliver(chatId, content, replyContext, deliveryId);
   }
   if (channel.kind === 'wecom_webhook') {
+    const text = compactText(content, 4000);
     try {
-      await requestJson(channel.secrets.webhook_url, {method: 'POST', signal, headers: {'Content-Type': 'application/json'}, body: JSON.stringify({msgtype: 'markdown', markdown: {content: compactText(content, 4000)}})});
+      await requestJson(channel.secrets.webhook_url, {method: 'POST', signal, headers: {'Content-Type': 'application/json'}, body: JSON.stringify({msgtype: 'markdown', markdown: {content: text}})});
     } catch (error) {
       // Fetch errors may contain the URL/key; never expose the raw exception.
       if (error instanceof ChannelError) throw error;
       throw new ChannelError('企业微信群机器人请求失败，请检查网络与 Webhook 配置', 502);
     }
-    return;
+    return text;
   }
   if (channel.kind === 'webhook') {
     const body = JSON.stringify({ delivery_id: deliveryId, chat_id: chatId, user_id: externalUserId, content });
@@ -307,7 +307,7 @@ export async function deliverMessage(channel: Channel, chatId: string, externalU
       headers: { 'Content-Type': 'application/json', 'X-Platform-Timestamp': timestamp, 'X-Platform-Signature': hmacSignature(channel.secrets.signing_secret, timestamp, body), 'Idempotency-Key': deliveryId }, body });
     if (!response.ok) throw new ChannelError(`Webhook 投递失败 (HTTP ${response.status})`, 502);
     await response.body?.cancel();
-    return;
+    return content;
   }
   const token = await accessToken(channel, signal);
   let url: string; let payload: Record<string, unknown>;
@@ -332,4 +332,5 @@ export async function deliverMessage(channel: Channel, chatId: string, externalU
     const result = await requestJson(url, { method: 'POST', signal, headers: { 'Content-Type': 'application/json', ...(channel.kind === 'qq' ? { Authorization: `QQBot ${token}`, 'X-Union-Appid': channel.config.app_id } : {}) }, body: JSON.stringify(payload) });
     if (result.invaliduser) throw new ChannelError('接收用户不在应用可见范围内', 403, true);
   } catch (error) { tokenCache.delete(channel.id); throw error; }
+  return text;
 }

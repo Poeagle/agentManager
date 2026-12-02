@@ -361,6 +361,8 @@ const Bubble = memo(function Bubble({
       setCopied(false);
     }
   }
+  const channelReport = message.channel_record?.report;
+  const deliveredReport = message.role === 'assistant' && channelReport?.status === 'sent' ? channelReport : undefined;
   const headerMetadata = message.role === "assistant" && !compact && message.phase === "final";
   const agentHeading = <>
     <span aria-hidden="true"><AgentIcon session={{agent}} className="h-[13px] w-[13px]" /></span>
@@ -383,6 +385,9 @@ const Bubble = memo(function Bubble({
     ) : (
       <span className="session-chat-message-meta">
         {headerMetadata && <span className="session-chat-final-identity">{agentHeading}</span>}
+        {deliveredReport && <span className="session-chat-kind">
+          已投递{deliveredReport.delivered_content == null && deliveredReport.content && ' · 历史仅留汇报正文'}
+        </span>}
         {message.queued && onCancelQueued && (
               <button
                 type="button"
@@ -462,7 +467,7 @@ const Bubble = memo(function Bubble({
     const scheduled = message.input_source.kind === 'scheduled';
     const projectResult = message.input_source.kind === 'project_result';
     const handoff = message.input_source.kind === 'agent_handoff';
-    const report = projectResult ? message.channel_record?.report : undefined;
+    const report = projectResult ? channelReport : undefined;
     let reportStatus: string | undefined;
     switch (report?.status) {
       case 'pending': reportStatus = report.error ? '待重试' : report.content ? '待投递' : '等待评估'; break;

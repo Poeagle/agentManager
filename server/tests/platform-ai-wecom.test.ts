@@ -752,8 +752,9 @@ describe('WeCom configuration, group subscriptions and migration', () => {
     const fetchMock = vi.fn().mockImplementation(async (url:string) => new Response(JSON.stringify(String(url).includes('gettoken')?{access_token:'fixture-token',expires_in:7200}:{errcode:0}),{status:200}));
     vi.stubGlobal('fetch',fetchMock);
     for(const channel of [group,application]) {
-      await deliverMessage(getChannel(channel.id)!, 'chat', 'wx-member', content, {}, 'markdown-test');
+      const delivered = await deliverMessage(getChannel(channel.id)!, 'chat', 'wx-member', content, {}, 'markdown-test');
       const payload=JSON.parse(fetchMock.mock.calls.at(-1)![1].body);
+      expect(delivered).toBe(payload.markdown.content);
       expect(payload).toMatchObject({msgtype:'markdown',markdown:{content:expect.stringContaining('**结果**\n\n- [查看说明](https://example.com/docs)')}});
       expect(Buffer.byteLength(payload.markdown.content)).toBeLessThanOrEqual(channel.kind==='wecom_webhook'?4000:1850);
       expect(payload.markdown.content).not.toContain('\ufffd');

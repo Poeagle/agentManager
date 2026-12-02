@@ -288,8 +288,20 @@ test('Channels has one persistent workspace per bot and can switch chats and add
         .run('test-msg-'+chat,'test-chat-'+chat,text);
       const insertResult = db.prepare("INSERT INTO platform_ai_messages (id,conversation_id,external_id,role,content,status) VALUES (?,?,?,'notice',?,'done')");
       insertResult.run('test-report-'+chat,'test-chat-'+chat,'report-'+chat,'**fixture\\_project / 研发交付**\n\n'+'长报告段落。\n\n'.repeat(60));
-      db.prepare("INSERT INTO platform_ai_outbox (id,conversation_id,dedupe_key,content,reply_context,status) VALUES (?,?,?,?,?,'sent')")
-        .run('reported-'+chat,'test-chat-'+chat,'report-'+chat,'完整报告',JSON.stringify({manager_report:{content:'已汇报交付结果'}}));
+      const insertDelivery = db.prepare("INSERT INTO platform_ai_outbox (id,conversation_id,dedupe_key,content,reply_context,status) VALUES (?,?,?,?,?,?)");
+      insertDelivery.run('reported-'+chat,'test-chat-'+chat,'report-'+chat,'完整报告',JSON.stringify({
+        manager_report:{content:'截取前的汇报草稿'}, delivered_content:'**fixture\\_project / 研发交付**\n\n已汇报交付结果。\n\n- 这是实际投递的正文',
+      }), 'sent');
+      insertResult.run('test-held-'+chat,'test-chat-'+chat,'held-'+chat,'**fixture\\_project / 仅网页**\n\n留在网页的完整结果');
+      insertDelivery.run('held-'+chat,'test-chat-'+chat,'held-'+chat,'完整报告','{}','cancelled');
+      insertResult.run('test-legacy-'+chat,'test-chat-'+chat,'legacy-'+chat,'**fixture\\_project / 旧记录**\n\n旧项目结果');
+      insertDelivery.run('legacy-'+chat,'test-chat-'+chat,'legacy-'+chat,'旧项目结果',JSON.stringify({
+        manager_report:{content:'旧汇报草稿'}, wecom_quote_text:'企微已发送的历史原文', wecom_sent_at:1234,
+      }), 'sent');
+      insertResult.run('test-unrecorded-'+chat,'test-chat-'+chat,'unrecorded-'+chat,'**fixture\\_project / 早期记录**\n\n早期项目结果');
+      insertDelivery.run('unrecorded-'+chat,'test-chat-'+chat,'unrecorded-'+chat,'早期项目结果',JSON.stringify({
+        manager_report:{content:'早期保留的汇报正文'},
+      }), 'sent');
       for (let index=0;index<30;index++) insertResult.run(`notice-${chat}-${index}`,'test-chat-'+chat,'notice-'+index,
         `**fixture\\_project / 工作标签 ${index+1}**\n\n最新结果 ${index+1}`);
     }
@@ -358,22 +370,26 @@ test('Channels has one persistent workspace per bot and can switch chats and add
   await expect(workspace.locator('.session-chat-message.user .session-chat-body')).not.toHaveCSS('background-color','rgba(0, 0, 0, 0)');
   await expect(workspace.getByRole('group',{name:'会话显示方式'}).getByRole('button',{name:'对话',exact:true})).toBeVisible();
   await expect(workspace.locator('.session-chat-composer form')).toBeVisible();
-  const resultCard = workspace.getByRole('button',{name:'fixture_project | 研发交付 已投递',exact:true});
-  await expect(resultCard.getByText('已投递',{exact:true})).toBeVisible();
-  await resultCard.scrollIntoViewIfNeeded();
-  const [resultRect, feedRect] = await Promise.all([resultCard.boundingBox(),workspace.locator('.session-chat-feed').boundingBox()]);
-  expect(Math.abs(resultRect!.x+resultRect!.width-feedRect!.x-feedRect!.width)).toBeLessThan(4);
+  const delivered = workspace.locator('article.session-chat-message.assistant').filter({hasText:'已汇报交付结果。'});
+  await expect(delivered.getByText('已投递',{exact:true})).toBeVisible();
+  await expect(delivered.getByText('fixture_project / 研发交付',{exact:true})).toBeVisible();
+  await expect(delivered.getByText('这是实际投递的正文',{exact:true})).toBeVisible();
+  await delivered.scrollIntoViewIfNeeded();
+  const [deliveredRect, feedRect] = await Promise.all([delivered.boundingBox(),workspace.locator('.session-chat-feed').boundingBox()]);
+  expect(Math.abs(deliveredRect!.x-feedRect!.x)).toBeLessThan(4);
+  await expect(workspace.getByRole('button',{name:/研发交付 已投递/})).toHaveCount(0);
   await expect(workspace.getByText('长报告段落。')).toHaveCount(0);
-  await resultCard.click();
-  const result = page.getByRole('dialog',{name:'fixture_project | 研发交付'});
-  await expect(result.getByText('长报告段落。').first()).toBeVisible();
-  await expect(result.getByText('已投递',{exact:true})).toBeVisible();
-  await result.getByText('Super Agent 汇报',{exact:true}).click();
-  await expect(result.getByText('已汇报交付结果',{exact:true})).toBeVisible();
-  const resultBounds = await result.boundingBox();
-  expect(Math.abs(resultBounds!.x+resultBounds!.width/2-page.viewportSize()!.width/2)).toBeLessThan(3);
-  await result.getByRole('button',{name:'关闭fixture_project | 研发交付'}).click();
-  await expect(result).toHaveCount(0);
+  await expect(workspace.getByText('截取前的汇报草稿')).toHaveCount(0);
+  const legacy = workspace.locator('article.session-chat-message.assistant').filter({hasText:'企微已发送的历史原文'});
+  await expect(legacy.getByText('已投递',{exact:true})).toBeVisible();
+  await expect(workspace.getByText('旧汇报草稿',{exact:true})).toHaveCount(0);
+  const early = workspace.locator('article.session-chat-message.assistant').filter({hasText:'早期保留的汇报正文'});
+  await expect(early.getByText('已投递 · 历史仅留汇报正文',{exact:true})).toBeVisible();
+  const held = workspace.getByRole('button',{name:'fixture_project | 仅网页 已跳过',exact:true});
+  await held.click();
+  const result = page.getByRole('dialog',{name:'fixture_project | 仅网页'});
+  await expect(result.getByText('留在网页的完整结果',{exact:true})).toBeVisible();
+  await result.getByRole('button',{name:'关闭fixture_project | 仅网页'}).click();
   await workspace.locator('.session-chat-context-panel > summary').click();
   await workspace.getByRole('button',{name:/平台信息/}).click();
   const history = page.getByRole('dialog',{name:'自动信息 · 平台信息'});
@@ -400,6 +416,7 @@ test('Channels has one persistent workspace per bot and can switch chats and add
   await expect(blueChat).toHaveAttribute('aria-current','page');
   await page.reload();
   await expect(blueChat).toHaveAttribute('aria-current','page');
+  await expect(delivered.getByText('这是实际投递的正文',{exact:true})).toBeVisible();
   await sidebar.screenshot({path:testInfo.outputPath('channel-sidebar.png')});
   await page.setViewportSize({width:390,height:844});
   await page.getByRole('button',{name:'项目导航',exact:true}).click();

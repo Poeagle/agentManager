@@ -225,7 +225,7 @@ const entries = [
     ['PUT /api/platform-ai/channel-tabs/:id', '修改 Channels 标签页的显示名称、提示词和多选项目绑定', 'Body: {channel_id?: string | null, name?, prompt?, projects?: {recipient_id?, project_ids: string[]}}. Name is required for web tabs. Projects replace the authorized recipient’s selection and preserve existing rule options. Requires agent_api write.', 'user'],
     ['POST /api/platform-ai/channel-tabs/conversations/:id/session', '连接 Channels 的普通 Codex 原生会话', 'Path: channel conversation id. Body: {activate?: boolean}. Opening requires agent_api write; activate=false prepares a read-only session with agent_api read. Returns session_id.', 'user'],
     ['GET /api/platform-ai/conversations', '列出自己的平台 AI 对话'],
-    ['GET /api/platform-ai/conversations/:id', '查看指定平台 AI 对话历史'],
+    ['GET /api/platform-ai/conversations/:id', '查看指定渠道对话历史、项目结果及已投递正文', 'Path: channel conversation id. messages[].report.delivered_content is the recorded delivery text, or null when unavailable. Only the conversation owner with current channel access can read it.'],
     ['GET /api/platform-ai/conversations/:id/events', '订阅平台 AI 对话事件流', undefined, 'http'],
     ['GET /api/platform-ai/attachments/:id', '下载平台 AI 对话的图片附件', undefined, 'http'],
     ['POST /api/platform-ai/messages', '发送平台 AI 消息或向现有对话追问', 'Body: content, request_id, conversation_id?, images? (up to four base64 images, 8 MiB total)'],

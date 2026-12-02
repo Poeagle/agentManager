@@ -214,13 +214,19 @@ describe('persistent channel workspace', () => {
     wakeChannelSession(sessionId);
     await reconcileChannelSession(sessionId,Date.now());
     expect(JSON.parse(outbox().reply_context).manager_report).toMatchObject({action:'send',content:'Jira 待测试 2 项。'});
-    const deliver = vi.fn().mockResolvedValue(undefined);
+    const deliver = vi.fn(async (_chat: string, content: string, _context: object, _id: string) => content);
     setBotTransport(channel.id, {status:{state:'connected',message:'',updated_at:''},deliver});
     try {
       worker.tick(); await worker.drain();
       worker.tick(); await worker.drain();
       expect(outbox().status).toBe('sent');
       expect(deliver).toHaveBeenCalledExactlyOnceWith('delegate-chat',expect.stringContaining('Jira 待测试 2 项。'),{},expect.any(String));
+      const path = endpoint+'/conversations/'+chat.conversation_id;
+      const history = await app.inject({url:path, headers:{cookie}});
+      expect(history.json().messages).toContainEqual(expect.objectContaining({
+        report: expect.objectContaining({status:'sent',delivered_content:deliver.mock.calls[0][1]}),
+      }));
+      expect((await app.inject({url:path,headers:{cookie:otherCookie}})).statusCode).toBe(404);
     } finally {
       setBotTransport(channel.id);
     }
@@ -295,7 +301,7 @@ describe('persistent channel workspace', () => {
     expect(submit).not.toHaveBeenCalled();
     const {messages} = (await app.inject({url:endpoint+'/conversations/'+id,headers:{cookie}})).json();
     expect(messages).toEqual([expect.objectContaining({role:'notice',content:'完整项目结果',report:{
-      status:'failed',error:expect.stringContaining('命中发送保护自动规则'),content:'',
+      status:'failed',error:expect.stringContaining('命中发送保护自动规则'),content:'',delivered_content:null,
     }})]);
   });
 
@@ -339,6 +345,6 @@ describe('persistent channel workspace', () => {
     worker.tick(); await worker.drain();
     const history = (await app.inject({url:endpoint+'/conversations/'+id,headers:{cookie}})).json().messages;
     expect(history).toEqual([expect.objectContaining({role:'notice',content:expect.stringContaining('完整原文'),
-      report:{status,error,content:''}})]);
+      report:{status,error,content:'',delivered_content:null}})]);
   });
 });

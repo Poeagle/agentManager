@@ -46,9 +46,12 @@ function ChannelSession({chat, userId, canWrite, controlsHost}: {chat: ChannelTa
   const history = useMemo((): ConversationMessage[] => archive.data?.messages.map(message => {
     const heading = message.role === 'notice' ? /^\*\*([^\r\n]+)\*\*\r?\n\r?\n/.exec(message.content) : null;
     const title = heading?.[1].replace(/\\([\\`*_\[\]<>])/g,'$1').replace(' / ', ' | ');
-    const card = title && title.includes(' | ');
+    const delivered = message.role === 'notice' && message.report?.status === 'sent';
+    const card = !delivered && title && title.includes(' | ');
+    const text = delivered ? message.report?.delivered_content ?? (message.report?.content || [heading?.[1], '投递原文未留存'].filter(Boolean).join('\n\n'))
+      : card && heading ? message.content.slice(heading[0].length) : message.content;
     return {id:message.id, role:message.role === 'user' || card ? 'user' : 'assistant',
-      text:card && heading ? message.content.slice(heading[0].length) : message.content, timestamp:message.created_at.includes('T') ? message.created_at : message.created_at.replace(' ','T') + 'Z',
+      text, timestamp:message.created_at.includes('T') ? message.created_at : message.created_at.replace(' ','T') + 'Z',
       ...(message.native_client_id ? {client_id:message.native_client_id} : {}),
       ...(message.role === 'assistant' ? {phase:'final'} : {}),
       ...(card ? {input_source:{kind:'project_result', label:title}} : {}),

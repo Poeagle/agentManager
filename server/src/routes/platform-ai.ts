@@ -227,24 +227,30 @@ export const platformAiRoutes: FastifyPluginAsync<{ runWorker?: boolean }> = asy
     const conversation = getConversation(req.params.id);
     if (!conversation || !canReadChannelConversation(conversation, req.user!.id)) return reply.code(404).send({ error: '对话不存在' });
     const messages = getDb().prepare(`
-      SELECT m.*,o.status AS report_status,o.error AS report_error,json_extract(o.reply_context,'$.manager_report.content') AS report_content
+      SELECT m.*,o.status AS report_status,o.error AS report_error,
+        json_extract(o.reply_context,'$.manager_report.content') AS report_content,
+        CASE WHEN o.status='sent' THEN COALESCE(
+          json_extract(o.reply_context,'$.delivered_content'),
+          CASE WHEN json_extract(o.reply_context,'$.wecom_sent_at') IS NOT NULL
+            THEN json_extract(o.reply_context,'$.wecom_quote_text') END
+        ) END AS delivered_content
       FROM (SELECT rowid AS sequence,external_id,json_extract(reply_context,'$.native_submission.client_id') AS native_client_id,${publicMessageColumns} FROM platform_ai_messages
         WHERE conversation_id=? AND json_extract(reply_context,'$.report_id') IS NULL ORDER BY rowid DESC LIMIT 100) m
       LEFT JOIN platform_ai_outbox o ON m.role='notice' AND o.dedupe_key=m.external_id AND o.conversation_id=?
       ORDER BY m.sequence
     `).all(conversation.id, conversation.id) as Array<{id: string; role: string; content: string; sequence: number; external_id: string; native_client_id: string | null;
-      report_status: string|null; report_error: string|null; report_content: string|null}>;
+      report_status: string|null; report_error: string|null; report_content: string|null; delivered_content: string|null}>;
     // Preserve the audit rows, but show identical historical notices once.
     const notices = new Set<string>();
     const visible = messages.slice().reverse().filter(message => {
-      if (message.role !== 'notice') return true;
+      if (message.role !== 'notice' || message.report_status === 'sent' && message.delivered_content !== null) return true;
       if (notices.has(message.content)) return false;
       notices.add(message.content); return true;
     }).reverse();
     return {
       conversation: { id: conversation.id, title: conversation.title, channel_id: conversation.channel_id, session_id:conversation.session_id ?? null },
-      messages: visible.map(({id, sequence: _sequence, external_id: _externalId, report_status, report_error, report_content, ...message}) => ({
-        id, ...message, attachments: messageAttachments(id), ...(report_status ? {report: {status: report_status, error: report_error, content: report_content}} : {}),
+      messages: visible.map(({id, sequence: _sequence, external_id: _externalId, report_status, report_error, report_content, delivered_content, ...message}) => ({
+        id, ...message, attachments: messageAttachments(id), ...(report_status ? {report: {status: report_status, error: report_error, content: report_content, delivered_content}} : {}),
       })),
     };
   });
