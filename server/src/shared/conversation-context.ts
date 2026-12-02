@@ -33,7 +33,7 @@ export function displayablePlatformDeveloperContext(text: string): string {
     }
     const wrapped = SHARED_RESOURCES_BLOCK.exec(rest)?.[0] ?? PLATFORM_SKILLS_BLOCK.exec(rest)?.[0] ?? KNOWLEDGE_BLOCK.exec(rest)?.[0] ?? CHANNEL_CONTEXT_BLOCK.exec(rest)?.[0];
     if (wrapped) {
-      sections.push(wrapped);
+      if (!wrapped.startsWith('<octoally_channel_archive>')) sections.push(wrapped);
       rest = rest.slice(wrapped.length).trimStart();
       continue;
     }
@@ -153,7 +153,7 @@ function singleContext(text:string):AutomaticContext|null {
 export function automaticContextMarkdown(text: string): string {
   const parts = splitAutomaticContext(text);
   if (!parts.length) return text;
-  return parts.map(({ context, body }) => {
+  return parts.filter(({context})=>context.kind!=='channel_archive').map(({ context, body }) => {
     const content = body.startsWith('<') ? '```xml\n' + body + '\n```' : body;
     return `## ${context.label}\n\n${content}`;
   }).join('\n\n');

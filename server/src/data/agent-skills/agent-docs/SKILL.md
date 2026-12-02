@@ -14,7 +14,7 @@ description: On-demand reference for AgentManager MCP tools. Find fallback comma
 | 用户要做的事 | 直接使用 |
 |---|---|
 | 委派、复用或新建子 Agent | [派工与验收](references/collaboration.md#派工与验收)。先用 `list-tabs --children --include-ended` 核查直属子标签，再用 `send-message` 或 `create-tab`。 |
-| 查看标签页或子 Agent 进展 | `agents` 先 `list` 再按 `tab_id` 调 `read`。备用命令见 [`read-tab`](references/tabs.md#读取进展)。 |
+| 汇总项目进展 | `agents` 调用 `list`，传 `project_name` 或 `project_id` 及 `include_latest:true`。仅对缺证据的目标按 `tab_id` 调 `read`。 |
 | 回查当前标签页以往的对话 | `history` 先 `search` 再按 `message_id` 调 `read`。备用命令见 [`read-tab-memory`](references/memory.md)。 |
 | 查看当前项目有哪些记忆 | `memory {"action":"search","scope":"project"}`。查具体主题才传 `query`。[共享知识](references/knowledge.md) |
 | 使用相关记忆或比较使用次数 | 按启动标题调用 `memory.search`，再用结果的 `item_id` 调用 `memory.read`。记忆及 Skill 的 Agent 读取次数见 `agent_read_count`。[共享知识](references/knowledge.md) |
@@ -24,7 +24,7 @@ description: On-demand reference for AgentManager MCP tools. Find fallback comma
 | 调整自己标签页的模型、推理强度或 Fast | `agents.controls` → `agents.update_controls`。[Python 原地更新](references/allocation.md#修改已有标签页的模型)。 |
 | 切换或批量切换已有 Codex 标签页的账号 | `agents.environments` → `agents.switch_environment`。多个独立目标用 [并行调用](references/mcp.md#批量并行调用)。[换号与验收](references/allocation.md#切换已有-codex-标签页的账号)。 |
 | 停止或关闭子标签 | [停止当前轮](references/tabs.md#继续原会话)或[验收后关闭](references/tabs.md#验收后关闭)。 |
-| 续接已送达的企微任务通知 | `agents.continue_channel_notice` 使用当前渠道输入的 `message_id` 和 `route_id`，把原话发给引用的任务。 |
+| 续接已送达的企微任务通知 | 先用 `agents.channel_notices` 找候选，确认后以 `message_id` 和 `route_id` 调 `agents.continue_channel_notice`。 |
 | 查询 Channels 标签页和已授权的聊天 | `platform_api.call` 使用 `GET /api/platform-ai/channel-tabs`。返回 `session_id` 后用 `GET /api/sessions/:id/conversation` 读取普通原生对话和上下文。新建标签和编辑提示词在网页 Channels 完成。 |
 | 查项目 | 用 `projects` 的 `list` 或 `read`。备用命令为 `list-projects` 和 `read-project`。 |
 | 核对项目或标签页分享 | 用 `platform_api` 搜索“项目授权”或“标签页授权”，读取对应接口说明；当前用户必须有管理该授权的权限。[分层权限](references/access.md#分层权限与分享) |

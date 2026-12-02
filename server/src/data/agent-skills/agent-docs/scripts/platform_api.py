@@ -85,8 +85,11 @@ def parse_args():
     tabs = commands.add_parser("list-tabs")
     tabs.add_argument("--cursor")
     tabs.add_argument("--project-id")
+    tabs.add_argument("--project-name")
+    tabs.add_argument("--include-latest", action="store_true")
     tabs.add_argument("--include-ended", action="store_true")
     tabs.add_argument("--children", action="store_true")
+    commands.add_parser("channel-notices", help="Read recent delivered notices relevant to the current WeCom input")
     read = commands.add_parser("read-tab")
     read.add_argument("tab_id")
     controls = commands.add_parser("tab-controls", help="Read the target's current settings and available models")
@@ -215,10 +218,16 @@ def make_request(args):
         if command == "list-tabs":
             if args.project_id:
                 query["project_id"] = args.project_id
+            if args.project_name:
+                query["project_name"] = args.project_name
+            if args.include_latest:
+                query["include_latest"] = "true"
             if args.include_ended:
                 query["include_ended"] = "true"
             if args.children:
                 query["children"] = "true"
+    elif command == "channel-notices":
+        route = "/channel-notices"
     elif command == "execution-options":
         route = "/execution-options"
         if args.agent_id:

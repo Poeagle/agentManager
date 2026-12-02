@@ -1,4 +1,4 @@
-import { recordChannelSubmission } from '../services/platform-ai/channel-session.js';
+import { projectChannelInputs, recordChannelSubmission } from '../services/platform-ai/channel-session.js';
 import { prepareBriefPrefix } from '../shared/conversation-brief.js';
 import {tabArtifactDirectory} from '../services/tab-storage.js';
 import {agentDocsHandoff,CHILD_AGENT_INPUT_ERROR} from '../services/agent-docs.js';
@@ -33,7 +33,7 @@ import {getDb} from '../db/index.js';
 import {loadRecentAgentMessages,loadRecentPromptContext,nativeConversationFile,type PromptContextSession} from '../services/prompt-context.js';
 import {sessionPresenter} from '../services/session-labels.js';
 import {randomUUID} from 'crypto';
-import {readConversation} from '../services/conversation-reader.js';
+import {readConversation,type ConversationMessage} from '../services/conversation-reader.js';
 import {broadcastEphemeral,subscribe} from '../services/event-store.js';
 import {config} from '../config.js';
 
@@ -44,11 +44,16 @@ import {ConversationRetryManager,RetrySuperseded} from '../services/conversation
 import {matchesQuotaHandoff,quotaHandoffEvent,readQuotaHandoffProgress,resumeQuotaFailedTurn,switchExhaustedConversation} from '../services/conversation-quota-handoff.js';
 import {ConversationProjection} from '../services/conversation-projection.js';
 import {rememberFirstSessionTask} from '../services/conversation-session-task.js';
+
 import {notificationInputBoundary,settleNotificationsForInput} from '../services/notifications.js';
 import {beginSessionAction, readSessionMetadataDetails, readSessionUsageIntervals, readTabUsageIntervals, readTabUsageReport, updateSessionFacts, type TabUsagePageQuery} from '../services/session-statistics.js';
 import { tabUsageReportQuery } from '../services/session-usage-report.js';
 import {readTabUsage} from '../services/session-tab-usage.js';
 
+
+function presentConversationMessages(id:string,nativeId:string|null,messages:ConversationMessage[]) {
+  return projectChannelInputs(id,nativeId,decorateConversationAttachments(id,linkConversationInputs(id,nativeId,messages)));
+}
 
 function normalizeMode(mode: string | null | undefined): 'session' | 'terminal' {
   if (mode === 'terminal') return mode;
@@ -121,7 +126,7 @@ export function validateExecuteRequest(value: unknown): { ok: true; request: Val
 export function getAgentApiContract() {
   return {
     name: 'AgentManager Agent API',
-    version:'3.90.0',
+    version:'3.91.0',
     updatedAt:'2026-12-02',
     scope: 'Supported external automation API for authentication, project discovery and management, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted AgentManager projects, sessions, scheduled tasks, and configured prompt enhancement. This response is the single source of truth used by the dashboard guide and its copyable prompt.',
@@ -737,7 +742,15 @@ export function getAgentApiContract() {
           task:{type:'object',required:false,description:'Create requires name, prompt, schedule_kind, schedule_value and timezone. Update supplies changed scheduled-task fields.'}},
         response:{request_id:'Use the same ID for retries and operation lookup',state:'pending or settled',result:'Save or run receipt, including queued, skipped, failed, stopped or unknown status when applicable.'},
         errors:{400:'Invalid request or tab target',403:'Tab is read-only',404:'Unknown or inaccessible task or project',409:'Request ID reused with different arguments'}},
-      {category:'Agent Docs',method:'GET',path:'/api/agent-docs/tabs',keywords:['列出协作标签页', '查找直属子标签', '查找子 Agent', '跨项目查找标签页'],description:'List owned or directly shared Agent tabs in accessible projects, including project_id, project_name, parent_tab_id, can_delete and can_queue_follow_up. Filter by project_id, page with next_cursor, or use children=true for direct children in the source project with optional cleanup_review evidence. Use include_ended=true for ended tabs.'},
+      {category:'Agent Docs',method:'GET',path:'/api/agent-docs/tabs',keywords:['列出协作标签页', '查找直属子标签', '查找子 Agent', '跨项目查找标签页', '项目概览', '汇总项目标签状态与近期结果'],
+        description:'List owned or directly shared Agent tabs in accessible projects. Set include_latest=true and project_name or project_id for a project overview with bounded recent progress in one request. Use children=true for direct children with cleanup_review evidence.',
+        request:{project_id:{type:'string',required:false},project_name:{type:'string',required:false,description:'Exact accessible project name, alternative to project_id'},include_latest:{type:'boolean',required:false,default:false},include_ended:{type:'boolean',required:false,default:false},children:{type:'boolean',required:false,default:false},cursor:{type:'string',required:false}},
+        response:{tabs:'Tab identity, state and permissions. include_latest adds availability and recent user, agent and earlier final excerpts.',next_cursor:'Next page cursor or null'},
+        errors:{400:'Invalid filter',404:'Named project is inaccessible',409:'Accessible project name is ambiguous'}},
+      {category:'Agent Docs',method:'GET',path:'/api/agent-docs/channel-notices',keywords:['企微追问', '查询近期已送达通知'],
+        description:'Use agents.channel_notices only when a WeCom follow-up may refer to a delivered notification. The source tab and current inbound message must match the same authorized chat and native thread.',
+        response:{message_id:'The authorized current inbound message ID, or null',notices:'At most five eligible notices with route ID, source, delivery time and excerpt'},
+        errors:{404:'The source channel is inaccessible',409:'The message binding changed'}},
       {category:'Agent Docs',method:'GET',path:'/api/agent-docs/tabs/:id',keywords:['查看子标签进展', '标签页状态', '查看 Agent 进度', '查看其他项目标签页在做什么', '跨项目读取标签页进展'],
         description:'Read parent_tab_id, state and up to four recent public conversation entries for an owned or directly shared tab in an accessible project. Use the tab_id from the tabs list. Project, tab and Agent environment access are checked when reading.',
         errors:{404:'The tab is missing or outside the current user’s access.'}},
@@ -762,7 +775,7 @@ export function getAgentApiContract() {
       {category:'Agent Docs',method:'GET',path:'/api/agent-docs/batches/:id',description:'Read an owned batch’s deadline, sealed state, wake_status and wake_reason with per-task message_id, delivery and result_message_id.'},
       {category:'Agent Docs',method:'GET',path:'/api/agent-docs/execution-options',description:'Return source_execution and launch settings for the source tab’s bound Provider or account only. Optional agent_id filters results and include_quota=true adds available quota.'},
       {category:'Agent Docs',method:'POST',path:'/api/agent-docs/tabs',keywords:['新建子标签页', '创建子 Agent', '启动子标签'],description:'Create and launch one tab in the source project using the same Agent, Provider and account as the source tab. Body: request_id, name, optional execution, initial_message, batch_id (requires initial_message) and retain_child_tab_ids. A child_cleanup_required 409 includes cleanup_candidates and means the operation has not started. A different agent_id or environment_id is rejected before launch. The platform checks model settings before sending the first task.'},
-      {category:'Agent Docs',method:'POST',path:'/api/agent-docs/tabs/:id/delete',keywords:['关闭协作标签页', '删除子标签页', '关闭前停用定时任务'],description:'Close another authorized tab belonging to the same user and project. Body: request_id, optional delete_history (default false), or reviewed_result_id to close an idle direct child after reviewing its latest result. A rejected child_close_not_ready means the result or current work must be checked again. A rejected scheduled_tasks_enabled result requires pausing all enabled tasks targeting the tab and retrying with a new request ID. Explicit history removal runs in the background and can be tracked via GET /api/agent-docs/operations/:id. No cascade to child tabs.'},
+      {category:'Agent Docs',method:'POST',path:'/api/agent-docs/tabs/:id/delete',keywords:['关闭协作标签页', '删除子标签页', '关闭前停用定时任务', '回收渠道创建的空闲标签页'],description:'Close another authorized tab belonging to the same user and project. Body: request_id, optional delete_history (default false), or reviewed_result_id to close an idle direct child after reviewing its latest result. A Channel can also close an idle project tab it created with reviewed_result_id and retained history. A rejected child_close_not_ready means the result or current work must be checked again. A rejected scheduled_tasks_enabled result requires pausing all enabled tasks targeting the tab and retrying with a new request ID. Explicit history removal runs in the background and can be tracked via GET /api/agent-docs/operations/:id. No cascade to child tabs.'},
       {category:'Agent Docs',method:'POST',path:'/api/agent-docs/tabs/:id/stop',description:'Stop a confirmed native turn in a direct child tab using request_id, native_id and turn_id. Use the identities from an internal blocker. Accepted means interruption requested; verify the current turn is finished before reassigning.'},
       {category:'Agent Docs',method:'POST',path:'/api/agent-docs/messages',keywords:['派发任务', '向子标签发送消息', '回传任务结果', '跨项目发消息'],description:'Deliver text to target_tab_ids or to the original sender using reply_to. Both tabs must belong to the same user and remain authorized for their respective project and session. Body: request_id, text, optional intent and batch_id (only with direct task dispatch), retain_child_tab_ids for reviewed children to keep, and after_current_turn=true to queue a direct delivery through the native follow-up API. Direct task dispatch can return child_cleanup_required before submission. If a send protection rule matches, the platform attempts brief compaction of up to five recent turns with MCP history guidance in the target tab, preserves the old history, and retries with the same message ID. A definitive Codex subscription quota rejection can switch to an authorized account with available quota. Successful direct deliveries report guard_action=brief. Replies to a batched task are stored immediately. A blocker reply additionally attempts immediate input and reports wake_status. An ordinary reply outside a batch is delivered immediately.'},
       {category:'Agent Docs',method:'GET',path:'/api/agent-docs/operations/:id',description:'Read settled or partial receipts for a request_id owned by the source tab.'},
@@ -1573,7 +1586,7 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
         if(fingerprint===lastUsageFingerprint&&!frame.stream_id)return;
         lastUsageFingerprint=fingerprint;
       }
-      if(socket.readyState===1 && socket.bufferedAmount<1024*1024) socket.send(JSON.stringify(frame.type==='patch'?{...frame,upserts:decorateConversationAttachments(id,linkConversationInputs(id,nativeId,frame.upserts))}:['snapshot','history','queue'].includes(frame.type)?{...frame,messages:decorateConversationAttachments(id,linkConversationInputs(id,nativeId,frame.messages))}:frame));
+      if(socket.readyState===1 && socket.bufferedAmount<1024*1024) socket.send(JSON.stringify(frame.type==='patch'?{...frame,upserts:presentConversationMessages(id,nativeId,frame.upserts)}:['snapshot','history','queue'].includes(frame.type)?{...frame,messages:presentConversationMessages(id,nativeId,frame.messages)}:frame));
       else if(socket.readyState===1) socket.close(1013,'Slow conversation client');
     };
     monitorSession(session);
@@ -1720,7 +1733,7 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
     const runtime=personalQuestionRuntime(await readAgentRuntime(session),req.user!.id);
     const knowledgeContext = agentForSession(session).launch.platformSkillDiscovery === 'directories'
       ? managedKnowledgeContext(id,nativeConversationId(session)) : undefined;
-    return reply.header('Cache-Control','private, no-store').send({...page,...presentAgentSession(session),messages:decorateConversationAttachments(id,linkConversationInputs(id,nativeConversationId(session),page.messages)),session_id:id,session_status:session.status,session_active:isSessionActive(id),
+    return reply.header('Cache-Control','private, no-store').send({...page,...presentAgentSession(session),messages:presentConversationMessages(id,nativeConversationId(session),page.messages),session_id:id,session_status:session.status,session_active:isSessionActive(id),
       native_id:nativeConversationId(session),runtime,
       ...(knowledgeContext ? { managed_knowledge_context: knowledgeContext } : {}),
       ...(session.mode==='session'&&workspace?{artifact_directory:tabArtifactDirectory(id)}:{}),
@@ -1745,7 +1758,7 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
         if (req.raw.aborted || reply.raw.destroyed) throw Error('简要历史读取已取消');
         const page = await readConversation(binding, { before, limit: Number(limit) });
         return { ...page, session_id: id, native_id: native,
-          messages: decorateConversationAttachments(id, linkConversationInputs(id, native, page.messages)) };
+          messages: presentConversationMessages(id, native, page.messages) };
       });
       const current = getSession(id);
       if (!current || !canAccessAgentSession(req.user!.id, id)) return reply.code(404).send({ error: 'Session not found' });

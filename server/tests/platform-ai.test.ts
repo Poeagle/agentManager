@@ -199,12 +199,10 @@ describe('project-wide automatic notifications', () => {
     const message=finalMessage('本轮已完成');nativeMessages=[message];const now=new Date(time).toISOString();
     vi.spyOn(conversationReader,'readConversation').mockResolvedValue({messages:[{id:'msg-1',role:'assistant',phase:'final',text:message.text,timestamp:message.timestamp}],statistics:[],has_more:false,reset:false,available:true,generation:'test'} as any);
     const fetchMock=provider();worker.tick();await worker.drain();expect(notices()).toHaveLength(1);
-    time+=9999;
-    worker.tick();await worker.drain();expect(notices()[0].status).toBe('pending');
+    expect(notices()[0].status).toBe('pending');
     getDb().prepare("INSERT INTO notifications(user_id,session_id,native_id,source_id,message_id,kind,state,title,body,created_at,updated_at) VALUES (?,'session-1','native-read','msg-1','msg-1','result','info','完成',?,?,?)").run(member,message.text,now,now);
     getDb().prepare("UPDATE notifications SET read_at=? WHERE message_id='msg-1'").run(now);
     vi.mocked(channelSession.readOrQueueChannelReport).mockReturnValue({action:'send',content:'这项结果仍需要你决定'});
-    time+=1;
     worker.tick();await worker.drain();
     expect(channelSession.readOrQueueChannelReport).toHaveBeenCalledWith(expect.anything(),expect.anything(),undefined,true);
     expect(notices()[0].status).toBe('sent');
@@ -213,7 +211,7 @@ describe('project-wide automatic notifications', () => {
     expect(String(outbound[0][1]?.body)).toContain('这项结果仍需要你决定');
   });
 
-  it('sends an unread manual result once at the deadline and skips the scheduled result above it',async()=>{
+  it('sends a manual result once without an extra delay and skips the scheduled result above it',async()=>{
     configure();subscription();seedSession();
     getDb().prepare("UPDATE sessions SET codex_session_id='native-schedule' WHERE id='session-1'").run();
     getDb().prepare("INSERT INTO conversation_input_sources(session_id,client_id,kind,label,message_id) VALUES ('session-1','scheduled-client','scheduled','巡检','scheduled-input')").run();
@@ -230,9 +228,6 @@ describe('project-wide automatic notifications', () => {
     const sent=()=>fetchMock.mock.calls.filter(call=>String(call[0]).startsWith('https://notify.example'));
     worker.tick();await worker.drain();
     expect(notices()).toEqual([expect.objectContaining({status:'pending',content:expect.stringContaining('人工结果')})]);
-    time+=9999;
-    worker.tick();await worker.drain();expect(sent()).toHaveLength(0);
-    time+=1;
     worker.tick();await worker.drain();expect(sent()).toHaveLength(1);
     getDb().prepare('UPDATE platform_ai_project_notification_watches SET next_check_at=0').run();
     worker.tick();await worker.drain();expect(sent()).toHaveLength(1);
@@ -250,12 +245,16 @@ describe('project-wide automatic notifications', () => {
     expect(fetchMock.mock.calls.filter(call=>String(call[0]).startsWith('https://notify.example'))).toHaveLength(0);
   });
 
-  it('does not send a final question already viewed in the web', async () => {
+  it('lets Super Agent hold a question already viewed in the web', async () => {
     configure();subscription();seedSession();getDb().prepare("UPDATE sessions SET codex_session_id='native-read' WHERE id='session-1'").run();
     const message=finalMessage('请选择环境');nativeMessages=[message];const now=new Date(Date.now()+1000).toISOString();
     getDb().prepare("INSERT INTO notifications(user_id,session_id,native_id,source_id,message_id,kind,state,title,body,read_at,created_at,updated_at) VALUES (?,'session-1','native-read','question:q','question-msg','question','pending','问题','选择环境',?,?,?)").run(member,now,now,now);
     vi.spyOn(conversationReader,'readConversation').mockResolvedValue({messages:[{id:'question-msg',role:'assistant',phase:'final',text:message.text,timestamp:message.timestamp}],statistics:[],has_more:false,reset:false,available:true,generation:'test'} as any);
-    const fetchMock=provider();await checkAndDeliver();expect(notices()).toHaveLength(0);
+    vi.mocked(channelSession.readOrQueueChannelReport).mockReturnValue({action:'hold',content:''});
+    const fetchMock=provider();await checkAndDeliver();
+    expect(notices()).toHaveLength(2);
+    expect(notices().every(item=>item.status==='cancelled')).toBe(true);
+    expect(channelSession.readOrQueueChannelReport).toHaveBeenCalledWith(expect.anything(),expect.anything(),undefined,true);
     expect(fetchMock.mock.calls.filter(call=>String(call[0]).startsWith('https://notify.example'))).toHaveLength(0);
   });
 
@@ -281,17 +280,20 @@ describe('project-wide automatic notifications', () => {
     expect(fetchMock.mock.calls.filter(call=>String(call[0]).startsWith('https://notify.example'))).toHaveLength(0);
   });
 
-  it('sends a structured error without a model and skips an already-read question', async () => {
+  it('lets Super Agent send a structured error and hold an already-read question', async () => {
     configure();subscription();seedSession();getDb().prepare("UPDATE sessions SET codex_session_id='native-events' WHERE id='session-1'").run();
     const now=new Date(Date.now()+1000).toISOString();
     const insert=getDb().prepare("INSERT INTO notifications(user_id,session_id,native_id,source_id,kind,state,title,body,read_at,created_at,updated_at) VALUES (?,'session-1','native-events',?,?, 'pending','提示',?,?,?,?)");
     insert.run(member,'question:q','question','已经看过的问题',now,now,now);insert.run(member,'error:e','error','执行失败',null,now,now);
+    vi.mocked(channelSession.readOrQueueChannelReport).mockImplementation((item,_conversation,_stored,seen)=>
+      seen ? {action:'hold',content:''} : {action:'send',content:item.content});
     const fetchMock=provider();await checkAndDeliver();
-    expect(notices()).toEqual([expect.objectContaining({status:'sent',content:expect.stringContaining('执行失败')})]);
+    expect(notices()).toEqual([expect.objectContaining({status:'cancelled',content:expect.stringContaining('已经看过的问题')}),
+      expect.objectContaining({status:'sent',content:expect.stringContaining('执行失败')})]);
     expect(fetchMock.mock.calls.filter(call=>String(call[0]).startsWith('https://model.example'))).toHaveLength(0);
   });
 
-  it('sends an error when recovery is exhausted and skips it if web handles it before delivery', async () => {
+  it('gives Super Agent the handled state of an error after recovery', async () => {
     configure();subscription();seedSession();getDb().prepare("UPDATE sessions SET codex_session_id='native-recovery' WHERE id='session-1'").run();
     const now=new Date(Date.now()+1000).toISOString();
     getDb().prepare("INSERT INTO notifications(user_id,session_id,native_id,source_id,message_id,kind,state,title,body,created_at,updated_at) VALUES (?,'session-1','native-recovery','error:turn','failure-1','error','recovering','出错','失败',?,?)").run(member,now,now);
@@ -300,8 +302,10 @@ describe('project-wide automatic notifications', () => {
     getDb().prepare('UPDATE platform_ai_project_notification_watches SET next_check_at=0').run();
     worker.tick();await worker.drain();expect(notices()).toHaveLength(1);
     getDb().prepare("UPDATE notifications SET state='resolved' WHERE source_id='error:turn'").run();
-    worker.tick();await worker.drain();expect(notices()[0].status).toBe('cancelled');
-    expect(fetchMock.mock.calls.filter(call=>String(call[0]).startsWith('https://notify.example'))).toHaveLength(0);
+    vi.mocked(channelSession.readOrQueueChannelReport).mockReturnValue({action:'send',content:'仍有影响，需汇报'});
+    worker.tick();await worker.drain();expect(notices()[0].status).toBe('sent');
+    expect(channelSession.readOrQueueChannelReport).toHaveBeenCalledWith(expect.anything(),expect.anything(),undefined,true);
+    expect(fetchMock.mock.calls.filter(call=>String(call[0]).startsWith('https://notify.example'))).toHaveLength(1);
   });
 
   it.each(['resolved', 'pending', 'superseded'] as const)('holds a queued error during recovery and rechecks the %s outcome', async (state) => {
@@ -319,6 +323,8 @@ describe('project-wide automatic notifications', () => {
 
     getDb().prepare("UPDATE notifications SET state=?,message_id=? WHERE source_id='error:turn'")
       .run(state==='superseded'?'pending':state,state==='superseded'?'failure-2':'failure-1');
+    vi.mocked(channelSession.readOrQueueChannelReport).mockImplementation((item,_conversation,_stored,seen)=>
+      seen ? {action:'hold',content:''} : {action:'send',content:item.content});
     await deliverAfterGrace();
     expect(notices()).toEqual([expect.objectContaining({status:state==='pending'?'sent':'cancelled'})]);
     expect(fetchMock).toHaveBeenCalledTimes(state==='pending'?1:0);
@@ -521,7 +527,7 @@ describe('platform AI configuration and access boundaries', () => {
   it('publishes the shared capability directory and keeps credential routes out of generic calls', async () => {
     const result = await app.inject({url:'/api/platform-ai/tools',headers:{cookie}});
     const { tools, endpoints, catalog_version } = result.json();
-    expect(catalog_version).toBe('3.90.0');
+    expect(catalog_version).toBe('3.91.0');
     expect(tools.map((tool: any) => tool.function.name)).toContain('platform_api');
     expect(tools.map((tool: any) => tool.function.name)).not.toContain('platform_request');
     expect(endpoints).toEqual(expect.arrayContaining([expect.objectContaining({ endpoint_id: 'GET /api/projects', invoke: true })]));

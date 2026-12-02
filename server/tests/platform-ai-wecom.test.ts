@@ -7,6 +7,8 @@ import { WebSocket, WebSocketServer } from 'ws';
 import { WSClient } from '@wecom/aibot-node-sdk';
 import websocket from '@fastify/websocket';
 import { agentRoutes } from '../src/routes/agent.js';
+import { agentDocsRoutes } from '../src/routes/agent-docs.js';
+import { agentDocsLaunch } from '../src/services/agent-docs.js';
 import { getAgent } from '../src/services/agents/index.js';
 import type { ConversationAttachment, AgentMessage } from '../src/services/agents/types.js';
 import * as sessionManager from '../src/services/session-manager.js';
@@ -59,6 +61,7 @@ beforeEach(async () => {
   app = Fastify(); app.addHook('onRequest', authHook);
   await app.register(websocket);
   await app.register(agentRoutes,{prefix:'/api'});
+  await app.register(agentDocsRoutes,{prefix:'/api'});
   await app.register(platformAiRoutes, {prefix: '/api', runWorker: false}); await app.ready();
   sockets = []; frames = []; rejectAuth = false; rejectStream = false;rejectImage=false;uploadCount=0;
   server = new WebSocketServer({host: '127.0.0.1', port: 0}); await once(server, 'listening');
@@ -386,18 +389,21 @@ describe('WeCom quoted notification direct routing',()=>{
     throw Error('Unexpected test API '+url);
   });
   const native = channelNativeFixture(async (sessionId,text,clientId) => {
-    expect(text).toContain('还能继续优化吗');
-    expect(text).toContain('750 股一批从 203 ms 降到 82 ms');
-    const details = JSON.parse(text.match(/<octoally_channel_notices>\n(.+)\n<\/octoally_channel_notices>/)![1]);
-    expect(details.message_id).toBe(clientId);
+    expect(text).toBe('还能继续优化吗');
+    const authorization = 'Bearer ' + agentDocsLaunch(sessionManager.getSession(sessionId)!)!.environment.AGENT_MANAGER_COLLABORATION_SESSION;
+    const response = await app.inject({url:'/api/agent-docs/channel-notices',headers:{authorization}});
+    expect(response.statusCode).toBe(200);
+    const {notices,message_id} = response.json();
+    expect(message_id).toBe(clientId);
+    expect(notices).toContainEqual(expect.objectContaining({content:expect.stringContaining('750 股一批从 203 ms 降到 82 ms')}));
     if (scenario==='ambiguous') {
-      expect(details.notices).toHaveLength(2);
+      expect(notices).toHaveLength(2);
       return '你想继续 LibTorch 优化，还是平台开发？';
     }
-    expect(details.notices).toHaveLength(1);
+    expect(notices).toHaveLength(1);
     try {
       return await channelSession.continueChannelNotice(app,sessionId,member,clientId,
-        scenario==='unknown-route'?'unrelated-route':details.notices[0].route_id);
+        scenario==='unknown-route'?'unrelated-route':notices[0].route_id);
     } catch (error) {return (error as Error).message;}
   });
   const frame = inbound('plain-follow-up');
@@ -406,6 +412,12 @@ describe('WeCom quoted notification direct routing',()=>{
   await expect.poll(() => getDb().prepare("SELECT count(*) n FROM platform_ai_messages WHERE external_id='plain-follow-up'").get()).toEqual({n:1});
   for (let tick=0;tick<3;tick++) {worker.tick(); await worker.drain();}
   expect(native).toHaveBeenCalledOnce();
+  const sessionId = getConversation(conversationId)!.session_id!;
+  const history = await app.inject({url:`/api/sessions/${sessionId}/conversation`,headers:{cookie:memberCookie}});
+  expect(history.statusCode).toBe(200);
+  expect(history.json().messages.filter((item: {role:string}) => item.role === 'user')).toMatchObject([
+    {text:'还能继续优化吗',client_id:native.mock.calls[0][2]},
+  ]);
   if (scenario==='continue'||scenario==='uncertain') expect(dispatch).toHaveBeenCalledWith(expect.stringMatching(/^还能继续优化吗\n\n\[Platform task reference: quoted_/));
   else expect(dispatch).not.toHaveBeenCalled();
   const expected = {continue:'已排队提交到「dolphindb_manager / LibTorch 优化」',ambiguous:'你想继续 LibTorch 优化，还是平台开发？',

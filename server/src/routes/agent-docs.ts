@@ -1,4 +1,9 @@
-import { continueChannelNotice } from '../services/platform-ai/channel-session.js';
+import { channelNoticesForInput, continueChannelNotice } from '../services/platform-ai/channel-session.js';
+import { readConversation, type ConversationMessage } from '../services/conversation-reader.js';
+import { progressExcerpt } from '../services/platform-ai/tab-progress.js';
+import { canReadChannelConversation, channelConversationForSession } from '../services/platform-ai/channel-tabs.js';
+import { enqueueNotice, formatTaskNotification } from '../services/platform-ai/store.js';
+import { refreshConversation } from '../services/platform-ai/live.js';
 import { sessionRecordArchiveState } from '../services/session-record-deletion.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
@@ -11,7 +16,7 @@ import type { NotificationInput, NotificationSession } from '../services/notific
 import { agentDocsBatchScheduler, agentDocsBatchSnapshot, getAgentDocsBatch,
   initAgentDocsBatches, openAgentDocsBatch, rebindActiveAgentDocsBatches, reserveAgentDocsBatch, sealAgentDocsBatch, type AgentDocsBatch } from '../services/agent-docs-batches.js';
 import { agentForSession, getAgent } from '../services/agents/index.js';
-import { readAgentRuntime, sessionAgentContext } from '../services/agents/session.js';
+import { readAgentRuntime, sessionAgentContext, sessionWorkspacePath } from '../services/agents/session.js';
 import { canUseSessionEnvironment } from '../services/agents/environment-access.js';
 import { inPlaceModelChoices } from '../services/agents/model-preferences.js';
 import type { AgentControls, ModelPreference } from '../services/agents/types.js';
@@ -118,6 +123,28 @@ function accessibleOwnedTab(userId: string, id: string, includeEnded = false, le
     agentForSession(target).descriptor.id, 'session', level) ? target : undefined;
 }
 
+async function tabProgress(userId: string, target: Session, includeEnded: boolean) {
+  const unavailable = {agent_messages_available:false,latest_user_message:null,latest_agent_message:null,latest_final_message:null};
+  const nativeId = nativeConversationId(target);
+  if (!nativeId) return unavailable;
+  const page = await readConversation({...target,cli_type:target.cli_type || 'claude',project_path:sessionWorkspacePath(target)},
+    {limit:6,plainText:true}).catch(() => null);
+  const current = accessibleOwnedTab(userId, target.id, includeEnded);
+  if (!current || nativeConversationId(current) !== nativeId || current.agent_environment_id !== target.agent_environment_id) return null;
+  if (!page?.available) return unavailable;
+  const recent = page.messages.filter(item => !item.presentation && item.text.trim() &&
+    (item.role === 'user' && !automaticConversationContext(item.text) || item.role === 'assistant')).reverse();
+  const userIndex = recent.findIndex(item => item.role === 'user');
+  const latestUser = recent[userIndex];
+  const latestAgent = (userIndex < 0 ? recent : recent.slice(0,userIndex)).find(item => item.role === 'assistant');
+  const latestFinal = recent.find(item => item.role === 'assistant' && item.phase === 'final' && !item.streaming);
+  const excerpt = (item: ConversationMessage | undefined, limit: number) => item ? {
+    text:progressExcerpt(item.text, limit),text_truncated:item.text.length > limit,phase:item.phase,timestamp:item.timestamp,
+  } : null;
+  return {agent_messages_available:true,latest_user_message:excerpt(latestUser,240),
+    latest_agent_message:excerpt(latestAgent,360),latest_final_message:latestFinal === latestAgent ? null : excerpt(latestFinal,360)};
+}
+
 interface ChildCleanupOptions {
   onlyIds?: string[];
   excludeIds?: string[];
@@ -135,6 +162,29 @@ const matchingTaskResult = `
 `;
 const trackedTask = `task.target_tab_id=? AND task.intent='task' AND task.reply_to IS NULL
   AND task.status<>'rejected' AND task.created_at>=datetime('now','-7 days')`;
+
+function channelCleanupReview(scope: Scope, tab: Session, locked = false) {
+  const db = getDb();
+  if (tab.created_by_user_id !== scope.userId || !tab.project_id ||
+      !['running','detached','completed','failed','cancelled'].includes(tab.status) ||
+      (deliveryTails.get(tab.id)?.depth ?? 0) > Number(locked) ||
+      db.prepare(`SELECT 1 FROM sessions WHERE parent_session_id=? AND status IN ('running','detached','released','pending','launching')`).get(tab.id))
+    return;
+  const tracker = getTracker(tab.id);
+  if (tracker && (tracker.hasPendingExecute || tracker.state.processState !== 'idle' || tracker.state.isPermission)) return;
+  // Only tabs created from this channel may be reclaimed. Reused project tabs
+  // and unrelated conversations can both have completed handoffs.
+  if (!db.prepare(`SELECT 1 FROM agent_docs_operations WHERE tab_id=? AND state='settled'
+    AND CASE WHEN json_valid(result) THEN json_extract(result,'$.tab_id')=? AND json_extract(result,'$.launch_status')='ready' END`)
+    .get(scope.source.id,tab.id)) return;
+  return db.prepare(`WITH tasks AS MATERIALIZED (
+    SELECT task.id AS task_message_id, task.source_tab_id, task.rowid AS task_order, (${matchingTaskResult}) AS result_message_id
+    FROM agent_docs_handoffs task WHERE ${trackedTask}
+  )
+  SELECT task_message_id,result_message_id FROM tasks
+  WHERE source_tab_id=? AND NOT EXISTS (SELECT 1 FROM tasks WHERE result_message_id IS NULL)
+  ORDER BY task_order DESC LIMIT 1`).get(tab.id,scope.source.id) as {task_message_id:string;result_message_id:string}|undefined;
+}
 
 function childCleanupCandidates(scope: Scope, options: ChildCleanupOptions = {}) {
   const db = getDb();
@@ -319,6 +369,26 @@ function handoffText(sourceId: string, messageId: string, text: string, replyTo?
   return `[Agent Manager handoff · ${fields.join(' · ')}]\n${text}`;
 }
 
+function deliverChannelHandoff(source: Session, channel: NonNullable<ReturnType<typeof channelConversationForSession>>,
+  id: string, replyTo: string, requestId: string, intent: string | undefined, text: string, batchId?: string) {
+  const db = getDb();
+  const original = db.prepare(`SELECT intent FROM agent_docs_handoffs WHERE id=? AND source_tab_id=? AND target_tab_id=?
+    AND reply_to IS NULL AND status<>'rejected'`).get(replyTo, id, source.id) as {intent:string}|undefined;
+  if (!source.project_id || channel.user_id !== source.created_by_user_id ||
+      !canReadChannelConversation(channel, channel.user_id) || original?.intent !== 'task')
+    return {tab_id:id,status:'rejected',reason:'原渠道任务不可回传'};
+  const messageId = randomUUID();
+  const label = sessionPresenter(channel.user_id)(source);
+  db.transaction(() => {
+    db.prepare(`INSERT INTO agent_docs_handoffs(id,target_tab_id,source_tab_id,source_label,request_id,reply_to,status,content,intent,batch_id)
+      VALUES(?,?,?,?,?,?,'stored',?,?,?)`).run(messageId,id,source.id,label.tab_name,requestId,replyTo,text,intent || 'note',batchId ?? null);
+    if (intent === 'result') enqueueNotice(channel.id, 'channel-handoff:' + messageId,
+      formatTaskNotification([label.project_name,label.tab_name].join(' / '),text), {handoff_session_id:source.id});
+  })();
+  if (intent === 'result') refreshConversation(channel.id);
+  return {tab_id:id,message_id:messageId,status:'stored'};
+}
+
 interface HandoffSubmission {
   targetId: string;
   userId: string;
@@ -419,6 +489,8 @@ async function deliverOrdered(app: Parameters<typeof platformApi>[0], scope: Sco
   const source = ownedTab(scope, scope.source.id);
   const target = accessibleOwnedTab(scope.userId, id, false, 'write');
   if (!source || !agentDocsAllowed(source, 'write')) return rejected('来源标签权限已变化');
+  const channel = channelConversationForSession(id);
+  if (channel && replyTo) return deliverChannelHandoff(source,channel,id,replyTo,requestId,intent,text,batchId);
   const blocked = id === source.id ? '目标标签不可投递' : deliveryBlocked(target, id);
   if (blocked || !target) return rejected(blocked || '目标标签不可投递');
   const messageId = randomUUID(), db = getDb();
@@ -428,8 +500,10 @@ async function deliverOrdered(app: Parameters<typeof platformApi>[0], scope: Sco
   const closesChildTask = intent === 'result' && !!replyTo && source.parent_session_id === id
     && !!db.prepare(`SELECT 1 FROM agent_docs_handoffs task WHERE ${trackedTask} AND task.id=? AND task.source_tab_id=?`)
       .get(source.id, replyTo, id);
+  const channelTask = intent === 'task' && channelConversationForSession(source.id);
+  const routedText = channelTask ? `${text}\n\n拿到有证据的结论后，通过 agents 的 reply 动作回传，使用 reply_to=${messageId}、intent=result 和独立 request_id。Super Agent 会整理后发给用户。常规进展留在项目标签页，有必要协调的阻塞可用 intent=blocker 记录。任务尽量在当前轮完成。` : text;
   const receipt = await submitHandoff(app, { targetId: id, userId: scope.userId, clientId: messageId, label,
-    text: handoffText(source.id, messageId, text, replyTo, !!target.parent_session_id, closesChildTask),
+    text: handoffText(source.id, messageId, routedText, replyTo, !!target.parent_session_id, closesChildTask),
     native: nativeConversationId(target)!, afterCurrentTurn,
     environment: target.agent_environment_id || 'native' }, scope);
   db.prepare('UPDATE agent_docs_handoffs SET status=? WHERE id=?').run(receipt.status, messageId);
@@ -475,6 +549,8 @@ async function deliverBatchReply(app: Parameters<typeof platformApi>[0], scope: 
   const target = accessibleOwnedTab(scope.userId, batch.tab_id, true);
   if (!source || !agentDocsAllowed(source, 'write') || !target)
     return { tab_id: batch.tab_id, status: 'rejected', reason: '来源或目标标签权限已变化' };
+  const channel = channelConversationForSession(batch.tab_id);
+  if (channel) return deliverChannelHandoff(source,channel,batch.tab_id,replyTo,input.request_id,input.intent,input.text,batch.id);
   const messageId = randomUUID(), label = sessionPresenter(scope.userId)(source).tab_name;
   getDb().prepare(`INSERT INTO agent_docs_handoffs(id,target_tab_id,source_tab_id,source_label,request_id,reply_to,status,content,intent,batch_id)
     VALUES(?,?,?,?,?,?,'stored',?,?,?)`).run(messageId, batch.tab_id, source.id, label, input.request_id,
@@ -573,6 +649,11 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
     registerAgentDocsMcp(scoped);
     let apiSearch: ReturnType<typeof buildAgentDocsApiSearch>;
     scoped.addHook('onReady', async () => { apiSearch = buildAgentDocsApiSearch(scoped); });
+
+    scoped.get('/channel-notices', async req => {
+      const scope = readScope(req);
+      return channelNoticesForInput(scope.source.id, scope.userId);
+    });
 
     scoped.post('/channel-notices/continue', async (req, reply) => {
       const scope = readScope(req);
@@ -791,15 +872,26 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       return result;
     });
 
-    scoped.get<{ Querystring: { cursor?: string; include_ended?: string; children?: string; project_id?: string } }>('/tabs', async (req, reply) => {
+    scoped.get<{ Querystring: { cursor?: string; include_ended?: string; include_latest?: string; children?: string; project_id?: string; project_name?: string } }>('/tabs', async (req, reply) => {
       const scope = readActor(req);
       const cursor = Number(req.query.cursor || 0);
       if (!Number.isSafeInteger(cursor) || cursor < 0) return reply.code(400).send({ error: '分页游标无效' });
       if (req.query.children === 'true' && !scope.source) return reply.code(422).send({ error: '列出直属子标签需要 context_tab_id' });
       const parent = req.query.children === 'true' ? scope.source?.id : null;
-      const requestedProject = req.query.project_id;
+      let requestedProject = req.query.project_id;
       if (requestedProject !== undefined && !tabId.safeParse(requestedProject).success) return reply.code(400).send({ error: '项目标识无效' });
-      const allowedProjects = [...userProjectIds(scope.userId)].filter(id => (!requestedProject || id === requestedProject) && (!parent || id === scope.projectId));
+      const accessibleProjects = [...userProjectIds(scope.userId)];
+      if (req.query.project_name !== undefined) {
+        const name = searchText.safeParse(req.query.project_name);
+        if (requestedProject || !name.success) return reply.code(400).send({error:'请提供一个有效的项目名称或 ID'});
+        const matches = (getDb().prepare('SELECT id,name FROM projects WHERE id IN (SELECT value FROM json_each(?))')
+          .all(JSON.stringify(accessibleProjects)) as Array<{id:string;name:string}>)
+          .filter(project => project.name.normalize('NFKC').toLowerCase() === name.data.normalize('NFKC').toLowerCase());
+        if (!matches.length) return reply.code(404).send({error:'找不到可访问的同名项目'});
+        if (matches.length > 1) return reply.code(409).send({error:'项目名称不唯一，请按项目 ID 选择',projects:matches});
+        requestedProject = matches[0].id;
+      }
+      const allowedProjects = accessibleProjects.filter(id => (!requestedProject || id === requestedProject) && (!parent || id === scope.projectId));
       const rows = getDb().prepare(`SELECT s.id,s.rowid AS cursor,p.id AS project_id,p.name AS project_name FROM sessions s JOIN projects p ON p.id=s.project_id
         WHERE (s.created_by_user_id=? OR EXISTS (SELECT 1 FROM session_user_access a WHERE a.session_id=s.id AND a.user_id=?))
           AND p.id IN (SELECT value FROM json_each(?)) AND s.mode='session' AND s.rowid>?
@@ -809,20 +901,33 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       const present = sessionPresenter(scope.userId);
       const includeEnded = req.query.include_ended === 'true';
       const mayDelete = !!scope.source && agentDocsAllowed(scope.source, 'write');
+      const channelScope = scope.source && channelConversationForSession(scope.source.id) ? scope : undefined;
       const page = rows.slice(0, LIMITS.page_size);
       const reviews = new Map(parent && scope.source ? childCleanupCandidates(scope, {onlyIds: page.map(row => row.id)})
         .map(child => [child.tab_id, child.cleanup_review]) : []);
-      const tabs = page.flatMap(row => {
+      const visible = page.flatMap(row => {
         const target = accessibleOwnedTab(scope.userId, row.id, includeEnded);
         if (!target) return [];
-        return [{ tab_id: row.id, project_id: row.project_id, project_name: row.project_name,
+        const review = reviews.get(row.id) ?? (channelScope && channelCleanupReview(channelScope,target));
+        const summary = { tab_id: row.id, project_id: row.project_id, project_name: row.project_name,
           parent_tab_id: target.parent_session_id ?? null, name: present(target).tab_name, agent_id: agentForSession(target).descriptor.id,
           state: getTracker(row.id)?.state.processState || target.status,
-          ...(reviews.has(row.id) ? {cleanup_review: reviews.get(row.id)} : {}),
-          can_delete: mayDelete && !!accessibleOwnedTab(scope.userId,target.id,true,'delete') && target.project_id === scope.projectId && target.id !== scope.source?.id && agentDocsTabAccessible(target, 'write'),
+          ...(review ? {cleanup_review:review} : {}),
+          can_delete: mayDelete && !!accessibleOwnedTab(scope.userId,target.id,true,'delete') && (channelScope ? !!review : target.project_id === scope.projectId) && target.id !== scope.source?.id && agentDocsTabAccessible(target, 'write'),
           can_receive: !!accessibleOwnedTab(scope.userId,target.id,false,'write') && agentDocsAllowed(target,'write') && !!nativeConversationId(target) && !!agentForSession(target).input.supportsImmediate && target.id !== scope.source?.id && ['running','detached','released'].includes(target.status),
-          can_queue_follow_up: !!accessibleOwnedTab(scope.userId,target.id,false,'write') && agentDocsAllowed(target,'write') && !!nativeConversationId(target) && !!agentForSession(target).input.supportsFollowUp && target.id !== scope.source?.id && ['running','detached','released'].includes(target.status) }];
+          can_queue_follow_up: !!accessibleOwnedTab(scope.userId,target.id,false,'write') && agentDocsAllowed(target,'write') && !!nativeConversationId(target) && !!agentForSession(target).input.supportsFollowUp && target.id !== scope.source?.id && ['running','detached','released'].includes(target.status) };
+        return [{target, summary}];
       });
+      let tabs: Array<(typeof visible)[number]['summary']> = [];
+      if (req.query.include_latest === 'true') {
+        for (let offset = 0; offset < visible.length; offset += 6) {
+          const batch = await Promise.all(visible.slice(offset, offset + 6).map(async ({target,summary}) => {
+            const progress = await tabProgress(scope.userId, target, includeEnded);
+            return progress ? [{...summary,...progress}] : [];
+          }));
+          tabs.push(...batch.flat());
+        }
+      } else tabs = visible.map(({summary}) => summary);
       return { tabs, next_cursor: rows.length > LIMITS.page_size ? String(rows[LIMITS.page_size - 1].cursor) : null };
     });
 
@@ -1057,7 +1162,9 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       const close = async () => {
         const result = { tab_id: id, status: 'rejected' };
         const target = accessibleOwnedTab(scope.userId, id, true, 'delete');
-        if (!scope.projectId || !target || target.project_id !== scope.projectId || target.id === scope.source.id || !agentDocsTabAccessible(target, 'write')) {
+        const channelClose = !scope.projectId && !!channelConversationForSession(scope.source.id) && !!input.reviewed_result_id && !input.delete_history;
+        if (!target || !channelClose && (!scope.projectId || target.project_id !== scope.projectId) ||
+          target.id === scope.source.id || !agentDocsTabAccessible(target, 'write')) {
           return { ...result, reason: '目标标签不可删除' };
         }
         const scheduledBlock = { ...result, code: scheduledTabCloseConflict.code, reason: scheduledTabCloseConflict.error };
@@ -1067,7 +1174,8 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
             const current = accessibleOwnedTab(scope.userId, id, true, 'delete');
             return current && current.status === target.status && nativeConversationId(current) === nativeConversationId(target)
               && current.agent_environment_id === target.agent_environment_id && agentDocsTabAccessible(current, 'write')
-              && childCleanupCandidates(scope, { onlyIds: [id], lockedTabId: id })[0]?.cleanup_review.result_message_id === input.reviewed_result_id;
+              && (channelClose ? channelCleanupReview(scope,current,true)
+                : childCleanupCandidates(scope, { onlyIds: [id], lockedTabId: id })[0]?.cleanup_review)?.result_message_id === input.reviewed_result_id;
           };
           const deferred = { ...result, code: 'child_close_not_ready', reason: '子标签有后续工作、状态未确认或验收结果已变化，请核对后再关闭' };
           if (!reviewed()) return deferred;
@@ -1097,7 +1205,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
         if (!getSession(id)) return { tab_id: id, status: 'closed', history_status: 'deleted' };
         if (historyState === 'pending') return { tab_id: id, status: 'closed', history_status: historyState };
         if (!canQueueSessionRecordDeletion(id)) throw Error('标签页关闭状态待确认');
-        removeSessionTabs(id, { userId: scope.userId, projectId: scope.projectId });
+        removeSessionTabs(id, { userId: scope.userId, projectId: target.project_id! });
         return { tab_id: id, status: 'closed', history_status: 'retained' };
       };
       return mutate(scope, 'delete', input, () => input.reviewed_result_id ? withOrderedDelivery(id, close) : close());

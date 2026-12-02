@@ -168,12 +168,6 @@ export function completionNotice(sessionId:string,text:string,timestamp:string|n
   if(nativeId&&text)return {session_id:sessionId,native_id:nativeId,timestamp,text_length:text.length,text_hash:hash(text)};
 }
 
-export function completionAvailableAt(personalId:number|null,now=Date.now()):number {
-  const row=personalId&&getDb().prepare('SELECT created_at FROM notifications WHERE id=?').get(personalId) as {created_at:string}|undefined;
-  const created=row?Date.parse(row.created_at):NaN;
-  return (Number.isFinite(created)?created:now)+10_000;
-}
-
 /** The public excerpt may be clipped. Require a unique native final before
  * linking it to a web read receipt or to the preceding scheduled input. */
 export async function resolveCompletionNotice(userId:string,notice:CompletionNotice|undefined):Promise<{personalId:number|null;scheduled?:boolean}> {
@@ -267,22 +261,15 @@ export class ProjectNotifications {
       const inserted = getDb().prepare('INSERT OR IGNORE INTO platform_ai_project_notification_receipts (rule_id,session_id,event_key) VALUES (?,?,?)')
         .run(watch.id, watch.session_id, key);
       if (!inserted.changes || !kind || !(kind === 'error' ? true : kind === 'complete' ? rule.on_complete : rule.on_input)) return;
-      if(personalId){
-        const personal=getDb().prepare('SELECT kind,read_at,dismissed_at,state FROM notifications WHERE id=? AND user_id=? AND session_id=?')
-          .get(personalId,watch.user_id,watch.session_id) as {kind:string;read_at:string|null;dismissed_at:string|null;state:string}|undefined;
-        const isResult = kind === 'complete' && personal?.kind === 'result';
-        if (personal && (personal.dismissed_at || ['submitted','resolved'].includes(personal.state) || personal.read_at && !isResult)) return;
-      }
       const dedupe = `project-notice:${rule.id}:${watch.session_id}:${kind}:${rule.since_ms}:${key}`;
       const recipient = authorizeProjectNotice(dedupe, rule.conversation_id);
       const label = sessionPresenter(watch.user_id)(session);
       const content = formatTaskNotification(`${label.project_name} / ${label.tab_name}`, body);
       getDb().prepare(`INSERT OR IGNORE INTO platform_ai_messages (id,conversation_id,external_id,role,content,status) VALUES (?,?,?,'notice',?,'done')`)
         .run(nanoid(16), rule.conversation_id, dedupe, content);
-      getDb().prepare(`INSERT OR IGNORE INTO platform_ai_outbox (id,conversation_id,dedupe_key,content,destination_channel_id,reply_context,available_at)
-        VALUES (?,?,?,?,?,?,?)`).run(nanoid(16), rule.conversation_id, dedupe, content, recipient.group ? recipient.channel_id : null,
-        JSON.stringify({notification_target:notificationReplyTarget(watch.session_id,turnKey),...(personalId?{personal_notification_id:personalId}:{}),...(completion?{completion}:{})}),
-        kind==='complete'?completionAvailableAt(personalId):0);
+      getDb().prepare(`INSERT OR IGNORE INTO platform_ai_outbox (id,conversation_id,dedupe_key,content,destination_channel_id,reply_context)
+        VALUES (?,?,?,?,?,?)`).run(nanoid(16), rule.conversation_id, dedupe, content, recipient.group ? recipient.channel_id : null,
+        JSON.stringify({notification_target:notificationReplyTarget(watch.session_id,turnKey),...(personalId?{personal_notification_id:personalId}:{}),...(completion?{completion}:{})}));
     })();
     refreshConversation(watch.conversation_id);
   }
@@ -315,19 +302,18 @@ export class ProjectNotifications {
         }
       }
       if(nativeId){
-        const rows=getDb().prepare(`SELECT id,kind,body,state,read_at,dismissed_at,created_at,message_id FROM notifications
+        const rows=getDb().prepare(`SELECT id,kind,body,message_id FROM notifications
           WHERE user_id=? AND session_id=? AND native_id=? AND kind IN ('question','approval','error') AND state='pending' AND created_at>=?
           AND NOT EXISTS (SELECT 1 FROM platform_ai_project_notification_receipts r WHERE r.rule_id=? AND r.session_id=notifications.session_id AND r.event_key=('structured:'||notifications.id||':'||COALESCE(notifications.message_id,''))) ORDER BY id LIMIT 100`)
-          .all(watch.user_id,watch.session_id,nativeId,new Date(Math.max(watch.since_ms,this.structuredSince)).toISOString(),watch.id) as Array<{id:number;kind:string;body:string;state:string;read_at:string|null;dismissed_at:string|null;created_at:string;message_id:string|null}>;
+          .all(watch.user_id,watch.session_id,nativeId,new Date(Math.max(watch.since_ms,this.structuredSince)).toISOString(),watch.id) as Array<{id:number;kind:string;body:string;message_id:string|null}>;
         for(const row of rows){
           const key='structured:'+row.id+':'+(row.message_id||'');if(this.seen(watch,key))continue;
-          const active=row.state==='pending'&&!row.read_at&&!row.dismissed_at;
-          if(active&&row.kind==='error'&&await isScheduledProjectError(watch.user_id,watch.session_id,row.message_id)){
+          if(row.kind==='error'&&await isScheduledProjectError(watch.user_id,watch.session_id,row.message_id)){
             this.record(watch,key);
             continue;
           }
           let turnKey:string|null=null;
-          if(active&&row.kind==='question'&&row.message_id&&session&&latestUser){
+          if(row.kind==='question'&&row.message_id&&session&&latestUser){
             // A quote may target a turn only when the native history proves
             // which user message owns this exact question.
             const project=session.project_id?getDb().prepare('SELECT path FROM projects WHERE id=?').get(session.project_id) as {path:string}|undefined:undefined;
@@ -338,7 +324,7 @@ export class ProjectNotifications {
               if(user&&user.timestamp===latestUser.timestamp&&user.text===latestUser.text)turnKey=replyTurnKey(latestUser);
             }catch{/* Unknown ownership must not be guessed. */}
           }
-          this.record(watch,key,active?(row.kind==='error'?'error':'input'):undefined,row.body,turnKey,row.id);
+          this.record(watch,key,row.kind==='error'?'error':'input',row.body,turnKey,row.id);
         }
       }
       // Timestamps and durable receipts prevent stale finals from becoming new notifications.
@@ -364,7 +350,17 @@ export class ProjectNotifications {
             if (prior) { this.record(watch, key); continue; }
           }
         }
-        if (this.alreadyTracked(watch, message.task_reference ? message : owningUser)) { this.record(watch, key); continue; }
+        const handoffId = /^\[Agent Manager handoff · source_tab_id=[\w-]+ · message_id=([\w-]+)/.exec(owningUser?.text || '')?.[1];
+        const delegatedHere = handoffId && getDb().prepare(`SELECT 1 FROM agent_docs_handoffs h
+          JOIN platform_ai_conversations c ON c.session_id=h.source_tab_id
+          WHERE h.id=? AND h.target_tab_id=? AND h.intent='task' AND h.status IN ('submitted','queued')
+          AND c.id=? AND EXISTS (SELECT 1 FROM agent_docs_handoffs r
+            WHERE r.reply_to=h.id AND r.source_tab_id=h.target_tab_id AND r.target_tab_id=h.source_tab_id
+              AND r.intent='result' AND r.status='stored')`).get(handoffId,watch.session_id,watch.conversation_id);
+        if (delegatedHere || this.alreadyTracked(watch, message.task_reference ? message : owningUser)) {
+          this.record(watch, key);
+          continue;
+        }
         const completion=completionNotice(watch.session_id,message.text,message.timestamp);
         const {personalId,scheduled}=await resolveCompletionNotice(watch.user_id,completion);
         if(scheduled){this.record(watch,key);continue;}

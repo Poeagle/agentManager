@@ -445,7 +445,7 @@ it('creates, reuses, collects results from and closes a child via the agents MCP
   try {
     const [parent, outsider] = await Promise.all([clients.connect('dev-one'), clients.connect('different-project')]);
     const agentsTool = (await parent.listTools()).tools.find(tool => tool.name === 'agents');
-    expect(agentsTool?.description).toContain('Use these actions directly');
+    expect(agentsTool?.description).toContain('include_latest=true');
     expect(agentsTool?.inputSchema.properties).toMatchObject({
       reply_to: { description: expect.stringContaining('original handoff message ID') },
       reviewed_result_id: { description: expect.stringContaining('result message ID') },
@@ -977,7 +977,7 @@ it('publishes independent completion, escalation and both delivery modes in the 
   const entry = await read('SKILL.md');
   expect(entry).toContain('才查 `agents.whoami` 或 `capabilities`');
   expect(entry).toContain('references/mcp.md');
-  expect(entry).toMatch(/查看标签页或子 Agent 进展.*read-tab.*#读取进展/);
+  expect(entry).toMatch(/汇总项目进展.*include_latest/);
   expect(entry).toMatch(/查项目.*list-projects.*read-project/);
   expect(entry).toMatch(/定时任务.*scheduled_tasks.*references\/scheduled-tasks\.md/);
   expect(entry).toContain('scripts/platform_api.py search-api');
@@ -1168,6 +1168,34 @@ with patch('time.sleep') as sleep:
 print('verified')
 `, client], { timeout: 5000 });
   expect(result.stdout.trim()).toBe('verified');
+});
+
+it('returns bounded recent progress for the authorized tabs of a named project in one list call', async () => {
+  const read = vi.spyOn(history, 'readConversation').mockImplementation(async session => ({
+    messages: session.id === 'test' ? [] : [
+      {id:'question',role:'user',text:'修复报告生成',timestamp:'2026-12-02T13:00:00Z'},
+      {id:'result',role:'assistant',phase:'final',text:'报告已交付。'+ 'x'.repeat(900),timestamp:'2026-12-02T13:01:00Z'},
+      {id:'progress',role:'assistant',phase:'commentary',text:'正在检查后续问题',timestamp:'2026-12-02T13:02:00Z'},
+    ],
+    metadata:null, cache_drops:[], statistics:[], available:session.id !== 'test', reset:false, has_more:false, generation:'test',
+  }));
+  const clients = mcpClients(await app.listen({host:'127.0.0.1',port:0}));
+  try {
+  const client = await clients.connect('dev-one');
+  const invoke = async (args: Record<string, unknown>) => (await client.callTool({name:'agents',arguments:args})).structuredContent as {tabs:any[]};
+  const summary = await invoke({action:'list',project_name:'P',include_latest:true});
+  expect(summary.tabs.map((entry: {tab_id:string}) => entry.tab_id)).toEqual(['dev-one','dev-two','test']);
+  expect(summary.tabs[0]).toMatchObject({
+    latest_user_message:{text:'修复报告生成'},latest_agent_message:{text:'正在检查后续问题',phase:'commentary'},
+    latest_final_message:{phase:'final',text_truncated:true,timestamp:'2026-12-02T13:01:00Z'},
+  });
+  expect(summary.tabs[0].latest_final_message.text.length).toBeLessThanOrEqual(360);
+  expect(summary.tabs[2]).toMatchObject({agent_messages_available:false,latest_agent_message:null});
+  expect(read.mock.calls.map(([session]) => session.id).sort()).toEqual(['dev-one','dev-two','test']);
+  read.mockClear();
+  expect((await invoke({action:'list',project_id:'p'})).tabs[0]).not.toHaveProperty('latest_agent_message');
+  expect(read).not.toHaveBeenCalled();
+  } finally { await clients.close(); }
 });
 
 it('inherits the creator and limits the credential to Agent Docs and entitled tabs', async () => {

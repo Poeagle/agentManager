@@ -84,21 +84,20 @@ export function managedKnowledgeContext(sessionId: string, nativeId: string | nu
     if (row) return { id: `shared-knowledge:${nativeId}`, role: 'user' as const, text: row.notice, timestamp: null };
 }
 
-function channelRoleContext(session: AgentSession, includeArchive = false) {
+function channelRoleContext(session: AgentSession) {
     const channel = !session.project_id && session.id ? channelConversationForSession(session.id) : undefined;
     const role = channel ? channelManagerPrompt(channel) : undefined;
     if (!channel || !role) return '';
-    const items = includeArchive ? getDb().prepare(`SELECT role, substr(content,1,1400) AS content
-      FROM platform_ai_messages WHERE conversation_id=? AND role IN ('user','assistant') AND status='done'
-        AND json_extract(reply_context,'$.native_submission') IS NULL ORDER BY rowid DESC LIMIT 12`).all(channel.id).reverse() : [];
-    const archive = items.length ? `\n\n<octoally_channel_archive>\n${JSON.stringify(items).replace(/</g,'\\u003c')}\n</octoally_channel_archive>` : '';
-    return `\n\n<octoally_channel_role>\n${role.replace(/<\/?octoally_[a-z_]+>/gi, '')}\n</octoally_channel_role>${archive}`;
+    return `\n\n<octoally_channel_role>\n${role.replace(/<\/?octoally_[a-z_]+>/gi, '')}\n</octoally_channel_role>`;
 }
 
 export async function sessionPlatformSkills(session: AgentSession, localEntries = false) {
     const { agentDocsTabInstructions } = await import('../agent-docs.js');
     const tabInstructions = agentDocsTabInstructions(session);
-    if (tabInstructions) return platformSkillContext(session, tabInstructions + await sharedMemory(session.project_id) + channelRoleContext(session, true), localEntries);
+    if (tabInstructions) {
+        const channelRole = channelRoleContext(session);
+        return platformSkillContext(session, tabInstructions + (channelRole || await sharedMemory(session.project_id)), localEntries);
+    }
 }
 
 export async function sessionPlatformTools(session: AgentSession): Promise<Partial<AgentContext>> {
@@ -116,7 +115,7 @@ export async function sessionPlatformTools(session: AgentSession): Promise<Parti
     const guide = sharedSkills.length ? knowledgeNotice(
         `${SHARED_SKILL_NOTICE} Use read with source, skill_id and file SKILL.md.`, sharedSkills,
     ) : '';
-    const instructions = `${docs.instructions}${await sharedMemory(session.project_id)}${channelRoleContext(session, true)}`;
+    const instructions = docs.instructions + (channelRoleContext(session) || await sharedMemory(session.project_id));
     return {
         platformToolEnvironment: docs.environment,
         platformToolInstructions: `${instructions}${guide}`,

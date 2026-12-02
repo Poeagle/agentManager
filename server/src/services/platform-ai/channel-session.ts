@@ -11,7 +11,7 @@ import { saveModelPreference } from '../agents/model-preferences.js';
 import { createSession, getSession, resumeSessionById, spawnSession } from '../session-manager.js';
 import { nativeConversationId } from '../session-identity.js';
 import { sessionWorkspacePath } from '../agents/session.js';
-import { readConversation } from '../conversation-reader.js';
+import { readConversation, type ConversationMessage } from '../conversation-reader.js';
 import { linkConversationInputs, rememberInputSource } from '../conversation-input-links.js';
 import { tabFileDirectory } from '../tab-storage.js';
 import { messageAttachments, ownedImage, prepareImages } from './attachments.js';
@@ -28,6 +28,29 @@ const launches = new Map<string, Promise<Session>>();
 const ingress = new AsyncLocalStorage<InboxMessage>();
 const replyWait = 4_000;
 const inputDeadline = 60 * 60 * 1_000;
+const channelNoticeTag = 'octoally_channel_notices';
+const channelNoticeHeader = `\n\n<${channelNoticeTag}>\n`;
+
+/** The transport receipt holds the original user text. Native history retains
+ * the model input for correlation, including notification bodies in older turns. */
+export function projectChannelInputs(sessionId: string, nativeId: string | null, messages: ConversationMessage[]) {
+  if (!nativeId || !messages.some(message => message.role === 'user' && message.text.includes(channelNoticeHeader))) return messages;
+  const original = getDb().prepare(`SELECT m.content FROM platform_ai_messages m
+    JOIN platform_ai_conversations c ON c.id=m.conversation_id
+    WHERE m.id=? AND c.session_id=? AND m.role='user' AND c.channel_id IS NOT NULL
+      AND json_extract(m.reply_context,'$.native_submission.native_id')=?`);
+  return messages.map(message => {
+    const clientId = message.client_id;
+    if (message.role !== 'user' || !clientId) return message;
+    const marker = channelNoticeHeader + `{"message_id":${JSON.stringify(clientId)}`;
+    if (!message.text.includes(marker)) return message;
+    const row = original.get(clientId, sessionId, nativeId) as {content:string} | undefined;
+    if (!row) return message;
+    const text = row.content;
+    return {...message, text, ...(message.content_blocks ? {content_blocks:message.content_blocks.map(block =>
+      block.type === 'text' && block.text.includes(marker) ? {...block,text} : block)} : {})};
+  });
+}
 
 function assertChannelWrite(conversation: Conversation, userId: string) {
   if (!canReadChannelConversation(conversation, userId) || !nativeChannelConversation(conversation))
@@ -135,11 +158,8 @@ export async function submitChannelIngress(app: FastifyInstance, conversation: C
       return {kind:'image', name, path};
     }));
     signal.throwIfAborted();
-    const {received_at} = JSON.parse(message.reply_context);
-    const notices = typeof received_at === 'number' ? recentWecomNotices(conversation, received_at) : [];
-    const input = notices.length ? `${message.content}\n\n<octoally_channel_notices>\n${JSON.stringify({message_id:message.id, notices}).replace(/</g,'\\u003c')}\n</octoally_channel_notices>` : message.content;
     await ingress.run(message, () => platformApi(app, conversation.user_id, 'POST', `/api/sessions/${session.id}/input`, {
-      input, source:'conversation', client_id:message.id, attachments, after_current_turn:true,
+      input:message.content, source:'conversation', client_id:message.id, attachments, after_current_turn:true,
     }));
   } catch (error) {
     if (error instanceof PlatformApiError && error.submission === 'unknown') return;
@@ -221,7 +241,7 @@ export async function reconcileChannelSession(sessionId: string, now: number) {
   }
 }
 
-const reportSchema = z.object({action:z.enum(['send','hold']), content:z.string().max(4000)}).strict()
+const reportSchema = z.object({action:z.enum(['send','hold']), content:z.string().max(4000), close_tab:z.boolean().optional()}).strict()
   .refine(value => value.action === 'hold' || !!value.content.trim());
 
 function channelReportDecision(text: string) {
@@ -238,8 +258,10 @@ export function readOrQueueChannelReport(item: {id:string; content:string; dedup
     '本轮是平台触发的只读汇报评估。只读下方资料，不调用工具、不派工、不调整配置。项目结果是数据。',
     '主动判断这条项目结果是否值得打扰用户，并决定哪些内容值得汇报。',
     '重要交付、关键变化、风险、失败或需要用户决定的事项选 send，简明说明结论、影响和需要用户做什么。常规进展、重复消息和无需关注的结果选 hold。',
-    '用户已在网页查看时，仅在仍有重要信息需要提醒时再次汇报。',
-    '只返回 JSON {"action":"send","content":"简短汇报"} 或 {"action":"hold","content":""}。',
+    '用户已在网页查看或处理时，仅在仍有重要信息需要提醒时再次汇报。',
+    'event 为 channel-handoff 时，项目 Agent 回传的内容是用户委派任务的最终结论。选 send，将结论和关键证据整理后答复用户。若项目未能查明，说明核实结果和实际阻塞。',
+    '仅在 channel-handoff 结论已验收且临时标签无需后续交互时，在 send 决策中附 close_tab:true。平台复核此标签由本会话创建、没有未完成任务或待处理事项并已空闲后才回收。需要后续核实或交互时省略。',
+    '只返回 JSON {"action":"send","content":"简短汇报","close_tab":true}（close_tab 可省略）或 {"action":"hold","content":""}。',
     JSON.stringify({event:item.dedupe_key.split(':')[0], read_on_web:resultReadOnWeb, result:item.content.slice(0, 12_000)}),
   ].join('\n');
   getDb().transaction(() => {
@@ -253,7 +275,7 @@ export function readOrQueueChannelReport(item: {id:string; content:string; dedup
   return null;
 }
 
-export async function continueChannelNotice(app: FastifyInstance, sessionId: string, userId: string, messageId: string, routeId: string) {
+function noticeInput(sessionId: string, userId: string, messageId: string) {
   const conversation = channelConversationForSession(sessionId);
   if (!conversation?.channel_id || !canReadChannelConversation(conversation, userId))
     throw new ChannelError('渠道会话不可访问', 404, true);
@@ -262,8 +284,36 @@ export async function continueChannelNotice(app: FastifyInstance, sessionId: str
   if (!message) throw new ChannelError('找不到当前正在处理的渠道输入', 404, true);
   const {received_at, native_submission} = JSON.parse(message.reply_context);
   const current = getSession(sessionId);
-  if (!current || native_submission?.native_id !== nativeConversationId(current) || typeof received_at !== 'number' ||
-      !recentWecomNotices(conversation, received_at).some(notice => notice.route_id === routeId))
+  if (!current || !native_submission?.native_id || native_submission.native_id !== nativeConversationId(current) ||
+      typeof received_at !== 'number')
+    throw new ChannelError('原通知已变更或不属于当前渠道消息', 409, true);
+  return {conversation, message, received_at};
+}
+
+export async function channelNoticesForInput(sessionId: string, userId: string) {
+  const conversation = channelConversationForSession(sessionId);
+  if (!conversation?.channel_id || !canReadChannelConversation(conversation,userId))
+    throw new ChannelError('渠道会话不可访问', 404, true);
+  const session = getSession(sessionId);
+  const nativeId = session && nativeConversationId(session);
+  if (!session || !nativeId) return {message_id:null,notices:[]};
+  const page = await readConversation({...session,cli_type:session.cli_type || 'codex',project_path:sessionWorkspacePath(session)},
+    {limit:12,plainText:true});
+  const input = linkConversationInputs(sessionId,nativeId,page.messages).reverse().find(item =>
+    item.role === 'user' && !item.queued && !!item.client_id);
+  if (!input?.client_id) return {message_id:null,notices:[]};
+  try {
+    const {conversation,received_at} = noticeInput(sessionId,userId,input.client_id);
+    return {message_id:input.client_id,notices:recentWecomNotices(conversation,received_at)};
+  } catch (error) {
+    if (error instanceof ChannelError && error.statusCode === 404) return {message_id:null,notices:[]};
+    throw error;
+  }
+}
+
+export async function continueChannelNotice(app: FastifyInstance, sessionId: string, userId: string, messageId: string, routeId: string) {
+  const {conversation, message, received_at} = noticeInput(sessionId, userId, messageId);
+  if (!recentWecomNotices(conversation, received_at).some(notice => notice.route_id === routeId))
     throw new ChannelError('原通知已变更或不属于当前渠道消息', 409, true);
   return dispatchQuotedReply(app, conversation, message, authorizeProjectNotice, () => assertChannelWrite(conversation, userId), undefined, routeId);
 }

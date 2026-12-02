@@ -68,22 +68,22 @@ export function receiveMessage(input: {
   return result;
 }
 
-export function enqueueNotice(conversationId: string, dedupeKey: string, content: string, replyContext?: Record<string,unknown>, externalAvailableAt=0): void {
+export function enqueueNotice(conversationId: string, dedupeKey: string, content: string, replyContext?: Record<string,unknown>): void {
   const conversation = getConversation(conversationId);
   if (!conversation) return;
   getDb().prepare(`INSERT OR IGNORE INTO platform_ai_messages
     (id,conversation_id,external_id,role,content,status) VALUES (?,?,?,'notice',?,'done')`)
     .run(nanoid(16), conversationId, dedupeKey, content);
   getDb().prepare(`INSERT OR IGNORE INTO platform_ai_outbox
-    (id,conversation_id,dedupe_key,content,reply_context,available_at) VALUES (?,?,?,?,?,?)`)
-    .run(nanoid(16), conversationId, dedupeKey, content, replyContext?JSON.stringify(replyContext):conversation.reply_context,conversation.channel_id?externalAvailableAt:0);
+    (id,conversation_id,dedupe_key,content,reply_context) VALUES (?,?,?,?,?)`)
+    .run(nanoid(16), conversationId, dedupeKey, content, replyContext?JSON.stringify(replyContext):conversation.reply_context);
   if (dedupeKey.startsWith('task:') || dedupeKey.startsWith('observation-error:')) {
     const targets = getDb().prepare(`SELECT n.channel_id FROM platform_ai_notification_targets n JOIN platform_ai_channels ch ON ch.id=n.channel_id
       WHERE n.user_id=? AND ch.kind='wecom_webhook' AND ch.enabled=1`).all(conversation.user_id) as Array<{channel_id: string}>;
     for (const target of targets) {
       getDb().prepare(`INSERT OR IGNORE INTO platform_ai_outbox
-        (id,conversation_id,dedupe_key,content,destination_channel_id,reply_context,available_at) VALUES (?,?,?,?,?,?,?)`)
-        .run(nanoid(16), conversationId, `${dedupeKey}:target:${target.channel_id}`, content, target.channel_id, replyContext?JSON.stringify(replyContext):conversation.reply_context,externalAvailableAt);
+        (id,conversation_id,dedupe_key,content,destination_channel_id,reply_context) VALUES (?,?,?,?,?,?)`)
+        .run(nanoid(16), conversationId, `${dedupeKey}:target:${target.channel_id}`, content, target.channel_id, replyContext?JSON.stringify(replyContext):conversation.reply_context);
     }
   }
 }
@@ -112,7 +112,12 @@ export function claimMessage(now: number, leaseMs: number, direct = false, lane:
         AND (c.channel_id IS NOT NULL OR c.external_chat_id LIKE 'manager:%'
           OR json_extract(m.reply_context,'$.report_id') IS NOT NULL)=(@lane='channel')))
       AND NOT EXISTS (SELECT 1 FROM platform_ai_messages prior WHERE prior.conversation_id=m.conversation_id
-        AND prior.role='user' AND (json_extract(prior.reply_context,'$.direct_route') IS NOT NULL) = ${direct?1:0} AND (prior.status='processing' OR (prior.status='queued' AND prior.rowid<m.rowid)))
+        AND prior.role='user' AND (json_extract(prior.reply_context,'$.direct_route') IS NOT NULL) = ${direct?1:0}
+        AND (prior.status='processing'
+          OR (prior.status='native_pending' AND json_extract(m.reply_context,'$.report_id') IS NOT NULL)
+          OR (prior.status='queued' AND (
+            ((json_extract(prior.reply_context,'$.report_id') IS NULL) = (json_extract(m.reply_context,'$.report_id') IS NULL) AND prior.rowid<m.rowid)
+            OR (json_extract(prior.reply_context,'$.report_id') IS NULL AND json_extract(m.reply_context,'$.report_id') IS NOT NULL)))))
       ORDER BY (json_extract(m.reply_context,'$.report_id') IS NOT NULL), m.rowid LIMIT 1`).get({now,lane}) as InboxMessage | undefined;
     if (!row) return undefined;
     getDb().prepare("UPDATE platform_ai_messages SET status='processing',attempts=attempts+1,lease_until=? WHERE id=?")

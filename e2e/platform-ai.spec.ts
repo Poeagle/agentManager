@@ -361,7 +361,8 @@ test('Channels has one persistent workspace per bot and can switch chats and add
   await workspace.locator('.session-chat-context-panel > summary').click();
   await workspace.getByRole('button',{name:/平台信息/}).click();
   const history = page.getByRole('dialog',{name:'自动信息 · 平台信息'});
-  await expect(history.getByText(/仅研发群可见的消息/)).toBeVisible();
+  await expect(history.getByText(/仅研发群可见的消息/)).toHaveCount(0);
+  await expect(history.getByText('迁移的渠道历史',{exact:true})).toHaveCount(0);
   await expect(history.getByText(/仅交付群可见的消息/)).toHaveCount(0);
   await history.getByRole('button',{name:'关闭自动信息 · 平台信息'}).click();
   await select.selectOption('test-chat-blue');
@@ -369,7 +370,7 @@ test('Channels has one persistent workspace per bot and can switch chats and add
   await expect(page.getByText('仅研发群可见的消息',{exact:true})).toHaveCount(0);
   await workspace.locator('.session-chat-context-panel > summary').click();
   await workspace.getByRole('button',{name:/平台信息/}).click();
-  await expect(history.getByText(/仅交付群可见的消息/)).toBeVisible();
+  await expect(history.getByText(/仅交付群可见的消息/)).toHaveCount(0);
   await expect(history.getByText(/仅研发群可见的消息/)).toHaveCount(0);
   await history.getByRole('button',{name:'关闭自动信息 · 平台信息'}).click();
   await projects.click();

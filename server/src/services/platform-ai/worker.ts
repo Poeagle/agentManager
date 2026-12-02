@@ -27,7 +27,7 @@ import type {Notification} from '../notifications.js';
 import {hasScheduledConversationInput} from '../conversation-input-links.js';
 import {sessionPresenter} from '../session-labels.js';
 import type {AgentTextMessage} from '../prompt-context.js';
-import {authorizeProjectNotice,ProjectNotifications,completionAvailableAt,completionNotice,isScheduledProjectError,resolveCompletionNotice,type CompletionNotice} from './project-notifications.js';
+import {authorizeProjectNotice,ProjectNotifications,completionNotice,isScheduledProjectError,resolveCompletionNotice,type CompletionNotice} from './project-notifications.js';
 
 import {notificationReplyTarget,prepareReplyNotification,dispatchQuotedReply,quotedReplyOperationId} from './quoted-replies.js';
 import {prepareOutboundImages,readOutboundImage,assertOutboundImageAccess,type OutboundImage} from './outbound-images.js';
@@ -657,8 +657,7 @@ failed 的 evidence 可来自 output 或 native_final_answer。普通输入框�
         const question = assessment.status === 'blocked' && assessment.evidence && !finalAnswer ? `\n\n### 需要你处理的内容\n\n${assessment.evidence}\n` : '';
         const body = finalAnswer || `${assessment.summary}${question}`;
         enqueueNotice(task.conversation_id, `task:${task.id}:${key}`, formatTaskNotification(taskLocation(task), body),
-          {notification_target:notificationReplyTarget(task.session_id,task.source_ref?'ref:'+task.source_ref:null),...(personalId?{personal_notification_id:personalId}:{}),...(completion?{completion}:{})},
-          assessment.status==='reported_complete'?completionAvailableAt(personalId,now):0);
+          {notification_target:notificationReplyTarget(task.session_id,task.source_ref?'ref:'+task.source_ref:null),...(personalId?{personal_notification_id:personalId}:{}),...(completion?{completion}:{})});
       }
     })();
     if (notify) refreshConversation(task.conversation_id);
@@ -674,6 +673,13 @@ failed 的 evidence 可来自 output 或 native_final_answer。普通输入框�
       const projectRecipient = item.dedupe_key.startsWith('project-notice:') ? authorizeProjectNotice(item.dedupe_key, conversation.id) : undefined;
       const task = /^(task|observation-error):/.test(item.dedupe_key) ? getDb().prepare('SELECT session_id FROM platform_ai_tasks WHERE id=?')
         .get(item.dedupe_key.split(':')[1]) as {session_id: string} | undefined : undefined;
+      const handoffSessionId = item.dedupe_key.startsWith('channel-handoff:') ? JSON.parse(item.reply_context).handoff_session_id : undefined;
+      if (handoffSessionId) {
+        const session = getSession(handoffSessionId);
+        if (!session?.project_id || session.created_by_user_id !== conversation.user_id ||
+            !userCanUseSessionTool(conversation.user_id, session.id, agentForSession(session).descriptor.id, 'session'))
+          throw new ChannelError('派工结果的项目访问权限已失效', 403, true);
+      }
       // Check project access before sending externally or sharing with the
       // channel model, including web-only manager conversations.
       if (task && (conversation.channel_id || item.destination_channel_id || nativeChannelConversation(conversation))) {
@@ -690,7 +696,7 @@ failed 的 evidence 可来自 output 或 native_final_answer。普通输入框�
           const subscription = getDb().prepare('SELECT 1 FROM platform_ai_notification_targets WHERE channel_id=? AND user_id=?').get(destination, conversation.user_id);
           if (!subscription || channel.kind !== 'wecom_webhook') throw new ChannelError('通知订阅已取消', 403, true);
         }
-        const sessionId=task?.session_id||(projectRecipient?item.dedupe_key.split(':')[2]:undefined);
+        const sessionId=handoffSessionId||task?.session_id||(projectRecipient?item.dedupe_key.split(':')[2]:undefined);
         const project=sessionId?getDb().prepare('SELECT p.path FROM sessions s JOIN projects p ON p.id=s.project_id WHERE s.id=?').get(sessionId) as {path:string}|undefined:undefined;
         return {conversation,channel,projectRecipient,projectPath:project?.path};
       }
@@ -714,9 +720,10 @@ failed 的 evidence 可来自 output 或 native_final_answer。普通输入框�
       const metadata=JSON.parse(item.reply_context);
       const completion=metadata.completion as CompletionNotice|undefined;
       const completionSessionId=noticeType==='project-notice'&&projectKind==='complete'?projectSessionId:completion?.session_id;
-      const sourceSessionId=task?.session_id||(noticeType==='project-notice'?projectSessionId:completionSessionId);
+      const isHandoffResult = noticeType === 'channel-handoff';
+      const sourceSessionId=metadata.handoff_session_id||task?.session_id||(noticeType==='project-notice'?projectSessionId:completionSessionId);
       const sourceSession=sourceSessionId&&getSession(sourceSessionId);
-      if(sourceSession?.parent_session_id){
+      if(sourceSession?.parent_session_id && !isHandoffResult){
         cancel('本轮来源为子 Agent');return;
       }
       const isProjectNotice=noticeType==='project-notice';
@@ -744,7 +751,7 @@ failed 的 evidence 可来自 output 或 native_final_answer。普通输入框�
         personalId??=resolved.personalId;
         destination=this.deliveryDestination(item);
       }
-      const evaluatesReport = !metadata.outbound_image && (isProjectNotice || !!task) && nativeChannelConversation(destination.conversation);
+      const evaluatesReport = !metadata.outbound_image && (isProjectNotice || isHandoffResult || !!task) && nativeChannelConversation(destination.conversation);
       let resultReadOnWeb = false;
       const skipNotice=()=>{
         if(completionBindingChanged()){cancel('结果所属对话已变更');return true;}
@@ -757,10 +764,7 @@ failed 的 evidence 可来自 output 或 native_final_answer。普通输入框�
             cancel('通知已被新状态取代');return true;
           }
         }
-        resultReadOnWeb = !!(evaluatesReport && completionSessionId && notice?.kind === 'result' && notice.read_at);
-        if(notice&&(notice.read_at&&!resultReadOnWeb||notice.dismissed_at||notice.state==='submitted'||notice.state==='resolved')){
-          cancel('已在网页查看或处理');return true;
-        }
+        resultReadOnWeb = !!(notice && (notice.read_at || notice.dismissed_at || notice.state === 'submitted' || notice.state === 'resolved'));
         if(structuredNotice&&notice?.state==='recovering'){
           // The same native error can become pending again if recovery fails.
           getDb().prepare("UPDATE platform_ai_outbox SET status='pending',available_at=?,attempts=attempts-1,lease_until=0 WHERE id=?")
@@ -770,15 +774,8 @@ failed 的 evidence 可来自 output 或 native_final_answer。普通输入框�
         return false;
       };
       if(skipNotice())return;
-      if(destination.channel&&completion&&personalId){
-        const eligibleAt=completionAvailableAt(personalId,item.available_at-10_000);
-        if(eligibleAt>Date.now()){
-          getDb().prepare("UPDATE platform_ai_outbox SET status='pending',available_at=?,attempts=attempts-1,lease_until=0,reply_context=json_set(reply_context,'$.personal_notification_id',?) WHERE id=?")
-            .run(eligibleAt,personalId,item.id);
-          return;
-        }
-      }
       let reportedBody = item.content;
+      let closeHandoffTab = false;
       if (evaluatesReport) {
         const report = readOrQueueChannelReport(item, destination.conversation, metadata.manager_report, resultReadOnWeb);
         if (!report) return;
@@ -789,6 +786,7 @@ failed 的 evidence 可来自 output 或 native_final_answer。普通输入框�
           cancel('项目经理已保留在网页');
           return;
         }
+        closeHandoffTab = isHandoffResult && report.close_tab === true;
         const label = sourceSession ? sessionPresenter(destination.conversation.user_id)(sourceSession) : null;
         const location = [label?.project_name, label?.tab_name].filter(Boolean).join(' / ');
         reportedBody = report.content === item.content || !location ? report.content : formatTaskNotification(location, report.content);
@@ -849,6 +847,16 @@ failed 的 evidence 可来自 output 或 native_final_answer。普通输入框�
       getDb().prepare(`UPDATE platform_ai_outbox SET status='sent',error=NULL,lease_until=0,
         reply_context=CASE WHEN json_extract(reply_context,'$.wecom_quote_text') IS NOT NULL
           THEN json_set(reply_context,'$.wecom_sent_at',?) ELSE reply_context END WHERE id=?`).run(Date.now(),item.id);
+      if (closeHandoffTab && sourceSession && destination.conversation.session_id) {
+        // Delivery is already settled. A busy or unauthorized tab stays open.
+        try {
+          const {agentDocsLaunch} = await import('../agent-docs.js');
+          const manager = getSession(destination.conversation.session_id);
+          const credential = manager && agentDocsLaunch(manager)?.environment.AGENT_MANAGER_COLLABORATION_SESSION;
+          if (credential) await this.app.inject({method:'POST',url:`/api/agent-docs/tabs/${encodeURIComponent(sourceSession.id)}/delete`,
+            headers:{authorization:'Bearer '+credential},payload:{request_id:'channel-cleanup-'+reference,reviewed_result_id:reference}});
+        } catch { this.app.log.warn({session_id:sourceSession.id},'Could not confirm channel task tab closeout'); }
+      }
     } catch (error) {
       if (error instanceof AiClientBusyError) {
         getDb().prepare(`UPDATE platform_ai_outbox SET status='pending', attempts=attempts-1,
@@ -871,7 +879,7 @@ failed 的 evidence 可来自 output 或 native_final_answer。普通输入框�
         }catch{this.app.log.warn({notice_id:item.id},'Could not queue image failure notice');}
       }
     } finally {
-      if (item.dedupe_key.startsWith('project-notice:') || /^(task|observation-error):/.test(item.dedupe_key))
+      if (/^(project-notice|channel-handoff|task|observation-error):/.test(item.dedupe_key))
         refreshConversation(item.conversation_id);
     }
   }

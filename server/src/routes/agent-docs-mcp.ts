@@ -84,14 +84,16 @@ const scheduledTasks = z.strictObject({
 const { create, deleteTab, send, stopChildTurn, switchTabEnvironment, batchTimeout } = collaborationInputs;
 const agents = z.strictObject({
   action: z.enum(['whoami', 'list', 'read', 'execution_options', 'controls', 'update_controls', 'environments', 'switch_environment', 'create',
-    'send', 'reply', 'continue_channel_notice', 'inbox', 'read_message', 'stop', 'close', 'operation', 'open_batch', 'read_batch', 'seal_batch'])
+    'send', 'reply', 'channel_notices', 'continue_channel_notice', 'inbox', 'read_message', 'stop', 'close', 'operation', 'open_batch', 'read_batch', 'seal_batch'])
     .describe('list finds tabs and read requires tab_id. send uses target_tab_ids. reply uses reply_to. operation looks up a write receipt.'),
   route_id: tabId.optional().describe('Delivered notice route_id from the current channel input. Use with continue_channel_notice and message_id.'),
   request_id: create.shape.request_id.optional().describe('Required for writes and operation lookup. Keep it stable on retry.'),
   cursor: z.string().optional().describe('Pass next_cursor from the last list or inbox page.'),
   children: z.boolean().optional().describe('List only this tab’s direct children. Use before dispatching work.'),
   include_ended: z.boolean().optional().describe('Include ended tabs in list.'),
+  include_latest: z.boolean().optional().describe('For a project overview, list with bounded recent user, progress and final excerpts per tab.'),
   project_id: tabId.optional().describe('Optional filter for list. Only projects accessible to the current user are listed.'),
+  project_name: z.string().trim().min(1).max(160).optional().describe('Exact project name for list, as an alternative to project_id.'),
   tab_id: tabId.optional().describe('ID from list, or source_tab_id when targeting the current tab.'),
   agent_id: create.shape.execution.unwrap().shape.agent_id.describe('Agent filter for execution_options.'),
   include_quota: z.boolean().optional().describe('Include available quota in execution_options.'),
@@ -109,7 +111,7 @@ const agents = z.strictObject({
   text: send.shape.text.optional().describe('Message body for send or reply.'),
   after_current_turn: send.shape.after_current_turn.describe('Queue send after the target’s active turn when supported.'),
   retain_child_tab_ids: send.shape.retain_child_tab_ids.describe('Reviewed children to keep when create or task dispatch requests cleanup.'),
-  message_id: tabId.optional().describe('For read_message, use the ID from the inbox or handoff notification.'),
+  message_id: tabId.optional().describe('For read_message, use the inbox ID. For continue_channel_notice, use message_id returned by channel_notices.'),
   native_id: stopChildTurn.shape.native_id.optional().describe('For stop, use the native conversation ID from the blocker.'),
   turn_id: stopChildTurn.shape.turn_id.optional().describe('For stop, use the turn ID from the blocker.'),
   reviewed_result_id: deleteTab.shape.reviewed_result_id.describe('For close, use the result message ID already reviewed by the parent. Enabled schedules targeting the tab block closing.'),
@@ -193,7 +195,8 @@ function agentsAction(call: TabApi, input: z.infer<typeof agents>) {
   const write = (path: string, fields: Fields = {}) => call('POST', root + path, undefined, { request_id, ...fields });
   switch (action) {
     case 'whoami': return read('/capabilities');
-    case 'list': return read('/tabs', { cursor, children: input.children, include_ended: input.include_ended, project_id: input.project_id });
+    case 'list': return read('/tabs', { cursor, children: input.children, include_ended: input.include_ended, include_latest: input.include_latest,
+      project_id: input.project_id, project_name: input.project_name });
     case 'read': return tab_id ? read(`/tabs/${tab_id}`) : invalid('需要 tab_id');
     case 'execution_options': return read('/execution-options', { agent_id: input.agent_id, include_quota: input.include_quota });
     case 'controls': return tab_id ? read(`/tabs/${tab_id}/controls`) : invalid('需要 tab_id');
@@ -207,6 +210,7 @@ function agentsAction(call: TabApi, input: z.infer<typeof agents>) {
       if (input.reply_to || !input.target_tab_ids) return invalid('派工需要 target_tab_ids，回传请用 reply');
       return write('/messages', { target_tab_ids: input.target_tab_ids, text: input.text, intent: input.intent, batch_id,
         after_current_turn: input.after_current_turn, retain_child_tab_ids });
+    case 'channel_notices': return read('/channel-notices');
     case 'continue_channel_notice':
       return input.route_id && input.message_id ? write('/channel-notices/continue', {route_id:input.route_id, message_id:input.message_id}) : invalid('需要 route_id 和 message_id');
     case 'reply':
@@ -247,7 +251,7 @@ function agentCapabilityRegistry(call: TabApi) {
     tools.set(name, { ...config, invoke: input => invoke(input as z.output<Schema>) });
   };
   register('agents', {
-    description: 'Find, read and message your OctoAlly tabs across accessible projects. Use these actions directly. Use list then read by tab_id to check progress. For uncertain writes, check operation with the original request_id.',
+    description: 'Find, read and message authorized OctoAlly tabs. For a project overview use list with project_name or project_id and include_latest=true. Use read for a specific tab needing details. For a WeCom follow-up that may refer to a previous notice, use channel_notices. For uncertain writes, check operation with the original request_id.',
     inputSchema: agents,
     annotations: { openWorldHint: false },
   }, input => agentsAction(call, input));

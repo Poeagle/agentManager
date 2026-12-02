@@ -20,6 +20,7 @@ import { PlatformAiWorker } from '../src/services/platform-ai/worker.js';
 import { reconcileChannelSession, wakeChannelSession } from '../src/services/platform-ai/channel-session.js';
 import { getConversation, enqueueNotice, trackTask } from '../src/services/platform-ai/store.js';
 import { createTestDatabase } from './helpers/database.js';
+import { displayablePlatformDeveloperContext } from '../src/shared/conversation-context.js';
 
 let cleanup: () => void;
 let app: FastifyInstance;
@@ -107,9 +108,67 @@ describe('persistent channel workspace', () => {
     const authorization = 'Bearer '+agentDocsLaunch(session)!.environment.AGENT_MANAGER_COLLABORATION_SESSION;
     expect((await app.inject({url:'/api/agent-docs/capabilities',headers:{authorization}})).json()).toMatchObject({source_tab_id:session.id,project_id:null});
     expect((await app.inject({url:'/api/skills/tab',headers:{authorization}})).json().skills).toContainEqual(expect.objectContaining({id:'agent-docs'}));
-    await expect((await import('../src/services/agents/session.js')).sessionPlatformTools(session).then(value => value.platformToolInstructions)).resolves.toContain('只汇报已交付的结论');
+    getDb().prepare(`INSERT INTO platform_ai_messages (id,conversation_id,external_id,role,content,status)
+      VALUES ('migrated-fixture',?,'archived','user','仅在旧渠道出现的内容','done')`).run(id);
+    const instructions = (await (await import('../src/services/agents/session.js')).sessionPlatformTools(session)).platformToolInstructions!;
+    expect(instructions).toContain('只汇报已交付的结论');
+    expect(instructions).toContain('优先用 platform_api.batch');
+    expect(instructions).not.toContain('仅在旧渠道出现的内容');
+    expect(displayablePlatformDeveloperContext('<octoally_channel_archive>\n旧正文\n</octoally_channel_archive>\n\n<octoally_channel_role>\n角色\n</octoally_channel_role>'))
+      .toBe('<octoally_channel_role>\n角色\n</octoally_channel_role>');
     const old = await app.inject({url:endpoint+'/messages',method:'POST',headers:{cookie},payload:{conversation_id:id,request_id:'removed-path',content:'你好'}});
     expect(old.statusCode).toBe(409);
+  });
+
+  it('delegates to a project tab and asks Super Agent to report the returned conclusion only', async () => {
+    const channel = boundChannel();
+    const chat = incoming(channel,'delegate-chat','Jira 还有哪些待测试？');
+    createProject();
+    vi.spyOn(manager,'spawnSession').mockImplementation(async id => {
+      getDb().prepare("UPDATE sessions SET native_session_id='native-super-agent',status='running' WHERE id=?").run(id);
+    });
+    const opened = await app.inject({url:endpoint+'/channel-tabs/conversations/'+chat.conversation_id+'/session',method:'POST',headers:{cookie}});
+    expect(opened.statusCode).toBe(200);
+    const sessionId = opened.json().session_id;
+    const credentials = (id:string) => ({authorization:'Bearer '+agentDocsLaunch(manager.getSession(id)!)!.environment.AGENT_MANAGER_COLLABORATION_SESSION});
+    const post = (id:string,payload:object) => app.inject({method:'POST',url:'/api/agent-docs/messages',headers:credentials(id),payload});
+    const submit = vi.spyOn(getAgent('codex').input,'submit').mockResolvedValue(true);
+    const dispatched = await post(sessionId,{request_id:'query-jira',target_tab_ids:['s-channel'],intent:'task',text:'读取实时 Jira 并回传待测试工单链接'});
+    expect(dispatched.json().result.results).toMatchObject([{status:'submitted',tab_id:'s-channel'}]);
+    const taskId = dispatched.json().result.results[0].message_id;
+    expect(submit.mock.calls[0][1]).toContain('intent=result');
+    const response = (intent:string,text:string,replyTo = taskId) => post('s-channel',{request_id:'reply-'+intent,reply_to:replyTo,intent,text});
+    await response('progress','已开始检查 Jira');
+    expect(getDb().prepare("SELECT id FROM platform_ai_outbox WHERE dedupe_key LIKE 'channel-handoff:%'").all()).toHaveLength(0);
+    const result = await response('result','核对 Jira 后，待测试 2 项。');
+    expect(result.json().result.results).toMatchObject([{tab_id:sessionId,status:'stored'}]);
+    expect((await response('result','核对 Jira 后，待测试 2 项。')).json()).toEqual(result.json());
+    const resultId = result.json().result.results[0].message_id;
+    const outbox = () => getDb().prepare('SELECT status,reply_context FROM platform_ai_outbox WHERE dedupe_key=?').get('channel-handoff:'+resultId) as {status:string;reply_context:string};
+    expect(outbox().status).toBe('pending');
+    worker.tick(); await worker.drain();
+    worker.tick(); await worker.drain();
+    expect(submit).toHaveBeenCalledTimes(2);
+    const report = submit.mock.calls[1];
+    expect(report[1]).toContain('待测试 2 项');
+    expect(report[1]).not.toContain('已开始检查 Jira');
+    vi.spyOn(reader,'readConversation').mockResolvedValue({messages:[
+      {id:'report-in',role:'user',client_id:report[2],turn_id:'report',text:report[1],timestamp:null},
+      {id:'report-out',role:'assistant',phase:'final',turn_id:'report',text:'{"action":"send","content":"Jira 待测试 2 项。","close_tab":true}',timestamp:null},
+    ],metadata:null,cache_drops:[],statistics:[],available:true,has_more:false,reset:false,generation:'test'});
+    wakeChannelSession(sessionId);
+    await reconcileChannelSession(sessionId,Date.now());
+    expect(JSON.parse(outbox().reply_context).manager_report).toMatchObject({action:'send',content:'Jira 待测试 2 项。'});
+    const close = await app.inject({method:'POST',url:'/api/agent-docs/tabs/s-channel/delete',headers:credentials(sessionId),
+      payload:{request_id:'keep-reused-tab',reviewed_result_id:resultId}});
+    expect(close.json().result).toMatchObject({status:'rejected',code:'child_close_not_ready'});
+    getDb().prepare(`INSERT INTO agent_docs_operations(tab_id,request_id,fingerprint,state,result) VALUES (?,?,'fixture','settled',?)`)
+      .run(sessionId,'created-for-channel',JSON.stringify({tab_id:'s-channel',launch_status:'ready'}));
+    getDb().prepare("UPDATE sessions SET status='completed' WHERE id='s-channel'").run();
+    vi.spyOn(manager,'killSession').mockImplementation(async () => {});
+    const reclaimed = await app.inject({method:'POST',url:'/api/agent-docs/tabs/s-channel/delete',headers:credentials(sessionId),
+      payload:{request_id:'reclaim-channel-tab',reviewed_result_id:resultId}});
+    expect(reclaimed.json().result).toMatchObject({status:'closed',history_status:'retained'});
   });
 
   it('deduplicates inbound delivery and reconciles only the associated native turn across ticks', async () => {
@@ -134,6 +193,11 @@ describe('persistent channel workspace', () => {
     ];
     vi.spyOn(reader,'readConversation').mockResolvedValue({messages,metadata:null,cache_drops:[],has_more:false,
       statistics:[],reset:false,generation:'test',available:true});
+    const original = messages[1].text;
+    messages[1].text += `\n\n<octoally_channel_notices>\n${JSON.stringify({message_id,notices:[{content:'旧模型上下文'}]})}\n</octoally_channel_notices>`;
+    const projected = await app.inject({url:'/api/sessions/'+sessionId+'/conversation',headers:{cookie}});
+    expect(projected.json().messages.find((item: {role:string})=>item.role==='user').text).toBe(original);
+    expect(messages[1].text).toContain('旧模型上下文');
     expect(wakeChannelSession(sessionId)).toBe(1);
     await reconcileChannelSession(sessionId, Date.now());
     await reconcileChannelSession(sessionId, Date.now());

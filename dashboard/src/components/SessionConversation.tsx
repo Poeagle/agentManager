@@ -2228,7 +2228,7 @@ export function SessionConversation({
     const launchContext = managedKnowledge ? [...(page?.startup_context ?? []), managedKnowledge] : page?.startup_context ?? [];
     const entries = mergeConversationTimeline(launchContext, injected).flatMap(message =>
       sessionContextParts(message.text)
-        .filter(({ context }) => context.kind !== 'agent_docs' && context.kind !== 'tab_identity')
+        .filter(({ context }) => !['agent_docs','tab_identity','channel_archive'].includes(context.kind))
         .map(({ context, text, body }, index) => ({ ...message, context, text, body, id: `${message.id}:${index}` })),
     );
     const latestCatalog = entries.filter(entry => entry.context.kind === 'platform_skills').at(-1);

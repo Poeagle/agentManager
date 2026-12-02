@@ -11,7 +11,10 @@ python3 scripts/platform_api.py list-tabs
 python3 scripts/platform_api.py list-tabs --children
 python3 scripts/platform_api.py list-tabs --cursor "$next_cursor"
 python3 scripts/platform_api.py list-tabs --include-ended
+python3 scripts/platform_api.py list-tabs --project-name dolphindb_manager --include-latest
 ```
+
+查询项目概览时，先按项目名或 ID 调用 `agents.list` 并设置 `include_latest:true`。同一页包含运行状态、最近用户输入、当前进展和近期结论节选，每个字段为空时表示当前窗口没有相应证据。精确同名项目有多个时用返回的项目 ID。只有某项需要更多证据时才读取单标签详情。多个独立查询放入 `platform_api.batch`。
 
 按名称和当前任务确认目标。名称重复时，结合 Agent 类型、状态和用户指定的角色确认，仍有歧义时向用户说明可选项。提交消息前使用条目里的 `tab_id`。
 

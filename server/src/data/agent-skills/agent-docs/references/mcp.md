@@ -6,7 +6,7 @@
 
 | Tool | First call | Next call |
 |---|---|---|
-| `agents` | `{"action":"list"}` finds accessible tabs. | `read` with the returned `tab_id` checks progress. |
+| `agents` | `{"action":"list","project_name":"dolphindb_manager","include_latest":true}` gets a project overview in one call. | Use `read` only for tabs that need additional evidence. |
 | `memory` | `{"action":"search","scope":"project"}` lists recent project memories. | `read` with the returned `scope` and `id` as `item_id`. |
 | `skill` | `{"action":"list"}` lists available Skills. | `read` with the returned `source` and `id` as `skill_id`, plus `"file":"SKILL.md"`. |
 | `platform_api` | Known endpoint: `{"action":"call","endpoint_id":"GET /api/settings"}`. Otherwise `search` with `query_text`. | `describe` with one result ID. For file or socket transport follow the returned protocol. |
@@ -68,7 +68,11 @@ Omit `query` for an overview. A blank keyword has the same effect. A successful 
 
 使用 `platform_api.call` 调用 `GET /api/platform-ai/channel-tabs` 查询当前用户可见的渠道。每个渠道可以有多个独立聊天。使用聊天的 `session_id` 调用 `GET /api/sessions/:id/conversation`（`query: {"include_context":"true"}`）读取原生历史和注入的上下文。聊天的旧历史和项目结果使用聊天 ID 调用 `GET /api/platform-ai/conversations/:id`。在网页打开、绑定或配置渠道，由网页调用 `POST /api/platform-ai/channel-tabs/conversations/:id/session`，默认连接原生会话，`activate:false` 仅准备只读记录。原生消息使用普通标签页的输入、附件和恢复接口。访问按 `agent_api` 权限、聊天归属和当前绑定授权。
 
-收到企微普通追问时，本轮输入可能附带 `octoally_channel_notices`。只有用户意图明确指向其中一项时，使用 `agents` 的 `continue_channel_notice` 动作并传本轮 `message_id` 和目标 `route_id`。平台复核聊天、任务轮次、账号和项目授权，按原消息内容投递并返回结果。多项都可能时询问用户。Super Agent 使用 `agents.create` 时传目标 `project_id`，创建该项目的独立工作标签页。普通项目标签页的 `agents.create` 在当前项目创建子标签页。其他跨项目操作用同一套 `agents`、`projects` 和 `platform_api.batch` 等工具。
+企微原文随普通会话输入提交。只有用户可能在追问已送达的通知时，调用 `agents` 的 `channel_notices`，或运行 `platform_api.py channel-notices`。已明确目标且用户要求接续时，用结果中的 `message_id` 与目标 `route_id` 调 `continue_channel_notice`。平台复核聊天、轮次、账号与项目权限，再转发用户原话。候选有歧义时按项目和标签澄清。
+
+Super Agent 缺少领域数据时直接委派给目标项目。用 `agents.send` 发送 `intent:task` 给可复用标签，或用 `agents.create` 传 `project_id` 和 `initial_message` 启动独立工作标签。项目 Agent 用 `agents.reply` 回传 `intent:result`，Super Agent 核对并发出结论。常规进展保留在平台。需要后续交互的标签保持打开。已验收的空闲临时标签可用 `agents.close` 回收，传 `tab_id`、该标签的 `cleanup_review.result_message_id` 和独立 `request_id`。平台只允许回收该渠道创建且没有未完成任务的标签，保留其历史。
+
+已知工具动作时直接调用。未知接口用任务关键词调用 `platform_api.search`，只对最匹配的接口调用 `describe`。多个独立操作合成一个 `platform_api.batch`，用返回的回执核对每项结果。History、Memory 和 Skill 按需搜索。
 
 
 ## 批量并行调用
