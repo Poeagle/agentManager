@@ -508,7 +508,7 @@ const Bubble = memo(function Bubble({
               projectId={projectId} projectPath={projectPath} onOpenFile={onOpenFile} onNavigate={onNavigate} />}
             <ConversationMessageAttachments items={parsed.attachments} projectId={projectId} projectPath={projectPath} onOpenFile={onOpenFile} />
             {message.channel_record?.images && <AiMessageImages attachments={message.channel_record.images} />}
-            {report?.content && <ConversationCard summary="Super Agent 汇报">
+            {report?.status !== 'sent' && report?.content && <ConversationCard summary="Super Agent 汇报">
               <ConversationMarkdown content={report.content} messageId={message.id + '-report'} projectId={projectId} onNavigate={onNavigate} />
             </ConversationCard>}
             {reportStatus && <p className="session-chat-status">{report?.error || reportStatus}</p>}

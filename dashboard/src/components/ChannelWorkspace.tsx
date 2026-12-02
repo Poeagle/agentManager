@@ -43,19 +43,28 @@ function ChannelSession({chat, userId, canWrite, controlsHost}: {chat: ChannelTa
   const queryClient = useQueryClient();
   const archiveKey = useMemo(() => ['platform-ai-conversation', chat.id], [chat.id]);
   const archive = useQuery({queryKey:archiveKey, queryFn:({signal}) => platformAiApi.conversation(chat.id, signal)});
-  const history = useMemo((): ConversationMessage[] => archive.data?.messages.map(message => {
+  const history = useMemo((): ConversationMessage[] => archive.data?.messages.flatMap(message => {
     const heading = message.role === 'notice' ? /^\*\*([^\r\n]+)\*\*\r?\n\r?\n/.exec(message.content) : null;
     const title = heading?.[1].replace(/\\([\\`*_\[\]<>])/g,'$1').replace(' / ', ' | ');
-    const delivered = message.role === 'notice' && message.report?.status === 'sent';
-    const card = !delivered && title && title.includes(' | ');
-    const text = delivered ? message.report?.delivered_content ?? (message.report?.content || [heading?.[1], '投递原文未留存'].filter(Boolean).join('\n\n'))
-      : card && heading ? message.content.slice(heading[0].length) : message.content;
-    return {id:message.id, role:message.role === 'user' || card ? 'user' : 'assistant',
-      text, timestamp:message.created_at.includes('T') ? message.created_at : message.created_at.replace(' ','T') + 'Z',
+    const card = heading && title?.includes(' | ') ? {label:title, text:message.content.slice(heading[0].length)} : null;
+    const timestamp = message.created_at.includes('T') ? message.created_at : message.created_at.replace(' ','T') + 'Z';
+    const original: ConversationMessage = {
+      id:message.id, role:message.role === 'user' || card ? 'user' : 'assistant', text:card?.text ?? message.content, timestamp,
       ...(message.native_client_id ? {client_id:message.native_client_id} : {}),
       ...(message.role === 'assistant' ? {phase:'final'} : {}),
-      ...(card ? {input_source:{kind:'project_result', label:title}} : {}),
-      channel_record:{images:message.attachments, error:message.error, report:message.report}};
+      ...(card ? {input_source:{kind:'project_result', label:card.label}} : {}),
+      channel_record:{images:message.attachments, error:message.error, report:message.report},
+    };
+    const report = message.report;
+    if (message.role !== 'notice' || report?.status !== 'sent') return [original];
+
+    const delivery: ConversationMessage = {
+      id:card ? message.id + ':delivery' : message.id,
+      role:'assistant', timestamp,
+      text:report.delivered_content ?? (report.content || [heading?.[1], '投递原文未留存'].filter(Boolean).join('\n\n')),
+      channel_record:card ? {report} : original.channel_record,
+    };
+    return card ? [original, delivery] : [delivery];
   }) ?? [], [archive.data]);
   useEffect(() => {
     const events = new EventSource(`/api/platform-ai/conversations/${encodeURIComponent(chat.id)}/events`);
