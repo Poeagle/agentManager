@@ -220,24 +220,25 @@
   flex-direction: column;
   background: var(--bg-secondary);
 }
-.workspace-project-navigation { display: flex; flex: 0 1 auto; min-height: 0; flex-direction: column; }
-/* Channel and project lists scroll independently inside the workspace sidebar. */
-.workspace-channel-navigation {
-  display: flex;
-  flex-direction: column;
-  flex: 0 1 auto;
-  min-height: 35px;
-  max-height: 45%;
-  border-top: 1px solid var(--border);
-}
-.workspace-channel-navigation .workspace-project-row[data-active="true"] { background: var(--bg-tertiary); }
+.workspace-project-navigation { display: flex; flex: 1; min-height: 0; flex-direction: column; }
 .workspace-project-navigation-header {
   display: flex;
   flex-shrink: 0;
   align-items: center;
   justify-content: space-between;
+  gap: 2px;
   padding: 3px 5px;
+  container-type: inline-size;
 }
+.workspace-view-selector { display: flex; min-width: 0; align-items: center; gap: 2px; }
+.workspace-view-selector button { color: var(--text-secondary); white-space: nowrap; }
+.workspace-view-selector button:is(:hover,[aria-current="page"]) { background: var(--bg-tertiary); color: var(--text-primary); }
+@container (max-width: 175px) {
+  .workspace-view-selector button { gap: 3px; padding-inline: 5px; }
+  .workspace-view-selector button svg { display: none; }
+}
+.workspace-channel-tabs .workspace-project-row[data-active="true"] { background: var(--bg-tertiary); }
+.workspace-project-tabs[hidden] { display: none; }
 .workspace-project-tabs {
   display: flex;
   min-height: 0;
@@ -303,7 +304,6 @@
 .workspace-navigation-resize:focus-visible { background: var(--accent); outline: none; }
 .workspace-header button:focus-visible,
 .workspace-project-navigation button:focus-visible,
-.workspace-channel-navigation button:focus-visible,
 .workspace-session-list button:focus-visible,
 .workspace-session-search input:focus-visible,
 .workspace-subtab-action:focus-visible,

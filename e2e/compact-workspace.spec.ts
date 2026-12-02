@@ -132,7 +132,8 @@ test('compact workspace preserves readable labels, activity details and keyboard
   await expect(desktopCreate).toBeFocused();
   const toolbar = page.getByRole('toolbar', { name: '项目工具栏' });
   const toolBounds = await Promise.all((await toolbar.getByRole('button').all()).map(button => button.boundingBox()));
-  expect(toolBounds).toHaveLength(6);
+  await expect(toolbar.getByRole('button', { name: '项目授权', exact: true })).toBeVisible();
+  expect(toolBounds).toHaveLength(7);
   expect(toolBounds.every(box => box?.y === toolBounds[0]?.y)).toBe(true);
   expect(toolBounds.at(-1)!.x).toBeGreaterThan(toolBounds[0]!.x);
   expect(toolBounds[0]!.y).toBeLessThan((await header.boundingBox())!.height);
@@ -188,7 +189,7 @@ test('compact workspace preserves readable labels, activity details and keyboard
   expect(secondRow.y).toBeGreaterThan(firstRow.y);
   expect(await projectTabs.locator('.workspace-project-tabs').evaluate(element => element.scrollHeight > element.clientHeight)).toBe(true);
   expect(await sessions.getByText('jira',{exact:true}).evaluate(element=>getComputedStyle(element.parentElement!).fontSize)).toBe('12px');
-  expect(await sessions.locator('.workspace-tab').first().locator('svg').count()).toBe(2); // Agent + close, with a separate status dot.
+  await expect(sessions.locator('.workspace-tab').first().locator('svg.workspace-tab-icon')).toBeVisible();
   await expect(sessions.getByText('jira',{exact:true})).toHaveAttribute('title',/最后活跃：/);
   await expect(projectTabs.getByText('dolphindb_manager',{exact:true})).toHaveAttribute('title',/最后活跃：/);
   await expect(sessions.locator('[data-session-id="compact-0"]').getByRole('img',{name:'已结束',exact:true})).toBeVisible();
@@ -198,8 +199,11 @@ test('compact workspace preserves readable labels, activity details and keyboard
   const bounds = await tab.boundingBox();
   await tab.hover();
   expect(await tab.boundingBox()).toEqual(bounds);
-  const close = tab.getByRole('button',{name:'Close session'});
+  const grant = tab.getByRole('button',{name:'授权 jira',exact:true});
+  const close = tab.getByRole('button',{name:'关闭 jira',exact:true});
   await tab.getByRole('button',{name:'jira',exact:true}).focus();
+  await page.keyboard.press('Tab');
+  await expect(grant).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(close).toBeFocused();
   await expect(close).toHaveCSS('opacity','1');
@@ -502,7 +506,7 @@ test('toggles nested session tabs after refresh and keeps children visible when 
   await expect(grandchild).toBeVisible();
 
   await parentToggle.click();
-  await parent.getByRole('button', { name: 'Close session' }).click();
+  await parent.getByRole('button', { name: '关闭 委派者', exact: true }).click();
   await page.getByRole('button', { name: '停止并关闭', exact: true }).click();
   await expect(parent).toHaveCount(0);
   await expect(child.getByTitle('由其他标签页创建，上级当前未打开')).toBeVisible();

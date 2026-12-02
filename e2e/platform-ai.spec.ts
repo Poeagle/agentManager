@@ -222,8 +222,34 @@ test('Channels has one persistent workspace per bot and can switch chats and add
         .run('test-msg-'+chat,'test-chat-'+chat,text);
     }
   } finally {db.close();}
+  const fixtureProjectPath = join(resolve(dirname(fileURLToPath(import.meta.url)), '..'), '.test-data', 'e2e', 'channel-switcher-project');
+  mkdirSync(fixtureProjectPath, {recursive:true});
+  const projectResponse = await page.request.post('/api/projects',{data:{name:'视图切换项目',path:fixtureProjectPath}});
+  expect(projectResponse.ok()).toBe(true);
+  const {project} = await projectResponse.json();
+  await page.request.put('/api/user-state/app', {data:{value:{projectTabs:[{projectId:project.id,projectName:project.name}],activeTab:'home'}}});
   await page.goto('/');
-  const nav = page.getByRole('navigation',{name:'渠道标签'});
+  const sidebar = page.getByRole('complementary',{name:'工作区导航'});
+  const projects = sidebar.getByRole('button',{name:'Projects',exact:true});
+  const channels = sidebar.getByRole('button',{name:'Channels',exact:true});
+  const nav = sidebar.getByRole('navigation',{name:'渠道标签'});
+  await expect(projects).toBeVisible();
+  await expect(channels).toBeVisible();
+  const [projectButton, channelButton] = await Promise.all([projects.boundingBox(), channels.boundingBox()]);
+  expect(channelButton!.y).toBe(projectButton!.y);
+  expect(channelButton!.x).toBeGreaterThan(projectButton!.x);
+  await expect(sidebar.getByRole('button',{name:'验收企微',exact:true})).toHaveCount(0);
+  const pinnedProject = sidebar.getByRole('button',{name:'视图切换项目',exact:true});
+  await expect(pinnedProject).toBeVisible();
+  const separator = page.getByRole('separator',{name:'调整工作区导航宽度'});
+  await separator.press('Home');
+  const [sidebarBounds, createBounds] = await Promise.all([
+    sidebar.boundingBox(), sidebar.getByRole('button',{name:'添加项目',exact:true}).boundingBox(),
+  ]);
+  expect(createBounds!.x + createBounds!.width).toBeLessThanOrEqual(sidebarBounds!.x + sidebarBounds!.width);
+  await channels.click();
+  await expect(pinnedProject).toHaveCount(0);
+  await expect(channels).toHaveAttribute('aria-current','page');
   await expect(nav.getByRole('button',{name:'验收企微',exact:true})).toHaveCount(1);
   await nav.getByRole('button',{name:'验收企微',exact:true}).click();
   const select = page.getByRole('combobox',{name:'切换渠道会话'});
@@ -232,9 +258,25 @@ test('Channels has one persistent workspace per bot and can switch chats and add
   await select.selectOption('test-chat-blue');
   await expect(page.getByText('仅交付群可见的消息',{exact:true})).toBeVisible();
   await expect(page.getByText('仅研发群可见的消息',{exact:true})).toHaveCount(0);
+  await projects.click();
+  await expect(projects).toHaveAttribute('aria-current','page');
+  await expect(pinnedProject).toBeVisible();
+  await expect(page.getByRole('main').getByText('视图切换项目',{exact:true})).toBeVisible();
+  await expect(nav).toHaveCount(0);
+  await channels.click();
+  await expect(select).toHaveValue('test-chat-blue');
   await page.reload();
   await expect(select).toHaveValue('test-chat-blue');
-  await nav.getByRole('button',{name:'新建项目经理标签页'}).click();
+  await page.setViewportSize({width:390,height:844});
+  await page.getByRole('button',{name:'项目导航',exact:true}).click();
+  await projects.click();
+  await expect(projects).toBeVisible();
+  await expect(sidebar.getByRole('button',{name:'添加项目',exact:true})).toBeVisible();
+  await channels.click();
+  await expect(channels).toBeVisible();
+  await expect(nav.getByRole('button',{name:'验收企微',exact:true})).toBeVisible();
+  await page.setViewportSize({width:1280,height:720});
+  await sidebar.getByRole('button',{name:'新建项目经理标签页'}).click();
   const dialog = page.getByRole('dialog',{name:'新建项目经理标签页'});
   await dialog.getByLabel('标签页名称').fill('研发协调');
   await dialog.getByLabel('独立提示词').fill('只汇报已交付的结论');
