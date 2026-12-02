@@ -128,6 +128,29 @@ export function saveProjectNotification(userId: string, value: unknown, id?: str
   })();
 }
 
+export function replaceChannelProjects(userId: string, tabId: string, recipientId: string | undefined, projectIds: string[]): void {
+  const channelId = tabId.startsWith('channel:') ? tabId.slice('channel:'.length) : '';
+  const id = channelId ? recipientId : `manager:${tabId}`;
+  const {projects, recipients, rules} = projectNotificationSettings(userId);
+  const recipient = recipients.find(item => item.id === id && item.channel_id === channelId);
+  if (!recipient) throw new ChannelError('请选择此渠道下已授权的接收会话', 404);
+  const allowedProjects = new Set(projects.map(project => project.id));
+  if (projectIds.some(projectId => !allowedProjects.has(projectId))) throw new ChannelError('项目不存在或无访问权限', 404);
+  const existing = rules.filter(rule => rule.recipient_id === id
+    || (id?.startsWith('chat:') && rule.recipient_id.startsWith('binding:') && rule.conversation_id === id.slice(5)));
+  const selected = new Set(projectIds);
+  const existingProjects = new Set(existing.map(rule => rule.project_id));
+  const remove = getDb().prepare('DELETE FROM platform_ai_project_notifications WHERE id=? AND user_id=?');
+  for (const rule of existing) {
+    if (!selected.has(rule.project_id)) remove.run(rule.id, userId);
+  }
+  for (const projectId of selected) {
+    if (!existingProjects.has(projectId)) saveProjectNotification(userId, {
+      project_id: projectId, recipient_id: recipient.id, enabled: true, on_complete: true, on_input: true,
+    });
+  }
+}
+
 export function canNotifyProject(rule: ProjectNotificationRule, sessionId: string): boolean {
   const user = findUserById(rule.user_id);
   const session = getSession(sessionId);

@@ -3,6 +3,7 @@ import { afterEach,beforeEach,describe,expect,it,vi } from 'vitest';
 import { authHook,createSession,createUser } from '../src/auth.js';
 import { getDb } from '../src/db/index.js';
 import { platformAiRoutes } from '../src/routes/platform-ai.js';
+import { setRoleGrants, setUserRoles } from '../src/services/rbac.js';
 import { updateAiConfig } from '../src/services/platform-ai/config.js';
 import { saveChannel } from '../src/services/platform-ai/channels.js';
 import { setBotTransport } from '../src/services/platform-ai/channel-runtime.js';
@@ -72,6 +73,50 @@ function createProject() {
 }
 
 describe('persistent channel workspace', () => {
+  it('updates the display name and authorized projects atomically while retaining legacy chat rules', async () => {
+    const channel = boundChannel();
+    const first = incoming(channel, 'settings-first', '第一条');
+    createProject();
+    getDb().prepare("INSERT INTO projects(id,name,path,owner_id) VALUES('p-second','交付','/test/channel2',?)").run(userId);
+    const legacy = saveProjectNotification(userId, {
+      project_id:'p-channel', recipient_id:'binding:binding1', enabled:true, on_complete:false, on_input:true,
+    });
+    expect(legacy.conversation_id).toBe(first.conversation_id);
+    const otherChat = incoming(channel, 'settings-second', '第二条');
+    const other = saveProjectNotification(userId, {
+      project_id:'p-channel', recipient_id:'chat:'+otherChat.conversation_id, enabled:true, on_complete:true, on_input:true,
+    });
+    const payload = {channel_id:channel.id,name:'研发企微',projects:{
+      recipient_id:'chat:'+first.conversation_id,project_ids:['p-channel','p-second'],
+    }};
+    const save = (body:object, auth = cookie, id?:string) => app.inject({
+      method:id ? 'PUT' : 'POST', url:endpoint+'/channel-tabs'+(id ? '/'+encodeURIComponent(id) : ''), headers:{cookie:auth}, payload:body,
+    });
+    const rules = async () => (await app.inject({url:endpoint+'/project-notifications',headers:{cookie}})).json().rules;
+    const list = async () => (await app.inject({url:endpoint+'/channel-tabs',headers:{cookie}})).json().tabs;
+    expect((await save(payload,otherCookie)).statusCode).toBe(404);
+    const reader = createUser({username:'channel-readonly',password:'test-password',role:'member'});
+    getDb().prepare("INSERT INTO rbac_roles(id,name) VALUES ('channel-settings-reader','Channel settings reader')").run();
+    setRoleGrants('channel-settings-reader',{agent_api:'read'});
+    setUserRoles(reader.id,['channel-settings-reader']);
+    expect((await save(payload,'agentmanager_session='+createSession(reader.id))).statusCode).toBe(403);
+    expect((await save({...payload,projects:{...payload.projects,recipient_id:'manager:other-channel'}})).statusCode).toBe(404);
+    expect((await save({...payload,projects:{...payload.projects,project_ids:['p-second','missing']}})).statusCode).toBe(404);
+    expect(await list()).toMatchObject([{name:'企微'}]);
+    expect(await rules()).toHaveLength(2);
+    const response = await save(payload);
+    expect(response.statusCode).toBe(201);
+    expect(await list()).toMatchObject([{name:'研发企微',channel_name:'企微',channel_id:channel.id}]);
+    expect(await rules()).toEqual(expect.arrayContaining([
+      expect.objectContaining({id:legacy.id,on_complete:0,since_ms:legacy.since_ms}),
+      expect.objectContaining({id:other.id}),
+      expect.objectContaining({project_id:'p-second',recipient_id:payload.projects.recipient_id,on_complete:1,on_input:1}),
+    ]));
+    expect((await save({...payload,projects:{...payload.projects,project_ids:['p-second']}},cookie,response.json().id)).statusCode).toBe(200);
+    expect((await rules()).map((rule:{id:string}) => rule.id)).toContain(other.id);
+    expect((await rules()).map((rule:{id:string}) => rule.id)).not.toContain(legacy.id);
+  });
+
   it('shows one channel with multiple independently authorized chats, and keeps the project destination fixed', async () => {
     const channel = boundChannel();
     const first = incoming(channel, 'red-group', '群一只有这条消息');

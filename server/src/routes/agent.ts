@@ -126,7 +126,7 @@ export function validateExecuteRequest(value: unknown): { ok: true; request: Val
 export function getAgentApiContract() {
   return {
     name: 'AgentManager Agent API',
-    version:'3.91.0',
+    version:'3.92.0',
     updatedAt:'2026-12-02',
     scope: 'Supported external automation API for authentication, project discovery and management, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted AgentManager projects, sessions, scheduled tasks, and configured prompt enhancement. This response is the single source of truth used by the dashboard guide and its copyable prompt.',
@@ -751,6 +751,10 @@ export function getAgentApiContract() {
         description:'Use agents.channel_notices only when a WeCom follow-up may refer to a delivered notification. The source tab and current inbound message must match the same authorized chat and native thread.',
         response:{message_id:'The authorized current inbound message ID, or null',notices:'At most five eligible notices with route ID, source, delivery time and excerpt'},
         errors:{404:'The source channel is inaccessible',409:'The message binding changed'}},
+      {category:'Agent Docs',method:'POST',path:'/api/agent-docs/channel-notices/continue',keywords:['续接企微任务通知', '继续已送达通知'],
+        description:'Use agents.continue_channel_notice to continue one authorized notice from agents.channel_notices with the current user message.',
+        request:{message_id:{type:'string',required:true},route_id:{type:'string',required:true}},
+        response:{content:'Continuation result for the original project tab'}},
       {category:'Agent Docs',method:'GET',path:'/api/agent-docs/tabs/:id',keywords:['查看子标签进展', '标签页状态', '查看 Agent 进度', '查看其他项目标签页在做什么', '跨项目读取标签页进展'],
         description:'Read parent_tab_id, state and up to four recent public conversation entries for an owned or directly shared tab in an accessible project. Use the tab_id from the tabs list. Project, tab and Agent environment access are checked when reading.',
         errors:{404:'The tab is missing or outside the current user’s access.'}},

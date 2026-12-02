@@ -12,8 +12,8 @@ interface TabProfile {
   channel_id: string | null;
   conversation_id: string | null;
 }
-const profileFields = z.object({name: z.string().trim().min(1).max(100), prompt: z.string().trim().max(8000).default('')}).strict();
-const channelSettings = z.object({prompt: z.string().trim().max(8000)}).strict();
+const profileFields = z.object({name: z.string().trim().min(1).max(100), prompt: z.string().trim().max(8000).optional()}).strict();
+const channelSettings = profileFields.partial();
 const channelTabId = (channelId: string) => 'channel:' + channelId;
 
 export const CHANNEL_MANAGER_PROMPT = `你的角色是平台级 Super Agent，负责协调用户有权限访问的全部项目。优先快速读取项目、标签页、定时任务与状态，执行用户已经明确要求的调度、派工、配置和账号调整，核对完成、拒绝、排队与待确认的结果。具体项目的代码、文件和实施交给相应项目标签页中的 Agent。
@@ -79,8 +79,9 @@ export function channelTabs(userId: string) {
       WHERE c.user_id=? AND n.user_id=c.user_id AND n.channel_id=?
       ORDER BY c.updated_at DESC
     `).all(userId, channel.id) as Array<{id: string; title: string; updated_at: string; session_id: string | null}> : [];
-    return {id: channelTabId(channel.id), name: channel.name, channel_id: channel.id,
-      enabled: !!channel.enabled, prompt: byChannel.get(channel.id)?.prompt || '',
+    const profile = byChannel.get(channel.id);
+    return {id: channelTabId(channel.id), name: profile?.name || channel.name, channel_id: channel.id, channel_name: channel.name,
+      enabled: !!channel.enabled, prompt: profile?.prompt || '',
       conversations: [
         ...conversations.map(({id, title, updated_at, external_chat_id, external_user_id, session_id}) => ({
           id, title, updated_at, session_id, address: external_chat_id, kind: external_chat_id === external_user_id ? 'single' : 'chat', can_send: !!channel.enabled,
@@ -97,17 +98,19 @@ export function channelTabs(userId: string) {
   return [...external, ...local].map(tab => ({...tab, preferred_account: preferred?.name ?? null}));
 }
 
-export function saveChannelTab(userId: string, value: unknown, id?: string) {
+export function saveChannelTab(userId: string, value: unknown, id?: string, channelId?: string | null) {
   const db = getDb();
-  if (id?.startsWith('channel:')) {
-    const channel = visibleChannels(userId).find(candidate => channelTabId(candidate.id) === id);
+  if (channelId || id?.startsWith('channel:')) {
+    const tabId = id ?? channelTabId(channelId!);
+    const channel = visibleChannels(userId).find(candidate => channelTabId(candidate.id) === tabId);
     if (!channel) throw new ChannelError('渠道不可访问', 404);
-    const {prompt} = channelSettings.parse(value);
+    if (channelId !== undefined && channelId !== channel.id) throw new ChannelError('请选择要编辑的渠道标签页', 409);
+    const {name, prompt} = channelSettings.parse(value);
     db.prepare(`
-      INSERT INTO platform_ai_channel_tabs (id,user_id,channel_id,prompt) VALUES (?,?,?,?)
-      ON CONFLICT(user_id,id) DO UPDATE SET prompt=excluded.prompt
-    `).run(id, userId, channel.id, prompt);
-    return id;
+      INSERT INTO platform_ai_channel_tabs (id,user_id,channel_id,name,prompt) VALUES (?,?,?,COALESCE(?,''),COALESCE(?,''))
+      ON CONFLICT(user_id,id) DO UPDATE SET name=COALESCE(?,name),prompt=COALESCE(?,prompt)
+    `).run(tabId, userId, channel.id, name ?? null, prompt ?? null, name ?? null, prompt ?? null);
+    return tabId;
   }
   const {name,prompt} = profileFields.parse(value);
   return db.transaction(() => {
@@ -115,7 +118,7 @@ export function saveChannelTab(userId: string, value: unknown, id?: string) {
       const profile = db.prepare('SELECT conversation_id FROM platform_ai_channel_tabs WHERE id=? AND user_id=? AND channel_id IS NULL')
         .get(id, userId) as {conversation_id: string} | undefined;
       if (!profile) throw new ChannelError('项目经理标签页不存在', 404);
-      db.prepare('UPDATE platform_ai_channel_tabs SET name=?,prompt=? WHERE id=? AND user_id=?').run(name, prompt, id, userId);
+      db.prepare('UPDATE platform_ai_channel_tabs SET name=?,prompt=COALESCE(?,prompt) WHERE id=? AND user_id=?').run(name, prompt ?? null, id, userId);
       db.prepare('UPDATE platform_ai_conversations SET title=? WHERE id=?').run(name, profile.conversation_id);
       return id;
     }
@@ -125,7 +128,7 @@ export function saveChannelTab(userId: string, value: unknown, id?: string) {
       VALUES (?,?,?,?,?)
     `).run(tabId, userId, `manager:${tabId}`, userId, name);
     db.prepare('INSERT INTO platform_ai_channel_tabs (id,user_id,conversation_id,name,prompt) VALUES (?,?,?,?,?)')
-      .run(tabId, userId, tabId, name, prompt);
+      .run(tabId, userId, tabId, name, prompt ?? '');
     return tabId;
   })();
 }

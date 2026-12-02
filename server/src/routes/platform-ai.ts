@@ -19,10 +19,23 @@ import { detectWorkAgents } from '../services/platform-ai/agents.js';
 import { publicMessageColumns, subscribeConversation, type LiveEvent } from '../services/platform-ai/live.js';
 import { MAX_IMAGES, MAX_IMAGE_BYTES, messageAttachments, ownedImage } from '../services/platform-ai/attachments.js';
 import { canReadChannelConversation, nativeChannelConversation, channelTabs, saveChannelTab } from '../services/platform-ai/channel-tabs.js';
-import { projectNotificationSettings, saveProjectNotification } from '../services/platform-ai/project-notifications.js';
+import { projectNotificationSettings, replaceChannelProjects, saveProjectNotification } from '../services/platform-ai/project-notifications.js';
 
 const idSchema = z.string().min(1).max(256);
+const channelTabInput = z.object({
+  channel_id: idSchema.nullable().optional(), name: z.string().optional(), prompt: z.string().optional(),
+  projects: z.object({recipient_id: z.string().min(1).max(300).optional(), project_ids: z.array(idSchema).max(1000)}).strict().optional(),
+}).strict();
 const callbackRate = new Map<string, { start: number; count: number }>();
+
+function saveChannelWorkspace(userId: string, body: unknown, tabId?: string) {
+  const {channel_id, projects, ...profile} = channelTabInput.parse(body);
+  return getDb().transaction(() => {
+    const id = saveChannelTab(userId, profile, tabId, channel_id);
+    if (projects) replaceChannelProjects(userId, id, projects.recipient_id, projects.project_ids);
+    return {id};
+  })();
+}
 
 function refreshChannelAccess(channelId: string, externalUserId?: string) {
   const rows = getDb().prepare(`SELECT session_id FROM platform_ai_conversations
@@ -183,12 +196,11 @@ export const platformAiRoutes: FastifyPluginAsync<{ runWorker?: boolean }> = asy
   });
   app.post('/platform-ai/channel-tabs', async (req, reply) => {
     if (!requirePermission(req, reply, 'agent_api', 'write')) return;
-    const id = saveChannelTab(req.user!.id, req.body);
-    return reply.code(201).send({id});
+    return reply.code(201).send(saveChannelWorkspace(req.user!.id, req.body));
   });
   app.put<{Params: {id: string}}>('/platform-ai/channel-tabs/:id', async (req, reply) => {
     if (!requirePermission(req, reply, 'agent_api', 'write')) return;
-    return {id: saveChannelTab(req.user!.id, req.body, idSchema.parse(req.params.id))};
+    return saveChannelWorkspace(req.user!.id, req.body, idSchema.parse(req.params.id));
   });
 
   app.post<{Params: {id: string};Body?:{activate?:boolean}}>('/platform-ai/channel-tabs/conversations/:id/session', async (req, reply) => {

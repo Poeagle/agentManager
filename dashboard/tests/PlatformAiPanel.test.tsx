@@ -1,16 +1,17 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ChannelConnections } from '../src/components/ChannelConnections';
 import { PlatformAiPanel } from '../src/components/PlatformAiPanel';
 import { platformAiApi } from '../src/lib/platform-ai';
 import { api, type MyPermissions } from '../src/lib/api';
 
-vi.mock('../src/lib/platform-ai', () => ({platformAiApi: {
+vi.mock('../src/lib/platform-ai', () => ({channelTabsKey: ['platform-ai-channel-tabs'], platformAiApi: {
   status: vi.fn(), agents: vi.fn(), config: vi.fn(), saveConfig: vi.fn(), conversations: vi.fn(), conversation: vi.fn(), send: vi.fn(),
   tasks: vi.fn(), stopTracking: vi.fn(), deliveries: vi.fn(), channels: vi.fn(), saveChannel: vi.fn(), saveBinding: vi.fn(), deleteBinding: vi.fn(), tools: vi.fn(),
   discoverModels: vi.fn(), testConnection: vi.fn(),
   testChannel: vi.fn(), reconnectChannel: vi.fn(), saveNotificationTarget: vi.fn(), deleteNotificationTarget: vi.fn(), deleteChannel: vi.fn(),
-  projectNotifications: vi.fn(), saveProjectNotification: vi.fn(), deleteProjectNotification: vi.fn(),
+  projectNotifications: vi.fn(),
 }}));
 vi.mock('../src/lib/api', () => ({fetchJSON:vi.fn().mockResolvedValue({clients:[]}),api: {users: {list: vi.fn()}}}));
 let client: QueryClient;
@@ -35,6 +36,10 @@ function mount(permissions = adminPermissions) {
   const onOpenSession = vi.fn();
   render(<QueryClientProvider client={client}><PlatformAiPanel permissions={permissions} onOpenSession={onOpenSession} /></QueryClientProvider>);
   return {onOpenSession};
+}
+
+function mountConnections(channelId?: string) {
+  render(<QueryClientProvider client={client}><ChannelConnections channelId={channelId} userId="u1" /></QueryClientProvider>);
 }
 
 describe('platform AI user flows', () => {
@@ -230,14 +235,12 @@ describe('platform AI user flows', () => {
       vi.mocked(platformAiApi.channels).mockResolvedValue({channels:[channel],bindings:[]});return {channel};
     });
     vi.mocked(platformAiApi.saveBinding).mockResolvedValue({ok:true});
-    mount();fireEvent.click(screen.getByRole('button',{name:'渠道与用户映射'}));
-    fireEvent.click(await screen.findByRole('button',{name:'添加渠道'}));
-    fireEvent.change(screen.getByLabelText('渠道名称'),{target:{value:'团队企业微信'}});
+    mountConnections();
+    fireEvent.change(await screen.findByLabelText('渠道名称'),{target:{value:'团队企业微信'}});
     fireEvent.change(screen.getByLabelText('渠道类型'),{target:{value:'wecom'}});
     fireEvent.click(screen.getByRole('button',{name:'保存渠道'}));
     await screen.findByRole('option',{name:'团队企业微信'});
-    fireEvent.change(screen.getByLabelText('映射渠道'),{target:{value:'channel-1'}});
-    fireEvent.change(screen.getByLabelText('外部用户 ID'),{target:{value:'wecom-member'}});
+    fireEvent.change(await screen.findByLabelText('外部用户 ID'),{target:{value:'wecom-member'}});
     fireEvent.change(screen.getByLabelText('映射平台用户'),{target:{value:'u1'}});
     fireEvent.click(screen.getByRole('button',{name:'保存用户映射'}));
     await waitFor(() => expect(platformAiApi.saveBinding).toHaveBeenCalledWith({channel_id:'channel-1',external_user_id:'wecom-member',user_id:'u1'}));
@@ -247,18 +250,17 @@ describe('platform AI user flows', () => {
     vi.mocked(platformAiApi.channels).mockResolvedValue({channels: [channel], bindings: [], senders: [{channel_id: 'bot-1', external_user_id: 'encrypted-member', last_chat_id: 'chat', last_seen_at: ''}]});
     vi.mocked(platformAiApi.testChannel).mockResolvedValue({ok: true, message: '长连接认证通过'});
     vi.mocked(platformAiApi.reconnectChannel).mockResolvedValue({ok: true});
-    mount(); fireEvent.click(screen.getByRole('button', {name: '渠道与用户映射'}));
+    mountConnections(channel.id);
     expect(await screen.findByText('连接状态：已连接并通过认证')).toBeVisible();
-    expect(screen.getByText('平台主动建立长连接，无需公网回调地址。')).toBeVisible();
     fireEvent.click(screen.getByRole('button', {name: '测试连接'}));
     expect(await screen.findByRole('status')).toHaveTextContent('长连接认证通过');
     expect(platformAiApi.testChannel).toHaveBeenCalledWith('bot-1');
     fireEvent.click(screen.getByRole('button', {name: '填入映射'}));
-    expect(screen.getByLabelText('映射渠道')).toHaveValue('bot-1');
+    expect(screen.getByLabelText('渠道连接')).toHaveValue('bot-1');
     expect(screen.getByLabelText('外部用户 ID')).toHaveValue('encrypted-member');
     fireEvent.click(screen.getByRole('button', {name: '重新连接'}));
     await waitFor(() => expect(platformAiApi.reconnectChannel).toHaveBeenCalledWith('bot-1'));
-    fireEvent.click(screen.getByRole('button', {name: '添加渠道'}));
+    fireEvent.change(screen.getByLabelText('渠道连接'), {target: {value: ''}});
     expect(screen.getByLabelText('渠道类型')).toHaveValue('wecom_bot');
     expect(screen.getByLabelText('Bot ID')).toBeVisible();
     expect(screen.getByLabelText('机器人 Secret')).toHaveAttribute('type', 'password');
@@ -269,10 +271,9 @@ describe('platform AI user flows', () => {
     vi.mocked(platformAiApi.saveNotificationTarget).mockResolvedValue({ok: true});
     vi.mocked(platformAiApi.deleteNotificationTarget).mockResolvedValue({ok: true});
     vi.mocked(platformAiApi.testChannel).mockResolvedValue({ok: true, message: '测试通知已获确认'});
-    mount(); fireEvent.click(screen.getByRole('button', {name: '渠道与用户映射'}));
+    mountConnections(channel.id);
     await screen.findByRole('button', {name: '发送测试通知'});
-    expect(screen.getByLabelText('映射渠道').querySelectorAll('option')).toHaveLength(1);
-    fireEvent.change(screen.getByLabelText('通知渠道'), {target: {value: 'group-1'}});
+    expect(screen.queryByLabelText('外部用户 ID')).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('订阅用户'), {target: {value: 'u1'}});
     fireEvent.click(screen.getByRole('button', {name: '添加通知订阅'}));
     await waitFor(() => expect(platformAiApi.saveNotificationTarget).toHaveBeenCalledWith({channel_id: 'group-1', user_id: 'u1'}));

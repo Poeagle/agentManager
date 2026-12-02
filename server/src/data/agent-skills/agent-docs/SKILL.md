@@ -9,7 +9,7 @@ description: On-demand reference for AgentManager MCP tools. Find fallback comma
 
 平台 MCP 已提供所需动作时，按工具参数直接调用。[MCP 动作参考](references/mcp.md)提供示例。工具或动作不可用时，可用下表的 Python 备用命令。已有可信的目标 ID 时从对应操作开始。只有需要核对身份、父标签或权限限制时才查 `agents.whoami` 或 `capabilities`。在本 Skill 目录运行备用命令，客户端自动使用标签页凭据。
 
-消息渠道 AI 与受管标签页共用平台工具。外部渠道按渠道标签页组织，每个聊天使用绑定用户及独立对话身份。网页可在 Channels 新建独立的项目经理标签页。需要项目或标签页时，先查真实 ID，再传 `project_id` 或 `context_tab_id`。[渠道调用说明](references/mcp.md)
+消息渠道 AI 与受管标签页共用平台工具。外部渠道按渠道标签页组织，每个聊天使用绑定用户及独立对话身份。网页可在 Channels 新建渠道标签，设置显示名、绑定项目和独立提示词。需要项目或标签页时，先查真实 ID，再传 `project_id` 或 `context_tab_id`。[渠道调用说明](references/mcp.md)
 
 | 用户要做的事 | 直接使用 |
 |---|---|
@@ -25,7 +25,7 @@ description: On-demand reference for AgentManager MCP tools. Find fallback comma
 | 切换或批量切换已有 Codex 标签页的账号 | `agents.environments` → `agents.switch_environment`。多个独立目标用 [并行调用](references/mcp.md#批量并行调用)。[换号与验收](references/allocation.md#切换已有-codex-标签页的账号)。 |
 | 停止或关闭子标签 | [停止当前轮](references/tabs.md#继续原会话)或[验收后关闭](references/tabs.md#验收后关闭)。 |
 | 续接已送达的企微任务通知 | 先用 `agents.channel_notices` 找候选，确认后以 `message_id` 和 `route_id` 调 `agents.continue_channel_notice`。 |
-| 查询 Channels 标签页和已授权的聊天 | `platform_api.call` 使用 `GET /api/platform-ai/channel-tabs`。返回 `session_id` 后用 `GET /api/sessions/:id/conversation` 读取普通原生对话和上下文。新建标签和编辑提示词在网页 Channels 完成。 |
+| 查询 Channels 标签页和已授权的聊天 | `platform_api.call` 使用 `GET /api/platform-ai/channel-tabs`。返回 `session_id` 后用 `GET /api/sessions/:id/conversation` 读取普通原生对话和上下文。在网页 Channels 通过「＋」或「渠道设置」配置绑定渠道、显示名称及多个项目。 |
 | 查项目 | 用 `projects` 的 `list` 或 `read`。备用命令为 `list-projects` 和 `read-project`。 |
 | 核对项目或标签页分享 | 用 `platform_api` 搜索“项目授权”或“标签页授权”，读取对应接口说明；当前用户必须有管理该授权的权限。[分层权限](references/access.md#分层权限与分享) |
 | 查询、创建、调整、启停或运行定时任务 | 直接调用 `scheduled_tasks`。[参数与 Python 命令](references/scheduled-tasks.md) |

@@ -22,21 +22,18 @@ export interface AiBinding { id: string; channel_id: string; external_user_id: s
 export interface AiSender {channel_id: string; external_user_id: string; last_chat_id: string; last_seen_at: string}
 export interface AiNotificationTarget {id: string; channel_id: string; user_id: string; username: string; display_name: string}
 export interface ProjectNotificationRule {
-  id: string; project_id: string; recipient_id: string; enabled: number; on_complete: number; on_input: number; error?: string | null;
-}
-export interface ProjectNotificationInput {
-  project_id: string; recipient_id: string; enabled: boolean; on_complete: boolean; on_input: boolean;
+  id: string; project_id: string; recipient_id: string; conversation_id: string; enabled: number; on_complete: number; on_input: number;
 }
 export interface ProjectNotificationSettings {
   projects: Array<{id: string; name: string}>;
-  recipients: Array<{id: string; name: string}>;
+  recipients: Array<{id: string; name: string; channel_id: string; chat_id: string; external_user_id: string}>;
   rules: ProjectNotificationRule[];
 }
 export interface AiConversation { id: string; title: string; channel_id: string | null; channel_name?: string; updated_at?: string; session_id?: string | null }
 export interface AiAttachment {id: string; status: string; mime: string; bytes: number; error: string | null}
 export interface ChannelTabConversation {id: string; session_id?: string | null; title: string; updated_at: string; address: string; kind: 'web' | 'single' | 'chat' | 'notification'; can_send: boolean}
 export const channelTabsKey = ['platform-ai-channel-tabs'] as const;
-export interface ChannelTab {preferred_account: string | null; id: string; name: string; channel_id: string | null; enabled: boolean; prompt: string; conversations: ChannelTabConversation[]}
+export interface ChannelTab {preferred_account: string | null; id: string; name: string; channel_id: string | null; channel_name?: string; enabled: boolean; prompt: string; conversations: ChannelTabConversation[]}
 export interface AiMessage { id: string; native_client_id?: string | null; role: 'user' | 'assistant' | 'notice'; content: string; status: string; error: string | null; created_at: string; progress?: string; partial_content?: string; attachments?: AiAttachment[]; report?: {status: string; error: string | null; content: string | null} }
 export interface WorkAgent { cli_type: string; label: string; status: 'available' | 'unavailable' | 'unknown'; reason: string }
 export interface AiTask { id: string; conversation_id: string; session_id: string; project_id: string | null; requirement: string; status: string; summary: string; evidence: string; updated_at: string }
@@ -47,8 +44,6 @@ const base = '/platform-ai';
 export const platformAiApi = {
   status: () => fetchJSON<{enabled: boolean}>(`${base}/status`),
   projectNotifications: () => fetchJSON<ProjectNotificationSettings>(`${base}/project-notifications`),
-  saveProjectNotification: (value: ProjectNotificationInput, id?: string) => fetchJSON<{rule: ProjectNotificationRule}>(`${base}/project-notifications${id ? '/' + encodeURIComponent(id) : ''}`, json(id ? 'PUT' : 'POST', value)),
-  deleteProjectNotification: (id: string) => fetchJSON<{ok: boolean}>(`${base}/project-notifications/${encodeURIComponent(id)}`, {method: 'DELETE'}),
   agents: () => fetchJSON<{agents: WorkAgent[]}>(`${base}/agents`),
   config: () => fetchJSON<{config: PlatformAiConfig}>(`${base}/config`),
   saveConfig: (value: Partial<PlatformAiConfig> & {api_key?: string; clear_api_key?: boolean}) => fetchJSON<{config: PlatformAiConfig}>(`${base}/config`, json('PUT', value)),
@@ -56,7 +51,10 @@ export const platformAiApi = {
   testConnection: (value: ModelConnectionDraft) => fetchJSON<ModelProbeResult>(`${base}/config/test`, json('POST', value)),
   openChannelSession: (id: string, activate: boolean) => fetchJSON<{session_id:string}>(`${base}/channel-tabs/conversations/${encodeURIComponent(id)}/session`, json('POST', {activate})),
   channelTabs: () => fetchJSON<{tabs: ChannelTab[]}>(`${base}/channel-tabs`),
-  saveChannelTab: (value: {name?: string; prompt: string}, id?: string) => fetchJSON<{id: string}>(
+  saveChannelTab: (value: {
+    channel_id: string | null; name: string; prompt: string;
+    projects?: {recipient_id?: string; project_ids: string[]};
+  }, id?: string) => fetchJSON<{id: string}>(
     `${base}/channel-tabs${id ? '/' + encodeURIComponent(id) : ''}`, json(id ? 'PUT' : 'POST', value)),
   conversations: () => fetchJSON<{conversations: AiConversation[]}>(`${base}/conversations?scope=platform`),
   conversation: (id: string, signal?: AbortSignal) => fetchJSON<{conversation: AiConversation; messages: AiMessage[]}>(`${base}/conversations/${encodeURIComponent(id)}`, {signal}),

@@ -51,6 +51,10 @@ it('classifies every registered API route and rejects obsolete dashboard operati
     ]) {
       expect(catalog.search(query, { agent_api: 'read' }, 1, 'GET')).toMatchObject([{ endpoint_id, invoke: true }]);
     }
+    expect(catalog.search('Channels 标签页 多选项目绑定', {agent_api:'write'}, 1, 'PUT'))
+      .toMatchObject([{endpoint_id:'PUT /api/platform-ai/channel-tabs/:id',transport:'user'}]);
+    expect(catalog.describe('PUT /api/platform-ai/channel-tabs/:id', {agent_api:'write'}))
+      .toMatchObject({transport:'user',parameters:expect.stringContaining('project_ids')});
     expect([...registered.keys()].filter(id => !catalog.endpointIds.has(id))).toEqual([]);
     const published = [
       ...dashboardOperations.keys(),
