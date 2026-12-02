@@ -37,7 +37,8 @@ function ChannelSession({chat, userId, canWrite, controlsHost}: {chat: ChannelTa
   const archive = useQuery({queryKey:archiveKey, queryFn:({signal}) => platformAiApi.conversation(chat.id, signal)});
   const history = useMemo((): ConversationMessage[] => archive.data?.messages.flatMap(message => {
     const heading = message.role === 'notice' ? /^\*\*([^\r\n]+)\*\*\r?\n\r?\n/.exec(message.content) : null;
-    const title = heading?.[1].replace(/\\([\\`*_\[\]<>])/g,'$1').replace(' / ', ' | ');
+    const label = heading?.[1].replace(/\\([\\`*_\[\]<>])/g,'$1');
+    const title = label?.includes(' | ') ? label : label?.replace(' / ', ' | ');
     const card = heading && title?.includes(' | ') ? {label:title, text:message.content.slice(heading[0].length)} : null;
     const timestamp = message.created_at.includes('T') ? message.created_at : message.created_at.replace(' ','T') + 'Z';
     const original: ConversationMessage = {

@@ -300,10 +300,10 @@ test('Channels has one persistent workspace per bot and can switch chats and add
       db.prepare("INSERT INTO platform_ai_messages (id,conversation_id,external_id,role,content,status) VALUES (?,?,'fixture','user',?,'done')")
         .run('test-msg-'+chat,'test-chat-'+chat,text);
       const insertResult = db.prepare("INSERT INTO platform_ai_messages (id,conversation_id,external_id,role,content,status) VALUES (?,?,?,'notice',?,'done')");
-      insertResult.run('test-report-'+chat,'test-chat-'+chat,'report-'+chat,'**fixture\\_project / 研发交付**\n\n'+'长报告段落。\n\n'.repeat(60));
+      insertResult.run('test-report-'+chat,'test-chat-'+chat,'report-'+chat,'**fixture\\_project | 研发交付**\n\n'+'长报告段落。\n\n'.repeat(60));
       const insertDelivery = db.prepare("INSERT INTO platform_ai_outbox (id,conversation_id,dedupe_key,content,reply_context,status) VALUES (?,?,?,?,?,?)");
       insertDelivery.run('reported-'+chat,'test-chat-'+chat,'report-'+chat,'完整报告',JSON.stringify({
-        manager_report:{content:'截取前的汇报草稿'}, delivered_content:'**fixture\\_project / 研发交付**\n\n已汇报交付结果。\n\n- 这是实际投递的正文',
+        manager_report:{content:'截取前的汇报草稿'}, delivered_content:'**fixture\\_project | 研发交付**\n\n已汇报交付结果。\n\n- 这是实际投递的正文',
       }), 'sent');
       insertResult.run('test-held-'+chat,'test-chat-'+chat,'held-'+chat,'**fixture\\_project / 仅网页**\n\n留在网页的完整结果');
       insertDelivery.run('held-'+chat,'test-chat-'+chat,'held-'+chat,'完整报告','{}','cancelled');
@@ -385,7 +385,7 @@ test('Channels has one persistent workspace per bot and can switch chats and add
   await expect(workspace.locator('.session-chat-composer form')).toBeVisible();
   const delivered = workspace.locator('article.session-chat-message.assistant').filter({hasText:'已汇报交付结果。'});
   await expect(delivered.getByText('已投递',{exact:true})).toBeVisible();
-  await expect(delivered.getByText('fixture_project / 研发交付',{exact:true})).toBeVisible();
+  await expect(delivered.getByText('fixture_project | 研发交付',{exact:true})).toBeVisible();
   await expect(delivered.getByText('这是实际投递的正文',{exact:true})).toBeVisible();
   await delivered.scrollIntoViewIfNeeded();
   const [deliveredRect, feedRect] = await Promise.all([delivered.boundingBox(),workspace.locator('.session-chat-feed').boundingBox()]);

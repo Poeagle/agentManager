@@ -78,7 +78,7 @@ Content-Type: application/json
 ```mermaid
 flowchart LR
   N[Agent 答复 / 提问] --> O[已有通知队列]
-  O --> B[项目名和标签名与 Markdown 正文]
+  O --> B[项目名与标签名，附 Markdown 正文]
   B --> Q[用户引用并回复]
   Q --> R[身份、权限、会话和轮次校验]
   R --> I[已有标签页输入接口]
