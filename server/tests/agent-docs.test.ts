@@ -1195,6 +1195,14 @@ it('returns bounded recent progress for the authorized tabs of a named project i
   read.mockClear();
   expect((await invoke({action:'list',project_id:'p'})).tabs[0]).not.toHaveProperty('latest_agent_message');
   expect(read).not.toHaveBeenCalled();
+  getDb().prepare(`WITH RECURSIVE rows(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM rows WHERE n<55)
+    INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id)
+    SELECT 'retired-'||n,'p','Ended fixture','completed','session','claude',? FROM rows`).run(owner);
+  tab('new-active',owner);
+  const active = await invoke({action:'list',project_id:'p'});
+  expect(active).toMatchObject({next_cursor:null});
+  expect(active.tabs.map(entry=>entry.tab_id)).toEqual(['dev-one','dev-two','test','new-active']);
+  expect(await invoke({action:'list',project_id:'p',include_ended:true})).toMatchObject({next_cursor:expect.any(String)});
   } finally { await clients.close(); }
 });
 

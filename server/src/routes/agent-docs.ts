@@ -10,7 +10,7 @@ import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { findUserById, userCanUseSessionTool, userCanUseToolForProject, userProjectIds, type SessionAccessLevel } from '../auth.js';
 import { getDb } from '../db/index.js';
-import { agentDocsAllowed, channelReportPending, agentDocsTabAccessible, childAgentInstructions, authenticatedPlatformTab, withAgentDocsCreation, withAgentDocsHandoff } from '../services/agent-docs.js';
+import { agentDocsAllowed, agentDocsLiveStates, channelReportPending, agentDocsTabAccessible, childAgentInstructions, authenticatedPlatformTab, withAgentDocsCreation, withAgentDocsHandoff } from '../services/agent-docs.js';
 import { agentDocsBatchPath, agentDocsInvokePath, agentDocsMcpPath } from '../services/agent-docs-mcp.js';
 import type { NotificationInput, NotificationSession } from '../services/notifications.js';
 import { agentDocsBatchScheduler, agentDocsBatchSnapshot, getAgentDocsBatch,
@@ -892,14 +892,16 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
         requestedProject = matches[0].id;
       }
       const allowedProjects = accessibleProjects.filter(id => (!requestedProject || id === requestedProject) && (!parent || id === scope.projectId));
+      const includeEnded = req.query.include_ended === 'true';
       const rows = getDb().prepare(`SELECT s.id,s.rowid AS cursor,p.id AS project_id,p.name AS project_name FROM sessions s JOIN projects p ON p.id=s.project_id
         WHERE (s.created_by_user_id=? OR EXISTS (SELECT 1 FROM session_user_access a WHERE a.session_id=s.id AND a.user_id=?))
           AND p.id IN (SELECT value FROM json_each(?)) AND s.mode='session' AND s.rowid>?
+          ${includeEnded ? '' : 'AND s.status IN (SELECT value FROM json_each(?))'}
         ${parent ? 'AND s.parent_session_id=?' : ''} ORDER BY s.rowid LIMIT ?`)
-        .all(scope.userId,scope.userId, JSON.stringify(allowedProjects), cursor, ...(parent ? [parent] : []), LIMITS.page_size + 1) as
+        .all(scope.userId,scope.userId, JSON.stringify(allowedProjects), cursor,
+          ...(includeEnded ? [] : [JSON.stringify(agentDocsLiveStates)]), ...(parent ? [parent] : []), LIMITS.page_size + 1) as
           Array<{ id: string; cursor: number; project_id: string; project_name: string }>;
       const present = sessionPresenter(scope.userId);
-      const includeEnded = req.query.include_ended === 'true';
       const mayDelete = !!scope.source && agentDocsAllowed(scope.source, 'write');
       const channelScope = scope.source && channelConversationForSession(scope.source.id) ? scope : undefined;
       const page = rows.slice(0, LIMITS.page_size);
