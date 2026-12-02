@@ -228,39 +228,40 @@ describe('scheduled task API', () => {
     expect(source).toMatchObject({kind:'scheduled',label:'终端巡检'});expect(submit.mock.calls[0][2]).toBe(source.client_id);
   });
 
-  it('moves a scheduled Codex task after native submission rejects it for quota',async()=>{
-    const db=getDb(),agent=getAgent('codex'),target='account:backup';
+  it('tries the next scheduled Codex account only after a native quota rejection',async()=>{
+    const db=getDb(),agent=getAgent('codex'),first='account:backup',second='account:second';
     db.prepare("UPDATE users SET role='admin' WHERE id=?").run(ownerId);
-    db.prepare("INSERT INTO agent_environments(id,agent_id,name,kind,enabled,config,allowed_user_ids) VALUES (?,'codex','Backup','account',1,?,?)")
-      .run(target,JSON.stringify({username:'backup'}),JSON.stringify([ownerId]));
+    const add=db.prepare("INSERT INTO agent_environments(id,agent_id,name,kind,enabled,config,allowed_user_ids) VALUES (?,'codex',?,'account',1,?,?)");
+    for(const id of [first,second])add.run(id,id,JSON.stringify({username:id}),JSON.stringify([ownerId]));
     const source={id:'quota-schedule',project_id:'project-1',created_by_user_id:ownerId,status:'running',mode:'session',cli_type:'codex',native_session_id:'old-quota'};
     db.prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,native_session_id,created_by_user_id) VALUES (?,?,'Scheduled','running','session','codex',?,?)")
       .run(source.id,source.project_id,source.native_session_id,ownerId);
     manager.getSession.mockReturnValue(source);
     vi.spyOn(agent.quota,'exhausted').mockImplementation((_context,error)=>error instanceof AgentQuotaExhaustedError);
     vi.spyOn(agent.quota,'observeExhaustion').mockImplementation(()=>{});
-    const alternate=vi.spyOn(agent.quota,'alternateAccount').mockReturnValue({id:target,label:'Backup'});
+    const alternate=vi.spyOn(agent.quota,'handoffAccounts').mockReturnValue([{id:'native',label:'Source'},{id:first,label:'First'},{id:second,label:'Second'}]);
     const page={available:true,has_more:false,reset:false,generation:'fixture',
       messages:[{id:'earlier',role:'user',text:'检查旧版本',timestamp:null}]};
     readHistory.mockResolvedValue(page).mockResolvedValueOnce({...page,messages:[]});
     manager.newSessionConversation.mockImplementation(async(id,_preference,_migration,native,env)=>{
       expect(readHistory).toHaveBeenCalled();
-      expect([id,native,env]).toEqual([source.id,source.native_session_id,target]);
-      manager.getSession.mockReturnValue({...source,native_session_id:'new-quota',agent_environment_id:env});
+      const [expected,next]=env===first?[source.native_session_id,'first-quota']:['first-quota','second-quota'];
+      expect([id,native]).toEqual([source.id,expected]);
+      manager.getSession.mockReturnValue({...source,native_session_id:next,agent_environment_id:env});
       return {ok:true};
     });
     const submit=vi.spyOn(agent.input,'submit').mockResolvedValue(true).mockImplementationOnce(async()=>{
       expect(alternate).not.toHaveBeenCalled();
       throw new AgentQuotaExhaustedError();
-    });
+    }).mockRejectedValueOnce(new AgentQuotaExhaustedError());
     const created=await app.inject({method:'POST',url:'/api/scheduled-tasks',headers:{cookie},payload:{
       project_id:'project-1',name:'配额巡检',prompt:'检查新版本',schedule_kind:'daily',schedule_value:'09:00',
       target_type:'existing',target_session_id:source.id}});
     const response=await app.inject({method:'POST',url:`/api/scheduled-tasks/${created.json().task.id}/run`,headers:{cookie}});
     expect(response.json().run).toMatchObject({status:'success',sessionId:source.id});
-    expect(submit).toHaveBeenCalledTimes(2);
-    expect(submit.mock.calls.map(([context])=>context.nativeId)).toEqual(['old-quota','new-quota']);
-    expect(submit.mock.calls[0][2]).toBe(submit.mock.calls[1][2]);
+    expect(submit.mock.calls.map(([context])=>context.nativeId)).toEqual(['old-quota','first-quota','second-quota']);
+    expect(submit.mock.calls.map(([, ,clientId])=>clientId)).toEqual(Array(3).fill(submit.mock.calls[0][2]));
+    expect(manager.newSessionConversation.mock.calls.map(call=>call[4])).toEqual([first,second]);
     expect(parseBriefContext(submit.mock.calls[1][1])).toMatchObject({input:'检查新版本',context:{turns:[{input:'检查旧版本'}]}});
   });
 

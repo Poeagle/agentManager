@@ -7,7 +7,7 @@ export interface ConversationRetry {
   next_retry_at:string|null;
   stop_reason?:string;
 }
-const reasons:Record<string,string>={quota_no_account:'没有可确认有额度的其他订阅账号。',quota_handoff_rejected:'换号或接续请求被拒绝，原对话已保留。',quota_brief_failed:'原会话历史暂时不可读。',quota_exhausted:'当前订阅账号额度已用尽。',user_cancelled:'你已停止自动重试。',new_input:'已收到新的用户输入，旧重试计划已取消。',access_changed:'会话绑定或访问权限已变更。',queued_input:'已有排队输入，将优先处理新的输入。',newer_turn:'会话已开始其他执行轮次。',thread_busy:'原生会话仍在执行，未重复启动任务。',thread_unavailable:'当前原生会话不可用。',turn_finished:'原执行轮次已不再处于失败状态。',non_retryable_error:'当前错误不属于可自动重试的临时容量错误。',final_answer:'该轮已给出最终答复。',interrupted:'原生执行已中断。'};
+const reasons:Record<string,string>={quota_no_account:'没有可尝试的其他订阅账号。',quota_handoff_rejected:'换号或接续请求被拒绝，原对话已保留。',quota_brief_failed:'原会话历史暂时不可读。',quota_exhausted:'当前订阅账号额度已用尽。',user_cancelled:'你已停止自动重试。',new_input:'已收到新的用户输入，旧重试计划已取消。',access_changed:'会话绑定或访问权限已变更。',queued_input:'已有排队输入，将优先处理新的输入。',newer_turn:'会话已开始其他执行轮次。',thread_busy:'原生会话仍在执行，未重复启动任务。',thread_unavailable:'当前原生会话不可用。',turn_finished:'原执行轮次已不再处于失败状态。',non_retryable_error:'当前错误不属于可自动重试的临时容量错误。',final_answer:'该轮已给出最终答复。',interrupted:'原生执行已中断。'};
 export function quotaHandoffLabel(progress:QuotaHandoffProgress):string {
   const source=progress.source_account?`「${progress.source_account}」`:'当前账号';
   const target=progress.target_account?`「${progress.target_account}」`:'备用账号';
@@ -16,7 +16,7 @@ export function quotaHandoffLabel(progress:QuotaHandoffProgress):string {
     case 'preparing':return `${source}额度已耗尽，正在整理简要历史，准备切换到${target}…`;
     case 'switching':return `${source}额度已耗尽，正在切换到${target}…`;
     case 'switched':return `已从${source}切换到${target}`;
-    case 'no_account':return `${source}额度已耗尽，没有可确认有额度的备用账号`;
+    case 'no_account':return `${source}额度已耗尽，没有可尝试的备用订阅账号`;
     case 'failed':return `${source}额度已耗尽，自动换号未完成`;
   }
 }

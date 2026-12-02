@@ -621,7 +621,7 @@ it('does not replace a conversation that starts running while the target is prep
  }finally{runtime.mockRestore();prepare.mockRestore();discard.mockRestore();}
 });
 
-it('resumes the latest quota failure on the backup account after native queue consumption',async()=>{
+it('resumes the latest quota failure on a backup showing zero quota after native queue consumption',async()=>{
  const db=getDb(),adapter=getAgent('codex'),owner=createUser({username:'quota-owner',password:'password1',role:'admin'}).id;
  const target='account:quota-backup',queuedClient='queued-client',latestTurn='quota-follow-up';
  db.prepare("UPDATE sessions SET created_by_user_id=? WHERE id='new-test'").run(owner);
@@ -633,7 +633,7 @@ it('resumes the latest quota failure on the backup account after native queue co
  const sample=db.prepare('INSERT INTO codex_account_status(account,identity,data,checked_at) VALUES(?,?,?,?)');
  const reset=Date.now()/1000+3600;
  sample.run('native',JSON.stringify(['native',process.env.CODEX_HOME]),JSON.stringify({official_subscription:true,account:{email:'depleted@example.invalid'},windows:[{usedPercent:100,resetsAt:reset}]}),new Date().toISOString());
- sample.run(target,JSON.stringify(['quota-backup','/fixture/backup']),JSON.stringify({official_subscription:true,account:{email:'funded@example.invalid'},windows:[{usedPercent:38,resetsAt:reset}]}),new Date().toISOString());
+ sample.run(target,JSON.stringify(['quota-backup','/fixture/backup']),JSON.stringify({official_subscription:true,account:{email:'funded@example.invalid'},windows:[{usedPercent:100,resetsAt:reset}]}),new Date().toISOString());
  db.prepare('INSERT INTO agent_queued_inputs VALUES(?,?,?,?)').run('codex','/fake',native,queuedClient);
  writeFileSync(rollout(native),'{}\n');
  const originalError={codexErrorInfo:'usageLimitExceeded',message:"You've hit your usage limit."};

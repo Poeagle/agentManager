@@ -1281,7 +1281,7 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
         }catch(error){
           if(error instanceof AgentSubmissionError)throw error;
           const reason=error instanceof RetrySuperseded&&error.reason==='quota_no_account'
-            ?'当前账号额度已用尽，没有可确认有额度的其他账号'
+            ?'当前账号额度已用尽，没有可尝试的其他订阅账号'
             :error instanceof Error&&!(error instanceof RetrySuperseded)?error.message:'会话已变化，无法自动换号';
           throw new AgentSubmissionError(reason+'，消息尚未发送','rejected');
         }
@@ -1569,7 +1569,7 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
       const latest=getSession(id);
       send({type:'quota_handoff',quota_handoff:latest?readQuotaHandoffProgress(latest,req.user!.id):null});
     };
-    const stopQuotaHandoff=adapter.quota.alternateAccount&&session.created_by_user_id===req.user.id
+    const stopQuotaHandoff=adapter.quota.handoffAccounts&&session.created_by_user_id===req.user.id
       ? subscribe(event=>{if(event.type===quotaHandoffEvent&&event.session_id===id)publishQuotaHandoff();})
       : undefined;
     if(stopQuotaHandoff)publishQuotaHandoff();

@@ -100,15 +100,18 @@ export async function switchExhaustedConversation(
   try{
     adapter.quota.observeExhaustion?.(context);
     if(!adapter.lifecycle.prepareFreshInEnvironment)throw new RetrySuperseded('quota_no_account');
-    let target=adapter.quota.alternateAccount?.(context);
-    if(!target&&adapter.quota.refreshHandoffQuota){
+    const eligibleTargets=()=> (adapter.quota.handoffAccounts?.(context)??[]).filter(candidate=>
+      candidate.id!==environment&&!options.visited?.has(candidate.id));
+    let targets=eligibleTargets();
+    if(!targets.length&&adapter.quota.refreshHandoffQuota){
       await adapter.quota.refreshHandoffQuota(context);
       validateSource();
       await options.verify?.();
       adapter.quota.observeExhaustion?.(context);
-      target=adapter.quota.alternateAccount?.(context);
+      targets=eligibleTargets();
     }
-    if(!target||target.id===environment||options.visited?.has(target.id))throw new RetrySuperseded('quota_no_account');
+    const target=targets[0];
+    if(!target)throw new RetrySuperseded('quota_no_account');
     const binding=historyBinding(session);
     let prepared:BriefPayload;
     let failedInputFound=false;
@@ -134,7 +137,7 @@ export async function switchExhaustedConversation(
     const verify=async()=>{
       validateSource();
       await options.verify?.();
-      if(adapter.quota.alternateAccount?.(context)?.id!==target.id)throw new RetrySuperseded('quota_no_account');
+      if(!eligibleTargets().some(candidate=>candidate.id===target.id))throw new RetrySuperseded('quota_no_account');
     };
     await verify();
     report('switching');

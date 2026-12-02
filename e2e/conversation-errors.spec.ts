@@ -72,5 +72,10 @@ test('native retries recover on live tool activity and terminal failures survive
   await expect(quotaError).toContainText('「日常订阅」额度已耗尽，正在切换到「备用订阅」');
   await expect(chat.getByText('「日常订阅」额度已耗尽，正在切换到「备用订阅」…',{exact:true})).toHaveCount(1);
   await expect(quotaError.getByRole('button',{name:'取消换号'})).toBeVisible();
+  quotaProgress('no_account',quotaTurn);
+  push(JSON.stringify({type:'retry',retry:{session_id:session.id,native_id:native,root_turn_id:quotaTurn,failed_turn_ids:[quotaTurn],
+    attempt:1,max_attempts:1,action:'quota_handoff',status:'cancelled',stop_reason:'quota_no_account',next_retry_at:null}}));
+  await expect(quotaError).toContainText('「日常订阅」额度已耗尽，没有可尝试的备用订阅账号');
+  await expect(quotaError.getByRole('button',{name:'取消换号'})).toHaveCount(0);
   await page.request.delete(`/api/sessions/${session.id}`);
 });

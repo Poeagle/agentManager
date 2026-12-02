@@ -66,7 +66,7 @@ export function cachedAccountStatus(id:string,environment=getCodexEnvironment(id
  const stale=!!row?.error||!!row?.checked_at&&Date.now()-Date.parse(row.checked_at)>SAMPLE_MAX_AGE;
  return {...data,quota:data.quota?{...data.quota,...stale?{stale:true}:{}}:null,checked_at:row?.checked_at??null,error:row?.error??null,stale,pending:!row?.data};
 }
-function officialAccount(environment: CodexEnvironment, allowStale=false) {
+function officialAccount(environment: CodexEnvironment,allowStale=false) {
  if(!environment.enabled||environment.kind==='provider')return null;
  const status=cachedAccountStatus(environment.id,environment);
  if(status.official_subscription!==true||(!allowStale&&status.stale)||!status.checked_at)return null;
@@ -74,31 +74,23 @@ function officialAccount(environment: CodexEnvironment, allowStale=false) {
  return email?{status,email}:null;
 }
 export function codexSubscriptionExhausted(context: AgentContext, error: unknown) {
- // A previously confirmed subscription may be checked again after a definitive
- // failure. Stale data cannot authorize the eventual switch.
+ // A definitive rejection can trigger an account refresh even if identity data is stale.
  return codexQuotaExhausted(error)&&!!officialAccount(getCodexEnvironment(sessionEnvironmentId(context.session)),true);
 }
 export function observeCodexExhaustion(context: AgentContext) {
- const account=officialAccount(getCodexEnvironment(sessionEnvironmentId(context.session)));
+ const account=officialAccount(getCodexEnvironment(sessionEnvironmentId(context.session)),true);
  if(!account)return;
  const now=Date.now();
  for(const [key,time] of exhaustedAccounts)if(now-time>SAMPLE_MAX_AGE)exhaustedAccounts.delete(key);
  exhaustedAccounts.set(account.email,now);
 }
-function quotaCapacity(environment: CodexEnvironment, now: number) {
- const account=officialAccount(environment);
- if(!account)return null;
- const {status,email}=account;
- const exhaustedAt=exhaustedAccounts.get(email);
- if(exhaustedAt!==undefined&&now-exhaustedAt<=SAMPLE_MAX_AGE)return {remaining:0,email};
+function remainingQuota(status: ReturnType<typeof cachedAccountStatus>, now: number) {
  const windows=status.windows as Array<{usedPercent:number;resetsAt:number|null}>;
  if(!windows.length)return null;
  const current=windows.filter(window=>window.resetsAt===null?window.usedPercent<100:window.resetsAt*1000>now);
  const remaining=Math.min(...current.map(window=>Math.max(0,100-window.usedPercent)));
- // An exhausted window proves exhaustion. Positive capacity requires every
- // reported window to have a current sample.
- if(remaining!==0&&current.length!==windows.length)return null;
- return {remaining,email};
+ // Positive capacity requires every reported window to have a current sample.
+ return remaining===0||current.length===windows.length?remaining:null;
 }
 
 function allowedHandoffTarget(environment: CodexEnvironment,userId: string) {
@@ -130,11 +122,8 @@ export async function refreshCodexHandoffQuota(context: AgentContext): Promise<v
  };
  const work=targets.filter(environment=>{
   const status=cachedAccountStatus(environment.id,environment);
-  // Do not re-query a fresh account known to use API authentication, custom
-  // routing, or a current quota window that is already exhausted.
   return status.stale||status.pending
-    ||status.official_subscription==null&&status.reason!=='not_applicable'
-    ||status.official_subscription===true&&quotaCapacity(environment,now)===null;
+    ||status.official_subscription==null&&status.reason!=='not_applicable';
  }).map(refresh);
  if(knownSource.status.stale&&canUseEnvironment('codex',source.id,userId))work.push(refresh(source));
  let timer: ReturnType<typeof setTimeout>|undefined;
@@ -146,23 +135,24 @@ export async function refreshCodexHandoffQuota(context: AgentContext): Promise<v
  } finally {clearTimeout(timer);}
 }
 
-export function alternateCodexAccount(context: AgentContext) {
+export function codexHandoffAccounts(context: AgentContext) {
  const userId=context.actorUserId;
- if(!userId)return null;
+ if(!userId)return [];
  const currentId=sessionEnvironmentId(context.session),now=Date.now();
  const environments=allCodexEnvironments();
  const current=environments.find(environment=>environment.id===currentId);
  const source=current&&officialAccount(current);
- if(!source)return null;
+ if(!source)return [];
  const candidates=environments.flatMap(environment=>{
   if(environment.id===currentId||!allowedHandoffTarget(environment,userId))return [];
-  const capacity=quotaCapacity(environment,now);
-  if(!capacity||capacity.email===source.email||capacity.remaining<=0)return [];
-  return [{id:environment.id,label:environment.name,remaining:capacity.remaining}];
+  const account=officialAccount(environment);
+  if(!account||account.email===source.email)return [];
+  const exhaustedAt=exhaustedAccounts.get(account.email);
+  if(exhaustedAt!==undefined&&now-exhaustedAt<=SAMPLE_MAX_AGE)return [];
+  return [{id:environment.id,label:environment.name,remaining:remainingQuota(account.status,now)??0}];
  });
  candidates.sort((a,b)=>b.remaining-a.remaining||a.id.localeCompare(b.id));
- const best=candidates[0];
- return best?{id:best.id,label:best.label}:null;
+ return candidates.map(({id,label})=>({id,label}));
 }
 
 export function quotaSamples(id:string){

@@ -689,9 +689,9 @@ export interface AgentQuotaPort {
   exhausted?(context: AgentContext, error: unknown): boolean;
   /** Record authoritative exhaustion while the background sample catches up. */
   observeExhaustion?(context: AgentContext): void;
-  /** Authorized alternative with confirmed capacity for a fresh conversation. */
-  alternateAccount?(context: AgentContext): {id:string;label:string} | null;
-  /** Refresh uncertain quota evidence when a handoff is needed. Cache reads stay inert. */
+  /** Authorized alternate accounts in submission order for a fresh conversation. */
+  handoffAccounts?(context: AgentContext): ReadonlyArray<{id:string;label:string}>;
+  /** Refresh uncertain account eligibility when no handoff candidate is available. Cache reads stay inert. */
   refreshHandoffQuota?(context: AgentContext): Promise<void>;
   shutdown?(): void | Promise<void>;
   read(force?: boolean): Promise<{

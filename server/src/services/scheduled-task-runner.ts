@@ -440,16 +440,19 @@ async function sendToExistingSession(task: ScheduledTaskRow, sessionId:string): 
         }
       };
       let result;
-      try{result=await submit();}
-      catch(error){
-        if(followUp||!(error instanceof AgentQuotaExhaustedError)||!matchesQuotaHandoff(expected,error))throw error;
-        const verify=async()=>{await assertStartConditions(task);assertExecutionWindow(task);};
-        const next=await switchExhaustedConversation(expected,task.user_id,{input:prompt},{verify});
-        expected=current=next.session;
-        prompt=next.payload.input;
-        await verify();
-        ({context,binding}=await bind());
-        result=await submit();
+      const visited=new Set<string>();
+      for(;;){
+        try{result=await submit();break;}
+        catch(error){
+          if(followUp||!(error instanceof AgentQuotaExhaustedError)||!matchesQuotaHandoff(expected,error))throw error;
+          const verify=async()=>{await assertStartConditions(task);assertExecutionWindow(task);};
+          visited.add(expected.agent_environment_id||'native');
+          const next=await switchExhaustedConversation(expected,task.user_id,{input:prompt},{verify,visited});
+          expected=current=next.session;
+          prompt=next.payload.input;
+          await verify();
+          ({context,binding}=await bind());
+        }
       }
       if(result)return {sessionId:session.id,queued:result==='queued'};
       if(followUp){

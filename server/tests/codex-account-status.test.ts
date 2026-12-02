@@ -4,7 +4,7 @@ import {getDb} from '../src/db/index.js';
 import * as stream from '../src/services/agents/codex/stream.js';
 import {currentCodexEngine} from '../src/services/agents/codex/engine-context.js';
 import * as accountStatus from '../src/services/agents/codex/account-status.js';
-import {initAccountStatus,collectAccountStatus,cachedAccountStatus,stopAccountStatus,alternateCodexAccount,codexSubscriptionExhausted} from '../src/services/agents/codex/account-status.js';
+import {initAccountStatus,collectAccountStatus,cachedAccountStatus,stopAccountStatus,codexHandoffAccounts,codexSubscriptionExhausted} from '../src/services/agents/codex/account-status.js';
 import type {AgentContext} from '../src/services/agents/types.js';
 import {createUser} from '../src/auth.js';
 vi.mock('../src/services/agents/codex/environments.js',async original=>({...await original<typeof import('../src/services/agents/codex/environments.js')>(),engineForEnvironment:vi.fn(async(id:string)=>({environmentId:id,socket:'/fixture/codex.sock'}))}));
@@ -61,14 +61,14 @@ it.each(['available','unreachable','slow'] as const)('refreshes an expired backu
   if(method==='config/read')return {config:{}};
   return {rateLimits:{secondary:{usedPercent:40,windowDurationMins:10080,resetsAt:reset}}};
  });
- expect(alternateCodexAccount(context)).toBeNull();
+ expect(codexHandoffAccounts(context)).toEqual([]);
  expect(read).not.toHaveBeenCalled();
  try {
   const handoffs=Promise.all([accountStatus.refreshCodexHandoffQuota(context),accountStatus.refreshCodexHandoffQuota(context)]);
   if(outcome==='slow')await vi.advanceTimersByTimeAsync(8000);
   await handoffs;
   expect(read.mock.calls.filter(([method])=>method==='account/read')).toHaveLength(1);
-  expect(alternateCodexAccount(context)).toEqual(outcome==='available'?{id:'account:backup',label:'backup'}:null);
+  expect(codexHandoffAccounts(context)).toEqual(outcome==='available'?[{id:'account:backup',label:'backup'}]:[]);
   if(outcome==='unreachable'){
    await accountStatus.refreshCodexHandoffQuota(context);
    expect(read).toHaveBeenCalledOnce();
@@ -141,13 +141,18 @@ it('uses the most constrained live window and chooses an enabled, distinct accou
   add('disabled','disabled@example.invalid',0,future,false);
   add('full','full@example.invalid',100,future);
   add('lower','lower@example.invalid',55,future);
+  add('backup-alias','BACKUP@example.invalid',100,future);
   add('backup','backup@example.invalid',25,future);
-  expect(alternateCodexAccount(context)).toEqual({id:'account:backup',label:'backup'});
+  expect(codexHandoffAccounts(context).map(account=>account.id)).toEqual(
+   ['account:backup','account:lower','account:backup-alias','account:expired','account:full']);
+  accountStatus.observeCodexExhaustion({session:{agent_environment_id:'account:backup'},actorUserId:owner.id} as AgentContext);
+  expect(codexHandoffAccounts(context).map(account=>account.id)).toEqual(
+   ['account:lower','account:expired','account:full']);
   expect(read).not.toHaveBeenCalled();
  } finally {vi.unstubAllEnvs();}
 });
 
-it('only allows handoff between confirmed official subscriptions with live capacity on the target',async()=>{
+it('limits handoff to confirmed official subscriptions regardless of quota capacity',async()=>{
  const owner=createUser({username:'official-quota-test',password:'test-password',role:'admin'});
  vi.stubEnv('CODEX_HOME',fixture.dir);
  const db=getDb(),future=Date.now()/1000+3600;
@@ -180,12 +185,12 @@ it('only allows handoff between confirmed official subscriptions with live capac
  for(const id of Object.keys(accounts).filter(id=>id!=='account:legacy'))await collectAccountStatus(id);
  const error={codexErrorInfo:'usageLimitExceeded'};
  expect(codexSubscriptionExhausted(context('native'),error)).toBe(true);
- expect(alternateCodexAccount(context('native'))).toBeNull();
+ expect(codexHandoffAccounts(context('native'))).toEqual([{id:'account:backup',label:'account:backup'}]);
  accounts['account:backup'].used=25;
  await collectAccountStatus('account:backup');
- expect(alternateCodexAccount(context('native'))).toEqual({id:'account:backup',label:'account:backup'});
+ expect(codexHandoffAccounts(context('native'))).toEqual([{id:'account:backup',label:'account:backup'}]);
  for(const id of ['account:custom','account:proxy','account:api','account:unknown','account:legacy']){
   expect(codexSubscriptionExhausted(context(id),error)).toBe(false);
-  expect(alternateCodexAccount(context(id))).toBeNull();
+  expect(codexHandoffAccounts(context(id))).toEqual([]);
  }
 });

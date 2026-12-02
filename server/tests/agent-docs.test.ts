@@ -1693,7 +1693,7 @@ it('switches a collaboration target after a definite quota rejection using the s
     observed_at:new Date().toISOString(),last_activity_at:null,reason:''});
   vi.spyOn(agent.quota,'exhausted').mockImplementation((_context,error)=>error instanceof AgentQuotaExhaustedError);
   vi.spyOn(agent.quota,'observeExhaustion').mockImplementation(()=>{});
-  const alternate=vi.spyOn(agent.quota,'alternateAccount').mockReturnValue({id:environment,label:'Backup'});
+  const alternate=vi.spyOn(agent.quota,'handoffAccounts').mockReturnValue([{id:environment,label:'Backup'}]);
   vi.spyOn(history,'readConversation').mockResolvedValue({available:true,generation:'fixture',has_more:false,reset:false,
     statistics:[],metadata:null,cache_drops:[],messages:[{id:'prior',role:'user',text:'核对旧版本',timestamp:null}]});
   const replace=vi.spyOn(manager,'newSessionConversation').mockImplementation(async(id,_model,_replacement,_native,account)=>{

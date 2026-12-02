@@ -53,7 +53,7 @@ Codex 将原生历史里已经成功完成的生图事件映射为助手图片�
 
 平台使用适配器的可选 `management.providerForSession` 从会话绑定解析已配置的 Provider，与 Agent ID 一起匹配规则范围。平台统一评估管理员配置的且／或规则，使用 `telemetry.read` 的最近原生上下文用量和 `runtime.read` 的可选 `last_turn_ended_at`。适配器无法提供的指标保持未知。首条明确命中的自动规则可要求在当前账号原生压缩、新开或简要压缩。操作完成后复核目标会话，再提交原草稿。[发送保护](conversation-send-guard.md)
 
-原生适配器可通过 `quota.exhausted` 识别明确的订阅额度错误，并把失败类型映射到 `retry.inspect` 的 `quota_exhausted`。平台在原生轮次确因额度失败或原生明确因订阅额度拒绝提交后，才使用失败监控、简要历史和生命周期接续。Codex 区分订阅用尽、普通限流与临时过载。`quota.alternateAccount` 返回具有已确认剩余额度的合格账号。缓存无法选出候选时，平台可调用 `quota.refreshHandoffQuota`，短暂等待更新的订阅和额度证据。接续前复核原会话身份、账号、轮次及权限。平台根据实际进展通过会话流的 `quota_handoff` 帧向会话所有者显示阶段和账号配置名。[额度用尽接续](conversation-auto-retry.md#codex-订阅额度耗尽)
+原生适配器可通过 `quota.exhausted` 识别明确的订阅额度错误，并把失败类型映射到 `retry.inspect` 的 `quota_exhausted`。平台在原生轮次确因额度失败或原生明确因订阅额度拒绝提交后，才使用失败监控、简要历史和生命周期接续。Codex 区分订阅用尽、普通限流与临时过载。`quota.handoffAccounts` 返回按尝试顺序排列的合格账号。Codex 优先选择近期快照显示有额度的账号，也允许尝试额度为零或未知的账号。平台收到明确额度拒绝后跳过已尝试账号，找不到候选时可调用 `quota.refreshHandoffQuota`，短暂等待更新账号状态。接续前复核原会话身份、账号、轮次及权限。平台根据实际进展通过会话流的 `quota_handoff` 帧向会话所有者显示阶段和账号配置名。[额度用尽接续](conversation-auto-retry.md#codex-订阅额度耗尽)
 
 简要压缩复用 Agent 中立的分页历史和新会话能力，提取已展示的用户输入、助手结论和少量过程，与当前输入合并提交；不要求适配器伪造摘要或支持原生压缩。原生历史不可用时明确失败。整理内容及附件引用的上限、截取标记和恢复行为见 [发送保护](conversation-send-guard.md)。
 
