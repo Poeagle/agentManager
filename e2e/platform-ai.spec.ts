@@ -297,6 +297,10 @@ test('Channels has one persistent workspace per bot and can switch chats and add
   expect(projectResponse.ok()).toBe(true);
   const {project} = await projectResponse.json();
   await page.request.put('/api/user-state/app', {data:{value:{projectTabs:[{projectId:project.id,projectName:project.name}],activeTab:'home'}}});
+  let blockHistory = true;
+  await page.route(/\/api\/sessions\/[^/]+\/conversation\?include_context=true$/, route => blockHistory
+    ? route.fulfill({status:503,json:{error:'模拟会话历史暂时不可用'}})
+    : route.continue());
   await page.goto('/');
   const sidebar = page.getByRole('complementary',{name:'工作区导航'});
   const projects = sidebar.getByRole('button',{name:'Projects',exact:true});
@@ -325,11 +329,21 @@ test('Channels has one persistent workspace per bot and can switch chats and add
   await select.selectOption('test-chat-red');
   const workspace = page.getByRole('region',{name:'验收企微 渠道工作区'});
   await expect(workspace.getByText('仅研发群可见的消息',{exact:true})).toBeVisible();
+  const contextSummary = workspace.locator('.session-chat-context-panel > summary');
+  await expect(contextSummary).toBeVisible();
+  await contextSummary.click();
+  const retryContext = workspace.getByRole('button',{name:'重新读取会话上下文'});
+  await expect(retryContext).toBeVisible();
+  blockHistory = false;
+  await retryContext.click();
+  await expect(workspace.getByRole('button',{name:/平台信息/})).toBeVisible();
+  await contextSummary.click();
   // A channel in the main workspace must inherit the same app palette as a project.
   await expect(workspace.locator('.session-chat-message.user .session-chat-body')).not.toHaveCSS('background-color','rgba(0, 0, 0, 0)');
   await expect(workspace.getByRole('group',{name:'会话显示方式'}).getByRole('button',{name:'对话',exact:true})).toBeVisible();
   await expect(workspace.locator('.session-chat-composer form')).toBeVisible();
-  const resultCard = workspace.getByRole('button',{name:'fixture_project | 研发交付',exact:true});
+  const resultCard = workspace.getByRole('button',{name:'fixture_project | 研发交付 已投递',exact:true});
+  await expect(resultCard.getByText('已投递',{exact:true})).toBeVisible();
   await resultCard.scrollIntoViewIfNeeded();
   const [resultRect, feedRect] = await Promise.all([resultCard.boundingBox(),workspace.locator('.session-chat-feed').boundingBox()]);
   expect(Math.abs(resultRect!.x+resultRect!.width-feedRect!.x-feedRect!.width)).toBeLessThan(4);

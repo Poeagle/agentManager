@@ -192,7 +192,7 @@ describe('project-wide automatic notifications', () => {
     expect(fetchMock.mock.calls.filter(call=>String(call[0]).startsWith('https://model.example'))).toHaveLength(0);
   });
 
-  it('cancels a queued result if its exact web message was read before delivery', async () => {
+  it('lets the Super Agent send a queued result read on the web before assessment', async () => {
     configure();subscription();seedSession();
     getDb().prepare("UPDATE sessions SET codex_session_id='native-read' WHERE id='session-1'").run();
     let time=Date.now();vi.spyOn(Date,'now').mockImplementation(()=>time);
@@ -203,9 +203,14 @@ describe('project-wide automatic notifications', () => {
     worker.tick();await worker.drain();expect(notices()[0].status).toBe('pending');
     getDb().prepare("INSERT INTO notifications(user_id,session_id,native_id,source_id,message_id,kind,state,title,body,created_at,updated_at) VALUES (?,'session-1','native-read','msg-1','msg-1','result','info','完成',?,?,?)").run(member,message.text,now,now);
     getDb().prepare("UPDATE notifications SET read_at=? WHERE message_id='msg-1'").run(now);
+    vi.mocked(channelSession.readOrQueueChannelReport).mockReturnValue({action:'send',content:'这项结果仍需要你决定'});
     time+=1;
-    worker.tick();await worker.drain();expect(notices()[0].status).toBe('cancelled');
-    expect(fetchMock.mock.calls.filter(call=>String(call[0]).startsWith('https://notify.example'))).toHaveLength(0);
+    worker.tick();await worker.drain();
+    expect(channelSession.readOrQueueChannelReport).toHaveBeenCalledWith(expect.anything(),expect.anything(),undefined,true);
+    expect(notices()[0].status).toBe('sent');
+    const outbound=fetchMock.mock.calls.filter(call=>String(call[0]).startsWith('https://notify.example'));
+    expect(outbound).toHaveLength(1);
+    expect(String(outbound[0][1]?.body)).toContain('这项结果仍需要你决定');
   });
 
   it('sends an unread manual result once at the deadline and skips the scheduled result above it',async()=>{
@@ -233,12 +238,15 @@ describe('project-wide automatic notifications', () => {
     worker.tick();await worker.drain();expect(sent()).toHaveLength(1);
   });
 
-  it('does not enqueue a result already read in the web', async () => {
+  it('records an already-read result and keeps it on the web when Super Agent holds it', async () => {
     configure();subscription();seedSession();getDb().prepare("UPDATE sessions SET codex_session_id='native-read' WHERE id='session-1'").run();
     const message=finalMessage('已查看的答复');nativeMessages=[message];const now=new Date(Date.now()+1000).toISOString();
     getDb().prepare("INSERT INTO notifications(user_id,session_id,native_id,source_id,message_id,kind,state,title,body,read_at,created_at,updated_at) VALUES (?,'session-1','native-read','msg-1','msg-1','result','info','完成',?,?,?,?)").run(member,message.text,now,now,now);
     vi.spyOn(conversationReader,'readConversation').mockResolvedValue({messages:[{id:'msg-1',role:'assistant',phase:'final',text:message.text,timestamp:message.timestamp}],statistics:[],has_more:false,reset:false,available:true,generation:'test'} as any);
-    const fetchMock=provider();await checkAndDeliver();expect(notices()).toHaveLength(0);
+    vi.mocked(channelSession.readOrQueueChannelReport).mockReturnValue({action:'hold',content:''});
+    const fetchMock=provider();await checkAndDeliver();
+    expect(channelSession.readOrQueueChannelReport).toHaveBeenCalledWith(expect.anything(),expect.anything(),undefined,true);
+    expect(notices()).toEqual([expect.objectContaining({status:'cancelled',error:'项目经理已保留在网页'})]);
     expect(fetchMock.mock.calls.filter(call=>String(call[0]).startsWith('https://notify.example'))).toHaveLength(0);
   });
 

@@ -744,18 +744,21 @@ failed 的 evidence 可来自 output 或 native_final_answer。普通输入框�
         personalId??=resolved.personalId;
         destination=this.deliveryDestination(item);
       }
+      const evaluatesReport = !metadata.outbound_image && (isProjectNotice || !!task) && nativeChannelConversation(destination.conversation);
+      let resultReadOnWeb = false;
       const skipNotice=()=>{
         if(completionBindingChanged()){cancel('结果所属对话已变更');return true;}
         if(!personalId)return false;
-        const notice=getDb().prepare('SELECT read_at,dismissed_at,state,message_id,native_id FROM notifications WHERE id=? AND user_id=?')
-          .get(personalId,destination.conversation.user_id) as Pick<Notification,'read_at'|'dismissed_at'|'state'|'message_id'|'native_id'>|undefined;
+        const notice=getDb().prepare('SELECT kind,read_at,dismissed_at,state,message_id,native_id FROM notifications WHERE id=? AND user_id=?')
+          .get(personalId,destination.conversation.user_id) as Pick<Notification,'kind'|'read_at'|'dismissed_at'|'state'|'message_id'|'native_id'>|undefined;
         if(structuredNotice){
           const current=getSession(projectSessionId);
           if(!notice||!current||nativeConversationId(current)!==notice.native_id||(notice.message_id||'')!==structuredMessageId){
             cancel('通知已被新状态取代');return true;
           }
         }
-        if(notice&&(notice.read_at||notice.dismissed_at||notice.state==='submitted'||notice.state==='resolved')){
+        resultReadOnWeb = !!(evaluatesReport && completionSessionId && notice?.kind === 'result' && notice.read_at);
+        if(notice&&(notice.read_at&&!resultReadOnWeb||notice.dismissed_at||notice.state==='submitted'||notice.state==='resolved')){
           cancel('已在网页查看或处理');return true;
         }
         if(structuredNotice&&notice?.state==='recovering'){
@@ -776,14 +779,14 @@ failed 的 evidence 可来自 output 或 native_final_answer。普通输入框�
         }
       }
       let reportedBody = item.content;
-      if (!metadata.outbound_image && (isProjectNotice || task) && nativeChannelConversation(destination.conversation)) {
-        const report = readOrQueueChannelReport(item, destination.conversation, metadata.manager_report);
+      if (evaluatesReport) {
+        const report = readOrQueueChannelReport(item, destination.conversation, metadata.manager_report, resultReadOnWeb);
         if (!report) return;
         destination = this.deliveryDestination(item);
         if (skipNotice()) return;
         if (report.action === 'hold') {
-          cancel(metadata.manager_report_error || '项目经理已保留在网页');
-          refreshConversation(destination.conversation.id);
+          if (metadata.manager_report_error) throw new ChannelError(metadata.manager_report_error, 422, true);
+          cancel('项目经理已保留在网页');
           return;
         }
         const label = sourceSession ? sessionPresenter(destination.conversation.user_id)(sourceSession) : null;
@@ -867,6 +870,9 @@ failed 的 evidence 可来自 output 或 native_final_answer。普通输入框�
             .run(nanoid(16),conversation.id,item.dedupe_key+':failure',('diagram' in image?'流程图':'截图')+'未能发送，请在平台查看。',JSON.stringify({notification_target:JSON.parse(parent.reply_context).notification_target}),item.destination_channel_id||null);
         }catch{this.app.log.warn({notice_id:item.id},'Could not queue image failure notice');}
       }
+    } finally {
+      if (item.dedupe_key.startsWith('project-notice:') || /^(task|observation-error):/.test(item.dedupe_key))
+        refreshConversation(item.conversation_id);
     }
   }
 }

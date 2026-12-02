@@ -462,6 +462,18 @@ const Bubble = memo(function Bubble({
     const scheduled = message.input_source.kind === 'scheduled';
     const projectResult = message.input_source.kind === 'project_result';
     const handoff = message.input_source.kind === 'agent_handoff';
+    const report = projectResult ? message.channel_record?.report : undefined;
+    let reportStatus: string | undefined;
+    switch (report?.status) {
+      case 'pending': reportStatus = report.error ? '待重试' : report.content ? '待投递' : '等待评估'; break;
+      case 'sending': reportStatus = '正在处理'; break;
+      case 'sent': reportStatus = '已投递'; break;
+      case 'failed': reportStatus = '汇报失败'; break;
+      case 'cancelled':
+        reportStatus = report.error === '项目经理已保留在网页' ? '留在网页'
+          : report.error === '已在网页查看或处理' ? '网页已查看或处理' : '已跳过';
+        break;
+    }
     const sourceLabel = scheduled ? '定时任务' : '平台消息';
     return <>
       {briefCard}
@@ -474,6 +486,7 @@ const Bubble = memo(function Bubble({
               {!projectResult && (handoff ? <MessagesSquare size={14} /> : <CalendarClock size={14} />)}
               {!handoff && !projectResult && <span>{sourceLabel}</span>}
               <strong title={message.input_source.label}>{message.input_source.label}</strong>
+              {reportStatus && <span className="conversation-project-result-state">{reportStatus}</span>}
               {(scheduled || handoff) && message.timestamp && Number.isFinite(Date.parse(message.timestamp)) && (
                 <time dateTime={message.timestamp} title="发送时间">
                   {formatConversationTimestamp(message.timestamp)}
@@ -490,12 +503,10 @@ const Bubble = memo(function Bubble({
               projectId={projectId} projectPath={projectPath} onOpenFile={onOpenFile} onNavigate={onNavigate} />}
             <ConversationMessageAttachments items={parsed.attachments} projectId={projectId} projectPath={projectPath} onOpenFile={onOpenFile} />
             {message.channel_record?.images && <AiMessageImages attachments={message.channel_record.images} />}
-            {message.channel_record?.report?.content && <ConversationCard summary="Super Agent 汇报">
-              <ConversationMarkdown content={message.channel_record.report.content} messageId={message.id + '-report'} projectId={projectId} onNavigate={onNavigate} />
+            {report?.content && <ConversationCard summary="Super Agent 汇报">
+              <ConversationMarkdown content={report.content} messageId={message.id + '-report'} projectId={projectId} onNavigate={onNavigate} />
             </ConversationCard>}
-            {message.channel_record?.report && <p className="session-chat-status">
-              {message.channel_record.report.error || ({sent:'已投递',pending:'等待 Super Agent 处理',sending:'正在投递'} as Record<string,string>)[message.channel_record.report.status]}
-            </p>}
+            {reportStatus && <p className="session-chat-status">{report?.error || reportStatus}</p>}
             {metadata}
           </div>
         </ConversationDialogCard>
@@ -2743,12 +2754,19 @@ export function SessionConversation({
             loadingOlder={older}
             onLoadOlder={loadOlder}
             onNavigate={navigate}
-            context={active && canRead && contextEntries.length > 0 && <ConversationSessionContext
-            key={`${session.id}:${page?.native_id ?? agentNativeId(session)}:${page?.generation}`}
+            context={active && canRead && (!notificationView || contextEntries.length > 0) && <ConversationSessionContext
             entries={contextEntries}
             projectPath={projectPath}
             projectId={session.project_id}
             onNavigate={navigate}
+            status={contextEntries.length === 0 && <span className="conversation-context-status" role="status">
+              {error ? <button type="button" onClick={() => {
+                cursor.current = undefined;
+                setError('');
+                setLoading(true);
+                setRefresh(value => value + 1);
+              }}>重新读取会话上下文</button> : loading ? '正在读取会话上下文…' : '当前会话暂无可展示的上下文'}
+            </span>}
           />}
           >
           <div

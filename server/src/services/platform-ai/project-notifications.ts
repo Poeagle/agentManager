@@ -268,8 +268,10 @@ export class ProjectNotifications {
         .run(watch.id, watch.session_id, key);
       if (!inserted.changes || !kind || !(kind === 'error' ? true : kind === 'complete' ? rule.on_complete : rule.on_input)) return;
       if(personalId){
-        const personal=getDb().prepare('SELECT read_at,dismissed_at,state FROM notifications WHERE id=? AND user_id=? AND session_id=?').get(personalId,watch.user_id,watch.session_id) as {read_at:string|null;dismissed_at:string|null;state:string}|undefined;
-        if(personal&&(personal.read_at||personal.dismissed_at||['submitted','resolved'].includes(personal.state)))return;
+        const personal=getDb().prepare('SELECT kind,read_at,dismissed_at,state FROM notifications WHERE id=? AND user_id=? AND session_id=?')
+          .get(personalId,watch.user_id,watch.session_id) as {kind:string;read_at:string|null;dismissed_at:string|null;state:string}|undefined;
+        const isResult = kind === 'complete' && personal?.kind === 'result';
+        if (personal && (personal.dismissed_at || ['submitted','resolved'].includes(personal.state) || personal.read_at && !isResult)) return;
       }
       const dedupe = `project-notice:${rule.id}:${watch.session_id}:${kind}:${rule.since_ms}:${key}`;
       const recipient = authorizeProjectNotice(dedupe, rule.conversation_id);

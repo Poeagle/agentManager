@@ -306,6 +306,8 @@
   background:var(--bg-primary);
   box-shadow:0 4px 12px #0002;
 }
+.conversation-context-status {display:block;padding:6px 8px;}
+.conversation-context-status button {color:var(--accent);}
 .session-chat-context-list .conversation-auto-context {margin:0;}
 .session-chat-context-list .conversation-card-trigger {border-color:transparent;padding-inline:7px;}
 .session-chat-context-list .conversation-card-trigger:hover {background:var(--bg-secondary);}
@@ -605,6 +607,14 @@ a:focus-visible .conversation-file-reference {outline:2px solid var(--accent);ou
   padding-inline: 8px;
 }
 .session-chat-sourced:is([data-input-source="agent_handoff"],[data-input-source="project_result"]) .conversation-card-trigger strong {max-width: none;}
+.conversation-project-result-state {
+  flex: 0 0 auto;
+  border-left: 1px solid var(--border);
+  padding-left: 6px;
+  color: var(--text-secondary);
+  font-size: 11px;
+  white-space: nowrap;
+}
 @container (max-width: 255px) {
   .session-chat-sourced[data-input-source="agent_handoff"] .conversation-card-trigger time {
     min-width: 0;

@@ -6,7 +6,7 @@ import { platformAiRoutes } from '../src/routes/platform-ai.js';
 import { updateAiConfig } from '../src/services/platform-ai/config.js';
 import { saveChannel } from '../src/services/platform-ai/channels.js';
 import { acceptChannelMessage } from '../src/services/platform-ai/ingress.js';
-import { authorizeProjectNotice, saveProjectNotification } from '../src/services/platform-ai/project-notifications.js';
+import { authorizeProjectNotice, completionNotice, saveProjectNotification } from '../src/services/platform-ai/project-notifications.js';
 import { installPlatformApiRegistry } from '../src/services/platform-ai/api-registry.js';
 import websocket from '@fastify/websocket';
 import { agentRoutes } from '../src/routes/agent.js';
@@ -143,7 +143,10 @@ describe('persistent channel workspace', () => {
     expect((await app.inject({url:'/api/sessions/'+sessionId+'/conversation',headers:{cookie}})).statusCode).toBe(404);
   });
 
-  it('routes report decisions through the same session and keeps the original report visible', async () => {
+  it.each([
+    {verdict:'{"action":"hold","content":""}', status:'cancelled', error:'项目经理已保留在网页'},
+    {verdict:'格式无法识别', status:'failed', error:'Super Agent 的汇报格式无效'},
+  ])('records $status from the native assessment of an already-read result', async ({verdict,status,error}) => {
     const response = await app.inject({url:endpoint+'/channel-tabs',method:'POST',headers:{cookie},payload:{name:'项目经理'}});
     const {id} = response.json();
     vi.spyOn(manager,'spawnSession').mockImplementation(async sessionId => {
@@ -154,22 +157,32 @@ describe('persistent channel workspace', () => {
     const task = trackTask(getConversation(id)!,'s-channel','协调',0,'ref');
     getDb().prepare("UPDATE platform_ai_tasks SET status='reported_complete' WHERE id=?").run(task.id);
     const key = `task:${task.id}:done`;
-    enqueueNotice(id,key,'**研发 / 开发**\n\n完整原文');
+    const time = new Date(Date.now() - 11_000).toISOString();
+    const {lastInsertRowid} = getDb().prepare(`INSERT INTO notifications
+      (user_id,session_id,native_id,source_id,message_id,kind,state,title,body,read_at,created_at,updated_at)
+      VALUES (?,'s-channel','native-channel','result-1','result-1','result','info','完成','完整原文',?,?,?)`)
+      .run(userId,time,time,time);
+    enqueueNotice(id,key,'**研发 / 开发**\n\n完整原文',{
+      personal_notification_id:Number(lastInsertRowid),
+      completion:completionNotice('s-channel','完整原文',time),
+    });
     worker.tick(); await worker.drain();
     worker.tick(); await worker.drain();
     expect(submit).toHaveBeenCalledOnce();
     expect(submit.mock.calls[0][1]).toContain('完整原文');
+    expect(submit.mock.calls[0][1]).toContain('"read_on_web":true');
+    expect(submit.mock.calls[0][1]).toContain('主动判断这条项目结果是否值得打扰用户');
     const clientId = submit.mock.calls[0][2];
     const sessionId = getConversation(id)!.session_id!;
     vi.spyOn(reader,'readConversation').mockResolvedValue({messages:[
       {id:'report-input',role:'user',client_id:clientId,turn_id:'report-turn',text:submit.mock.calls[0][1],timestamp:null},
-      {id:'report-output',role:'assistant',phase:'final',turn_id:'report-turn',text:'{"action":"hold","content":""}',timestamp:null},
+      {id:'report-output',role:'assistant',phase:'final',turn_id:'report-turn',text:verdict,timestamp:null},
     ],metadata:null,cache_drops:[],has_more:false,statistics:[],reset:false,generation:'test',available:true});
     wakeChannelSession(sessionId);
     await reconcileChannelSession(sessionId, Date.now());
     worker.tick(); await worker.drain();
     const history = (await app.inject({url:endpoint+'/conversations/'+id,headers:{cookie}})).json().messages;
     expect(history).toEqual([expect.objectContaining({role:'notice',content:expect.stringContaining('完整原文'),
-      report:{status:'cancelled',error:'项目经理已保留在网页',content:''}})]);
+      report:{status,error,content:''}})]);
   });
 });

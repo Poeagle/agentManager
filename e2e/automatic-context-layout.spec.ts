@@ -166,7 +166,7 @@ test('keeps chat scroll and the editor separate with pinned context and inline k
     await expect(platformDetails).toContainText(session.id);
     await expect(platformDetails).toContainText(project.id);
     await expect(platformDetails.getByRole('heading', { name: '共享资源', exact: true })).toHaveCount(1);
-    await expect(platformDetails).toContainText('凭据文件：.env');
+    await expect(platformDetails).toContainText('凭据文件：/project/.env');
     await expect(platformDetails).toContainText('使用说明。');
     await expect(platformDetails).toContainText('更新后的说明。');
     await expect(platformDetails).toContainText('ppt-generator');
