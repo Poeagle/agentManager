@@ -158,9 +158,22 @@ export async function submitChannelIngress(app: FastifyInstance, conversation: C
       return {kind:'image', name, path};
     }));
     signal.throwIfAborted();
-    await ingress.run(message, () => platformApi(app, conversation.user_id, 'POST', `/api/sessions/${session.id}/input`, {
-      input:message.content, source:'conversation', client_id:message.id, attachments, after_current_turn:true,
-    }));
+    const path = `/api/sessions/${session.id}/input`;
+    const payload = {input:message.content, source:'conversation', client_id:message.id, attachments, after_current_turn:true};
+    await ingress.run(message, async () => {
+      try {
+        await platformApi(app, conversation.user_id, 'POST', path, payload);
+      } catch (error) {
+        const guard = error instanceof PlatformApiError ? error.sendGuard : undefined;
+        // This inbox record was created by the report worker, with no user at the input prompt.
+        // Reuse the route's token for this reminder only, after a confirmed rejection.
+        if (!JSON.parse(message.reply_context).report_id || !(error instanceof PlatformApiError) ||
+            error.statusCode !== 409 || error.submission !== 'rejected' || !guard?.needs_confirmation ||
+            guard.required_action || !guard.token || guard.native_id !== nativeConversationId(session)) throw error;
+        signal.throwIfAborted();
+        await platformApi(app, conversation.user_id, 'POST', path, {...payload, guard_token:guard.token});
+      }
+    });
   } catch (error) {
     if (error instanceof PlatformApiError && error.submission === 'unknown') return;
     const failure = error instanceof Error ? error.message : '渠道原生会话暂不可用';

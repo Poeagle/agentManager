@@ -5,6 +5,8 @@ import { getDb } from '../src/db/index.js';
 import { platformAiRoutes } from '../src/routes/platform-ai.js';
 import { updateAiConfig } from '../src/services/platform-ai/config.js';
 import { saveChannel } from '../src/services/platform-ai/channels.js';
+import { setBotTransport } from '../src/services/platform-ai/channel-runtime.js';
+import { SEND_GUARD_KEY } from '../src/services/send-guard-policy.js';
 import { acceptChannelMessage } from '../src/services/platform-ai/ingress.js';
 import { authorizeProjectNotice, completionNotice, saveProjectNotification } from '../src/services/platform-ai/project-notifications.js';
 import { installPlatformApiRegistry } from '../src/services/platform-ai/api-registry.js';
@@ -120,7 +122,7 @@ describe('persistent channel workspace', () => {
     expect(old.statusCode).toBe(409);
   });
 
-  it('delegates to a project tab and asks Super Agent to report the returned conclusion only', async () => {
+  it('delivers a project result when the coordinator hits a send reminder without weakening web input protection', async () => {
     const channel = boundChannel();
     const chat = incoming(channel,'delegate-chat','Jira 还有哪些待测试？');
     createProject();
@@ -146,6 +148,14 @@ describe('persistent channel workspace', () => {
     const resultId = result.json().result.results[0].message_id;
     const outbox = () => getDb().prepare('SELECT status,reply_context FROM platform_ai_outbox WHERE dedupe_key=?').get('channel-handoff:'+resultId) as {status:string;reply_context:string};
     expect(outbox().status).toBe('pending');
+    vi.spyOn(getAgent('codex').telemetry, 'read').mockResolvedValue({
+      usage:{total:{},last:{total_tokens:800},window:1000},observed_at:null,
+    });
+    const webInput = await app.inject({method:'POST',url:`/api/sessions/${sessionId}/input`,headers:{cookie},
+      payload:{input:'普通网页输入',source:'conversation',client_id:'user-input'}});
+    expect(webInput.statusCode).toBe(409);
+    expect(webInput.json()).toMatchObject({submission:'rejected',send_guard:{needs_confirmation:true,required_action:null}});
+    expect(submit).toHaveBeenCalledOnce();
     worker.tick(); await worker.drain();
     worker.tick(); await worker.drain();
     expect(submit).toHaveBeenCalledTimes(2);
@@ -159,6 +169,16 @@ describe('persistent channel workspace', () => {
     wakeChannelSession(sessionId);
     await reconcileChannelSession(sessionId,Date.now());
     expect(JSON.parse(outbox().reply_context).manager_report).toMatchObject({action:'send',content:'Jira 待测试 2 项。'});
+    const deliver = vi.fn().mockResolvedValue(undefined);
+    setBotTransport(channel.id, {status:{state:'connected',message:'',updated_at:''},deliver});
+    try {
+      worker.tick(); await worker.drain();
+      worker.tick(); await worker.drain();
+      expect(outbox().status).toBe('sent');
+      expect(deliver).toHaveBeenCalledExactlyOnceWith('delegate-chat',expect.stringContaining('Jira 待测试 2 项。'),{},expect.any(String));
+    } finally {
+      setBotTransport(channel.id);
+    }
     const close = await app.inject({method:'POST',url:'/api/agent-docs/tabs/s-channel/delete',headers:credentials(sessionId),
       payload:{request_id:'keep-reused-tab',reviewed_result_id:resultId}});
     expect(close.json().result).toMatchObject({status:'rejected',code:'child_close_not_ready'});
@@ -205,6 +225,33 @@ describe('persistent channel workspace', () => {
       .toEqual([{dedupe_key:'reply:'+message_id, content:'你好！'}]);
     getDb().prepare("DELETE FROM platform_ai_bindings WHERE id='binding1'").run();
     expect((await app.inject({url:'/api/sessions/'+sessionId+'/conversation',headers:{cookie}})).statusCode).toBe(404);
+  });
+
+  it('keeps automatic send rules in force for background report assessment', async () => {
+    const response = await app.inject({url:endpoint+'/channel-tabs',method:'POST',headers:{cookie},payload:{name:'项目经理'}});
+    const {id} = response.json();
+    vi.spyOn(manager,'spawnSession').mockImplementation(async sessionId => {
+      getDb().prepare("UPDATE sessions SET native_session_id='native-protected',status='running' WHERE id=?").run(sessionId);
+    });
+    const submit = vi.spyOn(getAgent('codex').input,'submit').mockResolvedValue(true);
+    vi.spyOn(getAgent('codex').telemetry, 'read').mockResolvedValue({
+      usage:{total:{},last:{total_tokens:800},window:1000},observed_at:null,
+    });
+    getDb().prepare('INSERT INTO settings(key,value) VALUES(?,?)').run(SEND_GUARD_KEY,JSON.stringify({
+      enabled:true,rules:[{action:'brief',conditions:{operator:'and',conditions:[{type:'context_percent',value:80}]}}],
+    }));
+    createProject();
+    const task = trackTask(getConversation(id)!,'s-channel','协调',0,'ref');
+    getDb().prepare("UPDATE platform_ai_tasks SET status='reported_complete' WHERE id=?").run(task.id);
+    enqueueNotice(id,`task:${task.id}:done`,'完整项目结果');
+    for (let turn = 0; turn < 3; turn++) {
+      worker.tick(); await worker.drain();
+    }
+    expect(submit).not.toHaveBeenCalled();
+    const {messages} = (await app.inject({url:endpoint+'/conversations/'+id,headers:{cookie}})).json();
+    expect(messages).toEqual([expect.objectContaining({role:'notice',content:'完整项目结果',report:{
+      status:'failed',error:expect.stringContaining('命中发送保护自动规则'),content:'',
+    }})]);
   });
 
   it.each([

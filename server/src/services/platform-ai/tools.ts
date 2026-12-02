@@ -73,7 +73,7 @@ function legacyPlatformCatalog(app?: FastifyInstance) {
  * exactly one internal request, without issuing a browser credential. */
 export class PlatformApiError extends Error {
   constructor(message: string, public statusCode: number, public submission?: string,
-    public sendGuard?: {needs_confirmation: boolean; can_new: boolean; native_id: string | null; required_action?: string},
+    public sendGuard?: {needs_confirmation: boolean; can_new: boolean; native_id: string | null; required_action?: string; token?: string},
     public response?: { error: string; code?: string; run?: unknown }) { super(message); }
 }
 
@@ -101,7 +101,9 @@ export async function platformApi(app: FastifyInstance, userId: string, method: 
         const guard = body.send_guard;
         if (guard && typeof guard.needs_confirmation === 'boolean' && typeof guard.can_new === 'boolean'
           && (typeof guard.native_id === 'string' || guard.native_id === null))
-          sendGuard = {needs_confirmation: guard.needs_confirmation, can_new: guard.can_new, native_id: guard.native_id, required_action: typeof guard.required_action === 'string' ? guard.required_action : undefined};
+          sendGuard = {needs_confirmation: guard.needs_confirmation, can_new: guard.can_new, native_id: guard.native_id,
+            required_action: typeof guard.required_action === 'string' ? guard.required_action : undefined,
+            token: typeof guard.token === 'string' ? guard.token : undefined};
       } catch { /* avoid logging raw HTML/bodies */ }
       const reason = detail.slice(0, 300);
       throw new PlatformApiError(`平台接口失败 (${response.statusCode})${reason ? ': ' + reason : ''}`, response.statusCode, submission, sendGuard, { error: reason, ...(code && { code }), run: receipt });
