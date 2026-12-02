@@ -22,15 +22,16 @@ test('keeps chat scroll and the editor separate with pinned context and inline k
     data: { project_id: project.id, project_path: projectPath, mode: 'terminal' },
   })).json();
   const native = '019ff001-abcd-7abc-8abc-abcdefabcd02';
+  const environmentContext = '<environment_context><cwd>/project</cwd><shell>zsh</shell><current_date>2026-11-25</current_date><timezone>Asia/Taipei</timezone>' +
+    '<filesystem><workspace_roots><root>/project</root><root>/another/workspace</root></workspace_roots>' +
+    '<permission_profile type="disabled"><file_system type="unrestricted"/></permission_profile></filesystem></environment_context>';
   const rules = [
     `# AGENTS.md instructions for ${projectPath}`,
     '<INSTRUCTIONS>',
     ...Array.from({ length: 40 }, (_, index) => `第 ${index + 1} 条项目规则。`),
     '规则正文结束。',
     '</INSTRUCTIONS>',
-    '<environment_context><cwd>/project</cwd><shell>zsh</shell><current_date>2026-11-25</current_date><timezone>Asia/Taipei</timezone>' +
-      '<filesystem><workspace_roots><root>/project</root><root>/another/workspace</root></workspace_roots>' +
-      '<permission_profile type="disabled"><file_system type="unrestricted"/></permission_profile></filesystem></environment_context>',
+    environmentContext.replace('<cwd>/project</cwd>', '<cwd>/previous-directory</cwd>'),
   ].join('\n\n');
   const message = (id: string, text: string, role = 'user', timestamp = '2026-11-23T08:40:42Z') => JSON.stringify({
     type: 'response_item',
@@ -61,6 +62,7 @@ test('keeps chat scroll and the editor separate with pinned context and inline k
     message('old-catalog', [catalog, memory.replace('项目发布约定', '旧记忆标题')].join('\n\n'), 'developer'),
     message('duplicate-resource', resourceNotice, 'developer'),
     ...Array.from({ length: 50 }, (_, index) => message(`reply-${index}`, `历史回答 ${index + 1}`, 'assistant')),
+    message('current-environment', environmentContext),
     message('updated-resource', resourceNotice.replace('使用说明。', '更新后的说明。'), 'developer'),
     message('current-catalog', [catalog.replace('Old catalog entry', 'ppt-generator'),
       '<octoally_tab_identity>\nInternal identity instructions\n</octoally_tab_identity>', memory].join('\n\n'), 'developer'),
@@ -185,6 +187,7 @@ test('keeps chat scroll and the editor separate with pinned context and inline k
     const environment = page.getByRole('dialog', { name: '自动信息 · 运行环境' });
     await page.setViewportSize({ width: 390, height: 680 });
     await expect(environment.getByText('当前工作目录', { exact: true })).toBeVisible();
+    await expect(environment.getByText('/previous-directory', { exact: true })).toHaveCount(0);
     await expect(environment.getByText('Asia/Taipei', { exact: true })).toBeVisible();
     await expect(environment.getByText('/another/workspace', { exact: true })).toBeVisible();
     await expect(environment.getByText('不受文件沙箱限制', { exact: true })).toBeVisible();
@@ -221,6 +224,7 @@ test('keeps chat scroll and the editor separate with pinned context and inline k
     await checkUpdateOrder();
     await header.click();
     await expect(platformInfo).toHaveCount(1);
+    await expect(panel.getByRole('button', { name: '运行环境', exact: true })).toHaveCount(1);
     await platformInfo.click();
     await expect(platformDetails).toContainText(session.id);
   } finally {

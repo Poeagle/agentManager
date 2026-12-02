@@ -157,6 +157,23 @@ describe('chat/raw terminal display',()=>{
     fireEvent.click(screen.getByRole('button',{name:/项目规则/}));
     expect(screen.getByRole('dialog',{name:'自动信息 · 项目规则'})).toHaveTextContent('项目规则');
   });
+  it.each(['codex','claude'] as const)('shows one current running environment for %s across startup and conversation history',async cli_type=>{
+    const snapshot = (id: string, cwd: string, sequence: number) => ({
+      id, role:'user' as const, text:`<environment_context><cwd>${cwd}</cwd></environment_context>`, timestamp:null, sequence,
+    });
+    page.startup_context = [snapshot('startup','/previous/workspace',1)];
+    page.messages.unshift(snapshot('replayed','/previous/workspace',2), snapshot('current','/current/workspace',3));
+    render(<QueryClientProvider client={client}><SessionConversation session={{...session,cli_type,native_session_id:'native'}}
+      userId="u" active onRaw={()=>{}}/></QueryClientProvider>);
+    await screen.findByText('检查已完成。');
+    fireEvent.click(screen.getByText(/^会话上下文/));
+    const list = within(screen.getByRole('list',{name:'已注入的上下文'}));
+    expect(list.getAllByRole('button',{name:'运行环境',exact:true})).toHaveLength(1);
+    fireEvent.click(list.getByRole('button',{name:'运行环境',exact:true}));
+    const details = screen.getByRole('dialog',{name:'自动信息 · 运行环境'});
+    expect(within(details).getByText('/current/workspace',{exact:true})).toBeVisible();
+    expect(details).not.toHaveTextContent('/previous/workspace');
+  });
   it('shows verified scheduled inputs as folded cards without folding ordinary messages',async()=>{
     page.messages=[{id:'ordinary',role:'user',text:'普通消息',timestamp:null},{id:'scheduled',role:'user',text:'定时提示正文\n第二行',timestamp:'2026-10-31T03:00:00Z',input_source:{kind:'scheduled',label:'每日检查'}}];
     mount();const label=await screen.findByText('每日检查');const trigger=label.closest('button')!;

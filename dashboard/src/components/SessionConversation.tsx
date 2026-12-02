@@ -2242,9 +2242,11 @@ export function SessionConversation({
     const latestCatalog = entries.filter(entry => entry.context.kind === 'platform_skills').at(-1);
     const channelRole = entries.filter(entry => entry.context.kind === 'channel_role').at(-1);
     const memory = entries.filter(entry => entry.context.kind === 'memory_titles').at(-1);
+    const latestEnvironment = entries.filter(entry => entry.context.kind === 'environment').at(-1);
     const visible = omitRepeatedSharedResourceNotices(entries.filter(entry =>
       (entry.context.kind !== 'platform_skills' || entry === latestCatalog) &&
       (entry.context.kind !== 'channel_role' || entry === channelRole) &&
+      (entry.context.kind !== 'environment' || entry === latestEnvironment) &&
       entry.context.kind !== 'memory_titles' &&
       !(memory && entry.context.kind === 'knowledge' && entry.body.startsWith('Published shared memory for this tab.'))));
     const platformSections = new Map<string, string[]>();
