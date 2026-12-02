@@ -13,8 +13,9 @@ import { Terminal } from './Terminal';
 const field = 'min-w-0 rounded-md border px-2 py-1.5 text-sm disabled:opacity-40';
 const style = {background: 'var(--bg-primary)', borderColor: 'var(--border)'};
 
-export function ChannelWorkspace({tab, selected, canWrite, onEdit, userId}: {
-  tab: ChannelTab; selected?: ChannelTabConversation; canWrite: boolean; onEdit?: () => void; userId: string;
+export function ChannelWorkspace({tab, selected, canWrite, onEdit, onSelectChat, userId}: {
+  tab: ChannelTab; selected?: ChannelTabConversation; canWrite: boolean; onEdit?: () => void;
+  onSelectChat: (id: string) => void; userId: string;
 }) {
   const [controlsHost,setControlsHost] = useState<HTMLDivElement|null>(null);
   return <section className="flex h-full min-h-0 min-w-0 flex-col" aria-label={tab.name + ' 渠道工作区'}>
@@ -22,6 +23,13 @@ export function ChannelWorkspace({tab, selected, canWrite, onEdit, userId}: {
       {onEdit && <button type="button" className="workspace-header-button border" style={style} onClick={onEdit}>
         <Settings2 size={14} aria-hidden="true" />渠道设置
       </button>}
+      {tab.conversations.length > 1 && <select aria-label="切换聊天"
+        className="h-6 min-w-0 max-w-full truncate rounded border px-2 text-xs sm:max-w-64"
+        style={style} value={selected?.id ?? ''} onChange={event => onSelectChat(event.target.value)}>
+        {tab.conversations.map(chat => <option key={chat.id} value={chat.id}>
+          {chat.title || chat.address || (chat.kind === 'single' ? '私聊' : chat.kind === 'notification' ? '群通知' : '聊天')}
+        </option>)}
+      </select>}
       <div ref={setControlsHost} className="ml-auto" />
     </header>
     <div className="min-h-0 flex-1 overflow-hidden">

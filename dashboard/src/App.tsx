@@ -410,7 +410,6 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
     setChannelConversationIds(current => new Map(current).set(tabId, chatId));
     try { sessionStorage.setItem(channelConversationKey(tabId), chatId); }
     catch { /* Browser storage is optional. */ }
-    activateChannel(tabId);
   }
   function showChannels() {
     if (!channelsView) {
@@ -805,8 +804,8 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
               })}
             </div>
             {channelsView && <ChannelNavigation directories={channelDirectories} tabs={channelTabs.data?.tabs ?? []}
-              activeTab={activeChannelTab} activeChat={activeChannelConversation} canAdd={canAddChannel}
-              onAdd={directory => setChannelEditor({kind:'add', directory})} onOpen={activateChannel} onSelect={selectChannelConversation} />}
+              activeTab={activeChannelTab} canAdd={canAddChannel}
+              onAdd={directory => setChannelEditor({kind:'add', directory})} onOpen={activateChannel} />}
           </nav>
         </aside>
         <NavigationResizeHandle layout={workspaceLayout} storageKey={`agentmanager-navigation-width:${authUser.id}`} />
@@ -836,6 +835,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
           </ErrorBoundary>
         </div>}
         {activeChannelTab && <Suspense fallback={<div className="h-full" />}><ChannelWorkspace key={activeChannelTab.id} tab={activeChannelTab} selected={activeChannelConversation} canWrite={canWriteChannels} userId={authUser.id}
+          onSelectChat={chatId => selectChannelConversation(activeChannelTab.id, chatId)}
           onEdit={canWriteChannels || (canManageChannels && activeChannelTab.channel_id)
             ? () => setChannelEditor({kind:'edit', tabId:activeChannelTab.id}) : undefined} /></Suspense>}
         {channelsView && !activeChannelTab && <div className="p-4 text-sm" style={{color:'var(--text-secondary)'}}>
