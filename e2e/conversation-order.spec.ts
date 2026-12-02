@@ -78,6 +78,20 @@ test('sending, early native echoes, late history and reload preserve causal mess
   push(JSON.stringify({type:'history',messages:history}));
   expected.push(progress.text,final.text);await expectBodies(expected);
   push(JSON.stringify({type:'history',messages:history}));await expectBodies(expected);
+  // Native history includes injected context as a second user-role item in this turn.
+  const stamp='2026-01-01T00:00:02Z', prompt='请按截图修改代码', answer='已按截图修改';
+  appendFileSync(log,record('context-turn','user','submitted-input',prompt,stamp)
+    +JSON.stringify({type:'event_msg',timestamp:stamp,payload:{type:'item_completed',turn_id:'context-turn',
+      item:{type:'UserMessage',id:'input-echo',client_id:'browser-input',content:[{type:'text',text:prompt}]}}})+'\n'
+    +record('context-turn','user','injected','<octoally_platform_skills>\n## Available platform skills\n</octoally_platform_skills>',stamp)
+    +record('context-turn','assistant','answered',answer,stamp));
+  const pageWithContext=await (await page.request.get(`/api/sessions/${session.id}/conversation`)).json();
+  const turnMessages=pageWithContext.messages.filter((item:{turn_id?:string})=>item.turn_id==='context-turn');
+  expect(turnMessages).toHaveLength(3);
+  expect(turnMessages[0].client_id).toBe('browser-input');
+  push(JSON.stringify({type:'history',messages:turnMessages}));
+  expected.push(prompt,answer);
+  await expectBodies(expected);
   await page.getByRole('button',{name:'原始终端',exact:true}).click();await page.getByRole('button',{name:'对话',exact:true}).click();await expectBodies(expected);
   await page.reload();await expect(chat.getByText('Event stream connected')).toBeVisible();await expectBodies(expected);
   await page.screenshot({path:testInfo.outputPath('message-order.png')});

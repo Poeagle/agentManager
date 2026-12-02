@@ -44,6 +44,20 @@ describe('deterministic conversation timeline',()=>{
     expect(mergeConversationTimeline(settled,[message('repeat','user',{text:'继续',client_id:'client-two',sequence:30})])).toHaveLength(2);
   });
 
+  it('preserves a submitted input when a separate context item arrives in the same turn',()=>{
+    const attachments=Array.from({length:7},(_,i)=>({kind:'image' as const,name:`image-${i}.png`,path:`/project/image-${i}.png`}));
+    const input=message('input','user',{client_id:'submitted',turn_id:'turn',sequence:10,attachments});
+    const progress=message('progress','assistant',{turn_id:'turn',sequence:20});
+    const context=message('context','user',{text:'<octoally_platform_skills>updated</octoally_platform_skills>',turn_id:'turn',sequence:30});
+    const page=[input,progress,context];
+    const live=mergeConversationTimeline([input,progress],[context]);
+    for(const timeline of [live,mergeConversationTimeline([],page),mergeConversationTimeline(live,page)]){
+      expect(ids(timeline)).toEqual(ids(page));
+      expect(timeline[0]).toMatchObject(input);
+      expect(timeline[2].client_id).toBeUndefined();
+    }
+  });
+
   it('uses native sequence for durable gaps without consulting timestamps',()=>{
     const old=[message('q2','user',{sequence:200,timestamp:'2030-01-01'}),message('q3','user',{sequence:400,timestamp:'2020-01-01'})];
     const result=mergeConversationTimeline(old,[message('a1','assistant',{sequence:100}),message('a2','assistant',{sequence:300})]);

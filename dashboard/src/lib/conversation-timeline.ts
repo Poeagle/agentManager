@@ -55,16 +55,9 @@ export function mergeConversationTimeline(previous:TimelineMessage[],incoming:Co
     const message=incoming[position];
     if(message.queued&&message.client_id&&result.some(item=>item.role==='user'&&item.client_id===message.client_id&&!item.queued&&!item.optimistic))continue;
     let index=result.findIndex(item=>item.id===message.id);
-    if(index<0&&message.role==='user'&&message.client_id){
+    if(index<0&&message.role==='user'&&(message.client_id||message.native_client_id)){
       index = result.findIndex(
         (item) => item.role === 'user' && sameUserIdentity(item, message),
-      );
-    }
-    if(index<0&&message.role==='user'&&message.turn_id&&!message.client_id&&!message.native_client_id){
-      index=result.findIndex(
-        (item)=>item.role==='user'&&item.turn_id===message.turn_id&&(
-          item.client_id!==undefined||item.native_client_id!==undefined
-        ),
       );
     }
     if(index>=0){
