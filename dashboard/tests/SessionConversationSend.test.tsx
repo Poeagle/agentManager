@@ -1,3 +1,4 @@
+import {readWaitingInputs,waitingInputKey} from '../src/lib/conversation-timeline';
 import { mockBriefRead } from './brief-preparation-fixture';
 import {composerKey,loadComposer,saveComposer,emptyComposer} from '../src/lib/batch-composer';
 import {sessionAgent} from '../src/lib/agents';
@@ -59,7 +60,7 @@ beforeEach(() => {
   Socket.latest = undefined as unknown as Socket;
   vi.stubGlobal('WebSocket', Socket);
   Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() });
-  vi.spyOn(api.agent, 'conversation').mockResolvedValue({ messages: [], statistics: [], has_more: false, reset: false, available: true, generation: 'generation', native_id: 'native', session_active: true, session_status: 'running', runtime: { state: 'idle' }, interaction: null } as unknown as ConversationPage);
+  vi.spyOn(api.agent, 'conversation').mockResolvedValue({ messages: [], statistics: [], has_more: false, reset: false, available: true, generation: 'generation', session_id: session.id, native_id: 'native', session_active: true, session_status: 'running', runtime: { state: 'idle' }, interaction: null } as unknown as ConversationPage);
 });
 afterEach(() => { vi.unstubAllGlobals(); });
 
@@ -264,10 +265,10 @@ describe('conversation send transaction', () => {
     expect(screen.queryByRole('status',{name:'发送结果待确认'})).not.toBeInTheDocument();
     expect(submit).toHaveBeenCalledOnce();
   });
-  it.each(['claude','codex'] as const)('keeps an older unconfirmed %s submission in its history position', async agent => {
+  it.each(['claude','codex'] as const)('retires an older unconfirmed %s placeholder, including after remount', async agent => {
     const submit = vi.spyOn(api.agent,'sendInput').mockRejectedValue(new ApiError('接收结果暂未确认',503,'unknown'));
     const bound = {...session,agent_id:agent,cli_type:agent,native_session_id:'native'};
-    await mount(bound);
+    const view = await mount(bound);
     input('检查其他场景');
     fireEvent.click(screen.getByRole('button',{name:'发送消息',exact:true}));
     const pending = await screen.findByRole('status',{name:'发送结果待确认'});
@@ -278,12 +279,15 @@ describe('conversation send transaction', () => {
       timestamp:new Date(submittedAt+1).toISOString(),sequence:2,
     };
     act(()=>Socket.latest.emit({type:'snapshot',messages:[newInput],busy:true,stage:'waiting',turn_id:'turn'}));
-    const received = await screen.findByRole('status',{name:'已发送'});
-    expect(pendingBubble.compareDocumentPosition(received.closest('article')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    const oldText = within(pendingBubble).getByText('检查其他场景');
-    expect(oldText).not.toBeVisible();
-    fireEvent.click(pendingBubble.querySelector('summary')!);
-    expect(oldText).toBeVisible();
+    await screen.findByRole('status',{name:'已发送'});
+    expect(screen.queryByRole('status',{name:'发送结果待确认'})).not.toBeInTheDocument();
+    expect(screen.queryByText('检查其他场景',{exact:true,selector:'.session-chat-user-text'})).toBeInTheDocument();
+    const key = waitingInputKey('local',bound.id,'native');
+    expect(readWaitingInputs(key)).toMatchObject([{optimistic:{retired:true,uncertain:true}}]);
+    view.unmount();
+    await mount(bound);
+    expect(screen.queryByRole('status',{name:'发送结果待确认'})).not.toBeInTheDocument();
+    act(()=>Socket.latest.emit({type:'snapshot',messages:[newInput],busy:true,stage:'waiting',turn_id:'turn'}));
     expect(submit).toHaveBeenCalledOnce();
     const clientId = submit.mock.calls[0][2];
     act(()=>Socket.latest.emit({type:'input_reconciliation',native_id:'native',messages:[{
@@ -291,6 +295,7 @@ describe('conversation send transaction', () => {
     }]}));
     await waitFor(()=>expect(screen.queryByRole('status',{name:'发送结果待确认'})).not.toBeInTheDocument());
     expect(screen.getAllByRole('status',{name:'已发送'})).toHaveLength(2);
+    expect(readWaitingInputs(key)).toEqual([]);
   });
   it('shows the batch panel only while entries need sending and hides it after acceptance',async()=>{
     const response=deferred<SendResult>(),submit=vi.spyOn(api.agent,'sendInput').mockReturnValue(response.promise);await mount();

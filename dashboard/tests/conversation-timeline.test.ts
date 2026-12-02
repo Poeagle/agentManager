@@ -1,5 +1,5 @@
 import {describe,expect,it} from 'vitest';
-import {mergeConversationTimeline,type TimelineMessage} from '../src/lib/conversation-timeline';
+import {conversationInputReceipts,mergeConversationTimeline,reconcileWaitingInputs,type TimelineMessage} from '../src/lib/conversation-timeline';
 
 const message=(id:string,role:'user'|'assistant',extra:Partial<TimelineMessage>={}):TimelineMessage=>({id,role,text:id,timestamp:null,...extra});
 const ids=(items:TimelineMessage[])=>items.map(item=>item.id);
@@ -21,6 +21,25 @@ describe('deterministic conversation timeline',()=>{
     const previous=[message('answer','assistant',{sequence:30}),local,message('progress','assistant',{sequence:10}),queued];
     expect(ids(mergeConversationTimeline(previous,[]))).toEqual(['progress','local','answer','queued']);
   });
+  it('leaves current, acknowledged, and queued inputs visible when reconciling older attempts', () => {
+    const before = '2026-12-01T00:00:00Z', after = '2026-12-01T00:01:00Z';
+    const pending = message('waiting','user',{timestamp:before,client_id:'local',optimistic:{uncertain:true,afterSequence:10}});
+    const acknowledged = message('acknowledged','user',{timestamp:before,optimistic:{accepted:true,afterSequence:10}});
+    const queued = message('queued','user',{timestamp:before,queued:true,optimistic:{uncertain:true,afterSequence:10}});
+    const context = message('environment','user',{text:'<environment_context>new</environment_context>',timestamp:after,sequence:30});
+    const rows = [pending,acknowledged,queued,context];
+    expect(reconcileWaitingInputs(rows,conversationInputReceipts(rows))).toBe(rows);
+    const older = message('older','user',{timestamp:after,sequence:9});
+    expect(reconcileWaitingInputs(rows,conversationInputReceipts([...rows,older]))).toBe(rows);
+    const latest = message('next','user',{timestamp:after,sequence:20,client_id:'next-client'});
+    const timeline = [...rows,latest];
+    const reconciled = reconcileWaitingInputs(timeline,conversationInputReceipts(timeline));
+    expect(reconciled).toEqual([{...pending,optimistic:{...pending.optimistic,retired:true}},acknowledged,queued,context,latest]);
+    const echo = message('echo','user',{native_client_id:'local',timestamp:before,sequence:15});
+    expect(reconcileWaitingInputs([...reconciled,echo],conversationInputReceipts([...reconciled,echo])))
+      .toEqual([acknowledged,queued,context,latest,echo]);
+  });
+
   it('updates exact native identities and preserves intentional identical messages',()=>{
     const first=message('one','assistant',{text:'相同',streaming:true});
     const settled=mergeConversationTimeline([first],[message('one','assistant',{text:'相同',sequence:20})]);

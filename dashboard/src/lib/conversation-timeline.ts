@@ -1,12 +1,53 @@
 import type {ConversationMessage} from './api';
+import {automaticConversationContext} from '../../../server/src/shared/conversation-context';
 
 export interface TimelineMessage extends ConversationMessage {
-  optimistic?: {afterSequence:number;accepted?:boolean;uncertain?:boolean};
-  historicalUnconfirmed?: true;
+  optimistic?: {afterSequence:number;accepted?:boolean;uncertain?:boolean;retired?:true};
 }
 
 export function isWaitingConversationInput(message: TimelineMessage) {
   return message.role === 'user' && (!!message.queued || !!message.optimistic);
+}
+
+export function conversationInputReceipts(messages: TimelineMessage[]) {
+  const received = new Set<string>();
+  let latest: {at: number; sequence?: number} | undefined;
+  for (const message of messages) {
+    if (message.role !== 'user' || message.streaming || isWaitingConversationInput(message)) continue;
+    if (message.client_id) received.add(message.client_id);
+    if (message.native_client_id) received.add(message.native_client_id);
+    if (message.input_source || automaticConversationContext(message.text)) continue;
+    const at = Date.parse(message.timestamp ?? '');
+    if (Number.isFinite(at) && (!latest || at >= latest.at)) latest = {at, sequence:message.sequence};
+  }
+  return {received, latest};
+}
+
+export function isRetiredWaitingInput(message: TimelineMessage, latest: ReturnType<typeof conversationInputReceipts>['latest']) {
+  const pending = message.optimistic;
+  if (!pending?.uncertain || pending.accepted || message.queued) return false;
+  if (pending.retired) return true;
+  return !!latest && Date.parse(message.timestamp ?? '') < latest.at &&
+    (latest.sequence === undefined || latest.sequence > pending.afterSequence);
+}
+
+export function reconcileWaitingInputs(rows: TimelineMessage[], {received, latest}: ReturnType<typeof conversationInputReceipts>) {
+  let changed = false;
+  const result = rows.flatMap(row => {
+    if (!row.optimistic) return [row];
+    if (row.client_id && received.has(row.client_id)) {
+      changed = true;
+      return [];
+    }
+    if (!row.optimistic.retired && isRetiredWaitingInput(row, latest)) {
+      changed = true;
+      // A later input supersedes the browser placeholder, but only a matching
+      // receipt can settle the earlier submission.
+      return [{...row, optimistic:{...row.optimistic, retired:true as const}}];
+    }
+    return [row];
+  });
+  return changed ? result : rows;
 }
 
 export const waitingInputKey = (userId:string|undefined, sessionId:string, nativeId:string|null) =>

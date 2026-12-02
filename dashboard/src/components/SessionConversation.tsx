@@ -116,9 +116,12 @@ import {
 import { hasPermission, usePermissions } from "../lib/permissions";
 import {
   conversationClientId,
+  conversationInputReceipts,
+  isRetiredWaitingInput,
   isWaitingConversationInput,
   mergeConversationTimeline,
   readWaitingInputs,
+  reconcileWaitingInputs,
   updateWaitingInputs,
   waitingInputKey,
   type TimelineMessage,
@@ -638,9 +641,8 @@ const Bubble = memo(function Bubble({
       />}
     </div>
   );
-  const historicalUnconfirmed = (message as TimelineMessage).historicalUnconfirmed;
   return <>
-    {!historicalUnconfirmed && briefCard}
+    {briefCard}
     <ConversationMessageFrame id={message.id} role={message.role} phase={message.phase}
       streaming={streaming} final={headerMetadata}
       heading={message.role === "assistant" && !compact
@@ -648,12 +650,7 @@ const Bubble = memo(function Bubble({
         : undefined}
       bodyClass={displayBatch?.length ? "session-chat-body session-chat-body--batch" : undefined}>
         {message.role === "user" ? (
-          <>
-            {historicalUnconfirmed
-              ? <ConversationCard className="session-chat-unconfirmed-input"
-                  summary={<>{metadata}<ChevronDown size={13} aria-hidden="true" /></>}>{briefCard}{userContent}</ConversationCard>
-              : <>{userContent}{metadata}</>}
-          </>
+          <>{userContent}{metadata}</>
         ) : (
           <>
             {!headerMetadata && (
@@ -1087,14 +1084,14 @@ export function SessionConversation({
     }
     pendingAnswers.current.clear();
   }, [session.id, agentNativeId(session), session.claude_session_id, inputStorageKey, userId]);
-  const receivedInputKey=JSON.stringify(messages.filter(message=>message.role==='user'&&!isWaitingConversationInput(message))
-    .flatMap(message=>[message.client_id,message.native_client_id].filter(Boolean)));
-  useEffect(()=>{
-    if(!inputStorageKey)return;
-    const received=new Set<string>(JSON.parse(receivedInputKey));
-    updateWaitingInputs(inputStorageKey,rows=>rows.some(row=>row.client_id&&received.has(row.client_id))
-      ? rows.filter(row=>!row.client_id||!received.has(row.client_id)) : rows);
-  },[inputStorageKey,receivedInputKey]);
+  const inputReceipts = useMemo(() => conversationInputReceipts(messages), [messages]);
+  const currentInputReceipts = page?.session_id === session.id && page.native_id === agentNativeId(session) ? inputReceipts : undefined;
+  useEffect(() => {
+    if (!currentInputReceipts) return;
+    const reconcile = (rows: TimelineMessage[]) => reconcileWaitingInputs(rows, currentInputReceipts);
+    setMessages(reconcile);
+    updateWaitingInputs(inputStorageKey, reconcile);
+  }, [inputStorageKey, currentInputReceipts]);
   const ended = isSessionEnded(session.status);
   const pausedForMemory = ended && session.stop_reason === "memory_pressure";
   const observingStream =
@@ -2292,6 +2289,7 @@ export function SessionConversation({
   const displayed = useMemo(
     () =>
       omitRepeatedSharedResourceNotices(renderedTranscript.flatMap((message) => {
+        if (isRetiredWaitingInput(message, currentInputReceipts?.latest)) return [];
         const stats =
           statisticsIndex.get(message.id) ||
           statisticsIndex.get(`${message.turn_id}:${message.sequence}`);
@@ -2315,7 +2313,7 @@ export function SessionConversation({
         projected.current.set(message, { ignored, stats, value });
         return value ? [value] : [];
       })),
-    [renderedTranscript, statisticsIndex, ignoredIds, ignoredKey],
+    [renderedTranscript, statisticsIndex, ignoredIds, ignoredKey, currentInputReceipts?.latest],
   );
   const streamingId =
     !activeError &&
