@@ -34,7 +34,10 @@ export interface ProjectNotificationSettings {
 }
 export interface AiConversation { id: string; title: string; channel_id: string | null; channel_name?: string; updated_at?: string }
 export interface AiAttachment {id: string; status: string; mime: string; bytes: number; error: string | null}
-export interface AiMessage { id: string; role: 'user' | 'assistant' | 'notice'; content: string; status: string; error: string | null; created_at: string; progress?: string; partial_content?: string; attachments?: AiAttachment[] }
+export interface ChannelTabConversation {id: string; title: string; updated_at: string; address: string; kind: 'web' | 'single' | 'chat' | 'notification'; can_send: boolean}
+export const channelTabsKey = ['platform-ai-channel-tabs'] as const;
+export interface ChannelTab {preferred_account: string | null; id: string; name: string; channel_id: string | null; enabled: boolean; prompt: string; conversations: ChannelTabConversation[]}
+export interface AiMessage { id: string; role: 'user' | 'assistant' | 'notice'; content: string; status: string; error: string | null; created_at: string; progress?: string; partial_content?: string; attachments?: AiAttachment[]; report?: {status: string; error: string | null; content: string | null} }
 export interface WorkAgent { cli_type: string; label: string; status: 'available' | 'unavailable' | 'unknown'; reason: string }
 export interface AiTask { id: string; conversation_id: string; session_id: string; project_id: string | null; requirement: string; status: string; summary: string; evidence: string; updated_at: string }
 export interface AiDelivery { id: string; conversation_id: string; status: string; attempts: number; error: string | null; created_at: string; channel_name?: string | null }
@@ -51,9 +54,12 @@ export const platformAiApi = {
   saveConfig: (value: Partial<PlatformAiConfig> & {api_key?: string; clear_api_key?: boolean}) => fetchJSON<{config: PlatformAiConfig}>(`${base}/config`, json('PUT', value)),
   discoverModels: (value: ModelConnectionDraft) => fetchJSON<{models: string[]}>(`${base}/config/models`, json('POST', value)),
   testConnection: (value: ModelConnectionDraft) => fetchJSON<ModelProbeResult>(`${base}/config/test`, json('POST', value)),
+  channelTabs: () => fetchJSON<{tabs: ChannelTab[]}>(`${base}/channel-tabs`),
+  saveChannelTab: (value: {name?: string; prompt: string}, id?: string) => fetchJSON<{id: string}>(
+    `${base}/channel-tabs${id ? '/' + encodeURIComponent(id) : ''}`, json(id ? 'PUT' : 'POST', value)),
   conversations: () => fetchJSON<{conversations: AiConversation[]}>(`${base}/conversations`),
   conversation: (id: string) => fetchJSON<{conversation: AiConversation; messages: AiMessage[]}>(`${base}/conversations/${encodeURIComponent(id)}`),
-  send: (value: {content: string; request_id: string; conversation_id?: string}) => fetchJSON<{conversation_id: string; message_id: string; duplicate: boolean}>(`${base}/messages`, json('POST', value)),
+  send: (value: {content: string; request_id: string; conversation_id?: string; images?: string[]}) => fetchJSON<{conversation_id: string; message_id: string; duplicate: boolean}>(`${base}/messages`, json('POST', value)),
   tasks: () => fetchJSON<{tasks: AiTask[]}>(`${base}/tasks`),
   stopTracking: (id: string) => fetchJSON<{ok: boolean}>(`${base}/tasks/${encodeURIComponent(id)}/stop-tracking`, json('POST', {})),
   deliveries: () => fetchJSON<{deliveries: AiDelivery[]}>(`${base}/deliveries`),

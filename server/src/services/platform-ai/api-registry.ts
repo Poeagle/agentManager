@@ -46,7 +46,7 @@ export function installPlatformApiRegistry(app: FastifyInstance): void {
       else if (/^\/api\/(?:agent-docs\/|skills\/tab(?:\/|$))/.test(path)) restriction = 'Requires the scoped credential of a launched Agent tab';
       else if (/^\/api\/knowledge(?:\/|$)/.test(path)) restriction = 'Browser-session API. Agent tabs use the scoped agent-docs knowledge API';
       else if (/^\/api\/auth\//.test(path)) restriction = 'Login and credential management require direct user interaction';
-      else if (/^\/api\/platform-ai\/(?:config|channels|bindings|notification-targets|callbacks|messages|attachments)/.test(path)) restriction = 'AI/channel credentials, identity bindings and ingress are managed directly in the platform';
+      else if (/^\/api\/platform-ai\/(?:config|channels|channel-tabs|bindings|notification-targets|callbacks|messages|attachments)/.test(path)) restriction = 'AI/channel credentials, identity bindings and ingress are managed directly in the platform';
       else if (/^\/api\/platform-ai\/(?:conversations|tools)/.test(path)) restriction = 'Use conversation context or platform_capabilities to avoid recursive requests';
       else if (/\/files\/(?:upload|preview|export)$/.test(path) || /\/sessions\/.*\/(?:paste-image|paste-file)$/.test(path)) restriction = 'Binary transfer or preview endpoint requires a dedicated client';
       else if (method !== 'GET') restriction = documentedCommandRestriction;

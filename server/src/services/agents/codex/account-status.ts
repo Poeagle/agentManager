@@ -78,7 +78,10 @@ export function codexSubscriptionExhausted(context: AgentContext, error: unknown
  return codexQuotaExhausted(error)&&!!officialAccount(getCodexEnvironment(sessionEnvironmentId(context.session)),true);
 }
 export function observeCodexExhaustion(context: AgentContext) {
- const account=officialAccount(getCodexEnvironment(sessionEnvironmentId(context.session)),true);
+ markCodexAccountExhausted(getCodexEnvironment(sessionEnvironmentId(context.session)));
+}
+export function markCodexAccountExhausted(environment: CodexEnvironment) {
+ const account=officialAccount(environment,true);
  if(!account)return;
  const now=Date.now();
  for(const [key,time] of exhaustedAccounts)if(now-time>SAMPLE_MAX_AGE)exhaustedAccounts.delete(key);
@@ -153,6 +156,26 @@ export function codexHandoffAccounts(context: AgentContext) {
  });
  candidates.sort((a,b)=>b.remaining-a.remaining||a.id.localeCompare(b.id));
  return candidates.map(({id,label})=>({id,label}));
+}
+
+/** Initial account selection for a channel model run. This is not a session handoff. */
+export function rankedChannelCodexAccounts(userId: string): CodexEnvironment[] {
+ if (!getDb().prepare("SELECT 1 FROM sqlite_master WHERE name='codex_account_status' AND type='table'").get()) return [];
+ const now = Date.now();
+ const ranked = allCodexEnvironments().flatMap(environment => {
+  if (!canUseEnvironment('codex', environment.id, userId)) return [];
+  const account = officialAccount(environment, true);
+  if (!account) return [];
+  const exhaustedAt = exhaustedAccounts.get(account.email);
+  if (exhaustedAt !== undefined && now - exhaustedAt <= SAMPLE_MAX_AGE) return [];
+  return [{environment, email: account.email, remaining: account.status.stale ? -1 : remainingQuota(account.status, now) ?? -1}];
+ }).sort((a,b) => b.remaining - a.remaining || a.environment.id.localeCompare(b.environment.id));
+ const seen = new Set<string>();
+ return ranked.flatMap(entry => {
+  if (seen.has(entry.email)) return [];
+  seen.add(entry.email);
+  return [entry.environment];
+ });
 }
 
 export function quotaSamples(id:string){

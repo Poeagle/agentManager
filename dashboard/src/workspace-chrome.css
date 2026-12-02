@@ -220,7 +220,17 @@
   flex-direction: column;
   background: var(--bg-secondary);
 }
-.workspace-project-navigation { display: flex; flex: 1; min-height: 0; flex-direction: column; }
+.workspace-project-navigation { display: flex; flex: 0 1 auto; min-height: 0; flex-direction: column; }
+/* Channel and project lists scroll independently inside the workspace sidebar. */
+.workspace-channel-navigation {
+  display: flex;
+  flex-direction: column;
+  flex: 0 1 auto;
+  min-height: 35px;
+  max-height: 45%;
+  border-top: 1px solid var(--border);
+}
+.workspace-channel-navigation .workspace-project-row[data-active="true"] { background: var(--bg-tertiary); }
 .workspace-project-navigation-header {
   display: flex;
   flex-shrink: 0;
@@ -293,6 +303,7 @@
 .workspace-navigation-resize:focus-visible { background: var(--accent); outline: none; }
 .workspace-header button:focus-visible,
 .workspace-project-navigation button:focus-visible,
+.workspace-channel-navigation button:focus-visible,
 .workspace-session-list button:focus-visible,
 .workspace-session-search input:focus-visible,
 .workspace-subtab-action:focus-visible,

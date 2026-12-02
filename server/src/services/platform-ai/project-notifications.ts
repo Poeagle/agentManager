@@ -22,7 +22,7 @@ import {sessionAgentContext} from '../agents/session.js';
 import {hasScheduledConversationInput,isConversationInput,linkConversationInputs,precedingScheduledInput} from '../conversation-input-links.js';
 
 export interface NotificationRecipient {
-  id: string; name: string; channel_id: string; external_user_id: string; chat_id: string; group: boolean;
+  id: string; name: string; channel_id: string; external_user_id: string; chat_id: string; group: boolean; local?: boolean;
 }
 export interface ProjectNotificationRule {
   id: string; user_id: string; project_id: string; recipient_id: string; conversation_id: string;
@@ -41,11 +41,24 @@ export function notificationRecipients(userId: string): NotificationRecipient[] 
     FROM platform_ai_bindings b JOIN platform_ai_channels ch ON ch.id=b.channel_id
     LEFT JOIN platform_ai_channel_senders s ON s.channel_id=b.channel_id AND s.external_user_id=b.external_user_id
     WHERE b.user_id=? AND ch.enabled=1 AND ch.kind!='wecom_webhook'`).all(userId) as Array<Omit<NotificationRecipient, 'group'>>;
+  const chats = getDb().prepare(`
+    SELECT c.id,c.channel_id,c.external_user_id,c.external_chat_id AS chat_id,c.title,ch.name AS channel_name
+    FROM platform_ai_conversations c JOIN platform_ai_channels ch ON ch.id=c.channel_id
+    JOIN platform_ai_bindings b ON b.channel_id=c.channel_id AND b.user_id=c.user_id AND b.external_user_id=c.external_user_id
+    WHERE c.user_id=? AND ch.enabled=1
+    ORDER BY c.updated_at DESC,c.rowid DESC
+  `).all(userId) as Array<{id: string; channel_id: string; external_user_id: string; chat_id: string; title: string; channel_name: string}>;
+  const local = getDb().prepare(`
+    SELECT id,name,conversation_id FROM platform_ai_channel_tabs WHERE user_id=? AND channel_id IS NULL
+  `).all(userId) as Array<{id: string; name: string; conversation_id: string}>;
   const groups = getDb().prepare(`SELECT n.id,n.channel_id,ch.name FROM platform_ai_notification_targets n
     JOIN platform_ai_channels ch ON ch.id=n.channel_id WHERE n.user_id=? AND ch.enabled=1 AND ch.kind='wecom_webhook'`)
     .all(userId) as Array<{id: string; channel_id: string; name: string}>;
   return [
+    ...chats.map(({id, title, channel_name, ...row}) => ({...row, id: `chat:${id}`, name: `${channel_name} · ${title || row.chat_id}`, group:false})),
     ...bindings.map(row => ({...row, id: `binding:${row.id}`, name: `${row.name} · ${row.external_user_id}`, group: false})),
+    ...local.map(row => ({id: `manager:${row.id}`, name: row.name, channel_id: '', external_user_id: userId,
+      chat_id: `manager:${row.conversation_id}`, group: false, local: true})),
     ...groups.map(row => ({...row, id: `target:${row.id}`, name: `${row.name}（群通知）`, external_user_id: userId, chat_id: `notifications:${userId}`, group: true})),
   ];
 }
@@ -86,11 +99,16 @@ export function saveProjectNotification(userId: string, value: unknown, id?: str
       if (!recipient) throw new ChannelError('接收渠道已失效');
       const chatId = recipient.group ? `project:${ruleId}:${nanoid(8)}` : recipient.chat_id;
       const existing = getDb().prepare(`SELECT id FROM platform_ai_conversations WHERE user_id=? AND COALESCE(channel_id,'')=? AND external_chat_id=? AND external_user_id=?`)
-        .get(userId, recipient.group ? '' : recipient.channel_id, chatId, recipient.external_user_id) as {id: string} | undefined;
+        .get(userId, recipient.group || recipient.local ? '' : recipient.channel_id, chatId, recipient.external_user_id) as {id: string} | undefined;
+      if (existing && getDb().prepare(`
+        SELECT 1 FROM platform_ai_project_notifications WHERE user_id=? AND project_id=? AND conversation_id=? AND id<>?
+      `).get(userId, input.project_id, existing.id, ruleId)) {
+        throw new ChannelError('此项目已配置该聊天的通知，请修改现有规则', 409);
+      }
       conversationId = existing?.id || nanoid(16);
       if (!existing) getDb().prepare(`INSERT INTO platform_ai_conversations
           (id,user_id,channel_id,external_chat_id,external_user_id,title) VALUES (?,?,?,?,?,?)`)
-          .run(conversationId, userId, recipient.group ? null : recipient.channel_id, chatId, recipient.external_user_id, '项目自动通知');
+          .run(conversationId, userId, recipient.group || recipient.local ? null : recipient.channel_id, chatId, recipient.external_user_id, '项目自动通知');
     }
     // Re-enabling starts a new observation window; never replay old completed work.
     const since = changedDestination || (!previous?.enabled && input.enabled) ? Math.max(Date.now(), (previous?.since_ms || 0) + 1) : previous!.since_ms;
@@ -127,7 +145,14 @@ export function authorizeProjectNotice(key: string, conversationId: string) {
   }
   const recipient = notificationRecipients(rule.user_id).find(item => item.id === rule.recipient_id);
   if (!recipient) throw new ChannelError('通知渠道或用户绑定已失效', 403, true);
-  return recipient;
+  if (recipient.group || recipient.local) return recipient;
+  const conversation = getDb().prepare(`
+    SELECT external_chat_id FROM platform_ai_conversations WHERE id=? AND channel_id=? AND external_user_id=? AND user_id=?
+  `).get(conversationId, recipient.channel_id, recipient.external_user_id, rule.user_id) as {external_chat_id: string} | undefined;
+  if (!conversation) throw new ChannelError('项目通知的原企微会话已失效', 403, true);
+  // Legacy binding-based subscriptions retain their original chat even if the
+  // same account later starts using another chat with this bot.
+  return {...recipient, chat_id: conversation.external_chat_id};
 }
 
 export interface CompletionNotice {

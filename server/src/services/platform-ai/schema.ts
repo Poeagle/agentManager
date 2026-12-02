@@ -124,6 +124,15 @@ export function migratePlatformAi(db: Database.Database): void {
     native_id TEXT NOT NULL, environment_id TEXT NOT NULL, turn_key TEXT,
     expires_at INTEGER NOT NULL);
     CREATE INDEX IF NOT EXISTS idx_platform_ai_reply_routes_expiry ON platform_ai_reply_routes(expires_at);`);
+  db.exec(`CREATE TABLE IF NOT EXISTS platform_ai_channel_tabs (
+    id TEXT NOT NULL, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    channel_id TEXT REFERENCES platform_ai_channels(id) ON DELETE CASCADE,
+    conversation_id TEXT REFERENCES platform_ai_conversations(id) ON DELETE CASCADE,
+    name TEXT NOT NULL DEFAULT '', prompt TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY(user_id,id),
+    UNIQUE(user_id,channel_id),
+    UNIQUE(conversation_id)
+  );`);
   // CREATE TABLE IF NOT EXISTS does not repair an already-created table.
   // Run on every startup, including databases already at the current version.
   const watchColumns = db.prepare('PRAGMA table_info(platform_ai_project_notification_watches)').all() as Array<{name: string}>;

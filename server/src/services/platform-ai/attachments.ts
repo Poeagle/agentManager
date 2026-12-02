@@ -56,6 +56,21 @@ export function imageMime(bytes: Buffer): string | null {
   return null;
 }
 
+export function storeUploadedImages(messageId: string, images: string[]): void {
+  if (images.length > MAX_IMAGES) throw new Error('单条消息最多支持四张图片');
+  let totalBytes = 0;
+  const insert = getDb().prepare("INSERT INTO platform_ai_attachments (id,message_id,status,mime,bytes,data) VALUES (?,?,'ready',?,?,?)");
+  for (const image of images) {
+    const bytes = Buffer.from(image, 'base64');
+    const mime = imageMime(bytes);
+    totalBytes += bytes.length;
+    if (!mime || bytes.toString('base64') !== image || totalBytes > MAX_IMAGE_BYTES) {
+      throw new Error('图片格式无效或总大小超过 8 MB');
+    }
+    insert.run(nanoid(24), messageId, mime, bytes.length, bytes);
+  }
+}
+
 async function downloadImage(source: ImageSource, signal?: AbortSignal): Promise<Buffer> {
   validateImageSource(source);
   const response = await fetch(source.url, {redirect: 'error', signal: AbortSignal.any([AbortSignal.timeout(20000), ...(signal ? [signal] : [])])});
@@ -109,7 +124,9 @@ async function prepareImagesOnce(messageId: string, signal?: AbortSignal): Promi
 
 export function ownedImage(id: string, userId: string, conversationId?: string): {id: string; mime: string; data: Buffer} | undefined {
   return getDb().prepare(`SELECT a.id,a.mime,a.data FROM platform_ai_attachments a JOIN platform_ai_messages m ON m.id=a.message_id
-    JOIN platform_ai_conversations c ON c.id=m.conversation_id WHERE a.id=? AND c.user_id=? AND a.status='ready'
+    JOIN platform_ai_conversations c ON c.id=m.conversation_id WHERE a.id=? AND c.user_id=? AND (c.channel_id IS NULL OR EXISTS (
+      SELECT 1 FROM platform_ai_bindings b WHERE b.channel_id=c.channel_id AND b.user_id=c.user_id AND b.external_user_id=c.external_user_id
+    )) AND a.status='ready'
     ${conversationId ? 'AND c.id=?' : ''}`).get(...(conversationId ? [id,userId,conversationId] : [id,userId])) as {id: string; mime: string; data: Buffer} | undefined;
 }
 

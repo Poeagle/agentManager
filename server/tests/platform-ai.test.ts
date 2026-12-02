@@ -131,7 +131,7 @@ describe('project-wide automatic notifications', () => {
     const {rule} = subscription();
     getDb().prepare("INSERT INTO projects (id,name,path,owner_id) VALUES ('private','Private','/private',?)").run(other);
     const result = await app.inject({url:'/api/platform-ai/project-notifications', headers:{cookie}});
-    expect(result.json()).toMatchObject({projects:[{id:'p',name:'Project'}],recipients:[{id:'binding:project-binding'}],rules:[{id:rule.id}]});
+    expect(result.json()).toMatchObject({projects:[{id:'p',name:'Project'}],recipients:expect.arrayContaining([expect.objectContaining({id:'binding:project-binding'}),expect.objectContaining({id:'chat:'+rule.conversation_id})]),rules:[{id:rule.id}]});
     const hidden = await app.inject({url:'/api/platform-ai/project-notifications',headers:{cookie:`agentmanager_session=${createAuthSession(other)}`}});
     expect(hidden.json().rules).toEqual([]); expect(hidden.json().recipients).toEqual([]);
     const value = {project_id:'p',recipient_id:'binding:project-binding',enabled:true,on_complete:true,on_input:false};
@@ -508,7 +508,7 @@ describe('platform AI configuration and access boundaries', () => {
   it('publishes the shared capability directory and keeps credential routes out of generic calls', async () => {
     const result = await app.inject({url:'/api/platform-ai/tools',headers:{cookie}});
     const { tools, endpoints, catalog_version } = result.json();
-    expect(catalog_version).toBe('3.88.0');
+    expect(catalog_version).toBe('3.89.0');
     expect(tools.map((tool: any) => tool.function.name)).toContain('platform_api');
     expect(tools.map((tool: any) => tool.function.name)).not.toContain('platform_request');
     expect(endpoints).toEqual(expect.arrayContaining([expect.objectContaining({ endpoint_id: 'GET /api/projects', invoke: true })]));

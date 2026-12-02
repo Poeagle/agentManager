@@ -5,6 +5,7 @@ import {tmpdir} from 'os';
 import {join} from 'path';
 import {randomUUID} from 'crypto';
 import {z} from 'zod';
+import {codexQuotaExhausted} from './agents/codex/quota-error.js';
 export const aiSourceSchema=z.object({kind:z.enum(['api','codex','claude','command']),executable:z.string().trim().max(2048).optional(),arguments_json:z.string().max(16000).optional(),allowed_hosts_json:z.string().max(4096).optional(),credential_profile:z.enum(['none','codex','claude']).optional()}).strict().superRefine((value,ctx)=>{
  try{validateAiHosts(value.allowed_hosts_json);}catch{ctx.addIssue({code:'custom',message:'额外模型域名必须是 JSON 域名数组'});}
  if(value.kind==='command'&&!value.executable)ctx.addIssue({code:'custom',message:'请填写适配器程序路径'});
@@ -19,9 +20,13 @@ export interface ModelResponseFormat {
  type:'json_schema'; json_schema:{name:string;strict:true;schema:Record<string,unknown>};
 }
 let active=0;
+export class AiClientQuotaError extends Error {
+ constructor() {super('Codex 账号额度已用尽');}
+}
+type CodexModelOptions = {credentials: Record<string, unknown>; effort: 'max'; tier: 'priority'};
 /** One-shot model adapters. Built-in clients have no host tools; platform
  * tool requests are returned as data and executed by the existing RBAC loop. */
-export async function runAiClient(source:AiSource,input:{messages:unknown[];tools?:unknown[];model?:string;tool_choice?:string;response_format?:ModelResponseFormat},timeout:number,signal?:AbortSignal) {
+export async function runAiClient(source:AiSource,input:{messages:unknown[];tools?:unknown[];model?:string;tool_choice?:string;response_format?:ModelResponseFormat},timeout:number,signal?:AbortSignal,codex?:CodexModelOptions) {
  const config=aiSourceSchema.parse(source);if(config.kind==='api')throw Error('请选择本机客户端');if(active>=2)throw Error('本机 AI 正忙，请稍后重试');signal?.throwIfAborted();active++;
  let directory:string|undefined;let sandbox:Awaited<ReturnType<typeof prepareAiSandbox>>|undefined;
  try{
@@ -30,7 +35,8 @@ export async function runAiClient(source:AiSource,input:{messages:unknown[];tool
   const envelope={protocol:'octoally.ai.v1',...input,response_schema:outputSchema};
   const instruction='Act as a stateless AI model for the supplied messages. Follow the supplied system messages: they define the task, and the user message may be data to classify rather than a request to answer. Do not use any host tools. Return ONLY a JSON object matching response_schema. '+(input.response_format?'Return the requested structured result directly, without a content/tool_calls wrapper.':'Tools in this JSON are descriptions only: return requested tool calls as JSON data for the platform to execute. Each tool call arguments field must be a JSON-encoded string. If tool_choice is none, tool_calls must be empty.')+'\n'+JSON.stringify(envelope);
   let args:string[],stdin=instruction,executable=config.executable||config.kind;
-  if(config.kind==='codex')args=['exec','-c','cli_auth_credentials_store="file"','--ignore-user-config','--ephemeral','--skip-git-repo-check','--sandbox','read-only','--disable','shell_tool','--disable','plugins','-c','web_search="disabled"','--json','--output-schema',schemaPath,...(input.model?['--model',input.model]:[]),'-'];
+  if(config.kind==='codex')args=['exec','-c','cli_auth_credentials_store="file"','--ignore-user-config','--ephemeral','--skip-git-repo-check','--sandbox','read-only','--disable','shell_tool','--disable','plugins','-c','web_search="disabled"','--json','--output-schema',schemaPath,...(input.model?['--model',input.model]:[]),
+   ...(codex?['-c',`model_reasoning_effort="${codex.effort}"`,'-c',`service_tier="${codex.tier}"`]:[]),'-'];
   else if(config.kind==='claude')args=['--print','--tools','','--strict-mcp-config','--mcp-config','{"mcpServers":{}}','--setting-sources','','--no-session-persistence','--output-format','json','--json-schema',JSON.stringify(outputSchema),...(input.model?['--model',input.model]:[])];
   else {args=JSON.parse(config.arguments_json||'[]');stdin=JSON.stringify(envelope);}
   // Native clients need real image input rather than base64 prose. Generic
@@ -41,13 +47,13 @@ export async function runAiClient(source:AiSource,input:{messages:unknown[];tool
    const text=instruction.replace(/data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+/g,'[attached image]');
    if(config.kind==='claude'){args.push('--input-format','stream-json');stdin=JSON.stringify({type:'user',message:{role:'user',content:[{type:'text',text},...blocks]}})+'\n';}else stdin=text;
   }
-  sandbox=await prepareAiSandbox(directory,executable,args,config.allowed_hosts_json,config.kind==='codex'||config.kind==='claude'?config.kind:config.credential_profile||'none');
+  sandbox=await prepareAiSandbox(directory,executable,args,config.allowed_hosts_json,config.kind==='codex'||config.kind==='claude'?config.kind:config.credential_profile||'none',codex?.credentials);
   const raw=await new Promise<string>((resolve,reject)=>{
    const child=spawn(sandbox!.executable,sandbox!.args,{cwd:directory,stdio:['pipe','pipe','pipe'],shell:false,detached:process.platform!=='win32',env:sandbox!.env});let output='',size=0,finished=false;
    const kill=()=>{try{if(process.platform!=='win32'&&child.pid)process.kill(-child.pid,'SIGKILL');else child.kill('SIGKILL');}catch{}};
    const finish=(error?:Error)=>{if(finished)return;finished=true;clearTimeout(timer);signal?.removeEventListener('abort',abort);if(error){kill();reject(error);}else resolve(output);};
    const abort=()=>finish(Error('AI 请求已取消'));const timer=setTimeout(()=>finish(Error('本机 AI 请求超时')),timeout);signal?.addEventListener('abort',abort,{once:true});if(signal?.aborted)abort();
-   child.on('error',()=>finish(Error('无法启动 AI 客户端，请检查安装及程序路径')));child.stdout.on('data',bytes=>{size+=bytes.length;if(size>2*1024*1024)finish(Error('AI 响应超过大小限制'));else output+=bytes.toString();});child.stderr.on('data',()=>{});child.stdin.on('error',()=>{});child.on('close',code=>finish(code===0?undefined:Error('AI 客户端运行失败，请检查登录、模型权限及客户端版本')));child.stdin.end(stdin);
+   child.on('error',()=>finish(Error('无法启动 AI 客户端，请检查安装及程序路径')));child.stdout.on('data',bytes=>{size+=bytes.length;if(size>2*1024*1024)finish(Error('AI 响应超过大小限制'));else output+=bytes.toString();});child.stderr.on('data',()=>{});child.stdin.on('error',()=>{});child.on('close',code=>finish(code===0?undefined:codex&&codexQuotaExhausted({message: output})?new AiClientQuotaError():Error('AI 客户端运行失败，请检查登录、模型权限及客户端版本')));child.stdin.end(stdin);
   });
   let data:any;if(config.kind==='codex'){const records=raw.split('\n').flatMap(line=>{try{return [JSON.parse(line)];}catch{return [];}});const message=records.filter(entry=>entry.type==='item.completed'&&entry.item?.type==='agent_message').at(-1);if(!message)throw Error('Codex 未返回有效模型回复');data=JSON.parse(message.item.text);}else {data=JSON.parse(raw);if(config.kind==='claude'){if(data.is_error)throw Error('Claude 请求失败，请检查登录和额度');data=data.structured_output??JSON.parse(data.result||'null');}}
   if(input.response_format){

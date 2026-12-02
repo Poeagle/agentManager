@@ -1,3 +1,4 @@
+import { runChannelModel } from '../agents/codex/channel-model.js';
 import type {recentWecomNotices} from './quoted-replies.js';
 import {isClientSource,runAiClient,type ModelResponseFormat} from '../ai-source.js';
 import type { AiConfig } from './config.js';
@@ -165,8 +166,8 @@ async function requestStreamedChat(config: AiConfig, body: Record<string, unknow
   return {usage, choices: [{message: {content: content || null, ...(calls.size ? {tool_calls: [...calls.entries()].sort(([a], [b]) => a - b).map(([, call]) => call)} : {})}}]};
 }
 
-export async function callModel(config: AiConfig, messages: ModelMessage[], tools?: ModelTool[], signal?: AbortSignal, options?: {maxTokens?: number; onContent?: (content: string) => void; onUsage?: (usage: ModelUsage) => void; userId?: string; toolChoice?: 'auto' | 'none'; responseFormat?: ModelResponseFormat}): Promise<ModelMessage> {
-  if (!config.enabled || !isClientSource(config.source)&&(!config.api_key || !config.endpoint || !config.model)) throw new Error('平台 AI 尚未启用或模型配置不完整');
+export async function callModel(config: AiConfig, messages: ModelMessage[], tools?: ModelTool[], signal?: AbortSignal, options?: {maxTokens?: number; onContent?: (content: string) => void; onUsage?: (usage: ModelUsage) => void; userId?: string; toolChoice?: 'auto' | 'none'; responseFormat?: ModelResponseFormat; channelManager?: boolean; nativeOnly?: boolean; onAccount?: (account: string) => void}): Promise<ModelMessage> {
+  if (!config.enabled) throw new Error('平台 AI 尚未启用');
   let imagesLeft = MAX_IMAGES;
   const wireMessages = messages.slice().reverse().map(({attachment_ids, source_message_id, runtime_context, wecom_notices, ...message}) => {
     if (source_message_id && message.role === 'user') message.content = `[原始用户消息 ID: ${source_message_id}]\n${message.content || ''}`;
@@ -180,6 +181,19 @@ export async function callModel(config: AiConfig, messages: ModelMessage[], tool
     if (!options?.userId) throw new Error('图片请求缺少用户身份');
     return {...message, content: [{type: 'text', text: message.content || '请查看图片'}, ...modelImageContent(ids, options.userId)]};
   }).reverse();
+  if (options?.channelManager && options.userId) {
+    const result = await runChannelModel(options.userId, {
+      messages: wireMessages, tools, tool_choice: options.toolChoice, response_format: options.responseFormat,
+    }, config.timeout_ms, signal);
+    if (result) {
+      options.onAccount?.(result.account);
+      if (result.reply.content) options.onContent?.(result.reply.content);
+      return result.reply;
+    }
+    if (options.nativeOnly) return {role: 'assistant', content: null};
+  }
+  if (!isClientSource(config.source) && (!config.api_key || !config.endpoint || !config.model))
+    throw new Error('平台 AI 模型配置不完整');
   if(isClientSource(config.source)){const response=await runAiClient(config.source!,{messages:wireMessages,tools,model:config.model,tool_choice:options?.toolChoice,response_format:options?.responseFormat},config.timeout_ms,signal);if(response.content)options?.onContent?.(response.content);return response;}
   const body = {
     model: config.model, messages: wireMessages,

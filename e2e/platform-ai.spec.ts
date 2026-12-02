@@ -194,3 +194,78 @@ test('Platform AI displays persisted channel images through the authenticated at
   expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
   await page.screenshot({path: testInfo.outputPath('platform-ai-received-image.png')});
 });
+
+test('Channels has one persistent workspace per bot and can switch chats and add a manager', async ({page}) => {
+  const auth = await (await page.request.get('/api/auth/status')).json();
+  expect((await page.request.post(auth.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
+    data: {username: 'e2e-admin', password: 'test-password'},
+  })).ok()).toBeTruthy();
+  const users = await (await page.request.get('/api/users')).json();
+  const user = users.users.find((item: {username: string}) => item.username === 'e2e-admin');
+  const saved = await page.request.post('/api/platform-ai/channels', {data: {
+    name: '验收企微', kind: 'wecom_bot', enabled: false, config: {}, secrets: {},
+  }});
+  expect(saved.ok()).toBe(true);
+  const {channel} = await saved.json();
+  const channelId = channel.id as string;
+  expect((await page.request.post('/api/platform-ai/bindings', {data: {
+    channel_id: channelId, external_user_id: 'fixture-owner', user_id: user.id,
+  }})).ok()).toBe(true);
+  const require = createRequire(import.meta.url);
+  const Database = require('../server/node_modules/better-sqlite3');
+  const db = new Database(join(resolve(dirname(fileURLToPath(import.meta.url)), '..'), '.test-data', 'e2e', 'agentmanager.db'));
+  try {
+    for (const [chat, title, text] of [['red','研发群', '仅研发群可见的消息'], ['blue','交付群', '仅交付群可见的消息']]) {
+      db.prepare('INSERT INTO platform_ai_conversations (id,user_id,channel_id,external_chat_id,external_user_id,title) VALUES (?,?,?,?,?,?)')
+        .run('test-chat-'+chat,user.id,channelId,chat,'fixture-owner',title);
+      db.prepare("INSERT INTO platform_ai_messages (id,conversation_id,external_id,role,content,status) VALUES (?,?,'fixture','user',?,'done')")
+        .run('test-msg-'+chat,'test-chat-'+chat,text);
+    }
+  } finally {db.close();}
+  await page.goto('/');
+  const nav = page.getByRole('navigation',{name:'渠道标签'});
+  await expect(nav.getByRole('button',{name:'验收企微',exact:true})).toHaveCount(1);
+  await nav.getByRole('button',{name:'验收企微',exact:true}).click();
+  const select = page.getByRole('combobox',{name:'切换渠道会话'});
+  await select.selectOption('test-chat-red');
+  await expect(page.getByText('仅研发群可见的消息',{exact:true})).toBeVisible();
+  await select.selectOption('test-chat-blue');
+  await expect(page.getByText('仅交付群可见的消息',{exact:true})).toBeVisible();
+  await expect(page.getByText('仅研发群可见的消息',{exact:true})).toHaveCount(0);
+  await page.reload();
+  await expect(select).toHaveValue('test-chat-blue');
+  await nav.getByRole('button',{name:'新建项目经理标签页'}).click();
+  const dialog = page.getByRole('dialog',{name:'新建项目经理标签页'});
+  await dialog.getByLabel('标签页名称').fill('研发协调');
+  await dialog.getByLabel('独立提示词').fill('只汇报已交付的结论');
+  await dialog.getByRole('button',{name:'保存',exact:true}).click();
+  const manager = page.getByRole('region',{name:'研发协调 渠道工作区'});
+  await expect(manager).toBeVisible();
+  await manager.getByRole('button',{name:'提示词'}).click();
+  const settings = page.getByRole('dialog',{name:'项目经理设置'});
+  await expect(settings.getByLabel('独立提示词')).toHaveValue('只汇报已交付的结论');
+  await settings.getByRole('button',{name:'关闭项目经理设置'}).click();
+
+  const provider = createServer((_req,res) => {
+    res.setHeader('Content-Type','application/json');
+    res.end(JSON.stringify({choices:[{message:{content:'收到独立管理标签页中的图片。'}}]}));
+  });
+  await new Promise<void>(resolveListen => provider.listen(0,'127.0.0.1',resolveListen));
+  const address = provider.address() as {port:number};
+  try {
+    const config = await page.request.put('/api/platform-ai/config',{data:{
+      enabled:true,endpoint:`http://127.0.0.1:${address.port}/v1`, model:'e2e-channel-fixture', api_key:'e2e-channel-test-key',
+    }});
+    expect(config.ok()).toBeTruthy();
+    await page.reload();
+    const picker = manager.locator('input[type=file]');
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6CsAAAAAASUVORK5CYII=','base64');
+    await picker.setInputFiles({name:'test.png',mimeType:'image/png',buffer:png});
+    await manager.getByRole('button',{name:'发送消息'}).click();
+    await expect(manager.getByRole('img',{name:'用户发送的图片 1'})).toBeVisible();
+    await expect(manager.getByText('收到独立管理标签页中的图片。',{exact:true})).toBeVisible();
+  } finally {
+    await page.request.put('/api/platform-ai/config',{data:{enabled:false}}).catch(()=>{});
+    await new Promise<void>(resolveClose => provider.close(()=>resolveClose()));
+  }
+});

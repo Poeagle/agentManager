@@ -2,8 +2,11 @@ import {AiSourceFields} from './AiSourceFields';
 import './PlatformAiConfiguration.css';
 import { useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Bot, Loader2, MessageSquare, Plus, Send } from 'lucide-react';
+import { Bot, Loader2, MessageSquare, Paperclip, Plus, Send, X } from 'lucide-react';
 import { AiReply } from './AiReply';
+import { copyConversationText } from '../lib/conversation-clipboard';
+import { ConversationMarkdown } from './ConversationMarkdown';
+import { ConversationImagePreviewRoot } from './ConversationImagePreview';
 import { AiMessageImages } from './AiMessageImages';
 import { PlatformAiChannels } from './PlatformAiChannels';
 import { ProjectNotificationsPanel } from './ProjectNotificationsPanel';
@@ -12,6 +15,7 @@ import { hasPermission } from '../lib/permissions';
 import { platformAiApi, type AiMessage, type ModelProbeResult, type PlatformAiConfig } from '../lib/platform-ai';
 
 const fieldStyle = { background: 'var(--bg-primary)', borderColor: 'var(--border)', color: 'var(--text-primary)' };
+const noop = () => {};
 const muted = { color: 'var(--text-secondary)' };
 const fieldClass = 'w-full rounded-md border px-3 py-2 text-sm outline-none focus:ring-1';
 const buttonClass = 'rounded-md border px-3 py-2 text-sm disabled:opacity-40';
@@ -45,16 +49,48 @@ export function PlatformAiPanel({ permissions, onOpenSession }: {permissions: My
   </div>;
 }
 
-function AiChat({enabled, canSend}: {enabled: boolean; canSend: boolean}) {
+const channelImageTypes = new Set(['image/png','image/jpeg','image/gif','image/webp']);
+function encodeChannelImage(file: File): Promise<string> {
+  return new Promise((resolve,reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(',', 2)[1]);
+    reader.onerror = () => reject(new Error('无法读取图片'));
+    reader.readAsDataURL(file);
+  });
+}
+
+export function AiChat({enabled, canSend, conversationId, channelName}: {
+  enabled: boolean; canSend: boolean; conversationId?: string; channelName?: string;
+}) {
+  const isChannelTab = conversationId !== undefined;
+  const reply = (content: string, messageId: string, streaming = false) => isChannelTab
+    ? <ConversationMarkdown content={content} messageId={messageId} streaming={streaming} projectId={null} onNavigate={noop} />
+    : <AiReply content={content} />;
   const client = useQueryClient();
-  const conversations = useQuery({queryKey: ['platform-ai-conversations'], queryFn: platformAiApi.conversations, refetchInterval: 5000});
-  const agents = useQuery({queryKey: ['platform-ai-agents'], queryFn: platformAiApi.agents, refetchInterval: 15000});
-  const [selected, setSelected] = useState<string | null>(null);
+  const conversations = useQuery({queryKey: ['platform-ai-conversations'], queryFn: platformAiApi.conversations, enabled: !isChannelTab, refetchInterval: 5000});
+  const agents = useQuery({queryKey: ['platform-ai-agents'], queryFn: platformAiApi.agents, enabled: !isChannelTab, refetchInterval: 15000});
+  const [selected, setSelected] = useState<string | null>(conversationId ?? null);
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [live, setLive] = useState(false);
-  const pendingRequest = useRef<{content: string; conversation: string | null; id: string} | null>(null);
+  const [files, setFiles] = useState<File[]>([]);
+  const [copiedMessage, setCopiedMessage] = useState<string | null>(null);
+  const picker = useRef<HTMLInputElement>(null);
+  const pendingRequest = useRef<{content: string; conversation: string | null; id: string; files: File[]} | null>(null);
+  function addImages(images: File[]) {
+    setError('');
+    const next = [...files, ...images];
+    if (next.length > 4 || next.reduce((total,file) => total + file.size, 0) > 8 * 1024 * 1024) {
+      setError('最多选择四张图片，总大小不超过 8 MB。');
+      return;
+    }
+    if (next.some(file => !channelImageTypes.has(file.type))) {
+      setError('请选择 PNG、JPEG、GIF 或 WebP 图片。');
+      return;
+    }
+    setFiles(next);
+  }
   const messages = useQuery({queryKey: ['platform-ai-conversation', selected], queryFn: () => platformAiApi.conversation(selected!), enabled: !!selected, refetchInterval: 2000});
   const bottom = useRef<HTMLDivElement>(null);
   useEffect(() => { bottom.current?.scrollIntoView?.({block: 'nearest'}); }, [messages.data]);
@@ -85,45 +121,71 @@ function AiChat({enabled, canSend}: {enabled: boolean; canSend: boolean}) {
   }, [selected, client]);
   async function send() {
     const content = draft.trim();
-    if (!content || busy || !enabled || !canSend) return;
+    if ((!content && !files.length) || busy || !enabled || !canSend) return;
     setBusy(true); setError('');
     try {
       const previous = pendingRequest.current;
       // getRandomValues is also available on LAN HTTP origins, unlike randomUUID.
-      const request = previous?.content === content && previous.conversation === selected ? previous : {
-        content, conversation: selected,
+      const request = previous?.content === content && previous.conversation === selected && previous.files === files ? previous : {
+        content, conversation: selected, files,
         id: Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join(''),
       };
       pendingRequest.current = request;
-      const result = await platformAiApi.send({content, request_id: request.id, ...(selected ? {conversation_id: selected} : {})});
-      setSelected(result.conversation_id); setDraft(''); pendingRequest.current = null;
+      const images = files.length ? await Promise.all(files.map(encodeChannelImage)) : undefined;
+      const result = await platformAiApi.send({content, request_id: request.id, ...(selected ? {conversation_id: selected} : {}), ...(images ? {images} : {})});
+      setSelected(result.conversation_id); setDraft(''); setFiles([]); pendingRequest.current = null;
       await client.invalidateQueries({queryKey: ['platform-ai-conversations']});
       await client.invalidateQueries({queryKey: ['platform-ai-conversation']});
     } catch (failure) { setError(failure instanceof Error ? failure.message : '发送失败'); }
     finally { setBusy(false); }
   }
   const queryError = conversations.error || messages.error;
-  return <div className="manager-ui-original flex h-full min-h-[400px] flex-col sm:flex-row">
-    <aside className="flex w-full shrink-0 flex-col border-b p-3 sm:w-56 sm:border-r sm:border-b-0" style={{borderColor: 'var(--border)'}}>
+  return <ConversationImagePreviewRoot><div className={'manager-ui-original flex h-full flex-col sm:flex-row ' + (isChannelTab ? 'min-h-0' : 'min-h-[400px]')}>
+    {!isChannelTab && <aside className="flex w-full shrink-0 flex-col border-b p-3 sm:w-56 sm:border-r sm:border-b-0" style={{borderColor: 'var(--border)'}}>
       <button className={buttonClass + ' mb-3 flex items-center justify-center gap-2'} style={fieldStyle} onClick={() => { setSelected(null); setError(''); }}><Plus className="h-4 w-4" />新对话</button>
       <div className="flex gap-2 overflow-auto sm:flex-col">{conversations.data?.conversations.map(conversation => <button key={conversation.id} onClick={() => {setSelected(conversation.id); setError('');}} className="shrink-0 rounded-md p-2 text-left text-xs sm:shrink" style={{background: selected === conversation.id ? 'var(--bg-tertiary)' : 'transparent'}}><span className="block truncate">{conversation.title || '新对话'}</span><span style={muted}>{conversation.channel_name || '平台网页'}</span></button>)}</div>
-    </aside>
+    </aside>}
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <div className="flex shrink-0 flex-wrap items-center gap-3 border-b px-5 py-2 text-xs" style={{...muted, borderColor:'var(--border)'}}><span>工作 Agent</span>{agents.data?.agents.map(agent => <span key={agent.cli_type} title={agent.reason} style={{color: agent.status === 'available' ? 'var(--success)' : 'var(--text-secondary)'}}>{agent.label} · {({available:'命令可用',unavailable:'未找到',unknown:'待验证'})[agent.status]}</span>)}{agents.isPending && <span>正在探测…</span>}{agents.error && <span>探测暂不可用</span>}{selected && <span className="ml-auto">{live ? '实时更新中' : '连接恢复中，暂用定时更新'}</span>}</div>
+      {!isChannelTab && <div className="flex shrink-0 flex-wrap items-center gap-3 border-b px-5 py-2 text-xs" style={{...muted, borderColor:'var(--border)'}}><span>工作 Agent</span>{agents.data?.agents.map(agent => <span key={agent.cli_type} title={agent.reason} style={{color: agent.status === 'available' ? 'var(--success)' : 'var(--text-secondary)'}}>{agent.label} · {({available:'命令可用',unavailable:'未找到',unknown:'待验证'})[agent.status]}</span>)}{agents.isPending && <span>正在探测…</span>}{agents.error && <span>探测暂不可用</span>}{selected && <span className="ml-auto">{live ? '实时更新中' : '连接恢复中，暂用定时更新'}</span>}</div>}
       <div aria-live="polite" className="min-h-0 flex-1 space-y-4 overflow-auto p-5">
         {!selected && <div className="mx-auto mt-12 max-w-xl text-center"><MessageSquare className="mx-auto mb-4 h-8 w-8" style={{color: 'var(--accent)'}} /><p className="text-base">直接告诉平台 AI 你想做什么</p><p className="mt-3 text-sm leading-7" style={muted}>例如：列出我能访问的项目；让某个项目的 Codex 实现一个功能；查询执行进展；创建每天运行的定时任务。</p></div>}
-        {messages.data?.messages.map(message => <article key={message.id} className={'min-w-0 max-w-3xl rounded-lg border p-4 ' + (message.role === 'user' ? 'ml-auto' : '')} style={{borderColor: 'var(--border)', background: message.role === 'user' ? 'var(--bg-tertiary)' : 'var(--bg-primary)'}}><div className="mb-2 flex items-center justify-between gap-4 text-xs" style={muted}><span>{message.role === 'user' ? '你' : message.role === 'notice' ? '任务通知' : '平台 AI'}</span><span>{message.status !== 'done' ? statusLabels[message.status] || message.status : ''}</span></div><div className="text-sm leading-7">{message.role === 'user' ? <div className="whitespace-pre-wrap break-words">{message.content}</div> : <AiReply content={message.content} />}</div><AiMessageImages attachments={message.attachments} />{message.error && <p role="alert" className="mt-2 text-xs text-red-400">{message.error}</p>}</article>)}
-        {messages.data?.messages.filter(message => message.role === 'user' && ['queued','processing'].includes(message.status)).map(message => <article key={`live-${message.id}`} aria-label="平台 AI 处理进度" className="min-w-0 max-w-3xl space-y-3 rounded-lg border p-4" style={{borderColor:'var(--border)',background:'var(--bg-primary)'}}><div className="flex items-center gap-2 text-xs" style={muted}><Loader2 className="h-3 w-3 animate-spin" /><span>{message.progress || (message.status === 'queued' ? '消息已接收，等待处理…' : '正在处理…')}</span></div>{message.partial_content && <AiReply content={message.partial_content} />}</article>)}
+        {messages.data?.messages.map(message => <article key={message.id} className={'min-w-0 max-w-3xl rounded-lg border p-4 ' + (message.role === 'user' ? 'ml-auto' : '')} style={{borderColor: 'var(--border)', background: message.role === 'user' ? 'var(--bg-tertiary)' : 'var(--bg-primary)'}}><div className="mb-2 flex items-center justify-between gap-4 text-xs" style={muted}><span>{message.role === 'user' ? '你' : message.role === 'notice' ? '项目结果' : isChannelTab ? '项目经理' : '平台 AI'}</span><span>{message.status !== 'done' ? statusLabels[message.status] || message.status : ''}</span></div><div className="text-sm leading-7">{message.role === 'user' ? <div className="whitespace-pre-wrap break-words">{message.content}</div> : reply(message.content, message.id)}</div><AiMessageImages attachments={message.attachments} />
+          {isChannelTab && message.report?.content && <details className="mt-2 text-xs"><summary className="cursor-pointer">项目经理汇报</summary>{reply(message.report.content, message.id + '-report')}</details>}
+          {isChannelTab && message.report && <p className="mt-2 text-xs" style={muted}>{
+            message.report.error || (message.report.status === 'sent' && messages.data?.conversation.channel_id ? '已投递' :
+              ['pending','sending'].includes(message.report.status) ? '等待项目经理处理' : '')
+          }</p>}
+          {message.error && <p role="alert" className="mt-2 text-xs text-red-400">{message.error}</p>}
+          {isChannelTab && message.content && <button type="button" className="mt-2 text-xs underline" onClick={() => {
+            void copyConversationText(message.content).then(() => setCopiedMessage(message.id)).catch(() => setError('复制失败'));
+          }}>{copiedMessage === message.id ? '已复制' : '复制文本'}</button>}</article>)}
+        {messages.data?.messages.filter(message => message.role === 'user' && ['queued','processing'].includes(message.status)).map(message => <article key={`live-${message.id}`} aria-label="平台 AI 处理进度" className="min-w-0 max-w-3xl space-y-3 rounded-lg border p-4" style={{borderColor:'var(--border)',background:'var(--bg-primary)'}}><div className="flex items-center gap-2 text-xs" style={muted}><Loader2 className="h-3 w-3 animate-spin" /><span>{message.progress || (message.status === 'queued' ? '消息已接收，等待处理…' : '正在处理…')}</span></div>{message.partial_content && reply(message.partial_content, message.id, true)}</article>)}
         <div ref={bottom} />
       </div>
       <div className="shrink-0 border-t p-4" style={{borderColor: 'var(--border)'}}>
         {(error || queryError) && <p role="alert" className="mb-2 text-sm text-red-400">{error || queryError?.message}</p>}
         {!enabled && <p className="mb-2 text-xs" style={muted}>管理员配置并启用模型后，即可使用平台 AI。</p>}
-        {messages.data?.conversation.channel_id && <p className="mb-2 text-xs" style={muted}>此对话关联外部渠道，回复和任务通知会发送到原渠道。</p>}
-        <div className="flex items-end gap-2"><textarea aria-label="发送给平台 AI 的消息" className={fieldClass + ' min-h-20 min-w-0 flex-1 resize-none'} style={fieldStyle} value={draft} onChange={event => setDraft(event.target.value)} placeholder="输入需求，Enter 发送，Shift+Enter 换行" maxLength={24000} disabled={!canSend || busy} onKeyDown={event => {if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {event.preventDefault(); void send();}}} /><button aria-label="发送消息" disabled={!enabled || !canSend || busy || !draft.trim()} onClick={() => void send()} className={buttonClass + ' flex h-10 shrink-0 items-center gap-2 whitespace-nowrap'} style={fieldStyle}>{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}发送</button></div>
+        {messages.data?.conversation.channel_id && <p className="mb-2 text-xs" style={muted}>{isChannelTab ? `项目经理的回复会发到「${channelName ?? '外部渠道'}」当前选中的聊天。` : '此对话关联外部渠道，回复和任务通知会发送到原渠道。'}</p>}
+        {isChannelTab && files.length > 0 && <div className="mb-2 flex flex-wrap gap-2">{files.map((file, index) => (
+          <span key={index} className="flex items-center gap-1 rounded border px-2 py-1 text-xs" style={fieldStyle}>
+            {file.name}<button type="button" aria-label={`移除 ${file.name}`} disabled={busy}
+              onClick={() => setFiles(files.filter((_, i) => i !== index))}><X size={13} /></button>
+          </span>))}</div>}
+        <div className="flex items-end gap-2">
+          {isChannelTab && <>
+            <input ref={picker} type="file" accept={[...channelImageTypes].join(',')} multiple hidden onChange={event => {
+              addImages(Array.from(event.currentTarget.files || [])); event.currentTarget.value = '';
+            }} />
+            <button type="button" aria-label="添加图片" title="添加图片" disabled={!enabled || !canSend || busy}
+              className={buttonClass + ' h-10'} style={fieldStyle} onClick={() => picker.current?.click()}><Paperclip size={16} /></button>
+          </>}
+          <textarea aria-label="发送给平台 AI 的消息" className={fieldClass + ' min-h-20 min-w-0 flex-1 resize-none'} style={fieldStyle} value={draft} onChange={event => setDraft(event.target.value)} placeholder="输入需求，Enter 发送，Shift+Enter 换行" maxLength={24000} disabled={!canSend || busy} onPaste={event => {
+            if (!isChannelTab || !event.clipboardData.files.length) return;
+            event.preventDefault(); addImages(Array.from(event.clipboardData.files));
+          }} onKeyDown={event => {if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {event.preventDefault(); void send();}}} /><button aria-label="发送消息" disabled={!enabled || !canSend || busy || (!draft.trim() && !files.length)} onClick={() => void send()} className={buttonClass + ' flex h-10 shrink-0 items-center gap-2 whitespace-nowrap'} style={fieldStyle}>{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}发送</button></div>
       </div>
     </div>
-  </div>;
+  </div></ConversationImagePreviewRoot>;
 }
 
 function AiTasks({onOpenSession, canWrite}: {onOpenSession: (projectId: string, sessionId: string) => void; canWrite: boolean}) {

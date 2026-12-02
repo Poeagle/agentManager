@@ -9,10 +9,11 @@ const field = 'rounded-md border px-3 py-2 text-sm disabled:opacity-40';
 const style = {background: 'var(--bg-primary)', borderColor: 'var(--border)', color: 'var(--text-primary)'};
 const empty: ProjectNotificationInput = {project_id: '', recipient_id: '', enabled: true, on_complete: false, on_input: true};
 
-export function ProjectNotificationsPanel({canWrite, enabled}: {canWrite: boolean; enabled: boolean}) {
+export function ProjectNotificationsPanel({canWrite, enabled, initialRecipient}: {canWrite: boolean; enabled: boolean; initialRecipient?: string}) {
   const query = useQuery({queryKey: ['platform-ai-project-notifications'], queryFn: platformAiApi.projectNotifications, refetchInterval: 15000});
   const client = useQueryClient();
-  const [draft, setDraft] = useState(empty);
+  const defaultDraft = initialRecipient ? {...empty, recipient_id: initialRecipient, on_complete: true} : empty;
+  const [draft, setDraft] = useState(defaultDraft);
   const [editing, setEditing] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -21,7 +22,7 @@ export function ProjectNotificationsPanel({canWrite, enabled}: {canWrite: boolea
     setBusy(true); setError(''); setNotice('');
     try {
       await work();
-      if (reset) { setDraft(empty); setEditing(undefined); }
+      if (reset) { setDraft(defaultDraft); setEditing(undefined); }
       await client.invalidateQueries({queryKey: ['platform-ai-project-notifications']});
       setNotice(success);
     } catch (failure) { setError(failure instanceof Error ? failure.message : '保存失败，请重试'); }
@@ -69,7 +70,7 @@ export function ProjectNotificationsPanel({canWrite, enabled}: {canWrite: boolea
           </div>
           <div className="flex flex-wrap gap-5 text-sm"><label className="flex items-center gap-2"><input type="checkbox" checked={draft.on_complete} onChange={event => setDraft({...draft, on_complete: event.target.checked})} />任务完成时通知</label><label className="flex items-center gap-2"><input type="checkbox" checked={draft.on_input} onChange={event => setDraft({...draft, on_input: event.target.checked})} />需要输入时通知</label><label className="flex items-center gap-2"><input type="checkbox" checked={draft.enabled} onChange={event => setDraft({...draft, enabled: event.target.checked})} />启用此规则</label></div>
           <p className="text-xs leading-6" style={{color: 'var(--text-secondary)'}}>状态事件触发后立即检查；最终答复、需要处理的问题和错误直接通知，实际送达受渠道连接及重试影响。启用前的历史答复不会补发。任务结果以 Agent 原文为准。</p>
-          <div className="flex gap-3"><button disabled={!draft.project_id || !draft.recipient_id || (!draft.on_complete && !draft.on_input)} className={field} style={style}>{busy ? '保存中…' : '保存通知规则'}</button>{editing && <button type="button" className={field} style={style} onClick={() => {setDraft(empty); setEditing(undefined);}}>取消编辑</button>}</div>
+          <div className="flex gap-3"><button disabled={!draft.project_id || !draft.recipient_id || (!draft.on_complete && !draft.on_input)} className={field} style={style}>{busy ? '保存中…' : '保存通知规则'}</button>{editing && <button type="button" className={field} style={style} onClick={() => {setDraft(defaultDraft); setEditing(undefined);}}>取消编辑</button>}</div>
         </fieldset>
       </form>
     </>}

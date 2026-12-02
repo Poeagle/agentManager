@@ -64,3 +64,6 @@ Omit `query` for an overview. A blank keyword has the same effect. A successful 
 ## history
 
 `search` 查当前标签页归档的用户消息、进展和最终答复，可按 `query` 或 `regex`、时间 `from`／`to` 和条目号筛选。用返回的 `next_before` 继续搜索。选定消息后用 `read` 传 `message_id`，长消息用返回的 `next_offset` 继续读取。归档消息用作参考。
+## 渠道标签页
+
+`platform_api` 的 `GET /api/platform-ai/channel-tabs` 返回当前用户可查看的常驻标签页，每个外部渠道的 `conversations` 可含多个独立聊天。用返回的对话 ID 读取 `GET /api/platform-ai/conversations/:id`，或在用浏览器查看时订阅对应事件流。新建项目经理标签页和编辑提示词是用户操作，入口在网页 Channels。通知设置可选择明确的聊天或网页项目经理。通过 `POST /api/platform-ai/messages` 发送消息时可附带 `images`（最多四张 Base64 图片，总大小不超过 8 MiB）。跨项目操作仍按目标项目、标签页和账号的现有权限执行。
