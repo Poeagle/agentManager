@@ -7,7 +7,7 @@ describe('Agent API contract', () => {
     const keys = contract.endpoints.map((endpoint) => `${endpoint.method} ${endpoint.path}`);
 
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('3.98.0');
+    expect(contract.version).toBe('3.98.1');
     expect(contract.endpoints.find(endpoint => endpoint.method === 'POST' && endpoint.path === '/api/agent-docs/scheduled-tasks'))
       .toMatchObject({ request: { request_id: { required: true }, task: { type: 'object' } } });
     expect(contract.endpoints.find(endpoint => endpoint.path === '/api/agent-docs/knowledge')?.request).toHaveProperty('project_id');
@@ -33,10 +33,15 @@ describe('Agent API contract', () => {
       expect(contract.endpoints.find(endpoint=>endpoint.method==='POST'&&endpoint.path===path)?.description).toContain('child_cleanup_required');
     }
     expect(contract.endpoints.find(e=>e.path==='/api/agent-docs/messages')?.description).toContain('stored immediately');
-    expect(contract.endpoints.find(e=>e.path==='/api/agent-docs/messages')?.description).toContain('guard_action=brief');
+    const handoff = contract.endpoints.find(e=>e.path==='/api/agent-docs/messages');
+    expect(handoff?.keywords).toContain('轮后投递');
+    expect(handoff?.description).toContain('guard_action=brief');
+    expect(handoff?.description).toContain('an advisory send reminder allows either delivery mode');
+    expect(handoff?.description).toContain('An explicit automatic rule still applies before submission');
     expect(contract.endpoints.find(e=>e.path==='/api/agent-docs/inbox')?.description).toContain('internal blockers for the parent tab');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/input')?.description).toContain('child Agent tabs is rejected with 403');
     const sendDescription=contract.endpoints.find(e=>e.path==='/api/sessions/:id/input')?.description;
+    expect(sendDescription).toContain('Advisory context reminders are skipped while the Agent is running');
     expect(sendDescription).toContain('including at zero displayed quota');
     expect(sendDescription).toContain('Codex explicitly rejects submission because its subscription quota is exhausted');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/input-check')?.description).toContain('expected_native_id');
@@ -82,6 +87,8 @@ describe('Agent API contract', () => {
     expect(inputCheck).toMatchObject({
       method:'POST',description:expect.stringContaining('selected Provider identities'),response:{required_action:expect.any(String),cache_miss_estimate:expect.stringContaining('ordinary input rate'),token:expect.stringContaining('null')},
     });
+    expect(inputCheck?.keywords).toContain('缓存提醒');
+    expect(inputCheck?.description).toContain('advisory context reminders and their cost estimates are suppressed');
     for(const field of ['switch_account','target_account','account_remaining_percent'])expect(inputCheck?.response).not.toHaveProperty(field);
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/compact')?.request).toHaveProperty('expected_native_id');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/input')?.request).toHaveProperty('guard_token');

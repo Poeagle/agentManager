@@ -45,7 +45,9 @@ export async function inspectSendGuard(session:AgentSession,userId:string,payloa
  const idleMinutes=Number.isFinite(last)&&last<=now?(now-last)/60000:null;
  const provider=sessionProviderKey(session,adapter);
  const applicable=policy.enabled?policy.rules.filter(rule=>appliesToProvider(rule,provider)):[];
- const reminders=policy.reminder_enabled===false?[]:applicable.filter(rule=>rule.action==='remind');
+ // Input sent during a turn continues the active conversation.
+ const skipReminder=policy.reminder_enabled===false||runtime?.state==='running';
+ const reminders=skipReminder?[]:applicable.filter(rule=>rule.action==='remind');
  const automatic=applicable.filter((rule):rule is SendGuardRule&{action:SendGuardAction}=>rule.action!=='remind');
  const values={context_percent:percent,context_tokens:tokens,idle_minutes:runtime&&['running','waiting_for_input'].includes(runtime.state)?0:idleMinutes};
  const rule=automatic.find(rule=>evaluateSendGuard(rule.conditions,values)===true);

@@ -109,7 +109,7 @@ const agents = z.strictObject({
   reply_to: send.shape.reply_to.describe('For reply, use the original handoff message ID.'),
   intent: send.shape.intent.describe('Use task for dispatch and result or blocker for replies.'),
   text: send.shape.text.optional().describe('Message body for send or reply.'),
-  after_current_turn: send.shape.after_current_turn.describe('Queue send after the target’s active turn when supported.'),
+  after_current_turn: send.shape.after_current_turn.describe('Queue send after the target’s active turn when supported. Advisory context reminders allow queueing while the target is running. Automatic send rules still apply.'),
   retain_child_tab_ids: send.shape.retain_child_tab_ids.describe('Reviewed children to keep when create or task dispatch requests cleanup.'),
   message_id: tabId.optional().describe('For read_message, use the inbox ID. For continue_channel_notice, use message_id returned by channel_notices.'),
   native_id: stopChildTurn.shape.native_id.optional().describe('For stop, use the native conversation ID from the blocker.'),

@@ -1874,7 +1874,77 @@ it('switches a collaboration target after a definite quota rejection using the s
   expect(parseBriefContext(text.slice(headerEnd+1))).toMatchObject({input:'复核新版本',context:{turns:[{input:'核对旧版本'}]}});
 });
 
-it.each(['busy', 'unreadable', 'still-matches'])('bounds protected handoff when the target is %s', async situation => {
+it.each(['claude', 'codex'].flatMap(agent => [
+  [agent, true, 'remind', 'queued'],
+  [agent, false, 'remind', 'submitted'],
+  [agent, true, 'brief', 'rejected'],
+  [agent, false, 'brief', 'rejected'],
+] as const))('handles busy %s handoff (queue=%s, rule=%s) as %s', async (agent, after_current_turn, action, status) => {
+  const source = agent === 'codex' ? 'dev-one' : 'dev-two';
+  const target = agent === 'codex' ? 'dev-two' : 'dev-one';
+  const adapter = getAgent(agent);
+  getDb().prepare('INSERT INTO settings(key,value) VALUES(?,?)').run(SEND_GUARD_KEY, JSON.stringify({
+    enabled: true, rules: [{ action, conditions: { operator: 'and', conditions: [{ type: 'context_percent', value: 80 }] } }],
+  }));
+  vi.spyOn(adapter.telemetry, 'read').mockResolvedValue({
+    usage: { total: {}, last: { total_tokens: 85, input_tokens: 80, cached_input_tokens: 72 }, window: 100 }, observed_at: null,
+  });
+  vi.spyOn(adapter.runtime, 'read').mockResolvedValue({
+    source: 'fixture', session_id: native, state: 'running', observed_at: new Date().toISOString(),
+    last_activity_at: null, reason: '',
+  });
+  const replace = vi.spyOn(manager, 'newSessionConversation');
+  const submit = vi.spyOn(adapter.input, 'submit').mockResolvedValue(after_current_turn ? 'queued' : true);
+  const address = await app.listen({ host: '127.0.0.1', port: 0 });
+  const clients = mcpClients(address);
+  try {
+    const client = await clients.connect(source);
+    const call = async (args: Record<string, unknown>) =>
+      (await client.callTool({ name: 'agents', arguments: args })).structuredContent;
+    const request = { action: 'send', request_id: 'busy-handoff',
+      target_tab_ids: [target], text: '复验后回传结果', after_current_turn };
+    const result = await call(request);
+    const { results: [receipt] } = result?.result as { results: Array<{ message_id: string }> };
+    expect(receipt, JSON.stringify(receipt)).toMatchObject({ status, message_id: expect.any(String) });
+    expect(await call({ action: 'operation', request_id: request.request_id }))
+      .toMatchObject({ state: 'settled', result: { results: [receipt] } });
+    expect(await call(request)).toEqual(result);
+    expect(await call({ ...request, request_id: 'outside-owner', target_tab_ids: ['different-owner'] }))
+      .toMatchObject({ result: { results: [{ status: 'rejected' }] } });
+    expect(replace).not.toHaveBeenCalled();
+    expect(manager.getSession(target)?.native_session_id).toBe(native);
+    if (status === 'rejected') {
+      expect(submit).not.toHaveBeenCalled();
+    } else {
+      expect(receipt).not.toHaveProperty('guard_action');
+      expect(submit).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ nativeId: native }), expect.stringContaining('复验后回传结果'), receipt.message_id, [],
+        after_current_turn ? { afterCurrentTurn: true } : { immediate: true },
+      );
+    }
+  } finally { await clients.close(); }
+
+  const browser = createSession(owner);
+  const headers = { cookie: sessionCookieName() + '=' + browser };
+  const check = await app.inject({ method: 'POST', url: '/api/sessions/' + target + '/input-check',
+    headers, payload: { input: '从网页发送' } });
+  expect(check.statusCode).toBe(200);
+  expect(check.json()).toMatchObject({
+    context_percent: 85, needs_confirmation: action === 'brief',
+    required_action: action === 'brief' ? 'brief' : null, cache_miss_estimate: null,
+  });
+  const direct = await app.inject({ method: 'POST', url: '/api/sessions/' + target + '/input',
+    headers, payload: { input: '从网页发送', source: 'conversation', after_current_turn } });
+  if (status === 'rejected') {
+    expect(direct.statusCode).toBe(409);
+    expect(direct.json()).toMatchObject({ submission: 'rejected', send_guard: { required_action: 'brief' } });
+  } else {
+    expect(direct.statusCode).toBe(202);
+    expect(direct.json()).toMatchObject({ status });
+  }
+});
+
+it.each(['waiting_for_input', 'unknown', 'unreadable', 'still-matches'])('bounds protected handoff when the target is %s', async situation => {
   const target = 'dev-two', adapter = getAgent('codex'), freshId = 'guarded-fresh-id';
   getDb().prepare('INSERT INTO settings(key,value) VALUES(?,?)').run(SEND_GUARD_KEY, JSON.stringify({
     enabled: true, rules: [{ action: 'remind', conditions: { operator: 'and', conditions: [{ type: 'context_percent', value: 50 }] } }],
@@ -1883,7 +1953,7 @@ it.each(['busy', 'unreadable', 'still-matches'])('bounds protected handoff when 
     usage: { total: {}, last: {total_tokens: 80}, window: 100 }, observed_at: null,
   });
   vi.spyOn(adapter.runtime, 'read').mockResolvedValue({
-    source: 'fixture', session_id: native, state: situation === 'busy' ? 'running' : 'idle',
+    source: 'fixture', session_id: native, state: situation === 'waiting_for_input' || situation === 'unknown' ? situation : 'idle',
     observed_at: new Date().toISOString(), last_activity_at: null, reason: '',
   });
   const read = vi.spyOn(history, 'readConversation').mockResolvedValue({
