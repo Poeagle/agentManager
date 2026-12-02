@@ -12,8 +12,8 @@ import { getDb } from '../db/index.js';
  * logged-in user only ever reads/writes their own rows.
  */
 
-// Allowed key shapes: the top-level app doc, or one doc per project.
-const KEY_RE = /^(app|project:[A-Za-z0-9_-]+)$/;
+// Channel directories have separate keys so simultaneous additions do not replace one another.
+const KEY_RE = /^(app|project:[A-Za-z0-9_-]+|channel-directory:(platform|wecom|wechat|qq|webhook))$/;
 // Generous cap — the real payload is a few KB; this only guards against abuse.
 const MAX_VALUE_BYTES = 100_000;
 
@@ -43,6 +43,7 @@ export const userStateRoutes: FastifyPluginAsync = async (app) => {
       if (!KEY_RE.test(key)) return reply.code(400).send({ error: 'Invalid key' });
       const value = req.body?.value;
       if (value === undefined) return reply.code(400).send({ error: 'value is required' });
+      if (key.startsWith('channel-directory:') && value !== true) return reply.code(400).send({ error: 'Invalid directory value' });
       const json = JSON.stringify(value);
       if (json.length > MAX_VALUE_BYTES) return reply.code(413).send({ error: 'value too large' });
       getDb()

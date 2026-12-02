@@ -1,17 +1,58 @@
-import { useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Settings2 } from 'lucide-react';
-import { channelTabsKey, platformAiApi, type ChannelTab, type ChannelTabConversation } from '../lib/platform-ai';
+import { ChevronDown } from 'lucide-react';
+import { channelTabsKey, platformAiApi, type ChannelTab, type ChannelTabConversation, type ProjectNotificationSettings } from '../lib/platform-ai';
 import { ChannelConnections } from './ChannelConnections';
+import { channelAddLabel, type ChannelDirectory, type ChannelDirectoryId } from '../lib/channel-directories';
+import { Dialog } from './Dialog';
 
 const field = 'min-w-0 rounded-md border px-2 py-1.5 text-sm disabled:opacity-40';
 const style = {background: 'var(--bg-primary)', borderColor: 'var(--border)'};
 const muted = {color: 'var(--text-secondary)'};
 const notificationSettingsKey = ['platform-ai-project-notifications'] as const;
-const PLATFORM = 'platform';
 
-export function ChannelSettings({tab, tabs, chat, userId, canWriteTab, canManageConnections, onClose, onSaved}: {
+export function ChannelDirectoryDialog({directories, onClose, onSave}: {
+  directories: readonly ChannelDirectory[];
+  onClose: () => void;
+  onSave: (id: ChannelDirectoryId) => Promise<void>;
+}) {
+  const [selectedId, setSelectedId] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const selected = directories.find(directory => directory.id === selectedId);
+  async function save() {
+    if (!selected || busy) return;
+    setBusy(true);
+    setError('');
+    try { await onSave(selected.id); }
+    catch (failure) { setError(failure instanceof Error ? failure.message : '目录添加失败'); }
+    finally { setBusy(false); }
+  }
+  return <Dialog title="添加渠道目录" busy={busy} onClose={onClose}>
+    <form className="space-y-4" onSubmit={event => {event.preventDefault(); void save();}}>
+      <label className="flex flex-col gap-1.5 text-sm">渠道目录
+        <select className={field} style={style} value={selectedId} disabled={busy} required
+          onChange={event => setSelectedId(event.target.value)}>
+          <option value="">选择渠道目录</option>
+          {directories.map(directory => <option key={directory.id} value={directory.id}>{directory.name}</option>)}
+        </select>
+      </label>
+      {error && <p role="alert" className="text-sm text-red-500">{error}</p>}
+      <button className={primaryButton} disabled={busy || !selected}>{busy ? '正在添加…' : '添加目录'}</button>
+    </form>
+  </Dialog>;
+}
+
+const primaryButton = field + ' border-[var(--accent)] bg-[var(--accent)] font-medium text-white';
+const sections = [
+  {id:'profile', name:'基本设置'},
+  {id:'connection', name:'连接参数'},
+  {id:'access', name:'用户映射'},
+] as const;
+
+export function ChannelSettings({tab, directory, tabs, chat, userId, canWriteTab, canManageConnections, onClose, onSaved}: {
   tab?: ChannelTab;
+  directory?: ChannelDirectory;
   tabs: ChannelTab[];
   chat?: ChannelTabConversation;
   userId: string;
@@ -20,42 +61,43 @@ export function ChannelSettings({tab, tabs, chat, userId, canWriteTab, canManage
   onClose: () => void;
   onSaved: (id: string) => void;
 }) {
-  const [channelId, setChannelId] = useState(tab ? tab.channel_id ?? PLATFORM : '');
-  const [showConnections, setShowConnections] = useState(false);
-  const connections = canManageConnections && (!canWriteTab || showConnections);
-  const externalTabs = tabs.filter(item => item.channel_id);
-  const selectedTab = tab || externalTabs.find(item => item.channel_id === channelId);
-  const heading = connections ? '渠道连接' : tab ? '渠道设置' : '新建渠道标签页';
+  const [createdId, setCreatedId] = useState<string>();
+  const [section, setSection] = useState<(typeof sections)[number]['id']>(
+    tab ? (canWriteTab ? 'profile' : 'connection') : directory?.id === 'platform' ? 'profile' : 'connection',
+  );
+  const [busy, setBusy] = useState(false);
+  const channelId = tab?.channel_id ?? createdId;
+  const selectedTab = tab ?? tabs.find(item => item.channel_id === channelId);
+  const editableProfile = canWriteTab && (!!selectedTab || directory?.id === 'platform');
+  const editableConnection = canManageConnections && (!!channelId || !!directory?.kinds.length);
+  const available = sections.filter(item => item.id === 'profile' ? editableProfile : editableConnection && (item.id !== 'access' || !!channelId));
+  const current = available.find(item => item.id === section) ?? available[0];
+  const title = tab ? '渠道设置' : directory ? channelAddLabel(directory) : '渠道设置';
 
-  return <section aria-label={heading} className="h-full overflow-auto">
-    <div className="mx-auto w-full max-w-2xl px-4 py-5 sm:px-6">
-      <header className="mb-5 flex flex-wrap items-center gap-2">
-        <button type="button" aria-label={connections && canWriteTab ? '返回标签页设置' : '返回渠道工作区'}
-          className="rounded p-1.5 hover:bg-[var(--bg-tertiary)]" onClick={connections && canWriteTab ? () => setShowConnections(false) : onClose}>
-          <ArrowLeft size={16} aria-hidden="true" />
-        </button>
-        <h1 className="mr-auto text-base font-semibold">{heading}</h1>
-        {canManageConnections && !connections && <button type="button" className={field + ' flex items-center gap-1.5'}
-          style={style} onClick={() => setShowConnections(true)}><Settings2 size={14} aria-hidden="true" />管理渠道连接</button>}
-      </header>
-      {connections ? <ChannelConnections channelId={selectedTab?.channel_id} userId={userId} /> : <>
-        <label className="mb-4 flex flex-col gap-1.5 text-sm">绑定渠道
-          <select className={field} style={style} value={channelId} disabled={!!tab} onChange={event => setChannelId(event.target.value)}>
-            {!tab && <option value="">选择渠道</option>}
-            <option value={PLATFORM}>平台会话</option>
-            {externalTabs.map(item => <option key={item.id} value={item.channel_id!}>{item.channel_name || item.name}</option>)}
-          </select>
-        </label>
-        {channelId && <ChannelProfileForm key={channelId} tab={selectedTab} chat={chat} userId={userId} onSaved={onSaved} />}
-      </>}
-    </div>
-  </section>;
+  return <Dialog title={title} busy={busy} size="image" width={576} onClose={onClose}>
+    {available.length > 1 && <div role="group" aria-label="设置分区" className="mb-4 flex flex-wrap gap-1 border-b pb-2"
+      style={{borderColor:'var(--border)'}}>
+      {available.map(item => <button key={item.id} type="button" className="workspace-header-button"
+        aria-pressed={item.id === current?.id} disabled={busy}
+        style={item.id === current?.id ? {background:'var(--bg-tertiary)', color:'var(--text-primary)'} : muted}
+        onClick={() => setSection(item.id)}>{item.name}</button>)}
+    </div>}
+    {current?.id === 'profile' && <ChannelProfileForm tab={selectedTab} chat={chat} userId={userId}
+      busy={busy} onBusyChange={setBusy} onSaved={onSaved} />}
+    {current && current.id !== 'profile' && <ChannelConnections channelId={channelId} kinds={directory?.kinds ?? []}
+      section={current.id} userId={userId} canRevealStored={!!selectedTab} onCreated={id => {
+        setCreatedId(id);
+        setSection('access');
+      }} />}
+  </Dialog>;
 }
 
-function ChannelProfileForm({tab, chat, userId, onSaved}: {
+function ChannelProfileForm({tab, chat, userId, busy, onBusyChange, onSaved}: {
   tab?: ChannelTab;
   chat?: ChannelTabConversation;
   userId: string;
+  busy: boolean;
+  onBusyChange: (busy: boolean) => void;
   onSaved: (id: string) => void;
 }) {
   const client = useQueryClient();
@@ -64,7 +106,6 @@ function ChannelProfileForm({tab, chat, userId, onSaved}: {
   const [prompt, setPrompt] = useState(tab?.prompt ?? '');
   const [recipientSelection, setRecipientSelection] = useState<string>();
   const [projectSelection, setProjectSelection] = useState<Set<string>>();
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const channelId = tab?.channel_id ?? null;
   const candidates = settings.data?.recipients.filter(item => channelId
@@ -82,10 +123,11 @@ function ChannelProfileForm({tab, chat, userId, onSaved}: {
     ?? recipients[0];
   const savedRules = recipient ? rulesFor(recipient.id) : [];
   const selected = projectSelection ?? new Set(savedRules.map(rule => rule.project_id));
+  const pausedProjects = new Set(savedRules.filter(rule => !rule.enabled).map(rule => rule.project_id));
   const canSelectProjects = !settings.isPending && !settings.isError && (!channelId || !!recipient);
 
   async function save() {
-    setBusy(true);
+    onBusyChange(true);
     setError('');
     try {
       const {id} = await platformAiApi.saveChannelTab({
@@ -102,11 +144,12 @@ function ChannelProfileForm({tab, chat, userId, onSaved}: {
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : '保存失败');
     } finally {
-      setBusy(false);
+      onBusyChange(false);
     }
   }
 
   return <form className="space-y-4" onSubmit={event => {event.preventDefault(); if (!busy) void save();}}>
+    {tab?.channel_name && <p className="text-xs" style={muted}>绑定渠道 · {tab.channel_name}</p>}
     <label className="flex flex-col gap-1.5 text-sm">显示名称
       <input className={field} style={style} value={name} onChange={event => setName(event.target.value)} maxLength={100} required disabled={busy} />
     </label>
@@ -118,24 +161,13 @@ function ChannelProfileForm({tab, chat, userId, onSaved}: {
         {recipients.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
       </select>
     </label>}
-    <fieldset disabled={busy || !canSelectProjects}>
-      <legend className="mb-2 text-sm font-medium">绑定项目</legend>
+    <fieldset disabled={busy}>
+      <legend className="mb-1.5 text-sm font-medium" id="channel-projects-label">绑定项目</legend>
       {settings.isPending && <p role="status" className="text-sm" style={muted}>正在读取项目…</p>}
       {settings.error && <p role="alert" className="text-sm text-red-500">{settings.error.message} <button type="button" className="underline" onClick={() => void settings.refetch()}>重试</button></p>}
       {!settings.isPending && !settings.isError && !canSelectProjects && <p className="text-sm" style={muted}>此渠道暂无可用的接收会话。</p>}
-      {canSelectProjects && !settings.data?.projects.length && <p className="text-sm" style={muted}>暂无可绑定的项目。</p>}
-      {canSelectProjects && !!settings.data?.projects.length && <div className="grid max-h-64 gap-1 overflow-y-auto rounded-md border p-1 sm:grid-cols-2" style={style}>
-        {settings.data.projects.map(project => <label className="flex min-w-0 items-center gap-2 rounded px-2 py-1.5 text-sm hover:bg-[var(--bg-tertiary)]" key={project.id}>
-          <input type="checkbox" className="shrink-0" checked={selected.has(project.id)} onChange={event => {
-            const next = new Set(selected);
-            if (event.target.checked) next.add(project.id);
-            else next.delete(project.id);
-            setProjectSelection(next);
-          }} />
-          <span className="truncate" title={project.name}>{project.name}</span>
-          {savedRules.some(rule => rule.project_id === project.id && !rule.enabled) && <small className="shrink-0" style={muted}>已暂停</small>}
-        </label>)}
-      </div>}
+      {canSelectProjects && <ChannelProjectPicker key={recipient?.id} projects={settings.data?.projects ?? []}
+        selected={selected} paused={pausedProjects} onChange={setProjectSelection} />}
     </fieldset>
     <details>
       <summary className="cursor-pointer text-sm">独立提示词</summary>
@@ -143,7 +175,60 @@ function ChannelProfileForm({tab, chat, userId, onSaved}: {
         onChange={event => setPrompt(event.target.value)} maxLength={8000} disabled={busy} />
     </details>
     {error && <p role="alert" className="text-sm text-red-500">{error}</p>}
-    <button className={field + ' font-medium'} style={{background: 'var(--accent)', borderColor: 'var(--accent)', color: 'white'}}
+    <button className={primaryButton}
       disabled={busy || !name.trim()}>{busy ? '保存中…' : '保存设置'}</button>
   </form>;
+}
+
+function ChannelProjectPicker({projects, selected, paused, onChange}: {
+  projects: ProjectNotificationSettings['projects'];
+  selected: Set<string>;
+  paused: Set<string>;
+  onChange: (value: Set<string>) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const picker = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const id = useId();
+  const checked = projects.filter(project => selected.has(project.id));
+  const names = checked.map(project => project.name);
+  useEffect(() => {
+    if (!open) return;
+    const closeOutside = (event: MouseEvent) => {
+      if (!picker.current?.contains(event.target as Node)) setOpen(false);
+    };
+    // Close after the outside click so a button below the list receives its action.
+    document.addEventListener('click', closeOutside);
+    return () => document.removeEventListener('click', closeOutside);
+  }, [open]);
+  return <div ref={picker} onKeyDown={event => {
+    if (event.key === 'Escape' && open) {
+      event.stopPropagation();
+      setOpen(false);
+      trigger.current?.focus();
+    }
+  }}>
+    <button type="button" ref={trigger} className={field + ' flex w-full items-center gap-2 text-left'}
+      style={style} aria-labelledby="channel-projects-label" aria-describedby={id + '-selection'}
+      aria-expanded={open} aria-controls={id} disabled={!projects.length} onClick={() => setOpen(value => !value)}>
+      <span className="min-w-0 flex-1 truncate" id={id + '-selection'} title={names.join('、')}>
+        {names.length ? names.join('、') : projects.length ? '选择项目，可多选' : '暂无可绑定的项目'}
+      </span>
+      {names.length > 1 && <span className="shrink-0 text-xs" style={muted}>{names.length} 个</span>}
+      <ChevronDown size={14} aria-hidden="true" className={open ? 'shrink-0 rotate-180' : 'shrink-0'} />
+    </button>
+    <div id={id} hidden={!open} className="mt-1 max-h-44 overflow-y-auto rounded-md border p-1" style={style}>
+      {open && projects.map(project => <label key={project.id}
+        className="flex min-w-0 items-center gap-2 rounded px-2 py-1.5 text-sm hover:bg-[var(--bg-tertiary)]">
+        <input type="checkbox" className="shrink-0" checked={selected.has(project.id)} onChange={event => {
+          const next = new Set(selected);
+          if (event.target.checked) next.add(project.id);
+          else next.delete(project.id);
+          onChange(next);
+        }} />
+        <span className="truncate" title={project.name}>{project.name}</span>
+        {paused.has(project.id) && <small className="shrink-0" style={muted}>已暂停</small>}
+      </label>)}
+    </div>
+  </div>;
 }

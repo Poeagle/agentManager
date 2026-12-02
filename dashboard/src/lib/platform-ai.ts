@@ -33,7 +33,7 @@ export interface AiConversation { id: string; title: string; channel_id: string 
 export interface AiAttachment {id: string; status: string; mime: string; bytes: number; error: string | null}
 export interface ChannelTabConversation {id: string; session_id?: string | null; title: string; updated_at: string; address: string; kind: 'web' | 'single' | 'chat' | 'notification'; can_send: boolean}
 export const channelTabsKey = ['platform-ai-channel-tabs'] as const;
-export interface ChannelTab {preferred_account: string | null; id: string; name: string; channel_id: string | null; channel_name?: string; enabled: boolean; prompt: string; conversations: ChannelTabConversation[]}
+export interface ChannelTab {preferred_account: string | null; id: string; name: string; channel_id: string | null; channel_name?: string; kind: ChannelKind | null; enabled: boolean; prompt: string; conversations: ChannelTabConversation[]}
 export interface AiMessage { id: string; native_client_id?: string | null; role: 'user' | 'assistant' | 'notice'; content: string; status: string; error: string | null; created_at: string; progress?: string; partial_content?: string; attachments?: AiAttachment[]; report?: {status: string; error: string | null; content: string | null; delivered_content?: string | null} }
 export interface WorkAgent { cli_type: string; label: string; status: 'available' | 'unavailable' | 'unknown'; reason: string }
 export interface AiTask { id: string; conversation_id: string; session_id: string; project_id: string | null; requirement: string; status: string; summary: string; evidence: string; updated_at: string }
@@ -43,7 +43,7 @@ const json = (method: string, value: unknown) => ({ method, body: JSON.stringify
 const base = '/platform-ai';
 export const platformAiApi = {
   status: () => fetchJSON<{enabled: boolean}>(`${base}/status`),
-  projectNotifications: () => fetchJSON<ProjectNotificationSettings>(`${base}/project-notifications`),
+  projectNotifications: () => fetchJSON<ProjectNotificationSettings>(`${base}/project-notifications?scope=owned`),
   agents: () => fetchJSON<{agents: WorkAgent[]}>(`${base}/agents`),
   config: () => fetchJSON<{config: PlatformAiConfig}>(`${base}/config`),
   saveConfig: (value: Partial<PlatformAiConfig> & {api_key?: string; clear_api_key?: boolean}) => fetchJSON<{config: PlatformAiConfig}>(`${base}/config`, json('PUT', value)),
@@ -62,8 +62,9 @@ export const platformAiApi = {
   tasks: () => fetchJSON<{tasks: AiTask[]}>(`${base}/tasks`),
   stopTracking: (id: string) => fetchJSON<{ok: boolean}>(`${base}/tasks/${encodeURIComponent(id)}/stop-tracking`, json('POST', {})),
   deliveries: () => fetchJSON<{deliveries: AiDelivery[]}>(`${base}/deliveries`),
-  channels: () => fetchJSON<{channels: AiChannel[]; bindings: AiBinding[]; senders?: AiSender[]; notification_targets?: AiNotificationTarget[]}>(`${base}/channels`),
-  saveChannel: (value: ChannelInput, id?: string) => fetchJSON<{channel: AiChannel}>(`${base}/channels${id ? '/' + encodeURIComponent(id) : ''}`, json(id ? 'PUT' : 'POST', value)),
+  channels: (channelId: string) => fetchJSON<{channels: AiChannel[]; bindings: AiBinding[]; senders?: AiSender[]; notification_targets?: AiNotificationTarget[]}>(`${base}/channels?channel_id=${encodeURIComponent(channelId)}`),
+  revealBotSecret: (id: string) => fetchJSON<{bot_secret: string}>(`${base}/channels/${encodeURIComponent(id)}/bot-secret`, {method: 'POST', cache: 'no-store'}),
+  saveChannel: (value: ChannelInput, id?: string) => fetchJSON<{channel: AiChannel}>(`${base}/channels${id ? '/' + encodeURIComponent(id) : '?create_tab=true'}`, json(id ? 'PUT' : 'POST', value)),
   testChannel: (id: string) => fetchJSON<{ok: boolean; message: string}>(`${base}/channels/${encodeURIComponent(id)}/test`, json('POST', {})),
   reconnectChannel: (id: string) => fetchJSON<{ok: boolean}>(`${base}/channels/${encodeURIComponent(id)}/reconnect`, json('POST', {})),
   deleteChannel: (id: string) => fetchJSON<{ok: boolean}>(`${base}/channels/${encodeURIComponent(id)}`, {method: 'DELETE'}),

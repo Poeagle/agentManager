@@ -2,7 +2,7 @@ import { rankedChannelCodexAccounts } from '../agents/codex/account-status.js';
 import { nanoid } from 'nanoid';
 import { z } from 'zod';
 import { getDb } from '../../db/index.js';
-import { ChannelError } from './channels.js';
+import { ChannelError, type Channel } from './channels.js';
 import type { Conversation } from './store.js';
 
 interface TabProfile {
@@ -28,10 +28,11 @@ function visibleChannels(userId: string) {
   return getDb().prepare(`
     SELECT ch.id, ch.name, ch.kind, ch.enabled
     FROM platform_ai_channels ch
-    WHERE EXISTS (SELECT 1 FROM platform_ai_bindings b WHERE b.channel_id=ch.id AND b.user_id=?)
+    WHERE ch.owner_id=?
+       OR EXISTS (SELECT 1 FROM platform_ai_bindings b WHERE b.channel_id=ch.id AND b.user_id=?)
        OR EXISTS (SELECT 1 FROM platform_ai_notification_targets n WHERE n.channel_id=ch.id AND n.user_id=?)
     ORDER BY ch.name, ch.id
-  `).all(userId, userId) as Array<{id: string; name: string; kind: string; enabled: number}>;
+  `).all(userId, userId, userId) as Array<Pick<Channel, 'id' | 'name' | 'kind' | 'enabled'>>;
 }
 
 export function channelConversationForSession(sessionId: string): Conversation | undefined {
@@ -80,7 +81,7 @@ export function channelTabs(userId: string) {
       ORDER BY c.updated_at DESC
     `).all(userId, channel.id) as Array<{id: string; title: string; updated_at: string; session_id: string | null}> : [];
     const profile = byChannel.get(channel.id);
-    return {id: channelTabId(channel.id), name: profile?.name || channel.name, channel_id: channel.id, channel_name: channel.name,
+    return {id: channelTabId(channel.id), name: profile?.name || channel.name, channel_id: channel.id, channel_name: channel.name, kind: channel.kind,
       enabled: !!channel.enabled, prompt: profile?.prompt || '',
       conversations: [
         ...conversations.map(({id, title, updated_at, external_chat_id, external_user_id, session_id}) => ({
@@ -91,7 +92,7 @@ export function channelTabs(userId: string) {
   });
   const sessionFor = db.prepare('SELECT session_id FROM platform_ai_conversations WHERE id=?');
   const local = profiles.filter(profile => !profile.channel_id && profile.conversation_id).map(profile => ({
-    id: profile.id, name: profile.name, channel_id: null, enabled: true, prompt: profile.prompt,
+    id: profile.id, name: profile.name, channel_id: null, kind: null, enabled: true, prompt: profile.prompt,
     conversations: [{id: profile.conversation_id!, session_id: (sessionFor.get(profile.conversation_id) as {session_id:string|null}|undefined)?.session_id ?? null, title: profile.name, updated_at: '', address: '', kind: 'web', can_send: true}],
   }));
   const preferred = rankedChannelCodexAccounts(userId)[0];

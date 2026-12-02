@@ -63,14 +63,18 @@ export function notificationRecipients(userId: string): NotificationRecipient[] 
   ];
 }
 
-export function projectNotificationSettings(userId: string) {
+export function projectNotificationSettings(userId: string, scope: 'accessible' | 'owned' = 'accessible') {
   const allowed = userProjectIds(userId);
-  const projects = (getDb().prepare('SELECT id,name FROM projects ORDER BY name,id').all() as Array<{id: string; name: string}>)
+  const db = getDb();
+  const projects = ((scope === 'owned'
+    ? db.prepare('SELECT id,name FROM projects WHERE owner_id=? ORDER BY name,id').all(userId)
+    : db.prepare('SELECT id,name FROM projects ORDER BY name,id').all()) as Array<{id: string; name: string}>)
     .filter(project => allowed.has(project.id));
-  const rules = (getDb().prepare(`SELECT r.*,
+  const projectIds = new Set(projects.map(project => project.id));
+  const rules = (db.prepare(`SELECT r.*,
     (SELECT w.error FROM platform_ai_project_notification_watches w WHERE w.rule_id=r.id AND w.error IS NOT NULL LIMIT 1) AS error
     FROM platform_ai_project_notifications r WHERE r.user_id=? ORDER BY r.rowid`).all(userId) as ProjectNotificationRule[])
-    .filter(rule => allowed.has(rule.project_id));
+    .filter(rule => projectIds.has(rule.project_id));
   return {projects, recipients: notificationRecipients(userId), rules};
 }
 
@@ -131,7 +135,7 @@ export function saveProjectNotification(userId: string, value: unknown, id?: str
 export function replaceChannelProjects(userId: string, tabId: string, recipientId: string | undefined, projectIds: string[]): void {
   const channelId = tabId.startsWith('channel:') ? tabId.slice('channel:'.length) : '';
   const id = channelId ? recipientId : `manager:${tabId}`;
-  const {projects, recipients, rules} = projectNotificationSettings(userId);
+  const {projects, recipients, rules} = projectNotificationSettings(userId, 'owned');
   const recipient = recipients.find(item => item.id === id && item.channel_id === channelId);
   if (!recipient) throw new ChannelError('请选择此渠道下已授权的接收会话', 404);
   const allowedProjects = new Set(projects.map(project => project.id));

@@ -14,23 +14,15 @@ const field = 'min-w-0 rounded-md border px-2 py-1.5 text-sm disabled:opacity-40
 const style = {background: 'var(--bg-primary)', borderColor: 'var(--border)'};
 
 export function ChannelWorkspace({tab, selected, canWrite, onEdit, userId}: {
-  tab: ChannelTab; selected?: ChannelTabConversation; canWrite: boolean; onEdit: () => void; userId: string;
+  tab: ChannelTab; selected?: ChannelTabConversation; canWrite: boolean; onEdit?: () => void; userId: string;
 }) {
   const [controlsHost,setControlsHost] = useState<HTMLDivElement|null>(null);
-  const chatName = tab.channel_id && (selected?.title || selected?.address);
-  const heading = chatName ? `${tab.name} / ${chatName}` : tab.name;
-
-
   return <section className="flex h-full min-h-0 min-w-0 flex-col" aria-label={tab.name + ' 渠道工作区'}>
-    <header className="flex shrink-0 flex-wrap items-center gap-2 border-b px-3 py-2" style={{borderColor:'var(--border)'}}>
-      <h1 className="min-w-0 truncate text-sm font-medium" title={heading}>{heading}</h1>
-      <span className="text-xs" style={{color:'var(--text-secondary)'}}>{!tab.enabled ? '渠道已停用' : tab.preferred_account ? `Luna Max Fast · 优先 ${tab.preferred_account}` : '使用 Codex Engine 默认模型'}</span>
-      <div className="ml-auto flex gap-1">
-        <div ref={setControlsHost} />
-        {canWrite && <button type="button" className={field + ' flex items-center gap-1.5'} style={style} onClick={onEdit}>
-          <Settings2 size={14} aria-hidden="true" />渠道设置
-        </button>}
-      </div>
+    <header className="flex shrink-0 flex-wrap items-center gap-2 border-b px-2 py-1" style={{borderColor:'var(--border)'}}>
+      {onEdit && <button type="button" className="workspace-header-button border" style={style} onClick={onEdit}>
+        <Settings2 size={14} aria-hidden="true" />渠道设置
+      </button>}
+      <div ref={setControlsHost} className="ml-auto" />
     </header>
     <div className="min-h-0 flex-1 overflow-hidden">
       {selected ? <ChannelSession key={selected.id} chat={selected} userId={userId} controlsHost={controlsHost} canWrite={canWrite && selected.can_send && tab.enabled} />

@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
+import { Eye, EyeOff } from 'lucide-react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type AuthUser } from '../lib/api';
 import { channelTabsKey, platformAiApi, type AiChannel, type ChannelInput, type ChannelKind } from '../lib/platform-ai';
@@ -16,38 +17,141 @@ const channelFields: Record<ChannelKind, {name: string; config: Array<[string, s
   webhook: {name: '通用 Webhook / 外部网关', config: [['outbound_url', '回复接收地址']], secrets: [['signing_secret', 'HMAC 签名密钥（至少 32 字符）']], hint: '用于自有渠道适配器或外部消息网关；收发消息均使用时间戳和 HMAC 签名。'},
 };
 
-function ChannelForm({channel, onSaved}: {channel?: AiChannel; onSaved: (id: string) => Promise<void>}) {
-  const [value, setValue] = useState<ChannelInput>({name: channel?.name || '', kind: channel?.kind || 'wecom_bot', enabled: !!channel?.enabled, config: channel?.config || {}, secrets: {}});
+function BotSecretField({channel, value, onChange, canReveal}: {
+  channel?: AiChannel;
+  value: string;
+  onChange: (value: string) => void;
+  canReveal: boolean;
+}) {
+  const [shown, setShown] = useState(false);
+  const [stored, setStored] = useState('');
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const inputId = useId();
+  const configured = !!channel?.secret_fields_configured.includes('bot_secret');
+  const canToggle = shown || Boolean(value) || (configured && canReveal);
+  const toggleLabel = loading ? '正在读取 Bot Secret' : shown ? '隐藏 Bot Secret' : '显示 Bot Secret';
+  async function toggle() {
+    setError('');
+    if (shown) {
+      setShown(false);
+      setStored('');
+      return;
+    }
+    if (value || !configured || !canReveal || !channel) {
+      setShown(true);
+      return;
+    }
+    setLoading(true);
+    try {
+      const result = await platformAiApi.revealBotSecret(channel.id);
+      setStored(result.bot_secret);
+      setShown(true);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Bot Secret 读取失败');
+    } finally {
+      setLoading(false);
+    }
+  }
+  return <div className="min-w-0">
+    <label htmlFor={inputId} className="text-sm">Bot Secret</label>
+    <div className="relative mt-2">
+      <input id={inputId} type={shown ? 'text' : 'password'} autoComplete="new-password" spellCheck={false}
+        className={fieldClass + (canToggle ? ' pr-9' : '')} style={fieldStyle}
+        value={value || stored} placeholder={configured ? '已配置，留空保留' : '输入 Bot Secret'}
+        onChange={event => {setStored(''); onChange(event.target.value);}} />
+      {canToggle && <button type="button" className="absolute inset-y-0 right-1 grid w-8 place-items-center rounded"
+        style={muted} title={toggleLabel} aria-label={toggleLabel} aria-pressed={shown} disabled={loading}
+        onClick={() => void toggle()}>
+        {shown ? <EyeOff size={15} aria-hidden="true" /> : <Eye size={15} aria-hidden="true" />}
+      </button>}
+    </div>
+    {error && <p role="alert" className="mt-1 text-xs text-red-500">{error}</p>}
+  </div>;
+}
+
+function ChannelForm({channel, kinds, canRevealStored, onSaved}: {
+  channel?: AiChannel;
+  kinds: readonly ChannelKind[];
+  canRevealStored: boolean;
+  onSaved: (id: string) => Promise<void>;
+}) {
+  const [value, setValue] = useState<ChannelInput>({name: channel?.name ?? '', kind: channel?.kind ?? kinds[0],
+    enabled: !!channel?.enabled, config: channel?.config ?? {}, secrets: {}});
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const fields = channelFields[value.kind];
   async function save() {
-    setBusy(true); setError('');
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    setNotice('');
     try {
       const saved = await platformAiApi.saveChannel(value, channel?.id);
       await onSaved(saved.channel.id);
       setValue(current => ({...current, secrets: {}}));
+      setNotice('连接参数已保存');
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : '保存失败');
+    } finally {
+      setBusy(false);
     }
-    catch (failure) {setError(failure instanceof Error ? failure.message : '保存失败');}
-    finally {setBusy(false);}
   }
-  return <form aria-label="渠道配置" className="space-y-4 rounded-lg border p-4" style={{borderColor: 'var(--border)'}} onSubmit={event => {event.preventDefault(); void save();}}>
-    <fieldset disabled={busy} className="space-y-4">
-      <div className="grid gap-4 sm:grid-cols-2"><label className="text-sm">渠道名称<input required className={fieldClass + ' mt-2'} style={fieldStyle} value={value.name} onChange={event => setValue({...value, name: event.target.value})} /></label><label className="text-sm">渠道类型<select aria-label="渠道类型" disabled={!!channel} className={fieldClass + ' mt-2'} style={fieldStyle} value={value.kind} onChange={event => setValue({...value, kind: event.target.value as ChannelKind, config: {}, secrets: {}})}>{Object.entries(channelFields).map(([kind, info]) => <option key={kind} value={kind}>{info.name}</option>)}</select></label></div>
-      <p className="text-xs leading-6" style={muted}>{fields.hint}</p>
-      <div className="grid gap-4 sm:grid-cols-2">{fields.config.map(([key, label]) => <label key={key} className="text-sm">{label}<input required={value.enabled} className={fieldClass + ' mt-2'} style={fieldStyle} value={value.config[key] || ''} onChange={event => setValue({...value, config: {...value.config, [key]: event.target.value}})} /></label>)}{fields.secrets.map(([key, label]) => <label key={key} className="text-sm">{label}<input type="password" autoComplete="new-password" className={fieldClass + ' mt-2'} style={fieldStyle} value={value.secrets[key] || ''} placeholder={channel?.secret_fields_configured.includes(key) ? '已配置，留空保留' : '输入凭据'} onChange={event => setValue({...value, secrets: {...value.secrets, [key]: event.target.value}})} /></label>)}</div>
-      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={value.enabled} onChange={event => setValue({...value, enabled: event.target.checked})} />启用此渠道</label>
-      {error && <p role="alert" className="text-sm text-red-400">{error}</p>}<div className="flex gap-2"><button className={buttonClass} style={fieldStyle}>{busy ? '保存中…' : '保存渠道'}</button></div>
+  return <form aria-label="渠道配置" onSubmit={event => {event.preventDefault(); void save();}}>
+    <fieldset disabled={busy} className="min-w-0 space-y-4">
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label className="min-w-0 text-sm">渠道名称
+          <input required maxLength={100} className={fieldClass + ' mt-2'} style={fieldStyle} value={value.name}
+            onChange={event => setValue({...value, name: event.target.value})} />
+        </label>
+        <label className="min-w-0 text-sm">渠道类型
+          <select aria-label="渠道类型" disabled={!!channel || kinds.length === 1} className={fieldClass + ' mt-2'} style={fieldStyle} value={value.kind}
+            onChange={event => setValue({...value, kind: event.target.value as ChannelKind, config: {}, secrets: {}})}>
+            {(channel ? [channel.kind] : kinds).map(kind => <option key={kind} value={kind}>{channelFields[kind].name}</option>)}
+          </select>
+        </label>
+      </div>
+      <p className="text-xs leading-5" style={muted}>{fields.hint}</p>
+      <div className="grid gap-3 sm:grid-cols-2">
+        {fields.config.map(([key, label]) => <label key={key} className="min-w-0 text-sm">{label}
+          <input required={value.enabled} className={fieldClass + ' mt-2'} style={fieldStyle} value={value.config[key] || ''}
+            onChange={event => setValue({...value, config: {...value.config, [key]: event.target.value}})} />
+        </label>)}
+        {fields.secrets.map(([key, label]) => key === 'bot_secret'
+          ? <BotSecretField key={key} channel={channel} value={value.secrets[key] ?? ''} canReveal={canRevealStored}
+            onChange={secret => setValue({...value, secrets: {...value.secrets, [key]: secret}})} />
+          : <label key={key} className="min-w-0 text-sm">{label}
+            <input type="password" autoComplete="new-password" className={fieldClass + ' mt-2'} style={fieldStyle}
+              value={value.secrets[key] || ''} placeholder={channel?.secret_fields_configured.includes(key) ? '已配置，留空保留' : '输入凭据'}
+              onChange={event => setValue({...value, secrets: {...value.secrets, [key]: event.target.value}})} />
+          </label>)}
+      </div>
+      <label className="flex items-center gap-2 text-sm">
+        <input type="checkbox" checked={value.enabled} onChange={event => setValue({...value, enabled: event.target.checked})} />启用此渠道
+      </label>
+      {error && <p role="alert" className="text-sm text-red-500">{error}</p>}
+      <div className="flex flex-wrap items-center gap-2">
+        <button className={buttonClass} style={fieldStyle}>{busy ? '保存中…' : '保存渠道'}</button>
+        {notice && <p role="status" className="text-sm" style={{color:'var(--success)'}}>{notice}</p>}
+      </div>
     </fieldset>
   </form>;
 }
 
-export function ChannelConnections({channelId, userId}: {channelId?: string | null; userId: string}) {
+export function ChannelConnections({channelId, kinds, section, userId, canRevealStored, onCreated}: {
+  channelId?: string | null;
+  kinds: readonly ChannelKind[];
+  section: 'connection' | 'access';
+  userId: string;
+  canRevealStored: boolean;
+  onCreated: (id: string) => void;
+}) {
   const client = useQueryClient();
-  const query = useQuery({queryKey: ['platform-ai-channels', userId], queryFn: platformAiApi.channels, refetchInterval: 5000});
-  const users = useQuery({queryKey: ['users'], queryFn: api.users.list});
-  const [selectedId, setSelectedId] = useState(channelId ?? '');
-  const channel = query.data?.channels.find(item => item.id === selectedId);
+  const query = useQuery({queryKey: ['platform-ai-channels', userId, channelId], queryFn: () => platformAiApi.channels(channelId!),
+    enabled: !!channelId, refetchInterval: 5000});
+  const users = useQuery({queryKey: ['users'], queryFn: api.users.list, enabled: section === 'access'});
+  const channel = query.data?.channels.find(item => item.id === channelId);
   async function refresh() {
     await Promise.all([
       client.invalidateQueries({queryKey: ['platform-ai-channels', userId]}),
@@ -55,29 +159,25 @@ export function ChannelConnections({channelId, userId}: {channelId?: string | nu
       client.invalidateQueries({queryKey: channelTabsKey}),
     ]);
   }
+  if (channelId && query.isPending) return <p role="status" className="text-sm">正在加载渠道…</p>;
+  if (channelId && (query.error || !channel)) return <p role="alert" className="text-sm text-red-500">
+    {query.error?.message || '渠道不存在'} <button type="button" className="underline" onClick={() => void query.refetch()}>重试</button>
+  </p>;
   return <div className="space-y-4">
-    <label className="block text-sm">渠道连接
-      <select className={fieldClass + ' mt-2'} style={fieldStyle} value={selectedId} onChange={event => setSelectedId(event.target.value)}>
-        <option value="">新建连接</option>
-        {query.data?.channels.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-      </select>
-    </label>
-    {query.isPending && <p role="status" className="text-sm">正在加载渠道连接…</p>}
-    {query.error && <p role="alert" className="text-sm text-red-500">{query.error.message} <button type="button" className="underline" onClick={() => void query.refetch()}>重试</button></p>}
-    {query.data && <>
-      <ChannelForm key={`form:${selectedId}`} channel={channel} onSaved={async savedId => {
+    {section === 'connection' && <ChannelForm key={channelId ?? 'new'} channel={channel} kinds={kinds}
+      canRevealStored={canRevealStored} onSaved={async savedId => {
         await refresh();
-        setSelectedId(savedId);
-      }} />
-      {channel && <ChannelAccess key={`access:${channel.id}`} channel={channel} userId={userId} data={query.data}
-        users={users.data?.users ?? []} usersError={users.error?.message} refresh={refresh} />}
-    </>}
+        if (!channelId) onCreated(savedId);
+      }} />}
+    {channel && query.data && <ChannelAccess key={channel.id + section} channel={channel} userId={userId} data={query.data}
+      section={section} users={users.data?.users ?? []} usersError={users.error?.message} refresh={refresh} />}
   </div>;
 }
 
-function ChannelAccess({channel, userId, data, users, usersError, refresh}: {
+function ChannelAccess({channel, userId, section, data, users, usersError, refresh}: {
   channel: AiChannel;
   userId: string;
+  section: 'connection' | 'access';
   data: Awaited<ReturnType<typeof platformAiApi.channels>>;
   users: AuthUser[];
   usersError?: string;
@@ -105,7 +205,7 @@ function ChannelAccess({channel, userId, data, users, usersError, refresh}: {
     }
   }
 
-  return <section aria-label="渠道访问" className="space-y-3 border-t pt-4" style={{borderColor: 'var(--border)'}}>
+  if (section === 'connection') return <section aria-label="渠道连接状态" className="space-y-3 border-t pt-4" style={{borderColor: 'var(--border)'}}>
     <div className="flex flex-wrap items-center gap-2 text-sm">
       {channel.connection && <span style={muted}>连接状态：{channel.connection.message}</span>}
       <button type="button" disabled={busy || !channel.enabled} className={buttonClass} style={fieldStyle} onClick={() => {
@@ -119,6 +219,11 @@ function ChannelAccess({channel, userId, data, users, usersError, refresh}: {
         onClick={() => void action(() => platformAiApi.reconnectChannel(channel.id), '已开始重新连接')}>重新连接</button>}
     </div>
     {channel.callback_path && <p className="break-all text-xs" style={muted}>{channel.callback_path}</p>}
+    {error && <p role="alert" className="text-sm text-red-500">{error}</p>}
+    {notice && <p role="status" className="text-sm">{notice}</p>}
+  </section>;
+
+  return <section aria-label="渠道访问" className="space-y-3">
     <h2 className="text-sm font-medium">{group ? '群通知订阅' : '外部用户映射'}</h2>
     {usersError && <p role="alert" className="text-sm text-red-500">{usersError}</p>}
     <form className="flex flex-wrap items-end gap-2" onSubmit={event => {

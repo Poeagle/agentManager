@@ -3,10 +3,10 @@ import type { FastifyPluginAsync } from 'fastify';
 import { nanoid } from 'nanoid';
 import { z, ZodError } from 'zod';
 import { getDb } from '../db/index.js';
-import { findUserById, requestSessionUser, sessionAccessChanged } from '../auth.js';
+import { findUserById, managedTabTransport, requestSessionUser, sessionAccessChanged } from '../auth.js';
 import { effectivePermissions, requirePermission, userHasPermission } from '../services/rbac.js';
 import { readAiConfig, safeAiConfig, updateAiConfig, publicFailure } from '../services/platform-ai/config.js';
-import { ChannelError, decodeCallback, getChannel, listChannels, saveChannel, testChannelConnection } from '../services/platform-ai/channels.js';
+import { ChannelError, decodeCallback, getChannel, listChannels, safeChannel, saveChannel, testChannelConnection } from '../services/platform-ai/channels.js';
 import { acceptChannelMessage } from '../services/platform-ai/ingress.js';
 import { WecomBotManager } from '../services/platform-ai/wecom-bot.js';
 import { channelsChanged } from '../services/platform-ai/channel-runtime.js';
@@ -82,7 +82,8 @@ export const platformAiRoutes: FastifyPluginAsync<{ runWorker?: boolean }> = asy
   });
   app.get('/platform-ai/project-notifications', async (req, reply) => {
     if (!requirePermission(req, reply, 'agent_api')) return;
-    return projectNotificationSettings(req.user!.id);
+    const {scope} = z.object({scope: z.enum(['accessible', 'owned']).optional()}).parse(req.query);
+    return projectNotificationSettings(req.user!.id, scope);
   });
   app.post('/platform-ai/project-notifications', async (req, reply) => {
     if (!requirePermission(req, reply, 'agent_api', 'write')) return;
@@ -107,16 +108,33 @@ export const platformAiRoutes: FastifyPluginAsync<{ runWorker?: boolean }> = asy
 
   app.get('/platform-ai/channels', async (req, reply) => {
     if (!requirePermission(req, reply, 'settings', 'write') || !requirePermission(req, reply, 'roles', 'write')) return;
-    const bindings = getDb().prepare(`SELECT b.*,u.username,u.display_name FROM platform_ai_bindings b JOIN users u ON u.id=b.user_id ORDER BY b.rowid`).all();
+    const {channel_id = null} = z.object({channel_id:idSchema.optional()}).parse(req.query);
+    const channel = channel_id ? getChannel(channel_id) : undefined;
+    if (channel_id && !channel) return reply.code(404).send({error:'渠道不存在'});
+    const bindings = getDb().prepare(`SELECT b.*,u.username,u.display_name FROM platform_ai_bindings b
+      JOIN users u ON u.id=b.user_id WHERE (? IS NULL OR b.channel_id=?) ORDER BY b.rowid`).all(channel_id, channel_id);
     const senders = getDb().prepare(`SELECT s.* FROM platform_ai_channel_senders s
       LEFT JOIN platform_ai_bindings b ON b.channel_id=s.channel_id AND b.external_user_id=s.external_user_id
-      WHERE b.id IS NULL ORDER BY s.last_seen_at DESC LIMIT 200`).all();
-    const notification_targets = getDb().prepare(`SELECT n.*,u.username,u.display_name FROM platform_ai_notification_targets n JOIN users u ON u.id=n.user_id ORDER BY n.rowid`).all();
-    return { channels: listChannels(), bindings, senders, notification_targets };
+      WHERE b.id IS NULL AND (? IS NULL OR s.channel_id=?) ORDER BY s.last_seen_at DESC LIMIT 200`).all(channel_id, channel_id);
+    const notification_targets = getDb().prepare(`SELECT n.*,u.username,u.display_name FROM platform_ai_notification_targets n
+      JOIN users u ON u.id=n.user_id WHERE (? IS NULL OR n.channel_id=?) ORDER BY n.rowid`).all(channel_id, channel_id);
+    return { channels: channel ? [safeChannel(channel)] : listChannels(), bindings, senders, notification_targets };
+  });
+  app.post<{Params: {id: string}}>('/platform-ai/channels/:id/bot-secret', async (req, reply) => {
+    if (!requirePermission(req, reply, 'settings', 'write') || !requirePermission(req, reply, 'roles', 'write')) return;
+    const user = requestSessionUser(req);
+    if (!user || user.id !== req.user!.id || managedTabTransport(req)) return reply.code(403).send({error:'请在网页登录后查看 Bot Secret'});
+    const id = idSchema.parse(req.params.id);
+    const visible = getDb().prepare(`SELECT 1 FROM platform_ai_channels ch WHERE ch.id=? AND
+      (ch.owner_id=? OR EXISTS (SELECT 1 FROM platform_ai_bindings b WHERE b.channel_id=ch.id AND b.user_id=?))`).get(id, user.id, user.id);
+    const channel = visible ? getChannel(id) : undefined;
+    if (channel?.kind !== 'wecom_bot' || !channel.secrets.bot_secret) return reply.code(404).send({error:'此渠道没有可查看的 Bot Secret'});
+    return reply.header('Cache-Control', 'no-store').send({bot_secret: channel.secrets.bot_secret});
   });
   app.post('/platform-ai/channels', async (req, reply) => {
     if (!requirePermission(req, reply, 'settings', 'write') || !requirePermission(req, reply, 'roles', 'write')) return;
-    return { channel: saveChannel(req.body) };
+    const {create_tab} = z.object({create_tab:z.literal('true').optional()}).parse(req.query);
+    return { channel: saveChannel(req.body, undefined, create_tab ? req.user!.id : undefined) };
   });
   app.put<{Params: {id: string}}>('/platform-ai/channels/:id', async (req, reply) => {
     if (!requirePermission(req, reply, 'settings', 'write') || !requirePermission(req, reply, 'roles', 'write')) return;

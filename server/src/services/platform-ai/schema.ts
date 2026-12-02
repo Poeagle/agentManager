@@ -6,7 +6,8 @@ export function migratePlatformAi(db: Database.Database): void {
       id TEXT PRIMARY KEY, name TEXT NOT NULL,
       kind TEXT NOT NULL CHECK(kind IN ('webhook','wecom','wecom_bot','wecom_webhook','wechat','qq')),
       enabled INTEGER NOT NULL DEFAULT 0, config TEXT NOT NULL DEFAULT '{}',
-      secrets TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      secrets TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      owner_id TEXT REFERENCES users(id) ON DELETE SET NULL
     );
     CREATE TABLE IF NOT EXISTS platform_ai_bindings (
       id TEXT PRIMARY KEY, channel_id TEXT NOT NULL REFERENCES platform_ai_channels(id) ON DELETE CASCADE,
@@ -133,6 +134,10 @@ export function migratePlatformAi(db: Database.Database): void {
     UNIQUE(user_id,channel_id),
     UNIQUE(conversation_id)
   );`);
+  const channelColumns = db.prepare('PRAGMA table_info(platform_ai_channels)').all() as Array<{name: string}>;
+  if (!channelColumns.some(column => column.name === 'owner_id')) {
+    db.exec('ALTER TABLE platform_ai_channels ADD COLUMN owner_id TEXT REFERENCES users(id) ON DELETE SET NULL');
+  }
   const conversationColumns = db.prepare('PRAGMA table_info(platform_ai_conversations)').all() as Array<{name: string}>;
   if (!conversationColumns.some(column => column.name === 'session_id')) {
     db.exec(`ALTER TABLE platform_ai_conversations ADD COLUMN session_id TEXT REFERENCES sessions(id) ON DELETE SET NULL;

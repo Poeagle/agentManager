@@ -1,8 +1,9 @@
 import { expect, test } from '@playwright/test';
+import { createRequire } from 'node:module';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
-test('configures a channel display name and multiple projects in the central workspace', async ({page}, testInfo) => {
+test('edits a channel in a centered dialog and selects only owned projects', async ({page}, testInfo) => {
   const status = await (await page.request.get('/api/auth/status')).json();
   const auth = await page.request.post(status.needsSetup ? '/api/auth/setup' : '/api/auth/login', {data:{username:'e2e-admin',password:'test-password'}});
   expect(auth.ok()).toBeTruthy();
@@ -16,6 +17,16 @@ test('configures a channel display name and multiple projects in the central wor
     expect(response.ok()).toBeTruthy();
     projects.push((await response.json()).project);
   }
+  const otherResponse = await page.request.post('/api/users', {data:{username:'other-channel-owner',password:'test-password',role:'member'}});
+  expect(otherResponse.ok()).toBeTruthy();
+  const {user:other} = await otherResponse.json();
+  const require = createRequire(import.meta.url);
+  const Database = require('../server/node_modules/better-sqlite3');
+  const db = new Database(join(process.cwd(), '.test-data', 'e2e', 'agentmanager.db'));
+  try {
+    db.prepare('INSERT INTO projects(id,name,path,owner_id) VALUES (?,?,?,?)')
+      .run('foreign-channel-project','其他人的项目','/test/other-channel-project',other.id);
+  } finally {db.close();}
   const channelResponse = await page.request.post('/api/platform-ai/channels', {data:{
     name:'企微测试渠道',kind:'webhook',enabled:true,config:{outbound_url:'http://127.0.0.1:1/delivery'},
     secrets:{signing_secret:'e2e-notification-signing-secret-123456'},
@@ -33,14 +44,29 @@ test('configures a channel display name and multiple projects in the central wor
 
   await page.goto('/');
   await page.getByRole('button',{name:'Channels',exact:true}).click();
-  await page.getByRole('button',{name:'新建渠道标签页'}).click();
   const main = page.getByRole('main');
-  const create = main.getByRole('region',{name:'新建渠道标签页'});
-  await create.getByLabel('绑定渠道').selectOption(channel.id);
-  await create.getByLabel('显示名称').fill('项目汇报');
-  await expect(create.getByRole('checkbox',{name:'研发项目'})).toBeChecked();
-  await create.getByRole('checkbox',{name:'交付项目'}).check();
-  await create.getByRole('button',{name:'保存设置'}).click();
+  await page.getByRole('group',{name:'Webhook渠道目录'}).getByRole('button',{name:'企微测试渠道',exact:true}).click();
+  await main.getByRole('button',{name:'渠道设置'}).click();
+  const edit = page.getByRole('dialog',{name:'渠道设置'});
+  await expect(edit).toHaveAttribute('aria-modal','true');
+  const bounds = (await edit.boundingBox())!;
+  const viewport = page.viewportSize()!;
+  expect(Math.abs(bounds.x + bounds.width / 2 - viewport.width / 2)).toBeLessThan(2);
+  expect(Math.abs(bounds.y + bounds.height / 2 - viewport.height / 2)).toBeLessThan(2);
+  await edit.getByLabel('显示名称').fill('项目汇报');
+  const picker = edit.getByRole('button',{name:'绑定项目'});
+  await expect(picker).toHaveAccessibleDescription('研发项目');
+  await expect(edit.getByRole('checkbox',{name:'研发项目'})).toHaveCount(0);
+  await picker.press('Enter');
+  await expect(picker).toHaveAttribute('aria-expanded','true');
+  await expect(edit.getByRole('checkbox',{name:'研发项目'})).toBeChecked();
+  await expect(edit.getByRole('checkbox',{name:'其他人的项目'})).toHaveCount(0);
+  await edit.getByRole('checkbox',{name:'交付项目'}).check();
+  await edit.getByRole('checkbox',{name:'交付项目'}).press('Escape');
+  await expect(picker).toHaveAttribute('aria-expanded','false');
+  await expect(edit).toBeVisible();
+  await expect(picker).toHaveAccessibleDescription(/研发项目.*交付项目|交付项目.*研发项目/);
+  await edit.getByRole('button',{name:'保存设置'}).click();
   const entry = page.getByRole('navigation',{name:'渠道标签'}).getByRole('button',{name:'项目汇报',exact:true});
   await expect(entry).toHaveCount(1);
   await expect(main.getByRole('region',{name:'项目汇报 渠道工作区'})).toBeVisible();
@@ -52,12 +78,12 @@ test('configures a channel display name and multiple projects in the central wor
   await page.reload();
   await page.setViewportSize({width:390,height:844});
   await main.getByRole('button',{name:'渠道设置'}).click();
-  const edit = main.getByRole('region',{name:'渠道设置'});
   await expect(edit.getByLabel('显示名称')).toHaveValue('项目汇报');
+  await picker.click();
   await expect(edit.getByRole('checkbox',{name:'研发项目'})).toBeChecked();
   await expect(edit.getByRole('checkbox',{name:'交付项目'})).toBeChecked();
   expect(await edit.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
-  await page.screenshot({path:testInfo.outputPath('channel-settings-mobile.png')});
+  await edit.screenshot({path:testInfo.outputPath('channel-settings-mobile.png')});
   await edit.getByRole('checkbox',{name:'研发项目'}).uncheck();
   await edit.getByRole('button',{name:'保存设置'}).click();
   await expect(edit).toHaveCount(0);

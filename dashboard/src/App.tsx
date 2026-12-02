@@ -13,6 +13,7 @@ import { hasPermission, usePermissions } from './lib/permissions';
 import type { PlatformSection } from './components/PlatformCenter';
 import { CloseTabModal } from './components/CloseTabModal';
 import { ChannelNavigation } from './components/ChannelNavigation';
+import { CHANNEL_DIRECTORIES, channelDirectoryFor, channelDirectoryKey, type ChannelDirectory, type ChannelDirectoryId } from './lib/channel-directories';
 import { projectOpenModes } from './components/project-open-modes';
 import { applyTheme } from './lib/themes';
 import {applyAppFont} from './lib/app-font';
@@ -32,6 +33,7 @@ import {notificationApi,notificationFocus,type Notification,type ConversationFoc
 
 const ChannelWorkspace = lazy(() => import('./components/ChannelWorkspace').then(module => ({default:module.ChannelWorkspace})));
 const ChannelSettings = lazy(() => import('./components/ChannelSettings').then(module => ({default:module.ChannelSettings})));
+const ChannelDirectoryDialog = lazy(() => import('./components/ChannelSettings').then(module => ({default:module.ChannelDirectoryDialog})));
 const PlatformCenter = lazy(() => import('./components/PlatformCenter').then((module) => ({ default: module.PlatformCenter })));
 const ProjectView = lazy(() => import('./components/ProjectView').then((module) => ({ default: module.ProjectView })));
 const ProjectSessionCreateDialog = lazy(() => import('./components/ProjectSessionCreateDialog').then((module) => ({ default: module.ProjectSessionCreateDialog })));
@@ -65,6 +67,7 @@ function isActiveSessionStatus(status: string): boolean {
 }
 
 const CHANNELS_VIEW = 'channel-workspace';
+type ChannelEditor = {kind: 'directory'} | {kind: 'add'; directory: ChannelDirectory} | {kind: 'edit'; tabId: string};
 const channelWorkspaceTab = (id: string) => `${CHANNELS_VIEW}-${id}`;
 const isChannelWorkspace = (tab: string) => tab === CHANNELS_VIEW || tab.startsWith(CHANNELS_VIEW + '-');
 const channelConversationKey = (id: string) => `channel-conversation:${id}`;
@@ -261,7 +264,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
   const canManageChannels = hasPermission(permissionsQuery.data, 'settings', 'write') && hasPermission(permissionsQuery.data, 'roles', 'write');
   const channelTabs = useQuery({queryKey: [...channelTabsKey, authUser.id], queryFn: platformAiApi.channelTabs,
     enabled: canReadChannels, refetchInterval: 5000});
-  const [channelEditor, setChannelEditor] = useState<string | null>(null);
+  const [channelEditor, setChannelEditor] = useState<ChannelEditor | null>(null);
   const [channelConversationIds, setChannelConversationIds] = useState<Map<string, string>>(() => new Map());
   const lastChannelTabId = useRef<string | undefined>(undefined);
   const channelsView = isChannelWorkspace(activeTabState) && (permissionsQuery.isPending || canReadChannels);
@@ -272,9 +275,11 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
     && (channelConversationIds.get(activeChannelTab.id) ?? loadChannelConversation(activeChannelTab.id));
   const activeChannelConversation = activeChannelTab?.conversations.find(chat => chat.id === selectedChannelConversationId)
     ?? activeChannelTab?.conversations[0];
-  const editChannelTab = channelTabs.data?.tabs.find(tab => tab.id === channelEditor);
-  const showChannelSettings = channelsView && ((channelEditor === 'new' && (canWriteChannels || canManageChannels))
-    || (canWriteChannels && !!editChannelTab));
+  const editChannelTab = channelEditor?.kind === 'edit' ? channelTabs.data?.tabs.find(tab => tab.id === channelEditor.tabId) : undefined;
+  const addChannelDirectory = channelEditor?.kind === 'add' ? channelEditor.directory : undefined;
+  const canAddChannel = (directory: ChannelDirectory) => directory.id === 'platform' ? canWriteChannels : canManageChannels;
+  const showChannelSettings = channelsView && ((!!editChannelTab && (canWriteChannels || canManageChannels))
+    || (!!addChannelDirectory && canAddChannel(addChannelDirectory)));
   const projectViewTab = !projectsLoaded || allowedProjectIds.has(activeTabState.replace(/^project-/, '')) ? activeTabState : 'home';
   const channelViewTab = activeChannelTab ? channelWorkspaceTab(activeChannelTab.id) : CHANNELS_VIEW;
   const activeTab = channelsView ? (channelTabs.isPending ? activeTabState : channelViewTab) : projectViewTab;
@@ -327,6 +332,18 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
   }, [queryClient]);
 
   const workspaceState = useWorkspaceState(authUser.id);
+  const usedDirectories = new Set(channelTabs.data?.tabs.map(channelDirectoryFor));
+  const channelDirectories = CHANNEL_DIRECTORIES.filter(directory => usedDirectories.has(directory.id)
+    || workspaceState.data?.state[channelDirectoryKey(directory.id)] === true);
+  const availableDirectories = CHANNEL_DIRECTORIES.filter(directory => canAddChannel(directory) && !channelDirectories.includes(directory));
+  async function saveChannelDirectory(id: ChannelDirectoryId) {
+    const key = channelDirectoryKey(id);
+    await api.userState.set(key, true);
+    queryClient.setQueryData<typeof workspaceState.data>([...WORKSPACE_STATE_QUERY_KEY, authUser.id],
+      current => current && {state: {...current.state, [key]: true}});
+    void workspaceState.refetch();
+    setChannelEditor(null);
+  }
   useEffect(() => {
     if (serverHydrated || !workspaceState.isSuccess) return;
     if (!savedState?.pendingSync) {
@@ -652,13 +669,9 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
                   Channels
                 </button>}
               </div>
-              {channelsView ? (canWriteChannels || canManageChannels) && <button type="button"
+              {channelsView ? availableDirectories.length > 0 && <button type="button"
                 className="workspace-project-create flex shrink-0 items-center justify-center rounded-md"
-                aria-label={canWriteChannels ? '新建渠道标签页' : '管理渠道连接'}
-                title={canWriteChannels ? '新建渠道标签页' : '管理渠道连接'} onClick={() => {
-                  setChannelEditor('new');
-                  setMobileProjectsOpen(false);
-                }}>
+                aria-label="添加渠道目录" title="添加渠道目录" onClick={() => setChannelEditor({kind:'directory'})}>
                 <Plus size={16} aria-hidden="true" />
               </button> : hasPermission(permissionsQuery.data, 'projects_create', 'write') && <button type="button"
                 className="workspace-project-create flex shrink-0 items-center justify-center rounded-md"
@@ -791,8 +804,9 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
                 );
               })}
             </div>
-            {channelsView && <ChannelNavigation tabs={channelTabs.data?.tabs ?? []} activeTab={activeChannelTab}
-              activeChat={activeChannelConversation} onOpen={activateChannel} onSelect={selectChannelConversation} />}
+            {channelsView && <ChannelNavigation directories={channelDirectories} tabs={channelTabs.data?.tabs ?? []}
+              activeTab={activeChannelTab} activeChat={activeChannelConversation} canAdd={canAddChannel}
+              onAdd={directory => setChannelEditor({kind:'add', directory})} onOpen={activateChannel} onSelect={selectChannelConversation} />}
           </nav>
         </aside>
         <NavigationResizeHandle layout={workspaceLayout} storageKey={`agentmanager-navigation-width:${authUser.id}`} />
@@ -821,13 +835,10 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
             </Suspense>
           </ErrorBoundary>
         </div>}
-        {showChannelSettings && <Suspense fallback={<div className="h-full" />}><ChannelSettings key={channelEditor}
-          tab={editChannelTab} tabs={channelTabs.data?.tabs ?? []} chat={editChannelTab ? activeChannelConversation : undefined}
-          userId={authUser.id} canWriteTab={canWriteChannels} canManageConnections={canManageChannels}
-          onClose={() => setChannelEditor(null)} onSaved={activateChannel} /></Suspense>}
-        {!showChannelSettings && activeChannelTab && <Suspense fallback={<div className="h-full" />}><ChannelWorkspace key={activeChannelTab.id} tab={activeChannelTab} selected={activeChannelConversation} canWrite={canWriteChannels} userId={authUser.id}
-          onEdit={() => setChannelEditor(activeChannelTab.id)} /></Suspense>}
-        {channelsView && !showChannelSettings && !activeChannelTab && <div className="p-4 text-sm" style={{color:'var(--text-secondary)'}}>
+        {activeChannelTab && <Suspense fallback={<div className="h-full" />}><ChannelWorkspace key={activeChannelTab.id} tab={activeChannelTab} selected={activeChannelConversation} canWrite={canWriteChannels} userId={authUser.id}
+          onEdit={canWriteChannels || (canManageChannels && activeChannelTab.channel_id)
+            ? () => setChannelEditor({kind:'edit', tabId:activeChannelTab.id}) : undefined} /></Suspense>}
+        {channelsView && !activeChannelTab && <div className="p-4 text-sm" style={{color:'var(--text-secondary)'}}>
           {channelTabs.isError ? <button type="button" className="underline" onClick={() => void channelTabs.refetch()}>渠道加载失败，重试</button>
             : channelTabs.isPending ? <p role="status">正在加载渠道…</p>
             : <p>还没有渠道标签页。</p>}
@@ -877,6 +888,16 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
         })}
       </main>
       </div>
+
+      <Suspense fallback={null}>
+        {channelsView && channelEditor?.kind === 'directory' && <ChannelDirectoryDialog directories={availableDirectories}
+          onClose={() => setChannelEditor(null)} onSave={saveChannelDirectory} />}
+        {showChannelSettings && <ChannelSettings key={editChannelTab?.id ?? addChannelDirectory?.id}
+          tab={editChannelTab} directory={addChannelDirectory} tabs={channelTabs.data?.tabs ?? []}
+          chat={editChannelTab ? activeChannelConversation : undefined} userId={authUser.id}
+          canWriteTab={canWriteChannels} canManageConnections={canManageChannels}
+          onClose={() => setChannelEditor(null)} onSaved={activateChannel} />}
+      </Suspense>
 
       {confirmClose && (
         <CloseTabModal

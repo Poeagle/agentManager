@@ -11,7 +11,7 @@ export interface Channel {
   id: string; name: string; kind: typeof channelKinds[number]; enabled: number;
   config: Record<string, string>; secrets: Record<string, string>;
 }
-interface ChannelRow extends Omit<Channel, 'config' | 'secrets'> { config: string; secrets: string }
+interface ChannelRow extends Omit<Channel, 'config' | 'secrets'> { config: string; secrets: string; owner_id: string | null }
 export interface InboundMessage {
   externalUserId: string; chatId: string; messageId: string; content: string;
   replyContext: Record<string, unknown>;
@@ -32,7 +32,9 @@ const fields: Record<Channel['kind'], { config: string[]; secrets: string[] }> =
 
 export function getChannel(id: string): Channel | undefined {
   const row = getDb().prepare('SELECT * FROM platform_ai_channels WHERE id=?').get(id) as ChannelRow | undefined;
-  return row ? { ...row, config: JSON.parse(row.config), secrets: JSON.parse(openSecret(row.secrets, `channel:${id}`) || '{}') } : undefined;
+  if (!row) return undefined;
+  const {owner_id: _ownerId, ...channel} = row;
+  return { ...channel, config: JSON.parse(row.config), secrets: JSON.parse(openSecret(row.secrets, `channel:${id}`) || '{}') };
 }
 
 export function safeChannel(channel: Channel) {
@@ -48,7 +50,7 @@ export function listChannels() {
   return rows.map(row => safeChannel(getChannel(row.id)!));
 }
 
-export function saveChannel(input: unknown, id?: string) {
+export function saveChannel(input: unknown, id?: string, ownerId?: string) {
   const parsed = z.object({ name: z.string().trim().min(1).max(100), kind: z.enum(channelKinds), enabled: z.boolean(),
     config: z.record(z.string(),z.string().max(2048)).default({}), secrets: z.record(z.string(),z.string().max(4096)).default({}),
   }).strict().parse(input);
@@ -94,9 +96,9 @@ export function saveChannel(input: unknown, id?: string) {
     }
   }
   const sealed = sealSecret(JSON.stringify(secrets), `channel:${channelId}`);
-  getDb().prepare(`INSERT INTO platform_ai_channels (id,name,kind,enabled,config,secrets) VALUES (?,?,?,?,?,?)
+  getDb().prepare(`INSERT INTO platform_ai_channels (id,name,kind,enabled,config,secrets,owner_id) VALUES (?,?,?,?,?,?,?)
     ON CONFLICT(id) DO UPDATE SET name=excluded.name,enabled=excluded.enabled,config=excluded.config,secrets=excluded.secrets`)
-    .run(channelId, parsed.name, parsed.kind, Number(parsed.enabled), JSON.stringify(config), sealed);
+    .run(channelId, parsed.name, parsed.kind, Number(parsed.enabled), JSON.stringify(config), sealed, ownerId ?? null);
   tokenCache.delete(channelId);
   channelsChanged();
   return safeChannel(getChannel(channelId)!);

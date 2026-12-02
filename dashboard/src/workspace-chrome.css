@@ -422,3 +422,9 @@
 .workspace-header .workspace-quota>button[aria-label^="刷新 "] {width:18px;}
 .workspace-header .workspace-quota>button[aria-label^="查看 "] {width:auto;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .workspace-header .workspace-quota-progress {display:none;}
+
+.workspace-channel-directory { padding-inline: 3px; }
+.workspace-channel-directory > svg:first-child { flex-shrink: 0; }
+.workspace-channel-directory[aria-expanded="true"] > svg:first-child { transform: rotate(90deg); }
+.workspace-channel-directory-branch { padding-left: 5px; }
+.workspace-channel-directory-branch > .workspace-project-item + .workspace-project-item { margin-top: 2px; }

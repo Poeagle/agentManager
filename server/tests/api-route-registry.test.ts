@@ -56,6 +56,9 @@ it('classifies every registered API route and rejects obsolete dashboard operati
       .toMatchObject([{endpoint_id:'PUT /api/platform-ai/channel-tabs/:id',transport:'user'}]);
     expect(catalog.describe('PUT /api/platform-ai/channel-tabs/:id', {agent_api:'write'}))
       .toMatchObject({transport:'user',parameters:expect.stringContaining('project_ids')});
+    const secret = catalog.describe('POST /api/platform-ai/channels/:id/bot-secret', {settings:'write',roles:'write'});
+    expect(secret).toMatchObject({transport:'secret'});
+    expect(secret?.invoke).toBeUndefined();
     expect([...registered.keys()].filter(id => !catalog.endpointIds.has(id))).toEqual([]);
     const published = [
       ...dashboardOperations.keys(),

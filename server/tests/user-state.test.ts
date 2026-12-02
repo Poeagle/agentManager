@@ -39,9 +39,16 @@ describe('per-user UI state API', () => {
       payload: { value },
     });
     expect(put.statusCode).toBe(200);
+    const addDirectory = (id: string) => app.inject({
+      method:'PUT',url:`/api/user-state/channel-directory%3A${id}`,headers:{cookie:aliceCookie},payload:{value:true},
+    });
+    const added = await Promise.all([addDirectory('wecom'), addDirectory('platform')]);
+    expect(added.map(response => response.statusCode)).toEqual([200, 200]);
+    expect((await addDirectory('unsupported')).statusCode).toBe(400);
 
     const alice = await app.inject({ method: 'GET', url: '/api/user-state', headers: { cookie: aliceCookie } });
     expect(alice.json().state['project:project-1']).toEqual(value);
+    expect(alice.json().state).toMatchObject({'channel-directory:wecom':true,'channel-directory:platform':true});
 
     const bob = await app.inject({ method: 'GET', url: '/api/user-state', headers: { cookie: bobCookie } });
     expect(bob.json().state).toEqual({});

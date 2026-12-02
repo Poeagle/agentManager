@@ -29,14 +29,15 @@ let cleanup: () => void;
 let app: FastifyInstance;
 let worker: PlatformAiWorker;
 let userId: string;
+let otherUserId: string;
 let cookie: string;
 let otherCookie: string;
 beforeEach(async () => {
   ({cleanup} = createTestDatabase());
   userId = createUser({username: 'channels-owner', password: 'test-password', role:'admin'}).id;
-  const other = createUser({username: 'other-owner', password: 'test-password', role:'admin'}).id;
+  otherUserId = createUser({username: 'other-owner', password: 'test-password', role:'admin'}).id;
   cookie = 'agentmanager_session=' + createSession(userId);
-  otherCookie = 'agentmanager_session=' + createSession(other);
+  otherCookie = 'agentmanager_session=' + createSession(otherUserId);
   app = Fastify();
   await app.register(websocket);
   installPlatformApiRegistry(app);
@@ -73,11 +74,36 @@ function createProject() {
 }
 
 describe('persistent channel workspace', () => {
-  it('updates the display name and authorized projects atomically while retaining legacy chat rules', async () => {
+  it('creates a recoverable personal channel tab before mapping and retrieves only its Bot Secret on demand', async () => {
+    const botSecret = 'generated-test-bot-secret';
+    const otherChannel = saveChannel({name:'另一条连接', kind:'wecom_bot', enabled:false});
+    const created = await app.inject({method:'POST',url:endpoint+'/channels?create_tab=true',headers:{cookie},
+      payload:{name:'新企微',kind:'wecom_bot',enabled:false,config:{bot_id:'fixture-bot'},secrets:{bot_secret:botSecret}}});
+    expect(created.statusCode).toBe(200);
+    const {channel} = created.json();
+    expect(created.body).not.toContain(botSecret);
+    const tabList = await app.inject({url:endpoint+'/channel-tabs',headers:{cookie}});
+    expect(tabList.json().tabs).toMatchObject([{channel_id:channel.id,kind:'wecom_bot',conversations:[]}]);
+    expect((await app.inject({url:endpoint+'/channel-tabs',headers:{cookie:otherCookie}})).json()).toEqual({tabs:[]});
+    const settings = await app.inject({url:endpoint+'/channels?channel_id='+channel.id,headers:{cookie}});
+    expect(settings.json()).toMatchObject({channels:[{id:channel.id,secret_fields_configured:['bot_secret']}],bindings:[]});
+    expect(settings.body).not.toContain(botSecret);
+    expect(settings.body).not.toContain(otherChannel.id);
+    const url = endpoint+'/channels/'+channel.id+'/bot-secret';
+    expect((await app.inject({method:'POST',url})).statusCode).toBe(401);
+    expect((await app.inject({method:'POST',url,headers:{cookie:otherCookie}})).statusCode).toBe(404);
+    const revealed = await app.inject({method:'POST',url,headers:{cookie}});
+    expect(revealed.statusCode).toBe(200);
+    expect(revealed.headers['cache-control']).toBe('no-store');
+    expect(revealed.json()).toEqual({bot_secret:botSecret});
+  });
+
+  it('updates the display name and owned projects atomically while retaining legacy chat rules', async () => {
     const channel = boundChannel();
     const first = incoming(channel, 'settings-first', '第一条');
     createProject();
     getDb().prepare("INSERT INTO projects(id,name,path,owner_id) VALUES('p-second','交付','/test/channel2',?)").run(userId);
+    getDb().prepare("INSERT INTO projects(id,name,path,owner_id) VALUES('p-foreign','其他人的项目','/test/foreign',?),('p-unassigned','未分配项目','/test/unassigned',NULL)").run(otherUserId);
     const legacy = saveProjectNotification(userId, {
       project_id:'p-channel', recipient_id:'binding:binding1', enabled:true, on_complete:false, on_input:true,
     });
@@ -86,6 +112,9 @@ describe('persistent channel workspace', () => {
     const other = saveProjectNotification(userId, {
       project_id:'p-channel', recipient_id:'chat:'+otherChat.conversation_id, enabled:true, on_complete:true, on_input:true,
     });
+    const foreignRule = saveProjectNotification(userId, {
+      project_id:'p-foreign', recipient_id:'chat:'+first.conversation_id, enabled:true, on_complete:true, on_input:true,
+    });
     const payload = {channel_id:channel.id,name:'研发企微',projects:{
       recipient_id:'chat:'+first.conversation_id,project_ids:['p-channel','p-second'],
     }};
@@ -93,6 +122,10 @@ describe('persistent channel workspace', () => {
       method:id ? 'PUT' : 'POST', url:endpoint+'/channel-tabs'+(id ? '/'+encodeURIComponent(id) : ''), headers:{cookie:auth}, payload:body,
     });
     const rules = async () => (await app.inject({url:endpoint+'/project-notifications',headers:{cookie}})).json().rules;
+    const owned = (await app.inject({url:endpoint+'/project-notifications?scope=owned',headers:{cookie}})).json();
+    expect(owned.projects).toEqual(expect.arrayContaining([{id:'p-channel',name:'研发'},{id:'p-second',name:'交付'}]));
+    expect(owned.projects).toHaveLength(2);
+    expect(owned.rules.map((rule:{id:string}) => rule.id)).not.toContain(foreignRule.id);
     const list = async () => (await app.inject({url:endpoint+'/channel-tabs',headers:{cookie}})).json().tabs;
     expect((await save(payload,otherCookie)).statusCode).toBe(404);
     const reader = createUser({username:'channel-readonly',password:'test-password',role:'member'});
@@ -102,8 +135,10 @@ describe('persistent channel workspace', () => {
     expect((await save(payload,'agentmanager_session='+createSession(reader.id))).statusCode).toBe(403);
     expect((await save({...payload,projects:{...payload.projects,recipient_id:'manager:other-channel'}})).statusCode).toBe(404);
     expect((await save({...payload,projects:{...payload.projects,project_ids:['p-second','missing']}})).statusCode).toBe(404);
+    expect((await save({...payload,projects:{...payload.projects,project_ids:['p-second','p-foreign']}})).statusCode).toBe(404);
+    expect((await save({...payload,projects:{...payload.projects,project_ids:['p-unassigned']}})).statusCode).toBe(404);
     expect(await list()).toMatchObject([{name:'企微'}]);
-    expect(await rules()).toHaveLength(2);
+    expect(await rules()).toHaveLength(3);
     const response = await save(payload);
     expect(response.statusCode).toBe(201);
     expect(await list()).toMatchObject([{name:'研发企微',channel_name:'企微',channel_id:channel.id}]);
@@ -114,6 +149,7 @@ describe('persistent channel workspace', () => {
     ]));
     expect((await save({...payload,projects:{...payload.projects,project_ids:['p-second']}},cookie,response.json().id)).statusCode).toBe(200);
     expect((await rules()).map((rule:{id:string}) => rule.id)).toContain(other.id);
+    expect((await rules()).map((rule:{id:string}) => rule.id)).toContain(foreignRule.id);
     expect((await rules()).map((rule:{id:string}) => rule.id)).not.toContain(legacy.id);
   });
 
