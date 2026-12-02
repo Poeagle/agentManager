@@ -1,8 +1,14 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Bell, Loader2, Settings2 } from 'lucide-react';
+import { Bell, Settings2 } from 'lucide-react';
 import { channelTabsKey, platformAiApi, type ChannelTab } from '../lib/platform-ai';
-import { AiChat } from './PlatformAiPanel';
+import { api, type ConversationMessage } from '../lib/api';
+import { agentNativeId } from '../lib/agents';
+import { isSessionEnded } from '../lib/session-signal-model';
+import { useSessionResume } from '../lib/use-session-resume';
+import { SessionResumeFeedback } from './SessionResumeFeedback';
+import { SessionWorkspacePane } from './SessionWorkspacePane';
+import { Terminal } from './Terminal';
 import { ProjectNotificationsPanel } from './ProjectNotificationsPanel';
 import { Dialog } from './Dialog';
 
@@ -53,7 +59,7 @@ export function ChannelWorkspace({tab, canWrite, onEdit, userId}: {
     catch {return undefined;}
   });
   const [notifications, setNotifications] = useState(false);
-  const status = useQuery({queryKey: ['platform-ai-status'], queryFn: platformAiApi.status, refetchInterval: 15000});
+  const [controlsHost,setControlsHost] = useState<HTMLDivElement|null>(null);
   const selected = tab.conversations.find(item => item.id === selectedId) ?? tab.conversations[0];
   const chatLabel = (chat: ChannelTab['conversations'][number]) => {
     const type = {web: '', single: '私聊', chat: '聊天', notification: '群通知'}[chat.kind];
@@ -70,8 +76,9 @@ export function ChannelWorkspace({tab, canWrite, onEdit, userId}: {
           setSelectedId(event.target.value);
           try {sessionStorage.setItem('channel-conversation:' + tab.id, event.target.value);} catch {/* Browser storage is optional. */}
         }}>{tab.conversations.map(chat => <option key={chat.id} value={chat.id}>{chatLabel(chat)}</option>)}</select>}
-      <span className="text-xs" style={{color:'var(--text-secondary)'}}>{!tab.enabled ? '渠道已停用' : tab.preferred_account ? `Luna Max Fast · 优先 ${tab.preferred_account}` : '使用平台模型配置'}</span>
+      <span className="text-xs" style={{color:'var(--text-secondary)'}}>{!tab.enabled ? '渠道已停用' : tab.preferred_account ? `Luna Max Fast · 优先 ${tab.preferred_account}` : '使用 Codex Engine 默认模型'}</span>
       <div className="ml-auto flex gap-1">
+        <div ref={setControlsHost} />
         <button type="button" className={field + ' flex items-center gap-1.5'} style={style} aria-pressed={notifications} onClick={() => setNotifications(value => !value)}>
           <Bell size={14} aria-hidden="true" />项目通知
         </button>
@@ -80,14 +87,83 @@ export function ChannelWorkspace({tab, canWrite, onEdit, userId}: {
         </button>}
       </div>
     </header>
-    {status.error && <p role="alert" className="px-3 py-2 text-sm text-red-400">{status.error.message}</p>}
     <div className="min-h-0 flex-1 overflow-hidden">
       {notifications ? <div className="h-full overflow-auto">
-        <ProjectNotificationsPanel key={recipientId || tab.id} canWrite={canWrite} enabled={!!status.data?.enabled} initialRecipient={recipientId} />
-      </div> : selected ? <AiChat key={selected.id} conversationId={selected.id} channelName={tab.name} userId={userId}
-        enabled={!!status.data?.enabled && tab.enabled} canSend={canWrite && selected.can_send} />
-        : status.isPending ? <p role="status" className="flex items-center gap-1 p-4 text-sm"><Loader2 size={14} className="animate-spin" />正在加载</p>
+        <ProjectNotificationsPanel key={recipientId || tab.id} canWrite={canWrite} enabled={tab.enabled} initialRecipient={recipientId} />
+      </div> : selected ? <ChannelSession key={selected.id} chat={selected} userId={userId} controlsHost={controlsHost} canWrite={canWrite && selected.can_send && tab.enabled} />
         : <p className="p-4 text-sm" style={{color:'var(--text-secondary)'}}>此渠道还没有会话。收到第一条渠道消息后，可以在这里查看。</p>}
     </div>
   </section>;
+}
+
+function ChannelSession({chat, userId, canWrite, controlsHost}: {chat: ChannelTab['conversations'][number]; userId: string; canWrite: boolean; controlsHost: HTMLElement|null}) {
+  const queryClient = useQueryClient();
+  const archiveKey = useMemo(() => ['platform-ai-conversation', chat.id], [chat.id]);
+  const archive = useQuery({queryKey:archiveKey, queryFn:({signal}) => platformAiApi.conversation(chat.id, signal)});
+  const history = useMemo((): ConversationMessage[] => archive.data?.messages.map(message => {
+    const heading = message.role === 'notice' ? /^\*\*([^\r\n]+)\*\*\r?\n\r?\n/.exec(message.content) : null;
+    const title = heading?.[1].replace(/\\([\\`*_\[\]<>])/g,'$1').replace(' / ', ' | ');
+    const card = title && title.includes(' | ');
+    return {id:message.id, role:message.role === 'user' || card ? 'user' : 'assistant',
+      text:card && heading ? message.content.slice(heading[0].length) : message.content, timestamp:message.created_at.includes('T') ? message.created_at : message.created_at.replace(' ','T') + 'Z',
+      ...(message.native_client_id ? {client_id:message.native_client_id} : {}),
+      ...(message.role === 'assistant' ? {phase:'final'} : {}),
+      ...(card ? {input_source:{kind:'project_result', label:title}} : {}),
+      channel_record:{images:message.attachments, error:message.error, report:message.report}};
+  }) ?? [], [archive.data]);
+  useEffect(() => {
+    const events = new EventSource(`/api/platform-ai/conversations/${encodeURIComponent(chat.id)}/events`);
+    events.onmessage = () => {void queryClient.invalidateQueries({queryKey:archiveKey});};
+    return () => events.close();
+  }, [queryClient, archiveKey, chat.id]);
+  const existingId = archive.data?.conversation.session_id || chat.session_id;
+  const current = useQuery({queryKey:['channel-session', existingId], queryFn:() => api.sessions.get(existingId!), enabled:!!existingId});
+  const open = useQuery({
+    queryKey:['open-channel-session', chat.id, canWrite],
+    queryFn:async() => {
+      const result = await platformAiApi.openChannelSession(chat.id, canWrite);
+      const session = await api.sessions.get(result.session_id);
+      queryClient.setQueryData(['channel-session', result.session_id], session);
+      void queryClient.invalidateQueries({queryKey:archiveKey});
+      return session;
+    },
+    enabled:!existingId || canWrite && !!current.data && !agentNativeId(current.data.session),
+    retry:false,
+    refetchOnWindowFocus:false,
+    staleTime:Infinity,
+  });
+  const session = current.data?.session ?? open.data?.session;
+  const resume = useSessionResume('channel:' + chat.id);
+  const state = session && resume.states[session.id];
+  const resuming = state?.phase === 'starting' || state?.phase === 'connecting';
+  const refresh = async () => {
+    if (session) await queryClient.invalidateQueries({queryKey:['channel-session', session.id]});
+  };
+  const error = open.error ?? current.error ?? archive.error;
+  useEffect(() => { if (open.error) void queryClient.invalidateQueries({queryKey:archiveKey}); }, [open.error, queryClient, archiveKey]);
+  return <div className="flex h-full min-h-0 flex-col">
+    {error && <div className="flex items-center gap-2 px-4 py-2 text-sm">
+      <p role="alert" className="session-chat-error">{error.message}</p>
+      {canWrite && <button type="button" className={field} style={style} onClick={() => void open.refetch()}>重试连接</button>}
+    </div>}
+    {!session && !error && <p role="status" className="p-4 text-sm">正在读取对话…</p>}
+    {session && <div className="relative min-h-0 flex-1">
+      <SessionWorkspacePane
+        session={canWrite ? session : {...session, my_access_level:'read'}}
+        userId={userId} active channelMessages={history} controlsHost={controlsHost}
+        renderTerminal={(visible,suspended,onReady) => <Terminal sessionId={session.id} visible={visible} suspended={suspended}
+          passiveResize={!canWrite} cliType={session.cli_type ?? undefined} agent={session.agent} onReady={onReady}
+          onExit={() => {resume.terminalExited(session.id); void refresh();}} />}
+        onResume={canWrite && isSessionEnded(session.status) && agentNativeId(session) ? () => {void resume.resume(session.id).finally(refresh);} : undefined}
+        onReload={canWrite && agentNativeId(session) ? async () => {await resume.reload(session.id); await refresh();} : undefined}
+        onNewConversation={canWrite && agentNativeId(session) ? async (preference,nativeId,environmentId) => {
+          const next = await resume.newConversation(session.id, preference, nativeId, environmentId);
+          await refresh();
+          return next;
+        } : undefined}
+        resuming={resuming} resumeFailed={state?.phase === 'error'}
+      />
+      {state && <SessionResumeFeedback state={state} onDismiss={() => resume.forget(session.id)} />}
+    </div>}
+  </div>;
 }

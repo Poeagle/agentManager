@@ -2,7 +2,6 @@ import { findUserById } from '../../auth.js';
 import { getDb } from '../../db/index.js';
 import { userHasPermission } from '../rbac.js';
 import { ChannelError, type Channel, type InboundMessage } from './channels.js';
-import { readAiConfig } from './config.js';
 import { receiveMessage } from './store.js';
 
 /** Shared admission for signed HTTP callbacks and authenticated bot sockets. */
@@ -17,7 +16,6 @@ export function acceptChannelMessage(channel: Channel, message: InboundMessage) 
   getDb().prepare(`DELETE FROM platform_ai_channel_senders WHERE channel_id=? AND external_user_id NOT IN
     (SELECT external_user_id FROM platform_ai_channel_senders WHERE channel_id=? ORDER BY last_seen_at DESC,rowid DESC LIMIT 200)`)
     .run(channel.id, channel.id);
-  if (!readAiConfig().enabled) throw new ChannelError('平台 AI 尚未启用，请联系管理员配置模型', 503);
   const binding = getDb().prepare('SELECT user_id FROM platform_ai_bindings WHERE channel_id=? AND external_user_id=?')
     .get(channel.id, message.externalUserId) as {user_id: string} | undefined;
   const user = binding && findUserById(binding.user_id);

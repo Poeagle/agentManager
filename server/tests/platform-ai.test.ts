@@ -1,3 +1,4 @@
+import * as channelSession from '../src/services/platform-ai/channel-session.js';
 import { installPlatformApiRegistry } from '../src/services/platform-ai/api-registry.js';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { createCipheriv, createHash, createPrivateKey, randomBytes, sign } from 'crypto';
@@ -106,6 +107,10 @@ function seedSession(id = 'session-1') {
 }
 
 describe('project-wide automatic notifications', () => {
+  beforeEach(() => {
+    // These assertions start at the transport boundary, after a verdict.
+    vi.spyOn(channelSession, 'readOrQueueChannelReport').mockImplementation(item => ({action:'send',content:item.content}));
+  });
   function subscription(userId = member) {
     const channel = saveChannel({name: '个人通知', kind: 'webhook', enabled: true, config: {outbound_url: 'https://notify.example/send'}, secrets: {signing_secret: 'a'.repeat(32)}});
     getDb().prepare('INSERT INTO platform_ai_bindings (id,channel_id,external_user_id,user_id) VALUES (?,?,?,?)').run('project-binding', channel.id, 'external-user', userId);
@@ -636,28 +641,6 @@ describe('durable platform AI tool execution', () => {
     const model=vi.fn();vi.stubGlobal('fetch',model);const received=inbound('现在有哪些项目');worker.tick();await worker.drain();
     const reply=getDb().prepare("SELECT content FROM platform_ai_messages WHERE role='assistant' AND conversation_id=?").get(received.conversation_id) as {content:string};expect(reply.content).toContain('Project');expect(reply.content).not.toContain('Private hidden');expect(model).not.toHaveBeenCalled();expect(getDb().prepare('SELECT tool_name FROM platform_ai_operations WHERE message_id=?').all(received.message_id)).toEqual([{tool_name:'list_projects'}]);
   });
-  it('answers Channels status quickly with one lightweight authorized API read and no model or history scan', async () => {
-    configure();
-    seedSession('quick-state');
-    getDb().prepare("INSERT INTO projects(id,name,path,owner_id) VALUES('hidden','Private hidden','/private',?)").run(other);
-    getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id) VALUES('private-tab','hidden','Private work','running','session','codex',?)").run(other);
-    const manager = await app.inject({method:'POST',url:'/api/platform-ai/channel-tabs',headers:{cookie},payload:{name:'Super Agent'}});
-    const {id} = manager.json();
-    const send = await app.inject({method:'POST',url:'/api/platform-ai/messages',headers:{cookie},
-      payload:{conversation_id:id,request_id:'quick-status',content:'所有项目状态'}});
-    expect(send.statusCode).toBe(202);
-    const reads = vi.spyOn(app,'inject');
-    const model = vi.fn();
-    vi.stubGlobal('fetch',model);
-    worker.tick(); await worker.drain();
-    const urls = reads.mock.calls.map(call => (call[0] as {url?:string}).url).filter(Boolean);
-    expect(urls).toEqual(['/api/sessions?view=summary']);
-    const answer = getDb().prepare("SELECT content FROM platform_ai_messages WHERE role='assistant' AND conversation_id=?").get(id) as {content:string};
-    expect(answer.content).toContain('Project');
-    expect(answer.content).not.toMatch(/Private|private-tab/);
-    expect(model).not.toHaveBeenCalled();
-  });
-
   it('answers configured model identity directly but leaves compound requests to the model',async()=>{
     configure();const model=vi.fn().mockResolvedValue(providerResponse({content:'请选择需要处理的项目。'}));vi.stubGlobal('fetch',model);const received=inbound('你是什么模型');worker.tick();await worker.drain();const reply=getDb().prepare("SELECT content FROM platform_ai_messages WHERE role='assistant' AND conversation_id=?").get(received.conversation_id) as {content:string};expect(reply.content).toContain('test-model');expect(reply.content).not.toContain('model-secret');expect(model).not.toHaveBeenCalled();
     inbound('有哪些项目需要删除？','compound');worker.tick();await worker.drain();expect(model).toHaveBeenCalledTimes(1);

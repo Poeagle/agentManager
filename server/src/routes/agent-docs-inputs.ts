@@ -11,6 +11,7 @@ const retainedChildren = z.array(tabId).max(LIMITS.retained_children).optional()
 const message = z.string().trim().min(1).max(LIMITS.message_bytes).refine(text => Buffer.byteLength(text) <= LIMITS.message_bytes);
 const create = z.object({
   request_id: tabId,
+  project_id:tabId.optional(),
   name: z.string().trim().min(1).max(120),
   execution: z.object({
     agent_id: tabId.optional(),

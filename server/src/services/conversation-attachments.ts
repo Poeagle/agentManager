@@ -1,3 +1,4 @@
+import { sessionWorkspacePath } from './agents/session.js';
 import {constants} from 'node:fs';
 import {lstat,open,realpath,stat} from 'fs/promises';
 import {extname,join} from 'path';
@@ -172,13 +173,14 @@ export async function validateConversationAttachments(sessionId:string,value:unk
   if(value===undefined)return [];
   if(!Array.isArray(value)||value.length>8)throw new Error('每条消息最多支持 8 个附件');
   if(!value.length)return [];
-  const project=getDb().prepare('SELECT p.path FROM sessions s JOIN projects p ON p.id=s.project_id WHERE s.id=?').get(sessionId) as {path:string}|undefined;
-  if(!project)throw new Error('当前会话没有可用的项目目录');
+  const session=getDb().prepare('SELECT id,project_id FROM sessions WHERE id=?').get(sessionId) as {id:string; project_id:string|null}|undefined;
+  const workspace=session && sessionWorkspacePath(session);
+  if(!workspace)throw new Error('当前会话没有可用的工作目录');
   try {
     const attachments:ConversationAttachment[]=[];let total=0,images=0;
     for(const item of value) {
       if(!item || !['image','file'].includes(item.kind) || typeof item.name!=='string' || !item.name.trim() || item.name.length>255 || /[\0\r\n]/.test(item.name) || typeof item.path!=='string' || item.path.length>4096)throw new Error();
-      const path=await realpath(tabFileAlias(sessionId,item.path));if(!validAttachmentPath(sessionId,path,project.path))throw new Error();
+      const path=await realpath(tabFileAlias(sessionId,item.path));if(!validAttachmentPath(sessionId,path,workspace))throw new Error();
       const info=await stat(path);if(!info.isFile())throw new Error();
       total+=info.size;
       if(item.kind==='image') {

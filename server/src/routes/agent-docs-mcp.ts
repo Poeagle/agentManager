@@ -84,8 +84,9 @@ const scheduledTasks = z.strictObject({
 const { create, deleteTab, send, stopChildTurn, switchTabEnvironment, batchTimeout } = collaborationInputs;
 const agents = z.strictObject({
   action: z.enum(['whoami', 'list', 'read', 'execution_options', 'controls', 'update_controls', 'environments', 'switch_environment', 'create',
-    'send', 'reply', 'inbox', 'read_message', 'stop', 'close', 'operation', 'open_batch', 'read_batch', 'seal_batch'])
+    'send', 'reply', 'continue_channel_notice', 'inbox', 'read_message', 'stop', 'close', 'operation', 'open_batch', 'read_batch', 'seal_batch'])
     .describe('list finds tabs and read requires tab_id. send uses target_tab_ids. reply uses reply_to. operation looks up a write receipt.'),
+  route_id: tabId.optional().describe('Delivered notice route_id from the current channel input. Use with continue_channel_notice and message_id.'),
   request_id: create.shape.request_id.optional().describe('Required for writes and operation lookup. Keep it stable on retry.'),
   cursor: z.string().optional().describe('Pass next_cursor from the last list or inbox page.'),
   children: z.boolean().optional().describe('List only this tab’s direct children. Use before dispatching work.'),
@@ -201,11 +202,13 @@ function agentsAction(call: TabApi, input: z.infer<typeof agents>) {
     case 'switch_environment':
       return tab_id ? write(`/tabs/${tab_id}/environments`, { environment_id: input.environment_id,
         expected_native_id: input.expected_native_id, model: input.model, effort: input.effort, provider: input.provider }) : invalid('需要 tab_id');
-    case 'create': return write('/tabs', { name: input.name, initial_message: input.initial_message, execution, batch_id, retain_child_tab_ids });
+    case 'create': return write('/tabs', { project_id: input.project_id, name: input.name, initial_message: input.initial_message, execution, batch_id, retain_child_tab_ids });
     case 'send':
       if (input.reply_to || !input.target_tab_ids) return invalid('派工需要 target_tab_ids，回传请用 reply');
       return write('/messages', { target_tab_ids: input.target_tab_ids, text: input.text, intent: input.intent, batch_id,
         after_current_turn: input.after_current_turn, retain_child_tab_ids });
+    case 'continue_channel_notice':
+      return input.route_id && input.message_id ? write('/channel-notices/continue', {route_id:input.route_id, message_id:input.message_id}) : invalid('需要 route_id 和 message_id');
     case 'reply':
       if (!input.reply_to || input.target_tab_ids) return invalid('回传需要原始 reply_to');
       return write('/messages', { reply_to: input.reply_to, text: input.text, intent: input.intent });

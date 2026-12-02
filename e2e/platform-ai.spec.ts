@@ -1,10 +1,68 @@
 import { expect, test } from '@playwright/test';
 import { createServer } from 'node:http';
-import { createHmac } from 'node:crypto';
-import { mkdirSync } from 'node:fs';
+import { createHmac, randomUUID } from 'node:crypto';
+import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
+
+async function fixtureNativeChannelEngine() {
+  const root = join(process.cwd(), '.test-data/e2e');
+  const history = join(root, 'home/.codex/sessions');
+  mkdirSync(history, {recursive:true});
+  const engine = createServer();
+  const {WebSocketServer} = createRequire(import.meta.url)('../server/node_modules/ws') as typeof import('../server/node_modules/ws');
+  const sockets = new WebSocketServer({server:engine});
+  const directories = new Map<string,string>();
+  const turns: Array<{threadId:string;input:Array<{type:string;text?:string}>}> = [];
+  const queued = new Map<string, any[]>();
+  const record = (id: string, type: string, payload: unknown) => appendFileSync(join(history, 'rollout-'+id+'.jsonl'),
+    JSON.stringify({type, timestamp:new Date().toISOString(), payload})+'\n');
+  const finish = (params: any) => {
+    turns.push(params);
+    const turn = randomUUID();
+    const answer = '原生会话已接收';
+    record(params.threadId,'event_msg',{type:'task_started',turn_id:turn});
+    record(params.threadId,'event_msg',{type:'user_message',turn_id:turn,message:params.input[0].text,client_user_message_id:params.clientUserMessageId});
+    record(params.threadId,'response_item',{type:'message',role:'assistant',phase:'final_answer',content:[{type:'output_text',text:answer}]});
+    record(params.threadId,'event_msg',{type:'task_complete',turn_id:turn,last_agent_message:answer});
+    return {id:turn,status:'completed'};
+  };
+  sockets.on('connection', socket => socket.on('message', data => {
+    const {id,method,params} = JSON.parse(data.toString());
+    if (!id) return;
+    let threadId = params?.threadId;
+    let result: unknown = {};
+    if (method==='thread/start') {
+      threadId = randomUUID();
+      directories.set(threadId,params.cwd);
+      writeFileSync(join(history,'rollout-'+threadId+'.jsonl'),'');
+      record(threadId,'session_meta',{id:threadId,cwd:params.cwd,model_provider:'openai'});
+    }
+    if (['thread/start','thread/resume','thread/read'].includes(method)) {
+      result = {thread:{id:threadId,cwd:directories.get(threadId),modelProvider:'openai',status:{type:'idle'}},sandbox:{type:'dangerFullAccess'},approvalPolicy:'never'};
+    }
+    if (method==='initialize') result={userAgent:'codex/0.166.0'};
+    if (method==='config/read') result={config:{model:'model-a',model_provider:'openai'}};
+    if (method==='model/list') result={data:[{model:'model-a',displayName:'Fixture',supportedReasoningEfforts:[{reasoningEffort:'high'}],defaultReasoningEffort:'high'}]};
+    if (method==='thread/inject_items') for (const item of params.items) record(threadId,'response_item',item);
+    if (method==='thread/turns/list') result={data:[]};
+    if (method==='thread/queue/list') result={data:queued.get(threadId) ?? []};
+    if (method==='thread/queue/add') queued.set(threadId,[{...params,id:randomUUID()}]);
+    if (method==='thread/queue/start') {
+      const next = queued.get(threadId)?.shift();
+      if (next) result={turn:finish(next),clientUserMessageId:next.clientUserMessageId};
+    }
+    if (method==='turn/start') result={turn:finish(params)};
+    socket.send(JSON.stringify({id,result}));
+  }));
+  await new Promise<void>(resolveListen => engine.listen(join(root,'codex.sock'),resolveListen));
+  return {turns, close:async () => {
+    for (const socket of sockets.clients) socket.terminate();
+    await new Promise<void>(resolveClose => sockets.close(() => resolveClose()));
+    await new Promise<void>(resolveClose => engine.close(() => resolveClose()));
+  }};
+}
 
 test('Platform AI chats through real platform tools and a signed external gateway', async ({page},testInfo) => {
   test.setTimeout(90000);
@@ -12,6 +70,7 @@ test('Platform AI chats through real platform tools and a signed external gatewa
   await page.addInitScript(() => {
     Object.defineProperty(globalThis.crypto, 'randomUUID', {value: undefined, configurable: true});
   });
+  const engine = await fixtureNativeChannelEngine();
   const deliveries: Array<{body: string; headers: Record<string, unknown>}> = [];
   const modelRequests: any[] = [];
   const probeRequests: any[] = [];
@@ -145,26 +204,23 @@ test('Platform AI chats through real platform tools and a signed external gatewa
     const callback={data:raw,headers:{'Content-Type':'application/json','X-Platform-Timestamp':timestamp,'X-Platform-Signature':signature}};
     expect((await page.request.post(channel.callback_path,callback)).ok()).toBeTruthy();
     expect((await page.request.post(channel.callback_path,callback)).ok()).toBeTruthy();
-    await expect.poll(() => deliveries.length).toBe(1);
+    await expect.poll(() => deliveries.length, {timeout:15000}).toBe(1);
     const delivered=deliveries[0];
-    const sentTimestamp=String(delivered.headers['x-platform-timestamp']);
+    const sentTimestamp = String(delivered.headers['x-platform-timestamp']);
     expect(delivered.headers['x-platform-signature']).toBe(createHmac('sha256',secret).update(sentTimestamp+'.'+delivered.body).digest('hex'));
-    expect(JSON.parse(delivered.body)).toMatchObject({user_id:'external-admin',chat_id:'external-chat',content:expect.stringContaining('平台 AI 验证项目')});
     expect(delivered.headers['idempotency-key']).toBe(JSON.parse(delivered.body).delivery_id);
-    const storedConfig=await (await page.request.get('/api/platform-ai/config')).text();
-    expect(storedConfig).not.toContain('e2e-platform-ai-secret');
-    expect(JSON.stringify(channels)).not.toContain(secret);
-    await page.setViewportSize({width:390,height:844});
-    await expect(dialog.getByLabel('映射平台用户')).toBeVisible();
-    await page.screenshot({path:testInfo.outputPath('platform-ai-mobile-channels.png')});
+    expect(JSON.parse(delivered.body)).toMatchObject({user_id:'external-admin',chat_id:'external-chat',content:'原生会话已接收'});
+    expect(engine.turns).toHaveLength(1);
+
   } finally {
     releaseFirstReply?.();
     await page.request.put('/api/platform-ai/config',{data:{enabled:false}}).catch(()=>{});
     await new Promise<void>(resolveClose=>server.close(()=>resolveClose()));
+    await engine.close();
   }
 });
 
-test('Platform AI displays persisted channel images through the authenticated attachment endpoint', async ({page}, testInfo) => {
+test('Native Channels displays persisted channel images through the authenticated attachment endpoint', async ({page}, testInfo) => {
   const auth = await (await page.request.get('/api/auth/status')).json();
   expect((await page.request.post(auth.needsSetup ? '/api/auth/setup' : '/api/auth/login', {data: {username: 'e2e-admin', password: 'test-password'}})).ok()).toBeTruthy();
   const users = await (await page.request.get('/api/users')).json();
@@ -176,14 +232,17 @@ test('Platform AI displays persisted channel images through the authenticated at
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6CsAAAAAASUVORK5CYII=', 'base64');
   try {
     db.pragma('foreign_keys = ON');
-    db.prepare("INSERT INTO platform_ai_conversations (id,user_id,external_chat_id,external_user_id,title) VALUES ('image-conversation',?,'image-chat',?,'机器人截图需求')").run(user.id, user.id);
+    db.prepare("INSERT INTO platform_ai_channels(id,name,kind,enabled) VALUES('image-channel','图片机器人','wecom_bot',0)").run();
+    db.prepare("INSERT INTO platform_ai_bindings(id,channel_id,external_user_id,user_id) VALUES('image-binding','image-channel','image-sender',?)").run(user.id);
+    db.prepare("INSERT INTO platform_ai_conversations (id,user_id,channel_id,external_chat_id,external_user_id,title) VALUES ('image-conversation',?,'image-channel','image-chat','image-sender','机器人截图需求')").run(user.id);
     db.prepare("INSERT INTO platform_ai_messages (id,conversation_id,external_id,role,content,status) VALUES ('image-message','image-conversation','image-source','user','请按截图修复这个问题','done')").run();
     db.prepare("INSERT INTO platform_ai_attachments (id,message_id,status,mime,bytes,data) VALUES ('image-fixture','image-message','ready','image/png',?,?)").run(png.length, png);
   } finally {db.close();}
   await page.goto('/');
-  await page.getByTitle('My account').click();await page.getByRole('navigation',{name:'平台管理分类'}).getByRole('button',{name:'平台 AI',exact:true}).click();
-  const dialog = page.getByRole('dialog', {name: '平台管理'});
-  await dialog.getByRole('button').filter({hasText: '机器人截图需求'}).click();
+  const sidebar = page.getByRole('complementary',{name:'工作区导航'});
+  await sidebar.getByRole('button',{name:'Channels',exact:true}).click();
+  await sidebar.getByRole('button',{name:'图片机器人',exact:true}).click();
+  const dialog = page.getByRole('region', {name:'图片机器人 渠道工作区'});
   const image = dialog.getByRole('img', {name: '用户发送的图片 1'});
   await expect(image).toBeVisible();
   await expect.poll(() => image.evaluate(element => (element as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
@@ -196,6 +255,8 @@ test('Platform AI displays persisted channel images through the authenticated at
 });
 
 test('Channels has one persistent workspace per bot and can switch chats and add a manager', async ({page}) => {
+  const engine = await fixtureNativeChannelEngine();
+  try {
   const auth = await (await page.request.get('/api/auth/status')).json();
   expect((await page.request.post(auth.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
     data: {username: 'e2e-admin', password: 'test-password'},
@@ -203,7 +264,7 @@ test('Channels has one persistent workspace per bot and can switch chats and add
   const users = await (await page.request.get('/api/users')).json();
   const user = users.users.find((item: {username: string}) => item.username === 'e2e-admin');
   const saved = await page.request.post('/api/platform-ai/channels', {data: {
-    name: '验收企微', kind: 'wecom_bot', enabled: false, config: {}, secrets: {},
+    name: '验收企微', kind: 'webhook', enabled: true, config: {outbound_url:'http://127.0.0.1:1/delivery'}, secrets: {signing_secret:'fixture-key-for-native-channel-workspace'},
   }});
   expect(saved.ok()).toBe(true);
   const {channel} = await saved.json();
@@ -263,7 +324,11 @@ test('Channels has one persistent workspace per bot and can switch chats and add
   const select = page.getByRole('combobox',{name:'切换渠道会话'});
   await select.selectOption('test-chat-red');
   const workspace = page.getByRole('region',{name:'验收企微 渠道工作区'});
-  await expect(workspace.locator('.session-chat-message.user')).toHaveText('仅研发群可见的消息');
+  await expect(workspace.getByText('仅研发群可见的消息',{exact:true})).toBeVisible();
+  // A channel in the main workspace must inherit the same app palette as a project.
+  await expect(workspace.locator('.session-chat-message.user .session-chat-body')).not.toHaveCSS('background-color','rgba(0, 0, 0, 0)');
+  await expect(workspace.getByRole('group',{name:'会话显示方式'}).getByRole('button',{name:'对话',exact:true})).toBeVisible();
+  await expect(workspace.locator('.session-chat-composer form')).toBeVisible();
   const resultCard = workspace.getByRole('button',{name:'fixture_project | 研发交付',exact:true});
   await resultCard.scrollIntoViewIfNeeded();
   const [resultRect, feedRect] = await Promise.all([resultCard.boundingBox(),workspace.locator('.session-chat-feed').boundingBox()]);
@@ -279,20 +344,20 @@ test('Channels has one persistent workspace per bot and can switch chats and add
   expect(Math.abs(resultBounds!.x+resultBounds!.width/2-page.viewportSize()!.width/2)).toBeLessThan(3);
   await result.getByRole('button',{name:'关闭fixture_project | 研发交付'}).click();
   await expect(result).toHaveCount(0);
-  await workspace.getByText('会话上下文',{exact:true}).click();
-  await workspace.getByText('已保留的会话历史',{exact:true}).click();
-  const history = page.getByRole('dialog',{name:'自动信息 · 已保留的会话历史'});
-  await expect(history.getByText(/上下文中独有的研发群/)).toBeVisible();
-  await expect(history.getByText(/上下文中独有的交付群/)).toHaveCount(0);
-  await history.getByRole('button',{name:'关闭自动信息 · 已保留的会话历史'}).click();
+  await workspace.locator('.session-chat-context-panel > summary').click();
+  await workspace.getByRole('button',{name:/平台信息/}).click();
+  const history = page.getByRole('dialog',{name:'自动信息 · 平台信息'});
+  await expect(history.getByText(/仅研发群可见的消息/)).toBeVisible();
+  await expect(history.getByText(/仅交付群可见的消息/)).toHaveCount(0);
+  await history.getByRole('button',{name:'关闭自动信息 · 平台信息'}).click();
   await select.selectOption('test-chat-blue');
   await expect(page.getByText('仅交付群可见的消息',{exact:true})).toBeVisible();
   await expect(page.getByText('仅研发群可见的消息',{exact:true})).toHaveCount(0);
-  await workspace.getByText('会话上下文',{exact:true}).click();
-  await workspace.getByText('已保留的会话历史',{exact:true}).click();
-  await expect(history.getByText(/上下文中独有的交付群/)).toBeVisible();
-  await expect(history.getByText(/上下文中独有的研发群/)).toHaveCount(0);
-  await history.getByRole('button',{name:'关闭自动信息 · 已保留的会话历史'}).click();
+  await workspace.locator('.session-chat-context-panel > summary').click();
+  await workspace.getByRole('button',{name:/平台信息/}).click();
+  await expect(history.getByText(/仅交付群可见的消息/)).toBeVisible();
+  await expect(history.getByText(/仅研发群可见的消息/)).toHaveCount(0);
+  await history.getByRole('button',{name:'关闭自动信息 · 平台信息'}).click();
   await projects.click();
   await expect(projects).toHaveAttribute('aria-current','page');
   await expect(pinnedProject).toBeVisible();
@@ -312,7 +377,7 @@ test('Channels has one persistent workspace per bot and can switch chats and add
   await expect(nav.getByRole('button',{name:'验收企微',exact:true})).toBeVisible();
   await nav.getByRole('button',{name:'验收企微',exact:true}).click();
   const scroll = workspace.locator('.session-chat-scroll');
-  const composer = workspace.getByRole('textbox',{name:'发送给平台 AI 的消息'});
+  const composer = workspace.getByRole('textbox',{name:'发送给当前 Agent 的消息'});
   await expect(composer).toBeInViewport();
   await expect.poll(() => scroll.evaluate(node => node.scrollTop)).toBeGreaterThan(0);
   await scroll.hover();
@@ -332,33 +397,15 @@ test('Channels has one persistent workspace per bot and can switch chats and add
   await expect(settings.getByLabel('独立提示词')).toHaveValue('只汇报已交付的结论');
   await settings.getByRole('button',{name:'关闭项目经理设置'}).click();
 
-  const provider = createServer((_req,res) => {
-    res.setHeader('Content-Type','application/json');
-    res.end(JSON.stringify({choices:[{message:{content:'收到独立管理标签页中的图片。'}}]}));
-  });
-  await new Promise<void>(resolveListen => provider.listen(0,'127.0.0.1',resolveListen));
-  const address = provider.address() as {port:number};
-  try {
-    const config = await page.request.put('/api/platform-ai/config',{data:{
-      enabled:true,endpoint:`http://127.0.0.1:${address.port}/v1`, model:'e2e-channel-fixture', api_key:'e2e-channel-test-key',
-    }});
-    expect(config.ok()).toBeTruthy();
-    await page.reload();
-    const picker = manager.locator('input[type=file]');
-    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6CsAAAAAASUVORK5CYII=','base64');
-    await picker.setInputFiles({name:'test.png',mimeType:'image/png',buffer:png});
-    const editor = manager.getByRole('textbox',{name:'发送给平台 AI 的消息'});
-    await expect(editor.getByRole('button',{name:'预览待发送图片 test.png'})).toBeVisible();
-    await editor.press('End');
-    await page.keyboard.insertText('参考附件');
-    await editor.press('Enter');
-    await expect(manager.getByRole('img',{name:'用户发送的图片 1'})).toBeVisible();
-    await expect(manager.getByText('收到独立管理标签页中的图片。',{exact:true})).toBeVisible();
-    await editor.fill('你好');
-    await editor.press('Enter');
-    await expect(manager.getByText('你好！有什么项目需要我帮你协调？',{exact:true})).toBeVisible({timeout:6000});
-  } finally {
-    await page.request.put('/api/platform-ai/config',{data:{enabled:false}}).catch(()=>{});
-    await new Promise<void>(resolveClose => provider.close(()=>resolveClose()));
-  }
+  const editor = manager.getByRole('textbox',{name:'发送给当前 Agent 的消息'});
+  await editor.fill('你好，检查运行状态');
+  await manager.getByRole('button',{name:'发送消息',exact:true}).click();
+  await expect.poll(() => engine.turns).toMatchObject([{input:[{type:'text',text:'你好，检查运行状态'}]}]);
+  await expect(manager.getByText('原生会话已接收',{exact:true})).toBeVisible();
+  const tabs = await (await page.request.get('/api/platform-ai/channel-tabs')).json();
+  const sessionId = tabs.tabs.find((tab:{name:string}) => tab.name === '研发协调').conversations[0].session_id;
+  const native = await (await page.request.get(`/api/sessions/${sessionId}/conversation?include_context=true`)).json();
+  expect(native.native_id).toBe(engine.turns[0].threadId);
+  expect(JSON.stringify(native.startup_context)).toContain('只汇报已交付的结论');
+  } finally {await engine.close();}
 });

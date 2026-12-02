@@ -1,3 +1,4 @@
+import * as channelSession from '../src/services/platform-ai/channel-session.js';
 import Fastify from 'fastify';
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
 import {createTestDatabase} from './helpers/database.js';
@@ -21,6 +22,9 @@ let requiredAction:string|null;
 let guardRejection:boolean,canNew:boolean,historyAvailable:boolean,newCalls:number,historyCalls:number,newStatus:number,freshInputStatus:number;
 let beforeHistory:(()=>void)|null,beforeFreshCheck:(()=>void)|null,historyNative:string,checkNative:string,freshWarning:string|undefined,freshNeedsConfirmation:boolean;
 beforeEach(async()=>{
+  // Hold model behavior constant when exercising WeCom delivery and quoting.
+  vi.spyOn(channelSession, 'readOrQueueChannelReport').mockImplementation(item => ({action:'send',content:item.content}));
+
  ({cleanup}=createTestDatabase());user=createUser({username:'owner',password:'password1',role:'admin'}).id;other=createUser({username:'other',password:'password1',role:'admin'}).id;
  getDb().prepare("INSERT INTO projects(id,name,path,owner_id) VALUES('p','Project','/fixture',?)").run(user);
  setProjectToolAccess({projectId:'p',userId:user,canSession:true,canTerminal:true,sessionClients:['codex'],grantedBy:user});

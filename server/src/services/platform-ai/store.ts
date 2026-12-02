@@ -6,7 +6,7 @@ import { storeImageSources, storeUploadedImages, type ImageSource } from './atta
 
 export interface Conversation {
   id: string; user_id: string; channel_id: string | null; external_chat_id: string;
-  external_user_id: string; title: string; context: string; reply_context: string;
+  external_user_id: string; title: string; context: string; reply_context: string; session_id?: string | null;
 }
 export interface InboxMessage {
   id: string; conversation_id: string; external_id: string; content: string;
@@ -104,13 +104,16 @@ export function trackTask(conversation: Conversation, sessionId: string, require
 }
 
 /** FIFO within each conversation and lane; model work must not block quoted replies. */
-export function claimMessage(now: number, leaseMs: number, direct = false): InboxMessage | undefined {
+export function claimMessage(now: number, leaseMs: number, direct = false, lane: 'all'|'channel'|'platform' = 'all'): InboxMessage | undefined {
   return getDb().transaction(() => {
     const row = getDb().prepare(`SELECT m.* FROM platform_ai_messages m
-      WHERE m.role='user' AND m.status='queued' AND json_extract(m.reply_context,'$.direct_route') IS ${direct?'NOT NULL':'NULL'} AND m.available_at<=?
+      WHERE m.role='user' AND m.status='queued' AND json_extract(m.reply_context,'$.direct_route') IS ${direct?'NOT NULL':'NULL'} AND m.available_at<=@now
+      AND (@lane='all' OR EXISTS (SELECT 1 FROM platform_ai_conversations c WHERE c.id=m.conversation_id
+        AND (c.channel_id IS NOT NULL OR c.external_chat_id LIKE 'manager:%'
+          OR json_extract(m.reply_context,'$.report_id') IS NOT NULL)=(@lane='channel')))
       AND NOT EXISTS (SELECT 1 FROM platform_ai_messages prior WHERE prior.conversation_id=m.conversation_id
         AND prior.role='user' AND (json_extract(prior.reply_context,'$.direct_route') IS NOT NULL) = ${direct?1:0} AND (prior.status='processing' OR (prior.status='queued' AND prior.rowid<m.rowid)))
-      ORDER BY m.rowid LIMIT 1`).get(now) as InboxMessage | undefined;
+      ORDER BY (json_extract(m.reply_context,'$.report_id') IS NOT NULL), m.rowid LIMIT 1`).get({now,lane}) as InboxMessage | undefined;
     if (!row) return undefined;
     getDb().prepare("UPDATE platform_ai_messages SET status='processing',attempts=attempts+1,lease_until=? WHERE id=?")
       .run(now + leaseMs, row.id);

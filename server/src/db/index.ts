@@ -8,7 +8,7 @@ import {migrateNotifications} from '../services/notification-schema.js';
 import {migrateSessionStatistics} from './session-statistics.js';
 
 let db: Database.Database;
-const SCHEMA_VERSION = 35;
+const SCHEMA_VERSION = 36;
 
 function tableColumns(table: string): Set<string> {
   const rows = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;

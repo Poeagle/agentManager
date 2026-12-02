@@ -1,9 +1,16 @@
+import * as channelSession from '../src/services/platform-ai/channel-session.js';
 import { once } from 'events';
-import {writeFileSync,mkdirSync} from 'fs';
+import {readFileSync,writeFileSync,mkdirSync} from 'fs';
 import {join} from 'path';
 import { createCipheriv, randomBytes } from 'crypto';
 import { WebSocket, WebSocketServer } from 'ws';
 import { WSClient } from '@wecom/aibot-node-sdk';
+import websocket from '@fastify/websocket';
+import { agentRoutes } from '../src/routes/agent.js';
+import { getAgent } from '../src/services/agents/index.js';
+import type { ConversationAttachment, AgentMessage } from '../src/services/agents/types.js';
+import * as sessionManager from '../src/services/session-manager.js';
+import * as conversationReader from '../src/services/conversation-reader.js';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { authHook, createSession, createUser, setProjectToolAccess } from '../src/auth.js';
@@ -12,7 +19,6 @@ import { platformAiRoutes } from '../src/routes/platform-ai.js';
 import { getBotTransport } from '../src/services/platform-ai/channel-runtime.js';
 import { compactText, decodeCallback, deliverMessage, getChannel, saveChannel } from '../src/services/platform-ai/channels.js';
 import { updateAiConfig } from '../src/services/platform-ai/config.js';
-import { conversationHistoryForModel } from '../src/services/platform-ai/context.js';
 import { publishMessage } from '../src/services/platform-ai/live.js';
 import { enqueueNotice, receiveMessage, getConversation, trackTask } from '../src/services/platform-ai/store.js';
 import { WecomBotManager } from '../src/services/platform-ai/wecom-bot.js';
@@ -40,6 +46,9 @@ let rejectImage = false;
 let uploadCount = 0;
 
 beforeEach(async () => {
+  // Hold model behavior constant when exercising WeCom delivery and quoting.
+  vi.spyOn(channelSession, 'readOrQueueChannelReport').mockImplementation(item => ({action:'send',content:item.content}));
+
   const database = createTestDatabase(); cleanup = database.cleanup; databaseDir = database.dir;
   admin = createUser({username: 'admin', password: 'password1', role: 'admin'}).id;
   member = createUser({username: 'member', password: 'password1'}).id;
@@ -48,6 +57,8 @@ beforeEach(async () => {
   memberCookie = `agentmanager_session=${createSession(member)}`;
   updateAiConfig({enabled: true, endpoint: 'https://model.example/v1', model: 'test', api_key: 'model-secret'});
   app = Fastify(); app.addHook('onRequest', authHook);
+  await app.register(websocket);
+  await app.register(agentRoutes,{prefix:'/api'});
   await app.register(platformAiRoutes, {prefix: '/api', runWorker: false}); await app.ready();
   sockets = []; frames = []; rejectAuth = false; rejectStream = false;rejectImage=false;uploadCount=0;
   server = new WebSocketServer({host: '127.0.0.1', port: 0}); await once(server, 'listening');
@@ -313,97 +324,93 @@ describe('project notification classification through the native adapter and WeC
   });
 });
 
+function channelNativeFixture(answer: (sessionId:string,text:string,clientId:string,files:ConversationAttachment[]) => string | Promise<string>) {
+  const transcripts = new Map<string,AgentMessage[]>();
+  vi.spyOn(sessionManager,'spawnSession').mockImplementation(async id => {
+    transcripts.set(id, []);
+    getDb().prepare("UPDATE sessions SET native_session_id=?,status='running' WHERE id=?").run('channel-fixture-'+id,id);
+  });
+  const read = conversationReader.readConversation;
+  vi.spyOn(conversationReader,'readConversation').mockImplementation(async (context,query) => {
+    const messages = context.id && transcripts.get(context.id);
+    return messages ? {messages,metadata:null,cache_drops:[],statistics:[],reset:false,generation:'test',available:true,has_more:false}
+      : read(context,query);
+  });
+  return vi.spyOn(getAgent('codex').input,'submit').mockImplementation(async (context,text,clientId,files) => {
+    const sessionId = context.session.id!;
+    const messages = transcripts.get(sessionId);
+    if (!messages || !clientId) throw Error('Invalid native fixture receipt');
+    const turn = 'fixture-turn-'+clientId;
+    messages.push({id:'fixture-input-'+clientId,role:'user',text,client_id:clientId,turn_id:turn,timestamp:null});
+    const output = await answer(sessionId,text,clientId,files ?? []);
+    messages.push({id:'fixture-output-'+clientId,role:'assistant',phase:'final',text:output,turn_id:turn,timestamp:null});
+    return true;
+  });
+}
+
 describe('WeCom quoted notification direct routing',()=>{
- it.each(['continue', 'ambiguous', 'uncertain', 'stale', 'wrong-tab', 'unknown-route', 'switch-project', 'switch-uncertain'])('uses delivered context for a plain follow-up: %s', async scenario => {
+ it.each(['continue','ambiguous','uncertain','stale','unknown-route'])('routes a normal turn with references to delivered notices: %s', async scenario => {
   const channel = bot();
   bind(channel.id);
   manager.start();
   await connected(channel.id);
-  const conversationId = receiveMessage({userId: member, channelId: channel.id, externalUserId: 'wx-member',
-    chatId: 'wx-member', messageId: 'original', content: '分析崩溃截图'}).conversation_id;
+  const {conversation_id:conversationId} = receiveMessage({userId:member,channelId:channel.id,externalUserId:'wx-member',
+    chatId:'wx-member',messageId:'original',content:'分析崩溃截图'});
   getDb().prepare("UPDATE platform_ai_messages SET status='done'").run();
-  for (const [tab, project, title, body, destination] of [
-    ['libtorch', 'dolphindb_manager', 'LibTorch 优化', '750 股一批从 203 ms 降到 82 ms', conversationId],
-    ['wrong', 'octoally-app', '平台开发', '正在调整界面', scenario === 'ambiguous' ? conversationId : null],
+  for (const [tab, project, title, body] of [
+    ['libtorch','dolphindb_manager','LibTorch 优化','750 股一批从 203 ms 降到 82 ms'],
+    ...(scenario === 'ambiguous' ? [['other','octoally-app','平台开发','正在调整界面']] : []),
   ]) {
-    getDb().prepare('INSERT INTO projects(id,name,path,owner_id) VALUES(?,?,?,?)').run(project, project, '/fixture/'+project, member);
-    setProjectToolAccess({projectId: project, userId: member, canSession: true, canTerminal: true, sessionClients: ['codex'], grantedBy: admin});
+    getDb().prepare('INSERT INTO projects(id,name,path,owner_id) VALUES(?,?,?,?)').run(project,project,'/fixture/'+project,member);
+    setProjectToolAccess({projectId:project,userId:member,canSession:true,canTerminal:true,sessionClients:['codex'],grantedBy:admin});
     getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,codex_session_id,created_by_user_id) VALUES(?,?,?,'running','session','codex',?,?)")
-      .run(tab, project, title, 'native-'+tab, member);
-    if (!destination) continue;
-    const task = trackTask(getConversation(destination)!, tab, title, 0, 'turn-'+tab);
+      .run(tab,project,title,'native-'+tab,member);
+    const task = trackTask(getConversation(conversationId)!,tab,title,0,'turn-'+tab);
     getDb().prepare("UPDATE platform_ai_tasks SET status='reported_complete' WHERE id=?").run(task.id);
-    enqueueNotice(destination, `task:${task.id}:done`, body, {notification_target: notificationReplyTarget(tab, 'ref:turn-'+tab)});
+    enqueueNotice(conversationId,`task:${task.id}:done`,body,{notification_target:notificationReplyTarget(tab,'ref:turn-'+tab)});
   }
-  for (let tick=0;tick<3;tick++) {worker.tick(); await worker.drain();}
+  worker.tick(); await worker.drain();
   expect(frames.some(frame => frame.body?.markdown?.content.includes('82 ms'))).toBe(true);
-  const route = getDb().prepare("SELECT id FROM platform_ai_reply_routes WHERE session_id='libtorch'").get() as {id:string};
-  const explicitTarget = scenario === 'switch-project' || scenario === 'switch-uncertain';
-  const userText = explicitTarget ? '把这句话发给平台开发：请核对新界面' : '还能继续优化吗';
-  const api = vi.spyOn(platformTools, 'platformApi').mockImplementation(async (_app, _user, method, url) => {
-    if (url.endsWith('/agent-messages')) return {messages: [{role: 'user', text: '优化取数', task_reference: scenario === 'stale' ? 'new-turn' : 'turn-libtorch'}]};
-    if (url.includes('/display?')) return {processState: 'idle', promptType: null, cursor: 0};
-    if (method === 'POST' && url.endsWith('/input')) {
-      if (scenario === 'uncertain') throw new Error('connection lost');
-      return {status: 'queued'};
+  const call = platformTools.platformApi;
+  const dispatch = vi.fn();
+  vi.spyOn(platformTools,'platformApi').mockImplementation(async (...args) => {
+    const [,,method,url,body] = args;
+    if (!url.includes('/api/sessions/libtorch/')) return call(...args);
+    if (url.endsWith('/agent-messages')) return {messages:[{role:'user',text:'优化取数',task_reference:scenario==='stale'?'new-turn':'turn-libtorch'}]};
+    if (url.includes('/display?')) return {processState:'idle',promptType:null,cursor:0};
+    if (method==='POST' && url.endsWith('/input')) {
+      dispatch(body?.input);
+      if (scenario==='uncertain') throw Error('connection lost');
+      return {status:'queued'};
     }
     throw Error('Unexpected test API '+url);
   });
-  const explicitDispatch = explicitTarget ? vi.spyOn(platformTools, 'executePlatformTool').mockResolvedValue(scenario === 'switch-uncertain'
-    ? {session_id: 'wrong', status: 'uncertain'} : {session_id: 'wrong', monitoring: true}) : undefined;
-  const fetch = vi.fn(async (_url:string, options:RequestInit) => {
-    const request = JSON.parse(String(options.body));
-    const input = request.messages.at(-1).content as string;
-    expect(input).toContain(userText);
-    expect(input).toContain('750 股一批从 203 ms 降到 82 ms');
-    expect(input).toContain('dolphindb_manager');
-    expect(request.tools).toContainEqual(expect.objectContaining({function: expect.objectContaining({name: 'continue_wecom_task'})}));
-    if (scenario === 'ambiguous') expect(input).toContain('正在调整界面');
-    else expect(input).not.toContain('正在调整界面');
-    const message = scenario === 'ambiguous'
-      ? {content: '你想继续 LibTorch 优化，还是平台开发？'}
-      : {content: null, tool_calls: [{id: 'choose', type: 'function', function: scenario === 'wrong-tab' || explicitTarget
-        ? {name: 'send_to_session', arguments: JSON.stringify({session_id: 'wrong', instruction: userText})}
-        : {name: 'continue_wecom_task', arguments: JSON.stringify({route_id: scenario === 'unknown-route' ? 'unrelated-route' : route.id})}}]};
-    return new Response(JSON.stringify({choices: [{message}]}));
+  const native = channelNativeFixture(async (sessionId,text,clientId) => {
+    expect(text).toContain('还能继续优化吗');
+    expect(text).toContain('750 股一批从 203 ms 降到 82 ms');
+    const details = JSON.parse(text.match(/<octoally_channel_notices>\n(.+)\n<\/octoally_channel_notices>/)![1]);
+    expect(details.message_id).toBe(clientId);
+    if (scenario==='ambiguous') {
+      expect(details.notices).toHaveLength(2);
+      return '你想继续 LibTorch 优化，还是平台开发？';
+    }
+    expect(details.notices).toHaveLength(1);
+    try {
+      return await channelSession.continueChannelNotice(app,sessionId,member,clientId,
+        scenario==='unknown-route'?'unrelated-route':details.notices[0].route_id);
+    } catch (error) {return (error as Error).message;}
   });
-  vi.stubGlobal('fetch', fetch);
   const frame = inbound('plain-follow-up');
-  frame.body.text.content = userText;
+  frame.body.text.content = '还能继续优化吗';
   send(frame); send(frame);
   await expect.poll(() => getDb().prepare("SELECT count(*) n FROM platform_ai_messages WHERE external_id='plain-follow-up'").get()).toEqual({n:1});
-  worker.tick(); await worker.drain(); worker.tick(); await worker.drain();
-  const submits = api.mock.calls.filter(call => call[2] === 'POST');
-  if (scenario === 'continue' || scenario === 'uncertain') {
-    expect(submits).toHaveLength(1);
-    expect(submits[0][3]).toBe('/api/sessions/libtorch/input');
-    expect(submits[0][4]?.input).toMatch(/^还能继续优化吗\n\n\[Platform task reference: quoted_/);
-  } else {
-    expect(submits).toHaveLength(0);
-  }
-  if (explicitDispatch) {
-    expect(explicitDispatch).toHaveBeenCalledTimes(1);
-    expect(explicitDispatch.mock.calls[0][2]).toBe('send_to_session');
-    expect(JSON.parse(explicitDispatch.mock.calls[0][3])).toEqual({session_id: 'wrong', instruction: userText});
-  }
-  expect(fetch).toHaveBeenCalledTimes(1);
-  const stored = JSON.parse(getConversation(conversationId)!.context);
-  expect(JSON.stringify(conversationHistoryForModel(stored))).not.toContain('750 股一批从 203 ms 降到 82 ms');
-  const visible = await app.inject({url:`/api/platform-ai/conversations/${conversationId}/context`,headers:{cookie:memberCookie}});
-  expect(visible.statusCode).toBe(200);
-  expect(visible.json()).toMatchObject({source:'retained',messages:expect.arrayContaining([
-    expect.objectContaining({role:'user',content:userText,notices:expect.arrayContaining([
-      expect.objectContaining({project:'dolphindb_manager',tab:'LibTorch 优化',content:expect.stringContaining('750 股一批从 203 ms 降到 82 ms')}),
-    ])}),
-  ])});
-  expect(visible.body).not.toContain(route.id);
-  const expected = {continue:'已排队提交到「dolphindb_manager / LibTorch 优化」', ambiguous:'你想继续 LibTorch 优化，还是平台开发？',
-    uncertain:'dolphindb_manager / LibTorch 优化', stale:'已经进入其他任务轮次', 'wrong-tab':'请明确要继续的项目或标签页',
-    'unknown-route':'请明确要继续的项目或标签页', 'switch-project':'已转发到「octoally-app / 平台开发」',
-    'switch-uncertain':'投递结果待核对，目标是「octoally-app / 平台开发」'}[scenario];
-  const reply = frames.find(frame => frame.headers.req_id === 'request-plain-follow-up' && frame.body?.stream?.finish)?.body.stream.content;
-  expect(reply).toContain(expected);
-  if (scenario === 'uncertain') expect(reply).toContain('投递结果待核对');
+  for (let tick=0;tick<3;tick++) {worker.tick(); await worker.drain();}
+  expect(native).toHaveBeenCalledOnce();
+  if (scenario==='continue'||scenario==='uncertain') expect(dispatch).toHaveBeenCalledWith(expect.stringMatching(/^还能继续优化吗\n\n\[Platform task reference: quoted_/));
+  else expect(dispatch).not.toHaveBeenCalled();
+  const expected = {continue:'已排队提交到「dolphindb_manager / LibTorch 优化」',ambiguous:'你想继续 LibTorch 优化，还是平台开发？',
+    uncertain:'投递结果待核对',stale:'已经进入其他任务轮次','unknown-route':'原通知已变更或不属于当前渠道消息'}[scenario];
+  expect(frames.find(frame => frame.headers.req_id === 'request-plain-follow-up' && frame.body?.stream?.finish)?.body.stream.content).toContain(expected);
  });
  it.each(['text','mixed'])('delivers a prefixed notice and routes a %s quote through the quick lane, deduplicating WebSocket replay',async quoteType=>{
   const channel=bot();bind(channel.id);manager.start();await connected(channel.id);
@@ -507,12 +514,14 @@ describe('WeCom image and mixed-message ingestion', () => {
   it('persists, decrypts and displays a mixed message, feeds the model real image bytes, and deduplicates replay', async () => {
     const channel = bot(); bind(channel.id); manager.start(); await connected(channel.id);
     const image = imageFixture();
-    const modelBodies: any[] = [];
-    const fetch = vi.fn().mockImplementation(async (url: string, options?: RequestInit) => {
-      if (url === image.source.url) return new Response(image.encrypted, {status: 200});
-      modelBodies.push(JSON.parse(String(options?.body)));
-      return new Response(JSON.stringify({choices: [{message: {role: 'assistant', content: '图片已收到，请说明要修改的项目。'}}]}), {status: 200});
-    }); vi.stubGlobal('fetch', fetch);
+    const fetch = vi.fn().mockImplementation(async () => new Response(image.encrypted,{status:200}));
+    vi.stubGlobal('fetch',fetch);
+    const native = channelNativeFixture((_id,text,_clientId,files) => {
+      expect(text).toBe('请根据截图分析');
+      expect(files).toHaveLength(1);
+      expect(readFileSync(files[0].path)).toEqual(png);
+      return '图片已收到，请说明要修改的项目。';
+    });
     const frame = {...inbound('with-image'), body: {...inbound('with-image').body, msgtype: 'mixed', text: undefined, mixed: {msg_item: [
       {msgtype: 'text', text: {content: '请根据截图分析'}}, {msgtype: 'image', image: image.source},
     ]}}};
@@ -530,36 +539,27 @@ describe('WeCom image and mixed-message ingestion', () => {
     expect(viewed.headers['content-type']).toContain('image/png'); expect(viewed.rawPayload.equals(png)).toBe(true);
     expect((await app.inject({url})).statusCode).toBe(401);
     expect((await app.inject({url, headers: {cookie: adminCookie}})).statusCode).toBe(404);
-    worker.tick(); await worker.drain(); worker.tick(); await worker.drain();
-    const content = modelBodies[0].messages.find((message: any) => message.role === 'user').content;
-    expect(content).toEqual([expect.objectContaining({type: 'text'}), {type: 'image_url', image_url: {url: `data:image/png;base64,${png.toString('base64')}`}}]);
-    expect(modelBodies[0].messages.some((message: any) => message.attachment_ids)).toBe(false);
-    expect(fetch.mock.calls.filter(call => call[0] === image.source.url)).toHaveLength(1);
+    for (let tick=0;tick<3;tick++) {worker.tick(); await worker.drain();}
+    expect(native).toHaveBeenCalledOnce();
+    expect(fetch).toHaveBeenCalledOnce();
     expect(frames.some(frame => frame.body?.stream?.finish && frame.body.stream.content.includes('图片已收到'))).toBe(true);
-    const stored = getDb().prepare('SELECT context FROM platform_ai_conversations').get() as {context: string};
-    expect(stored.context).toContain(attachment.id); expect(stored.context).not.toContain(png.toString('base64'));
     await prepareImages(message.id); expect(fetch.mock.calls.filter(call => call[0] === image.source.url)).toHaveLength(1);
   });
 
-  it('keeps image-only messages and falls back honestly when a text-only model rejects vision input', async () => {
+  it('sends an image-only event through the native attachment path', async () => {
     const channel = bot(); bind(channel.id); manager.start(); await connected(channel.id);
-    const image = imageFixture(); let textCalls = 0;
-    vi.stubGlobal('fetch', vi.fn().mockImplementation(async (url: string, options?: RequestInit) => {
-      if (url === image.source.url) return new Response(image.encrypted, {status: 200});
-      const body = JSON.parse(String(options?.body));
-      if (body.messages.some((message: any) => Array.isArray(message.content))) return new Response('{}', {status: 400});
-      textCalls++;
-      expect(body.messages.at(-1).content).toContain('不得猜测图片内容');
-      expect(body.messages[0].content).not.toContain('当前模型接口拒绝图片输入');
-      return new Response(JSON.stringify({choices: [{message: {role: 'assistant', content: '原图已保存，可交给工作 Agent 查看。'}}]}), {status: 200});
-    }));
-    send({...inbound('image-only'), body: {...inbound('image-only').body, msgtype: 'image', text: undefined, image: image.source}} as any);
-    await expect.poll(() => getDb().prepare("SELECT COUNT(*) AS n FROM platform_ai_attachments WHERE status='ready'").get()).toEqual({n: 1});
-    worker.tick(); await worker.drain(); worker.tick(); await worker.drain();
-    expect(getDb().prepare("SELECT status FROM platform_ai_messages WHERE role='user'").get()).toEqual({status: 'done'});
-    expect(textCalls).toBe(1);
-    expect((getDb().prepare("SELECT content FROM platform_ai_messages WHERE role='assistant'").get() as {content: string}).content).toContain('当前模型接口未接受图像输入');
-    expect(frames.some(frame => frame.body?.stream?.finish && frame.body.stream.content.includes('图片已保存'))).toBe(true);
+    const image = imageFixture();
+    vi.stubGlobal('fetch',vi.fn(async () => new Response(image.encrypted,{status:200})));
+    const native = channelNativeFixture((_id,text,_clientId,files) => {
+      expect(text).toContain('请查看我发送的图片');
+      expect(readFileSync(files[0].path)).toEqual(png);
+      return '已收到图片。';
+    });
+    send({...inbound('image-only'),body:{...inbound('image-only').body,msgtype:'image',text:undefined,image:image.source}} as any);
+    await expect.poll(() => getDb().prepare("SELECT COUNT(*) AS n FROM platform_ai_attachments WHERE status='ready'").get()).toEqual({n:1});
+    for (let tick=0;tick<3;tick++) {worker.tick(); await worker.drain();}
+    expect(native).toHaveBeenCalledOnce();
+    expect(frames.some(frame => frame.body?.stream?.finish && frame.body.stream.content.includes('已收到图片'))).toBe(true);
   });
 
   it('retains failed image records without leaking temporary media credentials or downloading unbound users images', async () => {
@@ -581,18 +581,17 @@ describe('WeCom image and mixed-message ingestion', () => {
 });
 
 describe('WeCom bot transport with the real official SDK and a local WebSocket peer', () => {
-  it('runs the durable inbox/model/outbox flow and delivers the reply without any extra model calls for notifications', async () => {
+  it('runs the durable native inbox/outbox flow and delivers the reply without any extra model calls for notifications', async () => {
     const channel = bot(); bind(channel.id); manager.start(); await connected(channel.id);
-    const fetch = vi.fn().mockImplementation(async () => new Response(JSON.stringify({choices: [{message: {role: 'assistant', content: '项目查询结果'}}]}), {status: 200}));
-    vi.stubGlobal('fetch', fetch);
+    const native = channelNativeFixture(() => '项目查询结果');
     send(); await expect.poll(() => frames.some(frame => frame.body?.stream)).toBe(true);
-    worker.tick(); await worker.drain(); worker.tick(); await worker.drain();
-    expect(fetch).toHaveBeenCalledTimes(1);
+    for (let tick=0;tick<3;tick++) {worker.tick(); await worker.drain();}
+    expect(native).toHaveBeenCalledOnce();
     expect(frames.some(frame => frame.body?.stream?.content === '项目查询结果' && frame.body.stream.finish)).toBe(true);
     const conversation = (getDb().prepare('SELECT id FROM platform_ai_conversations').get() as {id: string}).id;
     enqueueNotice(conversation, 'task:fixture:blocked', '需要你确认接口字段');
     worker.tick(); await worker.drain();
-    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(native).toHaveBeenCalledOnce();
     expect(frames.at(-1)).toMatchObject({cmd: 'aibot_send_msg', body: {markdown: {content: '需要你确认接口字段'}}});
     expect(getDb().prepare("SELECT COUNT(*) AS n FROM platform_ai_outbox WHERE status='sent'").get()).toEqual({n: 2});
   });
@@ -760,7 +759,7 @@ describe('WeCom configuration, group subscriptions and migration', () => {
     getDb().exec(`CREATE TABLE old_channels (id TEXT PRIMARY KEY,name TEXT NOT NULL,kind TEXT NOT NULL CHECK(kind IN ('webhook','wecom','wechat','qq')),enabled INTEGER NOT NULL DEFAULT 0,config TEXT NOT NULL DEFAULT '{}',secrets TEXT NOT NULL DEFAULT '',created_at TEXT NOT NULL DEFAULT (datetime('now')));
       INSERT INTO old_channels SELECT * FROM platform_ai_channels; DROP TABLE platform_ai_channels; ALTER TABLE old_channels RENAME TO platform_ai_channels; PRAGMA user_version=15;`);
     closeDb(); initDb();
-    expect(getDb().pragma('user_version', {simple: true})).toBe(35);
+    expect(getDb().pragma('user_version', {simple: true})).toBe(36);
     expect(getDb().pragma('foreign_key_check')).toEqual([]);
     expect(getDb().pragma('foreign_keys', {simple: true})).toBe(1);
     expect(getDb().prepare('SELECT COUNT(*) AS n FROM platform_ai_bindings').get()).toEqual({n: 1});

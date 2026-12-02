@@ -314,6 +314,9 @@ platform-skills/
 
 平台启动 Agent 标签页时从会话记录注入 `source_tab_id` 和 `project_id`，与 `agent-docs` 的 `capabilities` 返回值一致。用户说「这个标签页」时，Agent 用 `source_tab_id` 定位目标，例如将它填入已有标签页定时任务的 `target_session_id`。新开和简要压缩在新原生会话中重新注入同一平台身份，重载从原标签记录恢复，原生压缩后的平台输入会补齐 Codex 的发现上下文。右上角「会话上下文 → 平台信息」集中展示平台提供的内容，包括标签页和项目 ID、共享资源及已注入的 Skills 清单。新标签页在首次发送前即可查看 ID。`agent-docs` 随平台 Skills 发现。API 调用仍由服务端按当前身份和权限校验。
 
+Channels 的网页项目经理和渠道聊天使用普通受管 Codex 会话、相同的 Agent Docs 和 Skill 发现机制。渠道绑定负责独立标识、授权和外部投递。Channels 没有默认项目，`project_id` 为 `null`。需要项目参数的操作使用明确目标，服务端仍按真实用户权限校验。Super Agent 角色和标签页提示词作为原生会话上下文显示。
+
+
 Codex App Server 冷恢复已有标签页时，首次原生 `thread/resume` 使用该标签页的工具环境和现有模型设置，随后才刷新 Skill 说明并连接终端。已加载线程的工具环境由加载时的配置决定。发现旧线程的工具环境缺失时，可在同一标签页新开对话恢复协作连接。
 
 只有通过平台启动的授权 Agent 会话接收这些配置。全局 Skill 目录、项目文件和共享 Codex App Server 的进程级技能目录均无需改动。在「Skills」下载或移除后，新开的平台标签页读取当时的目录。内置包在界面中可浏览，下载包可按账号移除。

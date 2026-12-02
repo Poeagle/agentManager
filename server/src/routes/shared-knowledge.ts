@@ -179,12 +179,12 @@ export const sharedKnowledgeRoutes: FastifyPluginAsync = async app => {
   }));
 };
 
-type SourceScope = { userId: string; projectId?: string; source?: Pick<Session, 'id' | 'created_at'> };
+type SourceScope = { userId: string; projectId?: string | null; source?: Pick<Session, 'id' | 'created_at'> };
 
 function knowledgeReadProject(scope: SourceScope, projectId?: string, selection?: 'project' | 'platform') {
   if (!projectId) {
     if (!scope.projectId && selection === 'project') throw new KnowledgeError(422, '项目共享知识需要 project_id 或 context_tab_id');
-    return scope.projectId;
+    return scope.projectId ?? undefined;
   }
   if (selection === 'platform') throw new KnowledgeError(400, '平台共享知识无需指定项目');
   if (!userProjectIds(scope.userId).has(projectId)) throw new KnowledgeError(404, '找不到项目');
@@ -204,7 +204,7 @@ export function registerAgentKnowledgeRoutes(app: FastifyInstance, scopeFor: (re
     const source = scopeFor(req);
     const projectId = knowledgeReadProject(source, query.project_id, params.scope);
     const history = query.history === '1';
-    if ((history || query.revision !== undefined) && (projectId !== source.projectId ||
+    if ((history || query.revision !== undefined) && (projectId !== (source.projectId ?? undefined) ||
       !userHasPermission(source.userId, params.scope === 'platform' ? 'settings' : 'agent_api', 'write'))) {
       throw new KnowledgeError(403, '缺少按变更编号读取的权限');
     }

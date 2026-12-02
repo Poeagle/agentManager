@@ -2,6 +2,8 @@ import {useConversationSendGuard} from '../lib/use-conversation-send-guard';
 import type {QuotaHandoffProgress} from '../../../server/src/shared/quota-handoff-progress';
 import {useConversationNotificationVisibility} from '../lib/use-conversation-notification-visibility';
 import type {ConversationFocus} from '../lib/notifications';
+import { ConversationCard } from './ConversationCard';
+import { AiMessageImages } from './AiMessageImages';
 import {ConversationBatchCard} from './ConversationBatchCard';
 import {knowledgeChangesByNextInput, SessionKnowledgeCards, useSessionKnowledgeChanges} from './SessionKnowledgeCards';
 import {composerKey,loadComposer,saveComposer,emptyComposer,combinedBatch,type ComposerState,type BatchEntry} from '../lib/batch-composer';
@@ -458,6 +460,7 @@ const Bubble = memo(function Bubble({
     );
   if (message.role === 'user' && message.input_source) {
     const scheduled = message.input_source.kind === 'scheduled';
+    const projectResult = message.input_source.kind === 'project_result';
     const handoff = message.input_source.kind === 'agent_handoff';
     const sourceLabel = scheduled ? '定时任务' : '平台消息';
     return <>
@@ -465,11 +468,11 @@ const Bubble = memo(function Bubble({
       <article className="session-chat-sourced" data-input-source={message.input_source.kind} data-chat-message-id={message.id}>
         <ConversationDialogCard
           active={active}
-          title={handoff ? message.input_source.label : `${sourceLabel} · ${message.input_source.label}`}
+          title={handoff || projectResult ? message.input_source.label : `${sourceLabel} · ${message.input_source.label}`}
           summary={
             <>
-              {handoff ? <MessagesSquare size={14} /> : <CalendarClock size={14} />}
-              {!handoff && <span>{sourceLabel}</span>}
+              {!projectResult && (handoff ? <MessagesSquare size={14} /> : <CalendarClock size={14} />)}
+              {!handoff && !projectResult && <span>{sourceLabel}</span>}
               <strong title={message.input_source.label}>{message.input_source.label}</strong>
               {(scheduled || handoff) && message.timestamp && Number.isFinite(Date.parse(message.timestamp)) && (
                 <time dateTime={message.timestamp} title="发送时间">
@@ -477,7 +480,7 @@ const Bubble = memo(function Bubble({
                 </time>
               )}
               {message.queued && <span>已排队</span>}
-              <span className="conversation-question-expand">查看详情</span>
+              {!projectResult && <span className="conversation-question-expand">查看详情</span>}
             </>
           }
         >
@@ -486,6 +489,13 @@ const Bubble = memo(function Bubble({
             {parsed.text && <ConversationMarkdown content={parsed.text} messageId={message.id}
               projectId={projectId} projectPath={projectPath} onOpenFile={onOpenFile} onNavigate={onNavigate} />}
             <ConversationMessageAttachments items={parsed.attachments} projectId={projectId} projectPath={projectPath} onOpenFile={onOpenFile} />
+            {message.channel_record?.images && <AiMessageImages attachments={message.channel_record.images} />}
+            {message.channel_record?.report?.content && <ConversationCard summary="Super Agent 汇报">
+              <ConversationMarkdown content={message.channel_record.report.content} messageId={message.id + '-report'} projectId={projectId} onNavigate={onNavigate} />
+            </ConversationCard>}
+            {message.channel_record?.report && <p className="session-chat-status">
+              {message.channel_record.report.error || ({sent:'已投递',pending:'等待 Super Agent 处理',sending:'正在投递'} as Record<string,string>)[message.channel_record.report.status]}
+            </p>}
             {metadata}
           </div>
         </ConversationDialogCard>
@@ -668,6 +678,8 @@ const Bubble = memo(function Bubble({
         {streaming && !isThinkingOnly(message) && (
           <span className="session-chat-caret" aria-label="正在输出" />
         )}
+      {message.channel_record?.images && <AiMessageImages attachments={message.channel_record.images} />}
+      {message.channel_record?.error && <p className="session-chat-error">{message.channel_record.error}</p>}
     </ConversationMessageFrame>
   </>;
 });
@@ -687,6 +699,7 @@ export function SessionConversation({
   focusTarget,
   onFocusTargetVisible,
   draftScope,
+  channelMessages,
   presentation="full",
 }: {
   session: Session;
@@ -707,6 +720,7 @@ export function SessionConversation({
   focusTarget?:ConversationFocus|null;
   onFocusTargetVisible?:()=>void;
   draftScope?:string;
+  channelMessages?: ConversationMessage[];
   presentation?:"full"|"notification";
 }) {
   const compaction = useConversationCompaction(
@@ -2188,7 +2202,10 @@ export function SessionConversation({
   const { transcript, injected } = useMemo(() => {
     const transcript: TimelineMessage[] = [];
     const injected: TimelineMessage[] = [];
+    const reportTurns = new Set(messages.flatMap(message =>
+      message.turn_id && message.input_source?.kind === 'channel_report' ? [message.turn_id] : []));
     for (const message of messages) {
+      if (message.input_source?.kind === 'channel_report' || message.turn_id && reportTurns.has(message.turn_id)) continue;
       if (message.role === 'user' && !message.input_source && !isWaitingConversationInput(message)
         && sessionContextParts(message.text).length > 0) injected.push(message);
       else transcript.push(message);
@@ -2204,9 +2221,11 @@ export function SessionConversation({
         .map(({ context, text, body }, index) => ({ ...message, context, text, body, id: `${message.id}:${index}` })),
     );
     const latestCatalog = entries.filter(entry => entry.context.kind === 'platform_skills').at(-1);
+    const channelRole = entries.filter(entry => entry.context.kind === 'channel_role').at(-1);
     const memory = entries.filter(entry => entry.context.kind === 'memory_titles').at(-1);
     const visible = omitRepeatedSharedResourceNotices(entries.filter(entry =>
       (entry.context.kind !== 'platform_skills' || entry === latestCatalog) &&
+      (entry.context.kind !== 'channel_role' || entry === channelRole) &&
       entry.context.kind !== 'memory_titles' &&
       !(memory && entry.context.kind === 'knowledge' && entry.body.startsWith('Published shared memory for this tab.'))));
     const platformSections = new Map<string, string[]>();
@@ -2242,9 +2261,15 @@ export function SessionConversation({
       context: { kind: 'platform_info', label: '平台信息', source: '' },
     }, ...otherEntries];
   }, [page?.startup_context, page?.managed_knowledge_context, page?.artifact_directory, injected, session.id, session.mode, session.project_id]);
+  const renderedTranscript = useMemo(() => {
+    if (!channelMessages?.length) return transcript;
+    const nativeClients = new Set(transcript.flatMap(message => message.client_id ? [message.client_id] : []));
+    return [...channelMessages.filter(message => !message.client_id || !nativeClients.has(message.client_id)), ...transcript]
+      .sort((left, right) => (Date.parse(left.timestamp || '') || Infinity) - (Date.parse(right.timestamp || '') || Infinity));
+  }, [transcript, channelMessages]);
   const displayed = useMemo(
     () =>
-      omitRepeatedSharedResourceNotices(transcript.flatMap((message) => {
+      omitRepeatedSharedResourceNotices(renderedTranscript.flatMap((message) => {
         const stats =
           statisticsIndex.get(message.id) ||
           statisticsIndex.get(`${message.turn_id}:${message.sequence}`);
@@ -2268,7 +2293,7 @@ export function SessionConversation({
         projected.current.set(message, { ignored, stats, value });
         return value ? [value] : [];
       })),
-    [transcript, statisticsIndex, ignoredIds, ignoredKey],
+    [renderedTranscript, statisticsIndex, ignoredIds, ignoredKey],
   );
   const streamingId =
     !activeError &&

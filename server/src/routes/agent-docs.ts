@@ -1,10 +1,11 @@
+import { continueChannelNotice } from '../services/platform-ai/channel-session.js';
 import { sessionRecordArchiveState } from '../services/session-record-deletion.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { findUserById, userCanUseSessionTool, userCanUseToolForProject, userProjectIds, type SessionAccessLevel } from '../auth.js';
 import { getDb } from '../db/index.js';
-import { agentDocsAllowed, agentDocsTabAccessible, childAgentInstructions, authenticatedPlatformTab, withAgentDocsCreation, withAgentDocsHandoff } from '../services/agent-docs.js';
+import { agentDocsAllowed, channelReportPending, agentDocsTabAccessible, childAgentInstructions, authenticatedPlatformTab, withAgentDocsCreation, withAgentDocsHandoff } from '../services/agent-docs.js';
 import { agentDocsBatchPath, agentDocsInvokePath, agentDocsMcpPath } from '../services/agent-docs-mcp.js';
 import type { NotificationInput, NotificationSession } from '../services/notifications.js';
 import { agentDocsBatchScheduler, agentDocsBatchSnapshot, getAgentDocsBatch,
@@ -57,7 +58,7 @@ const memoryOffset = z.strictObject({ offset: z.string().regex(/^\d{1,9}$/).tran
 const projectDirectoryQuery = z.strictObject(workspacePageFields);
 const scheduledDirectoryQuery = projectDirectoryQuery.extend({ project_id: tabId.optional() });
 
-interface Scope { source: Session; userId: string; projectId: string }
+interface Scope { source: Session; userId: string; projectId: string | null }
 type RequestScope = Scope | (PlatformConversationScope & { source?: undefined; projectId?: undefined });
 interface Handoff { id: string; target_tab_id: string; source_tab_id: string; source_label: string; request_id: string; reply_to: string | null; batch_id: string | null; status: string; preview: string; intent: string; result_replied: number; created_at: string; cursor: number }
 interface Operation { fingerprint: string; state: 'pending' | 'settled'; result: string | null }
@@ -93,7 +94,7 @@ function canScheduleInTab(scope: Pick<Scope, 'userId'>, projectId: string, targe
 
 function scopeFor(req: FastifyRequest): Scope | undefined {
   const source = authenticatedPlatformTab(req.headers.authorization, getSession);
-  if (source) return { source, userId: source.created_by_user_id!, projectId: source.project_id! };
+  if (source) return { source, userId: source.created_by_user_id!, projectId: source.project_id };
 }
 
 function sourceExecution(session: Session) {
@@ -573,6 +574,14 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
     let apiSearch: ReturnType<typeof buildAgentDocsApiSearch>;
     scoped.addHook('onReady', async () => { apiSearch = buildAgentDocsApiSearch(scoped); });
 
+    scoped.post('/channel-notices/continue', async (req, reply) => {
+      const scope = readScope(req);
+      const parsed = z.object({message_id:tabId, route_id:tabId}).strict().safeParse(req.body);
+      if (!parsed.success) return reply.code(400).send({error:'需要当前消息和已送达通知的标识'});
+      const content = await continueChannelNotice(app, scope.source.id, scope.userId, parsed.data.message_id, parsed.data.route_id);
+      return {content};
+    });
+
     scoped.get('/projects', async (req, reply) => {
       const query = projectDirectoryQuery.safeParse(req.query);
       if (!query.success) return reply.code(400).send({ error: '项目查询参数无效' });
@@ -670,6 +679,8 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       if (!endpoint) return reply.code(404).send({ error: '当前身份下找不到该接口' });
       if (!endpoint.invoke) return reply.code(422).send({ error: '此接口使用其专用入口' });
       const writes = endpoint.method !== 'GET';
+      if (writes && scope.source && channelReportPending(scope.source))
+        return reply.code(403).send({error:'Agent 协作写权限不足'});
       if (writes ? !input.request_id : input.body !== undefined)
         return reply.code(400).send({ error: '写入需要 request_id，读取只接受路径与查询参数' });
 
@@ -968,7 +979,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       const allowed = environment_id && agent.descriptor.capabilities.launch &&
         (!req.query.agent_id || req.query.agent_id === agent_id) &&
         userCanUseToolForProject(scope.userId, scope.projectId, 'session', agent_id);
-      const environments = allowed && environment_id ? await agent.launch.collaborationOptions?.(
+      const environments = allowed && environment_id && scope.projectId ? await agent.launch.collaborationOptions?.(
         scope.userId, scope.projectId, req.query.include_quota === 'true', environment_id,
       ) ?? [] : [];
       return { source_execution, environments };
@@ -1046,7 +1057,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       const close = async () => {
         const result = { tab_id: id, status: 'rejected' };
         const target = accessibleOwnedTab(scope.userId, id, true, 'delete');
-        if (!target || target.project_id !== scope.projectId || target.id === scope.source.id || !agentDocsTabAccessible(target, 'write')) {
+        if (!scope.projectId || !target || target.project_id !== scope.projectId || target.id === scope.source.id || !agentDocsTabAccessible(target, 'write')) {
           return { ...result, reason: '目标标签不可删除' };
         }
         const scheduledBlock = { ...result, code: scheduledTabCloseConflict.code, reason: scheduledTabCloseConflict.error };
@@ -1098,31 +1109,37 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       const input = parsed.data, scope = readScope(req);
       const action = await mutate(scope, 'create', input, async () => {
         const rejected = (reason: string) => ({ launch_status: 'rejected', initial_message_status: input.initial_message ? 'rejected' : null, reason });
-        const { agent_id, environment_id } = sourceExecution(scope.source);
-        const agent = getAgent(agent_id);
+        const projectId = scope.projectId ?? input.project_id;
+        if (!projectId || scope.projectId && input.project_id && input.project_id !== scope.projectId)
+          return rejected('请选择有权操作的目标项目');
+        const sourceExecutionSettings = sourceExecution(scope.source);
         const { agent_id: requestedAgent, environment_id: requestedEnvironment, model_id, reasoning_effort, service_tier } = input.execution ?? {};
-        if (requestedAgent && requestedAgent !== agent_id) return rejected('子标签页必须使用创建者的 Agent');
-        if (requestedEnvironment && (agent.environment?.storageId?.(requestedEnvironment) ?? requestedEnvironment) !== environment_id)
+        const agent_id = !scope.projectId && requestedAgent ? requestedAgent : sourceExecutionSettings.agent_id;
+        const agent = getAgent(agent_id);
+        if (scope.projectId && requestedAgent && requestedAgent !== agent_id) return rejected('子标签页必须使用创建者的 Agent');
+        if (scope.projectId && requestedEnvironment && (agent.environment?.storageId?.(requestedEnvironment) ?? requestedEnvironment) !== sourceExecutionSettings.environment_id)
           return rejected('子标签页必须使用创建者绑定的 Provider 或账号');
-        if (!agent.descriptor.capabilities.launch || !userCanUseToolForProject(scope.userId, scope.projectId, 'session', agent_id))
+        if (!agent.descriptor.capabilities.launch || !userCanUseToolForProject(scope.userId, projectId, 'session', agent_id))
           return rejected('项目未授权此 Agent');
         const launchPreference = model_id || reasoning_effort || service_tier ? { model_id, reasoning_effort, service_tier } : undefined;
-        const project = getDb().prepare('SELECT path FROM projects WHERE id=?').get(scope.projectId) as { path: string } | undefined;
+        const project = getDb().prepare('SELECT path FROM projects WHERE id=?').get(projectId) as { path: string } | undefined;
         if (!project) return rejected('项目不可用');
         let existing;
         try {
-          const source = { id: scope.source.id, userId: scope.userId, projectId: scope.projectId };
-          existing = await withAgentDocsCreation(source, () => platformApi(app, scope.userId, 'POST', '/api/sessions', {
-            project_id: scope.projectId, project_path: project.path, mode: 'session', cli_type: agent_id,
-            environment_id: scope.source.agent_environment_id || undefined,
+          const createProjectTab = () => platformApi(app, scope.userId, 'POST', '/api/sessions', {
+            project_id: projectId, project_path: project.path, mode: 'session', cli_type: agent_id,
+            environment_id: scope.projectId ? scope.source.agent_environment_id || undefined : requestedEnvironment,
             launch_preference: launchPreference, tab_name: input.name,
-          }));
+          });
+          existing = scope.projectId
+            ? await withAgentDocsCreation({id:scope.source.id,userId:scope.userId,projectId}, createProjectTab)
+            : await createProjectTab();
         } catch (error) {
           if (error instanceof PlatformApiError && error.statusCode < 500) return rejected(error.message);
           throw error;
         }
         const id = existing.session.id as string;
-        const state = { tab_id: id, parent_tab_id: scope.source.id, launch_status: 'starting', applied_execution: null as Json | null,
+        const state = { tab_id: id, parent_tab_id: scope.projectId ? scope.source.id : null, launch_status: 'starting', applied_execution: null as Json | null,
           initial_message_status: input.initial_message ? 'unknown' : null };
         recordResult(scope, input.request_id, state);
         const pending = consumePendingSpawn(id);
@@ -1131,7 +1148,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
         const current = getSession(id);
         if (!current || current.status !== 'running') return state;
         state.launch_status = 'ready';
-        broadcastEphemeral({ type: 'session.started', session_id: id, project_id: scope.projectId });
+        broadcastEphemeral({ type: 'session.started', session_id: id, project_id: projectId });
         const runtime = await platformApi(app, scope.userId, 'GET', `/api/sessions/${encodeURIComponent(id)}/controls`).catch(() => null);
         state.applied_execution = { ...sourceExecution(current), model_id: runtime?.model ?? null,
           reasoning_effort: runtime?.effort ?? null, service_tier: runtime?.service_tier ?? null };

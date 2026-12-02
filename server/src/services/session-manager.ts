@@ -3,7 +3,7 @@ import {userInfo as hostUserInfo} from 'os';
 import {isManagedAgentActive,attachManagedAgent,detachManagedAgent} from './agents/host.js';
 import {storeAgentNativeId} from './agents/identity-store.js';
 import {agentForSession,getAgent,agentDescriptors} from './agents/index.js';
-import {sessionAgentHost,sessionAgentContext, sessionPlatformTools,presentAgentSession,canReplaceAgentConversation,saveManagedKnowledgeContext} from './agents/session.js';
+import {sessionAgentHost,sessionAgentContext, sessionWorkspacePath, sessionPlatformTools,presentAgentSession,canReplaceAgentConversation,saveManagedKnowledgeContext} from './agents/session.js';
 import {runtimeNames} from './runtime-namespace.js';
 import {fork,execFile,execFileSync,spawn,type ChildProcess} from 'child_process';
 import {promisify} from 'util';
@@ -2999,13 +2999,12 @@ export async function resumeSessionById(sessionId: string, skipCircuitBreaker = 
   if(!agentForSession(session).descriptor.capabilities.resume)return {ok:false,error:'此 Agent 不支持恢复会话'};
   const cliType = agentForSession(session).descriptor.label;
   if (!nativeConversationId(session)) return { ok: false, error: `No ${cliType} conversation id was captured — this session cannot be resumed` };
-  if (!session.project_id) return { ok: false, error: 'Session has no associated project' };
-  const proj = getDb().prepare('SELECT path FROM projects WHERE id = ?').get(session.project_id) as { path: string } | undefined;
-  if (!proj?.path) return { ok: false, error: 'Project path not found' };
+  const workspace = sessionWorkspacePath(session);
+  if (!workspace) return { ok: false, error: 'Session workspace not found' };
 
   const recordResume=beginSessionAction(sessionAgentContext(session),'resume');
   try {
-    await resumeCrashedSession(session, proj.path, skipCircuitBreaker);
+    await resumeCrashedSession(session, workspace, skipCircuitBreaker);
     recordResume('completed');
     return { ok: true };
   } catch(error) {
@@ -3048,7 +3047,7 @@ export function reloadAgentSessionById(sessionId:string,options:{idleOnly?:boole
     const session=getSession(sessionId);
     if(!session||!nativeConversationId(session)||!agentForSession(session).descriptor.capabilities.reload)return {ok:false,error:'此标签页没有可重载的原生会话'};
     const adapter=agentForSession(session),context=sessionAgentContext(session,{sharedAccess:!session.created_by_user_id||isAdmin(session.created_by_user_id)});
-    const project=session.project_id?getDb().prepare('SELECT path FROM projects WHERE id=?').get(session.project_id) as {path:string}|undefined:undefined;
+    const project=context.projectPath ? {path:context.projectPath} : undefined;
     if(!project?.path)return {ok:false,error:'找不到会话项目目录，原会话已保留'};
     const recordReload=beginSessionAction(context,'reload');
     try {
@@ -3135,7 +3134,7 @@ export function newSessionConversation(sessionId:string,preference?:import('./ag
       }
       catch{return {ok:false,error:'无法确认原会话状态，请稍后再试'};}
     }
-    const project=getDb().prepare('SELECT path FROM projects WHERE id=?').get(session.project_id) as {path:string}|undefined;
+    const project=context.projectPath ? {path:context.projectPath} : undefined;
     if(!project?.path)return {ok:false,error:'找不到项目目录，原会话已保留'};
     const recordNew=beginSessionAction(context,replacement?'environment':'new');
     let fresh:string|undefined,history:string|undefined,activated=false,stopped=false,restoreFresh:(()=>void)|undefined;

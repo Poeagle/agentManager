@@ -1,8 +1,9 @@
+import { ensureChannelSession } from '../services/platform-ai/channel-session.js';
 import type { FastifyPluginAsync } from 'fastify';
 import { nanoid } from 'nanoid';
 import { z, ZodError } from 'zod';
 import { getDb } from '../db/index.js';
-import { findUserById, requestSessionUser } from '../auth.js';
+import { findUserById, requestSessionUser, sessionAccessChanged } from '../auth.js';
 import { effectivePermissions, requirePermission, userHasPermission } from '../services/rbac.js';
 import { readAiConfig, safeAiConfig, updateAiConfig, publicFailure } from '../services/platform-ai/config.js';
 import { ChannelError, decodeCallback, getChannel, listChannels, saveChannel, testChannelConnection } from '../services/platform-ai/channels.js';
@@ -17,12 +18,18 @@ import { discoverModels, testModelConnection } from '../services/platform-ai/mod
 import { detectWorkAgents } from '../services/platform-ai/agents.js';
 import { publicMessageColumns, subscribeConversation, type LiveEvent } from '../services/platform-ai/live.js';
 import { MAX_IMAGES, MAX_IMAGE_BYTES, messageAttachments, ownedImage } from '../services/platform-ai/attachments.js';
-import { canReadChannelConversation, channelManagerPrompt, channelTabs, saveChannelTab } from '../services/platform-ai/channel-tabs.js';
-import { platformConversationPrompt, type ModelMessage } from '../services/platform-ai/model.js';
+import { canReadChannelConversation, nativeChannelConversation, channelTabs, saveChannelTab } from '../services/platform-ai/channel-tabs.js';
 import { projectNotificationSettings, saveProjectNotification } from '../services/platform-ai/project-notifications.js';
 
 const idSchema = z.string().min(1).max(256);
 const callbackRate = new Map<string, { start: number; count: number }>();
+
+function refreshChannelAccess(channelId: string, externalUserId?: string) {
+  const rows = getDb().prepare(`SELECT session_id FROM platform_ai_conversations
+    WHERE channel_id=? AND session_id IS NOT NULL AND (? IS NULL OR external_user_id=?)`)
+    .all(channelId,externalUserId ?? null,externalUserId ?? null) as {session_id:string}[];
+  for (const row of rows) sessionAccessChanged(row.session_id);
+}
 
 export const platformAiRoutes: FastifyPluginAsync<{ runWorker?: boolean }> = async (app, options) => {
   const bots = options.runWorker !== false ? new WecomBotManager() : undefined;
@@ -100,7 +107,9 @@ export const platformAiRoutes: FastifyPluginAsync<{ runWorker?: boolean }> = asy
   });
   app.put<{Params: {id: string}}>('/platform-ai/channels/:id', async (req, reply) => {
     if (!requirePermission(req, reply, 'settings', 'write') || !requirePermission(req, reply, 'roles', 'write')) return;
-    return { channel: saveChannel(req.body, req.params.id) };
+    const channel = saveChannel(req.body, req.params.id);
+    refreshChannelAccess(req.params.id);
+    return { channel };
   });
   app.delete<{Params: {id: string}}>('/platform-ai/channels/:id', async (req, reply) => {
     if (!requirePermission(req, reply, 'settings', 'write') || !requirePermission(req, reply, 'roles', 'write')) return;
@@ -157,11 +166,14 @@ export const platformAiRoutes: FastifyPluginAsync<{ runWorker?: boolean }> = asy
     getDb().prepare(`INSERT INTO platform_ai_bindings (id,channel_id,external_user_id,user_id) VALUES (?,?,?,?)
       ON CONFLICT(channel_id,external_user_id) DO UPDATE SET user_id=excluded.user_id`)
       .run(nanoid(16), input.channel_id, input.external_user_id, input.user_id);
+    refreshChannelAccess(input.channel_id,input.external_user_id);
     return { ok: true };
   });
   app.delete<{Params: {id: string}}>('/platform-ai/bindings/:id', async (req, reply) => {
     if (!requirePermission(req, reply, 'settings', 'write') || !requirePermission(req, reply, 'roles', 'write')) return;
-    getDb().prepare('DELETE FROM platform_ai_bindings WHERE id=?').run(req.params.id);
+    const removed = getDb().prepare('DELETE FROM platform_ai_bindings WHERE id=? RETURNING channel_id,external_user_id')
+      .get(req.params.id) as {channel_id:string; external_user_id:string}|undefined;
+    if (removed) refreshChannelAccess(removed.channel_id,removed.external_user_id);
     return { ok: true };
   });
 
@@ -179,14 +191,24 @@ export const platformAiRoutes: FastifyPluginAsync<{ runWorker?: boolean }> = asy
     return {id: saveChannelTab(req.user!.id, req.body, idSchema.parse(req.params.id))};
   });
 
-  app.get('/platform-ai/conversations', async (req, reply) => {
+  app.post<{Params: {id: string};Body?:{activate?:boolean}}>('/platform-ai/channel-tabs/conversations/:id/session', async (req, reply) => {
+    const {activate} = z.object({activate:z.boolean().default(true)}).strict().parse(req.body ?? {});
+    if (!requirePermission(req, reply, 'agent_api', activate ? 'write' : 'read')) return;
+    const conversation = getConversation(idSchema.parse(req.params.id));
+    if (!conversation || !canReadChannelConversation(conversation, req.user!.id))
+      return reply.code(404).send({error:'渠道会话不可访问'});
+    const session = await ensureChannelSession(conversation, req.user!.id, activate);
+    return {session_id:session.id};
+  });
+
+  app.get<{Querystring:{scope?:string}}>('/platform-ai/conversations', async (req, reply) => {
     if (!requirePermission(req, reply, 'agent_api')) return;
     return { conversations: getDb().prepare(`SELECT c.id,c.title,c.channel_id,c.updated_at,ch.name AS channel_name
       FROM platform_ai_conversations c LEFT JOIN platform_ai_channels ch ON ch.id=c.channel_id
-      WHERE c.user_id=? AND (c.channel_id IS NULL OR EXISTS (
-        SELECT 1 FROM platform_ai_bindings b WHERE b.channel_id=c.channel_id AND b.user_id=c.user_id AND b.external_user_id=c.external_user_id
-      ))
-      ORDER BY c.updated_at DESC,c.rowid DESC LIMIT 100`).all(req.user!.id) };
+      WHERE c.user_id=? AND (?=0 OR (c.channel_id IS NULL AND c.external_chat_id LIKE 'web:%'))
+        AND (c.channel_id IS NULL OR EXISTS (SELECT 1 FROM platform_ai_bindings b
+          WHERE b.channel_id=c.channel_id AND b.user_id=c.user_id AND b.external_user_id=c.external_user_id))
+      ORDER BY c.updated_at DESC,c.rowid DESC LIMIT 100`).all(req.user!.id, req.query.scope === 'platform' ? 1 : 0) };
   });
   app.get<{Params: {id: string}}>('/platform-ai/conversations/:id', async (req, reply) => {
     if (!requirePermission(req, reply, 'agent_api')) return;
@@ -194,11 +216,11 @@ export const platformAiRoutes: FastifyPluginAsync<{ runWorker?: boolean }> = asy
     if (!conversation || !canReadChannelConversation(conversation, req.user!.id)) return reply.code(404).send({ error: '对话不存在' });
     const messages = getDb().prepare(`
       SELECT m.*,o.status AS report_status,o.error AS report_error,json_extract(o.reply_context,'$.manager_report.content') AS report_content
-      FROM (SELECT rowid AS sequence,external_id,${publicMessageColumns} FROM platform_ai_messages
-        WHERE conversation_id=? ORDER BY rowid DESC LIMIT 100) m
+      FROM (SELECT rowid AS sequence,external_id,json_extract(reply_context,'$.native_submission.client_id') AS native_client_id,${publicMessageColumns} FROM platform_ai_messages
+        WHERE conversation_id=? AND json_extract(reply_context,'$.report_id') IS NULL ORDER BY rowid DESC LIMIT 100) m
       LEFT JOIN platform_ai_outbox o ON m.role='notice' AND o.dedupe_key=m.external_id AND o.conversation_id=?
       ORDER BY m.sequence
-    `).all(conversation.id, conversation.id) as Array<{id: string; role: string; content: string; sequence: number; external_id: string;
+    `).all(conversation.id, conversation.id) as Array<{id: string; role: string; content: string; sequence: number; external_id: string; native_client_id: string | null;
       report_status: string|null; report_error: string|null; report_content: string|null}>;
     // Preserve the audit rows, but show identical historical notices once.
     const notices = new Set<string>();
@@ -208,33 +230,11 @@ export const platformAiRoutes: FastifyPluginAsync<{ runWorker?: boolean }> = asy
       notices.add(message.content); return true;
     }).reverse();
     return {
-      conversation: { id: conversation.id, title: conversation.title, channel_id: conversation.channel_id },
+      conversation: { id: conversation.id, title: conversation.title, channel_id: conversation.channel_id, session_id:conversation.session_id ?? null },
       messages: visible.map(({id, sequence: _sequence, external_id: _externalId, report_status, report_error, report_content, ...message}) => ({
         id, ...message, attachments: messageAttachments(id), ...(report_status ? {report: {status: report_status, error: report_error, content: report_content}} : {}),
       })),
     };
-  });
-  app.get<{Params: {id: string}}>('/platform-ai/conversations/:id/context', async (req, reply) => {
-    if (!requirePermission(req, reply, 'agent_api')) return;
-    const conversation = getConversation(req.params.id);
-    if (!conversation || !canReadChannelConversation(conversation, req.user!.id)) return reply.code(404).send({error: '对话不存在'});
-    const pending = getDb().prepare(`
-      SELECT checkpoint FROM platform_ai_messages WHERE conversation_id=? AND role='user'
-        AND status IN ('processing','queued') AND checkpoint<>'[]' ORDER BY rowid LIMIT 1
-    `).get(conversation.id) as {checkpoint: string} | undefined;
-    const messages = JSON.parse(pending?.checkpoint ?? conversation.context) as ModelMessage[];
-    return reply.header('Cache-Control', 'private, no-store').send({
-      source: pending ? 'active' : 'retained',
-      prompt: platformConversationPrompt(channelManagerPrompt(conversation)),
-      messages: messages.filter(message => message.role === 'user' || message.role === 'assistant').map(message => ({
-        role: message.role,
-        content: message.content,
-        ...(message.runtime_context && {runtime_context: message.runtime_context}),
-        ...(message.attachment_ids?.length && {attachments: message.attachment_ids.length}),
-        ...(message.tool_calls?.length && {tools: message.tool_calls.map(call => call.function.name)}),
-        ...(message.wecom_notices?.length && {notices: message.wecom_notices.map(({project, tab, delivered_at, content}) => ({project, tab, delivered_at, content}))}),
-      })),
-    });
   });
   app.get<{Params: {id: string}}>('/platform-ai/attachments/:id', async (req, reply) => {
     if (!requirePermission(req, reply, 'agent_api')) return;
@@ -283,17 +283,10 @@ export const platformAiRoutes: FastifyPluginAsync<{ runWorker?: boolean }> = asy
     }).strict().refine(value => !!value.content || !!value.images?.length, {message: '请输入消息或选择图片'}).parse(req.body);
     const conversation = input.conversation_id ? getConversation(input.conversation_id) : undefined;
     if (input.conversation_id && (!conversation || !canReadChannelConversation(conversation, req.user!.id))) return reply.code(404).send({ error: '对话不存在' });
-    if (conversation?.channel_id && !getChannel(conversation.channel_id)?.enabled)
-      return reply.code(409).send({error: '渠道已停用'});
-    const groupNotice = conversation && getDb().prepare(`
-      SELECT 1 FROM platform_ai_project_notifications WHERE conversation_id=? AND recipient_id LIKE 'target:%'
-    `).get(conversation.id);
-    if (groupNotice) return reply.code(409).send({error: '此会话只接收群通知'});
-    // Web follow-ups to an external conversation are explicit, and remain associated with that channel.
-    const result = receiveMessage({ userId: req.user!.id, channelId: conversation?.channel_id || undefined,
-      externalUserId: conversation?.external_user_id || req.user!.id, chatId: conversation?.external_chat_id || `web:${input.request_id}`,
-      messageId: `web:${input.request_id}`, content: input.content || '请查看我发送的图片。', uploads: input.images, replyContext: conversation?.channel_id ? {...JSON.parse(conversation.reply_context),
-        received_at: Date.now(), direct_route: undefined, bot_message_id: undefined} : {} });
+    if (conversation && nativeChannelConversation(conversation)) return reply.code(409).send({error:'请在 Channels 的原生对话中发送'});
+    const result = receiveMessage({ userId: req.user!.id,
+      externalUserId: req.user!.id, chatId: conversation?.external_chat_id || `web:${input.request_id}`,
+      messageId: `web:${input.request_id}`, content: input.content || '请查看我发送的图片。', uploads: input.images });
     return reply.code(202).send(result);
   });
   app.get('/platform-ai/tasks', async (req, reply) => {

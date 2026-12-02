@@ -66,7 +66,9 @@ Omit `query` for an overview. A blank keyword has the same effect. A successful 
 `search` 查当前标签页归档的用户消息、进展和最终答复，可按 `query` 或 `regex`、时间 `from`／`to` 和条目号筛选。用返回的 `next_before` 继续搜索。选定消息后用 `read` 传 `message_id`，长消息用返回的 `next_offset` 继续读取。归档消息用作参考。
 ## 渠道标签页
 
-`platform_api` 的 `GET /api/platform-ai/channel-tabs` 返回当前用户可查看的常驻标签页，每个外部渠道的 `conversations` 可含多个独立聊天。用返回的对话 ID 读取 `GET /api/platform-ai/conversations/:id`，或在用浏览器查看时订阅对应事件流。用户要求核对模型带入的内容时，用 `GET /api/platform-ai/conversations/:id/context`（`path_params: {"id":"<对话 ID>"}`）读取当前提示词、处理中或已保留的消息、运行上下文与企微参考通知。访问需有 `agent_api` 读取权限、对话归属和当前渠道绑定。新建项目经理标签页和编辑提示词是用户操作，入口在网页 Channels。通知设置可选择明确的聊天或网页项目经理。通过 `POST /api/platform-ai/messages` 发送消息时可附带 `images`（最多四张 Base64 图片，总大小不超过 8 MiB）。跨项目操作仍按目标项目、标签页和账号的现有权限执行。
+使用 `platform_api.call` 调用 `GET /api/platform-ai/channel-tabs` 查询当前用户可见的渠道。每个渠道可以有多个独立聊天。使用聊天的 `session_id` 调用 `GET /api/sessions/:id/conversation`（`query: {"include_context":"true"}`）读取原生历史和注入的上下文。聊天的旧历史和项目结果使用聊天 ID 调用 `GET /api/platform-ai/conversations/:id`。在网页打开、绑定或配置渠道，由网页调用 `POST /api/platform-ai/channel-tabs/conversations/:id/session`，默认连接原生会话，`activate:false` 仅准备只读记录。原生消息使用普通标签页的输入、附件和恢复接口。访问按 `agent_api` 权限、聊天归属和当前绑定授权。
+
+收到企微普通追问时，本轮输入可能附带 `octoally_channel_notices`。只有用户意图明确指向其中一项时，使用 `agents` 的 `continue_channel_notice` 动作并传本轮 `message_id` 和目标 `route_id`。平台复核聊天、任务轮次、账号和项目授权，按原消息内容投递并返回结果。多项都可能时询问用户。Super Agent 使用 `agents.create` 时传目标 `project_id`，创建该项目的独立工作标签页。普通项目标签页的 `agents.create` 在当前项目创建子标签页。其他跨项目操作用同一套 `agents`、`projects` 和 `platform_api.batch` 等工具。
 
 
 ## 批量并行调用

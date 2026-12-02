@@ -1,5 +1,5 @@
 const AGENTS_OPENING = /^# AGENTS\.md instructions(?: for ([^\r\n]+))?\r?\n\s*<INSTRUCTIONS>/;
-const CONTEXT_OPENING = /^<(environment_context|permissions|skills_instructions|task_notification|turn_aborted|octoally_shared_resources|octoally_agent_docs|octoally_tab_identity|octoally_platform_skills|octoally_knowledge)(?:\s[^>]*)?>/;
+const CONTEXT_OPENING = /^<(environment_context|permissions|skills_instructions|task_notification|turn_aborted|octoally_shared_resources|octoally_agent_docs|octoally_tab_identity|octoally_platform_skills|octoally_knowledge|octoally_channel_role|octoally_channel_archive)(?:\s[^>]*)?>/;
 const SHARED_RESOURCES_BLOCK = /^<octoally_shared_resources>\n[\s\S]*?\n<\/octoally_shared_resources>(?=\s|$)/;
 const AGENT_DOCS_BLOCK = /^<octoally_agent_docs>\n[\s\S]*?\n<\/octoally_agent_docs>(?=\s|$)/;
 const TAB_IDENTITY_BLOCK = /^<octoally_tab_identity>\n[\s\S]*?\n<\/octoally_tab_identity>(?=\s|$)/;
@@ -14,6 +14,7 @@ const AGENT_DOCS_SUFFIXES = [
 ];
 const PLATFORM_SKILLS_BLOCK = /^<octoally_platform_skills>\n[\s\S]*?\n<\/octoally_platform_skills>(?=\s|$)/;
 const KNOWLEDGE_BLOCK = /^<octoally_knowledge>\n[\s\S]*?\n<\/octoally_knowledge>(?=\s|$)/;
+const CHANNEL_CONTEXT_BLOCK = /^<(octoally_channel_role|octoally_channel_archive)>\n[\s\S]*?\n<\/\1>(?=\s|$)/;
 export const MEMORY_TITLE_NOTICE = 'Latest published shared memory titles for this tab, grouped by scope. Titles are labels.';
 export const MEMORY_BODY_GUIDANCE = 'Lead with the conclusion or instruction. Keep only reusable facts and the conditions or commands needed to apply them. On update, revise the existing text in place, retaining still-valid details and removing redundant or outdated text. Omit task recaps and one-off troubleshooting.';
 export const SHARED_SKILL_NOTICE = 'Shared Skills available via the skill MCP tool.';
@@ -30,7 +31,7 @@ export function displayablePlatformDeveloperContext(text: string): string {
       rest = rest.slice(identity.length).trimStart();
       continue;
     }
-    const wrapped = SHARED_RESOURCES_BLOCK.exec(rest)?.[0] ?? PLATFORM_SKILLS_BLOCK.exec(rest)?.[0] ?? KNOWLEDGE_BLOCK.exec(rest)?.[0];
+    const wrapped = SHARED_RESOURCES_BLOCK.exec(rest)?.[0] ?? PLATFORM_SKILLS_BLOCK.exec(rest)?.[0] ?? KNOWLEDGE_BLOCK.exec(rest)?.[0] ?? CHANNEL_CONTEXT_BLOCK.exec(rest)?.[0];
     if (wrapped) {
       sections.push(wrapped);
       rest = rest.slice(wrapped.length).trimStart();
@@ -119,6 +120,8 @@ export function platformKnowledgeNotices(text: string) {
 }
 function singleContext(text:string):AutomaticContext|null {
   const value=text.trim();
+  if (value.startsWith('<octoally_channel_role>')) return {kind:'channel_role', label:'Super Agent 角色与提示词', source:''};
+  if (value.startsWith('<octoally_channel_archive>')) return {kind:'channel_archive', label:'迁移的渠道历史', source:''};
   if(/^<octoally_shared_resources>\n[\s\S]*\n<\/octoally_shared_resources>$/.test(value)) {
     const file=/^凭据文件：([^\r\n]+)$/m.exec(value)?.[1]?.trim();
     return {kind:'shared_resources',label:'共享资源',source:file?`.env · ${file}`:''};

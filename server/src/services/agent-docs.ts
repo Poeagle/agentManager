@@ -1,3 +1,5 @@
+import { getDb } from '../db/index.js';
+import { channelConversationForSession } from './platform-ai/channel-tabs.js';
 import {tabArtifactDirectory} from './tab-storage.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
@@ -45,12 +47,19 @@ function installationSecret() {
 
 export function agentDocsTabAccessible(session: AgentSession, level: 'read' | 'write' = 'read') {
   const userId = session.created_by_user_id;
-  return !!(session.id && session.project_id && userId && session.mode === 'session' &&
+  return !!(session.id && (session.project_id || channelConversationForSession(session.id)) && userId && session.mode === 'session' &&
     userHasPermission(userId, 'agent_api', level) &&
-    userCanUseSessionTool(userId, session.id, session.agent_id || session.cli_type || 'claude', 'session'));
+    userCanUseSessionTool(userId, session.id, session.agent_id || session.cli_type || 'claude', 'session',level));
+}
+
+export function channelReportPending(session: AgentSession) {
+  return !session.project_id && !!session.id && !!getDb().prepare(`SELECT 1 FROM platform_ai_messages m
+    JOIN platform_ai_conversations c ON c.id=m.conversation_id
+    WHERE c.session_id=? AND m.status='native_pending' AND json_extract(m.reply_context,'$.report_id') IS NOT NULL LIMIT 1`).get(session.id);
 }
 
 export function agentDocsAllowed(session: AgentSession, level: 'read' | 'write' = 'read') {
+  if (level === 'write' && channelReportPending(session)) return false;
   return !isRetiredEnvironment(session.agent_environment_id) && agentDocsLiveStates.includes(session.status || '') &&
     agentDocsTabAccessible(session, level);
 }
@@ -81,19 +90,19 @@ export function authenticatedPlatformTab<T extends AgentSession>(header: string 
   const match = /^Bearer ad1\.([\w-]{1,100})\.([\w-]{43})$/.exec(header || '');
   if (!match) return;
   const session = lookup(match[1]);
-  if (session?.created_by_user_id && session.project_id && verifyAgentDocsToken(session, match[2])) return session;
+  if (session?.created_by_user_id && verifyAgentDocsToken(session, match[2])) return session;
 }
 
 export function agentDocsTabInstructions(session: AgentSession) {
   if (!agentDocsAllowed(session)) return;
   const identity = JSON.stringify({ source_tab_id: session.id, project_id: session.project_id })
     .replace(/</g, '\\u003c').replace(/>/g, '\\u003e');
-  const artifactDirectory = session.project_id ? tabArtifactDirectory(session.id!, true) : undefined;
+  const artifactDirectory = tabArtifactDirectory(session.id!, true);
   return [
     '<octoally_tab_identity>',
     `Platform tab identity: ${identity}`,
     'When a platform request refers to this tab, use source_tab_id for the target tab, including target_session_id for a scheduled task on this tab.',
-    'Use project_id for the current project.',
+    ...(session.project_id ? ['Use project_id for the current project.'] : ['This tab has no default project. Specify a target project when the tool requires one.']),
     ...(artifactDirectory ? [`Save files produced as user deliverables (images, PDFs and reports) in the tab artifact directory ${JSON.stringify(artifactDirectory)}. Link to the files in your final reply. Edit project source and configuration in the project directory.`] : []),
     'Use projects to find registered projects and scheduled_tasks to create or manage scheduled tasks.',
     'For collaboration, shared knowledge, Skills and archived messages, call the matching MCP tool directly using its action schema (agents, memory, skill or history). Use agent-docs only when the needed MCP tool or action is unavailable or the MCP connection fails. Handle permission and validation errors from the tool as returned.',

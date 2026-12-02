@@ -1,3 +1,4 @@
+import { sessionWorkspacePath } from '../services/agents/session.js';
 import { saveModelPreference } from '../services/agents/model-preferences.js';
 import {canUseSessionEnvironment,assertEnvironmentUse} from '../services/agents/environment-access.js';
 import {detachManagedAgents,observeAgentConversation} from '../services/agents/host.js';
@@ -382,10 +383,7 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
     '/sessions/:id/paste-image', { bodyLimit: 15 * 1024 * 1024 }, async (req, reply) => {
       const session = sessionManager.getSession(req.params.id);
       if (!session || !canAccessSessionByRow(req.user!.id, session)) return reply.status(404).send({ error: 'Session not found' });
-      const project = session.project_id
-        ? getDb().prepare('SELECT path FROM projects WHERE id = ?').get(session.project_id) as { path: string } | undefined
-        : undefined;
-      if (!project?.path) return reply.status(400).send({ error: 'Session has no associated project path' });
+      if (!sessionWorkspacePath(session)) return reply.status(400).send({ error: 'Session has no associated workspace' });
 
       const data = decodePastedDataUrl(req.body?.dataUrl);
       if (!data) return reply.status(400).send({ error: 'Expected a base64 image data URL' });
@@ -409,10 +407,7 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
     '/sessions/:id/paste-file', { bodyLimit: Math.ceil(MAX_LEGACY_PASTED_FILE_BYTES / 3) * 4 + 1024 * 1024 }, async (req, reply) => {
       const session = sessionManager.getSession(req.params.id);
       if (!session || !canAccessSessionByRow(req.user!.id, session)) return reply.status(404).send({ error: 'Session not found' });
-      const project = session.project_id
-        ? getDb().prepare('SELECT path FROM projects WHERE id = ?').get(session.project_id) as { path: string } | undefined
-        : undefined;
-      if (!project?.path) return reply.status(400).send({ error: 'Session has no associated project path' });
+      if (!sessionWorkspacePath(session)) return reply.status(400).send({ error: 'Session has no associated workspace' });
 
       const stream = req.body instanceof Readable ? req.body : undefined;
       const legacy = req.body instanceof Readable ? undefined : req.body;

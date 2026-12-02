@@ -1,3 +1,4 @@
+import { recordChannelSubmission } from '../services/platform-ai/channel-session.js';
 import { prepareBriefPrefix } from '../shared/conversation-brief.js';
 import {tabArtifactDirectory} from '../services/tab-storage.js';
 import {agentDocsHandoff,CHILD_AGENT_INPUT_ERROR} from '../services/agent-docs.js';
@@ -13,7 +14,7 @@ import {observeAgentConversation} from '../services/agents/host.js';
 import {readModelPreference,saveModelPreference,modelPreferenceSubmittedAt,inPlaceControlUpdate,mergeExecutionSettings} from '../services/agents/model-preferences.js';
 import {agentForSession,agentDescriptors,getAgent} from '../services/agents/index.js';
 import {readAgentModelCatalog} from '../services/agents/model-catalog.js';
-import {sessionAgentContext,sessionAgentHost,readAgentRuntime,presentAgentSession,managedKnowledgeContext} from '../services/agents/session.js';
+import {sessionWorkspacePath,sessionAgentContext,sessionAgentHost,readAgentRuntime,presentAgentSession,managedKnowledgeContext} from '../services/agents/session.js';
 import {nativeConversationId} from '../services/session-identity.js';
 import {rememberConversationInput,linkConversationInputs,boundConversationInputs,rememberInputSource,bindInputSourceMessage} from '../services/conversation-input-links.js';
 import {FastifyPluginAsync} from 'fastify';
@@ -202,17 +203,6 @@ export function getAgentApiContract() {
         path: '/api/agent/capabilities',
         description: 'Return this current, versioned Agent API contract. The dashboard guide and Copy All output render this response.',
         response: { contract: 'The JSON object represented by this response.' },
-      },
-      {
-        category: 'Platform AI',
-        method: 'GET',
-        path: '/api/platform-ai/conversations/:id/context',
-        description: 'Inspect the active or retained context of an owned Platform AI conversation. External chats require a current binding and agent_api read permission.',
-        keywords: ['Channels', '会话上下文', '上下文', '渠道上下文'],
-        request: { id: { type: 'string', required: true } },
-        response: { source: 'active or retained', prompt: 'Current platform and conversation system prompt',
-          messages: 'Retained user and assistant messages with optional runtime context, attachment counts, tool names and referenced channel notices' },
-        errors: { 403: 'Agent API read permission is required', 404: 'Conversation is absent or inaccessible' },
       },
       {
         category: 'Projects',
@@ -1334,7 +1324,15 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
             }
             if(message_id)bindInputSourceMessage(id,handoff.clientId,message_id);
           }
-          const native=await adapter.input.submit(context,text,identity,files,afterCurrentTurn?{afterCurrentTurn}:handoff?{immediate:true}:undefined);
+          const channelReceipt = identity && !handoff ? recordChannelSubmission(bound, identity, input) : undefined;
+          let native;
+          try {
+            native=await adapter.input.submit(context,text,identity,files,afterCurrentTurn?{afterCurrentTurn}:handoff?{immediate:true}:undefined);
+            if (!native) channelReceipt?.(true);
+          } catch (error) {
+            channelReceipt?.((error as {submission?:string})?.submission==='rejected' || error instanceof AgentQuotaExhaustedError);
+            throw error;
+          }
           if(native==='queued')beginSessionAction(context,'queue',{message_id,client_id:identity})('accepted');
           return native;
         };
@@ -1715,8 +1713,8 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
     if([req.query.after,req.query.before].some(cursor=>cursor && !/^[a-f0-9]{32}$/.test(cursor))) return reply.code(400).send({error:'分页标识无效'});
     const session=getSession(id);
     if(!session) return reply.code(404).send({error:'Session not found'});
-    const project=session.project_id ? getDb().prepare('SELECT path FROM projects WHERE id=?').get(session.project_id) as {path:string}|undefined : undefined;
-    const page=await readConversation({...session,cli_type:session.cli_type||'claude',codex_session_id:session.codex_session_id,claude_session_id:session.claude_session_id,project_path:project?.path||null},
+    const workspace=sessionWorkspacePath(session);
+    const page=await readConversation({...session,cli_type:session.cli_type||'claude',codex_session_id:session.codex_session_id,claude_session_id:session.claude_session_id,project_path:workspace},
       {after:req.query.after,before:req.query.before,limit:Number(req.query.limit)||40,includeContext:req.query.include_context==='true'});
     const state=getTracker(id)?.state;
     const runtime=personalQuestionRuntime(await readAgentRuntime(session),req.user!.id);
@@ -1725,7 +1723,7 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
     return reply.header('Cache-Control','private, no-store').send({...page,...presentAgentSession(session),messages:decorateConversationAttachments(id,linkConversationInputs(id,nativeConversationId(session),page.messages)),session_id:id,session_status:session.status,session_active:isSessionActive(id),
       native_id:nativeConversationId(session),runtime,
       ...(knowledgeContext ? { managed_knowledge_context: knowledgeContext } : {}),
-      ...(session.mode==='session'&&project?{artifact_directory:tabArtifactDirectory(id)}:{}),
+      ...(session.mode==='session'&&workspace?{artifact_directory:tabArtifactDirectory(id)}:{}),
       interaction:state ? {processState:state.processState,promptType:state.promptType,isPermission:state.isPermission,choices:state.choices} : null});
   });
 

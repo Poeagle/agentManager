@@ -1,33 +1,23 @@
 import {AiSourceFields} from './AiSourceFields';
 import './PlatformAiConfiguration.css';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Bot, Check, Copy, Loader2, Plus } from 'lucide-react';
 import './SessionConversation.css';
 import { ConversationMessageFrame } from './ConversationMessageFrame';
-import { ConversationCard } from './ConversationCard';
-import { ConversationDialogCard } from './ConversationDialogCard';
-import { ConversationAttachmentPicker } from './ConversationAttachments';
-import { ConversationComposerEditor } from './ConversationComposerEditor';
 import { ConversationSendButton } from './ConversationSendButton';
-import { ConversationNavigator, ConversationReadingWorkspace, ConversationWidthHandles } from './ConversationReadingTools';
-import type { DraftAttachment } from '../lib/conversation-attachments';
 import { formatConversationTimestamp } from '../lib/conversation-timing';
 import { AiReply } from './AiReply';
 import { copyConversationText } from '../lib/conversation-clipboard';
-import { ConversationMarkdown } from './ConversationMarkdown';
 import { ConversationImagePreviewRoot } from './ConversationImagePreview';
 import { AiMessageImages } from './AiMessageImages';
 import { PlatformAiChannels } from './PlatformAiChannels';
 import { ProjectNotificationsPanel } from './ProjectNotificationsPanel';
-import { ConversationSessionContext, type ContextEntry } from './ConversationAutomaticContext';
-import { type ConversationMessage, type MyPermissions } from '../lib/api';
+import { type MyPermissions } from '../lib/api';
 import { hasPermission } from '../lib/permissions';
 import { platformAiApi, type AiMessage, type ModelProbeResult, type PlatformAiConfig } from '../lib/platform-ai';
 
 const fieldStyle = { background: 'var(--bg-primary)', borderColor: 'var(--border)', color: 'var(--text-primary)' };
-const noop = () => {};
-const noOlderMessages = async () => false;
 const muted = { color: 'var(--text-secondary)' };
 const fieldClass = 'w-full rounded-md border px-3 py-2 text-sm outline-none focus:ring-1';
 const buttonClass = 'rounded-md border px-3 py-2 text-sm disabled:opacity-40';
@@ -61,104 +51,19 @@ export function PlatformAiPanel({ permissions, onOpenSession }: {permissions: My
   </div>;
 }
 
-type ChannelDraftImage = DraftAttachment & {file: File};
-const channelImageTypes = new Set(['image/png','image/jpeg','image/gif','image/webp']);
-function encodeChannelImage(file: File): Promise<string> {
-  return new Promise((resolve,reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result).split(',', 2)[1]);
-    reader.onerror = () => reject(new Error('无法读取图片'));
-    reader.readAsDataURL(file);
-  });
-}
-
-function projectResultCard(content: string) {
-  const heading = /^\*\*([^\r\n]+)\*\*\r?\n\r?\n/.exec(content);
-  if (!heading || !heading[1].includes(' / ')) return;
-  const title = heading[1].replace(/\\([\\`*_\[\]<>])/g,'$1').replace(' / ',' | ');
-  return {title,body:content.slice(heading[0].length)};
-}
-
-export function AiChat({enabled, canSend, conversationId, channelName, userId}: {
-  enabled: boolean; canSend: boolean; conversationId?: string; channelName?: string; userId?: string;
-}) {
-  const isChannelTab = conversationId !== undefined;
-  const reply = (content: string, messageId: string, streaming = false) => isChannelTab
-    ? <ConversationMarkdown content={content} messageId={messageId} streaming={streaming} projectId={null} onNavigate={noop} />
-    : <AiReply content={content} />;
+function AiChat({enabled, canSend}: {enabled:boolean; canSend:boolean}) {
   const client = useQueryClient();
-  const conversations = useQuery({queryKey: ['platform-ai-conversations'], queryFn: platformAiApi.conversations, enabled: !isChannelTab, refetchInterval: 5000});
-  const agents = useQuery({queryKey: ['platform-ai-agents'], queryFn: platformAiApi.agents, enabled: !isChannelTab, refetchInterval: 15000});
-  const [selected, setSelected] = useState<string | null>(conversationId ?? null);
+  const conversations = useQuery({queryKey: ['platform-ai-conversations'], queryFn: platformAiApi.conversations, refetchInterval: 5000});
+  const agents = useQuery({queryKey: ['platform-ai-agents'], queryFn: platformAiApi.agents, refetchInterval: 15000});
+  const [selected, setSelected] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [live, setLive] = useState(false);
-  const [files, setFiles] = useState<ChannelDraftImage[]>([]);
-  const previewUrls = useRef(new Set<string>());
-  useEffect(() => () => {
-    for (const url of previewUrls.current) URL.revokeObjectURL(url);
-    previewUrls.current.clear();
-  }, []);
-  function clearPreview(item: ChannelDraftImage) {
-    if (item.thumbnail && previewUrls.current.delete(item.thumbnail)) URL.revokeObjectURL(item.thumbnail);
-  }
-  const [contextOpen, setContextOpen] = useState(false);
-  const context = useQuery({
-    queryKey: ['platform-ai-conversation-context', selected],
-    queryFn: ({signal}) => platformAiApi.conversationContext(selected!, signal),
-    enabled: isChannelTab && contextOpen && !!selected, refetchInterval: query => query.state.data?.source === 'active' ? 2000 : false, retry: false,
-  });
-  const contextEntries = useMemo(() => {
-    const data = context.data;
-    if (!data) return [];
-    const entry = (id: string, label: string, text: string, source: string): ContextEntry => ({
-      id, role:'user', timestamp:null, text, context:{kind:'channel', label, source, plainText:true},
-    });
-    const entries = [entry('prompt','系统与标签页提示词',data.prompt,'当前配置')];
-    if (data.messages.length) {
-      const active = data.source === 'active';
-      const turns = data.messages.map(message => [
-        message.role === 'user' ? '你的消息' : '项目经理',
-        message.content,
-        message.attachments && `图片附件 ${message.attachments} 张`,
-        message.tools?.length && `工具调用 · ${message.tools.join('、')}`,
-        message.runtime_context,
-        ...(message.notices ?? []).map(notice => [
-          [active ? '本轮参考的企微通知' : '上轮参考的企微通知', notice.project, notice.tab, formatConversationTimestamp(notice.delivered_at)].filter(Boolean).join(' · '),
-          notice.content,
-        ].join('\n')),
-      ].filter(Boolean).join('\n')).join('\n\n');
-      entries.push(entry('history', active ? '本轮消息与上下文' : '已保留的会话历史', turns, active ? '处理中' : '最近完成'));
-    }
-    return entries;
-  }, [context.data]);
   const [copiedMessage, setCopiedMessage] = useState<string | null>(null);
   const sending = useRef(false);
-  const pendingRequest = useRef<{content: string; conversation: string | null; id: string; files: ChannelDraftImage[]} | null>(null);
-  function addImages(images: File[]) {
-    setError('');
-    const next = [...files, ...images];
-    if (next.length > 4 || next.reduce((total,file) => total + file.size, 0) > 8 * 1024 * 1024) {
-      setError('最多选择四张图片，总大小不超过 8 MB。');
-      return;
-    }
-    if (images.some(file => !channelImageTypes.has(file.type))) {
-      setError('请选择 PNG、JPEG、GIF 或 WebP 图片。');
-      return;
-    }
-    setFiles([...files, ...images.map((file): ChannelDraftImage => {
-      const thumbnail = URL.createObjectURL?.(file);
-      if (thumbnail) previewUrls.current.add(thumbnail);
-      return {file, size: file.size, name: file.name, id: String(crypto.getRandomValues(new Uint32Array(2))),
-        kind:'image', status:'ready', thumbnail};
-    })]);
-  }
+  const pendingRequest = useRef<{content: string; conversation: string | null; id: string} | null>(null);
   const messages = useQuery({queryKey: ['platform-ai-conversation', selected], queryFn: ({signal}) => platformAiApi.conversation(selected!, signal), enabled: !!selected, refetchInterval: 2000});
-  const displayed = useMemo((): ConversationMessage[] => messages.data?.messages.map(message => ({
-    id:message.id, role:message.role === 'user' ? 'user' : 'assistant', text:message.content, timestamp:message.created_at,
-  })) ?? [], [messages.data]);
-  const reading = useRef<HTMLDivElement>(null);
   const scroll = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
   const [showLatest, setShowLatest] = useState(false);
@@ -167,7 +72,6 @@ export function AiChat({enabled, canSend, conversationId, channelName, userId}: 
     follow.current = true;
     setShowLatest(false);
   }
-  function stopFollowing() { follow.current = false; setShowLatest(true); }
   useLayoutEffect(scrollLatest, [selected]);
   useLayoutEffect(() => { if (follow.current) scrollLatest(); }, [messages.data]);
   useEffect(() => {
@@ -175,7 +79,6 @@ export function AiChat({enabled, canSend, conversationId, channelName, userId}: 
     const source = new EventSource(`/api/platform-ai/conversations/${encodeURIComponent(selected)}/events`);
     const refresh = () => {
       void client.invalidateQueries({queryKey: ['platform-ai-conversation', selected]});
-      void client.invalidateQueries({queryKey: ['platform-ai-conversation-context', selected]});
       void client.invalidateQueries({queryKey: ['platform-ai-conversations']});
     };
     source.onopen = () => setLive(true);
@@ -195,29 +98,26 @@ export function AiChat({enabled, canSend, conversationId, channelName, userId}: 
           return {...previous, messages: exists ? previous.messages.map(item => item.id === message.id ? message : item) : [...previous.messages, message].slice(-100)};
         });
         if (message.status === 'done' || message.status === 'failed') refresh();
-        if (message.status === 'processing' && message.progress === '正在理解需求…')
-          void client.invalidateQueries({queryKey: ['platform-ai-conversation-context', selected]});
       } catch { /* A reconnect plus the REST snapshot recovers malformed/interrupted events. */ }
     };
     return () => source.close();
   }, [selected, client]);
   async function send() {
     const content = draft.trim();
-    if ((!content && !files.length) || sending.current || !enabled || !canSend) return;
+    if (!content || sending.current || !enabled || !canSend) return;
     sending.current = true;
     setBusy(true); setError('');
     try {
       const previous = pendingRequest.current;
       // getRandomValues is also available on LAN HTTP origins, unlike randomUUID.
-      const request = previous?.content === content && previous.conversation === selected && previous.files === files ? previous : {
-        content, conversation: selected, files,
+      const request = previous?.content === content && previous.conversation === selected ? previous : {
+        content, conversation: selected,
         id: Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join(''),
       };
       pendingRequest.current = request;
-      const images = files.length ? await Promise.all(files.map(item => encodeChannelImage(item.file))) : undefined;
-      const result = await platformAiApi.send({content, request_id: request.id, ...(selected ? {conversation_id: selected} : {}), ...(images ? {images} : {})});
+      const result = await platformAiApi.send({content, request_id: request.id, ...(selected ? {conversation_id: selected} : {})});
       if (selected !== result.conversation_id) setLive(false);
-      setSelected(result.conversation_id); setDraft(''); files.forEach(clearPreview); setFiles([]); pendingRequest.current = null;
+      setSelected(result.conversation_id); setDraft(''); pendingRequest.current = null;
       scrollLatest();
       await client.invalidateQueries({queryKey: ['platform-ai-conversations']});
       await client.invalidateQueries({queryKey: ['platform-ai-conversation']});
@@ -225,20 +125,15 @@ export function AiChat({enabled, canSend, conversationId, channelName, userId}: 
     finally { sending.current = false; setBusy(false); }
   }
   const queryError = conversations.error || messages.error;
-  return <ConversationImagePreviewRoot><div className={'manager-ui-original flex h-full flex-col sm:flex-row ' + (isChannelTab ? 'min-h-0' : 'min-h-[400px]')}>
-    {!isChannelTab && <aside className="flex w-full shrink-0 flex-col border-b p-3 sm:w-56 sm:border-r sm:border-b-0" style={{borderColor: 'var(--border)'}}>
+  return <ConversationImagePreviewRoot><div className="manager-ui-original flex h-full min-h-[400px] flex-col sm:flex-row">
+    <aside className="flex w-full shrink-0 flex-col border-b p-3 sm:w-56 sm:border-r sm:border-b-0" style={{borderColor: 'var(--border)'}}>
       <button className={buttonClass + ' mb-3 flex items-center justify-center gap-2'} style={fieldStyle} onClick={() => { setSelected(null); setLive(false); setError(''); }}><Plus className="h-4 w-4" />新对话</button>
       <div className="flex gap-2 overflow-auto sm:flex-col">{conversations.data?.conversations.map(conversation => <button key={conversation.id} onClick={() => {if (selected !== conversation.id) setLive(false); setSelected(conversation.id); setError('');}} className="shrink-0 rounded-md p-2 text-left text-xs sm:shrink" style={{background: selected === conversation.id ? 'var(--bg-tertiary)' : 'transparent'}}><span className="block truncate">{conversation.title || '新对话'}</span><span style={muted}>{conversation.channel_name || '平台网页'}</span></button>)}</div>
-    </aside>}
+    </aside>
     <div className="session-chat-container flex min-h-0 min-w-0 flex-1 flex-col">
-      {!isChannelTab && <div className="flex shrink-0 flex-wrap items-center gap-3 border-b px-5 py-2 text-xs" style={{...muted, borderColor:'var(--border)'}}><span>工作 Agent</span>{agents.data?.agents.map(agent => <span key={agent.cli_type} title={agent.reason} style={{color: agent.status === 'available' ? 'var(--success)' : 'var(--text-secondary)'}}>{agent.label} · {({available:'命令可用',unavailable:'未找到',unknown:'待验证'})[agent.status]}</span>)}{agents.isPending && <span>正在探测…</span>}{agents.error && <span>探测暂不可用</span>}{selected && <span className="ml-auto">{live ? '实时更新中' : '连接恢复中，暂用定时更新'}</span>}</div>}
-      <div className="session-chat min-h-0 flex-1" ref={reading}>
+      <div className="flex shrink-0 flex-wrap items-center gap-3 border-b px-5 py-2 text-xs" style={{...muted, borderColor:'var(--border)'}}><span>工作 Agent</span>{agents.data?.agents.map(agent => <span key={agent.cli_type} title={agent.reason} style={{color: agent.status === 'available' ? 'var(--success)' : 'var(--text-secondary)'}}>{agent.label} · {({available:'命令可用',unavailable:'未找到',unknown:'待验证'})[agent.status]}</span>)}{agents.isPending && <span>正在探测…</span>}{agents.error && <span>探测暂不可用</span>}{selected && <span className="ml-auto">{live ? '实时更新中' : '连接恢复中，暂用定时更新'}</span>}</div>
+      <div className="session-chat min-h-0 flex-1">
         <div className="session-chat-reading">
-          <ConversationReadingWorkspace enabled={isChannelTab} active messages={displayed} scroll={scroll}
-            hasMore={false} loadingOlder={false} onLoadOlder={noOlderMessages} onNavigate={stopFollowing}
-            context={isChannelTab && <ConversationSessionContext entries={contextEntries} projectId={null} onNavigate={noop}
-              onOpenChange={setContextOpen} status={contextOpen && (context.isPending ? <span role="status">正在读取上下文…</span>
-                : context.isError ? <button type="button" onClick={() => void context.refetch()}>读取上下文失败，重试</button> : null)} />}>
           <div ref={scroll} className="session-chat-scroll" aria-label="对话消息" onScroll={event => {
             const area = event.currentTarget;
             follow.current = area.scrollHeight - area.clientHeight - area.scrollTop < 60;
@@ -256,28 +151,9 @@ export function AiChat({enabled, canSend, conversationId, channelName, userId}: 
                   title={copied ? '已复制' : user ? '复制消息' : '复制回复'} onClick={() => {
                     void copyConversationText(message.content).then(() => setCopiedMessage(message.id)).catch(() => setError('复制失败'));
                   }}>{copied ? <Check size={13} /> : <Copy size={13} />}</button>;
-                const report = isChannelTab && message.report && <>
-                  {message.report.content && <ConversationCard className="mt-2 text-xs" summary="Super Agent 汇报">
-                    {reply(message.report.content, message.id + '-report')}
-                  </ConversationCard>}
-                  <p className="mt-2 text-xs" style={muted}>{
-                    message.report.error || (message.report.status === 'sent' && messages.data?.conversation.channel_id ? '已投递' :
-                      ['pending','sending'].includes(message.report.status) ? '等待 Super Agent 处理' : '')
-                  }</p>
-                </>;
-                const result = isChannelTab && message.role === 'notice' ? projectResultCard(message.content) : undefined;
-                if (result) return <article key={message.id} className="session-chat-sourced" data-input-source="project_result" data-chat-message-id={message.id}>
-                  <ConversationDialogCard title={result.title} summary={<strong title={result.title}>{result.title}</strong>} actions={copy}>
-                    <div className="session-chat-sourced-content">
-                      {reply(result.body, message.id)}
-                      <AiMessageImages attachments={message.attachments} />
-                      {report}
-                    </div>
-                  </ConversationDialogCard>
-                </article>;
                 const heading = <span className="session-chat-message-meta">
                   <Bot size={14} aria-hidden="true" />
-                  <strong>{message.role === 'notice' ? '项目结果' : isChannelTab ? '项目经理' : '平台 AI'}</strong>
+                  <strong>{message.role === 'notice' ? '项目结果' : '平台 AI'}</strong>
                   {Number.isFinite(Date.parse(message.created_at)) && <time dateTime={message.created_at}>{formatConversationTimestamp(message.created_at)}</time>}
                   {copy}
                 </span>;
@@ -286,14 +162,12 @@ export function AiChat({enabled, canSend, conversationId, channelName, userId}: 
                     heading={!user && <div className="session-chat-metadata-row session-chat-final-meta">{heading}</div>}>
                     {user ? <>
                       <div className="session-chat-user-text">{message.content}<AiMessageImages attachments={message.attachments} /></div>
-                      {(message.status !== 'done' || (isChannelTab && copy)) && <span className="session-chat-message-meta">
+                      {message.status !== 'done' && <span className="session-chat-message-meta">
                         {message.status !== 'done' && (statusLabels[message.status] || message.status)}
-                        {isChannelTab && copy}
                       </span>}
                     </> : <>
-                      {reply(message.content, message.id)}<AiMessageImages attachments={message.attachments} />
+                      <AiReply content={message.content} /><AiMessageImages attachments={message.attachments} />
                     </>}
-                    {report}
                     {message.error && !pending && <p role="alert" className="session-chat-error">{message.error}</p>}
                   </ConversationMessageFrame>
                   {pending && <div className="session-chat-progress" aria-label="平台 AI 处理进度">
@@ -301,50 +175,27 @@ export function AiChat({enabled, canSend, conversationId, channelName, userId}: 
                       <span>{message.progress || (message.status === 'queued' ? '消息已接收，等待处理…' : '正在处理…')}</span>
                     </div>
                     {message.status === 'queued' && message.error && <p className="session-chat-error">{message.error}</p>}
-                    {message.partial_content && reply(message.partial_content, message.id, true)}
+                    {message.partial_content && <AiReply content={message.partial_content} />}
                   </div>}
                 </div>;
               })}
             </div>
           </div>
-          {isChannelTab && <>
-            <ConversationWidthHandles root={reading} scroll={scroll} active storageKey={`agentmanager-chat-width:${userId}`} />
-            <ConversationNavigator messages={displayed} scroll={scroll} active hasMore={false} loadingOlder={false}
-              onLoadOlder={noop} onNavigate={stopFollowing} />
-          </>}
-          </ConversationReadingWorkspace>
           {showLatest && <button type="button" className="session-chat-new" onClick={scrollLatest}>回到最新消息</button>}
         </div>
         <footer className="session-chat-composer">
           {(error || queryError) && <p role="alert" className="session-chat-error">{error || queryError?.message}</p>}
           {!enabled && <p className="session-chat-status">管理员配置并启用模型后，即可使用平台 AI。</p>}
-          {messages.data?.conversation.channel_id && <p className="session-chat-status">
-            {isChannelTab ? `回复将发送到「${channelName ?? '外部渠道'}」当前聊天。` : '回复和任务通知会发送到原渠道。'}
-          </p>}
-          <form onSubmit={event => {event.preventDefault(); void send();}} onDragOver={event => {
-            if (isChannelTab && canSend && !busy && event.dataTransfer.types.includes('Files')) event.preventDefault();
-          }} onDrop={event => {
-            if (!isChannelTab || !event.dataTransfer.files.length) return;
-            event.preventDefault();
-            if (canSend && !busy) addImages(Array.from(event.dataTransfer.files));
-          }}>
-            {isChannelTab ? <ConversationComposerEditor
-              label="发送给平台 AI 的消息" placeholder="输入需求…" value={draft} items={files} disabled={!canSend || busy}
-              projectId={null} onChange={value => setDraft(value.slice(0, 24000))} onFiles={addImages}
-              onRemove={id => {
-                const item = files.find(file => file.id === id);
-                if (item) clearPreview(item);
-                setFiles(files.filter(file => file.id !== id));
-              }} onSubmit={() => void send()} /> : <textarea aria-label="发送给平台 AI 的消息" value={draft}
+          <form onSubmit={event => {event.preventDefault(); void send();}}>
+            <textarea aria-label="发送给平台 AI 的消息" value={draft}
                 onChange={event => setDraft(event.target.value)} placeholder="输入需求…" maxLength={24000} disabled={!canSend || busy}
                 onKeyDown={event => {
                   if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {event.preventDefault(); void send();}
-                }} />}
+                }} />
             <div className="session-chat-input-tools">
-              {isChannelTab && <ConversationAttachmentPicker accept={[...channelImageTypes].join(',')} disabled={!enabled || !canSend || busy} onFiles={addImages} />}
               {!busy && <span className="session-chat-send-hint">Enter 发送 · Shift+Enter 换行</span>}
               <div className="session-chat-send-actions" data-pending={busy || undefined}>
-                <ConversationSendButton pending={busy} disabled={!enabled || !canSend || busy || (!draft.trim() && !files.length)} />
+                <ConversationSendButton pending={busy} disabled={!enabled || !canSend || busy || !draft.trim()} />
               </div>
             </div>
           </form>

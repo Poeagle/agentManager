@@ -133,6 +133,17 @@ export function migratePlatformAi(db: Database.Database): void {
     UNIQUE(user_id,channel_id),
     UNIQUE(conversation_id)
   );`);
+  const conversationColumns = db.prepare('PRAGMA table_info(platform_ai_conversations)').all() as Array<{name: string}>;
+  if (!conversationColumns.some(column => column.name === 'session_id')) {
+    db.exec(`ALTER TABLE platform_ai_conversations ADD COLUMN session_id TEXT REFERENCES sessions(id) ON DELETE SET NULL;
+      UPDATE platform_ai_messages AS m SET status='failed',lease_until=0,
+        error='渠道已切换到原生会话。先前处理可能已执行部分操作，请核对任务状态后继续。'
+      WHERE m.role='user' AND m.status IN ('queued','processing') AND json_extract(m.reply_context,'$.direct_route') IS NULL
+        AND (m.checkpoint<>'[]' OR EXISTS (SELECT 1 FROM platform_ai_operations o WHERE o.message_id=m.id))
+        AND EXISTS (SELECT 1 FROM platform_ai_conversations c WHERE c.id=m.conversation_id
+          AND (c.channel_id IS NOT NULL OR c.external_chat_id LIKE 'manager:%'));`);
+  }
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_platform_ai_conversation_session ON platform_ai_conversations(session_id) WHERE session_id IS NOT NULL');
   // CREATE TABLE IF NOT EXISTS does not repair an already-created table.
   // Run on every startup, including databases already at the current version.
   const watchColumns = db.prepare('PRAGMA table_info(platform_ai_project_notification_watches)').all() as Array<{name: string}>;

@@ -1,3 +1,4 @@
+import { channelConversationForSession, canReadChannelConversation } from './services/platform-ai/channel-tabs.js';
 import {canUseSessionEnvironment,isRetiredEnvironment} from './services/agents/environment-access.js';
 /**
  * Authentication: password hashing (scrypt — no native deps), cookie-based
@@ -640,6 +641,14 @@ export function sessionAccessLevel(userId:string,sessionId:string):SessionAccess
   const session=getDb().prepare('SELECT project_id,mode,cli_type,created_by_user_id FROM sessions WHERE id=?').get(sessionId) as
     {project_id:string|null;mode:string|null;cli_type:string|null;created_by_user_id:string|null}|undefined;
   if(!session)return null;
+  if(!session.project_id){
+    const channel=channelConversationForSession(sessionId);
+    if(channel){
+      if(!canReadChannelConversation(channel,userId))return null;
+      if(channel.channel_id&&!getDb().prepare('SELECT 1 FROM platform_ai_channels WHERE id=? AND enabled=1').get(channel.channel_id))return 'read';
+      return 'delete';
+    }
+  }
   if(isAdmin(userId))return session.created_by_user_id===userId?'delete':'write';
   const project=session.project_id?getProjectToolAccess(userId,session.project_id):null;
   if(session.project_id&&!project)return null;

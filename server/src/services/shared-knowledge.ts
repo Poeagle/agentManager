@@ -510,8 +510,9 @@ export function getLegacyKnowledgeDraft(scope: KnowledgeScope, id: string) {
   });
 }
 
-export async function knowledgeStartupTitles(projectId: string) {
-  const scopes: KnowledgeScope[] = [{ scope: 'platform' }, { scope: 'project', projectId }];
+export async function knowledgeStartupTitles(projectId?: string) {
+  const scopes: KnowledgeScope[] = [{ scope: 'platform' }];
+  if (projectId) scopes.push({ scope: 'project', projectId });
   const blocks = await Promise.allSettled(scopes.map(async scope => {
     const records = await listKnowledge(scope, { kind: 'memory', limit: 20 }, { preferRead: true });
     const titles: string[] = [];
@@ -525,5 +526,5 @@ export async function knowledgeStartupTitles(projectId: string) {
     return titles;
   }));
   const [platform, project] = blocks.map(result => result.status === 'fulfilled' ? result.value : []);
-  return { platform, project };
+  return { platform, project: project ?? [] };
 }

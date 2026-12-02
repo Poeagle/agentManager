@@ -164,6 +164,8 @@ export class NotificationObserver {
   }
   private messages(session:NotificationSession,messages:AgentMessage[],entry:Watch,live=false,durable=false) {
     messages=linkConversationInputs(session.id,entry.native,messages);
+    const reportTurns = new Set(messages.flatMap(message =>
+      message.turn_id && message.input_source?.kind==='channel_report' ? [message.turn_id] : []));
     const outcomeInputs=new Map<string,boolean>();
     let scheduled:boolean|undefined;
     for(const message of messages){
@@ -207,6 +209,7 @@ export class NotificationObserver {
         entry.seen.add(eventKey);
         broadcastEphemeral({type:'session.final',session_id:session.id,project_id:session.project_id||undefined});
       }
+      if(message.turn_id && reportTurns.has(message.turn_id))continue;
       if(message.timestamp&&Date.parse(message.timestamp)<this.since)continue;
       if(!message.timestamp&&!entry.seen.has(message.id)){
         // Timestamp-less history cannot prove a new result. A live streaming

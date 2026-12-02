@@ -1,3 +1,5 @@
+import { channelConversationForSession, channelManagerPrompt } from '../platform-ai/channel-tabs.js';
+import { tabArtifactDirectory } from '../tab-storage.js';
 import { getDb } from '../../db/index.js';
 import { platformSkillCatalog, platformSkillDirectories } from '../platform-skills.js';
 import { agentContext, agentForSession } from './index.js';
@@ -5,7 +7,7 @@ import { canUseSessionEnvironment } from './environment-access.js';
 import type { AgentSession, AgentContext, AgentRuntime } from './types.js';
 import { knowledgeStartupTitles, listKnowledge } from '../shared-knowledge.js';
 import { MEMORY_BODY_GUIDANCE, MEMORY_TITLE_NOTICE, SHARED_SKILL_NOTICE, platformKnowledgeNotices, sessionContextParts } from '../../shared/conversation-context.js';
-export function sessionAgentContext(session: AgentSession, options: Partial<AgentContext> = {}): AgentContext {
+export function sessionWorkspacePath(session: AgentSession): string | null {
     let projectPath = session.project_path ?? null;
     if (!projectPath && session.project_id)
         try {
@@ -14,6 +16,16 @@ export function sessionAgentContext(session: AgentSession, options: Partial<Agen
             } | undefined)?.path ?? null;
         }
         catch { /* File-only adapter callers need no application database. */ }
+    if (!projectPath && !session.project_id && session.id) {
+        try {
+            if (channelConversationForSession(session.id)) return tabArtifactDirectory(session.id, true) ?? null;
+        } catch { /* File-only adapter callers need no application database. */ }
+    }
+    return projectPath;
+}
+
+export function sessionAgentContext(session: AgentSession, options: Partial<AgentContext> = {}): AgentContext {
+    const projectPath = sessionWorkspacePath(session);
     const actor=options.actorUserId||session.created_by_user_id||undefined;
     return agentContext(session, {
         projectPath,
@@ -31,8 +43,8 @@ function knowledgeNotice(heading: string, data: unknown) {
     return `\n\n<octoally_knowledge>\n${heading}\n${json}\n</octoally_knowledge>`;
 }
 
-async function sharedMemory(projectId: string) {
-    const data = await knowledgeStartupTitles(projectId);
+async function sharedMemory(projectId: string | null | undefined) {
+    const data = await knowledgeStartupTitles(projectId ?? undefined);
     return knowledgeNotice([
         MEMORY_TITLE_NOTICE,
         'Use this latest list. When a task matches a title, use memory with action search, the title as query and its scope. Then use action read with the matching item_id and scope to read the current body before proceeding.',
@@ -72,10 +84,21 @@ export function managedKnowledgeContext(sessionId: string, nativeId: string | nu
     if (row) return { id: `shared-knowledge:${nativeId}`, role: 'user' as const, text: row.notice, timestamp: null };
 }
 
+function channelRoleContext(session: AgentSession, includeArchive = false) {
+    const channel = !session.project_id && session.id ? channelConversationForSession(session.id) : undefined;
+    const role = channel ? channelManagerPrompt(channel) : undefined;
+    if (!channel || !role) return '';
+    const items = includeArchive ? getDb().prepare(`SELECT role, substr(content,1,1400) AS content
+      FROM platform_ai_messages WHERE conversation_id=? AND role IN ('user','assistant') AND status='done'
+        AND json_extract(reply_context,'$.native_submission') IS NULL ORDER BY rowid DESC LIMIT 12`).all(channel.id).reverse() : [];
+    const archive = items.length ? `\n\n<octoally_channel_archive>\n${JSON.stringify(items).replace(/</g,'\\u003c')}\n</octoally_channel_archive>` : '';
+    return `\n\n<octoally_channel_role>\n${role.replace(/<\/?octoally_[a-z_]+>/gi, '')}\n</octoally_channel_role>${archive}`;
+}
+
 export async function sessionPlatformSkills(session: AgentSession, localEntries = false) {
     const { agentDocsTabInstructions } = await import('../agent-docs.js');
     const tabInstructions = agentDocsTabInstructions(session);
-    if (tabInstructions) return platformSkillContext(session, tabInstructions + await sharedMemory(session.project_id!), localEntries);
+    if (tabInstructions) return platformSkillContext(session, tabInstructions + await sharedMemory(session.project_id) + channelRoleContext(session, true), localEntries);
 }
 
 export async function sessionPlatformTools(session: AgentSession): Promise<Partial<AgentContext>> {
@@ -86,14 +109,14 @@ export async function sessionPlatformTools(session: AgentSession): Promise<Parti
     const userId = session.created_by_user_id!;
     const nativeSkills = launch.platformSkillDiscovery === 'directories';
     const sharedSkills = nativeSkills ? (await Promise.allSettled([
-        listKnowledge({ scope: 'project', projectId: session.project_id! }, { kind: 'skill', limit: 8 }, { preferRead: true }),
+        ...(session.project_id ? [listKnowledge({ scope: 'project', projectId: session.project_id }, { kind: 'skill', limit: 8 }, { preferRead: true })] : []),
         listKnowledge({ scope: 'platform' }, { kind: 'skill', limit: 4 }, { preferRead: true }),
     ])).flatMap(result => result.status === 'fulfilled' ? result.value : [])
         .map(({ scope, id, title, description }) => ({ scope, id, title, description: description.slice(0, 120) })) : [];
     const guide = sharedSkills.length ? knowledgeNotice(
         `${SHARED_SKILL_NOTICE} Use read with source, skill_id and file SKILL.md.`, sharedSkills,
     ) : '';
-    const instructions = `${docs.instructions}${await sharedMemory(session.project_id!)}`;
+    const instructions = `${docs.instructions}${await sharedMemory(session.project_id)}${channelRoleContext(session, true)}`;
     return {
         platformToolEnvironment: docs.environment,
         platformToolInstructions: `${instructions}${guide}`,
