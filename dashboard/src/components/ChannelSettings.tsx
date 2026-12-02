@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronDown } from 'lucide-react';
 import { channelTabsKey, platformAiApi, type ChannelTab, type ChannelTabConversation, type ProjectNotificationSettings } from '../lib/platform-ai';
-import { ChannelConnections } from './ChannelConnections';
+import { ChannelConnections, ChannelUserBinding } from './ChannelConnections';
 import { channelAddLabel, type ChannelDirectory, type ChannelDirectoryId } from '../lib/channel-directories';
 import { Dialog } from './Dialog';
 
@@ -44,52 +44,76 @@ export function ChannelDirectoryDialog({directories, onClose, onSave}: {
 }
 
 const primaryButton = field + ' border-[var(--accent)] bg-[var(--accent)] font-medium text-white';
-const sections = [
-  {id:'profile', name:'基本设置'},
-  {id:'connection', name:'连接参数'},
-  {id:'access', name:'用户映射'},
-] as const;
+export type ChannelSettingsMode = 'add' | 'bot' | 'binding' | 'conversation';
 
-export function ChannelSettings({tab, directory, tabs, chat, userId, canWriteTab, canManageConnections, onClose, onSaved}: {
+export function ChannelSettings({mode, tab, directory, chat, userId, canWriteTab, canManageConnections, onClose, onSaved}: {
+  mode: ChannelSettingsMode;
   tab?: ChannelTab;
   directory?: ChannelDirectory;
-  tabs: ChannelTab[];
   chat?: ChannelTabConversation;
   userId: string;
   canWriteTab: boolean;
   canManageConnections: boolean;
   onClose: () => void;
-  onSaved: (id: string) => void;
+  onSaved: (id: string, chatId?: string) => void;
 }) {
-  const [createdId, setCreatedId] = useState<string>();
-  const [section, setSection] = useState<(typeof sections)[number]['id']>(
-    tab ? (canWriteTab ? 'profile' : 'connection') : directory?.id === 'platform' ? 'profile' : 'connection',
-  );
   const [busy, setBusy] = useState(false);
-  const channelId = tab?.channel_id ?? createdId;
-  const selectedTab = tab ?? tabs.find(item => item.channel_id === channelId);
-  const editableProfile = canWriteTab && (!!selectedTab || directory?.id === 'platform');
-  const editableConnection = canManageConnections && (!!channelId || !!directory?.kinds.length);
-  const available = sections.filter(item => item.id === 'profile' ? editableProfile : editableConnection && (item.id !== 'access' || !!channelId));
-  const current = available.find(item => item.id === section) ?? available[0];
-  const title = tab ? '渠道设置' : directory ? channelAddLabel(directory) : '渠道设置';
+  const channelId = tab?.channel_id ?? undefined;
+  const addPlatform = directory?.id === 'platform';
+  const title = mode === 'add' && directory ? channelAddLabel(directory)
+    : mode === 'bot' ? '机器人设置'
+    : mode === 'binding' ? tab?.kind === 'wecom_webhook' ? '添加通知订阅' : '添加会话绑定'
+    : channelId ? '会话设置' : '渠道设置';
+  const showConnection = canManageConnections && (mode === 'bot' || mode === 'add' && !addPlatform);
+  const showBinding = canManageConnections && (mode === 'binding' || mode === 'conversation' && !!chat?.binding_id);
+  const showProfile = canWriteTab && (mode === 'conversation' || mode === 'add' && addPlatform);
 
   return <Dialog title={title} busy={busy} size="image" width={576} onClose={onClose}>
-    {available.length > 1 && <div role="group" aria-label="设置分区" className="mb-4 flex flex-wrap gap-1 border-b pb-2"
-      style={{borderColor:'var(--border)'}}>
-      {available.map(item => <button key={item.id} type="button" className="workspace-header-button"
-        aria-pressed={item.id === current?.id} disabled={busy}
-        style={item.id === current?.id ? {background:'var(--bg-tertiary)', color:'var(--text-primary)'} : muted}
-        onClick={() => setSection(item.id)}>{item.name}</button>)}
-    </div>}
-    {current?.id === 'profile' && <ChannelProfileForm tab={selectedTab} chat={chat} userId={userId}
-      busy={busy} onBusyChange={setBusy} onSaved={onSaved} />}
-    {current && current.id !== 'profile' && <ChannelConnections channelId={channelId} kinds={directory?.kinds ?? []}
-      section={current.id} userId={userId} canRevealStored={!!selectedTab} onCreated={id => {
-        setCreatedId(id);
-        setSection('access');
-      }} />}
+    <div className="space-y-4">
+      {mode !== 'add' && tab && <p className="break-all text-xs" style={muted}>
+        {mode === 'conversation' && chat && channelId ? tab.name + ' / ' + chat.title : tab.name}
+      </p>}
+      {showConnection && <ChannelConnections channelId={channelId} kinds={directory?.kinds ?? []}
+        userId={userId} onCreated={id => onSaved('channel:' + id)} />}
+      {showBinding && channelId && tab && <ChannelUserBinding channelId={channelId} userId={userId} bindingId={chat?.binding_id}
+        busy={busy} onBusyChange={setBusy} onSaved={id => onSaved(tab.id,id)} />}
+      {mode === 'conversation' && chat?.binding_id && !showBinding && <p className="text-sm">此会话绑定到你的平台用户。</p>}
+      {showProfile && <div className={showBinding ? 'border-t pt-4' : ''} style={{borderColor:'var(--border)'}}>
+        <ChannelProfileForm tab={tab} chat={chat} userId={userId} busy={busy} onBusyChange={setBusy} onSaved={onSaved} />
+      </div>}
+      {mode === 'bot' && tab && canWriteTab && <div className={showConnection ? 'border-t pt-4' : ''} style={{borderColor:'var(--border)'}}>
+        <ChannelPromptForm tab={tab} onBusyChange={setBusy} busy={busy} />
+      </div>}
+    </div>
   </Dialog>;
+}
+
+function ChannelPromptForm({tab, busy, onBusyChange}: {tab: ChannelTab; busy: boolean; onBusyChange: (busy: boolean) => void}) {
+  const client = useQueryClient();
+  const [prompt, setPrompt] = useState(tab.prompt);
+  const [error, setError] = useState('');
+  async function save() {
+    onBusyChange(true);
+    setError('');
+    try {
+      await platformAiApi.saveChannelTab({prompt}, tab.id);
+      await client.invalidateQueries({queryKey:channelTabsKey});
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : '保存提示词失败');
+    } finally {
+      onBusyChange(false);
+    }
+  }
+  return <form onSubmit={event => {event.preventDefault(); if (!busy) void save();}}>
+    <details>
+      <summary className="cursor-pointer text-sm">独立提示词</summary>
+      <p id="channel-bot-prompt-help" className="mt-2 text-xs" style={muted}>用于你在这个机器人下的所有会话。</p>
+      <textarea aria-label="独立提示词" aria-describedby="channel-bot-prompt-help" className={field + ' mt-2 min-h-24 w-full resize-y'} style={style}
+        value={prompt} onChange={event => setPrompt(event.target.value)} maxLength={8000} disabled={busy} />
+      {error && <p role="alert" className="mb-2 text-sm text-red-500">{error}</p>}
+      <button className={primaryButton} disabled={busy || prompt === tab.prompt}>{busy ? '保存中…' : '保存提示词'}</button>
+    </details>
+  </form>;
 }
 
 function ChannelProfileForm({tab, chat, userId, busy, onBusyChange, onSaved}: {
@@ -98,34 +122,22 @@ function ChannelProfileForm({tab, chat, userId, busy, onBusyChange, onSaved}: {
   userId: string;
   busy: boolean;
   onBusyChange: (busy: boolean) => void;
-  onSaved: (id: string) => void;
+  onSaved: (id: string, chatId?: string) => void;
 }) {
   const client = useQueryClient();
-  const settings = useQuery({queryKey: [...notificationSettingsKey, userId], queryFn: platformAiApi.projectNotifications});
-  const [name, setName] = useState(tab?.name ?? '');
+  const settings = useQuery({queryKey:[...notificationSettingsKey, userId], queryFn:platformAiApi.projectNotifications});
+  const [name, setName] = useState('');
   const [prompt, setPrompt] = useState(tab?.prompt ?? '');
-  const [recipientSelection, setRecipientSelection] = useState<string>();
-  const [conversationTitle, setConversationTitle] = useState<{id: string; title: string}>();
   const [projectSelection, setProjectSelection] = useState<Set<string>>();
   const [error, setError] = useState('');
   const channelId = tab?.channel_id ?? null;
-  const candidates = settings.data?.recipients.filter(item => channelId
-    ? item.channel_id === channelId
-    : item.id === 'manager:' + tab?.id) ?? [];
-  const chatDestinations = new Set(candidates.filter(item => item.id.startsWith('chat:'))
-    .map(item => JSON.stringify([item.external_user_id, item.chat_id])));
-  const recipients = candidates.filter(item => !item.id.startsWith('binding:')
-    || !chatDestinations.has(JSON.stringify([item.external_user_id, item.chat_id])));
-  const rulesFor = (id: string) => settings.data?.rules.filter(rule => rule.recipient_id === id
-    || (id.startsWith('chat:') && rule.recipient_id.startsWith('binding:') && rule.conversation_id === id.slice(5))) ?? [];
-  const recipient = recipients.find(item => item.id === recipientSelection)
-    ?? recipients.find(item => item.id === 'chat:' + chat?.id)
-    ?? recipients.find(item => rulesFor(item.id).length > 0)
-    ?? recipients[0];
-  const conversationId = recipient?.id.startsWith('chat:') ? recipient.id.slice(5) : !recipient ? chat?.id : undefined;
-  const renameChat = tab?.channel_id ? tab.conversations.find(item =>
-    item.id === conversationId && (item.kind === 'chat' || item.kind === 'single')) : undefined;
-  const savedRules = recipient ? rulesFor(recipient.id) : [];
+  const recipient = settings.data?.recipients.find(item => {
+    if (!channelId) return item.id === 'manager:' + tab?.id;
+    if (item.channel_id !== channelId) return false;
+    return tab?.kind === 'wecom_webhook' ? item.id.startsWith('target:') : item.id === 'chat:' + chat?.id;
+  });
+  const savedRules = settings.data?.rules.filter(rule => recipient && (rule.recipient_id === recipient.id
+    || (recipient.id.startsWith('chat:') && rule.recipient_id.startsWith('binding:') && rule.conversation_id === chat?.id))) ?? [];
   const selected = projectSelection ?? new Set(savedRules.map(rule => rule.project_id));
   const pausedProjects = new Set(savedRules.filter(rule => !rule.enabled).map(rule => rule.project_id));
   const canSelectProjects = !settings.isPending && !settings.isError && (!channelId || !!recipient);
@@ -135,17 +147,15 @@ function ChannelProfileForm({tab, chat, userId, busy, onBusyChange, onSaved}: {
     setError('');
     try {
       const {id} = await platformAiApi.saveChannelTab({
-        channel_id: channelId,
-        name: name.trim(),
-        prompt,
-        ...(conversationTitle?.id === renameChat?.id && conversationTitle ? {conversation: conversationTitle} : {}),
-        ...(projectSelection && canSelectProjects ? {projects: {recipient_id: recipient?.id, project_ids: [...selected]}} : {}),
+        ...(!tab ? {name:name.trim()} : {}),
+        ...(!channelId ? {prompt} : {}),
+        ...(projectSelection && canSelectProjects ? {projects:{recipient_id:recipient?.id, project_ids:[...selected]}} : {}),
       }, tab?.id);
       await Promise.all([
-        client.invalidateQueries({queryKey: channelTabsKey}),
-        client.invalidateQueries({queryKey: notificationSettingsKey}),
+        client.invalidateQueries({queryKey:channelTabsKey}),
+        client.invalidateQueries({queryKey:notificationSettingsKey}),
       ]);
-      onSaved(id);
+      onSaved(id, chat?.id);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : '保存失败');
     } finally {
@@ -154,39 +164,29 @@ function ChannelProfileForm({tab, chat, userId, busy, onBusyChange, onSaved}: {
   }
 
   return <form className="space-y-4" onSubmit={event => {event.preventDefault(); if (!busy) void save();}}>
-    {tab?.channel_name && <p className="text-xs" style={muted}>绑定渠道 · {tab.channel_name}</p>}
-    <label className="flex flex-col gap-1.5 text-sm">显示名称
+    {!tab && <label className="flex flex-col gap-1.5 text-sm">显示名称
       <input className={field} style={style} value={name} onChange={event => setName(event.target.value)} maxLength={100} required disabled={busy} />
-    </label>
-    {channelId && recipients.length > 1 && <label className="flex flex-col gap-1.5 text-sm">接收会话
-      <select className={field} style={style} value={recipient?.id} disabled={busy} onChange={event => {
-        setRecipientSelection(event.target.value);
-        setConversationTitle(undefined);
-        setProjectSelection(undefined);
-      }}>
-        {recipients.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-      </select>
-    </label>}
-    {renameChat && <label className="flex flex-col gap-1.5 text-sm">接收会话名称
-      <input className={field} style={style} value={conversationTitle?.id === renameChat.id ? conversationTitle.title : renameChat.title}
-        maxLength={100} required disabled={busy} onChange={event => setConversationTitle({id:renameChat.id, title:event.target.value})} />
     </label>}
     <fieldset disabled={busy}>
       <legend className="mb-1.5 text-sm font-medium" id="channel-projects-label">绑定项目</legend>
+      <p className="mb-2 text-xs" style={muted}>选中的项目会把任务完成和需要输入的通知送到此会话。</p>
       {settings.isPending && <p role="status" className="text-sm" style={muted}>正在读取项目…</p>}
       {settings.error && <p role="alert" className="text-sm text-red-500">{settings.error.message} <button type="button" className="underline" onClick={() => void settings.refetch()}>重试</button></p>}
-      {!settings.isPending && !settings.isError && !canSelectProjects && <p className="text-sm" style={muted}>此渠道暂无可用的接收会话。</p>}
+      {!settings.isPending && !settings.isError && !canSelectProjects && <p className="text-sm" style={muted}>
+        {tab?.enabled ? '请先添加通知订阅。' : '启用机器人后可绑定项目。'}
+      </p>}
       {canSelectProjects && <ChannelProjectPicker key={recipient?.id} projects={settings.data?.projects ?? []}
         selected={selected} paused={pausedProjects} onChange={setProjectSelection} />}
     </fieldset>
-    <details>
+    {!channelId && <details>
       <summary className="cursor-pointer text-sm">独立提示词</summary>
       <textarea aria-label="独立提示词" className={field + ' mt-2 min-h-24 w-full resize-y'} style={style} value={prompt}
         onChange={event => setPrompt(event.target.value)} maxLength={8000} disabled={busy} />
-    </details>
+    </details>}
     {error && <p role="alert" className="text-sm text-red-500">{error}</p>}
-    <button className={primaryButton}
-      disabled={busy || !name.trim()}>{busy ? '保存中…' : '保存设置'}</button>
+    <button className={primaryButton} disabled={busy || (!tab ? !name.trim() : !!channelId && !projectSelection)}>
+      {busy ? '保存中…' : '保存设置'}
+    </button>
   </form>;
 }
 

@@ -2,7 +2,7 @@ import { useId, useState } from 'react';
 import { Eye, EyeOff } from 'lucide-react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type AuthUser } from '../lib/api';
-import { channelTabsKey, platformAiApi, type AiChannel, type ChannelInput, type ChannelKind } from '../lib/platform-ai';
+import { channelTabsKey, platformAiApi, type AiBinding, type AiChannel, type ChannelInput, type ChannelKind } from '../lib/platform-ai';
 
 const fieldStyle = {background: 'var(--bg-primary)', borderColor: 'var(--border)', color: 'var(--text-primary)'};
 const muted = {color: 'var(--text-secondary)'};
@@ -57,6 +57,7 @@ function BotSecretField({channel, value, onChange, canReveal}: {
     <label htmlFor={inputId} className="text-sm">Bot Secret</label>
     <div className="relative mt-2">
       <input id={inputId} type={shown ? 'text' : 'password'} autoComplete="new-password" spellCheck={false}
+        aria-describedby={inputId + '-help'}
         className={fieldClass + (canToggle ? ' pr-9' : '')} style={fieldStyle}
         value={value || stored} placeholder={configured ? '已配置，留空保留' : '输入 Bot Secret'}
         onChange={event => {setStored(''); onChange(event.target.value);}} />
@@ -66,6 +67,9 @@ function BotSecretField({channel, value, onChange, canReveal}: {
         {shown ? <EyeOff size={15} aria-hidden="true" /> : <Eye size={15} aria-hidden="true" />}
       </button>}
     </div>
+    <p id={inputId + '-help'} className="mt-1 text-xs leading-5" style={muted}>
+      从企业微信智能机器人的 API 配置复制。已有 Secret 时，留空会保留当前值。
+    </p>
     {error && <p role="alert" className="mt-1 text-xs text-red-500">{error}</p>}
   </div>;
 }
@@ -81,6 +85,7 @@ function ChannelForm({channel, kinds, canRevealStored, onSaved}: {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
+  const helpId = useId();
   const fields = channelFields[value.kind];
   async function save() {
     if (busy) return;
@@ -101,22 +106,27 @@ function ChannelForm({channel, kinds, canRevealStored, onSaved}: {
   return <form aria-label="渠道配置" onSubmit={event => {event.preventDefault(); void save();}}>
     <fieldset disabled={busy} className="min-w-0 space-y-4">
       <div className="grid gap-3 sm:grid-cols-2">
-        <label className="min-w-0 text-sm">渠道名称
-          <input required maxLength={100} className={fieldClass + ' mt-2'} style={fieldStyle} value={value.name}
+        {!channel && <label className="min-w-0 text-sm">渠道名称
+          <input required maxLength={100} aria-label="渠道名称" aria-describedby={helpId + '-name'} className={fieldClass + ' mt-2'} style={fieldStyle} value={value.name}
             onChange={event => setValue({...value, name: event.target.value})} />
-        </label>
+          <span id={helpId + '-name'} className="mt-1 block text-xs" style={muted}>显示在侧栏。创建后双击名称即可修改显示名。</span>
+        </label>}
         <label className="min-w-0 text-sm">渠道类型
-          <select aria-label="渠道类型" disabled={!!channel || kinds.length === 1} className={fieldClass + ' mt-2'} style={fieldStyle} value={value.kind}
+          <select aria-label="渠道类型" aria-describedby={helpId + '-kind'} disabled={!!channel || kinds.length === 1} className={fieldClass + ' mt-2'} style={fieldStyle} value={value.kind}
             onChange={event => setValue({...value, kind: event.target.value as ChannelKind, config: {}, secrets: {}})}>
             {(channel ? [channel.kind] : kinds).map(kind => <option key={kind} value={kind}>{channelFields[kind].name}</option>)}
           </select>
         </label>
       </div>
-      <p className="text-xs leading-5" style={muted}>{fields.hint}</p>
+      <p id={helpId + '-kind'} className="text-xs leading-5" style={muted}>{fields.hint}</p>
       <div className="grid gap-3 sm:grid-cols-2">
         {fields.config.map(([key, label]) => <label key={key} className="min-w-0 text-sm">{label}
-          <input required={value.enabled} className={fieldClass + ' mt-2'} style={fieldStyle} value={value.config[key] || ''}
+          <input required={value.enabled} aria-label={label} aria-describedby={key === 'bot_id' ? helpId + '-bot-id' : undefined}
+            className={fieldClass + ' mt-2'} style={fieldStyle} value={value.config[key] || ''}
             onChange={event => setValue({...value, config: {...value.config, [key]: event.target.value}})} />
+          {key === 'bot_id' && <span id={helpId + '-bot-id'} className="mt-1 block text-xs leading-5" style={muted}>
+            企业微信智能机器人 API 配置中的机器人 ID。
+          </span>}
         </label>)}
         {fields.secrets.map(([key, label]) => key === 'bot_secret'
           ? <BotSecretField key={key} channel={channel} value={value.secrets[key] ?? ''} canReveal={canRevealStored}
@@ -128,8 +138,10 @@ function ChannelForm({channel, kinds, canRevealStored, onSaved}: {
           </label>)}
       </div>
       <label className="flex items-center gap-2 text-sm">
-        <input type="checkbox" checked={value.enabled} onChange={event => setValue({...value, enabled: event.target.checked})} />启用此渠道
+        <input type="checkbox" aria-describedby={helpId + '-enabled'} checked={value.enabled}
+          onChange={event => setValue({...value, enabled: event.target.checked})} />启用此渠道
       </label>
+      <p id={helpId + '-enabled'} className="text-xs" style={muted}>停用后暂停收发消息，已绑定用户和聊天历史保留。</p>
       {error && <p role="alert" className="text-sm text-red-500">{error}</p>}
       <div className="flex flex-wrap items-center gap-2">
         <button className={buttonClass} style={fieldStyle}>{busy ? '保存中…' : '保存渠道'}</button>
@@ -139,65 +151,57 @@ function ChannelForm({channel, kinds, canRevealStored, onSaved}: {
   </form>;
 }
 
-export function ChannelConnections({channelId, kinds, section, userId, canRevealStored, onCreated}: {
-  channelId?: string | null;
+function useChannelConfiguration(userId: string, channelId?: string) {
+  return useQuery({queryKey:['platform-ai-channels', userId, channelId], queryFn:() => platformAiApi.channels(channelId!),
+    enabled:!!channelId, refetchInterval:5000});
+}
+
+function useRefreshChannelConfiguration(userId: string, channelId?: string) {
+  const client = useQueryClient();
+  return async () => {
+    await Promise.all([
+      client.invalidateQueries({queryKey:['platform-ai-channels', userId, channelId]}),
+      client.invalidateQueries({queryKey:['platform-ai-project-notifications', userId]}),
+      client.invalidateQueries({queryKey:channelTabsKey}),
+    ]);
+  };
+}
+
+export function ChannelConnections({channelId, kinds, userId, onCreated}: {
+  channelId?: string;
   kinds: readonly ChannelKind[];
-  section: 'connection' | 'access';
   userId: string;
-  canRevealStored: boolean;
   onCreated: (id: string) => void;
 }) {
-  const client = useQueryClient();
-  const query = useQuery({queryKey: ['platform-ai-channels', userId, channelId], queryFn: () => platformAiApi.channels(channelId!),
-    enabled: !!channelId, refetchInterval: 5000});
-  const users = useQuery({queryKey: ['users'], queryFn: api.users.list, enabled: section === 'access'});
+  const query = useChannelConfiguration(userId, channelId);
   const channel = query.data?.channels.find(item => item.id === channelId);
-  async function refresh() {
-    await Promise.all([
-      client.invalidateQueries({queryKey: ['platform-ai-channels', userId]}),
-      client.invalidateQueries({queryKey: ['platform-ai-project-notifications', userId]}),
-      client.invalidateQueries({queryKey: channelTabsKey}),
-    ]);
-  }
+  const refresh = useRefreshChannelConfiguration(userId, channelId);
   if (channelId && query.isPending) return <p role="status" className="text-sm">正在加载渠道…</p>;
   if (channelId && (query.error || !channel)) return <p role="alert" className="text-sm text-red-500">
     {query.error?.message || '渠道不存在'} <button type="button" className="underline" onClick={() => void query.refetch()}>重试</button>
   </p>;
-  return <div className="space-y-4">
-    {section === 'connection' && <ChannelForm key={channelId ?? 'new'} channel={channel} kinds={kinds}
-      canRevealStored={canRevealStored} onSaved={async savedId => {
+  return <div key={channelId ?? 'new'} className="space-y-4">
+    <ChannelForm channel={channel} kinds={kinds} canRevealStored={!!channel}
+      onSaved={async savedId => {
         await refresh();
         if (!channelId) onCreated(savedId);
-      }} />}
-    {channel && query.data && <ChannelAccess key={channel.id + section} channel={channel} userId={userId} data={query.data}
-      section={section} users={users.data?.users ?? []} usersError={users.error?.message} refresh={refresh} />}
+      }} />
+    {channel && <ChannelConnectionStatus channel={channel} refresh={refresh} />}
   </div>;
 }
 
-function ChannelAccess({channel, userId, section, data, users, usersError, refresh}: {
-  channel: AiChannel;
-  userId: string;
-  section: 'connection' | 'access';
-  data: Awaited<ReturnType<typeof platformAiApi.channels>>;
-  users: AuthUser[];
-  usersError?: string;
-  refresh: () => Promise<void>;
-}) {
-  const [externalId, setExternalId] = useState('');
-  const [targetUser, setTargetUser] = useState(userId);
+function ChannelConnectionStatus({channel, refresh}: {channel: AiChannel; refresh: () => Promise<void>}) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const group = channel.kind === 'wecom_webhook';
-  const senders = data.senders?.filter(sender => sender.channel_id === channel.id) ?? [];
-  async function action(work: () => Promise<unknown>, message?: string) {
+  async function action(work: () => Promise<string>) {
     setBusy(true);
     setError('');
     setNotice('');
     try {
-      const result = await work();
+      const message = await work();
       await refresh();
-      setNotice(message ?? (typeof result === 'string' ? result : ''));
+      setNotice(message);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : '操作失败');
     } finally {
@@ -205,7 +209,7 @@ function ChannelAccess({channel, userId, section, data, users, usersError, refre
     }
   }
 
-  if (section === 'connection') return <section aria-label="渠道连接状态" className="space-y-3 border-t pt-4" style={{borderColor: 'var(--border)'}}>
+  return <section aria-label="渠道连接状态" className="space-y-3 border-t pt-4" style={{borderColor: 'var(--border)'}}>
     <div className="flex flex-wrap items-center gap-2 text-sm">
       {channel.connection && <span style={muted}>连接状态：{channel.connection.message}</span>}
       <button type="button" disabled={busy || !channel.enabled} className={buttonClass} style={fieldStyle} onClick={() => {
@@ -214,57 +218,161 @@ function ChannelAccess({channel, userId, section, data, users, usersError, refre
           if (!result.ok) throw new Error(result.message);
           return result.message;
         });
-      }}>{group || channel.kind === 'webhook' ? '发送测试通知' : '测试连接'}</button>
+      }}>{channel.kind === 'wecom_webhook' || channel.kind === 'webhook' ? '发送测试通知' : '测试连接'}</button>
       {channel.kind === 'wecom_bot' && <button type="button" disabled={busy || !channel.enabled} className={buttonClass} style={fieldStyle}
-        onClick={() => void action(() => platformAiApi.reconnectChannel(channel.id), '已开始重新连接')}>重新连接</button>}
+        onClick={() => void action(async () => {
+          await platformAiApi.reconnectChannel(channel.id);
+          return '已开始重新连接';
+        })}>重新连接</button>}
     </div>
     {channel.callback_path && <p className="break-all text-xs" style={muted}>{channel.callback_path}</p>}
     {error && <p role="alert" className="text-sm text-red-500">{error}</p>}
     {notice && <p role="status" className="text-sm">{notice}</p>}
   </section>;
+}
 
-  return <section aria-label="渠道访问" className="space-y-3">
-    <h2 className="text-sm font-medium">{group ? '群通知订阅' : '外部用户映射'}</h2>
-    {usersError && <p role="alert" className="text-sm text-red-500">{usersError}</p>}
-    <form className="flex flex-wrap items-end gap-2" onSubmit={event => {
-      event.preventDefault();
-      if (busy) return;
-      void action(async () => {
-        if (group) await platformAiApi.saveNotificationTarget({channel_id: channel.id, user_id: targetUser});
-        else {
-          await platformAiApi.saveBinding({channel_id: channel.id, external_user_id: externalId.trim(), user_id: targetUser});
-          setExternalId('');
-        }
-      }, group ? '已添加通知订阅' : '已保存用户映射');
-    }}>
-      {!group && <label className="min-w-32 flex-1 text-sm">外部用户 ID
-        <input required maxLength={256} className={fieldClass + ' mt-2'} style={fieldStyle} value={externalId} onChange={event => setExternalId(event.target.value)} />
+export function ChannelUserBinding({channelId, userId, bindingId, busy, onBusyChange, onSaved}: {
+  channelId: string;
+  userId: string;
+  bindingId?: string;
+  busy: boolean;
+  onBusyChange: (busy: boolean) => void;
+  onSaved: (conversationId?: string) => void;
+}) {
+  const query = useChannelConfiguration(userId, channelId);
+  const users = useQuery({queryKey:['users'], queryFn:api.users.list});
+  const refresh = useRefreshChannelConfiguration(userId, channelId);
+  const [editing, setEditing] = useState<string | undefined>(bindingId);
+  if (query.isPending || users.isPending) return <p role="status" className="text-sm">正在加载用户绑定…</p>;
+  const data = query.data;
+  const channel = data?.channels.find(item => item.id === channelId);
+  if (query.error || users.error || !data || !channel) return <p role="alert" className="text-sm text-red-500">
+    {query.error?.message || users.error?.message || '渠道不存在'}{' '}
+    <button type="button" className="underline" onClick={() => void Promise.all([query.refetch(), users.refetch()])}>重试</button>
+  </p>;
+  const binding = data.bindings.find(item => item.channel_id === channelId && item.id === editing);
+  if (editing && !binding) return <p role="status" className="text-sm" style={muted}>此用户绑定已解除。</p>;
+  const group = channel.kind === 'wecom_webhook';
+  const targets = data.notification_targets?.filter(item => item.channel_id === channelId) ?? [];
+  return <section aria-label={group ? '群通知订阅' : '用户绑定'} className="space-y-3">
+    <ChannelUserBindingForm key={binding?.id ?? 'new'} channel={channel} userId={userId} binding={binding} openPrivateChat={!bindingId}
+      users={users.data.users} senders={data.senders ?? []} busy={busy} onBusyChange={onBusyChange}
+      refresh={refresh} onSaved={onSaved} />
+    {!bindingId && data.bindings.length > 0 && <details open={editing ? true : undefined} className="text-sm">
+      <summary className="cursor-pointer">已绑定用户</summary>
+      {data.bindings.map(item => <div key={item.id} className="mt-2 flex items-center justify-between gap-2 text-xs">
+        <span className="break-all">{item.external_user_id} → {item.display_name || item.username}</span>
+        <button type="button" disabled={busy} className="shrink-0 underline"
+          onClick={() => setEditing(item.id === editing ? undefined : item.id)}>{item.id === editing ? '返回添加' : '编辑绑定'}</button>
+      </div>)}
+    </details>}
+    {targets.length > 0 && <div className="space-y-2 border-t pt-2" style={fieldStyle}>
+      {targets.map(target => <ChannelNotificationTarget key={target.id} target={target} refresh={refresh} />)}
+    </div>}
+  </section>;
+}
+
+function ChannelUserBindingForm({channel, userId, binding, openPrivateChat, users, senders, busy, onBusyChange, refresh, onSaved}: {
+  channel: AiChannel;
+  userId: string;
+  binding?: AiBinding;
+  openPrivateChat: boolean;
+  users: AuthUser[];
+  senders: NonNullable<Awaited<ReturnType<typeof platformAiApi.channels>>['senders']>;
+  busy: boolean;
+  onBusyChange: (busy: boolean) => void;
+  refresh: () => Promise<void>;
+  onSaved: (conversationId?: string) => void;
+}) {
+  const [externalId, setExternalId] = useState(binding?.external_user_id ?? '');
+  const [targetUser, setTargetUser] = useState(binding?.user_id ?? userId);
+  const [error, setError] = useState('');
+  const helpId = useId();
+  const group = channel.kind === 'wecom_webhook';
+  const wecom = channel.kind === 'wecom_bot' || channel.kind === 'wecom';
+  async function save(remove = false) {
+    onBusyChange(true);
+    setError('');
+    try {
+      let conversationId: string | undefined;
+      if (remove && binding) {
+        await platformAiApi.deleteBinding(binding.id);
+      } else if (group) {
+        await platformAiApi.saveNotificationTarget({channel_id:channel.id, user_id:targetUser});
+      } else {
+        const result = await platformAiApi.saveBinding({channel_id:channel.id, external_user_id:externalId.trim(),
+          user_id:targetUser, open_conversation:openPrivateChat || binding?.user_id !== targetUser});
+        conversationId = result.conversation_id;
+      }
+      await refresh();
+      onSaved(conversationId);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : '保存绑定失败');
+    } finally {
+      onBusyChange(false);
+    }
+  }
+  return <form className="space-y-3" onSubmit={event => {event.preventDefault(); if (!busy) void save();}}>
+    <div className="grid gap-3 sm:grid-cols-2">
+      {!group && <label className="min-w-0 text-sm">外部用户 ID
+        <input required maxLength={256} readOnly={!!binding} disabled={busy} aria-label="外部用户 ID" aria-describedby={helpId + '-external'} className={fieldClass + ' mt-2'}
+          style={fieldStyle} value={externalId} onChange={event => setExternalId(event.target.value)} />
+        <span id={helpId + '-external'} className="mt-1 block text-xs leading-5" style={muted}>
+          {binding ? '此会话的外部发送者身份。' : `填写${wecom ? '企业微信' : '该渠道'}的用户 ID。用户发过消息后，也可以从下方选择。`}
+        </span>
       </label>}
-      <label className="min-w-32 flex-1 text-sm">{group ? '订阅用户' : '映射平台用户'}
-        <select required className={fieldClass + ' mt-2'} style={fieldStyle} value={targetUser} onChange={event => setTargetUser(event.target.value)}>
+      <label className="min-w-0 text-sm">{group ? '订阅用户' : '绑定平台用户'}
+        <select required disabled={busy} aria-label={group ? '订阅用户' : '绑定平台用户'} aria-describedby={helpId + '-user'} className={fieldClass + ' mt-2'} style={fieldStyle} value={targetUser}
+          onChange={event => setTargetUser(event.target.value)}>
           <option value="">选择用户</option>
           {users.filter(user => !user.disabled).map(user => <option key={user.id} value={user.id}>{user.display_name} (@{user.username})</option>)}
         </select>
+        <span id={helpId + '-user'} className="mt-1 block text-xs leading-5" style={muted}>
+          {group ? '选择可以使用此群机器人配置项目通知的用户。' : '该平台用户可打开对应会话，并为它绑定自己的项目。'}
+        </span>
       </label>
-      <button disabled={busy || !targetUser || (!group && !externalId.trim())} className={buttonClass} style={fieldStyle}>
-        {group ? '添加通知订阅' : '保存用户映射'}
-      </button>
-    </form>
-    {senders.map(sender => <div key={sender.external_user_id} className="flex items-center justify-between gap-2 text-xs">
-      <span className="break-all">{sender.external_user_id}</span>
-      <button type="button" className="shrink-0 underline" onClick={() => setExternalId(sender.external_user_id)}>填入映射</button>
-    </div>)}
-    {data.bindings.filter(binding => binding.channel_id === channel.id).map(binding => <div key={binding.id} className="flex items-center justify-between gap-2 text-xs">
-      <span className="break-all">{binding.external_user_id} → {binding.display_name || binding.username}</span>
-      <button type="button" disabled={busy} className="shrink-0 underline"
-        onClick={() => void action(() => platformAiApi.deleteBinding(binding.id), '已解除映射')}>解除映射</button>
-    </div>)}
-    {data.notification_targets?.filter(target => target.channel_id === channel.id).map(target => <div key={target.id} className="flex items-center justify-between gap-2 text-xs">
-      <span>{target.display_name || target.username}</span>
-      <button type="button" disabled={busy} className="shrink-0 underline"
-        onClick={() => void action(() => platformAiApi.deleteNotificationTarget(target.id), '已取消订阅')}>取消订阅</button>
-    </div>)}
+    </div>
+    {!group && !binding && senders.length > 0 && <label className="block text-sm">最近发消息的用户
+      <select className={fieldClass + ' mt-2'} style={fieldStyle} disabled={busy}
+        value={senders.some(sender => sender.external_user_id === externalId) ? externalId : ''}
+        onChange={event => setExternalId(event.target.value)}>
+        <option value="">选择已收到消息的用户</option>
+        {senders.map(sender => <option key={sender.external_user_id} value={sender.external_user_id}>{sender.external_user_id}</option>)}
+      </select>
+    </label>}
+    {binding && targetUser !== binding.user_id && <p className="text-xs" style={muted}>新消息将进入新绑定用户的独立会话，原聊天记录仍属于原用户。</p>}
     {error && <p role="alert" className="text-sm text-red-500">{error}</p>}
-    {notice && <p role="status" className="text-sm">{notice}</p>}
-  </section>;
+    <div className="flex flex-wrap items-center gap-2">
+      <button disabled={busy || !targetUser || (!group && !externalId.trim())} className={buttonClass} style={fieldStyle}>
+        {group ? '添加通知订阅' : '保存用户绑定'}
+      </button>
+      {binding && <button type="button" disabled={busy} className="text-xs underline" style={muted}
+        onClick={() => void save(true)}>解除绑定</button>}
+    </div>
+  </form>;
+}
+
+function ChannelNotificationTarget({target, refresh}: {
+  target: NonNullable<Awaited<ReturnType<typeof platformAiApi.channels>>['notification_targets']>[number];
+  refresh: () => Promise<void>;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  async function remove() {
+    setBusy(true);
+    setError('');
+    try {
+      await platformAiApi.deleteNotificationTarget(target.id);
+      await refresh();
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : '取消订阅失败');
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+    <span>{target.display_name || target.username}</span>
+    <button type="button" disabled={busy} className="underline" onClick={() => void remove()}>取消订阅</button>
+    {error && <span role="alert" className="w-full text-red-500">{error}</span>}
+  </div>;
 }

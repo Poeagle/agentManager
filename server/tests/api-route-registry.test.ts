@@ -58,6 +58,10 @@ it('classifies every registered API route and rejects obsolete dashboard operati
       .toMatchObject({transport:'user',parameters:expect.stringContaining('project_ids')});
     expect(catalog.describe('PUT /api/platform-ai/channel-tabs/:id', {agent_api:'write'})?.parameters)
       .toContain('conversation?: {id, title}');
+    const bindingGrants = {settings:'write',roles:'write'} as const;
+    expect(catalog.search('绑定机器人会话与平台用户', bindingGrants, 1, 'POST'))
+      .toMatchObject([{endpoint_id:'POST /api/platform-ai/bindings',transport:'user'}]);
+    expect(catalog.describe('POST /api/platform-ai/bindings', bindingGrants)?.parameters).toContain('open_conversation');
     const secret = catalog.describe('POST /api/platform-ai/channels/:id/bot-secret', {settings:'write',roles:'write'});
     expect(secret).toMatchObject({transport:'secret'});
     expect(secret?.invoke).toBeUndefined();

@@ -10,7 +10,7 @@ import { ChannelError, decodeCallback, getChannel, listChannels, safeChannel, sa
 import { acceptChannelMessage } from '../services/platform-ai/ingress.js';
 import { WecomBotManager } from '../services/platform-ai/wecom-bot.js';
 import { channelsChanged } from '../services/platform-ai/channel-runtime.js';
-import { getConversation, receiveMessage } from '../services/platform-ai/store.js';
+import { findOrCreateConversation, getConversation, receiveMessage } from '../services/platform-ai/store.js';
 import { buildAgentDocsApiSearch } from '../services/agent-docs-api-search.js';
 import { PLATFORM_TOOLS } from '../services/platform-ai/tools.js';
 import { PlatformAiWorker } from '../services/platform-ai/worker.js';
@@ -18,7 +18,7 @@ import { discoverModels, testModelConnection } from '../services/platform-ai/mod
 import { detectWorkAgents } from '../services/platform-ai/agents.js';
 import { publicMessageColumns, subscribeConversation, type LiveEvent } from '../services/platform-ai/live.js';
 import { MAX_IMAGES, MAX_IMAGE_BYTES, messageAttachments, ownedImage } from '../services/platform-ai/attachments.js';
-import { canReadChannelConversation, nativeChannelConversation, channelTabId, channelTabs, saveChannelTab } from '../services/platform-ai/channel-tabs.js';
+import { canReadChannelConversation, nativeChannelConversation, notificationChannelId, channelTabId, channelTabs, saveChannelTab } from '../services/platform-ai/channel-tabs.js';
 import { projectNotificationSettings, replaceChannelProjects, saveProjectNotification } from '../services/platform-ai/project-notifications.js';
 
 const idSchema = z.string().min(1).max(256);
@@ -36,7 +36,8 @@ function saveChannelWorkspace(userId: string, body: unknown, tabId?: string) {
     const id = saveChannelTab(userId, profile, tabId, channel_id);
     if (conversation) {
       const chat = getConversation(conversation.id);
-      if (!chat?.channel_id || id !== channelTabId(chat.channel_id) || !canReadChannelConversation(chat, userId)) {
+      const selectedChannelId = chat && (chat.channel_id || notificationChannelId(chat.id));
+      if (!chat || !selectedChannelId || id !== channelTabId(selectedChannelId) || !canReadChannelConversation(chat, userId)) {
         throw new ChannelError('渠道会话不可访问', 404);
       }
       db.prepare('UPDATE platform_ai_conversations SET title=? WHERE id=?').run(conversation.title, chat.id);
@@ -197,17 +198,23 @@ export const platformAiRoutes: FastifyPluginAsync<{ runWorker?: boolean }> = asy
   });
   app.post('/platform-ai/bindings', async (req, reply) => {
     if (!requirePermission(req, reply, 'settings', 'write') || !requirePermission(req, reply, 'roles', 'write')) return;
-    const input = z.object({ channel_id: idSchema, external_user_id: idSchema, user_id: idSchema }).strict().parse(req.body);
+    const input = z.object({ channel_id: idSchema, external_user_id: idSchema.trim().min(1), user_id: idSchema,
+      open_conversation: z.boolean().optional() }).strict().parse(req.body);
     const channel = getChannel(input.channel_id);
     if (!channel) return reply.code(404).send({ error: '渠道不存在' });
     if (channel.kind === 'wecom_webhook') return reply.code(400).send({error: '群 Webhook 只接收通知，请使用任务通知订阅'});
     const user = findUserById(input.user_id);
     if (!user || user.disabled) return reply.code(400).send({ error: '请选择有效的平台用户' });
-    getDb().prepare(`INSERT INTO platform_ai_bindings (id,channel_id,external_user_id,user_id) VALUES (?,?,?,?)
-      ON CONFLICT(channel_id,external_user_id) DO UPDATE SET user_id=excluded.user_id`)
-      .run(nanoid(16), input.channel_id, input.external_user_id, input.user_id);
+    const db = getDb();
+    const conversation = db.transaction(() => {
+      db.prepare(`INSERT INTO platform_ai_bindings (id,channel_id,external_user_id,user_id) VALUES (?,?,?,?)
+        ON CONFLICT(channel_id,external_user_id) DO UPDATE SET user_id=excluded.user_id`)
+        .run(nanoid(16), input.channel_id, input.external_user_id, input.user_id);
+      if (input.open_conversation) return findOrCreateConversation({userId:input.user_id, channelId:input.channel_id,
+        externalUserId:input.external_user_id, chatId:input.external_user_id}, '');
+    })();
     refreshChannelAccess(input.channel_id,input.external_user_id);
-    return { ok: true };
+    return {ok: true, ...(conversation && input.user_id === req.user!.id ? {conversation_id:conversation.id} : {})};
   });
   app.delete<{Params: {id: string}}>('/platform-ai/bindings/:id', async (req, reply) => {
     if (!requirePermission(req, reply, 'settings', 'write') || !requirePermission(req, reply, 'roles', 'write')) return;

@@ -67,14 +67,12 @@ export function channelTabs(userId: string) {
   const profiles = db.prepare('SELECT * FROM platform_ai_channel_tabs WHERE user_id=? ORDER BY rowid').all(userId) as TabProfile[];
   const byChannel = new Map(profiles.map(profile => [profile.channel_id, profile]));
   const externalConversations = db.prepare(`
-    SELECT c.id,c.title,c.channel_id,c.updated_at,c.external_chat_id,c.external_user_id,c.session_id
-    FROM platform_ai_conversations c
-    WHERE c.user_id=@userId AND EXISTS (
-      SELECT 1 FROM platform_ai_bindings b
-      WHERE b.channel_id=c.channel_id AND b.user_id=c.user_id AND b.external_user_id=c.external_user_id
-    )
+    SELECT c.id,c.title,c.channel_id,c.updated_at,c.external_chat_id,c.external_user_id,c.session_id,b.id AS binding_id
+    FROM platform_ai_conversations c JOIN platform_ai_bindings b
+      ON b.channel_id=c.channel_id AND b.user_id=c.user_id AND b.external_user_id=c.external_user_id
+    WHERE c.user_id=@userId
     ORDER BY c.updated_at DESC,c.rowid DESC
-  `).all({userId}) as Array<{id: string; title: string; channel_id: string; updated_at: string; external_chat_id: string; external_user_id: string; session_id: string | null}>;
+  `).all({userId}) as Array<{id: string; title: string; channel_id: string; updated_at: string; external_chat_id: string; external_user_id: string; session_id: string | null; binding_id: string}>;
   const external = visibleChannels(userId).map(channel => {
     const conversations = externalConversations.filter(conversation => conversation.channel_id === channel.id);
     const groupConversationIds = channel.kind === 'wecom_webhook' ? db.prepare(`
@@ -89,8 +87,8 @@ export function channelTabs(userId: string) {
     return {id: channelTabId(channel.id), name: profile?.name || channel.name, channel_id: channel.id, channel_name: channel.name, kind: channel.kind,
       enabled: !!channel.enabled, prompt: profile?.prompt || '',
       conversations: [
-        ...conversations.map(({id, title, updated_at, external_chat_id, external_user_id, session_id}) => ({
-          id, title: channelChatDisplayName(title, external_chat_id === external_user_id), updated_at, session_id,
+        ...conversations.map(({id, title, updated_at, external_chat_id, external_user_id, session_id, binding_id}) => ({
+          id, title: channelChatDisplayName(title, external_chat_id === external_user_id), updated_at, session_id, binding_id,
           address: external_chat_id, kind: external_chat_id === external_user_id ? 'single' : 'chat', can_send: !!channel.enabled,
         })),
         ...groupConversationIds.map(row => ({...row, address: '', kind: 'notification', can_send: false})),
@@ -119,16 +117,18 @@ export function saveChannelTab(userId: string, value: unknown, id?: string, chan
     `).run(tabId, userId, channel.id, name ?? null, prompt ?? null, name ?? null, prompt ?? null);
     return tabId;
   }
-  const {name,prompt} = profileFields.parse(value);
   return db.transaction(() => {
     if (id) {
+      const {name,prompt} = channelSettings.parse(value);
       const profile = db.prepare('SELECT conversation_id FROM platform_ai_channel_tabs WHERE id=? AND user_id=? AND channel_id IS NULL')
         .get(id, userId) as {conversation_id: string} | undefined;
       if (!profile) throw new ChannelError('项目经理标签页不存在', 404);
-      db.prepare('UPDATE platform_ai_channel_tabs SET name=?,prompt=COALESCE(?,prompt) WHERE id=? AND user_id=?').run(name, prompt ?? null, id, userId);
-      db.prepare('UPDATE platform_ai_conversations SET title=? WHERE id=?').run(name, profile.conversation_id);
+      db.prepare('UPDATE platform_ai_channel_tabs SET name=COALESCE(?,name),prompt=COALESCE(?,prompt) WHERE id=? AND user_id=?')
+        .run(name ?? null, prompt ?? null, id, userId);
+      if (name !== undefined) db.prepare('UPDATE platform_ai_conversations SET title=? WHERE id=?').run(name, profile.conversation_id);
       return id;
     }
+    const {name,prompt} = profileFields.parse(value);
     const tabId = nanoid(16);
     db.prepare(`
       INSERT INTO platform_ai_conversations (id,user_id,external_chat_id,external_user_id,title)

@@ -67,7 +67,8 @@ function isActiveSessionStatus(status: string): boolean {
 }
 
 const CHANNELS_VIEW = 'channel-workspace';
-type ChannelEditor = {kind: 'directory'} | {kind: 'add'; directory: ChannelDirectory} | {kind: 'edit'; tabId: string};
+type ChannelEditor = {kind: 'directory'} | {kind: 'add'; directory: ChannelDirectory}
+  | {kind: 'bot' | 'binding'; tabId: string} | {kind: 'conversation'; tabId: string; chatId?: string};
 const channelWorkspaceTab = (id: string) => `${CHANNELS_VIEW}-${id}`;
 const isChannelWorkspace = (tab: string) => tab === CHANNELS_VIEW || tab.startsWith(CHANNELS_VIEW + '-');
 const channelConversationKey = (id: string) => `channel-conversation:${id}`;
@@ -275,11 +276,23 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
     && (channelConversationIds.get(activeChannelTab.id) ?? loadChannelConversation(activeChannelTab.id));
   const activeChannelConversation = activeChannelTab?.conversations.find(chat => chat.id === selectedChannelConversationId)
     ?? activeChannelTab?.conversations[0];
-  const editChannelTab = channelEditor?.kind === 'edit' ? channelTabs.data?.tabs.find(tab => tab.id === channelEditor.tabId) : undefined;
+  const editChannelTab = channelEditor && 'tabId' in channelEditor
+    ? channelTabs.data?.tabs.find(tab => tab.id === channelEditor.tabId) : undefined;
+  const editChannelChat = channelEditor?.kind === 'conversation'
+    ? editChannelTab?.conversations.find(chat => chat.id === channelEditor.chatId) : undefined;
   const addChannelDirectory = channelEditor?.kind === 'add' ? channelEditor.directory : undefined;
   const canAddChannel = (directory: ChannelDirectory) => directory.id === 'platform' ? canWriteChannels : canManageChannels;
-  const showChannelSettings = channelsView && ((!!editChannelTab && (canWriteChannels || canManageChannels))
-    || (!!addChannelDirectory && canAddChannel(addChannelDirectory)));
+  const canEditChannelChat = !!activeChannelTab && (
+    (canWriteChannels && (!!activeChannelConversation || !activeChannelTab.channel_id || activeChannelTab.kind === 'wecom_webhook'))
+    || (canManageChannels && !!activeChannelConversation?.binding_id)
+  );
+  const channelSettingsMode = channelsView && channelEditor?.kind !== 'directory' ? channelEditor?.kind : undefined;
+  const showChannelSettings = channelSettingsMode && (
+    (channelSettingsMode === 'add' && !!addChannelDirectory && canAddChannel(addChannelDirectory))
+    || (channelSettingsMode === 'bot' && !!editChannelTab?.channel_id && (canWriteChannels || canManageChannels))
+    || (channelSettingsMode === 'binding' && !!editChannelTab?.channel_id && canManageChannels)
+    || (channelSettingsMode === 'conversation' && editChannelTab?.id === activeChannelTab?.id && canEditChannelChat)
+  );
   const projectViewTab = !projectsLoaded || allowedProjectIds.has(activeTabState.replace(/^project-/, '')) ? activeTabState : 'home';
   const channelViewTab = activeChannelTab ? channelWorkspaceTab(activeChannelTab.id) : CHANNELS_VIEW;
   const activeTab = channelsView ? (channelTabs.isPending ? activeTabState : channelViewTab) : projectViewTab;
@@ -400,17 +413,17 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
     ));
   }, [draggingProjectTabId]);
 
-  const activateChannel = useCallback((id: string) => {
+  const activateChannel = useCallback((id: string, chatId?: string) => {
+    if (chatId) {
+      setChannelConversationIds(current => new Map(current).set(id, chatId));
+      try { sessionStorage.setItem(channelConversationKey(id), chatId); }
+      catch { /* Browser storage is optional. */ }
+    }
     setActiveTab(channelWorkspaceTab(id));
     setChannelEditor(null);
     setPlatformSection(null);
     setMobileProjectsOpen(false);
   }, []);
-  function selectChannelConversation(tabId: string, chatId: string) {
-    setChannelConversationIds(current => new Map(current).set(tabId, chatId));
-    try { sessionStorage.setItem(channelConversationKey(tabId), chatId); }
-    catch { /* Browser storage is optional. */ }
-  }
   async function renameChannel(tabId: string, name: string, chatId?: string) {
     await platformAiApi.saveChannelTab(chatId ? {conversation:{id:chatId, title:name}} : {name}, tabId);
     await Promise.all([
@@ -811,9 +824,11 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
               })}
             </div>
             {channelsView && <ChannelNavigation directories={channelDirectories} tabs={channelTabs.data?.tabs ?? []}
-              activeTab={activeChannelTab} canAdd={canAddChannel}
+              activeTab={activeChannelTab} activeChatId={activeChannelConversation?.id} canAdd={canAddChannel}
               onAdd={directory => setChannelEditor({kind:'add', directory})} onOpen={activateChannel}
-              onRename={canWriteChannels ? renameChannel : undefined} />}
+              onRename={canWriteChannels ? renameChannel : undefined}
+              onSettings={canWriteChannels || canManageChannels ? tabId => setChannelEditor({kind:'bot', tabId}) : undefined}
+              onBind={canManageChannels ? tabId => setChannelEditor({kind:'binding', tabId}) : undefined} />}
           </nav>
         </aside>
         <NavigationResizeHandle layout={workspaceLayout} storageKey={`agentmanager-navigation-width:${authUser.id}`} />
@@ -843,10 +858,9 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
           </ErrorBoundary>
         </div>}
         {activeChannelTab && <Suspense fallback={<div className="h-full" />}><ChannelWorkspace key={activeChannelTab.id} tab={activeChannelTab} selected={activeChannelConversation} canWrite={canWriteChannels} userId={authUser.id}
-          onSelectChat={chatId => selectChannelConversation(activeChannelTab.id, chatId)}
           onRenameChat={canWriteChannels ? (chatId, name) => renameChannel(activeChannelTab.id, name, chatId) : undefined}
-          onEdit={canWriteChannels || (canManageChannels && activeChannelTab.channel_id)
-            ? () => setChannelEditor({kind:'edit', tabId:activeChannelTab.id}) : undefined} /></Suspense>}
+          onEdit={canEditChannelChat ? () => setChannelEditor({kind:'conversation', tabId:activeChannelTab.id, chatId:activeChannelConversation?.id})
+            : undefined} /></Suspense>}
         {channelsView && !activeChannelTab && <div className="p-4 text-sm" style={{color:'var(--text-secondary)'}}>
           {channelTabs.isError ? <button type="button" className="underline" onClick={() => void channelTabs.refetch()}>渠道加载失败，重试</button>
             : channelTabs.isPending ? <p role="status">正在加载渠道…</p>
@@ -901,9 +915,9 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
       <Suspense fallback={null}>
         {channelsView && channelEditor?.kind === 'directory' && <ChannelDirectoryDialog directories={availableDirectories}
           onClose={() => setChannelEditor(null)} onSave={saveChannelDirectory} />}
-        {showChannelSettings && <ChannelSettings key={editChannelTab?.id ?? addChannelDirectory?.id}
-          tab={editChannelTab} directory={addChannelDirectory} tabs={channelTabs.data?.tabs ?? []}
-          chat={editChannelTab ? activeChannelConversation : undefined} userId={authUser.id}
+        {showChannelSettings && <ChannelSettings key={[channelSettingsMode, editChannelTab?.id, editChannelChat?.id, addChannelDirectory?.id].join(':')}
+          mode={channelSettingsMode} tab={editChannelTab} directory={addChannelDirectory}
+          chat={editChannelChat} userId={authUser.id}
           canWriteTab={canWriteChannels} canManageConnections={canManageChannels}
           onClose={() => setChannelEditor(null)} onSaved={activateChannel} />}
       </Suspense>

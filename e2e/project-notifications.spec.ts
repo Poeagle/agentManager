@@ -46,14 +46,14 @@ test('edits a channel in a centered dialog and selects only owned projects', asy
   await page.getByRole('button',{name:'Channels',exact:true}).click();
   const main = page.getByRole('main');
   await page.getByRole('group',{name:'Webhook渠道目录'}).getByRole('button',{name:'企微测试渠道',exact:true}).click();
-  await main.getByRole('button',{name:'渠道设置'}).click();
-  const edit = page.getByRole('dialog',{name:'渠道设置'});
+  await main.getByRole('button',{name:'会话设置'}).click();
+  const edit = page.getByRole('dialog',{name:'会话设置'});
   await expect(edit).toHaveAttribute('aria-modal','true');
   const bounds = (await edit.boundingBox())!;
   const viewport = page.viewportSize()!;
   expect(Math.abs(bounds.x + bounds.width / 2 - viewport.width / 2)).toBeLessThan(2);
   expect(Math.abs(bounds.y + bounds.height / 2 - viewport.height / 2)).toBeLessThan(2);
-  await edit.getByLabel('显示名称').fill('项目汇报');
+  await expect(edit.getByLabel('显示名称')).toHaveCount(0);
   const picker = edit.getByRole('button',{name:'绑定项目'});
   await expect(picker).toHaveAccessibleDescription('研发项目');
   await expect(edit.getByRole('checkbox',{name:'研发项目'})).toHaveCount(0);
@@ -67,9 +67,9 @@ test('edits a channel in a centered dialog and selects only owned projects', asy
   await expect(edit).toBeVisible();
   await expect(picker).toHaveAccessibleDescription(/研发项目.*交付项目|交付项目.*研发项目/);
   await edit.getByRole('button',{name:'保存设置'}).click();
-  const entry = page.getByRole('navigation',{name:'渠道标签'}).getByRole('button',{name:'项目汇报',exact:true});
+  const entry = page.getByRole('group',{name:'企微测试渠道的会话'}).getByRole('button',{name:'项目自动通知',exact:true});
   await expect(entry).toHaveCount(1);
-  await expect(main.getByRole('region',{name:'项目汇报 渠道工作区'})).toBeVisible();
+  await expect(main.getByRole('region',{name:'企微测试渠道 渠道工作区'})).toBeVisible();
   const saved = (await settings()).rules.filter((rule: {project_id:string}) => projects.some(project => project.id === rule.project_id));
   expect(saved).toEqual(expect.arrayContaining([
     expect.objectContaining({project_id:projects[0].id,on_complete:0,on_input:1}),
@@ -77,8 +77,8 @@ test('edits a channel in a centered dialog and selects only owned projects', asy
   ]));
   await page.reload();
   await page.setViewportSize({width:390,height:844});
-  await main.getByRole('button',{name:'渠道设置'}).click();
-  await expect(edit.getByLabel('显示名称')).toHaveValue('项目汇报');
+  await main.getByRole('button',{name:'会话设置'}).click();
+  await expect(edit.getByRole('textbox',{name:'外部用户 ID',exact:true})).toHaveValue('notification-user');
   await picker.click();
   await expect(edit.getByRole('checkbox',{name:'研发项目'})).toBeChecked();
   await expect(edit.getByRole('checkbox',{name:'交付项目'})).toBeChecked();

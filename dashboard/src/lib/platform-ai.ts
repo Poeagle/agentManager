@@ -31,7 +31,7 @@ export interface ProjectNotificationSettings {
 }
 export interface AiConversation { id: string; title: string; channel_id: string | null; channel_name?: string; updated_at?: string; session_id?: string | null }
 export interface AiAttachment {id: string; status: string; mime: string; bytes: number; error: string | null}
-export interface ChannelTabConversation {id: string; session_id?: string | null; title: string; updated_at: string; address: string; kind: 'web' | 'single' | 'chat' | 'notification'; can_send: boolean}
+export interface ChannelTabConversation {id: string; session_id?: string | null; title: string; updated_at: string; address: string; kind: 'web' | 'single' | 'chat' | 'notification'; can_send: boolean; binding_id?: string}
 export const channelTabsKey = ['platform-ai-channel-tabs'] as const;
 export interface ChannelTab {preferred_account: string | null; id: string; name: string; channel_id: string | null; channel_name?: string; kind: ChannelKind | null; enabled: boolean; prompt: string; conversations: ChannelTabConversation[]}
 export interface AiMessage { id: string; native_client_id?: string | null; role: 'user' | 'assistant' | 'notice'; content: string; status: string; error: string | null; created_at: string; progress?: string; partial_content?: string; attachments?: AiAttachment[]; report?: {status: string; error: string | null; content: string | null; delivered_content?: string | null} }
@@ -71,7 +71,8 @@ export const platformAiApi = {
   deleteChannel: (id: string) => fetchJSON<{ok: boolean}>(`${base}/channels/${encodeURIComponent(id)}`, {method: 'DELETE'}),
   saveNotificationTarget: (value: {channel_id: string; user_id: string}) => fetchJSON<{ok: boolean}>(`${base}/notification-targets`, json('POST', value)),
   deleteNotificationTarget: (id: string) => fetchJSON<{ok: boolean}>(`${base}/notification-targets/${encodeURIComponent(id)}`, {method: 'DELETE'}),
-  saveBinding: (value: {channel_id: string; external_user_id: string; user_id: string}) => fetchJSON<{ok: boolean}>(`${base}/bindings`, json('POST', value)),
+  saveBinding: (value: {channel_id: string; external_user_id: string; user_id: string; open_conversation?: boolean}) =>
+    fetchJSON<{ok: boolean; conversation_id?: string}>(`${base}/bindings`, json('POST', value)),
   deleteBinding: (id: string) => fetchJSON<{ok: boolean}>(`${base}/bindings/${encodeURIComponent(id)}`, {method: 'DELETE'}),
   tools: () => fetchJSON<{tools: unknown[]; endpoints: Array<{endpoint_id: string; description: string}>}>(`${base}/tools`),
 };

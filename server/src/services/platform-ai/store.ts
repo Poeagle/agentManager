@@ -29,6 +29,19 @@ export function getConversation(id: string): Conversation | undefined {
   return getDb().prepare('SELECT * FROM platform_ai_conversations WHERE id=?').get(id) as Conversation | undefined;
 }
 
+export function findOrCreateConversation(input: {userId: string; channelId?: string; externalUserId: string; chatId: string}, title: string): Conversation {
+  const db = getDb();
+  const existing = db.prepare(`SELECT * FROM platform_ai_conversations
+    WHERE COALESCE(channel_id,'')=? AND external_chat_id=? AND external_user_id=? AND user_id=?`)
+    .get(input.channelId || '', input.chatId, input.externalUserId, input.userId) as Conversation | undefined;
+  if (existing) return existing;
+  const id = nanoid(16);
+  db.prepare(`INSERT INTO platform_ai_conversations
+    (id,user_id,channel_id,external_chat_id,external_user_id,title) VALUES (?,?,?,?,?,?)`)
+    .run(id, input.userId, input.channelId || null, input.chatId, input.externalUserId, title);
+  return getConversation(id)!;
+}
+
 export function assertLiveUser(userId: string): void {
   const user = findUserById(userId);
   if (!user || user.disabled) throw new Error('平台用户不存在或已停用');
@@ -40,16 +53,7 @@ export function receiveMessage(input: {
 }) {
   assertLiveUser(input.userId);
   const result = getDb().transaction(() => {
-    let conversation = getDb().prepare(`SELECT * FROM platform_ai_conversations
-      WHERE COALESCE(channel_id,'')=? AND external_chat_id=? AND external_user_id=? AND user_id=?`)
-      .get(input.channelId || '', input.chatId, input.externalUserId, input.userId) as Conversation | undefined;
-    if (!conversation) {
-      const id = nanoid(16);
-      getDb().prepare(`INSERT INTO platform_ai_conversations
-        (id,user_id,channel_id,external_chat_id,external_user_id,title) VALUES (?,?,?,?,?,?)`)
-        .run(id, input.userId, input.channelId || null, input.chatId, input.externalUserId, input.content.slice(0, 60));
-      conversation = getConversation(id)!;
-    }
+    const conversation = findOrCreateConversation(input, input.content.slice(0, 60));
     const id = nanoid(16);
     const inserted = getDb().prepare(`INSERT OR IGNORE INTO platform_ai_messages
       (id,conversation_id,external_id,role,content,reply_context) VALUES (?,?,?,'user',?,?)`)

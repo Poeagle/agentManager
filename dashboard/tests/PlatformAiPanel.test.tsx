@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ChannelConnections } from '../src/components/ChannelConnections';
+import { ChannelConnections, ChannelUserBinding } from '../src/components/ChannelConnections';
 import { CHANNEL_DIRECTORIES } from '../src/lib/channel-directories';
 import { PlatformAiPanel } from '../src/components/PlatformAiPanel';
 import { platformAiApi } from '../src/lib/platform-ai';
@@ -43,10 +43,15 @@ function mount(permissions = adminPermissions) {
 function ConnectionsFixture({initialId, initialSection}: {initialId?: string; initialSection: 'connection' | 'access'}) {
   const [channelId, setChannelId] = useState(initialId);
   const [section, setSection] = useState(initialSection);
+  const [busy, setBusy] = useState(false);
   return <>
-    {channelId && <button type="button" onClick={() => setSection(section === 'access' ? 'connection' : 'access')}>切换分区</button>}
-    <ChannelConnections channelId={channelId} kinds={CHANNEL_DIRECTORIES[0].kinds} section={section}
-      userId="u1" canRevealStored onCreated={id => {setChannelId(id);setSection('access');}} />
+    {channelId && (section === 'connection'
+      ? <button type="button" onClick={() => setSection('access')}>打开用户绑定</button>
+      : <button type="button" onClick={() => setSection('connection')}>打开机器人设置</button>)}
+    {channelId && section === 'access'
+      ? <ChannelUserBinding channelId={channelId} userId="u1" busy={busy} onBusyChange={setBusy} onSaved={() => {}} />
+      : <ChannelConnections channelId={channelId} kinds={CHANNEL_DIRECTORIES[0].kinds}
+        userId="u1" onCreated={setChannelId} />}
   </>;
 }
 function mountConnections(channelId?: string, section: 'connection' | 'access' = 'connection') {
@@ -250,10 +255,12 @@ describe('platform AI user flows', () => {
     fireEvent.change(await screen.findByLabelText('渠道名称'),{target:{value:'团队企业微信'}});
     fireEvent.change(screen.getByLabelText('渠道类型'),{target:{value:'wecom'}});
     fireEvent.click(screen.getByRole('button',{name:'保存渠道'}));
+    expect(screen.queryByLabelText('外部用户 ID')).not.toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button',{name:'打开用户绑定'}));
     fireEvent.change(await screen.findByLabelText('外部用户 ID'),{target:{value:'wecom-member'}});
-    fireEvent.change(screen.getByLabelText('映射平台用户'),{target:{value:'u1'}});
-    fireEvent.click(screen.getByRole('button',{name:'保存用户映射'}));
-    await waitFor(() => expect(platformAiApi.saveBinding).toHaveBeenCalledWith({channel_id:'channel-1',external_user_id:'wecom-member',user_id:'u1'}));
+    fireEvent.change(screen.getByLabelText('绑定平台用户'),{target:{value:'u1'}});
+    fireEvent.click(screen.getByRole('button',{name:'保存用户绑定'}));
+    await waitFor(() => expect(platformAiApi.saveBinding).toHaveBeenCalledWith({channel_id:'channel-1',external_user_id:'wecom-member',user_id:'u1',open_conversation:true}));
   });
   it('configures a long-connection bot, shows its state and tests the existing connection', async () => {
     const channel = {id: 'bot-1', name: '开发机器人', kind: 'wecom_bot' as const, enabled: 1, config: {bot_id: 'wx-bot'}, secret_fields_configured: ['bot_secret'], callback_path: null, connection: {state: 'connected', message: '已连接并通过认证', updated_at: ''}};
@@ -278,8 +285,9 @@ describe('platform AI user flows', () => {
     expect(platformAiApi.revealBotSecret).toHaveBeenCalledWith('bot-1');
     fireEvent.click(screen.getByRole('button', {name: '隐藏 Bot Secret'}));
     expect(screen.getByLabelText('Bot Secret')).toHaveValue('');
-    fireEvent.click(screen.getByRole('button', {name: '切换分区'}));
-    fireEvent.click(screen.getByRole('button', {name: '填入映射'}));
+    expect(screen.queryByLabelText('外部用户 ID')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', {name: '打开用户绑定'}));
+    fireEvent.change(await screen.findByLabelText('最近发消息的用户'), {target:{value:'encrypted-member'}});
     expect(screen.getByLabelText('外部用户 ID')).toHaveValue('encrypted-member');
   });
   it('subscribes group notifications separately from inbound identity bindings', async () => {
@@ -296,8 +304,8 @@ describe('platform AI user flows', () => {
     await waitFor(() => expect(platformAiApi.saveNotificationTarget).toHaveBeenCalledWith({channel_id: 'group-1', user_id: 'u1'}));
     fireEvent.click(screen.getByRole('button', {name: '取消订阅'}));
     await waitFor(() => expect(platformAiApi.deleteNotificationTarget).toHaveBeenCalledWith('target-1'));
-    fireEvent.click(screen.getByRole('button', {name: '切换分区'}));
-    fireEvent.click(screen.getByRole('button', {name: '发送测试通知'}));
+    fireEvent.click(screen.getByRole('button', {name: '打开机器人设置'}));
+    fireEvent.click(await screen.findByRole('button', {name: '发送测试通知'}));
     expect(await screen.findByRole('status')).toHaveTextContent('测试通知已获确认');
   });
   it('shows completion evidence and opens the corresponding project session', async () => {

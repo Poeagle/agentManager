@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronDown, Settings2 } from 'lucide-react';
+import { Settings2 } from 'lucide-react';
 import { platformAiApi, type ChannelTab, type ChannelTabConversation } from '../lib/platform-ai';
 import { api, type ConversationMessage } from '../lib/api';
 import { agentNativeId } from '../lib/agents';
@@ -14,36 +14,25 @@ import { ChannelInlineName } from './ChannelInlineName';
 const field = 'min-w-0 rounded-md border px-2 py-1.5 text-sm disabled:opacity-40';
 const style = {background: 'var(--bg-primary)', borderColor: 'var(--border)'};
 
-export function ChannelWorkspace({tab, selected, canWrite, onEdit, onSelectChat, onRenameChat, userId}: {
+export function ChannelWorkspace({tab, selected, canWrite, onEdit, onRenameChat, userId}: {
   tab: ChannelTab; selected?: ChannelTabConversation; canWrite: boolean; onEdit?: () => void;
-  onSelectChat: (id: string) => void; onRenameChat?: (id: string, name: string) => Promise<void>; userId: string;
+  onRenameChat?: (id: string, name: string) => Promise<void>; userId: string;
 }) {
   const [controlsHost,setControlsHost] = useState<HTMLDivElement|null>(null);
-  const canRenameChat = selected?.kind === 'single' || selected?.kind === 'chat';
   return <section className="flex h-full min-h-0 min-w-0 flex-col" aria-label={tab.name + ' 渠道工作区'}>
     <header className="flex shrink-0 flex-wrap items-center gap-2 border-b px-2 py-1" style={{borderColor:'var(--border)'}}>
-      {onEdit && <button type="button" className="workspace-header-button border" style={style} onClick={onEdit}>
-        <Settings2 size={14} aria-hidden="true" />渠道设置
+      {onEdit && <button type="button" className="workspace-header-button border" style={style} onClick={onEdit}
+        title={tab.channel_id ? '管理此会话的用户绑定和项目订阅' : '管理平台会话的项目订阅和提示词'}>
+        <Settings2 size={14} aria-hidden="true" />{tab.channel_id ? '会话设置' : '渠道设置'}
       </button>}
-      {tab.channel_id && selected && (canRenameChat || tab.conversations.length > 1) &&
-        <div className="flex h-6 min-w-0 max-w-full items-center rounded border focus-within:outline focus-within:outline-[var(--accent)]" style={style}>
-          <ChannelInlineName key={selected.id} name={selected.title} editLabel="编辑会话名称"
-            className="workspace-header-button min-w-0 max-w-64"
-            onRename={canRenameChat && onRenameChat ? name => onRenameChat(selected.id, name) : undefined} />
-          {tab.conversations.length > 1 && <div className="relative grid h-full w-6 shrink-0 place-items-center">
-            <ChevronDown size={13} aria-hidden="true" />
-            <select aria-label="切换聊天" title="切换聊天"
-              className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
-              value={selected.id} onChange={event => onSelectChat(event.target.value)}>
-              {tab.conversations.map(chat => <option key={chat.id} value={chat.id}>{chat.title}</option>)}
-            </select>
-          </div>}
-        </div>}
+      {tab.channel_id && selected && <ChannelInlineName key={selected.id} name={selected.title} editLabel="编辑会话名称"
+        className="workspace-header-button min-w-0 max-w-64" detail={selected.address}
+        onRename={onRenameChat ? name => onRenameChat(selected.id,name) : undefined} />}
       <div ref={setControlsHost} className="ml-auto" />
     </header>
     <div className="min-h-0 flex-1 overflow-hidden">
       {selected ? <ChannelSession key={selected.id} chat={selected} userId={userId} controlsHost={controlsHost} canWrite={canWrite && selected.can_send && tab.enabled} />
-        : <p className="p-4 text-sm" style={{color:'var(--text-secondary)'}}>此渠道还没有会话。收到第一条渠道消息后，可以在这里查看。</p>}
+        : <p className="p-4 text-sm" style={{color:'var(--text-secondary)'}}>此机器人暂无会话。可以从左侧机器人的加号添加用户绑定。</p>}
     </div>
   </section>;
 }

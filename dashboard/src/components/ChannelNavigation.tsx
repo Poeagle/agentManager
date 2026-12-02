@@ -1,17 +1,20 @@
 import { useState } from 'react';
-import { Bot, ChevronRight, Folder, Plus } from 'lucide-react';
+import { Bot, ChevronRight, Folder, MessageCircle, Plus, Settings2 } from 'lucide-react';
 import type { ChannelTab } from '../lib/platform-ai';
 import { channelAddLabel, channelDirectoryFor, type ChannelDirectory } from '../lib/channel-directories';
 import { ChannelInlineName } from './ChannelInlineName';
 
-export function ChannelNavigation({ directories, tabs, activeTab, canAdd, onAdd, onOpen, onRename }: {
+export function ChannelNavigation({directories, tabs, activeTab, activeChatId, canAdd, onAdd, onOpen, onRename, onSettings, onBind}: {
   directories: readonly ChannelDirectory[];
   tabs: ChannelTab[];
   activeTab?: ChannelTab;
+  activeChatId?: string;
   canAdd: (directory: ChannelDirectory) => boolean;
   onAdd: (directory: ChannelDirectory) => void;
-  onOpen: (tabId: string) => void;
-  onRename?: (tabId: string, name: string) => Promise<void>;
+  onOpen: (tabId: string, chatId?: string) => void;
+  onRename?: (tabId: string, name: string, chatId?: string) => Promise<void>;
+  onSettings?: (tabId: string) => void;
+  onBind?: (tabId: string) => void;
 }) {
   const [expansion, setExpansion] = useState<Map<string, boolean>>(() => new Map());
   const setExpanded = (id: string, expanded: boolean) =>
@@ -41,12 +44,50 @@ export function ChannelNavigation({ directories, tabs, activeTab, canAdd, onAdd,
           role="group" aria-label={directory.name + '渠道目录'} hidden={!expanded}>
           {channels.map(tab => {
             const active = tab.id === activeTab?.id;
-            return <div key={tab.id} className="workspace-tab workspace-project-row" data-active={active}>
-              <ChannelInlineName name={tab.name} editLabel="编辑渠道名称" className="workspace-tab-button" current={active}
-                detail={tab.enabled ? undefined : '已停用'} onOpen={() => onOpen(tab.id)}
-                onRename={onRename ? name => onRename(tab.id, name) : undefined}
-                icon={tab.channel_id ? <span className="workspace-channel-dot" data-enabled={tab.enabled} aria-hidden="true" />
-                  : <Bot size={13} className="workspace-channel-icon" aria-hidden="true" />} />
+            const external = !!tab.channel_id;
+            const hasChats = external && tab.conversations.length > 0;
+            const open = expansion.get(tab.id) ?? true;
+            const chatBranchId = 'channel-chat-branch-' + tab.id;
+            const nameCounts = new Map<string, number>();
+            for (const chat of tab.conversations) nameCounts.set(chat.title, (nameCounts.get(chat.title) ?? 0) + 1);
+            const settingsLabel = '机器人设置：' + tab.name;
+            const bindLabel = (tab.kind === 'wecom_webhook' ? '添加通知订阅：' : '添加会话绑定：') + tab.name;
+            return <div key={tab.id} className="workspace-channel-bot">
+              <div className="workspace-tab workspace-project-row" data-active={active && (!hasChats || !open)}>
+                {external && <button type="button" className="workspace-channel-disclosure" disabled={!hasChats}
+                  aria-label={tab.name + '的会话'} aria-expanded={open && hasChats} aria-controls={hasChats ? chatBranchId : undefined}
+                  onClick={() => setExpanded(tab.id, !open)}>
+                  <ChevronRight size={12} aria-hidden="true" />
+                </button>}
+                <ChannelInlineName name={tab.name} editLabel="编辑渠道名称" className="workspace-tab-button"
+                  current={active && (!hasChats || !open)} detail={tab.enabled ? undefined : '已停用'}
+                  onOpen={() => { if (hasChats) setExpanded(tab.id, true); onOpen(tab.id); }}
+                  onRename={onRename ? name => onRename(tab.id, name) : undefined}
+                  icon={external ? <span className="workspace-channel-dot" data-enabled={tab.enabled} aria-hidden="true" />
+                    : <Bot size={13} className="workspace-channel-icon" aria-hidden="true" />} />
+                {external && onSettings && <button type="button" className="workspace-subtab-action workspace-project-create"
+                  aria-label={settingsLabel} title={settingsLabel + '（连接参数、测试和提示词）'} onClick={() => onSettings(tab.id)}>
+                  <Settings2 size={13} aria-hidden="true" />
+                </button>}
+                {external && onBind && <button type="button" className="workspace-subtab-action workspace-project-create"
+                  aria-label={bindLabel} title={bindLabel} onClick={() => { setExpanded(tab.id, true); onBind(tab.id); }}>
+                  <Plus size={14} aria-hidden="true" />
+                </button>}
+              </div>
+              {hasChats && <div id={chatBranchId} className="workspace-session-navigation-host workspace-channel-chat-branch"
+                role="group" aria-label={tab.name + '的会话'} hidden={!open}>
+                {tab.conversations.map(chat => {
+                  const selected = active && chat.id === activeChatId;
+                  const hasSameName = (nameCounts.get(chat.title) ?? 0) > 1;
+                  return <div key={chat.id} className="workspace-tab workspace-project-row" data-active={selected}>
+                    <ChannelInlineName name={chat.title} editLabel="编辑会话名称" className="workspace-tab-button" current={selected}
+                      detail={chat.address} onOpen={() => onOpen(tab.id,chat.id)}
+                      onRename={onRename ? name => onRename(tab.id,name,chat.id) : undefined}
+                      icon={<MessageCircle size={12} className="workspace-channel-icon" aria-hidden="true" />} />
+                    {hasSameName && chat.address && <span className="workspace-channel-address truncate" title={chat.address}>{chat.address}</span>}
+                  </div>;
+                })}
+              </div>}
             </div>;
           })}
         </div>

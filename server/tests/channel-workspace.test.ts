@@ -74,6 +74,36 @@ function createProject() {
 }
 
 describe('persistent channel workspace', () => {
+  it('opens a private chat on binding creation and keeps each platform user’s chat separate', async () => {
+    const channel = boundChannel();
+    const bind = (external_user_id: string, user_id: string, auth = cookie) => app.inject({
+      method:'POST', url:endpoint+'/bindings', headers:{cookie:auth},
+      payload:{channel_id:channel.id, external_user_id, user_id, open_conversation:true},
+    });
+    const created = await bind('new-direct-user', userId);
+    expect(created.statusCode).toBe(200);
+    const id = created.json().conversation_id;
+    expect(id).toEqual(expect.any(String));
+    expect((await bind('new-direct-user', userId)).json().conversation_id).toBe(id);
+    const inbox = acceptChannelMessage({...channel,secrets:{}}, {chatId:'new-direct-user',externalUserId:'new-direct-user',
+      messageId:'direct-inbound',content:'第一条私聊消息'});
+    expect(inbox.conversation_id).toBe(id);
+    const boundOther = await bind('another-direct-user', otherUserId);
+    expect(boundOther.statusCode).toBe(200);
+    expect(boundOther.json()).toEqual({ok:true});
+    const list = async (auth: string) => (await app.inject({url:endpoint+'/channel-tabs',headers:{cookie:auth}})).json().tabs[0].conversations;
+    expect(await list(cookie)).toEqual([expect.objectContaining({id, kind:'single', binding_id:expect.any(String)})]);
+    expect(await list(otherCookie)).toEqual([expect.objectContaining({address:'another-direct-user', kind:'single'})]);
+    const member = createUser({username:'channel-binding-member',password:'test-password',role:'member'});
+    expect((await bind('third-direct-user', member.id, 'agentmanager_session='+createSession(member.id))).statusCode).toBe(403);
+    const rebound = await bind('new-direct-user', otherUserId);
+    expect(rebound.statusCode).toBe(200);
+    expect(await list(otherCookie)).toContainEqual(expect.objectContaining({id:expect.not.stringMatching(id),address:'new-direct-user'}));
+    expect((await app.inject({url:endpoint+'/conversations/'+id,headers:{cookie:otherCookie}})).statusCode).toBe(404);
+    expect((await app.inject({url:endpoint+'/conversations/'+id,headers:{cookie}})).statusCode).toBe(404);
+    expect(getConversation(id)?.user_id).toBe(userId);
+  });
+
   it('creates a recoverable personal channel tab before mapping and retrieves only its Bot Secret on demand', async () => {
     const botSecret = 'generated-test-bot-secret';
     const otherChannel = saveChannel({name:'另一条连接', kind:'wecom_bot', enabled:false});

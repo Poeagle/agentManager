@@ -424,4 +424,17 @@
 .workspace-channel-directory[aria-expanded="true"] > svg:first-child { transform: rotate(90deg); }
 .workspace-channel-directory-branch { padding-left: 5px; }
 .workspace-channel-directory-branch .workspace-tab-button { padding-inline: 5px; }
-.workspace-channel-directory-branch > .workspace-tab + .workspace-tab { margin-top: 2px; }
+.workspace-channel-bot + .workspace-channel-bot { margin-top: 2px; }
+.workspace-channel-bot > .workspace-project-row { gap: 1px; }
+.workspace-channel-disclosure {
+  display: grid;
+  flex: 0 0 16px;
+  height: 22px;
+  place-items: center;
+  border-radius: 3px;
+}
+.workspace-channel-disclosure:disabled { visibility: hidden; }
+.workspace-channel-disclosure:not(:disabled):hover { background: var(--bg-primary); }
+.workspace-channel-disclosure[aria-expanded="true"] > svg { transform: rotate(90deg); }
+.workspace-channel-chat-branch { padding-left: 4px; }
+.workspace-channel-address { max-width: 35%; color: var(--text-secondary); font-size: 10px; }
