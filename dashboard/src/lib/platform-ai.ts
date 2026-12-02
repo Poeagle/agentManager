@@ -53,6 +53,7 @@ export const platformAiApi = {
   channelTabs: () => fetchJSON<{tabs: ChannelTab[]}>(`${base}/channel-tabs`),
   saveChannelTab: (value: {
     channel_id: string | null; name: string; prompt: string;
+    conversation?: {id: string; title: string};
     projects?: {recipient_id?: string; project_ids: string[]};
   }, id?: string) => fetchJSON<{id: string}>(
     `${base}/channel-tabs${id ? '/' + encodeURIComponent(id) : ''}`, json(id ? 'PUT' : 'POST', value)),

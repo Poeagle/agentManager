@@ -15,6 +15,7 @@ import {type AiConfig,publicFailure} from './config.js';
 import {platformApi} from './tools.js';
 import {refreshConversation} from './live.js';
 import {notificationReplyTarget,replyTurnKey} from './quoted-replies.js';
+import {channelChatDisplayName} from './channel-tabs.js';
 import {formatTaskNotification} from './store.js';
 import {nativeConversationId} from '../session-identity.js';
 import {readConversation} from '../conversation-reader.js';
@@ -55,7 +56,9 @@ export function notificationRecipients(userId: string): NotificationRecipient[] 
     JOIN platform_ai_channels ch ON ch.id=n.channel_id WHERE n.user_id=? AND ch.enabled=1 AND ch.kind='wecom_webhook'`)
     .all(userId) as Array<{id: string; channel_id: string; name: string}>;
   return [
-    ...chats.map(({id, title, channel_name, ...row}) => ({...row, id: `chat:${id}`, name: `${channel_name} · ${title || row.chat_id}`, group:false})),
+    ...chats.map(({id, title, channel_name, ...row}) => ({
+      ...row, id: `chat:${id}`, name: `${channel_name} · ${channelChatDisplayName(title, row.chat_id === row.external_user_id)}`, group:false,
+    })),
     ...bindings.map(row => ({...row, id: `binding:${row.id}`, name: `${row.name} · ${row.external_user_id}`, group: false})),
     ...local.map(row => ({id: `manager:${row.id}`, name: row.name, channel_id: '', external_user_id: userId,
       chat_id: `manager:${row.conversation_id}`, group: false, local: true})),

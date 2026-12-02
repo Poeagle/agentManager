@@ -25,7 +25,7 @@ description: On-demand reference for AgentManager MCP tools. Find fallback comma
 | 切换或批量切换已有 Codex 标签页的账号 | `agents.environments` → `agents.switch_environment`。多个独立目标用 [并行调用](references/mcp.md#批量并行调用)。[换号与验收](references/allocation.md#切换已有-codex-标签页的账号)。 |
 | 停止或关闭子标签 | [停止当前轮](references/tabs.md#继续原会话)或[验收后关闭](references/tabs.md#验收后关闭)。 |
 | 续接已送达的企微任务通知 | 先用 `agents.channel_notices` 找候选，确认后以 `message_id` 和 `route_id` 调 `agents.continue_channel_notice`。 |
-| 查询 Channels 标签页和已授权的聊天 | `platform_api.call` 使用 `GET /api/platform-ai/channel-tabs`。返回 `session_id` 后用 `GET /api/sessions/:id/conversation` 读取普通原生对话和上下文。在网页 Channels 用目录行的「＋」添加对应渠道，从会话左上角进入「渠道设置」并多选当前用户拥有的项目。 |
+| 查询 Channels 标签页和已授权的聊天 | `platform_api.call` 使用 `GET /api/platform-ai/channel-tabs`。返回 `session_id` 后用 `GET /api/sessions/:id/conversation` 读取普通原生对话和上下文。在网页 Channels 用目录行的「＋」添加对应渠道，从会话左上角进入「渠道设置」，编辑接收会话名称并多选当前用户拥有的项目。 |
 | 查项目 | 用 `projects` 的 `list` 或 `read`。备用命令为 `list-projects` 和 `read-project`。 |
 | 核对项目或标签页分享 | 用 `platform_api` 搜索“项目授权”或“标签页授权”，读取对应接口说明；当前用户必须有管理该授权的权限。[分层权限](references/access.md#分层权限与分享) |
 | 查询、创建、调整、启停或运行定时任务 | 直接调用 `scheduled_tasks`。[参数与 Python 命令](references/scheduled-tasks.md) |

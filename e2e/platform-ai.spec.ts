@@ -298,7 +298,7 @@ test('Channels has one persistent workspace per bot and can switch chats and add
     for (const [chat, title, text] of [['red','研发群', '仅研发群可见的消息'], ['blue','交付群', '仅交付群可见的消息']]) {
       const context = [{role:'user',content:'上下文中独有的'+title,runtime_context:'本轮的运行信息'}];
       db.prepare('INSERT INTO platform_ai_conversations (id,user_id,channel_id,external_chat_id,external_user_id,title,context) VALUES (?,?,?,?,?,?,?)')
-        .run('test-chat-'+chat,user.id,channelId,chat,'fixture-owner',title,JSON.stringify(context));
+        .run('test-chat-'+chat,user.id,channelId,chat,'fixture-owner',chat === 'red' ? '?' : title,JSON.stringify(context));
       db.prepare("INSERT INTO platform_ai_messages (id,conversation_id,external_id,role,content,status) VALUES (?,?,'fixture','user',?,'done')")
         .run('test-msg-'+chat,'test-chat-'+chat,text);
       const insertResult = db.prepare("INSERT INTO platform_ai_messages (id,conversation_id,external_id,role,content,status) VALUES (?,?,?,'notice',?,'done')");
@@ -368,9 +368,17 @@ test('Channels has one persistent workspace per bot and can switch chats and add
   await expect(nav.getByRole('button',{name:/研发群|交付群/})).toHaveCount(0);
   const channelBounds = await channelRoot.boundingBox();
   expect(channelBounds!.x + channelBounds!.width).toBeLessThanOrEqual(sidebarBounds!.x + sidebarBounds!.width);
-  await expect(chatPicker.getByRole('option',{name:'研发群',exact:true})).toHaveCount(1);
+  await expect(chatPicker.getByRole('option',{name:'聊天',exact:true})).toHaveCount(1);
   await expect(chatPicker.getByRole('option',{name:'交付群',exact:true})).toHaveCount(1);
   await chatPicker.selectOption('test-chat-red');
+  await workspace.getByRole('button',{name:'渠道设置'}).click();
+  const channelSettings = page.getByRole('dialog',{name:'渠道设置'});
+  await expect(channelSettings.getByRole('combobox',{name:'接收会话'})).toHaveValue('chat:test-chat-red');
+  await expect(channelSettings.getByRole('textbox',{name:'接收会话名称'})).toHaveValue('聊天');
+  await channelSettings.getByRole('textbox',{name:'接收会话名称'}).fill('研发群');
+  await channelSettings.getByRole('button',{name:'保存设置'}).click();
+  await expect(channelSettings).toHaveCount(0);
+  await expect(chatPicker.getByRole('option',{name:'研发群',exact:true})).toHaveCount(1);
   await expect(workspace.getByText('仅研发群可见的消息',{exact:true})).toBeVisible();
   const contextSummary = workspace.locator('.session-chat-context-panel > summary');
   await expect(contextSummary).toBeVisible();
@@ -440,6 +448,7 @@ test('Channels has one persistent workspace per bot and can switch chats and add
   await expect(chatPicker).toHaveValue('test-chat-blue');
   await page.reload();
   await expect(chatPicker).toHaveValue('test-chat-blue');
+  await expect(chatPicker.getByRole('option',{name:'研发群',exact:true})).toHaveCount(1);
   await expect(original).toBeVisible();
   await expect(delivered.getByText('这是实际投递的正文',{exact:true})).toBeVisible();
   await sidebar.screenshot({path:testInfo.outputPath('channel-sidebar.png')});

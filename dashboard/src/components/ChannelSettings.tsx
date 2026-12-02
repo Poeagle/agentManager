@@ -105,6 +105,7 @@ function ChannelProfileForm({tab, chat, userId, busy, onBusyChange, onSaved}: {
   const [name, setName] = useState(tab?.name ?? '');
   const [prompt, setPrompt] = useState(tab?.prompt ?? '');
   const [recipientSelection, setRecipientSelection] = useState<string>();
+  const [conversationTitle, setConversationTitle] = useState<{id: string; title: string}>();
   const [projectSelection, setProjectSelection] = useState<Set<string>>();
   const [error, setError] = useState('');
   const channelId = tab?.channel_id ?? null;
@@ -121,6 +122,9 @@ function ChannelProfileForm({tab, chat, userId, busy, onBusyChange, onSaved}: {
     ?? recipients.find(item => item.id === 'chat:' + chat?.id)
     ?? recipients.find(item => rulesFor(item.id).length > 0)
     ?? recipients[0];
+  const conversationId = recipient?.id.startsWith('chat:') ? recipient.id.slice(5) : !recipient ? chat?.id : undefined;
+  const renameChat = tab?.channel_id ? tab.conversations.find(item =>
+    item.id === conversationId && (item.kind === 'chat' || item.kind === 'single')) : undefined;
   const savedRules = recipient ? rulesFor(recipient.id) : [];
   const selected = projectSelection ?? new Set(savedRules.map(rule => rule.project_id));
   const pausedProjects = new Set(savedRules.filter(rule => !rule.enabled).map(rule => rule.project_id));
@@ -134,6 +138,7 @@ function ChannelProfileForm({tab, chat, userId, busy, onBusyChange, onSaved}: {
         channel_id: channelId,
         name: name.trim(),
         prompt,
+        ...(conversationTitle?.id === renameChat?.id && conversationTitle ? {conversation: conversationTitle} : {}),
         ...(projectSelection && canSelectProjects ? {projects: {recipient_id: recipient?.id, project_ids: [...selected]}} : {}),
       }, tab?.id);
       await Promise.all([
@@ -156,10 +161,15 @@ function ChannelProfileForm({tab, chat, userId, busy, onBusyChange, onSaved}: {
     {channelId && recipients.length > 1 && <label className="flex flex-col gap-1.5 text-sm">接收会话
       <select className={field} style={style} value={recipient?.id} disabled={busy} onChange={event => {
         setRecipientSelection(event.target.value);
+        setConversationTitle(undefined);
         setProjectSelection(undefined);
       }}>
         {recipients.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
       </select>
+    </label>}
+    {renameChat && <label className="flex flex-col gap-1.5 text-sm">接收会话名称
+      <input className={field} style={style} value={conversationTitle?.id === renameChat.id ? conversationTitle.title : renameChat.title}
+        maxLength={100} required disabled={busy} onChange={event => setConversationTitle({id:renameChat.id, title:event.target.value})} />
     </label>}
     <fieldset disabled={busy}>
       <legend className="mb-1.5 text-sm font-medium" id="channel-projects-label">绑定项目</legend>

@@ -153,20 +153,29 @@ describe('persistent channel workspace', () => {
     expect((await rules()).map((rule:{id:string}) => rule.id)).not.toContain(legacy.id);
   });
 
-  it('shows one channel with multiple independently authorized chats, and keeps the project destination fixed', async () => {
+  it('renames a channel chat while keeping its project destination and access fixed', async () => {
     const channel = boundChannel();
-    const first = incoming(channel, 'red-group', '群一只有这条消息');
+    const first = incoming(channel, 'red-group', '?');
     createProject();
     const rule = saveProjectNotification(userId, {project_id:'p-channel',recipient_id:'chat:'+first.conversation_id, enabled:true,on_complete:true,on_input:true});
     const second = incoming(channel, 'blue-group', '群二只有这条消息');
     const listed = await app.inject({url:endpoint + '/channel-tabs',headers:{cookie}});
     expect(listed.json().tabs).toHaveLength(1);
+    expect(listed.json().tabs[0].conversations).toContainEqual(expect.objectContaining({id:first.conversation_id,title:'聊天'}));
     expect(listed.json().tabs[0].conversations.map((item: {id:string}) => item.id).sort()).toEqual([first.conversation_id,second.conversation_id].sort());
     expect((await app.inject({url:endpoint + '/channel-tabs',headers:{cookie:otherCookie}})).json()).toEqual({tabs:[]});
+    const rename = (auth: string, title: string) => app.inject({method:'PUT', url:endpoint+'/channel-tabs/'+encodeURIComponent(listed.json().tabs[0].id),
+      headers:{cookie:auth},payload:{conversation:{id:first.conversation_id,title}}});
+    expect((await rename(otherCookie,'其他账号')).statusCode).toBe(404);
+    expect((await rename(cookie,'   ')).statusCode).toBe(400);
+    expect((await rename(cookie,' 研发群 ')).statusCode).toBe(200);
+    const recipients = await app.inject({url:endpoint+'/project-notifications?scope=owned',headers:{cookie}});
+    expect(recipients.json().recipients).toContainEqual(expect.objectContaining({id:'chat:'+first.conversation_id,name:'企微 · 研发群'}));
     expect(authorizeProjectNotice(`project-notice:${rule.id}:s-channel:complete:${rule.since_ms}:event`, first.conversation_id).chat_id).toBe('red-group');
     const history = await app.inject({url:endpoint + '/conversations/' + second.conversation_id,headers:{cookie}});
     expect(history.json().messages.map((message: {content:string}) => message.content)).toEqual(['群二只有这条消息']);
     getDb().prepare("DELETE FROM platform_ai_bindings WHERE id='binding1'").run();
+    expect((await rename(cookie,'撤销后改名')).statusCode).toBe(404);
     expect((await app.inject({url:endpoint + '/channel-tabs',headers:{cookie}})).json()).toEqual({tabs:[]});
     expect((await app.inject({url:endpoint + '/conversations/' + second.conversation_id,headers:{cookie}})).statusCode).toBe(404);
     expect(() => authorizeProjectNotice(`project-notice:${rule.id}:s-channel:complete:${rule.since_ms}:event`, first.conversation_id)).toThrow();

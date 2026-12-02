@@ -18,20 +18,29 @@ import { discoverModels, testModelConnection } from '../services/platform-ai/mod
 import { detectWorkAgents } from '../services/platform-ai/agents.js';
 import { publicMessageColumns, subscribeConversation, type LiveEvent } from '../services/platform-ai/live.js';
 import { MAX_IMAGES, MAX_IMAGE_BYTES, messageAttachments, ownedImage } from '../services/platform-ai/attachments.js';
-import { canReadChannelConversation, nativeChannelConversation, channelTabs, saveChannelTab } from '../services/platform-ai/channel-tabs.js';
+import { canReadChannelConversation, nativeChannelConversation, channelTabId, channelTabs, saveChannelTab } from '../services/platform-ai/channel-tabs.js';
 import { projectNotificationSettings, replaceChannelProjects, saveProjectNotification } from '../services/platform-ai/project-notifications.js';
 
 const idSchema = z.string().min(1).max(256);
 const channelTabInput = z.object({
   channel_id: idSchema.nullable().optional(), name: z.string().optional(), prompt: z.string().optional(),
+  conversation: z.object({id:idSchema, title:z.string().trim().min(1).max(100)}).strict().optional(),
   projects: z.object({recipient_id: z.string().min(1).max(300).optional(), project_ids: z.array(idSchema).max(1000)}).strict().optional(),
 }).strict();
 const callbackRate = new Map<string, { start: number; count: number }>();
 
 function saveChannelWorkspace(userId: string, body: unknown, tabId?: string) {
-  const {channel_id, projects, ...profile} = channelTabInput.parse(body);
-  return getDb().transaction(() => {
+  const {channel_id, conversation, projects, ...profile} = channelTabInput.parse(body);
+  const db = getDb();
+  return db.transaction(() => {
     const id = saveChannelTab(userId, profile, tabId, channel_id);
+    if (conversation) {
+      const chat = getConversation(conversation.id);
+      if (!chat?.channel_id || id !== channelTabId(chat.channel_id) || !canReadChannelConversation(chat, userId)) {
+        throw new ChannelError('渠道会话不可访问', 404);
+      }
+      db.prepare('UPDATE platform_ai_conversations SET title=? WHERE id=?').run(conversation.title, chat.id);
+    }
     if (projects) replaceChannelProjects(userId, id, projects.recipient_id, projects.project_ids);
     return {id};
   })();

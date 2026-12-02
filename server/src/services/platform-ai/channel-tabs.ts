@@ -14,7 +14,12 @@ interface TabProfile {
 }
 const profileFields = z.object({name: z.string().trim().min(1).max(100), prompt: z.string().trim().max(8000).optional()}).strict();
 const channelSettings = profileFields.partial();
-const channelTabId = (channelId: string) => 'channel:' + channelId;
+export const channelTabId = (channelId: string) => 'channel:' + channelId;
+
+export function channelChatDisplayName(title: string, isPrivate: boolean): string {
+  const name = title.trim();
+  return name && !/^[?？]+$/.test(name) ? name : isPrivate ? '私聊' : '聊天';
+}
 
 export const CHANNEL_MANAGER_PROMPT = `你的角色是平台级 Super Agent，负责协调用户有权限访问的全部项目。优先快速读取项目、标签页、定时任务与状态，执行用户已经明确要求的调度、派工、配置和账号调整，核对完成、拒绝、排队与待确认的结果。具体项目的代码、文件和实施交给相应项目标签页中的 Agent。
 收到已订阅项目的结果时，主动评估，自行决定是否汇报以及汇报哪些内容。重要交付、关键变化、风险、失败和需要用户决定的事项优先汇报，简明说明结论、影响和需要用户做什么。常规进展、重复消息和无需关注的结果留在网页。用户已读是判断依据，仍有重要信息需要提醒时可以汇报。
@@ -85,7 +90,8 @@ export function channelTabs(userId: string) {
       enabled: !!channel.enabled, prompt: profile?.prompt || '',
       conversations: [
         ...conversations.map(({id, title, updated_at, external_chat_id, external_user_id, session_id}) => ({
-          id, title, updated_at, session_id, address: external_chat_id, kind: external_chat_id === external_user_id ? 'single' : 'chat', can_send: !!channel.enabled,
+          id, title: channelChatDisplayName(title, external_chat_id === external_user_id), updated_at, session_id,
+          address: external_chat_id, kind: external_chat_id === external_user_id ? 'single' : 'chat', can_send: !!channel.enabled,
         })),
         ...groupConversationIds.map(row => ({...row, address: '', kind: 'notification', can_send: false})),
       ]};
