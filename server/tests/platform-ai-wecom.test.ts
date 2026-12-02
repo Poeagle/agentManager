@@ -313,6 +313,88 @@ describe('project notification classification through the native adapter and WeC
 });
 
 describe('WeCom quoted notification direct routing',()=>{
+ it.each(['continue', 'ambiguous', 'uncertain', 'stale', 'wrong-tab', 'unknown-route', 'switch-project', 'switch-uncertain'])('uses delivered context for a plain follow-up: %s', async scenario => {
+  const channel = bot();
+  bind(channel.id);
+  manager.start();
+  await connected(channel.id);
+  const conversationId = receiveMessage({userId: member, channelId: channel.id, externalUserId: 'wx-member',
+    chatId: 'wx-member', messageId: 'original', content: '分析崩溃截图'}).conversation_id;
+  getDb().prepare("UPDATE platform_ai_messages SET status='done'").run();
+  for (const [tab, project, title, body, destination] of [
+    ['libtorch', 'dolphindb_manager', 'LibTorch 优化', '750 股一批从 203 ms 降到 82 ms', conversationId],
+    ['wrong', 'octoally-app', '平台开发', '正在调整界面', scenario === 'ambiguous' ? conversationId : null],
+  ]) {
+    getDb().prepare('INSERT INTO projects(id,name,path,owner_id) VALUES(?,?,?,?)').run(project, project, '/fixture/'+project, member);
+    setProjectToolAccess({projectId: project, userId: member, canSession: true, canTerminal: true, sessionClients: ['codex'], grantedBy: admin});
+    getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,codex_session_id,created_by_user_id) VALUES(?,?,?,'running','session','codex',?,?)")
+      .run(tab, project, title, 'native-'+tab, member);
+    if (!destination) continue;
+    const task = trackTask(getConversation(destination)!, tab, title, 0, 'turn-'+tab);
+    getDb().prepare("UPDATE platform_ai_tasks SET status='reported_complete' WHERE id=?").run(task.id);
+    enqueueNotice(destination, `task:${task.id}:done`, body, {notification_target: notificationReplyTarget(tab, 'ref:turn-'+tab)});
+  }
+  for (let tick=0;tick<3;tick++) {worker.tick(); await worker.drain();}
+  expect(frames.some(frame => frame.body?.markdown?.content.includes('82 ms'))).toBe(true);
+  const route = getDb().prepare("SELECT id FROM platform_ai_reply_routes WHERE session_id='libtorch'").get() as {id:string};
+  const explicitTarget = scenario === 'switch-project' || scenario === 'switch-uncertain';
+  const userText = explicitTarget ? '把这句话发给平台开发：请核对新界面' : '还能继续优化吗';
+  const api = vi.spyOn(platformTools, 'platformApi').mockImplementation(async (_app, _user, method, url) => {
+    if (url.endsWith('/agent-messages')) return {messages: [{role: 'user', text: '优化取数', task_reference: scenario === 'stale' ? 'new-turn' : 'turn-libtorch'}]};
+    if (url.includes('/display?')) return {processState: 'idle', promptType: null, cursor: 0};
+    if (method === 'POST' && url.endsWith('/input')) {
+      if (scenario === 'uncertain') throw new Error('connection lost');
+      return {status: 'queued'};
+    }
+    throw Error('Unexpected test API '+url);
+  });
+  const explicitDispatch = explicitTarget ? vi.spyOn(platformTools, 'executePlatformTool').mockResolvedValue(scenario === 'switch-uncertain'
+    ? {session_id: 'wrong', status: 'uncertain'} : {session_id: 'wrong', monitoring: true}) : undefined;
+  const fetch = vi.fn(async (_url:string, options:RequestInit) => {
+    const request = JSON.parse(String(options.body));
+    const input = request.messages.at(-1).content as string;
+    expect(input).toContain(userText);
+    expect(input).toContain('750 股一批从 203 ms 降到 82 ms');
+    expect(input).toContain('dolphindb_manager');
+    expect(request.tools).toContainEqual(expect.objectContaining({function: expect.objectContaining({name: 'continue_wecom_task'})}));
+    if (scenario === 'ambiguous') expect(input).toContain('正在调整界面');
+    else expect(input).not.toContain('正在调整界面');
+    const message = scenario === 'ambiguous'
+      ? {content: '你想继续 LibTorch 优化，还是平台开发？'}
+      : {content: null, tool_calls: [{id: 'choose', type: 'function', function: scenario === 'wrong-tab' || explicitTarget
+        ? {name: 'send_to_session', arguments: JSON.stringify({session_id: 'wrong', instruction: userText})}
+        : {name: 'continue_wecom_task', arguments: JSON.stringify({route_id: scenario === 'unknown-route' ? 'unrelated-route' : route.id})}}]};
+    return new Response(JSON.stringify({choices: [{message}]}));
+  });
+  vi.stubGlobal('fetch', fetch);
+  const frame = inbound('plain-follow-up');
+  frame.body.text.content = userText;
+  send(frame); send(frame);
+  await expect.poll(() => getDb().prepare("SELECT count(*) n FROM platform_ai_messages WHERE external_id='plain-follow-up'").get()).toEqual({n:1});
+  worker.tick(); await worker.drain(); worker.tick(); await worker.drain();
+  const submits = api.mock.calls.filter(call => call[2] === 'POST');
+  if (scenario === 'continue' || scenario === 'uncertain') {
+    expect(submits).toHaveLength(1);
+    expect(submits[0][3]).toBe('/api/sessions/libtorch/input');
+    expect(submits[0][4]?.input).toMatch(/^还能继续优化吗\n\n\[Platform task reference: quoted_/);
+  } else {
+    expect(submits).toHaveLength(0);
+  }
+  if (explicitDispatch) {
+    expect(explicitDispatch).toHaveBeenCalledTimes(1);
+    expect(explicitDispatch.mock.calls[0][2]).toBe('send_to_session');
+    expect(JSON.parse(explicitDispatch.mock.calls[0][3])).toEqual({session_id: 'wrong', instruction: userText});
+  }
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(getConversation(conversationId)?.context).not.toContain('750 股一批从 203 ms 降到 82 ms');
+  const expected = {continue:'已排队提交到「dolphindb_manager / LibTorch 优化」', ambiguous:'你想继续 LibTorch 优化，还是平台开发？',
+    uncertain:'dolphindb_manager / LibTorch 优化', stale:'已经进入其他任务轮次', 'wrong-tab':'请明确要继续的项目或标签页',
+    'unknown-route':'请明确要继续的项目或标签页', 'switch-project':'已转发到「octoally-app / 平台开发」',
+    'switch-uncertain':'投递结果待核对，目标是「octoally-app / 平台开发」'}[scenario];
+  const reply = frames.find(frame => frame.headers.req_id === 'request-plain-follow-up' && frame.body?.stream?.finish)?.body.stream.content;
+  expect(reply).toContain(expected);
+  if (scenario === 'uncertain') expect(reply).toContain('投递结果待核对');
+ });
  it.each(['text','mixed'])('delivers a prefixed notice and routes a %s quote through the quick lane, deduplicating WebSocket replay',async quoteType=>{
   const channel=bot();bind(channel.id);manager.start();await connected(channel.id);
   getDb().prepare("INSERT INTO projects(id,name,path,owner_id) VALUES('quick-project','Project','/fixture',?)").run(member);

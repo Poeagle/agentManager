@@ -11,7 +11,7 @@ import {userCanUseSessionTool} from '../../auth.js';
 import {getTracker} from '../session-state.js';
 import {readAiConfig,publicFailure,type AiConfig} from './config.js';
 import {ChannelError,deliverMessage,getChannel} from './channels.js';
-import {callModel,ModelRequestError,PLATFORM_SYSTEM_PROMPT,type ModelMessage,type ToolCall} from './model.js';
+import {callModel,ModelRequestError,PLATFORM_SYSTEM_PROMPT,type ModelMessage,type ModelTool,type ToolCall} from './model.js';
 import {messageAttachments,prepareImages} from './attachments.js';
 import {boundedToolResult,executePlatformTool,isMutatingTool,operationKey,platformApi,PlatformApiError,PLATFORM_TOOLS} from './tools.js';
 import {userHasPermission} from '../rbac.js';
@@ -26,7 +26,7 @@ import {sessionPresenter} from '../session-labels.js';
 import type {AgentTextMessage} from '../prompt-context.js';
 import {authorizeProjectNotice,ProjectNotifications,completionAvailableAt,completionNotice,isScheduledProjectError,resolveCompletionNotice,type CompletionNotice} from './project-notifications.js';
 
-import {notificationReplyTarget,prepareReplyNotification,dispatchQuotedReply,quotedReplyOperationId} from './quoted-replies.js';
+import {notificationReplyTarget,prepareReplyNotification,dispatchQuotedReply,quotedReplyOperationId,recentWecomNotices} from './quoted-replies.js';
 import {prepareOutboundImages,readOutboundImage,assertOutboundImageAccess,type OutboundImage} from './outbound-images.js';
 import {renderOutboundMermaid} from './outbound-mermaid.js';
 import {getBotTransport} from './channel-runtime.js';
@@ -38,6 +38,22 @@ const assessmentSchema = z.object({
   summary: z.string().min(1).max(1500), evidence: z.string().max(3000),
 }).strict();
 export type Assessment = z.infer<typeof assessmentSchema>;
+
+const continueWecomTask: ModelTool = {
+  type: 'function',
+  function: {
+    name: 'continue_wecom_task',
+    description: 'Continue the work behind a delivered WeCom notice selected from this turn’s context. Forwards the original user message to its exact project tab and turn. Use by itself when the intended notice is clear.',
+    parameters: {type: 'object', properties: {route_id: {type: 'string'}}, required: ['route_id'], additionalProperties: false},
+  },
+};
+const continuationArguments = z.string().transform((raw, context) => {
+  try { return JSON.parse(raw) as unknown; }
+  catch {
+    context.addIssue({code: 'custom', message: 'Invalid tool arguments'});
+    return z.NEVER;
+  }
+}).pipe(z.object({route_id: z.string()}).strict());
 
 function userMessage(message: InboxMessage): ModelMessage {
   const images = messageAttachments(message.id);
@@ -299,12 +315,23 @@ export class PlatformAiWorker {
       let messages = JSON.parse(message.checkpoint) as ModelMessage[];
       if (!messages.length) {
         const tasks = getDb().prepare('SELECT id,session_id,status,summary FROM platform_ai_tasks WHERE conversation_id=? ORDER BY rowid DESC LIMIT 5').all(conversation.id);
-        const current = {...userMessage(message), runtime_context: `当前时间：${new Date().toISOString()}\n本对话近期任务：${JSON.stringify(tasks)}\n当前平台配置的 AI 来源：${config.source?.kind||'api'}；模型：${config.model||'客户端默认（未指定名称）'}`};
+        const {received_at} = JSON.parse(message.reply_context);
+        const notices = conversation.channel_id && getChannel(conversation.channel_id)?.kind === 'wecom_bot' && typeof received_at === 'number'
+          ? recentWecomNotices(conversation, received_at) : [];
+        const runtime = [
+          `当前时间：${new Date().toISOString()}`,
+          `本对话近期任务：${JSON.stringify(tasks)}`,
+          `当前平台配置的 AI 来源：${config.source?.kind || 'api'}；模型：${config.model || '客户端默认（未指定名称）'}`,
+        ];
+        const current = {...userMessage(message), runtime_context: runtime.join('\n'),
+          ...(notices.length ? {wecom_notices: notices} : {})};
         messages = [...compactConversation(history), current];
         // Persist the timestamp and snapshot once: retries reuse identical input.
         this.checkpoint(message.id, messages);
       }
       const turnStart = messages.map(item => item.role).lastIndexOf('user');
+      const noticeRoutes = messages[turnStart]?.wecom_notices?.map(notice => notice.route_id) || [];
+      const tools = noticeRoutes.length ? [...PLATFORM_TOOLS, continueWecomTask] : PLATFORM_TOOLS;
       let visionUnavailable = false;
       const savedFinal = messages.at(-1);
       if (savedFinal?.role === 'assistant' && !savedFinal.tool_calls?.length && savedFinal.content?.trim()) {
@@ -329,6 +356,21 @@ export class PlatformAiWorker {
         const lastAssistant = messages.map(item => item.role).lastIndexOf('assistant');
         const pendingCalls = lastAssistant > turnStart ? messages[lastAssistant].tool_calls || [] : [];
         const answered = new Set(messages.slice(lastAssistant + 1).map(item => item.tool_call_id));
+        const continuation = pendingCalls.find(call => call.function.name === continueWecomTask.function.name);
+        if (continuation) {
+          const selected = continuationArguments.safeParse(continuation.function.arguments);
+          if (pendingCalls.length === 1 && selected.success && noticeRoutes.includes(selected.data.route_id)) {
+            progress('正在把本轮消息交给原项目 Agent…');
+            await this.processQuotedReply(message, messages.slice(0, lastAssistant), selected.data.route_id);
+          } else {
+            this.finishMessage(message, conversation, messages.slice(0, lastAssistant), '请明确要继续的项目或标签页。');
+          }
+          return;
+        }
+        if (noticeRoutes.length && pendingCalls.some(call => !this.hasExplicitWecomTarget(conversation, message, call))) {
+          this.finishMessage(message, conversation, messages.slice(0, lastAssistant), '请明确要继续的项目或标签页。');
+          return;
+        }
         for (const call of pendingCalls) {
           if (answered.has(call.id)) continue;
           const labels: Record<string, string> = {list_projects:'读取可访问的项目', list_project_tabs: '读取项目标签页名称与状态', read_tab: '读取标签页可见内容与进度', projects: '读取项目', agents: '调用标签页能力', platform_api: '查询或调用平台接口', scheduled_tasks: '管理定时任务', start_work: '校验并启动工作 Agent', send_to_session: '向工作 Agent 发送需求', track_session: '建立任务跟踪', list_tracked_tasks: '查询任务进度'};
@@ -345,10 +387,15 @@ export class PlatformAiWorker {
             const toolReply = messages.find(item => item.role === 'tool' && item.tool_call_id === call.id);
             let result: any;
             try { result = JSON.parse(toolReply?.content || '{}'); } catch { break; }
-            if (!result.monitoring || result.error || result.uncertain || result.status === 'uncertain' || !result.session_id) break;
+            if (!result.session_id || result.error) break;
             const session = getSession(result.session_id);
             const label = session ? sessionPresenter(conversation.user_id)(session) : result;
             const location = [label.project_name, label.tab_name || label.display_name].filter(Boolean).join(' / ') || '目标标签页';
+            if (result.uncertain || result.status === 'uncertain') {
+              receipts.push(`投递结果待核对，目标是「${location}」。请到该标签页核对送达状态。`);
+              continue;
+            }
+            if (!result.monitoring) break;
             receipts.push(call.function.name === 'start_work' ? `已在「${location}」新建任务。` : call.function.name === 'track_session' ? `已关注「${location}」，有结果会通知你。` : `已转发到「${location}」。`);
           }
           if (receipts.length === pendingCalls.length) {
@@ -369,7 +416,7 @@ export class PlatformAiWorker {
         const ask = () => {const started=Date.now();return callModel(config, [{role: 'system', content: PLATFORM_SYSTEM_PROMPT},
           ...messages.map(message => visionUnavailable ? {...message, attachment_ids: undefined} : message),
           ...(visionUnavailable ? [{role: 'user' as const, content: '[平台提示] 当前模型接口拒绝图片输入。图片已保存在附件中；明确告诉用户当前不能识图，不得猜测图片内容。如用户要求开发，可把附件交给工作 Agent。'}] : [])],
-          PLATFORM_TOOLS, this.abort.signal, {userId: conversation.user_id, onContent, toolChoice: toolsAllowed ? 'auto' : 'none',
+          tools, this.abort.signal, {userId: conversation.user_id, onContent, toolChoice: toolsAllowed ? 'auto' : 'none',
             onUsage: usage => this.app.log.info({conversation_id: conversation.id, message_id: message.id, kind: 'conversation', model: config.model, ...usage}, 'Platform AI model usage')}).finally(()=>this.app.log.info({message_id:message.id,source:config.source?.kind||'api',model:config.model,round:round+1,elapsed_ms:Date.now()-started},'Platform AI model request timing'));};
         let response: ModelMessage;
         try {response = await ask();}
@@ -406,20 +453,43 @@ export class PlatformAiWorker {
     }
   }
 
-  private async processQuotedReply(message:InboxMessage):Promise<void> {
+  private hasExplicitWecomTarget(conversation: Conversation, message: InboxMessage, call: ToolCall): boolean {
+    const tool = call.function.name;
+    if (!['send_to_session', 'start_work', 'agents'].includes(tool)) return true;
+    const userText = message.content.toLowerCase();
+    const mentions = (name: unknown) => typeof name === 'string' && !!name.trim() && userText.includes(name.toLowerCase());
+    const mentionsTab = (id: unknown) => {
+      const session = typeof id === 'string' && getSession(id);
+      if (!session) return false;
+      const label = sessionPresenter(conversation.user_id)(session);
+      return mentions(id) || mentions(label.tab_name);
+    };
+    try {
+      const args = JSON.parse(call.function.arguments);
+      if (tool === 'send_to_session') return mentionsTab(args.session_id);
+      if (tool === 'start_work') {
+        const project = getDb().prepare('SELECT name FROM projects WHERE id=?').get(String(args.project_id || '')) as {name: string} | undefined;
+        return mentions(project?.name) || mentions(args.project_id);
+      }
+      if (args.action === 'send') return Array.isArray(args.target_tab_ids) && args.target_tab_ids.every(mentionsTab);
+      return true;
+    } catch {return false;}
+  }
+
+  private async processQuotedReply(message:InboxMessage, transcript:ModelMessage[]|null=null, routeId?:string):Promise<void> {
     const conversation=getConversation(message.conversation_id);
     if(!conversation)return;
     let content:string;
     try {
       this.assertConversation(conversation);
-      content=await dispatchQuotedReply(this.app,conversation,message,authorizeProjectNotice,()=>this.assertConversation(conversation),this.abort.signal);
+      content=await dispatchQuotedReply(this.app,conversation,message,authorizeProjectNotice,()=>this.assertConversation(conversation),this.abort.signal,routeId);
     }catch(error){
       const operation=getDb().prepare('SELECT status,result FROM platform_ai_operations WHERE id=?').get(quotedReplyOperationId(message.id)) as {status:string;result:string|null}|undefined;
       if(this.abort.signal.aborted&&!operation){getDb().prepare("UPDATE platform_ai_messages SET status='queued',lease_until=0,available_at=0 WHERE id=?").run(message.id);return;}
       content=operation?(operation.status==='done'&&operation.result?operation.result:'投递结果待核对，为避免重复执行不会自动重发，请查看原标签页。'):`未投递：${publicFailure(error)}。请核对原标签页后重试。`;
     }
     const operation=getDb().prepare("SELECT json_extract(arguments,'$.quiet_success') AS quiet FROM platform_ai_operations WHERE id=? AND status='done'").get(quotedReplyOperationId(message.id)) as {quiet:number|null}|undefined;
-    this.finishMessage(message,conversation,null,content,operation?.quiet===1);
+    this.finishMessage(message,conversation,transcript,content,!routeId && operation?.quiet===1);
   }
 
   private finishMessage(message: InboxMessage, conversation: Conversation, transcript: ModelMessage[]|null, content: string, quietDelivery = false): void {
@@ -745,7 +815,9 @@ failed 的 evidence 可来自 output 或 native_final_answer。普通输入框�
         if(skipNotice())return;
         await deliverMessage(channel, projectRecipient?.chat_id || conversation.external_chat_id, projectRecipient?.external_user_id || conversation.external_user_id, content, context, item.id, this.abort.signal);
       }
-      getDb().prepare("UPDATE platform_ai_outbox SET status='sent',error=NULL,lease_until=0 WHERE id=?").run(item.id);
+      getDb().prepare(`UPDATE platform_ai_outbox SET status='sent',error=NULL,lease_until=0,
+        reply_context=CASE WHEN json_extract(reply_context,'$.wecom_quote_text') IS NOT NULL
+          THEN json_set(reply_context,'$.wecom_sent_at',?) ELSE reply_context END WHERE id=?`).run(Date.now(),item.id);
     } catch (error) {
       const attempts = item.attempts + 1;
       const failed = attempts >= 8 || (error instanceof ChannelError && error.permanent);

@@ -23,5 +23,11 @@ export function completedConversation(messages: ModelMessage[], content: string)
   const transcript = last?.role === 'assistant' && !last.tool_calls?.length
     ? [...messages.slice(0, -1), {...last, content}]
     : [...messages, {role: 'assistant' as const, content}];
-  return compactConversation(transcript);
+  // Notice candidates are rechecked for the current turn, rather than
+  // retained in history after access or the original task has changed.
+  return compactConversation(transcript.map(message => {
+    if (!message.wecom_notices) return message;
+    const {wecom_notices, ...historyMessage} = message;
+    return historyMessage;
+  }));
 }

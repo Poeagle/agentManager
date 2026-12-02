@@ -89,9 +89,33 @@ export function quotedReplyRoute(text:string,identity?:{channelId:string;externa
   throw new ChannelError('这条引用没有可识别的通知关联，请引用最新通知或打开原标签页回复。',400,true);
 }
 
+/** Use only notices that reached this sender's chat before their message. */
+export function recentWecomNotices(conversation: Conversation, receivedAt: number) {
+  const notices = getDb().prepare(`
+    SELECT r.*, json_extract(o.reply_context,'$.wecom_quote_text') AS content,
+      COALESCE(json_extract(o.reply_context,'$.wecom_sent_at'), r.expires_at - @ttl) AS delivered_at
+    FROM platform_ai_reply_routes r JOIN platform_ai_outbox o ON o.id=r.notice_id
+    WHERE r.channel_id=@channel_id AND r.external_user_id=@external_user_id
+      AND r.chat_id=@external_chat_id AND r.user_id=@user_id AND o.conversation_id=@id
+      AND o.status='sent' AND r.expires_at>=@receivedAt AND r.turn_key IS NOT NULL
+      AND COALESCE(json_extract(o.reply_context,'$.wecom_sent_at'), r.expires_at - @ttl)<=@receivedAt
+    ORDER BY delivered_at DESC, o.rowid DESC LIMIT 30
+  `).all({...conversation, ttl: ROUTE_TTL, receivedAt}) as Array<ReplyRoute & {content: string|null; delivered_at: number}>;
+  const seen = new Set<string>();
+  return notices.flatMap(notice => {
+    if (!notice.content || seen.has(notice.session_id) || seen.size >= 5) return [];
+    const session = getSession(notice.session_id);
+    if (!session || session.created_by_user_id !== conversation.user_id ||
+      !userCanUseSessionTool(conversation.user_id, session.id, agentForSession(session).descriptor.id, session.mode === 'terminal' ? 'terminal' : 'session')) return [];
+    seen.add(session.id);
+    const label = sessionPresenter(conversation.user_id)(session);
+    return [{route_id: notice.id, project: label.project_name, tab: label.tab_name, delivered_at: new Date(notice.delivered_at).toISOString(), content: notice.content.slice(0, 1500)}];
+  });
+}
+
 /** Does not invoke a model or retry a possibly submitted write. Durable operation records fence restarts. */
-export async function dispatchQuotedReply(app:FastifyInstance,conversation:Conversation,message:InboxMessage,authorizeProjectNotice:ProjectNoticeAuthorizer,assertAuthorized:()=>void,signal?:AbortSignal):Promise<string> {
-  const id=JSON.parse(message.reply_context).direct_route;
+export async function dispatchQuotedReply(app:FastifyInstance,conversation:Conversation,message:InboxMessage,authorizeProjectNotice:ProjectNoticeAuthorizer,assertAuthorized:()=>void,signal?:AbortSignal, routeId?:string):Promise<string> {
+  const id=routeId ?? JSON.parse(message.reply_context).direct_route;
   const route=getDb().prepare('SELECT * FROM platform_ai_reply_routes WHERE id=?').get(id) as ReplyRoute|undefined;
   if(!route||route.expires_at<Date.now())throw new ChannelError('通知关联已过期，请打开原标签页或引用最新通知。',409,true);
   if(route.user_id!==conversation.user_id||route.channel_id!==conversation.channel_id||route.external_user_id!==conversation.external_user_id||route.chat_id!==conversation.external_chat_id)throw new ChannelError('这条通知不属于当前用户或聊天，未投递。',403,true);
@@ -145,6 +169,8 @@ export async function dispatchQuotedReply(app:FastifyInstance,conversation:Conve
   const exactId=source?.id&&getDb().prepare('SELECT 1 FROM notifications WHERE id=? AND user_id=? AND session_id=? AND native_id=?').get(source.id,conversation.user_id,session.id,route.native_id)?source.id:null;
   getDb().prepare("INSERT INTO platform_ai_operations(id,message_id,tool_name,arguments,status) VALUES(?,?, 'quoted_reply',?,'started')").run(operationId,message.id,JSON.stringify({session_id:session.id,route_id:route.id}));
   const notificationSession=session;
+  const label=sessionPresenter(conversation.user_id)(session);
+  const location=[label.project_name,label.tab_name].filter(Boolean).join(' / ');
   let result:string,acceptedOrUnknown=false,quietSuccess=false,autoBrief=false,trackCursor=Number(display.cursor)||0;
   let briefWarning:string|undefined;
   let inputOutcome:'unattempted'|'unknown'|'rejected'|'accepted'='unattempted';
@@ -205,12 +231,11 @@ export async function dispatchQuotedReply(app:FastifyInstance,conversation:Conve
     }
     if(!['submitted','queued'].includes(sent.status))throw Error('Unknown input receipt');
     quietSuccess=true;
-    const label=sessionPresenter(conversation.user_id)(session);
-    result=`${autoBrief?'已简要压缩并':''}${sent.status==='queued'?'已排队提交':'已提交'}到「${[label.project_name,label.tab_name].filter(Boolean).join(' / ')}」，等待 Agent 处理。`;
+    result=`${autoBrief?'已简要压缩并':''}${sent.status==='queued'?'已排队提交':'已提交'}到「${location}」，等待 Agent 处理。`;
   }catch(error){
     acceptedOrUnknown=inputMayHaveBeenAccepted();
     const reason=error instanceof Error?error.message:'自动处理失败';
-    result=acceptedOrUnknown?'投递结果待核对，为避免重复执行不会自动重发，请查看原标签页。':`未投递：${reason}。请到平台核对后重新回复。`;
+    result=acceptedOrUnknown?`投递结果待核对，目标是「${location}」。请到该标签页核对送达状态。`:`未投递到「${location}」：${reason}。请到平台核对后重新回复。`;
   }
   if(quietSuccess){
     try {settleNotificationsForInput(notificationSession,conversation.user_id,boundary);if(exactId)markNotificationsRead(conversation.user_id,[exactId]);}

@@ -155,7 +155,7 @@ export class WecomBotManager {
           throw error;
         }
       }
-      const result = acceptChannelMessage(channel, {externalUserId: userId, chatId, messageId, content, images, replyContext: {bot_message_id: messageId,...directRoute?{direct_route:directRoute}:{}}});
+      const result = acceptChannelMessage(channel, {externalUserId: userId, chatId, messageId, content, images, replyContext: {bot_message_id: messageId,received_at: now,...directRoute?{direct_route:directRoute}:{}}});
       if (result.duplicate) return;
       publishMessage(result.message_id);
       // Quoted input is delivered directly. Only errors and the Agent's answer
