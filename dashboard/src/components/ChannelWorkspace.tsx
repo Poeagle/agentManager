@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Settings2 } from 'lucide-react';
+import { ChevronDown, Settings2 } from 'lucide-react';
 import { platformAiApi, type ChannelTab, type ChannelTabConversation } from '../lib/platform-ai';
 import { api, type ConversationMessage } from '../lib/api';
 import { agentNativeId } from '../lib/agents';
@@ -9,27 +9,36 @@ import { useSessionResume } from '../lib/use-session-resume';
 import { SessionResumeFeedback } from './SessionResumeFeedback';
 import { SessionWorkspacePane } from './SessionWorkspacePane';
 import { Terminal } from './Terminal';
+import { ChannelInlineName } from './ChannelInlineName';
 
 const field = 'min-w-0 rounded-md border px-2 py-1.5 text-sm disabled:opacity-40';
 const style = {background: 'var(--bg-primary)', borderColor: 'var(--border)'};
 
-export function ChannelWorkspace({tab, selected, canWrite, onEdit, onSelectChat, userId}: {
+export function ChannelWorkspace({tab, selected, canWrite, onEdit, onSelectChat, onRenameChat, userId}: {
   tab: ChannelTab; selected?: ChannelTabConversation; canWrite: boolean; onEdit?: () => void;
-  onSelectChat: (id: string) => void; userId: string;
+  onSelectChat: (id: string) => void; onRenameChat?: (id: string, name: string) => Promise<void>; userId: string;
 }) {
   const [controlsHost,setControlsHost] = useState<HTMLDivElement|null>(null);
+  const canRenameChat = selected?.kind === 'single' || selected?.kind === 'chat';
   return <section className="flex h-full min-h-0 min-w-0 flex-col" aria-label={tab.name + ' 渠道工作区'}>
     <header className="flex shrink-0 flex-wrap items-center gap-2 border-b px-2 py-1" style={{borderColor:'var(--border)'}}>
       {onEdit && <button type="button" className="workspace-header-button border" style={style} onClick={onEdit}>
         <Settings2 size={14} aria-hidden="true" />渠道设置
       </button>}
-      {tab.conversations.length > 1 && <select aria-label="切换聊天"
-        className="h-6 min-w-0 max-w-full truncate rounded border px-2 text-xs sm:max-w-64"
-        style={style} value={selected?.id ?? ''} onChange={event => onSelectChat(event.target.value)}>
-        {tab.conversations.map(chat => <option key={chat.id} value={chat.id}>
-          {chat.title || chat.address || (chat.kind === 'single' ? '私聊' : chat.kind === 'notification' ? '群通知' : '聊天')}
-        </option>)}
-      </select>}
+      {tab.channel_id && selected && (canRenameChat || tab.conversations.length > 1) &&
+        <div className="flex h-6 min-w-0 max-w-full items-center rounded border focus-within:outline focus-within:outline-[var(--accent)]" style={style}>
+          <ChannelInlineName key={selected.id} name={selected.title} editLabel="编辑会话名称"
+            className="workspace-header-button min-w-0 max-w-64"
+            onRename={canRenameChat && onRenameChat ? name => onRenameChat(selected.id, name) : undefined} />
+          {tab.conversations.length > 1 && <div className="relative grid h-full w-6 shrink-0 place-items-center">
+            <ChevronDown size={13} aria-hidden="true" />
+            <select aria-label="切换聊天" title="切换聊天"
+              className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+              value={selected.id} onChange={event => onSelectChat(event.target.value)}>
+              {tab.conversations.map(chat => <option key={chat.id} value={chat.id}>{chat.title}</option>)}
+            </select>
+          </div>}
+        </div>}
       <div ref={setControlsHost} className="ml-auto" />
     </header>
     <div className="min-h-0 flex-1 overflow-hidden">

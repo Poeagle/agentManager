@@ -411,6 +411,13 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
     try { sessionStorage.setItem(channelConversationKey(tabId), chatId); }
     catch { /* Browser storage is optional. */ }
   }
+  async function renameChannel(tabId: string, name: string, chatId?: string) {
+    await platformAiApi.saveChannelTab(chatId ? {conversation:{id:chatId, title:name}} : {name}, tabId);
+    await Promise.all([
+      queryClient.invalidateQueries({queryKey:channelTabsKey}),
+      queryClient.invalidateQueries({queryKey:['platform-ai-project-notifications']}),
+    ]);
+  }
   function showChannels() {
     if (!channelsView) {
       const last = channelTabs.data?.tabs.find(tab => tab.id === lastChannelTabId.current);
@@ -805,7 +812,8 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
             </div>
             {channelsView && <ChannelNavigation directories={channelDirectories} tabs={channelTabs.data?.tabs ?? []}
               activeTab={activeChannelTab} canAdd={canAddChannel}
-              onAdd={directory => setChannelEditor({kind:'add', directory})} onOpen={activateChannel} />}
+              onAdd={directory => setChannelEditor({kind:'add', directory})} onOpen={activateChannel}
+              onRename={canWriteChannels ? renameChannel : undefined} />}
           </nav>
         </aside>
         <NavigationResizeHandle layout={workspaceLayout} storageKey={`agentmanager-navigation-width:${authUser.id}`} />
@@ -836,6 +844,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
         </div>}
         {activeChannelTab && <Suspense fallback={<div className="h-full" />}><ChannelWorkspace key={activeChannelTab.id} tab={activeChannelTab} selected={activeChannelConversation} canWrite={canWriteChannels} userId={authUser.id}
           onSelectChat={chatId => selectChannelConversation(activeChannelTab.id, chatId)}
+          onRenameChat={canWriteChannels ? (chatId, name) => renameChannel(activeChannelTab.id, name, chatId) : undefined}
           onEdit={canWriteChannels || (canManageChannels && activeChannelTab.channel_id)
             ? () => setChannelEditor({kind:'edit', tabId:activeChannelTab.id}) : undefined} /></Suspense>}
         {channelsView && !activeChannelTab && <div className="p-4 text-sm" style={{color:'var(--text-secondary)'}}>

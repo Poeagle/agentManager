@@ -52,7 +52,7 @@ export const platformAiApi = {
   openChannelSession: (id: string, activate: boolean) => fetchJSON<{session_id:string}>(`${base}/channel-tabs/conversations/${encodeURIComponent(id)}/session`, json('POST', {activate})),
   channelTabs: () => fetchJSON<{tabs: ChannelTab[]}>(`${base}/channel-tabs`),
   saveChannelTab: (value: {
-    channel_id: string | null; name: string; prompt: string;
+    channel_id?: string | null; name?: string; prompt?: string;
     conversation?: {id: string; title: string};
     projects?: {recipient_id?: string; project_ids: string[]};
   }, id?: string) => fetchJSON<{id: string}>(

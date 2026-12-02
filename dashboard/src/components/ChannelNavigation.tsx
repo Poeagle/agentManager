@@ -2,14 +2,16 @@ import { useState } from 'react';
 import { Bot, ChevronRight, Folder, Plus } from 'lucide-react';
 import type { ChannelTab } from '../lib/platform-ai';
 import { channelAddLabel, channelDirectoryFor, type ChannelDirectory } from '../lib/channel-directories';
+import { ChannelInlineName } from './ChannelInlineName';
 
-export function ChannelNavigation({ directories, tabs, activeTab, canAdd, onAdd, onOpen }: {
+export function ChannelNavigation({ directories, tabs, activeTab, canAdd, onAdd, onOpen, onRename }: {
   directories: readonly ChannelDirectory[];
   tabs: ChannelTab[];
   activeTab?: ChannelTab;
   canAdd: (directory: ChannelDirectory) => boolean;
   onAdd: (directory: ChannelDirectory) => void;
   onOpen: (tabId: string) => void;
+  onRename?: (tabId: string, name: string) => Promise<void>;
 }) {
   const [expansion, setExpansion] = useState<Map<string, boolean>>(() => new Map());
   const setExpanded = (id: string, expanded: boolean) =>
@@ -40,13 +42,11 @@ export function ChannelNavigation({ directories, tabs, activeTab, canAdd, onAdd,
           {channels.map(tab => {
             const active = tab.id === activeTab?.id;
             return <div key={tab.id} className="workspace-tab workspace-project-row" data-active={active}>
-              <button type="button" className="workspace-tab-button"
-                aria-current={active ? 'page' : undefined}
-                title={tab.enabled ? tab.name : `${tab.name} · 已停用`} onClick={() => onOpen(tab.id)}>
-                {tab.channel_id ? <span className="workspace-channel-dot" data-enabled={tab.enabled} aria-hidden="true" />
-                  : <Bot size={13} className="workspace-channel-icon" aria-hidden="true" />}
-                <span className="truncate">{tab.name}</span>
-              </button>
+              <ChannelInlineName name={tab.name} editLabel="编辑渠道名称" className="workspace-tab-button" current={active}
+                detail={tab.enabled ? undefined : '已停用'} onOpen={() => onOpen(tab.id)}
+                onRename={onRename ? name => onRename(tab.id, name) : undefined}
+                icon={tab.channel_id ? <span className="workspace-channel-dot" data-enabled={tab.enabled} aria-hidden="true" />
+                  : <Bot size={13} className="workspace-channel-icon" aria-hidden="true" />} />
             </div>;
           })}
         </div>
