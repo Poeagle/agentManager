@@ -27,6 +27,7 @@ import { prepareBriefSend } from '../shared/conversation-brief.js';
 import { automaticConversationContext } from '../shared/conversation-context.js';
 import { broadcastEphemeral } from '../services/event-store.js';
 import { getTracker } from '../services/session-state.js';
+import { readSessionExecutionState, sessionExecutionState, unknownSessionExecutionState } from '../services/session-execution-state.js';
 import { canQueueSessionRecordDeletion, consumePendingSpawn, getSession, killSession, newSessionConversation, spawnSession, waitForSessionLifecycle, waitForStoppedSessionLifecycle, type Session } from '../services/session-manager.js';
 import { listPlatformConversationHistory, readPlatformConversationHistory } from '../services/platform-ai/capability-history.js';
 import { takePlatformCapabilityScope, type PlatformConversationScope } from '../services/platform-ai/capability-scope.js';
@@ -123,14 +124,18 @@ function accessibleOwnedTab(userId: string, id: string, includeEnded = false, le
     agentForSession(target).descriptor.id, 'session', level) ? target : undefined;
 }
 
-async function tabProgress(userId: string, target: Session, includeEnded: boolean) {
+function sameTabBinding(a: Session, b: Session): boolean {
+  return a.project_id === b.project_id && a.created_by_user_id === b.created_by_user_id &&
+    a.agent_environment_id === b.agent_environment_id && nativeConversationId(a) === nativeConversationId(b) &&
+    agentForSession(a).descriptor.id === agentForSession(b).descriptor.id;
+}
+
+async function tabProgress(target: Session) {
   const unavailable = {agent_messages_available:false,latest_user_message:null,latest_agent_message:null,latest_final_message:null};
   const nativeId = nativeConversationId(target);
   if (!nativeId) return unavailable;
   const page = await readConversation({...target,cli_type:target.cli_type || 'claude',project_path:sessionWorkspacePath(target)},
     {limit:6,plainText:true}).catch(() => null);
-  const current = accessibleOwnedTab(userId, target.id, includeEnded);
-  if (!current || nativeConversationId(current) !== nativeId || current.agent_environment_id !== target.agent_environment_id) return null;
   if (!page?.available) return unavailable;
   const recent = page.messages.filter(item => !item.presentation && item.text.trim() &&
     (item.role === 'user' && !automaticConversationContext(item.text) || item.role === 'assistant')).reverse();
@@ -220,7 +225,7 @@ function childCleanupCandidates(scope: Scope, options: ChildCleanupOptions = {})
   `);
   const only = options.onlyIds && new Set(options.onlyIds), excluded = new Set(options.excludeIds);
   const present = sessionPresenter(scope.userId);
-  const candidates: Array<{tab_id: string; name: string; state: string; can_delete: boolean;
+  const candidates: Array<{tab_id: string; name: string; can_delete: boolean;
     cleanup_review: {task_message_id: string; result_message_id: string}}> = [];
   for (const child of children) {
     const deliveryDepth = deliveryTails.get(child.id)?.depth ?? 0;
@@ -234,7 +239,7 @@ function childCleanupCandidates(scope: Scope, options: ChildCleanupOptions = {})
       { task_message_id: string; result_message_id: string; batch_id: string | null } | undefined;
     if (!completed || options.batchId && completed.batch_id === options.batchId) continue;
     candidates.push({
-      tab_id: child.id, name: present(child).tab_name, state: tracker?.state.processState ?? child.status,
+      tab_id: child.id, name: present(child).tab_name,
       can_delete: agentDocsAllowed(scope.source, 'write') && agentDocsTabAccessible(child, 'write'),
       cleanup_review: { task_message_id: completed.task_message_id, result_message_id: completed.result_message_id },
     });
@@ -324,7 +329,23 @@ async function mutate(scope: RequestScope, kind: string, input: { request_id: st
     db.prepare("INSERT INTO agent_docs_operations(tab_id,request_id,fingerprint,state,batch_id,batch_size) VALUES(?,?,?,'pending',?,?)")
       .run(scope.source.id, requestId, fingerprint, dispatch?.batchId ?? null, dispatch?.size ?? null);
   })();
-  if (blocked) return blocked;
+  if (blocked) {
+    // Resolve runtime after the write transaction. This is advisory evidence for review.
+    const cleanupCandidates = [];
+    for (let offset = 0; offset < blocked.cleanup_candidates.length; offset += 6) {
+      const batch = await Promise.all(blocked.cleanup_candidates.slice(offset, offset + 6).map(async candidate => {
+        const target = accessibleOwnedTab(scope.userId, candidate.tab_id, true);
+        if (!target) return null;
+        const execution = await readSessionExecutionState(target);
+        const current = accessibleOwnedTab(scope.userId, candidate.tab_id, true);
+        if (!current || !sameTabBinding(current, target)) return null;
+        return {...candidate, session_status:current.status,
+          ...(current.status === target.status ? execution : unknownSessionExecutionState)};
+      }));
+      cleanupCandidates.push(...batch.filter(candidate => candidate !== null));
+    }
+    return {...blocked, cleanup_candidates:cleanupCandidates};
+  }
   let result: Json;
   try { result = await work(); }
   catch {
@@ -907,29 +928,33 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       const page = rows.slice(0, LIMITS.page_size);
       const reviews = new Map(parent && scope.source ? childCleanupCandidates(scope, {onlyIds: page.map(row => row.id)})
         .map(child => [child.tab_id, child.cleanup_review]) : []);
-      const visible = page.flatMap(row => {
-        const target = accessibleOwnedTab(scope.userId, row.id, includeEnded);
-        if (!target) return [];
-        const review = reviews.get(row.id) ?? (channelScope && channelCleanupReview(channelScope,target));
-        const summary = { tab_id: row.id, project_id: row.project_id, project_name: row.project_name,
-          parent_tab_id: target.parent_session_id ?? null, name: present(target).tab_name, agent_id: agentForSession(target).descriptor.id,
-          state: getTracker(row.id)?.state.processState || target.status,
-          ...(review ? {cleanup_review:review} : {}),
-          can_delete: mayDelete && !!accessibleOwnedTab(scope.userId,target.id,true,'delete') && (channelScope ? !!review : target.project_id === scope.projectId) && target.id !== scope.source?.id && agentDocsTabAccessible(target, 'write'),
-          can_receive: !!accessibleOwnedTab(scope.userId,target.id,false,'write') && agentDocsAllowed(target,'write') && !!nativeConversationId(target) && !!agentForSession(target).input.supportsImmediate && target.id !== scope.source?.id && ['running','detached','released'].includes(target.status),
-          can_queue_follow_up: !!accessibleOwnedTab(scope.userId,target.id,false,'write') && agentDocsAllowed(target,'write') && !!nativeConversationId(target) && !!agentForSession(target).input.supportsFollowUp && target.id !== scope.source?.id && ['running','detached','released'].includes(target.status) };
-        return [{target, summary}];
-      });
-      let tabs: Array<(typeof visible)[number]['summary']> = [];
-      if (req.query.include_latest === 'true') {
-        for (let offset = 0; offset < visible.length; offset += 6) {
-          const batch = await Promise.all(visible.slice(offset, offset + 6).map(async ({target,summary}) => {
-            const progress = await tabProgress(scope.userId, target, includeEnded);
-            return progress ? [{...summary,...progress}] : [];
-          }));
-          tabs.push(...batch.flat());
-        }
-      } else tabs = visible.map(({summary}) => summary);
+      const includeLatest = req.query.include_latest === 'true';
+      const tabs = [];
+      for (let offset = 0; offset < page.length; offset += 6) {
+        const batch = await Promise.all(page.slice(offset, offset + 6).map(async row => {
+          const target = accessibleOwnedTab(scope.userId, row.id, includeEnded);
+          if (!target) return null;
+          const [execution, progress] = await Promise.all([
+            readSessionExecutionState(target),
+            includeLatest ? tabProgress(target) : undefined,
+          ]);
+          const current = accessibleOwnedTab(scope.userId, row.id, includeEnded);
+          if (!current || !sameTabBinding(current, target)) return null;
+          const review = reviews.get(row.id) ?? (channelScope && channelCleanupReview(channelScope, current));
+          const agent = agentForSession(current);
+          const canWrite = !!accessibleOwnedTab(scope.userId, current.id, false, 'write') && agentDocsAllowed(current, 'write')
+            && !!nativeConversationId(current) && current.id !== scope.source?.id && ['running','detached','released'].includes(current.status);
+          return {tab_id: row.id, project_id: row.project_id, project_name: row.project_name,
+            parent_tab_id: current.parent_session_id ?? null, name: present(current).tab_name, agent_id: agent.descriptor.id,
+            session_status: current.status, ...(current.status === target.status ? execution : unknownSessionExecutionState),
+            ...(review ? {cleanup_review:review} : {}), ...progress,
+            can_delete: mayDelete && !!accessibleOwnedTab(scope.userId,current.id,true,'delete') && (channelScope ? !!review : current.project_id === scope.projectId)
+              && current.id !== scope.source?.id && agentDocsTabAccessible(current, 'write'),
+            can_receive: canWrite && !!agent.input.supportsImmediate,
+            can_queue_follow_up: canWrite && !!agent.input.supportsFollowUp};
+        }));
+        tabs.push(...batch.filter(tab => tab !== null));
+      }
       return { tabs, next_cursor: rows.length > LIMITS.page_size ? String(rows[LIMITS.page_size - 1].cursor) : null };
     });
 
@@ -938,10 +963,14 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       const target = accessibleOwnedTab(scope.userId, req.params.id, true);
       if (!target) return reply.code(404).send({ error: '找不到标签页' });
       const page = await platformApi(app, scope.userId, 'GET', `/api/sessions/${encodeURIComponent(target.id)}/conversation?limit=4`);
-      const messages = Array.isArray(page.messages) ? page.messages.filter((item: { role: unknown; text: string; presentation?: string }) =>
+      const execution = await sessionExecutionState(target, page.runtime);
+      const current = accessibleOwnedTab(scope.userId, req.params.id, true);
+      if (!current || !sameTabBinding(current, target)) return reply.code(404).send({ error: '标签页已切换或不可访问' });
+      const messages = Array.isArray(page.messages) ? (page.messages as ConversationMessage[]).filter(item =>
         (item.role === 'user' || item.role === 'assistant') && typeof item.text === 'string' && !item.presentation && !automaticConversationContext(item.text))
-        .map((item: { role: string; text: string }) => ({ role: item.role, text: item.text.slice(0, 2400) })) : [];
-      return { tab_id: target.id, parent_tab_id: target.parent_session_id ?? null, state: getTracker(target.id)?.state.processState || target.status, messages };
+        .map(item => ({ role: item.role, text: item.text.slice(0, 2400), timestamp: item.timestamp, ...(item.phase ? {phase: item.phase} : {}) })) : [];
+      return { tab_id: current.id, parent_tab_id: current.parent_session_id ?? null, session_status: current.status,
+        ...(current.status === target.status ? execution : unknownSessionExecutionState), messages };
     });
 
     scoped.get<{ Params: { id: string } }>('/tabs/:id/controls', async (req, reply) => {
@@ -1182,7 +1211,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
           const deferred = { ...result, code: 'child_close_not_ready', reason: '子标签有后续工作、状态未确认或验收结果已变化，请核对后再关闭' };
           if (!reviewed()) return deferred;
           if (['running', 'detached'].includes(target.status)) {
-            const idle = await readAgentRuntime(target).then(async runtime => runtime.state === 'idle'
+            const idle = await readAgentRuntime(target,true).then(async runtime => runtime.state === 'idle'
               && !runtime.compaction && !runtime.pending_question_count && !runtime.pending_questions?.length && !runtime.queued_answer_count
               && !await agentForSession(target).input.hasQueuedFollowUp?.(sessionAgentContext(target))).catch(() => false);
             if (!idle || !reviewed()) return deferred;

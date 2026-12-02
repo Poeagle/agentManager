@@ -3,6 +3,7 @@ import {appendFileSync,mkdtempSync,rmSync,writeFileSync} from 'fs';
 import {join} from 'path';
 import {tmpdir} from 'os';
 import * as manager from '../src/services/session-manager.js';
+import {getOrCreateTracker,removeTracker} from '../src/services/session-state.js';
 import {readClaudeControls,readClaudeRuntime,readClaudeTelemetry,validateClaudeControls,applyClaudeControls,compactClaudeConversation,confirmedClaudeControls} from '../src/services/agents/claude/controls.js';
 import {ensureClaudeRuntime,releaseClaudeRuntime} from '../src/services/agents/claude/sdk-runtime.js';
 import {readConversation} from '../src/services/conversation-reader.js';
@@ -40,6 +41,21 @@ describe('Claude feature implementation without starting a CLI',()=>{
   appendFileSync(path,compact.slice(30));expect((await readClaudeRuntime(context)).compaction).toMatchObject({id:'compact-fixture',status:'completed',completed_at:timestamp});
   const projected=await readConversation({...context.session,project_path:context.projectPath,claude_session_id:native,cli_type:'claude'},{limit:10});
   expect(projected.messages.find(message=>message.presentation==='compaction_summary')).toMatchObject({role:'assistant',phase:'commentary'});
+ });
+ it('verifies an open Claude CLI turn and reports a live terminal prompt',async()=>{
+  const live=vi.spyOn(manager,'getLiveWorkAgent').mockResolvedValue(null);
+  writeFileSync(join(paths.directory,`${native}.jsonl`),record({
+    type:'user',timestamp:'2026-11-04T01:00:00Z',message:{content:'Inspect the fixture'},
+  }));
+  const verified={...context,verifyProcess:true};
+  expect((await readClaudeRuntime(verified)).state).toBe('unknown');
+  live.mockResolvedValue('claude');
+  expect((await readClaudeRuntime(verified)).state).toBe('running');
+  const tracker=getOrCreateTracker(context.session.id!);
+  try {
+    vi.spyOn(tracker,'state','get').mockReturnValue({...tracker.state,processState:'waiting_for_input'});
+    expect((await readClaudeRuntime(verified)).state).toBe('waiting_for_input');
+  } finally {removeTracker(context.session.id!);}
  });
  it('accumulates provider-reported Claude usage while retaining the latest request for context occupancy',async()=>{
   const path=join(paths.directory,`${native}.jsonl`);

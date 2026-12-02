@@ -1,6 +1,7 @@
 import {createHash} from 'crypto';
 import type {ConversationMessage} from '../conversation-reader.js';
 import type {ModelMessage} from './model.js';
+import type {AgentRuntime} from '../agents/types.js';
 
 export function progressExcerpt(text: string, limit: number): string {
   if (limit <= 0) return '';
@@ -53,8 +54,6 @@ export function hasProgressObservation(history: ModelMessage[], sessionId: strin
   return false;
 }
 
-export function conversationProcessState(page: any, fallback = 'unknown'): string {
-  const native = page.runtime?.state;
-  if (native && native !== 'unknown') return native === 'running' ? 'busy' : native;
-  return page.interaction?.processState || fallback;
+export function legacyProcessState(state: AgentRuntime['state']): string {
+  return state === 'running' ? 'busy' : state;
 }

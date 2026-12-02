@@ -14,7 +14,7 @@ description: On-demand reference for AgentManager MCP tools. Find fallback comma
 | 用户要做的事 | 直接使用 |
 |---|---|
 | 委派、复用或新建子 Agent | [派工与验收](references/collaboration.md#派工与验收)。先用 `list-tabs --children --include-ended` 核查直属子标签，再用 `send-message` 或 `create-tab`。 |
-| 汇总项目进展 | `agents` 调用 `list`，传 `project_name` 或 `project_id` 及 `include_latest:true`。仅对缺证据的目标按 `tab_id` 调 `read`。 |
+| 汇总项目进展 | `agents` 调用 `list`，传 `project_name` 或 `project_id` 及 `include_latest:true`。用 `state` 判断当前执行，`unknown` 表示无法确认。仅对缺证据的目标按 `tab_id` 调 `read`。 |
 | 回查当前标签页以往的对话 | `history` 先 `search` 再按 `message_id` 调 `read`。备用命令见 [`read-tab-memory`](references/memory.md)。 |
 | 查看当前项目有哪些记忆 | `memory {"action":"search","scope":"project"}`。查具体主题才传 `query`。[共享知识](references/knowledge.md) |
 | 使用相关记忆或比较使用次数 | 按启动标题调用 `memory.search`，再用结果的 `item_id` 调用 `memory.read`。记忆及 Skill 的 Agent 读取次数见 `agent_read_count`。[共享知识](references/knowledge.md) |

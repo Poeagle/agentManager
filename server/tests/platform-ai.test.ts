@@ -21,6 +21,7 @@ import { newObservationText, PlatformAiWorker, validateAssessment } from '../src
 import { captureScheduledBaseline, reconcileScheduledObservations } from '../src/services/platform-ai/scheduled-observation.js';
 import { createTestDatabase } from './helpers/database.js';
 import * as agents from '../src/services/platform-ai/agents.js';
+import { getAgent } from '../src/services/agents/index.js';
 import { broadcastEphemeral } from '../src/services/event-store.js';
 import { executePlatformTool } from '../src/services/platform-ai/tools.js';
 import { saveProjectNotification } from '../src/services/platform-ai/project-notifications.js';
@@ -517,6 +518,21 @@ describe('platform AI configuration and access boundaries', () => {
     const listed = await app.inject({url:'/api/sessions?project_id=p',headers:{cookie}});
     expect(listed.json().sessions[0].display_name).toBe('设计');
   });
+  it('uses native execution when legacy channel tools request a status-only overview', async () => {
+    seedSession('status-tab');
+    const nativeId = '019ff001-8888-7888-8888-888888888888';
+    getDb().prepare("UPDATE sessions SET native_session_id=? WHERE id='status-tab'").run(nativeId);
+    const read = vi.spyOn(getAgent('codex').runtime, 'read').mockResolvedValue({
+      source:'fixture', session_id:nativeId, state:'idle', last_activity_at:null,
+      observed_at:'2026-12-02T13:00:00.000Z', reason:'',
+    });
+    const received = inbound();
+    const result = await executePlatformTool(app, getConversation(received.conversation_id)!, 'list_project_tabs',
+      JSON.stringify({project_id:'p',include_latest:false}), 'list');
+    expect(result.tabs).toEqual([expect.objectContaining({session_id:'status-tab',status:'running',process_state:'idle'})]);
+    expect(result.tabs[0]).not.toHaveProperty('latest_agent_message');
+    expect(read).toHaveBeenCalledOnce();
+  });
   it('does not expose another users tab contents through the read-only progress tools', async () => {
     configure(); seedSession('private-tab');
     getDb().prepare("UPDATE sessions SET created_by_user_id=? WHERE id='private-tab'").run(other);
@@ -543,7 +559,7 @@ describe('platform AI configuration and access boundaries', () => {
   it('publishes the shared capability directory and keeps credential routes out of generic calls', async () => {
     const result = await app.inject({url:'/api/platform-ai/tools',headers:{cookie}});
     const { tools, endpoints, catalog_version } = result.json();
-    expect(catalog_version).toBe('3.97.0');
+    expect(catalog_version).toBe('3.98.0');
     expect(tools.map((tool: any) => tool.function.name)).toContain('platform_api');
     expect(tools.map((tool: any) => tool.function.name)).not.toContain('platform_request');
     expect(endpoints).toEqual(expect.arrayContaining([expect.objectContaining({ endpoint_id: 'GET /api/projects', invoke: true })]));

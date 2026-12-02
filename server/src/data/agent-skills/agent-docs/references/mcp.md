@@ -6,7 +6,7 @@
 
 | Tool | First call | Next call |
 |---|---|---|
-| `agents` | `{"action":"list","project_name":"dolphindb_manager","include_latest":true}` gets a project overview in one call. | Use `read` only for tabs that need additional evidence. |
+| `agents` | `{"action":"list","project_name":"dolphindb_manager","include_latest":true}` gets a project overview in one call. | Report current execution from `state` and tab lifecycle from `session_status`. Use `read` for tabs that need additional evidence. |
 | `memory` | `{"action":"search","scope":"project"}` lists recent project memories. | `read` with the returned `scope` and `id` as `item_id`. |
 | `skill` | `{"action":"list"}` lists available Skills. | `read` with the returned `source` and `id` as `skill_id`, plus `"file":"SKILL.md"`. |
 | `platform_api` | Known endpoint: `{"action":"call","endpoint_id":"GET /api/settings"}`. Otherwise `search` with `query_text`. | `describe` with one result ID. For file or socket transport follow the returned protocol. |

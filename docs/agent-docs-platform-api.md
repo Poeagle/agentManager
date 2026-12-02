@@ -27,6 +27,8 @@ MCP 按 Agent 需要完成的任务开放操作，例如查标签进展或读项
 
 标签页协作和近期进展、项目与平台记忆、Skill 目录与文件、当前标签页归档已有 MCP 工具。账号配置、权限变更、浏览器布局、文件和终端等网页能力可按目录使用同一用户身份调用。首次初始化、登录和退出浏览器沿用原交互。运行时上报和后台签名回调标为内部入口。
 
+`agents.list` 和 `agents.read` 用 `state` 表示当前执行状态，用 `session_status` 表示会话生命周期。原生状态优先，其次是活动终端的追踪状态。缺少执行证据时返回 `unknown`。在网页 API 中，`GET /api/sessions?view=full` 提供 `agent_runtime.state`，`GET /api/sessions/:id/conversation` 提供 `runtime.state`。两者用同一规则验证原生执行进程。
+
 查看原生子 Agent 状态使用 `GET /api/sessions/:id/native-children`，通过「查看 Codex 原生子 Agent」查找。使用父标签页 ID，可传 `child_id` 查看已验证的后代回复。接口需要 `agent_api` 读取权限和父标签页所属项目、环境的访问权限。原生子线程由宿主分配，不能作为平台协作接口的目标标签页。
 
 关闭标签页或删除其会话记录前，服务端检查是否仍有启用中的定时任务以该标签页为目标。Dashboard 会提示先停用任务。标签页协作接口返回 `scheduled_tasks_enabled`，停用任务后可用新的请求 ID 重试。只停止进程的调用仍可用于保留标签页的场景。

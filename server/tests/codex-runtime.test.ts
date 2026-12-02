@@ -1,3 +1,4 @@
+import { agentRoutes } from '../src/routes/agent.js';
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
 import {appendFileSync,mkdirSync,mkdtempSync,rmSync,writeFileSync,utimesSync} from 'fs';
 import {tmpdir} from 'os';
@@ -145,7 +146,7 @@ describe('Codex native execution status',()=>{
     expect(await readCodexRuntime('019ff001-2222-7222-8222-222222222222')).toMatchObject({state:'unknown',last_activity_at:null});
     expect(await readCodexRuntime(null)).toMatchObject({state:'unknown',last_activity_at:null});
   });
-  it('returns only authorized native timestamps in the session list despite newer terminal output',async()=>{
+  it('agrees on verified native state in the session list and conversation detail',async()=>{
     const database=createTestDatabase(); const app=Fastify();
     try {
       const user=createUser({username:'native-owner',password:'password1',role:'admin'});
@@ -155,12 +156,16 @@ describe('Codex native execution status',()=>{
       getDb().prepare("INSERT INTO pty_output(session_id,seq,data,created_at) VALUES ('native-s',1,'screen repaint','2099-01-01 00:00:00')").run();
       writeFileSync(file,event('task_started',1));vi.spyOn(manager,'getLiveWorkAgent').mockResolvedValue('codex');
       app.addHook('onRequest',authHook); await app.register(sessionRoutes,{prefix:'/api'});
+      await app.register(agentRoutes,{prefix:'/api'});
       const first=await app.inject({url:'/api/sessions',headers:{cookie}});
       expect(first.json().sessions[0]).toMatchObject({last_activity_at:'2026-10-29T10:00:01.000Z',agent_runtime:{source:'codex_rollout',state:'running'}});
       const second=await app.inject({url:'/api/sessions',headers:{cookie}});
       expect(second.json().sessions[0].last_activity_at).toBe(first.json().sessions[0].last_activity_at);
+      const details = () => app.inject({url:'/api/sessions/native-s/conversation',headers:{cookie}});
+      expect((await details()).json().runtime.state).toBe('running');
       vi.mocked(manager.getLiveWorkAgent).mockResolvedValue(null);
       expect((await app.inject({url:'/api/sessions',headers:{cookie}})).json().sessions[0].agent_runtime.state).toBe('unknown');
+      expect((await details()).json().runtime.state).toBe('unknown');
       const other=createUser({username:'native-other',password:'password1'});
       expect((await app.inject({url:'/api/sessions',headers:{cookie:`agentmanager_session=${createSession(other.id)}`}})).json().sessions).toEqual([]);
     } finally {await app.close();database.cleanup();}

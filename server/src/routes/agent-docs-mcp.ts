@@ -251,7 +251,7 @@ function agentCapabilityRegistry(call: TabApi) {
     tools.set(name, { ...config, invoke: input => invoke(input as z.output<Schema>) });
   };
   register('agents', {
-    description: 'Find, read and message authorized OctoAlly tabs. For a project overview use list with project_name or project_id and include_latest=true. Use read for a specific tab needing details. For a WeCom follow-up that may refer to a previous notice, use channel_notices. For uncertain writes, check operation with the original request_id.',
+    description: 'Find, read and message authorized OctoAlly tabs. Use state to report current Agent execution; session_status is its saved lifecycle. Treat unknown as unconfirmed. For a project overview use list with project_name or project_id and include_latest=true. Use read for a specific tab needing details. For a WeCom follow-up that may refer to a previous notice, use channel_notices. For uncertain writes, check operation with the original request_id.',
     inputSchema: agents,
     annotations: { openWorldHint: false },
   }, input => agentsAction(call, input));

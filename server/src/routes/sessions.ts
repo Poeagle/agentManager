@@ -369,7 +369,7 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
     const ids=req.body?.question_ids;
     if(!Array.isArray(ids)||!ids.length||ids.length>500||ids.some(id=>typeof id!=='string'||id.length>2048)||req.body.ignored!==undefined&&typeof req.body.ignored!=='boolean')return reply.code(400).send({error:'问题标识无效'});
     if(!agentForSession(session).descriptor.capabilities.questions||!nativeConversationId(session))return reply.code(400).send({error:'当前 Agent 不支持问题提醒'});
-    const runtime=await readAgentRuntime(session);
+    const runtime=await readAgentRuntime(session,true);
     const available=new Set(runtime.pending_questions?.flatMap(group=>group.questions.flatMap(q=>q.id?[q.id]:[])));
     if(ids.some(id=>!available.has(id)))return reply.code(409).send({error:'问题状态已更新，请刷新后重试'});
     const ignored=setIgnoredQuestions(req.user!.id,nativeConversationId(session)!,ids,req.body.ignored!==false);

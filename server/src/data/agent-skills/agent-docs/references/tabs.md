@@ -4,7 +4,7 @@
 
 ## 查找现有标签页
 
-`GET /tabs` 对应 `list-tabs`。结果包含 `tabs`，每个条目提供 `tab_id`、`name`、`agent_id`、`state`、`can_receive`、`can_queue_follow_up`、`can_delete` 和 `parent_tab_id`。默认查找活跃标签页。用 `--children` 只查当前标签页创建的直属子标签，可与 `--include-ended` 一起使用。用 `--include-ended` 同时查找已经结束的标签页，适合按名称定位要清理的历史会话。直接由用户创建的标签页其父级为空。子标签页的 `parent_tab_id` 指向创建者，关闭父级后这个 ID 仍保留。结果中的 `next_cursor` 非空时，按需读取下一页。
+`GET /tabs` 对应 `list-tabs`。结果包含 `tabs`，每个条目提供 `tab_id`、`name`、`agent_id`、`can_receive`、`can_queue_follow_up`、`can_delete` 和 `parent_tab_id`。默认查找活跃标签页。用 `--children` 只查当前标签页创建的直属子标签，可与 `--include-ended` 一起使用。用 `--include-ended` 同时查找已经结束的标签页，适合按名称定位要清理的历史会话。直接由用户创建的标签页其父级为空。子标签页的 `parent_tab_id` 指向创建者，关闭父级后这个 ID 仍保留。结果中的 `next_cursor` 非空时，按需读取下一页。
 
 ```sh
 python3 scripts/platform_api.py list-tabs
@@ -14,7 +14,16 @@ python3 scripts/platform_api.py list-tabs --include-ended
 python3 scripts/platform_api.py list-tabs --project-name dolphindb_manager --include-latest
 ```
 
-查询项目概览时，先按项目名或 ID 调用 `agents.list` 并设置 `include_latest:true`。同一页包含运行状态、最近用户输入、当前进展和近期结论节选，每个字段为空时表示当前窗口没有相应证据。精确同名项目有多个时用返回的项目 ID。只有某项需要更多证据时才读取单标签详情。多个独立查询放入 `platform_api.batch`。
+查询项目概览时，按项目名或 ID 调用 `agents.list`。设置 `include_latest:true` 会附带最近用户输入、本轮 Agent 消息和最近一次结论。结合消息的 `phase` 和 `timestamp` 判断进展，较早的结论可能属于前一轮。精确同名项目有多个时用返回的项目 ID。需要补充证据时读取单标签详情。多个独立查询放入 `platform_api.batch`。
+
+| 字段 | 含义 |
+| --- | --- |
+| `state` | 当前执行状态。常用值为 `running`、`idle`、`waiting_for_input` 和 `unknown`，也可为 `ready`、`failed` 或 `interrupted`。 |
+| `session_status` | 会话生命周期，如 `running`、`released` 或 `cancelled`。 |
+| `state_source` | 读取到原生状态时为 `agent_runtime`，使用活动终端时为 `terminal`，无法确认时为 `unavailable`。 |
+| `state_observed_at` | 状态观测时间，以 ISO 格式返回。没有观测结果时为 `null`。 |
+
+统计当前执行中的标签用 `state=running`。空闲标签仍可能有待完成的项目事项，需根据任务记录核对。
 
 按名称和当前任务确认目标。名称重复时，结合 Agent 类型、状态和用户指定的角色确认，仍有歧义时向用户说明可选项。提交消息前使用条目里的 `tab_id`。
 
@@ -28,11 +37,11 @@ python3 scripts/platform_api.py list-tabs --project-name dolphindb_manager --inc
 - **关闭。** 已验收、无后续工作且具备权限时，用默认的 `delete-tab` 关闭并保留历史。
 - **保留。** 仍需待命、承担其他职责，或状态有待核实的标签继续保留。在本次派工或创建 JSON 的 `retain_child_tab_ids` 中填写已核查且需保留的 ID。
 
-创建标签或通过 `intent: "task"` 直接派工前，服务端会重查。若还有候选未处理，返回 HTTP 409，`code: "child_cleanup_required"`、`state: "not_started"` 和 `cleanup_candidates`。本次尚未创建标签、投递消息或登记批次任务。按响应逐个核对，处理完可使用原 `request_id` 重新提交。若 `more_cleanup_candidates` 为真，按原列表分页继续核查。同批已分配的标签留到本批收尾时处理。
+创建标签或通过 `intent: "task"` 直接派工前，服务端会重查。若还有候选未处理，返回 HTTP 409，`code: "child_cleanup_required"`、`state: "not_started"` 和 `cleanup_candidates`。本次尚未创建标签、投递消息或登记批次任务。候选项包含与列表一致的 `state` 和 `session_status`。按响应逐个核对，处理完可使用原 `request_id` 重新提交。若 `more_cleanup_candidates` 为真，按原列表分页继续核查。同批已分配的标签留到本批收尾时处理。
 
 ## 读取进展
 
-用 `agents` 的 `read` 读取状态和少量近期用户与 Agent 消息。目标可以是当前用户在有权访问的项目里创建或获直授只读权限的标签页。从 `list` 取得 `tab_id`，已知 ID 时直接读取。直授写入和删除还分别受项目级别约束。返回的节选用于了解当前工作，任务的验收结论仍由执行方回传。MCP 不可用时，对应接口为 `GET /tabs/{tab_id}`。
+用 `agents` 的 `read` 读取同一组状态字段和少量近期用户与 Agent 消息。消息包括时间和已有的阶段，`commentary` 表示进展，`final` 表示该轮答复。目标可以是当前用户在有权访问的项目里创建或获直授只读权限的标签页。从 `list` 取得 `tab_id`，已知 ID 时直接读取。直授写入和删除还分别受项目级别约束。返回的节选用于了解当前工作，任务的验收结论仍由执行方回传。MCP 不可用时，对应接口为 `GET /tabs/{tab_id}`。
 
 ```sh
 python3 scripts/platform_api.py read-tab -- "$target_tab_id"

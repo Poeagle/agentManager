@@ -44,6 +44,7 @@ import * as history from '../src/services/conversation-reader.js';
 import { SEND_GUARD_KEY } from '../src/services/send-guard-policy.js';
 import { parseBriefContext } from '../src/shared/conversation-brief.js';
 import * as manager from '../src/services/session-manager.js';
+import { getOrCreateTracker, removeTracker } from '../src/services/session-state.js';
 import * as scheduler from '../src/services/scheduled-task-runner.js';
 import { setRoleGrants, setUserRoles } from '../src/services/rbac.js';
 import { createTestDatabase } from './helpers/database.js';
@@ -1170,6 +1171,47 @@ print('verified')
   expect(result.stdout.trim()).toBe('verified');
 });
 
+it('reports native tab execution and lifecycle consistently even without excerpts', async () => {
+  const sampleAt = '2026-12-02T13:03:00.000Z';
+  const readClaude = vi.spyOn(getAgent('claude').runtime, 'read').mockImplementation(async context => {
+    if (context.session.id === 'test') throw new Error('native status temporarily unavailable');
+    return {state:'idle', source:'fixture', session_id:context.nativeId, observed_at:sampleAt, last_activity_at:null, reason:''};
+  });
+  const readCodex = vi.spyOn(getAgent('codex').runtime, 'read').mockResolvedValue({
+    state:'waiting_for_input', source:'fixture', session_id:native, observed_at:sampleAt, last_activity_at:null, reason:'',
+  });
+  const headers = header('dev-one');
+  const states = [
+    {tab_id:'dev-one', state:'idle', session_status:'running', state_source:'agent_runtime', state_observed_at:sampleAt},
+    {tab_id:'dev-two', state:'waiting_for_input', session_status:'running', state_source:'agent_runtime', state_observed_at:sampleAt},
+    {tab_id:'test', state:'unknown', session_status:'running', state_source:'unavailable', state_observed_at:null},
+  ];
+  const list = await app.inject({url:base + '/tabs?project_id=p',headers});
+  expect(list.json().tabs).toMatchObject(states);
+  expect((await app.inject({url:base + '/tabs?project_id=p&include_latest=true',headers})).json().tabs).toMatchObject(states);
+  for (const expected of states) {
+    expect((await app.inject({url:base + '/tabs/' + expected.tab_id,headers})).json()).toMatchObject(expected);
+  }
+  expect(readClaude).toHaveBeenCalledWith(expect.objectContaining({verifyProcess:true}));
+  expect(readCodex).toHaveBeenCalledWith(expect.objectContaining({verifyProcess:true}));
+  expect((await app.inject({url:base + '/tabs/different-owner',headers})).statusCode).toBe(404);
+});
+
+it('requires a live terminal Agent before using a busy terminal tracker as execution evidence', async () => {
+  vi.spyOn(getAgent('codex').runtime, 'read').mockResolvedValue({
+    state:'unknown', source:'fixture', session_id:native, observed_at:'', last_activity_at:null, reason:'',
+  });
+  const process = vi.spyOn(manager, 'getLiveWorkAgent').mockResolvedValue(null);
+  const tracker = getOrCreateTracker('dev-two');
+  vi.spyOn(tracker, 'state', 'get').mockReturnValue({...tracker.state, processState:'busy'});
+  const read = () => app.inject({url:base + '/tabs/dev-two',headers:header('dev-one')});
+  try {
+    expect((await read()).json()).toMatchObject({state:'unknown',state_source:'unavailable',session_status:'running'});
+    process.mockResolvedValue('codex');
+    expect((await read()).json()).toMatchObject({state:'running',state_source:'terminal',state_observed_at:expect.any(String)});
+  } finally {removeTracker('dev-two');}
+});
+
 it('returns bounded recent progress for the authorized tabs of a named project in one list call', async () => {
   const read = vi.spyOn(history, 'readConversation').mockImplementation(async session => ({
     messages: session.id === 'test' ? [] : [
@@ -1232,12 +1274,15 @@ it.each(['claude', 'codex'])('reads %s tab progress across entitled projects and
   grant('q', true);
   tab('read-source', member);
   tab('read-target', member, 'q', agent);
+  const runtime = {source:'fixture', session_id:native, state:'idle' as const,
+    observed_at:'2026-12-02T13:10:00.000Z', last_activity_at:null, reason:''};
+  const nativeRead = vi.spyOn(getAgent(agent).runtime, 'read').mockResolvedValue(runtime);
   const readConversation = vi.spyOn(history, 'readConversation').mockResolvedValue({
     available: true, generation: 'fixture', has_more: false, reset: false, statistics: [], metadata: null, cache_drops: [],
     messages: [
       { id: 'question', role: 'user', text: '检查项目 UI 的进展', timestamp: null },
       { id: 'private-context', role: 'user', text: '<octoally_platform_skills>\ninternal\n</octoally_platform_skills>', timestamp: null },
-      { id: 'progress', role: 'assistant', text: '正在验证列表和详情', timestamp: null },
+      { id: 'progress', role: 'assistant', phase:'commentary', text: '正在验证列表和详情', timestamp: '2026-12-02T13:06:00.000Z' },
     ],
   });
   const clients = mcpClients(await app.listen({ host: '127.0.0.1', port: 0 }));
@@ -1247,16 +1292,21 @@ it.each(['claude', 'codex'])('reads %s tab progress across entitled projects and
       client.callTool({ name: 'agents', arguments: { action, ...args } });
     const list = await call('list', { project_id: 'q' });
     const tabs = list.structuredContent?.tabs as { tab_id: string }[];
-    expect(tabs).toEqual([expect.objectContaining({ tab_id: 'read-target', agent_id: agent })]);
+    expect(tabs).toEqual([expect.objectContaining({ tab_id: 'read-target', agent_id: agent, state: 'idle', session_status:'running' })]);
     expect(await call('read', { tab_id: tabs[0].tab_id })).toMatchObject({ structuredContent: {
-      tab_id: 'read-target', state: 'running', messages: [
-        { role: 'user', text: '检查项目 UI 的进展' }, { role: 'assistant', text: '正在验证列表和详情' },
+      tab_id: 'read-target', state: 'idle', state_source:'agent_runtime', session_status:'running', messages: [
+        { role: 'user', text: '检查项目 UI 的进展', timestamp:null },
+        { role: 'assistant', text: '正在验证列表和详情', phase:'commentary', timestamp:'2026-12-02T13:06:00.000Z' },
       ],
     } });
     expect(await call('read', { tab_id: 'different-project' })).toMatchObject({ isError: true, structuredContent: { status_code: 404 } });
-    grant('q', false);
+    nativeRead.mockImplementationOnce(async () => {
+      grant('q', false);
+      return runtime;
+    });
     expect(await call('read', { tab_id: 'read-target' })).toMatchObject({ isError: true, structuredContent: { status_code: 404 } });
-    expect(readConversation).toHaveBeenCalledTimes(1);
+    expect((await call('list', {project_id:'q'})).structuredContent?.tabs).toEqual([]);
+    expect(readConversation).toHaveBeenCalledTimes(2);
   } finally { await clients.close(); }
 });
 
@@ -1540,6 +1590,10 @@ it.each([['dev-one', 'claude'], ['dev-two', 'codex']])('reviews completed childr
   const child = 'test';
   const otherTarget = parent === 'dev-one' ? 'dev-two' : 'dev-one';
   getDb().prepare('UPDATE sessions SET parent_session_id=? WHERE id=?').run(parent, child);
+  vi.spyOn(getAgent('claude').runtime, 'read').mockResolvedValue({
+    state:'idle', source:'fixture', session_id:native, observed_at:'2026-12-02T13:12:00.000Z',
+    last_activity_at:null, reason:'',
+  });
   const claude = vi.spyOn(getAgent('claude').input, 'submit').mockResolvedValue(true);
   const codex = vi.spyOn(getAgent('codex').input, 'submit').mockResolvedValue(true);
   const spawn = vi.spyOn(manager, 'spawnSession').mockImplementation(async id => {
@@ -1558,7 +1612,7 @@ it.each([['dev-one', 'claude'], ['dev-two', 'codex']])('reviews completed childr
   const review = { task_message_id: taskId, result_message_id: returned.result.results[0].message_id };
 
   const children = (await app.inject({ url: base + '/tabs?children=true', headers: header(parent) })).json();
-  expect(children.tabs).toContainEqual(expect.objectContaining({ tab_id: child, cleanup_review: review }));
+  expect(children.tabs).toContainEqual(expect.objectContaining({ tab_id: child, state:'idle', session_status:'running', cleanup_review: review }));
   expect((await post(parent, '/messages', assign)).json()).toEqual(sent);
   const { batch_id: batchId } = (await post(parent, '/batches', { request_id: 'second-batch' })).json().result;
   const task = { request_id: 'second-task', target_tab_ids: [otherTarget], batch_id: batchId, text: '核对回归', intent: 'task' };
@@ -1568,7 +1622,7 @@ it.each([['dev-one', 'claude'], ['dev-two', 'codex']])('reviews completed childr
     expect(blocked.statusCode).toBe(409);
     expect(blocked.json()).toMatchObject({
       code: 'child_cleanup_required', state: 'not_started',
-      cleanup_candidates: [{ tab_id: child, cleanup_review: review }],
+      cleanup_candidates: [{ tab_id: child, state:'idle', session_status:'running', cleanup_review: review }],
     });
     expect((await app.inject({ url: base + '/operations/' + payload.request_id, headers: header(parent) })).statusCode).toBe(404);
   }

@@ -126,7 +126,7 @@ export function validateExecuteRequest(value: unknown): { ok: true; request: Val
 export function getAgentApiContract() {
   return {
     name: 'AgentManager Agent API',
-    version:'3.97.0',
+    version:'3.98.0',
     updatedAt:'2026-12-02',
     scope: 'Supported external automation API for authentication, project discovery and management, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted AgentManager projects, sessions, scheduled tasks, and configured prompt enhancement. This response is the single source of truth used by the dashboard guide and its copyable prompt.',
@@ -259,9 +259,9 @@ export function getAgentApiContract() {
         method: 'GET',
         path: '/api/sessions',
         keywords: ['列出会话', '会话列表', '查找运行中的会话'],
-        description: 'List sessions visible to the authenticated user. Optional ?status=running filter. Session records with a dashboard deletion request may include record_deletion: pending or failed. When known and visible to the caller, agent_account_label is the configured name of the bound Agent account or provider. stop_reason=memory_pressure identifies a session paused by automatic memory cleanup.',
+        description: 'List visible sessions. status filters persisted lifecycle, and the default full view includes agent_runtime.state when available. Use that field for current Agent execution. Session records with a dashboard deletion request may include record_deletion: pending or failed. When known and visible to the caller, agent_account_label is the configured name of the bound Agent account or provider. stop_reason=memory_pressure identifies a session paused by automatic memory cleanup.',
         request: {
-          status: { type: 'string', required: false, description: 'Filter by session status.' },
+          status: { type: 'string', required: false, description: 'Filter by persisted session lifecycle status.' },
           project_id: { type: 'string', required: false, description: 'Filter by project.' },
           session_id: { type: 'string', required: false, description: 'Read at most one accessible session, including a directly shared tab. Intersects with status and project_id, and ignores the default recent-history limit.' },
           view: { type: 'summary | full', required: false, default: 'full', description: 'Summary returns identity, stored status, and task metadata without reading native runtime or conversation previews.' },
@@ -742,10 +742,10 @@ export function getAgentApiContract() {
           task:{type:'object',required:false,description:'Create requires name, prompt, schedule_kind, schedule_value and timezone. Update supplies changed scheduled-task fields.'}},
         response:{request_id:'Use the same ID for retries and operation lookup',state:'pending or settled',result:'Save or run receipt, including queued, skipped, failed, stopped or unknown status when applicable.'},
         errors:{400:'Invalid request or tab target',403:'Tab is read-only',404:'Unknown or inaccessible task or project',409:'Request ID reused with different arguments'}},
-      {category:'Agent Docs',method:'GET',path:'/api/agent-docs/tabs',keywords:['列出协作标签页', '查找直属子标签', '查找子 Agent', '跨项目查找标签页', '项目概览', '汇总项目标签状态与近期结果'],
-        description:'List owned or directly shared Agent tabs in accessible projects. Set include_latest=true and project_name or project_id for a project overview with bounded recent progress in one request. Use children=true for direct children with cleanup_review evidence.',
+      {category:'Agent Docs',method:'GET',path:'/api/agent-docs/tabs',keywords:['列出协作标签页', '查找直属子标签', '查找子 Agent', '跨项目查找标签页', '项目概览', '汇总项目标签状态与近期结果', '哪些标签正在执行', 'Agent live execution state'],
+        description:'List owned or directly shared Agent tabs in accessible projects, with verified execution state for each tab. Set include_latest=true and project_name or project_id for a project overview with bounded recent progress in one request. Use children=true for direct children with cleanup_review evidence.',
         request:{project_id:{type:'string',required:false},project_name:{type:'string',required:false,description:'Exact accessible project name, alternative to project_id'},include_latest:{type:'boolean',required:false,default:false},include_ended:{type:'boolean',required:false,default:false},children:{type:'boolean',required:false,default:false},cursor:{type:'string',required:false}},
-        response:{tabs:'Tab identity, state and permissions. include_latest adds availability and recent user, agent and earlier final excerpts.',next_cursor:'Next page cursor or null'},
+        response:{tabs:'Tab identity, execution state, state_source, state_observed_at, session_status (lifecycle) and permissions. state=unknown means execution could not be confirmed. include_latest adds availability and recent user, agent and earlier final excerpts.',next_cursor:'Next page cursor or null'},
         errors:{400:'Invalid filter',404:'Named project is inaccessible',409:'Accessible project name is ambiguous'}},
       {category:'Agent Docs',method:'GET',path:'/api/agent-docs/channel-notices',keywords:['企微追问', '查询近期已送达通知'],
         description:'Use agents.channel_notices only when a WeCom follow-up may refer to a delivered notification. The source tab and current inbound message must match the same authorized chat and native thread.',
@@ -756,7 +756,8 @@ export function getAgentApiContract() {
         request:{message_id:{type:'string',required:true},route_id:{type:'string',required:true}},
         response:{content:'Continuation result for the original project tab'}},
       {category:'Agent Docs',method:'GET',path:'/api/agent-docs/tabs/:id',keywords:['查看子标签进展', '标签页状态', '查看 Agent 进度', '查看其他项目标签页在做什么', '跨项目读取标签页进展'],
-        description:'Read parent_tab_id, state and up to four recent public conversation entries for an owned or directly shared tab in an accessible project. Use the tab_id from the tabs list. Project, tab and Agent environment access are checked when reading.',
+        description:'Read parent_tab_id, execution state and up to four recent public conversation entries for an owned or directly shared tab in an accessible project. Use the tab_id from the tabs list. Project, tab and Agent environment access are checked when reading.',
+        response:{state:'Observed execution state or unknown',state_source:'agent_runtime | terminal | unavailable',state_observed_at:'ISO timestamp or null',session_status:'Persisted session lifecycle',messages:'Recent public entries with role, text, timestamp and phase when available'},
         errors:{404:'The tab is missing or outside the current user’s access.'}},
       {category:'Agent Docs',method:'GET',path:'/api/agent-docs/tabs/:id/controls',description:'Read the current execution, pending selection, supported fields and model choices for the authorized target tab’s current binding. can_update reflects ownership, write access and editable controls.'},
       {category:'Agent Docs',method:'POST',path:'/api/agent-docs/tabs/:id/controls',keywords:['调整直属子标签推理强度', '切换子标签模型', '修改推理强度 Fast', '修改当前标签页模型', '修改自己标签页模型'],description:'Update an authorized tab with effective write access in place using its bound account or Provider engine catalog. The current model request continues. Result status is applied, saved for recovery, submitted pending confirmation, unsupported, rejected or unknown.',
@@ -1735,7 +1736,10 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
     const page=await readConversation({...session,cli_type:session.cli_type||'claude',codex_session_id:session.codex_session_id,claude_session_id:session.claude_session_id,project_path:workspace},
       {after:req.query.after,before:req.query.before,limit:Number(req.query.limit)||40,includeContext:req.query.include_context==='true'});
     const state=getTracker(id)?.state;
-    const runtime=personalQuestionRuntime(await readAgentRuntime(session),req.user!.id);
+    const nativeId=nativeConversationId(session);
+    const observed=await readAgentRuntime(session,true).catch(() => null);
+    const runtime=personalQuestionRuntime(observed ?? {source:'unavailable',session_id:nativeId,state:'unknown',
+      last_activity_at:null,observed_at:new Date().toISOString(),reason:'原生执行状态暂不可用'},req.user!.id);
     const knowledgeContext = agentForSession(session).launch.platformSkillDiscovery === 'directories'
       ? managedKnowledgeContext(id,nativeConversationId(session)) : undefined;
     return reply.header('Cache-Control','private, no-store').send({...page,...presentAgentSession(session),messages:presentConversationMessages(id,nativeConversationId(session),page.messages),session_id:id,session_status:session.status,session_active:isSessionActive(id),

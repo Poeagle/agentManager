@@ -8,10 +8,11 @@ import { getDb } from '../../db/index.js';
 import { getAgentApiContract } from '../../routes/agent.js';
 import * as sessionManager from '../session-manager.js';
 import { getTracker } from '../session-state.js';
+import { readSessionExecutionState, sessionExecutionState } from '../session-execution-state.js';
 import { userHasPermission } from '../rbac.js';
 import { trackTask, type Conversation } from './store.js';
 import type { ModelMessage, ModelTool } from './model.js';
-import {compactProgressMessages, conversationProcessState, hasProgressObservation, progressExcerpt, progressObservationKey} from './tab-progress.js';
+import {compactProgressMessages, legacyProcessState, hasProgressObservation, progressExcerpt, progressObservationKey} from './tab-progress.js';
 import { detectWorkAgent, detectWorkAgents } from './agents.js';
 import { MAX_IMAGES, messageAttachments, ownedImage } from './attachments.js';
 import { sessionPresenter } from '../session-labels.js';
@@ -43,7 +44,7 @@ function tabUpdateTime(activity: unknown, messages: Array<{timestamp?: unknown}>
     time_zone: REPORT_TIME_ZONE, utc_offset: '+08:00'};
 }
 export const PLATFORM_TOOLS: ModelTool[] = [
-  {type: 'function', function: {name: 'list_project_tabs', description: 'Read tab names and live state. Set include_latest=false for a fast status-only view with no history reads. For progress use short latest public messages and a small limit; do not read every tab again. Unchanged text is reused from conversation history.', parameters: objectParams({project_id: stringParam, project_name: stringParam, include_ended: {type: 'boolean'}, include_latest: {type:'boolean'}, limit: {type:'integer',minimum:1,maximum:50}})}},
+  {type: 'function', function: {name: 'list_project_tabs', description: 'Read tab names and live state. Set include_latest=false to omit conversation excerpts. For progress use short latest public messages and a small limit; do not read every tab again. Unchanged text is reused from conversation history.', parameters: objectParams({project_id: stringParam, project_name: stringParam, include_ended: {type: 'boolean'}, include_latest: {type:'boolean'}, limit: {type:'integer',minimum:1,maximum:50}})}},
   {type: 'function', function: {name: 'read_tab', description: 'READ ONLY: read the same public conversation as the dashboard. Default: latest progress (1000 characters), brief user request, state and update time; unchanged text is omitted when already in this conversation. Set detail=true ONLY when the user asks for detail or the short excerpt is insufficient. No tools/reasoning or terminal output. Works without tracking.', parameters: objectParams({session_id: stringParam, detail: {type: 'boolean'}}, ['session_id'])}},
   ...platformAgentCapabilities(),
   { type: 'function', function: { name: 'start_work', description: 'Forward the original user request verbatim into a new registered Agent project tab and register observation. Uses the same permissions and tab limits as manual tab creation; other busy tabs in the project do not block creation.', parameters: objectParams({ project_id: stringParam, requirement: stringParam, cli_type: {type:'string',description:'Registered Agent ID returned by the available work-agent catalog'}, attachment_ids: attachmentParam, source_message_ids: sourceMessagesParam }, ['project_id', 'requirement', 'cli_type']) } },
@@ -189,31 +190,42 @@ export async function executePlatformTool(app: FastifyInstance, conversation: Co
     const {sessions} = await platformApi(app, userId, 'GET', '/api/sessions?' + query);
     const present = sessionPresenter(userId);
     const visible = sessions.filter((session: {status: string}) => input.include_ended || ['running','detached','pending','launching','released'].includes(session.status));
-    const tabs = visible.slice(0,input.limit).map((session: any) => ({session_id: session.id, ...present(session), mode: session.mode, status: session.status,
-        process_state: session.processState || 'unknown', prompt_type: session.promptType || null, last_activity_at: session.last_activity_at,
+    const selected = visible.slice(0,input.limit) as sessionManager.Session[];
+    const tabs = selected.map((session: any) => ({session_id: session.id, ...present(session), mode: session.mode, status: session.status,
+        process_state: 'unknown', prompt_type: session.promptType || null, last_activity_at: session.last_activity_at,
         started_at: session.started_at, ...tabUpdateTime(session.last_activity_at, [])}));
     const result = {tabs,total:visible.length,has_more:visible.length > tabs.length,project_name:projectName};
-    if (!input.include_latest) return result;
-    const history = retainedHistory();
+    const history = input.include_latest ? retainedHistory() : [];
     for (let offset = 0; offset < tabs.length; offset += 4) {
       const batch = tabs.slice(offset, offset + 4);
+      if (!input.include_latest) {
+        await Promise.all(batch.map(async (tab, index) => {
+          const {state} = await readSessionExecutionState(selected[offset + index]);
+          tab.process_state = legacyProcessState(state);
+        }));
+        continue;
+      }
       const results = await Promise.allSettled(batch.map((tab: {session_id: string}) => platformApi(app, userId, 'GET', `/api/sessions/${encodeURIComponent(tab.session_id)}/conversation?limit=1`)));
-      results.forEach((result, index) => {
+      await Promise.all(results.map(async (result, index) => {
         const tab = batch[index];
+        const session = selected[offset + index];
         if (result.status === 'fulfilled') {
           const page = result.value;
           const messages = page.messages || [];
           const latest = messages.at(-1);
           const agent = latest?.role === 'assistant' ? latest : null;
           const excerpt = agent ? {text: progressExcerpt(String(agent.text), 240), text_truncated: String(agent.text).length > 240, phase: agent.phase, timestamp: agent.timestamp} : null;
-          const state = conversationProcessState(page, tab.process_state);
+          const state = legacyProcessState((await sessionExecutionState(session, page.runtime)).state);
           const key = progressObservationKey([page.generation, state, page.interaction?.promptType, latest?.id, latest?.text, latest?.timestamp]);
           const unchanged = hasProgressObservation(history, tab.session_id, key);
           Object.assign(tab, {...tabUpdateTime(tab.last_activity_at, messages), process_state: state,
             agent_messages_available: page.available, observation_key: key,
             ...(unchanged ? {unchanged: true} : {latest_agent_message: excerpt})});
-        } else Object.assign(tab, {...tabUpdateTime(tab.last_activity_at, []), agent_messages_available: null, message_read_error: '对话消息读取暂不可用'});
-      });
+        } else {
+          tab.process_state = legacyProcessState((await readSessionExecutionState(session)).state);
+          Object.assign(tab, {agent_messages_available: null, message_read_error: '对话消息读取暂不可用'});
+        }
+      }));
     }
     return result;
   }
@@ -224,7 +236,7 @@ export async function executePlatformTool(app: FastifyInstance, conversation: Co
     const page = await platformApi(app, userId, 'GET', `/api/sessions/${encodeURIComponent(input.session_id)}/conversation?limit=${input.detail ? 12 : 4}`);
     const rawMessages = page.messages || [];
     const compact = compactProgressMessages(rawMessages, input.detail);
-    const processState = conversationProcessState(page);
+    const processState = legacyProcessState((await sessionExecutionState(session, page.runtime)).state);
     const choices = (page.interaction?.choices || []).slice(0, 8).map((choice: unknown) => progressExcerpt(String(choice), 120));
     const key = progressObservationKey([page.generation, session.status, processState, page.interaction?.promptType, choices, input.detail, compact]);
     const metadata = {session_id: session.id, ...sessionPresenter(userId)(session), mode: session.mode, session_status: session.status,
