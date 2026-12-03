@@ -26,6 +26,7 @@ import {codexSessionFacts} from './session-facts.js';
 import {codexHandoffAccounts,codexSubscriptionExhausted,observeCodexExhaustion,refreshCodexHandoffQuota} from './account-status.js';
 import {codexNativeChildren} from './native-children.js';
 import {applyManagedCommandDefaults} from '../management-store.js';
+import {getDb} from '../../../db/index.js';
 export const codexAdapter: AgentAdapter = {
     nativeChildren: codexNativeChildren,
     descriptor: { launchCommand: 'codex --dangerously-bypass-approvals-and-sandbox', terminal: { composer: true, repaintOnResize: true }, sessionHost: 'terminal', id: 'codex', label: 'Codex', presentation: { icon: 'codex', order: 20, color: '#60a5fa' }, capabilities: capabilities(['history', 'runtime', 'input', 'cancelQueuedInput', 'stream', 'controls', 'serviceTier', 'model', 'effort', 'compact', 'newConversation', 'reload', 'interrupt', 'stopTurn', 'questions', 'usage', 'statistics', 'retry', 'launch', 'resume', 'attachments', 'sharedResources', 'quota', 'nativeChildren']) },
@@ -121,7 +122,25 @@ export const codexAdapter: AgentAdapter = {
                 (): void;
                 respond(id: string, answer: unknown): unknown;
             }) | undefined;
-            void inCodexThread(requireNative(context),async()=>{const module=await import('./stream.js');if(!stopped)stop=module.observeCodexConversation(requireNative(context),emit,onFailure,{incremental:true});}).catch(()=>{if(!stopped)emit({type:'unavailable',reason:'对应模型服务的实时引擎暂不可用',reconnect:true,retrying:false});});
+            const {session}=context;
+            const threadId=requireNative(context);
+            void inCodexThread(threadId,async()=>{
+                const [module,{agentDocsLaunch}]=await Promise.all([import('./stream.js'),import('../../agent-docs.js')]);
+                const recoverManagedThread=()=>{
+                    if (!session.id||session.agent_session_host!=='managed'||session.mode==='terminal'||!context.hasConversationSubscriber?.()) return null;
+                    const current=getDb().prepare('SELECT * FROM sessions WHERE id=?').get(session.id) as AgentSession|undefined;
+                    if (!current||current.agent_session_host!=='managed'||current.mode==='terminal'||
+                        !['running','detached'].includes(current.status??'')||
+                        (current.native_session_id??current.codex_session_id)!==threadId||
+                        (current.agent_id??current.cli_type)!=='codex'||
+                        (current.agent_environment_id??null)!==(session.agent_environment_id??null)||
+                        (current.created_by_user_id??null)!==(session.created_by_user_id??null)||
+                        (current.project_id??null)!==(session.project_id??null)||
+                        (current.created_by_user_id&&!canUseSessionEnvironment(current,current.created_by_user_id))) return null;
+                    return {toolEnvironment:agentDocsLaunch(current)?.environment};
+                };
+                if(!stopped)stop=module.observeCodexConversation(threadId,emit,onFailure,{incremental:true,recoverManagedThread});
+            }).catch(()=>{if(!stopped)emit({type:'unavailable',reason:'对应模型服务的实时引擎暂不可用',reconnect:true,retrying:false});});
             return Object.assign(() => { stopped = true; stop?.(); }, { respond: (id: string, answer: unknown) => { if (!stop)
                     throw Error('实时连接尚未就绪'); return stop.respond(id, answer); } });
         } },

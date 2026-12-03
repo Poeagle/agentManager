@@ -6,6 +6,9 @@ import {join} from 'path';
 import {WebSocketServer,type WebSocket} from 'ws';
 import {agentContext,getAgent} from '../src/services/agents/index.js';
 import type {AgentStreamFrame} from '../src/services/agents/events.js';
+import {createTestDatabase} from './helpers/database.js';
+import {getDb} from '../src/db/index.js';
+import {createUser} from '../src/auth.js';
 
 let server:Server,wss:WebSocketServer,peer:WebSocket,dir:string;
 let stops:Array<()=>void>,frames:AgentStreamFrame[],requests:Array<{method:string;params:any}>;
@@ -13,6 +16,7 @@ let initializes:number,failFirst:boolean,stallFirst:boolean,oversized:boolean,pa
 let holdItems:boolean,releaseItems:(()=>void)|undefined,pageItems:any[],nativeActive:boolean;
 let holdQueue:boolean,releaseQueue:(()=>void)|undefined;
 let queueItems:any[];
+let loaded:boolean;
 const native='019ff001-3030-7303-8303-303030303030';
 beforeEach(async()=>{
  dir=mkdtempSync(join(tmpdir(),'stream-recovery-'));vi.stubEnv('AGENTMANAGER_CODEX_STREAM_SOCKET',join(dir,'sock'));
@@ -20,14 +24,18 @@ beforeEach(async()=>{
  holdItems=false;releaseItems=undefined;pageItems=[{type:'agentMessage',id:'recent',phase:'commentary',text:'recent progress',completedAtMs:Date.now()}];nativeActive=true;
  holdQueue=false;releaseQueue=undefined;
  queueItems=[];
+ loaded=true;
  server=createServer();wss=new WebSocketServer({server});
  wss.on('connection',socket=>{peer=socket;socket.on('message',bytes=>{
   const {id,method,params}=JSON.parse(bytes.toString());if(!id||!method)return;requests.push({method,params});
   if(method==='initialize'&&++initializes===1){if(stallFirst)return;if(failFirst){socket.send(JSON.stringify({id,error:{code:-32603,message:'temporary initialization failure'}}));return;}}
   let result:any={};
-  if(method==='thread/read')result={thread:{status:{type:nativeActive?'active':'idle'}}};
+  if(method==='thread/read'||method==='thread/resume'){
+   if(method==='thread/resume')loaded=true;
+   result={thread:{id:native,model:'existing-model',reasoningEffort:'high',serviceTier:'fast',status:{type:loaded?(nativeActive?'active':'idle'):'notLoaded'}}};
+  }
   if(method==='thread/queue/list'){const offset=Number(params.cursor||0),limit=params.limit??100;result={data:queueItems.slice(offset,offset+limit),nextCursor:offset+limit<queueItems.length?String(offset+limit):null};if(holdQueue){releaseQueue=()=>socket.send(JSON.stringify({id,result}));return;}}
-  if(method==='thread/turns/list')result={data:[{id:'turn',status:'inProgress',itemsView:paginated?'summary':params.itemsView,items:oversized&&params.itemsView!=='notLoaded'?[{id:'large-tool',type:'commandExecution',aggregatedOutput:'x'.repeat(2*1024*1024+4096)}]:[]}]};
+  if(method==='thread/turns/list')result={data:[{id:'turn',status:nativeActive?'inProgress':'completed',itemsView:paginated?'summary':params.itemsView,items:oversized&&params.itemsView!=='notLoaded'?[{id:'large-tool',type:'commandExecution',aggregatedOutput:'x'.repeat(2*1024*1024+4096)}]:[]}]};
   if(method==='thread/items/list'){result={data:pageItems.map(item=>({item})),nextCursor:'older-items'};if(holdItems){releaseItems=()=>socket.send(JSON.stringify({id,result}));return;}}
   socket.send(JSON.stringify({id,result}));
  });});
@@ -44,6 +52,44 @@ function observe(id='platform'){
 }
 const send=(method:string,params:any)=>{if(method==='turn/completed')nativeActive=false;if(method==='turn/started')nativeActive=true;peer.send(JSON.stringify({method,params:{threadId:native,turnId:'turn',...params}}));};
 describe('native stream recovery and incremental transport',()=>{
+ it('loads the original managed thread when a viewer joins its background subscription',async()=>{
+  const database=createTestDatabase();
+  try{
+   const user=createUser({username:'stream-owner',password:'fixture-not-a-credential',role:'admin'});
+   const session={id:'managed-stream',project_id:'stream-project',mode:'session',status:'running',cli_type:'codex',codex_session_id:native,created_by_user_id:user.id,agent_session_host:'managed' as const};
+   getDb().prepare("INSERT INTO projects(id,name,path,owner_id) VALUES(?,'Stream fixture',?,?)").run(session.project_id,dir,user.id);
+   getDb().prepare("INSERT INTO sessions(id,project_id,task,mode,status,cli_type,codex_session_id,created_by_user_id,agent_session_host) VALUES(?,?,'',?,?,?,?,?,?)")
+    .run(session.id,session.project_id,session.mode,session.status,session.cli_type,native,user.id,session.agent_session_host);
+   loaded=false;nativeActive=false;
+   const context=agentContext(session,{projectPath:dir}),stream=getAgent('codex').stream;
+   stops.push(stream.observe({...context,streamFormat:'state'},frame=>frames.push(frame)));
+   await vi.waitFor(()=>expect(frames).toContainEqual(expect.objectContaining({type:'unavailable',retrying:true})));
+   expect(requests.some(({method})=>method==='thread/resume')).toBe(false);
+   const viewer:AgentStreamFrame[]=[];
+   stops.push(stream.observe({...context,streamFormat:'incremental'},frame=>viewer.push(frame)));
+   await vi.waitFor(()=>expect(viewer).toContainEqual(expect.objectContaining({type:'snapshot',busy:false})),{timeout:3500});
+   expect(initializes).toBe(1);
+   const resumes=requests.filter(({method})=>method==='thread/resume');
+   expect(resumes).toHaveLength(1);
+   const {threadId,excludeTurns,model,serviceTier,config}=resumes[0].params;
+   expect({threadId,excludeTurns,model,serviceTier,effort:config?.model_reasoning_effort}).toEqual({
+    threadId:native,excludeTurns:true,model:'existing-model',serviceTier:'fast',effort:'high',
+   });
+   const environment=config?.shell_environment_policy?.set;
+   expect(environment?.AGENT_MANAGER_COLLABORATION_SESSION?.startsWith('ad1.managed-stream.')).toBe(true);
+   expect(!!config?.['mcp_servers.agent_manager']).toBe(true);
+   expect(requests.map(({method})=>method)).not.toContain('thread/start');
+   expect(requests.map(({method})=>method)).not.toContain('turn/start');
+  }finally{
+   for(const stop of stops.splice(0))stop();
+   database.cleanup();
+  }
+ },5000);
+ it('does not claim an unloaded thread from a terminal session',async()=>{
+  loaded=false;observe();
+  await vi.waitFor(()=>expect(frames).toContainEqual(expect.objectContaining({type:'unavailable',retrying:true})));
+  expect(requests.map(({method})=>method)).not.toContain('thread/resume');
+ });
  it('recovers a queue larger than the native payload limit through bounded pages',async()=>{
   queueItems=Array.from({length:40},(_,index)=>({id:`queued-${index}`,clientUserMessageId:`client-${index}`,input:[{type:'text',text:'x'.repeat(56*1024)}]}));observe();
   await vi.waitFor(()=>expect(frames.some(frame=>frame.type==='queue'&&frame.messages.length===40)).toBe(true),{timeout:2000});

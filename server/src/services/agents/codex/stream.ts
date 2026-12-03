@@ -332,8 +332,11 @@ export function submitStreamingCodexInput(threadId:string,text:string,clientId?:
   return operation;
 }
 
-/** Observe an already loaded Codex thread. Never start a thread or a turn. */
-export function observeCodexConversation(threadId:string,emit:(frame:ConversationStreamFrame)=>void,onFailure?:(turnId:string,error:unknown,willRetry:boolean)=>void,options:{incremental?:boolean}={}) {
+/** Observe one bound Codex thread and optionally recover its managed runtime. */
+export function observeCodexConversation(threadId:string,emit:(frame:ConversationStreamFrame)=>void,onFailure?:(turnId:string,error:unknown,willRetry:boolean)=>void,options:{
+  incremental?:boolean;
+  recoverManagedThread?:()=>{toolEnvironment?:Record<string,string>}|null;
+}={}) {
   const path=currentCodexEngine().socket
     || join(process.env.CODEX_HOME||join(homedir(),'.codex'),'app-server-control','app-server-control.sock');
   const socket=new WebSocket(`ws+unix://${path}:/`,{maxPayload:2*1024*1024,handshakeTimeout:4000});
@@ -503,11 +506,28 @@ export function observeCodexConversation(threadId:string,emit:(frame:Conversatio
     try {
       const current=await request('thread/read',{threadId});
       if(closed) return;
-      // Embedded CLI engines cannot be observed through a different daemon.
-      // Do not load a second engine from their rollout just to obtain events.
-      if(current.thread?.status?.type==='notLoaded') {unavailable(false,true);retry=setTimeout(()=>void attach(),2000);return;}
-      const settings=await request('thread/resume',{threadId,excludeTurns:true});rememberCodexSettings(threadId,settings);
+      const thread=current.thread;
+      const unloaded=thread?.status?.type==='notLoaded';
+      const recovery=unloaded&&thread.id===threadId?options.recoverManagedThread?.():null;
+      // A terminal thread may be owned by a different daemon. Only a managed
+      // binding with an active conversation subscriber can be loaded here.
+      if(unloaded&&!recovery){unavailable(false,true);retry=setTimeout(()=>void attach(),2000);return;}
+      const provider=currentCodexEngine().provider;
+      if(recovery&&provider&&thread.modelProvider&&thread.modelProvider!==provider){unavailable();return;}
+      const settings=await request('thread/resume',{
+        threadId,excludeTurns:true,
+        ...recovery?{
+          ...(typeof thread.model==='string'?{model:thread.model}:{}),
+          ...(typeof thread.serviceTier==='string'?{serviceTier:thread.serviceTier}:{}),
+          config:{
+            ...(typeof thread.reasoningEffort==='string'?{model_reasoning_effort:thread.reasoningEffort}:{}),
+            ...codexPlatformToolConfig(recovery.toolEnvironment),
+          },
+        }:{},
+      });
       if(closed) return;
+      if(recovery&&(settings.thread?.id!==threadId||settings.thread.status?.type==='notLoaded'))throw Error('原生会话尚未恢复');
+      rememberCodexSettings(threadId,settings);
       void readQueue();
       const baselineRevision=revision;
       const baseline=await readCodexBaseline(request,threadId);

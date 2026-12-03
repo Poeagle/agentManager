@@ -172,7 +172,12 @@ export function sharedAgentStream(source: AgentStreamPort): AgentStreamPort {
           });
       }
       const connection = source.observe(
-        { ...entry.context, streamFormat: "incremental" },
+        {
+          ...entry.context,
+          streamFormat: "incremental",
+          hasConversationSubscriber: () =>
+            [...entry.listeners].some(listener => listener.format !== "state"),
+        },
         (frame) => {
           if (version !== entry.version || !entry.listeners.size) return;
           if (frame.type === "unavailable" && frame.reconnect) {

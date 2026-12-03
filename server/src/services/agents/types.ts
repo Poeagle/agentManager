@@ -299,6 +299,8 @@ export interface AgentSession {
 export interface AgentContext {
   /** State subscribers skip token-only updates; legacy snapshot consumers remain supported. */
   streamFormat?: "incremental" | "snapshot" | "state";
+  /** The shared stream has a conversation subscriber beyond its background state watchers. */
+  hasConversationSubscriber?: () => boolean;
   session: AgentSession;
   nativeId: string | null;
   projectPath: string | null;
