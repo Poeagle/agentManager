@@ -85,11 +85,7 @@ import {useConversationAttachments} from '../lib/use-conversation-attachments';
 import type {DraftAttachment} from '../lib/conversation-attachments';
 import {ConversationBatchResizeHandle} from "./ConversationBatchResizeHandle";
 import { MarkdownImage } from "./ConversationMarkdown";
-import {
-  ConversationWidthHandles,
-  ConversationNavigator,
-  ConversationReadingWorkspace,
-} from "./ConversationReadingTools";
+import { ConversationReadingWorkspace } from "./ConversationReadingTools";
 import { hasPermission, usePermissions } from "../lib/permissions";
 import {
   conversationClientId,
@@ -2209,6 +2205,7 @@ export function SessionConversation({
             loadingOlder={older}
             onLoadOlder={loadOlder}
             onNavigate={navigate}
+            width={notificationView ? undefined : { root: readingRoot, storageKey: `agentmanager-chat-width:${userId}` }}
             actions={readingActions}
             context={active && canRead && (!notificationView || contextEntries.length > 0) && <ConversationSessionContext
             entries={contextEntries}
@@ -2412,23 +2409,6 @@ export function SessionConversation({
               <div ref={bottom} />
             </div>
           </div>
-          {!notificationView&&<ConversationWidthHandles
-            root={readingRoot}
-            scroll={list}
-            active={active}
-            storageKey={`agentmanager-chat-width:${userId}`}
-          />}
-          {canRead && !notificationView && (
-            <ConversationNavigator
-              messages={displayed}
-              scroll={list}
-              active={active}
-              hasMore={hasMore}
-              loadingOlder={older}
-              onLoadOlder={() => void loadOlder()}
-              onNavigate={navigate}
-            />
-          )}
           </ConversationReadingWorkspace>
         </div>
         {unread && (

@@ -36,6 +36,7 @@ function SharedConversation({ token }: { token: string }) {
   const [expired, setExpired] = useState(false);
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
+  const readingRoot = useRef<HTMLElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
   const prependHeight = useRef<number | undefined>(undefined);
@@ -150,6 +151,7 @@ function SharedConversation({ token }: { token: string }) {
 
   const agent = builtinAgentDescriptors().find(agent => agent.label === data.agent)
     ?? sessionAgent({ agent_id: data.agent });
+  const agentName = agent.id === 'codex' ? 'codex' : agent.label;
   function jumpToMessage(id: string) {
     const target = list.current?.querySelector<HTMLElement>(`[data-chat-message-id="${CSS.escape(id)}"]`);
     if (!target) return;
@@ -159,13 +161,13 @@ function SharedConversation({ token }: { token: string }) {
   }
   function bubble(message: ConversationMessage, compact = false) {
     return <ConversationBubble key={message.id} message={message} compact={compact} streaming={false}
-      active agent={agent} agentName={agent.label} projectId={null} onNavigate={ignore} onQuoteJump={jumpToMessage} />;
+      active agent={agent} agentName={agentName} projectId={null} onNavigate={ignore} onQuoteJump={jumpToMessage} />;
   }
 
   return <main className="h-[100dvh]">
     <ConversationImagePreviewRoot allowLocalFiles={false}>
       <div className="session-chat-container">
-        <section className="session-chat" aria-label="会话对话">
+        <section ref={readingRoot} className="session-chat" aria-label="会话对话">
           <header className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-[var(--border)] px-4 py-2">
             <h1 className="inline-flex items-center gap-2 break-all font-semibold"><Link2 size={16} aria-hidden="true" />{data.tab_name}</h1>
             <p className="text-xs text-[var(--text-secondary)]">
@@ -177,6 +179,7 @@ function SharedConversation({ token }: { token: string }) {
           </header>
           <div className="session-chat-reading">
             <ConversationReadingWorkspace key={binding} active enabled messages={messages} scroll={list}
+              width={{ root: readingRoot, storageKey: 'agentmanager-chat-width:shared', fillByDefault: true }}
               hasMore={!!before} loadingOlder={loadingOlder} onLoadOlder={older} onNavigate={ignore}>
               <div ref={list} className="session-chat-scroll" style={{ overflowAnchor: 'none' }} onScroll={() => {
                 const area = list.current;
@@ -186,7 +189,7 @@ function SharedConversation({ token }: { token: string }) {
                   {before && <button className="session-chat-older" type="button" disabled={loadingOlder}
                     onClick={() => void older()}>{loadingOlder ? '正在读取…' : '加载更早的对话'}</button>}
                   {groups.map(group => group.kind === 'message' ? bubble(group.message) : (
-                    <ConversationProgressSection key={group.id} agent={agent} agentName={agent.label}
+                    <ConversationProgressSection key={group.id} agent={agent} agentName={agentName}
                       count={group.messages.length} active={false} progressPhase="unknown"
                       timestamp={group.messages.at(-1)?.timestamp}>
                       {group.messages.map((message, index) => (
@@ -208,7 +211,7 @@ function SharedConversation({ token }: { token: string }) {
               <form onSubmit={event => { event.preventDefault(); void ask(); }} onDrop={event => {
                 if (Array.from(event.dataTransfer.types).includes('Files')) event.preventDefault();
               }}>
-                <ConversationComposerEditor label="向 Agent 提问" placeholder="向 Agent 提问…"
+                <ConversationComposerEditor label="向 Agent 提问" placeholder="输入消息，Enter 发送，Shift+Enter 换行"
                   value={input} items={[]} disabled={sending} projectId={null} onRemove={ignore} onFiles={ignore}
                   onChange={text => { setInput(text); setGuardToken(undefined); }} onSubmit={() => void ask()} />
                 <div className="session-chat-input-tools">

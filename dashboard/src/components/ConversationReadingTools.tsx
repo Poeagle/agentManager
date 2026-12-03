@@ -12,8 +12,14 @@ export function readingWidth(preference:number|null,available:number) {
   return Math.min(maximum,Math.max(Math.min(480,maximum),preference??DEFAULT_WIDTH));
 }
 
-export function ConversationWidthHandles({root,scroll,active,storageKey}:{
-  root:RefObject<HTMLElement|null>;scroll:RefObject<HTMLDivElement|null>;active:boolean;storageKey:string;
+type ReadingWidthSettings = {
+  root: RefObject<HTMLElement | null>;
+  storageKey: string;
+  fillByDefault?: boolean;
+};
+
+export function ConversationWidthHandles({root,scroll,active,storageKey,fillByDefault}:ReadingWidthSettings & {
+  scroll:RefObject<HTMLDivElement|null>;active:boolean;
 }) {
   const preference=useRef<number|null>(null);
   const [size,setSize]=useState(DEFAULT_WIDTH);
@@ -28,7 +34,7 @@ export function ConversationWidthHandles({root,scroll,active,storageKey}:{
     try {const stored=localStorage.getItem(storageKey);const parsed=Number(stored);preference.current=stored!==null && Number.isFinite(parsed) && parsed>0?parsed:null;}catch{preference.current=null;}
     publish.current=(value)=>{
       if(element.clientWidth<=0)return value??DEFAULT_WIDTH;
-      const width=readingWidth(value,element.clientWidth);
+      const width=readingWidth(value ?? (fillByDefault ? element.clientWidth : null),element.clientWidth);
       element.style.setProperty('--chat-reading-width',`${width}px`);
       setSize(width);setMaximum(readingWidth(Number.MAX_SAFE_INTEGER,element.clientWidth));
       return width;
@@ -45,7 +51,7 @@ export function ConversationWidthHandles({root,scroll,active,storageKey}:{
     window.addEventListener('resize',resize);window.addEventListener('blur',cancel.current);
     const onBlur=cancel.current;
     return ()=>{observer?.disconnect();window.removeEventListener('resize',resize);window.removeEventListener('blur',onBlur);cancel.current();};
-  },[root,storageKey]);
+  },[root,storageKey,fillByDefault]);
   useEffect(()=>{
     if(!active){cancel.current();return;}
     try{const stored=localStorage.getItem(storageKey);const value=Number(stored);preference.current=stored!==null && Number.isFinite(value) && value>0?value:null;}catch{/* Keep the in-memory preference when storage is unavailable. */}
@@ -155,10 +161,10 @@ function conversationArtifacts(area: HTMLElement) {
   return [...artifacts.values()].reverse();
 }
 
-export function ConversationReadingWorkspace({ enabled, active, messages, scroll, hasMore, loadingOlder, onLoadOlder, onNavigate, actions, context, children }: {
+export function ConversationReadingWorkspace({ enabled, active, messages, scroll, hasMore, loadingOlder, onLoadOlder, onNavigate, width, actions, context, children }: {
   enabled: boolean; active: boolean; messages: ConversationMessage[]; scroll: RefObject<HTMLDivElement | null>;
   hasMore: boolean; loadingOlder: boolean; onLoadOlder: () => Promise<boolean | undefined>; onNavigate: () => void;
-  actions?: ReactNode; context?: ReactNode; children: ReactNode;
+  width?: ReadingWidthSettings; actions?: ReactNode; context?: ReactNode; children: ReactNode;
 }) {
   const [panel, setPanel] = useState<ReadingPanel | null>(null);
   const [draft, setDraft] = useState('');
@@ -250,7 +256,12 @@ export function ConversationReadingWorkspace({ enabled, active, messages, scroll
       {context}
     </div>}
     <div className="conversation-reading-layout" data-panel={enabled && panel ? panel : undefined}>
-      <div className="conversation-reading-main">{children}</div>
+      <div className="conversation-reading-main">
+        {children}
+        {width && <ConversationWidthHandles {...width} scroll={scroll} active={active} />}
+        {enabled && <ConversationNavigator messages={messages} scroll={scroll} active={active}
+          hasMore={hasMore} loadingOlder={loadingOlder} onLoadOlder={onLoadOlder} onNavigate={onNavigate} />}
+      </div>
       {enabled && panel && <aside id={panelId} className="conversation-reading-panel" aria-label={readingPanels[panel].name}
         onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); close(); } }}>
         <header><h2>{readingPanels[panel].name}</h2><button type="button" onClick={close}
