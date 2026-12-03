@@ -79,7 +79,7 @@ python3 scripts/platform_api.py call-transport --output ./tab-share.json <<'JSON
 JSON
 ```
 
-执行前把示例的到期时间替换为有效的未来时间。收件人入口 `GET /api/tab-share` 和 `POST /api/tab-share/input` 使用链接凭据，由共享页直接调用。
+执行前把示例的到期时间替换为有效的未来时间。收件人入口 `GET /api/tab-share` 和 `POST /api/tab-share/input` 使用链接凭据，由共享页直接调用。读取入口返回平台主题 `theme` 及分页后的对话正文。自动注入的上下文及上次会话的接续摘要仅供原会话使用。
 
 ## 查找和调用平台 API
 

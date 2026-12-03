@@ -3,7 +3,7 @@ import {conversationFilePaths} from '../lib/conversation-file-paths';
 import {copyConversationText} from '../lib/conversation-clipboard';
 export {copyConversationText} from '../lib/conversation-clipboard';
 import {MermaidDiagram,isMermaidCode} from './MermaidDiagram';
-import {ConversationImagePreviewRoot,useConversationImagePreview,useConversationFilePreview,useConversationPreviewActive} from './ConversationImagePreview';
+import {ConversationImagePreviewRoot,useConversationImagePreview,useConversationFilePreview,useConversationLocalFiles,useConversationPreviewActive} from './ConversationImagePreview';
 import {Children,createContext,isValidElement,memo,useContext,useEffect,useMemo,useRef,useState,type ReactNode} from 'react';
 import ReactMarkdown,{defaultUrlTransform,type Components} from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -94,7 +94,8 @@ function FileReference({path,position,href,projectPath,projectId,label,fallback,
   label?:ReactNode;fallback:ReactNode;title?:string;onOpenFile?:(path:string)=>void;
 }) {
   const previewFile=useConversationFilePreview();
-  const active=useConversationPreviewActive();
+  const previewActive=useConversationPreviewActive(),allowLocalFiles=useConversationLocalFiles();
+  const active=previewActive&&allowLocalFiles;
   const inProject=!!projectPath&&isWithinExplorerRoot(path,projectPath);
   const scope=inProject?projectId:null;
   const [available,setAvailable]=useState<{path:string;scope:string|null}|null>(null);
@@ -239,22 +240,30 @@ const PlainCodeBlock=memo(function PlainCodeBlock({source,language}:{source:stri
     </Dialog>}
   </>;
 });
+function externalImageUrl(src: string) {
+  try { return new URL(src).origin !== window.location.origin; }
+  catch { return false; }
+}
+
 export function MarkdownImage({src,alt,root,projectId,projectScoped=false,optional=false}:{src?:string;alt?:string;root?:string;projectId:string|null;projectScoped?:boolean;optional?:boolean}) {
   const openPreview=useConversationImagePreview();
-  const local=conversationFileLink(src,root),inProject=projectScoped||!!local&&!!root&&isWithinExplorerRoot(local,root);const [preview,setPreview]=useState<{path:string;url:string}|null>(null);const [error,setError]=useState(false);
+  const allowLocalFiles=useConversationLocalFiles();
+  const local=allowLocalFiles?conversationFileLink(src,root):null,inProject=projectScoped||!!local&&!!root&&isWithinExplorerRoot(local,root);const [preview,setPreview]=useState<{path:string;url:string}|null>(null);const [error,setError]=useState(false);
   useEffect(()=>{
     setError(false);if(!local)return;const controller=new AbortController();let objectUrl:string|undefined;
     void api.files.preview(local,controller.signal,inProject?projectId||undefined:undefined).then(blob=>{if(controller.signal.aborted)return;objectUrl=URL.createObjectURL(blob);setPreview({path:local,url:objectUrl});}).catch(()=>{if(!controller.signal.aborted)setError(true);});
     return ()=>{controller.abort();if(objectUrl)URL.revokeObjectURL(objectUrl);};
   },[local,projectId,src,inProject]);
-  const url=local?(preview?.path===local?preview.url:undefined):src && /^https?:\/\//i.test(src)?src:undefined;
+  const url=local?(preview?.path===local?preview.url:undefined):src && /^https?:\/\//i.test(src) && (allowLocalFiles || externalImageUrl(src))?src:undefined;
   if(optional&&(!url||error))return null;
-  return error?<span className="conversation-image-error">图片加载失败{alt?`：${alt}`:''}</span>:<button type="button" className="conversation-inline-image" data-chat-artifact={local??url} data-chat-artifact-name={alt||'图片'} aria-label={`预览图片 ${alt||'图片'}`} disabled={!url} onClick={event=>{event.preventDefault();event.stopPropagation();if(url)openPreview?.({src:url,name:alt||'图片'});}}><img src={url} alt={alt||'图片'} loading="lazy" onError={()=>setError(true)}/></button>;
+  if(!allowLocalFiles&&!url)return <span>{alt}</span>;
+  return error?<span className="conversation-image-error">图片加载失败{alt?`：${alt}`:''}</span>:<button type="button" className="conversation-inline-image" data-chat-artifact={local??url} data-chat-artifact-name={alt||'图片'} aria-label={`预览图片 ${alt||'图片'}`} disabled={!url} onClick={event=>{event.preventDefault();event.stopPropagation();if(url)openPreview?.({src:url,name:alt||'图片'});}}><img src={url} alt={alt||'图片'} loading="lazy" referrerPolicy={allowLocalFiles?undefined:"no-referrer"} onError={()=>setError(true)}/></button>;
 }
 
 export const ConversationMarkdown=memo(function ConversationMarkdown({content,messageId,streaming=false,projectPath,projectId,onOpenFile,onNavigate,footer,generatedImages}:{
   content:string;messageId:string;streaming?:boolean;projectPath?:string;projectId:string|null;onOpenFile?:(path:string)=>void;onNavigate:()=>void;footer?:ReactNode;generatedImages?:ReadonlyMap<string,string>;
 }) {
+  const allowLocalFiles=useConversationLocalFiles();
   const blockReader=useRef<ConversationMarkdownBlocks|null>(null);
   blockReader.current??=new ConversationMarkdownBlocks();
   const chunks=blockReader.current.update(content,streaming);
@@ -298,6 +307,7 @@ export const ConversationMarkdown=memo(function ConversationMarkdown({content,me
             label={targetLabel?undefined:children} fallback={children} title={title} onOpenFile={onOpenFile}/>;
         }
         if(href?.startsWith('#'))return <a href={href} onClick={event=>{
+          if(!allowLocalFiles)event.preventDefault();
           const scope=event.currentTarget.closest('.session-chat-message, .session-chat-sourced-content');let fragment:string;try{fragment=decodeURIComponent(href.slice(1));}catch{return;}
           const target=[...(scope?.querySelectorAll<HTMLElement>('[id]')||[])].find(node=>node.id===fragment || node.id===`user-content-${fragment}` || node.dataset.chatHeading && (node.textContent||'').trim().toLowerCase().replace(/\s+/g,'-')===fragment);
           if(target){event.preventDefault();onNavigate();target.scrollIntoView({block:'start'});}
@@ -308,7 +318,7 @@ export const ConversationMarkdown=memo(function ConversationMarkdown({content,me
       img:({src,alt,node})=>node?.properties.dataConversationImageHidden?null:
         <MarkdownImage src={typeof src==='string'?src:undefined} alt={alt} root={projectPath} projectId={projectId}/>,
     };
-  },[messageId,projectPath,projectId,onOpenFile,onNavigate,generatedImages]);
+  },[messageId,projectPath,projectId,onOpenFile,onNavigate,generatedImages,allowLocalFiles]);
   const inline=trailingKinds.has(blocks.at(-1)?.kind||'');
   return <ConversationImagePreviewRoot><Streaming.Provider value={streaming}><ImagePaths.Provider value={{root:projectPath,projectId,generatedImages}}><div className="markdown-preview conversation-markdown">{blocks.map((block,index)=><MarkdownSegment key={block.key} source={block.source} offset={block.offset} components={components} kind={block.kind} footer={inline&&index===blocks.length-1?footer:undefined}/>)}{!inline&&footer&&<div className="conversation-footer-fallback">{footer}</div>}</div></ImagePaths.Provider></Streaming.Provider></ConversationImagePreviewRoot>;
 });

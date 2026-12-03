@@ -30,11 +30,16 @@ test('creates, opens and revokes a tab share link without guest login', async ({
   }
   const directory = join(root, 'home/.codex/sessions');
   mkdirSync(directory, { recursive: true });
+  const context = '<octoally_tab_identity>\nInternal tab identity fixture\n</octoally_tab_identity>';
+  const question = '普通用户问题';
+  const answer = '共享对话正文 43';
+  const reply = [answer, '## 验收标题', '**加粗正文**', '| 名称 | 状态 |\n| --- | --- |\n| 样例 | 成功 |', '```text\nshared code\n```', '`/project/private.txt`'].join('\n\n');
   const records = Array.from({ length: 44 }, (_, index) => JSON.stringify({
     timestamp: new Date(Date.UTC(2025, 2, 1, 0, 0, index)).toISOString(),
     type: 'response_item',
-    payload: { type: 'message', id: `shared-item-${index}`, role: 'assistant', phase: 'final',
-      content: [{ type: 'output_text', text: `共享对话正文 ${index}` }] },
+    payload: { type: 'message', id: `shared-item-${index}`, role: [40, 41].includes(index) ? 'user' : 'assistant', phase: index === 42 ? 'commentary' : 'final',
+      content: [{ type: [40, 41].includes(index) ? 'input_text' : 'output_text',
+        text: index === 43 ? reply : index === 41 ? question : index === 40 ? context : `共享对话正文 ${index}` }] },
   }));
   writeFileSync(join(directory, `rollout-${id}.jsonl`), records.join('\n') + '\n');
   await page.request.put('/api/settings', { data: { settings: { statusline_prompted: 'true', app_theme: 'light' } } });
@@ -51,6 +56,16 @@ test('creates, opens and revokes a tab share link without guest login', async ({
   await expect(readingTools.getByRole('button').last()).toHaveAccessibleName('共享链接');
   await expect(shareButton).toBeVisible();
   await page.setViewportSize({ width:390, height:740 });
+  const ownerAnswer = page.locator('.session-chat-message.assistant').filter({ hasText: answer });
+  const ownerQuestion = page.locator('.session-chat-message.user').filter({ hasText: question });
+  await expect(ownerAnswer.getByRole('heading', { name: '验收标题' })).toBeVisible();
+  await expect(ownerQuestion).toBeVisible();
+  const bubbleStyle = (node: Element) => {
+    const body = node.querySelector('.session-chat-body')!;
+    const { backgroundColor, borderRadius, display, padding } = getComputedStyle(body);
+    return { backgroundColor, borderRadius, display, padding };
+  };
+  const ownerQuestionStyle = await ownerQuestion.evaluate(bubbleStyle);
   await shareButton.click();
   const dialog = page.getByRole('dialog', { name: /共享链接/ });
   await expect(dialog).toHaveAccessibleName('共享链接 · 共享验收标签');
@@ -82,12 +97,24 @@ test('creates, opens and revokes a tab share link without guest login', async ({
     const guestPage = await guest.newPage();
     await guestPage.goto(await link.inputValue());
     await expect(guestPage.getByRole('heading', { name:'共享验收标签' })).toBeVisible();
-    await expect(guestPage.getByText('共享对话正文 43', { exact:true })).toBeVisible();
-    await expect(guestPage.getByLabel('向 Agent 提问')).toHaveCount(0);
-    await guestPage.getByRole('button', { name:'较早消息' }).click();
-    await expect(guestPage.getByText('共享对话正文 0', { exact:true })).toBeVisible();
-    await guestPage.getByRole('button', { name:'返回最新' }).click();
-    await expect(guestPage.getByText('共享对话正文 43', { exact:true })).toBeVisible();
+    const guestAnswer = guestPage.locator('.session-chat-message.assistant').filter({ hasText: answer });
+    const guestQuestion = guestPage.locator('.session-chat-message.user').filter({ hasText: question });
+    await expect(guestAnswer.getByRole('heading', { name: '验收标题' })).toBeVisible();
+    await expect(guestAnswer.locator('strong').getByText('加粗正文')).toBeVisible();
+    await expect(guestAnswer.getByRole('cell', { name: '成功' })).toBeVisible();
+    await expect(guestAnswer.locator('pre').getByText('shared code')).toBeVisible();
+    await expect(guestAnswer.locator('code').getByText('/project/private.txt')).toBeVisible();
+    await expect(guestAnswer.getByRole('link', { name: 'private.txt' })).toHaveCount(0);
+    expect(await guestQuestion.evaluate(bubbleStyle)).toEqual(ownerQuestionStyle);
+    await guestPage.setViewportSize({ width: 1100, height: 740 });
+    await expect(guestPage.getByRole('button', { name:'章节目录' })).toBeVisible();
+    await guestPage.setViewportSize({ width: 390, height: 740 });
+    await expect(guestPage.getByRole('region', { name:'Codex 进展' })).toBeVisible();
+    await expect(guestPage.getByText('Internal tab identity fixture')).toHaveCount(0);
+    await expect(guestPage.getByRole('textbox', { name:'向 Agent 提问' })).toHaveCount(0);
+    await guestPage.getByRole('button', { name:'加载更早的对话' }).click();
+    await expect(guestPage.getByText('共享对话正文 0', { exact:true })).toBeAttached();
+    await expect(guestAnswer).toBeAttached();
     await dialog.getByRole('button', { name:/撤销 只读链接/ }).click();
     await dialog.getByRole('button', { name:'确认撤销' }).click();
     await expect(readRow).toHaveCount(0);
@@ -96,6 +123,34 @@ test('creates, opens and revokes a tab share link without guest login', async ({
     await guestPage.goto(await askLink.inputValue());
     await expect(guestPage.getByText('共享对话正文 43', { exact:true })).toBeVisible();
     await expect(guestPage.getByText('此对话当前无法接收提问。')).toBeVisible();
+
+    // Keep the real link and history fixture, and simulate a reachable Agent for the browser input.
+    await guestPage.route('**/api/tab-share', async route => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...await response.json(), can_ask: true } });
+    });
+    await guestPage.route('**/api/tab-share/input', async route => {
+      expect(route.request().postDataJSON()).toMatchObject({ input: '访客问题\n第二行' });
+      await route.fulfill({ status: 202, json: { status: 'submitted' } });
+    });
+    await guestPage.reload();
+    const editor = guestPage.getByRole('textbox', { name:'向 Agent 提问' });
+    await expect(editor).toBeInViewport();
+    const scroll = guestPage.locator('.session-chat-scroll');
+    await scroll.evaluate(node => { node.scrollTop = node.scrollHeight; });
+    const initialScroll = await scroll.evaluate(node => node.scrollTop);
+    expect(initialScroll).toBeGreaterThan(0);
+    await scroll.hover();
+    await guestPage.mouse.wheel(0, -280);
+    await expect.poll(() => scroll.evaluate(node => node.scrollTop)).toBeLessThan(initialScroll);
+    await expect(editor).toBeInViewport();
+    await editor.fill('访客问题');
+    await editor.press('End');
+    await editor.press('Shift+Enter');
+    await guestPage.keyboard.insertText('第二行');
+    await editor.press('Enter');
+    await expect(guestPage.getByText('问题已送达')).toBeVisible();
+    await expect(editor).toBeEmpty();
   } finally {
     await guest.close();
   }

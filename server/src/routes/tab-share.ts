@@ -10,6 +10,9 @@ import { rememberFirstSessionTask } from '../services/conversation-session-task.
 import { sessionPresenter } from '../services/session-labels.js';
 import { beginSessionAction } from '../services/session-statistics.js';
 import { claimTabShareInput, resolveTabShareLink } from '../services/tab-share-links.js';
+import { parseBriefContext } from '../shared/conversation-brief.js';
+import { automaticConversationContext } from '../shared/conversation-context.js';
+import { getSetting } from './settings.js';
 
 const unavailable = { error: '共享链接无效、已过期或已撤销' };
 const conversationChanged = { error: '对话已变化，请刷新后再发送', submission: 'rejected' };
@@ -55,11 +58,15 @@ export const tabShareRoutes: FastifyPluginAsync = async app => {
     const { tab_name, project_name } = sessionPresenter(link.created_by)(session);
     return {
       tab_name, project_name, agent: agentForSession(session).descriptor.label, status: current.session.status,
-      permission: link.permission, expires_at: link.expires_at, can_ask: current.canAsk, binding,
-      messages: page.messages
-        .filter(message => ['user', 'assistant'].includes(message.role) && message.text.trim()
-          && !message.presentation && message.phase !== 'error')
-        .map(({ id, role, text, timestamp, phase }) => ({ id, role, text, timestamp, phase })),
+      theme: getSetting('app_theme'), permission: link.permission, expires_at: link.expires_at, can_ask: current.canAsk, binding,
+      messages: page.messages.flatMap(({ id, role, text, timestamp, phase, presentation }) => {
+        if ((role !== 'user' && role !== 'assistant') || presentation || phase === 'error') return [];
+        if (role === 'user') {
+          text = parseBriefContext(text)?.input ?? text;
+          if (automaticConversationContext(text)) return [];
+        }
+        return text.trim() ? [{ id, role, text, timestamp, phase }] : [];
+      }),
       next_before: page.has_more ? page.messages[0]?.id ?? null : null,
     };
   });

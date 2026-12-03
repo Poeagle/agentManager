@@ -1,4 +1,4 @@
-import { fetchJSON } from './api';
+import { fetchJSON, type ConversationMessage } from './api';
 
 export type TabSharePermission = 'read' | 'ask';
 export const tabShareLabels: Record<TabSharePermission, string> = { read: '只读', ask: '可提问' };
@@ -13,12 +13,13 @@ interface SharedTab {
   tab_name: string;
   project_name: string;
   agent: string;
+  theme?: string;
   status: string;
   permission: TabSharePermission;
   expires_at: number;
   can_ask: boolean;
   binding: string;
-  messages: Array<{ id: string; role: 'user' | 'assistant'; text: string; timestamp: string | null; phase?: string }>;
+  messages: Array<Pick<ConversationMessage, 'id' | 'role' | 'text' | 'timestamp' | 'phase'>>;
   next_before: string | null;
 }
 const managementPath = (id: string) => `/sessions/${encodeURIComponent(id)}/share-links`;

@@ -43,7 +43,7 @@ const entries = [
     ['GET /api/sessions/:id/share-links', '列出标签页的有效共享链接、权限和到期时间'],
     ['POST /api/sessions/:id/share-links', '生成标签页共享链接，保存一次性凭据响应到私有文件', 'Body: permission=read|ask, expires_at=UTC Unix 毫秒，30 天内', 'secret'],
     ['DELETE /api/sessions/:id/share-links/:linkId', '立即撤销指定的标签页共享链接'],
-    ['GET /api/tab-share', '收件人通过共享页读取该标签页的公开对话', 'Authorization: Bearer <link token>; Query: before?, binding?', 'user'],
+    ['GET /api/tab-share', '收件人通过共享页读取标签页的对话正文与平台主题', 'Authorization: Bearer <link token>; Query: before?, binding?', 'user'],
     ['POST /api/tab-share/input', '收件人通过可提问链接向原会话提交文本', 'Authorization: Bearer <link token>; Body: input, binding, guard_token?', 'user'],
     ['GET /api/sessions/:id/access', '查看一个标签页的直授、有效权限及可授权用户'],
     ['PUT /api/sessions/:id/access/:userId', '授予同项目用户一个标签页的读、写或删除权限', 'Body: level=read|write|delete'],

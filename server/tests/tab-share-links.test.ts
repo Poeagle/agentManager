@@ -68,6 +68,15 @@ afterEach(async () => {
 });
 
 it('reads one paginated transcript with a detached credential and protects the native fields', async () => {
+  const brief = [
+    '以下是上一会话的记录节选，可能不完整，仅供当前需求参考：',
+    '<agentmanager_brief_context>',
+    JSON.stringify({ version: 1, turns: [{ input: 'previous session question' }], truncated: false, older_omitted: false, omitted_turns: 0 }),
+    '</agentmanager_brief_context>',
+    '',
+    '当前需求：',
+    'The current question',
+  ].join('\n');
   const mocked = vi.spyOn(reader, 'readConversation').mockResolvedValue({
     messages: [
       { id: cursor, role: 'user', text: 'The question', timestamp: null, client_id: 'native-client' },
@@ -75,6 +84,8 @@ it('reads one paginated transcript with a detached credential and protects the n
         content_blocks: [{ type: 'thinking', index: 0, text: 'private reasoning' }] },
       { id: 'c'.repeat(32), role: 'assistant', text: 'private provider diagnostics', timestamp: null, phase: 'error' },
       { id: 'd'.repeat(32), role: 'assistant', text: 'private compaction prompt', timestamp: null, presentation: 'compaction_summary' },
+      { id: 'e'.repeat(32), role: 'user', text: '<octoally_tab_identity>\nprivate platform metadata\n</octoally_tab_identity>', timestamp: null },
+      { id: 'f'.repeat(32), role: 'user', text: brief, timestamp: null },
     ], statistics: [], has_more: true, reset: false, available: true, generation: null, metadata: null, cache_drops: [],
   });
   const { link, headers } = await shared();
@@ -82,11 +93,12 @@ it('reads one paginated transcript with a detached credential and protects the n
   expect(response.statusCode).toBe(200);
   expect(response.headers['cache-control']).toBe('private, no-store');
   expect(response.json()).toMatchObject({
-    tab_name: 'Shared task', project_name: 'Shared project', permission: 'read', can_ask: false, next_before: cursor,
+    tab_name: 'Shared task', project_name: 'Shared project', permission: 'read', can_ask: false, next_before: cursor, theme: 'midnight',
   });
   expect(response.json().messages).toEqual([
     { id: cursor, role: 'user', text: 'The question', timestamp: null },
     { id: 'b'.repeat(32), role: 'assistant', text: 'The answer', timestamp: null, phase: 'final' },
+    { id: 'f'.repeat(32), role: 'user', text: 'The current question', timestamp: null },
   ]);
   expect(response.body).not.toContain('bound-thread');
   expect(mocked).toHaveBeenCalledWith(expect.objectContaining({ id: 'tab' }), expect.objectContaining({ plainText: true }));

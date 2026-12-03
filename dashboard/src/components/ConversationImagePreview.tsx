@@ -10,7 +10,7 @@ import './ConversationImagePreview.css';
 
 type PreviewImage=ExportableImage;
 type Selection=({kind:'image'}&PreviewImage)|({kind:'file'}&ConversationPreviewFile);
-const Preview=createContext<{active:boolean;image:(image:PreviewImage)=>void;file:(file:ConversationPreviewFile)=>void;hover:{show:(image:PreviewImage,anchor:HTMLElement)=>void;hide:()=>void}}|null>(null);
+const Preview=createContext<{active:boolean;allowLocalFiles:boolean;image:(image:PreviewImage)=>void;file:(file:ConversationPreviewFile)=>void;hover:{show:(image:PreviewImage,anchor:HTMLElement)=>void;hide:()=>void}}|null>(null);
 const sidebarWidthKey='conversation-preview-width';
 function savedSidebarWidth(){try{const value=Number(localStorage.getItem(sidebarWidthKey));if(value>=.2&&value<=.7)return value;}catch{/* Storage may be unavailable. */}return .46;}
 function HoverImagePreview({image}:{image:PreviewImage&{anchor:DOMRect}}) {
@@ -26,7 +26,7 @@ function HoverImagePreview({image}:{image:PreviewImage&{anchor:DOMRect}}) {
   </div>;
 }
 /** One preview per conversation; hiding/switching a session releases its overlay. */
-export function ConversationImagePreviewRoot({children,active=true,onOpen}:{children:ReactNode;active?:boolean;onOpen?:()=>void}) {
+export function ConversationImagePreviewRoot({children,active=true,allowLocalFiles=true,onOpen}:{children:ReactNode;active?:boolean;allowLocalFiles?:boolean;onOpen?:()=>void}) {
   const inherited=useContext(Preview),[selected,setSelected]=useState<Selection|null>(null);
   const [hovered,setHovered]=useState<(PreviewImage&{anchor:DOMRect})|null>(null);
   const hoverTimer=useRef<ReturnType<typeof setTimeout>|null>(null);
@@ -64,7 +64,7 @@ export function ConversationImagePreviewRoot({children,active=true,onOpen}:{chil
     position.current=node?{node,top:node.scrollTop,left:node.scrollLeft}:null;
     onOpen?.();if(image.kind==='image')setDocked(false);setSelected(image);
   },[onOpen,hideHover]);
-  const actions=useMemo(()=>({active,image:(image:PreviewImage)=>open({...image,kind:'image'}),file:(file:ConversationPreviewFile)=>open({...file,kind:'file'}),hover}),[active,open,hover]);
+  const actions=useMemo(()=>({active,allowLocalFiles,image:(image:PreviewImage)=>open({...image,kind:'image'}),file:(file:ConversationPreviewFile)=>open({...file,kind:'file'}),hover}),[active,allowLocalFiles,open,hover]);
   const close=()=>{setSelected(null);setDocked(false);const saved=position.current;position.current=null;if(saved)requestAnimationFrame(()=>{if(saved.node.isConnected){saved.node.scrollTop=saved.top;saved.node.scrollLeft=saved.left;}});};
   useEffect(()=>{if(!active)setSelected(null);},[active]);
   useEffect(()=>{if(!selected||!active||docked)return;const before=document.body.style.overflow;document.body.style.overflow='hidden';return()=>{document.body.style.overflow=before;};},[!!selected,active,docked]);
@@ -84,6 +84,7 @@ export function ConversationImagePreviewRoot({children,active=true,onOpen}:{chil
     </>,document.body)}
   </Preview.Provider>;
 }
+export function useConversationLocalFiles(){return useContext(Preview)?.allowLocalFiles??true;}
 export function useConversationPreviewActive(){return useContext(Preview)?.active??true;}
 export function useConversationImagePreview(){return useContext(Preview)?.image;}
 export function useConversationFilePreview(){return useContext(Preview)?.file;}

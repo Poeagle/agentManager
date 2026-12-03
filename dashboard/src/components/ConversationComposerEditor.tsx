@@ -44,7 +44,22 @@ export function ConversationComposerEditor({value,items,disabled,placeholder,pro
     if(added&&last&&!disabled){node.focus({preventScroll:true});const range=document.createRange();range.setStartAfter(last);range.collapse(true);const selection=window.getSelection();selection?.removeAllRanges();selection?.addRange(range);savedRange.current=range.cloneRange();}
   },[value,items,disabled,snapshotRef]);
   function open(token:HTMLElement){hover?.hide();const item=items.find(item=>item.id===token.dataset.attachmentId);if(!item)return;if(item.kind==='image'){const src=item.thumbnail||(item.path?api.files.previewUrl(item.path,projectId||undefined):undefined);if(src)preview?.({src,name:item.name});}else if(item.path&&projectPath)filePreview?.({path:item.path,rootPath:projectPath,projectId,name:item.name,fileOnly:true});}
-  function insert(text:string){const node=root.current,selection=window.getSelection();if(!node||!selection)return;node.focus();const range=selection.rangeCount&&node.contains(selection.anchorNode)?selection.getRangeAt(0):document.createRange();if(!node.contains(range.startContainer)){range.selectNodeContents(node);range.collapse(false);}range.deleteContents();const textNode=document.createTextNode(text);range.insertNode(textNode);range.setStartAfter(textNode);range.collapse(true);selection.removeAllRanges();selection.addRange(range);syncText();}
+  function insert(text:string) {
+    const node=root.current,selection=window.getSelection();
+    if(!node||!selection)return;
+    node.focus();
+    const range=selection.rangeCount&&node.contains(selection.anchorNode)?selection.getRangeAt(0):document.createRange();
+    if(!node.contains(range.startContainer)){range.selectNodeContents(node);range.collapse(false);}
+    range.deleteContents();
+    // Keep a caret position on the line after a trailing newline.
+    const textNode=document.createTextNode(text.endsWith('\n')?text+SPACE:text);
+    range.insertNode(textNode);
+    range.setStart(textNode,text.length);
+    range.collapse(true);
+    selection.removeAllRanges();
+    selection.addRange(range);
+    syncText();
+  }
   function deleteToken(event:React.KeyboardEvent<HTMLDivElement>){
     const node=root.current,selection=window.getSelection();if(!node||!selection)return;
     const target=event.target instanceof HTMLElement?event.target.closest<HTMLElement>('[data-attachment-id]'):null;
