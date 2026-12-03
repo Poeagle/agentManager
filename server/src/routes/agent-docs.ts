@@ -357,23 +357,42 @@ async function mutate(scope: RequestScope, kind: string, input: { request_id: st
 }
 
 const deliveryTails = new Map<string, { tail: Promise<unknown>; depth: number }>();
+const maxActiveDeliveries = 4;
+const maxPendingDeliveries = 32;
+const waitingDeliveries: Array<() => void> = [];
+let activeDeliveries = 0;
+let pendingDeliveries = 0;
 
-async function withOrderedDelivery<T>(id: string, deliver: () => Promise<T>) {
+async function withOrderedDelivery<T>(id: string, deliver: () => Promise<T>, throttle = false) {
   const queue = deliveryTails.get(id) || { tail: Promise.resolve(), depth: 0 };
   if (queue.depth >= LIMITS.pending_submissions) return { tab_id: id, status: 'rejected', reason: '目标会话当前有太多待投递消息' };
+  if (throttle && pendingDeliveries >= maxPendingDeliveries)
+    return { tab_id: id, status: 'rejected', reason: '平台投递队列已满，本条消息尚未发送' };
   queue.depth++;
-  const next = queue.tail.catch(() => {}).then(deliver);
+  if (throttle) pendingDeliveries++;
+  const next = queue.tail.catch(() => {}).then(throttle ? async () => {
+    // Wait for the previous send to this tab before taking a global slot.
+    if (activeDeliveries >= maxActiveDeliveries) await new Promise<void>(resolve => waitingDeliveries.push(resolve));
+    else activeDeliveries++;
+    try { return await deliver(); }
+    finally {
+      const waiting = waitingDeliveries.shift();
+      if (waiting) waiting();
+      else activeDeliveries--;
+    }
+  } : deliver);
   queue.tail = next;
   deliveryTails.set(id, queue);
   try { return await next; }
   finally {
+    if (throttle) pendingDeliveries--;
     queue.depth--;
     if (queue.depth === 0) deliveryTails.delete(id);
   }
 }
 
 function deliver(app: Parameters<typeof platformApi>[0], scope: Scope, id: string, text: string, requestId: string, replyTo?: string, intent?: string, batchId?: string, afterCurrentTurn?: boolean) {
-  return withOrderedDelivery(id, () => deliverOrdered(app, scope, id, text, requestId, replyTo, intent, batchId, afterCurrentTurn));
+  return withOrderedDelivery(id, () => deliverOrdered(app, scope, id, text, requestId, replyTo, intent, batchId, afterCurrentTurn), true);
 }
 
 function deliveryBlocked(target: Session | undefined, id: string) {

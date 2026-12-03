@@ -1,10 +1,11 @@
 import Database from 'better-sqlite3';
-import { mkdtempSync, readdirSync, rmSync } from 'fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { config } from '../src/config.js';
 import { closeDb, getDb, initDb } from '../src/db/index.js';
+import { startWalCheckpointWorker } from '../src/db/wal-checkpoint.js';
 import { createSession, createUser, getSessionUser } from '../src/auth.js';
 import { createTestDatabase } from './helpers/database.js';
 import { knowledgeReadCounts, recordKnowledgeRead } from '../src/services/knowledge-usage.js';
@@ -13,6 +14,34 @@ import { MEMORY_TITLE_NOTICE } from '../src/shared/conversation-context.js';
 
 let cleanup: (() => void) | undefined;
 afterEach(() => cleanup?.());
+
+it('checkpoints committed writes off the request connection and resumes after a reader releases its snapshot', async () => {
+  const fixture = createTestDatabase();
+  cleanup = fixture.cleanup;
+  const db = getDb();
+  db.exec('CREATE TABLE checkpoint_fixture (payload TEXT)');
+  const threshold = db.pragma('wal_autocheckpoint', { simple: true });
+  const warn = vi.fn();
+  const stop = startWalCheckpointWorker(db, warn);
+  const reader = new Database(fixture.path, { readonly: true });
+  try {
+    await vi.waitFor(() => expect(db.pragma('wal_autocheckpoint', { simple: true })).toBe(0));
+    reader.exec('BEGIN');
+    const count = reader.prepare('SELECT count(*) AS n FROM checkpoint_fixture');
+    expect(count.get()).toEqual({ n: 0 });
+    const marker = 'separate-thread-checkpoint-test';
+    db.prepare('INSERT INTO checkpoint_fixture VALUES (?)').run(marker);
+    expect(count.get()).toEqual({ n: 0 });
+    expect(readFileSync(fixture.path).includes(marker)).toBe(false);
+    reader.exec('COMMIT');
+    await vi.waitFor(() => expect(readFileSync(fixture.path).includes(marker)).toBe(true), { timeout: 5000 });
+    expect(warn).not.toHaveBeenCalled();
+  } finally {
+    reader.close();
+    await stop();
+  }
+  expect(db.pragma('wal_autocheckpoint', { simple: true })).toBe(threshold);
+});
 
 describe('database schema and durable session identity', () => {
   it('migrates old project tool grants without reducing the owner or expanding members',()=>{

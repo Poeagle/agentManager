@@ -1545,6 +1545,48 @@ it.each([['test','claude'],['dev-two','codex']])('queues an explicit follow-up t
     payload:{request_id:'bad-reply',reply_to:receipt.message_id,after_current_turn:true,text:'不排队回传'}})).statusCode).toBe(400);
 });
 
+it('bounds delivery across simultaneous dispatches and retains each target receipt', async () => {
+  const targets = Array.from({ length: 8 }, (_, index) => {
+    const id = `batch-child-${index}`;
+    tab(id, owner, 'p', index % 2 ? 'claude' : 'codex');
+    return id;
+  });
+  let active = 0, peak = 0, started = 0;
+  const gate = Promise.withResolvers<void>();
+  const submit = async () => {
+    peak = Math.max(peak, ++active);
+    started++;
+    try { await gate.promise; return true; }
+    finally { active--; }
+  };
+  const codex = vi.spyOn(getAgent('codex').input, 'submit').mockImplementation(submit);
+  const claude = vi.spyOn(getAgent('claude').input, 'submit').mockImplementation(submit);
+  const send = (sender: string, ids: string[]) => app.inject({
+    method: 'POST', url: base + '/messages', headers: header(sender),
+    payload: { request_id: 'parallel-delivery', target_tab_ids: ids, text: '核对变更', intent: 'task' },
+  });
+  const first = send('dev-one', targets.slice(0, 4));
+  const second = send('dev-two', targets.slice(4));
+  try {
+    await vi.waitFor(() => expect(started).toBeGreaterThanOrEqual(4));
+    for (const sender of ['dev-one', 'dev-two']) {
+      const receipt = await app.inject({ url: base + '/operations/parallel-delivery', headers: header(sender) });
+      expect(receipt.json()).toMatchObject({ state: 'pending' });
+    }
+    const durable = getDb().prepare("SELECT count(*) AS total FROM agent_docs_handoffs WHERE request_id='parallel-delivery'").get();
+    expect(durable).toEqual({ total: 4 });
+  } finally {
+    gate.resolve();
+    await Promise.allSettled([first, second]);
+  }
+  expect(peak).toBe(4);
+  const results = (await Promise.all([first, second])).flatMap(response => response.json().result.results);
+  expect(results).toMatchObject(targets.map(tab_id => ({ tab_id, status: 'submitted', message_id: expect.any(String) })));
+  expect((await send('dev-one', targets.slice(0, 4))).json()).toEqual((await first).json());
+  expect(codex).toHaveBeenCalledTimes(4);
+  expect(claude).toHaveBeenCalledTimes(4);
+});
+
 it('delivers several sources immediately in receipt order and routes each reply to its original sender', async () => {
   const claude = vi.spyOn(getAgent('claude').input, 'submit').mockResolvedValue(true);
   const codex = vi.spyOn(getAgent('codex').input, 'submit').mockResolvedValue(true);

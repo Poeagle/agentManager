@@ -21,6 +21,7 @@ import fastifyStatic from '@fastify/static';
 import {resolve,dirname} from 'path';
 import {fileURLToPath} from 'url';
 import {closeDb,initDb,getDb} from './db/index.js';
+import {startWalCheckpointWorker} from './db/wal-checkpoint.js';
 import {initProjects} from './routes/projects.js';
 import {installPlatformApiRegistry} from './services/platform-ai/api-registry.js';
 import {startScheduledTaskScheduler,stopScheduledTaskScheduler} from './services/scheduled-task-runner.js';
@@ -45,6 +46,7 @@ const tlog = (message: string) => {
 const __dirname = dirname(fileURLToPath(import.meta.url));
 let server: FastifyInstance | null = null;
 let shuttingDown = false;
+let stopWalCheckpoint: (() => Promise<void>) | undefined;
 
 // Event loop lag detector — logs when the event loop is blocked for >100ms
 let _lagLast = Date.now();
@@ -303,6 +305,7 @@ async function start() {
   // Start
   t = Date.now();
   await app.listen({ port: config.port, host: config.host });
+  stopWalCheckpoint = startWalCheckpointWorker(getDb(), err => app.log.warn({ err }, 'Background SQLite checkpoint unavailable; using automatic checkpointing'));
   tlog(`[STARTUP] listen: ${Date.now() - t}ms`);
   tlog(`[STARTUP] server ready, accepting connections`);
   void backfillTabConversationMemory(() => !shuttingDown).then(result => {
@@ -349,6 +352,7 @@ async function shutdown(exitCode = 0): Promise<void> {
   try { detachManagedAgents();for(const descriptor of agentDescriptors())await getAgent(descriptor.id).quota.shutdown?.(); } catch (error) { recordFailure('quota reader stop', error); }
   if (closeServer) await closeServer;
   try { await stopSessionStatistics(); } catch (error) { recordFailure('session statistics stop', error); }
+  try { await stopWalCheckpoint?.(); } catch (error) { recordFailure('WAL checkpoint worker stop', error); }
   try { getDb().pragma('wal_checkpoint(TRUNCATE)'); } catch (error) { recordFailure('database checkpoint', error); }
   try { closeDb(); } catch (error) { recordFailure('database close', error); }
 
