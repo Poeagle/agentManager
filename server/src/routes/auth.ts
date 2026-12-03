@@ -103,7 +103,7 @@ function sendRateLimited(reply: FastifyReply, blockedUntil: number) {
 
 export const authRoutes: FastifyPluginAsync = async (app) => {
   let stopCleanup:(()=>void)|undefined;
-  app.addHook('onReady',async()=>{stopCleanup=startAuthSessionCleanup(error=>app.log.warn({err:error},'Expired login cleanup failed'));});
+  app.addHook('onReady',async()=>{stopCleanup=startAuthSessionCleanup(error=>app.log.warn({err:error},'Expired credential cleanup failed'));});
   app.addHook('onClose',async()=>{stopCleanup?.();});
   // Public: does the app need first-run setup, and am I logged in?
   app.get('/auth/status', async (req) => {

@@ -1,0 +1,50 @@
+import { fetchJSON } from './api';
+
+export type TabSharePermission = 'read' | 'ask';
+export const tabShareLabels: Record<TabSharePermission, string> = { read: '只读', ask: '可提问' };
+
+interface TabShareLink {
+  id: string;
+  permission: TabSharePermission;
+  created_at: number;
+  expires_at: number;
+}
+interface SharedTab {
+  tab_name: string;
+  project_name: string;
+  agent: string;
+  status: string;
+  permission: TabSharePermission;
+  expires_at: number;
+  can_ask: boolean;
+  binding: string;
+  messages: Array<{ id: string; role: 'user' | 'assistant'; text: string; timestamp: string | null; phase?: string }>;
+  next_before: string | null;
+}
+const managementPath = (id: string) => `/sessions/${encodeURIComponent(id)}/share-links`;
+const accessHeaders = (token: string) => ({ Authorization: `Bearer ${token}` });
+
+export const tabShareApi = {
+  list: (id: string) => fetchJSON<{ links: TabShareLink[]; can_create: boolean; can_revoke: boolean; can_ask: boolean }>(managementPath(id)),
+  create: (id: string, permission: TabSharePermission, expiresAt: number) =>
+    fetchJSON<{ link: TabShareLink & {share_path: string} }>(managementPath(id), {
+      method: 'POST', body: JSON.stringify({ permission, expires_at: expiresAt }),
+    }),
+  revoke: (id: string, linkId: string) =>
+    fetchJSON<{ ok: boolean }>(`${managementPath(id)}/${encodeURIComponent(linkId)}`, { method: 'DELETE' }),
+  read: (token: string, page?: { before: string; binding: string }, signal?: AbortSignal) =>
+    fetchJSON<SharedTab>(`/tab-share${page ? '?' + new URLSearchParams(page) : ''}`, {
+      credentials: 'omit', headers: accessHeaders(token), signal, referrerPolicy: 'no-referrer',
+    }),
+  ask: async (token: string, input: string, binding: string, guardToken?: string) => {
+    const response = await fetch('/api/tab-share/input', {
+      method: 'POST', credentials: 'omit', referrerPolicy: 'no-referrer',
+      headers: { ...accessHeaders(token), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ input, binding, guard_token: guardToken }),
+    });
+    const body = await response.json().catch(() => null);
+    return { ...body, ok: response.ok, status: response.status } as {
+      ok: boolean; status: number; error?: string; submission?: string; guard_token?: string;
+    };
+  },
+};

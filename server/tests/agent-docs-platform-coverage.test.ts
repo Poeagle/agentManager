@@ -322,6 +322,27 @@ it('finds and pages account usage for a date range through MCP when full history
   }
 }, 20000);
 
+it('discovers tab share management and saves its one-time link using the private transport', async () => {
+  const headers = { authorization: 'Bearer ' + memberToken };
+  const endpoint_id = 'POST /api/sessions/:id/share-links';
+  const catalog = await app.inject({ url:'/api/agent-docs/apis?q=' + encodeURIComponent('生成标签页共享链接') + '&method=POST&limit=1', headers });
+  expect(catalog.json().endpoints).toEqual([expect.objectContaining({ endpoint_id, transport:'secret' })]);
+  const input = { endpoint_id, path_params:{id:'tab'}, body:{permission:'read',expires_at:Date.now() + 60_000} };
+  expect((await invocation({ ...input, request_id:'no-share-secret' })).statusCode).toBe(422);
+  const output = join(fixture.dir, 'tab-share.json');
+  const receipt = await python(['call-transport','--output',output], input);
+  expect(receipt).not.toContain('asl_');
+  expect((await stat(output)).mode & 0o777).toBe(0o600);
+  const { link } = JSON.parse(await readFile(output, 'utf8'));
+  expect(link.share_path).toMatch(/^\/share#asl_/);
+  const guest = { authorization:'Bearer ' + link.share_path.split('#')[1] };
+  expect((await app.inject({url:'/api/tab-share',headers:guest})).statusCode).toBe(200);
+  const result = await invocation({ endpoint_id:'DELETE /api/sessions/:id/share-links/:linkId',
+    path_params:{id:'tab',linkId:link.id},request_id:'revoke-tab-share' });
+  expect(result.json()).toMatchObject({result:{status:'responded',data:{ok:true}}});
+  expect((await app.inject({url:'/api/tab-share',headers:guest})).statusCode).toBe(404);
+});
+
 it('streams attachments using the normal file scope and saves secret responses privately', async () => {
   const file = join(fixture.dir, 'source.txt');
   await writeFile(file, 'streamed attachment');

@@ -85,6 +85,19 @@ function createCurrentSchema(): void {
     );
     CREATE INDEX IF NOT EXISTS idx_session_user_access_user ON session_user_access(user_id,session_id);
 
+    CREATE TABLE IF NOT EXISTS session_share_links (
+      id TEXT PRIMARY KEY,
+      session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+      created_by TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      token_hash TEXT NOT NULL UNIQUE,
+      permission TEXT NOT NULL CHECK(permission IN ('read','ask')),
+      created_at INTEGER NOT NULL,
+      expires_at INTEGER NOT NULL,
+      last_input_at INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS idx_session_share_links_tab ON session_share_links(session_id, expires_at);
+    CREATE INDEX IF NOT EXISTS idx_session_share_links_expiry ON session_share_links(expires_at);
+
     CREATE TABLE IF NOT EXISTS session_record_deletions (
       session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
       state TEXT NOT NULL CHECK(state IN ('pending','failed')),

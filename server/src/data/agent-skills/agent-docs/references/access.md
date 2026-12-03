@@ -67,6 +67,20 @@ python3 scripts/platform_api.py capabilities
 
 Claude 从当前会话的 Skill 目录按需读取。Codex 按当前标签页的清单调用 `platform_skills.py list` 或 `read <source> <id>`。下载和移除在平台「Skills」面板中操作。
 
+## 标签页共享链接
+
+在标签页工具栏打开「共享链接」，在有效链接表格上方点击「新增链接」。具备标签页写权限的创建者或管理员可创建、撤销链接。有效链接可以按权限、短 ID 和到期时间核对。接收方可通过浏览器直接打开链接。只读允许查看该标签页的基本信息和当前对话正文。可提问另允许将文本送到原 Agent 会话，由现有发送保护校验。会话结束或当前无法接收时仍可阅读。发送请求返回明确拒绝时可按原因处理。接收结果未知时先检查对话再决定是否重发。
+
+使用 `platform_api.call` 或 `call-api` 调用 `GET /api/sessions/:id/share-links` 列出有效链接。创建请求包含 `permission`（`read` 或 `ask`）与未来 30 天内的 `expires_at`（UTC Unix 毫秒）。用 `call-transport --output` 保存一次性响应，禁止把凭据写入日志。前端站点地址与响应的 `link.share_path` 组成共享链接。使用 `DELETE /api/sessions/:id/share-links/:linkId`，在 `path_params` 中传入 `id`、`linkId`，随通用写入请求提供 `request_id`。到期和撤销后请求即失效，服务每小时回收过期记录。
+
+```sh
+python3 scripts/platform_api.py call-transport --output ./tab-share.json <<'JSON'
+{"endpoint_id":"POST /api/sessions/:id/share-links","path_params":{"id":"标签页 ID"},"body":{"permission":"read","expires_at":1796342400000}}
+JSON
+```
+
+执行前把示例的到期时间替换为有效的未来时间。收件人入口 `GET /api/tab-share` 和 `POST /api/tab-share/input` 使用链接凭据，由共享页直接调用。
+
 ## 查找和调用平台 API
 
 - `search-api "动作 对象"` 使用 `GET /apis?q=...`。可用 `--method GET` 等方法过滤，默认最多返回 5 条，`--limit` 可取 1 到 10。空结果时用更具体的对象名或接口路径词再查一次。

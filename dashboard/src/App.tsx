@@ -31,6 +31,7 @@ import { channelTabsKey, platformAiApi } from './lib/platform-ai';
 import {NotificationCenter} from './components/NotificationCenter';
 import {notificationApi,notificationFocus,type Notification,type ConversationFocus} from './lib/notifications';
 
+const SharedTabPage = lazy(() => import('./components/SharedTabPage'));
 const ChannelWorkspace = lazy(() => import('./components/ChannelWorkspace').then(module => ({default:module.ChannelWorkspace})));
 const ChannelSettings = lazy(() => import('./components/ChannelSettings').then(module => ({default:module.ChannelSettings})));
 const ChannelDirectoryDialog = lazy(() => import('./components/ChannelSettings').then(module => ({default:module.ChannelDirectoryDialog})));
@@ -1000,9 +1001,9 @@ export default function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <ErrorBoundary label="AgentManager">
-        <AuthGate>
-          {(user, logout) => <Dashboard authUser={user} onLogout={logout} />}
-        </AuthGate>
+        {window.location.pathname === '/share'
+          ? <Suspense fallback={<p role="status" className="p-4 text-sm">正在打开共享对话…</p>}><SharedTabPage /></Suspense>
+          : <AuthGate>{(user, logout) => <Dashboard authUser={user} onLogout={logout} />}</AuthGate>}
       </ErrorBoundary>
     </QueryClientProvider>
   );

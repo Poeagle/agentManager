@@ -1,6 +1,6 @@
 import { sessionWorkspacePath } from '../services/agents/session.js';
 import { saveModelPreference } from '../services/agents/model-preferences.js';
-import {canUseSessionEnvironment,assertEnvironmentUse} from '../services/agents/environment-access.js';
+import {canUseSessionEnvironment,assertEnvironmentUse,isRetiredEnvironment} from '../services/agents/environment-access.js';
 import {detachManagedAgents,observeAgentConversation} from '../services/agents/host.js';
 import {agentForSession,getAgent} from '../services/agents/index.js';
 import {readAgentRuntime,presentAgentSession,sessionAccountLabels,sessionAgentContext} from '../services/agents/session.js';
@@ -36,6 +36,8 @@ import {agentDocsParent} from '../services/agent-docs.js';
 import {broadcastEphemeral,insertEvent} from '../services/event-store.js';
 import {requirePermission,userHasPermission} from '../services/rbac.js';
 import {attachExistingSession} from '../services/session-attachment.js';
+import {canManageTabShareLinks, createTabShareLink, listTabShareLinks, MAX_SHARE_LIFETIME_MS,
+  revokeTabShareLink, supportsTabShareQuestions} from '../services/tab-share-links.js';
 import {BinaryUploadError,binaryUploadLength,binaryUploadParser,saveBinaryUpload} from '../services/file-upload.js';
 
 const MAX_PASTED_IMAGE_BYTES = 10 * 1024 * 1024;
@@ -278,6 +280,45 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
   // Get single session
   const canManageTabAccess=(userId:string,session:NonNullable<ReturnType<typeof sessionManager.getSession>>)=>
     session.created_by_user_id===userId||isAdmin(userId);
+  app.get<{Params:{id:string}}>('/sessions/:id/share-links', async (req, reply) => {
+    const session = sessionManager.getSession(req.params.id);
+    if (!session || !canManageTabShareLinks(req.user!.id, session)) return reply.code(404).send({error:'Session not found'});
+    return reply.header('Cache-Control','private, no-store').send({
+      links:listTabShareLinks(session.id),
+      can_create:userCanAccessSession(req.user!.id, session.id, 'write') && !isRetiredEnvironment(session.agent_environment_id),
+      can_revoke:userCanAccessSession(req.user!.id, session.id, 'write'),
+      can_ask:supportsTabShareQuestions(session),
+    });
+  });
+
+  app.post<{Params:{id:string};Body:{permission?:unknown;expires_at?:unknown}}>('/sessions/:id/share-links', async (req, reply) => {
+    const session = sessionManager.getSession(req.params.id);
+    if (!session || !canManageTabShareLinks(req.user!.id, session, true)) return reply.code(404).send({error:'Session not found'});
+    const permission = req.body?.permission;
+    const expiresAt = req.body?.expires_at;
+    const now = Date.now();
+    if ((permission !== 'read' && permission !== 'ask') || typeof expiresAt !== 'number' ||
+        !Number.isSafeInteger(expiresAt) || expiresAt <= now || expiresAt > now + MAX_SHARE_LIFETIME_MS)
+      return reply.code(400).send({error:'请选择链接权限和未来 30 天内的到期时间'});
+    if (permission === 'ask' && !supportsTabShareQuestions(session))
+      return reply.code(409).send({error:'此标签页当前仅支持创建只读链接'});
+    if (sessionRecordDeletionState(session.id) === 'pending') return reply.code(409).send({error:'标签页正在删除'});
+    const link = createTabShareLink(session.id, req.user!.id, permission, expiresAt);
+    if (!link) return reply.code(409).send({error:'此标签页最多可有 20 个有效链接，请先撤销一个链接'});
+    insertEvent({type:'session.share_link.changed',session_id:session.id,project_id:session.project_id!,
+      data:{actorUserId:req.user!.id,action:'create',linkId:link.id,permission,expiresAt}});
+    return reply.header('Cache-Control','private, no-store').code(201).send({link});
+  });
+
+  app.delete<{Params:{id:string;linkId:string}}>('/sessions/:id/share-links/:linkId', async (req, reply) => {
+    const session = sessionManager.getSession(req.params.id);
+    if (!session || !canManageTabShareLinks(req.user!.id, session, true)) return reply.code(404).send({error:'Session not found'});
+    if (revokeTabShareLink(session.id, req.params.linkId))
+      insertEvent({type:'session.share_link.changed',session_id:session.id,project_id:session.project_id!,
+        data:{actorUserId:req.user!.id,action:'revoke',linkId:req.params.linkId}});
+    return {ok:true};
+  });
+
   app.get<{Params:{id:string}}>('/sessions/:id/access',async(req,reply)=>{
     const session=sessionManager.getSession(req.params.id);
     if(!session||!canManageTabAccess(req.user!.id,session))return reply.code(404).send({error:'Session not found'});

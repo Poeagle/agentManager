@@ -4,6 +4,7 @@ import {createSession,createUser,getSessionUser,purgeExpiredAuthSessions} from '
 import {authRoutes} from '../src/routes/auth.js';
 import {getDb} from '../src/db/index.js';
 import {startAuthSessionCleanup,AUTH_SESSION_CLEANUP_INTERVAL_MS} from '../src/services/auth-session-cleanup.js';
+import {createTabShareLink} from '../src/services/tab-share-links.js';
 import {createTestDatabase} from './helpers/database.js';
 let cleanup:()=>void,stop:(()=>void)|undefined;
 beforeEach(()=>{({cleanup}=createTestDatabase());});
@@ -21,6 +22,22 @@ describe('authentication session retention',()=>{
   const later=createSession(user.id);getDb().prepare("UPDATE auth_sessions SET expires_at=datetime('now','-1 minute') WHERE token=?").run(later);
   await vi.advanceTimersByTimeAsync(AUTH_SESSION_CLEANUP_INTERVAL_MS-1);expect(getDb().prepare('SELECT token FROM auth_sessions WHERE token=?').get(later)).toBeDefined();await vi.advanceTimersByTimeAsync(1);expect(getDb().prepare('SELECT token FROM auth_sessions WHERE token=?').get(later)).toBeUndefined();
   stop();const retained=createSession(user.id);getDb().prepare("UPDATE auth_sessions SET expires_at=datetime('now','-1 minute') WHERE token=?").run(retained);await vi.advanceTimersByTimeAsync(AUTH_SESSION_CLEANUP_INTERVAL_MS);expect(getDb().prepare('SELECT token FROM auth_sessions WHERE token=?').get(retained)).toBeDefined();expect(onError).not.toHaveBeenCalled();
+ });
+ it('reclaims expired tab links at startup and on the hourly sweep', async () => {
+  const {user}=fixture();
+  getDb().prepare("INSERT INTO sessions(id,task,created_by_user_id) VALUES('tab','Retain history',?)").run(user.id);
+  vi.useFakeTimers();
+  const expired=createTabShareLink('tab',user.id,'read',Date.now()-1)!;
+  const later=createTabShareLink('tab',user.id,'read',Date.now()+1)!;
+  const active=createTabShareLink('tab',user.id,'ask',Date.now()+2*AUTH_SESSION_CLEANUP_INTERVAL_MS)!;
+  const lookup=getDb().prepare('SELECT id FROM session_share_links WHERE id=?');
+  stop=startAuthSessionCleanup(vi.fn());
+  expect(lookup.get(expired.id)).toBeUndefined();
+  expect(lookup.get(later.id)).toBeDefined();
+  await vi.advanceTimersByTimeAsync(AUTH_SESSION_CLEANUP_INTERVAL_MS);
+  expect(lookup.get(later.id)).toBeUndefined();
+  expect(lookup.get(active.id)).toBeDefined();
+  expect(getDb().prepare("SELECT task FROM sessions WHERE id='tab'").get()).toEqual({task:'Retain history'});
  });
  it('runs from the authentication plugin lifecycle without a returning browser request',async()=>{
   const {expired}=fixture(),app=Fastify();await app.register(authRoutes,{prefix:'/api'});

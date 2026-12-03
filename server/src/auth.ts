@@ -385,6 +385,10 @@ export async function authHook(req: FastifyRequest, reply: FastifyReply) {
   if (req.method === 'OPTIONS') return; // let CORS preflight through
   const path = req.url.split('?')[0];
   if (!path.startsWith('/api/')) return; // static assets, SPA, etc.
+  // Only these two routes accept a single-tab share capability. It is
+  // checked by the handler and never populates req.user.
+  if ((req.method === 'GET' && req.routeOptions.url === '/api/tab-share') ||
+      (req.method === 'POST' && req.routeOptions.url === '/api/tab-share/input')) return;
   const authorization = req.headers.authorization;
   const direct = typeof req.headers[transportHeader] === 'string' && authorization?.startsWith('Bearer ad1.');
   const invocation = platformInvocationRoute.getStore();

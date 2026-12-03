@@ -27,6 +27,7 @@ description: On-demand reference for AgentManager MCP tools. Find fallback comma
 | 续接已送达的企微任务通知 | 先用 `agents.channel_notices` 找候选，确认后以 `message_id` 和 `route_id` 调 `agents.continue_channel_notice`。 |
 | 查询 Channels 标签页和已授权的聊天 | `platform_api.call` 使用 `GET /api/platform-ai/channel-tabs`。返回 `session_id` 后用 `GET /api/sessions/:id/conversation` 读取普通原生对话和上下文。网页用目录行的「＋」创建机器人，用机器人行的「＋」添加绑定，齿轮管理 Bot 参数。从「会话设置」管理当前绑定及项目订阅。名称可双击编辑。 |
 | 查项目 | 用 `projects` 的 `list` 或 `read`。备用命令为 `list-projects` 和 `read-project`。 |
+| 生成或撤销标签页共享链接 | 搜索“标签页共享链接”，按[共享链接用法](references/access.md#标签页共享链接)选择只读、可提问及到期时间。 |
 | 核对项目或标签页分享 | 用 `platform_api` 搜索“项目授权”或“标签页授权”，读取对应接口说明；当前用户必须有管理该授权的权限。[分层权限](references/access.md#分层权限与分享) |
 | 查询、创建、调整、启停或运行定时任务 | 直接调用 `scheduled_tasks`。[参数与 Python 命令](references/scheduled-tasks.md) |
 | 执行其他平台操作 | 已知接口 ID 直接用 `platform_api.call` 或 `call-api`。未知入口用 `platform_api.search` 或 `search-api`，再查看一条契约。[调用与传输](references/access.md#查找和调用平台-api) |
