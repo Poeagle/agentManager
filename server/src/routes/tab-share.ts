@@ -3,18 +3,23 @@ import type { FastifyError, FastifyPluginAsync } from 'fastify';
 import { agentForSession } from '../services/agents/index.js';
 import { sessionAgentContext, sessionWorkspacePath } from '../services/agents/session.js';
 import { withConversationInput } from '../services/conversation-input-queue.js';
+import { decorateConversationAttachments } from '../services/conversation-attachments.js';
+import { linkConversationInputs } from '../services/conversation-input-links.js';
 import { conversationQuestionReply } from '../services/conversation-question-reply.js';
 import { readConversation } from '../services/conversation-reader.js';
 import { checkSendGuardSubmission } from '../services/conversation-send-guard.js';
 import { rememberFirstSessionTask } from '../services/conversation-session-task.js';
 import { sessionPresenter } from '../services/session-labels.js';
+import { nativeConversationId } from '../services/session-identity.js';
 import { beginSessionAction } from '../services/session-statistics.js';
 import { claimTabShareInput, resolveTabShareLink } from '../services/tab-share-links.js';
+import { openSharedAttachment, sharedAttachment, sharedNativeImages } from '../services/tab-share-attachments.js';
 import { parseBriefContext } from '../shared/conversation-brief.js';
 import { automaticConversationContext } from '../shared/conversation-context.js';
 import { getSetting } from './settings.js';
 
 const unavailable = { error: '共享链接无效、已过期或已撤销' };
+const attachmentUnavailable = { error: '附件不可用' };
 const conversationChanged = { error: '对话已变化，请刷新后再发送', submission: 'rejected' };
 
 export const tabShareRoutes: FastifyPluginAsync = async app => {
@@ -49,26 +54,81 @@ export const tabShareRoutes: FastifyPluginAsync = async app => {
       codex_session_id: session.codex_session_id || null,
       claude_session_id: session.claude_session_id || null,
       project_path: sessionWorkspacePath(session),
-    }, { before, plainText: true, limit: 40 });
+    }, { before, plainText: true, includeGeneratedImages: true, limit: 40 });
     const current = resolveTabShareLink(authorization);
     if (!current) return reply.code(404).send(unavailable);
     if (current.binding !== binding || (before && page.reset))
       return reply.code(409).send(conversationChanged);
 
     const { tab_name, project_name } = sessionPresenter(link.created_by)(session);
+    const linked = linkConversationInputs(session.id, nativeConversationId(session), page.messages);
+    const decorated = decorateConversationAttachments(session.id, linked);
     return {
       tab_name, project_name, agent: agentForSession(session).descriptor.label, status: current.session.status,
       theme: getSetting('app_theme'), permission: link.permission, expires_at: link.expires_at, can_ask: current.canAsk, binding,
-      messages: page.messages.flatMap(({ id, role, text, timestamp, phase, presentation }) => {
+      messages: decorated.flatMap(({ id, role, text, timestamp, phase, presentation, attachments, generated_image, batch }, index) => {
         if ((role !== 'user' && role !== 'assistant') || presentation || phase === 'error') return [];
+        const projectAttachments = (items: NonNullable<typeof attachments>, prefixLength = 0) => items.flatMap(item => {
+          const attachment = sharedAttachment(access, item);
+          return attachment ? [{ ...attachment, offset: item.offset === undefined ? undefined : Math.max(0, item.offset - prefixLength) }] : [];
+        });
+        const brief = role === 'user' ? parseBriefContext(text) : null;
+        let files: NonNullable<ReturnType<typeof sharedAttachment>>[] = [];
+        let parts: Array<{ text: string; attachments: typeof files }> | undefined;
         if (role === 'user') {
-          text = parseBriefContext(text)?.input ?? text;
+          text = brief?.input ?? text;
           if (automaticConversationContext(text)) return [];
+          if (batch?.length) {
+            parts = batch.flatMap((part, partIndex) => {
+              const context = partIndex === 0 ? parseBriefContext(part.text) : null;
+              const body = context?.input ?? part.text;
+              if (automaticConversationContext(body)) return [];
+              return [{ text: body, attachments: projectAttachments(part.attachments, context?.prefixLength) }];
+            });
+            text = parts.map(part => part.text).join('\n\n');
+          } else if (attachments?.length) {
+            files = projectAttachments(attachments, brief?.prefixLength);
+          } else {
+            const native = sharedNativeImages(access, text, linked[index].image_paths ?? []);
+            ({ text, attachments: files } = native);
+          }
+        } else if (generated_image) {
+          const image = sharedAttachment(access, { kind: 'image', name: generated_image.name, path: generated_image.path }, 'artifacts');
+          if (image) files.push(image);
         }
-        return text.trim() ? [{ id, role, text, timestamp, phase }] : [];
+        return text.trim() || files.length || parts?.length ? [{
+          id, role, text, timestamp, phase, ...(files.length ? { attachments: files } : {}),
+          ...(parts?.length ? { batch: parts } : {}),
+        }] : [];
       }),
       next_before: page.has_more ? page.messages[0]?.id ?? null : null,
     };
+  });
+
+  app.get('/tab-share/attachment', async (req, reply) => {
+    const { authorization } = req.headers;
+    const access = resolveTabShareLink(authorization);
+    const id = req.headers['x-tab-share-attachment'];
+    if (!access || typeof id !== 'string') return reply.code(404).send(attachmentUnavailable);
+    const attachment = await openSharedAttachment(access, id);
+    if (!attachment) return reply.code(404).send(attachmentUnavailable);
+    let streaming = false;
+    try {
+      if (resolveTabShareLink(authorization)?.binding !== access.binding || reply.raw.destroyed)
+        return reply.code(404).send(attachmentUnavailable);
+      const output = reply
+        .header('X-Content-Type-Options', 'nosniff')
+        .header('Content-Security-Policy', "sandbox; default-src 'none'")
+        .header('Content-Disposition', 'attachment')
+        .header('Content-Length', attachment.size)
+        .type(attachment.mime);
+      if (!attachment.size) return output.send(Buffer.alloc(0));
+      const stream = attachment.file.createReadStream({ end: attachment.size - 1 });
+      streaming = true;
+      return output.send(stream);
+    } finally {
+      if (!streaming) await attachment.file.close();
+    }
   });
 
   app.post<{Body:{input?:unknown;binding?:unknown;guard_token?:unknown}}>('/tab-share/input', {

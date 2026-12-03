@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link2 } from 'lucide-react';
 import { ApiError, type ConversationMessage } from '../lib/api';
@@ -10,7 +10,7 @@ import { ConversationComposerEditor } from './ConversationComposerEditor';
 import { ConversationImagePreviewRoot } from './ConversationImagePreview';
 import { ConversationReadingWorkspace } from './ConversationReadingTools';
 import { ConversationSendButton } from './ConversationSendButton';
-import { tabShareApi, tabShareLabels } from '../lib/tab-share';
+import { sharedConversationMessage, tabShareApi, tabShareLabels } from '../lib/tab-share';
 import './SessionConversation.css';
 
 const invalidLink = '共享链接无效、已过期或已撤销';
@@ -20,10 +20,11 @@ const statuses: Record<string, string> = {
 };
 
 type SharedTab = Awaited<ReturnType<typeof tabShareApi.read>>;
-const emptyMessages: ConversationMessage[] = [];
+type SharedMessage = SharedTab['messages'][number];
+const emptyMessages: SharedMessage[] = [];
 const ignore = () => {};
 
-function mergeMessages(older: ConversationMessage[], newer: ConversationMessage[]) {
+function mergeMessages(older: SharedMessage[], newer: SharedMessage[]) {
   return [...new Map([...older, ...newer].map(message => [message.id, message])).values()];
 }
 
@@ -38,6 +39,7 @@ function SharedConversation({ token }: { token: string }) {
   const [error, setError] = useState('');
   const readingRoot = useRef<HTMLElement>(null);
   const list = useRef<HTMLDivElement>(null);
+  const loadAttachment = useCallback((id: string, signal: AbortSignal) => tabShareApi.attachment(token, id, signal), [token]);
   const pinned = useRef(true);
   const prependHeight = useRef<number | undefined>(undefined);
   const latest = useQuery({
@@ -47,8 +49,8 @@ function SharedConversation({ token }: { token: string }) {
   });
   const data = latest.data;
   const history = page?.binding === data?.binding ? page : null;
-  const messages = useMemo(() => history && data
-    ? mergeMessages(history.messages, data.messages) : data?.messages ?? emptyMessages, [data, history]);
+  const messages = useMemo(() => (history && data
+    ? mergeMessages(history.messages, data.messages) : data?.messages ?? emptyMessages).map(sharedConversationMessage), [data, history]);
   const groups = useMemo(() => groupConversationProgress(messages), [messages]);
   const before = (history ?? data)?.next_before;
   const theme = data?.theme;
@@ -165,7 +167,7 @@ function SharedConversation({ token }: { token: string }) {
   }
 
   return <main className="h-[100dvh]">
-    <ConversationImagePreviewRoot allowLocalFiles={false}>
+    <ConversationImagePreviewRoot key={binding} allowLocalFiles={false} loadAttachment={loadAttachment}>
       <div className="session-chat-container">
         <section ref={readingRoot} className="session-chat" aria-label="会话对话">
           <header className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-[var(--border)] px-4 py-2">

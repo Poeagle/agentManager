@@ -1,4 +1,6 @@
 import Fastify, { type FastifyInstance } from 'fastify';
+import { mkdirSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { authHook, createSession, createUser, setProjectToolAccess } from '../src/auth.js';
 import { getDb } from '../src/db/index.js';
@@ -10,6 +12,8 @@ import * as guard from '../src/services/conversation-send-guard.js';
 import * as reader from '../src/services/conversation-reader.js';
 import * as queue from '../src/services/conversation-input-queue.js';
 import { purgeExpiredTabShareLinks } from '../src/services/tab-share-links.js';
+import { rememberConversationAttachments } from '../src/services/conversation-attachments.js';
+import { tabFileDirectory } from '../src/services/tab-storage.js';
 import { createTestDatabase } from './helpers/database.js';
 
 let app: FastifyInstance;
@@ -20,6 +24,7 @@ let cookie: string;
 const path = '/api/sessions/tab/share-links';
 const cursor = 'a'.repeat(32);
 const getExpiry = () => Date.now() + 60_000;
+const samplePng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jxioAAAAASUVORK5CYII=', 'base64');
 
 function create(permission = 'read', expires_at = getExpiry(), tab = 'tab') {
   return app.inject({ method: 'POST', url: `/api/sessions/${tab}/share-links`, headers: { cookie },
@@ -65,6 +70,60 @@ afterEach(async () => {
   await app.close();
   fixture.cleanup();
   vi.restoreAllMocks();
+});
+
+it.each(['codex', 'claude'])('restores and serves only shared %s conversation attachments', async agent => {
+  getDb().prepare('UPDATE sessions SET agent_id=?,cli_type=? WHERE id=?').run(agent, agent, 'tab');
+  const directory = tabFileDirectory('tab', 'attachments');
+  mkdirSync(directory, { recursive: true });
+  const image = join(directory, 'example.png');
+  const file = join(directory, 'notes.txt');
+  writeFileSync(image, samplePng);
+  writeFileSync(file, 'shared notes');
+  rememberConversationAttachments('tab', 'sent', '查看附件', [
+    { kind: 'image', name: 'example.png', path: image, offset: 2 },
+    { kind: 'file', name: 'notes.txt', path: file },
+  ], agent === 'codex');
+  const otherFolder = tabFileDirectory('private-tab', 'attachments');
+  mkdirSync(otherFolder, { recursive: true });
+  const otherFile = join(otherFolder, 'private.txt');
+  writeFileSync(otherFile, 'private');
+  vi.spyOn(reader, 'readConversation').mockResolvedValue({
+    messages: [
+      { id: cursor, role: 'user', text: '查看[Image #1]附件\n\n附件：\n- notes.txt: ' + file,
+        client_id: 'sent', image_paths: [image], timestamp: null },
+      { id: 'b'.repeat(32), role: 'user', text: '原生图片[Image #1]', image_paths: [image], timestamp: null },
+      { id: 'c'.repeat(32), role: 'user', text: '另一个标签页', timestamp: null,
+        attachments: [{ kind: 'file', name: 'private.txt', path: otherFile }] },
+    ], statistics: [], has_more: false, reset: false, available: true, generation: null, metadata: null, cache_drops: [],
+  });
+  const { link, headers } = await shared();
+  const response = await app.inject({ url: '/api/tab-share', headers });
+  const [restored, native, unrelated] = response.json().messages;
+  expect(restored.text).toBe('查看附件');
+  expect(restored.attachments).toEqual([
+    { kind: 'image', name: 'example.png', offset: 2, id: expect.any(String) },
+    { kind: 'file', name: 'notes.txt', id: expect.any(String) },
+  ]);
+  expect(native).toMatchObject({text: '原生图片', attachments: [{ name: 'example.png', kind: 'image', offset: 4 }]});
+  expect(unrelated.attachments).toBeUndefined();
+  expect(response.body).not.toContain(directory);
+  const getFile = (id: string, auth = headers) => app.inject({
+    url: '/api/tab-share/attachment', headers: { ...auth, 'x-tab-share-attachment': id },
+  });
+  const picture = await getFile(restored.attachments[0].id);
+  expect(picture.headers['content-type']).toBe('image/png');
+  expect(picture.headers['cache-control']).toBe('private, no-store');
+  expect(picture.rawPayload).toEqual(samplePng);
+  expect((await getFile(restored.attachments[1].id)).body).toBe('shared notes');
+  expect((await getFile(restored.attachments[1].id, (await shared()).headers)).statusCode).toBe(404);
+  expect((await getFile(restored.attachments[1].id, { authorization: '' })).statusCode).toBe(404);
+  expect((await getFile(file)).statusCode).toBe(404);
+  unlinkSync(file);
+  symlinkSync(otherFile, file);
+  expect((await getFile(restored.attachments[1].id)).statusCode).toBe(404);
+  await app.inject({ method: 'DELETE', url: path + '/' + link.id, headers: { cookie } });
+  expect((await getFile(restored.attachments[0].id)).statusCode).toBe(404);
 });
 
 it('reads one paginated transcript with a detached credential and protects the native fields', async () => {

@@ -550,6 +550,8 @@ export const ConversationBubble = memo(function ConversationBubble({
                 generatedImages={generatedImages}
               />
             ) : null}
+            {!!message.attachments?.length && <ConversationMessageAttachments items={message.attachments} projectId={projectId}
+              projectPath={projectPath} onOpenFile={onOpenFile} />}
           </>
         )}
         {streaming && !isThinkingOnly(message) && (

@@ -79,7 +79,7 @@ python3 scripts/platform_api.py call-transport --output ./tab-share.json <<'JSON
 JSON
 ```
 
-执行前把示例的到期时间替换为有效的未来时间。收件人入口 `GET /api/tab-share` 和 `POST /api/tab-share/input` 使用链接凭据，由共享页直接调用。读取入口返回平台主题 `theme` 及分页后的对话正文。自动注入的上下文及上次会话的接续摘要仅供原会话使用。
+执行前把示例的到期时间替换为有效的未来时间。收件人在共享页可以读取对话、预览图片和下载附件，可提问链接还可以发送文本。共享页使用 `Authorization: Bearer <link token>` 访问 `GET /api/tab-share`，读取 `theme`、分页正文及附件的 `id`、名称和类型。点击附件时，共享页使用同一个链接凭据调用 `GET /api/tab-share/attachment`，并通过 `X-Tab-Share-Attachment` 提交对应的 `id`。附件不存在、属于其他链接或链接已失效时返回 404。可提问的共享页通过 `POST /api/tab-share/input` 发送文本。自动注入的上下文及上次会话的接续摘要仅供原会话使用。
 
 ## 查找和调用平台 API
 

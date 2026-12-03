@@ -1,12 +1,14 @@
-import {lazy,Suspense,useEffect,useMemo,useState} from 'react';
+import {lazy,Suspense,useEffect,useMemo,useRef,useState} from 'react';
 import {Dialog} from './Dialog';
-import {PanelRight,Maximize2,Loader2} from 'lucide-react';
+import {PanelRight,Maximize2,Loader2,Download} from 'lucide-react';
 import {ApiError,fetchJSON} from '../lib/api';
 import type {FileSourcePosition} from '../lib/document-links';
 import {isWithinExplorerRoot} from '../lib/explorer-path';
+import {exportBlobToLocalFolder} from '../lib/file-export';
 import './ConversationFilePreview.css';
 const FileExplorer=lazy(()=>import('./FileExplorer').then(module=>({default:module.FileExplorer})));
-export interface ConversationPreviewFile {path:string;rootPath:string;projectId:string|null;name:string;fileOnly?:boolean;position?:FileSourcePosition}
+const PdfPreview=lazy(()=>import('./PdfPreview').then(module=>({default:module.PdfPreview})));
+export interface ConversationPreviewFile {path:string;rootPath:string;projectId:string|null;name:string;fileOnly?:boolean;position?:FileSourcePosition;load?:(signal:AbortSignal)=>Promise<Response>}
 interface PathInfo {path:string;type:'file'|'directory'|'other'}
 
 export function getConversationPathInfo(path:string,projectId:string|null,signal:AbortSignal) {
@@ -18,8 +20,64 @@ interface PreviewProps {file:ConversationPreviewFile;onClose:()=>void;dock?:{lef
 /** Reuse the workspace's read-only tree and renderers without changing its tabs. */
 export function ConversationFilePreview(props:PreviewProps) {
   const {file}=props;
+  if(file.load)return <SharedFilePreview key={file.path} name={file.name} load={file.load} onClose={props.onClose}/>;
   return <ScopedFilePreview key={JSON.stringify([file.path,file.rootPath,file.projectId,!!file.fileOnly])} {...props}/>;
 }
+
+function SharedFilePreview({name,load,onClose}:{name:string;load:(signal:AbortSignal)=>Promise<Response>;onClose:()=>void}) {
+  const pdf=/\.pdf$/i.test(name);
+  const text=/\.(?:txt|md|csv|tsv|json|log|xml|ya?ml|py|js|ts|dos|sql)$/i.test(name);
+  const [preview,setPreview]=useState<string|Uint8Array|null>(null);
+  const [loading,setLoading]=useState(pdf||text);
+  const [error,setError]=useState('');
+  const [downloading,setDownloading]=useState(false);
+  const downloadController=useRef<AbortController|null>(null);
+  useEffect(()=>()=>{
+    downloadController.current?.abort();
+  },[]);
+  useEffect(()=>{
+    if(!pdf&&!text)return;
+    const controller=new AbortController();
+    void load(controller.signal).then(async response=>{
+      const length=Number(response.headers.get('Content-Length'));
+      if(length>(pdf?20:1)*1024*1024){
+        await response.body?.cancel();
+        return;
+      }
+      const data=pdf?new Uint8Array(await response.arrayBuffer()):await response.text();
+      if(!controller.signal.aborted)setPreview(data);
+    }).catch(()=>{if(!controller.signal.aborted)setError('附件预览失败。');}).finally(()=>{
+      if(!controller.signal.aborted)setLoading(false);
+    });
+    return ()=>controller.abort();
+  },[load,pdf,text]);
+  async function download() {
+    if(downloadController.current)return;
+    const controller=new AbortController();
+    downloadController.current=controller;
+    setDownloading(true);
+    setError('');
+    try {
+      await exportBlobToLocalFolder(()=>load(controller.signal),name,{signal:controller.signal});
+    } catch {
+      if(!controller.signal.aborted)setError('附件下载失败，请重试。');
+    } finally {
+      downloadController.current=null;
+      if(!controller.signal.aborted)setDownloading(false);
+    }
+  }
+  return <Dialog title={`文件预览 · ${name}`} size="image" onClose={onClose}
+    actions={<button type="button" className="conversation-preview-dock" onClick={()=>void download()} disabled={downloading}>
+      <Download size={15}/>{downloading?'正在下载…':'下载文件'}
+    </button>}>
+    <div className="overflow-auto p-4 text-sm" style={{maxHeight:'74dvh',height:preview instanceof Uint8Array?'74dvh':undefined}}>
+      {loading?<p role="status">正在读取附件…</p>:typeof preview==='string'?<pre className="whitespace-pre-wrap break-words">{preview}</pre>:preview?
+        <Suspense fallback={<p role="status">正在加载 PDF…</p>}><PdfPreview data={preview}/></Suspense>:!error&&<p>下载文件后可在本地打开。</p>}
+      {error&&<p role="alert">{error}</p>}
+    </div>
+  </Dialog>;
+}
+
 function ScopedFilePreview({file,onClose,dock,onDock,canDock=true}:PreviewProps) {
   const rootPath=file.fileOnly?file.path:file.rootPath;
   const [tabsHost,setTabsHost]=useState<HTMLDivElement|null>(null);

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
@@ -21,10 +21,28 @@ test('creates, opens and revokes a tab share link without guest login', async ({
   const { project } = await (await page.request.post('/api/projects', {
     data: { name: '共享验收项目', path: projectPath },
   })).json();
+  const question = '普通用户问题';
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jxioAAAAASUVORK5CYII=';
+  let imagePath: string;
+  let nativeQuestion: string;
   const db = new Database(join(root, 'agentmanager.db'));
   try {
     db.prepare(`INSERT INTO sessions(id,project_id,task,status,mode,cli_type,codex_session_id,created_by_user_id)
       VALUES(?,?,?,'completed','session','codex',?,?)`).run(id, project.id, '验收对话', id, user.id);
+    const upload = async (suffix: string, data: object) => {
+      const result = await page.request.post(`/api/sessions/${id}/paste-${suffix}`, { data });
+      expect(result.ok()).toBeTruthy();
+      return (await result.json()).path as string;
+    };
+    imagePath = await upload('image', { dataUrl: 'data:image/png;base64,' + png });
+    const filePath = await upload('file', { filename: 'notes.txt', dataUrl: 'data:text/plain;base64,' + Buffer.from('共享附件正文').toString('base64') });
+    nativeQuestion = question + '[Image #1]\n\n附件：\n- notes.txt: ' + filePath;
+    const inputKey = createHash('sha256').update(JSON.stringify([nativeQuestion, [imagePath]])).digest('hex');
+    db.prepare('INSERT INTO conversation_attachments(session_id,client_id,input_key,input_text,attachments) VALUES(?,?,?,?,?)')
+      .run(id, 'attachment-input', inputKey, question, JSON.stringify([
+        { kind: 'image', name: 'screen.png', path: imagePath, offset: question.length },
+        { kind: 'file', name: 'notes.txt', path: filePath },
+      ]));
   } finally {
     db.close();
   }
@@ -32,15 +50,19 @@ test('creates, opens and revokes a tab share link without guest login', async ({
   mkdirSync(directory, { recursive: true });
   const context = '<octoally_tab_identity>\nInternal tab identity fixture\n</octoally_tab_identity>';
   const earlierQuestion = '用目录定位的早期问题';
-  const question = '普通用户问题';
   const answer = '共享对话正文 43';
   const reply = [answer, '## 验收标题', '**加粗正文**', '| 名称 | 状态 |\n| --- | --- |\n| 样例 | 成功 |', '```text\nshared code\n```', '`/project/private.txt`'].join('\n\n');
   const records = Array.from({ length: 44 }, (_, index) => JSON.stringify({
     timestamp: new Date(Date.UTC(2025, 2, 1, 0, 0, index)).toISOString(),
     type: 'response_item',
     payload: { type: 'message', id: `shared-item-${index}`, role: [34, 40, 41].includes(index) ? 'user' : 'assistant', phase: index === 42 ? 'commentary' : 'final',
-      content: [{ type: [34, 40, 41].includes(index) ? 'input_text' : 'output_text',
-        text: index === 43 ? reply : index === 41 ? question : index === 40 ? context : index === 34 ? earlierQuestion : `共享对话正文 ${index}` }] },
+      content: index === 41 ? [
+        { type: 'input_text', text: nativeQuestion },
+        { type: 'input_text', text: `<image name=[Image #1] path="${imagePath}">` },
+        { type: 'input_image', image_url: 'data:image/png;base64,' + png },
+        { type: 'input_text', text: '</image>' },
+      ] : [{ type: [34, 40].includes(index) ? 'input_text' : 'output_text',
+        text: index === 43 ? reply : index === 40 ? context : index === 34 ? earlierQuestion : `共享对话正文 ${index}` }] },
   }));
   writeFileSync(join(directory, `rollout-${id}.jsonl`), records.join('\n') + '\n');
   await page.request.put('/api/settings', { data: { settings: { statusline_prompted: 'true', app_theme: 'light' } } });
@@ -61,6 +83,7 @@ test('creates, opens and revokes a tab share link without guest login', async ({
   const ownerQuestion = page.locator('.session-chat-message.user').filter({ hasText: question });
   await expect(ownerAnswer.getByRole('heading', { name: '验收标题' })).toBeVisible();
   await expect(ownerQuestion).toBeVisible();
+  await expect(ownerQuestion.getByRole('button', { name: '打开附件 screen.png' })).toBeVisible();
   const bubbleStyle = (node: Element) => {
     const body = node.querySelector('.session-chat-body')!;
     const { backgroundColor, borderRadius, display, padding } = getComputedStyle(body);
@@ -107,6 +130,23 @@ test('creates, opens and revokes a tab share link without guest login', async ({
     await expect(guestAnswer.locator('code').getByText('/project/private.txt')).toBeVisible();
     await expect(guestAnswer.getByRole('link', { name: 'private.txt' })).toHaveCount(0);
     expect(await guestQuestion.evaluate(bubbleStyle)).toEqual(ownerQuestionStyle);
+    await expect(guestQuestion).not.toContainText('[Image #1]');
+    await guestQuestion.getByRole('button', { name: '打开附件 screen.png' }).click();
+    const picture = guestPage.getByRole('dialog', { name: '图片预览 · screen.png' });
+    await expect.poll(() => picture.getByRole('img').evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(1);
+    await picture.getByRole('button', { name: '关闭图片预览 · screen.png' }).click();
+    await expect(picture).toBeHidden();
+    await guestQuestion.getByRole('button', { name: '打开附件 notes.txt' }).click();
+    const file = guestPage.getByRole('dialog', { name: '文件预览 · notes.txt' });
+    await expect(file.getByText('共享附件正文')).toBeVisible();
+    await guestPage.evaluate(() => { Reflect.deleteProperty(window, 'showSaveFilePicker'); });
+    const downloadEvent = guestPage.waitForEvent('download');
+    await file.getByRole('button', { name: '下载文件' }).click();
+    const download = await downloadEvent;
+    expect(download.suggestedFilename()).toBe('notes.txt');
+    expect(await download.failure()).toBeNull();
+    await file.getByRole('button', { name: '关闭文件预览 · notes.txt' }).click();
+    await expect(file).toBeHidden();
     await guestPage.setViewportSize({ width: 1560, height: 740 });
     await expect(guestPage.getByRole('button', { name:'章节目录' })).toBeVisible();
     const leftHandle = guestPage.getByRole('separator', { name: '左侧阅读宽度' });

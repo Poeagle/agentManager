@@ -8,25 +8,42 @@ import {exportBlobToLocalFolder} from '../lib/file-export';
 import {imageExportBlob,imageExportFormats,imageExportName,isSvgImage,type ExportableImage,type ImageExportFormat} from '../lib/image-export';
 import './ConversationImagePreview.css';
 
-type PreviewImage=ExportableImage;
+type AttachmentLoader=(id:string,signal:AbortSignal)=>Promise<Response>;
+type PreviewImage=ExportableImage & {load?: (signal:AbortSignal)=>Promise<Response>};
 type Selection=({kind:'image'}&PreviewImage)|({kind:'file'}&ConversationPreviewFile);
-const Preview=createContext<{active:boolean;allowLocalFiles:boolean;image:(image:PreviewImage)=>void;file:(file:ConversationPreviewFile)=>void;hover:{show:(image:PreviewImage,anchor:HTMLElement)=>void;hide:()=>void}}|null>(null);
+const Preview=createContext<{active:boolean;allowLocalFiles:boolean;loadAttachment?:AttachmentLoader;image:(image:PreviewImage)=>void;file:(file:ConversationPreviewFile)=>void;hover:{show:(image:PreviewImage,anchor:HTMLElement)=>void;hide:()=>void}}|null>(null);
 const sidebarWidthKey='conversation-preview-width';
 function savedSidebarWidth(){try{const value=Number(localStorage.getItem(sidebarWidthKey));if(value>=.2&&value<=.7)return value;}catch{/* Storage may be unavailable. */}return .46;}
+function usePreviewImageSource(image:PreviewImage) {
+  const [source,setSource]=useState<{src?:string;failed?:boolean;mimeType?:string}>({});
+  useEffect(()=>{
+    if(!image.load)return;
+    const controller=new AbortController();
+    let url:string|undefined;
+    void image.load(controller.signal).then(response=>response.blob()).then(blob=>{
+      if(controller.signal.aborted)return;
+      url=URL.createObjectURL(blob);
+      setSource({src:url,mimeType:blob.type});
+    }).catch(()=>{if(!controller.signal.aborted)setSource({failed:true});});
+    return ()=>{controller.abort();if(url)URL.revokeObjectURL(url);};
+  },[image.load]);
+  return image.load?source:{src:image.src,mimeType:image.mimeType};
+}
 function HoverImagePreview({image}:{image:PreviewImage&{anchor:DOMRect}}) {
   const [natural,setNatural]=useState({width:0,height:0}),[failed,setFailed]=useState(false);
+  const source=usePreviewImageSource(image);
   const above=image.anchor.top>=window.innerHeight-image.anchor.bottom;
   const maxWidth=Math.max(1,Math.min(960,window.innerWidth-32)-18);
   const maxHeight=Math.max(1,Math.min(560,(above?image.anchor.top:window.innerHeight-image.anchor.bottom)-48));
   const scale=natural.width?Math.min(1,maxWidth/natural.width,maxHeight/natural.height):1;
   const width=natural.width?natural.width*scale:Math.min(300,maxWidth),height=natural.height?natural.height*scale:undefined;
   return <div className="conversation-image-hover" role="tooltip" aria-label={`图片缩略预览 · ${image.name}`} style={{left:Math.max(8,Math.min(image.anchor.left,window.innerWidth-width-26)),...(above?{bottom:window.innerHeight-image.anchor.top+8}:{top:image.anchor.bottom+8})}}>
-    {failed?<span>图片加载失败，点击可重试预览</span>:<img src={image.src} alt={image.name} style={{width:natural.width?width:undefined,height,maxWidth,maxHeight}} onLoad={event=>setNatural({width:event.currentTarget.naturalWidth,height:event.currentTarget.naturalHeight})} onError={()=>setFailed(true)}/>}
+    {failed||source.failed?<span>图片加载失败，点击可重试预览</span>:source.src?<img src={source.src} alt={image.name} style={{width:natural.width?width:undefined,height,maxWidth,maxHeight}} onLoad={event=>setNatural({width:event.currentTarget.naturalWidth,height:event.currentTarget.naturalHeight})} onError={()=>setFailed(true)}/>:<span>正在加载图片…</span>}
     <span>{image.name}</span>
   </div>;
 }
 /** One preview per conversation; hiding/switching a session releases its overlay. */
-export function ConversationImagePreviewRoot({children,active=true,allowLocalFiles=true,onOpen}:{children:ReactNode;active?:boolean;allowLocalFiles?:boolean;onOpen?:()=>void}) {
+export function ConversationImagePreviewRoot({children,active=true,allowLocalFiles=true,onOpen,loadAttachment}:{children:ReactNode;active?:boolean;allowLocalFiles?:boolean;onOpen?:()=>void;loadAttachment?:AttachmentLoader}) {
   const inherited=useContext(Preview),[selected,setSelected]=useState<Selection|null>(null);
   const [hovered,setHovered]=useState<(PreviewImage&{anchor:DOMRect})|null>(null);
   const hoverTimer=useRef<ReturnType<typeof setTimeout>|null>(null);
@@ -64,7 +81,7 @@ export function ConversationImagePreviewRoot({children,active=true,allowLocalFil
     position.current=node?{node,top:node.scrollTop,left:node.scrollLeft}:null;
     onOpen?.();if(image.kind==='image')setDocked(false);setSelected(image);
   },[onOpen,hideHover]);
-  const actions=useMemo(()=>({active,allowLocalFiles,image:(image:PreviewImage)=>open({...image,kind:'image'}),file:(file:ConversationPreviewFile)=>open({...file,kind:'file'}),hover}),[active,allowLocalFiles,open,hover]);
+  const actions=useMemo(()=>({active,allowLocalFiles,loadAttachment,image:(image:PreviewImage)=>open({...image,kind:'image'}),file:(file:ConversationPreviewFile)=>open({...file,kind:'file'}),hover}),[active,allowLocalFiles,loadAttachment,open,hover]);
   const close=()=>{setSelected(null);setDocked(false);const saved=position.current;position.current=null;if(saved)requestAnimationFrame(()=>{if(saved.node.isConnected){saved.node.scrollTop=saved.top;saved.node.scrollLeft=saved.left;}});};
   useEffect(()=>{if(!active)setSelected(null);},[active]);
   useEffect(()=>{if(!selected||!active||docked)return;const before=document.body.style.overflow;document.body.style.overflow='hidden';return()=>{document.body.style.overflow=before;};},[!!selected,active,docked]);
@@ -89,10 +106,12 @@ export function useConversationPreviewActive(){return useContext(Preview)?.activ
 export function useConversationImagePreview(){return useContext(Preview)?.image;}
 export function useConversationFilePreview(){return useContext(Preview)?.file;}
 export function useConversationImageHover(){return useContext(Preview)?.hover;}
+export function useConversationAttachmentLoader(){return useContext(Preview)?.loadAttachment;}
 
 const imageDialogWidth=960;
 
 export function ImagePreview({image,onClose}:{image:PreviewImage;onClose:()=>void}) {
+  const source=usePreviewImageSource(image);
   const stage=useRef<HTMLDivElement>(null),[natural,setNatural]=useState({width:0,height:0});
   const [viewport,setViewport]=useState(()=>({width:window.innerWidth,height:window.innerHeight}));
   const [maximized,setMaximized]=useState(false);
@@ -104,11 +123,12 @@ export function ImagePreview({image,onClose}:{image:PreviewImage;onClose:()=>voi
   const exportController=useRef<AbortController|null>(null);
   useEffect(()=>()=>exportController.current?.abort(),[]);
   async function download() {
-    if(exportController.current)return;
+    if(exportController.current||!source.src)return;
     const controller=new AbortController();exportController.current=controller;setExporting(true);setExportError('');setExportNotice('');
     try {
       const background=stage.current?getComputedStyle(stage.current).backgroundColor:undefined;
-      const result=await exportBlobToLocalFolder(()=>imageExportBlob(image,selectedFormat,{signal:controller.signal,background}),imageExportName(image.name,selectedFormat,image.mimeType|| (isSvgImage(image)?'image/svg+xml':undefined)),{signal:controller.signal});
+      const exportImage={...image,src:source.src,mimeType:source.mimeType};
+      const result=await exportBlobToLocalFolder(()=>imageExportBlob(exportImage,selectedFormat,{signal:controller.signal,background}),imageExportName(image.name,selectedFormat,source.mimeType|| (isSvgImage(image)?'image/svg+xml':undefined)),{signal:controller.signal});
       if(!controller.signal.aborted&&result.kind!=='cancelled')setExportNotice(result.kind==='saved'?'图片已保存':'已开始下载图片');
     }catch(error){if(!controller.signal.aborted)setExportError(error instanceof Error?error.message:'图片下载失败，请重试。');}
     finally{exportController.current=null;if(!controller.signal.aborted)setExporting(false);}
@@ -151,9 +171,9 @@ export function ImagePreview({image,onClose}:{image:PreviewImage;onClose:()=>voi
       {maximized?<Minimize2 size={15}/>:<Maximize2 size={15}/>}
     </button></>}>
     <div ref={stage} className="conversation-image-preview-stage" style={maximized?undefined:{height}} tabIndex={0} aria-label="图片预览区域">
-      {failed?<p role="alert">图片加载失败，请关闭后重试。</p>:<div className="conversation-image-preview-canvas">
-        <img src={image.src} alt={image.name} draggable={false} onLoad={event=>setNatural({width:event.currentTarget.naturalWidth,height:event.currentTarget.naturalHeight})} onError={()=>setFailed(true)} style={{width:natural.width?natural.width*scale:undefined,height:natural.height?natural.height*scale:undefined}}/>
-      </div>}
+      {failed||source.failed?<p role="alert">图片加载失败，请关闭后重试。</p>:source.src?<div className="conversation-image-preview-canvas">
+        <img src={source.src} alt={image.name} draggable={false} onLoad={event=>setNatural({width:event.currentTarget.naturalWidth,height:event.currentTarget.naturalHeight})} onError={()=>setFailed(true)} style={{width:natural.width?natural.width*scale:undefined,height:natural.height?natural.height*scale:undefined}}/>
+      </div>:<p role="status">正在读取图片…</p>}
     </div>
     {exportError&&<p role="alert" className="conversation-image-export-error">{exportError}</p>}
     {exportNotice&&<p role="status" className="conversation-image-preview-hint">{exportNotice}</p>}
