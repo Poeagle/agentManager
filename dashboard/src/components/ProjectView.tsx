@@ -1364,8 +1364,6 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
   const adoptWidth = showAdoptMenu ? Math.min(360, window.innerWidth - 16) : 0;
   const adoptRight = adoptAnchor ? Math.min(window.innerWidth - 8, adoptAnchor.right) : 8;
 
-  const activeShareTab = activeMode === 'terminal' && activeTerminalId ? allSessionLookup.get(activeTerminalId) : null;
-  const activeShareLabel = activeShareTab && workspaceTabs.find(tab => tab.id === activeShareTab.id);
   const projectToolbar = (
     <div className="workspace-project-toolbar">
       {workspaceTabs.length > 0 && <button
@@ -1420,14 +1418,6 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
             </button>
           );
         })}
-        {activeShareTab?.can_manage_access && (activeShareTab.mode !== 'terminal' || agentNativeId(activeShareTab)) && activeShareLabel && (
-          <button type="button" className="workspace-project-tool flex items-center justify-center rounded"
-            aria-label="共享链接" title="共享链接" aria-haspopup="dialog"
-            onClick={() => setSharingLinkTab({ id: activeShareTab.id,
-              label: activeShareLabel.customLabel || activeShareLabel.label })}>
-            <Link2 className="h-4 w-4" aria-hidden="true" />
-          </button>
-        )}
         {canManageProjectAccess&&<button type="button" className="workspace-project-tool flex items-center justify-center rounded" aria-label="项目授权" title="项目授权" onClick={()=>setSharingProject(true)}><Users className="w-4 h-4"/></button>}
       </div>
       <div className="workspace-session-actions">
@@ -1987,6 +1977,13 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
                         session={endedSession} userId={currentUserId} active={termVisible}
                         focusTarget={conversationTarget?.sessionId===term.id?conversationTarget.focus:null}
                         controlsHost={sessionControlsHost}
+                        shareAction={termVisible && endedSession.can_manage_access && (endedSession.mode !== 'terminal' || agentNativeId(endedSession)) ? (
+                          <button type="button" className="conversation-share-action"
+                            aria-label="共享链接" title="共享链接" aria-haspopup="dialog"
+                            onClick={() => setSharingLinkTab({ id: term.id, label: term.customLabel || term.label })}>
+                            <Link2 size={14} aria-hidden="true" />
+                          </button>
+                        ) : undefined}
                         projectPath={projectPath} onOpenFile={handleOpenInExplorer}
                         renderTerminal={renderTerminal} resuming={resuming} resumeFailed={resumeState?.phase==='error'}
                         onResume={canResume || resuming ? () => { void sessionResume.resume(term.id); } : undefined}

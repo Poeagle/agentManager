@@ -719,6 +719,7 @@ export function SessionConversation({
   onFocusTargetVisible,
   draftScope,
   channelMessages,
+  readingActions,
   presentation="full",
 }: {
   session: Session;
@@ -740,6 +741,7 @@ export function SessionConversation({
   onFocusTargetVisible?:()=>void;
   draftScope?:string;
   channelMessages?: ConversationMessage[];
+  readingActions?: ReactNode;
   presentation?:"full"|"notification";
 }) {
   const compaction = useConversationCompaction(
@@ -2765,6 +2767,7 @@ export function SessionConversation({
             loadingOlder={older}
             onLoadOlder={loadOlder}
             onNavigate={navigate}
+            actions={readingActions}
             context={active && canRead && (!notificationView || contextEntries.length > 0) && <ConversationSessionContext
             entries={contextEntries}
             projectPath={projectPath}

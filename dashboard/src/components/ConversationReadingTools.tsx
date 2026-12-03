@@ -155,10 +155,10 @@ function conversationArtifacts(area: HTMLElement) {
   return [...artifacts.values()].reverse();
 }
 
-export function ConversationReadingWorkspace({ enabled, active, messages, scroll, hasMore, loadingOlder, onLoadOlder, onNavigate, context, children }: {
+export function ConversationReadingWorkspace({ enabled, active, messages, scroll, hasMore, loadingOlder, onLoadOlder, onNavigate, actions, context, children }: {
   enabled: boolean; active: boolean; messages: ConversationMessage[]; scroll: RefObject<HTMLDivElement | null>;
   hasMore: boolean; loadingOlder: boolean; onLoadOlder: () => Promise<boolean | undefined>; onNavigate: () => void;
-  context?: ReactNode; children: ReactNode;
+  actions?: ReactNode; context?: ReactNode; children: ReactNode;
 }) {
   const [panel, setPanel] = useState<ReadingPanel | null>(null);
   const [draft, setDraft] = useState('');
@@ -235,9 +235,9 @@ export function ConversationReadingWorkspace({ enabled, active, messages, scroll
   }
 
   return <>
-    {(enabled || context) && <div className="conversation-reading-toolbar">
-      {enabled && <div ref={controls} className="conversation-reading-actions" role="group" aria-label="对话阅读工具">
-        {(Object.keys(readingPanels) as ReadingPanel[]).map(kind => {
+    {(enabled || actions || context) && <div className="conversation-reading-toolbar">
+      {(enabled || actions) && <div ref={controls} className="conversation-reading-actions" role="group" aria-label="对话阅读工具">
+        {enabled && (Object.keys(readingPanels) as ReadingPanel[]).map(kind => {
           const { action, icon: Icon } = readingPanels[kind];
           return <button key={kind} type="button" aria-pressed={panel === kind} aria-controls={panel === kind ? panelId : undefined}
             aria-label={action} title={action} onClick={() => {
@@ -245,6 +245,7 @@ export function ConversationReadingWorkspace({ enabled, active, messages, scroll
               setPanel(value => value === kind ? null : kind);
             }}><Icon size={14} aria-hidden="true" /></button>;
         })}
+        {actions}
       </div>}
       {context}
     </div>}

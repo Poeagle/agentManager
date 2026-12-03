@@ -46,8 +46,14 @@ test('creates, opens and revokes a tab share link without guest login', async ({
   } } });
 
   await page.goto('/');
-  await page.getByRole('button', { name: '共享链接', exact: true }).click();
+  const readingTools = page.getByRole('region', { name: '会话对话' }).getByRole('group', { name: '对话阅读工具' });
+  const shareButton = readingTools.getByRole('button', { name: '共享链接', exact: true });
+  await expect(readingTools.getByRole('button').last()).toHaveAccessibleName('共享链接');
+  await expect(shareButton).toBeVisible();
+  await page.setViewportSize({ width:390, height:740 });
+  await shareButton.click();
   const dialog = page.getByRole('dialog', { name: /共享链接/ });
+  await expect(dialog).toHaveAccessibleName('共享链接 · 共享验收标签');
   const links = dialog.getByRole('table', { name:'有效链接' });
   await expect(links.getByText('暂无有效链接')).toBeVisible();
   await dialog.getByRole('button', { name:'新增链接' }).click();
@@ -67,7 +73,6 @@ test('creates, opens and revokes a tab share link without guest login', async ({
   const askLink = askRow.getByRole('textbox', { name:/生成的共享链接/ });
   await expect(askLink).toHaveValue(/\/share#asl_/);
   await expect(links.getByRole('row')).toHaveCount(3);
-  await page.setViewportSize({ width:390, height:740 });
   const bounds = await dialog.boundingBox();
   expect(bounds).not.toBeNull();
   expect(Math.abs(bounds!.x + bounds!.width / 2 - 195)).toBeLessThan(2);

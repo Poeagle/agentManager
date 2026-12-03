@@ -364,7 +364,7 @@
   color:var(--text-secondary);
 }
 .conversation-reading-actions button[aria-pressed=true],.conversation-reading-actions button:hover,
-.conversation-reading-panel button:hover {background:var(--bg-tertiary);color:var(--text-primary);}
+.conversation-reading-panel button:hover,.session-pane-switch .conversation-share-action:hover {background:var(--bg-tertiary);color:var(--text-primary);}
 .conversation-reading-actions button[aria-pressed=true] {color:var(--accent);}
 .conversation-reading-actions button:focus-visible,.conversation-reading-panel button:focus-visible,
 .conversation-reading-panel input:focus-visible {outline:2px solid var(--accent);outline-offset:-2px;}
@@ -417,7 +417,9 @@
 .conversation-reading-outline .conversation-reading-heading {padding-block:3px;color:var(--text-secondary);}
 [data-reading-focus] {outline:2px solid color-mix(in srgb,var(--accent) 55%,transparent);outline-offset:3px;border-radius:4px;}
 @media (max-width: 759px) {
-  .conversation-reading-actions,.conversation-reading-panel,.conversation-reading-toolbar:not(:has(.session-chat-context-panel)) {display:none;}
+  .conversation-reading-actions:not(:has(.conversation-share-action)),
+  .conversation-reading-actions button[aria-pressed],.conversation-reading-panel,
+  .conversation-reading-toolbar:not(:has(.session-chat-context-panel,.conversation-share-action)) {display:none;}
 }
 
 /* Scoped renderer: document typography without changing explorer previews. */
