@@ -2,15 +2,16 @@ import type { FastifyInstance, FastifyPluginAsync, FastifyReply, FastifyRequest 
 import { z } from 'zod';
 import { isAdmin, userOwnsProject, userProjectIds } from '../auth.js';
 import { getDb } from '../db/index.js';
-import { getKnowledge, getLegacyKnowledgeDraft, KnowledgeError, listKnowledge, listLegacyKnowledgeDrafts,
+import { getKnowledge, getLegacyKnowledgeDraft, KnowledgeError, listGrantedKnowledge, listKnowledge, listLegacyKnowledgeDrafts,
   listTabKnowledgeChanges, withTabKnowledgeChange, readTabKnowledgeChange, saveLegacyKnowledgeDraft, searchTabKnowledge, writeKnowledge,
-  claimPrivateKnowledgeTab, isPrivateKnowledge, isProjectKnowledge, resolveKnowledgeScope, type KnowledgeChange, type KnowledgeScopeName } from '../services/shared-knowledge.js';
-import { userHasPermission } from '../services/rbac.js';
+  claimPrivateKnowledgeTab, isPrivateKnowledge, isProjectKnowledge, readableKnowledgeScope, resolveKnowledgeScope, type KnowledgeChange, type KnowledgeScopeName } from '../services/shared-knowledge.js';
+import { requirePermission, userHasPermission } from '../services/rbac.js';
 import { readTabConversationMemory } from '../services/tab-conversation-memory.js';
 import { broadcastEphemeral } from '../services/event-store.js';
 import { agentDocsTabAccessible } from '../services/agent-docs.js';
 import { getSession, type Session } from '../services/session-manager.js';
-import { readSharedSkillPackage } from '../services/platform-skills.js';
+import { isValidSkillName, readPlatformSkill, readSharedSkillPackage } from '../services/platform-skills.js';
+import { canReceivePersonalKnowledge, personalKnowledgeRecipients, personalKnowledgeScopes, setPersonalKnowledgeAccess } from '../services/personal-knowledge-access.js';
 import { recordKnowledgeRead, withKnowledgeReadCounts } from '../services/knowledge-usage.js';
 import { sendSkillPackageResult } from './skills.js';
 
@@ -27,9 +28,9 @@ const browserList = z.object({ ...selector, ...browse, offset: listOffset, previ
 const itemParams = z.object({ kind, id: knowledgeChangeFields.item_id });
 const draftParams = z.object({ id: draftId });
 const revisionQuery = z.string().regex(positiveDecimal).transform(Number).pipe(revision).optional();
-const detailQuery = z.object({ ...selector, revision: revisionQuery }).strict();
+const detailQuery = z.object({ ...selector, revision: revisionQuery, owner_id: safeId.optional() }).strict();
 const fileQuery = { file: z.string().max(500).optional(), download: z.literal('1').optional() };
-const agentDetail = z.object({ revision: revisionQuery, history: z.literal('1').optional(), project_id: safeId.optional() }).strict();
+const agentDetail = z.object({ revision: revisionQuery, history: z.literal('1').optional(), project_id: safeId.optional(), owner_id: safeId.optional() }).strict();
 const changeParams = itemParams.extend({ tabId: safeId, scope: selector.scope, revision: revisionQuery });
 const abilityQuery = z.object({ scope: knowledgeScope.optional(), project_id: safeId.optional(), ...browse,
   q: searchTextOrEmpty.optional(), limit: browse.limit.default(5) }).strict();
@@ -44,6 +45,11 @@ const promotion = z.object({
   project_id: safeId, source_kind: kind, source_id: itemParams.shape.id, source_revision: revision,
   change: z.object({ ...changeBase, operation: z.literal('write'), ...writeFields }).strict(),
 }).strict();
+const accessQuery = z.strictObject({ scope: z.enum(personalKnowledgeScopes), kind, item_id: z.string().refine(isValidSkillName),
+  project_id: safeId.optional() }).refine(input => (input.scope === 'private-project') === !!input.project_id
+    && (input.scope !== 'personal' || input.kind === 'skill')
+    && (input.scope === 'personal' || knowledgeChangeFields.item_id.safeParse(input.item_id).success));
+const changeAccess = z.strictObject({ user_id: safeId, allowed: z.boolean() });
 
 async function respond<T>(reply: FastifyReply, task: () => Promise<T>) {
   reply.header('Cache-Control', 'private, no-store');
@@ -76,7 +82,42 @@ function browserAccess(userId: string, query: z.output<typeof projectQuery>) {
     canRecover: !personal && canWrite && managesProject, canPromote: !personal && canWrite && managesProject && platformWrite };
 }
 
+function registerPersonalKnowledgeAccess(app: FastifyInstance, accessActor: (req: FastifyRequest, reply: FastifyReply) => SourceScope | undefined) {
+  async function ownedAccessResource(actor: SourceScope, req: FastifyRequest, allowArchived = false) {
+    const { userId, source } = actor;
+    const query = req.query as Record<string, unknown>;
+    const projectKey = query.scope === 'private-project' && query.project_id === undefined && actor.projectId ? { project_id: actor.projectId } : {};
+    const { scope, kind, item_id: itemId, project_id: projectId } = parse(accessQuery, { ...query, ...projectKey });
+    const item = scope === 'personal' ? await readPlatformSkill(userId, scope, itemId, {})
+      : await getKnowledge(browserAccess(userId, { scope, project_id: projectId }).scope, kind, itemId, { history: allowArchived });
+    if (!item) throw new KnowledgeError(404, '找不到你拥有的个人条目');
+    if (source && !claimPrivateKnowledgeTab(source.id, userId)) throw new KnowledgeError(403, '当前会话无法管理个人知识授权');
+    return { scope, kind, itemId, projectId };
+  }
+
+  app.get('/knowledge/access', (req, reply) => respond(reply, async () => {
+    const actor = accessActor(req, reply);
+    if (!actor) return;
+    return personalKnowledgeRecipients(actor.userId, await ownedAccessResource(actor, req, true));
+  }));
+
+  app.put('/knowledge/access', (req, reply) => respond(reply, async () => {
+    const actor = accessActor(req, reply);
+    if (!actor) return;
+    const { user_id: recipientId, allowed } = parse(changeAccess, req.body);
+    const ownerId = actor.userId;
+    const ref = await ownedAccessResource(actor, req, !allowed);
+    if (allowed && !await canReceivePersonalKnowledge(ownerId, recipientId, ref.projectId)) {
+      throw new KnowledgeError(404, '该用户无法接收这项授权');
+    }
+    setPersonalKnowledgeAccess(ownerId, ref, recipientId, allowed);
+    return personalKnowledgeRecipients(ownerId, ref);
+  }));
+}
+
 export const sharedKnowledgeRoutes: FastifyPluginAsync = async app => {
+  registerPersonalKnowledgeAccess(app, (req, reply) => requirePermission(req, reply, 'agent_api', 'write') ? { userId: req.user!.id } : undefined);
+
   function sourceTab(req: FastifyRequest, tabId: string) {
     const session = getSession(tabId);
     if (!session?.project_id || session.created_by_user_id !== req.user!.id || !agentDocsTabAccessible(session)) {
@@ -115,17 +156,30 @@ export const sharedKnowledgeRoutes: FastifyPluginAsync = async app => {
   app.get('/knowledge', (req, reply) => respond(reply, async () => {
     const query = parse(browserList, req.query);
     const access = browserAccess(req.user!.id, query);
-    const items = await listKnowledge(access.scope, query, { includeArchived: access.canWrite, includePreview: query.preview === '1', offset: query.offset });
-    return { items: withKnowledgeReadCounts(access.scope, items), can_write: access.canWrite,
+    const includePreview = query.preview === '1';
+    const availableGrants = await listGrantedKnowledge(access.scope, { ...query, limit: query.offset + query.limit }, { includePreview });
+    const granted = availableGrants.slice(query.offset);
+    const ownLimit = query.limit - granted.length;
+    const items = ownLimit ? await listKnowledge(access.scope, { ...query, limit: ownLimit }, {
+      includeArchived: access.canWrite, includePreview, offset: Math.max(query.offset - availableGrants.length, 0),
+    }) : [];
+    return { items: [...granted, ...withKnowledgeReadCounts(access.scope, items)], can_write: access.canWrite,
       can_recover_drafts: access.canRecover, can_promote: access.canPromote };
   }));
+
+  async function browserItemScope(userId: string, query: z.output<typeof detailQuery>, kind: 'memory' | 'skill', id: string) {
+    const access = browserAccess(userId, query);
+    if (query.revision !== undefined && (!access.canWrite || query.owner_id)) throw new KnowledgeError(403, '缺少按变更编号读取的权限');
+    const scope = await readableKnowledgeScope(query.scope, kind, id, query.project_id, userId, query.owner_id);
+    if (!scope) throw new KnowledgeError(404, '找不到共享知识条目');
+    return { scope, history: access.canWrite && !query.owner_id };
+  }
 
   app.get('/knowledge/items/:kind/:id', (req, reply) => respond(reply, async () => {
     const params = parse(itemParams, req.params);
     const query = parse(detailQuery, req.query);
-    const access = browserAccess(req.user!.id, query);
-    if (query.revision !== undefined && !access.canWrite) throw new KnowledgeError(403, '缺少按变更编号读取的权限');
-    const result = await getKnowledge(access.scope, params.kind, params.id, { history: access.canWrite, revision: query.revision, includeBodyPath: true });
+    const access = await browserItemScope(req.user!.id, query, params.kind, params.id);
+    const result = await getKnowledge(access.scope, params.kind, params.id, { history: access.history, revision: query.revision, includeBodyPath: !query.owner_id });
     if (!result) throw new KnowledgeError(404, '找不到共享知识条目');
     return { ...result, item: withKnowledgeReadCounts(access.scope, [result.item])[0] };
   }));
@@ -133,11 +187,10 @@ export const sharedKnowledgeRoutes: FastifyPluginAsync = async app => {
   app.get('/knowledge/items/skill/:id/files', (req, reply) => respond(reply, async () => {
     const { id } = parse(itemParams.pick({ id: true }), req.params);
     const query = parse(detailQuery.extend(fileQuery), req.query);
-    const access = browserAccess(req.user!.id, query);
-    if (query.revision !== undefined && !access.canWrite) throw new KnowledgeError(403, '缺少按变更编号读取的权限');
-    const result = await getKnowledge(access.scope, 'skill', id, { history: access.canWrite, revision: query.revision, includeBodyPath: true });
+    const access = await browserItemScope(req.user!.id, query, 'skill', id);
+    const result = await getKnowledge(access.scope, 'skill', id, { history: access.history, revision: query.revision, includeBodyPath: true });
     if (!result?.body_path || result.item.archived) throw new KnowledgeError(404, '找不到当前的共享 Skill');
-    const file = await readSharedSkillPackage(result.body_path, result.item.title, { file: query.file, download: query.download === '1', includeFilePath: true });
+    const file = await readSharedSkillPackage(result.body_path, result.item.title, { file: query.file, download: query.download === '1', includeFilePath: !query.owner_id });
     return sendSkillPackageResult(reply, file, query.file);
   }));
 
@@ -195,6 +248,13 @@ function knowledgeReadProject(scope: SourceScope, projectId?: string, selection?
 }
 
 export function registerAgentKnowledgeRoutes(app: FastifyInstance, scopeFor: (req: FastifyRequest) => SourceScope) {
+  registerPersonalKnowledgeAccess(app, req => {
+    const actor = scopeFor(req);
+    if (!userHasPermission(actor.userId, 'agent_api', 'write') || actor.privateKnowledgeAllowed === false) {
+      throw new KnowledgeError(403, '当前会话无法管理个人知识授权');
+    }
+    return actor;
+  });
   app.get('/knowledge', (req, reply) => respond(reply, async () => {
     const query = parse(abilityQuery, req.query);
     const actor = scopeFor(req);
@@ -209,19 +269,20 @@ export function registerAgentKnowledgeRoutes(app: FastifyInstance, scopeFor: (re
     const source = scopeFor(req);
     const projectId = knowledgeReadProject(source, query.project_id, params.scope);
     const history = query.history === '1';
-    if ((history || query.revision !== undefined) && (projectId !== (source.projectId ?? undefined) ||
+    if ((history || query.revision !== undefined) && (query.owner_id || projectId !== (source.projectId ?? undefined) ||
       !userHasPermission(source.userId, params.scope === 'platform' ? 'settings' : 'agent_api', 'write'))) {
       throw new KnowledgeError(403, '缺少按变更编号读取的权限');
     }
-    const scope = resolveKnowledgeScope(params.scope, projectId, source.privateKnowledgeAllowed === false ? undefined : source.userId);
+    const scope = await readableKnowledgeScope(params.scope, params.kind, params.id, projectId,
+      source.privateKnowledgeAllowed === false ? undefined : source.userId, query.owner_id);
     const result = scope && await getKnowledge(scope, params.kind, params.id, { history, revision: query.revision });
-    if (!scope || !result || ('userId' in scope && source.source && !claimPrivateKnowledgeTab(source.source.id, scope.userId))) {
+    if (!scope || !result || ('userId' in scope && source.source && !claimPrivateKnowledgeTab(source.source.id, source.userId))) {
       throw new KnowledgeError(404, '找不到当前的知识条目');
     }
     const item = req.method === 'GET' && result.content !== null
       ? { ...result.item, agent_read_count: recordKnowledgeRead(scope, params.kind, params.id) }
       : withKnowledgeReadCounts(scope, [result.item])[0];
-    return { ...result, item };
+    return { ...result, item: query.owner_id ? { ...item, owner_id: query.owner_id } : item };
   }));
 
   app.post('/knowledge/:scope/revisions', (req, reply) => respond(reply, async () => {

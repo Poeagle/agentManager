@@ -16,8 +16,10 @@ import { archiveOffset, archiveSearchConflict, archiveSearchFields, collaboratio
 // Action descriptions expose conditional fields; dispatch reuses route schemas.
 const metadata = {
   query: searchTextOrEmpty.optional().describe('Keyword for search. Omit or use an empty string to list recent items.'),
-  scope: knowledgeScope.optional().describe('project and platform are shared. private-project and private-platform are only for the signed-in user. Search defaults to all applicable scopes. Shared platform writes require settings write access.'),
+  scope: knowledgeScope.optional().describe('project and platform are shared. Personal scopes include your items and items granted to you. Search defaults to all applicable scopes. Shared platform writes require settings write access.'),
   project_id: tabId.optional().describe('Select an accessible project for search or read. Use the ID from projects.'),
+  owner_id: tabId.optional().describe('For read, use owner_id returned by search or list when another user granted access.'),
+  recipient_id: tabId.optional().describe('For grant or revoke, use a user ID returned by access.'),
   limit: knowledgePageSize.optional().describe('Search results to return. Defaults to 5.'),
   item_id: knowledgeChangeFields.item_id.optional().describe('Entry ID from search for read, update, delete or restore. Choose a new ID for add or create.'),
   revision: positiveRevision.optional().describe('For restore, the current archived revision. Optional for read to require the current revision.'),
@@ -32,8 +34,8 @@ const metadata = {
   content: knowledgeWriteFields.content.optional().describe('Full Markdown body for add, create or update.'),
 };
 const memory = z.strictObject({
-  action: z.enum(['search', 'read', 'add', 'update', 'delete', 'restore'])
-    .describe('search uses query or scope; read requires item_id. Writes require item_id, request_id and reason. add and update require title, description and content; update, delete and restore require current base_revision; restore also requires revision.'),
+  action: z.enum(['search', 'read', 'add', 'update', 'delete', 'restore', 'access', 'grant', 'revoke'])
+    .describe('search uses query or scope; read requires item_id. access lists eligible users and grants for your personal item; grant/revoke add recipient_id. Content writes require item_id, request_id and reason. add and update require title, description and content; update, delete and restore require current base_revision; restore also requires revision.'),
   ...metadata,
   description: metadata.description.describe('One sentence describing when the memory applies. Required for add and update.'),
   content: metadata.content.describe(`Complete Markdown body for add or update. ${MEMORY_BODY_GUIDANCE}`),
@@ -41,8 +43,8 @@ const memory = z.strictObject({
   startup: knowledgeWriteFields.startup.optional().describe('Deprecated compatibility field. New conversations discover published memory titles automatically.'),
 });
 const skill = z.strictObject({
-  action: z.enum(['list', 'search', 'read', 'create', 'update', 'delete', 'restore'])
-    .describe('list shows the tab catalog; search filters shared Skills. read uses source and skill_id for catalog files, or item_id for a shared entry. Writes require item_id, request_id and reason. create/update require title, description and content; update/delete/restore require current base_revision; restore also requires revision.'),
+  action: z.enum(['list', 'search', 'read', 'create', 'update', 'delete', 'restore', 'access', 'grant', 'revoke'])
+    .describe('list shows the tab catalog; search filters published Skills. read uses source and skill_id for catalog files, or item_id for a published entry. access lists eligible users and grants for your personal Skill; grant/revoke add recipient_id. Content writes require item_id, request_id and reason. create/update require title, description and content; update/delete/restore require current base_revision; restore also requires revision.'),
   ...metadata,
   source: z.enum(platformSkillSources).optional().describe('Use with read and skill_id for a file in the tab’s Skill catalog.'),
   skill_id: z.string().refine(isValidSkillName).optional().describe('id returned by list. Use with source for a catalog read.'),
@@ -133,7 +135,7 @@ const agents = z.strictObject({
 
 type Fields = Record<string, unknown>;
 type Query = Record<string, string | number | boolean | undefined>;
-type TabApi = (method: 'GET' | 'POST', path: string, query?: Query, body?: Fields) => Promise<CallToolResult>;
+type TabApi = (method: 'GET' | 'POST' | 'PUT', path: string, query?: Query, body?: Fields) => Promise<CallToolResult>;
 
 function toolResult(data: Fields, isError = false): CallToolResult {
   return { structuredContent: data, content: [{ type: 'text', text: JSON.stringify(data) }], ...(isError && { isError }) };
@@ -164,16 +166,18 @@ function tabApi(app: FastifyInstance, authorization?: string, scope?: PlatformCo
 }
 
 function knowledgeAction(call: TabApi, kind: 'memory' | 'skill', input: z.infer<typeof memory> | z.infer<typeof skill>) {
-  const { action, item_id, project_id, request_id, base_revision, revision, reason, message_id, title, description, content, keywords } = input;
+  const { action, item_id, project_id, owner_id, request_id, base_revision, revision, reason, message_id, title, description, content, keywords } = input;
   const root = `${agentDocsApiPath}/knowledge`;
   const selectedScope = input.scope ?? 'project';
+  if (owner_id && action !== 'read') return invalid('owner_id 仅用于读取获授权的条目', ['owner_id']);
+  if (action === 'access' || action === 'grant' || action === 'revoke') return personalKnowledgeAction(call, kind, input);
   if (project_id && (!isProjectKnowledge(selectedScope) || (action !== 'search' && action !== 'read'))) {
     return invalid('project_id 只用于读取或搜索项目共享知识', ['project_id', 'scope']);
   }
   if (action === 'search') return call('GET', root, { kind, scope: input.scope, project_id, q: input.query, limit: input.limit });
   if (!item_id) return invalid('需要 item_id', ['item_id']);
   if (action === 'read') return call('GET', `${root}/${selectedScope}/${kind}/${item_id}`, {
-    project_id, revision, history: input.history ? 1 : undefined,
+    project_id, owner_id, revision, history: input.history ? 1 : undefined,
   });
   const path = `${root}/${selectedScope}/revisions`;
   const creating = action === 'add' || action === 'create';
@@ -192,11 +196,32 @@ function knowledgeAction(call: TabApi, kind: 'memory' | 'skill', input: z.infer<
   });
 }
 
+function personalKnowledgeAction(call: TabApi, kind: 'memory' | 'skill', input: z.infer<typeof memory> | z.infer<typeof skill>) {
+  const source = 'source' in input ? input.source : undefined;
+  const scope = source ?? input.scope;
+  const itemId = 'skill_id' in input && input.skill_id ? input.skill_id : input.item_id;
+  if (scope !== 'personal' && scope !== 'private-platform' && scope !== 'private-project') {
+    return invalid('按人授权需要个人条目的 scope 或 Skill source', ['scope', ...(kind === 'skill' ? ['source'] : [])]);
+  }
+  if (!itemId) return invalid('需要条目 ID', [source ? 'skill_id' : 'item_id']);
+  const query = { scope, kind, item_id: itemId, project_id: scope === 'private-project' ? input.project_id : undefined };
+  const path = `${agentDocsApiPath}/knowledge/access`;
+  if (input.action === 'access') return call('GET', path, query);
+  if (!input.recipient_id) return invalid('请用 access 查找接收者，并传 recipient_id', ['recipient_id']);
+  return call('PUT', path, query, { user_id: input.recipient_id, allowed: input.action === 'grant' });
+}
+
 function skillAction(call: TabApi, input: z.infer<typeof skill>) {
-  if (input.action === 'list') return input.project_id ? invalid('查询指定项目的共享 Skill 请使用 search', ['project_id']) : call('GET', '/api/skills/tab');
+  if (input.action === 'access' || input.action === 'grant' || input.action === 'revoke') return knowledgeAction(call, 'skill', input);
+  if (input.action === 'list') {
+    if (input.owner_id) return invalid('owner_id 仅用于读取获授权的条目', ['owner_id']);
+    return input.project_id ? invalid('查询指定项目的共享 Skill 请使用 search', ['project_id']) : call('GET', '/api/skills/tab');
+  }
   if (input.action === 'read' && input.source) {
     if (!input.skill_id) return invalid('从 Skill 清单读取需要 skill_id', ['skill_id']);
-    return call('GET', `/api/skills/tab/${input.source}/${encodeURIComponent(input.skill_id)}`, { file: input.file, project_id: input.project_id });
+    return call('GET', `/api/skills/tab/${input.source}/${encodeURIComponent(input.skill_id)}`, {
+      file: input.file, project_id: input.project_id, owner_id: input.owner_id,
+    });
   }
   if (input.source || input.skill_id || input.file) return invalid('从 Skill 清单读取需要 source 和 skill_id，file 可选', ['source', 'skill_id']);
   return knowledgeAction(call, 'skill', input);

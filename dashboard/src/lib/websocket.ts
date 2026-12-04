@@ -193,6 +193,8 @@ export function connectStream() {
       if (event.type === 'knowledge.published') {
         void queryClientRef?.invalidateQueries({ queryKey: ['shared-knowledge'] });
         void queryClientRef?.invalidateQueries({ queryKey: ['skill-library'] });
+        void queryClientRef?.invalidateQueries({ queryKey: ['skill-package'], predicate: query =>
+          typeof query.queryKey[2] === 'string' && new URLSearchParams(query.queryKey[2].split('?')[1]).has('owner_id') });
         return;
       }
       if (event.type === 'session.record-deletion') {

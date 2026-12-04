@@ -61,7 +61,8 @@ export function buildAgentDocsApiSearch(app: FastifyInstance) {
     const access: Access = ['json', 'http', 'socket', 'secret'].includes(transport) ? 'platform' : transport as Access;
     let grant: Grant | undefined;
     if (tab) {
-      grant = ['agent_api', method === 'GET' || path === agentDocsMcpPath || path === agentDocsInvokePath ? 'read' : 'write'];
+      grant = ('userPermission' in definition ? definition.userPermission : undefined)
+        ?? ['agent_api', method === 'GET' || path === agentDocsMcpPath || path === agentDocsInvokePath ? 'read' : 'write'];
     }
     if (path === '/api/users' && method === 'GET') grant = ['users', 'read'];
     if (path === '/api/rbac/roles' && method === 'GET') grant = ['roles', 'read'];

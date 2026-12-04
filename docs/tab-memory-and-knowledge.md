@@ -9,7 +9,7 @@ flowchart TB
   write --> version["校验变更编号，覆盖固定路径的 Markdown"]
   version --> project["项目级供本项目读取"]
   version --> platform["平台级供各项目读取"]
-  version --> private["个人范围仅本人读取，可限定项目"]
+  version --> private["个人条目可按人授权，可限定项目"]
   version --> card["发起写入的当前会话显示知识更新卡片"]
 ```
 
@@ -23,12 +23,14 @@ flowchart TB
 
 ## 自动保存与更新卡片
 
-| 生效范围 | 共享 | 仅自己 |
+| 生效范围 | 共享 | 个人 |
 | --- | --- | --- |
-| 当前项目 | `project`，有项目权限的用户 | `private-project`，当前用户 |
-| 全平台 | `platform`，有 Agent API 权限的用户 | `private-platform`，当前用户 |
+| 当前项目 | `project`，有项目权限的用户 | `private-project`，所有者和获授权的项目成员 |
+| 全平台 | `platform`，有 Agent API 权限的用户 | `private-platform`，所有者和获授权的用户 |
 
 个人知识以 AgentManager 用户 ID 归属。项目范围另按项目 ID 隔离。保存成功即生效，Agent API 写权限适用于个人范围。发布平台共享知识还需要平台设置写权限。
+
+个人记忆、个人发布的 Skill 和市场下载的「我的 Skills」默认只对所有者开放。所有者可从条目详情按人授予或撤销读取权。项目授权要求接收者已有项目访问权限。接收者在同一范围看到来源和条目，读取时使用所有者 ID，同名条目保留各自身份。授权适用于当前正文及 Skill 文件的读取，写入和转授由所有者管理。撤销阻止后续读取，原有对话与已下载文件保留。归档期间授权不可使用，恢复后重新生效。[Agent 调用](../server/src/data/agent-skills/agent-docs/references/knowledge.md#按人授权)
 
 在「Skills → 共享知识」分别选择项目范围和可见性，再创建记忆或 Skill。新会话按可见范围获取记忆标题和 Skill 目录。网页平台 AI、已绑定的单聊也可读取平台个人知识。群聊和已共享的标签页不加载个人知识。加载过个人知识的标签页由本人使用。创建计划共享的标签页时，取消「使用个人记忆与 Skill」。
 

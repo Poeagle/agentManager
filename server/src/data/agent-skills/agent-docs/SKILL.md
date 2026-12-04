@@ -22,6 +22,7 @@ description: Use AgentManager tools for tabs, Codex accounts, collaboration, his
 | 回查以前的对话 | `history.search` → `history.read`，后者传返回的 ID 作为 `message_id`。[归档和备用命令](references/memory.md) |
 | 查找或更新个人及共享记忆 | `memory.search` 按任务词或启动标题查找，再用 `memory.read`。按返回的作用域和条目 ID 更新已有内容。跨项目仅自己可见用 `private-platform`，限当前项目用 `private-project`。个人工作目录和凭据使用说明用 `private-platform`。[共享知识](references/knowledge.md) |
 | 查找或读取 Skill | `skill.list` 查可用 Skill，`skill.read` 传 `source`、`skill_id` 和 `file:"SKILL.md"`。用 `skill.search` 搜索已发布的共享 Skill。[Skill 动作](references/mcp.md#skill) |
+| 按人授权个人记忆或 Skill | 用 `memory.access` 或 `skill.access` 查自己条目的可授权用户。用同一工具的 `grant` 或 `revoke`，传 `recipient_id`。读取获授权条目时传搜索或列表返回的 `owner_id`。[按人授权](references/knowledge.md#按人授权) |
 | 查询、创建、调整或运行定时任务 | `scheduled_tasks`，用 `list` 找任务 ID，用 `runs` 查运行记录。[定时任务](references/scheduled-tasks.md) |
 | 接续已送达的企微通知 | `agents.channel_notices` → `agents.continue_channel_notice`，用返回的 `message_id` 和 `route_id`。[渠道工作流](references/mcp.md#渠道标签页) |
 | 查询 Channels 标签页和聊天 | `platform_api.call` 使用 `GET /api/platform-ai/channel-tabs`，按返回的 `session_id` 查原生对话。[渠道工作流](references/mcp.md#渠道标签页) |

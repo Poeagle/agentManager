@@ -197,7 +197,7 @@ describe('Skill marketplace packages', () => {
     const docs = '/api/skills/tab';
     const useSkill = (id: string, suffix = '') => app.inject({ url: docs + suffix,
       headers: { authorization: 'Bearer ' + tabToken(id) } });
-    const untouched = getDb().prepare('SELECT * FROM sessions ORDER BY id').all();
+    const sessionsBeforeRead = getDb().prepare('SELECT * FROM sessions ORDER BY id').all() as { id: string; private_knowledge_state: string }[];
     for (const [agentReadCount, id] of ['claude-tab', 'codex-tab'].entries()) {
       const catalog = (await useSkill(id)).json().skills;
       expect(catalog).toContainEqual({ ...skill, agent_read_count: agentReadCount });
@@ -215,7 +215,8 @@ describe('Skill marketplace packages', () => {
     ]);
     expect((await useSkill('other-tab', `/personal/${skill.id}`)).statusCode).toBe(404);
     expect((await app.inject({ url: docs, headers: { cookie: ownerCookie } })).statusCode).toBe(401);
-    expect(getDb().prepare('SELECT * FROM sessions ORDER BY id').all()).toEqual(untouched);
+    expect(getDb().prepare('SELECT * FROM sessions ORDER BY id').all()).toEqual(sessionsBeforeRead.map(session =>
+      ['claude-tab', 'codex-tab'].includes(session.id) ? { ...session, private_knowledge_state: 'used' } : session));
     expect(getDb().prepare('SELECT COUNT(*) AS count FROM agent_docs_handoffs').get()).toEqual({ count: 0 });
 
     const address = await app.listen({ host: '127.0.0.1', port: 0 });

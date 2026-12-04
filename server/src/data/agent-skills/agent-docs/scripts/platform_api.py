@@ -88,10 +88,20 @@ def parse_args():
     read_knowledge.add_argument("kind", choices=["memory", "skill"])
     read_knowledge.add_argument("item_id")
     read_knowledge.add_argument("--project-id", help="Read an accessible project")
+    read_knowledge.add_argument("--owner-id", help="Owner ID of an item granted to you")
     read_knowledge.add_argument("--history", action="store_true", help="Include current metadata and archived entries")
     read_knowledge.add_argument("--revision", type=int, help="Read only if this is the current change number")
     write = commands.add_parser("write-knowledge", help="Apply a knowledge change from JSON stdin")
     write.add_argument("--scope", choices=["project", "platform", "private-project", "private-platform"], default="project")
+    for command in ("list-knowledge-access", "set-knowledge-access"):
+        access = commands.add_parser(command, help="Manage read access to a personal item you own")
+        access.add_argument("scope", choices=["personal", "private-project", "private-platform"])
+        access.add_argument("kind", choices=["skill", "memory"])
+        access.add_argument("item_id")
+        access.add_argument("--project-id")
+        if command == "set-knowledge-access":
+            access.add_argument("user_id", help="Recipient ID from list-knowledge-access")
+            access.add_argument("--revoke", action="store_true")
     tabs = commands.add_parser("list-tabs")
     tabs.add_argument("--cursor")
     tabs.add_argument("--project-id")
@@ -231,10 +241,19 @@ def make_request(args):
         route = f"/knowledge/{args.scope}/{args.kind}/" + quote(args.item_id, safe="")
         if args.project_id:
             query["project_id"] = args.project_id
+        if args.owner_id:
+            query["owner_id"] = args.owner_id
         if args.history:
             query["history"] = "1"
         if args.revision is not None:
             query["revision"] = args.revision
+    elif command in ("list-knowledge-access", "set-knowledge-access"):
+        route = "/knowledge/access"
+        query = {"scope": args.scope, "kind": args.kind, "item_id": args.item_id}
+        if args.project_id:
+            query["project_id"] = args.project_id
+        if command == "set-knowledge-access":
+            return route, urlencode(query), json.dumps({"user_id": args.user_id, "allowed": not args.revoke}).encode()
     elif command in ("list-tabs", "inbox"):
         route = "/tabs" if command == "list-tabs" else "/inbox"
         if args.cursor:
@@ -477,7 +496,7 @@ def main():
         headers = {"Authorization": "Bearer " + token, "Accept": "application/json"}
         if body is not None:
             headers["Content-Type"] = "application/json"
-        request = Request(url, data=body, headers=headers)
+        request = Request(url, data=body, headers=headers, method="PUT" if args.command == "set-knowledge-access" else None)
         opener = build_opener(ProxyHandler({}), NoRedirect())
         with open_request(opener, request) as response:
             print_response(response, token)
@@ -494,6 +513,8 @@ def main():
     except (URLError, OSError, TimeoutError, subprocess.TimeoutExpired):
         if body is None:
             print("平台 API 暂时无法连接，查询未完成。", file=sys.stderr)
+        elif args.command == "set-knowledge-access":
+            print("授权结果待确认。请用 list-knowledge-access 查看当前名单。", file=sys.stderr)
         else:
             print("协作 API 连接未确认。提交操作请用原 request_id 查询状态。", file=sys.stderr)
     except ValueError as error:

@@ -211,6 +211,96 @@ test('the existing Skills toolbar shows built-ins and account downloads across p
 
 });
 
+test('an owner can grant and revoke read access to personal knowledge and downloaded Skills', async ({ page, browser }) => {
+  const { needsSetup } = await (await page.request.get('/api/auth/status')).json();
+  const login = { username: 'e2e-admin', password: 'test-password' };
+  const auth = await page.request.post(needsSetup ? '/api/auth/setup' : '/api/auth/login', { data: login });
+  expect(auth.ok()).toBeTruthy();
+  const { user: owner } = await auth.json();
+  const recipientLogin = { username: 'skill-access-recipient', password: 'test-password' };
+  const createdUser = await page.request.post('/api/users', { data: recipientLogin });
+  expect(createdUser.ok()).toBeTruthy();
+  const { user: recipient } = await createdUser.json();
+  const testRoot = join(process.cwd(), '.test-data', 'e2e');
+  const path = join(testRoot, 'personal-knowledge-access-project');
+  mkdirSync(path, { recursive: true });
+  const createdProject = await page.request.post('/api/projects', { data: { name: 'Personal access project', path } });
+  expect(createdProject.ok()).toBeTruthy();
+  const { project } = await createdProject.json();
+  expect((await page.request.put(`/api/projects/${project.id}/access/${recipient.id}`, { data: {
+    access_level: 'read', can_session: false, can_terminal: false, session_clients: [],
+  } })).ok()).toBeTruthy();
+  const personal = join(testRoot, 'platform-skills', 'personal', owner.id, '.claude', 'skills', 'market-handbook');
+  mkdirSync(personal, { recursive: true });
+  writeFileSync(join(personal, 'SKILL.md'), '---\nname: Market handbook\ndescription: Fixture package\n---\n# Downloaded handbook contents');
+  for (const [kind, item_id, title] of [['memory', 'private-book', '个人交接记忆'], ['skill', 'private-guide', '个人交接 Skill']]) {
+    const result = await page.request.post(`/api/knowledge/revisions?scope=private-project&project_id=${project.id}`, { data: {
+      kind, item_id, title, operation: 'write', request_id: item_id, base_revision: 0, reason: 'Browser fixture',
+      description: '交接资料', content: `${title}的正文`,
+    } });
+    expect(result.ok()).toBeTruthy();
+  }
+  const openSkills = async (target: Page) => {
+    const value = { projectTabs: [{ projectId: project.id, projectName: project.name }], activeTab: `project-${project.id}` };
+    await target.request.put('/api/user-state/app', { data: { value } });
+    await target.goto('/');
+    await target.getByTitle('Skills', { exact: true }).click();
+  };
+  const manage = (target: Page, name: string) => target.getByRole('dialog', { name: `按人授权 · ${name}`, exact: true });
+  const grant = async (name: string) => {
+    await page.getByRole('dialog', { name, exact: true }).getByRole('button', { name: '按人授权' }).click();
+    await manage(page, name).getByLabel('选择用户').selectOption(recipient.id);
+    await manage(page, name).getByRole('button', { name: '授予读取权' }).click();
+    await expect(manage(page, name).getByRole('list', { name: '已授权用户' })).toContainText(recipientLogin.username);
+    await manage(page, name).getByRole('button', { name: `关闭按人授权 · ${name}` }).click();
+    await page.getByRole('dialog', { name, exact: true }).getByRole('button', { name: `关闭${name}` }).click();
+  };
+  const openKnowledge = async (target: Page) => {
+    await target.getByRole('button', { name: '共享知识', exact: true }).click();
+    await target.getByLabel('知识可见性').selectOption('private');
+  };
+
+  await openSkills(page);
+  await page.getByRole('button', { name: '查看 Market handbook', exact: true }).click();
+  await grant('Market handbook');
+  await page.getByRole('button', { name: '查看 个人交接 Skill', exact: true }).click();
+  await grant('个人交接 Skill');
+  await openKnowledge(page);
+  const row = page.getByRole('row', { name: /个人交接记忆/ });
+  await row.getByRole('button', { name: '详情' }).click();
+  await grant('个人交接记忆');
+
+  const receivingContext = await browser.newContext({ baseURL: new URL(page.url()).origin });
+  try {
+    const receiving = await receivingContext.newPage();
+    expect((await receiving.request.post(new URL('/api/auth/login', page.url()).href, { data: recipientLogin })).ok()).toBeTruthy();
+    await openSkills(receiving);
+    for (const [title, body] of [['Market handbook', 'Downloaded handbook contents'], ['个人交接 Skill', '个人交接 Skill的正文']]) {
+      await receiving.getByRole('button', { name: `查看 ${title}`, exact: true }).click();
+      const detail = receiving.getByRole('dialog', { name: title, exact: true });
+      await expect(detail.getByRole('region', { name: '文件内容' })).toContainText(body);
+      await expect(detail.getByRole('button', { name: '按人授权' })).toHaveCount(0);
+      await detail.getByRole('button', { name: `关闭${title}` }).click();
+    }
+    await openKnowledge(receiving);
+    const granted = receiving.getByRole('row', { name: /个人交接记忆/ });
+    await expect(granted).toContainText('由 e2e-admin 授权');
+    await expect(granted.getByRole('button', { name: '编辑' })).toHaveCount(0);
+    await granted.getByRole('button', { name: '详情' }).click();
+    await expect(receiving.getByRole('dialog').getByText('个人交接记忆的正文')).toBeVisible();
+
+    await row.getByRole('button', { name: '详情' }).click();
+    await page.getByRole('dialog', { name: '个人交接记忆', exact: true }).getByRole('button', { name: '按人授权' }).click();
+    await manage(page, '个人交接记忆').getByRole('button', { name: `撤销 ${recipientLogin.username} 的授权` }).click();
+    await expect(manage(page, '个人交接记忆').getByText('尚未授权给其他用户')).toBeVisible();
+    await expect(receiving.getByRole('dialog').getByRole('alert')).toContainText('找不到共享知识条目');
+    await expect(receiving.getByRole('dialog').getByText('个人交接记忆的正文')).toHaveCount(0);
+    await expect(granted).toHaveCount(0);
+  } finally {
+    await receivingContext.close();
+  }
+});
+
 for (const client of ['claude', 'codex'] as const) {
   test(`${client} tab keeps MCP knowledge notices inline through refresh and opens full files`, ({ page }) => verifyKnowledgeCard(page, client));
 }

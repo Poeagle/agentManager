@@ -1,11 +1,12 @@
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Plus, RefreshCw, Search, X } from 'lucide-react';
-import { knowledgeApi, knowledgeItemsKey, knowledgeScopeLabels, type KnowledgeChange, type KnowledgeEntry, type KnowledgeKind, type KnowledgeScope } from '../lib/shared-knowledge';
+import { knowledgeApi, knowledgeEntryKey, knowledgeItemsKey, knowledgeScopeLabels, type KnowledgeChange, type KnowledgeEntry, type KnowledgeKind, type KnowledgeScope } from '../lib/shared-knowledge';
 import { conversationClientId } from '../lib/conversation-timeline';
 import { SkillPackagePreview } from './CollaborationSkillPanel';
 import { KnowledgeArchiveDialog } from './KnowledgeArchiveDialog';
 import { KnowledgeFileDialog } from './KnowledgeFileDialog';
+import { PersonalKnowledgeAccessDialog } from './PersonalKnowledgeAccessDialog';
 import { DataTable } from './table/DataTable';
 import { useTableModel, type TableColumn } from './table/use-table-model';
 import { formatDisplayTimestamp } from '../lib/display-clock';
@@ -36,7 +37,8 @@ export function ProjectKnowledgePanel({ projectId, projectName, currentUserId, o
   const [kind, setKind] = useState<KnowledgeKind>('memory');
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
-  const [selection, setSelection] = useState<string>();
+  const [selection, setSelection] = useState<Pick<KnowledgeEntry, 'id' | 'owner_id'>>();
+  const [managingAccess, setManagingAccess] = useState(false);
   const [legacyDraftId, setLegacyDraftId] = useState<string>();
   const [draft, setDraft] = useState<Draft>();
   const [editRequestId, setEditRequestId] = useState<string>();
@@ -49,8 +51,8 @@ export function ProjectKnowledgePanel({ projectId, projectName, currentUserId, o
   const canWrite = items.data?.can_write ?? false;
   const canRecover = items.data?.can_recover_drafts ?? false;
   const legacyDrafts = useQuery({ queryKey: [...key, 'drafts'], queryFn: () => knowledgeApi.legacyDrafts(scope, projectId), enabled: canRecover });
-  const detail = useQuery({ queryKey: [...key, 'item', kind, selection], enabled: !!selection && !draft,
-    queryFn: () => knowledgeApi.read(scope, projectId, kind, selection!) });
+  const detail = useQuery({ queryKey: [...key, 'item', kind, selection && knowledgeEntryKey(selection)], enabled: !!selection && !draft, retry: selection?.owner_id ? false : undefined,
+    queryFn: () => knowledgeApi.read(scope, projectId, kind, selection!.id, selection!.owner_id) });
   const legacy = useQuery({ queryKey: [...key, 'draft', legacyDraftId], enabled: !!legacyDraftId && canRecover,
     queryFn: () => knowledgeApi.legacyDraft(scope, projectId, legacyDraftId!) });
   const refresh = () => client.invalidateQueries({ queryKey: prefix });
@@ -69,7 +71,7 @@ export function ProjectKnowledgePanel({ projectId, projectName, currentUserId, o
     onSuccess: ({ item }, value) => {
       setDraft(undefined);
       setEditRequestId(undefined);
-      setSelection(value.promotion ? undefined : item.id);
+      setSelection(value.promotion ? undefined : { id: item.id });
       setNotice(value.promotion ? '平台条目已生效。' : item.archived ? '已归档。' : '已保存并生效。');
       void refresh();
     },
@@ -77,16 +79,19 @@ export function ProjectKnowledgePanel({ projectId, projectName, currentUserId, o
   const saveLegacy = useMutation({
     mutationFn: (id: string) => knowledgeApi.saveLegacyDraft(scope, projectId, id),
     onSuccess: ({ item }) => {
-      setLegacyDraftId(undefined); setKind(item.kind); setSelection(item.id);
+      setLegacyDraftId(undefined); setKind(item.kind); setSelection({ id: item.id });
       setNotice(item.archived ? '已归档。' : '已保存并生效。'); void refresh();
     },
   });
   const resetSelection = () => {
     setSelection(undefined); setLegacyDraftId(undefined); setDraft(undefined);
+    setManagingAccess(false);
     setEditRequestId(undefined); setNotice(''); submit.reset(); saveLegacy.reset();
   };
   const start = (value: Draft) => { submit.reset(); setNotice(''); setLegacyDraftId(undefined); setDraft(value); };
-  const entry = detail.data?.item;
+  const entry = detail.isError ? undefined : detail.data?.item;
+  const grantScope = scope === 'private-project' || scope === 'private-platform' ? scope : undefined;
+  const canGrant = !!grantScope && canWrite && !selection?.owner_id && !!entry;
   const editor = draft ?? (editRequestId && entry ? makeDraft(kind, entry, detail.data?.content, editRequestId) : undefined);
   const tableError = items.error ?? legacyDrafts.error;
   const detailError = detail.error ?? legacy.error ?? submit.error ?? saveLegacy.error;
@@ -104,10 +109,11 @@ export function ProjectKnowledgePanel({ projectId, projectName, currentUserId, o
   const model = useTableModel(items.data?.items ?? [], columns, { key: 'updated', direction: 'desc' });
 
   let detailDialog: ReactNode;
-  if (selection || legacyDraftId || editor) {
+  if (!managingAccess && (selection || legacyDraftId || editor)) {
     const reads = entry && <p className={'mb-2 text-xs tabular-nums ' + muted}>Agent 读取 {entry.agent_read_count ?? 0} 次</p>;
-    const actions = entry && ((canWrite && entry.archived) || (items.data?.can_promote && !entry.archived)) &&
+    const actions = entry && (canGrant || (canWrite && entry.archived) || (items.data?.can_promote && !entry.archived)) &&
       <div className="mb-3 flex flex-wrap items-center gap-2 border-b border-[var(--border)] pb-2.5">
+        {canGrant && <button type="button" className={buttonClass} aria-haspopup="dialog" onClick={() => setManagingAccess(true)}>按人授权</button>}
         {canWrite && entry.archived && <button type="button" className={buttonClass}
           onClick={() => start({ ...makeDraft(kind, entry), operation: 'restore' })}>恢复条目</button>}
         {items.data?.can_promote && !entry.archived && <button type="button" className={buttonClass}
@@ -123,7 +129,7 @@ export function ProjectKnowledgePanel({ projectId, projectName, currentUserId, o
       </p>
     </details>;
     if (!editor && kind === 'skill' && entry && !entry.archived && !legacyDraftId) {
-      const endpoint = knowledgeApi.skillFiles(scope, projectId, entry.id);
+      const endpoint = knowledgeApi.skillFiles(scope, projectId, entry.id, selection?.owner_id);
       detailDialog = <SkillPackagePreview key={endpoint} endpoint={endpoint} ownerKey={String(entry.revision)} download raw
         renderLayout={(content, path) => <KnowledgeFileDialog title={detailTitle} path={path ?? detail.data?.body_path} onClose={resetSelection} wide>
           {actions}{reads}{content}{provenance}
@@ -174,7 +180,7 @@ export function ProjectKnowledgePanel({ projectId, projectName, currentUserId, o
         }}><option value="project">当前项目</option><option value="platform">全平台</option></select>
         <select aria-label="知识可见性" className={buttonClass + ' h-8 shrink-0 bg-[var(--bg-primary)]'} value={privateOnly ? 'private' : 'shared'} onChange={event => {
           resetSelection(); model.reset(); setPrivateOnly(event.target.value === 'private');
-        }}><option value="shared">共享</option><option value="private">仅自己</option></select>
+        }}><option value="shared">共享</option><option value="private">个人</option></select>
         <form role="search" className="flex h-8 min-w-[140px] flex-1 max-w-md items-center rounded-md border border-[var(--border)] focus-within:ring-1 focus-within:ring-[var(--accent)]"
           onSubmit={event => { event.preventDefault(); resetSelection(); setQuery(search.trim()); }}>
           <input aria-label="搜索共享知识" placeholder="搜索标题或关键词" className="w-full min-w-0 bg-transparent px-2 text-xs outline-none" maxLength={160} value={search} onChange={event => setSearch(event.target.value)} />
@@ -193,19 +199,22 @@ export function ProjectKnowledgePanel({ projectId, projectName, currentUserId, o
         className="bg-[var(--bg-primary)]" columnWidths={['w-[124px]', 'w-1/4', '', 'w-[124px]', 'w-40', 'w-[92px]']}
         loading={items.isLoading} empty={!model.rows.length} emptyMessage="暂无匹配条目" error={tableError?.message}
         onRetry={() => void refresh()}>
-        {model.rows.map(item => <tr key={item.id}>
+        {model.rows.map(item => <tr key={knowledgeEntryKey(item)}>
           <td><span className="block truncate" title={projectLabel}>{projectLabel}</span></td>
-          <td><span className="whitespace-normal [overflow-wrap:anywhere] font-semibold">{item.title}{item.archived && <span className="ml-1 font-normal text-[var(--text-secondary)]">已归档</span>}</span></td>
+          <td><span className="whitespace-normal [overflow-wrap:anywhere] font-semibold">{item.title}
+            {item.archived && <span className="ml-1 font-normal text-[var(--text-secondary)]">已归档</span>}
+            {item.owner_id && <span className="ml-1 text-xs font-normal text-[var(--text-secondary)]">由 {item.owner_name} 授权</span>}
+          </span></td>
           <td><span className="line-clamp-2 whitespace-normal [overflow-wrap:anywhere] leading-relaxed" title={item.preview}>{knowledgePreview(item) || '—'}</span></td>
           <td className="tabular-nums">{item.agent_read_count ?? 0}</td>
           <td className="whitespace-nowrap"><time dateTime={item.published_at}>{formatDisplayTimestamp(item.published_at)}</time></td>
           <td className="tabular-nums">v{item.revision}</td>
           <td><div className="inline-flex gap-1 whitespace-nowrap">
             <button type="button" aria-haspopup="dialog" className={buttonClass + ' text-[var(--accent)]'}
-              onClick={() => { resetSelection(); setSelection(item.id); }}>详情</button>
-            {canWrite && !item.archived && <>
+              onClick={() => { resetSelection(); setSelection({ id: item.id, owner_id: item.owner_id }); }}>详情</button>
+            {canWrite && !item.archived && !item.owner_id && <>
               <button type="button" aria-haspopup="dialog" className={buttonClass} onClick={() => {
-                resetSelection(); setSelection(item.id); setEditRequestId(conversationClientId());
+                resetSelection(); setSelection({ id: item.id }); setEditRequestId(conversationClientId());
               }}>编辑</button>
               <button type="button" aria-haspopup="dialog" className={buttonClass + ' text-[var(--error)]'}
                 onClick={() => { resetSelection(); setArchive(item); }}>删除</button>
@@ -223,6 +232,8 @@ export function ProjectKnowledgePanel({ projectId, projectName, currentUserId, o
     {archive && <KnowledgeArchiveDialog projectId={projectId} scope={scope} item={archive}
       onArchive={() => setNotice('已归档。')} onClose={() => setArchive(undefined)} />}
     {detailDialog}
+    {managingAccess && entry && grantScope && <PersonalKnowledgeAccessDialog title={entry.title} archived={entry.archived}
+      target={{ scope: grantScope, kind, id: entry.id, projectId }} onClose={() => setManagingAccess(false)} />}
   </section>;
 }
 

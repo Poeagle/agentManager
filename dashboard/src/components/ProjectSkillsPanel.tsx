@@ -16,10 +16,11 @@ import { FileExplorer } from './FileExplorer';
 import { SkillPackagePreview } from './CollaborationSkillPanel';
 import { KnowledgeArchiveDialog } from './KnowledgeArchiveDialog';
 import { KnowledgeFileDialog } from './KnowledgeFileDialog';
+import { PersonalKnowledgeAccessDialog } from './PersonalKnowledgeAccessDialog';
 import { ProjectKnowledgePanel } from './ProjectKnowledgePanel';
 import { DataTable } from './table/DataTable';
 import { useTableModel, type TableColumn } from './table/use-table-model';
-import { knowledgeApi, knowledgeItemsKey, knowledgeScopeLabels, type KnowledgeEntry, type KnowledgeScope } from '../lib/shared-knowledge';
+import { knowledgeApi, knowledgeEntryKey, knowledgeItemsKey, knowledgeScopeLabels, type KnowledgeEntry, type KnowledgeScope } from '../lib/shared-knowledge';
 import { formatDisplayTimestamp } from '../lib/display-clock';
 import { hasPermission, usePermissions } from '../lib/permissions';
 
@@ -48,6 +49,7 @@ export function ProjectSkillsPanel({ projectId, projectName, currentUserId }: { 
   const permissions = usePermissions();
   const [view, setView] = useState<'library' | 'market' | 'knowledge'>('library');
   const [selected, setSelected] = useState<SkillTarget>();
+  const [managingAccess, setManagingAccess] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState<SkillRow>();
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -110,7 +112,7 @@ export function ProjectSkillsPanel({ projectId, projectName, currentUserId }: { 
       setError(null);
       setLastInstalled(skill.name);
       qc.setQueryData<{ skills: PlatformSkill[] }>(libraryKey, current => current
-        ? { skills: [...current.skills.filter(item => item.source !== 'personal' || item.id !== skill.id), skill] }
+        ? { skills: [...current.skills.filter(item => item.source !== 'personal' || item.owner_id || item.id !== skill.id), skill] }
         : current);
       refreshLibrary();
     },
@@ -123,15 +125,16 @@ export function ProjectSkillsPanel({ projectId, projectName, currentUserId }: { 
   }));
   const rows: SkillRow[] = [
     ...sharedGroups.flatMap(({ scope, label, data }) => (data?.items ?? []).filter(skill => !skill.archived).map((skill): SkillRow => ({
-      id: `${scope}:${skill.id}`, type: label, name: skill.title, description: skill.description, updatedAt: skill.published_at,
+      id: `${scope}:${knowledgeEntryKey(skill)}`, type: skill.owner_id ? `获授权 · ${skill.owner_name}` : label,
+      name: skill.title, description: skill.description, updatedAt: skill.published_at,
       readCount: skill.agent_read_count ?? 0,
-      target: { kind: 'shared', scope, item: skill }, canDelete: !!data?.can_write,
+      target: { kind: 'shared', scope, item: skill }, canDelete: !!data?.can_write && !skill.owner_id,
     }))),
     ...(library.data?.skills ?? []).filter(skill => skill.source === 'builtin' || skill.source === 'personal').map((skill): SkillRow => ({
-      id: `${skill.source}:${skill.id}`, type: skill.source === 'builtin' ? '平台内置' : '我的 Skills',
+      id: `${skill.source}:${knowledgeEntryKey(skill)}`, type: skill.owner_id ? `获授权 · ${skill.owner_name}` : skill.source === 'builtin' ? '平台内置' : '我的 Skills',
       name: skill.name, description: skill.description, updatedAt: skill.updated_at,
       readCount: skill.agent_read_count ?? 0,
-      target: { kind: 'library', skill }, canDelete: skill.source === 'personal' && hasPermission(permissions.data, 'agent_api', 'write'),
+      target: { kind: 'library', skill }, canDelete: skill.source === 'personal' && !skill.owner_id && hasPermission(permissions.data, 'agent_api', 'write'),
     })),
     ...groups.flatMap(group => group.skills.map((skill): SkillRow => ({
       id: `${group.key}:${skill.dirName}`, type: `${group.toolLabel} · ${group.scope === 'project' ? '项目目录' : group.scope === 'system' ? '系统' : '全局'}`,
@@ -143,6 +146,15 @@ export function ProjectSkillsPanel({ projectId, projectName, currentUserId }: { 
   const model = useTableModel(rows, columns, { key: 'updated', direction: 'desc' });
   const isLoading = groupsQuery.isLoading || library.isLoading || knowledgeQueries.some(query => query.isLoading);
   const loadError = groupsQuery.error ?? library.error ?? knowledgeQueries.find(query => query.error)?.error;
+  let accessTarget;
+  if (selected?.kind === 'library' && selected.skill.source === 'personal' && !selected.skill.owner_id
+    && hasPermission(permissions.data, 'agent_api', 'write')) {
+    accessTarget = { scope: selected.skill.source, id: selected.skill.id, title: selected.skill.name };
+  } else if (selected?.kind === 'shared' && !selected.item.owner_id
+    && (selected.scope === 'private-project' || selected.scope === 'private-platform')
+    && sharedGroups.find(group => group.scope === selected.scope)?.data?.can_write) {
+    accessTarget = { scope: selected.scope, id: selected.item.id, title: selected.item.title };
+  }
 
   if (view === 'knowledge') return <ProjectKnowledgePanel key={`${projectId}:${currentUserId}`} currentUserId={currentUserId} projectId={projectId} projectName={projectName} onBack={() => setView('library')} />;
   return <section className="flex h-full min-h-0 min-w-0 flex-col bg-[var(--bg-primary)]" aria-label="Skills 管理">
@@ -204,8 +216,11 @@ export function ProjectSkillsPanel({ projectId, projectName, currentUserId }: { 
         </tr>)}
       </DataTable>
     </div>}
-    {selected && <SkillDetails target={selected} projectId={projectId} ownerKey={currentUserId}
+    {selected && !managingAccess && <SkillDetails target={selected} projectId={projectId} ownerKey={currentUserId}
+      onManageAccess={accessTarget ? () => setManagingAccess(true) : undefined}
       onFileSaved={() => void groupsQuery.refetch()} onClose={() => setSelected(undefined)} />}
+    {managingAccess && accessTarget && <PersonalKnowledgeAccessDialog title={accessTarget.title}
+      target={{ ...accessTarget, kind: 'skill', projectId }} onClose={() => setManagingAccess(false)} />}
     {confirmDelete?.target.kind === 'shared' && <KnowledgeArchiveDialog projectId={projectId} scope={confirmDelete.target.scope} item={confirmDelete.target.item}
       onClose={() => setConfirmDelete(undefined)} />}
     {confirmDelete && confirmDelete.target.kind !== 'shared' && <ConfirmModal title="删除技能" variant="danger"
@@ -226,11 +241,12 @@ export function ProjectSkillsPanel({ projectId, projectName, currentUserId }: { 
 }
 
 function librarySkillEndpoint(skill: PlatformSkill) {
-  return `/skills/library/${skill.source}/${encodeURIComponent(skill.id)}`;
+  const path = `/skills/library/${skill.source}/${encodeURIComponent(skill.id)}`;
+  return skill.owner_id ? `${path}?${new URLSearchParams({ owner_id: skill.owner_id })}` : path;
 }
 
-function SkillDetails({ target, projectId, ownerKey, onClose, onFileSaved }: {
-  target: SkillTarget; projectId: string; ownerKey: string; onClose: () => void; onFileSaved: () => void;
+function SkillDetails({ target, projectId, ownerKey, onClose, onFileSaved, onManageAccess }: {
+  target: SkillTarget; projectId: string; ownerKey: string; onClose: () => void; onFileSaved: () => void; onManageAccess?: () => void;
 }) {
   if (target.kind === 'directory') {
     return <KnowledgeFileDialog title={target.name} wide onClose={onClose}>
@@ -243,10 +259,13 @@ function SkillDetails({ target, projectId, ownerKey, onClose, onFileSaved }: {
   const shared = target.kind === 'shared';
   const title = shared ? target.item.title : target.skill.name;
   const readCount = (shared ? target.item.agent_read_count : target.skill.agent_read_count) ?? 0;
-  const endpoint = shared ? knowledgeApi.skillFiles(target.scope, projectId, target.item.id) : librarySkillEndpoint(target.skill);
+  const endpoint = shared ? knowledgeApi.skillFiles(target.scope, projectId, target.item.id, target.item.owner_id) : librarySkillEndpoint(target.skill);
   return <SkillPackagePreview endpoint={endpoint} ownerKey={shared ? `${ownerKey}:${target.item.revision}` : ownerKey} download raw={shared}
     renderLayout={(content, path) => <KnowledgeFileDialog title={title} path={path} wide onClose={onClose}>
-      <p className="mb-2 text-xs tabular-nums text-[var(--text-secondary)]">Agent 读取 {readCount} 次</p>
+      <div className="mb-2 flex flex-wrap items-center gap-2 text-xs tabular-nums text-[var(--text-secondary)]">
+        <p>Agent 读取 {readCount} 次</p>
+        {onManageAccess && <button type="button" className={rowButton} aria-haspopup="dialog" onClick={onManageAccess}>按人授权</button>}
+      </div>
       {content}
     </KnowledgeFileDialog>} />;
 }

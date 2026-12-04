@@ -65,14 +65,17 @@ export function SkillPackagePreview({ endpoint, ownerKey, download, raw, renderL
   const [file, setFile] = useState('SKILL.md');
   const [source, setSource] = useState(false);
   const fileEndpoint = `${endpoint}${endpoint.includes('?') ? '&' : '?'}file=${encodeURIComponent(file)}`;
+  const granted = new URLSearchParams(endpoint.split('?')[1]).has('owner_id');
   const manifest = useQuery({
     queryKey: ['skill-package', ownerKey, endpoint, 'files'],
     queryFn: ({ signal }) => fetchJSON<{ root: string; files: string[] }>(endpoint, { signal }),
+    retry: granted ? false : undefined,
   });
   const document = useQuery({
     queryKey: ['skill-package', ownerKey, endpoint, 'file', file],
     queryFn: ({ signal }) => fetchJSON<{ content: string | null; file_path?: string }>(fileEndpoint, { signal }),
     enabled: manifest.data?.files.includes(file) === true,
+    retry: granted ? false : undefined,
   });
   const select = (path: string) => { setFile(path); setSource(false); };
   const markdown = file.endsWith('.md');
@@ -84,7 +87,7 @@ export function SkillPackagePreview({ endpoint, ownerKey, download, raw, renderL
       <span>加载失败。{failure.error?.message}</span>
       <button type="button" className="underline" onClick={() => { void failure.refetch(); }}>重试</button>
     </div>}
-    {manifest.data && <div className="grid min-w-0 gap-3 md:grid-cols-[minmax(10rem,15rem)_minmax(0,1fr)]">
+    {manifest.data && !(granted && manifest.isError) && <div className="grid min-w-0 gap-3 md:grid-cols-[minmax(10rem,15rem)_minmax(0,1fr)]">
       <nav aria-label={`${manifest.data.root} 文件目录`} className="min-w-0 rounded border p-2" style={{ borderColor: 'var(--border)' }}>
         <details open>
           <summary className="cursor-pointer font-semibold"><FolderOpen className="mx-1 inline h-4 w-4" aria-hidden="true" />{manifest.data.root}/</summary>
@@ -98,7 +101,7 @@ export function SkillPackagePreview({ endpoint, ownerKey, download, raw, renderL
           {!renderLayout && <KnowledgeFilePath path={document.data?.file_path ?? `${manifest.data.root}/${file}`} />}
         </div>}
         {document.isLoading && <p role="status">正在加载文件…</p>}
-        {document.data && (document.data.content === null
+        {document.data && !(granted && document.isError) && (document.data.content === null
           ? <p className="text-sm">此文件可下载后查看。 {download && <a className="underline" href={`/api${fileEndpoint}&download=1`}>下载文件</a>}</p>
           : markdown && !source && !raw
           ? <article className="markdown-preview min-w-0 max-w-4xl break-words [&_pre]:max-w-full [&_pre]:overflow-x-auto">

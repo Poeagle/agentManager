@@ -2,7 +2,7 @@ import { readArchiveSnapshot, snapshotIdentity, writeArchiveSnapshot } from '../
 import { channelConversationForSession, channelManagerPrompt, privateKnowledgeAllowedForTab } from '../platform-ai/channel-tabs.js';
 import { tabArtifactDirectory } from '../tab-storage.js';
 import { getDb } from '../../db/index.js';
-import { platformSkillCatalog, platformSkillDirectories } from '../platform-skills.js';
+import { listGrantedMarketSkills, platformSkillCatalog, platformSkillDirectories } from '../platform-skills.js';
 import { agentContext, agentForSession } from './index.js';
 import { canUseSessionEnvironment } from './environment-access.js';
 import type { AgentSession, AgentContext, AgentRuntime } from './types.js';
@@ -48,7 +48,7 @@ export async function knowledgeMemoryContext(projectId?: string | null, userId?:
     const data = await knowledgeStartupTitles(projectId ?? undefined, userId, tabId);
     return knowledgeNotice([
         MEMORY_TITLE_NOTICE,
-        'Use this latest list. When a task matches a title, use memory with action search, the title as query and its scope. Then use action read with the matching item_id and scope to read the current body before proceeding.',
+        'Use this latest list. When a task matches a title, use memory with action search, the title as query and its scope. Then use action read with the matching item_id, scope and owner_id if returned, to read the current body before proceeding.',
         'Search by task keywords for relevant memories outside this list. Project conventions refine platform defaults.',
         `When writing a memory, follow this guidance. ${MEMORY_BODY_GUIDANCE}`,
     ].join('\n'), data);
@@ -112,10 +112,14 @@ export async function sessionPlatformTools(session: AgentSession): Promise<Parti
     const userId = session.created_by_user_id!;
     const nativeSkills = launch.platformSkillDiscovery === 'directories';
     const privateUserId = privateKnowledgeAllowedForTab(session) ? userId : undefined;
-    const sharedSkills = nativeSkills ? (await knowledgeSkillSummaries(session.project_id, privateUserId, session.id, { project: 8, platform: 4 }))
-        .map(({ scope: source, id: skill_id, title, description }) => ({ source, skill_id, title, description: description.slice(0, 120) })) : [];
+    const sharedSkills = nativeSkills ? [
+        ...(await knowledgeSkillSummaries(session.project_id, privateUserId, session.id, { project: 8, platform: 4 }))
+            .map(({ scope: source, id: skill_id, title, description, owner_id }) => ({ source, skill_id, title, description: description.slice(0, 120), owner_id })),
+        ...(await listGrantedMarketSkills(privateUserId, session.id, 4))
+            .map(({ source, id: skill_id, name: title, description, owner_id }) => ({ source, skill_id, title, description: description.slice(0, 120), owner_id })),
+    ] : [];
     const guide = sharedSkills.length ? knowledgeNotice(
-        `${SHARED_SKILL_NOTICE} Use read with source, skill_id and file SKILL.md.`, sharedSkills,
+        `${SHARED_SKILL_NOTICE} Use read with source, skill_id, file SKILL.md and owner_id if listed.`, sharedSkills,
     ) : '';
     const channelRole = channelRoleContext(session);
     const memory = !channelRole || privateUserId ? await knowledgeMemoryContext(session.project_id, privateUserId, session.id) : '';
@@ -124,7 +128,7 @@ export async function sessionPlatformTools(session: AgentSession): Promise<Parti
         platformToolEnvironment: docs.environment,
         platformToolInstructions: `${instructions}${guide}`,
         ...(nativeSkills
-            ? { platformSkillDirectories: await platformSkillDirectories(userId) }
+            ? { platformSkillDirectories: await platformSkillDirectories(userId, { allowed: !!privateUserId, tabId: session.id }) }
             : { platformSkillInstructions: await platformSkillContext(session, instructions) }),
     };
 }

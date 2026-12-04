@@ -17,6 +17,7 @@ import { privateResourcePath } from '../services/shared-resources/path-guard.js'
 import { authenticatedPlatformTab } from '../services/agent-docs.js';
 import { knowledgeReadCounts, recordKnowledgeRead, type KnowledgeUsageScope } from '../services/knowledge-usage.js';
 import { tabId } from './agent-docs-inputs.js';
+import { removePersonalKnowledgeAccess } from '../services/personal-knowledge-access.js';
 import {
   deletePersonalSkill, isSkillFilePath, isValidSkillName, listPlatformSkills,
   MAX_SKILL_FILE_BYTES, MAX_SKILL_FILES, parseSkillFrontmatter, personalSkillDirectory, platformSkillSources, platformSkillSummary, readPlatformSkill,
@@ -539,25 +540,35 @@ function skillUsageScope(source: string, userId: string, projectId?: string | nu
 
 async function skillCatalogWithReadCounts(userId: string, projectId?: string | null, privateContext?: { allowed?: boolean; tabId?: string }) {
   const skills = await listPlatformSkills(userId, projectId, undefined, privateContext);
-  const countBySource = new Map(platformSkillSources.map(source => {
-    const scope = skillUsageScope(source, userId, projectId);
-    const ids = skills.filter(skill => skill.source === source).map(skill => skill.id);
-    return [source, scope && knowledgeReadCounts(scope, ids)] as const;
+  const groups = new Map<string, typeof skills>();
+  for (const skill of skills) {
+    const key = `${skill.source}:${skill.owner_id ?? userId}`;
+    const group = groups.get(key) ?? [];
+    group.push(skill);
+    groups.set(key, group);
+  }
+  const countBySource = new Map(Array.from(groups, ([key, group]) => {
+    const { source, owner_id } = group[0];
+    const scope = skillUsageScope(source, owner_id ?? userId, projectId);
+    return [key, scope && knowledgeReadCounts(scope, group.map(skill => skill.id))] as const;
   }));
   return skills.map(skill => ({
-    ...skill, agent_read_count: countBySource.get(skill.source)?.('skill', skill.id) ?? 0,
+    ...skill, agent_read_count: countBySource.get(`${skill.source}:${skill.owner_id ?? userId}`)?.('skill', skill.id) ?? 0,
   }));
 }
 
 async function sendPlatformSkill(reply: FastifyReply, userId: string,
-  params: { source: string; id: string }, query: { file?: string; download?: string },
+  params: { source: string; id: string }, query: { file?: string; download?: string; owner_id?: string },
   options: { projectId?: string | null; includeFilePath?: boolean; agentRead?: boolean; privateAllowed?: boolean; tabId?: string }) {
   reply.header('Cache-Control', 'private, no-store');
   if (query.file !== undefined && typeof query.file !== 'string') return reply.code(400).send({ error: '无效的 Skill 文件' });
-  const result = await readPlatformSkill(userId, params.source, params.id, { ...options, file: query.file, download: query.download === '1' });
+  if (query.owner_id !== undefined && !tabId.safeParse(query.owner_id).success) return reply.code(400).send({ error: '无效的所有者标识' });
+  const result = await readPlatformSkill(userId, params.source, params.id, {
+    ...options, file: query.file, download: query.download === '1', ownerId: query.owner_id,
+  });
   if (options.agentRead && query.file === 'SKILL.md' && result
     && (Buffer.isBuffer(result) || ('content' in result && result.content !== null))) {
-    const scope = skillUsageScope(params.source, userId, options.projectId);
+    const scope = skillUsageScope(params.source, query.owner_id ?? userId, options.projectId);
     if (scope) {
       const agent_read_count = recordKnowledgeRead(scope, 'skill', params.id);
       if (!Buffer.isBuffer(result)) return { ...result, agent_read_count };
@@ -600,7 +611,7 @@ export const skillsRoutes: FastifyPluginAsync = async (app) => {
     return { skills: await skillCatalogWithReadCounts(context.userId, context.projectId, { allowed: context.privateAllowed, tabId: context.tabId }) };
   });
 
-  app.get<{ Params: { source: string; id: string }; Querystring: { file?: string; download?: string; project_id?: string } }>(
+  app.get<{ Params: { source: string; id: string }; Querystring: { file?: string; download?: string; project_id?: string; owner_id?: string } }>(
     '/skills/tab/:source/:id', async (req, reply) => {
       const context = skillContext(req);
       if (!context) return reply.code(401).send({ error: 'Skill 会话身份无效' });
@@ -623,7 +634,7 @@ export const skillsRoutes: FastifyPluginAsync = async (app) => {
     return { skills: await skillCatalogWithReadCounts(req.user!.id) };
   });
 
-  app.get<{ Params: { source: string; id: string }; Querystring: { file?: string; download?: string } }>(
+  app.get<{ Params: { source: string; id: string }; Querystring: { file?: string; download?: string; owner_id?: string } }>(
     '/skills/library/:source/:id', async (req, reply) => {
       if (!requirePermission(req, reply, 'agent_api')) return;
       return sendPlatformSkill(reply, req.user!.id, req.params, req.query, { includeFilePath: true });
@@ -633,6 +644,7 @@ export const skillsRoutes: FastifyPluginAsync = async (app) => {
   app.delete<{ Params: { id: string } }>('/skills/library/personal/:id', async (req, reply) => {
     if (!requirePermission(req, reply, 'agent_api', 'write')) return;
     if (!await deletePersonalSkill(req.user!.id, req.params.id)) return reply.code(404).send({ error: '找不到 Skill' });
+    removePersonalKnowledgeAccess(req.user!.id, { scope: 'personal', kind: 'skill', itemId: req.params.id });
     return { ok: true };
   });
 

@@ -8,8 +8,18 @@
 | --- | --- | --- |
 | `project` | 当前项目 | 项目内有权限的用户 |
 | `platform` | 所有项目 | 平台有权限的用户 |
-| `private-project` | 当前项目 | 仅自己 |
-| `private-platform` | 所有项目 | 仅自己 |
+| `private-project` | 当前项目 | 自己及指定接收者 |
+| `private-platform` | 所有项目 | 自己及指定接收者 |
+
+## 按人授权
+
+个人条目默认仅所有者可用。网页从条目「详情 → 按人授权」选择或移除接收者。个人记忆、个人发布的 Skill 和从市场下载的「我的 Skills」都支持。项目个人条目的接收者还需有该项目访问权。
+
+1. 用 `memory.access` 或 `skill.access` 查询自己条目的授权名单和候选用户。个人知识用 `scope` 和 `item_id`，市场下载用 `source: "personal"` 和 `skill_id`。项目条目默认使用当前项目，也可以传 `project_id`。
+2. 用同一工具的 `grant` 或 `revoke`，沿用条目参数并传 `recipient_id`。例如 `memory` 传 `{"action":"grant","scope":"private-platform","item_id":"review-guide","recipient_id":"<用户 ID>"}`。
+3. 接收者搜索记忆或列出 Skills，读取时带回返回的 `owner_id`。接收者只能读取当前内容和 Skill 文件。群聊、禁用个人知识的会话和共享标签页跳过获授权条目。撤销后新的读取会失败，先前已经下载或写入对话的内容仍在原处。
+
+无 MCP 时，从 `agent-docs` 目录执行 `python3 scripts/platform_api.py list-knowledge-access private-platform memory review-guide`。用 `set-knowledge-access private-platform memory review-guide <用户 ID>` 授权，加 `--revoke` 撤销。读取接收的条目时，`read-knowledge` 加 `--owner-id <所有者 ID>`。平台 Skill 客户端的 `files`、`read` 和 `copy` 也接受 `--owner-id`。
 
 启动上下文按权限提供记忆标题与 Skill 目录，正文按需读取。用于个人偏好和交付位置的信息可用 `private-platform`。使用过个人知识的标签页由所有者阅读。创建用于共享的标签页时，可关闭「使用个人记忆与 Skill」。
 

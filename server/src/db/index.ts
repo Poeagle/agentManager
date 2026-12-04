@@ -47,6 +47,21 @@ function createCurrentSchema(): void {
       updated_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
+    CREATE TABLE IF NOT EXISTS personal_knowledge_access (
+      owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      recipient_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+      scope TEXT NOT NULL CHECK(scope IN ('personal', 'private-platform', 'private-project')),
+      kind TEXT NOT NULL CHECK(kind IN ('memory', 'skill')),
+      item_id TEXT NOT NULL,
+      CHECK(owner_id <> recipient_id),
+      CHECK((scope = 'private-project') = (project_id IS NOT NULL)),
+      CHECK(scope <> 'personal' OR kind = 'skill')
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS personal_knowledge_access_item ON personal_knowledge_access
+      (owner_id, scope, kind, item_id, ifnull(project_id, ''), recipient_id);
+    CREATE INDEX IF NOT EXISTS personal_knowledge_access_recipient ON personal_knowledge_access (recipient_id, scope, project_id);
+
     CREATE TABLE IF NOT EXISTS sessions (
       id TEXT PRIMARY KEY,
       project_id TEXT REFERENCES projects(id),

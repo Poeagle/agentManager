@@ -1344,6 +1344,8 @@ export interface PlatformSkill {
   entry: 'SKILL.md';
   updated_at?: string;
   agent_read_count?: number;
+  owner_id?: string;
+  owner_name?: string;
 }
 
 export interface SkillMarketplaceResult {

@@ -35,8 +35,8 @@ def json_response(response, token):
     return value
 
 
-def copy_skill(open_request, route, output, token):
-    with open_request(route) as response:
+def copy_skill(open_request, route, output, token, selection):
+    with open_request(route, urlencode(selection)) as response:
         files = json_response(response, token).get("files")
     if not isinstance(files, list) or "SKILL.md" not in files or len(files) > 1000:
         raise ValueError("Skill 文件目录无效")
@@ -49,7 +49,7 @@ def copy_skill(open_request, route, output, token):
     try:
         total = 0
         for file in files:
-            query = urlencode({"file": file, "download": "1"})
+            query = urlencode({**selection, "file": file, "download": "1"})
             with open_request(route, query) as response:
                 data = response.read(MAX_SKILL_FILE_BYTES + 1)
             total += len(data)
@@ -73,8 +73,8 @@ def main():
         skill = commands.add_parser(command)
         skill.add_argument("source", choices=("builtin", "personal", "platform", "project", "private-platform", "private-project"))
         skill.add_argument("id")
-        if command in ("files", "read"):
-            skill.add_argument("--project-id", help="Read a shared Skill from an accessible project")
+        skill.add_argument("--project-id", help="Read a Skill from an accessible project")
+        skill.add_argument("--owner-id", help="Owner ID of a Skill granted to you")
         if command == "read":
             skill.add_argument("--file", default="SKILL.md")
         if command == "copy":
@@ -101,12 +101,12 @@ def main():
             return opener.open(Request(url, headers={"Authorization": "Bearer " + token}), timeout=30)
 
         route = "" if args.command == "list" else "/" + args.source + "/" + quote(args.id, safe="")
+        query = {key: value for key in ("project_id", "owner_id") if (value := getattr(args, key, None))}
         if args.command == "copy":
-            copy_skill(open_request, route, args.output, token)
+            copy_skill(open_request, route, args.output, token, query)
         else:
-            query = {"file": args.file} if args.command == "read" else {}
-            if getattr(args, "project_id", None):
-                query["project_id"] = args.project_id
+            if args.command == "read":
+                query["file"] = args.file
             with open_request(route, urlencode(query)) as response:
                 print(json.dumps(json_response(response, token), ensure_ascii=False))
         return 0

@@ -45,7 +45,7 @@
 
 ## memory
 
-记忆和 Skill 共用 `project`、`platform`、`private-project`、`private-platform` 四个作用域。个人作用域由当前登录用户决定，Skill 文件入口的 `source` 同样使用返回的作用域。
+记忆和 Skill 共用 `project`、`platform`、`private-project`、`private-platform` 四个作用域。个人范围包括自己拥有和获授权的条目。读取其他用户授予的条目时，传搜索或列表返回的 `owner_id`。Skill 文件入口的 `source` 使用列表返回值。
 
 共享记忆用于可以复用的事实、约定和长期纠正。保存前先搜索现有条目。
 
@@ -54,6 +54,7 @@
 - `read` 传 `item_id` 和相应的 `scope`，成功取得正文会增加读取次数。具备写权限时可用 `history: true` 读取当前元数据，包括已归档条目。
 - `add` 和 `update` 写入 `title`、`description` 和完整的 `content`。标题说明适用情形，正文只留结论和必要条件。更新时改原条目并删去重复和过时内容。可带 `keywords` 和 `message_id`。[写法与示例](knowledge.md#提炼并直接保存)
 - `delete` 归档当前条目。`restore` 的 `revision` 和 `base_revision` 都使用归档后的当前变更编号。
+- `access` 传自己的 `scope`、`item_id`，列出可授权用户和现有授权。`grant` 或 `revoke` 另传 `recipient_id`。接收者获得当前条目的读取权限。[按人授权](knowledge.md#按人授权)
 
 写入传 `item_id`、`request_id` 和 `reason`。新建时填 `base_revision: 0`。更新、归档和恢复用当前的 `revision` 作为 `base_revision`。写入默认当前项目，平台写入需要设置写权限。发生冲突时重新读取当前条目。
 
@@ -64,6 +65,7 @@
 - 读取其他项目的已发布 Skill 时，用 `project_id` 搜索，再用 `read` 传 `source:"project"`、`skill_id` 和同一个 `project_id`。省略 `file` 可列文件。
 - `create` 和 `update` 写入 `title`、`description` 和完整的 `content`。输入 Markdown 正文即可，平台生成 `SKILL.md`。
 - `delete` 归档共享 Skill，目录和搜索结果会移除它。`restore` 重新启用当前归档的 Skill，参数规则同 `memory`。
+- `access`、`grant` 和 `revoke` 同样适用于个人 Skill。市场下载用 `source: "personal"` 和 `skill_id`，个人发布条目也可用 `scope` 和 `item_id`。
 
 共享 Skill 的写入范围和变更编号规则与 `memory` 相同。内置 Skill 随平台版本发布，个人下载包通过 Skills 面板管理。
 

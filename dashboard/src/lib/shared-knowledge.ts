@@ -11,7 +11,13 @@ export type KnowledgeEntry = {
   revision: number; archived: boolean; published_at: string;
   agent_read_count?: number;
   reason?: string; source?: KnowledgeSource; preview?: string;
+  owner_id?: string; owner_name?: string;
 };
+export type PersonalKnowledgeAccess = {
+  scope: 'personal' | 'private-platform' | 'private-project'; kind: KnowledgeKind; id: string; projectId: string;
+};
+type Recipient = { id: string; username: string; display_name: string };
+type AccessList = { users: Recipient[]; grants: (Recipient & { active: boolean })[] };
 export type KnowledgeMark = { start: number; end: number; kind: 'added' | 'modified' | 'removed' };
 type KnowledgeSource = { user_id: string; project_id?: string; tab_id?: string; message_id?: string; item_id?: string; item_revision?: number };
 export type LegacyKnowledgeDraft = {
@@ -33,10 +39,25 @@ export function knowledgeItemsKey(scope: KnowledgeScope, projectId: string, kind
   return ['shared-knowledge', projectId, scope, 'items', kind, query, preview, userId] as const;
 }
 
-function endpoint(scope: KnowledgeScope, projectId: string, path = '', values?: Record<string, string>) {
+function endpoint(scope: KnowledgeScope | 'personal', projectId: string, path = '', values?: Record<string, string>) {
   const params = new URLSearchParams({ scope, ...values });
   if (scope === 'project' || scope === 'private-project') params.set('project_id', projectId);
   return `/knowledge${path}?${params}`;
+}
+
+function accessEndpoint(target: PersonalKnowledgeAccess) {
+  return endpoint(target.scope, target.projectId, '/access', { kind: target.kind, item_id: target.id });
+}
+
+export const personalKnowledgeAccessApi = {
+  list: (target: PersonalKnowledgeAccess) => fetchJSON<AccessList>(accessEndpoint(target)),
+  set: (target: PersonalKnowledgeAccess, userId: string, allowed: boolean) => fetchJSON<AccessList>(accessEndpoint(target), {
+    method: 'PUT', body: JSON.stringify({ user_id: userId, allowed }),
+  }),
+};
+
+export function knowledgeEntryKey(item: Pick<KnowledgeEntry, 'id' | 'owner_id'>) {
+  return `${item.owner_id ?? ''}:${item.id}`;
 }
 
 function post<T>(url: string, data: unknown) {
@@ -65,20 +86,20 @@ export const knowledgeApi = {
     if (search) params.q = search;
     const readPage = (offset: number) => fetchJSON<Page>(endpoint(scope, projectId, '', { ...params, offset: String(offset) }), { signal });
     const first = await readPage(0);
-    const items = new Map(first.items.map(item => [item.id, item]));
+    const items = new Map(first.items.map(item => [knowledgeEntryKey(item), item]));
     for (let offset = limit, size = first.items.length; size === limit; offset += limit) {
       const page = await readPage(offset);
       size = page.items.length;
-      for (const item of page.items) items.set(item.id, item);
+      for (const item of page.items) items.set(knowledgeEntryKey(item), item);
     }
     return { ...first, items: [...items.values()] };
   },
-  skillFiles(scope: KnowledgeScope, projectId: string, id: string) {
-    return endpoint(scope, projectId, `/items/skill/${encodeURIComponent(id)}/files`);
+  skillFiles(scope: KnowledgeScope, projectId: string, id: string, ownerId?: string) {
+    return endpoint(scope, projectId, `/items/skill/${encodeURIComponent(id)}/files`, ownerId ? { owner_id: ownerId } : undefined);
   },
-  read(scope: KnowledgeScope, projectId: string, kind: KnowledgeKind, id: string) {
+  read(scope: KnowledgeScope, projectId: string, kind: KnowledgeKind, id: string, ownerId?: string) {
     return fetchJSON<{ item: KnowledgeEntry; content: string | null; body_path?: string }>(
-      endpoint(scope, projectId, `/items/${kind}/${encodeURIComponent(id)}`));
+      endpoint(scope, projectId, `/items/${kind}/${encodeURIComponent(id)}`, ownerId ? { owner_id: ownerId } : undefined));
   },
   legacyDrafts(scope: KnowledgeScope, projectId: string) {
     return fetchJSON<{ drafts: LegacyKnowledgeDraft[] }>(endpoint(scope, projectId, '/drafts'));

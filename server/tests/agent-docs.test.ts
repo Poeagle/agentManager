@@ -294,6 +294,126 @@ it('uses the bound platform sender for feedback with or without a tab and protec
   expect(await invoke(grouped, { action: 'read', record_id: id, context_tab_id: 'dev-one' })).toMatchObject({ status_code: 403 });
 });
 
+it('shares only the selected personal item with approved users across Claude, Codex and browser reads', async () => {
+  const recipient = createUser({ username: 'knowledge-recipient', password: 'isolated-password' }).id;
+  const outsider = createUser({ username: 'knowledge-outsider', password: 'isolated-password' }).id;
+  const allowProject = (userId: string) => setProjectToolAccess({ projectId: 'p', userId, canSession: true,
+    canTerminal: false, sessionClients: ['claude', 'codex'], grantedBy: owner });
+  allowProject(recipient);
+  tab('granted-claude', recipient);
+  tab('granted-codex', recipient, 'p', 'codex');
+  tab('disabled-knowledge', recipient);
+  getDb().prepare("UPDATE sessions SET private_knowledge_state='disabled' WHERE id='disabled-knowledge'").run();
+  const write = async (scope: string, kind: 'skill' | 'memory', title: string, id = 'dev-one') => {
+    const response = await app.inject({ method: 'POST', url: `${base}/knowledge/${scope}/revisions`, headers: header(id),
+      payload: { operation: 'write', kind, item_id: 'handoff', request_id: title.replaceAll(' ', '-'), base_revision: 0,
+        title, description: 'Handoff fixture', reason: 'Verified fixture', content: `${title} body` } });
+    expect(response.statusCode, response.body).toBe(200);
+  };
+  await write('private-platform', 'memory', 'Personal handoff');
+  await write('private-platform', 'memory', 'Recipient handoff', 'granted-claude');
+  await write('private-platform', 'skill', 'Unshared same ID');
+  await write('private-project', 'skill', 'Project handoff');
+  const market = join(dirname(config.dbPath), 'platform-skills', 'personal', owner, '.claude', 'skills', 'downloaded-handoff');
+  await mkdir(join(market, 'references'), { recursive: true });
+  await writeFile(join(market, 'SKILL.md'), '---\nname: Downloaded handoff\ndescription: Test package\n---\n# Downloaded handoff');
+  await writeFile(join(market, 'references', 'fixture.md'), 'A package reference');
+  getDb().prepare("UPDATE sessions SET private_knowledge_state='disabled' WHERE id='test'").run();
+
+  const address = await app.listen({ host: '127.0.0.1', port: 0 });
+  const clients = mcpClients(address);
+  const browserHeaders = (userId: string) => ({ cookie: `${sessionCookieName()}=${createSession(userId)}` });
+  const allowed = browserHeaders(recipient);
+  const denied = browserHeaders(outsider);
+  const privateMemory = { scope: 'private-platform', item_id: 'handoff' };
+  const projectSkill = { scope: 'private-project', item_id: 'handoff' };
+  const marketSkill = { source: 'personal', skill_id: 'downloaded-handoff' };
+  const call = (actor: McpClient, name: string, action: string, fields = {}) => actor.callTool({ name, arguments: { action, ...fields } });
+  try {
+    const ownerClient = await clients.connect('dev-one');
+    const claude = await clients.connect('granted-claude');
+    const codex = await clients.connect('granted-codex');
+    const disabled = await clients.connect('disabled-knowledge');
+    const catalog = await app.inject({ url: `${base}/apis?method=PUT&q=${encodeURIComponent('个人 Skill 授权')}`, headers: header('dev-one') });
+    expect(catalog.json().endpoints).toContainEqual(expect.objectContaining({ endpoint_id: `PUT ${base}/knowledge/access` }));
+    expect(await call(ownerClient, 'skill', 'access', projectSkill)).toMatchObject({ structuredContent: { users: [
+      expect.objectContaining({ id: recipient }), expect.objectContaining({ id: other }),
+    ] } });
+    expect(await call(ownerClient, 'skill', 'grant', { ...projectSkill, recipient_id: outsider }))
+      .toMatchObject({ isError: true, structuredContent: { status_code: 404 } });
+    expect(await call(ownerClient, 'memory', 'grant', { ...privateMemory, recipient_id: recipient }))
+      .toMatchObject({ structuredContent: { grants: [expect.objectContaining({ id: recipient, active: true })] } });
+    expect(await call(ownerClient, 'skill', 'grant', { ...projectSkill, recipient_id: recipient })).not.toHaveProperty('isError', true);
+    expect(await call(ownerClient, 'skill', 'grant', { ...marketSkill, recipient_id: recipient })).not.toHaveProperty('isError', true);
+
+    const memoryUrl = `/api/knowledge/items/memory/handoff?scope=private-platform&owner_id=${owner}`;
+    const contents = await app.inject({ url: memoryUrl, headers: allowed });
+    expect(contents.json()).toMatchObject({ content: 'Personal handoff body\n' });
+    expect(contents.json()).not.toHaveProperty('body_path');
+    expect((await app.inject({ url: memoryUrl, headers: denied })).statusCode).toBe(404);
+    expect((await app.inject({ url: `${memoryUrl}&revision=1`, headers: allowed })).statusCode).toBe(403);
+    const browsed = (await app.inject({ url: '/api/knowledge?scope=private-platform&limit=1', headers: allowed })).json().items;
+    expect(browsed).toMatchObject([{ id: 'handoff', owner_id: owner, kind: 'memory' }]);
+    const pageTwo = (await app.inject({ url: '/api/knowledge?scope=private-platform&limit=1&offset=1', headers: allowed })).json().items;
+    expect(pageTwo).toMatchObject([{ id: 'handoff', title: 'Recipient handoff' }]);
+    const packageUrl = `/api/skills/library/personal/downloaded-handoff?owner_id=${owner}&file=references%2Ffixture.md`;
+    expect((await app.inject({ url: packageUrl + '&download=1', headers: allowed })).body).toBe('A package reference');
+    expect((await app.inject({ url: packageUrl, headers: denied })).statusCode).toBe(404);
+    expect((await app.inject({ method: 'PUT', url: '/api/knowledge/access?scope=personal&kind=skill&item_id=downloaded-handoff',
+      headers: allowed, payload: { user_id: outsider, allowed: true } })).statusCode).toBe(404);
+
+    for (const [client, tabId] of [[claude, 'granted-claude'], [codex, 'granted-codex']] as const) {
+      expect(await call(client, 'memory', 'search', { scope: 'private-platform', query: 'Personal handoff' }))
+        .toMatchObject({ structuredContent: { items: [{ owner_id: owner, id: 'handoff' }] } });
+      expect(await call(client, 'memory', 'read', { ...privateMemory, owner_id: owner }))
+        .toMatchObject({ structuredContent: { content: 'Personal handoff body\n' } });
+      expect(await call(client, 'skill', 'read', { source: 'private-project', skill_id: 'handoff', owner_id: owner, file: 'SKILL.md' }))
+        .toMatchObject({ structuredContent: { content: expect.stringContaining('Project handoff body') } });
+      expect(await call(client, 'skill', 'search', { scope: 'private-platform', query: 'Unshared same ID' }))
+        .toMatchObject({ structuredContent: { items: [] } });
+      const context = await sessionPlatformTools(manager.getSession(tabId)!);
+      const injected = [context.platformToolInstructions, context.platformSkillInstructions].join('\n');
+      expect(injected).toContain('Personal handoff');
+      expect(injected).toContain('Downloaded handoff');
+      expect(injected).not.toContain('Personal handoff body');
+      expect(injected).not.toContain(market);
+    }
+    expect(await call(disabled, 'memory', 'read', { ...privateMemory, owner_id: owner }))
+      .toMatchObject({ isError: true, structuredContent: { status_code: 404 } });
+    expect(await call(disabled, 'skill', 'read', { ...marketSkill, owner_id: owner, file: 'SKILL.md' }))
+      .toMatchObject({ isError: true, structuredContent: { status_code: 404 } });
+    expect((await app.inject({ url: '/api/skills/tab/personal/downloaded-handoff?file=SKILL.md', headers: header('test') })).statusCode).toBe(404);
+    expect((await app.inject({ url: '/api/skills/tab', headers: header('test') })).json().skills)
+      .not.toContainEqual(expect.objectContaining({ id: 'downloaded-handoff' }));
+    expect((await sessionPlatformTools(manager.getSession('test')!)).platformSkillDirectories).toHaveLength(1);
+    const python = async (tabId: string, file: string, ...args: string[]) => {
+      const env = { ...process.env, AGENT_MANAGER_COLLABORATION_URL: address + base, AGENT_MANAGER_SKILLS_URL: address + '/api/skills/tab',
+        AGENT_MANAGER_COLLABORATION_SESSION: header(tabId).authorization.slice('Bearer '.length) };
+      const script = fileURLToPath(new URL('../src/data/agent-skills/' + file, import.meta.url));
+      return JSON.parse((await promisify(execFile)('python3', [script, ...args], { env, timeout: 5000 })).stdout);
+    };
+    expect(await python('granted-claude', 'platform_skills.py', 'read', 'personal', 'downloaded-handoff', '--owner-id', owner))
+      .toMatchObject({ content: expect.stringContaining('Downloaded handoff') });
+    expect(await call(ownerClient, 'memory', 'grant', { ...privateMemory, recipient_id: outsider }))
+      .toMatchObject({ structuredContent: { grants: [
+        { id: outsider, active: true }, { id: recipient, active: true },
+      ] } });
+    expect(await python('dev-one', 'agent-docs/scripts/platform_api.py', 'set-knowledge-access', 'private-platform', 'memory', 'handoff', recipient, '--revoke'))
+      .toMatchObject({ grants: [{ id: outsider }] });
+    expect((await app.inject({ url: memoryUrl, headers: allowed })).statusCode).toBe(404);
+    expect((await app.inject({ url: memoryUrl, headers: denied })).statusCode).toBe(200);
+    expect(await call(claude, 'memory', 'read', { ...privateMemory, owner_id: owner }))
+      .toMatchObject({ isError: true, structuredContent: { status_code: 404 } });
+    expect(await call(ownerClient, 'skill', 'revoke', { ...marketSkill, recipient_id: recipient })).not.toHaveProperty('isError', true);
+    expect((await app.inject({ url: packageUrl, headers: allowed })).statusCode).toBe(404);
+    getDb().prepare("DELETE FROM project_user_access WHERE project_id = 'p' AND user_id = ?").run(recipient);
+    const projectFilesUrl = `/api/knowledge/items/skill/handoff/files?scope=private-project&project_id=p&owner_id=${owner}&file=SKILL.md`;
+    expect((await app.inject({ url: projectFilesUrl, headers: allowed })).statusCode).toBe(404);
+  } finally {
+    await clients.close();
+  }
+});
+
 it('finds projects without tabs and reads another accessible project’s published knowledge through MCP and Python', async () => {
   const member = createUser({ username: 'workspace-reader', password: 'isolated-password' }).id;
   const allow = (projectId: string, canSession: boolean) => setProjectToolAccess({ projectId, userId: member,

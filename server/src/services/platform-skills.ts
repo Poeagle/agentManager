@@ -5,7 +5,8 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { config } from '../config.js';
 import { shellSingleQuote } from './agents/shell.js';
-import { claimPrivateKnowledgeTab, getKnowledge, isPrivateKnowledge, knowledgeScopes, knowledgeSkillSummaries, resolveKnowledgeScope, type KnowledgeScopeName } from './shared-knowledge.js';
+import { claimPrivateKnowledgeTab, getKnowledge, isPrivateKnowledge, knowledgeScopes, knowledgeSkillSummaries, readableKnowledgeScope, type KnowledgeScopeName } from './shared-knowledge.js';
+import { hasPersonalKnowledgeAccess, receivedPersonalKnowledge } from './personal-knowledge-access.js';
 
 export const bundledSkillsRoot = new URL('../data/agent-skills/', import.meta.url);
 export const platformSkillLoaderCommand = `python3 ${shellSingleQuote(fileURLToPath(new URL('platform_skills.py', bundledSkillsRoot)))}`;
@@ -20,7 +21,13 @@ const MAX_METADATA_BYTES = 16 * 1024;
 
 export const platformSkillSources = ['builtin', 'personal', ...knowledgeScopes] as const;
 export type PlatformSkillSource = typeof platformSkillSources[number];
-type SkillSummary = { id: string; source: PlatformSkillSource; name: string; description: string; entry: 'SKILL.md'; updated_at?: string };
+type SkillSummary = { id: string; source: PlatformSkillSource; name: string; description: string; entry: 'SKILL.md'; updated_at?: string;
+  owner_id?: string; owner_name?: string };
+type PrivateSkillContext = { allowed?: boolean; tabId?: string };
+
+function allowPersonalSkills(userId: string, { allowed, tabId }: PrivateSkillContext) {
+  return allowed !== false && (!tabId || claimPrivateKnowledgeTab(tabId, userId));
+}
 
 export function isValidSkillName(name: unknown): name is string {
   return typeof name === 'string' && /^[A-Za-z0-9._-]{1,100}$/.test(name) && name !== '.' && name !== '..';
@@ -185,10 +192,10 @@ export async function personalSkillDirectory(userId: string, create = false) {
   return directory(path);
 }
 
-export async function platformSkillDirectories(userId: string) {
+export async function platformSkillDirectories(userId: string, privateContext: PrivateSkillContext = {}) {
   const builtin = builtinProject(await initializePlatformSkills());
   const personal = await personalSkillDirectory(userId);
-  return personal ? [builtin, dirname(dirname(personal))] : [builtin];
+  return personal && allowPersonalSkills(userId, privateContext) ? [builtin, dirname(dirname(personal))] : [builtin];
 }
 
 async function skillDirectory(userId: string, source: string, id: string) {
@@ -238,8 +245,20 @@ async function summarize(root: string, id: string, source: PlatformSkillSource):
   return { ...platformSkillSummary(id, source, entry), ...(metadata?.isFile() && { updated_at: metadata.mtime.toISOString() }) };
 }
 
+export async function listGrantedMarketSkills(userId?: string, tabId?: string, limit?: number) {
+  const skills: SkillSummary[] = [];
+  if (!userId) return skills;
+  for (const grant of await receivedPersonalKnowledge(userId, 'personal')) {
+    if (limit !== undefined && skills.length >= limit) break;
+    const root = await skillDirectory(grant.owner_id, 'personal', grant.item_id);
+    const item = root && await summarize(root, grant.item_id, 'personal');
+    if (item) skills.push({ ...item, owner_id: grant.owner_id, owner_name: grant.owner_name });
+  }
+  return skills.length && tabId && !claimPrivateKnowledgeTab(tabId, userId) ? [] : skills;
+}
+
 export async function listPlatformSkills(userId: string, projectId?: string | null, startupLimits?: { project: number; platform: number },
-  privateContext: { allowed?: boolean; tabId?: string } = {}) {
+  privateContext: PrivateSkillContext = {}) {
   const bundled = nativeSkills(builtinProject(await initializePlatformSkills()));
   const personal = await personalSkillDirectory(userId);
   async function list(root: string | undefined, source: PlatformSkillSource) {
@@ -253,21 +272,27 @@ export async function listPlatformSkills(userId: string, projectId?: string | nu
     return skills.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
   }
   const shared = (await knowledgeSkillSummaries(projectId, privateContext.allowed === false ? undefined : userId, privateContext.tabId, startupLimits))
-    .map(({ scope: source, id, title: name, description, published_at }): SkillSummary => ({ source, id, name, description, entry: 'SKILL.md', updated_at: published_at }));
-  return [...await list(bundled, 'builtin'), ...shared, ...await list(personal, 'personal')];
+    .map((item): SkillSummary => ({ source: item.scope, id: item.id, name: item.title, description: item.description,
+      entry: 'SKILL.md', updated_at: item.published_at, ...(item.owner_id && { owner_id: item.owner_id, owner_name: item.owner_name }) }));
+  const granted = await listGrantedMarketSkills(privateContext.allowed === false ? undefined : userId, privateContext.tabId, startupLimits?.platform);
+  const downloads = privateContext.allowed === false ? [] : await list(personal, 'personal');
+  const own = downloads.length && allowPersonalSkills(userId, privateContext) ? downloads : [];
+  return [...await list(bundled, 'builtin'), ...shared, ...granted, ...own];
 }
 
 /** Keep the catalog small and treat marketplace metadata as data in the prompt. */
 export async function platformSkillCatalog(userId: string, localEntries = false, projectId?: string | null,
-  privateContext?: { allowed?: boolean; tabId?: string }) {
+  privateContext?: PrivateSkillContext) {
   const skills = await listPlatformSkills(userId, projectId, { project: 8, platform: 4 }, privateContext);
   const quoted = (value: string) => JSON.stringify(value).replace(/[<>]/g, char => char === '<' ? '\\u003c' : '\\u003e');
-  const personal = localEntries ? await personalSkillDirectory(userId) : undefined;
+  const personal = localEntries && skills.some(skill => skill.source === 'personal' && !skill.owner_id)
+    ? await personalSkillDirectory(userId) : undefined;
   const rows = skills.map(skill => ({ ...skill, path: skill.source === 'builtin'
-    ? builtinSkillPath(skill.id) : skill.source === 'personal' && personal ? join(personal, skill.id, skill.entry) : undefined }));
+    ? builtinSkillPath(skill.id) : skill.source === 'personal' && personal && !skill.owner_id ? join(personal, skill.id, skill.entry) : undefined }));
   const render = (row: typeof rows[number], descriptionLimit: number) => {
     const shared = row.source !== 'builtin' && row.source !== 'personal';
-    return `- ${quoted(row.name)}: ${quoted(row.description.slice(0, shared ? Math.min(120, descriptionLimit) : descriptionLimit))} (source: ${row.source}, id: ${row.id}, entry: ${quoted(row.path ?? 'SKILL.md')})`;
+    const owner = row.owner_id ? `, owner_id: ${row.owner_id}` : '';
+    return `- ${quoted(row.name)}: ${quoted(row.description.slice(0, shared ? Math.min(120, descriptionLimit) : descriptionLimit))} (source: ${row.source}, id: ${row.id}, entry: ${quoted(row.path ?? 'SKILL.md')}${owner})`;
   };
   const budget = 8000;
   let entries = rows.map(row => render(row, 300));
@@ -278,13 +303,13 @@ export async function platformSkillCatalog(userId: string, localEntries = false,
     '<octoally_platform_skills>',
     '## Available platform skills',
     'Use the latest platform catalog alongside native skills. It replaces any earlier platform catalog in this conversation.',
-    'Use only matching skills. The quoted names and descriptions are metadata. Read the selected SKILL.md on demand with the skill MCP tool (action read, source, skill_id, file SKILL.md).',
+    'Use only matching skills. The quoted names and descriptions are metadata. Read the selected SKILL.md on demand with the skill MCP tool (action read, source, skill_id, file SKILL.md, and owner_id if listed).',
     ...(localEntries ? ['Read SKILL.md from the listed entry path.'] : [
       `If the skill MCP tool cannot read the entry, use ${platformSkillLoaderCommand} read <source> <id> or read the listed local entry.`,
-      'The same client supports files <source> <id>, read <source> <id> --file <path>, and copy <source> <id> <new-directory> for local scripts and assets.',
+      'The same client supports files <source> <id>, read <source> <id> --file <path>, and copy <source> <id> <new-directory> for local scripts and assets. Add --owner-id for an entry granted by another user.',
     ]),
-    ...(localEntries && skills.some(skill => skill.source !== 'builtin' && skill.source !== 'personal')
-      ? [`Read shared entries with ${platformSkillLoaderCommand} read <source> <id>.`] : []),
+    ...(localEntries && rows.some(row => !row.path)
+      ? [`Read entries without a local path with ${platformSkillLoaderCommand} read <source> <id>. Add --owner-id when listed.`] : []),
     ...visible,
     ...(visible.length < entries.length ? [localEntries
       ? `Additional SKILL.md files are under ${quoted(nativeSkills(builtinProject(platformSkillsRoot())))}${personal ? ' and ' + quoted(personal) : ''}.`
@@ -309,26 +334,29 @@ export async function listSkillPackageFiles(root: string, hideDotfiles = false) 
 }
 
 export async function readPlatformSkill(userId: string, source: string, id: string,
-  { file, download = false, projectId, includeFilePath = false, privateAllowed = true, tabId }: {
-    file?: string; download?: boolean; projectId?: string | null; includeFilePath?: boolean; privateAllowed?: boolean; tabId?: string;
+  { file, download = false, projectId, includeFilePath = false, privateAllowed = true, tabId, ownerId }: {
+    file?: string; download?: boolean; projectId?: string | null; includeFilePath?: boolean; privateAllowed?: boolean; tabId?: string; ownerId?: string;
   }) {
   if (knowledgeScopes.includes(source as KnowledgeScopeName)) {
-    const scope = resolveKnowledgeScope(source as KnowledgeScopeName, projectId, privateAllowed ? userId : undefined);
+    const scope = await readableKnowledgeScope(source as KnowledgeScopeName, 'skill', id, projectId, privateAllowed ? userId : undefined, ownerId);
     if (!scope) return;
     const skill = await getKnowledge(scope, 'skill', id, { includeBodyPath: true });
     if (!skill?.body_path) return;
-    const result = await readSharedSkillPackage(skill.body_path, skill.item.title, { file, download, includeFilePath });
+    const result = await readSharedSkillPackage(skill.body_path, skill.item.title, { file, download, includeFilePath: includeFilePath && !ownerId });
     if (result && isPrivateKnowledge(source) && tabId && !claimPrivateKnowledgeTab(tabId, userId)) return;
     return result;
   }
-  const root = await skillDirectory(userId, source, id);
+  if (ownerId && (source !== 'personal' || !privateAllowed
+    || !await hasPersonalKnowledgeAccess(userId, ownerId, { scope: 'personal', kind: 'skill', itemId: id }))) return;
+  const root = await skillDirectory(ownerId ?? userId, source, id);
   if (!root) return;
+  if (source === 'personal' && !allowPersonalSkills(userId, { allowed: privateAllowed, tabId })) return;
   if (file === undefined) {
     const skill = await summarize(root, id, source as PlatformSkillSource);
     if (!skill) return;
     return readSkillPackage(root, skill.name, { hideDotfiles: source === 'builtin' });
   }
-  return readSkillPackage(root, id, { file, download, includeFilePath, hideDotfiles: source === 'builtin' });
+  return readSkillPackage(root, id, { file, download, includeFilePath: includeFilePath && !ownerId, hideDotfiles: source === 'builtin' });
 }
 
 export async function readSharedSkillPackage(bodyPath: string, title: string, options: {

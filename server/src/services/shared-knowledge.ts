@@ -8,6 +8,7 @@ import { getDb } from '../db/index.js';
 import { config } from '../config.js';
 import { knowledgeReadCounts, withKnowledgeReadCounts } from './knowledge-usage.js';
 import { broadcastEphemeral } from './event-store.js';
+import { hasPersonalKnowledgeAccess, notifyPersonalKnowledgeRecipients, receivedPersonalKnowledge } from './personal-knowledge-access.js';
 
 export const knowledgeScopes = ['platform', 'project', 'private-platform', 'private-project'] as const;
 export type KnowledgeScopeName = typeof knowledgeScopes[number];
@@ -31,6 +32,15 @@ export function knowledgeScopesFor(projectId?: string | null, privateUserId?: st
     const scope = resolveKnowledgeScope(name, projectId, privateUserId);
     return scope ? [scope] : [];
   });
+}
+
+export async function readableKnowledgeScope(scope: KnowledgeScopeName, kind: KnowledgeKind, itemId: string,
+  projectId: string | null | undefined, userId?: string, ownerId?: string) {
+  if (!ownerId) return resolveKnowledgeScope(scope, projectId, userId);
+  if (!userId || (scope !== 'private-project' && scope !== 'private-platform')) return;
+  const project = scope === 'private-project' ? projectId : undefined;
+  if (!await hasPersonalKnowledgeAccess(userId, ownerId, { scope, kind, itemId, projectId: project })) return;
+  return resolveKnowledgeScope(scope, project, ownerId);
 }
 
 // A transcript can contain knowledge the Agent used. An already shared tab
@@ -447,6 +457,8 @@ function publishKnowledgeChange(scope: KnowledgeScope, item: { id: string; kind:
     type: 'knowledge.published', project_id: projectId,
     data: { scope: scope.scope, project_id: projectId, ...('userId' in scope && { user_id: scope.userId }), id: item.id, kind: item.kind, title: item.title, revision: item.revision },
   });
+  if ('userId' in scope) notifyPersonalKnowledgeRecipients(scope.userId,
+    { scope: scope.scope, projectId, itemId: item.id, kind: item.kind });
 }
 
 export async function writeKnowledge(scope: KnowledgeScope, input: KnowledgeChange, source: KnowledgeSource, conversationStartedAt?: string) {
@@ -548,13 +560,14 @@ export async function saveLegacyKnowledgeDraft(scope: KnowledgeScope, id: string
 }
 
 export async function listKnowledge(scope: KnowledgeScope, filter: KnowledgeFilter, options: {
-  includeArchived?: boolean; includePreview?: boolean; offset?: number; preferRead?: boolean;
+  includeArchived?: boolean; includePreview?: boolean; offset?: number; preferRead?: boolean; allowedItems?: ReadonlySet<string>;
 } = {}) {
   return withCatalog(scope, async ({ items }) => {
     const words = filter.q?.toLowerCase().split(/\s+/).filter(Boolean) ?? [];
     const queryTitle = words.join(' ');
     const offset = options.offset ?? 0;
     const candidates = items.flatMap(item => {
+      if (options.allowedItems && !options.allowedItems.has(`${item.kind}:${item.id}`)) return [];
       const version = item.versions.at(-1);
       if (!version || (version.archived && !options.includeArchived) || (filter.kind && item.kind !== filter.kind)) return [];
       const fields = [item.id, version.title, version.description, ...version.keywords].map(word => word.toLowerCase());
@@ -583,6 +596,26 @@ export async function listKnowledge(scope: KnowledgeScope, filter: KnowledgeFilt
   });
 }
 
+export async function listGrantedKnowledge(scope: KnowledgeScope, filter: KnowledgeFilter,
+  options: { includePreview?: boolean; preferRead?: boolean } = {}) {
+  if (!('userId' in scope)) return [];
+  const projectId = 'projectId' in scope ? scope.projectId : undefined;
+  const groups = new Map<string, { name: string; keys: Set<string> }>();
+  for (const grant of await receivedPersonalKnowledge(scope.userId, scope.scope, projectId, filter.kind)) {
+    const group = groups.get(grant.owner_id) ?? { name: grant.owner_name, keys: new Set<string>() };
+    group.keys.add(`${grant.kind}:${grant.item_id}`);
+    groups.set(grant.owner_id, group);
+  }
+  const items = [];
+  for (const [ownerId, { name, keys }] of groups) {
+    const ownerScope = resolveKnowledgeScope(scope.scope, projectId, ownerId)!;
+    const entries = await listKnowledge(ownerScope, filter, { ...options, allowedItems: keys });
+    items.push(...withKnowledgeReadCounts(ownerScope, entries).map(item => ({ ...item, owner_id: ownerId, owner_name: name })));
+  }
+  return items.sort((a, b) => (options.preferRead ? b.agent_read_count - a.agent_read_count : 0)
+    || b.published_at.localeCompare(a.published_at) || a.id.localeCompare(b.id)).slice(0, filter.limit);
+}
+
 export async function searchTabKnowledge(projectId: string | undefined, filter: KnowledgeFilter & {
   scope?: KnowledgeScopeName; projectOnly?: boolean;
 }, privateUserId?: string, tabId?: string) {
@@ -590,8 +623,9 @@ export async function searchTabKnowledge(projectId: string | undefined, filter: 
     (!filter.scope || scope === filter.scope) && (!filter.projectOnly || isProjectKnowledge(scope)));
   const groups = await Promise.all(scopes.map(async scope => {
     const items = await listKnowledge(scope, filter);
-    if ('userId' in scope && tabId && items.length && !claimPrivateKnowledgeTab(tabId, scope.userId)) return [];
-    return withKnowledgeReadCounts(scope, items);
+    const granted = await listGrantedKnowledge(scope, filter);
+    if ('userId' in scope && tabId && (items.length || granted.length) && !claimPrivateKnowledgeTab(tabId, scope.userId)) return [];
+    return [...withKnowledgeReadCounts(scope, items), ...granted];
   }));
   return { items: groups.flat().slice(0, filter.limit) };
 }
@@ -670,12 +704,15 @@ export function getLegacyKnowledgeDraft(scope: KnowledgeScope, id: string) {
 }
 
 export async function knowledgeSkillSummaries(projectId: string | null | undefined, privateUserId?: string, tabId?: string,
-  limits?: { project: number; platform: number }) {
+  limits?: { project: number; platform: number }): Promise<(Awaited<ReturnType<typeof listKnowledge>>[number] & {
+    owner_id?: string; owner_name?: string;
+  })[]> {
   const blocks = await Promise.allSettled(knowledgeScopesFor(projectId, privateUserId).map(async scope => {
-    const items = await listKnowledge(scope, { kind: 'skill', limit: (isProjectKnowledge(scope.scope) ? limits?.project : limits?.platform) ?? 50 },
-      { preferRead: !!limits });
-    if ('userId' in scope && tabId && items.length && !claimPrivateKnowledgeTab(tabId, scope.userId)) return [];
-    return items;
+    const filter = { kind: 'skill' as const, limit: (isProjectKnowledge(scope.scope) ? limits?.project : limits?.platform) ?? 50 };
+    const items = await listKnowledge(scope, filter, { preferRead: !!limits });
+    const granted = await listGrantedKnowledge(scope, filter, { preferRead: !!limits });
+    if ('userId' in scope && tabId && (items.length || granted.length) && !claimPrivateKnowledgeTab(tabId, scope.userId)) return [];
+    return [...items, ...granted];
   }));
   return blocks.flatMap(block => block.status === 'fulfilled' ? block.value : []);
 }
@@ -684,10 +721,15 @@ export async function knowledgeStartupTitles(projectId?: string, privateUserId?:
   const result: Partial<Record<KnowledgeScopeName, string[]>> = { platform: [], project: [] };
   const scopes = knowledgeScopesFor(projectId, privateUserId);
   const blocks = await Promise.allSettled(scopes.map(async scope => {
-    const records = await listKnowledge(scope, { kind: 'memory', limit: 20 }, { preferRead: true });
+    const filter = { kind: 'memory' as const, limit: 20 };
+    const records = [
+      ...await listKnowledge(scope, filter, { preferRead: true }),
+      ...await listGrantedKnowledge(scope, filter, { preferRead: true }),
+    ];
     const titles: string[] = [];
     let chars = 0;
     for (const { title } of records) {
+      if (titles.length >= filter.limit) break;
       const size = JSON.stringify(title).length + 1;
       if (chars + size > ('projectId' in scope ? 1200 : 650)) continue;
       chars += size;
