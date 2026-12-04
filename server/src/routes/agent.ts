@@ -130,7 +130,7 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'3.110.0',
+    version:'3.111.0',
     updatedAt:'2026-12-04',
     scope: 'Supported external automation API for authentication, project discovery and management, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted AgentManager projects, sessions, scheduled tasks, and configured prompt enhancement. This response is the single source of truth used by the dashboard guide and its copyable prompt.',
@@ -696,7 +696,7 @@ export function getAgentApiContract() {
         request:{project_id:{type:'string',required:false},owner_id:{type:'string',required:false},history:{type:'1',required:false},revision:{type:'integer',required:false}},
         response:{item:'Current entry metadata, change number and agent_read_count',content:'Current Markdown or null for an archived entry',history:'Current metadata only, returned as a one-item array with history=1'}},
       {category:'Agent Docs',method:'POST',path:'/api/agent-docs/knowledge/:scope/revisions',keywords:['学习已验证的经验', '更新项目记忆', '修订项目 Skill', '保存个人记忆', '创建个人 Skill', '发布共享知识', '恢复归档知识', '自动合并记忆', '提高记忆阈值', '永久删除记忆'],
-        description:'Create, replace, archive or restore a memory or Skill. Use memory.purge for user-requested permanent removal of one memory. Project shared removal requires project delete permission. Use memory.merge for one atomic consolidation or memory.defer to raise the threshold after reviewing for safe candidates. The scope path accepts project, platform, private-project or private-platform. Private scopes use the authenticated user and require Agent API write. Shared platform writes also require settings write. Project scopes require the source project.',
+        description:'Create, replace, archive or restore a memory or Skill. Eligible tabs receive changed entry metadata and read the current body on demand. Use memory.purge for user-requested permanent removal of one memory. Project shared removal requires project delete permission. Use memory.merge for one atomic consolidation or memory.defer to raise the threshold after reviewing for safe candidates. The scope path accepts project, platform, private-project or private-platform. Private scopes use the authenticated user and require Agent API write. Shared platform writes also require settings write. Project scopes require the source project.',
         request:{request_id:{type:'string',required:true},item_id:{type:'string',required:false,description:'Required except for defer'},kind:{type:'memory | skill',required:false,description:'Required except for defer. Merge and purge require memory.'},base_revision:{type:'integer',required:false,description:'Required except for defer. Current change number, zero for new items'},
           operation:{type:'write | archive | restore | merge | defer | purge',required:true},reason:{type:'string',required:true,description:'Briefly state what changed and the evidence'},message_id:{type:'string',required:false,description:'Reference to an archived message in this tab. Omit for purge and defer.'},
           title:{type:'string',required:false,description:'Required for write or merge'},description:{type:'string',required:false,description:'Required for write or merge'},keywords:{type:'string[]',required:false},

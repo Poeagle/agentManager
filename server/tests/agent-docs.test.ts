@@ -1108,7 +1108,7 @@ it('keeps heavily used memory and shared Skills in a bounded startup catalog whi
   expect(popular.json().items[0]).toMatchObject({ id: 'memory-0', agent_read_count: 2 });
 });
 
-it('refreshes authorized online project tabs on publication and does not replay a retried revision', async () => {
+it('notifies authorized online tabs with changed entry metadata and skips retried revisions', async () => {
   const refresh = ['claude', 'codex'].map(id => {
     const adapter = getAgent(id);
     vi.spyOn(adapter.stream, 'observe').mockReturnValue(Object.assign(() => {}, { respond: () => false }));
@@ -1116,7 +1116,7 @@ it('refreshes authorized online project tabs on publication and does not replay 
       source: 'fixture', state: 'idle', session_id: native, last_activity_at: null,
       observed_at: new Date().toISOString(), reason: 'Isolated runtime',
     });
-    return vi.spyOn(adapter.launch, 'refreshPlatformKnowledge').mockResolvedValue(undefined);
+    return vi.spyOn(adapter.launch, 'notifyPlatformKnowledge').mockResolvedValue(undefined);
   });
   const ids = ['dev-one', 'dev-two', 'different-project', 'different-owner'];
   const headers = header('dev-one');
@@ -1135,9 +1135,8 @@ it('refreshes authorized online project tabs on publication and does not replay 
     });
     for (const [index, call] of refresh.entries()) {
       const [context, update] = call.mock.calls.find(([entry]) => entry.session.id === ids[index])!;
-      expect(update).toContain(payload.title);
-      expect(context.platformToolInstructions).toContain(payload.title);
-      expect(context.platformToolInstructions).not.toContain(payload.content);
+      expect(update).toEqual({ changes: [{ scope: 'project', kind: 'memory', id: 'recent-rule', title: payload.title, revision: 1, operation: 'write' }] });
+      expect(context.platformToolInstructions).toBeUndefined();
     }
     expect((await write('project', payload)).statusCode).toBe(200);
     expect((await write('platform', { ...payload, kind: 'skill', request_id: 'global-rule' })).statusCode).toBe(200);
@@ -1154,9 +1153,24 @@ it('refreshes authorized online project tabs on publication and does not replay 
       expect(refresh[1]).toHaveBeenCalledTimes(3);
     });
     expect(refresh[0].mock.calls.slice(5).map(([context]) => context.session.id).sort()).toEqual(['dev-one', 'different-project']);
-    for (const [context] of [...refresh[0].mock.calls.slice(5), ...refresh[1].mock.calls.slice(2)]) {
-      expect(context.platformToolInstructions).toContain('Personal online publication');
+    for (const [context, update] of [...refresh[0].mock.calls.slice(5), ...refresh[1].mock.calls.slice(2)]) {
+      expect(context.platformToolInstructions).toBeUndefined();
+      expect(update.changes).toEqual([expect.objectContaining({ scope: 'private-platform', id: 'personal-update', title: 'Personal online publication' })]);
     }
+    const grant = (allowed: boolean) => app.inject({ method: 'PUT', url: `${base}/knowledge/access`, headers,
+      query: { scope: 'private-platform', kind: 'memory', item_id: 'personal-update' }, payload: { user_id: other, allowed } });
+    expect((await grant(true)).statusCode).toBe(200);
+    await vi.waitFor(() => expect(refresh[0].mock.lastCall).toMatchObject([
+      { session: { id: 'different-owner' } }, { changes: [{ id: 'personal-update', operation: 'grant', owner_id: owner }] },
+    ]));
+    expect((await write('project', { ...payload, content: 'Revised content only', base_revision: 1, request_id: 'recent-rule-update' })).statusCode).toBe(200);
+    await vi.waitFor(() => expect(refresh[1].mock.lastCall?.[1].changes).toEqual([
+      expect.objectContaining({ id: 'recent-rule', title: payload.title, revision: 2 }),
+    ]));
+    expect((await grant(false)).statusCode).toBe(200);
+    await vi.waitFor(() => expect(refresh[0].mock.lastCall).toMatchObject([
+      { session: { id: 'different-owner' } }, { changes: [{ id: 'personal-update', operation: 'revoke', owner_id: owner }] },
+    ]));
   } finally { for (const id of ids) detachManagedAgent(id); }
 });
 

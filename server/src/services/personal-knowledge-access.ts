@@ -1,6 +1,7 @@
 import { getDb } from '../db/index.js';
 import { broadcastEphemeral } from './event-store.js';
 import { userHasPermission } from './rbac.js';
+import type { KnowledgeNotice } from '../shared/knowledge-notice.js';
 
 export const personalKnowledgeScopes = ['personal', 'private-platform', 'private-project'] as const;
 export type PersonalKnowledgeRef = {
@@ -45,11 +46,19 @@ export async function personalKnowledgeRecipients(ownerId: string, ref: Personal
   return { users: candidates, grants: grants.map(user => ({ ...user, active: active.has(user.id) })) };
 }
 
-function notifyRecipient(ref: PersonalKnowledgeRef, recipientId: string) {
+type RecipientUpdate = Pick<KnowledgeNotice, 'operation' | 'revision' | 'title'>;
+
+function notifyRecipient(ref: PersonalKnowledgeRef, ownerId: string, recipientId: string, update: RecipientUpdate) {
   broadcastEphemeral({ type: 'knowledge.published', project_id: ref.projectId ?? undefined, data: {
     scope: ref.scope === 'personal' ? 'private-platform' : ref.scope,
-    project_id: ref.projectId ?? undefined, user_id: recipientId,
+    entry_scope: ref.scope, project_id: ref.projectId ?? undefined, user_id: recipientId,
+    ...(ownerId !== recipientId && { owner_id: ownerId }),
+    id: ref.itemId, kind: ref.kind, ...update,
   } });
+}
+
+export function notifyOwnedPersonalSkillChange(userId: string, id: string, update: RecipientUpdate) {
+  notifyRecipient({ scope: 'personal', kind: 'skill', itemId: id }, userId, userId, update);
 }
 
 export function personalKnowledgeGrantRecipients(ownerId: string, ref: PersonalKnowledgeRef) {
@@ -57,8 +66,8 @@ export function personalKnowledgeGrantRecipients(ownerId: string, ref: PersonalK
     .all(...resource(ownerId, ref)) as { recipient_id: string }[]).map(row => row.recipient_id);
 }
 
-export function notifyPersonalKnowledgeRecipients(ownerId: string, ref: PersonalKnowledgeRef) {
-  for (const recipientId of personalKnowledgeGrantRecipients(ownerId, ref)) notifyRecipient(ref, recipientId);
+export function notifyPersonalKnowledgeRecipients(ownerId: string, ref: PersonalKnowledgeRef, update: RecipientUpdate) {
+  for (const recipientId of personalKnowledgeGrantRecipients(ownerId, ref)) notifyRecipient(ref, ownerId, recipientId, update);
 }
 
 export function setPersonalKnowledgeAccess(ownerId: string, ref: PersonalKnowledgeRef, recipientId: string, allowed: boolean) {
@@ -68,13 +77,13 @@ export function setPersonalKnowledgeAccess(ownerId: string, ref: PersonalKnowled
     .run(...resource(ownerId, ref), recipientId)
     : db.prepare(`DELETE FROM personal_knowledge_access WHERE ${resourceWhere} AND recipient_id = ?`)
       .run(...resource(ownerId, ref), recipientId);
-  if (result.changes) notifyRecipient(ref, recipientId);
+  if (result.changes) notifyRecipient(ref, ownerId, recipientId, { operation: allowed ? 'grant' : 'revoke' });
 }
 
 export function removePersonalKnowledgeAccess(ownerId: string, ref: PersonalKnowledgeRef) {
   const recipients = personalKnowledgeGrantRecipients(ownerId, ref);
   getDb().prepare(`DELETE FROM personal_knowledge_access WHERE ${resourceWhere}`).run(...resource(ownerId, ref));
-  for (const recipient of recipients) notifyRecipient(ref, recipient);
+  for (const recipient of recipients) notifyRecipient(ref, ownerId, recipient, { operation: 'revoke' });
 }
 
 export async function hasPersonalKnowledgeAccess(recipientId: string, ownerId: string, ref: PersonalKnowledgeRef) {

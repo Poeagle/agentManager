@@ -117,12 +117,36 @@ describe('shared resource stream cache', () => {
       expect(load).toHaveBeenCalledTimes(1);
       socket.onmessage?.({ data: JSON.stringify({ type: 'knowledge.changed', session_id: 'tab-a' }) });
       finishInitialList({ changes: [] });
-      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(25);
       expect(observer.getCurrentResult().data).toEqual(saved);
       expect(client.getQueryState(sibling)?.isInvalidated).toBe(false);
     } finally {
       unsubscribe();
     }
+  });
+
+  it('coalesces source and publication events and refreshes only the affected project', async () => {
+    const source = ['tab-knowledge-changes', 'tab-a', 'native-a', 'project-a'];
+    const peer = ['tab-knowledge-changes', 'tab-b', 'native-b', 'project-a'];
+    const unrelated = ['tab-knowledge-changes', 'tab-c', 'native-c', 'project-b'];
+    const skillLibrary = ['skill-library', 'project-a'];
+    const loads = [source, peer, unrelated, skillLibrary].map(queryKey => {
+      const load = vi.fn().mockResolvedValue({ changes: [] });
+      const observer = new QueryObserver(client, { queryKey, queryFn: load });
+      return { load, close: observer.subscribe(() => {}) };
+    });
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      const publication = { type: 'knowledge.published', data: JSON.stringify({ scope: 'project', project_id: 'project-a', kind: 'memory' }) };
+      for (const event of [publication, { type: 'knowledge.changed', session_id: 'tab-a' }, publication]) {
+        socket.onmessage?.({ data: JSON.stringify(event) });
+      }
+      await vi.advanceTimersByTimeAsync(25);
+      expect(loads.map(({ load }) => load.mock.calls.length)).toEqual([2, 2, 1, 1]);
+      socket.onmessage?.({ data: JSON.stringify({ ...publication, data: JSON.stringify({ scope: 'platform', kind: 'memory' }) }) });
+      await vi.advanceTimersByTimeAsync(25);
+      expect(loads.map(({ load }) => load.mock.calls.length)).toEqual([3, 3, 2, 1]);
+    } finally { for (const { close } of loads) close(); }
   });
 
   it('retries an interrupted workspace read when the platform connection returns', async () => {

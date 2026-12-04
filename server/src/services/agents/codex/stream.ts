@@ -151,15 +151,18 @@ function rememberContextHash(key: string, hash: string) {
   } catch { /* Native history is already updated. */ }
 }
 
-async function updateContextHash(key: string, hash: string, update: () => Promise<void>) {
-  const work = (platformContextUpdates.get(key) ?? Promise.resolve()).catch(() => {}).then(async () => {
-    const known = storedContextHash(key);
-    if (known === hash) return;
-    await update();
-    rememberContextHash(key, hash);
-  });
+async function queuePlatformContextUpdate(key: string, update: () => Promise<void>) {
+  const work = (platformContextUpdates.get(key) ?? Promise.resolve()).catch(() => {}).then(update);
   platformContextUpdates.set(key, work);
   try { await work; } finally { if (platformContextUpdates.get(key) === work) platformContextUpdates.delete(key); }
+}
+
+async function updateContextHash(key: string, hash: string, update: () => Promise<void>) {
+  await queuePlatformContextUpdate(key, async () => {
+    if (platformContextFingerprints.get(key) === hash) return;
+    if (storedContextHash(key) !== hash) await update();
+    rememberContextHash(key, hash);
+  });
 }
 
 async function injectDeveloperContext(request: CodexRequest, threadId: string, text: string) {
@@ -179,7 +182,11 @@ export function invalidateCodexPlatformSkills(threadId: string) {
 /** Refresh a reopened tab before its terminal attaches, including TUI input. */
 export async function configureStreamingPlatformSkills(threadId: string, instructions: string, resume = true) {
   const key = platformSkillContextKey(threadId);
-  if (storedContextHash(key) === contextHash(instructions)) return;
+  const hash = contextHash(instructions);
+  if (storedContextHash(key) === hash) {
+    if (!platformContextFingerprints.has(key)) rememberContextHash(key, hash);
+    return;
+  }
   await withCodexConnection(async request => {
     if (resume) await request('thread/resume', { threadId, excludeTurns: true });
     await injectCodexPlatformSkills(request, threadId, instructions);
@@ -190,6 +197,18 @@ export async function configureStreamingPlatformSkills(threadId: string, instruc
 export async function injectCodexPlatformSkills(request: CodexRequest, threadId: string, instructions: string) {
   await updateContextHash(platformSkillContextKey(threadId), contextHash(instructions),
     () => injectDeveloperContext(request, threadId, instructions));
+}
+
+export async function notifyStreamingKnowledge(threadId: string, notice: string) {
+  const key = platformSkillContextKey(threadId);
+  await queuePlatformContextUpdate(key, async () => {
+    try {
+      await withCodexConnection(request => injectDeveloperContext(request, threadId, notice));
+    } catch (error) {
+      invalidateCodexPlatformSkills(threadId);
+      throw error;
+    }
+  });
 }
 
 /** Closing a terminal client leaves its remote engine alive; explicit session
@@ -225,7 +244,7 @@ export async function stopStreamingCodexTurn(threadId:string,turnId:string):Prom
  * menus, focus, and transport suspension. Embedded CLIs retain their PTY path. */
 type SubmissionResult=boolean|'queued';
 const acceptedInputs=new Map<string,{promise:Promise<SubmissionResult>;fingerprint:string}>();
-export function submitStreamingCodexInput(threadId:string,text:string,clientId?:string,attachments:ConversationAttachment[] = [], confirmReconnect?: () => void, afterCurrentTurn = false, immediate = false, skillInstructions?: string):Promise<SubmissionResult> {
+export function submitStreamingCodexInput(threadId:string,text:string,clientId?:string,attachments:ConversationAttachment[] = [], confirmReconnect?: () => void, afterCurrentTurn = false, immediate = false, skillInstructions?: string | (() => Promise<string | undefined>)):Promise<SubmissionResult> {
   const identity=clientId||randomUUID(),key=JSON.stringify([currentCodexEngine().socket,threadId,identity]),fingerprint=JSON.stringify([text,attachments,afterCurrentTurn,immediate]);
   const existing=acceptedInputs.get(key);if(existing)return existing.fingerprint===fingerprint?existing.promise:Promise.reject(new CodexRpcError('Client input identity has different contents'));
   let dispatched=false;
@@ -239,9 +258,14 @@ export function submitStreamingCodexInput(threadId:string,text:string,clientId?:
     if(live?.clients.has(identity))return true;
     const current=live?.turnId?{thread:{status:{type:'active'}}}:await request('thread/read',{threadId});
     if(current.thread?.status?.type==='notLoaded'){confirmTarget?.();return false;}
-    if (skillInstructions) {
+    const key = platformSkillContextKey(threadId);
+    await platformContextUpdates.get(key)?.catch(() => {});
+    const catalog = typeof skillInstructions === 'function'
+      ? platformContextFingerprints.has(key) ? undefined : await skillInstructions()
+      : skillInstructions;
+    if (catalog) {
       confirmTarget?.();
-      await injectCodexPlatformSkills(request, threadId, skillInstructions);
+      await injectCodexPlatformSkills(request, threadId, catalog);
     }
     const input=nativeConversationInput(text,attachments);
     const queue=async()=>{

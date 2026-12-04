@@ -6,8 +6,13 @@ import { cacheServerResources, SERVER_RESOURCE_QUERY_KEY, type ServerResourceRes
 import {cacheSessionRuntime} from './session-runtime-cache';
 
 let queryClientRef: QueryClient | null = null;
+let knowledgeCardsTimer: ReturnType<typeof setTimeout> | undefined;
+const knowledgeTabs = new Set<string>();
+const knowledgeProjects = new Set<string>();
+let refreshAllKnowledgeCards = false;
 
 export function setQueryClient(qc: QueryClient) {
+  clearKnowledgeCardsRefresh();
   queryClientRef = qc;
 }
 
@@ -106,11 +111,35 @@ function refreshSessionLists(client: QueryClient, cancelInFlight: boolean, proje
   }
 }
 
-function refreshTabKnowledgeChanges(client: QueryClient, tabId?: string) {
-  const queryKey = tabId ? ['tab-knowledge-changes', tabId] : ['tab-knowledge-changes'];
+function clearKnowledgeCardsRefresh() {
+  clearTimeout(knowledgeCardsTimer);
+  knowledgeCardsTimer = undefined;
+  knowledgeTabs.clear();
+  knowledgeProjects.clear();
+  refreshAllKnowledgeCards = false;
+}
+
+function refreshTabKnowledgeChanges(client: QueryClient, affected?: (key: readonly unknown[]) => boolean) {
+  const filter = { queryKey: ['tab-knowledge-changes'], predicate: (query: { queryKey: readonly unknown[] }) =>
+    !affected || affected(query.queryKey) };
   // The first list request may still be returning the state before the save.
-  void client.cancelQueries({ queryKey });
-  void client.invalidateQueries({ queryKey });
+  void client.cancelQueries(filter);
+  void client.invalidateQueries(filter);
+}
+
+function scheduleKnowledgeCardsRefresh(target: { tabId?: string; projectId?: string }) {
+  if (target.tabId) knowledgeTabs.add(target.tabId);
+  else if (target.projectId) knowledgeProjects.add(target.projectId);
+  else refreshAllKnowledgeCards = true;
+  if (knowledgeCardsTimer) return;
+  knowledgeCardsTimer = setTimeout(() => {
+    const all = refreshAllKnowledgeCards;
+    const tabs = new Set(knowledgeTabs);
+    const projects = new Set(knowledgeProjects);
+    clearKnowledgeCardsRefresh();
+    if (queryClientRef) refreshTabKnowledgeChanges(queryClientRef, key =>
+      all || tabs.has(String(key[1])) || projects.has(String(key[3])));
+  }, 25);
 }
 
 function scheduleReconnect(delay = 3000) {
@@ -163,6 +192,7 @@ export function connectStream() {
     useStreamStore.getState().setConnected(true);
     void queryClientRef?.invalidateQueries({ queryKey: SERVER_RESOURCE_QUERY_KEY });
     void queryClientRef?.invalidateQueries({ queryKey: ['notifications'] });
+    clearKnowledgeCardsRefresh();
     if (queryClientRef) refreshTabKnowledgeChanges(queryClientRef);
     void queryClientRef?.invalidateQueries({ queryKey: ['tab-knowledge-change'] });
     void queryClientRef?.invalidateQueries({ queryKey: ['shared-knowledge'] });
@@ -186,17 +216,20 @@ export function connectStream() {
         void queryClientRef?.invalidateQueries({queryKey:['notifications']});return;
       }
       if(event.type==='knowledge.changed' && event.session_id){
-        if (queryClientRef) refreshTabKnowledgeChanges(queryClientRef, event.session_id);
+        scheduleKnowledgeCardsRefresh({ tabId: event.session_id });
         void queryClientRef?.invalidateQueries({ queryKey: ['tab-knowledge-change'] });
-        void queryClientRef?.invalidateQueries({ queryKey: ['shared-knowledge'] });
         return;
       }
       if (event.type === 'knowledge.published') {
-        if (queryClientRef) refreshTabKnowledgeChanges(queryClientRef);
-        void queryClientRef?.invalidateQueries({ queryKey: ['shared-knowledge'] });
-        void queryClientRef?.invalidateQueries({ queryKey: ['skill-library'] });
-        void queryClientRef?.invalidateQueries({ queryKey: ['skill-package'], predicate: query =>
-          typeof query.queryKey[2] === 'string' && new URLSearchParams(query.queryKey[2].split('?')[1]).has('owner_id') });
+        const data = JSON.parse(event.data || '{}');
+        const projectId = data.scope === 'project' || data.scope === 'private-project' ? data.project_id : undefined;
+        scheduleKnowledgeCardsRefresh({ projectId });
+        void queryClientRef?.invalidateQueries({ queryKey: projectId ? ['shared-knowledge', projectId] : ['shared-knowledge'] });
+        if (data.kind !== 'memory') {
+          void queryClientRef?.invalidateQueries({ queryKey: ['skill-library'] });
+          void queryClientRef?.invalidateQueries({ queryKey: ['skill-package'], predicate: query =>
+            typeof query.queryKey[2] === 'string' && new URLSearchParams(query.queryKey[2].split('?')[1]).has('owner_id') });
+        }
         return;
       }
       if (event.type === 'session.record-deletion') {

@@ -17,7 +17,7 @@ import { privateResourcePath } from '../services/shared-resources/path-guard.js'
 import { authenticatedPlatformTab } from '../services/agent-docs.js';
 import { knowledgeReadCounts, recordKnowledgeRead, type KnowledgeUsageScope } from '../services/knowledge-usage.js';
 import { tabId } from './agent-docs-inputs.js';
-import { removePersonalKnowledgeAccess } from '../services/personal-knowledge-access.js';
+import { notifyOwnedPersonalSkillChange, removePersonalKnowledgeAccess } from '../services/personal-knowledge-access.js';
 import {
   deletePersonalSkill, isSkillFilePath, isValidSkillName, listPlatformSkills,
   MAX_SKILL_FILE_BYTES, MAX_SKILL_FILES, parseSkillFrontmatter, personalSkillDirectory, platformSkillSources, platformSkillSummary, readPlatformSkill,
@@ -645,6 +645,7 @@ export const skillsRoutes: FastifyPluginAsync = async (app) => {
     if (!requirePermission(req, reply, 'agent_api', 'write')) return;
     if (!await deletePersonalSkill(req.user!.id, req.params.id)) return reply.code(404).send({ error: '找不到 Skill' });
     removePersonalKnowledgeAccess(req.user!.id, { scope: 'personal', kind: 'skill', itemId: req.params.id });
+    notifyOwnedPersonalSkillChange(req.user!.id, req.params.id, { operation: 'purge' });
     return { ok: true };
   });
 
@@ -751,6 +752,7 @@ export const skillsRoutes: FastifyPluginAsync = async (app) => {
         const manifest = files.find(file => file.path === 'SKILL.md')!;
         const skill = platformSkillSummary(id, 'personal', manifest.contents);
         await writeSkillPackage(directory, target, files);
+        notifyOwnedPersonalSkillChange(req.user!.id, id, { title: skill.name, operation: 'write' });
         const metadata = await stat(join(target, 'SKILL.md')).catch(() => undefined);
         return { ok: true, skill: { ...skill, ...(metadata && { updated_at: metadata.mtime.toISOString() }) } };
       } catch (error) {

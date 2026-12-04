@@ -297,6 +297,8 @@ Codex 压缩记录中的 `replacement_history` 是模型后续使用的上下文
 
 平台在受管 Claude SDK 会话和通过 App Server 管理的 Codex 线程初始化时配置本机 MCP。Claude 在启动或恢复 SDK 查询时加载工具。Codex 在创建、新开和冷恢复时接收线程级配置，已加载的线程可能继续使用启动时发现的工具清单。平台外会话即便共用同一个 Codex App Server，也不会收到这份配置。六个 MCP 工具通过当前标签页凭据复用现有 API 的授权和结果语义。查询可按各工具支持的参数选择可访问项目。写操作遵守相应项目和资源授权。具体动作见 [MCP 工具](../server/src/data/agent-skills/agent-docs/references/mcp.md)。
 
+`launch.notifyPlatformKnowledge` 将平台鉴权后的条目变更送入原生会话。Codex 通过开发者消息追加变更，Claude 在下一条 SDK 输入附加待送变更。适配器在正常续聊时复用已有的发现目录。启动、会话上下文丢失或可靠投递失败后，适配器按当前权限恢复目录。
+
 「平台管理 → 集成 → agent-docs」展示内置 [agent-docs](../server/src/data/agent-skills/agent-docs/SKILL.md) 的目录树。Agent API 读取权限允许查看包中的 Markdown 和脚本。文件按选择加载，正文和参考随服务端构建打包。技能目录由平台管理，不参与外部客户端的全局技能扫描。
 
 项目工具栏的「Skills」默认显示技能库表格，涵盖项目与平台共享、内置、个人下载以及目录型 Skill。共享 Skill 使用当前版本的发布时间，目录型 Skill 使用入口文件的修改时间。共享知识表格显示正文摘要、更新时间和版本，支持展开详情、编辑和归档。平台运行时的包都位于数据库旁的 `platform-skills/`。启动时由发布包更新内置 Skill，并把旧 `personal-skills/` 中的下载迁入新目录，保留原包标识和文件。

@@ -844,8 +844,10 @@ export interface AgentCollaborationEnvironment {
 export interface AgentLaunchPort {
   supportsPlatformTools?: boolean;
   platformSkillDiscovery?: 'catalog' | 'directories';
-  /** Refresh discovery by appending to the conversation without rewriting its prefix or starting a turn. */
-  refreshPlatformKnowledge?(context: AgentContext, update: string): Promise<void>;
+  /** Deliver changed entries to the native runtime without rebuilding its discovery catalog. */
+  notifyPlatformKnowledge?(context: AgentContext, update: import('../../shared/knowledge-notice.js').KnowledgeNoticeBatch): Promise<void>;
+  /** Existing context may be stale after the managed runtime stops observing updates. */
+  invalidatePlatformKnowledge?(context: AgentContext): Promise<void>;
   /** The bound launch environment, including the adapter's implicit default for older sessions. */
   collaborationEnvironmentId?(session: AgentSession): string;
   collaborationOptions?(userId: string, projectId: string, includeQuota: boolean, environmentId: string): Promise<AgentCollaborationEnvironment[]>;

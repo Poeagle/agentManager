@@ -1,6 +1,6 @@
-import { isPrivateKnowledge, isProjectKnowledge } from '../shared-knowledge.js';
+import { claimPrivateKnowledgeTab, isPrivateKnowledge, isProjectKnowledge } from '../shared-knowledge.js';
 import {agentForSession} from './index.js';
-import {saveManagedKnowledgeContext,sessionAgentContext,sessionAgentHost,sessionPlatformTools} from './session.js';
+import {sessionAgentContext,sessionAgentHost} from './session.js';
 import {getDb} from '../../db/index.js';
 import {broadcastEphemeral,subscribe} from '../event-store.js';
 import {privateKnowledgeAllowedForTab} from '../platform-ai/channel-tabs.js';
@@ -8,54 +8,64 @@ import {agentDocsAllowed} from '../agent-docs.js';
 import {canUseSessionEnvironment} from './environment-access.js';
 import type {AgentSession,AgentConnection} from './types.js';
 import type {AgentStreamFrame} from './events.js';
+import { PendingKnowledgeNotices, type KnowledgeNotice } from '../../shared/knowledge-notice.js';
 type Host={agentId:string;nativeId:string;stop:AgentConnection};
 const hosts=new Map<string,Host>();
 export function isManagedAgentActive(id:string){return hosts.has(id);}
 
 function subscribeKnowledgeUpdates(session: AgentSession & { id: string }, nativeId: string) {
   const adapter = agentForSession(session);
-  const refresh = adapter.launch.refreshPlatformKnowledge;
-  if (!refresh) return () => {};
-  let stopped = false, refreshing = false, pending: { text: string; owner?: string } | undefined;
+  const notify = adapter.launch.notifyPlatformKnowledge;
+  if (!notify) return () => {};
+  let stopped = false, refreshing = false;
+  const pending = new PendingKnowledgeNotices();
   function current() {
     const row = getDb().prepare('SELECT * FROM sessions WHERE id = ?').get(session.id) as AgentSession | undefined;
     if (row && (row.native_session_id ?? adapter.identity.read(row)) === nativeId && row.project_id === session.project_id
       && (row.agent_environment_id ?? null) === (session.agent_environment_id ?? null) && row.created_by_user_id === session.created_by_user_id
       && agentForSession(row) === adapter && agentDocsAllowed(row) && canUseSessionEnvironment(row, row.created_by_user_id!)) return row;
   }
-  async function deliver(update: { text: string; owner?: string }) {
-    const row = current();
-    if (!row) return;
-    if (update.owner && !privateKnowledgeAllowedForTab(row)) return;
-    const platform = await sessionPlatformTools(row);
-    if (stopped || !current() || !platform.platformToolInstructions) return;
-    const context = sessionAgentContext(row, platform);
-    await refresh!(context, update.text);
-    if (!stopped && current()) saveManagedKnowledgeContext(context, nativeId);
-  }
   async function flush() {
-    refreshing = true;
     try {
-      while (!stopped && pending) {
-        const next = pending;
-        pending = undefined;
-        await deliver(next).catch(() => { /* The next launch or input rebuilds the discovery context. */ });
+      while (!stopped) {
+        const batch = pending.snapshot();
+        if (!batch.changes.length && !batch.omitted) break;
+        pending.acknowledge(batch);
+        const row = current();
+        if (!row) continue;
+        const privateChanges = batch.changes.some(change => isPrivateKnowledge(change.scope) || change.scope === 'personal');
+        if (privateChanges && (!privateKnowledgeAllowedForTab(row) || !claimPrivateKnowledgeTab(session.id, row.created_by_user_id!))) {
+          batch.changes = batch.changes.filter(change => !isPrivateKnowledge(change.scope) && change.scope !== 'personal');
+          delete batch.omitted;
+        }
+        if (batch.changes.length || batch.omitted) {
+          const context = sessionAgentContext(row);
+          try { await notify!(context, batch); }
+          catch { await adapter.launch.invalidatePlatformKnowledge?.(context).catch(() => {}); }
+        }
       }
     } finally { refreshing = false; }
   }
   const unsubscribe = subscribe(event => {
     if (event.type !== 'knowledge.published' || !event.data) return;
-    const changed = JSON.parse(event.data) as { scope: string; project_id?: string; user_id?: string };
-    if (isProjectKnowledge(changed.scope) && changed.project_id !== session.project_id) return;
-    if (isPrivateKnowledge(changed.scope) && (!changed.user_id || changed.user_id !== session.created_by_user_id)) return;
-    const facts = event.data.replace(/</g, '\\u003c').replace(/>/g, '\\u003e');
-    const text = changed.user_id
-      ? 'Refresh your current knowledge catalog before relying on previously read entries.'
-      : `Shared knowledge has changed. Refresh any previously read entries before relying on them. Published change metadata: ${facts}`;
-    pending = { text, owner: changed.user_id };
-    if (!refreshing) void flush();
+    const { scope, project_id, user_id, kind, id, title, revision, operation, owner_id, entry_scope, merged_sources } = JSON.parse(event.data) as KnowledgeNotice & {
+      project_id?: string; user_id?: string; entry_scope?: KnowledgeNotice['scope']; merged_sources?: { item_id: string; revision: number }[];
+    };
+    if (!id || !kind || !operation || (isProjectKnowledge(scope) && project_id !== session.project_id)) return;
+    if (isPrivateKnowledge(scope) && (!user_id || user_id !== session.created_by_user_id)) return;
+    const changes: KnowledgeNotice[] = [{ scope: entry_scope ?? scope, kind, id, title, revision, operation, owner_id }];
+    for (const source of merged_sources ?? []) changes.push({ scope, kind, id: source.item_id, operation: 'archive', revision: source.revision + 1, owner_id });
+    pending.add({ changes });
+    if (!refreshing) {
+      refreshing = true;
+      queueMicrotask(() => void flush().catch(() => {}));
+    }
   });
-  return () => { stopped = true; unsubscribe(); };
+  return () => {
+    stopped = true;
+    unsubscribe();
+    void adapter.launch.invalidatePlatformKnowledge?.(sessionAgentContext(session, { nativeId })).catch(() => {});
+  };
 }
 /** Keep one state-only lease while the managed runtime is active. The shared
  * stream hub owns connection fan-out and replay for browsers and monitors. */

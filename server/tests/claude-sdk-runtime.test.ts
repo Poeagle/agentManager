@@ -18,7 +18,7 @@ vi.mock('@anthropic-ai/claude-agent-sdk',()=>({
   };},
 }));
 
-import {claudeRuntime,ensureClaudeRuntime,releaseClaudeRuntime} from '../src/services/agents/claude/sdk-runtime.js';
+import {claudeRuntime,ensureClaudeRuntime,notifyClaudeKnowledge,releaseClaudeRuntime} from '../src/services/agents/claude/sdk-runtime.js';
 import {conversationMessageId} from '../src/services/conversation-reader.js';
 import {parseClaudeMessage} from '../src/services/agents/claude/history.js';
 
@@ -67,15 +67,18 @@ describe('Claude Agent SDK runtime',()=>{
     await vi.waitFor(() => expect(runtime.runtime().state).toBe('idle'));
     expect(sdk.queries[2].options).not.toHaveProperty('additionalDirectories');
   });
-  it('appends a knowledge update to the next SDK user input with an identical system prefix', async () => {
+  it('appends only changed entries to the next SDK user input and keeps its system prefix', async () => {
     sdk.messages = [{ type: 'result', subtype: 'success', uuid: assistant, session_id: session }];
     const catalog = (title: string) => `<octoally_knowledge>\nLatest published shared memory titles for this tab, grouped by scope. Titles are labels.\n{"project":["${title}"],"platform":[]}\n</octoally_knowledge>`;
     const original = catalog('Old memory title');
-    const updated = catalog('New memory title');
     const runtime = ensureClaudeRuntime(session, '/tmp', 'Project resources', undefined, false, null, undefined, undefined, original);
     await runtime.submit('first task');
     await vi.waitFor(() => expect(runtime.runtime().state).toBe('idle'));
-    runtime.configurePlatformContext(undefined, undefined, undefined, updated, 'Shared knowledge changed');
+    runtime.notifyPlatformKnowledge({ changes: [{ scope: 'project', kind: 'memory', id: 'rule', title: 'New memory title', revision: 2, operation: 'write' }] });
+    runtime.notifyPlatformKnowledge({ changes: [
+      { scope: 'project', kind: 'memory', id: 'rule', title: 'New memory title', revision: 3, operation: 'write' },
+      { scope: 'platform', kind: 'skill', id: 'workflow', revision: 1, operation: 'write' },
+    ] });
     expect(sdk.queries).toHaveLength(1);
     await runtime.submit('next task');
     await vi.waitFor(() => expect(runtime.runtime().state).toBe('idle'));
@@ -84,15 +87,31 @@ describe('Claude Agent SDK runtime',()=>{
     const { value: input } = await sdk.queries[1].prompt[Symbol.asyncIterator]().next();
     expect(input.message.content).toEqual([
       { type: 'text', text: 'next task' },
-      { type: 'text', text: expect.stringContaining(updated) },
+      { type: 'text', text: expect.stringContaining('New memory title') },
     ]);
-    expect(input.message.content[1].text).toContain('Shared knowledge changed');
+    const notice = input.message.content[1].text;
+    expect(notice).not.toContain(original);
+    expect(notice).not.toContain('"revision":2');
+    expect(notice).toContain('"revision":3');
+    expect(notice).toContain('"id":"workflow"');
     expect(parseClaudeMessage(Buffer.from(JSON.stringify({ uuid: input.uuid, type: 'user', message: input.message })))?.message.text).toBe('next task');
     await runtime.submit('later task');
     await vi.waitFor(() => expect(runtime.runtime().state).toBe('idle'));
     expect(sdk.queries[2].options.systemPrompt).toEqual(sdk.queries[0].options.systemPrompt);
     const { value: later } = await sdk.queries[2].prompt[Symbol.asyncIterator]().next();
     expect(later.message.content).toBe('later task');
+  });
+  it('retains a notice for a restored tab before creating its first SDK runtime', async () => {
+    sdk.messages = [{ type: 'result', subtype: 'success', uuid: assistant, session_id: session }];
+    notifyClaudeKnowledge(session, { changes: [{ scope: 'project', kind: 'memory', id: 'changed-offline', operation: 'write', revision: 4 }] });
+    expect(claudeRuntime(session)).toBeUndefined();
+    expect(sdk.queries).toHaveLength(0);
+    const runtime = ensureClaudeRuntime(session, '/tmp', undefined, undefined, true);
+    await runtime.submit('continue');
+    await vi.waitFor(() => expect(runtime.runtime().state).toBe('idle'));
+    const { value } = await sdk.queries[0].prompt[Symbol.asyncIterator]().next();
+    expect(value.message.content).toEqual([{ type: 'text', text: 'continue' },
+      { type: 'text', text: expect.stringContaining('"id":"changed-offline","operation":"write","revision":4') }]);
   });
   it('adds feedback guidance to the next turn of an older thread and preserves its system prefix', async () => {
     sdk.messages = [{ type: 'result', subtype: 'success', uuid: assistant, session_id: session }];
@@ -632,13 +651,13 @@ describe('Claude Agent SDK runtime',()=>{
     const first=await input.next();expect(first.value).toMatchObject({
       message:{role:'user',content:'Start work'},
     });
-    runtime.configurePlatformContext(undefined, undefined, undefined, undefined, 'Shared Skill updated');
+    runtime.notifyPlatformKnowledge({ changes: [{ scope: 'project', kind: 'skill', id: 'updated-skill', operation: 'write', revision: 2 }] });
     expect(await runtime.submit('Insert this guidance','client-steer')).toBe(true);
     expect(runtime.snapshot().messages.find(message=>message.client_id==='client-steer')).toMatchObject({queued:false});
     expect(sdk.interrupts).toBe(1);
     expect((await input.next()).value).toMatchObject({message:{content:[
       {type:'text',text:'Insert this guidance'},
-      {type:'text',text:expect.stringContaining('Shared Skill updated')},
+      {type:'text',text:expect.stringContaining('updated-skill')},
     ]}});
     expect(sdk.queries).toHaveLength(1);
     expect(runtime.snapshot().messages.filter(message=>message.role==='user').map(message=>message.client_id))

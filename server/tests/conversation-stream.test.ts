@@ -4,7 +4,7 @@ import {mkdtempSync,rmSync} from 'fs';
 import {tmpdir} from 'os';
 import {join} from 'path';
 import {WebSocketServer,type WebSocket} from 'ws';
-import {createStreamingCodexThread,interruptStreamingCodexThread,configureStreamingPlatformSkills,submitStreamingCodexInput,observeCodexConversation,type ConversationStreamFrame} from '../src/services/agents/codex/stream.js';
+import {createStreamingCodexThread,interruptStreamingCodexThread,configureStreamingPlatformSkills,notifyStreamingKnowledge,submitStreamingCodexInput,observeCodexConversation,type ConversationStreamFrame} from '../src/services/agents/codex/stream.js';
 import {codexNativeChildren} from '../src/services/agents/codex/native-children.js';
 import {compactCodexConversation} from '../src/services/agents/codex/actions.js';
 import {conversationMessageId} from '../src/services/conversation-reader.js';
@@ -413,13 +413,33 @@ describe('native Codex conversation streaming',()=>{
     expect(requests).not.toContain('skills/extraRoots/set');
     expect(submissions).toEqual([]);
   });
-  it('adds a knowledge update to a connected Codex thread without reopening it or starting work', async () => {
-    await configureStreamingPlatformSkills('connected-thread', 'Updated knowledge catalog', false);
+  it('sends only a changed entry to an active Codex thread and skips the catalog on continuation', async () => {
+    await configureStreamingPlatformSkills('connected-thread', 'Startup catalog', false);
+    requestParams.length = requests.length = 0;
+    const notice = 'Memory recent-rule changed to revision 2';
+    await notifyStreamingKnowledge('connected-thread', notice);
     expect(requests).not.toContain('thread/resume');
     expect(requestParams.find(frame => frame.method === 'thread/inject_items')?.params).toMatchObject({
-      threadId: 'connected-thread', items: [{ role: 'developer', content: [{ text: 'Updated knowledge catalog' }] }],
+      threadId: 'connected-thread', items: [{ role: 'developer', content: [{ text: notice }] }],
     });
     expect(submissions).toEqual([]);
+    const catalog = vi.fn().mockResolvedValue('Latest full catalog');
+    await submitStreamingCodexInput('connected-thread', 'continue', undefined, [], undefined, false, false, catalog);
+    expect(catalog).not.toHaveBeenCalled();
+    expect(requests.filter(method => method === 'thread/inject_items')).toHaveLength(1);
+    expect(submissions).toHaveLength(1);
+  });
+  it('recovers a missed Codex notice before submitting the next user message', async () => {
+    await configureStreamingPlatformSkills('retry-thread', 'Startup catalog', false);
+    persistFailure = true;
+    await expect(notifyStreamingKnowledge('retry-thread', 'Missed update')).rejects.toThrow();
+    persistFailure = false;
+    const catalog = vi.fn().mockResolvedValue('Latest catalog after missed update');
+    await submitStreamingCodexInput('retry-thread', 'continue', undefined, [], undefined, false, false, catalog);
+    expect(catalog).toHaveBeenCalledOnce();
+    expect(requestParams.findLast(frame => frame.method === 'thread/inject_items')?.params.items[0].content[0].text)
+      .toBe('Latest catalog after missed update');
+    expect(submissions).toHaveLength(1);
   });
   it.each(['platform action', 'native notification'] as const)('restores the tab context after compaction from %s', async mode => {
     const identity = '<octoally_tab_identity>\nPlatform tab identity: {"source_tab_id":"tab","project_id":"project"}\n</octoally_tab_identity>';

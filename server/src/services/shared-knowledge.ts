@@ -8,6 +8,7 @@ import { getDb } from '../db/index.js';
 import { config } from '../config.js';
 import { knowledgeReadCounts, removeKnowledgeReadCount, withKnowledgeReadCounts } from './knowledge-usage.js';
 import { broadcastEphemeral } from './event-store.js';
+import type { KnowledgeNotice } from '../shared/knowledge-notice.js';
 import { hasPersonalKnowledgeAccess, notifyPersonalKnowledgeRecipients, personalKnowledgeGrantRecipients, receivedPersonalKnowledge, removePersonalKnowledgeAccess, setPersonalKnowledgeAccess } from './personal-knowledge-access.js';
 
 export const knowledgeScopes = ['platform', 'project', 'private-platform', 'private-project'] as const;
@@ -592,14 +593,22 @@ function skillDocument(id: string, description: string, content: string) {
   return `---\nname: ${id}\ndescription: ${JSON.stringify(description)}\n---\n\n${body}\n`;
 }
 
-function publishKnowledgeChange(scope: KnowledgeScope, item: { id: string; kind: KnowledgeKind; title: string; revision: number }) {
+function publishKnowledgeChange(scope: KnowledgeScope, item: Pick<KnowledgeNotice, 'id' | 'kind' | 'title' | 'revision'> & {
+  operation?: KnowledgeNotice['operation']; merged_sources?: MergeSource[];
+}) {
   const projectId = 'projectId' in scope ? scope.projectId : undefined;
+  const { id, kind, title, revision, operation = 'write', merged_sources } = item;
   broadcastEphemeral({
     type: 'knowledge.published', project_id: projectId,
-    data: { scope: scope.scope, project_id: projectId, ...('userId' in scope && { user_id: scope.userId }), id: item.id, kind: item.kind, title: item.title, revision: item.revision },
+    data: { scope: scope.scope, project_id: projectId, ...('userId' in scope && { user_id: scope.userId }), id, kind, title, revision, operation, merged_sources },
   });
-  if ('userId' in scope) notifyPersonalKnowledgeRecipients(scope.userId,
-    { scope: scope.scope, projectId, itemId: item.id, kind: item.kind });
+  if ('userId' in scope) {
+    notifyPersonalKnowledgeRecipients(scope.userId, { scope: scope.scope, projectId, itemId: id, kind }, { title, revision, operation });
+    for (const source of merged_sources ?? []) {
+      notifyPersonalKnowledgeRecipients(scope.userId, { scope: scope.scope, projectId, itemId: source.item_id, kind },
+        { revision: source.revision + 1, operation: 'archive' });
+    }
+  }
 }
 
 export async function permanentlyDeleteMemory(scope: KnowledgeScope, input: {
@@ -626,7 +635,7 @@ export async function permanentlyDeleteMemory(scope: KnowledgeScope, input: {
     stage({ removeMemory: { itemId: id, references } });
     changed = true;
   });
-  if (changed) publishKnowledgeChange(scope, { id, kind: 'memory', title: '', revision: input.base_revision });
+  if (changed) publishKnowledgeChange(scope, { id, kind: 'memory', revision: input.base_revision, operation: 'purge' });
   return { id, deleted: true as const };
 }
 

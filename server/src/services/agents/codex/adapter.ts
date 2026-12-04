@@ -106,9 +106,13 @@ export const codexAdapter: AgentAdapter = {
                 }
                 assertSessionEnvironment(current, context.actorUserId);
             };
-            const submit = () => inCodexThread(threadId, async () =>
-                stream.submitStreamingCodexInput(threadId, text, clientId, attachments, confirmReconnect, options?.afterCurrentTurn, options?.immediate, await sessionPlatformSkills(session)));
             const managed = session.agent_session_host === 'managed';
+            const submit = () => inCodexThread(threadId, async () => {
+                const observing = session.id && (await import('../host.js')).isManagedAgentActive(session.id);
+                const catalog = () => sessionPlatformSkills(session);
+                return stream.submitStreamingCodexInput(threadId, text, clientId, attachments, confirmReconnect,
+                    options?.afterCurrentTurn, options?.immediate, managed && observing ? catalog : await catalog());
+            });
             let result = managed || session.agent_environment_id || process.env.AGENTMANAGER_CODEX_STREAM_SOCKET ? await submit() : false;
             if (!result && !managed && !options?.afterCurrentTurn && session.id && await manager.ensureCodexConversationStreaming(session.id))
                 result = await submit();
@@ -174,13 +178,16 @@ export const codexAdapter: AgentAdapter = {
             if(context.session.agent_environment_id&&owner&&canControlEnvironment(context.session.agent_environment_id,owner))context={...context,sharedAccess:true};
             if(context.session.agent_environment_id)return runInCodexEngine(await engineForEnvironment(context.session.agent_environment_id),()=>prepareCodexLaunch(context,task,resume,initialClientId));
             return prepareCodexLaunch(context,task,resume,initialClientId);
-        }, refreshPlatformKnowledge: async (context, update) => {
-            if (!context.platformSkillInstructions) return;
+        }, notifyPlatformKnowledge: async (context, update) => {
             const nativeId = requireNative(context);
+            const {renderKnowledgeChanges} = await import('../../../shared/knowledge-notice.js');
             await inCodexThread(nativeId, async () => {
-                const { configureStreamingPlatformSkills } = await import('./stream.js');
-                await configureStreamingPlatformSkills(nativeId, `${context.platformSkillInstructions}\n\n${update}`, false);
+                const { notifyStreamingKnowledge } = await import('./stream.js');
+                await notifyStreamingKnowledge(nativeId, `<octoally_knowledge_update>\n${renderKnowledgeChanges(update)}\n</octoally_knowledge_update>`);
             });
+        }, invalidatePlatformKnowledge: async context => {
+            const nativeId = requireNative(context);
+            await inCodexThread(nativeId, async () => (await import('./stream.js')).invalidateCodexPlatformSkills(nativeId));
         }, ready: async (context) => { if (context.session.id)
             (await import('../../session-manager.js')).watchCodexSessionBinding(context.session.id); } },
     commands: { configure: (command, projectPath, streamSocket) => {

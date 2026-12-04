@@ -32,6 +32,7 @@ import type { ClaudeProviderRuntime } from "./providers.js";
 import { claudeErrorCode, isClaudeExecutionDiagnostic } from "./errors.js";
 import { withoutClaudeKnowledgeUpdate } from "./text.js";
 import { platformTurnNotices } from "../../../shared/conversation-context.js";
+import { PendingKnowledgeNotices, renderKnowledgeChanges, type KnowledgeNoticeBatch } from '../../../shared/knowledge-notice.js';
 
 type Listener = (frame: AgentStreamSnapshot) => void;
 type Pending = {
@@ -211,7 +212,7 @@ class ClaudeRuntime {
   private provider: ClaudeProviderRuntime | null;
   private systemPlatformInstructions?: string;
   private sentPlatformNotices?: string;
-  private knowledgeUpdate?: string;
+  private readonly knowledgeUpdates = new PendingKnowledgeNotices();
 
   constructor(
     readonly id: string,
@@ -233,13 +234,24 @@ class ClaudeRuntime {
   }
 
   configurePlatformContext(instructions?: string, environment?: Record<string, string>, skillDirectories?: string[],
-    platformInstructions?: string, knowledgeUpdate?: string, systemPlatformInstructions = platformInstructions) {
+    platformInstructions?: string, systemPlatformInstructions = platformInstructions) {
     if (instructions !== undefined) this.instructions = instructions;
     if (environment !== undefined) this.platformToolEnvironment = environment;
     if (skillDirectories !== undefined) this.skillDirectories = skillDirectories;
     if (platformInstructions !== undefined) this.platformInstructions = platformInstructions;
-    if (knowledgeUpdate !== undefined) this.knowledgeUpdate = knowledgeUpdate;
     this.setPlatformPrefix(systemPlatformInstructions);
+  }
+
+  hasPlatformKnowledge() {
+    return this.platformInstructions !== undefined && this.sentPlatformNotices !== undefined;
+  }
+
+  notifyPlatformKnowledge(update: KnowledgeNoticeBatch) {
+    this.knowledgeUpdates.add(update);
+  }
+
+  invalidatePlatformKnowledge() {
+    this.sentPlatformNotices = undefined;
   }
 
   private setPlatformPrefix(prefix?: string) {
@@ -250,13 +262,15 @@ class ClaudeRuntime {
 
   private appendKnowledgeUpdate(input: SDKUserMessage) {
     const notices = platformTurnNotices(this.platformInstructions ?? '');
-    const change = this.knowledgeUpdate;
-    if (notices === this.sentPlatformNotices && !change) return;
+    const batch = this.knowledgeUpdates.snapshot();
+    const changes = renderKnowledgeChanges(batch);
+    const snapshot = notices === this.sentPlatformNotices ? '' : notices;
+    if (!snapshot && !changes) return;
     const text = [
       '<octoally_knowledge_update>',
-      'Platform context update. This snapshot replaces the earlier shared memory and shared Skill catalogs. Follow any included task guidance.',
-      notices,
-      change,
+      snapshot && 'Platform context update. This snapshot replaces the earlier shared memory and shared Skill catalogs. Read current entries before using saved knowledge.',
+      snapshot,
+      changes,
       '</octoally_knowledge_update>',
     ].filter(Boolean).join('\n');
     const content = input.message.content;
@@ -266,7 +280,7 @@ class ClaudeRuntime {
     ];
     return () => {
       this.sentPlatformNotices = notices;
-      if (this.knowledgeUpdate === change) this.knowledgeUpdate = undefined;
+      this.knowledgeUpdates.acknowledge(batch);
     };
   }
 
@@ -896,6 +910,7 @@ class ClaudeRuntime {
       return;
     }
     if (message.type === "system" && message.subtype === "compact_boundary") {
+      this.invalidatePlatformKnowledge();
       this.compactionSummary(message);
       const startedAt = this.compaction?.started_at ?? null;
       this.compaction = {
@@ -1525,6 +1540,21 @@ class ClaudeRuntime {
 }
 
 const runtimes = new Map<string, ClaudeRuntime>();
+const waitingKnowledge = new Map<string, PendingKnowledgeNotices>();
+
+export function notifyClaudeKnowledge(id: string, update: KnowledgeNoticeBatch) {
+  const runtime = runtimes.get(id);
+  if (runtime) {
+    runtime.notifyPlatformKnowledge(update);
+    return;
+  }
+  // A restored tab can observe publications before its first SDK query.
+  const pending = waitingKnowledge.get(id) ?? new PendingKnowledgeNotices();
+  pending.add(update);
+  waitingKnowledge.delete(id);
+  waitingKnowledge.set(id, pending);
+  if (waitingKnowledge.size > 256) waitingKnowledge.delete(waitingKnowledge.keys().next().value!);
+}
 
 export function ensureClaudeRuntime(
   id: string,
@@ -1542,9 +1572,14 @@ export function ensureClaudeRuntime(
   if (!runtime) {
     runtime = new ClaudeRuntime(id, cwd, instructions, preference, resume, provider, platformToolEnvironment, skillDirectories, platformInstructions, systemPlatformInstructions);
     runtimes.set(id, runtime);
+    const pending = waitingKnowledge.get(id);
+    if (pending) {
+      waitingKnowledge.delete(id);
+      runtime.notifyPlatformKnowledge(pending.snapshot());
+    }
   } else {
     runtime.configure(provider, preference);
-    runtime.configurePlatformContext(instructions, platformToolEnvironment, skillDirectories, platformInstructions, undefined, systemPlatformInstructions);
+    runtime.configurePlatformContext(instructions, platformToolEnvironment, skillDirectories, platformInstructions, systemPlatformInstructions);
   }
   return runtime;
 }
@@ -1552,6 +1587,7 @@ export function claudeRuntime(id: string) {
   return runtimes.get(id);
 }
 export function releaseClaudeRuntime(id: string) {
+  waitingKnowledge.delete(id);
   const runtime = runtimes.get(id);
   if (runtime) {
     runtime.close();

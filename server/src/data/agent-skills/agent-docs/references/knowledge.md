@@ -102,6 +102,8 @@ JSON
 
 接收标签页的「来源标签页名 | 条目标题」卡片由浏览器在发布后刷新。网页从 `GET /api/knowledge/tabs/:tabId/changes` 读取本标签页的 `changes` 和可读的 `received_changes`。Agent 用 `memory` 或 `skill` 搜索并读取正文。只有有权查看来源标签页的读者会看到它的名称。
 
+Agent 收到的实时通知列出变更条目的 `scope`、`kind`、`id`、`operation`，以及可用的标题、版本和所有者。工作涉及该条目时，用 `id` 作为 `memory.read` 的 `item_id` 或 `skill.read` 的 `skill_id`，并按通知提供作用域、来源和授权所有者。归档、永久删除和撤销授权后，按读取结果更新当前判断。新建或恢复会话时使用最新目录。
+
 按用途和受众选择作用域。个人范围使用 `write-knowledge --scope private-platform` 或 `--scope private-project`，权限以当前用户的 Agent API 写权限为准。确认经验适用于所有项目，并有平台设置写权限时，可使用 `write-knowledge --scope platform`，或从「Skills → 共享知识」推广现有项目条目。对话历史加载后，标签页在相应轮次显示保存动作和条目名。空会话的记录可从共享知识查看。当前卡片和详情展示固定正文路径。Skill 目录可浏览 `SKILL.md` 及同目录中的参考文件和脚本。旧版待审核内容可从「旧版草稿」读取和保存。
 
 

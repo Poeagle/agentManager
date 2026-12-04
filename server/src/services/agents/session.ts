@@ -105,7 +105,7 @@ export async function sessionPlatformSkills(session: AgentSession, localEntries 
     }
 }
 
-export async function sessionPlatformTools(session: AgentSession): Promise<Partial<AgentContext>> {
+export async function sessionPlatformTools(session: AgentSession, includeCatalog = true): Promise<Partial<AgentContext>> {
     const launch = agentForSession(session).launch;
     if (!launch.supportsPlatformTools) return {};
     const docs = (await import('../agent-docs.js')).agentDocsLaunch(session);
@@ -113,6 +113,10 @@ export async function sessionPlatformTools(session: AgentSession): Promise<Parti
     const userId = session.created_by_user_id!;
     const nativeSkills = launch.platformSkillDiscovery === 'directories';
     const privateUserId = privateKnowledgeAllowedForTab(session) ? userId : undefined;
+    const directories = nativeSkills
+        ? { platformSkillDirectories: await platformSkillDirectories(userId, { allowed: !!privateUserId, tabId: session.id }) }
+        : {};
+    if (!includeCatalog) return { platformToolEnvironment: docs.environment, ...directories };
     const sharedSkills = nativeSkills ? [
         ...(await knowledgeSkillSummaries(session.project_id, privateUserId, session.id, { project: 8, platform: 4 }))
             .map(({ scope: source, id: skill_id, title, description, owner_id }) => ({ source, skill_id, title, description: description.slice(0, 120), owner_id })),
@@ -129,7 +133,7 @@ export async function sessionPlatformTools(session: AgentSession): Promise<Parti
         platformToolEnvironment: docs.environment,
         platformToolInstructions: `${instructions}${guide}`,
         ...(nativeSkills
-            ? { platformSkillDirectories: await platformSkillDirectories(userId, { allowed: !!privateUserId, tabId: session.id }) }
+            ? directories
             : { platformSkillInstructions: await platformSkillContext(session, instructions) }),
     };
 }

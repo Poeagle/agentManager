@@ -1789,7 +1789,7 @@ export function SessionConversation({
   }, [displayed]);
   const groups = groupConversationProgress(duplicateImages.size ? displayed.filter(message=>!duplicateImages.has(message.id)) : displayed);
   const showKnowledgeChanges = active && canRead && !notificationView && !!session.project_id && session.mode === 'session';
-  const { data: knowledgeUpdates } = useSessionKnowledgeChanges(session.id, agentNativeId(session), showKnowledgeChanges);
+  const { data: knowledgeUpdates } = useSessionKnowledgeChanges(session.id, agentNativeId(session), session.project_id, showKnowledgeChanges);
   const changesByInput = useMemo(() => {
     if (!showKnowledgeChanges || loading || !knowledgeUpdates) return;
     const changes = [...knowledgeUpdates.changes, ...(knowledgeUpdates.received_changes ?? [])]
