@@ -2,8 +2,8 @@ import { createRequire } from 'node:module';
 import { Worker } from 'node:worker_threads';
 import { config } from '../../../config.js';
 
-export function createUsageWorker(
-  module: 'usage-report-worker' | 'usage-collection-worker',
+export function createCodexWorker(
+  module: 'usage-report-worker' | 'usage-collection-worker' | 'legacy-binding-worker',
   data: Record<string, unknown>,
   maxOldGenerationSizeMb: number,
 ): Worker {

@@ -1,6 +1,6 @@
 import type { Worker } from 'node:worker_threads';
 import type { collectAccountUsage } from './account-usage.js';
-import { createUsageWorker } from './usage-worker.js';
+import { createCodexWorker } from './worker.js';
 
 export type UsageJob =
   | { kind: 'collect'; account: string; options?: Parameters<typeof collectAccountUsage>[1] }
@@ -19,7 +19,7 @@ let stopping = false;
 const unavailable = { ok: false, message: 'Codex 用量处理暂不可用，请稍后重试' } as const;
 
 function startWorker(): CollectionWorker {
-  const child = createUsageWorker('usage-collection-worker', {}, 768);
+  const child = createCodexWorker('usage-collection-worker', {}, 768);
   const handle: CollectionWorker = {
     child,
     exited: new Promise<void>(resolve => {

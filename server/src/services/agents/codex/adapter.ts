@@ -11,7 +11,7 @@ import {retryableConversationError} from '../../conversation-retry.js';
 import { unlinkSync } from 'fs';
 import { codexBindingFile, purgeCodexHistory } from './identity.js';
 import { discoverCodexTerminal } from './terminal.js';
-import { ingestAllCodexSessionBindings, backfillLegacyCodexSessionIds } from './binding.js';
+import { ingestAllCodexSessionBindings, recoverLegacyCodexBindings } from './binding.js';
 import { extractCodexPromptContext } from './prompt-context.js';
 import { decodeCodexText } from './text.js';
 import { parseCodexMessage, codexRecordLimitWithCompaction, codexQuestionCall,codexTurnBoundary,codexHistoryReplacementIndexes } from './history.js';
@@ -36,7 +36,7 @@ export const codexAdapter: AgentAdapter = {
             try {
                 unlinkSync(codexBindingFile(context.session.id));
             }
-            catch { } }, discoverTerminal: discoverCodexTerminal, recover: () => { ingestAllCodexSessionBindings(); backfillLegacyCodexSessionIds(); } },
+            catch { } }, discoverTerminal: discoverCodexTerminal, recover: ingestAllCodexSessionBindings, recoverInBackground: recoverLegacyCodexBindings },
     history: { file: { turns: extractCodexPromptContext, relevant: line => /"type"\s*:\s*"(?:user_message|agent_message|task_complete|message|compacted)"/.test(line), locate: async context => context.nativeId?(await import('./account-files.js')).environmentRollout(context):null, decode: decodeCodexText, project: parseCodexMessage, replacementHistory: codexHistoryReplacementIndexes, recordLimit: codexRecordLimitWithCompaction, questionCall: codexQuestionCall,turnBoundary:codexTurnBoundary }, read: async () => null },
     runtime: { subscribe: (context, changed) => subscribeCodexRuntimeSignals(id => { if (id === context.nativeId)
             changed(); }), read: async (context) => {

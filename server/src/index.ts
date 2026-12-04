@@ -49,6 +49,8 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 let server: FastifyInstance | null = null;
 let shuttingDown = false;
 let stopWalCheckpoint: (() => Promise<void>) | undefined;
+const identityRecovery = new AbortController();
+let backgroundIdentityRecovery: Promise<void[]> | undefined;
 
 // Event loop lag detector — logs when the event loop is blocked for >100ms
 let _lagLast = Date.now();
@@ -311,6 +313,21 @@ async function start() {
   stopWalCheckpoint = startWalCheckpointWorker(getDb(), err => app.log.warn({ err }, 'Background SQLite checkpoint unavailable; using automatic checkpointing'));
   tlog(`[STARTUP] listen: ${Date.now() - t}ms`);
   tlog(`[STARTUP] server ready at ${Math.round(process.uptime() * 1000)}ms`);
+  backgroundIdentityRecovery = Promise.all(agentDescriptors().map(async ({ id }) => {
+    const identity = getAgent(id).identity;
+    if (!identity.recoverInBackground || identityRecovery.signal.aborted) return;
+    const started = Date.now();
+    try {
+      await identity.recoverInBackground(identityRecovery.signal);
+      if (!identityRecovery.signal.aborted) {
+        const durationMs = Date.now() - started;
+        tlog(`[BACKGROUND] ${id} identity recovery: ${durationMs}ms`);
+        app.log.info({ agent: id, durationMs }, 'Background session identity recovery finished');
+      }
+    } catch (err) {
+      app.log.warn({ err, agent: id }, 'Background session identity recovery failed');
+    }
+  }));
   const refreshReports = () => refreshUsageReports().catch(() => app.log.warn('Codex usage reports will be retried by the collector'));
   startAccountUsage(async signal => {
     await refreshReports();
@@ -348,6 +365,7 @@ async function shutdown(exitCode = 0): Promise<void> {
 
   // Start closing listeners first, then tear down the long-lived terminal
   // workers that may otherwise keep WebSocket requests open.
+  identityRecovery.abort();
   const closeServer = server?.close().catch((error) => recordFailure('server close', error));
   try { await memorySessionReaper.stop(); } catch (error) { recordFailure('memory cleanup stop', error); }
   try { await serverResourceSampler.stop(); } catch (error) { recordFailure('resource sampler stop', error); }
@@ -361,6 +379,7 @@ async function shutdown(exitCode = 0): Promise<void> {
   try { detachManagedAgents();for(const descriptor of agentDescriptors())await getAgent(descriptor.id).quota.shutdown?.(); } catch (error) { recordFailure('quota reader stop', error); }
   if (closeServer) await closeServer;
   try { await stopSessionStatistics(); } catch (error) { recordFailure('session statistics stop', error); }
+  await backgroundIdentityRecovery;
   try { await stopWalCheckpoint?.(); } catch (error) { recordFailure('WAL checkpoint worker stop', error); }
   try { getDb().pragma('wal_checkpoint(TRUNCATE)'); } catch (error) { recordFailure('database checkpoint', error); }
   try { closeDb(); } catch (error) { recordFailure('database close', error); }
