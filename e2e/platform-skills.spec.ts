@@ -127,6 +127,38 @@ test('the existing Skills toolbar shows built-ins and account downloads across p
   }
   const row = memoryTable.getByRole('row', { name: /Skills Project Two.*键盘回归约定/ });
   await expect(row.getByRole('cell', { name: '确认键盘可以切换并恢复焦点。' })).toBeVisible();
+  const wideViewport = { width: 1600, height: 900 };
+  await page.setViewportSize(wideViewport);
+  const layout = await memoryTable.evaluate(table => {
+    const headers = Array.from(table.querySelectorAll('thead th'));
+    return {
+      tableRight: table.getBoundingClientRect().right,
+      scrollWidth: table.parentElement!.scrollWidth,
+      availableWidth: table.parentElement!.clientWidth,
+      headers: headers.map(header => {
+        const label = header.querySelector('.smart-table-sort > span');
+        const { width, right } = header.getBoundingClientRect();
+        return { name: label?.textContent ?? header.textContent, width, right,
+          clipped: !!label && label.scrollWidth > label.clientWidth };
+      }),
+    };
+  });
+  expect(layout.headers.map(header => header.name)).toEqual(['所属项目', '标题', '内容', 'Agent 读取', '更新时间', '版本', '操作']);
+  expect(layout.headers.filter(header => header.clipped)).toEqual([]);
+  expect(layout.scrollWidth).toBe(layout.availableWidth);
+  expect(layout.tableRight - layout.headers.at(-1)!.right).toBeLessThan(2);
+  expect(layout.headers[2].width).toBeGreaterThan(layout.headers[1].width);
+  expect(layout.headers[5].width).toBeLessThan(layout.headers[4].width);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  const scrollRegion = knowledge.getByRole('region', { name: /共享记忆，可横向滚动/ });
+  expect(await scrollRegion.evaluate(element => element.scrollWidth > element.clientWidth)).toBe(true);
+  expect(await page.locator('html').evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+  await row.getByRole('button', { name: '详情' }).click();
+  await expect(knowledgeDetail.getByText('确认键盘可以切换并恢复焦点。')).toBeVisible();
+  await knowledgeDetail.getByRole('button', { name: '关闭键盘回归约定' }).click();
+  await page.setViewportSize(wideViewport);
+
   await row.getByRole('button', { name: '编辑', exact: true }).click();
   const edit = page.getByRole('dialog', { name: '编辑共享知识' });
   await expect(edit.getByRole('checkbox')).toHaveCount(0);

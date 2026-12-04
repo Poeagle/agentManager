@@ -99,6 +99,7 @@ export function ProjectKnowledgePanel({ projectId, projectName, currentUserId, o
     { key: 'reads', title: 'Agent 读取', value: item => item.agent_read_count ?? 0, kind: 'number' },
     { key: 'updated', title: '更新时间', value: item => item.published_at, kind: 'date', filterMode: 'text',
       format: value => formatDisplayTimestamp(String(value)) },
+    { key: 'revision', title: '版本', value: item => item.revision, kind: 'number', format: value => `v${value}` },
   ];
   const model = useTableModel(items.data?.items ?? [], columns, { key: 'updated', direction: 'desc' });
 
@@ -188,14 +189,14 @@ export function ProjectKnowledgePanel({ projectId, projectName, currentUserId, o
     </header>
     {notice && <p role="status" className="px-3 py-1.5 text-xs">{notice}</p>}
     <div className="min-h-0 flex-1 overflow-auto bg-[var(--bg-secondary)] p-3 sm:p-5">
-      <DataTable label={kind === 'memory' ? '共享记忆' : '共享 Skills'} model={model} actions actionsWidth={160} minWidth={855}
-        className="bg-[var(--bg-primary)]" columnWidths={['w-[112px]', 'w-[20%]', '', 'w-[92px]', 'w-[160px]', 'w-[108px]']}
+      <DataTable label={kind === 'memory' ? '共享记忆' : '共享 Skills'} model={model} actions actionsWidth={156} minWidth={1040}
+        className="bg-[var(--bg-primary)]" columnWidths={['w-[124px]', 'w-1/4', '', 'w-[124px]', 'w-40', 'w-[92px]']}
         loading={items.isLoading} empty={!model.rows.length} emptyMessage="暂无匹配条目" error={tableError?.message}
         onRetry={() => void refresh()}>
         {model.rows.map(item => <tr key={item.id}>
           <td><span className="block truncate" title={projectLabel}>{projectLabel}</span></td>
-          <td className="break-words font-semibold">{item.title}{item.archived && <span className="ml-1 font-normal text-[var(--text-secondary)]">已归档</span>}</td>
-          <td><span className="line-clamp-2 break-words leading-relaxed" title={item.preview}>{knowledgePreview(item) || '—'}</span></td>
+          <td><span className="whitespace-normal [overflow-wrap:anywhere] font-semibold">{item.title}{item.archived && <span className="ml-1 font-normal text-[var(--text-secondary)]">已归档</span>}</span></td>
+          <td><span className="line-clamp-2 whitespace-normal [overflow-wrap:anywhere] leading-relaxed" title={item.preview}>{knowledgePreview(item) || '—'}</span></td>
           <td className="tabular-nums">{item.agent_read_count ?? 0}</td>
           <td className="whitespace-nowrap"><time dateTime={item.published_at}>{formatDisplayTimestamp(item.published_at)}</time></td>
           <td className="tabular-nums">v{item.revision}</td>
