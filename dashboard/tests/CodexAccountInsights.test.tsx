@@ -4,6 +4,21 @@ import {it,expect,vi} from 'vitest';
 import {CodexAccountInsights} from '../src/components/CodexAccountInsights';
 import {fetchJSON} from '../src/lib/api';
 vi.mock('../src/lib/api',()=>({fetchJSON:vi.fn()}));
+it.each([
+ [{balance:'1250.075',unlimited:false},false,'1250.075'],
+ [{balance:'0',unlimited:false},false,'0'],
+ [{balance:null,unlimited:true},false,'不限量'],
+ [{balance:'35.25',unlimited:false},true,'35.25（上次）'],
+ [undefined,false,'未提供'],
+])('shows upstream credit balance in the quota header (%j)',async(usageCredits,stale,display)=>{
+ vi.mocked(fetchJSON).mockImplementation(async path=>path.endsWith('/insights')
+  ? {usage:{rows:[],timezone:'UTC'}}
+  : {account:{email:'fixture@example.invalid',plan:'pro'},windows:[{usedPercent:39,windowDurationMins:10080,resetsAt:null}],usageCredits,stale,resets:null});
+ render(<QueryClientProvider client={new QueryClient()}><CodexAccountInsights id="credit-fixture" name="Fixture" onClose={()=>{}}/></QueryClientProvider>);
+ const weekly=(await screen.findByText('周额度')).closest('section')!;
+ expect(within(weekly).getByText('剩余 61%')).toBeVisible();
+ expect(within(weekly).getByTitle('Codex 返回的消费 Credits 余额')).toHaveTextContent(`Credits 余额 ${display}`);
+});
 it('shows the initial background report state until a memory snapshot is available',async()=>{
  let ready=false;
  vi.mocked(fetchJSON).mockImplementation(async url=>String(url).includes('/insights')?{usage:ready

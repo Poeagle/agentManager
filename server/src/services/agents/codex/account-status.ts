@@ -19,6 +19,13 @@ function officialEndpoint(value:unknown,origin:string):boolean {
  return value==null||typeof value==='string'&&URL.canParse(value)&&new URL(value).origin===origin;
 }
 
+function usageCreditsFromSnapshot(credits: { balance?: unknown; unlimited?: unknown } | null | undefined) {
+ const balance = typeof credits?.balance === 'string' && /^\d+(?:\.\d+)?$/.test(credits.balance)
+  ? credits.balance : null;
+ const unlimited = credits?.unlimited === true;
+ return balance !== null || unlimited ? {balance, unlimited} : null;
+}
+
 export function initAccountStatus(){getDb().exec(`CREATE TABLE IF NOT EXISTS codex_account_status(account TEXT PRIMARY KEY,identity TEXT NOT NULL,data TEXT,checked_at TEXT,error TEXT); CREATE TABLE IF NOT EXISTS codex_quota_samples(account TEXT NOT NULL,identity TEXT NOT NULL,email TEXT NOT NULL,checked_at TEXT NOT NULL,reset_at REAL NOT NULL,used REAL NOT NULL,PRIMARY KEY(account,checked_at)); CREATE INDEX IF NOT EXISTS codex_quota_samples_account ON codex_quota_samples(account,identity,checked_at);`);}
 /** The scheduler and quota handoffs share one in-flight collection per account. */
 export async function collectAccountStatus(id:string,collectionStartedAt=new Date().toISOString()):Promise<void>{
@@ -42,7 +49,9 @@ export async function collectAccountStatus(id:string,collectionStartedAt=new Dat
     const raw=limits.rateLimitResetCredits,snapshot=limits.rateLimitsByLimitId?.codex??limits.rateLimits;
     let quota=null;try{quota=codexWeeklyQuotaFromResponse(limits);}catch{/* Reset cards may be available without a weekly window. */}
     const finite=(v:unknown)=>typeof v==='number'&&Number.isFinite(v)?v:null;
-    return {official_subscription,account:{email:typeof auth.account.email==='string'?auth.account.email:null,plan:typeof auth.account.planType==='string'?auth.account.planType:typeof snapshot?.planType==='string'?snapshot.planType:null},quota,windows:[snapshot?.primary,snapshot?.secondary].filter(w=>w&&Number.isFinite(w.usedPercent)).map(w=>({usedPercent:w.usedPercent,windowDurationMins:finite(w.windowDurationMins),resetsAt:finite(w.resetsAt)})),resets:raw&&Number.isInteger(raw.availableCount)&&raw.availableCount>=0?{availableCount:raw.availableCount,credits:Array.isArray(raw.credits)?raw.credits.slice(0,100).map((c:any)=>({expiresAt:finite(c.expiresAt),grantedAt:finite(c.grantedAt),status:typeof c.status==='string'?c.status:null})):null}:null};
+    return {official_subscription,account:{email:typeof auth.account.email==='string'?auth.account.email:null,plan:typeof auth.account.planType==='string'?auth.account.planType:typeof snapshot?.planType==='string'?snapshot.planType:null},quota,
+     usageCredits:usageCreditsFromSnapshot(snapshot?.credits),
+     windows:[snapshot?.primary,snapshot?.secondary].filter(w=>w&&Number.isFinite(w.usedPercent)).map(w=>({usedPercent:w.usedPercent,windowDurationMins:finite(w.windowDurationMins),resetsAt:finite(w.resetsAt)})),resets:raw&&Number.isInteger(raw.availableCount)&&raw.availableCount>=0?{availableCount:raw.availableCount,credits:Array.isArray(raw.credits)?raw.credits.slice(0,100).map((c:any)=>({expiresAt:finite(c.expiresAt),grantedAt:finite(c.grantedAt),status:typeof c.status==='string'?c.status:null})):null}:null};
    }));
    const latest=getCodexEnvironment(id);
    if(!latest.enabled||identity(latest)!==source)return;
@@ -64,7 +73,7 @@ export function cachedAccountStatus(id:string,environment=getCodexEnvironment(id
  const row=getDb().prepare('SELECT data,checked_at,error FROM codex_account_status WHERE account=? AND identity=?').get(id,identity(environment)) as {data:string|null;checked_at:string|null;error:string|null}|undefined;
  const data=row?.data?JSON.parse(row.data):{account:{email:null,plan:null},windows:[],resets:null,quota:null};
  const stale=!!row?.error||!!row?.checked_at&&Date.now()-Date.parse(row.checked_at)>SAMPLE_MAX_AGE;
- return {...data,quota:data.quota?{...data.quota,...stale?{stale:true}:{}}:null,checked_at:row?.checked_at??null,error:row?.error??null,stale,pending:!row?.data};
+ return {...data,usageCredits:data.usageCredits??null,quota:data.quota?{...data.quota,...stale?{stale:true}:{}}:null,checked_at:row?.checked_at??null,error:row?.error??null,stale,pending:!row?.data};
 }
 function officialAccount(environment: CodexEnvironment,allowStale=false) {
  if(!environment.enabled||environment.kind==='provider')return null;

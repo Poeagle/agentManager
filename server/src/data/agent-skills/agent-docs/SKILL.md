@@ -16,6 +16,7 @@ description: Use AgentManager tools for tabs, Codex accounts, collaboration, his
 | 并行执行独立的平台操作 | `platform_api.batch`，每项传原工具名和参数，逐项核对结果。[批量工具调用](references/mcp.md#批量并行调用) |
 | 调整目标标签页的模型、推理强度或 Fast | `agents.controls` → `agents.update_controls`。[模型设置](references/allocation.md#修改已有标签页的模型) |
 | 切换已有 Codex 标签页的账号 | `agents.environments` → `agents.switch_environment`。传 `tab_id`、`request_id`、目标 `environment_id` 和源 `native_id`（填入 `expected_native_id`）。默认保留模型和推理强度。[换号与验收](references/allocation.md#切换已有-codex-标签页的账号) |
+| 查询 Codex 消费 Credits 余额 | 管理员在接口目录查「Codex 消费 Credits 余额」，通过 `platform_api.call` 读取该账号的 `usageCredits`。[账号额度与余额](references/access.md#codex-消费-credits-余额) |
 | 停止或关闭子标签 | `agents.stop` 使用已确认的原生轮次。`agents.close` 使用已验收的结果 ID。[停止与关闭](references/tabs.md) |
 | 主动记录失败经验 | `feedback.record` 写入已观察的问题、关键尝试和验证结果。按原 `request_id` 和 `revision` 更新同一条。[记录标准](references/agent-feedback.md#主动记录) |
 | 按用户要求整理失败经验 | `feedback.list` 按项目、用户、标签页或日期筛选，再用 `feedback.read` 核对证据。[整理步骤](references/agent-feedback.md#用户触发整理) |

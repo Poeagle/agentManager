@@ -38,6 +38,44 @@ it('never refreshes on cache reads, even after the five minute interval',async()
  expect(read).toHaveBeenCalledTimes(3);
 });
 
+it('collects exact consumption credits independently of reset cards and quota windows', async () => {
+ const balance = '1250.075';
+ const limits = {
+  rateLimits: {credits: {balance: '10', unlimited: false}},
+  rateLimitsByLimitId: {codex: {credits: {balance, unlimited: false, secret: 'never-cache'}}},
+  rateLimitResetCredits: {availableCount: 2, credits: null},
+ };
+ read.mockImplementation(async (method: string) => method === 'account/read'
+  ? {account: {type: 'chatgpt'}} : method === 'config/read' ? {config: {}} : limits);
+ await collectAccountStatus('native');
+ expect(cachedAccountStatus('native')).toMatchObject({
+  usageCredits: {balance, unlimited: false}, resets: {availableCount: 2}, windows: [],
+ });
+ expect(cachedAccountStatus('native').usageCredits).toEqual({balance, unlimited: false});
+ expect(read.mock.calls.filter(([method]) => method === 'account/rateLimits/read')).toHaveLength(1);
+
+ read.mockRejectedValueOnce(Error('upstream unavailable'));
+ await collectAccountStatus('native');
+ expect(cachedAccountStatus('native')).toMatchObject({usageCredits: {balance}, stale: true});
+
+ read.mockResolvedValueOnce({account: {type: 'apiKey'}});
+ await collectAccountStatus('native');
+ expect(cachedAccountStatus('native')).toMatchObject({usageCredits: null, pending: false});
+});
+
+it.each([
+ [{balance: '0', hasCredits: false, unlimited: false}, {balance: '0', unlimited: false}],
+ [{balance: null, hasCredits: true, unlimited: true}, {balance: null, unlimited: true}],
+ [{balance: null, hasCredits: true}, null],
+ [{balance: 'unexpected'}, null],
+ [undefined, null],
+])('normalizes legacy single-bucket credit details (%j)', async (credits, expected) => {
+ read.mockImplementation(async (method: string) => method === 'account/read'
+  ? {account: {type: 'chatgpt'}} : method === 'config/read' ? {config: {}} : {rateLimits: {credits}});
+ await collectAccountStatus('native');
+ expect(cachedAccountStatus('native').usageCredits).toEqual(expected);
+});
+
 it.each(['available','unreachable','slow'] as const)('refreshes an expired backup once for simultaneous handoffs (%s)',async outcome=>{
  vi.useFakeTimers();
  vi.stubEnv('CODEX_HOME',fixture.dir);

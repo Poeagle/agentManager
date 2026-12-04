@@ -1,4 +1,29 @@
 import {test,expect} from '@playwright/test';
+test('shows subscription Credits beside weekly quota and wraps within the narrow header',async({page})=>{
+ await page.route('**/api/codex/environments/*/insights',route=>route.fulfill({json:{
+  usage:{rows:[],timezone:'UTC',initialized:true},
+ }}));
+ await page.route('**/api/codex/environments/*/reset-credits',route=>route.fulfill({json:{
+  account:{email:'fixture@example.invalid',plan:'pro'},
+  windows:[{usedPercent:39,windowDurationMins:10080,resetsAt:1796878800}],
+  usageCredits:{balance:'1250.075',unlimited:false},resets:{availableCount:2,credits:null},
+ }}));
+ await page.setViewportSize({width:1450,height:850});
+ await page.goto('/tests/fixtures/usage-insights.html');
+ const weekly=page.getByText('周额度',{exact:true});
+ const credits=page.getByTitle('Codex 返回的消费 Credits 余额');
+ await expect(credits).toHaveText('Credits 余额 1250.075');
+ await expect(page.getByText('剩余 61%',{exact:true})).toBeVisible();
+ await expect(page.getByRole('button',{name:'重置卡 (2)'})).toBeVisible();
+ const quotaRow=await weekly.boundingBox();
+ const creditsRow=await credits.boundingBox();
+ expect(creditsRow!.x).toBeGreaterThan(quotaRow!.x);
+ expect(Math.abs(creditsRow!.y-quotaRow!.y)).toBeLessThan(2);
+ await page.setViewportSize({width:390,height:850});
+ await expect(credits).toBeInViewport();
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+});
+
 test('period allocations remain coherent across dimensions, expansion and search',async({page})=>{
  const item=(date:string,cwd:string,n:number)=>({date,hour:`${date}T01:00:00+00:00`,cwd,project_name:cwd.slice(1),estimated_credits:1,estimated_usd:n/25,tokens:{input_tokens:n,cached_input_tokens:0,output_tokens:0,total_tokens:n},models:[{model:'fixture-model',estimated_credits:1,estimated_usd:n/25,tokens:{input_tokens:n,cached_input_tokens:0,output_tokens:0,total_tokens:n}}]});
  await page.route('**/api/codex/**',route=>route.fulfill({json:route.request().url().includes('/insights')?{usage:{storage:{kind:'csv',path:'/fixture/usage-csv/account'},checked_at:'2026-11-14T08:00:00Z',initialized:true,partial:false,timezone:'UTC',quota_hours:[{hour:'2026-11-09T01:00:00+00:00',quota:1},{hour:'2026-11-10T01:00:00+00:00',quota:3}],rows:[item('2026-11-09','/A',90),item('2026-11-09','/B',10),item('2026-11-10','/A',10),item('2026-11-10','/B',90)]}}:{account:{email:'fixture@example.invalid',plan:'pro'},resets:null}}));

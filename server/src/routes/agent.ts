@@ -130,7 +130,7 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'3.116.0',
+    version:'3.117.0',
     updatedAt:'2026-12-04',
     scope: 'Supported external automation API for authentication, project discovery and management, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted AgentManager projects, sessions, scheduled tasks, and configured prompt enhancement. This response is the single source of truth used by the dashboard guide and its copyable prompt.',
@@ -875,6 +875,19 @@ export function getAgentApiContract() {
         category:'Agents',method:'GET',path:'/api/agent-quota/:agent',
         keywords:['查看 Agent 额度','查看 Codex 周额度'],
         description:'Read account quota for a registered Agent. For Codex, read the persisted weekly quota snapshot and acquisition time. Background collection runs every five minutes. refresh=true only rereads this cache for Codex.',
+      },
+      {
+        category:'Agents',method:'GET',path:'/api/codex/environments/:id/reset-credits',
+        keywords:['查询 Codex 消费 Credits 余额','查看 Codex 账号重置卡和有效期'],
+        description:'Read a Codex account’s cached credit balance, quota windows and earned reset cards.',
+        request:{id:{type:'string',required:true,description:'Codex account environment ID'}},
+        response:{
+          usageCredits:'{balance: string | null, unlimited: boolean} | null. Null means no balance or unlimited status was reported. The balance string preserves upstream precision.',
+          resets:'Earned reset card count and available expiry details, or null',
+          account:'Account email and plan',windows:'Rate-limit windows',
+          checked_at:'Last successful collection time or null',stale:'Whether the cache is stale',pending:'Whether the cache is empty',error:'Latest collection error or null',
+        },
+        errors:{403:'Administrator and Agent API read permission required',404:'Unknown or inaccessible account'},
       },
       {
         category:'Agents',method:'GET',path:'/api/scheduled-tasks/agent-quota?project_id=:projectId&agent_id=:agentId',

@@ -343,6 +343,40 @@ it('discovers tab share management and saves its one-time link using the private
   expect((await app.inject({url:'/api/tab-share',headers:guest})).statusCode).toBe(404);
 });
 
+it('discovers and reads cached Codex consumption credits through MCP with the account permissions', async () => {
+  const admin = createUser({username:'credit-admin',password:'fixture-password',role:'admin'});
+  getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id) VALUES('credit-tab','fixture','Credits','running','session','claude',?)").run(admin.id);
+  const adminToken = agentDocsLaunch(getSession('credit-tab')!)!.environment.AGENT_MANAGER_COLLABORATION_SESSION;
+  const id = 'account:credit-fixture';
+  const connection = {username:'credit_fixture',codexHome:fixture.dir};
+  const usageCredits = {balance:'125.50',unlimited:false};
+  getDb().prepare("INSERT INTO agent_environments(id,agent_id,name,kind,enabled,config,allowed_user_ids) VALUES(?,'codex','Credit fixture','account',1,?,?)")
+    .run(id,JSON.stringify(connection),JSON.stringify([member.id]));
+  getDb().prepare('INSERT INTO codex_account_status(account,identity,data,checked_at) VALUES(?,?,?,?)')
+    .run(id,JSON.stringify([connection.username,connection.codexHome]),
+      JSON.stringify({account:{email:'credit@example.invalid',plan:'pro'},usageCredits,resets:null,windows:[]}),new Date().toISOString());
+  const endpoint_id = 'GET /api/codex/environments/:id/reset-credits';
+  const client = new Client({name:'credit-fixture',version:'1'});
+  try {
+    await client.connect(new StreamableHTTPClientTransport(new URL(base + '/api/agent-docs/mcp'),
+      {requestInit:{headers:{authorization:'Bearer ' + adminToken}}}));
+    const search = await client.callTool({name:'platform_api',arguments:{
+      action:'search',query_text:'查询 Codex 消费 Credits 余额',limit:1,
+    }});
+    expect(search.structuredContent).toMatchObject({endpoints:[{endpoint_id,invoke:true}]});
+    const describe = await client.callTool({name:'platform_api',arguments:{action:'describe',endpoint_id}});
+    expect(describe.structuredContent).toMatchObject({endpoint:{response:{usageCredits:expect.any(String)}}});
+    const query = {endpoint_id,path_params:{id}};
+    const result = await client.callTool({name:'platform_api',arguments:{action:'call',...query}});
+    expect(result.structuredContent).toMatchObject({data:{usageCredits}});
+    const denied = await invocation(query);
+    expect(denied.statusCode).toBe(403);
+    expect(denied.body).not.toContain(usageCredits.balance);
+  } finally {
+    await client.close();
+  }
+});
+
 it('streams attachments using the normal file scope and saves secret responses privately', async () => {
   const file = join(fixture.dir, 'source.txt');
   await writeFile(file, 'streamed attachment');

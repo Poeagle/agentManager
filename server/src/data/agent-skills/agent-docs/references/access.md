@@ -62,6 +62,7 @@ python3 scripts/platform_api.py capabilities
 | 按行号预览大日志 | 查找并调用 `GET /api/files/read`，查询参数填 `path`、`project_id` 和正整数行号 `line`。超过 5 MiB 时返回有界的上下文，`lineWindow` 给出原文件首行、末行和目标行。5 MiB 以内仍返回全文。 |
 | 查看会话中生成的图片 | 解析 `GET /api/sessions/:id/conversation` 的 `messages[].generated_image`。通过文件传输命令，以对应项目 ID 和返回的 `path` 调用 `GET /api/files/preview?project_id=…&path=…`，`name` 用于显示。实时客户端从 `history` 帧取得同一条目。 |
 | 查询 Codex 周额度 | 全局用 `GET /api/agent-quota/:agent`，`path_params.agent` 填 `codex`。定时任务用 `GET /api/scheduled-tasks/agent-quota`，`query` 传 `project_id` 和 `agent_id: codex`。 |
+| 查询 Codex 消费 Credits 余额 | 管理员用 `GET /api/codex/environments/:id/reset-credits`，读取 `usageCredits`。[参数与示例](#codex-消费-credits-余额) |
 | 查看 Codex 账号的额度消耗分布 | 从 `GET /api/codex/environments` 取得账号 ID，再由管理员按日期分页读取 `GET /api/codex/environments/:id/insights`。 |
 | 查看平台设置、健康状态或权限 | 分别定位 `GET /api/settings`、`GET /api/health` 或 `GET /api/rbac/me`。`GET /api/health` 可直接查询。 |
 
@@ -118,6 +119,16 @@ python3 scripts/platform_api.py call-api <<'JSON'
 {"endpoint_id":"GET /api/codex/environments/:id/insights","path_params":{"id":"native"},"query":{"granularity":"hour","from":"2026-11-27","to":"2026-11-30","limit":"100"}}
 JSON
 ```
+
+### Codex 消费 Credits 余额
+
+从 `GET /api/codex/environments` 取得账号环境 ID。管理员使用以下请求对象调用 `platform_api.call`，或将它传给 `python3 scripts/platform_api.py call-api`。接口读取五分钟后台缓存，`checked_at` 和 `stale` 表示采集时间和新鲜度。
+
+```json
+{"endpoint_id":"GET /api/codex/environments/:id/reset-credits","path_params":{"id":"native"}}
+```
+
+`usageCredits.balance` 是上游返回的数字字符串，`"0"` 表示余额为零。`usageCredits.unlimited: true` 表示不限量。`usageCredits: null` 表示上游尚未提供可展示的余额。`resets.availableCount` 是独立的重置卡数量。
 
 ### 文件传输、事件流与敏感结果
 

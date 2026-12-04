@@ -104,6 +104,7 @@
 .manager-dialog header:has(.ci-header-details)>h3{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0;}
 .ci-header-details,.ci-header-details :is(.ci-identity,.ci-tag,.ci-quota,.ci-quota small,.ci-button,.ci-token-summary,.ci-cache-rate){font-size:12px;line-height:20px;font-weight:400;}
 .ci-header-details .ci-quota strong{font-weight:400;}
+.ci-credit-balance{white-space:nowrap;font-variant-numeric:tabular-nums;}
 .ci-token-summary{white-space:nowrap;font-variant-numeric:tabular-nums;}
 .ci-cache-rate{display:inline-flex;align-items:center;gap:5px;white-space:nowrap;color:var(--text-secondary);}
 .ci-cache-rate strong{color:#16a34a;font-weight:400;}
