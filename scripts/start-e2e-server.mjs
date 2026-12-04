@@ -39,6 +39,8 @@ process.once('exit', cleanup);
 
 Object.assign(process.env, {
   HOME: fakeHome,
+  XDG_CONFIG_HOME: join(attachmentRoot, 'config'),
+  AGENTMANAGER_ARCHIVE_KEY_FILE: 'auto',
   PATH: fixtureBin + ':' + (process.env.PATH || ''),
   CODEX_HOME: join(fakeHome, '.codex'),
   PORT: process.env.E2E_API_PORT || '43110',

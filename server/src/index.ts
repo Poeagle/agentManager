@@ -1,3 +1,4 @@
+import { initializeArchiveEncryption } from './services/archive-encryption-migration.js';
 import {registerApiRoutes,registerApiWebsocket} from './routes/index.js';
 import {startAccountUsage,stopAccountUsage} from './services/agents/codex/account-usage.js';
 import {refreshUsageReports,stopUsageReports} from './services/agents/codex/usage-reports.js';
@@ -81,7 +82,11 @@ async function start() {
   // Initialize database, load projects from user config, and clean up orphaned sessions
   let t = Date.now();
   initDb();
+  process.env.AGENTMANAGER_ARCHIVE_KEY_FILE ??= 'auto';
   tlog(`[STARTUP] initDb: ${Date.now() - t}ms`);
+  const archiveStart = Date.now();
+  await initializeArchiveEncryption();
+  tlog(`[STARTUP] archive encryption: ${Date.now() - archiveStart}ms`);
 
   // Override port from settings DB if not set via env var
   if (!process.env.PORT) {

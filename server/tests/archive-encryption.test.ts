@@ -1,0 +1,176 @@
+import { randomBytes } from 'node:crypto';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import Fastify from 'fastify';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { authHook, createUser } from '../src/auth.js';
+import { closeDb, getDb, initDb } from '../src/db/index.js';
+import { agentDocsRoutes } from '../src/routes/agent-docs.js';
+import { agentDocsLaunch } from '../src/services/agent-docs.js';
+import { archiveCipherOverhead, archiveCiphertext } from '../src/services/archive-encryption.js';
+import { initializeArchiveEncryption } from '../src/services/archive-encryption-migration.js';
+import { knowledgeMemoryContext, managedKnowledgeContext, managedPlatformPrefix, saveManagedKnowledgeContext, sessionAgentContext } from '../src/services/agents/session.js';
+import type { AgentSession } from '../src/services/agents/types.js';
+import * as dialogue from '../src/services/conversation-reader.js';
+import { getKnowledge, knowledgeStartupTitles, searchTabKnowledge, writeKnowledge } from '../src/services/shared-knowledge.js';
+import { captureTabConversationMemory, listTabConversationMemory, readTabConversationMemory } from '../src/services/tab-conversation-memory.js';
+import { migrateTabStorage, tabStoragePath } from '../src/services/tab-storage.js';
+import { createTestDatabase } from './helpers/database.js';
+
+const title = '保密标题 历史迁移验收';
+const secret = 'confidential-memory-body-fixture';
+const message = '历史敏感文本：海豚𠮷🐬';
+const scope = { scope: 'project', projectId: 'project' } as const;
+let database: ReturnType<typeof createTestDatabase>;
+let keys: string;
+let owner: string;
+let keyPath: string;
+
+beforeEach(() => {
+  vi.stubEnv('AGENTMANAGER_ARCHIVE_KEY_FILE', '');
+  database = createTestDatabase();
+  keys = mkdtempSync(join(tmpdir(), 'octoally-archive-key-test-'));
+  keyPath = join(keys, 'archive.key');
+  writeFileSync(keyPath, randomBytes(32), { mode: 0o600 });
+  owner = createUser({ username: 'archive-owner', password: 'isolated-password', role: 'admin' }).id;
+  getDb().prepare("INSERT INTO projects(id,name,path,owner_id) VALUES ('project','Project',?,?)").run(join(database.dir, 'repo'), owner);
+});
+
+afterEach(() => {
+  database.cleanup();
+  rmSync(keys, { recursive: true, force: true });
+  vi.unstubAllEnvs();
+});
+
+function tab(agent: 'codex' | 'claude' = 'codex') {
+  const id = agent + '-tab', nativeId = agent + '-native';
+  getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,agent_id,native_session_id,created_by_user_id) VALUES(?,'project','Archive fixture','running','session',?,?,?,?)")
+    .run(id, agent, agent, nativeId, owner);
+  const session = getDb().prepare('SELECT * FROM sessions WHERE id=?').get(id) as AgentSession;
+  return { id, nativeId, session, context: sessionAgentContext(session, { nativeId }) };
+}
+
+function source(texts: string[]) {
+  return { available: true, generation: 'gen', reset: false, has_more: false, statistics: [], metadata: null, cache_drops: [],
+    messages: texts.map((text, index) => ({ role: 'user' as const, id: 'event-' + index, text, timestamp: '2026-12-01T01:00:00.000Z' })) };
+}
+
+async function enableEncryption() {
+  vi.stubEnv('AGENTMANAGER_ARCHIVE_KEY_FILE', keyPath);
+  await initializeArchiveEncryption();
+}
+
+const change = { action: 'write', operation: 'write', kind: 'memory', item_id: 'fixture', base_revision: 0,
+  request_id: 'fixture-write', title, description: 'isolated fixture', keywords: ['海豚'], content: secret, reason: 'fixture', startup: true } as const;
+
+it('migrates existing records, verifies ciphertext and preserves reads after restart', async () => {
+  const codex = tab();
+  const claude = tab('claude');
+  vi.spyOn(dialogue, 'readConversation').mockResolvedValue(source([message, 'later']));
+  expect(await captureTabConversationMemory(codex.context)).toBe('saved');
+  expect(await captureTabConversationMemory(claude.context)).toBe('saved');
+  const archive = tabStoragePath(codex.id);
+  const folder = join(database.dir, 'knowledge', 'projects', 'project');
+  const memory = join(folder, 'memory', 'fixture.md');
+  await writeKnowledge(scope, { ...change, keywords: [...change.keywords] }, { user_id: owner });
+  const prefix = await knowledgeMemoryContext('project');
+  saveManagedKnowledgeContext({ ...claude.context, platformToolInstructions: prefix }, claude.nativeId);
+  expect(readFileSync(memory, 'utf8')).toContain(secret);
+  expect(readFileSync(join(archive, 'conversation.md'), 'utf8')).toContain(message);
+
+  await enableEncryption();
+  expect(existsSync(join(archive, 'conversation.md'))).toBe(false);
+  for (const file of [memory, join(folder, 'index.json'), join(archive, 'conversation.enc'), join(archive, 'index.json')]) {
+    const data = readFileSync(file);
+    expect(archiveCiphertext(data)).toBe(true);
+    for (const text of [title, secret, message]) expect(data.includes(Buffer.from(text))).toBe(false);
+  }
+  for (const file of [database.path, database.path + '-wal'].filter(existsSync)) {
+    expect(readFileSync(file).includes(Buffer.from(title))).toBe(false);
+  }
+
+  closeDb();
+  initDb();
+  await initializeArchiveEncryption();
+  expect(managedPlatformPrefix(claude.id, claude.nativeId, 'latest')).toBe(prefix);
+  expect(managedKnowledgeContext(claude.id, claude.nativeId)?.text).toContain(title);
+  expect((await knowledgeStartupTitles('project')).project).toEqual([title]);
+  expect((await searchTabKnowledge('project', { q: '海豚', limit: 5 })).items).toMatchObject([{ title }]);
+  expect((await getKnowledge(scope, 'memory', 'fixture'))?.content).toBe(secret + '\n');
+  expect((await listTabConversationMemory(codex.id, { q: '海豚𠮷', limit: 10 }))?.messages).toMatchObject([{ text: message }]);
+  expect((await listTabConversationMemory(claude.id, { regex: '海豚.+🐬', limit: 10 }))?.messages).toMatchObject([{ text: message }]);
+
+  await writeKnowledge(scope, { ...change, keywords: ['新关键词'], base_revision: 1, request_id: 'amend', title: '更新后的标题' }, { user_id: owner });
+  expect((await knowledgeStartupTitles('project')).project).toEqual(['更新后的标题']);
+  expect((await searchTabKnowledge('project', { q: '新关键词', limit: 5 })).items).toHaveLength(1);
+  vi.stubEnv('AGENTMANAGER_ARCHIVE_KEY_FILE', '');
+  await expect(initializeArchiveEncryption()).rejects.toThrow('须提供密钥');
+  const wrong = join(keys, 'wrong.key');
+  writeFileSync(wrong, randomBytes(32), { mode: 0o600 });
+  vi.stubEnv('AGENTMANAGER_ARCHIVE_KEY_FILE', wrong);
+  await expect(initializeArchiveEncryption()).rejects.toThrow('校验失败');
+});
+
+it.each(['codex', 'claude'] as const)('keeps %s history authorized, append-only and paged across encrypted blocks', async agent => {
+  await enableEncryption();
+  const { id, session, context } = tab(agent);
+  const long = '中𠮷A'.repeat(13000) + 'find-at-the-end';
+  const reader = vi.spyOn(dialogue, 'readConversation').mockResolvedValue(source([message, long]));
+  expect(await captureTabConversationMemory(context)).toBe('saved');
+  const path = join(tabStoragePath(id), 'conversation.enc');
+  const initialBytes = readFileSync(path);
+  const first = await listTabConversationMemory(id, { limit: 2 });
+  expect(first?.messages[1].text).toBe(long.slice(0, 600));
+  const longId = first!.messages[1].id;
+  expect(await readTabConversationMemory(id, longId, 24000)).toMatchObject({ text: long.slice(24000, 30000), next_offset: 30000 });
+  expect((await listTabConversationMemory(id, { q: 'find-at-the-end', limit: 5 }))?.messages[0].id).toBe(longId);
+  expect((await listTabConversationMemory(id, { regex: 'find-at-the-end$', limit: 5 }))?.messages[0].id).toBe(longId);
+  expect(await listTabConversationMemory(id, { before: longId, limit: 1 })).toMatchObject({ messages: [{ text: message }] });
+
+  reader.mockResolvedValue(source([message, long, 'new-entry']));
+  expect(await captureTabConversationMemory(context)).toBe('saved');
+  const appended = readFileSync(path);
+  expect(appended.subarray(0, initialBytes.length)).toEqual(initialBytes);
+  expect(appended.length - initialBytes.length).toBeLessThan(128);
+  expect(readdirSync(dirname(path)).some(file => file.endsWith('.capture'))).toBe(false);
+
+  const app = Fastify();
+  app.addHook('onRequest', authHook);
+  await app.register(agentDocsRoutes, { prefix: '/api' });
+  try {
+    const token = agentDocsLaunch(session)!.environment.AGENT_MANAGER_COLLABORATION_SESSION;
+    const auth = { authorization: 'Bearer ' + token };
+    const url = '/api/agent-docs/memory';
+    expect((await app.inject({ url })).statusCode).toBe(401);
+    expect((await app.inject({ url: url + '?q=海豚', headers: auth })).json()).toMatchObject({ messages: [{ text: message }] });
+  } finally { await app.close(); }
+
+  const tampered = Buffer.from(appended);
+  tampered[40] ^= 1;
+  writeFileSync(path, tampered);
+  await expect(readTabConversationMemory(id, first!.messages[0].id, 0)).rejects.toThrow('密文校验失败');
+
+  const earlyChunk = Buffer.from(appended);
+  earlyChunk[Buffer.byteLength(message) + 2 * archiveCipherOverhead] ^= 1;
+  writeFileSync(path, earlyChunk);
+  await expect(readTabConversationMemory(id, longId, 0)).rejects.toThrow('密文校验失败');
+  expect(await readTabConversationMemory(id, longId, 24000)).toMatchObject({ text: long.slice(24000, 30000) });
+});
+
+it('copies encrypted archives to a configured tab root and authenticates metadata', async () => {
+  await enableEncryption();
+  const { id, context } = tab();
+  vi.spyOn(dialogue, 'readConversation').mockResolvedValue(source([message]));
+  await captureTabConversationMemory(context);
+  const previous = tabStoragePath(id);
+  vi.stubEnv('AGENTMANAGER_TAB_STORAGE_DIR', join(keys, 'tabs'));
+  expect(await migrateTabStorage()).toMatchObject({ archives: 1, failed: 0 });
+  expect(readFileSync(join(tabStoragePath(id), 'conversation.enc'))).toEqual(readFileSync(join(previous, 'conversation.enc')));
+  expect((await listTabConversationMemory(id, { limit: 1 }))?.messages[0].text).toBe(message);
+  const index = join(tabStoragePath(id), 'index.json');
+  const value = readFileSync(index);
+  value[value.length - 1] ^= 1;
+  writeFileSync(index, value);
+  await expect(listTabConversationMemory(id, { limit: 1 })).rejects.toThrow('密文校验失败');
+});

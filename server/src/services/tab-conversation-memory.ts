@@ -1,7 +1,8 @@
+import { archiveCipherOverhead, archiveCiphertext, archiveEncryptionEnabled, openArchive, sealArchive } from './archive-encryption.js';
 import { constants } from 'node:fs';
-import { lstat, mkdir, open, rename, rm, type FileHandle } from 'node:fs/promises';
+import { lstat, mkdir, open, readdir, rename, rm, type FileHandle } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
-import { join, relative } from 'node:path';
+import { basename, join, relative } from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { StringDecoder } from 'node:string_decoder';
 import { legacyTabStorageRoot, preserveReferencedTabAttachments, tabFileDirectory, tabStoragePath, tabStorageRoot, tabUserFile } from './tab-storage.js';
@@ -17,18 +18,23 @@ import { readConversation } from './conversation-reader.js';
 
 type Kind = 'user' | 'progress' | 'final';
 type Source = { number: number; key: string; generation: string | null; head: string | null };
-type Entry = { id: string; kind: Kind; timestamp: string | null; start: number; bytes: number; files?: string[] };
-type Index = { bytes: number; sources: Source[]; entries: Entry[] };
+type Block = { bytes: number; chars: number };
+type Entry = { id: string; kind: Kind; timestamp: string | null; start: number; bytes: number; files?: string[]; blocks?: Block[] };
+type Index = { encrypted?: true; bytes: number; sources: Source[]; entries: Entry[] };
 type CaptureResult = 'saved' | 'empty' | 'unavailable' | 'unsupported';
 type MemoryQuery = { before?: string; limit: number; q?: string; regex?: string; from?: string; to?: string; from_entry?: number; to_entry?: number };
 type Match = { index: number; text_offset: number; text: string; next_offset: number | null };
 
 export const tabMemoryLimits = { page_size: 20, preview_chars: 600, message_chars: 6000 } as const;
 const scanLimit = 120;
+const archiveBlockBytes = 16 * 1024;
 const maxMessageBytes = 16 * 1024 * 1024;
 const scanBytes = 2 * maxMessageBytes;
 const memoryRoot = tabStorageRoot;
 const writes = new Map<string, Promise<unknown>>();
+const indexCache = new Map<string, { fingerprint: string; data: Index; bytes: number }>();
+const maxIndexCacheBytes = 16 * 1024 * 1024;
+let indexCacheBytes = 0;
 let activeRegexSearches = 0;
 
 export class TabMemoryRegexError extends Error {}
@@ -72,18 +78,42 @@ async function syncDirectory(path: string): Promise<void> {
   try { await dir.sync(); } finally { await dir.close(); }
 }
 
-async function readIndex(path: string): Promise<Index> {
+async function readIndex(path: string, storageRoot = memoryRoot(), migrating = false): Promise<Index> {
   const empty = { bytes: 0, sources: [], entries: [] };
-  if (!await ensureDirectory(memoryRoot()) || !await ensureDirectory(path)) return empty;
+  if (!await ensureDirectory(storageRoot) || !await ensureDirectory(path)) return empty;
   const file = await openRegular(join(path, 'index.json')).catch(error => {
     if (missing(error)) return undefined;
     throw error;
   });
   if (!file) return empty;
   try {
-    const index: Index = JSON.parse(await file.readFile('utf8'));
+    const stat = await file.stat();
+    const fingerprint = [stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs].join(':');
+    const cached = indexCache.get(path);
+    if (cached) {
+      indexCache.delete(path);
+      if (cached.fingerprint === fingerprint && archiveEncryptionEnabled()) {
+        indexCache.set(path, cached);
+        return cached.data;
+      }
+      indexCacheBytes -= cached.bytes;
+    }
+    const data = await file.readFile();
+    const encrypted = archiveCiphertext(data);
+    if (!encrypted && archiveEncryptionEnabled() && !migrating) throw Error('标签页归档索引尚未完成加密迁移');
+    const index: Index = JSON.parse((encrypted ? openArchive(data, archiveIdentity(path, 'index')) : data).toString('utf8'));
+    if (encrypted !== (index.encrypted === true)) throw Error('标签页归档索引格式不一致');
     if (!Number.isSafeInteger(index.bytes) || index.bytes < 0 || !Array.isArray(index.sources) || !Array.isArray(index.entries)) {
       throw Error('标签页归档索引无效');
+    }
+    if (encrypted && stat.size <= maxIndexCacheBytes && !migrating) {
+      indexCache.set(path, { fingerprint, data: index, bytes: stat.size });
+      indexCacheBytes += stat.size;
+      while (indexCacheBytes > maxIndexCacheBytes || indexCache.size > 32) {
+        const oldest = indexCache.keys().next().value!;
+        indexCacheBytes -= indexCache.get(oldest)!.bytes;
+        indexCache.delete(oldest);
+      }
     }
     return index;
   } finally {
@@ -96,7 +126,8 @@ async function saveIndex(path: string, index: Index) {
   const file = await open(temporary, 'wx', 0o600);
   try {
     try {
-      await file.writeFile(JSON.stringify(index) + '\n', 'utf8');
+      const data = Buffer.from(JSON.stringify(index) + '\n');
+      await file.writeFile(index.encrypted ? sealArchive(data, archiveIdentity(path, 'index')) : data);
       await file.sync();
     } finally {
       await file.close();
@@ -129,6 +160,133 @@ async function readAt(file: FileHandle, position: number, bytes: number): Promis
   return data;
 }
 
+function archiveIdentity(path: string, kind: string, id = '', chunk = 0) {
+  return JSON.stringify(['tab-archive', basename(path), kind, id, chunk]);
+}
+
+function dialogueFile(path: string, index: Index) {
+  return join(path, index.encrypted ? 'conversation.enc' : 'conversation.md');
+}
+
+async function writeEncryptedEntry(file: FileHandle, path: string, kind: string, entry: Entry, body: Buffer, verify = false) {
+  let position = entry.start;
+  const blocks: Block[] | undefined = body.length > archiveBlockBytes ? [] : undefined;
+  for (let offset = 0, chunk = 0; offset < body.length; chunk++) {
+    let end = Math.min(offset + archiveBlockBytes, body.length);
+    // Keep a UTF-8 code point inside one block so the index can locate UTF-16 offsets.
+    while (end < body.length && (body[end] & 0xc0) === 0x80) end--;
+    const plain = body.subarray(offset, end);
+    const identity = archiveIdentity(path, kind, entry.id, chunk);
+    const ciphertext = sealArchive(plain, identity);
+    await writeAt(file, ciphertext, position);
+    if (verify && !openArchive(await readAt(file, position, ciphertext.length), identity).equals(plain)) {
+      throw Error('标签页归档迁移校验失败');
+    }
+    if (blocks) blocks.push({ bytes: plain.length, chars: plain.toString('utf8').length });
+    position += ciphertext.length;
+    offset = end;
+  }
+  if (blocks) entry.blocks = blocks;
+  return position;
+}
+
+async function readEncryptedEntry(file: FileHandle, path: string, kind: string, entry: Entry, bytes = entry.bytes) {
+  const blocks: Buffer[] = [];
+  let position = entry.start;
+  let consumed = 0;
+  for (let chunk = 0; consumed < bytes; chunk++) {
+    const length = (entry.blocks?.[chunk].bytes ?? entry.bytes) + archiveCipherOverhead;
+    const ciphertext = await readAt(file, position, length);
+    const data = openArchive(ciphertext, archiveIdentity(path, kind, entry.id, chunk));
+    blocks.push(data);
+    consumed += data.length;
+    position += length;
+  }
+  return Buffer.concat(blocks, bytes);
+}
+
+async function encryptedDialoguePage(file: FileHandle, path: string, entry: Entry, offset: number) {
+  if (!entry.blocks) {
+    const text = (await readEncryptedEntry(file, path, 'body', entry)).toString('utf8');
+    return excerpt(text, offset, tabMemoryLimits.message_chars);
+  }
+  let text = '';
+  let position = entry.start;
+  let chars = 0;
+  let start = offset;
+  for (const [chunk, block] of entry.blocks.entries()) {
+    const length = block.bytes + archiveCipherOverhead;
+    if (chars + block.chars > offset) {
+      if (!text) start = offset - chars;
+      const bytes = await readAt(file, position, length);
+      text += openArchive(bytes, archiveIdentity(path, 'body', entry.id, chunk)).toString('utf8');
+      if (text.length > start + tabMemoryLimits.message_chars) break;
+    }
+    chars += block.chars;
+    position += length;
+  }
+  const result = excerpt(text, start, tabMemoryLimits.message_chars);
+  return { text: result.text, next_offset: result.next_offset === null ? null : result.next_offset + offset - start };
+}
+
+async function migrateDialogue(path: string, index: Index) {
+  const oldPath = dialogueFile(path, index);
+  const temporary = join(path, '.' + randomUUID() + '.sealing');
+  const source = await openRegular(oldPath);
+  let bytes = 0;
+  try {
+    const target = await open(temporary, 'wx+', 0o600);
+    try {
+      for (const entry of index.entries) {
+        const data = await readAt(source, entry.start, entry.bytes);
+        entry.start = bytes;
+        bytes = await writeEncryptedEntry(target, path, 'body', entry, data, true);
+      }
+      await target.sync();
+    } finally { await target.close(); }
+    index.encrypted = true;
+    index.bytes = bytes;
+    await rename(temporary, dialogueFile(path, index));
+    await syncDirectory(path);
+    await saveIndex(path, index);
+    await rm(oldPath);
+    await syncDirectory(path);
+  } finally {
+    await source.close();
+    await rm(temporary, { force: true });
+  }
+}
+
+export async function migrateTabArchiveEncryption() {
+  const roots = new Set([memoryRoot(), canonicalStoragePath(legacyTabStorageRoot())]);
+  for (const root of roots) {
+    if (!await ensureDirectory(root)) continue;
+    const tabs = await readdir(root, { withFileTypes: true });
+    for (const tab of tabs) {
+      if (!tab.isDirectory() || !/^[\w-]{1,100}$/.test(tab.name)) continue;
+      const path = join(root, tab.name);
+      const files = await readdir(path, { withFileTypes: true });
+      if (files.some(file => file.name === 'conversation.md')) {
+        const index = await readIndex(path, root, true);
+        if (!index.entries.length && !index.encrypted) throw Error('旧标签页归档缺少消息索引');
+        if (index.encrypted) {
+          // The encrypted index is published before retiring the old source.
+          const body = await openRegular(dialogueFile(path, index));
+          try {
+            if ((await body.stat()).size < index.bytes) throw Error('标签页归档正文不完整');
+            for (const entry of index.entries) await readEncryptedEntry(body, path, 'body', entry);
+          } finally { await body.close(); }
+          await rm(join(path, 'conversation.md'));
+          await syncDirectory(path);
+        } else await migrateDialogue(path, index);
+      }
+      for (const file of files) {
+        if (file.isFile() && /^\.[a-f0-9-]{36}\.(?:capture|sealing|migration|tmp)$/.test(file.name)) await rm(join(path, file.name));
+      }
+    }
+  }
+}
+
 function sourceKey(context: AgentContext, nativeId = context.nativeId, environment = context.session.agent_environment_id) {
   const { session } = context;
   return JSON.stringify([session.agent_id || session.cli_type, environment || 'native', nativeId]);
@@ -148,7 +306,7 @@ function publicText(message: AgentMessage): { kind: Kind; text: string } | undef
 }
 
 async function appendDialogue(path: string, index: Index, source: Source, spool: FileHandle, pending: Entry[], existing: Set<string>) {
-  const file = await openRegular(join(path, 'conversation.md'), constants.O_RDWR | constants.O_CREAT);
+  const file = await openRegular(dialogueFile(path, index), constants.O_RDWR | constants.O_CREAT);
   let position = index.bytes;
   const append = async (data: Buffer) => {
     await writeAt(file, data, position);
@@ -159,6 +317,17 @@ async function appendDialogue(path: string, index: Index, source: Source, spool:
     if (stat.size < position) throw Error('标签页归档正文不完整');
     // A restart between the append and index commit can leave an unindexed tail.
     if (stat.size > position) await file.truncate(position);
+    if (index.encrypted) {
+      for (const entry of pending.reverse()) {
+        const data = await readEncryptedEntry(spool, path, 'spool', entry);
+        const archived = { ...entry, start: position };
+        position = await writeEncryptedEntry(file, path, 'body', archived, data);
+        index.entries.push(archived);
+      }
+      await file.sync();
+      index.bytes = position;
+      return;
+    }
     if (!position) await append(Buffer.from('# 标签页对话归档\n\n'));
     if (!existing.size) await append(Buffer.from(`## 会话阶段 ${source.number}\n\n`));
     for (const entry of pending.reverse()) {
@@ -187,7 +356,11 @@ export function captureTabConversationMemory(context: AgentContext, current: () 
 
 async function captureDialogue(context: AgentContext, path: string, current: () => boolean, includeGeneratedImages: boolean): Promise<CaptureResult> {
   const { session, nativeId, projectPath } = context;
-  const index = await readIndex(path);
+  const index = structuredClone(await readIndex(path));
+  if (archiveEncryptionEnabled() && !index.encrypted) {
+    if (index.entries.length) throw Error('标签页归档需要完成加密迁移');
+    index.encrypted = true;
+  }
   const key = sourceKey(context);
   const prior = index.sources.find(entry => entry.key === key);
   const source: Source = prior ?? { number: (index.sources.at(-1)?.number ?? 0) + 1, key, generation: null, head: null };
@@ -234,15 +407,19 @@ async function captureDialogue(context: AgentContext, path: string, current: () 
         }
         const body = Buffer.from(content.text, 'utf8');
         if (body.length > maxMessageBytes) throw Error('单条消息超出归档可读范围，已保留原会话。');
-        await writeAt(spool, body, spoolBytes);
         const time = message.timestamp ? Date.parse(message.timestamp) : NaN;
         const files = (message.attachments ?? []).flatMap(item => {
           const file = tabUserFile(item.path);
           return file && file.id === session.id ? [relative(path, file.path)] : [];
         });
-        pending.push({ id, kind: content.kind, timestamp: Number.isFinite(time) ? new Date(time).toISOString() : null,
-          start: spoolBytes, bytes: body.length, ...(files.length ? { files } : {}) });
-        spoolBytes += body.length;
+        const entry = { id, kind: content.kind, timestamp: Number.isFinite(time) ? new Date(time).toISOString() : null,
+          start: spoolBytes, bytes: body.length, ...(files.length ? { files } : {}) };
+        pending.push(entry);
+        if (index.encrypted) spoolBytes = await writeEncryptedEntry(spool, path, 'spool', entry, body);
+        else {
+          await writeAt(spool, body, spoolBytes);
+          spoolBytes += body.length;
+        }
         seen.add(id);
       }
       if (!page.has_more || (!includeGeneratedImages && source.head && generation === source.generation && page.messages.some(message => message.id === source.head))) break;
@@ -314,7 +491,7 @@ export async function transferTabConversationMemory(context: AgentContext, nativ
   if (!context.session.id || context.session.mode !== 'session') return;
   const path = tabPath(context.session.id);
   await writeArchive(path, async () => {
-    const index = await readIndex(path);
+    const index = structuredClone(await readIndex(path));
     const source = index.sources.find(entry => entry.key === sourceKey(context));
     if (!source) return;
     source.key = sourceKey(context, nativeId, environment);
@@ -328,6 +505,11 @@ export async function removeTabConversationMemory(tabId: string) {
   const path = tabPath(tabId);
   await writeArchive(path, async () => {
     await preserveReferencedTabAttachments(tabId);
+    const cached = indexCache.get(path);
+    if (cached) {
+      indexCache.delete(path);
+      indexCacheBytes -= cached.bytes;
+    }
     if (await ensureDirectory(memoryRoot())) await rm(path, { recursive: true, force: true });
     const legacy = canonicalStoragePath(legacyTabStorageRoot());
     if (legacy !== memoryRoot() && await ensureDirectory(legacy)) await rm(join(legacy,tabId), { recursive: true, force: true });
@@ -346,50 +528,48 @@ function excerpt(text: string, offset: number, length: number) {
   return { text: text.slice(offset, end), next_offset: end < text.length ? end : null };
 }
 
-async function regexMatches(file: string, pattern: string, ranges: Entry[], limit: number): Promise<{ matches: Match[]; scanned: number }> {
+async function regexMatches(
+  read: (entry: Entry) => Promise<Buffer>, pattern: string, ranges: Entry[], limit: number,
+): Promise<{ matches: Match[]; scanned: number }> {
   if (activeRegexSearches >= 2) throw new TabMemoryRegexError('已有正则查询在执行，请稍后重试');
   activeRegexSearches++;
   let worker: Worker | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let stopped = false;
+  let scanned = 0;
+  const matches: Match[] = [];
   try {
-    // Run user-supplied patterns off the request thread so pathological
-    // backtracking can be interrupted without blocking the API.
     worker = new Worker(`
       const { workerData, parentPort } = require('node:worker_threads');
-      const { openSync, readSync, closeSync, constants } = require('node:fs');
-      const data = workerData;
-      const re = new RegExp(data.pattern, 'iu');
-      const file = openSync(data.file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-      const matches = [];
-      let scanned = 0;
-      try {
-        for (const [index, range] of data.ranges.entries()) {
-          const bytes = Buffer.alloc(range.bytes);
-          let offset = 0;
-          while (offset < bytes.length) {
-            const n = readSync(file, bytes, offset, bytes.length - offset, range.start + offset);
-            if (!n) throw Error('Archive text is incomplete');
-            offset += n;
-          }
-          scanned++;
-          const text = bytes.toString('utf8');
-          const hit = re.exec(text);
-          if (!hit) continue;
-          const start = Math.max(0, hit.index - 100);
-          let end = start + data.preview;
-          if (end < text.length && /[\\uD800-\\uDBFF]/.test(text[end - 1])) end--;
-          matches.push({ index, text_offset: start, text: text.slice(start, end), next_offset: end < text.length ? end : null });
-          if (matches.length >= data.limit) break;
-        }
-        parentPort.postMessage({ matches, scanned });
-      } finally { closeSync(file); }
-    `, { eval: true, workerData: { file, pattern, ranges, limit, preview: tabMemoryLimits.preview_chars } });
+      const re = new RegExp(workerData, 'iu');
+      parentPort.on('message', text => {
+        const hit = re.exec(text);
+        if (!hit) return parentPort.postMessage(null);
+        const start = Math.max(0, hit.index - 100);
+        let end = start + ${tabMemoryLimits.preview_chars};
+        if (end < text.length && /[\\uD800-\\uDBFF]/.test(text[end - 1])) end--;
+        parentPort.postMessage({ text_offset: start, text: text.slice(start, end), next_offset: end < text.length ? end : null });
+      });
+    `, { eval: true, workerData: pattern });
     return await new Promise((resolve, reject) => {
+      const next = async () => {
+        if (scanned === ranges.length || matches.length === limit) return resolve({ matches, scanned });
+        try {
+          const data = await read(ranges[scanned]);
+          if (!stopped) worker!.postMessage(data.toString('utf8'));
+        } catch (error) { reject(error); }
+      };
       timer = setTimeout(() => reject(new TabMemoryRegexError('正则搜索超时，请缩小时间或条数范围')), 1500);
-      worker!.once('message', resolve);
+      worker!.on('message', (hit: Omit<Match, 'index'> | null) => {
+        if (hit) matches.push({ ...hit, index: scanned });
+        scanned++;
+        void next();
+      });
       worker!.once('error', reject);
+      void next();
     });
   } finally {
+    stopped = true;
     clearTimeout(timer);
     await worker?.terminate();
     activeRegexSearches--;
@@ -402,7 +582,8 @@ export async function listTabConversationMemory(tabId: string, query: MemoryQuer
     catch { throw new TabMemoryRegexError('无效的正则表达式'); }
   }
   const path = tabPath(tabId);
-  const { entries } = await readIndex(path);
+  const archive = await readIndex(path);
+  const { entries } = archive;
   const before = query.before === undefined ? entries.length : entries.findIndex(entry => entry.id === query.before);
   if (before < 0) return null;
   const from = query.from ? Date.parse(query.from) : undefined;
@@ -428,19 +609,20 @@ export async function listTabConversationMemory(tabId: string, query: MemoryQuer
   }
   const ranges = relevant;
   if (!ranges.length) return { messages: [], next_before: null };
-  const fileName = join(path, 'conversation.md');
   const matches: Match[] = [];
   let scanned = 0;
-  if (query.regex) {
-    const found = await regexMatches(fileName, query.regex, ranges.map(range => range.entry), query.limit);
-    matches.push(...found.matches);
-    scanned = found.scanned;
-  } else {
-    const file = await openRegular(fileName);
-    try {
+  const file = await openRegular(dialogueFile(path, archive));
+  const read = (entry: Entry, bytes = entry.bytes) => archive.encrypted
+    ? readEncryptedEntry(file, path, 'body', entry, bytes) : readAt(file, entry.start, bytes);
+  try {
+    if (query.regex) {
+      const found = await regexMatches(read, query.regex, ranges.map(range => range.entry), query.limit);
+      matches.push(...found.matches);
+      scanned = found.scanned;
+    } else {
       for (const [index, { entry }] of ranges.entries()) {
         const bytes = term ? entry.bytes : Math.min(entry.bytes, 4 * (tabMemoryLimits.preview_chars + 1));
-        const data = await readAt(file, entry.start, bytes);
+        const data = await read(entry, bytes);
         const text = bytes === entry.bytes ? data.toString('utf8') : new StringDecoder('utf8').write(data);
         scanned++;
         const match = term ? text.toLowerCase().indexOf(term) : 0;
@@ -449,10 +631,8 @@ export async function listTabConversationMemory(tabId: string, query: MemoryQuer
         matches.push({ index, text_offset: offset, ...excerpt(text, offset, tabMemoryLimits.preview_chars) });
         if (matches.length >= query.limit) break;
       }
-    } finally {
-      await file.close();
     }
-  }
+  } finally { await file.close(); }
   return {
     messages: matches.map(({ index, ...preview }) => ({ ...entryInfo(ranges[index].entry, ranges[index].number), ...preview })).reverse(),
     next_before: hasOlder || scanned < ranges.length ? ranges[scanned - 1].entry.id : null,
@@ -461,14 +641,16 @@ export async function listTabConversationMemory(tabId: string, query: MemoryQuer
 
 export async function readTabConversationMemory(tabId: string, id: string, offset: number) {
   const path = tabPath(tabId);
-  const { entries } = await readIndex(path);
+  const archive = await readIndex(path);
+  const { entries } = archive;
   const index = entries.findIndex(entry => entry.id === id);
   if (index < 0) return null;
   const entry = entries[index];
-  const file = await openRegular(join(path, 'conversation.md'));
+  const file = await openRegular(dialogueFile(path, archive));
   try {
-    const text = (await readAt(file, entry.start, entry.bytes)).toString('utf8');
-    return { message: entryInfo(entry, index + 1), offset, ...excerpt(text, offset, tabMemoryLimits.message_chars) };
+    const page = archive.encrypted ? await encryptedDialoguePage(file, path, entry, offset)
+      : excerpt((await readAt(file, entry.start, entry.bytes)).toString('utf8'), offset, tabMemoryLimits.message_chars);
+    return { message: entryInfo(entry, index + 1), offset, ...page };
   } finally {
     await file.close();
   }

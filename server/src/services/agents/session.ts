@@ -1,3 +1,4 @@
+import { readArchiveSnapshot, snapshotIdentity, writeArchiveSnapshot } from '../archive-encryption.js';
 import { channelConversationForSession, channelManagerPrompt, privateKnowledgeAllowedForTab } from '../platform-ai/channel-tabs.js';
 import { tabArtifactDirectory } from '../tab-storage.js';
 import { getDb } from '../../db/index.js';
@@ -63,7 +64,8 @@ export function saveManagedKnowledgeContext(context: AgentContext, nativeId: str
       INSERT INTO managed_knowledge_context (session_id, native_id, notice, platform_prefix) VALUES (?, ?, ?, ?)
       ON CONFLICT (session_id) DO UPDATE SET native_id = excluded.native_id, notice = excluded.notice,
         platform_prefix = excluded.platform_prefix
-    `).run(session.id, nativeId, notice, prefix);
+    `).run(session.id, nativeId, writeArchiveSnapshot(notice, snapshotIdentity(session.id, nativeId, 'notice')),
+      prefix === undefined ? null : writeArchiveSnapshot(prefix, snapshotIdentity(session.id, nativeId, 'prefix')));
 }
 
 /** Legacy bindings already have the last public launch catalog. Preserve it when sealing their prefix. */
@@ -72,16 +74,16 @@ export function managedPlatformPrefix(sessionId: string | undefined, nativeId: s
     const row = getDb().prepare('SELECT notice, platform_prefix FROM managed_knowledge_context WHERE session_id = ? AND native_id = ?')
       .get(sessionId, nativeId) as { notice: string; platform_prefix: string | null } | undefined;
     if (!row) return current;
-    if (row.platform_prefix !== null) return row.platform_prefix;
+    if (row.platform_prefix !== null) return readArchiveSnapshot(row.platform_prefix, snapshotIdentity(sessionId, nativeId, 'prefix'));
     const identity = sessionContextParts(current).find(part => part.context.kind === 'tab_identity')?.text;
-    return [identity, row.notice].filter(Boolean).join('\n\n');
+    return [identity, readArchiveSnapshot(row.notice, snapshotIdentity(sessionId, nativeId, 'notice'))].filter(Boolean).join('\n\n');
 }
 
 export function managedKnowledgeContext(sessionId: string, nativeId: string | null) {
     if (!nativeId) return;
     const row = getDb().prepare('SELECT notice FROM managed_knowledge_context WHERE session_id = ? AND native_id = ?')
       .get(sessionId, nativeId) as { notice: string } | undefined;
-    if (row) return { id: `shared-knowledge:${nativeId}`, role: 'user' as const, text: row.notice, timestamp: null };
+    if (row) return { id: `shared-knowledge:${nativeId}`, role: 'user' as const, text: readArchiveSnapshot(row.notice, snapshotIdentity(sessionId, nativeId, 'notice')), timestamp: null };
 }
 
 function channelRoleContext(session: AgentSession) {

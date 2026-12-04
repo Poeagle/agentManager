@@ -1,7 +1,8 @@
+import { archiveCiphertext, archiveEncryptionEnabled, openArchive, sealArchive } from './archive-encryption.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { cp, lstat, mkdir, open, rename, rm } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
+import { cp, lstat, mkdir, open, readdir, rename, rm } from 'node:fs/promises';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import { diffArrays, diffChars, diffLines } from 'diff';
 import { getDb } from '../db/index.js';
 import { config } from '../config.js';
@@ -131,21 +132,53 @@ async function scopeDirectory(scope: KnowledgeScope, create = false) {
   return true;
 }
 
+const catalogCache = new Map<string, { fingerprint: string; data: Catalog; bytes: number }>();
+let catalogCacheBytes = 0;
+const maxCatalogCacheBytes = 8 * 1024 * 1024;
+
+function knowledgeIdentity(path: string) {
+  return JSON.stringify(['knowledge', relative(root(), path)]);
+}
+
+function protectedKnowledgeFile(path: string) {
+  const name = basename(path);
+  return name === 'index.json' || name === '.pending-write.json'
+    || name === 'MEMORY.md' || (basename(dirname(path)) === 'memory' && name.endsWith('.md'));
+}
+
+async function openKnowledgeFile(path: string) {
+  return open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+}
+
+function decodeKnowledge(path: string, bytes: Buffer) {
+  if (archiveCiphertext(bytes)) return openArchive(bytes, knowledgeIdentity(path));
+  if (archiveEncryptionEnabled() && protectedKnowledgeFile(path)) throw Error('共享知识文件尚未完成加密迁移');
+  return bytes;
+}
+
 async function readText(path: string) {
-  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  const file = await openKnowledgeFile(path);
   try {
     if (!(await file.stat()).isFile()) throw Error('共享知识文件无效');
-    return await file.readFile('utf8');
+    return decodeKnowledge(path, await file.readFile()).toString('utf8');
   } finally { await file.close(); }
 }
 
-async function atomicWrite(path: string, text: string) {
+async function atomicWrite(path: string, text: string, verify = false) {
   const parent = dirname(path);
   const temporary = join(parent, '.' + randomUUID() + '.tmp');
+  const original = Buffer.from(text);
+  const data = archiveEncryptionEnabled() && protectedKnowledgeFile(path) ? sealArchive(original, knowledgeIdentity(path)) : original;
   try {
     const file = await open(temporary, 'wx', 0o600);
-    try { await file.writeFile(text, 'utf8'); await file.sync(); }
+    try { await file.writeFile(data); await file.sync(); }
     finally { await file.close(); }
+    if (verify) {
+      const copy = await openKnowledgeFile(temporary);
+      try {
+        if (!decodeKnowledge(path, await copy.readFile()).equals(original)) throw Error('共享知识迁移校验失败');
+      } finally { await copy.close(); }
+    }
     await rename(temporary, path);
     await syncDirectory(parent);
   } finally { await rm(temporary, { force: true }); }
@@ -154,6 +187,82 @@ async function atomicWrite(path: string, text: string) {
 async function readJson<T>(path: string): Promise<T | undefined> {
   try { return JSON.parse(await readText(path)) as T; }
   catch (error) { if (!missing(error)) throw error; }
+}
+
+async function readCatalog(path: string): Promise<Catalog | undefined> {
+  if (!archiveEncryptionEnabled()) return readJson<Catalog>(path);
+  const file = await openKnowledgeFile(path).catch(error => { if (!missing(error)) throw error; });
+  if (!file) return;
+  try {
+    const stat = await file.stat();
+    if (!stat.isFile()) throw Error('共享知识索引无效');
+    const fingerprint = [stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs].join(':');
+    const cached = catalogCache.get(path);
+    if (cached) {
+      catalogCache.delete(path);
+      if (cached.fingerprint === fingerprint) {
+        catalogCache.set(path, cached);
+        return cached.data;
+      }
+      catalogCacheBytes -= cached.bytes;
+    }
+    const data: Catalog = JSON.parse(decodeKnowledge(path, await file.readFile()).toString('utf8'));
+    if (data.layout !== undefined && stat.size <= maxCatalogCacheBytes) {
+      catalogCache.set(path, { fingerprint, data, bytes: stat.size });
+      catalogCacheBytes += stat.size;
+      while (catalogCacheBytes > maxCatalogCacheBytes || catalogCache.size > 128) {
+        const oldest = catalogCache.keys().next().value!;
+        catalogCacheBytes -= catalogCache.get(oldest)!.bytes;
+        catalogCache.delete(oldest);
+      }
+    }
+    return data;
+  } finally { await file.close(); }
+}
+
+async function encryptKnowledgeFile(path: string) {
+  const file = await openKnowledgeFile(path);
+  let bytes: Buffer;
+  try {
+    if (!(await file.stat()).isFile()) throw Error('共享知识文件无效');
+    bytes = await file.readFile();
+  } finally { await file.close(); }
+  if (archiveCiphertext(bytes)) openArchive(bytes, knowledgeIdentity(path));
+  else await atomicWrite(path, bytes.toString('utf8'), true);
+}
+
+export async function migrateKnowledgeEncryption() {
+  async function entries(path: string) {
+    if (!await directory(path)) return [];
+    return readdir(path, { withFileTypes: true });
+  }
+  async function migrateTree(path: string, mode: 'scope' | 'memory' | 'legacy') {
+    for (const entry of await entries(path)) {
+      const child = join(path, entry.name);
+      if (entry.isDirectory()) {
+        if (mode === 'memory' || (mode === 'legacy' && entry.name === 'memory') ||
+            (mode === 'scope' && ['memory', '.legacy'].includes(entry.name))) {
+          await migrateTree(child, entry.name === '.legacy' && mode === 'scope' ? 'legacy' : 'memory');
+        }
+      } else if (entry.isFile()) {
+        if (protectedKnowledgeFile(child)) await encryptKnowledgeFile(child);
+        else if (/^\.[a-f0-9-]{36}\.tmp$/.test(entry.name)) await rm(child);
+      }
+    }
+  }
+  if (!await directory(root())) return;
+  const scopes = [join(root(), 'platform')];
+  for (const entry of await entries(join(root(), 'projects'))) {
+    if (entry.isDirectory() && safeName.test(entry.name)) scopes.push(join(root(), 'projects', entry.name));
+  }
+  for (const scope of scopes) {
+    await migrateTree(scope, 'scope');
+    for (const entry of await entries(scope)) {
+      if (entry.isDirectory() && safeName.test(entry.name) && !['memory', 'skills'].includes(entry.name.toLowerCase())) {
+        await migrateTree(join(scope, entry.name), 'scope');
+      }
+    }
+  }
 }
 
 function bodyDirectory(kind: KnowledgeKind) { return kind === 'skill' ? 'skills' : 'memory'; }
@@ -246,7 +355,7 @@ async function withCatalog<T>(scope: KnowledgeScope, action: (data: Catalog) => 
     const pendingPath = join(path, '.pending-write.json');
     const pending = await readJson<PendingWrite>(pendingPath);
     if (pending) await finishWrite(scope, pendingPath, pending);
-    const data = await readJson<Catalog>(join(path, 'index.json')) ?? { layout: 2, items: [] };
+    const data = await readCatalog(join(path, 'index.json')) ?? { layout: 2, items: [] };
     if (data.layout === undefined) await migrateCatalog(scope, data);
     return action(data);
   });
@@ -255,7 +364,8 @@ async function withCatalog<T>(scope: KnowledgeScope, action: (data: Catalog) => 
 }
 
 async function mutate<T>(scope: KnowledgeScope, action: (data: Catalog, stage: (body: CurrentBody) => void) => Promise<T>) {
-  return withCatalog(scope, async data => {
+  return withCatalog(scope, async current => {
+    const data = structuredClone(current);
     let body: CurrentBody | undefined;
     const result = await action(data, value => { body = value; });
     await scopeDirectory(scope, true);

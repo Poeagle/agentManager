@@ -134,7 +134,12 @@ export async function migrateTabStorage() {
       try {
         if (await stat(index).then(() => true, error => { if (error.code !== 'ENOENT') throw error; return false; })) continue;
         tabFileDirectory(directory.name, 'artifacts', true);
-        await copyOnce(join(legacy, directory.name, 'conversation.md'), join(tabStoragePath(directory.name), 'conversation.md'));
+        const source = join(legacy, directory.name);
+        const cipher = await lstat(join(source, 'conversation.enc')).catch(error => {
+          if (error.code !== 'ENOENT') throw error;
+        });
+        const body = cipher ? 'conversation.enc' : 'conversation.md';
+        await copyOnce(join(source, body), join(tabStoragePath(directory.name), body));
         await copyOnce(join(legacy, directory.name, 'index.json'), index);
         report.archives++;
       } catch { report.failed++; }
