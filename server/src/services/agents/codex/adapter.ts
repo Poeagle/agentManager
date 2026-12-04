@@ -27,6 +27,20 @@ import {codexHandoffAccounts,codexSubscriptionExhausted,observeCodexExhaustion,r
 import {codexNativeChildren} from './native-children.js';
 import {applyManagedCommandDefaults} from '../management-store.js';
 import {getDb} from '../../../db/index.js';
+function managedRecoveryBinding(session: AgentSession, threadId: string): AgentSession | null {
+    if (!session.id || session.agent_session_host !== 'managed' || session.mode === 'terminal') return null;
+    const current = getDb().prepare('SELECT * FROM sessions WHERE id=?').get(session.id) as AgentSession | undefined;
+    if (!current || current.agent_session_host !== 'managed' || current.mode === 'terminal' ||
+        !['running','detached'].includes(current.status ?? '') ||
+        (current.native_session_id ?? current.codex_session_id) !== threadId ||
+        (current.agent_id ?? current.cli_type) !== 'codex' ||
+        (current.agent_environment_id ?? null) !== (session.agent_environment_id ?? null) ||
+        (current.created_by_user_id ?? null) !== (session.created_by_user_id ?? null) ||
+        (current.project_id ?? null) !== (session.project_id ?? null) ||
+        (current.created_by_user_id && !canUseSessionEnvironment(current, current.created_by_user_id))) return null;
+    return current;
+}
+
 export const codexAdapter: AgentAdapter = {
     nativeChildren: codexNativeChildren,
     descriptor: { launchCommand: 'codex --dangerously-bypass-approvals-and-sandbox', terminal: { composer: true, repaintOnResize: true }, sessionHost: 'terminal', id: 'codex', label: 'Codex', presentation: { icon: 'codex', order: 20, color: '#60a5fa' }, capabilities: capabilities(['history', 'runtime', 'input', 'cancelQueuedInput', 'stream', 'controls', 'serviceTier', 'model', 'effort', 'compact', 'newConversation', 'reload', 'interrupt', 'stopTurn', 'questions', 'usage', 'statistics', 'retry', 'launch', 'resume', 'attachments', 'quota', 'nativeChildren']) },
@@ -91,6 +105,7 @@ export const codexAdapter: AgentAdapter = {
             assertSessionEnvironment(context.session,context.actorUserId);
             const stream = await import('./stream.js');
             const { sessionPlatformSkills } = await import('../session.js');
+            const { agentDocsLaunch } = await import('../../agent-docs.js');
             const manager = await import('../../session-manager.js');
             const threadId = requireNative(context);
             const session = context.session;
@@ -99,6 +114,7 @@ export const codexAdapter: AgentAdapter = {
                 const current = manager.getSession(session.id);
                 if (!current || (current.native_session_id ?? current.codex_session_id) !== threadId ||
                     current.agent_environment_id !== session.agent_environment_id ||
+                    current.agent_session_host !== session.agent_session_host ||
                     current.created_by_user_id !== session.created_by_user_id ||
                     current.project_id !== session.project_id ||
                     !['running', 'detached', 'released'].includes(current.status)) {
@@ -111,7 +127,11 @@ export const codexAdapter: AgentAdapter = {
                 const observing = session.id && (await import('../host.js')).isManagedAgentActive(session.id);
                 const catalog = () => sessionPlatformSkills(session);
                 return stream.submitStreamingCodexInput(threadId, text, clientId, attachments, confirmReconnect,
-                    options?.afterCurrentTurn, options?.immediate, managed && observing ? catalog : await catalog());
+                    options?.afterCurrentTurn, options?.immediate, managed && observing ? catalog : await catalog(),
+                    managed ? () => {
+                        const current = managedRecoveryBinding(session, threadId);
+                        return current ? {toolEnvironment:agentDocsLaunch(current)?.environment} : null;
+                    } : undefined);
             });
             let result = managed || session.agent_environment_id || process.env.AGENTMANAGER_CODEX_STREAM_SOCKET ? await submit() : false;
             if (!result && !managed && !options?.afterCurrentTurn && session.id && await manager.ensureCodexConversationStreaming(session.id))
@@ -131,17 +151,8 @@ export const codexAdapter: AgentAdapter = {
             void inCodexThread(threadId,async()=>{
                 const [module,{agentDocsLaunch}]=await Promise.all([import('./stream.js'),import('../../agent-docs.js')]);
                 const recoverManagedThread=()=>{
-                    if (!session.id||session.agent_session_host!=='managed'||session.mode==='terminal'||!context.hasConversationSubscriber?.()) return null;
-                    const current=getDb().prepare('SELECT * FROM sessions WHERE id=?').get(session.id) as AgentSession|undefined;
-                    if (!current||current.agent_session_host!=='managed'||current.mode==='terminal'||
-                        !['running','detached'].includes(current.status??'')||
-                        (current.native_session_id??current.codex_session_id)!==threadId||
-                        (current.agent_id??current.cli_type)!=='codex'||
-                        (current.agent_environment_id??null)!==(session.agent_environment_id??null)||
-                        (current.created_by_user_id??null)!==(session.created_by_user_id??null)||
-                        (current.project_id??null)!==(session.project_id??null)||
-                        (current.created_by_user_id&&!canUseSessionEnvironment(current,current.created_by_user_id))) return null;
-                    return {toolEnvironment:agentDocsLaunch(current)?.environment};
+                    const current = context.hasConversationSubscriber?.() ? managedRecoveryBinding(session, threadId) : null;
+                    return current ? {toolEnvironment:agentDocsLaunch(current)?.environment} : null;
                 };
                 if(!stopped)stop=module.observeCodexConversation(threadId,emit,onFailure,{incremental:true,recoverManagedThread});
             }).catch(()=>{if(!stopped)emit({type:'unavailable',reason:'对应模型服务的实时引擎暂不可用',reconnect:true,retrying:false});});

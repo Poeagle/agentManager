@@ -9,6 +9,8 @@ import type {AgentStreamFrame} from '../src/services/agents/events.js';
 import {createTestDatabase} from './helpers/database.js';
 import {getDb} from '../src/db/index.js';
 import {createUser} from '../src/auth.js';
+import {runInCodexEngine} from '../src/services/agents/codex/engine-context.js';
+import {submitStreamingCodexInput} from '../src/services/agents/codex/stream.js';
 
 let server:Server,wss:WebSocketServer,peer:WebSocket,dir:string;
 let stops:Array<()=>void>,frames:AgentStreamFrame[],requests:Array<{method:string;params:any}>;
@@ -17,6 +19,7 @@ let holdItems:boolean,releaseItems:(()=>void)|undefined,pageItems:any[],nativeAc
 let holdQueue:boolean,releaseQueue:(()=>void)|undefined;
 let queueItems:any[];
 let loaded:boolean;
+let restoredId:string,threadProvider:string|undefined;
 const native='019ff001-3030-7303-8303-303030303030';
 beforeEach(async()=>{
  dir=mkdtempSync(join(tmpdir(),'stream-recovery-'));vi.stubEnv('AGENTMANAGER_CODEX_STREAM_SOCKET',join(dir,'sock'));
@@ -24,7 +27,7 @@ beforeEach(async()=>{
  holdItems=false;releaseItems=undefined;pageItems=[{type:'agentMessage',id:'recent',phase:'commentary',text:'recent progress',completedAtMs:Date.now()}];nativeActive=true;
  holdQueue=false;releaseQueue=undefined;
  queueItems=[];
- loaded=true;
+ loaded=true;restoredId=native;threadProvider=undefined;
  server=createServer();wss=new WebSocketServer({server});
  wss.on('connection',socket=>{peer=socket;socket.on('message',bytes=>{
   const {id,method,params}=JSON.parse(bytes.toString());if(!id||!method)return;requests.push({method,params});
@@ -32,7 +35,7 @@ beforeEach(async()=>{
   let result:any={};
   if(method==='thread/read'||method==='thread/resume'){
    if(method==='thread/resume')loaded=true;
-   result={thread:{id:native,model:'existing-model',reasoningEffort:'high',serviceTier:'fast',status:{type:loaded?(nativeActive?'active':'idle'):'notLoaded'}}};
+   result={thread:{id:method==='thread/resume'?restoredId:native,modelProvider:threadProvider,model:'existing-model',reasoningEffort:'high',serviceTier:'fast',status:{type:loaded?(nativeActive?'active':'idle'):'notLoaded'}}};
   }
   if(method==='thread/queue/list'){const offset=Number(params.cursor||0),limit=params.limit??100;result={data:queueItems.slice(offset,offset+limit),nextCursor:offset+limit<queueItems.length?String(offset+limit):null};if(holdQueue){releaseQueue=()=>socket.send(JSON.stringify({id,result}));return;}}
   if(method==='thread/turns/list')result={data:[{id:'turn',status:nativeActive?'inProgress':'completed',itemsView:paginated?'summary':params.itemsView,items:oversized&&params.itemsView!=='notLoaded'?[{id:'large-tool',type:'commandExecution',aggregatedOutput:'x'.repeat(2*1024*1024+4096)}]:[]}]};
@@ -85,6 +88,26 @@ describe('native stream recovery and incremental transport',()=>{
    database.cleanup();
   }
  },5000);
+ it.each(['different provider','different restored thread','binding changed during resume'])('leaves a cold input unsent when recovery proves a %s', async scenario => {
+  loaded = false;
+  if (scenario === 'different provider') threadProvider = 'other-provider';
+  if (scenario === 'different restored thread') restoredId = 'different-thread';
+  const confirm = () => {
+   if (scenario === 'binding changed during resume' && loaded)
+    throw Object.assign(new Error('binding changed'), {submission:'rejected'});
+  };
+  const submit = () => runInCodexEngine({socket:join(dir,'sock'),provider:'original-provider'}, () =>
+   submitStreamingCodexInput(native, '只提交一次的报告', 'cold-report', [], confirm, true, false, undefined, () => ({})));
+  if (scenario === 'different provider') {
+   await expect(submit()).resolves.toBe(false);
+   expect(requests.some(({method}) => method === 'thread/resume')).toBe(false);
+  } else {
+   await expect(submit()).rejects.toMatchObject({submission:'rejected'});
+   expect(requests.filter(({method}) => method === 'thread/resume')).toHaveLength(1);
+  }
+  expect(requests.map(({method}) => method)).not.toContain('thread/queue/add');
+  expect(requests.map(({method}) => method)).not.toContain('turn/start');
+ });
  it('does not claim an unloaded thread from a terminal session',async()=>{
   loaded=false;observe();
   await vi.waitFor(()=>expect(frames).toContainEqual(expect.objectContaining({type:'unavailable',retrying:true})));

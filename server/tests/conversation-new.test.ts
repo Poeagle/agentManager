@@ -712,7 +712,7 @@ it('resumes the latest quota failure on a backup showing zero quota after native
   expect(existsSync(rollout(native))).toBe(true);
   expect(prepare).toHaveBeenCalledOnce();
   expect(prepare.mock.calls[0][0].platformSkillInstructions).toContain('<octoally_platform_skills>');
-  expect(submitStreamingCodexInput).toHaveBeenCalledExactlyOnceWith(defaultFresh,expect.any(String),job.client_id,undefined,expect.any(Function),undefined,true,expect.any(Function));
+  expect(submitStreamingCodexInput).toHaveBeenCalledExactlyOnceWith(defaultFresh,expect.any(String),job.client_id,undefined,expect.any(Function),undefined,true,expect.any(Function),expect.any(Function));
   expect(parseBriefContext(vi.mocked(submitStreamingCodexInput).mock.calls[0][1])).toMatchObject({
     context:{turns:[{input:'执行已排队的检查'}]},input:expect.stringContaining('避免重复执行'),
   });

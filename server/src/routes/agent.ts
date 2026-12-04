@@ -130,7 +130,7 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'3.115.0',
+    version:'3.116.0',
     updatedAt:'2026-12-04',
     scope: 'Supported external automation API for authentication, project discovery and management, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted AgentManager projects, sessions, scheduled tasks, and configured prompt enhancement. This response is the single source of truth used by the dashboard guide and its copyable prompt.',
@@ -462,7 +462,7 @@ export function getAgentApiContract() {
         request: {
           input: {type:'string',required:true,description:'Text, at most 64 KiB; may be empty when attachments are present.'},
           after_current_turn: {type:'boolean',required:false,description:'Use true with conversation source to dispatch through the native queue without falling back to terminal text. A busy target without queue capacity rejects the input.'},
-          source: {type:'string',required:false,description:'Use conversation to submit directly to the bound native engine. Required for managed sessions. Codex may reconnect once before dispatch. A lost receipt after dispatch remains unknown without automatic replay.'},
+          source: {type:'string',required:false,description:'Use conversation to submit directly to the bound native engine. Required for managed sessions. Before dispatch, a managed Codex input can restore its unloaded native thread on the bound engine, including for queued input. Codex may reconnect once before dispatch. A lost receipt after dispatch remains unknown without automatic replay.'},
           client_id: {type:'string',required:false,description:'Client correlation ID for matching the native user-message echo. IDs already reserved by platform submissions are rejected with 409.'},
           expected_environment_id:{type:'string',required:false,description:'Expected Agent environment ID; defaults on existing sessions are native. A changed environment is rejected with 409 submission=rejected.'},
           expected_native_id:{type:'string',required:false,description:'Opaque native conversation ID expected by the caller, including after input-check. A changed or missing binding is rejected before input submission with 409 submission=rejected.'},

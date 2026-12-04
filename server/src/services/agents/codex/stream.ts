@@ -50,6 +50,30 @@ function socketFailure(cause: NodeJS.ErrnoException, message: string): Error {
   return interruptedSocketCodes.has(cause.code ?? '') ? new CodexConnectionLost(message) : new Error(message);
 }
 type CodexRequest = (method:string,params:unknown)=>Promise<any>;
+type ManagedThreadRecovery = () => {toolEnvironment?: Record<string,string>} | null;
+type RecoverableThread = {id?:string;modelProvider?:string;model?:string;serviceTier?:string;reasoningEffort?:string};
+
+function matchesManagedThread(threadId: string, thread?: RecoverableThread) {
+  const {provider} = currentCodexEngine();
+  return thread?.id === threadId && (!provider || !thread.modelProvider || provider === thread.modelProvider);
+}
+
+async function recoverManagedCodexThread(request: CodexRequest, threadId: string, thread: RecoverableThread,
+  toolEnvironment?: Record<string,string>) {
+  const restored = await request('thread/resume', {
+    threadId, excludeTurns:true,
+    ...(typeof thread.model === 'string' ? {model:thread.model} : {}),
+    ...(typeof thread.serviceTier === 'string' ? {serviceTier:thread.serviceTier} : {}),
+    config: {
+      ...(typeof thread.reasoningEffort === 'string' ? {model_reasoning_effort:thread.reasoningEffort} : {}),
+      ...codexPlatformToolConfig(toolEnvironment),
+    },
+  });
+  if (!matchesManagedThread(threadId, restored.thread) || !restored.thread.status?.type || restored.thread.status.type === 'notLoaded')
+    throw new AgentSubmissionError('原生 Codex 会话未能恢复，消息尚未提交', 'rejected');
+  return restored;
+}
+
 type ReasoningParts={summary:string[];content:string[]};
 type StreamItem={message:ConversationMessage;phase:string|null;reasoning?:ReasoningParts};
 
@@ -244,7 +268,7 @@ export async function stopStreamingCodexTurn(threadId:string,turnId:string):Prom
  * menus, focus, and transport suspension. Embedded CLIs retain their PTY path. */
 type SubmissionResult=boolean|'queued';
 const acceptedInputs=new Map<string,{promise:Promise<SubmissionResult>;fingerprint:string}>();
-export function submitStreamingCodexInput(threadId:string,text:string,clientId?:string,attachments:ConversationAttachment[] = [], confirmReconnect?: () => void, afterCurrentTurn = false, immediate = false, skillInstructions?: string | (() => Promise<string | undefined>)):Promise<SubmissionResult> {
+export function submitStreamingCodexInput(threadId:string,text:string,clientId?:string,attachments:ConversationAttachment[] = [], confirmReconnect?: () => void, afterCurrentTurn = false, immediate = false, skillInstructions?: string | (() => Promise<string | undefined>), recoverManagedThread?: ManagedThreadRecovery):Promise<SubmissionResult> {
   const identity=clientId||randomUUID(),key=JSON.stringify([currentCodexEngine().socket,threadId,identity]),fingerprint=JSON.stringify([text,attachments,afterCurrentTurn,immediate]);
   const existing=acceptedInputs.get(key);if(existing)return existing.fingerprint===fingerprint?existing.promise:Promise.reject(new CodexRpcError('Client input identity has different contents'));
   let dispatched=false;
@@ -256,8 +280,16 @@ export function submitStreamingCodexInput(threadId:string,text:string,clientId?:
     };
     const live=liveCodexInput(threadId);
     if(live?.clients.has(identity))return true;
-    const current=live?.turnId?{thread:{status:{type:'active'}}}:await request('thread/read',{threadId});
-    if(current.thread?.status?.type==='notLoaded'){confirmTarget?.();return false;}
+    let current = live?.turnId ? {thread:{status:{type:'active'}}} : await request('thread/read',{threadId});
+    if (current.thread?.status?.type === 'notLoaded') {
+      confirmTarget ??= confirmReconnect;
+      confirmTarget?.();
+      const recovery = matchesManagedThread(threadId, current.thread) && recoverManagedThread?.();
+      if (!recovery) return false;
+      current = await recoverManagedCodexThread(request, threadId, current.thread, recovery.toolEnvironment);
+      confirmTarget?.();
+      rememberCodexSettings(threadId, current);
+    }
     const key = platformSkillContextKey(threadId);
     await platformContextUpdates.get(key)?.catch(() => {});
     const catalog = typeof skillInstructions === 'function'
@@ -340,7 +372,7 @@ export function submitStreamingCodexInput(threadId:string,text:string,clientId?:
 /** Observe one bound Codex thread and optionally recover its managed runtime. */
 export function observeCodexConversation(threadId:string,emit:(frame:ConversationStreamFrame)=>void,onFailure?:(turnId:string,error:unknown,willRetry:boolean)=>void,options:{
   incremental?:boolean;
-  recoverManagedThread?:()=>{toolEnvironment?:Record<string,string>}|null;
+  recoverManagedThread?: ManagedThreadRecovery;
 }={}) {
   const path=currentCodexEngine().socket
     || join(process.env.CODEX_HOME||join(homedir(),'.codex'),'app-server-control','app-server-control.sock');
@@ -517,21 +549,11 @@ export function observeCodexConversation(threadId:string,emit:(frame:Conversatio
       // A terminal thread may be owned by a different daemon. Only a managed
       // binding with an active conversation subscriber can be loaded here.
       if(unloaded&&!recovery){unavailable(false,true);retry=setTimeout(()=>void attach(),2000);return;}
-      const provider=currentCodexEngine().provider;
-      if(recovery&&provider&&thread.modelProvider&&thread.modelProvider!==provider){unavailable();return;}
-      const settings=await request('thread/resume',{
-        threadId,excludeTurns:true,
-        ...recovery?{
-          ...(typeof thread.model==='string'?{model:thread.model}:{}),
-          ...(typeof thread.serviceTier==='string'?{serviceTier:thread.serviceTier}:{}),
-          config:{
-            ...(typeof thread.reasoningEffort==='string'?{model_reasoning_effort:thread.reasoningEffort}:{}),
-            ...codexPlatformToolConfig(recovery.toolEnvironment),
-          },
-        }:{},
-      });
+      if (recovery && !matchesManagedThread(threadId, thread)) { unavailable(); return; }
+      const settings = recovery
+        ? await recoverManagedCodexThread(request, threadId, thread, recovery.toolEnvironment)
+        : await request('thread/resume', {threadId,excludeTurns:true});
       if(closed) return;
-      if(recovery&&(settings.thread?.id!==threadId||settings.thread.status?.type==='notLoaded'))throw Error('原生会话尚未恢复');
       rememberCodexSettings(threadId,settings);
       void readQueue();
       const baselineRevision=revision;

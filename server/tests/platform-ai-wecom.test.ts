@@ -1,3 +1,4 @@
+import { createServer } from 'node:http';
 import * as channelSession from '../src/services/platform-ai/channel-session.js';
 import { once } from 'events';
 import {readFileSync,writeFileSync,mkdirSync} from 'fs';
@@ -325,6 +326,76 @@ describe('project notification classification through the native adapter and WeC
     expect(frames.filter(frame=>frame.cmd==='aibot_send_msg')).toHaveLength(2);
     expect(getDb().prepare('SELECT count(*) n FROM platform_ai_outbox').get()).toEqual({n:2});
   });
+});
+
+it('delivers a report when its managed WeCom conversation is unloaded and has no viewer', async () => {
+  vi.mocked(channelSession.readOrQueueChannelReport).mockRestore();
+  const channel = bot(); bind(channel.id); manager.start(); await connected(channel.id);
+  const { conversation_id: conversationId } = receiveMessage({ userId: member, channelId: channel.id,
+    externalUserId: 'wx-member', chatId: 'wx-member', messageId: 'report-setup', content: 'fixture' });
+  getDb().prepare("UPDATE platform_ai_messages SET status='done'").run();
+  const conversation = getConversation(conversationId)!;
+  const session = await channelSession.ensureChannelSession(conversation, member, false);
+  const nativeId = '019ff001-3030-7303-8303-303030303030';
+  getDb().prepare("UPDATE sessions SET native_session_id=?,status='running' WHERE id=?").run(nativeId, session.id);
+  getDb().prepare("INSERT INTO projects(id,name,path,owner_id) VALUES('cold-report','通知项目',?,?)").run(databaseDir, member);
+  getDb().prepare(`INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id)
+    VALUES('source-report','cold-report','验收','completed','session','codex',?)`).run(member);
+  const task = trackTask(getConversation(conversationId)!, 'source-report', '验收', 0, 'source-turn');
+  getDb().prepare("UPDATE platform_ai_tasks SET status='reported_complete' WHERE id=?").run(task.id);
+  enqueueNotice(conversationId, `task:${task.id}:done`, '原始验收结果');
+
+  const socketPath = join(databaseDir, 'report.sock');
+  vi.stubEnv('AGENTMANAGER_CODEX_STREAM_SOCKET', socketPath);
+  const engine = createServer();
+  const protocol = new WebSocketServer({ server: engine });
+  const requests: Array<{method: string; params: any}> = [];
+  const history: AgentMessage[] = [];
+  let loaded = false;
+  let queued: {id: string; clientUserMessageId: string; input: Array<{text: string}>} | undefined;
+  protocol.on('connection', socket => socket.on('message', raw => {
+    const { id, method, params } = JSON.parse(raw.toString());
+    if (!id) return;
+    requests.push({method, params});
+    let result: unknown = {};
+    if (method === 'thread/read' || method === 'thread/resume') {
+      if (method === 'thread/resume') loaded = true;
+      result = {thread: {id: nativeId, status: {type: loaded ? 'idle' : 'notLoaded'}, model: 'fixture-model', reasoningEffort: 'high', serviceTier: 'fast'}};
+    }
+    if (method === 'thread/queue/list') result = {data: queued ? [queued] : []};
+    if (method === 'thread/queue/add') {
+      queued = {id: 'queued-report', clientUserMessageId: params.clientUserMessageId, input: params.input};
+      result = {queuedSubmission: queued};
+    }
+    if (method === 'thread/queue/start' && queued) {
+      history.push({id:'report-input',role:'user',text:queued.input[0].text,client_id:queued.clientUserMessageId,turn_id:'report-turn',timestamp:null},
+        {id:'report-reply',role:'assistant',phase:'final',text:JSON.stringify({action:'send',content:'已完成原会话验收。'}),turn_id:'report-turn',timestamp:null});
+      queued = undefined;
+      result = {turn:{id:'report-turn'}};
+    }
+    socket.send(JSON.stringify({id, result}));
+  }));
+  await new Promise<void>(resolve => engine.listen(socketPath, resolve));
+  const read = conversationReader.readConversation;
+  vi.spyOn(conversationReader,'readConversation').mockImplementation(async (context, query) => context.id === session.id
+    ? {messages:history,metadata:null,cache_drops:[],statistics:[],reset:false,generation:'test',available:true,has_more:false}
+    : read(context, query));
+  try {
+    for (let tick = 0; tick < 5; tick++) { worker.tick(); await worker.drain(); }
+    const report = getDb().prepare("SELECT id,status,error FROM platform_ai_messages WHERE external_id LIKE 'report:%'").get() as {id:string;status:string;error:null|string};
+    expect(report).toMatchObject({status:'done',error:null});
+    expect(requests.filter(call => call.method === 'thread/resume')).toEqual([expect.objectContaining({params:expect.objectContaining({threadId:nativeId,excludeTurns:true,model:'fixture-model',serviceTier:'fast'})})]);
+    expect(requests.filter(call => call.method === 'thread/queue/add')).toEqual([expect.objectContaining({params:expect.objectContaining({threadId:nativeId,clientUserMessageId:report.id})})]);
+    expect(requests.map(call => call.method)).not.toContain('thread/start');
+    expect(requests.map(call => call.method)).not.toContain('turn/start');
+    expect(getDb().prepare('SELECT status,error FROM platform_ai_outbox').all()).toEqual([{status:'sent',error:null}]);
+    expect(frames.filter(frame => frame.cmd === 'aibot_send_msg')).toEqual([expect.objectContaining({body:expect.objectContaining({markdown:{content:expect.stringContaining('已完成原会话验收。')}})})]);
+  } finally {
+    for (const peer of protocol.clients) peer.terminate();
+    await new Promise<void>(resolve => protocol.close(() => resolve()));
+    await new Promise<void>(resolve => engine.close(() => resolve()));
+    vi.unstubAllEnvs();
+  }
 });
 
 function channelNativeFixture(answer: (sessionId:string,text:string,clientId:string,files:ConversationAttachment[]) => string | Promise<string>) {
