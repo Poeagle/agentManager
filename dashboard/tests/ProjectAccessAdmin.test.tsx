@@ -13,7 +13,7 @@ const clients = [{ id: 'claude', label: 'Claude' }, { id: 'codex', label: 'Codex
 let grants: ProjectUserAccess[];
 beforeEach(() => {
   vi.clearAllMocks(); grants = [];
-  vi.mocked(api.projects.list).mockResolvedValue({ projects: [{ id: 'project-1', name: 'Project', path: '/workspace', description: null, session_prompt: null, openclaw_prompt: null, color: '', created_at: '' }] });
+  vi.mocked(api.projects.list).mockResolvedValue({ projects: [{ id: 'project-1', name: 'Project', path: '/workspace', description: null, color: '', created_at: '' }] });
   vi.mocked(api.users.list).mockResolvedValue({ users: [{ id: 'member-1', username: 'member', display_name: 'Member', role: 'member' }] });
   vi.mocked(api.projects.access).mockImplementation(async () => ({ access: grants, clients, users:[{id:'member-1',username:'member',display_name:'Member',role:'member'}] }));
   vi.mocked(api.projects.setAccess).mockImplementation(async (_projectId, userId, access: ProjectToolPermissions) => {

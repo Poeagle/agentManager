@@ -5,7 +5,6 @@ import {afterEach,beforeEach,describe,expect,it} from 'vitest';
 import {authHook,createUser,createSession} from '../src/auth.js';
 import {getDb} from '../src/db/index.js';
 import {fileRoutes} from '../src/routes/files.js';
-import {saveSharedResources} from '../src/services/shared-resources/store.js';
 import {createTestDatabase} from './helpers/database.js';
 let app:FastifyInstance,cleanup:()=>void,root:string,outside:string,cookie:string,owner:string,memberCookie:string;
 beforeEach(async()=>{
@@ -33,7 +32,7 @@ describe('preview path metadata',()=>{
   expect((await request('/files/stat',path)).json()).toEqual({path,type:'file'});
   expect((await request('/files/read',path)).json().content).toBe('print(42)');
   expect((await request('/files/stat',path,memberCookie)).statusCode).toBe(403);expect((await request('/files/stat',path,'')).statusCode).toBe(401);
-  const secret=join(outside,'.env');writeFileSync(secret,'secret');saveSharedResources(owner,{directory:outside,scope_path:outside,env_file:secret,instructions:'',enabled:true,revision:0});expect((await request('/files/stat',secret)).statusCode).toBe(403);
+  const secret=join(outside,'.env');writeFileSync(secret,'secret');getDb().prepare('INSERT INTO user_shared_resources (user_id,directory,scope_path,env_file) VALUES (?,?,?,?)').run(owner,outside,outside,secret);expect((await request('/files/stat',secret)).statusCode).toBe(403);
  });
  it('accepts an authorized project path through a filesystem alias without widening scoped reads',async()=>{
   const file=join(root,'inside.py'),alias=join(outside,'project-alias');writeFileSync(file,'ok');symlinkSync(root,alias);
@@ -43,7 +42,7 @@ describe('preview path metadata',()=>{
   expect((await get(target,auth)).statusCode).toBe(403);
  });
  it('protects credential paths from metadata access',async()=>{
-  const path=join(root,'.env');writeFileSync(path,'PRIVATE_SECRET=must-not-leak');saveSharedResources(owner,{directory:root,scope_path:root,env_file:path,instructions:'instructions',enabled:true,revision:0});const response=await get(path);expect(response.statusCode).toBe(403);expect(response.body).not.toContain('must-not-leak');
+  const path=join(root,'.env');writeFileSync(path,'PRIVATE_SECRET=must-not-leak');getDb().prepare('INSERT INTO user_shared_resources (user_id,directory,scope_path,env_file) VALUES (?,?,?,?)').run(owner,root,root,path);const response=await get(path);expect(response.statusCode).toBe(403);expect(response.body).not.toContain('must-not-leak');
  });
  it('requires project access and authentication',async()=>{expect((await get(root,memberCookie)).statusCode).toBe(403);expect((await get(root,'')).statusCode).toBe(401);});
  it('reports missing paths',async()=>{expect((await get(join(root,'gone'))).statusCode).toBe(404);expect((await get('')).statusCode).toBe(400);});

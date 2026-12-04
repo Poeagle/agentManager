@@ -20,7 +20,7 @@ vi.mock('../src/lib/api', async (original) => {
 const project = (id: string, name: string, cli: string[], terminal = true): Project => ({
   id, name, path: `/workspace/${name}`, description: null, owner_id: 'admin',
   owner: { id: 'admin', username: 'admin', display_name: '管理员' },
-  session_prompt: 'Follow project rules', openclaw_prompt: null, color: '', created_at: '2026-10-13T08:00:00Z',
+  color: '', created_at: '2026-10-13T08:00:00Z',
   tool_access: { can_session: cli.length > 0, can_terminal: terminal, session_clients: cli },
 });
 const projects = [project('p1', 'Zulu', ['claude', 'codex']), project('p2', 'Alpha', ['codex']), project('p3', 'Denied', [], false)];
@@ -163,6 +163,18 @@ describe('project table interactions', () => {
     await user.click(within(table).getByRole('button', { name: '项目排序' }));
     expect(within(table).getAllByRole('row')[1]).toHaveTextContent('Alpha');
     expect(screen.queryByLabelText('拖动 Zulu 排序')).not.toBeInTheDocument();
+  });
+
+  it('keeps native project rule files available without the retired prompt fields', async () => {
+    const user = userEvent.setup();
+    await mount();
+    await user.click(screen.getByRole('button', { name: 'Zulu 的更多操作' }));
+    await user.click(screen.getByRole('menuitem', { name: '编辑项目' }));
+    const dialog = screen.getByRole('dialog', { name: /Edit Project|编辑项目/i });
+    expect(within(dialog).getByText(/AGENTS\.md/)).toBeVisible();
+    expect(within(dialog).getByText(/CLAUDE\.md/)).toBeVisible();
+    expect(within(dialog).queryByText('Session Prompt', { exact: true })).not.toBeInTheDocument();
+    expect(within(dialog).queryByText('OpenClaw Session Prompt', { exact: true })).not.toBeInTheDocument();
   });
 
   it('shows only authorized modes, waits for confirmation, creates the selected session, and opens its actual ID', async () => {

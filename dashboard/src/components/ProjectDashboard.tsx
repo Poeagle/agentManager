@@ -86,8 +86,6 @@ function ProjectForm({
   const [path, setPath] = useState(project?.path || '');
   const [description, setDescription] = useState(project?.description || '');
   const [projectColor, setProjectColor] = useState(project?.color || '');
-  const [sessionPrompt, setSessionPrompt] = useState(project?.session_prompt || '');
-  const [openclawPrompt, setOpenclawPrompt] = useState(project?.openclaw_prompt || '');
   const [claudeMd, setClaudeMd] = useState('');
   const [agentsMd, setAgentsMd] = useState('');
   const [settingsJson, setSettingsJson] = useState('');
@@ -181,10 +179,6 @@ function ProjectForm({
       const fields: Parameters<typeof api.projects.update>[1] = {};
       if (name !== project!.name) fields.name = name;
       if (description !== (project!.description || '')) fields.description = description;
-      if (sessionPrompt !== (project!.session_prompt || ''))
-        fields.session_prompt = sessionPrompt || null;
-      if (openclawPrompt !== (project!.openclaw_prompt || ''))
-        fields.openclaw_prompt = openclawPrompt || null;
       // Always send color to ensure save works even if only color changed
       fields.color = projectColor || '';
       return api.projects.update(project!.id, fields);
@@ -563,34 +557,10 @@ function ProjectForm({
                 )}
             </div>
 
-            {/* ===== Edit mode: Prompts + Files section ===== */}
+            {/* ===== Edit mode: Agent files ===== */}
             {mode === 'edit' && (
               <div className="flex flex-col gap-4 pt-2" style={{ borderTop: '1px solid var(--border)' }}>
-                {/* Row 1: Session prompts — 2 columns */}
-                <div className="grid grid-cols-2 gap-4">
-                  <div className="flex flex-col">
-                    <label className="block text-xs font-medium mb-1" style={{ color: 'var(--text-secondary)' }}>Session Prompt</label>
-                    <textarea
-                      value={sessionPrompt}
-                      onChange={(e) => setSessionPrompt(e.target.value)}
-                      placeholder="System instructions prepended to every task for this project..."
-                      className={`${inputClass} resize-y flex-1`}
-                      style={{ ...inputStyle, minHeight: '80px' }}
-                    />
-                  </div>
-                  <div className="flex flex-col">
-                    <label className="block text-xs font-medium mb-1" style={{ color: 'var(--text-secondary)' }}>OpenClaw Session Prompt</label>
-                    <textarea
-                      value={openclawPrompt}
-                      onChange={(e) => setOpenclawPrompt(e.target.value)}
-                      placeholder="Additional instructions included when running via OpenClaw..."
-                      className={`${inputClass} resize-y flex-1`}
-                      style={{ ...inputStyle, minHeight: '80px' }}
-                    />
-                  </div>
-                </div>
-
-                {/* Row 2: CLAUDE.md + AGENTS.md — side by side */}
+                {/* CLAUDE.md and AGENTS.md */}
                 <div className="grid grid-cols-2 gap-4">
                   {/* CLAUDE.md */}
                   <div className="flex flex-col">
@@ -703,7 +673,7 @@ function ProjectForm({
                   </div>
                 </div>
 
-                {/* Row 3: .claude/settings.json — full width */}
+                {/* .claude/settings.json */}
                 <div className="flex flex-col">
                   <label className="block text-xs font-medium mb-1" style={{ color: 'var(--text-secondary)' }}>
                     .claude/settings.json

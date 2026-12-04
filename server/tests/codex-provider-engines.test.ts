@@ -44,7 +44,7 @@ it('keeps conversation model choices and validation within its current engine',a
 });
 it('scopes mixed catalogs to explicitly declared providers and creates/resumes a new provider thread on its engine',async()=>{
  const models=await readCodexModels();expect(models.map(m=>[m.provider,m.model])).toEqual([['provider-a','a-model'],['provider-b','b-model']]);
- await prepareFreshCodexConversation(native,'/work',undefined,{provider:'provider-b',model:'b-model',effort:'high'});
+ await prepareFreshCodexConversation(native,'/work',{provider:'provider-b',model:'b-model',effort:'high'});
  expect(calls.filter(c=>c.method==='thread/start')).toMatchObject([{provider:'provider-b',params:{model:'b-model',modelProvider:'provider-b'}}]);
  expect(calls.find(c=>c.method==='thread/start')?.connection).not.toBe(calls.find(c=>c.provider==='provider-a'&&c.method==='thread/read')?.connection);
  expect(calls.filter(c=>c.method==='thread/inject_items')).toMatchObject([{provider:'provider-b'}]);
@@ -54,7 +54,7 @@ it('scopes mixed catalogs to explicitly declared providers and creates/resumes a
  expect(()=>engineForProvider('not-configured')).toThrow('尚未接入');
 });
 it('reuses the initialized connection when a fresh thread uses the same engine',async()=>{
- await inCodexThread(native,()=>prepareFreshCodexConversation(native,'/work',undefined,{provider:'provider-a',model:'a-model',effort:'high'}));
+ await inCodexThread(native,()=>prepareFreshCodexConversation(native,'/work',{provider:'provider-a',model:'a-model',effort:'high'}));
  const source=calls.filter(c=>c.provider==='provider-a'&&c.method==='thread/read').at(-1),created=calls.find(c=>c.method==='thread/start');
  expect(source).toBeDefined();expect(created?.connection).toBe(source?.connection);
  expect(calls.filter(c=>c.method==='thread/inject_items')).toMatchObject([{provider:'provider-a'}]);expect(calls.some(c=>c.method==='turn/start')).toBe(false);
@@ -64,7 +64,7 @@ it('recovers a cold thread route from native metadata and uses it for live strea
  const context=agentContext({cli_type:'codex',codex_session_id:cold},{projectPath:dir,sharedAccess:true});
  const stop=codexAdapter.stream.observe(context,()=>{});
  try {await vi.waitFor(()=>expect(calls.some(c=>c.provider==='provider-b'&&c.method==='thread/read')).toBe(true));expect(calls.filter(c=>c.method==='thread/read').every(c=>c.provider==='provider-b')).toBe(true);}finally{stop();}
- const plan=await codexAdapter.launch.prepare(context,'do not replay',undefined,true);expect(plan).toEqual({nativeId:cold,sessionHost:'managed'});expect(ensureCodexTerminalBridge).not.toHaveBeenCalled();expect(calls.filter(c=>c.method==='thread/read').every(c=>c.provider==='provider-b')).toBe(true);expect(calls.some(c=>c.method==='turn/start')).toBe(false);
+ const plan=await codexAdapter.launch.prepare(context,'do not replay',true);expect(plan).toEqual({nativeId:cold,sessionHost:'managed'});expect(ensureCodexTerminalBridge).not.toHaveBeenCalled();expect(calls.filter(c=>c.method==='thread/read').every(c=>c.provider==='provider-b')).toBe(true);expect(calls.some(c=>c.method==='turn/start')).toBe(false);
 });
 it('blocks an unavailable persisted model and resumes an unloaded session with an explicit correction before updating settings',async()=>{
  model='removed-model';loaded=false;
@@ -74,8 +74,8 @@ it('blocks an unavailable persisted model and resumes an unloaded session with a
  const methods=calls.map(c=>c.method);expect(methods.indexOf('thread/resume')).toBeLessThan(methods.indexOf('thread/settings/update'));expect(methods).not.toContain('turn/start');
 });
 it('reports an active writer without interrupting it or switching the resume to another Engine',async()=>{
- const id='019ff001-1515-7515-8515-151515151515';writerLocked=true;const context=agentContext({cli_type:'codex',codex_session_id:id},{projectPath:dir,sharedAccess:true});
- await expect(codexAdapter.launch.prepare(context,'','fixture instructions',true)).rejects.toThrow('原生会话已被其他 Codex 进程占用');
+ const id='019ff001-1515-7515-8515-151515151515';writerLocked=true;const context=agentContext({cli_type:'codex',codex_session_id:id},{projectPath:dir,sharedAccess:true,platformSkillInstructions:'Review the platform catalog.'});
+ await expect(codexAdapter.launch.prepare(context,'',true)).rejects.toThrow('原生会话已被其他 Codex 进程占用');
  expect(calls.filter(call=>call.method==='thread/resume')).toMatchObject([{provider:'provider-a'}]);expect(calls.some(call=>['turn/start','turn/interrupt','thread/inject_items'].includes(call.method))).toBe(false);
 });
 it('rejects invalid creation config before creating a thread or submitting input',async()=>{
@@ -88,7 +88,7 @@ it('does not dereference a missing engine configuration',async()=>{
 });
 it('opens a fresh conversation on its current engine when config omits the provider',async()=>{
  vi.stubEnv('AGENTMANAGER_CODEX_PROVIDER_ENGINES','');omitProvider=true;
- await prepareFreshCodexConversation(native,'/work',undefined,{model:'a-model',effort:'high'});
+ await prepareFreshCodexConversation(native,'/work',{model:'a-model',effort:'high'});
  expect(calls.filter(c=>c.method==='thread/start')).toMatchObject([{provider:'provider-a',params:{modelProvider:'provider-a',model:'a-model'}}]);
  expect(calls.some(c=>c.method==='turn/start')).toBe(false);
 });

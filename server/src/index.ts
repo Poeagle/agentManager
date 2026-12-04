@@ -26,6 +26,7 @@ import {initProjects} from './routes/projects.js';
 import {installPlatformApiRegistry} from './services/platform-ai/api-registry.js';
 import {startScheduledTaskScheduler,stopScheduledTaskScheduler} from './services/scheduled-task-runner.js';
 import {initializePlatformSkills} from './services/platform-skills.js';
+import {migrateLegacyPromptSettings} from './services/legacy-prompt-migration.js';
 import {memorySessionReaper} from './services/memory-session-reaper.js';
 import {serverResourceSampler} from './services/server-resources.js';
 import {backfillTabConversationMemory} from './services/tab-conversation-memory.js';
@@ -95,6 +96,7 @@ async function start() {
 
   t = Date.now();
   await initProjects();
+  await migrateLegacyPromptSettings();
   await initializePlatformSkills();
   tlog(`[STARTUP] initProjects: ${Date.now() - t}ms`);
   t = Date.now();

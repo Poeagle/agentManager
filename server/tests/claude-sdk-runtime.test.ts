@@ -479,7 +479,7 @@ describe('Claude Agent SDK runtime',()=>{
     sdk.messages=[new Promise(resolve=>{deliverEcho=resolve;})];
     try{
       const {claudeAdapter}=await import('../src/services/agents/claude/adapter.js');
-      const launch=await claudeAdapter.launch.prepare({session:{id:'first-claude'},projectPath:database.dir} as any,'你好，介绍你自己',undefined,false,'browser-first');
+      const launch=await claudeAdapter.launch.prepare({session:{id:'first-claude'},projectPath:database.dir} as any,'你好，介绍你自己',false,'browser-first');
       nativeId=launch.nativeId;
       const live=await vi.waitFor(()=>{const message=claudeRuntime(nativeId!)?.snapshot().messages.find(item=>item.role==='user');expect(message).toBeTruthy();return message!;});
       expect(live.client_id).toBe('browser-first');expect(launch.initialMessageId).toBe(live.id);

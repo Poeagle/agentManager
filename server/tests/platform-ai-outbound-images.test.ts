@@ -3,7 +3,6 @@ import {join} from 'path';
 import {afterEach,beforeEach,expect,it} from 'vitest';
 import {createUser} from '../src/auth.js';
 import {getDb} from '../src/db/index.js';
-import {saveSharedResources} from '../src/services/shared-resources/store.js';
 import {prepareOutboundImages,readOutboundImage} from '../src/services/platform-ai/outbound-images.js';
 import {MAX_IMAGE_BYTES} from '../src/services/platform-ai/attachments.js';
 import {receiveMessage} from '../src/services/platform-ai/store.js';
@@ -34,7 +33,7 @@ it('reads only authorized regular PNG/JPEG files, including administrator-owned 
 });
 it('rejects private resources even for an administrator, oversized files, wrong magic and changed content',async()=>{
  const secret=join(outside,'credentials.png');writeFileSync(secret,png);
- saveSharedResources(admin,{directory:outside,scope_path:outside,env_file:secret,instructions:'',enabled:true,revision:0});
+ getDb().prepare('INSERT INTO user_shared_resources (user_id,directory,scope_path,env_file) VALUES (?,?,?,?)').run(admin,outside,outside,secret);
  await expect(readOutboundImage(admin,secret)).rejects.toThrow('权限');
  const path=join(root,'shot.png');writeFileSync(path,png);const original=await readOutboundImage(member,path);
  writeFileSync(path,Buffer.concat([png,Buffer.from('changed')]));await expect(readOutboundImage(member,path,original.sha256)).rejects.toThrow('已变化');

@@ -118,8 +118,8 @@ describe('Claude feature implementation without starting a CLI',()=>{
   createClaudeProvider({id:'brief-target',name:'Brief target',kind:'anthropic-compatible',apiKey:'fixture-secret',fields:{baseUrl:'https://fixture.invalid',models:['model-a','model-b'],defaultModel:'model-a'}});
   const {getAgent}=await import('../src/services/agents/index.js');
   const lifecycle=getAgent('claude').lifecycle;
-  await expect(lifecycle.prepareFreshInEnvironment!(context,'claude-provider:brief-target',undefined,{model:'missing',effort:''})).rejects.toThrow('目标账号不支持所选模型');
-  const fresh=await lifecycle.prepareFreshInEnvironment!(context,'claude-provider:brief-target',undefined,{model:'model-b',effort:''});
+  await expect(lifecycle.prepareFreshInEnvironment!(context,'claude-provider:brief-target',{model:'missing',effort:''})).rejects.toThrow('目标账号不支持所选模型');
+  const fresh=await lifecycle.prepareFreshInEnvironment!(context,'claude-provider:brief-target',{model:'model-b',effort:''});
   try{expect(fresh).not.toBe(native);expect((await import('../src/services/agents/claude/controls.js')).readClaudeSessionModelPreference(context)).toMatchObject({model:'model-b'});}
   finally{releaseClaudeRuntime(fresh);}
  });

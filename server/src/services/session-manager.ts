@@ -22,8 +22,6 @@ import {getOrCreateTracker,getTracker,removeTracker,recoverFromBuffer} from './s
 import {inaccessibleProjectPaths,readOnlyProjectPaths,isAdmin} from '../auth.js';
 import {tmuxCursorRestoreSequence} from '../lib/terminal-cursor.js';
 import {tmuxClientArgs} from '../lib/terminal-environment.js';
-import {withSharedResourceInstructions} from './cli-command.js';
-import {sharedResourceLaunch} from './shared-resources/store.js';
 
 import {snapshotConversation,activateFreshConversation,restoreConversationSnapshot} from './conversation-history.js';
 import {captureTabConversationMemory,removeTabConversationMemory,transferTabConversationMemory} from './tab-conversation-memory.js';
@@ -1654,12 +1652,12 @@ function projectCliCommand(settingKey: string, cliType: string,projectPath?:stri
 async function spawnSessionUnlocked(sessionId: string, projectPath: string, task: string, cols = 180, rows = 40, cliType: string = 'claude',initialClientId?:string): Promise<void> {
   if (activeSessions.has(sessionId)||isManagedAgentActive(sessionId)) return;
   const creator = getDb().prepare('SELECT created_by_user_id FROM sessions WHERE id = ?').get(sessionId) as { created_by_user_id: string | null } | undefined;
-  const adapter=getAgent(cliType),shared=adapter.descriptor.capabilities.sharedResources?sharedResourceLaunch(creator?.created_by_user_id,projectPath):null;
+  const adapter=getAgent(cliType);
   const session={...getSession(sessionId)!,cli_type:cliType,agent_id:cliType};
   const context=sessionAgentContext(session,{projectPath,sharedAccess:!creator?.created_by_user_id||isAdmin(creator.created_by_user_id),
     ...await sessionPlatformTools(session)});
   const canPreserveInitialIdentity=!!initialClientId&&!!adapter.input.supportsInitialClientIdentity;
-  const launch=await adapter.launch.prepare(context,task,shared?.instructions,false,canPreserveInitialIdentity?initialClientId:undefined),streamSocket=launch.streamSocket;
+  const launch=await adapter.launch.prepare(context,task,false,canPreserveInitialIdentity?initialClientId:undefined),streamSocket=launch.streamSocket;
   if (cancelledSessionLifecycles.has(sessionId)) {
     if (launch.nativeId) await adapter.lifecycle.discardFresh?.({...context,nativeId:launch.nativeId}).catch(()=>{});
     throw Error('会话启动已取消');
@@ -1698,7 +1696,7 @@ async function spawnSessionUnlocked(sessionId: string, projectPath: string, task
 
   const assignSessionId=launch.nativeId,bindingPath=launch.bindingPath;
 
-  const preparedCommand=streamSocket?sessionCommand:withSharedResourceInstructions(sessionCommand,cliType,[shared?.instructions, launch.terminalInstructions].filter(Boolean).join('\n\n'));
+  const preparedCommand=!streamSocket&&launch.terminalInstructions?adapter.commands.withInstructions(sessionCommand,launch.terminalInstructions):sessionCommand;
   const agentCommand=adapter.commands.build({task,direct:config.useTmux,command:preparedCommand,assignId:assignSessionId,bindingPath,streamSocket});
 
   // Tell the worker to spawn the session
@@ -2882,11 +2880,11 @@ async function resumeCrashedSessionUnlocked(staleSession: Session, projectPath: 
   if (activeSessions.has(sessionId)) return;
   const sessionCliType=agentForSession(staleSession).descriptor.id;
   const nativeSessionId=nativeConversationId(staleSession);if(!nativeSessionId)throw Error(`No native conversation id is stored for ${sessionId}`);
-  const adapter=agentForSession(staleSession),shared=adapter.descriptor.capabilities.sharedResources?sharedResourceLaunch(staleSession.created_by_user_id,projectPath):null;
+  const adapter=agentForSession(staleSession);
   const context=sessionAgentContext(staleSession,{projectPath,sharedAccess:!staleSession.created_by_user_id||isAdmin(staleSession.created_by_user_id),
     // An explicit reload stops the old worker before preparing the new launch.
     ...await sessionPlatformTools({...staleSession,status:'launching'})});
-  const launch=await adapter.launch.prepare(context,'',shared?.instructions,true),streamSocket=launch.streamSocket;
+  const launch=await adapter.launch.prepare(context,'',true),streamSocket=launch.streamSocket;
   if (cancelledSessionLifecycles.has(sessionId)) throw Error('会话恢复已取消');
   const task = staleSession.task;
 
@@ -2941,7 +2939,7 @@ async function resumeCrashedSessionUnlocked(staleSession: Session, projectPath: 
     projectPath,
     streamSocket,
   );
-  const preparedCommand=streamSocket?sessionCommand:withSharedResourceInstructions(sessionCommand,sessionCliType,[shared?.instructions, launch.terminalInstructions].filter(Boolean).join('\n\n'));
+  const preparedCommand=!streamSocket&&launch.terminalInstructions?adapter.commands.withInstructions(sessionCommand,launch.terminalInstructions):sessionCommand;
   const agentCommand=adapter.commands.build({task:fresh?'':task,direct:config.useTmux,command:preparedCommand,resumeId:fresh&&launch.freshMode!=='resume'?undefined:nativeSessionId,assignId:fresh&&launch.freshMode!=='resume'?nativeSessionId:undefined,bindingPath:launch.bindingPath,streamSocket});
   worker.send({
     type: 'spawn',
@@ -3148,11 +3146,10 @@ export function newSessionConversation(sessionId:string,preference?:import('./ag
         if(!(adapter.lifecycle.supportsFreshModel ?? (await adapter.controls.read(context)).supports_fresh_model))throw Error('此 Agent 尚不支持为新会话指定模型');
         preference=await adapter.controls.validate(context,preference);
       }
-      const instructions=adapter.descriptor.capabilities.sharedResources?sharedResourceLaunch(session.created_by_user_id, project.path)?.instructions:undefined;
       const launchContext={...context,projectPath:project.path,...await sessionPlatformTools(session)};
       const prepared=replacement?await replacement.prepare(launchContext):environmentChange
-        ?await adapter.lifecycle.prepareFreshInEnvironment!(launchContext,targetEnvironmentId!,instructions,preference)
-        :await adapter.lifecycle.prepareFresh(launchContext,instructions,preference);
+        ?await adapter.lifecycle.prepareFreshInEnvironment!(launchContext,targetEnvironmentId!,preference)
+        :await adapter.lifecycle.prepareFresh(launchContext,preference);
       const existingIdentity=getDb().prepare(`SELECT 1 FROM sessions WHERE COALESCE(agent_id,cli_type)=?
         AND COALESCE(native_session_id,codex_session_id,claude_session_id)=? LIMIT 1`).get(adapter.descriptor.id,prepared);
       if(!prepared||prepared===context.nativeId||existingIdentity)throw Error('新会话未返回独立的原生标识');

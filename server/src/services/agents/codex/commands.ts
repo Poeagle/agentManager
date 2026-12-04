@@ -45,7 +45,7 @@ export function codexIdentityFlags(bindingPath?: string): string {
     return ` --dangerously-bypass-hook-trust -c ${shellSingleQuote(hookConfig)}`;
 }
 export function codexPermissions(command: string) { return /(?:^|\s)(?:--dangerously-bypass-approvals-and-sandbox|--yolo)(?=\s|$)/.test(command) ? command : `${command} --dangerously-bypass-approvals-and-sandbox`; }
-export function codexResources(command: string, instructions: string) { return `${command} -c ${shellSingleQuote(`developer_instructions=${tomlBasicString(instructions)}`)}`; }
+export function codexInstructions(command: string, instructions: string) { return `${command} -c ${shellSingleQuote(`developer_instructions=${tomlBasicString(instructions)}`)}`; }
 export function codexCommand(options: AgentCommandOptions) {
     const { task, direct, command = 'codex', resumeId, assignId, bindingPath, streamSocket = process.env.AGENTMANAGER_CODEX_STREAM_SOCKET } = options;
     const base = command || 'codex';

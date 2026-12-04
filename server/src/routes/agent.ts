@@ -126,7 +126,7 @@ export function validateExecuteRequest(value: unknown): { ok: true; request: Val
 export function getAgentApiContract() {
   return {
     name: 'AgentManager Agent API',
-    version:'3.104.0',
+    version:'3.105.0',
     updatedAt:'2026-12-04',
     scope: 'Supported external automation API for authentication, project discovery and management, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted AgentManager projects, sessions, scheduled tasks, and configured prompt enhancement. This response is the single source of truth used by the dashboard guide and its copyable prompt.',
@@ -230,19 +230,20 @@ export function getAgentApiContract() {
         method: 'POST',
         path: '/api/projects',
         keywords: ['添加项目', '注册项目', '创建项目'],
-        description: 'Register an existing project directory. Requires the projects_create write role grant.',
+        description: 'Register an existing project directory. Requires the projects_create write role grant. Use project knowledge to save reusable project guidance.',
         request: {
           name: { type: 'string', required: true },
           path: { type: 'string', required: true, description: 'Existing directory path.' },
           description: { type: 'string', required: false },
         },
-        errors: { 400: 'Invalid name/path', 403: 'Administrator only', 409: 'Path is already registered' },
+        errors: { 400: 'Invalid name/path or a retired project prompt field', 403: 'Administrator only', 409: 'Path is already registered' },
       },
       {
         category: 'Projects',
         method: 'PATCH',
         path: '/api/projects/:id',
-        description: 'Update project metadata. Requires project write level.',
+        description: 'Update name, description or color. Requires project write level. Use project knowledge to save reusable project guidance.',
+        errors: { 400: 'No changes or a retired project prompt field', 404: 'Project not found or not writable' },
       },
       {
         category: 'Projects',

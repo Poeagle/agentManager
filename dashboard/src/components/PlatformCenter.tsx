@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
-import { Activity, BookOpen, Bot, KeyRound, Settings, Users, X, FolderKey, Loader2, SlidersHorizontal } from 'lucide-react';
+import { Activity, BookOpen, Bot, KeyRound, Settings, Users, X, Loader2, SlidersHorizontal } from 'lucide-react';
 import type { AuthUser } from '../lib/api';
 import { hasPermission, usePermissions } from '../lib/permissions';
 import { ChangePassword } from './AccountModal';
@@ -15,12 +15,10 @@ const SettingsPanel = lazy(() => import('./SettingsModal').then((module) => ({ d
 const CollaborationSkill = lazy(() => import('./CollaborationSkillPanel').then(module => ({ default: module.CollaborationSkillPanel })));
 const AgentGuide = lazy(() => import('./AgentGuide').then((module) => ({ default: module.AgentGuideModal })));
 const Monitor = lazy(() => import('./AdminMonitorPage').then((module) => ({ default: module.AdminMonitorPage })));
-const SharedResources = lazy(() => import('./SharedResourcesPanel').then(module => ({ default: module.SharedResourcesPanel })));
 const AgentManagement = lazy(() => import('./AgentManagementPanel').then(module => ({ default: module.AgentManagementPanel })));
 
 const sections = [
   { id: 'account', label: '我的账户', group: '个人', icon: KeyRound, permission: null },
-  { id: 'resources', label: '共享资源', group: '个人', icon: FolderKey, permission: null },
   { id: 'users', label: '权限管理', group: '权限中心', icon: Users, permission: 'users' },
   { id: 'monitor', label: '用户监控', group: '平台', icon: Activity, permission: 'monitor' },
   { id: 'assistant', label: '平台 AI', group: '平台', icon: Bot, permission: 'agent_api' },
@@ -85,7 +83,6 @@ export function PlatformCenter({ currentUser, initialSection = 'account', onClos
                     {query.data&&<ApiKeys permissions={query.data} />}
                     {passwordOpen&&<Dialog title="修改密码" appearance="manager" onClose={()=>setPasswordOpen(false)}><ChangePassword inDialog onSuccess={()=>{setPasswordOpen(false);setPasswordSaved(true);}}/></Dialog>}
                   </div>}
-                  {current.id === 'resources' && <SharedResources userId={currentUser.id} />}
                   {current.id === 'users' && query.data && <PermissionCenter currentUser={currentUser} permissions={query.data} />}
                   {current.id === 'settings' && <SettingsPanel administrator={currentUser.role==='admin'} embedded onClose={onClose} readOnly={!hasPermission(query.data, 'settings', 'write')} />}
                   {current.id === 'agents' && <AgentManagement readOnly={!hasPermission(query.data, 'settings', 'write')} />}

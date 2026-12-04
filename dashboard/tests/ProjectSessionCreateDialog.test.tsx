@@ -12,7 +12,7 @@ vi.mock('../src/lib/api', async (original) => {
 });
 const project: Project = {
   id: 'p1', name: 'DolphinDB Manager', path: '/workspace/dolphindb-manager', description: null,
-  session_prompt: 'Follow project rules', openclaw_prompt: null, color: '', created_at: '2026-10-14T00:00:00Z',
+  color: '', created_at: '2026-10-14T00:00:00Z',
   tool_access: { can_session: true, can_terminal: true, session_clients: ['codex'] },
 };
 const created: Session = { id: 'new-session', project_id: 'p1', task: 'Test task', status: 'pending', pid: null, started_at: null, completed_at: null, exit_code: null, created_at: '2026-10-14T00:00:00Z' };

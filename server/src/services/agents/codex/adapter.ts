@@ -17,7 +17,7 @@ import { decodeCodexText } from './text.js';
 import { parseCodexMessage, codexRecordLimitWithCompaction, codexQuestionCall,codexTurnBoundary,codexHistoryReplacementIndexes } from './history.js';
 import { subscribeCodexRuntimeSignals } from './runtime-signals.js';
 import { shellSingleQuote } from '../shell.js';
-import { codexCommand, codexPermissions, codexResources } from './commands.js';
+import { codexCommand, codexPermissions, codexInstructions } from './commands.js';
 import { capabilities, requireNative, type AgentAdapter, type AgentContext, type AgentSession, type AgentLaunchPlan } from '../types.js';
 import {ensureCodexTerminalBridge} from './terminal-bridge.js';
 import {codexCollaborationOptions,validateCodexCollaborationLaunch} from './collaboration.js';
@@ -29,7 +29,7 @@ import {applyManagedCommandDefaults} from '../management-store.js';
 import {getDb} from '../../../db/index.js';
 export const codexAdapter: AgentAdapter = {
     nativeChildren: codexNativeChildren,
-    descriptor: { launchCommand: 'codex --dangerously-bypass-approvals-and-sandbox', terminal: { composer: true, repaintOnResize: true }, sessionHost: 'terminal', id: 'codex', label: 'Codex', presentation: { icon: 'codex', order: 20, color: '#60a5fa' }, capabilities: capabilities(['history', 'runtime', 'input', 'cancelQueuedInput', 'stream', 'controls', 'serviceTier', 'model', 'effort', 'compact', 'newConversation', 'reload', 'interrupt', 'stopTurn', 'questions', 'usage', 'statistics', 'retry', 'launch', 'resume', 'attachments', 'sharedResources', 'quota', 'nativeChildren']) },
+    descriptor: { launchCommand: 'codex --dangerously-bypass-approvals-and-sandbox', terminal: { composer: true, repaintOnResize: true }, sessionHost: 'terminal', id: 'codex', label: 'Codex', presentation: { icon: 'codex', order: 20, color: '#60a5fa' }, capabilities: capabilities(['history', 'runtime', 'input', 'cancelQueuedInput', 'stream', 'controls', 'serviceTier', 'model', 'effort', 'compact', 'newConversation', 'reload', 'interrupt', 'stopTurn', 'questions', 'usage', 'statistics', 'retry', 'launch', 'resume', 'attachments', 'quota', 'nativeChildren']) },
     identity: { read: session => session.codex_session_id ?? null,
         accountLabel: session => getCodexEnvironment(sessionEnvironmentId(session)).name,
         legacyField: 'codex_session_id', purgeHistory: purgeCodexHistory, purge: context => { if (context.session.id)
@@ -154,13 +154,13 @@ export const codexAdapter: AgentAdapter = {
             return context.nativeId?inCodexThread(context.nativeId,prepare):prepare();
         },
         compact: async (context) => inCodexThread(requireNative(context),async()=>(await import('./actions.js')).compactCodexConversation(requireNative(context))),
-        prepareFresh: async (context, instructions, preference) => inCodexThread(requireNative(context),async()=>(await import('./actions.js')).prepareFreshCodexConversation(requireNative(context), context.projectPath!, instructions,preference,undefined,context.platformToolEnvironment,context.platformToolInstructions,context.platformSkillInstructions)),
-        prepareFreshInEnvironment: async (context, environmentId, instructions, preference) => {
+        prepareFresh: async (context, preference) => inCodexThread(requireNative(context),async()=>(await import('./actions.js')).prepareFreshCodexConversation(requireNative(context), context.projectPath!, preference,undefined,context.platformToolEnvironment,context.platformToolInstructions,context.platformSkillInstructions)),
+        prepareFreshInEnvironment: async (context, environmentId, preference) => {
             const environments=await import('./environments.js');
             const target=environments.getCodexEnvironment(environmentId);
             if(target.kind==='account')await (await import('./account-transport.js')).checkAccountProject(environments.environmentConnection(target),context.projectPath!);
             const engine=await environments.engineForEnvironment(environmentId);
-            return inCodexThread(requireNative(context),async()=>(await import('./actions.js')).prepareFreshCodexConversation(requireNative(context),context.projectPath!,instructions,preference,engine,context.platformToolEnvironment,context.platformToolInstructions,context.platformSkillInstructions));
+            return inCodexThread(requireNative(context),async()=>(await import('./actions.js')).prepareFreshCodexConversation(requireNative(context),context.projectPath!,preference,engine,context.platformToolEnvironment,context.platformToolInstructions,context.platformSkillInstructions));
         },
         discardFresh: async context => inCodexThread(requireNative(context),async()=>{await (await import('./stream.js')).withCodexConnection(request=>request('thread/archive',{threadId:requireNative(context)}));}),
         stopTurn: async (context, turnId) => inCodexThread(requireNative(context),async()=>{if(!currentCodexEngine().socket)throw Object.assign(Error('此会话未连接支持停止的原生服务'),{statusCode:409});return (await import('./stream.js')).stopStreamingCodexTurn(requireNative(context),turnId);}),
@@ -168,12 +168,12 @@ export const codexAdapter: AgentAdapter = {
         interrupt: async (context) => { if (context.nativeId && (context.session.agent_session_host==='managed'||context.session.agent_environment_id||process.env.AGENTMANAGER_CODEX_STREAM_SOCKET))
             await inCodexThread(context.nativeId,async()=>(await import('./stream.js')).interruptStreamingCodexThread(context.nativeId!)); },
     },
-    launch: { supportsPlatformTools:true, platformSkillDiscovery:'catalog', collaborationEnvironmentId:sessionEnvironmentId, collaborationOptions:codexCollaborationOptions, validateCollaborationLaunch:validateCodexCollaborationLaunch, supportsInitialClientId:true, managedAvailable:canManageCodexSession, prepareTerminal:prepareCodexTerminal, prepare: async (context, task, instructions, resume, initialClientId) => {
+    launch: { supportsPlatformTools:true, platformSkillDiscovery:'catalog', collaborationEnvironmentId:sessionEnvironmentId, collaborationOptions:codexCollaborationOptions, validateCollaborationLaunch:validateCodexCollaborationLaunch, supportsInitialClientId:true, managedAvailable:canManageCodexSession, prepareTerminal:prepareCodexTerminal, prepare: async (context, task, resume, initialClientId) => {
             assertSessionEnvironment(context.session);
             const owner=context.session.created_by_user_id;
             if(context.session.agent_environment_id&&owner&&canControlEnvironment(context.session.agent_environment_id,owner))context={...context,sharedAccess:true};
-            if(context.session.agent_environment_id)return runInCodexEngine(await engineForEnvironment(context.session.agent_environment_id),()=>prepareCodexLaunch(context,task,instructions,resume,initialClientId));
-            return prepareCodexLaunch(context,task,instructions,resume,initialClientId);
+            if(context.session.agent_environment_id)return runInCodexEngine(await engineForEnvironment(context.session.agent_environment_id),()=>prepareCodexLaunch(context,task,resume,initialClientId));
+            return prepareCodexLaunch(context,task,resume,initialClientId);
         }, refreshPlatformKnowledge: async (context, update) => {
             if (!context.platformSkillInstructions) return;
             const nativeId = requireNative(context);
@@ -186,8 +186,8 @@ export const codexAdapter: AgentAdapter = {
     commands: { configure: (command, projectPath, streamSocket) => {
         const configured=applyManagedCommandDefaults('codex',command);
         return streamSocket && projectPath ? configured.replace(/(?:^|\s)(?:--dangerously-bypass-approvals-and-sandbox|--yolo)(?=\s|$)/g, ' ').trim() + ` --cd ${shellSingleQuote(projectPath)}` : codexPermissions(configured);
-    }, build: codexCommand, permissions: codexPermissions, sharedResources: codexResources },
-    management: codexManagement({ launchCommand: 'codex --dangerously-bypass-approvals-and-sandbox', terminal: { composer: true, repaintOnResize: true }, sessionHost: 'terminal', id: 'codex', label: 'Codex', presentation: { icon: 'codex', order: 20, color: '#60a5fa' }, capabilities: capabilities(['history', 'runtime', 'input', 'cancelQueuedInput', 'stream', 'controls', 'serviceTier', 'model', 'effort', 'compact', 'newConversation', 'reload', 'interrupt', 'stopTurn', 'questions', 'usage', 'statistics', 'retry', 'launch', 'resume', 'attachments', 'sharedResources', 'quota']) }),
+    }, build: codexCommand, permissions: codexPermissions, withInstructions: codexInstructions },
+    management: codexManagement({ launchCommand: 'codex --dangerously-bypass-approvals-and-sandbox', terminal: { composer: true, repaintOnResize: true }, sessionHost: 'terminal', id: 'codex', label: 'Codex', presentation: { icon: 'codex', order: 20, color: '#60a5fa' }, capabilities: capabilities(['history', 'runtime', 'input', 'cancelQueuedInput', 'stream', 'controls', 'serviceTier', 'model', 'effort', 'compact', 'newConversation', 'reload', 'interrupt', 'stopTurn', 'questions', 'usage', 'statistics', 'retry', 'launch', 'resume', 'attachments', 'quota']) }),
 
 };
 function canManageCodexSession(session:AgentSession):boolean {
@@ -197,7 +197,7 @@ function canManageCodexSession(session:AgentSession):boolean {
     return !session.created_by_user_id || canUseSessionEnvironment(session,session.created_by_user_id);
 }
 
-async function prepareCodexLaunch(context:AgentContext,task:string,instructions:string|undefined,resume?:boolean,initialClientId?:string):Promise<AgentLaunchPlan> {
+async function prepareCodexLaunch(context:AgentContext,task:string,resume?:boolean,initialClientId?:string):Promise<AgentLaunchPlan> {
     const {session}=context;
     const managed=canManageCodexSession(session)&&!!currentCodexEngine().socket;
     if (!managed && session.agent_session_host==='managed') throw Error('Codex 原生会话服务暂不可用');
@@ -206,7 +206,7 @@ async function prepareCodexLaunch(context:AgentContext,task:string,instructions:
         const controls=await import('./controls.js');
         const preference=session.created_by_user_id&&session.id?controls.readModelPreference(session.created_by_user_id,session.id):null;
         if (!resume) {
-            const nativeId=await stream.createStreamingCodexThread(context.projectPath!,task,instructions,preference,initialClientId,
+            const nativeId=await stream.createStreamingCodexThread(context.projectPath!,task,preference,initialClientId,
                 context.platformToolEnvironment,context.platformToolInstructions,context.platformSkillInstructions);
             return {nativeId,sessionHost:'managed'};
         }
@@ -215,7 +215,6 @@ async function prepareCodexLaunch(context:AgentContext,task:string,instructions:
         try {
             await inCodexThread(nativeId,async()=>{
                 await controls.prepareCodexModelRecovery(nativeId,preference,context.platformToolEnvironment);
-                if (instructions) await stream.configureStreamingSharedResources(nativeId,instructions,context.platformToolInstructions);
                 if (context.platformSkillInstructions) await stream.configureStreamingPlatformSkills(nativeId,context.platformSkillInstructions);
             });
         } catch (error) {

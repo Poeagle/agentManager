@@ -1,8 +1,8 @@
 export interface AgentCompaction {id:string;status:'running'|'completed'|'failed'|'interrupted';started_at:string|null;completed_at:string|null;duration_ms:number|null}
-export type AgentFeature='history'|'runtime'|'input'|'cancelQueuedInput'|'stream'|'controls'|'serviceTier'|'model'|'effort'|'compact'|'newConversation'|'reload'|'interrupt'|'stopTurn'|'questions'|'usage'|'statistics'|'retry'|'launch'|'resume'|'attachments'|'sharedResources'|'quota'|'nativeChildren';
+export type AgentFeature='history'|'runtime'|'input'|'cancelQueuedInput'|'stream'|'controls'|'serviceTier'|'model'|'effort'|'compact'|'newConversation'|'reload'|'interrupt'|'stopTurn'|'questions'|'usage'|'statistics'|'retry'|'launch'|'resume'|'attachments'|'quota'|'nativeChildren';
 export interface AgentDescriptor {terminal?:{composer:boolean;repaintOnResize:boolean;onDemand?:boolean};sessionHost?:'terminal'|'managed';id:string;label:string;capabilities:Record<AgentFeature,boolean>;presentation:{icon:string;color:string}}
 export interface AgentSessionInfo {agent?:AgentDescriptor;agent_id?:string|null;cli_type?:string|null;native_session_id?:string|null;codex_session_id?:string|null;claude_session_id?:string|null}
-const all:AgentFeature[]=['history','runtime','input','cancelQueuedInput','stream','controls','serviceTier','model','effort','compact','newConversation','reload','interrupt','stopTurn','questions','usage','statistics','retry','launch','resume','attachments','sharedResources','quota','nativeChildren'];
+const all:AgentFeature[]=['history','runtime','input','cancelQueuedInput','stream','controls','serviceTier','model','effort','compact','newConversation','reload','interrupt','stopTurn','questions','usage','statistics','retry','launch','resume','attachments','quota','nativeChildren'];
 const capabilities=(supported:AgentFeature[])=>Object.fromEntries(all.map(feature=>[feature,supported.includes(feature)])) as AgentDescriptor['capabilities'];
 // Compatibility for saved browser state and older servers. Live descriptors
 // come from the provider registry in every session response; unknown agents

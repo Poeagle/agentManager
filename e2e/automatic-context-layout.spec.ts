@@ -239,3 +239,24 @@ test('keeps chat scroll and the editor separate with pinned context and inline k
     await page.request.delete(`/api/sessions/${session.id}`);
   }
 });
+
+test('retires legacy prompt settings from the browser and project API', async ({ page }) => {
+  const auth = await (await page.request.get('/api/auth/status')).json();
+  const login = await page.request.post(auth.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
+    data: { username: 'e2e-admin', password: 'test-password' },
+  });
+  expect(login.ok()).toBeTruthy();
+  await page.request.put('/api/settings', { data: { settings: { statusline_prompted: 'true' } } });
+  await page.goto('/');
+  await page.getByTitle('My account').click();
+  const dialog = page.getByRole('dialog', { name: '平台管理' });
+  const nav = dialog.getByRole('navigation', { name: '平台管理分类' });
+  await expect(nav.getByRole('button', { name: '我的账户', exact: true })).toBeVisible();
+  await expect(nav.getByRole('button', { name: '共享资源', exact: true })).toHaveCount(0);
+  expect((await page.request.get('/api/me/shared-resources')).status()).toBe(404);
+  const oldRequest = await page.request.post('/api/projects', {
+    data: { name: 'Retired settings fixture', path: process.cwd(), session_prompt: 'Old setting' },
+  });
+  expect(oldRequest.status()).toBe(400);
+  expect((await oldRequest.json()).error).toContain('请改用项目记忆');
+});

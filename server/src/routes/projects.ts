@@ -19,8 +19,6 @@ export interface Project {
   name: string;
   path: string;
   description: string | null;
-  session_prompt: string | null;
-  openclaw_prompt: string | null;
   color: string;
   owner_id: string | null;
   created_at: string;
@@ -76,7 +74,7 @@ async function isBrowsableDirectory(parent: string, entry: Dirent): Promise<bool
 /** Export current DB projects to the config file (for portability across DB resets) */
 async function exportToConfig(): Promise<void> {
   const db = getDb();
-  const rows = db.prepare('SELECT name, path, description, session_prompt, openclaw_prompt FROM projects ORDER BY name COLLATE NOCASE').all();
+  const rows = db.prepare('SELECT name, path, description FROM projects ORDER BY name COLLATE NOCASE').all();
   const destination = projectsFile();
   await mkdir(dirname(destination), { recursive: true, mode: 0o700 });
   const temporary = `${destination}.${process.pid}.tmp`;
@@ -88,8 +86,15 @@ async function exportToConfig(): Promise<void> {
   }
 }
 
+const retiredProjectPrompt = '项目提示词已停用，请改用项目记忆。';
+function hasRetiredProjectPrompt(body: object | undefined) {
+  return !!body && ['session_prompt', 'openclaw_prompt'].some(key => Object.hasOwn(body, key));
+}
+
+const projectFields = 'id, name, path, description, color, owner_id, created_at, updated_at';
+
 function findProjectById(db: ReturnType<typeof getDb>, projectId: string): Project | undefined {
-  return db.prepare('SELECT * FROM projects WHERE id = ?').get(projectId) as Project | undefined;
+  return db.prepare(`SELECT ${projectFields} FROM projects WHERE id = ?`).get(projectId) as Project | undefined;
 }
 
 function canReadProject(userId: string, projectId: string): boolean {
@@ -202,8 +207,8 @@ export const projectRoutes: FastifyPluginAsync = async (app) => {
     if (!isAdmin && allowedProjectIds.length === 0) return { projects: [] };
 
     const projects = isAdmin
-      ? db.prepare('SELECT * FROM projects ORDER BY name COLLATE NOCASE').all()
-      : db.prepare(`SELECT * FROM projects WHERE id IN (${allowedProjectIds.map(() => '?').join(',')}) ORDER BY name COLLATE NOCASE`).all(...allowedProjectIds);
+      ? db.prepare(`SELECT ${projectFields} FROM projects ORDER BY name COLLATE NOCASE`).all()
+      : db.prepare(`SELECT ${projectFields} FROM projects WHERE id IN (${allowedProjectIds.map(() => '?').join(',')}) ORDER BY name COLLATE NOCASE`).all(...allowedProjectIds);
     return {agents:agentDescriptors(),
       projects: (projects as Project[]).map((project) => {
         const access = getProjectToolAccess(req.user!.id, project.id);
@@ -232,10 +237,11 @@ export const projectRoutes: FastifyPluginAsync = async (app) => {
 
   // Create project
   app.post<{
-    Body: { name: string; path: string; description?: string; session_prompt?: string; openclaw_prompt?: string; color?: string };
+    Body: { name: string; path: string; description?: string; color?: string };
   }>('/projects', async (req, reply) => {
     if (!userCanCreateProjects(req.user!.id)) return reply.status(403).send({ error: '没有添加项目权限，请联系管理员' });
-    const { name, path, description, session_prompt, openclaw_prompt, color } = req.body ?? {};
+    if (hasRetiredProjectPrompt(req.body)) return reply.code(400).send({ error: retiredProjectPrompt });
+    const { name, path, description, color } = req.body ?? {};
     if (typeof name !== 'string' || !name.trim() || name.length > 128 || typeof path !== 'string' || !path.trim()) {
       return reply.status(400).send({ error: 'A valid name and path are required' });
     }
@@ -252,8 +258,8 @@ export const projectRoutes: FastifyPluginAsync = async (app) => {
     const existing = db.prepare('SELECT id FROM projects WHERE path = ?').get(canonicalPath);
     if (existing) return reply.status(409).send({ error: 'Project with this path already exists' });
 
-    db.prepare('INSERT INTO projects (id, name, path, description, session_prompt, openclaw_prompt, color, owner_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(id, name.trim(), canonicalPath, description || null, session_prompt || null, openclaw_prompt || null, color || '', req.user!.id);
+    db.prepare('INSERT INTO projects (id, name, path, description, color, owner_id) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(id, name.trim(), canonicalPath, description || null, color || '', req.user!.id);
 
     setProjectToolAccess({
       projectId: id,
@@ -267,7 +273,7 @@ export const projectRoutes: FastifyPluginAsync = async (app) => {
     // member's existing OS sandbox.
     await stopAllMemberSessions();
 
-    const project = db.prepare('SELECT * FROM projects WHERE id = ?').get(id);
+    const project = db.prepare(`SELECT ${projectFields} FROM projects WHERE id = ?`).get(id);
     await exportToConfig();
 
     return { ok: true, project };
@@ -276,7 +282,7 @@ export const projectRoutes: FastifyPluginAsync = async (app) => {
   // Update project
   app.patch<{
     Params: { id: string };
-    Body: { name?: string; description?: string; session_prompt?: string | null; openclaw_prompt?: string | null; color?: string };
+    Body: { name?: string; description?: string; color?: string };
   }>('/projects/:id', async (req, reply) => {
     const db = getDb();
     const existing = findProjectById(db, req.params.id);
@@ -284,13 +290,12 @@ export const projectRoutes: FastifyPluginAsync = async (app) => {
       return reply.status(404).send({ error: 'Project not found' });
     }
 
+    if (hasRetiredProjectPrompt(req.body)) return reply.code(400).send({ error: retiredProjectPrompt });
     const updates: string[] = [];
     const params: unknown[] = [];
 
     if (req.body.name) { updates.push('name = ?'); params.push(req.body.name); }
     if (req.body.description !== undefined) { updates.push('description = ?'); params.push(req.body.description); }
-    if (req.body.session_prompt !== undefined) { updates.push('session_prompt = ?'); params.push(req.body.session_prompt); }
-    if (req.body.openclaw_prompt !== undefined) { updates.push('openclaw_prompt = ?'); params.push(req.body.openclaw_prompt); }
     if (req.body.color !== undefined) { updates.push('color = ?'); params.push(req.body.color); }
 
     if (updates.length === 0) return reply.status(400).send({ error: 'Nothing to update' });
@@ -301,7 +306,7 @@ export const projectRoutes: FastifyPluginAsync = async (app) => {
     const result = db.prepare(`UPDATE projects SET ${updates.join(', ')} WHERE id = ?`).run(...params);
     if (result.changes === 0) return reply.status(404).send({ error: 'Project not found' });
 
-    const project = db.prepare('SELECT * FROM projects WHERE id = ?').get(req.params.id);
+    const project = db.prepare(`SELECT ${projectFields} FROM projects WHERE id = ?`).get(req.params.id);
     await exportToConfig();
 
     return { ok: true, project };

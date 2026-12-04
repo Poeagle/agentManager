@@ -109,12 +109,12 @@ export async function persistIdleCodexThread(request:CodexRequest,id:string):Pro
 
 /** Create the thread without a model turn when no initial task was supplied.
  * The terminal attaches to the same native identity. */
-export async function createStreamingCodexThread(cwd:string,task:string,sharedInstructions?:string,preference?:import('../types.js').ModelPreference|null,initialClientId?:string,toolEnvironment?:Record<string,string>,toolInstructions?:string,skillInstructions?:string):Promise<string> {
+export async function createStreamingCodexThread(cwd:string,task:string,preference?:import('../types.js').ModelPreference|null,initialClientId?:string,toolEnvironment?:Record<string,string>,toolInstructions?:string,skillInstructions?:string):Promise<string> {
   return withCodexConnection(async request=>{
     if (!preference) await (await import('./controls.js')).assertCodexLaunchModel(request);
     const config={...preference?{model_reasoning_effort:preference.effort}:{},
       ...codexPlatformToolConfig(toolEnvironment)};
-    const developerInstructions=[sharedInstructions,toolInstructions].filter(Boolean).join('\n\n');
+    const developerInstructions=toolInstructions;
     const result=await request('thread/start',{cwd,approvalPolicy:'never',sandbox:'danger-full-access',...(developerInstructions?{developerInstructions}:{}),
       ...Object.keys(config).length?{config}:{},
       ...(preference?{model:preference.model,...preference.provider?{modelProvider:preference.provider}:{},...preference.service_tier?{serviceTier:preference.service_tier}:{}}:{})});
@@ -127,18 +127,16 @@ export async function createStreamingCodexThread(cwd:string,task:string,sharedIn
     if(!task.trim()){
       try{await persistIdleCodexThread(request,id);}catch(error){await request('thread/archive',{threadId:id}).catch(()=>{});throw error;}
     }else await request('turn/start',{threadId:id,...initialClientId?{clientUserMessageId:initialClientId}:{},input:[{type:'text',text:task,text_elements:[]}],...(preference?{model:preference.model,effort:preference.effort,...preference.service_tier?{serviceTier:preference.service_tier}:{}}:{})});
-    if(sharedInstructions)rememberStreamingSharedResources(id,sharedInstructions);
     return id;
   });
 }
 
-const sharedContextFingerprints = new Map<string, string>();
-const sharedContextUpdates = new Map<string, Promise<void>>();
+const platformContextFingerprints = new Map<string, string>();
+const platformContextUpdates = new Map<string, Promise<void>>();
 const contextHash = (text: string) => createHash('sha256').update(text).digest('hex');
-const contextKey = (threadId: string) => `${currentCodexEngine().socket}:${threadId}`;
 
 function storedContextHash(key: string) {
-  const cached = sharedContextFingerprints.get(key);
+  const cached = platformContextFingerprints.get(key);
   if (cached) return cached;
   try {
     return (getDb().prepare('SELECT content_hash FROM shared_resource_injections WHERE scope_key=?').get(key) as { content_hash: string } | undefined)?.content_hash;
@@ -146,50 +144,33 @@ function storedContextHash(key: string) {
 }
 
 function rememberContextHash(key: string, hash: string) {
-  sharedContextFingerprints.set(key, hash);
-  if (sharedContextFingerprints.size > 1000) sharedContextFingerprints.delete(sharedContextFingerprints.keys().next().value!);
+  platformContextFingerprints.set(key, hash);
+  if (platformContextFingerprints.size > 1000) platformContextFingerprints.delete(platformContextFingerprints.keys().next().value!);
   try {
     getDb().prepare('INSERT INTO shared_resource_injections(scope_key,content_hash) VALUES(?,?) ON CONFLICT(scope_key) DO UPDATE SET content_hash=excluded.content_hash').run(key, hash);
   } catch { /* Native history is already updated. */ }
 }
 
-async function updateContextHash(key: string, hash: string, update: (known: string | undefined) => Promise<void>) {
-  const work = (sharedContextUpdates.get(key) ?? Promise.resolve()).catch(() => {}).then(async () => {
+async function updateContextHash(key: string, hash: string, update: () => Promise<void>) {
+  const work = (platformContextUpdates.get(key) ?? Promise.resolve()).catch(() => {}).then(async () => {
     const known = storedContextHash(key);
     if (known === hash) return;
-    await update(known);
+    await update();
     rememberContextHash(key, hash);
   });
-  sharedContextUpdates.set(key, work);
-  try { await work; } finally { if (sharedContextUpdates.get(key) === work) sharedContextUpdates.delete(key); }
+  platformContextUpdates.set(key, work);
+  try { await work; } finally { if (platformContextUpdates.get(key) === work) platformContextUpdates.delete(key); }
 }
 
 async function injectDeveloperContext(request: CodexRequest, threadId: string, text: string) {
   await request('thread/inject_items', { threadId, items: [{ type: 'message', role: 'developer', content: [{ type: 'input_text', text }] }] });
 }
 
-export function rememberStreamingSharedResources(threadId: string, instructions: string) {
-  rememberContextHash(contextKey(threadId), contextHash(instructions));
-}
-
-/** Refresh discovery configuration on an explicit reload, without a model turn. */
-export async function configureStreamingSharedResources(threadId: string, instructions: string, toolInstructions?: string): Promise<void> {
-  await updateContextHash(contextKey(threadId), contextHash(instructions), async known => {
-    // Older launches stored the shared notice and the tool index as one hash.
-    if (known && toolInstructions && known === contextHash(`${instructions}\n\n${toolInstructions}`)) return;
-    await withCodexConnection(async request => {
-      await request('thread/resume', { threadId, excludeTurns: true });
-      // A loaded thread can ignore configuration overrides on resume.
-      await injectDeveloperContext(request, threadId, instructions);
-    });
-  });
-}
-
-const platformSkillContextKey = (threadId: string) => `${contextKey(threadId)}:platform-skills`;
+const platformSkillContextKey = (threadId: string) => `${currentCodexEngine().socket}:${threadId}:platform-skills`;
 
 export function invalidateCodexPlatformSkills(threadId: string) {
   const key = platformSkillContextKey(threadId);
-  sharedContextFingerprints.delete(key);
+  platformContextFingerprints.delete(key);
   try {
     getDb().prepare('DELETE FROM shared_resource_injections WHERE scope_key=?').run(key);
   } catch { /* A file-only adapter has no platform journal. */ }

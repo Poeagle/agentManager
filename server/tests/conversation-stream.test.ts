@@ -4,7 +4,7 @@ import {mkdtempSync,rmSync} from 'fs';
 import {tmpdir} from 'os';
 import {join} from 'path';
 import {WebSocketServer,type WebSocket} from 'ws';
-import {createStreamingCodexThread,interruptStreamingCodexThread,configureStreamingSharedResources,configureStreamingPlatformSkills,submitStreamingCodexInput,observeCodexConversation,type ConversationStreamFrame} from '../src/services/agents/codex/stream.js';
+import {createStreamingCodexThread,interruptStreamingCodexThread,configureStreamingPlatformSkills,submitStreamingCodexInput,observeCodexConversation,type ConversationStreamFrame} from '../src/services/agents/codex/stream.js';
 import {codexNativeChildren} from '../src/services/agents/codex/native-children.js';
 import {compactCodexConversation} from '../src/services/agents/codex/actions.js';
 import {conversationMessageId} from '../src/services/conversation-reader.js';
@@ -42,17 +42,17 @@ afterEach(async()=>{stop?.();stop=undefined;for(const client of wss.clients) cli
 const send=(method:string,params:unknown)=>peer.send(JSON.stringify({method,params}));
 describe('native Codex conversation streaming',()=>{
   it('passes only the new thread shell its tab credential and retains model settings',async()=>{
-    await createStreamingCodexThread('/project','initial','Discover agent-docs',{model:'chosen',effort:'high'},undefined,{
+    await createStreamingCodexThread('/project','initial',{model:'chosen',effort:'high'},undefined,{
       AGENT_MANAGER_COLLABORATION_SESSION:'private-fixture',
       AGENT_MANAGER_MCP_URL:'http://127.0.0.1:1/api/agent-docs/mcp',
-    });
+    }, 'Discover agent-docs');
     const started=requestParams.find(entry=>entry.method==='thread/start')!.params;
     expect(started).toMatchObject({developerInstructions:'Discover agent-docs',config:{
       model_reasoning_effort:'high',shell_environment_policy:{set:{AGENT_MANAGER_COLLABORATION_SESSION:'private-fixture'}},
       'mcp_servers.agent_manager': {url:'http://127.0.0.1:1/api/agent-docs/mcp',http_headers:{Authorization:'Bearer private-fixture'}},
     }});
     expect(JSON.stringify(submissions)).not.toContain('private-fixture');
-    await createStreamingCodexThread('/project','unbound',undefined,{model:'chosen'});
+    await createStreamingCodexThread('/project','unbound',{model:'chosen'});
     const unbound=requestParams.filter(entry=>entry.method==='thread/start').at(-1)!.params;
     expect(unbound.config).not.toHaveProperty(['mcp_servers.agent_manager']);
   });
@@ -382,18 +382,18 @@ describe('native Codex conversation streaming',()=>{
     expect(requests.filter(method=>method==='thread/start')).toHaveLength(1);expect(requests.filter(method=>method==='turn/start')).toHaveLength(1);
   });
   it('starts the first turn with the selected model and parameters',async()=>{
-    await createStreamingCodexThread('/project','initial',undefined,{model:'chosen',provider:'provider',effort:'high',service_tier:'fast'});
+    await createStreamingCodexThread('/project','initial',{model:'chosen',provider:'provider',effort:'high',service_tier:'fast'});
     expect(requestParams.find(frame=>frame.method==='thread/start')?.params).toMatchObject({model:'chosen',modelProvider:'provider',config:{model_reasoning_effort:'high'},serviceTier:'fast'});
     expect(requestParams.find(frame=>frame.method==='turn/start')?.params).toMatchObject({model:'chosen',effort:'high',serviceTier:'fast',input:[{text:'initial'}]});
   });
   it('carries the platform submission identity on an initial turn without changing the prompt',async()=>{
-    await createStreamingCodexThread('/project','scheduled prompt',undefined,undefined,'scheduled-client');
+    await createStreamingCodexThread('/project','scheduled prompt',undefined,'scheduled-client');
     expect(requestParams.find(frame=>frame.method==='turn/start')?.params).toMatchObject({clientUserMessageId:'scheduled-client',input:[{text:'scheduled prompt'}]});
   });
   it('injects the current Skill directory before input on fresh and existing threads', async () => {
     const initial = '<octoally_platform_skills>\n## Available platform skills\n- first-skill\n</octoally_platform_skills>';
     const updated = initial.replace('first-skill', 'ppt-generator');
-    const id = await createStreamingCodexThread('/project','first task',undefined,undefined,undefined,undefined,undefined,initial);
+    const id = await createStreamingCodexThread('/project','first task',undefined,undefined,undefined,undefined,initial);
     await submitStreamingCodexInput(id, 'what skills can I use?', undefined, [], undefined, false, false, updated);
     await submitStreamingCodexInput(id, 'read a skill', undefined, [], undefined, false, false, updated);
     const context = requestParams.filter(frame => frame.method === 'thread/inject_items');
@@ -440,21 +440,20 @@ describe('native Codex conversation streaming',()=>{
     expect(next.indexOf(context!)).toBeLessThan(next.findIndex(frame => frame.method === 'turn/start'));
     expect(submissions).toHaveLength(1);
   });
-  it('passes shared-resource discovery as configuration, never as a human message or extra model turn',async()=>{
-    requestParams=[];
-    const instructions='<octoally_shared_resources>entry only</octoally_shared_resources>';
-    const skill='Discover agent-docs only when needed.';
-    await createStreamingCodexThread('/project','actual user task',instructions,undefined,undefined,undefined,skill);
-    expect(requestParams.find(frame=>frame.method==='thread/start')?.params.developerInstructions).toBe(instructions+'\n\n'+skill);
+  it('injects the platform catalog once without resubmitting the user task', async () => {
+    const guide = 'Use these platform tools in this tab.';
+    const catalog = 'Discover agent-docs only when needed.';
+    const thread = await createStreamingCodexThread('/project', 'actual user task', undefined, undefined, undefined, guide, catalog);
+    expect(requestParams.find(frame => frame.method === 'thread/start')?.params.developerInstructions).toBe(guide);
+    expect(requestParams.find(frame => frame.method === 'thread/inject_items')?.params.items[0].content[0].text).toBe(catalog);
     expect(submissions).toHaveLength(1);
-    expect(JSON.stringify(submissions)).not.toContain('octoally_shared_resources');
-    const before=requestParams.length;await configureStreamingSharedResources('019ff001-8888-7888-8888-888888888888',instructions);expect(requestParams).toHaveLength(before);
-    await Promise.all([configureStreamingSharedResources('thread',instructions),configureStreamingSharedResources('thread',instructions)]);
-    expect(requestParams.find(frame=>frame.method==='thread/resume')?.params).toEqual({threadId:'thread',excludeTurns:true});
-    expect(requestParams.at(-1)).toMatchObject({method:'thread/inject_items',params:{threadId:'thread',items:[{role:'developer',content:[{type:'input_text',text:instructions}]}]}});
-    const injected=requestParams.filter(frame=>frame.method==='thread/inject_items').length;
-    await configureStreamingSharedResources('thread',instructions);
-    expect(requestParams.filter(frame=>frame.method==='thread/inject_items')).toHaveLength(injected);
+    expect(JSON.stringify(submissions)).not.toContain(catalog);
+    const before = requestParams.length;
+    await configureStreamingPlatformSkills(thread, catalog);
+    expect(requestParams).toHaveLength(before);
+    const revised = catalog + ' Updated catalog.';
+    await Promise.all([configureStreamingPlatformSkills('thread', revised), configureStreamingPlatformSkills('thread', revised)]);
+    expect(requestParams.filter(frame => frame.method === 'thread/inject_items' && frame.params.threadId === 'thread')).toHaveLength(1);
     expect(submissions).toHaveLength(1);
   });
   it('streams real deltas into one stable message, includes intermediate progress, excludes tools/reasoning and settles without duplication',async()=>{

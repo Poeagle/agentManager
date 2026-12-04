@@ -309,7 +309,7 @@ export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
     const {claudeAdapter}=await import('../services/agents/claude/adapter.js');
     const claudePreference={model:preference.model,effort:''};
     if(!claudeAdapter.lifecycle?.prepareFresh)throw Error('Claude Agent 不支持新开会话');
-    const result=await newSessionConversation(req.params.id,claudePreference,{environmentId:environmentId||'',prepare:context=>claudeAdapter.lifecycle!.prepareFresh!(context,undefined,claudePreference)});
+    const result=await newSessionConversation(req.params.id,claudePreference,{environmentId:environmentId||'',prepare:context=>claudeAdapter.lifecycle!.prepareFresh!(context,claudePreference)});
     if(!result.ok)return reply.code(409).send({error:result.error});
     return {...result,session:getSession(req.params.id)};
    }

@@ -133,13 +133,13 @@ describe('Codex environments UI',()=>{
  });
  it('disables account switching while a task is running',async()=>{mount(<ConversationEnvironmentSelector sessionId="s" busy/>);expect(await screen.findByRole('combobox',{name:'选择 Codex 账号环境'})).toBeDisabled();});
  it('creates a new Codex tab with the authorized account instead of falling back to native',async()=>{
-  const p:Project={id:'p',name:'Project',path:'/fixture/project',description:null,session_prompt:null,openclaw_prompt:null,color:'',created_at:'',tool_access:{can_session:true,can_terminal:false,session_clients:['codex']}};
+  const p:Project={id:'p',name:'Project',path:'/fixture/project',description:null,color:'',created_at:'',tool_access:{can_session:true,can_terminal:false,session_clients:['codex']}};
   vi.mocked(api.sessions.create).mockResolvedValueOnce({ok:true,session:{id:'s'} as any});mount(<ProjectSessionCreateDialog project={p} onClose={vi.fn()} onSessionCreated={vi.fn()}/>);
   await waitFor(()=>expect(screen.getByRole('combobox',{name:'新标签页 Codex 环境'})).toHaveValue(account.id));await waitFor(()=>expect(screen.getByRole('button',{name:'新建会话'})).toBeEnabled());fireEvent.click(screen.getByRole('button',{name:'新建会话'}));await waitFor(()=>expect(api.sessions.create).toHaveBeenCalledWith(expect.objectContaining({environment_id:account.id,cli_type:'codex'})));
  });
  it('blocks new tabs when no Codex environments are authorized',async()=>{vi.mocked(api.codexEnvironments.list).mockResolvedValueOnce({environments:[]});const ready=vi.fn();const {CodexCreateEnvironment}=await import('../src/components/CodexCreateEnvironment');mount(<CodexCreateEnvironment projectId="p" onChange={vi.fn()} onReady={ready}/>);expect(await screen.findByRole('alert')).toHaveTextContent('没有可使用');expect(ready).toHaveBeenLastCalledWith(false);});
  it('creates a Claude tab with the selected Provider through the normal project flow',async()=>{
-  const p:Project={id:'p',name:'Project',path:'/fixture/project',description:null,session_prompt:null,openclaw_prompt:null,color:'',created_at:'',tool_access:{can_session:true,can_terminal:false,session_clients:['claude']}};
+  const p:Project={id:'p',name:'Project',path:'/fixture/project',description:null,color:'',created_at:'',tool_access:{can_session:true,can_terminal:false,session_clients:['claude']}};
   vi.mocked(api.sessions.create).mockResolvedValueOnce({ok:true,session:{id:'s'} as any});
   mount(<ProjectSessionCreateDialog project={p} onClose={vi.fn()} onSessionCreated={vi.fn()}/>);
   const select=await screen.findByRole('combobox',{name:'新会话 Claude Provider'});
@@ -151,7 +151,7 @@ describe('Codex environments UI',()=>{
   })));
  });
  it('creates a Claude tab with the native Provider without an environment authorization error',async()=>{
-  const p:Project={id:'p',name:'Project',path:'/fixture/project',description:null,session_prompt:null,openclaw_prompt:null,color:'',created_at:'',tool_access:{can_session:true,can_terminal:false,session_clients:['claude']}};
+  const p:Project={id:'p',name:'Project',path:'/fixture/project',description:null,color:'',created_at:'',tool_access:{can_session:true,can_terminal:false,session_clients:['claude']}};
   vi.mocked(api.sessions.create).mockResolvedValueOnce({ok:true,session:{id:'s'} as any});
   mount(<ProjectSessionCreateDialog project={p} onClose={vi.fn()} onSessionCreated={vi.fn()}/>);
   await waitFor(()=>expect(screen.getByRole('combobox',{name:'新会话 Claude Provider'})).toHaveValue('anthropic'));

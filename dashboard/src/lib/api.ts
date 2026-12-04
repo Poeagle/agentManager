@@ -155,12 +155,6 @@ export interface PlatformRole { id: string; name: string; description: string; b
 export interface MyPermissions { permissions: PermissionGrants; roles: Array<{ id: string; name: string }>; catalog: PermissionDefinition[]; }
 export interface AuthStatus { needsSetup: boolean; authenticated: boolean; user: AuthUser | null; }
 export interface AuthCredentials { username: string; password: string; display_name?: string; }
-export interface SharedResourcesInput {
-  directory: string; scope_path?: string; env_file?: string; instructions: string;
-  enabled: boolean; revision: number;
-}
-export interface SharedResources extends SharedResourcesInput { scope_path:string;env_file:string;env_exists: boolean; }
-export interface SharedEnvFile { path: string; content: string; hash: string | null; exists: boolean; revision: number; }
 export type PromptEnhancerMode = 'base' | 'lite' | 'standard' | 'expert' | 'publish';
 export interface PromptEnhancerConfig {
   source?:AiSource;
@@ -387,16 +381,6 @@ export const api = {
     list:()=>fetchJSON<{current:string;environments:CodexEnvironment[]}>('/claude/environments'),
   },
 
-  sharedResources: {
-    get: () => fetchJSON<{ resources: SharedResources }>('/me/shared-resources'),
-    openEnv: () => fetchJSON<SharedEnvFile>('/me/shared-resources/env/open', { method: 'POST' }),
-    createEnv: () => fetchJSON<SharedEnvFile>('/me/shared-resources/env/create', { method: 'POST' }),
-    browse: (path?:string) => fetchJSON<BrowseResult>(`/me/shared-resources/browse${path?`?path=${encodeURIComponent(path)}`:''}`),
-    saveEnv: (data: { content: string; expected_hash: string | null; revision: number }) => fetchJSON<{path: string; hash: string; exists: boolean}>('/me/shared-resources/env', { method: 'PUT', body: JSON.stringify(data) }),
-    save: (data: SharedResourcesInput) => fetchJSON<{ resources: SharedResources }>('/me/shared-resources', { method: 'PUT', body: JSON.stringify(data) }),
-    preview: (scope_path: string) => fetchJSON<{ projects: Array<{ id: string; name: string; path: string }> }>('/me/shared-resources/preview', { method: 'POST', body: JSON.stringify({ scope_path }) }),
-    delete: () => fetchJSON<{ ok: boolean }>('/me/shared-resources', { method: 'DELETE' }),
-  },
   auth: {
     status: () => fetchJSON<AuthStatus>('/auth/status'),
     setup: (data: AuthCredentials) => fetchJSON<{ user: AuthUser }>('/auth/setup', { method: 'POST', body: JSON.stringify(data) }),
@@ -588,12 +572,12 @@ export const api = {
   agentQuota:{read:(agentId:string,force=false)=>fetchJSON<AgentQuotaResponse>(`/agent-quota/${encodeURIComponent(agentId)}${force?'?refresh=true':''}`)},
   projects: {
     list: async () => {const data=await fetchJSON<{projects:Project[];agents?:AgentDescriptor[]}>('/projects');return {...data,projects:data.projects.map(project=>({...project,agent_catalog:data.agents}))};},
-    create: (data: { name: string; path: string; description?: string; session_prompt?: string; openclaw_prompt?: string; color?: string }) =>
+    create: (data: { name: string; path: string; description?: string; color?: string }) =>
       fetchJSON<{ ok: boolean; project: Project }>('/projects', {
         method: 'POST',
         body: JSON.stringify(data),
       }),
-    update: (id: string, data: { name?: string; description?: string; session_prompt?: string | null; openclaw_prompt?: string | null; color?: string }) =>
+    update: (id: string, data: { name?: string; description?: string; color?: string }) =>
       fetchJSON<{ ok: boolean; project: Project }>(`/projects/${id}`, {
         method: 'PATCH',
         body: JSON.stringify(data),
@@ -1253,8 +1237,6 @@ export interface Project {
   name: string;
   path: string;
   description: string | null;
-  session_prompt: string | null;
-  openclaw_prompt: string | null;
   color: string;
   created_at: string;
   updated_at?: string;

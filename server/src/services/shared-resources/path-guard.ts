@@ -11,8 +11,7 @@ function canonical(path: string): string {
   catch { const parent = dirname(absolute); return parent === absolute ? absolute : join(canonical(parent), absolute.slice(parent.length + (parent === '/' ? 0 : 1))); }
 }
 
-/** Resource configuration is managed only by the owner-scoped API. Generic
- * file reads/exports must never provide an alternate route to the keyring. */
+/** Deny access to instance data and legacy registered credentials through generic file routes. */
 export function privateResourcePath(path: string, includeAncestors = false): boolean {
   const targets = [resolve(path), canonical(path)];
   const legacySkills = join(dirname(resolve(config.dbPath)), 'personal-skills');

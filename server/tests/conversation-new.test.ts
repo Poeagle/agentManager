@@ -88,7 +88,7 @@ describe('fresh conversation in the same tab',()=>{
    expect((await sessionPlatformTools(current)).platformToolInstructions).toContain(CONVERSATION_HISTORY_HINT);
    expect((await listTabConversationMemory('new-test',{limit:10})).messages.map(message=>message.text)).toEqual(['归档问题','归档答复']);
    if (replaces) {
-    const launchInstructions = vi.mocked(prepareFreshCodexConversation).mock.calls[0][6];
+    const launchInstructions = vi.mocked(prepareFreshCodexConversation).mock.calls[0][5];
     expect(launchInstructions).toContain(identity);
     expect(launchInstructions).toContain(CONVERSATION_HISTORY_HINT);
     expect(launchInstructions).not.toContain('归档问题');
@@ -512,7 +512,7 @@ describe('fresh conversation in the same tab',()=>{
  });
  it('validates a fresh model without loading the full session controls view',async()=>{
   const preference={model:'fixture-model',effort:'high'};
-  const result=await newSessionConversation('new-test',preference);expect(result.ok).toBe(true);expect(readConversationControls).not.toHaveBeenCalled();expect(validateModelPreference).toHaveBeenCalledWith(preference,true);expect(vi.mocked(prepareFreshCodexConversation).mock.calls[0][3]).toEqual(preference);
+  const result=await newSessionConversation('new-test',preference);expect(result.ok).toBe(true);expect(readConversationControls).not.toHaveBeenCalled();expect(validateModelPreference).toHaveBeenCalledWith(preference,true);expect(vi.mocked(prepareFreshCodexConversation).mock.calls[0][2]).toEqual(preference);
  });
  it('does not replace the current session when fresh model validation fails',async()=>{
   vi.mocked(validateModelPreference).mockRejectedValueOnce(Error('invalid model'));
@@ -558,7 +558,7 @@ it('creates an empty conversation in the selected account without copying old at
   const preference={model:'fixture-model',effort:'high'};
   const result=await newSessionConversation('new-test',preference,undefined,native,'account:brief');
   expect(result).toMatchObject({ok:true});expect(prepare).toHaveBeenCalledOnce();
-  expect(prepare.mock.calls[0][1]).toBe('account:brief');expect(prepare.mock.calls[0][3]).toEqual(preference);
+  expect(prepare.mock.calls[0][1]).toBe('account:brief');expect(prepare.mock.calls[0][2]).toEqual(preference);
   expect(getSession('new-test')?.agent_environment_id).toBe('account:brief');
   expect(result).toMatchObject({previous_conversation_deletion:'pending'});
   expect(getSession(result.history_id!)).toMatchObject({native_session_id:native,agent_environment_id:null});

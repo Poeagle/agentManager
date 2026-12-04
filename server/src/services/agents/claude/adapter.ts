@@ -14,7 +14,7 @@ import { resolveClaudeDir } from "./archive.js";
 import {
   claudeCommand,
   claudePermissions,
-  claudeResources,
+  claudeInstructions,
 } from "./commands.js";
 import {
   capabilities,
@@ -65,7 +65,6 @@ export const claudeAdapter: AgentDefinition = {
       "launch",
       "resume",
       "attachments",
-      "sharedResources",
     ]),
   },
   identity: {
@@ -232,7 +231,7 @@ export const claudeAdapter: AgentDefinition = {
       return null;
     },
     compact: compactClaudeConversation,
-    prepareFresh: async (context,instructions,preference) => {
+    prepareFresh: async (context,preference) => {
       if(!context.projectPath)throw Error("Claude managed session is missing project context");
       if(!preference){
         const current=await (await import('./controls.js')).readClaudeControls(context);
@@ -242,7 +241,7 @@ export const claudeAdapter: AgentDefinition = {
       const nativeId=randomUUID();
       let provider=(await import("./providers.js")).claudeRuntimeProvider(context.session,context.environmentAccess);
       if(!provider&&!context.session.agent_environment_id)provider=(await import("./providers.js")).claudeNativeRuntimeProvider(context.environmentAccess);
-      const runtime=(await import("./sdk-runtime.js")).ensureClaudeRuntime(nativeId,context.projectPath,instructions,
+      const runtime=(await import("./sdk-runtime.js")).ensureClaudeRuntime(nativeId,context.projectPath,undefined,
         provider?{model:runtimeModel(provider,preference),effort:""}:preference,false,provider,context.platformToolEnvironment,context.platformSkillDirectories,context.platformToolInstructions);
       if(preference)
         (await import("./controls.js")).saveClaudeSessionModelPreference(
@@ -251,7 +250,7 @@ export const claudeAdapter: AgentDefinition = {
         );
       return nativeId;
     },
-    prepareFreshInEnvironment: async (context,environmentId,instructions,preference) => {
+    prepareFreshInEnvironment: async (context,environmentId,preference) => {
       const target={...context,session:{...context.session,agent_environment_id:environmentId}};
       const controls=await import('./controls.js');
       const current=await controls.readClaudeControls(context);
@@ -259,7 +258,7 @@ export const claudeAdapter: AgentDefinition = {
       if(!chosen.model)throw Error('无法确认当前模型，请选择目标模型');
       const providers=await import('./providers.js');
       if(!providers.claudeProviderModelsForEnvironment(environmentId).includes(chosen.model))throw Error('目标账号不支持所选模型，请重新选择');
-      return claudeAdapter.lifecycle!.prepareFresh!(target,instructions,{model:chosen.model,effort:''});
+      return claudeAdapter.lifecycle!.prepareFresh!(target,{model:chosen.model,effort:''});
     },
     release: async (context) => {
       if (context.nativeId)
@@ -294,7 +293,7 @@ export const claudeAdapter: AgentDefinition = {
     collaborationOptions: claudeCollaborationOptions,
     validateCollaborationLaunch: validateClaudeCollaborationLaunch,
     supportsInitialClientId: true,
-    prepare: async (context, task, instructions, resume, initialClientId) => {
+    prepare: async (context, task, resume, initialClientId) => {
       const nativeId = resume ? context.nativeId || undefined : randomUUID();
       if (!nativeId || !context.projectPath)
         throw Error("Claude managed session is missing project context");
@@ -321,7 +320,7 @@ export const claudeAdapter: AgentDefinition = {
       const runtime = (await import("./sdk-runtime.js")).ensureClaudeRuntime(
         nativeId,
         context.projectPath,
-        instructions,
+        undefined,
         selectedPreference,
         !!resume,
         provider,
@@ -345,7 +344,7 @@ export const claudeAdapter: AgentDefinition = {
     configure: claudePermissions,
     build: claudeCommand,
     permissions: claudePermissions,
-    sharedResources: claudeResources,
+    withInstructions: claudeInstructions,
   },
   management: claudeManagement({
     sessionHost: "managed",
@@ -370,7 +369,6 @@ export const claudeAdapter: AgentDefinition = {
       "launch",
       "resume",
       "attachments",
-      "sharedResources",
     ]),
   }),
 };

@@ -26,7 +26,6 @@ export const AGENT_FEATURES = [
   "launch",
   "resume",
   "attachments",
-  "sharedResources",
   "quota",
   "nativeChildren",
 ] as const;
@@ -801,11 +800,10 @@ export interface AgentLifecyclePort {
   compact(context: AgentContext): Promise<void>;
   prepareFresh(
     context: AgentContext,
-    instructions?: string,
     preference?: ModelPreference,
   ): Promise<string>;
   /** Prepare an empty conversation in another authorized environment. */
-  prepareFreshInEnvironment?(context: AgentContext, environmentId: string, instructions?: string, preference?: ModelPreference): Promise<string>;
+  prepareFreshInEnvironment?(context: AgentContext, environmentId: string, preference?: ModelPreference): Promise<string>;
   discardFresh?(context: AgentContext): Promise<void>;
   /** Capture adapter-owned mutable state before preparing a replacement. */
   freshRollback?(context: AgentContext): () => void;
@@ -861,7 +859,6 @@ export interface AgentLaunchPort {
   prepare(
     context: AgentContext,
     task: string,
-    instructions?: string,
     resume?: boolean,
     initialClientId?: string,
   ): Promise<AgentLaunchPlan>;
@@ -875,7 +872,7 @@ export interface AgentCommandPort {
   ): string;
   build(options: AgentCommandOptions): string;
   permissions(command: string): string;
-  sharedResources(command: string, instructions: string): string;
+  withInstructions(command: string, instructions: string): string;
 }
 export interface AgentIdentityPort {
   read(session: AgentSession): string | null;

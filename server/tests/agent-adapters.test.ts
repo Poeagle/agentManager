@@ -31,7 +31,7 @@ function fixture(path:string):AgentAdapter {
   telemetry:{read:async()=>({usage:null,observed_at:null})},statistics:{read:async()=>[]},quota:{read:async()=>{throw Error('unsupported');}},retry:{retryable:()=>false,inspect:async()=>{throw Error('unsupported');},start:async()=>{throw Error('unsupported');}},
   input:{submit:vi.fn(async()=>true),afterTerminalSubmit:async()=>{}},stream:{observe:()=>Object.assign(()=>{},{respond:()=>{}})},
   lifecycle:{preflight:async()=>null,bind:async()=>{},compact:async()=>{},prepareFresh:async()=> 'opaque/new/thread',release:async()=>{},interrupt:async()=>{}},
-  launch:{prepare:async()=>({nativeId:'opaque/thread:1'}),ready:async()=>{}},commands:{configure:command=>command,build:options=>`fixture --native ${options.resumeId||options.assignId||'new'}`,permissions:command=>command,sharedResources:command=>command},
+  launch:{prepare:async()=>({nativeId:'opaque/thread:1'}),ready:async()=>{}},commands:{configure:command=>command,build:options=>`fixture --native ${options.resumeId||options.assignId||'new'}`,permissions:command=>command,withInstructions:command=>command},
  };
 }
 let unregister:(()=>void)|undefined;
