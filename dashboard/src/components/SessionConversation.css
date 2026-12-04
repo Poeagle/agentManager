@@ -354,6 +354,9 @@
   padding:3px 16px;
 }
 .conversation-reading-actions {display:flex;gap:3px;}
+.channel-reading-toolbar .conversation-reading-toolbar {justify-content:flex-start;padding:0;}
+.channel-reading-toolbar .session-chat-context-panel {position:static;}
+.channel-reading-toolbar .session-chat-context-list {inset-inline: auto 8px;width:min(400px, calc(100% - 16px));z-index:7;}
 .conversation-reading-actions button,.conversation-reading-panel header button,.conversation-reading-artifact button:last-child,
 .conversation-reading-panel form button {
   display:grid;
@@ -418,14 +421,17 @@
 .conversation-reading-outline .conversation-reading-heading {padding-block:3px;color:var(--text-secondary);}
 [data-reading-focus] {outline:2px solid color-mix(in srgb,var(--accent) 55%,transparent);outline-offset:3px;border-radius:4px;}
 @media (max-width: 759px) {
-  .conversation-reading-actions:not(:has(.conversation-share-action,.conversation-scheduled-action)),
-  .conversation-reading-actions button[aria-pressed],.conversation-reading-panel,
+  .conversation-reading-toolbar:not(:where(.channel-reading-toolbar *)) .conversation-reading-actions:not(:has(.conversation-share-action,.conversation-scheduled-action)),
+  .conversation-reading-toolbar:not(:where(.channel-reading-toolbar *)) .conversation-reading-actions button[aria-pressed],
+  .conversation-reading-layout:not([data-external-toolbar]) .conversation-reading-panel,
   .conversation-reading-toolbar:not(:has(.session-chat-context-panel,.conversation-share-action,.conversation-scheduled-action)) {display:none;}
+  .conversation-reading-layout[data-external-toolbar] .conversation-reading-panel {width:min(290px, 56%);}
 }
 
+.manager-ui .session-scheduled-tasks-table .table-actions-column {width:200px;}
 @media (max-width: 520px) {
   .manager-ui .session-scheduled-tasks-table .data-table :is(th,td) {padding-inline:4px;}
-  .manager-ui .session-scheduled-tasks-table .table-actions-column {width:28%;min-width:0;}
+  .manager-ui .session-scheduled-tasks-table .table-actions-column {width:30%;min-width:0;}
   .manager-ui .session-scheduled-tasks-table .table-actions {flex-wrap:wrap;min-width:0;gap:3px;}
 }
 

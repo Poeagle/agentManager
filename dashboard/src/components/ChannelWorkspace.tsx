@@ -19,25 +19,27 @@ export function ChannelWorkspace({tab, selected, canWrite, onEdit, onRenameChat,
   onRenameChat?: (id: string, name: string) => Promise<void>; userId: string;
 }) {
   const [controlsHost,setControlsHost] = useState<HTMLDivElement|null>(null);
+  const [readingToolbarHost, setReadingToolbarHost] = useState<HTMLDivElement | null>(null);
   return <section className="flex h-full min-h-0 min-w-0 flex-col" aria-label={tab.name + ' 渠道工作区'}>
-    <header className="flex shrink-0 flex-wrap items-center gap-2 border-b px-2 py-1" style={{borderColor:'var(--border)'}}>
-      {onEdit && <button type="button" className="workspace-header-button border" style={style} onClick={onEdit}
+    <header className="relative flex shrink-0 flex-wrap items-center gap-2 border-b px-2 py-1" style={{borderColor:'var(--border)'}}>
+      {onEdit && <button type="button" className="workspace-header-button shrink-0 whitespace-nowrap border" style={style} onClick={onEdit}
         title={tab.channel_id ? '管理此会话的用户绑定和项目订阅' : '管理平台会话的项目订阅和提示词'}>
         <Settings2 size={14} aria-hidden="true" />{tab.channel_id ? '会话设置' : '渠道设置'}
       </button>}
+      <div ref={setReadingToolbarHost} className="channel-reading-toolbar empty:hidden" />
       {tab.channel_id && selected && <ChannelInlineName key={selected.id} name={selected.title} editLabel="编辑会话名称"
         className="workspace-header-button min-w-0 max-w-64" detail={selected.address}
         onRename={onRenameChat ? name => onRenameChat(selected.id,name) : undefined} />}
       <div ref={setControlsHost} className="ml-auto" />
     </header>
     <div className="min-h-0 flex-1 overflow-hidden">
-      {selected ? <ChannelSession key={selected.id} chat={selected} userId={userId} controlsHost={controlsHost} canWrite={canWrite && selected.can_send && tab.enabled} />
+      {selected ? <ChannelSession key={selected.id} chat={selected} userId={userId} controlsHost={controlsHost} readingToolbarHost={readingToolbarHost} canWrite={canWrite && selected.can_send && tab.enabled} />
         : <p className="p-4 text-sm" style={{color:'var(--text-secondary)'}}>此机器人暂无会话。可以从左侧机器人的加号添加用户绑定。</p>}
     </div>
   </section>;
 }
 
-function ChannelSession({chat, userId, canWrite, controlsHost}: {chat: ChannelTabConversation; userId: string; canWrite: boolean; controlsHost: HTMLElement|null}) {
+function ChannelSession({chat, userId, canWrite, controlsHost, readingToolbarHost}: {chat: ChannelTabConversation; userId: string; canWrite: boolean; controlsHost: HTMLElement|null; readingToolbarHost: HTMLElement | null}) {
   const queryClient = useQueryClient();
   const archiveKey = useMemo(() => ['platform-ai-conversation', chat.id], [chat.id]);
   const archive = useQuery({queryKey:archiveKey, queryFn:({signal}) => platformAiApi.conversation(chat.id, signal)});
@@ -104,7 +106,7 @@ function ChannelSession({chat, userId, canWrite, controlsHost}: {chat: ChannelTa
     {session && <div className="relative min-h-0 flex-1">
       <SessionWorkspacePane
         session={canWrite ? session : {...session, my_access_level:'read'}}
-        userId={userId} active channelMessages={history} controlsHost={controlsHost}
+        userId={userId} active channelMessages={history} controlsHost={controlsHost} readingToolbarHost={readingToolbarHost}
         renderTerminal={(visible,suspended,onReady) => <Terminal sessionId={session.id} visible={visible} suspended={suspended}
           passiveResize={!canWrite} cliType={session.cli_type ?? undefined} agent={session.agent} onReady={onReady}
           onExit={() => {resume.terminalExited(session.id); void refresh();}} />}

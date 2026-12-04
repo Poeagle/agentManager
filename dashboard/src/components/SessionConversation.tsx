@@ -159,6 +159,7 @@ export function SessionConversation({
   draftScope,
   channelMessages,
   readingActions,
+  readingToolbarHost,
   presentation="full",
 }: {
   session: Session;
@@ -181,6 +182,7 @@ export function SessionConversation({
   draftScope?:string;
   channelMessages?: ConversationMessage[];
   readingActions?: ReactNode;
+  readingToolbarHost?: HTMLElement | null;
   presentation?:"full"|"notification";
 }) {
   const compaction = useConversationCompaction(
@@ -2219,9 +2221,10 @@ export function SessionConversation({
             onLoadOlder={loadOlder}
             onNavigate={navigate}
             width={notificationView ? undefined : { root: readingRoot, storageKey: `agentmanager-chat-width:${userId}` }}
+            toolbarHost={readingToolbarHost}
             actions={active && canRead && !notificationView ? <>
               {readingActions}
-              <SessionScheduledTasks sessionId={session.id} projectId={session.project_id} projectPath={projectPath}
+              <SessionScheduledTasks session={session} projectPath={projectPath}
                 canManage={canWrite} onNavigate={navigate} />
             </> : readingActions}
             context={active && canRead && (!notificationView || contextEntries.length > 0) && <ConversationSessionContext

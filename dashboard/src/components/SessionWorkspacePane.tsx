@@ -11,11 +11,12 @@ import {hasPermission,usePermissions} from '../lib/permissions';
 import type {ConversationFocus} from '../lib/notifications';
 import { isSessionEnded } from '../lib/session-signal-model';
 
-export function SessionWorkspacePane({session,userId,active,renderTerminal,onResume,onReload,onNewConversation,onClose,resuming,resumeFailed,controlsHost,shareAction,projectPath,onOpenFile,focusTarget,channelMessages}: {
+export function SessionWorkspacePane({session,userId,active,renderTerminal,onResume,onReload,onNewConversation,onClose,resuming,resumeFailed,controlsHost,readingToolbarHost,shareAction,projectPath,onOpenFile,focusTarget,channelMessages}: {
   session:Session;userId:string;active:boolean;
   renderTerminal:(visible:boolean,suspend:boolean,onReady:()=>void)=>ReactNode;
   onResume?:()=>void;onReload?:()=>Promise<void>;onNewConversation?:(preference?:import('../lib/api').AgentModelPreference,expectedNativeId?:string,environmentId?:string)=>Promise<string|void>;onClose?:()=>void;resuming?:boolean;resumeFailed?:boolean;
   controlsHost?:HTMLElement|null;
+  readingToolbarHost?: HTMLElement | null;
   shareAction?:ReactNode;
   projectPath?:string;onOpenFile?:(path:string)=>void;
   focusTarget?:ConversationFocus|null;
@@ -70,7 +71,7 @@ export function SessionWorkspacePane({session,userId,active,renderTerminal,onRes
         {terminalAvailable&&(managed?raw:!ended||openedRaw||raw) && renderTerminal(active&&raw,!raw&&ready,terminalReady)}
       </div>
       {canChat && <div className="absolute inset-0" style={{display:raw?'none':'block'}}><SessionConversation session={session} userId={userId} projectPath={projectPath} onOpenFile={onOpenFile} active={active&&!raw} onRaw={()=>choose('terminal')} onResume={onResume} onNewConversation={onNewConversation} onClose={onClose} resuming={resuming} resumeFailed={resumeFailed} focusTarget={focusTarget} channelMessages={channelMessages}
-        readingActions={raw ? undefined : shareAction}/></div>}
+        readingActions={raw ? undefined : shareAction} readingToolbarHost={readingToolbarHost}/></div>}
     </div>
   </div>;
 }

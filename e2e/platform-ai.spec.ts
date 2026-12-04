@@ -635,11 +635,26 @@ test('manages only the current Channels session schedules from its conversation 
     const composer = chat.getByRole('textbox', { name: '发送给当前 Agent 的消息' });
     await expect(composer).toBeInViewport();
 
-    const scheduleButton = chat.getByRole('group', { name: '对话阅读工具' }).getByRole('button', { name: '定时任务', exact: true });
+    const tools = chat.getByRole('group', { name: '对话阅读工具' });
+    const scheduleButton = tools.getByRole('button', { name: '定时任务', exact: true });
+    const expectToolbarAligned = async () => {
+      const settings = chat.getByRole('button', { name: '渠道设置' });
+      const settingsBox = (await settings.boundingBox())!;
+      for (const name of ['搜索对话', '交付物索引', '固定章节目录', '定时任务']) {
+        const button = tools.getByRole('button', { name, exact: true });
+        await expect(button).toBeInViewport();
+        const box = (await button.boundingBox())!;
+        expect(Math.abs(settingsBox.y - box.y)).toBeLessThan(3);
+      }
+    };
+    await expectToolbarAligned();
     await scheduleButton.click();
     const dialog = page.getByRole('dialog', { name: '当前标签页定时任务' });
     const table = dialog.getByRole('table', { name: '当前标签页定时任务列表' });
     await expect(table.getByText('此标签页暂无定时任务')).toBeVisible();
+    const desktop = (await dialog.boundingBox())!;
+    expect(desktop.width).toBeGreaterThan(900);
+    expect(Math.abs(desktop.x + desktop.width / 2 - page.viewportSize()!.width / 2)).toBeLessThan(2);
 
     const createTask = async (name: string, sessionId: string) => {
       const result = await page.request.post('/api/scheduled-tasks', { data: {
@@ -673,11 +688,27 @@ test('manages only the current Channels session schedules from its conversation 
 
     await page.setViewportSize({ width: 390, height: 844 });
     await page.reload();
-    await expect(scheduleButton).toBeInViewport();
+    await expectToolbarAligned();
+    await tools.getByRole('button', { name: '搜索对话', exact: true }).click();
+    await expect(chat.getByRole('searchbox', { name: '对话关键词' })).toBeVisible();
+    await chat.getByRole('button', { name: '关闭搜索对话' }).click();
     await expect(composer).toBeInViewport();
     await expect(chat.getByText('每日渠道检查', { exact: true })).toHaveCount(0);
     await scheduleButton.click();
     await expect(first).toBeVisible();
+    await first.getByRole('button', { name: '编辑 每日渠道检查' }).click();
+    const edit = page.getByRole('dialog', { name: '编辑定时任务' });
+    await expect(edit).toBeVisible();
+    expect(await edit.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+    await expect(edit.getByLabel('任务名称')).toHaveValue('每日渠道检查');
+    await expect(edit.getByLabel('执行时间')).toHaveValue('09:00');
+    await expect(edit.getByLabel('提示词')).toHaveValue('检查渠道反馈并汇报结果');
+    await edit.getByLabel('执行时间').fill('10:15');
+    await edit.getByLabel('提示词').fill('检查渠道反馈并汇报修复结果');
+    await edit.getByRole('button', { name: '保存更改' }).click();
+    await expect(first).toContainText('每天 10:15');
+    await expect(second).toContainText('每天 09:00');
+
     await first.getByRole('button', { name: '停用 每日渠道检查' }).click();
     await expect(first.getByText('已暂停')).toBeVisible();
     await expect(second.getByText('已启用')).toBeVisible();
@@ -688,6 +719,9 @@ test('manages only the current Channels session schedules from its conversation 
     expect((await page.request.post(`/api/scheduled-tasks/${taskId}/run`)).ok()).toBeTruthy();
     const inputCard = chat.getByRole('button', { name: /定时任务 每日渠道检查/ });
     await expect(inputCard).toBeVisible();
+    expect(engine.turns.at(-1)?.input).toEqual(expect.arrayContaining([
+      expect.objectContaining({ text: expect.stringContaining('检查渠道反馈并汇报修复结果') }),
+    ]));
     await scheduleButton.click();
     await first.getByRole('button', { name: '删除 每日渠道检查' }).click();
     const confirmation = page.getByRole('dialog', { name: '删除定时任务' });

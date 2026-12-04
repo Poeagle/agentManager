@@ -1,5 +1,7 @@
 import type { ScheduledTask } from './api';
 
+export const sessionScheduleDialogWidth = 1040;
+
 export const DAYS = [
   { value: 1, label: '一' },
   { value: 2, label: '二' },

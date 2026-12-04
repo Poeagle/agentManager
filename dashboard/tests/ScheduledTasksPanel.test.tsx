@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { SessionScheduledTasks } from '../src/components/SessionScheduledTasks';
 import { ScheduledTasksPanel } from '../src/components/ScheduledTasksPanel';
 import { ApiError, api, type ScheduledTask, type Session } from '../src/lib/api';
 
@@ -334,5 +335,44 @@ describe('ScheduledTasksPanel', () => {
     expect(within(table).getByText('已排队')).toBeVisible();
     expect(within(table).getByText('提交时已加入后续消息队列')).toBeVisible();
     expect(screen.getByLabelText('提示词').compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+});
+
+describe('SessionScheduledTasks', () => {
+  function renderSession(canManage: boolean) {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+    render(<QueryClientProvider client={client}>
+      <SessionScheduledTasks session={session} canManage={canManage} onNavigate={() => {}} />
+    </QueryClientProvider>);
+  }
+
+  it('keeps the draft on save failure and cancels back to the task row with focus', async () => {
+    vi.mocked(api.scheduledTasks.update).mockRejectedValueOnce(new ApiError('任务暂时无法保存', 400));
+    const user = userEvent.setup();
+    renderSession(true);
+    await user.click(screen.getByRole('button', { name: '定时任务' }));
+    const editButton = () => screen.getByRole('button', { name: `编辑 ${task.name}` });
+    await user.click(await screen.findByRole('button', { name: `编辑 ${task.name}` }));
+    await user.clear(editor().getByLabelText('任务名称'));
+    await user.type(editor().getByLabelText('任务名称'), '新的巡检任务');
+    await user.click(editor().getByRole('button', { name: '保存更改' }));
+    expect(await editor().findByRole('alert')).toHaveTextContent('任务暂时无法保存');
+    expect(editor().getByLabelText('任务名称')).toHaveValue('新的巡检任务');
+    const patch = vi.mocked(api.scheduledTasks.update).mock.calls[0]?.[1];
+    expect(patch).toMatchObject({ name: '新的巡检任务' });
+    expect(patch).not.toHaveProperty('target_session_id');
+    expect(patch).not.toHaveProperty('enabled');
+    expect(patch).not.toHaveProperty('start_conditions');
+    await user.click(editor().getByRole('button', { name: '取消' }));
+    expect(editButton()).toHaveFocus();
+    expect(editor().getByText(task.name)).toBeVisible();
+  });
+
+  it('keeps viewing available in a read-only session', async () => {
+    const user = userEvent.setup();
+    renderSession(false);
+    await user.click(screen.getByRole('button', { name: '定时任务' }));
+    expect(await editor().findByRole('button', { name: `查看 ${task.name}` })).toBeVisible();
+    expect(editor().queryByRole('button', { name: `编辑 ${task.name}` })).not.toBeInTheDocument();
   });
 });

@@ -1,17 +1,17 @@
 import { useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CalendarClock } from 'lucide-react';
-import { api, type ScheduledTask } from '../lib/api';
-import { formatScheduledDate, scheduleDescription, scheduledTaskStatus } from '../lib/scheduled-tasks';
+import { api, type ScheduledTask, type Session } from '../lib/api';
+import { formatScheduledDate, scheduleDescription, scheduledTaskStatus, sessionScheduleDialogWidth } from '../lib/scheduled-tasks';
 import { ConversationMarkdown } from './ConversationMarkdown';
 import { Dialog } from './Dialog';
+import { ScheduledTaskEditor } from './ScheduledTaskEditor';
 import { DataTable } from './table/DataTable';
 import { TableActionButton, TableActions } from './table/TableActions';
 import { useTableModel } from './table/use-table-model';
 
 type Props = {
-  sessionId: string;
-  projectId?: string | null;
+  session: Session;
   projectPath?: string;
   canManage: boolean;
   onNavigate: () => void;
@@ -19,29 +19,35 @@ type Props = {
 
 export function SessionScheduledTasks(props: Props) {
   const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
   return <>
-    <button type="button" className="conversation-scheduled-action" title="定时任务" aria-label="定时任务"
+    <button type="button" ref={trigger} className="conversation-scheduled-action" title="定时任务" aria-label="定时任务"
       aria-haspopup="dialog" onClick={() => setOpen(true)}><CalendarClock size={14} aria-hidden="true" /></button>
-    {open && <SessionScheduledTasksDialog {...props} onClose={() => setOpen(false)} />}
+    {open && <SessionScheduledTasksDialog {...props} onClose={() => { setOpen(false); trigger.current?.focus(); }} />}
   </>;
 }
 
-type TaskView = { taskId: string; kind: 'detail' | 'delete' };
+type TaskView =
+  | { kind: 'detail' | 'delete'; taskId: string }
+  | { kind: 'edit'; task: ScheduledTask };
 type TaskChange = { task: ScheduledTask; action: 'toggle' | 'delete' };
 
-function SessionScheduledTasksDialog({ sessionId, projectId, projectPath, canManage, onNavigate, onClose }: Props & {
+function SessionScheduledTasksDialog({ session, projectPath, canManage, onNavigate, onClose }: Props & {
   onClose: () => void;
 }) {
   const client = useQueryClient();
+  const projectId = session.project_id ?? undefined;
   const [view, setView] = useState<TaskView | null>(null);
   const back = useRef<HTMLButtonElement>(null);
+  const returnedEdit = useRef<HTMLButtonElement>(null);
+  const lastEdited = useRef<string | null>(null);
   const list = useQuery({
-    queryKey: ['scheduled-tasks', projectId ?? undefined],
-    queryFn: ({ signal }) => api.scheduledTasks.list(projectId ?? undefined, signal),
-    select: ({ tasks }) => tasks.filter(task => task.target_type === 'existing' && task.target_session_id === sessionId),
+    queryKey: ['scheduled-tasks', projectId],
+    queryFn: ({ signal }) => api.scheduledTasks.list(projectId, signal),
+    select: ({ tasks }) => tasks.filter(task => task.target_type === 'existing' && task.target_session_id === session.id),
   });
   const tasks = list.data ?? [];
-  const selected = view && tasks.find(task => task.id === view.taskId);
+  const selected = view && view.kind !== 'edit' && tasks.find(task => task.id === view.taskId);
   const mutation = useMutation({
     mutationFn: async ({ task, action }: TaskChange) => {
       if (action === 'delete') await api.scheduledTasks.delete(task.id);
@@ -63,8 +69,12 @@ function SessionScheduledTasksDialog({ sessionId, projectId, projectPath, canMan
     ? isDeleting ? '删除定时任务' : `定时任务 · ${selected.name}`
     : '当前标签页定时任务';
 
-  return <Dialog title={title} size="lg" width={720} appearance="manager" onClose={onClose}
-    initialFocus={selected ? back : undefined} busy={mutation.isPending}>
+  if (view?.kind === 'edit' && canManage) {
+    return <ScheduledTaskEditor task={view.task} boundSession={session} onClose={backToList} />;
+  }
+
+  return <Dialog title={title} size="image" width={sessionScheduleDialogWidth} appearance="manager" onClose={onClose}
+    initialFocus={selected ? back : returnedEdit} busy={mutation.isPending}>
     {selected ? isDeleting
       ? <div>
         <p className="text-sm leading-relaxed">删除「{selected.name}」也会移除该任务的运行记录。</p>
@@ -79,7 +89,7 @@ function SessionScheduledTasksDialog({ sessionId, projectId, projectPath, canMan
         <ScheduledTaskDetails task={selected} projectPath={projectPath} onNavigate={onNavigate} />
       </>
       : <DataTable label="当前标签页定时任务列表" model={table} fitWidth actions className="session-scheduled-tasks-table"
-        columnWidths={['w-[33%]', '', 'w-[16%]']}
+        columnWidths={['w-[30%]', '', 'w-[16%]']}
         loading={list.isPending} error={list.error?.message} onRetry={() => void list.refetch()}
         empty={!table.rows.length} emptyMessage={tasks.length ? '没有匹配的任务' : '此标签页暂无定时任务'}>
         {table.rows.map(task => <tr key={task.id}>
@@ -96,6 +106,13 @@ function SessionScheduledTasksDialog({ sessionId, projectId, projectPath, canMan
             <TableActionButton aria-label={`查看 ${task.name}`} disabled={mutation.isPending}
               onClick={() => { mutation.reset(); setView({ taskId: task.id, kind: 'detail' }); }}>查看</TableActionButton>
             {canManage && <>
+              <TableActionButton ref={lastEdited.current === task.id ? returnedEdit : undefined}
+                aria-label={`编辑 ${task.name}`} disabled={mutation.isPending}
+                onClick={() => {
+                  lastEdited.current = task.id;
+                  mutation.reset();
+                  setView({ task, kind: 'edit' });
+                }}>编辑</TableActionButton>
               <TableActionButton aria-label={`${task.enabled ? '停用' : '启用'} ${task.name}`} disabled={mutation.isPending}
                 onClick={() => mutation.mutate({ task, action: 'toggle' })}>{task.enabled ? '停用' : '启用'}</TableActionButton>
               <TableActionButton aria-label={`删除 ${task.name}`} disabled={mutation.isPending} style={{ color: 'var(--error)' }}

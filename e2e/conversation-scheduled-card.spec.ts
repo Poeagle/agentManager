@@ -109,9 +109,15 @@ for (const agent of ['codex', 'claude']) {
       const scheduleButton = chat.getByRole('group', { name: '对话阅读工具' }).getByRole('button', { name: '定时任务', exact: true });
       await scheduleButton.click();
       const schedules = page.getByRole('table', { name: '当前标签页定时任务列表' });
-      await expect(schedules.getByRole('row').filter({ hasText: '项目标签巡检计划' })).toContainText('已暂停');
+      const scheduleRow = schedules.getByRole('row').filter({ hasText: '项目标签巡检计划' });
+      await expect(scheduleRow).toContainText('已暂停');
+      await scheduleRow.getByRole('button', { name: '编辑 项目标签巡检计划' }).click();
+      const scheduleEditor = page.getByRole('dialog', { name: '编辑定时任务' });
+      await scheduleEditor.getByLabel('任务名称').fill('已更新的项目巡检');
+      await scheduleEditor.getByRole('button', { name: '保存更改' }).click();
+      await expect(schedules.getByRole('row').filter({ hasText: '已更新的项目巡检' })).toContainText('已暂停');
       await page.keyboard.press('Escape');
-      await expect(chat.getByText('项目标签巡检计划', { exact: true })).toHaveCount(0);
+      await expect(chat.getByText('已更新的项目巡检', { exact: true })).toHaveCount(0);
       const handoffCard = chat.getByRole('button', { name: /^开发 A/ });
       await expect(handoffCard).toBeVisible();
       await handoffCard.click();

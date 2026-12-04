@@ -1,5 +1,6 @@
 import {automaticConversationContext} from '../lib/conversation-context';
 import {memo,useEffect,useId,useMemo,useRef,useState,type RefObject,type ReactNode} from 'react';
+import {createPortal} from 'react-dom';
 import {ChevronUp,ExternalLink,FolderOpen,ListTree,LocateFixed,Search,X} from 'lucide-react';
 import {parseConversationInput} from '../lib/conversation-attachments';
 import {parseBriefContext} from '../lib/conversation-brief-context';
@@ -161,10 +162,10 @@ function conversationArtifacts(area: HTMLElement) {
   return [...artifacts.values()].reverse();
 }
 
-export function ConversationReadingWorkspace({ enabled, active, messages, scroll, hasMore, loadingOlder, onLoadOlder, onNavigate, width, actions, context, children }: {
+export function ConversationReadingWorkspace({ enabled, active, messages, scroll, hasMore, loadingOlder, onLoadOlder, onNavigate, width, actions, context, toolbarHost, children }: {
   enabled: boolean; active: boolean; messages: ConversationMessage[]; scroll: RefObject<HTMLDivElement | null>;
   hasMore: boolean; loadingOlder: boolean; onLoadOlder: () => Promise<boolean | undefined>; onNavigate: () => void;
-  width?: ReadingWidthSettings; actions?: ReactNode; context?: ReactNode; children: ReactNode;
+  width?: ReadingWidthSettings; actions?: ReactNode; context?: ReactNode; toolbarHost?: HTMLElement | null; children: ReactNode;
 }) {
   const [panel, setPanel] = useState<ReadingPanel | null>(null);
   const [draft, setDraft] = useState('');
@@ -240,8 +241,7 @@ export function ConversationReadingWorkspace({ enabled, active, messages, scroll
     setRemaining(0);
   }
 
-  return <>
-    {(enabled || actions || context) && <div className="conversation-reading-toolbar">
+  const toolbar = (enabled || actions || context) && <div className="conversation-reading-toolbar">
       {(enabled || actions) && <div ref={controls} className="conversation-reading-actions" role="group" aria-label="对话阅读工具">
         {enabled && (Object.keys(readingPanels) as ReadingPanel[]).map(kind => {
           const { action, icon: Icon } = readingPanels[kind];
@@ -254,8 +254,11 @@ export function ConversationReadingWorkspace({ enabled, active, messages, scroll
         {actions}
       </div>}
       {context}
-    </div>}
-    <div className="conversation-reading-layout" data-panel={enabled && panel ? panel : undefined}>
+    </div>;
+
+  return <>
+    {toolbarHost === undefined ? toolbar : toolbarHost && active && createPortal(toolbar, toolbarHost)}
+    <div className="conversation-reading-layout" data-external-toolbar={toolbarHost ? '' : undefined} data-panel={enabled && panel ? panel : undefined}>
       <div className="conversation-reading-main">
         {children}
         {width && <ConversationWidthHandles {...width} scroll={scroll} active={active} />}
