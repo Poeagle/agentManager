@@ -66,6 +66,12 @@ it('classifies every registered API route and rejects obsolete dashboard operati
       .toMatchObject([{endpoint_id:'POST /api/platform-ai/channels/:id/reconnect',transport:'user'}]);
     expect(catalog.describe('PUT /api/platform-ai/channels/:id', bindingGrants))
       .toMatchObject({transport:'user',parameters:expect.stringContaining('config.transport')});
+    const callbackId = 'POST /api/platform-ai/callbacks/:id';
+    expect(catalog.search('查看渠道语音转写失败', {agent_api:'read'}, 1, 'GET'))
+      .toMatchObject([{endpoint_id:'GET /api/platform-ai/conversations/:id'}]);
+    const callback = catalog.describe(callbackId, bindingGrants);
+    expect(callback).toMatchObject({access:'internal',parameters:expect.stringContaining('asr_refer_text')});
+    expect(callback?.invoke).toBeUndefined();
     const secret = catalog.describe('POST /api/platform-ai/channels/:id/bot-secret', {settings:'write',roles:'write'});
     expect(secret).toMatchObject({transport:'secret'});
     expect(secret?.invoke).toBeUndefined();

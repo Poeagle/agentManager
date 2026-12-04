@@ -98,7 +98,7 @@ function inbound(id = 'msg-1', user = 'wx-member', group?: string) {
     msgid: id, aibotid: 'bot-1', chattype: group ? 'group' : 'single', chatid: group, from: {userid: user}, msgtype: 'text', text: {content: '列出项目'},
   }};
 }
-function send(frame = inbound()) { sockets.at(-1)!.send(JSON.stringify(frame)); }
+function send(frame: object = inbound()) { sockets.at(-1)!.send(JSON.stringify(frame)); }
 async function connected(id: string) { await expect.poll(() => getBotTransport(id)?.status.state).toBe('connected'); }
 function groupWebhook() {
   return saveChannel({name: '开发通知群', kind: 'wecom_webhook', enabled: true, config: {}, secrets: {webhook_url: 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=group-key-private'}});
@@ -593,6 +593,39 @@ describe('WeCom image and mixed-message ingestion', () => {
 });
 
 describe('WeCom bot transport with the real official SDK and a local WebSocket peer', () => {
+  it('submits direct voice transcriptions once and rejects missing transcripts without executing them', async () => {
+    const channel = bot(); bind(channel.id); manager.start(); await connected(channel.id);
+    const native = channelNativeFixture(() => '语音已处理');
+    const voice = (id: string, content: unknown, sender = 'wx-member', group?: string) => {
+      const {body, ...frame} = inbound(id, sender, group);
+      return {...frame, body:{...body, msgtype:'voice', voice:{content},
+        quote:{msgtype:'voice', voice:{content:'不得代替本条语音'}}}};
+    };
+    const sentStream = (request: string, content: string) => frames.some(frame =>
+      frame.headers.req_id === request && frame.body?.stream?.content?.includes(content));
+    send(voice('group-voice', '群语音', 'wx-member', 'voice-group'));
+    send(voice('unbound-voice', '隐藏内容', 'unbound-wx'));
+    await expect.poll(() => sentStream('request-group-voice', '单聊')).toBe(true);
+    await expect.poll(() => sentStream('request-unbound-voice', '尚未绑定')).toBe(true);
+
+    const direct = voice('direct-voice', '  测试项目 DolphinDB，编号二零四七  ');
+    const missing = voice('empty-voice', '  ');
+    for (const frame of [direct, direct, missing, missing]) send(frame);
+    await expect.poll(() => frames.some(frame => frame.headers.req_id === 'request-direct-voice' && frame.body?.stream)).toBe(true);
+    for (let tick=0;tick<3;tick++) {worker.tick(); await worker.drain();}
+    expect(native).toHaveBeenCalledOnce();
+    expect(native.mock.calls[0][1]).toBe('测试项目 DolphinDB，编号二零四七');
+    expect(sentStream('request-direct-voice', '语音已处理')).toBe(true);
+    const rows = getDb().prepare("SELECT external_id, content, status, error FROM platform_ai_messages WHERE role='user' ORDER BY rowid").all();
+    expect(rows).toEqual([
+      {external_id:'direct-voice', content:'测试项目 DolphinDB，编号二零四七',status:'done',error:null},
+      {external_id:'empty-voice',content:'语音消息',status:'failed',error:expect.stringContaining('企微未提供语音转写')},
+    ]);
+    const replies = frames.filter(frame => frame.cmd === 'aibot_send_msg');
+    expect(replies).toEqual([expect.objectContaining({body:expect.objectContaining({chatid:'wx-member',
+      markdown:{content:expect.stringContaining('企微未提供语音转写')}})})]);
+  });
+
   it('runs the durable native inbox/outbox flow and delivers the reply without any extra model calls for notifications', async () => {
     const channel = bot(); bind(channel.id); manager.start(); await connected(channel.id);
     const native = channelNativeFixture(() => '项目查询结果');

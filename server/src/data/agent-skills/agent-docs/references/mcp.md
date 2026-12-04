@@ -79,6 +79,8 @@
 
 QQ 机器人在 QQ 后台和平台使用相同的接入方式。在网页的机器人设置中配置。创建表单通过 `POST /api/platform-ai/channels?create_tab=true` 保存，已有渠道设置通过 `PUT /api/platform-ai/channels/:id` 更新，传 `{name, kind:"qq", enabled, config:{app_id, transport:"websocket"}, secrets:{app_secret}}`。更新时省略凭据可保留原值。WebSocket 主动连接 QQ，不需要公网回调。已有未指定 transport 的配置按 Webhook 读取，显式指定 `transport:"webhook"` 时使用返回的 `callback_path` 配置 QQ 公网 HTTPS 回调。网页的「测试连接」通过 `POST /api/platform-ai/channels/:id/test` 检查在线认证，「重新连接」通过 `POST /api/platform-ai/channels/:id/reconnect` 重启连接。测试不会额外启动一个连接。先在 QQ 发一条文字，再按返回的 `senders` 绑定 OpenID。
 
+QQ WebSocket 和签名 Webhook 都支持单聊及已有群 @ 消息的语音附件转写。有效的 `asr_refer_text` 按附件顺序追加到正文。企微智能机器人只读取长连接单聊直接语音的 `voice.content`。缺少有效转写或合计超过 24000 字符时，平台记录 `messages[].status=failed`，原因见 `messages[].error`，并在原聊天提示改发文字或重发。回调 `POST /api/platform-ai/callbacks/:id` 由渠道服务验签调用，Agent 通过已有会话接口核对结果。
+
 双击机器人名或会话名可改显示名。「会话设置」管理当前用户映射和项目订阅。网页使用 `POST /api/platform-ai/channel-tabs` 或 `PUT /api/platform-ai/channel-tabs/:id` 保存 `{channel_id, name, prompt, conversation?: {id, title}, projects: {recipient_id, project_ids}}`，编辑仅提交改动字段。可选的 `conversation` 只修改已授权会话的显示名称。平台网页会话使用 `channel_id: null` 并省略 `recipient_id`。查询当前用户拥有的项目和接收目标使用 `GET /api/platform-ai/project-notifications`，传 `query: {"scope":"owned"}`。网页通过 `POST /api/platform-ai/channel-tabs/conversations/:id/session` 连接原生会话，传 `activate:false` 仅准备只读记录。访问按 `agent_api` 权限、聊天归属和当前绑定校验。
 
 企微原文随普通会话输入提交。用户可能在追问已送达的通知时，用 `agents.channel_notices`，或运行 `platform_api.py channel-notices`。确认目标后，用返回的 `message_id` 和 `route_id` 调 `continue_channel_notice`，备用命令为 `platform_api.py continue-channel-notice --message-id "$message_id" --route-id "$route_id"`。平台复核聊天、轮次、账号与项目权限，再转发用户原话。候选不唯一时按项目和标签澄清。

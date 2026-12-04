@@ -12,10 +12,13 @@ export interface Channel {
   config: Record<string, string>; secrets: Record<string, string>;
 }
 interface ChannelRow extends Omit<Channel, 'config' | 'secrets'> { config: string; secrets: string; owner_id: string | null }
+export const MAX_CHANNEL_TEXT_LENGTH = 24000;
+
 export interface InboundMessage {
   externalUserId: string; chatId: string; messageId: string; content: string;
   replyContext: Record<string, unknown>;
   images?: ImageSource[];
+  rejection?: string;
 }
 export class ChannelError extends Error {
   constructor(message: string, public statusCode = 400, public permanent = false) { super(message); }
@@ -186,7 +189,7 @@ export function decodeCallback(channel: Channel, method: string, query: Record<s
     freshTimestamp(timestamp);
     if (!equalText(hmacSignature(channel.secrets.signing_secret, timestamp, raw), String(headers['x-platform-signature'] || ''))) throw new ChannelError('消息签名无效', 401);
     const data = z.object({ message_id: z.string().min(1).max(256), user_id: z.string().min(1).max(256),
-      chat_id: z.string().min(1).max(256), content: z.string().trim().min(1).max(24000) }).strict().parse(JSON.parse(raw));
+      chat_id: z.string().min(1).max(256), content: z.string().trim().min(1).max(MAX_CHANNEL_TEXT_LENGTH) }).strict().parse(JSON.parse(raw));
     return { response: { accepted: true }, message: { externalUserId: data.user_id, chatId: data.chat_id, messageId: data.message_id, content: data.content, replyContext: {} } };
   }
   if (channel.kind === 'qq') {
@@ -229,8 +232,24 @@ export function decodeQqMessage(data: {op?: unknown; t?: unknown; d?: any}): Inb
   const d = data.d || {};
   const isGroup = data.t === 'GROUP_AT_MESSAGE_CREATE';
   const externalUserId = isGroup ? d.author?.member_openid : d.author?.user_openid;
+  const text = typeof d.content === 'string' ? d.content.replace(/<@!?\d+>/g, '').trim() : '';
+  const attachments: Array<{content_type?: unknown; asr_refer_text?: unknown} | null> =
+    Array.isArray(d.attachments) ? d.attachments : [];
+  const transcripts: string[] = [];
+  for (const attachment of attachments) {
+    if (attachment?.content_type === 'voice') {
+      transcripts.push(typeof attachment.asr_refer_text === 'string' ? attachment.asr_refer_text.trim() : '');
+    }
+  }
+  const content = [text, ...transcripts].filter(Boolean).join('\n');
+  let rejection: string | undefined;
+  if (transcripts.some(transcript => !transcript)) {
+    rejection = 'QQ 未提供语音转写，请改发文字或重发语音。';
+  } else if (transcripts.length && content.length > MAX_CHANNEL_TEXT_LENGTH) {
+    rejection = `消息正文和语音转写共超过 ${MAX_CHANNEL_TEXT_LENGTH} 字符，请分开发送。`;
+  }
   const message = { externalUserId, chatId: isGroup ? d.group_openid : externalUserId, messageId: d.id,
-    content: typeof d.content === 'string' ? d.content.replace(/<@!?\d+>/g, '').trim() : '',
+    content: rejection ? '语音消息' : content, rejection,
     replyContext: { kind: isGroup ? 'group' : 'c2c', msg_id: d.id, received_at: Date.now() } };
   if (!message.content) return;
   validateInbound(message);
@@ -239,7 +258,7 @@ export function decodeQqMessage(data: {op?: unknown; t?: unknown; d?: any}): Inb
 
 function validateInbound(message: InboundMessage): void {
   z.object({ externalUserId: z.string().min(1).max(256), chatId: z.string().min(1).max(256), messageId: z.string().min(1).max(256),
-    content: z.string().min(1).max(24000), replyContext: z.record(z.string(),z.unknown()) }).parse(message);
+    content: z.string().min(1).max(MAX_CHANNEL_TEXT_LENGTH), replyContext: z.record(z.string(),z.unknown()) }).parse(message);
 }
 
 const tokenCache = new Map<string, { token: string; expires: number; fingerprint: string }>();

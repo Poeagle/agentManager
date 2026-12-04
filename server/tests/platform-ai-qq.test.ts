@@ -1,3 +1,4 @@
+import { createPrivateKey, sign } from 'node:crypto';
 import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
 import Fastify, { type FastifyInstance } from 'fastify';
@@ -6,6 +7,7 @@ import { WebSocketServer, type WebSocket } from 'ws';
 import { authHook, createSession, createUser } from '../src/auth.js';
 import { getDb } from '../src/db/index.js';
 import { platformAiRoutes } from '../src/routes/platform-ai.js';
+import * as channelSession from '../src/services/platform-ai/channel-session.js';
 import * as channels from '../src/services/platform-ai/channels.js';
 import { createTestDatabase } from './helpers/database.js';
 
@@ -25,6 +27,9 @@ beforeEach(async () => {
   const user = createUser({username: 'qq-admin', password: 'password1', role: 'admin'});
   admin = {id: user.id, cookie: `agentmanager_session=${createSession(user.id)}`};
   member = {cookie: `agentmanager_session=${createSession(createUser({username: 'qq-member', password: 'password1'}).id)}`};
+  vi.spyOn(channelSession, 'submitChannelIngress').mockImplementation(async (_app, _conversation, message) => {
+    getDb().prepare("UPDATE platform_ai_messages SET status='done' WHERE id=?").run(message.id);
+  });
   connections = [];
   gateway = new WebSocketServer({host: '127.0.0.1', port: 0});
   await once(gateway, 'listening');
@@ -126,6 +131,82 @@ it('authenticates one QQ socket, discovers and binds the sender, and resumes wit
   expect(JSON.parse(fetch.mock.lastCall![1].body)).toEqual({
     msg_type: 2, markdown: {content: reply}, msg_id: 'group-1', msg_seq: expect.any(Number),
   });
+});
+
+it.each(['websocket', 'webhook'] as const)('decodes QQ voice through %s and keeps rejections out of the Agent queue', async transport => {
+  const channel = channels.saveChannel({...channelInput, config: {...channelInput.config, transport}});
+  const fetchMock = vi.fn(async (url: string, _options?: RequestInit) => Response.json(url.includes('getAppAccessToken')
+    ? {access_token: 'voice-test-token'} : {id: 'qq-voice-reply'}));
+  vi.stubGlobal('fetch', fetchMock);
+  if (transport === 'websocket') expect((await checkConnection(channel.id)).json().ok).toBe(true);
+  const bind = (external_user_id: string) => app.inject({
+    method: 'POST', url: '/api/platform-ai/bindings', headers: {cookie: admin.cookie},
+    payload: {channel_id: channel.id, external_user_id, user_id: admin.id},
+  });
+  const dispatch = async (event: object, expectedHttp = 200, validSignature = true) => {
+    if (transport === 'websocket') {
+      emit(connections[0].socket, event);
+      return;
+    }
+    const payload = JSON.stringify(event);
+    const timestamp = String(Math.floor(Date.now() / 1000));
+    const seed = channelInput.secrets.app_secret.repeat(3).slice(0, 32);
+    const key = createPrivateKey({key: Buffer.concat([Buffer.from('302e020100300506032b657004220420', 'hex'), Buffer.from(seed)]),
+      format: 'der', type: 'pkcs8'});
+    const signature = validSignature ? sign(null, Buffer.from(timestamp + payload), key).toString('hex') : '00'.repeat(64);
+    const reply = await app.inject({method: 'POST', url: channel.callback_path!, payload, headers: {
+      'content-type': 'application/json', 'x-signature-timestamp': timestamp, 'x-signature-ed25519': signature,
+    }});
+    expect(reply.statusCode).toBe(expectedHttp);
+    if (expectedHttp === 200) expect(reply.json()).toEqual({op: 12, d: 0});
+  };
+
+  const audio = (text?: unknown) => ({content_type:'voice', asr_refer_text:text, url:'https://audio.invalid/raw',
+    voice_wav_url:'https://audio.invalid/wav'});
+  const pure = directMessage('voice-only', 3);
+  const group = {op:0, t:'GROUP_AT_MESSAGE_CREATE', s:4, d:{
+    id:'voice-mixed', group_openid:'fixture-group', author:{member_openid:'fixture-openid'},
+    content:'<@123> 正文', attachments:[audio(' 第一段 '), {content_type:'image/png',asr_refer_text:'不应读取'}, audio('第二段')],
+  }};
+  const missing = {...group, s:5, d:{...group.d, id:'voice-missing', content:'不要执行这段正文', attachments:[audio('有效片段'), audio()]}};
+  const oversized = {...pure, s:6, d:{...pure.d, id:'voice-oversized', content:'', attachments:[audio('长'.repeat(24001))]}};
+  const unbound = {...missing, s:2, d:{...missing.d, id:'voice-unbound', author:{member_openid:'unbound-openid'}}};
+  const voiceOnly = {...pure, d:{...pure.d, content:'', attachments:[audio('  测试项目 DolphinDB，编号二零四七  ')]}};
+  if (transport === 'webhook') await dispatch(voiceOnly, 401, false);
+  await dispatch(unbound, 403);
+  await expect.poll(() => getDb().prepare("SELECT 1 FROM platform_ai_channel_senders WHERE external_user_id='unbound-openid'").get()).toBeTruthy();
+  expect(getDb().prepare('SELECT id FROM platform_ai_messages').all()).toEqual([]);
+  expect(fetchMock).not.toHaveBeenCalled();
+  expect((await bind('fixture-openid')).statusCode).toBe(200);
+
+  await dispatch(voiceOnly);
+  await dispatch(voiceOnly);
+  await dispatch(group);
+  await dispatch(missing);
+  await dispatch(missing);
+  await dispatch(oversized);
+  await dispatch({...group, t:'GROUP_MESSAGE_CREATE', s:7, d:{...group.d, id:'voice-all-group'}});
+  await dispatch(directMessage('voice-control-text', 8));
+
+  const native = vi.mocked(channelSession.submitChannelIngress);
+  await expect.poll(() => native.mock.calls.map(([, , message]) => [message.external_id, message.content]))
+    .toEqual([['voice-only','测试项目 DolphinDB，编号二零四七'], ['voice-mixed','正文\n第一段\n第二段'], ['voice-control-text','你好']]);
+  const rejected = getDb().prepare("SELECT external_id, status, error, content FROM platform_ai_messages WHERE status='failed' ORDER BY rowid").all();
+  expect(rejected).toEqual([
+    {external_id:'voice-missing', status:'failed', error:expect.stringContaining('QQ 未提供语音转写'), content:'语音消息'},
+    {external_id:'voice-oversized', status:'failed', error:expect.stringContaining('24000'), content:'语音消息'},
+  ]);
+  const deliveries = () => fetchMock.mock.calls.filter(([url]) => url.includes('/messages'));
+  await expect.poll(() => deliveries().length).toBe(2);
+  expect(deliveries().map(([url, request]) => [url, JSON.parse(String(request?.body))])).toEqual(expect.arrayContaining([
+    ['https://api.sgroup.qq.com/v2/groups/fixture-group/messages', expect.objectContaining({
+      msg_id:'voice-missing', markdown:{content:expect.stringContaining('QQ 未提供语音转写')},
+    })],
+    ['https://api.sgroup.qq.com/v2/users/fixture-openid/messages', expect.objectContaining({msg_id:'voice-oversized'})],
+  ]));
+  await expect.poll(() => getDb().prepare("SELECT status, attempts FROM platform_ai_outbox ORDER BY rowid").all())
+    .toEqual([{status:'sent',attempts:1},{status:'sent',attempts:1}]);
+  expect(fetchMock.mock.calls.every(([url]) => !url.includes('audio.invalid'))).toBe(true);
 });
 
 it('sends QQ private notifications as Markdown for legacy Webhook channels', async () => {

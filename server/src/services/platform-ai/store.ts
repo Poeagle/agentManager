@@ -1,6 +1,7 @@
+import { randomUUID } from 'node:crypto';
 import { nanoid } from 'nanoid';
 import { getDb } from '../../db/index.js';
-import { announceInboxArrival } from './live.js';
+import { announceInboxArrival, publishMessage } from './live.js';
 import { findUserById } from '../../auth.js';
 import { storeImageSources, storeUploadedImages, type ImageSource } from './attachments.js';
 
@@ -49,27 +50,40 @@ export function assertLiveUser(userId: string): void {
 
 export function receiveMessage(input: {
   userId: string; channelId?: string; externalUserId: string; chatId: string;
-  messageId: string; content: string; replyContext?: Record<string, unknown>; images?: ImageSource[]; uploads?: string[];
+  messageId: string; content: string; replyContext?: Record<string, unknown>; images?: ImageSource[]; uploads?: string[]; rejection?: string;
 }) {
   assertLiveUser(input.userId);
   const result = getDb().transaction(() => {
     const conversation = findOrCreateConversation(input, input.content.slice(0, 60));
     const id = nanoid(16);
+    const replyContext = JSON.stringify(input.replyContext || {});
     const inserted = getDb().prepare(`INSERT OR IGNORE INTO platform_ai_messages
-      (id,conversation_id,external_id,role,content,reply_context) VALUES (?,?,?,'user',?,?)`)
-      .run(id, conversation.id, input.messageId, input.content, JSON.stringify(input.replyContext || {}));
+      (id,conversation_id,external_id,role,content,reply_context,status,error) VALUES (?,?,?,'user',?,?,?,?)`)
+      .run(id, conversation.id, input.messageId, input.content, replyContext,
+        input.rejection ? 'failed' : 'queued', input.rejection ?? null);
     if (inserted.changes) {
-      if (input.images?.length) storeImageSources(id, input.images);
-      if (input.uploads?.length) storeUploadedImages(id, input.uploads);
+      if (input.rejection) enqueueChannelReply(conversation.id, id, input.rejection, replyContext);
+      else {
+        if (input.images?.length) storeImageSources(id, input.images);
+        if (input.uploads?.length) storeUploadedImages(id, input.uploads);
+      }
       getDb().prepare(`UPDATE platform_ai_conversations SET reply_context=?,updated_at=datetime('now') WHERE id=?`)
-        .run(JSON.stringify(input.replyContext || {}), conversation.id);
+        .run(replyContext, conversation.id);
     }
     const message = getDb().prepare("SELECT id,status FROM platform_ai_messages WHERE conversation_id=? AND external_id=? AND role='user'")
       .get(conversation.id, input.messageId) as { id: string; status: string };
     return { conversation_id: conversation.id, message_id: message.id, status: message.status, duplicate: !inserted.changes };
   })();
-  if (!result.duplicate) announceInboxArrival();
+  if (!result.duplicate) {
+    if (input.rejection) publishMessage(result.message_id);
+    announceInboxArrival();
+  }
   return result;
+}
+
+export function enqueueChannelReply(conversationId: string, messageId: string, content: string, replyContext: string): void {
+  getDb().prepare(`INSERT OR IGNORE INTO platform_ai_outbox (id,conversation_id,dedupe_key,content,reply_context) VALUES (?,?,?,?,?)`)
+    .run(randomUUID(), conversationId, 'reply:' + messageId, content, replyContext);
 }
 
 export function enqueueNotice(conversationId: string, dedupeKey: string, content: string, replyContext?: Record<string,unknown>): void {

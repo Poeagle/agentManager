@@ -3,7 +3,7 @@ import { WSClient, type WSClientOptions, type WsFrame } from '@wecom/aibot-node-
 import { getDb } from '../../db/index.js';
 import { findUserById } from '../../auth.js';
 import { userHasPermission } from '../rbac.js';
-import { ChannelError, compactText, getChannel, type Channel } from './channels.js';
+import { ChannelError, compactText, getChannel, MAX_CHANNEL_TEXT_LENGTH, type Channel } from './channels.js';
 import { acceptChannelMessage } from './ingress.js';
 import { subscribeConversation } from './live.js';
 import { getBotTransport, setBotTransport, subscribeChannelChanges, type BotTransport, type ChannelConnection } from './channel-runtime.js';
@@ -90,8 +90,8 @@ export class WecomBotManager {
       this.state(connection, 'error', code === 'WS_AUTH_FAILURE_EXHAUSTED' ? '认证失败，请检查 Bot ID 与 Secret 后重连' : '连接或认证失败，正在按策略重试');
     });
     client.on('message', frame => {
-      if (['text', 'image', 'mixed'].includes(frame.body?.msgtype || '')) this.receive(channel.id, connection, frame);
-      else if (frame.body?.msgtype !== 'event') this.reject(connection, frame, '当前支持文字、图片和图文消息，请将需求作为文字或截图发送。');
+      if (['text', 'image', 'mixed', 'voice'].includes(frame.body?.msgtype || '')) this.receive(channel.id, connection, frame);
+      else if (frame.body?.msgtype !== 'event') this.reject(connection, frame, '当前支持文字、图片、图文消息和单聊语音。');
     });
     try { client.connect(); } catch { this.state(connection, 'error', '无法建立连接，请检查网络和机器人配置'); }
   }
@@ -117,6 +117,11 @@ export class WecomBotManager {
     if (!channel?.enabled || body?.aibotid !== channel.config.bot_id || !frame.headers?.req_id || frame.headers.req_id.length > 256) return;
     const userId = body.from?.userid, messageId = body.msgid;
     const chatId = body.chattype === 'single' ? userId : body.chattype === 'group' ? body.chatid : null;
+    const voice = body.msgtype === 'voice';
+    if (voice && body.chattype !== 'single') {
+      this.reject(connection, frame, '企微语音仅支持单聊，请在群内改发文字。');
+      return;
+    }
     const images: ImageSource[] = [];
     const texts: string[] = [];
     const addImage = (value: {url?: unknown; aeskey?: unknown} | undefined) => {
@@ -124,6 +129,7 @@ export class WecomBotManager {
     };
     const addText = (value: unknown) => {if (typeof value === 'string' && value.trim()) texts.push(value.trim());};
     if (body.msgtype === 'text') addText(body.text?.content);
+    if (voice) addText(body.voice?.content);
     if (body.msgtype === 'image') addImage(body.image);
     if (body.msgtype === 'mixed' && Array.isArray(body.mixed?.msg_item)) {
       for (const item of body.mixed.msg_item) {
@@ -131,11 +137,16 @@ export class WecomBotManager {
         if (item.msgtype === 'image') addImage(item.image);
       }
     }
-    if (body.quote?.msgtype === 'image') addImage(body.quote.image);
-    const quotedText=body.quote?.msgtype==='text'?body.quote.text?.content:body.quote?.msgtype==='mixed'?body.quote.mixed?.msg_item?.filter((item:any)=>item.msgtype==='text').map((item:any)=>item.text?.content||'').join('\n'):undefined;
-    const content = texts.join('\n') || (images.length ? '请查看我发送的图片。' : '');
-    if (![userId, messageId, chatId].every(value => typeof value === 'string' && value.length > 0 && value.length <= 256) || !content || content.length > 24000) {
-      this.reject(connection, frame, '消息格式无效，或文字超过 24000 字符。'); return;
+    const quote = voice ? undefined : body.quote;
+    if (quote?.msgtype === 'image') addImage(quote.image);
+    const quotedText=quote?.msgtype==='text'?quote.text?.content:quote?.msgtype==='mixed'?quote.mixed?.msg_item?.filter((item:any)=>item.msgtype==='text').map((item:any)=>item.text?.content||'').join('\n'):undefined;
+    const text = texts.join('\n') || (images.length ? '请查看我发送的图片。' : '');
+    let rejection: string | undefined;
+    if (voice && !text) rejection = '企微未提供语音转写，请改发文字或重发语音。';
+    else if (voice && text.length > MAX_CHANNEL_TEXT_LENGTH) rejection = `语音转写超过 ${MAX_CHANNEL_TEXT_LENGTH} 字符，请分开发送。`;
+    const content = rejection ? '语音消息' : text;
+    if (![userId, messageId, chatId].every(value => typeof value === 'string' && value.length > 0 && value.length <= 256) || !content || content.length > MAX_CHANNEL_TEXT_LENGTH) {
+      this.reject(connection, frame, `消息格式无效，或文字超过 ${MAX_CHANNEL_TEXT_LENGTH} 字符。`); return;
     }
     try {
       if (images.length > MAX_IMAGES) {this.reject(connection, frame, `单条消息最多支持 ${MAX_IMAGES} 张图片，请分开发送。`); return;}
@@ -155,8 +166,8 @@ export class WecomBotManager {
           throw error;
         }
       }
-      const result = acceptChannelMessage(channel, {externalUserId: userId, chatId, messageId, content, images, replyContext: {bot_message_id: messageId,received_at: now,...directRoute?{direct_route:directRoute}:{}}});
-      if (result.duplicate) return;
+      const result = acceptChannelMessage(channel, {externalUserId: userId, chatId, messageId, content, images, rejection, replyContext: {bot_message_id: messageId,received_at: now,...directRoute?{direct_route:directRoute}:{}}});
+      if (result.duplicate || rejection) return;
       publishMessage(result.message_id);
       // Quoted input is delivered directly. Only errors and the Agent's answer
       // produce messages; do not open an “已收到 / 已提交” reply stream.

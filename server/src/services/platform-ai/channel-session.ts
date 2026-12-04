@@ -26,7 +26,7 @@ import { ChannelError, getChannel } from './channels.js';
 import { announceInboxArrival, publishMessage, refreshConversation } from './live.js';
 import { authorizeProjectNotice } from './project-notifications.js';
 import { dispatchQuotedReply, recentWecomNotices } from './quoted-replies.js';
-import { getConversation, type Conversation, type InboxMessage } from './store.js';
+import { enqueueChannelReply, getConversation, type Conversation, type InboxMessage } from './store.js';
 import { PlatformApiError, platformApi } from './tools.js';
 import type { Session } from '../session-manager.js';
 
@@ -325,8 +325,7 @@ function finishChannelTransport(conversation: Conversation, message: InboxMessag
         reply_context=json_set(reply_context,'$.manager_report',json(?), '$.manager_report_error', ?) WHERE id=?`)
         .run(JSON.stringify(report), decision ? null : status === 'failed' ? text : 'Super Agent 的汇报格式无效', report_id);
     } else if (allowReply && conversation.channel_id && canReadChannelConversation(conversation, conversation.user_id)) {
-      db.prepare(`INSERT OR IGNORE INTO platform_ai_outbox (id,conversation_id,dedupe_key,content,reply_context) VALUES (?,?,?,?,?)`)
-        .run(randomUUID(), conversation.id, 'reply:' + message.id, text, message.reply_context);
+      enqueueChannelReply(conversation.id, message.id, text, message.reply_context);
     }
   })();
   publishMessage(message.id);
