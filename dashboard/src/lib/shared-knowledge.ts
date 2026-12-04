@@ -69,6 +69,13 @@ function tabRevisionEndpoint(tabId: string, change: TabKnowledgeChange) {
 }
 
 export const knowledgeApi = {
+  purgeMemory(scope: KnowledgeScope, projectId: string, input: {
+    item_id: string; base_revision: number; request_id: string; reason: string;
+  }) {
+    return post<{ id: string; deleted: true }>(endpoint(scope, projectId, '/revisions'), {
+      ...input, kind: 'memory', operation: 'purge',
+    });
+  },
   tabChanges(tabId: string, signal: AbortSignal) {
     return fetchJSON<{ changes: TabKnowledgeChange[] }>(`/knowledge/tabs/${encodeURIComponent(tabId)}/changes`, { signal });
   },
@@ -79,7 +86,7 @@ export const knowledgeApi = {
   },
   tabChangeFiles(tabId: string, change: TabKnowledgeChange) { return tabRevisionEndpoint(tabId, change) + '/files'; },
   async list(scope: KnowledgeScope, projectId: string, kind: KnowledgeKind, search: string, preview = false, signal?: AbortSignal) {
-    type Page = { items: KnowledgeEntry[]; can_write: boolean; can_recover_drafts: boolean; can_promote: boolean };
+    type Page = { items: KnowledgeEntry[]; can_write: boolean; can_recover_drafts: boolean; can_promote: boolean; can_purge_memory?: boolean };
     const limit = 50;
     const params: Record<string, string> = { kind, limit: String(limit) };
     if (preview) params.preview = '1';

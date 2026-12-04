@@ -43,7 +43,7 @@ export function ProjectKnowledgePanel({ projectId, projectName, currentUserId, o
   const [draft, setDraft] = useState<Draft>();
   const [editRequestId, setEditRequestId] = useState<string>();
   const [notice, setNotice] = useState('');
-  const [archive, setArchive] = useState<KnowledgeEntry>();
+  const [archive, setArchive] = useState<{ item: KnowledgeEntry; permanent?: boolean }>();
   const prefix = ['shared-knowledge'] as const;
   const key = [...prefix, projectId, scope, currentUserId];
   const items = useQuery({ queryKey: knowledgeItemsKey(scope, projectId, kind, query, true, currentUserId),
@@ -91,6 +91,7 @@ export function ProjectKnowledgePanel({ projectId, projectName, currentUserId, o
   const start = (value: Draft) => { submit.reset(); setNotice(''); setLegacyDraftId(undefined); setDraft(value); };
   const entry = detail.isError ? undefined : detail.data?.item;
   const grantScope = scope === 'private-project' || scope === 'private-platform' ? scope : undefined;
+  const canPurge = kind === 'memory' && !!items.data?.can_purge_memory && !selection?.owner_id;
   const canGrant = !!grantScope && canWrite && !selection?.owner_id && !!entry;
   const editor = draft ?? (editRequestId && entry ? makeDraft(kind, entry, detail.data?.content, editRequestId) : undefined);
   const tableError = items.error ?? legacyDrafts.error;
@@ -111,11 +112,13 @@ export function ProjectKnowledgePanel({ projectId, projectName, currentUserId, o
   let detailDialog: ReactNode;
   if (!managingAccess && (selection || legacyDraftId || editor)) {
     const reads = entry && <p className={'mb-2 text-xs tabular-nums ' + muted}>Agent 读取 {entry.agent_read_count ?? 0} 次</p>;
-    const actions = entry && (canGrant || (canWrite && entry.archived) || (items.data?.can_promote && !entry.archived)) &&
+    const actions = entry && (canPurge || canGrant || (canWrite && entry.archived) || (items.data?.can_promote && !entry.archived)) &&
       <div className="mb-3 flex flex-wrap items-center gap-2 border-b border-[var(--border)] pb-2.5">
         {canGrant && <button type="button" className={buttonClass} aria-haspopup="dialog" onClick={() => setManagingAccess(true)}>按人授权</button>}
         {canWrite && entry.archived && <button type="button" className={buttonClass}
           onClick={() => start({ ...makeDraft(kind, entry), operation: 'restore' })}>恢复条目</button>}
+        {canPurge && <button type="button" className={buttonClass + ' text-[var(--error)]'} aria-haspopup="dialog"
+          onClick={() => { resetSelection(); setArchive({ item: entry, permanent: true }); }}>永久删除</button>}
         {items.data?.can_promote && !entry.archived && <button type="button" className={buttonClass}
           onClick={() => start({ ...makeDraft(kind, entry, detail.data?.content), base: 0, promotion: entry })}>推广到平台</button>}
       </div>;
@@ -217,7 +220,7 @@ export function ProjectKnowledgePanel({ projectId, projectName, currentUserId, o
                 resetSelection(); setSelection({ id: item.id }); setEditRequestId(conversationClientId());
               }}>编辑</button>
               <button type="button" aria-haspopup="dialog" className={buttonClass + ' text-[var(--error)]'}
-                onClick={() => { resetSelection(); setArchive(item); }}>删除</button>
+                onClick={() => { resetSelection(); setArchive({ item }); }}>{item.kind === 'memory' ? '归档' : '删除'}</button>
             </>}
           </div></td>
         </tr>)}
@@ -229,8 +232,8 @@ export function ProjectKnowledgePanel({ projectId, projectName, currentUserId, o
             onClick={() => { resetSelection(); setLegacyDraftId(item.id); }}>{item.title} · {item.kind === 'skill' ? 'Skill' : '记忆'}</button>)}
         </div>}
     </div>
-    {archive && <KnowledgeArchiveDialog projectId={projectId} scope={scope} item={archive}
-      onArchive={() => setNotice('已归档。')} onClose={() => setArchive(undefined)} />}
+    {archive && <KnowledgeArchiveDialog projectId={projectId} scope={scope} item={archive.item} permanent={archive.permanent}
+      onArchive={() => setNotice(archive.permanent ? '记忆已永久删除。' : '已归档。')} onClose={() => setArchive(undefined)} />}
     {detailDialog}
     {managingAccess && entry && grantScope && <PersonalKnowledgeAccessDialog title={entry.title} archived={entry.archived}
       target={{ scope: grantScope, kind, id: entry.id, projectId }} onClose={() => setManagingAccess(false)} />}

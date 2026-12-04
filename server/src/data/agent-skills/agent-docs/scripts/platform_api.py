@@ -91,7 +91,7 @@ def parse_args():
     read_knowledge.add_argument("--owner-id", help="Owner ID of an item granted to you")
     read_knowledge.add_argument("--history", action="store_true", help="Include current metadata and archived entries")
     read_knowledge.add_argument("--revision", type=int, help="Read only if this is the current change number")
-    write = commands.add_parser("write-knowledge", help="Write, archive, restore, merge knowledge or defer a memory review from JSON stdin")
+    write = commands.add_parser("write-knowledge", help="Write, archive or restore knowledge, merge or permanently delete memory, or defer a memory review from JSON stdin")
     write.add_argument("--scope", choices=["project", "platform", "private-project", "private-platform"], default="project")
     for command in ("list-knowledge-access", "set-knowledge-access"):
         access = commands.add_parser(command, help="Manage read access to a personal item you own")

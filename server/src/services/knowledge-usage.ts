@@ -21,6 +21,11 @@ export function recordKnowledgeRead(scope: KnowledgeUsageScope, kind: KnowledgeK
   return row.agent_read_count;
 }
 
+export function removeKnowledgeReadCount(scope: KnowledgeUsageScope, kind: KnowledgeKind, id: string) {
+  getDb().prepare('DELETE FROM knowledge_read_counts WHERE scope=? AND owner_id=? AND kind=? AND item_id=?')
+    .run(scope.scope, owner(scope), kind, id);
+}
+
 export function knowledgeReadCounts(scope: KnowledgeUsageScope, ids: string[]) {
   const rows = ids.length ? getDb().prepare(`
     SELECT kind, item_id, agent_read_count FROM knowledge_read_counts

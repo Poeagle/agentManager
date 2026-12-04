@@ -34,8 +34,8 @@ const metadata = {
   content: knowledgeWriteFields.content.optional().describe('Full Markdown body for add, create or update.'),
 };
 const memory = z.strictObject({
-  action: z.enum(['search', 'read', 'add', 'update', 'delete', 'restore', 'merge', 'defer', 'access', 'grant', 'revoke'])
-    .describe('search uses query or scope; read requires item_id. access lists eligible users and grants for your personal item; grant/revoke add recipient_id. Entry writes require item_id, request_id and reason. add, update and merge require title, description and content. Existing entries use current base_revision. restore also requires revision. merge takes merge_sources. defer requires scope, threshold from the maintenance receipt, request_id and reason.'),
+  action: z.enum(['search', 'read', 'add', 'update', 'delete', 'purge', 'restore', 'merge', 'defer', 'access', 'grant', 'revoke'])
+    .describe('search uses query or scope; read requires item_id. access lists eligible users and grants for your personal item; grant/revoke add recipient_id. Entry writes require item_id, request_id and reason. add, update and merge require title, description and content. Existing entries use current base_revision. delete archives; purge permanently deletes one memory only on an explicit user request. restore also requires revision. merge takes merge_sources. defer requires scope, threshold from the maintenance receipt, request_id and reason.'),
   ...metadata,
   merge_sources: memoryMergeSources.optional().describe('For merge, provide the other current memory IDs and revisions from the same scope.'),
   threshold: memoryDeferFields.threshold.optional().describe('For defer, use the threshold returned in memory_maintenance.'),
@@ -188,6 +188,7 @@ function knowledgeAction(call: TabApi, kind: 'memory' | 'skill', input: z.infer<
     if (missing.length) return invalid('调整阈值需要原回执 scope、threshold、request_id 和 reason', missing);
     return call('POST', path, undefined, { operation: 'defer', request_id, reason, threshold });
   }
+  if (action === 'purge' && !input.scope) return invalid('永久删除需要显式 scope', ['scope']);
   if (action === 'merge' && (!mergeSources || !input.scope)) return invalid('合并需要同一 scope 的 merge_sources', ['scope', 'merge_sources']);
   if (action === 'search') return call('GET', root, { kind, scope: input.scope, project_id, q: input.query, limit: input.limit });
   if (!item_id) return invalid('需要 item_id', ['item_id']);
@@ -198,12 +199,14 @@ function knowledgeAction(call: TabApi, kind: 'memory' | 'skill', input: z.infer<
   if (creating ? (base_revision ?? 0) !== 0 : !base_revision) {
     return invalid(creating ? '新建条目的 base_revision 必须为 0' : '需要当前条目的 base_revision', ['base_revision']);
   }
-  const required = action === 'restore' ? {request_id, reason, revision} : action === 'delete' ? {request_id, reason}
+  const required = action === 'restore' ? {request_id, reason, revision} : action === 'delete' || action === 'purge' ? {request_id, reason}
     : {request_id, reason, title, description, content};
   const missing = Object.entries(required).flatMap(([key, value]) => value === undefined ? [key] : []);
   if (missing.length) return invalid('缺少共享知识操作的必填参数', missing);
   const base = { request_id, item_id, kind, base_revision: base_revision ?? 0, reason, message_id };
   if (action === 'delete') return call('POST', path, undefined, { ...base, operation: 'archive' });
+  if (action === 'purge') return message_id ? invalid('永久删除不接受 message_id', ['message_id'])
+    : call('POST', path, undefined, { ...base, operation: 'purge' });
   if (action === 'restore') return call('POST', path, undefined, { ...base, operation: 'restore', revision });
   return call('POST', path, undefined, {
     ...base, operation: action === 'merge' ? 'merge' : 'write', title, description, content, keywords,

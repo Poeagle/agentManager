@@ -21,7 +21,7 @@ export const SKILL_BODY_GUIDANCE = 'Use one repeatable workflow. Put applicabili
 export const KNOWLEDGE_WRITE_GUIDANCE = [
   '主动保存已验证的长期规则和可复用的操作经验。写入前先查已有条目，更新同一条目并删去过时内容。记忆一条只讲一件事，先给结论，再给必要条件和操作。Skill 按适用场景、前置条件、操作、验收组织，例外只保留会改变判断的内容。逐句检查能否帮助判断、执行或验收，省去过程复述。',
   '记忆写入收到 memory_maintenance 后，在本任务内对该作用域做一次整理。先按主题搜索候选，只打开相关正文。同主题、同用途且授权一致的条目才能精简合并。确认无可安全合并的条目时，使用 memory.defer 提高阈值并简述原因。',
-  '执行任务时，读到一条或几条成熟记忆就可主动判断是否整理成 Skill。合并后同样可做这个判断。必须同时满足三项：任务重要，有明确且能复验的标准操作步骤，整理后能比记忆带来更大的实际收益。缺一项就保留为记忆。满足时先查找并复用已有 Skill，在原作用域写入并用代表性场景验收。只有在新 Skill 覆盖原记忆的全部用途且原读者仍能访问时，才归档对应记忆。操作见 agent-docs。',
+  '执行任务时，读到一条或几条成熟记忆就可主动判断是否整理成 Skill。合并后同样可做这个判断。必须同时满足三项：任务重要，有明确且能复验的标准操作步骤，整理后能比记忆带来更大的实际收益。缺一项就保留为记忆。满足时先查找并复用已有 Skill，在原作用域写入并用代表性场景验收。只有在新 Skill 覆盖原记忆的全部用途且原读者仍能访问时，才归档对应记忆。归档使用 memory.delete。只有用户明确要求永久删除指定记忆时才使用 memory.purge。操作见 agent-docs。',
 ].join(' ');
 export const SHARED_SKILL_NOTICE = 'Shared Skills available via the skill MCP tool.';
 

@@ -1,10 +1,10 @@
 import type { FastifyInstance, FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { isAdmin, userOwnsProject, userProjectIds } from '../auth.js';
+import { isAdmin, userHasProjectLevel, userOwnsProject, userProjectIds } from '../auth.js';
 import { getDb } from '../db/index.js';
 import { getKnowledge, getLegacyKnowledgeDraft, KnowledgeError, listGrantedKnowledge, listKnowledge, listLegacyKnowledgeDrafts,
   listTabKnowledgeChanges, withTabKnowledgeChange, readTabKnowledgeChange, saveLegacyKnowledgeDraft, searchTabKnowledge, writeKnowledge,
-  changeManagedPersonalKnowledgeGrant, claimPrivateKnowledgeTab, deferMemoryMaintenance, isPrivateKnowledge, isProjectKnowledge, readableKnowledgeScope, resolveKnowledgeScope, type KnowledgeChange, type KnowledgeScopeName } from '../services/shared-knowledge.js';
+  changeManagedPersonalKnowledgeGrant, claimPrivateKnowledgeTab, deferMemoryMaintenance, isPrivateKnowledge, isProjectKnowledge, readableKnowledgeScope, resolveKnowledgeScope, permanentlyDeleteMemory, type KnowledgeChange, type KnowledgeScopeName } from '../services/shared-knowledge.js';
 import { requirePermission, userHasPermission } from '../services/rbac.js';
 import { readTabConversationMemory } from '../services/tab-conversation-memory.js';
 import { broadcastEphemeral } from '../services/event-store.js';
@@ -41,8 +41,10 @@ const change = z.discriminatedUnion('operation', [
   z.object({ ...changeBase, operation: z.literal('archive') }).strict(),
   z.object({ ...changeBase, operation: z.literal('restore'), revision }).strict(),
 ]);
+const purge = z.strictObject({ ...knowledgeChangeFields, kind: z.literal('memory'), operation: z.literal('purge') }).omit({ message_id: true });
+const browserChange = z.discriminatedUnion('operation', [...change.options, purge]);
 const agentChange = z.discriminatedUnion('operation', [
-  ...change.options,
+  ...browserChange.options,
   z.strictObject({ ...changeBase, kind: z.literal('memory'), operation: z.literal('merge'), ...writeFields, merge_sources: memoryMergeSources }),
   z.strictObject({ operation: z.literal('defer'), ...memoryDeferFields }),
 ]);
@@ -85,6 +87,11 @@ function browserAccess(userId: string, query: z.output<typeof projectQuery>) {
   const managesProject = project.owner_id === userId || isAdmin(userId);
   return { scope, canWrite,
     canRecover: !personal && canWrite && managesProject, canPromote: !personal && canWrite && managesProject && platformWrite };
+}
+
+function canPurgeMemory(userId: string, scope: KnowledgeScopeName, projectId?: string | null) {
+  return userHasPermission(userId, scope === 'platform' ? 'settings' : 'agent_api', 'write')
+    && (scope !== 'project' || userHasProjectLevel(userId, projectId, 'delete'));
 }
 
 function registerPersonalKnowledgeAccess(app: FastifyInstance, accessActor: (req: FastifyRequest, reply: FastifyReply) => SourceScope | undefined) {
@@ -177,7 +184,8 @@ export const sharedKnowledgeRoutes: FastifyPluginAsync = async app => {
       includeArchived: access.canWrite, includePreview, offset: Math.max(query.offset - availableGrants.length, 0),
     }) : [];
     return { items: [...granted, ...withKnowledgeReadCounts(access.scope, items)], can_write: access.canWrite,
-      can_recover_drafts: access.canRecover, can_promote: access.canPromote };
+      can_recover_drafts: access.canRecover, can_promote: access.canPromote,
+      can_purge_memory: access.canWrite && canPurgeMemory(req.user!.id, query.scope, query.project_id) };
   }));
 
   async function browserItemScope(userId: string, query: z.output<typeof detailQuery>, kind: 'memory' | 'skill', id: string) {
@@ -208,9 +216,16 @@ export const sharedKnowledgeRoutes: FastifyPluginAsync = async app => {
   }));
 
   app.post('/knowledge/revisions', (req, reply) => respond(reply, async () => {
-    const access = browserAccess(req.user!.id, parse(projectQuery, req.query));
+    const userId = req.user!.id;
+    const selection = parse(projectQuery, req.query);
+    const access = browserAccess(userId, selection);
     if (!access.canWrite) throw new KnowledgeError(403, '缺少共享知识写权限');
-    const { message_id, ...input } = parse(change, req.body);
+    const parsed = parse(browserChange, req.body);
+    if (parsed.operation === 'purge') {
+      if (!canPurgeMemory(userId, selection.scope, selection.project_id)) throw new KnowledgeError(403, '缺少记忆永久删除权限');
+      return permanentlyDeleteMemory(access.scope, parsed, userId);
+    }
+    const { message_id, ...input } = parsed;
     if (message_id) throw new KnowledgeError(400, '归档消息引用必须由所属标签页提交');
     return { item: await writeKnowledge(access.scope, input, { user_id: req.user!.id }) };
   }));
@@ -306,12 +321,16 @@ export function registerAgentKnowledgeRoutes(app: FastifyInstance, scopeFor: (re
     }
     if (scope === 'platform' && !userHasPermission(userId, 'settings', 'write')) throw new KnowledgeError(403, '缺少平台共享知识写权限');
     const parsed = parse(agentChange, req.body);
-    const messageId = parsed.operation === 'defer' ? undefined : parsed.message_id;
+    const messageId = 'message_id' in parsed ? parsed.message_id : undefined;
     if (messageId && (!source || !await readTabConversationMemory(source.id, messageId, 0))) throw new KnowledgeError(400, '找不到本标签页的归档消息');
     if (isPrivateKnowledge(scope) && (privateKnowledgeAllowed === false || source && !claimPrivateKnowledgeTab(source.id, userId))) {
       throw new KnowledgeError(403, '当前会话无法使用个人知识');
     }
     const target = resolveKnowledgeScope(scope, projectId, userId)!;
+    if (parsed.operation === 'purge') {
+      if (!canPurgeMemory(userId, scope, projectId)) throw new KnowledgeError(403, '缺少记忆永久删除权限');
+      return permanentlyDeleteMemory(target, parsed, userId);
+    }
     if (parsed.operation === 'defer') return { threshold_change: await deferMemoryMaintenance(target, userId, parsed) };
     const { message_id, ...input } = parsed;
     const { memory_maintenance, ...item } = await writeKnowledge(target, input satisfies KnowledgeChange, {

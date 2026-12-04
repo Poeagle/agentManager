@@ -6,9 +6,9 @@ import { basename, dirname, join, relative, resolve } from 'node:path';
 import { diffArrays, diffChars, diffLines } from 'diff';
 import { getDb } from '../db/index.js';
 import { config } from '../config.js';
-import { knowledgeReadCounts, withKnowledgeReadCounts } from './knowledge-usage.js';
+import { knowledgeReadCounts, removeKnowledgeReadCount, withKnowledgeReadCounts } from './knowledge-usage.js';
 import { broadcastEphemeral } from './event-store.js';
-import { hasPersonalKnowledgeAccess, notifyPersonalKnowledgeRecipients, personalKnowledgeGrantRecipients, receivedPersonalKnowledge, setPersonalKnowledgeAccess } from './personal-knowledge-access.js';
+import { hasPersonalKnowledgeAccess, notifyPersonalKnowledgeRecipients, personalKnowledgeGrantRecipients, receivedPersonalKnowledge, removePersonalKnowledgeAccess, setPersonalKnowledgeAccess } from './personal-knowledge-access.js';
 
 export const knowledgeScopes = ['platform', 'project', 'private-platform', 'private-project'] as const;
 export type KnowledgeScopeName = typeof knowledgeScopes[number];
@@ -83,8 +83,12 @@ type LegacyDraft = Summary & Partial<Body> & {
   reviewed_by?: string; reviewed_at?: string; review_note?: string; published_revision?: number;
 };
 type Receipt = { id: string; fingerprint: string; revision: number; memory_maintenance?: MemoryMaintenance };
-type Catalog = { layout?: 2; items: Item[]; changes?: Receipt[]; proposals?: LegacyDraft[]; memory_threshold?: ThresholdChange };
-type PendingWrite = { data: Catalog; body: CurrentBody };
+type PurgedMemory = { itemId: string; key: string; fingerprint: string };
+type MemoryRemoval = { itemId: string; references: string[] };
+type Catalog = { layout?: 2; items: Item[]; changes?: Receipt[]; proposals?: LegacyDraft[]; memory_threshold?: ThresholdChange;
+  purged_memories?: PurgedMemory[] };
+type KnowledgeFileChange = { body: CurrentBody } | { removeMemory: MemoryRemoval };
+type PendingWrite = { data: Catalog } & KnowledgeFileChange;
 export type KnowledgeFilter = { kind?: KnowledgeKind; q?: string; limit: number };
 
 const itemName = /^[a-z0-9][a-z0-9_-]{0,63}$/;
@@ -355,9 +359,65 @@ async function migrateCatalog(scope: KnowledgeScope, data: Catalog) {
   await atomicWrite(join(path, 'index.json'), JSON.stringify(data) + '\n');
 }
 
-async function finishWrite(scope: KnowledgeScope, pendingPath: string, { data, body }: PendingWrite) {
-  await atomicWrite(await bodyPath(scope, body.kind, body.id, true), body.content);
-  await atomicWrite(join(location(scope), 'index.json'), JSON.stringify(data) + '\n');
+function detachMemory(data: Catalog, itemId: string) {
+  const item = itemFor(data, 'memory', itemId);
+  const matchesDraft = (draft: LegacyDraft) => draft.kind === 'memory' && draft.item_id === itemId;
+  const drafts = (data.proposals ?? []).filter(matchesDraft);
+  data.items = data.items.filter(entry => entry !== item);
+  if (data.proposals) data.proposals = data.proposals.filter(draft => !matchesDraft(draft));
+  const references = [
+    ...(item?.versions ?? []).map(version => version.reference),
+    ...drafts.flatMap(draft => [draft.reference, draft.base_reference]),
+  ].filter((ref): ref is string => Boolean(ref));
+  return { references, changed: !!item || drafts.length > 0 };
+}
+
+function retainedMemoryReferences(data: Catalog) {
+  return [
+    ...data.items.filter(item => item.kind === 'memory').flatMap(item => item.versions.map(version => version.reference)),
+    ...(data.proposals ?? []).filter(draft => draft.kind === 'memory').flatMap(draft => [draft.reference, draft.base_reference]),
+  ];
+}
+
+async function removeMemoryFiles(scope: KnowledgeScope, data: Catalog, { itemId, references }: MemoryRemoval) {
+  if (!itemName.test(itemId)) throw Error('共享记忆条目标识无效');
+  const base = location(scope);
+  const bodies = join(base, 'memory');
+  if (await directory(bodies)) {
+    await rm(join(bodies, itemId + '.md'), { force: true });
+    await syncDirectory(bodies);
+  }
+
+  const legacy = join(base, '.legacy');
+  if (await directory(legacy)) {
+    const indexPath = join(legacy, 'index.json');
+    const index = await readJson<Catalog>(indexPath);
+    const old = index && detachMemory(index, itemId);
+    const kept = new Set([...retainedMemoryReferences(data), ...(index ? retainedMemoryReferences(index) : [])]);
+    if (await directory(join(legacy, 'memory'))) {
+      for (const ref of new Set([...references, ...(old?.references ?? [])])) {
+        if (kept.has(ref)) continue;
+        const folder = legacyDirectory(scope, 'memory', ref);
+        if (await directory(folder)) {
+          await rm(join(folder, 'MEMORY.md'), { force: true });
+          await syncDirectory(folder);
+        }
+      }
+    }
+    if (old?.changed) await atomicWrite(indexPath, JSON.stringify(index) + '\n');
+  }
+  removeKnowledgeReadCount(scope, 'memory', itemId);
+  if ('userId' in scope) removePersonalKnowledgeAccess(scope.userId, {
+    scope: scope.scope, kind: 'memory', itemId, projectId: 'projectId' in scope ? scope.projectId : undefined,
+  });
+}
+
+async function finishWrite(scope: KnowledgeScope, pendingPath: string, pending: PendingWrite) {
+  if ('body' in pending) {
+    const { body } = pending;
+    await atomicWrite(await bodyPath(scope, body.kind, body.id, true), body.content);
+  } else await removeMemoryFiles(scope, pending.data, pending.removeMemory);
+  await atomicWrite(join(location(scope), 'index.json'), JSON.stringify(pending.data) + '\n');
   await rm(pendingPath, { force: true });
   await syncDirectory(location(scope));
 }
@@ -378,16 +438,15 @@ async function withCatalog<T>(scope: KnowledgeScope, action: (data: Catalog) => 
   try { return await running; } finally { if (mutations.get(path) === running) mutations.delete(path); }
 }
 
-async function mutate<T>(scope: KnowledgeScope, action: (data: Catalog, stage: (body: CurrentBody) => void) => Promise<T>) {
+async function mutate<T>(scope: KnowledgeScope, action: (data: Catalog, stage: (change: KnowledgeFileChange) => void) => Promise<T>) {
   return withCatalog(scope, async current => {
     const data = structuredClone(current);
-    let body: CurrentBody | undefined;
-    const result = await action(data, value => { body = value; });
+    let change: KnowledgeFileChange | undefined;
+    const result = await action(data, value => { change = value; });
     await scopeDirectory(scope, true);
-    if (body) {
-      // Persist the new state before overwriting the visible file. Recovery only needs
-      // the incoming body and index, so no previous Markdown is written to the journal.
-      const pending = { data, body };
+    if (change) {
+      // Commit the journal before touching the body so the file operation and index can be replayed.
+      const pending = { data, ...change };
       const path = join(location(scope), '.pending-write.json');
       await atomicWrite(path, JSON.stringify(pending) + '\n');
       await finishWrite(scope, path, pending);
@@ -539,6 +598,34 @@ function publishKnowledgeChange(scope: KnowledgeScope, item: { id: string; kind:
     { scope: scope.scope, projectId, itemId: item.id, kind: item.kind });
 }
 
+export async function permanentlyDeleteMemory(scope: KnowledgeScope, input: {
+  item_id: string; base_revision: number; request_id: string; reason: string;
+}, userId: string) {
+  if ('userId' in scope && scope.userId !== userId) throw new KnowledgeError(403, '只能删除自己的个人记忆');
+  if (!itemName.test(input.item_id)) throw new KnowledgeError(400, '条目标识无效');
+  const { item_id: id } = input;
+  const key = createHash('sha256').update(JSON.stringify([userId, input.request_id])).digest('hex').slice(0, 32);
+  const fingerprint = createHash('sha256').update(JSON.stringify(input)).digest('hex');
+  let changed = false;
+  await mutate(scope, async (data, stage) => {
+    const previous = data.purged_memories?.find(record => record.key === key);
+    if (previous) {
+      if (previous.fingerprint !== fingerprint) throw new KnowledgeError(409, '请求 ID 对应另一项变更');
+      return;
+    }
+    if (data.changes?.some(record => record.id === key)) throw new KnowledgeError(409, '请求 ID 对应另一项变更');
+    const current = itemFor(data, 'memory', id)?.versions.at(-1);
+    if (!current) throw new KnowledgeError(404, '找不到要删除的记忆');
+    if (current.revision !== input.base_revision) throw new KnowledgeError(409, '记忆已更新，请查看最新版再删除');
+    const { references } = detachMemory(data, id);
+    (data.purged_memories ??= []).push({ itemId: id, key, fingerprint });
+    stage({ removeMemory: { itemId: id, references } });
+    changed = true;
+  });
+  if (changed) publishKnowledgeChange(scope, { id, kind: 'memory', title: '', revision: input.base_revision });
+  return { id, deleted: true as const };
+}
+
 export async function writeKnowledge(scope: KnowledgeScope, input: KnowledgeChange, source: KnowledgeSource,
   conversationStartedAt?: string, includeMaintenance = false) {
   if ('userId' in scope && scope.userId !== source.user_id) throw new KnowledgeError(403, '只能修改自己的个人知识');
@@ -548,6 +635,10 @@ export async function writeKnowledge(scope: KnowledgeScope, input: KnowledgeChan
   const fingerprint = createHash('sha256').update(JSON.stringify([input, source])).digest('hex');
   let changed = false;
   const result = await mutate(scope, async (data, stage) => {
+    if (data.purged_memories?.some(record => record.key === id)) throw new KnowledgeError(409, '请求 ID 对应另一项变更');
+    if (input.kind === 'memory' && data.purged_memories?.some(record => record.itemId === input.item_id)) {
+      throw new KnowledgeError(409, '记忆已永久删除，请为新记忆选择新的标识');
+    }
     let item = itemFor(data, input.kind, input.item_id);
     const current = item?.versions.at(-1);
     const previous = data.changes?.find(change => change.id === id);
@@ -576,7 +667,7 @@ export async function writeKnowledge(scope: KnowledgeScope, input: KnowledgeChan
         ? await readText(await bodyPath(scope, input.kind, input.item_id)) : '');
       if (source.tab_id) marks = { body: bodyMarks(before, content),
         keywords: markChanges(diffArrays(current?.archived ? [] : current?.keywords ?? [], input.keywords), words => words.length) };
-      stage({ id: input.item_id, kind: input.kind, content });
+      stage({ body: { id: input.item_id, kind: input.kind, content } });
     } else {
       if (!current) throw new KnowledgeError(404, '找不到要变更的条目');
       if (input.operation === 'restore' && (!current.archived || input.revision !== current.revision)) {
@@ -633,7 +724,7 @@ export async function saveLegacyKnowledgeDraft(scope: KnowledgeScope, id: string
       if (!reference) throw Error('旧版草稿正文丢失');
       const source = await legacyBodyPath(scope, draft.kind, reference);
       if (draft.kind === 'skill') await copyLegacySkillFiles(dirname(source), dirname(await bodyPath(scope, draft.kind, draft.item_id, true)));
-      stage({ id: draft.item_id, kind: draft.kind, content: await readText(source) });
+      stage({ body: { id: draft.item_id, kind: draft.kind, content: await readText(source) } });
     } else if (!item) throw new KnowledgeError(409, '找不到草稿对应的条目');
     if (!item) {
       item = { kind: draft.kind, id: draft.item_id, versions: [] };

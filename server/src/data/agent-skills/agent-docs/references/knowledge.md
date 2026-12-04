@@ -101,3 +101,14 @@ JSON
 保存成功后，授权标签页下次查询即读取当前正文。如果返回 409，先获取当前条目再决定如何更新。`read-knowledge --history` 为兼容入口，只提供当前元数据，可读取已归档条目的变更编号。旧正文随更新覆盖，旧卡片保留保存原因。
 
 按用途和受众选择作用域。个人范围使用 `write-knowledge --scope private-platform` 或 `--scope private-project`，权限以当前用户的 Agent API 写权限为准。确认经验适用于所有项目，并有平台设置写权限时，可使用 `write-knowledge --scope platform`，或从「Skills → 共享知识」推广现有项目条目。对话历史加载后，标签页在相应轮次显示保存动作和条目名。空会话的记录可从共享知识查看。当前卡片和详情展示固定正文路径。Skill 目录可浏览 `SKILL.md` 及同目录中的参考文件和脚本。旧版待审核内容可从「旧版草稿」读取和保存。
+
+
+## 归档与永久删除
+
+`memory.delete` 归档记忆，加密正文仍可通过 `memory.restore` 恢复。自动合并和用 Skill 替代时使用归档。
+
+用户明确要求永久删除指定记忆后，读取条目并用 `memory.purge` 传 `scope`、`item_id`、当前 `base_revision`、新的 `request_id` 和 `reason`。项目共享记忆需要项目删除权限，平台共享记忆需要平台设置写权限，个人记忆限所有者。归档后的当前变更编号可用 `memory.read` 并传 `history: true` 读取。
+
+成功返回 `id` 和 `deleted: true`。删除移除平台管理的正文、条目和授权。原 ID 留作不可复用的删除回执。既有独立备份、导出和对话里的引用遵循各自的存储规则。结果未知时用相同参数重试。收到 409 时重新确认当前条目和版本。
+
+Python 备用为 `write-knowledge --scope <scope>`，标准 JSON 用 `operation: "purge"`、`kind: "memory"`、`item_id`、`base_revision`、`request_id` 和 `reason`。

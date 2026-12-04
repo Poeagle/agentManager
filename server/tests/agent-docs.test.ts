@@ -1206,6 +1206,12 @@ it('finishes an interrupted file and index update before exposing the entry', as
   expect(result.json()).toMatchObject({ content: body.content, item: { revision: 2 } });
   expect(await readFile(join(root, 'memory', 'recovered.md'), 'utf8')).toBe(body.content);
   await expect(readFile(journal)).rejects.toMatchObject({ code: 'ENOENT' });
+
+  await writeFile(journal, JSON.stringify({ removeMemory: { itemId: body.id, references: [] }, data: { layout: 2, items: [] } }));
+  const removed = await app.inject({ url: `${base}/knowledge/project/memory/recovered`, headers: header('dev-two') });
+  expect(removed.statusCode).toBe(404);
+  await expect(readFile(join(root, 'memory', 'recovered.md'))).rejects.toMatchObject({ code: 'ENOENT' });
+  await expect(readFile(journal)).rejects.toMatchObject({ code: 'ENOENT' });
 });
 
 it('preserves old drafts and their exact versions until a user saves them explicitly', async () => {
@@ -2907,4 +2913,91 @@ it('keeps differently granted personal memory separate and preserves equal grant
   expect((await read('retain', receiver, { owner_id: owner })).json()).toMatchObject({ content: merge.content + '\n' });
   expect((await read('related', receiver, { owner_id: owner })).statusCode).toBe(404);
   expect((await read('foreign-source', receiver)).statusCode).toBe(200);
+});
+
+it('permanently deletes an explicitly selected memory, while archiving remains recoverable', async () => {
+  const scope = 'private-project', id = 'removal-fixture';
+  const headers = header('dev-one');
+  const catalog = await app.inject({ url: base + '/apis', headers, query: { q: '永久删除记忆' } });
+  expect(catalog.json().endpoints).toContainEqual(expect.objectContaining({ endpoint_id: `POST ${base}/knowledge/:scope/revisions` }));
+  const url = base + '/knowledge/' + scope + '/revisions';
+  const change = (payload: object) => app.inject({ method: 'POST', url, headers, payload });
+  const write = { kind: 'memory', item_id: id, operation: 'write', base_revision: 0, request_id: 'create-purge-fixture',
+    title: 'Memory removal fixture', description: 'An isolated memory', keywords: ['delete'], reason: 'Fixture',
+    content: 'Sensitive isolated fixture' };
+  expect((await change(write)).statusCode).toBe(200);
+  const read = (auth = headers, query = {}) => app.inject({ url: base + '/knowledge/' + scope + '/memory/' + id, headers: auth, query });
+  expect((await read()).json().item.agent_read_count).toBe(1);
+  expect((await app.inject({ method: 'PUT', url: base + '/knowledge/access', headers,
+    query: { scope, kind: 'memory', item_id: id }, payload: { user_id: other, allowed: true } })).statusCode).toBe(200);
+  const recipient = header('different-owner');
+  expect((await read(recipient, { owner_id: owner })).statusCode).toBe(200);
+
+  const archive = { kind: 'memory', item_id: id, operation: 'archive', request_id: 'archive-before-purge', base_revision: 1, reason: 'Check recoverable archive' };
+  expect((await change(archive)).json().item).toMatchObject({ revision: 2, archived: true });
+  const path = join(dirname(config.dbPath), 'knowledge', 'projects', 'p', owner);
+  const file = join(path, 'memory', id + '.md');
+  expect(await readFile(file, 'utf8')).toContain(write.content);
+  expect((await read(headers, { history: '1' })).json().item).toMatchObject({ revision: 2, archived: true });
+
+  const oldReference = 'a'.repeat(32), retainedReference = 'b'.repeat(32);
+  const legacy = join(path, '.legacy');
+  for (const ref of [oldReference, retainedReference]) {
+    const folder = join(legacy, 'memory', ref);
+    await mkdir(folder, { recursive: true });
+    await writeFile(join(folder, 'MEMORY.md'), 'legacy body ' + ref);
+  }
+  const oldIndex = join(legacy, 'index.json');
+  await writeFile(oldIndex, JSON.stringify({ items: [
+    { kind: 'memory', id, versions: [{ reference: oldReference, title: write.title }] },
+    { kind: 'memory', id: 'retained', versions: [{ reference: retainedReference, title: 'Keep this' }] },
+  ] }));
+
+  const request = { action: 'purge', scope, item_id: id, base_revision: 2, request_id: 'explicit-purge-fixture', reason: 'Explicit user request to permanently delete this memory' };
+  const clients = mcpClients(await app.listen({ host: '127.0.0.1', port: 0 }));
+  try {
+    const [client, viewer] = await Promise.all([clients.connect('dev-one'), clients.connect('different-owner')]);
+    const invoke = (args: object, target = client) => target.callTool({ name: 'memory', arguments: args });
+    expect(await invoke(request, viewer)).toMatchObject({ isError: true, structuredContent: { status_code: 404 } });
+    expect(await invoke({ ...request, base_revision: 1 })).toMatchObject({ isError: true, structuredContent: { status_code: 409 } });
+    expect(await readFile(file, 'utf8')).toContain(write.content);
+
+    const deleted = await invoke(request);
+    expect(deleted.structuredContent).toEqual({ id, deleted: true });
+    expect(await invoke(request)).toEqual(deleted);
+    expect(await invoke({ ...request, reason: 'changed args' })).toMatchObject({ isError: true, structuredContent: { status_code: 409 } });
+    expect((await read(headers, { history: '1' })).statusCode).toBe(404);
+    expect((await read(recipient, { owner_id: owner })).statusCode).toBe(404);
+    expect((await change({ ...archive, operation: 'restore', revision: 2, base_revision: 2, request_id: 'restore-purged' })).statusCode).toBe(409);
+    expect((await change({ ...write, request_id: 'reuse-id' })).statusCode).toBe(409);
+    await expect(readFile(file)).rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(readFile(join(legacy, 'memory', oldReference, 'MEMORY.md'))).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(await readFile(join(legacy, 'memory', retainedReference, 'MEMORY.md'), 'utf8')).toContain(retainedReference);
+    expect(await readFile(oldIndex, 'utf8')).not.toContain(write.title);
+    expect(await readFile(join(path, 'index.json'), 'utf8')).not.toContain(write.title);
+    expect(getDb().prepare('SELECT COUNT(*) AS count FROM personal_knowledge_access WHERE item_id=?').get(id)).toEqual({ count: 0 });
+    expect(getDb().prepare('SELECT COUNT(*) AS count FROM knowledge_read_counts WHERE item_id=?').get(id)).toEqual({ count: 0 });
+  } finally { await clients.close(); }
+});
+
+it('requires project delete access and rejects permanent removal of Skills', async () => {
+  const actor = createUser({ username: 'project-editor', password: 'isolated-password' }).id;
+  setProjectToolAccess({ projectId: 'p', userId: actor, canSession: true, canTerminal: false,
+    sessionClients: ['claude'], accessLevel: 'write', grantedBy: owner });
+  tab('project-editor', actor);
+  const editor = { cookie: `${sessionCookieName()}=${createSession(actor)}` };
+  const admin = { cookie: `${sessionCookieName()}=${createSession(owner)}` };
+  const scope = 'scope=project&project_id=p';
+  const url = '/api/knowledge/revisions?' + scope;
+  const call = (payload: object, headers = editor, endpoint = url) => app.inject({ method: 'POST', url: endpoint, headers, payload });
+  const change = { operation: 'write', item_id: 'permission-fixture', kind: 'memory', title: 'Purge access fixture',
+    description: 'Fixture', content: 'Test ownership', reason: 'Test fixture', base_revision: 0, request_id: 'editor-purge-create' };
+  expect((await call(change)).statusCode).toBe(200);
+  expect((await app.inject({ url: '/api/knowledge?' + scope, headers: editor })).json()).toMatchObject({ can_write: true, can_purge_memory: false });
+  expect((await app.inject({ url: '/api/knowledge?' + scope, headers: admin })).json()).toMatchObject({ can_purge_memory: true });
+  const purge = { operation: 'purge', kind: 'memory', item_id: change.item_id, base_revision: 1, reason: 'User requested permanent removal', request_id: 'purge-access' };
+  expect((await call(purge)).statusCode).toBe(403);
+  expect((await call(purge, header('project-editor'), base + '/knowledge/project/revisions')).statusCode).toBe(403);
+  expect((await call({ ...purge, kind: 'skill' }, admin)).statusCode).toBe(400);
+  expect((await call(purge, admin)).json()).toEqual({ id: change.item_id, deleted: true });
 });

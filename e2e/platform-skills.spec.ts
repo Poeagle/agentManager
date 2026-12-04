@@ -178,10 +178,10 @@ test('the existing Skills toolbar shows built-ins and account downloads across p
   await memoryTable.getByRole('button', { name: '筛选内容' }).click();
   await contentFilter.getByRole('button', { name: '重置' }).click();
 
-  await row.getByRole('button', { name: '删除' }).click();
-  await page.getByRole('dialog', { name: '删除共享知识' }).getByRole('button', { name: '删除', exact: true }).click();
+  await row.getByRole('button', { name: '归档' }).click();
+  await page.getByRole('dialog', { name: '归档记忆' }).getByRole('button', { name: '归档', exact: true }).click();
   await expect(row.getByText('已归档')).toBeVisible();
-  await expect(row.getByRole('button', { name: '删除' })).toHaveCount(0);
+  await expect(row.getByRole('button', { name: '归档' })).toHaveCount(0);
   await row.getByRole('button', { name: '详情' }).click();
   await knowledgeDetail.getByRole('button', { name: '恢复条目' }).click();
   const restore = page.getByRole('dialog', { name: '恢复条目' });
@@ -208,6 +208,19 @@ test('the existing Skills toolbar shows built-ins and account downloads across p
   await expect(knowledge.getByText('个人交付目录')).toHaveCount(0);
   await knowledge.getByLabel('知识可见性').selectOption('private');
   await expect(knowledge.getByText('个人交付目录')).toBeVisible();
+  const privateRow = knowledge.getByRole('row', { name: /个人交付目录/ });
+  await privateRow.getByRole('button', { name: '详情' }).click();
+  await privateDetail.getByRole('button', { name: '永久删除', exact: true }).click();
+  const purge = page.getByRole('dialog', { name: '永久删除记忆', exact: true });
+  await expect(purge.getByText(/无法恢复/)).toBeVisible();
+  await purge.getByRole('button', { name: '取消' }).click();
+  await expect(privateRow).toBeVisible();
+  await privateRow.getByRole('button', { name: '详情' }).click();
+  await privateDetail.getByRole('button', { name: '永久删除', exact: true }).click();
+  await purge.getByRole('button', { name: '永久删除', exact: true }).click();
+  await expect(privateRow).toHaveCount(0);
+  await expect(knowledge.getByRole('status').filter({ hasText: '记忆已永久删除。' })).toBeVisible();
+  expect((await page.request.get('/api/knowledge/items/memory/personal-directory?scope=private-platform')).status()).toBe(404);
 
 });
 
