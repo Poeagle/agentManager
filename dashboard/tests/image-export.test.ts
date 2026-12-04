@@ -1,5 +1,5 @@
 import {afterEach,describe,expect,it,vi} from 'vitest';
-import {imageExportName,imageExportBlob,imageExportFormats,isSvgImage} from '../src/lib/image-export';
+import {imageExportName,imageExportBlob,imageExportFormats,imageExportMimeType,isSvgImage} from '../src/lib/image-export';
 
 afterEach(()=>vi.unstubAllGlobals());
 describe('image export',()=>{
@@ -11,6 +11,8 @@ describe('image export',()=>{
     expect(imageExportName('流程.svg','drawio')).toBe('流程.drawio');
     expect(isSvgImage({name:'图表',src:'/api/files/preview?path=/project/flow.svg&project_id=p'})).toBe(true);
     expect(isSvgImage({name:'photo.png',src:'/photo.png'})).toBe(false);
+    expect(imageExportMimeType({name:'photo.jpeg',src:'/api/files/preview'},'original')).toBe('image/jpeg');
+    expect(imageExportMimeType({name:'photo.png',src:'/photo.png'},'webp')).toBe('image/webp');
   });
   it('offers one native format per editor and avoids duplicate Mermaid image formats',()=>{
     const raster={name:'photo.png',src:'/photo.png'};
@@ -26,6 +28,7 @@ describe('image export',()=>{
     vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:true,blob:async()=>original}));
     const image={name:'photo.png',src:'/photo.png'};
     expect(await imageExportBlob(image,'original')).toBe(original);
+    expect(await imageExportBlob(image,'png')).toBe(original);
     await expect(imageExportBlob(image,'svg')).rejects.toThrow('仅矢量图片支持 SVG');
     vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:false}));
     await expect(imageExportBlob(image,'original')).rejects.toThrow('图片读取失败');

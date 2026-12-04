@@ -44,7 +44,7 @@
 .conversation-image-preview-toolbar button:focus-visible,
 .conversation-image-window-toggle:focus-visible {outline:2px solid var(--accent);outline-offset:1px;}
 
-@media (max-width:650px) {
+@media (max-width:760px) {
   .conversation-image-dialog>header {display:grid;grid-template-columns:minmax(0,1fr) auto auto;}
   .conversation-image-dialog>header>h3 {min-width:0;}
   .conversation-image-dialog>header>button {grid-row:1;}

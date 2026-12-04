@@ -63,6 +63,27 @@ test('chat uploads pasted images and dropped files, retains drafts, and restores
   await expect.poll(overflow).toEqual([0,0]);
   expect(await pendingPreview.boundingBox()).toEqual(frameSize);
 
+  await page.context().grantPermissions(['clipboard-read','clipboard-write']);
+  const copy=pendingPreview.getByRole('button',{name:'复制图片'});
+  const clipboardImage=async(type:string)=>page.evaluate(async mime=>{
+    const [item]=await navigator.clipboard.read();
+    const bitmap=await createImageBitmap(await item.getType(mime));
+    try{return {width:bitmap.width,height:bitmap.height};}finally{bitmap.close();}
+  },type);
+  await pendingPreview.getByRole('button',{name:'缩小图片'}).click();
+  await expect.poll(()=>pendingPreview.getByRole('img').evaluate(node=>node.getBoundingClientRect().width)).toBeLessThan(1008);
+  await copy.click();
+  await expect(pendingPreview.getByText('已复制 PNG',{exact:true})).toBeVisible();
+  expect(await clipboardImage('image/png')).toEqual({width:1008,height:275});
+  const format=pendingPreview.getByRole('combobox');
+  await format.click();
+  await pendingPreview.getByRole('option',{name:'JPEG',exact:true}).click();
+  await copy.click();
+  await expect(pendingPreview.getByText('已复制 JPEG（通用粘贴支持 PNG）',{exact:true})).toBeVisible();
+  expect(await clipboardImage('web image/jpeg')).toEqual({width:1008,height:275});
+  expect(await clipboardImage('image/png')).toEqual({width:1008,height:275});
+  await pendingPreview.getByRole('button',{name:'适应窗口'}).click();
+
   const desktop=page.viewportSize()!;
   await page.setViewportSize({width:390,height:700});
   await expect.poll(overflow).toEqual([0,0]);
@@ -71,6 +92,7 @@ test('chat uploads pasted images and dropped files, retains drafts, and restores
   expect(mobileFrame!.x+mobileFrame!.width).toBeLessThanOrEqual(374);
   const mobileToolbar=pendingPreview.getByRole('group',{name:'图片缩放'});
   await expect.poll(()=>mobileToolbar.evaluate(node=>node.scrollWidth-node.clientWidth)).toBe(0);
+  await expect(copy).toBeInViewport();
   await expect(mobileToolbar.getByRole('button',{name:'下载图片'})).toBeInViewport();
   await page.setViewportSize(desktop);
   await expect.poll(()=>pendingPreview.boundingBox()).toEqual(frameSize);

@@ -3,6 +3,15 @@ import { cleanMermaidSource } from './mermaid-render';
 export type ImageExportFormat = 'png' | 'jpeg' | 'webp' | 'svg' | 'pdf' | 'mmd' | 'drawio' | 'excalidraw' | 'vsdx' | 'fodg' | 'original';
 export interface ExportableImage { src: string; name: string; mimeType?: string; mermaidSource?: string }
 const mime = { png: 'image/png', jpeg: 'image/jpeg', webp: 'image/webp', svg: 'image/svg+xml' };
+const exportMimeTypes: Record<Exclude<ImageExportFormat, 'original'>, string> = {
+  ...mime,
+  pdf: 'application/pdf',
+  mmd: 'text/plain',
+  drawio: 'application/vnd.jgraph.mxfile',
+  excalidraw: 'application/vnd.excalidraw+json',
+  vsdx: 'application/vnd.ms-visio.drawing',
+  fodg: 'application/vnd.oasis.opendocument.graphics-flat-xml',
+};
 const extension: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/svg+xml': 'svg', 'image/gif': 'gif', 'image/avif': 'avif', 'image/bmp': 'bmp' };
 const formats = [
   {value:'png',label:'PNG'}, {value:'jpeg',label:'JPEG'}, {value:'webp',label:'WebP'},
@@ -30,6 +39,15 @@ export function imageExportFormats(image: ExportableImage) {
 export function isSvgImage(image: { src: string; name: string; mimeType?: string }): boolean {
   return image.mimeType?.split(';')[0] === 'image/svg+xml' || /^data:image\/svg\+xml[;,]/i.test(image.src) || /\.svg(?:$|[?#&])/i.test(image.src) || /\.svg$/i.test(image.name);
 }
+
+export function imageExportMimeType(image: ExportableImage, format: ImageExportFormat): string | undefined {
+  if (format !== 'original') return exportMimeTypes[format];
+  const declared = image.mimeType?.split(';')[0] || /^data:(image\/[^;,]+)/i.exec(image.src)?.[1];
+  if (declared?.startsWith('image/')) return declared;
+  if (isSvgImage(image)) return mime.svg;
+  const suffix = (image.name.match(/\.([a-z0-9]+)$/i) ?? image.src.match(/\.([a-z0-9]+)(?:$|[?#&])/i))?.[1].toLowerCase();
+  return Object.keys(extension).find(type => extension[type] === (suffix === 'jpeg' ? 'jpg' : suffix));
+}
 export function imageExportName(name: string, format: ImageExportFormat, sourceType?: string): string {
   // eslint-disable-next-line no-control-regex -- Filenames cannot contain ASCII control characters.
   const safe = name.split(/[\\/]/).at(-1)?.replace(/[\x00-\x1f<>:"|?*]/g, '_').replace(/[. ]+$/, '') || 'image';
@@ -54,7 +72,7 @@ function loadImage(src: string, signal?: AbortSignal): Promise<HTMLImageElement>
 }
 
 /** Export original pixels/vector data, independent of the preview's zoom. */
-export async function imageExportBlob(image: ExportableImage, format: ImageExportFormat, options: { signal?: AbortSignal; background?: string } = {}): Promise<Blob> {
+export async function imageExportBlob(image: ExportableImage, format: ImageExportFormat, options: { signal?: AbortSignal; background?: string; quality?: number } = {}): Promise<Blob> {
   options.signal?.throwIfAborted();
   if (format === 'mmd' && image.mermaidSource) {
     return new Blob([image.mermaidSource], { type: 'text/plain;charset=utf-8' });
@@ -79,7 +97,7 @@ export async function imageExportBlob(image: ExportableImage, format: ImageExpor
   if (format === 'mmd' || format === 'excalidraw') throw new Error('此图片没有可导出的 Mermaid 源码。');
 
   const response = await fetch(image.src, { credentials: 'same-origin', signal: options.signal });
-  if (!response.ok) throw new Error('图片读取失败，无法下载。');
+  if (!response.ok) throw new Error('图片读取失败。');
   const source = await response.blob();
   const vector = isSvgImage(image) || source.type.split(';')[0] === 'image/svg+xml';
   if (format === 'original') return source;
@@ -92,6 +110,7 @@ export async function imageExportBlob(image: ExportableImage, format: ImageExpor
     const { exportOfficeDiagram } = await import('./office-diagram-export');
     return exportOfficeDiagram(await source.text(), format, options.signal);
   }
+  if (format !== 'pdf' && source.type === mime[format]) return source;
   const url = URL.createObjectURL(source);
   try {
     const loaded = await loadImage(url, options.signal);
@@ -108,7 +127,7 @@ export async function imageExportBlob(image: ExportableImage, format: ImageExpor
       const raster = await new Promise<Blob>((resolve, reject) => canvas.toBlob(blob => {
         if (!blob || blob.type !== outputType) reject(new Error('浏览器不支持所选格式，请选择 PNG 或原图。'));
         else resolve(blob);
-      }, outputType, .95));
+      }, outputType, options.quality ?? .95));
       if (format !== 'pdf') return raster;
       const { PDFDocument } = await import('pdf-lib');
       const pdf = await PDFDocument.create();

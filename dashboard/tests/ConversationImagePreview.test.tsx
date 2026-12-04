@@ -2,12 +2,22 @@ vi.mock('../src/lib/api',async()=>{const actual=await vi.importActual<typeof imp
 import {fireEvent,render,screen,within,waitFor} from '@testing-library/react';
 import {describe,expect,it,vi} from 'vitest';
 import {ConversationMessageAttachments} from '../src/components/ConversationAttachments';
-import {ConversationImagePreviewRoot} from '../src/components/ConversationImagePreview';
+import {ConversationImagePreviewRoot,ImagePreview} from '../src/components/ConversationImagePreview';
 import {ConversationMarkdown} from '../src/components/ConversationMarkdown';
 import {api,ApiError,fetchJSON} from '../src/lib/api';
 vi.mock('../src/components/FileExplorer',()=>({FileExplorer:({openFileRequest,readOnly}:{openFileRequest:{path:string};readOnly:boolean})=><div data-testid="preview-file" data-readonly={readOnly}>{openFileRequest.path}</div>}));
 const image={kind:'image' as const,name:'截图.png',path:'/project/.agentmanager/pastes/test.png'};
 describe('conversation image preview',()=>{
+  it('explains when the page cannot write an image to the clipboard',async()=>{
+    render(<ImagePreview image={{name:'截图.png',src:'/test.png'}} onClose={()=>{}}/>);
+    const dialog=screen.getByRole('dialog');
+    const preview=within(dialog).getByRole('img');
+    Object.defineProperties(preview,{naturalWidth:{value:1600},naturalHeight:{value:900}});
+    fireEvent.load(preview);
+    fireEvent.click(within(dialog).getByRole('button',{name:'复制图片'}));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('当前页面无法写入图片剪贴板');
+    expect(within(dialog).getByRole('button',{name:'下载图片'})).toBeEnabled();
+  });
   it('previews linked images in tight and nested lists without duplicating loose-list previews',async()=>{
     const preview=vi.spyOn(api.files,'preview').mockRejectedValue(new Error('Forbidden'));
     try{

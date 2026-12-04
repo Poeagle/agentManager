@@ -1,11 +1,11 @@
 import {createContext,useCallback,useContext,useEffect,useLayoutEffect,useRef,useState,useMemo,type ReactNode} from 'react';
-import {Download,Loader2,Maximize2,Minimize2,Minus,Plus,Scan} from 'lucide-react';
+import {Copy,Download,Loader2,Maximize2,Minimize2,Minus,Plus,Scan} from 'lucide-react';
 import {createPortal} from 'react-dom';
 import {Dialog} from './Dialog';
 import {ConversationFilePreview,type ConversationPreviewFile} from './ConversationFilePreview';
 import {ImageExportFormatPicker} from './ImageExportFormatPicker';
 import {exportBlobToLocalFolder} from '../lib/file-export';
-import {imageExportBlob,imageExportFormats,imageExportName,isSvgImage,type ExportableImage,type ImageExportFormat} from '../lib/image-export';
+import {imageExportBlob,imageExportFormats,imageExportMimeType,imageExportName,isSvgImage,type ExportableImage,type ImageExportFormat} from '../lib/image-export';
 import './ConversationImagePreview.css';
 
 type AttachmentLoader=(id:string,signal:AbortSignal)=>Promise<Response>;
@@ -117,21 +117,53 @@ export function ImagePreview({image,onClose}:{image:PreviewImage;onClose:()=>voi
   const [maximized,setMaximized]=useState(false);
   const [expandedStage,setExpandedStage]=useState({width:0,height:0});
   const [zoom,setZoom]=useState<number|null>(null),[failed,setFailed]=useState(false);
-  const [format,setFormat]=useState<ImageExportFormat>('png'),[exporting,setExporting]=useState(false),[exportError,setExportError]=useState(''),[exportNotice,setExportNotice]=useState('');
+  const [format,setFormat]=useState<ImageExportFormat>('png'),[exporting,setExporting]=useState<'copy'|'download'|null>(null),[exportError,setExportError]=useState(''),[exportNotice,setExportNotice]=useState('');
   const formats=useMemo(()=>imageExportFormats(image),[image]);
   const selectedFormat=formats.some(option=>option.value===format)?format:'png';
   const exportController=useRef<AbortController|null>(null);
   useEffect(()=>()=>exportController.current?.abort(),[]);
-  async function download() {
+  async function exportImageTo(destination:'copy'|'download') {
     if(exportController.current||!source.src)return;
-    const controller=new AbortController();exportController.current=controller;setExporting(true);setExportError('');setExportNotice('');
+    const controller=new AbortController();exportController.current=controller;setExporting(destination);setExportError('');setExportNotice('');
     try {
       const background=stage.current?getComputedStyle(stage.current).backgroundColor:undefined;
       const exportImage={...image,src:source.src,mimeType:source.mimeType};
+      if(destination==='copy') {
+        const clipboard=navigator.clipboard;
+        if(!clipboard?.write||typeof ClipboardItem==='undefined') {
+          throw new Error('当前页面无法写入图片剪贴板。可通过 HTTPS 打开、右键复制图片，或下载所选格式。');
+        }
+        const type=imageExportMimeType(exportImage,selectedFormat);
+        const clipboardType=type&&(type==='image/png'||type==='text/plain'||ClipboardItem.supports?.(type)?type:`web ${type}`);
+        if(!clipboardType||(clipboardType.startsWith('web ')&&!ClipboardItem.supports?.(clipboardType))) {
+          throw new Error('浏览器无法复制所选格式。可选择 PNG 复制，或下载所选格式。');
+        }
+        const options={signal:controller.signal,background,quality:1};
+        const data=imageExportBlob(exportImage,selectedFormat,options).then(blob=>{
+          controller.signal.throwIfAborted();
+          if(blob.type.split(';')[0]!==type)throw new Error('无法确认原图格式，请选择 PNG 或下载原图。');
+          return blob.type===type?blob:blob.slice(0,blob.size,type);
+        });
+        const compatiblePng=clipboardType.startsWith('web image/');
+        const representations:Record<string,Promise<Blob>>={[clipboardType]:data};
+        if(compatiblePng)representations['image/png']=imageExportBlob(exportImage,'png',options);
+        // Invoke the clipboard API during the click. The browser can await the export data.
+        const write=async()=>clipboard.write([new ClipboardItem(representations)]);
+        await Promise.all([write(),...Object.values(representations)]);
+        if(!controller.signal.aborted) {
+          const label=selectedFormat==='svg'?'SVG':formats.find(option=>option.value===selectedFormat)?.label;
+          setExportNotice(`已复制 ${label}${compatiblePng?'（通用粘贴支持 PNG）':''}`);
+        }
+        return;
+      }
       const result=await exportBlobToLocalFolder(()=>imageExportBlob(exportImage,selectedFormat,{signal:controller.signal,background}),imageExportName(image.name,selectedFormat,source.mimeType|| (isSvgImage(image)?'image/svg+xml':undefined)),{signal:controller.signal});
       if(!controller.signal.aborted&&result.kind!=='cancelled')setExportNotice(result.kind==='saved'?'图片已保存':'已开始下载图片');
-    }catch(error){if(!controller.signal.aborted)setExportError(error instanceof Error?error.message:'图片下载失败，请重试。');}
-    finally{exportController.current=null;if(!controller.signal.aborted)setExporting(false);}
+    }catch(error){
+      if(!controller.signal.aborted) {
+        if(destination==='copy'&&error instanceof DOMException&&error.name==='NotAllowedError')setExportError('无法写入剪贴板，请检查浏览器权限，或下载所选格式。');
+        else setExportError(error instanceof Error?error.message:destination==='copy'?'复制失败，请重试。':'图片下载失败，请重试。');
+      }
+    }finally{const active=!controller.signal.aborted;controller.abort();exportController.current=null;if(active)setExporting(null);}
   }
   useEffect(()=>{
     const measure=()=>setViewport({width:window.innerWidth,height:window.innerHeight});
@@ -154,6 +186,7 @@ export function ImagePreview({image,onClose}:{image:PreviewImage;onClose:()=>voi
   const scale=zoom??fit;
   const height=Math.min(maxHeight,Math.max(240,natural.height*fit+24));
   const windowAction=maximized?'还原预览窗口':'最大化预览窗口';
+  const exportDisabled=!natural.width||failed||!!exporting;
   const toolbar=(
     <div className="conversation-image-preview-toolbar" role="group" aria-label="图片缩放">
       <span>{natural.width?`${natural.width} × ${natural.height}`:'正在加载…'}</span>
@@ -161,11 +194,12 @@ export function ImagePreview({image,onClose}:{image:PreviewImage;onClose:()=>voi
       <output aria-label="图片缩放比例">{Math.round(scale*100)}%</output>
       <button type="button" disabled={!natural.width||scale>=4} aria-label="放大图片" onClick={()=>setZoom(Math.min(4,scale*1.25))}><Plus size={15}/></button>
       <button type="button" disabled={!natural.width} onClick={()=>setZoom(null)}><Scan size={15}/>适应窗口</button>
-      <ImageExportFormatPicker formats={formats} value={selectedFormat} disabled={exporting} onChange={value=>{setFormat(value);setExportNotice('');setExportError('');}}/>
-      <button type="button" aria-label="下载图片" disabled={!natural.width||failed||exporting} onClick={()=>void download()}>{exporting?<Loader2 size={15} className="animate-spin"/>:<Download size={15}/>}下载</button>
+      <ImageExportFormatPicker formats={formats} value={selectedFormat} disabled={!!exporting} onChange={value=>{setFormat(value);setExportNotice('');setExportError('');}}/>
+      <button type="button" aria-label="复制图片" disabled={exportDisabled} onClick={()=>void exportImageTo('copy')}>{exporting==='copy'?<Loader2 size={15} className="animate-spin"/>:<Copy size={15}/>}复制</button>
+      <button type="button" aria-label="下载图片" disabled={exportDisabled} onClick={()=>void exportImageTo('download')}>{exporting==='download'?<Loader2 size={15} className="animate-spin"/>:<Download size={15}/>}下载</button>
     </div>
   );
-  return <Dialog title={`图片预览 · ${image.name}`} size="image" maxWidth={maximized?'none':`${imageDialogWidth}px`} onClose={onClose} busy={exporting}
+  return <Dialog title={`图片预览 · ${image.name}`} size="image" maxWidth={maximized?'none':`${imageDialogWidth}px`} onClose={onClose} busy={!!exporting}
     className={`conversation-image-dialog${maximized?' conversation-image-dialog-maximized':''}`}
     actions={<>{toolbar}<button type="button" className="conversation-image-window-toggle" aria-label={windowAction} title={windowAction} onClick={()=>setMaximized(value=>!value)}>
       {maximized?<Minimize2 size={15}/>:<Maximize2 size={15}/>}
@@ -176,7 +210,6 @@ export function ImagePreview({image,onClose}:{image:PreviewImage;onClose:()=>voi
       </div>:<p role="status">正在读取图片…</p>}
     </div>
     {exportError&&<p role="alert" className="conversation-image-export-error">{exportError}</p>}
-    {exportNotice&&<p role="status" className="conversation-image-preview-hint">{exportNotice}</p>}
-    <p className="conversation-image-preview-hint">按原始尺寸下载，与预览缩放无关 · Esc 或点击遮罩关闭</p>
+    <p role="status" className="conversation-image-preview-hint">{exportNotice||'复制和下载使用原始尺寸 · Esc 或点击遮罩关闭'}</p>
   </Dialog>;
 }
