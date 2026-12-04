@@ -40,6 +40,7 @@ import { effectivePermissions, userHasPermission } from '../services/rbac.js';
 import { listTabConversationMemory, readTabConversationMemory, tabMemoryLimits, TabMemoryRegexError } from '../services/tab-conversation-memory.js';
 import { registerAgentKnowledgeRoutes } from './shared-knowledge.js';
 import { registerAgentDocsMcp } from './agent-docs-mcp.js';
+import { registerAgentFeedbackRoutes } from './agent-feedback.js';
 import { taskForUser, taskResponse } from './scheduled-tasks.js';
 import type { Project } from './projects.js';
 import type { ScheduledTaskRow } from '../services/scheduled-task-runner.js';
@@ -63,7 +64,7 @@ const memoryOffset = z.strictObject({ offset: z.string().regex(/^\d{1,9}$/).tran
 const projectDirectoryQuery = z.strictObject(workspacePageFields);
 const scheduledDirectoryQuery = projectDirectoryQuery.extend({ project_id: tabId.optional() });
 
-interface Scope { source: Session; userId: string; projectId: string | null; privateKnowledgeAllowed?: boolean }
+interface Scope { source: Session; userId: string; projectId: string | null; privateKnowledgeAllowed?: boolean; messageId?: string }
 type RequestScope = Scope | (PlatformConversationScope & { source?: undefined; projectId?: undefined });
 interface Handoff { id: string; target_tab_id: string; source_tab_id: string; source_label: string; request_id: string; reply_to: string | null; batch_id: string | null; status: string; preview: string; intent: string; result_replied: number; created_at: string; cursor: number }
 interface Operation { fingerprint: string; state: 'pending' | 'settled'; result: string | null }
@@ -668,7 +669,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
         const source = getSession(channel.contextTabId);
         if (!source || source.created_by_user_id !== channel.userId || !source.project_id || !agentDocsAllowed(source))
           return reply.code(404).send({ error: '找不到当前用户有权使用的活动标签页' });
-        scope = { source, userId: channel.userId, projectId: source.project_id, privateKnowledgeAllowed: channel.privateKnowledgeAllowed };
+        scope = { source, userId: channel.userId, projectId: source.project_id, privateKnowledgeAllowed: channel.privateKnowledgeAllowed, messageId: channel.messageId };
       } else if (channel) scope = channel;
       if (!scope) return reply.code(401).send({ error: 'Agent 协作凭据无效' });
       if (req.method === 'POST' && req.routeOptions.url !== agentDocsMcpPath && req.routeOptions.url !== agentDocsInvokePath && req.routeOptions.url !== agentDocsBatchPath &&
@@ -685,6 +686,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       return scope;
     };
     registerAgentKnowledgeRoutes(scoped, readActor);
+    registerAgentFeedbackRoutes(scoped, readActor);
     registerAgentDocsMcp(scoped);
     let apiSearch: ReturnType<typeof buildAgentDocsApiSearch>;
     scoped.addHook('onReady', async () => { apiSearch = buildAgentDocsApiSearch(scoped); });
@@ -868,14 +870,14 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
     scoped.get('/capabilities', async req => {
       const scope = readActor(req);
       const user = findUserById(scope.userId);
-      const operations = ['list-tabs', 'read-tab', 'tab-controls', 'tab-environments', 'inbox', 'read-message', 'execution-options', 'operation', 'read-batch', 'search-api', 'describe-api', 'call-api', 'call-batch', 'call-transport', 'call-socket', 'channel-notices', 'read-tab-memory', 'find-knowledge', 'read-knowledge', 'list-projects', 'read-project', 'list-scheduled-tasks', 'read-scheduled-task', 'scheduled-task-runs'];
+      const operations = ['list-tabs', 'read-tab', 'tab-controls', 'tab-environments', 'inbox', 'read-message', 'execution-options', 'operation', 'read-batch', 'search-api', 'describe-api', 'call-api', 'call-batch', 'call-transport', 'call-socket', 'channel-notices', 'read-tab-memory', 'find-knowledge', 'read-knowledge', 'list-feedback', 'read-feedback', 'list-projects', 'read-project', 'list-scheduled-tasks', 'read-scheduled-task', 'scheduled-task-runs'];
       if (!scope.source) return {
-        version: '1.21.0', conversation_id: scope.conversationId, project_id: null, source_tab_id: null,
+        version: '1.22.0', conversation_id: scope.conversationId, project_id: null, source_tab_id: null,
         user: { id: user?.id, display_name: user?.display_name || user?.username },
         capabilities: 'Use context_tab_id when an operation needs the context of an active managed tab.',
       };
-      if (agentDocsAllowed(scope.source, 'write')) operations.push('create-tab', 'update-tab-controls', 'switch-tab-environment', 'send-message', 'delete-tab', 'stop-child-turn', 'open-batch', 'seal-batch', 'continue-channel-notice', 'write-knowledge', 'write-scheduled-task');
-      return { version: '1.21.0', source_tab_id: scope.source.id, parent_tab_id: scope.source.parent_session_id ?? null, project_id: scope.projectId,
+      if (agentDocsAllowed(scope.source, 'write')) operations.push('create-tab', 'update-tab-controls', 'switch-tab-environment', 'send-message', 'delete-tab', 'stop-child-turn', 'open-batch', 'seal-batch', 'continue-channel-notice', 'write-knowledge', 'write-scheduled-task', 'record-feedback');
+      return { version: '1.22.0', source_tab_id: scope.source.id, parent_tab_id: scope.source.parent_session_id ?? null, project_id: scope.projectId,
         user: { id: user?.id, display_name: user?.display_name || user?.username }, operations, limits: { ...LIMITS, tab_memory: tabMemoryLimits } };
     });
 

@@ -58,7 +58,9 @@ describe('stable platform conversation context', () => {
     const first=inbound('查看进度','first');
     worker.tick(); await worker.drain();
     expect(bodies).toHaveLength(2);
-    expect(bodies[0].messages[0]).toEqual({role:'system',content:PLATFORM_SYSTEM_PROMPT});
+    expect(bodies[0].messages[0]).toMatchObject({role:'system', content:expect.stringContaining(PLATFORM_SYSTEM_PROMPT)});
+    expect(bodies[0].messages[0].content).toContain('feedback.record');
+    expect(bodies[0].messages[0].content).toContain('仅在用户明确要求整理时');
     expect(bodies[1].messages.slice(0,2)).toEqual(bodies[0].messages);
     expect(bodies[1].tools).toEqual(bodies[0].tools);
     expect(bodies[1].tool_choice).toBe('none');

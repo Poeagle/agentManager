@@ -1,6 +1,6 @@
 ---
 name: agent-docs
-description: Use AgentManager tools for tabs, Codex accounts, collaboration, history, knowledge, schedules, and published APIs. Find required inputs, receipts and fallback commands.
+description: Use AgentManager tools for tabs, Codex accounts, collaboration, history, knowledge, schedules, and published APIs. Record task failures and review them on request. Find required inputs, receipts and fallback commands.
 ---
 
 # AgentManager 工具指引
@@ -17,6 +17,8 @@ description: Use AgentManager tools for tabs, Codex accounts, collaboration, his
 | 调整目标标签页的模型、推理强度或 Fast | `agents.controls` → `agents.update_controls`。[模型设置](references/allocation.md#修改已有标签页的模型) |
 | 切换已有 Codex 标签页的账号 | `agents.environments` → `agents.switch_environment`。传 `tab_id`、`request_id`、目标 `environment_id` 和源 `native_id`（填入 `expected_native_id`）。默认保留模型和推理强度。[换号与验收](references/allocation.md#切换已有-codex-标签页的账号) |
 | 停止或关闭子标签 | `agents.stop` 使用已确认的原生轮次。`agents.close` 使用已验收的结果 ID。[停止与关闭](references/tabs.md) |
+| 主动记录失败经验 | `feedback.record` 写入已观察的问题、关键尝试和验证结果。按原 `request_id` 和 `revision` 更新同一条。[记录标准](references/agent-feedback.md#主动记录) |
+| 按用户要求整理失败经验 | `feedback.list` 按项目、用户、标签页或日期筛选，再用 `feedback.read` 核对证据。[整理步骤](references/agent-feedback.md#用户触发整理) |
 | 回查以前的对话 | `history.search` → `history.read`，后者传返回的 ID 作为 `message_id`。[归档和备用命令](references/memory.md) |
 | 查找或更新个人及共享记忆 | `memory.search` 按任务词或启动标题查找，再用 `memory.read`。按返回的作用域和条目 ID 更新已有内容。跨项目仅自己可见用 `private-platform`，限当前项目用 `private-project`。[共享知识](references/knowledge.md) |
 | 查找或读取 Skill | `skill.list` 查可用 Skill，`skill.read` 传 `source`、`skill_id` 和 `file:"SKILL.md"`。用 `skill.search` 搜索已发布的共享 Skill。[Skill 动作](references/mcp.md#skill) |

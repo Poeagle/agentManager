@@ -94,6 +94,25 @@ describe('Claude Agent SDK runtime',()=>{
     const { value: later } = await sdk.queries[2].prompt[Symbol.asyncIterator]().next();
     expect(later.message.content).toBe('later task');
   });
+  it('adds feedback guidance to the next turn of an older thread and preserves its system prefix', async () => {
+    sdk.messages = [{ type: 'result', subtype: 'success', uuid: assistant, session_id: session }];
+    const original = '<octoally_tab_identity>\nPlatform tab identity: {}\n</octoally_tab_identity>';
+    const guidance = '<octoally_feedback_guidance>\n主动记录失败经验。\n</octoally_feedback_guidance>';
+    const current = original.replace('</octoally_tab_identity>', guidance + '\n</octoally_tab_identity>');
+    const runtime = ensureClaudeRuntime(session, '/tmp', undefined, undefined, true, null, undefined, undefined, current, original);
+    await runtime.submit('continue work');
+    await vi.waitFor(() => expect(runtime.runtime().state).toBe('idle'));
+    expect(sdk.queries[0].options.systemPrompt.append).toBe(original);
+    const { value: input } = await sdk.queries[0].prompt[Symbol.asyncIterator]().next();
+    expect(input.message.content).toEqual([
+      { type: 'text', text: 'continue work' },
+      { type: 'text', text: expect.stringContaining(guidance) },
+    ]);
+    await runtime.submit('next task');
+    await vi.waitFor(() => expect(runtime.runtime().state).toBe('idle'));
+    const { value: next } = await sdk.queries[1].prompt[Symbol.asyncIterator]().next();
+    expect(next.message.content).toBe('next task');
+  });
   it('classifies insufficient balance and unavailable models as terminal errors',async()=>{
     sdk.messages=[
       {type:'result',subtype:'error_during_execution',uuid:assistant,session_id:session,errors:['API Error: 402 {"error":{"message":"insufficient balance","type":"insufficient_balance"}}']},

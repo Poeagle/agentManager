@@ -57,6 +57,16 @@ def parse_args():
     memory.add_argument("--limit", type=int, choices=range(1, 21))
     memory.add_argument("--message")
     memory.add_argument("--offset", type=int)
+    commands.add_parser("record-feedback", help="Save an observed issue from JSON stdin")
+    feedback = commands.add_parser("list-feedback", help="List failures for a review explicitly requested by the user")
+    feedback.add_argument("--scope", choices=["mine", "platform"])
+    for name in ("project-id", "user-id", "tab-id", "from", "to"):
+        feedback.add_argument("--" + name)
+    feedback.add_argument("--before", type=int)
+    feedback.add_argument("--limit", type=int, choices=range(1, 21))
+    feedback = commands.add_parser("read-feedback", help="Read one failure record selected for review")
+    feedback.add_argument("record_id")
+    feedback.add_argument("--scope", choices=["mine", "platform"])
     commands.add_parser("call-batch", help='Run Agent Docs calls from a JSON object with a "calls" array on stdin')
     commands.add_parser("call-api", help="Call a published API marked invoke=true with JSON arguments from stdin")
     transfer = commands.add_parser("call-transport", help="Stream an HTTP operation to a new private output file")
@@ -200,6 +210,17 @@ def make_request(args):
                 query["offset"] = args.offset
         elif args.offset is not None:
             raise ValueError("--offset 需要与 --message 一起使用")
+    elif command in ("list-feedback", "read-feedback"):
+        route = "/feedback"
+        if args.scope:
+            query["scope"] = args.scope
+        if command == "read-feedback":
+            route += "/" + quote(args.record_id, safe="")
+        else:
+            for key in ("project_id", "user_id", "tab_id", "from", "to", "before", "limit"):
+                value = getattr(args, key)
+                if value is not None:
+                    query[key] = value
     elif command == "find-knowledge":
         route = "/knowledge"
         query = {key: value for key, value in {"q": args.query, "scope": args.scope, "kind": args.kind, "limit": args.limit,
@@ -307,7 +328,7 @@ def make_request(args):
         if command == "write-knowledge":
             return f"/knowledge/{args.scope}/revisions", "", body
         return {"create-tab": "/tabs", "send-message": "/messages", "open-batch": "/batches",
-                "write-scheduled-task": "/scheduled-tasks"}[command], "", body
+                "write-scheduled-task": "/scheduled-tasks", "record-feedback": "/feedback"}[command], "", body
     return route, urlencode(query), None
 
 

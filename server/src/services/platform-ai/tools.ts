@@ -357,9 +357,10 @@ export async function executePlatformTool(app: FastifyInstance, conversation: Co
 }
 
 export function isMutatingTool(name: string, rawArguments: string): boolean {
-  if (['agents', 'memory', 'skill', 'scheduled_tasks', 'platform_api'].includes(name)) {
+  if (['agents', 'memory', 'skill', 'scheduled_tasks', 'platform_api', 'feedback'].includes(name)) {
     try {
       const { action, endpoint_id } = JSON.parse(rawArguments);
+      if (name === 'feedback') return action === 'record';
       if (name === 'platform_api') return action === 'batch' || (action === 'call' && !String(endpoint_id).startsWith('GET '));
       return ['add', 'create', 'update', 'delete', 'restore', 'run', 'update_controls', 'switch_environment',
         'send', 'reply', 'stop', 'close', 'open_batch', 'seal_batch'].includes(action);

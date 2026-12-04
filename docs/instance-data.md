@@ -10,6 +10,7 @@
 | 平台共享记忆与 Skill | `knowledge/platform/` | 使用同一目录结构和索引格式。平台发布后对所有项目的授权标签页可用。 |
 | 项目个人记忆与 Skill | `knowledge/projects/<项目 ID>/<用户 ID>/` | 与共享知识使用相同的正文结构和索引格式。读取和自动注入限该用户在对应项目的会话。 |
 | 平台个人记忆与 Skill | `knowledge/platform/<用户 ID>/` | 与共享知识使用相同的正文结构和索引格式。读取和自动注入跟随当前用户跨项目生效。 |
+| Agent 失败经验 | `agent-feedback/<项目 ID>_<用户 ID>_<标签页 ID>_<UTC 时间>.md` | Markdown 平铺保存。SQLite 索引保存记录来源、文件名和归属。备份和迁移时与实例数据库一并复制。 |
 | 标签页附件和交付物 | `<标签页存储根>/<标签页 ID>/attachments/` 和 `artifacts/` | 通过会话或终端上传的文件、Codex 生图副本、存入产物目录的报告等。 |
 | 项目文件管理器上传 | `attachments/<项目标识>/uploads/` | 按项目授权。通过 `AGENTMANAGER_ATTACHMENTS_DIR` 指定项目上传根目录。 |
 | 历史项目附件 | `attachments/<项目标识>/pastes/` | 启动时按已记录的标签页关联迁移，并保留原绝对路径的读取兼容。 |

@@ -75,6 +75,23 @@ function createCurrentSchema(): void {
       updated_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
+    CREATE TABLE IF NOT EXISTS agent_feedback (
+      seq INTEGER PRIMARY KEY,
+      id TEXT NOT NULL UNIQUE,
+      project_id TEXT,
+      user_id TEXT NOT NULL,
+      tab_id TEXT,
+      project_key TEXT NOT NULL,
+      tab_key TEXT NOT NULL,
+      request_id TEXT NOT NULL,
+      filename TEXT NOT NULL UNIQUE,
+      created_at TEXT NOT NULL,
+      published INTEGER NOT NULL DEFAULT 0,
+      UNIQUE(user_id, project_key, tab_key, request_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_agent_feedback_project ON agent_feedback(project_id, seq DESC) WHERE published=1;
+    CREATE INDEX IF NOT EXISTS idx_agent_feedback_user ON agent_feedback(user_id, seq DESC) WHERE published=1;
+
     CREATE TABLE IF NOT EXISTS session_user_access (
       session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
       user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,

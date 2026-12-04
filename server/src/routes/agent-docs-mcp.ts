@@ -1,3 +1,4 @@
+import { feedbackFilters, feedbackId, feedbackWriteFields } from './agent-feedback.js';
 import { isProjectKnowledge } from '../services/shared-knowledge.js';
 import type { FastifyInstance } from 'fastify';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -61,6 +62,15 @@ const history = z.strictObject({
   limit: archiveFields.limit.describe('Previews to return. Defaults to 12.'),
   message_id: memoryId.optional().describe('Required for read. Use the ID returned by search.'),
   offset: archiveOffset.optional().describe('Pass next_offset from a partial message read.'),
+});
+
+const feedback = z.strictObject({
+  action: z.enum(['record', 'list', 'read']).describe('Record proactively; list and read only for a review explicitly requested by the user.'),
+  request_id: feedbackWriteFields.request_id.optional(),
+  base_revision: feedbackWriteFields.base_revision,
+  entry: feedbackWriteFields.entry.optional().describe('Required for record. Describe an observed issue and evidence.'),
+  record_id: feedbackId.optional().describe('Required for read. Use the ID returned by list.'),
+  ...feedbackFilters,
 });
 
 const listFields = {
@@ -145,7 +155,8 @@ function tabApi(app: FastifyInstance, authorization?: string, scope?: PlatformCo
       ...(authorization && { headers: { authorization } }), ...(body && { payload: body }) });
     const response = await (scope ? platformCapabilityInvocation.run({ ...scope, method, path }, async () => await send()) : send());
     if (response.statusCode >= 500) return toolResult({ status_code: response.statusCode,
-      error: method === 'GET' ? '平台读取未完成，请重试读取。' : body?.request_id
+      error: method === 'GET' ? '平台读取未完成，请重试读取。' : path === agentDocsApiPath + '/feedback'
+        ? '记录结果待核对，请用原 request_id 和相同参数重试。' : body?.request_id
         ? '平台写入结果待核对，请用原 request_id 查询回执。' : '平台写入结果待核对，请先检查目标状态。' }, true);
     const data = response.json<Fields>();
     return response.statusCode >= 400 ? toolResult({ ...data, status_code: response.statusCode }, true) : toolResult(data);
@@ -293,6 +304,31 @@ function agentCapabilityRegistry(call: TabApi) {
     inputSchema: skill,
     annotations: { openWorldHint: false },
   }, input => skillAction(call, input));
+  register('feedback', {
+    description: 'Record an observed failure, repeated blocker or verified workaround. Use list and read only when the user explicitly requests a review. Records are separate from memory and have the original user, project and tab attribution.',
+    inputSchema: feedback,
+    annotations: { openWorldHint: false },
+  }, input => {
+    const path = `${agentDocsApiPath}/feedback`;
+    const { action, request_id, base_revision, entry, record_id, scope, ...filters } = input;
+    const providedFilters = Object.keys(filters);
+    if (action === 'record') {
+      if (!request_id || !entry) return invalid('记录失败经验需要 request_id 和 entry', ['request_id', 'entry']);
+      if (record_id || scope || providedFilters.length) return invalid('读取和列表参数不能用于记录', [
+        ...(record_id ? ['record_id'] : []), ...(scope ? ['scope'] : []), ...providedFilters,
+      ]);
+      return call('POST', path, undefined, { request_id, base_revision, entry });
+    }
+    const writeFields = Object.keys(input).filter(key => ['request_id', 'base_revision', 'entry'].includes(key));
+    if (writeFields.length) return invalid('写入参数不能用于读取和列表', writeFields);
+    if (action === 'list') {
+      if (record_id) return invalid('record_id 用于读取一份记录', ['record_id']);
+      return call('GET', path, { ...filters, scope });
+    }
+    if (!record_id) return invalid('读取失败经验需要 record_id', ['record_id']);
+    if (providedFilters.length) return invalid('筛选条件用于列表', providedFilters);
+    return call('GET', path + '/' + record_id, { scope });
+  });
   register('platform_api', {
     description: 'Use a dedicated platform tool when it has the action. Otherwise search published APIs by task, describe one endpoint and call it if invoke is enabled. Use batch for independent tool calls and inspect every item. Follow the stated transport for files and streams.',
     inputSchema: platform,

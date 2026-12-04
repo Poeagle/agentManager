@@ -31,7 +31,7 @@ import type { AgentCompaction, AgentStreamSnapshot } from "../events.js";
 import type { ClaudeProviderRuntime } from "./providers.js";
 import { claudeErrorCode, isClaudeExecutionDiagnostic } from "./errors.js";
 import { withoutClaudeKnowledgeUpdate } from "./text.js";
-import { platformKnowledgeNotices } from "../../../shared/conversation-context.js";
+import { platformTurnNotices } from "../../../shared/conversation-context.js";
 
 type Listener = (frame: AgentStreamSnapshot) => void;
 type Pending = {
@@ -210,7 +210,7 @@ class ClaudeRuntime {
   private resumeOnNextQuery: boolean;
   private provider: ClaudeProviderRuntime | null;
   private systemPlatformInstructions?: string;
-  private sentKnowledge?: string;
+  private sentPlatformNotices?: string;
   private knowledgeUpdate?: string;
 
   constructor(
@@ -245,17 +245,17 @@ class ClaudeRuntime {
   private setPlatformPrefix(prefix?: string) {
     if (prefix === undefined || this.systemPlatformInstructions !== undefined) return;
     this.systemPlatformInstructions = prefix;
-    this.sentKnowledge = platformKnowledgeNotices(prefix);
+    this.sentPlatformNotices = platformTurnNotices(prefix);
   }
 
   private appendKnowledgeUpdate(input: SDKUserMessage) {
-    const catalog = platformKnowledgeNotices(this.platformInstructions ?? '');
+    const notices = platformTurnNotices(this.platformInstructions ?? '');
     const change = this.knowledgeUpdate;
-    if (catalog === this.sentKnowledge && !change) return;
+    if (notices === this.sentPlatformNotices && !change) return;
     const text = [
       '<octoally_knowledge_update>',
-      'Platform knowledge update. This snapshot replaces the earlier shared memory and shared Skill catalogs. An absent shared Skill list means no shared Skills were selected.',
-      catalog,
+      'Platform context update. This snapshot replaces the earlier shared memory and shared Skill catalogs. Follow any included task guidance.',
+      notices,
       change,
       '</octoally_knowledge_update>',
     ].filter(Boolean).join('\n');
@@ -265,7 +265,7 @@ class ClaudeRuntime {
       { type: 'text', text },
     ];
     return () => {
-      this.sentKnowledge = catalog;
+      this.sentPlatformNotices = notices;
       if (this.knowledgeUpdate === change) this.knowledgeUpdate = undefined;
     };
   }

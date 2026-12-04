@@ -21,7 +21,7 @@ export function privateResourcePath(path: string, includeAncestors = false): boo
     tabStorageRoot(),
     canonical(join(dirname(resolve(config.dbPath)), 'shared-resource-keys')),
     platformSkillsRoot(), canonical(platformSkillsRoot()), legacySkills, canonical(legacySkills),
-    ...['knowledge', 'tab-memory'].flatMap(name => {
+    ...['knowledge', 'tab-memory', 'agent-feedback'].flatMap(name => {
       const path = join(instanceData, name);
       return [path, canonical(path)];
     }),

@@ -13,6 +13,7 @@ import {getConversation,receiveMessage} from '../src/services/platform-ai/store.
 import {readConversation} from '../src/services/conversation-reader.js';
 import {progressExcerpt} from '../src/services/platform-ai/tab-progress.js';
 import {createTestDatabase} from './helpers/database.js';
+import * as sessionManager from '../src/services/session-manager.js';
 
 const nativeId='019ff001-1212-7121-8121-121212121212';
 let app:ReturnType<typeof Fastify>,cleanup:()=>void,file:string,owner:string,conversationId:string;
@@ -72,6 +73,9 @@ describe('compact AI reads reuse the dashboard public conversation',()=>{
   it('does not reuse an earlier final reply after a new user input, and tracks native running state',async()=>{
     writeFileSync(file,user('上一轮')+record('event_msg',{type:'task_complete',last_agent_message:'上轮已完成'})+user('新的任务','2026-10-30T08:03:00Z')
       +record('event_msg',{type:'task_started',turn_id:'new'},'2026-10-30T08:03:01Z'));
+    const liveProcess=vi.spyOn(sessionManager,'getLiveWorkAgent').mockResolvedValue(null);
+    expect((await read()).process_state).toBe('unknown');
+    liveProcess.mockResolvedValue('codex');
     const result=await read();expect(result.messages.map((message:any)=>message.text)).toEqual(['新的任务']);
     expect(result.process_state).toBe('busy');expect(JSON.stringify(result)).not.toContain('上轮已完成');
     const tabs=await executePlatformTool(app,getConversation(conversationId)!,'list_project_tabs',JSON.stringify({project_id:'p'}),'list');

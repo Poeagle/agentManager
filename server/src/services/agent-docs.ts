@@ -1,3 +1,4 @@
+import { AGENT_FEEDBACK_PROMPT } from './agent-feedback.js';
 import { getDb } from '../db/index.js';
 import { channelConversationForSession } from './platform-ai/channel-tabs.js';
 import {tabArtifactDirectory} from './tab-storage.js';
@@ -113,6 +114,7 @@ export function agentDocsTabInstructions(session: AgentSession) {
       ? ['You are a child Agent. Route questions and requests for approval to your parent tab through the collaboration protocol.']
       : []),
     CONVERSATION_HISTORY_HINT,
+    ...(agentDocsAllowed(session, 'write') ? ['<octoally_feedback_guidance>', AGENT_FEEDBACK_PROMPT, '</octoally_feedback_guidance>'] : []),
     '</octoally_tab_identity>',
   ].join('\n');
 }

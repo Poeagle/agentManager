@@ -164,6 +164,136 @@ function mcpClients(address: string) {
   };
 }
 
+const feedbackEntry = {
+  title: 'Validation instructions omitted the fixture',
+  trigger: 'guidance_mismatch',
+  task: 'Check the documented behavior',
+  reference: 'Fixture Skill, validation step',
+  expected: 'The documented check succeeds',
+  observed: 'Isolated error marker',
+  attempts: 'Followed the steps, then installed the missing fixture',
+  outcome: 'resolved',
+  verification: 'The same check passed with the fixture installed',
+  improvement: 'Document the fixture requirement',
+};
+
+it('records, retries and revises a flat Markdown file, then supports an explicit MCP or Python review', async () => {
+  const address = await app.listen({ host: '127.0.0.1', port: 0 });
+  const clients = mcpClients(address);
+  vi.setSystemTime(new Date('2026-12-04T09:32:15.000Z'));
+  try {
+    const client = await clients.connect('dev-two');
+    const call = (action: string, args: object) => client.callTool({ name: 'feedback', arguments: { action, ...args } });
+    const input = { request_id: 'fixture-feedback', entry: feedbackEntry };
+    const [first, retry] = await Promise.all([call('record', input), call('record', input)]);
+    expect(first).toEqual(retry);
+    const record = (first.structuredContent as {record: { id: string; filename: string; revision: string }}).record;
+    expect(record).toMatchObject({ project_id: 'p', user_id: owner, tab_id: 'dev-two',
+      filename: expect.stringMatching(new RegExp('^p_' + owner + '_dev-two_\\d{8}T\\d{6}Z\\.md$')) });
+    const folder = join(dirname(config.dbPath), 'agent-feedback');
+    expect(await readdir(folder)).toEqual([record.filename]);
+    const markdown = await readFile(join(folder, record.filename), 'utf8');
+    expect(markdown).toContain(feedbackEntry.observed);
+    expect(markdown).toContain('## 尝试与结果');
+
+    const update = { ...input, base_revision: record.revision, entry: { ...feedbackEntry, verification: 'Fresh worktree now verified' } };
+    const amended = await call('record', update);
+    expect(amended.structuredContent).toMatchObject({ record: { id: record.id, filename: record.filename,
+      revision: expect.not.stringMatching(record.revision) } });
+    expect(await call('record', update)).toEqual(amended);
+    expect(await call('record', { ...update, entry: { ...feedbackEntry, verification: 'Stale writer' } }))
+      .toMatchObject({ isError: true, structuredContent: { status_code: 409 } });
+    expect(await readdir(folder)).toEqual([record.filename]);
+
+    // Previously recorded content does not appear in launch context or the published knowledge search.
+    const context = await sessionPlatformTools(manager.getSession('dev-two')!);
+    expect(context.platformToolInstructions).toContain('feedback.record');
+    expect(context.platformToolInstructions).not.toContain(feedbackEntry.observed);
+    expect((await app.inject({ url: base + '/knowledge', headers: header('dev-two') })).json().items).toEqual([]);
+
+    const second = await call('record', { ...input, request_id: 'independent-issue' });
+    expect(second.structuredContent).toMatchObject({ record: { filename: record.filename.replace(/\.md$/, '_02.md') } });
+    const page = await call('list', { project_id: 'p', tab_id: 'dev-two', user_id: owner, limit: 1 });
+    expect(page.structuredContent).toMatchObject({ records: [expect.objectContaining({ title: feedbackEntry.title })],
+      next_before: expect.any(Number) });
+    expect((await call('list', { project_id: 'p', before: page.structuredContent!.next_before, limit: 1 })).structuredContent)
+      .toMatchObject({ records: [expect.objectContaining({ id: record.id })], next_before: null });
+    expect((await call('list', { to: '2000-01-01' })).structuredContent).toMatchObject({ records: [] });
+    expect((await call('read', { record_id: record.id })).structuredContent).toMatchObject({ content: expect.stringContaining('Fresh worktree now verified') });
+
+    const script = fileURLToPath(new URL('../src/data/agent-skills/agent-docs/scripts/platform_api.py', import.meta.url));
+    const env = { ...process.env, AGENT_MANAGER_COLLABORATION_URL: address + base,
+      AGENT_MANAGER_COLLABORATION_SESSION: header('dev-two').authorization.slice('Bearer '.length) };
+    const python = async (...args: string[]) => JSON.parse((await promisify(execFile)('python3', [script, ...args], { env, timeout: 5000 })).stdout);
+    expect(await python('list-feedback', '--project-id', 'p', '--limit', '1')).toEqual(page.structuredContent);
+    expect(await python('read-feedback', record.id)).toMatchObject({ content: expect.stringContaining('Fresh worktree now verified') });
+    const pythonWrite = await new Promise<string>((resolve, reject) => {
+      const child = execFile('python3', [script, 'record-feedback'], { env, timeout: 5000 },
+        (error, output) => error ? reject(error) : resolve(output));
+      child.stdin!.end(JSON.stringify(update));
+    });
+    expect(JSON.parse(pythonWrite)).toEqual(amended.structuredContent);
+
+    const catalog = await app.inject({ url: base + '/apis', headers: header('dev-two'), query: { q: '整理失败经验' } });
+    expect(catalog.json().endpoints).toEqual(expect.arrayContaining([expect.objectContaining({ endpoint_id: 'GET ' + base + '/feedback' })]));
+    const playbook = await client.callTool({ name: 'skill', arguments: { action: 'read', source: 'builtin', skill_id: 'agent-docs',
+      file: 'references/agent-feedback.md' } });
+    expect(playbook.structuredContent).toMatchObject({ content: expect.stringContaining('用户触发整理') });
+  } finally { vi.useRealTimers(); await clients.close(); }
+});
+
+it('enforces profile, project, shared-context and write permissions when reviewing Agent feedback', async () => {
+  const reader = createUser({ username: 'feedback-reader', password: 'isolated-password' }).id;
+  const allow = (canSession: boolean) => setProjectToolAccess({ projectId: 'p', userId: reader, canSession, canTerminal: false,
+    sessionClients: ['claude'], grantedBy: owner });
+  allow(true);
+  tab('feedback-member', reader);
+  const write = (id: string, request_id: string, extra = {}) => app.inject({ method: 'POST', url: base + '/feedback',
+    headers: header(id), payload: { request_id, entry: feedbackEntry, ...extra } });
+  const read = (id: string, path = '', query = {}) => app.inject({ url: base + '/feedback' + path, headers: header(id), query });
+  const own = (await write('feedback-member', 'own')).json().record;
+  const admin = (await write('dev-one', 'admin')).json().record;
+  expect(own).toMatchObject({ user_id: reader, project_id: 'p' });
+  expect(admin).toMatchObject({ user_id: owner, project_id: 'p' });
+  expect((await read('feedback-member')).json().records.map((r: { id: string }) => r.id)).toEqual([own.id]);
+  expect((await read('feedback-member', '/' + admin.id)).statusCode).toBe(404);
+  expect((await read('feedback-member', '', { scope: 'platform' })).statusCode).toBe(403);
+  expect((await read('dev-two', '', { scope: 'platform', user_id: reader })).json().records).toMatchObject([{ id: own.id }]);
+  expect((await write('feedback-member', 'spoof', { project_id: 'q' })).statusCode).toBe(400);
+  expect((await app.inject({ url: base + '/feedback/' + admin.id })).statusCode).toBe(401);
+
+  getDb().prepare("INSERT INTO session_user_access(session_id,user_id,level) VALUES('test',?,'read')").run(reader);
+  expect((await read('test')).statusCode).toBe(403);
+  getDb().prepare("INSERT INTO rbac_roles(id,name) VALUES ('feedback-reader','Feedback reader')").run();
+  setRoleGrants('feedback-reader', { agent_api: 'read' });
+  setUserRoles(reader, ['feedback-reader']);
+  expect((await write('feedback-member', 'read-only')).statusCode).toBe(403);
+  const revokedCredential = header('feedback-member');
+  allow(false);
+  expect((await app.inject({ url: base + '/feedback/' + own.id, headers: revokedCredential })).statusCode).toBe(401);
+});
+
+it('uses the bound platform sender for feedback with or without a tab and protects shared chat reviews', async () => {
+  getDb().prepare("INSERT INTO platform_ai_channels(id,name,kind,enabled) VALUES('feedback-channel','Fixture','webhook',1)").run();
+  getDb().prepare("INSERT INTO platform_ai_bindings(id,channel_id,external_user_id,user_id) VALUES('feedback-binding','feedback-channel','fixture',?)").run(owner);
+  const receive = (chatId: string, messageId: string) => receiveMessage({ userId: owner, channelId: 'feedback-channel',
+    chatId, messageId, externalUserId: 'fixture', content: 'Fixture review' });
+  const invoke = (received: ReturnType<typeof receive>, input: object) => executePlatformTool(app, getConversation(received.conversation_id)!,
+    'feedback', JSON.stringify(input), 'fixture-feedback-operation', received.message_id);
+  const direct = receive('fixture', 'feedback-direct');
+  const grouped = receive('fixture-group', 'feedback-group');
+  const input = { action: 'record', request_id: 'platform-issue', entry: { ...feedbackEntry, source_message_id: 'claimed' } };
+  const scoped = await invoke(direct, input);
+  expect(scoped).toMatchObject({ record: { filename: expect.stringMatching(/^none_.+_none_/), user_id: owner, project_id: null, tab_id: null } });
+  const id = (scoped.record as {id: string}).id;
+  expect(await invoke(direct, { action: 'read', record_id: id })).toMatchObject({ content: expect.stringContaining(direct.message_id) });
+  expect(await invoke(direct, { ...input, context_tab_id: 'dev-one' })).toMatchObject({ record: { project_id: 'p', tab_id: 'dev-one' } });
+  expect(await invoke(direct, { ...input, context_tab_id: 'different-owner' })).toMatchObject({ status_code: 404 });
+  expect(await invoke(grouped, { ...input, request_id: 'group-issue' })).toMatchObject({ record: { user_id: owner } });
+  expect(await invoke(grouped, { action: 'list' })).toMatchObject({ status_code: 403 });
+  expect(await invoke(grouped, { action: 'read', record_id: id, context_tab_id: 'dev-one' })).toMatchObject({ status_code: 403 });
+});
+
 it('finds projects without tabs and reads another accessible project’s published knowledge through MCP and Python', async () => {
   const member = createUser({ username: 'workspace-reader', password: 'isolated-password' }).id;
   const allow = (projectId: string, canSession: boolean) => setProjectToolAccess({ projectId, userId: member,
@@ -299,7 +429,7 @@ it('uses the same search results and live project permissions through MCP', asyn
   try {
     const [first, second] = await Promise.all([clients.connect('mcp-reader-tab'), clients.connect('different-project')]);
     const tools = (await first.listTools()).tools;
-    expect(tools.map(tool => tool.name)).toEqual(['agents', 'memory', 'skill', 'platform_api', 'history', 'projects', 'scheduled_tasks']);
+    expect(tools.map(tool => tool.name)).toEqual(['agents', 'memory', 'skill', 'feedback', 'platform_api', 'history', 'projects', 'scheduled_tasks']);
     const memoryTool = tools.find(tool => tool.name === 'memory')!;
     expect(memoryTool.description).toContain('read the selected item_id');
     expect(memoryTool.inputSchema.properties?.content).toMatchObject({
@@ -322,6 +452,7 @@ it('uses the same search results and live project permissions through MCP', asyn
       ['agents', expect.objectContaining({ description: expect.stringContaining('switch_environment requires tab_id, environment_id and expected_native_id') })],
       ['memory', expect.objectContaining({ description: expect.stringContaining('read requires item_id') })],
       ['skill', expect.objectContaining({ description: expect.stringContaining('read uses source and skill_id') })],
+      ['feedback', expect.objectContaining({ description: expect.stringContaining('explicitly requested by the user') })],
       ['platform_api', expect.objectContaining({ description: expect.stringContaining('search requires query_text') })],
       ['history', expect.objectContaining({ description: expect.stringContaining('read requires message_id') })],
       ['projects', expect.objectContaining({ description: expect.stringContaining('read requires project_id') })],
@@ -1101,6 +1232,9 @@ it.each([
   expect(capabilities.json()).toMatchObject({ source_tab_id: tabId, project_id: projectId });
   expect(identity && JSON.parse(identity)).toEqual({ source_tab_id: tabId, project_id: projectId });
   expect(context[instructions]).toContain('target_session_id');
+  expect(context[instructions]).toContain('feedback.record');
+  expect(context[instructions]).toContain('仅在用户明确要求整理时');
+  expect(capabilities.json().operations).toEqual(expect.arrayContaining(['record-feedback', 'list-feedback', 'read-feedback']));
   expect(context[instructions]).not.toContain(context.platformToolEnvironment!.AGENT_MANAGER_COLLABORATION_SESSION);
   for (const prompt of [context.platformToolInstructions, context[instructions]]) {
     expect(prompt).toContain('call the matching MCP tool directly using its action schema');

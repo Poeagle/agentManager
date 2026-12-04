@@ -118,6 +118,13 @@ export function platformKnowledgeNotices(text: string) {
     .filter(({ context }) => context.kind === 'memory_titles' || context.kind === 'shared_skill_catalog')
     .map(part => part.text).join('\n\n');
 }
+/** Guidance revisions can accompany catalog snapshots on existing managed threads. */
+export function platformTurnNotices(text: string) {
+  const identity = TAB_IDENTITY_BLOCK.exec(text.trim())?.[0]
+    ?? sessionContextParts(text).find(({ context }) => context.kind === 'tab_identity')?.text;
+  const feedback = identity && /^<octoally_feedback_guidance>\n[\s\S]*?\n<\/octoally_feedback_guidance>$/m.exec(identity)?.[0];
+  return [platformKnowledgeNotices(text), feedback].filter(Boolean).join('\n\n');
+}
 function singleContext(text:string):AutomaticContext|null {
   const value=text.trim();
   if (value.startsWith('<octoally_channel_role>')) return {kind:'channel_role', label:'Super Agent 角色与提示词', source:''};

@@ -1,3 +1,4 @@
+import { AGENT_FEEDBACK_PROMPT } from '../agent-feedback.js';
 import { knowledgeMemoryContext } from '../agents/session.js';
 import { knowledgeSkillSummaries } from '../shared-knowledge.js';
 import { nativeChannelConversation, privateKnowledgeAllowedForConversation } from './channel-tabs.js';
@@ -413,6 +414,7 @@ export class PlatformAiWorker {
         }
       }
       let systemPrompt = PLATFORM_SYSTEM_PROMPT;
+      if (userHasPermission(conversation.user_id, 'agent_api', 'write')) systemPrompt += '\n\n' + AGENT_FEEDBACK_PROMPT;
       if (privateKnowledgeAllowedForConversation(conversation) && userHasPermission(conversation.user_id, 'agent_api', 'read')) {
         const [memory, skills] = await Promise.all([
           knowledgeMemoryContext(undefined, conversation.user_id),

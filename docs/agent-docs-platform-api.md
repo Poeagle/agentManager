@@ -45,6 +45,12 @@ MCP 按 Agent 需要完成的任务开放操作，例如查标签进展或读项
 
 关闭标签页或删除其会话记录前，服务端检查是否仍有启用中的定时任务以该标签页为目标。Dashboard 会提示先停用任务。标签页协作接口返回 `scheduled_tasks_enabled`，停用任务后可用新的请求 ID 重试。只停止进程的调用仍可用于保留标签页的场景。
 
+## Agent 失败经验
+
+受管标签页和平台 AI 的固定提示指导 Agent 在任务执行中主动提交可复现的指引偏差、反复受阻或已验证的绕法。使用 `feedback.record`。平台从当前凭据取得用户、项目和标签页，原子写入实例数据根下的 `agent-feedback/`。同一来源内按 `request_id` 重试，补充证据时带上一次回执的 `revision`。
+
+用户明确要求整理时，Agent 按指定范围调用 `feedback.list` 和 `feedback.read`。默认查看本人记录，平台范围要求设置写权限，两种范围都按当前项目访问权过滤。共享会话中读取返回 403。固定提示和共享知识目录仅提供操作说明，历史 Markdown 通过显式读取返回。MCP、平台 AI 和 Python 备用命令共用 Agent Docs 路由。[记录与整理](../server/src/data/agent-skills/agent-docs/references/agent-feedback.md)
+
 ## 标签页共享链接
 
 | 权限 | 接收方可执行的操作 |
