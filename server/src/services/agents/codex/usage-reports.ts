@@ -1,5 +1,5 @@
 import type { Worker } from 'node:worker_threads';
-import { createUsageWorker } from './usage-worker.js';
+import { createCodexWorker } from './worker.js';
 import { usageIdentity, usageResponseRowLimit, type cachedAccountUsage, type cachedGroupUsage } from './account-usage.js';
 import { cachedEngineBalance } from './engine-balance.js';
 import { allCodexEnvironments, getCodexEnvironment, type CodexEnvironment } from './environments.js';
@@ -69,7 +69,7 @@ async function buildReports(runGeneration: number) {
   for (const key of unavailable) if (!retainedKeys.has(key)) unavailable.delete(key);
   if (!targets.length) return;
 
-  const child = createUsageWorker('usage-report-worker', { targets }, 384);
+  const child = createCodexWorker('usage-report-worker', { targets }, 384);
   worker = child;
   let timeout: ReturnType<typeof setTimeout> | undefined;
   try {

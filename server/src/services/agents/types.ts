@@ -889,7 +889,10 @@ export interface AgentIdentityPort {
   ): string | null | Promise<string | null>;
   watchTerminal?(context: AgentContext, preSpawnFiles?: Set<string>): void;
   captureTerminal?(context: AgentContext): void;
+  /** Ingest known durable identities before deciding how to reconnect sessions. */
   recover?(): void;
+  /** Recover older identities after HTTP starts. Expensive work runs outside the API event loop. */
+  recoverInBackground?(signal: AbortSignal): Promise<void>;
   purge?(context: AgentContext): void;
   /** Delete the adapter-owned durable conversation source before purging the platform row. */
   purgeHistory?(context: AgentContext): Promise<void>;

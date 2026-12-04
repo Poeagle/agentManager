@@ -3,7 +3,7 @@ import { join } from 'path';
 import { homedir } from 'os';
 import { getDb } from '../../../db/index.js';
 import { procTree, processStartedAt } from '../process.js';
-import { collectCodexRollouts } from './binding.js';
+import { collectCodexRollouts } from './rollout-candidates.js';
 import { type CodexRolloutCandidate, codexSessionIdFromOpenTargets, selectCodexRolloutCandidate } from './identity-parsing.js';
 const terminalCliRolloutScans = new Map<string, {
     pid: number;

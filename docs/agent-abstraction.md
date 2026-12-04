@@ -95,6 +95,8 @@ flowchart LR
 
 已登记会话的 Engine 绑定优先于线程路由缓存；旧记录中空绑定按界面与权限规则解释为 `native`。若同一原生 ID 同时绑定多个 Engine，平台拒绝猜测。原生会话已有其他写入者时，恢复明确失败，不切换账号、不终止占用者；需要用户回到原会话继续，或先在原位置停止它。
 
+Codex 在会话重连前读取 SessionStart 写下的确定性绑定。API 开始监听后，独立工作线程用本机 rollout 的项目路径、启动时间和必要时的首条提示词恢复缺少原生 ID 的旧终端会话。首条提示词仍无法消除歧义时保留未绑定状态。写入时重新校验会话和原生 ID 的归属。服务退出时停止工作线程，再关闭数据库。
+
 `identity` 的可选 `purgeHistory` 在移除平台会话行前异步清理 Agent 原始历史。Codex 优先向历史行绑定的 Engine 发送 `thread/delete`，并按同一环境和原生会话 ID 清理 `sessions` 或 `archived_sessions` 中对应的 rollout。引擎不可用或拒绝请求时，继续清理该环境的 rollout。跨 Provider 副本和新开时暂存的旧记录各自使用原有环境和 ID。压缩可能共享的 `history_base` 祖先不会随子会话删除，以免破坏其他会话。
 
 `AgentDefinition` 是新增 Agent 的实现契约；`resolveAgent()` 在注册时补齐可选接口，
