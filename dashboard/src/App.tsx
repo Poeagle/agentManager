@@ -25,6 +25,7 @@ import './workspace-chrome.css';
 import { ExportTransferOverlay } from './components/ExportTransferOverlay';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { NavigationResizeHandle } from './components/WorkspaceNavigationResizeHandle';
+import { WorkspaceProjectPicker } from './components/WorkspaceProjectPicker';
 import {AgentQuotaIndicators} from './components/AgentQuotaIndicator';
 import { ServerResourceIndicator } from './components/ServerResourceIndicator';
 import {mergeSessionRuntimeLists} from './lib/session-runtime-cache';
@@ -983,14 +984,12 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
             </Suspense>
           </ErrorBoundary>
         </div>}
-        {fileTool && <nav aria-label={fileTool === 'explorer' ? '项目根目录' : '项目仓库'} className="workspace-tool-projects">
-          {projects.map(project => <button type="button" key={project.id} title={project.path} aria-pressed={project.id === visibleToolProjectId}
-            className="workspace-global-tool shrink-0 rounded px-2 py-1" onClick={() => {
-              setToolProjectId(project.id);
-              if (fileTool === 'explorer') revealFileTree(project.id);
-            }}>{project.name}</button>)}
-          {!projects.length && <p className="p-2 text-xs">暂无可访问项目</p>}
-        </nav>}
+        {fileTool && <div className="workspace-tool-project-bar">
+          {toolProject ? <WorkspaceProjectPicker key={fileTool} projects={projects} selected={toolProject} onSelect={projectId => {
+            setToolProjectId(projectId);
+            if (fileTool === 'explorer') revealFileTree(projectId);
+          }} /> : <p role="status">暂无可访问项目</p>}
+        </div>}
         {[...mountedProjectTabs, ...projects.filter(project => (toolProjectMounts.has(project.id) || project.id === visibleToolProjectId)
           && !mountedProjectTabs.some(tab => tab.projectId === project.id)).map(project => ({ projectId: project.id, projectName: project.name }))].map((tab) => {
           const tabId = `project-${tab.projectId}`;

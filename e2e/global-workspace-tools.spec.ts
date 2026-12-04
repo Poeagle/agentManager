@@ -35,6 +35,11 @@ test('workspace tools remain available from the project directory and include un
     } })).ok()).toBe(true);
   }
   const [alpha, beta] = projects;
+  for (let index = 1; index <= 9; index++) {
+    const path = join(process.cwd(), '.test-data', 'e2e', `picker-project-${index}`);
+    mkdirSync(path, { recursive: true });
+    expect((await page.request.post('/api/projects', { data: { name: 'Workspace example', path } })).ok()).toBe(true);
+  }
   const Database = createRequire(import.meta.url)('../server/node_modules/better-sqlite3');
   const db = new Database(join(process.cwd(), '.test-data', 'e2e', 'agentmanager.db'));
   try {
@@ -89,17 +94,47 @@ test('workspace tools remain available from the project directory and include un
   await page.getByRole('button', { name: '关闭项目授权 · Workspace Beta' }).click();
 
   await header.getByRole('button', { name: 'Source Control' }).click();
-  const repositories = page.getByRole('navigation', { name: '项目仓库' });
-  await expect(repositories.getByRole('button', { name: alpha.name, exact: true })).toBeVisible();
-  await repositories.getByRole('button', { name: beta.name, exact: true }).click();
+  const projectPicker = page.getByRole('button', { name: '切换项目', exact: true });
+  const projectSearch = page.getByRole('combobox', { name: '搜索项目' });
+  const projectOptions = page.getByRole('listbox', { name: '可访问项目' });
+  await expect(projectPicker).toHaveText(alpha.name);
+  await projectPicker.click();
+  await expect(projectSearch).toBeFocused();
+  await expect(projectOptions.getByRole('option', { name: alpha.name })).toHaveAttribute('aria-selected', 'true');
+  await projectSearch.fill('does-not-exist');
+  await expect(page.getByRole('status').filter({ hasText: '没有匹配的项目' })).toBeVisible();
+  await projectSearch.fill('GLOBAL-TOOL-B');
+  await expect(projectOptions.getByRole('option')).toHaveCount(1);
+  await projectSearch.press('ArrowDown');
+  await projectSearch.press('Enter');
+  await expect(projectPicker).toHaveText(beta.name);
+  await expect(projectPicker).toBeFocused();
+  await expect(projectSearch).toHaveCount(0);
   await expect(page.getByText('b-file.txt', { exact: true }).first()).toBeVisible();
 
   await header.getByRole('button', { name: 'File Explorer', exact: true }).click();
-  const roots = page.getByRole('navigation', { name: '项目根目录' });
-  await expect(roots.getByRole('button', { name: alpha.name, exact: true })).toBeVisible();
-  await roots.getByRole('button', { name: beta.name, exact: true }).click();
-  await expect(page.getByRole('complementary', { name: '项目文件树' }).getByRole('button', { name: 'b-file.txt', exact: true })).toBeVisible();
+  const tree = page.getByRole('complementary', { name: '项目文件树' });
+  await expect(projectPicker).toHaveText(beta.name);
+  await expect(tree.getByRole('button', { name: 'b-file.txt', exact: true })).toBeVisible();
   await expect(page.getByRole('navigation', { name: '项目标签' }).getByRole('button', { name: beta.name, exact: true })).toHaveCount(0);
+  await page.setViewportSize({ width: 390, height: 720 });
+  await projectPicker.click();
+  const exampleOptions = projectOptions.getByRole('option', { name: 'Workspace example', exact: true });
+  await expect(exampleOptions).toHaveCount(9);
+  await expect(exampleOptions.first()).toHaveAccessibleDescription(/picker-project-1$/);
+  expect(await projectOptions.evaluate(list => list.scrollHeight > list.clientHeight)).toBe(true);
+  await expect(projectOptions).toBeInViewport({ ratio: 1 });
+  await projectSearch.fill('alpha');
+  const option = projectOptions.getByRole('option', { name: alpha.name });
+  await expect(option).toBeInViewport({ ratio: 1 });
+  await projectSearch.press('Escape');
+  await expect(projectPicker).toHaveText(beta.name);
+  await expect(projectPicker).toBeFocused();
+  await projectPicker.click();
+  await expect(projectSearch).toHaveValue('');
+  await option.click();
+  await expect(projectPicker).toHaveText(alpha.name);
+  await expect(tree.getByRole('button', { name: 'a-file.txt', exact: true })).toBeVisible();
 
   const context = await browser.newContext({ baseURL: new URL(page.url()).origin });
   try {
@@ -110,5 +145,10 @@ test('workspace tools remain available from the project directory and include un
     await expect(visitor.getByRole('table', { name: 'Skills' }).getByRole('row', { name: /Workspace skill a/ })).toBeVisible();
     await expect(visitor.getByText('Workspace skill b', { exact: true })).toHaveCount(0);
     await expect(visitor.getByRole('banner').getByRole('button', { name: '项目授权' })).toHaveCount(0);
+    await visitor.getByRole('banner').getByRole('button', { name: 'File Explorer', exact: true }).click();
+    await visitor.getByRole('button', { name: '切换项目', exact: true }).click();
+    const accessibleProjects = visitor.getByRole('listbox', { name: '可访问项目' });
+    await expect(accessibleProjects.getByRole('option')).toHaveCount(1);
+    await expect(accessibleProjects.getByRole('option', { name: alpha.name })).toBeVisible();
   } finally { await context.close(); }
 });
