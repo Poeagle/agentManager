@@ -135,7 +135,7 @@ export function SessionKnowledgeCards({ tabId, projectId, changes }: { tabId: st
       const title = change.source_tab_name && !platformMemoryBroadcast ? `${change.source_tab_name} | ${change.title}` : change.title;
       return <ConversationDialogCard
         key={`${change.scope}:${change.owner_id ?? ''}:${change.kind}:${change.id}:${change.revision}`} title={title}
-        triggerClassName={platformMemoryBroadcast ? 'session-chat-knowledge-broadcast' : undefined}
+        triggerClassName={change.source_tab_name ? 'session-chat-knowledge-broadcast' : undefined}
         summary={<><BookOpen size={14} aria-hidden="true" />{!change.source_tab_name && <span>{label(change)} ·</span>}
           <strong title={title}>{title}</strong><ChevronRight size={14} aria-hidden="true" /></>}
         renderDialog={onClose => change.source_tab_name

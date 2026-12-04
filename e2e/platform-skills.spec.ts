@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { createRequire } from 'node:module';
@@ -569,12 +569,13 @@ async function verifyKnowledgeCard(page: Page, client: 'claude' | 'codex') {
   const broadcastTitle = client === 'claude' ? '平台共享记忆广播' : '平台个人记忆广播';
   const broadcastScope = client === 'claude' ? 'platform' : 'private-platform';
   const broadcast = cards.getByRole('button', { name: broadcastTitle, exact: true });
-  const rightInset = () => broadcast.evaluate(card =>
-    card.closest('section')!.getBoundingClientRect().right - card.getBoundingClientRect().right);
+  const rightInset = (card: Locator) => card.evaluate(element =>
+    element.closest('section')!.getBoundingClientRect().right - element.getBoundingClientRect().right);
   await write('memory', `broadcast-${nativeId}`, broadcastTitle, '接收方可以读取广播记忆。', 0, [], publisherCredential, broadcastScope);
   await expect(broadcast).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect.poll(rightInset).toBeCloseTo(0, 0);
+  expect(await rightInset(incoming)).toBeCloseTo(0, 0);
+  await expect.poll(() => rightInset(broadcast)).toBeCloseTo(0, 0);
   await expect(chat.getByRole('textbox', { name: '发送给当前 Agent 的消息', exact: true })).toBeInViewport();
   await broadcast.click();
   const broadcastDetail = page.getByRole('dialog', { name: broadcastTitle, exact: true });
@@ -588,7 +589,8 @@ async function verifyKnowledgeCard(page: Page, client: 'claude' | 'codex') {
   await page.reload();
   await expect(incoming).toHaveCount(1);
   await expect(broadcast).toHaveCount(1);
-  await expect.poll(rightInset).toBeCloseTo(0, 0);
+  expect(await rightInset(incoming)).toBeCloseTo(0, 0);
+  await expect.poll(() => rightInset(broadcast)).toBeCloseTo(0, 0);
   await expect(freshCard).toBeVisible();
 
   await page.getByTitle('Skills', { exact: true }).click();
