@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { createRequire } from 'node:module';
@@ -561,37 +561,26 @@ async function verifyKnowledgeCard(page: Page, client: 'claude' | 'codex') {
   await expect(freshCard).toBeVisible();
   await expect(cards.getByRole('button')).toHaveCount(1);
 
-  const incoming = cards.getByRole('button', { name: '发布标签页 | 跨标签页检查', exact: true });
-  await expect(incoming).toHaveCount(0);
   const publisherCredential = credentialFor(publisherId);
-  await write(client === 'claude' ? 'memory' : 'skill', 'incoming-check', '跨标签页检查', '接收方可以读取这条知识。', 0, [], publisherCredential);
-  await expect(incoming).toBeVisible();
-  const broadcastTitle = client === 'claude' ? '平台共享记忆广播' : '平台个人记忆广播';
-  const broadcastScope = client === 'claude' ? 'platform' : 'private-platform';
-  const broadcast = cards.getByRole('button', { name: broadcastTitle, exact: true });
-  const rightInset = (card: Locator) => card.evaluate(element =>
-    element.closest('section')!.getBoundingClientRect().right - element.getBoundingClientRect().right);
-  await write('memory', `broadcast-${nativeId}`, broadcastTitle, '接收方可以读取广播记忆。', 0, [], publisherCredential, broadcastScope);
-  await expect(broadcast).toBeVisible();
-  await page.setViewportSize({ width: 390, height: 844 });
-  expect(await rightInset(incoming)).toBeCloseTo(0, 0);
-  await expect.poll(() => rightInset(broadcast)).toBeCloseTo(0, 0);
-  await expect(chat.getByRole('textbox', { name: '发送给当前 Agent 的消息', exact: true })).toBeInViewport();
-  await broadcast.click();
-  const broadcastDetail = page.getByRole('dialog', { name: broadcastTitle, exact: true });
-  await expect(broadcastDetail.getByText('接收方可以读取广播记忆。')).toBeVisible();
-  await broadcastDetail.getByRole('button', { name: `关闭${broadcastTitle}` }).click();
-  await incoming.click();
-  const incomingDetail = page.getByRole('dialog', { name: '跨标签页检查', exact: true });
-  await expect(incomingDetail.getByText(/接收方可以读取这条知识/)).toBeVisible();
-  await incomingDetail.getByRole('button', { name: '关闭跨标签页检查' }).click();
-  await page.setViewportSize({ width: 1280, height: 720 });
+  const incoming = [
+    { kind: client === 'claude' ? 'memory' : 'skill', scope: 'project', id: 'incoming-check', title: '跨标签页检查' },
+    { kind: 'memory', scope: client === 'claude' ? 'platform' : 'private-platform', id: `broadcast-${nativeId}`, title: '平台记忆更新' },
+  ] as const;
+  for (const { kind, scope, id, title } of incoming) {
+    await write(kind, id, title, '初版正文。', 0, [], publisherCredential, scope);
+    await write(kind, id, title, '更新后的正文可供接收方读取。', 1, [], publisherCredential, scope);
+    const item = await page.request.get(`/api/agent-docs/knowledge/${scope}/${kind}/${id}`, {
+      headers: { authorization: `Bearer ${fixtureCredential}` },
+    });
+    expect(item.ok()).toBeTruthy();
+    expect(await item.json()).toMatchObject({
+      item: { id, revision: 2 }, content: expect.stringContaining('更新后的正文可供接收方读取。'),
+    });
+  }
+  await expect(cards.getByRole('button')).toHaveCount(1);
   await page.reload();
-  await expect(incoming).toHaveCount(1);
-  await expect(broadcast).toHaveCount(1);
-  expect(await rightInset(incoming)).toBeCloseTo(0, 0);
-  await expect.poll(() => rightInset(broadcast)).toBeCloseTo(0, 0);
   await expect(freshCard).toBeVisible();
+  await expect(cards.getByRole('button')).toHaveCount(1);
 
   await page.getByTitle('Skills', { exact: true }).click();
   const skillRow = page.getByRole('table', { name: 'Skills', exact: true }).getByRole('row', { name: /项目共享 Skills.*焦点回归流程/ })

@@ -7,7 +7,7 @@ describe('Agent API contract', () => {
     const keys = contract.endpoints.map((endpoint) => `${endpoint.method} ${endpoint.path}`);
 
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('3.111.0');
+    expect(contract.version).toBe('3.112.0');
     expect(contract.endpoints.find(endpoint=>endpoint.method==='POST'&&endpoint.path==='/api/agent-docs/tabs/:id/environments'))
       .toMatchObject({request:{expected_native_id:{required:true},model:{required:false},effort:{required:false}}});
     expect(contract.endpoints.find(endpoint=>endpoint.method==='GET'&&endpoint.path==='/api/agent-docs/tabs/:id/environments')?.response?.environments)
@@ -103,6 +103,8 @@ describe('Agent API contract', () => {
     expect(contract.endpoints.find(e=>e.path==='/api/agent-quota/:agent')?.description).toContain('refresh=true only rereads this cache');
     expect(contract.endpoints.find(endpoint=>endpoint.path==='/api/sessions/:id/input')?.request?.client_id?.description).toContain('409');
 
+    expect(contract.endpoints.find(endpoint => endpoint.path === '/api/knowledge/tabs/:tabId/changes')?.response)
+      .toEqual({ changes: 'Up to eight changes written by this tab' });
     const knowledgeChange = contract.endpoints.find(endpoint => endpoint.path === '/api/knowledge/tabs/:tabId/changes/:scope/:kind/:id/:revision')?.response;
     expect(knowledgeChange).toHaveProperty('marks');
     expect(knowledgeChange).toHaveProperty('is_current');

@@ -55,9 +55,6 @@ export function claimPrivateKnowledgeTab(tabId: string, userId: string) {
     .run(tabId, userId, Date.now()).changes === 1;
 }
 
-function canReceivePrivateKnowledgeInTab(tabId: string, userId: string) {
-  return !!getDb().prepare(`SELECT 1 FROM sessions WHERE ${privateKnowledgeTabCondition}`).get(tabId, userId, Date.now());
-}
 export type KnowledgeKind = 'memory' | 'skill';
 export type KnowledgeSource = { user_id: string; project_id?: string; tab_id?: string; message_id?: string; item_id?: string; item_revision?: number };
 type Summary = { title: string; description: string; keywords: string[]; startup: boolean };
@@ -869,33 +866,6 @@ export async function listTabKnowledgeChanges(tabId: string, projectId: string, 
         ? version.conversation_started_at === conversationStartedAt : Date.parse(version.published_at) >= start))
       .map(version => tabChange(scope, item, version)))))));
   return newestTabChanges(results.flat());
-}
-
-export async function listReceivedTabKnowledgeChanges(tabId: string, projectId: string, conversationStartedAt: string, userId: string) {
-  const start = Date.parse(conversationStartedAt.includes(' ')
-    ? conversationStartedAt.replace(' ', 'T') + 'Z' : conversationStartedAt);
-  if (!Number.isFinite(start)) return [];
-  const scopes = knowledgeScopesFor(projectId, canReceivePrivateKnowledgeInTab(tabId, userId) ? userId : undefined);
-  function read(scope: KnowledgeScope, ownerId?: string, allowed?: ReadonlySet<string>) {
-    return withCatalog(scope, async ({ items }) => newestTabChanges(items.flatMap(item => {
-      if (item.versions.at(-1)?.archived || (allowed && !allowed.has(`${item.kind}:${item.id}`))) return [];
-      return item.versions.flatMap(version => {
-        const sourceTab = version.source.tab_id;
-        if (!sourceTab || sourceTab === tabId || version.archived || Date.parse(version.published_at) < start) return [];
-        return [{ ...tabChange(scope, item, version), source_tab_id: sourceTab, ...(ownerId && { owner_id: ownerId }) }];
-      });
-    })));
-  }
-  const groups = await Promise.all(scopes.map(async scope => {
-    const own = await read(scope);
-    if (!('userId' in scope)) return own;
-    const grants = await grantedKnowledgeGroups(scope);
-    const received = await Promise.all([...grants].map(([ownerId, { keys }]) =>
-      read({ ...scope, userId: ownerId }, ownerId, keys)));
-    return [...own, ...received.flat()];
-  }));
-  return canReceivePrivateKnowledgeInTab(tabId, userId)
-    ? newestTabChanges(groups.flat()) : newestTabChanges(groups.flat().filter(change => !isPrivateKnowledge(change.scope)));
 }
 
 export async function withTabKnowledgeChange<T>(scope: KnowledgeScope, tabId: string, kind: KnowledgeKind, id: string, revision: number,

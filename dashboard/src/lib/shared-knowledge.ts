@@ -33,7 +33,6 @@ export type KnowledgeChange = {
 export type TabKnowledgeChange = {
   scope: KnowledgeScope; kind: KnowledgeKind; id: string; revision: number; title: string;
   operation: KnowledgeChange['operation'] | 'merge'; published_at: string;
-  source_tab_name?: string; owner_id?: string;
 };
 
 export function knowledgeItemsKey(scope: KnowledgeScope, projectId: string, kind: KnowledgeKind, query = '', preview = false, userId?: string) {
@@ -78,7 +77,7 @@ export const knowledgeApi = {
     });
   },
   tabChanges(tabId: string, signal: AbortSignal) {
-    return fetchJSON<{ changes: TabKnowledgeChange[]; received_changes?: TabKnowledgeChange[] }>(`/knowledge/tabs/${encodeURIComponent(tabId)}/changes`, { signal });
+    return fetchJSON<{ changes: TabKnowledgeChange[] }>(`/knowledge/tabs/${encodeURIComponent(tabId)}/changes`, { signal });
   },
   tabChange(tabId: string, change: TabKnowledgeChange) {
     return fetchJSON<{ change: TabKnowledgeChange; reason: string; is_current: boolean; after: string | null; body_path: string;

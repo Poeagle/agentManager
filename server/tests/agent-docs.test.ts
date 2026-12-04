@@ -844,13 +844,11 @@ it('creates, reuses, collects results from and closes a child via the agents MCP
   } finally { await clients.close(); }
 });
 
-it('lists received knowledge cards by project, conversation and current read permissions', async () => {
+it('returns only the originating tab’s changes while other eligible tabs can read current knowledge', async () => {
   const member = createUser({ username: 'card-reader', password: 'isolated-password' }).id;
   setProjectToolAccess({ projectId: 'p', userId: member, canSession: true, canTerminal: false,
     sessionClients: ['claude'], grantedBy: owner });
   tab('card-reader-tab', member);
-  getDb().prepare("INSERT INTO user_ui_state(user_id,key,value) VALUES(?,'project:p',?)")
-    .run(owner, JSON.stringify({ terminalLabels: { 'dev-one': '发布标签页' } }));
   const cookieFor = (userId: string) => ({ cookie: `${sessionCookieName()}=${createSession(userId)}` });
   const ownerCookie = cookieFor(owner);
   const memberCookie = cookieFor(member);
@@ -861,31 +859,20 @@ it('lists received knowledge cards by project, conversation and current read per
   const write = (scope: string) => app.inject({ method: 'POST', url: `${base}/knowledge/${scope}/revisions`, headers: writer, payload: note });
   expect((await write('project')).statusCode).toBe(200);
   expect((await write('platform')).statusCode).toBe(200);
-  const projectCard = expect.objectContaining({ scope: 'project', id: note.item_id, title: note.title, source_tab_name: '发布标签页' });
-  expect((await cards('dev-two')).json()).toMatchObject({ changes: [], received_changes: expect.arrayContaining([projectCard]) });
-  expect((await cards('dev-one')).json()).not.toHaveProperty('received_changes');
-  expect((await cards('different-project')).json().received_changes.map((change: { scope: string }) => change.scope)).toEqual(['platform']);
-  expect((await cards('dev-two', memberCookie)).statusCode).toBe(404);
-  expect((await cards('card-reader-tab', memberCookie)).json().received_changes).toContainEqual(expect.objectContaining({
-    scope: 'project', title: note.title, source_tab_name: '其他标签页',
-  }));
-
   expect((await write('private-project')).statusCode).toBe(200);
-  expect((await cards('dev-two')).json().received_changes).toContainEqual(expect.objectContaining({ scope: 'private-project', source_tab_name: '发布标签页' }));
-  const grant = (allowed: boolean) => app.inject({ method: 'PUT', url: `${base}/knowledge/access`, headers: writer,
-    query: { scope: 'private-project', kind: note.kind, item_id: note.item_id }, payload: { user_id: member, allowed } });
-  const receivedByMember = async () => (await cards('card-reader-tab', memberCookie)).json().received_changes;
-  const privateCard = expect.objectContaining({ scope: 'private-project', owner_id: owner, source_tab_name: '其他标签页' });
-  expect(await receivedByMember()).not.toContainEqual(privateCard);
-  expect((await grant(true)).statusCode).toBe(200);
-  expect(await receivedByMember()).toContainEqual(privateCard);
-  getDb().prepare("UPDATE sessions SET private_knowledge_state='disabled' WHERE id='card-reader-tab'").run();
-  expect(await receivedByMember()).not.toContainEqual(privateCard);
-  getDb().prepare("UPDATE sessions SET private_knowledge_state='available' WHERE id='card-reader-tab'").run();
-  expect((await grant(false)).statusCode).toBe(200);
-  expect(await receivedByMember()).not.toContainEqual(privateCard);
-  getDb().prepare("UPDATE sessions SET created_at='2099-01-01T00:00:00Z' WHERE id='dev-two'").run();
+  const sourceCards = (await cards('dev-one')).json().changes;
+  expect(sourceCards.map((change: { scope: string }) => change.scope).sort()).toEqual(['platform', 'private-project', 'project']);
   expect((await cards('dev-two')).json()).toEqual({ changes: [] });
+  expect((await cards('different-project')).json()).toEqual({ changes: [] });
+  expect((await cards('card-reader-tab', memberCookie)).json()).toEqual({ changes: [] });
+  expect((await cards('dev-one', memberCookie)).statusCode).toBe(404);
+
+  const read = (tabId: string, scope: string) => app.inject({
+    url: `${base}/knowledge/${scope}/memory/${note.item_id}`, headers: header(tabId),
+  });
+  expect((await read('card-reader-tab', 'project')).json()).toMatchObject({ content: 'Body\n' });
+  expect((await read('different-project', 'platform')).json()).toMatchObject({ content: 'Body\n' });
+  expect((await read('card-reader-tab', 'private-project')).statusCode).toBe(404);
 });
 
 it('writes project and platform knowledge immediately and exposes the source tab’s saved diffs', async () => {

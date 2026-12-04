@@ -1792,8 +1792,7 @@ export function SessionConversation({
   const { data: knowledgeUpdates } = useSessionKnowledgeChanges(session.id, agentNativeId(session), session.project_id, showKnowledgeChanges);
   const changesByInput = useMemo(() => {
     if (!showKnowledgeChanges || loading || !knowledgeUpdates) return;
-    const changes = [...knowledgeUpdates.changes, ...(knowledgeUpdates.received_changes ?? [])]
-      .sort((a, b) => b.published_at.localeCompare(a.published_at));
+    const { changes } = knowledgeUpdates;
     if (!changes.length) return;
     return knowledgeChangesByNextInput(changes, displayed.filter(message =>
       message.role === 'user' && !isWaitingConversationInput(message) && !automaticConversationContext(message.text)), hasMore);
@@ -1804,7 +1803,7 @@ export function SessionConversation({
   }, [latestKnowledgeChange]);
   const knowledgeCards = (nextInput: string | null) => {
     const changes = changesByInput?.get(nextInput);
-    return changes && session.project_id && <SessionKnowledgeCards tabId={session.id} projectId={session.project_id} changes={changes} />;
+    return changes && <SessionKnowledgeCards tabId={session.id} changes={changes} />;
   };
   const splitSegments = splitProgressSegments(groups);
   const displayedLastUser=displayed.reduce((index,message,current)=>message.role==='user'&&!isWaitingConversationInput(message)&&!automaticConversationContext(message.text)?current:index,-1);

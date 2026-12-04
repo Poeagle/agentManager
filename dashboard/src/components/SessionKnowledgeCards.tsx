@@ -28,11 +28,7 @@ export function knowledgeChangesByNextInput(
     return Number.isFinite(time) ? [{ id: input.id, time }] : [];
   });
   const result = new Map<string | null, TabKnowledgeChange[]>();
-  if (!boundaries.length) {
-    const received = changes.filter(change => change.source_tab_name).reverse();
-    if (received.length) result.set(null, received);
-    return result;
-  }
+  if (!boundaries.length) return result;
   for (const change of [...changes].reverse()) {
     const savedAt = Date.parse(change.published_at);
     const previous = boundaries.reduce((last, input, index) => input.time <= savedAt ? index : last, -1);
@@ -113,34 +109,12 @@ function KnowledgeContentDialog({ tabId, change, onClose }: { tabId: string; cha
   </KnowledgeFileDialog>;
 }
 
-function ReceivedKnowledgeDialog({ projectId, change, onClose }: { projectId: string; change: TabKnowledgeChange; onClose: () => void }) {
-  const { scope, kind, id, owner_id: ownerId } = change;
-  const detail = useQuery({ queryKey: ['shared-knowledge', projectId, scope, 'received', kind, id, ownerId],
-    queryFn: () => knowledgeApi.read(scope, projectId, kind, id, ownerId), enabled: kind === 'memory', retry: false });
-  if (kind === 'skill') return <SkillPackagePreview endpoint={knowledgeApi.skillFiles(scope, projectId, id, ownerId)} download raw
-    renderLayout={(children, path) => <KnowledgeFileDialog title={change.title} path={path} onClose={onClose} wide>{children}</KnowledgeFileDialog>} />;
-  return <KnowledgeFileDialog title={detail.data?.item.title ?? change.title} path={detail.data?.body_path} onClose={onClose}>
-    {detail.isPending ? <p role="status" className="text-sm">正在读取记忆…</p>
-      : detail.isError ? <p role="alert" className="text-sm">{detail.error.message}</p>
-      : detail.data.content === null ? <p className="text-sm">记忆已归档。</p>
-      : <pre className="m-0 whitespace-pre-wrap text-sm [overflow-wrap:anywhere]">{detail.data.content}</pre>}
-  </KnowledgeFileDialog>;
-}
-
-export function SessionKnowledgeCards({ tabId, projectId, changes }: { tabId: string; projectId: string; changes: TabKnowledgeChange[] }) {
+export function SessionKnowledgeCards({ tabId, changes }: { tabId: string; changes: TabKnowledgeChange[] }) {
   return <section aria-label="知识更新" className="session-chat-knowledge-changes">
-    {changes.map(change => {
-      const platformMemoryBroadcast = !!change.source_tab_name && change.kind === 'memory'
-        && (change.scope === 'platform' || change.scope === 'private-platform');
-      const title = change.source_tab_name && !platformMemoryBroadcast ? `${change.source_tab_name} | ${change.title}` : change.title;
-      return <ConversationDialogCard
-        key={`${change.scope}:${change.owner_id ?? ''}:${change.kind}:${change.id}:${change.revision}`} title={title}
-        triggerClassName={change.source_tab_name ? 'session-chat-knowledge-broadcast' : undefined}
-        summary={<><BookOpen size={14} aria-hidden="true" />{!change.source_tab_name && <span>{label(change)} ·</span>}
-          <strong title={title}>{title}</strong><ChevronRight size={14} aria-hidden="true" /></>}
-        renderDialog={onClose => change.source_tab_name
-          ? <ReceivedKnowledgeDialog projectId={projectId} change={change} onClose={onClose} />
-          : <KnowledgeContentDialog tabId={tabId} change={change} onClose={onClose} />} />;
-    })}
+    {changes.map(change => <ConversationDialogCard
+      key={`${change.scope}:${change.kind}:${change.id}:${change.revision}`} title={change.title}
+      summary={<><BookOpen size={14} aria-hidden="true" /><span>{label(change)} ·</span>
+        <strong title={change.title}>{change.title}</strong><ChevronRight size={14} aria-hidden="true" /></>}
+      renderDialog={onClose => <KnowledgeContentDialog tabId={tabId} change={change} onClose={onClose} />} />)}
   </section>;
 }

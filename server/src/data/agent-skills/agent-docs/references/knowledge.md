@@ -100,7 +100,7 @@ JSON
 
 保存成功后，授权标签页下次查询即读取当前正文。如果返回 409，先获取当前条目再决定如何更新。`read-knowledge --history` 为兼容入口，只提供当前元数据，可读取已归档条目的变更编号。旧正文随更新覆盖，旧卡片保留保存原因。
 
-浏览器在对话右侧显示其他标签页发布的接收卡片。平台共享记忆和平台个人记忆只显示记忆标题。其余接收卡片显示「来源标签页名 | 条目标题」。网页从 `GET /api/knowledge/tabs/:tabId/changes` 读取本标签页的 `changes` 和可读的 `received_changes`。Agent 用 `memory` 或 `skill` 搜索并读取正文。只有有权查看来源标签页的读者会收到它的名称。
+网页从 `GET /api/knowledge/tabs/:tabId/changes` 读取本标签页在当前对话里保存的 `changes`。其他标签页发布或更新的条目在「Skills → 共享知识」按权限查看。Agent 用 `memory` 或 `skill` 搜索并读取最新正文。
 
 Agent 收到的实时通知列出变更条目的 `scope`、`kind`、`id`、`operation`，以及可用的标题、版本和所有者。工作涉及该条目时，用 `id` 作为 `memory.read` 的 `item_id` 或 `skill.read` 的 `skill_id`，并按通知提供作用域、来源和授权所有者。归档、永久删除和撤销授权后，按读取结果更新当前判断。新建或恢复会话时使用最新目录。
 

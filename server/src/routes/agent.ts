@@ -130,7 +130,7 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'3.111.0',
+    version:'3.112.0',
     updatedAt:'2026-12-04',
     scope: 'Supported external automation API for authentication, project discovery and management, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted AgentManager projects, sessions, scheduled tasks, and configured prompt enhancement. This response is the single source of truth used by the dashboard guide and its copyable prompt.',
@@ -719,8 +719,8 @@ export function getAgentApiContract() {
         response:{users:'Eligible users',grants:'Updated recipient list'},errors:{403:'Missing Agent API write or personal context',404:'Item or eligible recipient unavailable'}},
       {category:'Shared knowledge',method:'GET',path:'/api/knowledge',userPermission:['agent_api','read'] as const,description:'Browser-session API to browse shared or personal knowledge. Personal scopes include owned and granted entries. Granted entries carry owner_id and owner_name. Filter by scope, project_id, kind and q. Page with limit and offset. Use preview=1 to include excerpts.'},
       {category:'Shared knowledge',method:'GET',path:'/api/knowledge/tabs/:tabId/changes',
-        description:'Browser-session endpoint for knowledge cards in the owned tab’s current conversation. Opening a new conversation or briefly compacting it starts a new list. The browser refreshes from knowledge.published events. Agents discover and read entries through memory and skill.',
-        response:{changes:'Up to eight changes written by this tab',received_changes:'Optional. Up to eight currently readable changes published by other tabs since this conversation started. Includes source_tab_name and owner_id for a granted entry. Inaccessible source tabs use a generic name.'}},
+        description:'Browser-session endpoint for changes written in the owned tab’s current conversation. Opening a new conversation or briefly compacting it starts a new list. Agents discover and read current entries through memory and skill.',
+        response:{changes:'Up to eight changes written by this tab'}},
       {category:'Shared knowledge',method:'GET',path:'/api/knowledge/tabs/:tabId/changes/:scope/:kind/:id/:revision',
         description:'Read a knowledge change from its originating tab. Only the latest change has a body and highlight offsets. Browser session of the originating tab owner with current project access is required.',
         response:{change:'Change summary',reason:'Change reason',is_current:'Whether this is the latest change',after:'Current Markdown or null for a superseded change',

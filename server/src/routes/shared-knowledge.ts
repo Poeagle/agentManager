@@ -1,16 +1,15 @@
 import type { FastifyInstance, FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { isAdmin, userCanUseSessionTool, userHasProjectLevel, userOwnsProject, userProjectIds } from '../auth.js';
+import { isAdmin, userHasProjectLevel, userOwnsProject, userProjectIds } from '../auth.js';
 import { getDb } from '../db/index.js';
 import { getKnowledge, getLegacyKnowledgeDraft, KnowledgeError, listGrantedKnowledge, listKnowledge, listLegacyKnowledgeDrafts,
-  listReceivedTabKnowledgeChanges, listTabKnowledgeChanges, withTabKnowledgeChange, readTabKnowledgeChange, saveLegacyKnowledgeDraft, searchTabKnowledge, writeKnowledge,
+  listTabKnowledgeChanges, withTabKnowledgeChange, readTabKnowledgeChange, saveLegacyKnowledgeDraft, searchTabKnowledge, writeKnowledge,
   changeManagedPersonalKnowledgeGrant, claimPrivateKnowledgeTab, deferMemoryMaintenance, isPrivateKnowledge, isProjectKnowledge, readableKnowledgeScope, resolveKnowledgeScope, permanentlyDeleteMemory, type KnowledgeChange, type KnowledgeScopeName } from '../services/shared-knowledge.js';
 import { requirePermission, userHasPermission } from '../services/rbac.js';
 import { readTabConversationMemory } from '../services/tab-conversation-memory.js';
 import { broadcastEphemeral } from '../services/event-store.js';
 import { agentDocsTabAccessible } from '../services/agent-docs.js';
 import { getSession, type Session } from '../services/session-manager.js';
-import { savedSessionTabName } from '../services/session-tabs.js';
 import { isValidSkillName, readPlatformSkill, readSharedSkillPackage } from '../services/platform-skills.js';
 import { canReceivePersonalKnowledge, personalKnowledgeRecipients, personalKnowledgeScopes, setPersonalKnowledgeAccess } from '../services/personal-knowledge-access.js';
 import { recordKnowledgeRead, withKnowledgeReadCounts } from '../services/knowledge-usage.js';
@@ -149,24 +148,7 @@ export const sharedKnowledgeRoutes: FastifyPluginAsync = async app => {
   app.get('/knowledge/tabs/:tabId/changes', (req, reply) => respond(reply, async () => {
     const { tabId } = parse(z.object({ tabId: safeId }), req.params);
     const tab = sourceTab(req, tabId);
-    const [changes, received] = await Promise.all([
-      listTabKnowledgeChanges(tab.id, tab.projectId, tab.conversationStartedAt, tab.userId),
-      listReceivedTabKnowledgeChanges(tab.id, tab.projectId, tab.conversationStartedAt, tab.userId),
-    ]);
-    const names = new Map<string, string>();
-    const received_changes = received.map(({ source_tab_id, ...change }) => {
-      let name = names.get(source_tab_id);
-      if (!name) {
-        const source = getSession(source_tab_id);
-        name = source?.created_by_user_id && source.project_id &&
-          userCanUseSessionTool(tab.userId, source.id, source.cli_type || 'claude', 'session')
-          ? savedSessionTabName(source.id, source.created_by_user_id, source.project_id) || source.task?.slice(0, 100) || '其他标签页'
-          : '其他标签页';
-        names.set(source_tab_id, name);
-      }
-      return { ...change, source_tab_name: name };
-    });
-    return { changes, ...(received_changes.length && { received_changes }) };
+    return { changes: await listTabKnowledgeChanges(tab.id, tab.projectId, tab.conversationStartedAt, tab.userId) };
   }));
 
   app.get('/knowledge/tabs/:tabId/changes/:scope/:kind/:id/:revision', (req, reply) => respond(reply, async () => {
