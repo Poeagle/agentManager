@@ -7,7 +7,20 @@ import {execFile} from 'node:child_process';
 import {mkdtemp,mkdir,writeFile,appendFile,utimes,rm,copyFile,access} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {initAccountUsage,collectAccountUsage,cachedAccountUsage,cachedGroupUsage,backfillUsageHours,startAccountUsage,stopAccountUsage,refreshUsageRules,USAGE_RULE_VERSION} from '../src/services/agents/codex/account-usage.js';
+import {initAccountUsage,collectAccountUsage,cachedAccountUsage,cachedGroupUsage,backfillUsageHours,stopUsageScans,refreshUsageRules,USAGE_RULE_VERSION} from '../src/services/agents/codex/account-usage.js';
+import {startAccountUsage,stopAccountUsage} from '../src/services/agents/codex/usage-collector.js';
+vi.mock('../src/services/agents/codex/usage-collection-jobs.js', async () => {
+ const usage = await import('../src/services/agents/codex/account-usage.js');
+ const csv = await import('../src/services/agents/codex/usage-csv-export.js');
+ return {
+  runUsageJob: async (job: import('../src/services/agents/codex/usage-collection-jobs.js').UsageJob) => {
+   if(job.kind==='collect')await usage.collectAccountUsage(job.account,job.options);
+   if(job.kind==='publish'){await usage.refreshUsageRules(job.account);csv.exportUsageCsv(job.account);}
+   if(job.kind==='backfill')await usage.backfillUsageHours(job.account);
+  },
+  stopUsageJobs: usage.stopUsageScans,
+ };
+});
 import {accountCommandInput,localCommandInput} from '../src/services/agents/codex/account-transport.js';
 vi.mock('../src/services/agents/codex/account-transport.js',async original=>({...await original<typeof import('../src/services/agents/codex/account-transport.js')>(),accountCommandInput:vi.fn(),localCommandInput:vi.fn()}));
 import {updateAgentManagement} from '../src/services/agents/management-store.js';
@@ -52,7 +65,7 @@ function response(input:string,rows:any[],options:Record<string,unknown>={}){
 }
 function respond(rows:any[]=[row],options:Record<string,unknown>={}){vi.mocked(localCommandInput).mockImplementation(async(_script,input)=>response(input,rows,options));}
 beforeEach(()=>{vi.stubEnv('TZ','UTC');fixture=createTestDatabase();initModelPricing();initAccountUsage();respond();vi.mocked(accountCommandInput).mockImplementation(async(_c,_s,input)=>response(input,[row]));});
-afterEach(async()=>{await stopAccountUsage();fixture.cleanup();vi.restoreAllMocks();vi.resetAllMocks();vi.useRealTimers();vi.unstubAllEnvs();});
+afterEach(async()=>{await stopAccountUsage();await stopUsageScans();fixture.cleanup();vi.restoreAllMocks();vi.resetAllMocks();vi.useRealTimers();vi.unstubAllEnvs();});
 
 function runUsageScanner(script: string, input: string): Promise<string> {
  return new Promise((resolve, reject) => {
@@ -315,7 +328,7 @@ it('schedules one pass every five minutes without batch loops',async()=>{
 it('aborts the active file scan during shutdown and preserves the cache',async()=>{
  let signal:AbortSignal|undefined;
  vi.mocked(localCommandInput).mockImplementationOnce(async(_script,_input,options)=>new Promise((_resolve,reject)=>{signal=options?.signal;signal?.addEventListener('abort',()=>reject(Error('aborted')),{once:true});}));
- const task=collectAccountUsage('native');await Promise.resolve();await stopAccountUsage();await task;expect(signal?.aborted).toBe(true);expect(cachedAccountUsage('native').initialized).toBe(false);
+ const task=collectAccountUsage('native');await Promise.resolve();await stopUsageScans();await task;expect(signal?.aborted).toBe(true);expect(cachedAccountUsage('native').initialized).toBe(false);
 });
 it('returns project names, credit totals and request-weighted coverage from aggregated counters',async()=>{
  getDb().prepare("INSERT INTO projects(id,name,path) VALUES('usage-project','Usage Project','/project')").run();

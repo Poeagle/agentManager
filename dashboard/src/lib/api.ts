@@ -382,7 +382,10 @@ export const api = {
   },
 
   auth: {
-    status: () => fetchJSON<AuthStatus>('/auth/status'),
+    status: (signal?: AbortSignal) => {
+      const timeout = AbortSignal.timeout(10_000);
+      return fetchJSON<AuthStatus>('/auth/status', { signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
+    },
     setup: (data: AuthCredentials) => fetchJSON<{ user: AuthUser }>('/auth/setup', { method: 'POST', body: JSON.stringify(data) }),
     login: (data: AuthCredentials) => fetchJSON<{ user: AuthUser }>('/auth/login', { method: 'POST', body: JSON.stringify(data) }),
     logout: () => fetchJSON<{ ok: boolean }>('/auth/logout', { method: 'POST', body: JSON.stringify({}) }),

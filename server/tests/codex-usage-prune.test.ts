@@ -4,7 +4,7 @@ import {join} from 'node:path';
 import {createHash} from 'node:crypto';
 import {createTestDatabase} from './helpers/database.js';
 import {getDb} from '../src/db/index.js';
-import {initAccountUsage,cachedAccountUsage,cachedGroupUsage,collectAccountUsage,stopAccountUsage,USAGE_RULE_VERSION} from '../src/services/agents/codex/account-usage.js';
+import {initAccountUsage,cachedAccountUsage,cachedGroupUsage,collectAccountUsage,stopUsageScans,USAGE_RULE_VERSION} from '../src/services/agents/codex/account-usage.js';
 import {initAccountStatus} from '../src/services/agents/codex/account-status.js';
 import {exportUsageCsv} from '../src/services/agents/codex/usage-csv-export.js';
 import {pruneUsageCsvDuplicates} from '../src/services/agents/codex/usage-csv-prune.js';
@@ -35,7 +35,7 @@ beforeEach(()=>{
  db.prepare('INSERT INTO codex_usage_snapshots VALUES(?,1)').run('native');db.prepare('INSERT INTO codex_usage_dedup_status(account,ready,hour_backfilled) VALUES(?,1,1)').run('native');
  db.prepare("INSERT INTO codex_usage_rule_versions(account,version,state) VALUES(?,?,'ready')").run('native',USAGE_RULE_VERSION);
 });
-afterEach(async()=>{await stopAccountUsage();fixture.cleanup();vi.restoreAllMocks();vi.useRealTimers();vi.unstubAllEnvs();});
+afterEach(async()=>{await stopUsageScans();fixture.cleanup();vi.restoreAllMocks();vi.useRealTimers();vi.unstubAllEnvs();});
 it('removes verified cold summaries without changing reports, preserves live days and supports repeated exports and rule rebuilds',()=>{
  const events=[add('2026-01-01',100),add('2026-01-04',200),add('2026-01-05',300)];const before=cachedAccountUsage('native');expect(before.storage.kind).toBe('database');
  exportUsageCsv('native');expect(getDb().prepare('SELECT day FROM codex_usage_events ORDER BY day').all()).toEqual([{day:'2026-01-04'},{day:'2026-01-05'}]);

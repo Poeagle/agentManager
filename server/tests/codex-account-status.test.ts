@@ -13,7 +13,7 @@ const read=vi.fn();
 beforeEach(()=>{vi.clearAllMocks();fixture=createTestDatabase();initAccountStatus();read.mockImplementation(async(method:string)=>method==='account/read'?{account:{type:'chatgpt',email:'fixture@example.invalid',planType:'pro',secret:'never-cache'}}:method==='config/read'?{config:{}}:{rateLimits:{secondary:{usedPercent:30,windowDurationMins:10080,resetsAt:123}},rateLimitResetCredits:{availableCount:2,credits:[{expiresAt:456,grantedAt:123,status:'available',secret:'never-cache'}]}});vi.spyOn(stream,'withCodexConnection').mockImplementation(async callback=>callback(read));});
 afterEach(async()=>{
  const usage=await import('../src/services/agents/codex/account-usage.js');
- await usage.stopAccountUsage();
+ await usage.stopUsageScans();
  await stopAccountStatus();
  fixture.cleanup();
  vi.restoreAllMocks();

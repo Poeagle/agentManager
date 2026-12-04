@@ -1,5 +1,6 @@
+import {runUsageJob} from '../services/agents/codex/usage-collection-jobs.js';
 import {accountConfigFiles} from '../services/agents/codex/account-config-files.js';
-import {accountUsageSources,collectAccountUsage,initAccountUsage} from '../services/agents/codex/account-usage.js';
+import {accountUsageSources,initAccountUsage} from '../services/agents/codex/account-usage.js';
 import {readUsageReport,refreshUsageReports,usageReportPageSize,usageReportTarget} from '../services/agents/codex/usage-reports.js';
 import {cachedAccountStatus,initAccountStatus} from '../services/agents/codex/account-status.js';
 import {cachedEngineBalance,cachedEngineModelCatalog,initEngineBalance} from '../services/agents/codex/engine-balance.js';
@@ -180,7 +181,7 @@ export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
   if(req.user!.role!=='admin')return reply.code(403).send({error:'仅管理员可重建用量统计'});
   try{
    getCodexEnvironment(req.params.id);
-   await collectAccountUsage(req.params.id,{rebuild:true});
+   await runUsageJob({kind:'collect',account:req.params.id,options:{rebuild:true}});
    await refreshUsageReports().catch(()=>app.log.warn('Codex usage report will be retried by the collector'));
    reply.header('Cache-Control','private, no-store');
    return {ok:true};

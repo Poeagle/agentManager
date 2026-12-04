@@ -1,6 +1,6 @@
 import { initializeArchiveEncryption } from './services/archive-encryption-migration.js';
 import {registerApiRoutes,registerApiWebsocket} from './routes/index.js';
-import {startAccountUsage,stopAccountUsage} from './services/agents/codex/account-usage.js';
+import {startAccountUsage,stopAccountUsage} from './services/agents/codex/usage-collector.js';
 import {refreshUsageReports,stopUsageReports} from './services/agents/codex/usage-reports.js';
 import {collectSessionStatisticsInventory,stopSessionStatistics} from './services/session-statistics.js';
 import {startEngineBalance,stopEngineBalance} from './services/agents/codex/engine-balance.js';
@@ -107,7 +107,9 @@ async function start() {
   t = Date.now();
   await cleanupStaleRunningSessions();
   tlog(`[STARTUP] cleanupStale: ${Date.now() - t}ms`);
+  t = Date.now();
   const migrated = await migrateTabStorage();
+  tlog(`[STARTUP] migrateTabStorage: ${Date.now() - t}ms`);
   if (Object.values(migrated).some(Boolean)) app.log.info(migrated, 'Tab storage migration');
   sweepAllPastes();
   setInterval(sweepAllPastes, 12 * 60 * 60 * 1000).unref();
@@ -120,11 +122,6 @@ async function start() {
   // before WebSocket connected, or spawn command hangs on registry check/npm install)
   startPendingSessionWatchdog();
   startScheduledTaskScheduler();
-  const refreshReports = () => refreshUsageReports().catch(() => app.log.warn('Codex usage reports will be retried by the collector'));
-  startAccountUsage(async signal => {
-    await refreshReports();
-    if (!signal.aborted) await collectSessionStatisticsInventory(signal);
-  });
   startEngineBalance();
   startModelPricing();
   startProviderBillingSync();
@@ -141,7 +138,6 @@ async function start() {
   app.addHook('onRequest', authHook);
   installApiFallback(app);
   await registerApiRoutes(app);
-  void refreshReports();
 
   // Version check via GitHub releases — used by dashboard and desktop app
   // Supports ?channel=stable|beta|alpha query param (default: stable)
@@ -314,7 +310,13 @@ async function start() {
   await app.listen({ port: config.port, host: config.host });
   stopWalCheckpoint = startWalCheckpointWorker(getDb(), err => app.log.warn({ err }, 'Background SQLite checkpoint unavailable; using automatic checkpointing'));
   tlog(`[STARTUP] listen: ${Date.now() - t}ms`);
-  tlog(`[STARTUP] server ready, accepting connections`);
+  tlog(`[STARTUP] server ready at ${Math.round(process.uptime() * 1000)}ms`);
+  const refreshReports = () => refreshUsageReports().catch(() => app.log.warn('Codex usage reports will be retried by the collector'));
+  startAccountUsage(async signal => {
+    await refreshReports();
+    if (!signal.aborted) await collectSessionStatisticsInventory(signal);
+  });
+  void refreshReports();
   void backfillTabConversationMemory(() => !shuttingDown).then(result => {
     if (result) app.log.info(result,'Tab conversation archive backfill');
   }, err => app.log.warn({err},'Tab conversation archive backfill failed'));

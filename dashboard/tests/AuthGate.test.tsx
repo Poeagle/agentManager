@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -42,6 +42,28 @@ describe('AuthGate', () => {
     });
     renderAuthGate((user) => <div>Welcome {user.display_name}</div>);
     expect(await screen.findByText('Welcome Alice')).toBeInTheDocument();
+  });
+
+  it('leaves the spinner when the login status request times out and lets the user retry', async () => {
+    const timeout = new AbortController();
+    const timeoutSignal = vi.spyOn(AbortSignal, 'timeout').mockReturnValueOnce(timeout.signal);
+    vi.stubGlobal('fetch', vi.fn((_url, init: RequestInit) => new Promise((_resolve, reject) => {
+      init.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true });
+    })));
+    try {
+      const actual = await vi.importActual<typeof import('../src/lib/api')>('../src/lib/api');
+      vi.mocked(api.auth.status).mockImplementationOnce(actual.api.auth.status)
+        .mockResolvedValueOnce({ needsSetup: false, authenticated: false, user: null });
+      renderAuthGate(() => <div>private</div>);
+      expect(timeoutSignal).toHaveBeenCalledWith(10_000);
+      await act(async () => timeout.abort(new DOMException('Timed out', 'TimeoutError')));
+      expect(await screen.findByRole('alert')).toHaveTextContent('无法读取登录状态');
+      await userEvent.click(screen.getByRole('button', { name: '重试' }));
+      expect(await screen.findByRole('heading', { name: '登录 AgentManager' })).toBeInTheDocument();
+    } finally {
+      timeoutSignal.mockRestore();
+      vi.unstubAllGlobals();
+    }
   });
 
   it('shows first-run setup and validates required credentials', async () => {

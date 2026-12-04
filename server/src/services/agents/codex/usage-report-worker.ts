@@ -1,11 +1,11 @@
 import { parentPort, workerData } from 'node:worker_threads';
-import { closeDb, getDb, openReportDatabase } from '../../../db/index.js';
+import { closeDb, getDb, openWorkerDatabase } from '../../../db/index.js';
 import { loadModelPricing } from '../model-pricing.js';
 import { buildAccountUsageReports, cachedGroupUsage } from './account-usage.js';
 import { reportSnapshotRowLimit, usageReportTarget, type ReportTarget } from './usage-reports.js';
 
 const { path, targets } = workerData as { path: string; targets: ReportTarget[] };
-openReportDatabase(path);
+openWorkerDatabase(path, true);
 try {
   loadModelPricing();
   for (const target of targets) {

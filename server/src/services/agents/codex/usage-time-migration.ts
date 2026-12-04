@@ -19,20 +19,18 @@ export function usageStoredTimezone(account:string){
  const db=getDb(),row=db.prepare('SELECT timezone FROM codex_usage_ledger WHERE account=?').get(account) as {timezone:string}|undefined;
  return row?.timezone??(db.prepare('SELECT 1 FROM codex_usage_snapshots WHERE account=? AND initialized=1').get(account)?'UTC':usageTimezone());
 }
-/** Called inside the publication transaction. Only recovered, previously
- * recorded requests are removed from the old buckets. Missing history stays
- * explicit instead of being guessed into one of two possible local dates. */
-export function retainUnassignedUsage(account:string,timezone:string,matches:MatchedUsage[]){
- const db=getDb(),byKey=new Map(matches.map(row=>[usageAggregateKey(row,row.legacy),row]));
- const rows=usageAggregates(account);
- const insert=db.prepare('INSERT OR IGNORE INTO codex_usage_unassigned VALUES(?,?,?,?,?,?,?,?)');
- for(const row of rows){
+/** Only recovered, previously recorded requests can be removed from old buckets.
+ * Plan the writes before taking SQLite's writer lock. */
+export function planUnassignedUsage(account:string,timezone:string,matches:MatchedUsage[]){
+ const byKey=new Map(matches.map(row=>[usageAggregateKey(row,row.legacy),row]));
+ return usageAggregates(account).flatMap(row=>{
   const old=JSON.parse(row.tokens) as Counters&{requests:number},matched=byKey.get(row.event_key);
   const inconsistent=!!matched&&(matched.requests>old.requests||tokenFields.some(k=>old[k]!=null&&matched.tokens[k]!=null&&matched.tokens[k]!>old[k]!));
   const requests=matched&&!inconsistent?old.requests-matched.requests:old.requests;
   const tokens=!matched||inconsistent?old:Object.fromEntries(tokenFields.map(k=>[k,old[k]==null||matched.tokens[k]==null?null:old[k]!-matched.tokens[k]!]));
-  if(requests>0||(tokens.total_tokens??0)>0)insert.run(account,JSON.stringify([timezone,row.event_key]),timezone,row.day,row.cwd,row.model,row.tier,JSON.stringify({...tokens,requests}));
- }
+  if(requests<=0&&(tokens.total_tokens??0)<=0)return [];
+  return [[account,JSON.stringify([timezone,row.event_key]),timezone,row.day,row.cwd,row.model,row.tier,JSON.stringify({...tokens,requests})]];
+ });
 }
 export function unassignedUsage(account:string,basis:import('./usage-credits.js').UsageEstimateBasis='credits'){
  const rows=getDb().prepare('SELECT model,tier,tokens FROM codex_usage_unassigned WHERE account=?').all(account) as {model:string|null;tier:string|null;tokens:string}[];

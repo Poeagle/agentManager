@@ -75,9 +75,8 @@ export const codexSessionFacts: AgentSessionFactsPort = {
   },
   async preserveAccountUsage(context) {
     if (!context.nativeId || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(context.nativeId)) return;
-    const { initAccountUsage, collectAccountUsage } = await import('./account-usage.js');
-    initAccountUsage();
-    await collectAccountUsage(context.session.agent_environment_id || 'native', {nativeId: context.nativeId});
+    const { runUsageJob } = await import('./usage-collection-jobs.js');
+    await runUsageJob({ kind: 'collect', account: context.session.agent_environment_id || 'native', options: {nativeId: context.nativeId} });
   },
   recordLimit: header => {
     const kind = recordType(header);

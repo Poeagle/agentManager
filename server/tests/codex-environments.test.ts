@@ -17,6 +17,8 @@ import {updateAgentManagement} from '../src/services/agents/management-store.js'
 import * as transport from '../src/services/agents/codex/account-transport.js';
 import * as bridge from '../src/services/agents/codex/terminal-bridge.js';
 vi.mock('../src/services/agents/codex/terminal-bridge.js',()=>({ensureCodexTerminalBridge:vi.fn(async(path:string)=>path)}));
+import {join} from 'node:path';
+import {stopUsageJobs} from '../src/services/agents/codex/usage-collection-jobs.js';
 import {collectAccountStatus} from '../src/services/agents/codex/account-status.js';
 import {collectEngineBalance,cachedEngineBalance} from '../src/services/agents/codex/engine-balance.js';
 vi.mock('../src/services/agents/codex/account-transport.js',async original=>({...await original<typeof import('../src/services/agents/codex/account-transport.js')>(),ensureAccountTransport:vi.fn(async(id:string)=>({socket:'/fixture/'+id+'.sock',home:'/fixture/home'})),closeAccountTransport:vi.fn(async()=>{}),probeAccountConnection:vi.fn(async()=>({models:[{model:'fixture',name:'Fixture',description:'',efforts:[],defaultEffort:''}]})),accountCommand:vi.fn(async()=> 'ok'),checkAccountProject:vi.fn(async()=>{})}));
@@ -30,7 +32,7 @@ describe('Codex account environments and platform ACLs',()=>{
   setProjectToolAccess({projectId:'p',userId:owner.id,canSession:true,canTerminal:true,sessionClients:['codex'],grantedBy:admin.id});
   app=Fastify();await app.register(websocket);app.addHook('onRequest',authHook);await app.register(codexEnvironmentRoutes,{prefix:'/api'});await app.register(sessionRoutes,{prefix:'/api'});
  });
- afterEach(async()=>{await app.close();db.cleanup();vi.restoreAllMocks();});
+ afterEach(async()=>{await app.close();await stopUsageJobs();db.cleanup();vi.restoreAllMocks();vi.unstubAllEnvs();});
  const create=()=>saveCodexEnvironment({name:'ymchen Codex',connection,allowed_user_ids:[owner.id]});
  const prepareManagedAccount=()=>{
   const nativeId='019ff001-2222-7222-8222-222222222222';
@@ -114,7 +116,7 @@ describe('Codex account environments and platform ACLs',()=>{
  it('allows only administrators to rebuild cached usage and exposes hourly data',async()=>{
   const path='/api/codex/environments/native/insights/rebuild';
   expect((await app.inject({method:'POST',url:path,headers:{cookie:cookies.owner}})).statusCode).toBe(403);
-  vi.spyOn(transport,'localCommandInput').mockImplementation(async(_script,input)=>{const data=JSON.parse(input);return JSON.stringify({mode:data.mode,day:data.day,rows:[],event_keys:{},events:[],events_truncated:false,partial:false,errors:0});});
+  vi.stubEnv('CODEX_HOME',join(db.dir,'empty-codex-home'));
   expect((await app.inject({method:'POST',url:path,headers:{cookie:cookies.admin}})).statusCode).toBe(200);
   const key='amk_'+Buffer.alloc(32,9).toString('base64url');getDb().prepare('INSERT INTO api_keys(id,user_id,name,token_hash,grants,created_at,expires_at) VALUES(?,?,?,?,?,?,?)').run('fixture-key',admin.id,'fixture',hashApiKey(key),JSON.stringify({settings:'write',agent_api:'write'}),new Date().toISOString(),new Date(Date.now()+3600000).toISOString());
   expect((await app.inject({method:'POST',url:path,headers:{authorization:`Bearer ${key}`}})).statusCode).toBe(200);

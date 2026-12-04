@@ -4,7 +4,7 @@ import {join} from 'node:path';
 import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 import {createTestDatabase} from './helpers/database.js';
 import {getDb} from '../src/db/index.js';
-import {initAccountUsage,collectAccountUsage,cachedAccountUsage,cachedGroupUsage,stopAccountUsage} from '../src/services/agents/codex/account-usage.js';
+import {initAccountUsage,collectAccountUsage,cachedAccountUsage,cachedGroupUsage,stopUsageScans} from '../src/services/agents/codex/account-usage.js';
 import {localCommandInput} from '../src/services/agents/codex/account-transport.js';
 import * as balance from '../src/services/agents/codex/engine-balance.js';
 import {usageDay} from '../src/services/agents/codex/usage-time.js';
@@ -18,7 +18,7 @@ beforeEach(async()=>{
  vi.mocked(localCommandInput).mockImplementation((script,input)=>new Promise((resolve,reject)=>{const child=execFile('python3',['-c',script],{maxBuffer:1024*1024},(error,out)=>error?reject(error):resolve(out));child.stdin!.end(input);}));
  vi.spyOn(balance,'cachedEngineBalance').mockReturnValue({auth_mode:'api',status:'available',groupKey:'fixture',providerId:'fixture-provider'});
 });
-afterEach(async()=>{await stopAccountUsage();fixture.cleanup();vi.restoreAllMocks();vi.resetAllMocks();vi.unstubAllEnvs();vi.useRealTimers();});
+afterEach(async()=>{await stopUsageScans();fixture.cleanup();vi.restoreAllMocks();vi.resetAllMocks();vi.unstubAllEnvs();vi.useRealTimers();});
 it('rebins UTC caches at local midnight once, preserves totals and returns to daily incremental collection',async()=>{
  const path=await file('complete',header('turn')+record('2026-11-11T15:59:59Z',100,100)+record('2026-11-11T16:00:00Z',300,200)+record('2026-11-11T16:10:00Z',350,50));
  await collectAccountUsage('native');expect(cachedAccountUsage('native').rows.map(r=>[r.date,r.tokens.total_tokens])).toEqual([['2026-11-11',350]]);

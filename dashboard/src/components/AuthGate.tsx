@@ -9,15 +9,12 @@ import { confirmDiscardAllEditors } from '../lib/unsaved-files';
  * shows login; once authenticated, renders the app via the children render-prop.
  */
 export function AuthGate({ children }: { children: (user: AuthUser, logout: () => void) => React.ReactNode }) {
-  const { data, isPending, isError } = useQuery<AuthStatus>({
+  const { data, isFetching, isError, refetch } = useQuery<AuthStatus>({
     queryKey: ['auth-status'],
-    queryFn: api.auth.status,
+    queryFn: ({ signal }) => api.auth.status(signal),
     retry: false,
     staleTime: 30_000,
   });
-  const state = isError
-    ? { needsSetup: false, authenticated: false, user: null }
-    : data;
 
   const logout = useCallback(async () => {
     if (!confirmDiscardAllEditors()) return;
@@ -27,7 +24,19 @@ export function AuthGate({ children }: { children: (user: AuthUser, logout: () =
     window.location.reload();
   }, []);
 
-  if (isPending || !state) {
+  if (!data && isError) {
+    return (
+      <div className="h-screen flex flex-col items-center justify-center gap-3" style={{ background: 'var(--bg)' }}>
+        <p role="alert" style={{ color: 'var(--text-primary)' }}>无法读取登录状态，请重试。</p>
+        <button type="button" className="rounded-md px-3 py-2" style={{ background: 'var(--accent)', color: 'white' }}
+          disabled={isFetching} onClick={() => void refetch()}>
+          重试
+        </button>
+      </div>
+    );
+  }
+
+  if (!data) {
     return (
       <div className="h-screen flex items-center justify-center" style={{ background: 'var(--bg)' }}>
         <div className="w-6 h-6 rounded-full border-2 border-t-transparent animate-spin" style={{ borderColor: 'var(--accent)', borderTopColor: 'transparent' }} />
@@ -35,13 +44,13 @@ export function AuthGate({ children }: { children: (user: AuthUser, logout: () =
     );
   }
 
-  if (state.authenticated && state.user) {
-    return <>{children(state.user, logout)}</>;
+  if (data.authenticated && data.user) {
+    return <>{children(data.user, logout)}</>;
   }
 
   // Reload after login/setup so the app mounts fresh for the new user (no stale
   // cache/state from a previous session in the same tab).
-  return <AuthForm mode={state.needsSetup ? 'setup' : 'login'} onSuccess={() => window.location.reload()} />;
+  return <AuthForm mode={data.needsSetup ? 'setup' : 'login'} onSuccess={() => window.location.reload()} />;
 }
 
 function AuthForm({ mode, onSuccess }: { mode: 'setup' | 'login'; onSuccess: () => void }) {

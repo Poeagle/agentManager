@@ -1,6 +1,5 @@
-import { createRequire } from 'node:module';
-import { Worker } from 'node:worker_threads';
-import { config } from '../../../config.js';
+import type { Worker } from 'node:worker_threads';
+import { createUsageWorker } from './usage-worker.js';
 import { usageIdentity, usageResponseRowLimit, type cachedAccountUsage, type cachedGroupUsage } from './account-usage.js';
 import { cachedEngineBalance } from './engine-balance.js';
 import { allCodexEnvironments, getCodexEnvironment, type CodexEnvironment } from './environments.js';
@@ -70,25 +69,7 @@ async function buildReports(runGeneration: number) {
   for (const key of unavailable) if (!retainedKeys.has(key)) unavailable.delete(key);
   if (!targets.length) return;
 
-  const source = import.meta.url.endsWith('.ts');
-  const file = new URL(source ? './usage-report-worker.ts' : './usage-report-worker.js', import.meta.url);
-  const loader = source ? createRequire(import.meta.url).resolve('tsx/esm/api') : null;
-  const child = new Worker(`
-    const { workerData } = require('node:worker_threads');
-    (async () => {
-      if (workerData.loader) {
-        const { tsImport } = await import(require('node:url').pathToFileURL(workerData.loader).href);
-        await tsImport(workerData.entry, workerData.entry);
-      } else {
-        await import(workerData.entry);
-      }
-    })().catch(error => setImmediate(() => { throw error; }));
-  `, {
-    eval: true,
-    execArgv: [],
-    workerData: { entry: file.href, loader, path: config.dbPath, targets },
-    resourceLimits: { maxOldGenerationSizeMb: 384 },
-  });
+  const child = createUsageWorker('usage-report-worker', { targets }, 384);
   worker = child;
   let timeout: ReturnType<typeof setTimeout> | undefined;
   try {

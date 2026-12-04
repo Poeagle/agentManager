@@ -5,7 +5,7 @@ import {getDb} from '../../../db/index.js';
 import {assertUsageRebuildPreserves} from './usage-rule-guard.js';
 // Increment when persisted interpretation of native usage records changes.
 export const USAGE_RULE_VERSION=6;
-import {quotaSamples,initAccountStatus,collectAccountStatus,stopAccountStatus} from './account-status.js';
+import {quotaSamples} from './account-status.js';
 import {allocateQuota} from './quota-allocation.js';
 import {quotaHours} from './quota-periods.js';
 import {exportUsageCsv,markUsageCsvPending,projectUsageCsv,usageCsvPending} from './usage-csv-export.js';
@@ -30,9 +30,7 @@ import {readAgentManagement} from '../management-store.js';
 import {externalProviderCodexHome} from './management.js';
 import {cachedEngineBalance} from './engine-balance.js';
 import {usageTimezone,usageDay} from './usage-time.js';
-import {initUsageTimeStorage,usageStoredTimezone,retainUnassignedUsage,unassignedUsage,type MatchedUsage} from './usage-time-migration.js';
-let timer:ReturnType<typeof setTimeout>|undefined;
-let stopped=true;
+import {initUsageTimeStorage,usageStoredTimezone,planUnassignedUsage,unassignedUsage,type MatchedUsage} from './usage-time-migration.js';
 const pending=new Map<string,Promise<void>>();
 const hourlyPending=new Map<string,Promise<void>>();
 const controllers=new Map<string,AbortController>();
@@ -194,28 +192,41 @@ export async function collectAccountUsage(id:string,options:{rebuild?:boolean;pr
    const nextCheckpoints=Object.entries(result.checkpoints??{});
    if(nextCheckpoints.length>20000||nextCheckpoints.some(([key,value])=>!/^[a-f0-9]{64}$/.test(key)||!value||typeof value!=='object'||JSON.stringify(value).length>8192))throw Error('Invalid usage checkpoints');
    const current=getCodexEnvironment(id);if((!current.enabled&&!options.rebuild&&!options.nativeId)||usageIdentity(current)!==identity){if(options.rebuild||options.nativeId)throw Error('Environment changed');return;}
+   // Only the collection worker mutates these ledgers. Verify and load archived
+   // totals before the write transaction so readers and unrelated writers can proceed.
+   if(options.preserveExisting)assertUsageRebuildPreserves(db,id,result.events,USAGE_EVENT_LIMIT);
+   const unassigned=rebin?planUnassignedUsage(id,previousTimezone,result.matched_rows):[];
+   const archived=new Map<string,Map<string,{tokens:string}>>();
+   const usageKey=(row:{day:string;cwd:string;model:string|null;tier:string|null;tokens:Record<string,number|null>})=>
+    JSON.stringify([row.day,row.cwd,row.model,row.tier,tokenFields.map(k=>row.tokens[k]===null?0:1).join('')]);
+   const lookup=db.prepare('SELECT tokens FROM codex_usage_events WHERE account=? AND event_key=?');
+   if(!options.rebuild&&!rebin){
+    for(const row of result.rows){
+     const historicalDay=row.day;
+     if(historicalDay>=previousDay||archived.has(historicalDay)||lookup.get(id,usageKey(row)))continue;
+     const nextDay=new Date(Date.parse(historicalDay+'T00:00:00Z')+86400000).toISOString().slice(0,10);
+     archived.set(historicalDay,new Map(usageAggregates(id,historicalDay,nextDay).map(entry=>[entry.event_key,entry])));
+    }
+   }
    db.transaction(()=>{
-    if(options.preserveExisting)assertUsageRebuildPreserves(db,id,result.events,USAGE_EVENT_LIMIT);
     if(options.rebuild){
      for(const table of ['codex_usage_snapshots','codex_usage_archived_aggregates','codex_usage_events','codex_usage_status','codex_usage_scan_boundary','codex_usage_progress','codex_usage_event_ids','codex_usage_ledger','codex_usage_dedup_events','codex_usage_dedup_status','codex_usage_unassigned','codex_usage_file_checkpoints'])db.prepare(`DELETE FROM ${table} WHERE account=?`).run(id);
      db.prepare('INSERT OR REPLACE INTO codex_usage_sources VALUES(?,?)').run(id,identity);
     }
     // Request identities and aggregates commit together. Missing/truncated files
     // never retract recorded consumption; repeated/forked records cannot add it.
-    if(rebin){retainUnassignedUsage(id,previousTimezone,result.matched_rows);db.prepare('DELETE FROM codex_usage_archived_aggregates WHERE account=?').run(id);db.prepare('DELETE FROM codex_usage_events WHERE account=?').run(id);}
+    if(rebin){
+     const retain=db.prepare('INSERT OR IGNORE INTO codex_usage_unassigned VALUES(?,?,?,?,?,?,?,?)');
+     for(const row of unassigned)retain.run(...row);
+     db.prepare('DELETE FROM codex_usage_archived_aggregates WHERE account=?').run(id);
+     db.prepare('DELETE FROM codex_usage_events WHERE account=?').run(id);
+    }
     const record=db.prepare(rebin?'INSERT INTO codex_usage_event_ids(account,event_id,day,timezone) VALUES(?,?,?,?) ON CONFLICT(account,event_id) DO UPDATE SET day=excluded.day,timezone=excluded.timezone':'INSERT INTO codex_usage_event_ids(account,event_id,day,timezone) VALUES(?,?,?,?)');
     for(const event of events)for(let i=0;i<event.keys.length;i+=32)record.run(id,event.keys.subarray(i,i+32),event.day,timezone);
-    const lookup=db.prepare('SELECT tokens FROM codex_usage_events WHERE account=? AND event_key=?');
     const insert=db.prepare('INSERT OR REPLACE INTO codex_usage_events VALUES(?,?,?,?,?,?,?)');
-    const archived=new Map<string,Map<string,{tokens:string}>>();
     for(const row of result.rows){
-     const key=JSON.stringify([row.day,row.cwd,row.model,row.tier,tokenFields.map(k=>row.tokens[k]===null?0:1).join('')]);
-     let previous=lookup.get(id,key) as {tokens:string}|undefined;
-     if(!previous&&row.day<previousDay&&!options.rebuild&&!rebin){
-      let onDay=archived.get(row.day);
-      if(!onDay){const nextDay=new Date(Date.parse(row.day+'T00:00:00Z')+86400000).toISOString().slice(0,10);onDay=new Map(usageAggregates(id,row.day,nextDay).map(entry=>[entry.event_key,entry]));archived.set(row.day,onDay);}
-      previous=onDay.get(key);
-     }
+     const key=usageKey(row);
+     const previous=(lookup.get(id,key) as {tokens:string}|undefined)??archived.get(row.day)?.get(key);
      const old=previous?JSON.parse(previous.tokens):null;
      const tokens=old?Object.fromEntries(tokenFields.map(k=>[k,old[k]==null||row.tokens[k]===null?null:old[k]+row.tokens[k]])):row.tokens;
      insert.run(id,key,row.day,row.cwd,row.model||null,row.tier||null,JSON.stringify({...tokens,requests:row.requests+(old?.requests??0)}));
@@ -230,11 +241,9 @@ export async function collectAccountUsage(id:string,options:{rebuild?:boolean;pr
      const save=db.prepare('INSERT OR REPLACE INTO codex_usage_file_checkpoints VALUES(?,?,?)');
      for(const [key,value] of nextCheckpoints)save.run(id,key,JSON.stringify(value));
     }
-    if(options.nativeId){
-     const addedDays=events.filter(event=>event.keys.length>0).map(event=>event.day).sort();
-     if(addedDays.length)markUsageCsvPending(id,addedDays[0]);
-     return;
-    }
+    const firstChangedDay=events.map(event=>event.day).sort()[0];
+    if(firstChangedDay&&(options.nativeId||firstChangedDay<previousDay))markUsageCsvPending(id,firstChangedDay);
+    if(options.nativeId)return;
     db.prepare('INSERT INTO codex_usage_dedup_status(account,ready) VALUES(?,?) ON CONFLICT(account) DO UPDATE SET ready=excluded.ready').run(id,!result.events_truncated&&(mode==='full'||dedupStatus?.ready===1)?1:0);
     if(options.rebuild)db.prepare('UPDATE codex_usage_dedup_status SET hour_backfilled=1 WHERE account=?').run(id);
     db.prepare('INSERT INTO codex_usage_ledger(account,baseline_at,last_day,timezone) VALUES(?,?,?,?) ON CONFLICT(account) DO UPDATE SET last_day=excluded.last_day,timezone=excluded.timezone').run(id,baseline,previousLedger&&(result.partial||result.errors||result.events_truncated)?previousLedger.last_day:day,timezone);
@@ -642,38 +651,7 @@ export async function refreshUsageRules(id:string):Promise<void>{
  try{await collectAccountUsage(id,{rebuild:true,preserveExisting:true});}
  catch(error){const reason=error instanceof Error?error.message:'无法完整扫描或验证原始历史';db.prepare("INSERT OR REPLACE INTO codex_usage_rule_versions(account,version,state,retry_at,reason) VALUES(?,?,'blocked',?,?)").run(id,USAGE_RULE_VERSION,new Date(Date.now()+86400000).toISOString(),reason);}
 }
-/** One background clock owns both quota acquisition and usage scanning.
- * Frontend reads are inert. Never overlap cycles or replay missed ticks. */
-export function startAccountUsage(afterCollection?:(signal:AbortSignal)=>Promise<void>){
- if(!stopped)return;
- initAccountUsage();initAccountStatus();stopped=false;
- const tick=async()=>{
-  const triggeredAt=Date.now();
-  try{
-   const environments=allCodexEnvironments();
-   for(const e of environments){
-    if(stopped)break;
-    if(!e.enabled){if(usageCsvPending(e.id))exportUsageCsv(e.id);continue;}
-    // Start both acquisitions in the same tick. They retain their own actual
-    // completion timestamps; this does not imply an atomic upstream snapshot.
-    await Promise.all([collectAccountStatus(e.id,new Date().toISOString()),collectAccountUsage(e.id)]);
-    if(stopped)break;
-    await refreshUsageRules(e.id);
-    // Republish after both collectors finish, even if quota returned after the
-    // scan exported its first snapshot. No consumer triggers this operation.
-    exportUsageCsv(e.id);
-   }
-   for(const e of environments){if(stopped)break;if(e.enabled)await backfillUsageHours(e.id);}
-   if(!stopped&&afterCollection){
-    const controller=new AbortController();
-    controllers.set('session-statistics',controller);
-    const inventory=afterCollection(controller.signal);
-    hourlyPending.set('session-statistics',inventory);
-    try{await inventory;}finally{controllers.delete('session-statistics');hourlyPending.delete('session-statistics');}
-   }
-  }catch{/* Retry configuration changes and partial failures next cycle. */}
-  finally{if(!stopped){timer=setTimeout(()=>void tick(),Math.max(1000,300000-(Date.now()-triggeredAt)));timer.unref();}}
- };
- timer=setTimeout(()=>void tick(),1000);timer.unref();
+export async function stopUsageScans(): Promise<void> {
+ for(const controller of controllers.values())controller.abort();
+ await Promise.allSettled([...pending.values(),...hourlyPending.values()]);
 }
-export async function stopAccountUsage(){stopped=true;clearTimeout(timer);for(const controller of controllers.values())controller.abort();await Promise.allSettled([...pending.values(),...hourlyPending.values(),stopAccountStatus()]);}

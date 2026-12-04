@@ -652,11 +652,15 @@ export function closeDb(): void {
   db = undefined as unknown as Database.Database;
 }
 
-/** Report workers open an existing database with migrations and writes disabled. */
-export function openReportDatabase(path: string): void {
+/** Workers use their own connection after the server has initialized the schema. */
+export function openWorkerDatabase(path: string, readonly: boolean): void {
   if (db) throw new Error('Database already initialized');
   config.dbPath = path;
-  db = new Database(path, { readonly: true, fileMustExist: true });
+  db = new Database(path, { readonly, fileMustExist: true, timeout: 5000 });
+  if (!readonly) {
+    db.pragma('foreign_keys = ON');
+    db.pragma('synchronous = NORMAL');
+  }
 }
 
 export function initDb(): void {
