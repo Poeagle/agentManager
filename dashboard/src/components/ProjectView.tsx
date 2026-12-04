@@ -5,7 +5,6 @@ import {sessionAgent,agentNativeId,agentSupports} from '../lib/agents';
 import { useState, useEffect, useCallback, useRef, useMemo, memo } from 'react';
 import { createPortal } from 'react-dom';
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useShallow } from 'zustand/react/shallow';
 import { X, Download, TerminalSquare, Globe, Trash2, Loader2, List, Search, CornerDownRight, ChevronRight, Link2, Users } from 'lucide-react';
 import type { FileUploadRequest } from '../lib/file-upload';
 import { Terminal } from './Terminal';
@@ -27,8 +26,8 @@ import { useSessionResume } from '../lib/use-session-resume';
 import { isSessionEnded, sessionSignal } from '../lib/session-signal-model';
 import { mergeSessionSnapshots } from '../lib/session-runtime-cache';
 import { LiveSessionSignalDot, SessionSignalDot } from '../lib/session-signal';
-import { SessionScheduleButton, SessionTabBadges, SessionTabLabel, type SessionScheduleAction } from '../lib/session-activity';
-import { sessionActivityMs } from '../lib/session-activity-model';
+import { SessionScheduleButton, SessionTabTitle, type SessionScheduleAction } from '../lib/session-activity';
+import { createSessionActivityOrder } from '../lib/session-activity-model';
 import { sessionTabTree } from '../lib/session-tab-tree';
 import { useStreamStore } from '../lib/websocket';
 import { promoteWarmTerminal, TERMINAL_COLD_DELAY_MS } from '../lib/warm-terminal-pool';
@@ -73,7 +72,6 @@ const NATIVE_CHILD_STATUS = {
   running: '运行中', completed: '已完成', failed: '失败', interrupted: '已中断', idle: '空闲', unknown: '状态未知',
 } satisfies Record<NativeAgentChild['status'], string>;
 const SESSION_PREVIEW_LIMIT = 5;
-const SESSION_ORDER_REFRESH_MS = 60_000;
 /** A restored tab can load independently of expensive list/history enrichment. */
 function RestoreSessionRecord({sessionId,projectId,onRestore}:{sessionId:string;projectId:string;onRestore:(session:Session)=>void}) {
   const query=useQuery({queryKey:['session-record',sessionId],queryFn:()=>api.sessions.get(sessionId),retry:false});
@@ -314,41 +312,8 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
       ...terminalInstances.slice(index),
     ];
   }, [harnessOpen, harnessTab, terminalInstances]);
-  const workspaceActivity = useStreamStore(useShallow(state => workspaceTabs.map(tab => {
-    const session = allSessionLookup.get(tab.id);
-    return session ? sessionActivityMs(session, state.activityAt[tab.id]) : null;
-  })));
-  const [sortActivityById, setSortActivityById] = useState(() => new Map<string, number | null>());
-  const latestActivity = useRef({ tabs: workspaceTabs, times: workspaceActivity });
-  useEffect(() => {
-    latestActivity.current = { tabs: workspaceTabs, times: workspaceActivity };
-    if (!projHydrated || !projectHistorySettled) return;
-    // Capture new tabs as they appear without moving earlier entries.
-    setSortActivityById(previous => {
-      if (previous.size === workspaceTabs.length && workspaceTabs.every(tab => previous.has(tab.id))) return previous;
-      return new Map(workspaceTabs.map((tab, index) => {
-        const captured = previous.get(tab.id);
-        return [tab.id, captured === undefined ? workspaceActivity[index] : captured];
-      }));
-    });
-  }, [projHydrated, projectHistorySettled, workspaceTabs, workspaceActivity]);
-  useEffect(() => {
-    if (!projHydrated || !projectHistorySettled || (!active && !sessionNavigationExpanded)) return;
-    const timer = window.setInterval(() => {
-      const { tabs, times } = latestActivity.current;
-      setSortActivityById(previous => {
-        if (previous.size === tabs.length && tabs.every((tab, index) => previous.get(tab.id) === times[index])) return previous;
-        return new Map(tabs.map((tab, index) => [tab.id, times[index]]));
-      });
-    }, SESSION_ORDER_REFRESH_MS);
-    return () => window.clearInterval(timer);
-  }, [active, projHydrated, projectHistorySettled, sessionNavigationExpanded]);
-  const sortedWorkspaceTabs = useMemo(() => workspaceTabs
-    .map((tab, index) => ({ tab, index, sortAt: sortActivityById.get(tab.id) ?? null }))
-    .sort((a, b) => {
-      if (a.sortAt === b.sortAt) return 0;
-      return (b.sortAt ?? -Infinity) - (a.sortAt ?? -Infinity);
-    }), [workspaceTabs, sortActivityById]);
+  const selectActivityOrder = useMemo(() => createSessionActivityOrder(workspaceTabs, allSessionLookup), [workspaceTabs, allSessionLookup]);
+  const sortedWorkspaceTabs = useStreamStore(state => selectActivityOrder(state.activityAt));
   useEffect(() => {
     setTerminalInstances(previous => {
       const seen: TerminalInstance[] = [];
@@ -435,8 +400,8 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
   }, [editingTabValue, workspaceTabs, cancelTabRename]);
   const reorderTabs = useCallback((targetId: string) => {
     if (!draggingTabId || draggingTabId === targetId) return;
-    if (sortedWorkspaceTabs.find(({ tab }) => tab.id === draggingTabId)?.sortAt !== null
-      || sortedWorkspaceTabs.find(({ tab }) => tab.id === targetId)?.sortAt !== null) return;
+    if (sortedWorkspaceTabs.find(({ tab }) => tab.id === draggingTabId)?.hasActivity !== false
+      || sortedWorkspaceTabs.find(({ tab }) => tab.id === targetId)?.hasActivity !== false) return;
     const next = moveItemByKey(workspaceTabs, draggingTabId, targetId, tab => tab.id);
     const harnessIndex = next.findIndex(tab => tab.id === HARNESS_TAB.id);
     if (harnessIndex !== -1) {
@@ -1227,7 +1192,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
   };
   const tabBranches = sessionTabTree([
     ...sortedWorkspaceTabs,
-    ...visibleNativeRows.map(([id, {child}]) => ({tab: {id, label: child.name, customLabel: undefined}, index: -1, sortAt: null})),
+    ...visibleNativeRows.map(([id, {child}]) => ({tab: {id, label: child.name, customLabel: undefined}, index: -1, hasActivity: false})),
   ], navigationParent);
   const showTreeMarkers = visibleNativeRows.length > 0 || sortedWorkspaceTabs.some(({tab}) => navigationParent(tab.id));
   const previewBranches = tabBranches.filter((branch, index) =>
@@ -1617,7 +1582,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
       </form>}
       {scheduledToggleError && <p role="alert" className="px-2 py-1 text-xs text-[var(--error)]">{scheduledToggleError}</p>}
       <nav ref={sessionTabList} aria-label="会话标签" className="workspace-session-list">
-        {visibleWorkspaceTabs.map(({ tab: inst, index, sortAt, depth, hasChildren }) => {
+        {visibleWorkspaceTabs.map(({ tab: inst, hasActivity, depth, hasChildren }) => {
           const nativeRow = nativeRows.get(inst.id);
           const expanded = !collapsedSessionBranches.has(inst.id);
           const label = inst.customLabel?.trim() || inst.label;
@@ -1646,7 +1611,6 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
               </button>
             </div>;
           }
-          const activityAt = workspaceActivity[index];
           const isHarness = inst.id === HARNESS_TAB.id;
           const isActive = (!nestedSessionNavigation || active) && inst.id === activeWorkspaceTab;
           const schedule = isHarness ? undefined : scheduleForSession(inst.id, label);
@@ -1666,7 +1630,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
           return (
             <div
               key={inst.id}
-              draggable={sortAt === null && editingTabId !== inst.id}
+              draggable={!hasActivity && editingTabId !== inst.id}
               onDragStart={(event) => {
                 event.dataTransfer.effectAllowed = 'move';
                 event.dataTransfer.setData('text/plain', inst.id);
@@ -1681,7 +1645,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
               data-active={isActive}
               data-parent-session-id={session?.parent_session_id || undefined}
               onDragOver={(event) => {
-                if (sortAt !== null || !draggingTabId || draggingTabId === inst.id) return;
+                if (hasActivity || !draggingTabId || draggingTabId === inst.id) return;
                 event.preventDefault();
                 event.dataTransfer.dropEffect = 'move';
                 setTabDropTargetId(inst.id);
@@ -1762,8 +1726,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
                 >
                   {tabIcon}
                   {isHarness ? <span className="truncate">{label}</span>
-                    : <SessionTabLabel session={session} label={label} detail={`${isTerminal ? 'Terminal' : 'Session'} · ${sessionAgent(session || {}).label}`} activityAt={activityAt} />}
-                  {!isHarness && <SessionTabBadges account={account} activityAt={nestedSessionNavigation && !schedule ? activityAt : null} />}
+                    : <SessionTabTitle session={session} label={label} detail={`${isTerminal ? 'Terminal' : 'Session'} · ${sessionAgent(session || {}).label}`} showActivity={nestedSessionNavigation && !schedule} />}
                 </button>
               )}
               {schedule && editingTabId !== inst.id && <SessionScheduleButton {...schedule} />}

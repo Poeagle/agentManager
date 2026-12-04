@@ -8,6 +8,11 @@ export function timestampMs(value: string | number | null | undefined): number |
   return Number.isFinite(parsed) ? parsed : null;
 }
 
+function latestActivityMs(durable: number | null, liveAt?: number) {
+  const live = timestampMs(liveAt);
+  return live === null ? durable : Math.max(durable ?? -Infinity, live);
+}
+
 export function sessionActivityMs(session: Session, liveAt?: number): number | null {
   if (agentSupports(session,'runtime')) return timestampMs(session.agent_runtime?.last_activity_at);
   const durable = timestampMs(
@@ -17,10 +22,47 @@ export function sessionActivityMs(session: Session, liveAt?: number): number | n
       ?? session.started_at
       ?? session.created_at,
   );
-  const live = timestampMs(liveAt);
-  if (durable === null) return live;
-  if (live === null) return durable;
-  return Math.max(durable, live);
+  return latestActivityMs(durable, liveAt);
+}
+
+/** The sidebar only subscribes to changes in row order or draggable state. */
+export function createSessionActivityOrder<T extends { id: string }>(tabs: readonly T[], sessions: ReadonlyMap<string, Session>) {
+  const entries = tabs.map((tab, index) => {
+    const session = sessions.get(tab.id);
+    const baseline = session ? sessionActivityMs(session) : null;
+    return {
+      tab, index, baseline, activityAt: baseline,
+      followsLive: !!session && !agentSupports(session, 'runtime'),
+    };
+  });
+  const liveEntries = entries.filter(entry => entry.followsLive);
+  const ordered = entries.slice();
+  function compare(a: typeof entries[number], b: typeof entries[number]) {
+    return a.activityAt === b.activityAt ? a.index - b.index : (b.activityAt ?? -Infinity) - (a.activityAt ?? -Infinity);
+  }
+  ordered.sort(compare);
+  const rows = () => ordered.map(({ tab, index, activityAt }) => ({ tab, index, hasActivity: activityAt !== null }));
+  let result = rows();
+  let lastLive: Readonly<Record<string, number>> | undefined;
+
+  return (live: Readonly<Record<string, number>>) => {
+    if (live === lastLive) return result;
+    lastLive = live;
+    let changed = false;
+    let dragChanged = false;
+    for (const entry of liveEntries) {
+      const next = latestActivityMs(entry.baseline, live[entry.tab.id]);
+      if (entry.activityAt === next) continue;
+      dragChanged ||= (entry.activityAt === null) !== (next === null);
+      entry.activityAt = next;
+      changed = true;
+    }
+    if (!changed) return result;
+    const needsSort = ordered.some((entry, index) => index > 0 && compare(ordered[index - 1], entry) > 0);
+    if (needsSort) ordered.sort(compare);
+    if (needsSort || dragChanged) result = rows();
+    return result;
+  };
 }
 
 export function formatActivityAge(activityAt: number, now = Date.now()): string {

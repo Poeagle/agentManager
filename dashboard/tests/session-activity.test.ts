@@ -1,5 +1,8 @@
-import { describe, expect, it } from 'vitest';
-import { formatActivityAge, sessionActivityMs } from '../src/lib/session-activity-model';
+import { act, render, screen } from '@testing-library/react';
+import { createElement } from 'react';
+import { describe, expect, it, vi } from 'vitest';
+import { SessionTabBadges } from '../src/lib/session-activity';
+import { createSessionActivityOrder, formatActivityAge, sessionActivityMs } from '../src/lib/session-activity-model';
 import type { Session } from '../src/lib/api';
 import { useStreamStore } from '../src/lib/websocket';
 import {signalForSession,rollupSignal} from '../src/lib/session-signal-model';
@@ -60,6 +63,20 @@ describe('session activity time', () => {
     expect(formatActivityAge(now - 4 * 24 * 60 * 60_000, now)).toBe('4天');
   });
 
+  it('refreshes an idle tab’s relative age through the shared clock', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-10-01T10:00:00Z'));
+    const view = render(createElement(SessionTabBadges, { activityAt: Date.now() - 50_000 }));
+    try {
+      expect(screen.getByText('刚刚')).toBeInTheDocument();
+      act(() => vi.advanceTimersByTime(30_000));
+      expect(screen.getByText('1分')).toBeInTheDocument();
+    } finally {
+      view.unmount();
+      vi.useRealTimers();
+    }
+  });
+
   it('prefers newer live activity over the durable API timestamp', () => {
     const session = {
       id: 'session-1',
@@ -82,5 +99,18 @@ describe('session activity time', () => {
     useStreamStore.getState().setActivity('session-1', 2000);
     useStreamStore.getState().setActivity('session-1', 1000);
     expect(useStreamStore.getState().activityAt['session-1']).toBe(2000);
+  });
+
+  it('holds the same sidebar rows through activity bursts until the order changes', () => {
+    const first = { id: 'first', mode: 'terminal', last_activity_at: '2026-10-01T10:00:00Z' } as Session;
+    const second = { id: 'second', mode: 'terminal', last_activity_at: '2026-10-01T09:00:00Z' } as Session;
+    const order = createSessionActivityOrder([first, second], new Map([[first.id, first], [second.id, second]]));
+    const original = order({});
+    expect(order({ unrelated: 1 })).toBe(original);
+    const latest = Date.parse('2026-10-01T10:30:00Z');
+    for (let tick = 0; tick < 100; tick++) expect(order({ first: latest + tick })).toBe(original);
+    const reordered = order({ first: latest + 99, second: latest + 100 });
+    expect(reordered.map(row => row.tab.id)).toEqual(['second', 'first']);
+    expect(order({ first: latest + 99, second: latest + 101 })).toBe(reordered);
   });
 });

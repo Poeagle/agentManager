@@ -1,9 +1,10 @@
 import {agentSupports} from './agents';
 import {formatDisplayTimestamp,useDisplayClock} from './display-clock';
-import { useMemo } from 'react';
+import { memo, useMemo, useSyncExternalStore } from 'react';
 import type { Session } from './api';
 import { formatActivityAge, sessionActivityMs, timestampMs } from './session-activity-model';
 import { useStreamStore } from './websocket';
+import { sessionClockSnapshot, subscribeSessionClock } from './session-signal';
 
 function TabLabel({ label, activityAt, detail }: { label: string; activityAt: number | null; detail?: string }) {
   const timeZone=useDisplayClock();
@@ -19,8 +20,14 @@ export function SessionTabBadges({ account, activityAt }: {
   if (!account && activityAt == null) return null;
   return <span className="workspace-session-badges">
     {account && <span className="workspace-session-account" title={account} aria-hidden="true">{account}</span>}
-    {activityAt != null && <span className="workspace-session-age" aria-hidden="true">{formatActivityAge(activityAt)}</span>}
+    {activityAt != null && <SessionActivityAge activityAt={activityAt} />}
   </span>;
+}
+
+function SessionActivityAge({ activityAt }: { activityAt: number }) {
+  const age = () => formatActivityAge(activityAt, sessionClockSnapshot());
+  const label = useSyncExternalStore(subscribeSessionClock, age, age);
+  return <span className="workspace-session-age" aria-hidden="true">{label}</span>;
 }
 
 export type SessionScheduleAction = {
@@ -46,18 +53,20 @@ export function SessionScheduleButton({ label, enabled, multiple, busy, disabled
   >定时</button>;
 }
 
-export function SessionTabLabel({ session, label, detail, activityAt }: {
+export const SessionTabTitle = memo(function SessionTabTitle({ session, label, detail, showActivity }: {
   session: Session | undefined;
   label: string;
   detail?: string;
-  activityAt: number | null;
+  showActivity: boolean;
 }) {
+  const activityAt = useStreamStore(state => session ? sessionActivityMs(session, state.activityAt[session.id]) : null);
   const native = !!session&&agentSupports(session,'runtime') ? session.agent_runtime : undefined;
   const states = {ready:'新会话就绪，等待输入',running:'运行中',idle:'本轮已结束，等待输入',waiting_for_input:'等待用户输入',interrupted:'本轮已中断',failed:'执行失败',unknown:'状态未知'};
   const description = !!session&&agentSupports(session,'runtime')
     ? `${detail || 'Codex'}\nCodex 原生状态：${states[native?.state || 'unknown']}\n${native?.reason || '尚无原生活动记录'}` : detail;
-  return <TabLabel label={label} detail={description} activityAt={activityAt} />;
-}
+  return <><TabLabel label={label} detail={description} activityAt={activityAt} />
+    <SessionTabBadges account={session?.agent_account_label} activityAt={showActivity ? activityAt : null} /></>;
+});
 
 export function ProjectTabLabel({
   sessions,

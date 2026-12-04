@@ -13,7 +13,7 @@ let clockSnapshot = Date.now();
 let clockTimer: ReturnType<typeof setInterval> | null = null;
 const clockListeners = new Set<() => void>();
 
-function subscribeClock(listener: () => void): () => void {
+export function subscribeSessionClock(listener: () => void): () => void {
   clockListeners.add(listener);
   if (!clockTimer) {
     clockSnapshot = Date.now();
@@ -31,7 +31,7 @@ function subscribeClock(listener: () => void): () => void {
   };
 }
 
-function getClockSnapshot(): number {
+export function sessionClockSnapshot(): number {
   return clockSnapshot;
 }
 
@@ -71,7 +71,7 @@ export function ProjectRollupDot({
   size?: number;
 }) {
   const liveStates = useStreamStore((s) => s.liveStates);
-  const now = useSyncExternalStore(subscribeClock, getClockSnapshot, getClockSnapshot);
+  const now = useSyncExternalStore(subscribeSessionClock, sessionClockSnapshot, sessionClockSnapshot);
   const rollup = rollupSignal(
     sessions
       .filter((s) => {
