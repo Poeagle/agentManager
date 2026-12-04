@@ -1,19 +1,128 @@
 import { feedbackFilters, feedbackId, feedbackWriteFields } from './agent-feedback.js';
 import { isProjectKnowledge } from '../services/shared-knowledge.js';
 import type { FastifyInstance } from 'fastify';
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
-import type { CallToolResult, ToolAnnotations } from '@modelcontextprotocol/sdk/types.js';
+import { CallToolRequestSchema, ListToolsRequestSchema, type CallToolResult, type Tool, type ToolAnnotations } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import { platformCapabilityInvocation, type PlatformConversationScope } from '../services/platform-ai/capability-scope.js';
 import { agentDocsApiPath } from '../services/agent-docs-mcp.js';
 import { isValidSkillName, platformSkillSources } from '../services/platform-skills.js';
 import { MEMORY_BODY_GUIDANCE, SKILL_BODY_GUIDANCE } from '../shared/conversation-context.js';
 import { archiveOffset, archiveSearchConflict, archiveSearchFields, collaborationInputs, inputErrorFields, knowledgeChangeFields, knowledgePageSize,
-  knowledgeScope, knowledgeWriteFields, memoryDeferFields, memoryMergeSources, memoryId, platformInvocation, positiveRevision, scheduledTaskFields, scheduledWrite, searchTextOrEmpty, tabId } from './agent-docs-inputs.js';
+  knowledgeScope, knowledgeWriteFields, searchText, memoryDeferFields, memoryMergeSources, memoryId, platformInvocation, positiveRevision, scheduledTaskFields, scheduledWrite, searchTextOrEmpty, tabId } from './agent-docs-inputs.js';
 
-// Keep one flat object per tool for both MCP and channel function calling.
-// Action descriptions expose conditional fields; dispatch reuses route schemas.
+const contextTab = tabId.optional().describe('For actions requiring a source tab, use an active tab owned by this platform user. Find it with agents.list. Keep the same context when looking up receipts.');
+const channelContext = z.looseObject({ context_tab_id: contextTab });
+
+// Keep a flat input object per tool for both MCP and channel function calling.
+// The action contracts supply discovery hints and validate which fields are used.
+const listFields = {
+  query: searchTextOrEmpty.optional().describe('Optional name filter for list.'),
+  limit: knowledgePageSize.optional().describe('Page size for list. Defaults to 20.'),
+  offset: archiveOffset.optional().describe('Pass next_offset from the previous list page.'),
+};
+type ActionFields = { required: readonly string[]; optional: readonly string[] };
+
+function actionFields(required: readonly string[] = [], optional: readonly string[] = []): ActionFields {
+  return { required, optional };
+}
+
+const knowledgeSearch = actionFields([], ['query', 'scope', 'project_id', 'limit']);
+const knowledgeRead = ['scope', 'project_id', 'owner_id', 'revision', 'history'];
+const knowledgeWrite = ['request_id', 'item_id', 'reason'];
+const knowledgeBody = ['title', 'description', 'content'];
+const knowledgeWriteOptions = ['scope', 'message_id', 'keywords'];
+const knowledgeExisting = [...knowledgeWrite, 'base_revision'];
+const memoryAccess = ['scope', 'project_id'];
+const skillAccess = [...memoryAccess, 'source', 'skill_id', 'item_id'];
+
+const actionContracts = {
+  agents: {
+    whoami: actionFields(),
+    list: actionFields([], ['cursor', 'children', 'include_ended', 'include_latest', 'project_id', 'project_name']),
+    read: actionFields(['tab_id']),
+    execution_options: actionFields([], ['agent_id', 'include_quota']),
+    controls: actionFields(['tab_id']),
+    update_controls: actionFields(['tab_id', 'request_id', 'execution']),
+    environments: actionFields(['tab_id'], ['environment_id']),
+    switch_environment: actionFields(['tab_id', 'request_id', 'environment_id', 'expected_native_id'], ['model', 'effort', 'provider']),
+    create: actionFields(['request_id', 'name'], ['project_id', 'initial_message', 'execution', 'batch_id', 'retain_child_tab_ids']),
+    send: actionFields(['request_id', 'target_tab_ids', 'text'], ['intent', 'batch_id', 'after_current_turn', 'retain_child_tab_ids']),
+    reply: actionFields(['request_id', 'reply_to', 'text'], ['intent']),
+    channel_notices: actionFields(),
+    // Accept the legacy request ID, but use the two binding IDs to identify a continuation.
+    continue_channel_notice: actionFields(['message_id', 'route_id'], ['request_id']),
+    inbox: actionFields([], ['cursor']),
+    read_message: actionFields(['message_id']),
+    stop: actionFields(['tab_id', 'request_id', 'native_id', 'turn_id']),
+    close: actionFields(['tab_id', 'request_id'], ['reviewed_result_id']),
+    operation: actionFields(['request_id']),
+    open_batch: actionFields(['request_id'], ['timeout_seconds']),
+    read_batch: actionFields(['batch_id']),
+    seal_batch: actionFields(['batch_id', 'request_id']),
+  },
+  memory: {
+    search: knowledgeSearch,
+    read: actionFields(['item_id'], knowledgeRead),
+    add: actionFields([...knowledgeWrite, ...knowledgeBody], [...knowledgeWriteOptions, 'base_revision', 'startup']),
+    update: actionFields([...knowledgeExisting, ...knowledgeBody], [...knowledgeWriteOptions, 'startup']),
+    delete: actionFields(knowledgeExisting, ['scope', 'message_id']),
+    purge: actionFields([...knowledgeExisting, 'scope']),
+    restore: actionFields([...knowledgeExisting, 'revision'], ['scope', 'message_id']),
+    merge: actionFields([...knowledgeExisting, ...knowledgeBody, 'scope', 'merge_sources'], [...knowledgeWriteOptions, 'startup']),
+    defer: actionFields(['scope', 'threshold', 'request_id', 'reason']),
+    access: actionFields(['scope', 'item_id'], ['project_id']),
+    grant: actionFields(['scope', 'item_id', 'recipient_id'], ['project_id']),
+    revoke: actionFields(['scope', 'item_id', 'recipient_id'], ['project_id']),
+  },
+  skill: {
+    list: actionFields(),
+    search: knowledgeSearch,
+    read: actionFields([], [...knowledgeRead, 'source', 'skill_id', 'file', 'item_id']),
+    create: actionFields([...knowledgeWrite, ...knowledgeBody], [...knowledgeWriteOptions, 'base_revision']),
+    update: actionFields([...knowledgeExisting, ...knowledgeBody], knowledgeWriteOptions),
+    delete: actionFields(knowledgeExisting, ['scope', 'message_id']),
+    restore: actionFields([...knowledgeExisting, 'revision'], ['scope', 'message_id']),
+    access: actionFields([], skillAccess),
+    grant: actionFields(['recipient_id'], skillAccess),
+    revoke: actionFields(['recipient_id'], skillAccess),
+  },
+  history: {
+    search: actionFields([], ['query', 'regex', 'before', 'limit', 'from', 'to', 'from_entry', 'to_entry']),
+    read: actionFields(['message_id'], ['offset']),
+  },
+  feedback: {
+    record: actionFields(['request_id', 'entry'], ['base_revision']),
+    list: actionFields([], Object.keys(feedbackFilters)),
+    read: actionFields(['record_id'], ['scope']),
+  },
+  projects: {
+    list: actionFields([], Object.keys(listFields)),
+    read: actionFields(['project_id']),
+  },
+  scheduled_tasks: {
+    list: actionFields([], ['project_id', ...Object.keys(listFields)]),
+    read: actionFields(['task_id']),
+    runs: actionFields(['task_id']),
+    create: actionFields(['request_id', 'task']),
+    update: actionFields(['request_id', 'task_id', 'task']),
+    run: actionFields(['request_id', 'task_id']),
+    operation: actionFields(['request_id']),
+  },
+  platform_api: {
+    search: actionFields(['query_text'], ['method', 'limit']),
+    describe: actionFields(['endpoint_id']),
+    call: actionFields(['endpoint_id'], ['path_params', 'query', 'body', 'request_id']),
+    batch: actionFields(['calls']),
+  },
+} satisfies Record<string, Record<string, ActionFields>>;
+
+function actionSchema<K extends keyof typeof actionContracts>(tool: K, description: string) {
+  const actions = Object.keys(actionContracts[tool]) as Extract<keyof (typeof actionContracts)[K], string>[];
+  return z.enum(actions).describe(description);
+}
+
 const metadata = {
   query: searchTextOrEmpty.optional().describe('Keyword for search. Omit or use an empty string to list recent items.'),
   scope: knowledgeScope.optional().describe('project and platform are shared. Personal scopes include your items and items granted to you. Search defaults to all applicable scopes. Shared platform writes require settings write access.'),
@@ -34,8 +143,7 @@ const metadata = {
   content: knowledgeWriteFields.content.optional().describe('Full Markdown body for add, create or update.'),
 };
 const memory = z.strictObject({
-  action: z.enum(['search', 'read', 'add', 'update', 'delete', 'purge', 'restore', 'merge', 'defer', 'access', 'grant', 'revoke'])
-    .describe('search uses query or scope; read requires item_id. access lists eligible users and grants for your personal item; grant/revoke add recipient_id. Entry writes require item_id, request_id and reason. add, update and merge require title, description and content. Existing entries use current base_revision. delete archives; purge permanently deletes one memory only on an explicit user request. restore also requires revision. merge takes merge_sources. defer requires scope, threshold from the maintenance receipt, request_id and reason.'),
+  action: actionSchema('memory', 'delete archives. Use purge only on an explicit request to permanently delete a specific memory. Restore uses the archived revision. For defer take scope and threshold from the maintenance receipt. Access lists eligible recipients of your personal item.'),
   ...metadata,
   merge_sources: memoryMergeSources.optional().describe('For merge, provide the other current memory IDs and revisions from the same scope.'),
   threshold: memoryDeferFields.threshold.optional().describe('For defer, use the threshold returned in memory_maintenance.'),
@@ -45,8 +153,7 @@ const memory = z.strictObject({
   startup: knowledgeWriteFields.startup.optional().describe('Deprecated compatibility field. New conversations discover published memory titles automatically.'),
 });
 const skill = z.strictObject({
-  action: z.enum(['list', 'search', 'read', 'create', 'update', 'delete', 'restore', 'access', 'grant', 'revoke'])
-    .describe('list shows the tab catalog; search filters published Skills. read uses source and skill_id for catalog files, or item_id for a published entry. access lists eligible users and grants for your personal Skill; grant/revoke add recipient_id. Content writes require item_id, request_id and reason. create/update require title, description and content; update/delete/restore require current base_revision; restore also requires revision.'),
+  action: actionSchema('skill', 'list shows the tab catalog; search finds published Skills. read, access, grant and revoke identify a catalog Skill with source and skill_id or a published item with scope and item_id. Only read accepts file. Restore uses the archived revision.'),
   ...metadata,
   content: metadata.content.describe(`Full Markdown body for create or update. ${SKILL_BODY_GUIDANCE} Promote memory only if the task matters, has concrete repeatable steps, and gains more value from a Skill.`),
   source: z.enum(platformSkillSources).optional().describe('Use with read and skill_id for a file in the tab’s Skill catalog.'),
@@ -55,7 +162,7 @@ const skill = z.strictObject({
 });
 const { q: archiveQuery, ...archiveFields } = archiveSearchFields;
 const history = z.strictObject({
-  action: z.enum(['search', 'read']).describe('search returns previews. read requires message_id and returns the selected text in chunks.'),
+  action: actionSchema('history', 'search returns previews for the current conversation. read returns the selected message in chunks.'),
   ...archiveFields,
   query: archiveQuery.describe('Search only. Literal keyword. Omit or leave blank to browse recent entries.'),
   regex: archiveFields.regex.describe('Search only. Use instead of a literal query.'),
@@ -70,7 +177,7 @@ const history = z.strictObject({
 });
 
 const feedback = z.strictObject({
-  action: z.enum(['record', 'list', 'read']).describe('Record proactively; list and read only for a review explicitly requested by the user.'),
+  action: actionSchema('feedback', 'Record proactively; list and read only for a review explicitly requested by the user.'),
   request_id: feedbackWriteFields.request_id.optional(),
   base_revision: feedbackWriteFields.base_revision,
   entry: feedbackWriteFields.entry.optional().describe('Required for record. Describe an observed issue and evidence.'),
@@ -78,19 +185,13 @@ const feedback = z.strictObject({
   ...feedbackFilters,
 });
 
-const listFields = {
-  query: searchTextOrEmpty.optional().describe('Optional name filter for list.'),
-  limit: knowledgePageSize.optional().describe('Page size for list. Defaults to 20.'),
-  offset: archiveOffset.optional().describe('Pass next_offset from the previous list page.'),
-};
 const projects = z.strictObject({
-  action: z.enum(['list', 'read']).describe('list uses query, limit and offset. read requires project_id from list.'),
+  action: actionSchema('projects', 'list supports name filtering and pagination. Use its project ID for read.'),
   project_id: tabId.optional().describe('Required for read. Use the id returned by list.'),
   ...listFields,
 });
 const scheduledTasks = z.strictObject({
-  action: z.enum(['list', 'read', 'runs', 'create', 'update', 'run', 'operation'])
-    .describe('list filters schedules. read, runs, update and run require task_id. create and update require task. create, update, run and operation require request_id.'),
+  action: actionSchema('scheduled_tasks', 'list filters schedules. read returns full settings and runs returns recent run history. For create outside a source tab, specify the project and the existing target tab.'),
   task_id: tabId.optional().describe('Task id from list, required for read, runs, update and run.'),
   project_id: tabId.optional().describe('Project filter for list. Use task.project_id when creating or updating.'),
   ...listFields,
@@ -100,9 +201,7 @@ const scheduledTasks = z.strictObject({
 
 const { create, deleteTab, send, stopChildTurn, switchTabEnvironment, batchTimeout } = collaborationInputs;
 const agents = z.strictObject({
-  action: z.enum(['whoami', 'list', 'read', 'execution_options', 'controls', 'update_controls', 'environments', 'switch_environment', 'create',
-    'send', 'reply', 'channel_notices', 'continue_channel_notice', 'inbox', 'read_message', 'stop', 'close', 'operation', 'open_batch', 'read_batch', 'seal_batch'])
-    .describe('list finds tabs. read/controls/environments require tab_id. update_controls adds execution. switch_environment requires tab_id, environment_id and expected_native_id. send requires target_tab_ids and text; reply requires reply_to and text. create requires name. Writes use request_id; continue_channel_notice uses message_id and route_id. operation reads by request_id.'),
+  action: actionSchema('agents', 'list finds tabs. Controls use fields returned by controls. Switch with IDs from environments. Continue a delivered WeCom notice using both IDs returned by channel_notices.'),
   route_id: tabId.optional().describe('Delivered notice route_id from the current channel input. Use with continue_channel_notice and message_id.'),
   request_id: create.shape.request_id.optional().describe('Required for operation and writes except continue_channel_notice. Choose a unique ID per write; reuse it with the same arguments for a retry.'),
   cursor: z.string().optional().describe('Pass next_cursor from the last list or inbox page.'),
@@ -110,12 +209,12 @@ const agents = z.strictObject({
   include_ended: z.boolean().optional().describe('Include ended tabs in list.'),
   include_latest: z.boolean().optional().describe('For a project overview, list with bounded recent user, progress and final excerpts per tab.'),
   project_id: tabId.optional().describe('Project ID from projects.list. Filter list or choose the destination project for create.'),
-  project_name: z.string().trim().min(1).max(160).optional().describe('Exact project name for list, as an alternative to project_id.'),
+  project_name: searchText.optional().describe('Exact project name for list, as an alternative to project_id.'),
   tab_id: tabId.optional().describe('Target tab ID from list, or source_tab_id for this tab. Required for read, controls, update_controls, environments, switch_environment, stop and close.'),
   agent_id: create.shape.execution.unwrap().shape.agent_id.describe('Agent filter for execution_options.'),
   include_quota: z.boolean().optional().describe('Include available quota in execution_options.'),
-  execution: create.shape.execution.describe('Optional at creation. For update_controls, set model_id, reasoning_effort or service_tier.'),
-  environment_id: switchTabEnvironment.shape.environment_id.optional().describe('Target ID from environments. Match name or system_username and use a unique enabled result with can_control=true. Optional on environments to read target models.'),
+  execution: create.shape.execution.describe('Optional on create. update_controls requires at least one of model_id, reasoning_effort or service_tier and accepts only those fields.'),
+  environment_id: switchTabEnvironment.shape.environment_id.optional().describe('For switch_environment, use an enabled target ID with can_control=true from environments. To read target models with environments, supply that same ID.'),
   expected_native_id: switchTabEnvironment.shape.expected_native_id.optional().describe('Native ID returned by environments. Required for switch_environment.'),
   model: switchTabEnvironment.shape.model.describe('For switch_environment, omit to keep the current model and effort, or provide both model and effort from the target catalog.'),
   effort: switchTabEnvironment.shape.effort.describe('For switch_environment, provide only together with model to override the current model and effort.'),
@@ -159,10 +258,16 @@ function tabApi(app: FastifyInstance, authorization?: string, scope?: PlatformCo
     const send = () => app.inject({ method, url: path, query: Object.fromEntries(entries),
       ...(authorization && { headers: { authorization } }), ...(body && { payload: body }) });
     const response = await (scope ? platformCapabilityInvocation.run({ ...scope, method, path }, async () => await send()) : send());
-    if (response.statusCode >= 500) return toolResult({ status_code: response.statusCode,
-      error: method === 'GET' ? '平台读取未完成，请重试读取。' : path === agentDocsApiPath + '/feedback'
-        ? '记录结果待核对，请用原 request_id 和相同参数重试。' : body?.request_id
-        ? '平台写入结果待核对，请用原 request_id 查询回执。' : '平台写入结果待核对，请先检查目标状态。' }, true);
+    if (response.statusCode >= 500) {
+      const recovery = method === 'GET' || path === agentDocsApiPath + '/invoke' && /^GET\s/i.test(String(body?.endpoint_id).trim())
+        ? '读取未完成，请重试读取。'
+        : path === agentDocsApiPath + '/feedback' || path.startsWith(agentDocsApiPath + '/knowledge/') && path.endsWith('/revisions')
+        ? '请用原 request_id 和相同参数重试。'
+        : path === agentDocsApiPath + '/knowledge/access' ? '请用 access 核对当前授权名单。'
+        : path === agentDocsApiPath + '/channel-notices/continue' ? '请用 channel_notices 核对原消息和通知路由。'
+        : body?.request_id ? '请用原 request_id 查询操作回执。' : '请核对目标状态。';
+      return toolResult({ status_code: response.statusCode, error: '平台结果待核对。' + recovery }, true);
+    }
     const data = response.json<Fields>();
     return response.statusCode >= 400 ? toolResult({ ...data, status_code: response.statusCode }, true) : toolResult(data);
   };
@@ -218,6 +323,10 @@ function personalKnowledgeAction(call: TabApi, kind: 'memory' | 'skill', input: 
   const source = 'source' in input ? input.source : undefined;
   const scope = source ?? input.scope;
   const itemId = 'skill_id' in input && input.skill_id ? input.skill_id : input.item_id;
+  if (source && input.scope) return invalid('source 和 scope 只能提供一个', ['source', 'scope']);
+  if (source && input.item_id || 'skill_id' in input && input.skill_id && !source)
+    return invalid('使用 source 和 skill_id，或使用 scope 和 item_id', ['source', 'skill_id', 'item_id']);
+  if (input.project_id && scope !== 'private-project') return invalid('project_id 仅用于 private-project', ['project_id']);
   if (scope !== 'personal' && scope !== 'private-platform' && scope !== 'private-project') {
     return invalid('按人授权需要个人条目的 scope 或 Skill source', ['scope', ...(kind === 'skill' ? ['source'] : [])]);
   }
@@ -232,10 +341,11 @@ function personalKnowledgeAction(call: TabApi, kind: 'memory' | 'skill', input: 
 function skillAction(call: TabApi, input: z.infer<typeof skill>) {
   if (input.action === 'access' || input.action === 'grant' || input.action === 'revoke') return knowledgeAction(call, 'skill', input);
   if (input.action === 'list') {
-    if (input.owner_id) return invalid('owner_id 仅用于读取获授权的条目', ['owner_id']);
-    return input.project_id ? invalid('查询指定项目的共享 Skill 请使用 search', ['project_id']) : call('GET', '/api/skills/tab');
+    return call('GET', '/api/skills/tab');
   }
   if (input.action === 'read' && input.source) {
+    const unused = supplied(input, ['scope', 'item_id', 'revision', 'history']);
+    if (unused.length) return invalid('Skill 文件读取使用 source 和 skill_id', unused);
     if (!input.skill_id) return invalid('从 Skill 清单读取需要 skill_id', ['skill_id']);
     return call('GET', `/api/skills/tab/${input.source}/${encodeURIComponent(input.skill_id)}`, {
       file: input.file, project_id: input.project_id, owner_id: input.owner_id,
@@ -248,17 +358,12 @@ function skillAction(call: TabApi, input: z.infer<typeof skill>) {
 function historyAction(call: TabApi, input: z.infer<typeof history>) {
   const { action, query, message_id, offset, regex, before, limit, from, to, from_entry, to_entry } = input;
   const path = `${agentDocsApiPath}/memory`;
-  const filters = {query, regex, before, limit, from, to, from_entry, to_entry};
   if (action === 'search') {
-    if (message_id || offset !== undefined) return invalid('message_id 和 offset 用于 read',
-      [...(message_id ? ['message_id'] : []), ...(offset !== undefined ? ['offset'] : [])]);
     const search = {q: query, regex, before, limit, from, to, from_entry, to_entry};
     const conflict = archiveSearchConflict(search);
     return conflict ? invalid(conflict.error, conflict.fields) : call('GET', path, search);
   }
   if (!message_id) return invalid('需要 message_id', ['message_id']);
-  const unused = Object.entries(filters).flatMap(([key, value]) => value === undefined ? [] : [key]);
-  if (unused.length) return invalid('历史读取只接受 message_id 和 offset，查询条件用于 search', unused);
   return call('GET', `${path}/${message_id}`, { offset });
 }
 
@@ -273,7 +378,9 @@ function agentsAction(call: TabApi, input: z.infer<typeof agents>) {
   const tabRequired = () => invalid('需要 tab_id', ['tab_id']);
   switch (action) {
     case 'whoami': return read('/capabilities');
-    case 'list': return read('/tabs', { cursor, children: input.children, include_ended: input.include_ended, include_latest: input.include_latest,
+    case 'list':
+      if (input.project_id && input.project_name) return invalid('project_id 和 project_name 只能提供一个', ['project_id','project_name']);
+      return read('/tabs', { cursor, children: input.children, include_ended: input.include_ended, include_latest: input.include_latest,
       project_id: input.project_id, project_name: input.project_name });
     case 'read': return tab_id ? read(`/tabs/${tab_id}`) : tabRequired();
     case 'execution_options': return read('/execution-options', { agent_id: input.agent_id, include_quota: input.include_quota });
@@ -308,29 +415,48 @@ function agentsAction(call: TabApi, input: z.infer<typeof agents>) {
   }
 }
 
-const batchToolNames = ['agents','projects','scheduled_tasks','platform_api','memory','skill','history'] as const;
 const platformBatch = z.strictObject({
   calls: z.array(z.strictObject({
-    tool: z.enum(batchToolNames),
+    tool: z.string().min(1).max(100).describe(`Existing tool name: ${Object.keys(actionContracts).join(', ')}.`),
     arguments: z.record(z.string(), z.unknown()),
     sequence: tabId.optional().describe('Use the same sequence for calls that must run in input order.'),
   })).min(1).max(32),
 });
 const platform = platformInvocation.partial().extend({
-  action: z.enum(['search', 'describe', 'call', 'batch'])
-    .describe('search requires query_text. describe and call require endpoint_id; call uses path_params, query and body, plus request_id for writes. batch requires calls.'),
+  action: actionSchema('platform_api', 'Search by task. describe returns the endpoint contract. call requires request_id for writes; GET accepts path_params and query. batch accepts existing tool calls.'),
   calls: platformBatch.shape.calls.optional().describe('Batch only: up to 32 existing tool calls. Independent targets run concurrently; preserve a request_id per write.'),
   query_text: z.string().trim().min(1).max(160).optional().describe('Task words for search. The query object is for call.'),
   method: z.enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'WS']).optional(),
   limit: z.number().int().min(1).max(10).optional(),
 });
 
+function supplied(input: Fields, keys: readonly string[]) {
+  return keys.filter(key => input[key] !== undefined);
+}
+
+function validateAction(contract: Record<string, ActionFields>, input: Fields) {
+  const { action, ...args } = input;
+  const { required, optional } = contract[String(action)];
+  const missing = required.filter(field => args[field] === undefined);
+  const unused = supplied(args, Object.keys(args)).filter(field => !required.includes(field) && !optional.includes(field));
+  if (missing.length || unused.length) {
+    const details = [missing.length && `缺少必填字段 ${missing.join(', ')}`, unused.length && `该动作不接受 ${unused.join(', ')}`].filter(Boolean);
+    return invalid(details.join('。'), [...missing, ...unused]);
+  }
+}
+
+function invokeCapability(tool: AgentCapability, raw: unknown) {
+  const parsed = tool.inputSchema.safeParse(raw);
+  return parsed.success ? tool.invoke(parsed.data) : invalidSchema('平台工具参数无效', parsed.error);
+}
+
 function agentCapabilityRegistry(call: TabApi) {
   const tools = new Map<string, AgentCapability>();
-  const register = <Schema extends z.ZodObject>(name: string, config: {
+  const register = <Schema extends z.ZodObject>(name: keyof typeof actionContracts, config: {
     description: string; inputSchema: Schema; annotations: ToolAnnotations;
   }, invoke: (input: z.output<Schema>) => Promise<CallToolResult> | CallToolResult) => {
-    tools.set(name, { ...config, invoke: input => invoke(input as z.output<Schema>) });
+    const contract: Record<string, ActionFields> = actionContracts[name];
+    tools.set(name, { ...config, contract, invoke: input => validateAction(contract, input as Fields) ?? invoke(input as z.output<Schema>) });
   };
   register('agents', {
     description: 'Manage authorized OctoAlly tabs, including messages, controls, Codex accounts and child tasks. Find tab IDs with list. Set include_latest=true for a project overview in one call. Use state for execution and session_status for lifecycle. After an uncertain write, use operation with the original request_id.',
@@ -354,22 +480,8 @@ function agentCapabilityRegistry(call: TabApi) {
   }, input => {
     const path = `${agentDocsApiPath}/feedback`;
     const { action, request_id, base_revision, entry, record_id, scope, ...filters } = input;
-    const providedFilters = Object.keys(filters);
-    if (action === 'record') {
-      if (!request_id || !entry) return invalid('记录失败经验需要 request_id 和 entry', ['request_id', 'entry']);
-      if (record_id || scope || providedFilters.length) return invalid('读取和列表参数不能用于记录', [
-        ...(record_id ? ['record_id'] : []), ...(scope ? ['scope'] : []), ...providedFilters,
-      ]);
-      return call('POST', path, undefined, { request_id, base_revision, entry });
-    }
-    const writeFields = Object.keys(input).filter(key => ['request_id', 'base_revision', 'entry'].includes(key));
-    if (writeFields.length) return invalid('写入参数不能用于读取和列表', writeFields);
-    if (action === 'list') {
-      if (record_id) return invalid('record_id 用于读取一份记录', ['record_id']);
-      return call('GET', path, { ...filters, scope });
-    }
-    if (!record_id) return invalid('读取失败经验需要 record_id', ['record_id']);
-    if (providedFilters.length) return invalid('筛选条件用于列表', providedFilters);
+    if (action === 'record') return call('POST', path, undefined, { request_id, base_revision, entry });
+    if (action === 'list') return call('GET', path, { ...filters, scope });
     return call('GET', path + '/' + record_id, { scope });
   });
   register('platform_api', {
@@ -379,15 +491,7 @@ function agentCapabilityRegistry(call: TabApi) {
   }, input => {
     const root = agentDocsApiPath;
     if (input.action === 'batch') return input.calls ? runToolBatch(tools, {calls:input.calls}) : invalid('批量调用需要 calls', ['calls']);
-    if (input.calls) return invalid('calls 用于 batch', ['calls']);
-    if (input.action === 'search' && !input.query_text) return invalid('搜索需要 query_text', ['query_text']);
-    if (input.action !== 'call') {
-      const unused = Object.entries({query:input.query,path_params:input.path_params,body:input.body})
-        .flatMap(([key,value]) => value === undefined ? [] : [key]);
-      if (unused.length) return invalid('query、path_params 和 body 用于 call。搜索请使用 query_text', unused);
-    }
     if (input.action === 'search') return call('GET', root + '/apis', { q: input.query_text, method: input.method, limit: input.limit });
-    if (!input.endpoint_id) return invalid('需要 endpoint_id', ['endpoint_id']);
     if (input.action === 'describe') return call('GET', root + '/apis', { endpoint_id: input.endpoint_id });
     const { endpoint_id, request_id, path_params, query, body } = input;
     return call('POST', root + '/invoke', undefined, { endpoint_id, request_id, path_params, query, body });
@@ -417,7 +521,6 @@ function agentCapabilityRegistry(call: TabApi) {
     if (action === 'read' || action === 'runs') {
       return task_id ? call('GET', `${root}/${task_id}${action === 'runs' ? '/runs' : ''}`) : invalid('需要 task_id', ['task_id']);
     }
-    if (project_id) return invalid('写入时请使用 task.project_id', ['project_id']);
     const parsed = scheduledWrite.safeParse({ action, request_id, ...(task_id && {task_id}), ...(task && {task}) });
     return parsed.success ? call('POST', root, undefined, parsed.data) : invalidSchema('定时任务操作参数无效', parsed.error);
   });
@@ -428,6 +531,7 @@ interface AgentCapability {
   description: string;
   inputSchema: z.ZodObject;
   annotations: ToolAnnotations;
+  contract: Record<string, ActionFields>;
   invoke: (input: unknown) => CallToolResult | Promise<CallToolResult>;
 }
 
@@ -478,24 +582,26 @@ async function runBatchCalls(tools: Map<string, AgentCapability>, input: z.infer
   const fullBytes = Math.floor(10500 / count);
   const calls = input.calls.map((call, index) => {
     const {tool, arguments: args} = call;
-    const capability = tools.get(tool)!;
+    const capability = tools.get(tool);
     const targets = batchTargets(call);
     const execute = async () => {
       const requestId = tabId.safeParse(args.request_id).data;
       const targetTab = tabId.safeParse(args.tab_id).data;
       const receipt = {index, ...(requestId && {request_id:requestId}), ...(targetTab && {tab_id:targetTab})};
+      if (!capability) return {...receipt,status:'rejected',result:invalid('未知的平台工具', ['tool']).structuredContent};
       if (tool === 'platform_api' && args.action === 'batch') return {...receipt,status:'rejected',error:'批量调用不能嵌套'};
-      const parsed = capability.inputSchema.safeParse(args);
-      if (!parsed.success) return {...receipt,status:'rejected',error:'调用参数无效',result:invalidSchema('调用参数无效', parsed.error).structuredContent};
       try {
-        const response = await capability.invoke(parsed.data);
+        const response = await invokeCapability(capability, args);
         const result = response.structuredContent ?? {};
         const status = response.isError ? Number(result.status_code) >= 500 ? 'unknown' : 'rejected' : 'returned';
         if (Buffer.byteLength(JSON.stringify(result)) <= fullBytes) return {...receipt,status,result};
         const details = result.result && typeof result.result === 'object' ? result.result as Fields : result;
         const reason = details.reason ?? details.error ?? result.error;
         return {...receipt,status, truncated:true, result:{
-          ...(result.state === 'pending' || result.state === 'settled' ? {state:result.state} : {}),
+          ...(['pending', 'settled', 'not_started'].includes(String(result.state)) ? {state:result.state} : {}),
+          ...(typeof result.code === 'string' && {code:result.code.slice(0,80)}),
+          ...(typeof details.launch_status === 'string' && {launch_status:details.launch_status}),
+          ...(typeof details.initial_message_status === 'string' && {initial_message_status:details.initial_message_status}),
           ...(typeof details.status === 'string' && {status:details.status.slice(0,40)}),
           ...(typeof reason === 'string' && {reason:reason.slice(0,80)}),
           ...(Array.isArray(result.fields) && {fields:result.fields.slice(0,4)}),
@@ -503,7 +609,7 @@ async function runBatchCalls(tools: Map<string, AgentCapability>, input: z.infer
           ...(typeof details.environment_id === 'string' && {environment_id:details.environment_id}),
         }};
       } catch {
-        return {...receipt,status:'unknown',error:requestId?'操作结果待核对，请用原 request_id 查询回执':'操作结果待核对，请检查目标状态'};
+        return {...receipt,status:'unknown',error:requestId?'操作结果待核对，请沿用原 request_id，按该动作的恢复方式核对':'操作结果待核对，请检查目标状态'};
       }
     };
     const promise = Promise.all(targets.map(key => tails.get(key))).then(() => withBatchSlot(execute));
@@ -515,25 +621,34 @@ async function runBatchCalls(tools: Map<string, AgentCapability>, input: z.infer
 
 const channelDefinitions = agentCapabilityRegistry(async () => invalid('需要会话身份'));
 
-export function platformAgentCapabilities() {
-  return Array.from(channelDefinitions, ([name, tool]) => {
-    const schema = tool.inputSchema.extend({
-      context_tab_id: tabId.optional().describe('For collaboration actions that require a source tab, select an active tab owned by this platform user. Use agents.list first.'),
-    });
-    const { $schema: _schema, ...parameters } = z.toJSONSchema(schema, { io: 'input', target: 'draft-7', unrepresentable: 'any' });
-    return { type: 'function' as const, function: { name, description: tool.description, parameters } };
+function toolInputSchema(tool: AgentCapability, channel = false): Tool['inputSchema'] {
+  const schema = channel ? tool.inputSchema.extend({ context_tab_id: contextTab }) : tool.inputSchema;
+  const { $schema: _schema, ...parameters } = z.toJSONSchema(schema, {
+    io: 'input', target: 'draft-7', unrepresentable: 'any',
+    // The schedule schema reuses condition nodes across four nesting levels.
+    reused: tool.inputSchema === scheduledTasks ? 'ref' : 'inline',
   });
+  const properties = parameters.properties as Record<string, { description?: string }>;
+  const requiredByAction = Object.entries(tool.contract).filter(([, fields]) => fields.required.length)
+    .map(([action, fields]) => `${action}: ${fields.required.join(', ')}`).join('; ');
+  properties.action.description += ` Required fields by action: ${requiredByAction}.`;
+  return { ...parameters, type: 'object', properties };
+}
+
+export function platformAgentCapabilities() {
+  return Array.from(channelDefinitions, ([name, tool]) => ({
+    type: 'function' as const,
+    function: { name, description: tool.description, parameters: toolInputSchema(tool, true) },
+  }));
 }
 
 export async function invokePlatformAgentCapability(app: FastifyInstance, scope: PlatformConversationScope, name: string, raw: unknown) {
-  const definition = channelDefinitions.get(name);
-  if (!definition) return undefined;
-  const parsed = definition.inputSchema.extend({ context_tab_id: tabId.optional() }).safeParse(raw);
-  if (!parsed.success) return { ...invalidSchema('平台工具参数无效', parsed.error).structuredContent,
-    issues: parsed.error.issues.map(({path,message}) => ({path,message})) };
-  const { context_tab_id, ...input } = parsed.data;
-  const registry = agentCapabilityRegistry(tabApi(app, undefined, { ...scope, contextTabId: tabId.optional().parse(context_tab_id) }));
-  const result = await registry.get(name)!.invoke(input);
+  if (!channelDefinitions.has(name)) return undefined;
+  const context = channelContext.safeParse(raw);
+  if (!context.success) return invalidSchema('平台工具参数无效', context.error).structuredContent;
+  const { context_tab_id, ...input } = context.data;
+  const registry = agentCapabilityRegistry(tabApi(app, undefined, { ...scope, contextTabId: context_tab_id }));
+  const result = await invokeCapability(registry.get(name)!, input);
   return result.structuredContent;
 }
 
@@ -551,10 +666,17 @@ export function registerAgentDocsMcp(app: FastifyInstance) {
     }
     if (req.method !== 'POST') return reply.code(405).header('Allow', 'POST').send();
 
-    const server = new McpServer({ name: 'AgentManager', version: '1.6.0' });
+    const server = new Server({ name: 'AgentManager', version: '1.7.0' }, { capabilities: { tools: {} } });
     const tools = agentCapabilityRegistry(tabApi(app, req.headers.authorization!));
-    for (const [name, { invoke, ...definition }] of tools)
-      server.registerTool(name, definition, input => invoke(input));
+    server.setRequestHandler(ListToolsRequestSchema, () => ({
+      tools: Array.from(tools, ([name, tool]) => ({
+        name, description: tool.description, annotations: tool.annotations, inputSchema: toolInputSchema(tool),
+      })),
+    }));
+    server.setRequestHandler(CallToolRequestSchema, ({ params: { name, arguments: args } }) => {
+      const tool = tools.get(name);
+      return tool ? invokeCapability(tool, args ?? {}) : invalid('未知的平台工具', ['name']);
+    });
 
     const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     try {

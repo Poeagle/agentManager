@@ -81,7 +81,11 @@ export async function restoreActiveTerminalTransports():Promise<void> {
  const rows=getDb().prepare("SELECT DISTINCT COALESCE(agent_environment_id,'native') AS id FROM sessions WHERE cli_type='codex' AND agent_session_host IS NOT 'managed' AND status IN ('running','detached') LIMIT 100").all() as {id:string}[];
  const {ensureCodexTerminalBridge}=await import('./terminal-bridge.js');
  for(const {id} of rows){
-  try{const environment=getCodexEnvironment(id);if(!environment.enabled)continue;const engine=await engineForEnvironment(id);await ensureCodexTerminalBridge(engine.socket);}catch{/* Later access can retry without blocking platform startup. */}
+  try {
+   if (!getCodexEnvironment(id).enabled) continue;
+   const engine = await engineForEnvironment(id);
+   if (engine.socket) await ensureCodexTerminalBridge(engine.socket);
+  } catch { /* Later access can retry without blocking platform startup. */ }
  }
 }
 export async function engineForEnvironment(id:string,options:{history?:boolean}={}):Promise<CodexEngine> {

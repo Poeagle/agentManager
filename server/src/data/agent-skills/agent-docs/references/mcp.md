@@ -9,7 +9,7 @@
 | `agents` | `{"action":"list","project_name":"dolphindb_manager","include_latest":true}` 查项目进展。 | 用返回的 `tab_id` 调指定动作。`state` 是当前执行状态，`session_status` 是已保存的生命周期。 |
 | `memory` | `{"action":"search","scope":"project"}` 查项目记忆。 | `read` 传结果的 `scope`，以及 `id`（作为 `item_id`）。 |
 | `skill` | `{"action":"list"}` 查可用 Skill。 | `read` 传结果中的 `source` 和 `id`（作为 `skill_id`），以及 `file:"SKILL.md"`。 |
-| `platform_api` | 已知接口可直接调用，如 `{"action":"call","endpoint_id":"GET /api/settings"}`。未知接口用 `search`，传 `query_text`。 | `describe` 传选中的 `endpoint_id`。按 `transport` 调用；`query` 是 `call` 的 HTTP 查询参数。 |
+| `platform_api` | 已知允许通用调用的接口可直接调用。读取只传路径和查询参数，如 `{"action":"call","endpoint_id":"GET /api/settings"}`。未知接口用 `search`，传 `query_text`。 | `describe` 传选中的 `endpoint_id`。按 `transport` 调用；`query` 是 `call` 的 HTTP 查询参数。 |
 | `feedback` | `{"action":"record","request_id":"issue-1","entry":{...}}` 主动记录执行中的失败经验。 | 用户明确要求整理时，按范围 `list` 并以返回的 `id` 作 `record_id` 调用 `read`。[记录与整理](agent-feedback.md) |
 | `history` | `{"action":"search","limit":5}` 查当前标签页最近归档。 | `read` 传返回的 `id`（作为 `message_id`）。 |
 | `projects` | `{"action":"list","query":"OctoAlly"}` 按名称查项目。 | `read` 传结果的 `id` 作为 `project_id`。用 `next_offset` 翻页。 |
@@ -17,7 +17,19 @@
 
 查项目、记忆、归档和定时任务的概览时可省略 `query`。`platform_api.search` 需要 `query_text`。收到空列表表示查询完成且当前范围无匹配。参数错误、权限错误和连接故障均有单独的返回。
 
-写操作通常需要 `request_id`，使用 1 至 100 个字母、数字、下划线或连字符。参数校验失败看 `fields`。同一操作结果未知时先用 `agents.operation` 查询原 ID，再核对目标状态；复用原 ID 时参数也须一致。企微通知续接以原消息和通知路由识别。
+工具按 `action` 校验当前动作使用的字段。缺失、类型错误或传入其他动作的字段时，按 `fields` 修正。嵌套字段用点号表示，例如 `execution.model_id`。
+
+## 回执与恢复
+
+需要 `request_id` 时，使用 1 至 100 个字母、数字、下划线或连字符。重试同一请求时沿用原 ID 和参数。
+
+| 结果待核对的动作 | 如何恢复 |
+|---|---|
+| 标签页写入、定时任务或 `platform_api.call` 写入 | 查 `agents.operation` 或 `scheduled_tasks.operation`，传原 `request_id`。渠道调用沿用同一个 `context_tab_id`。核对业务状态后再决定下一步。 |
+| 记忆、Skill 内容写入或失败经验记录 | 用原 `request_id` 和相同参数重试，取得各自的写入回执。 |
+| `memory` 或 `skill` 授权变更 | 用 `access` 查看当前授权名单。 |
+| 企微通知续接 | 用 `agents.channel_notices` 核对原消息与路由 ID。 |
+| 批量请求 | 逐项按对应动作核对回执或目标状态。 |
 
 ## agents
 
@@ -49,7 +61,7 @@
 
 共享记忆用于可以复用的事实、约定和长期纠正。保存前先搜索现有条目。
 
-- `search` 可传 `query`、`scope` 和 `limit`。遇到相关的启动记忆标题时，用它作为 `query` 并指定对应作用域。省略范围时先返回当前项目，再返回平台条目，合计默认最多 5 条。结果包含累计 `agent_read_count`。
+- `search` 可传 `query`、`scope` 和 `limit`。遇到相关的启动记忆标题时，用它作为 `query` 并指定对应作用域。省略范围时搜索所有当前可访问的作用域，合计默认最多 5 条。结果包含累计 `agent_read_count`。
 - 用 `projects.list` 返回的 `project_id` 搜索或读取另一个有权访问的项目。写入使用当前标签页的项目或平台作用域。
 - `read` 传 `item_id` 和相应的 `scope`，成功取得正文会增加读取次数。具备写权限时可用 `history: true` 读取当前元数据，包括已归档条目。
 - `add` 和 `update` 写入 `title`、`description` 和完整的 `content`。标题说明适用情形，正文只留结论和必要条件。更新时改原条目并删去重复和过时内容。可带 `keywords` 和 `message_id`。[写法与示例](knowledge.md#提炼并直接保存)
@@ -99,7 +111,7 @@ Super Agent 缺少领域数据时直接委派给目标项目。用 `agents.send`
 
 调用 `platform_api` 的 `action:"batch"`。每个 `calls` 元素包含工具名 `tool`、该工具参数 `arguments` 和可选的 `sequence`。一次最多 32 项，最多并行 8 项。相同标签页、定时任务或 `sequence` 的操作按输入顺序执行。如果后一步需要前一步返回的 ID 或状态，等结果后再提交下一批。渠道批量调用需要源标签页时，在批量请求外层指定一个 `context_tab_id`。
 
-每项结果保留 `index` 和可用的 `request_id`。`status:"returned"` 表示接口返回，写入结果查看 `result.result.status`；`rejected` 表示该调用被拒绝；`unknown` 表示需要核对。`truncated:true` 表示载荷已缩略，读取操作可单独再查，写入用原 ID 查完整回执。
+允许使用所列的任一工具。拼错工具名或提交嵌套批量时，该项返回 `rejected`，其他项继续执行。每项结果保留 `index` 和可用的 `request_id`。`status:"returned"` 表示接口返回，写入结果查看 `result.result.status`；`rejected` 表示该调用被拒绝；`unknown` 表示需要核对。`truncated:true` 表示载荷已缩略，读取操作可单独再查，写入按上表核对。若返回 `result.state:"not_started"` 和 `result.code:"child_cleanup_required"`，该次派工尚未提交。单独调用以读取完整的候选列表。
 
 批量换号先并行读取各页环境，筛选 `current` 与目标不同且 `can_switch` 的项，将每页返回的 `native_id` 填进下面的请求。示例保留原模型与推理强度。
 

@@ -32,7 +32,7 @@ description: Use AgentManager tools for tabs, Codex accounts, collaboration, his
 
 ## 参数与回执
 
-写入使用独立的 `request_id`。同一写入结果待核对时，先用原 ID 查询回执。重试同一写入沿用原 ID 和参数。校验出错时按 `fields` 修正。企微通知续接使用消息 ID 和通知路由 ID 识别。
+每个动作只传该动作使用的字段。校验出错时按 `fields` 修正。需要 `request_id` 的写入使用独立 ID，同一请求的重试沿用原 ID 和参数。结果未知时按动作选回执或核对方式。[回执与恢复](references/mcp.md#回执与恢复)
 
 消息渠道以绑定用户身份调用。需要活动源标签页的动作传该用户拥有的 `context_tab_id`。核对身份、归属或权限时用 `agents.whoami`，备用命令为 `capabilities`。[MCP 与渠道身份](references/mcp.md)
 

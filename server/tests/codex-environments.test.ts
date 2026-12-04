@@ -125,8 +125,9 @@ describe('Codex account environments and platform ACLs',()=>{
   getDb().prepare('UPDATE agent_environments SET enabled=0 WHERE id=?').run(disabled.id);
   const add=getDb().prepare("INSERT INTO sessions(id,task,status,cli_type,agent_environment_id) VALUES(?,?,?,'codex',?)");
   add.run('active','fixture','running',active.id);add.run('detached','fixture','detached',active.id);add.run('disabled','fixture','running',disabled.id);add.run('closed','fixture','stopped',closed.id);
+  add.run('native-unconfigured','fixture','running',null);
   vi.mocked(transport.ensureAccountTransport).mockClear();vi.mocked(bridge.ensureCodexTerminalBridge).mockClear();await restoreActiveTerminalTransports();
-  expect(transport.ensureAccountTransport).toHaveBeenCalledOnce();expect(transport.ensureAccountTransport).toHaveBeenCalledWith(active.id,expect.objectContaining({username:'ymchen'}));expect(bridge.ensureCodexTerminalBridge).toHaveBeenCalledWith('/fixture/'+active.id+'.sock');
+  expect(transport.ensureAccountTransport).toHaveBeenCalledOnce();expect(transport.ensureAccountTransport).toHaveBeenCalledWith(active.id,expect.objectContaining({username:'ymchen'}));expect(bridge.ensureCodexTerminalBridge).toHaveBeenCalledExactlyOnceWith('/fixture/'+active.id+'.sock');
  });
  it('returns empty status caches without contacting Codex even on repeated or forced HTTP reads',async()=>{
   const e=await create(),read=vi.spyOn(stream,'withCodexConnection');

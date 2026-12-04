@@ -53,7 +53,7 @@ python3 scripts/platform_api.py read-knowledge project memory "$item_id" --proje
 
 1. 用 `memory.search` 搜当前条目的主题和相近关键词，限定回执里的作用域。只读取相关条目。个人作用域跳过带其他人 `owner_id` 的结果。
 2. 只有同主题、同用途的记忆才合并。保留适用条件、已验证依据和会影响判断的例外。发现冲突时先核实。个人记忆可用 `memory.access` 核对授权对象，授权不同则分别保留。
-3. 用 `memory.merge` 传保留条目的 `item_id`、当前 `base_revision`、完整的 `title`、`description`、`content`、`reason` 和新 `request_id`。在 `merge_sources` 列出其余 1 到 7 条的 `item_id` 与当前 `revision`。平台一次提交正文并归档来源，归档后可恢复来源条目。合并后仍处于阈值时，在同一次整理中继续检查剩余候选。
+3. 用 `memory.merge` 传本次整理的 `scope`、保留条目的 `item_id`、当前 `base_revision`、完整的 `title`、`description`、`content`、`reason` 和新 `request_id`。在 `merge_sources` 列出其余 1 到 7 条的 `item_id` 与当前 `revision`。平台一次提交正文并归档来源，归档后可恢复来源条目。合并后仍处于阈值时，在同一次整理中继续检查剩余候选。
 4. 如果检查后确实没有可安全精简的组合，用 `memory.defer`，附回执的 `scope`、`threshold`、新 `request_id`，在 `reason` 简述检查过的主题以及保留原因。平台把新阈值设为当前有效记忆数加 10。无需为达到条数而合并。
 5. 原结果未知时，用相同 `request_id` 和参数重试。409 表示条目、授权或阈值已变化，先核对，再决定是否需要继续。
 

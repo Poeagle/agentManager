@@ -484,6 +484,26 @@ def copy_transport_response(response, output, lines):
         output.write(chunk)
 
 
+def report_unconfirmed(command, body):
+    if command in ("call-transport", "call-socket"):
+        message = "传输结果待确认。请按接口说明核对目标状态。"
+    elif body is None:
+        message = "平台 API 暂时无法连接，查询未完成。"
+    elif command in ("record-feedback", "write-knowledge"):
+        message = "提交结果待确认。请用原 request_id 和相同参数重试。"
+    elif command == "set-knowledge-access":
+        message = "授权结果待确认。请用 list-knowledge-access 查看当前名单。"
+    elif command == "continue-channel-notice":
+        message = "续接结果待确认。请用 channel-notices 核对原消息和通知路由。"
+    elif command == "call-batch":
+        message = "批量结果待确认。请逐项核对原请求的回执或目标状态。"
+    elif command == "call-api" and re.match(r"^GET\s", json.loads(body)["endpoint_id"].lstrip(), re.IGNORECASE):
+        message = "平台读取未完成，请重试读取。"
+    else:
+        message = "提交结果待确认。请用 operation 和原 request_id 查询回执。"
+    print(message, file=sys.stderr)
+
+
 def main():
     args = parse_args()
     body = None
@@ -510,13 +530,10 @@ def main():
         finally:
             error.close()
         print(f"协作 API 返回 HTTP {error.code}", file=sys.stderr)
+        if error.code >= 500:
+            report_unconfirmed(args.command, body)
     except (URLError, OSError, TimeoutError, subprocess.TimeoutExpired):
-        if body is None:
-            print("平台 API 暂时无法连接，查询未完成。", file=sys.stderr)
-        elif args.command == "set-knowledge-access":
-            print("授权结果待确认。请用 list-knowledge-access 查看当前名单。", file=sys.stderr)
-        else:
-            print("协作 API 连接未确认。提交操作请用原 request_id 查询状态。", file=sys.stderr)
+        report_unconfirmed(args.command, body)
     except ValueError as error:
         print(str(error), file=sys.stderr)
     return 1

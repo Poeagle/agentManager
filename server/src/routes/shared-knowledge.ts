@@ -17,7 +17,7 @@ import { recordKnowledgeRead, withKnowledgeReadCounts } from '../services/knowle
 import { sendSkillPackageResult } from './skills.js';
 
 import { knowledgeChangeFields, knowledgeKind as kind, knowledgePageSize, knowledgeScope, knowledgeWriteFields, memoryDeferFields, memoryMergeSources,
-  positiveDecimal, positiveRevision as revision, searchText, searchTextOrEmpty, tabId as safeId } from './agent-docs-inputs.js';
+  inputErrorFields, positiveDecimal, positiveRevision as revision, searchText, searchTextOrEmpty, tabId as safeId } from './agent-docs-inputs.js';
 
 const draftId = z.string().regex(/^[a-f0-9]{32}$/);
 const selector = { scope: knowledgeScope.default('project'), project_id: safeId.optional() };
@@ -54,23 +54,22 @@ const promotion = z.object({
   change: z.object({ ...changeBase, operation: z.literal('write'), ...writeFields }).strict(),
 }).strict();
 const accessQuery = z.strictObject({ scope: z.enum(personalKnowledgeScopes), kind, item_id: z.string().refine(isValidSkillName),
-  project_id: safeId.optional() }).refine(input => (input.scope === 'private-project') === !!input.project_id
-    && (input.scope !== 'personal' || input.kind === 'skill')
-    && (input.scope === 'personal' || knowledgeChangeFields.item_id.safeParse(input.item_id).success));
+  project_id: safeId.optional() }).refine(input => (input.scope === 'private-project') === !!input.project_id, { path: ['project_id'] })
+  .refine(input => input.scope !== 'personal' || input.kind === 'skill', { path: ['kind'] })
+  .refine(input => input.scope === 'personal' || knowledgeChangeFields.item_id.safeParse(input.item_id).success, { path: ['item_id'] });
 const changeAccess = z.strictObject({ user_id: safeId, allowed: z.boolean() });
 
 async function respond<T>(reply: FastifyReply, task: () => Promise<T>) {
   reply.header('Cache-Control', 'private, no-store');
   try { return await task(); } catch (error) {
+    if (error instanceof z.ZodError) return reply.code(400).send({ error: '共享知识请求参数无效', fields: inputErrorFields(error) });
     if (error instanceof KnowledgeError) return reply.code(error.statusCode).send({ error: error.message });
     throw error;
   }
 }
 
 function parse<T>(schema: z.ZodType<T>, input: unknown): T {
-  const result = schema.safeParse(input);
-  if (!result.success) throw new KnowledgeError(400, '共享知识请求参数无效');
-  return result.data;
+  return schema.parse(input);
 }
 
 function browserAccess(userId: string, query: z.output<typeof projectQuery>) {

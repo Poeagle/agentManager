@@ -12,7 +12,7 @@ import { z } from 'zod';
 import { findUserById, userCanUseSessionTool, userCanUseToolForProject, userProjectIds, type SessionAccessLevel } from '../auth.js';
 import { getDb } from '../db/index.js';
 import { agentDocsAllowed, agentDocsLiveStates, channelReportPending, agentDocsTabAccessible, childAgentInstructions, authenticatedPlatformTab, withAgentDocsCreation, withAgentDocsHandoff } from '../services/agent-docs.js';
-import { agentDocsBatchPath, agentDocsInvokePath, agentDocsMcpPath } from '../services/agent-docs-mcp.js';
+import { agentDocsDispatcherPaths } from '../services/agent-docs-mcp.js';
 import type { NotificationInput, NotificationSession } from '../services/notifications.js';
 import { agentDocsBatchScheduler, agentDocsBatchSnapshot, getAgentDocsBatch,
   initAgentDocsBatches, openAgentDocsBatch, rebindActiveAgentDocsBatches, reserveAgentDocsBatch, sealAgentDocsBatch, type AgentDocsBatch } from '../services/agent-docs-batches.js';
@@ -64,7 +64,7 @@ const memoryOffset = z.strictObject({ offset: z.string().regex(/^\d{1,9}$/).tran
 const projectDirectoryQuery = z.strictObject(workspacePageFields);
 const scheduledDirectoryQuery = projectDirectoryQuery.extend({ project_id: tabId.optional() });
 
-interface Scope { source: Session; userId: string; projectId: string | null; privateKnowledgeAllowed?: boolean; messageId?: string }
+interface Scope { source: Session; userId: string; projectId: string | null; privateKnowledgeAllowed?: boolean; messageId?: string; conversationId?: string }
 type RequestScope = Scope | (PlatformConversationScope & { source?: undefined; projectId?: undefined });
 interface Handoff { id: string; target_tab_id: string; source_tab_id: string; source_label: string; request_id: string; reply_to: string | null; batch_id: string | null; status: string; preview: string; intent: string; result_replied: number; created_at: string; cursor: number }
 interface Operation { fingerprint: string; state: 'pending' | 'settled'; result: string | null }
@@ -669,10 +669,10 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
         const source = getSession(channel.contextTabId);
         if (!source || source.created_by_user_id !== channel.userId || !source.project_id || !agentDocsAllowed(source))
           return reply.code(404).send({ error: '找不到当前用户有权使用的活动标签页' });
-        scope = { source, userId: channel.userId, projectId: source.project_id, privateKnowledgeAllowed: channel.privateKnowledgeAllowed, messageId: channel.messageId };
+        scope = { source, userId: channel.userId, projectId: source.project_id, privateKnowledgeAllowed: channel.privateKnowledgeAllowed, messageId: channel.messageId, conversationId: channel.conversationId };
       } else if (channel) scope = channel;
       if (!scope) return reply.code(401).send({ error: 'Agent 协作凭据无效' });
-      if (req.method === 'POST' && req.routeOptions.url !== agentDocsMcpPath && req.routeOptions.url !== agentDocsInvokePath && req.routeOptions.url !== agentDocsBatchPath &&
+      if (req.method === 'POST' && !agentDocsDispatcherPaths.has(req.routeOptions.url ?? '') &&
         !(scope.source ? agentDocsAllowed(scope.source, 'write') : userHasPermission(scope.userId, 'agent_api', 'write'))) {
         return reply.code(403).send({ error: 'Agent 协作写权限不足' });
       }
@@ -699,14 +699,14 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
     scoped.post('/channel-notices/continue', async (req, reply) => {
       const scope = readScope(req);
       const parsed = z.object({message_id:tabId, route_id:tabId}).strict().safeParse(req.body);
-      if (!parsed.success) return reply.code(400).send({error:'需要当前消息和已送达通知的标识'});
+      if (!parsed.success) return reply.code(400).send({error:'需要当前消息和已送达通知的标识', fields:inputErrorFields(parsed.error)});
       const content = await continueChannelNotice(app, scope.source.id, scope.userId, parsed.data.message_id, parsed.data.route_id);
       return {content};
     });
 
     scoped.get('/projects', async (req, reply) => {
       const query = projectDirectoryQuery.safeParse(req.query);
-      if (!query.success) return reply.code(400).send({ error: '项目查询参数无效' });
+      if (!query.success) return reply.code(400).send({ error: '项目查询参数无效', fields: inputErrorFields(query.error) });
       const { userId } = readActor(req);
       const { projects } = await platformApi(app, userId, 'GET', '/api/projects') as { projects: Project[] };
       const allowed = userProjectIds(userId);
@@ -722,7 +722,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
 
     scoped.get('/scheduled-tasks', async (req, reply) => {
       const query = scheduledDirectoryQuery.safeParse(req.query);
-      if (!query.success) return reply.code(400).send({ error: '定时任务查询参数无效' });
+      if (!query.success) return reply.code(400).send({ error: '定时任务查询参数无效', fields: inputErrorFields(query.error) });
       const scope = readActor(req), allowed = userProjectIds(scope.userId);
       const { project_id } = query.data;
       if (project_id && !allowed.has(project_id)) return reply.code(404).send({ error: '找不到项目' });
@@ -746,7 +746,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
 
     scoped.post('/scheduled-tasks', async (req, reply) => {
       const parsed = scheduledWrite.safeParse(req.body);
-      if (!parsed.success) return reply.code(400).send({ error: '定时任务操作参数无效', issues: parsed.error.issues.map(({ path, message }) => ({ path, message })) });
+      if (!parsed.success) return reply.code(400).send({ error: '定时任务操作参数无效', fields: inputErrorFields(parsed.error), issues: parsed.error.issues.map(({ path, message }) => ({ path, message })) });
       const input = parsed.data, scope = readActor(req);
       const current = input.action === 'create' ? undefined : accessibleTask(scope, input.task_id);
       if (input.action !== 'create' && !current) return reply.code(404).send({ error: '找不到定时任务' });
@@ -757,9 +757,9 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
         : current ? current.target_session_id : projectId === scope.projectId ? scope.source?.id : undefined;
       if (!projectId || !userProjectIds(scope.userId).has(projectId)) return reply.code(404).send({ error: '找不到项目' });
       if (targetType === 'existing' && !canScheduleInTab(scope, projectId, targetId)) {
-        return reply.code(400).send({ error: '请指定该项目内有权使用的本人标签页' });
+        return reply.code(400).send({ error: '请指定该项目内有权使用的本人标签页', fields: ['task.target_session_id'] });
       }
-      return mutate(scope, 'scheduled-task', input, async () => {
+      const receipt = await mutate(scope, 'scheduled-task', input, async () => {
         const path = '/api/scheduled-tasks' + (current ? `/${encodeURIComponent(current.id)}` : '');
         try {
           if (input.action === 'run') {
@@ -778,6 +778,12 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
           return { status: 'rejected', status_code: error.statusCode, error: error.response?.error || error.message };
         }
       });
+      const saved = 'result' in receipt ? receipt.result as { status?: string; task?: { id: string } } | null : null;
+      if (input.action === 'create' && scope.conversationId && saved?.status === 'saved' && saved.task?.id) {
+        getDb().prepare('INSERT OR IGNORE INTO platform_ai_schedule_links(schedule_id,conversation_id) VALUES(?,?)')
+          .run(saved.task.id, scope.conversationId);
+      }
+      return receipt;
     });
 
     scoped.get('/apis', async (req, reply) => {
@@ -795,7 +801,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
 
     scoped.post('/invoke', { bodyLimit: 384 * 1024 }, async (req, reply) => {
       const parsed = platformInvocation.safeParse(req.body);
-      if (!parsed.success) return reply.code(400).send({ error: '接口调用参数无效' });
+      if (!parsed.success) return reply.code(400).send({ error: '接口调用参数无效', fields: inputErrorFields(parsed.error) });
       const input = parsed.data, scope = readActor(req);
       const endpoint = apiSearch.describe(input.endpoint_id, effectivePermissions(scope.userId));
       if (!endpoint) return reply.code(404).send({ error: '当前身份下找不到该接口' });
@@ -803,18 +809,21 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       const writes = endpoint.method !== 'GET';
       if (writes && scope.source && channelReportPending(scope.source))
         return reply.code(403).send({error:'Agent 协作写权限不足'});
-      if (writes ? !input.request_id : input.body !== undefined)
-        return reply.code(400).send({ error: '写入需要 request_id，读取只接受路径与查询参数' });
+      if (writes && !input.request_id) return reply.code(400).send({ error: '写入需要 request_id', fields: ['request_id'] });
+      if (!writes && (input.request_id !== undefined || input.body !== undefined)) {
+        const fields = [...(input.request_id !== undefined ? ['request_id'] : []), ...(input.body !== undefined ? ['body'] : [])];
+        return reply.code(400).send({ error: '读取只接受路径与查询参数', fields });
+      }
 
       const names = [...endpoint.path.matchAll(/:([A-Za-z_][A-Za-z_0-9]*)/g)].map(match => match[1]);
       const params = input.path_params ?? {};
       if (Object.keys(params).length !== names.length || names.some(name => {
         const value = Object.hasOwn(params, name) ? params[name] : '';
         return !value || value === '.' || value === '..' || /[\/\\\x00-\x1f\x7f]/.test(value);
-      })) return reply.code(400).send({ error: '缺少或无效的接口路径参数' });
+      })) return reply.code(400).send({ error: '缺少或无效的接口路径参数', fields: ['path_params'], expected_path_params: names });
       const path = endpoint.path.replace(/:([A-Za-z_][A-Za-z_0-9]*)/g, (_, name: string) => encodeURIComponent(params[name]));
       const query = new URLSearchParams(input.query).toString();
-      if (query.length > 16384) return reply.code(400).send({ error: '接口查询参数过长' });
+      if (query.length > 16384) return reply.code(400).send({ error: '接口查询参数过长', fields: ['query'] });
       const url = query ? `${path}?${query}` : path;
       const call = () => platformApi(app, scope.userId, endpoint.method, url, input.body, endpoint.endpoint_id);
       const result = (data: unknown) => Buffer.byteLength(JSON.stringify(data)) <= 960 * 1024
@@ -872,18 +881,20 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       const user = findUserById(scope.userId);
       const operations = ['list-tabs', 'read-tab', 'tab-controls', 'tab-environments', 'inbox', 'read-message', 'execution-options', 'operation', 'read-batch', 'search-api', 'describe-api', 'call-api', 'call-batch', 'call-transport', 'call-socket', 'channel-notices', 'read-tab-memory', 'find-knowledge', 'read-knowledge', 'list-feedback', 'read-feedback', 'list-projects', 'read-project', 'list-scheduled-tasks', 'read-scheduled-task', 'scheduled-task-runs'];
       if (!scope.source) return {
-        version: '1.22.0', conversation_id: scope.conversationId, project_id: null, source_tab_id: null,
+        version: '1.23.0', conversation_id: scope.conversationId, project_id: null, source_tab_id: null,
         user: { id: user?.id, display_name: user?.display_name || user?.username },
         capabilities: 'Use context_tab_id when an operation needs the context of an active managed tab.',
       };
       if (agentDocsAllowed(scope.source, 'write')) operations.push('create-tab', 'update-tab-controls', 'switch-tab-environment', 'send-message', 'delete-tab', 'stop-child-turn', 'open-batch', 'seal-batch', 'continue-channel-notice', 'write-knowledge', 'write-scheduled-task', 'record-feedback');
-      return { version: '1.22.0', source_tab_id: scope.source.id, parent_tab_id: scope.source.parent_session_id ?? null, project_id: scope.projectId,
+      if (userHasPermission(scope.userId, 'agent_api', 'write') && scope.privateKnowledgeAllowed !== false)
+        operations.push('list-knowledge-access', 'set-knowledge-access');
+      return { version: '1.23.0', source_tab_id: scope.source.id, parent_tab_id: scope.source.parent_session_id ?? null, project_id: scope.projectId,
         user: { id: user?.id, display_name: user?.display_name || user?.username }, operations, limits: { ...LIMITS, tab_memory: tabMemoryLimits } };
     });
 
     scoped.post('/batches', async (req, reply) => {
       const parsed = openBatch.safeParse(req.body);
-      if (!parsed.success) return reply.code(400).send({ error: '无效的协作批次请求' });
+      if (!parsed.success) return reply.code(400).send({ error: '无效的协作批次请求', fields: inputErrorFields(parsed.error) });
       const input = parsed.data, scope = readScope(req);
       const result = await mutate(scope, 'open-batch', input, async () => {
         const native = nativeConversationId(scope.source);
@@ -903,7 +914,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
 
     scoped.post<{ Params: { id: string } }>('/batches/:id/seal', async (req, reply) => {
       const parsed = sealBatch.safeParse(req.body);
-      if (!parsed.success) return reply.code(400).send({ error: '无效的封批请求' });
+      if (!parsed.success) return reply.code(400).send({ error: '无效的封批请求', fields: inputErrorFields(parsed.error) });
       const scope = readScope(req), id = req.params.id;
       if (!getAgentDocsBatch(id, scope.source.id)) return reply.code(404).send({ error: '找不到协作批次' });
       const input = { ...parsed.data, batch_id: id };
@@ -918,7 +929,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
     scoped.get<{ Querystring: { cursor?: string; include_ended?: string; include_latest?: string; children?: string; project_id?: string; project_name?: string } }>('/tabs', async (req, reply) => {
       const scope = readActor(req);
       const cursor = Number(req.query.cursor || 0);
-      if (!Number.isSafeInteger(cursor) || cursor < 0) return reply.code(400).send({ error: '分页游标无效' });
+      if (!Number.isSafeInteger(cursor) || cursor < 0) return reply.code(400).send({ error: '分页游标无效', fields: ['cursor'] });
       if (req.query.children === 'true' && !scope.source) return reply.code(422).send({ error: '列出直属子标签需要 context_tab_id' });
       const parent = req.query.children === 'true' ? scope.source?.id : null;
       let requestedProject = req.query.project_id;
@@ -926,7 +937,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       const accessibleProjects = [...userProjectIds(scope.userId)];
       if (req.query.project_name !== undefined) {
         const name = searchText.safeParse(req.query.project_name);
-        if (requestedProject || !name.success) return reply.code(400).send({error:'请提供一个有效的项目名称或 ID'});
+        if (requestedProject || !name.success) return reply.code(400).send({error:'请提供一个有效的项目名称或 ID', fields: requestedProject ? ['project_id', 'project_name'] : ['project_name']});
         const matches = (getDb().prepare('SELECT id,name FROM projects WHERE id IN (SELECT value FROM json_each(?))')
           .all(JSON.stringify(accessibleProjects)) as Array<{id:string;name:string}>)
           .filter(project => project.name.normalize('NFKC').toLowerCase() === name.data.normalize('NFKC').toLowerCase());
@@ -1023,7 +1034,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
     scoped.post<{ Params: { id: string } }>('/tabs/:id/controls', async (req, reply) => {
       const parsed = updateTabControls.safeParse(req.body);
       if (!parsed.success || !tabId.safeParse(req.params.id).success)
-        return reply.code(400).send({ error: '无效的标签页设置请求' });
+        return reply.code(400).send({ error: '无效的标签页设置请求', fields: parsed.success ? ['tab_id'] : inputErrorFields(parsed.error) });
       const scope = readActor(req), id = req.params.id, input = { ...parsed.data, tab_id: id };
       return mutate(scope, 'update-tab-controls', input, async () => {
         const target = accessibleOwnedTab(scope.userId, id);
@@ -1111,7 +1122,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
 
     scoped.get<{ Querystring: { cursor?: string } }>('/inbox', async (req, reply) => {
       const cursor = Number(req.query.cursor || 0);
-      if (!Number.isSafeInteger(cursor) || cursor < 0) return reply.code(400).send({ error: '分页游标无效' });
+      if (!Number.isSafeInteger(cursor) || cursor < 0) return reply.code(400).send({ error: '分页游标无效', fields: ['cursor'] });
       const scope = readScope(req);
       const rows = getDb().prepare(`SELECT h.id,h.target_tab_id,h.source_tab_id,h.source_label,h.request_id,h.reply_to,h.batch_id,h.status,
         substr(h.content,1,400) AS preview,h.intent,h.created_at,h.rowid AS cursor,
@@ -1154,7 +1165,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
 
     scoped.post<{ Params: { id: string } }>('/tabs/:id/stop', async (req, reply) => {
       const parsed = stopChildTurn.safeParse(req.body);
-      if (!parsed.success || !tabId.safeParse(req.params.id).success) return reply.code(400).send({ error: '无效的子 Agent 停止请求' });
+      if (!parsed.success || !tabId.safeParse(req.params.id).success) return reply.code(400).send({ error: '无效的子 Agent 停止请求', fields: parsed.success ? ['tab_id'] : inputErrorFields(parsed.error) });
       const scope = readScope(req), id = req.params.id, input = { ...parsed.data, tab_id: id };
       return mutate(scope, 'stop-child-turn', input, async () => {
         const target = ownedTab(scope, id);
@@ -1174,7 +1185,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
 
     scoped.post('/messages', async (req, reply) => {
       const parsed = send.safeParse(req.body);
-      if (!parsed.success) return reply.code(400).send({ error: '无效的消息请求' });
+      if (!parsed.success) return reply.code(400).send({ error: '无效的消息请求', fields: inputErrorFields(parsed.error) });
       const input = parsed.data, scope = readScope(req);
       let receivedBatch: AgentDocsBatch | undefined;
       const dispatch = input.batch_id && input.target_tab_ids ? { batchId: input.batch_id, size: input.target_tab_ids.length } : undefined;
@@ -1212,7 +1223,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
     scoped.post<{ Params: { id: string } }>('/tabs/:id/delete', async (req, reply) => {
       const parsed = deleteTab.safeParse(req.body);
       if (!parsed.success || !tabId.safeParse(req.params.id).success) {
-        return reply.code(400).send({ error: '无效的标签页删除请求' });
+        return reply.code(400).send({ error: '无效的标签页删除请求', fields: parsed.success ? ['tab_id'] : inputErrorFields(parsed.error) });
       }
       const scope = readScope(req), id = req.params.id;
       const input = { ...parsed.data, tab_id: id };
@@ -1270,7 +1281,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
 
     scoped.post('/tabs', async (req, reply) => {
       const parsed = create.safeParse(req.body);
-      if (!parsed.success) return reply.code(400).send({ error: '无效的标签页创建请求' });
+      if (!parsed.success) return reply.code(400).send({ error: '无效的标签页创建请求', fields: inputErrorFields(parsed.error) });
       const input = parsed.data, scope = readScope(req);
       const action = await mutate(scope, 'create', input, async () => {
         const rejected = (reason: string) => ({ launch_status: 'rejected', initial_message_status: input.initial_message ? 'rejected' : null, reason });

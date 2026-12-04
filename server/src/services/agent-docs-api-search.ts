@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { getAgentApiContract } from '../routes/agent.js';
-import { agentDocsInvokePath, agentDocsMcpPath } from './agent-docs-mcp.js';
+import { agentDocsDispatcherPaths } from './agent-docs-mcp.js';
 import { platformApiExtras } from './platform-ai/api-registry.js';
 import { dashboardOperations, type OperationTransport } from './agent-docs-operations.js';
 import { grantsAllow, type PermissionGrants, type PermissionKey, type PermissionLevel } from './rbac.js';
@@ -62,7 +62,7 @@ export function buildAgentDocsApiSearch(app: FastifyInstance) {
     let grant: Grant | undefined;
     if (tab) {
       grant = ('userPermission' in definition ? definition.userPermission : undefined)
-        ?? ['agent_api', method === 'GET' || path === agentDocsMcpPath || path === agentDocsInvokePath ? 'read' : 'write'];
+        ?? ['agent_api', method === 'GET' || agentDocsDispatcherPaths.has(path) ? 'read' : 'write'];
     }
     if (path === '/api/users' && method === 'GET') grant = ['users', 'read'];
     if (path === '/api/rbac/roles' && method === 'GET') grant = ['roles', 'read'];

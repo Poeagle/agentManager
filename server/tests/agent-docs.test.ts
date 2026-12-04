@@ -120,6 +120,7 @@ it('uses the managed tab contracts and authorization from a platform AI conversa
   const tab = await app.inject({ url: base + '/apis?q=scheduled+tasks', headers: header('dev-one') });
   expect(tab.statusCode).toBe(200);
   expect(await invoke('platform_api', { action: 'search', query_text: 'scheduled tasks' })).toEqual(tab.json());
+  expect(await invoke('agents', { action: 'list', include_latest: 'true' })).toMatchObject({ status_code: 400, fields: ['include_latest'] });
   expect(await invoke('projects', { action: 'list' })).toMatchObject({ projects: expect.arrayContaining([
     expect.objectContaining({ id: 'p' }),
   ]) });
@@ -138,6 +139,15 @@ it('uses the managed tab contracts and authorization from a platform AI conversa
   expect(await invoke('scheduled_tasks', task)).toEqual(created);
   expect(await invoke('scheduled_tasks', { action: 'operation', request_id: task.request_id })).toEqual(created);
   expect(getDb().prepare('SELECT COUNT(*) AS count FROM platform_ai_schedule_links WHERE conversation_id=?').get(conversation.id)).toEqual({ count: 1 });
+  const batchedTask = { ...task, request_id: 'batched-schedule', task: { ...task.task, name: 'Batched channel schedule' } };
+  const batched = await invoke('platform_api', { action: 'batch', calls: [{ tool: 'scheduled_tasks', arguments: batchedTask }] });
+  expect(batched.results).toMatchObject([{ status: 'returned', result: { result: { status: 'saved' } } }]);
+  const saved = batched.results[0].result.result.task.id;
+  expect(getDb().prepare('SELECT conversation_id FROM platform_ai_schedule_links WHERE schedule_id=?').get(saved))
+    .toEqual({ conversation_id: conversation.id });
+  expect(await invoke('scheduled_tasks', batchedTask)).toMatchObject({ result: { status: 'saved', task: { id: saved } } });
+  expect(getDb().prepare('SELECT COUNT(*) AS count FROM platform_ai_schedule_links WHERE conversation_id=?').get(conversation.id)).toEqual({ count: 2 });
+
   expect((await app.inject({ url: base + '/projects', headers: { 'x-platform-conversation': conversation.id } })).statusCode).toBe(401);
   getDb().prepare("UPDATE users SET role='member' WHERE id=?").run(owner);
   getDb().prepare("INSERT INTO rbac_roles(id,name) VALUES ('channel-reader','Channel reader')").run();
@@ -483,6 +493,20 @@ it.each([['claude', 'dev-one'], ['codex', 'dev-two']])('manages %s scheduled tas
       timezone: 'Asia/Taipei', enabled: false, start_conditions: { operator: 'and', conditions: [
         { operator: 'or', conditions: [{ type: 'target_idle', value: false }] },
       ] } };
+    const group = (conditions: unknown[]) => ({ operator: 'and', conditions });
+    let tooDeep = group([{ type: 'target_idle', value: true }]);
+    for (let depth = 0; depth < 4; depth++) tooDeep = group([tooDeep]);
+    for (const [field, value] of [
+      ['start_conditions', tooDeep],
+      ['daily_stop_conditions', group([{ type: 'quota_below', value: 101 }])],
+    ] as const) {
+      const invalid = { action: 'create', request_id: 'invalid-' + field, task: { ...task, [field]: value } };
+      const result = await client.callTool({ name: 'scheduled_tasks', arguments: invalid });
+      expect(result).toMatchObject({ isError: true, structuredContent: { status_code: 400, fields: [expect.stringContaining('task.' + field)] } });
+      const direct = await app.inject({ method: 'POST', url: base + '/scheduled-tasks', headers: header(sourceTab), payload: invalid });
+      expect(direct.statusCode).toBe(400);
+      expect(direct.json()).toMatchObject({ fields: [expect.stringContaining('task.' + field)] });
+    }
     const args = { request_id: 'create-review', task };
     const [created, duplicate] = await Promise.all([call('create', args), call('create', args)]);
     const confirmed = created.structuredContent?.state === 'settled' ? created : duplicate;
@@ -570,14 +594,14 @@ it('uses the same search results and live project permissions through MCP', asyn
     expect((await app.inject({ url: `${base}/knowledge`, headers: header('mcp-reader-tab'),
       query: { kind: 'memory', scope: 'project', q: '' } })).json()).toEqual(overview.structuredContent);
     expect(tools.map(({ name, inputSchema }) => [name, inputSchema.properties?.action])).toEqual([
-      ['agents', expect.objectContaining({ description: expect.stringContaining('switch_environment requires tab_id, environment_id and expected_native_id') })],
-      ['memory', expect.objectContaining({ description: expect.stringContaining('read requires item_id') })],
-      ['skill', expect.objectContaining({ description: expect.stringContaining('read uses source and skill_id') })],
+      ['agents', expect.objectContaining({ description: expect.stringContaining('switch_environment: tab_id, request_id, environment_id, expected_native_id') })],
+      ['memory', expect.objectContaining({ description: expect.stringContaining('read: item_id') })],
+      ['skill', expect.objectContaining({ description: expect.stringContaining('catalog Skill with source and skill_id') })],
       ['feedback', expect.objectContaining({ description: expect.stringContaining('explicitly requested by the user') })],
-      ['platform_api', expect.objectContaining({ description: expect.stringContaining('search requires query_text') })],
-      ['history', expect.objectContaining({ description: expect.stringContaining('read requires message_id') })],
-      ['projects', expect.objectContaining({ description: expect.stringContaining('read requires project_id') })],
-      ['scheduled_tasks', expect.objectContaining({ description: expect.stringContaining('read, runs, update and run require task_id') })],
+      ['platform_api', expect.objectContaining({ description: expect.stringContaining('search: query_text') })],
+      ['history', expect.objectContaining({ description: expect.stringContaining('read: message_id') })],
+      ['projects', expect.objectContaining({ description: expect.stringContaining('read: project_id') })],
+      ['scheduled_tasks', expect.objectContaining({ description: expect.stringContaining('update: request_id, task_id, task') })],
     ]);
     for (const tool of tools) {
       const channel = PLATFORM_TOOLS.find(entry => entry.function.name === tool.name)!.function;
@@ -602,6 +626,18 @@ it('uses the same search results and live project permissions through MCP', asyn
     expect(await first.callTool({ name: 'history', arguments: { action: 'search', tab_id: 'dev-one' } })).toMatchObject({ isError: true });
     expect((await app.inject({ url: `${base}/apis`, headers: header('mcp-reader-tab'),
       query: { endpoint_id: `POST ${base}/mcp` } })).statusCode).toBe(200);
+    const readBatch = await first.callTool({ name: 'platform_api', arguments: { action: 'describe', endpoint_id: `POST ${base}/invoke-batch` } });
+    expect(readBatch.structuredContent).toMatchObject({ endpoint: { access: 'tab', transport: 'tab' } });
+    const batch = await app.inject({ method: 'POST', url: base + '/invoke-batch', headers: header('mcp-reader-tab'), payload: { calls: [
+      { tool: 'misspelled', arguments: { action: 'list' } },
+      { tool: 'projects', arguments: { action: 'read', project_id: 'p' } },
+      { tool: 'agents', arguments: { action: 'create', name: 'Unauthorized', request_id: 'deny-batch' } },
+    ] } });
+    expect(batch.json()).toMatchObject({ results: [
+      { index: 0, status: 'rejected', result: { fields: ['tool'] } },
+      { index: 1, status: 'returned', result: { project: { id: 'p' } } },
+      { index: 2, status: 'rejected', result: { status_code: 403 } },
+    ] });
     expect((await app.inject({ method: 'POST', url: `${base}/mcp`, payload: {} })).statusCode).toBe(401);
     expect((await app.inject({ method: 'POST', url: `${base}/mcp`, payload: {},
       headers: { ...header('dev-one'), origin: 'https://example.invalid' } })).statusCode).toBe(403);
@@ -615,6 +651,15 @@ it('uses the same search results and live project permissions through MCP', asyn
 it('returns actionable fields for invalid actions through MCP and the shared batch entry', async () => {
   const cases = [
     {tool:'agents',arguments:{action:'create',request_id:'missing-name'},fields:['name']},
+    {tool:'agents',arguments:{action:'list',include_latest:'true'},fields:['include_latest']},
+    {tool:'agents',arguments:{action:'reply',reply_to:'fixture',text:'result',request_id:'reply-extra',batch_id:'ignored'},fields:['batch_id']},
+    {tool:'agents',arguments:{action:'update_controls',tab_id:'dev-one',request_id:'wrong-execution',execution:{agent_id:'claude'}},fields:['execution.agent_id']},
+    {tool:'agents',arguments:{action:'list',project_id:'p',project_name:'q'},fields:['project_id','project_name']},
+    {tool:'platform_api',arguments:{action:'describe',endpoint_id:'GET /api/settings',limit:2},fields:['limit']},
+    {tool:'projects',arguments:{action:'list',project_id:'p'},fields:['project_id']},
+    {tool:'scheduled_tasks',arguments:{action:'runs',task_id:'fixture',limit:2},fields:['limit']},
+    {tool:'memory',arguments:{action:'search',history:true},fields:['history']},
+    {tool:'skill',arguments:{action:'read',source:'builtin',skill_id:'agent-docs',item_id:'other'},fields:['item_id']},
     {tool:'agents',arguments:{action:'send',request_id:'missing-text',target_tab_ids:['dev-two']},fields:['text']},
     {tool:'memory',arguments:{action:'add',item_id:'fixture',title:'Test',content:'Content'},fields:['request_id','reason','description']},
     {tool:'skill',arguments:{action:'read',source:'builtin',file:'SKILL.md'},fields:['skill_id']},
@@ -631,6 +676,9 @@ it('returns actionable fields for invalid actions through MCP and the shared bat
       const result = await client.callTool({name:tool,arguments:args});
       expect(result).toMatchObject({isError:true,structuredContent:{status_code:400,fields:expect.arrayContaining(fields)}});
     }
+    const badControl = { request_id: 'bad-control', execution: { unrelated: 1 } };
+    const reply = await app.inject({ method: 'POST', url: base + '/tabs/dev-one/controls', headers: header('dev-one'), payload: badControl });
+    expect(reply.json()).toMatchObject({ fields: expect.arrayContaining(['execution.unrelated']) });
     const batch = await app.inject({method:'POST',url:`${base}/invoke-batch`,headers:header('dev-one'),payload:{calls}});
     expect(batch.json()).toMatchObject({results:cases.map(({fields},index) => ({index,status:'rejected',result:{status_code:400,fields:expect.arrayContaining(fields)}}))});
   } finally { await clients.close(); }
@@ -643,16 +691,22 @@ it('continues a WeCom notice using its binding IDs through MCP and the Python fa
   try {
     const client = await clients.connect('dev-one');
     const args = {action:'continue_channel_notice',message_id:'fixture-message',route_id:'fixture-route'};
+    continuation.mockRejectedValueOnce(new Error('Fixture upstream interruption'));
+    const unknown = await client.callTool({name:'agents',arguments:args});
+    expect(unknown.structuredContent).toMatchObject({ status_code: 500, error: expect.stringContaining('channel_notices') });
+    continuation.mockClear();
     const result = await client.callTool({name:'agents',arguments:{...args,request_id:'legacy-unused-id'}});
     expect(result.structuredContent).toEqual({content:'Continued fixture.'});
     const script = fileURLToPath(new URL('../src/data/agent-skills/agent-docs/scripts/platform_api.py',import.meta.url));
     const env = {...process.env,AGENT_MANAGER_COLLABORATION_URL:address+base,
       AGENT_MANAGER_COLLABORATION_SESSION:header('dev-one').authorization.slice('Bearer '.length)};
-    const {stdout} = await promisify(execFile)('python3',[script,'continue-channel-notice','--message-id',args.message_id,'--route-id',args.route_id],{env,timeout:5000});
-    expect(JSON.parse(stdout)).toEqual(result.structuredContent);
+    const fallback = () => promisify(execFile)('python3',[script,'continue-channel-notice','--message-id',args.message_id,'--route-id',args.route_id],{env,timeout:5000});
+    expect(JSON.parse((await fallback()).stdout)).toEqual(result.structuredContent);
     expect(continuation.mock.calls.map(([,tabId,userId,messageId,routeId])=>[tabId,userId,messageId,routeId])).toEqual([
       ['dev-one',owner,args.message_id,args.route_id],['dev-one',owner,args.message_id,args.route_id],
     ]);
+    continuation.mockRejectedValueOnce(new Error('Fixture upstream interruption'));
+    await expect(fallback()).rejects.toMatchObject({ stderr: expect.stringContaining('channel-notices') });
   } finally { await clients.close(); }
 });
 
@@ -1542,6 +1596,9 @@ it('calls published JSON routes as the tab owner and applies the same role and r
   expect((await invoke(get)).json()).toMatchObject({ data: { settings: { app_font_family: 'Fixture Font' } } });
   expect((await invoke({ endpoint_id: 'GET /api/projects/:id', path_params: { id: 'p' } })).json())
     .toMatchObject({ data: { project: { id: 'p' } } });
+  expect((await invoke({ endpoint_id: 'GET /api/projects/:id', path_params: { tab_id: 'p' } })).json())
+    .toMatchObject({ fields: ['path_params'], expected_path_params: ['id'] });
+  expect((await invoke({ ...get, request_id: 'unused-read', body: null })).json()).toMatchObject({ fields: ['request_id', 'body'] });
   expect((await invoke({ endpoint_id: 'GET /api/projects/:id', path_params: { id: '..' } })).statusCode).toBe(400);
   expect((await invoke({ endpoint_id: 'GET /api/projects/:id', path_params: { id: 'static-fixture' } })).statusCode).toBe(404);
   expect((await invoke({ endpoint_id: 'POST /api/agent-docs/invoke' })).statusCode).toBe(422);
@@ -2151,6 +2208,13 @@ it.each([['dev-one', 'claude'], ['dev-two', 'codex']])('reviews completed childr
     });
     expect((await app.inject({ url: base + '/operations/' + payload.request_id, headers: header(parent) })).statusCode).toBe(404);
   }
+  const abbreviated = await post(parent, '/invoke-batch', { calls: [
+    { tool: 'agents', arguments: { action: 'create', ...create } },
+    ...Array.from({ length: 31 }, () => ({ tool: 'misspelled', arguments: { action: 'list' } })),
+  ] });
+  expect(abbreviated.json().results[0]).toMatchObject({
+    status: 'rejected', truncated: true, result: { state: 'not_started', code: 'child_cleanup_required' },
+  });
   const batch = await app.inject({ url: base + '/batches/' + batchId, headers: header(parent) });
   expect(batch.json().task_count).toBe(0);
   expect(spawn).not.toHaveBeenCalled();
@@ -2926,7 +2990,7 @@ it('defers a verified no-merge review once and keeps the higher threshold isolat
     expect((await write(39, 'private-project', auth)).json().memory_maintenance)
       .toEqual({ scope: 'private-project', active_count: 40, threshold: 40 });
   }
-});
+}, 15_000);
 
 it('keeps differently granted personal memory separate and preserves equal grants after a merge', async () => {
   const headers = header('dev-one');

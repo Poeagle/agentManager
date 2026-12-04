@@ -132,16 +132,7 @@ export async function executePlatformTool(app: FastifyInstance, conversation: Co
   const userId = conversation.user_id;
   if (messageId) {
     const shared = await invokePlatformAgentCapability(app, { conversationId: conversation.id, messageId, userId }, name, args);
-    if (shared !== undefined) {
-      if (name === 'scheduled_tasks' && args.action === 'create') {
-        const result = shared.result as { status?: string; task?: { id?: string } } | undefined;
-        if (result?.status === 'saved' && result.task?.id) {
-          getDb().prepare(`INSERT OR IGNORE INTO platform_ai_schedule_links(schedule_id,conversation_id) VALUES(?,?)`)
-            .run(result.task.id, conversation.id);
-        }
-      }
-      return shared;
-    }
+    if (shared !== undefined) return shared;
   }
   const retainedHistory = (): ModelMessage[] => {
     const checkpoint = messageId ? getDb().prepare('SELECT checkpoint FROM platform_ai_messages WHERE id=? AND conversation_id=?').get(messageId, conversation.id) as {checkpoint: string} | undefined : undefined;

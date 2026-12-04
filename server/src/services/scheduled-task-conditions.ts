@@ -21,18 +21,20 @@ export interface ConditionContext {
   failuresToday: number;
 }
 
+export const taskConditionLimits = { depth: 4, perGroup: 20, total: 50, quota: 100, dailyRuns: 1_000_000 } as const;
+
 export function validateTaskConditions(raw: unknown, timezone: string, phase: 'start' | 'stop', existingTarget: boolean): void {
   if (raw == null) return;
   let count = 0;
   function validateGroup(raw: unknown, depth: number): void {
-    if (depth > 4) throw new Error('条件分组最多支持 4 层');
+    if (depth > taskConditionLimits.depth) throw new Error(`条件分组最多支持 ${taskConditionLimits.depth} 层`);
     if (typeof raw !== 'object' || Array.isArray(raw)) throw new Error('条件组必须是对象');
     const group = raw as TaskConditionGroup;
     if (!group || (group.operator !== 'and' && group.operator !== 'or')) throw new Error('条件组合请选择「且」或「或」');
-    if (!Array.isArray(group.conditions) || group.conditions.length > 20) throw new Error('每组最多设置 20 条条件');
+    if (!Array.isArray(group.conditions) || group.conditions.length > taskConditionLimits.perGroup) throw new Error(`每组最多设置 ${taskConditionLimits.perGroup} 条条件`);
     if (depth > 1 && group.conditions.length === 0) throw new Error('条件分组不能为空，请添加条件或删除该组');
     for (const node of group.conditions) {
-      if (++count > 50) throw new Error('开始或停止条件最多设置 50 项（含分组）');
+      if (++count > taskConditionLimits.total) throw new Error(`开始或停止条件最多设置 ${taskConditionLimits.total} 项（含分组）`);
       if (!node || typeof node !== 'object' || Array.isArray(node)) throw new Error('条件格式无效');
       if ('conditions' in node || 'operator' in node) { validateGroup(node, depth + 1); continue; }
       const condition = node as TaskCondition;
@@ -51,7 +53,7 @@ export function validateTaskConditions(raw: unknown, timezone: string, phase: 's
         if (typeof condition.value !== 'boolean') throw new Error('空闲条件无效');
       } else if (['quota_below', 'successes_today', 'failures_today'].includes(condition.type)) {
         if (phase === 'start') throw new Error('该条件仅适用于每天停止条件');
-        const max = condition.type === 'quota_below' ? 100 : 1_000_000;
+        const max = condition.type === 'quota_below' ? taskConditionLimits.quota : taskConditionLimits.dailyRuns;
         if (!Number.isInteger(condition.value) || (condition.value as number) < 1 || (condition.value as number) > max) throw new Error(`条件值必须为 1–${max} 的整数`);
       } else throw new Error('不支持的条件类型');
     }

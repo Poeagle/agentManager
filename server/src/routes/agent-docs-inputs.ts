@@ -3,13 +3,19 @@ import { z } from 'zod';
 import { agentDocsBatchLimits } from '../services/agent-docs-batches.js';
 import { executionSettingsPatch } from '../services/agents/model-preferences.js';
 import { sharedKnowledgeMaxBodyBytes } from '../services/shared-knowledge.js';
+import { taskConditionLimits, type TaskConditionGroup } from '../services/scheduled-task-conditions.js';
 import { tabMemoryLimits } from '../services/tab-conversation-memory.js';
 
 export const LIMITS = { page_size: 50, targets: 8, pending_submissions: 20, message_bytes: 48 * 1024,
   operation_retention_seconds: 7 * 24 * 60 * 60, retained_children: 500, ...agentDocsBatchLimits };
 export const tabId = z.string().regex(/^[\w-]{1,100}$/);
 export function inputErrorFields(error: z.ZodError): string[] {
-  return [...new Set(error.issues.map(issue => issue.path.map(String).join('.')).filter(Boolean))].slice(0, 8);
+  const fields = error.issues.flatMap(issue => {
+    const path = issue.path.map(String);
+    if (issue.code === 'unrecognized_keys') return issue.keys.map(key => [...path, key].join('.'));
+    return path.length ? [path.join('.')] : [];
+  });
+  return [...new Set(fields.map(field => field.slice(0, 160)))].slice(0, 8);
 }
 const retainedChildren = z.array(tabId).max(LIMITS.retained_children).optional();
 const message = z.string().trim().min(1).max(LIMITS.message_bytes).refine(text => Buffer.byteLength(text) <= LIMITS.message_bytes);
@@ -50,7 +56,7 @@ const deleteTab = z.object({
   request_id: tabId,
   delete_history: z.boolean().default(false),
   reviewed_result_id: tabId.optional(),
-}).strict().refine(input => !input.reviewed_result_id || !input.delete_history);
+}).strict().refine(input => !input.reviewed_result_id || !input.delete_history, {path:['delete_history']});
 const stopChildTurn = z.object({
   request_id: tabId,
   native_id: z.string().min(1).max(2048),
@@ -98,20 +104,23 @@ export const workspacePageFields = {
 };
 
 // The scheduled-task routes validate business rules against the persisted task.
-const clock = z.string().regex(/^\d{2}:\d{2}$/);
+const clock = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/);
 const conditionLeaf = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('time_after'), value: clock }),
   z.strictObject({ type: z.literal('time_range'), value: z.strictObject({ start: clock, end: clock }) }),
   z.strictObject({ type: z.literal('weekday'), value: z.enum(['workday', 'weekend']) }),
   z.strictObject({ type: z.literal('target_idle'), value: z.boolean() }),
-  z.strictObject({ type: z.enum(['quota_below', 'successes_today', 'failures_today']), value: z.number().int().min(1).max(1_000_000) }),
+  z.strictObject({ type: z.literal('quota_below'), value: z.number().int().min(1).max(taskConditionLimits.quota) }),
+  z.strictObject({ type: z.enum(['successes_today', 'failures_today']), value: z.number().int().min(1).max(taskConditionLimits.dailyRuns) }),
 ]);
-const conditionGroup = z.strictObject({
-  operator: z.enum(['and', 'or']),
-  get conditions(): z.ZodArray<z.ZodUnion<readonly [typeof conditionLeaf, typeof conditionGroup]>> {
-    return z.array(z.union([conditionLeaf, conditionGroup])).max(20);
-  },
-});
+function scheduledConditionGroup(depth: number): z.ZodType<TaskConditionGroup> {
+  const node = depth < taskConditionLimits.depth ? z.union([conditionLeaf, scheduledConditionGroup(depth + 1)]) : conditionLeaf;
+  return z.strictObject({
+    operator: z.enum(['and', 'or']),
+    conditions: z.array(node).min(depth === 1 ? 0 : 1).max(taskConditionLimits.perGroup),
+  });
+}
+const conditionGroup = scheduledConditionGroup(1);
 export const scheduledTaskFields = z.strictObject({
   project_id: tabId.describe('Defaults to the current project on create.'),
   name: z.string().trim().min(1).max(120),

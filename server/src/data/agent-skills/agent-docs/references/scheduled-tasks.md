@@ -18,7 +18,7 @@ This call creates a daily task in the current tab.
 }
 ```
 
-Set `task.project_id` and `task.target_session_id` for a tab in another project. Set `task.target_type` to `new` to create a tab on each run. Available settings include schedule windows, start and stop conditions, and new-tab Agent and model choices. For weekly schedules, use e.g. `1,3@09:00` (Sunday is 0).
+Set `task.project_id` and `task.target_session_id` for a tab in another project or when calling from a channel without a source tab. A schedule created from a channel links its run notifications to that conversation, including when created in a batch. Set `task.target_type` to `new` to create a tab on each run. Available settings include schedule windows, start and stop conditions, and new-tab Agent and model choices. For weekly schedules, use e.g. `1,3@09:00` (Sunday is 0). Condition groups support four levels, up to 20 entries per group and up to 50 entries per condition tree. Quota, success-count and failure-count conditions belong in `daily_stop_conditions`. Quota thresholds are integer percentages from 1 through 100.
 
 Use `update` with `task_id` and changed fields under `task`. Set `enabled:false` to pause or `enabled:true` to resume. Use `run` with `task_id` to run once under the task’s existing conditions. A `queued` run is accepted for a later turn. For uncertain results, use `operation` with the original `request_id`, then inspect `runs`. Keep the same ID and arguments when retrying the same write.
 
