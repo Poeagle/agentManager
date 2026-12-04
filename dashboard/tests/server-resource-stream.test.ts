@@ -42,10 +42,14 @@ describe('shared resource stream cache', () => {
   it('updates native status and question counts in both session caches immediately without invalidation or refetch',()=>{
     const base={id:'s',codex_session_id:'native',agent_runtime:{state:'running',observed_at:'2026-11-03T00:00:00Z'}};
     client.setQueryData(['sessions'],{sessions:[base]});client.setQueryData(['project-sessions','p'],{sessions:[base]});
+    const historyKey = ['project-sessions', 'p', 'summary'];
+    const historyRow = { id: 's', codex_session_id: 'native' };
+    client.setQueryData(historyKey, { sessions: [historyRow], view: 'summary' });
     const runtime={session_id:'native',state:'idle',pending_question_count:1,observed_at:'2026-11-03T00:00:01Z',last_activity_at:'2026-11-03T00:00:01Z'};
     const push=(runtime:unknown)=>socket.onmessage?.({data:JSON.stringify({type:'session.runtime',session_id:'s',data:JSON.stringify({runtime})})});
     push(runtime);
     for(const key of [['sessions'],['project-sessions','p']]){expect((client.getQueryData(key) as any).sessions[0].agent_runtime).toEqual(runtime);expect(client.getQueryState(key)?.isInvalidated).toBe(false);}
+    expect(client.getQueryData(historyKey)).toEqual({ sessions: [historyRow], view: 'summary' });
     push({...runtime,state:'running',observed_at:'2026-11-03T00:00:00Z'});
     expect((client.getQueryData(['sessions']) as any).sessions[0].agent_runtime.state).toBe('idle');
     push({...runtime,session_id:'old-binding',state:'running'});expect((client.getQueryData(['sessions']) as any).sessions[0].agent_runtime.state).toBe('idle');
@@ -69,6 +73,20 @@ describe('shared resource stream cache', () => {
         expect(client.getQueryState(key)?.isInvalidated).toBe(false);
       }
       expect(client.getQueryState(['project-sessions','other'])?.isInvalidated).toBe(false);
+    } finally { list.mockRestore(); }
+  });
+
+  it('refreshes history-only rows with lightweight metadata when the title changes', async () => {
+    const key = ['project-sessions', 'p', 'summary'];
+    const row = { id: 'history', project_id: 'p', task: 'Before' } as Session;
+    const updated = { ...row, task: 'After' };
+    client.setQueryData(key, { sessions: [row], view: 'summary' });
+    const list = vi.spyOn(api.sessions, 'list').mockResolvedValue({ sessions: [updated], view: 'summary' });
+    try {
+      socket.onmessage?.({ data: JSON.stringify({ type: 'session.title', session_id: row.id, project_id: 'p' }) });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(list).toHaveBeenCalledExactlyOnceWith(undefined, 'p', expect.any(AbortSignal), 'summary', row.id);
+      expect(client.getQueryData(key)).toEqual({ sessions: [updated], view: 'summary' });
     } finally { list.mockRestore(); }
   });
 
@@ -198,6 +216,8 @@ describe('shared resource stream cache', () => {
     client.setQueryData(['sessions'], { sessions: [...firstProject, ...secondProject] });
     client.setQueryData(['project-sessions', 'a'], { sessions: firstProject });
     client.setQueryData(['project-sessions', 'b'], { sessions: secondProject });
+    client.setQueryData(['project-sessions', 'a', 'summary'], { sessions: firstProject, view: 'summary' });
+    client.setQueryData(['project-sessions', 'b', 'summary'], { sessions: secondProject, view: 'summary' });
     const invalidate = vi.spyOn(client, 'invalidateQueries');
     const complete = (id: string, state: 'deleted' | 'failed', projectPending: boolean) => socket.onmessage?.({
       data: JSON.stringify({ type: 'session.record-deletion', session_id: id, project_id: 'a',
@@ -209,8 +229,15 @@ describe('shared resource stream cache', () => {
     expect(invalidate).not.toHaveBeenCalled();
     expect(client.getQueryData(['project-sessions', 'a'])).toEqual({ sessions: [{ id: 'a-0', record_deletion: 'failed' }, firstProject.at(-1)] });
     expect(client.getQueryData(['project-sessions', 'b'])).toEqual({ sessions: secondProject });
+    expect(client.getQueryData(['project-sessions', 'a', 'summary'])).toEqual({
+      sessions: [{ id: 'a-0', record_deletion: 'failed' }, firstProject.at(-1)], view: 'summary',
+    });
     complete('a-25', 'deleted', false);
     expect(client.getQueryData(['sessions'])).toEqual({ sessions: [{ id: 'a-0', record_deletion: 'failed' }, ...secondProject] });
+    expect(client.getQueryData(['project-sessions', 'a', 'summary'])).toEqual({
+      sessions: [{ id: 'a-0', record_deletion: 'failed' }], view: 'summary',
+    });
+    expect(client.getQueryData(['project-sessions', 'b', 'summary'])).toEqual({ sessions: secondProject, view: 'summary' });
     expect(invalidate.mock.calls.map(([filter]) => filter?.queryKey)).toEqual([['project-sessions', 'a'], ['sessions'], ['admin-monitor']]);
   });
 

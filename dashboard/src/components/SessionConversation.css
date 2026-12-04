@@ -665,8 +665,6 @@ a:focus-visible .conversation-file-reference {outline:2px solid var(--accent);ou
 .session-chat-question-reminder {display:flex;align-items:center;width:100%;gap:8px;padding:8px 10px;border:1px solid var(--border);border-radius:8px;font-size:12px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;}
 .session-chat-question-reminder span {margin-left:auto;flex-shrink:0;color:var(--accent);}
 
-.session-history-conversation .conversation-markdown {font-size:13px;line-height:1.65;}
-.session-history-conversation p {margin:4px 0;}
 
 .session-pane-switch button[aria-pressed="true"] {background:var(--accent,#3566eb);color:#fff;font-weight:600;box-shadow:0 1px 3px #0002;}
 .session-pane-switch button[aria-pressed="false"] {color:var(--text-secondary);}

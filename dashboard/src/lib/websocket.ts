@@ -64,12 +64,13 @@ async function refreshSessionRow(client:QueryClient,id:string,projectId?:string)
     query.queryKey[0]==='sessions' || query.queryKey[0]==='project-sessions' && (!projectId || query.queryKey[1]===projectId),
   }).filter(([, data])=>data?.sessions.some(session=>session.id===id));
   if (!cached.length) return;
+  const view = cached.every(([key]) => key[0] === 'project-sessions' && key[2] === 'summary') ? 'summary' : undefined;
   const queryKey = ['workspace-session-update', id];
   // Cancel an older read that may have started before this event.
   await client.cancelQueries({queryKey,exact:true});
   const {sessions:[row]} = await client.fetchQuery({
     queryKey,
-    queryFn:({signal})=>api.sessions.list(undefined,projectId,signal,undefined,id),
+    queryFn:({signal})=>api.sessions.list(undefined,projectId,signal,view,id),
     staleTime:0,
     gcTime:0,
     retry:false,
@@ -214,22 +215,21 @@ export function connectStream() {
           ? [['project-sessions', event.project_id], ['sessions']]
           : [['sessions']];
         for (const queryKey of keys) {
-          const cached = client.getQueryData<{ sessions: Session[] }>(queryKey);
-          if (cached?.sessions.some(session => session.id === id)) {
+          for (const [key, cached] of client.getQueriesData<{ sessions: Session[] }>({ queryKey })) {
+            if (!cached?.sessions.some(session => session.id === id)) continue;
             // A response captured before the deletion cannot replace this result.
-            void client.cancelQueries({ queryKey, exact: true });
-            client.setQueryData<{ sessions: Session[] }>(queryKey, current => current && ({
+            void client.cancelQueries({ queryKey: key, exact: true });
+            client.setQueryData<{ sessions: Session[] }>(key, current => current && ({
               ...current,
               sessions: state === 'deleted'
                 ? current.sessions.filter(session => session.id !== id)
                 : current.sessions.map(session => session.id === id ? { ...session, record_deletion: 'failed' } : session),
             }));
           }
-          if (!projectPending) void client.invalidateQueries({ queryKey, exact: true });
+          if (!projectPending) void client.invalidateQueries({ queryKey });
         }
         if (state === 'deleted') {
           client.removeQueries({ queryKey: ['session-record', id], exact: true });
-          client.removeQueries({ queryKey: ['project-session-detail', id], exact: true });
         }
         if (!projectPending) void client.invalidateQueries({ queryKey: ['admin-monitor'] });
         return;

@@ -20,8 +20,7 @@ beforeEach(() => {
   records = [ended, active];
   client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   client.setQueryData(['sessions'], { sessions: [ended, active, { ...ended, id: 'other-project', project_id: 'other' }] });
-  vi.mocked(api.sessions.list).mockImplementation(async () => ({ sessions: records }));
-  vi.mocked(api.agent.conversation).mockResolvedValue({messages:[{id:'q',role:'user',text:'用户问题不冒充进展',timestamp:null},{id:'progress',role:'assistant',phase:'commentary',text:'正在核对配置。',timestamp:'2026-10-31T02:00:00Z'},{id:'result',role:'assistant',phase:'final',text:'已完成核对。',timestamp:'2026-10-31T02:01:00Z'}]} as any);
+  vi.mocked(api.sessions.list).mockImplementation(async (_status, _id, _signal, view) => ({ sessions: records, view }));
   vi.mocked(api.sessions.output).mockResolvedValue({ chunks: [], hasMore: false, oldestSeq: null });
   vi.mocked(api.sessions.queueEndedRecordDeletions).mockImplementation(async (_project, ids) => {
     records = records.map(record => ids.includes(record.id) ? { ...record, record_deletion: 'pending' } : record);
@@ -29,24 +28,24 @@ beforeEach(() => {
   });
 });
 afterEach(() => client.clear());
-async function mount() {
+async function mount(onOpen = vi.fn()) {
   render(<QueryClientProvider client={client}><SessionHistoryPanel projectId="project" openTabIds={new Set(['ended'])}
-    displayNames={{ ended: '已关闭的会话' }} onOpen={vi.fn()} /></QueryClientProvider>);
+    displayNames={{ ended: '已关闭的会话' }} onOpen={onOpen} /></QueryClientProvider>);
   await screen.findByRole('button', { name: '删除会话 已关闭的会话' });
 }
 
-it('shows ready projects before the remaining lists and native summaries finish', async () => {
+it('shows ready projects and only requests lightweight lists even with cached full records', async () => {
   const projects: Project[] = [
     { id: 'project', name: 'Project Alpha', path: '/alpha', description: null, color: '', created_at: '' },
     { id: 'other', name: 'Project Beta', path: '/beta', description: null, color: '', created_at: '' },
   ];
   const deferredBeta = Promise.withResolvers<{ sessions: Session[]; view: 'summary' }>();
-  const deferredPreview = Promise.withResolvers<{ sessions: Session[] }>();
   const beta = { ...ended, id: 'beta', project_id: 'other', task: 'Beta task' };
+  const cached = { ...ended, content_summary: '原生对话摘要' };
+  client.setQueryData(['project-sessions', 'project'], { sessions: [cached] });
   vi.mocked(api.sessions.list).mockImplementation(async (_status, id, _signal, view) => {
-    if (id === 'other') return view === 'summary' ? deferredBeta.promise : { sessions: [beta] };
-    if (view === 'summary') return { sessions: [ended], view };
-    return deferredPreview.promise;
+    if (id === 'other') return deferredBeta.promise;
+    return { sessions: [ended], view };
   });
   render(<QueryClientProvider client={client}><SessionHistoryPanel projects={projects}
     openTabIds={new Set()} onOpen={vi.fn()} /></QueryClientProvider>);
@@ -61,15 +60,12 @@ it('shows ready projects before the remaining lists and native summaries finish'
     await act(async () => deferredBeta.resolve({ sessions: [beta], view: 'summary' }));
     expect(await within(table).findByRole('button', { name: 'Beta task', exact: true })).toBeVisible();
     expect(screen.queryByText('正在加载其余项目…')).not.toBeInTheDocument();
-    await waitFor(() => expect(vi.mocked(api.sessions.list).mock.calls.some(
-      ([, id, , view]) => id === 'project' && view === undefined,
-    )).toBe(true), { timeout: 2500 });
-    expect(within(table).getByRole('button', { name: ended.task, exact: true })).toBeVisible();
-    await act(async () => deferredPreview.resolve({ sessions: [{ ...ended, content_summary: '原生对话摘要' }] }));
-    expect(await within(table).findByText('原生对话摘要')).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: '刷新' }));
+    await waitFor(() => expect(api.sessions.list).toHaveBeenCalledTimes(4));
+    expect(vi.mocked(api.sessions.list).mock.calls.map(call => call[3])).toEqual(Array(4).fill('summary'));
+    expect(client.getQueryData(['project-sessions', 'project'])).toEqual({ sessions: [cached] });
   } finally {
     deferredBeta.resolve({ sessions: [], view: 'summary' });
-    deferredPreview.resolve({ sessions: [] });
   }
 });
 
@@ -91,14 +87,13 @@ describe('project session deletion', () => {
   });
 
   it('closes bulk confirmation on queue acceptance, keeps rejected rows selected, and allows more work', async () => {
-    records = [ended, active, { ...ended, id: 'second', task: 'Second task', agent_environment_id: 'provider:xindu' }];
+    records = [ended, active, { ...ended, id: 'second', task: 'Second task' }];
     vi.mocked(api.sessions.queueEndedRecordDeletions).mockImplementation(async () => {
       records = records.map(row => row.id === 'ended' ? { ...row, record_deletion: 'pending' } : row);
       return { accepted_ids: ['ended'], rejected_ids: ['second'] };
     });
     const user = userEvent.setup();
     await mount();
-    expect(await screen.findByText('xindu')).toBeVisible();
     expect(screen.getByRole('checkbox', { name: '选择会话 Active task' })).toBeDisabled();
     await user.click(screen.getByRole('checkbox', { name: '全选可删除会话' }));
     await user.click(screen.getByRole('button', { name: '批量删除 (2)' }));
@@ -125,14 +120,19 @@ describe('project session deletion', () => {
     await user.click(within(dialog).getByRole('button', { name: '取消' }));
     expect(screen.getByRole('checkbox', { name: '选择会话 已关闭的会话' })).toBeChecked();
   });
-  it('uses the common actions column and seven-column detail rows, and waits for confirmation', async () => {
+  it('opens sessions directly from a compact list and confirms before deletion', async () => {
     const user = userEvent.setup();
-    await mount();
+    const onOpen = vi.fn();
+    await mount(onOpen);
     const table = screen.getByRole('table', { name: '会话历史' });
-    expect(within(table).getAllByRole('columnheader').at(-1)).toHaveTextContent('操作');
+    expect(within(table).getAllByRole('columnheader').slice(1).map(header => header.getAttribute('aria-label') || header.textContent)).toEqual([
+      '会话名称', '创建时间', '最近更新', '操作',
+    ]);
     expect(screen.getByRole('button', { name: '删除会话 Active task' })).toBeDisabled();
-    await user.click(screen.getByRole('button', { name: '展开会话 已关闭的会话' }));
-    expect((await screen.findByText('最近会话内容')).closest('td')).toHaveAttribute('colspan', '8');await screen.findByText('已完成核对。');expect(screen.getByText('正在核对配置。')).toBeVisible();expect(screen.getByText('进展')).toBeVisible();expect(screen.getByText('结果')).toBeVisible();expect(screen.queryByText('用户问题不冒充进展')).not.toBeInTheDocument();expect(api.sessions.output).not.toHaveBeenCalled();
+    await user.click(within(table).getByRole('button', { name: '已关闭的会话', exact: true }));
+    expect(onOpen).toHaveBeenCalledExactlyOnceWith(ended);
+    expect(api.agent.conversation).not.toHaveBeenCalled();
+    expect(api.codexEnvironments.list).not.toHaveBeenCalled();
     await user.click(screen.getByRole('button', { name: '删除会话 已关闭的会话' }));
     expect(api.sessions.queueEndedRecordDeletions).not.toHaveBeenCalled();
     await user.click(within(screen.getByRole('dialog', { name: '删除记录' })).getByRole('button', { name: '取消' }));
@@ -184,7 +184,7 @@ describe('project session deletion', () => {
     expect(dialog).toBeVisible();
     await act(async () => reject(new Error('无法删除记录')));
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('无法删除记录');
-    expect(client.getQueryData<{ sessions: Session[] }>(['project-sessions', 'project'])?.sessions).toContainEqual(ended);
+    expect(screen.getByRole('button', { name: '已关闭的会话', exact: true })).toBeVisible();
     await user.click(within(dialog).getByRole('button', { name: '删除记录', exact: true }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(screen.getByText('后台删除中')).toBeVisible();

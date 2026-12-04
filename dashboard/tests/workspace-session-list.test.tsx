@@ -1,8 +1,8 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { act, render } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { api, type Session } from '../src/lib/api';
-import { useWorkspaceSessionList } from '../src/lib/workspace-session-list';
+import { projectSessionSummaryOptions, useWorkspaceSessionList } from '../src/lib/workspace-session-list';
 import { useStreamStore } from '../src/lib/websocket';
 
 it.each([true, false])('enriches the summary and only polls as a fallback (connected: %s)', async connected => {
@@ -30,6 +30,29 @@ it.each([true, false])('enriches the summary and only polls as a fallback (conne
     client.clear();
     list.mockRestore();
     useStreamStore.getState().setConnected(wasConnected);
+    vi.useRealTimers();
+  }
+});
+
+it.each([true, false])('keeps history reads lightweight after background polling and invalidation (connected: %s)', async connected => {
+  vi.useFakeTimers();
+  const client = new QueryClient();
+  const list = vi.spyOn(api.sessions, 'list').mockResolvedValue({ sessions: [], view: 'summary' });
+  function History() { useQuery(projectSessionSummaryOptions(connected, 'project')); return null; }
+  const view = render(<QueryClientProvider client={client}><History /></QueryClientProvider>);
+  try {
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(list).toHaveBeenCalledExactlyOnceWith(undefined, 'project', expect.any(AbortSignal), 'summary');
+    await act(async () => { await vi.advanceTimersByTimeAsync(14000); });
+    expect(list).toHaveBeenCalledTimes(connected ? 1 : 2);
+    await act(async () => { await client.invalidateQueries({ queryKey: ['project-sessions', 'project'] }); });
+    expect(list).toHaveBeenCalledTimes(connected ? 2 : 3);
+    expect(list.mock.calls.every(call => call[3] === 'summary')).toBe(true);
+  } finally {
+    view.unmount();
+    client.clear();
+    list.mockRestore();
     vi.useRealTimers();
   }
 });

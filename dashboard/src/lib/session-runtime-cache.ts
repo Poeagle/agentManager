@@ -34,6 +34,7 @@ export function cacheSessionRuntime(client: QueryClient, id: string, runtime: No
   if (!Number.isFinite(observedAt)) return;
   for (const prefix of ['sessions', 'project-sessions']) {
     for (const [key, list] of client.getQueriesData<SessionList>({ queryKey: [prefix] })) {
+      if (prefix === 'project-sessions' && key[2] === 'summary') continue;
       const index = list?.sessions.findIndex(session => session.id === id) ?? -1;
       if (!list || index < 0) continue;
       const session = list.sessions[index];

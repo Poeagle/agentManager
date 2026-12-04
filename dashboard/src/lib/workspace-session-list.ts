@@ -3,7 +3,7 @@ import { api } from './api';
 import { useStreamStore } from './websocket';
 
 /** Restore identities before enriching the list with native runtime and preview data. */
-export function workspaceSessionListOptions(
+function workspaceSessionListOptions(
   client: QueryClient, connected: boolean, projectId?: string,
   { background = false, active = true }: { background?: boolean; active?: boolean } = {},
 ) {
@@ -23,6 +23,16 @@ export function workspaceSessionListOptions(
       if (query.state.data?.view === 'summary' && query.state.status !== 'error') return 1000;
       return connected ? false : 15000;
     },
+  });
+}
+
+export function projectSessionSummaryOptions(connected: boolean, projectId: string) {
+  return queryOptions({
+    queryKey: ['project-sessions', projectId, 'summary'],
+    queryFn: ({ signal }) => api.sessions.list(undefined, projectId, signal, 'summary'),
+    staleTime: 1000,
+    refetchOnMount: query => !connected || query.state.isInvalidated,
+    refetchInterval: connected ? false : 15000,
   });
 }
 

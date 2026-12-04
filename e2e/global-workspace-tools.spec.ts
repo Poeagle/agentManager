@@ -80,8 +80,10 @@ test('workspace tools remain available from the project directory and include un
 
   let releaseHistory!: () => void;
   const slowHistory = new Promise<void>(resolve => { releaseHistory = resolve; });
+  const betaHistoryViews: Array<string | null> = [];
   const isBetaHistory = (url: URL) => url.pathname === '/api/sessions' && url.searchParams.get('project_id') === beta.id;
   await page.route(isBetaHistory, async route => {
+    betaHistoryViews.push(new URL(route.request().url()).searchParams.get('view'));
     await slowHistory;
     await route.continue();
   });
@@ -96,6 +98,9 @@ test('workspace tools remain available from the project directory and include un
   }
   await expect(history.getByRole('row', { name: /Workspace history b/ })).toContainText(beta.name);
   await expect(page.getByText('正在加载其余项目…')).toHaveCount(0);
+  await page.getByRole('button', { name: '刷新', exact: true }).click();
+  await expect.poll(() => betaHistoryViews.length).toBeGreaterThanOrEqual(2);
+  expect(new Set(betaHistoryViews)).toEqual(new Set(['summary']));
   await page.unroute(isBetaHistory);
   await header.getByRole('button', { name: '定时任务' }).click();
   const schedules = page.getByRole('table', { name: '定时任务列表' });

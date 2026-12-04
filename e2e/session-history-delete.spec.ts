@@ -71,6 +71,10 @@ test('project history queues a confirmed ended record and removes its persisted 
     const { state } = await (await page.request.get('/api/user-state')).json();
     return state[`project:${project.id}`]?.terminalInstances?.some((tab: { id: string }) => tab.id === session.id);
   }).toBe(false);
+  await table.getByRole('button', { name: '保留的会话', exact: true }).click();
+  await expect(table).toHaveCount(0);
+  await expect(page.getByRole('navigation', { name: '会话标签' }).getByRole('button', { name: '保留的会话', exact: true }))
+    .toHaveAttribute('aria-current', 'true');
 });
 
 test('submits one selection containing 26 and 33 ended records from two projects', async ({ page }) => {
