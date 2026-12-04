@@ -14,6 +14,41 @@ describe('conversation Markdown',()=>{
       path:new URL(url,'http://test').searchParams.get('path'),type:'file'
     }) as never);
   });
+  const svg = '<svg viewBox="0 0 120 80">\n  <title>鹈鹕</title>\n\n  <path d="M5 5H110V75Z" fill="#526c72"/>\n</svg>';
+  it.each(['raw','svg','text'])('previews a complete SVG in %s format and keeps its source',async format=>{
+    const content=format==='raw'?svg:`\`\`\`${format}\n${svg}\n\`\`\``;
+    render(<ConversationMarkdown {...props} content={content}/>);
+    const image=screen.getByRole('img',{name:'鹈鹕'});
+    expect(image.getAttribute('src')).toMatch(/^data:image\/svg\+xml/);
+    expect(document.querySelector('svg[viewBox="0 0 120 80"]')).toBeNull();
+    fireEvent.click(screen.getByText('查看 SVG 源码'));
+    expect(await screen.findByLabelText('代码内容')).toHaveTextContent('<path');
+    fireEvent.click(screen.getByRole('button',{name:'预览图片 鹈鹕'}));
+    expect(screen.getByRole('dialog',{name:'图片预览 · 鹈鹕'})).toBeVisible();
+  });
+  it('renders raw SVG only once the streamed document is complete and restores the same preview after settling',()=>{
+    const view=render(<ConversationMarkdown {...props} streaming content={svg.replace('</svg>','')}/>);
+    expect(screen.queryByRole('img')).toBeNull();
+    expect(screen.getByLabelText('代码内容')).toHaveTextContent('<svg');
+    view.rerender(<ConversationMarkdown {...props} streaming content={svg}/>);
+    const image=screen.getByRole('img',{name:'鹈鹕'});
+    view.rerender(<ConversationMarkdown {...props} content={svg}/>);
+    expect(screen.getByRole('img',{name:'鹈鹕'})).toBe(image);
+  });
+  it.each([
+    '<path d="M0 0H10"/>',
+    '<svg><path></svg>',
+    '<svg onload="window.fixture=1"><rect width="100" height="100"/></svg>',
+    '<svg><image href="https://example.invalid/img.png"/></svg>',
+    '<svg><rect fill="url(https://example.invalid/paint.svg#fill)"/></svg>',
+    '<svg><use href="#shape"><animate attributeName="href" to="https://example.invalid/shape.svg#shape"/></use></svg>',
+    '<svg><style>@import "https://example.invalid/styles.css";</style><rect/></svg>',
+    '<svg><script>window.fixture = 1;</script><rect/></svg>',
+  ])('keeps incomplete or unsupported SVG as source (%s)',source=>{
+    render(<ConversationMarkdown {...props} content={'```svg\n'+source+'\n```'}/>);
+    expect(screen.queryByRole('img')).toBeNull();
+    expect(screen.getByLabelText('代码内容')).toHaveTextContent(source);
+  });
   it('keeps consecutive image paragraphs inline as streamed content grows and settles',()=>{
     const first='说明。\n\n![第一张](https://example.com/one.png)';
     const view=render(<ConversationMarkdown {...props} streaming content={first}/>);

@@ -14,6 +14,7 @@ import {isWithinExplorerRoot,normalizeExplorerPath} from '../lib/explorer-path';
 import {highlightConversationCode,type CodeToken} from '../lib/conversation-highlight';
 import {ConversationMarkdownBlocks} from '../lib/conversation-markdown-blocks';
 import {conversationCjkStrong} from '../lib/conversation-cjk-strong';
+import {conversationSvgImage,startsWithSvg} from '../lib/conversation-svg';
 import {MarkdownTable} from './AiReply';
 import {Dialog} from './Dialog';
 import {getConversationPathInfo} from './ConversationFilePreview';
@@ -193,7 +194,30 @@ function LinkedImagePreviews({images,root,projectId}:{images:string[];root?:stri
   return images.length>0?<div className="conversation-linked-images">{images.map(path=><MarkdownImage key={path} src={path} alt={path.split('/').pop()} root={root} projectId={projectId} optional/>)}</div>:null;
 }
 
-const CodeBlock=memo(function DiagramOrCode({source,language}:{source:string;language:string}){const streaming=useContext(Streaming);return isMermaidCode(source,language)?<MermaidDiagram source={source} streaming={streaming}/>:<PlainCodeBlock source={source} language={language}/>;});
+const svgLanguages = new Set(['', 'svg', 'xml', 'html', 'text', 'txt', 'plaintext']);
+const CodeBlock=memo(function DiagramOrCode({source,language}:{source:string;language:string}){
+  const streaming=useContext(Streaming);
+  if(isMermaidCode(source,language))return <MermaidDiagram source={source} streaming={streaming}/>;
+  if(svgLanguages.has(language.toLowerCase())&&startsWithSvg(source))return <SvgCodeBlock source={source} language={language}/>;
+  return <PlainCodeBlock source={source} language={language}/>;
+});
+function SvgCodeBlock({source,language}:{source:string;language:string}) {
+  const image=useMemo(()=>conversationSvgImage(source),[source]);
+  const preview=useConversationImagePreview();
+  const [failed,setFailed]=useState<string>();
+  const [showSource,setShowSource]=useState(false);
+  if(!image||image.src===failed)return <PlainCodeBlock source={source} language={language}/>;
+  return <figure className="conversation-svg-preview">
+    <button type="button" className="conversation-inline-image" aria-label={`预览图片 ${image.name}`}
+      data-chat-artifact="" data-chat-artifact-name={image.name} onClick={()=>preview?.(image)}>
+      <img src={image.src} alt={image.name} loading="lazy" onError={()=>setFailed(image.src)}/>
+    </button>
+    <details onToggle={event=>setShowSource(event.currentTarget.open)}>
+      <summary>查看 SVG 源码</summary>
+      {showSource&&<PlainCodeBlock source={source} language="svg"/>}
+    </details>
+  </figure>;
+}
 const PlainCodeBlock=memo(function PlainCodeBlock({source,language}:{source:string;language:string}) {
   const streaming=useContext(Streaming);const [wrap,setWrap]=useState(false);const [copied,setCopied]=useState(false);const [copyError,setCopyError]=useState(false);
   const [highlighted,setHighlighted]=useState<{source:string;tokens:CodeToken[]}|null>(null);
@@ -264,9 +288,10 @@ export const ConversationMarkdown=memo(function ConversationMarkdown({content,me
   content:string;messageId:string;streaming?:boolean;projectPath?:string;projectId:string|null;onOpenFile?:(path:string)=>void;onNavigate:()=>void;footer?:ReactNode;generatedImages?:ReadonlyMap<string,string>;
 }) {
   const allowLocalFiles=useConversationLocalFiles();
+  const rawSvg=startsWithSvg(content);
   const blockReader=useRef<ConversationMarkdownBlocks|null>(null);
   blockReader.current??=new ConversationMarkdownBlocks();
-  const chunks=blockReader.current.update(content,streaming);
+  const chunks=blockReader.current.update(rawSvg?'':content,streaming);
   // Keep one Markdown tree when image occurrences need a shared identity.
   const blocks=imageMarkdown.test(content)?[{key:0,offset:0,source:content,kind:chunks.at(-1)?.kind}]:chunks;
   const components=useMemo<Components>(()=>{
@@ -320,5 +345,5 @@ export const ConversationMarkdown=memo(function ConversationMarkdown({content,me
     };
   },[messageId,projectPath,projectId,onOpenFile,onNavigate,generatedImages,allowLocalFiles]);
   const inline=trailingKinds.has(blocks.at(-1)?.kind||'');
-  return <ConversationImagePreviewRoot><Streaming.Provider value={streaming}><ImagePaths.Provider value={{root:projectPath,projectId,generatedImages}}><div className="markdown-preview conversation-markdown">{blocks.map((block,index)=><MarkdownSegment key={block.key} source={block.source} offset={block.offset} components={components} kind={block.kind} footer={inline&&index===blocks.length-1?footer:undefined}/>)}{!inline&&footer&&<div className="conversation-footer-fallback">{footer}</div>}</div></ImagePaths.Provider></Streaming.Provider></ConversationImagePreviewRoot>;
+  return <ConversationImagePreviewRoot><Streaming.Provider value={streaming}><ImagePaths.Provider value={{root:projectPath,projectId,generatedImages}}><div className="markdown-preview conversation-markdown">{rawSvg?<CodeBlock source={content} language=""/>:blocks.map((block,index)=><MarkdownSegment key={block.key} source={block.source} offset={block.offset} components={components} kind={block.kind} footer={inline&&index===blocks.length-1?footer:undefined}/>)}{(rawSvg||!inline)&&footer&&<div className="conversation-footer-fallback">{footer}</div>}</div></ImagePaths.Provider></Streaming.Provider></ConversationImagePreviewRoot>;
 });

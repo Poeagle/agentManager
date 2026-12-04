@@ -1,7 +1,46 @@
 import {test,expect,type Locator} from '@playwright/test';
-import {mkdirSync,writeFileSync,readFileSync} from 'fs';
+import {mkdirSync,writeFileSync,readFileSync,rmSync} from 'fs';
 import {join} from 'path';
 import {createRequire} from 'node:module';
+
+test('plays inline SVG animation in the conversation and preserves its source across reload',async({page})=>{
+ const dir=join(process.cwd(),'dashboard/.test-data/svg-proof');
+ mkdirSync(dir,{recursive:true});
+ const smil='<svg width="160" height="100" viewBox="0 0 160 100"><title>SMIL 动画</title><rect width="160" height="100" fill="white"/><circle cx="25" cy="50" r="16" fill="red"><animate attributeName="cx" values="25;135;25" dur="2s" repeatCount="indefinite"/></circle></svg>';
+ const css='<svg xmlns="http://www.w3.org/2000/svg" width="160" height="100"><title>CSS 动画</title><style>@keyframes slide { to { transform: translateX(110px) } } circle { animation: slide 1s linear infinite alternate; }</style><rect width="160" height="100" fill="white"/><circle cx="25" cy="50" r="16" fill="blue"/></svg>';
+ const fixture=join(dir,'svg-harness.tsx');
+ try {
+  writeFileSync(fixture,`import React from 'react';import {createRoot} from 'react-dom/client';
+    import {ConversationMarkdown} from '../../src/components/ConversationMarkdown';
+    import '../../src/components/SessionConversation.css';
+    const samples=${JSON.stringify([smil,'```svg\n'+css+'\n```'])};
+    createRoot(document.getElementById('root')!).render(samples.map((content,i)=>
+      <ConversationMarkdown key={i} content={content} messageId={'svg-'+i} projectId={null} onNavigate={()=>{}}/>));`);
+  await page.route('**/svg-proof',route=>route.fulfill({contentType:'text/html',body:`<!doctype html>
+    <script type="module">import RefreshRuntime from "/@react-refresh";RefreshRuntime.injectIntoGlobalHook(window);window.$RefreshReg$=()=>{};window.$RefreshSig$=()=>type=>type;window.__vite_plugin_react_preamble_installed__=true;</script>
+    <div id="root"></div><script type="module" src="/@fs${fixture}"></script>`}));
+  await page.setViewportSize({width:390,height:720});
+  await page.goto('/svg-proof');
+  for(const name of ['SMIL 动画','CSS 动画']){
+   const image=page.getByRole('img',{name});
+   await expect(image).toBeInViewport({ratio:1});
+   await expect.poll(()=>image.evaluate((img:HTMLImageElement)=>img.naturalWidth)).toBe(160);
+   const first=await image.screenshot();
+   await expect.poll(async()=>first.equals(await image.screenshot())).toBe(false);
+  }
+  await page.getByText('查看 SVG 源码').first().click();
+  await expect(page.getByLabel('代码内容')).toContainText('repeatCount');
+  await page.reload();
+  const trigger=page.getByRole('button',{name:'预览图片 SMIL 动画'});
+  await trigger.focus();
+  await trigger.press('Enter');
+  await expect(page.getByRole('dialog',{name:'图片预览 · SMIL 动画'})).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(trigger).toBeFocused();
+ } finally {
+  rmSync(dir,{recursive:true,force:true});
+ }
+});
 
 async function diagramAppearance(image: Locator, selectors = ['g.node rect', 'path.flowchart-link']) {
   return image.evaluate(async (img: HTMLImageElement, [nodeSelector, edgeSelector]) => {
