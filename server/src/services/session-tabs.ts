@@ -1,6 +1,17 @@
 import {getDb} from '../db/index.js';
 import {broadcastEphemeral} from './event-store.js';
 export interface SavedSessionTab {sessionId:string;userId:string;projectId:string;name:string}
+
+export function savedSessionTabName(sessionId: string, userId: string, projectId: string): string | undefined {
+ const row = getDb().prepare('SELECT value FROM user_ui_state WHERE user_id=? AND key=?')
+  .get(userId, `project:${projectId}`) as {value:string}|undefined;
+ try {
+  const state = JSON.parse(row?.value || '{}');
+  const tab = Array.isArray(state?.terminalInstances) ? state.terminalInstances.find((entry: {id?:string}) => entry?.id === sessionId) : undefined;
+  const name = tab?.customLabel || state?.terminalLabels?.[sessionId] || tab?.label;
+  return typeof name === 'string' ? name : undefined;
+ } catch { return undefined; }
+}
 export function savedSessionTabs():SavedSessionTab[] {
  const rows=getDb().prepare("SELECT user_id,key,value FROM user_ui_state WHERE key LIKE 'project:%'").all() as Array<{user_id:string;key:string;value:string}>;
  return rows.flatMap(row=>{try{const state=JSON.parse(row.value);return (Array.isArray(state.terminalInstances)?state.terminalInstances:[]).filter((tab:any)=>typeof tab?.id==='string').map((tab:any)=>({sessionId:tab.id,userId:row.user_id,projectId:row.key.slice(8),name:tab.customLabel||state.terminalLabels?.[tab.id]||tab.label||tab.id}));}catch{return [];}});

@@ -100,6 +100,8 @@ JSON
 
 保存成功后，授权标签页下次查询即读取当前正文。如果返回 409，先获取当前条目再决定如何更新。`read-knowledge --history` 为兼容入口，只提供当前元数据，可读取已归档条目的变更编号。旧正文随更新覆盖，旧卡片保留保存原因。
 
+接收标签页的「来源标签页名 | 条目标题」卡片由浏览器在发布后刷新。网页从 `GET /api/knowledge/tabs/:tabId/changes` 读取本标签页的 `changes` 和可读的 `received_changes`。Agent 用 `memory` 或 `skill` 搜索并读取正文。只有有权查看来源标签页的读者会看到它的名称。
+
 按用途和受众选择作用域。个人范围使用 `write-knowledge --scope private-platform` 或 `--scope private-project`，权限以当前用户的 Agent API 写权限为准。确认经验适用于所有项目，并有平台设置写权限时，可使用 `write-knowledge --scope platform`，或从「Skills → 共享知识」推广现有项目条目。对话历史加载后，标签页在相应轮次显示保存动作和条目名。空会话的记录可从共享知识查看。当前卡片和详情展示固定正文路径。Skill 目录可浏览 `SKILL.md` 及同目录中的参考文件和脚本。旧版待审核内容可从「旧版草稿」读取和保存。
 
 

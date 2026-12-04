@@ -1790,17 +1790,21 @@ export function SessionConversation({
   const groups = groupConversationProgress(duplicateImages.size ? displayed.filter(message=>!duplicateImages.has(message.id)) : displayed);
   const showKnowledgeChanges = active && canRead && !notificationView && !!session.project_id && session.mode === 'session';
   const { data: knowledgeUpdates } = useSessionKnowledgeChanges(session.id, agentNativeId(session), showKnowledgeChanges);
-  const changesByInput = useMemo(() => showKnowledgeChanges && !loading && knowledgeUpdates?.changes.length
-    ? knowledgeChangesByNextInput(knowledgeUpdates.changes, displayed.filter(message =>
-      message.role === 'user' && !isWaitingConversationInput(message) && !automaticConversationContext(message.text)), hasMore)
-    : undefined, [showKnowledgeChanges, loading, knowledgeUpdates, displayed, hasMore]);
+  const changesByInput = useMemo(() => {
+    if (!showKnowledgeChanges || loading || !knowledgeUpdates) return;
+    const changes = [...knowledgeUpdates.changes, ...(knowledgeUpdates.received_changes ?? [])]
+      .sort((a, b) => b.published_at.localeCompare(a.published_at));
+    if (!changes.length) return;
+    return knowledgeChangesByNextInput(changes, displayed.filter(message =>
+      message.role === 'user' && !isWaitingConversationInput(message) && !automaticConversationContext(message.text)), hasMore);
+  }, [showKnowledgeChanges, loading, knowledgeUpdates, displayed, hasMore]);
   const latestKnowledgeChange = changesByInput?.get(null)?.at(-1);
   useLayoutEffect(() => {
     if (latestKnowledgeChange && pinned.current) bottom.current?.scrollIntoView({ block: 'nearest' });
   }, [latestKnowledgeChange]);
   const knowledgeCards = (nextInput: string | null) => {
     const changes = changesByInput?.get(nextInput);
-    return changes && <SessionKnowledgeCards tabId={session.id} changes={changes} />;
+    return changes && session.project_id && <SessionKnowledgeCards tabId={session.id} projectId={session.project_id} changes={changes} />;
   };
   const splitSegments = splitProgressSegments(groups);
   const displayedLastUser=displayed.reduce((index,message,current)=>message.role==='user'&&!isWaitingConversationInput(message)&&!automaticConversationContext(message.text)?current:index,-1);

@@ -329,6 +329,7 @@ async function verifyKnowledgeCard(page: Page, client: 'claude' | 'codex') {
   const root = join(process.cwd(), '.test-data', 'e2e');
   const nativeId = randomUUID();
   const tabId = 'knowledge-' + nativeId;
+  const publisherId = 'publisher-' + nativeId;
   const path = join(root, tabId);
   const dbPath = join(root, 'agentmanager.db');
   mkdirSync(path);
@@ -340,8 +341,12 @@ async function verifyKnowledgeCard(page: Page, client: 'claude' | 'codex') {
     db.prepare(`INSERT INTO sessions(id,project_id,task,status,mode,cli_type,native_session_id,claude_session_id,created_by_user_id)
       VALUES(?,?,?,'running','session',?,?,?,?)`).run(tabId, project.id, '知识卡片验收', client, nativeId,
         client === 'claude' ? nativeId : null, user.id);
+    const publisherNativeId = randomUUID();
+    db.prepare(`INSERT INTO sessions(id,project_id,task,status,mode,cli_type,native_session_id,claude_session_id,created_by_user_id)
+      VALUES(?,?,?,'running','session','claude',?,?,?)`).run(publisherId, project.id, '原始发布任务',
+        publisherNativeId, publisherNativeId, user.id);
   } finally { db.close(); }
-  const fixtureCredential = execFileSync(process.execPath, ['--import', 'tsx', '--input-type=module', '--eval', `
+  const credentialFor = (id: string) => execFileSync(process.execPath, ['--import', 'tsx', '--input-type=module', '--eval', `
     import { initDb, closeDb } from './src/db/index.ts';
     import { agentDocsLaunch } from './src/services/agent-docs.ts';
     import { getSession } from './src/services/session-manager.ts';
@@ -350,15 +355,17 @@ async function verifyKnowledgeCard(page: Page, client: 'claude' | 'codex') {
     if (!launch) throw Error('Isolated fixture cannot issue a tab credential');
     process.stdout.write(launch.environment.AGENT_MANAGER_COLLABORATION_SESSION + '\\n');
     closeDb();
-  `, tabId], { cwd: join(process.cwd(), 'server'), env: { NODE_ENV: 'test', AGENTMANAGER_DB_PATH: dbPath,
+  `, id], { cwd: join(process.cwd(), 'server'), env: { NODE_ENV: 'test', AGENTMANAGER_DB_PATH: dbPath,
     HOME: join(root, 'home'), PATH: process.env.PATH }, encoding: 'utf8' }).trim().split('\n').at(-1);
+  const fixtureCredential = credentialFor(tabId);
 
   await page.request.put('/api/settings', { data: { settings: { statusline_prompted: 'true' } } });
   await page.request.put('/api/user-state/app', { data: { value: {
     projectTabs: [{ projectId: project.id, projectName: project.name }], activeTab: `project-${project.id}`,
   } } });
   await page.request.put('/api/user-state/' + encodeURIComponent(`project:${project.id}`), { data: { value: {
-    terminalInstances: [{ id: tabId, label: '知识卡片' }], activeTerminalId: tabId, explorerInstances: [], hiddenSessionIds: [],
+    terminalInstances: [{ id: tabId, label: '知识卡片' }], terminalLabels: { [publisherId]: '发布标签页' },
+    activeTerminalId: tabId, explorerInstances: [], hiddenSessionIds: [],
   } } });
   const conversationPath = `/api/sessions/${tabId}/conversation`;
   const inputTime = new Date(Date.now() - 60_000).toISOString();
@@ -409,9 +416,10 @@ async function verifyKnowledgeCard(page: Page, client: 'claude' | 'codex') {
     });
   }
 
-  const write = async (kind: 'skill' | 'memory', item_id: string, title: string, content: string, base_revision = 0, keywords: string[] = []) => {
+  const write = async (kind: 'skill' | 'memory', item_id: string, title: string, content: string, base_revision = 0,
+    keywords: string[] = [], credential = fixtureCredential) => {
     const response = await page.request.post('/api/agent-docs/mcp', {
-      headers: { authorization: `Bearer ${fixtureCredential}`, accept: 'application/json, text/event-stream' },
+      headers: { authorization: `Bearer ${credential}`, accept: 'application/json, text/event-stream' },
       data: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: kind, arguments: {
         action: base_revision > 0 ? 'update' : kind === 'skill' ? 'create' : 'add',
         scope: 'project', request_id: randomUUID(), item_id, title, content, base_revision,
@@ -552,6 +560,20 @@ async function verifyKnowledgeCard(page: Page, client: 'claude' | 'codex') {
   await page.reload();
   await expect(freshCard).toBeVisible();
   await expect(cards.getByRole('button')).toHaveCount(1);
+
+  const incoming = cards.getByRole('button', { name: '发布标签页 | 跨标签页检查', exact: true });
+  await expect(incoming).toHaveCount(0);
+  await write(client === 'claude' ? 'memory' : 'skill', 'incoming-check', '跨标签页检查', '接收方可以读取这条知识。', 0, [], credentialFor(publisherId));
+  await expect(incoming).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await incoming.click();
+  const incomingDetail = page.getByRole('dialog', { name: '跨标签页检查', exact: true });
+  await expect(incomingDetail.getByText(/接收方可以读取这条知识/)).toBeVisible();
+  await incomingDetail.getByRole('button', { name: '关闭跨标签页检查' }).click();
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.reload();
+  await expect(incoming).toHaveCount(1);
+  await expect(freshCard).toBeVisible();
 
   await page.getByTitle('Skills', { exact: true }).click();
   const skillRow = page.getByRole('table', { name: 'Skills', exact: true }).getByRole('row', { name: /项目共享 Skills.*焦点回归流程/ })

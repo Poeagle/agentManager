@@ -191,6 +191,7 @@ export function connectStream() {
         return;
       }
       if (event.type === 'knowledge.published') {
+        if (queryClientRef) refreshTabKnowledgeChanges(queryClientRef);
         void queryClientRef?.invalidateQueries({ queryKey: ['shared-knowledge'] });
         void queryClientRef?.invalidateQueries({ queryKey: ['skill-library'] });
         void queryClientRef?.invalidateQueries({ queryKey: ['skill-package'], predicate: query =>
