@@ -8,7 +8,7 @@ import { getDb } from '../db/index.js';
 import { config } from '../config.js';
 import { knowledgeReadCounts, withKnowledgeReadCounts } from './knowledge-usage.js';
 import { broadcastEphemeral } from './event-store.js';
-import { hasPersonalKnowledgeAccess, notifyPersonalKnowledgeRecipients, receivedPersonalKnowledge } from './personal-knowledge-access.js';
+import { hasPersonalKnowledgeAccess, notifyPersonalKnowledgeRecipients, personalKnowledgeGrantRecipients, receivedPersonalKnowledge, setPersonalKnowledgeAccess } from './personal-knowledge-access.js';
 
 export const knowledgeScopes = ['platform', 'project', 'private-platform', 'private-project'] as const;
 export type KnowledgeScopeName = typeof knowledgeScopes[number];
@@ -58,17 +58,21 @@ export type KnowledgeSource = { user_id: string; project_id?: string; tab_id?: s
 type Summary = { title: string; description: string; keywords: string[]; startup: boolean };
 type Body = { reference?: string };
 export type KnowledgeMark = { start: number; end: number; kind: 'added' | 'modified' | 'removed' };
+type MergeSource = { item_id: string; revision: number };
+type MemoryMaintenance = { active_count: number; threshold: number };
+type ThresholdChange = MemoryMaintenance & { previous_threshold: number; key: string; fingerprint: string; reason: string; updated_by: string };
 type ChangeMarks = { body: KnowledgeMark[]; keywords: KnowledgeMark[] };
 type CurrentBody = { kind: KnowledgeKind; id: string; content: string };
 type Revision = Summary & Body & {
   revision: number; archived: boolean; proposal_id?: string; reason: string;
   operation?: KnowledgeChange['operation'];
   conversation_started_at?: string;
+  merged_sources?: MergeSource[];
   source: KnowledgeSource; published_by: string; published_at: string;
 };
 type Item = { kind: KnowledgeKind; id: string; versions: Revision[]; marks?: ChangeMarks };
 type Change = { item_id: string; kind: KnowledgeKind; base_revision: number; reason: string } &
-  ({ operation: 'write'; title: string; description: string; keywords: string[]; startup: boolean; content: string }
+  ({ operation: 'write' | 'merge'; merge_sources?: MergeSource[]; title: string; description: string; keywords: string[]; startup: boolean; content: string }
   | { operation: 'archive' }
   | { operation: 'restore'; revision: number });
 export type KnowledgeChange = Change & { request_id: string };
@@ -78,8 +82,8 @@ type LegacyDraft = Summary & Partial<Body> & {
   status: 'pending' | 'published' | 'rejected';
   reviewed_by?: string; reviewed_at?: string; review_note?: string; published_revision?: number;
 };
-type Receipt = { id: string; fingerprint: string; revision: number };
-type Catalog = { layout?: 2; items: Item[]; changes?: Receipt[]; proposals?: LegacyDraft[] };
+type Receipt = { id: string; fingerprint: string; revision: number; memory_maintenance?: MemoryMaintenance };
+type Catalog = { layout?: 2; items: Item[]; changes?: Receipt[]; proposals?: LegacyDraft[]; memory_threshold?: ThresholdChange };
 type PendingWrite = { data: Catalog; body: CurrentBody };
 export type KnowledgeFilter = { kind?: KnowledgeKind; q?: string; limit: number };
 
@@ -87,6 +91,7 @@ const itemName = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const safeName = /^[\w-]{1,100}$/;
 const root = () => join(dirname(resolve(config.dbPath)), 'knowledge');
 const mutations = new Map<string, Promise<unknown>>();
+const defaultMemoryThreshold = 40;
 export const sharedKnowledgeMaxBodyBytes = 48 * 1024;
 const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT';
 
@@ -443,6 +448,79 @@ function itemFor(data: Catalog, kind: KnowledgeKind, id: string) {
   return data.items.find(item => item.kind === kind && item.id === id);
 }
 
+function memoryMaintenance(data: Catalog) {
+  return {
+    active_count: data.items.reduce((count, item) => count + Number(item.kind === 'memory' && item.versions.at(-1)?.archived === false), 0),
+    threshold: data.memory_threshold?.threshold ?? defaultMemoryThreshold,
+  };
+}
+
+export async function deferMemoryMaintenance(scope: KnowledgeScope, userId: string,
+  input: { request_id: string; threshold: number; reason: string }) {
+  if ('userId' in scope && scope.userId !== userId) throw new KnowledgeError(403, '只能整理自己的个人记忆');
+  const key = JSON.stringify([userId, input.request_id]);
+  const fingerprint = createHash('sha256').update(JSON.stringify([input.threshold, input.reason])).digest('hex');
+  return mutate(scope, async data => {
+    const saved = data.memory_threshold;
+    if (saved?.key === key) {
+      if (saved.fingerprint !== fingerprint) throw new KnowledgeError(409, '请求 ID 对应另一项阈值变更');
+      return { active_count: saved.active_count, threshold: saved.threshold, previous_threshold: saved.previous_threshold };
+    }
+    const current = memoryMaintenance(data);
+    if (input.threshold !== current.threshold || current.active_count < current.threshold) {
+      throw new KnowledgeError(409, '记忆条数或阈值已变化，请按最新写入回执判断');
+    }
+    // Leave room for new knowledge when the current set has distinct uses.
+    const result = { active_count: current.active_count, threshold: current.active_count + 10, previous_threshold: current.threshold };
+    data.memory_threshold = { ...result, key, fingerprint, reason: input.reason, updated_by: userId };
+    return result;
+  });
+}
+
+export async function changeManagedPersonalKnowledgeGrant(scope: KnowledgeScope, kind: KnowledgeKind, itemId: string,
+  recipientId: string, allowed: boolean, expectedRevision?: number) {
+  if (!('userId' in scope)) throw new KnowledgeError(403, '只能管理个人知识授权');
+  return withCatalog(scope, async data => {
+    const current = itemFor(data, kind, itemId)?.versions.at(-1);
+    if (!current || (allowed && current.archived)) throw new KnowledgeError(404, '找不到你拥有的个人条目');
+    if (allowed && current.revision !== expectedRevision) throw new KnowledgeError(409, '个人条目已更新，请查看最新版再授权');
+    setPersonalKnowledgeAccess(scope.userId, {
+      scope: scope.scope, kind, itemId, projectId: 'projectId' in scope ? scope.projectId : undefined,
+    }, recipientId, allowed);
+  });
+}
+
+async function mergeInputs(scope: KnowledgeScope, data: Catalog, primary: Item | undefined, sources: MergeSource[] | undefined,
+  content: string) {
+  if (!primary || primary.kind !== 'memory' || primary.versions.at(-1)?.archived) {
+    throw new KnowledgeError(409, '保留的记忆必须仍处于发布状态');
+  }
+  if (!sources?.length || sources.length > 7 || new Set([primary.id, ...sources.map(source => source.item_id)]).size !== sources.length + 1) {
+    throw new KnowledgeError(400, '合并需要 1 到 7 条不同的来源记忆');
+  }
+  const items = sources.map(source => {
+    const item = itemFor(data, 'memory', source.item_id);
+    const version = item?.versions.at(-1);
+    if (!item || !version || version.archived || version.revision !== source.revision) {
+      throw new KnowledgeError(409, '来源记忆已更新或归档，请重新读取');
+    }
+    return { item, version };
+  });
+  const original = await Promise.all([primary, ...items.map(({ item }) => item)].map(async item =>
+    readText(await bodyPath(scope, 'memory', item.id))));
+  if (Buffer.byteLength(content.trim()) >= original.reduce((total, body) => total + Buffer.byteLength(body.trim()), 0)) {
+    throw new KnowledgeError(400, '合并后的正文须短于来源正文总量');
+  }
+  if ('userId' in scope) {
+    const grants = (itemId: string) => JSON.stringify(personalKnowledgeGrantRecipients(scope.userId, {
+      scope: scope.scope, kind: 'memory', itemId, projectId: 'projectId' in scope ? scope.projectId : undefined,
+    }).sort());
+    const allowed = grants(primary.id);
+    if (items.some(({ item }) => grants(item.id) !== allowed)) throw new KnowledgeError(409, '授权对象不同的个人记忆不能合并');
+  }
+  return { items, before: original[0] };
+}
+
 function skillDocument(id: string, description: string, content: string) {
   // Shared procedural skills are one Markdown package. Keep the entry metadata
   // authoritative even if a caller submitted an existing SKILL.md.
@@ -461,7 +539,8 @@ function publishKnowledgeChange(scope: KnowledgeScope, item: { id: string; kind:
     { scope: scope.scope, projectId, itemId: item.id, kind: item.kind });
 }
 
-export async function writeKnowledge(scope: KnowledgeScope, input: KnowledgeChange, source: KnowledgeSource, conversationStartedAt?: string) {
+export async function writeKnowledge(scope: KnowledgeScope, input: KnowledgeChange, source: KnowledgeSource,
+  conversationStartedAt?: string, includeMaintenance = false) {
   if ('userId' in scope && scope.userId !== source.user_id) throw new KnowledgeError(403, '只能修改自己的个人知识');
   if (!itemName.test(input.item_id)) throw new KnowledgeError(400, '条目标识无效');
   if (input.kind === 'skill' && input.item_id === 'agent-docs') throw new KnowledgeError(409, '平台内置 agent-docs 随代码发布更新');
@@ -476,13 +555,15 @@ export async function writeKnowledge(scope: KnowledgeScope, input: KnowledgeChan
       if (previous.fingerprint !== fingerprint) throw new KnowledgeError(409, '请求 ID 对应另一项变更');
       const version = item?.versions.find(entry => entry.revision === previous.revision);
       if (!item || !version) throw Error('共享知识变更的版本丢失');
-      return { scope: scope.scope, id: item.id, kind: item.kind, ...publicRevision(version) };
+      return { scope: scope.scope, id: item.id, kind: item.kind, ...publicRevision(version),
+        ...(includeMaintenance && previous.memory_maintenance && { memory_maintenance: previous.memory_maintenance }) };
     }
     if (data.proposals?.some(draft => draft.id === id)) throw new KnowledgeError(409, '请求 ID 已用于旧版草稿');
     if ((current?.revision ?? 0) !== input.base_revision) throw new KnowledgeError(409, '条目已更新，请查看最新版再提交');
     let summary: Summary;
     let marks: ChangeMarks | undefined;
-    if (input.operation === 'write') {
+    const merging = input.operation === 'merge' ? await mergeInputs(scope, data, item, input.merge_sources, input.content) : undefined;
+    if (input.operation === 'write' || input.operation === 'merge') {
       let content = input.content.trim();
       if (input.kind === 'skill') content = skillDocument(input.item_id, input.description, content);
       if (Buffer.byteLength(content) > sharedKnowledgeMaxBodyBytes || (input.kind === 'memory' && content.length > 2400)) {
@@ -491,8 +572,8 @@ export async function writeKnowledge(scope: KnowledgeScope, input: KnowledgeChan
       summary = { title: input.title, description: input.description, keywords: input.keywords,
         startup: input.kind === 'memory' && input.startup };
       if (!content.endsWith('\n')) content += '\n';
-      const before = current && !current.archived && source.tab_id
-        ? await readText(await bodyPath(scope, input.kind, input.item_id)) : '';
+      const before = merging?.before ?? (current && !current.archived && source.tab_id
+        ? await readText(await bodyPath(scope, input.kind, input.item_id)) : '');
       if (source.tab_id) marks = { body: bodyMarks(before, content),
         keywords: markChanges(diffArrays(current?.archived ? [] : current?.keywords ?? [], input.keywords), words => words.length) };
       stage({ id: input.item_id, kind: input.kind, content });
@@ -509,14 +590,26 @@ export async function writeKnowledge(scope: KnowledgeScope, input: KnowledgeChan
       item = { id: input.item_id, kind: input.kind, versions: [] };
       data.items.push(item);
     }
+    const publishedAt = new Date().toISOString();
+    for (const other of merging?.items ?? []) {
+      const version: Revision = { ...other.version, revision: other.version.revision + 1, archived: true, operation: 'archive',
+        reason: input.reason, source: { ...source, item_id: input.item_id, item_revision: input.base_revision + 1 },
+        published_by: source.user_id, published_at: publishedAt, conversation_started_at: conversationStartedAt };
+      delete version.merged_sources;
+      other.item.versions.push(version);
+      other.item.marks = undefined;
+    }
     const version: Revision = { ...summary, revision: input.base_revision + 1, archived: input.operation === 'archive', operation: input.operation,
-      reason: input.reason, source, published_at: new Date().toISOString(), published_by: source.user_id,
+      reason: input.reason, source, published_at: publishedAt, published_by: source.user_id,
+      ...(input.operation === 'merge' && { merged_sources: input.merge_sources }),
       ...(conversationStartedAt && { conversation_started_at: conversationStartedAt }) };
     item.versions.push(version);
     item.marks = marks;
-    (data.changes ??= []).push({ id, fingerprint, revision: version.revision });
+    const count = includeMaintenance && input.kind === 'memory' && !version.archived ? memoryMaintenance(data) : undefined;
+    const maintenance = count && count.active_count >= count.threshold ? { memory_maintenance: count } : {};
+    (data.changes ??= []).push({ id, fingerprint, revision: version.revision, ...maintenance });
     changed = true;
-    return { scope: scope.scope, id: item.id, kind: item.kind, ...publicRevision(version) };
+    return { scope: scope.scope, id: item.id, kind: item.kind, ...publicRevision(version), ...maintenance };
   });
   if (changed) publishKnowledgeChange(scope, result);
   return result;

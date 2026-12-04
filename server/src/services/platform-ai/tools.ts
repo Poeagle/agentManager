@@ -362,7 +362,7 @@ export function isMutatingTool(name: string, rawArguments: string): boolean {
       const { action, endpoint_id } = JSON.parse(rawArguments);
       if (name === 'feedback') return action === 'record';
       if (name === 'platform_api') return action === 'batch' || (action === 'call' && !String(endpoint_id).startsWith('GET '));
-      return ['add', 'create', 'update', 'delete', 'restore', 'run', 'update_controls', 'switch_environment',
+      return ['add', 'create', 'update', 'delete', 'restore', 'merge', 'defer', 'run', 'update_controls', 'switch_environment',
         'send', 'reply', 'stop', 'close', 'open_batch', 'seal_batch'].includes(action);
     } catch { return false; }
   }

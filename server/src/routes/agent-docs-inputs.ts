@@ -181,6 +181,14 @@ export const knowledgeChangeFields = {
   reason: z.string().trim().min(1).max(600),
   message_id: memoryId.optional(),
 };
+export const memoryMergeSources = z.array(z.strictObject({
+  item_id: knowledgeChangeFields.item_id, revision: positiveRevision,
+})).min(1).max(7);
+export const memoryDeferFields = {
+  request_id: knowledgeChangeFields.request_id,
+  reason: knowledgeChangeFields.reason,
+  threshold: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
+};
 export const knowledgeWriteFields = {
   title: z.string().trim().min(1).max(120),
   description: z.string().trim().min(1).max(300),

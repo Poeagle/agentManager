@@ -47,9 +47,35 @@ python3 scripts/platform_api.py read-knowledge project memory "$item_id" --proje
 
 共享 Skill 也出现在当前标签页的 Skills 目录中。可用 `platform_skills.py read project <id>` 或 `read platform <id>` 读取。查询指定项目的 Skill 文件时，对 `files project <id>` 或 `read project <id>` 加 `--project-id`。
 
+## 自动精简同主题记忆
+
+记忆写入回执出现 `memory_maintenance` 时，在当前任务内检查这个作用域。它返回 `scope`、`active_count` 和 `threshold`。初始阈值是每个作用域 40 条已发布记忆。
+
+1. 用 `memory.search` 搜当前条目的主题和相近关键词，限定回执里的作用域。只读取相关条目。个人作用域跳过带其他人 `owner_id` 的结果。
+2. 只有同主题、同用途的记忆才合并。保留适用条件、已验证依据和会影响判断的例外。发现冲突时先核实。个人记忆可用 `memory.access` 核对授权对象，授权不同则分别保留。
+3. 用 `memory.merge` 传保留条目的 `item_id`、当前 `base_revision`、完整的 `title`、`description`、`content`、`reason` 和新 `request_id`。在 `merge_sources` 列出其余 1 到 7 条的 `item_id` 与当前 `revision`。平台一次提交正文并归档来源，归档后可恢复来源条目。合并后仍处于阈值时，在同一次整理中继续检查剩余候选。
+4. 如果检查后确实没有可安全精简的组合，用 `memory.defer`，附回执的 `scope`、`threshold`、新 `request_id`，在 `reason` 简述检查过的主题以及保留原因。平台把新阈值设为当前有效记忆数加 10。无需为达到条数而合并。
+5. 原结果未知时，用相同 `request_id` 和参数重试。409 表示条目、授权或阈值已变化，先核对，再决定是否需要继续。
+
+Python 备用使用 `write-knowledge --scope <scope>`。合并 JSON 的 `operation` 为 `merge`，此外传 `kind: "memory"` 和上述合并参数。确认无需合并时，传 `operation: "defer"`、`threshold`、`request_id` 和 `reason`，作用域用 `--scope`。
+
+## 判断记忆是否值得写成 Skill
+
+执行任务时，Agent 读到一条或几条成熟记忆即可主动评估。合并后也可以评估。只有同时满足以下条件才整理成 Skill，并在写入的 `reason` 里简述依据。
+
+1. **重要。** 服务一个值得重复处理的任务，或遗漏步骤会造成明显返工、质量问题或风险。
+2. **可标准化。** 有明确适用条件、可重复执行的步骤和可观察的验收结果，能用代表性任务复验。
+3. **收益更大。** 操作指引比单条记忆更能减少查找、返工或执行差异。
+
+满足时先用 `skill.search` 查同作用域的 Skill，找到匹配项就 `skill.update`，否则用 `skill.create`。引用来源记忆或验证依据，按代表性场景验收。发布留在原作用域，接触内容的用户范围不得扩大。
+
+Skill 保存且验收通过、完全覆盖原记忆的适用场景、原读者都有权限访问时，用 `memory.delete` 归档对应记忆。个人记忆带有逐条授权时，通过 `memory.access` 和 `skill.access` 核对可见范围。有独立事实、例外或权限差异的记忆继续保留。原始合并来源已经归档时，无需重复归档。
+
 ## 提炼并直接保存
 
 完成有验证依据的工作，或收到明确的长期用户纠正时，先查同主题条目并读取正文。项目规则和稳定事实适合记忆，成套操作步骤和验收用例适合 Skill。
+
+每条记忆聚焦一个适用场景。Skill 按适用场景、前置条件、顺序步骤和可观察的验收结果写。提交前逐句检查哪些信息直接支持判断、执行或验收，省去任务流水账和无关例子。原因或绕法还未证实时，记入失败经验，等用户触发整理。
 
 记忆正文开头直接写结论或做法，只保留日后用得上的条件、命令和例外。已有条目就原地更新，保留仍有用的内容，删去重复和过时说明。比如用户纠正了一行命令，就改原来的命令。过程留在对话归档，`reason` 一句话交代改动和依据，必要时用 `message_id` 指向来源。[归档回查](memory.md)
 

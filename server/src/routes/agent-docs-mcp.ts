@@ -8,9 +8,9 @@ import { z } from 'zod';
 import { platformCapabilityInvocation, type PlatformConversationScope } from '../services/platform-ai/capability-scope.js';
 import { agentDocsApiPath } from '../services/agent-docs-mcp.js';
 import { isValidSkillName, platformSkillSources } from '../services/platform-skills.js';
-import { MEMORY_BODY_GUIDANCE } from '../shared/conversation-context.js';
+import { MEMORY_BODY_GUIDANCE, SKILL_BODY_GUIDANCE } from '../shared/conversation-context.js';
 import { archiveOffset, archiveSearchConflict, archiveSearchFields, collaborationInputs, inputErrorFields, knowledgeChangeFields, knowledgePageSize,
-  knowledgeScope, knowledgeWriteFields, memoryId, platformInvocation, positiveRevision, scheduledTaskFields, scheduledWrite, searchTextOrEmpty, tabId } from './agent-docs-inputs.js';
+  knowledgeScope, knowledgeWriteFields, memoryDeferFields, memoryMergeSources, memoryId, platformInvocation, positiveRevision, scheduledTaskFields, scheduledWrite, searchTextOrEmpty, tabId } from './agent-docs-inputs.js';
 
 // Keep one flat object per tool for both MCP and channel function calling.
 // Action descriptions expose conditional fields; dispatch reuses route schemas.
@@ -34,9 +34,11 @@ const metadata = {
   content: knowledgeWriteFields.content.optional().describe('Full Markdown body for add, create or update.'),
 };
 const memory = z.strictObject({
-  action: z.enum(['search', 'read', 'add', 'update', 'delete', 'restore', 'access', 'grant', 'revoke'])
-    .describe('search uses query or scope; read requires item_id. access lists eligible users and grants for your personal item; grant/revoke add recipient_id. Content writes require item_id, request_id and reason. add and update require title, description and content; update, delete and restore require current base_revision; restore also requires revision.'),
+  action: z.enum(['search', 'read', 'add', 'update', 'delete', 'restore', 'merge', 'defer', 'access', 'grant', 'revoke'])
+    .describe('search uses query or scope; read requires item_id. access lists eligible users and grants for your personal item; grant/revoke add recipient_id. Entry writes require item_id, request_id and reason. add, update and merge require title, description and content. Existing entries use current base_revision. restore also requires revision. merge takes merge_sources. defer requires scope, threshold from the maintenance receipt, request_id and reason.'),
   ...metadata,
+  merge_sources: memoryMergeSources.optional().describe('For merge, provide the other current memory IDs and revisions from the same scope.'),
+  threshold: memoryDeferFields.threshold.optional().describe('For defer, use the threshold returned in memory_maintenance.'),
   description: metadata.description.describe('One sentence describing when the memory applies. Required for add and update.'),
   content: metadata.content.describe(`Complete Markdown body for add or update. ${MEMORY_BODY_GUIDANCE}`),
   reason: metadata.reason.describe('Required for writes. Briefly record what changed and its source or evidence.'),
@@ -46,6 +48,7 @@ const skill = z.strictObject({
   action: z.enum(['list', 'search', 'read', 'create', 'update', 'delete', 'restore', 'access', 'grant', 'revoke'])
     .describe('list shows the tab catalog; search filters published Skills. read uses source and skill_id for catalog files, or item_id for a published entry. access lists eligible users and grants for your personal Skill; grant/revoke add recipient_id. Content writes require item_id, request_id and reason. create/update require title, description and content; update/delete/restore require current base_revision; restore also requires revision.'),
   ...metadata,
+  content: metadata.content.describe(`Full Markdown body for create or update. ${SKILL_BODY_GUIDANCE} Promote memory only if the task matters, has concrete repeatable steps, and gains more value from a Skill.`),
   source: z.enum(platformSkillSources).optional().describe('Use with read and skill_id for a file in the tab’s Skill catalog.'),
   skill_id: z.string().refine(isValidSkillName).optional().describe('id returned by list. Use with source for a catalog read.'),
   file: z.string().optional().describe('Relative Skill file such as SKILL.md. Omit for the list of files.'),
@@ -174,12 +177,23 @@ function knowledgeAction(call: TabApi, kind: 'memory' | 'skill', input: z.infer<
   if (project_id && (!isProjectKnowledge(selectedScope) || (action !== 'search' && action !== 'read'))) {
     return invalid('project_id 只用于读取或搜索项目共享知识', ['project_id', 'scope']);
   }
+  const path = `${root}/${selectedScope}/revisions`;
+  const mergeSources = 'merge_sources' in input ? input.merge_sources : undefined;
+  const threshold = 'threshold' in input ? input.threshold : undefined;
+  if (mergeSources && action !== 'merge') return invalid('merge_sources 仅用于合并', ['merge_sources']);
+  if (threshold !== undefined && action !== 'defer') return invalid('threshold 仅用于调整阈值', ['threshold']);
+  if (action === 'defer') {
+    const missing = Object.entries({ scope: input.scope, threshold, request_id, reason })
+      .flatMap(([field, value]) => value === undefined ? [field] : []);
+    if (missing.length) return invalid('调整阈值需要原回执 scope、threshold、request_id 和 reason', missing);
+    return call('POST', path, undefined, { operation: 'defer', request_id, reason, threshold });
+  }
+  if (action === 'merge' && (!mergeSources || !input.scope)) return invalid('合并需要同一 scope 的 merge_sources', ['scope', 'merge_sources']);
   if (action === 'search') return call('GET', root, { kind, scope: input.scope, project_id, q: input.query, limit: input.limit });
   if (!item_id) return invalid('需要 item_id', ['item_id']);
   if (action === 'read') return call('GET', `${root}/${selectedScope}/${kind}/${item_id}`, {
     project_id, owner_id, revision, history: input.history ? 1 : undefined,
   });
-  const path = `${root}/${selectedScope}/revisions`;
   const creating = action === 'add' || action === 'create';
   if (creating ? (base_revision ?? 0) !== 0 : !base_revision) {
     return invalid(creating ? '新建条目的 base_revision 必须为 0' : '需要当前条目的 base_revision', ['base_revision']);
@@ -192,7 +206,8 @@ function knowledgeAction(call: TabApi, kind: 'memory' | 'skill', input: z.infer<
   if (action === 'delete') return call('POST', path, undefined, { ...base, operation: 'archive' });
   if (action === 'restore') return call('POST', path, undefined, { ...base, operation: 'restore', revision });
   return call('POST', path, undefined, {
-    ...base, operation: 'write', title, description, content, keywords, ...('startup' in input && { startup: input.startup }),
+    ...base, operation: action === 'merge' ? 'merge' : 'write', title, description, content, keywords,
+    ...(mergeSources && { merge_sources: mergeSources }), ...('startup' in input && { startup: input.startup }),
   });
 }
 
@@ -320,7 +335,7 @@ function agentCapabilityRegistry(call: TabApi) {
     annotations: { openWorldHint: false },
   }, input => agentsAction(call, input));
   register('memory', {
-    description: 'Find, read or update user-private or shared memory. Search using a startup title or task words and its scope, then read the selected item_id. Before adding, search for a matching item and update it in place. Use project_id for another accessible project.',
+    description: 'Find, read or update user-private or shared memory. Search using a startup title or task words and its scope, then read the selected item_id. Before adding, search for a matching item and update it in place. If a write returns memory_maintenance, review same-scope duplicates once in the current task; merge only equivalent entries and defer when no safe match exists. Use project_id for another accessible project.',
     inputSchema: memory,
     annotations: { openWorldHint: false },
   }, input => knowledgeAction(call, 'memory', input));

@@ -46,6 +46,10 @@ MCP 按 Agent 需要完成的任务开放操作，例如查标签进展或读项
 
 关闭标签页或删除其会话记录前，服务端检查是否仍有启用中的定时任务以该标签页为目标。Dashboard 会提示先停用任务。标签页协作接口返回 `scheduled_tasks_enabled`，停用任务后可用新的请求 ID 重试。只停止进程的调用仍可用于保留标签页的场景。
 
+## 自动精简记忆
+
+`memory` 写入可在回执携带 `memory_maintenance`，包括当前写入作用域、有效条数和阈值。Agent 在当前任务内核对同范围候选。使用 `memory.merge` 原子更新一个已发布条目并归档来源。个人来源必须属于当前用户且逐条授权名单一致。没有可合并的条目时，`memory.defer` 用原阈值和原因提交提升。两个动作和 Python `write-knowledge` 共用 `POST /api/agent-docs/knowledge/:scope/revisions` 及原写权限。 [自动精简步骤](../server/src/data/agent-skills/agent-docs/references/knowledge.md#自动精简同主题记忆)
+
 ## Agent 失败经验
 
 受管标签页和平台 AI 的固定提示指导 Agent 在任务执行中主动提交可复现的指引偏差、反复受阻或已验证的绕法。使用 `feedback.record`。平台从当前凭据取得用户、项目和标签页，原子写入实例数据根下的 `agent-feedback/`。同一来源内按 `request_id` 重试，补充证据时带上一次回执的 `revision`。

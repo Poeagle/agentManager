@@ -48,6 +48,7 @@ import * as manager from '../src/services/session-manager.js';
 import { getOrCreateTracker, removeTracker } from '../src/services/session-state.js';
 import * as scheduler from '../src/services/scheduled-task-runner.js';
 import { setRoleGrants, setUserRoles } from '../src/services/rbac.js';
+import { changeManagedPersonalKnowledgeGrant } from '../src/services/shared-knowledge.js';
 import { createTestDatabase } from './helpers/database.js';
 
 const base = '/api/agent-docs';
@@ -1362,6 +1363,11 @@ it.each([
     expect(prompt).not.toContain('Consult agent-docs for the operation');
     const memoryNotice = prompt?.match(/<octoally_knowledge>\nLatest published shared memory titles[\s\S]*?<\/octoally_knowledge>/)?.[0];
     expect(memoryNotice).toMatch(/Lead with the conclusion.*revise the existing text in place.*redundant or outdated text/);
+    expect(memoryNotice).toContain('Skill 按适用场景、前置条件、操作、验收组织');
+    expect(memoryNotice).toContain('确认无可安全合并的条目时');
+    expect(memoryNotice).toContain('读到一条或几条成熟记忆就可主动判断是否整理成 Skill');
+    expect(memoryNotice).toContain('任务重要，有明确且能复验的标准操作步骤，整理后能比记忆带来更大的实际收益');
+    expect(memoryNotice).toContain('新 Skill 覆盖原记忆的全部用途且原读者仍能访问时，才归档对应记忆');
   }
   expect(await sessionPlatformTools({ ...session, mode: 'terminal' })).toEqual({});
 });
@@ -2762,4 +2768,143 @@ it('recovers persisted creation receipts only within the original user and proje
   expect(manager.getSession('test')?.parent_session_id).toBe('dev-one');
   expect(manager.getSession('different-project')?.parent_session_id).toBeNull();
   expect(manager.getSession('different-owner')?.parent_session_id).toBeNull();
+});
+
+it('signals memory maintenance at the threshold and completes a same-topic merge through MCP', async () => {
+  const headers = header('dev-two');
+  const url = base + '/knowledge/project/revisions';
+  const write = (id: string, extra: Record<string, unknown> = {}) => app.inject({ method: 'POST', url, headers, payload: {
+    operation: 'write', kind: 'memory', item_id: id, base_revision: 0, request_id: 'add-' + id,
+    title: 'Fixture ' + id, description: 'Run the documented verification.',
+    content: 'Read the project documentation before running the documented verification.',
+    reason: 'Verified with isolated fixtures.', ...extra,
+  } });
+  for (let n = 0; n < 39; n++) {
+    const response = await write('r-' + n);
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).not.toHaveProperty('memory_maintenance');
+  }
+  const threshold = await write('r-39');
+  expect(threshold.json().memory_maintenance).toEqual({ scope: 'project', active_count: 40, threshold: 40 });
+  expect((await write('r-39')).json()).toEqual(threshold.json());
+
+  const clients = mcpClients(await app.listen({ host: '127.0.0.1', port: 0 }));
+  try {
+    const client = await clients.connect('dev-two');
+    const call = (action: string, fields: object) => client.callTool({ name: 'memory', arguments: { action, scope: 'project', ...fields } });
+    const result = await call('search', { query: 'r-39' });
+    expect(result.structuredContent).toMatchObject({ items: [expect.objectContaining({ id: 'r-39', revision: 1 })] });
+    const merge = { item_id: 'r-0', base_revision: 1, request_id: 'merge-related',
+      title: 'Project verification prerequisites', description: 'Before running verification.',
+      content: 'Read the project documentation before verification.', reason: 'Both entries describe the same prerequisite.',
+      merge_sources: [{ item_id: 'r-39', revision: 1 }] };
+    const stale = await call('merge', { ...merge, merge_sources: [{ item_id: 'r-39', revision: 2 }] });
+    expect(stale).toMatchObject({ isError: true, structuredContent: { status_code: 409 } });
+    const tooLong = await call('merge', { ...merge, content: merge.content.repeat(4) });
+    expect(tooLong).toMatchObject({ isError: true, structuredContent: { status_code: 400 } });
+    expect((await call('read', { item_id: 'r-0' })).structuredContent).toMatchObject({ item: { revision: 1 } });
+    const merged = await call('merge', merge);
+    expect(merged.structuredContent).toMatchObject({ item: {
+      id: 'r-0', revision: 2, title: merge.title, merged_sources: [{ item_id: 'r-39', revision: 1 }],
+    } });
+    expect(merged.structuredContent).not.toHaveProperty('memory_maintenance');
+    expect(await call('merge', merge)).toEqual(merged);
+    expect((await call('read', { item_id: 'r-0' })).structuredContent).toMatchObject({ content: merge.content + '\n' });
+    expect(await call('read', { item_id: 'r-39' })).toMatchObject({ isError: true, structuredContent: { status_code: 404 } });
+    expect((await call('read', { item_id: 'r-39', history: true })).structuredContent).toMatchObject({ item: { archived: true, revision: 2 } });
+    expect((await call('restore', { item_id: 'r-39', base_revision: 2, revision: 2, request_id: 'restore-related', reason: 'Verify recovery' }))
+      .structuredContent).toMatchObject({ item: { id: 'r-39', archived: false }, memory_maintenance: { active_count: 40, threshold: 40 } });
+
+    const skill = (action: string, fields: object) => client.callTool({ name: 'skill', arguments: { action, scope: 'project', ...fields } });
+    const created = await skill('create', { item_id: 'verified-workflow', request_id: 'publish-verified-workflow',
+      title: 'Verify the project workflow', description: 'Check prerequisites and verify the project.',
+      content: 'Read the project documentation before verification. Run the documented checks and confirm their exit status.',
+      reason: 'The recurring verification has a reproducible completion check. Incorporates memory r-0 revision 2.',
+    });
+    expect(created.structuredContent).toMatchObject({ item: { id: 'verified-workflow', kind: 'skill', revision: 1 } });
+    expect((await skill('read', { item_id: 'verified-workflow' })).structuredContent)
+      .toMatchObject({ content: expect.stringContaining(merge.content) });
+    expect((await call('delete', { item_id: 'r-0', request_id: 'retire-covered-rule', base_revision: 2, reason: 'Covered by verified-workflow.' }))
+      .structuredContent).toMatchObject({ item: { id: 'r-0', archived: true } });
+    expect((await skill('read', { item_id: 'verified-workflow' })).structuredContent)
+      .toMatchObject({ item: { archived: false } });
+    expect((await call('read', { item_id: 'r-39' })).structuredContent).toMatchObject({ item: { archived: false } });
+
+    const catalog = await app.inject({ url: base + '/apis', headers, query: { q: '自动合并记忆' } });
+    expect(catalog.json().endpoints).toEqual(expect.arrayContaining([expect.objectContaining({ endpoint_id: 'POST ' + base + '/knowledge/:scope/revisions' })]));
+  } finally { await clients.close(); }
+});
+
+it('defers a verified no-merge review once and keeps the higher threshold isolated to its scope', async () => {
+  const headers = header('dev-one');
+  const write = (n: number, scope = 'private-project', auth = headers) => app.inject({
+    method: 'POST', url: base + '/knowledge/' + scope + '/revisions', headers: auth,
+    payload: { kind: 'memory', operation: 'write', request_id: 'rule-' + n, item_id: 'rule-' + n, base_revision: 0,
+      title: 'Independent rule ' + n, description: 'Distinct verified fixture ' + n,
+      content: 'Apply this distinct verified rule to scenario ' + n, reason: 'Verified with isolated data' },
+  });
+  for (let n = 0; n < 40; n++) expect((await write(n)).statusCode).toBe(200);
+  const request = { operation: 'defer', request_id: 'after-review', threshold: 40,
+    reason: 'Reviewed the related titles and compared the applicable rules. Each has a distinct use.' };
+  const url = base + '/knowledge/private-project/revisions';
+  const invoke = (payload: object, auth = headers) => app.inject({ method: 'POST', url, headers: auth, payload });
+  expect((await invoke(request, header('different-owner'))).statusCode).toBe(409);
+  expect((await invoke({ ...request, threshold: 41 })).statusCode).toBe(409);
+  const pair = await Promise.all([invoke(request), invoke({ ...request, request_id: 'parallel-review' })]);
+  expect(pair.map(response => response.statusCode).sort()).toEqual([200, 409]);
+  const accepted = pair[0].statusCode === 200 ? request : { ...request, request_id: 'parallel-review' };
+  const expected = { threshold_change: { active_count: 40, previous_threshold: 40, threshold: 50 } };
+  const address = await app.listen({ host: '127.0.0.1', port: 0 });
+  const script = fileURLToPath(new URL('../src/data/agent-skills/agent-docs/scripts/platform_api.py', import.meta.url));
+  const output = await new Promise<string>((resolve, reject) => {
+    const child = execFile('python3', [script, 'write-knowledge', '--scope', 'private-project'], {
+      env: { ...process.env, AGENT_MANAGER_COLLABORATION_URL: address + base,
+        AGENT_MANAGER_COLLABORATION_SESSION: headers.authorization.slice('Bearer '.length) },
+      timeout: 5000,
+    }, (error, stdout) => error ? reject(error) : resolve(stdout));
+    child.stdin!.end(JSON.stringify(accepted));
+  });
+  expect(JSON.parse(output)).toEqual(expected);
+  expect((await write(40)).json()).not.toHaveProperty('memory_maintenance');
+  expect((await invoke({ ...request, request_id: 'premature', threshold: 50 })).statusCode).toBe(409);
+  for (let n = 41; n < 49; n++) expect((await write(n)).json()).not.toHaveProperty('memory_maintenance');
+  expect((await write(49)).json().memory_maintenance)
+    .toEqual({ scope: 'private-project', active_count: 50, threshold: 50 });
+  // The threshold is independent for another project and another user.
+  for (const auth of [header('different-owner'), header('different-project')]) {
+    for (let n = 0; n < 39; n++) expect((await write(n, 'private-project', auth)).statusCode).toBe(200);
+    expect((await write(39, 'private-project', auth)).json().memory_maintenance)
+      .toEqual({ scope: 'private-project', active_count: 40, threshold: 40 });
+  }
+});
+
+it('keeps differently granted personal memory separate and preserves equal grants after a merge', async () => {
+  const headers = header('dev-one');
+  const root = base + '/knowledge';
+  const scope = 'private-platform';
+  const change = (payload: object, auth = headers) => app.inject({ method: 'POST', url: root + '/' + scope + '/revisions', headers: auth, payload });
+  const write = (id: string, auth = headers) => change({ operation: 'write', kind: 'memory', item_id: id, base_revision: 0,
+    request_id: 'write-' + id, title: 'Check ' + id, description: 'Evidence for one procedure',
+    content: 'Run and verify the same documented processing before delivery.', reason: 'Fixture' }, auth);
+  const read = (id: string, auth = headers, query = {}) => app.inject({ url: root + '/' + scope + '/memory/' + id, headers: auth, query });
+  const grant = (id: string) => app.inject({ method: 'PUT', url: root + '/access', headers,
+    query: { scope, kind: 'memory', item_id: id }, payload: { user_id: other, allowed: true } });
+  for (const id of ['retain', 'related']) expect((await write(id)).statusCode).toBe(200);
+  const receiver = header('different-owner');
+  expect((await write('foreign-source', receiver)).statusCode).toBe(200);
+  expect((await grant('retain')).statusCode).toBe(200);
+  const merge = { operation: 'merge', kind: 'memory', item_id: 'retain', base_revision: 1, request_id: 'merge-private',
+    title: 'Verified procedure', description: 'For the same procedure', content: 'Verify the documented procedure.',
+    reason: 'Both entries cover the same verification.', merge_sources: [{ item_id: 'related', revision: 1 }] };
+  expect((await change(merge)).statusCode).toBe(409);
+  expect((await change({ ...merge, merge_sources: [{ item_id: 'foreign-source', revision: 1 }] })).statusCode).toBe(409);
+  expect((await read('related')).json()).toMatchObject({ item: { revision: 1, archived: false } });
+  expect((await read('related', receiver, { owner_id: owner })).statusCode).toBe(404);
+  expect((await grant('related')).statusCode).toBe(200);
+  expect((await change(merge)).statusCode).toBe(200);
+  await expect(changeManagedPersonalKnowledgeGrant({ scope, userId: owner }, 'memory', 'retain', other, true, 1))
+    .rejects.toMatchObject({ statusCode: 409 });
+  expect((await read('retain', receiver, { owner_id: owner })).json()).toMatchObject({ content: merge.content + '\n' });
+  expect((await read('related', receiver, { owner_id: owner })).statusCode).toBe(404);
+  expect((await read('foreign-source', receiver)).statusCode).toBe(200);
 });

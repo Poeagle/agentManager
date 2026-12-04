@@ -4,7 +4,7 @@ import { isAdmin, userOwnsProject, userProjectIds } from '../auth.js';
 import { getDb } from '../db/index.js';
 import { getKnowledge, getLegacyKnowledgeDraft, KnowledgeError, listGrantedKnowledge, listKnowledge, listLegacyKnowledgeDrafts,
   listTabKnowledgeChanges, withTabKnowledgeChange, readTabKnowledgeChange, saveLegacyKnowledgeDraft, searchTabKnowledge, writeKnowledge,
-  claimPrivateKnowledgeTab, isPrivateKnowledge, isProjectKnowledge, readableKnowledgeScope, resolveKnowledgeScope, type KnowledgeChange, type KnowledgeScopeName } from '../services/shared-knowledge.js';
+  changeManagedPersonalKnowledgeGrant, claimPrivateKnowledgeTab, deferMemoryMaintenance, isPrivateKnowledge, isProjectKnowledge, readableKnowledgeScope, resolveKnowledgeScope, type KnowledgeChange, type KnowledgeScopeName } from '../services/shared-knowledge.js';
 import { requirePermission, userHasPermission } from '../services/rbac.js';
 import { readTabConversationMemory } from '../services/tab-conversation-memory.js';
 import { broadcastEphemeral } from '../services/event-store.js';
@@ -15,7 +15,7 @@ import { canReceivePersonalKnowledge, personalKnowledgeRecipients, personalKnowl
 import { recordKnowledgeRead, withKnowledgeReadCounts } from '../services/knowledge-usage.js';
 import { sendSkillPackageResult } from './skills.js';
 
-import { knowledgeChangeFields, knowledgeKind as kind, knowledgePageSize, knowledgeScope, knowledgeWriteFields,
+import { knowledgeChangeFields, knowledgeKind as kind, knowledgePageSize, knowledgeScope, knowledgeWriteFields, memoryDeferFields, memoryMergeSources,
   positiveDecimal, positiveRevision as revision, searchText, searchTextOrEmpty, tabId as safeId } from './agent-docs-inputs.js';
 
 const draftId = z.string().regex(/^[a-f0-9]{32}$/);
@@ -40,6 +40,11 @@ const change = z.discriminatedUnion('operation', [
   z.object({ ...changeBase, operation: z.literal('write'), ...writeFields }).strict(),
   z.object({ ...changeBase, operation: z.literal('archive') }).strict(),
   z.object({ ...changeBase, operation: z.literal('restore'), revision }).strict(),
+]);
+const agentChange = z.discriminatedUnion('operation', [
+  ...change.options,
+  z.strictObject({ ...changeBase, kind: z.literal('memory'), operation: z.literal('merge'), ...writeFields, merge_sources: memoryMergeSources }),
+  z.strictObject({ operation: z.literal('defer'), ...memoryDeferFields }),
 ]);
 const promotion = z.object({
   project_id: safeId, source_kind: kind, source_id: itemParams.shape.id, source_revision: revision,
@@ -88,11 +93,16 @@ function registerPersonalKnowledgeAccess(app: FastifyInstance, accessActor: (req
     const query = req.query as Record<string, unknown>;
     const projectKey = query.scope === 'private-project' && query.project_id === undefined && actor.projectId ? { project_id: actor.projectId } : {};
     const { scope, kind, item_id: itemId, project_id: projectId } = parse(accessQuery, { ...query, ...projectKey });
-    const item = scope === 'personal' ? await readPlatformSkill(userId, scope, itemId, {})
-      : await getKnowledge(browserAccess(userId, { scope, project_id: projectId }).scope, kind, itemId, { history: allowArchived });
-    if (!item) throw new KnowledgeError(404, '找不到你拥有的个人条目');
+    let revision: number | undefined;
+    if (scope === 'personal') {
+      if (!await readPlatformSkill(userId, scope, itemId, {})) throw new KnowledgeError(404, '找不到你拥有的个人条目');
+    } else {
+      const item = await getKnowledge(browserAccess(userId, { scope, project_id: projectId }).scope, kind, itemId, { history: allowArchived });
+      if (!item) throw new KnowledgeError(404, '找不到你拥有的个人条目');
+      revision = item.item.revision;
+    }
     if (source && !claimPrivateKnowledgeTab(source.id, userId)) throw new KnowledgeError(403, '当前会话无法管理个人知识授权');
-    return { scope, kind, itemId, projectId };
+    return { scope, kind, itemId, projectId, revision };
   }
 
   app.get('/knowledge/access', (req, reply) => respond(reply, async () => {
@@ -110,7 +120,10 @@ function registerPersonalKnowledgeAccess(app: FastifyInstance, accessActor: (req
     if (allowed && !await canReceivePersonalKnowledge(ownerId, recipientId, ref.projectId)) {
       throw new KnowledgeError(404, '该用户无法接收这项授权');
     }
-    setPersonalKnowledgeAccess(ownerId, ref, recipientId, allowed);
+    if (ref.scope === 'personal') setPersonalKnowledgeAccess(ownerId, ref, recipientId, allowed);
+    else await changeManagedPersonalKnowledgeGrant(browserAccess(ownerId, {
+      scope: ref.scope, project_id: ref.projectId,
+    }).scope, ref.kind, ref.itemId, recipientId, allowed, ref.revision);
     return personalKnowledgeRecipients(ownerId, ref);
   }));
 }
@@ -292,16 +305,19 @@ export function registerAgentKnowledgeRoutes(app: FastifyInstance, scopeFor: (re
       throw new KnowledgeError(422, '写入此范围的知识需要 context_tab_id');
     }
     if (scope === 'platform' && !userHasPermission(userId, 'settings', 'write')) throw new KnowledgeError(403, '缺少平台共享知识写权限');
-    const { message_id, ...input } = parse(change, req.body);
-    if (message_id && (!source || !await readTabConversationMemory(source.id, message_id, 0))) throw new KnowledgeError(400, '找不到本标签页的归档消息');
+    const parsed = parse(agentChange, req.body);
+    const messageId = parsed.operation === 'defer' ? undefined : parsed.message_id;
+    if (messageId && (!source || !await readTabConversationMemory(source.id, messageId, 0))) throw new KnowledgeError(400, '找不到本标签页的归档消息');
     if (isPrivateKnowledge(scope) && (privateKnowledgeAllowed === false || source && !claimPrivateKnowledgeTab(source.id, userId))) {
       throw new KnowledgeError(403, '当前会话无法使用个人知识');
     }
     const target = resolveKnowledgeScope(scope, projectId, userId)!;
-    const item = await writeKnowledge(target, input satisfies KnowledgeChange, {
+    if (parsed.operation === 'defer') return { threshold_change: await deferMemoryMaintenance(target, userId, parsed) };
+    const { message_id, ...input } = parsed;
+    const { memory_maintenance, ...item } = await writeKnowledge(target, input satisfies KnowledgeChange, {
       user_id: userId, project_id: projectId ?? undefined, tab_id: source?.id, ...(message_id ? { message_id } : {}),
-    }, source?.created_at);
+    }, source?.created_at, true);
     if (source) broadcastEphemeral({ type: 'knowledge.changed', session_id: source.id, project_id: projectId ?? undefined, data: { user_id: userId } });
-    return { item };
+    return { item, ...(memory_maintenance && { memory_maintenance: { scope, ...memory_maintenance } }) };
   }));
 }
