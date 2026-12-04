@@ -1,0 +1,7 @@
+.conversation-html-preview {margin:8px 0;min-width:0;border:1px solid var(--border);border-radius:8px;overflow:hidden;}
+.conversation-html-preview figcaption {display:flex;justify-content:space-between;align-items:center;gap:8px;padding:4px 8px;color:var(--text-secondary);font-size:12px;}
+.conversation-html-preview figcaption button {display:grid;place-items:center;flex:none;width:28px;height:28px;border-radius:4px;}
+.conversation-html-preview figcaption button:is(:hover,:focus-visible) {color:var(--accent);background:var(--bg-tertiary);}
+.conversation-html-frame {display:block;width:100%;height:clamp(280px,55vh,580px);height:clamp(280px,55dvh,580px);border:0;background:white;}
+.conversation-html-frame-expanded {height:74vh;height:74dvh;}
+.conversation-html-preview summary {width:fit-content;padding:4px 8px;cursor:pointer;color:var(--accent);}

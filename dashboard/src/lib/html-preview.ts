@@ -3,6 +3,7 @@ import type {api} from './api';
 const fontTypes=new Set(['woff','woff2','ttf','otf']);
 const textTypes=new Set(['css','js','mjs','json','html','htm','xhtml']);
 const imageTypes=new Set(['png','jpg','jpeg','gif','svg','webp','bmp','ico','avif']);
+export const isolatedPreviewRestrictions="frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; worker-src 'none'";
 /** Bundle only referenced project assets into opaque Blob URLs. No project web
  * server is started and the iframe receives no platform credentials. */
 export async function buildHtmlPreview(content:string,path:string,root:string,files:typeof api.files,signal:AbortSignal){
@@ -58,7 +59,7 @@ export async function buildHtmlPreview(content:string,path:string,root:string,fi
   for(const node of doc.querySelectorAll<HTMLElement>('[style]'))node.setAttribute('style',await css(node.getAttribute('style')||'',path,0));
   for(const node of doc.querySelectorAll('style'))node.textContent=await css(node.textContent||'',path,0);
   for(const node of doc.querySelectorAll('script:not([src])'))if(['','module','text/javascript','application/javascript'].includes(node.getAttribute('type')||''))node.textContent=await javascript(node.textContent||'',path,0);
-  const csp=doc.createElement('meta');csp.httpEquiv='Content-Security-Policy';csp.content="default-src 'none'; script-src 'unsafe-inline' blob: data:; style-src 'unsafe-inline' blob: data:; img-src blob: data:; font-src blob: data:; media-src blob: data:; connect-src blob: data:; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; worker-src 'none'";doc.head.prepend(csp);
+  const csp=doc.createElement('meta');csp.httpEquiv='Content-Security-Policy';csp.content=`default-src 'none'; script-src 'unsafe-inline' blob: data:; style-src 'unsafe-inline' blob: data:; img-src blob: data:; font-src blob: data:; media-src blob: data:; connect-src blob: data:; ${isolatedPreviewRestrictions}`;doc.head.prepend(csp);
   if(!doc.querySelector('meta[name=viewport]')){const viewport=doc.createElement('meta');viewport.name='viewport';viewport.content='width=device-width, initial-scale=1';doc.head.append(viewport);}
   const navigation=doc.createElement('script');navigation.textContent=`window.addEventListener('error',function(e){parent.postMessage({type:'octoally-preview-error',message:e.message||'页面脚本出错'},'*');});window.addEventListener('unhandledrejection',function(e){parent.postMessage({type:'octoally-preview-error',message:String(e.reason&&e.reason.message||e.reason||'资源加载失败')},'*');});document.addEventListener('click',function(e){var a=e.target.closest&&e.target.closest('a');if(!a)return;var href=a.getAttribute('href')||'';if(href.charAt(0)==='#')return;e.preventDefault();parent.postMessage({type:'octoally-preview-link',href:href},'*');},true);`;doc.head.insertBefore(navigation,csp.nextSibling);
   return {html:'<!doctype html>'+doc.documentElement.outerHTML,warnings:[...warnings],dispose:()=>urls.forEach(url=>URL.revokeObjectURL(url))};

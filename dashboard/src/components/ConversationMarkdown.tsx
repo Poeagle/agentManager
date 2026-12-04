@@ -4,7 +4,7 @@ import {copyConversationText} from '../lib/conversation-clipboard';
 export {copyConversationText} from '../lib/conversation-clipboard';
 import {MermaidDiagram,isMermaidCode} from './MermaidDiagram';
 import {ConversationImagePreviewRoot,useConversationImagePreview,useConversationFilePreview,useConversationLocalFiles,useConversationPreviewActive} from './ConversationImagePreview';
-import {Children,createContext,isValidElement,memo,useContext,useEffect,useMemo,useRef,useState,type ReactNode} from 'react';
+import {Children,createContext,isValidElement,lazy,memo,Suspense,useContext,useEffect,useMemo,useRef,useState,type ReactNode} from 'react';
 import ReactMarkdown,{defaultUrlTransform,type Components} from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {Check,Copy,Download,FileCode2,Maximize2,WrapText} from 'lucide-react';
@@ -195,10 +195,19 @@ function LinkedImagePreviews({images,root,projectId}:{images:string[];root?:stri
 }
 
 const svgLanguages = new Set(['', 'svg', 'xml', 'html', 'text', 'txt', 'plaintext']);
+const htmlLanguages = new Set(['', 'html', 'text', 'txt', 'plaintext']);
+const htmlDocumentStart=/^\s*(?:<!doctype\s+html\s*>\s*)?<html(?=[\s>])/i;
+const htmlDocumentEnd=/<\/html\s*>\s*$/i;
+const ConversationHtmlPreview=lazy(()=>import('./ConversationHtmlPreview'));
 const CodeBlock=memo(function DiagramOrCode({source,language}:{source:string;language:string}){
   const streaming=useContext(Streaming);
+  const codeLanguage=language.toLowerCase();
   if(isMermaidCode(source,language))return <MermaidDiagram source={source} streaming={streaming}/>;
-  if(svgLanguages.has(language.toLowerCase())&&startsWithSvg(source))return <SvgCodeBlock source={source} language={language}/>;
+  if(svgLanguages.has(codeLanguage)&&startsWithSvg(source))return <SvgCodeBlock source={source} language={language}/>;
+  if(htmlLanguages.has(codeLanguage)&&htmlDocumentStart.test(source)&&htmlDocumentEnd.test(source)){
+    const sourceView=<PlainCodeBlock source={source} language="html"/>;
+    return <Suspense fallback={sourceView}><ConversationHtmlPreview source={source} sourceView={sourceView}/></Suspense>;
+  }
   return <PlainCodeBlock source={source} language={language}/>;
 });
 function SvgCodeBlock({source,language}:{source:string;language:string}) {
@@ -288,10 +297,10 @@ export const ConversationMarkdown=memo(function ConversationMarkdown({content,me
   content:string;messageId:string;streaming?:boolean;projectPath?:string;projectId:string|null;onOpenFile?:(path:string)=>void;onNavigate:()=>void;footer?:ReactNode;generatedImages?:ReadonlyMap<string,string>;
 }) {
   const allowLocalFiles=useConversationLocalFiles();
-  const rawSvg=startsWithSvg(content);
+  const rawDocument=startsWithSvg(content)||htmlDocumentStart.test(content);
   const blockReader=useRef<ConversationMarkdownBlocks|null>(null);
   blockReader.current??=new ConversationMarkdownBlocks();
-  const chunks=blockReader.current.update(rawSvg?'':content,streaming);
+  const chunks=blockReader.current.update(rawDocument?'':content,streaming);
   // Keep one Markdown tree when image occurrences need a shared identity.
   const blocks=imageMarkdown.test(content)?[{key:0,offset:0,source:content,kind:chunks.at(-1)?.kind}]:chunks;
   const components=useMemo<Components>(()=>{
@@ -345,5 +354,5 @@ export const ConversationMarkdown=memo(function ConversationMarkdown({content,me
     };
   },[messageId,projectPath,projectId,onOpenFile,onNavigate,generatedImages,allowLocalFiles]);
   const inline=trailingKinds.has(blocks.at(-1)?.kind||'');
-  return <ConversationImagePreviewRoot><Streaming.Provider value={streaming}><ImagePaths.Provider value={{root:projectPath,projectId,generatedImages}}><div className="markdown-preview conversation-markdown">{rawSvg?<CodeBlock source={content} language=""/>:blocks.map((block,index)=><MarkdownSegment key={block.key} source={block.source} offset={block.offset} components={components} kind={block.kind} footer={inline&&index===blocks.length-1?footer:undefined}/>)}{(rawSvg||!inline)&&footer&&<div className="conversation-footer-fallback">{footer}</div>}</div></ImagePaths.Provider></Streaming.Provider></ConversationImagePreviewRoot>;
+  return <ConversationImagePreviewRoot><Streaming.Provider value={streaming}><ImagePaths.Provider value={{root:projectPath,projectId,generatedImages}}><div className="markdown-preview conversation-markdown">{rawDocument?<CodeBlock source={content} language=""/>:blocks.map((block,index)=><MarkdownSegment key={block.key} source={block.source} offset={block.offset} components={components} kind={block.kind} footer={inline&&index===blocks.length-1?footer:undefined}/>)}{(rawDocument||!inline)&&footer&&<div className="conversation-footer-fallback">{footer}</div>}</div></ImagePaths.Provider></Streaming.Provider></ConversationImagePreviewRoot>;
 });

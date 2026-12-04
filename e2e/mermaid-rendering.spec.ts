@@ -3,6 +3,68 @@ import {mkdirSync,writeFileSync,readFileSync,rmSync} from 'fs';
 import {join} from 'path';
 import {createRequire} from 'node:module';
 
+test('renders a complete HTML reply inline with CSS and SVG in an offline sandbox',async({page})=>{
+ const dir=join(process.cwd(),'dashboard/.test-data/html-proof');
+ mkdirSync(dir,{recursive:true});
+ const fixture=join(dir,'html-harness.tsx');
+ const source=`<!DOCTYPE html><html lang="zh-CN"><head><title>网页预览验证</title>
+  <meta http-equiv="refresh" content="0;url=/html-preview-blocked">
+  <style>@import url('/html-preview-blocked');
+   @keyframes glide { to { transform: translateX(36px) } }
+   .motion { animation: glide 1s linear infinite alternate; }
+   body { color: rgb(0, 128, 128); }
+   @media(max-width:500px) { body { color: rgb(0, 0, 128); } }
+  </style></head><body onload="document.body.dataset.ran='onload'">
+  <script>document.body.dataset.ran='script'</script>
+  <h1>网页中的标题</h1><svg class="motion" viewBox="0 0 80 60" width="80" height="60">
+   <circle cx="24" cy="24" r="18" fill="teal"/>
+  </svg><img src="/html-preview-blocked" alt=""><a href="/html-preview-blocked">外部链接</a></body></html>`;
+ try{
+  writeFileSync(fixture,`import React from 'react';import {createRoot} from 'react-dom/client';
+   import {ConversationMarkdown} from '../../src/components/ConversationMarkdown';
+   createRoot(document.getElementById('root')!).render(
+    <ConversationMarkdown content={${JSON.stringify(source)}} messageId="html" projectId={null} onNavigate={()=>{}}/>);`);
+  const requests:string[]=[];
+  await page.route('**/html-preview-blocked',route=>{
+   requests.push(route.request().url());
+   return route.fulfill({status:204});
+  });
+  await page.route('**/html-proof',route=>route.fulfill({contentType:'text/html',body:`<!doctype html>
+    <script type="module">import RefreshRuntime from "/@react-refresh";RefreshRuntime.injectIntoGlobalHook(window);window.$RefreshReg$=()=>{};window.$RefreshSig$=()=>type=>type;window.__vite_plugin_react_preamble_installed__=true;</script>
+    <div id="root"></div><script type="module" src="/@fs${fixture}"></script>`}));
+  await page.setViewportSize({width:1100,height:750});
+  await page.goto('/html-proof');
+  const selector='iframe[title="网页预览 · 网页预览验证"]';
+  const iframe=page.locator(selector);
+  const frame=page.frameLocator(selector);
+  await expect(iframe).toHaveAttribute('sandbox','');
+  await expect(frame.getByRole('heading',{name:'网页中的标题'})).toHaveCSS('color','rgb(0, 128, 128)');
+  const motion=frame.locator('svg.motion');
+  await expect(motion).toBeVisible();
+  const first=await motion.evaluate(node=>getComputedStyle(node).transform);
+  await expect.poll(()=>motion.evaluate(node=>getComputedStyle(node).transform)).not.toBe(first);
+  await expect(frame.locator('body')).not.toHaveAttribute('data-ran');
+  await expect(frame.getByText('外部链接')).not.toHaveAttribute('href');
+
+  await page.setViewportSize({width:390,height:720});
+  await expect(frame.getByRole('heading',{name:'网页中的标题'})).toHaveCSS('color','rgb(0, 0, 128)');
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  await page.getByText('查看 HTML 源码').click();
+  await expect(page.getByLabel('代码内容')).toContainText('<!DOCTYPE html>');
+  await page.reload();
+  const trigger=page.getByRole('button',{name:'放大网页预览'});
+  await trigger.focus();
+  await trigger.press('Enter');
+  const dialog=page.getByRole('dialog',{name:'网页预览 · 网页预览验证'});
+  await expect(dialog.frameLocator(selector).getByRole('heading',{name:'网页中的标题'})).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(trigger).toBeFocused();
+  expect(requests).toEqual([]);
+ }finally{
+  rmSync(dir,{recursive:true,force:true});
+ }
+});
+
 test('plays inline SVG animation in the conversation and preserves its source across reload',async({page})=>{
  const dir=join(process.cwd(),'dashboard/.test-data/svg-proof');
  mkdirSync(dir,{recursive:true});

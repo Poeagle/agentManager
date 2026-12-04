@@ -14,6 +14,28 @@ describe('conversation Markdown',()=>{
       path:new URL(url,'http://test').searchParams.get('path'),type:'file'
     }) as never);
   });
+  const htmlDocument='<!DOCTYPE html>\n<html lang="zh-CN"><head><title>网页样例</title><style>h1 { color: teal }</style></head>\n<body><h1>页面内容</h1></body></html>';
+  it.each(['raw','html','text'])('previews complete HTML in %s format and preserves its source',async format=>{
+    const content=format==='raw'?htmlDocument:`\`\`\`${format}\n${htmlDocument}\n\`\`\``;
+    render(<ConversationMarkdown {...props} content={content}/>);
+    const frame=await screen.findByTitle('网页预览 · 网页样例');
+    expect(frame).toHaveAttribute('sandbox','');
+    expect(frame.getAttribute('srcdoc')).toContain('<h1>页面内容</h1>');
+    expect(screen.queryByRole('heading',{name:'页面内容'})).toBeNull();
+    fireEvent.click(screen.getByText('查看 HTML 源码'));
+    expect((await screen.findByLabelText('代码内容')).textContent).toBe(htmlDocument);
+    fireEvent.click(screen.getByRole('button',{name:'放大网页预览'}));
+    expect(screen.getByRole('dialog',{name:'网页预览 · 网页样例'})).toBeVisible();
+  });
+  it('keeps a growing HTML reply as source until its closing tag arrives',async()=>{
+    const view=render(<ConversationMarkdown {...props} streaming content={htmlDocument.replace('</html>','')}/>);
+    expect(screen.queryByTitle('网页预览 · 网页样例')).toBeNull();
+    expect(screen.getByLabelText('代码内容')).toHaveTextContent('<!DOCTYPE html>');
+    view.rerender(<ConversationMarkdown {...props} streaming content={htmlDocument}/>);
+    const frame=await screen.findByTitle('网页预览 · 网页样例');
+    view.rerender(<ConversationMarkdown {...props} content={htmlDocument}/>);
+    expect(screen.getByTitle('网页预览 · 网页样例')).toBe(frame);
+  });
   const svg = '<svg viewBox="0 0 120 80">\n  <title>鹈鹕</title>\n\n  <path d="M5 5H110V75Z" fill="#526c72"/>\n</svg>';
   it.each(['raw','svg','text'])('previews a complete SVG in %s format and keeps its source',async format=>{
     const content=format==='raw'?svg:`\`\`\`${format}\n${svg}\n\`\`\``;
