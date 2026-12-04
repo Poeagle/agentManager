@@ -96,6 +96,27 @@ beforeEach(() => {
 });
 
 describe('ScheduledTasksPanel', () => {
+  it('lists and creates tasks for an existing Channels session without a project', async () => {
+    const channelTask = { ...task, project_id: null, name: '渠道巡检', target_session_id: 'channel-session' };
+    vi.mocked(api.scheduledTasks.list).mockResolvedValue({ tasks: [channelTask] });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+    render(<QueryClientProvider client={client}><ScheduledTasksPanel projects={[]} channelTabs={[{
+      id: 'channel', name: '总控', channel_id: null, kind: null, enabled: true, prompt: '', preferred_account: null,
+      conversations: [{ id: 'chat', title: '总控会话', session_id: 'channel-session', updated_at: '', address: '', kind: 'web', can_send: true }],
+    }]} /></QueryClientProvider>);
+    const user = userEvent.setup();
+    expect(await screen.findByRole('button', { name: '查看任务 渠道巡检' })).toBeVisible();
+    expect(screen.getByText('总控会话')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: '新建任务' }));
+    expect(editor().getByLabelText('目标标签页')).toHaveValue('channel-session');
+    await user.type(editor().getByPlaceholderText('例如：每日代码巡检'), '第二个渠道任务');
+    await user.type(editor().getByLabelText('提示词'), '检查回归结果');
+    await user.click(editor().getByRole('button', { name: '创建任务' }));
+    await waitFor(() => expect(api.scheduledTasks.create).toHaveBeenCalledWith(expect.objectContaining({
+      project_id: null, target_type: 'existing', target_session_id: 'channel-session',
+    })));
+  });
+
   it('saves the selected engine, model and reasoning effort for a new Codex session', async () => {
     vi.mocked(api.codexEnvironments.list).mockResolvedValue({environments:[{id:'native',name:'本机',enabled:true} as any]});
     vi.mocked(api.codexEnvironments.scheduledModels).mockResolvedValue({models:[{model:'test-model',name:'Test',provider:'test',description:'',defaultEffort:'high',efforts:[{value:'high',description:''}],service_tiers:[]}]});

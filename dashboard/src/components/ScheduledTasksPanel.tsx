@@ -30,6 +30,7 @@ import {
   type Session,
 } from '../lib/api';
 import { ScheduleConditionsEditor } from './ScheduleConditionsEditor';
+import type { ChannelTab } from '../lib/platform-ai';
 import { Dialog } from './Dialog';
 import './ScheduledTasksPanel.css';
 
@@ -46,7 +47,6 @@ const DAYS = [
 // The manual-run endpoint returns these skips as 409 with the same message saved in run history.
 const BUSY_SKIP_MESSAGES = new Set([
   '目标标签页正在执行或等待交互，跳过本次发送',
-  '目标标签页正在接收另一个定时任务，跳过本次发送',
   '目标标签页已有未完成的工作或正在忙碌，跳过本次发送',
   '目标标签页已有排队消息，跳过本次发送',
 ]);
@@ -240,6 +240,7 @@ function sessionLabel(session: Session, tabName?: string): string {
   return `${description} · ${sessionDateLabel(session.created_at)} · #${session.id.slice(-6)} · ${session.status}`;
 }
 
+const channelScope = ':channels';
 const fieldClass = 'w-full min-w-0 rounded-md border px-2.5 py-1.5 text-[13px] outline-none focus:ring-1';
 const fieldStyle = { background: 'var(--bg-primary)', borderColor: 'var(--border)', color: 'var(--text-primary)' };
 
@@ -247,8 +248,10 @@ export function ScheduledTasksPanel({
   projectId: scopedProjectId,
   projects,
   sessionTabs = [],
+  channelTabs,
 }: {
   projectId?: string;
+  channelTabs?: readonly ChannelTab[];
   projects?: readonly Project[];
   sessionTabs?: readonly { id: string; label: string; customLabel?: string }[];
 }) {
@@ -257,8 +260,9 @@ export function ScheduledTasksPanel({
   const [page, setPage] = useState<'list' | 'edit'>('list');
   const [formError, setFormError] = useState('');
   const [runningId, setRunningId] = useState<string | null>(null);
-  const [editorProjectId, setEditorProjectId] = useState('');
+  const [editorProjectId, setEditorProjectId] = useState<string | null>('');
   const projectId = scopedProjectId ?? editorProjectId;
+  const channelTarget = projectId === null;
   const projectMap = new Map(projects?.map(project => [project.id, project]));
   const writableProjects = projects?.filter(project => project.tool_access?.access_level !== 'read' && project.tool_access !== null) ?? [];
 
@@ -268,32 +272,40 @@ export function ScheduledTasksPanel({
     refetchInterval: 15_000,
   });
   const sessionsQuery = useWorkspaceSessionList();
-  const tasks = (tasksQuery.data?.tasks ?? []).filter(task => !projects || projectMap.has(task.project_id));
-  const tabNames = useMemo(() => new Map(
-    sessionTabs.map((tab) => [tab.id, tab.customLabel?.trim() || tab.label]),
-  ), [sessionTabs]);
+  const tasks = (tasksQuery.data?.tasks ?? []).filter(task => !projects || task.project_id === null || projectMap.has(task.project_id));
+  const channelSessions = useMemo(() => (channelTabs ?? []).flatMap(tab =>
+    tab.conversations.flatMap(chat => chat.session_id ? [{
+      id: chat.session_id, label: tab.channel_id ? `${tab.name} / ${chat.title}` : chat.title, canSend: chat.can_send,
+    }] : [])), [channelTabs]);
+  const hasChannelTargets = channelSessions.some(session => session.canSend);
+  const tabNames = useMemo(() => new Map([
+    ...sessionTabs.map((tab) => [tab.id, tab.customLabel?.trim() || tab.label] as const),
+    ...channelSessions.map((session) => [session.id, session.label] as const),
+  ]), [sessionTabs, channelSessions]);
+  const scopeLabel = (task: ScheduledTask) => task.project_id === null ? '渠道会话' : projectMap.get(task.project_id)?.name;
   const projectSessions = useMemo(() => (
     (sessionsQuery.data?.sessions ?? [])
-      .filter((session) => session.project_id === projectId && tabNames.has(session.id))
+      .filter((session) => session.project_id === projectId && sessionTabs.some(tab => tab.id === session.id))
       .sort((a, b) => {
         const aIndex = sessionTabs.findIndex((tab) => tab.id === a.id);
         const bIndex = sessionTabs.findIndex((tab) => tab.id === b.id);
         return aIndex - bIndex;
       })
-  ), [projectId, sessionTabs, sessionsQuery.data?.sessions, tabNames]);
-  const selectedTargetSession = projectSessions.find((session) => session.id === editor.targetSessionId);
+  ), [projectId, sessionTabs, sessionsQuery.data?.sessions]);
+  const selectedTargetSession = sessionsQuery.data?.sessions.find(session => session.id === editor.targetSessionId);
   const project=queryClient.getQueryData<{projects:import('../lib/api').Project[]}>(['projects'])?.projects.find(project=>project.id===projectId);
   const providers=(project?.agent_catalog??builtinAgentDescriptors()).filter(agent=>agent.capabilities.launch&&(!project?.tool_access||project.tool_access.session_clients.includes(agent.id)));
   const showCodexSettings = page === 'edit' && editor.targetType === 'new' && editor.newMode === 'session' && editor.newCliType === 'codex';
   const environmentsQuery = useQuery({queryKey:['codex-environments'], queryFn:()=>api.codexEnvironments.list(), enabled:showCodexSettings, retry:false});
-  const modelsQuery = useQuery({queryKey:['scheduled-codex-models',projectId,editor.newEnvironmentId], queryFn:()=>api.codexEnvironments.scheduledModels(projectId,editor.newEnvironmentId), enabled:showCodexSettings && !!editor.newEnvironmentId, retry:false});
+  const modelsQuery = useQuery({queryKey:['scheduled-codex-models',projectId,editor.newEnvironmentId], queryFn:()=>api.codexEnvironments.scheduledModels(projectId ?? '',editor.newEnvironmentId), enabled:showCodexSettings && !!projectId && !!editor.newEnvironmentId, retry:false});
   const selectedModel = modelsQuery.data?.models.find(m=>m.model===editor.newModel && (m.provider||'')===editor.newProvider);
   const quotaProvider=editor.targetType==='new'?providers.find(agent=>agent.id===editor.newCliType):selectedTargetSession?.agent;
   const usesAgentQuota=editor.targetType==='new'?editor.newMode!=='terminal'&&!!quotaProvider?.capabilities.quota:!!selectedTargetSession&&selectedTargetSession.mode!=='terminal'&&agentSupports(selectedTargetSession,'quota');
+  const quotaAgentId = editor.targetType === 'new' ? editor.newCliType : selectedTargetSession?.agent_id || selectedTargetSession?.cli_type || '';
   const quotaQuery = useQuery({
-    queryKey: ['agent-weekly-quota',projectId,editor.targetType==='new'?editor.newCliType:selectedTargetSession?.agent_id||selectedTargetSession?.cli_type],
-    queryFn: () => api.scheduledTasks.agentQuota(projectId,editor.targetType==='new'?editor.newCliType:selectedTargetSession?.agent_id||selectedTargetSession?.cli_type||''),
-    enabled: page === 'edit' && !!projectId && usesAgentQuota,
+    queryKey: ['agent-weekly-quota', projectId, quotaAgentId],
+    queryFn: () => projectId ? api.scheduledTasks.agentQuota(projectId, quotaAgentId) : api.agentQuota.read(quotaAgentId),
+    enabled: page === 'edit' && !!quotaAgentId && usesAgentQuota,
     refetchInterval: usesAgentQuota ? 60_000 : false,
     staleTime: 30_000,
     retry: false,
@@ -306,11 +318,15 @@ export function ScheduledTasksPanel({
     refetchInterval: page === 'edit' && editor.id ? 15_000 : false,
   });
 
+  const availableTargets = channelTarget
+    ? channelSessions.filter(session => session.canSend || session.id === editor.targetSessionId)
+    : projectSessions.map(session => ({ id: session.id, label: sessionLabel(session, tabNames.get(session.id)), canSend: true }));
+  const defaultTargetId = availableTargets.find(session => session.canSend)?.id;
   useEffect(() => {
-    if (editor.targetType === 'existing' && !editor.targetSessionId && projectSessions[0]) {
-      setEditor((current) => ({ ...current, targetSessionId: projectSessions[0].id }));
+    if (!editor.id && editor.targetType === 'existing' && !editor.targetSessionId && defaultTargetId) {
+      setEditor(current => ({ ...current, targetSessionId: defaultTargetId }));
     }
-  }, [editor.targetSessionId, editor.targetType, projectSessions]);
+  }, [editor.id, editor.targetSessionId, editor.targetType, defaultTargetId]);
 
   const refresh = async () => {
     await Promise.all([
@@ -322,7 +338,7 @@ export function ScheduledTasksPanel({
 
   const saveMutation = useMutation({
     mutationFn: async () => {
-      if (!projectId || projects && !projectMap.has(projectId)) throw new Error('请选择有权操作的项目');
+      if (!channelTarget && (!projectId || projects && !projectMap.has(projectId))) throw new Error('请选择有权操作的项目');
       if (!editor.name.trim()) throw new Error('请输入任务名称');
       if (!editor.prompt.trim()) throw new Error('请输入提示词');
       if (editor.targetType === 'existing' && !editor.targetSessionId) throw new Error('请选择目标标签页');
@@ -461,8 +477,9 @@ export function ScheduledTasksPanel({
   };
 
   const openEditor = (task?: ScheduledTask) => {
-    setEditorProjectId(task?.project_id ?? (writableProjects.length === 1 ? writableProjects[0].id : ''));
-    setEditor(task ? editorFromTask(task) : emptyEditor());
+    const channelOnly = !scopedProjectId && !writableProjects.length && hasChannelTargets;
+    setEditorProjectId(task ? task.project_id : channelOnly ? null : writableProjects.length === 1 ? writableProjects[0].id : '');
+    setEditor(task ? editorFromTask(task) : { ...emptyEditor(), targetType: channelOnly ? 'existing' : 'new' });
     setFormError('');
     setPage('edit');
   };
@@ -473,7 +490,7 @@ export function ScheduledTasksPanel({
   }, [saveMutation.isPending]);
 
   const taskTable = useTableModel(tasks, [
-    ...(projects ? [{ key: 'project', title: '所属项目', filterMode: 'enum' as const, value: (task: ScheduledTask) => projectMap.get(task.project_id)?.name }] : []),
+    ...(projects ? [{ key: 'project', title: '所属项目', filterMode: 'enum' as const, value: scopeLabel }] : []),
     { key: 'name', title: '任务名称', value: (task) => task.name },
     { key: 'schedule', title: '执行计划', value: (task) => `${scheduleDescription(task)} ${task.timezone}` },
     { key: 'target', title: '目标标签页', value: (task) => task.target_type === 'existing' ? tabNames.get(task.target_session_id ?? '') ?? '现有标签页' : `新建 ${task.new_mode === 'terminal' ? 'Terminal' : 'Session'}` },
@@ -500,7 +517,7 @@ export function ScheduledTasksPanel({
           </div>
           <button
             onClick={() => openEditor()}
-            disabled={!!projects && !writableProjects.length}
+            disabled={!!projects && !writableProjects.length && !hasChannelTargets}
             className="flex items-center gap-1.5 rounded border px-3 py-1.5 text-xs font-medium"
             style={{ borderColor: 'var(--border)', color: 'var(--text-primary)' }}
           >
@@ -532,7 +549,7 @@ export function ScheduledTasksPanel({
                     : `新建 ${task.new_mode === 'terminal' ? 'Terminal' : 'Session'}`;
                   return (
                     <tr key={task.id}>
-                      {projects && <td>{projectMap.get(task.project_id)?.name}</td>}
+                      {projects && <td>{scopeLabel(task)}</td>}
                       <td >
                         <button onClick={() => openEditor(task)} className="block max-w-full truncate text-left font-medium hover:underline" style={{ color: 'var(--accent)' }} title={task.name} aria-label={`查看任务 ${task.name}`}>{task.name}</button>
                         {(task.stop_reason || task.last_error || task.waiting_reason || dailyPaused) && <p className="mt-1 truncate text-[10px]" title={task.stop_reason || task.last_error || task.waiting_reason || task.daily_pause_reason || ''} style={{ color: stopped || dailyPaused ? '#f59e0b' : task.last_error ? 'var(--error)' : 'var(--text-muted)' }}>{task.stop_reason || task.last_error || task.waiting_reason || task.daily_pause_reason}</p>}
@@ -594,11 +611,14 @@ export function ScheduledTasksPanel({
                 </label>
                 {projects && <label className="w-44 space-y-1 text-xs">
                   <span style={{ color: 'var(--text-secondary)' }}>所属项目</span>
-                  <select className={fieldClass} style={fieldStyle} value={projectId} disabled={!!editor.id} onChange={event => {
-                    setEditorProjectId(event.target.value);
-                    setEditor(current => ({ ...current, targetSessionId: '', newEnvironmentId: '', newModel: '', newProvider: '' }));
+                  <select className={fieldClass} style={fieldStyle} value={projectId ?? channelScope} disabled={!!editor.id} onChange={event => {
+                    const channel = event.target.value === channelScope;
+                    setEditorProjectId(channel ? null : event.target.value);
+                    setEditor(current => ({ ...current, targetType: channel ? 'existing' : current.targetType,
+                      targetSessionId: '', newEnvironmentId: '', newModel: '', newProvider: '' }));
                   }}>
                     <option value="">选择项目</option>
+                    {(hasChannelTargets || channelTarget) && <option value={channelScope}>渠道会话</option>}
                     {(editor.id ? projects : writableProjects).map(project => <option value={project.id} key={project.id}>{project.name}</option>)}
                   </select>
                 </label>}
@@ -634,13 +654,13 @@ export function ScheduledTasksPanel({
                 <label className="block w-56 space-y-1 text-xs">
                   <span style={{ color: 'var(--text-secondary)' }}>发送到</span>
                   <select aria-label="发送到" value={editor.targetType} onChange={(event) => setEditor({ ...editor, targetType: event.target.value as 'existing' | 'new' })} className={fieldClass} style={fieldStyle}>
-                    <option value="existing">现有标签页</option><option value="new">新建标签页</option>
+                    <option value="existing">{channelTarget ? '现有渠道会话' : '现有标签页'}</option>{!channelTarget && <option value="new">新建标签页</option>}
                   </select>
                 </label>
 
                 {editor.targetType === 'existing' ? (
                   <div className="field-grid mt-2">
-                    <label className="space-y-1.5 text-xs"><span style={{ color: 'var(--text-secondary)' }}>目标标签页</span><select value={editor.targetSessionId} onChange={(event) => setEditor({ ...editor, targetSessionId: event.target.value })} className={fieldClass} style={fieldStyle}><option value="">选择标签页</option>{projectSessions.map((session) => <option key={session.id} value={session.id}>{sessionLabel(session, tabNames.get(session.id))}</option>)}</select></label>
+                    <label className="space-y-1.5 text-xs"><span style={{ color: 'var(--text-secondary)' }}>目标标签页</span><select value={editor.targetSessionId} onChange={(event) => setEditor({ ...editor, targetSessionId: event.target.value })} className={fieldClass} style={fieldStyle}><option value="">选择标签页</option>{availableTargets.map(session => <option key={session.id} value={session.id} disabled={!session.canSend}>{session.label}</option>)}</select></label>
                     <label className="space-y-1.5 text-xs"><span style={{ color: 'var(--text-secondary)' }}>标签页未运行时</span><select value={editor.inactivePolicy} onChange={(event) => setEditor({ ...editor, inactivePolicy: event.target.value as 'resume' | 'fail' })} className={fieldClass} style={fieldStyle}><option value="resume">自动恢复后发送</option><option value="fail">本次执行失败</option></select></label>
                   </div>
                 ) : (

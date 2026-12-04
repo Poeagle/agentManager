@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useQueries } from '@tanstack/react-query';
 import { api, type Project, type Session } from '../lib/api';
+import type { ChannelTab } from '../lib/platform-ai';
 import type { TerminalInstance } from '../lib/project-session-state';
 import type { WorkspaceTool } from '../lib/workspace-tools';
 import { ProjectAccessDialog } from './ProjectAccessDialog';
@@ -11,12 +12,13 @@ import { DataTable } from './table/DataTable';
 import { TableActionButton } from './table/TableActions';
 import { useTableModel } from './table/use-table-model';
 
-export function WorkspaceToolsPanel({ tool, projects, userId, canManageProjectAccess, workspaceState, onOpenSession }: {
+export function WorkspaceToolsPanel({ tool, projects, userId, canManageProjectAccess, workspaceState, channelTabs, onOpenSession }: {
   tool: WorkspaceTool;
   projects: readonly Project[];
   userId: string;
   canManageProjectAccess: boolean;
   workspaceState?: Record<string, unknown>;
+  channelTabs?: readonly ChannelTab[];
   onOpenSession: (session: Session) => void;
 }) {
   const sessionTabs = projects.flatMap(({ id }) => {
@@ -24,7 +26,7 @@ export function WorkspaceToolsPanel({ tool, projects, userId, canManageProjectAc
     return Array.isArray(value?.terminalInstances) ? value.terminalInstances : [];
   });
   if (tool === 'skills') return <ProjectSkillsPanel projects={projects} currentUserId={userId} />;
-  if (tool === 'scheduled') return <ScheduledTasksPanel projects={projects} sessionTabs={sessionTabs} />;
+  if (tool === 'scheduled') return <ScheduledTasksPanel projects={projects} sessionTabs={sessionTabs} channelTabs={channelTabs} />;
   if (tool === 'history') return <SessionHistoryPanel projects={projects} onOpen={onOpenSession}
     openTabIds={new Set(sessionTabs.map(tab => tab.id))}
     displayNames={Object.fromEntries(sessionTabs.map(tab => [tab.id, tab.customLabel?.trim() || tab.label]))} />;

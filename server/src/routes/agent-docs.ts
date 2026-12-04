@@ -3,7 +3,7 @@ import { channelNoticesForInput, continueChannelNotice } from '../services/platf
 import { readConversation, type ConversationMessage } from '../services/conversation-reader.js';
 import { progressExcerpt } from '../services/platform-ai/tab-progress.js';
 import { canReadChannelConversation, channelConversationForSession } from '../services/platform-ai/channel-tabs.js';
-import { enqueueNotice, formatTaskNotification } from '../services/platform-ai/store.js';
+import { enqueueNotice, formatTaskNotification, getConversation } from '../services/platform-ai/store.js';
 import { refreshConversation } from '../services/platform-ai/live.js';
 import { sessionRecordArchiveState } from '../services/session-record-deletion.js';
 import { createHash, randomUUID } from 'node:crypto';
@@ -16,6 +16,7 @@ import { agentDocsDispatcherPaths } from '../services/agent-docs-mcp.js';
 import type { NotificationInput, NotificationSession } from '../services/notifications.js';
 import { agentDocsBatchScheduler, agentDocsBatchSnapshot, getAgentDocsBatch,
   initAgentDocsBatches, openAgentDocsBatch, rebindActiveAgentDocsBatches, reserveAgentDocsBatch, sealAgentDocsBatch, type AgentDocsBatch } from '../services/agent-docs-batches.js';
+import { canScheduleChannelSession } from '../services/agents/scheduling.js';
 import { agentForSession, getAgent } from '../services/agents/index.js';
 import { readAgentRuntime, sessionAgentContext, sessionWorkspacePath } from '../services/agents/session.js';
 import { canUseSessionEnvironment } from '../services/agents/environment-access.js';
@@ -89,13 +90,13 @@ function scheduledSummary({ id, project_id, name, enabled, schedule_kind, schedu
 
 function accessibleTask(scope: Pick<Scope, 'userId'>, id: string) {
   const task = taskForUser(id, scope.userId);
-  return task && userProjectIds(scope.userId).has(task.project_id) ? task : undefined;
+  return task && (task.project_id === null || userProjectIds(scope.userId).has(task.project_id)) ? task : undefined;
 }
 
-function canScheduleInTab(scope: Pick<Scope, 'userId'>, projectId: string, targetTabId: string | null | undefined) {
-  const target = targetTabId && getSession(targetTabId);
-  return !!target && target.project_id === projectId && target.created_by_user_id === scope.userId &&
-    userCanUseSessionTool(scope.userId, target.id, agentForSession(target).descriptor.id, target.mode === 'terminal' ? 'terminal' : 'session');
+function canScheduleInTab(userId: string, projectId: string | null, target: Session | null | undefined) {
+  if (!target || target.project_id !== projectId || target.created_by_user_id !== userId) return false;
+  if (projectId === null) return canScheduleChannelSession(target.id, userId);
+  return userCanUseSessionTool(userId, target.id, agentForSession(target).descriptor.id, target.mode === 'terminal' ? 'terminal' : 'session', 'write');
 }
 
 function scopeFor(req: FastifyRequest): Scope | undefined {
@@ -728,7 +729,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       if (project_id && !allowed.has(project_id)) return reply.code(404).send({ error: '找不到项目' });
       const path = '/api/scheduled-tasks' + (project_id ? `?project_id=${project_id}` : '');
       const { tasks } = await platformApi(app, scope.userId, 'GET', path) as { tasks: ScheduledTaskRow[] };
-      const { page, next_offset } = directoryPage(tasks.filter(task => allowed.has(task.project_id)), query.data);
+      const { page, next_offset } = directoryPage(tasks.filter(task => task.project_id === null || allowed.has(task.project_id)), query.data);
       return { tasks: page.map(scheduledSummary), next_offset };
     });
 
@@ -751,13 +752,23 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       const current = input.action === 'create' ? undefined : accessibleTask(scope, input.task_id);
       if (input.action !== 'create' && !current) return reply.code(404).send({ error: '找不到定时任务' });
       const changes = input.action === 'run' ? undefined : input.task;
-      const projectId = changes?.project_id ?? current?.project_id ?? scope.projectId;
       const targetType = changes?.target_type ?? current?.target_type ?? 'existing';
+      const channelSessionId = scope.conversationId ? getConversation(scope.conversationId)?.session_id : undefined;
+      const source = scope.source ?? (channelSessionId ? getSession(channelSessionId) : undefined);
       const targetId = changes?.target_session_id !== undefined ? changes.target_session_id
-        : current ? current.target_session_id : projectId === scope.projectId ? scope.source?.id : undefined;
-      if (!projectId || !userProjectIds(scope.userId).has(projectId)) return reply.code(404).send({ error: '找不到项目' });
-      if (targetType === 'existing' && !canScheduleInTab(scope, projectId, targetId)) {
-        return reply.code(400).send({ error: '请指定该项目内有权使用的本人标签页', fields: ['task.target_session_id'] });
+        : current ? current.target_session_id
+        : changes?.project_id === undefined || changes.project_id === source?.project_id ? source?.id : undefined;
+      const target = targetId ? getSession(targetId) : undefined;
+      const projectId = changes?.project_id !== undefined ? changes.project_id
+        : current ? current.project_id
+        : targetType === 'existing' && target ? target.project_id : source?.project_id ?? scope.projectId ?? null;
+      const pausing = current?.project_id === null && changes?.enabled === false && Object.keys(changes).length === 1;
+      if (projectId !== null && !userProjectIds(scope.userId).has(projectId)) return reply.code(404).send({ error: '找不到项目' });
+      if (targetType === 'new' && projectId === null) {
+        return reply.code(400).send({ error: '新建标签页需要指定项目', fields: ['task.project_id'] });
+      }
+      if (targetType === 'existing' && input.action !== 'run' && !pausing && !canScheduleInTab(scope.userId, projectId, target)) {
+        return reply.code(400).send({ error: '请指定有权发送的本人项目标签页或渠道会话', fields: ['task.target_session_id'] });
       }
       const receipt = await mutate(scope, 'scheduled-task', input, async () => {
         const path = '/api/scheduled-tasks' + (current ? `/${encodeURIComponent(current.id)}` : '');
@@ -778,8 +789,8 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
           return { status: 'rejected', status_code: error.statusCode, error: error.response?.error || error.message };
         }
       });
-      const saved = 'result' in receipt ? receipt.result as { status?: string; task?: { id: string } } | null : null;
-      if (input.action === 'create' && scope.conversationId && saved?.status === 'saved' && saved.task?.id) {
+      const saved = 'result' in receipt ? receipt.result as { status?: string; task?: { id: string; project_id: string | null } } | null : null;
+      if (input.action === 'create' && scope.conversationId && saved?.status === 'saved' && saved.task?.id && saved.task.project_id !== null) {
         getDb().prepare('INSERT OR IGNORE INTO platform_ai_schedule_links(schedule_id,conversation_id) VALUES(?,?)')
           .run(saved.task.id, scope.conversationId);
       }

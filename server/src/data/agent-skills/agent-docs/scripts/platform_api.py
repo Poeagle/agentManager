@@ -44,7 +44,7 @@ def parse_args():
     for command in ("read-scheduled-task", "scheduled-task-runs"):
         tasks = commands.add_parser(command)
         tasks.add_argument("task_id")
-    commands.add_parser("write-scheduled-task", help="Read a create, update or run request as JSON from stdin")
+    commands.add_parser("write-scheduled-task", help="Read a create, update or run JSON request from stdin; create defaults to the current tab or Channels session")
     memory = commands.add_parser("read-tab-memory", help="Read archived public dialogue from the current tab")
     search_pattern = memory.add_mutually_exclusive_group()
     search_pattern.add_argument("--query")

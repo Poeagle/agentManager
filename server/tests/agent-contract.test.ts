@@ -7,7 +7,7 @@ describe('Agent API contract', () => {
     const keys = contract.endpoints.map((endpoint) => `${endpoint.method} ${endpoint.path}`);
 
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('3.112.0');
+    expect(contract.version).toBe('3.113.0');
     expect(contract.endpoints.find(endpoint=>endpoint.method==='POST'&&endpoint.path==='/api/agent-docs/tabs/:id/environments'))
       .toMatchObject({request:{expected_native_id:{required:true},model:{required:false},effort:{required:false}}});
     expect(contract.endpoints.find(endpoint=>endpoint.method==='GET'&&endpoint.path==='/api/agent-docs/tabs/:id/environments')?.response?.environments)
@@ -184,7 +184,8 @@ describe('Agent API contract', () => {
     const tabClose = contract.endpoints.find(endpoint => endpoint.path === '/api/agent-docs/tabs/:id/delete');
     expect(tabClose?.description).toContain('scheduled_tasks_enabled');
     expect(contract.authorization.sessions).toContain('may kill only their own session');
-    expect(scheduledCreate?.description).toContain("user's open tabs");
+    expect(scheduledCreate?.description).toContain('existing Channels session');
+    expect(scheduledCreate?.request).toMatchObject({ project_id: { type: 'string | null', required: false } });
     expect(scheduledCreate?.request).toHaveProperty('new_environment_id');
     expect(scheduledCreate?.request).toHaveProperty('new_model_preference');
     expect(contract.authentication.usage).toContain('API Key');

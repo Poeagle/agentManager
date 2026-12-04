@@ -191,7 +191,7 @@ const projects = z.strictObject({
   ...listFields,
 });
 const scheduledTasks = z.strictObject({
-  action: actionSchema('scheduled_tasks', 'list filters schedules. read returns full settings and runs returns recent run history. For create outside a source tab, specify the project and the existing target tab.'),
+  action: actionSchema('scheduled_tasks', 'list filters schedules. read returns full settings and runs returns recent run history. Create defaults to the current tab or bound Channels session. New tabs require a project.'),
   task_id: tabId.optional().describe('Task id from list, required for read, runs, update and run.'),
   project_id: tabId.optional().describe('Project filter for list. Use task.project_id when creating or updating.'),
   ...listFields,
@@ -511,7 +511,7 @@ function agentCapabilityRegistry(call: TabApi) {
     return project_id ? call('GET', `${root}/${project_id}`) : invalid('需要 project_id', ['project_id']);
   });
   register('scheduled_tasks', {
-    description: 'List, inspect or manage your scheduled tasks. Create defaults to this tab. Change enabled with update to pause or resume. Use runs for run history and operation to check a write receipt.',
+    description: 'List, inspect or manage your scheduled tasks. Create defaults to this tab or bound Channels session. Change enabled with update to pause or resume. Use runs for run history and operation to check a write receipt.',
     inputSchema: scheduledTasks,
     annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: false },
   }, ({ action, project_id, task_id, query, limit, offset, request_id, task }) => {

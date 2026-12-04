@@ -3,7 +3,7 @@ import {readEngineModelsForEnvironment} from '../services/agents/codex/controls.
 import type {ModelPreference} from '../services/agents/types.js';
 import {sendAgentQuota} from '../services/agents/quota-response.js';
 import {agentDescriptors,getAgent} from '../services/agents/index.js';
-import {targetSupportsQuota} from '../services/agents/scheduling.js';
+import {canScheduleChannelSession,targetSupportsQuota} from '../services/agents/scheduling.js';
 import {FastifyPluginAsync} from 'fastify';
 import {nanoid} from 'nanoid';
 import {getDb} from '../db/index.js';
@@ -16,7 +16,7 @@ import {isSessionRecordDeleting} from '../services/session-manager.js';
 import {isSessionTabHidden} from '../services/session-tabs.js';
 
 interface ScheduledTaskInput {
-  project_id: string;
+  project_id: string | null;
   name: string;
   prompt: string;
   schedule_kind: ScheduleKind;
@@ -51,10 +51,10 @@ const newModes = new Set(['session', 'terminal']);
 function validateRawInput(raw: unknown): string | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return '请求内容必须是对象';
   const value = raw as Record<string, unknown>;
-  for (const key of ['project_id', 'name', 'prompt', 'schedule_kind', 'schedule_value', 'timezone', 'target_type', 'inactive_policy', 'condition_unmet_policy']) {
+  for (const key of ['name', 'prompt', 'schedule_kind', 'schedule_value', 'timezone', 'target_type', 'inactive_policy', 'condition_unmet_policy']) {
     if (value[key] !== undefined && typeof value[key] !== 'string') return `${key} 必须是字符串`;
   }
-  for (const key of ['target_session_id', 'new_mode', 'new_cli_type', 'new_environment_id', 'stop_at', 'daily_stop_time', 'daily_start_time', 'daily_end_time']) {
+  for (const key of ['project_id', 'target_session_id', 'new_mode', 'new_cli_type', 'new_environment_id', 'stop_at', 'daily_stop_time', 'daily_start_time', 'daily_end_time']) {
     if (value[key] !== undefined && value[key] !== null && typeof value[key] !== 'string') return `${key} 必须是字符串或 null`;
   }
   for (const key of ['max_successful_runs', 'quota_remaining_below', 'max_consecutive_failures']) {
@@ -81,7 +81,7 @@ export function taskResponse(task: ScheduledTaskRow | undefined) {
 }
 
 function validateTarget(userId: string, input: ScheduledTaskInput): string | null {
-  if (!userOwnsProject(userId, input.project_id)) return '项目不存在或无权访问';
+  if (input.project_id !== null && !userOwnsProject(userId, input.project_id)) return '项目不存在或无权访问';
   if (!targetTypes.has(input.target_type)) return '目标类型无效';
 
   if (input.target_type === 'existing') {
@@ -92,13 +92,17 @@ function validateTarget(userId: string, input: ScheduledTaskInput): string | nul
     if (!session || session.project_id !== input.project_id || session.created_by_user_id !== userId) {
       return '目标标签页不存在或不属于当前用户';
     }
+    if (input.project_id === null && !canScheduleChannelSession(input.target_session_id, userId)) {
+      return '渠道会话不存在或无权发送';
+    }
     if (input.enabled && (isSessionRecordDeleting(input.target_session_id)
-      || isSessionTabHidden(input.target_session_id, userId, input.project_id))) {
+      || (input.project_id !== null && isSessionTabHidden(input.target_session_id, userId, input.project_id)))) {
       return '目标标签页已关闭或正在删除，请重新选择目标标签页';
     }
     return null;
   }
 
+  if (input.project_id === null) return '新建标签页需要指定项目';
   const mode = input.new_mode ?? 'session';
   if (mode === 'session' && input.new_cli_type === 'codex') {
     try { assertEnvironmentUse('codex', input.new_environment_id || 'native', userId); } catch { return '无权使用该 Codex Engine'; }
@@ -116,7 +120,7 @@ function validateTarget(userId: string, input: ScheduledTaskInput): string | nul
 
 function normalizeInput(raw: Partial<ScheduledTaskInput>, base?: ScheduledTaskRow): ScheduledTaskInput {
   return {
-    project_id: raw.project_id ?? base?.project_id ?? '',
+    project_id: raw.project_id !== undefined ? raw.project_id : base?.project_id ?? null,
     name: raw.name ?? base?.name ?? '',
     prompt: raw.prompt ?? base?.prompt ?? '',
     schedule_kind: raw.schedule_kind ?? base?.schedule_kind ?? 'daily',
@@ -292,7 +296,8 @@ export const scheduledTaskRoutes: FastifyPluginAsync = async (app) => {
     const rawError = validateRawInput(req.body);
     if (rawError) return reply.status(400).send({ error: rawError });
     const input = normalizeInput(req.body || {}, current);
-    const error = validateInput(req.user!.id, input);
+    const pausing = current.project_id === null && req.body.enabled === false && Object.keys(req.body).length === 1;
+    const error = pausing ? null : validateInput(req.user!.id, input);
     if (error) return reply.status(400).send({ error });
     const scheduleChanged = input.schedule_kind !== current.schedule_kind
       || input.schedule_value !== current.schedule_value

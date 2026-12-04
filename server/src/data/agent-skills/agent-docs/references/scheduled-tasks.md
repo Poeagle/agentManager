@@ -1,8 +1,8 @@
 # Scheduled tasks
 
-Use `scheduled_tasks` directly. `list` returns your schedules in accessible projects. Filter with `project_id` or a name `query`; pass `next_offset` as `offset` for the next page. Use the returned task ID for `read` (settings) or `runs` (latest runs).
+Use `scheduled_tasks` directly. `list` returns your Channels schedules and your schedules in accessible projects. Filter with `project_id` or a name `query`; pass `next_offset` as `offset` for the next page. Use the returned task ID for `read` (settings) or `runs` (latest runs).
 
-This call creates a daily task in the current tab.
+This call creates a daily task in the current project tab or bound Channels session. Each conversation can have multiple independent tasks. Use one request ID per task.
 
 ```json
 {
@@ -18,7 +18,11 @@ This call creates a daily task in the current tab.
 }
 ```
 
-Set `task.project_id` and `task.target_session_id` for a tab in another project or when calling from a channel without a source tab. A schedule created from a channel links its run notifications to that conversation, including when created in a batch. Set `task.target_type` to `new` to create a tab on each run. Available settings include schedule windows, start and stop conditions, and new-tab Agent and model choices. For weekly schedules, use e.g. `1,3@09:00` (Sunday is 0). Condition groups support four levels, up to 20 entries per group and up to 50 entries per condition tree. Quota, success-count and failure-count conditions belong in `daily_stop_conditions`. Quota thresholds are integer percentages from 1 through 100.
+To target a specific Channels session, use its `session_id` from the Channels directory as `task.target_session_id`. Omit `task.project_id` or use `null` when creating a Channels task. For an existing project tab, use its `target_session_id` with the matching project ID. When changing scope in an update, send both fields. To create a project tab on each run, set `task.target_type` to `new` and supply a project explicitly when outside a project tab.
+
+The service checks target ownership and send access at creation and execution. Channels tasks continue in the same native conversation. External channel replies use its existing route. Project schedules created from a channel link their run notifications to that conversation in both single and batched calls. Prompts to the same tab are submitted in sequence. A run can be skipped if the Agent already has a queued input; check `runs` for the result.
+
+Available settings include schedule windows, start and stop conditions, and new-tab Agent and model choices. For weekly schedules, use e.g. `1,3@09:00` (Sunday is 0). Condition groups support four levels, up to 20 entries per group and up to 50 entries per condition tree. Quota, success-count and failure-count conditions belong in `daily_stop_conditions`. Quota thresholds are integer percentages from 1 through 100.
 
 Use `update` with `task_id` and changed fields under `task`. Set `enabled:false` to pause or `enabled:true` to resume. Use `run` with `task_id` to run once under the task’s existing conditions. A `queued` run is accepted for a later turn. For uncertain results, use `operation` with the original `request_id`, then inspect `runs`. Keep the same ID and arguments when retrying the same write.
 

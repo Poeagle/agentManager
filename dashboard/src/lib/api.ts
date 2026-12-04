@@ -1027,7 +1027,7 @@ export interface ScheduledConditionGroup {
 }
 
 export interface ScheduledTaskInput {
-  project_id: string;
+  project_id: string | null;
   name: string;
   prompt: string;
   schedule_kind: ScheduleKind;

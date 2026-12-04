@@ -982,7 +982,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
             <Suspense fallback={<div role="status" className="p-3 text-xs">正在加载工具…</div>}>
               <WorkspaceToolsPanel key={activeTool} tool={activeTool} projects={projects} userId={authUser.id}
                 canManageProjectAccess={hasPermission(permissionsQuery.data, 'project_access', 'write')}
-                workspaceState={workspaceState.data?.state} onOpenSession={openWorkspaceSession} />
+                workspaceState={workspaceState.data?.state} channelTabs={channelTabs.data?.tabs} onOpenSession={openWorkspaceSession} />
             </Suspense>
           </ErrorBoundary>
         </div>}

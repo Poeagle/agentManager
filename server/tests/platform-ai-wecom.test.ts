@@ -806,7 +806,7 @@ describe('WeCom configuration, group subscriptions and migration', () => {
       INSERT INTO old_channels SELECT id,name,kind,enabled,config,secrets,created_at FROM platform_ai_channels;
       DROP TABLE platform_ai_channels; ALTER TABLE old_channels RENAME TO platform_ai_channels; PRAGMA user_version=15;`);
     closeDb(); initDb();
-    expect(getDb().pragma('user_version', {simple: true})).toBe(36);
+    expect(getDb().pragma('user_version', {simple: true})).toBe(37);
     expect(getDb().pragma('foreign_key_check')).toEqual([]);
     expect(getDb().pragma('foreign_keys', {simple: true})).toBe(1);
     expect(getDb().prepare('SELECT COUNT(*) AS n FROM platform_ai_bindings').get()).toEqual({n: 1});

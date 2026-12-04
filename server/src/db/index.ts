@@ -8,7 +8,7 @@ import {migrateNotifications} from '../services/notification-schema.js';
 import {migrateSessionStatistics} from './session-statistics.js';
 
 let db: Database.Database;
-const SCHEMA_VERSION = 36;
+const SCHEMA_VERSION = 37;
 
 function tableColumns(table: string): Set<string> {
   const rows = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
@@ -18,6 +18,66 @@ function tableColumns(table: string): Set<string> {
 function addColumn(table: string, column: string, definition: string): void {
   if (tableColumns(table).has(column)) return;
   db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+}
+
+function scheduledTasksTable(name: 'scheduled_tasks' | 'scheduled_tasks_v37'): string {
+  return `
+    CREATE TABLE IF NOT EXISTS ${name} (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      prompt TEXT NOT NULL,
+      schedule_kind TEXT NOT NULL,
+      schedule_value TEXT NOT NULL,
+      timezone TEXT NOT NULL DEFAULT 'UTC',
+      target_type TEXT NOT NULL,
+      target_session_id TEXT REFERENCES sessions(id) ON DELETE SET NULL,
+      new_mode TEXT,
+      new_cli_type TEXT,
+      new_environment_id TEXT,
+      new_model_preference TEXT,
+      inactive_policy TEXT NOT NULL DEFAULT 'resume',
+      enabled INTEGER NOT NULL DEFAULT 1,
+      next_run_at TEXT,
+      stop_at TEXT,
+      daily_stop_time TEXT,
+      daily_stop_at TEXT,
+      daily_start_time TEXT,
+      daily_end_time TEXT,
+      start_conditions TEXT,
+      daily_stop_conditions TEXT,
+      condition_unmet_policy TEXT NOT NULL DEFAULT 'skip',
+      daily_paused_until TEXT,
+      daily_pause_reason TEXT,
+      waiting_reason TEXT,
+      max_successful_runs INTEGER,
+      quota_remaining_below INTEGER,
+      max_consecutive_failures INTEGER,
+      stop_on_target_unavailable INTEGER NOT NULL DEFAULT 0,
+      successful_runs INTEGER NOT NULL DEFAULT 0,
+      consecutive_failures INTEGER NOT NULL DEFAULT 0,
+      last_quota_remaining INTEGER,
+      stopped_at TEXT,
+      stop_reason TEXT,
+      last_run_at TEXT,
+      last_status TEXT,
+      last_error TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+  `;
+}
+
+function migrateScheduledTaskProjectScope(): void {
+  const columns = db.pragma("table_info('scheduled_tasks')") as Array<{name: string; notnull: number}>;
+  if (!columns.find(column => column.name === 'project_id')?.notnull) return;
+  db.exec(scheduledTasksTable('scheduled_tasks_v37'));
+  const names = (db.pragma("table_info('scheduled_tasks_v37')") as Array<{name: string}>)
+    .map(column => column.name).join(', ');
+  db.exec(`INSERT INTO scheduled_tasks_v37 (${names}) SELECT ${names} FROM scheduled_tasks;
+    DROP TABLE scheduled_tasks;
+    ALTER TABLE scheduled_tasks_v37 RENAME TO scheduled_tasks;`);
 }
 
 function createCurrentSchema(): void {
@@ -315,50 +375,7 @@ function createCurrentSchema(): void {
       PRIMARY KEY (project_id, user_id)
     );
 
-    CREATE TABLE IF NOT EXISTS scheduled_tasks (
-      id TEXT PRIMARY KEY,
-      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-      project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-      name TEXT NOT NULL,
-      prompt TEXT NOT NULL,
-      schedule_kind TEXT NOT NULL,
-      schedule_value TEXT NOT NULL,
-      timezone TEXT NOT NULL DEFAULT 'UTC',
-      target_type TEXT NOT NULL,
-      target_session_id TEXT REFERENCES sessions(id) ON DELETE SET NULL,
-      new_mode TEXT,
-      new_cli_type TEXT,
-      new_environment_id TEXT,
-      new_model_preference TEXT,
-      inactive_policy TEXT NOT NULL DEFAULT 'resume',
-      enabled INTEGER NOT NULL DEFAULT 1,
-      next_run_at TEXT,
-      stop_at TEXT,
-      daily_stop_time TEXT,
-      daily_stop_at TEXT,
-      daily_start_time TEXT,
-      daily_end_time TEXT,
-      start_conditions TEXT,
-      daily_stop_conditions TEXT,
-      condition_unmet_policy TEXT NOT NULL DEFAULT 'skip',
-      daily_paused_until TEXT,
-      daily_pause_reason TEXT,
-      waiting_reason TEXT,
-      max_successful_runs INTEGER,
-      quota_remaining_below INTEGER,
-      max_consecutive_failures INTEGER,
-      stop_on_target_unavailable INTEGER NOT NULL DEFAULT 0,
-      successful_runs INTEGER NOT NULL DEFAULT 0,
-      consecutive_failures INTEGER NOT NULL DEFAULT 0,
-      last_quota_remaining INTEGER,
-      stopped_at TEXT,
-      stop_reason TEXT,
-      last_run_at TEXT,
-      last_status TEXT,
-      last_error TEXT,
-      created_at TEXT NOT NULL DEFAULT (datetime('now')),
-      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-    );
+    ${scheduledTasksTable('scheduled_tasks')}
 
     CREATE TABLE IF NOT EXISTS scheduled_task_runs (
       id TEXT PRIMARY KEY,
@@ -619,14 +636,14 @@ function runMigrations(): void {
     migratePlatformAi(db);
     migrateNotifications(db);
     migrateSessionStatistics(db, current < 31);
+    if (current < 37) migrateScheduledTaskProjectScope();
     createCurrentIndexes();
     if ((db.pragma('foreign_key_check') as unknown[]).length) throw new Error('Foreign key validation failed after migration');
     db.pragma(`user_version = ${SCHEMA_VERSION}`);
   });
-  // SQLite cannot change a table CHECK constraint in place. Disable FK actions
-  // outside the transaction while v16 rebuilds the channel parent, validate
-  // references before commit, and always restore enforcement.
-  if (current < 16) db.pragma('foreign_keys = OFF');
+  // Parent table rebuilds preserve child rows with FK actions disabled.
+  // Validate all references before commit and restore enforcement afterwards.
+  if (current < 37) db.pragma('foreign_keys = OFF');
   try { migrate(); } finally { db.pragma('foreign_keys = ON'); }
 }
 

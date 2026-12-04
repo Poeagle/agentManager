@@ -122,14 +122,14 @@ function scheduledConditionGroup(depth: number): z.ZodType<TaskConditionGroup> {
 }
 const conditionGroup = scheduledConditionGroup(1);
 export const scheduledTaskFields = z.strictObject({
-  project_id: tabId.describe('Defaults to the current project on create.'),
+  project_id: tabId.nullable().describe('Project scope. Use null for an existing Channels session. On create, defaults to the target or current tab project.'),
   name: z.string().trim().min(1).max(120),
   prompt: z.string().min(1).max(100_000).describe('Task instructions sent on every run.'),
   schedule_kind: z.enum(['interval', 'daily', 'weekly', 'cron']),
   schedule_value: z.string().trim().min(1).max(256).describe('Minutes for interval, HH:mm for daily, e.g. 1,3@09:00 for weekly (0 is Sunday), or five-field cron.'),
   timezone: z.string().min(1).max(100).describe('IANA time zone, such as Asia/Taipei.'),
   target_type: z.enum(['existing', 'new']).describe('Existing uses a tab ID. New creates a tab per run. Defaults to existing on create.'),
-  target_session_id: tabId.nullable().describe('Defaults to this tab on create for its own project.'),
+  target_session_id: tabId.nullable().describe('Defaults to the current tab or bound Channels session on create.'),
   new_mode: z.enum(['session', 'terminal']).nullable(),
   new_cli_type: tabId.nullable(),
   new_environment_id: z.string().min(1).max(160).nullable(),

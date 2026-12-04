@@ -2,7 +2,7 @@ import {assertEnvironmentUse,canUseSessionEnvironment} from './agents/environmen
 import {readEngineModelsForEnvironment} from './agents/codex/controls.js';
 import {saveModelPreference} from './agents/model-preferences.js';
 import {getAgent,agentForSession} from './agents/index.js';
-import {taskAgent,targetSupportsQuota} from './agents/scheduling.js';
+import {canScheduleChannelSession,taskAgent,targetSupportsQuota} from './agents/scheduling.js';
 import {captureScheduledBaseline,scheduledObservationPrompt} from './platform-ai/scheduled-observation.js';
 import {nanoid} from 'nanoid';
 import {randomUUID} from 'node:crypto';
@@ -16,6 +16,10 @@ import {readConversation} from './conversation-reader.js';
 import {prepareBriefSend} from '../shared/conversation-brief.js';
 import {readAgentRuntime,sessionAgentHost,sessionAgentContext} from './agents/session.js';
 import {AgentQueueOccupiedError,AgentQuotaExhaustedError,AgentSubmissionError} from './agents/submission.js';
+import {ensureChannelSession,recordChannelSubmission} from './platform-ai/channel-session.js';
+import {channelConversationForSession} from './platform-ai/channel-tabs.js';
+import {withConversationInput} from './conversation-input-queue.js';
+import {isSessionTabHidden} from './session-tabs.js';
 import {withTerminalInput} from './agents/terminal-input.js';
 import {matchesQuotaHandoff,switchExhaustedConversation} from './conversation-quota-handoff.js';
 import {nativeConversationId} from './session-identity.js';
@@ -30,7 +34,7 @@ export type ScheduledInactivePolicy = 'resume' | 'fail';
 export interface ScheduledTaskRow {
   id: string;
   user_id: string;
-  project_id: string;
+  project_id: string | null;
   name: string;
   prompt: string;
   schedule_kind: ScheduleKind;
@@ -80,7 +84,6 @@ export interface ScheduledRunResult {
 }
 
 const inFlight = new Set<string>();
-const dispatchingSessions = new Set<string>();
 const evaluatingConditions = new Set<string>();
 let schedulerTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -116,7 +119,8 @@ async function conditionContext(task: ScheduledTaskRow, now: number): Promise<Co
   let targetIdle: boolean | null = null;
   if (conditions.some((condition) => condition.type === 'target_idle') && task.target_session_id) {
     const session = sessionManager.getSession(task.target_session_id);
-    if (session?.created_by_user_id === task.user_id && session.project_id === task.project_id) {
+    if (session?.created_by_user_id === task.user_id && session.project_id === task.project_id
+      && (task.project_id !== null || canScheduleChannelSession(session.id, task.user_id))) {
       const tracker = getTracker(session.id);
       const state = tracker?.state;
       targetIdle = !sessionManager.isSessionActive(session.id) ? true
@@ -243,7 +247,7 @@ function failSessionSpawn(sessionId: string): void {
   } catch { /* preserve the original scheduling error */ }
 }
 
-async function createScheduledSession(task: ScheduledTaskRow, projectPath: string): Promise<string> {
+async function createScheduledSession(task: ScheduledTaskRow, projectPath: string, projectId: string): Promise<string> {
   await assertStartConditions(task);
   assertExecutionWindow(task);
   const mode = task.new_mode ?? 'session';
@@ -273,7 +277,7 @@ async function createScheduledSession(task: ScheduledTaskRow, projectPath: strin
   const session = sessionManager.createSession(
     projectPath,
     label,
-    task.project_id,
+    projectId,
     cliType,
     task.user_id,
     mode,
@@ -306,6 +310,14 @@ async function createScheduledSession(task: ScheduledTaskRow, projectPath: strin
 async function restoreExistingSession(task: ScheduledTaskRow, session: sessionManager.Session): Promise<void> {
   if (sessionManager.isSessionActive(session.id)) return;
   if (task.inactive_policy === 'fail') throw new Error('目标标签页当前不在运行');
+
+  if (task.project_id === null && !nativeConversationId(session)) {
+    const conversation = channelConversationForSession(session.id);
+    if (!conversation) throw new Error('渠道会话不存在');
+    const started = await ensureChannelSession(conversation, task.user_id);
+    if (started.id !== session.id || !nativeConversationId(started)) throw new Error('渠道会话启动失败');
+    return;
+  }
 
   let restored = false;
   if (session.status === 'released') {
@@ -340,9 +352,12 @@ async function sendToExistingSession(task: ScheduledTaskRow, sessionId:string): 
   }
   const mode = session.mode === 'terminal' ? 'terminal' : 'session';
   const cliType = agentForSession(session).descriptor.id;
-  if (!userCanUseToolForProject(task.user_id, task.project_id, mode, mode === 'terminal' ? 'claude' : cliType)) {
-    throw new Error('用户已无权操作该目标标签页');
-  }
+  const allowed = () => task.project_id === null ? canScheduleChannelSession(sessionId, task.user_id)
+    : userCanUseToolForProject(task.user_id, task.project_id, mode, mode === 'terminal' ? 'claude' : cliType);
+  const unavailable = () => sessionManager.isSessionRecordDeleting(sessionId) ||
+    (task.project_id !== null && isSessionTabHidden(sessionId, task.user_id, task.project_id));
+  if (unavailable()) throw new TargetUnavailableError('目标标签页已关闭或正在删除');
+  if (!allowed()) throw new TargetUnavailableError('用户已无权操作该目标标签页');
   try {
     await restoreExistingSession(task, session);
   } catch (error) {
@@ -358,7 +373,8 @@ async function sendToExistingSession(task: ScheduledTaskRow, sessionId:string): 
   let prompt=task.prompt;
   const nativeId=nativeConversationId(current);
   let followUp = !!nativeId && await needsScheduledFollowUp(current);
-  if(nativeId && !followUp){
+  // Channels keep the native thread bound to their external reply receipts.
+  if (task.project_id !== null && nativeId && !followUp) {
     const adapter=agentForSession(current);
     const binding={...current,cli_type:current.cli_type??null,codex_session_id:current.codex_session_id??null,claude_session_id:current.claude_session_id??null,project_path:sessionAgentContext(current).projectPath??null};
     const prepared=await prepareBriefSend(session.id,nativeId,{input:prompt},async({before,limit})=>{
@@ -405,8 +421,8 @@ async function sendToExistingSession(task: ScheduledTaskRow, sessionId:string): 
         latest.project_id!==task.project_id||latest.agent_environment_id!==expected.agent_environment_id||agentForSession(latest).descriptor.id!==cliType){
         throw new TargetUnavailableError('目标标签页已变化，本次提示词未发送');
       }
-      if(!canUseSessionEnvironment(latest,task.user_id)||!userCanUseToolForProject(task.user_id,task.project_id,mode,mode==='terminal'?'claude':cliType)){
-        throw Error('用户已无权操作该目标标签页');
+      if (unavailable() || !canUseSessionEnvironment(latest,task.user_id) || !allowed()) {
+        throw new TargetUnavailableError('目标标签页已关闭或用户已无权操作');
       }
       assertExecutionWindow(task);
     }catch(error){
@@ -431,11 +447,19 @@ async function sendToExistingSession(task: ScheduledTaskRow, sessionId:string): 
     if(context.nativeId && adapter.input.supportsClientIdentity) {
       const submit=async()=>{
         assertCurrentTarget(clientId);
-        try{return await (adapter.input.supportsFollowUp
-          ? adapter.input.submit(context,prompt,clientId,undefined,{afterCurrentTurn:true})
-          : adapter.input.submit(context,prompt,clientId));}
-        catch(error){
-          if(error instanceof AgentSubmissionError&&error.submission==='rejected')discardScheduledInput(session.id,clientId);
+        const channelReceipt = task.project_id === null ? recordChannelSubmission(expected, clientId, task.prompt) : undefined;
+        try {
+          const result = await (adapter.input.supportsFollowUp
+            ? adapter.input.submit(context,prompt,clientId,undefined,{afterCurrentTurn:true})
+            : adapter.input.submit(context,prompt,clientId));
+          if (!result) channelReceipt?.(true);
+          return result;
+        } catch (error) {
+          const rejected = error instanceof AgentSubmissionError && error.submission === 'rejected';
+          if (rejected || error instanceof AgentQuotaExhaustedError || error instanceof AgentQueueOccupiedError) {
+            channelReceipt?.(true);
+            discardScheduledInput(session.id,clientId);
+          }
           throw error;
         }
       };
@@ -464,7 +488,7 @@ async function sendToExistingSession(task: ScheduledTaskRow, sessionId:string): 
         throw new TargetUnavailableError('目标 Agent 未接受提示词');
       }
     }
-    if(sessionAgentHost(current,adapter)==='managed'){
+    if(task.project_id === null || sessionAgentHost(current,adapter)==='managed'){
       discardScheduledInput(session.id,clientId);
       throw new TargetUnavailableError('此 Agent 不支持关联定时输入');
     }
@@ -501,16 +525,16 @@ function discardScheduledInput(sessionId:string,clientId:string) {
 }
 
 async function executeTask(task: ScheduledTaskRow): Promise<ScheduledDispatch> {
-  const project = getDb().prepare('SELECT path FROM projects WHERE id = ?').get(task.project_id) as { path: string } | undefined;
-  if (!project?.path) throw new Error('项目不存在');
   const user = getDb().prepare('SELECT disabled FROM users WHERE id = ?').get(task.user_id) as { disabled: number } | undefined;
   if (!user || user.disabled) throw new Error('任务创建者不存在或已停用');
-  if(task.target_type==='new')return {sessionId:await createScheduledSession(task,project.path)};
-  if(!task.target_session_id)throw new TargetUnavailableError('未设置目标标签页');
-  if(dispatchingSessions.has(task.target_session_id))throw new ScheduledTargetBusyError('目标标签页正在接收另一个定时任务，跳过本次发送');
-  dispatchingSessions.add(task.target_session_id);
-  try{return await sendToExistingSession(task,task.target_session_id);}
-  finally{dispatchingSessions.delete(task.target_session_id);}
+  if (task.target_type === 'new') {
+    if (!task.project_id) throw new Error('项目不存在');
+    const project = getDb().prepare('SELECT path FROM projects WHERE id = ?').get(task.project_id) as { path: string } | undefined;
+    if (!project?.path) throw new Error('项目不存在');
+    return { sessionId: await createScheduledSession(task, project.path, task.project_id) };
+  }
+  if (!task.target_session_id) throw new TargetUnavailableError('未设置目标标签页');
+  return sendToExistingSession(task, task.target_session_id);
 }
 
 export async function runScheduledTask(
@@ -535,23 +559,33 @@ export async function runScheduledTask(
   `).run(runId, taskId, trigger, scheduledFor, new Date(Date.now()).toISOString());
 
   try {
-    captureScheduledBaseline(taskId, runId, task.target_session_id);
-    await assertStartConditions(task);
-    assertExecutionWindow(task);
-    const reason = await stopReasonBeforeRun(task);
-    if (reason) {
-      getDb().transaction(() => {
-        getDb().prepare(`
-          UPDATE scheduled_task_runs
-          SET status = 'stopped', error = ?, completed_at = datetime('now')
-          WHERE id = ?
-        `).run(reason, runId);
-        stopTask(taskId, reason);
-      })();
-      return { runId, status: 'stopped', sessionId: null, error: reason };
-    }
-    captureScheduledBaseline(taskId, runId, task.target_session_id);
-    const {sessionId,queued} = await executeTask({...task, prompt: scheduledObservationPrompt(taskId, runId, task.prompt)});
+    const perform = async () => {
+      if (trigger === 'scheduled' && !getDb().prepare('SELECT 1 FROM scheduled_tasks WHERE id = ? AND enabled = 1').get(taskId)) {
+        throw new StartConditionsNotMetError('定时任务已暂停或删除');
+      }
+      await assertStartConditions(task);
+      assertExecutionWindow(task);
+      const reason = await stopReasonBeforeRun(task);
+      if (reason) {
+        getDb().transaction(() => {
+          getDb().prepare(`
+            UPDATE scheduled_task_runs
+            SET status = 'stopped', error = ?, completed_at = datetime('now')
+            WHERE id = ?
+          `).run(reason, runId);
+          stopTask(taskId, reason);
+        })();
+        return { stopReason: reason };
+      }
+      if (task.project_id === null) return { dispatch: await executeTask(task) };
+      captureScheduledBaseline(taskId, runId, task.target_session_id);
+      return { dispatch: await executeTask({ ...task, prompt: scheduledObservationPrompt(taskId, runId, task.prompt) }) };
+    };
+    const result = task.target_type === 'existing' && task.target_session_id
+      ? await withConversationInput(task.target_session_id, perform)
+      : await perform();
+    if (!result.dispatch) return { runId, status: 'stopped', sessionId: null, error: result.stopReason };
+    const { sessionId, queued } = result.dispatch;
     const status = queued ? 'queued' : 'success';
     const successfulRuns = task.successful_runs + 1;
     const stopReason = task.max_successful_runs != null && successfulRuns >= task.max_successful_runs

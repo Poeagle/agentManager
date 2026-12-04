@@ -31,6 +31,7 @@ vi.mock('../src/services/conversation-input-links.js', async original => ({...(a
 import { authHook, createSession as createAuthSession, createUser, setProjectToolAccess } from '../src/auth.js';
 import { getDb } from '../src/db/index.js';
 import { scheduledTaskRoutes } from '../src/routes/scheduled-tasks.js';
+import { reconcileChannelSession } from '../src/services/platform-ai/channel-session.js';
 import { tickScheduledTasks } from '../src/services/scheduled-task-runner.js';
 import {getAgent} from '../src/services/agents/index.js';
 import {sessionPlatformTools} from '../src/services/agents/session.js';
@@ -169,6 +170,98 @@ describe('scheduled task API', () => {
     const result=await app.inject({method:'POST',url:`/api/scheduled-tasks/${created.json().task.id}/run`,headers:{cookie}});
     expect(result.statusCode).toBe(409);expect(manager.writeToSession).not.toHaveBeenCalled();
     expect(getDb().prepare("SELECT count(*) n FROM conversation_input_sources WHERE session_id='unbound'").get()).toEqual({n:0});
+  });
+
+  it('delivers two simultaneously due schedules and correlates each reply to the original channel', async () => {
+    const native = '019ff001-1111-7111-8111-111111111111';
+    const session = { id: 'channel-tab', project_id: null, created_by_user_id: ownerId, status: 'running',
+      mode: 'session', cli_type: 'codex', agent_session_host: 'managed', native_session_id: native };
+    const db = getDb();
+    db.prepare(`INSERT INTO sessions (id,task,status,mode,cli_type,agent_session_host,native_session_id,created_by_user_id)
+      VALUES ('channel-tab','Channel','running','session','codex','managed',?,?)`).run(native, ownerId);
+    db.exec("INSERT INTO platform_ai_channels(id,name,kind,enabled) VALUES ('channel','Fixture','webhook',1)");
+    db.prepare("INSERT INTO platform_ai_bindings(id,channel_id,external_user_id,user_id) VALUES ('binding','channel','external-user',?)").run(ownerId);
+    db.prepare(`INSERT INTO platform_ai_conversations(id,user_id,channel_id,session_id,external_chat_id,external_user_id)
+      VALUES ('chat',?,'channel','channel-tab','external-chat','external-user')`).run(ownerId);
+    manager.getSession.mockReturnValue(session);
+    const submit = vi.spyOn(getAgent('codex').input, 'submit').mockResolvedValueOnce('submitted').mockResolvedValueOnce('queued');
+    const createTask = (name: string, overrides = {}, actorCookie = cookie) => app.inject({
+      method: 'POST', url: '/api/scheduled-tasks', headers: { cookie: actorCookie },
+      payload: { project_id: null, name, prompt: name, target_type: 'existing', target_session_id: session.id,
+        schedule_kind: 'interval', schedule_value: '30', timezone: 'UTC', ...overrides },
+    });
+    expect((await createTask('wrong project', { project_id: 'project-1' })).statusCode).toBe(400);
+    expect((await createTask('other owner', {}, `agentmanager_session=${createAuthSession(otherId)}`)).statusCode).toBe(400);
+    expect((await createTask('new without project', { target_type: 'new' })).statusCode).toBe(400);
+    const now = Date.now();
+    const dueAt = new Date(now).toISOString();
+    const first = await createTask('First channel run');
+    const second = await createTask('Second channel run');
+    expect(first.statusCode, first.body).toBe(200);
+    expect(second.statusCode, second.body).toBe(200);
+    db.prepare('UPDATE scheduled_tasks SET next_run_at=?').run(dueAt);
+    await tickScheduledTasks(now);
+    const runs = () => db.prepare('SELECT status,session_id,scheduled_for FROM scheduled_task_runs ORDER BY rowid').all();
+    await vi.waitFor(() => expect(runs()).toEqual([
+      { status: 'success', session_id: session.id, scheduled_for: dueAt },
+      { status: 'queued', session_id: session.id, scheduled_for: dueAt },
+    ]));
+    expect(submit.mock.calls.map(([context, prompt]) => [context.nativeId, prompt])).toEqual([
+      [native, 'First channel run'], [native, 'Second channel run'],
+    ]);
+    expect(new Set(submit.mock.calls.map(call => call[2])).size).toBe(2);
+    expect(readHistory).not.toHaveBeenCalled();
+    const timestamp = new Date().toISOString();
+    readHistory.mockResolvedValue({ available: true, has_more: false, messages:
+      submit.mock.calls.flatMap(([, prompt, clientId], index) => [
+        { id: 'input-' + index, role: 'user', client_id: clientId, turn_id: 'turn-' + index, text: prompt, timestamp },
+        { id: 'final-' + index, role: 'assistant', phase: 'final', turn_id: 'turn-' + index, text: 'Reply: ' + prompt, timestamp },
+      ]) });
+    await reconcileChannelSession(session.id, Date.now());
+    await reconcileChannelSession(session.id, Date.now());
+    expect(db.prepare('SELECT conversation_id,content FROM platform_ai_outbox ORDER BY rowid').all()).toEqual([
+      { conversation_id: 'chat', content: 'Reply: First channel run' },
+      { conversation_id: 'chat', content: 'Reply: Second channel run' },
+    ]);
+
+    const id = first.json().task.id;
+    submit.mockRejectedValueOnce(new AgentQueueOccupiedError());
+    const skipped = await app.inject({ method: 'POST', url: `/api/scheduled-tasks/${id}/run`, headers: { cookie } });
+    expect(skipped.json().run).toMatchObject({ status: 'skipped' });
+    expect(db.prepare("SELECT id FROM platform_ai_messages WHERE status='native_pending'").all()).toEqual([]);
+
+    db.exec("DELETE FROM platform_ai_bindings WHERE id='binding'");
+    const rejected = await app.inject({ method: 'POST', url: `/api/scheduled-tasks/${id}/run`, headers: { cookie } });
+    expect(rejected.json().run).toMatchObject({ status: 'failed', error: '用户已无权操作该目标标签页' });
+    expect(submit).toHaveBeenCalledTimes(3);
+    const paused = await app.inject({ method: 'PATCH', url: `/api/scheduled-tasks/${id}`, headers: { cookie }, payload: { enabled: false } });
+    expect(paused.json().task.enabled).toBe(0);
+  });
+
+  it('activates a reserved Channels session in place on its first scheduled run', async () => {
+    const id = 'reserved-channel';
+    const native = '019ff001-1111-7111-8111-111111111112';
+    const db = getDb();
+    db.exec("UPDATE projects SET path=path || '/project-workspace'");
+    db.prepare(`INSERT INTO sessions (id,task,status,mode,cli_type,agent_session_host,created_by_user_id)
+      VALUES (?,'Manager','pending','session','codex','managed',?)`).run(id, ownerId);
+    db.prepare(`INSERT INTO platform_ai_conversations(id,user_id,session_id,external_chat_id,external_user_id)
+      VALUES ('manager',?,?,'manager:fixture',?)`).run(ownerId, id, ownerId);
+    manager.getSession.mockImplementation(sessionId => db.prepare('SELECT * FROM sessions WHERE id=?').get(sessionId));
+    manager.isSessionActive.mockImplementation(sessionId => Boolean(db.prepare("SELECT 1 FROM sessions WHERE id=? AND status='running'").get(sessionId)));
+    manager.spawnSession.mockImplementation(async sessionId => {
+      db.prepare("UPDATE sessions SET status='running',native_session_id=? WHERE id=?").run(native, sessionId);
+    });
+    const submit = vi.spyOn(getAgent('codex').input, 'submit').mockResolvedValue('submitted');
+    const created = await app.inject({ method: 'POST', url: '/api/scheduled-tasks', headers: { cookie },
+      payload: { name: 'First run', prompt: 'Start in place', target_type: 'existing', target_session_id: id } });
+    expect(created.statusCode, created.body).toBe(200);
+    const run = await app.inject({ method: 'POST', url: `/api/scheduled-tasks/${created.json().task.id}/run`, headers: { cookie } });
+    expect(run.json().run, run.body).toMatchObject({ status: 'success', sessionId: id });
+    expect(manager.spawnSession).toHaveBeenCalledExactlyOnceWith(id, expect.any(String), '', 180, 40, 'codex');
+    expect(submit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ nativeId: native }),
+      'Start in place', expect.any(String), undefined, { afterCurrentTurn: true });
+    expect(db.prepare('SELECT session_id FROM platform_ai_conversations WHERE id=?').get('manager')).toEqual({ session_id: id });
   });
 
   it.each(['codex','claude'])('queues scheduled follow-up in the existing busy %s conversation', async agent => {

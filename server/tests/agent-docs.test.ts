@@ -58,7 +58,7 @@ let cleanup: () => void;
 let owner: string;
 let other: string;
 
-function tab(id: string, actor: string, project = 'p', agent = 'claude') {
+function tab(id: string, actor: string, project: string | null = 'p', agent = 'claude') {
   getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id,native_session_id) VALUES(?,?,?,'running','session',?,?,?)")
     .run(id, project, id, agent, actor, native);
 }
@@ -480,6 +480,49 @@ it('finds projects without tabs and reads another accessible project’s publish
     expect(await call('memory', 'search', { project_id: 'q' })).toMatchObject({ isError: true, structuredContent: { status_code: 404 } });
     expect(await call('skill', 'read', skill)).toMatchObject({ isError: true, structuredContent: { status_code: 404 } });
   } finally { await clients.close(); }
+});
+
+it('manages several schedules on the current Channels session through the managed tab and channel tool', async () => {
+  tab('channel-scheduler', owner, null, 'codex');
+  const received = receiveMessage({ userId: owner, channelId: null, chatId: 'manager:schedules',
+    messageId: 'schedule-request', externalUserId: owner, content: '在当前会话创建定时任务' });
+  getDb().prepare('UPDATE platform_ai_conversations SET session_id=? WHERE id=?')
+    .run('channel-scheduler', received.conversation_id);
+  const conversation = getConversation(received.conversation_id)!;
+  const headers = header('channel-scheduler');
+  const tabCall = async (payload: object) => {
+    const response = await app.inject({ method: 'POST', url: base + '/scheduled-tasks', headers, payload });
+    expect(response.statusCode, response.body).toBe(200);
+    return response.json();
+  };
+  const channelCall = (payload: object) => executePlatformTool(app, conversation, 'scheduled_tasks',
+    JSON.stringify(payload), 'channel-schedule-fixture', received.message_id);
+  const search = await app.inject({ url: base + '/apis?' + new URLSearchParams({
+    q: '渠道会话 定时任务', method: 'POST',
+  }), headers });
+  expect(search.json().endpoints[0]).toMatchObject({ endpoint_id: 'POST /api/agent-docs/scheduled-tasks' });
+  const task = { name: 'Daily review', prompt: 'Review progress', schedule_kind: 'daily',
+    schedule_value: '09:00', timezone: 'Asia/Taipei' };
+  const create = { action: 'create', request_id: 'manager-schedule-one', task };
+  const first = await tabCall(create);
+  const second = await channelCall({ ...create, request_id: 'manager-schedule-two', task: { ...task, name: 'Second review' } });
+  const ids = [first, second].map(receipt => {
+    expect(receipt).toMatchObject({ state: 'settled', result: {
+      status: 'saved', task: { project_id: null, target_session_id: 'channel-scheduler' },
+    } });
+    return receipt.result.task.id;
+  });
+  expect(new Set(ids).size).toBe(2);
+  expect(await tabCall(create)).toEqual(first);
+  expect((await app.inject({ url: base + '/scheduled-tasks', headers })).json().tasks.map((item: { id: string }) => item.id))
+    .toEqual(expect.arrayContaining(ids));
+  expect((await app.inject({ url: base + '/scheduled-tasks?project_id=p', headers })).json().tasks).toEqual([]);
+  expect((await app.inject({ url: base + '/scheduled-tasks/' + ids[0], headers: header('different-owner') })).statusCode).toBe(404);
+  expect(await channelCall({ ...create, request_id: 'foreign-target', task: { ...task, target_session_id: 'different-owner' } }))
+    .toMatchObject({ status_code: 400 });
+  expect(await tabCall({ action: 'update', request_id: 'pause-channel-schedule', task_id: ids[0], task: { enabled: false } }))
+    .toMatchObject({ result: { status: 'saved', task: { enabled: false } } });
+  expect((await app.inject({ url: base + '/scheduled-tasks/' + ids[0] + '/runs', headers })).json()).toEqual({ runs: [] });
 });
 
 it.each([['claude', 'dev-one'], ['codex', 'dev-two']])('manages %s scheduled tasks through the bound tab with durable receipts', async (_agent, sourceTab) => {

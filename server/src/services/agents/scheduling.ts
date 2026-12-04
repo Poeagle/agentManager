@@ -1,3 +1,5 @@
+import {userCanUseSessionTool} from '../../auth.js';
+import {channelConversationForSession,nativeChannelConversation,notificationChannelId} from '../platform-ai/channel-tabs.js';
 import {getDb} from '../../db/index.js';
 import {agentForSession,getAgent} from './index.js';
 import type {AgentSession} from './types.js';
@@ -21,4 +23,12 @@ export function targetSupportsQuota(target:AgentTaskTarget):boolean {
     const session=targetSession(target);
     return !!session&&session.mode!=='terminal'&&agentForSession(session).descriptor.capabilities.quota;
   }catch{return false;}
+}
+
+export function canScheduleChannelSession(sessionId: string, userId: string): boolean {
+  const conversation = channelConversationForSession(sessionId);
+  if (!conversation || conversation.user_id !== userId || !nativeChannelConversation(conversation)) return false;
+  const channelId = conversation.channel_id || notificationChannelId(conversation.id);
+  return (!channelId || !!getDb().prepare('SELECT 1 FROM platform_ai_channels WHERE id=? AND enabled=1').get(channelId)) &&
+    userCanUseSessionTool(userId, sessionId, 'codex', 'session', 'write');
 }
