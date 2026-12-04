@@ -9,11 +9,11 @@ import {codexEnvironmentRoutes} from '../src/routes/codex-environments.js';
 import {saveCodexEnvironment} from '../src/services/agents/codex/environments.js';
 import {currentCodexEngine} from '../src/services/agents/codex/engine-context.js';
 import {transferCodexEnvironment} from '../src/services/agents/codex/environment-transfer.js';
-import {checkAccountProject,checkAccountAttachments} from '../src/services/agents/codex/account-transport.js';
+import {checkAccountProject,checkAccountArtifacts,checkAccountAttachments} from '../src/services/agents/codex/account-transport.js';
 import {usageOrigins} from '../src/services/agents/codex/usage-provenance.js';
 const fixture=vi.hoisted(()=>({sourceFile:'',targetFile:'',cleanup:vi.fn(),rpc:vi.fn(),lifecycle:vi.fn()}));
 vi.mock('../src/services/agents/codex/history-bundle.js',()=>({omitAdditionalToolsForEndpoint:vi.fn(()=>false),preparePagedHistory:vi.fn(async()=>{await copyFile(fixture.sourceFile,fixture.targetFile);return {path:fixture.targetFile,importedIds:['import-parent'],finish:async(keep:boolean)=>fixture.cleanup(keep)};})}));
-vi.mock('../src/services/agents/codex/account-transport.js',async original=>({...await original<typeof import('../src/services/agents/codex/account-transport.js')>(),ensureAccountTransport:vi.fn(async(id:string)=>({socket:'/fixture/'+id,home:'/fixture/home'})),closeAccountTransport:vi.fn(),checkAccountProject:vi.fn(),checkAccountAttachments:vi.fn()}));
+vi.mock('../src/services/agents/codex/account-transport.js',async original=>({...await original<typeof import('../src/services/agents/codex/account-transport.js')>(),ensureAccountTransport:vi.fn(async(id:string)=>({socket:'/fixture/'+id,home:'/fixture/home'})),closeAccountTransport:vi.fn(),checkAccountProject:vi.fn(),checkAccountArtifacts:vi.fn(),checkAccountAttachments:vi.fn()}));
 vi.mock('../src/services/agents/codex/controls.js',()=>({readEngineModelsForEnvironment:vi.fn(async()=>[{model:'fixture-model',provider:'openai',efforts:[{value:'high'}],defaultEffort:'high'}])}));
 vi.mock('../src/services/prompt-context.js',()=>({findCodexRollout:vi.fn(async()=>fixture.sourceFile)}));
 vi.mock('../src/services/agents/codex/account-files.js',()=>({stageEnvironmentHistory:vi.fn(async()=>{await copyFile(fixture.sourceFile,fixture.targetFile);return {path:fixture.targetFile,cleanup:async()=>{fixture.cleanup();await unlink(fixture.targetFile);}};})}));
@@ -34,7 +34,7 @@ beforeEach(async()=>{
  active=false;paginated=false;failResume=false;dropHistory=false;reads=0;
  fixture.rpc.mockImplementation(async(method:string,params:any)=>{
   const target=currentCodexEngine().environmentId===targetId;
-  if(method==='thread/read'){reads++;return {thread:{id:native,path:fixture.sourceFile,status:{type:active?'active':'idle'},historyMode:paginated?'paginated':'legacy'}};}
+  if(method==='thread/read'){reads++;return {thread:{id:native,path:fixture.sourceFile,model:'fixture-model',reasoningEffort:'high',status:{type:active?'active':'idle'},historyMode:paginated?'paginated':'legacy'}};}
   if(method==='thread/resume'&&!target)return {sandbox:{type:'workspaceWrite',writableRoots:['/fixture/project'],networkAccess:false},approvalPolicy:'on-request'};
   if(method==='thread/fork'){expect(params.path).toBe(fixture.targetFile);expect(await readFile(params.path,'utf8')).toBe(await readFile(fixture.sourceFile,'utf8'));return {thread:{id:fresh}};}
   if(method==='thread/resume'&&target){if(failResume)throw Error('target disconnected');return {thread:{id:fresh,status:{type:'idle'},model:'fixture-model'}};}
@@ -52,11 +52,14 @@ describe('full native environment transfer preparation',()=>{
    const list=await app.inject({url:`${url}s`,headers});
    expect(list.statusCode).toBe(200);
    const target=list.json().environments.find((environment:{id:string})=>environment.id===targetId);
-   expect(target).toMatchObject({kind:'account',can_control:true});
+   expect(target).toMatchObject({kind:'account',can_control:true,system_username:'second'});
+   expect(target).not.toHaveProperty('connection');
    fixture.rpc.mockImplementationOnce(async()=>({account:{type:'chatgpt'}}));
    const preflight=await app.inject({method:'POST',url:`${url}s/${encodeURIComponent(target.id)}/preflight`,headers,payload:{}});
    expect(preflight.json()).toMatchObject({ok:true,models:[expect.objectContaining({model:preference.model})]});
    const privateAccount=await saveCodexEnvironment({name:'private',connection:{username:'private',port:22},allowed_user_ids:[]});
+   const visible=(await app.inject({url:`${url}s`,headers})).json().environments;
+   expect(visible).not.toContainEqual(expect.objectContaining({id:privateAccount.id}));
    const denied=await app.inject({method:'POST',url,headers,payload:{environment_id:privateAccount.id,...preference}});
    expect(denied.statusCode).toBe(403);
    const invalid=await app.inject({method:'POST',url,headers,payload:{environment_id:target.id,...preference,model:`${preference.model}\n`}});
@@ -74,6 +77,26 @@ describe('full native environment transfer preparation',()=>{
   expect(fixture.rpc.mock.calls.map(c=>c[0])).not.toContain('turn/start');expect(fixture.cleanup).toHaveBeenCalledOnce();expect(reads).toBe(2);
   expect(usageOrigins(targetId)[fresh]).toEqual({after:expect.any(String)});
  });
+ it('keeps the native model and reasoning effort for an account-only switch',async()=>{
+  const app=Fastify();app.addHook('onRequest',authHook);await app.register(codexEnvironmentRoutes,{prefix:'/api'});
+  const headers={cookie:'agentmanager_session='+createSession(owner)};
+  try{
+   const switched=await app.inject({method:'POST',url:'/api/sessions/s/environment',headers,
+    payload:{environment_id:targetId,expected_native_id:native}});
+   expect(switched.statusCode,switched.body).toBe(200);
+   expect(fixture.rpc).toHaveBeenCalledWith('thread/fork',expect.objectContaining({model:'fixture-model',config:expect.objectContaining({model_reasoning_effort:'high'})}));
+  }finally{await app.close();}
+ });
+ it('rejects an account-only switch if the target cannot preserve the source settings',async()=>{
+  const base=fixture.rpc.getMockImplementation()!;
+  fixture.rpc.mockImplementation(async (method,params)=>{
+   const result=await base(method,params);
+   if(method==='thread/read')result.thread.reasoningEffort='low';
+   return result;
+  });
+  expect(await transferCodexEnvironment('s',owner,targetId,undefined)).toMatchObject({ok:false,error:expect.stringContaining('原模型或推理强度')});
+  expect(fixture.rpc).not.toHaveBeenCalledWith('thread/fork',expect.anything());
+ });
  it('checks deduplicated history attachments separately from project access',async()=>{
   const attachments=JSON.stringify([{path:'/fixture/expired.png'},{path:'/fixture/expired.png'},{path:'/fixture/retained.png'}]);
   getDb().prepare("INSERT INTO conversation_attachments(session_id,client_id,input_key,input_text,attachments) VALUES('s','input','key','text',?)").run(attachments);
@@ -86,6 +109,16 @@ describe('full native environment transfer preparation',()=>{
   expect(await transferCodexEnvironment('s',owner,targetId,preference)).toMatchObject({ok:false,error:expect.stringContaining('历史附件')});
   expect(fixture.rpc.mock.calls.map(c=>c[0])).not.toContain('thread/fork');expect(fixture.cleanup).not.toHaveBeenCalled();
   expect(getDb().prepare("SELECT agent_environment_id,codex_session_id FROM sessions WHERE id='s'").get()).toEqual({agent_environment_id:sourceId,codex_session_id:native});
+ });
+ it('returns the artifact access blocker before copying a conversation',async()=>{
+  vi.stubEnv('AGENTMANAGER_TAB_STORAGE_DIR',join(db.dir,'tabs'));
+  try{
+   const path=join(db.dir,'tabs','s','artifacts');
+   vi.mocked(checkAccountArtifacts).mockRejectedValueOnce(Error('目标系统用户无法读写标签页产物目录：'+path));
+   expect(await transferCodexEnvironment('s',owner,targetId,undefined)).toMatchObject({ok:false,error:expect.stringContaining(path)});
+   expect(checkAccountArtifacts).toHaveBeenCalledWith(expect.anything(),path);
+   expect(fixture.rpc).not.toHaveBeenCalledWith('thread/fork',expect.anything());
+  }finally{vi.unstubAllEnvs();}
  });
  it('refuses an active source before copying any history',async()=>{active=true;expect(await transferCodexEnvironment('s',owner,targetId,preference)).toMatchObject({ok:false,error:expect.stringContaining('仍在执行')});expect(fixture.cleanup).not.toHaveBeenCalled();});
  it('archives a partially created target on resume failure and preserves source ownership',async()=>{failResume=true;expect(await transferCodexEnvironment('s',owner,targetId,preference)).toMatchObject({ok:false,error:'target disconnected'});expect(fixture.rpc).toHaveBeenCalledWith('thread/archive',{threadId:fresh});expect(fixture.cleanup).toHaveBeenCalledOnce();expect(getDb().prepare("SELECT agent_environment_id,codex_session_id FROM sessions WHERE id='s'").get()).toEqual({agent_environment_id:sourceId,codex_session_id:native});});

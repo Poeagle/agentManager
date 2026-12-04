@@ -1,48 +1,34 @@
 ---
 name: agent-docs
-description: On-demand reference for AgentManager MCP tools. Find fallback commands or published APIs when a needed action is unavailable.
+description: Use AgentManager tools for tabs, Codex accounts, collaboration, history, knowledge, schedules, and published APIs. Find required inputs, receipts and fallback commands.
 ---
 
-# Agent Manager 使用说明
+# AgentManager 工具指引
 
-## 快速路由
+从下表选动作。已有目标 ID 时直接调用，缺少 ID 时先用对应的列表或搜索。`agents.list` 表示调用工具 `agents`，传 `{"action":"list"}`。[MCP 动作参考](references/mcp.md)列出了参数和示例。工具不可用时，在本 Skill 目录运行相应的 Python 命令。客户端使用当前标签页凭据。
 
-平台 MCP 已提供所需动作时，按工具参数直接调用。[MCP 动作参考](references/mcp.md)提供示例。工具或动作不可用时，可用下表的 Python 备用命令。已有可信的目标 ID 时从对应操作开始。只有需要核对身份、父标签或权限限制时才查 `agents.whoami` 或 `capabilities`。在本 Skill 目录运行备用命令，客户端自动使用标签页凭据。
-
-消息渠道 AI 与受管标签页共用平台工具。外部渠道按目录、机器人、会话组织，每个聊天使用绑定用户及独立对话身份。网页可在 Channels 新建机器人、添加用户绑定并为会话选择项目。需要项目或标签页时，先查真实 ID，再传 `project_id` 或 `context_tab_id`。[渠道调用说明](references/mcp.md)
-
-| 用户要做的事 | 直接使用 |
+| 用户任务 | 工具与调用顺序 |
 |---|---|
-| 委派、复用或新建子 Agent | [派工与验收](references/collaboration.md#派工与验收)。先用 `list-tabs --children --include-ended` 核查直属子标签，再用 `send-message` 或 `create-tab`。 |
-| 汇总项目进展 | `agents` 调用 `list`，传 `project_name` 或 `project_id` 及 `include_latest:true`。用 `state` 判断当前执行，`unknown` 表示无法确认。仅对缺证据的目标按 `tab_id` 调 `read`。 |
-| 回查当前标签页以往的对话 | `history` 先 `search` 再按 `message_id` 调 `read`。备用命令见 [`read-tab-memory`](references/memory.md)。 |
-| 查看当前项目有哪些记忆 | `memory {"action":"search","scope":"project"}`。查具体主题才传 `query`。[共享知识](references/knowledge.md) |
-| 使用相关记忆或比较使用次数 | 按启动标题调用 `memory.search`，再用结果的 `item_id` 调用 `memory.read`。记忆及 Skill 的 Agent 读取次数见 `agent_read_count`。[共享知识](references/knowledge.md) |
-| 创建或更新记忆 | 先查同主题条目，读到匹配项就原地更新。正文先写可复用的结论，保留必要条件和命令。[写法与备用命令](references/knowledge.md#提炼并直接保存) |
-| 读来信、回传、核对提交结果 | 按需选 [`inbox`、`read-message`、`send-message` 或 `operation`](references/messages.md)。 |
-| 多项并行派工、收齐结果 | [批次指引](references/batches.md)。使用 `open-batch`、`seal-batch`、`read-batch`。 |
-| 调整自己标签页的模型、推理强度或 Fast | `agents.controls` → `agents.update_controls`。[Python 原地更新](references/allocation.md#修改已有标签页的模型)。 |
-| 切换或批量切换已有 Codex 标签页的账号 | `agents.environments` → `agents.switch_environment`。多个独立目标用 [并行调用](references/mcp.md#批量并行调用)。[换号与验收](references/allocation.md#切换已有-codex-标签页的账号)。 |
-| 停止或关闭子标签 | [停止当前轮](references/tabs.md#继续原会话)或[验收后关闭](references/tabs.md#验收后关闭)。 |
-| 续接已送达的企微任务通知 | 先用 `agents.channel_notices` 找候选，确认后以 `message_id` 和 `route_id` 调 `agents.continue_channel_notice`。 |
-| 查询 Channels 标签页和已授权的聊天 | `platform_api.call` 使用 `GET /api/platform-ai/channel-tabs`。返回 `session_id` 后用 `GET /api/sessions/:id/conversation` 读取普通原生对话和上下文。网页用目录行的「＋」创建机器人，用机器人行的「＋」添加绑定，齿轮管理 Bot 参数。从「会话设置」管理当前绑定及项目订阅。名称可双击编辑。 |
-| 查项目 | 用 `projects` 的 `list` 或 `read`。备用命令为 `list-projects` 和 `read-project`。 |
-| 生成或撤销标签页共享链接 | 搜索“标签页共享链接”，按[共享链接用法](references/access.md#标签页共享链接)选择只读、可提问及到期时间。 |
-| 核对项目或标签页分享 | 用 `platform_api` 搜索“项目授权”或“标签页授权”，读取对应接口说明；当前用户必须有管理该授权的权限。[分层权限](references/access.md#分层权限与分享) |
-| 查询、创建、调整、启停或运行定时任务 | 直接调用 `scheduled_tasks`。[参数与 Python 命令](references/scheduled-tasks.md) |
-| 执行其他平台操作 | 已知接口 ID 直接用 `platform_api.call` 或 `call-api`。未知入口用 `platform_api.search` 或 `search-api`，再查看一条契约。[调用与传输](references/access.md#查找和调用平台-api) |
-| 查看、读取或维护共享 Skill | 用 `skill` 浏览、读取和管理共享 Skill。[操作参数](references/mcp.md#skill)。 |
-| 查询当前身份、父级、权限或重试条件 | [平台身份与 API](references/access.md)。 |
+| 查项目或汇总进展 | `projects.list` 查项目 ID。`agents.list` 传 `project_name` 或 `project_id` 和 `include_latest:true`。用 `state` 判断是否在执行，`unknown` 表示待确认。需要更多证据时再用 `agents.read`。 |
+| 派工、复用或创建子 Agent | `agents.list` 传 `children:true` 查直属子标签。复用用 `agents.send`，新建用 `agents.create`。[派工与验收](references/collaboration.md#派工与验收) |
+| 读来信或回传 | `agents.inbox` → `agents.read_message`。用 `agents.reply` 回传，把原任务的 `message_id` 填入 `reply_to`。[消息与回执](references/messages.md) |
+| 并行派工并收齐结果 | `agents.open_batch` → 带 `batch_id` 派工 → `agents.seal_batch` → `agents.read_batch`。[协作批次](references/batches.md) |
+| 并行执行独立的平台操作 | `platform_api.batch`，每项传原工具名和参数，逐项核对结果。[批量工具调用](references/mcp.md#批量并行调用) |
+| 调整目标标签页的模型、推理强度或 Fast | `agents.controls` → `agents.update_controls`。[模型设置](references/allocation.md#修改已有标签页的模型) |
+| 切换已有 Codex 标签页的账号 | `agents.environments` → `agents.switch_environment`。传 `tab_id`、`request_id`、目标 `environment_id` 和源 `native_id`（填入 `expected_native_id`）。默认保留模型和推理强度。[换号与验收](references/allocation.md#切换已有-codex-标签页的账号) |
+| 停止或关闭子标签 | `agents.stop` 使用已确认的原生轮次。`agents.close` 使用已验收的结果 ID。[停止与关闭](references/tabs.md) |
+| 回查以前的对话 | `history.search` → `history.read`，后者传返回的 ID 作为 `message_id`。[归档和备用命令](references/memory.md) |
+| 查找或更新共享记忆 | `memory.search` 按任务词或启动标题查找，再用 `memory.read`。按返回的作用域和条目 ID 更新已有内容。[共享知识](references/knowledge.md) |
+| 查找或读取 Skill | `skill.list` 查可用 Skill，`skill.read` 传 `source`、`skill_id` 和 `file:"SKILL.md"`。用 `skill.search` 搜索已发布的共享 Skill。[Skill 动作](references/mcp.md#skill) |
+| 查询、创建、调整或运行定时任务 | `scheduled_tasks`，用 `list` 找任务 ID，用 `runs` 查运行记录。[定时任务](references/scheduled-tasks.md) |
+| 接续已送达的企微通知 | `agents.channel_notices` → `agents.continue_channel_notice`，用返回的 `message_id` 和 `route_id`。[渠道工作流](references/mcp.md#渠道标签页) |
+| 查询 Channels 标签页和聊天 | `platform_api.call` 使用 `GET /api/platform-ai/channel-tabs`，按返回的 `session_id` 查原生对话。[渠道工作流](references/mcp.md#渠道标签页) |
+| 共享标签、管理授权及其他平台操作 | 已知接口用 `platform_api.call`。未知时按任务词 `search`，选中一条后 `describe`。按目录中的 `transport` 调用。[API 与权限](references/access.md) |
 
-## 搜索 API
+## 参数与回执
 
-没有对应路由时，用一个包含动作和对象的短查询。默认最多返回 5 个候选，包含接口 ID、摘要和所需凭据。已知接口 ID 且需要参数时，直接用 `describe-api`。
+写入使用独立的 `request_id`。同一写入结果待核对时，先用原 ID 查询回执。重试同一写入沿用原 ID 和参数。校验出错时按 `fields` 修正。企微通知续接使用消息 ID 和通知路由 ID 识别。
 
-```sh
-python3 scripts/platform_api.py search-api "定时任务 运行历史" --method GET
-python3 scripts/platform_api.py describe-api "GET /api/scheduled-tasks/:id/runs"
-```
+消息渠道以绑定用户身份调用。需要活动源标签页的动作传该用户拥有的 `context_tab_id`。核对身份、归属或权限时用 `agents.whoami`，备用命令为 `capabilities`。[MCP 与渠道身份](references/mcp.md)
 
-受管 Agent 使用标签页的现有用户身份。优先调用任务已有的专用工具。已知接口 ID 和参数时直接调用。目录中的 `transport` 指明 JSON、文件及事件流、WebSocket、敏感结果或用户认证入口。按[查找和调用平台 API](references/access.md#查找和调用平台-api)传参。收到权限拒绝时说明原接口返回的原因。
-
-协作写操作使用独立的 `request_id`，超时先查回执。子 Agent 按[上报规则](references/collaboration.md#问题与报错如何上报)联系父 Agent，并用原任务的 `message_id` 回传结果。
+未配置 MCP 时，可用 `python3 scripts/platform_api.py --help` 查备用命令。搜索 API 用 `search-api "动作 对象"`，查看单条契约用 `describe-api "METHOD /api/path"`。

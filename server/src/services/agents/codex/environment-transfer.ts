@@ -12,7 +12,7 @@ import {stageEnvironmentHistory} from './account-files.js';
 import {preparePagedHistory,omitAdditionalToolsForEndpoint} from './history-bundle.js';
 import {readAgentManagement} from '../management-store.js';
 import {findCodexRollout} from '../../prompt-context.js';
-import {checkAccountProject,checkAccountAttachments} from './account-transport.js';
+import {checkAccountArtifacts,checkAccountProject,checkAccountAttachments} from './account-transport.js';
 import {readEngineModelsForEnvironment} from './controls.js';
 import {cachedEngineModelCatalog} from './engine-balance.js';
 import type {ModelPreference} from '../types.js';
@@ -36,7 +36,7 @@ async function turnIds(request:(method:string,params:unknown)=>Promise<any>,thre
 /** Fork the full native rollout, never seed a lossy user/assistant summary.
  * The existing tab lifecycle supplies serialization, history snapshots and
  * rollback; a failed target is never made the active binding. */
-export async function transferCodexEnvironment(sessionId:string,userId:string,targetId:string,preference:ModelPreference,expectedNativeId?:string) {
+export async function transferCodexEnvironment(sessionId:string,userId:string,targetId:string,preference:ModelPreference|undefined,expectedNativeId?:string) {
  const original=getSession(sessionId);
  if(!original||original.cli_type!=='codex'||original.created_by_user_id!==userId)throw Object.assign(Error('只能切换自己创建的 Codex 标签页'),{statusCode:403});
  const sourceId=sessionEnvironmentId(original);assertEnvironmentUse('codex',sourceId,userId);assertEnvironmentUse('codex',targetId,userId);
@@ -64,21 +64,24 @@ export async function transferCodexEnvironment(sessionId:string,userId:string,ta
   if(before.thread?.status?.type==='active')throw Error('当前任务仍在执行，请等待本轮结束后切换 Codex 环境');
   if(!before.thread)throw Error('原会话不存在或无法读取，原会话保持不变');
   const sourceTurns=before.thread.historyMode==='paginated'?await turnIds(sourceRequest,native):null;
+  const settings=await sourceRequest('thread/resume',{threadId:native,excludeTurns:true});
+  const model=preference?.model??settings.model??before.thread.model;
+  const effort=preference?.effort??settings.reasoningEffort??before.thread.reasoningEffort;
+  if(typeof model!=='string'||!model||typeof effort!=='string')throw Error('无法确认原会话的模型或推理强度，请读取目标账号模型列表并显式选择');
   const snapshot=cachedEngineModelCatalog(targetId);
   const models=snapshot.models.length?snapshot.models:await readEngineModelsForEnvironment(targetId);
-  const choice=models.find(m=>m.model===preference.model&&(!preference.provider||m.provider===preference.provider));
-  if(!choice||!choice.efforts.some(e=>e.value===preference.effort))throw Error('目标环境不支持所选模型或推理强度，请重新读取目标账号模型列表');
-  if(preference.service_tier!==undefined&&preference.service_tier!=='default'&&!choice.service_tiers?.some(t=>t.id===preference.service_tier))throw Error('目标模型不支持该服务档位');
+  const choice=models.find(m=>m.model===model&&(!preference?.provider||m.provider===preference.provider)&&m.efforts.some(e=>e.value===effort));
+  if(!choice)throw Error(preference?'目标环境不支持所选模型或推理强度，请重新读取目标账号模型列表':'目标账号不支持原模型或推理强度，请读取目标账号模型列表并显式选择');
+  if(preference?.service_tier!==undefined&&preference.service_tier!=='default'&&!choice.service_tiers?.some(t=>t.id===preference.service_tier))throw Error('目标模型不支持该服务档位');
   if(target.kind==='account') {
    const connection=environmentConnection(target);
    await checkAccountProject(connection,context.projectPath!);
-   if (process.env.AGENTMANAGER_TAB_STORAGE_DIR) await checkAccountProject(connection,tabFileDirectory(sessionId,'artifacts',true));
+   if (process.env.AGENTMANAGER_TAB_STORAGE_DIR) await checkAccountArtifacts(connection,tabFileDirectory(sessionId,'artifacts',true));
    const attachments=getDb().prepare('SELECT attachments FROM conversation_attachments WHERE session_id=?').all(sessionId) as Array<{attachments:string}>;
    const paths=[...new Set(attachments.flatMap(row=>{try{return (JSON.parse(row.attachments) as Array<{path:string}>).map(x=>x.path);}catch{return [];}}))];
    await checkAccountAttachments(connection, paths.map(path=>tabFileAlias(sessionId,path)));
   }
   const source=before.thread.historyMode==='paginated'?before.thread.path:await findCodexRollout(native);if(typeof source!=='string'||!source.startsWith('/'))throw Error('找不到可完整复制的原生会话历史，原会话保持不变');
-  const settings=await sourceRequest('thread/resume',{threadId:native,excludeTurns:true});
   const sandbox=({readOnly:'read-only',workspaceWrite:'workspace-write',dangerFullAccess:'danger-full-access'} as Record<string,string>)[settings.sandbox?.type];
   if(!sandbox||!settings.approvalPolicy)throw Error('无法确认原会话权限，迁移尚未执行');
   if(sandbox==='read-only'&&settings.sandbox.networkAccess===true)throw Error('该只读会话包含自定义网络权限，暂不能完整复制权限配置，原会话保持不变');
@@ -97,12 +100,14 @@ export async function transferCodexEnvironment(sessionId:string,userId:string,ta
   const staged=paged?{path:paged.path,cleanup:async()=>{}}:await stageEnvironmentHistory(targetId,source);
   try {
    fresh=await runInCodexEngine(targetEngine,()=>withCodexConnection(async request=>{
-    const fork=await request('thread/fork',{threadId:native,path:staged.path,model:choice.model,...choice.provider?{modelProvider:choice.provider}:{},cwd:context.projectPath,approvalPolicy:settings.approvalPolicy,sandbox,...settings.approvalsReviewer?{approvalsReviewer:settings.approvalsReviewer}:{},...preference.service_tier!==undefined?{serviceTier:preference.service_tier}:settings.serviceTier?{serviceTier:settings.serviceTier}:{},deferGoalContinuation:true,excludeTurns:true,...settings.runtimeWorkspaceRoots?{runtimeWorkspaceRoots:settings.runtimeWorkspaceRoots}:{},config:{model_reasoning_effort:preference.effort,...sandbox==='workspace-write'?{sandbox_workspace_write:{writable_roots:[...new Set([...(settings.sandbox.writableRoots||[]),tabFileDirectory(sessionId,'artifacts',true)])],network_access:settings.sandbox.networkAccess===true,exclude_tmpdir_env_var:settings.sandbox.excludeTmpdirEnvVar===true,exclude_slash_tmp:settings.sandbox.excludeSlashTmp===true}}:{}}});
+    const fork=await request('thread/fork',{threadId:native,path:staged.path,model:choice.model,...choice.provider?{modelProvider:choice.provider}:{},cwd:context.projectPath,approvalPolicy:settings.approvalPolicy,sandbox,...settings.approvalsReviewer?{approvalsReviewer:settings.approvalsReviewer}:{},...preference?.service_tier!==undefined?{serviceTier:preference.service_tier}:settings.serviceTier?{serviceTier:settings.serviceTier}:{},deferGoalContinuation:true,excludeTurns:true,...settings.runtimeWorkspaceRoots?{runtimeWorkspaceRoots:settings.runtimeWorkspaceRoots}:{},config:{model_reasoning_effort:effort,...sandbox==='workspace-write'?{sandbox_workspace_write:{writable_roots:[...new Set([...(settings.sandbox.writableRoots||[]),tabFileDirectory(sessionId,'artifacts',true)])],network_access:settings.sandbox.networkAccess===true,exclude_tmpdir_env_var:settings.sandbox.excludeTmpdirEnvVar===true,exclude_slash_tmp:settings.sandbox.excludeSlashTmp===true}}:{}}});
     const id=fork.thread?.id;if(typeof id!=='string'||id===native)throw Error('目标引擎未创建独立的历史副本');
     fresh=id;
     recordUsageFork(targetId,id,forkBoundary);
     const verified=await request('thread/resume',{threadId:id,model:choice.model,excludeTurns:true});
     if(verified.thread?.id!==id||verified.thread?.status?.type==='notLoaded'||(verified.model||verified.thread?.model)!==choice.model)throw Error('目标会话恢复或模型验证失败，原会话保持不变');
+    const verifiedEffort=verified.reasoningEffort??verified.thread?.reasoningEffort;
+    if(!preference&&typeof verifiedEffort==='string'&&verifiedEffort!==effort)throw Error('目标会话的推理强度与原会话不一致，切换已取消');
     // Only generated import identities are archived. Their files remain as
     // immutable ancestors of the new fork; original account history is intact.
     for(const imported of paged?.importedIds||[])await request('thread/archive',{threadId:imported}).catch(()=>{});
@@ -111,6 +116,8 @@ export async function transferCodexEnvironment(sessionId:string,userId:string,ta
    }));
    const after=await sourceRequest('thread/read',{threadId:native});
    if(after.thread?.status?.type==='active')throw Error('迁移期间原会话开始了新任务，已取消切换，请等待本轮完成后重试');
+   if(!preference&&((typeof after.thread?.model==='string'&&after.thread.model!==model)||
+    (typeof after.thread?.reasoningEffort==='string'&&after.thread.reasoningEffort!==effort)))throw Error('迁移期间原会话的模型或推理强度发生变化，切换已取消');
    if(sourceTurns){const afterTurns=await turnIds(sourceRequest,native);if(sourceTurns.length!==afterTurns.length||sourceTurns.some((turn,index)=>turn!==afterTurns[index]))throw Error('迁移期间原会话历史发生变化，切换已取消，原会话保持不变');}
    assertAccess();return fresh!;
   }finally{await staged.cleanup();}

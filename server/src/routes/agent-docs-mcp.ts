@@ -7,11 +7,11 @@ import { platformCapabilityInvocation, type PlatformConversationScope } from '..
 import { agentDocsApiPath } from '../services/agent-docs-mcp.js';
 import { isValidSkillName, platformSkillSources } from '../services/platform-skills.js';
 import { MEMORY_BODY_GUIDANCE } from '../shared/conversation-context.js';
-import { archiveOffset, archiveSearchFields, collaborationInputs, knowledgeChangeFields, knowledgePageSize,
-  knowledgeScope, knowledgeWriteFields, memoryId, platformInvocation, positiveRevision, scheduledTaskFields, searchTextOrEmpty, tabId } from './agent-docs-inputs.js';
+import { archiveOffset, archiveSearchConflict, archiveSearchFields, collaborationInputs, inputErrorFields, knowledgeChangeFields, knowledgePageSize,
+  knowledgeScope, knowledgeWriteFields, memoryId, platformInvocation, positiveRevision, scheduledTaskFields, scheduledWrite, searchTextOrEmpty, tabId } from './agent-docs-inputs.js';
 
-// MCP uses one flat object per tool. Project the shared fields into that shape
-// and leave action-specific requirements and defaults to the dispatched routes.
+// Keep one flat object per tool for both MCP and channel function calling.
+// Action descriptions expose conditional fields; dispatch reuses route schemas.
 const metadata = {
   query: searchTextOrEmpty.optional().describe('Keyword for search. Omit or use an empty string to list recent items.'),
   scope: knowledgeScope.optional().describe('Search defaults to both scopes. Read and write default to the current project. Platform writes require settings write access.'),
@@ -31,7 +31,7 @@ const metadata = {
 };
 const memory = z.strictObject({
   action: z.enum(['search', 'read', 'add', 'update', 'delete', 'restore'])
-    .describe('search lists or filters memories. read returns one entry. delete archives it and restore makes it available again.'),
+    .describe('search uses query or scope; read requires item_id. Writes require item_id, request_id and reason. add and update require title, description and content; update, delete and restore require current base_revision; restore also requires revision.'),
   ...metadata,
   description: metadata.description.describe('One sentence describing when the memory applies. Required for add and update.'),
   content: metadata.content.describe(`Complete Markdown body for add or update. ${MEMORY_BODY_GUIDANCE}`),
@@ -40,7 +40,7 @@ const memory = z.strictObject({
 });
 const skill = z.strictObject({
   action: z.enum(['list', 'search', 'read', 'create', 'update', 'delete', 'restore'])
-    .describe('list returns catalog metadata. search filters shared Skills. read opens a catalog file or a shared entry. delete archives a shared Skill.'),
+    .describe('list shows the tab catalog; search filters shared Skills. read uses source and skill_id for catalog files, or item_id for a shared entry. Writes require item_id, request_id and reason. create/update require title, description and content; update/delete/restore require current base_revision; restore also requires revision.'),
   ...metadata,
   source: z.enum(platformSkillSources).optional().describe('Use with read and skill_id for a file in the tab’s Skill catalog.'),
   skill_id: z.string().refine(isValidSkillName).optional().describe('id returned by list. Use with source for a catalog read.'),
@@ -50,8 +50,8 @@ const { q: archiveQuery, ...archiveFields } = archiveSearchFields;
 const history = z.strictObject({
   action: z.enum(['search', 'read']).describe('search returns previews. read requires message_id and returns the selected text in chunks.'),
   ...archiveFields,
-  query: archiveQuery.describe('Literal keyword. Omit or leave blank to browse recent entries or use other filters.'),
-  regex: archiveFields.regex.describe('Use instead of a literal query.'),
+  query: archiveQuery.describe('Search only. Literal keyword. Omit or leave blank to browse recent entries.'),
+  regex: archiveFields.regex.describe('Search only. Use instead of a literal query.'),
   from: archiveFields.from.describe('Inclusive start date or ISO timestamp. A date uses UTC.'),
   to: archiveFields.to.describe('Exclusive end date or ISO timestamp. A date uses UTC.'),
   from_entry: archiveFields.from_entry.describe('First archive entry number to include, starting at 1.'),
@@ -68,12 +68,13 @@ const listFields = {
   offset: archiveOffset.optional().describe('Pass next_offset from the previous list page.'),
 };
 const projects = z.strictObject({
-  action: z.enum(['list', 'read']),
+  action: z.enum(['list', 'read']).describe('list uses query, limit and offset. read requires project_id from list.'),
   project_id: tabId.optional().describe('Required for read. Use the id returned by list.'),
   ...listFields,
 });
 const scheduledTasks = z.strictObject({
-  action: z.enum(['list', 'read', 'runs', 'create', 'update', 'run', 'operation']),
+  action: z.enum(['list', 'read', 'runs', 'create', 'update', 'run', 'operation'])
+    .describe('list filters schedules. read, runs, update and run require task_id. create and update require task. create, update, run and operation require request_id.'),
   task_id: tabId.optional().describe('Task id from list, required for read, runs, update and run.'),
   project_id: tabId.optional().describe('Project filter for list. Use task.project_id when creating or updating.'),
   ...listFields,
@@ -85,30 +86,30 @@ const { create, deleteTab, send, stopChildTurn, switchTabEnvironment, batchTimeo
 const agents = z.strictObject({
   action: z.enum(['whoami', 'list', 'read', 'execution_options', 'controls', 'update_controls', 'environments', 'switch_environment', 'create',
     'send', 'reply', 'channel_notices', 'continue_channel_notice', 'inbox', 'read_message', 'stop', 'close', 'operation', 'open_batch', 'read_batch', 'seal_batch'])
-    .describe('list finds tabs and read requires tab_id. send uses target_tab_ids. reply uses reply_to. operation looks up a write receipt.'),
+    .describe('list finds tabs. read/controls/environments require tab_id. update_controls adds execution. switch_environment requires tab_id, environment_id and expected_native_id. send requires target_tab_ids and text; reply requires reply_to and text. create requires name. Writes use request_id; continue_channel_notice uses message_id and route_id. operation reads by request_id.'),
   route_id: tabId.optional().describe('Delivered notice route_id from the current channel input. Use with continue_channel_notice and message_id.'),
-  request_id: create.shape.request_id.optional().describe('Required for writes and operation lookup. Keep it stable on retry.'),
+  request_id: create.shape.request_id.optional().describe('Required for operation and writes except continue_channel_notice. Choose a unique ID per write; reuse it with the same arguments for a retry.'),
   cursor: z.string().optional().describe('Pass next_cursor from the last list or inbox page.'),
   children: z.boolean().optional().describe('List only this tab’s direct children. Use before dispatching work.'),
   include_ended: z.boolean().optional().describe('Include ended tabs in list.'),
   include_latest: z.boolean().optional().describe('For a project overview, list with bounded recent user, progress and final excerpts per tab.'),
-  project_id: tabId.optional().describe('Optional filter for list. Only projects accessible to the current user are listed.'),
+  project_id: tabId.optional().describe('Project ID from projects.list. Filter list or choose the destination project for create.'),
   project_name: z.string().trim().min(1).max(160).optional().describe('Exact project name for list, as an alternative to project_id.'),
-  tab_id: tabId.optional().describe('ID from list, or source_tab_id when targeting the current tab.'),
+  tab_id: tabId.optional().describe('Target tab ID from list, or source_tab_id for this tab. Required for read, controls, update_controls, environments, switch_environment, stop and close.'),
   agent_id: create.shape.execution.unwrap().shape.agent_id.describe('Agent filter for execution_options.'),
   include_quota: z.boolean().optional().describe('Include available quota in execution_options.'),
   execution: create.shape.execution.describe('Optional at creation. For update_controls, set model_id, reasoning_effort or service_tier.'),
-  environment_id: switchTabEnvironment.shape.environment_id.optional().describe('Target environment. With environments, also return its model choices.'),
+  environment_id: switchTabEnvironment.shape.environment_id.optional().describe('Target ID from environments. Match name or system_username and use a unique enabled result with can_control=true. Optional on environments to read target models.'),
   expected_native_id: switchTabEnvironment.shape.expected_native_id.optional().describe('Native ID returned by environments. Required for switch_environment.'),
-  model: switchTabEnvironment.shape.model.optional().describe('Target model for switch_environment.'),
-  effort: switchTabEnvironment.shape.effort.optional().describe('Target reasoning effort for switch_environment.'),
-  provider: switchTabEnvironment.shape.provider.describe('Optional model Provider for switch_environment.'),
+  model: switchTabEnvironment.shape.model.describe('For switch_environment, omit to keep the current model and effort, or provide both model and effort from the target catalog.'),
+  effort: switchTabEnvironment.shape.effort.describe('For switch_environment, provide only together with model to override the current model and effort.'),
+  provider: switchTabEnvironment.shape.provider.describe('Optional target model Provider when overriding both model and effort in switch_environment.'),
   name: create.shape.name.optional().describe('Required name for a new child tab.'),
   initial_message: create.shape.initial_message.describe('Optional first task for create. Required to create in a batch.'),
-  target_tab_ids: send.shape.target_tab_ids.describe('Use with send to dispatch or reuse existing tabs.'),
-  reply_to: send.shape.reply_to.describe('For reply, use the original handoff message ID.'),
-  intent: send.shape.intent.describe('Use task for dispatch and result or blocker for replies.'),
-  text: send.shape.text.optional().describe('Message body for send or reply.'),
+  target_tab_ids: send.shape.target_tab_ids.describe('Required for send. One to eight distinct tab IDs from list.'),
+  reply_to: send.shape.reply_to.describe('Required for reply. Use the original task handoff message ID returned by the inbox.'),
+  intent: send.shape.intent.describe('Use task for dispatch, note for an informational send, and result, blocker or progress for a reply. A batch dispatch requires task.'),
+  text: send.shape.text.optional().describe('Required nonempty message body for send or reply.'),
   after_current_turn: send.shape.after_current_turn.describe('Queue send after the target’s active turn when supported. Advisory context reminders allow queueing while the target is running. Automatic send rules still apply.'),
   retain_child_tab_ids: send.shape.retain_child_tab_ids.describe('Reviewed children to keep when create or task dispatch requests cleanup.'),
   message_id: tabId.optional().describe('For read_message, use the inbox ID. For continue_channel_notice, use message_id returned by channel_notices.'),
@@ -127,8 +128,12 @@ function toolResult(data: Fields, isError = false): CallToolResult {
   return { structuredContent: data, content: [{ type: 'text', text: JSON.stringify(data) }], ...(isError && { isError }) };
 }
 
-function invalid(error: string) {
-  return toolResult({ status_code: 400, error }, true);
+function invalid(error: string, fields: string[] = []) {
+  return toolResult({ status_code: 400, error, ...(fields.length ? {fields} : {}) }, true);
+}
+
+function invalidSchema(error: string, details: z.ZodError) {
+  return invalid(error, inputErrorFields(details));
 }
 
 /** Dispatch only fixed tab routes with the original credential, so every action goes through its usual authorization. */
@@ -139,7 +144,8 @@ function tabApi(app: FastifyInstance, authorization?: string, scope?: PlatformCo
       ...(authorization && { headers: { authorization } }), ...(body && { payload: body }) });
     const response = await (scope ? platformCapabilityInvocation.run({ ...scope, method, path }, async () => await send()) : send());
     if (response.statusCode >= 500) return toolResult({ status_code: response.statusCode,
-      error: '平台操作未确认。协作写操作请用原 request_id 查询回执。' }, true);
+      error: method === 'GET' ? '平台读取未完成，请重试读取。' : body?.request_id
+        ? '平台写入结果待核对，请用原 request_id 查询回执。' : '平台写入结果待核对，请先检查目标状态。' }, true);
     const data = response.json<Fields>();
     return response.statusCode >= 400 ? toolResult({ ...data, status_code: response.statusCode }, true) : toolResult(data);
   };
@@ -150,18 +156,22 @@ function knowledgeAction(call: TabApi, kind: 'memory' | 'skill', input: z.infer<
   const root = `${agentDocsApiPath}/knowledge`;
   const selectedScope = input.scope ?? 'project';
   if (project_id && (selectedScope !== 'project' || (action !== 'search' && action !== 'read'))) {
-    return invalid('project_id 只用于读取或搜索项目共享知识');
+    return invalid('project_id 只用于读取或搜索项目共享知识', ['project_id', 'scope']);
   }
   if (action === 'search') return call('GET', root, { kind, scope: input.scope, project_id, q: input.query, limit: input.limit });
-  if (!item_id) return invalid('需要 item_id');
+  if (!item_id) return invalid('需要 item_id', ['item_id']);
   if (action === 'read') return call('GET', `${root}/${selectedScope}/${kind}/${item_id}`, {
     project_id, revision, history: input.history ? 1 : undefined,
   });
   const path = `${root}/${selectedScope}/revisions`;
   const creating = action === 'add' || action === 'create';
   if (creating ? (base_revision ?? 0) !== 0 : !base_revision) {
-    return invalid(creating ? '新建条目的 base_revision 必须为 0' : '需要当前条目的 base_revision');
+    return invalid(creating ? '新建条目的 base_revision 必须为 0' : '需要当前条目的 base_revision', ['base_revision']);
   }
+  const required = action === 'restore' ? {request_id, reason, revision} : action === 'delete' ? {request_id, reason}
+    : {request_id, reason, title, description, content};
+  const missing = Object.entries(required).flatMap(([key, value]) => value === undefined ? [key] : []);
+  if (missing.length) return invalid('缺少共享知识操作的必填参数', missing);
   const base = { request_id, item_id, kind, base_revision: base_revision ?? 0, reason, message_id };
   if (action === 'delete') return call('POST', path, undefined, { ...base, operation: 'archive' });
   if (action === 'restore') return call('POST', path, undefined, { ...base, operation: 'restore', revision });
@@ -171,20 +181,29 @@ function knowledgeAction(call: TabApi, kind: 'memory' | 'skill', input: z.infer<
 }
 
 function skillAction(call: TabApi, input: z.infer<typeof skill>) {
-  if (input.action === 'list') return input.project_id ? invalid('查询指定项目的共享 Skill 请使用 search') : call('GET', '/api/skills/tab');
+  if (input.action === 'list') return input.project_id ? invalid('查询指定项目的共享 Skill 请使用 search', ['project_id']) : call('GET', '/api/skills/tab');
   if (input.action === 'read' && input.source) {
-    if (!input.skill_id) return invalid('从 Skill 清单读取需要 skill_id');
+    if (!input.skill_id) return invalid('从 Skill 清单读取需要 skill_id', ['skill_id']);
     return call('GET', `/api/skills/tab/${input.source}/${encodeURIComponent(input.skill_id)}`, { file: input.file, project_id: input.project_id });
   }
-  if (input.source || input.skill_id || input.file) return invalid('source、skill_id 和 file 只用于从 Skill 清单读取文件');
+  if (input.source || input.skill_id || input.file) return invalid('从 Skill 清单读取需要 source 和 skill_id，file 可选', ['source', 'skill_id']);
   return knowledgeAction(call, 'skill', input);
 }
 
 function historyAction(call: TabApi, input: z.infer<typeof history>) {
   const { action, query, message_id, offset, regex, before, limit, from, to, from_entry, to_entry } = input;
   const path = `${agentDocsApiPath}/memory`;
-  if (action === 'search') return call('GET', path, { q: query, regex, before, limit, from, to, from_entry, to_entry });
-  if (!message_id) return invalid('需要 message_id');
+  const filters = {query, regex, before, limit, from, to, from_entry, to_entry};
+  if (action === 'search') {
+    if (message_id || offset !== undefined) return invalid('message_id 和 offset 用于 read',
+      [...(message_id ? ['message_id'] : []), ...(offset !== undefined ? ['offset'] : [])]);
+    const search = {q: query, regex, before, limit, from, to, from_entry, to_entry};
+    const conflict = archiveSearchConflict(search);
+    return conflict ? invalid(conflict.error, conflict.fields) : call('GET', path, search);
+  }
+  if (!message_id) return invalid('需要 message_id', ['message_id']);
+  const unused = Object.entries(filters).flatMap(([key, value]) => value === undefined ? [] : [key]);
+  if (unused.length) return invalid('历史读取只接受 message_id 和 offset，查询条件用于 search', unused);
   return call('GET', `${path}/${message_id}`, { offset });
 }
 
@@ -192,38 +211,45 @@ function agentsAction(call: TabApi, input: z.infer<typeof agents>) {
   const root = agentDocsApiPath;
   const { action, request_id, batch_id, tab_id, retain_child_tab_ids, execution, cursor } = input;
   const read = (path: string, query?: Query) => call('GET', root + path, query);
-  const write = (path: string, fields: Fields = {}) => call('POST', root + path, undefined, { request_id, ...fields });
+  const write = (path: string, schema: z.ZodType<Fields>, fields: Fields = {}) => {
+    const parsed = schema.safeParse({ request_id, ...fields });
+    return parsed.success ? call('POST', root + path, undefined, parsed.data) : invalidSchema('标签页操作参数无效', parsed.error);
+  };
+  const tabRequired = () => invalid('需要 tab_id', ['tab_id']);
   switch (action) {
     case 'whoami': return read('/capabilities');
     case 'list': return read('/tabs', { cursor, children: input.children, include_ended: input.include_ended, include_latest: input.include_latest,
       project_id: input.project_id, project_name: input.project_name });
-    case 'read': return tab_id ? read(`/tabs/${tab_id}`) : invalid('需要 tab_id');
+    case 'read': return tab_id ? read(`/tabs/${tab_id}`) : tabRequired();
     case 'execution_options': return read('/execution-options', { agent_id: input.agent_id, include_quota: input.include_quota });
-    case 'controls': return tab_id ? read(`/tabs/${tab_id}/controls`) : invalid('需要 tab_id');
-    case 'update_controls': return tab_id ? write(`/tabs/${tab_id}/controls`, { execution }) : invalid('需要 tab_id');
-    case 'environments': return tab_id ? read(`/tabs/${tab_id}/environments`, { environment_id: input.environment_id }) : invalid('需要 tab_id');
+    case 'controls': return tab_id ? read(`/tabs/${tab_id}/controls`) : tabRequired();
+    case 'update_controls': return tab_id ? write(`/tabs/${tab_id}/controls`, collaborationInputs.updateTabControls, { execution }) : tabRequired();
+    case 'environments': return tab_id ? read(`/tabs/${tab_id}/environments`, { environment_id: input.environment_id }) : tabRequired();
     case 'switch_environment':
-      return tab_id ? write(`/tabs/${tab_id}/environments`, { environment_id: input.environment_id,
-        expected_native_id: input.expected_native_id, model: input.model, effort: input.effort, provider: input.provider }) : invalid('需要 tab_id');
-    case 'create': return write('/tabs', { project_id: input.project_id, name: input.name, initial_message: input.initial_message, execution, batch_id, retain_child_tab_ids });
+      return tab_id ? write(`/tabs/${tab_id}/environments`, switchTabEnvironment, { environment_id: input.environment_id,
+        expected_native_id: input.expected_native_id, model: input.model, effort: input.effort, provider: input.provider }) : tabRequired();
+    case 'create': return write('/tabs', create, { project_id: input.project_id, name: input.name, initial_message: input.initial_message, execution, batch_id, retain_child_tab_ids });
     case 'send':
-      if (input.reply_to || !input.target_tab_ids) return invalid('派工需要 target_tab_ids，回传请用 reply');
-      return write('/messages', { target_tab_ids: input.target_tab_ids, text: input.text, intent: input.intent, batch_id,
+      if (input.reply_to || !input.target_tab_ids) return invalid('派工需要 target_tab_ids，回传请用 reply',
+        [...(!input.target_tab_ids ? ['target_tab_ids'] : []), ...(input.reply_to ? ['reply_to'] : [])]);
+      return write('/messages', send, { target_tab_ids: input.target_tab_ids, text: input.text, intent: input.intent, batch_id,
         after_current_turn: input.after_current_turn, retain_child_tab_ids });
     case 'channel_notices': return read('/channel-notices');
     case 'continue_channel_notice':
-      return input.route_id && input.message_id ? write('/channel-notices/continue', {route_id:input.route_id, message_id:input.message_id}) : invalid('需要 route_id 和 message_id');
+      return input.route_id && input.message_id ? call('POST', `${root}/channel-notices/continue`, undefined,
+        {route_id:input.route_id, message_id:input.message_id}) : invalid('需要 route_id 和 message_id', ['route_id', 'message_id']);
     case 'reply':
-      if (!input.reply_to || input.target_tab_ids) return invalid('回传需要原始 reply_to');
-      return write('/messages', { reply_to: input.reply_to, text: input.text, intent: input.intent });
+      if (!input.reply_to || input.target_tab_ids) return invalid('回传需要原始 reply_to',
+        [...(!input.reply_to ? ['reply_to'] : []), ...(input.target_tab_ids ? ['target_tab_ids'] : [])]);
+      return write('/messages', send, { reply_to: input.reply_to, text: input.text, intent: input.intent });
     case 'inbox': return read('/inbox', { cursor });
-    case 'read_message': return input.message_id ? read(`/inbox/${input.message_id}`) : invalid('需要 message_id');
-    case 'stop': return tab_id ? write(`/tabs/${tab_id}/stop`, { native_id: input.native_id, turn_id: input.turn_id }) : invalid('需要 tab_id');
-    case 'close': return tab_id ? write(`/tabs/${tab_id}/delete`, { reviewed_result_id: input.reviewed_result_id }) : invalid('需要 tab_id');
-    case 'operation': return request_id ? read(`/operations/${request_id}`) : invalid('需要 request_id');
-    case 'open_batch': return write('/batches', { timeout_seconds: input.timeout_seconds });
-    case 'read_batch': return batch_id ? read(`/batches/${batch_id}`) : invalid('需要 batch_id');
-    case 'seal_batch': return batch_id ? write(`/batches/${batch_id}/seal`) : invalid('需要 batch_id');
+    case 'read_message': return input.message_id ? read(`/inbox/${input.message_id}`) : invalid('需要 message_id', ['message_id']);
+    case 'stop': return tab_id ? write(`/tabs/${tab_id}/stop`, stopChildTurn, { native_id: input.native_id, turn_id: input.turn_id }) : tabRequired();
+    case 'close': return tab_id ? write(`/tabs/${tab_id}/delete`, deleteTab, { reviewed_result_id: input.reviewed_result_id }) : tabRequired();
+    case 'operation': return request_id ? read(`/operations/${request_id}`) : invalid('需要 request_id', ['request_id']);
+    case 'open_batch': return write('/batches', collaborationInputs.openBatch, { timeout_seconds: input.timeout_seconds });
+    case 'read_batch': return batch_id ? read(`/batches/${batch_id}`) : invalid('需要 batch_id', ['batch_id']);
+    case 'seal_batch': return batch_id ? write(`/batches/${batch_id}/seal`, collaborationInputs.sealBatch) : invalid('需要 batch_id', ['batch_id']);
   }
 }
 
@@ -236,7 +262,8 @@ const platformBatch = z.strictObject({
   })).min(1).max(32),
 });
 const platform = platformInvocation.partial().extend({
-  action: z.enum(['search', 'describe', 'call', 'batch']),
+  action: z.enum(['search', 'describe', 'call', 'batch'])
+    .describe('search requires query_text. describe and call require endpoint_id; call uses path_params, query and body, plus request_id for writes. batch requires calls.'),
   calls: platformBatch.shape.calls.optional().describe('Batch only: up to 32 existing tool calls. Independent targets run concurrently; preserve a request_id per write.'),
   query_text: z.string().trim().min(1).max(160).optional().describe('Task words for search. The query object is for call.'),
   method: z.enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'WS']).optional(),
@@ -251,12 +278,12 @@ function agentCapabilityRegistry(call: TabApi) {
     tools.set(name, { ...config, invoke: input => invoke(input as z.output<Schema>) });
   };
   register('agents', {
-    description: 'Find, read and message authorized OctoAlly tabs. Use state to report current Agent execution; session_status is its saved lifecycle. Treat unknown as unconfirmed. For a project overview use list with project_name or project_id and include_latest=true. Use read for a specific tab needing details. For a WeCom follow-up that may refer to a previous notice, use channel_notices. For uncertain writes, check operation with the original request_id.',
+    description: 'Manage authorized OctoAlly tabs, including messages, controls, Codex accounts and child tasks. Find tab IDs with list. Set include_latest=true for a project overview in one call. Use state for execution and session_status for lifecycle. After an uncertain write, use operation with the original request_id.',
     inputSchema: agents,
     annotations: { openWorldHint: false },
   }, input => agentsAction(call, input));
   register('memory', {
-    description: 'Find or save durable memories. For a relevant startup title, search by title and scope, then read by item_id. Before writing, search and read any matching entry. Update the same item when the topic already exists. Omit query for a project overview with scope=project. Set project_id to search or read another accessible project.',
+    description: 'Find, read or update durable knowledge. Search using a startup title or task words and its scope, then read the selected item_id. Before adding, search for a matching item and update it in place. Use project_id for another accessible project.',
     inputSchema: memory,
     annotations: { openWorldHint: false },
   }, input => knowledgeAction(call, 'memory', input));
@@ -266,16 +293,21 @@ function agentCapabilityRegistry(call: TabApi) {
     annotations: { openWorldHint: false },
   }, input => skillAction(call, input));
   register('platform_api', {
-    description: 'Discover and call dashboard operations as this tab’s platform user. Use batch to run independent calls from any platform tool concurrently (including tab account switches). For known single operations call directly. Search and describe unknown endpoints; use the documented transport for binary files and streams.',
+    description: 'Use a dedicated platform tool when it has the action. Otherwise search published APIs by task, describe one endpoint and call it if invoke is enabled. Use batch for independent tool calls and inspect every item. Follow the stated transport for files and streams.',
     inputSchema: platform,
     annotations: { openWorldHint: false },
   }, input => {
     const root = agentDocsApiPath;
-    if (input.action === 'batch') return input.calls ? runToolBatch(tools, {calls:input.calls}) : invalid('批量调用需要 calls');
-    if (input.action === 'search') return input.query_text
-      ? call('GET', root + '/apis', { q: input.query_text, method: input.method, limit: input.limit })
-      : invalid('搜索需要 query_text');
-    if (!input.endpoint_id) return invalid('需要 endpoint_id');
+    if (input.action === 'batch') return input.calls ? runToolBatch(tools, {calls:input.calls}) : invalid('批量调用需要 calls', ['calls']);
+    if (input.calls) return invalid('calls 用于 batch', ['calls']);
+    if (input.action === 'search' && !input.query_text) return invalid('搜索需要 query_text', ['query_text']);
+    if (input.action !== 'call') {
+      const unused = Object.entries({query:input.query,path_params:input.path_params,body:input.body})
+        .flatMap(([key,value]) => value === undefined ? [] : [key]);
+      if (unused.length) return invalid('query、path_params 和 body 用于 call。搜索请使用 query_text', unused);
+    }
+    if (input.action === 'search') return call('GET', root + '/apis', { q: input.query_text, method: input.method, limit: input.limit });
+    if (!input.endpoint_id) return invalid('需要 endpoint_id', ['endpoint_id']);
     if (input.action === 'describe') return call('GET', root + '/apis', { endpoint_id: input.endpoint_id });
     const { endpoint_id, request_id, path_params, query, body } = input;
     return call('POST', root + '/invoke', undefined, { endpoint_id, request_id, path_params, query, body });
@@ -292,7 +324,7 @@ function agentCapabilityRegistry(call: TabApi) {
   }, ({ action, project_id, query, limit, offset }) => {
     const root = `${agentDocsApiPath}/projects`;
     if (action === 'list') return call('GET', root, { q: query, limit, offset });
-    return project_id ? call('GET', `${root}/${project_id}`) : invalid('需要 project_id');
+    return project_id ? call('GET', `${root}/${project_id}`) : invalid('需要 project_id', ['project_id']);
   });
   register('scheduled_tasks', {
     description: 'List, inspect or manage your scheduled tasks. Create defaults to this tab. Change enabled with update to pause or resume. Use runs for run history and operation to check a write receipt.',
@@ -301,12 +333,13 @@ function agentCapabilityRegistry(call: TabApi) {
   }, ({ action, project_id, task_id, query, limit, offset, request_id, task }) => {
     const root = `${agentDocsApiPath}/scheduled-tasks`;
     if (action === 'list') return call('GET', root, { project_id, q: query, limit, offset });
-    if (action === 'operation') return request_id ? call('GET', `${agentDocsApiPath}/operations/${request_id}`) : invalid('需要 request_id');
+    if (action === 'operation') return request_id ? call('GET', `${agentDocsApiPath}/operations/${request_id}`) : invalid('需要 request_id', ['request_id']);
     if (action === 'read' || action === 'runs') {
-      return task_id ? call('GET', `${root}/${task_id}${action === 'runs' ? '/runs' : ''}`) : invalid('需要 task_id');
+      return task_id ? call('GET', `${root}/${task_id}${action === 'runs' ? '/runs' : ''}`) : invalid('需要 task_id', ['task_id']);
     }
-    if (project_id) return invalid('创建或更新时请使用 task.project_id');
-    return call('POST', root, undefined, { action, request_id, task_id, task });
+    if (project_id) return invalid('写入时请使用 task.project_id', ['project_id']);
+    const parsed = scheduledWrite.safeParse({ action, request_id, ...(task_id && {task_id}), ...(task && {task}) });
+    return parsed.success ? call('POST', root, undefined, parsed.data) : invalidSchema('定时任务操作参数无效', parsed.error);
   });
   return tools;
 }
@@ -373,7 +406,7 @@ async function runBatchCalls(tools: Map<string, AgentCapability>, input: z.infer
       const receipt = {index, ...(requestId && {request_id:requestId}), ...(targetTab && {tab_id:targetTab})};
       if (tool === 'platform_api' && args.action === 'batch') return {...receipt,status:'rejected',error:'批量调用不能嵌套'};
       const parsed = capability.inputSchema.safeParse(args);
-      if (!parsed.success) return {...receipt,status:'rejected',error:'调用参数无效'};
+      if (!parsed.success) return {...receipt,status:'rejected',error:'调用参数无效',result:invalidSchema('调用参数无效', parsed.error).structuredContent};
       try {
         const response = await capability.invoke(parsed.data);
         const result = response.structuredContent ?? {};
@@ -382,13 +415,15 @@ async function runBatchCalls(tools: Map<string, AgentCapability>, input: z.infer
         const details = result.result && typeof result.result === 'object' ? result.result as Fields : result;
         const reason = details.reason ?? details.error ?? result.error;
         return {...receipt,status, truncated:true, result:{
+          ...(result.state === 'pending' || result.state === 'settled' ? {state:result.state} : {}),
           ...(typeof details.status === 'string' && {status:details.status.slice(0,40)}),
           ...(typeof reason === 'string' && {reason:reason.slice(0,80)}),
+          ...(Array.isArray(result.fields) && {fields:result.fields.slice(0,4)}),
           ...(typeof result.status_code === 'number' && {status_code:result.status_code}),
           ...(typeof details.environment_id === 'string' && {environment_id:details.environment_id}),
         }};
       } catch {
-        return {...receipt,status:'unknown',error:'操作结果待核对，请用原 request_id 查询回执'};
+        return {...receipt,status:'unknown',error:requestId?'操作结果待核对，请用原 request_id 查询回执':'操作结果待核对，请检查目标状态'};
       }
     };
     const promise = Promise.all(targets.map(key => tails.get(key))).then(() => withBatchSlot(execute));
@@ -414,7 +449,7 @@ export async function invokePlatformAgentCapability(app: FastifyInstance, scope:
   const definition = channelDefinitions.get(name);
   if (!definition) return undefined;
   const parsed = definition.inputSchema.extend({ context_tab_id: tabId.optional() }).safeParse(raw);
-  if (!parsed.success) return { status_code: 400, error: '平台工具参数无效',
+  if (!parsed.success) return { ...invalidSchema('平台工具参数无效', parsed.error).structuredContent,
     issues: parsed.error.issues.map(({path,message}) => ({path,message})) };
   const { context_tab_id, ...input } = parsed.data;
   const registry = agentCapabilityRegistry(tabApi(app, undefined, { ...scope, contextTabId: tabId.optional().parse(context_tab_id) }));
@@ -425,7 +460,7 @@ export async function invokePlatformAgentCapability(app: FastifyInstance, scope:
 export function registerAgentDocsMcp(app: FastifyInstance) {
   app.post('/invoke-batch', {bodyLimit:384 * 1024}, async (req, reply) => {
     const input = platformBatch.safeParse(req.body);
-    if (!input.success) return reply.code(400).send({error:'批量调用参数无效'});
+    if (!input.success) return reply.code(400).send(invalidSchema('批量调用参数无效', input.error).structuredContent);
     const batch = await runToolBatch(agentCapabilityRegistry(tabApi(app, req.headers.authorization)), input.data);
     return batch.isError ? reply.code(503).send(batch.structuredContent) : batch.structuredContent;
   });
@@ -436,7 +471,7 @@ export function registerAgentDocsMcp(app: FastifyInstance) {
     }
     if (req.method !== 'POST') return reply.code(405).header('Allow', 'POST').send();
 
-    const server = new McpServer({ name: 'AgentManager', version: '1.5.0' });
+    const server = new McpServer({ name: 'AgentManager', version: '1.6.0' });
     const tools = agentCapabilityRegistry(tabApi(app, req.headers.authorization!));
     for (const [name, { invoke, ...definition }] of tools)
       server.registerTool(name, definition, input => invoke(input));

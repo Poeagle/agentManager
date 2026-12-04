@@ -226,7 +226,7 @@ export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
    const current=claudeProviderIdForSession(s)?claudeEnvironmentName(claudeProviderIdForSession(s)!):'claude-provider:anthropic';
    return {current,...await claudeEnvironmentSummary(req.user!.id)};
   }
-  return {current:sessionEnvironmentId(s),environments:visibleCodexEnvironments(req.user!.id).map(e=>({...e,auth_mode:cachedEngineBalance(e.id).auth_mode,source:e.kind==='native'?'managed_host':e.kind==='provider'?'managed_provider':'system_user',can_control:canControlEnvironment(e.id,req.user!.id,s.cli_type||'codex')}))};
+  return {current:sessionEnvironmentId(s),environments:visibleCodexEnvironments(req.user!.id,true).map(e=>({...e,auth_mode:cachedEngineBalance(e.id).auth_mode,source:e.kind==='native'?'managed_host':e.kind==='provider'?'managed_provider':'system_user'}))};
  });
  app.get<{Params:{id:string;environment:string}}>('/sessions/:id/environments/:environment/models',async(req,reply)=>{
   if(!own(req.params.id,req.user!.id))return reply.code(404).send({error:'Session not found'});
@@ -283,11 +283,16 @@ export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
    return {...result,...result.ok?{models:await readEngineModelsForEnvironment(req.params.environment)}:{}};
   }catch(e){return reply.code(errorStatus(e)).send({error:e instanceof Error?e.message:'预检失败'});}
  });
- app.post<{Params:{id:string};Body:{environment_id:string;model:string;effort:string;provider?:string;expected_native_id?:string}}>('/sessions/:id/environment',async(req,reply)=>{
+ app.post<{Params:{id:string};Body:{environment_id:string;model?:string;effort?:string;provider?:string;service_tier?:string;expected_native_id?:string}}>('/sessions/:id/environment',async(req,reply)=>{
   if(!requirePermission(req,reply,'agent_api','write'))return;
   const session=own(req.params.id,req.user!.id);if(!session)return reply.code(404).send({error:'Session not found'});
-  const p=req.body;if(!p||typeof p.environment_id!=='string'||typeof p.model!=='string'||typeof p.effort!=='string'||p.model.length>200||p.effort.length>30||p.provider!==undefined&&typeof p.provider!=='string')return reply.code(400).send({error:'请选择环境、模型和推理强度'});
-  if(!/^[a-z][a-z0-9_.-]{0,63}(?::[a-z0-9][a-z0-9_.-]{0,63})?$/.test(p.environment_id)||p.environment_id!==p.environment_id.trim()||p.model!==p.model.trim()||/[\x00-\x1f\x7f]/.test(p.model))return reply.code(400).send({error:'Provider 或模型格式无效'});
+  const p=req.body;
+  if(!p||typeof p.environment_id!=='string')return reply.code(400).send({error:'请选择环境、模型和推理强度'});
+  const preserve=session.cli_type==='codex'&&p.expected_native_id!==undefined&&p.model===undefined&&p.effort===undefined&&p.provider===undefined&&p.service_tier===undefined;
+  const preference=typeof p.model==='string'&&typeof p.effort==='string'&&p.model.length<=200&&p.effort.length<=30&&
+    (p.provider===undefined||typeof p.provider==='string')?{model:p.model,effort:p.effort,provider:p.provider,service_tier:p.service_tier}:undefined;
+  if(!preserve&&!preference)return reply.code(400).send({error:'请选择环境、模型和推理强度'});
+  if(!/^[a-z][a-z0-9_.-]{0,63}(?::[a-z0-9][a-z0-9_.-]{0,63})?$/.test(p.environment_id)||preference&&(preference.model!==preference.model.trim()||/[\x00-\x1f\x7f]/.test(preference.model)))return reply.code(400).send({error:'Provider 或模型格式无效'});
   if(p.expected_native_id!==undefined&&(session.cli_type!=='codex'||typeof p.expected_native_id!=='string'||!p.expected_native_id||p.expected_native_id.length>2048))
    return reply.code(400).send({error:'无效的原生会话标识'});
   try{
@@ -297,18 +302,18 @@ export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
     if((await readAgentRuntime(session)).state==='running')return reply.code(409).send({error:'Claude 会话正在执行，请完成后切换 Provider'});
     const normalizedEnvironment=p.environment_id==='anthropic'?'claude-provider:anthropic':p.environment_id;
     const providerModels=claudeProviderModelsForEnvironment(normalizedEnvironment);
-    if(!providerModels.includes(p.model))throw Object.assign(Error('模型不属于所选 Claude Provider'),{statusCode:400});
+    if(!preference||!providerModels.includes(preference.model))throw Object.assign(Error('模型不属于所选 Claude Provider'),{statusCode:400});
     const environmentId=normalizedEnvironment==='claude-provider:anthropic'?'':normalizedEnvironment.startsWith('claude-provider:')?normalizedEnvironment:`claude-provider:${normalizedEnvironment}`;
     if(environmentId&&!canUseClaudeEnvironment(environmentId,req.user!.id))throw Object.assign(Error('无权使用所选 Claude Provider'),{statusCode:403});
     const {newSessionConversation}=await import('../services/session-manager.js');
     const {claudeAdapter}=await import('../services/agents/claude/adapter.js');
-    const preference={model:p.model,effort:''};
+    const claudePreference={model:preference.model,effort:''};
     if(!claudeAdapter.lifecycle?.prepareFresh)throw Error('Claude Agent 不支持新开会话');
-    const result=await newSessionConversation(req.params.id,preference,{environmentId:environmentId||'',prepare:context=>claudeAdapter.lifecycle!.prepareFresh!(context,undefined,preference)});
+    const result=await newSessionConversation(req.params.id,claudePreference,{environmentId:environmentId||'',prepare:context=>claudeAdapter.lifecycle!.prepareFresh!(context,undefined,claudePreference)});
     if(!result.ok)return reply.code(409).send({error:result.error});
     return {...result,session:getSession(req.params.id)};
    }
-   const result=await transferCodexEnvironment(req.params.id,req.user!.id,p.environment_id,p,p.expected_native_id);if(!result.ok)return reply.code(p.expected_native_id&&result.submission==='unknown'?503:409).send({error:result.error});return {...result,session:getSession(req.params.id)};
+   const result=await transferCodexEnvironment(req.params.id,req.user!.id,p.environment_id,preference,p.expected_native_id);if(!result.ok)return reply.code(p.expected_native_id&&result.submission==='unknown'?503:409).send({error:result.error});return {...result,session:getSession(req.params.id)};
   }
   catch(e){return reply.code(errorStatus(e)).send({error:e instanceof Error?e.message:'环境切换失败，原会话已保留'});}
  });

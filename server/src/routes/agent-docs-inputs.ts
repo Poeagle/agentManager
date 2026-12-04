@@ -7,6 +7,9 @@ import { tabMemoryLimits } from '../services/tab-conversation-memory.js';
 export const LIMITS = { page_size: 50, targets: 8, pending_submissions: 20, message_bytes: 48 * 1024,
   operation_retention_seconds: 7 * 24 * 60 * 60, retained_children: 500, ...agentDocsBatchLimits };
 export const tabId = z.string().regex(/^[\w-]{1,100}$/);
+export function inputErrorFields(error: z.ZodError): string[] {
+  return [...new Set(error.issues.map(issue => issue.path.map(String).join('.')).filter(Boolean))].slice(0, 8);
+}
 const retainedChildren = z.array(tabId).max(LIMITS.retained_children).optional();
 const message = z.string().trim().min(1).max(LIMITS.message_bytes).refine(text => Buffer.byteLength(text) <= LIMITS.message_bytes);
 const create = z.object({
@@ -23,7 +26,7 @@ const create = z.object({
   initial_message: message.optional(),
   retain_child_tab_ids: retainedChildren,
   batch_id: tabId.optional(),
-}).strict().refine(input => !input.batch_id || !!input.initial_message);
+}).strict().refine(input => !input.batch_id || !!input.initial_message, {path:['initial_message']});
 const updateTabControls = z.object({
   request_id: tabId,
   execution: executionSettingsPatch,
@@ -33,9 +36,14 @@ const switchTabEnvironment = z.strictObject({
   request_id: tabId,
   environment_id: environmentId,
   expected_native_id: z.string().min(1).max(2048),
-  model: z.string().min(1).max(200),
-  effort: z.string().max(30),
+  model: z.string().min(1).max(200).optional(),
+  effort: z.string().max(30).optional(),
   provider: z.string().min(1).max(160).optional(),
+}).superRefine((input, context) => {
+  if (input.model === undefined && (input.effort !== undefined || input.provider !== undefined))
+    context.addIssue({ code: 'custom', path: ['model'], message: 'Provide model and effort together.' });
+  if (input.effort === undefined && (input.model !== undefined || input.provider !== undefined))
+    context.addIssue({ code: 'custom', path: ['effort'], message: 'Provide model and effort together.' });
 });
 const deleteTab = z.object({
   request_id: tabId,
@@ -56,9 +64,11 @@ const send = z.object({
   text: message,
   after_current_turn: z.boolean().optional(),
   retain_child_tab_ids: retainedChildren,
-}).strict().refine(input => (!input.after_current_turn || !!input.target_tab_ids) && !!input.target_tab_ids !== !!input.reply_to &&
-  (!input.batch_id || (!!input.target_tab_ids && input.intent === 'task')) &&
-  (input.intent !== 'blocker' || !!input.reply_to));
+}).strict()
+  .refine(input => !!input.target_tab_ids !== !!input.reply_to, {path:['target_tab_ids']})
+  .refine(input => !input.after_current_turn || !!input.target_tab_ids, {path:['after_current_turn']})
+  .refine(input => !input.batch_id || (!!input.target_tab_ids && input.intent === 'task'), {path:['intent']})
+  .refine(input => input.intent !== 'blocker' || !!input.reply_to, {path:['intent']});
 const batchTimeout = z.number().int().min(1).max(LIMITS.batch_timeout_max);
 const openBatch = z.object({
   request_id: tabId,
@@ -153,6 +163,12 @@ export const archiveSearchFields = {
   to_entry: archiveEntryNumber.optional(),
   limit: archivePageSize.optional(),
 };
+export function archiveSearchConflict(query: z.infer<z.ZodObject<typeof archiveSearchFields>>) {
+  if (query.q && query.regex) return {error:'query 和 regex 只能提供一个', fields:['query','regex']};
+  if (query.from && query.to && Date.parse(query.from) >= Date.parse(query.to)) return {error:'from 必须早于 to', fields:['from','to']};
+  if (query.from_entry && query.to_entry && query.from_entry > query.to_entry)
+    return {error:'from_entry 不能大于 to_entry', fields:['from_entry','to_entry']};
+}
 
 export const knowledgeScope = z.enum(['platform', 'project']);
 export const knowledgeKind = z.enum(['memory', 'skill']);

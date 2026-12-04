@@ -19,7 +19,9 @@ python3 scripts/platform_api.py capabilities
 | `tab-controls` | `GET /tabs/{tab_id}/controls` | 查看目标当前执行设置、待应用设置和绑定内的可用选项。 |
 | `update-tab-controls` | `POST /tabs/{tab_id}/controls` | 原地修改自己有权控制的标签页。 |
 | `tab-environments` | `GET /tabs/{tab_id}/environments` | 查看 Codex 当前账号、可切换账号和目标模型。 |
-| `switch-tab-environment` | `POST /tabs/{tab_id}/environments` | 切换自己有权控制的空闲 Codex 标签页，保留原生历史。 |
+| `switch-tab-environment` | `POST /tabs/{tab_id}/environments` | 切换自己有权控制的空闲 Codex 标签页，保留原生历史及原模型和推理强度。可成对显式覆盖模型和推理强度。 |
+| `call-batch` | `POST /invoke-batch` | 批量调用受支持的工具动作，读每项的接口及业务结果。 |
+| `channel-notices`、`continue-channel-notice` | `GET /channel-notices`、`POST /channel-notices/continue` | 查企微通知候选并用返回的消息和路由 ID 续接。 |
 | `inbox` | `GET /inbox` | 按收件顺序核对来信与回传地址。 |
 | `read-message` | `GET /inbox/{message_id}` | 读取自己已收到的指定消息完整正文。 |
 | `execution-options` | `GET /execution-options` | 按需查询当前标签页绑定的 Provider、模型和额度。 |

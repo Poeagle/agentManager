@@ -4,17 +4,19 @@
 
 网页平台 AI 和绑定的外部消息渠道提供相同的工具名与动作。渠道用 `agents.whoami` 确认当前消息对话，`history` 默认回查该对话。需要活动标签页上下文时，先用 `agents.list`，然后在请求中显式带上该用户自己的 `context_tab_id`。例如 `{"action":"inbox","context_tab_id":"目标标签页ID"}`。需要在该上下文查询写回执时，沿用同一个 `context_tab_id` 和原始 `request_id`。受管标签页的 MCP 和备用命令自动使用所在标签页身份。
 
-| Tool | First call | Next call |
+| 工具 | 第一步 | 后续操作 |
 |---|---|---|
-| `agents` | `{"action":"list","project_name":"dolphindb_manager","include_latest":true}` gets a project overview in one call. | Report current execution from `state` and tab lifecycle from `session_status`. Use `read` for tabs that need additional evidence. |
-| `memory` | `{"action":"search","scope":"project"}` lists recent project memories. | `read` with the returned `scope` and `id` as `item_id`. |
-| `skill` | `{"action":"list"}` lists available Skills. | `read` with the returned `source` and `id` as `skill_id`, plus `"file":"SKILL.md"`. |
-| `platform_api` | Known endpoint: `{"action":"call","endpoint_id":"GET /api/settings"}`. Otherwise `search` with `query_text`. | `describe` with one result ID. For file or socket transport follow the returned protocol. |
-| `history` | `{"action":"search","limit":5}` lists recent archived previews in this tab. | `read` with the returned `id` as `message_id`. |
-| `projects` | `{"action":"list","query":"OctoAlly"}` finds projects by name. | `read` with the returned `id` as `project_id`. |
-| `scheduled_tasks` | `{"action":"list"}` lists your schedules. | `runs` with the returned `id` as `task_id`. See the [write actions](scheduled-tasks.md). |
+| `agents` | `{"action":"list","project_name":"dolphindb_manager","include_latest":true}` 查项目进展。 | 用返回的 `tab_id` 调指定动作。`state` 是当前执行状态，`session_status` 是已保存的生命周期。 |
+| `memory` | `{"action":"search","scope":"project"}` 查项目记忆。 | `read` 传结果的 `scope`，以及 `id`（作为 `item_id`）。 |
+| `skill` | `{"action":"list"}` 查可用 Skill。 | `read` 传结果中的 `source` 和 `id`（作为 `skill_id`），以及 `file:"SKILL.md"`。 |
+| `platform_api` | 已知接口可直接调用，如 `{"action":"call","endpoint_id":"GET /api/settings"}`。未知接口用 `search`，传 `query_text`。 | `describe` 传选中的 `endpoint_id`。按 `transport` 调用；`query` 是 `call` 的 HTTP 查询参数。 |
+| `history` | `{"action":"search","limit":5}` 查当前标签页最近归档。 | `read` 传返回的 `id`（作为 `message_id`）。 |
+| `projects` | `{"action":"list","query":"OctoAlly"}` 按名称查项目。 | `read` 传结果的 `id` 作为 `project_id`。用 `next_offset` 翻页。 |
+| `scheduled_tasks` | `{"action":"list"}` 查有权访问的定时任务。 | `runs` 或 `read` 传结果的 `id`（作为 `task_id`）。[创建和修改](scheduled-tasks.md) |
 
-Omit `query` for an overview. A blank keyword has the same effect. A successful keyword search with no matches differs from a validation, permission, or connection error.
+查项目、记忆、归档和定时任务的概览时可省略 `query`。`platform_api.search` 需要 `query_text`。收到空列表表示查询完成且当前范围无匹配。参数错误、权限错误和连接故障均有单独的返回。
+
+写操作通常需要 `request_id`，使用 1 至 100 个字母、数字、下划线或连字符。参数校验失败看 `fields`。同一操作结果未知时先用 `agents.operation` 查询原 ID，再核对目标状态；复用原 ID 时参数也须一致。企微通知续接以原消息和通知路由识别。
 
 ## agents
 
@@ -29,7 +31,8 @@ Omit `query` for an overview. A blank keyword has the same effect. A successful 
 | 回传结果或阻塞 | `reply`，传原始 `reply_to`、`text`、`request_id`。按情况传 `intent: "result"` 或 `"blocker"`。 |
 | 读取收件箱和正文 | `inbox` 可传 `cursor`。`read_message` 传 `message_id`。 |
 | 调整自己有权控制的标签页模型、强度或服务档位 | `update_controls`，传 `tab_id`、`execution`、`request_id`。先查 `controls`。 |
-| 切换已有 Codex 标签页的账号 | `environments` 传 `tab_id`，可选 `environment_id` 读取目标模型。然后用 `switch_environment`，参数见[换号与验收](allocation.md#切换已有-codex-标签页的账号)。 |
+| 切换已有 Codex 标签页的账号 | `environments` 传 `tab_id`。`switch_environment` 传 `tab_id`、`request_id`、目标 `environment_id` 和 `expected_native_id`。默认保留模型和强度。[换号与验收](allocation.md#切换已有-codex-标签页的账号) |
+| 查找和接续企微通知 | `channel_notices` 返回符合当前来信的候选。`continue_channel_notice` 传返回的 `message_id` 和 `route_id`。 |
 | 停止已确认的执行轮次 | `stop`，传直属子标签的 `tab_id`、原生 `native_id`、`turn_id`、`request_id`。收到接受状态后查看实际进展。 |
 | 验收后回收 | `close`，传 `tab_id`、`request_id`，并用已验收的 `reviewed_result_id` 核对结果。关闭保留对话记录。 |
 | 查询写操作回执 | `operation`，传原始 `request_id`。请求超时或结果未知时先查回执。 |
@@ -44,7 +47,7 @@ Omit `query` for an overview. A blank keyword has the same effect. A successful 
 共享记忆用于可以复用的事实、约定和长期纠正。保存前先搜索现有条目。
 
 - `search` 可传 `query`、`scope` 和 `limit`。遇到相关的启动记忆标题时，用它作为 `query` 并指定对应作用域。省略范围时先返回当前项目，再返回平台条目，合计默认最多 5 条。结果包含累计 `agent_read_count`。
-- Search or read another project with `project_id` from `projects.list`. The search then covers only that project. Writes use the current tab’s project or platform scope.
+- 用 `projects.list` 返回的 `project_id` 搜索或读取另一个有权访问的项目。写入使用当前标签页的项目或平台作用域。
 - `read` 传 `item_id` 和相应的 `scope`，成功取得正文会增加读取次数。具备写权限时可用 `history: true` 读取当前元数据，包括已归档条目。
 - `add` 和 `update` 写入 `title`、`description` 和完整的 `content`。标题说明适用情形，正文只留结论和必要条件。更新时改原条目并删去重复和过时内容。可带 `keywords` 和 `message_id`。[写法与示例](knowledge.md#提炼并直接保存)
 - `delete` 归档当前条目。`restore` 的 `revision` 和 `base_revision` 都使用归档后的当前变更编号。
@@ -55,7 +58,7 @@ Omit `query` for an overview. A blank keyword has the same effect. A successful 
 
 - `list` 列出当前标签页能发现的内置、个人和共享 Skill 及其累计 `agent_read_count`。`read` 传 `source` 和 `skill_id` 可列出该 Skill 的文件。应用 Skill 前用 `file: "SKILL.md"` 读取入口文件，成功后读取次数加一。参考文件可按需读取。
 - `search` 搜索已发布的项目或平台共享 Skill。`read` 可传 `item_id` 和 `scope` 读取当前正文。使用 `source` 和 `skill_id` 浏览目录，再传 `file` 读取选中的参考文件或脚本。
-- To read a published Skill in another project, pass `project_id` to `search`, then use `read` with `source="project"`, `skill_id` and the same `project_id`. Omit `file` to list files.
+- 读取其他项目的已发布 Skill 时，用 `project_id` 搜索，再用 `read` 传 `source:"project"`、`skill_id` 和同一个 `project_id`。省略 `file` 可列文件。
 - `create` 和 `update` 写入 `title`、`description` 和完整的 `content`。输入 Markdown 正文即可，平台生成 `SKILL.md`。
 - `delete` 归档共享 Skill，目录和搜索结果会移除它。`restore` 重新启用当前归档的 Skill，参数规则同 `memory`。
 
@@ -63,7 +66,7 @@ Omit `query` for an overview. A blank keyword has the same effect. A successful 
 
 ## history
 
-`search` 查当前标签页归档的用户消息、进展和最终答复，可按 `query` 或 `regex`、时间 `from`／`to` 和条目号筛选。用返回的 `next_before` 继续搜索。选定消息后用 `read` 传 `message_id`，长消息用返回的 `next_offset` 继续读取。归档消息用作参考。
+`search` 查当前标签页归档的用户消息、进展和最终答复。可选 `query` 或 `regex`，以及时间 `from`／`to` 和条目号范围。向前翻页传 `next_before` 的值作为 `before`。`read` 接受 `message_id` 和可选 `offset`，读到 `next_offset` 时用它继续读取同一条消息。归档消息用作参考。
 ## 渠道标签页
 
 使用 `platform_api.call` 调用 `GET /api/platform-ai/channel-tabs` 查询当前用户可见的机器人和已授权会话。外部会话返回适用的 `binding_id`。使用聊天的 `session_id` 调用 `GET /api/sessions/:id/conversation`（`query: {"include_context":"true"}`）读取原生历史和上下文。聊天旧历史和项目结果用聊天 ID 调用 `GET /api/platform-ai/conversations/:id`。投递原文在 `messages[].report.delivered_content`，值为 `null` 时可查看 `report.content` 中留存的汇报正文。
@@ -78,7 +81,7 @@ QQ 机器人在 QQ 后台和平台使用相同的接入方式。在网页的机�
 
 双击机器人名或会话名可改显示名。「会话设置」管理当前用户映射和项目订阅。网页使用 `POST /api/platform-ai/channel-tabs` 或 `PUT /api/platform-ai/channel-tabs/:id` 保存 `{channel_id, name, prompt, conversation?: {id, title}, projects: {recipient_id, project_ids}}`，编辑仅提交改动字段。可选的 `conversation` 只修改已授权会话的显示名称。平台网页会话使用 `channel_id: null` 并省略 `recipient_id`。查询当前用户拥有的项目和接收目标使用 `GET /api/platform-ai/project-notifications`，传 `query: {"scope":"owned"}`。网页通过 `POST /api/platform-ai/channel-tabs/conversations/:id/session` 连接原生会话，传 `activate:false` 仅准备只读记录。访问按 `agent_api` 权限、聊天归属和当前绑定校验。
 
-企微原文随普通会话输入提交。只有用户可能在追问已送达的通知时，调用 `agents` 的 `channel_notices`，或运行 `platform_api.py channel-notices`。已明确目标且用户要求接续时，用结果中的 `message_id` 与目标 `route_id` 调 `continue_channel_notice`。平台复核聊天、轮次、账号与项目权限，再转发用户原话。候选有歧义时按项目和标签澄清。
+企微原文随普通会话输入提交。用户可能在追问已送达的通知时，用 `agents.channel_notices`，或运行 `platform_api.py channel-notices`。确认目标后，用返回的 `message_id` 和 `route_id` 调 `continue_channel_notice`，备用命令为 `platform_api.py continue-channel-notice --message-id "$message_id" --route-id "$route_id"`。平台复核聊天、轮次、账号与项目权限，再转发用户原话。候选不唯一时按项目和标签澄清。
 
 Super Agent 缺少领域数据时直接委派给目标项目。用 `agents.send` 发送 `intent:task` 给可复用标签，或用 `agents.create` 传 `project_id` 和 `initial_message` 启动独立工作标签。项目 Agent 用 `agents.reply` 回传 `intent:result`，Super Agent 核对并发出结论。常规进展保留在平台。需要后续交互的标签保持打开。已验收的空闲临时标签可用 `agents.close` 回收，传 `tab_id`、该标签的 `cleanup_review.result_message_id` 和独立 `request_id`。平台只允许回收该渠道创建且没有未完成任务的标签，保留其历史。
 
@@ -87,14 +90,16 @@ Super Agent 缺少领域数据时直接委派给目标项目。用 `agents.send`
 
 ## 批量并行调用
 
-调用 `platform_api` 的 `action: batch`。每个 `calls` 元素包含已有工具名 `tool`、该工具的原参数 `arguments`，以及可选的 `sequence`。一次最多 32 项，平台最多并行执行 8 项，输入顺序决定回执顺序。相同的标签页、定时任务或 `sequence` 按输入顺序处理。跨工具存在依赖时，先完成前置请求，或为已知操作指定相同 `sequence`。每次写入使用自己的 `request_id`，由原接口执行当前用户及目标权限检查。结果未知时用原请求 ID 核对。每项都保留回执位置，超出响应预算的详情可单独读取。
+调用 `platform_api` 的 `action:"batch"`。每个 `calls` 元素包含工具名 `tool`、该工具参数 `arguments` 和可选的 `sequence`。一次最多 32 项，最多并行 8 项。相同标签页、定时任务或 `sequence` 的操作按输入顺序执行。如果后一步需要前一步返回的 ID 或状态，等结果后再提交下一批。渠道批量调用需要源标签页时，在批量请求外层指定一个 `context_tab_id`。
 
-批量切换账号时，先并行调用每个目标的 `agents.environments` 读取 `native_id` 和可用环境。Channels 可按当前聊天身份直接读取和切换本用户有权控制的目标账号。确认参数后，把独立目标的 `agents.switch_environment` 放入同一批。例如：
+每项结果保留 `index` 和可用的 `request_id`。`status:"returned"` 表示接口返回，写入结果查看 `result.result.status`；`rejected` 表示该调用被拒绝；`unknown` 表示需要核对。`truncated:true` 表示载荷已缩略，读取操作可单独再查，写入用原 ID 查完整回执。
+
+批量换号先并行读取各页环境，筛选 `current` 与目标不同且 `can_switch` 的项，将每页返回的 `native_id` 填进下面的请求。示例保留原模型与推理强度。
 
 ```json
 {"action":"batch","calls":[
-  {"tool":"agents","arguments":{"action":"switch_environment","tab_id":"tab-a","request_id":"switch-a","environment_id":"target-account","expected_native_id":"native-a","model":"selected-model","effort":"high"}},
-  {"tool":"agents","arguments":{"action":"switch_environment","tab_id":"tab-b","request_id":"switch-b","environment_id":"target-account","expected_native_id":"native-b","model":"selected-model","effort":"high"}}
+  {"tool":"agents","arguments":{"action":"switch_environment","tab_id":"tab-a","request_id":"switch-a","environment_id":"account:target-id","expected_native_id":"native-a"}},
+  {"tool":"agents","arguments":{"action":"switch_environment","tab_id":"tab-b","request_id":"switch-b","environment_id":"account:target-id","expected_native_id":"native-b"}}
 ]}
 ```
 

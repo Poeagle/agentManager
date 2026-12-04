@@ -154,10 +154,12 @@ export async function closeAccountTransport(id:string):Promise<void> {
 export async function closeAccountTransports():Promise<void>{await Promise.all([...tunnels.keys()].map(closeAccountTransport));}
 /** Diagnose as the target user. Missing retained attachments are expected after cleanup.
  * Report exact blocked ancestors and targets, without changing permissions. */
-async function checkAccountPaths(c:AccountConnection,paths:string[],project:boolean):Promise<void> {
+async function checkAccountPaths(c:AccountConnection,paths:string[],kind:'project'|'artifacts'|'attachments'):Promise<void> {
+ const directory=kind!=='attachments';
+ const label={project:'项目目录',artifacts:'标签页产物目录',attachments:'历史附件'}[kind];
  const output=await accountCommand(c,`import os,sys,stat,json,tempfile,subprocess
 paths=${JSON.stringify(paths)}
-project=${project?'True':'False'}
+directory=${directory?'True':'False'}
 issues=[];repairs={}
 def permission(path,required):
  if path in repairs:return
@@ -172,16 +174,27 @@ def permission(path,required):
  try:
   result=subprocess.run(['getfacl','-cpn','--',path],capture_output=True,text=True,timeout=2)
   if result.returncode:raise OSError()
-  prior=next((line.split(':')[2].split()[0] for line in result.stdout.splitlines() if line.startswith('user:'+str(os.getuid())+':')),'---')
+  acl=[line.split('#',1)[0].strip().split(':') for line in result.stdout.splitlines()]
+  acl=[entry for entry in acl if len(entry)==3]
+  uid=str(os.getuid())
+  prior=next((rights for tag,name,rights in acl if tag=='user' and name==uid),'---')
   rights=''.join(ch if ch in required or ch in prior else '-' for ch in 'rwx')
-  repairs[path]={'path':path,'mode':'acl','permissions':rights}
+  old_mask=next((rights for tag,name,rights in acl if tag=='mask'),None)
+  repair={'path':path,'mode':'acl','permissions':rights}
+  if old_mask is not None:
+   added=set(rights)-set(old_mask)-{'-'}
+   if any(added.intersection(entry_rights) for tag,name,entry_rights in acl if tag=='group' or (tag=='user' and name and name!=uid)):
+    repair['mode']='inspect_mask'
+   else:
+    repair['mask']=''.join(ch if ch in old_mask or ch in rights else '-' for ch in 'rwx')
+  repairs[path]=repair
  except (OSError,subprocess.TimeoutExpired):
   repairs[path]={'path':path,'mode':'inspect','permissions':required}
 for path in paths:
  # Distinguish retention removing an entire attachment directory from traversal denial.
  try:os.stat(path)
  except FileNotFoundError:
-  if project:issues.append({'path':path,'reason':'missing'})
+  if directory:issues.append({'path':path,'reason':'missing'})
   continue
  except OSError:pass
  # Real and lexical ancestors both matter when a project path contains symlinks.
@@ -197,44 +210,53 @@ for path in paths:
  else:
   try:
    info=os.stat(path)
-   valid=stat.S_ISDIR(info.st_mode) if project else stat.S_ISREG(info.st_mode)
+   valid=stat.S_ISDIR(info.st_mode) if directory else stat.S_ISREG(info.st_mode)
    if not valid:issues.append({'path':path,'reason':'type'})
-   elif project and os.statvfs(path).f_flag & getattr(os,'ST_RDONLY',1):issues.append({'path':path,'reason':'write'})
-   elif not os.access(path,os.R_OK|os.W_OK|os.X_OK if project else os.R_OK):
-    permission(path,'rwx' if project else 'r');issues.append({'path':path,'reason':'permission'})
-   elif project:
+   elif directory and os.statvfs(path).f_flag & getattr(os,'ST_RDONLY',1):issues.append({'path':path,'reason':'write'})
+   elif not os.access(path,os.R_OK|os.W_OK|os.X_OK if directory else os.R_OK):
+    permission(path,'rwx' if directory else 'r');issues.append({'path':path,'reason':'permission'})
+   elif directory:
     try:
      with tempfile.NamedTemporaryFile(dir=path,prefix='.codex-access-check-') as f:f.write(b'ok')
     except OSError:
      issues.append({'path':path,'reason':'write'})
   except FileNotFoundError:
-   if project:issues.append({'path':path,'reason':'missing'})
+   if directory:issues.append({'path':path,'reason':'missing'})
   except OSError:
    issues.append({'path':path,'reason':'filesystem'})
  if len(issues)>=20:break
 print(json.dumps({'issues':issues,'repairs':list(repairs.values())}))`);
- const report=JSON.parse(output) as {issues:Array<{path:string;reason:string}>;repairs:Array<{path:string;mode:string;permissions:string}>};
+ const report=JSON.parse(output) as {issues:Array<{path:string;reason:string}>;repairs:Array<{path:string;mode:string;permissions:string;mask?:string}>};
  if(!Array.isArray(report.issues)||!Array.isArray(report.repairs))throw Error('目录诊断未返回有效结果，请重新预检');
  if(!report.issues.length)return;
- const reasons:Record<string,string>={ancestor:'上级目录无法进入',type:project?'路径不是目录':'路径不是普通文件',permission:'权限不足',write:'写入测试失败（可能是只读挂载、配额或磁盘空间不足）',missing:'项目目录不存在',filesystem:'文件系统访问失败'};
+ const reasons:Record<string,string>={ancestor:'上级目录无法进入',type:directory?'路径不是目录':'路径不是普通文件',permission:'权限不足',write:'写入测试失败（可能是只读挂载、配额或磁盘空间不足）',missing:`${label}不存在`,filesystem:'文件系统访问失败'};
  const commands:string[]=[];
  for(const repair of report.repairs){
   if(repair.mode==='owner')commands.push(`sudo -u ${shellSingleQuote(c.username)} chmod u+${repair.permissions} -- ${shellSingleQuote(repair.path)}`);
-  else if(repair.mode==='acl')commands.push(`sudo setfacl -m ${shellSingleQuote('u:'+c.username+':'+repair.permissions)} -- ${shellSingleQuote(repair.path)}`);
+  else if(repair.mode==='acl'){
+   const grant='u:'+c.username+':'+repair.permissions;
+   const acl=repair.mask?'-n -m '+shellSingleQuote(grant+',m::'+repair.mask):'-m '+shellSingleQuote(grant);
+   commands.push(`sudo setfacl ${acl} -- ${shellSingleQuote(repair.path)}`);
+  }
+  else if(repair.mode==='inspect_mask')commands.push(`getfacl -p -- ${shellSingleQuote(repair.path)}`);
  }
  for(const issue of report.issues)commands.push(`namei -l -- ${shellSingleQuote(issue.path)}`);
  if(report.issues.some(i=>i.reason==='write'))commands.push(`df -h -- ${shellSingleQuote(paths[0])}`,`df -i -- ${shellSingleQuote(paths[0])}`,`findmnt -T ${shellSingleQuote(paths[0])}`);
- const needsInspection=report.issues.some(i=>i.reason!=='permission'&&i.reason!=='ancestor')||report.repairs.some(i=>i.mode==='inspect');
- const message=[project?'目标系统用户无法读写项目目录。':'目标系统用户无法访问历史附件。',
+ const maskConflict=report.repairs.some(i=>i.mode==='inspect_mask');
+ const needsInspection=maskConflict||report.issues.some(i=>i.reason!=='permission'&&i.reason!=='ancestor')||report.repairs.some(i=>i.mode==='inspect');
+ const message=[`目标系统用户无法${directory?'读写':'访问'}${label}。`,
   `目标系统用户：${c.username}`,...report.issues.map(i=>`${reasons[i.reason]||i.reason}：${i.path}`),
   '在平台所在服务器的终端执行以下命令；sudo 需要管理员权限，ACL 命令需要安装 acl 工具。',
-  ...commands,needsInspection?'请根据诊断结果恢复原目录/文件，或修复挂载、空间及权限；不要创建空目录代替原项目。':'权限命令仅针对以上路径，不递归修改其他文件。',
+  ...commands,needsInspection?'请根据诊断结果恢复原目录或文件，或修复挂载、空间及权限。':'权限命令仅针对以上路径，不递归修改其他文件。',
+  ...(maskConflict?['扩大该路径的 ACL 掩码也会扩大其他用户或组的有效权限。请由管理员核对现有条目和有效权限后再调整。']:[]),
   '执行后重新预检并重试切换；若仍有错误，请复制完整诊断。原会话已保留。',
   ...(report.issues.length>=20?['本次最多显示 20 项，请修复后重试以检查其余路径。']:[])].join('\n');
- throw new AccountConnectionError(project?'project_access':'attachment_access',message);
+ const stage={project:'project_access',artifacts:'artifacts_access',attachments:'attachment_access'}[kind];
+ throw new AccountConnectionError(stage,message);
 }
-export async function checkAccountProject(c:AccountConnection,path:string):Promise<void>{await checkAccountPaths(c,[path],true);}
-export async function checkAccountAttachments(c:AccountConnection,paths:string[]):Promise<void>{if(paths.length)await checkAccountPaths(c,paths,false);}
+export async function checkAccountProject(c:AccountConnection,path:string):Promise<void>{await checkAccountPaths(c,[path],'project');}
+export async function checkAccountArtifacts(c:AccountConnection,path:string):Promise<void>{await checkAccountPaths(c,[path],'artifacts');}
+export async function checkAccountAttachments(c:AccountConnection,paths:string[]):Promise<void>{if(paths.length)await checkAccountPaths(c,paths,'attachments');}
 
 /** Read-only connection/model probe. It uses the account's existing login and
  * terminates only its own temporary stdio child; no model turn is submitted. */

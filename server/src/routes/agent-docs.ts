@@ -42,7 +42,7 @@ import { registerAgentDocsMcp } from './agent-docs-mcp.js';
 import { taskForUser, taskResponse } from './scheduled-tasks.js';
 import type { Project } from './projects.js';
 import type { ScheduledTaskRow } from '../services/scheduled-task-runner.js';
-import { archiveEntryNumber, archiveOffset, archivePageSize, archiveSearchFields, collaborationInputs, environmentId, LIMITS, memoryId, platformInvocation, positiveDecimal,
+import { archiveEntryNumber, archiveOffset, archivePageSize, archiveSearchConflict, archiveSearchFields, collaborationInputs, environmentId, inputErrorFields, LIMITS, memoryId, platformInvocation, positiveDecimal,
   scheduledWrite, searchText, tabId, workspacePageFields } from './agent-docs-inputs.js';
 
 const { create, updateTabControls, switchTabEnvironment, deleteTab, stopChildTurn, send, openBatch, sealBatch } = collaborationInputs;
@@ -57,9 +57,7 @@ const memoryQuery = z.strictObject({
   from_entry: z.string().regex(positiveDecimal).transform(Number).pipe(archiveEntryNumber).optional(),
   to_entry: z.string().regex(positiveDecimal).transform(Number).pipe(archiveEntryNumber).optional(),
   limit: z.string().regex(positiveDecimal).transform(Number).pipe(archivePageSize).default(12),
-}).refine(query => !(query.q && query.regex)
-  && (!query.from || !query.to || Date.parse(query.from) < Date.parse(query.to))
-  && (!query.from_entry || !query.to_entry || query.from_entry <= query.to_entry));
+});
 const memoryOffset = z.strictObject({ offset: z.string().regex(/^\d{1,9}$/).transform(Number).pipe(archiveOffset).default(0) });
 const projectDirectoryQuery = z.strictObject(workspacePageFields);
 const scheduledDirectoryQuery = projectDirectoryQuery.extend({ project_id: tabId.optional() });
@@ -840,7 +838,9 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
 
     scoped.get('/memory', async (req, reply) => {
       const query = memoryQuery.safeParse(req.query);
-      if (!query.success) return reply.code(400).send({ error: '无效的标签页记忆筛选条件' });
+      if (!query.success) return reply.code(400).send({ error: '无效的标签页记忆筛选条件', fields: inputErrorFields(query.error) });
+      const conflict = archiveSearchConflict(query.data);
+      if (conflict) return reply.code(400).send(conflict);
       try {
         const actor = readActor(req);
         const result = actor.source ? await listTabConversationMemory(actor.source.id, query.data)
@@ -867,14 +867,14 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
     scoped.get('/capabilities', async req => {
       const scope = readActor(req);
       const user = findUserById(scope.userId);
-      const operations = ['list-tabs', 'read-tab', 'tab-controls', 'tab-environments', 'inbox', 'read-message', 'execution-options', 'operation', 'read-batch', 'search-api', 'describe-api', 'read-tab-memory', 'find-knowledge', 'read-knowledge', 'list-projects', 'read-project', 'list-scheduled-tasks', 'read-scheduled-task', 'scheduled-task-runs'];
+      const operations = ['list-tabs', 'read-tab', 'tab-controls', 'tab-environments', 'inbox', 'read-message', 'execution-options', 'operation', 'read-batch', 'search-api', 'describe-api', 'call-api', 'call-batch', 'call-transport', 'call-socket', 'channel-notices', 'read-tab-memory', 'find-knowledge', 'read-knowledge', 'list-projects', 'read-project', 'list-scheduled-tasks', 'read-scheduled-task', 'scheduled-task-runs'];
       if (!scope.source) return {
-        version: '1.20.1', conversation_id: scope.conversationId, project_id: null, source_tab_id: null,
+        version: '1.21.0', conversation_id: scope.conversationId, project_id: null, source_tab_id: null,
         user: { id: user?.id, display_name: user?.display_name || user?.username },
         capabilities: 'Use context_tab_id when an operation needs the context of an active managed tab.',
       };
-      if (agentDocsAllowed(scope.source, 'write')) operations.push('create-tab', 'update-tab-controls', 'switch-tab-environment', 'send-message', 'delete-tab', 'stop-child-turn', 'open-batch', 'seal-batch', 'write-knowledge', 'write-scheduled-task');
-      return { version: '1.20.1', source_tab_id: scope.source.id, parent_tab_id: scope.source.parent_session_id ?? null, project_id: scope.projectId,
+      if (agentDocsAllowed(scope.source, 'write')) operations.push('create-tab', 'update-tab-controls', 'switch-tab-environment', 'send-message', 'delete-tab', 'stop-child-turn', 'open-batch', 'seal-batch', 'continue-channel-notice', 'write-knowledge', 'write-scheduled-task');
+      return { version: '1.21.0', source_tab_id: scope.source.id, parent_tab_id: scope.source.parent_session_id ?? null, project_id: scope.projectId,
         user: { id: user?.id, display_name: user?.display_name || user?.username }, operations, limits: { ...LIMITS, tab_memory: tabMemoryLimits } };
     });
 
@@ -1055,7 +1055,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       const read = async (url: string) => platformApi(app, scope.userId, 'GET', url);
       try {
         const { current, environments } = await read(path) as { current: string;
-          environments: Array<{ id: string; name: string; kind: string; enabled: boolean; can_control: boolean }> };
+          environments: Array<{ id: string; name: string; kind: string; enabled: boolean; can_control: boolean; system_username?: string }> };
         const { environment_id } = query.data;
         if (environment_id && !environments.some(item => item.id === environment_id && item.enabled && item.can_control))
           return reply.code(403).send({ error: '无权控制目标账号或账号已停用' });
@@ -1064,7 +1064,8 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
         if (!latest || nativeConversationId(latest) !== native || latest.agent_environment_id !== binding)
           return reply.code(409).send({ error: '标签页已切换对话或账号，请重新读取' });
         return { tab_id: target.id, current, native_id: native, can_switch: !!native && canControlTab(scope, latest),
-          environments: environments.map(({ id, name, kind, enabled, can_control }) => ({ id, name, kind, enabled, can_control })),
+          environments: environments.map(({ id, name, kind, enabled, can_control, system_username }) =>
+            ({ id, name, kind, enabled, can_control, ...(system_username && {system_username}) })),
           ...(catalog ? { environment_id, models: catalog.models, default_model: catalog.default_model,
             state: catalog.state, checked_at: catalog.checked_at } : {}) };
       } catch (error) {
@@ -1076,8 +1077,11 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
 
     scoped.post<{ Params: { id: string } }>('/tabs/:id/environments', async (req, reply) => {
       const parsed = switchTabEnvironment.safeParse(req.body);
-      if (!parsed.success || !tabId.safeParse(req.params.id).success)
-        return reply.code(400).send({ error: '无效的 Codex 换号请求' });
+      if (!tabId.safeParse(req.params.id).success)
+        return reply.code(400).send({ error: '无效的 Codex 换号请求', fields: ['tab_id'] });
+      if (!parsed.success) {
+        return reply.code(400).send({ error: '无效的 Codex 换号请求。覆盖设置时须同时提供 model 和 effort。', fields: inputErrorFields(parsed.error) });
+      }
       const scope = readActor(req), id = req.params.id, input = { ...parsed.data, tab_id: id };
       return mutate(scope, 'switch-tab-environment', input, async () => {
         const target = accessibleOwnedTab(scope.userId, id);

@@ -57,7 +57,7 @@ def parse_args():
     memory.add_argument("--limit", type=int, choices=range(1, 21))
     memory.add_argument("--message")
     memory.add_argument("--offset", type=int)
-    commands.add_parser("call-batch", help="Run existing Agent Docs calls in parallel with a JSON calls array from stdin")
+    commands.add_parser("call-batch", help='Run Agent Docs calls from a JSON object with a "calls" array on stdin')
     commands.add_parser("call-api", help="Call a published API marked invoke=true with JSON arguments from stdin")
     transfer = commands.add_parser("call-transport", help="Stream an HTTP operation to a new private output file")
     upload = transfer.add_mutually_exclusive_group()
@@ -90,6 +90,9 @@ def parse_args():
     tabs.add_argument("--include-ended", action="store_true")
     tabs.add_argument("--children", action="store_true")
     commands.add_parser("channel-notices", help="Read recent delivered notices relevant to the current WeCom input")
+    continuation = commands.add_parser("continue-channel-notice", help="Continue the selected delivered notice using the current WeCom input")
+    continuation.add_argument("--message-id", required=True)
+    continuation.add_argument("--route-id", required=True)
     read = commands.add_parser("read-tab")
     read.add_argument("tab_id")
     controls = commands.add_parser("tab-controls", help="Read the target's current settings and available models")
@@ -105,12 +108,12 @@ def parse_args():
     environments.add_argument("--environment-id")
     switch = commands.add_parser("switch-tab-environment", help="Move an idle Codex tab to another authorized environment with its history")
     switch.add_argument("tab_id")
-    switch.add_argument("--request-id", required=True)
-    switch.add_argument("--environment-id", required=True)
-    switch.add_argument("--expected-native-id", required=True)
-    switch.add_argument("--model", required=True)
-    switch.add_argument("--effort", required=True)
-    switch.add_argument("--provider")
+    switch.add_argument("--request-id", required=True, help="Unique ID for this write. Reuse it with identical retry arguments.")
+    switch.add_argument("--environment-id", required=True, help="Authorized target ID returned by tab-environments")
+    switch.add_argument("--expected-native-id", required=True, help="Source native_id returned by tab-environments")
+    switch.add_argument("--model", help="Override the source model. Supply with --effort.")
+    switch.add_argument("--effort", help="Override the source reasoning effort. Supply with --model.")
+    switch.add_argument("--provider", help="Optional Provider for an explicit model and effort")
     inbox = commands.add_parser("inbox")
     inbox.add_argument("--cursor")
     incoming = commands.add_parser("read-message")
@@ -228,6 +231,9 @@ def make_request(args):
                 query["children"] = "true"
     elif command == "channel-notices":
         route = "/channel-notices"
+    elif command == "continue-channel-notice":
+        body = {"message_id": args.message_id, "route_id": args.route_id}
+        return "/channel-notices/continue", "", json.dumps(body).encode()
     elif command == "execution-options":
         route = "/execution-options"
         if args.agent_id:
@@ -243,6 +249,8 @@ def make_request(args):
                 query["environment_id"] = args.environment_id
             route += "/environments"
         if command == "switch-tab-environment":
+            if (args.model is None) != (args.effort is None) or (args.provider is not None and args.model is None):
+                raise ValueError("切换账号时可省略模型设置。显式覆盖需要同时提供 --model 和 --effort")
             body = {key: getattr(args, key) for key in
                     ("request_id", "environment_id", "expected_native_id", "model", "effort", "provider")
                     if getattr(args, key) is not None}

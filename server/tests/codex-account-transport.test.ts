@@ -7,7 +7,7 @@ vi.mock('child_process',async original=>{(state.execute as any)[Symbol.for('node
 vi.mock('../src/services/agents/codex/process-lifecycle.js',()=>({waitForSocketReady:state.ready}));
 import {readFile,stat,writeFile,mkdir} from 'fs/promises';
 import {execFileSync} from 'child_process';
-import {sshArguments,sshEnvironment,checkAccountProject,checkAccountAttachments,accountCommand,accountCommandInput,localCommandInput,ensureAccountTransport,closeAccountTransports,validateAccountConnection} from '../src/services/agents/codex/account-transport.js';
+import {sshArguments,sshEnvironment,checkAccountProject,checkAccountArtifacts,checkAccountAttachments,accountCommand,accountCommandInput,localCommandInput,ensureAccountTransport,closeAccountTransports,validateAccountConnection} from '../src/services/agents/codex/account-transport.js';
 const connection={username:'fixture',port:22,identityFile:'',codexCommand:'codex',codexHome:''};
 let db:ReturnType<typeof createTestDatabase>;
 beforeEach(()=>{
@@ -127,6 +127,39 @@ describe('same-machine account SSH transport',()=>{
   });
   const error=await checkAccountProject(connection,db.dir).catch(e=>e);
   expect(error.message).toContain('只读挂载');expect(error.message).toContain('findmnt -T');expect(error.message).toContain('df -h');expect(error.message).not.toContain('sudo setfacl');expect(error.message).not.toContain('chmod u+');
+ });
+ it('identifies a blocked tab artifact directory separately from the project',async()=>{
+  const path=db.dir+'/artifacts';
+  state.execute.mockImplementationOnce((_cmd,_args,_options,callback)=>callback(null,JSON.stringify({
+   issues:[{path,reason:'permission'}],repairs:[{path,mode:'acl',permissions:'rwx'}],
+  }),''));
+  const error=await checkAccountArtifacts(connection,path).catch(e=>e);
+  expect(error).toMatchObject({stage:'artifacts_access',message:expect.stringContaining('目标系统用户无法读写标签页产物目录')});
+  expect(error.message).toContain(path);
+  expect(error.message).toContain("sudo setfacl -m 'u:fixture:rwx'");
+ });
+ it.each([
+  {group:'r-x',grant:"sudo setfacl -n -m 'u:fixture:rwx,m::rwx'",warn:false},
+  {group:'rwx',grant:'getfacl -p --',warn:true},
+ ])('checks effective group rights before suggesting an artifact ACL repair ($group)',async({group,grant,warn})=>{
+  const path=db.dir+'/artifacts';await mkdir(path);
+  state.execute.mockImplementation((_cmd,args,_options,callback)=>{
+   const script=execFileSync('/bin/sh',['-c',(args.at(-1) as string).replace('python3 -c ','printf %s ')],{encoding:'utf8'});
+   const prefix=`import os,subprocess,types
+p=${JSON.stringify(path)}
+os.getuid=lambda:65534
+original_access=os.access
+os.access=lambda path,mode: False if path==p else original_access(path,mode)
+subprocess.run=lambda *args,**kwargs: types.SimpleNamespace(returncode=0,stdout=${JSON.stringify(`user::rwx\nuser:65534:rwx\ngroup::${group}\nmask::r-x\nother::---\n`)})
+`;
+   try{callback(null,execFileSync('python3',['-c',prefix+script],{encoding:'utf8'}),'');}catch(e){callback(e,'','');}
+  });
+  const error=await checkAccountArtifacts(connection,path).catch(e=>e);
+  expect(error.message).toContain(grant);
+  if(warn){
+   expect(error.message).toContain('扩大该路径的 ACL 掩码也会扩大其他用户或组的有效权限');
+   expect(error.message).not.toContain('sudo setfacl');
+  }
  });
  it('includes target-specific login commands without returning configured passwords',async()=>{
   state.execute.mockImplementationOnce((_cmd,_args,_options,callback)=>callback(Object.assign(Error('hidden'),{stderr:'CODEX_LOGIN_REQUIRED PRIVATE_DETAIL'}),'',''));

@@ -3,7 +3,7 @@ import {randomUUID} from 'crypto';
 import {getDb} from '../../../db/index.js';
 import {config} from '../../../config.js';
 import {readAgentManagement,updateAgentManagement,sealAgentSecret,openAgentSecret} from '../management-store.js';
-import {assertEnvironmentUse,canUseEnvironment,environmentRecord,validateEnvironmentUsers,environmentAccessChanged} from '../environment-access.js';
+import {assertEnvironmentUse,canControlEnvironment,canUseEnvironment,environmentRecord,validateEnvironmentUsers,environmentAccessChanged} from '../environment-access.js';
 import {ensureAccountTransport,validateAccountConnection,closeAccountTransport,checkAccountProject,type AccountConnection} from './account-transport.js';
 import {configuredCodexEngines,defaultCodexEngine,runInCodexEngine,type CodexEngine} from './engine-context.js';
 export interface CodexEnvironment {id:string;name:string;kind:'native'|'provider'|'account';enabled:boolean;allowed_user_ids:string[]|null;connection?:AccountConnection;provider?:string;retired?:boolean}
@@ -28,8 +28,12 @@ export function allCodexEnvironments():CodexEnvironment[] {
  for(const r of records.filter(r=>r.kind==='account'&&!JSON.parse(r.config).retired))result.push({id:r.id,name:r.name,kind:'account',enabled:!!r.enabled,allowed_user_ids:r.allowed_user_ids?JSON.parse(r.allowed_user_ids):[],connection:publicAccountConnection(JSON.parse(r.config))});
  return result;
 }
-export function visibleCodexEnvironments(userId:string):Array<Omit<CodexEnvironment,'connection'|'allowed_user_ids'>> {
- return allCodexEnvironments().filter(e=>canUseEnvironment('codex',e.id,userId)).map(({connection:_,allowed_user_ids:__,...e})=>e);
+export function visibleCodexEnvironments(userId:string,includeControls=false):Array<Omit<CodexEnvironment,'connection'|'allowed_user_ids'>&{can_control?:boolean;system_username?:string}> {
+ return allCodexEnvironments().filter(e=>canUseEnvironment('codex',e.id,userId)).map(({connection,allowed_user_ids:_,...e})=>{
+  if(!includeControls)return e;
+  const can_control=canControlEnvironment(e.id,userId);
+  return {...e,can_control,...can_control&&connection?{system_username:connection.username}:{}};
+ });
 }
 export function getCodexEnvironment(id:string):CodexEnvironment {
  const environment=allCodexEnvironments().find(e=>e.id===id);

@@ -7,7 +7,11 @@ describe('Agent API contract', () => {
     const keys = contract.endpoints.map((endpoint) => `${endpoint.method} ${endpoint.path}`);
 
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('3.101.0');
+    expect(contract.version).toBe('3.102.0');
+    expect(contract.endpoints.find(endpoint=>endpoint.method==='POST'&&endpoint.path==='/api/agent-docs/tabs/:id/environments'))
+      .toMatchObject({request:{expected_native_id:{required:true},model:{required:false},effort:{required:false}}});
+    expect(contract.endpoints.find(endpoint=>endpoint.method==='GET'&&endpoint.path==='/api/agent-docs/tabs/:id/environments')?.response?.environments)
+      .toContain('system_username');
     expect(contract.endpoints.find(endpoint => endpoint.method === 'POST' && endpoint.path === '/api/agent-docs/scheduled-tasks'))
       .toMatchObject({ request: { request_id: { required: true }, task: { type: 'object' } } });
     expect(contract.endpoints.find(endpoint => endpoint.path === '/api/agent-docs/knowledge')?.request).toHaveProperty('project_id');

@@ -27,23 +27,23 @@ HTTP 接口是 `GET /tabs/{tab_id}/controls` 和 `POST /tabs/{tab_id}/controls`�
 
 ## 切换已有 Codex 标签页的账号
 
-用当前标签页凭据列出用户有权访问的标签页。对批量任务逐页读取 `list`，根据各标签页的当前环境 ID 筛选源账号。解析目标账号时使用环境的显示名称找到唯一匹配的 `id`，只选启用且 `can_control: true` 的账号。按用户要求跳过正在运行的标签页。服务端会在迁移前和切换绑定前再次确认原生会话空闲。
+用 `agents.list` 查项目的标签页，有 `next_cursor` 时继续翻页。用显示名称 `name` 或系统账号名 `system_username` 取得唯一的环境 `id`，选择启用且 `can_control: true` 的环境。服务端在迁移前和切换绑定前确认原生会话空闲。
 
-1. 用 `agents.environments` 传 `tab_id`，读取当前账号 `current`、原生会话 `native_id` 和可选账号。传目标 `environment_id` 再读，取得该账号的模型选项。缺少写权限或原生绑定时，`can_switch` 为 false。
-2. 用 `agents.switch_environment` 传 `tab_id`、独立的 `request_id`、目标 `environment_id`、刚读取的 `native_id` 作为 `expected_native_id`，以及目标支持的 `model`、`effort` 和可选 `provider`。尽可能保留原有模型与推理强度。平台复制并验证原生历史后，再把目标对话绑定到同一标签页。
-3. 按回执逐个核对。 `applied` 后再读当前绑定，`unchanged` 表示已绑定目标账号，`rejected` 表示本次切换被拒绝并带原因。返回 `unknown` 或超时时，查原操作和当前绑定，再决定下一步。
+1. 用 `agents.environments` 传 `tab_id`，读取当前账号 `current`、原生会话 `native_id` 和可选账号。只处理 `can_switch: true` 且 `current` 与目标不同的标签页。
+2. 用 `agents.switch_environment` 传 `tab_id`、独立的 `request_id`、目标 `environment_id` 和刚读到的 `native_id`（填在 `expected_native_id`）。平台校验原模型和推理强度，验证历史副本后再切换绑定。用户同时要求调整模型时，用 `agents.environments` 加目标 `environment_id` 读取模型选项，再同时传 `model` 和 `effort`。`provider` 用于区分目标模型来源。
+3. 查看每项的 `result.status`。`applied` 后复核绑定，`unchanged` 表示已绑定目标账号。`rejected` 带原因。目标不支持原配置时，先确认用户需要的替代配置。结果未知时用 `agents.operation` 查原 `request_id`，并读取当前绑定。批量结果有 `truncated:true` 时可用对应回执读取完整的权限诊断。
+
+跨系统账号要能进入工作目录、读取历史附件并写入此标签页的 `artifacts`。收到权限诊断时，由部署管理员核对报错用户和路径的有效 ACL，针对该路径修复。
 
 Python 备用命令如下。凭据由平台提供。
 
 ```sh
 python3 scripts/platform_api.py tab-environments -- "$target_tab_id"
-python3 scripts/platform_api.py tab-environments --environment-id="$target_environment_id" -- "$target_tab_id"
 python3 scripts/platform_api.py switch-tab-environment --request-id="$request_id" \
-  --environment-id="$target_environment_id" --expected-native-id="$native_id" \
-  --model="$model" --effort="$effort" -- "$target_tab_id"
+  --environment-id="$target_environment_id" --expected-native-id="$native_id" -- "$target_tab_id"
 ```
 
-读取目标模型时会同时返回最近采集时间 `checked_at`、`default_model` 和 `state`。状态为 `pending` 时等待下一次后台采集。
+显式调整模型时，可给第一条命令加 `--environment-id` 查看目标目录，再给换号命令同时加 `--model`、`--effort`。目标目录返回最近采集时间 `checked_at`、`default_model` 和 `state`。状态为 `pending` 时等待下一次后台采集。
 
 
 ## 新建子标签页

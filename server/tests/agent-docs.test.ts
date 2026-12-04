@@ -27,6 +27,7 @@ import { projectRoutes } from '../src/routes/projects.js';
 import { scheduledTaskRoutes } from '../src/routes/scheduled-tasks.js';
 import { userRoutes } from '../src/routes/users.js';
 import { executePlatformTool, PLATFORM_TOOLS } from '../src/services/platform-ai/tools.js';
+import * as channelSession from '../src/services/platform-ai/channel-session.js';
 import { getConversation, receiveMessage } from '../src/services/platform-ai/store.js';
 import { installPlatformApiRegistry } from '../src/services/platform-ai/api-registry.js';
 import { agentDocsLaunch } from '../src/services/agent-docs.js';
@@ -300,7 +301,7 @@ it('uses the same search results and live project permissions through MCP', asyn
     const tools = (await first.listTools()).tools;
     expect(tools.map(tool => tool.name)).toEqual(['agents', 'memory', 'skill', 'platform_api', 'history', 'projects', 'scheduled_tasks']);
     const memoryTool = tools.find(tool => tool.name === 'memory')!;
-    expect(memoryTool.description).toContain('search and read any matching entry');
+    expect(memoryTool.description).toContain('read the selected item_id');
     expect(memoryTool.inputSchema.properties?.content).toMatchObject({
       description: expect.stringMatching(/Lead with the conclusion.*revise the existing text in place.*redundant or outdated text/),
     });
@@ -317,13 +318,20 @@ it('uses the same search results and live project permissions through MCP', asyn
       .toEqual({ items: [] });
     expect((await app.inject({ url: `${base}/knowledge`, headers: header('mcp-reader-tab'),
       query: { kind: 'memory', scope: 'project', q: '' } })).json()).toEqual(overview.structuredContent);
-    expect(tools.slice(0, 5).map(({ name, inputSchema }) => [name, inputSchema.properties?.action])).toEqual([
-      ['agents', expect.objectContaining({ description: expect.stringContaining('read requires tab_id') })],
-      ['memory', expect.objectContaining({ description: expect.stringContaining('search lists or filters') })],
-      ['skill', expect.objectContaining({ description: expect.stringContaining('list returns catalog metadata') })],
-      ['platform_api', expect.objectContaining({ enum: ['search', 'describe', 'call', 'batch'] })],
+    expect(tools.map(({ name, inputSchema }) => [name, inputSchema.properties?.action])).toEqual([
+      ['agents', expect.objectContaining({ description: expect.stringContaining('switch_environment requires tab_id, environment_id and expected_native_id') })],
+      ['memory', expect.objectContaining({ description: expect.stringContaining('read requires item_id') })],
+      ['skill', expect.objectContaining({ description: expect.stringContaining('read uses source and skill_id') })],
+      ['platform_api', expect.objectContaining({ description: expect.stringContaining('search requires query_text') })],
       ['history', expect.objectContaining({ description: expect.stringContaining('read requires message_id') })],
+      ['projects', expect.objectContaining({ description: expect.stringContaining('read requires project_id') })],
+      ['scheduled_tasks', expect.objectContaining({ description: expect.stringContaining('read, runs, update and run require task_id') })],
     ]);
+    for (const tool of tools) {
+      const channel = PLATFORM_TOOLS.find(entry => entry.function.name === tool.name)!.function;
+      expect(channel.description).toBe(tool.description);
+      expect((channel.parameters as typeof tool.inputSchema).properties?.action).toEqual(tool.inputSchema.properties?.action);
+    }
     const expected = await app.inject({ url: `${base}/knowledge`, headers: header('mcp-reader-tab'),
       query: { kind: 'memory', scope: 'project', q: '推送' } });
     expect(expected.statusCode).toBe(200);
@@ -350,6 +358,50 @@ it('uses the same search results and live project permissions through MCP', asyn
   } finally {
     await clients.close();
   }
+});
+
+it('returns actionable fields for invalid actions through MCP and the shared batch entry', async () => {
+  const cases = [
+    {tool:'agents',arguments:{action:'create',request_id:'missing-name'},fields:['name']},
+    {tool:'agents',arguments:{action:'send',request_id:'missing-text',target_tab_ids:['dev-two']},fields:['text']},
+    {tool:'memory',arguments:{action:'add',item_id:'fixture',title:'Test',content:'Content'},fields:['request_id','reason','description']},
+    {tool:'skill',arguments:{action:'read',source:'builtin',file:'SKILL.md'},fields:['skill_id']},
+    {tool:'platform_api',arguments:{action:'search',query:{q:'fixture'}},fields:['query_text']},
+    {tool:'history',arguments:{action:'search',query:'fixture',regex:'fixture'},fields:['query','regex']},
+    {tool:'projects',arguments:{action:'read'},fields:['project_id']},
+    {tool:'scheduled_tasks',arguments:{action:'create',request_id:'missing-task-fields',task:{name:'Fixture'}},fields:['task.prompt','task.schedule_kind','task.schedule_value','task.timezone']},
+  ];
+  const clients = mcpClients(await app.listen({host:'127.0.0.1',port:0}));
+  try {
+    const client = await clients.connect('dev-one');
+    const calls = cases.map(({tool,arguments:args}) => ({tool,arguments:args}));
+    for (const {tool,fields,arguments:args} of cases) {
+      const result = await client.callTool({name:tool,arguments:args});
+      expect(result).toMatchObject({isError:true,structuredContent:{status_code:400,fields:expect.arrayContaining(fields)}});
+    }
+    const batch = await app.inject({method:'POST',url:`${base}/invoke-batch`,headers:header('dev-one'),payload:{calls}});
+    expect(batch.json()).toMatchObject({results:cases.map(({fields},index) => ({index,status:'rejected',result:{status_code:400,fields:expect.arrayContaining(fields)}}))});
+  } finally { await clients.close(); }
+});
+
+it('continues a WeCom notice using its binding IDs through MCP and the Python fallback', async () => {
+  const continuation = vi.spyOn(channelSession,'continueChannelNotice').mockResolvedValue('Continued fixture.');
+  const address = await app.listen({host:'127.0.0.1',port:0});
+  const clients = mcpClients(address);
+  try {
+    const client = await clients.connect('dev-one');
+    const args = {action:'continue_channel_notice',message_id:'fixture-message',route_id:'fixture-route'};
+    const result = await client.callTool({name:'agents',arguments:{...args,request_id:'legacy-unused-id'}});
+    expect(result.structuredContent).toEqual({content:'Continued fixture.'});
+    const script = fileURLToPath(new URL('../src/data/agent-skills/agent-docs/scripts/platform_api.py',import.meta.url));
+    const env = {...process.env,AGENT_MANAGER_COLLABORATION_URL:address+base,
+      AGENT_MANAGER_COLLABORATION_SESSION:header('dev-one').authorization.slice('Bearer '.length)};
+    const {stdout} = await promisify(execFile)('python3',[script,'continue-channel-notice','--message-id',args.message_id,'--route-id',args.route_id],{env,timeout:5000});
+    expect(JSON.parse(stdout)).toEqual(result.structuredContent);
+    expect(continuation.mock.calls.map(([,tabId,userId,messageId,routeId])=>[tabId,userId,messageId,routeId])).toEqual([
+      ['dev-one',owner,args.message_id,args.route_id],['dev-one',owner,args.message_id,args.route_id],
+    ]);
+  } finally { await clients.close(); }
 });
 
 it('advertises the actual collaboration limits and rejects the same oversized inputs over HTTP and MCP', async () => {
@@ -448,7 +500,7 @@ it('creates, reuses, collects results from and closes a child via the agents MCP
     const agentsTool = (await parent.listTools()).tools.find(tool => tool.name === 'agents');
     expect(agentsTool?.description).toContain('include_latest=true');
     expect(agentsTool?.inputSchema.properties).toMatchObject({
-      reply_to: { description: expect.stringContaining('original handoff message ID') },
+      reply_to: { description: expect.stringContaining('original task handoff message ID') },
       reviewed_result_id: { description: expect.stringContaining('result message ID') },
     });
     const call = async (client: McpClient, action: string, args: Record<string, unknown> = {}) =>
@@ -958,7 +1010,7 @@ it('discovers agent-docs from the platform Skill catalog without a second launch
   expect(catalog).toMatch(/^<octoally_platform_skills>/);
   expect(catalog).toContain('Available platform skills');
   expect(catalog).toMatch(/source: builtin, id: agent-docs, entry:/);
-  expect(catalog).toContain('On-demand reference for AgentManager MCP tools');
+  expect(catalog).toContain('Use AgentManager tools for tabs, Codex accounts');
   const path = catalog.match(/entry: "([^"]+project-workflow-bootstrap[\\/]SKILL\.md)"/)?.[1];
   expect(path).toBeDefined();
   const skill = await readFile(path!, 'utf8');
@@ -976,12 +1028,13 @@ it('publishes independent completion, escalation and both delivery modes in the 
   };
 
   const entry = await read('SKILL.md');
-  expect(entry).toContain('才查 `agents.whoami` 或 `capabilities`');
+  expect(entry).toMatch(/核对身份.*`agents\.whoami`.*`capabilities`/);
   expect(entry).toContain('references/mcp.md');
-  expect(entry).toMatch(/汇总项目进展.*include_latest/);
-  expect(entry).toMatch(/查项目.*list-projects.*read-project/);
+  expect(entry).toMatch(/汇总进展.*include_latest/);
+  expect(entry).toMatch(/查项目.*`projects\.list`/);
   expect(entry).toMatch(/定时任务.*scheduled_tasks.*references\/scheduled-tasks\.md/);
-  expect(entry).toContain('scripts/platform_api.py search-api');
+  expect(entry).toMatch(/`python3 scripts\/platform_api.py --help`.*`search-api /);
+  expect(entry).toMatch(/`agents\.switch_environment`.*`expected_native_id`.*保留模型和推理强度/);
 
   const collaboration = await read('references/collaboration.md');
   expect(collaboration).toMatch(/自主完成.*一次回传/);
@@ -1422,7 +1475,8 @@ it('discovers and switches an owned Codex tab through Python and MCP without a p
     expect(discovery.endpoints).toMatchObject([{ endpoint_id: 'POST /api/agent-docs/tabs/:id/environments', access: 'tab' }]);
     const options = await run('tab-environments', '--environment-id=' + target.id, '--', 'dev-two');
     expect(options).toMatchObject({ current: 'native', native_id: native, can_switch: true, state:'ready',default_model:'test-model',models,
-      environments: expect.arrayContaining([{ id: target.id, name: target.name, kind: 'account', enabled: true, can_control: true }]) });
+      environments: expect.arrayContaining([{ id: target.id, name: target.name, kind: 'account', enabled: true, can_control: true, system_username: 'fixture' }]) });
+    expect(options.environments.find((environment: {id: string}) => environment.id === target.id)).not.toHaveProperty('connection');
     expect(readModels).toHaveBeenCalledWith(target.id);
 
     const payload = { request_id: 'transfer', environment_id: target.id, expected_native_id: native, model: 'test-model', effort: 'high' };
@@ -1433,18 +1487,19 @@ it('discovers and switches an owned Codex tab through Python and MCP without a p
     expect((await attempt('dev-two', { ...payload, request_id: 'busy' })).json()).toMatchObject({ result: { status: 'rejected', reason: expect.stringContaining('原会话尚未结束') } });
     expect(manager.getSession('dev-two')?.native_session_id).toBe(native);
 
+    const {model: _model, effort: _effort, ...preserveSettings} = payload;
     const receipt = await run('switch-tab-environment', '--request-id=transfer', '--environment-id=' + target.id,
-      '--expected-native-id=' + native, '--model=test-model', '--effort=high', '--', 'dev-two');
+      '--expected-native-id=' + native, '--', 'dev-two');
     expect(receipt).toMatchObject({ state: 'settled', result: { status: 'applied', environment_id: target.id, native_id: 'new-native', history_id: 'copied-history' } });
-    expect((await attempt('dev-two', payload)).json()).toEqual(receipt);
+    expect((await attempt('dev-two', preserveSettings)).json()).toEqual(receipt);
     expect(transfer).toHaveBeenCalledTimes(2);
-    expect(transfer).toHaveBeenLastCalledWith('dev-two', owner, target.id, expect.objectContaining({ model: 'test-model', effort: 'high' }), native);
+    expect(transfer).toHaveBeenLastCalledWith('dev-two', owner, target.id, undefined, native);
 
     const mcp = await clients.connect('dev-one');
     const call = (action: string, fields: Record<string, unknown>) => mcp.callTool({ name: 'agents', arguments: { action, ...fields } });
     expect((await call('environments', { tab_id: 'dev-two' })).structuredContent)
       .toMatchObject({ current: target.id, native_id: 'new-native' });
-    expect((await call('switch_environment', { ...payload, tab_id: 'dev-two' })).structuredContent).toEqual(receipt);
+    expect((await call('switch_environment', { ...preserveSettings, tab_id: 'dev-two' })).structuredContent).toEqual(receipt);
     expect(transfer).toHaveBeenCalledTimes(2);
   } finally { await clients.close(); }
 });
@@ -1468,7 +1523,12 @@ it('runs independent account switches concurrently and serializes operations on 
   const swap = (tab_id: string, request_id: string) => ({tool:'agents',arguments:{
     action:'switch_environment',tab_id,request_id,environment_id:target.id,expected_native_id:native,model:'test-model',effort:'high',
   }});
-  const calls = [swap('batch-first','first'),swap('batch-first','stale-same-tab'),swap('batch-second','second'),swap('batch-foreign','forbidden')];
+    const {model: _model, effort, ...accountOnly} = swap('batch-first','first').arguments;
+    const calls = [
+      {tool:'agents',arguments:{...accountOnly,request_id:'incomplete',effort}},
+      {tool:'agents',arguments:accountOnly},
+      swap('batch-first','stale-same-tab'),swap('batch-second','second'),swap('batch-foreign','forbidden'),
+    ];
   const address = await app.listen({host:'127.0.0.1',port:0});
   const clients = mcpClients(address);
   try {
@@ -1479,6 +1539,7 @@ it('runs independent account switches concurrently and serializes operations on 
     finally {release();}
     const result = await pending;
     expect(result.structuredContent).toMatchObject({results:[
+      {request_id:'incomplete',status:'rejected',result:{status_code:400,fields:['model']}},
       {request_id:'first',result:{result:{status:'applied'}}},
       {request_id:'stale-same-tab',result:{result:{status:'rejected'}}},
       {request_id:'second',result:{result:{status:'applied'}}},
@@ -1486,6 +1547,7 @@ it('runs independent account switches concurrently and serializes operations on 
     ]});
     expect((await run()).structuredContent).toEqual(result.structuredContent);
     expect(transfer).toHaveBeenCalledTimes(2);
+    expect(transfer).toHaveBeenCalledWith('batch-first',owner,target.id,undefined,native);
     tab('channel-batch-first',owner,'p','codex');
     tab('channel-batch-second',owner,'q','codex');
     const inbox = receiveMessage({userId:owner,externalUserId:owner,chatId:'batch-channel',messageId:'batch-msg',content:'批量换号'});
