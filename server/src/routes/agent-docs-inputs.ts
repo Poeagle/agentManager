@@ -1,3 +1,4 @@
+import { knowledgeScopes } from '../services/shared-knowledge.js';
 import { z } from 'zod';
 import { agentDocsBatchLimits } from '../services/agent-docs-batches.js';
 import { executionSettingsPatch } from '../services/agents/model-preferences.js';
@@ -170,7 +171,7 @@ export function archiveSearchConflict(query: z.infer<z.ZodObject<typeof archiveS
     return {error:'from_entry 不能大于 to_entry', fields:['from_entry','to_entry']};
 }
 
-export const knowledgeScope = z.enum(['platform', 'project']);
+export const knowledgeScope = z.enum(knowledgeScopes);
 export const knowledgeKind = z.enum(['memory', 'skill']);
 export const knowledgePageSize = z.number().int().min(1).max(50);
 export const knowledgeChangeFields = {

@@ -280,12 +280,16 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
   // Get single session
   const canManageTabAccess=(userId:string,session:NonNullable<ReturnType<typeof sessionManager.getSession>>)=>
     session.created_by_user_id===userId||isAdmin(userId);
+  function usedPrivateKnowledge(id: string) {
+    return !!getDb().prepare("SELECT 1 FROM sessions WHERE id=? AND private_knowledge_state='used'").get(id);
+  }
+
   app.get<{Params:{id:string}}>('/sessions/:id/share-links', async (req, reply) => {
     const session = sessionManager.getSession(req.params.id);
     if (!session || !canManageTabShareLinks(req.user!.id, session)) return reply.code(404).send({error:'Session not found'});
     return reply.header('Cache-Control','private, no-store').send({
       links:listTabShareLinks(session.id),
-      can_create:userCanAccessSession(req.user!.id, session.id, 'write') && !isRetiredEnvironment(session.agent_environment_id),
+      can_create:userCanAccessSession(req.user!.id, session.id, 'write') && !isRetiredEnvironment(session.agent_environment_id) && !usedPrivateKnowledge(session.id),
       can_revoke:userCanAccessSession(req.user!.id, session.id, 'write'),
       can_ask:supportsTabShareQuestions(session),
     });
@@ -303,6 +307,7 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
     if (permission === 'ask' && !supportsTabShareQuestions(session))
       return reply.code(409).send({error:'此标签页当前仅支持创建只读链接'});
     if (sessionRecordDeletionState(session.id) === 'pending') return reply.code(409).send({error:'标签页正在删除'});
+    if (usedPrivateKnowledge(session.id)) return reply.code(409).send({error:'此标签页已加载个人记忆或 Skill。共享请新开标签页并取消使用个人记忆与 Skill。'});
     const link = createTabShareLink(session.id, req.user!.id, permission, expiresAt);
     if (!link) return reply.code(409).send({error:'此标签页最多可有 20 个有效链接，请先撤销一个链接'});
     insertEvent({type:'session.share_link.changed',session_id:session.id,project_id:session.project_id!,
@@ -344,6 +349,7 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
     if(session.project_id&&!userHasProjectLevel(target.id,session.project_id,'read'))
       return reply.code(403).send({error:'目标用户尚无项目访问权限'});
     if(!canUseSessionEnvironment(session,target.id))return reply.code(403).send({error:'目标用户尚无 Agent 环境使用权限'});
+    if (usedPrivateKnowledge(session.id)) return reply.code(409).send({error:'此标签页已加载个人记忆或 Skill。共享请新开标签页并取消使用个人记忆与 Skill。'});
     getDb().prepare(`INSERT INTO session_user_access(session_id,user_id,level,granted_by) VALUES(?,?,?,?)
       ON CONFLICT(session_id,user_id) DO UPDATE SET level=excluded.level,granted_by=excluded.granted_by,updated_at=datetime('now')`)
       .run(session.id,target.id,level,req.user!.id);
@@ -648,12 +654,21 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
     return { ok: false, code: 400, error: 'project_id or project_path is required' };
   }
 
+  function inaccessiblePrivateClaudeHistory(projectId: string | null, userId: string) {
+    const rows = getDb().prepare(`
+      SELECT claude_session_id AS id FROM sessions
+      WHERE project_id IS ? AND private_knowledge_state='used' AND created_by_user_id IS NOT ? AND claude_session_id IS NOT NULL
+    `).all(projectId, userId) as { id: string }[];
+    return new Set(rows.map(row => row.id));
+  }
+
   // List a project's Claude conversation logs, with live AgentManager status.
   app.get<{ Querystring: { project_id?: string; project_path?: string } }>('/sessions/claude-history', async (req, reply) => {
     const r = resolveProject(req.user!.id, req.query.project_id, req.query.project_path);
     if (!r.ok) return reply.status(r.code).send({ error: r.error });
 
-    let items = listClaudeSessions(r.path);
+    const privateHistory = inaccessiblePrivateClaudeHistory(r.id, req.user!.id);
+    let items = listClaudeSessions(r.path).filter(item => !privateHistory.has(item.uuid));
     if (!isAdmin(req.user!.id)) {
       const ownRows = getDb().prepare(`
         SELECT DISTINCT claude_session_id AS uuid
@@ -686,6 +701,8 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
     if (!usage.allowed) return reply.status(429).send({ error: `已达到活动标签页上限（${usage.limit}）` });
     const r = resolveProject(req.user!.id, body.project_id, body.project_path);
     if (!r.ok) return reply.status(r.code).send({ error: r.error });
+    if (inaccessiblePrivateClaudeHistory(r.id, req.user!.id).has(body.claude_session_id))
+      return reply.status(404).send({ error: 'Conversation not found' });
     if (!isAdmin(req.user!.id)) {
       const own = getDb().prepare(`
         SELECT 1 FROM sessions
@@ -712,7 +729,8 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
       `).get(r.id, req.user!.id, req.params.uuid);
       if (!own) return reply.status(404).send({ error: 'Conversation not found' });
     }
-    if(!NATIVE_SESSION_ID_RE.test(req.params.uuid))return reply.code(404).send({error:'Conversation log not found'});
+    if (!NATIVE_SESSION_ID_RE.test(req.params.uuid) || inaccessiblePrivateClaudeHistory(r.id, req.user!.id).has(req.params.uuid))
+      return reply.code(404).send({error:'Conversation log not found'});
     const rows=getDb().prepare("SELECT * FROM sessions WHERE project_id=? AND claude_session_id=?")
       .all(r.id,req.params.uuid) as Array<NonNullable<ReturnType<typeof sessionManager.getSession>>>;
     if(rows.some(row=>['running','detached','launching','pending','released'].includes(row.status)||sessionManager.isSessionActive(row.id)))
@@ -749,11 +767,15 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
       environment_id?: string;
       client_id?: string;
       tab_name?: string;
+      allow_private_knowledge?: boolean;
       launch_preference?: { model_id?: string; reasoning_effort?: string; service_tier?: string };
     };
   }>('/sessions', async (req, reply) => {
     const { project_path, task, project_id, mode, cli_type, client_id } = req.body as any;
     if(client_id!==undefined&&(typeof client_id!=='string'||!/^[a-zA-Z0-9_-]{1,100}$/.test(client_id)))return reply.status(400).send({error:'Invalid client_id'});
+    const { allow_private_knowledge: allowPrivateKnowledge } = req.body;
+    if (allowPrivateKnowledge !== undefined && (typeof allowPrivateKnowledge !== 'boolean' || mode === 'terminal'))
+      return reply.code(400).send({error:'个人记忆与 Skill 选项仅适用于会话模式'});
     const cliType = getAgent(cli_type||'claude').descriptor.id;
     if (mode !== undefined && mode !== 'session' && mode !== 'terminal') return reply.status(400).send({ error: 'mode must be session or terminal' });
     const environmentId=(req.body as {environment_id?:unknown}).environment_id;
@@ -812,6 +834,8 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
 
     const parent = agentDocsParent(req.user!.id, resolvedProjectId);
     const session = sessionManager.createSession(canonicalProjectPath, initialTask, resolvedProjectId, cliType, req.user!.id, 'session', parent);
+    if (allowPrivateKnowledge === false)
+      getDb().prepare("UPDATE sessions SET private_knowledge_state='disabled' WHERE id=?").run(session.id);
     if(tabName)rememberNewTabName(session.id,req.user!.id,resolvedProjectId,tabName.trim());
     if(launchPreference)saveModelPreference(req.user!.id,session.id,launchPreference);
     // The first managed Claude input predates its JSONL file. Preserve the

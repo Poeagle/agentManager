@@ -7,7 +7,8 @@ import { KnowledgeFileDialog } from './KnowledgeFileDialog';
 import { SkillPackagePreview } from './CollaborationSkillPanel';
 
 function label(change: TabKnowledgeChange) {
-  const kind = change.kind === 'skill' ? ' Skill' : '记忆';
+  const personal = change.scope === 'private-project' || change.scope === 'private-platform';
+  const kind = change.kind === 'skill' ? personal ? '个人 Skill' : ' Skill' : personal ? '个人记忆' : '记忆';
   if (change.operation === 'archive') return `已归档${kind}`;
   if (change.operation === 'restore') return `已恢复${kind}`;
   return `${change.revision === 1 ? '已创建' : '已更新'}${kind}`;

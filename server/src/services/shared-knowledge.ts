@@ -3,11 +3,45 @@ import { constants } from 'node:fs';
 import { cp, lstat, mkdir, open, rename, rm } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { diffArrays, diffChars, diffLines } from 'diff';
+import { getDb } from '../db/index.js';
 import { config } from '../config.js';
 import { knowledgeReadCounts, withKnowledgeReadCounts } from './knowledge-usage.js';
 import { broadcastEphemeral } from './event-store.js';
 
-export type KnowledgeScope = { scope: 'platform' } | { scope: 'project'; projectId: string };
+export const knowledgeScopes = ['platform', 'project', 'private-platform', 'private-project'] as const;
+export type KnowledgeScopeName = typeof knowledgeScopes[number];
+export type KnowledgeScope = { scope: 'platform' } | { scope: 'project'; projectId: string }
+  | { scope: 'private-platform'; userId: string } | { scope: 'private-project'; userId: string; projectId: string };
+
+export function isProjectKnowledge(scope: string) { return scope === 'project' || scope === 'private-project'; }
+export function isPrivateKnowledge(scope: string) { return scope === 'private-platform' || scope === 'private-project'; }
+
+export function resolveKnowledgeScope(scope: KnowledgeScopeName, projectId?: string | null, userId?: string): KnowledgeScope | undefined {
+  switch (scope) {
+    case 'platform': return { scope };
+    case 'project': return projectId ? { scope, projectId } : undefined;
+    case 'private-platform': return userId ? { scope, userId } : undefined;
+    case 'private-project': return userId && projectId ? { scope, userId, projectId } : undefined;
+  }
+}
+
+export function knowledgeScopesFor(projectId?: string | null, privateUserId?: string) {
+  return (['private-project', 'project', 'private-platform', 'platform'] as const).flatMap(name => {
+    const scope = resolveKnowledgeScope(name, projectId, privateUserId);
+    return scope ? [scope] : [];
+  });
+}
+
+// A transcript can contain knowledge the Agent used. An already shared tab
+// cannot load private knowledge, and a tab that loaded it cannot be shared later.
+export function claimPrivateKnowledgeTab(tabId: string, userId: string) {
+  return getDb().prepare(`
+    UPDATE sessions SET private_knowledge_state = 'used'
+    WHERE id = ? AND created_by_user_id = ? AND private_knowledge_state <> 'disabled'
+      AND NOT EXISTS (SELECT 1 FROM session_user_access WHERE session_id = sessions.id)
+      AND NOT EXISTS (SELECT 1 FROM session_share_links WHERE session_id = sessions.id AND expires_at > ?)
+  `).run(tabId, userId, Date.now()).changes === 1;
+}
 export type KnowledgeKind = 'memory' | 'skill';
 export type KnowledgeSource = { user_id: string; project_id?: string; tab_id?: string; message_id?: string; item_id?: string; item_revision?: number };
 type Summary = { title: string; description: string; keywords: string[]; startup: boolean };
@@ -50,9 +84,18 @@ export class KnowledgeError extends Error {
 }
 
 function location(scope: KnowledgeScope) {
-  if (scope.scope === 'platform') return join(root(), 'platform');
-  if (!safeName.test(scope.projectId)) throw new KnowledgeError(400, '项目标识无效');
-  return join(root(), 'projects', scope.projectId);
+  const parts = [root()];
+  if ('projectId' in scope) {
+    if (!safeName.test(scope.projectId)) throw new KnowledgeError(400, '项目标识无效');
+    parts.push('projects', scope.projectId);
+  } else parts.push('platform');
+  if ('userId' in scope) {
+    if (!safeName.test(scope.userId) || ['memory', 'skills'].includes(scope.userId.toLowerCase())) {
+      throw new KnowledgeError(400, '用户标识无效');
+    }
+    parts.push(scope.userId);
+  }
+  return join(...parts);
 }
 
 async function directory(path: string, create = false): Promise<boolean> {
@@ -80,9 +123,12 @@ async function syncDirectory(path: string) {
 
 async function scopeDirectory(scope: KnowledgeScope, create = false) {
   const base = root();
-  if (!await directory(base, create)) return false;
-  if (scope.scope === 'project' && !await directory(join(base, 'projects'), create)) return false;
-  return directory(location(scope), create);
+  const parents = [location(scope)];
+  while (parents[0] !== base) parents.unshift(dirname(parents[0]));
+  for (const path of parents) {
+    if (!await directory(path, create)) return false;
+  }
+  return true;
 }
 
 async function readText(path: string) {
@@ -286,14 +332,15 @@ function skillDocument(id: string, description: string, content: string) {
 }
 
 function publishKnowledgeChange(scope: KnowledgeScope, item: { id: string; kind: KnowledgeKind; title: string; revision: number }) {
-  const projectId = scope.scope === 'project' ? scope.projectId : undefined;
+  const projectId = 'projectId' in scope ? scope.projectId : undefined;
   broadcastEphemeral({
     type: 'knowledge.published', project_id: projectId,
-    data: { scope: scope.scope, project_id: projectId, id: item.id, kind: item.kind, title: item.title, revision: item.revision },
+    data: { scope: scope.scope, project_id: projectId, ...('userId' in scope && { user_id: scope.userId }), id: item.id, kind: item.kind, title: item.title, revision: item.revision },
   });
 }
 
 export async function writeKnowledge(scope: KnowledgeScope, input: KnowledgeChange, source: KnowledgeSource, conversationStartedAt?: string) {
+  if ('userId' in scope && scope.userId !== source.user_id) throw new KnowledgeError(403, '只能修改自己的个人知识');
   if (!itemName.test(input.item_id)) throw new KnowledgeError(400, '条目标识无效');
   if (input.kind === 'skill' && input.item_id === 'agent-docs') throw new KnowledgeError(409, '平台内置 agent-docs 随代码发布更新');
   const id = createHash('sha256').update(JSON.stringify([source.user_id, input.request_id])).digest('hex').slice(0, 32);
@@ -426,15 +473,17 @@ export async function listKnowledge(scope: KnowledgeScope, filter: KnowledgeFilt
   });
 }
 
-export async function searchTabKnowledge(projectId: string | undefined, filter: KnowledgeFilter & { scope?: KnowledgeScope['scope'] }) {
-  const projectScope = projectId ? { scope: 'project', projectId } as const : undefined;
-  const platformScope = { scope: 'platform' } as const;
-  const [project, platform] = await Promise.all([
-    projectScope && filter.scope !== 'platform' ? listKnowledge(projectScope, filter) : [],
-    filter.scope !== 'project' ? listKnowledge(platformScope, filter) : [],
-  ]);
-  const projectItems = projectScope ? withKnowledgeReadCounts(projectScope, project) : [];
-  return { items: [...projectItems, ...withKnowledgeReadCounts(platformScope, platform)].slice(0, filter.limit) };
+export async function searchTabKnowledge(projectId: string | undefined, filter: KnowledgeFilter & {
+  scope?: KnowledgeScopeName; projectOnly?: boolean;
+}, privateUserId?: string, tabId?: string) {
+  const scopes = knowledgeScopesFor(projectId, privateUserId).filter(({ scope }) =>
+    (!filter.scope || scope === filter.scope) && (!filter.projectOnly || isProjectKnowledge(scope)));
+  const groups = await Promise.all(scopes.map(async scope => {
+    const items = await listKnowledge(scope, filter);
+    if ('userId' in scope && tabId && items.length && !claimPrivateKnowledgeTab(tabId, scope.userId)) return [];
+    return withKnowledgeReadCounts(scope, items);
+  }));
+  return { items: groups.flat().slice(0, filter.limit) };
 }
 
 export async function getKnowledge(scope: KnowledgeScope, kind: KnowledgeKind, id: string,
@@ -463,11 +512,11 @@ function newestTabChanges<T extends { published_at: string }>(changes: T[]) {
   return changes.sort((a, b) => b.published_at.localeCompare(a.published_at)).slice(0, tabUpdateLimit);
 }
 
-export async function listTabKnowledgeChanges(tabId: string, projectId: string, conversationStartedAt: string) {
+export async function listTabKnowledgeChanges(tabId: string, projectId: string, conversationStartedAt: string, userId?: string) {
   // Revisions saved before conversation scoping only have a publication timestamp.
   const start = Date.parse(conversationStartedAt.includes(' ')
     ? conversationStartedAt.replace(' ', 'T') + 'Z' : conversationStartedAt);
-  const scopes: KnowledgeScope[] = [{ scope: 'project', projectId }, { scope: 'platform' }];
+  const scopes = knowledgeScopesFor(projectId, userId);
   const results = await Promise.all(scopes.map(scope => withCatalog(scope, async ({ items }) =>
     newestTabChanges(items.flatMap(item => item.versions
       .filter(version => version.source.tab_id === tabId && (version.conversation_started_at
@@ -510,21 +559,35 @@ export function getLegacyKnowledgeDraft(scope: KnowledgeScope, id: string) {
   });
 }
 
-export async function knowledgeStartupTitles(projectId?: string) {
-  const scopes: KnowledgeScope[] = [{ scope: 'platform' }];
-  if (projectId) scopes.push({ scope: 'project', projectId });
+export async function knowledgeSkillSummaries(projectId: string | null | undefined, privateUserId?: string, tabId?: string,
+  limits?: { project: number; platform: number }) {
+  const blocks = await Promise.allSettled(knowledgeScopesFor(projectId, privateUserId).map(async scope => {
+    const items = await listKnowledge(scope, { kind: 'skill', limit: (isProjectKnowledge(scope.scope) ? limits?.project : limits?.platform) ?? 50 },
+      { preferRead: !!limits });
+    if ('userId' in scope && tabId && items.length && !claimPrivateKnowledgeTab(tabId, scope.userId)) return [];
+    return items;
+  }));
+  return blocks.flatMap(block => block.status === 'fulfilled' ? block.value : []);
+}
+
+export async function knowledgeStartupTitles(projectId?: string, privateUserId?: string, tabId?: string) {
+  const result: Partial<Record<KnowledgeScopeName, string[]>> = { platform: [], project: [] };
+  const scopes = knowledgeScopesFor(projectId, privateUserId);
   const blocks = await Promise.allSettled(scopes.map(async scope => {
     const records = await listKnowledge(scope, { kind: 'memory', limit: 20 }, { preferRead: true });
     const titles: string[] = [];
     let chars = 0;
     for (const { title } of records) {
       const size = JSON.stringify(title).length + 1;
-      if (chars + size > (scope.scope === 'platform' ? 650 : 1200)) continue;
+      if (chars + size > ('projectId' in scope ? 1200 : 650)) continue;
       chars += size;
       titles.push(title);
     }
-    return titles;
+    if ('userId' in scope && (!titles.length || tabId && !claimPrivateKnowledgeTab(tabId, scope.userId))) return;
+    return [scope.scope, titles] as const;
   }));
-  const [platform, project] = blocks.map(result => result.status === 'fulfilled' ? result.value : []);
-  return { platform, project: project ?? [] };
+  for (const block of blocks) {
+    if (block.status === 'fulfilled' && block.value) result[block.value[0]] = block.value[1];
+  }
+  return result;
 }

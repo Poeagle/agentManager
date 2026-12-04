@@ -4,6 +4,8 @@ import type { KnowledgeKind, KnowledgeScope } from './shared-knowledge.js';
 export type KnowledgeUsageScope = KnowledgeScope | { scope: 'builtin' } | { scope: 'personal'; userId: string };
 
 function owner(scope: KnowledgeUsageScope) {
+  if (scope.scope === 'private-project') return JSON.stringify([scope.userId, scope.projectId]);
+  if (scope.scope === 'private-platform') return scope.userId;
   if (scope.scope === 'project') return scope.projectId;
   if (scope.scope === 'personal') return scope.userId;
   return '';

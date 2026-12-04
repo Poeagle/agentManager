@@ -3331,7 +3331,13 @@ export async function resumeAgentConversation(projectPath:string,projectId:strin
  const adapter=getAgent(agentId);if(!adapter.descriptor.capabilities.resume)throw Error('Agent does not support resume');
  const context={session:{agent_id:agentId,cli_type:agentId},nativeId,projectPath};await adapter.lifecycle.preflight(context);
  const db=getDb(),id=nanoid(12);
- db.prepare("INSERT INTO sessions(id,project_id,task,status,cli_type,native_session_id,created_by_user_id) VALUES(?,?,?,'completed',?,?,?)").run(id,projectId||null,task||'Resumed session',agentId,nativeId,createdByUserId||null);
+ const privateSource = db.prepare(`
+   SELECT created_by_user_id FROM sessions WHERE project_id IS ? AND private_knowledge_state='used'
+     AND COALESCE(agent_id,cli_type)=? AND COALESCE(native_session_id,claude_session_id,codex_session_id)=? LIMIT 1
+ `).get(projectId || null, agentId, nativeId) as { created_by_user_id: string | null } | undefined;
+ if (privateSource && privateSource.created_by_user_id !== createdByUserId) throw Error('Conversation not found');
+ db.prepare(`INSERT INTO sessions(id,project_id,task,status,cli_type,native_session_id,created_by_user_id,private_knowledge_state)
+   VALUES(?,?,?,'completed',?,?,?,?)`).run(id,projectId||null,task||'Resumed session',agentId,nativeId,createdByUserId||null,privateSource ? 'used' : 'available');
  const session=getSession(id)!;storeAgentNativeId(session,nativeId);
  try{await resumeCrashedSession(session,projectPath,true);}catch(error){db.prepare("UPDATE sessions SET status='failed' WHERE id=?").run(id);throw error;}
  return getSession(id)!;

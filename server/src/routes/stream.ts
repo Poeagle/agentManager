@@ -1,3 +1,4 @@
+import {isPrivateKnowledge} from '../services/shared-knowledge.js';
 import {canUseSessionEnvironment} from '../services/agents/environment-access.js';
 import {nativeConversationId} from '../services/session-identity.js';
 import type {AgentSession} from '../services/agents/types.js';
@@ -46,6 +47,8 @@ export const streamRoutes: FastifyPluginAsync = async (app) => {
         return;
       }
       if (event.type === 'knowledge.published') {
+        const { scope, user_id: owner } = JSON.parse(event.data || '{}');
+        if (isPrivateKnowledge(scope) && owner !== userId) return;
         if (userHasPermission(userId, 'agent_api') && (!event.project_id || userOwnsProject(userId, event.project_id))) {
           socket.send(JSON.stringify(event));
         }

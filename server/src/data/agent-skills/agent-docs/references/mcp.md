@@ -44,6 +44,8 @@
 
 ## memory
 
+记忆和 Skill 共用 `project`、`platform`、`private-project`、`private-platform` 四个作用域。个人作用域由当前登录用户决定，Skill 文件入口的 `source` 同样使用返回的作用域。
+
 共享记忆用于可以复用的事实、约定和长期纠正。保存前先搜索现有条目。
 
 - `search` 可传 `query`、`scope` 和 `limit`。遇到相关的启动记忆标题时，用它作为 `query` 并指定对应作用域。省略范围时先返回当前项目，再返回平台条目，合计默认最多 5 条。结果包含累计 `agent_read_count`。

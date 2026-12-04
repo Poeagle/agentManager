@@ -18,7 +18,7 @@ description: Use AgentManager tools for tabs, Codex accounts, collaboration, his
 | 切换已有 Codex 标签页的账号 | `agents.environments` → `agents.switch_environment`。传 `tab_id`、`request_id`、目标 `environment_id` 和源 `native_id`（填入 `expected_native_id`）。默认保留模型和推理强度。[换号与验收](references/allocation.md#切换已有-codex-标签页的账号) |
 | 停止或关闭子标签 | `agents.stop` 使用已确认的原生轮次。`agents.close` 使用已验收的结果 ID。[停止与关闭](references/tabs.md) |
 | 回查以前的对话 | `history.search` → `history.read`，后者传返回的 ID 作为 `message_id`。[归档和备用命令](references/memory.md) |
-| 查找或更新共享记忆 | `memory.search` 按任务词或启动标题查找，再用 `memory.read`。按返回的作用域和条目 ID 更新已有内容。[共享知识](references/knowledge.md) |
+| 查找或更新个人及共享记忆 | `memory.search` 按任务词或启动标题查找，再用 `memory.read`。按返回的作用域和条目 ID 更新已有内容。跨项目仅自己可见用 `private-platform`，限当前项目用 `private-project`。[共享知识](references/knowledge.md) |
 | 查找或读取 Skill | `skill.list` 查可用 Skill，`skill.read` 传 `source`、`skill_id` 和 `file:"SKILL.md"`。用 `skill.search` 搜索已发布的共享 Skill。[Skill 动作](references/mcp.md#skill) |
 | 查询、创建、调整或运行定时任务 | `scheduled_tasks`，用 `list` 找任务 ID，用 `runs` 查运行记录。[定时任务](references/scheduled-tasks.md) |
 | 接续已送达的企微通知 | `agents.channel_notices` → `agents.continue_channel_notice`，用返回的 `message_id` 和 `route_id`。[渠道工作流](references/mcp.md#渠道标签页) |

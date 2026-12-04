@@ -14,6 +14,7 @@ export function ProjectSessionCreateDialog({ project, onClose, onSessionCreated,
 }) {
   const client = useQueryClient();
   const [environmentId,setEnvironmentId]=useState<string|undefined>(),[environmentReady,setEnvironmentReady]=useState(false);
+  const [allowPrivateKnowledge, setAllowPrivateKnowledge] = useState(true);
   const claudeInitialClientId=useRef(conversationClientId());
   const chooseEnvironment=useCallback((id:string|undefined)=>{
     setEnvironmentId(id);
@@ -28,7 +29,7 @@ export function ProjectSessionCreateDialog({ project, onClose, onSessionCreated,
       return api.sessions.create({ project_id: project.id, project_path: project.path, mode,
         ...(clientId?{client_id:clientId}:{}),
         ...(mode==='session'&&(cli==='codex'||cli==='claude')&&environmentId?{environment_id:environmentId}:{}),
-        ...(mode === 'session' ? { cli_type: cli } : {}),
+        ...(mode === 'session' ? { cli_type: cli, ...(!allowPrivateKnowledge && { allow_private_knowledge: false }) } : {}),
       });
     },
     onSuccess: ({ session }) => {
@@ -49,12 +50,14 @@ export function ProjectSessionCreateDialog({ project, onClose, onSessionCreated,
       setEnvironmentId(undefined);
       setEnvironmentReady(false);
     }}
-    renderOptions={(mode,cli)=>
-      mode==='session'&&cli==='codex'
-        ? <CodexCreateEnvironment projectId={project.id} onChange={chooseEnvironment} onReady={markEnvironmentReady}/>
-        : mode==='session'&&cli==='claude'
-          ? <ClaudeCreateEnvironment onChange={chooseEnvironment} onReady={markEnvironmentReady}/>
-          : null}
+    renderOptions={(mode, cli) => mode === 'session' && <>
+      {cli === 'codex' ? <CodexCreateEnvironment projectId={project.id} onChange={chooseEnvironment} onReady={markEnvironmentReady} />
+        : cli === 'claude' ? <ClaudeCreateEnvironment onChange={chooseEnvironment} onReady={markEnvironmentReady} /> : null}
+      <label className="flex items-center gap-2 text-sm">
+        <input type="checkbox" checked={allowPrivateKnowledge} onChange={event => setAllowPrivateKnowledge(event.target.checked)} />
+        使用个人记忆与 Skill
+      </label>
+    </>}
     isChoiceReady={(mode,cli)=>
       mode!=='session'||(cli!=='codex'&&cli!=='claude')||environmentReady}
     onOpen={(mode, cli) => {

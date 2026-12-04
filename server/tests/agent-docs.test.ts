@@ -768,7 +768,7 @@ it('refreshes authorized online project tabs on publication and does not replay 
     });
     return vi.spyOn(adapter.launch, 'refreshPlatformKnowledge').mockResolvedValue(undefined);
   });
-  const ids = ['dev-one', 'dev-two', 'different-project'];
+  const ids = ['dev-one', 'dev-two', 'different-project', 'different-owner'];
   const headers = header('dev-one');
   try {
     for (const id of ids) {
@@ -780,11 +780,11 @@ it('refreshes authorized online project tabs on publication and does not replay 
     const write = (scope: string, data: object) => app.inject({ method: 'POST', url: `${base}/knowledge/${scope}/revisions`, headers, payload: data });
     expect((await write('project', payload)).statusCode).toBe(200);
     await vi.waitFor(() => {
-      for (const call of refresh) expect(call).toHaveBeenCalledTimes(1);
+      expect(refresh[0]).toHaveBeenCalledTimes(2);
+      expect(refresh[1]).toHaveBeenCalledTimes(1);
     });
     for (const [index, call] of refresh.entries()) {
-      const [context, update] = call.mock.calls[0];
-      expect(context.session.id).toBe(ids[index]);
+      const [context, update] = call.mock.calls.find(([entry]) => entry.session.id === ids[index])!;
       expect(update).toContain(payload.title);
       expect(context.platformToolInstructions).toContain(payload.title);
       expect(context.platformToolInstructions).not.toContain(payload.content);
@@ -792,12 +792,122 @@ it('refreshes authorized online project tabs on publication and does not replay 
     expect((await write('project', payload)).statusCode).toBe(200);
     expect((await write('platform', { ...payload, kind: 'skill', request_id: 'global-rule' })).statusCode).toBe(200);
     await vi.waitFor(() => {
-      expect(refresh[0]).toHaveBeenCalledTimes(3);
+      expect(refresh[0]).toHaveBeenCalledTimes(5);
       expect(refresh[1]).toHaveBeenCalledTimes(2);
     });
-    expect(refresh[0].mock.calls.slice(1).map(([context]) => context.session.id).sort())
-      .toEqual(['dev-one', 'different-project']);
+    expect(refresh[0].mock.calls.slice(2).map(([context]) => context.session.id).sort())
+      .toEqual(['dev-one', 'different-owner', 'different-project']);
+    expect((await write('private-platform', { ...payload, item_id: 'personal-update', request_id: 'personal-update',
+      title: 'Personal online publication' })).statusCode).toBe(200);
+    await vi.waitFor(() => {
+      expect(refresh[0]).toHaveBeenCalledTimes(7);
+      expect(refresh[1]).toHaveBeenCalledTimes(3);
+    });
+    expect(refresh[0].mock.calls.slice(5).map(([context]) => context.session.id).sort()).toEqual(['dev-one', 'different-project']);
+    for (const [context] of [...refresh[0].mock.calls.slice(5), ...refresh[1].mock.calls.slice(2)]) {
+      expect(context.platformToolInstructions).toContain('Personal online publication');
+    }
   } finally { for (const id of ids) detachManagedAgent(id); }
+});
+
+it('limits personal memory and Skill files to their owner across projects and managed adapters', async () => {
+  const member = createUser({ username: 'private-writer', password: 'isolated-password' }).id;
+  for (const projectId of ['p', 'q']) {
+    setProjectToolAccess({ projectId, userId: member, canSession: true, canTerminal: false,
+      sessionClients: ['claude', 'codex'], grantedBy: owner });
+  }
+  tab('private-writer', member);
+  tab('private-writer-codex', member, 'q', 'codex');
+  tab('already-shared', member);
+  getDb().prepare("INSERT INTO session_user_access(session_id,user_id,level) VALUES('already-shared',?,'read')").run(other);
+  const cookie = `${sessionCookieName()}=${createSession(member)}`;
+  const otherCookie = `${sessionCookieName()}=${createSession(other)}`;
+  const authenticated = (id: string, url: string) => app.inject({ url, headers: header(id) });
+  const clients = mcpClients(await app.listen({ host: '127.0.0.1', port: 0 }));
+  try {
+    const agent = await clients.connect('private-writer');
+    for (const [scope, title] of [['private-platform', 'Personal cross-project'], ['private-project', 'Personal project only']]) {
+      for (const [name, action] of [['memory', 'add'], ['skill', 'create']]) {
+        const result = await agent.callTool({ name, arguments: { action, scope, item_id: 'personal-note',
+          request_id: scope + '-' + name, title: title + ' ' + name, description: 'Fixture only',
+          reason: 'Test owner isolation', content: 'Only the owner can read this fixture' } });
+        expect(result).toMatchObject({ structuredContent: { item: { scope, kind: name, revision: 1 } } });
+      }
+    }
+    const browserUrl = '/api/knowledge/items/memory/personal-note?scope=private-platform';
+    const memory = await app.inject({ url: browserUrl, headers: { cookie } });
+    expect(memory.json()).toMatchObject({ content: 'Only the owner can read this fixture\n',
+      body_path: join(dirname(config.dbPath), 'knowledge', 'platform', member, 'memory', 'personal-note.md') });
+    expect((await app.inject({ url: browserUrl, headers: { cookie: otherCookie } })).statusCode).toBe(404);
+    const projectMemory = await app.inject({ url: '/api/knowledge/items/memory/personal-note?scope=private-project&project_id=p',
+      headers: { cookie } });
+    expect(projectMemory.json().body_path).toBe(join(dirname(config.dbPath), 'knowledge', 'projects', 'p', member, 'memory', 'personal-note.md'));
+    const sharedPayload = { operation: 'write', kind: 'memory', item_id: 'personal-note', request_id: 'same-id-shared', base_revision: 0,
+      title: 'Existing shared documentation', description: 'Fixture only', content: 'Shared fixture body', reason: 'Test separate catalogs' };
+    const shared = await app.inject({ method: 'POST', url: '/api/knowledge/revisions?scope=platform', headers: { cookie: otherCookie },
+      payload: sharedPayload });
+    expect(shared.statusCode).toBe(200);
+    const sharedMemory = await app.inject({ url: '/api/knowledge/items/memory/personal-note?scope=platform', headers: { cookie } });
+    expect(sharedMemory.json()).toMatchObject({ content: 'Shared fixture body\n',
+      body_path: join(dirname(config.dbPath), 'knowledge', 'platform', 'memory', 'personal-note.md') });
+    const fileUrl = '/api/knowledge/items/skill/personal-note/files?scope=private-platform&file=SKILL.md';
+    expect((await app.inject({ url: fileUrl, headers: { cookie } })).json().content).toContain('Only the owner');
+    expect((await app.inject({ url: fileUrl, headers: { cookie: otherCookie } })).statusCode).toBe(404);
+
+    const search = await authenticated('private-writer-codex', base + '/knowledge?q=Personal');
+    expect(search.json().items.map((item: { scope: string }) => item.scope)).toEqual(['private-platform', 'private-platform', 'platform']);
+    const outsider = await authenticated('different-owner', base + '/knowledge?q=Personal');
+    expect(outsider.json().items).toMatchObject([{ scope: 'platform', title: 'Existing shared documentation' }]);
+    for (const endpoint of [base + '/knowledge/private-platform/memory/personal-note',
+      '/api/skills/tab/private-platform/personal-note?file=SKILL.md']) {
+      expect((await authenticated('private-writer-codex', endpoint)).statusCode).toBe(200);
+      expect((await authenticated('different-owner', endpoint)).statusCode).toBe(404);
+      expect((await authenticated('already-shared', endpoint)).statusCode).toBe(404);
+    }
+
+    const contextFor = async (id: string) => {
+      const context = await sessionPlatformTools(manager.getSession(id)!);
+      return context.platformSkillInstructions ?? context.platformToolInstructions;
+    };
+    const claude = await contextFor('private-writer');
+    expect(claude).toContain('Personal cross-project memory');
+    expect(claude).toContain('Personal project only skill');
+    const codex = await contextFor('private-writer-codex');
+    expect(codex).toContain('Personal cross-project skill');
+    expect(codex).not.toContain('Personal project only');
+    for (const id of ['different-owner', 'already-shared']) {
+      expect(await contextFor(id)).not.toContain('Personal cross-project');
+    }
+    getDb().prepare("UPDATE sessions SET claude_session_id=? WHERE id='private-writer'").run(native);
+    const restorePrivate = await app.inject({ method: 'POST', url: '/api/sessions/resume-claude', headers: { cookie: otherCookie },
+      payload: { project_id: 'p', claude_session_id: native } });
+    expect(restorePrivate.statusCode).toBe(404);
+    const platformChat = receiveMessage({ userId: member, chatId: 'web:private-fixture',
+      messageId: 'private-fixture', externalUserId: member, content: 'Read platform memory' });
+    const args = JSON.stringify({ action: 'read', scope: 'private-platform', item_id: 'personal-note' });
+    expect(await executePlatformTool(app, getConversation(platformChat.conversation_id)!, 'memory',
+      args, 'private-fixture', platformChat.message_id)).toMatchObject({ content: 'Only the owner can read this fixture\n' });
+    getDb().prepare("INSERT INTO platform_ai_channels(id,name,kind,enabled) VALUES('private-group','Fixture','webhook',1)").run();
+    getDb().prepare("INSERT INTO platform_ai_bindings(id,channel_id,external_user_id,user_id) VALUES('private-binding','private-group','fixture-account',?)").run(member);
+    const groupChat = receiveMessage({ userId: member, channelId: 'private-group', chatId: 'fixture-group',
+      messageId: 'private-group-message', externalUserId: 'fixture-account', content: 'Read platform memory' });
+    await expect(executePlatformTool(app, getConversation(groupChat.conversation_id)!, 'memory',
+      args, 'private-group', groupChat.message_id)).resolves.toMatchObject({ status_code: 404 });
+    expect((await app.inject({ url: '/api/sessions/private-writer-codex', headers: { cookie: otherCookie } })).statusCode).toBe(404);
+    const link = (id: string) => app.inject({ method: 'POST', url: '/api/sessions/' + id + '/share-links', headers: { cookie },
+      payload: { permission: 'read', expires_at: Date.now() + 10_000 } });
+    expect((await link('private-writer')).statusCode).toBe(409);
+    vi.spyOn(manager, 'spawnSession').mockImplementation(async id => {
+      getDb().prepare("UPDATE sessions SET status='running',native_session_id=? WHERE id=?").run(native, id);
+    });
+    const create = await app.inject({ method: 'POST', url: '/api/sessions', headers: { cookie },
+      payload: { project_id: 'p', project_path: dirname(config.dbPath), cli_type: 'claude', mode: 'session', allow_private_knowledge: false } });
+    expect(create.statusCode).toBe(200);
+    const shareable = create.json().session.id;
+    getDb().prepare("UPDATE sessions SET status='running' WHERE id=?").run(shareable);
+    expect(await contextFor(shareable)).not.toContain('Personal cross-project');
+    expect((await link(shareable)).statusCode).toBe(201);
+  } finally { await clients.close(); }
 });
 
 it('migrates old memory and Skills to readable paths and retains current Skill assets', async () => {

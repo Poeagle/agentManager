@@ -1,3 +1,4 @@
+import { privateKnowledgeAllowedForTab } from '../services/platform-ai/channel-tabs.js';
 import { channelNoticesForInput, continueChannelNotice } from '../services/platform-ai/channel-session.js';
 import { readConversation, type ConversationMessage } from '../services/conversation-reader.js';
 import { progressExcerpt } from '../services/platform-ai/tab-progress.js';
@@ -62,7 +63,7 @@ const memoryOffset = z.strictObject({ offset: z.string().regex(/^\d{1,9}$/).tran
 const projectDirectoryQuery = z.strictObject(workspacePageFields);
 const scheduledDirectoryQuery = projectDirectoryQuery.extend({ project_id: tabId.optional() });
 
-interface Scope { source: Session; userId: string; projectId: string | null }
+interface Scope { source: Session; userId: string; projectId: string | null; privateKnowledgeAllowed?: boolean }
 type RequestScope = Scope | (PlatformConversationScope & { source?: undefined; projectId?: undefined });
 interface Handoff { id: string; target_tab_id: string; source_tab_id: string; source_label: string; request_id: string; reply_to: string | null; batch_id: string | null; status: string; preview: string; intent: string; result_replied: number; created_at: string; cursor: number }
 interface Operation { fingerprint: string; state: 'pending' | 'settled'; result: string | null }
@@ -98,7 +99,7 @@ function canScheduleInTab(scope: Pick<Scope, 'userId'>, projectId: string, targe
 
 function scopeFor(req: FastifyRequest): Scope | undefined {
   const source = authenticatedPlatformTab(req.headers.authorization, getSession);
-  if (source) return { source, userId: source.created_by_user_id!, projectId: source.project_id };
+  if (source) return { source, userId: source.created_by_user_id!, projectId: source.project_id, privateKnowledgeAllowed: privateKnowledgeAllowedForTab(source) };
 }
 
 function sourceExecution(session: Session) {
@@ -667,7 +668,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
         const source = getSession(channel.contextTabId);
         if (!source || source.created_by_user_id !== channel.userId || !source.project_id || !agentDocsAllowed(source))
           return reply.code(404).send({ error: '找不到当前用户有权使用的活动标签页' });
-        scope = { source, userId: channel.userId, projectId: source.project_id };
+        scope = { source, userId: channel.userId, projectId: source.project_id, privateKnowledgeAllowed: channel.privateKnowledgeAllowed };
       } else if (channel) scope = channel;
       if (!scope) return reply.code(401).send({ error: 'Agent 协作凭据无效' });
       if (req.method === 'POST' && req.routeOptions.url !== agentDocsMcpPath && req.routeOptions.url !== agentDocsInvokePath && req.routeOptions.url !== agentDocsBatchPath &&

@@ -87,13 +87,14 @@ describe('administrator monitoring', () => {
     const filename = agent === 'codex' ? join('sessions', `rollout-${nativeId}.jsonl`) : `${nativeId}.jsonl`;
     writeFileSync(join(fixture.dir, filename), transcript.map((event) => JSON.stringify(event)).join('\n') + '\n');
     const admin = createUser({ username: 'admin', password: 'password1', role: 'admin' });
+    const other = createUser({ username: 'other-admin', password: 'password2', role: 'admin' });
     const db = getDb();
     db.prepare("INSERT INTO projects (id, name, path) VALUES ('p1', 'Project One', ?)").run(fixture.dir);
     db.prepare(`INSERT INTO sessions (id, project_id, task, status, mode, agent_id, cli_type, native_session_id, created_by_user_id)
       VALUES ('active', 'p1', 'Run', 'running', 'session', ?, ?, ?, ?)`).run(agent, agent, nativeId, admin.id);
 
     const app = Fastify();
-    app.addHook('onRequest', async (req) => { req.user = admin; });
+    app.addHook('onRequest', async (req) => { req.user = req.headers['x-fixture-actor'] === 'other' ? other : admin; });
     await app.register(userRoutes, { prefix: '/api' });
     try {
       const result = await app.inject('/api/admin/monitor');
@@ -105,6 +106,10 @@ describe('administrator monitoring', () => {
         last_activity_at: when,
         last_output: message,
       });
+      db.prepare("UPDATE sessions SET private_knowledge_state='used' WHERE id='active'").run();
+      const monitor = await app.inject({ url: '/api/admin/monitor', headers: { 'x-fixture-actor': 'other' } });
+      expect(monitor.statusCode).toBe(200);
+      expect(monitor.body).not.toContain(message);
     } finally {
       vi.mocked(resolveClaudeDir).mockReset();
       await app.close();

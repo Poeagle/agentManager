@@ -54,6 +54,18 @@ export function notificationChannelId(conversationId: string): string | undefine
     WHERE r.conversation_id=? LIMIT 1`).get(conversationId) as {channel_id:string} | undefined)?.channel_id;
 }
 
+export function privateKnowledgeAllowedForConversation(conversation: Conversation) {
+  return conversation.channel_id
+    ? conversation.external_chat_id === conversation.external_user_id
+    : !notificationChannelId(conversation.id);
+}
+
+export function privateKnowledgeAllowedForTab(session: { id?: string; project_id?: string | null }) {
+  if (session.project_id || !session.id) return true;
+  const conversation = channelConversationForSession(session.id);
+  return !!conversation && privateKnowledgeAllowedForConversation(conversation);
+}
+
 export function canReadChannelConversation(conversation: Conversation, userId: string): boolean {
   if (conversation.user_id !== userId) return false;
   if (!conversation.channel_id) return true;

@@ -320,7 +320,8 @@ export const userRoutes: FastifyPluginAsync = async (app) => {
                  ORDER BY COALESCE(s.started_at, s.created_at) DESC
                ) AS recent_rank
         FROM sessions s
-        WHERE s.created_by_user_id IS NOT NULL OR s.id IN (${tabSessionPlaceholders})
+        WHERE (s.created_by_user_id IS NOT NULL OR s.id IN (${tabSessionPlaceholders}))
+          AND (s.private_knowledge_state <> 'used' OR s.created_by_user_id = ?)
       )
       SELECT id, project_id, task, status, mode, cli_type, agent_id,agent_environment_id,native_session_id,claude_session_id, codex_session_id, pid, terminal_cols,
              created_by_user_id, started_at, completed_at, created_at, updated_at
@@ -329,7 +330,7 @@ export const userRoutes: FastifyPluginAsync = async (app) => {
          OR recent_rank <= 20
          OR id IN (${tabSessionPlaceholders})
       ORDER BY COALESCE(started_at, created_at) DESC, id
-    `).all(...tabSessionIds, ...tabSessionIds) as Array<{
+    `).all(...tabSessionIds, req.user!.id, ...tabSessionIds) as Array<{
       id: string;
       project_id: string | null;
       task: string;

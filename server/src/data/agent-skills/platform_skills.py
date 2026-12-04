@@ -71,7 +71,7 @@ def main():
     commands.add_parser("list")
     for command in ("files", "read", "copy"):
         skill = commands.add_parser(command)
-        skill.add_argument("source", choices=("builtin", "personal", "platform", "project"))
+        skill.add_argument("source", choices=("builtin", "personal", "platform", "project", "private-platform", "private-project"))
         skill.add_argument("id")
         if command in ("files", "read"):
             skill.add_argument("--project-id", help="Read a shared Skill from an accessible project")

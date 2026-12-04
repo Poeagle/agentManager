@@ -642,9 +642,9 @@ const sessionAccessRank: Record<SessionAccessLevel,number> = {read:1,write:2,del
 
 /** The creator retains ownership; a direct grant never bypasses project access. */
 export function sessionAccessLevel(userId:string,sessionId:string):SessionAccessLevel|null {
-  const session=getDb().prepare('SELECT project_id,mode,cli_type,created_by_user_id FROM sessions WHERE id=?').get(sessionId) as
-    {project_id:string|null;mode:string|null;cli_type:string|null;created_by_user_id:string|null}|undefined;
-  if(!session)return null;
+  const session=getDb().prepare('SELECT project_id,mode,cli_type,created_by_user_id,private_knowledge_state FROM sessions WHERE id=?').get(sessionId) as
+    {project_id:string|null;mode:string|null;cli_type:string|null;created_by_user_id:string|null;private_knowledge_state:string}|undefined;
+  if(!session || (session.private_knowledge_state === 'used' && session.created_by_user_id !== userId))return null;
   if(!session.project_id){
     const channel=channelConversationForSession(sessionId);
     if(channel){

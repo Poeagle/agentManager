@@ -1,6 +1,10 @@
 import { fetchJSON } from './api';
 
-export type KnowledgeScope = 'platform' | 'project';
+export type KnowledgeScope = 'platform' | 'project' | 'private-platform' | 'private-project';
+
+export const knowledgeScopeLabels: Record<KnowledgeScope, string> = {
+  project: '项目共享', platform: '平台共享', 'private-project': '项目个人', 'private-platform': '平台个人',
+};
 export type KnowledgeKind = 'memory' | 'skill';
 export type KnowledgeEntry = {
   id: string; kind: KnowledgeKind; title: string; description: string; keywords: string[];
@@ -25,13 +29,13 @@ export type TabKnowledgeChange = {
   operation: KnowledgeChange['operation']; published_at: string;
 };
 
-export function knowledgeItemsKey(scope: KnowledgeScope, projectId: string, kind: KnowledgeKind, query = '', preview = false) {
-  return ['shared-knowledge', projectId, scope, 'items', kind, query, preview] as const;
+export function knowledgeItemsKey(scope: KnowledgeScope, projectId: string, kind: KnowledgeKind, query = '', preview = false, userId?: string) {
+  return ['shared-knowledge', projectId, scope, 'items', kind, query, preview, userId] as const;
 }
 
 function endpoint(scope: KnowledgeScope, projectId: string, path = '', values?: Record<string, string>) {
   const params = new URLSearchParams({ scope, ...values });
-  if (scope === 'project') params.set('project_id', projectId);
+  if (scope === 'project' || scope === 'private-project') params.set('project_id', projectId);
   return `/knowledge${path}?${params}`;
 }
 

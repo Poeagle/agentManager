@@ -71,6 +71,16 @@ describe('shared project creation dialog', () => {
       mounted.dispose();
     }
   });
+  it('creates a shareable session when personal knowledge is disabled', async () => {
+    const user = userEvent.setup(), mounted = mount();
+    try {
+      await user.click(screen.getByRole('checkbox', { name: '使用个人记忆与 Skill' }));
+      const submit = screen.getByRole('button', { name: '新建会话' });
+      await waitFor(() => expect(submit).toBeEnabled());
+      await user.click(submit);
+      await waitFor(() => expect(api.sessions.create).toHaveBeenCalledWith(expect.objectContaining({ allow_private_knowledge: false })));
+    } finally { mounted.dispose(); }
+  });
   it('creates Terminal without a client or task flag', async () => {
     const user = userEvent.setup(), mounted = mount();
     try {

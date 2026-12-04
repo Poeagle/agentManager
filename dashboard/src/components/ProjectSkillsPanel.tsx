@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQueries, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   Sparkles, Plus, RefreshCw, Loader2, Search, X,
   Download, ExternalLink, PackageSearch, ShieldAlert, CheckCircle2, TrendingUp, BookOpen, List,
@@ -19,7 +19,7 @@ import { KnowledgeFileDialog } from './KnowledgeFileDialog';
 import { ProjectKnowledgePanel } from './ProjectKnowledgePanel';
 import { DataTable } from './table/DataTable';
 import { useTableModel, type TableColumn } from './table/use-table-model';
-import { knowledgeApi, knowledgeItemsKey, type KnowledgeEntry, type KnowledgeScope } from '../lib/shared-knowledge';
+import { knowledgeApi, knowledgeItemsKey, knowledgeScopeLabels, type KnowledgeEntry, type KnowledgeScope } from '../lib/shared-knowledge';
 import { formatDisplayTimestamp } from '../lib/display-clock';
 import { hasPermission, usePermissions } from '../lib/permissions';
 
@@ -57,10 +57,11 @@ export function ProjectSkillsPanel({ projectId, projectName, currentUserId }: { 
   const libraryKey = ['skill-library', currentUserId];
   const marketKey = ['skill-marketplace', currentUserId];
   const library = useQuery({ queryKey: libraryKey, queryFn: api.skills.library });
-  const projectSkills = useQuery({ queryKey: knowledgeItemsKey('project', projectId, 'skill'),
-    queryFn: ({ signal }) => knowledgeApi.list('project', projectId, 'skill', '', false, signal), retry: false });
-  const sharedPlatformSkills = useQuery({ queryKey: knowledgeItemsKey('platform', projectId, 'skill'),
-    queryFn: ({ signal }) => knowledgeApi.list('platform', projectId, 'skill', '', false, signal), retry: false });
+  const knowledgeScopes = ['project', 'platform', 'private-project', 'private-platform'] as const;
+  const knowledgeQueries = useQueries({ queries: knowledgeScopes.map(scope => ({
+    queryKey: knowledgeItemsKey(scope, projectId, 'skill', '', false, currentUserId),
+    queryFn: ({ signal }: { signal: AbortSignal }) => knowledgeApi.list(scope, projectId, 'skill', '', false, signal), retry: false,
+  })) });
   const groupsQuery = useQuery({ queryKey: ['skills', projectId], queryFn: () => api.skills.list(projectId) });
   const groups = groupsQuery.data?.groups ?? [];
   const createLocations = groups.filter(group => !group.readOnly);
@@ -116,15 +117,17 @@ export function ProjectSkillsPanel({ projectId, projectName, currentUserId }: { 
     onError: (e: Error) => { setError(`下载失败：${e.message}`); refreshLibrary(); },
   });
 
-  const sharedGroups = [{ scope: 'project', label: '项目共享 Skills', data: projectSkills.data },
-    { scope: 'platform', label: '平台共享 Skills', data: sharedPlatformSkills.data }] as const;
+  const sharedGroups = knowledgeScopes.map((scope, index) => ({ scope,
+    label: scope === 'project' ? '项目共享 Skills' : scope === 'platform' ? '平台共享 Skills' : knowledgeScopeLabels[scope],
+    data: knowledgeQueries[index].data,
+  }));
   const rows: SkillRow[] = [
     ...sharedGroups.flatMap(({ scope, label, data }) => (data?.items ?? []).filter(skill => !skill.archived).map((skill): SkillRow => ({
       id: `${scope}:${skill.id}`, type: label, name: skill.title, description: skill.description, updatedAt: skill.published_at,
       readCount: skill.agent_read_count ?? 0,
       target: { kind: 'shared', scope, item: skill }, canDelete: !!data?.can_write,
     }))),
-    ...(library.data?.skills ?? []).map((skill): SkillRow => ({
+    ...(library.data?.skills ?? []).filter(skill => skill.source === 'builtin' || skill.source === 'personal').map((skill): SkillRow => ({
       id: `${skill.source}:${skill.id}`, type: skill.source === 'builtin' ? '平台内置' : '我的 Skills',
       name: skill.name, description: skill.description, updatedAt: skill.updated_at,
       readCount: skill.agent_read_count ?? 0,
@@ -138,10 +141,10 @@ export function ProjectSkillsPanel({ projectId, projectName, currentUserId }: { 
     }))),
   ];
   const model = useTableModel(rows, columns, { key: 'updated', direction: 'desc' });
-  const isLoading = groupsQuery.isLoading || library.isLoading || projectSkills.isLoading || sharedPlatformSkills.isLoading;
-  const loadError = groupsQuery.error ?? library.error ?? projectSkills.error ?? sharedPlatformSkills.error;
+  const isLoading = groupsQuery.isLoading || library.isLoading || knowledgeQueries.some(query => query.isLoading);
+  const loadError = groupsQuery.error ?? library.error ?? knowledgeQueries.find(query => query.error)?.error;
 
-  if (view === 'knowledge') return <ProjectKnowledgePanel key={projectId} projectId={projectId} projectName={projectName} onBack={() => setView('library')} />;
+  if (view === 'knowledge') return <ProjectKnowledgePanel key={`${projectId}:${currentUserId}`} currentUserId={currentUserId} projectId={projectId} projectName={projectName} onBack={() => setView('library')} />;
   return <section className="flex h-full min-h-0 min-w-0 flex-col bg-[var(--bg-primary)]" aria-label="Skills 管理">
     <header className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-[var(--border)] px-3 py-2">
       <nav aria-label="Skills 导航" className="flex flex-1 flex-wrap items-center gap-1">
@@ -157,7 +160,7 @@ export function ProjectSkillsPanel({ projectId, projectName, currentUserId }: { 
       </nav>
       {view === 'library' && <>
         <button type="button" aria-label="刷新技能列表" title="刷新技能列表" className={toolbarButton} onClick={refreshRows}>
-          <RefreshCw size={14} aria-hidden="true" className={groupsQuery.isFetching || library.isFetching || projectSkills.isFetching || sharedPlatformSkills.isFetching ? 'animate-spin' : ''} />
+          <RefreshCw size={14} aria-hidden="true" className={groupsQuery.isFetching || library.isFetching || knowledgeQueries.some(query => query.isFetching) ? 'animate-spin' : ''} />
         </button>
         {createLocations.length > 0 && <button type="button" className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md bg-[var(--accent)] px-2.5 text-xs font-medium text-white"
           onClick={() => setCreating(true)}><Plus size={14} aria-hidden="true" />新建项目 Skill</button>}

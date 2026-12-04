@@ -1,7 +1,7 @@
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Plus, RefreshCw, Search, X } from 'lucide-react';
-import { knowledgeApi, knowledgeItemsKey, type KnowledgeChange, type KnowledgeEntry, type KnowledgeKind, type KnowledgeScope } from '../lib/shared-knowledge';
+import { knowledgeApi, knowledgeItemsKey, knowledgeScopeLabels, type KnowledgeChange, type KnowledgeEntry, type KnowledgeKind, type KnowledgeScope } from '../lib/shared-knowledge';
 import { conversationClientId } from '../lib/conversation-timeline';
 import { SkillPackagePreview } from './CollaborationSkillPanel';
 import { KnowledgeArchiveDialog } from './KnowledgeArchiveDialog';
@@ -26,11 +26,13 @@ function makeDraft(kind: KnowledgeKind, entry?: KnowledgeEntry, content?: string
     content: content ?? '', reason: '', requestId };
 }
 
-export function ProjectKnowledgePanel({ projectId, projectName, onBack }: {
-  projectId: string; projectName?: string; onBack: () => void;
+export function ProjectKnowledgePanel({ projectId, projectName, currentUserId, onBack }: {
+  projectId: string; projectName?: string; currentUserId?: string; onBack: () => void;
 }) {
   const client = useQueryClient();
-  const [scope, setScope] = useState<KnowledgeScope>('project');
+  const [range, setRange] = useState<'project' | 'platform'>('project');
+  const [privateOnly, setPrivateOnly] = useState(false);
+  const scope: KnowledgeScope = privateOnly ? `private-${range}` : range;
   const [kind, setKind] = useState<KnowledgeKind>('memory');
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
@@ -41,8 +43,8 @@ export function ProjectKnowledgePanel({ projectId, projectName, onBack }: {
   const [notice, setNotice] = useState('');
   const [archive, setArchive] = useState<KnowledgeEntry>();
   const prefix = ['shared-knowledge'] as const;
-  const key = [...prefix, projectId, scope];
-  const items = useQuery({ queryKey: knowledgeItemsKey(scope, projectId, kind, query, true),
+  const key = [...prefix, projectId, scope, currentUserId];
+  const items = useQuery({ queryKey: knowledgeItemsKey(scope, projectId, kind, query, true, currentUserId),
     queryFn: ({ signal }) => knowledgeApi.list(scope, projectId, kind, query, true, signal) });
   const canWrite = items.data?.can_write ?? false;
   const canRecover = items.data?.can_recover_drafts ?? false;
@@ -89,7 +91,7 @@ export function ProjectKnowledgePanel({ projectId, projectName, onBack }: {
   const tableError = items.error ?? legacyDrafts.error;
   const detailError = detail.error ?? legacy.error ?? submit.error ?? saveLegacy.error;
   const detailTitle = editor ? draftTitle(editor) : entry?.title ?? legacy.data?.draft.title ?? '知识详情';
-  const projectLabel = scope === 'platform' ? '全平台' : projectName ?? '当前项目';
+  const projectLabel = range === 'platform' ? '全平台' : projectName ?? '当前项目';
   const columns: TableColumn<KnowledgeEntry>[] = [
     { key: 'project', title: '所属项目', value: () => projectLabel },
     { key: 'title', title: '标题', value: item => item.title, filterMode: 'text' },
@@ -156,7 +158,7 @@ export function ProjectKnowledgePanel({ projectId, projectName, onBack }: {
           <ArrowLeft size={14} aria-hidden="true" />返回 Skills
         </button>
         <h2 className="flex-1 whitespace-nowrap text-sm font-semibold">共享知识</h2>
-        {canWrite && <button type="button" className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-md bg-[var(--accent)] px-2.5 text-xs font-medium text-white" onClick={() => start(makeDraft(kind))}>
+        {canWrite && <button type="button" className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-md bg-[var(--accent)] px-2.5 text-xs font-medium text-white" title={knowledgeScopeLabels[scope]} onClick={() => start(makeDraft(kind))}>
           <Plus size={14} aria-hidden="true" />{kind === 'memory' ? '新建记忆' : '新建 Skill'}
         </button>}
       </div>
@@ -166,9 +168,12 @@ export function ProjectKnowledgePanel({ projectId, projectName, onBack }: {
             <button key={value} type="button" aria-pressed={kind === value} onClick={() => { if (kind !== value) { resetSelection(); model.reset(); setKind(value); } }}
               className="rounded px-2.5 py-1 text-xs whitespace-nowrap aria-pressed:bg-[var(--bg-primary)] aria-pressed:font-semibold aria-pressed:shadow-sm">{label}</button>)}
         </div>
-        <select aria-label="知识作用域" className={buttonClass + ' h-8 shrink-0 bg-[var(--bg-primary)]'} value={scope} onChange={event => {
-          resetSelection(); model.reset(); setScope(event.target.value as KnowledgeScope);
+        <select aria-label="知识作用域" className={buttonClass + ' h-8 shrink-0 bg-[var(--bg-primary)]'} value={range} onChange={event => {
+          resetSelection(); model.reset(); setRange(event.target.value === 'platform' ? 'platform' : 'project');
         }}><option value="project">当前项目</option><option value="platform">全平台</option></select>
+        <select aria-label="知识可见性" className={buttonClass + ' h-8 shrink-0 bg-[var(--bg-primary)]'} value={privateOnly ? 'private' : 'shared'} onChange={event => {
+          resetSelection(); model.reset(); setPrivateOnly(event.target.value === 'private');
+        }}><option value="shared">共享</option><option value="private">仅自己</option></select>
         <form role="search" className="flex h-8 min-w-[140px] flex-1 max-w-md items-center rounded-md border border-[var(--border)] focus-within:ring-1 focus-within:ring-[var(--accent)]"
           onSubmit={event => { event.preventDefault(); resetSelection(); setQuery(search.trim()); }}>
           <input aria-label="搜索共享知识" placeholder="搜索标题或关键词" className="w-full min-w-0 bg-transparent px-2 text-xs outline-none" maxLength={160} value={search} onChange={event => setSearch(event.target.value)} />

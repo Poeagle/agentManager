@@ -1,4 +1,6 @@
-import { nativeChannelConversation } from './channel-tabs.js';
+import { knowledgeMemoryContext } from '../agents/session.js';
+import { knowledgeSkillSummaries } from '../shared-knowledge.js';
+import { nativeChannelConversation, privateKnowledgeAllowedForConversation } from './channel-tabs.js';
 import { dueChannelSessions, readOrQueueChannelReport, reconcileChannelSession, submitChannelIngress, wakeChannelSession } from './channel-session.js';
 import {agentForSession,agentDescriptors} from '../agents/index.js';
 import {quickQuery,configuredModelReply,projectListReply} from './quick-queries.js';
@@ -410,6 +412,17 @@ export class PlatformAiWorker {
           return;
         }
       }
+      let systemPrompt = PLATFORM_SYSTEM_PROMPT;
+      if (privateKnowledgeAllowedForConversation(conversation) && userHasPermission(conversation.user_id, 'agent_api', 'read')) {
+        const [memory, skills] = await Promise.all([
+          knowledgeMemoryContext(undefined, conversation.user_id),
+          knowledgeSkillSummaries(undefined, conversation.user_id, undefined, { platform: 4, project: 8 }),
+        ]);
+        const catalog = skills.map(({ scope: source, id: skill_id, title }) => ({ source, skill_id, title }));
+        systemPrompt += memory;
+        if (catalog.length) systemPrompt += '\n\n[Skill 目录，请按任务用 skill.read 获取正文]\n'
+          + JSON.stringify(catalog).replace(/</g, '\\u003c').replace(/>/g, '\\u003e');
+      }
       let usedToolRounds = messages.slice(turnStart).filter(item => item.role === 'assistant' && item.tool_calls?.length).length;
       for (let round = 0; round <= config.max_tool_rounds; round++) {
         // Resume a checkpoint containing unanswered tool calls before asking the model again.
@@ -458,7 +471,7 @@ export class PlatformAiWorker {
           partial = content.slice(0, 16000);
           if (Date.now() - lastFlush >= 100) {progress('正在生成回复…', partial); lastFlush = Date.now();}
         };
-        const ask = () => {const started=Date.now();return callModel(config, [{role: 'system', content: PLATFORM_SYSTEM_PROMPT},
+        const ask = () => {const started=Date.now();return callModel(config, [{role: 'system', content: systemPrompt},
           ...messages.map(message => visionUnavailable ? {...message, attachment_ids: undefined} : message),
           ...(visionUnavailable ? [{role: 'user' as const, content: '[平台提示] 当前模型接口拒绝图片输入。图片已保存在附件中；明确告诉用户当前不能识图，不得猜测图片内容。如用户要求开发，可把附件交给工作 Agent。'}] : [])],
           tools, this.abort.signal, {userId: conversation.user_id, onContent, toolChoice: toolsAllowed ? 'auto' : 'none',

@@ -1,3 +1,4 @@
+import { isProjectKnowledge } from '../services/shared-knowledge.js';
 import type { FastifyInstance } from 'fastify';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
@@ -14,7 +15,7 @@ import { archiveOffset, archiveSearchConflict, archiveSearchFields, collaboratio
 // Action descriptions expose conditional fields; dispatch reuses route schemas.
 const metadata = {
   query: searchTextOrEmpty.optional().describe('Keyword for search. Omit or use an empty string to list recent items.'),
-  scope: knowledgeScope.optional().describe('Search defaults to both scopes. Read and write default to the current project. Platform writes require settings write access.'),
+  scope: knowledgeScope.optional().describe('project and platform are shared. private-project and private-platform are only for the signed-in user. Search defaults to all applicable scopes. Shared platform writes require settings write access.'),
   project_id: tabId.optional().describe('Select an accessible project for search or read. Use the ID from projects.'),
   limit: knowledgePageSize.optional().describe('Search results to return. Defaults to 5.'),
   item_id: knowledgeChangeFields.item_id.optional().describe('Entry ID from search for read, update, delete or restore. Choose a new ID for add or create.'),
@@ -155,7 +156,7 @@ function knowledgeAction(call: TabApi, kind: 'memory' | 'skill', input: z.infer<
   const { action, item_id, project_id, request_id, base_revision, revision, reason, message_id, title, description, content, keywords } = input;
   const root = `${agentDocsApiPath}/knowledge`;
   const selectedScope = input.scope ?? 'project';
-  if (project_id && (selectedScope !== 'project' || (action !== 'search' && action !== 'read'))) {
+  if (project_id && (!isProjectKnowledge(selectedScope) || (action !== 'search' && action !== 'read'))) {
     return invalid('project_id 只用于读取或搜索项目共享知识', ['project_id', 'scope']);
   }
   if (action === 'search') return call('GET', root, { kind, scope: input.scope, project_id, q: input.query, limit: input.limit });
@@ -283,7 +284,7 @@ function agentCapabilityRegistry(call: TabApi) {
     annotations: { openWorldHint: false },
   }, input => agentsAction(call, input));
   register('memory', {
-    description: 'Find, read or update durable knowledge. Search using a startup title or task words and its scope, then read the selected item_id. Before adding, search for a matching item and update it in place. Use project_id for another accessible project.',
+    description: 'Find, read or update user-private or shared memory. Search using a startup title or task words and its scope, then read the selected item_id. Before adding, search for a matching item and update it in place. Use project_id for another accessible project.',
     inputSchema: memory,
     annotations: { openWorldHint: false },
   }, input => knowledgeAction(call, 'memory', input));

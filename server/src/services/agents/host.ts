@@ -1,7 +1,9 @@
+import { isPrivateKnowledge, isProjectKnowledge } from '../shared-knowledge.js';
 import {agentForSession} from './index.js';
 import {saveManagedKnowledgeContext,sessionAgentContext,sessionAgentHost,sessionPlatformTools} from './session.js';
 import {getDb} from '../../db/index.js';
 import {broadcastEphemeral,subscribe} from '../event-store.js';
+import {privateKnowledgeAllowedForTab} from '../platform-ai/channel-tabs.js';
 import {agentDocsAllowed} from '../agent-docs.js';
 import {canUseSessionEnvironment} from './environment-access.js';
 import type {AgentSession,AgentConnection} from './types.js';
@@ -14,20 +16,21 @@ function subscribeKnowledgeUpdates(session: AgentSession & { id: string }, nativ
   const adapter = agentForSession(session);
   const refresh = adapter.launch.refreshPlatformKnowledge;
   if (!refresh) return () => {};
-  let stopped = false, refreshing = false, pending: string | undefined;
+  let stopped = false, refreshing = false, pending: { text: string; owner?: string } | undefined;
   function current() {
     const row = getDb().prepare('SELECT * FROM sessions WHERE id = ?').get(session.id) as AgentSession | undefined;
     if (row && (row.native_session_id ?? adapter.identity.read(row)) === nativeId && row.project_id === session.project_id
       && (row.agent_environment_id ?? null) === (session.agent_environment_id ?? null) && row.created_by_user_id === session.created_by_user_id
       && agentForSession(row) === adapter && agentDocsAllowed(row) && canUseSessionEnvironment(row, row.created_by_user_id!)) return row;
   }
-  async function deliver(update: string) {
+  async function deliver(update: { text: string; owner?: string }) {
     const row = current();
     if (!row) return;
+    if (update.owner && !privateKnowledgeAllowedForTab(row)) return;
     const platform = await sessionPlatformTools(row);
     if (stopped || !current() || !platform.platformToolInstructions) return;
     const context = sessionAgentContext(row, platform);
-    await refresh!(context, update);
+    await refresh!(context, update.text);
     if (!stopped && current()) saveManagedKnowledgeContext(context, nativeId);
   }
   async function flush() {
@@ -42,10 +45,14 @@ function subscribeKnowledgeUpdates(session: AgentSession & { id: string }, nativ
   }
   const unsubscribe = subscribe(event => {
     if (event.type !== 'knowledge.published' || !event.data) return;
-    const changed = JSON.parse(event.data) as { scope: string; project_id?: string };
-    if (changed.scope !== 'platform' && changed.project_id !== session.project_id) return;
+    const changed = JSON.parse(event.data) as { scope: string; project_id?: string; user_id?: string };
+    if (isProjectKnowledge(changed.scope) && changed.project_id !== session.project_id) return;
+    if (isPrivateKnowledge(changed.scope) && (!changed.user_id || changed.user_id !== session.created_by_user_id)) return;
     const facts = event.data.replace(/</g, '\\u003c').replace(/>/g, '\\u003e');
-    pending = `Shared knowledge has changed. Refresh any previously read entries before relying on them. Published change metadata: ${facts}`;
+    const text = changed.user_id
+      ? 'Refresh your current knowledge catalog before relying on previously read entries.'
+      : `Shared knowledge has changed. Refresh any previously read entries before relying on them. Published change metadata: ${facts}`;
+    pending = { text, owner: changed.user_id };
     if (!refreshing) void flush();
   });
   return () => { stopped = true; unsubscribe(); };

@@ -1,3 +1,5 @@
+import { privateKnowledgeAllowedForConversation } from './channel-tabs.js';
+import type { Conversation } from './store.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { FastifyRequest } from 'fastify';
 import { findUserById } from '../../auth.js';
@@ -9,6 +11,7 @@ export interface PlatformConversationScope {
   messageId: string;
   userId: string;
   contextTabId?: string;
+  privateKnowledgeAllowed?: boolean;
 }
 
 interface Invocation extends PlatformConversationScope {
@@ -27,7 +30,7 @@ export function takePlatformCapabilityScope(request: FastifyRequest): PlatformCo
   const user = findUserById(scope.userId);
   if (!user || user.disabled || !userHasPermission(scope.userId, 'agent_api', 'read')) return;
   const valid = getDb().prepare(`
-    SELECT 1 FROM platform_ai_conversations c
+    SELECT c.* FROM platform_ai_conversations c
     JOIN platform_ai_messages m ON m.conversation_id=c.id AND m.role='user'
     WHERE c.id=? AND c.user_id=? AND m.id=?
       AND (c.channel_id IS NULL OR EXISTS (
@@ -36,6 +39,6 @@ export function takePlatformCapabilityScope(request: FastifyRequest): PlatformCo
         WHERE ch.id=c.channel_id AND ch.enabled=1 AND b.user_id=c.user_id
           AND b.external_user_id=c.external_user_id
       ))
-  `).get(scope.conversationId, scope.userId, scope.messageId);
-  return valid ? scope : undefined;
+  `).get(scope.conversationId, scope.userId, scope.messageId) as Conversation | undefined;
+  return valid ? { ...scope, privateKnowledgeAllowed: privateKnowledgeAllowedForConversation(valid) } : undefined;
 }

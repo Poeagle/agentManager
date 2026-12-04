@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from 'react';
+import { useId, useRef, useState, type ReactNode } from 'react';
 import { ChevronDown, Loader2, FolderOpen } from 'lucide-react';
 import './ProjectOpenDialog.css';
 import type { Project } from '../lib/api';
@@ -15,16 +15,18 @@ export function ProjectOpenDialog({ project, onClose, onOpen, busy = false, erro
   isChoiceReady?: (mode: ProjectOpenMode, cli?: string) => boolean;
 }) {
   const modeId = useId();
+  const modeControl = useRef<HTMLSelectElement>(null);
   const options = projectOpenModes(project, harnessUrl);
   const [selected, setSelected] = useState<string>(options[0]?.id ?? '');
   const choice = options.find((option) => option.id === selected) ?? options[0];
-  return <Dialog title={`${title} · ${project.name}`} onClose={onClose} busy={busy}>
+  return <Dialog title={`${title} · ${project.name}`} onClose={onClose} busy={busy} initialFocus={modeControl}>
     <form className="project-open-form" onSubmit={(event) => { event.preventDefault(); if (choice && !busy && (isChoiceReady?.(choice.mode,choice.cli)??true)) onOpen(choice.mode, choice.cli); }}>
       <p className="project-open-path" title={project.path}><FolderOpen size={14} aria-hidden="true"/><span>{project.path}</span></p>
       <div className="project-open-mode">
         <label htmlFor={modeId}>选择打开方式</label>
         <div className="project-open-select-wrap">
           <select
+            ref={modeControl}
             id={modeId}
             value={choice?.id ?? ''}
             disabled={busy || !choice}

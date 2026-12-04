@@ -1,3 +1,5 @@
+import { privateKnowledgeAllowedForTab } from '../services/platform-ai/channel-tabs.js';
+import { isProjectKnowledge, resolveKnowledgeScope, type KnowledgeScopeName } from '../services/shared-knowledge.js';
 import { takePlatformCapabilityScope } from '../services/platform-ai/capability-scope.js';
 import { agentDocsAllowed } from '../services/agent-docs.js';
 import { FastifyPluginAsync, type FastifyReply } from 'fastify';
@@ -530,13 +532,13 @@ async function listSkillsIn(loc: SkillLocation) {
 
 
 function skillUsageScope(source: string, userId: string, projectId?: string | null): KnowledgeUsageScope | undefined {
-  if (source === 'project' && projectId) return { scope: source, projectId };
   if (source === 'personal') return { scope: source, userId };
-  if (source === 'platform' || source === 'builtin') return { scope: source };
+  if (source === 'builtin') return { scope: source };
+  return resolveKnowledgeScope(source as KnowledgeScopeName, projectId, userId);
 }
 
-async function skillCatalogWithReadCounts(userId: string, projectId?: string | null) {
-  const skills = await listPlatformSkills(userId, projectId);
+async function skillCatalogWithReadCounts(userId: string, projectId?: string | null, privateContext?: { allowed?: boolean; tabId?: string }) {
+  const skills = await listPlatformSkills(userId, projectId, undefined, privateContext);
   const countBySource = new Map(platformSkillSources.map(source => {
     const scope = skillUsageScope(source, userId, projectId);
     const ids = skills.filter(skill => skill.source === source).map(skill => skill.id);
@@ -549,7 +551,7 @@ async function skillCatalogWithReadCounts(userId: string, projectId?: string | n
 
 async function sendPlatformSkill(reply: FastifyReply, userId: string,
   params: { source: string; id: string }, query: { file?: string; download?: string },
-  options: { projectId?: string | null; includeFilePath?: boolean; agentRead?: boolean }) {
+  options: { projectId?: string | null; includeFilePath?: boolean; agentRead?: boolean; privateAllowed?: boolean; tabId?: string }) {
   reply.header('Cache-Control', 'private, no-store');
   if (query.file !== undefined && typeof query.file !== 'string') return reply.code(400).send({ error: '无效的 Skill 文件' });
   const result = await readPlatformSkill(userId, params.source, params.id, { ...options, file: query.file, download: query.download === '1' });
@@ -577,12 +579,12 @@ function skillContext(req: import('fastify').FastifyRequest) {
   const channel = takePlatformCapabilityScope(req);
   if (!channel) {
     const tab = authenticatedPlatformTab(req.headers.authorization, getSession);
-    return tab ? { userId: tab.created_by_user_id!, projectId: tab.project_id } : undefined;
+    return tab ? { userId: tab.created_by_user_id!, projectId: tab.project_id, tabId: tab.id, privateAllowed: privateKnowledgeAllowedForTab(tab) } : undefined;
   }
-  if (!channel.contextTabId) return { userId: channel.userId };
+  if (!channel.contextTabId) return { userId: channel.userId, tabId: undefined, privateAllowed: channel.privateKnowledgeAllowed };
   const tab = getSession(channel.contextTabId);
   if (tab?.created_by_user_id === channel.userId && agentDocsAllowed(tab))
-    return { userId: channel.userId, projectId: tab.project_id };
+    return { userId: channel.userId, projectId: tab.project_id, tabId: tab.id, privateAllowed: channel.privateKnowledgeAllowed };
 }
 
 export const skillsRoutes: FastifyPluginAsync = async (app) => {
@@ -595,7 +597,7 @@ export const skillsRoutes: FastifyPluginAsync = async (app) => {
     const context = skillContext(req);
     if (!context) return reply.code(401).send({ error: 'Skill 会话身份无效' });
     reply.header('Cache-Control', 'private, no-store');
-    return { skills: await skillCatalogWithReadCounts(context.userId, context.projectId) };
+    return { skills: await skillCatalogWithReadCounts(context.userId, context.projectId, { allowed: context.privateAllowed, tabId: context.tabId }) };
   });
 
   app.get<{ Params: { source: string; id: string }; Querystring: { file?: string; download?: string; project_id?: string } }>(
@@ -605,12 +607,13 @@ export const skillsRoutes: FastifyPluginAsync = async (app) => {
       const userId = context.userId;
       const { project_id } = req.query;
       if (project_id !== undefined) {
-        if (req.params.source !== 'project' || !tabId.safeParse(project_id).success) {
+        if (!isProjectKnowledge(req.params.source) || !tabId.safeParse(project_id).success) {
           return reply.code(400).send({ error: 'project_id 只用于读取项目 Skill' });
         }
         if (!userProjectIds(userId).has(project_id)) return reply.code(404).send({ error: '找不到项目' });
       }
-      return sendPlatformSkill(reply, userId, req.params, req.query, { projectId: project_id ?? context.projectId, agentRead: req.method === 'GET' });
+      return sendPlatformSkill(reply, userId, req.params, req.query, { projectId: project_id ?? context.projectId, agentRead: req.method === 'GET',
+        privateAllowed: context.privateAllowed, tabId: context.tabId });
     },
   );
 

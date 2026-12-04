@@ -1,14 +1,26 @@
-# 项目与平台共享知识
+# 个人与共享知识
 
-项目级记忆、Skill 供同一项目的标签页复用。平台级知识对所有项目可用。项目工作约定可细化平台默认做法，实际权限由服务端校验。新会话会收到已发布记忆的标题。遇到相关任务时，先在对应作用域按标题搜索，再用结果的 ID 读取正文。Skill 入口文件同样按任务读取。
+记忆和 Skill 使用相同的作用域。个人作用域的所有者由服务端按当前登录的 AgentManager 用户识别。
+
+| 作用域 | 生效范围 | 可见性 |
+| --- | --- | --- |
+| `project` | 当前项目 | 项目内有权限的用户 |
+| `platform` | 所有项目 | 平台有权限的用户 |
+| `private-project` | 当前项目 | 仅自己 |
+| `private-platform` | 所有项目 | 仅自己 |
+
+启动上下文按权限提供记忆标题与 Skill 目录，正文按需读取。用于个人偏好和交付位置的信息可用 `private-platform`。使用过个人知识的标签页由所有者阅读。创建用于共享的标签页时，可关闭「使用个人记忆与 Skill」。
+
 
 ## 快速查找
 
-受管会话已加载 MCP 时，使用 [`memory` 和 `skill`](mcp.md)。搜索时省略范围会先返回本项目，再返回平台条目。未加载 MCP 时可以使用以下 Python 命令。
+受管会话已加载 MCP 时，使用 [`memory` 和 `skill`](mcp.md)。搜索时省略范围会先返回本项目条目，再返回平台条目，每个范围内个人条目优先。未加载 MCP 时可以使用以下 Python 命令。
 
 盘点本项目记忆时省略关键字。查具体主题时使用动作和对象作为关键字。已知条目 ID 时可直接读取。列表返回作用域、类型、ID、用途、当前 `revision` 和 `agent_read_count`。平台上的 Agent 正文读取会增加次数。清理时将读取次数作为重要依据，并核对条目是否仍然适用或已被其他知识覆盖。
 
 ```sh
+python3 scripts/platform_api.py find-knowledge --scope private-platform --kind memory
+python3 scripts/platform_api.py read-knowledge private-platform memory "$item_id"
 python3 scripts/platform_api.py find-knowledge --scope project --kind memory
 python3 scripts/platform_api.py find-knowledge "表格窄屏约定" --scope project --kind memory
 python3 scripts/platform_api.py read-knowledge project memory "$item_id"
@@ -48,4 +60,4 @@ JSON
 
 保存成功后，授权标签页下次查询即读取当前正文。如果返回 409，先获取当前条目再决定如何更新。`read-knowledge --history` 为兼容入口，只提供当前元数据，可读取已归档条目的变更编号。旧正文随更新覆盖，旧卡片保留保存原因。
 
-日常任务优先写项目级。确认经验适用于所有项目，并有平台设置写权限时，可使用 `write-knowledge --scope platform`，或从「Skills → 共享知识」推广现有项目条目。对话历史加载后，标签页在相应轮次显示保存动作和条目名。空会话的记录可从共享知识查看。当前卡片和详情展示固定正文路径。Skill 目录可浏览 `SKILL.md` 及同目录中的参考文件和脚本。旧版待审核内容可从「旧版草稿」读取和保存。
+按用途和受众选择作用域。个人范围使用 `write-knowledge --scope private-platform` 或 `--scope private-project`，权限以当前用户的 Agent API 写权限为准。确认经验适用于所有项目，并有平台设置写权限时，可使用 `write-knowledge --scope platform`，或从「Skills → 共享知识」推广现有项目条目。对话历史加载后，标签页在相应轮次显示保存动作和条目名。空会话的记录可从共享知识查看。当前卡片和详情展示固定正文路径。Skill 目录可浏览 `SKILL.md` 及同目录中的参考文件和脚本。旧版待审核内容可从「旧版草稿」读取和保存。

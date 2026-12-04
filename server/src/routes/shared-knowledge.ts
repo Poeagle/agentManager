@@ -3,7 +3,8 @@ import { z } from 'zod';
 import { isAdmin, userOwnsProject, userProjectIds } from '../auth.js';
 import { getDb } from '../db/index.js';
 import { getKnowledge, getLegacyKnowledgeDraft, KnowledgeError, listKnowledge, listLegacyKnowledgeDrafts,
-  listTabKnowledgeChanges, withTabKnowledgeChange, readTabKnowledgeChange, saveLegacyKnowledgeDraft, searchTabKnowledge, writeKnowledge, type KnowledgeChange, type KnowledgeScope } from '../services/shared-knowledge.js';
+  listTabKnowledgeChanges, withTabKnowledgeChange, readTabKnowledgeChange, saveLegacyKnowledgeDraft, searchTabKnowledge, writeKnowledge,
+  claimPrivateKnowledgeTab, isPrivateKnowledge, isProjectKnowledge, resolveKnowledgeScope, type KnowledgeChange, type KnowledgeScopeName } from '../services/shared-knowledge.js';
 import { userHasPermission } from '../services/rbac.js';
 import { readTabConversationMemory } from '../services/tab-conversation-memory.js';
 import { broadcastEphemeral } from '../services/event-store.js';
@@ -61,16 +62,18 @@ function parse<T>(schema: z.ZodType<T>, input: unknown): T {
 function browserAccess(userId: string, query: z.output<typeof projectQuery>) {
   if (!userHasPermission(userId, 'agent_api', 'read')) throw new KnowledgeError(403, '缺少共享知识读取权限');
   const platformWrite = userHasPermission(userId, 'settings', 'write');
-  if (query.scope === 'platform') {
-    return { scope: { scope: 'platform' } as KnowledgeScope, canWrite: platformWrite, canRecover: platformWrite, canPromote: false };
+  const personal = isPrivateKnowledge(query.scope);
+  const canWrite = userHasPermission(userId, 'agent_api', 'write');
+  const scope = resolveKnowledgeScope(query.scope, query.project_id, userId);
+  if (!isProjectKnowledge(query.scope)) {
+    return { scope: scope!, canWrite: personal ? canWrite : platformWrite, canRecover: !personal && platformWrite, canPromote: false };
   }
-  if (!query.project_id) throw new KnowledgeError(400, '请指定项目');
+  if (!query.project_id || !scope) throw new KnowledgeError(400, '请指定项目');
   const project = getDb().prepare('SELECT owner_id FROM projects WHERE id=?').get(query.project_id) as { owner_id: string | null } | undefined;
   if (!project || !userOwnsProject(userId, query.project_id)) throw new KnowledgeError(404, '项目不可访问');
-  const canWrite = userHasPermission(userId, 'agent_api', 'write');
   const managesProject = project.owner_id === userId || isAdmin(userId);
-  return { scope: { scope: 'project', projectId: query.project_id } as KnowledgeScope, canWrite,
-    canRecover: canWrite && managesProject, canPromote: canWrite && managesProject && platformWrite };
+  return { scope, canWrite,
+    canRecover: !personal && canWrite && managesProject, canPromote: !personal && canWrite && managesProject && platformWrite };
 }
 
 export const sharedKnowledgeRoutes: FastifyPluginAsync = async app => {
@@ -79,19 +82,19 @@ export const sharedKnowledgeRoutes: FastifyPluginAsync = async app => {
     if (!session?.project_id || session.created_by_user_id !== req.user!.id || !agentDocsTabAccessible(session)) {
       throw new KnowledgeError(404, '标签页不可访问');
     }
-    return { id: session.id, projectId: session.project_id, conversationStartedAt: session.created_at };
+    return { id: session.id, projectId: session.project_id, conversationStartedAt: session.created_at, userId: req.user!.id };
   }
 
   app.get('/knowledge/tabs/:tabId/changes', (req, reply) => respond(reply, async () => {
     const { tabId } = parse(z.object({ tabId: safeId }), req.params);
     const tab = sourceTab(req, tabId);
-    return { changes: await listTabKnowledgeChanges(tab.id, tab.projectId, tab.conversationStartedAt) };
+    return { changes: await listTabKnowledgeChanges(tab.id, tab.projectId, tab.conversationStartedAt, tab.userId) };
   }));
 
   app.get('/knowledge/tabs/:tabId/changes/:scope/:kind/:id/:revision', (req, reply) => respond(reply, async () => {
     const { tabId, scope, kind, id, revision } = parse(changeParams, req.params);
     const tab = sourceTab(req, tabId);
-    const target: KnowledgeScope = scope === 'project' ? { scope, projectId: tab.projectId } : { scope };
+    const target = resolveKnowledgeScope(scope, tab.projectId, tab.userId)!;
     const data = revision && await readTabKnowledgeChange(target, tab.id, kind, id, revision);
     if (!data) throw new KnowledgeError(404, '找不到该标签页的变更记录');
     return data;
@@ -101,7 +104,7 @@ export const sharedKnowledgeRoutes: FastifyPluginAsync = async app => {
     const { tabId, scope, id, revision } = parse(changeParams.omit({ kind: true }), req.params);
     const query = parse(z.strictObject(fileQuery), req.query);
     const tab = sourceTab(req, tabId);
-    const target: KnowledgeScope = scope === 'project' ? { scope, projectId: tab.projectId } : { scope };
+    const target = resolveKnowledgeScope(scope, tab.projectId, tab.userId)!;
     const result = revision === undefined ? undefined : await withTabKnowledgeChange(target, tab.id, 'skill', id, revision, ({ version, bodyPath, isCurrent }) => {
       if (!isCurrent) throw new KnowledgeError(404, '此 Skill 的正文已被后续保存覆盖');
       return readSharedSkillPackage(bodyPath, version.title, { file: query.file, download: query.download === '1', includeFilePath: true });
@@ -179,14 +182,14 @@ export const sharedKnowledgeRoutes: FastifyPluginAsync = async app => {
   }));
 };
 
-type SourceScope = { userId: string; projectId?: string | null; source?: Pick<Session, 'id' | 'created_at'> };
+type SourceScope = { userId: string; privateKnowledgeAllowed?: boolean; projectId?: string | null; source?: Pick<Session, 'id' | 'created_at'> };
 
-function knowledgeReadProject(scope: SourceScope, projectId?: string, selection?: 'project' | 'platform') {
+function knowledgeReadProject(scope: SourceScope, projectId?: string, selection?: KnowledgeScopeName) {
   if (!projectId) {
-    if (!scope.projectId && selection === 'project') throw new KnowledgeError(422, '项目共享知识需要 project_id 或 context_tab_id');
+    if (!scope.projectId && selection && isProjectKnowledge(selection)) throw new KnowledgeError(422, '项目共享知识需要 project_id 或 context_tab_id');
     return scope.projectId ?? undefined;
   }
-  if (selection === 'platform') throw new KnowledgeError(400, '平台共享知识无需指定项目');
+  if (selection && !isProjectKnowledge(selection)) throw new KnowledgeError(400, '平台共享知识无需指定项目');
   if (!userProjectIds(scope.userId).has(projectId)) throw new KnowledgeError(404, '找不到项目');
   return projectId;
 }
@@ -194,8 +197,10 @@ function knowledgeReadProject(scope: SourceScope, projectId?: string, selection?
 export function registerAgentKnowledgeRoutes(app: FastifyInstance, scopeFor: (req: FastifyRequest) => SourceScope) {
   app.get('/knowledge', (req, reply) => respond(reply, async () => {
     const query = parse(abilityQuery, req.query);
-    const projectId = knowledgeReadProject(scopeFor(req), query.project_id, query.scope);
-    return searchTabKnowledge(projectId, { ...query, scope: query.project_id ? 'project' : query.scope });
+    const actor = scopeFor(req);
+    const projectId = knowledgeReadProject(actor, query.project_id, query.scope);
+    return searchTabKnowledge(projectId, { ...query, projectOnly: !!query.project_id },
+      actor.privateKnowledgeAllowed === false ? undefined : actor.userId, actor.source?.id);
   }));
 
   app.get('/knowledge/:scope/:kind/:id', (req, reply) => respond(reply, async () => {
@@ -208,9 +213,11 @@ export function registerAgentKnowledgeRoutes(app: FastifyInstance, scopeFor: (re
       !userHasPermission(source.userId, params.scope === 'platform' ? 'settings' : 'agent_api', 'write'))) {
       throw new KnowledgeError(403, '缺少按变更编号读取的权限');
     }
-    const scope: KnowledgeScope = params.scope === 'project' ? { scope: 'project', projectId: projectId! } : { scope: 'platform' };
-    const result = await getKnowledge(scope, params.kind, params.id, { history, revision: query.revision });
-    if (!result) throw new KnowledgeError(404, '找不到当前的共享知识条目');
+    const scope = resolveKnowledgeScope(params.scope, projectId, source.privateKnowledgeAllowed === false ? undefined : source.userId);
+    const result = scope && await getKnowledge(scope, params.kind, params.id, { history, revision: query.revision });
+    if (!scope || !result || ('userId' in scope && source.source && !claimPrivateKnowledgeTab(source.source.id, scope.userId))) {
+      throw new KnowledgeError(404, '找不到当前的知识条目');
+    }
     const item = req.method === 'GET' && result.content !== null
       ? { ...result.item, agent_read_count: recordKnowledgeRead(scope, params.kind, params.id) }
       : withKnowledgeReadCounts(scope, [result.item])[0];
@@ -219,16 +226,21 @@ export function registerAgentKnowledgeRoutes(app: FastifyInstance, scopeFor: (re
 
   app.post('/knowledge/:scope/revisions', (req, reply) => respond(reply, async () => {
     const { scope } = parse(z.object({ scope: selector.scope }), req.params);
-    const { userId, projectId, source } = scopeFor(req);
-    if (!source || !projectId) throw new KnowledgeError(422, '写入共享知识需要 context_tab_id');
+    const { userId, projectId, source, privateKnowledgeAllowed } = scopeFor(req);
+    if (scope !== 'private-platform' && (!source || !projectId)) {
+      throw new KnowledgeError(422, '写入此范围的知识需要 context_tab_id');
+    }
     if (scope === 'platform' && !userHasPermission(userId, 'settings', 'write')) throw new KnowledgeError(403, '缺少平台共享知识写权限');
     const { message_id, ...input } = parse(change, req.body);
-    if (message_id && !await readTabConversationMemory(source.id, message_id, 0)) throw new KnowledgeError(400, '找不到本标签页的归档消息');
-    const target: KnowledgeScope = scope === 'project' ? { scope, projectId } : { scope };
+    if (message_id && (!source || !await readTabConversationMemory(source.id, message_id, 0))) throw new KnowledgeError(400, '找不到本标签页的归档消息');
+    if (isPrivateKnowledge(scope) && (privateKnowledgeAllowed === false || source && !claimPrivateKnowledgeTab(source.id, userId))) {
+      throw new KnowledgeError(403, '当前会话无法使用个人知识');
+    }
+    const target = resolveKnowledgeScope(scope, projectId, userId)!;
     const item = await writeKnowledge(target, input satisfies KnowledgeChange, {
-      user_id: userId, project_id: projectId, tab_id: source.id, ...(message_id ? { message_id } : {}),
-    }, source.created_at);
-    broadcastEphemeral({ type: 'knowledge.changed', session_id: source.id, project_id: projectId, data: { user_id: userId } });
+      user_id: userId, project_id: projectId ?? undefined, tab_id: source?.id, ...(message_id ? { message_id } : {}),
+    }, source?.created_at);
+    if (source) broadcastEphemeral({ type: 'knowledge.changed', session_id: source.id, project_id: projectId ?? undefined, data: { user_id: userId } });
     return { item };
   }));
 }
