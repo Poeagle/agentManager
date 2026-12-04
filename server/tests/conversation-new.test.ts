@@ -23,10 +23,13 @@ import {CONVERSATION_HISTORY_HINT} from '../src/shared/conversation-brief.js';
 import {listTabConversationMemory} from '../src/services/tab-conversation-memory.js';
 import {writeKnowledge} from '../src/services/shared-knowledge.js';
 import {NotificationObserver} from '../src/services/notification-observer.js';
+import { subscribe } from '../src/services/event-store.js';
 import type {AgentStreamFrame} from '../src/services/agents/events.js';
 import {getDb} from '../src/db/index.js';
 import {config} from '../src/config.js';
 import {createTestDatabase} from './helpers/database.js';
+import { initAccountUsage } from '../src/services/agents/codex/account-usage.js';
+import { stopUsageJobs } from '../src/services/agents/codex/usage-collection-jobs.js';
 import {newSessionConversation,getSession,killSession,compactSessionConversation,purgeSessionRecord,reloadCodexSessionById,isSessionActive,openManagedTerminal,attachTerminal} from '../src/services/session-manager.js';
 import {prepareFreshCodexConversation,releaseCodexConversation,compactCodexConversation} from '../src/services/agents/codex/actions.js';
 import {prepareCodexReload} from '../src/services/agents/codex/version.js';
@@ -50,14 +53,31 @@ const codexRecord=(type:string,payload:object,timestamp='2026-11-26T10:00:00Z')=
 const codexMessage=(id:string,phase:'commentary'|'final_answer',text:string,timestamp?:string)=>
  codexRecord('response_item',{type:'message',id,role:'assistant',phase,content:[{type:'output_text',text}]},timestamp);
 const archivePath=()=>join(historyDir,'..','tab-memory','new-test','conversation.md');
-function startCleanupWorker(){
- const worker=createSessionRecordDeletionWorker(id=>purgeSessionRecord(id,{background:true}),error=>{throw error;});
- worker.wake();
- return worker;
+function startCleanupWorker() {
+  let complete!: (result: Awaited<ReturnType<typeof purgeSessionRecord>>) => void;
+  const result = new Promise<Awaited<ReturnType<typeof purgeSessionRecord>>>(resolve => { complete = resolve; });
+  const worker = createSessionRecordDeletionWorker(async id => {
+    const outcome = await purgeSessionRecord(id, { background: true });
+    complete(outcome);
+    return outcome;
+  }, error => { throw error; });
+  worker.wake();
+  return { close: worker.close, result };
+}
+function observeRecordDeletion(id: string) {
+  let stop = () => {};
+  const receipt = new Promise<unknown>(resolve => {
+    stop = subscribe(event => {
+      if (event.type !== 'session.record-deletion' || event.session_id !== id) return;
+      stop();
+      resolve(event.data ? JSON.parse(event.data).state : undefined);
+    });
+  });
+  return { receipt, stop };
 }
 const saved={useTmux:config.useTmux,useDtach:config.useDtach},native='019ff001-3434-7434-8434-343434343434';
-beforeEach(()=>{vi.useFakeTimers({toFake:['setTimeout','clearTimeout','setInterval','clearInterval']});vi.clearAllMocks();const db=createTestDatabase();cleanup=db.cleanup;vi.stubEnv('CODEX_HOME',db.dir);historyDir=join(db.dir,'sessions');mkdirSync(historyDir);config.useTmux=false;config.useDtach=false;vi.stubEnv('AGENTMANAGER_CODEX_STREAM_SOCKET','/fake');getDb().prepare("INSERT INTO projects(id,name,path) VALUES('new-project','New',?)").run(db.dir);getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,codex_session_id) VALUES('new-test','new-project','Do not submit old task','running','session','codex',?)").run(native);getDb().prepare("INSERT INTO conversation_attachments(session_id,client_id,input_key,input_text,attachments) VALUES('new-test','attachment','k','text','[]')").run();getDb().prepare("INSERT INTO pty_output(session_id,seq,data) VALUES('new-test',1,'old output')").run();});
-afterEach(async()=>{await killSession('new-test');vi.clearAllTimers();vi.useRealTimers();vi.unstubAllEnvs();Object.assign(config,saved);cleanup();});
+beforeEach(()=>{vi.useFakeTimers({toFake:['setTimeout','clearTimeout','setInterval','clearInterval']});vi.clearAllMocks();const db=createTestDatabase();cleanup=db.cleanup;vi.stubEnv('CODEX_HOME',db.dir);historyDir=join(db.dir,'sessions');mkdirSync(historyDir);config.useTmux=false;config.useDtach=false;vi.stubEnv('AGENTMANAGER_CODEX_STREAM_SOCKET','/fake');getDb().prepare("INSERT INTO projects(id,name,path) VALUES('new-project','New',?)").run(db.dir);getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,codex_session_id) VALUES('new-test','new-project','Do not submit old task','running','session','codex',?)").run(native);getDb().prepare("INSERT INTO conversation_attachments(session_id,client_id,input_key,input_text,attachments) VALUES('new-test','attachment','k','text','[]')").run();getDb().prepare("INSERT INTO pty_output(session_id,seq,data) VALUES('new-test',1,'old output')").run();initAccountUsage();});
+afterEach(async()=>{await stopUsageJobs();await killSession('new-test');vi.clearAllTimers();vi.useRealTimers();vi.unstubAllEnvs();Object.assign(config,saved);cleanup();});
 describe('fresh conversation in the same tab',()=>{
  it.each(['new', 'brief', 'reload', 'compact'] as const)('keeps the platform identity through %s', async operation => {
   const user = createUser({username:'tab-owner',password:'password1',role:'admin'});
@@ -220,6 +240,7 @@ describe('fresh conversation in the same tab',()=>{
   await app.register(agentDocsRoutes, { prefix: '/api' });
   const response = app.inject({ method: 'POST', url: '/api/sessions/new-test/new-conversation',
     payload: {}, headers: { cookie: `agentmanager_session=${createAuthSession(user.id)}` } });
+  let stopObserving = () => {};
   try {
     await started;
     expect(getSession('new-test')).toMatchObject({ codex_session_id: defaultFresh, status: 'running' });
@@ -234,14 +255,18 @@ describe('fresh conversation in the same tab',()=>{
     const memory = () => app.inject({ url: '/api/agent-docs/memory', headers: { authorization: 'Bearer ' + credentials } });
     expect((await memory()).json()).toMatchObject({ messages: [], archive_state: 'pending' });
 
+    const deletion = observeRecordDeletion(result.history_id);
+    stopObserving = deletion.stop;
     resume();
-    await vi.waitFor(() => expect(getSession(result.history_id)).toBeNull());
+    expect(await deletion.receipt).toBe('deleted');
+    expect(getSession(result.history_id)).toBeNull();
     expect(existsSync(rollout(native))).toBe(false);
     const archive = (await memory()).json();
     expect(archive).not.toHaveProperty('archive_state');
     expect(archive.messages.map((row: {text: string}) => row.text)).toEqual(['Previous prompt', 'Previous reply']);
     expect(getSession('new-test')).toMatchObject({ codex_session_id: defaultFresh, status: 'running' });
   } finally {
+    stopObserving();
     resume();
     await response;
     await app.close();
@@ -265,6 +290,7 @@ describe('fresh conversation in the same tab',()=>{
   await app.register(sessionRoutes, { prefix: '/api' });
   await app.register(agentDocsRoutes, { prefix: '/api' });
   const headers = {cookie: `agentmanager_session=${createAuthSession(user.id)}`};
+  let stopObserving = () => {};
   try {
     const reply = await app.inject({ method:'POST', url:'/api/sessions/new-test/new-conversation', payload:{}, headers });
     expect(reply.statusCode).toBe(200);
@@ -277,13 +303,17 @@ describe('fresh conversation in the same tab',()=>{
     expect(receipt.json()).toMatchObject({ archive_state:'failed' });
 
     reader.mockRestore();
+    const deletion = observeRecordDeletion(history_id);
+    stopObserving = deletion.stop;
     const retry = await app.inject({ method:'DELETE', url:`/api/sessions/${history_id}/record?stop=true&background=true`, headers });
     expect(retry.statusCode).toBe(202);
-    await vi.waitFor(() => expect(getSession(history_id)).toBeNull());
+    expect(await deletion.receipt).toBe('deleted');
+    expect(getSession(history_id)).toBeNull();
     expect(readFileSync(archivePath(),'utf8')).toContain('History before cleanup');
     expect(existsSync(rollout(native))).toBe(false);
     expect(getSession('new-test')?.codex_session_id).toBe(defaultFresh);
   } finally {
+    stopObserving();
     await app.close();
     reader.mockRestore();
   }
@@ -305,6 +335,7 @@ describe('fresh conversation in the same tab',()=>{
   app.addHook('onRequest',authHook);
   await app.register(sessionRoutes,{prefix:'/api'});
   await app.register(agentDocsRoutes,{prefix:'/api'});
+  let stopObserving = () => {};
   try{
    const response=await app.inject({method:'POST',url:'/api/sessions/new-test/new-conversation',payload:{},
     headers:{cookie:`agentmanager_session=${createAuthSession(user.id)}`}});
@@ -315,8 +346,11 @@ describe('fresh conversation in the same tab',()=>{
    expect(getSession(result.history_id)).toMatchObject({codex_session_id:native,status:'cancelled'});
    expect(sessionRecordDeletionState(result.history_id)).toBe('pending');
    expect(existsSync(rollout(native))).toBe(true);
+   const deletion = observeRecordDeletion(result.history_id);
+   stopObserving = deletion.stop;
    releaseUsage();
-   await vi.waitFor(()=>expect(getSession(result.history_id)).toBeNull());
+   expect(await deletion.receipt).toBe('deleted');
+   expect(getSession(result.history_id)).toBeNull();
    expect(getDb().prepare('SELECT id FROM sessions').all()).toEqual([{id:'new-test'}]);
    expect(getDb().prepare('SELECT session_id FROM conversation_attachments').all()).toEqual([]);
    expect(getDb().prepare('SELECT data FROM pty_output').all()).toEqual([]);
@@ -355,7 +389,7 @@ describe('fresh conversation in the same tab',()=>{
    expect(releaseCodexConversation).toHaveBeenCalledWith(native);
    expect(getSession('new-test')).toMatchObject({pid:null,agent:{sessionHost:'managed'}});
    expect(fork).not.toHaveBeenCalled();
-  }finally{releaseUsage();await app.close();preserve.mockRestore();}
+  }finally{stopObserving();releaseUsage();await app.close();preserve.mockRestore();}
  });
  it('purges the original Claude log after the managed replacement is ready',async()=>{
   const user=createUser({username:'claude-archive-owner',password:'password1',role:'admin'});
@@ -386,7 +420,8 @@ describe('fresh conversation in the same tab',()=>{
   expect(existsSync(archivePath())).toBe(false);
   const worker=startCleanupWorker();
   try{
-   await vi.waitFor(()=>expect(getSession(result.history_id!)).toBeNull());
+   expect(await worker.result).toEqual({ ok: true });
+   expect(getSession(result.history_id!)).toBeNull();
    expect(existsSync(oldFile)).toBe(false);
    expect(existsSync(newFile)).toBe(true);
    expect((await listTabConversationMemory('new-test',{limit:10})).messages.map(message=>[message.phase,message.text]))
@@ -476,6 +511,7 @@ describe('fresh conversation in the same tab',()=>{
   expect(result).toMatchObject({ok:true,previous_conversation_deletion:'pending'});
   const worker=startCleanupWorker();
   try{
+   expect(await worker.result).toMatchObject({ ok: false });
    await vi.waitFor(()=>expect(sessionRecordDeletionState(result.history_id!)).toBe('failed'));
    expect(purge).toHaveBeenCalledOnce();
    expect(getSession('new-test')).toMatchObject({codex_session_id:defaultFresh,status:'running'});
@@ -499,7 +535,8 @@ describe('fresh conversation in the same tab',()=>{
   expect(result).toMatchObject({ok:true,previous_conversation_deletion:'pending'});
   const worker=startCleanupWorker();
   try{
-   await vi.waitFor(()=>expect(getSession(result.history_id!)).toBeNull());
+   expect(await worker.result).toEqual({ ok: true });
+   expect(getSession(result.history_id!)).toBeNull();
    expect(getDb().prepare("SELECT value FROM user_ui_state WHERE key LIKE 'session-control:%'").all()).toEqual([]);
   }finally{await worker.close();}
  });
@@ -564,7 +601,8 @@ it('creates an empty conversation in the selected account without copying old at
   expect(getSession(result.history_id!)).toMatchObject({native_session_id:native,agent_environment_id:null});
   const worker=startCleanupWorker();
   try{
-   await vi.waitFor(()=>expect(getSession(result.history_id!)).toBeNull());
+   expect(await worker.result).toEqual({ ok: true });
+   expect(getSession(result.history_id!)).toBeNull();
    expect(getDb().prepare('SELECT id FROM sessions').all()).toEqual([{id:'new-test'}]);
    expect(getDb().prepare('SELECT session_id FROM conversation_attachments').all()).toEqual([]);
   }finally{await worker.close();}

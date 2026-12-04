@@ -195,6 +195,11 @@ it('records, retries and revises a flat Markdown file, then supports an explicit
   try {
     const client = await clients.connect('dev-two');
     const call = (action: string, args: object) => client.callTool({ name: 'feedback', arguments: { action, ...args } });
+    const feedbackTool = (await client.listTools()).tools.find(tool => tool.name === 'feedback');
+    expect(feedbackTool?.inputSchema.properties?.limit).toMatchObject({ description: expect.stringContaining('1–20') });
+    expect(await call('list', { limit: 21 })).toMatchObject({
+      isError: true, structuredContent: { status_code: 400, fields: ['limit'] },
+    });
     const input = { request_id: 'fixture-feedback', entry: feedbackEntry };
     const [first, retry] = await Promise.all([call('record', input), call('record', input)]);
     expect(first).toEqual(retry);
@@ -245,8 +250,34 @@ it('records, retries and revises a flat Markdown file, then supports an explicit
     });
     expect(JSON.parse(pythonWrite)).toEqual(amended.structuredContent);
 
+    expect(await call('delete', { record_id: record.id, base_revision: record.revision }))
+      .toMatchObject({ isError: true, structuredContent: { status_code: 409 } });
+    const current = (amended.structuredContent as { record: { revision: string } }).record.revision;
+    expect(await python('delete-feedback', record.id, '--base-revision', current)).toEqual({ deleted: true, record_id: record.id });
+    expect(await call('read', { record_id: record.id })).toMatchObject({ isError: true, structuredContent: { status_code: 404 } });
+    expect(await readdir(folder)).toEqual([record.filename.replace(/\.md$/, '_02.md')]);
+    expect(getDb().prepare('SELECT id FROM agent_feedback WHERE id=?').get(record.id)).toBeUndefined();
+    const afterDeletion = await call('record', { ...input, request_id: 'after-deletion' });
+    expect(afterDeletion.structuredContent).toMatchObject({ record: { filename: record.filename } });
+    expect((await call('list', { project_id: 'p' })).structuredContent).toMatchObject({ records: [
+      expect.objectContaining({ filename: record.filename }), expect.objectContaining({ filename: record.filename.replace(/\.md$/, '_02.md') }),
+    ] });
+    const secondRecord = (second.structuredContent as { record: { id: string; revision: string } }).record;
+    expect(await call('delete', { record_id: secondRecord.id })).toMatchObject({
+      isError: true, structuredContent: { status_code: 400, fields: ['base_revision'] },
+    });
+    // Resume the same delete after the pending marker committed and cleanup was interrupted.
+    getDb().prepare('UPDATE agent_feedback SET published=-1 WHERE id=?').run(secondRecord.id);
+    expect((await call('delete', { record_id: secondRecord.id, base_revision: secondRecord.revision })).structuredContent)
+      .toEqual({ deleted: true, record_id: secondRecord.id });
+    expect(await readdir(folder)).toEqual([record.filename]);
+
     const catalog = await app.inject({ url: base + '/apis', headers: header('dev-two'), query: { q: '整理失败经验' } });
     expect(catalog.json().endpoints).toEqual(expect.arrayContaining([expect.objectContaining({ endpoint_id: 'GET ' + base + '/feedback' })]));
+    const deleteCatalog = await app.inject({ url: base + '/apis', headers: header('dev-two'), query: { q: '删除失败记录' } });
+    expect(deleteCatalog.json().endpoints).toEqual(expect.arrayContaining([expect.objectContaining({
+      endpoint_id: 'POST ' + base + '/feedback/:id/delete', access: 'tab',
+    })]));
     const playbook = await client.callTool({ name: 'skill', arguments: { action: 'read', source: 'builtin', skill_id: 'agent-docs',
       file: 'references/agent-feedback.md' } });
     expect(playbook.structuredContent).toMatchObject({ content: expect.stringContaining('用户触发整理') });
@@ -268,6 +299,11 @@ it('enforces profile, project, shared-context and write permissions when reviewi
   expect(admin).toMatchObject({ user_id: owner, project_id: 'p' });
   expect((await read('feedback-member')).json().records.map((r: { id: string }) => r.id)).toEqual([own.id]);
   expect((await read('feedback-member', '/' + admin.id)).statusCode).toBe(404);
+  const remove = (id: string, record: {id: string; revision: string}) => app.inject({ method: 'POST',
+    url: base + '/feedback/' + record.id + '/delete', headers: header(id), payload: {base_revision: record.revision} });
+  expect((await remove('feedback-member', admin)).statusCode).toBe(404);
+  expect((await remove('dev-two', own)).statusCode).toBe(404);
+
   expect((await read('feedback-member', '', { scope: 'platform' })).statusCode).toBe(403);
   expect((await read('dev-two', '', { scope: 'platform', user_id: reader })).json().records).toMatchObject([{ id: own.id }]);
   expect((await write('feedback-member', 'spoof', { project_id: 'q' })).statusCode).toBe(400);
@@ -275,10 +311,12 @@ it('enforces profile, project, shared-context and write permissions when reviewi
 
   getDb().prepare("INSERT INTO session_user_access(session_id,user_id,level) VALUES('test',?,'read')").run(reader);
   expect((await read('test')).statusCode).toBe(403);
+  expect((await remove('test', admin)).statusCode).toBe(403);
   getDb().prepare("INSERT INTO rbac_roles(id,name) VALUES ('feedback-reader','Feedback reader')").run();
   setRoleGrants('feedback-reader', { agent_api: 'read' });
   setUserRoles(reader, ['feedback-reader']);
   expect((await write('feedback-member', 'read-only')).statusCode).toBe(403);
+  expect((await remove('feedback-member', own)).statusCode).toBe(403);
   const revokedCredential = header('feedback-member');
   allow(false);
   expect((await app.inject({ url: base + '/feedback/' + own.id, headers: revokedCredential })).statusCode).toBe(401);

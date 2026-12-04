@@ -96,6 +96,7 @@ const actionContracts = {
     record: actionFields(['request_id', 'entry'], ['base_revision']),
     list: actionFields([], Object.keys(feedbackFilters)),
     read: actionFields(['record_id'], ['scope']),
+    delete: actionFields(['record_id', 'base_revision']),
   },
   projects: {
     list: actionFields([], Object.keys(listFields)),
@@ -177,11 +178,11 @@ const history = z.strictObject({
 });
 
 const feedback = z.strictObject({
-  action: actionSchema('feedback', 'Record proactively; list and read only for a review explicitly requested by the user.'),
+  action: actionSchema('feedback', 'Record proactively; list and read only for a review explicitly requested by the user. Delete an owned record only when the user explicitly requests deletion.'),
   request_id: feedbackWriteFields.request_id.optional(),
   base_revision: feedbackWriteFields.base_revision,
   entry: feedbackWriteFields.entry.optional().describe('Required for record. Describe an observed issue and evidence.'),
-  record_id: feedbackId.optional().describe('Required for read. Use the ID returned by list.'),
+  record_id: feedbackId.optional().describe('Required for read and delete. Use the ID returned by list.'),
   ...feedbackFilters,
 });
 
@@ -263,6 +264,7 @@ function tabApi(app: FastifyInstance, authorization?: string, scope?: PlatformCo
         ? '读取未完成，请重试读取。'
         : path === agentDocsApiPath + '/feedback' || path.startsWith(agentDocsApiPath + '/knowledge/') && path.endsWith('/revisions')
         ? '请用原 request_id 和相同参数重试。'
+        : /^\/api\/agent-docs\/feedback\/[\w-]+\/delete$/.test(path) ? '请用同一条记录 ID 和版本重试删除，再核对列表。'
         : path === agentDocsApiPath + '/knowledge/access' ? '请用 access 核对当前授权名单。'
         : path === agentDocsApiPath + '/channel-notices/continue' ? '请用 channel_notices 核对原消息和通知路由。'
         : body?.request_id ? '请用原 request_id 查询操作回执。' : '请核对目标状态。';
@@ -474,7 +476,7 @@ function agentCapabilityRegistry(call: TabApi) {
     annotations: { openWorldHint: false },
   }, input => skillAction(call, input));
   register('feedback', {
-    description: 'Record an observed failure, repeated blocker or verified workaround. Use list and read only when the user explicitly requests a review. Records are separate from memory and have the original user, project and tab attribution.',
+    description: 'Record an observed failure, repeated blocker or verified workaround. Use list and read only when the user explicitly requests a review. Delete an owned record only when the user explicitly requests deletion. Records keep their original user, project and tab attribution.',
     inputSchema: feedback,
     annotations: { openWorldHint: false },
   }, input => {
@@ -482,6 +484,7 @@ function agentCapabilityRegistry(call: TabApi) {
     const { action, request_id, base_revision, entry, record_id, scope, ...filters } = input;
     if (action === 'record') return call('POST', path, undefined, { request_id, base_revision, entry });
     if (action === 'list') return call('GET', path, { ...filters, scope });
+    if (action === 'delete') return call('POST', `${path}/${record_id}/delete`, undefined, { base_revision });
     return call('GET', path + '/' + record_id, { scope });
   });
   register('platform_api', {

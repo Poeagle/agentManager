@@ -30,9 +30,11 @@ claim that only a hand-picked subset has high coverage.
   it after the test.
 - `dashboard/tests`: Vitest + jsdom + Testing Library tests for UI behavior,
   API payloads, themes and keyboard interaction.
-- `e2e`: Playwright runs the real Fastify and Vite applications against
-  `.test-data/e2e`. The runner supplies a fake HOME, disables tmux/dtach, uses
-  ports 43110/43111, and deletes only that test directory before startup. Uploaded attachments use a separate, temporary directory outside the repository, which the runner removes on shutdown.
+- `e2e`: Playwright runs Fastify and Vite on ports 43110/43111 by default. The API
+  launcher reserves `.test-data/e2e` for its fake home and database. It places
+  uploads, tab data and bridge sockets in a separate per-run directory outside
+  Git and removes both directories after the API exits. Concurrent runs use
+  separate worktrees and distinct `E2E_API_PORT` / `E2E_UI_PORT` values.
 
 ## Session recovery coverage
 
@@ -61,21 +63,45 @@ E2E accepts `E2E_API_PORT` / `E2E_UI_PORT` overrides. Its Vite optimizer cache i
 kept under the worktree's `dashboard/.test-data/node_modules/`, separated by UI
 port. This also isolates worktrees that share dependency directories by symlink;
 sharing their optimizer cache can load two React runtimes in lazy editors.
+Scope `VITE_CACHE_DIR` to the UI process when running an isolated server. The
+config tests exercise both the default and the explicit override.
 On loaded hosts, `npm --prefix dashboard run test:coverage -- --maxWorkers=2`
 limits concurrency while running the complete component suite and thresholds.
 
 ### Process isolation and cleanup
 
-Set `AGENTMANAGER_MANAGE_CODEX_ENGINES=false` before the server reads its runtime
-configuration in tests that start a listening Fastify app. The E2E launcher
-already sets it. Tests that exercise Engine lifecycle should use a fixture
-executable or fake protocol server and explicitly own the processes they start.
+The Vitest setup and the E2E launcher set
+`AGENTMANAGER_MANAGE_CODEX_ENGINES=false` before the server reads its runtime
+configuration. Tests that exercise Engine lifecycle should use a fixture executable
+or fake protocol server and explicitly own the processes they start. When a
+fixture exercises native conversation cleanup, initialize the account-usage schema
+for its database and stop the collection worker before closing and removing it.
 
 Register teardown at startup. Keep the process handle, PID, or service unit
 name and the test-only socket or port. On success, failure, timeout, or runner
 termination, stop the owned processes and wait for them to exit before deleting
 their temporary directories. Verify that the PID or unit is gone and that the
-listener has been released. Apply the same check to detached processes.
+listener has been released. Apply the same check to detached processes. The E2E
+launcher gives the Codex terminal bridge the API process lifetime while exercising
+its real protocol forwarding through the fake upstream. Playwright requests a
+graceful shutdown on Unix so the API can close its helpers and checkpoint SQLite.
+
+Integration tests with uploads or screenshots must put attachments outside all
+Git worktrees and project directories. The test database helper and E2E launcher
+check inherited `TMPDIR` and can use `/tmp` outside Git on Unix. Give standalone
+fixtures the same boundary when they derive attachment storage from a database path.
+
+For startup comparisons, place the fake home and data directory side by side.
+Clone the fixture database using SQLite backup or checkpoint its WAL before
+copying the main file. Check that every run sees the same fixture rows before
+comparing timings. Tests for Codex runtime status should model both the session
+history and the verifiable process returned by the adapter. A session with no
+confirmed process may remain `unknown`.
+
+On Linux, investigate `EMFILE` from file watching using both the process file
+limit (`ulimit -n`) and the per-user `fs.inotify.max_user_instances` limit. If the
+host's user quota is exhausted, rerun with a permitted isolated test account or
+on a clean runner and keep existing Agent processes intact.
 
 ## WeCom outbound image coverage
 

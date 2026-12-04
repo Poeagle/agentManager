@@ -12,6 +12,8 @@ import { subscribe, type Event } from '../src/services/event-store.js';
 import * as sessionManager from '../src/services/session-manager.js';
 import * as agentHost from '../src/services/agents/host.js';
 import { createTestDatabase } from './helpers/database.js';
+import { initAccountUsage } from '../src/services/agents/codex/account-usage.js';
+import { stopUsageJobs } from '../src/services/agents/codex/usage-collection-jobs.js';
 
 describe('session kill ownership', () => {
   let app: FastifyInstance;
@@ -25,6 +27,8 @@ describe('session kill ownership', () => {
     const database = createTestDatabase();
     cleanup = database.cleanup;
     fixtureDir = database.dir;
+    vi.stubEnv('CODEX_HOME', fixtureDir);
+    initAccountUsage();
 
     const owner = createUser({ username: 'kill-owner', password: 'password1' });
     const viewer = createUser({ username: 'kill-viewer', password: 'password2', role: 'admin' });
@@ -52,6 +56,8 @@ describe('session kill ownership', () => {
   afterEach(async () => {
     vi.restoreAllMocks();
     await app.close();
+    await stopUsageJobs();
+    vi.unstubAllEnvs();
     cleanup();
   });
 
@@ -61,7 +67,7 @@ describe('session kill ownership', () => {
     const interrupt=vi.spyOn(codex.lifecycle,'interrupt').mockRejectedValue(new Error('thread not loaded'));
     vi.spyOn(codex.identity,'purgeHistory').mockResolvedValue();
     const response=await app.inject({method:'DELETE',url:'/api/sessions/broken/record?stop=true',headers:{cookie:ownerCookie}});
-    expect(response.statusCode).toBe(200);expect(interrupt).not.toHaveBeenCalled();expect(sessionManager.getSession('broken')).toBeNull();
+    expect(response.statusCode, response.body).toBe(200);expect(interrupt).not.toHaveBeenCalled();expect(sessionManager.getSession('broken')).toBeNull();
   });
 
   it('retains a running record when its native interrupt fails for an unknown reason',async()=>{

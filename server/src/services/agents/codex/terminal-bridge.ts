@@ -11,6 +11,13 @@ import {durableProcessCommand} from './process-lifecycle.js';
 
 const VERSION=1,IDLE_MS=60_000;
 const preparing=new Map<string,Promise<string>>();
+let bridgeInCurrentProcess = false;
+
+/** Isolated protocol fixtures can give the bridge the same lifetime as their server. */
+export function bindCodexTerminalBridgesToCurrentProcess(): void {
+  bridgeInCurrentProcess = true;
+}
+
 const fingerprint=(upstream:string)=>createHash('sha256').update(JSON.stringify([VERSION,upstream])).digest('hex').slice(0,16);
 function inspectBridge(socketPath:string,upstream:string):Promise<'ready'|'missing'|'unavailable'>{
   return new Promise(resolve=>{
@@ -37,6 +44,10 @@ export function ensureCodexTerminalBridge(upstream:string):Promise<string>{
     // a busy bridge and strand its existing terminal clients.
     if(state==='unavailable')throw Error('原始终端兼容通道暂未响应，请稍后重试');
     try{const stale=lstatSync(socketPath);if(stale.isSocket()&&Date.now()-stale.mtimeMs>10_000)unlinkSync(socketPath);}catch(error:any){if(error.code!=='ENOENT')throw error;}
+    if (bridgeInCurrentProcess) {
+      await startCodexTerminalBridge(socketPath, upstream);
+      return socketPath;
+    }
     const script=fileURLToPath(import.meta.url);
     const workerArgs=[...(script.endsWith('.ts')?['--import',import.meta.resolve('tsx/esm')]:[]),script,'--codex-terminal-bridge-worker',socketPath,upstream];
     const command=durableProcessCommand(process.execPath,workerArgs);

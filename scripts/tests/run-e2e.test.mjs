@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
-import {mkdirSync,mkdtempSync,rmSync,writeFileSync} from 'node:fs';
+import {spawn} from 'node:child_process';
+import {once} from 'node:events';
+import {existsSync,mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {dirname,join,relative} from 'node:path';
 import {test} from 'node:test';
 import {runE2e} from '../run-e2e.mjs';
+import {createE2eWorkspace} from '../e2e-workspace.mjs';
 
 const modules={
  '':'node_modules/@playwright/test/cli.js',
@@ -21,9 +24,9 @@ function fixture(t){
  return {directory,install};
 }
 
-test('installs missing lockfile dependencies with dev packages and runs the locked browser',t=>{
+test('installs missing lockfile dependencies with dev packages and runs the locked browser',async t=>{
  const {directory,install}=fixture(t),calls=[];
- const result=runE2e(['e2e/codex-environments.spec.ts'],{directory,execute(_command,args,cwd){
+ const result=await runE2e(['e2e/codex-environments.spec.ts'],{directory,execute(_command,args,cwd){
   const workspace=relative(directory,cwd);
   if(args.includes('ci')){
    assert.ok(args.includes('--include=dev'));
@@ -39,20 +42,99 @@ test('installs missing lockfile dependencies with dev packages and runs the lock
  assert.deepEqual(calls,['npm:','npm:server','npm:dashboard','install chromium','test e2e/codex-environments.spec.ts']);
 });
 
-test('lists tests using the local CLI without provisioning a browser or starting servers',t=>{
+test('lists tests using the local CLI without provisioning a browser or starting servers',async t=>{
  const {directory,install}=fixture(t);
  install('');
  const calls=[];
- const result=runE2e(['--list'],{directory,execute(command,args){calls.push([command,...args]);return 0;}});
+ const result=await runE2e(['--list'],{directory,execute(command,args){calls.push([command,...args]);return 0;}});
  assert.equal(result,0);
  assert.deepEqual(calls,[[process.execPath,join(directory,modules['']),'test','--list']]);
 });
 
-test('returns dependency installation failures before running Playwright',t=>{
+test('returns dependency installation failures before running Playwright',async t=>{
  const {directory}=fixture(t);
  const calls=[];
- const result=runE2e([],{directory,execute(_command,args){calls.push(args);return 17;}});
+ const result=await runE2e([],{directory,execute(_command,args){calls.push(args);return 17;}});
  assert.equal(result,17);
  assert.equal(calls.length,1);
  assert.ok(calls[0].includes('--include=dev'));
+});
+
+
+test('owns isolated fixtures and refuses a second browser server in the same worktree', t => {
+  const { directory } = fixture(t);
+  const repo = join(directory, 'repo');
+  const outerTemp = join(directory, 'temp');
+  mkdirSync(repo);
+  mkdirSync(join(outerTemp, '.git'), { recursive: true });
+  const workspace = createE2eWorkspace(repo, outerTemp);
+  t.after(() => {
+    if (existsSync(workspace.scratch)) workspace.cleanup();
+  });
+  writeFileSync(join(workspace.testRoot, 'existing-fixture'), 'keep');
+  assert.equal(dirname(workspace.scratch), outerTemp);
+  assert.throws(() => createE2eWorkspace(repo, outerTemp), /already reserved/);
+  assert.ok(existsSync(join(workspace.testRoot, 'existing-fixture')));
+  workspace.cleanup();
+  assert.ok(!existsSync(workspace.testRoot));
+  assert.ok(!existsSync(workspace.scratch));
+});
+
+test('uses external scratch even when inherited TMPDIR is inside a Git worktree', { skip: process.platform === 'win32' }, t => {
+  const { directory } = fixture(t);
+  const repo = join(directory, 'repo');
+  const innerTemp = join(repo, 'temp');
+  mkdirSync(innerTemp, { recursive: true });
+  writeFileSync(join(repo, '.git'), 'gitdir: /fixture');
+  const workspace = createE2eWorkspace(repo, innerTemp);
+  t.after(workspace.cleanup);
+  assert.ok(!workspace.scratch.startsWith(repo + '/'));
+  assert.ok(existsSync(workspace.scratch));
+});
+
+
+test('lets the supervised worker finish shutdown before removing its workspace', {
+  skip: process.platform === 'win32', timeout: 8_000,
+}, async t => {
+  const { directory } = fixture(t);
+  const entry = join(directory, 'supervised.mjs');
+  const result = join(directory, 'shutdown-result');
+  const supervise = new URL('../e2e-process.mjs', import.meta.url).href;
+  const workspace = new URL('../e2e-workspace.mjs', import.meta.url).href;
+  writeFileSync(entry, `
+    import { writeFileSync } from 'node:fs';
+    import { join } from 'node:path';
+    import { superviseE2eProcess } from ${JSON.stringify(supervise)};
+    import { createE2eWorkspace } from ${JSON.stringify(workspace)};
+    const root = ${JSON.stringify(directory)};
+    if (process.send) {
+      process.once('disconnect', () => process.exit(1));
+      const [fixtureRoot, scratch] = process.argv.slice(2);
+      process.once('SIGTERM', () => {
+        writeFileSync(join(fixtureRoot, 'shutdown-checkpoint'), 'checkpointed');
+        writeFileSync(join(root, 'shutdown-result'), scratch);
+        process.exit(0);
+      });
+      console.log('ready');
+    } else {
+      const fixture = createE2eWorkspace(root);
+      process.once('exit', fixture.cleanup);
+      superviseE2eProcess(process.argv[1], [fixture.testRoot, fixture.scratch]);
+    }
+  `);
+  const child = spawn(process.execPath, [entry], { stdio: ['ignore', 'pipe', 'inherit'] });
+  const exited = once(child, 'exit');
+  t.after(async () => {
+    if (child.exitCode === null && child.signalCode === null) {
+      child.kill('SIGTERM');
+      await exited;
+    }
+  });
+  const [ready] = await once(child.stdout, 'data');
+  assert.equal(String(ready).trim(), 'ready');
+  child.kill('SIGTERM');
+  assert.deepEqual(await exited, [0, null]);
+  const scratch = readFileSync(result, 'utf8');
+  assert.ok(!existsSync(scratch));
+  assert.ok(!existsSync(join(directory, '.test-data', 'e2e')));
 });

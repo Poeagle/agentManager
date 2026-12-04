@@ -1,5 +1,7 @@
 import { beforeEach } from 'vitest';
 
+process.env.AGENTMANAGER_MANAGE_CODEX_ENGINES = 'false';
+
 /** Tests inherit the invoking Codex/tmux process environment. Never allow a
  * nested server under test to listen on the developer instance's socket or
  * reuse its persistent CODEX_HOME. Individual tests opt in with vi.stubEnv. */

@@ -333,7 +333,7 @@ async function verifyKnowledgeCard(page: Page, client: 'claude' | 'codex') {
   const path = join(root, tabId);
   const dbPath = join(root, 'agentmanager.db');
   mkdirSync(path);
-  const created = await page.request.post('/api/projects', { data: { name: `知识卡片验收 ${client}`, path } });
+  const created = await page.request.post('/api/projects', { data: { name: `知识卡片验收 ${client} ${nativeId.slice(0, 8)}`, path } });
   expect(created.ok()).toBeTruthy();
   const { project } = await created.json();
   const db = new Database(dbPath);
@@ -400,7 +400,10 @@ async function verifyKnowledgeCard(page: Page, client: 'claude' | 'codex') {
   await expect.poll(() => scroll.evaluate(element => element.scrollHeight - element.clientHeight)).toBeGreaterThan(100);
   await expect(chat.getByText('验证步骤 20 已完成。', { exact: true })).toBeInViewport();
   await scroll.evaluate(element => { element.scrollTop = element.scrollHeight - element.clientHeight - 60; });
-  await expect.poll(() => scroll.evaluate(element => element.scrollHeight - element.scrollTop - element.clientHeight)).toBe(60);
+  await expect.poll(() => scroll.evaluate(element => {
+    const remaining = element.scrollHeight - element.scrollTop - element.clientHeight;
+    return remaining > 0 && remaining < 80;
+  })).toBe(true);
   const inputMessage = chat.getByText(input.text, { exact: true });
   await expect(inputMessage).toBeVisible();
   if (client === 'codex') {

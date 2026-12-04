@@ -360,6 +360,7 @@ export function SessionConversation({
   const readingRoot = useRef<HTMLElement>(null);
   const chatLayout = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
+  const initialHistoryScroll = useRef(false);
   const sendingRef = useRef(false);
   const submissionIdentity = useRef<{ fingerprint: string; id: string } | null>(
     null,
@@ -482,6 +483,11 @@ export function SessionConversation({
       }
     }
   };
+  useLayoutEffect(() => {
+    if (!initialHistoryScroll.current || loading) return;
+    initialHistoryScroll.current = false;
+    if (pinned.current) scrollBottom();
+  }, [loading, messages]);
   const navigate = useCallback(() => {
     pinned.current = false;
     setUnread(false);
@@ -495,6 +501,7 @@ export function SessionConversation({
       (!!previous.nativeId && !!nativeId && previous.nativeId !== nativeId);
     conversationIdentity.current = { sessionId: session.id, nativeId, userId };
     if (!identityChanged) return;
+    initialHistoryScroll.current = false;
     cursor.current = undefined;
     generation.current = null;
     pushAvailable.current = false;
@@ -697,6 +704,8 @@ export function SessionConversation({
         setError("");
         setLoading(false);
         if (first) {
+          // Scroll after the initial history is in the DOM, even if React commits after the next frame.
+          initialHistoryScroll.current = result.messages.length > 0 && pinned.current;
           setMessages((previous) => {
             if (reset)
               return mergeConversationTimeline(
@@ -718,12 +727,12 @@ export function SessionConversation({
           );
           cursor.current = conversationHistoryCursor(result.messages) ?? cursor.current;
         }
-        if (result.messages.length) {
+        if (!first && result.messages.length) {
           if (pinned.current)
             requestAnimationFrame(() => {
               if (!controller.signal.aborted) scrollBottom();
             });
-          else if (!first) setUnread(true);
+          else setUnread(true);
         }
       } catch (failure) {
         if (!controller.signal.aborted) {

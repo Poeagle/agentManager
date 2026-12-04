@@ -14,6 +14,7 @@ export const AGENT_FEEDBACK_PROMPT = [
 export const agentFeedbackRoot = () => join(dirname(resolve(config.dbPath)), 'agent-feedback');
 
 const maxFileBytes = 8 * 1024;
+const deletionPending = -1;
 const component = /^[\w-]{1,100}$/;
 
 interface Source {
@@ -145,9 +146,12 @@ function reserve(source: Source, requestId: string, baseRevision?: string) {
     const fileParts = parts.join('_').length <= 220 ? parts : parts.map(part => part.length <= 64 ? part
       : part.slice(0, 47) + '-' + createHash('sha256').update(part).digest('hex').slice(0, 16));
     const stem = [...fileParts, stamp].join('_');
-    const { count } = db.prepare("SELECT count(*) AS count FROM agent_feedback WHERE filename=? OR filename GLOB ?")
-      .get(stem + '.md', stem + '_*.md') as { count: number };
-    const filename = stem + (count ? '_' + String(count + 1).padStart(2, '0') : '') + '.md';
+    const filenames = new Set((db.prepare('SELECT filename FROM agent_feedback WHERE filename=? OR filename GLOB ?')
+      .pluck().all(stem + '.md', stem + '_*.md') as string[]));
+    let filename = stem + '.md';
+    for (let suffix = 2; filenames.has(filename); suffix++) {
+      filename = stem + '_' + String(suffix).padStart(2, '0') + '.md';
+    }
     return db.prepare(`INSERT INTO agent_feedback (id,project_id,user_id,tab_id,project_key,tab_key,request_id,filename,created_at)
       VALUES (?,?,?,?,?,?,?,?,?) RETURNING ${columns}`)
       .get(randomUUID(), source.projectId, source.userId, source.tabId, projectKey, tabKey, requestId, filename, createdAt) as RecordRow;
@@ -164,6 +168,8 @@ export function saveAgentFeedback(source: Source, requestId: string, entry: Feed
   const body = markdown(row, entry);
   if (Buffer.byteLength(body) > maxFileBytes) return { error: '失败经验正文超过 8 KiB', status: 400 } as const;
   return getDb().transaction(() => {
+    const state = getDb().prepare('SELECT published FROM agent_feedback WHERE id=?').pluck().get(row.id);
+    if (state === undefined || state === deletionPending) return { error: '该失败经验已删除', status: 404 } as const;
     const existing = storedBody(row);
     if (existing !== undefined && existing !== body && (!baseRevision || revision(existing) !== baseRevision)) {
       return { error: '失败经验已更新或 request_id 已用于其他记录，请核对原写入回执', status: 409 } as const;
@@ -205,4 +211,37 @@ export function readAgentFeedback(access: ReviewAccess, id: string) {
   if (!row || (!access.allUsers && row.user_id !== access.userId) || (row.project_id && !access.projectIds.has(row.project_id))) return;
   const content = storedBody(row);
   if (content !== undefined) return { record: summary(row, content), content };
+}
+
+type FeedbackDeleteError = { error: string; status: 404 | 409 };
+type FeedbackDeleteResult = FeedbackDeleteError | { deleted: true; record_id: string; status: 200 };
+
+export function deleteAgentFeedback(access: ReviewAccess, id: string, baseRevision: string): FeedbackDeleteResult {
+  const db = getDb();
+  const pending = db.transaction((): { row: RecordRow } | FeedbackDeleteError => {
+    const row = db.prepare(`SELECT ${columns},published FROM agent_feedback
+      WHERE id=? AND user_id=? AND published IN (1,?)`).get(id, access.userId, deletionPending) as (RecordRow & { published: number }) | undefined;
+    if (!row || (row.project_id && !access.projectIds.has(row.project_id))) {
+      return { error: '找不到可删除的失败经验', status: 404 } as const;
+    }
+    const body = storedBody(row);
+    if (body !== undefined && revision(body) !== baseRevision) {
+      return { error: '失败经验已更新，请核对当前版本后再删除', status: 409 } as const;
+    }
+    if (body === undefined && row.published !== deletionPending) {
+      return { error: '找不到失败经验正文', status: 404 } as const;
+    }
+    db.prepare('UPDATE agent_feedback SET published=? WHERE id=?').run(deletionPending, id);
+    return { row } as const;
+  }).immediate();
+  if ('error' in pending) return pending;
+
+  // The committed marker blocks updates and keeps interrupted cleanup retryable.
+  return db.transaction(() => {
+    if (db.prepare('SELECT 1 FROM agent_feedback WHERE id=? AND published=?').get(id, deletionPending)) {
+      rmSync(join(agentFeedbackRoot(), pending.row.filename), { force: true });
+      db.prepare('DELETE FROM agent_feedback WHERE id=?').run(id);
+    }
+    return { deleted: true, record_id: id, status: 200 } as const;
+  }).immediate();
 }

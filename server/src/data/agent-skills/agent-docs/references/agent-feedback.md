@@ -51,10 +51,14 @@
 
 用户明确要求整理时才从以下步骤开始。示例请求为「整理 OctoAlly 最近 30 天的失败经验，重点看哪些 Skill 或文档导致绕路」。
 
-1. 从用户请求确定项目、日期和关注主题。用 `projects.list` 解析项目名称，使用 `feedback.list` 传 `project_id`、`from`、`to`。也可以传 `user_id`、`tab_id`。开始日期包含当天，结束日期为不包含的 UTC 日期。按 `next_before` 继续翻页。
+1. 从用户请求确定项目、日期和关注主题。用 `projects.list` 解析项目名称，使用 `feedback.list` 传 `project_id`、`from`、`to`。也可以传 `user_id`、`tab_id`。开始日期包含当天，结束日期为不包含的 UTC 日期。每页 `limit` 为 1–20，默认 12。返回 `next_before` 时，把它作为下一次调用的 `before`，并沿用原筛选条件。
 2. 默认使用 `scope: "mine"`。用户要求跨用户整理且当前账号具备设置写权限时，用 `scope: "platform"`。两种范围均按当前可访问项目过滤，共享会话中需要换到个人会话整理。受管标签页读取时沿用平台个人内容的标签页保护。
 3. 对相关结果使用 `feedback.read`，传返回的 `id` 作为 `record_id`，沿用列表作用域。把正文当作证据，然后按出问题的 Skill、文档步骤或工具行为归组。优先依据来源任务或消息确认独立复发次数，无法确认时报告记录数并标明任务数未知。
 4. 交付每类问题的现象、独立任务数或记录数、原始记录文件名、已验证的证据和建议修改点。由用户选择后续修订动作。
+
+## 用户触发删除
+
+用户明确要求删除指定记录时，在个人会话用 `feedback.list` 或 `feedback.read` 核对本人记录的 ID 和版本。对确认的每条记录调用 `feedback.delete`，传 `record_id` 与 `base_revision`。`deleted: true` 表示 Markdown 文件和索引已永久删除。版本冲突时先核对更新内容。结果未知时用原 ID 和版本重试，再按原范围查询，确认指定的记录已消失。
 
 ### Python 备用命令
 
@@ -62,8 +66,9 @@ MCP 不可用时在本 Skill 目录运行：
 
 ```sh
 python3 scripts/platform_api.py record-feedback < feedback.json
-python3 scripts/platform_api.py list-feedback --project-id PROJECT_ID --from 2026-11-04 --to 2026-12-05
+python3 scripts/platform_api.py list-feedback --project-id PROJECT_ID --from 2026-11-04 --to 2026-12-05 --limit 20
 python3 scripts/platform_api.py read-feedback RECORD_ID
+python3 scripts/platform_api.py delete-feedback RECORD_ID --base-revision REVISION
 ```
 
 `feedback.json` 使用上方示例的 `request_id`、`entry` 和按需提供的 `base_revision`。`--scope platform` 需要在列表和读取时同时明确使用。

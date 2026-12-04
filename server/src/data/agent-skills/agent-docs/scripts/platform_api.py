@@ -63,10 +63,13 @@ def parse_args():
     for name in ("project-id", "user-id", "tab-id", "from", "to"):
         feedback.add_argument("--" + name)
     feedback.add_argument("--before", type=int)
-    feedback.add_argument("--limit", type=int, choices=range(1, 21))
+    feedback.add_argument("--limit", type=int, choices=range(1, 21), help="Records per page, 1–20. Defaults to 12.")
     feedback = commands.add_parser("read-feedback", help="Read one failure record selected for review")
     feedback.add_argument("record_id")
     feedback.add_argument("--scope", choices=["mine", "platform"])
+    feedback = commands.add_parser("delete-feedback", help="Permanently delete an owned record on explicit user request")
+    feedback.add_argument("record_id")
+    feedback.add_argument("--base-revision", required=True)
     commands.add_parser("call-batch", help='Run Agent Docs calls from a JSON object with a "calls" array on stdin')
     commands.add_parser("call-api", help="Call a published API marked invoke=true with JSON arguments from stdin")
     transfer = commands.add_parser("call-transport", help="Stream an HTTP operation to a new private output file")
@@ -231,6 +234,9 @@ def make_request(args):
                 value = getattr(args, key)
                 if value is not None:
                     query[key] = value
+    elif command == "delete-feedback":
+        route = "/feedback/" + quote(args.record_id, safe="") + "/delete"
+        return route, "", json.dumps({"base_revision": args.base_revision}).encode()
     elif command == "find-knowledge":
         route = "/knowledge"
         query = {key: value for key, value in {"q": args.query, "scope": args.scope, "kind": args.kind, "limit": args.limit,
@@ -491,6 +497,8 @@ def report_unconfirmed(command, body):
         message = "平台 API 暂时无法连接，查询未完成。"
     elif command in ("record-feedback", "write-knowledge"):
         message = "提交结果待确认。请用原 request_id 和相同参数重试。"
+    elif command == "delete-feedback":
+        message = "删除结果待确认。请用原记录 ID 和版本重试删除，再核对列表。"
     elif command == "set-knowledge-access":
         message = "授权结果待确认。请用 list-knowledge-access 查看当前名单。"
     elif command == "continue-channel-notice":

@@ -5,7 +5,10 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { expect, it } from 'vitest';
 
-async function resolveConfig(port: string, command: 'serve' | 'build' = 'serve') {
+async function resolveConfig(port: string, command: 'serve' | 'build' = 'serve', cacheDir?: string) {
+  const env = { ...process.env, VITE_PORT: port };
+  delete env.VITE_CACHE_DIR;
+  if (cacheDir !== undefined) env.VITE_CACHE_DIR = cacheDir;
   // Load Vite in Node, not jsdom: esbuild's typed arrays must share a realm.
   return JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', `
     import { loadConfigFromFile } from 'vite';
@@ -14,7 +17,7 @@ async function resolveConfig(port: string, command: 'serve' | 'build' = 'serve')
       cacheDir: config.cacheDir, server: { port: config.server.port },
       resolve: config.resolve, optimizeDeps: config.optimizeDeps,
     }));
-  `], { cwd: process.cwd(), env: { ...process.env, VITE_PORT: port }, encoding: 'utf8' }));
+  `], { cwd: process.cwd(), env, encoding: 'utf8' }));
 }
 
 it('isolates dependency caches between live development, browser tests and builds', async () => {
@@ -24,6 +27,11 @@ it('isolates dependency caches between live development, browser tests and build
   expect(new Set([live.cacheDir, browserTests.cacheDir, build.cacheDir]).size).toBe(3);
   expect(live.server?.port).toBe(42011);
   expect(browserTests.server?.port).toBe(43111);
+});
+
+it('honors an explicit cache directory for a dedicated UI process', async () => {
+  const configured = await resolveConfig('43111', 'serve', '.test-data/vite-fixture');
+  expect(configured.cacheDir).toBe('.test-data/vite-fixture');
 });
 
 it('deduplicates React and prebundles the lazy Markdown editor with the renderer', async () => {

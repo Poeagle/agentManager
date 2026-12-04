@@ -127,7 +127,7 @@ test('screenshot and file paste reach only the active input; text stays single a
   });
   await paste(page, { name: 'screenshot.png', type: 'image/png', base64: PNG });
   await started;
-  await page.getByRole('button', { name: 'paste-codex' }).click();
+  await page.getByRole('button', { name: 'paste-codex', exact: true }).click();
   await expect(page.locator('.xterm-helper-textarea:visible').first()).toBeVisible();
   releaseUpload?.();
   await page.waitForTimeout(300);

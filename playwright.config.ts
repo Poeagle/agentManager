@@ -1,4 +1,5 @@
 import { defineConfig, devices } from '@playwright/test';
+import { e2eWebServers } from './scripts/e2e-web-servers';
 
 const API_PORT = Number(process.env.E2E_API_PORT || 43110);
 const UI_PORT = Number(process.env.E2E_UI_PORT || 43111);
@@ -26,18 +27,5 @@ export default defineConfig({
       use: { ...devices['Desktop Chrome'] },
     },
   ],
-  webServer: [
-    {
-      command: './server/node_modules/.bin/tsx scripts/start-e2e-server.mjs',
-      url: `http://127.0.0.1:${API_PORT}/api/health`,
-      timeout: 60_000,
-      reuseExistingServer: false,
-    },
-    {
-      command: `VITE_CACHE_DIR=.test-data/node_modules/.vite-e2e-${UI_PORT} VITE_PORT=${UI_PORT} VITE_API_TARGET=http://127.0.0.1:${API_PORT} npm --prefix dashboard run dev -- --host 127.0.0.1`,
-      url: `http://127.0.0.1:${UI_PORT}`,
-      timeout: 60_000,
-      reuseExistingServer: false,
-    },
-  ],
+  webServer: e2eWebServers(API_PORT, UI_PORT),
 });
