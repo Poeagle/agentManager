@@ -10,7 +10,7 @@ import {getDb} from '../db/index.js';
 import {userCanUseToolForProject,userOwnsProject} from '../auth.js';
 import {nextScheduledAt,validateSchedule,validateDailyWindow,type ScheduleKind} from '../services/schedule.js';
 import {flattenTaskConditions,parseTaskConditions,validateTaskConditions,type TaskConditionGroup} from '../services/scheduled-task-conditions.js';
-import {runScheduledTask,type ScheduledInactivePolicy,type ScheduledNewMode,type ScheduledTargetType,type ScheduledTaskRow,} from '../services/scheduled-task-runner.js';
+import {runScheduledTask,scheduledTasksChanged,type ScheduledInactivePolicy,type ScheduledNewMode,type ScheduledTargetType,type ScheduledTaskRow,} from '../services/scheduled-task-runner.js';
 
 import {isSessionRecordDeleting} from '../services/session-manager.js';
 import {isSessionTabHidden} from '../services/session-tabs.js';
@@ -287,6 +287,7 @@ export const scheduledTaskRoutes: FastifyPluginAsync = async (app) => {
       input.enabled ? 1 : 0,
       nextRun,
     );
+    scheduledTasksChanged(req.user!.id);
     return { ok: true, task: taskResponse(taskForUser(id, req.user!.id)) };
   });
 
@@ -372,6 +373,7 @@ export const scheduledTaskRoutes: FastifyPluginAsync = async (app) => {
       req.params.id,
       req.user!.id,
     );
+    scheduledTasksChanged(req.user!.id);
     return { ok: true, task: taskResponse(taskForUser(req.params.id, req.user!.id)) };
   });
 
@@ -379,6 +381,7 @@ export const scheduledTaskRoutes: FastifyPluginAsync = async (app) => {
     const result = getDb().prepare('DELETE FROM scheduled_tasks WHERE id = ? AND user_id = ?')
       .run(req.params.id, req.user!.id);
     if (!result.changes) return reply.status(404).send({ error: '定时任务不存在' });
+    scheduledTasksChanged(req.user!.id);
     return { ok: true };
   });
 

@@ -1,3 +1,4 @@
+import {broadcastEphemeral} from './event-store.js';
 import {assertEnvironmentUse,canUseSessionEnvironment} from './agents/environment-access.js';
 import {readEngineModelsForEnvironment} from './agents/codex/controls.js';
 import {saveModelPreference} from './agents/model-preferences.js';
@@ -81,6 +82,10 @@ export interface ScheduledRunResult {
   status: 'success' | 'queued' | 'unknown' | 'failed' | 'stopped' | 'skipped';
   sessionId: string | null;
   error?: string;
+}
+
+export function scheduledTasksChanged(userId: string): void {
+  broadcastEphemeral({ type: 'scheduled-task.changed', data: { user_id: userId } });
 }
 
 const inFlight = new Set<string>();
@@ -651,22 +656,28 @@ export async function runScheduledTask(
     return { runId, status: 'failed', sessionId: null, error: message };
   } finally {
     inFlight.delete(taskId);
+    scheduledTasksChanged(task.user_id);
   }
 }
 
 export async function tickScheduledTasks(now = Date.now()): Promise<void> {
   const nowIso = new Date(now).toISOString();
+  const changedUsers = new Set<string>();
   const expired = getDb().prepare(`
-    SELECT id, stop_at FROM scheduled_tasks
+    SELECT id, user_id, stop_at FROM scheduled_tasks
     WHERE enabled = 1 AND stop_at IS NOT NULL AND stop_at <= ?
-  `).all(nowIso) as Array<{ id: string; stop_at: string }>;
-  for (const task of expired) stopTask(task.id, `已到截止时间（${task.stop_at}）`, nowIso);
+  `).all(nowIso) as Array<{ id: string; user_id: string; stop_at: string }>;
+  for (const task of expired) {
+    stopTask(task.id, `已到截止时间（${task.stop_at}）`, nowIso);
+    changedUsers.add(task.user_id);
+  }
   const dailyExpired = getDb().prepare(`
-    SELECT id, daily_stop_time, daily_stop_at, timezone FROM scheduled_tasks
+    SELECT id, user_id, daily_stop_time, daily_stop_at, timezone FROM scheduled_tasks
     WHERE enabled = 1 AND daily_stop_at IS NOT NULL AND daily_stop_at <= ?
-  `).all(nowIso) as Array<{ id: string; daily_stop_time: string; daily_stop_at: string; timezone: string }>;
+  `).all(nowIso) as Array<{ id: string; user_id: string; daily_stop_time: string; daily_stop_at: string; timezone: string }>;
   for (const task of dailyExpired) {
     stopTask(task.id, `已到每日停止时间（${task.daily_stop_time}，${task.timezone}）`, nowIso);
+    changedUsers.add(task.user_id);
   }
 
   // Daily stop guards must also be observed between executions (e.g. an
@@ -677,9 +688,14 @@ export async function tickScheduledTasks(now = Date.now()): Promise<void> {
     evaluatingConditions.add(task.id);
     try {
       const decision = await conditionDecision(task, now, true);
-      if (decision.pausedUntil || !decision.allowed || task.daily_paused_until) storeConditionDecision(task, decision);
+      if (decision.pausedUntil || !decision.allowed || task.daily_paused_until) {
+        storeConditionDecision(task, decision);
+        if ((decision.pausedUntil ?? null) !== task.daily_paused_until ||
+          (decision.pausedUntil ? null : decision.reason ?? null) !== task.waiting_reason) changedUsers.add(task.user_id);
+      }
     } catch (error) {
       stopTask(task.id, `条件配置无效：${error instanceof Error ? error.message : String(error)}`, nowIso);
+      changedUsers.add(task.user_id);
     } finally { evaluatingConditions.delete(task.id); }
   }
 
@@ -691,6 +707,7 @@ export async function tickScheduledTasks(now = Date.now()): Promise<void> {
 
   for (const task of due) {
     if (inFlight.has(task.id) || evaluatingConditions.has(task.id) || !task.next_run_at) continue;
+    changedUsers.add(task.user_id);
     if (task.start_conditions || task.daily_stop_conditions || task.daily_paused_until) {
       evaluatingConditions.add(task.id);
       let decision: ConditionDecision;
@@ -744,6 +761,7 @@ export async function tickScheduledTasks(now = Date.now()): Promise<void> {
       if (result.status === 'failed') console.error(`[SCHEDULE] ${task.id} failed: ${result.error}`);
     });
   }
+  for (const userId of changedUsers) scheduledTasksChanged(userId);
 }
 
 export function startScheduledTaskScheduler(intervalMs = 15_000): () => void {

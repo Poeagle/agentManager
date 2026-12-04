@@ -111,6 +111,13 @@ function refreshSessionLists(client: QueryClient, cancelInFlight: boolean, proje
   }
 }
 
+function refreshScheduledTasks(client: QueryClient) {
+  for (const queryKey of [['scheduled-tasks'], ['scheduled-task-runs']]) {
+    void client.cancelQueries({ queryKey });
+    void client.invalidateQueries({ queryKey });
+  }
+}
+
 function clearKnowledgeCardsRefresh() {
   clearTimeout(knowledgeCardsTimer);
   knowledgeCardsTimer = undefined;
@@ -192,6 +199,7 @@ export function connectStream() {
     useStreamStore.getState().setConnected(true);
     void queryClientRef?.invalidateQueries({ queryKey: SERVER_RESOURCE_QUERY_KEY });
     void queryClientRef?.invalidateQueries({ queryKey: ['notifications'] });
+    if (queryClientRef) refreshScheduledTasks(queryClientRef);
     clearKnowledgeCardsRefresh();
     if (queryClientRef) refreshTabKnowledgeChanges(queryClientRef);
     void queryClientRef?.invalidateQueries({ queryKey: ['tab-knowledge-change'] });
@@ -214,6 +222,10 @@ export function connectStream() {
       if (event.type === 'ping' || event.type === 'connected') return;
       if(event.type==='notification.changed'){
         void queryClientRef?.invalidateQueries({queryKey:['notifications']});return;
+      }
+      if (event.type === 'scheduled-task.changed') {
+        if (queryClientRef) refreshScheduledTasks(queryClientRef);
+        return;
       }
       if(event.type==='knowledge.changed' && event.session_id){
         scheduleKnowledgeCardsRefresh({ tabId: event.session_id });

@@ -551,9 +551,9 @@ export const api = {
   },
   scheduledTasks: {
     agentQuota:(projectId:string,agentId:string)=>fetchJSON<AgentQuotaResponse>(`/scheduled-tasks/agent-quota?project_id=${encodeURIComponent(projectId)}&agent_id=${encodeURIComponent(agentId)}`),
-    list: (projectId?: string) => {
+    list: (projectId?: string, signal?: AbortSignal) => {
       const query = projectId ? `?project_id=${encodeURIComponent(projectId)}` : '';
-      return fetchJSON<{ tasks: ScheduledTask[] }>(`/scheduled-tasks${query}`);
+      return fetchJSON<{ tasks: ScheduledTask[] }>(`/scheduled-tasks${query}`, { signal });
     },
     create: (data: ScheduledTaskInput) =>
       fetchJSON<{ ok: boolean; task: ScheduledTask }>('/scheduled-tasks', {

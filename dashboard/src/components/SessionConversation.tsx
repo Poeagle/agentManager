@@ -19,6 +19,7 @@ import {
   type ConversationRetry,
 } from "./ConversationRetryStatus";
 import { ConversationPromptEnhancer } from "./ConversationPromptEnhancer";
+import { SessionScheduledTaskCards } from './SessionScheduledTaskCards';
 import { ConversationSendButton } from "./ConversationSendButton";
 import { ConversationComposerEditor } from "./ConversationComposerEditor";
 import { ConversationImagePreviewRoot } from "./ConversationImagePreview";
@@ -1806,10 +1807,18 @@ export function SessionConversation({
     return knowledgeChangesByNextInput(changes, displayed.filter(message =>
       message.role === 'user' && !isWaitingConversationInput(message) && !automaticConversationContext(message.text)), hasMore);
   }, [showKnowledgeChanges, loading, knowledgeUpdates, displayed, hasMore]);
+  const showScheduledPlans = channelMessages !== undefined && active && canRead && !notificationView;
+  const { data: plannedSchedules } = useQuery({
+    queryKey: ['scheduled-tasks', undefined],
+    queryFn: ({ signal }) => api.scheduledTasks.list(undefined, signal),
+    select: data => data.tasks.filter(task => task.target_type === 'existing' && task.target_session_id === session.id),
+    enabled: showScheduledPlans,
+  });
+  const scheduledPlanCount = showScheduledPlans ? plannedSchedules?.length ?? 0 : 0;
   const latestKnowledgeChange = changesByInput?.get(null)?.at(-1);
   useLayoutEffect(() => {
-    if (latestKnowledgeChange && pinned.current) bottom.current?.scrollIntoView({ block: 'nearest' });
-  }, [latestKnowledgeChange]);
+    if ((latestKnowledgeChange || scheduledPlanCount) && pinned.current) bottom.current?.scrollIntoView({ block: 'nearest' });
+  }, [latestKnowledgeChange, scheduledPlanCount]);
   const knowledgeCards = (nextInput: string | null) => {
     const changes = changesByInput?.get(nextInput);
     return changes && <SessionKnowledgeCards tabId={session.id} changes={changes} />;
@@ -2381,6 +2390,7 @@ export function SessionConversation({
                 );
               })}
               {knowledgeCards(null)}
+              {showScheduledPlans && plannedSchedules?.length ? <SessionScheduledTaskCards tasks={plannedSchedules} onNavigate={navigate} /> : null}
               {waitingForText && !showLiveProgress && (!continuingAfterFollowup || sending) && (
                 <div className="session-chat-thinking" role="status">
                   <span aria-hidden="true" className="session-chat-thinking-icon"><AgentIcon session={{agent:sessionAgent(session)}} className="h-[13px] w-[13px]" /></span>

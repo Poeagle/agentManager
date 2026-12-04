@@ -115,6 +115,7 @@ it('isolates accounts including admins, rechecks revoked access, and sends inval
   const socket=await app.injectWS('/api/stream',{headers:{cookie:otherCookie}}),received:string[]=[];
   socket.on('message',bytes=>received.push(bytes.toString()));
   broadcastEphemeral({type:'notification.changed',data:{user_id:owner,id}});
+  broadcastEphemeral({type:'scheduled-task.changed',data:{user_id:owner}});
   broadcastEphemeral({type:'session.retry',session_id:'s',data:{retry:{private:'value'}}});
   await new Promise(resolve=>setTimeout(resolve,20));expect(received).toEqual([]);socket.close();
   getDb().prepare('UPDATE users SET disabled=1 WHERE id=?').run(owner);

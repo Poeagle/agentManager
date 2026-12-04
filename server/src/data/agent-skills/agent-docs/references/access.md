@@ -131,7 +131,7 @@ JSON
 
 ### WebSocket
 
-查询标签页状态时可直接调用 `GET /api/sessions/:id`。订阅 `WS /api/stream` 后，收到 `session.lifecycle`、`session_end` 或 `session_resume` 时，以事件的 `session_id` 重新读取该会话。断线重连后重新读取关注的会话。
+查询标签页状态时可直接调用 `GET /api/sessions/:id`。订阅 `WS /api/stream` 后，收到 `session.lifecycle`、`session_end` 或 `session_resume` 时，以事件的 `session_id` 重新读取该会话。收到 `scheduled-task.changed` 时，用 `scheduled_tasks.list` 或 `runs` 重新读取本人的定时任务。该事件只发送给任务所有者。断线重连后重新读取关注的会话和任务。
 
 在 Node.js 22 的受管运行时中使用 `call-socket`。传 `endpoint_id`、`path_params`、`query`，可选 `frames`、`until_type`、`max_messages` 和 `timeout_ms`。客户端输出逐行事件。终端被动观察用 `passive=1`，主动连接要先发送 `resize`，再按原协议提交输入。等待特定确认时使用 `until_type` 或消息数量上限，写入超时后先核对实际状态。
 

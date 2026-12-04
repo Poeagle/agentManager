@@ -32,17 +32,8 @@ import {
 import { ScheduleConditionsEditor } from './ScheduleConditionsEditor';
 import type { ChannelTab } from '../lib/platform-ai';
 import { Dialog } from './Dialog';
+import { DAYS, formatScheduledDate, scheduleDescription } from '../lib/scheduled-tasks';
 import './ScheduledTasksPanel.css';
-
-const DAYS = [
-  { value: 1, label: '一' },
-  { value: 2, label: '二' },
-  { value: 3, label: '三' },
-  { value: 4, label: '四' },
-  { value: 5, label: '五' },
-  { value: 6, label: '六' },
-  { value: 0, label: '日' },
-];
 
 // The manual-run endpoint returns these skips as 409 with the same message saved in run history.
 const BUSY_SKIP_MESSAGES = new Set([
@@ -178,37 +169,6 @@ function editorFromTask(task: ScheduledTask): EditorState {
     stopConditions,
     enabled: !!task.enabled,
   };
-}
-
-function scheduleDescription(task: Pick<ScheduledTask, 'schedule_kind' | 'schedule_value' | 'timezone' | 'daily_start_time' | 'daily_end_time' | 'start_conditions' | 'daily_stop_conditions'>): string {
-  if (task.schedule_kind === 'interval' && (task.start_conditions || task.daily_stop_conditions)) return `每 ${task.schedule_value} 分钟 · 按条件执行`;
-  if (task.schedule_kind === 'interval') return task.daily_start_time && task.daily_end_time
-    ? `每天 ${task.daily_start_time}–${task.daily_end_time}${task.daily_end_time < task.daily_start_time ? '（次日）' : ''} · 每 ${task.schedule_value} 分钟`
-    : `每 ${task.schedule_value} 分钟 · 全天`;
-  if (task.schedule_kind === 'daily') return `每天 ${task.schedule_value}`;
-  if (task.schedule_kind === 'weekly') {
-    const match = /^([0-6](?:,[0-6])*)@(\d{2}:\d{2})$/.exec(task.schedule_value);
-    if (!match) return task.schedule_value;
-    const labels = match[1].split(',').map((value) => DAYS.find((day) => day.value === Number(value))?.label).filter(Boolean);
-    return `每周${labels.join('、')} ${match[2]}`;
-  }
-  return `Cron · ${task.schedule_value}`;
-}
-
-function formatDate(value: string | null, timezone: string, precise = false): string {
-  if (!value) return '未安排';
-  const normalized = value.includes('T') ? value : `${value.replace(' ', 'T')}Z`;
-  const date = new Date(normalized);
-  if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat('zh-CN', {
-    timeZone: timezone,
-    ...(precise ? { year: 'numeric' as const, second: '2-digit' as const } : {}),
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  }).format(date);
 }
 
 function formatEpochSeconds(value: number | null): string {
@@ -495,10 +455,10 @@ export function ScheduledTasksPanel({
     { key: 'schedule', title: '执行计划', value: (task) => `${scheduleDescription(task)} ${task.timezone}` },
     { key: 'target', title: '目标标签页', value: (task) => task.target_type === 'existing' ? tabNames.get(task.target_session_id ?? '') ?? '现有标签页' : `新建 ${task.new_mode === 'terminal' ? 'Terminal' : 'Session'}` },
     { key: 'state', title: '状态', value: (task) => task.enabled ? task.daily_paused_until && Date.parse(task.daily_paused_until) > Date.now() ? '今日暂停' : task.waiting_reason ? '等待条件' : task.last_status === 'failed' ? '执行失败' : '已启用' : task.stop_reason ? '已停止' : '已暂停' },
-    { key: 'next', title: '下次执行', value: (task) => task.next_run_at, kind: 'date', format: (value) => formatDate(value == null ? null : String(value), editor.timezone) },
+    { key: 'next', title: '下次执行', value: (task) => task.next_run_at, kind: 'date', format: (value) => formatScheduledDate(value == null ? null : String(value), editor.timezone) },
   ]);
   const runTable = useTableModel(runsQuery.data?.runs ?? [], [
-    { key: 'started', title: '执行时间', value: (run) => run.started_at, kind: 'date', format: (value) => formatDate(value == null ? null : String(value), selectedTask?.timezone ?? editor.timezone) },
+    { key: 'started', title: '执行时间', value: (run) => run.started_at, kind: 'date', format: (value) => formatScheduledDate(value == null ? null : String(value), selectedTask?.timezone ?? editor.timezone) },
     { key: 'trigger', title: '触发方式', value: (run) => run.trigger === 'manual' ? '手动执行' : '计划执行' },
     { key: 'status', title: '执行状态', value: (run) => RUN_STATUS_LABEL[run.status] },
     { key: 'session', title: '目标标签页', value: (run) => run.session_id ? tabNames.get(run.session_id) || (sessionsQuery.data?.sessions ?? []).find((session) => session.id === run.session_id)?.task || '会话标签页' : null },
@@ -562,7 +522,7 @@ export function ScheduledTasksPanel({
                           </span>
                       </td>
                       <td ><time className="whitespace-nowrap font-mono text-[11px] tabular-nums" style={{ color: task.enabled ? 'var(--accent)' : 'var(--text-muted)' }}>
-                            {formatDate(task.next_run_at, task.timezone)}
+                            {formatScheduledDate(task.next_run_at, task.timezone)}
                       </time></td>
                       <td ><TableActions>
                         <TableActionButton onClick={() => void runNow(task)} disabled={runningId === task.id || stopped}  title={stopped ? '请先重新启用任务' : '立即执行'} style={{ color: 'var(--accent)' }}>
@@ -753,7 +713,7 @@ export function ScheduledTasksPanel({
               <section aria-label="任务运行情况" className="rounded-xl border" style={{ borderColor: 'var(--border)', background: 'var(--bg-secondary)' }}>
                 <div className="space-y-1 px-3 py-2">
                   <h2 className="text-sm font-semibold">运行情况</h2>
-                  <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>下次触发：{formatDate(selectedTask.next_run_at, selectedTask.timezone)} · 上次执行：{selectedTask.last_run_at ? formatDate(selectedTask.last_run_at, selectedTask.timezone) : '尚未执行'} · 已发送 {selectedTask.successful_runs} 次 · 连续失败 {selectedTask.consecutive_failures} 次</p>
+                  <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>下次触发：{formatScheduledDate(selectedTask.next_run_at, selectedTask.timezone)} · 上次执行：{selectedTask.last_run_at ? formatScheduledDate(selectedTask.last_run_at, selectedTask.timezone) : '尚未执行'} · 已发送 {selectedTask.successful_runs} 次 · 连续失败 {selectedTask.consecutive_failures} 次</p>
                   {(selectedTask.stop_reason || selectedTask.last_error || selectedTask.daily_pause_reason || selectedTask.waiting_reason) && <p className="text-xs" style={{ color: selectedTask.last_error ? 'var(--error)' : 'var(--text-secondary)' }}>{selectedTask.stop_reason || selectedTask.last_error || selectedTask.daily_pause_reason || selectedTask.waiting_reason}</p>}
                 </div>
               <div className="border-t px-4 py-3" style={{ borderColor: 'var(--border)' }}>
@@ -761,7 +721,7 @@ export function ScheduledTasksPanel({
                 <DataTable label="定时任务执行记录" model={runTable} minWidth={760} columnWidths={['w-[20%]', 'w-[13%]', 'w-[13%]', 'w-[18%]', 'w-[36%]']} className="max-h-80" loading={runsQuery.isLoading} error={runsQuery.isError ? '执行记录加载失败' : undefined}
                   onRetry={() => { void runsQuery.refetch(); }} empty={runTable.rows.length === 0} emptyMessage={runTable.active ? '没有匹配的执行记录' : '还没有执行记录'}>
                       {runTable.rows.map((run) => <tr key={run.id}  >
-                          <td className="font-mono tabular-nums">{formatDate(run.started_at, selectedTask.timezone, true)}</td>
+                          <td className="font-mono tabular-nums">{formatScheduledDate(run.started_at, selectedTask.timezone, true)}</td>
                           <td >{run.trigger === 'manual' ? '手动执行' : '计划执行'}</td>
                           <td style={{ color: run.status === 'success' ? 'var(--success)' : run.status === 'failed' ? 'var(--error)' : 'var(--text-secondary)' }}>{RUN_STATUS_LABEL[run.status]}</td>
                           <td className="truncate">{run.session_id ? tabNames.get(run.session_id) || (sessionsQuery.data?.sessions ?? []).find((session) => session.id === run.session_id)?.task || '会话标签页' : '—'}</td>

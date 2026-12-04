@@ -35,7 +35,7 @@ export const streamRoutes: FastifyPluginAsync = async (app) => {
         try{const data=JSON.parse(event.data||'{}');if(data.targetUserId===userId||data.actorUserId===userId)socket.send(JSON.stringify(event));}catch{/* Closed socket or malformed event. */}
         return;
       }
-      if(event.type==='notification.changed'){
+      if(event.type==='notification.changed'||event.type==='scheduled-task.changed'){
         try{const data=JSON.parse(event.data||'{}');if(data.user_id!==userId||!userHasPermission(userId,'agent_api'))return;socket.send(JSON.stringify(event));}catch{/* Closed socket or malformed event. */}
         return;
       }
