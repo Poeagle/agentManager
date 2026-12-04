@@ -1,0 +1,114 @@
+import { expect, test } from '@playwright/test';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
+
+const toolNames = ['File Explorer', 'Source Control', 'Session 历史', '定时任务', 'Skills', '项目授权'];
+
+test('workspace tools remain available from the project directory and include unopened projects', async ({ page, browser }) => {
+  const { needsSetup } = await (await page.request.get('/api/auth/status')).json();
+  const login = await page.request.post(needsSetup ? '/api/auth/setup' : '/api/auth/login', {
+    data: { username: 'e2e-admin', password: 'test-password' },
+  });
+  expect(login.ok()).toBe(true);
+  const { user } = await login.json();
+  const projects = [];
+  for (const [suffix, name] of [['a', 'Workspace Alpha'], ['b', 'Workspace Beta']]) {
+    const path = join(process.cwd(), '.test-data', 'e2e', `global-tool-${suffix}`);
+    const skillPath = join(path, '.agents', 'skills', `${suffix}-tool`);
+    mkdirSync(skillPath, { recursive: true });
+    execFileSync('git', ['init', '-q', '-b', 'workspace-test', path]);
+    writeFileSync(join(path, `${suffix}-file.txt`), `Project ${suffix} file`);
+    writeFileSync(join(skillPath, 'SKILL.md'), `---\nname: Workspace skill ${suffix}\ndescription: Workspace fixture\n---\n# Instructions`);
+    const response = await page.request.post('/api/projects', { data: { name, path } });
+    expect(response.ok()).toBe(true);
+    const { project } = await response.json();
+    projects.push(project);
+    expect((await page.request.post('/api/scheduled-tasks', { data: {
+      project_id: project.id, name: `Workspace task ${suffix}`, prompt: 'Fixture', schedule_kind: 'daily',
+      schedule_value: '09:00', timezone: 'UTC', target_type: 'new', new_mode: 'terminal', enabled: false,
+    } })).ok()).toBe(true);
+    expect((await page.request.post(`/api/knowledge/revisions?scope=project&project_id=${project.id}`, { data: {
+      kind: 'memory', operation: 'write', item_id: 'workspace-memory', request_id: `workspace-${suffix}`,
+      base_revision: 0, title: `Workspace memory ${suffix}`, description: 'Fixture', content: `Body from ${name}`, reason: 'Fixture',
+    } })).ok()).toBe(true);
+  }
+  const [alpha, beta] = projects;
+  const Database = createRequire(import.meta.url)('../server/node_modules/better-sqlite3');
+  const db = new Database(join(process.cwd(), '.test-data', 'e2e', 'agentmanager.db'));
+  try {
+    const insert = db.prepare(`INSERT INTO sessions(id, project_id, task, status, mode, cli_type, created_by_user_id)
+      VALUES (?, ?, ?, 'completed', 'session', 'codex', ?)`);
+    insert.run('global-tool-history-a', alpha.id, 'Workspace history a', user.id);
+    insert.run('global-tool-history-b', beta.id, 'Workspace history b', user.id);
+  } finally { db.close(); }
+  const member = { username: 'global-tool-reader', password: 'test-password' };
+  const createdMember = await page.request.post('/api/users', { data: member });
+  expect(createdMember.ok()).toBe(true);
+  const { user: reader } = await createdMember.json();
+  expect((await page.request.put(`/api/projects/${alpha.id}/access/${reader.id}`, {
+    data: { access_level: 'read', can_session: false, can_terminal: false, session_clients: [] },
+  })).ok()).toBe(true);
+  await page.request.put('/api/settings', { data: { settings: { statusline_prompted: 'true' } } });
+  await page.request.put('/api/user-state/app', { data: { value: {
+    projectTabs: [{ projectId: alpha.id, projectName: alpha.name }], activeTab: `project-${alpha.id}`,
+  } } });
+  await page.goto('/');
+  const header = page.getByRole('banner');
+  await header.getByRole('button', { name: '项目列表', exact: true }).click();
+  await expect(page.getByRole('table', { name: '项目列表', exact: true })).toBeVisible();
+  for (const name of toolNames) await expect(header.getByRole('button', { name, exact: true })).toBeVisible({ timeout: 3500 });
+  await header.getByRole('button', { name: 'Skills', exact: true }).click();
+  const skills = page.getByRole('table', { name: 'Skills', exact: true });
+  await expect(skills.getByRole('columnheader', { name: '所属项目' })).toBeVisible();
+  await expect(skills.getByRole('row', { name: /Workspace skill a/ })).toContainText(alpha.name);
+  await expect(skills.getByRole('row', { name: /Workspace skill b/ })).toContainText(beta.name);
+  await page.getByRole('button', { name: '共享知识', exact: true }).click();
+  const memories = page.getByRole('table', { name: '共享记忆' });
+  await expect(memories.getByRole('row', { name: /Workspace memory a/ })).toContainText(alpha.name);
+  const betaMemory = memories.getByRole('row', { name: /Workspace memory b/ });
+  await expect(betaMemory).toContainText(beta.name);
+  await betaMemory.getByRole('button', { name: '详情' }).click();
+  await expect(page.getByRole('dialog', { name: 'Workspace memory b' })).toContainText(`Body from ${beta.name}`);
+  await page.getByRole('button', { name: '关闭Workspace memory b' }).click();
+
+  await header.getByRole('button', { name: 'Session 历史' }).click();
+  const history = page.getByRole('table', { name: '会话历史' });
+  await expect(history.getByRole('row', { name: /Workspace history a/ })).toContainText(alpha.name);
+  await expect(history.getByRole('row', { name: /Workspace history b/ })).toContainText(beta.name);
+  await header.getByRole('button', { name: '定时任务' }).click();
+  const schedules = page.getByRole('table', { name: '定时任务列表' });
+  await expect(schedules.getByRole('row', { name: /Workspace task a/ })).toContainText(alpha.name);
+  await expect(schedules.getByRole('row', { name: /Workspace task b/ })).toContainText(beta.name);
+  await header.getByRole('button', { name: '项目授权' }).click();
+  const access = page.getByRole('table', { name: '项目授权' });
+  await expect(access.getByRole('row', { name: /Workspace Alpha/ })).toContainText(member.username);
+  await access.getByRole('button', { name: '管理 Workspace Beta 的授权' }).click();
+  await expect(page.getByRole('dialog', { name: '项目授权 · Workspace Beta' })).toBeVisible();
+  await page.getByRole('button', { name: '关闭项目授权 · Workspace Beta' }).click();
+
+  await header.getByRole('button', { name: 'Source Control' }).click();
+  const repositories = page.getByRole('navigation', { name: '项目仓库' });
+  await expect(repositories.getByRole('button', { name: alpha.name, exact: true })).toBeVisible();
+  await repositories.getByRole('button', { name: beta.name, exact: true }).click();
+  await expect(page.getByText('b-file.txt', { exact: true }).first()).toBeVisible();
+
+  await header.getByRole('button', { name: 'File Explorer', exact: true }).click();
+  const roots = page.getByRole('navigation', { name: '项目根目录' });
+  await expect(roots.getByRole('button', { name: alpha.name, exact: true })).toBeVisible();
+  await roots.getByRole('button', { name: beta.name, exact: true }).click();
+  await expect(page.getByRole('complementary', { name: '项目文件树' }).getByRole('button', { name: 'b-file.txt', exact: true })).toBeVisible();
+  await expect(page.getByRole('navigation', { name: '项目标签' }).getByRole('button', { name: beta.name, exact: true })).toHaveCount(0);
+
+  const context = await browser.newContext({ baseURL: new URL(page.url()).origin });
+  try {
+    const visitor = await context.newPage();
+    await visitor.request.post('/api/auth/login', { data: member });
+    await visitor.goto('/');
+    await visitor.getByRole('banner').getByRole('button', { name: 'Skills' }).click();
+    await expect(visitor.getByRole('table', { name: 'Skills' }).getByRole('row', { name: /Workspace skill a/ })).toBeVisible();
+    await expect(visitor.getByText('Workspace skill b', { exact: true })).toHaveCount(0);
+    await expect(visitor.getByRole('banner').getByRole('button', { name: '项目授权' })).toHaveCount(0);
+  } finally { await context.close(); }
+});

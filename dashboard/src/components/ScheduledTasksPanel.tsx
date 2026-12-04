@@ -20,6 +20,7 @@ import {
 import {
   ApiError,
   api,
+  type Project,
   type ScheduleKind,
   type ScheduledNewMode,
   type ScheduledTask,
@@ -28,7 +29,6 @@ import {
   type ScheduledConditionGroup,
   type Session,
 } from '../lib/api';
-import type { TerminalInstance } from '../lib/project-session-state';
 import { ScheduleConditionsEditor } from './ScheduleConditionsEditor';
 import { Dialog } from './Dialog';
 import './ScheduledTasksPanel.css';
@@ -244,25 +244,31 @@ const fieldClass = 'w-full min-w-0 rounded-md border px-2.5 py-1.5 text-[13px] o
 const fieldStyle = { background: 'var(--bg-primary)', borderColor: 'var(--border)', color: 'var(--text-primary)' };
 
 export function ScheduledTasksPanel({
-  projectId,
+  projectId: scopedProjectId,
+  projects,
   sessionTabs = [],
 }: {
-  projectId: string;
-  sessionTabs?: readonly TerminalInstance[];
+  projectId?: string;
+  projects?: readonly Project[];
+  sessionTabs?: readonly { id: string; label: string; customLabel?: string }[];
 }) {
   const queryClient = useQueryClient();
   const [editor, setEditor] = useState<EditorState>(() => emptyEditor());
   const [page, setPage] = useState<'list' | 'edit'>('list');
   const [formError, setFormError] = useState('');
   const [runningId, setRunningId] = useState<string | null>(null);
+  const [editorProjectId, setEditorProjectId] = useState('');
+  const projectId = scopedProjectId ?? editorProjectId;
+  const projectMap = new Map(projects?.map(project => [project.id, project]));
+  const writableProjects = projects?.filter(project => project.tool_access?.access_level !== 'read' && project.tool_access !== null) ?? [];
 
   const tasksQuery = useQuery({
-    queryKey: ['scheduled-tasks', projectId],
-    queryFn: () => api.scheduledTasks.list(projectId),
+    queryKey: ['scheduled-tasks', scopedProjectId],
+    queryFn: () => api.scheduledTasks.list(scopedProjectId),
     refetchInterval: 15_000,
   });
   const sessionsQuery = useWorkspaceSessionList();
-  const tasks = tasksQuery.data?.tasks ?? [];
+  const tasks = (tasksQuery.data?.tasks ?? []).filter(task => !projects || projectMap.has(task.project_id));
   const tabNames = useMemo(() => new Map(
     sessionTabs.map((tab) => [tab.id, tab.customLabel?.trim() || tab.label]),
   ), [sessionTabs]);
@@ -287,7 +293,7 @@ export function ScheduledTasksPanel({
   const quotaQuery = useQuery({
     queryKey: ['agent-weekly-quota',projectId,editor.targetType==='new'?editor.newCliType:selectedTargetSession?.agent_id||selectedTargetSession?.cli_type],
     queryFn: () => api.scheduledTasks.agentQuota(projectId,editor.targetType==='new'?editor.newCliType:selectedTargetSession?.agent_id||selectedTargetSession?.cli_type||''),
-    enabled: page === 'edit' && usesAgentQuota,
+    enabled: page === 'edit' && !!projectId && usesAgentQuota,
     refetchInterval: usesAgentQuota ? 60_000 : false,
     staleTime: 30_000,
     retry: false,
@@ -308,7 +314,7 @@ export function ScheduledTasksPanel({
 
   const refresh = async () => {
     await Promise.all([
-      queryClient.invalidateQueries({ queryKey: ['scheduled-tasks', projectId] }),
+      queryClient.invalidateQueries({ queryKey: ['scheduled-tasks'] }),
       queryClient.invalidateQueries({ queryKey: ['scheduled-task-runs'] }),
       queryClient.invalidateQueries({ queryKey: ['sessions'] }),
     ]);
@@ -316,6 +322,7 @@ export function ScheduledTasksPanel({
 
   const saveMutation = useMutation({
     mutationFn: async () => {
+      if (!projectId || projects && !projectMap.has(projectId)) throw new Error('请选择有权操作的项目');
       if (!editor.name.trim()) throw new Error('请输入任务名称');
       if (!editor.prompt.trim()) throw new Error('请输入提示词');
       if (editor.targetType === 'existing' && !editor.targetSessionId) throw new Error('请选择目标标签页');
@@ -454,6 +461,7 @@ export function ScheduledTasksPanel({
   };
 
   const openEditor = (task?: ScheduledTask) => {
+    setEditorProjectId(task?.project_id ?? (writableProjects.length === 1 ? writableProjects[0].id : ''));
     setEditor(task ? editorFromTask(task) : emptyEditor());
     setFormError('');
     setPage('edit');
@@ -465,6 +473,7 @@ export function ScheduledTasksPanel({
   }, [saveMutation.isPending]);
 
   const taskTable = useTableModel(tasks, [
+    ...(projects ? [{ key: 'project', title: '所属项目', filterMode: 'enum' as const, value: (task: ScheduledTask) => projectMap.get(task.project_id)?.name }] : []),
     { key: 'name', title: '任务名称', value: (task) => task.name },
     { key: 'schedule', title: '执行计划', value: (task) => `${scheduleDescription(task)} ${task.timezone}` },
     { key: 'target', title: '目标标签页', value: (task) => task.target_type === 'existing' ? tabNames.get(task.target_session_id ?? '') ?? '现有标签页' : `新建 ${task.new_mode === 'terminal' ? 'Terminal' : 'Session'}` },
@@ -491,6 +500,7 @@ export function ScheduledTasksPanel({
           </div>
           <button
             onClick={() => openEditor()}
+            disabled={!!projects && !writableProjects.length}
             className="flex items-center gap-1.5 rounded border px-3 py-1.5 text-xs font-medium"
             style={{ borderColor: 'var(--border)', color: 'var(--text-primary)' }}
           >
@@ -510,7 +520,7 @@ export function ScheduledTasksPanel({
               <h2 className="text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>任务列表</h2>
               <span className="text-[10px] tabular-nums" style={{ color: 'var(--text-muted)' }}>{tasks.length} 个任务</span>
             </div>
-              <DataTable label="定时任务列表" model={taskTable} minWidth={850} actions columnWidths={['w-[22%]', '', 'w-[14%]', 'w-28', 'w-44']}
+              <DataTable label="定时任务列表" model={taskTable} minWidth={850} actions columnWidths={[...(projects ? ['w-36'] : []), 'w-[22%]', '', 'w-[14%]', 'w-28', 'w-44']}
                 loading={tasksQuery.isLoading} error={tasksQuery.error?.message} onRetry={() => { void tasksQuery.refetch(); }}
                 empty={taskTable.rows.length === 0} emptyMessage={tasks.length ? '没有匹配的任务' : '还没有定时任务'}>
                 {taskTable.rows.map((task) => {
@@ -521,7 +531,8 @@ export function ScheduledTasksPanel({
                     ? tabNames.get(task.target_session_id ?? '') ?? '现有标签页'
                     : `新建 ${task.new_mode === 'terminal' ? 'Terminal' : 'Session'}`;
                   return (
-                    <tr key={task.id}  >
+                    <tr key={task.id}>
+                      {projects && <td>{projectMap.get(task.project_id)?.name}</td>}
                       <td >
                         <button onClick={() => openEditor(task)} className="block max-w-full truncate text-left font-medium hover:underline" style={{ color: 'var(--accent)' }} title={task.name} aria-label={`查看任务 ${task.name}`}>{task.name}</button>
                         {(task.stop_reason || task.last_error || task.waiting_reason || dailyPaused) && <p className="mt-1 truncate text-[10px]" title={task.stop_reason || task.last_error || task.waiting_reason || task.daily_pause_reason || ''} style={{ color: stopped || dailyPaused ? '#f59e0b' : task.last_error ? 'var(--error)' : 'var(--text-muted)' }}>{task.stop_reason || task.last_error || task.waiting_reason || task.daily_pause_reason}</p>}
@@ -581,6 +592,16 @@ export function ScheduledTasksPanel({
                   <span style={{ color: 'var(--text-secondary)' }}>任务名称</span>
                   <input value={editor.name} onChange={(event) => setEditor({ ...editor, name: event.target.value })} maxLength={120} placeholder="例如：每日代码巡检" className={fieldClass} style={fieldStyle} />
                 </label>
+                {projects && <label className="w-44 space-y-1 text-xs">
+                  <span style={{ color: 'var(--text-secondary)' }}>所属项目</span>
+                  <select className={fieldClass} style={fieldStyle} value={projectId} disabled={!!editor.id} onChange={event => {
+                    setEditorProjectId(event.target.value);
+                    setEditor(current => ({ ...current, targetSessionId: '', newEnvironmentId: '', newModel: '', newProvider: '' }));
+                  }}>
+                    <option value="">选择项目</option>
+                    {(editor.id ? projects : writableProjects).map(project => <option value={project.id} key={project.id}>{project.name}</option>)}
+                  </select>
+                </label>}
                 <label className="w-56 max-w-full space-y-1 text-xs">
                   <span style={{ color: 'var(--text-secondary)' }}>时区</span>
                   <input value={editor.timezone} onChange={(event) => setEditor({ ...editor, timezone: event.target.value })} list="schedule-timezones" className={fieldClass} style={fieldStyle} />

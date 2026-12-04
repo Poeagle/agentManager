@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import {
   api,
+  type Project,
   type SkillGroup,
   type PlatformSkill,
   type SkillMarketplaceResult,
@@ -24,17 +25,19 @@ import { knowledgeApi, knowledgeEntryKey, knowledgeItemsKey, knowledgeScopeLabel
 import { formatDisplayTimestamp } from '../lib/display-clock';
 import { hasPermission, usePermissions } from '../lib/permissions';
 
-type DirectorySkill = { kind: 'directory'; tool: string; scope: string; dirName: string; name: string; path: string; readOnly: boolean };
+type DirectorySkill = { kind: 'directory'; projectId: string; tool: string; scope: string; dirName: string; name: string; path: string; readOnly: boolean };
 type LibrarySkill = { kind: 'library'; skill: PlatformSkill };
-type SharedSkill = { kind: 'shared'; scope: KnowledgeScope; item: KnowledgeEntry };
+type SharedSkill = { kind: 'shared'; projectId: string; scope: KnowledgeScope; item: KnowledgeEntry };
 type SkillTarget = DirectorySkill | LibrarySkill | SharedSkill;
 type SkillRow = {
   id: string; type: string; name: string; description?: string; updatedAt?: string;
   readCount?: number;
+  projectName: string;
   target: SkillTarget; canDelete: boolean;
 };
 
 const columns: TableColumn<SkillRow>[] = [
+  { key: 'project', title: '所属项目', value: row => row.projectName, filterMode: 'enum' },
   { key: 'type', title: '类型', value: row => row.type },
   { key: 'name', title: '名称', value: row => row.name, filterMode: 'text' },
   { key: 'reads', title: 'Agent 读取', value: row => row.readCount, kind: 'number' },
@@ -44,7 +47,7 @@ const columns: TableColumn<SkillRow>[] = [
 const toolbarButton = 'inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded px-2 text-xs hover:bg-[var(--bg-tertiary)] aria-pressed:bg-[var(--bg-tertiary)] aria-pressed:text-[var(--accent)]';
 const rowButton = 'rounded border border-[var(--border)] px-2 py-1 text-xs whitespace-nowrap hover:bg-[var(--bg-tertiary)]';
 
-export function ProjectSkillsPanel({ projectId, projectName, currentUserId }: { projectId: string; projectName?: string; currentUserId: string }) {
+export function ProjectSkillsPanel({ projects, currentUserId }: { projects: readonly Project[]; currentUserId: string }) {
   const qc = useQueryClient();
   const permissions = usePermissions();
   const [view, setView] = useState<'library' | 'market' | 'knowledge'>('library');
@@ -52,6 +55,7 @@ export function ProjectSkillsPanel({ projectId, projectName, currentUserId }: { 
   const [managingAccess, setManagingAccess] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState<SkillRow>();
   const [creating, setCreating] = useState(false);
+  const [createProjectId, setCreateProjectId] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [searchInput, setSearchInput] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
@@ -59,14 +63,24 @@ export function ProjectSkillsPanel({ projectId, projectName, currentUserId }: { 
   const libraryKey = ['skill-library', currentUserId];
   const marketKey = ['skill-marketplace', currentUserId];
   const library = useQuery({ queryKey: libraryKey, queryFn: api.skills.library });
-  const knowledgeScopes = ['project', 'platform', 'private-project', 'private-platform'] as const;
-  const knowledgeQueries = useQueries({ queries: knowledgeScopes.map(scope => ({
-    queryKey: knowledgeItemsKey(scope, projectId, 'skill', '', false, currentUserId),
-    queryFn: ({ signal }: { signal: AbortSignal }) => knowledgeApi.list(scope, projectId, 'skill', '', false, signal), retry: false,
+  const platform = { id: '', name: '全平台' };
+  const locations = [
+    ...(['platform', 'private-platform'] as const).map(scope => ({ scope, project: platform })),
+    ...projects.flatMap(project => (['project', 'private-project'] as const).map(scope => ({ scope, project }))),
+  ];
+  const knowledgeQueries = useQueries({ queries: locations.map(({ scope, project }) => ({
+    queryKey: knowledgeItemsKey(scope, project.id, 'skill', '', false, currentUserId),
+    queryFn: ({ signal }: { signal: AbortSignal }) => knowledgeApi.list(scope, project.id, 'skill', '', false, signal), retry: false,
   })) });
-  const groupsQuery = useQuery({ queryKey: ['skills', projectId], queryFn: () => api.skills.list(projectId) });
-  const groups = groupsQuery.data?.groups ?? [];
-  const createLocations = groups.filter(group => !group.readOnly);
+  const groupsQueries = useQueries({ queries: projects.map(project => ({
+    queryKey: ['skills', project.id], queryFn: () => api.skills.list(project.id), retry: false,
+  })) });
+  const projectGroups = projects.map((project, index) => ({ project, groups: groupsQueries[index].data?.groups ?? [] }));
+  const writableProjects = projectGroups.filter(({ project, groups }) => project.tool_access?.access_level !== 'read'
+    && project.tool_access !== null && groups.some(group => !group.readOnly));
+  const createProject = writableProjects.find(({ project }) => project.id === createProjectId) ?? writableProjects[0];
+  const createLocations = createProject?.groups.filter(group => !group.readOnly) ?? [];
+  const marketProjectId = projects[0]?.id ?? '';
 
   useEffect(() => {
     const timer = window.setTimeout(() => setSearchQuery(searchInput.trim()), 320);
@@ -75,9 +89,9 @@ export function ProjectSkillsPanel({ projectId, projectName, currentUserId }: { 
 
   const searchReady = searchQuery.length === 0 || searchQuery.length >= 2;
   const marketSearch = useQuery({
-    queryKey: [...marketKey, projectId, searchQuery],
-    queryFn: () => api.skills.marketplaceSearch(projectId, searchQuery),
-    enabled: view === 'market' && searchReady,
+    queryKey: [...marketKey, marketProjectId, searchQuery],
+    queryFn: () => api.skills.marketplaceSearch(marketProjectId, searchQuery),
+    enabled: view === 'market' && !!marketProjectId && searchReady,
     staleTime: 5 * 60 * 1000,
     retry: 1,
   });
@@ -87,27 +101,27 @@ export function ProjectSkillsPanel({ projectId, projectName, currentUserId }: { 
     void qc.invalidateQueries({ queryKey: marketKey });
   };
   const refreshRows = () => {
-    void groupsQuery.refetch();
+    void qc.invalidateQueries({ queryKey: ['skills'] });
     refreshLibrary();
-    void qc.invalidateQueries({ queryKey: ['shared-knowledge', projectId] });
+    void qc.invalidateQueries({ queryKey: ['shared-knowledge'] });
   };
   const deleteMutation = useMutation({
     mutationFn: (target: DirectorySkill | LibrarySkill) => target.kind === 'library'
       ? api.skills.removePersonal(target.skill.id)
-      : api.skills.remove(projectId, target.tool, target.scope, target.dirName),
+      : api.skills.remove(target.projectId, target.tool, target.scope, target.dirName),
     onSuccess: (_result, target) => {
       if (target.kind === 'library') {
         qc.removeQueries({ queryKey: ['skill-package', currentUserId, librarySkillEndpoint(target.skill)] });
         refreshLibrary();
       } else {
-        void qc.invalidateQueries({ queryKey: ['skills', projectId] });
+        void qc.invalidateQueries({ queryKey: ['skills', target.projectId] });
       }
       setConfirmDelete(undefined);
     },
   });
 
   const installMutation = useMutation({
-    mutationFn: (skill: SkillMarketplaceResult) => api.skills.marketplaceInstall(projectId, skill),
+    mutationFn: (skill: SkillMarketplaceResult) => api.skills.marketplaceInstall(marketProjectId, skill),
     onSuccess: ({ skill }) => {
       setError(null);
       setLastInstalled(skill.name);
@@ -119,44 +133,51 @@ export function ProjectSkillsPanel({ projectId, projectName, currentUserId }: { 
     onError: (e: Error) => { setError(`下载失败：${e.message}`); refreshLibrary(); },
   });
 
-  const sharedGroups = knowledgeScopes.map((scope, index) => ({ scope,
+  const sharedGroups = locations.map(({ scope, project }, index) => ({ scope, project,
     label: scope === 'project' ? '项目共享 Skills' : scope === 'platform' ? '平台共享 Skills' : knowledgeScopeLabels[scope],
     data: knowledgeQueries[index].data,
   }));
   const rows: SkillRow[] = [
-    ...sharedGroups.flatMap(({ scope, label, data }) => (data?.items ?? []).filter(skill => !skill.archived).map((skill): SkillRow => ({
-      id: `${scope}:${knowledgeEntryKey(skill)}`, type: skill.owner_id ? `获授权 · ${skill.owner_name}` : label,
+    ...sharedGroups.flatMap(({ scope, project, label, data }) => (data?.items ?? []).filter(skill => !skill.archived).map((skill): SkillRow => ({
+      id: `${project.id}:${scope}:${knowledgeEntryKey(skill)}`, projectName: project.name, type: skill.owner_id ? `获授权 · ${skill.owner_name}` : label,
       name: skill.title, description: skill.description, updatedAt: skill.published_at,
       readCount: skill.agent_read_count ?? 0,
-      target: { kind: 'shared', scope, item: skill }, canDelete: !!data?.can_write && !skill.owner_id,
+      target: { kind: 'shared', projectId: project.id, scope, item: skill }, canDelete: !!data?.can_write && !skill.owner_id,
     }))),
     ...(library.data?.skills ?? []).filter(skill => skill.source === 'builtin' || skill.source === 'personal').map((skill): SkillRow => ({
-      id: `${skill.source}:${knowledgeEntryKey(skill)}`, type: skill.owner_id ? `获授权 · ${skill.owner_name}` : skill.source === 'builtin' ? '平台内置' : '我的 Skills',
+      id: `${skill.source}:${knowledgeEntryKey(skill)}`, projectName: '全平台', type: skill.owner_id ? `获授权 · ${skill.owner_name}` : skill.source === 'builtin' ? '平台内置' : '我的 Skills',
       name: skill.name, description: skill.description, updatedAt: skill.updated_at,
       readCount: skill.agent_read_count ?? 0,
       target: { kind: 'library', skill }, canDelete: skill.source === 'personal' && !skill.owner_id && hasPermission(permissions.data, 'agent_api', 'write'),
     })),
-    ...groups.flatMap(group => group.skills.map((skill): SkillRow => ({
-      id: `${group.key}:${skill.dirName}`, type: `${group.toolLabel} · ${group.scope === 'project' ? '项目目录' : group.scope === 'system' ? '系统' : '全局'}`,
-      name: skill.name, description: skill.description, updatedAt: skill.updated_at,
-      target: { kind: 'directory', tool: group.tool, scope: group.scope, dirName: skill.dirName, name: skill.name, path: skill.path, readOnly: group.readOnly },
-      canDelete: !group.readOnly,
-    }))),
+    ...new Map(projectGroups.flatMap(({ project, groups }) => groups.flatMap(group => group.skills.map(skill => {
+      const id = `${group.tool}:${skill.path}`;
+      const readOnly = group.readOnly || (group.scope === 'project' && project.tool_access?.access_level === 'read');
+      const row: SkillRow = {
+        id, projectName: group.scope === 'project' ? project.name : '全平台',
+        type: `${group.toolLabel} · ${group.scope === 'project' ? '项目目录' : group.scope === 'system' ? '系统' : '全局'}`,
+        name: skill.name, description: skill.description, updatedAt: skill.updated_at,
+        target: { kind: 'directory', projectId: project.id, tool: group.tool, scope: group.scope, dirName: skill.dirName,
+          name: skill.name, path: skill.path, readOnly },
+        canDelete: !readOnly,
+      };
+      return [id, row] as const;
+    })))).values(),
   ];
   const model = useTableModel(rows, columns, { key: 'updated', direction: 'desc' });
-  const isLoading = groupsQuery.isLoading || library.isLoading || knowledgeQueries.some(query => query.isLoading);
-  const loadError = groupsQuery.error ?? library.error ?? knowledgeQueries.find(query => query.error)?.error;
+  const isLoading = groupsQueries.some(query => query.isLoading) || library.isLoading || knowledgeQueries.some(query => query.isLoading);
+  const loadError = groupsQueries.find(query => query.error)?.error ?? library.error ?? knowledgeQueries.find(query => query.error)?.error;
   let accessTarget;
   if (selected?.kind === 'library' && selected.skill.source === 'personal' && !selected.skill.owner_id
     && hasPermission(permissions.data, 'agent_api', 'write')) {
-    accessTarget = { scope: selected.skill.source, id: selected.skill.id, title: selected.skill.name };
+    accessTarget = { projectId: '', scope: selected.skill.source, id: selected.skill.id, title: selected.skill.name };
   } else if (selected?.kind === 'shared' && !selected.item.owner_id
     && (selected.scope === 'private-project' || selected.scope === 'private-platform')
-    && sharedGroups.find(group => group.scope === selected.scope)?.data?.can_write) {
-    accessTarget = { scope: selected.scope, id: selected.item.id, title: selected.item.title };
+    && sharedGroups.find(group => group.scope === selected.scope && group.project.id === selected.projectId)?.data?.can_write) {
+    accessTarget = { projectId: selected.projectId, scope: selected.scope, id: selected.item.id, title: selected.item.title };
   }
 
-  if (view === 'knowledge') return <ProjectKnowledgePanel key={`${projectId}:${currentUserId}`} currentUserId={currentUserId} projectId={projectId} projectName={projectName} onBack={() => setView('library')} />;
+  if (view === 'knowledge') return <ProjectKnowledgePanel currentUserId={currentUserId} projects={projects} onBack={() => setView('library')} />;
   return <section className="flex h-full min-h-0 min-w-0 flex-col bg-[var(--bg-primary)]" aria-label="Skills 管理">
     <header className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-[var(--border)] px-3 py-2">
       <nav aria-label="Skills 导航" className="flex flex-1 flex-wrap items-center gap-1">
@@ -166,13 +187,13 @@ export function ProjectSkillsPanel({ projectId, projectName, currentUserId }: { 
         <button type="button" className={toolbarButton} onClick={() => setView('knowledge')}>
           <BookOpen size={14} aria-hidden="true" />共享知识
         </button>
-        <button type="button" className={toolbarButton} aria-label="浏览 Skill 市场" aria-pressed={view === 'market'} onClick={() => setView('market')}>
+        <button type="button" className={toolbarButton} aria-label="浏览 Skill 市场" aria-pressed={view === 'market'} disabled={!marketProjectId} onClick={() => setView('market')}>
           <PackageSearch size={14} aria-hidden="true" />市场
         </button>
       </nav>
       {view === 'library' && <>
         <button type="button" aria-label="刷新技能列表" title="刷新技能列表" className={toolbarButton} onClick={refreshRows}>
-          <RefreshCw size={14} aria-hidden="true" className={groupsQuery.isFetching || library.isFetching || knowledgeQueries.some(query => query.isFetching) ? 'animate-spin' : ''} />
+          <RefreshCw size={14} aria-hidden="true" className={groupsQueries.some(query => query.isFetching) || library.isFetching || knowledgeQueries.some(query => query.isFetching) ? 'animate-spin' : ''} />
         </button>
         {createLocations.length > 0 && <button type="button" className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md bg-[var(--accent)] px-2.5 text-xs font-medium text-white"
           onClick={() => setCreating(true)}><Plus size={14} aria-hidden="true" />新建项目 Skill</button>}
@@ -196,11 +217,12 @@ export function ProjectSkillsPanel({ projectId, projectName, currentUserId }: { 
         installBusy={installMutation.isPending} lastInstalled={lastInstalled} onInstall={skill => installMutation.mutate(skill)} />
     </> : <div className="min-h-0 flex-1 overflow-auto bg-[var(--bg-secondary)] p-3 sm:p-5">
       {loadError && rows.length > 0 && <p role="alert" className="mb-2 text-xs text-[var(--error)]">部分 Skills 加载失败：{loadError.message}</p>}
-      <DataTable label="Skills" model={model} actions actionsWidth={127} minWidth={555}
-        columnWidths={['w-[26%]', '', 'w-[92px]', 'w-[160px]']} className="bg-[var(--bg-primary)]"
+      <DataTable label="Skills" model={model} actions actionsWidth={127} minWidth={790}
+        columnWidths={['w-36', 'w-[19%]', '', 'w-[124px]', 'w-40']} className="bg-[var(--bg-primary)]"
         loading={isLoading && !rows.length} empty={!model.rows.length} emptyMessage={rows.length ? '暂无匹配条目' : '暂无可用 Skill'}
         error={!rows.length ? loadError?.message : undefined} onRetry={refreshRows}>
         {model.rows.map(row => <tr key={row.id}>
+          <td><span className="block truncate" title={row.projectName}>{row.projectName}</span></td>
           <td className="break-words text-[var(--text-secondary)]">{row.type}</td>
           <td className="break-words font-semibold">
             {row.name}{row.description && <span className="mt-0.5 line-clamp-1 font-normal text-[var(--text-secondary)]" title={row.description}>{row.description}</span>}
@@ -216,12 +238,12 @@ export function ProjectSkillsPanel({ projectId, projectName, currentUserId }: { 
         </tr>)}
       </DataTable>
     </div>}
-    {selected && !managingAccess && <SkillDetails target={selected} projectId={projectId} ownerKey={currentUserId}
+    {selected && !managingAccess && <SkillDetails target={selected} ownerKey={currentUserId}
       onManageAccess={accessTarget ? () => setManagingAccess(true) : undefined}
-      onFileSaved={() => void groupsQuery.refetch()} onClose={() => setSelected(undefined)} />}
+      onFileSaved={() => void qc.invalidateQueries({ queryKey: ['skills'] })} onClose={() => setSelected(undefined)} />}
     {managingAccess && accessTarget && <PersonalKnowledgeAccessDialog title={accessTarget.title}
-      target={{ ...accessTarget, kind: 'skill', projectId }} onClose={() => setManagingAccess(false)} />}
-    {confirmDelete?.target.kind === 'shared' && <KnowledgeArchiveDialog projectId={projectId} scope={confirmDelete.target.scope} item={confirmDelete.target.item}
+      target={{ ...accessTarget, kind: 'skill' }} onClose={() => setManagingAccess(false)} />}
+    {confirmDelete?.target.kind === 'shared' && <KnowledgeArchiveDialog projectId={confirmDelete.target.projectId} scope={confirmDelete.target.scope} item={confirmDelete.target.item}
       onClose={() => setConfirmDelete(undefined)} />}
     {confirmDelete && confirmDelete.target.kind !== 'shared' && <ConfirmModal title="删除技能" variant="danger"
       message={`删除「${confirmDelete.name}」？整个技能目录及其中的文件都会被移除。`}
@@ -230,11 +252,12 @@ export function ProjectSkillsPanel({ projectId, projectName, currentUserId }: { 
       onCancel={() => { if (!deleteMutation.isPending) setConfirmDelete(undefined); }}>
       {deleteMutation.error && <p role="alert" className="mt-2 text-xs text-[var(--error)]">{deleteMutation.error.message}</p>}
     </ConfirmModal>}
-    {creating && createLocations.length > 0 && <NewSkillModal projectId={projectId} locations={createLocations}
+    {creating && createProject && <NewSkillModal projectId={createProject.project.id} locations={createLocations}
+      projects={writableProjects.map(({ project }) => project)} onProjectChange={setCreateProjectId}
       onClose={() => setCreating(false)} onCreated={(skill, group) => {
         setCreating(false);
-        void qc.invalidateQueries({ queryKey: ['skills', projectId] });
-        setSelected({ kind: 'directory', tool: group.tool, scope: group.scope, dirName: skill.dirName,
+        void qc.invalidateQueries({ queryKey: ['skills', createProject.project.id] });
+        setSelected({ kind: 'directory', projectId: createProject.project.id, tool: group.tool, scope: group.scope, dirName: skill.dirName,
           name: skill.dirName, path: skill.path, readOnly: group.readOnly });
       }} />}
   </section>;
@@ -245,13 +268,13 @@ function librarySkillEndpoint(skill: PlatformSkill) {
   return skill.owner_id ? `${path}?${new URLSearchParams({ owner_id: skill.owner_id })}` : path;
 }
 
-function SkillDetails({ target, projectId, ownerKey, onClose, onFileSaved, onManageAccess }: {
-  target: SkillTarget; projectId: string; ownerKey: string; onClose: () => void; onFileSaved: () => void; onManageAccess?: () => void;
+function SkillDetails({ target, ownerKey, onClose, onFileSaved, onManageAccess }: {
+  target: SkillTarget; ownerKey: string; onClose: () => void; onFileSaved: () => void; onManageAccess?: () => void;
 }) {
   if (target.kind === 'directory') {
     return <KnowledgeFileDialog title={target.name} wide onClose={onClose}>
       <div className="h-[min(66dvh,720px)] overflow-hidden rounded border border-[var(--border)]">
-        <FileExplorer rootPath={target.path} instanceId={`skill-${projectId}-${target.tool}-${target.scope}-${target.dirName}`}
+        <FileExplorer rootPath={target.path} instanceId={`skill-${target.projectId}-${target.tool}-${target.scope}-${target.dirName}`}
           readOnly={target.readOnly} openFileRequest={{ path: `${target.path}/SKILL.md`, key: 1 }} onFileSaved={onFileSaved} stackOnNarrow />
       </div>
     </KnowledgeFileDialog>;
@@ -259,7 +282,7 @@ function SkillDetails({ target, projectId, ownerKey, onClose, onFileSaved, onMan
   const shared = target.kind === 'shared';
   const title = shared ? target.item.title : target.skill.name;
   const readCount = (shared ? target.item.agent_read_count : target.skill.agent_read_count) ?? 0;
-  const endpoint = shared ? knowledgeApi.skillFiles(target.scope, projectId, target.item.id, target.item.owner_id) : librarySkillEndpoint(target.skill);
+  const endpoint = shared ? knowledgeApi.skillFiles(target.scope, target.projectId, target.item.id, target.item.owner_id) : librarySkillEndpoint(target.skill);
   return <SkillPackagePreview endpoint={endpoint} ownerKey={shared ? `${ownerKey}:${target.item.revision}` : ownerKey} download raw={shared}
     renderLayout={(content, path) => <KnowledgeFileDialog title={title} path={path} wide onClose={onClose}>
       <div className="mb-2 flex flex-wrap items-center gap-2 text-xs tabular-nums text-[var(--text-secondary)]">
@@ -419,9 +442,11 @@ function MarketplaceBrowser({
   );
 }
 
-function NewSkillModal({ projectId, locations, onClose, onCreated }: {
+function NewSkillModal({ projectId, projects, locations, onProjectChange, onClose, onCreated }: {
   projectId: string;
   locations: SkillGroup[];
+  projects: readonly Project[];
+  onProjectChange: (id: string) => void;
   onClose: () => void;
   onCreated: (skill: { dirName: string; path: string }, group: SkillGroup) => void;
 }) {
@@ -452,6 +477,12 @@ function NewSkillModal({ projectId, locations, onClose, onCreated }: {
           <h3 className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>新建技能</h3>
         </div>
         <div className="px-5 py-3 space-y-3">
+          <label className="block text-[11px]">所属项目
+            <select value={projectId} onChange={event => onProjectChange(event.target.value)} disabled={createMutation.isPending}
+              className="mt-1 block w-full rounded-md border border-[var(--border)] bg-[var(--bg-secondary)] px-2 py-1.5">
+              {projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
+            </select>
+          </label>
           <label className="block text-[11px]" style={{ color: 'var(--text-secondary)' }}>
             目录
             <select value={group.key} onChange={event => setLocationKey(event.target.value)} disabled={createMutation.isPending}

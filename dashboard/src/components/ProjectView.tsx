@@ -6,12 +6,12 @@ import { useState, useEffect, useCallback, useRef, useMemo, memo } from 'react';
 import { createPortal } from 'react-dom';
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useShallow } from 'zustand/react/shallow';
-import { Monitor, FolderTree, GitBranch, X, Download, TerminalSquare, History, Sparkles, CalendarClock, Globe, Trash2, Loader2, List, Search, CornerDownRight, ChevronRight, Users, Link2 } from 'lucide-react';
+import { X, Download, TerminalSquare, Globe, Trash2, Loader2, List, Search, CornerDownRight, ChevronRight, Link2, Users } from 'lucide-react';
+import type { FileUploadRequest } from '../lib/file-upload';
 import { Terminal } from './Terminal';
 import { SessionWorkspacePane } from './SessionWorkspacePane';
 import { SessionTabSwitcher } from './SessionTabSwitcher';
 import { FileExplorer, type FileRefreshRequest } from './FileExplorer';
-import { droppedFiles, isFileDrag, type FileUploadRequest } from '../lib/file-upload';
 import { GitPanel } from './GitPanel';
 import { DeepSeekHarnessFrame } from './DeepSeekHarnessFrame';
 import type { HarnessModelSelection } from '../lib/deepseek-harness';
@@ -19,16 +19,11 @@ import { ApiError, api, type NativeAgentChild, type ScheduledTask, type Session 
 import { Dialog } from './Dialog';
 import {TabAccessDialog} from './TabAccessDialog';
 import {TabShareDialog} from './TabShareDialog';
-import {ProjectAccessDialog} from './ProjectAccessDialog';
-import {hasPermission,usePermissions} from '../lib/permissions';
 import { CloseTabModal } from './CloseTabModal';
 import { ConfirmModal } from './ConfirmModal';
-import { SessionHistoryPanel } from './SessionHistoryPanel';
 import { HistoryViewer } from './HistoryViewer';
 import { SessionResumeFeedback } from './SessionResumeFeedback';
 import { useSessionResume } from '../lib/use-session-resume';
-import { ProjectSkillsPanel } from './ProjectSkillsPanel';
-import { ScheduledTasksPanel } from './ScheduledTasksPanel';
 import { isSessionEnded, sessionSignal } from '../lib/session-signal-model';
 import { mergeSessionSnapshots } from '../lib/session-runtime-cache';
 import { LiveSessionSignalDot, SessionSignalDot } from '../lib/session-signal';
@@ -62,6 +57,12 @@ interface ProjectViewProps {
   conversationTarget?:{sessionId:string;focus:ConversationFocus}|null;
   notificationUnread?:Record<string,number>;
   toolbarHost?: HTMLElement | null;
+  sessionSwitcherHost?: HTMLElement | null;
+  fileTreeReveal?: number;
+  workspaceMode?: 'explorer' | 'git';
+  workspaceUpload?: FileUploadRequest;
+  onOpenWorkspaceFiles?: (projectId: string) => void;
+  onOpenWorkspaceSchedules?: () => void;
   sessionNavigationHost?: HTMLElement | null;
   sessionNavigationExpanded?: boolean;
   onActivateProject?: (projectId: string) => void;
@@ -93,7 +94,7 @@ interface ExplorerInstance {
 
 type SessionMode = 'terminal' | 'harness';
 
-type ActiveMode = SessionMode | 'explorer' | 'events' | 'git' | 'history' | 'skills' | 'scheduled';
+type ActiveMode = SessionMode | 'explorer' | 'events' | 'git';
 
 const HARNESS_TAB = { id: 'deepseek-harness', label: 'DeepSeek Harness' };
 
@@ -171,22 +172,13 @@ function isLiveSessionStatus(status: string) {
     || status === 'launching';
 }
 
-const projectToolButtons = [
-  { id: 'terminal' as const, icon: Monitor, title: 'Terminal' },
-  { id: 'explorer' as const, icon: FolderTree, title: 'File Explorer' },
-  { id: 'git' as const, icon: GitBranch, title: 'Source Control' },
-  { id: 'history' as const, icon: History, title: 'Session 历史' },
-  { id: 'scheduled' as const, icon: CalendarClock, title: '定时任务' },
-  { id: 'skills' as const, icon: Sparkles, title: 'Skills' },
-] as const;
-
 // Memoized so unrelated Dashboard re-renders (sessions list updates, signal
 // ticks, tab switches of OTHER projects) don't re-render every mounted project
 // view. Props from App are referentially stable (strings/bools + useCallback'd
 // handlers), so the shallow compare holds.
 export const ProjectView = memo(ProjectViewImpl);
 
-function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true, terminalsSuspended = false, focusSessionId, onFocusSessionHandled, configuredHarnessUrl = '', configuredHarnessModel, focusHarness, onFocusHarnessHandled, conversationTarget, notificationUnread, toolbarHost, sessionNavigationHost, sessionNavigationExpanded, onActivateProject }: ProjectViewProps) {
+function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true, terminalsSuspended = false, focusSessionId, onFocusSessionHandled, configuredHarnessUrl = '', configuredHarnessModel, focusHarness, onFocusHarnessHandled, conversationTarget, notificationUnread, toolbarHost, sessionSwitcherHost, fileTreeReveal, workspaceMode, workspaceUpload, onOpenWorkspaceFiles, onOpenWorkspaceSchedules, sessionNavigationHost, sessionNavigationExpanded, onActivateProject }: ProjectViewProps) {
   const queryClient = useQueryClient();
   const sessionResume = useSessionResume(projectId);
   const [terminalConnectionVersions, setTerminalConnectionVersions] = useState<Record<string, number>>({});
@@ -196,8 +188,6 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
     queryFn: () => api.projects.list(),
   });
   const project = projectsData?.projects.find((p) => p.id === projectId);
-  const permissions=usePermissions();
-  const canManageProjectAccess=project?.owner_id===currentUserId||hasPermission(permissions.data,'project_access','write');
   const harnessUrl = project && project.tool_access !== null && project.tool_access?.access_level !== 'read' && (project.tool_access?.can_session ?? true)
     ? configuredHarnessUrl : '';
 
@@ -267,7 +257,12 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
   // written even when nothing else changes afterward.
   const [projHydrated, setProjHydrated] = useState(false);
 
-  const [activeMode, setViewMode] = useState<ActiveMode>(initialized?.activeMode ?? 'terminal');
+  const [savedViewMode, setViewMode] = useState<ActiveMode>(() => {
+    const mode = initialized?.activeMode;
+    if (mode === 'harness' || (!onOpenWorkspaceFiles && (mode === 'explorer' || mode === 'git'))) return mode;
+    return 'terminal';
+  });
+  const activeMode = workspaceMode ?? savedViewMode;
   const [lastSessionMode, setLastSessionMode] = useState<SessionMode>(
     initialized?.lastSessionMode ?? (initialized?.activeMode === 'harness' ? 'harness' : 'terminal'),
   );
@@ -287,6 +282,9 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
     onFocusHarnessHandled?.();
   }, [projHydrated, focusHarness, project, harnessUrl, openHarness, onFocusHarnessHandled]);
   const [showMobileFileEditor, setShowMobileFileEditor] = useState(false);
+  useEffect(() => {
+    if (fileTreeReveal !== undefined) setShowMobileFileEditor(false);
+  }, [fileTreeReveal]);
   const [fileTreeHost,setFileTreeHost]=useState<HTMLDivElement|null>(null);
   const [fileTabsHost,setFileTabsHost]=useState<HTMLDivElement|null>(null);
 
@@ -385,13 +383,6 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
     () => orderItemsByKeys(terminalInstances, terminalMountOrder, (terminal) => terminal.id),
     [terminalInstances, terminalMountOrder],
   );
-  const sessionDisplayNames = useMemo(() => {
-    const labels = { ...terminalLabelsRef.current };
-    for (const terminal of terminalInstances) {
-      labels[terminal.id] = terminal.customLabel?.trim() || terminal.label;
-    }
-    return labels;
-  }, [terminalInstances]);
   const locallyCreatedSessionIds = useRef(new Set<string>());
   const [activeTerminalId, setActiveTerminalId] = useState<string | null>(
     initialized?.activeTerminalId ?? null
@@ -415,7 +406,6 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
   const [tabDropTargetId, setTabDropTargetId] = useState<string | null>(null);
   const [sharingTab,setSharingTab]=useState<{id:string;label:string}|null>(null);
   const [sharingLinkTab, setSharingLinkTab] = useState<{id:string; label:string} | null>(null);
-  const [sharingProject,setSharingProject]=useState(false);
   const renameInputRef = useRef<HTMLInputElement>(null);
   const beginTabRename = useCallback((tab: TerminalInstance) => {
     setEditingTabId(tab.id);
@@ -661,6 +651,12 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
   // Focus a specific session when requested (e.g. from the admin monitor or a quick-launch command)
   useEffect(() => {
     if (!focusSessionId) return;
+    if (focusSessionId === '__workspace_terminal') {
+      setActiveMode(harnessOpen ? lastSessionMode : 'terminal');
+      if (activeTerminalId && lastSessionMode === 'terminal') focusTerminalById(activeTerminalId);
+      onFocusSessionHandled?.();
+      return;
+    }
 
     // Voice command / quick-launch: create new terminal or session (optionally with cli type)
     const createMatch = focusSessionId.match(/^__voice_create_(terminal|session)(?:_([a-z][a-z0-9_-]{0,63}))?$/);
@@ -720,7 +716,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
       onFocusSessionHandled?.();
       focusTerminalById(focusSessionId);
     }
-  }, [focusSessionId, onFocusSessionHandled, projectId, projectPath, queryClient, allSessionLookup, terminalInstances, projHydrated, setActiveMode]);
+  }, [focusSessionId, onFocusSessionHandled, projectId, projectPath, queryClient, allSessionLookup, terminalInstances, projHydrated, setActiveMode, harnessOpen, lastSessionMode, activeTerminalId]);
 
   // Explorer instances
   const [explorerInstances, setExplorerInstances] = useState<ExplorerInstance[]>(() => {
@@ -754,11 +750,15 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
       ? initialized.activeExplorerId
       : explorerInstances[0].id,
   );
+  const [explorerUpload, setExplorerUpload] = useState<{ explorerId: string; request: FileUploadRequest }>();
+  useEffect(() => {
+    if (workspaceUpload) setExplorerUpload(current => current?.request === workspaceUpload ? current : { explorerId: activeExplorerId, request: workspaceUpload });
+  }, [workspaceUpload, activeExplorerId]);
   // Persist state to localStorage (instant-paint cache + offline fallback).
   useEffect(() => {
     if (!projHydrated) return;
     persistState(currentUserId, projectId, {
-      activeMode,
+      activeMode: savedViewMode,
       lastSessionMode,
       showAllSessions,
       collapsedSessionBranches: [...collapsedSessionBranches],
@@ -771,7 +771,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
       pendingSelection: activeTerminalId !== syncedActiveTerminalId,
       hiddenSessionIds: [...closedSessionIds.current],
     });
-  }, [currentUserId, projectId, activeMode, lastSessionMode, showAllSessions, collapsedSessionBranches, harnessOpen, harnessTab, explorerInstances, activeExplorerId, terminalInstances, activeTerminalId, syncedActiveTerminalId, closedIdsVersion, projHydrated]);
+  }, [currentUserId, projectId, savedViewMode, lastSessionMode, showAllSessions, collapsedSessionBranches, harnessOpen, harnessTab, explorerInstances, activeExplorerId, terminalInstances, activeTerminalId, syncedActiveTerminalId, closedIdsVersion, projHydrated]);
 
   // Wait for a successful read before treating the local cache as authoritative
   // or writing it back. Reuse the same snapshot that selected the active project.
@@ -862,14 +862,6 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
       return [...prev, { id: session.id, label: nextSessionTabLabel(session, prev), customLabel: terminalLabelsRef.current[session.id] }];
     });
     setActiveTerminalId(session.id);
-  }
-
-  function handleOpenProjectSession(session: Session) {
-    queryClient.setQueryData<{ sessions: Session[] }>(['sessions'], (current) => ({
-      sessions: [session, ...(current?.sessions || []).filter((item) => item.id !== session.id)],
-    }));
-    unhideSession(session.id, session);
-    setActiveMode('terminal');
   }
 
   // Track when an adopt is in flight to suppress the hidden list during the race
@@ -1056,7 +1048,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
     // immediately; the normal debounced writer will still reconcile later UI.
     const hiddenSessionIds = [...closedSessionIds.current];
     persistState(currentUserId, projectId, {
-      activeMode,
+      activeMode: savedViewMode,
       lastSessionMode,
       showAllSessions,
       collapsedSessionBranches: [...collapsedSessionBranches],
@@ -1159,7 +1151,6 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
   // Cross-tab refresh coordination
   const [gitSavedFile, setGitSavedFile] = useState<FileRefreshRequest | null>(null);
   const [explorerSavedFile, setExplorerSavedFile] = useState<string | null>(null);
-  const [explorerUploadRequest, setExplorerUploadRequest] = useState<(FileUploadRequest & { explorerId: string }) | null>(null);
 
   const handleGitFileSaved = useCallback((filePath: string) => {
     setGitSavedFile((previous) => ({ path: filePath, revision: (previous?.revision ?? 0) + 1 }));
@@ -1172,9 +1163,10 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
   // File links open in the shared workspace without replacing its tab strip.
   const [openInExplorerRequest, setOpenInExplorerRequest] = useState<{ path: string; key: number } | null>(null);
   const handleOpenInExplorer = useCallback((filePath: string) => {
-    setActiveMode('explorer');
+    if (onOpenWorkspaceFiles) onOpenWorkspaceFiles(projectId);
+    else setActiveMode('explorer');
     setOpenInExplorerRequest({ path: filePath, key: Date.now() });
-  }, [setActiveMode]);
+  }, [setActiveMode, projectId, onOpenWorkspaceFiles]);
 
   const prevMode = useRef(activeMode);
   useEffect(() => {
@@ -1309,7 +1301,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
         throw new Error(`${summary} · ${failures[0]}`);
       }
     },
-    onSettled: () => queryClient.invalidateQueries({ queryKey: scheduledTasksKey }),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ['scheduled-tasks'] }),
   });
   const scheduledToggleError = scheduleToggle.error && `${scheduleToggle.variables?.label} · ${scheduleToggle.error.message}`;
   const scheduleForSession = (sessionId: string, label: string): SessionScheduleAction | undefined => {
@@ -1364,9 +1356,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
   const adoptWidth = showAdoptMenu ? Math.min(360, window.innerWidth - 16) : 0;
   const adoptRight = adoptAnchor ? Math.min(window.innerWidth - 8, adoptAnchor.right) : 8;
 
-  const projectToolbar = (
-    <div className="workspace-project-toolbar">
-      {workspaceTabs.length > 0 && <button
+  const sessionSwitcher = workspaceTabs.length > 0 && <button
         type="button"
         className="workspace-subtab-action workspace-compact-session-switcher"
         aria-label="切换会话"
@@ -1375,51 +1365,10 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
         onClick={() => setShowTabSwitcher(true)}
       >
         <List className="h-4 w-4" aria-hidden="true" />
-      </button>}
-      <div role="toolbar" aria-label="项目工具栏" className="workspace-project-tools">
-        {projectToolButtons.map(({ id, icon: Icon, title }) => {
-          const isActive = activeMode === id || (id === 'terminal' && activeMode === 'harness');
-          return (
-            <button
-              key={id}
-              type="button"
-              onClick={() => {
-                const mode = id === 'terminal' && harnessOpen ? lastSessionMode : id;
-                setActiveMode(mode);
-                if (mode === 'explorer') setShowMobileFileEditor(false);
-                if (mode === 'terminal' && activeTerminalId) focusTerminalById(activeTerminalId);
-              }}
-              onDragOver={id === 'explorer' ? (event) => {
-                if (!isFileDrag(event.dataTransfer)) return;
-                event.preventDefault();
-                event.dataTransfer.dropEffect = 'copy';
-                setActiveMode('explorer');
-                setShowMobileFileEditor(false);
-              } : undefined}
-              onDrop={id === 'explorer' ? (event) => {
-                if (!isFileDrag(event.dataTransfer)) return;
-                event.preventDefault();
-                event.stopPropagation();
-                setActiveMode('explorer');
-                setShowMobileFileEditor(false);
-                const files = droppedFiles(event.dataTransfer);
-                setExplorerUploadRequest((previous) => ({ ...files, explorerId: activeExplorerId, key: (previous?.key ?? 0) + 1 }));
-              } : undefined}
-              aria-label={title}
-              aria-pressed={isActive}
-              title={title}
-              className="workspace-project-tool flex items-center justify-center rounded transition-colors"
-              style={{
-                background: isActive ? 'var(--bg-tertiary)' : 'transparent',
-                color: isActive ? 'var(--accent)' : 'var(--text-secondary)',
-              }}
-            >
-              <Icon className="w-4 h-4" />
-            </button>
-          );
-        })}
-        {canManageProjectAccess&&<button type="button" className="workspace-project-tool flex items-center justify-center rounded" aria-label="项目授权" title="项目授权" onClick={()=>setSharingProject(true)}><Users className="w-4 h-4"/></button>}
-      </div>
+      </button>;
+  const projectToolbar = (
+    <div className="workspace-project-toolbar">
+      {sessionSwitcherHost === undefined && sessionSwitcher}
       <div className="workspace-session-actions">
         {/* Adopt external session button — on-demand scan */}
         <div ref={adoptMenuRef}>
@@ -1886,6 +1835,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
         </div>
       </Dialog>}
       {toolbarHost === undefined ? projectToolbar : toolbarHost && createPortal(projectToolbar, toolbarHost)}
+      {sessionSwitcherHost && createPortal(sessionSwitcher, sessionSwitcherHost)}
       <div className="flex-1 min-w-0 min-h-0 flex flex-col">
         <div className="workspace-project-body flex flex-1 min-h-0 min-w-0"
           data-file-view={showFileWorkspace ? (showMobileFileEditor ? 'editor' : 'tree') : undefined}>
@@ -2025,7 +1975,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
                   editorActive:active && showFileWorkspace && activeExplorerId===expl.id,
                   onActivate: () => {
                     setActiveExplorerId(expl.id);
-                    setActiveMode('explorer');
+                    if (!workspaceMode) setActiveMode('explorer');
                     setShowMobileFileEditor(true);
                   },
                   onEmpty: () => setShowMobileFileEditor(false),
@@ -2033,12 +1983,13 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
                 refreshFileRequest={gitSavedFile}
                 openFileRequest={expl.id === activeExplorerId ? openInExplorerRequest : null}
                 onFileSaved={handleExplorerFileSaved}
-                uploadRequest={explorerUploadRequest?.explorerId === expl.id ? explorerUploadRequest : null}
+                uploadRequest={explorerUpload?.explorerId === expl.id ? explorerUpload.request : undefined}
+
               />
             </div>
           ))}
 
-          {!projectPath && (activeMode === 'explorer' || activeMode === 'git' || activeMode === 'history') &&
+          {!projectPath && (activeMode === 'explorer' || activeMode === 'git') &&
             <div role="status" className="absolute inset-0 grid place-items-center text-xs">正在加载项目资料…</div>}
           {/* Events panel */}
           {/* Git panel */}
@@ -2049,37 +2000,6 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
             {projectPath && <GitPanel projectPath={projectPath} isVisible={active && activeMode === 'git'} onFileSaved={handleGitFileSaved} onOpenInExplorer={handleOpenInExplorer} />}
           </div>
 
-          {/* Session history panel */}
-          <div
-            className="h-full absolute inset-0"
-            style={{ display: activeMode === 'history' ? 'block' : 'none' }}
-          >
-            {projectPath && activeMode === 'history' && (
-              <SessionHistoryPanel
-                projectId={projectId} projectPath={projectPath}
-                openTabIds={new Set(terminalInstances.map((t) => t.id))}
-                displayNames={sessionDisplayNames}
-                onOpen={handleOpenProjectSession}
-              />
-            )}
-          </div>
-
-          {/* Project skills panel */}
-          <div
-            className="h-full absolute inset-0"
-            style={{ display: activeMode === 'skills' ? 'block' : 'none' }}
-          >
-            {activeMode === 'skills' && (
-              <ProjectSkillsPanel projectId={projectId} projectName={project?.name} currentUserId={currentUserId} />
-            )}
-          </div>
-
-          <div
-            className="h-full absolute inset-0"
-            style={{ display: activeMode === 'scheduled' ? 'block' : 'none' }}
-          >
-            {activeMode === 'scheduled' && <ScheduledTasksPanel projectId={projectId} sessionTabs={terminalInstances} />}
-          </div>
         </div>
           </div>
         </div>
@@ -2107,7 +2027,6 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
       {sharingLinkTab && <TabShareDialog key={sharingLinkTab.id} sessionId={sharingLinkTab.id}
         label={sharingLinkTab.label} onClose={() => setSharingLinkTab(null)} />}
       {sharingTab&&<TabAccessDialog sessionId={sharingTab.id} label={sharingTab.label} onClose={()=>setSharingTab(null)}/>}
-      {sharingProject&&project&&<ProjectAccessDialog projectId={projectId} name={project.name} ownerId={project.owner_id??null} onClose={()=>setSharingProject(false)}/>}
       {/* Close tab confirmation modal */}
       {closeConfirm && (
         <CloseTabModal
@@ -2116,7 +2035,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
           scheduledTasksEnabled={closeConfirm.blockedBySchedule || scheduledTasksBySession.get(closeConfirm.id)?.some(task => task.enabled)}
           onOpenScheduledTasks={() => {
             setCloseConfirm(null);
-            setActiveMode('scheduled');
+            onOpenWorkspaceSchedules?.();
           }}
           onStop={()=>closeTerminal(closeConfirm.id)}
           onDelete={allSessionLookup.get(closeConfirm.id)?.my_access_level==='read'||allSessionLookup.get(closeConfirm.id)?.my_access_level==='write'?undefined:()=>closeTerminal(closeConfirm.id,true)}

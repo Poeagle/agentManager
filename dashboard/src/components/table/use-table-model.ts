@@ -8,7 +8,7 @@ export interface TableColumn<T> {
   interactive?: boolean;
   value: (row: T) => TableValue;
   kind?: 'text' | 'number' | 'date';
-  filterMode?: 'range' | 'text';
+  filterMode?: 'range' | 'text' | 'enum';
   format?: (value: TableValue) => string;
 }
 export type ColumnFilter = { text?: string; values?: string[];min?:string;max?:string };

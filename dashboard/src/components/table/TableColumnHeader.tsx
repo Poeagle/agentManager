@@ -19,7 +19,8 @@ export function TableColumnHeader<T>({ table, columnKey, className = '' }: {
   const popup = useRef<HTMLFormElement>(null);
   const options = table.options(columnKey);
   const range=column.filterMode==='range';
-  const enums = !range&&column.filterMode!=='text'&&options.length <= 12 && options.every((option) => option.label.length <= 80);
+  const enums = column.filterMode === 'enum'
+    || (!range && column.filterMode !== 'text' && options.length <= 12 && options.every(option => option.label.length <= 80));
   const activeSort = table.sort?.key === columnKey;
   const activeFilter = !!table.filters[columnKey];
   useEffect(() => {

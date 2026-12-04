@@ -105,6 +105,7 @@ test('the existing Skills toolbar shows built-ins and account downloads across p
   const knowledge = page.getByRole('region', { name: '共享知识' });
   await knowledge.getByRole('button', { name: '新建记忆' }).click();
   const create = page.getByRole('dialog', { name: '新建记忆', exact: true });
+  await create.getByLabel('所属项目').selectOption(projectTabs[1].projectId);
   await expect(create.getByRole('checkbox')).toHaveCount(0);
   await create.getByLabel('条目 ID').fill('keyboard-review');
   await create.getByLabel('标题', { exact: true }).fill('键盘回归约定');
@@ -331,7 +332,7 @@ async function verifyKnowledgeCard(page: Page, client: 'claude' | 'codex') {
   const path = join(root, tabId);
   const dbPath = join(root, 'agentmanager.db');
   mkdirSync(path);
-  const created = await page.request.post('/api/projects', { data: { name: '知识卡片验收', path } });
+  const created = await page.request.post('/api/projects', { data: { name: `知识卡片验收 ${client}`, path } });
   expect(created.ok()).toBeTruthy();
   const { project } = await created.json();
   const db = new Database(dbPath);
@@ -553,7 +554,8 @@ async function verifyKnowledgeCard(page: Page, client: 'claude' | 'codex') {
   await expect(cards.getByRole('button')).toHaveCount(1);
 
   await page.getByTitle('Skills', { exact: true }).click();
-  const skillRow = page.getByRole('table', { name: 'Skills', exact: true }).getByRole('row', { name: /项目共享 Skills.*焦点回归流程/ });
+  const skillRow = page.getByRole('table', { name: 'Skills', exact: true }).getByRole('row', { name: /项目共享 Skills.*焦点回归流程/ })
+    .filter({ hasText: project.name });
   await expect(skillRow.locator('time')).toBeVisible();
   await skillRow.getByRole('button', { name: '查看 焦点回归流程' }).click();
   const packageDetail = page.getByRole('dialog', { name: '焦点回归流程' });
@@ -567,7 +569,7 @@ async function verifyKnowledgeCard(page: Page, client: 'claude' | 'codex') {
   await page.getByRole('button', { name: '共享知识', exact: true }).click();
   const knowledge = page.getByRole('region', { name: '共享知识' });
   await knowledge.getByRole('button', { name: 'Skills', exact: true }).click();
-  const knowledgeSkill = knowledge.getByRole('row', { name: /焦点回归流程/ });
+  const knowledgeSkill = knowledge.getByRole('row', { name: /焦点回归流程/ }).filter({ hasText: project.name });
   await knowledgeSkill.getByRole('button', { name: '详情', exact: true }).click();
   await expect(packageDetail.getByRole('button', { name: 'workflow.md' })).toBeVisible();
   await packageDetail.getByRole('button', { name: '关闭焦点回归流程' }).click();

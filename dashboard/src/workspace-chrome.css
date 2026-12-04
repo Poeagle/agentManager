@@ -17,6 +17,26 @@
   background: transparent;
 }
 .workspace-header-project-tools .workspace-session-actions { margin-left: 4px; }
+.workspace-header-project-tools > .workspace-project-toolbar { width: max-content; }
+.workspace-session-tools-host:empty { display: none; }
+.workspace-compact-session-host { display: none; }
+.workspace-global-tool { display: grid; place-items: center; color: var(--text-secondary); }
+.workspace-global-tool:hover,
+.workspace-global-tool[aria-pressed="true"] { background: var(--bg-tertiary); color: var(--accent); }
+.workspace-tool-main { --workspace-tool-roots-height: 35px; }
+.workspace-tool-project { height: calc(100% - var(--workspace-tool-roots-height)); }
+.workspace-tool-projects {
+  display: flex;
+  align-items: center;
+  height: var(--workspace-tool-roots-height);
+  gap: 4px;
+  padding-inline: 8px;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-primary);
+  font-size: 12px;
+  white-space: nowrap;
+}
 /* Provider updates can consume only the space left by the project and pinned controls. */
 .workspace-header-providers {
   display: flex;
@@ -364,7 +384,7 @@
 @media (max-width: 767px) {
   .workspace-header-primary { flex: 1 1 0; min-width: min-content; }
   .workspace-header-project-tools { contain: inline-size; min-width: 50px; }
-  .workspace-header-project-tools:has(.workspace-compact-session-switcher) { min-width: 76px; }
+  .workspace-compact-session-host:not(:empty) { display: grid; }
   .workspace-header-project-tools .workspace-project-tools { flex: none; overflow: visible; }
   .workspace-header-project-tools .workspace-project-tool { width: 24px; }
   .workspace-header-providers { min-width: 12px; max-width: 24%; }

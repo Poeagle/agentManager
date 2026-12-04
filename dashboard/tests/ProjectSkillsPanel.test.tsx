@@ -75,7 +75,8 @@ beforeEach(() => {
 });
 
 function view(projectId: string, currentUserId = 'owner') {
-  return <ProjectSkillsPanel key={currentUserId + projectId} projectId={projectId} currentUserId={currentUserId} />;
+  const project = { id: projectId, name: projectId, path: `/fixtures/${projectId}`, description: null, color: '', created_at: '' };
+  return <ProjectSkillsPanel key={currentUserId + projectId} projects={[project]} currentUserId={currentUserId} />;
 }
 
 describe('Platform Skill library', () => {

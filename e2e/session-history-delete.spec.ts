@@ -43,6 +43,7 @@ test('project history queues a confirmed ended record and removes its persisted 
     localStorage.setItem(`agentmanager-project-${userId}-${projectId}`, JSON.stringify(state));
   }, { userId: user.id, projectId: project.id, state: snapshot });
   await page.goto('/');
+  await page.getByRole('button', { name: 'Session 历史', exact: true }).click();
   const table = page.getByRole('table', { name: '会话历史', exact: true });
   await expect(table.getByRole('columnheader').last()).toHaveText('操作');
   const remove = table.getByRole('button', { name: '删除会话 历史测试会话', exact: true });
@@ -72,7 +73,7 @@ test('project history queues a confirmed ended record and removes its persisted 
   }).toBe(false);
 });
 
-test('submits another project’s 33 selected records immediately after the first 26', async ({ page }) => {
+test('submits one selection containing 26 and 33 ended records from two projects', async ({ page }) => {
   const { needsSetup } = await (await page.request.get('/api/auth/status')).json();
   const login = await page.request.post(needsSetup ? '/api/auth/setup' : '/api/auth/login', {
     data: { username: 'e2e-admin', password: 'test-password' },
@@ -122,19 +123,25 @@ test('submits another project’s 33 selected records immediately after the firs
   }, { userId: user.id, snapshots });
 
   await page.goto('/');
-  const tabs = page.getByRole('navigation', { name: '项目标签' });
+  await page.getByRole('button', { name: 'Session 历史', exact: true }).click();
   const table = page.getByRole('table', { name: '会话历史', exact: true });
   const all = table.getByRole('checkbox', { name: '全选可删除会话' });
   const keep = table.getByRole('checkbox', { name: '选择会话 未勾选的会话' });
-  for (const { id, name, selectedIds } of projects) {
-    await tabs.getByRole('button', { name, exact: true }).click();
-    await all.check();
-    await keep.uncheck();
-    await page.getByRole('button', { name: `批量删除 (${selectedIds.length})`, exact: true }).click();
-    const dialog = page.getByRole('dialog', { name: '批量删除会话记录' });
-    const response = page.waitForResponse(result => result.request().method() === 'POST' && new URL(result.url()).pathname === '/api/sessions/records/ended');
-    await dialog.getByRole('button', { name: '确认批量删除' }).click();
-    const accepted = await response;
+  for (const { name } of projects) await expect(table.getByRole('cell', { name, exact: true }).first()).toBeVisible();
+  await table.getByRole('button', { name: '筛选所属项目' }).click();
+  const projectFilter = page.getByRole('dialog', { name: '所属项目筛选' });
+  for (const { name } of projects) await projectFilter.getByRole('checkbox', { name, exact: true }).check();
+  await projectFilter.getByRole('button', { name: '筛选', exact: true }).click();
+  await all.check();
+  for (const checkbox of await keep.all()) await checkbox.uncheck();
+  await page.getByRole('button', { name: '批量删除 (59)', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: '批量删除会话记录' });
+  const responses = projects.map(({ id }) => page.waitForResponse(result =>
+    result.request().method() === 'POST' && new URL(result.url()).pathname === '/api/sessions/records/ended'
+      && result.request().postDataJSON().project_id === id));
+  await dialog.getByRole('button', { name: '确认批量删除' }).click();
+  for (const [index, accepted] of (await Promise.all(responses)).entries()) {
+    const { id, selectedIds } = projects[index];
     expect(accepted.status()).toBe(202);
     const requestBody = accepted.request().postDataJSON();
     const result = await accepted.json();
@@ -142,15 +149,11 @@ test('submits another project’s 33 selected records immediately after the firs
     expect([...requestBody.session_ids].sort()).toEqual([...selectedIds].sort());
     expect([...result.accepted_ids].sort()).toEqual([...selectedIds].sort());
     expect(result.rejected_ids).toEqual([]);
-    await expect(dialog).toHaveCount(0);
-    await expect(page.getByText(`已提交 ${selectedIds.length} 条后台删除。`, { exact: true })).toBeVisible();
-    await expect(keep).toBeEnabled();
   }
-  for (const { name } of projects) {
-    await tabs.getByRole('button', { name, exact: true }).click();
-    await expect(table.getByRole('checkbox', { name: /选择会话 批量测试/ })).toHaveCount(0);
-    await expect(keep).toBeEnabled();
-  }
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByText('已提交 59 条后台删除。', { exact: true })).toBeVisible();
+  await expect(table.getByRole('checkbox', { name: /选择会话 批量测试/ })).toHaveCount(0);
+  await expect(keep).toHaveCount(2);
   await expect.poll(async () => {
     const { state } = await (await page.request.get('/api/user-state')).json();
     return projects.map(({ id }) => state[`project:${id}`]?.terminalInstances);

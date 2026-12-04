@@ -35,7 +35,17 @@ beforeEach(()=>{
   vi.mocked(api.files.read).mockImplementation(async path=>({path,content:`disk ${path.split('/').pop()}`,size:10,extension:'txt'}));
 });
 afterEach(()=>{client.clear();vi.restoreAllMocks();});
-const mount=()=>render(<QueryClientProvider client={client}><ProjectView currentUserId="u" projectId="p" projectPath="/workspace/p" projectName="Project"/></QueryClientProvider>);
+function ProjectHarness() {
+  const [mode, setMode] = useState<'explorer' | 'git'>();
+  return <>
+    <button type="button" aria-pressed={mode === undefined} onClick={() => setMode(undefined)}>Terminal</button>
+    <button type="button" aria-pressed={mode === 'explorer'} onClick={() => setMode('explorer')}>File Explorer</button>
+    <button type="button" onClick={() => setMode('git')}>Source Control</button>
+    <ProjectView currentUserId="u" projectId="p" projectPath="/workspace/p" projectName="Project" workspaceMode={mode}
+      onActivateProject={() => setMode(undefined)} onOpenWorkspaceFiles={() => setMode('explorer')} />
+  </>;
+}
+const mount=()=>render(<QueryClientProvider client={client}><ProjectHarness /></QueryClientProvider>);
 describe('project file and session views',()=>{
   it.each([false,true])('stops or deletes only after confirmation and keeps the terminal mounted until success (delete=%s)',async deleting=>{
     let complete!:()=>void;

@@ -1,12 +1,12 @@
-import { useWorkspaceSessionList } from '../lib/workspace-session-list';
 import {AgentIcon} from './AgentIcon';
 import {sessionAgent} from '../lib/agents';
 import { tableTime, useTableModel } from './table/use-table-model';
 import { DataTable, TableExpandButton, TableDetailRow } from './table/DataTable';
 import { useState,useEffect } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useStreamStore } from '../lib/websocket';
 import { Clock, Loader2, RefreshCw, Trash2 } from 'lucide-react';
-import { api, type Session } from '../lib/api';
+import { api, type Project, type Session } from '../lib/api';
 import { TableActionButton, TableActions } from './table/TableActions';
 import {ConversationMarkdown} from './ConversationMarkdown';
 import {formatConversationTimestamp} from '../lib/conversation-timing';
@@ -16,7 +16,8 @@ const ACTIVE = new Set(['running', 'detached', 'pending', 'launching', 'released
 const DELETABLE = new Set(['completed', 'failed', 'cancelled']);
 
 function canDeleteRecord(session: Session): boolean {
-  return session.record_deletion !== 'pending' && DELETABLE.has(session.status);
+  return session.record_deletion !== 'pending' && DELETABLE.has(session.status)
+    && session.my_access_level !== 'read' && session.my_access_level !== 'write';
 }
 
 function fmtDateTime(value: string | null | undefined): string {
@@ -47,7 +48,7 @@ function sessionActivity(session: Session): string | null | undefined {
 
 function SessionIcon({session}:{session:Session}) {return <AgentIcon session={session} className="h-3.5 w-3.5 shrink-0"/>;}
 
-function SessionDetails({ session,projectPath }: { session: Session;projectPath?:string }) {
+function SessionDetails({ session, projectPath, columns }: { session: Session; projectPath?: string; columns: number }) {
   const { data, isLoading, isError } = useQuery({
     queryKey: ['project-session-detail', session.id],
     queryFn: () => api.agent.conversation(session.id),
@@ -56,7 +57,7 @@ function SessionDetails({ session,projectPath }: { session: Session;projectPath?
   const contents=(data?.messages||[]).filter(message=>message.role==='assistant'&&message.text.trim()).slice(-6);
 
   return (
-    <TableDetailRow columnCount={8}>
+    <TableDetailRow columnCount={columns}>
         <div>
           <p className="mb-2 text-[10px] font-medium" style={{ color: 'var(--text-secondary)' }}>最近会话内容</p>
           {isLoading ? (
@@ -86,7 +87,7 @@ function ProjectSessionRow({
   onToggle,
   onOpen,
   onDelete,
-  deleting,projectPath,selected,onSelect,providerLabel,
+  deleting,projectPath,selected,onSelect,providerLabel,projectName,
 }: {
   session: Session;
   isOpen: boolean;
@@ -95,7 +96,7 @@ function ProjectSessionRow({
   onToggle: () => void;
   onOpen: (session: Session) => void;
   onDelete: (session: Session) => void;
-  deleting: boolean;projectPath?:string;selected:boolean;onSelect:()=>void;providerLabel:string;
+  deleting: boolean;projectPath?:string;selected:boolean;onSelect:()=>void;providerLabel:string;projectName?:string;
 }) {
   const active = ACTIVE.has(session.status);
   const activity = sessionActivity(session);
@@ -115,6 +116,7 @@ function ProjectSessionRow({
           <span className="truncate text-xs font-semibold transition-colors group-hover:text-[var(--accent)]" style={{ color: 'var(--text-primary)' }}>{sessionTitle(session, displayName)}</span>
         </button>
       </td>
+      {projectName !== undefined && <td><span className="block truncate" title={projectName}>{projectName}</span></td>}
       <td className="text-[11px]" style={{ color: 'var(--text-secondary)' }}><span className="block truncate" title={providerLabel}>{providerLabel}</span><span className="block text-[10px]" style={{ color: active ? 'var(--accent)' : 'var(--text-secondary)' }}>{active ? '运行中' : session.status}</span>
         {pending&&<span className="block text-[10px]" role="status">后台删除中</span>}
         {failed&&<span className="block text-[10px]" style={{color:'var(--error)'}}>删除失败，可重试</span>}
@@ -126,24 +128,36 @@ function ProjectSessionRow({
         aria-label={`删除会话 ${sessionTitle(session, displayName)}`} title={pending ? '后台删除中' : canDeleteRecord(session) ? '删除会话记录' : '请先关闭会话后再删除'}
         style={{ color: 'var(--error)' }} onClick={() => onDelete(session)}><Trash2 className="h-3.5 w-3.5" />删除</TableActionButton></TableActions></td>
     </tr>
-    {expanded && <SessionDetails session={session} projectPath={projectPath}/>}
+    {expanded && <SessionDetails session={session} projectPath={projectPath} columns={projectName === undefined ? 8 : 9}/>}
   </>;
 }
 
 export function SessionHistoryPanel({
-  projectId,projectPath,
+  projectId, projectPath, projects,
   openTabIds,
   displayNames = {},
   onOpen,
 }: {
-  projectId: string;projectPath?:string;
+  projectId?: string;projectPath?:string;projects?: readonly Project[];
   openTabIds: Set<string>;
   displayNames?: Record<string, string>;
   onOpen: (session: Session) => void;
 }) {
   const queryClient = useQueryClient();
-  const { data, isLoading, isError, error, refetch, isFetching } = useWorkspaceSessionList(projectId, { background: true });
-  const sessions = data?.sessions ?? [];
+  const connected = useStreamStore(state => state.connected);
+  const projectIds = projects?.map(project => project.id) ?? (projectId ? [projectId] : []);
+  const projectMap = new Map(projects?.map(project => [project.id, project]));
+  const queries = useQueries({ queries: projectIds.map(id => ({
+    queryKey: ['project-sessions', id],
+    queryFn: ({ signal }: { signal: AbortSignal }) => api.sessions.list(undefined, id, signal),
+    refetchOnMount: true,
+    refetchInterval: connected ? false : 15000,
+  })) });
+  const sessions = queries.flatMap(query => query.data?.sessions ?? []);
+  const isLoading = queries.some(query => query.isLoading);
+  const isFetching = queries.some(query => query.isFetching);
+  const error = queries.find(query => query.isError)?.error;
+  const refetch = () => Promise.all(queries.map(query => query.refetch()));
   const environments=useQuery({queryKey:['codex-environments'],queryFn:()=>api.codexEnvironments.list(),staleTime:300000});
   const providerLabel=(session:Session)=>{if(session.cli_type!=='codex')return sessionKind(session);const id=session.agent_environment_id||'native';return environments.data?.environments.find(env=>env.id===id)?.name||(id.startsWith('provider:')?id.slice(9):id==='native'?'本机默认 Engine':id);};
   const [selected,setSelected]=useState<Set<string>>(()=>new Set());
@@ -154,12 +168,22 @@ export function SessionHistoryPanel({
   useEffect(() => { setSelected(new Set()); setBulkTargets(null); setDeleteTarget(null); setSubmissionResult(null); }, [projectId]);
   const deletion = useMutation({
     mutationFn: async ({ ids, single }: { ids: string[]; single: boolean }) => {
-      const result = await api.sessions.queueEndedRecordDeletions(projectId, ids);
-      if (single && !result.accepted_ids.includes(ids[0])) {
-        void queryClient.invalidateQueries({ queryKey: ['project-sessions', projectId] });
+      const groups = new Map<string, string[]>();
+      for (const session of sessions) {
+        if (!session.project_id || !ids.includes(session.id)) continue;
+        const group = groups.get(session.project_id) ?? [];
+        group.push(session.id);
+        groups.set(session.project_id, group);
+      }
+      const results = await Promise.allSettled(Array.from(groups, ([id, group]) => api.sessions.queueEndedRecordDeletions(id, group)));
+      const failure = results.find(result => result.status === 'rejected');
+      if (failure && results.every(result => result.status === 'rejected')) throw failure.reason;
+      const accepted_ids = results.flatMap(result => result.status === 'fulfilled' ? result.value.accepted_ids : []);
+      if (single && !accepted_ids.includes(ids[0])) {
+        void refetch();
         throw new Error('未能提交这条会话记录，请刷新列表后重试。');
       }
-      return result;
+      return { accepted_ids, rejected_ids: ids.filter(id => !accepted_ids.includes(id)) };
     },
     onSuccess: ({ accepted_ids, rejected_ids }) => {
       const accepted = new Set(accepted_ids);
@@ -168,7 +192,8 @@ export function SessionHistoryPanel({
       setSubmissionResult({ accepted: accepted.size, rejected: rejected_ids.length });
       setSelected(current => new Set([...current].filter(id => !accepted.has(id))));
       setExpandedIds(current => new Set([...current].filter(id => !accepted.has(id))));
-      for (const key of [['sessions'], ['project-sessions', projectId]]) {
+      const affectedProjects = new Set(sessions.filter(session => accepted.has(session.id)).map(session => session.project_id));
+      for (const key of [['sessions'], ...Array.from(affectedProjects, id => ['project-sessions', id])]) {
         queryClient.setQueryData<{ sessions: Session[] }>(key, current => current && ({
           ...current,
           sessions: current.sessions.map(session => accepted.has(session.id) ? { ...session, record_deletion: 'pending' } : session),
@@ -179,6 +204,7 @@ export function SessionHistoryPanel({
   });
   const table = useTableModel(sessions, [
     { key: 'name', title: '会话名称', value: (session) => sessionTitle(session, displayNames[session.id]) },
+    ...(projects ? [{ key: 'project', title: '所属项目', filterMode: 'enum' as const, value: (session: Session) => projectMap.get(session.project_id ?? '')?.name }] : []),
     { key: 'client', title: 'Provider', value: providerLabel },
     { key: 'created', title: '创建时间', value: (session) => session.created_at, kind: 'date', format: (value) => fmtDateTime(String(value ?? '')) },
     { key: 'updated', title: '最近更新', value: sessionActivity, kind: 'date', format: (value) => fmtDateTime(String(value ?? '')) },
@@ -199,7 +225,7 @@ export function SessionHistoryPanel({
   return <div className="flex h-full flex-col" style={{ background: 'var(--bg-secondary)' }}>
     <div className="flex shrink-0 flex-wrap items-center gap-2 px-3 py-2" style={{ borderBottom: '1px solid var(--border)' }}>
       <Clock className="h-4 w-4" style={{ color: 'var(--accent)' }} />
-      <span className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>项目会话记录</span>
+      <span className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>{projects ? '会话记录' : '项目会话记录'}</span>
       <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>{visibleSessions.length}/{sessions.length}</span>
       <TableActionButton disabled={!selectedIds.length||busy} onClick={() => {
         deletion.reset();
@@ -214,10 +240,11 @@ export function SessionHistoryPanel({
       <button onClick={() => refetch()} title="刷新" className="ml-auto rounded p-1 hover:opacity-80" style={{ color: 'var(--text-secondary)' }}><RefreshCw className={`h-3.5 w-3.5 ${isFetching ? 'animate-spin' : ''}`} /></button>
     </div>
     <div className="flex-1 overflow-auto">
-      <DataTable label="会话历史" model={table} minWidth={1320} expandable actions selectionHeader={<input type="checkbox" aria-label="全选可删除会话" title="全选当前筛选结果中可删除的会话" ref={node=>{if(node)node.indeterminate=!allSelected&&eligible.some(session=>selected.has(session.id));}} checked={allSelected} disabled={!eligible.length||busy} onChange={()=>setSelected(current=>{const next=new Set(current);for(const session of eligible)if(allSelected)next.delete(session.id);else next.add(session.id);return next;})}/>} columnWidths={['w-[23%]', 'w-52 min-w-52', 'w-44', 'w-44', '']}
-        loading={isLoading} error={isError ? `加载失败: ${(error as Error)?.message || '未知错误'}` : undefined} onRetry={() => { void refetch(); }}
-        empty={visibleSessions.length === 0} emptyMessage={sessions.length ? '没有匹配的会话' : '这个项目还没有会话'}>
-                {visibleSessions.map((session) => <ProjectSessionRow key={session.id} session={session} projectPath={projectPath} isOpen={openTabIds.has(session.id)} displayName={displayNames[session.id]} expanded={expandedIds.has(session.id)} onToggle={() => toggleExpanded(session.id)} onOpen={onOpen}
+      {error && sessions.length > 0 && <p role="alert" className="p-2 text-xs">部分项目会话加载失败：{error.message}</p>}
+      <DataTable label="会话历史" model={table} minWidth={1320} expandable actions selectionHeader={<input type="checkbox" aria-label="全选可删除会话" title="全选当前筛选结果中可删除的会话" ref={node=>{if(node)node.indeterminate=!allSelected&&eligible.some(session=>selected.has(session.id));}} checked={allSelected} disabled={!eligible.length||busy} onChange={()=>setSelected(current=>{const next=new Set(current);for(const session of eligible)if(allSelected)next.delete(session.id);else next.add(session.id);return next;})}/>} columnWidths={['w-[23%]', ...(projects ? ['w-36'] : []), 'w-44', 'w-44', 'w-44', '']}
+        loading={isLoading} error={error && !sessions.length ? error.message : undefined} onRetry={() => { void refetch(); }}
+        empty={visibleSessions.length === 0} emptyMessage={sessions.length ? '没有匹配的会话' : '还没有会话'}>
+                {visibleSessions.map((session) => <ProjectSessionRow key={session.id} session={session} projectName={projects ? projectMap.get(session.project_id ?? '')?.name ?? '—' : undefined} projectPath={projectMap.get(session.project_id ?? '')?.path ?? projectPath} isOpen={openTabIds.has(session.id)} displayName={displayNames[session.id]} expanded={expandedIds.has(session.id)} onToggle={() => toggleExpanded(session.id)} onOpen={onOpen}
                   selected={selected.has(session.id)&&canDeleteRecord(session)} onSelect={()=>setSelected(current=>{const next=new Set(current);if(next.has(session.id))next.delete(session.id);else next.add(session.id);return next;})} providerLabel={providerLabel(session)} deleting={busy} onDelete={(target) => { deletion.reset(); setSubmissionResult(null); setDeleteTarget(target); }} />)}
       </DataTable>
     </div>

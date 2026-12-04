@@ -39,6 +39,7 @@ test('aligns host telemetry and separates scheduled task display from daily wind
   await expect(page.getByLabel('定时任务设置', { exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: '新建任务', exact: true }).click();
   await expect(page.getByRole('dialog',{name:'新建定时任务'})).toBeVisible();
+  await page.getByRole('dialog', { name: '新建定时任务' }).getByRole('combobox', { name: '所属项目', exact: true }).selectOption(project.id);
   await page.getByRole('textbox', { name:'任务名称', exact: true }).fill('定时 JIRA BUG 修复');
   await page.getByLabel('时区', { exact: true }).fill('Asia/Shanghai');
   await page.getByLabel('每次开始条件 1时间', { exact: true }).fill('09:00');
