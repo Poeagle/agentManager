@@ -19,6 +19,7 @@ import { getAgent } from '../src/services/agents/index.js';
 import { detachManagedAgent } from '../src/services/agents/host.js';
 import { AgentSubmissionError } from '../src/services/agents/submission.js';
 import { agentDocsLaunch } from '../src/services/agent-docs.js';
+import { getAgentDocsBatch, openAgentDocsBatch } from '../src/services/agent-docs-batches.js';
 import { listTabConversationMemory } from '../src/services/tab-conversation-memory.js';
 import * as manager from '../src/services/session-manager.js';
 import * as reader from '../src/services/conversation-reader.js';
@@ -358,6 +359,104 @@ describe('persistent channel workspace', () => {
       .toEqual([{dedupe_key:'reply:'+message_id, content:'你好！'}]);
     getDb().prepare("DELETE FROM platform_ai_bindings WHERE id='binding1'").run();
     expect((await app.inject({url:'/api/sessions/'+sessionId+'/conversation',headers:{cookie}})).statusCode).toBe(404);
+  });
+
+  it.each(['brief','busy','revoked','new','compact','expired claim'] as const)('handles a guarded QQ message with %s', async scenario => {
+    const channel = saveChannel({name:'QQ', kind:'qq', enabled:true, config:{app_id:'fixture-app'}, secrets:{app_secret:'fixture-secret'}});
+    getDb().prepare('INSERT INTO platform_ai_bindings(id,channel_id,external_user_id,user_id) VALUES(?,?,?,?)')
+      .run('qq-binding',channel.id,'external-owner',userId);
+    const chat = incoming(channel,'qq-chat','Earlier request');
+    vi.spyOn(manager,'spawnSession').mockImplementation(async id => {
+      getDb().prepare("UPDATE sessions SET native_session_id='native-qq',status='running' WHERE id=?").run(id);
+    });
+    const opened = await app.inject({url:endpoint+'/channel-tabs/conversations/'+chat.conversation_id+'/session',method:'POST',headers:{cookie}});
+    expect(opened.statusCode).toBe(200);
+    const sessionId = managedSession = opened.json().session_id;
+    const adapter = getAgent('codex');
+    const submit = vi.spyOn(adapter.input,'submit').mockRejectedValue(new AgentSubmissionError('缺少原生回执','unknown'));
+    let expireClaim = scenario === 'expired claim';
+    vi.spyOn(adapter.telemetry,'read').mockImplementation(async context => {
+      if (context.nativeId === 'fresh-qq' && expireClaim) {
+        expireClaim = false;
+        getDb().prepare("UPDATE platform_ai_messages SET status='queued',lease_until=0,available_at=0 WHERE status='processing' AND external_id='qq-guarded'").run();
+      }
+      return {usage:{total:{},last:{total_tokens:context.nativeId === 'native-qq' ? 500 : 0},window:1000},observed_at:null};
+    });
+    let running = scenario === 'busy';
+    vi.spyOn(adapter.runtime,'read').mockImplementation(async context => ({
+      source:'fixture',session_id:context.nativeId,state:running ? 'running' : 'idle',observed_at:new Date().toISOString(),last_activity_at:null,
+      last_turn_ended_at:new Date(Date.now()-25*60_000).toISOString(),reason:'',
+    }));
+    vi.spyOn(adapter.input,'hasQueuedFollowUp').mockResolvedValue(false);
+    vi.spyOn(adapter.lifecycle,'preflight').mockResolvedValue(null);
+    vi.spyOn(adapter.lifecycle,'bind').mockImplementation(() => {});
+    vi.spyOn(adapter.lifecycle,'release').mockResolvedValue(undefined);
+    vi.spyOn(adapter.lifecycle,'interrupt').mockResolvedValue(undefined);
+    vi.spyOn(adapter.launch,'prepare').mockResolvedValue({nativeId:'fresh-qq',sessionHost:'managed'});
+    vi.spyOn(adapter.stream,'observe').mockReturnValue(Object.assign(() => {}, {respond:() => {}}));
+    vi.spyOn(adapter.history.file!,'locate').mockResolvedValue(null);
+    const replace = vi.spyOn(adapter.lifecycle,'prepareFresh').mockResolvedValue('fresh-qq');
+    const read = vi.spyOn(reader,'readConversation').mockResolvedValue({
+      messages:[{id:'old-input',role:'user',text:'Earlier request',timestamp:null},
+        {id:'old-result',role:'assistant',phase:'final',text:'Earlier answer',timestamp:null}],
+      metadata:null,cache_drops:[],statistics:[],available:true,has_more:false,reset:false,generation:'test',
+    });
+    getDb().prepare('INSERT INTO settings(key,value) VALUES(?,?)').run(SEND_GUARD_KEY,JSON.stringify({
+      enabled:true,rules:[{action:scenario === 'new' || scenario === 'compact' ? scenario : 'brief',conditions:{operator:'and',conditions:[
+        {type:'context_percent',value:50},...(scenario === 'busy' ? [] : [{type:'idle_minutes',value:20}]),
+      ]}}],
+    }));
+    const batch = openAgentDocsBatch(sessionId,'native-qq','native',300)!;
+    if (scenario === 'revoked') replace.mockImplementationOnce(async () => {
+      getDb().prepare("DELETE FROM platform_ai_bindings WHERE id='qq-binding'").run();
+      return 'fresh-qq';
+    });
+    const event = {chatId:'qq-chat',externalUserId:'external-owner',messageId:'qq-guarded',content:'111'};
+    const {message_id} = acceptChannelMessage({...channel,secrets:{}},event);
+    worker.tick(); await worker.drain();
+    const receipt = () => getDb().prepare(`SELECT status,error,json_extract(reply_context,'$.native_submission.native_id') native
+      FROM platform_ai_messages WHERE id=?`).get(message_id);
+    if (scenario === 'compact' || scenario === 'revoked') {
+      expect(receipt()).toMatchObject({status:'failed',native:null,error:expect.stringContaining(scenario === 'compact' ? '原生压缩' : '渠道会话不可访问')});
+      expect(manager.getSession(sessionId)?.native_session_id).toBe('native-qq');
+      expect(submit).not.toHaveBeenCalled();
+      expect(replace).toHaveBeenCalledTimes(scenario === 'compact' ? 0 : 1);
+      return;
+    }
+    if (scenario === 'busy') {
+      expect(receipt()).toEqual({status:'queued',error:null,native:null});
+      expect(replace).not.toHaveBeenCalled();
+      expect(submit).not.toHaveBeenCalled();
+      running = false;
+      expect(wakeChannelSession(sessionId)).toBe(1);
+      worker.tick(); await worker.drain();
+    }
+    if (scenario === 'expired claim') {
+      expect(receipt()).toEqual({status:'queued',error:null,native:null});
+      expect(submit).not.toHaveBeenCalled();
+      worker.tick(); await worker.drain();
+    }
+    expect(receipt()).toEqual({status:'native_pending',error:null,native:'fresh-qq'});
+    expect(replace).toHaveBeenCalledOnce();
+    expect(submit).toHaveBeenCalledOnce();
+    const [context, input, clientId] = submit.mock.calls[0];
+    expect(context.nativeId).toBe('fresh-qq');
+    expect(clientId).toBe(message_id);
+    if (scenario === 'new' || scenario === 'expired claim') expect(input).toBe('111');
+    else expect(parseBriefContext(input)).toMatchObject({input:'111',context:{turns:[{input:'Earlier request',conclusion:'Earlier answer'}]}});
+    expect(getAgentDocsBatch(batch.batch_id,sessionId)?.native_id).toBe(scenario === 'new' ? 'native-qq' : 'fresh-qq');
+    expect((await listTabConversationMemory(sessionId,{limit:10})).messages.map(item=>item.text)).toEqual(['Earlier request','Earlier answer']);
+    expect(acceptChannelMessage({...channel,secrets:{}},event).duplicate).toBe(true);
+    worker.tick(); await worker.drain();
+    expect(submit).toHaveBeenCalledOnce();
+    read.mockResolvedValue({messages:[
+      {id:'input',role:'user',client_id:message_id,turn_id:'reply',text:input,timestamp:null},
+      {id:'output',role:'assistant',phase:'final',turn_id:'reply',text:'已收到',timestamp:null},
+    ],metadata:null,cache_drops:[],statistics:[],available:true,has_more:false,reset:false,generation:'test'});
+    wakeChannelSession(sessionId);
+    await reconcileChannelSession(sessionId,Date.now());
+    expect(receipt()).toEqual({status:'done',error:null,native:'fresh-qq'});
+    expect(getDb().prepare('SELECT content FROM platform_ai_outbox WHERE dedupe_key=?').get('reply:'+message_id)).toEqual({content:'已收到'});
   });
 
   it.each([

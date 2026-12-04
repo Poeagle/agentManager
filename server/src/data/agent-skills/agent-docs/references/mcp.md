@@ -70,6 +70,8 @@ Omit `query` for an overview. A blank keyword has the same effect. A successful 
 
 后台评估命中自动发送保护时，具备会话新开权限的渠道标签页会自动简要压缩并继续评估。若会话仍在执行，`report.status` 保持 `pending` 直至恢复处理。失败详情可查 `report.error`，原始项目结果仍可在会话记录中读取。
 
+普通渠道消息命中自动「简要压缩」或「新开」时，平台按规则在同一标签页接续，使用原消息 ID。会话忙碌或已有待核对的投递时，普通消息保持 `queued`。根据渠道会话的 `messages[].status` 和 `messages[].error` 核对结果。`native_pending` 等待原生回执。
+
 网页 Channels 侧栏按渠道目录、机器人、会话展开。目录行的「＋」创建机器人，机器人行的齿轮管理连接及 Bot 参数，机器人行的「＋」添加用户绑定。具有设置和角色写权限的用户在网页通过 `POST /api/platform-ai/bindings` 保存 `{channel_id, external_user_id, user_id, open_conversation?: boolean}`。指定 `open_conversation:true` 时创建或复用该用户的私聊，`conversation_id` 只返回给会话归属用户。管理范围内的单个机器人及绑定使用 `GET /api/platform-ai/channels` 并传 `query: {"channel_id":"<id>"}`。已配置的 Bot Secret 由有权限的网页登录用户按需查看。
 
 QQ 机器人在 QQ 后台和平台使用相同的接入方式。在网页的机器人设置中配置。创建表单通过 `POST /api/platform-ai/channels?create_tab=true` 保存，已有渠道设置通过 `PUT /api/platform-ai/channels/:id` 更新，传 `{name, kind:"qq", enabled, config:{app_id, transport:"websocket"}, secrets:{app_secret}}`。更新时省略凭据可保留原值。WebSocket 主动连接 QQ，不需要公网回调。已有未指定 transport 的配置按 Webhook 读取，显式指定 `transport:"webhook"` 时使用返回的 `callback_path` 配置 QQ 公网 HTTPS 回调。网页的「测试连接」通过 `POST /api/platform-ai/channels/:id/test` 检查在线认证，「重新连接」通过 `POST /api/platform-ai/channels/:id/reconnect` 重启连接。测试不会额外启动一个连接。先在 QQ 发一条文字，再按返回的 `senders` 绑定 OpenID。
