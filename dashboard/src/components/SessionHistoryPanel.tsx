@@ -5,6 +5,7 @@ import { DataTable, TableExpandButton, TableDetailRow } from './table/DataTable'
 import { useState,useEffect } from 'react';
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useStreamStore } from '../lib/websocket';
+import { workspaceSessionListOptions } from '../lib/workspace-session-list';
 import { Clock, Loader2, RefreshCw, Trash2 } from 'lucide-react';
 import { api, type Project, type Session } from '../lib/api';
 import { TableActionButton, TableActions } from './table/TableActions';
@@ -147,12 +148,9 @@ export function SessionHistoryPanel({
   const connected = useStreamStore(state => state.connected);
   const projectIds = projects?.map(project => project.id) ?? (projectId ? [projectId] : []);
   const projectMap = new Map(projects?.map(project => [project.id, project]));
-  const queries = useQueries({ queries: projectIds.map(id => ({
-    queryKey: ['project-sessions', id],
-    queryFn: ({ signal }: { signal: AbortSignal }) => api.sessions.list(undefined, id, signal),
-    refetchOnMount: true,
-    refetchInterval: connected ? false : 15000,
-  })) });
+  const queries = useQueries({ queries: projectIds.map(id =>
+    workspaceSessionListOptions(queryClient, connected, id, { background: true }),
+  ) });
   const sessions = queries.flatMap(query => query.data?.sessions ?? []);
   const isLoading = queries.some(query => query.isLoading);
   const isFetching = queries.some(query => query.isFetching);
@@ -227,6 +225,7 @@ export function SessionHistoryPanel({
       <Clock className="h-4 w-4" style={{ color: 'var(--accent)' }} />
       <span className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>{projects ? '会话记录' : '项目会话记录'}</span>
       <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>{visibleSessions.length}/{sessions.length}</span>
+      {isLoading && sessions.length > 0 && <span role="status" className="text-xs" style={{ color: 'var(--text-secondary)' }}>正在加载其余项目…</span>}
       <TableActionButton disabled={!selectedIds.length||busy} onClick={() => {
         deletion.reset();
         setSubmissionResult(null);
@@ -242,7 +241,7 @@ export function SessionHistoryPanel({
     <div className="flex-1 overflow-auto">
       {error && sessions.length > 0 && <p role="alert" className="p-2 text-xs">部分项目会话加载失败：{error.message}</p>}
       <DataTable label="会话历史" model={table} minWidth={1320} expandable actions selectionHeader={<input type="checkbox" aria-label="全选可删除会话" title="全选当前筛选结果中可删除的会话" ref={node=>{if(node)node.indeterminate=!allSelected&&eligible.some(session=>selected.has(session.id));}} checked={allSelected} disabled={!eligible.length||busy} onChange={()=>setSelected(current=>{const next=new Set(current);for(const session of eligible)if(allSelected)next.delete(session.id);else next.add(session.id);return next;})}/>} columnWidths={['w-[23%]', ...(projects ? ['w-36'] : []), 'w-44', 'w-44', 'w-44', '']}
-        loading={isLoading} error={error && !sessions.length ? error.message : undefined} onRetry={() => { void refetch(); }}
+        loading={isLoading && !sessions.length} error={error && !sessions.length ? error.message : undefined} onRetry={() => { void refetch(); }}
         empty={visibleSessions.length === 0} emptyMessage={sessions.length ? '没有匹配的会话' : '还没有会话'}>
                 {visibleSessions.map((session) => <ProjectSessionRow key={session.id} session={session} projectName={projects ? projectMap.get(session.project_id ?? '')?.name ?? '—' : undefined} projectPath={projectMap.get(session.project_id ?? '')?.path ?? projectPath} isOpen={openTabIds.has(session.id)} displayName={displayNames[session.id]} expanded={expandedIds.has(session.id)} onToggle={() => toggleExpanded(session.id)} onOpen={onOpen}
                   selected={selected.has(session.id)&&canDeleteRecord(session)} onSelect={()=>setSelected(current=>{const next=new Set(current);if(next.has(session.id))next.delete(session.id);else next.add(session.id);return next;})} providerLabel={providerLabel(session)} deleting={busy} onDelete={(target) => { deletion.reset(); setSubmissionResult(null); setDeleteTarget(target); }} />)}

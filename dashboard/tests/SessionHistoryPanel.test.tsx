@@ -3,7 +3,7 @@ import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SessionHistoryPanel } from '../src/components/SessionHistoryPanel';
-import { api, type Session } from '../src/lib/api';
+import { api, type Project, type Session } from '../src/lib/api';
 
 vi.mock('../src/lib/api', async (original) => {
   const actual = await original<typeof import('../src/lib/api')>();
@@ -34,6 +34,44 @@ async function mount() {
     displayNames={{ ended: '已关闭的会话' }} onOpen={vi.fn()} /></QueryClientProvider>);
   await screen.findByRole('button', { name: '删除会话 已关闭的会话' });
 }
+
+it('shows ready projects before the remaining lists and native summaries finish', async () => {
+  const projects: Project[] = [
+    { id: 'project', name: 'Project Alpha', path: '/alpha', description: null, color: '', created_at: '' },
+    { id: 'other', name: 'Project Beta', path: '/beta', description: null, color: '', created_at: '' },
+  ];
+  const deferredBeta = Promise.withResolvers<{ sessions: Session[]; view: 'summary' }>();
+  const deferredPreview = Promise.withResolvers<{ sessions: Session[] }>();
+  const beta = { ...ended, id: 'beta', project_id: 'other', task: 'Beta task' };
+  vi.mocked(api.sessions.list).mockImplementation(async (_status, id, _signal, view) => {
+    if (id === 'other') return view === 'summary' ? deferredBeta.promise : { sessions: [beta] };
+    if (view === 'summary') return { sessions: [ended], view };
+    return deferredPreview.promise;
+  });
+  render(<QueryClientProvider client={client}><SessionHistoryPanel projects={projects}
+    openTabIds={new Set()} onOpen={vi.fn()} /></QueryClientProvider>);
+
+  const table = screen.getByRole('table', { name: '会话历史' });
+  try {
+    expect(await within(table).findByRole('button', { name: ended.task, exact: true })).toBeVisible();
+    expect(screen.getByText('正在加载其余项目…')).toBeVisible();
+    expect(within(table).queryByText('加载中…')).not.toBeInTheDocument();
+    expect(api.sessions.list).toHaveBeenCalledWith(undefined, 'project', expect.any(AbortSignal), 'summary');
+
+    await act(async () => deferredBeta.resolve({ sessions: [beta], view: 'summary' }));
+    expect(await within(table).findByRole('button', { name: 'Beta task', exact: true })).toBeVisible();
+    expect(screen.queryByText('正在加载其余项目…')).not.toBeInTheDocument();
+    await waitFor(() => expect(vi.mocked(api.sessions.list).mock.calls.some(
+      ([, id, , view]) => id === 'project' && view === undefined,
+    )).toBe(true), { timeout: 2500 });
+    expect(within(table).getByRole('button', { name: ended.task, exact: true })).toBeVisible();
+    await act(async () => deferredPreview.resolve({ sessions: [{ ...ended, content_summary: '原生对话摘要' }] }));
+    expect(await within(table).findByText('原生对话摘要')).toBeVisible();
+  } finally {
+    deferredBeta.resolve({ sessions: [], view: 'summary' });
+    deferredPreview.resolve({ sessions: [] });
+  }
+});
 
 describe('project session deletion', () => {
   it('shows background deletion and enables retry only after failure', async () => {

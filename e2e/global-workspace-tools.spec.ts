@@ -78,10 +78,25 @@ test('workspace tools remain available from the project directory and include un
   await expect(page.getByRole('dialog', { name: 'Workspace memory b' })).toContainText(`Body from ${beta.name}`);
   await page.getByRole('button', { name: '关闭Workspace memory b' }).click();
 
-  await header.getByRole('button', { name: 'Session 历史' }).click();
+  let releaseHistory!: () => void;
+  const slowHistory = new Promise<void>(resolve => { releaseHistory = resolve; });
+  const isBetaHistory = (url: URL) => url.pathname === '/api/sessions' && url.searchParams.get('project_id') === beta.id;
+  await page.route(isBetaHistory, async route => {
+    await slowHistory;
+    await route.continue();
+  });
   const history = page.getByRole('table', { name: '会话历史' });
-  await expect(history.getByRole('row', { name: /Workspace history a/ })).toContainText(alpha.name);
+  try {
+    await header.getByRole('button', { name: 'Session 历史' }).click();
+    await expect(history.getByRole('row', { name: /Workspace history a/ })).toContainText(alpha.name);
+    await expect(page.getByText('正在加载其余项目…')).toBeVisible();
+    await expect(history.getByRole('row', { name: /Workspace history b/ })).toHaveCount(0);
+  } finally {
+    releaseHistory();
+  }
   await expect(history.getByRole('row', { name: /Workspace history b/ })).toContainText(beta.name);
+  await expect(page.getByText('正在加载其余项目…')).toHaveCount(0);
+  await page.unroute(isBetaHistory);
   await header.getByRole('button', { name: '定时任务' }).click();
   const schedules = page.getByRole('table', { name: '定时任务列表' });
   await expect(schedules.getByRole('row', { name: /Workspace task a/ })).toContainText(alpha.name);
