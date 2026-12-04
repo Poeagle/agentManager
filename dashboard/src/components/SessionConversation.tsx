@@ -1701,7 +1701,7 @@ export function SessionConversation({
 - 请将交付给用户的图片、PDF、报告等文件保存到此目录，并在最终回复中提供文件链接。`,
       ]);
     }
-    if (memory) platformSections.set(memory.context.label, [memoryTitleMarkdown(memory.body)]);
+    if (memory) platformSections.set('记忆标题', [memoryTitleMarkdown(memory.body)]);
     const otherEntries = visible.filter(({ context, text, body }) => {
       // The context parser has already validated these platform wrappers.
       if (!text.startsWith('<octoally_')) return true;

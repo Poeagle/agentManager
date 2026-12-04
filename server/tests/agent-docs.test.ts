@@ -873,6 +873,7 @@ it('limits personal memory and Skill files to their owner across projects and ma
     expect(claude).toContain('Personal cross-project memory');
     expect(claude).toContain('Personal project only skill');
     const codex = await contextFor('private-writer-codex');
+    expect(codex).toContain('Personal cross-project memory');
     expect(codex).toContain('Personal cross-project skill');
     expect(codex).not.toContain('Personal project only');
     for (const id of ['different-owner', 'already-shared']) {

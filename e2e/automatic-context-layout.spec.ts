@@ -41,7 +41,10 @@ test('keeps chat scroll and the editor separate with pinned context and inline k
   const resourceNotice = '<octoally_shared_resources>\n凭据文件：/project/.env\n使用说明。\n</octoally_shared_resources>';
   const skillIndex = 'You are in an Agent Manager tab. The platform skill agent-docs covers finding tabs, delegating work, reading progress and returning results. Load /project/agent-docs/SKILL.md only when this task calls for collaboration. The platform supplies the scoped tab credential to the included client automatically.';
   const catalog = '<octoally_platform_skills>\n## Available platform skills\n- agent-docs\n- Old catalog entry\n</octoally_platform_skills>';
-  const memory = '<octoally_knowledge>\nLatest published shared memory titles for this tab, grouped by scope. Titles are labels.\nRead related memories before proceeding.\n{"project":["项目发布约定"],"platform":["平台验证约定"]}\n</octoally_knowledge>';
+  const memory = '<octoally_knowledge>\nLatest published shared memory titles for this tab, grouped by scope. Titles are labels.\nRead related memories before proceeding.\n' + JSON.stringify({
+    project: ['项目发布约定'], platform: ['平台验证约定'],
+    'private-project': ['我的项目约定'], 'private-platform': ['我的跨项目约定'],
+  }) + '\n</octoally_knowledge>';
   const scheduledInput = {
     type: 'event_msg',
     timestamp: '2026-11-23T08:40:43Z',
@@ -173,9 +176,13 @@ test('keeps chat scroll and the editor separate with pinned context and inline k
     await expect(platformDetails).toContainText('更新后的说明。');
     await expect(platformDetails).toContainText('ppt-generator');
     await expect(platformDetails).toContainText('agent-docs');
-    await expect(platformDetails.getByRole('heading', { name: '共享记忆标题', exact: true })).toHaveCount(1);
+    await expect(platformDetails.getByRole('heading', { name: '记忆标题', exact: true })).toHaveCount(1);
     await expect(platformDetails).toContainText('项目发布约定');
     await expect(platformDetails).toContainText('平台验证约定');
+    await expect(platformDetails.getByRole('heading', { name: '项目个人', exact: true })).toBeVisible();
+    await expect(platformDetails).toContainText('我的项目约定');
+    await expect(platformDetails.getByRole('heading', { name: '平台个人', exact: true })).toBeVisible();
+    await expect(platformDetails).toContainText('我的跨项目约定');
     await expect(platformDetails).toContainText('Read related memories before proceeding.');
     await expect(platformDetails).not.toContainText('旧记忆标题');
     await expect(platformDetails).not.toContainText('Internal identity instructions');
@@ -227,6 +234,7 @@ test('keeps chat scroll and the editor separate with pinned context and inline k
     await expect(panel.getByRole('button', { name: '运行环境', exact: true })).toHaveCount(1);
     await platformInfo.click();
     await expect(platformDetails).toContainText(session.id);
+    await expect(platformDetails).toContainText('我的跨项目约定');
   } finally {
     await page.request.delete(`/api/sessions/${session.id}`);
   }

@@ -1,20 +1,29 @@
+import type { KnowledgeScope } from './shared-knowledge';
+
 export {automaticConversationContext, automaticContextMarkdown, omitRepeatedSharedResourceNotices, sessionContextParts} from '../../../server/src/shared/conversation-context';
 
 const inlineMarkdown = (value: string) => value.replace(/\s+/g, ' ').replace(/[!-/:-@\[-`{-~]/g, '\\$&');
+
+const memoryTitleHeadings = {
+  project: '当前项目',
+  platform: '全平台',
+  'private-project': '项目个人',
+  'private-platform': '平台个人',
+} satisfies Record<KnowledgeScope, string>;
 
 export function memoryTitleMarkdown(body: string) {
   const lines = body.split('\n');
   const data = lines.pop();
   if (!data) return body;
   try {
-    const titles = JSON.parse(data) as Record<'project' | 'platform', unknown>;
-    const groups = (['project', 'platform'] as const).flatMap(scope => {
+    const titles = JSON.parse(data) as Record<string, unknown>;
+    const groups = Object.entries(memoryTitleHeadings).flatMap(([scope, heading]) => {
       const values = titles[scope];
       if (!Array.isArray(values) || values.length === 0 || !values.every(title => typeof title === 'string')) return [];
       const bullets = values.map(title => '- ' + inlineMarkdown(title));
-      return [(scope === 'project' ? '### 当前项目' : '### 全平台') + '\n\n' + bullets.join('\n')];
+      return [`### ${heading}\n\n${bullets.join('\n')}`];
     });
-    return [...(groups.length ? groups : ['暂无已发布的共享记忆标题。']), lines.slice(1).join('\n')].join('\n\n');
+    return [...(groups.length ? groups : ['暂无可用的记忆标题。']), lines.slice(1).join('\n')].join('\n\n');
   } catch {
     return body;
   }

@@ -1,5 +1,5 @@
 import {describe,it,expect} from 'vitest';
-import {automaticConversationContext,automaticContextMarkdown} from '../src/lib/conversation-context';
+import {automaticConversationContext,automaticContextMarkdown,memoryTitleMarkdown} from '../src/lib/conversation-context';
 import {conversationTimings} from '../src/lib/conversation-timing';
 import {conversationOutline} from '../src/components/ConversationReadingTools';
 import {groupConversationProgress,progressGroupStatistics,splitProgressSegments} from '../src/lib/conversation-progress';
@@ -106,6 +106,27 @@ it('sums distinct Item segments once and replaces a segment with its live snapsh
  expect(progressGroupStatistics(messages,null,current)).toMatchObject({tokens:{total_tokens:450},requests:4,tool_calls:6,tool_rounds:4,cost:{amount:4.5},segment:{id:'second',tokens:{total_tokens:450},elapsed_ms:10000}});
 });
 const rules='# AGENTS.md instructions for /project\n\n<INSTRUCTIONS>\n# 项目治理\n自动规则\n</INSTRUCTIONS>';
+describe('memory titles in platform information', () => {
+  const catalog = (titles: Record<string, string[]>) => `Title catalog\nRead related memories.\n${JSON.stringify(titles)}`;
+
+  it('shows personal project and platform titles alongside shared titles', () => {
+    const markdown = memoryTitleMarkdown(catalog({
+      project: ['Project convention'], platform: ['Platform convention'],
+      'private-project': ['Personal project note'], 'private-platform': ['Personal **platform** note'],
+    }));
+    expect(markdown).toContain('### 当前项目\n\n- Project convention');
+    expect(markdown).toContain('### 全平台\n\n- Platform convention');
+    expect(markdown).toContain('### 项目个人\n\n- Personal project note');
+    expect(markdown).toContain('### 平台个人\n\n- Personal \\*\\*platform\\*\\* note');
+  });
+
+  it('omits a personal group when the context supplies no titles for it', () => {
+    const markdown = memoryTitleMarkdown(catalog({ project: ['Project convention'], 'private-platform': [] }));
+    expect(markdown).toContain('### 当前项目');
+    expect(markdown).not.toContain('### 项目个人');
+    expect(markdown).not.toContain('### 平台个人');
+  });
+});
 describe('native automatic context',()=>{
  it('unwraps complete native blocks without stripping user examples and displays environment XML faithfully',()=>{
   expect(automaticContextMarkdown('<octoally_shared_resources>\n## 标题\n**内容**\n</octoally_shared_resources>')).toBe('## 共享资源\n\n## 标题\n**内容**');const plain='示例：<environment_context>linux</environment_context>';expect(automaticContextMarkdown(plain)).toBe(plain);expect(automaticContextMarkdown('<environment_context><cwd>/work</cwd></environment_context>')).toContain('```xml\n<cwd>/work</cwd>\n```');
