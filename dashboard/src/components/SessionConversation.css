@@ -271,6 +271,7 @@
 .session-chat-reading {position:relative;display:flex;flex-direction:column;flex:1;min-height:0;}
 .session-chat-knowledge-changes {display:grid;justify-items:start;gap:6px;margin:0 0 12px;}
 .session-chat-knowledge-changes .conversation-card-trigger {width:fit-content;max-width:100%;border-color:transparent;background:transparent;padding-inline:6px;}
+.session-chat-knowledge-broadcast {justify-self:end;}
 .session-chat-knowledge-changes .conversation-card-trigger:hover {background:var(--bg-secondary);}
 .session-chat-knowledge-changes .conversation-card-trigger>span {flex-shrink:0;}
 .session-chat-knowledge-changes .conversation-card-trigger>strong {min-width:0;overflow-wrap:anywhere;text-align:left;font-weight:500;color:var(--text-primary);}

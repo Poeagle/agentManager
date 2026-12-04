@@ -417,12 +417,12 @@ async function verifyKnowledgeCard(page: Page, client: 'claude' | 'codex') {
   }
 
   const write = async (kind: 'skill' | 'memory', item_id: string, title: string, content: string, base_revision = 0,
-    keywords: string[] = [], credential = fixtureCredential) => {
+    keywords: string[] = [], credential = fixtureCredential, scope: 'project' | 'platform' | 'private-platform' = 'project') => {
     const response = await page.request.post('/api/agent-docs/mcp', {
       headers: { authorization: `Bearer ${credential}`, accept: 'application/json, text/event-stream' },
       data: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: kind, arguments: {
         action: base_revision > 0 ? 'update' : kind === 'skill' ? 'create' : 'add',
-        scope: 'project', request_id: randomUUID(), item_id, title, content, base_revision,
+        scope, request_id: randomUUID(), item_id, title, content, base_revision,
         description: 'Browser fixture', reason: '已验证设置。', keywords,
       } },
       },
@@ -563,9 +563,23 @@ async function verifyKnowledgeCard(page: Page, client: 'claude' | 'codex') {
 
   const incoming = cards.getByRole('button', { name: '发布标签页 | 跨标签页检查', exact: true });
   await expect(incoming).toHaveCount(0);
-  await write(client === 'claude' ? 'memory' : 'skill', 'incoming-check', '跨标签页检查', '接收方可以读取这条知识。', 0, [], credentialFor(publisherId));
+  const publisherCredential = credentialFor(publisherId);
+  await write(client === 'claude' ? 'memory' : 'skill', 'incoming-check', '跨标签页检查', '接收方可以读取这条知识。', 0, [], publisherCredential);
   await expect(incoming).toBeVisible();
+  const broadcastTitle = client === 'claude' ? '平台共享记忆广播' : '平台个人记忆广播';
+  const broadcastScope = client === 'claude' ? 'platform' : 'private-platform';
+  const broadcast = cards.getByRole('button', { name: broadcastTitle, exact: true });
+  const rightInset = () => broadcast.evaluate(card =>
+    card.closest('section')!.getBoundingClientRect().right - card.getBoundingClientRect().right);
+  await write('memory', `broadcast-${nativeId}`, broadcastTitle, '接收方可以读取广播记忆。', 0, [], publisherCredential, broadcastScope);
+  await expect(broadcast).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
+  await expect.poll(rightInset).toBeCloseTo(0, 0);
+  await expect(chat.getByRole('textbox', { name: '发送给当前 Agent 的消息', exact: true })).toBeInViewport();
+  await broadcast.click();
+  const broadcastDetail = page.getByRole('dialog', { name: broadcastTitle, exact: true });
+  await expect(broadcastDetail.getByText('接收方可以读取广播记忆。')).toBeVisible();
+  await broadcastDetail.getByRole('button', { name: `关闭${broadcastTitle}` }).click();
   await incoming.click();
   const incomingDetail = page.getByRole('dialog', { name: '跨标签页检查', exact: true });
   await expect(incomingDetail.getByText(/接收方可以读取这条知识/)).toBeVisible();
@@ -573,6 +587,8 @@ async function verifyKnowledgeCard(page: Page, client: 'claude' | 'codex') {
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.reload();
   await expect(incoming).toHaveCount(1);
+  await expect(broadcast).toHaveCount(1);
+  await expect.poll(rightInset).toBeCloseTo(0, 0);
   await expect(freshCard).toBeVisible();
 
   await page.getByTitle('Skills', { exact: true }).click();
