@@ -1,10 +1,10 @@
 import {HtmlPreview} from './HtmlPreview';
 import {ImagePreview} from './ConversationImagePreview';
 import {MarkdownDiagramPre} from './MermaidDiagram';
-import { useState, useCallback, useEffect, useLayoutEffect, useRef, useMemo, lazy, Suspense } from 'react';
+import { useState, useCallback, useEffect, useLayoutEffect, useId, useRef, useMemo, lazy, Suspense } from 'react';
 import {followDocumentLink,scrollDocumentFragment, type FileSourcePosition} from '../lib/document-links';
 import { createPortal } from 'react-dom';
-import { Folder, FolderOpen, File, ChevronRight, ChevronDown, ChevronUp, Loader2, Save, Circle, Eye, EyeOff, Pencil, Home, X, ArrowLeft, ArrowRight, ArrowUp, ArrowDown, GitCompareArrows, Scissors, Copy as CopyIcon, Clipboard, Trash2, Edit3, Download, RefreshCw, Upload } from 'lucide-react';
+import { Folder, FolderOpen, File, ChevronRight, ChevronDown, ChevronUp, Loader2, Save, Circle, Eye, EyeOff, Pencil, Home, X, ArrowLeft, ArrowRight, ArrowUp, ArrowDown, GitCompareArrows, Scissors, Copy as CopyIcon, Clipboard, Trash2, Edit3, Download, RefreshCw, Upload, Ellipsis } from 'lucide-react';
 import { api, scopeProjectFiles, type FileEntry, type FileLineWindow, type FilePreviewType } from '../lib/api';
 import { isExportTransferActive, startExportTransfer, useExportTransferStore } from '../lib/export-transfer';
 import { ConfirmModal } from './ConfirmModal';
@@ -85,6 +85,7 @@ interface FileExplorerProps {
   workspace?: {
     treeHost: HTMLElement | null;
     tabsHost: HTMLElement | null;
+    toolbarHost?: HTMLElement | null;
     editorActive: boolean;
     onActivate: () => void;
     onEmpty: () => void;
@@ -648,6 +649,9 @@ export function FileExplorer({ rootPath, projectId, instanceId, active = true, r
   const [rootLoaded, setRootLoaded] = useState(false);
   const [showHidden, setShowHidden] = useState(initialState?.showHidden ?? true);
   const [sortOrder,setSortOrder]=useState<FileSort>(()=>['name','modified_desc','modified_asc'].includes(initialState?.sortOrder || '') ? initialState!.sortOrder! : 'name');
+  const [fileActionsOpen, setFileActionsOpen] = useState(false);
+  const fileActionsToggle = useRef<HTMLButtonElement>(null);
+  const fileActionsId = useId();
   const [refreshing,setRefreshing]=useState(false);
   const refreshBusy=useRef(false);
   const fileInputRef=useRef<HTMLInputElement>(null);
@@ -1695,6 +1699,95 @@ export function FileExplorer({ rootPath, projectId, instanceId, active = true, r
     if (activeTabPath) updateTab(activeTabPath, { editedContent: value });
   }, [activeTabPath, updateTab]);
 
+  const directoryToolbar = <>
+    <form
+      onSubmit={handlePathSubmit}
+      className="file-path-bar flex items-center gap-1 px-2 py-1.5 shrink-0 border-b border-[var(--border)]"
+    >
+      <button
+        type="button"
+        onClick={navigateUp}
+        disabled={normalizeExplorerPath(currentPath) === normalizeExplorerPath(rootPath)}
+        className="flex items-center justify-center rounded shrink-0 transition-colors hover:bg-[var(--bg-tertiary)] disabled:opacity-30 disabled:cursor-not-allowed"
+        style={{ width: 24, height: 24, color: 'var(--text-secondary)' }}
+        title="Parent directory"
+      >
+        <ChevronUp className="w-3.5 h-3.5" />
+      </button>
+      <button
+        type="button"
+        onClick={() => navigateTo(rootPath)}
+        className="flex items-center justify-center rounded shrink-0 transition-colors hover:bg-[var(--bg-tertiary)]"
+        style={{ width: 24, height: 24, color: 'var(--text-secondary)' }}
+        title="Project root"
+      >
+        <Home className="w-3.5 h-3.5" />
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          setTree([]);
+          setRootLoaded(false);
+          setShowHidden((value) => !value);
+        }}
+        className="flex items-center gap-1 px-1.5 h-6 rounded shrink-0 text-xs transition-colors hover:bg-[var(--bg-tertiary)]"
+        style={{ color: showHidden ? 'var(--accent)' : 'var(--text-tertiary)' }}
+        title={showHidden ? '隐藏点文件' : '显示点文件'}
+        aria-label={showHidden ? '隐藏点文件' : '显示点文件'}
+        aria-pressed={showHidden}
+      >
+        {showHidden ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+        <span className="sr-only">点文件</span>
+      </button>
+      <input
+        aria-label="当前目录路径"
+        title={currentPath}
+        value={pathInput}
+        onChange={(e) => setPathInput(e.target.value)}
+        className="flex-1 min-w-0 text-xs px-1.5 py-1 rounded"
+        style={{
+          background: 'var(--bg-secondary)',
+          color: 'var(--text-primary)',
+          border: '1px solid var(--border)',
+          outline: 'none',
+          fontFamily: "'JetBrains Mono', 'Fira Code', monospace",
+        }}
+        spellCheck={false}
+      />
+    </form>
+
+    <div className="file-actions-slot shrink-0" data-expanded={fileActionsOpen}
+      onBlur={event => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setFileActionsOpen(false);
+      }}
+      onKeyDown={event => {
+        if (event.key !== 'Escape' || !fileActionsOpen) return;
+        event.preventDefault();
+        event.stopPropagation();
+        setFileActionsOpen(false);
+        fileActionsToggle.current?.focus();
+      }}>
+      {workspace?.toolbarHost && <button ref={fileActionsToggle} type="button" className="workspace-subtab-action file-actions-toggle"
+        aria-label="更多文件操作" title="更多文件操作" aria-expanded={fileActionsOpen} aria-controls={fileActionsId}
+        onClick={() => setFileActionsOpen(open => !open)}>
+        <Ellipsis size={16} aria-hidden="true" />
+      </button>}
+      <div id={fileActionsId} className="file-actions-bar flex items-center gap-1 px-2 py-1 text-xs border-b border-[var(--border)]">
+        <select aria-label="文件排序" value={sortOrder} onChange={event=>setSortOrder(event.target.value as FileSort)} className="min-w-0 flex-1 rounded px-1 py-1" style={{background:'var(--bg-secondary)',color:'var(--text-primary)'}}>
+          <option value="name">名称排序</option><option value="modified_desc">修改时间：最新优先</option><option value="modified_asc">修改时间：最早优先</option>
+        </select>
+        <button type="button" aria-label="刷新目录和当前文件" title="刷新目录和当前文件（保留未保存编辑）" disabled={refreshing || !rootLoaded} onClick={()=>void refreshExplorer()} className="flex h-6 w-6 shrink-0 items-center justify-center rounded hover:bg-[var(--bg-tertiary)]"><RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} /></button>
+        {!readOnly && <>
+          <button type="button" title="查看平台上传文件" aria-label="查看平台上传文件" disabled={uploadBrowsing} onClick={async()=>{setUploadBrowsing(true);try{const result=await filesApi.createUploadDirectory(rootPath);setUploadPreview(result.path);}catch(error){setUploadResult({error:true,text:getErrorMessage(error,'无法打开平台上传目录')});}finally{setUploadBrowsing(false);}}} className="flex h-6 items-center gap-1 rounded px-1 hover:bg-[var(--bg-tertiary)]"><FolderOpen className="h-3.5 w-3.5"/><span>平台文件</span></button>
+          <button type="button" title="上传文件到平台目录" aria-label="上传文件" disabled={!!uploadProgress} onClick={()=>fileInputRef.current?.click()} className="flex h-6 w-6 items-center justify-center rounded hover:bg-[var(--bg-tertiary)]"><Upload className="h-3.5 w-3.5" /></button>
+          <button type="button" title="上传文件夹到平台目录" aria-label="上传文件夹" disabled={!!uploadProgress} onClick={()=>folderInputRef.current?.click()} className="flex h-6 w-6 items-center justify-center rounded hover:bg-[var(--bg-tertiary)]"><FolderOpen className="h-3.5 w-3.5" /></button>
+          <input ref={fileInputRef} type="file" multiple className="hidden" aria-label="选择上传文件" onChange={event=>{void uploadFiles({files:Array.from(event.target.files || []),containsDirectories:false},currentPath);event.target.value='';}} />
+          <input ref={folderInputRef} type="file" multiple {...{webkitdirectory:'',directory:''}} className="hidden" aria-label="选择上传文件夹" onChange={event=>{void uploadFiles({files:Array.from(event.target.files || []),containsDirectories:false},currentPath);event.target.value='';}} />
+        </>}
+      </div>
+    </div>
+  </>;
+
   const treePanel = <>
       <div
         ref={treePanelRef}
@@ -1724,76 +1817,8 @@ export function FileExplorer({ rootPath, projectId, instanceId, active = true, r
           boxShadow: uploadTarget ? 'inset 0 0 0 2px var(--accent)' : undefined,
         }}
       >
-        {/* Path bar */}
-        <form
-          onSubmit={handlePathSubmit}
-          className="flex items-center gap-1 px-2 py-1.5 shrink-0"
-          style={{ borderBottom: '1px solid var(--border)' }}
-        >
-          <button
-            type="button"
-            onClick={navigateUp}
-            disabled={normalizeExplorerPath(currentPath) === normalizeExplorerPath(rootPath)}
-            className="flex items-center justify-center rounded shrink-0 transition-colors hover:bg-[var(--bg-tertiary)] disabled:opacity-30 disabled:cursor-not-allowed"
-            style={{ width: 24, height: 24, color: 'var(--text-secondary)' }}
-            title="Parent directory"
-          >
-            <ChevronUp className="w-3.5 h-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => navigateTo(rootPath)}
-            className="flex items-center justify-center rounded shrink-0 transition-colors hover:bg-[var(--bg-tertiary)]"
-            style={{ width: 24, height: 24, color: 'var(--text-secondary)' }}
-            title="Project root"
-          >
-            <Home className="w-3.5 h-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setTree([]);
-              setRootLoaded(false);
-              setShowHidden((value) => !value);
-            }}
-            className="flex items-center gap-1 px-1.5 h-6 rounded shrink-0 text-xs transition-colors hover:bg-[var(--bg-tertiary)]"
-            style={{ color: showHidden ? 'var(--accent)' : 'var(--text-tertiary)' }}
-            title={showHidden ? '隐藏点文件' : '显示点文件'}
-            aria-label={showHidden ? '隐藏点文件' : '显示点文件'}
-            aria-pressed={showHidden}
-          >
-            {showHidden ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
-            <span className="sr-only">点文件</span>
-          </button>
-          <input
-            aria-label="当前目录路径"
-            value={pathInput}
-            onChange={(e) => setPathInput(e.target.value)}
-            className="flex-1 min-w-0 text-xs px-1.5 py-1 rounded"
-            style={{
-              background: 'var(--bg-secondary)',
-              color: 'var(--text-primary)',
-              border: '1px solid var(--border)',
-              outline: 'none',
-              fontFamily: "'JetBrains Mono', 'Fira Code', monospace",
-            }}
-            spellCheck={false}
-          />
-        </form>
-
-        <div className="flex items-center gap-1 px-2 py-1 text-xs shrink-0" style={{borderBottom:'1px solid var(--border)'}}>
-          <select aria-label="文件排序" value={sortOrder} onChange={event=>setSortOrder(event.target.value as FileSort)} className="min-w-0 flex-1 rounded px-1 py-1" style={{background:'var(--bg-secondary)',color:'var(--text-primary)'}}>
-            <option value="name">名称排序</option><option value="modified_desc">修改时间：最新优先</option><option value="modified_asc">修改时间：最早优先</option>
-          </select>
-          <button type="button" aria-label="刷新目录和当前文件" title="刷新目录和当前文件（保留未保存编辑）" disabled={refreshing || !rootLoaded} onClick={()=>void refreshExplorer()} className="flex h-6 w-6 shrink-0 items-center justify-center rounded hover:bg-[var(--bg-tertiary)]"><RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} /></button>
-          {!readOnly && <>
-            <button type="button" title="查看平台上传文件" aria-label="查看平台上传文件" disabled={uploadBrowsing} onClick={async()=>{setUploadBrowsing(true);try{const result=await filesApi.createUploadDirectory(rootPath);setUploadPreview(result.path);}catch(error){setUploadResult({error:true,text:getErrorMessage(error,'无法打开平台上传目录')});}finally{setUploadBrowsing(false);}}} className="flex h-6 items-center gap-1 rounded px-1 hover:bg-[var(--bg-tertiary)]"><FolderOpen className="h-3.5 w-3.5"/><span>平台文件</span></button>
-            <button type="button" title="上传文件到平台目录" aria-label="上传文件" disabled={!!uploadProgress} onClick={()=>fileInputRef.current?.click()} className="flex h-6 w-6 items-center justify-center rounded hover:bg-[var(--bg-tertiary)]"><Upload className="h-3.5 w-3.5" /></button>
-            <button type="button" title="上传文件夹到平台目录" aria-label="上传文件夹" disabled={!!uploadProgress} onClick={()=>folderInputRef.current?.click()} className="flex h-6 w-6 items-center justify-center rounded hover:bg-[var(--bg-tertiary)]"><FolderOpen className="h-3.5 w-3.5" /></button>
-            <input ref={fileInputRef} type="file" multiple className="hidden" aria-label="选择上传文件" onChange={event=>{void uploadFiles({files:Array.from(event.target.files || []),containsDirectories:false},currentPath);event.target.value='';}} />
-            <input ref={folderInputRef} type="file" multiple {...{webkitdirectory:'',directory:''}} className="hidden" aria-label="选择上传文件夹" onChange={event=>{void uploadFiles({files:Array.from(event.target.files || []),containsDirectories:false},currentPath);event.target.value='';}} />
-          </>}
-        </div>
+        {workspace?.toolbarHost === undefined ? directoryToolbar
+          : workspace.toolbarHost && createPortal(directoryToolbar, workspace.toolbarHost)}
 
         {uploadTarget && (
           <div className="absolute bottom-0 inset-x-0 z-10 pointer-events-none px-2 py-2 text-xs break-all" style={{ color: 'var(--accent)', background: 'var(--bg-secondary)', borderTop: '1px solid var(--accent)' }}>

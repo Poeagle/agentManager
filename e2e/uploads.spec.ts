@@ -43,7 +43,7 @@ test('all explorer uploads use central storage and can be previewed without chan
   await preview.getByRole('button',{name:'sidebar.txt',exact:true}).click();
   await expect(preview).toContainText('sidebar content');await page.keyboard.press('Escape');
   await expect(preview).toHaveCount(0);
-  await page.reload();await zone.getByRole('button',{name:'查看平台上传文件',exact:true}).click();
+  await page.reload();await page.getByRole('button',{name:'查看平台上传文件',exact:true}).click();
   await expect(page.getByRole('dialog',{name:'目录预览 · 上传文件'}).getByRole('button',{name:'sidebar.txt',exact:true})).toBeVisible();await page.keyboard.press('Escape');
   const second=await dropFile(page,zone.getByRole('button',{name:'reports',exact:true}),'数据.txt','nested content');
   expect(second.ok()).toBeTruthy();const secondPath=(await second.json()).path;

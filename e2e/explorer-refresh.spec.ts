@@ -15,16 +15,17 @@ test('explorer sorts, refreshes disk changes, protects edits and accepts folder 
   await page.request.put('/api/user-state/app',{data:{value:{projectTabs:[{projectId:project.id,projectName:project.name}],activeTab:`project-${project.id}`}}});
   await page.goto('/');await page.getByTitle('File Explorer',{exact:true}).click();
   const zone=page.getByLabel('文件上传区域').filter({visible:true});
-  await zone.getByLabel('文件排序').selectOption('modified_desc');
+  const actions=page.getByRole('group',{name:'文件操作'});
+  await actions.getByLabel('文件排序').selectOption('modified_desc');
   await expect(zone.locator('[data-filetype="file"]').first()).toHaveText('z.txt');
   await zone.getByRole('button',{name:'a.txt',exact:true}).click();
   const editor=page.locator('.cm-content');await expect(editor).toHaveText('old content');
   writeFileSync(join(path,'a.txt'),'new on disk');writeFileSync(join(path,'new.txt'),'new file');
-  await zone.getByRole('button',{name:'刷新目录和当前文件'}).click();
+  await actions.getByRole('button',{name:'刷新目录和当前文件'}).click();
   await expect(zone.getByRole('button',{name:'new.txt',exact:true})).toBeVisible();
   await expect(editor).toHaveText('new on disk');
   await editor.fill('unsaved draft');writeFileSync(join(path,'a.txt'),'external change');
-  await zone.getByRole('button',{name:'刷新目录和当前文件'}).click();
+  await actions.getByRole('button',{name:'刷新目录和当前文件'}).click();
   await expect(zone.getByText(/已保留编辑内容/)).toBeVisible();await expect(editor).toHaveText('unsaved draft');
   const transfer=await page.evaluateHandle(()=>{
     const file=new File(['folder contents'],'note.txt',{type:'text/plain'});

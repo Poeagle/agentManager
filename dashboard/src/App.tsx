@@ -229,7 +229,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
 
   const queryClient = useQueryClient();
 
-  const { data: projectsData, isSuccess: projectsLoaded } = useQuery({
+  const { data: projectsData, isSuccess: projectsLoaded, isError: projectsLoadFailed } = useQuery({
     queryKey: ['projects'],
     queryFn: () => api.projects.list(),
   });
@@ -249,6 +249,8 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
   const [updateDismissed, setUpdateDismissed] = useState(false);
 
   const projects = useMemo(() => projectsData?.projects ?? [], [projectsData]);
+  const ownedProjects = useMemo(() => projects.filter(project => project.owner_id === authUser.id), [projects, authUser.id]);
+  const [fileToolbarHost, setFileToolbarHost] = useState<HTMLDivElement | null>(null);
   const createSessionProject = projects.find((item) => item.id === createSessionProjectId);
   const harnessUrl = appSettings?.settings?.[HARNESS_URL_SETTING];
   const sessions = useMemo(() => sessionsData?.sessions ?? [], [sessionsData]);
@@ -329,8 +331,8 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
   const activeProjectId = activeTab.startsWith('project-') ? activeTab.slice('project-'.length) : null;
   const showProjectDirectory = activeTab === PROJECT_DIRECTORY_VIEW;
   const fileTool = activeTool === 'explorer' || activeTool === 'git' ? activeTool : undefined;
-  const toolProject = projects.find(project => project.id === toolProjectId)
-    ?? projects.find(project => project.id === lastProject?.projectId) ?? projects[0];
+  const toolProject = ownedProjects.find(project => project.id === toolProjectId)
+    ?? ownedProjects.find(project => project.id === lastProject?.projectId) ?? ownedProjects[0];
   const visibleToolProjectId = fileTool ? toolProject?.id : undefined;
   useEffect(() => {
     if (visibleToolProjectId) setToolProjectMounts(current => current.has(visibleToolProjectId) ? current : new Set(current).add(visibleToolProjectId));
@@ -490,7 +492,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
   }
 
   function openWorkspaceTool(tool: WorkspaceTool) {
-    if ((tool === 'explorer' || tool === 'git') && !toolProjectId) setToolProjectId(toolProject?.id);
+    if (tool === 'explorer' || tool === 'git') setToolProjectId(toolProject?.id);
     if (tool === 'explorer' && toolProject) revealFileTree(toolProject.id);
     setActiveTab(`tool-${tool}`);
     setChannelEditor(null);
@@ -985,10 +987,13 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
           </ErrorBoundary>
         </div>}
         {fileTool && <div className="workspace-tool-project-bar">
-          {toolProject ? <WorkspaceProjectPicker key={fileTool} projects={projects} selected={toolProject} onSelect={projectId => {
-            setToolProjectId(projectId);
-            if (fileTool === 'explorer') revealFileTree(projectId);
-          }} /> : <p role="status">暂无可访问项目</p>}
+          {toolProject ? <>
+            <WorkspaceProjectPicker key={fileTool} projects={ownedProjects} selected={toolProject} onSelect={projectId => {
+              setToolProjectId(projectId);
+              if (fileTool === 'explorer') revealFileTree(projectId);
+            }} />
+            {fileTool === 'explorer' && <div ref={setFileToolbarHost} className="workspace-file-controls" role="group" aria-label="文件操作" />}
+          </> : <p role="status">{projectsLoadFailed ? '无法加载项目' : projectsLoaded ? '你还没有创建项目' : '正在加载项目…'}</p>}
         </div>}
         {[...mountedProjectTabs, ...projects.filter(project => (toolProjectMounts.has(project.id) || project.id === visibleToolProjectId)
           && !mountedProjectTabs.some(tab => tab.projectId === project.id)).map(project => ({ projectId: project.id, projectName: project.name }))].map((tab) => {
@@ -1016,9 +1021,10 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
                     projectName={projectName}
                     active={(isActive || !!workspaceMode) && !showPlatformCenter && !notificationDetailOpen}
                     workspaceMode={workspaceMode}
+                    fileToolbarHost={workspaceMode === 'explorer' ? fileToolbarHost : undefined}
                     fileTreeReveal={fileTreeReveal?.projectId === tab.projectId ? fileTreeReveal.key : undefined}
                     workspaceUpload={workspaceUpload?.projectId === tab.projectId ? workspaceUpload.request : undefined}
-                    onOpenWorkspaceFiles={openWorkspaceFiles}
+                    onOpenWorkspaceFiles={project?.owner_id === authUser.id ? openWorkspaceFiles : undefined}
                     onOpenWorkspaceSchedules={openWorkspaceSchedules}
                     toolbarHost={isActive ? projectToolbarHost : null}
                     sessionSwitcherHost={isActive ? sessionSwitcherHost : null}

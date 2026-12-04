@@ -92,7 +92,7 @@ export function WorkspaceProjectPicker({ projects, selected, onSelect }: {
             if (list.current) list.current.scrollTop = 0;
           }} />
       </div>
-      <div ref={list} id={listId} role="listbox" aria-label="可访问项目" className="workspace-project-picker-list">
+      <div ref={list} id={listId} role="listbox" aria-label="我创建的项目" className="workspace-project-picker-list">
         {matches.map((project, index) => <div key={project.id} id={`${listId}-${index}`} role="option"
           aria-label={project.name} aria-description={project.path} aria-selected={project.id === selected.id}
           data-highlighted={index === highlight} title={project.path}

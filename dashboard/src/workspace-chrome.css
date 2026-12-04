@@ -26,8 +26,13 @@
 .workspace-tool-main { --workspace-tool-project-bar-height: 35px; }
 .workspace-tool-project { height: calc(100% - var(--workspace-tool-project-bar-height)); }
 .workspace-tool-project-bar {
+  position: relative;
+  z-index: 20;
+  container-type: inline-size;
+  container-name: workspace-tool-bar;
   display: flex;
   align-items: center;
+  gap: 6px;
   height: var(--workspace-tool-project-bar-height);
   padding-inline: 8px;
   border-bottom: 1px solid var(--border);
@@ -36,6 +41,10 @@
   color: var(--text-secondary);
 }
 .workspace-project-picker { position: relative; width: min(100%, 280px); }
+.workspace-tool-project-bar:has(.workspace-file-controls) .workspace-project-picker {
+  flex: none;
+  width: clamp(84px, 28cqw, 220px);
+}
 .workspace-project-picker-trigger {
   display: flex;
   width: 100%;
@@ -69,7 +78,7 @@
   z-index: 30;
   inset-inline-start: 0;
   top: calc(100% + 5px);
-  width: 100%;
+  width: min(300px, 100cqw);
   padding: 4px;
   border: 1px solid var(--border);
   border-radius: 6px;
@@ -107,6 +116,29 @@
 .workspace-project-picker-option-text { display: grid; flex: 1; min-width: 0; }
 .workspace-project-picker-option-text small { text-align: left; font-size: 10px; color: var(--text-secondary); }
 .workspace-project-picker-empty { padding: 8px 6px 4px; }
+.workspace-file-controls { display: flex; flex: 1; align-items: center; min-width: 0; gap: 6px; }
+.workspace-file-controls .file-path-bar { flex: 1; min-width: 0; padding: 0; border: 0; }
+.workspace-file-controls .file-actions-bar { padding: 0; border: 0; white-space: nowrap; }
+.workspace-file-controls .file-actions-bar select { width: 140px; }
+.file-actions-toggle.workspace-subtab-action { display: none; }
+@container workspace-tool-bar (max-width: 620px) {
+  .file-actions-slot { position: relative; }
+  .file-actions-toggle.workspace-subtab-action { display: grid; }
+  .workspace-file-controls .file-actions-bar {
+    position: absolute;
+    inset-inline-end: 0;
+    top: calc(100% + 5px);
+    display: none;
+    width: max-content;
+    max-width: 100cqw;
+    padding: 4px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--bg-primary);
+    box-shadow: 0 5px 16px rgb(0 0 0 / 18%);
+  }
+  .file-actions-slot[data-expanded="true"] .file-actions-bar { display: flex; }
+}
 /* Provider updates can consume only the space left by the project and pinned controls. */
 .workspace-header-providers {
   display: flex;

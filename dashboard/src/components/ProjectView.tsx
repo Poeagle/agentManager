@@ -60,6 +60,7 @@ interface ProjectViewProps {
   sessionSwitcherHost?: HTMLElement | null;
   fileTreeReveal?: number;
   workspaceMode?: 'explorer' | 'git';
+  fileToolbarHost?: HTMLElement | null;
   workspaceUpload?: FileUploadRequest;
   onOpenWorkspaceFiles?: (projectId: string) => void;
   onOpenWorkspaceSchedules?: () => void;
@@ -178,7 +179,7 @@ function isLiveSessionStatus(status: string) {
 // handlers), so the shallow compare holds.
 export const ProjectView = memo(ProjectViewImpl);
 
-function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true, terminalsSuspended = false, focusSessionId, onFocusSessionHandled, configuredHarnessUrl = '', configuredHarnessModel, focusHarness, onFocusHarnessHandled, conversationTarget, notificationUnread, toolbarHost, sessionSwitcherHost, fileTreeReveal, workspaceMode, workspaceUpload, onOpenWorkspaceFiles, onOpenWorkspaceSchedules, sessionNavigationHost, sessionNavigationExpanded, onActivateProject }: ProjectViewProps) {
+function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true, terminalsSuspended = false, focusSessionId, onFocusSessionHandled, configuredHarnessUrl = '', configuredHarnessModel, focusHarness, onFocusHarnessHandled, conversationTarget, notificationUnread, toolbarHost, sessionSwitcherHost, fileTreeReveal, workspaceMode, fileToolbarHost, workspaceUpload, onOpenWorkspaceFiles, onOpenWorkspaceSchedules, sessionNavigationHost, sessionNavigationExpanded, onActivateProject }: ProjectViewProps) {
   const queryClient = useQueryClient();
   const sessionResume = useSessionResume(projectId);
   const [terminalConnectionVersions, setTerminalConnectionVersions] = useState<Record<string, number>>({});
@@ -1972,6 +1973,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
                 workspace={{
                   treeHost:activeExplorerId===expl.id?fileTreeHost:null,
                   tabsHost:fileTabsHost,
+                  toolbarHost:activeExplorerId===expl.id?fileToolbarHost:undefined,
                   editorActive:active && showFileWorkspace && activeExplorerId===expl.id,
                   onActivate: () => {
                     setActiveExplorerId(expl.id);
