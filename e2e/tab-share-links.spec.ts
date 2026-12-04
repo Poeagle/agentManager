@@ -76,7 +76,9 @@ test('creates, opens and revokes a tab share link without guest login', async ({
   await page.goto('/');
   const readingTools = page.getByRole('region', { name: '会话对话' }).getByRole('group', { name: '对话阅读工具' });
   const shareButton = readingTools.getByRole('button', { name: '共享链接', exact: true });
-  await expect(readingTools.getByRole('button').last()).toHaveAccessibleName('共享链接');
+  const readingButtons = readingTools.getByRole('button');
+  await expect(readingButtons.nth(-2)).toHaveAccessibleName('共享链接');
+  await expect(readingButtons.last()).toHaveAccessibleName('定时任务');
   await expect(shareButton).toBeVisible();
   await page.setViewportSize({ width:390, height:740 });
   const ownerAnswer = page.locator('.session-chat-message.assistant').filter({ hasText: answer });

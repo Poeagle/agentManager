@@ -275,9 +275,6 @@
 .session-chat-knowledge-changes .conversation-card-trigger>span {flex-shrink:0;}
 .session-chat-knowledge-changes .conversation-card-trigger>strong {min-width:0;overflow-wrap:anywhere;text-align:left;font-weight:500;color:var(--text-primary);}
 .session-chat-knowledge-changes .conversation-card-trigger>svg {flex-shrink:0;}
-.session-chat-schedule-cards {display:grid;justify-items:start;gap:6px;margin:0 0 12px;}
-.session-chat-schedule-cards .conversation-card-trigger {width:fit-content;max-width:100%;flex-wrap:wrap;gap:2px 8px;}
-.session-chat-schedule-cards .conversation-card-trigger>strong {max-width:100%;color:var(--text-primary);font-weight:500;}
 .session-chat-context-panel {
   position:relative;
   margin-inline-start:auto;
@@ -421,9 +418,15 @@
 .conversation-reading-outline .conversation-reading-heading {padding-block:3px;color:var(--text-secondary);}
 [data-reading-focus] {outline:2px solid color-mix(in srgb,var(--accent) 55%,transparent);outline-offset:3px;border-radius:4px;}
 @media (max-width: 759px) {
-  .conversation-reading-actions:not(:has(.conversation-share-action)),
+  .conversation-reading-actions:not(:has(.conversation-share-action,.conversation-scheduled-action)),
   .conversation-reading-actions button[aria-pressed],.conversation-reading-panel,
-  .conversation-reading-toolbar:not(:has(.session-chat-context-panel,.conversation-share-action)) {display:none;}
+  .conversation-reading-toolbar:not(:has(.session-chat-context-panel,.conversation-share-action,.conversation-scheduled-action)) {display:none;}
+}
+
+@media (max-width: 520px) {
+  .manager-ui .session-scheduled-tasks-table .data-table :is(th,td) {padding-inline:4px;}
+  .manager-ui .session-scheduled-tasks-table .table-actions-column {width:28%;min-width:0;}
+  .manager-ui .session-scheduled-tasks-table .table-actions {flex-wrap:wrap;min-width:0;gap:3px;}
 }
 
 /* Scoped renderer: document typography without changing explorer previews. */

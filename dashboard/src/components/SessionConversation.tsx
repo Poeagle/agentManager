@@ -19,7 +19,7 @@ import {
   type ConversationRetry,
 } from "./ConversationRetryStatus";
 import { ConversationPromptEnhancer } from "./ConversationPromptEnhancer";
-import { SessionScheduledTaskCards } from './SessionScheduledTaskCards';
+import { SessionScheduledTasks } from './SessionScheduledTasks';
 import { ConversationSendButton } from "./ConversationSendButton";
 import { ConversationComposerEditor } from "./ConversationComposerEditor";
 import { ConversationImagePreviewRoot } from "./ConversationImagePreview";
@@ -1807,18 +1807,10 @@ export function SessionConversation({
     return knowledgeChangesByNextInput(changes, displayed.filter(message =>
       message.role === 'user' && !isWaitingConversationInput(message) && !automaticConversationContext(message.text)), hasMore);
   }, [showKnowledgeChanges, loading, knowledgeUpdates, displayed, hasMore]);
-  const showScheduledPlans = channelMessages !== undefined && active && canRead && !notificationView;
-  const { data: plannedSchedules } = useQuery({
-    queryKey: ['scheduled-tasks', undefined],
-    queryFn: ({ signal }) => api.scheduledTasks.list(undefined, signal),
-    select: data => data.tasks.filter(task => task.target_type === 'existing' && task.target_session_id === session.id),
-    enabled: showScheduledPlans,
-  });
-  const scheduledPlanCount = showScheduledPlans ? plannedSchedules?.length ?? 0 : 0;
   const latestKnowledgeChange = changesByInput?.get(null)?.at(-1);
   useLayoutEffect(() => {
-    if ((latestKnowledgeChange || scheduledPlanCount) && pinned.current) bottom.current?.scrollIntoView({ block: 'nearest' });
-  }, [latestKnowledgeChange, scheduledPlanCount]);
+    if (latestKnowledgeChange && pinned.current) bottom.current?.scrollIntoView({ block: 'nearest' });
+  }, [latestKnowledgeChange]);
   const knowledgeCards = (nextInput: string | null) => {
     const changes = changesByInput?.get(nextInput);
     return changes && <SessionKnowledgeCards tabId={session.id} changes={changes} />;
@@ -2227,7 +2219,11 @@ export function SessionConversation({
             onLoadOlder={loadOlder}
             onNavigate={navigate}
             width={notificationView ? undefined : { root: readingRoot, storageKey: `agentmanager-chat-width:${userId}` }}
-            actions={readingActions}
+            actions={active && canRead && !notificationView ? <>
+              {readingActions}
+              <SessionScheduledTasks sessionId={session.id} projectId={session.project_id} projectPath={projectPath}
+                canManage={canWrite} onNavigate={navigate} />
+            </> : readingActions}
             context={active && canRead && (!notificationView || contextEntries.length > 0) && <ConversationSessionContext
             entries={contextEntries}
             projectPath={projectPath}
@@ -2390,7 +2386,6 @@ export function SessionConversation({
                 );
               })}
               {knowledgeCards(null)}
-              {showScheduledPlans && plannedSchedules?.length ? <SessionScheduledTaskCards tasks={plannedSchedules} onNavigate={navigate} /> : null}
               {waitingForText && !showLiveProgress && (!continuingAfterFollowup || sending) && (
                 <div className="session-chat-thinking" role="status">
                   <span aria-hidden="true" className="session-chat-thinking-icon"><AgentIcon session={{agent:sessionAgent(session)}} className="h-[13px] w-[13px]" /></span>

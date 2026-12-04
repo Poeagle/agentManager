@@ -40,3 +40,10 @@ export function formatScheduledDate(value: string | null, timezone: string, prec
     hour12: false,
   }).format(date);
 }
+
+export function scheduledTaskStatus(task: ScheduledTask): string {
+  if (!task.enabled) return task.stop_reason ? '已停止' : '已暂停';
+  if (task.daily_paused_until && Date.parse(task.daily_paused_until) > Date.now()) return '今日暂停';
+  if (task.waiting_reason) return '条件未满足';
+  return task.last_status === 'failed' ? '执行失败' : '已启用';
+}

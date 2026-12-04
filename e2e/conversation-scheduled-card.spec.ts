@@ -100,7 +100,18 @@ for (const agent of ['codex', 'claude']) {
       const taskDialog = page.getByRole('dialog', { name: '定时任务 · 每日巡检' });
       const historyDialog = page.getByRole('dialog', { name: '简要压缩详情' });
 
+      const schedule = await page.request.post('/api/scheduled-tasks', { data: {
+        project_id: project.id, target_type: 'existing', target_session_id: session.id, enabled: false,
+        name: '项目标签巡检计划', prompt: '检查项目测试状态', schedule_kind: 'daily', schedule_value: '09:00', timezone: 'Asia/Taipei',
+      } });
+      expect(schedule.ok()).toBeTruthy();
       await page.goto('/');
+      const scheduleButton = chat.getByRole('group', { name: '对话阅读工具' }).getByRole('button', { name: '定时任务', exact: true });
+      await scheduleButton.click();
+      const schedules = page.getByRole('table', { name: '当前标签页定时任务列表' });
+      await expect(schedules.getByRole('row').filter({ hasText: '项目标签巡检计划' })).toContainText('已暂停');
+      await page.keyboard.press('Escape');
+      await expect(chat.getByText('项目标签巡检计划', { exact: true })).toHaveCount(0);
       const handoffCard = chat.getByRole('button', { name: /^开发 A/ });
       await expect(handoffCard).toBeVisible();
       await handoffCard.click();

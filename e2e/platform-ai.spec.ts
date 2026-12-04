@@ -609,7 +609,7 @@ test('Channels has one persistent workspace per bot and can switch chats and add
   } finally {await engine.close();}
 });
 
-test('shows saved schedules in the matching Channels conversation before they run', async ({ page }) => {
+test('manages only the current Channels session schedules from its conversation toolbar', async ({ page }) => {
   const engine = await fixtureNativeChannelEngine();
   try {
     const auth = await (await page.request.get('/api/auth/status')).json();
@@ -635,6 +635,12 @@ test('shows saved schedules in the matching Channels conversation before they ru
     const composer = chat.getByRole('textbox', { name: '发送给当前 Agent 的消息' });
     await expect(composer).toBeInViewport();
 
+    const scheduleButton = chat.getByRole('group', { name: '对话阅读工具' }).getByRole('button', { name: '定时任务', exact: true });
+    await scheduleButton.click();
+    const dialog = page.getByRole('dialog', { name: '当前标签页定时任务' });
+    const table = dialog.getByRole('table', { name: '当前标签页定时任务列表' });
+    await expect(table.getByText('此标签页暂无定时任务')).toBeVisible();
+
     const createTask = async (name: string, sessionId: string) => {
       const result = await page.request.post('/api/scheduled-tasks', { data: {
         name, prompt: '检查渠道反馈并汇报结果', target_type: 'existing', target_session_id: sessionId,
@@ -646,32 +652,49 @@ test('shows saved schedules in the matching Channels conversation before they ru
     await createTask('其他会话的任务', tabs[1].session_id);
     const taskId = await createTask('每日渠道检查', tabs[0].session_id);
     await createTask('第二项渠道检查', tabs[0].session_id);
-    const card = chat.getByRole('button', { name: /定时计划 每日渠道检查/ });
-    await expect(card).toBeInViewport({ timeout: 5_000 });
-    await expect(chat.getByRole('button', { name: /定时计划 第二项渠道检查/ })).toBeVisible();
-    await expect(chat.getByRole('button', { name: /定时计划 其他会话的任务/ })).toHaveCount(0);
+    const first = table.getByRole('row').filter({ hasText: '每日渠道检查' });
+    const second = table.getByRole('row').filter({ hasText: '第二项渠道检查' });
+    await expect(first).toBeVisible();
+    await expect(second).toBeVisible();
+    await expect(table.getByText('其他会话的任务')).toHaveCount(0);
+    await expect(table.locator('tbody tr')).toHaveCount(2);
+    await expect(chat.getByText('每日渠道检查', { exact: true })).toHaveCount(0);
     expect(engine.turns).toHaveLength(0);
-    await card.click();
-    const detail = page.getByRole('dialog', { name: '定时计划 · 每日渠道检查' });
+
+    await first.getByRole('button', { name: '查看 每日渠道检查' }).click();
+    const detail = page.getByRole('dialog', { name: '定时任务 · 每日渠道检查' });
     await expect(detail.getByText('每天 09:00')).toBeVisible();
     await expect(detail.getByText('Asia/Taipei')).toBeVisible();
     await expect(detail.getByText('尚未执行')).toBeVisible();
     await expect(detail.getByText('检查渠道反馈并汇报结果')).toBeVisible();
+    await detail.getByRole('button', { name: '返回任务列表' }).click();
+    await expect(first).toBeVisible();
     await page.keyboard.press('Escape');
 
     await page.setViewportSize({ width: 390, height: 844 });
     await page.reload();
-    await expect(card).toBeInViewport();
+    await expect(scheduleButton).toBeInViewport();
     await expect(composer).toBeInViewport();
-    await expect(card).toHaveCount(1);
+    await expect(chat.getByText('每日渠道检查', { exact: true })).toHaveCount(0);
+    await scheduleButton.click();
+    await expect(first).toBeVisible();
+    await first.getByRole('button', { name: '停用 每日渠道检查' }).click();
+    await expect(first.getByText('已暂停')).toBeVisible();
+    await expect(second.getByText('已启用')).toBeVisible();
+    await first.getByRole('button', { name: '启用 每日渠道检查' }).click();
+    await expect(first.getByText('已启用')).toBeVisible();
+    await page.keyboard.press('Escape');
+
     expect((await page.request.post(`/api/scheduled-tasks/${taskId}/run`)).ok()).toBeTruthy();
     const inputCard = chat.getByRole('button', { name: /定时任务 每日渠道检查/ });
     await expect(inputCard).toBeVisible();
-    await expect(card).toHaveCount(1);
-    expect((await page.request.patch('/api/scheduled-tasks/' + taskId, { data: { enabled: false } })).ok()).toBeTruthy();
-    await expect(card).toContainText('已暂停');
-    expect((await page.request.delete('/api/scheduled-tasks/' + taskId)).ok()).toBeTruthy();
-    await expect(card).toHaveCount(0);
+    await scheduleButton.click();
+    await first.getByRole('button', { name: '删除 每日渠道检查' }).click();
+    const confirmation = page.getByRole('dialog', { name: '删除定时任务' });
+    await confirmation.getByRole('button', { name: '确认删除' }).click();
+    await expect(first).toHaveCount(0);
+    await expect(second).toBeVisible();
+    await page.keyboard.press('Escape');
     await expect(inputCard).toBeVisible();
   } finally { await engine.close(); }
 });

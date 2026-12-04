@@ -32,7 +32,7 @@ import {
 import { ScheduleConditionsEditor } from './ScheduleConditionsEditor';
 import type { ChannelTab } from '../lib/platform-ai';
 import { Dialog } from './Dialog';
-import { DAYS, formatScheduledDate, scheduleDescription } from '../lib/scheduled-tasks';
+import { DAYS, formatScheduledDate, scheduleDescription, scheduledTaskStatus } from '../lib/scheduled-tasks';
 import './ScheduledTasksPanel.css';
 
 // The manual-run endpoint returns these skips as 409 with the same message saved in run history.
@@ -454,7 +454,7 @@ export function ScheduledTasksPanel({
     { key: 'name', title: '任务名称', value: (task) => task.name },
     { key: 'schedule', title: '执行计划', value: (task) => `${scheduleDescription(task)} ${task.timezone}` },
     { key: 'target', title: '目标标签页', value: (task) => task.target_type === 'existing' ? tabNames.get(task.target_session_id ?? '') ?? '现有标签页' : `新建 ${task.new_mode === 'terminal' ? 'Terminal' : 'Session'}` },
-    { key: 'state', title: '状态', value: (task) => task.enabled ? task.daily_paused_until && Date.parse(task.daily_paused_until) > Date.now() ? '今日暂停' : task.waiting_reason ? '等待条件' : task.last_status === 'failed' ? '执行失败' : '已启用' : task.stop_reason ? '已停止' : '已暂停' },
+    { key: 'state', title: '状态', value: scheduledTaskStatus },
     { key: 'next', title: '下次执行', value: (task) => task.next_run_at, kind: 'date', format: (value) => formatScheduledDate(value == null ? null : String(value), editor.timezone) },
   ]);
   const runTable = useTableModel(runsQuery.data?.runs ?? [], [
@@ -518,7 +518,7 @@ export function ScheduledTasksPanel({
                       <td ><div className="truncate text-[11px]" title={targetLabel}>{targetLabel}</div></td>
                       <td >
                           <span className="shrink-0 rounded px-1.5 py-0.5 text-[9px] font-medium" style={{ color: task.enabled ? failed ? 'var(--error)' : 'var(--success)' : stopped ? '#f59e0b' : 'var(--text-muted)', background: 'var(--bg-tertiary)' }}>
-                            {task.enabled ? dailyPaused ? '今日暂停' : task.waiting_reason ? '条件未满足' : failed ? '执行失败' : '已启用' : stopped ? '已停止' : '已暂停'}
+                            {scheduledTaskStatus(task)}
                           </span>
                       </td>
                       <td ><time className="whitespace-nowrap font-mono text-[11px] tabular-nums" style={{ color: task.enabled ? 'var(--accent)' : 'var(--text-muted)' }}>
