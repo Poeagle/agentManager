@@ -6,7 +6,7 @@ import {createRequire} from 'node:module';
 test('plays inline SVG animation in the conversation and preserves its source across reload',async({page})=>{
  const dir=join(process.cwd(),'dashboard/.test-data/svg-proof');
  mkdirSync(dir,{recursive:true});
- const smil='<svg width="160" height="100" viewBox="0 0 160 100"><title>SMIL 动画</title><rect width="160" height="100" fill="white"/><circle cx="25" cy="50" r="16" fill="red"><animate attributeName="cx" values="25;135;25" dur="2s" repeatCount="indefinite"/></circle></svg>';
+ const smil='<svg viewBox="0 0 160 100"><title>SMIL 动画</title><rect width="160" height="100" fill="white"/><circle cx="25" cy="50" r="16" fill="red"><animate attributeName="cx" values="25;135;25" dur="2s" repeatCount="indefinite"/></circle></svg>';
  const css='<svg xmlns="http://www.w3.org/2000/svg" width="160" height="100"><title>CSS 动画</title><style>@keyframes slide { to { transform: translateX(110px) } } circle { animation: slide 1s linear infinite alternate; }</style><rect width="160" height="100" fill="white"/><circle cx="25" cy="50" r="16" fill="blue"/></svg>';
  const fixture=join(dir,'svg-harness.tsx');
  try {
@@ -23,8 +23,12 @@ test('plays inline SVG animation in the conversation and preserves its source ac
   await page.goto('/svg-proof');
   for(const name of ['SMIL 动画','CSS 动画']){
    const image=page.getByRole('img',{name});
+   await image.evaluate((img:HTMLImageElement)=>img.decode());
+   const size=await image.evaluate((img:HTMLImageElement)=>({
+    width:img.width,height:img.height,naturalWidth:img.naturalWidth,naturalHeight:img.naturalHeight,
+   }));
+   expect(size).toEqual({width:160,height:100,naturalWidth:160,naturalHeight:100});
    await expect(image).toBeInViewport({ratio:1});
-   await expect.poll(()=>image.evaluate((img:HTMLImageElement)=>img.naturalWidth)).toBe(160);
    const first=await image.screenshot();
    await expect.poll(async()=>first.equals(await image.screenshot())).toBe(false);
   }

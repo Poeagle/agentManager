@@ -20,9 +20,11 @@ describe('conversation Markdown',()=>{
     render(<ConversationMarkdown {...props} content={content}/>);
     const image=screen.getByRole('img',{name:'鹈鹕'});
     expect(image.getAttribute('src')).toMatch(/^data:image\/svg\+xml/);
+    const previewMarkup=decodeURIComponent(image.getAttribute('src')!.split(',')[1]);
+    expect(previewMarkup).toContain('width="120" height="80"');
     expect(document.querySelector('svg[viewBox="0 0 120 80"]')).toBeNull();
     fireEvent.click(screen.getByText('查看 SVG 源码'));
-    expect(await screen.findByLabelText('代码内容')).toHaveTextContent('<path');
+    expect((await screen.findByLabelText('代码内容')).textContent).toBe(svg);
     fireEvent.click(screen.getByRole('button',{name:'预览图片 鹈鹕'}));
     expect(screen.getByRole('dialog',{name:'图片预览 · 鹈鹕'})).toBeVisible();
   });

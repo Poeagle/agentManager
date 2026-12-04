@@ -47,6 +47,21 @@ function isImageAttribute(attribute: Attr) {
   return localName === 'style' ? hasLocalCss(value) : hasOnlyLocalReferences(value);
 }
 
+function setIntrinsicDimensions(root: Element) {
+  const dimensions = ['width', 'height'].map(name => root.getAttribute(name)?.trim());
+  if (dimensions.some(value => value && value !== 'auto' && !value.endsWith('%'))) return;
+
+  const viewBox = root.getAttribute('viewBox')?.trim().split(/[\s,]+/).map(Number);
+  if (!viewBox || viewBox.length !== 4 || !viewBox.every(Number.isFinite)) return;
+  const [, , width, height] = viewBox;
+  if (width <= 0 || height <= 0) return;
+
+  // A viewBox supplies a ratio only. An image with no intrinsic dimensions
+  // can collapse inside a shrink-to-fit preview button even after decoding.
+  root.setAttribute('width', String(width));
+  root.setAttribute('height', String(height));
+}
+
 export function conversationSvgImage(source: string) {
   if (source.length > 256 * 1024 || !startsWithSvg(source)) return null;
   const markup = source.trim().replace(xmlDeclaration, '');
@@ -71,6 +86,7 @@ export function conversationSvgImage(source: string) {
         !animatedAttributes.has(element.getAttribute('attributeName') ?? '')) return null;
   }
 
+  setIntrinsicDimensions(root);
   const name = root.querySelector('title')?.textContent?.trim().slice(0, 120) || 'SVG 图片';
   const mimeType = 'image/svg+xml';
   const serialized = new XMLSerializer().serializeToString(root);
