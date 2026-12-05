@@ -835,10 +835,9 @@ export function FileExplorer({ rootPath, projectId, instanceId, active = true, r
     // A link to another line of a partial file needs a fresh window.
     const existing = tabs.find(t => t.path === path);
     if (existing && (!existing.lineWindow || !position || existing.lineWindow.targetLine === position.line)) {
-      if (pin || fragment || position) updateTab(path, {
-        ...(pin?{pinned:true}:{}),
-        ...(position?{viewMode:'edit' as const}:fragment&&isMarkdownFile(existing.extension)?{viewMode:'preview' as const}:{}),
-      });
+      const pinned = existing.pinned || pin;
+      const viewMode = !position && !existing.lineWindow && isPageFile(existing.extension) ? 'preview' : 'edit';
+      if (pinned !== existing.pinned || viewMode !== existing.viewMode) updateTab(path, { pinned, viewMode });
       setActiveTabPath(path);
       setFileLoading(false);
       setFileError(null);
@@ -2072,12 +2071,12 @@ export function FileExplorer({ rootPath, projectId, instanceId, active = true, r
                       background: 'var(--bg-tertiary)',
                       color: 'var(--text-primary)',
                     }}
-                    title={activeTab.viewMode === 'preview' ? '查看源码' : isHtml?'网页预览':'可视编辑 Markdown'}
+                    title={activeTab.viewMode === 'preview' ? '查看源码' : isHtml ? '网页预览' : readOnly ? '渲染预览' : '可视编辑 Markdown'}
                   >
                     {activeTab.viewMode === 'preview' ? (
                       <><Pencil className="w-3 h-3" /> 源码</>
                     ) : (
-                      <><Eye className="w-3 h-3" /> {isHtml?'网页预览':'可视编辑'}</>
+                      <><Eye className="w-3 h-3" /> {isHtml ? '网页预览' : readOnly ? '渲染预览' : '可视编辑'}</>
                     )}
                   </button>
                 )}

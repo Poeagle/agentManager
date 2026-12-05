@@ -7,6 +7,7 @@ import { conversationClientId } from '../lib/conversation-timeline';
 import { SkillPackagePreview } from './CollaborationSkillPanel';
 import { KnowledgeArchiveDialog } from './KnowledgeArchiveDialog';
 import { KnowledgeFileDialog } from './KnowledgeFileDialog';
+import { MarkdownFileView } from './MarkdownFileView';
 import { PersonalKnowledgeAccessDialog } from './PersonalKnowledgeAccessDialog';
 import { DataTable } from './table/DataTable';
 import { useTableModel, type TableColumn } from './table/use-table-model';
@@ -152,7 +153,7 @@ export function ProjectKnowledgePanel({ projects, currentUserId, onBack }: {
     </details>;
     if (!editor && kind === 'skill' && entry && !entry.archived && !legacyDraftId) {
       const endpoint = knowledgeApi.skillFiles(scope, projectId, entry.id, selection?.owner_id);
-      detailDialog = <SkillPackagePreview key={endpoint} endpoint={endpoint} ownerKey={String(entry.revision)} download raw
+      detailDialog = <SkillPackagePreview key={endpoint} endpoint={endpoint} ownerKey={String(entry.revision)} download
         renderLayout={(content, path) => <KnowledgeFileDialog title={detailTitle} path={path ?? detail.data?.body_path} onClose={resetSelection} wide>
           {actions}{reads}{content}{provenance}
         </KnowledgeFileDialog>} />;
@@ -180,7 +181,7 @@ export function ProjectKnowledgePanel({ projects, currentUserId, onBack }: {
           </div> : legacyDraftId ? (legacy.isFetching && <p role="status" className="text-xs">正在读取草稿…</p>)
           : entry ? <article className="min-w-0">
             {actions}{reads}
-            <KnowledgeText content={detail.data?.content ?? null} />
+            {detail.data?.content != null ? <MarkdownFileView key={entry.id} content={detail.data.content} /> : <KnowledgeText content={null} />}
             {provenance}
           </article> : detail.isFetching && <p role="status" className="text-xs">正在读取条目…</p>}
       </KnowledgeFileDialog>;

@@ -100,6 +100,10 @@ describe('Platform Skill library', () => {
     await user.click(await screen.findByRole('button', { name: '查看 React Helper', exact: true }));
     expect(await screen.findByRole('heading', { name: 'Read on demand' })).toBeInTheDocument();
     expect(fetchJSON).toHaveBeenCalledWith('/skills/library/personal/fixture-package?file=SKILL.md', expect.anything());
+    await user.click(screen.getByRole('button', { name: '查看源码' }));
+    expect(screen.getByText('# Read on demand')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'SKILL.md', exact: true }));
+    expect(screen.getByRole('heading', { name: 'Read on demand' })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'guide.md' }));
     expect(await screen.findByText('/fixture/references/guide.md')).toBeInTheDocument();
 

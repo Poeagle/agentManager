@@ -5,6 +5,7 @@ import { knowledgeApi, type KnowledgeMark, type TabKnowledgeChange } from '../li
 import { ConversationDialogCard } from './ConversationDialogCard';
 import { KnowledgeFileDialog } from './KnowledgeFileDialog';
 import { SkillPackagePreview } from './CollaborationSkillPanel';
+import { MarkdownFileView } from './MarkdownFileView';
 
 function label(change: TabKnowledgeChange) {
   const personal = change.scope === 'private-project' || change.scope === 'private-platform';
@@ -87,7 +88,7 @@ function KnowledgeContentDialog({ tabId, change, onClose }: { tabId: string; cha
     {marks.keywords.length > 0 && <ChangedKeywords keywords={data.keywords ?? []} marks={marks.keywords} />}
   </>;
   if (change.kind === 'skill' && data?.is_current) return <SkillPackagePreview
-    endpoint={knowledgeApi.tabChangeFiles(tabId, change)} download raw
+    endpoint={knowledgeApi.tabChangeFiles(tabId, change)} download
     renderContent={(file, content) => file === 'SKILL.md' && content === data.after && marks
       ? <MarkedText content={content} marks={marks.body} /> : content}
     renderLayout={(children, path) => <KnowledgeFileDialog title={change.title} path={path ?? data.body_path} onClose={onClose} wide>
@@ -102,9 +103,8 @@ function KnowledgeContentDialog({ tabId, change, onClose }: { tabId: string; cha
         <p className="whitespace-pre-wrap break-words">{data?.reason}</p>
       </div> : <section aria-label="正文">
         {summary}
-        {data.after != null && <pre className="m-0 whitespace-pre-wrap border-t border-[var(--border)] pt-4 text-sm leading-relaxed [overflow-wrap:anywhere]">
-          <MarkedText content={data.after} marks={marks?.body ?? []} />
-        </pre>}
+        {data.after != null && <MarkdownFileView content={data.after}
+          sourceContent={<MarkedText content={data.after} marks={marks?.body ?? []} />} />}
       </section>}
   </KnowledgeFileDialog>;
 }

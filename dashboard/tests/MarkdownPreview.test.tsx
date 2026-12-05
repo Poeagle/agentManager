@@ -3,6 +3,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { FileExplorer } from '../src/components/FileExplorer';
 import { api } from '../src/lib/api';
 
+vi.mock('@uiw/react-codemirror', async importOriginal => ({
+  ...await importOriginal<typeof import('@uiw/react-codemirror')>(),
+  default: ({ value }: { value: string }) => <textarea aria-label="源码内容" readOnly value={value} />,
+}));
+
 vi.mock('../src/lib/api', async () => {
   const actual = await vi.importActual<typeof import('../src/lib/api')>('../src/lib/api');
   return {
@@ -59,6 +64,19 @@ describe('Markdown file preview', () => {
     fireEvent.click(await screen.findByRole('link', { name: 'diagram' }), { ctrlKey: true });
 
     await waitFor(() => expect(api.files.read).toHaveBeenCalledWith('/project/backupRestore.png', 'project-1'));
+  });
+
+  it('uses rendered Markdown when an open file is requested again without a source position', async () => {
+    const path = '/project/README.md';
+    const { rerender } = render(<FileExplorer rootPath="/project" readOnly openFileRequest={{ path, key: 1, position: { line: 1 } }} />);
+    const source = await screen.findByRole<HTMLTextAreaElement>('textbox', { name: '源码内容' });
+    expect(source.value).toContain('## 先看整体流程');
+    rerender(<FileExplorer rootPath="/project" readOnly openFileRequest={{ path, key: 2 }} />);
+    expect(await screen.findByRole('heading', { name: '先看整体流程' })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: '源码' }));
+    expect(screen.queryByRole('heading', { name: '先看整体流程' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '渲染预览' }));
+    expect(await screen.findByRole('heading', { name: '先看整体流程' })).toBeVisible();
   });
 
 });

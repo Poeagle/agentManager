@@ -111,11 +111,15 @@ test('the existing Skills toolbar shows built-ins and account downloads across p
   await create.getByLabel('标题', { exact: true }).fill('键盘回归约定');
   await create.getByLabel('用途', { exact: true }).fill('发布前验证标签切换。');
   await create.getByLabel('关键词（逗号分隔）').fill('键盘, 回归');
-  await create.getByLabel('Markdown 正文').fill('确认键盘可以切换并恢复焦点。');
+  await create.getByLabel('Markdown 正文').fill('## 键盘验证步骤\n\n确认键盘可以切换并恢复焦点。');
   await create.getByLabel('变更原因与验证依据').fill('已完成项目内的键盘组合验证。');
   await create.getByRole('button', { name: '保存', exact: true }).click();
   await expect(knowledge.getByText('已保存并生效。', { exact: true })).toBeVisible();
   const knowledgeDetail = page.getByRole('dialog', { name: '键盘回归约定', exact: true });
+  await expect(knowledgeDetail.getByRole('heading', { name: '键盘验证步骤' })).toBeVisible();
+  await knowledgeDetail.getByRole('button', { name: '查看源码' }).click();
+  await expect(knowledgeDetail.locator('pre')).toContainText('## 键盘验证步骤');
+  await knowledgeDetail.getByRole('button', { name: '返回预览' }).click();
   await expect(knowledgeDetail.getByText('确认键盘可以切换并恢复焦点。')).toBeVisible();
   await expect(knowledgeDetail.getByText('Agent 读取 0 次', { exact: true })).toBeVisible();
   const fixedPath = await knowledgeDetail.getByLabel('文件路径').textContent();
@@ -127,7 +131,7 @@ test('the existing Skills toolbar shows built-ins and account downloads across p
     await expect(memoryTable.getByRole('button', { name: `筛选${column}` })).toBeVisible();
   }
   const row = memoryTable.getByRole('row', { name: /Skills Project Two.*键盘回归约定/ });
-  await expect(row.getByRole('cell', { name: '确认键盘可以切换并恢复焦点。' })).toBeVisible();
+  await expect(row.getByRole('cell', { name: /确认键盘可以切换并恢复焦点/ })).toBeVisible();
   const wideViewport = { width: 1600, height: 900 };
   await page.setViewportSize(wideViewport);
   const layout = await memoryTable.evaluate(table => {
@@ -457,6 +461,8 @@ async function verifyKnowledgeCard(page: Page, client: 'claude' | 'codex') {
   const detail = page.getByRole('dialog', { name: '项目视口约定' });
   const body = detail.getByRole('region', { name: '正文', exact: true }).locator('pre');
   await expect(detail.locator('header').getByLabel('文件路径')).toHaveText(/\/memory\/viewport\.md$/);
+  await expect(detail.getByRole('region', { name: '正文', exact: true }).locator('.markdown-preview')).toContainText('增加横向滚动检查。');
+  await detail.getByRole('button', { name: '查看源码' }).click();
   await expect(body).toHaveJSProperty('textContent', currentBody + '\n');
   await expect(body.locator('[data-change=added]')).toContainText(['增加横向滚动检查。']);
   expect(await body.locator('[data-change=modified]').count()).toBeGreaterThan(0);
@@ -475,6 +481,7 @@ async function verifyKnowledgeCard(page: Page, client: 'claude' | 'codex') {
   const metadataOnly = updated;
   await metadataOnly.click();
   await expect(detail.locator('header').getByLabel('文件路径')).toHaveText(/\/memory\/viewport\.md$/);
+  await detail.getByRole('button', { name: '查看源码' }).click();
   await expect(body).toHaveJSProperty('textContent', currentBody + '\n');
   await expect(detail.getByText('怎么推送', { exact: true })).toHaveAttribute('data-change', 'added');
   await expect(body.locator('[data-change]')).toHaveCount(0);
@@ -485,17 +492,20 @@ async function verifyKnowledgeCard(page: Page, client: 'claude' | 'codex') {
   const skillDetail = page.getByRole('dialog', { name: '焦点回归流程' });
   await expect(skillDetail.locator('header').getByLabel('文件路径')).toHaveText(/\/skills\/focus-workflow\/SKILL\.md$/);
   const fileContent = skillDetail.getByRole('region', { name: '文件内容', exact: true }).locator('pre');
+  await expect(skillDetail.getByText('使用键盘逐个验证操作控件。', { exact: true })).toBeVisible();
+  await skillDetail.getByRole('button', { name: '查看源码' }).click();
   await expect(fileContent)
     .toHaveJSProperty('textContent', '---\nname: focus-workflow\ndescription: "Browser fixture"\n---\n\n使用键盘逐个验证操作控件。\n');
   const files = skillDetail.getByRole('navigation', { name: '焦点回归流程 文件目录' });
   await expect(files.getByRole('button', { name: 'SKILL.md', exact: true })).toHaveAttribute('aria-current', 'page');
   await files.getByRole('button', { name: 'workflow.md', exact: true }).click();
   await expect(skillDetail.locator('header').getByLabel('文件路径')).toHaveText(/\/references\/workflow\.md$/);
-  await expect(fileContent).toHaveJSProperty('textContent', '# 焦点流程\n\n按 Tab 键验证焦点。\n');
+  await expect(skillDetail.getByRole('heading', { name: '焦点流程', exact: true })).toBeVisible();
   await skillDetail.getByRole('button', { name: '关闭焦点回归流程' }).click();
   await write('skill', 'focus-workflow', '焦点回归流程', '使用键盘逐个验证操作控件。\n\n检查恢复。', 1);
   await cards.getByRole('button', { name: '已更新 Skill · 焦点回归流程', exact: true }).click();
   await expect(skillDetail.getByLabel('文件路径')).toHaveText(/\/skills\/focus-workflow\/SKILL\.md$/);
+  await skillDetail.getByRole('button', { name: '查看源码' }).click();
   await expect(fileContent.locator('[data-change=added]')).toContainText(['检查恢复。']);
   await expect(files.getByRole('button', { name: 'workflow.md' })).toBeVisible();
   let releaseHistory!: () => void;
@@ -593,7 +603,7 @@ async function verifyKnowledgeCard(page: Page, client: 'claude' | 'codex') {
   const packageDetail = page.getByRole('dialog', { name: '焦点回归流程' });
   await packageDetail.getByRole('button', { name: 'workflow.md' }).click();
   await expect(packageDetail.getByLabel('文件路径')).toHaveText(/\/references\/workflow\.md$/);
-  await expect(packageDetail.getByRole('region', { name: '文件内容' })).toContainText('焦点流程');
+  await expect(packageDetail.getByRole('heading', { name: '焦点流程', exact: true })).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await packageDetail.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
   await packageDetail.getByRole('button', { name: '关闭焦点回归流程' }).click();
@@ -603,7 +613,8 @@ async function verifyKnowledgeCard(page: Page, client: 'claude' | 'codex') {
   await knowledge.getByRole('button', { name: 'Skills', exact: true }).click();
   const knowledgeSkill = knowledge.getByRole('row', { name: /焦点回归流程/ }).filter({ hasText: project.name });
   await knowledgeSkill.getByRole('button', { name: '详情', exact: true }).click();
-  await expect(packageDetail.getByRole('button', { name: 'workflow.md' })).toBeVisible();
+  await packageDetail.getByRole('button', { name: 'workflow.md' }).click();
+  await expect(packageDetail.getByRole('heading', { name: '焦点流程', exact: true })).toBeVisible();
   await packageDetail.getByRole('button', { name: '关闭焦点回归流程' }).click();
   await knowledge.getByRole('button', { name: '返回 Skills' }).click();
   await skillRow.getByRole('button', { name: '删除 焦点回归流程' }).click();

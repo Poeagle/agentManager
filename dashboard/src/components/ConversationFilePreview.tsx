@@ -5,6 +5,7 @@ import {ApiError,fetchJSON} from '../lib/api';
 import type {FileSourcePosition} from '../lib/document-links';
 import {isWithinExplorerRoot} from '../lib/explorer-path';
 import {exportBlobToLocalFolder} from '../lib/file-export';
+import {MarkdownFileView} from './MarkdownFileView';
 import './ConversationFilePreview.css';
 const FileExplorer=lazy(()=>import('./FileExplorer').then(module=>({default:module.FileExplorer})));
 const PdfPreview=lazy(()=>import('./PdfPreview').then(module=>({default:module.PdfPreview})));
@@ -26,7 +27,8 @@ export function ConversationFilePreview(props:PreviewProps) {
 
 function SharedFilePreview({name,load,onClose}:{name:string;load:(signal:AbortSignal)=>Promise<Response>;onClose:()=>void}) {
   const pdf=/\.pdf$/i.test(name);
-  const text=/\.(?:txt|md|csv|tsv|json|log|xml|ya?ml|py|js|ts|dos|sql)$/i.test(name);
+  const markdown=/\.(?:md|mdx|markdown)$/i.test(name);
+  const text=markdown||/\.(?:txt|csv|tsv|json|log|xml|ya?ml|py|js|ts|dos|sql)$/i.test(name);
   const [preview,setPreview]=useState<string|Uint8Array|null>(null);
   const [loading,setLoading]=useState(pdf||text);
   const [error,setError]=useState('');
@@ -71,7 +73,9 @@ function SharedFilePreview({name,load,onClose}:{name:string;load:(signal:AbortSi
       <Download size={15}/>{downloading?'正在下载…':'下载文件'}
     </button>}>
     <div className="overflow-auto p-4 text-sm" style={{maxHeight:'74dvh',height:preview instanceof Uint8Array?'74dvh':undefined}}>
-      {loading?<p role="status">正在读取附件…</p>:typeof preview==='string'?<pre className="whitespace-pre-wrap break-words">{preview}</pre>:preview?
+      {loading?<p role="status">正在读取附件…</p>:typeof preview==='string'?(markdown
+        ? <MarkdownFileView content={preview}/>
+        : <pre className="whitespace-pre-wrap break-words">{preview}</pre>):preview?
         <Suspense fallback={<p role="status">正在加载 PDF…</p>}><PdfPreview data={preview}/></Suspense>:!error&&<p>下载文件后可在本地打开。</p>}
       {error&&<p role="alert">{error}</p>}
     </div>

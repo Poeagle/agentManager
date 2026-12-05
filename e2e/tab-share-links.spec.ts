@@ -22,6 +22,8 @@ test('creates, opens and revokes a tab share link without guest login', async ({
     data: { name: '共享验收项目', path: projectPath },
   })).json();
   const question = '普通用户问题';
+  const attachmentName = 'notes.md';
+  const attachmentContent = '## 共享附件正文\n\n**验收内容**\n';
   const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jxioAAAAASUVORK5CYII=';
   let imagePath: string;
   let nativeQuestion: string;
@@ -35,13 +37,13 @@ test('creates, opens and revokes a tab share link without guest login', async ({
       return (await result.json()).path as string;
     };
     imagePath = await upload('image', { dataUrl: 'data:image/png;base64,' + png });
-    const filePath = await upload('file', { filename: 'notes.txt', dataUrl: 'data:text/plain;base64,' + Buffer.from('共享附件正文').toString('base64') });
-    nativeQuestion = question + '[Image #1]\n\n附件：\n- notes.txt: ' + filePath;
+    const filePath = await upload('file', { filename: attachmentName, dataUrl: 'data:text/markdown;base64,' + Buffer.from(attachmentContent).toString('base64') });
+    nativeQuestion = question + '[Image #1]\n\n附件：\n- ' + attachmentName + ': ' + filePath;
     const inputKey = createHash('sha256').update(JSON.stringify([nativeQuestion, [imagePath]])).digest('hex');
     db.prepare('INSERT INTO conversation_attachments(session_id,client_id,input_key,input_text,attachments) VALUES(?,?,?,?,?)')
       .run(id, 'attachment-input', inputKey, question, JSON.stringify([
         { kind: 'image', name: 'screen.png', path: imagePath, offset: question.length },
-        { kind: 'file', name: 'notes.txt', path: filePath },
+        { kind: 'file', name: attachmentName, path: filePath },
       ]));
   } finally {
     db.close();
@@ -138,16 +140,20 @@ test('creates, opens and revokes a tab share link without guest login', async ({
     await expect.poll(() => picture.getByRole('img').evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(1);
     await picture.getByRole('button', { name: '关闭图片预览 · screen.png' }).click();
     await expect(picture).toBeHidden();
-    await guestQuestion.getByRole('button', { name: '打开附件 notes.txt' }).click();
-    const file = guestPage.getByRole('dialog', { name: '文件预览 · notes.txt' });
-    await expect(file.getByText('共享附件正文')).toBeVisible();
+    await guestQuestion.getByRole('button', { name: '打开附件 ' + attachmentName }).click();
+    const file = guestPage.getByRole('dialog', { name: '文件预览 · ' + attachmentName });
+    await expect(file.getByRole('heading', { name: '共享附件正文' })).toBeVisible();
+    await file.getByRole('button', { name: '查看源码' }).click();
+    await expect(file.locator('pre')).toHaveJSProperty('textContent', attachmentContent);
+    await file.getByRole('button', { name: '返回预览' }).click();
+    await expect(file.getByRole('heading', { name: '共享附件正文' })).toBeVisible();
     await guestPage.evaluate(() => { Reflect.deleteProperty(window, 'showSaveFilePicker'); });
     const downloadEvent = guestPage.waitForEvent('download');
     await file.getByRole('button', { name: '下载文件' }).click();
     const download = await downloadEvent;
-    expect(download.suggestedFilename()).toBe('notes.txt');
+    expect(download.suggestedFilename()).toBe(attachmentName);
     expect(await download.failure()).toBeNull();
-    await file.getByRole('button', { name: '关闭文件预览 · notes.txt' }).click();
+    await file.getByRole('button', { name: '关闭文件预览 · ' + attachmentName }).click();
     await expect(file).toBeHidden();
     await guestPage.setViewportSize({ width: 1560, height: 740 });
     await expect(guestPage.getByRole('button', { name:'章节目录' })).toBeVisible();

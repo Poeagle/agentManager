@@ -283,7 +283,7 @@ function SkillDetails({ target, ownerKey, onClose, onFileSaved, onManageAccess }
   const title = shared ? target.item.title : target.skill.name;
   const readCount = (shared ? target.item.agent_read_count : target.skill.agent_read_count) ?? 0;
   const endpoint = shared ? knowledgeApi.skillFiles(target.scope, target.projectId, target.item.id, target.item.owner_id) : librarySkillEndpoint(target.skill);
-  return <SkillPackagePreview endpoint={endpoint} ownerKey={shared ? `${ownerKey}:${target.item.revision}` : ownerKey} download raw={shared}
+  return <SkillPackagePreview endpoint={endpoint} ownerKey={shared ? `${ownerKey}:${target.item.revision}` : ownerKey} download
     renderLayout={(content, path) => <KnowledgeFileDialog title={title} path={path} wide onClose={onClose}>
       <div className="mb-2 flex flex-wrap items-center gap-2 text-xs tabular-nums text-[var(--text-secondary)]">
         <p>Agent 读取 {readCount} 次</p>
