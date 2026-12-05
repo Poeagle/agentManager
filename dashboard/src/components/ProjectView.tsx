@@ -27,9 +27,7 @@ import { isSessionEnded, sessionSignal } from '../lib/session-signal-model';
 import { mergeSessionSnapshots } from '../lib/session-runtime-cache';
 import { LiveSessionSignalDot, SessionSignalDot } from '../lib/session-signal';
 import { SessionScheduleButton, SessionTabTitle, type SessionScheduleAction } from '../lib/session-activity';
-import { createSessionActivityOrder } from '../lib/session-activity-model';
 import { sessionTabTree } from '../lib/session-tab-tree';
-import { useStreamStore } from '../lib/websocket';
 import { promoteWarmTerminal, TERMINAL_COLD_DELAY_MS } from '../lib/warm-terminal-pool';
 import {
   reconcileHydratedTerminalInstances, uniqueTabName, nextDefaultTabName, automaticSessionTabName, applySessionTabTasks,
@@ -312,8 +310,6 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
       ...terminalInstances.slice(index),
     ];
   }, [harnessOpen, harnessTab, terminalInstances]);
-  const selectActivityOrder = useMemo(() => createSessionActivityOrder(workspaceTabs, allSessionLookup), [workspaceTabs, allSessionLookup]);
-  const sortedWorkspaceTabs = useStreamStore(state => selectActivityOrder(state.activityAt));
   useEffect(() => {
     setTerminalInstances(previous => {
       const seen: TerminalInstance[] = [];
@@ -400,8 +396,6 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
   }, [editingTabValue, workspaceTabs, cancelTabRename]);
   const reorderTabs = useCallback((targetId: string) => {
     if (!draggingTabId || draggingTabId === targetId) return;
-    if (sortedWorkspaceTabs.find(({ tab }) => tab.id === draggingTabId)?.hasActivity !== false
-      || sortedWorkspaceTabs.find(({ tab }) => tab.id === targetId)?.hasActivity !== false) return;
     const next = moveItemByKey(workspaceTabs, draggingTabId, targetId, tab => tab.id);
     const harnessIndex = next.findIndex(tab => tab.id === HARNESS_TAB.id);
     if (harnessIndex !== -1) {
@@ -413,7 +407,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
       const ordered = orderItemsByKeys(current, sessionOrder, tab => tab.id);
       return ordered.every((tab, index) => tab === current[index]) ? current : ordered;
     });
-  }, [draggingTabId, sortedWorkspaceTabs, workspaceTabs]);
+  }, [draggingTabId, workspaceTabs]);
   // Commit when the user mousedowns anywhere outside the rename input.
   useEffect(() => {
     if (editingTabId === null) return;
@@ -1191,10 +1185,10 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
     return parentId ?? allSessionLookup.get(id)?.parent_session_id;
   };
   const tabBranches = sessionTabTree([
-    ...sortedWorkspaceTabs,
-    ...visibleNativeRows.map(([id, {child}]) => ({tab: {id, label: child.name, customLabel: undefined}, index: -1, hasActivity: false})),
+    ...workspaceTabs.map((tab, index) => ({ tab, index })),
+    ...visibleNativeRows.map(([id, {child}]) => ({tab: {id, label: child.name, customLabel: undefined}, index: -1})),
   ], navigationParent);
-  const showTreeMarkers = visibleNativeRows.length > 0 || sortedWorkspaceTabs.some(({tab}) => navigationParent(tab.id));
+  const showTreeMarkers = visibleNativeRows.length > 0 || workspaceTabs.some(tab => navigationParent(tab.id));
   const previewBranches = tabBranches.filter((branch, index) =>
     index < SESSION_PREVIEW_LIMIT || branch.some(({ tab }) => (active && tab.id === activeWorkspaceTab) || tab.id === editingTabId),
   );
@@ -1582,7 +1576,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
       </form>}
       {scheduledToggleError && <p role="alert" className="px-2 py-1 text-xs text-[var(--error)]">{scheduledToggleError}</p>}
       <nav ref={sessionTabList} aria-label="会话标签" className="workspace-session-list">
-        {visibleWorkspaceTabs.map(({ tab: inst, hasActivity, depth, hasChildren }) => {
+        {visibleWorkspaceTabs.map(({ tab: inst, depth, hasChildren }) => {
           const nativeRow = nativeRows.get(inst.id);
           const expanded = !collapsedSessionBranches.has(inst.id);
           const label = inst.customLabel?.trim() || inst.label;
@@ -1630,7 +1624,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
           return (
             <div
               key={inst.id}
-              draggable={!hasActivity && editingTabId !== inst.id}
+              draggable={editingTabId !== inst.id}
               onDragStart={(event) => {
                 event.dataTransfer.effectAllowed = 'move';
                 event.dataTransfer.setData('text/plain', inst.id);
@@ -1645,7 +1639,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
               data-active={isActive}
               data-parent-session-id={session?.parent_session_id || undefined}
               onDragOver={(event) => {
-                if (hasActivity || !draggingTabId || draggingTabId === inst.id) return;
+                if (!draggingTabId || draggingTabId === inst.id) return;
                 event.preventDefault();
                 event.dataTransfer.dropEffect = 'move';
                 setTabDropTargetId(inst.id);
@@ -1971,7 +1965,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
       </div>
 
       {active && showTabSwitcher && <SessionTabSwitcher
-        tabs={sortedWorkspaceTabs.map(({ tab }) => {
+        tabs={workspaceTabs.map(tab => {
           const label = tab.customLabel?.trim() || tab.label;
           return {
             id: tab.id,

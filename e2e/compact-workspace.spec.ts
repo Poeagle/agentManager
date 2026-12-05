@@ -565,6 +565,69 @@ test('toggles nested session tabs after refresh and keeps children visible when 
   await expectAligned(child, peer);
 });
 
+test('parallel runtime updates preserve the sidebar preview, selection and row positions', async ({ page }) => {
+  const status = await (await page.request.get('/api/auth/status')).json();
+  const auth = await page.request.post(status.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
+    data: { username: 'e2e-admin', password: 'test-password' },
+  });
+  expect(auth.ok()).toBeTruthy();
+  const { user } = await auth.json();
+  const root = join(process.cwd(), '.test-data', 'e2e');
+  const path = join(root, 'stable-sidebar');
+  mkdirSync(path, { recursive: true });
+  const { project } = await (await page.request.post('/api/projects', {
+    data: { name: '并行会话位置', path },
+  })).json();
+  const tabs = Array.from({ length: 6 }, (_, i) => ({
+    id: `sidebar-stable-${i}`, label: `并行会话 ${i + 1}`, native: `019ff111-8888-7888-8888-88888888888${i}`,
+  }));
+  const Database = createRequire(import.meta.url)('../server/node_modules/better-sqlite3');
+  const db = new Database(join(root, 'agentmanager.db'));
+  try {
+    const insert = db.prepare(`INSERT INTO sessions(id,project_id,created_by_user_id,task,status,cli_type,native_session_id,mode)
+      VALUES(?,?,?,?,'completed','codex',?,'session')`);
+    for (const tab of tabs) insert.run(tab.id, project.id, user.id, tab.label, tab.native);
+  } finally { db.close(); }
+  await page.request.put('/api/settings', { data: { settings: { statusline_prompted: 'true' } } });
+  await page.request.put('/api/user-state/app', { data: { value: {
+    projectTabs: [{ projectId: project.id, projectName: project.name }], activeTab: `project-${project.id}`,
+  } } });
+  await page.request.put(`/api/user-state/project%3A${project.id}`, { data: { value: {
+    terminalInstances: tabs.map(({ id, label }) => ({ id, label, customLabel: label })), activeTerminalId: tabs[0].id,
+  } } });
+  let emit: ((tab: typeof tabs[number], tick: number) => void) | undefined;
+  await page.routeWebSocket('**/api/stream', socket => {
+    emit = (tab, tick) => {
+      const at = new Date(Date.now() + tick * 1000).toISOString();
+      socket.send(JSON.stringify({ type: 'session.runtime', session_id: tab.id, data: JSON.stringify({
+        runtime: { source: 'codex_rollout', session_id: tab.native, state: 'running',
+          observed_at: at, last_activity_at: at, reason: `实时事件 ${tick}` },
+      }) }));
+    };
+  });
+  await page.goto('/');
+  const nav = page.getByRole('navigation', { name: '会话标签' }).filter({ visible: true });
+  const rows = nav.locator('[data-session-id]');
+  const order = () => rows.evaluateAll(nodes => nodes.map(node => node.getAttribute('data-session-id')));
+  const preview = tabs.slice(0, 5).map(tab => tab.id);
+  await expect.poll(order).toEqual(preview);
+  await expect.poll(() => !!emit).toBeTruthy();
+  const active = nav.getByRole('button', { name: tabs[0].label, exact: true });
+  const box = await active.boundingBox();
+  for (const [turn, index] of [1, 5, 2, 1].entries()) {
+    emit!(tabs[index], turn + 1);
+    if (index < preview.length) {
+      await expect(nav.getByText(tabs[index].label, { exact: true })).toHaveAttribute('title', new RegExp(`实时事件 ${turn + 1}`));
+      expect(await order()).toEqual(preview);
+    }
+  }
+  await expect(active).toHaveAttribute('aria-current', 'true');
+  expect(await active.boundingBox()).toEqual(box);
+  await page.reload();
+  await expect.poll(order).toEqual(preview);
+  await expect(active).toHaveAttribute('aria-current', 'true');
+});
+
 test('hides completed Codex native agents and keeps running descendants in the sidebar', async ({page}) => {
   await page.setViewportSize({width: 900, height: 650});
   const status = await (await page.request.get('/api/auth/status')).json();

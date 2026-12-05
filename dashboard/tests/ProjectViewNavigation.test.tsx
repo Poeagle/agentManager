@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProjectView } from '../src/components/ProjectView';
@@ -60,7 +60,7 @@ describe('project workspace navigation', () => {
       expect(screen.queryByRole('img', { name: '正在恢复会话' })).not.toBeInTheDocument();
     } finally { view.unmount(); client.clear(); }
   });
-  it('keeps the sidebar order in sync with the activity badges and native runtime snapshots', async () => {
+  it('keeps sidebar rows and selection stable as parallel session activity alternates', async () => {
     const sessions: Session[] = [
       { ...oldSession, id: 'unknown-a', task: 'Unknown A' },
       { ...oldSession, id: 'terminal', task: 'Terminal', cli_type: 'claude', last_activity_at: '2026-10-01T09:00:00Z' },
@@ -74,7 +74,8 @@ describe('project workspace navigation', () => {
       },
     ];
     const saved = {
-      terminalInstances: sessions.map(session => ({ id: session.id, label: session.task, customLabel: session.task })),
+      terminalInstances: [sessions[3], sessions[1], sessions[0], sessions[2]]
+        .map(session => ({ id: session.id, label: session.task, customLabel: session.task })),
       activeTerminalId: 'native',
     };
     vi.mocked(api.sessions.list).mockResolvedValue({ sessions });
@@ -85,23 +86,40 @@ describe('project workspace navigation', () => {
     </QueryClientProvider>);
     const expectOrder = (labels: string[]) => {
       const nav = within(screen.getByRole('navigation', { name: '会话标签' }));
-      expect(nav.getAllByRole('button', { name: /^(Native session|Terminal|Unknown [AB])$/ }))
-        .toEqual(labels.map(name => nav.getByRole('button', { name, exact: true })));
+      expect(nav.getAllByRole('button', { name: /^(Native session|Terminal|Unknown [AB])$/ })
+        .map(button => button.querySelector('.truncate')?.textContent)).toEqual(labels);
     };
     try {
-      await waitFor(() => expectOrder(['Native session', 'Terminal', 'Unknown A', 'Unknown B']));
+      const savedOrder = ['Native session', 'Terminal', 'Unknown A', 'Unknown B'];
+      await waitFor(() => expectOrder(savedOrder));
       const terminalLabel = screen.getByText('Terminal', { exact: true, selector: '.workspace-tab-button span.truncate' });
       const before = terminalLabel.getAttribute('title');
       act(() => useStreamStore.getState().setActivity('terminal', Date.parse('2026-10-01T12:00:00Z')));
       expect(terminalLabel.getAttribute('title')).not.toBe(before);
-      expectOrder(['Terminal', 'Native session', 'Unknown A', 'Unknown B']);
+      expectOrder(savedOrder);
+      const nativeLabel = screen.getByText('Native session', { exact: true, selector: '.workspace-tab-button span.truncate' });
+      const previousNativeTitle = nativeLabel.getAttribute('title');
       const updated = sessions.map(session => session.agent_runtime ? {
         ...session, agent_runtime: { ...session.agent_runtime, last_activity_at: '2026-10-01T13:00:00Z' },
       } : session);
       vi.mocked(api.sessions.list).mockResolvedValue({ sessions: updated });
       await act(async () => { await client.invalidateQueries({ queryKey: ['project-sessions', 'p1'] }); });
-      await waitFor(() => expectOrder(['Native session', 'Terminal', 'Unknown A', 'Unknown B']));
+      await waitFor(() => expect(nativeLabel.getAttribute('title')).not.toBe(previousNativeTitle));
+      expectOrder(savedOrder);
+      act(() => useStreamStore.getState().setActivity('terminal', Date.parse('2026-10-01T14:00:00Z')));
+      expectOrder(savedOrder);
       expect(screen.getByRole('button', { name: 'Native session', exact: true })).toHaveAttribute('aria-current', 'true');
+
+      const terminalRow = terminalLabel.closest('.workspace-tab')!;
+      const nativeRow = nativeLabel.closest('.workspace-tab')!;
+      const dataTransfer = { setData: vi.fn(), dropEffect: '', effectAllowed: '' };
+      fireEvent.dragStart(terminalRow, { dataTransfer });
+      fireEvent.dragOver(nativeRow, { dataTransfer });
+      fireEvent.drop(nativeRow, { dataTransfer });
+      expectOrder(['Terminal', 'Native session', 'Unknown A', 'Unknown B']);
+      await waitFor(() => expect(api.userState.set).toHaveBeenCalledWith('project:p1', expect.objectContaining({
+        terminalInstances: ['terminal', 'native', 'unknown-a', 'unknown-b'].map(id => expect.objectContaining({ id })),
+      })));
     } finally {
       view.unmount();
       client.clear();

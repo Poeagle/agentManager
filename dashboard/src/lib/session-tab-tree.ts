@@ -1,12 +1,12 @@
-/** Project the open tabs in activity order, keeping each visible branch together. */
+/** Keep each visible branch together and preserve sibling order from the workspace. */
 export function sessionTabTree<T extends {tab: {id: string}}>(
-  sortedTabs: readonly T[],
+  tabs: readonly T[],
   parentOf: (id: string) => string | null | undefined,
 ) {
-  const open = new Set(sortedTabs.map(({ tab }) => tab.id));
+  const open = new Set(tabs.map(({ tab }) => tab.id));
   const children = new Map<string, T[]>();
   const roots: T[] = [];
-  for (const row of sortedTabs) {
+  for (const row of tabs) {
     const parent = parentOf(row.tab.id);
     if (!parent || !open.has(parent) || parent === row.tab.id) {
       roots.push(row);
@@ -34,7 +34,7 @@ export function sessionTabTree<T extends {tab: {id: string}}>(
     return rows.map((row, index) => ({ ...row, hasChildren: (rows[index + 1]?.depth ?? -1) > row.depth }));
   }
   const branches = roots.map(branch);
-  for (const row of sortedTabs) {
+  for (const row of tabs) {
     if (!visited.has(row.tab.id)) branches.push(branch(row));
   }
   return branches;
