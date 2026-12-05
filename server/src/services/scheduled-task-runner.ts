@@ -215,7 +215,7 @@ async function stopReasonBeforeRun(task: ScheduledTaskRow, now = Date.now()): Pr
     return `已到每日停止时间（${task.daily_stop_time}，${task.timezone}）`;
   }
   if (task.max_successful_runs != null && task.successful_runs >= task.max_successful_runs) {
-    return `已完成 ${task.successful_runs} 次成功执行`;
+    return `已成功派发 ${task.successful_runs} 次`;
   }
   if (task.max_consecutive_failures != null && task.consecutive_failures >= task.max_consecutive_failures) {
     return `已连续失败 ${task.consecutive_failures} 次`;
@@ -592,9 +592,9 @@ export async function runScheduledTask(
     if (!result.dispatch) return { runId, status: 'stopped', sessionId: null, error: result.stopReason };
     const { sessionId, queued } = result.dispatch;
     const status = queued ? 'queued' : 'success';
-    const successfulRuns = task.successful_runs + 1;
-    const stopReason = task.max_successful_runs != null && successfulRuns >= task.max_successful_runs
-      ? `已完成 ${successfulRuns} 次成功执行`
+    const successfulDispatches = task.successful_runs + 1;
+    const stopReason = task.max_successful_runs != null && successfulDispatches >= task.max_successful_runs
+      ? `已成功派发 ${successfulDispatches} 次`
       : null;
     getDb().transaction(() => {
       getDb().prepare(`
@@ -607,7 +607,7 @@ export async function runScheduledTask(
         SET last_run_at = ?, last_status = ?, last_error = NULL,
           successful_runs = ?, consecutive_failures = 0, updated_at = datetime('now')
         WHERE id = ?
-      `).run(new Date(Date.now()).toISOString(), status, successfulRuns, taskId);
+      `).run(new Date(Date.now()).toISOString(), status, successfulDispatches, taskId);
       if (stopReason) stopTask(taskId, stopReason);
     })();
     return { runId, status, sessionId };

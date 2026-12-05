@@ -7,13 +7,25 @@ import { DAYS, formatScheduledDate, sessionScheduleDialogWidth } from '../lib/sc
 import { Dialog } from './Dialog';
 import { ScheduleConditionsEditor } from './ScheduleConditionsEditor';
 import { DataTable } from './table/DataTable';
+import { TableActionButton } from './table/TableActions';
 import { useTableModel } from './table/use-table-model';
 import './ScheduledTasksPanel.css';
 
 const scheduledTaskRunLabels: Record<ScheduledTaskRun['status'], string> = {
-  running: '执行中', success: '已发送', queued: '已排队', unknown: '提交待确认',
-  failed: '失败', stopped: '已停止', skipped: '已跳过',
+  running: '派发中', success: '已发送', queued: '已排队', unknown: '提交待确认',
+  failed: '派发失败', stopped: '已停止', skipped: '已跳过',
 };
+
+function scheduledRunDetails(run: ScheduledTaskRun): string {
+  if (run.error) return run.error;
+  switch (run.status) {
+    case 'queued': return '提交时已加入后续消息队列';
+    case 'success': return '提示词已成功发送';
+    case 'running': return '正在发送提示词';
+    case 'unknown': return '派发结果待确认';
+    default: return '未发送提示词';
+  }
+}
 
 type StopConditionType = 'absolute_time' | 'success_count' | 'quota_floor' | 'failure_count' | 'target_unavailable';
 
@@ -25,7 +37,7 @@ interface StopCondition {
 
 const STOP_CONDITION_OPTIONS: Array<{ value: StopConditionType; label: string }> = [
   { value: 'absolute_time', label: '到指定日期时间' },
-  { value: 'success_count', label: '成功执行达到' },
+  { value: 'success_count', label: '成功派发达到' },
   { value: 'failure_count', label: '连续失败达到' },
   { value: 'quota_floor', label: 'Codex 周额度低于' },
   { value: 'target_unavailable', label: '目标标签页不可用' },
@@ -264,7 +276,7 @@ export function ScheduledTaskEditor({
       const conditions = new Map(editor.stopConditions.map((condition) => [condition.type, condition.value]));
       if (conditions.size !== editor.stopConditions.length) throw new Error('同一种停止条件只能添加一次');
       const maxSuccessfulRuns = conditions.has('success_count')
-        ? parseOptionalInteger(conditions.get('success_count')!, '成功执行次数', 1_000_000)
+        ? parseOptionalInteger(conditions.get('success_count')!, '成功派发次数', 1_000_000)
         : null;
       const maxConsecutiveFailures = conditions.has('failure_count')
         ? parseOptionalInteger(conditions.get('failure_count')!, '连续失败次数', 1_000_000)
@@ -369,9 +381,9 @@ export function ScheduledTaskEditor({
   const runTable = useTableModel(runsQuery.data?.runs ?? [], [
     { key: 'started', title: '执行时间', value: (run) => run.started_at, kind: 'date', format: (value) => formatScheduledDate(value == null ? null : String(value), selectedTask?.timezone ?? editor.timezone) },
     { key: 'trigger', title: '触发方式', value: (run) => run.trigger === 'manual' ? '手动执行' : '计划执行' },
-    { key: 'status', title: '执行状态', value: (run) => scheduledTaskRunLabels[run.status] },
+    { key: 'status', title: '派发状态', value: (run) => scheduledTaskRunLabels[run.status] },
     { key: 'session', title: '目标标签页', value: (run) => run.session_id ? tabNames.get(run.session_id) || sessions.find((session) => session.id === run.session_id)?.task || '会话标签页' : null },
-    { key: 'content', title: '执行情况', value: (run) => run.error || (run.status === 'success' ? '提示词已成功发送' : run.status === 'running' ? '正在发送提示词' : '未发送提示词') },
+    { key: 'content', title: '派发详情', value: scheduledRunDetails },
   ]);
 
   const inactivePolicyField = <label className="block w-56 max-w-full space-y-1 text-xs">
@@ -394,7 +406,7 @@ export function ScheduledTaskEditor({
         busy={saveMutation.isPending}
         actions={<div className="flex shrink-0 items-center gap-3">
           <label className="flex items-center gap-1.5 whitespace-nowrap text-xs"><input type="checkbox" checked={editor.enabled} onChange={(event) => setEditor({ ...editor, enabled: event.target.checked })} className="accent-[var(--accent)]" />启用</label>
-          {boundSession && <button type="button" className="table-button" disabled={saveMutation.isPending} onClick={onClose}>取消</button>}
+          {boundSession && <TableActionButton disabled={saveMutation.isPending} onClick={onClose}>取消</TableActionButton>}
           <button type="submit" form={formId} disabled={saveMutation.isPending} className="flex h-8 items-center gap-1.5 rounded border px-3 text-xs font-medium disabled:opacity-50" style={{ background: 'var(--accent)', borderColor: 'var(--accent)', color: 'white' }}>
             {saveMutation.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
             {editor.id ? '保存更改' : '创建任务'}
@@ -532,7 +544,7 @@ export function ScheduledTaskEditor({
                           </select>
 
                           {condition.type === 'absolute_time' && <input aria-label="指定停止日期时间" type="datetime-local" value={condition.value} onChange={(event) => updateStopCondition(condition.id, { value: event.target.value })} className={fieldClass} style={fieldStyle} />}
-                          {numeric && <div className="flex items-center gap-2"><input aria-label={condition.type === 'quota_floor' ? 'Codex 周额度下限' : condition.type === 'success_count' ? '成功执行次数' : '连续失败次数'} type="number" min={1} max={condition.type === 'quota_floor' ? 100 : 1000000} value={condition.value} onChange={(event) => updateStopCondition(condition.id, { value: event.target.value })} className={fieldClass} style={fieldStyle} /><span className="w-5 shrink-0 text-[11px]" style={{ color: 'var(--text-muted)' }}>{condition.type === 'quota_floor' ? '%' : '次'}</span></div>}
+                          {numeric && <div className="flex items-center gap-2"><input aria-label={condition.type === 'quota_floor' ? 'Codex 周额度下限' : condition.type === 'success_count' ? '成功派发次数' : '连续失败次数'} type="number" min={1} max={condition.type === 'quota_floor' ? 100 : 1000000} value={condition.value} onChange={(event) => updateStopCondition(condition.id, { value: event.target.value })} className={fieldClass} style={fieldStyle} /><span className="w-5 shrink-0 text-[11px]" style={{ color: 'var(--text-muted)' }}>{condition.type === 'quota_floor' ? '%' : '次'}</span></div>}
                           {condition.type === 'target_unavailable' && <div className="rounded-lg border px-3 py-2 text-xs" style={{ borderColor: 'var(--border)', background: 'var(--bg-tertiary)', color: 'var(--text-secondary)' }}>立即停止任务</div>}
 
                           <button type="button" aria-label={`删除停止条件 ${index + 1}`} onClick={() => removeStopCondition(condition.id)} className="flex h-8 w-8 items-center justify-center rounded-md hover:bg-red-500/10" style={{ color: 'var(--text-muted)' }}><XCircle className="h-4 w-4" /></button>
@@ -549,7 +561,7 @@ export function ScheduledTaskEditor({
                   </div>
                 )}
 
-                {selectedTask && (selectedTask.successful_runs > 0 || selectedTask.consecutive_failures > 0) && <p className="mt-2 font-mono text-[9px] tabular-nums" style={{ color: 'var(--text-muted)' }}>累计成功 {selectedTask.successful_runs} 次 · 当前连续失败 {selectedTask.consecutive_failures} 次</p>}
+                {selectedTask && (selectedTask.successful_runs > 0 || selectedTask.consecutive_failures > 0) && <p className="mt-2 font-mono text-[9px] tabular-nums" style={{ color: 'var(--text-muted)' }}>成功派发 {selectedTask.successful_runs} 次 · 连续派发失败 {selectedTask.consecutive_failures} 次</p>}
               </section>
               </details>
               </div>
@@ -563,7 +575,7 @@ export function ScheduledTaskEditor({
               <section aria-label="任务运行情况" className="rounded-xl border" style={{ borderColor: 'var(--border)', background: 'var(--bg-secondary)' }}>
                 <div className="space-y-1 px-3 py-2">
                   <h2 className="text-sm font-semibold">运行情况</h2>
-                  <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>下次触发：{formatScheduledDate(selectedTask.next_run_at, selectedTask.timezone)} · 上次执行：{selectedTask.last_run_at ? formatScheduledDate(selectedTask.last_run_at, selectedTask.timezone) : '尚未执行'} · 已发送 {selectedTask.successful_runs} 次 · 连续失败 {selectedTask.consecutive_failures} 次</p>
+                  <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>下次触发：{formatScheduledDate(selectedTask.next_run_at, selectedTask.timezone)} · 上次派发：{selectedTask.last_run_at ? formatScheduledDate(selectedTask.last_run_at, selectedTask.timezone) : '尚未派发'} · 成功派发 {selectedTask.successful_runs} 次 · 连续派发失败 {selectedTask.consecutive_failures} 次</p>
                   {(selectedTask.stop_reason || selectedTask.last_error || selectedTask.daily_pause_reason || selectedTask.waiting_reason) && <p className="text-xs" style={{ color: selectedTask.last_error ? 'var(--error)' : 'var(--text-secondary)' }}>{selectedTask.stop_reason || selectedTask.last_error || selectedTask.daily_pause_reason || selectedTask.waiting_reason}</p>}
                 </div>
               <div className="border-t px-4 py-3" style={{ borderColor: 'var(--border)' }}>
@@ -575,7 +587,7 @@ export function ScheduledTaskEditor({
                           <td >{run.trigger === 'manual' ? '手动执行' : '计划执行'}</td>
                           <td style={{ color: run.status === 'success' ? 'var(--success)' : run.status === 'failed' ? 'var(--error)' : 'var(--text-secondary)' }}>{scheduledTaskRunLabels[run.status]}</td>
                           <td className="truncate">{run.session_id ? tabNames.get(run.session_id) || sessions.find((session) => session.id === run.session_id)?.task || '会话标签页' : '—'}</td>
-                          <td className="break-words leading-relaxed">{run.error || (run.status === 'queued' ? '提交时已加入后续消息队列' : run.status === 'success' ? '提示词已成功发送' : run.status === 'running' ? '正在发送提示词' : '未发送提示词')}</td>
+                          <td className="break-words leading-relaxed">{scheduledRunDetails(run)}</td>
                         </tr>)}
                     </DataTable>
               </div>

@@ -10,7 +10,7 @@ const options: Array<{ type: ConditionType; label: string; stopOnly?: boolean }>
   { type: 'time_range', label: '当前时间在时段内' },
   { type: 'weekday', label: '当天日期类型' },
   { type: 'quota_below', label: 'Codex 周额度低于', stopOnly: true },
-  { type: 'successes_today', label: '今日成功发送次数达到', stopOnly: true },
+  { type: 'successes_today', label: '今日成功派发次数达到', stopOnly: true },
   { type: 'failures_today', label: '今日发送失败次数达到', stopOnly: true },
 ];
 

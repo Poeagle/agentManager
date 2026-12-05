@@ -79,13 +79,13 @@ function SessionScheduledTasksDialog({ session, projectPath, canManage, onNaviga
       ? <div>
         <p className="text-sm leading-relaxed">删除「{selected.name}」也会移除该任务的运行记录。</p>
         <footer className="mt-4 flex justify-end gap-3">
-          <button type="button" ref={back} className="table-button" disabled={mutation.isPending} onClick={backToList}>取消</button>
+          <TableActionButton ref={back} disabled={mutation.isPending} onClick={backToList}>取消</TableActionButton>
           <TableActionButton disabled={mutation.isPending || !canManage} style={{ color: 'var(--error)' }}
             onClick={() => mutation.mutate({ task: selected, action: 'delete' })}>确认删除</TableActionButton>
         </footer>
       </div>
       : <>
-        <button type="button" ref={back} className="table-button mb-3" onClick={backToList}>返回任务列表</button>
+        <TableActionButton ref={back} style={{ marginBottom: '0.75rem' }} onClick={backToList}>返回任务列表</TableActionButton>
         <ScheduledTaskDetails task={selected} projectPath={projectPath} onNavigate={onNavigate} />
       </>
       : <DataTable label="当前标签页定时任务列表" model={table} fitWidth actions className="session-scheduled-tasks-table"

@@ -228,8 +228,8 @@ describe('ScheduledTasksPanel', () => {
     const addCondition = screen.getByRole('button', { name: '添加停止条件' });
     await user.click(addCondition);
     await user.selectOptions(screen.getByLabelText('停止条件 1'), 'success_count');
-    await user.clear(screen.getByLabelText('成功执行次数'));
-    await user.type(screen.getByLabelText('成功执行次数'), '2');
+    await user.clear(screen.getByLabelText('成功派发次数'));
+    await user.type(screen.getByLabelText('成功派发次数'), '2');
     await user.click(addCondition);
     await user.selectOptions(screen.getByLabelText('停止条件 2'), 'failure_count');
     await user.clear(screen.getByLabelText('连续失败次数'));

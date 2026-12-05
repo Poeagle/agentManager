@@ -308,6 +308,14 @@ describe('scheduled task API', () => {
       .toEqual({successful_runs:1,consecutive_failures:0});
     expect(readHistory).not.toHaveBeenCalled();
     expect(manager.writeToSession).not.toHaveBeenCalled();
+
+    expect((await app.inject({ method: 'PATCH', url: `/api/scheduled-tasks/${id}`, headers: { cookie },
+      payload: { max_successful_runs: 2 } })).statusCode).toBe(200);
+    submit.mockResolvedValue('queued');
+    const capped = await app.inject({ method: 'POST', url: `/api/scheduled-tasks/${id}/run`, headers: { cookie } });
+    expect(capped.json().run).toMatchObject({ status: 'queued', sessionId: session.id });
+    expect(getDb().prepare('SELECT successful_runs, enabled, stop_reason FROM scheduled_tasks WHERE id = ?').get(id))
+      .toEqual({ successful_runs: 2, enabled: 0, stop_reason: '已成功派发 2 次' });
   });
   it('tracks scheduled input in a terminal tab already bound to an Agent',async()=>{
     const native='019ff001-1111-7111-8111-111111111111';
@@ -760,7 +768,13 @@ describe('scheduled task API', () => {
     const successId = successTask.json().task.id as string;
     expect((await app.inject({ method: 'POST', url: `/api/scheduled-tasks/${successId}/run`, headers: { cookie } })).statusCode).toBe(200);
     expect(getDb().prepare('SELECT enabled, successful_runs, stop_reason FROM scheduled_tasks WHERE id = ?').get(successId))
-      .toMatchObject({ enabled: 0, successful_runs: 1, stop_reason: '已完成 1 次成功执行' });
+      .toMatchObject({ enabled: 0, successful_runs: 1, stop_reason: '已成功派发 1 次' });
+
+    getDb().prepare("UPDATE scheduled_tasks SET stop_reason = '已完成 1 次成功执行' WHERE id = ?").run(successId);
+    const schedules = await app.inject({ url: '/api/scheduled-tasks?project_id=project-1', headers: { cookie } });
+    expect(schedules.json().tasks).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: successId, stop_reason: '已成功派发 1 次' }),
+    ]));
 
     manager.writeToSession.mockReturnValue(false);
     const failureTask = await app.inject({

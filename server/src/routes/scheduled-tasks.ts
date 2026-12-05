@@ -76,8 +76,14 @@ export function taskForUser(id: string, userId: string): ScheduledTaskRow | unde
   return getDb().prepare('SELECT * FROM scheduled_tasks WHERE id = ? AND user_id = ?').get(id, userId) as ScheduledTaskRow | undefined;
 }
 
+function dispatchReason(reason: string | null): string | null {
+  return reason?.replace(/^已完成 (\d+) 次成功执行$/, '已成功派发 $1 次') ?? null;
+}
+
 export function taskResponse(task: ScheduledTaskRow | undefined) {
-  return task && { ...task, new_model_preference: task.new_model_preference ? JSON.parse(task.new_model_preference) : null, start_conditions: parseTaskConditions(task.start_conditions), daily_stop_conditions: parseTaskConditions(task.daily_stop_conditions) };
+  return task && { ...task, stop_reason: dispatchReason(task.stop_reason),
+    new_model_preference: task.new_model_preference ? JSON.parse(task.new_model_preference) : null,
+    start_conditions: parseTaskConditions(task.start_conditions), daily_stop_conditions: parseTaskConditions(task.daily_stop_conditions) };
 }
 
 function validateTarget(userId: string, input: ScheduledTaskInput): string | null {
@@ -180,7 +186,7 @@ function validateInput(userId: string, input: ScheduledTaskInput): string | null
     }
   }
   for (const [value, label] of [
-    [input.max_successful_runs, '成功执行次数'],
+    [input.max_successful_runs, '成功派发次数'],
     [input.max_consecutive_failures, '连续失败次数'],
   ] as const) {
     if (value != null && (!Number.isInteger(value) || value < 1 || value > 1_000_000)) return `${label}必须为 1–1000000 的整数`;
@@ -232,8 +238,8 @@ export const scheduledTaskRoutes: FastifyPluginAsync = async (app) => {
     const runs = getDb().prepare(`
       SELECT * FROM scheduled_task_runs WHERE task_id = ?
       ORDER BY started_at DESC LIMIT 50
-    `).all(req.params.id);
-    return { runs };
+    `).all(req.params.id) as Array<{ error: string | null }>;
+    return { runs: runs.map(run => ({ ...run, error: dispatchReason(run.error) })) };
   });
 
   app.post<{ Body: ScheduledTaskInput }>('/scheduled-tasks', async (req, reply) => {

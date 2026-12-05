@@ -61,6 +61,74 @@ function invocation(payload: object) {
   return app.inject({ method: 'POST', url: '/api/agent-docs/invoke', payload, headers: { authorization: 'Bearer ' + memberToken } });
 }
 
+it('discovers and updates an existing project task through the published MCP workflow', async () => {
+  getDb().prepare("INSERT INTO projects (id, name, path, owner_id) VALUES ('another-project', 'Another project', ?, ?)").run(join(fixture.dir, 'another-project'), member.id);
+  getDb().prepare("INSERT INTO tasks (id, project_id, title, status) VALUES ('another-task', 'another-project', 'Other work', 'completed')").run();
+  const client = new Client({ name: 'project-task-fixture', version: '1' });
+  try {
+    await client.connect(new StreamableHTTPClientTransport(new URL(base + '/api/agent-docs/mcp'),
+      { requestInit: { headers: { authorization: 'Bearer ' + memberToken } } }));
+    const call = (args: object) => client.callTool({ name: 'platform_api', arguments: { ...args } });
+    const endpoint_id = 'GET /api/tasks';
+    expect((await call({ action: 'search', query_text: '查询项目任务状态', limit: 1 })).structuredContent)
+      .toMatchObject({ endpoints: [{ endpoint_id, invoke: true }] });
+    expect((await call({ action: 'describe', endpoint_id })).structuredContent)
+      .toMatchObject({ endpoint: { request: { project_id: { required: false }, status: { required: false } } } });
+
+    const created = (await invocation({ endpoint_id: 'POST /api/tasks', request_id: 'create-project-task',
+      body: { project_id: 'fixture', title: 'Check the build', priority: 2 } })).json();
+    expect(created).toMatchObject({ result: { status: 'responded', data: {
+      ok: true, task: { project_id: 'fixture', status: 'queued', priority: 2 },
+    } } });
+    const id = created.result.data.task.id;
+    expect((await invocation({ endpoint_id: 'PATCH /api/tasks/:id', request_id: 'complete-project-task',
+      path_params: { id }, body: { status: 'completed' } })).json()).toMatchObject({ result: {
+      status: 'responded', data: { ok: true },
+    } });
+    expect((await call({ action: 'call', endpoint_id, query: { project_id: 'fixture', status: 'completed' } })).structuredContent)
+      .toMatchObject({ data: { tasks: [{ id, status: 'completed' }] } });
+    expect((await call({ action: 'call', endpoint_id, query: { project_id: 'fixture', status: 'queued' } })).structuredContent)
+      .toMatchObject({ data: { tasks: [] } });
+    const fallback = JSON.parse(await python(['call-api'], { endpoint_id, query: { project_id: 'fixture', status: 'completed' } }));
+    expect(fallback).toMatchObject({ data: { tasks: [{ id, status: 'completed' }] } });
+  } finally {
+    await client.close();
+  }
+});
+
+it('allows project members to read tasks and requires project write access to change them', async () => {
+  const cookie = 'agentmanager_session=' + createSession(other.id);
+  const headers = { cookie };
+  getDb().prepare("INSERT INTO tasks (id, project_id, title) VALUES ('visible-task', 'fixture', 'Check'), ('detached-task', NULL, 'Old task')").run();
+  setProjectToolAccess({ projectId: 'fixture', userId: other.id, accessLevel: 'read',
+    canSession: false, canTerminal: false, grantedBy: member.id });
+  expect((await app.inject({ url: '/api/tasks?project_id=fixture', headers })).json())
+    .toMatchObject({ tasks: [{ id: 'visible-task', status: 'queued' }] });
+  expect((await app.inject({ url: '/api/tasks?status=queued&status=running', headers })).statusCode).toBe(400);
+  const create = (payload: object) => app.inject({ method: 'POST', url: '/api/tasks', headers, payload });
+  const patch = (id: string, status?: string) => app.inject({
+    method: 'PATCH', url: '/api/tasks/' + id, headers, payload: status === undefined ? {} : { status },
+  });
+  expect((await create({ project_id: 'fixture', title: 'Unauthorized write' })).statusCode).toBe(403);
+  expect((await patch('visible-task', 'completed')).statusCode).toBe(403);
+  expect((await patch('detached-task', 'completed')).statusCode).toBe(404);
+
+  setProjectToolAccess({ projectId: 'fixture', userId: other.id, accessLevel: 'write',
+    canSession: false, canTerminal: false, grantedBy: member.id });
+  expect((await create({ title: 'Task with no project' })).statusCode).toBe(400);
+  expect((await create({ project_id: 'fixture', title: '   ' })).statusCode).toBe(400);
+  expect((await patch('visible-task')).statusCode).toBe(400);
+  expect((await patch('visible-task', 'unknown-status')).statusCode).toBe(400);
+  expect((await patch('visible-task', 'running')).statusCode).toBe(200);
+  expect((await patch('visible-task', 'running')).statusCode).toBe(200);
+  expect((await app.inject({ url: '/api/tasks?status=running', headers })).json())
+    .toMatchObject({ tasks: [{ id: 'visible-task', status: 'running' }] });
+  setProjectToolAccess({ projectId: 'fixture', userId: other.id, accessLevel: null,
+    canSession: false, canTerminal: false, grantedBy: member.id });
+  expect((await app.inject({ url: '/api/tasks?project_id=fixture', headers })).json()).toEqual({ tasks: [] });
+  expect((await patch('visible-task', 'completed')).statusCode).toBe(404);
+});
+
 function python(args: string[], value: object) {
   const client = fileURLToPath(new URL('../src/data/agent-skills/agent-docs/scripts/platform_api.py', import.meta.url));
   return new Promise<string>((resolve, reject) => {

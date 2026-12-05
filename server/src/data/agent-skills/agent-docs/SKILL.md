@@ -10,6 +10,7 @@ description: Use AgentManager tools for tabs, Codex accounts, collaboration, his
 | 用户任务 | 工具与调用顺序 |
 |---|---|
 | 查项目或汇总进展 | `projects.list` 查项目 ID。`agents.list` 传 `project_name` 或 `project_id` 和 `include_latest:true`。用 `state` 判断是否在执行，`unknown` 表示待确认。需要更多证据时再用 `agents.read`。 |
+| 查询、创建或更新项目待办 | 在接口目录查「查询项目任务状态」。通过 `platform_api.call` 调用 `GET /api/tasks`，可传 `project_id` 和 `status`。创建或更新需要项目写权限。[项目任务](references/access.md#项目任务) |
 | 派工、复用或创建子 Agent | `agents.list` 传 `children:true` 查直属子标签。复用用 `agents.send`，新建用 `agents.create`。[派工与验收](references/collaboration.md#派工与验收) |
 | 读来信或回传 | `agents.inbox` → `agents.read_message`。用 `agents.reply` 回传，把原任务的 `message_id` 填入 `reply_to`。[消息与回执](references/messages.md) |
 | 并行派工并收齐结果 | `agents.open_batch` → 带 `batch_id` 派工 → `agents.seal_batch` → `agents.read_batch`。[协作批次](references/batches.md) |

@@ -46,6 +46,10 @@ test('aligns host telemetry and separates scheduled task display from daily wind
   await page.getByLabel('每天停止条件 1时间', { exact: true }).fill('18:00');
   await page.getByLabel('执行间隔', { exact: true }).fill('30');
   await page.getByLabel('提示词', { exact: true }).fill('检查最新 JIRA BUG，继续当前修复工作。');
+  await page.getByText('任务截止限制（可选，到期后需手动重新启用）').click();
+  await page.getByRole('button', { name: '添加停止条件' }).click();
+  await page.getByLabel('停止条件 1', { exact: true }).selectOption({ label: '成功派发达到' });
+  await page.getByLabel('成功派发次数', { exact: true }).fill('2');
   await page.getByLabel('启用', { exact: true }).uncheck();
   const editor = page.getByRole('dialog',{name:'新建定时任务'});
   const bounds = (await editor.boundingBox())!;
@@ -62,7 +66,7 @@ test('aligns host telemetry and separates scheduled task display from daily wind
   expect(tasks[0]).toMatchObject({ daily_start_time: null, daily_end_time: null, schedule_value: '30', enabled: 0,
     start_conditions: { operator: 'and', conditions: [{ type: 'time_after', value: '09:00' }] },
     daily_stop_conditions: { operator: 'or', conditions: [{ type: 'time_after', value: '18:00' }] },
-    condition_unmet_policy: 'skip',
+    condition_unmet_policy: 'skip', max_successful_runs: 2,
   });
   await page.screenshot({ path: testInfo.outputPath('schedule-list.png') });
   await expect(page.getByLabel('任务运行情况', { exact: true })).toHaveCount(0);

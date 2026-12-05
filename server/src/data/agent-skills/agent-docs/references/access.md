@@ -67,6 +67,18 @@ python3 scripts/platform_api.py capabilities
 | 查看 Codex 账号的额度消耗分布 | 从 `GET /api/codex/environments` 取得账号 ID，再由管理员按日期分页读取 `GET /api/codex/environments/:id/insights`。 |
 | 查看平台设置、健康状态或权限 | 分别定位 `GET /api/settings`、`GET /api/health` 或 `GET /api/rbac/me`。`GET /api/health` 可直接查询。 |
 
+## 项目任务
+
+用 `projects.list` 确认项目 ID。`GET /api/tasks` 读取有权访问的最近 50 条待办。把 `project_id` 和可选的 `status` 放在 `query`，两者同时传入时都参与筛选。项目不可访问时返回空列表。
+
+`POST /api/tasks` 在 `body` 传非空的 `project_id`、`title`，可选 `description` 和整数 `priority`。从返回的 `task.id` 取得待办 ID。更新时在 `PATCH /api/tasks/:id` 的 `path_params.id` 传该 ID，在 `body.status` 使用 `queued`、`running`、`completed` 或 `failed`。列表需要平台及项目读权限，创建和更新需要两层写权限。无项目归属的旧记录保持存储，不能在此接口读取或修改。
+
+MCP 用 `platform_api.call`，Python 备用用 `call-api` 接收同一份 JSON，去掉 `action`。每次新写入使用独立 `request_id`，结果待确认时用原 ID 核对。
+
+```json
+{"action":"call","endpoint_id":"PATCH /api/tasks/:id","path_params":{"id":"task-id-from-list"},"body":{"status":"completed"},"request_id":"complete-project-task-01"}
+```
+
 ## 查找和读取 Skill
 
 Claude 从当前会话的 Skill 目录按需读取。Codex 按当前标签页的清单调用 `platform_skills.py list` 或 `read <source> <id>`。下载和移除在平台「Skills」面板中操作。

@@ -541,9 +541,13 @@ export const api = {
     },
   },
   tasks: {
-    list: (status?: string) =>
-      fetchJSON<{ tasks: Task[] }>(`/tasks${status ? `?status=${status}` : ''}`),
-    create: (data: { title: string; description?: string; project_id?: string }) =>
+    list: (status?: string, projectId?: string) => {
+      const query = new URLSearchParams();
+      if (status) query.set('status', status);
+      if (projectId) query.set('project_id', projectId);
+      return fetchJSON<{ tasks: Task[] }>(`/tasks${query.size ? `?${query}` : ''}`);
+    },
+    create: (data: { title: string; description?: string | null; project_id: string; priority?: number | null }) =>
       fetchJSON<{ ok: boolean; task: Task }>('/tasks', {
         method: 'POST',
         body: JSON.stringify(data),

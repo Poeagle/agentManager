@@ -112,9 +112,6 @@ const entries = [
     ['WS /api/terminal/:sessionId', '连接终端，读取屏幕或发送终端输入', 'Query: passive=1 只读, cursor?, attempt?. JSON frames: resize(cols,rows), input(data,paste), refresh, ping', 'socket'],
     ['WS /api/sessions/:id/agent', '连接会话 Agent，观察状态和发送交互事件', undefined, 'socket'],
     ['WS /api/sessions/:id/conversation/stream', '订阅原生会话实时消息和交互', 'Query: protocol=2 读取增量消息', 'socket'],
-    ['GET /api/tasks', '列出任务与状态', 'Query: status?'],
-    ['POST /api/tasks', '创建项目任务', 'Body: title, description?, project_id?, priority?'],
-    ['PATCH /api/tasks/:id', '更新任务状态', 'Body: status'],
   ]),
   ...operations('项目文件', [
     ['GET /api/files', '列出项目目录的文件', 'Query: path, project_id?, showHidden?'],

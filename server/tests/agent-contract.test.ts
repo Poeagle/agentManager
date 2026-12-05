@@ -7,7 +7,7 @@ describe('Agent API contract', () => {
     const keys = contract.endpoints.map((endpoint) => `${endpoint.method} ${endpoint.path}`);
 
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('3.118.0');
+    expect(contract.version).toBe('3.119.0');
     expect(contract.endpoints.find(endpoint=>endpoint.method==='POST'&&endpoint.path==='/api/agent-docs/tabs/:id/environments'))
       .toMatchObject({request:{expected_native_id:{required:true},model:{required:false},effort:{required:false}}});
     expect(contract.endpoints.find(endpoint=>endpoint.method==='GET'&&endpoint.path==='/api/agent-docs/tabs/:id/environments')?.response?.environments)
@@ -200,7 +200,8 @@ describe('Agent API contract', () => {
     const run = contract.endpoints.find(e=>e.path==='/api/scheduled-tasks/:id/run');
     expect(run?.description).toContain('brief context');
     expect(run?.description).toContain('An occupied queue skips the run');
-    expect(run?.response?.run).toContain('success or queued');
+    expect(run?.response?.run).toContain('HTTP 200 for sent (success) or queued');
+    expect(run?.response?.run).toContain('Check the target conversation for the Agent result.');
     expect(run?.errors?.['409']).toContain('目标标签页已有排队消息，跳过本次发送');
   });
 });
