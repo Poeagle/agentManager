@@ -27,7 +27,9 @@ import { isSessionEnded, sessionSignal } from '../lib/session-signal-model';
 import { mergeSessionSnapshots } from '../lib/session-runtime-cache';
 import { LiveSessionSignalDot, SessionSignalDot } from '../lib/session-signal';
 import { SessionScheduleButton, SessionTabTitle, type SessionScheduleAction } from '../lib/session-activity';
+import { sessionActivityMs } from '../lib/session-activity-model';
 import { sessionTabTree } from '../lib/session-tab-tree';
+import { useStreamStore } from '../lib/websocket';
 import { promoteWarmTerminal, TERMINAL_COLD_DELAY_MS } from '../lib/warm-terminal-pool';
 import {
   reconcileHydratedTerminalInstances, uniqueTabName, nextDefaultTabName, automaticSessionTabName, applySessionTabTasks,
@@ -70,6 +72,7 @@ const NATIVE_CHILD_STATUS = {
   running: '运行中', completed: '已完成', failed: '失败', interrupted: '已中断', idle: '空闲', unknown: '状态未知',
 } satisfies Record<NativeAgentChild['status'], string>;
 const SESSION_PREVIEW_LIMIT = 5;
+const SESSION_ORDER_INTERVAL_MS = 60_000;
 /** A restored tab can load independently of expensive list/history enrichment. */
 function RestoreSessionRecord({sessionId,projectId,onRestore}:{sessionId:string;projectId:string;onRestore:(session:Session)=>void}) {
   const query=useQuery({queryKey:['session-record',sessionId],queryFn:()=>api.sessions.get(sessionId),retry:false});
@@ -196,7 +199,9 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
   const { data: sessionsData, dataUpdatedAt: sessionsUpdatedAt } = useWorkspaceSessionList();
   // Keep the complete project record set available for the project sessions
   // view and for naming/restoring older tabs beyond the global history window.
-  const { data: projectHistoryData, isSuccess: projectHistoryLoaded, isFetched: projectHistorySettled, dataUpdatedAt: projectHistoryUpdatedAt } = useWorkspaceSessionList(projectId, { background: true, active });
+  const sessionSidebarOpen = sessionNavigationExpanded ?? true;
+  const { data: projectHistoryData, isSuccess: projectHistoryLoaded, isFetched: projectHistorySettled, dataUpdatedAt: projectHistoryUpdatedAt } =
+    useWorkspaceSessionList(projectId, { background: true, active: active || sessionNavigationExpanded === true });
   // A newly launched session first appears as pending in the global cache.
   // Let the most recently fetched snapshot supply its native binding/status.
   const allSessionLookup = useMemo(() => {
@@ -310,6 +315,11 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
       ...terminalInstances.slice(index),
     ];
   }, [harnessOpen, harnessTab, terminalInstances]);
+  const [sidebarOrder, setSidebarOrder] = useState<string[]>([]);
+  const sidebarTabs = useMemo(
+    () => orderItemsByKeys(workspaceTabs, sidebarOrder, tab => tab.id),
+    [workspaceTabs, sidebarOrder],
+  );
   useEffect(() => {
     setTerminalInstances(previous => {
       const seen: TerminalInstance[] = [];
@@ -396,7 +406,8 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
   }, [editingTabValue, workspaceTabs, cancelTabRename]);
   const reorderTabs = useCallback((targetId: string) => {
     if (!draggingTabId || draggingTabId === targetId) return;
-    const next = moveItemByKey(workspaceTabs, draggingTabId, targetId, tab => tab.id);
+    const next = moveItemByKey(sidebarTabs, draggingTabId, targetId, tab => tab.id);
+    setSidebarOrder(next.map(tab => tab.id));
     const harnessIndex = next.findIndex(tab => tab.id === HARNESS_TAB.id);
     if (harnessIndex !== -1) {
       const followingSessionIds = next.slice(harnessIndex + 1).map(tab => tab.id);
@@ -407,7 +418,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
       const ordered = orderItemsByKeys(current, sessionOrder, tab => tab.id);
       return ordered.every((tab, index) => tab === current[index]) ? current : ordered;
     });
-  }, [draggingTabId, workspaceTabs]);
+  }, [draggingTabId, sidebarTabs]);
   // Commit when the user mousedowns anywhere outside the rename input.
   useEffect(() => {
     if (editingTabId === null) return;
@@ -1141,12 +1152,40 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
   const [showTabSwitcher, setShowTabSwitcher] = useState(false);
   const [showSessionSearch, setShowSessionSearch] = useState(false);
   const nestedSessionNavigation = sessionNavigationExpanded !== undefined;
-  const sessionSidebarOpen = sessionNavigationExpanded ?? true;
   const [sessionSearch, setSessionSearch] = useState('');
   const sessionSearchToggle = useRef<HTMLButtonElement>(null);
   const sessionTabList = useRef<HTMLElement>(null);
   const sessionFilter = sessionSearch.trim().toLocaleLowerCase();
   const activeWorkspaceTab = activeMode === 'harness' ? HARNESS_TAB.id : activeMode === 'terminal' ? activeTerminalId : null;
+  const sidebarActivity = useRef({ workspaceTabs, allSessionLookup, draggingTabId });
+  useEffect(() => {
+    sidebarActivity.current = { workspaceTabs, allSessionLookup, draggingTabId };
+  }, [workspaceTabs, allSessionLookup, draggingTabId]);
+  const hasSummaryHistory = projectHistoryData?.view === 'summary';
+  useEffect(() => {
+    if (!sessionSidebarOpen || !projHydrated || !projectHistorySettled) return;
+    const sampleSidebarOrder = () => {
+      const { workspaceTabs, allSessionLookup, draggingTabId } = sidebarActivity.current;
+      if (draggingTabId) return;
+      const liveActivity = useStreamStore.getState().activityAt;
+      // Include records that workspace reconciliation may still add to the sidebar.
+      // Start from the saved order so equal or unknown timestamps stay stable.
+      const activity = new Map<string, number>();
+      for (const { id } of workspaceTabs) activity.set(id, -Infinity);
+      for (const session of allSessionLookup.values()) {
+        if (session.project_id !== projectId) continue;
+        activity.set(session.id, sessionActivityMs(session, liveActivity[session.id]) ?? -Infinity);
+      }
+      const next = [...activity]
+        .sort(([, a], [, b]) => a === b ? 0 : b - a)
+        .map(([id]) => id);
+      setSidebarOrder(current => next.length === current.length && next.every((id, index) => id === current[index])
+        ? current : next);
+    };
+    sampleSidebarOrder();
+    const timer = window.setInterval(sampleSidebarOrder, SESSION_ORDER_INTERVAL_MS);
+    return () => window.clearInterval(timer);
+  }, [projectId, sessionSidebarOpen, projHydrated, projectHistorySettled, hasSummaryHistory]);
   const nativeParents = sessionSidebarOpen && projectHistorySettled ? workspaceTabs.flatMap(({id}) => {
     const parent = allSessionLookup.get(id);
     return parent && agentNativeId(parent) && agentSupports(parent, 'nativeChildren') ? [parent] : [];
@@ -1185,7 +1224,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
     return parentId ?? allSessionLookup.get(id)?.parent_session_id;
   };
   const tabBranches = sessionTabTree([
-    ...workspaceTabs.map((tab, index) => ({ tab, index })),
+    ...sidebarTabs.map((tab, index) => ({ tab, index })),
     ...visibleNativeRows.map(([id, {child}]) => ({tab: {id, label: child.name, customLabel: undefined}, index: -1})),
   ], navigationParent);
   const showTreeMarkers = visibleNativeRows.length > 0 || workspaceTabs.some(tab => navigationParent(tab.id));

@@ -565,7 +565,7 @@ test('toggles nested session tabs after refresh and keeps children visible when 
   await expectAligned(child, peer);
 });
 
-test('parallel runtime updates preserve the sidebar preview, selection and row positions', async ({ page }) => {
+test('sidebar shows the latest activity first and batches parallel runtime updates each minute', async ({ page }) => {
   const status = await (await page.request.get('/api/auth/status')).json();
   const auth = await page.request.post(status.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
     data: { username: 'e2e-admin', password: 'test-password' },
@@ -595,36 +595,58 @@ test('parallel runtime updates preserve the sidebar preview, selection and row p
   await page.request.put(`/api/user-state/project%3A${project.id}`, { data: { value: {
     terminalInstances: tabs.map(({ id, label }) => ({ id, label, customLabel: label })), activeTerminalId: tabs[0].id,
   } } });
+  const baseTime = Date.parse('2026-10-01T10:00:00Z');
+  const runtime = (tab: typeof tabs[number], tick: number) => {
+    const at = new Date(baseTime + tick * 60_000).toISOString();
+    return { source: 'codex_rollout', session_id: tab.native, state: 'running',
+      observed_at: at, last_activity_at: at, reason: `实时事件 ${tick}` };
+  };
+  const latest = new Map(tabs.map((tab, index) => [tab.id, runtime(tab, [5, 4, 6, 3, 2, 1][index])]));
+  await page.route(/\/api\/sessions(?:\?|$)/, async route => {
+    const response = await route.fetch();
+    if (!response.ok()) return route.fulfill({ response });
+    const list = await response.json();
+    if (list.view === 'summary') return route.fulfill({ response });
+    await route.fulfill({ response, json: {
+      ...list, sessions: list.sessions.map((session: { id: string }) => latest.has(session.id)
+        ? { ...session, agent_runtime: latest.get(session.id) } : session),
+    } });
+  });
   let emit: ((tab: typeof tabs[number], tick: number) => void) | undefined;
   await page.routeWebSocket('**/api/stream', socket => {
     emit = (tab, tick) => {
-      const at = new Date(Date.now() + tick * 1000).toISOString();
+      const observation = runtime(tab, tick);
+      latest.set(tab.id, observation);
       socket.send(JSON.stringify({ type: 'session.runtime', session_id: tab.id, data: JSON.stringify({
-        runtime: { source: 'codex_rollout', session_id: tab.native, state: 'running',
-          observed_at: at, last_activity_at: at, reason: `实时事件 ${tick}` },
+        runtime: observation,
       }) }));
     };
   });
+  await page.clock.install();
   await page.goto('/');
   const nav = page.getByRole('navigation', { name: '会话标签' }).filter({ visible: true });
   const rows = nav.locator('[data-session-id]');
   const order = () => rows.evaluateAll(nodes => nodes.map(node => node.getAttribute('data-session-id')));
-  const preview = tabs.slice(0, 5).map(tab => tab.id);
+  const preview = [2, 0, 1, 3, 4].map(index => tabs[index].id);
   await expect.poll(order).toEqual(preview);
   await expect.poll(() => !!emit).toBeTruthy();
   const active = nav.getByRole('button', { name: tabs[0].label, exact: true });
   const box = await active.boundingBox();
-  for (const [turn, index] of [1, 5, 2, 1].entries()) {
-    emit!(tabs[index], turn + 1);
-    if (index < preview.length) {
-      await expect(nav.getByText(tabs[index].label, { exact: true })).toHaveAttribute('title', new RegExp(`实时事件 ${turn + 1}`));
+  for (const [index, tick] of [[1, 7], [5, 10], [2, 8], [1, 9]]) {
+    emit!(tabs[index], tick);
+    if (preview.includes(tabs[index].id)) {
+      await expect(nav.getByText(tabs[index].label, { exact: true })).toHaveAttribute('title', new RegExp(`实时事件 ${tick}`));
       expect(await order()).toEqual(preview);
     }
   }
   await expect(active).toHaveAttribute('aria-current', 'true');
   expect(await active.boundingBox()).toEqual(box);
+  await page.clock.fastForward(60_000);
+  const updatedPreview = [5, 1, 2, 0, 3].map(index => tabs[index].id);
+  await expect.poll(order).toEqual(updatedPreview);
+  await expect(active).toHaveAttribute('aria-current', 'true');
   await page.reload();
-  await expect.poll(order).toEqual(preview);
+  await expect.poll(order).toEqual(updatedPreview);
   await expect(active).toHaveAttribute('aria-current', 'true');
 });
 

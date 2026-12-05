@@ -1,4 +1,4 @@
-/** Keep each visible branch together and preserve sibling order from the workspace. */
+/** Keep each visible branch together and preserve the input order among siblings. */
 export function sessionTabTree<T extends {tab: {id: string}}>(
   tabs: readonly T[],
   parentOf: (id: string) => string | null | undefined,

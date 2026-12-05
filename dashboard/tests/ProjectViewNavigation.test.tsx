@@ -60,27 +60,31 @@ describe('project workspace navigation', () => {
       expect(screen.queryByRole('img', { name: '正在恢复会话' })).not.toBeInTheDocument();
     } finally { view.unmount(); client.clear(); }
   });
-  it('keeps sidebar rows and selection stable as parallel session activity alternates', async () => {
+  it.each(['codex', 'claude'] as const)('orders %s and terminal tabs by activity at one-minute intervals', async cliType => {
+    const agent = sessionAgent({ ...oldSession, cli_type: cliType });
     const sessions: Session[] = [
       { ...oldSession, id: 'unknown-a', task: 'Unknown A' },
-      { ...oldSession, id: 'terminal', task: 'Terminal', cli_type: 'claude', last_activity_at: '2026-10-01T09:00:00Z' },
+      { ...oldSession, id: 'terminal', task: 'Terminal', cli_type: 'claude', mode: 'terminal',
+        status: 'running', completed_at: null, last_activity_at: '2026-10-01T09:00:00Z' },
       { ...oldSession, id: 'unknown-b', task: 'Unknown B' },
       {
-        ...oldSession, id: 'native', task: 'Native session',
+        ...oldSession, id: 'native', task: 'Native session', cli_type: cliType, status: 'running', completed_at: null,
+        agent: { ...agent, capabilities: { ...agent.capabilities, runtime: true } },
         agent_runtime: {
-          source: 'codex_rollout', session_id: 'native-history', state: 'idle',
+          source: cliType === 'codex' ? 'codex_rollout' : 'claude', session_id: 'native-history', state: 'running',
           last_activity_at: '2026-10-01T10:00:00Z', observed_at: '2026-10-01T11:00:00Z', reason: 'fixture',
         },
       },
     ];
     const saved = {
-      terminalInstances: [sessions[3], sessions[1], sessions[0], sessions[2]]
+      terminalInstances: [sessions[0], sessions[1], sessions[3], sessions[2]]
         .map(session => ({ id: session.id, label: session.task, customLabel: session.task })),
       activeTerminalId: 'native',
     };
     vi.mocked(api.sessions.list).mockResolvedValue({ sessions });
     vi.mocked(api.userState.getAll).mockResolvedValue({ state: { 'project:p1': saved } });
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     const view = render(<QueryClientProvider client={client}>
       <ProjectView currentUserId="u1" projectId="p1" projectPath="/workspace/p1" projectName="P1" sessionNavigationExpanded />
     </QueryClientProvider>);
@@ -90,40 +94,49 @@ describe('project workspace navigation', () => {
         .map(button => button.querySelector('.truncate')?.textContent)).toEqual(labels);
     };
     try {
-      const savedOrder = ['Native session', 'Terminal', 'Unknown A', 'Unknown B'];
-      await waitFor(() => expectOrder(savedOrder));
+      const initialOrder = ['Native session', 'Terminal', 'Unknown A', 'Unknown B'];
+      await waitFor(() => expectOrder(initialOrder));
       const terminalLabel = screen.getByText('Terminal', { exact: true, selector: '.workspace-tab-button span.truncate' });
       const before = terminalLabel.getAttribute('title');
       act(() => useStreamStore.getState().setActivity('terminal', Date.parse('2026-10-01T12:00:00Z')));
       expect(terminalLabel.getAttribute('title')).not.toBe(before);
-      expectOrder(savedOrder);
+      expectOrder(initialOrder);
       const nativeLabel = screen.getByText('Native session', { exact: true, selector: '.workspace-tab-button span.truncate' });
       const previousNativeTitle = nativeLabel.getAttribute('title');
       const updated = sessions.map(session => session.agent_runtime ? {
-        ...session, agent_runtime: { ...session.agent_runtime, last_activity_at: '2026-10-01T13:00:00Z' },
+        ...session, agent_runtime: { ...session.agent_runtime, last_activity_at: '2026-10-01T13:00:00Z', observed_at: '2026-10-01T13:00:00Z' },
       } : session);
       vi.mocked(api.sessions.list).mockResolvedValue({ sessions: updated });
       await act(async () => { await client.invalidateQueries({ queryKey: ['project-sessions', 'p1'] }); });
       await waitFor(() => expect(nativeLabel.getAttribute('title')).not.toBe(previousNativeTitle));
-      expectOrder(savedOrder);
+      expectOrder(initialOrder);
       act(() => useStreamStore.getState().setActivity('terminal', Date.parse('2026-10-01T14:00:00Z')));
-      expectOrder(savedOrder);
+      act(() => vi.advanceTimersByTime(59_999));
+      expectOrder(initialOrder);
+      act(() => vi.advanceTimersByTime(1));
+      const nextOrder = ['Terminal', 'Native session', 'Unknown A', 'Unknown B'];
+      expectOrder(nextOrder);
       expect(screen.getByRole('button', { name: 'Native session', exact: true })).toHaveAttribute('aria-current', 'true');
 
       const terminalRow = terminalLabel.closest('.workspace-tab')!;
       const nativeRow = nativeLabel.closest('.workspace-tab')!;
       const dataTransfer = { setData: vi.fn(), dropEffect: '', effectAllowed: '' };
-      fireEvent.dragStart(terminalRow, { dataTransfer });
-      fireEvent.dragOver(nativeRow, { dataTransfer });
-      fireEvent.drop(nativeRow, { dataTransfer });
-      expectOrder(['Terminal', 'Native session', 'Unknown A', 'Unknown B']);
-      await waitFor(() => expect(api.userState.set).toHaveBeenCalledWith('project:p1', expect.objectContaining({
-        terminalInstances: ['terminal', 'native', 'unknown-a', 'unknown-b'].map(id => expect.objectContaining({ id })),
-      })));
+      fireEvent.dragStart(nativeRow, { dataTransfer });
+      fireEvent.dragOver(terminalRow, { dataTransfer });
+      fireEvent.drop(terminalRow, { dataTransfer });
+      expectOrder(initialOrder);
+      await act(async () => {
+        await vi.waitFor(() => expect(api.userState.set).toHaveBeenCalledWith('project:p1', expect.objectContaining({
+          terminalInstances: ['native', 'terminal', 'unknown-a', 'unknown-b'].map(id => expect.objectContaining({ id })),
+        })));
+      });
+      act(() => vi.advanceTimersByTime(60_000));
+      expectOrder(nextOrder);
     } finally {
       view.unmount();
       client.clear();
       useStreamStore.setState({ activityAt: {} });
+      vi.useRealTimers();
     }
   });
 
