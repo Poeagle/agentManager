@@ -140,7 +140,10 @@ describe('project workspace navigation', () => {
     }
   });
 
-  it('shows native children in the sidebar tree, updates their state and presents read-only replies', async () => {
+  it.each([
+    ['completed', '已完成'],
+    ['failed', '失败'],
+  ] as const)('hides %s native children while keeping their running descendants and opened replies', async (status, statusLabel) => {
     const parent = {...oldSession, id: 'parent', task: '开发', status: 'running' as const};
     const descriptor = sessionAgent(parent);
     const root = {...parent, agent: {...descriptor, capabilities: {...descriptor.capabilities, nativeChildren: true}}};
@@ -166,7 +169,7 @@ describe('project workspace navigation', () => {
       const ada = await within(navigation).findByRole('button', {name: 'Ada', exact: true});
       expect(ada).toHaveAccessibleDescription('运行中');
       expect(within(navigation).queryByRole('button', {name: 'Finished', exact: true})).not.toBeInTheDocument();
-      expect(within(navigation).getByRole('button', {name: 'Failed', exact: true})).toHaveAccessibleDescription('失败');
+      expect(within(navigation).queryByRole('button', {name: 'Failed', exact: true})).not.toBeInTheDocument();
       expect(ada.closest('.workspace-tab')).toHaveAttribute('data-parent-session-id', 'parent');
       expect(within(navigation).getByRole('button', {name: 'Rice', exact: true}).closest('.workspace-tab'))
         .toHaveAttribute('data-parent-session-id', 'native-child:parent:native-worker');
@@ -179,12 +182,12 @@ describe('project workspace navigation', () => {
       const details = within(screen.getByRole('dialog', {name: 'Ada'}));
       expect(await details.findByText('已核对 SQL 统计。')).toBeVisible();
       expect(api.sessions.nativeChildReplies).toHaveBeenCalledWith(root.id, child.id, expect.any(AbortSignal));
-      vi.mocked(api.sessions.nativeChildren).mockResolvedValue({children: [{...child, status: 'completed'}, nested, finished, failed]});
+      vi.mocked(api.sessions.nativeChildren).mockResolvedValue({children: [{...child, status}, nested, finished, failed]});
       await act(async () => { await client.invalidateQueries({queryKey: ['native-agent-children', root.id]}); });
       await waitFor(() => expect(within(navigation).queryByRole('button', {name: 'Ada', exact: true})).not.toBeInTheDocument());
       expect(within(navigation).getByRole('button', {name: 'Rice', exact: true}).closest('.workspace-tab'))
         .toHaveAttribute('data-parent-session-id', 'parent');
-      expect(details.getByText(/已完成/)).toBeVisible();
+      expect(details.getByText(new RegExp(statusLabel))).toBeVisible();
       expect(api.sessions.create).not.toHaveBeenCalled();
       view.unmount();
       client.clear();

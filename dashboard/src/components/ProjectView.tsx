@@ -71,6 +71,10 @@ interface ProjectViewProps {
 const NATIVE_CHILD_STATUS = {
   running: '运行中', completed: '已完成', failed: '失败', interrupted: '已中断', idle: '空闲', unknown: '状态未知',
 } satisfies Record<NativeAgentChild['status'], string>;
+function isVisibleNativeChild(child: NativeAgentChild) {
+  return child.status !== 'completed' && child.status !== 'failed';
+}
+
 const SESSION_PREVIEW_LIMIT = 5;
 const SESSION_ORDER_INTERVAL_MS = 60_000;
 /** A restored tab can load independently of expensive list/history enrichment. */
@@ -1213,12 +1217,12 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
     queryFn: ({signal}) => api.sessions.nativeChildReplies(selectedChild!.root.id, selectedChild!.child.id, signal),
     enabled: !!selectedChild, retry: false,
   });
-  const visibleNativeRows = [...nativeRows].filter(([, {child}]) => child.status !== 'completed');
+  const visibleNativeRows = [...nativeRows].filter(([, {child}]) => isVisibleNativeChild(child));
   const navigationParent = (id: string) => {
     let parentId = nativeRows.get(id)?.parentId;
     while (parentId) {
       const parent = nativeRows.get(parentId);
-      if (parent?.child.status !== 'completed') break;
+      if (!parent || isVisibleNativeChild(parent.child)) break;
       parentId = parent.parentId;
     }
     return parentId ?? allSessionLookup.get(id)?.parent_session_id;
