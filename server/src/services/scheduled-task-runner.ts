@@ -110,8 +110,27 @@ async function needsScheduledFollowUp(session: sessionManager.Session): Promise<
 
 interface ConditionDecision { allowed: boolean; reason?: string; pausedUntil?: string }
 
-async function conditionContext(task: ScheduledTaskRow, now: number): Promise<ConditionContext> {
-  const start = parseTaskConditions(task.start_conditions);
+async function scheduledTargetIdle(session: sessionManager.Session): Promise<boolean | null> {
+  if (!sessionManager.isSessionActive(session.id)) return true;
+  const tracker = getTracker(session.id);
+  if (tracker?.hasPendingExecute) return false;
+  if (tracker && sessionAgentHost(session) === 'terminal') {
+    const { processState, promptType, isPermission } = tracker.state;
+    return processState === 'idle' || (processState === 'waiting_for_input' && promptType === 'text' && !isPermission);
+  }
+
+  const runtime = await readAgentRuntime(session, true).catch(() => null);
+  if (!runtime || runtime.state === 'unknown') return null;
+  if (runtime.state === 'running' || runtime.state === 'waiting_for_input') return false;
+  try {
+    return !await agentForSession(session).input.hasQueuedFollowUp?.(sessionAgentContext(session));
+  } catch {
+    return null;
+  }
+}
+
+async function conditionContext(task: ScheduledTaskRow, now: number, stopOnly: boolean): Promise<ConditionContext> {
+  const start = stopOnly ? null : parseTaskConditions(task.start_conditions);
   const stop = parseTaskConditions(task.daily_stop_conditions);
   const conditions = [...flattenTaskConditions(start), ...flattenTaskConditions(stop)];
   let quotaRemaining: number | null = null;
@@ -126,10 +145,7 @@ async function conditionContext(task: ScheduledTaskRow, now: number): Promise<Co
     const session = sessionManager.getSession(task.target_session_id);
     if (session?.created_by_user_id === task.user_id && session.project_id === task.project_id
       && (task.project_id !== null || canScheduleChannelSession(session.id, task.user_id))) {
-      const tracker = getTracker(session.id);
-      const state = tracker?.state;
-      targetIdle = !sessionManager.isSessionActive(session.id) ? true
-        : state ? (state.processState === 'idle' || (state.processState === 'waiting_for_input' && state.promptType === 'text' && !state.isPermission)) && !tracker!.hasPendingExecute : null;
+      targetIdle = await scheduledTargetIdle(session);
     }
   }
   let successesToday = 0;
@@ -153,8 +169,8 @@ async function conditionDecision(task: ScheduledTaskRow, now = Date.now(), stopO
   if (task.daily_paused_until && Date.parse(task.daily_paused_until) > now) return {
     allowed: false, reason: task.daily_pause_reason || '当天停止条件已满足', pausedUntil: task.daily_paused_until,
   };
-  const context = await conditionContext(task, now);
-  context.now = Math.max(now, Date.now()); // Account for a quota read crossing a clock condition.
+  const context = await conditionContext(task, now, stopOnly);
+  context.now = Math.max(now, Date.now()); // A runtime or quota read may cross a clock condition.
   const stop = evaluateTaskConditions(parseTaskConditions(task.daily_stop_conditions), context, false);
   if (stop === true) return { allowed: false, reason: '当天停止条件已满足，次日重新判断开始条件', pausedUntil: nextConditionDay(task.timezone, context.now) };
   if (stop === null) return { allowed: false, reason: '无法确认每天停止条件，本次不发送' };

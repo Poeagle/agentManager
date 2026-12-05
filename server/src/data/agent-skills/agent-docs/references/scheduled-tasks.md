@@ -24,6 +24,8 @@ The service checks target ownership and send access at creation and execution. C
 
 Available settings include schedule windows, start and stop conditions, and new-tab Agent and model choices. For weekly schedules, use e.g. `1,3@09:00` (Sunday is 0). Condition groups support four levels, up to 20 entries per group and up to 50 entries per condition tree. Quota, success-count and failure-count conditions belong in `daily_stop_conditions`. Quota thresholds are integer percentages from 1 through 100.
 
+For an existing target, `{ "operator": "and", "conditions": [{ "type": "target_idle", "value": true }] }` dispatches when the target is idle. Managed tabs use the Agent runtime. A busy turn, blocking interaction or known pending input keeps the guard closed. If state is unknown, the task skips or waits according to `condition_unmet_policy`. Use `read` for `waiting_reason` and `runs` for skip reasons.
+
 Use `update` with `task_id` and changed fields under `task`. Set `enabled:false` to pause or `enabled:true` to resume. Use `run` with `task_id` to run once under the task’s existing conditions. A `success` receipt means sent and `queued` means accepted for a later turn. Both count toward `successful_runs`, `max_successful_runs` and `successes_today`. Check the target conversation for the Agent’s execution result. For uncertain dispatch, use `operation` with the original `request_id`, then inspect `runs`. Keep the same ID and arguments when retrying the same write.
 
 The Python client uses the same tab credential when MCP is unavailable.

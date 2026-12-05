@@ -163,6 +163,50 @@ describe('scheduled task API', () => {
     await vi.waitFor(() => expect(getDb().prepare('SELECT last_status FROM scheduled_tasks WHERE id = ?').get(id)).toEqual({ last_status: 'success' }));
     expect(getDb().prepare('SELECT kind,label FROM conversation_input_sources WHERE session_id=?').get('busy-tab')).toEqual({kind:'scheduled',label:'Busy target'});
   });
+
+  it.each(['codex', 'claude'])('uses the %s managed runtime for the target idle condition without a terminal tracker', async (agentId) => {
+    const nativeId = '019ff001-1111-7111-8111-111111111111';
+    const session = { id: 'managed-tab', project_id: 'project-1', created_by_user_id: ownerId,
+      status: 'running', mode: 'session', cli_type: agentId, agent_session_host: 'managed', native_session_id: nativeId };
+    getDb().prepare(`INSERT INTO sessions (id,project_id,task,status,mode,cli_type,agent_session_host,native_session_id,created_by_user_id)
+      VALUES (?,?,'Work','running','session',?,'managed',?,?)`).run(session.id, session.project_id, agentId, nativeId, ownerId);
+    manager.getSession.mockReturnValue(session);
+    tracker.getTracker.mockReturnValue(undefined);
+    const adapter = getAgent(agentId);
+    const runtime = vi.spyOn(adapter.runtime, 'read');
+    const queue = vi.spyOn(adapter.input, 'hasQueuedFollowUp').mockResolvedValue(false);
+    const submit = vi.spyOn(adapter.input, 'submit').mockResolvedValue('submitted');
+    const setRuntime = (state: Awaited<ReturnType<typeof adapter.runtime.read>>['state']) => runtime.mockResolvedValue({
+      source: 'fixture', session_id: nativeId, state, observed_at: new Date().toISOString(), last_activity_at: null, reason: state,
+    });
+    const created = await app.inject({ method: 'POST', url: '/api/scheduled-tasks', headers: { cookie }, payload: {
+      project_id: session.project_id, name: 'Managed idle', prompt: 'inspect', schedule_kind: 'interval', schedule_value: '30', timezone: 'UTC',
+      target_type: 'existing', target_session_id: session.id, start_conditions: { operator: 'and', conditions: [{ type: 'target_idle', value: true }] },
+    } });
+    expect(created.statusCode).toBe(200);
+    const id = created.json().task.id;
+    const run = () => app.inject({ method: 'POST', url: `/api/scheduled-tasks/${id}/run`, headers: { cookie } });
+
+    setRuntime('idle');
+    queue.mockResolvedValue(true);
+    expect((await run()).json().run.status).toBe('skipped');
+    queue.mockResolvedValue(false);
+    for (const state of ['unknown', 'running', 'waiting_for_input'] as const) {
+      setRuntime(state);
+      expect((await run()).json().run.status).toBe('skipped');
+    }
+    expect(submit).not.toHaveBeenCalled();
+
+    setRuntime('idle');
+    const now = Date.now();
+    getDb().prepare('UPDATE scheduled_tasks SET next_run_at=? WHERE id=?').run(new Date(now).toISOString(), id);
+    await tickScheduledTasks(now);
+    await vi.waitFor(() => expect(getDb().prepare('SELECT last_status,waiting_reason,successful_runs FROM scheduled_tasks WHERE id=?').get(id))
+      .toEqual({last_status:'success',waiting_reason:null,successful_runs:1}));
+    expect(submit).toHaveBeenCalledTimes(1);
+    expect(submit.mock.calls[0].slice(0,2)).toEqual([expect.objectContaining({nativeId}), 'inspect']);
+    expect(manager.writeToSession).not.toHaveBeenCalled();
+  });
   it('does not send or leave source metadata when a managed target cannot accept an identified input',async()=>{
     getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id) VALUES ('unbound','project-1','Work','running','session','claude',?)").run(ownerId);
     manager.getSession.mockReturnValue({id:'unbound',project_id:'project-1',created_by_user_id:ownerId,status:'running',mode:'session',cli_type:'claude'});
