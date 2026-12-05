@@ -98,10 +98,20 @@ comparing timings. Tests for Codex runtime status should model both the session
 history and the verifiable process returned by the adapter. A session with no
 confirmed process may remain `unknown`.
 
-On Linux, investigate `EMFILE` from file watching using both the process file
-limit (`ulimit -n`) and the per-user `fs.inotify.max_user_instances` limit. If the
-host's user quota is exhausted, rerun with a permitted isolated test account or
-on a clean runner and keep existing Agent processes intact.
+The E2E Vite server disables file watching and hot updates. Finish editing the
+worktree before running browser tests so the served modules come from one
+source revision. The regular development server still watches files. If Vite
+reports `EMFILE` on Linux, check both the process file limit (`ulimit -n`) and
+the per-user `fs.inotify.max_user_instances` limit. If an isolated run needs to
+exercise hot reload and its Vite process cannot allocate native file watchers,
+confirm the failed run released its processes and ports, then set polling for
+only the replacement Vite process. For example, with an isolated API on 43110:
+
+```bash
+CHOKIDAR_USEPOLLING=true VITE_PORT=43111 VITE_API_TARGET=http://127.0.0.1:43110 npm --prefix dashboard run dev
+```
+
+Stop that process and verify the port was released after the run.
 
 ## WeCom outbound image coverage
 

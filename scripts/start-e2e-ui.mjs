@@ -17,7 +17,7 @@ async function startUi() {
   process.once('SIGINT', stop);
   process.once('disconnect', stop);
   const { createServer } = await import('../dashboard/node_modules/vite/dist/node/index.js');
-  server = await createServer({ server: { host: '127.0.0.1', strictPort: true } });
+  server = await createServer({ mode: 'e2e', server: { host: '127.0.0.1', strictPort: true } });
   await server.listen();
   server.printUrls();
 }

@@ -322,6 +322,50 @@ it('enforces profile, project, shared-context and write permissions when reviewi
   expect((await app.inject({ url: base + '/feedback/' + own.id, headers: revokedCredential })).statusCode).toBe(401);
 });
 
+it('removes a projectless Channels feedback record only for its owner and current revision', async () => {
+  for (const [id, actor] of [['manager-feedback', owner], ['other-manager-feedback', other]]) {
+    tab(id, actor, null, 'codex');
+    const received = receiveMessage({ userId: actor, channelId: null, chatId: 'manager:' + id,
+      messageId: 'fixture-feedback', externalUserId: actor, content: '核对反馈删除' });
+    getDb().prepare('UPDATE platform_ai_conversations SET session_id=? WHERE id=?').run(id, received.conversation_id);
+  }
+  const address = await app.listen({ host: '127.0.0.1', port: 0 });
+  const clients = mcpClients(address);
+  try {
+    const ownerClient = await clients.connect('manager-feedback');
+    const otherClient = await clients.connect('other-manager-feedback');
+    const feedback = (client: McpClient, action: string, args: object) =>
+      client.callTool({ name: 'feedback', arguments: { action, ...args } });
+    const input = { request_id: 'manager-feedback-audit', entry: feedbackEntry };
+    const created = await feedback(ownerClient, 'record', input);
+    const { id, revision, filename } = (created.structuredContent as {
+      record: { id: string; revision: string; filename: string };
+    }).record;
+    expect(created.structuredContent).toMatchObject({ record: { project_id: null, user_id: owner, tab_id: 'manager-feedback' } });
+    const updated = await feedback(ownerClient, 'record', {
+      ...input, base_revision: revision, entry: { ...feedbackEntry, verification: 'Latest manager evidence' },
+    });
+    const current = (updated.structuredContent as { record: { revision: string } }).record.revision;
+    expect(current).not.toEqual(revision);
+    const scope = { scope: 'mine', project_id: 'none', tab_id: 'manager-feedback' };
+    const folder = join(dirname(config.dbPath), 'agent-feedback');
+    expect(await feedback(otherClient, 'delete', { record_id: id, base_revision: current }))
+      .toMatchObject({ isError: true, structuredContent: { status_code: 404 } });
+    expect(await feedback(ownerClient, 'delete', { record_id: id, base_revision: revision }))
+      .toMatchObject({ isError: true, structuredContent: { status_code: 409 } });
+    expect(await feedback(ownerClient, 'list', scope)).toMatchObject({ structuredContent: { records: [{ id, revision: current }] } });
+    expect(await readFile(join(folder, filename), 'utf8')).toContain('Latest manager evidence');
+
+    expect((await feedback(ownerClient, 'delete', { record_id: id, base_revision: current })).structuredContent)
+      .toEqual({ deleted: true, record_id: id });
+    expect(await feedback(ownerClient, 'list', scope)).toMatchObject({ structuredContent: { records: [] } });
+    expect(await feedback(ownerClient, 'read', { scope: 'mine', record_id: id }))
+      .toMatchObject({ isError: true, structuredContent: { status_code: 404 } });
+    expect(await readdir(folder)).toEqual([]);
+    expect(getDb().prepare('SELECT id FROM agent_feedback WHERE id=?').get(id)).toBeUndefined();
+  } finally { await clients.close(); }
+});
+
 it('uses the bound platform sender for feedback with or without a tab and protects shared chat reviews', async () => {
   getDb().prepare("INSERT INTO platform_ai_channels(id,name,kind,enabled) VALUES('feedback-channel','Fixture','webhook',1)").run();
   getDb().prepare("INSERT INTO platform_ai_bindings(id,channel_id,external_user_id,user_id) VALUES('feedback-binding','feedback-channel','fixture',?)").run(owner);
@@ -544,13 +588,17 @@ it('manages several schedules on the current Channels session through the manage
   const create = { action: 'create', request_id: 'manager-schedule-one', task };
   const first = await tabCall(create);
   const second = await channelCall({ ...create, request_id: 'manager-schedule-two', task: { ...task, name: 'Second review' } });
-  const ids = [first, second].map(receipt => {
+  const explicit = await tabCall({ ...create, request_id: 'manager-schedule-explicit',
+    task: { ...task, name: 'Explicit review', target_type: 'existing', target_session_id: 'channel-scheduler' } });
+  const ids = [first, second, explicit].map(receipt => {
     expect(receipt).toMatchObject({ state: 'settled', result: {
-      status: 'saved', task: { project_id: null, target_session_id: 'channel-scheduler' },
+      status: 'saved', task: { project_id: null, target_session_id: 'channel-scheduler', schedule_value: '09:00', timezone: 'Asia/Taipei' },
     } });
     return receipt.result.task.id;
   });
-  expect(new Set(ids).size).toBe(2);
+  expect(new Set(ids).size).toBe(3);
+  expect((await app.inject({ url: base + '/scheduled-tasks/' + ids[2], headers })).json().task)
+    .toMatchObject({ project_id: null, target_session_id: 'channel-scheduler', enabled: 1 });
   expect(await tabCall(create)).toEqual(first);
   expect((await app.inject({ url: base + '/scheduled-tasks', headers })).json().tasks.map((item: { id: string }) => item.id))
     .toEqual(expect.arrayContaining(ids));

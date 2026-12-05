@@ -5,16 +5,16 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { expect, it } from 'vitest';
 
-async function resolveConfig(port: string, command: 'serve' | 'build' = 'serve', cacheDir?: string) {
+async function resolveConfig(port: string, command: 'serve' | 'build' = 'serve', cacheDir?: string, mode = 'development') {
   const env = { ...process.env, VITE_PORT: port };
   delete env.VITE_CACHE_DIR;
   if (cacheDir !== undefined) env.VITE_CACHE_DIR = cacheDir;
   // Load Vite in Node, not jsdom: esbuild's typed arrays must share a realm.
   return JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', `
     import { loadConfigFromFile } from 'vite';
-    const { config } = await loadConfigFromFile({ command: '${command}', mode: 'development' });
+    const { config } = await loadConfigFromFile({ command: '${command}', mode: '${mode}' });
     process.stdout.write(JSON.stringify({
-      cacheDir: config.cacheDir, server: { port: config.server.port },
+      cacheDir: config.cacheDir, server: { port: config.server.port, watch: config.server.watch, hmr: config.server.hmr },
       resolve: config.resolve, optimizeDeps: config.optimizeDeps,
     }));
   `], { cwd: process.cwd(), env, encoding: 'utf8' }));
@@ -27,6 +27,14 @@ it('isolates dependency caches between live development, browser tests and build
   expect(new Set([live.cacheDir, browserTests.cacheDir, build.cacheDir]).size).toBe(3);
   expect(live.server?.port).toBe(42011);
   expect(browserTests.server?.port).toBe(43111);
+});
+
+it('serves browser fixtures without source watches or hot updates', async () => {
+  const fixture = await resolveConfig('43111', 'serve', undefined, 'e2e');
+  expect(fixture.server).toMatchObject({ watch: null, hmr: false });
+  const live = await resolveConfig('42011');
+  expect(live.server.watch).not.toBeNull();
+  expect(live.server.hmr).not.toBe(false);
 });
 
 it('honors an explicit cache directory for a dedicated UI process', async () => {

@@ -3,7 +3,7 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 
-export default defineConfig(({ command }) => {
+export default defineConfig(({ command, mode }) => {
   const port = Number(process.env.VITE_PORT) || 42011;
   return {
     plugins: [react(), tailwindcss(), {
@@ -12,7 +12,7 @@ export default defineConfig(({ command }) => {
       configureServer({ config, watcher }) {
         // Dashboard imports these files from outside the Vite root. Watch their
         // directory so replacing a file during a Git checkout keeps HMR working.
-        watcher.add(resolve(config.root, '../server/src/shared'));
+        if (mode !== 'e2e') watcher.add(resolve(config.root, '../server/src/shared'));
       },
     }],
     // Dev and Playwright servers run concurrently from the same source tree.
@@ -50,6 +50,8 @@ export default defineConfig(({ command }) => {
       },
     },
     server: {
+      // Browser fixtures exercise a fixed source tree and do not need HMR.
+      ...(mode === 'e2e' ? { watch: null, hmr: false } : {}),
       // dev server 端口;agentmanager-dev 用 VITE_PORT 覆盖。仅影响 dev——vite build 不读 server.*
       port,
       // 监听所有网卡，让局域网内的其他设备也能打开并登录 dev dashboard。
