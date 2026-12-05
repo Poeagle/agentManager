@@ -9,6 +9,9 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {initAccountUsage,collectAccountUsage,cachedAccountUsage,cachedGroupUsage,backfillUsageHours,stopUsageScans,refreshUsageRules,USAGE_RULE_VERSION} from '../src/services/agents/codex/account-usage.js';
 import {startAccountUsage,stopAccountUsage} from '../src/services/agents/codex/usage-collector.js';
+import {cachedAccountStatus} from '../src/services/agents/codex/account-status.js';
+import * as environments from '../src/services/agents/codex/environments.js';
+import {currentCodexEngine} from '../src/services/agents/codex/engine-context.js';
 vi.mock('../src/services/agents/codex/usage-collection-jobs.js', async () => {
  const usage = await import('../src/services/agents/codex/account-usage.js');
  const csv = await import('../src/services/agents/codex/usage-csv-export.js');
@@ -324,6 +327,39 @@ it('schedules one pass every five minutes without batch loops',async()=>{
  await vi.advanceTimersByTimeAsync(299999);expect(localCommandInput).toHaveBeenCalledTimes(1);
  await vi.advanceTimersByTimeAsync(1);expect(localCommandInput).toHaveBeenCalledTimes(2);expect(JSON.parse(vi.mocked(localCommandInput).mock.calls[1][1]).mode).toBe('daily');expect(quotaRequest.mock.calls.filter(([method])=>method==='account/rateLimits/read')).toHaveLength(2);
  const {readUsageCsv}=await import('../src/services/agents/codex/usage-csv.js');expect(readUsageCsv('native')?.quota).toHaveLength(2);
+});
+it('refreshes every enabled account while an earlier account is still scanning usage', async () => {
+ vi.useFakeTimers();
+ const account = 'account:second';
+ getDb().prepare("INSERT INTO agent_environments(id,agent_id,name,kind,enabled,config,allowed_user_ids) VALUES(?,'codex','Second','account',1,?,'[]')")
+  .run(account, JSON.stringify({username:'second',port:22,codexCommand:'codex',codexHome:fixture.dir,identityFile:''}));
+ vi.spyOn(environments, 'engineForEnvironment').mockImplementation(async environmentId => ({environmentId,socket:'/fixture/codex.sock'}));
+ let usedPercent = 30;
+ const quotaReads = vi.fn();
+ vi.spyOn(stream, 'withCodexConnection').mockImplementation(async callback => callback(async method => {
+  const id = currentCodexEngine().environmentId;
+  if (method === 'account/read') return {account:{type:'chatgpt',email:`${id}@example.invalid`}};
+  if (method === 'config/read') return {config:{}};
+  quotaReads(id);
+  return {rateLimits:{secondary:{usedPercent,windowDurationMins:10080,resetsAt:Date.now()/1000+604800}}};
+ }));
+ vi.mocked(localCommandInput).mockImplementationOnce(async (_script, _input, options) => new Promise((_resolve, reject) => {
+  options?.signal?.addEventListener('abort', () => reject(Error('aborted')), {once:true});
+ }));
+
+ startAccountUsage();
+ await vi.advanceTimersByTimeAsync(1_000);
+ expect(cachedAccountStatus(account).quota).toMatchObject({remainingPercent:70});
+ const firstCheck = cachedAccountStatus(account).checked_at;
+ usedPercent = 34;
+ await vi.advanceTimersByTimeAsync(300_000);
+ expect(cachedAccountStatus(account)).toMatchObject({stale:false,quota:{remainingPercent:66}});
+ expect(cachedAccountStatus(account).checked_at).not.toBe(firstCheck);
+ expect(quotaReads.mock.calls).toEqual([['native'],[account],['native'],[account]]);
+ expect(localCommandInput).toHaveBeenCalledTimes(1);
+ await stopAccountUsage();
+ await vi.advanceTimersByTimeAsync(300_000);
+ expect(quotaReads).toHaveBeenCalledTimes(4);
 });
 it('aborts the active file scan during shutdown and preserves the cache',async()=>{
  let signal:AbortSignal|undefined;
