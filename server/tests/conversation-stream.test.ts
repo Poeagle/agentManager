@@ -47,10 +47,11 @@ describe('native Codex conversation streaming',()=>{
       AGENT_MANAGER_MCP_URL:'http://127.0.0.1:1/api/agent-docs/mcp',
     }, 'Discover agent-docs');
     const started=requestParams.find(entry=>entry.method==='thread/start')!.params;
-    expect(started).toMatchObject({developerInstructions:'Discover agent-docs',config:{
+    expect(started).toMatchObject({config:{
       model_reasoning_effort:'high',shell_environment_policy:{set:{AGENT_MANAGER_COLLABORATION_SESSION:'private-fixture'}},
       'mcp_servers.agent_manager': {url:'http://127.0.0.1:1/api/agent-docs/mcp',http_headers:{Authorization:'Bearer private-fixture'}},
     }});
+    expect(requestParams.find(entry=>entry.method==='thread/inject_items')?.params.items[0].content[0].text).toBe('Discover agent-docs');
     expect(JSON.stringify(submissions)).not.toContain('private-fixture');
     await createStreamingCodexThread('/project','unbound',{model:'chosen'});
     const unbound=requestParams.filter(entry=>entry.method==='thread/start').at(-1)!.params;
@@ -393,7 +394,7 @@ describe('native Codex conversation streaming',()=>{
   it('injects the current Skill directory before input on fresh and existing threads', async () => {
     const initial = '<octoally_platform_skills>\n## Available platform skills\n- first-skill\n</octoally_platform_skills>';
     const updated = initial.replace('first-skill', 'ppt-generator');
-    const id = await createStreamingCodexThread('/project','first task',undefined,undefined,undefined,undefined,initial);
+    const id = await createStreamingCodexThread('/project','first task',undefined,undefined,undefined,initial);
     await submitStreamingCodexInput(id, 'what skills can I use?', undefined, [], undefined, false, false, updated);
     await submitStreamingCodexInput(id, 'read a skill', undefined, [], undefined, false, false, updated);
     const context = requestParams.filter(frame => frame.method === 'thread/inject_items');
@@ -460,12 +461,13 @@ describe('native Codex conversation streaming',()=>{
     expect(next.indexOf(context!)).toBeLessThan(next.findIndex(frame => frame.method === 'turn/start'));
     expect(submissions).toHaveLength(1);
   });
-  it('injects the platform catalog once without resubmitting the user task', async () => {
-    const guide = 'Use these platform tools in this tab.';
-    const catalog = 'Discover agent-docs only when needed.';
-    const thread = await createStreamingCodexThread('/project', 'actual user task', undefined, undefined, undefined, guide, catalog);
-    expect(requestParams.find(frame => frame.method === 'thread/start')?.params.developerInstructions).toBe(guide);
+  it('loads the platform guidance only once before the first user turn and skips unchanged recovery', async () => {
+    const catalog = 'Discover agent-docs only when needed.\n\nUse these platform tools in this tab.';
+    const thread = await createStreamingCodexThread('/project', 'actual user task', undefined, undefined, undefined, catalog);
+    expect(requestParams.find(frame => frame.method === 'thread/start')?.params).not.toHaveProperty('developerInstructions');
+    expect(requestParams.filter(frame => frame.method === 'thread/inject_items')).toHaveLength(1);
     expect(requestParams.find(frame => frame.method === 'thread/inject_items')?.params.items[0].content[0].text).toBe(catalog);
+    expect(requests.indexOf('thread/inject_items')).toBeLessThan(requests.indexOf('turn/start'));
     expect(submissions).toHaveLength(1);
     expect(JSON.stringify(submissions)).not.toContain(catalog);
     const before = requestParams.length;

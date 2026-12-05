@@ -104,8 +104,10 @@ describe('fresh conversation in the same tab',()=>{
    expect(readTabUsageIntervals(sessionAgentContext(current),{})?.rows).toMatchObject([
     {kind:'final',usage:{requests:1,tokens:{total_tokens:110}}},
    ]);
-   expect((await sessionPlatformTools(current)).platformToolInstructions).toContain(identity);
-   expect((await sessionPlatformTools(current)).platformToolInstructions).toContain(CONVERSATION_HISTORY_HINT);
+   const instructions = (await sessionPlatformTools(current)).platformSkillInstructions;
+   expect(instructions).toContain(identity);
+   expect(instructions).toContain(CONVERSATION_HISTORY_HINT);
+   expect(instructions).toContain('8–12 个这个领域专家会用的专业词');
    expect((await listTabConversationMemory('new-test',{limit:10})).messages.map(message=>message.text)).toEqual(['归档问题','归档答复']);
    if (replaces) {
     const launchInstructions = vi.mocked(prepareFreshCodexConversation).mock.calls[0][5];

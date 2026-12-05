@@ -223,8 +223,8 @@ it('records, retries and revises a flat Markdown file, then supports an explicit
 
     // Previously recorded content does not appear in launch context or the published knowledge search.
     const context = await sessionPlatformTools(manager.getSession('dev-two')!);
-    expect(context.platformToolInstructions).toContain('feedback.record');
-    expect(context.platformToolInstructions).not.toContain(feedbackEntry.observed);
+    expect(context.platformSkillInstructions).toContain('feedback.record');
+    expect(context.platformSkillInstructions).not.toContain(feedbackEntry.observed);
     expect((await app.inject({ url: base + '/knowledge', headers: header('dev-two') })).json().items).toEqual([]);
 
     const second = await call('record', { ...input, request_id: 'independent-issue' });
@@ -1081,13 +1081,10 @@ it('writes project and platform knowledge immediately and exposes the source tab
   expect((await write('project', memory)).json().item).toMatchObject({ revision: 1, startup: true });
   for (const id of ['dev-one', 'dev-two']) {
     const details = await sessionPlatformTools(manager.getSession(id)!);
-    expect(details.platformToolInstructions).toContain(JSON.stringify({ platform: [], project: [memory.title] }));
-    expect(details.platformToolInstructions).not.toContain(memory.content);
-    expect(details.platformToolInstructions).not.toContain(item.content);
-    if (id === 'dev-two') {
-      expect(details.platformSkillInstructions).toContain(JSON.stringify({ platform: [], project: [memory.title] }));
-      expect(details.platformSkillInstructions).not.toContain(memory.content);
-    }
+    const instructions = details.platformSkillInstructions ?? details.platformToolInstructions;
+    expect(instructions).toContain(JSON.stringify({ platform: [], project: [memory.title] }));
+    expect(instructions).not.toContain(memory.content);
+    expect(instructions).not.toContain(item.content);
   }
   const claude = manager.getSession('dev-one')!;
   saveManagedKnowledgeContext(sessionAgentContext(claude, await sessionPlatformTools(claude)), native);
@@ -1591,26 +1588,24 @@ it.each([
   expect(context[instructions]).toContain('仅在用户明确要求整理时');
   expect(capabilities.json().operations).toEqual(expect.arrayContaining(['record-feedback', 'list-feedback', 'read-feedback']));
   expect(context[instructions]).not.toContain(context.platformToolEnvironment!.AGENT_MANAGER_COLLABORATION_SESSION);
-  for (const prompt of [context.platformToolInstructions, context[instructions]]) {
-    expect(prompt).toContain('call the matching MCP tool directly using its action schema');
-    expect(prompt).toContain('Use agent-docs only when the needed MCP tool or action is unavailable');
-    expect(prompt).not.toContain('Consult agent-docs for the operation');
-    const memoryNotice = prompt?.match(/<octoally_knowledge>\nLatest published shared memory titles[\s\S]*?<\/octoally_knowledge>/)?.[0];
-    expect(memoryNotice).toMatch(/Lead with the conclusion.*revise the existing text in place.*redundant or outdated text/);
-    expect(memoryNotice).toContain('Skill 按适用场景、前置条件、操作、验收组织');
-    expect(memoryNotice).toContain('确认无可安全合并的条目时');
-    expect(memoryNotice).toContain('读到一条或几条成熟记忆就可主动判断是否整理成 Skill');
-    expect(memoryNotice).toContain('任务重要，有明确且能复验的标准操作步骤，整理后能比记忆带来更大的实际收益');
-    expect(memoryNotice).toContain('新 Skill 覆盖原记忆的全部用途且原读者仍能访问时，才归档对应记忆');
-  }
+  expect(context[instructions === 'platformSkillInstructions' ? 'platformToolInstructions' : 'platformSkillInstructions']).toBeUndefined();
+  const prompt = context[instructions]!;
+  expect(prompt).toContain('call the matching MCP tool directly using its action schema');
+  expect(prompt).toContain('Use agent-docs only when the needed MCP tool or action is unavailable');
+  const identityBlock = prompt.match(/<octoally_tab_identity>[\s\S]*?<\/octoally_tab_identity>/)?.[0] ?? '';
+  expect(identityBlock.match(/^\d\. /gm)).toEqual(['1. ', '2. ', '3. ', '4. ', '5. ', '6. ', '7. ']);
+  expect(identityBlock).toContain('4. 如果我表达不清，先给我 8–12 个这个领域专家会用的专业词，再用专业语言重写需求。');
+  expect(identityBlock).toContain('原用途完全覆盖、原读者仍能访问时，再归档原记忆');
+  expect(identityBlock).toContain('memory.defer');
+  const memoryNotice = prompt.match(/<octoally_knowledge>\nLatest published shared memory titles[\s\S]*?<\/octoally_knowledge>/)?.[0];
+  expect(memoryNotice).toContain('then read the matching item_id, scope and owner_id if returned');
+  expect(prompt.match(/做成 Skill 比保留为记忆更有收益/g)).toHaveLength(1);
   expect(await sessionPlatformTools({ ...session, mode: 'terminal' })).toEqual({});
 });
 
 it('discovers agent-docs from the platform Skill catalog without a second launch notice', async () => {
   const context = await sessionPlatformTools(manager.getSession('dev-two')!);
-  expect(context.platformToolInstructions).toMatch(/^<octoally_tab_identity>/);
-  expect(context.platformToolInstructions).not.toContain('agent-docs/SKILL.md');
-  expect(context.platformToolInstructions).not.toContain('quick task routes or a keyword search');
+  expect(context.platformToolInstructions).toBeUndefined();
   const catalog = context.platformSkillInstructions!;
   expect(catalog).toMatch(/^<octoally_platform_skills>/);
   expect(catalog).toContain('Available platform skills');
@@ -1621,6 +1616,8 @@ it('discovers agent-docs from the platform Skill catalog without a second launch
   const skill = await readFile(path!, 'utf8');
   expect(skill).toMatch(/^name: project-workflow-bootstrap$/m);
   expect(catalog).not.toContain('scripts/workflow.py');
+  expect(catalog.match(/<octoally_tab_identity>/g)).toHaveLength(1);
+  expect(catalog.match(/id: agent-docs, entry:/g)).toHaveLength(1);
   expect(catalog).not.toContain(context.platformToolEnvironment!.AGENT_MANAGER_COLLABORATION_SESSION);
 });
 

@@ -133,13 +133,12 @@ export async function persistIdleCodexThread(request:CodexRequest,id:string):Pro
 
 /** Create the thread without a model turn when no initial task was supplied.
  * The terminal attaches to the same native identity. */
-export async function createStreamingCodexThread(cwd:string,task:string,preference?:import('../types.js').ModelPreference|null,initialClientId?:string,toolEnvironment?:Record<string,string>,toolInstructions?:string,skillInstructions?:string):Promise<string> {
+export async function createStreamingCodexThread(cwd:string,task:string,preference?:import('../types.js').ModelPreference|null,initialClientId?:string,toolEnvironment?:Record<string,string>,skillInstructions?:string):Promise<string> {
   return withCodexConnection(async request=>{
     if (!preference) await (await import('./controls.js')).assertCodexLaunchModel(request);
     const config={...preference?{model_reasoning_effort:preference.effort}:{},
       ...codexPlatformToolConfig(toolEnvironment)};
-    const developerInstructions=toolInstructions;
-    const result=await request('thread/start',{cwd,approvalPolicy:'never',sandbox:'danger-full-access',...(developerInstructions?{developerInstructions}:{}),
+    const result=await request('thread/start',{cwd,approvalPolicy:'never',sandbox:'danger-full-access',
       ...Object.keys(config).length?{config}:{},
       ...(preference?{model:preference.model,...preference.provider?{modelProvider:preference.provider}:{},...preference.service_tier?{serviceTier:preference.service_tier}:{}}:{})});
     const id=result.thread?.id;
@@ -217,7 +216,7 @@ export async function configureStreamingPlatformSkills(threadId: string, instruc
   });
 }
 
-/** Persist Skill discovery separately from shared resources and from user input. */
+/** Use the same persisted platform context on launch and on recovery after compaction. */
 export async function injectCodexPlatformSkills(request: CodexRequest, threadId: string, instructions: string) {
   await updateContextHash(platformSkillContextKey(threadId), contextHash(instructions),
     () => injectDeveloperContext(request, threadId, instructions));

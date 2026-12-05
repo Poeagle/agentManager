@@ -5,10 +5,8 @@ import { config } from '../config.js';
 import { getDb } from '../db/index.js';
 
 export const AGENT_FEEDBACK_PROMPT = [
-  '执行任务时，主动记录值得改进的失败经验，即使最终成功。遇到可复现的指引偏差、两种合理尝试仍遇到同一阻塞，或绕开失败路径后验证成功时，用 feedback.record 记录。',
-  '问题可复现、绕法已验证或确认受阻时就记录。交付前检查有无遗漏。原样重试就恢复且没有新发现，或只是正常排除备选方案，可以跳过。',
-  '同一任务的同一个问题只留一份。记录指引的位置、预期与实际、关键尝试、证据与改进线索。区分观察和推测，省去敏感值和完整日志。有新证据时按原 request_id 和回执 revision 更新。',
-  '需要记录模板与实际调用方式时，读取内置 agent-docs 的 references/agent-feedback.md。仅在用户明确要求整理时，才按指定范围使用 feedback.list 和 feedback.read 读取历史。',
+  '遇到可复现的指引偏差、两种合理尝试仍遇到同一阻塞，或验证了绕法时，即使任务最终成功也用 feedback.record 记录。同一任务的同一问题留一份，补证据更新原记录。',
+  '字段、示例和例外见 agent-docs 的 references/agent-feedback.md。仅在用户明确要求整理时使用 feedback.list 和 feedback.read。',
 ].join('\n');
 
 export const agentFeedbackRoot = () => join(dirname(resolve(config.dbPath)), 'agent-feedback');

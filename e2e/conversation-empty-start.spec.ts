@@ -3,6 +3,7 @@ import {createServer} from 'node:http';
 import {createRequire} from 'node:module';
 import {mkdirSync,writeFileSync,appendFileSync} from 'node:fs';
 import {join} from 'node:path';
+import {automaticConversationContext} from '../server/src/shared/conversation-context';
 
 test('new empty Codex session survives its creation connection, reload and first manual input',async({page})=>{
  const require=createRequire(import.meta.url),{WebSocketServer}=require('../server/node_modules/ws');
@@ -11,15 +12,17 @@ test('new empty Codex session survives its creation connection, reload and first
  const native='019ff001-5151-7515-8515-515151515151',log=join(logs,`rollout-${native}.jsonl`);
  const row=(type:string,payload:unknown)=>JSON.stringify({timestamp:new Date().toISOString(),type,payload})+'\n';
  const fake=join(path,'fake-codex.mjs');writeFileSync(fake,"process.stdout.write('Ready\\n');setInterval(()=>{},1000);");
- const server=createServer(),wss=new WebSocketServer({server});let persisted=false,sessionId:string|undefined;const inputs:any[]=[];
+ const server=createServer(),wss=new WebSocketServer({server});let persisted=false,sessionId:string|undefined;const inputs:any[]=[],starts:any[]=[],injected:string[]=[];
  const emit=(method:string,params:unknown)=>{for(const client of wss.clients)if(client.readyState===1)client.send(JSON.stringify({method,params}));};
  wss.on('connection',(socket:any)=>socket.on('message',(bytes:any)=>{
   const f=JSON.parse(bytes);if(!f.id||!f.method)return;let result:any={};
   if(['thread/read','thread/resume'].includes(f.method)&&!persisted){socket.send(JSON.stringify({id:f.id,error:{code:-32600,message:`thread not loaded: ${native}`}}));return;}
-  if(f.method==='thread/start')result={thread:{id:native}};
+  if(f.method==='thread/start'){starts.push(f.params);result={thread:{id:native}};}
   if(f.method==='thread/inject_items'){
-   expect(f.params.items.every((item:any)=>item.role==='developer')).toBe(true);persisted=true;
-   writeFileSync(log,row('session_meta',{id:native})+row('response_item',f.params.items[0]));
+   expect(f.params.items.every((item:any)=>item.role==='developer')).toBe(true);
+   if(!persisted)writeFileSync(log,row('session_meta',{id:native}));
+   persisted=true;
+   for(const item of f.params.items){injected.push(item.content[0].text);appendFileSync(log,row('response_item',item));}
   }
   if(['thread/read','thread/resume'].includes(f.method))result={thread:{id:native,path:log,status:{type:'idle'}}};
   if(['thread/turns/list','thread/queue/list','model/list'].includes(f.method))result={data:[]};
@@ -42,11 +45,24 @@ test('new empty Codex session survives its creation connection, reload and first
   const creation=page.waitForResponse(response=>response.url().endsWith('/api/sessions')&&response.request().method()==='POST');
   await dialog.getByRole('button',{name:'新建会话',exact:true}).click();const response=await creation;expect(response.ok()).toBe(true);expect(response.request().postDataJSON()).not.toHaveProperty('task');sessionId=(await response.json()).session.id;
   const chat=page.getByRole('region',{name:'会话对话'});await expect(chat.getByText('Event stream connected',{exact:true})).toBeVisible();expect(persisted).toBe(true);expect(inputs).toEqual([]);
-  const check=async()=>{const response=await page.request.get(`/api/sessions/${sessionId}/conversation`);expect(response.status()).toBe(200);expect((await response.json()).messages).toEqual([]);await expect(chat.getByRole('alert')).toHaveCount(0);};
+  expect(starts).toHaveLength(1);
+  expect(starts[0]).not.toHaveProperty('developerInstructions');
+  const startup=()=>injected.filter(text=>text.includes('8–12 个这个领域专家会用的专业词'));
+  expect(startup()).toHaveLength(1);
+  expect(startup()[0].match(/^\d\. /gm)).toHaveLength(7);
+  expect(startup()[0].match(/<octoally_knowledge>/g)).toHaveLength(1);
+  const check=async()=>{
+   const response=await page.request.get(`/api/sessions/${sessionId}/conversation`);
+   expect(response.status()).toBe(200);
+   const {messages}=await response.json() as {messages:{text:string}[]};
+   expect(messages.filter(message=>!automaticConversationContext(message.text))).toEqual([]);
+   await expect(chat.getByRole('alert')).toHaveCount(0);
+  };
   await check();await page.reload();await expect(chat.getByText('Event stream connected',{exact:true})).toBeVisible();await check();expect(inputs).toEqual([]);
   await chat.getByRole('textbox',{name:'发送给当前 Agent 的消息'}).fill('这是首次手动输入');await chat.getByRole('button',{name:'发送消息',exact:true}).click();
   await expect.poll(()=>inputs.length).toBe(1);expect(inputs[0].input[0].text).toBe('这是首次手动输入');await expect(chat.getByText('收到手动消息',{exact:true})).toBeVisible();
   await page.reload();await expect(chat.getByText('收到手动消息',{exact:true})).toHaveCount(1);expect(inputs).toHaveLength(1);
+  expect(startup()).toHaveLength(1);
  }finally{
   if(sessionId)await page.request.delete(`/api/sessions/${sessionId}`,{timeout:3000}).catch(()=>{});
   await page.request.put('/api/settings',{data:{settings:{session_codex_command:'codex'}},timeout:3000}).catch(()=>{});

@@ -415,7 +415,8 @@ describe('scheduled task API', () => {
     const session = {id:'schedule-tab',project_id:'project-1',created_by_user_id:ownerId,status:'running',mode:'session',cli_type:agent,native_session_id:native};
     getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,native_session_id,created_by_user_id) VALUES ('schedule-tab','project-1','Work','running','session',?,?,?)").run(agent,native,ownerId);
     const context = await sessionPlatformTools(session);
-    const identity = JSON.parse(context.platformToolInstructions!.match(/^Platform tab identity: (.+)$/m)![1]);
+    const instructions = (context.platformSkillInstructions ?? context.platformToolInstructions)!;
+    const identity = JSON.parse(instructions.match(/^Platform tab identity: (.+)$/m)![1]);
     const task = await app.inject({method:'POST',url:'/api/scheduled-tasks',headers:{cookie},payload:{
       project_id:identity.project_id,target_session_id:identity.source_tab_id,target_type:'existing',
       name:'巡检',prompt:'执行本次巡检并返回结论',schedule_kind:'interval',schedule_value:'20',enabled:false,

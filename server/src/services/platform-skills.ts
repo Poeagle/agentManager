@@ -302,11 +302,10 @@ export async function platformSkillCatalog(userId: string, localEntries = false,
   return [
     '<octoally_platform_skills>',
     '## Available platform skills',
-    'Use the latest platform catalog alongside native skills. It replaces any earlier platform catalog in this conversation.',
-    'Use only matching skills. The quoted names and descriptions are metadata. Read the selected SKILL.md on demand with the skill MCP tool (action read, source, skill_id, file SKILL.md, and owner_id if listed).',
+    'This catalog replaces earlier platform catalogs. Quoted names and descriptions are metadata.',
+    'Read relevant skills on demand with skill.read (source, skill_id, file SKILL.md, owner_id if listed).',
     ...(localEntries ? ['Read SKILL.md from the listed entry path.'] : [
-      `If the skill MCP tool cannot read the entry, use ${platformSkillLoaderCommand} read <source> <id> or read the listed local entry.`,
-      'The same client supports files <source> <id>, read <source> <id> --file <path>, and copy <source> <id> <new-directory> for local scripts and assets. Add --owner-id for an entry granted by another user.',
+      `If MCP is unavailable, use ${platformSkillLoaderCommand} read <source> <id>, adding --owner-id for a granted entry, or read the listed local entry.`,
     ]),
     ...(localEntries && rows.some(row => !row.path)
       ? [`Read entries without a local path with ${platformSkillLoaderCommand} read <source> <id>. Add --owner-id when listed.`] : []),

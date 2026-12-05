@@ -23,6 +23,15 @@ export const childAgentInstructions = () => [
   'Use agent-docs only if the needed MCP tool or action is unavailable.',
 ].join(' ');
 export const CHILD_AGENT_INPUT_ERROR = '子 Agent 通过协作协议接收任务和回复，请在负责协调的 Agent 标签页沟通。';
+const agentWorkGuidance = [
+  '1. 讨论和设计时，找出用户真正想改善的结果，发现更有价值的目标就说明收益。执行时按已确认的范围推进，更大的改进机会顺带提一句。扩大范围由用户决定。',
+  '2. 简单明确的任务直接做。复杂但明确的任务，用一句话复述目标和验收标准，然后推进。不同理解会改变交付结果时先澄清。',
+  '3. 先查现有上下文。互不依赖且都需要用户拍板的问题一次列出，有依赖的按顺序问。说明问题会影响什么，有推荐就给出理由。能独立推进的工作继续做。',
+  '4. 如果我表达不清，先给我 8–12 个这个领域专家会用的专业词，再用专业语言重写需求。',
+  '5. 把任务做深。查阅直接相关的一手材料，选用合适的方法和工具，主动补做范围内的关键检查，明确什么证据能证明结果正确。',
+  '6. 对影响决策或验收的结论给出对应、可核查的证据。待验事项写清已确认到哪一步、还缺什么。',
+  '7. 成熟做法同时满足重要、可标准化并复验、做成 Skill 比保留为记忆更有收益时，主动整理。优先复用同作用域的 Skill 并验收。原用途完全覆盖、原读者仍能访问时，再归档原记忆。操作见 agent-docs 的 references/knowledge.md。',
+].join('\n');
 const audience = 'agent-docs:tab:v1';
 let cachedSecret: { path: string; value: Buffer } | undefined;
 
@@ -105,11 +114,11 @@ export function agentDocsTabInstructions(session: AgentSession) {
     'When a platform request refers to this tab, use source_tab_id for the target tab, including target_session_id for a scheduled task on this tab.',
     ...(session.project_id ? ['Use project_id for the current project.'] : ['This tab has no default project. Specify a target project when the tool requires one.']),
     ...(artifactDirectory ? [`Save files produced as user deliverables (images, PDFs and reports) in the tab artifact directory ${JSON.stringify(artifactDirectory)}. Link to the files in your final reply. Edit project source and configuration in the project directory.`] : []),
-    'Use projects to find registered projects and scheduled_tasks to create or manage scheduled tasks.',
-    'For collaboration, shared knowledge, Skills and archived messages, call the matching MCP tool directly using its action schema (agents, memory, skill or history). Use agent-docs only when the needed MCP tool or action is unavailable or the MCP connection fails. Handle permission and validation errors from the tool as returned.',
-    'Use history only when relevant. Search by keyword or time range, then read the selected messages as reference material. If the history tool cannot connect, use agent-docs read-tab-memory, which waits for a local service restart. Distinguish connection errors from an empty archive.',
-    'For a matching platform Skill, use skill with action read, its source and skill_id, and file SKILL.md before applying it. Use list or search if its ID is unknown. Successful platform reads of memory bodies and Skill entry files count toward agent_read_count. When reviewing shared knowledge for cleanup, weigh low read counts alongside the entry’s current applicability.',
-    'Save stable, reusable project facts and explicit lasting corrections with memory. Search and read any matching entry before writing. Use a title that identifies when the memory applies, and keep the evidence brief in reason or the linked message. For user-only knowledge, use private-project for the current project or private-platform across projects. The owner is the signed-in platform user. Use platform scope for platform-wide shared knowledge with settings write permission.',
+    'For platform operations, call the matching MCP tool directly using its action schema. Use agent-docs only when the needed MCP tool or action is unavailable or the connection fails. Handle permission and validation errors as returned.',
+    'Save stable, reusable project facts and explicit lasting corrections with memory. Search and read before writing, update matches in place, and use a private scope for user-only knowledge.',
+    '收到 memory_maintenance 后，按 agent-docs 的 references/knowledge.md 检查同作用域的重复项。无可安全合并的条目时使用 memory.defer。只有用户明确要求永久删除指定记忆时才使用 memory.purge。',
+    '以下是默认工作规则，按项目约定细化。',
+    agentWorkGuidance,
     ...(session.parent_session_id
       ? ['You are a child Agent. Route questions and requests for approval to your parent tab through the collaboration protocol.']
       : []),

@@ -7,7 +7,7 @@ import { agentContext, agentForSession } from './index.js';
 import { canUseSessionEnvironment } from './environment-access.js';
 import type { AgentSession, AgentContext, AgentRuntime } from './types.js';
 import { knowledgeSkillSummaries, knowledgeStartupTitles } from '../shared-knowledge.js';
-import { KNOWLEDGE_WRITE_GUIDANCE, MEMORY_BODY_GUIDANCE, MEMORY_TITLE_NOTICE, SHARED_SKILL_NOTICE, platformKnowledgeNotices, sessionContextParts } from '../../shared/conversation-context.js';
+import { MEMORY_TITLE_NOTICE, SHARED_SKILL_NOTICE, platformKnowledgeNotices, sessionContextParts } from '../../shared/conversation-context.js';
 export function sessionWorkspacePath(session: AgentSession): string | null {
     let projectPath = session.project_path ?? null;
     if (!projectPath && session.project_id)
@@ -34,7 +34,6 @@ export function sessionAgentContext(session: AgentSession, options: Partial<Agen
         ...(actor?{environmentAccess:(environmentId:string)=>canUseSessionEnvironment({...session,agent_environment_id:environmentId},actor)}:{}),
     });
 }
-// Existing Codex threads may still have the startup instructions from before tab identity was injected.
 async function platformSkillContext(session: AgentSession, tabInstructions: string, localEntries = false) {
     return `${await platformSkillCatalog(session.created_by_user_id!, localEntries, session.project_id, { allowed: privateKnowledgeAllowedForTab(session), tabId: session.id })}\n\n${tabInstructions}`;
 }
@@ -48,10 +47,7 @@ export async function knowledgeMemoryContext(projectId?: string | null, userId?:
     const data = await knowledgeStartupTitles(projectId ?? undefined, userId, tabId);
     return knowledgeNotice([
         MEMORY_TITLE_NOTICE,
-        'Use this latest list. When a task matches a title, use memory with action search, the title as query and its scope. Then use action read with the matching item_id, scope and owner_id if returned, to read the current body before proceeding.',
-        'Search by task keywords for relevant memories outside this list. Project conventions refine platform defaults.',
-        `When writing a memory, follow this guidance. ${MEMORY_BODY_GUIDANCE}`,
-        KNOWLEDGE_WRITE_GUIDANCE,
+        'For relevant titles, use memory.search with the title and scope, then read the matching item_id, scope and owner_id if returned before proceeding. Search by task keywords for other memories.',
     ].join('\n'), data);
 }
 
@@ -131,9 +127,8 @@ export async function sessionPlatformTools(session: AgentSession, includeCatalog
     const instructions = docs.instructions + channelRole + memory;
     return {
         platformToolEnvironment: docs.environment,
-        platformToolInstructions: `${instructions}${guide}`,
         ...(nativeSkills
-            ? directories
+            ? { ...directories, platformToolInstructions: `${instructions}${guide}` }
             : { platformSkillInstructions: await platformSkillContext(session, instructions) }),
     };
 }

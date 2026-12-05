@@ -240,9 +240,10 @@ describe('persistent channel workspace', () => {
     expect((await app.inject({url:'/api/skills/tab',headers:{authorization}})).json().skills).toContainEqual(expect.objectContaining({id:'agent-docs'}));
     getDb().prepare(`INSERT INTO platform_ai_messages (id,conversation_id,external_id,role,content,status)
       VALUES ('migrated-fixture',?,'archived','user','仅在旧渠道出现的内容','done')`).run(id);
-    const instructions = (await (await import('../src/services/agents/session.js')).sessionPlatformTools(session)).platformToolInstructions!;
+    const instructions = (await (await import('../src/services/agents/session.js')).sessionPlatformTools(session)).platformSkillInstructions!;
     expect(instructions).toContain('只汇报已交付的结论');
     expect(instructions).toContain('优先用 platform_api.batch');
+    expect(instructions.match(/对影响决策或验收的结论/g)).toHaveLength(1);
     expect(instructions).not.toContain('仅在旧渠道出现的内容');
     expect(displayablePlatformDeveloperContext('<octoally_channel_archive>\n旧正文\n</octoally_channel_archive>\n\n<octoally_channel_role>\n角色\n</octoally_channel_role>'))
       .toBe('<octoally_channel_role>\n角色\n</octoally_channel_role>');
