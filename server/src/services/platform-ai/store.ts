@@ -81,9 +81,9 @@ export function receiveMessage(input: {
   return result;
 }
 
-export function enqueueChannelReply(conversationId: string, messageId: string, content: string, replyContext: string): void {
+export function enqueueChannelReply(conversationId: string, replyId: string, content: string, replyContext: string): void {
   getDb().prepare(`INSERT OR IGNORE INTO platform_ai_outbox (id,conversation_id,dedupe_key,content,reply_context) VALUES (?,?,?,?,?)`)
-    .run(randomUUID(), conversationId, 'reply:' + messageId, content, replyContext);
+    .run(randomUUID(), conversationId, 'reply:' + replyId, content, replyContext);
 }
 
 export function enqueueNotice(conversationId: string, dedupeKey: string, content: string, replyContext?: Record<string,unknown>): void {

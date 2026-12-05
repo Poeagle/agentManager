@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { z } from 'zod';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
@@ -312,7 +312,7 @@ export async function submitChannelIngress(app: FastifyInstance, conversation: C
   }
 }
 
-function finishChannelTransport(conversation: Conversation, message: InboxMessage, text: string, status: 'done'|'failed', allowReply = true) {
+function finishChannelTransport(conversation: Conversation, message: InboxMessage, text: string, status: 'done'|'failed', replyId: string | null = message.id) {
   const db = getDb();
   db.transaction(() => {
     db.prepare('UPDATE platform_ai_messages SET status=?,error=?,progress=\'\',checkpoint=\'[]\',lease_until=0 WHERE id=?')
@@ -324,8 +324,8 @@ function finishChannelTransport(conversation: Conversation, message: InboxMessag
       db.prepare(`UPDATE platform_ai_outbox SET available_at=0,
         reply_context=json_set(reply_context,'$.manager_report',json(?), '$.manager_report_error', ?) WHERE id=?`)
         .run(JSON.stringify(report), decision ? null : status === 'failed' ? text : 'Super Agent 的汇报格式无效', report_id);
-    } else if (allowReply && conversation.channel_id && canReadChannelConversation(conversation, conversation.user_id)) {
-      enqueueChannelReply(conversation.id, message.id, text, message.reply_context);
+    } else if (replyId && conversation.channel_id && canReadChannelConversation(conversation, conversation.user_id)) {
+      enqueueChannelReply(conversation.id, replyId, text, message.reply_context);
     }
   })();
   publishMessage(message.id);
@@ -364,17 +364,39 @@ export async function reconcileChannelSession(sessionId: string, now: number) {
   const outputs = new Map(history.filter(item => item.role === 'assistant' && item.turn_id &&
     (item.phase === 'final' || item.phase === 'error' && !item.error?.will_retry) && !item.streaming && item.text.trim())
     .map(item => [item.turn_id!, item]));
+  const replyTurns = new Set<string>();
+  // Older outbox entries used the input receipt ID. For failed receipts, match
+  // the original error text to distinguish a final answer from a receipt timeout.
+  const legacyReply = db.prepare(`SELECT 1 FROM platform_ai_messages m
+    JOIN platform_ai_outbox o ON o.dedupe_key='reply:'||m.id AND o.conversation_id=m.conversation_id
+    WHERE m.conversation_id=? AND m.role='user'
+      AND json_extract(m.reply_context,'$.native_submission.native_id')=?
+      AND json_extract(m.reply_context,'$.native_submission.client_id') IN (SELECT value FROM json_each(?))
+      AND (m.status='done' OR (m.status='failed' AND o.content=?)) LIMIT 1`);
   for (const receipt of receipts) {
-    const {native_submission: binding} = JSON.parse(receipt.reply_context) as {native_submission:{client_id:string; native_id:string; started_at:number}};
+    const {native_submission: binding, report_id: reportId} = JSON.parse(receipt.reply_context) as {
+      native_submission:{client_id:string; native_id:string; started_at:number}; report_id?:string;
+    };
     const current = getSession(sessionId);
     if (!current || !authorized || !userCanUseSessionTool(conversation.user_id, sessionId, 'codex', 'session', 'write')) {
-      finishChannelTransport(conversation, receipt, '渠道会话访问权限已变化', 'failed', false);
+      finishChannelTransport(conversation, receipt, '渠道会话访问权限已变化', 'failed', null);
       continue;
     }
     const input = binding.native_id === nativeId && history.find(item => item.role === 'user' && item.client_id === binding.client_id);
-    const output = input && input.turn_id ? outputs.get(input.turn_id) : undefined;
-    if (output) finishChannelTransport(conversation, receipt, output.text, output.phase === 'error' ? 'failed' : 'done');
-    else if (now - binding.started_at >= inputDeadline || binding.native_id !== nativeId || nativeConversationId(current) !== nativeId)
+    const turnId = input ? input.turn_id : undefined;
+    const output = turnId ? outputs.get(turnId) : undefined;
+    if (nativeId && turnId && output) {
+      let replyId: string | null = null;
+      if (!reportId && conversation.channel_id && !replyTurns.has(turnId)) {
+        replyTurns.add(turnId);
+        const clientIds = history.filter(item => item.role === 'user' && item.turn_id === turnId && item.client_id)
+          .map(item => item.client_id);
+        if (!legacyReply.get(conversation.id, nativeId, JSON.stringify(clientIds), output.text)) {
+          replyId = 'turn:' + createHash('sha256').update(JSON.stringify([conversation.id, nativeId, turnId])).digest('hex');
+        }
+      }
+      finishChannelTransport(conversation, receipt, output.text, output.phase === 'error' ? 'failed' : 'done', replyId);
+    } else if (now - binding.started_at >= inputDeadline || binding.native_id !== nativeId || nativeConversationId(current) !== nativeId)
       finishChannelTransport(conversation, receipt, '会话已变更或回复未能确认，请在网页查看原会话。平台不会重复提交。', 'failed');
   }
 }

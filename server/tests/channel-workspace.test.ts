@@ -66,8 +66,10 @@ afterEach(async () => {
   cleanup();
 });
 const endpoint = '/api/platform-ai';
-function boundChannel() {
-  const channel = saveChannel({name:'企微', kind:'wecom_bot', enabled:true, config:{bot_id:'channels-test'}, secrets:{bot_secret:'test-secret'}});
+function boundChannel(kind: 'qq' | 'wecom_bot' = 'wecom_bot') {
+  const channel = kind === 'qq'
+    ? saveChannel({name:'QQ', kind, enabled:true, config:{app_id:'channels-test'}, secrets:{app_secret:'test-secret'}})
+    : saveChannel({name:'企微', kind, enabled:true, config:{bot_id:'channels-test'}, secrets:{bot_secret:'test-secret'}});
   getDb().prepare('INSERT INTO platform_ai_bindings(id,channel_id,external_user_id,user_id) VALUES(?,?,?,?)').run('binding1',channel.id,'external-owner',userId);
   return channel;
 }
@@ -356,10 +358,87 @@ describe('persistent channel workspace', () => {
     expect(wakeChannelSession(sessionId)).toBe(1);
     await reconcileChannelSession(sessionId, Date.now());
     await reconcileChannelSession(sessionId, Date.now());
-    expect(getDb().prepare('SELECT dedupe_key,content FROM platform_ai_outbox WHERE conversation_id=?').all(conversation_id))
-      .toEqual([{dedupe_key:'reply:'+message_id, content:'你好！'}]);
+    expect(getDb().prepare('SELECT content FROM platform_ai_outbox WHERE conversation_id=?').all(conversation_id))
+      .toEqual([{content:'你好！'}]);
     getDb().prepare("DELETE FROM platform_ai_bindings WHERE id='binding1'").run();
     expect((await app.inject({url:'/api/sessions/'+sessionId+'/conversation',headers:{cookie}})).statusCode).toBe(404);
+  });
+
+  it.each([
+    {kind:'qq', legacy:false}, {kind:'wecom_bot', legacy:false}, {kind:'qq', legacy:true},
+  ] as const)('delivers a native turn once for $kind (legacy receipt: $legacy)', async ({kind, legacy}) => {
+    const channel = boundChannel(kind);
+    vi.spyOn(manager, 'spawnSession').mockImplementation(async id => {
+      getDb().prepare("UPDATE sessions SET native_session_id='native-steer',status='running' WHERE id=?").run(id);
+    });
+    const submit = vi.spyOn(getAgent('codex').input, 'submit').mockResolvedValue(true);
+    const replyContext = {kind:'c2c', msg_id:'voice-1', received_at:Date.now()};
+    const {conversation_id, message_id} = acceptChannelMessage(channel, {
+      chatId:'receiver', externalUserId:'external-owner', messageId:'voice-1', content:'开始跟踪', replyContext,
+    });
+    worker.tick(); await worker.drain();
+    const sessionId = managedSession = getConversation(conversation_id)!.session_id!;
+    const webInput = async (id: string, input: string) => {
+      const response = await app.inject({method:'POST', url:'/api/sessions/'+sessionId+'/input', headers:{cookie},
+        payload:{input, client_id:id, source:'conversation'}});
+      expect(response.statusCode).toBe(202);
+    };
+    await webInput('web-steer-1', '补充范围');
+    await webInput('web-steer-2', '补充时间');
+    await webInput('web-steer-late', '补充记录');
+    expect(submit.mock.calls.map(call => call[2])).toEqual([message_id,'web-steer-1','web-steer-2','web-steer-late']);
+    const text = '已建立监控任务。';
+    const firstReply = legacy ? '已建立监控。' : text;
+    const input = (id: string, turn_id = 'shared-turn'): reader.ConversationMessage =>
+      ({id, client_id:id, turn_id, role:'user', text:id, timestamp:null});
+    const output = (turn_id: string): reader.ConversationMessage =>
+      ({id:'final-'+turn_id, turn_id, role:'assistant', phase:'final', text, timestamp:null});
+    const history = [
+      input(message_id), input('web-steer-1'), input('web-steer-2'), output('shared-turn'),
+    ];
+    vi.spyOn(reader, 'readConversation').mockResolvedValue({messages:history, metadata:null, cache_drops:[],
+      statistics:[], available:true, has_more:false, reset:false, generation:'test'});
+    const delivered = vi.fn(async (body: string) => body);
+    vi.stubGlobal('fetch', vi.fn(async (url: string, options: RequestInit) => {
+      if (url.includes('getAppAccessToken')) return Response.json({access_token:'test-token'});
+      expect(url).toBe('https://api.sgroup.qq.com/v2/users/receiver/messages');
+      await delivered(JSON.parse(options.body as string).markdown.content);
+      return Response.json({id:'qq-delivery'});
+    }));
+    if (kind === 'wecom_bot') setBotTransport(channel.id, {
+      status:{state:'connected',message:'',updated_at:''}, deliver:(_chat,body) => delivered(body),
+    });
+    if (legacy) {
+      getDb().prepare(`INSERT INTO platform_ai_outbox(id,conversation_id,dedupe_key,content,reply_context,status)
+        SELECT 'legacy-outbound',conversation_id,'reply:'||id,?,reply_context,'sent' FROM platform_ai_messages WHERE id=?`)
+        .run(firstReply, message_id);
+      getDb().prepare("UPDATE platform_ai_messages SET status='done' WHERE id=?").run(message_id);
+    }
+    const settle = async () => {
+      wakeChannelSession(sessionId);
+      await reconcileChannelSession(sessionId, Date.now());
+      worker.tick(); await worker.drain();
+    };
+    const replies = () => getDb().prepare("SELECT content,status FROM platform_ai_outbox WHERE conversation_id=? ORDER BY rowid").all(conversation_id);
+    try {
+      await settle();
+      expect(replies()).toEqual([{content:firstReply,status:'sent'}]);
+      expect(delivered).toHaveBeenCalledTimes(legacy ? 0 : 1);
+      await worker.stop();
+      worker = new PlatformAiWorker(app);
+      history.splice(3, 0, input('web-steer-late'));
+      await settle();
+      expect(replies()).toHaveLength(1);
+      expect(getDb().prepare("SELECT status FROM platform_ai_messages WHERE conversation_id=? ORDER BY rowid").all(conversation_id))
+        .toEqual(Array.from({length:4}, () => ({status:'done'})));
+      await webInput('new-turn-input', '再次确认');
+      history.push(input('new-turn-input','another-turn'), output('another-turn'));
+      await settle();
+      expect(replies()).toEqual([{content:firstReply,status:'sent'}, {content:text,status:'sent'}]);
+      expect(delivered.mock.calls).toEqual(Array.from({length:legacy ? 1 : 2}, () => [text]));
+    } finally {
+      if (kind === 'wecom_bot') setBotTransport(channel.id);
+    }
   });
 
   it.each(['brief','busy','revoked','new','compact','expired claim'] as const)('handles a guarded QQ message with %s', async scenario => {
@@ -457,7 +536,8 @@ describe('persistent channel workspace', () => {
     wakeChannelSession(sessionId);
     await reconcileChannelSession(sessionId,Date.now());
     expect(receipt()).toEqual({status:'done',error:null,native:'fresh-qq'});
-    expect(getDb().prepare('SELECT content FROM platform_ai_outbox WHERE dedupe_key=?').get('reply:'+message_id)).toEqual({content:'已收到'});
+    expect(getDb().prepare('SELECT content FROM platform_ai_outbox WHERE conversation_id=?').all(chat.conversation_id))
+      .toEqual([{content:'已收到'}]);
   });
 
   it.each([
