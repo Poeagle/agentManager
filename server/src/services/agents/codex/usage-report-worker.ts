@@ -3,8 +3,15 @@ import { closeDb, getDb, openWorkerDatabase } from '../../../db/index.js';
 import { loadModelPricing } from '../model-pricing.js';
 import { buildAccountUsageReports, cachedGroupUsage } from './account-usage.js';
 import { reportSnapshotRowLimit, usageReportTarget, type ReportTarget } from './usage-reports.js';
+import { openUsageReportCache } from './usage-report-cache.js';
 
-const { path, targets } = workerData as { path: string; targets: ReportTarget[] };
+const { path, targets, restoreKeys = [] } = workerData as { path: string; targets: ReportTarget[]; restoreKeys?: string[] };
+let cache: ReturnType<typeof openUsageReportCache> | undefined;
+try { cache = openUsageReportCache(path, targets); } catch { /* Reports can still be generated. */ }
+for (const key of restoreKeys) {
+  const saved = cache?.read(key);
+  if (saved) parentPort!.postMessage({ ...saved, fromDisk: true });
+}
 openWorkerDatabase(path, true);
 try {
   loadModelPricing();
@@ -22,7 +29,14 @@ try {
           } : buildAccountUsageReports(target.ids[0], reportSnapshotRowLimit)),
         };
       })();
-      parentPort!.postMessage(report ? { ...report, bytes: Buffer.byteLength(JSON.stringify(report)) } : { key: target.key });
+      if (!report) {
+        parentPort!.postMessage({ key: target.key });
+        continue;
+      }
+      const body = JSON.stringify(report);
+      const bytes = Buffer.byteLength(body);
+      parentPort!.postMessage({ ...report, bytes });
+      try { cache?.write(report, body, bytes); } catch { /* Keep serving the in-memory report. */ }
     } catch {
       parentPort!.postMessage({ key: target.key });
     }

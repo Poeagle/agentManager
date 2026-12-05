@@ -99,6 +99,14 @@ it('shows the initial background report state until a memory snapshot is availab
  expect(await screen.findByText('/ready')).toBeVisible();
  expect(screen.queryByText('等待后台生成报表')).not.toBeInTheDocument();
 });
+it('shows a generation failure when the startup report is unavailable',async()=>{
+ vi.mocked(fetchJSON).mockImplementation(async url=>String(url).includes('/insights')
+  ?{usage:{initialized:false,report_pending:false,partial:true,error:'用量报表生成失败，等待后台重试',rows:[],timezone:'UTC'}}
+  :{account:{},resets:null});
+ render(<QueryClientProvider client={new QueryClient()}><CodexAccountInsights id="failed-report" name="Fixture" onClose={()=>{}}/></QueryClientProvider>);
+ expect(await screen.findByText('用量报表生成失败，等待后台重试')).toBeVisible();
+ expect(screen.queryByText('所选范围暂无用量记录')).not.toBeInTheDocument();
+});
 it.each([{mode:'account',unit:'USD'},{mode:'api',unit:'CNY'}])('shows itemized $unit costs without currency symbols on date, project and model rows',async({mode,unit})=>{
  const tokens={input_tokens:100,cached_input_tokens:60,reasoning_output_tokens:5,output_tokens:20,total_tokens:120};
  const breakdown={input:0.01,cache:0.002,reasoning:0.001,output:0.018};

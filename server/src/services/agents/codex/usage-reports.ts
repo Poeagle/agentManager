@@ -4,6 +4,7 @@ import { usageIdentity, usageResponseRowLimit, type cachedAccountUsage, type cac
 import { cachedEngineBalance } from './engine-balance.js';
 import { allCodexEnvironments, getCodexEnvironment, type CodexEnvironment } from './environments.js';
 import { usageTimezone } from './usage-time.js';
+import { usageReportCacheLimit } from './usage-report-cache.js';
 
 export type UsageReport = ReturnType<typeof cachedAccountUsage> | ReturnType<typeof cachedGroupUsage>;
 export type ReportTarget = { key: string; ids: string[]; group: boolean };
@@ -16,12 +17,12 @@ export type ReportResult = {
 };
 export const reportSnapshotRowLimit = 20000;
 export const usageReportPageSize = 100;
-const memoryLimit = 64 * 1024 * 1024;
 const snapshots = new Map<string, ReportResult>();
 const unavailable = new Set<string>();
 let snapshotBytes = 0;
 let active: Promise<void> | undefined;
 let worker: Worker | undefined;
+let retryTimer: ReturnType<typeof setTimeout> | undefined;
 let refreshQueued = false;
 let generation = 0;
 
@@ -69,19 +70,21 @@ async function buildReports(runGeneration: number) {
   for (const key of unavailable) if (!retainedKeys.has(key)) unavailable.delete(key);
   if (!targets.length) return;
 
-  const child = createCodexWorker('usage-report-worker', { targets }, 384);
+  const restoreKeys = targets.filter(target => !snapshots.has(target.key)).map(target => target.key);
+  const child = createCodexWorker('usage-report-worker', { targets, restoreKeys }, 384);
   worker = child;
   let timeout: ReturnType<typeof setTimeout> | undefined;
   try {
     await new Promise<void>((resolve, reject) => {
       timeout = setTimeout(() => reject(new Error('Usage report generation timed out')), 120000).unref();
-      child.on('message', (result: ReportResult | { key: string }) => {
+      child.on('message', (result: (ReportResult & {fromDisk?:true}) | { key: string }) => {
         if (runGeneration !== generation || !retainedKeys.has(result.key)) return;
-        pendingKeys.delete(result.key);
-        if (!('day' in result) || snapshotBytes - (snapshots.get(result.key)?.bytes ?? 0) + result.bytes > memoryLimit) {
+        if (!('day' in result) || !result.fromDisk) pendingKeys.delete(result.key);
+        if (!('day' in result) || snapshotBytes - (snapshots.get(result.key)?.bytes ?? 0) + result.bytes > usageReportCacheLimit) {
           unavailable.add(result.key);
           return;
         }
+        if (result.fromDisk && snapshots.has(result.key)) return;
         discard(result.key);
         unavailable.delete(result.key);
         snapshots.set(result.key, result);
@@ -102,22 +105,41 @@ async function buildReports(runGeneration: number) {
 }
 
 export function refreshUsageReports(): Promise<void> {
+  return refreshReports(3);
+}
+
+function refreshReports(retriesRemaining: number): Promise<void> {
   if (active) {
     refreshQueued = true;
     return active;
   }
+  clearTimeout(retryTimer);
   const runGeneration = generation;
+  let failed = false;
   active = (async () => {
     do {
       refreshQueued = false;
       await buildReports(runGeneration);
     } while (refreshQueued && generation === runGeneration);
-  })().finally(() => { active = undefined; });
+  })().catch(error => {
+    failed = true;
+    throw error;
+  }).finally(() => {
+    active = undefined;
+    if (runGeneration !== generation || retriesRemaining === 0) return;
+    if (failed || [...unavailable].some(key => !snapshots.has(key))) {
+      // Recover a missing report even when a history scan or export is stalled.
+      retryTimer = setTimeout(() => {
+        void refreshReports(retriesRemaining - 1).catch(() => {});
+      }, 30_000).unref();
+    }
+  });
   return active;
 }
 
 export async function stopUsageReports() {
   generation++;
+  clearTimeout(retryTimer);
   refreshQueued = false;
   await worker?.terminate();
   await active?.catch(() => {});

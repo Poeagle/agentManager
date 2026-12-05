@@ -580,6 +580,7 @@ function runMigrations(): void {
   }
 
   const migrate = db.transaction(() => {
+    const schema = db.pragma('schema_version', {simple: true});
     createCurrentSchema();
     addColumn('managed_knowledge_context', 'platform_prefix', 'TEXT');
     addColumn('sessions', 'parent_session_id', 'TEXT');
@@ -638,8 +639,12 @@ function runMigrations(): void {
     migrateSessionStatistics(db, current < 31);
     if (current < 37) migrateScheduledTaskProjectScope();
     createCurrentIndexes();
-    if ((db.pragma('foreign_key_check') as unknown[]).length) throw new Error('Foreign key validation failed after migration');
-    db.pragma(`user_version = ${SCHEMA_VERSION}`);
+    // Validate the whole database after an upgrade or schema repair. SQLite
+    // already enforces foreign keys on every write during an ordinary restart.
+    if (current < SCHEMA_VERSION || db.pragma('schema_version', {simple: true}) !== schema) {
+      if ((db.pragma('foreign_key_check') as unknown[]).length) throw new Error('Foreign key validation failed after migration');
+    }
+    if (current < SCHEMA_VERSION) db.pragma(`user_version = ${SCHEMA_VERSION}`);
   });
   // Parent table rebuilds preserve child rows with FK actions disabled.
   // Validate all references before commit and restore enforcement afterwards.

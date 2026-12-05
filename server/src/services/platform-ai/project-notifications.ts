@@ -1,5 +1,6 @@
 import {agentForSession} from '../agents/index.js';
 import type {FastifyInstance} from 'fastify';
+import Database from 'better-sqlite3';
 import {createHash} from 'crypto';
 import {nanoid} from 'nanoid';
 import {z} from 'zod';
@@ -231,10 +232,21 @@ export async function isScheduledProjectError(userId:string,sessionId:string,mes
   return await precedingScheduledInput(binding,nativeId,messageId).catch(()=>undefined)===true;
 }
 
+/** The notification observer shares the HTTP thread. Contended writes yield
+ * to its next scan instead of waiting synchronously on SQLite's busy handler. */
+function writeObservation<T>(write: (db: Database.Database) => T): T {
+  const db = getDb();
+  const timeout = db.pragma('busy_timeout', {simple: true});
+  db.pragma('busy_timeout = 0');
+  try { return write(db); }
+  finally { db.pragma(`busy_timeout = ${timeout}`); }
+}
+
 /** Event-driven observation; durable watches recover delayed native logs/restarts. */
 export class ProjectNotifications {
   private pending = new Map<string, Promise<void>>();
   private lastDiscovery = 0;
+  private retryAt = 0;
   private structuredSince:number;
   constructor(private app: FastifyInstance, private signal: AbortSignal) {
     const db=getDb();db.prepare("INSERT OR IGNORE INTO settings(key,value) VALUES('project-notice-structured-since',?)").run(String(Date.now()));
@@ -243,21 +255,22 @@ export class ProjectNotifications {
 
   wake(sessionId: string, urgent = false): void {
     const now = Date.now();
-    getDb().prepare(`INSERT INTO platform_ai_project_notification_watches (rule_id,session_id,next_check_at,rechecks)
+    writeObservation(db => db.prepare(`INSERT INTO platform_ai_project_notification_watches (rule_id,session_id,next_check_at,rechecks)
       SELECT r.id,s.id,?,? FROM platform_ai_project_notifications r JOIN sessions s ON s.project_id=r.project_id AND s.created_by_user_id=r.user_id
       WHERE r.enabled=1 AND s.id=?
       ON CONFLICT(rule_id,session_id) DO UPDATE SET next_check_at=MIN(next_check_at,excluded.next_check_at),rechecks=MAX(rechecks,excluded.rechecks)
-      WHERE failures=0`).run(now + 250, urgent ? 3 : 0, sessionId);
+      WHERE failures=0`).run(now + 250, urgent ? 3 : 0, sessionId));
   }
 
   tick(config: AiConfig): void {
     const now = Date.now();
+    if (this.signal.aborted || now < this.retryAt) return;
     if (now - this.lastDiscovery >= 30000) {
-      this.lastDiscovery = now;
-      getDb().prepare(`INSERT OR IGNORE INTO platform_ai_project_notification_watches (rule_id,session_id,next_check_at)
+      writeObservation(db => db.prepare(`INSERT OR IGNORE INTO platform_ai_project_notification_watches (rule_id,session_id,next_check_at)
         SELECT r.id,s.id,? FROM platform_ai_project_notifications r JOIN sessions s ON s.project_id=r.project_id AND s.created_by_user_id=r.user_id
         WHERE r.enabled=1 AND (s.status IN ('pending','launching','running','detached','released')
-        OR (julianday(s.updated_at)-2440587.5)*86400000>=r.since_ms)`).run(now);
+        OR (julianday(s.updated_at)-2440587.5)*86400000>=r.since_ms)`).run(now));
+      this.lastDiscovery = now;
     }
     const watches = getDb().prepare(`SELECT r.*,w.session_id,w.failures,w.rechecks FROM platform_ai_project_notification_watches w
       JOIN platform_ai_project_notifications r ON r.id=w.rule_id WHERE r.enabled=1 AND w.next_check_at<=?
@@ -266,7 +279,10 @@ export class ProjectNotifications {
       if (this.pending.size >= 2) break;
       const key = `${watch.id}:${watch.session_id}`;
       if (this.pending.has(key)) continue;
-      const work = this.observe(watch, config).finally(() => this.pending.delete(key));
+      const work = this.observe(watch, config).catch(error => {
+        if (this.retryAt <= Date.now()) this.app.log.warn({error: publicFailure(error)}, 'Project notification check deferred');
+        this.retryAt = Date.now() + 5_000;
+      }).finally(() => this.pending.delete(key));
       this.pending.set(key, work);
     }
   }
@@ -283,7 +299,7 @@ export class ProjectNotifications {
   }
 
   private record(watch: Watch, key: string, kind?: 'complete' | 'input' | 'error', body = '', turnKey:string|null=null, personalId:number|null=null, completion?:CompletionNotice): void {
-    getDb().transaction(() => {
+    writeObservation(db => db.transaction(() => {
       // Settings/permissions may have changed while the model/API call was pending.
       const rule = getDb().prepare('SELECT * FROM platform_ai_project_notifications WHERE id=?').get(watch.id) as ProjectNotificationRule | undefined;
       if (!rule || rule.conversation_id !== watch.conversation_id || rule.since_ms !== watch.since_ms || !canNotifyProject(rule, watch.session_id)) return;
@@ -300,7 +316,7 @@ export class ProjectNotifications {
       getDb().prepare(`INSERT OR IGNORE INTO platform_ai_outbox (id,conversation_id,dedupe_key,content,destination_channel_id,reply_context)
         VALUES (?,?,?,?,?,?)`).run(nanoid(16), rule.conversation_id, dedupe, content, recipient.group ? recipient.channel_id : null,
         JSON.stringify({notification_target:notificationReplyTarget(watch.session_id,turnKey),...(personalId?{personal_notification_id:personalId}:{}),...(completion?{completion}:{})}));
-    })();
+    }).immediate());
     refreshConversation(watch.conversation_id);
   }
 
@@ -309,8 +325,8 @@ export class ProjectNotifications {
   }
 
   private async observe(watch: Watch, _config: AiConfig): Promise<void> {
-    const update = (delay: number, failures = 0, error: string | null = null) => getDb().prepare(`UPDATE platform_ai_project_notification_watches
-      SET next_check_at=?,failures=?,error=? WHERE rule_id=? AND session_id=?`).run(Date.now() + delay, failures, error, watch.id, watch.session_id);
+    const update = (delay: number, failures = 0, error: string | null = null) => writeObservation(db => db.prepare(`UPDATE platform_ai_project_notification_watches
+      SET next_check_at=?,failures=?,error=? WHERE rule_id=? AND session_id=?`).run(Date.now() + delay, failures, error, watch.id, watch.session_id));
     update(30000);
     try {
       if (!canNotifyProject(watch, watch.session_id)) { update(300000); return; }
@@ -398,10 +414,11 @@ export class ProjectNotifications {
         this.record(watch, key, 'complete', message.text,message.task_reference?'ref:'+message.task_reference:replyTurnKey(owningUser),personalId,completion);
       }
       if (watch.rechecks > 0) {
-        getDb().prepare('UPDATE platform_ai_project_notification_watches SET next_check_at=MIN(next_check_at,?),rechecks=rechecks-1 WHERE rule_id=? AND session_id=? AND rechecks>0')
-          .run(Date.now() + 2000, watch.id, watch.session_id);
+        writeObservation(db => db.prepare('UPDATE platform_ai_project_notification_watches SET next_check_at=MIN(next_check_at,?),rechecks=rechecks-1 WHERE rule_id=? AND session_id=? AND rechecks>0')
+          .run(Date.now() + 2000, watch.id, watch.session_id));
       }
     } catch (error) {
+      if (error instanceof Database.SqliteError && /^SQLITE_(BUSY|LOCKED)(_|$)/.test(error.code)) throw error;
       update(Math.min(300000, 15000 * (watch.failures + 1)), watch.failures + 1, publicFailure(error));
     }
   }

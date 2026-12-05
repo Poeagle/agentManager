@@ -15,7 +15,7 @@ export function decodeCsv(text:string):unknown[][]{
   for(let i=0;i<line.length;i++){const c=line[i];if(c==='"'){if(quoted&&line[i+1]==='"'){value+='"';i++;}else quoted=!quoted;}else if(c===','&&!quoted){fields.push(value);value='';}else value+=c;}
   if(quoted)throw Error('Invalid CSV');fields.push(value);return fields.map(v=>JSON.parse(v));});
 }
-function atomic(path:string,text:string){
+export function writeUsageCacheFile(path:string,text:string){
  const temp=path+'.'+randomUUID()+'.tmp';let fd:number|undefined;
  try{fd=openSync(temp,'wx',0o600);writeFileSync(fd,text);fsyncSync(fd);closeSync(fd);fd=undefined;renameSync(temp,path);const directory=openSync(dirname(path),'r');try{fsyncSync(directory);}finally{closeSync(directory);}}
  finally{if(fd!==undefined)closeSync(fd);if(existsSync(temp))unlinkSync(temp);}
@@ -31,11 +31,11 @@ export function publishUsageCsv(account:string,snapshot:UsageCsvSnapshot){
  const manifest=join(root,'manifest.json');let old:any;try{old=JSON.parse(readFileSync(manifest,'utf8'));}catch{}
  if(old?.digest===digest){try{readUsageCsv(account);return;}catch{/* Republish damaged generation from verified input. */}}
  let previous:any;try{previous=JSON.parse(readFileSync(join(root,'manifest.previous.json'),'utf8'));}catch{}
- if(old&&old.digest!==digest){try{readUsageCsv(account);atomic(join(root,'manifest.previous.json'),JSON.stringify(old));previous=old;}catch{}}
+ if(old&&old.digest!==digest){try{readUsageCsv(account);writeUsageCacheFile(join(root,'manifest.previous.json'),JSON.stringify(old));previous=old;}catch{}}
  const hash=(value:string)=>createHash('sha256').update(value).digest('hex');
  const files={current:`current-${hash(contents.current)}.csv`,history:`hourly-${hash(contents.history)}.csv`,quota:`quota-${hash(contents.quota)}.csv`,observed:`observed-${hash(contents.observed)}.csv`};
- for(const key of ['current','history','quota','observed'] as const){const path=join(root,files[key]);if(!existsSync(path)||readFileSync(path,'utf8')!==contents[key])atomic(path,contents[key]);}
- atomic(manifest,JSON.stringify({version:1,account,day:snapshot.day,timezone:snapshot.timezone,checkpoint:snapshot.checkpoint??null,source:snapshot.source??null,digest,files}));
+ for(const key of ['current','history','quota','observed'] as const){const path=join(root,files[key]);if(!existsSync(path)||readFileSync(path,'utf8')!==contents[key])writeUsageCacheFile(path,contents[key]);}
+ writeUsageCacheFile(manifest,JSON.stringify({version:1,account,day:snapshot.day,timezone:snapshot.timezone,checkpoint:snapshot.checkpoint??null,source:snapshot.source??null,digest,files}));
  for(const file of readdirSync(root))if(/^(current|hourly|quota|observed)-[a-f0-9]{64}\.csv$/.test(file)&&!Object.values(files).includes(file)&&!Object.values(previous?.files??{}).includes(file)){try{unlinkSync(join(root,file));}catch{}}
 }
 export function readUsageCsv(account:string,previous=false):UsageCsvSnapshot|null{

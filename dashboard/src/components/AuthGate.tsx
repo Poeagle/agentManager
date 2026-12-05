@@ -14,6 +14,7 @@ export function AuthGate({ children }: { children: (user: AuthUser, logout: () =
     queryFn: ({ signal }) => api.auth.status(signal),
     retry: false,
     staleTime: 30_000,
+    refetchInterval: ({ state }) => state.data === undefined && state.status === 'error' ? 5_000 : false,
   });
 
   const logout = useCallback(async () => {
@@ -27,7 +28,7 @@ export function AuthGate({ children }: { children: (user: AuthUser, logout: () =
   if (!data && isError) {
     return (
       <div className="h-screen flex flex-col items-center justify-center gap-3" style={{ background: 'var(--bg)' }}>
-        <p role="alert" style={{ color: 'var(--text-primary)' }}>无法读取登录状态，请重试。</p>
+        <p role="alert" style={{ color: 'var(--text-primary)' }}>无法读取登录状态，正在自动重试。</p>
         <button type="button" className="rounded-md px-3 py-2" style={{ background: 'var(--accent)', color: 'white' }}
           disabled={isFetching} onClick={() => void refetch()}>
           重试

@@ -328,7 +328,8 @@ async function start() {
       app.log.warn({ err, agent: id }, 'Background session identity recovery failed');
     }
   }));
-  const refreshReports = () => refreshUsageReports().catch(() => app.log.warn('Codex usage reports will be retried by the collector'));
+  const refreshReports = () => refreshUsageReports().catch((error: NodeJS.ErrnoException) =>
+    app.log.warn({code: error.code, errorType: error.name}, 'Codex usage reports unavailable; background retry scheduled'));
   startAccountUsage(async signal => {
     await refreshReports();
     if (!signal.aborted) await collectSessionStatisticsInventory(signal);

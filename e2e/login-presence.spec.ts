@@ -2,6 +2,28 @@ import {test,expect} from '@playwright/test';
 import {createRequire} from 'node:module';
 import {join} from 'node:path';
 
+test('recovers the login screen after the login status endpoint returns', async ({page}) => {
+  const {needsSetup} = await (await page.request.get('/api/auth/status')).json();
+  if (needsSetup) {
+    const response = await page.request.post('/api/auth/setup', {data:{username:'e2e-admin',password:'test-password'}});
+    expect(response.ok()).toBe(true);
+  }
+  await page.context().clearCookies();
+  let available = false;
+  await page.route('**/api/auth/status', route => available ? route.continue() : route.fulfill({status:503}));
+  await page.clock.install();
+  await page.goto('/');
+  await expect(page.getByRole('alert')).toContainText('无法读取登录状态');
+
+  available = true;
+  await page.clock.fastForward(6_000);
+  await expect(page.getByRole('heading', {name:'登录 AgentManager'})).toBeVisible({timeout:3_000});
+  await page.getByLabel('用户名').fill('e2e-admin');
+  await page.getByLabel('密码').fill('test-password');
+  await page.getByRole('button', {name:'登录', exact:true}).click();
+  await expect(page.getByTitle('My account')).toBeVisible();
+});
+
 test('login IP, independent browser heartbeats and disconnects are visible in monitoring',async({page,browser},testInfo)=>{
  test.setTimeout(65_000);
  const auth=await(await page.request.get('/api/auth/status')).json();expect((await page.request.post(auth.needsSetup?'/api/auth/setup':'/api/auth/login',{data:{username:'e2e-admin',password:'test-password'}})).ok()).toBeTruthy();

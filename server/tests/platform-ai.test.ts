@@ -1,6 +1,7 @@
 import * as channelSession from '../src/services/platform-ai/channel-session.js';
 import { installPlatformApiRegistry } from '../src/services/platform-ai/api-registry.js';
 import Fastify, { type FastifyInstance } from 'fastify';
+import Database from 'better-sqlite3';
 import { createCipheriv, createHash, createPrivateKey, randomBytes, sign } from 'crypto';
 import { mkdirSync, readFileSync, statSync } from 'fs';
 import { join } from 'path';
@@ -9,6 +10,7 @@ import { authHook, createSession as createAuthSession, createUser, setProjectToo
 import { tabFileDirectory } from '../src/services/tab-storage.js';
 import { getDb } from '../src/db/index.js';
 import { platformAiRoutes } from '../src/routes/platform-ai.js';
+import { authRoutes } from '../src/routes/auth.js';
 import { projectRoutes } from '../src/routes/projects.js';
 import { sessionRoutes } from '../src/routes/sessions.js';
 import { scheduledTaskRoutes } from '../src/routes/scheduled-tasks.js';
@@ -24,7 +26,7 @@ import * as agents from '../src/services/platform-ai/agents.js';
 import { getAgent } from '../src/services/agents/index.js';
 import { broadcastEphemeral } from '../src/services/event-store.js';
 import { executePlatformTool } from '../src/services/platform-ai/tools.js';
-import { saveProjectNotification } from '../src/services/platform-ai/project-notifications.js';
+import { ProjectNotifications, saveProjectNotification } from '../src/services/platform-ai/project-notifications.js';
 import { saveNativeSessionTitle } from '../src/services/native-session-titles.js';
 
 const providerResponse = (message: Record<string, unknown>) => new Response(JSON.stringify({choices: [{message}]}), {status: 200});
@@ -133,6 +135,53 @@ describe('project-wide automatic notifications', () => {
   }
   async function checkAndDeliver() { worker.tick(); await worker.drain(); await deliverAfterGrace(); }
   function notices() { return getDb().prepare("SELECT * FROM platform_ai_outbox WHERE dedupe_key LIKE 'project-notice:%'").all() as Array<{status: string; content: string; error: string}>; }
+
+  it('keeps login status available during notification write contention and delivers once after release', async () => {
+    configure(); seedSession(); subscription(); provider();
+    const authApp = Fastify();
+    authApp.addHook('onRequest', authHook);
+    await authApp.register(authRoutes, {prefix: '/api'});
+    await authApp.ready();
+    const observer = new ProjectNotifications(app, new AbortController().signal);
+    const config = readAiConfig();
+    // Complete discovery before making the existing watch due under a real lock.
+    getDb().prepare('UPDATE platform_ai_project_notification_watches SET next_check_at=?').run(Date.now() + 60_000);
+    observer.tick(config);
+    await observer.drain();
+    getDb().prepare('UPDATE platform_ai_project_notification_watches SET next_check_at=0').run();
+    nativeMessages = [finalMessage()];
+    const db = getDb();
+    const busyTimeout = db.pragma('busy_timeout', {simple: true});
+    const writer = new Database(join(databaseDir, 'agentmanager.db'));
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now());
+    try {
+      // Let route readiness jobs finish before introducing the observer lock.
+      await new Promise<void>(resolve => setImmediate(resolve));
+      writer.exec('BEGIN IMMEDIATE');
+      const started = performance.now();
+      observer.tick(config);
+      expect(performance.now() - started).toBeLessThan(4_000);
+      expect(db.pragma('busy_timeout', {simple: true})).toBe(busyTimeout);
+      // Let the event loop process any unhandled rejection before draining.
+      await new Promise<void>(resolve => setImmediate(resolve));
+      const status = await authApp.inject('/api/auth/status');
+      expect(status.statusCode).toBe(200);
+      expect(status.json()).toEqual({needsSetup:false,authenticated:false,user:null});
+      expect(notices()).toHaveLength(0);
+      writer.exec('ROLLBACK');
+
+      clock.mockReturnValue(Date.now() + 10_000);
+      observer.tick(config);
+      await observer.drain();
+      await deliverAfterGrace();
+      expect(notices()).toEqual([expect.objectContaining({status:'sent',content:expect.stringContaining(nativeMessages[0].text)})]);
+    } finally {
+      writer.close();
+      clock.mockRestore();
+      await observer.drain();
+      await authApp.close();
+    }
+  });
 
   it('exposes only current-user projects and authorized recipients and rejects invalid or duplicate rules', async () => {
     const {rule} = subscription();

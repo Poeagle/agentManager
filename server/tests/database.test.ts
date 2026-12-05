@@ -44,6 +44,22 @@ it('checkpoints committed writes off the request connection and resumes after a 
 });
 
 describe('database schema and durable session identity', () => {
+  it('checks foreign keys during schema repair and keeps enforcement on after a normal restart', () => {
+    ({cleanup} = createTestDatabase());
+    const pragma = vi.spyOn(Database.prototype, 'pragma');
+    closeDb();
+    initDb();
+    expect(pragma).not.toHaveBeenCalledWith('foreign_key_check');
+    expect(getDb().pragma('foreign_keys', {simple:true})).toBe(1);
+    expect(() => getDb().prepare("INSERT INTO projects(id,name,path,owner_id) VALUES ('p','P','/tmp/p','missing-user')").run())
+      .toThrow(/FOREIGN KEY constraint failed/);
+
+    getDb().exec('DROP TRIGGER sessions_agent_identity_insert');
+    closeDb();
+    initDb();
+    expect(pragma).toHaveBeenCalledWith('foreign_key_check');
+  });
+
   it('migrates old project tool grants without reducing the owner or expanding members',()=>{
     const fixture=createTestDatabase();cleanup=fixture.cleanup;
     const owner=createUser({username:'migration-owner',password:'password1'});
