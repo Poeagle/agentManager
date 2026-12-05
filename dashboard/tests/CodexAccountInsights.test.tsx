@@ -1,9 +1,77 @@
 import {render,screen,fireEvent,within} from '@testing-library/react';
 import {QueryClient,QueryClientProvider} from '@tanstack/react-query';
-import {it,expect,vi} from 'vitest';
+import {afterEach,it,expect,vi} from 'vitest';
 import {CodexAccountInsights} from '../src/components/CodexAccountInsights';
 import {fetchJSON} from '../src/lib/api';
 vi.mock('../src/lib/api',()=>({fetchJSON:vi.fn()}));
+afterEach(()=>{
+ vi.restoreAllMocks();
+ sessionStorage.clear();
+});
+const status=(usedPercent:number,availableCount:number,resetsAt:number)=>({
+ account:{email:'fixture@example.invalid',plan:'pro'},
+ windows:[{usedPercent,windowDurationMins:10080,resetsAt}],
+ resets:{availableCount,credits:null},
+});
+
+it('shows the just-probed quota, reset time and card count after confirming one redemption',async()=>{
+ const calls=vi.mocked(fetchJSON);
+ calls.mockClear();
+ const confirm=vi.spyOn(window,'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+ calls.mockImplementation(async(url)=>{
+  if(url.endsWith('/insights'))return {usage:{rows:[],timezone:'UTC'}};
+  if(url.endsWith('/redeem'))return {outcome:'reset',refreshed:true,status:status(0,1,1900000000)};
+  return status(98,2,1899000000);
+ });
+ const client=new QueryClient();
+ const invalidate=vi.spyOn(client,'invalidateQueries');
+ render(<QueryClientProvider client={client}><CodexAccountInsights id="reset-snapshot" name="Fixture" onClose={()=>{}}/></QueryClientProvider>);
+ fireEvent.click(await screen.findByRole('button',{name:'重置卡 (2)'}));
+ expect(screen.getByText('剩余 2%')).toBeVisible();
+ fireEvent.click(screen.getByRole('button',{name:'重置额度'}));
+ expect(calls.mock.calls.some(([url])=>url.endsWith('/redeem'))).toBe(false);
+ fireEvent.click(screen.getByRole('button',{name:'重置额度'}));
+ expect(confirm).toHaveBeenLastCalledWith(expect.stringContaining('fixture@example.invalid'));
+ expect(await screen.findByText('剩余 100%')).toBeVisible();
+ expect(screen.getByText('重置 '+new Date(1900000000*1000).toLocaleString())).toBeVisible();
+ expect(screen.getByRole('button',{name:'重置卡 (1)'})).toBeVisible();
+ expect(screen.getByRole('status')).toHaveTextContent('额度已重置。 额度与卡片已更新。');
+ expect(invalidate).toHaveBeenCalled();
+ const redemptions=calls.mock.calls.filter(([url])=>url.endsWith('/redeem'));
+ expect(redemptions).toHaveLength(1);
+ expect(JSON.parse(String(redemptions[0][1]?.body))).toEqual({expected_email:'fixture@example.invalid',request_id:expect.any(String)});
+});
+
+it('reuses the same request after an uncertain result, including after reopening the dialog',async()=>{
+ const calls=vi.mocked(fetchJSON);
+ calls.mockClear();
+ const confirm=vi.spyOn(window,'confirm').mockReturnValue(true);
+ let redeemCount=0;
+ calls.mockImplementation(async(url)=>{
+  if(url.endsWith('/insights'))return {usage:{rows:[],timezone:'UTC'}};
+  if(url.endsWith('/redeem'))return {
+   outcome:++redeemCount===1?'unknown':'alreadyRedeemed',refreshed:true,status:status(0,0,1900000000),
+  };
+  return status(98,1,1899000000);
+ });
+ const client=new QueryClient();
+ const dialog=()=> <QueryClientProvider client={client}><CodexAccountInsights id="reset-uncertain" name="Fixture" onClose={()=>{}}/></QueryClientProvider>;
+ const initial=render(dialog());
+ fireEvent.click(await screen.findByRole('button',{name:'重置卡 (1)'}));
+ fireEvent.click(screen.getByRole('button',{name:'重置额度'}));
+ expect(await screen.findByText(/尚未确认重置结果/)).toBeVisible();
+ initial.unmount();
+ render(dialog());
+ fireEvent.click(await screen.findByRole('button',{name:'重置卡 (0)'}));
+ fireEvent.click(screen.getByRole('button',{name:'核对重置结果'}));
+ expect(await screen.findByText(/已确认这次重置成功/)).toBeVisible();
+ expect(screen.getByRole('button',{name:'重置额度'})).toBeDisabled();
+ const redemptions=calls.mock.calls.filter(([url])=>url.endsWith('/redeem'));
+ expect(redemptions).toHaveLength(2);
+ expect(redemptions[1][1]?.body).toBe(redemptions[0][1]?.body);
+ expect(confirm).toHaveBeenCalledOnce();
+});
+
 it.each([
  [{balance:'1250.075',unlimited:false},false,'1250.075'],
  [{balance:'0',unlimited:false},false,'0'],

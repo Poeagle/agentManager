@@ -130,7 +130,7 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'3.117.0',
+    version:'3.118.0',
     updatedAt:'2026-12-04',
     scope: 'Supported external automation API for authentication, project discovery and management, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted AgentManager projects, sessions, scheduled tasks, and configured prompt enhancement. This response is the single source of truth used by the dashboard guide and its copyable prompt.',
@@ -888,6 +888,22 @@ export function getAgentApiContract() {
           checked_at:'Last successful collection time or null',stale:'Whether the cache is stale',pending:'Whether the cache is empty',error:'Latest collection error or null',
         },
         errors:{403:'Administrator and Agent API read permission required',404:'Unknown or inaccessible account'},
+      },
+      {
+        category:'Agents',method:'POST',path:'/api/codex/environments/:id/reset-credits/redeem',
+        keywords:['Codex 重置额度','使用 Codex 重置卡'],
+        description:'Redeem one earned reset card and collect the selected account’s updated quota. The administrator confirms in the dashboard.',
+        request:{
+          id:{type:'string',required:true,description:'Codex account environment ID'},
+          expected_email:{type:'string',required:true,description:'Account displayed at confirmation'},
+          request_id:{type:'string',required:true,description:'UUID; reuse it to check the same attempt'},
+        },
+        response:{
+          outcome:'reset | alreadyRedeemed | nothingToReset | noCredit | unknown',
+          refreshed:'Whether the account status was collected successfully after the attempt',
+          status:'Account status snapshot, including the quota windows and earned reset cards',
+        },
+        errors:{400:'Invalid request',403:'Administrator browser session required',404:'Unknown or inaccessible account',409:'Account changed, unavailable for redemption, or busy',503:'Live account check failed before redemption'},
       },
       {
         category:'Agents',method:'GET',path:'/api/scheduled-tasks/agent-quota?project_id=:projectId&agent_id=:agentId',

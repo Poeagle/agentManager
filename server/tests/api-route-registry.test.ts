@@ -58,6 +58,13 @@ it('classifies every registered API route and rejects obsolete dashboard operati
       .toMatchObject({transport:'user',parameters:expect.stringContaining('project_ids')});
     expect(catalog.describe('PUT /api/platform-ai/channel-tabs/:id', {agent_api:'write'})?.parameters)
       .toContain('conversation?: {id, title}');
+    const resetId = 'POST /api/codex/environments/:id/reset-credits/redeem';
+    const resetGrants = {agent_api:'write',settings:'write'} as const;
+    expect(catalog.search('使用 Codex 重置卡', resetGrants, 1, 'POST'))
+      .toMatchObject([{endpoint_id:resetId,transport:'user'}]);
+    const reset = catalog.describe(resetId, resetGrants);
+    expect(reset).toMatchObject({transport:'user',response:{refreshed:expect.any(String)}});
+    expect(reset?.invoke).toBeUndefined();
     const bindingGrants = {settings:'write',roles:'write'} as const;
     expect(catalog.search('绑定机器人会话与平台用户', bindingGrants, 1, 'POST'))
       .toMatchObject([{endpoint_id:'POST /api/platform-ai/bindings',transport:'user'}]);

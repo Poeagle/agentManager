@@ -2,7 +2,7 @@ import {runUsageJob} from '../services/agents/codex/usage-collection-jobs.js';
 import {accountConfigFiles} from '../services/agents/codex/account-config-files.js';
 import {accountUsageSources,initAccountUsage} from '../services/agents/codex/account-usage.js';
 import {readUsageReport,refreshUsageReports,usageReportPageSize,usageReportTarget} from '../services/agents/codex/usage-reports.js';
-import {cachedAccountStatus,initAccountStatus} from '../services/agents/codex/account-status.js';
+import {cachedAccountStatus,initAccountStatus,publicAccountStatus,redeemAccountReset} from '../services/agents/codex/account-status.js';
 import {cachedEngineBalance,cachedEngineModelCatalog,initEngineBalance} from '../services/agents/codex/engine-balance.js';
 import {readCodexAccountDetails} from '../services/agents/codex/account-details.js';
 import {environmentUsage,closeEnvironmentTabs} from '../services/agents/codex/environment-usage.js';
@@ -48,6 +48,11 @@ const accountInsightsQuery = z.object({
  limit: usagePageNumber.pipe(z.number().min(1).max(usageReportPageSize)).optional(),
  offset: usagePageNumber.pipe(z.number().max(5000)).optional(),
 }).refine(q => !q.from || !q.to || q.from <= q.to);
+
+const resetCreditRequest=z.strictObject({
+ expected_email:z.string().trim().min(1).max(320),
+ request_id:z.uuid(),
+});
 
 const claudeEnvironmentSummary=async(userId:string)=>import('../services/agents/claude/providers.js').then(({enabledClaudeProviders,claudeEnvironmentName,canControlClaudeEnvironment})=>({
  environments:[
@@ -96,7 +101,25 @@ export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
   if(!account||account.kind==='native'&&!canControlEnvironment(account.id,req.user!.id))return reply.code(404).send({error:'账号不存在或无权访问'});
   if(req.user!.role!=='admin')return reply.code(403).send({error:'仅管理员可查看账号详情'});
   reply.header('Cache-Control','private, no-store');
-  const {quota:_,reason:__,official_subscription:___,...status}=cachedAccountStatus(account.id);return status;
+  return publicAccountStatus(account.id);
+ });
+ app.post<{Params:{id:string}}>('/codex/environments/:id/reset-credits/redeem',async(req,reply)=>{
+  if(!requirePermission(req,reply,'agent_api','read'))return;
+  const account=visibleCodexEnvironments(req.user!.id).find(e=>e.id===req.params.id&&e.enabled&&e.kind!=='provider');
+  if(!account||!canControlEnvironment(account.id,req.user!.id))return reply.code(404).send({error:'账号不存在或无权控制'});
+  if(req.user!.role!=='admin'||req.apiKeyGrants||req.headers.authorization)
+   return reply.code(403).send({error:'请由管理员在网页账号详情中确认重置'});
+  const input=resetCreditRequest.safeParse(req.body);
+  if(!input.success)return reply.code(400).send({error:'无效的重置请求'});
+  reply.header('Cache-Control','private, no-store');
+  const result=await redeemAccountReset(account.id,input.data.expected_email,input.data.request_id);
+  switch(result.rejected) {
+   case 'busy':return reply.code(409).send({error:'此账号已有重置请求正在处理'});
+   case 'accountChanged':return reply.code(409).send({error:'Codex 登录账号已变更，请刷新并确认账号'});
+   case 'unsupported':return reply.code(409).send({error:'此 Codex 环境不支持订阅额度重置'});
+   case 'unavailable':return reply.code(503).send({error:'暂时无法核对 Codex 账号，请稍后重试'});
+   default:return result;
+  }
  });
  app.get<{Params:{id:string}}>('/users/:id/codex-environments',async(req,reply)=>{
   if(!requirePermission(req,reply,'users','read')||!requirePermission(req,reply,'settings','read'))return;

@@ -67,6 +67,7 @@ const entries = [
     ['GET /api/codex/environments', '列出可用的 Codex 账号和 Provider', 'Query: management=true 读取管理视图'],
     ['GET /api/codex/environments/:id/insights', '按日期查询 Codex 账号在各项目的用量和额度消耗'],
     ['GET /api/codex/environments/:id/reset-credits', '查询 Codex 消费 Credits 余额、周额度和重置卡有效期', 'Path: id 为账号环境 ID。管理员读取五分钟后台缓存。usageCredits.balance 保留上游字符串，usageCredits.unlimited 表示不限量。'],
+    ['POST /api/codex/environments/:id/reset-credits/redeem', '使用一张 Codex 重置卡并立即探测所选账号的额度。由管理员在网页确认。', 'Body: expected_email, request_id（UUID，同一次尝试复用）。响应包含重置结果、采集状态和额度快照。', 'user'],
     ['GET /api/codex/environments/:id/balance', '查询 Codex 账号余额与认证模式'],
     ['GET /api/codex/balance-groups/:group/insights', '读取后台生成的 Codex 余额分组用量报表'],
     ['GET /api/codex/environments/:id/quota', '查询指定 Codex 账号剩余额度'],

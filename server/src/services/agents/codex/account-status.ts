@@ -9,6 +9,7 @@ import {codexQuotaExhausted} from './quota-error.js';
 import type {AgentContext} from '../types.js';
 
 const pending=new Map<string,Promise<void>>();
+const pendingResets = new Set<string>();
 const exhaustedAccounts=new Map<string,number>();
 const lastHandoffRefresh=new Map<string,number>();
 const SAMPLE_MAX_AGE=600000;
@@ -17,6 +18,24 @@ const HANDOFF_REFRESH_WAIT=8000;
 const identity=(e:CodexEnvironment)=>JSON.stringify(e.kind==='account'?[e.connection?.username,e.connection?.codexHome]:['native',localHome(e)]);
 function officialEndpoint(value:unknown,origin:string):boolean {
  return value==null||typeof value==='string'&&URL.canParse(value)&&new URL(value).origin===origin;
+}
+
+type SubscriptionConfig = {
+ model_provider?: string;
+ model_providers?: Record<string, {env_key?: string; requires_openai_auth?: boolean; base_url?: string}>;
+ openai_base_url?: string;
+ chatgpt_base_url?: string;
+};
+
+function officialSubscription(type:string,config:SubscriptionConfig|null|undefined):boolean|null {
+ if(type!=='chatgpt'&&type!=='chatgptAuthTokens')return false;
+ if(!config)return null;
+ const provider=config.model_providers?.openai;
+ return (config.model_provider==null||config.model_provider==='openai')
+  && !provider?.env_key && provider?.requires_openai_auth!==false
+  && officialEndpoint(provider?.base_url,'https://api.openai.com')
+  && officialEndpoint(config.openai_base_url,'https://api.openai.com')
+  && officialEndpoint(config.chatgpt_base_url,'https://chatgpt.com');
 }
 
 function usageCreditsFromSnapshot(credits: { balance?: unknown; unlimited?: unknown } | null | undefined) {
@@ -38,14 +57,7 @@ export async function collectAccountStatus(id:string,collectionStartedAt=new Dat
     const auth=await request('account/read',{});
     if(!auth.account||auth.account.type==='apiKey')return {account:{email:null,plan:null},windows:[],resets:null,quota:null,reason:'not_applicable'};
     const [limits,runtime]=await Promise.all([request('account/rateLimits/read',{}),request('config/read',{}).catch(()=>null)]);
-    const config=runtime?.config,provider=config?.model_providers?.openai;
-    const subscription=auth.account.type==='chatgpt'||auth.account.type==='chatgptAuthTokens';
-    const official_subscription=subscription&&!config?null:subscription
-     &&(config.model_provider==null||config.model_provider==='openai')
-     &&!provider?.env_key&&provider?.requires_openai_auth!==false
-     &&officialEndpoint(provider?.base_url,'https://api.openai.com')
-     &&officialEndpoint(config.openai_base_url,'https://api.openai.com')
-     &&officialEndpoint(config.chatgpt_base_url,'https://chatgpt.com');
+    const official_subscription=officialSubscription(auth.account.type,runtime?.config);
     const raw=limits.rateLimitResetCredits,snapshot=limits.rateLimitsByLimitId?.codex??limits.rateLimits;
     let quota=null;try{quota=codexWeeklyQuotaFromResponse(limits);}catch{/* Reset cards may be available without a weekly window. */}
     const finite=(v:unknown)=>typeof v==='number'&&Number.isFinite(v)?v:null;
@@ -75,6 +87,52 @@ export function cachedAccountStatus(id:string,environment=getCodexEnvironment(id
  const stale=!!row?.error||!!row?.checked_at&&Date.now()-Date.parse(row.checked_at)>SAMPLE_MAX_AGE;
  return {...data,usageCredits:data.usageCredits??null,quota:data.quota?{...data.quota,...stale?{stale:true}:{}}:null,checked_at:row?.checked_at??null,error:row?.error??null,stale,pending:!row?.data};
 }
+export function publicAccountStatus(id:string) {
+ const {quota:_,reason:__,official_subscription:___,...status}=cachedAccountStatus(id);
+ return status;
+}
+
+type ResetOutcome = 'reset' | 'alreadyRedeemed' | 'nothingToReset' | 'noCredit' | 'unknown';
+const resetOutcomes:readonly unknown[]=['reset','alreadyRedeemed','nothingToReset','noCredit'];
+
+export async function redeemAccountReset(id:string,expectedEmail:string,idempotencyKey:string) {
+ const environment=getCodexEnvironment(id);
+ const email=expectedEmail.trim().toLowerCase();
+ if(pendingResets.has(email))return {rejected:'busy'} as const;
+ pendingResets.add(email);
+ try {
+  let submitted=false;
+  let outcome:ResetOutcome='unknown';
+  try {
+   const result=await runInCodexEngine(await engineForEnvironment(id),()=>withCodexConnection(async request=>{
+    const [auth,runtime]=await Promise.all([request('account/read',{}),request('config/read',{})]);
+    const current=getCodexEnvironment(id);
+    if(!current.enabled||identity(current)!==identity(environment)||auth.account?.email?.trim().toLowerCase()!==email)
+     return {rejected:'accountChanged'} as const;
+    if(officialSubscription(auth.account?.type,runtime?.config)!==true)
+     return {rejected:'unsupported'} as const;
+    submitted=true;
+    const response=await request('account/rateLimitResetCredit/consume',{idempotencyKey});
+    return {outcome:response?.outcome};
+   }));
+   if('rejected' in result&&result.rejected)return {rejected:result.rejected};
+   if(resetOutcomes.includes(result.outcome))outcome=result.outcome;
+  } catch {
+   if(!submitted)return {rejected:'unavailable'} as const;
+  }
+
+  // A collection that started before redemption may still contain the old windows.
+  await pending.get(id);
+  await collectAccountStatus(id);
+  const status=publicAccountStatus(id);
+  const refreshed=!status.pending&&!status.stale&&status.account?.email?.trim().toLowerCase()===email;
+  if(outcome==='reset'||outcome==='alreadyRedeemed')exhaustedAccounts.delete(email);
+  return {outcome,refreshed,status};
+ } finally {
+  pendingResets.delete(email);
+ }
+}
+
 function officialAccount(environment: CodexEnvironment,allowStale=false) {
  if(!environment.enabled||environment.kind==='provider')return null;
  const status=cachedAccountStatus(environment.id,environment);

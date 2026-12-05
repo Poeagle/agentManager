@@ -63,6 +63,7 @@ python3 scripts/platform_api.py capabilities
 | 查看会话中生成的图片 | 解析 `GET /api/sessions/:id/conversation` 的 `messages[].generated_image`。通过文件传输命令，以对应项目 ID 和返回的 `path` 调用 `GET /api/files/preview?project_id=…&path=…`，`name` 用于显示。实时客户端从 `history` 帧取得同一条目。 |
 | 查询 Codex 周额度 | 全局用 `GET /api/agent-quota/:agent`，`path_params.agent` 填 `codex`。定时任务用 `GET /api/scheduled-tasks/agent-quota`，`query` 传 `project_id` 和 `agent_id: codex`。 |
 | 查询 Codex 消费 Credits 余额 | 管理员用 `GET /api/codex/environments/:id/reset-credits`，读取 `usageCredits`。[参数与示例](#codex-消费-credits-余额) |
+| 使用 Codex 重置卡并刷新额度 | 管理员在账号详情的「重置卡」中确认「重置额度」。[回执与调用边界](#codex-重置额度) |
 | 查看 Codex 账号的额度消耗分布 | 从 `GET /api/codex/environments` 取得账号 ID，再由管理员按日期分页读取 `GET /api/codex/environments/:id/insights`。 |
 | 查看平台设置、健康状态或权限 | 分别定位 `GET /api/settings`、`GET /api/health` 或 `GET /api/rbac/me`。`GET /api/health` 可直接查询。 |
 
@@ -157,3 +158,9 @@ python3 scripts/platform_api.py call-socket <<'JSON'
 {"endpoint_id":"WS /api/stream","until_type":"session.lifecycle","timeout_ms":10000}
 JSON
 ```
+
+## Codex 重置额度
+
+管理员在网页的 Codex 账号详情打开「重置卡」，点击「重置额度」并确认账号。兑换成功使用一张可用卡，随后立即采集该账号的额度窗口、下次重置时间和剩余卡数。结果未知时，使用页面上的「核对重置结果」复用同一次请求。
+
+网页使用 `POST /api/codex/environments/:id/reset-credits/redeem`，请求体包含 `expected_email` 和用于同一次兑换的 UUID `request_id`。响应的 `outcome` 是兑换结果，`refreshed` 表示是否取得最新快照，`status` 包含额度窗口和重置卡。该接口需要管理员浏览器会话。Agent 可用 `GET /api/codex/environments/:id/reset-credits` 读取已采集的结果。

@@ -173,6 +173,79 @@ describe('Codex account environments and platform ACLs',()=>{
   expect(denied.json()).not.toHaveProperty('usageCredits');
   expect(stream.withCodexConnection).not.toHaveBeenCalled();
  });
+ it('uses one reset card in the selected account and returns the newly probed quota',async()=>{
+  const e=await create();
+  const path=`/api/codex/environments/${encodeURIComponent(e.id)}/reset-credits`;
+  const url=path+'/redeem';
+  const email='fixture@example.invalid',request_id=randomUUID();
+  const payload={expected_email:email,request_id};
+  const key='amk_'+Buffer.alloc(32,1).toString('base64url');
+  getDb().prepare('INSERT INTO api_keys(id,user_id,name,token_hash,grants,created_at,expires_at) VALUES(?,?,?,?,?,?,?)')
+   .run('reset-key',admin.id,'fixture',hashApiKey(key),JSON.stringify({settings:'write',agent_api:'write'}),new Date().toISOString(),new Date(Date.now()+3600000).toISOString());
+  let used=98,available=2;
+  const rpc=vi.fn(async(method:string,params:unknown)=>{
+   if(method==='account/read')return {account:{type:'chatgpt',email}};
+   if(method==='config/read')return {config:{}};
+   if(method==='account/rateLimitResetCredit/consume'){
+    expect(params).toEqual({idempotencyKey:request_id});
+    if(used===0)return {outcome:'alreadyRedeemed'};
+    used=0;available--;
+    return {outcome:'reset'};
+   }
+   if(method==='account/rateLimits/read')return {
+    rateLimitResetCredits:{availableCount:available},
+    rateLimits:{secondary:{usedPercent:used,windowDurationMins:10080,resetsAt:used===0?1900000000:1899000000}},
+   };
+   throw Error('Unexpected Codex request');
+  });
+  vi.spyOn(stream,'withCodexConnection').mockImplementation(async callback=>callback(rpc,{userAgent:null}));
+  const post=(headers:Record<string,string>,body=payload)=>app.inject({method:'POST',url,headers,payload:body});
+  expect((await post({cookie:cookies.owner})).statusCode).toBe(403);
+  expect((await post({cookie:cookies.other})).statusCode).toBe(404);
+  expect((await post({authorization:`Bearer ${key}`})).statusCode).toBe(403);
+  expect((await post({cookie:cookies.admin},{...payload,request_id:'invalid'})).statusCode).toBe(400);
+  expect(rpc).not.toHaveBeenCalled();
+  expect((await post({cookie:cookies.admin},{...payload,expected_email:'other@example.invalid'})).statusCode).toBe(409);
+  expect(rpc.mock.calls.some(([method])=>method==='account/rateLimitResetCredit/consume')).toBe(false);
+  const first=await post({cookie:cookies.admin});
+  expect(first.statusCode).toBe(200);
+  const snapshot={windows:[{usedPercent:0,windowDurationMins:10080,resetsAt:1900000000}],resets:{availableCount:1}};
+  expect(first.json()).toMatchObject({outcome:'reset',refreshed:true,status:snapshot});
+  expect((await app.inject({url:path,headers:{cookie:cookies.admin}})).json()).toMatchObject(snapshot);
+  expect((await app.inject({url:path.replace('/reset-credits','/quota'),headers:{cookie:cookies.owner}})).json())
+   .toMatchObject({quota:{remainingPercent:100,usedPercent:0,resetsAt:1900000000}});
+  expect(transport.ensureAccountTransport).toHaveBeenCalledWith(e.id,expect.objectContaining({username:'ymchen'}));
+  expect((await post({cookie:cookies.admin})).json()).toMatchObject({outcome:'alreadyRedeemed',refreshed:true,status:snapshot});
+ });
+ it('rechecks quota when the reset result is unknown and prevents concurrent redemption',async()=>{
+  const e=await create(),email='fixture@example.invalid';
+  const url=`/api/codex/environments/${encodeURIComponent(e.id)}/reset-credits/redeem`;
+  const post=()=>Promise.resolve(app.inject({method:'POST',url,headers:{cookie:cookies.admin},
+   payload:{expected_email:email,request_id:randomUUID()}}));
+  let announce!:()=>void,unblock!:()=>void;
+  const submitted=new Promise<void>(resolve=>{announce=resolve;});
+  const wait=new Promise<void>(resolve=>{unblock=resolve;});
+  const rpc=vi.fn(async(method:string)=>{
+   if(method==='account/read')return {account:{type:'chatgpt',email}};
+   if(method==='config/read')return {config:{}};
+   if(method==='account/rateLimitResetCredit/consume'){
+    announce();await wait;
+    throw Error('socket closed');
+   }
+   if(method==='account/rateLimits/read')return {
+    rateLimitResetCredits:{availableCount:1},
+    rateLimits:{secondary:{usedPercent:0,windowDurationMins:10080,resetsAt:1900000000}},
+   };
+  });
+  vi.spyOn(stream,'withCodexConnection').mockImplementation(async callback=>callback(rpc,{userAgent:null}));
+  const initial=post();
+  try{
+   await submitted;
+   expect((await post()).statusCode).toBe(409);
+  }finally{unblock();}
+  expect((await initial).json()).toMatchObject({outcome:'unknown',refreshed:true,status:{resets:{availableCount:1}}});
+  expect(rpc.mock.calls.filter(([method])=>method==='account/rateLimitResetCredit/consume')).toHaveLength(1);
+ });
  it('reads quota through the selected account and denies unassigned, disabled and native environments',async()=>{
   const e=await create();
   const request=vi.fn(async(method:string)=>method==='account/read'?{account:{type:'chatgpt'}}:{rateLimits:{secondary:{usedPercent:30,windowDurationMins:10080}}});

@@ -1,5 +1,5 @@
 import {Fragment,useMemo,useState} from 'react';
-import {useQuery} from '@tanstack/react-query';
+import {useMutation,useQuery,useQueryClient} from '@tanstack/react-query';
 import {ChevronRight,Folder,RefreshCw,Cpu} from 'lucide-react';
 import {Dialog} from './Dialog';
 import {fetchJSON} from '../lib/api';
@@ -12,6 +12,28 @@ import {allocateUsagePeriods} from './usage-period-allocation';
 import {formatEstimatedTokenCost} from './estimated-token-cost';
 type Usage={storage?:{kind:'csv'|'database';path:string};quota_hours?:Array<{hour:string;quota:number}>;quota_range?:{start:string|null;end:string|null;gaps?:number};timezone_pending?:string|null;unassigned?:{tokens:Record<string,number|null>;requests:number;estimated_credits:number|null;estimated_usd?:number|null}|null;initialized?:boolean;report_pending?:boolean;checked_at:string|null;partial:boolean;error:string|null;rows:Row[];timezone:string;credit_rate_date?:string;usd_rate_date?:string;progress?:{history_files?:number;files_selected?:number;mode?:string;day?:string;files_total:number;files_complete:number;bytes_total:number;bytes_read:number}|null};
 type AccountStatus={collection_started_at?:string|null;checked_at?:string|null;error?:string|null;stale?:boolean;pending?:boolean;account:{email:string|null;plan:string|null};windows?:Array<{usedPercent:number;windowDurationMins:number|null;resetsAt:number|null}>;usageCredits?:{balance:string|null;unlimited:boolean}|null;resets:{availableCount:number;credits:Array<{expiresAt:number|null;grantedAt:number|null;status:string|null}>|null}|null};
+type ResetResult={
+ outcome:'reset'|'alreadyRedeemed'|'nothingToReset'|'noCredit'|'unknown';
+ refreshed:boolean;
+ status:AccountStatus;
+};
+const resetMessages:Record<ResetResult['outcome'],string>={
+ reset:'额度已重置。',
+ alreadyRedeemed:'已确认这次重置成功。',
+ nothingToReset:'当前额度无需重置，重置卡未使用。',
+ noCredit:'此账号没有可用的重置卡。',
+ unknown:'尚未确认重置结果。可使用同一请求继续核对。',
+};
+
+function resetRequestId() {
+ // LAN HTTP supports getRandomValues even when randomUUID is unavailable.
+ const bytes=crypto.getRandomValues(new Uint8Array(16));
+ bytes[6]=(bytes[6]&15)|64;
+ bytes[8]=(bytes[8]&63)|128;
+ const hex=Array.from(bytes,byte=>byte.toString(16).padStart(2,'0')).join('');
+ return [hex.slice(0,8),hex.slice(8,12),hex.slice(12,16),hex.slice(16,20),hex.slice(20)].join('-');
+}
+
 const numeric=(n:number|null|undefined)=>n==null?'—':n.toLocaleString(undefined,{maximumFractionDigits:2});
 const compact=(n:number|null)=>n===null?'—':new Intl.NumberFormat('en-US',{notation:'compact',maximumFractionDigits:1}).format(n);
 const quotaNumber=(n:number|null)=>n===null?'':n.toLocaleString(undefined,{maximumFractionDigits:4});
@@ -45,7 +67,25 @@ export function CodexAccountInsights({id,name,onClose,groupId,apiOverview}:{id:s
   staleTime:query=>query.state.data?.usage.report_pending?0:300_000,
   refetchInterval:query=>query.state.data?.usage.report_pending?5000:300_000,
  });
- const resets=useQuery({queryKey:['codex-reset-credits',id],queryFn:()=>fetchJSON<AccountStatus>(base+'/reset-credits'),retry:false,refetchInterval:300000,staleTime:300000,enabled:!apiMode});
+ const client=useQueryClient();
+ const resetKey=['codex-reset-credits',id];
+ const resets=useQuery({queryKey:resetKey,queryFn:({signal})=>fetchJSON<AccountStatus>(base+'/reset-credits',{signal}),retry:false,refetchInterval:300000,staleTime:300000,enabled:!apiMode});
+ const redemption=useMutation({
+  mutationFn:({email,requestId}:{email:string;requestId:string;storageKey:string})=>fetchJSON<ResetResult>(base+'/reset-credits/redeem',{
+   method:'POST',
+   headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({expected_email:email,request_id:requestId}),
+  }),
+  retry:false,
+  onSuccess:async(result,{storageKey})=>{
+   if(result.outcome!=='unknown')sessionStorage.removeItem(storageKey);
+   await client.cancelQueries({queryKey:resetKey,exact:true});
+   client.setQueryData(resetKey,result.status);
+   void client.invalidateQueries({
+    predicate:({queryKey})=>queryKey[0]==='agent-weekly-quota'&&(queryKey[1]==='codex'||queryKey[2]==='codex'),
+   });
+  },
+ });
  const data=usage.data?.usage;
  const pricing=(data as (Usage&{api_pricing?:{currency:string;timezone?:string;today:ApiCost&{date:string;partial:boolean}}})|undefined)?.api_pricing;
  const timezone=data?.timezone||Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -66,6 +106,19 @@ export function CodexAccountInsights({id,name,onClose,groupId,apiOverview}:{id:s
  const displayTable=apiMode?{...table,columns:table.columns.filter(column=>!['cost','share'].includes(column.key))}:table;
  const periodName=dimension==='total'?'范围':dimension==='hour'?'小时':dimension==='day'?'日期':dimension==='week'?'周期':'月份';
  const cards=resets.data?.resets;
+ const accountEmail=resets.data?.account.email;
+ const attemptStorageKey='codex-reset-attempt:'+id+':'+accountEmail?.toLowerCase();
+ const pendingAttempt=accountEmail?sessionStorage.getItem(attemptStorageKey):null;
+ const resetMessage=redemption.data
+  ? resetMessages[redemption.data.outcome]+(redemption.data.refreshed?' 额度与卡片已更新。':' 暂未取得最新额度，页面将继续读取后台状态。')
+  : null;
+ const redeem=()=>{
+  if(!accountEmail||redemption.isPending)return;
+  if(!pendingAttempt&&!window.confirm(`为 ${accountEmail} 重置 Codex 额度？成功后将使用 1 张重置卡。`))return;
+  const requestId=pendingAttempt??resetRequestId();
+  sessionStorage.setItem(attemptStorageKey,requestId);
+  redemption.mutate({email:accountEmail,requestId,storageKey:attemptStorageKey});
+ };
  const usageCredits=resets.data?.usageCredits;
  const creditBalance=usageCredits?.unlimited?'不限量':usageCredits?.balance;
  const creditBalanceText=creditBalance??(resets.isError||resets.data?.error?'暂不可用':resets.isPending||resets.data?.pending?'读取中…':'未提供');
@@ -85,7 +138,14 @@ export function CodexAccountInsights({id,name,onClose,groupId,apiOverview}:{id:s
    {tab==='cards'&&tabs}
 </>}
    {tab==='cards'?<section aria-label="重置卡" className="ci-section">
-    <h4>重置卡：{resets.isPending?'读取中…':cards?`${cards.availableCount} 张`:'未提供'}</h4>
+    <div className="ci-reset-actions">
+     <h4>重置卡：{resets.isPending?'读取中…':cards?`${cards.availableCount} 张`:'未提供'}</h4>
+     <button type="button" className="ci-button" onClick={redeem} disabled={redemption.isPending||!accountEmail||(!pendingAttempt&&!cards?.availableCount)}>
+      {redemption.isPending?'重置并更新额度中…':pendingAttempt?'核对重置结果':'重置额度'}
+     </button>
+    </div>
+    {redemption.isError&&<p className="ci-notice" role="alert">{redemption.error.message || '无法确认重置结果。可使用同一请求继续核对。'}</p>}
+    {resetMessage&&<p className="ci-notice" role="status">{resetMessage}</p>}
     {resets.isError&&<p className="ci-notice" role="alert">重置卡读取失败，请刷新重试。</p>}
     {cards?.credits===null&&<p className="ci-muted">服务仅返回数量，未提供到期明细。</p>}
     {cards?.credits&&<TableFrame label="重置卡列表" className="ci-table-scroll" tableClassName="ci-table" header={<><th>卡片</th><th>状态</th><th>发放时间</th><th>到期时间</th></>}>{cards.credits.map((c,i)=><tr key={i}><td>重置卡 {i+1}</td><td><span className="ci-tag">{c.status==='available'?'可用':c.status||'未提供'}</span></td><td>{time(c.grantedAt)}</td><td>{time(c.expiresAt)}</td></tr>)}</TableFrame>}
