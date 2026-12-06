@@ -688,12 +688,10 @@ export interface AgentProgressStatistics {turn_id:string;revision?:number;tokens
 export interface AgentQuotaPort {
   /** Match a definitive provider-side subscription exhaustion. */
   exhausted?(context: AgentContext, error: unknown): boolean;
-  /** Record authoritative exhaustion while the background sample catches up. */
-  observeExhaustion?(context: AgentContext): void;
   /** Authorized alternate accounts in submission order for a fresh conversation. */
   handoffAccounts?(context: AgentContext): ReadonlyArray<{id:string;label:string}>;
-  /** Refresh uncertain account eligibility when no handoff candidate is available. Cache reads stay inert. */
-  refreshHandoffQuota?(context: AgentContext): Promise<void>;
+  /** Confirm the target can receive subscription traffic before transferring history. */
+  verifyHandoffAccount?(context: AgentContext, environmentId: string): Promise<void>;
   shutdown?(): void | Promise<void>;
   read(force?: boolean): Promise<{
     usedPercent: number;

@@ -7,7 +7,7 @@ describe('Agent API contract', () => {
     const keys = contract.endpoints.map((endpoint) => `${endpoint.method} ${endpoint.path}`);
 
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('3.119.2');
+    expect(contract.version).toBe('3.119.3');
     expect(contract.endpoints.find(endpoint => endpoint.method === 'POST' && endpoint.path === '/api/scheduled-tasks'))
       .toMatchObject({request:{start_conditions:{description:expect.stringContaining('Managed targets use Agent runtime state')}}});
     expect(contract.endpoints.find(endpoint=>endpoint.method==='POST'&&endpoint.path==='/api/agent-docs/tabs/:id/environments'))

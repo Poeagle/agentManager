@@ -10,11 +10,7 @@ import type {AgentContext} from '../types.js';
 
 const pending=new Map<string,Promise<void>>();
 const pendingResets = new Set<string>();
-const exhaustedAccounts=new Map<string,number>();
-const lastHandoffRefresh=new Map<string,number>();
 const SAMPLE_MAX_AGE=600000;
-const HANDOFF_REFRESH_COOLDOWN=30000;
-const HANDOFF_REFRESH_WAIT=8000;
 const identity=(e:CodexEnvironment)=>JSON.stringify(e.kind==='account'?[e.connection?.username,e.connection?.codexHome]:['native',localHome(e)]);
 function officialEndpoint(value:unknown,origin:string):boolean {
  return value==null||typeof value==='string'&&URL.canParse(value)&&new URL(value).origin===origin;
@@ -126,123 +122,52 @@ export async function redeemAccountReset(id:string,expectedEmail:string,idempote
   await collectAccountStatus(id);
   const status=publicAccountStatus(id);
   const refreshed=!status.pending&&!status.stale&&status.account?.email?.trim().toLowerCase()===email;
-  if(outcome==='reset'||outcome==='alreadyRedeemed')exhaustedAccounts.delete(email);
   return {outcome,refreshed,status};
  } finally {
   pendingResets.delete(email);
  }
 }
 
-function officialAccount(environment: CodexEnvironment,allowStale=false) {
- if(!environment.enabled||environment.kind==='provider')return null;
+function subscriptionEmail(environment: CodexEnvironment): string | null {
  const status=cachedAccountStatus(environment.id,environment);
- if(status.official_subscription!==true||(!allowStale&&status.stale)||!status.checked_at)return null;
- const email=typeof status.account?.email==='string'?status.account.email.trim().toLowerCase():null;
- return email?{status,email}:null;
-}
-export function codexSubscriptionExhausted(context: AgentContext, error: unknown) {
- // A definitive rejection can trigger an account refresh even if identity data is stale.
- return codexQuotaExhausted(error)&&!!officialAccount(getCodexEnvironment(sessionEnvironmentId(context.session)),true);
-}
-export function observeCodexExhaustion(context: AgentContext) {
- markCodexAccountExhausted(getCodexEnvironment(sessionEnvironmentId(context.session)));
-}
-export function markCodexAccountExhausted(environment: CodexEnvironment) {
- const account=officialAccount(environment,true);
- if(!account)return;
- const now=Date.now();
- for(const [key,time] of exhaustedAccounts)if(now-time>SAMPLE_MAX_AGE)exhaustedAccounts.delete(key);
- exhaustedAccounts.set(account.email,now);
-}
-function remainingQuota(status: ReturnType<typeof cachedAccountStatus>, now: number) {
- const windows=status.windows as Array<{usedPercent:number;resetsAt:number|null}>;
- if(!windows.length)return null;
- const current=windows.filter(window=>window.resetsAt===null?window.usedPercent<100:window.resetsAt*1000>now);
- const remaining=Math.min(...current.map(window=>Math.max(0,100-window.usedPercent)));
- // Positive capacity requires every reported window to have a current sample.
- return remaining===0||current.length===windows.length?remaining:null;
+ return status.official_subscription===true ? status.account?.email?.trim().toLowerCase() || null : null;
 }
 
-function allowedHandoffTarget(environment: CodexEnvironment,userId: string) {
- return environment.enabled&&environment.kind!=='provider'&&
-   canUseEnvironment('codex',environment.id,userId)&&canControlEnvironment(environment.id,userId);
-}
-
-/** One bounded refresh before giving up on a handoff. Other tabs can join the
- * same collection, including a collection already started by the scheduler. */
-export async function refreshCodexHandoffQuota(context: AgentContext): Promise<void> {
- const userId=context.actorUserId;
- if(!userId)return;
- const source=getCodexEnvironment(sessionEnvironmentId(context.session));
- const knownSource=officialAccount(source,true);
- if(!knownSource)return;
- const targets=allCodexEnvironments().filter(environment=>environment.id!==source.id&&allowedHandoffTarget(environment,userId));
- if(!targets.length)return;
- const now=Date.now();
- for(const [id,attempted] of lastHandoffRefresh){
-  if(now-attempted>=HANDOFF_REFRESH_COOLDOWN)lastHandoffRefresh.delete(id);
- }
- const refresh=(environment: CodexEnvironment)=>{
-  const inFlight=pending.get(environment.id);
-  if(inFlight)return inFlight;
-  const key=JSON.stringify([environment.id,identity(environment)]);
-  if(lastHandoffRefresh.has(key))return;
-  lastHandoffRefresh.set(key,now);
-  return collectAccountStatus(environment.id);
- };
- const work=targets.filter(environment=>{
-  const status=cachedAccountStatus(environment.id,environment);
-  return status.stale||status.pending
-    ||status.official_subscription==null&&status.reason!=='not_applicable';
- }).map(refresh);
- if(knownSource.status.stale&&canUseEnvironment('codex',source.id,userId))work.push(refresh(source));
- let timer: ReturnType<typeof setTimeout>|undefined;
- try {
-  await Promise.race([
-   Promise.allSettled(work),
-   new Promise<void>(resolve=>{timer=setTimeout(resolve,HANDOFF_REFRESH_WAIT);timer.unref();}),
-  ]);
- } finally {clearTimeout(timer);}
+export function codexSubscriptionExhausted(context: AgentContext,error: unknown) {
+ if(!codexQuotaExhausted(error))return false;
+ const environment=getCodexEnvironment(sessionEnvironmentId(context.session));
+ if(!environment.enabled||environment.kind==='provider')return false;
+ const status=cachedAccountStatus(environment.id,environment);
+ return status.official_subscription!==false&&status.reason!=='not_applicable';
 }
 
 export function codexHandoffAccounts(context: AgentContext) {
  const userId=context.actorUserId;
  if(!userId)return [];
- const currentId=sessionEnvironmentId(context.session),now=Date.now();
- const environments=allCodexEnvironments();
- const current=environments.find(environment=>environment.id===currentId);
- const source=current&&officialAccount(current);
- if(!source)return [];
- const candidates=environments.flatMap(environment=>{
-  if(environment.id===currentId||!allowedHandoffTarget(environment,userId))return [];
-  const account=officialAccount(environment);
-  if(!account||account.email===source.email)return [];
-  const exhaustedAt=exhaustedAccounts.get(account.email);
-  if(exhaustedAt!==undefined&&now-exhaustedAt<=SAMPLE_MAX_AGE)return [];
-  return [{id:environment.id,label:environment.name,remaining:remainingQuota(account.status,now)??0}];
- });
- candidates.sort((a,b)=>b.remaining-a.remaining||a.id.localeCompare(b.id));
- return candidates.map(({id,label})=>({id,label}));
+ const source=sessionEnvironmentId(context.session);
+ return allCodexEnvironments()
+  .filter(environment=>environment.enabled&&environment.kind!=='provider'&&environment.id!==source&&
+   canUseEnvironment('codex',environment.id,userId)&&canControlEnvironment(environment.id,userId))
+  .map(({id,name})=>({id,label:name}));
 }
 
-/** Initial account selection for a channel model run. This is not a session handoff. */
-export function rankedChannelCodexAccounts(userId: string): CodexEnvironment[] {
- if (!getDb().prepare("SELECT 1 FROM sqlite_master WHERE name='codex_account_status' AND type='table'").get()) return [];
- const now = Date.now();
- const ranked = allCodexEnvironments().flatMap(environment => {
-  if (!canUseEnvironment('codex', environment.id, userId)) return [];
-  const account = officialAccount(environment, true);
-  if (!account) return [];
-  const exhaustedAt = exhaustedAccounts.get(account.email);
-  if (exhaustedAt !== undefined && now - exhaustedAt <= SAMPLE_MAX_AGE) return [];
-  return [{environment, email: account.email, remaining: account.status.stale ? -1 : remainingQuota(account.status, now) ?? -1}];
- }).sort((a,b) => b.remaining - a.remaining || a.environment.id.localeCompare(b.environment.id));
- const seen = new Set<string>();
- return ranked.flatMap(entry => {
-  if (seen.has(entry.email)) return [];
-  seen.add(entry.email);
-  return [entry.environment];
- });
+export async function verifyCodexHandoffAccount(context: AgentContext,targetId: string): Promise<void> {
+ const engine=await engineForEnvironment(targetId);
+ await runInCodexEngine(engine,()=>withCodexConnection(async request=>{
+  const [auth,runtime]=await Promise.all([request('account/read',{}),request('config/read',{})]);
+  const email=typeof auth.account?.email==='string'?auth.account.email.trim().toLowerCase():null;
+  if(!email||officialSubscription(auth.account?.type,runtime?.config)!==true)
+   throw Error('备用账号未确认使用官方 Codex 订阅');
+  if(email===subscriptionEmail(getCodexEnvironment(sessionEnvironmentId(context.session))))
+   throw Error('备用配置使用同一个 Codex 订阅账号');
+ }));
+}
+
+/** Choose a default for new channel conversations without sampling capacity. */
+export function preferredChannelCodexAccount(userId: string): CodexEnvironment | undefined {
+ if(!getDb().prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='codex_account_status'").get())return undefined;
+ return allCodexEnvironments().find(environment=>environment.enabled&&environment.kind!=='provider'&&
+  canUseEnvironment('codex',environment.id,userId)&&!!subscriptionEmail(environment));
 }
 
 export function quotaSamples(id:string){

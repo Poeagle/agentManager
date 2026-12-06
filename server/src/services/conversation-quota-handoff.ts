@@ -8,7 +8,7 @@ import {agentForSession} from './agents/index.js';
 import {sessionAccountLabels,sessionAgentContext} from './agents/session.js';
 import {AgentQuotaExhaustedError,AgentSubmissionError} from './agents/submission.js';
 import {decorateConversationAttachments} from './conversation-attachments.js';
-import {linkConversationInputs} from './conversation-input-links.js';
+import {linkConversationInputs,readInputHandoffAccounts,rememberInputHandoffAccounts} from './conversation-input-links.js';
 import {readConversation} from './conversation-reader.js';
 import {RetrySuperseded,type ConversationRetry} from './conversation-retry.js';
 import {broadcastEphemeral} from './event-store.js';
@@ -81,11 +81,19 @@ export function matchesQuotaHandoff(session: Session,error: unknown): boolean {
   return agentForSession(session).quota.exhausted?.(sessionAgentContext(session),error)===true;
 }
 
+export function canTryAnotherHandoffAccount(session: Session,error: unknown,switched: boolean): boolean {
+  return error instanceof AgentQuotaExhaustedError&&(switched||matchesQuotaHandoff(session,error));
+}
+
+export function quotaHandoffFailureMessage(reason:string):string {
+  return reason==='quota_no_account'?'当前账号额度已用尽，没有可尝试的其他订阅账号':'备用订阅账号均未能接续';
+}
+
 /** Continue after a definitive subscription error by changing the tab binding.
  * The existing lifecycle owns rollback and source history. */
 export async function switchExhaustedConversation(
   session: Session,userId: string,payload: BriefPayload,
-  options: {failedTurn?:{id:string; clientIds:Array<string|null>}; relatedTurnId?:string; visited?:ReadonlySet<string>; verify?:()=>Promise<void>} = {},
+  options: {failedTurn?:{id:string; clientIds:Array<string|null>}; relatedTurnId?:string; visited?:Set<string>; verify?:()=>Promise<void>} = {},
 ) {
   const adapter=agentForSession(session),native=nativeConversationId(session),environment=session.agent_environment_id||'native';
   const context=sessionAgentContext(session,{actorUserId:userId});
@@ -98,24 +106,17 @@ export async function switchExhaustedConversation(
   validateSource();
   const report=startQuotaHandoffProgress(session,userId,native!,options.failedTurn?.id??options.relatedTurnId);
   try{
-    adapter.quota.observeExhaustion?.(context);
     if(!adapter.lifecycle.prepareFreshInEnvironment)throw new RetrySuperseded('quota_no_account');
-    const eligibleTargets=()=> (adapter.quota.handoffAccounts?.(context)??[]).filter(candidate=>
-      candidate.id!==environment&&!options.visited?.has(candidate.id));
-    let targets=eligibleTargets();
-    if(!targets.length&&adapter.quota.refreshHandoffQuota){
-      await adapter.quota.refreshHandoffQuota(context);
-      validateSource();
-      await options.verify?.();
-      adapter.quota.observeExhaustion?.(context);
-      targets=eligibleTargets();
-    }
-    const target=targets[0];
-    if(!target)throw new RetrySuperseded('quota_no_account');
+    const visited=options.visited??new Set<string>();
+    visited.add(environment);
+    const authorizedTargets=()=>adapter.quota.handoffAccounts?.(context)??[];
+    const targets=authorizedTargets().filter(candidate=>!visited.has(candidate.id));
+    const noTargets=()=>new RetrySuperseded(visited.size>1?'quota_accounts_failed':'quota_no_account');
+    if(!targets.length)throw noTargets();
     const binding=historyBinding(session);
     let prepared:BriefPayload;
     let failedInputFound=false;
-    report('preparing',{target});
+    report('preparing',{target:targets[0]});
     try{
       prepared=await prepareBriefSend(session.id,native!,payload,async({before,limit})=>{
         const page=await readConversation(binding,{before,limit:Number(limit)});
@@ -134,24 +135,42 @@ export async function switchExhaustedConversation(
       prepared=payload;
     }
     if(options.failedTurn&&!failedInputFound)throw new RetrySuperseded('quota_brief_failed');
-    const verify=async()=>{
+    const verifySource=async()=>{
       validateSource();
       await options.verify?.();
-      if(!eligibleTargets().some(candidate=>candidate.id===target.id))throw new RetrySuperseded('quota_no_account');
+      validateSource();
     };
-    await verify();
-    report('switching');
-    const fresh=await newSessionConversation(session.id,undefined,undefined,native!,target.id,
-      {preserveHistory:true,verifySource:verify});
-    if(!fresh.ok)throw new AgentSubmissionError(fresh.error||'账号切换失败，原会话已保留','rejected');
-    const next=getSession(session.id),newNative=next&&nativeConversationId(next);
-    if(!next||!newNative||newNative===native||(next.agent_environment_id||'native')!==target.id||
-       next.project_id!==session.project_id||agentForSession(next)!==adapter||!canHandoff(next,userId))
-      throw new RetrySuperseded('access_changed');
-    report('switched',{resultNativeId:newNative});
-    rebindActiveAgentDocsBatches(session.id,native!,newNative,environment,target.id);
-    broadcastEphemeral({type:'session.environment',session_id:session.id,project_id:session.project_id??undefined});
-    return {session:next,nativeId:newNative,environmentId:target.id,payload:prepared};
+    for(const target of targets){
+      await verifySource();
+      visited.add(target.id);
+      if(!authorizedTargets().some(candidate=>candidate.id===target.id))continue;
+      report('switching',{target});
+      try{
+        await adapter.quota.verifyHandoffAccount?.(context,target.id);
+      }catch{
+        continue;
+      }
+      await verifySource();
+      if(!authorizedTargets().some(candidate=>candidate.id===target.id))continue;
+      const fresh=await newSessionConversation(session.id,undefined,undefined,native!,target.id,
+        {preserveHistory:true,verifySource:async()=>{
+          await verifySource();
+          if(!authorizedTargets().some(candidate=>candidate.id===target.id))throw new RetrySuperseded('access_changed');
+        }});
+      if(!fresh.ok){
+        await verifySource();
+        continue;
+      }
+      const next=getSession(session.id),newNative=next&&nativeConversationId(next);
+      if(!next||!newNative||newNative===native||(next.agent_environment_id||'native')!==target.id||
+         next.project_id!==session.project_id||agentForSession(next)!==adapter||!canHandoff(next,userId))
+        throw new RetrySuperseded('access_changed');
+      report('switched',{resultNativeId:newNative});
+      rebindActiveAgentDocsBatches(session.id,native!,newNative,environment,target.id);
+      broadcastEphemeral({type:'session.environment',session_id:session.id,project_id:session.project_id??undefined});
+      return {session:next,nativeId:newNative,environmentId:target.id,payload:prepared};
+    }
+    throw noTargets();
   }catch(error){
     report(error instanceof RetrySuperseded&&error.reason==='quota_no_account'?'no_account':'failed');
     throw error;
@@ -183,19 +202,19 @@ export async function resumeQuotaFailedTurn(job: ConversationRetry,current:()=>b
     state=await inspect();
   }
   assertFailed(state);
-  const visited=new Set([session.agent_environment_id||'native']);
+  const visited=readInputHandoffAccounts(session.id,job.native_id,state.turn!.user_client_ids);
   let next=await switchExhaustedConversation(session,job.user_id,{input:continuation},{
-    failedTurn:{id:job.root_turn_id,clientIds:state.turn!.user_client_ids},verify:async()=>assertFailed(await inspect()),
+    visited,failedTurn:{id:job.root_turn_id,clientIds:state.turn!.user_client_ids},verify:async()=>assertFailed(await inspect()),
   });
   while(current()){
-    visited.add(next.environmentId);
+    rememberInputHandoffAccounts(next.session.id,next.nativeId,job.client_id!,visited);
     const context=sessionAgentContext(next.session,{actorUserId:job.user_id});
     try {
       const sent=await adapter.input.submit(context,next.payload.input,job.client_id!,undefined,{immediate:true});
       if(sent!==true)throw new AgentSubmissionError('换号后的接续消息未被原生会话确认','rejected');
       return;
     }catch(error){
-      if(!(error instanceof AgentQuotaExhaustedError)||!matchesQuotaHandoff(next.session,error))throw error;
+      if(!canTryAnotherHandoffAccount(next.session,error,true))throw error;
       next=await switchExhaustedConversation(next.session,job.user_id,next.payload,{
         visited,relatedTurnId:job.root_turn_id,verify:async()=>{if(!current())throw new RetrySuperseded('new_input');},
       });

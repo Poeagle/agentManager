@@ -608,7 +608,7 @@ describe('platform AI configuration and access boundaries', () => {
   it('publishes the shared capability directory and keeps credential routes out of generic calls', async () => {
     const result = await app.inject({url:'/api/platform-ai/tools',headers:{cookie}});
     const { tools, endpoints, catalog_version } = result.json();
-    expect(catalog_version).toBe('3.119.2');
+    expect(catalog_version).toBe('3.119.3');
     expect(tools.map((tool: any) => tool.function.name)).toContain('platform_api');
     expect(tools.map((tool: any) => tool.function.name)).not.toContain('platform_request');
     expect(endpoints).toEqual(expect.arrayContaining([expect.objectContaining({ endpoint_id: 'GET /api/projects', invoke: true })]));

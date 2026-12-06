@@ -129,6 +129,7 @@ describe('native Codex conversation streaming',()=>{
   it('handles the compaction-start race through the queue but never retries an unrelated rejection as another input',async()=>{
     turnStartFailure='Thread is busy compacting context';expect(await submitStreamingCodexInput('thread','one','race-client')).toBe('queued');expect(queueEntries).toHaveLength(1);
     turnStartFailure='Model access rejected';await expect(submitStreamingCodexInput('thread','two','rejected-client')).rejects.toThrow('Model access rejected');expect(queueEntries).toHaveLength(1);
+    expect(submissions.filter(input=>input.clientUserMessageId==='rejected-client')).toHaveLength(6);
   });
   it('rejects an immediate input that cannot steer during compaction without queueing it', async () => {
     active = true;
@@ -186,17 +187,33 @@ describe('native Codex conversation streaming',()=>{
     expect(requests).not.toContain('thread/start');
     expect(submissions).toEqual([{threadId:id,clientUserMessageId:'brief-first',input:[{type:'text',text:'brief context',text_elements:[]}]}]);
   });
-  it('stops after one preparation reconnect if the engine is still unavailable',async()=>{
-    preparationDisconnects=3;
+  it('stops after five preparation retries if the engine is still unavailable',async()=>{
+    preparationDisconnects=6;
     await expect(submitStreamingCodexInput('thread','draft','prep-unreachable')).rejects.toMatchObject({submission:'rejected'});
-    expect(requests.filter(method=>method==='thread/read')).toHaveLength(2);
+    expect(requests.filter(method=>method==='thread/read')).toHaveLength(6);
     expect(submissions).toEqual([]);
   });
   it('reports a preparation disconnect as unsent and a post-dispatch disconnect as unknown',async()=>{
     active=true;oversizedSummary=true;baselineItems=[{type:'commandExecution',id:'large',aggregatedOutput:'x'.repeat(3*1024*1024)}];
     await expect(submitStreamingCodexInput('thread','not sent','prep-client')).rejects.toMatchObject({submission:'rejected'});expect(submissions).toHaveLength(0);
     requests=[];oversizedSummary=false;baselineItems=[];dropDispatch=true;
-    await expect(submitStreamingCodexInput('thread','ambiguous','dispatch-client')).rejects.toMatchObject({submission:'unknown'});expect(submissions).toHaveLength(1);expect(requests.filter(method=>method==='initialize')).toHaveLength(1);expect(requests).not.toContain('thread/queue/add');
+    await expect(submitStreamingCodexInput('thread','ambiguous','dispatch-client')).rejects.toMatchObject({submission:'unknown'});expect(submissions).toHaveLength(1);expect(requests.filter(method=>method==='initialize')).toHaveLength(6);expect(requests).not.toContain('thread/queue/add');
+    await expect(submitStreamingCodexInput('thread','ambiguous','dispatch-client')).rejects.toMatchObject({submission:'unknown'});
+    expect(submissions).toHaveLength(1);
+    expect(requests.filter(method=>method==='initialize')).toHaveLength(6);
+  },9000);
+  it('skips same-account retries after a definitive subscription quota rejection',async()=>{
+    turnStartFailure="You've hit your usage limit.";
+    await expect(submitStreamingCodexInput('thread','continue','quota-client')).rejects.toMatchObject({code:'usage_limit_exceeded'});
+    expect(submissions).toHaveLength(1);
+  });
+  it('recovers a lost submission receipt from the native turn without dispatching again',async()=>{
+    active=true;dropDispatch=true;
+    const input=submitStreamingCodexInput('thread','continue','late-receipt');
+    await vi.waitFor(()=>expect(submissions).toHaveLength(1));
+    baselineItems=[{type:'userMessage',clientId:'late-receipt'}];
+    await expect(input).resolves.toBe(true);
+    expect(submissions).toHaveLength(1);
   });
   it('streams compaction start, real token usage and completion without model text or extra requests',async()=>{
     stop=observeCodexConversation('thread',frame=>frames.push(frame));await vi.waitFor(()=>expect(requests).toContain('thread/turns/list'));

@@ -3,7 +3,6 @@ import type Database from 'better-sqlite3';
 import {randomUUID} from 'crypto';
 import type {AgentStreamFrame as ConversationStreamFrame} from './agents/events.js';
 import {agentForSession} from './agents/index.js';
-import {AgentSubmissionError} from './agents/submission.js';
 import {sessionAgentContext} from './agents/session.js';
 import {conversationErrorMessage} from './conversation-error.js';
 import {broadcastEphemeral} from './event-store.js';
@@ -156,7 +155,7 @@ export class ConversationRetryManager {
       (error:unknown)=>{
         if(!current())return;
         const reason=error instanceof RetrySuperseded?error.reason:
-          error instanceof AgentSubmissionError&&error.submission==='rejected'?'quota_handoff_rejected':undefined;
+          (error as {submission?:string}|null)?.submission==='rejected'?'quota_handoff_rejected':undefined;
         this.save({...job,status:reason?'cancelled':'unknown',stop_reason:reason});
       },
     ).finally(()=>{

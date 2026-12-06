@@ -383,7 +383,7 @@ describe('scheduled task API', () => {
       .run(source.id,source.project_id,source.native_session_id,ownerId);
     manager.getSession.mockReturnValue(source);
     vi.spyOn(agent.quota,'exhausted').mockImplementation((_context,error)=>error instanceof AgentQuotaExhaustedError);
-    vi.spyOn(agent.quota,'observeExhaustion').mockImplementation(()=>{});
+    vi.spyOn(agent.quota,'verifyHandoffAccount').mockResolvedValue(undefined);
     const alternate=vi.spyOn(agent.quota,'handoffAccounts').mockReturnValue([{id:'native',label:'Source'},{id:first,label:'First'},{id:second,label:'Second'}]);
     const page={available:true,has_more:false,reset:false,generation:'fixture',
       messages:[{id:'earlier',role:'user',text:'检查旧版本',timestamp:null}]};

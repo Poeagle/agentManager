@@ -691,6 +691,7 @@ it('resumes the latest quota failure on a backup showing zero quota after native
    throw Error(method);
  },{userAgent:null}));
  vi.mocked(submitStreamingCodexInput).mockResolvedValue(true);
+ const verify=vi.spyOn(adapter.quota,'verifyHandoffAccount').mockResolvedValue(undefined);
  const runtime=vi.spyOn(adapter.runtime,'read').mockResolvedValue({state:'failed'} as Awaited<ReturnType<typeof adapter.runtime.read>>);
  const prepare=vi.spyOn(adapter.lifecycle,'prepareFreshInEnvironment').mockResolvedValue(defaultFresh);
  const history=vi.spyOn(conversationReader,'readConversation').mockResolvedValue({available:true,has_more:false,reset:false,generation:'source',
@@ -718,5 +719,5 @@ it('resumes the latest quota failure on a backup showing zero quota after native
   expect(parseBriefContext(vi.mocked(submitStreamingCodexInput).mock.calls[0][1])).toMatchObject({
     context:{turns:[{input:'执行已排队的检查'}]},input:expect.stringContaining('避免重复执行'),
   });
- }finally{retries.close();history.mockRestore();runtime.mockRestore();prepare.mockRestore();}
+ }finally{retries.close();history.mockRestore();runtime.mockRestore();prepare.mockRestore();verify.mockRestore();}
 });

@@ -53,7 +53,7 @@ python3 scripts/platform_api.py capabilities
 | 任务 | 调用 |
 |---|---|
 | 查看会话状态 | 已有会话 ID 时读 `GET /api/sessions/:id/display`。需要定位会话时调用 `GET /api/sessions`，可传 `"query":{"project_id":"项目 ID","view":"summary"}` 快速读取会话身份和已保存状态。需要原生状态或预览时使用默认视图。只刷新一条自己的会话时传 `"query":{"session_id":"会话 ID"}`。协作标签的进展可直接用本 Skill 的 `read-tab`。 |
-| 创建对话会话 | 调用 `POST /api/sessions`，传 `project_id`、`project_path`、`mode: "session"` 和授权的 `cli_type`。返回的 `session.agent.sessionHost` 为 `managed` 时，原生线程已就绪。如需输入，直接调用 `POST /api/sessions/:id/input` 并传 `source: "conversation"`。Codex 明确因订阅额度拒绝提交时，平台可在同一标签页切号接续。成功回执带 `guard_action: "brief"` 和新 `native_id`。通过对话接口读取进度。若提供 `session.agent.terminal.onDemand`，用户可从网页按需打开原始终端。 |
+| 创建对话会话 | 调用 `POST /api/sessions`，传 `project_id`、`project_path`、`mode: "session"` 和授权的 `cli_type`。返回的 `session.agent.sessionHost` 为 `managed` 时，原生线程已就绪。如需输入，直接调用 `POST /api/sessions/:id/input` 并传 `source: "conversation"`。Codex 明确因订阅额度拒绝提交时，平台可在同一标签页逐个尝试授权的备用订阅。切换无需查询额度，其他明确拒绝在当前账号最多指数退避重试 5 次。结果未知时最多核对 5 次原消息回执。成功回执带 `guard_action: "brief"` 和新 `native_id`。通过对话接口读取进度。若提供 `session.agent.terminal.onDemand`，用户可从网页按需打开原始终端。 |
 | 在同一标签页新开 | 调用 `POST /api/sessions/:id/new-conversation`。`previous_conversation_deletion: pending` 表示新会话已就绪，旧会话已提交后台归档和清理。按需用 `history.search` 查询归档进度。 |
 | 读取切号模型 | `GET /api/sessions/:id/environments/:environment/models` 读取目标账号的后台模型快照，含 `default_model`、`checked_at` 和 `state`。当 `state` 为 `pending` 时等待下一轮采集。Claude 返回已配置的模型目录。 |
 | 准备简要历史 | 调用 `GET /api/sessions/:id/conversation/brief`，传 `expected_native_id` 和草稿的 UTF-8 字节数 `draft_bytes`。返回可拼接到当前草稿前的 `prefix`。接口仅整理授权会话的历史。 |

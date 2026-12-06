@@ -45,6 +45,9 @@ export class CodexRpcError extends Error {
   }
 }
 class CodexConnectionLost extends Error {}
+class CodexInputTargetChanged extends AgentSubmissionError {
+  constructor(){super('恢复的 Codex 会话与原绑定不一致，消息尚未提交','rejected');}
+}
 const interruptedSocketCodes = new Set(['ECONNREFUSED','ECONNRESET','EPIPE','ENOENT','ETIMEDOUT']);
 function socketFailure(cause: NodeJS.ErrnoException, message: string): Error {
   return interruptedSocketCodes.has(cause.code ?? '') ? new CodexConnectionLost(message) : new Error(message);
@@ -69,7 +72,8 @@ async function recoverManagedCodexThread(request: CodexRequest, threadId: string
       ...codexPlatformToolConfig(toolEnvironment),
     },
   });
-  if (!matchesManagedThread(threadId, restored.thread) || !restored.thread.status?.type || restored.thread.status.type === 'notLoaded')
+  if(restored.thread?.id&&!matchesManagedThread(threadId,restored.thread))throw new CodexInputTargetChanged();
+  if (!restored.thread?.id || !restored.thread.status?.type || restored.thread.status.type === 'notLoaded')
     throw new AgentSubmissionError('原生 Codex 会话未能恢复，消息尚未提交', 'rejected');
   return restored;
 }
@@ -267,6 +271,19 @@ export async function stopStreamingCodexTurn(threadId:string,turnId:string):Prom
  * menus, focus, and transport suspension. Embedded CLIs retain their PTY path. */
 type SubmissionResult=boolean|'queued';
 const acceptedInputs=new Map<string,{promise:Promise<SubmissionResult>;fingerprint:string}>();
+const submissionRetryDelays=[100,200,400,800,1600] as const;
+
+async function readCodexSubmissionReceipt(threadId:string,clientId:string):Promise<SubmissionResult> {
+  if(liveCodexInput(threadId)?.clients.has(clientId))return true;
+  return withCodexConnection(async request=>{
+    const queue=await readCodexQueue(request,threadId).catch(()=>null);
+    if(queue?.data.some(entry=>entry.clientUserMessageId===clientId))return 'queued';
+    const turns=await request('thread/turns/list',{threadId,limit:5,itemsView:'summary'});
+    return Array.isArray(turns.data)&&turns.data.some((turn:{items?:Array<{type:string;clientId?:string}>})=>
+      turn.items?.some(item=>item.type==='userMessage'&&item.clientId===clientId));
+  });
+}
+
 export function submitStreamingCodexInput(threadId:string,text:string,clientId?:string,attachments:ConversationAttachment[] = [], confirmReconnect?: () => void, afterCurrentTurn = false, immediate = false, skillInstructions?: string | (() => Promise<string | undefined>), recoverManagedThread?: ManagedThreadRecovery):Promise<SubmissionResult> {
   const identity=clientId||randomUUID(),key=JSON.stringify([currentCodexEngine().socket,threadId,identity]),fingerprint=JSON.stringify([text,attachments,afterCurrentTurn,immediate]);
   const existing=acceptedInputs.get(key);if(existing)return existing.fingerprint===fingerprint?existing.promise:Promise.reject(new CodexRpcError('Client input identity has different contents'));
@@ -354,16 +371,40 @@ export function submitStreamingCodexInput(threadId:string,text:string,clientId?:
       throw error;
     }
   });
-  const operation = attempt(afterCurrentTurn || immediate ? confirmReconnect : undefined).catch(async (error) => {
-    // A new account/thread can lose its first socket before any input goes out.
-    // Keep the same native target and identity. A lost receipt stays unknown.
-    if (dispatched || !(error instanceof CodexConnectionLost)) throw error;
-    await delay(100);
-    confirmReconnect?.();
-    return attempt(confirmReconnect);
-  }).catch(error => { throw submissionFailure(error, dispatched); });
+  const submitWithRetry=async():Promise<SubmissionResult>=>{
+    const submit=async(confirmTarget?:()=>void)=>{
+      dispatched=false;
+      try{return await attempt(confirmTarget);}
+      catch(error){throw submissionFailure(error,dispatched);}
+    };
+    let failure:unknown;
+    try{return await submit(afterCurrentTurn||immediate?confirmReconnect:undefined);}
+    catch(error){failure=error;}
+    for(const wait of submissionRetryDelays){
+      if(failure instanceof AgentQuotaExhaustedError||failure instanceof CodexInputTargetChanged)throw failure;
+      await delay(wait);
+      if((failure as {submission?:string}).submission==='unknown'){
+        // The original request may have reached Codex. Only reconcile its
+        // receipt; an absent record is not affirmative proof it was rejected.
+        try{
+          confirmReconnect?.();
+          const receipt=await readCodexSubmissionReceipt(threadId,identity);
+          if(receipt)return receipt;
+        }catch{/* Keep the original unknown outcome. */}
+        continue;
+      }
+      confirmReconnect?.();
+      try{return await submit(confirmReconnect);}
+      catch(error){failure=error;}
+    }
+    throw failure;
+  };
+  const operation=submitWithRetry();
   acceptedInputs.set(key,{promise:operation,fingerprint});
-  void operation.then(result=>{if(!result)acceptedInputs.delete(key);else rememberCodexQuestionReply(threadId,identity,text,result==='queued');},()=>acceptedInputs.delete(key));
+  void operation.then(result=>{
+    if(!result)acceptedInputs.delete(key);
+    else rememberCodexQuestionReply(threadId,identity,text,result==='queued');
+  },error=>{if(error?.submission!=='unknown')acceptedInputs.delete(key);});
   if(acceptedInputs.size>512)acceptedInputs.delete(acceptedInputs.keys().next().value!);
   return operation;
 }

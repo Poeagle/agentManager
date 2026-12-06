@@ -3,8 +3,7 @@ import {createTestDatabase} from './helpers/database.js';
 import {getDb} from '../src/db/index.js';
 import * as stream from '../src/services/agents/codex/stream.js';
 import {currentCodexEngine} from '../src/services/agents/codex/engine-context.js';
-import * as accountStatus from '../src/services/agents/codex/account-status.js';
-import {initAccountStatus,collectAccountStatus,cachedAccountStatus,stopAccountStatus,codexHandoffAccounts,codexSubscriptionExhausted} from '../src/services/agents/codex/account-status.js';
+import {initAccountStatus,collectAccountStatus,cachedAccountStatus,stopAccountStatus,codexHandoffAccounts,codexSubscriptionExhausted,verifyCodexHandoffAccount,preferredChannelCodexAccount} from '../src/services/agents/codex/account-status.js';
 import type {AgentContext} from '../src/services/agents/types.js';
 import {createUser} from '../src/auth.js';
 vi.mock('../src/services/agents/codex/environments.js',async original=>({...await original<typeof import('../src/services/agents/codex/environments.js')>(),engineForEnvironment:vi.fn(async(id:string)=>({environmentId:id,socket:'/fixture/codex.sock'}))}));
@@ -76,45 +75,30 @@ it.each([
  expect(cachedAccountStatus('native').usageCredits).toEqual(expected);
 });
 
-it.each(['available','unreachable','slow'] as const)('refreshes an expired backup once for simultaneous handoffs (%s)',async outcome=>{
- vi.useFakeTimers();
+it.each(['expired','unavailable','missing'] as const)('tries an authorized backup without reading quota (%s)',async state=>{
  vi.stubEnv('CODEX_HOME',fixture.dir);
  const owner=createUser({username:'handoff-owner',password:'test-password',role:'admin'});
- const db=getDb(),reset=Date.now()/1000+3600;
+ const db=getDb();
  const context={session:{agent_environment_id:'native'},actorUserId:owner.id} as AgentContext;
  const add=db.prepare("INSERT INTO agent_environments(id,agent_id,name,kind,enabled,config,allowed_user_ids) VALUES(?,'codex',?,'account',?,?,'[]')");
- const sample=db.prepare('INSERT INTO codex_account_status(account,identity,data,checked_at) VALUES(?,?,?,?)');
  for(const [name,enabled] of [['backup',1],['disabled',0]] as const){
   add.run(`account:${name}`,name,enabled,JSON.stringify({host:'127.0.0.1',username:name,codexHome:fixture.dir,port:22,authMethod:'key'}));
  }
- sample.run('native',JSON.stringify(['native',fixture.dir]),JSON.stringify({official_subscription:true,account:{email:'source@example.invalid'},windows:[{usedPercent:100,resetsAt:reset}]}),new Date().toISOString());
- sample.run('account:backup',JSON.stringify(['backup',fixture.dir]),JSON.stringify({official_subscription:true,account:{email:'backup@example.invalid'},windows:[{usedPercent:20,resetsAt:reset}]}),new Date(Date.now()-11*60000).toISOString());
- let finishSlowRead=()=>{};
- const slowRead=new Promise<void>(resolve=>{finishSlowRead=resolve;});
+ if(state!=='missing'){
+  db.prepare('INSERT INTO codex_account_status(account,identity,data,checked_at,error) VALUES(?,?,?,?,?)').run(
+   'account:backup',JSON.stringify(['backup',fixture.dir]),JSON.stringify({official_subscription:true,account:{email:'backup@example.invalid'},windows:[{usedPercent:100}]}),
+   new Date(Date.now()-11*60000).toISOString(),state==='unavailable'?'采集失败':null);
+ }
  read.mockImplementation(async(method:string)=>{
   expect(currentCodexEngine().environmentId).toBe('account:backup');
-  if(outcome==='unreachable')throw Error('fixture upstream timeout');
-  if(outcome==='slow'&&method==='account/read')await slowRead;
   if(method==='account/read')return {account:{type:'chatgpt',email:'backup@example.invalid'}};
   if(method==='config/read')return {config:{}};
-  return {rateLimits:{secondary:{usedPercent:40,windowDurationMins:10080,resetsAt:reset}}};
+  throw Error('额度查询不可用');
  });
- expect(codexHandoffAccounts(context)).toEqual([]);
+ expect(codexHandoffAccounts(context)).toEqual([{id:'account:backup',label:'backup'}]);
  expect(read).not.toHaveBeenCalled();
- try {
-  const handoffs=Promise.all([accountStatus.refreshCodexHandoffQuota(context),accountStatus.refreshCodexHandoffQuota(context)]);
-  if(outcome==='slow')await vi.advanceTimersByTimeAsync(8000);
-  await handoffs;
-  expect(read.mock.calls.filter(([method])=>method==='account/read')).toHaveLength(1);
-  expect(codexHandoffAccounts(context)).toEqual(outcome==='available'?[{id:'account:backup',label:'backup'}]:[]);
-  if(outcome==='unreachable'){
-   await accountStatus.refreshCodexHandoffQuota(context);
-   expect(read).toHaveBeenCalledOnce();
-   expect(cachedAccountStatus('account:backup').stale).toBe(true);
-  }
- } finally {
-  finishSlowRead();
- }
+ await verifyCodexHandoffAccount(context,'account:backup');
+ expect(read.mock.calls.map(([method])=>method).sort()).toEqual(['account/read','config/read']);
 });
 it('records bounded weekly samples without persisting unrelated account fields',async()=>{
  vi.useFakeTimers();vi.setSystemTime(new Date('2026-01-01T00:00:00Z'));
@@ -157,37 +141,19 @@ it('allocates the observed quota by each model’s displayed USD amount after bo
  expect(partial.rows[0].models.find(model=>model.model==='gpt-6.1-sol')?.actual_quota).toBeCloseTo(20/11,10);
 });
 
-it('uses the most constrained live window and chooses an enabled, distinct account without fetching quota',async()=>{
+it('keeps account selection independent of weekly usage, including the initial Channel account',async()=>{
  const owner=createUser({username:'quota-test',password:'test-password',role:'admin'});
  const context={session:{agent_environment_id:null},actorUserId:owner.id} as AgentContext;
- vi.useFakeTimers();
- vi.setSystemTime(new Date('2026-01-01T00:00:00Z'));
  vi.stubEnv('CODEX_HOME',fixture.dir);
- try {
-  const db=getDb(),future=Date.now()/1000+3600;
-  const row=db.prepare('INSERT INTO agent_environments(id,agent_id,name,kind,enabled,config,allowed_user_ids) VALUES(?,?,?, ?,?,?,?)');
-  const sample=db.prepare('INSERT INTO codex_account_status(account,identity,data,checked_at,error) VALUES(?,?,?,?,NULL)');
-  sample.run('native',JSON.stringify(['native',fixture.dir]),JSON.stringify({official_subscription:true,account:{email:'source@example.invalid'},windows:[{usedPercent:100,resetsAt:future},{usedPercent:25,resetsAt:future}]}),new Date().toISOString());
-  function add(id:string,email:string,used:number,reset:number,enabled=true,age=0){
-   const home=`/home/${id}/.codex`;
-   row.run(`account:${id}`,'codex',id,'account',Number(enabled),JSON.stringify({host:'127.0.0.1',username:id,codexHome:home,port:22,authMethod:'key'}),'[]');
-   sample.run(`account:${id}`,JSON.stringify([id,home]),JSON.stringify({official_subscription:true,account:{email},windows:[{usedPercent:used,resetsAt:reset}]}),new Date(Date.now()-age).toISOString());
-  }
-  add('same','SOURCE@example.invalid',0,future);
-  add('expired','expired@example.invalid',0,Date.now()/1000-1);
-  add('stale','stale@example.invalid',0,future,true,601000);
-  add('disabled','disabled@example.invalid',0,future,false);
-  add('full','full@example.invalid',100,future);
-  add('lower','lower@example.invalid',55,future);
-  add('backup-alias','BACKUP@example.invalid',100,future);
-  add('backup','backup@example.invalid',25,future);
-  expect(codexHandoffAccounts(context).map(account=>account.id)).toEqual(
-   ['account:backup','account:lower','account:backup-alias','account:expired','account:full']);
-  accountStatus.observeCodexExhaustion({session:{agent_environment_id:'account:backup'},actorUserId:owner.id} as AgentContext);
-  expect(codexHandoffAccounts(context).map(account=>account.id)).toEqual(
-   ['account:lower','account:expired','account:full']);
-  expect(read).not.toHaveBeenCalled();
- } finally {vi.unstubAllEnvs();}
+ const db=getDb(),now=new Date().toISOString();
+ db.prepare("INSERT INTO agent_environments(id,agent_id,name,kind,enabled,config,allowed_user_ids) VALUES('account:backup','codex','Backup','account',1,?,'[]')")
+  .run(JSON.stringify({host:'127.0.0.1',username:'backup',codexHome:'/backup',port:22,authMethod:'key'}));
+ const sample=db.prepare('INSERT INTO codex_account_status(account,identity,data,checked_at) VALUES(?,?,?,?)');
+ sample.run('native',JSON.stringify(['native',fixture.dir]),JSON.stringify({official_subscription:true,account:{email:'source@example.invalid'},windows:[{usedPercent:100}]}),now);
+ sample.run('account:backup',JSON.stringify(['backup','/backup']),JSON.stringify({official_subscription:true,account:{email:'backup@example.invalid'},windows:[{usedPercent:0}]}),now);
+ expect(codexHandoffAccounts(context)).toEqual([{id:'account:backup',label:'Backup'}]);
+ expect(preferredChannelCodexAccount(owner.id)?.id).toBe('native');
+ expect(read).not.toHaveBeenCalled();
 });
 
 it('limits handoff to confirmed official subscriptions regardless of quota capacity',async()=>{
@@ -223,12 +189,13 @@ it('limits handoff to confirmed official subscriptions regardless of quota capac
  for(const id of Object.keys(accounts).filter(id=>id!=='account:legacy'))await collectAccountStatus(id);
  const error={codexErrorInfo:'usageLimitExceeded'};
  expect(codexSubscriptionExhausted(context('native'),error)).toBe(true);
- expect(codexHandoffAccounts(context('native'))).toEqual([{id:'account:backup',label:'account:backup'}]);
- accounts['account:backup'].used=25;
- await collectAccountStatus('account:backup');
- expect(codexHandoffAccounts(context('native'))).toEqual([{id:'account:backup',label:'account:backup'}]);
- for(const id of ['account:custom','account:proxy','account:api','account:unknown','account:legacy']){
-  expect(codexSubscriptionExhausted(context(id),error)).toBe(false);
-  expect(codexHandoffAccounts(context(id))).toEqual([]);
+ await expect(verifyCodexHandoffAccount(context('native'),'account:backup')).resolves.toBeUndefined();
+ for(const id of ['account:custom','account:proxy','account:api','account:unknown']){
+  await expect(verifyCodexHandoffAccount(context('native'),id)).rejects.toThrow('未确认使用官方 Codex 订阅');
  }
+ for(const id of ['account:custom','account:proxy','account:api']){
+  expect(codexSubscriptionExhausted(context(id),error)).toBe(false);
+ }
+ read.mockImplementation(async(method:string)=>method==='account/read'?{account:{type:'chatgpt',email:'NATIVE@example.invalid'}}:{config:{}});
+ await expect(verifyCodexHandoffAccount(context('native'),'account:backup')).rejects.toThrow('同一个 Codex 订阅账号');
 });

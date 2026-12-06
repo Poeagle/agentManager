@@ -51,6 +51,26 @@ export function rememberConversationInputMessage(sessionId:string,nativeId:strin
   ).run(sessionId,nativeId,clientId,messageId,'',afterOffset);
 }
 
+/** Keep attempted accounts with the native input so a later turn failure
+ * resumes the same sequence, even after the server restarts. */
+export function rememberInputHandoffAccounts(sessionId:string,nativeId:string,clientId:string,accounts:ReadonlySet<string>) {
+  getDb().prepare(`INSERT INTO conversation_input_links(session_id,native_id,client_id,input_hash,after_offset,handoff_accounts)
+    VALUES(?,?,?,?,?,?) ON CONFLICT(session_id,native_id,client_id)
+    DO UPDATE SET handoff_accounts=excluded.handoff_accounts`)
+    .run(sessionId,nativeId,clientId,'',Number.MAX_SAFE_INTEGER,JSON.stringify([...accounts]));
+}
+
+export function readInputHandoffAccounts(sessionId:string,nativeId:string,clientIds:Array<string|null>): Set<string> {
+  const lookup=getDb().prepare('SELECT handoff_accounts FROM conversation_input_links WHERE session_id=? AND native_id=? AND client_id=?');
+  const accounts=new Set<string>();
+  for(const clientId of new Set(clientIds)){
+    if(!clientId)continue;
+    const stored=(lookup.get(sessionId,nativeId,clientId) as {handoff_accounts:string|null}|undefined)?.handoff_accounts;
+    if(stored)for(const account of JSON.parse(stored) as string[])accounts.add(account);
+  }
+  return accounts;
+}
+
 function decorateInputSources(sessionId:string,messages:ConversationMessage[]):ConversationMessage[] {
   const lookup=getDb().prepare('SELECT kind,label FROM conversation_input_sources WHERE session_id=? AND (client_id=? OR message_id=?) LIMIT 1');
   const bind=getDb().prepare('UPDATE conversation_input_sources SET message_id=? WHERE session_id=? AND client_id=? AND message_id IS NULL');

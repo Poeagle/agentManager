@@ -225,6 +225,7 @@ function createCurrentSchema(): void {
       input_hash TEXT NOT NULL,
       after_offset INTEGER NOT NULL,
       message_id TEXT,
+      handoff_accounts TEXT,
       PRIMARY KEY (session_id,native_id,client_id),
       UNIQUE (session_id,native_id,message_id)
     );
@@ -585,6 +586,7 @@ function runMigrations(): void {
     addColumn('managed_knowledge_context', 'platform_prefix', 'TEXT');
     addColumn('sessions', 'parent_session_id', 'TEXT');
     addColumn('session_record_deletions', 'archive_tab_id', 'TEXT');
+    addColumn('conversation_input_links','handoff_accounts','TEXT');
     db.exec('CREATE INDEX IF NOT EXISTS idx_session_record_deletions_archive ON session_record_deletions(archive_tab_id,state) WHERE archive_tab_id IS NOT NULL');
     addColumn('auth_sessions', 'login_ip', 'TEXT');
     addColumn('auth_sessions', 'last_ip', 'TEXT');

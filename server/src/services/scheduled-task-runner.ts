@@ -11,18 +11,19 @@ import {getDb} from '../db/index.js';
 import {getUserTabUsage,userCanUseToolForProject} from '../auth.js';
 import * as sessionManager from './session-manager.js';
 import {isWithinDailyWindow,nextScheduledAt,type ScheduleKind} from './schedule.js';
-import {rememberConversationInput,rememberInputSource,bindInputSourceMessage,linkConversationInputs} from './conversation-input-links.js';
+import {rememberConversationInput,rememberInputSource,bindInputSourceMessage,linkConversationInputs,rememberInputHandoffAccounts} from './conversation-input-links.js';
 import {decorateConversationAttachments} from './conversation-attachments.js';
 import {readConversation} from './conversation-reader.js';
 import {prepareBriefSend} from '../shared/conversation-brief.js';
 import {readAgentRuntime,sessionAgentHost,sessionAgentContext} from './agents/session.js';
-import {AgentQueueOccupiedError,AgentQuotaExhaustedError,AgentSubmissionError} from './agents/submission.js';
+import {AgentQueueOccupiedError,AgentSubmissionError} from './agents/submission.js';
 import {ensureChannelSession,recordChannelSubmission} from './platform-ai/channel-session.js';
 import {channelConversationForSession} from './platform-ai/channel-tabs.js';
 import {withConversationInput} from './conversation-input-queue.js';
 import {isSessionTabHidden} from './session-tabs.js';
 import {withTerminalInput} from './agents/terminal-input.js';
-import {matchesQuotaHandoff,switchExhaustedConversation} from './conversation-quota-handoff.js';
+import {RetrySuperseded} from './conversation-retry.js';
+import {canTryAnotherHandoffAccount,quotaHandoffFailureMessage,switchExhaustedConversation} from './conversation-quota-handoff.js';
 import {nativeConversationId} from './session-identity.js';
 
 import {getTracker} from './session-state.js';
@@ -476,8 +477,7 @@ async function sendToExistingSession(task: ScheduledTaskRow, sessionId:string): 
           if (!result) channelReceipt?.(true);
           return result;
         } catch (error) {
-          const rejected = error instanceof AgentSubmissionError && error.submission === 'rejected';
-          if (rejected || error instanceof AgentQuotaExhaustedError || error instanceof AgentQueueOccupiedError) {
+          if ((error as {submission?:string})?.submission==='rejected') {
             channelReceipt?.(true);
             discardScheduledInput(session.id,clientId);
           }
@@ -486,17 +486,26 @@ async function sendToExistingSession(task: ScheduledTaskRow, sessionId:string): 
       };
       let result;
       const visited=new Set<string>();
+      let switched=false;
       for(;;){
-        try{result=await submit();break;}
-        catch(error){
-          if(followUp||!(error instanceof AgentQuotaExhaustedError)||!matchesQuotaHandoff(expected,error))throw error;
+        try{
+          result=await submit();
+          if(!result&&switched)throw new AgentSubmissionError('备用账号未接受提示词','rejected');
+          break;
+        }catch(error){
+          if(followUp||!canTryAnotherHandoffAccount(expected,error,switched))throw error;
           const verify=async()=>{await assertStartConditions(task);assertExecutionWindow(task);};
-          visited.add(expected.agent_environment_id||'native');
-          const next=await switchExhaustedConversation(expected,task.user_id,{input:prompt},{verify,visited});
+          const next=await switchExhaustedConversation(expected,task.user_id,{input:prompt},{verify,visited}).catch(error=>{
+            if(error instanceof RetrySuperseded&&['quota_no_account','quota_accounts_failed'].includes(error.reason))
+              throw new AgentSubmissionError(quotaHandoffFailureMessage(error.reason),'rejected');
+            throw error;
+          });
           expected=current=next.session;
+          switched=true;
           prompt=next.payload.input;
           await verify();
           ({context,binding}=await bind());
+          rememberInputHandoffAccounts(session.id,next.nativeId,clientId,visited);
         }
       }
       if(result)return {sessionId:session.id,queued:result==='queued'};

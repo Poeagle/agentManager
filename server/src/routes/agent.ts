@@ -8,7 +8,7 @@ import {conversationQuestionReply} from '../services/conversation-question-reply
 import {closeAccountTransports} from '../services/agents/codex/account-transport.js';
 import {startNativeCodexEngineRecovery} from '../services/agents/codex/native-engine.js';
 import {canControlEnvironment,assertEnvironmentUse,canUseSessionEnvironment,watchSessionEnvironment} from '../services/agents/environment-access.js';
-import {AgentQuotaExhaustedError,AgentSubmissionError} from '../services/agents/submission.js';
+import {AgentSubmissionError} from '../services/agents/submission.js';
 import {sendAgentQuota} from '../services/agents/quota-response.js';
 import {withTerminalInput} from '../services/agents/terminal-input.js';
 import {withConversationInput} from '../services/conversation-input-queue.js';
@@ -18,7 +18,7 @@ import {agentForSession,agentDescriptors,getAgent} from '../services/agents/inde
 import {readAgentModelCatalog} from '../services/agents/model-catalog.js';
 import {sessionWorkspacePath,sessionAgentContext,sessionAgentHost,readAgentRuntime,presentAgentSession,managedKnowledgeContext} from '../services/agents/session.js';
 import {nativeConversationId} from '../services/session-identity.js';
-import {rememberConversationInput,linkConversationInputs,boundConversationInputs,rememberInputSource,bindInputSourceMessage} from '../services/conversation-input-links.js';
+import {rememberConversationInput,linkConversationInputs,boundConversationInputs,rememberInputSource,bindInputSourceMessage,rememberInputHandoffAccounts} from '../services/conversation-input-links.js';
 import {FastifyPluginAsync} from 'fastify';
 import {createRequire} from 'module';
 const require = createRequire(import.meta.url);
@@ -43,7 +43,7 @@ import {personalQuestionRuntime} from '../services/question-attention.js';
 import {decorateConversationAttachments,rememberConversationAttachments,formatConversationInput,nativeConversationInput,validateConversationAttachments,validateConversationAnswerAttachments} from '../services/conversation-attachments.js';
 import {observeConversationFile} from '../services/conversation-file-stream.js';
 import {ConversationRetryManager,RetrySuperseded} from '../services/conversation-retry.js';
-import {matchesQuotaHandoff,quotaHandoffEvent,readQuotaHandoffProgress,resumeQuotaFailedTurn,switchExhaustedConversation} from '../services/conversation-quota-handoff.js';
+import {canTryAnotherHandoffAccount,matchesQuotaHandoff,quotaHandoffEvent,quotaHandoffFailureMessage,readQuotaHandoffProgress,resumeQuotaFailedTurn,switchExhaustedConversation} from '../services/conversation-quota-handoff.js';
 import {ConversationProjection} from '../services/conversation-projection.js';
 import {rememberFirstSessionTask} from '../services/conversation-session-task.js';
 
@@ -131,7 +131,7 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'3.119.2',
+    version:'3.119.3',
     updatedAt:'2026-12-05',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted AgentManager projects, project tasks, sessions, scheduled tasks, and configured prompt enhancement. This response is the single source of truth used by the dashboard guide and its copyable prompt.',
@@ -459,7 +459,7 @@ export function getAgentApiContract() {
         category: 'Session control',
         method: 'POST',
         path: '/api/sessions/:id/input',
-        description: 'Submit a follow-up immediately, including while busy or another execute request is waiting. Terminal sessions support bracketed paste plus Enter. Managed sessions use the native conversation source. Does not cancel the current operation, reset output, or wait for an agent reply. Tab write access and project write access are required. Direct input to child Agent tabs is rejected with 403; use an authorized Agent Docs handoff. Advisory context reminders are skipped while the Agent is running. Explicit automatic send rules still apply. Conversation input first uses the current account, including at zero displayed quota. If Codex explicitly rejects submission because its subscription quota is exhausted, the platform may deliver the same input with brief history on an authorized alternate account. Successful switches return guard_action=brief and the resulting native_id.',
+        description: 'Submit a follow-up immediately, including while busy or another execute request is waiting. Terminal sessions support bracketed paste plus Enter. Managed sessions use the native conversation source. Does not cancel the current operation, reset output, or wait for an agent reply. Tab write access and project write access are required. Direct input to child Agent tabs is rejected with 403; use an authorized Agent Docs handoff. Advisory context reminders are skipped while the Agent is running. Explicit automatic send rules still apply. Conversation input first uses the current account, including at zero displayed quota. If Codex explicitly rejects submission because its subscription quota is exhausted, the platform tries authorized alternate subscriptions without checking quota snapshots, using the same input identity and brief history. Another explicit subscription quota rejection advances to the next account. Other definite failures retry on the same account up to five times with exponential backoff. Uncertain delivery uses the same backoff to look for a receipt without submitting again. Successful switches return guard_action=brief and the resulting native_id.',
         request: {
           input: {type:'string',required:true,description:'Text, at most 64 KiB; may be empty when attachments are present.'},
           after_current_turn: {type:'boolean',required:false,description:'Use true with conversation source to dispatch through the native queue without falling back to terminal text. A busy target without queue capacity rejects the input.'},
@@ -874,7 +874,7 @@ export function getAgentApiContract() {
       {category:'Agent Docs',method:'POST',path:'/api/agent-docs/tabs',keywords:['新建子标签页', '创建子 Agent', '启动子标签'],description:'Create and launch one tab in the source project using the same Agent, Provider and account as the source tab. Body: request_id, name, optional execution, initial_message, batch_id (requires initial_message) and retain_child_tab_ids. A child_cleanup_required 409 includes cleanup_candidates and means the operation has not started. A different agent_id or environment_id is rejected before launch. The platform checks model settings before sending the first task.'},
       {category:'Agent Docs',method:'POST',path:'/api/agent-docs/tabs/:id/delete',keywords:['关闭协作标签页', '删除子标签页', '关闭前停用定时任务', '回收渠道创建的空闲标签页'],description:'Close another authorized tab belonging to the same user and project. Body: request_id, optional delete_history (default false), or reviewed_result_id to close an idle direct child after reviewing its latest result. A Channel can also close an idle project tab it created with reviewed_result_id and retained history. A rejected child_close_not_ready means the result or current work must be checked again. A rejected scheduled_tasks_enabled result requires pausing all enabled tasks targeting the tab and retrying with a new request ID. Explicit history removal runs in the background and can be tracked via GET /api/agent-docs/operations/:id. No cascade to child tabs.'},
       {category:'Agent Docs',method:'POST',path:'/api/agent-docs/tabs/:id/stop',description:'Stop a confirmed native turn in a direct child tab using request_id, native_id and turn_id. Use the identities from an internal blocker. Accepted means interruption requested; verify the current turn is finished before reassigning.'},
-      {category:'Agent Docs',method:'POST',path:'/api/agent-docs/messages',keywords:['派发任务', '向子标签发送消息', '回传任务结果', '跨项目发消息', '轮后投递'],description:'Deliver text to target_tab_ids or to the original sender using reply_to. The instance processes up to four ordinary sends concurrently. A target rejected because the delivery queue is full has not been submitted. Both tabs must belong to the same user and remain authorized for their respective project and session. Body: request_id, text, optional intent and batch_id (only with direct task dispatch), retain_child_tab_ids for reviewed children to keep, and after_current_turn=true to queue a direct delivery through the native follow-up API. Direct task dispatch can return child_cleanup_required before submission. While the target is running, an advisory send reminder allows either delivery mode to proceed through native input. An explicit automatic rule still applies before submission. When a matched rule can be resolved, the platform attempts brief compaction of up to five recent turns with MCP history guidance in the target tab, preserves the old history, and retries with the same message ID. A definitive Codex subscription quota rejection can switch to an authorized account with available quota. Successful direct deliveries report guard_action=brief. Replies to a batched task are stored immediately. A blocker reply additionally attempts immediate input and reports wake_status. An ordinary reply outside a batch is delivered immediately.'},
+      {category:'Agent Docs',method:'POST',path:'/api/agent-docs/messages',keywords:['派发任务', '向子标签发送消息', '回传任务结果', '跨项目发消息', '轮后投递'],description:'Deliver text to target_tab_ids or to the original sender using reply_to. The instance processes up to four ordinary sends concurrently. A target rejected because the delivery queue is full has not been submitted. Both tabs must belong to the same user and remain authorized for their respective project and session. Body: request_id, text, optional intent and batch_id (only with direct task dispatch), retain_child_tab_ids for reviewed children to keep, and after_current_turn=true to queue a direct delivery through the native follow-up API. Direct task dispatch can return child_cleanup_required before submission. While the target is running, an advisory send reminder allows either delivery mode to proceed through native input. An explicit automatic rule still applies before submission. When a matched rule can be resolved, the platform attempts brief compaction of up to five recent turns with MCP history guidance in the target tab, preserves the old history, and retries with the same message ID. After a definitive Codex subscription quota rejection, authorized alternate subscriptions are attempted without checking quota snapshots. Another explicit subscription quota rejection advances to the next account. Other definite failures retry on the same account up to five times with exponential backoff. Uncertain delivery uses the same backoff for receipt lookup without resubmitting. Successful direct deliveries report guard_action=brief. Replies to a batched task are stored immediately. A blocker reply additionally attempts immediate input and reports wake_status. An ordinary reply outside a batch is delivered immediately.'},
       {category:'Agent Docs',method:'GET',path:'/api/agent-docs/operations/:id',description:'Read settled or partial receipts for a request_id owned by the source tab.'},
       {
         category: 'Agents', method: 'GET', path: '/api/codex/environments',
@@ -1422,7 +1422,6 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
       const switchAccount=async()=>{
         if(!session)throw new AgentSubmissionError('目标会话已变化，消息尚未发送','rejected');
         try{
-          visitedAccounts.add(session.agent_environment_id||'native');
           const next=await switchExhaustedConversation(session,req.user!.id,
             {input:text,attachments:files,batch:parts?.map(part=>({length:part.text.length,attachments:part.attachments.length}))},
             {visited:visitedAccounts});
@@ -1435,9 +1434,9 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
           parts=validateBatch(next.payload.batch,text,files);
         }catch(error){
           if(error instanceof AgentSubmissionError)throw error;
-          const reason=error instanceof RetrySuperseded&&error.reason==='quota_no_account'
-            ?'当前账号额度已用尽，没有可尝试的其他订阅账号'
-            :error instanceof Error&&!(error instanceof RetrySuperseded)?error.message:'会话已变化，无法自动换号';
+          const reason=error instanceof RetrySuperseded&&['quota_no_account','quota_accounts_failed'].includes(error.reason)
+            ?quotaHandoffFailureMessage(error.reason)
+              :error instanceof Error&&!(error instanceof RetrySuperseded)?error.message:'会话已变化，无法自动换号';
           throw new AgentSubmissionError(reason+'，消息尚未发送','rejected');
         }
       };
@@ -1464,7 +1463,8 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
             const raw=nativeConversationInput(text,files)[0].text,visible=conversationQuestionReply(raw)?.text??raw;
             await rememberConversationInput(id,{...bound,cli_type:bound.cli_type||'claude',codex_session_id:bound.codex_session_id||null,claude_session_id:bound.claude_session_id||null,project_path:context.projectPath||null},clientId,visible).catch(()=>{});
           }
-          const identity=typeof clientId==='string'?clientId:files.length?attachmentClientId:undefined;
+          const identity=typeof clientId==='string'?clientId:files.length||switchedAccount?attachmentClientId:undefined;
+          if(switchedAccount)rememberInputHandoffAccounts(id,nativeConversationId(bound)!,identity!,visitedAccounts);
           const message_id=identity?adapter.input.messageId?.(identity):undefined;
           recordInput=beginSessionAction(context,'input',{message_id,client_id:identity});
           if(handoff){
@@ -1480,7 +1480,7 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
             native=await adapter.input.submit(context,text,identity,files,afterCurrentTurn?{afterCurrentTurn}:handoff?{immediate:true}:undefined);
             if (!native) channelReceipt?.(true);
           } catch (error) {
-            channelReceipt?.((error as {submission?:string})?.submission==='rejected' || error instanceof AgentQuotaExhaustedError);
+            channelReceipt?.((error as {submission?:string})?.submission==='rejected');
             throw error;
           }
           if(native==='queued')beginSessionAction(context,'queue',{message_id,client_id:identity})('accepted');
@@ -1488,9 +1488,12 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
         };
         let native;
         for(;;){
-          try{native=await submitNative(session);break;}
-          catch(error){
-            if(!guarded||!(error instanceof AgentQuotaExhaustedError)||!matchesQuotaHandoff(session,error))throw error;
+          try{
+            native=await submitNative(session);
+            if(!native&&switchedAccount)throw new AgentSubmissionError('备用账号未接受输入','rejected');
+            break;
+          }catch(error){
+            if(!guarded||!canTryAnotherHandoffAccount(session,error,switchedAccount))throw error;
             recordInput?.('failed');
             recordInput=undefined;
             await switchAccount();

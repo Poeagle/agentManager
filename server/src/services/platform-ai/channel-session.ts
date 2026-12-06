@@ -10,7 +10,7 @@ import { prepareBriefSend, type BriefPayload } from '../../shared/conversation-b
 import { rebindActiveAgentDocsBatches } from '../agent-docs-batches.js';
 import { agentForSession } from '../agents/index.js';
 import { AgentSubmissionError } from '../agents/submission.js';
-import { rankedChannelCodexAccounts } from '../agents/codex/account-status.js';
+import { preferredChannelCodexAccount } from '../agents/codex/account-status.js';
 import { saveModelPreference } from '../agents/model-preferences.js';
 import { createSession, getSession, newSessionConversation, resumeSessionById, spawnSession } from '../session-manager.js';
 import { nativeConversationId } from '../session-identity.js';
@@ -84,7 +84,7 @@ export function ensureChannelSession(conversation: Conversation, userId: string,
       if (activate) assertChannelWrite(current, userId);
       if (current.session_id) return getSession(current.session_id)!;
       const created = createSession('', current.title, undefined, 'codex', userId);
-      const account = rankedChannelCodexAccounts(userId)[0];
+      const account = preferredChannelCodexAccount(userId);
       db.prepare("UPDATE sessions SET agent_id='codex', agent_session_host='managed', agent_environment_id=? WHERE id=?")
         .run(account?.id ?? null, created.id);
       if (account) saveModelPreference(userId, created.id, {model:'gpt-6-luna', effort:'max', service_tier:'priority'});
