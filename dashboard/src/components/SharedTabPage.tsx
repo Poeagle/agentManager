@@ -192,7 +192,7 @@ function SharedConversation({ token }: { token: string }) {
                     onClick={() => void older()}>{loadingOlder ? '正在读取…' : '加载更早的对话'}</button>}
                   {groups.map(group => group.kind === 'message' ? bubble(group.message) : (
                     <ConversationProgressSection key={group.id} agent={agent} agentName={agentName}
-                      count={group.messages.length} active={false} progressPhase="unknown"
+                      count={group.messages.length} active={false}
                       timestamp={group.messages.at(-1)?.timestamp}>
                       {group.messages.map((message, index) => (
                         <div key={message.id} className="session-chat-progress-entry">

@@ -104,6 +104,7 @@ import { finalThinking, groupConversationProgress, isEmptyProgress, isThinkingOn
 import {
   conversationTimings,
   elapsedBetween,
+  formatElapsedEnglish,
 } from "../lib/conversation-timing";
 import {
   ConversationActivityLine,
@@ -1901,7 +1902,9 @@ export function SessionConversation({
     else {const id=`live-${liveTurn}-${tailMessage?.id||'start'}`;groups.splice(tailIndex+1,0,{kind:'progress',id,messages:[]});pendingGroupId=id;}
   }
   const progressTimingVisible=busy&&!reconnectable&&!ended&&!waiting&&!activeError&&!compaction.state&&(!!pendingGroupId||tail?.kind==='progress');
-  const hideFooterExecutionStatus=liveState==='connected'&&!reconnectable&&!compaction.state&&(showLiveProgress||progressTimingVisible);
+  const showComposerTiming = progressTimingVisible && !notificationView;
+  const hideFooterExecutionStatus=liveState==='connected'&&!reconnectable&&!compaction.state&&
+    (showLiveProgress||progressTimingVisible)&&!showComposerTiming;
   const requestCount = (activities: ConversationActivity[]) => new Set(activities.flatMap(item => item.request_message_id ? [item.request_message_id] : [])).size;
   const observedTurnActivities = latestActivities.filter(item => item.request_message_id && item.turn_id === liveTurn &&
     (!Number.isFinite(inputTime) || !item.started_at || Date.parse(item.started_at) >= inputTime));
@@ -1927,6 +1930,38 @@ export function SessionConversation({
   const phaseStart=progressPhase==='unknown'?null:runningTool?runningTool.started_at:lastFinished?.completed_at||liveProgress.started_at;
   const phaseSeconds=phaseStart&&Number.isFinite(Date.parse(phaseStart))?Math.max(0,Math.floor((now-Date.parse(phaseStart))/1000)):null;
   const turnDuration=elapsedBetween(started,now);
+  const progressSections = groups.map((group, groupIndex) => {
+    if (group.kind !== 'progress') return null;
+    const last=[...group.messages].reverse().find(message=>!isThinkingOnly(message))??group.messages.at(-1),next=groups[groupIndex+1];
+    const pending=group.id===pendingGroupId;
+    const nextMessage=next?.kind==='message'?next.message:undefined;
+    const final=nextMessage?.role==='assistant'&&nextMessage.phase==='final'&&!nextMessage.async_questions?.length?nextMessage:null;
+    const scope=last?.statistics?.progress_id??group.messages.find(message=>message.statistics?.progress_id)?.statistics?.progress_id;
+    const savedMessage=[...group.messages].reverse().find(message=>{
+      const segment=message.statistics?.segment;
+      return !!segment&&(!scope||segment.id===scope);
+    });
+    const finalSegment=final?.statistics?.segment;
+    const saved=savedMessage?.statistics?.segment??
+      (finalSegment&&(scope?finalSegment.id===scope:!finalSegment.coverage)?finalSegment:undefined)??(pending?pendingSegment:null);
+    const live=progressStatistics?.segment;
+    const step=progressStatistics?.step;
+    const activeGroup=busy&&(pending||tail===group);
+    const savedScope=scope??saved?.id;
+    const boundaryMatches=!step?.after_message_id||group.messages.some(message=>
+      message.id===step.after_message_id||(step.after_sequence!=null&&message.sequence===step.after_sequence));
+    const liveIsCurrent=progressStatistics?.revision==null||progressStatistics.revision>=(savedMessage?.statistics?.revision??0);
+    const liveMatches=progressStatistics?.turn_id===(last?.statistics?.turn_id||last?.turn_id||liveTurn)&&live&&
+      liveIsCurrent&&(activeGroup&&firstStepAfterInput|| (savedScope?live.id===savedScope&&boundaryMatches:last?step?.after_message_id===last.id||
+        step?.after_sequence!=null&&step.after_sequence===last.sequence:
+        !!pendingSegment||!continuingAfterFollowup));
+    const part=activeGroup&&liveMatches?live:saved;
+    const summarySegment=activeGroup&&liveMatches?live:savedMessage?undefined:saved??undefined;
+    return {last,pending,final,activeGroup,liveMatches,part,summarySegment};
+  });
+  const timingIndex = pendingGroupId ? groups.findIndex(group => group.id === pendingGroupId) : tailIndex;
+  const timingStart = progressSections[timingIndex]?.part?.start_at;
+  const progressElapsed = timingStart ? elapsedBetween(timingStart, now) : turnDuration;
   const timings = conversationTimings(
     displayed.filter((message) => !message.queued),
     now,
@@ -2301,31 +2336,7 @@ export function SessionConversation({
                   return <div key={group.id} className={multiple ? "conversation-image-grid" : undefined}
                     role={multiple ? "group" : undefined} aria-label={multiple ? "图片缩略图" : undefined}>{images}</div>;
                 }
-                const last=[...group.messages].reverse().find(message=>!isThinkingOnly(message))??group.messages.at(-1),next=groups[groupIndex+1];
-                const pending=group.id===pendingGroupId;
-                const nextMessage=next?.kind==='message'?next.message:undefined;
-                const final=nextMessage?.role==='assistant'&&nextMessage.phase==='final'&&!nextMessage.async_questions?.length?nextMessage:null;
-                const scope=last?.statistics?.progress_id??group.messages.find(message=>message.statistics?.progress_id)?.statistics?.progress_id;
-                const savedMessage=[...group.messages].reverse().find(message=>{
-                  const segment=message.statistics?.segment;
-                  return !!segment&&(!scope||segment.id===scope);
-                });
-                const finalSegment=final?.statistics?.segment;
-                const saved=savedMessage?.statistics?.segment??
-                  (finalSegment&&(scope?finalSegment.id===scope:!finalSegment.coverage)?finalSegment:undefined)??(pending?pendingSegment:null);
-                const live=progressStatistics?.segment;
-                const step=progressStatistics?.step;
-                const activeGroup=busy&&(pending||tail===group);
-                const savedScope=scope??saved?.id;
-                const boundaryMatches=!step?.after_message_id||group.messages.some(message=>
-                  message.id===step.after_message_id||(step.after_sequence!=null&&message.sequence===step.after_sequence));
-                const liveIsCurrent=progressStatistics?.revision==null||progressStatistics.revision>=(savedMessage?.statistics?.revision??0);
-                const liveMatches=progressStatistics?.turn_id===(last?.statistics?.turn_id||last?.turn_id||liveTurn)&&live&&
-                  liveIsCurrent&&(activeGroup&&firstStepAfterInput|| (savedScope?live.id===savedScope&&boundaryMatches:last?step?.after_message_id===last.id||
-                    step?.after_sequence!=null&&step.after_sequence===last.sequence:
-                    !!pendingSegment||!continuingAfterFollowup));
-                const part=activeGroup&&liveMatches?live:saved;
-                const summarySegment=activeGroup&&liveMatches?live:savedMessage?undefined:saved??undefined;
+                const {last,pending,final,activeGroup,liveMatches,part,summarySegment}=progressSections[groupIndex]!;
                 const groupedStatistics=progressGroupStatistics(group.messages,final,summarySegment,splitSegments.get(group.id));
                 const activities = activeGroup ? observedTurnActivities.filter(item => !part?.start_at ||
                   !item.started_at || Date.parse(item.started_at) >= Date.parse(part.start_at)) : [];
@@ -2359,11 +2370,7 @@ export function SessionConversation({
                     active={activeGroup}
                     timestamp={part?.last_request_at??part?.end_at??part?.start_at??
                       (last?.streaming?null:last?.timestamp)??(pending?liveProgress.started_at:null)}
-                    stepDuration={progressTimingVisible&&(pending||tail===group)?stepDuration:null}
-                    stepRunning={currentActivity?.status==='running'}
-                    phaseSeconds={phaseSeconds}
-                    progressPhase={progressPhase}
-                    turnDuration={progressTimingVisible&&(pending||tail===group)?(part?.start_at?elapsedBetween(part.start_at,now):turnDuration):part?.elapsed_ms??null}
+                    elapsedMs={part?.elapsed_ms??null}
                     completed={part?part.end_reason==='completed':!!final}
                     interrupted={part?.end_reason==='interrupted'}
                     progressScope="segment"
@@ -2492,12 +2499,22 @@ export function SessionConversation({
         <footer className="session-chat-composer">
           <div className="session-chat-status" role="status" hidden={notificationView&&liveState==='connected'&&!ended&&!reconnectable&&!compaction.state}>
             <div className="session-chat-execution-status" hidden={hideFooterExecutionStatus}>
-            <span
+            {!showComposerTiming && <span
               className={`session-chat-connection ${liveState}`}
               data-attention={!!pendingQuestion || waiting}
               aria-hidden="true"
-            />
-            {pausedForMemory ? <span>内存压力过高，会话已暂停</span> : compaction.state ? (
+            />}
+            {showComposerTiming ? (
+              <div className="session-chat-live-timing" role="group" aria-label="实时进展计时" aria-live="off">
+                {stepDuration !== null && <time title={currentActivity?.status === 'running'
+                  ? 'Elapsed time for the current tool step'
+                  : 'Duration of the most recently completed tool step'}>Step {formatElapsedEnglish(stepDuration)}</time>}
+                <span>{progressPhase}: <time>{phaseSeconds === null ? '—' : `${phaseSeconds}s`}</time></span>
+                {progressElapsed === null
+                  ? <span title="Segment timing is unavailable">Elapsed —</span>
+                  : <time title="Elapsed time for this progress segment">Elapsed {formatElapsedEnglish(progressElapsed)}</time>}
+              </div>
+            ) : pausedForMemory ? <span>内存压力过高，会话已暂停</span> : compaction.state ? (
               <ConversationCompactionStatus
                 state={compaction.state}
                 now={now}
@@ -2549,15 +2566,16 @@ export function SessionConversation({
             )}
             </div>
             {observingStream && liveState === "connected" && (
-              <span className="session-chat-live-label" data-state="connected">Event stream connected</span>
+              <span className="session-chat-live-label" data-state="connected" title="Event stream connected"><span>Event stream connected</span></span>
             )}
             {observingStream && liveState === "connecting" && (
               <span
                 className="session-chat-live-label"
                 data-state="connecting"
                 role="status"
+                title={liveRetrying ? "Reconnecting live stream…" : "Connecting live stream…"}
               >
-                {liveRetrying ? "Reconnecting live stream…" : "Connecting live stream…"}
+                <span>{liveRetrying ? "Reconnecting live stream…" : "Connecting live stream…"}</span>
               </span>
             )}
             {observingStream && liveState === "unavailable" && (
@@ -2566,7 +2584,7 @@ export function SessionConversation({
                 data-state={liveRetrying ? "retrying" : "unavailable"}
                 title={liveReason}
               >
-                {liveRetrying ? "Reconnecting live stream…" : "Live stream unavailable"}
+                <span>{liveRetrying ? "Reconnecting live stream…" : "Live stream unavailable"}</span>
               </span>
             )}
             {ended && onResume && (

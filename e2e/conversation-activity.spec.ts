@@ -19,6 +19,7 @@ test('live progress owns tool updates and result previews while public history s
   try{db.prepare('UPDATE sessions SET cli_type=?,codex_session_id=? WHERE id=?').run('codex',native,session.id);}finally{db.close();}
   let push:((value:unknown)=>void)|undefined;
   const activity=(id:string,label:string)=>({id,label,status:'running',started_at:stamp(-5000),completed_at:null,duration_ms:null,turn_id:'turn',after_message_id:'tool-only-message'});
+  const runningBuild={...activity('one','运行命令 · npm run build'),started_at:stamp(-100000)};
   const frame=(activities:unknown[],busy=true)=>({type:'snapshot',messages:[],activities,busy,stage:busy?'tools':'idle',turn_id:'turn',started_at:stamp(-180000)});
   await page.routeWebSocket('**/conversation/stream*',socket=>{push=value=>socket.send(JSON.stringify(value));});
   await page.request.put('/api/settings',{data:{settings:{statusline_prompted:'true',app_theme:'light'}}});
@@ -28,28 +29,56 @@ test('live progress owns tool updates and result previews while public history s
   const connection=chat.locator('.session-chat-live-label');
   const dotColor=()=>connection.evaluate(element=>getComputedStyle(element,'::before').backgroundColor);
   await expect(connection).toHaveText('Connecting live stream…');await expect.poll(dotColor).toBe('rgb(234, 179, 8)');
-  push?.(frame([activity('one','运行命令 · npm run build')]));
+  push?.(frame([runningBuild]));
   await expect(connection).toHaveText('Event stream connected');await expect.poll(dotColor).toBe('rgb(34, 168, 121)');
   push?.({type:'unavailable',retrying:false,reason:'Fixture disconnected'});
   await expect(connection).toHaveText('Live stream unavailable');await expect.poll(dotColor).toBe('rgb(239, 68, 68)');
   push?.({type:'unavailable',retrying:true,reason:'Fixture retrying'});
   await expect(connection).toHaveText('Reconnecting live stream…');await expect.poll(dotColor).toBe('rgb(234, 179, 8)');
-  push?.(frame([activity('one','运行命令 · npm run build')]));
+  push?.(frame([runningBuild]));
   await expect(connection).toHaveText('Event stream connected');await expect.poll(dotColor).toBe('rgb(34, 168, 121)');
   const footer=chat.getByTestId('conversation-activity-line');
   await expect(footer).toBeHidden();await expect(connection).toBeVisible();
+  const composer=chat.locator('.session-chat-composer');
+  const timing=composer.getByRole('group',{name:'实时进展计时'});
+  const editor=composer.getByRole('textbox');
+  const assertTimingLayout=async()=>{
+    await expect(timing).toBeVisible();
+    const timingBox=(await timing.locator('time').first().boundingBox())!;
+    const editorBox=(await editor.boundingBox())!;
+    const editorPadding=await editor.evaluate(node=>parseFloat(getComputedStyle(node).paddingLeft));
+    expect(Math.abs(timingBox.x-editorBox.x-editorPadding)).toBeLessThan(2);
+    expect(timingBox.y+timingBox.height).toBeLessThan(editorBox.y);
+    const row=(await timing.boundingBox())!;
+    expect(row.x+row.width).toBeLessThanOrEqual((await connection.boundingBox())!.x);
+  };
+  await expect(timing).toContainText(/Step 1m \d+s.*calling: \d+s.*Elapsed 3m/);
+  await expect(timing.locator('time')).toHaveCount(3);
+  for(const time of await timing.locator('time').all()){
+    await expect(time).toHaveCSS('color',await timing.evaluate(node=>getComputedStyle(node).color));
+  }
+  await assertTimingLayout();
+  const editorY=(await editor.boundingBox())!.y;
+  await composer.screenshot({path:testInfo.outputPath('live-timing-desktop.png')});
+  await page.setViewportSize({width:390,height:844});
+  await assertTimingLayout();
+  await editor.fill('检查进展时仍可输入');await expect(editor).toHaveText('检查进展时仍可输入');await editor.clear();await editor.blur();
+  await composer.screenshot({path:testInfo.outputPath('live-timing-mobile.png')});
+  await page.setViewportSize({width:1280,height:720});
   const ticker=chat.locator('.session-chat-progress-pending');
-  await expect(ticker).toContainText('Run command · npm run build');await expect(chat.locator('.session-chat-progress-toggle')).not.toContainText('npm run build');await expect(chat.locator('[title="Elapsed time for this progress segment"]')).toContainText('Elapsed 3m');
+  await expect(ticker).toContainText('Run command · npm run build');await expect(chat.locator('.session-chat-progress-toggle')).not.toContainText(/npm run build|calling:|Elapsed /);
   await expect(chat.getByText('Elapsed: 1m 46s',{exact:true})).toBeVisible();
-  await expect(footer).not.toContainText('npm run build');
+  await expect(timing).not.toContainText('npm run build');
   const long='调用工具 · tools / exec_command · '+Array.from({length:18},()=> '本轮实时工具活动').join(' ');
   push?.(frame([activity('one','运行命令 · npm run build'),activity('two',long)]));
   await expect(ticker.locator('.session-chat-live-tool-label')).toContainText('exec_command');
   await expect(ticker.locator('.session-chat-live-tool')).toHaveCount(1);
   await expect(ticker.locator('.session-chat-live-tool>summary')).not.toContainText('npm run build');
-  await expect(footer).not.toContainText('本轮实时工具活动');
+  await expect(timing).not.toContainText('本轮实时工具活动');
   push?.(frame([{...activity('two',long),status:'completed',completed_at:stamp(0),result_preview:'Build succeeded'}]));
   await expect(ticker.locator('.session-chat-live-tool>summary')).toContainText('Waiting',{timeout:1000});
+  await expect(timing).toContainText('waiting:');
+  expect(Math.abs((await editor.boundingBox())!.y-editorY)).toBeLessThan(2);
   await expect(ticker.locator('.session-chat-live-tool')).not.toHaveAttribute('open','');
   await ticker.locator('.session-chat-live-tool>summary').click();
   await expect(ticker.getByText('Build succeeded',{exact:true})).toBeVisible();
@@ -59,7 +88,7 @@ test('live progress owns tool updates and result previews while public history s
   expect(JSON.stringify(publicPage.messages)).not.toContain('本轮实时工具活动');
   await page.screenshot({path:testInfo.outputPath('activity-timing-desktop.png')});
   await page.setViewportSize({width:390,height:844});expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);await expect(connection).toBeVisible();await expect.poll(dotColor).toBe('rgb(34, 168, 121)');
-  await expect(footer).not.toContainText('npm run build');await page.screenshot({path:testInfo.outputPath('activity-timing-mobile.png')});
+  await expect(timing).not.toContainText('npm run build');await page.screenshot({path:testInfo.outputPath('activity-timing-mobile.png')});
   const completed=new Date().toISOString(),compaction={id:'automatic-compact',status:'completed',started_at:stamp(-10000),completed_at:completed,duration_ms:10000};
   push?.({...frame([]),compaction});await expect(chat.getByText('Context compaction complete',{exact:true})).toBeVisible();
   push?.({...frame([{...activity('new-work','运行命令 · 最新步骤'),started_at:new Date(Date.parse(completed)+1).toISOString()}]),compaction});
@@ -69,7 +98,7 @@ test('live progress owns tool updates and result previews while public history s
   push?.({...frame([]),compaction:second});await expect(chat.getByText('Context compaction complete',{exact:true})).toBeVisible();
   await expect(chat.getByText('Context compaction complete',{exact:true})).toHaveCount(0,{timeout:4000});
   push?.({...frame([]),compaction:{...second,completed_at:new Date().toISOString()}});await expect(chat.getByText('Context compaction complete',{exact:true})).toHaveCount(0);
-  push?.(frame([],false));await expect(footer).toContainText('Ready for your next message');await expect(ticker).toHaveCount(0);
+  push?.(frame([],false));await expect(footer).toContainText('Ready for your next message');await expect(ticker).toHaveCount(0);await expect(timing).toHaveCount(0);
   push?.({...frame([],false),messages:[{id:'after-tools',role:'assistant',phase:'commentary',turn_id:'turn',text:'Verification finished',timestamp:new Date().toISOString(),streaming:false}]});
   await expect(ticker).toHaveCount(0);await chat.locator('.session-chat-progress-disclosure:not([open])>summary').click();await expect(chat.getByText('Verification finished',{exact:true})).toBeVisible();await expect(chat.locator('.session-chat-feed')).not.toContainText('Build succeeded');
   await page.request.delete(`/api/sessions/${session.id}`);
