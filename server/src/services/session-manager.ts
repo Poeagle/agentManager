@@ -3146,10 +3146,24 @@ export function newSessionConversation(sessionId:string,preference?:import('./ag
         if(!(adapter.lifecycle.supportsFreshModel ?? (await adapter.controls.read(context)).supports_fresh_model))throw Error('此 Agent 尚不支持为新会话指定模型');
         preference=await adapter.controls.validate(context,preference);
       }
-      const launchContext={...context,projectPath:project.path,...await sessionPlatformTools(session)};
-      const prepared=replacement?await replacement.prepare(launchContext):environmentChange
-        ?await adapter.lifecycle.prepareFreshInEnvironment!(launchContext,targetEnvironmentId!,preference)
-        :await adapter.lifecycle.prepareFresh(launchContext,preference);
+      const launchSession=replacement?.copiesHistory&&!sessionStatusMayHaveProcess(session.status)
+        ?{...session,status:'launching'}:session;
+      const platformTools=await sessionPlatformTools(launchSession);
+      const launchContext={...context,session:launchSession,projectPath:project.path,...platformTools};
+      // Codex connects to MCP during the fork, before the new binding is active.
+      const setLaunchStatus=launchSession!==session&&platformTools.platformToolEnvironment
+        ?getDb().prepare(`UPDATE sessions SET status=? WHERE id=? AND status=?
+          AND COALESCE(native_session_id,codex_session_id,claude_session_id)=?`):undefined;
+      if(setLaunchStatus&&setLaunchStatus.run('launching',sessionId,session.status,context.nativeId).changes!==1)
+        throw Error('标签页状态已变化，切换尚未执行');
+      let prepared:string;
+      try{
+        prepared=replacement?await replacement.prepare(launchContext):environmentChange
+          ?await adapter.lifecycle.prepareFreshInEnvironment!(launchContext,targetEnvironmentId!,preference)
+          :await adapter.lifecycle.prepareFresh(launchContext,preference);
+      }finally{
+        setLaunchStatus?.run(session.status,sessionId,'launching',context.nativeId);
+      }
       const existingIdentity=getDb().prepare(`SELECT 1 FROM sessions WHERE COALESCE(agent_id,cli_type)=?
         AND COALESCE(native_session_id,codex_session_id,claude_session_id)=? LIMIT 1`).get(adapter.descriptor.id,prepared);
       if(!prepared||prepared===context.nativeId||existingIdentity)throw Error('新会话未返回独立的原生标识');
@@ -3207,6 +3221,7 @@ export function newSessionConversation(sessionId:string,preference?:import('./ag
         if(replacement){
           if(replacement.environmentId)getDb().prepare('UPDATE sessions SET agent_environment_id=?,task=?,created_at=? WHERE id=?').run(replacement.environmentId,session.task,session.created_at,sessionId);
           else getDb().prepare('UPDATE sessions SET agent_environment_id=NULL,task=?,created_at=? WHERE id=?').run(session.task,session.created_at,sessionId);
+          if(replacement.copiesHistory)getDb().prepare("UPDATE sessions SET status='launching' WHERE id=?").run(sessionId);
           getDb().prepare('INSERT OR IGNORE INTO conversation_attachments(session_id,client_id,input_key,input_text,attachments) SELECT ?,client_id,input_key,input_text,attachments FROM conversation_attachments WHERE session_id=?').run(sessionId,history);
           getDb().prepare('INSERT OR IGNORE INTO conversation_batches(session_id,client_id,parts,message_id) SELECT ?,client_id,parts,message_id FROM conversation_batches WHERE session_id=?').run(sessionId,history);
           getDb().prepare('INSERT OR IGNORE INTO conversation_input_sources(session_id,client_id,kind,label,message_id) SELECT ?,client_id,kind,label,message_id FROM conversation_input_sources WHERE session_id=?').run(sessionId,history);

@@ -17,7 +17,7 @@ import {readEngineModelsForEnvironment} from './controls.js';
 import {cachedEngineModelCatalog} from './engine-balance.js';
 import type {ModelPreference} from '../types.js';
 import {agentForSession} from '../index.js';
-import {sessionAgentContext,sessionPlatformTools} from '../session.js';
+import {sessionAgentContext} from '../session.js';
 import {recordUsageImports,recordUsageFork} from './usage-provenance.js';
 import {codexPlatformToolConfig} from './commands.js';
 
@@ -55,9 +55,7 @@ export async function transferCodexEnvironment(sessionId:string,userId:string,ta
  let paged:Awaited<ReturnType<typeof preparePagedHistory>>|undefined;
  const targetEngine=await engineForEnvironment(targetId);
  const result=await newSessionConversation(sessionId,undefined,{environmentId:targetId,copiesHistory:true,prepare:async context=>{
-  // An ended source can be replaced by a running thread under the same tab.
-  const platformToolEnvironment=context.platformToolEnvironment ??
-   (await sessionPlatformTools({...context.session,status:'launching'},false)).platformToolEnvironment;
+  const platformToolEnvironment=context.platformToolEnvironment;
   const platformConfig=codexPlatformToolConfig(platformToolEnvironment);
   const assertAccess=()=>{assertEnvironmentUse('codex',sourceId,userId);assertEnvironmentUse('codex',targetId,userId);};assertAccess();
   const sourceEngine=await engineForThread(native);

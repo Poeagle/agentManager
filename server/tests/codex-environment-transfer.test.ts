@@ -67,14 +67,13 @@ beforeEach(async()=>{
 });
 afterEach(()=>{db.cleanup();});
 describe('full native environment transfer preparation',()=>{
- it.each([['legacy','running'],['paginated','running'],['paginated','failed']])(
-  'discovers and reaches collaboration after a %s fork from a %s tab',async(historyMode,status)=>{
+ it.each(['legacy','paginated'])('discovers and reaches collaboration as the same tab after a %s fork',async historyMode=>{
   paginated=historyMode==='paginated';
   sourceLoaded=!paginated;
   const projectPath=join(db.dir,'project');
   await mkdir(projectPath);
   getDb().prepare("INSERT INTO projects(id,name,path,owner_id) VALUES('project','Fixture',?,?)").run(projectPath,owner);
-  getDb().prepare("UPDATE sessions SET project_id='project',mode='session',status=?,agent_session_host='managed' WHERE id='s'").run(status);
+  getDb().prepare("UPDATE sessions SET project_id='project',mode='session',status='running',agent_session_host='managed' WHERE id='s'").run();
   const workflowNative='019ff001-3333-7333-8333-333333333333';
   getDb().prepare(`INSERT INTO sessions(id,project_id,task,status,mode,cli_type,agent_session_host,created_by_user_id,native_session_id)
     VALUES('workflow','project','workflow','running','session','codex','managed',?,?)`).run(owner,workflowNative);

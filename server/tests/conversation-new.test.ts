@@ -79,6 +79,59 @@ const saved={useTmux:config.useTmux,useDtach:config.useDtach},native='019ff001-3
 beforeEach(()=>{vi.useFakeTimers({toFake:['setTimeout','clearTimeout','setInterval','clearInterval']});vi.clearAllMocks();const db=createTestDatabase();cleanup=db.cleanup;vi.stubEnv('CODEX_HOME',db.dir);historyDir=join(db.dir,'sessions');mkdirSync(historyDir);config.useTmux=false;config.useDtach=false;vi.stubEnv('AGENTMANAGER_CODEX_STREAM_SOCKET','/fake');getDb().prepare("INSERT INTO projects(id,name,path) VALUES('new-project','New',?)").run(db.dir);getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,codex_session_id) VALUES('new-test','new-project','Do not submit old task','running','session','codex',?)").run(native);getDb().prepare("INSERT INTO conversation_attachments(session_id,client_id,input_key,input_text,attachments) VALUES('new-test','attachment','k','text','[]')").run();getDb().prepare("INSERT INTO pty_output(session_id,seq,data) VALUES('new-test',1,'old output')").run();initAccountUsage();});
 afterEach(async()=>{await stopUsageJobs();await killSession('new-test');vi.clearAllTimers();vi.useRealTimers();vi.unstubAllEnvs();Object.assign(config,saved);cleanup();});
 describe('fresh conversation in the same tab',()=>{
+ it.each([false,true])('authorizes the MCP startup of a history-preserving replacement (failure: %s)',async fails=>{
+  const user=createUser({username:'transfer-owner',password:'password1',role:'admin'});
+  const projectPath=join(historyDir,'project');
+  mkdirSync(projectPath);
+  getDb().prepare("UPDATE projects SET path=?,owner_id=? WHERE id='new-project'").run(projectPath,user.id);
+  getDb().prepare("UPDATE sessions SET status='failed',created_by_user_id=?,agent_session_host='managed' WHERE id='new-test'").run(user.id);
+  writeFileSync(rollout(native),codexRecord('session_meta',{id:native}));
+  writeFileSync(rollout(defaultFresh),codexRecord('session_meta',{id:defaultFresh}));
+  const agent=getAgent('codex');
+  vi.spyOn(agent.runtime,'read').mockResolvedValue({state:'idle'} as any);
+  vi.spyOn(agent.stream,'observe').mockReturnValue(Object.assign(()=>{}, {respond:()=>{}}));
+  const app=Fastify();
+  app.addHook('onRequest',authHook);
+  let authorization:string|undefined;
+  const capabilities=()=>app.inject({url:'/api/agent-docs/capabilities',headers:authorization?{authorization}:{}});
+  try{
+   await app.register(agentDocsRoutes,{prefix:'/api'});
+   const checkStartup=async()=>{
+    expect(getSession('new-test')?.status).toBe('launching');
+    const handshake=await app.inject({method:'POST',url:'/api/agent-docs/mcp',headers:{
+     authorization,accept:'application/json, text/event-stream',
+    },payload:{jsonrpc:'2.0',id:1,method:'initialize',params:{
+     protocolVersion:'2025-06-18',capabilities:{},clientInfo:{name:'fork-fixture',version:'1'},
+    }}});
+    expect(handshake.statusCode).toBe(200);
+    const response=await capabilities();
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({source_tab_id:'new-test',project_id:'new-project',user:{id:user.id}});
+   };
+   expect((await capabilities()).statusCode).toBe(401);
+   const launch=vi.spyOn(agent.launch,'prepare').mockImplementation(async ()=>{
+    await checkStartup();
+    return {nativeId:defaultFresh,sessionHost:'managed'};
+   });
+   const replacement={environmentId:'native',copiesHistory:true,prepare:async(context:Parameters<typeof agent.launch.prepare>[0])=>{
+    authorization='Bearer '+context.platformToolEnvironment?.AGENT_MANAGER_COLLABORATION_SESSION;
+    await checkStartup();
+    if(fails)throw Error('fixture fork failed');
+    return defaultFresh;
+   }};
+   const result=await newSessionConversation('new-test',undefined,replacement,native);
+   if(fails){
+    expect(result).toMatchObject({ok:false,error:'fixture fork failed'});
+    expect(getSession('new-test')).toMatchObject({status:'failed',codex_session_id:native});
+    expect((await capabilities()).statusCode).toBe(401);
+    expect(launch).not.toHaveBeenCalled();
+   }else{
+    expect(result.ok,result.error).toBe(true);
+    expect(getSession('new-test')).toMatchObject({status:'running',native_session_id:defaultFresh});
+    expect((await capabilities()).statusCode).toBe(200);
+   }
+  }finally{await app.close();}
+ });
  it.each(['new', 'brief', 'reload', 'compact'] as const)('keeps the platform identity through %s', async operation => {
   const user = createUser({username:'tab-owner',password:'password1',role:'admin'});
   getDb().prepare("UPDATE sessions SET created_by_user_id=? WHERE id='new-test'").run(user.id);
