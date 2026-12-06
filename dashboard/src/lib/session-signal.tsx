@@ -1,9 +1,7 @@
-import { useSyncExternalStore } from 'react';
 import { Lock } from 'lucide-react';
 import type { Session } from './api';
 import { useStreamStore } from './websocket';
 import {
-  isSessionEnded,
   rollupSignal,
   signalForSession,
   type Signal,
@@ -71,19 +69,9 @@ export function ProjectRollupDot({
   size?: number;
 }) {
   const liveStates = useStreamStore((s) => s.liveStates);
-  const now = useSyncExternalStore(subscribeSessionClock, sessionClockSnapshot, sessionClockSnapshot);
-  const rollup = rollupSignal(
-    sessions
-      .filter((s) => {
-        if (!isSessionEnded(s.status)) return true;
-        if (s.status === 'failed' && s.completed_at) {
-          const t = Date.parse(s.completed_at + (s.completed_at.endsWith('Z') ? '' : 'Z'));
-          if (!Number.isNaN(t) && now - t < 10 * 60 * 1000) return true;
-        }
-        return false;
-      })
-      .map((s) => signalForSession(s, liveStates[s.id]))
-  );
+  const rollup = rollupSignal(sessions
+    .filter(session => session.status !== 'completed' && session.status !== 'cancelled')
+    .map(session => signalForSession(session, liveStates[session.id])));
   if (!rollup) return null;
   return (
     <span className="workspace-tab-signal">

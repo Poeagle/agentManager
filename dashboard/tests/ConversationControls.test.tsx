@@ -11,6 +11,40 @@ beforeEach(()=>{client=new QueryClient({defaultOptions:{queries:{retry:false}}})
 afterEach(()=>client.clear());
 const mount=()=>render(<QueryClientProvider client={client}><ConversationControls sessionId="s" active/></QueryClientProvider>);
 describe('compact conversation controls',()=>{
+ it.each(['compact', 'brief', 'account'] as const)('waits for the active turn to settle before %s', async action => {
+  let settle!: (id: string) => void;
+  const beforeBusyAction = vi.fn(() => new Promise<string>(resolve => { settle = resolve; }));
+  const onCompact = vi.fn().mockResolvedValue(undefined);
+  const onBrief = vi.fn().mockResolvedValue(undefined);
+  const transfer = vi.mocked(api.codexEnvironments.transfer).mockClear();
+  render(<QueryClientProvider client={client}><ConversationControls sessionId="s" active busy
+    beforeBusyAction={beforeBusyAction} onCompact={onCompact} onBrief={onBrief} /></QueryClientProvider>);
+  if (action === 'account') {
+   const account = await screen.findByRole('combobox', { name:'选择 Codex 账号环境' });
+   expect(account).toBeEnabled();
+   fireEvent.change(account, { target:{value:'provider:provider-b'} });
+  } else {
+   const button = await screen.findByRole('button', { name:action === 'compact' ? '压缩' : '简要压缩', exact:true });
+   expect(button).toBeEnabled();
+   fireEvent.click(button);
+  }
+  await waitFor(() => expect(beforeBusyAction).toHaveBeenCalledOnce());
+  for (const operation of [onCompact, onBrief, transfer]) expect(operation).not.toHaveBeenCalled();
+  await act(async () => settle('native'));
+  await waitFor(() => expect({ compact:onCompact, brief:onBrief, account:transfer }[action]).toHaveBeenCalledOnce());
+ });
+
+ it('leaves the conversation unchanged when the stop result is unknown', async () => {
+  const onCompact = vi.fn(), onBrief = vi.fn();
+  const beforeBusyAction = vi.fn().mockRejectedValue(new Error('停止结果暂未确认'));
+  render(<QueryClientProvider client={client}><ConversationControls sessionId="s" active busy
+    beforeBusyAction={beforeBusyAction} onCompact={onCompact} onBrief={onBrief} /></QueryClientProvider>);
+  fireEvent.click(await screen.findByRole('button', { name:'简要压缩', exact:true }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('停止结果暂未确认');
+  expect(onBrief).not.toHaveBeenCalled();
+  expect(onCompact).not.toHaveBeenCalled();
+ });
+
  it.each(['codex','claude'])('shows the actual usage status and clears it after settlement for %s',async agent=>{
   data={...data,agent:sessionAgent({cli_type:agent})};
   const pending:SessionMetadata={native_id:'native',revision:1,observed_at:null,status:'pending',reasons:[],
@@ -152,7 +186,7 @@ describe('compact conversation controls',()=>{
  });
  it('offers brief compaction alongside existing session controls and disables it while busy',async()=>{
   const brief=vi.fn(),view=render(<QueryClientProvider client={client}><ConversationControls sessionId="s" active onBrief={brief} onNewConversation={async()=>{}}/></QueryClientProvider>);
-  fireEvent.click(await screen.findByRole('button',{name:'简要压缩'}));expect(brief).toHaveBeenCalledOnce();
+  await act(async () => fireEvent.click(await screen.findByRole('button',{name:'简要压缩'})));expect(brief).toHaveBeenCalledOnce();
   view.rerender(<QueryClientProvider client={client}><ConversationControls sessionId="s" active busy onBrief={brief} onNewConversation={async()=>{}}/></QueryClientProvider>);
   expect(screen.getByRole('button',{name:'简要压缩'})).toBeDisabled();
  });

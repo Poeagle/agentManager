@@ -14,11 +14,11 @@ import { FileExplorer, type FileRefreshRequest } from './FileExplorer';
 import { GitPanel } from './GitPanel';
 import { DeepSeekHarnessFrame } from './DeepSeekHarnessFrame';
 import type { HarnessModelSelection } from '../lib/deepseek-harness';
-import { ApiError, api, type NativeAgentChild, type ScheduledTask, type Session } from '../lib/api';
+import { api, type NativeAgentChild, type ScheduledTask, type Session } from '../lib/api';
 import { Dialog } from './Dialog';
 import {TabAccessDialog} from './TabAccessDialog';
 import {TabShareDialog} from './TabShareDialog';
-import { CloseTabModal } from './CloseTabModal';
+import { composerKey } from '../lib/batch-composer';
 import { ConfirmModal } from './ConfirmModal';
 import { HistoryViewer } from './HistoryViewer';
 import { SessionResumeFeedback } from './SessionResumeFeedback';
@@ -62,7 +62,7 @@ interface ProjectViewProps {
   fileToolbarHost?: HTMLElement | null;
   workspaceUpload?: FileUploadRequest;
   onOpenWorkspaceFiles?: (projectId: string) => void;
-  onOpenWorkspaceSchedules?: () => void;
+  onSessionTabsChanged?: (projectId: string, ids: string[]) => void;
   sessionNavigationHost?: HTMLElement | null;
   sessionNavigationExpanded?: boolean;
   onActivateProject?: (projectId: string) => void;
@@ -182,7 +182,7 @@ function isLiveSessionStatus(status: string) {
 // handlers), so the shallow compare holds.
 export const ProjectView = memo(ProjectViewImpl);
 
-function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true, terminalsSuspended = false, focusSessionId, onFocusSessionHandled, configuredHarnessUrl = '', configuredHarnessModel, focusHarness, onFocusHarnessHandled, conversationTarget, notificationUnread, toolbarHost, sessionSwitcherHost, fileTreeReveal, workspaceMode, fileToolbarHost, workspaceUpload, onOpenWorkspaceFiles, onOpenWorkspaceSchedules, sessionNavigationHost, sessionNavigationExpanded, onActivateProject }: ProjectViewProps) {
+function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true, terminalsSuspended = false, focusSessionId, onFocusSessionHandled, configuredHarnessUrl = '', configuredHarnessModel, focusHarness, onFocusHarnessHandled, conversationTarget, notificationUnread, toolbarHost, sessionSwitcherHost, fileTreeReveal, workspaceMode, fileToolbarHost, workspaceUpload, onOpenWorkspaceFiles, onSessionTabsChanged, sessionNavigationHost, sessionNavigationExpanded, onActivateProject }: ProjectViewProps) {
   const queryClient = useQueryClient();
   const sessionResume = useSessionResume(projectId);
   const [terminalConnectionVersions, setTerminalConnectionVersions] = useState<Record<string, number>>({});
@@ -218,7 +218,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
     return records;
   },[sessionsData,projectHistoryData,sessionsUpdatedAt,projectHistoryUpdatedAt,restoredRecords,projectHistoryLoaded]);
   const projectSessions = useMemo(
-    () => [...allSessionLookup.values()].filter(s=>s.project_id===projectId&&isLiveSessionStatus(s.status)),
+    () => [...allSessionLookup.values()].filter(s=>s.project_id===projectId&&!s.tab_closed&&isLiveSessionStatus(s.status)),
     [allSessionLookup,projectId],
   );
 
@@ -306,6 +306,9 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
   const [terminalInstances, setTerminalInstances] = useState<TerminalInstance[]>(
     initialized?.terminalInstances ?? []
   );
+  useEffect(() => {
+    onSessionTabsChanged?.(projectId, terminalInstances.map(tab => tab.id));
+  }, [onSessionTabsChanged, projectId, terminalInstances]);
   const workspaceTabs = useMemo(() => {
     if (!harnessOpen) return terminalInstances;
     // Anchor to the first surviving tab on the right so closing a neighbor
@@ -527,13 +530,8 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
     coolingTimersRef.current.clear();
   }, []);
 
-  // Close-tab confirmation modal state
-  const [closeConfirm, setCloseConfirm] = useState<{
-    id: string;
-    label: string;
-    type: 'session' | 'terminal';
-    blockedBySchedule?: boolean;
-  } | null>(null);
+  const closingTabs = useRef(new Set<string>());
+  const [closeError, setCloseError] = useState('');
 
   // Track sessions the user explicitly closed so the sync effect doesn't re-add them
   const closedSessionIds = useRef(new Set<string>(initialized?.hiddenSessionIds ?? []));
@@ -591,7 +589,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
     if (prunedHidden) setClosedIdsVersion(value => value + 1);
 
     setTerminalInstances(previous => {
-      const retained = previous.filter(tab => !closedSessionIds.current.has(tab.id)
+      const retained = previous.filter(tab => !known.get(tab.id)?.tab_closed && !closedSessionIds.current.has(tab.id)
         && (known.has(tab.id) || locallyCreatedSessionIds.current.has(tab.id)));
       const instances = applySessionTabTasks(
         retained.map(tab => {
@@ -674,7 +672,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
     if (!projHydrated) return;
     if (!terminalInstances.some((tab) => tab.id === focusSessionId)) {
       const target = allSessionLookup.get(focusSessionId);
-      if (target?.project_id === projectId) {
+      if (target?.project_id === projectId && !target.tab_closed) {
         closedSessionIds.current.delete(focusSessionId);
         setClosedIdsVersion((value) => value + 1);
         setTerminalInstances((prev) => prev.some(tab=>tab.id===focusSessionId)?prev:[...prev, { id: focusSessionId, label: nextSessionTabLabel(target, prev), customLabel: terminalLabelsRef.current[focusSessionId] }]);
@@ -864,7 +862,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
     const openTabIds = new Set(terminalInstances.map((t) => t.id));
     return (sessionsData?.sessions || [])
       .filter((session) =>
-        session.project_id === projectId &&
+        session.project_id === projectId && !session.tab_closed &&
         (session.status === 'completed' || session.status === 'failed' || session.status === 'cancelled') &&
         !openTabIds.has(session.id)
       )
@@ -999,10 +997,6 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
   }
 
   function removeTerminalTabFromState(id: string) {
-    const remaining = terminalInstances.filter((terminal) => terminal.id !== id);
-    const nextActiveTerminalId = activeTerminalId === id
-      ? remaining[0]?.id ?? null
-      : activeTerminalId;
     closedSessionIds.current.add(id);
     locallyCreatedSessionIds.current.delete(id);
     mountedTerminals.current.delete(id);
@@ -1015,49 +1009,32 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
     });
     delete terminalLabelsRef.current[id];
     setClosedIdsVersion((v) => v + 1);
-    setTerminalInstances(remaining);
-    setActiveTerminalId(nextActiveTerminalId);
-
-    // A process/browser crash must not let the previous local or server
-    // snapshot resurrect this tab on the next startup. Persist this user action
-    // immediately; the normal debounced writer will still reconcile later UI.
-    const hiddenSessionIds = [...closedSessionIds.current];
-    persistState(currentUserId, projectId, {
-      activeMode: savedViewMode,
-      lastSessionMode,
-      showAllSessions,
-      collapsedSessionBranches: [...collapsedSessionBranches],
-      harnessOpen,
-      harnessTab,
-      explorerInstances,
-      activeExplorerId,
-      terminalInstances: remaining,
-      activeTerminalId: nextActiveTerminalId,
-      hiddenSessionIds,
-    });
+    setTerminalInstances(current => current.filter(tab => tab.id !== id));
+    setActiveTerminalId(current => current === id ? null : current);
   }
 
-  async function closeTerminal(id:string,removeRecord=false) {
-    if (removeRecord) await api.sessions.queueRecordDeletion(id);
-    else await api.sessions.closeTab(id);
-    removeTerminalTabFromState(id);
-    setCloseConfirm(null);
-    void queryClient.invalidateQueries({queryKey:['sessions']});
-    void queryClient.invalidateQueries({queryKey:['project-sessions',projectId]});
-  }
-
-  async function closeEndedSession(id: string) {
+  async function closeTerminal(id: string, label: string, showInSidebar = true) {
+    if (closingTabs.current.has(id)) return;
+    if (['read', 'write'].includes(allSessionLookup.get(id)?.my_access_level ?? '')) {
+      removeTerminalTabFromState(id);
+      return;
+    }
+    closingTabs.current.add(id);
+    setCloseError('');
     try {
-      await closeTerminal(id);
+      await api.sessions.queueRecordDeletion(id);
+      removeTerminalTabFromState(id);
+      try {
+        localStorage.removeItem(composerKey(currentUserId, id));
+        localStorage.removeItem(composerKey(`${currentUserId}:notifications`, id));
+      } catch { /* Browser storage may be unavailable. */ }
     } catch (error) {
-      if (!(error instanceof ApiError) || error.code !== 'scheduled_tasks_enabled') throw error;
-      const tab = terminalInstances.find(entry => entry.id === id);
-      if (!tab) throw error;
-      setCloseConfirm({
-        id, label: tab.customLabel || tab.label,
-        type: allSessionLookup.get(id)?.mode === 'terminal' ? 'terminal' : 'session',
-        blockedBySchedule: true,
-      });
+      if (!showInSidebar) throw error;
+      setCloseError(`${label}：${error instanceof Error ? error.message : '未能提交删除请求，请重试'}`);
+    } finally {
+      closingTabs.current.delete(id);
+      void queryClient.invalidateQueries({queryKey:['sessions']});
+      void queryClient.invalidateQueries({queryKey:['project-sessions',projectId]});
     }
   }
 
@@ -1654,6 +1631,8 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
           const parentLabel = depth ? '由上级标签页创建' : '由其他标签页创建，上级当前未打开';
           const session = sessionLookup.get(inst.id) || allSessionLookup.get(inst.id);
           const account = session?.agent_account_label;
+          const closeLabel = isHarness ? '关闭' : session?.my_access_level === 'read' || session?.my_access_level === 'write'
+            ? '从我的视图移除' : '关闭并永久删除';
           // Status signal light — a leaf component subscribes to just this
           // session's live state, so a state tick doesn't re-render the view.
           const resumeState = sessionResume.states[inst.id];
@@ -1778,20 +1757,19 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
                     if (activeMode === 'harness') setActiveMode('terminal');
                     return;
                   }
-                  if(session?.my_access_level==='read'){removeTerminalTabFromState(inst.id);return;}
-                  setCloseConfirm({ id: inst.id, label, type: tabKind });
-                  void queryClient.invalidateQueries({ queryKey: scheduledTasksKey });
+                  void closeTerminal(inst.id, label);
                 }}
                 className="workspace-tab-close"
                 style={{ color: 'var(--text-secondary)' }}
-                aria-label={session?.my_access_level==='read'?`从我的视图移除 ${label}`:`关闭 ${label}`}
-                title={session?.my_access_level==='read'?'从我的视图移除':'Close session'}
+                aria-label={`${closeLabel} ${label}`}
+                title={closeLabel}
               >
                 <X className="w-3 h-3" />
               </button>
             </div>
           );
         })}
+        {closeError && <p role="alert" className="workspace-session-empty text-[var(--error)]">{closeError}</p>}
         {sessionFilter && visibleWorkspaceTabs.length === 0 && <p className="workspace-session-empty" role="status">没有匹配的会话</p>}
         {nestedSessionNavigation && workspaceTabs.length === 0 && <p className="workspace-session-empty">
           {projHydrated && projectHistoryLoaded ? '暂无会话' : '正在恢复会话…'}
@@ -1881,7 +1859,8 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
                             onResume={canResume || resuming ? () => { void sessionResume.resume(term.id); } : undefined}
                             resuming={resuming}
                             resumeFailed={resumeState?.phase === 'error'}
-                            onClose={endedSession?.my_access_level==='read'?undefined:() => closeEndedSession(term.id)}
+                            closeActionLabel={endedSession?.my_access_level === 'write' ? '从我的视图移除' : '关闭并永久删除'}
+                            onClose={endedSession?.my_access_level==='read'?undefined:() => closeTerminal(term.id, term.customLabel || term.label, false)}
                           />
                         </div>
                       ) : (
@@ -1940,7 +1919,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
                         onResume={canResume || resuming ? () => { void sessionResume.resume(term.id); } : undefined}
                         onNewConversation={endedSession.my_access_level!=='read'&&agentSupports(endedSession,'newConversation')&&agentNativeId(endedSession)?async(preference,expectedNativeId,environmentId)=>{const nativeId=await sessionResume.newConversation(term.id,preference,expectedNativeId,environmentId);setTerminalConnectionVersions(current=>({...current,[term.id]:(current[term.id]??0)+1}));return nativeId;}:undefined}
                         onReload={endedSession.my_access_level!=='read'&&agentSupports(endedSession,'newConversation')&&agentNativeId(endedSession)?async()=>{await sessionResume.reload(term.id);setTerminalConnectionVersions(current=>({...current,[term.id]:(current[term.id]??0)+1}));}:undefined}
-                        onClose={isEnded&&endedSession.my_access_level!=='read' ? () => closeEndedSession(term.id) : undefined}
+                        onClose={isEnded&&endedSession.my_access_level!=='read' ? () => closeTerminal(term.id, term.customLabel || term.label) : undefined}
                       /> : <RestoreSessionRecord sessionId={term.id} projectId={projectId} onRestore={restoreRecord}/>)}
                       {shouldMount && resumeState && <SessionResumeFeedback state={resumeState} onDismiss={() => sessionResume.forget(term.id)} />}
                     </div>
@@ -2029,21 +2008,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
       {sharingLinkTab && <TabShareDialog key={sharingLinkTab.id} sessionId={sharingLinkTab.id}
         label={sharingLinkTab.label} onClose={() => setSharingLinkTab(null)} />}
       {sharingTab&&<TabAccessDialog sessionId={sharingTab.id} label={sharingTab.label} onClose={()=>setSharingTab(null)}/>}
-      {/* Close tab confirmation modal */}
-      {closeConfirm && (
-        <CloseTabModal
-          label={closeConfirm.label}
-          type={closeConfirm.type}
-          scheduledTasksEnabled={closeConfirm.blockedBySchedule || scheduledTasksBySession.get(closeConfirm.id)?.some(task => task.enabled)}
-          onOpenScheduledTasks={() => {
-            setCloseConfirm(null);
-            onOpenWorkspaceSchedules?.();
-          }}
-          onStop={()=>closeTerminal(closeConfirm.id)}
-          onDelete={allSessionLookup.get(closeConfirm.id)?.my_access_level==='read'||allSessionLookup.get(closeConfirm.id)?.my_access_level==='write'?undefined:()=>closeTerminal(closeConfirm.id,true)}
-          onCancel={() => setCloseConfirm(null)}
-        />
-      )}
+
 
       {confirmBulkDeleteEnded && (
         <ConfirmModal

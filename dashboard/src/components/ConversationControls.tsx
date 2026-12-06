@@ -20,9 +20,10 @@ const choiceKey=(value:{provider?:string;model:string})=>value.provider?JSON.str
 const cacheRateFromCounters=(input:number|null|undefined,cache:number|null|undefined)=>
   input!=null&&cache!=null&&input>0&&cache>=0&&cache<=input?100*cache/input:null;
 const tokenMetricDescriptions:Record<string,string>={Total:'会话累计 Token，包含重复上下文',Input:'累计未缓存输入 Token',Cache:'累计命中缓存的输入 Token',Reasoning:'累计推理 Token，包含在输出中',Output:'累计输出 Token，包含推理 Token'};
-export function ConversationControls({sessionId,active,busy=false,replacing=false,compacting=false,onCompact,onBrief,briefDisabled=false,onNewConversation,toolbarTarget,metadata}:{toolbarTarget?:HTMLElement|null;sessionId:string;active:boolean;busy?:boolean;replacing?:boolean;compacting?:boolean;onCompact?:()=>Promise<void>;onBrief?:()=>void;briefDisabled?:boolean;onNewConversation?:(preference?:import('../lib/api').AgentModelPreference)=>Promise<unknown>;metadata?:SessionMetadata|null}) {
+export function ConversationControls({sessionId,active,busy=false,replacing=false,compacting=false,onCompact,onBrief,beforeBusyAction,blocked=false,briefDisabled=false,onNewConversation,toolbarTarget,metadata}:{toolbarTarget?:HTMLElement|null;sessionId:string;active:boolean;busy?:boolean;replacing?:boolean;compacting?:boolean;onCompact?:(expectedNativeId?:string)=>Promise<void>;onBrief?:(expectedNativeId?:string)=>Promise<void>|void;beforeBusyAction?:()=>Promise<string>;blocked?:boolean;briefDisabled?:boolean;onNewConversation?:(preference?:import('../lib/api').AgentModelPreference)=>Promise<unknown>;metadata?:SessionMetadata|null}) {
   const queryClient=useQueryClient(),[expanded,setExpanded]=useState(false),[saving,setSaving]=useState(false),[applied,setApplied]=useState(false),[error,setError]=useState('');
-  const [operation,setOperation]=useState<'compact'|'new'|null>(null),[notice,setNotice]=useState('');
+  const [operation,setOperation]=useState<'compact'|'brief'|'new'|null>(null),[notice,setNotice]=useState('');
+  const [transferring,setTransferring]=useState(false);
   const [contextOpen,setContextOpen]=useState(false);
   const tooltipId=useId(),tooltipRef=useRef<HTMLDivElement>(null),[modelInfo,setModelInfo]=useState<{left:number;top?:number;bottom?:number}|null>(null);
   const tooltipDismissed=useRef(false);
@@ -37,12 +38,26 @@ export function ConversationControls({sessionId,active,busy=false,replacing=fals
   const liveUsage=useQuery<ConversationUsageUpdate|null>({queryKey:['conversation-usage',sessionId],queryFn:async()=>null,enabled:false});
   const refresh=()=>{forceRefresh.current=true;void query.refetch();};
   useEffect(()=>{if(!active)setExpanded(false);},[active]);
-  async function perform(action:'compact'|'new') {
-    if(operationLock.current)return;
-    if(action==='new'){let draft=false;window.dispatchEvent(new CustomEvent('agentmanager:check-terminal-draft',{detail:{sessionId,respond:(value:boolean)=>{draft ||= value;}}}));if(draft){setError('原始终端还有未发送内容，请先发送或清空。');return;}}
+  async function perform(action:'compact'|'brief'|'new') {
+    if(operationLock.current||transferring)return;
+    if(action==='new'||action==='brief'){let draft=false;window.dispatchEvent(new CustomEvent('agentmanager:check-terminal-draft',{detail:{sessionId,respond:(value:boolean)=>{draft ||= value;}}}));if(draft){setError('原始终端还有未发送内容，请先发送或清空。');return;}}
     operationLock.current=true;setOperation(action);setError('');setNotice('');
-    try{if(action==='new'){await onNewConversation?.(data?.supports_fresh_model&&model?{model:model.model,effort:selected.effort,provider:model.provider}:undefined);setNotice('新会话已打开。');}else{await (onCompact?onCompact():api.sessions.compactConversation(sessionId));}if(action==='new')void queryClient.invalidateQueries({queryKey:['conversation-controls',sessionId]});}
-    catch(failure){if(action!=='compact'||!onCompact)setError(failure instanceof Error?failure.message:'操作失败，请重试');}
+    let started = false;
+    try {
+      const binding = action !== 'new' && busy ? await beforeBusyAction?.() : undefined;
+      started = true;
+      if (action === 'new') {
+        await onNewConversation?.(data?.supports_fresh_model&&model?{model:model.model,effort:selected.effort,provider:model.provider}:undefined);
+        setNotice('新会话已打开。');
+        void queryClient.invalidateQueries({queryKey:['conversation-controls',sessionId]});
+      } else if (action === 'brief') {
+        await onBrief?.(binding);
+      } else {
+        if (onCompact) await onCompact(binding);
+        else await (binding ? api.sessions.compactConversation(sessionId, binding) : api.sessions.compactConversation(sessionId));
+      }
+    }
+    catch(failure){if(!started||action!=='compact'||!onCompact)setError(failure instanceof Error?failure.message:'操作失败，请重试');}
     finally{operationLock.current=false;setOperation(null);}
   }
   const baseline=query.data,update=liveUsage.data;
@@ -92,28 +107,30 @@ export function ConversationControls({sessionId,active,busy=false,replacing=fals
   const weeklyRemaining=weekly?Math.round(100-weekly.used_percent):null;
   const shortLimit=limits.find(limit=>limit.minutes>0&&limit.minutes<6*24*60);
   const canEdit=(feature:AgentFeature)=>data?.can_edit_features?.[feature]??data?.can_edit??false;
-  const compactReason=compacting?'上下文正在压缩中，请等待完成':!data?.can_edit?'此会话尚未接入实时控制，请先重载标签页':busy?'当前任务完成后可压缩':saving?'正在保存设置':operation?'正在处理会话操作':'压缩当前会话上下文，保留对话记录';
+  const compactReason=compacting?'上下文正在压缩中，请等待完成':!data?.can_edit?'此会话尚未接入实时控制，请先重载标签页':busy?'停止当前执行后压缩':saving?'正在保存设置':operation?'正在处理会话操作':'压缩当前会话上下文，保留对话记录';
+  const busyBlocked = blocked || busy && !beforeBusyAction;
+  const operating = saving || !!operation || transferring;
   async function save(value:import('../lib/api').AgentModelPreference|null) {
-    if(saving)return;setSaving(true);setApplied(false);setError('');
+    if(operating)return;setSaving(true);setApplied(false);setError('');
     try {const result=await api.agent.setControls(sessionId,value);queryClient.setQueryData<ConversationControlsData>(['conversation-controls',sessionId],previous=>previous?{...previous,pending:result.pending,pending_status:result.pending_status,...!result.pending&&result.model?{model:result.model,effort:result.effort||null,...result.service_tier!==undefined?{service_tier:result.service_tier}:{}}:{}}:previous);setApplied(!!value&&!result.pending);}
     catch(failure){setError(failure instanceof Error?failure.message:'设置失败，请重试');}
     finally{setSaving(false);}
   }
   useEffect(()=>{if(!applied)return;const timer=setTimeout(()=>setApplied(false),4000);return()=>clearTimeout(timer);},[applied]);
   const toolbar=data?<div className="conversation-controls conversation-toolbar" aria-label="会话操作">
-        {(data.agent?.id==='codex'||data.agent?.id==='claude')&&<ConversationEnvironmentSelector sessionId={sessionId} active={active} busy={busy||saving||!!operation} nativeId={data.native_id} currentModel={data.model} currentEffort={data.effort} requested={environmentRequest} onRequestHandled={()=>setEnvironmentRequest(undefined)}/>}
-        <label className="conversation-control-select conversation-control-model" onMouseEnter={event=>showModelInfo(event.currentTarget)} onMouseLeave={()=>setModelInfo(null)} onFocus={event=>showModelInfo(event.currentTarget)} onBlur={()=>{tooltipDismissed.current=false;setModelInfo(null);}} onPointerDown={()=>{tooltipDismissed.current=true;setModelInfo(null);}} onKeyDown={event=>{if(['Enter',' ','ArrowDown','ArrowUp','Escape'].includes(event.key)){tooltipDismissed.current=true;setModelInfo(null);}}}><span>模型</span><select aria-label="选择模型" aria-describedby={modelInfo&&model?tooltipId:undefined} value={model?choiceKey(model):selected.model} disabled={!data.can_edit||saving||!!operation} title={model?`${modelLabel(model)}${model.description?` · ${model.description}`:''}`:(!data.can_edit?'此会话暂不可切换模型，可查看原始终端':undefined)} onChange={event=>{const next=data.models.find(m=>choiceKey(m)===event.target.value);if(next){const preference={model:next.model,...(next.provider?{provider:next.provider}:{}),effort:next.efforts.some(e=>e.value===selected.effort)?selected.effort:next.defaultEffort};if(next.provider&&data.provider&&next.provider!==data.provider){if(data.agent?.id==='codex'||data.agent?.id==='claude')setEnvironmentRequest({...preference,provider:next.provider});else setError('请先选择目标模型服务。');}else void save(preference);}}}>
+        {(data.agent?.id==='codex'||data.agent?.id==='claude')&&<ConversationEnvironmentSelector sessionId={sessionId} active={active} busy={busyBlocked||compacting||saving||!!operation} beforeTransfer={busy?beforeBusyAction:undefined} onWorkingChange={setTransferring} nativeId={data.native_id} currentModel={data.model} currentEffort={data.effort} requested={environmentRequest} onRequestHandled={()=>setEnvironmentRequest(undefined)}/>}
+        <label className="conversation-control-select conversation-control-model" onMouseEnter={event=>showModelInfo(event.currentTarget)} onMouseLeave={()=>setModelInfo(null)} onFocus={event=>showModelInfo(event.currentTarget)} onBlur={()=>{tooltipDismissed.current=false;setModelInfo(null);}} onPointerDown={()=>{tooltipDismissed.current=true;setModelInfo(null);}} onKeyDown={event=>{if(['Enter',' ','ArrowDown','ArrowUp','Escape'].includes(event.key)){tooltipDismissed.current=true;setModelInfo(null);}}}><span>模型</span><select aria-label="选择模型" aria-describedby={modelInfo&&model?tooltipId:undefined} value={model?choiceKey(model):selected.model} disabled={!data.can_edit||operating} title={model?`${modelLabel(model)}${model.description?` · ${model.description}`:''}`:(!data.can_edit?'此会话暂不可切换模型，可查看原始终端':undefined)} onChange={event=>{const next=data.models.find(m=>choiceKey(m)===event.target.value);if(next){const preference={model:next.model,...(next.provider?{provider:next.provider}:{}),effort:next.efforts.some(e=>e.value===selected.effort)?selected.effort:next.defaultEffort};if(next.provider&&data.provider&&next.provider!==data.provider){if(data.agent?.id==='codex'||data.agent?.id==='claude')setEnvironmentRequest({...preference,provider:next.provider});else setError('请先选择目标模型服务。');}else void save(preference);}}}>
           {!model&&<option value={model?choiceKey(model):selected.model}>{selected.model||'未提供'}</option>}{data.models.map(m=><option key={choiceKey(m)} value={choiceKey(m)}>{modelLabel(m)}</option>)}
         </select><ChevronDown size={12}/></label>
-        <label className="conversation-control-select"><span>强度</span><select aria-label="选择推理强度" value={selected.effort} disabled={!canEdit('effort')||!model||saving||!!operation} onChange={event=>void save({model:selected.model,...(model?.provider?{provider:model.provider}:{}),effort:event.target.value})}>
+        <label className="conversation-control-select"><span>强度</span><select aria-label="选择推理强度" value={selected.effort} disabled={!canEdit('effort')||!model||operating} onChange={event=>void save({model:selected.model,...(model?.provider?{provider:model.provider}:{}),effort:event.target.value})}>
           {!model?.efforts.some(e=>e.value===selected.effort)&&<option value={selected.effort}>{selected.effort||'未提供'}</option>}{model?.efforts.map(e=><option key={e.value} value={e.value}>{effortNames[e.value]||e.value}（{e.value}）</option>)}
         </select><ChevronDown size={12}/></label>
-        {data.agent?.capabilities.serviceTier&&<button type="button" aria-label={fastEnabled?'关闭 Fast 模式':'开启 Fast 模式'} aria-pressed={fastEnabled} disabled={!canEdit('serviceTier')||!fastTier||saving||!!operation} title={!fastTier?'当前模型目录未提供 Fast 档位':`Fast ${fastEnabled?'已开启，点击恢复默认档位':'已关闭，点击开启'}；对后续模型请求生效`} style={{color:fastEnabled?'var(--accent)':undefined}} onClick={()=>void save({model:selected.model,effort:selected.effort,...model?.provider?{provider:model.provider}:{},service_tier:fastEnabled?'default':fastTier!.id})}><Zap size={12}/>{fastEnabled?'Fast 开':'Fast 关'}</button>}
+        {data.agent?.capabilities.serviceTier&&<button type="button" aria-label={fastEnabled?'关闭 Fast 模式':'开启 Fast 模式'} aria-pressed={fastEnabled} disabled={!canEdit('serviceTier')||!fastTier||operating} title={!fastTier?'当前模型目录未提供 Fast 档位':`Fast ${fastEnabled?'已开启，点击恢复默认档位':'已关闭，点击开启'}；对后续模型请求生效`} style={{color:fastEnabled?'var(--accent)':undefined}} onClick={()=>void save({model:selected.model,effort:selected.effort,...model?.provider?{provider:model.provider}:{},service_tier:fastEnabled?'default':fastTier!.id})}><Zap size={12}/>{fastEnabled?'Fast 开':'Fast 关'}</button>}
         {data.pending&&<span className="conversation-control-pending">{data.pending_status==='submitted'?'已提交，等待原生模型确认':'恢复或重载时应用'} {data.pending_status!=='submitted'&&<button type="button" disabled={saving} onClick={()=>void save(data.pending)}>应用</button>}<button type="button" disabled={saving} onClick={()=>void save(null)}>取消</button></span>}
         {applied&&!data.pending&&<span className="conversation-control-pending" role="status">已应用</span>}
-        {canEdit('compact')&&<button type="button" disabled={busy||compacting||saving||!!operation} title={compactReason} onClick={()=>void perform('compact')}>{compacting||operation==='compact'?<Loader2 size={12} className="animate-spin"/>:<Minimize2 size={12}/>} {compacting||operation==='compact'?'压缩中…':'压缩'}</button>}
-        {onBrief&&<button type="button" disabled={!canEdit('newConversation')||busy||compacting||saving||!!operation||briefDisabled} title="整理已有对话并在新会话中发送" onClick={onBrief}><Layers3 size={12}/>简要压缩</button>}
-        {onNewConversation&&<button type="button" disabled={!canEdit('newConversation')||replacing||saving||!!operation} title="停止当前任务并新开会话，旧会话在后台归档" onClick={()=>void perform('new')}><Plus size={12}/>{operation==='new'?'新开中…':'新开'}</button>}
+        {canEdit('compact')&&<button type="button" disabled={busyBlocked||compacting||operating} title={compactReason} onClick={()=>void perform('compact')}>{compacting||operation==='compact'?<Loader2 size={12} className="animate-spin"/>:<Minimize2 size={12}/>} {compacting||operation==='compact'?'压缩中…':'压缩'}</button>}
+        {onBrief&&<button type="button" disabled={!canEdit('newConversation')||busyBlocked||compacting||operating||briefDisabled} title={busy?"停止当前执行后整理对话并发送到新会话":"整理已有对话并在新会话中发送"} onClick={()=>void perform('brief')}><Layers3 size={12}/>{operation==='brief'?'简要压缩中…':'简要压缩'}</button>}
+        {onNewConversation&&<button type="button" disabled={!canEdit('newConversation')||replacing||operating} title="停止当前任务并新开会话，旧会话在后台归档" onClick={()=>void perform('new')}><Plus size={12}/>{operation==='new'?'新开中…':'新开'}</button>}
   </div>:null;
   return <div className="conversation-controls-wrap">
     <div className="conversation-controls" aria-label="Model and session status">

@@ -507,11 +507,6 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
     setActiveTab('tool-explorer');
     setMobileProjectsOpen(false);
   }, []);
-  const openWorkspaceSchedules = useCallback(() => {
-    setActiveTab('tool-scheduled');
-    setMobileProjectsOpen(false);
-  }, []);
-
   const activateProject = useCallback((projectId: string) => {
     setLastProjectId(projectId);
     setActiveTab(`project-${projectId}`);
@@ -572,12 +567,26 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
     setFocusSessionId(notification.session_id);
   },[handleOpenProject]);
 
+  const [openSessionIds, setOpenSessionIds] = useState<Record<string, string[]>>({});
+  const handleSessionTabsChanged = useCallback((projectId: string, ids: string[]) => {
+    setOpenSessionIds(current => {
+      const previous = current[projectId];
+      return previous?.length === ids.length && previous.every((id, index) => id === ids[index])
+        ? current : { ...current, [projectId]: ids };
+    });
+  }, []);
   const [confirmClose, setConfirmClose] = useState<{ projectId: string; count: number } | null>(null);
 
   const [checkingProjectId, setCheckingProjectId] = useState<string | null>(null);
   const checkingProjectRef = useRef(false);
   const removeProjectTab = useCallback((projectId: string) => {
     cleanupProjectStorage(authUser.id, projectId);
+    setOpenSessionIds(current => {
+      if (!(projectId in current)) return current;
+      const next = { ...current };
+      delete next[projectId];
+      return next;
+    });
     setProjectTabs(prev => prev.filter(tab => tab.projectId !== projectId));
     setActiveTab(current => current === `project-${projectId}` ? 'home' : current);
     setProjectExpansion(current => {
@@ -594,12 +603,12 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
     setCheckingProjectId(projectId);
     // Fetch fresh session list — cached data may be stale (e.g. right after quick-launch)
     let runningSessions = sessions.filter(
-      (s) => s.project_id === projectId && isActiveSessionStatus(s.status)
+      (s) => s.project_id === projectId && !s.tab_closed && isActiveSessionStatus(s.status)
     );
     try {
       const fresh = await api.sessions.list(undefined, projectId, undefined, 'summary');
       runningSessions = (fresh.sessions || []).filter(
-        (s) => s.project_id === projectId && isActiveSessionStatus(s.status)
+        (s) => s.project_id === projectId && !s.tab_closed && isActiveSessionStatus(s.status)
       );
     } catch { /* cached sessions remain the fallback */ }
     finally {
@@ -650,12 +659,12 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
     // Fetch fresh state and stop every process-bearing session before unmounting
     // the project. A failed stop leaves the tab open and visible.
     let runningSessions = sessions.filter(
-      (s) => s.project_id === projectId && isActiveSessionStatus(s.status)
+      (s) => s.project_id === projectId && !s.tab_closed && isActiveSessionStatus(s.status)
     );
     try {
       const fresh = await api.sessions.list(undefined, projectId, undefined, 'summary');
       const freshRunning = (fresh.sessions || []).filter(
-        (s) => s.project_id === projectId && isActiveSessionStatus(s.status)
+        (s) => s.project_id === projectId && !s.tab_closed && isActiveSessionStatus(s.status)
       );
       runningSessions = freshRunning;
     } catch { /* cached sessions remain the fallback */ }
@@ -814,7 +823,14 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
                 const isActive = activeTab === tabId;
                 const expanded = projectExpanded(tab.projectId);
                 const label = tab.customName?.trim() || tab.projectName;
-                const tabSessions = sessions.filter((session) => session.project_id === tab.projectId);
+                const saved = workspaceState.data?.state?.[`project:${tab.projectId}`] as {
+                  terminalInstances?: Array<{ id: string }>; hiddenSessionIds?: string[];
+                } | undefined;
+                const open = openSessionIds[tab.projectId];
+                const ids = new Set(open ?? saved?.terminalInstances?.map(({id}) => id));
+                const hidden = new Set(saved?.hiddenSessionIds);
+                const tabSessions = sessions.filter(session => session.project_id === tab.projectId && !session.tab_closed
+                  && (ids.has(session.id) || (!open && isActiveSessionStatus(session.status) && !hidden.has(session.id))));
                 const project = projects.find((candidate) => candidate.id === tab.projectId);
 
                 return (
@@ -1025,7 +1041,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
                     fileTreeReveal={fileTreeReveal?.projectId === tab.projectId ? fileTreeReveal.key : undefined}
                     workspaceUpload={workspaceUpload?.projectId === tab.projectId ? workspaceUpload.request : undefined}
                     onOpenWorkspaceFiles={project?.owner_id === authUser.id ? openWorkspaceFiles : undefined}
-                    onOpenWorkspaceSchedules={openWorkspaceSchedules}
+                    onSessionTabsChanged={handleSessionTabsChanged}
                     toolbarHost={isActive ? projectToolbarHost : null}
                     sessionSwitcherHost={isActive ? sessionSwitcherHost : null}
                     sessionNavigationHost={sessionNavigationHosts.get(tab.projectId) ?? null}
@@ -1062,7 +1078,6 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
       {confirmClose && (
         <CloseTabModal
           label={projectTabs.find((t) => t.projectId === confirmClose.projectId)?.projectName || 'Project'}
-          type="project"
           sessionCount={confirmClose.count}
           onStop={confirmCloseProject}
           onCancel={() => setConfirmClose(null)}

@@ -2,7 +2,7 @@ import {act,fireEvent,render,screen,waitFor,within} from '@testing-library/react
 import {QueryClient,QueryClientProvider} from '@tanstack/react-query';
 import {beforeEach,afterEach,it,expect,vi} from 'vitest';
 import {NotificationCenter} from '../src/components/NotificationCenter';
-import {notificationApi,type Notification,type NotificationPage} from '../src/lib/notifications';
+import {notificationApi,tabDeletionNoticeSource,type Notification,type NotificationPage} from '../src/lib/notifications';
 import {api} from '../src/lib/api';
 import {useStreamStore} from '../src/lib/websocket';
 
@@ -92,4 +92,26 @@ it('keeps one actionable popup per tab and advances to another pending item afte
   page={...page,notifications:[error,later],pending:2,unread:2};
   await act(()=>client.invalidateQueries({queryKey:['notifications','u']}));
   await waitFor(()=>expect(within(toast).getByRole('button',{name:'项目 A｜标签 1'})).toHaveAccessibleDescription('等待授权'));
+});
+
+it('retries a permanent deletion from its notice without opening the former tab', async () => {
+  page.notifications = [row(1, {
+    source_id: tabDeletionNoticeSource, kind:'error', title:'标签页清理失败', body:'后台清理未完成。',
+  })];
+  const retry = vi.spyOn(api.sessions, 'queueRecordDeletion').mockRejectedValueOnce(new Error('请求繁忙'))
+    .mockImplementationOnce(async () => {
+      page = { ...page, notifications:[], pending:0, unread:0 };
+      return { ok:true, accepted:true };
+    });
+  mount();
+  fireEvent.click(await screen.findByRole('button', {name:'标签页清理失败'}));
+  const dialog = screen.getByRole('dialog', {name:'标签页清理失败'});
+  const button = within(dialog).getByRole('button', {name:'重试清理'});
+  fireEvent.click(button);
+  expect(await within(dialog).findByRole('alert')).toHaveTextContent('请求繁忙');
+  fireEvent.click(button);
+  await waitFor(() => expect(dialog).not.toBeInTheDocument());
+  expect(retry).toHaveBeenLastCalledWith('session-1');
+  expect(jump).not.toHaveBeenCalled();
+  expect(api.sessions.get).not.toHaveBeenCalled();
 });

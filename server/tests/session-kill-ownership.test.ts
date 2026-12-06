@@ -11,6 +11,8 @@ import { scheduledTaskRoutes } from '../src/routes/scheduled-tasks.js';
 import { subscribe, type Event } from '../src/services/event-store.js';
 import * as sessionManager from '../src/services/session-manager.js';
 import * as agentHost from '../src/services/agents/host.js';
+import { listNotifications } from '../src/services/notifications.js';
+import { createTabShareLink, resolveTabShareLink } from '../src/services/tab-share-links.js';
 import { createTestDatabase } from './helpers/database.js';
 import { initAccountUsage } from '../src/services/agents/codex/account-usage.js';
 import { stopUsageJobs } from '../src/services/agents/codex/usage-collection-jobs.js';
@@ -68,6 +70,56 @@ describe('session kill ownership', () => {
     vi.spyOn(codex.identity,'purgeHistory').mockResolvedValue();
     const response=await app.inject({method:'DELETE',url:'/api/sessions/broken/record?stop=true',headers:{cookie:ownerCookie}});
     expect(response.statusCode, response.body).toBe(200);expect(interrupt).not.toHaveBeenCalled();expect(sessionManager.getSession('broken')).toBeNull();
+  });
+
+  it.each(['codex', 'claude'])('accepts a permanent %s tab close before stop, revokes tab resources and retries failed cleanup', async agent => {
+    const id = 'permanent-tab', native = '019ff001-3434-7434-8434-343434343434';
+    const db = getDb();
+    db.prepare(`INSERT INTO sessions(id,project_id,task,status,mode,cli_type,native_session_id,created_by_user_id)
+      VALUES(?,'project-1','Closable','running','session',?,?,?)`).run(id, agent, native, ownerId);
+    db.prepare(`INSERT INTO scheduled_tasks(id,user_id,project_id,target_type,target_session_id,name,prompt,schedule_kind,schedule_value)
+      VALUES('close-schedule',?,'project-1','existing',?,'Schedule','Work','interval','60')`).run(ownerId,id);
+    db.prepare("INSERT INTO user_ui_state(user_id,key,value) VALUES(?,'project:project-1',?)")
+      .run(ownerId, JSON.stringify({terminalInstances:[{id}],activeTerminalId:id}));
+    const link = createTabShareLink(id, ownerId, 'read', Date.now()+60_000)!;
+    const credential = 'Bearer '+link.share_path.split('#')[1];
+    expect(resolveTabShareLink(credential)).not.toBeNull();
+    const adapter = getAgent(agent);
+    let finishStop!: () => void;
+    const stopGate = new Promise<void>(resolve => { finishStop = resolve; });
+    const stop = vi.spyOn(adapter.lifecycle, 'interrupt').mockReturnValue(stopGate);
+    vi.spyOn(adapter.lifecycle, 'release').mockResolvedValue();
+    vi.spyOn(adapter.history.file!, 'locate').mockResolvedValue(null);
+    const preserve = adapter.statistics.facts?.preserveAccountUsage
+      ? vi.spyOn(adapter.statistics.facts, 'preserveAccountUsage').mockRejectedValueOnce(new Error('usage unavailable')).mockResolvedValue()
+      : undefined;
+    const purge = vi.spyOn(adapter.identity, 'purgeHistory').mockImplementation(async () => {
+      if (agent === 'claude' && purge.mock.calls.length === 1) throw new Error('history unavailable');
+      if (preserve) expect(preserve).toHaveBeenCalledTimes(2);
+    });
+    const req = (cookie = ownerCookie) => app.inject({method:'DELETE',url:`/api/sessions/${id}/record?close_tab=true`,headers:{cookie}});
+    const record = async () => app.inject({url:`/api/sessions/${id}`,headers:{cookie:ownerCookie}});
+    try {
+      expect([403,404]).toContain((await req(viewerCookie)).statusCode);
+      expect((await req()).statusCode).toBe(202);
+      expect((await req()).statusCode).toBe(202);
+      await vi.waitFor(() => expect(stop).toHaveBeenCalledOnce());
+      expect((await record()).json().session).toMatchObject({status:'running',record_deletion:'pending',tab_closed:true});
+      expect(db.prepare("SELECT 1 FROM scheduled_tasks WHERE id='close-schedule'").get()).toBeUndefined();
+      expect(resolveTabShareLink(credential)).toBeNull();
+      const saved = db.prepare("SELECT value FROM user_ui_state WHERE user_id=? AND key='project:project-1'").get(ownerId) as {value:string};
+      expect(JSON.parse(saved.value)).toMatchObject({terminalInstances:[],activeTerminalId:null});
+      expect(purge).not.toHaveBeenCalled();
+      finishStop();
+      await vi.waitFor(async () => expect((await record()).json().session).toMatchObject({record_deletion:'failed',tab_closed:true}));
+      expect(listNotifications(ownerId).notifications).toMatchObject([{session_id:id,title:'标签页清理失败'}]);
+      if (preserve) expect(purge).not.toHaveBeenCalled();
+      expect((await req()).statusCode).toBe(202);
+      await vi.waitFor(async () => expect((await record()).statusCode).toBe(404));
+      expect(listNotifications(ownerId).notifications).toHaveLength(0);
+    } finally {
+      finishStop();
+    }
   });
 
   it('retains a running record when its native interrupt fails for an unknown reason',async()=>{

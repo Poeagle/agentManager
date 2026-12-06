@@ -317,7 +317,7 @@ export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
     (p.provider===undefined||typeof p.provider==='string')?{model:p.model,effort:p.effort,provider:p.provider,service_tier:p.service_tier}:undefined;
   if(!preserve&&!preference)return reply.code(400).send({error:'请选择环境、模型和推理强度'});
   if(!/^[a-z][a-z0-9_.-]{0,63}(?::[a-z0-9][a-z0-9_.-]{0,63})?$/.test(p.environment_id)||preference&&(preference.model!==preference.model.trim()||/[\x00-\x1f\x7f]/.test(preference.model)))return reply.code(400).send({error:'Provider 或模型格式无效'});
-  if(p.expected_native_id!==undefined&&(session.cli_type!=='codex'||typeof p.expected_native_id!=='string'||!p.expected_native_id||p.expected_native_id.length>2048))
+  if(p.expected_native_id!==undefined&&(typeof p.expected_native_id!=='string'||!p.expected_native_id||p.expected_native_id.length>2048))
    return reply.code(400).send({error:'无效的原生会话标识'});
   try{
    if(session.cli_type==='claude'){
@@ -333,7 +333,7 @@ export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
     const {claudeAdapter}=await import('../services/agents/claude/adapter.js');
     const claudePreference={model:preference.model,effort:''};
     if(!claudeAdapter.lifecycle?.prepareFresh)throw Error('Claude Agent 不支持新开会话');
-    const result=await newSessionConversation(req.params.id,claudePreference,{environmentId:environmentId||'',prepare:context=>claudeAdapter.lifecycle!.prepareFresh!(context,claudePreference)});
+    const result=await newSessionConversation(req.params.id,claudePreference,{environmentId:environmentId||'',prepare:context=>claudeAdapter.lifecycle!.prepareFresh!({...context,session:{...context.session,agent_environment_id:environmentId||null}},claudePreference)},p.expected_native_id);
     if(!result.ok)return reply.code(409).send({error:result.error});
     return {...result,session:getSession(req.params.id)};
    }

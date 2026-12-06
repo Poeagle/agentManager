@@ -96,6 +96,27 @@ it('discovers and updates an existing project task through the published MCP wor
   }
 });
 
+it('discovers permanent tab closure and requires a browser session for that mode', async () => {
+  const deletion = 'DELETE /api/sessions/:id/record';
+  const stop = 'POST /api/sessions/:id/conversation/stop';
+  const search = async (query: string) => JSON.parse(await python(['search-api', query, '--limit', '1'], {}));
+  expect(await search('一键关闭并永久删除会话标签页')).toMatchObject({endpoints:[{endpoint_id:deletion}]});
+  expect(await search('停止当前执行后压缩')).toMatchObject({endpoints:[{endpoint_id:stop}]});
+  const describe = async (endpoint: string) => JSON.parse(await python(['describe-api', endpoint], {}));
+  expect(await describe(deletion)).toMatchObject({endpoint:{request:{close_tab:{description:expect.stringContaining('browser login')}}}});
+  expect(await describe(stop)).toMatchObject({endpoint:{request:{wait_for_idle:{type:'boolean'}}}});
+
+  const url = '/api/sessions/tab/record?close_tab=true';
+  const unauthorized = await invocation({
+    endpoint_id:deletion, request_id:'browser-only-close', path_params:{id:'tab'}, query:{close_tab:'true'},
+  });
+  expect(unauthorized.json()).toMatchObject({result:{status:'rejected',status_code:403}});
+  expect(getSession('tab')).not.toBeNull();
+  const browser = {cookie:'agentmanager_session=' + createSession(member.id)};
+  expect((await app.inject({method:'DELETE',url,headers:browser})).statusCode).toBe(202);
+  await vi.waitFor(() => expect(getSession('tab')).toBeNull());
+});
+
 it('allows project members to read tasks and requires project write access to change them', async () => {
   const cookie = 'agentmanager_session=' + createSession(other.id);
   const headers = { cookie };

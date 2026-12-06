@@ -431,12 +431,12 @@ export function SessionConversation({
     if(!canWrite||sendGuard.blocking||sendingRef.current||composerRef.current.value.pending?.entryIds.includes(entry.id))return;
     persistComposer({entries:composerRef.current.value.entries.filter(e=>e.id!==entry.id)});
   }
-  async function sendBatch(brief=false){
+  async function sendBatch(brief=false, expectedBriefNativeId?: string){
     if(!canSend)return;
     const value=composerRef.current.value;
     if(value.pending||!value.entries.length)return;
     const combined=combinedBatch(value.entries);
-    try{await send(combined.text,combined.attachments,true,brief);}catch{/* Durable batch remains available for reconciliation. */}
+    try{await send(combined.text,combined.attachments,true,brief,expectedBriefNativeId);}catch{/* Durable batch remains available for reconciliation. */}
   }
   function submitWithShortcut(){
     if(!active||!canSend)return;
@@ -636,8 +636,12 @@ export function SessionConversation({
       latestAssistant.turn_id === liveProgress.turn_id)
       ? latestAssistant
       : null;
+  // A stream can start a new turn before the corresponding input appears in history.
+  const newerLiveTurn = liveState === 'connected' && liveBusy && liveProgress.turn_id &&
+    latestAssistant?.turn_id !== liveProgress.turn_id &&
+    Date.parse(liveProgress.started_at ?? '') > Date.parse(latestAssistant?.timestamp ?? '');
   const busy =
-    !completedWithoutNewInput &&
+    (!completedWithoutNewInput || !!newerLiveTurn) &&
     !(activeError && !activeError.error?.will_retry) &&
     !(completedTurn.current && completedTurn.current === liveProgress.turn_id) &&
     (liveState === "connected"
@@ -1308,6 +1312,7 @@ export function SessionConversation({
     questionAttachments: ConversationAttachment[] = [],
     fromBatch = false,
     brief = false,
+    expectedBriefNativeId?: string,
   ) {
     const fromQuestion = questionReply !== undefined;
     const sendStorageKey=composerRef.current.key;
@@ -1381,7 +1386,7 @@ export function SessionConversation({
     async function resolveGuard(check?:SendGuardCheck) {
       const version = draftVersion.current;
       try {
-        const confirmation = await sendGuard.confirm(sendPayload, brief ? 'brief' : undefined, check);
+        const confirmation = await sendGuard.confirm(sendPayload, brief ? 'brief' : undefined, check, expectedBriefNativeId);
         if (!confirmation) return false;
         if ((!fromQuestion && draftVersion.current !== version) ||
             (fromBatch && guardEntries !== JSON.stringify(composerRef.current.value.entries.map(e=>e.id)))) {
@@ -2573,7 +2578,7 @@ export function SessionConversation({
                     : "恢复会话"}
               </button>
             )}
-            {ended && onClose && <button onClick={onClose}>关闭会话</button>}
+            {ended && onClose && <button onClick={onClose}>{session.my_access_level === 'write' ? '从我的视图移除' : '关闭并永久删除'}</button>}
             {reconnectable && canWrite && (
               <button
                 type="button"
@@ -2792,13 +2797,22 @@ export function SessionConversation({
                 toolbarTarget={toolbarTarget}
                 sessionId={session.id}
                 active={active}
-                busy={busy || sending || resuming || sendGuard.blocking}
+                busy={busy}
+                blocked={sending || resuming || sendGuard.blocking || !!stoppingTurn}
+                beforeBusyAction={canWrite && agentSupports(session, 'stopTurn') &&
+                  liveState === 'connected' && liveProgress.turn_id && page.native_id
+                  ? async () => {
+                    const nativeId = page.native_id!;
+                    await api.agent.stopTurnAndWait(session.id, liveProgress.turn_id!, nativeId);
+                    return nativeId;
+                  }
+                  : undefined}
                 replacing={resuming || sendGuard.blocking}
                 compacting={compaction.running}
                 onCompact={compaction.start}
-                onBrief={onNewConversation?()=>{
-                  if(composerRef.current.value.mode==='batch'&&!draftRef.current.trim()&&!attachments.hasDraft()&&composerRef.current.value.entries.length)void sendBatch(true);
-                  else void send(undefined,[],false,true);
+                onBrief={onNewConversation?expectedNativeId=>{
+                  if(composerRef.current.value.mode==='batch'&&!draftRef.current.trim()&&!attachments.hasDraft()&&composerRef.current.value.entries.length)return sendBatch(true, expectedNativeId);
+                  return send(undefined,[],false,true,expectedNativeId);
                 }:undefined}
                 briefDisabled={!canSend||!page?.session_active||ended||waiting||attachments.uploading||attachments.failed||!!composer.pending||!!composer.briefContext}
                 onNewConversation={onNewConversation}

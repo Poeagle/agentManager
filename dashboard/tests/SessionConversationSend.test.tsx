@@ -935,8 +935,9 @@ describe('conversation send transaction', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('本轮执行出错');
     expect(screen.queryByText(resumedTool.label)).not.toBeInTheDocument();
   });
-  it('does not show waiting or a stop control after a final reply arrives before a stale busy frame',async()=>{
-    await mount();
+  it('ignores a stale busy frame after a final reply and unlocks stop controls for a newer turn',async()=>{
+    const descriptor = sessionAgent(session);
+    await mount({...session,agent:{...descriptor,capabilities:{...descriptor.capabilities,stopTurn:true}}});
     const stamp=new Date(Date.now()-4000).toISOString();
     const user={id:'user',role:'user',text:'Hi',timestamp:stamp};
     const final={id:'final',role:'assistant',turn_id:'turn',phase:'final',text:'Done',timestamp:new Date().toISOString(),streaming:false};
@@ -946,6 +947,9 @@ describe('conversation send transaction', () => {
     await waitFor(()=>expect(screen.queryByText(/Waiting for/)).not.toBeInTheDocument());
     expect(screen.queryByRole('button',{name:'停止当前执行'})).not.toBeInTheDocument();
     expect(screen.queryByText(/In progress/)).not.toBeInTheDocument();
+    const later = new Date(Date.parse(final.timestamp) + 1000).toISOString();
+    act(()=>Socket.latest.emit({type:'snapshot',messages:[user,final],busy:true,stage:'waiting',turn_id:'next-turn',started_at:later}));
+    expect(await screen.findByRole('button',{name:'停止当前执行'})).toBeEnabled();
   });
   it('resynchronizes a missing delta sequence immediately without replaying a submitted message',async()=>{
     const submit=vi.spyOn(api.agent,'sendInput').mockResolvedValue({status:'submitted'} as SendResult);await mount();const first=Socket.latest;

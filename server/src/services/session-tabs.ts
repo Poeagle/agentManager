@@ -21,6 +21,10 @@ export const scheduledTabCloseConflict = {
   error: '此标签页有已启用的定时任务，请先停用所有关联任务，再关闭或删除标签页。',
 };
 
+export function isSessionTabPermanentlyClosed(sessionId: string): boolean {
+  return !!getDb().prepare('SELECT 1 FROM session_record_deletions WHERE session_id=? AND close_tab=1').get(sessionId);
+}
+
 export function hasEnabledScheduledTasks(sessionId: string): boolean {
   return !!getDb().prepare(`SELECT 1 FROM scheduled_tasks
     WHERE target_type='existing' AND target_session_id=? AND enabled=1 LIMIT 1`).get(sessionId);

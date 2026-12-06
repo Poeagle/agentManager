@@ -38,7 +38,7 @@ test('model controls use native capabilities and a docked file stays readable wh
  writeFileSync(join(path,'REPORT.md'),'# 审查报告\n\n```mermaid\nflowchart TD\n A[接收数据] --> B[事务提交]\n```\n\n'+Array.from({length:100},(_,i)=>`第 ${i+1} 条检查结果：文件可以在右侧阅读。\n\n`).join(''));
  writeFileSync(log,record('event_msg',{type:'user_message',message:'查看审查报告'})+[1,2,3].map(i=>record('event_msg',{type:'agent_message',message:`第 ${i} 条进展，正在核对文件。`,phase:'commentary'})).join('')+record('event_msg',{type:'task_complete',last_agent_message:'报告已完成：[查看审查报告](REPORT.md)'})+record('turn_context',{model:'model-a',effort:'high',approval_policy:'never',sandbox_policy:{type:'workspace-write'}})+record('event_msg',{type:'token_count',info:{total_token_usage:{total_tokens:500000},last_token_usage:{input_tokens:11000,cached_input_tokens:10000,output_tokens:1000,total_tokens:12000},model_context_window:40000}}));
  const modelKey=(name:string)=>JSON.stringify(['openai',name]);
- let working=false;const steered:any[]=[];
+ let working=false, workTurn='work';const steered:any[]=[];
  let tier='default',model='model-a',effort='high',compacting=false,broadcastSettings=true;let queued:any[]=[];const methods:string[]=[];const inputs:any[]=[],server=createServer(),wss=new WebSocketServer({server});
  wss.on('connection',(socket:any)=>socket.on('message',(bytes:any)=>{const f=JSON.parse(bytes.toString());if(!f.id||!f.method)return;methods.push(f.method);let result:any={};
   if(f.method==='config/read')result={config:{model_provider:'openai',model:'model-a'}};
@@ -46,8 +46,13 @@ test('model controls use native capabilities and a docked file stays readable wh
   if(f.method==='thread/read')result={thread:{id:native,status:{type:compacting||working?'active':'idle'},model,reasoningEffort:effort,modelProvider:'openai',cwd:path,cliVersion:'0.test'}};
   if(f.method==='model/list')result={data:[{model:'model-a',displayName:'Model A',supportedReasoningEfforts:[{reasoningEffort:'high'}],defaultReasoningEffort:'high',serviceTiers:[{id:'priority',name:'Fast',description:'Faster requests'}]},{model:'model-b',displayName:'Model B',supportedReasoningEfforts:[{reasoningEffort:'low'},{reasoningEffort:'medium'}],defaultReasoningEffort:'low'}]};
   if(f.method==='account/rateLimits/read')result={rateLimits:{primary:{usedPercent:25,windowDurationMins:10080,resetsAt:1900000000}}};
-  if(f.method==='turn/steer'){if(compacting){socket.send(JSON.stringify({id:f.id,error:{message:'cannot steer a compact turn',code:-32600}}));return;}steered.push(f.params);result={turnId:'work'};}
-  if(f.method==='thread/turns/list')result={data:working?[{id:'work',status:'inProgress',itemsView:'summary',items:[]}]:compacting?[{id:'compact-turn',status:'inProgress',items:[{id:'compact-item',type:'contextCompaction'}]}]:[]};
+  if(f.method==='turn/steer'){if(compacting){socket.send(JSON.stringify({id:f.id,error:{message:'cannot steer a compact turn',code:-32600}}));return;}steered.push(f.params);result={turnId:workTurn};}
+  if(f.method==='thread/turns/list')result={data:working?[{id:workTurn,status:'inProgress',itemsView:'summary',items:[]}]:compacting?[{id:'compact-turn',status:'inProgress',items:[{id:'compact-item',type:'contextCompaction'}]}]:[]};
+  if(f.method==='turn/interrupt' && working && f.params.turnId === workTurn){
+   working=false;
+   appendFileSync(log,record('event_msg',{type:'turn_aborted',turn_id:workTurn}));
+   for(const client of wss.clients)client.send(JSON.stringify({method:'turn/completed',params:{threadId:native,turn:{id:workTurn,status:'interrupted'}}}));
+  }
   if(f.method==='thread/queue/list')result={data:queued};
   if(f.method==='thread/queue/add'){const item={id:`q-${queued.length}`,clientUserMessageId:f.params.clientUserMessageId,input:f.params.input};queued.push(item);result={queuedSubmission:item};for(const client of wss.clients)client.send(JSON.stringify({method:'thread/queue/changed',params:{threadId:native}}));}
   if(f.method==='thread/queue/delete'){const before=queued.length;queued=queued.filter(q=>q.id!==f.params.queuedSubmissionId);result={deleted:queued.length<before};for(const client of wss.clients)client.send(JSON.stringify({method:'thread/queue/changed',params:{threadId:native}}));}
@@ -97,6 +102,10 @@ test('model controls use native capabilities and a docked file stays readable wh
   });
   const switchRequest = page.waitForRequest(request => new URL(request.url()).pathname === `/api/sessions/${session.id}/environment`
     && request.method() === 'POST');
+  workTurn='account-work';working=true;
+  appendFileSync(log,record('event_msg',{type:'task_started',turn_id:workTurn}));
+  for(const client of wss.clients)client.send(JSON.stringify({method:'turn/started',params:{threadId:native,turn:{id:workTurn,status:'inProgress'}}}));
+  await expect(page.getByRole('button',{name:'停止当前执行',exact:true})).toBeEnabled();
   await selector.selectOption('account:review');
   expect((await switchRequest).postDataJSON()).toMatchObject({
    environment_id:'account:review',model:'model-a',effort:'high',expected_native_id:native,
@@ -106,6 +115,7 @@ test('model controls use native capabilities and a docked file stays readable wh
   await expect(page.getByRole('button',{name:'复制诊断与命令'})).toBeVisible();
   await expect(selector).toHaveValue('native');
   expect(preflightRequests).toEqual([]);
+  expect(methods.filter(method=>method==='turn/interrupt')).toHaveLength(1);
   const settings=(await (await page.request.get('/api/settings')).json()).settings;
   const warningPolicy={enabled:true,conditions:{operator:'and',conditions:[{type:'context_percent',value:30}]}};
   expect((await page.request.put('/api/settings',{data:{settings:{conversation_send_guard:JSON.stringify(warningPolicy)}}})).ok()).toBe(true);
@@ -130,7 +140,7 @@ test('model controls use native capabilities and a docked file stays readable wh
    await page.setViewportSize({width:1280,height:720});
    await page.request.put('/api/settings',{data:{settings:{conversation_send_guard:settings.conversation_send_guard}}});
   }
-  working=true;for(const client of wss.clients)client.send(JSON.stringify({method:'turn/started',params:{threadId:native,turn:{id:'work',status:'inProgress'}}}));
+  workTurn='work';working=true;appendFileSync(log,record('event_msg',{type:'task_started',turn_id:workTurn}));for(const client of wss.clients)client.send(JSON.stringify({method:'turn/started',params:{threadId:native,turn:{id:'work',status:'inProgress'}}}));
   await input.fill('运行中实时插入');await page.getByRole('button',{name:'发送消息',exact:true}).click();await expect.poll(()=>steered.length).toBe(1);expect(steered[0].expectedTurnId).toBe('work');
   const inserted=page.locator('.session-chat-message.user').filter({hasText:'运行中实时插入'});
   await expect(inserted.getByRole('status',{name:'等待 Agent 接收'})).toBeVisible();
@@ -138,8 +148,12 @@ test('model controls use native capabilities and a docked file stays readable wh
   for(const client of wss.clients)client.send(JSON.stringify({method:'item/completed',params:{threadId:native,turnId:'work',item:{type:'userMessage',id:'steered-message',clientId:steered[0].clientUserMessageId,content:steered[0].input}}}));
   await expect(inserted.getByRole('status',{name:'已发送'})).toBeVisible();
   await expect(page.getByText('运行中实时插入',{exact:true})).toHaveCount(1);await expect(input).toHaveText('');expect(queued).toHaveLength(0);
-  working=false;for(const client of wss.clients)client.send(JSON.stringify({method:'turn/completed',params:{threadId:native,turn:{id:'work',status:'completed'}}}));await expect(page.getByRole('button',{name:'压缩',exact:true})).toBeEnabled();
-  await page.getByRole('button',{name:'压缩',exact:true}).click();await expect.poll(()=>methods.includes('thread/compact/start')).toBe(true);expect(inputs).toHaveLength(0);
+  await expect(page.getByRole('button',{name:'压缩',exact:true})).toBeEnabled();
+  await page.getByRole('button',{name:'压缩',exact:true}).click();
+  await expect.poll(()=>methods.includes('thread/compact/start')).toBe(true);
+  expect(methods.filter(method=>method==='turn/interrupt')).toHaveLength(2);
+  expect(methods.lastIndexOf('turn/interrupt')).toBeLessThan(methods.indexOf('thread/compact/start'));
+  expect(inputs).toHaveLength(0);
   await expect(page.getByText('Compacting context',{exact:true})).toBeVisible();await expect(page.getByRole('button',{name:'压缩中…',exact:true})).toBeDisabled();await expect(page.getByText('已开始压缩，进度会在当前会话中显示。',{exact:true})).toHaveCount(0);await page.screenshot({path:testInfo.outputPath('compaction-running.png')});
   await input.fill('排队消息一');await page.getByRole('button',{name:'发送消息',exact:true}).click();await expect(input).toHaveText('');await input.fill('排队消息二');await page.getByRole('button',{name:'发送消息',exact:true}).click();await expect(page.getByText('排队中',{exact:true})).toHaveCount(2);expect(inputs).toHaveLength(0);expect(queued.map(q=>q.input[0].text)).toEqual(['排队消息一','排队消息二']);
   await input.fill('撤回这条消息');await page.getByRole('button',{name:'发送消息',exact:true}).click();await expect(page.getByText('排队中',{exact:true})).toHaveCount(3);
@@ -252,7 +266,12 @@ test('model controls use native capabilities and a docked file stays readable wh
     await route.fulfill({json:{prefix:''}});
   });
   try{
+    workTurn='brief-work';working=true;
+    appendFileSync(log,record('event_msg',{type:'task_started',turn_id:workTurn}));
+    for(const client of wss.clients)client.send(JSON.stringify({method:'turn/started',params:{threadId:native,turn:{id:workTurn,status:'inProgress'}}}));
+    await expect(page.getByRole('button',{name:'停止当前执行',exact:true})).toBeEnabled();
     await input.fill('尚未发送的草稿');await page.getByRole('button',{name:'简要压缩',exact:true}).click();
+    await expect.poll(()=>methods.filter(method=>method==='turn/interrupt').length).toBe(3);
     await expect(page.getByText('正在整理已有对话记录…')).toBeVisible();
     await expect(page.getByRole('dialog',{name:'简要压缩设置'})).toHaveCount(0);
     await page.getByRole('button',{name:'取消后续发送'}).click();

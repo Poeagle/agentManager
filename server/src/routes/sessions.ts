@@ -14,7 +14,7 @@ import * as sessionManager from '../services/session-manager.js';
 import {RESIZE_MARKER,registerPendingSpawn} from '../services/session-manager.js';
 import {getTracker} from '../services/session-state.js';
 import {getDb} from '../db/index.js';
-import {getUserTabUsage,isAdmin,userCanUseSessionTool,userCanAccessSession,sessionAccessLevel,sessionAccessChanged,userHasProjectLevel,userCanUseToolForProject,userOwnsProject,userOwnsProjectPath,userProjectIds,hashApiKey,type SessionAccessLevel} from '../auth.js';
+import {getUserTabUsage,isAdmin,userCanUseSessionTool,userCanAccessSession,sessionAccessLevel,sessionAccessChanged,userHasProjectLevel,userCanUseToolForProject,userOwnsProject,userOwnsProjectPath,userProjectIds,hashApiKey,readSessionCookie,type SessionAccessLevel} from '../auth.js';
 import {listClaudeSessions,deleteClaudeSession} from '../services/claude-history.js';
 import {beginSessionAction,flushSessionFactsBeforeDelete} from '../services/session-statistics.js';
 import {NATIVE_SESSION_ID_RE} from '../services/agents/native-identifiers.js';
@@ -30,8 +30,9 @@ import {readConversationPreview,humanSessionTask} from '../services/conversation
 
 import {personalQuestionRuntime,setIgnoredQuestions} from '../services/question-attention.js';
 import {watchSessionRuntime,stopSessionRuntimeWatches} from '../services/session-runtime-watch.js';
-import {createSessionRecordDeletionWorker,sessionRecordDeletionState} from '../services/session-record-deletion.js';
+import {createSessionRecordDeletionWorker,sessionRecordDeletion,sessionRecordDeletionState} from '../services/session-record-deletion.js';
 import {hasEnabledScheduledTasks, removeSessionTabs, rememberNewTabName, scheduledTabCloseConflict} from '../services/session-tabs.js';
+import {scheduledTasksChanged} from '../services/scheduled-task-runner.js';
 import {agentDocsParent} from '../services/agent-docs.js';
 import {broadcastEphemeral,insertEvent} from '../services/event-store.js';
 import {requirePermission,userHasPermission} from '../services/rbac.js';
@@ -112,12 +113,21 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
     const required:SessionAccessLevel=req.method==='GET'?'read':req.method==='DELETE'&&req.routeOptions.url.endsWith('/record')?'delete':'write';
     if(sessionManager.getSession(id)&&!userCanAccessSession(req.user!.id,id,required)){
       const visible=userCanAccessSession(req.user!.id,id,'read');
-      reply.code(visible?403:404).send({error:visible?'标签页权限不足':'Session not found',...visible?{required}:{}});
+      return reply.code(visible?403:404).send({error:visible?'标签页权限不足':'Session not found',...visible?{required}:{}});
+    }
+    if (required !== 'delete' && !(req.method === 'GET' && req.routeOptions.url.endsWith('/sessions/:id')) && sessionRecordDeletion(id)?.close_tab) {
+      return reply.code(409).send({error:'标签页已关闭'});
     }
   });
   app.addContentTypeParser('application/octet-stream', binaryUploadParser);
   const deletions = createSessionRecordDeletionWorker(
-    id => sessionManager.purgeSessionRecord(id, {background:true}),
+    async (id, closeTab) => {
+      if (closeTab && !sessionManager.canQueueSessionRecordDeletion(id)) {
+        await sessionManager.killSession(id);
+        await sessionManager.waitForStoppedSessionLifecycle(id);
+      }
+      return sessionManager.purgeSessionRecord(id, closeTab ? {background:true, closeTab:true} : {background:true});
+    },
     error => app.log.error({err:error}, 'Background session deletion worker failed'),
   );
   app.addHook('onReady', async () => deletions.wake());
@@ -207,7 +217,7 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
       // Enrich with live process-state (busy/idle/waiting_for_input) so tab signal
       // lights are correct on first load, before any WS state_change arrives.
       .map(async (s: any) => {
-        const deletion = sessionRecordDeletionState(s.id);
+        const deletion = sessionRecordDeletion(s.id);
         const st = getTracker(s.id)?.state;
         const lastActivityAt = st?.lastActivity
           ? new Date(st.lastActivity).toISOString()
@@ -215,19 +225,19 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
         const record = {
           ...s,my_access_level:sessionAccessLevel(req.user!.id,s.id),can_manage_access:canManageTabAccess(req.user!.id,s),
           ...present(s),...presentAgentSession(s),...account(s),
-          ...(deletion ? {record_deletion:deletion} : {}),
+          ...(deletion ? {record_deletion:deletion.state, ...(deletion.close_tab ? {tab_closed:true} : {})} : {}),
           ...(paused.has(s.id) ? {stop_reason:'memory_pressure'} : {}),
           last_activity_at: lastActivityAt,
           content_summary: humanSessionTask(s.task),
           ...(st ? { processState: st.processState, promptType: st.promptType, isPermission: st.isPermission } : {}),
         };
         if (summary) return record;
-        const preview = deletion === 'pending' ? null : await readConversationPreview(s);
+        const preview = deletion?.state === 'pending' || deletion?.close_tab ? null : await readConversationPreview(s);
         // Runtime/history can be absent before the first message or after a
         // native process exits. One unavailable runtime must not hide the project.
         let native: ReturnType<typeof personalQuestionRuntime> | null = null;
         try {
-          if(deletion!=='pending'&&nativeConversationId(s))native=personalQuestionRuntime(await readAgentRuntime(s,true),req.user!.id);
+          if(deletion?.state!=='pending'&&!deletion?.close_tab&&nativeConversationId(s))native=personalQuestionRuntime(await readAgentRuntime(s,true),req.user!.id);
           if(native&&sessionManager.sessionStatusMayHaveProcess(s.status))await watchSessionRuntime(s);
         } catch { /* Preserve the record; unknown runtime stays absent. */ }
 
@@ -371,11 +381,11 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
   }>('/sessions/:id', async (req, reply) => {
     const session = sessionManager.getSession(req.params.id);
     if (!session || !canAccessSessionByRow(req.user!.id, session)) return reply.status(404).send({ error: 'Session not found' });
-    const deletion = sessionRecordDeletionState(session.id);
+    const deletion = sessionRecordDeletion(session.id);
     const account = canUseSessionEnvironment(session, req.user!.id) ? sessionAccountLabels()(session) : {};
     const paused = memoryPausedSessions([session]).has(session.id);
     return { session: {...session,my_access_level:sessionAccessLevel(req.user!.id,session.id),can_manage_access:canManageTabAccess(req.user!.id,session), ...sessionPresenter(req.user!.id)(session), ...account,
-      ...(deletion ? {record_deletion:deletion} : {}), ...(paused ? {stop_reason:'memory_pressure'} : {})} };
+      ...(deletion ? {record_deletion:deletion.state, ...(deletion.close_tab ? {tab_closed:true} : {})} : {}), ...(paused ? {stop_reason:'memory_pressure'} : {})} };
   });
 
   app.get<{Params: {id: string}; Querystring: {child_id?: string}}>('/sessions/:id/native-children', {
@@ -525,9 +535,9 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
     return {...result,session:sessionManager.getSession(session.id)};
   });
 
-  // The tab-close flow opts into queued cleanup after stopping the session.
-  app.delete<{ Params: { id: string }; Querystring: {stop?: string; background?: string} }>('/sessions/:id/record', {
-    schema: { description: 'Dashboard and internal tab cleanup. An enabled scheduled task targeting the tab blocks deletion with scheduled_tasks_enabled.' },
+  // Dashboard tab closure is accepted before the worker stops the session.
+  app.delete<{ Params: { id: string }; Querystring: {stop?: string; background?: string; close_tab?: string} }>('/sessions/:id/record', {
+    schema: { description: 'Dashboard and internal cleanup. The browser can use close_tab=true to close and permanently delete a project tab asynchronously. Other deletion modes require pausing enabled scheduled tasks first.' },
   }, async (req, reply) => {
     const { id } = req.params;
     const session = sessionManager.getSession(id);
@@ -536,6 +546,24 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
     if (!session || !userCanAccessSession(req.user!.id,session.id,'delete') || !canAccessSessionByRow(req.user!.id, session)) {
       return reply.status(404).send({ error: 'Session not found' });
     }
+    if (req.query.close_tab !== undefined) {
+      if (req.query.close_tab !== 'true' || req.query.stop !== undefined || req.query.background !== undefined) {
+        return reply.code(400).send({error:'close_tab=true must be used by itself'});
+      }
+      const browser = getDb().prepare(`SELECT 1 FROM auth_sessions
+        WHERE token=? AND user_id=? AND session_kind='browser' AND expires_at>datetime('now')`)
+        .get(readSessionCookie(req), req.user!.id);
+      if (req.apiKeyGrants || !browser) return reply.code(403).send({error:'一键关闭并删除需要浏览器登录'});
+      if (!session.project_id || !session.created_by_user_id) return reply.code(404).send({error:'Session tab not found'});
+      if (!deletions.closeTab(id, session.project_id, session.created_by_user_id)) {
+        return reply.code(503).send({error:'删除请求较多，请稍后重试'});
+      }
+      deferredReloads.get(id)?.();
+      sessionAccessChanged(id);
+      scheduledTasksChanged(session.created_by_user_id);
+      return reply.code(202).send({ok:true,accepted:true});
+    }
+    if (sessionRecordDeletion(id)?.close_tab) return reply.code(409).send({error:'请重试关闭并永久删除'});
     if(req.query.stop!==undefined&&!['true','false'].includes(req.query.stop))return reply.status(400).send({error:'stop must be true or false'});
     if (req.query.background !== undefined && (req.query.background !== 'true' || req.query.stop !== 'true')) {
       return reply.code(400).send({error:'background=true requires stop=true'});
@@ -599,8 +627,8 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
           rejectedIds.push(id);
           continue;
         }
-        const accepted = sessionRecordDeletionState(id) === 'pending'
-          || (sessionManager.canQueueSessionRecordDeletion(id) && deletions.enqueue(id));
+        const accepted = !sessionRecordDeletion(id)?.close_tab && (sessionRecordDeletionState(id) === 'pending'
+          || (sessionManager.canQueueSessionRecordDeletion(id) && deletions.enqueue(id)));
         (accepted ? acceptedIds : rejectedIds).push(id);
       }
     })();

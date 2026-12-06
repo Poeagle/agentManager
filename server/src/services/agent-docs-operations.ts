@@ -95,7 +95,7 @@ const entries = [
     ['POST /api/sessions/:id/questions/ignore', '忽略或恢复会话的待回答问题', 'Body: question_ids[], ignored?'],
     ['POST /api/sessions/:id/reconnect', '重新连接现有标签页'],
     ['POST /api/sessions/:id/reload', '重新加载原生对话会话', 'Body: when_idle?'],
-    ['DELETE /api/sessions/:id/record', '删除指定会话记录，或停止后排队删除', 'Query: stop?, background?'],
+    ['DELETE /api/sessions/:id/record', '一键关闭并永久删除会话标签页，取消定时任务和分享链接。close_tab=true 需要浏览器登录，返回 202 后后台停止和清理', 'Query: close_tab=true, or stop? and background?'],
     ['POST /api/sessions/records/ended', '把指定已结束会话加入批量删除队列', 'Body: project_id, session_ids[]'],
     ['DELETE /api/sessions/records/ended', '永久删除自己的项目已结束会话记录', 'Query: project_id'],
     ['GET /api/sessions/claude-history', '查询项目的 Claude 原生历史', 'Query: project_id'],

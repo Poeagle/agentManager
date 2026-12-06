@@ -26,7 +26,7 @@ import {tmuxClientArgs} from '../lib/terminal-environment.js';
 import {snapshotConversation,activateFreshConversation,restoreConversationSnapshot} from './conversation-history.js';
 import {captureTabConversationMemory,removeTabConversationMemory,transferTabConversationMemory} from './tab-conversation-memory.js';
 import {retainDeletedChildUsage,retainTabUsage} from './session-tab-usage.js';
-import {completeSessionRecordArchive,enqueueSessionRecordDeletion,sessionRecordArchiveState,sessionRecordArchiveTarget,sessionRecordDeletionState} from './session-record-deletion.js';
+import {completeSessionRecordArchive,enqueueSessionRecordDeletion,sessionRecordArchiveState,sessionRecordArchiveTarget,sessionRecordDeletion,sessionRecordDeletionState} from './session-record-deletion.js';
 import {hasEnabledScheduledTasks, removeSessionTabs, scheduledTabCloseConflict} from './session-tabs.js';
 import {beginSessionAction,flushSessionFactsBeforeDelete, recordSessionBinding} from './session-statistics.js';
 import {assertEnvironmentUse,canControlEnvironment} from './agents/environment-access.js';
@@ -3281,7 +3281,7 @@ export function newSessionConversation(sessionId:string,preference?:import('./ag
  * Never create a new CLI process from an automatic browser connection.
  */
 export function recoverSessionOnAttach(sessionId: string): Promise<boolean> {
-  if (sessionRecordDeletionState(sessionId) === 'pending') return Promise.resolve(false);
+  if (isSessionRecordDeleting(sessionId)) return Promise.resolve(false);
   const remote=getSession(sessionId);if(remote&&['running','detached'].includes(remote.status)&&sessionAgentHost(remote)==='managed'&&nativeConversationId(remote)){attachManagedAgent(remote);return Promise.resolve(true);}
   if (isSessionActive(sessionId)) return Promise.resolve(true);
   const existing = sessionRecoveryPromises.get(sessionId);
@@ -3343,7 +3343,8 @@ export async function resumeAgentConversation(projectPath:string,projectId:strin
 export function resumeClaudeSession(projectPath:string,projectId:string|null,nativeId:string,task:string,createdByUserId?:string):Promise<Session>{return resumeAgentConversation(projectPath,projectId,'claude',nativeId,task,createdByUserId);}
 
 export function isSessionRecordDeleting(sessionId: string): boolean {
-  return purgingSessionRecords.has(sessionId) || sessionRecordDeletionState(sessionId) === 'pending';
+  const deletion = sessionRecordDeletion(sessionId);
+  return purgingSessionRecords.has(sessionId) || deletion?.state === 'pending' || !!deletion?.close_tab;
 }
 
 export function canQueueSessionRecordDeletion(sessionId: string): boolean {
@@ -3356,7 +3357,7 @@ export function canQueueSessionRecordDeletion(sessionId: string): boolean {
  * Permanently delete an ended session and its adapter-owned history. Durable
  * source cleanup runs before removing the visible record, which allows retries.
  */
-export async function purgeSessionRecord(sessionId: string, options?: {background:boolean}): Promise<{ ok: boolean; error?: string }> {
+export async function purgeSessionRecord(sessionId: string, options?: {background:boolean;closeTab?:boolean}): Promise<{ ok: boolean; error?: string }> {
   const db = getDb();
   const session = getSession(sessionId);
   if (!session) return { ok: false, error: 'Session not found' };
@@ -3373,11 +3374,13 @@ export async function purgeSessionRecord(sessionId: string, options?: {backgroun
   const recordDelete=beginSessionAction(context,'delete');
   try {
     const adapter=agentForSession(session);
+    let sharedHistory = false;
     if(context.nativeId){
       const linked=db.prepare(`SELECT id,status FROM sessions WHERE id!=? AND COALESCE(agent_id,cli_type)=?
         AND COALESCE(agent_environment_id,'native')=? AND COALESCE(native_session_id,codex_session_id,claude_session_id)=?`)
         .all(sessionId,adapter.descriptor.id,session.agent_environment_id||'native',context.nativeId) as Array<{id:string;status:string}>;
-      if(linked.some(row=>sessionStatusMayHaveProcess(row.status)||isSessionActive(row.id)||stoppingWorkers.has(row.id))){
+      sharedHistory = !!options?.closeTab && linked.length > 0;
+      if(!sharedHistory && linked.some(row=>sessionStatusMayHaveProcess(row.status)||isSessionActive(row.id)||stoppingWorkers.has(row.id))){
         recordDelete('failed');
         return {ok:false,error:'同一原生会话仍在其他标签页执行，原始历史已保留'};
       }
@@ -3394,7 +3397,7 @@ export async function purgeSessionRecord(sessionId: string, options?: {backgroun
     }
     await flushSessionFactsBeforeDelete(context);
     await adapter.statistics.facts?.preserveAccountUsage?.(context);
-    if(context.nativeId){
+    if(context.nativeId && !sharedHistory){
       try{await adapter.lifecycle.release(context);}catch{/* An unavailable runtime can still have a deletable history file. */}
       if(!adapter.identity.purgeHistory)throw Error('此 Agent 尚不支持删除原始对话');
       await adapter.identity.purgeHistory(context);

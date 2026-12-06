@@ -7,9 +7,10 @@ import { EnvironmentDiagnostic } from './CodexEnvironmentPanel';
 type RequestedModel = { provider: string; model: string; effort: string };
 
 export function ConversationEnvironmentSelector({
-  sessionId, busy, active = true, onTransferred, requested, onRequestHandled, nativeId, currentModel, currentEffort,
+  sessionId, busy, active = true, beforeTransfer, onWorkingChange, onTransferred, requested, onRequestHandled, nativeId, currentModel, currentEffort,
 }: {
   sessionId: string; busy: boolean; active?: boolean; onTransferred?: () => void;
+  beforeTransfer?: () => Promise<string>; onWorkingChange?: (working: boolean) => void;
   requested?: RequestedModel; onRequestHandled?: () => void;
   nativeId?: string | null; currentModel?: string | null; currentEffort?: string | null;
 }) {
@@ -29,6 +30,7 @@ export function ConversationEnvironmentSelector({
   const transfer = useCallback(async (environmentId: string, selection?: RequestedModel) => {
     if (busy || transferring.current) return;
     transferring.current = true;
+    onWorkingChange?.(true);
     setTarget(environmentId);
     setError('');
     function checkDraft() {
@@ -61,10 +63,11 @@ export function ConversationEnvironmentSelector({
         ?? model.efforts.find(option => option.value === model.defaultEffort)?.value
         ?? model.efforts[0]?.value ?? '';
       checkDraft();
+      const expectedNativeId = await beforeTransfer?.() ?? nativeId;
       const { session } = await api.codexEnvironments.transfer(sessionId, {
         environment_id: environmentId, model: model.model, effort: isClaude ? '' : effort,
         ...(!isClaude && model.provider && { provider: model.provider }),
-        ...(!isClaude && nativeId && { expected_native_id: nativeId }),
+        ...(expectedNativeId && { expected_native_id: expectedNativeId }),
       });
 
       const environmentKey = ['session-environments', sessionId];
@@ -88,9 +91,10 @@ export function ConversationEnvironmentSelector({
       setError(failure instanceof Error ? failure.message : '切换失败，原会话已保留');
     } finally {
       transferring.current = false;
+      onWorkingChange?.(false);
       setTarget('');
     }
-  }, [busy, client, currentEffort, currentModel, isClaude, nativeId, onTransferred, sessionId]);
+  }, [beforeTransfer, busy, client, currentEffort, currentModel, isClaude, nativeId, onTransferred, onWorkingChange, sessionId]);
 
   useEffect(() => {
     if (!active || !requested || !query.data || busy || transferring.current) return;

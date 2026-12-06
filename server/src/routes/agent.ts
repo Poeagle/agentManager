@@ -16,7 +16,7 @@ import {observeAgentConversation} from '../services/agents/host.js';
 import {readModelPreference,saveModelPreference,modelPreferenceSubmittedAt,inPlaceControlUpdate,mergeExecutionSettings} from '../services/agents/model-preferences.js';
 import {agentForSession,agentDescriptors,getAgent} from '../services/agents/index.js';
 import {readAgentModelCatalog} from '../services/agents/model-catalog.js';
-import {sessionWorkspacePath,sessionAgentContext,sessionAgentHost,readAgentRuntime,presentAgentSession,managedKnowledgeContext} from '../services/agents/session.js';
+import {sessionWorkspacePath,sessionAgentContext,sessionAgentHost,canReplaceAgentConversation,readAgentRuntime,presentAgentSession,managedKnowledgeContext} from '../services/agents/session.js';
 import {nativeConversationId} from '../services/session-identity.js';
 import {rememberConversationInput,linkConversationInputs,boundConversationInputs,rememberInputSource,bindInputSourceMessage,rememberInputHandoffAccounts} from '../services/conversation-input-links.js';
 import {FastifyPluginAsync} from 'fastify';
@@ -131,7 +131,7 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'3.119.3',
+    version:'3.120.0',
     updatedAt:'2026-12-05',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted AgentManager projects, project tasks, sessions, scheduled tasks, and configured prompt enhancement. This response is the single source of truth used by the dashboard guide and its copyable prompt.',
@@ -265,7 +265,7 @@ export function getAgentApiContract() {
         method: 'GET',
         path: '/api/sessions',
         keywords: ['列出会话', '会话列表', '查找运行中的会话'],
-        description: 'List visible sessions. status filters persisted lifecycle, and the default full view includes agent_runtime.state when available. Use that field for current Agent execution. Session records with a dashboard deletion request may include record_deletion: pending or failed. When known and visible to the caller, agent_account_label is the configured name of the bound Agent account or provider. stop_reason=memory_pressure identifies a session paused by automatic memory cleanup.',
+        description: 'List visible sessions. status filters persisted lifecycle, and the default full view includes agent_runtime.state when available. Use that field for current Agent execution. Session records with a dashboard deletion request may include record_deletion: pending or failed. tab_closed=true means a permanent close was accepted and the record is only tracking cleanup. When known and visible to the caller, agent_account_label is the configured name of the bound Agent account or provider. stop_reason=memory_pressure identifies a session paused by automatic memory cleanup.',
         request: {
           status: { type: 'string', required: false, description: 'Filter by persisted session lifecycle status.' },
           project_id: { type: 'string', required: false, description: 'Filter by project.' },
@@ -279,7 +279,7 @@ export function getAgentApiContract() {
         category: 'Sessions',
         method: 'GET',
         path: '/api/sessions/:id',
-        description: 'Read one owned or directly shared session. my_access_level reports the effective tab level; can_manage_access is true for the owner or administrator. agent.sessionHost describes the effective host. Optional record_deletion, agent_account_label and stop_reason follow session list rules.',
+        description: 'Read one owned or directly shared session. my_access_level reports the effective tab level; can_manage_access is true for the owner or administrator. agent.sessionHost describes the effective host. Optional record_deletion, tab_closed, agent_account_label and stop_reason follow session list rules.',
         response: { session: 'Session' },
         errors: { 404: 'Session not found or not visible' },
       },
@@ -372,10 +372,24 @@ export function getAgentApiContract() {
         method: 'DELETE',
         path: '/api/sessions/:id',
         description: 'Kill a running session with effective tab write access. Administrators cannot kill another user\'s session through this endpoint. Pass close_tab=true in the query to close the tab and keep its history. Closing requires pausing every enabled scheduled task targeting the tab.',
-        keywords: ['关闭标签页', '定时任务阻止删除', '删除标签页之前停用定时任务'],
+        keywords: ['停止并保留会话历史', '定时任务阻止保留历史的关闭', 'stop tab and retain history'],
         response: { ok: 'true' },
         errors: { 400: 'Invalid close_tab value', 404: 'Session is not writable by the logged-in user or is not running',
           409: 'scheduled_tasks_enabled: Pause all enabled tasks targeting the tab before closing it.' },
+      },
+      {
+        category: 'Sessions',
+        method: 'DELETE',
+        path: '/api/sessions/:id/record',
+        keywords: ['一键关闭并永久删除会话标签页', '永久关闭会话标签', 'delete project session tab'],
+        description: 'With close_tab=true, a browser user with effective tab delete permission permanently closes a project session tab. Acceptance immediately revokes its schedules and share links; background cleanup stops the session and preserves usage before deleting tab-owned data. Use stop and background for the existing history cleanup modes, which require pausing enabled schedules.',
+        request: {
+          close_tab: { type: 'boolean', required: false, description: 'Use true by itself to queue closure before stopping the session. Requires a browser login.' },
+          stop: { type: 'boolean', required: false, description: 'Stop the session first during history cleanup.' },
+          background: { type: 'boolean', required: false, description: 'Schedule history cleanup after the session stops. Requires stop=true.' },
+        },
+        response: { ok: 'true', accepted: 'true for HTTP 202; cleanup continues in the background' },
+        errors: { 400:'Invalid query combination',403:'Browser login or tab permission required',404:'Session missing or inaccessible',409:'History cleanup blocked',503:'Queue full or session stop unavailable' },
       },
       {
         category: 'Sessions',
@@ -475,9 +489,11 @@ export function getAgentApiContract() {
       },
       {
         category:'Session control',method:'POST',path:'/api/sessions/:id/conversation/stop',
-        description:'Request interruption of the specified currently active native turn. Acceptance does not mean the turn has finished. A changed or inactive turn returns 409; only the session creator can stop it.',
-        request:{turn_id:{type:'string',required:true,description:'Opaque active turn identifier from the conversation stream.'},expected_native_id:{type:'string',required:false,description:'Expected native conversation identity. A changed binding returns 409 before interruption.'}},
-        response:{status:'accepted — interruption requested; observe the stream for completion'},
+        keywords:['运行中切换账号', '停止当前执行后压缩', '停止后简要压缩', 'wait for native turn to stop'],
+        description:'Interrupt a specified active native turn with effective session write access. Set wait_for_idle=true with expected_native_id to confirm the binding is idle before continuing a user action such as changing accounts or compacting.',
+        request:{turn_id:{type:'string',required:true,description:'Opaque turn identifier from the conversation stream.'},expected_native_id:{type:'string',required:false,description:'Expected native conversation identity.'},wait_for_idle:{type:'boolean',required:false,description:'Pass true with expected_native_id to wait briefly for the native execution to settle.'}},
+        response:{status:'accepted (202) for an interruption request, or idle (200) for confirmed idle on the requested binding'},
+        errors:{400:'Invalid turn or binding options',404:'Session missing or inaccessible',409:'Turn or binding changed',503:'Interruption or idle result unconfirmed'},
       },
       {
         category: 'Session control',
@@ -521,8 +537,8 @@ export function getAgentApiContract() {
         errors:{403:'Environment or Agent API read permission denied',404:'Session or environment not found'}},
       {category:'Session control',method:'GET',path:'/api/sessions/:id/environments',description:'List available environments for the owned Codex or Claude session. Controllable Codex system accounts include system_username for matching an account given by its OS name.',
         response:{current:'Current environment ID',environments:'Available environment IDs, labels, control eligibility and system_username when authorized'}},
-      {category:'Session control',method:'POST',path:'/api/sessions/:id/environment',description:'Switch a session to an authorized environment through the dashboard session API. Read the target model snapshot first. For Codex, copy and verify native history before replacing the active binding. Agent tabs should use POST /api/agent-docs/tabs/:id/environments.',
-        request:{environment_id:{type:'string',required:true},model:{type:'string',required:false,description:'Supply with effort for an explicit selection. Required for Claude and for Codex without expected_native_id.'},effort:{type:'string',required:false,description:'Supply with model. For Codex with expected_native_id, omit both to preserve the source settings.'},provider:{type:'string',required:false},expected_native_id:{type:'string',required:false,description:'Codex only. Required when preserving model and effort. Reject a changed or busy native conversation and report an unconfirmed transfer as HTTP 503.'}}},
+      {category:'Session control',method:'POST',path:'/api/sessions/:id/environment',description:'Switch a session to an authorized environment through the dashboard session API. Read the target model snapshot first. If the user selected a switch during execution, request stop with wait_for_idle before transferring. For Codex, copy and verify native history before replacing the active binding. Agent tabs should use POST /api/agent-docs/tabs/:id/environments.',
+        request:{environment_id:{type:'string',required:true},model:{type:'string',required:false,description:'Supply with effort for an explicit selection. Required for Claude and for Codex without expected_native_id.'},effort:{type:'string',required:false,description:'Supply with model. For Codex with expected_native_id, omit both to preserve the source settings.'},provider:{type:'string',required:false},expected_native_id:{type:'string',required:false,description:'Compare the current native binding for Codex or Claude and require an idle source. Codex requires this field when preserving model and effort.'}}},
       {category:'Session control',method:'POST',path:'/api/sessions/:id/new-conversation',description:'Create an empty native conversation in the same tab with guidance to look up earlier dialogue through the platform MCP history tool. Return once the new session is ready. Background cleanup writes the previous public dialogue to the tab archive before deleting old native and platform records. A failed archive leaves the previous history available in its project. During background work the history search can return archive_state=pending. The session owner must have agent write permission and be an administrator. Optional environment_id selects an authorized target environment and requires expected_native_id to match an idle source conversation. Unsupported targets are rejected.',
         request:{preference:{type:'object',required:false,description:'Optional model, effort, provider and service_tier preference; the current model is used when omitted.'},expected_native_id:{type:'string',required:false,description:'Expected source native conversation identity; required when environment_id is supplied.'},environment_id:{type:'string',required:false,description:'Authorized target Agent environment; omitted uses the current environment.'}},
         response:{session:'Fresh platform session with a new native identity',previous_conversation_deletion:'pending | failed — pending means durably queued for background cleanup',history_id:'Previous platform record ID for tracking the deletion',warning:'Optional warning when the new conversation is ready but deletion could not be scheduled'}},
@@ -1653,13 +1669,17 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
     return tracker.state;
   });
 
-  app.post<{Params:{id:string};Body:{turn_id?:unknown;expected_native_id?:unknown}}>('/sessions/:id/conversation/stop',async(req,reply)=>{
+  app.post<{Params:{id:string};Body:{turn_id?:unknown;expected_native_id?:unknown;wait_for_idle?:unknown}}>('/sessions/:id/conversation/stop',async(req,reply)=>{
     const session=getSession(req.params.id);
     if(!session||!userCanAccessSession(req.user!.id,session.id,'write')||!canAccessAgentSession(req.user!.id,session.id))return reply.code(404).send({error:'Session not found'});
     if(!['running','detached'].includes(session.status))return reply.code(409).send({error:'会话当前未运行'});
     const turnId=req.body?.turn_id;
     if(typeof turnId!=='string'||!turnId.trim()||turnId.length>512||/[\x00-\x1f\x7f]/.test(turnId))return reply.code(400).send({error:'Invalid turn_id'});
     const expectedNative=req.body?.expected_native_id;
+    const wait=req.body?.wait_for_idle;
+    if (wait !== undefined && (wait !== true || expectedNative === undefined)) {
+      return reply.code(400).send({error:'wait_for_idle requires expected_native_id'});
+    }
     if(expectedNative!==undefined){
       if(typeof expectedNative!=='string'||!expectedNative||expectedNative.length>2048)return reply.code(400).send({error:'Invalid expected_native_id'});
       if(nativeConversationId(session)!==expectedNative)return reply.code(409).send({error:'原生会话已变化，停止请求未提交'});
@@ -1668,12 +1688,36 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
     if(!adapter.descriptor.capabilities.stopTurn)return reply.code(409).send({error:'此 Agent 不支持停止当前执行'});
     if(!nativeConversationId(session))return reply.code(409).send({error:'当前会话尚未绑定原生会话'});
     const stopAction=beginSessionAction(sessionAgentContext(session),'stop',{turn_id:turnId});
+    const requestedAt = Date.now();
     try {
       const accepted=await adapter.lifecycle.stopTurn(sessionAgentContext(session,{actorUserId:req.user!.id}),turnId);
-      if(!accepted){stopAction('failed');return reply.code(409).send({error:'该执行已结束或已切换，请刷新状态'});}
-      stopAction('accepted');
-      if(nativeConversationId(session))retries.cancel(session.id,nativeConversationId(session)!,'interrupted');
-      return reply.code(202).send({status:'accepted'});
+      stopAction(accepted ? 'accepted' : 'failed');
+      if (accepted) retries.cancel(session.id,nativeConversationId(session)!,'interrupted');
+      if (!wait) {
+        return accepted ? reply.code(202).send({status:'accepted'})
+          : reply.code(409).send({error:'该执行已结束或已切换，请刷新状态'});
+      }
+      const deadline = Date.now() + 5000;
+      do {
+        const current = getSession(session.id);
+        if (!current || nativeConversationId(current) !== expectedNative ||
+            current.agent_environment_id !== session.agent_environment_id ||
+            !userCanAccessSession(req.user!.id, current.id, 'write') || !canAccessAgentSession(req.user!.id, current.id)) {
+          return reply.code(409).send({error:'原生会话已变化，后续操作未执行'});
+        }
+        const runtime = await readAgentRuntime(current, true);
+        if (canReplaceAgentConversation(runtime) && runtime?.session_id === expectedNative) {
+          if (runtime.completed_turn_id === turnId || (accepted && !runtime.completed_turn_id)) {
+            return reply.code(200).send({status:'idle'});
+          }
+          if (Date.parse(runtime.last_turn_ended_at ?? '') >= requestedAt) {
+            return reply.code(409).send({error:'期间已执行其他轮次，后续操作未执行'});
+          }
+        }
+        if (!accepted) return reply.code(409).send({error:'当前执行已切换，后续操作未执行'});
+        await new Promise(resolve => setTimeout(resolve, 150));
+      } while (Date.now() < deadline);
+      return reply.code(503).send({error:'停止结果暂未确认，后续操作未执行'});
     } catch (error) {
       if(error instanceof Error&&(error as Error&{statusCode?:number}).statusCode===409){stopAction('failed');return reply.code(409).send({error:error.message});}
       stopAction('unknown');

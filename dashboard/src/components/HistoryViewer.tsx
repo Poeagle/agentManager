@@ -9,6 +9,7 @@ import '@xterm/xterm/css/xterm.css';
 interface HistoryViewerProps {
   sessionId: string;
   onClose?: () => void | Promise<void>;
+  closeActionLabel?: string;
   /** Show session actions in the center instead of the history toolbar. */
   ended?: boolean;
   stopReason?: Session['stop_reason'];
@@ -22,7 +23,7 @@ interface HistoryViewerProps {
   resumeFailed?: boolean;
 }
 
-export function HistoryViewer({ sessionId, onClose, ended = false, stopReason, title, closeTitle, onResume, resuming = false, resumeFailed = false }: HistoryViewerProps) {
+export function HistoryViewer({ sessionId, onClose, ended = false, stopReason, title, closeTitle, closeActionLabel = '关闭会话', onResume, resuming = false, resumeFailed = false }: HistoryViewerProps) {
   const [loading, setLoading] = useState(true);
   const [empty, setEmpty] = useState(false);
   const [closing, setClosing] = useState(false);
@@ -206,7 +207,7 @@ export function HistoryViewer({ sessionId, onClose, ended = false, stopReason, t
               {loading ? '正在加载最后的终端画面…' : empty ? '此会话没有保存的终端画面。' : '已保留最后的终端画面。'}
               {stopReason === 'memory_pressure'
                 ? onResume && '可以恢复原会话继续工作。'
-                : onResume ? '可以恢复会话继续工作，或关闭会话释放资源。' : onClose ? '可以关闭会话释放资源。' : ''}
+                : onResume ? '可以恢复会话继续工作。' : ''}
             </div>
             <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
               {onResume && <button
@@ -226,10 +227,10 @@ export function HistoryViewer({ sessionId, onClose, ended = false, stopReason, t
                 aria-busy={closing}
                 className="flex items-center gap-2 rounded-md border px-4 py-2 text-sm font-medium transition-opacity hover:opacity-80 disabled:cursor-not-allowed disabled:opacity-60"
                 style={{ background: 'var(--bg-tertiary)', borderColor: 'var(--border)', color: 'var(--text-secondary)' }}
-                title="关闭标签页并释放会话资源"
+                title={closeActionLabel}
               >
                 {closing ? <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" /> : <X className="h-4 w-4" />}
-                {closing ? '正在关闭…' : '关闭会话'}
+                {closing ? '正在关闭…' : closeActionLabel}
               </button>}
             </div>
             {closeError && <div role="alert" className="mt-3 text-xs" style={{ color: 'var(--error)' }}>{closeError}</div>}

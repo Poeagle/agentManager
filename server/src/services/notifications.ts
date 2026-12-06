@@ -1,11 +1,13 @@
 import {getDb} from '../db/index.js';
-import {findUserById,userCanUseSessionTool} from '../auth.js';
+import {findUserById,userCanAccessSession,userCanUseSessionTool} from '../auth.js';
 import {userHasPermission} from './rbac.js';
 import {broadcastEphemeral} from './event-store.js';
 import {sessionPresenter} from './session-labels.js';
 import {nativeConversationId} from './session-identity.js';
 import {agentForSession} from './agents/index.js';
 import type {AgentSession} from './agents/types.js';
+
+export const tabDeletionNoticeSource = 'tab:deletion-failed';
 
 export type NotificationKind='question'|'approval'|'result'|'error';
 export type NotificationState='pending'|'recovering'|'submitted'|'resolved'|'info';
@@ -22,10 +24,11 @@ export function notificationSession(id:string):NotificationSession|undefined {
   return getDb().prepare('SELECT * FROM sessions WHERE id=?').get(id) as NotificationSession|undefined;
 }
 /** Notifications are personal, even for administrators, and recheck current access. */
-export function canReadNotifications(session:NotificationSession,userId:string):boolean {
+export function canReadNotifications(session:NotificationSession,userId:string,cleanupNotice = false):boolean {
   const user=findUserById(userId);
   return !!(user&&!user.disabled&&session.created_by_user_id===userId&&userHasPermission(userId,'agent_api')
-    &&userCanUseSessionTool(userId,session.id,agentForSession(session).descriptor.id,session.mode==='terminal'?'terminal':'session'));
+    && (cleanupNotice ? userCanAccessSession(userId, session.id)
+      : userCanUseSessionTool(userId,session.id,agentForSession(session).descriptor.id,session.mode==='terminal'?'terminal':'session')));
 }
 export function notificationChanged(userId:string,id?:number,sessionId?:string) {
   broadcastEphemeral({session_id:sessionId,type:'notification.changed',data:{user_id:userId,...id?{id}:{}}});
@@ -42,8 +45,10 @@ export function saveNotificationPreferences(userId:string,muted:string[]) {
 }
 
 export function putNotification(session:NotificationSession,input:NotificationInput) {
-  const userId=session.created_by_user_id,native=nativeConversationId(session);
-  if(!userId||!native||session.parent_session_id||!canReadNotifications(session,userId))return;
+  const cleanupNotice = input.source_id === tabDeletionNoticeSource;
+  const userId = session.created_by_user_id;
+  const native = cleanupNotice ? '' : nativeConversationId(session);
+  if (!userId || (!cleanupNotice && (!native || session.parent_session_id)) || !canReadNotifications(session, userId, cleanupNotice)) return;
   const now=new Date().toISOString();
   const result=getDb().prepare(`INSERT INTO notifications(user_id,session_id,native_id,source_id,kind,state,title,body,message_id,turn_id,created_at,updated_at)
     VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(user_id,session_id,native_id,kind,source_id) DO UPDATE SET
@@ -100,16 +105,24 @@ export function listNotifications(userId:string,query:{filter?:string;project_id
   const visible=rows.flatMap(row=>{
     if(!sessions.has(row.session_id))sessions.set(row.session_id,notificationSession(row.session_id));
     const session=sessions.get(row.session_id);
-    if(!session||session.parent_session_id)return [];
-    if(!access.has(session.id))access.set(session.id,canReadNotifications(session,userId));
-    if(!access.get(session.id))return [];
+    const cleanupNotice = row.source_id === tabDeletionNoticeSource;
+    if(!session||(!cleanupNotice && session.parent_session_id))return [];
+    const accessKey = cleanupNotice ? `cleanup:${session.id}` : session.id;
+    if(!access.has(accessKey))access.set(accessKey,canReadNotifications(session,userId,cleanupNotice));
+    if(!access.get(accessKey))return [];
     if(!labels.has(session.id))labels.set(session.id,present(session));
-    const current=nativeConversationId(session)===row.native_id;
+    const current=cleanupNotice || nativeConversationId(session)===row.native_id;
     const state=current?row.state:'resolved';
     const isMuted=!!session.project_id&&muted.has(session.project_id);
     throughId=Math.max(throughId,row.id);
     if(row.dismissed_at||state==='resolved'||state==='submitted')return [];
-    if(!isMuted&&!row.read_at&&state!=='recovering'){unread++;if(session.project_id)byProject[session.project_id]=(byProject[session.project_id]||0)+1;bySession[session.id]=(bySession[session.id]||0)+1;}
+    if (!isMuted && !row.read_at && state !== 'recovering') {
+      unread++;
+      if (!cleanupNotice) {
+        if (session.project_id) byProject[session.project_id] = (byProject[session.project_id] || 0) + 1;
+        bySession[session.id] = (bySession[session.id] || 0) + 1;
+      }
+    }
     if(!isMuted&&state==='pending')pending++;
     return [{...row,state,project_id:session.project_id,parent_session_id:session.parent_session_id??null,...labels.get(session.id)!,muted:isMuted,current_binding:current}];
   });
@@ -127,7 +140,7 @@ export function markNotificationsRead(userId:string,ids:number[],throughId?:numb
   getDb().transaction(()=>{for(const row of rows){
     if(!selected.has(row.id)&&!(throughId&&row.id<=throughId))continue;
     const session=notificationSession(row.session_id);
-    if(session&&(!projectId||session.project_id===projectId)&&canReadNotifications(session,userId))stmt.run(now,now,now,row.id,userId);
+    if(session&&(!projectId||session.project_id===projectId)&&canReadNotifications(session,userId,row.source_id===tabDeletionNoticeSource))stmt.run(now,now,now,row.id,userId);
   }})();
   notificationChanged(userId);
 }
@@ -157,7 +170,7 @@ export function dismissNotifications(userId:string,ids:number[],throughId?:numbe
   getDb().transaction(()=>{for(const row of rows){
     if(!selected.has(row.id)&&!(throughId&&row.id<=throughId))continue;
     const session=notificationSession(row.session_id);
-    if(session&&(!projectId||session.project_id===projectId)&&canReadNotifications(session,userId))stmt.run(now,now,now,row.id,userId);
+    if(session&&(!projectId||session.project_id===projectId)&&canReadNotifications(session,userId,row.source_id===tabDeletionNoticeSource))stmt.run(now,now,now,row.id,userId);
   }})();
   notificationChanged(userId);
 }

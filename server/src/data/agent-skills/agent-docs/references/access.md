@@ -52,9 +52,11 @@ python3 scripts/platform_api.py capabilities
 
 | 任务 | 调用 |
 |---|---|
-| 查看会话状态 | 已有会话 ID 时读 `GET /api/sessions/:id/display`。需要定位会话时调用 `GET /api/sessions`，可传 `"query":{"project_id":"项目 ID","view":"summary"}` 快速读取会话身份和已保存状态。需要原生状态或预览时使用默认视图。只刷新一条自己的会话时传 `"query":{"session_id":"会话 ID"}`。协作标签的进展可直接用本 Skill 的 `read-tab`。 |
+| 查看会话状态 | 已有会话 ID 时读 `GET /api/sessions/:id/display`。需要定位会话时调用 `GET /api/sessions`，可传 `"query":{"project_id":"项目 ID","view":"summary"}` 快速读取会话身份和已保存状态。需要原生状态或预览时使用默认视图。只刷新一条自己的会话时传 `"query":{"session_id":"会话 ID"}`。返回 `tab_closed: true` 时，永久关闭已经受理，记录只用于跟踪清理。协作标签的进展可直接用本 Skill 的 `read-tab`。 |
 | 创建对话会话 | 调用 `POST /api/sessions`，传 `project_id`、`project_path`、`mode: "session"` 和授权的 `cli_type`。返回的 `session.agent.sessionHost` 为 `managed` 时，原生线程已就绪。如需输入，直接调用 `POST /api/sessions/:id/input` 并传 `source: "conversation"`。Codex 明确因订阅额度拒绝提交时，平台可在同一标签页逐个尝试授权的备用订阅。切换无需查询额度，其他明确拒绝在当前账号最多指数退避重试 5 次。结果未知时最多核对 5 次原消息回执。成功回执带 `guard_action: "brief"` 和新 `native_id`。通过对话接口读取进度。若提供 `session.agent.terminal.onDemand`，用户可从网页按需打开原始终端。 |
 | 在同一标签页新开 | 调用 `POST /api/sessions/:id/new-conversation`。`previous_conversation_deletion: pending` 表示新会话已就绪，旧会话已提交后台归档和清理。按需用 `history.search` 查询归档进度。 |
+| 一键关闭并永久删除 | 用户在 Dashboard 点击会话标签的「关闭并永久删除」。浏览器使用 `DELETE /api/sessions/:id/record?close_tab=true`，HTTP 202 表示后台受理。这个查询选项需要浏览器登录。Agent 清理由 `delete-tab` 管理。 |
+| 停止当前执行并等待确认 | 调用 `POST /api/sessions/:id/conversation/stop`，传 `{"turn_id":"轮次 ID","expected_native_id":"原生会话 ID","wait_for_idle":true}`。收到 HTTP 200 和 `status: "idle"` 后再执行用户要求的切换或压缩。HTTP 409 或 503 时重新核对会话。停止直属子标签仍用 `stop-child-turn`。 |
 | 读取切号模型 | `GET /api/sessions/:id/environments/:environment/models` 读取目标账号的后台模型快照，含 `default_model`、`checked_at` 和 `state`。当 `state` 为 `pending` 时等待下一轮采集。Claude 返回已配置的模型目录。 |
 | 准备简要历史 | 调用 `GET /api/sessions/:id/conversation/brief`，传 `expected_native_id` 和草稿的 UTF-8 字节数 `draft_bytes`。返回可拼接到当前草稿前的 `prefix`。接口仅整理授权会话的历史。 |
 | 查询标签页各项预估金额 | `GET /api/sessions/:id/conversation/usage-report` 的 `query.query` 传 JSON 字符串，如 `{"view":"day","timezone":"Asia/Taipei"}`。如有费用分项，从行内 `usage.cost.breakdown` 读取；混币种时读取各自的 `usage.costs[].breakdown`。 |

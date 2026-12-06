@@ -8,7 +8,7 @@ import {migrateNotifications} from '../services/notification-schema.js';
 import {migrateSessionStatistics} from './session-statistics.js';
 
 let db: Database.Database;
-const SCHEMA_VERSION = 37;
+const SCHEMA_VERSION = 38;
 
 function tableColumns(table: string): Set<string> {
   const rows = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
@@ -195,6 +195,7 @@ function createCurrentSchema(): void {
       session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
       state TEXT NOT NULL CHECK(state IN ('pending','failed')),
       archive_tab_id TEXT,
+      close_tab INTEGER NOT NULL DEFAULT 0,
       requested_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
     );
     CREATE INDEX IF NOT EXISTS idx_session_record_deletions_pending
@@ -586,6 +587,7 @@ function runMigrations(): void {
     addColumn('managed_knowledge_context', 'platform_prefix', 'TEXT');
     addColumn('sessions', 'parent_session_id', 'TEXT');
     addColumn('session_record_deletions', 'archive_tab_id', 'TEXT');
+    addColumn('session_record_deletions', 'close_tab', 'INTEGER NOT NULL DEFAULT 0');
     addColumn('conversation_input_links','handoff_accounts','TEXT');
     db.exec('CREATE INDEX IF NOT EXISTS idx_session_record_deletions_archive ON session_record_deletions(archive_tab_id,state) WHERE archive_tab_id IS NOT NULL');
     addColumn('auth_sessions', 'login_ip', 'TEXT');

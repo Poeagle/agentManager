@@ -19,7 +19,7 @@ test('Close session releases server resources, removes the tab, and persists the
     hiddenSessionIds: [], explorerInstances: [],
   } } });
   let closes = 0;
-  await page.route(url => url.pathname === `/api/sessions/${session.id}`, async (route) => {
+  await page.route(url => url.pathname === `/api/sessions/${session.id}/record`, async (route) => {
     if (route.request().method() !== 'DELETE') return route.continue();
     closes++;
     if (closes === 1) await route.fulfill({ status: 500, json: { error: 'Test cleanup failure' } });
@@ -34,10 +34,10 @@ test('Close session releases server resources, removes the tab, and persists the
   expect(Math.abs(actionBox!.x + actionBox!.width / 2 - parentBox!.x - parentBox!.width / 2)).toBeLessThan(2);
   expect(Math.abs(actionBox!.y + actionBox!.height / 2 - parentBox!.y - parentBox!.height / 2)).toBeLessThan(2);
   await page.screenshot({ path: testInfo.outputPath('ended-session-centered.png') });
-  await page.getByRole('button', { name: '关闭会话', exact: true }).click();
+  await page.getByRole('button', { name: '关闭并永久删除', exact: true }).click();
   await expect(actions.getByRole('alert')).toHaveText('Test cleanup failure');
   await expect(actions).toBeVisible();
-  await page.getByRole('button', { name: '关闭会话', exact: true }).click();
+  await page.getByRole('button', { name: '关闭并永久删除', exact: true }).click();
   await expect(actions).toBeHidden();
   await expect(page.getByText('Close test', { exact: true })).toBeHidden();
   expect(closes).toBe(2);
@@ -47,7 +47,7 @@ test('Close session releases server resources, removes the tab, and persists the
   }).toBe(false);
   await page.reload();
   await expect(page.getByRole('group', { name: '会话操作' })).toBeHidden();
-  expect((await (await page.request.get(`/api/sessions/${session.id}`)).json()).session.pid).toBeNull();
+  await expect.poll(async () => (await page.request.get(`/api/sessions/${session.id}`)).status()).toBe(404);
 });
 
 test('Resume shows failure, immediate retry feedback, and progress until terminal readiness', async ({ page }, testInfo) => {

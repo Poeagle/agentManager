@@ -200,7 +200,7 @@ test('compact workspace preserves readable labels, activity details and keyboard
   await tab.hover();
   expect(await tab.boundingBox()).toEqual(bounds);
   const grant = tab.getByRole('button',{name:'授权 jira',exact:true});
-  const close = tab.getByRole('button',{name:'关闭 jira',exact:true});
+  const close = tab.getByRole('button',{name:'关闭并永久删除 jira',exact:true});
   await tab.getByRole('button',{name:'jira',exact:true}).focus();
   await page.keyboard.press('Tab');
   await expect(grant).toBeFocused();
@@ -550,8 +550,7 @@ test('toggles nested session tabs after refresh and keeps children visible when 
   await expect(grandchild).toBeVisible();
 
   await parentToggle.click();
-  await parent.getByRole('button', { name: '关闭 委派者', exact: true }).click();
-  await page.getByRole('button', { name: '停止并关闭', exact: true }).click();
+  await parent.getByRole('button', { name: '关闭并永久删除 委派者', exact: true }).click();
   await expect(parent).toHaveCount(0);
   await expect(child.getByTitle('由其他标签页创建，上级当前未打开')).toBeVisible();
   await expect(grandchild).toBeVisible();

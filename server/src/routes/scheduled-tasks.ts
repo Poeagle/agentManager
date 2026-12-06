@@ -101,8 +101,8 @@ function validateTarget(userId: string, input: ScheduledTaskInput): string | nul
     if (input.project_id === null && !canScheduleChannelSession(input.target_session_id, userId)) {
       return '渠道会话不存在或无权发送';
     }
-    if (input.enabled && (isSessionRecordDeleting(input.target_session_id)
-      || (input.project_id !== null && isSessionTabHidden(input.target_session_id, userId, input.project_id)))) {
+    if (isSessionRecordDeleting(input.target_session_id) || (input.enabled &&
+      input.project_id !== null && isSessionTabHidden(input.target_session_id, userId, input.project_id))) {
       return '目标标签页已关闭或正在删除，请重新选择目标标签页';
     }
     return null;

@@ -26,12 +26,14 @@ export function useConversationSendGuard(sessionId:string,active:boolean,compact
  const activeRef=useRef(active);activeRef.current=active;
  const publish=useCallback((p:Pending)=>{if(current.current===p)setView({...p});},[]);
  const finish=useCallback((p:Pending,token:string|null|undefined)=>{if(current.current!==p)return;current.current=null;setView(null);p.controller.abort();p.resolve(token===null?null:{token,nativeId:p.check?.native_id??null,payload:p.payload});},[]);
- async function confirm(payload:SendGuardPayload,preferredAction?:'brief',initialCheck?:SendGuardCheck):Promise<Confirmation|null>{
+ async function confirm(payload:SendGuardPayload,preferredAction?:'brief',initialCheck?:SendGuardCheck,expectedNativeId?:string):Promise<Confirmation|null>{
   if(current.current)return null;
   return new Promise((resolve,reject)=>{
    const p:Pending={sessionId,payload,resolve,reject,controller:new AbortController(),check:null,phase:'checking',preferredBrief:preferredAction==='brief'};current.current=p;publish(p);
    const timeout=setTimeout(()=>p.controller.abort(),15000);
-   void (initialCheck?Promise.resolve(initialCheck):api.agent.checkSend(sessionId,payload,p.controller.signal)).then(check=>{if(current.current!==p)return;p.check=check;
+   void (initialCheck?Promise.resolve(initialCheck):api.agent.checkSend(sessionId,payload,p.controller.signal)).then(check=>{if(current.current!==p)return;
+    if(expectedNativeId&&check.native_id!==expectedNativeId)throw Error('原生会话已变化，简要压缩未执行，草稿已保留。');
+    p.check=check;
     if(check.required_action){
      p.automatic=check.required_action;
      p.action=check.required_action;

@@ -8,6 +8,7 @@ import {authHook,createSession,createUser} from '../src/auth.js';
 import {getDb} from '../src/db/index.js';
 import {agentRoutes} from '../src/routes/agent.js';
 import {join} from 'path';
+import {getAgent} from '../src/services/agents/index.js';
 
 afterEach(()=>vi.unstubAllEnvs());
 it('interrupts only the requested active native turn after authorization',async()=>{
@@ -27,5 +28,22 @@ it('interrupts only the requested active native turn after authorization',async(
   const before=calls.length;expect([403,404]).toContain((await request('turn-new',`agentmanager_session=${createSession(other.id)}`)).statusCode);expect(calls).toHaveLength(before);
   expect((await request('turn-new')).statusCode).toBe(202);expect(calls.filter(call=>call.method==='turn/interrupt')).toMatchObject([{params:{threadId:native,turnId:'turn-new'}}]);
   active='turn-later';expect((await request('turn-new')).statusCode).toBe(409);expect(calls.filter(call=>call.method==='turn/interrupt')).toHaveLength(1);
+  const runtime = { source:'fixture',session_id:native,state:'running' as const,reason:'',last_activity_at:null,observed_at:new Date().toISOString() };
+  const read = vi.spyOn(getAgent('codex').runtime,'read').mockResolvedValueOnce(runtime)
+    .mockResolvedValue({...runtime,state:'interrupted',completed_turn_id:'turn-later'});
+  const wait = (turn_id:string, expected_native_id?:string) => app.inject({
+    method:'POST',url:'/api/sessions/stop-session/conversation/stop',headers:{cookie},
+    payload:{turn_id,expected_native_id,wait_for_idle:true},
+  });
+  expect((await wait('turn-later')).statusCode).toBe(400);
+  expect((await wait('turn-later','changed')).statusCode).toBe(409);
+  expect(read).not.toHaveBeenCalled();
+  const result = await wait('turn-later',native);
+  expect(result.statusCode).toBe(200);
+  expect(result.json()).toEqual({status:'idle'});
+  expect(read).toHaveBeenCalledTimes(2);
+  expect((await wait('turn-new',native)).statusCode).toBe(409);
+  expect(calls.filter(call=>call.method==='turn/interrupt')).toHaveLength(2);
+  read.mockRestore();
  }finally{await app.close();for(const ws of wss.clients)ws.terminate();await new Promise<void>(r=>wss.close(()=>r()));await new Promise<void>(r=>server.close(()=>r()));fixture.cleanup();}
 });

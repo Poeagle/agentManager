@@ -1,3 +1,4 @@
+import {isSessionTabPermanentlyClosed} from './services/session-tabs.js';
 import { channelConversationForSession, canReadChannelConversation } from './services/platform-ai/channel-tabs.js';
 import {canUseSessionEnvironment,isRetiredEnvironment} from './services/agents/environment-access.js';
 /**
@@ -682,7 +683,7 @@ export function userCanReadArchivedOwnedSession(userId:string,sessionId:string):
 const sessionAccessListeners=new Set<(sessionId:string)=>void>();
 export function sessionAccessChanged(sessionId:string):void {for(const listener of [...sessionAccessListeners])listener(sessionId);}
 export function watchSessionAccess(sessionId:string,userId:string,required:SessionAccessLevel,onChanged:()=>void):()=>void {
-  const check=(changedId:string)=>{if(changedId===sessionId&&!userCanAccessSession(userId,sessionId,required))onChanged();};
+  const check=(changedId:string)=>{if(changedId===sessionId&&(isSessionTabPermanentlyClosed(sessionId)||!userCanAccessSession(userId,sessionId,required)))onChanged();};
   sessionAccessListeners.add(check);
   return ()=>sessionAccessListeners.delete(check);
 }
@@ -702,7 +703,7 @@ export function userCanUseSessionTool(userId: string, sessionId: string, cliType
   const row = getDb().prepare('SELECT project_id, mode, created_by_user_id, agent_id, cli_type, agent_environment_id FROM sessions WHERE id = ?').get(sessionId) as
     | { project_id: string | null; mode: string | null; created_by_user_id: string | null;agent_id:string|null;cli_type:string|null;agent_environment_id:string|null }
     | undefined;
-  return !!row&&canUseSessionEnvironment(row,userId)&&userCanAccessSession(userId,sessionId,required);
+  return !!row&&!isSessionTabPermanentlyClosed(sessionId)&&canUseSessionEnvironment(row,userId)&&userCanAccessSession(userId,sessionId,required);
 }
 
 export function setProjectToolAccess(params: {

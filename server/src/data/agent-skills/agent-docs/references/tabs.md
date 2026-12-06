@@ -2,6 +2,8 @@
 
 接口路径均相对于平台提供的协作 API 地址。`capabilities` 声明当前会话可使用的操作和限制。
 
+用户可在 Dashboard 直接点击「关闭并永久删除」。服务端受理时撤销该标签的定时投递和分享链接，后台完成 Token 核算与独占数据清理。Agent 发起关闭时使用本页的协作入口及其回执。
+
 ## 查找现有标签页
 
 `GET /tabs` 对应 `list-tabs`。结果包含 `tabs`，每个条目提供 `tab_id`、`name`、`agent_id`、`can_receive`、`can_queue_follow_up`、`can_delete` 和 `parent_tab_id`。默认查找活跃标签页。用 `--children` 只查当前标签页创建的直属子标签，可与 `--include-ended` 一起使用。用 `--include-ended` 同时查找已经结束的标签页，适合按名称定位要清理的历史会话。直接由用户创建的标签页其父级为空。子标签页的 `parent_tab_id` 指向创建者，关闭父级后这个 ID 仍保留。结果中的 `next_cursor` 非空时，按需读取下一页。

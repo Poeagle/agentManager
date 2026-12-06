@@ -4,13 +4,35 @@ import {useQuery,useQueryClient} from '@tanstack/react-query';
 import {Loader2} from 'lucide-react';
 import {api} from '../lib/api';
 import {agentNativeId} from '../lib/agents';
-import {notificationApi,notificationFocus,notificationIsVisible,type Notification} from '../lib/notifications';
+import {notificationApi,notificationFocus,notificationIsVisible,tabDeletionNoticeSource,type Notification} from '../lib/notifications';
 import {useStreamStore} from '../lib/websocket';
 import {hasPermission,usePermissions} from '../lib/permissions';
 import {Dialog} from './Dialog';
 import './NotificationCenter.css';
 
 const SessionConversation=lazy(()=>import('./SessionConversation').then(module=>({default:module.SessionConversation})));
+function TabDeletionNotice({ notification, onAccepted }: { notification: Notification; onAccepted: () => void }) {
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState('');
+  async function retry() {
+    setSubmitting(true);
+    setError('');
+    try {
+      await api.sessions.queueRecordDeletion(notification.session_id);
+      onAccepted();
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : '未能提交重试');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+  return <div className="px-4 pb-4 text-sm">
+    <p>{notification.body}</p>
+    {error && <p role="alert">{error}</p>}
+    <button type="button" className="settings-panel-button mt-3" disabled={submitting} onClick={() => void retry()}>重试清理</button>
+  </div>;
+}
+
 const reminderStatus:Record<Notification['kind'],string>={result:'完成',error:'报错',question:'等待输入',approval:'等待授权'};
 
 function NotificationDetail({notification,userId,onOpen,onRead}:{notification:Notification;userId:string;onOpen:(n:Notification,raw?:boolean)=>void;onRead:(ids:number[])=>void}) {
@@ -64,6 +86,7 @@ export function NotificationCenter({userId,onOpen,onDetailChange}: {userId:strin
     return()=>{window.removeEventListener('agentmanager:conversation-visibility',changed);window.removeEventListener('focus',changed);document.removeEventListener('visibilitychange',changed);};
   },[summary.data,read]);
   const detailOpen=!!selected;
+  const cleanupSelected = selected?.source_id === tabDeletionNoticeSource;
   useEffect(()=>{onDetailChange(detailOpen);return()=>onDetailChange(false);},[detailOpen,onDetailChange]);
   if(!canRead)return null;
   const notificationsById=new Map(summary.data?.notifications.map(row=>[row.id,row]));
@@ -77,21 +100,25 @@ export function NotificationCenter({userId,onOpen,onDetailChange}: {userId:strin
   return <>
     {!!reminders.length&&!selected&&createPortal(<aside className="notification-toast-stack" aria-label="新消息通知" aria-live="polite" aria-relevant="additions">
       {reminders.map(reminder=>{
-        const label=`${reminder.project_name||'工作会话'}｜${reminder.display_name}`;
+        const cleanup = reminder.source_id === tabDeletionNoticeSource;
+        const label=cleanup ? reminder.title : `${reminder.project_name||'工作会话'}｜${reminder.display_name}`;
         const status=reminderStatus[reminder.kind];
         return <button key={reminder.id} type="button" className="notification-toast" data-kind={reminder.kind}
-          aria-description={status} title={`${label}（${status}）`} onClick={()=>reminder.project_id?onOpen(reminder):setSelected(reminder)}>
+          aria-description={status} title={`${label}（${status}）`} onClick={()=>reminder.project_id&&!cleanup?onOpen(reminder):setSelected(reminder)}>
           <span className="notification-toast-dot" aria-hidden="true"/>
           <span className="notification-toast-label">{label}</span>
         </button>;
       })}
     </aside>,document.body)}
-    {selected&&<Dialog title={selected.display_name || '工作会话'} size="image" width={880} maxWidth="calc(100vw - 24px)"
-      className="notification-dialog" onClose={()=>setSelected(null)}>
-      <div className="notification-detail-chat">
-        <NotificationDetail key={selected.id} notification={selected} userId={userId}
-          onOpen={(notification,raw)=>{setSelected(null);onOpen(notification,raw);}} onRead={read}/>
-      </div>
+    {selected&&<Dialog title={cleanupSelected ? selected.title : selected.display_name || '工作会话'}
+      size={cleanupSelected ? 'md' : 'image'} width={cleanupSelected ? undefined : 880} maxWidth="calc(100vw - 24px)"
+      className={cleanupSelected ? undefined : 'notification-dialog'} onClose={()=>setSelected(null)}>
+      {cleanupSelected
+        ? <TabDeletionNotice notification={selected} onAccepted={() => { setSelected(null); void refresh(); }} />
+        : <div className="notification-detail-chat">
+          <NotificationDetail key={selected.id} notification={selected} userId={userId}
+            onOpen={(notification,raw)=>{setSelected(null);onOpen(notification,raw);}} onRead={read}/>
+        </div>}
     </Dialog>}
   </>;
 }

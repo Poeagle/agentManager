@@ -1,5 +1,7 @@
 import {fetchJSON} from './api';
 
+export const tabDeletionNoticeSource = 'tab:deletion-failed';
+
 export interface Notification {
   id:number;session_id:string;native_id:string;source_id:string;message_id:string|null;turn_id:string|null;
   kind:'question'|'approval'|'result'|'error';state:'pending'|'recovering'|'submitted'|'resolved'|'info';

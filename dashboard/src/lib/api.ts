@@ -454,8 +454,6 @@ export const api = {
       }),
     kill: (id: string) =>
       fetchJSON<{ ok: boolean }>(`/sessions/${id}`, { method: 'DELETE' }),
-    closeTab: (id: string) =>
-      fetchJSON<{ ok: boolean }>(`/sessions/${encodeURIComponent(id)}?close_tab=true`, { method: 'DELETE' }),
     reconnect: (id: string) =>
       fetchJSON<{ ok: boolean; session: Session }>(`/sessions/${id}/reconnect`, {
         method: 'POST',
@@ -498,7 +496,7 @@ export const api = {
     deleteRecord: (id: string) =>
       fetchJSON<{ok: boolean}>(`/sessions/${encodeURIComponent(id)}/record`, {method:'DELETE'}),
     queueRecordDeletion: (id: string) =>
-      fetchJSON<{ok: true; accepted: true}>(`/sessions/${encodeURIComponent(id)}/record?stop=true&background=true`, {method:'DELETE'}),
+      fetchJSON<{ok: true; accepted: true}>(`/sessions/${encodeURIComponent(id)}/record?close_tab=true`, {method:'DELETE'}),
     queueEndedRecordDeletions: async (projectId: string, sessionIds: string[]) => {
       try {
         return await fetchJSON<{ accepted_ids: string[]; rejected_ids: string[] }>('/sessions/records/ended', {
@@ -777,6 +775,7 @@ export const api = {
   },
   agent: {
     stopTurn:(sessionId:string,turnId:string)=>fetchJSON<{status:'accepted'}>(`/sessions/${encodeURIComponent(sessionId)}/conversation/stop`,{method:'POST',body:JSON.stringify({turn_id:turnId})}),
+    stopTurnAndWait:(sessionId:string,turnId:string,nativeId:string)=>fetchJSON<{status:'idle'}>(`/sessions/${encodeURIComponent(sessionId)}/conversation/stop`,{method:'POST',body:JSON.stringify({turn_id:turnId,expected_native_id:nativeId,wait_for_idle:true})}),
     cancelQueuedInput:(sessionId:string,clientId:string)=>fetchJSON<{ok:boolean}>(`/sessions/${encodeURIComponent(sessionId)}/queue/${encodeURIComponent(clientId)}`,{method:'DELETE'}),
     tabUsage:(sessionId:string,signal?:AbortSignal)=>fetchJSON<{usage:ConversationTabUsage|null}>(`/sessions/${encodeURIComponent(sessionId)}/tab-usage`,{signal}),
     controls:(sessionId:string,refresh=false)=>fetchJSON<ConversationControlsData>(`/sessions/${encodeURIComponent(sessionId)}/controls${refresh?'?refresh=true':''}`),
@@ -992,6 +991,7 @@ export interface Session {
   last_activity_at?: string | null;
   content_summary?: string | null;
   record_deletion?: 'pending' | 'failed';
+  tab_closed?: true;
   stop_reason?: 'memory_pressure';
   cli_type?: string;
   agent_id?:string|null;native_session_id?:string|null;agent?:AgentDescriptor;

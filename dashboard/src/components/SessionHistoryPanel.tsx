@@ -13,7 +13,7 @@ import { Dialog } from './Dialog';
 const DELETABLE = new Set(['completed', 'failed', 'cancelled']);
 
 function canDeleteRecord(session: Session): boolean {
-  return session.record_deletion !== 'pending' && DELETABLE.has(session.status)
+  return session.record_deletion !== 'pending' && (session.tab_closed || DELETABLE.has(session.status))
     && session.my_access_level !== 'read' && session.my_access_level !== 'write';
 }
 
@@ -66,7 +66,7 @@ function ProjectSessionRow({
     <tr className="group" style={{ background: isOpen ? 'var(--bg-tertiary)' : 'transparent', boxShadow: isOpen ? 'inset 2px 0 0 var(--accent)' : 'inset 2px 0 0 transparent' }}>
       <td className="w-8 text-center"><input type="checkbox" aria-label={`选择会话 ${title}`} checked={selected} disabled={deleting||!canDeleteRecord(session)} onChange={onSelect}/></td>
       <td>
-        <button type="button" disabled={pending} onClick={() => onOpen(session)} className="block w-full truncate text-left text-xs font-semibold transition-colors group-hover:text-[var(--accent)]" title={isOpen ? '跳转到该标签页' : '打开该会话标签页'}>
+        <button type="button" disabled={pending || session.tab_closed} onClick={() => onOpen(session)} className="block w-full truncate text-left text-xs font-semibold transition-colors group-hover:text-[var(--accent)]" title={isOpen ? '跳转到该标签页' : '打开该会话标签页'}>
           {title}
         </button>
       </td>
@@ -102,7 +102,8 @@ export function SessionHistoryPanel({
   const queries = useQueries({ queries: projectIds.map(id =>
     projectSessionSummaryOptions(connected, id),
   ) });
-  const sessions = queries.flatMap(query => query.data?.sessions ?? []);
+  const sessions = queries.flatMap(query => query.data?.sessions ?? []).filter(session =>
+    !session.tab_closed || session.record_deletion === 'failed');
   const isLoading = queries.some(query => query.isLoading);
   const isFetching = queries.some(query => query.isFetching);
   const error = queries.find(query => query.isError)?.error;
@@ -114,9 +115,12 @@ export function SessionHistoryPanel({
   useEffect(() => { setSelected(new Set()); setBulkTargets(null); setDeleteTarget(null); setSubmissionResult(null); }, [projectId]);
   const deletion = useMutation({
     mutationFn: async ({ ids, single }: { ids: string[]; single: boolean }) => {
+      const closed = sessions.filter(session => session.tab_closed && ids.includes(session.id));
+      const retries = await Promise.allSettled(closed.map(session => api.sessions.queueRecordDeletion(session.id)));
+      const retried = closed.filter((_, index) => retries[index].status === 'fulfilled').map(session => session.id);
       const groups = new Map<string, string[]>();
       for (const session of sessions) {
-        if (!session.project_id || !ids.includes(session.id)) continue;
+        if (!session.project_id || session.tab_closed || !ids.includes(session.id)) continue;
         const group = groups.get(session.project_id) ?? [];
         group.push(session.id);
         groups.set(session.project_id, group);
@@ -124,7 +128,7 @@ export function SessionHistoryPanel({
       const results = await Promise.allSettled(Array.from(groups, ([id, group]) => api.sessions.queueEndedRecordDeletions(id, group)));
       const failure = results.find(result => result.status === 'rejected');
       if (failure && results.every(result => result.status === 'rejected')) throw failure.reason;
-      const accepted_ids = results.flatMap(result => result.status === 'fulfilled' ? result.value.accepted_ids : []);
+      const accepted_ids = [...retried, ...results.flatMap(result => result.status === 'fulfilled' ? result.value.accepted_ids : [])];
       if (single && !accepted_ids.includes(ids[0])) {
         void refetch();
         throw new Error('未能提交这条会话记录，请刷新列表后重试。');
