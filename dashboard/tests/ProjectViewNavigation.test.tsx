@@ -143,6 +143,7 @@ describe('project workspace navigation', () => {
   it.each([
     ['completed', '已完成'],
     ['failed', '失败'],
+    ['interrupted', '已中断'],
   ] as const)('hides %s native children while keeping their running descendants and opened replies', async (status, statusLabel) => {
     const parent = {...oldSession, id: 'parent', task: '开发', status: 'running' as const};
     const descriptor = sessionAgent(parent);

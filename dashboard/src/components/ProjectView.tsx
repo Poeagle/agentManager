@@ -72,7 +72,7 @@ const NATIVE_CHILD_STATUS = {
   running: '运行中', completed: '已完成', failed: '失败', interrupted: '已中断', idle: '空闲', unknown: '状态未知',
 } satisfies Record<NativeAgentChild['status'], string>;
 function isVisibleNativeChild(child: NativeAgentChild) {
-  return child.status !== 'completed' && child.status !== 'failed';
+  return child.status !== 'completed' && child.status !== 'failed' && child.status !== 'interrupted';
 }
 
 const SESSION_PREVIEW_LIMIT = 5;

@@ -650,7 +650,7 @@ test('sidebar shows the latest activity first and batches parallel runtime updat
   await expect(active).toHaveAttribute('aria-current', 'true');
 });
 
-test('hides failed and completed Codex native agents and keeps running descendants in the sidebar', async ({page}) => {
+test('hides interrupted, failed and completed Codex native agents and keeps running descendants in the sidebar', async ({page}) => {
   await page.setViewportSize({width: 900, height: 650});
   const status = await (await page.request.get('/api/auth/status')).json();
   const login = await page.request.post(status.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
@@ -686,8 +686,9 @@ test('hides failed and completed Codex native agents and keeps running descendan
     const child = {id: 'native-sql', parent_id: null, name: 'SQL 统计', status: childStatus, role: 'worker', model: null, updated_at: null};
     const nested = {...child, id: 'native-child-running', parent_id: child.id, name: '数据校验', status: 'running'};
     const sibling = {...child, id: 'native-child-sibling', name: '整理结果', status: childStatus === 'running' ? 'running' : 'completed'};
+    const failed = {...sibling, id: 'native-child-failed', name: '检查格式', status: childStatus === 'running' ? 'running' : 'failed'};
     await route.fulfill({json: new URL(route.request().url()).searchParams.has('child_id')
-      ? {replies: ['已核对统计结果。']} : {children: [child, nested, sibling]}});
+      ? {replies: ['已核对统计结果。']} : {children: [child, nested, sibling, failed]}});
   });
 
   await page.goto('/');
@@ -709,12 +710,15 @@ test('hides failed and completed Codex native agents and keeps running descendan
   await expect(details.getByText('已核对统计结果。')).toBeVisible();
   const sibling = nav.locator('[data-native-child-id="native-child-sibling"]');
   await expect(sibling).toBeVisible();
-  childStatus = 'failed';
+  const failed = nav.locator('[data-native-child-id="native-child-failed"]');
+  await expect(failed).toBeVisible();
+  childStatus = 'interrupted';
   sendEvent!();
   await expect(child).toHaveCount(0);
   await expect(sibling).toHaveCount(0);
+  await expect(failed).toHaveCount(0);
   await expect(nested).toHaveAttribute('data-parent-session-id', 'native-sidebar-parent');
-  await expect(details.getByText(/失败/)).toBeVisible();
+  await expect(details.getByText(/已中断/)).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(details).toHaveCount(0);
   await parent.getByRole('button', {name: '收起 开发 的子会话'}).click();
