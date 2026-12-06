@@ -535,7 +535,7 @@ function reconcileNativeReasoning(previous: IndexedMessage, message: IndexedMess
   };
 }
 
-function dedupe(messages: IndexedMessage[]): IndexedMessage[] {
+function dedupe(messages: IndexedMessage[], boundaries: TurnBoundary[]): IndexedMessage[] {
   const result: IndexedMessage[] = [];
   const indexes = new Map<string, number>();
   const priority = (message: IndexedMessage) =>
@@ -574,14 +574,22 @@ function dedupe(messages: IndexedMessage[]): IndexedMessage[] {
   }
 
   const turns: IndexedMessage[][] = [];
+  const nativeTurnIds = new Set(boundaries.map(boundary => boundary.turnId));
   let turn: IndexedMessage[] = [];
+  let currentNativeTurn: string | undefined;
   let hasAssistant = false;
   for (const message of result) {
-    if (!turn.length || (message.role === "user" && hasAssistant)) {
+    // A native continuation can start without a new user entry. Honor the
+    // recorded boundary before applying completion and echo rules.
+    const nativeTurn = message.turn_id && nativeTurnIds.has(message.turn_id) ? message.turn_id : undefined;
+    const changedTurn = nativeTurn && currentNativeTurn && nativeTurn !== currentNativeTurn;
+    if (!turn.length || changedTurn || (message.role === "user" && hasAssistant)) {
       turn = [];
       turns.push(turn);
+      currentNativeTurn = undefined;
       hasAssistant = false;
     }
+    currentNativeTurn = nativeTurn ?? currentNativeTurn;
     turn.push(message);
     if (message.role === "assistant") hasAssistant = true;
   }
@@ -847,6 +855,7 @@ export async function readConversation(
                     bindTurnBoundaries(reconcileCompactionEchoes(messages), index!.turnBoundaries),
                     index!.questionCalls,
                   ),
+                  index!.turnBoundaries,
                 ),
               ),
             ),

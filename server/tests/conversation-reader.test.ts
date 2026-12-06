@@ -686,6 +686,32 @@ describe('public conversation pages',()=>{
     // Here it names an earlier item, so neither native message is the result.
     expect(messages.map(message=>message.text)).toEqual(['本轮最终答复','补充检查']);
   });
+  it('keeps a new native turn in progress when the previous turn completed without a new user message', async () => {
+    const start = (turnId: string) => line('event_msg', {type:'task_started', turn_id:turnId});
+    const output = (itemId: string, text: string) => line('response_item', {
+      type:'message', role:'assistant', id:itemId, content:[{type:'output_text', text}],
+    });
+    const complete = (turnId: string, text: string) =>
+      line('event_msg', {type:'task_complete', turn_id:turnId, last_agent_message:text});
+    writeFileSync(file, start('first') + user('自动续接任务') + output('previous-answer', '上一轮已完成') +
+      complete('first', '上一轮已完成') + start('continuation') + output('new-progress', '正在执行下一步'));
+
+    const assistantPhases = async () => (await readConversation(binding)).messages
+      .filter(message => message.role === 'assistant')
+      .map(({turn_id, phase, text}) => ({turn_id, phase, text}));
+    expect(await assistantPhases()).toEqual([
+      {turn_id:'first', phase:'final', text:'上一轮已完成'},
+      {turn_id:'continuation', phase:'commentary', text:'正在执行下一步'},
+    ]);
+
+    appendFileSync(file, output('new-answer', '下一步已完成') + complete('continuation', '下一步已完成'));
+    expect(await assistantPhases()).toEqual([
+      {turn_id:'first', phase:'final', text:'上一轮已完成'},
+      {turn_id:'continuation', phase:'commentary', text:'正在执行下一步'},
+      {turn_id:'continuation', phase:'final', text:'下一步已完成'},
+    ]);
+  });
+
   it('uses turn completion to finalize the last unphased durable assistant item without comparing text',async()=>{
     const turn='implicit-progress-turn';
     const progress=line('response_item',{type:'message',id:'progress-answer',role:'assistant',internal_chat_message_metadata_passthrough:{turn_id:turn},content:[{type:'output_text',text:'正在检查文件'}]});

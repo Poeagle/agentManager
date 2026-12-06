@@ -53,3 +53,87 @@ test('progress badges and folding keep metadata separate from the message conten
   await page.reload();await expect(second.getByText('记录不完整 · Total｜Input｜Cache｜Reasoning｜Output｜Est. USD : 150 (—)｜— (—)｜— (—)｜— (—)｜— (—) · 2 rounds | 2 calls',{exact:true})).toBeVisible();await expect(second.getByText('Total time: 1m 0s',{exact:true})).toBeVisible();
  }finally{await page.request.delete(`/api/sessions/${session.id}`).catch(()=>{});}
 });
+
+test('refresh keeps the active Codex continuation in progress before the live stream attaches', async ({page}) => {
+  const root = join(process.cwd(), '.test-data/e2e');
+  const projectPath = join(root, 'progress-refresh-project');
+  const nativeId = '019ff001-4141-7414-8414-414141414144';
+  const logs = join(root, 'home/.codex/sessions');
+  const log = join(logs, `rollout-${nativeId}.jsonl`);
+  mkdirSync(projectPath, {recursive: true});
+  mkdirSync(logs, {recursive: true});
+  const record = (type: string, payload: unknown) => JSON.stringify({type, payload, timestamp: new Date().toISOString()}) + '\n';
+  const start = (turnId: string) => record('event_msg', {type: 'task_started', turn_id: turnId});
+  const complete = (turnId: string, text: string) =>
+    record('event_msg', {type: 'task_complete', turn_id: turnId, last_agent_message: text});
+  const output = (id: string, text: string) =>
+    record('response_item', {type: 'message', role: 'assistant', id, content: [{type: 'output_text', text}]});
+  const progress = '正在执行下一步';
+  writeFileSync(log, start('first') + record('event_msg', {type: 'user_message', message: '自动续接任务'}) +
+    output('previous-answer', '上一轮已完成') + complete('first', '上一轮已完成') +
+    start('continuation') + output('current-progress', progress));
+
+  const auth = await (await page.request.get('/api/auth/status')).json();
+  expect((await page.request.post(auth.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
+    data: {username: 'e2e-admin', password: 'test-password'},
+  })).ok()).toBeTruthy();
+  const {project} = await (await page.request.post('/api/projects', {data: {name: '刷新进展', path: projectPath}})).json();
+  const {session} = await (await page.request.post('/api/sessions', {
+    data: {project_id: project.id, project_path: projectPath, mode: 'terminal'},
+  })).json();
+  const db = new Database(join(root, 'agentmanager.db'));
+  try {
+    db.prepare('UPDATE sessions SET cli_type=?,codex_session_id=? WHERE id=?').run('codex', nativeId, session.id);
+  } finally { db.close(); }
+  await page.request.put('/api/settings', {data: {settings: {statusline_prompted: 'true'}}});
+  await page.request.put('/api/user-state/app', {data: {value: {
+    projectTabs: [{projectId: project.id, projectName: project.name}], activeTab: `project-${project.id}`,
+  }}});
+  await page.request.put(`/api/user-state/${encodeURIComponent(`project:${project.id}`)}`, {data: {value: {
+    terminalInstances: [{id: session.id, label: '刷新进展'}], activeTerminalId: session.id,
+  }}});
+
+  const history = await (await page.request.get(`/api/sessions/${session.id}/conversation`)).json();
+  const currentItem = history.messages.find((message: {text: string}) => message.text === progress);
+  expect(currentItem).toBeDefined();
+  let resumeStream: (() => void) | undefined;
+  await page.routeWebSocket(`**/api/sessions/${session.id}/conversation/stream?*`, socket => {
+    resumeStream = () => socket.send(JSON.stringify({
+      type: 'snapshot', busy: true, stage: 'tools', turn_id: 'continuation',
+      messages: [{id: currentItem.id, role: 'assistant', text: progress, phase: 'commentary', turn_id: 'continuation'}],
+    }));
+  });
+  await page.addInitScript(text => {
+    new MutationObserver(() => {
+      if (Array.from(document.querySelectorAll('[data-phase="final"]')).some(node => node.textContent?.includes(text)))
+        document.documentElement.dataset.progressWasFinal = 'true';
+    }).observe(document, {subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['data-phase']});
+  }, progress);
+
+  const chat = page.getByRole('region', {name: '会话对话'}).filter({visible:true});
+  const progressCard = chat.getByRole('region', {name: /^codex 进展$/i}).filter({hasText: progress});
+  try {
+    await page.goto('/');
+    await expect.poll(() => !!resumeStream).toBe(true);
+    resumeStream!();
+    await expect(progressCard.getByText(progress, {exact: true})).toBeVisible();
+
+    resumeStream = undefined;
+    await page.reload();
+    await expect(progressCard).toBeVisible();
+    // The fixture has no live runtime yet, so the progress body can be folded.
+    await expect(progressCard.getByText(progress, {exact: true})).toHaveCount(1);
+    await expect(chat.locator('[data-phase="final"]').getByText('上一轮已完成', {exact: true})).toBeVisible();
+    await expect.poll(() => !!resumeStream).toBe(true);
+    resumeStream!();
+    await expect(progressCard.getByText(progress, {exact: true})).toBeVisible();
+    expect(await page.locator('html').getAttribute('data-progress-was-final')).toBeNull();
+
+    appendFileSync(log, output('current-answer', '下一步已完成') + complete('continuation', '下一步已完成'));
+    await page.reload();
+    await expect(chat.locator('[data-phase="final"]').getByText('下一步已完成', {exact: true})).toBeVisible();
+    expect(await page.locator('html').getAttribute('data-progress-was-final')).toBeNull();
+  } finally {
+    await page.request.delete(`/api/sessions/${session.id}`).catch(() => {});
+  }
+});
