@@ -41,9 +41,11 @@ test('a detached chat reconnects independently of the raw terminal and preserves
 
 test('a sidebar question is actionable before conversation history catches up', async ({page}) => {
   const auth = await (await page.request.get('/api/auth/status')).json();
-  expect((await page.request.post(auth.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
+  const signIn = await page.request.post(auth.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
     data: {username: 'e2e-admin', password: 'test-password'},
-  })).ok()).toBeTruthy();
+  });
+  expect(signIn.ok()).toBeTruthy();
+  const {user} = await signIn.json();
   const path = join(process.cwd(), '.test-data/e2e/pending-question-project');
   mkdirSync(path, {recursive: true});
   const {project} = await (await page.request.post('/api/projects', {data: {name: '待答事项', path}})).json();
@@ -69,7 +71,10 @@ test('a sidebar question is actionable before conversation history catches up', 
     source: 'codex_stream', session_id: native, state: 'idle', last_activity_at: null,
     observed_at: '2026-11-03T00:00:00Z', pending_question_count: 0, pending_questions: [],
   };
-  const question = {id: 'machine', title: '故障发生在哪台机器？', options: null};
+  const question = {id: JSON.stringify(['request_user_input_async', 'old-question', 0]), title: '故障发生在哪台机器？', options: null};
+  const pendingRuntime = {...earlier, observed_at: new Date().toISOString(), pending_question_count: 1,
+    pending_questions: [{id: 'old-question', timestamp: '2026-11-02T00:00:00Z', questions: [question]}]};
+  let restored = false;
   let publish: ((runtime: unknown) => void) | undefined;
   let releaseHistory!: () => void;
   const initialHistory = new Promise<void>(resolve => { releaseHistory = resolve; });
@@ -83,7 +88,12 @@ test('a sidebar question is actionable before conversation history catches up', 
   await page.route(`**/api/sessions/${session.id}/conversation?*`, async route => {
     const response = await route.fetch();
     await initialHistory;
-    await route.fulfill({response, json: {...await response.json(), runtime: earlier, messages: [], has_more: true}});
+    const messages = restored ? [
+      {id: '1'.repeat(32), role: 'user', text: '先处理另一件事', timestamp: '2026-11-04T00:00:00Z', sequence: 3},
+      {id: '2'.repeat(32), role: 'assistant', phase: 'final', text: '另一件事已处理。', timestamp: '2026-11-04T00:00:01Z', sequence: 4},
+    ] : [];
+    await route.fulfill({response, json: {...await response.json(),
+      runtime: restored ? {...pendingRuntime, observed_at: new Date().toISOString()} : earlier, messages, has_more: true}});
   });
 
   try {
@@ -93,13 +103,23 @@ test('a sidebar question is actionable before conversation history catches up', 
     await expect(chat.getByText('Loading conversation…')).toBeVisible();
     await expect(row.getByRole('img', {name: 'Codex 原生状态未知'})).toBeVisible();
     await expect.poll(() => !!publish).toBe(true);
-    publish!({...earlier, observed_at: new Date().toISOString(), pending_question_count: 1,
-      pending_questions: [{id: 'old-question', timestamp: '2026-11-02T00:00:00Z', questions: [question]}]});
+    publish!({...pendingRuntime, observed_at: new Date().toISOString()});
     await expect(row.getByRole('img', {name: '有 1 个问题待回答 · 本轮已结束'})).toBeVisible();
     releaseHistory();
     await expect(chat.getByRole('region', {name: 'codex 向你提问'})).toContainText(question.title);
     await expect(chat.getByRole('button', {name: '全部忽略'})).toBeVisible();
     await page.setViewportSize({width: 390, height: 844});
+    await expect(chat.getByRole('button', {name: '提交回答'})).toBeVisible();
+
+    await page.evaluate(({key, question}) => sessionStorage.setItem(key, JSON.stringify([{
+      id: 'unconfirmed-answer', client_id: 'unconfirmed-answer', role: 'user', text: '此前尝试的回答',
+      timestamp: '2026-11-03T00:00:00Z', optimistic: {afterSequence: 1, uncertain: true},
+      question_replies: [{question_id: question.id, question: question.title, answer: '此前尝试的回答'}],
+    }])), {key: `agentmanager-waiting-inputs:${JSON.stringify([user.id, session.id, native])}`, question});
+    restored = true;
+    await page.reload();
+    await expect(chat.getByText('另一件事已处理。', {exact: true})).toBeVisible();
+    await expect(chat.getByRole('region', {name: 'codex 向你提问'})).toContainText(question.title);
     await expect(chat.getByRole('button', {name: '提交回答'})).toBeVisible();
   } finally {
     releaseHistory();

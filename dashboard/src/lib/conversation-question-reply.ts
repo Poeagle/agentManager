@@ -44,7 +44,8 @@ export function indexConversationQuestions(messages:TimelineMessage[]) {
   messages.forEach((message,index)=>{
     positions.set(message.id,index);
     if(message.async_questions?.length)questions.push(message);
-    if(message.role!=='user')return;
+    // A retired browser placeholder has no native receipt.
+    if(message.role!=='user'||message.optimistic?.retired)return;
     const rank=!message.queued&&!message.optimistic?3:message.queued?1:message.optimistic?.uncertain?-1:message.optimistic?.accepted?2:0;
     for(const reply of message.question_replies||[]){const previous=replies.get(reply.question_id);if(!previous||rank>=previous.rank)replies.set(reply.question_id,{answer:reply.answer,rank});}
     if(!message.question_replies?.length&&message.text.startsWith('回复你的提问：\n'))legacy.push({index,message});

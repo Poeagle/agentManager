@@ -1650,11 +1650,13 @@ export function SessionConversation({
   const questionNativeId = agentNativeId(session) ?? page?.native_id;
   function latestQuestionRuntime(conversationRuntime: ConversationPage['runtime']) {
     const history = questionNativeId && conversationRuntime?.session_id === questionNativeId ? conversationRuntime : null;
-    const sidebar = session.agent_runtime;
-    // The workspace list can receive a new question before the conversation response.
-    return sidebar && questionNativeId && sidebar.session_id === questionNativeId &&
-      Date.parse(sidebar.observed_at) > (history ? Date.parse(history.observed_at) : -Infinity)
-      ? sidebar : history;
+    const sidebar = questionNativeId && session.agent_runtime?.session_id === questionNativeId ? session.agent_runtime : null;
+    if (!history || !sidebar) return history ?? sidebar;
+    // An unavailable runtime supplies no evidence that a known question was answered.
+    const historyObserved = history.state !== 'unknown' || !!history.pending_questions?.length;
+    const sidebarObserved = sidebar.state !== 'unknown' || !!sidebar.pending_questions?.length;
+    if (historyObserved !== sidebarObserved) return historyObserved ? history : sidebar;
+    return Date.parse(sidebar.observed_at) > Date.parse(history.observed_at) ? sidebar : history;
   }
   const questionRuntime = latestQuestionRuntime(page?.runtime);
   const ignoredKey = JSON.stringify(questionRuntime?.ignored_question_ids || []);

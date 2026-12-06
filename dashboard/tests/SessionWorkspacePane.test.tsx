@@ -6,6 +6,7 @@ import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
 import {SessionWorkspacePane} from '../src/components/SessionWorkspacePane';
 import {SessionConversation} from '../src/components/SessionConversation';
 import {api,ApiError,type ConversationPage,type Session} from '../src/lib/api';
+import {waitingInputKey} from '../src/lib/conversation-timeline';
 vi.mock('../src/lib/api',async(original)=>{
   const actual=await original<typeof import('../src/lib/api')>();
   return {...actual,api:{...actual.api,agent:{...actual.api.agent,conversation:vi.fn(),sendInput:vi.fn(),checkSend:vi.fn()},sessions:{...actual.api.sessions,reconnect:vi.fn(),pasteImage:vi.fn(),pasteFile:vi.fn()},rbac:{...actual.api.rbac,me:vi.fn()}}};
@@ -148,6 +149,33 @@ describe('chat/raw terminal display',()=>{
     expect(screen.queryByRole('region', { name: 'codex 向你提问' })).toBeNull();
     expect(screen.getByTestId('conversation-activity-line')).toHaveTextContent('Ready for your next message');
     expect(api.agent.conversation).toHaveBeenCalledTimes(1);
+  });
+  it('restores an unresolved question after a later ordinary message retires a local unconfirmed answer', async () => {
+    const id = JSON.stringify(['request_user_input_async', 'old-call', 0]);
+    const question = { id, title: '故障发生在哪台机器？', options: null };
+    page.messages = [
+      { id: 'a'.repeat(32), role: 'assistant', phase: 'final', text: question.title,
+        timestamp: '2026-11-03T00:00:01Z', sequence: 1, async_questions: [question] },
+      { id: 'b'.repeat(32), role: 'user', text: '先查另一个报错', timestamp: '2026-11-03T00:00:03Z', sequence: 3 },
+      { id: 'c'.repeat(32), role: 'assistant', phase: 'final', text: '另一个报错已检查。',
+        timestamp: '2026-11-03T00:00:04Z', sequence: 4 },
+    ];
+    page.runtime = { source: 'codex_stream', session_id: 'native', state: 'idle',
+      last_activity_at: '2026-11-03T00:00:04Z', observed_at: '2026-11-03T00:00:05Z', reason: 'native',
+      pending_question_count: 1, pending_questions: [{ id: 'old-call', timestamp: page.messages[0].timestamp, questions: [question] }] };
+    const key = waitingInputKey('u', 'chat', 'native')!;
+    sessionStorage.setItem(key, JSON.stringify([{
+      id: 'pending-answer', client_id: 'unconfirmed-answer', role: 'user', text: '测试机',
+      timestamp: '2026-11-03T00:00:02Z', optimistic: { afterSequence: 1, uncertain: true },
+      question_replies: [{ question_id: id, question: question.title, answer: '测试机' }],
+    }]));
+
+    mount();
+    await screen.findByText('另一个报错已检查。');
+    expect(JSON.parse(sessionStorage.getItem(key)!)[0].optimistic).toMatchObject({ retired: true, uncertain: true });
+    expect(screen.getByRole('region', { name: 'codex 向你提问' })).toHaveTextContent(question.title);
+    expect(screen.getByRole('button', { name: '全部忽略' })).toBeVisible();
+    expect(api.agent.sendInput).not.toHaveBeenCalled();
   });
   it('reattaches a detached chat without opening raw terminal or losing its draft',async()=>{
     page={...page,session_active:false,session_status:'detached'};
