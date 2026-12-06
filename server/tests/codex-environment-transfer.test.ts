@@ -1,11 +1,22 @@
-import {readFile,writeFile,copyFile,unlink} from 'fs/promises';
+import {mkdir,readFile,writeFile,copyFile,unlink} from 'fs/promises';
 import {join} from 'path';
+import {execFile} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
+import {promisify} from 'node:util';
+import {Client as McpClient} from '@modelcontextprotocol/sdk/client/index.js';
+import {StreamableHTTPClientTransport} from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import Fastify from 'fastify';
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
 import {createTestDatabase} from './helpers/database.js';
 import {authHook,createSession,createUser} from '../src/auth.js';
 import {getDb} from '../src/db/index.js';
 import {codexEnvironmentRoutes} from '../src/routes/codex-environments.js';
+import {agentDocsRoutes} from '../src/routes/agent-docs.js';
+import {agentRoutes} from '../src/routes/agent.js';
+import {config} from '../src/config.js';
+import {getAgent} from '../src/services/agents/index.js';
+import {sessionPlatformTools} from '../src/services/agents/session.js';
+import {installPlatformApiRegistry} from '../src/services/platform-ai/api-registry.js';
 import {saveCodexEnvironment} from '../src/services/agents/codex/environments.js';
 import {currentCodexEngine} from '../src/services/agents/codex/engine-context.js';
 import {transferCodexEnvironment} from '../src/services/agents/codex/environment-transfer.js';
@@ -18,11 +29,23 @@ vi.mock('../src/services/agents/codex/controls.js',()=>({readEngineModelsForEnvi
 vi.mock('../src/services/prompt-context.js',()=>({findCodexRollout:vi.fn(async()=>fixture.sourceFile)}));
 vi.mock('../src/services/agents/codex/account-files.js',()=>({stageEnvironmentHistory:vi.fn(async()=>{await copyFile(fixture.sourceFile,fixture.targetFile);return {path:fixture.targetFile,cleanup:async()=>{fixture.cleanup();await unlink(fixture.targetFile);}};})}));
 vi.mock('../src/services/agents/codex/stream.js',()=>({withCodexConnection:vi.fn(async(action:any)=>action(fixture.rpc))}));
-vi.mock('../src/services/session-manager.js',()=>({getSession:(id:string)=>getDb().prepare('SELECT * FROM sessions WHERE id=?').get(id),newSessionConversation:async(_id:string,_preference:unknown,replacement:any)=>{fixture.lifecycle();try{await replacement.prepare({projectPath:'/fixture/project'});return {ok:true};}catch(e){return {ok:false,error:(e as Error).message};}}}));
+vi.mock('../src/services/session-manager.js',async original=>({
+ ...await original<typeof import('../src/services/session-manager.js')>(),
+ newSessionConversation:async(id:string,_preference:unknown,replacement:any)=>{
+  fixture.lifecycle();
+  try{
+   const session=getDb().prepare('SELECT * FROM sessions WHERE id=?').get(id) as Parameters<typeof sessionPlatformTools>[0];
+   const nativeId=await replacement.prepare({session,projectPath:'/fixture/project',...await sessionPlatformTools(session,false)});
+   getDb().prepare("UPDATE sessions SET agent_environment_id=?,codex_session_id=?,native_session_id=?,status='running' WHERE id=?")
+    .run(replacement.environmentId,nativeId,nativeId,id);
+   return {ok:true};
+  }catch(e){return {ok:false,error:(e as Error).message};}
+ },
+}));
 let db:ReturnType<typeof createTestDatabase>,owner:string,sourceId:string,targetId:string;
 const native='019ff001-1111-7111-8111-111111111111',fresh='019ff001-2222-7222-8222-222222222222';
 const preference={model:'fixture-model',provider:'openai',effort:'high'};
-let active:boolean,paginated:boolean,failResume:boolean,dropHistory:boolean,reads:number;
+let active:boolean,paginated:boolean,sourceLoaded:boolean,failResume:boolean,dropHistory:boolean,reads:number;
 beforeEach(async()=>{
  vi.clearAllMocks();vi.mocked(checkAccountProject).mockResolvedValue(undefined);vi.mocked(checkAccountAttachments).mockResolvedValue(undefined);db=createTestDatabase();owner=createUser({username:'owner',password:'password1'}).id;
  const c={username:'fixture',port:22,identityFile:'',codexCommand:'codex',codexHome:''};
@@ -31,11 +54,11 @@ beforeEach(async()=>{
  getDb().prepare("INSERT INTO sessions(id,task,cli_type,codex_session_id,created_by_user_id,agent_environment_id) VALUES('s','work','codex',?,?,?)").run(native,owner,sourceId);
  fixture.sourceFile=join(db.dir,'source.jsonl');fixture.targetFile=join(db.dir,'staged.jsonl');
  await writeFile(fixture.sourceFile,[{type:'session_meta',payload:{id:native}},{type:'response_item',payload:{type:'function_call',name:'exec_command',arguments:'pwd'}},{type:'response_item',payload:{type:'function_call_output',output:'/fixture/project'}},{type:'event_msg',payload:{type:'agent_message',message:'All context'}}].map(x=>JSON.stringify(x)+'\n').join(''));
- active=false;paginated=false;failResume=false;dropHistory=false;reads=0;
+ active=false;paginated=false;sourceLoaded=true;failResume=false;dropHistory=false;reads=0;
  fixture.rpc.mockImplementation(async(method:string,params:any)=>{
   const target=currentCodexEngine().environmentId===targetId;
-  if(method==='thread/read'){reads++;return {thread:{id:native,path:fixture.sourceFile,model:'fixture-model',reasoningEffort:'high',status:{type:active?'active':'idle'},historyMode:paginated?'paginated':'legacy'}};}
-  if(method==='thread/resume'&&!target)return {sandbox:{type:'workspaceWrite',writableRoots:['/fixture/project'],networkAccess:false},approvalPolicy:'on-request'};
+  if(method==='thread/read'){reads++;return {thread:{id:native,path:fixture.sourceFile,model:'fixture-model',reasoningEffort:'high',status:{type:active?'active':sourceLoaded?'idle':'notLoaded'},historyMode:paginated?'paginated':'legacy'}};}
+  if(method==='thread/resume'&&!target){sourceLoaded=true;return {sandbox:{type:'workspaceWrite',writableRoots:['/fixture/project'],networkAccess:false},approvalPolicy:'on-request'};}
   if(method==='thread/fork'){expect(params.path).toBe(fixture.targetFile);expect(await readFile(params.path,'utf8')).toBe(await readFile(fixture.sourceFile,'utf8'));return {thread:{id:fresh}};}
   if(method==='thread/resume'&&target){if(failResume)throw Error('target disconnected');return {thread:{id:fresh,status:{type:'idle'},model:'fixture-model'}};}
   if(method==='thread/turns/list')return {data:target&&dropHistory?[]:[{id:'existing'}]};
@@ -44,6 +67,79 @@ beforeEach(async()=>{
 });
 afterEach(()=>{db.cleanup();});
 describe('full native environment transfer preparation',()=>{
+ it.each([['legacy','running'],['paginated','running'],['paginated','failed']])(
+  'discovers and reaches collaboration after a %s fork from a %s tab',async(historyMode,status)=>{
+  paginated=historyMode==='paginated';
+  sourceLoaded=!paginated;
+  const projectPath=join(db.dir,'project');
+  await mkdir(projectPath);
+  getDb().prepare("INSERT INTO projects(id,name,path,owner_id) VALUES('project','Fixture',?,?)").run(projectPath,owner);
+  getDb().prepare("UPDATE sessions SET project_id='project',mode='session',status=?,agent_session_host='managed' WHERE id='s'").run(status);
+  const workflowNative='019ff001-3333-7333-8333-333333333333';
+  getDb().prepare(`INSERT INTO sessions(id,project_id,task,status,mode,cli_type,agent_session_host,created_by_user_id,native_session_id)
+    VALUES('workflow','project','workflow','running','session','codex','managed',?,?)`).run(owner,workflowNative);
+  const agent=getAgent('codex');
+  const submit=vi.spyOn(agent.input,'submit').mockResolvedValue(true);
+  vi.spyOn(agent.runtime,'read').mockResolvedValue({
+   source:'fixture',session_id:workflowNative,state:'idle',observed_at:'2026-12-06T00:00:00.000Z',last_activity_at:null,
+  });
+  const app=Fastify();installPlatformApiRegistry(app);app.addHook('onRequest',authHook);
+  const mcp=new McpClient({name:'switch-fixture',version:'1'});
+  const previousPort=config.port;
+  try{
+   await app.register(codexEnvironmentRoutes,{prefix:'/api'});
+   await app.register(agentRoutes,{prefix:'/api'});
+   await app.register(agentDocsRoutes,{prefix:'/api'});
+   const address=await app.listen({host:'127.0.0.1',port:0});
+   config.port=Number(new URL(address).port);
+   const switched=await app.inject({method:'POST',url:'/api/sessions/s/environment',
+    headers:{cookie:'agentmanager_session='+createSession(owner)},payload:{environment_id:targetId,...preference}});
+   expect(switched.statusCode,switched.json().error).toBe(200);
+   expect(switched.json().session).toMatchObject({id:'s',agent_environment_id:targetId,native_session_id:fresh});
+   const forkConfig=fixture.rpc.mock.calls.find(([method])=>method==='thread/fork')?.[1].config;
+   const registration=forkConfig['mcp_servers.agent_manager'];
+   const environment=forkConfig.shell_environment_policy?.set;
+   expect(Boolean(registration&&environment)).toBe(true);
+   if(paginated){
+    const sourceResume=fixture.rpc.mock.calls.find(([method,params])=>method==='thread/resume'&&params.threadId===native);
+    expect(sourceResume?.[1].config).toMatchObject({
+     'mcp_servers.agent_manager':registration,shell_environment_policy:{set:environment},
+    });
+   }
+   expect(registration.url).toBe(address+'/api/agent-docs/mcp');
+   await mcp.connect(new StreamableHTTPClientTransport(new URL(registration.url),{requestInit:{headers:registration.http_headers}}));
+   expect((await mcp.listTools()).tools.map(({name})=>name)).toContain('agents');
+   const identity={source_tab_id:'s',project_id:'project',user:{id:owner}};
+   const whoami=await mcp.callTool({name:'agents',arguments:{action:'whoami'}});
+   expect(whoami.structuredContent).toMatchObject(identity);
+   const tabs=await mcp.callTool({name:'agents',arguments:{action:'list',project_id:'project'}});
+   expect(tabs.structuredContent).toMatchObject({tabs:expect.arrayContaining([expect.objectContaining({tab_id:'workflow'})])});
+   const send={action:'send',request_id:'workflow-feedback',target_tab_ids:['workflow'],text:'Fixture workflow feedback'};
+   const receipt=await mcp.callTool({name:'agents',arguments:send});
+   expect(receipt.structuredContent).toMatchObject({result:{results:[{tab_id:'workflow',status:'submitted',message_id:expect.any(String)}]}});
+   expect(submit).toHaveBeenCalledWith(expect.objectContaining({nativeId:workflowNative}),
+    expect.stringContaining('source_tab_id=s'),expect.any(String),[],expect.anything());
+   expect(await mcp.callTool({name:'agents',arguments:send})).toEqual(receipt);
+   expect(submit).toHaveBeenCalledTimes(1);
+   const path=fileURLToPath(new URL('../src/data/agent-skills/agent-docs/scripts/platform_api.py',import.meta.url));
+   const {stdout}=await promisify(execFile)('python3',[path,'capabilities'],{env:{...process.env,...environment},timeout:3000});
+   expect(JSON.parse(stdout)).toMatchObject(identity);
+   getDb().prepare("UPDATE sessions SET status='cancelled' WHERE id='s'").run();
+   const denied=await app.inject({url:'/api/agent-docs/capabilities',headers:registration.http_headers});
+   expect(denied.statusCode).toBe(401);
+  }finally{
+   config.port=previousPort;
+   await mcp.close();
+   await app.close();
+  }
+ });
+ it('does not pass collaboration credentials for a tab outside its permission scope',async()=>{
+  expect(await transferCodexEnvironment('s',owner,targetId,preference)).toMatchObject({ok:true});
+  const forkConfig=fixture.rpc.mock.calls.find(([method])=>method==='thread/fork')?.[1].config;
+  expect(forkConfig).toHaveProperty('model_reasoning_effort','high');
+  expect(Object.keys(forkConfig)).not.toContain('mcp_servers.agent_manager');
+  expect(forkConfig).not.toHaveProperty('shell_environment_policy');
+ });
  it('accepts the listed account ID through preflight and copies history through the switch API',async()=>{
   const app=Fastify();app.addHook('onRequest',authHook);await app.register(codexEnvironmentRoutes,{prefix:'/api'});
   const headers={cookie:'agentmanager_session='+createSession(owner)};
