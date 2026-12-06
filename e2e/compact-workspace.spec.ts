@@ -649,7 +649,7 @@ test('sidebar shows the latest activity first and batches parallel runtime updat
   await expect(active).toHaveAttribute('aria-current', 'true');
 });
 
-test('hides interrupted, failed and completed Codex native agents and keeps running descendants in the sidebar', async ({page}) => {
+test('shows only running and idle Codex native agents in the sidebar', async ({page}) => {
   await page.setViewportSize({width: 900, height: 650});
   const status = await (await page.request.get('/api/auth/status')).json();
   const login = await page.request.post(status.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
@@ -676,7 +676,7 @@ test('hides interrupted, failed and completed Codex native agents and keeps runn
     terminalInstances: [{id: 'native-sidebar-parent', label: '开发', customLabel: '开发'}],
     activeTerminalId: 'native-sidebar-parent',
   }}});
-  let childStatus = 'running';
+  let childStatus = 'unknown';
   let sendEvent: (() => void) | undefined;
   await page.routeWebSocket('**/api/stream', socket => {
     sendEvent = () => socket.send(JSON.stringify({type: 'session.native-children', session_id: 'native-sidebar-parent'}));
@@ -686,8 +686,9 @@ test('hides interrupted, failed and completed Codex native agents and keeps runn
     const nested = {...child, id: 'native-child-running', parent_id: child.id, name: '数据校验', status: 'running'};
     const sibling = {...child, id: 'native-child-sibling', name: '整理结果', status: childStatus === 'running' ? 'running' : 'completed'};
     const failed = {...sibling, id: 'native-child-failed', name: '检查格式', status: childStatus === 'running' ? 'running' : 'failed'};
+    const idle = {...child, id: 'native-child-idle', name: '待命', status: 'idle'};
     await route.fulfill({json: new URL(route.request().url()).searchParams.has('child_id')
-      ? {replies: ['已核对统计结果。']} : {children: [child, nested, sibling, failed]}});
+      ? {replies: ['已核对统计结果。']} : {children: [child, nested, sibling, failed, idle]}});
   });
 
   await page.goto('/');
@@ -695,14 +696,20 @@ test('hides interrupted, failed and completed Codex native agents and keeps runn
   const parent = nav.locator('[data-session-id="native-sidebar-parent"]');
   const child = nav.locator('[data-native-child-id="native-sql"]');
   const childButton = child.getByRole('button', {name: 'SQL 统计', exact: true});
+  const nested = nav.locator('[data-native-child-id="native-child-running"]');
+  await expect(nested).toHaveAttribute('data-parent-session-id', 'native-sidebar-parent');
+  await expect(child).toHaveCount(0);
+  await expect(nav.getByRole('button', {name: '待命', exact: true})).toHaveAccessibleDescription('空闲');
+  await expect.poll(() => !!sendEvent).toBeTruthy();
+  childStatus = 'running';
+  sendEvent!();
+  await expect(childButton.getByText('运行中', {exact: true})).toBeVisible();
   await expect(childButton).toHaveAccessibleDescription('运行中');
   await expect(child).toHaveAttribute('data-parent-session-id', 'native-sidebar-parent');
   const bounds = (await child.boundingBox())!;
   const parentBounds = (await parent.boundingBox())!;
   expect(bounds.y).toBeGreaterThan(parentBounds.y);
   expect(bounds.x).toBeGreaterThan(parentBounds.x);
-  await expect.poll(() => !!sendEvent).toBeTruthy();
-  const nested = nav.locator('[data-native-child-id="native-child-running"]');
   await expect(nested).toHaveAttribute('data-parent-session-id', 'native-child:native-sidebar-parent:native-sql');
   await childButton.click();
   const details = page.getByRole('dialog', {name: 'SQL 统计'});

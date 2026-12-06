@@ -144,6 +144,7 @@ describe('project workspace navigation', () => {
     ['completed', '已完成'],
     ['failed', '失败'],
     ['interrupted', '已中断'],
+    ['unknown', '状态未知'],
   ] as const)('hides %s native children while keeping their running descendants and opened replies', async (status, statusLabel) => {
     const parent = {...oldSession, id: 'parent', task: '开发', status: 'running' as const};
     const descriptor = sessionAgent(parent);
@@ -153,8 +154,9 @@ describe('project workspace navigation', () => {
     const nested = {...child, id: 'nested-worker', parent_id: child.id, name: 'Rice'};
     const finished = {...child, id: 'finished-worker', name: 'Finished', status: 'completed' as const};
     const failed = {...child, id: 'failed-worker', name: 'Failed', status: 'failed' as const};
+    const idle = {...child, id: 'idle-worker', name: 'Bernoulli', status: 'idle' as const};
     vi.mocked(api.sessions.list).mockResolvedValue({sessions: [root, platformChild]});
-    vi.mocked(api.sessions.nativeChildren).mockResolvedValue({children: [child, nested, finished, failed]});
+    vi.mocked(api.sessions.nativeChildren).mockResolvedValue({children: [child, nested, finished, failed, idle]});
     vi.mocked(api.sessions.nativeChildReplies).mockResolvedValue({replies: ['已核对 SQL 统计。']});
     vi.mocked(api.userState.getAll).mockResolvedValue({state: {'project:p1': {
       terminalInstances: [root, platformChild].map(session => ({id: session.id, label: session.task, customLabel: session.task})),
@@ -169,6 +171,10 @@ describe('project workspace navigation', () => {
       const navigation = await screen.findByRole('navigation', {name: 'agent 列表'});
       const ada = await within(navigation).findByRole('button', {name: 'Ada', exact: true});
       expect(ada).toHaveAccessibleDescription('运行中');
+      expect(within(ada).getByText('运行中')).toBeVisible();
+      const bernoulli = within(navigation).getByRole('button', {name: 'Bernoulli', exact: true});
+      expect(bernoulli).toHaveAccessibleDescription('空闲');
+      expect(within(bernoulli).getByText('空闲')).toBeVisible();
       expect(within(navigation).queryByRole('button', {name: 'Finished', exact: true})).not.toBeInTheDocument();
       expect(within(navigation).queryByRole('button', {name: 'Failed', exact: true})).not.toBeInTheDocument();
       expect(ada.closest('.workspace-tab')).toHaveAttribute('data-parent-session-id', 'parent');
