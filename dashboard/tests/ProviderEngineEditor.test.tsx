@@ -3,7 +3,7 @@ import {render,screen,fireEvent,waitFor,within,act} from '@testing-library/react
 import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 import {AgentManagementPanel} from '../src/components/AgentManagementPanel';
 import {api,type AgentManagementState,type AgentProviderState,type AgentModelConfig,type CodexAccountDetails} from '../src/lib/api';
-vi.mock('../src/lib/api',async original=>{const actual=await original<typeof import('../src/lib/api')>();return {...actual,api:{...actual.api,agentManagement:{...actual.api.agentManagement,list:vi.fn(),get:vi.fn(),provider:vi.fn(),modelCatalog:vi.fn(),modelConfigs:vi.fn(),updateModelConfigs:vi.fn(),updateProvider:vi.fn(),updateProviderStream:vi.fn(),detectModels:vi.fn(),detectProvider:vi.fn()},codexEnvironments:{...actual.api.codexEnvironments,management:vi.fn(),usage:vi.fn(),details:vi.fn(),configFiles:vi.fn(async()=>({files:[]})),quota:vi.fn(async()=>({quota:null,reason:'not_applicable'}))}}};});
+vi.mock('../src/lib/api',async original=>{const actual=await original<typeof import('../src/lib/api')>();return {...actual,api:{...actual.api,agentManagement:{...actual.api.agentManagement,list:vi.fn(),get:vi.fn(),provider:vi.fn(),modelCatalog:vi.fn(),modelConfigs:vi.fn(),updateModelConfigs:vi.fn(),updateProvider:vi.fn(),updateProviderStream:vi.fn(),providerActionStream:vi.fn(),detectModels:vi.fn(),detectProvider:vi.fn()},codexEnvironments:{...actual.api.codexEnvironments,management:vi.fn(),usage:vi.fn(),details:vi.fn(),configFiles:vi.fn(async()=>({files:[]})),quota:vi.fn(async()=>({quota:null,reason:'not_applicable'}))}}};});
 let client:QueryClient,provider:AgentProviderState,state:AgentManagementState,configs:AgentModelConfig[];
 const createFixture=()=>({
  provider:{id:'fixture',name:'Fixture API',kind:'responses',enabled:true,managed:true,status:'ready',statusText:'Engine 运行中 · PID 123',authentication:{status:'authenticated',method:'加密 API Key'},models:['model-a','model-b'],defaultModel:'model-a',codexHome:'/fixture/codex',pid:123,launchCommand:'codex app-server --fixture',configFiles:[{path:'/fixture/config.toml',exists:true,format:'TOML',writable:true}],fields:[{key:'baseUrl',label:'OpenAI 兼容 API 地址',type:'text',value:'https://fixture.invalid/v1',required:true},{key:'envKey',label:'API Key',type:'password',value:'',configured:true,description:'密钥安全保存'},{key:'codexHome',label:'独立 CODEX_HOME',type:'text',value:'/fixture/codex'},{key:'command',label:'启动命令',type:'text',value:'codex'},{key:'launchArgs',label:'附加启动参数',type:'string-list',value:[]},{key:'models',label:'模型',type:'string-list',value:['model-a','model-b']},{key:'defaultModel',label:'默认模型',type:'text',value:'model-a'}]} as AgentProviderState,
@@ -148,6 +148,22 @@ it('loads saved model rows when Provider editing opens',async()=>{
  const dialog=await open();expect(await within(dialog).findByRole('checkbox',{name:'启用 model-a'})).toBeChecked();expect(within(dialog).getByRole('textbox',{name:'OpenAI 兼容 API 地址'})).toHaveValue('https://fixture.invalid/v1');
  expect(within(dialog).getByRole('button',{name:'保存并重启'})).toBeVisible();
  fireEvent.click(within(dialog).getByRole('button',{name:'运行信息'}));expect(screen.getByRole('dialog',{name:'Engine 运行信息'})).toHaveTextContent('codex app-server --fixture');
+});
+it.each(['warning', 'error'] as const)('can start a %s Provider when bound tab activity cannot be verified', async status => {
+ provider={...provider, status, statusText:'已启用，Engine 尚未运行', pid:null};
+ state={...state, providers:[provider]};
+ vi.mocked(api.codexEnvironments.usage).mockResolvedValue({tabs:[], busy:false, verified:false});
+ vi.mocked(api.agentManagement.providerActionStream).mockImplementationOnce(async () => {
+  provider={...provider, status:'ready', statusText:'Engine 运行中 · PID 456', pid:456};
+  return {provider};
+ });
+ const dialog=within(await open());
+ const start=await dialog.findByRole('button',{name:'启动 Engine'});
+ expect(start).toBeEnabled();
+ expect(dialog.getByRole('button',{name:'停用'})).toBeDisabled();
+ fireEvent.click(start);
+ expect(api.agentManagement.providerActionStream).toHaveBeenCalledWith('codex','fixture','start',expect.any(Function));
+ await waitFor(()=>expect(dialog.getByRole('button',{name:'重启 Engine'})).toBeDisabled());
 });
 it('saves connection edits only after a successful probe and updates the model list',async()=>{
  const dialog=await open();fireEvent.change(within(dialog).getByRole('textbox',{name:'OpenAI 兼容 API 地址'}),{target:{value:'https://new.invalid/v1'}});

@@ -7,6 +7,7 @@ import { spawn } from 'child_process';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WebSocketServer } from 'ws';
 import { config } from '../src/config.js';
+import { getDb } from '../src/db/index.js';
 import {
   ensureNativeCodexEngine,
   inspectNativeCodexEngine,
@@ -42,6 +43,7 @@ describe('AgentManager-managed Codex Engines', () => {
     root = mkdtempSync(join(tmpdir(), 'codex-native-engine-'));
     enginePids = [];
     config.takeoverCodexLaunchAgents = false;
+    vi.stubEnv('CODEX_HOME', join(root, 'native-home'));
   });
 
   afterEach(async () => {
@@ -249,7 +251,7 @@ if(process.env.FAKE_ORPHAN==='1'){setInterval(()=>{},1000);}else{
     await stopNativeCodexEngine();
   }, 15_000);
 
-  it('removes an orphan Provider Engine before starting its replacement', async () => {
+  it.each(['startup', 'manual'] as const)('recovers an independent Provider through %s', async method => {
     const database = createTestDatabase();
     cleanupDatabase = database.cleanup;
     const bin = join(root, 'bin');
@@ -269,6 +271,7 @@ if(process.env.FAKE_ORPHAN==='1'){setInterval(()=>{},1000);}else{
   const listen=args.indexOf('--listen');
   const socket=args[listen+1].replace(/^unix:\\/\\//,'');
   const server=createServer(),wss=new WebSocketServer({server});
+  ${fakeInitialize}
   const close=()=>{for(const client of wss.clients)client.terminate();server.close(()=>{try{unlinkSync(socket)}catch{}process.exit(0)});};
   process.once('SIGTERM',close);process.once('SIGINT',close);server.listen(socket);
 }
@@ -314,8 +317,6 @@ if(process.env.FAKE_ORPHAN==='1'){setInterval(()=>{},1000);}else{
     enginePids.push(orphan.pid!);
     await new Promise(resolve => setTimeout(resolve, 100));
 
-    await restoreManagedCodexProviders();
-
     const management = codexManagement({
       id: 'codex',
       label: 'Codex',
@@ -323,13 +324,57 @@ if(process.env.FAKE_ORPHAN==='1'){setInterval(()=>{},1000);}else{
       capabilities: capabilities(['history', 'runtime', 'input', 'stream']),
       presentation: { icon: 'codex', color: '#000' },
     });
+    if (method === 'startup') {
+      await restoreManagedCodexProviders();
+    } else {
+      const attemptedStart = management.providerAction('provider-a', 'start').then(state => {
+        const pid = state.providers.find(provider => provider.id === 'provider-a')?.pid;
+        if (pid) enginePids.push(pid);
+        return state;
+      });
+      await expect(attemptedStart).rejects.toThrow('进程仍在运行');
+      expect(() => process.kill(orphan.pid!, 0)).not.toThrow();
+      await terminateDetachedProcess(orphan.pid!, 'test Engine');
+      getDb().prepare(`INSERT INTO sessions(id, task, mode, status, cli_type, agent_environment_id, native_session_id)
+        VALUES ('bound-provider-tab', 'fixture', 'session', 'running', 'codex', 'provider:provider-a', 'fixture-thread')`).run();
+      await expect(management.providerAction('provider-a', 'restart')).rejects.toThrow('无法确认占用标签页');
+      await Promise.all([management.providerAction('provider-a', 'start'), management.providerAction('provider-a', 'start')]);
+    }
     const providerState = await management.inspectProvider?.('provider-a');
+    if (providerState?.pid) enginePids.push(providerState.pid);
     expect(providerState).toMatchObject({
       status: 'ready',
     });
     await vi.waitFor(() => expect(() => process.kill(orphan.pid!, 0)).toThrow());
-    if (providerState?.pid) enginePids.push(providerState.pid);
+    await management.providerAction('provider-a', 'start');
+    expect((await management.inspectProvider?.('provider-a'))?.pid).toBe(providerState?.pid);
+    if (method === 'startup') {
+      const catalogPath = join(providerHome, 'model-catalog.json');
+      const catalog = JSON.parse(readFileSync(catalogPath, 'utf8'));
+      delete catalog.models[0].support_verbosity;
+      writeFileSync(catalogPath, JSON.stringify(catalog));
+      await restoreManagedCodexProviders();
+      expect(JSON.parse(readFileSync(catalogPath, 'utf8')).models[0].support_verbosity).toBe(true);
+      expect((await management.inspectProvider?.('provider-a'))?.pid).toBe(providerState?.pid);
+    }
   }, 15_000);
+
+  it('reports which Provider failed during startup while retaining its configuration', async () => {
+    const database = createTestDatabase();
+    cleanupDatabase = database.cleanup;
+    vi.stubEnv('PATH', root);
+    updateAgentManagement('codex', current => ({
+      ...current,
+      providers: [{id:'ds', name:'DS fixture', kind:'responses', enabled:true, fields:{
+        baseUrl:'https://fixture.invalid/v1', models:['model-a'],
+        codexHome:join(root, 'ds-home'), command:join(root, 'missing-codex'),
+      }}],
+    }));
+    const report = vi.fn();
+    await restoreManagedCodexProviders(report);
+    expect(report).toHaveBeenCalledExactlyOnceWith('ds', expect.stringContaining('Engine 命令不可执行'));
+    expect(configuredCodexEngines()).toContainEqual(expect.objectContaining({provider:'ds', models:['model-a']}));
+  });
 
   it('starts, restarts and recovers a detached native Engine while respecting an explicit stop', async () => {
     const bin = join(root, 'bin');

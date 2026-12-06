@@ -125,6 +125,8 @@ JSON
 
 查看原生 Codex Engine 状态时，调用 `GET /api/agent-management/:agentId/providers/:providerId`，将路径变量分别填为 `codex` 和 `native`。接口需要 Agent API 和设置的读取权限，只有原生协议初始化成功才会报告就绪。短暂断连由平台后台恢复。具备设置写权限的用户可以显式停止 Engine，暂停当前后端进程的恢复，之后用启动或重启恢复监测。
 
+独立 Codex Provider 的 Engine 离线时，把环境 ID `provider:<id>` 中的 `<id>` 填入 `providerId`。先用同一 GET 接口核对 Socket 握手状态。经用户授权并具备 Agent API 和设置写权限后，调用 `POST /api/agent-management/:agentId/providers/:providerId/action`，请求体为 `{"action":"start"}`。启动保留原 Provider 的配置和会话绑定，已有可连接的 Engine 会继续运行。仍有进程但握手失败时返回 409，先查对应 Provider 的运行信息。停止或重启需要确认绑定标签页的任务均已结束。需要读取进度时，使用同路径下的 `action-stream` 端点和文件传输工具。
+
 查询某个 Codex 账号近期的项目消耗时，把同一个请求对象用于 `platform_api.call` 或 `call-api`。日期按响应的 `usage.timezone` 解释，包含开始与结束日。使用 `usage.next_offset` 翻页并保留其余查询参数。每页的 `quota_hours` 都覆盖同一日期范围，汇总时只计一次。项目和模型的 `actual_quota` 是按请求预估费用分摊的百分点。
 
 明细读取后台生成的内存报表。普通 HTTP 请求可通过 `Accept-Encoding: gzip` 协商压缩。MCP 查询大范围历史时继续按日期分页。首次生成时 `usage.report_pending` 为 `true`，空行表示报表尚未就绪。读取就绪报表时可用 `usage.report_generated_at` 核对各页属于同一代。API 钱包分组通过 `GET /api/codex/balance-groups/:group/insights` 读取，`path_params.group` 使用 Engine 列表的 `balance_group`，可传 `granularity=hour`。

@@ -17,7 +17,7 @@ import type {
   AgentModelConfigUpdate,
   AgentOperationReporter,
 } from '../types.js';
-import { findExecutable, firstVersion, runCli } from '../management-cli.js';
+import { findExecutable, firstVersion, redactOutput, runCli } from '../management-cli.js';
 import { expandHome } from '../management-common.js';
 import { managedLaunchCommand, openAgentSecret, readAgentManagement, sealAgentSecret, updateAgentManagement, writeAgentManagement, type StoredProvider } from '../management-store.js';
 import {detectedModelMetadata,providerRateFields,providerModelMetadata,saveModelRates} from '../provider-pricing.js';
@@ -30,17 +30,19 @@ import {
   ensureNativeCodexEngine,
   inspectNativeCodexEngine,
   nativeEngineLaunchDescription,
+  probeCodexEngineSocket,
   restartNativeCodexEngine,
   stopNativeCodexEngine,
 } from './native-engine.js';
 import { nativeEngineConfig, updateNativeEngineConfig } from './native-engine-config.js';
 import { displayEngineCommand, normalizeEngineArgs, normalizeEngineCommand } from './engine-command.js';
-import { durableProcessCommand, resolveUnixSocketPath, terminateDetachedProcess, waitForSocketReady } from './process-lifecycle.js';
+import { durableProcessCommand, processAlive, resolveUnixSocketPath, terminateDetachedProcess, waitForSocketReady } from './process-lifecycle.js';
 import { detectProviderProtocol } from './provider-probe.js';
 import { deriveAgentSecret } from '../management-store.js';
 
 const processes = new Map<string, { pid: number; startedAt: string }>();
 const startupErrors = new Map<string, string>();
+const providerStarts = new Map<string, Promise<void>>();
 let bundledModelTemplate: Promise<Record<string, unknown> | null> | undefined;
 const configPath = () => join(process.env.CODEX_HOME || join(homedir(), '.codex'), 'config.toml');
 const validId = (id: string) => /^[a-z][a-z0-9_.-]{0,63}$/.test(id);
@@ -237,14 +239,15 @@ async function externalProviders(): Promise<AgentProviderState[]> {
 
 function recoverRuntimeProviderState(providerId: string): { pid: number; socket: string } | null {
   const result = spawnSync('ps', ['-ax', '-o', 'pid=,command='], { encoding: 'utf8' });
-  const expectedSocket = managedCodexRuntimeSocket(providerId) || managedCodexSocket(providerId);
+  const configuredSocket = managedCodexSocket(providerId);
+  const runtimeSocket = managedCodexRuntimeSocket(providerId);
   const line = (result.stdout || '').split('\n').find(item => !item.includes('systemd-run ') && item.includes('codex app-server')
-    && item.includes(`--listen unix://${expectedSocket}`)
+    && (item.includes(`--listen unix://${configuredSocket}`) || (runtimeSocket && item.includes(`--listen unix://${runtimeSocket}`)))
     && (item.includes(`model_providers.${providerId}.`) || item.includes(`model_provider="${providerId}"`)));
   if (!line) return null;
   const pid = Number(line.trim().split(/\s+/, 1)[0]);
   if (!Number.isInteger(pid) || pid <= 0) return null;
-  const socket = discoverProviderSocket(pid) || expectedSocket;
+  const socket = discoverProviderSocket(pid) || (line.includes(`--listen unix://${configuredSocket}`) ? configuredSocket : runtimeSocket || configuredSocket);
   processes.set(providerId, { pid, startedAt: new Date().toISOString() });
   setManagedCodexRuntimeSocket(providerId, socket);
   return { pid, socket };
@@ -750,12 +753,44 @@ function validateProvider(input: AgentProviderInput, prior?: StoredProvider): St
   };
 }
 
-async function startProvider(provider: StoredProvider, report?: AgentOperationReporter): Promise<void> {
-  if (processes.has(provider.id) && existsSync(managedCodexSocket(provider.id))) return;
+function startProvider(provider: StoredProvider, report?: AgentOperationReporter, preserveRunning = false): Promise<void> {
+  const pending = providerStarts.get(provider.id);
+  if (pending) return pending;
+  const operation = launchProvider(provider, report, preserveRunning).catch(error => {
+    startupErrors.set(provider.id, redactOutput(error instanceof Error ? error.message : 'Provider Engine 启动失败'));
+    throw error;
+  }).finally(() => providerStarts.delete(provider.id));
+  providerStarts.set(provider.id, operation);
+  return operation;
+}
+
+async function launchProvider(provider: StoredProvider, report: AgentOperationReporter | undefined, preserveRunning: boolean): Promise<void> {
+  const socket = managedCodexSocket(provider.id);
+  const cached = processes.get(provider.id);
+  if (cached && !processAlive(cached.pid)) processes.delete(provider.id);
   const orphan = processes.get(provider.id) || (() => {
     recoverRuntimeProviderState(provider.id);
     return processes.get(provider.id);
   })();
+  const route = engineForStoredProvider(provider.id)?.socket || socket;
+  let unresponsive = false;
+  // Check both the registered route and the configured socket before touching a live Engine.
+  for (const candidate of new Set([route, socket])) {
+    const probe = await probeCodexEngineSocket(candidate);
+    if (probe === 'unreachable') continue;
+    if (probe === 'unresponsive') {
+      unresponsive = true;
+      continue;
+    }
+    setManagedCodexRuntimeSocket(provider.id, candidate);
+    const pid = socketPidSync(candidate);
+    if (pid && pid !== orphan?.pid) processes.set(provider.id, { pid, startedAt: new Date().toISOString() });
+    startupErrors.delete(provider.id);
+    return;
+  }
+  if (unresponsive || (preserveRunning && ((orphan && processAlive(orphan.pid)) || socketPidSync(route) || socketPidSync(socket)))) {
+    throw Object.assign(Error('Provider Engine 进程仍在运行，但连接不可用。请检查运行信息。'), { statusCode: 409 });
+  }
   if (orphan) await stopProvider(provider.id);
   startupErrors.delete(provider.id);
   report?.({ stage: 'command', message: '校验 Engine 启动命令', progress: 10 });
@@ -763,7 +798,6 @@ async function startProvider(provider: StoredProvider, report?: AgentOperationRe
   const executable = await findExecutable(launch.command);
   if (!executable) throw Object.assign(Error(`Engine 命令不可执行：${launch.command}`), { statusCode: 409 });
   report?.({ stage: 'prepare', message: '准备 CODEX_HOME、socket 与启动参数', progress: 25 });
-  const socket = managedCodexSocket(provider.id);
   const codexHome = expandHome(stringField(provider, 'codexHome', `~/.codex-agentmanager/${provider.id}`));
   mkdirSync(dirname(socket), { recursive: true, mode: 0o700 });
   mkdirSync(codexHome, { recursive: true, mode: 0o700 });
@@ -802,36 +836,39 @@ async function startProvider(provider: StoredProvider, report?: AgentOperationRe
     detached: true,
     stdio: 'ignore',
   });
+  await new Promise<void>((resolve, reject) => {
+    child.once('spawn', resolve);
+    child.once('error', reject);
+  });
   child.unref();
   if (!child.pid) throw Object.assign(Error('Codex Provider Engine 启动失败'), { statusCode: 502 });
-  processes.set(provider.id, { pid: child.pid, startedAt: new Date().toISOString() });
-  child.once('exit', () => processes.delete(provider.id));
+  const processInfo = { pid: child.pid, startedAt: new Date().toISOString() };
+  processes.set(provider.id, processInfo);
+  child.once('exit', () => {
+    if (processes.get(provider.id) !== processInfo || processInfo.pid !== child.pid) return;
+    processes.delete(provider.id);
+    clearManagedCodexRuntimeSocket(provider.id);
+  });
   report?.({ stage: 'socket', message: '等待 Engine socket 就绪', progress: 70 });
   const connectedSocket = await waitForSocketReady(socket)
     ? socket
     : discoverProviderSocketBySocket(socket) || discoverProviderSocket(child.pid);
-  if (!connectedSocket) {
-    processes.delete(provider.id);
+  if (!connectedSocket || await probeCodexEngineSocket(connectedSocket) !== 'ready') {
+    if (processes.get(provider.id) === processInfo) processes.delete(provider.id);
     try { process.kill(child.pid, 'SIGTERM'); } catch { /* already exited */ }
-    const log = providerStartupLog(codexHome);
+    const log = redactOutput(providerStartupLog(codexHome));
     const message = log
       ? `Codex Provider Engine 未创建可连接的 socket。启动日志：${log}`
       : 'Codex Provider Engine 未创建可连接的 socket';
-    startupErrors.set(provider.id, message);
     throw Object.assign(Error(message), { statusCode: 502 });
   }
   const actualPid = socketPidSync(connectedSocket) || recoverRuntimeProviderState(provider.id)?.pid;
-  if (actualPid) processes.set(provider.id, { pid: actualPid, startedAt: new Date().toISOString() });
+  if (child.exitCode !== null && (!actualPid || actualPid === child.pid))
+    throw Object.assign(Error('Codex Provider Engine 启动失败'), { statusCode: 502 });
+  if (actualPid) processInfo.pid = actualPid;
+  processes.set(provider.id, processInfo);
   setManagedCodexRuntimeSocket(provider.id, connectedSocket);
   report?.({ stage: 'confirm', message: '确认 Engine 进程与 socket 状态', progress: 95 });
-  child.once('exit', () => {
-    processes.delete(provider.id);
-    clearManagedCodexRuntimeSocket(provider.id);
-  });
-  if (child.exitCode != null) {
-    processes.delete(provider.id);
-    throw Object.assign(Error('Codex Provider Engine 启动失败'), { statusCode: 502 });
-  }
 }
 
 function discoverProviderSocket(pid: number): string {
@@ -1068,39 +1105,25 @@ async function stopProvider(providerId: string): Promise<void> {
   try { unlinkSync(managedCodexSocket(providerId)); } catch { /* socket already gone */ }
 }
 
-export async function restoreManagedCodexProviders(): Promise<void> {
+export async function restoreManagedCodexProviders(onFailure?: (providerId: string, message: string) => void): Promise<void> {
   // The native Provider's Engine is owned by ensureNativeCodexEngine(); starting
   // a second stored-Provider Engine for the same id used to create a duplicate
   // Provider row and a second socket under a different CODEX_HOME.
   for (const provider of readAgentManagement('codex').providers.filter(item => item.enabled && item.id !== 'native')) {
-    const catalogChanged = await ensureManagedProviderCatalog(provider).catch(() => false);
-    const engine = configuredCodexEngines().find(item => item.provider === provider.id);
-    if (engine && discoverProviderSocketBySocket(engine.socket)) {
-      const actual = discoverProviderSocketBySocket(engine.socket);
-      if (catalogChanged) {
-        const pid = socketPidSync(actual);
-        if (pid) {
-          try { process.kill(pid, 'SIGTERM'); } catch { /* already exited */ }
-          for (let attempt = 0; attempt < 20 && discoverProviderSocketBySocket(engine.socket); attempt++) {
-            await new Promise(resolve => setTimeout(resolve, 50));
-          }
-        }
-      } else {
-        setManagedCodexRuntimeSocket(provider.id, actual);
-        continue;
-      }
-    }
-    await startProvider(provider).catch(() => {});
+    await ensureManagedProviderCatalog(provider).catch(() => false);
+    await startProvider(provider).catch(() => {
+      onFailure?.(provider.id, startupErrors.get(provider.id) || 'Provider Engine 启动失败');
+    });
   }
 }
 
-export async function initializeManagedCodexEngines(): Promise<void> {
+export async function initializeManagedCodexEngines(onProviderFailure?: (providerId: string, message: string) => void): Promise<void> {
   const providerIds = readAgentManagement('codex').providers.map(provider => provider.id);
   const takeOverLaunchAgents = !config.isDev && config.takeoverCodexLaunchAgents;
   if (takeOverLaunchAgents) disableLegacyCodexLaunchAgents(providerIds);
   const results = await Promise.allSettled([
     ensureNativeCodexEngine(takeOverLaunchAgents),
-    restoreManagedCodexProviders(),
+    restoreManagedCodexProviders(onProviderFailure),
   ]);
   const failure = results.find((result): result is PromiseRejectedResult => result.status === 'rejected');
   if (failure) throw failure.reason;
@@ -1130,18 +1153,22 @@ export async function inspectManagedCodexProvider(providerId: string): Promise<A
     const actual = discoverProviderSocketBySocket(engine.socket);
     const pid = actual ? socketPidSync(actual) : null;
     if (actual && pid) {
-      processes.set(providerId, { pid, startedAt: new Date().toISOString() });
+      const current = processes.get(providerId);
+      if (current?.pid !== pid) processes.set(providerId, { pid, startedAt: new Date().toISOString() });
       setManagedCodexRuntimeSocket(providerId, actual);
     }
   }
-  const recovered = recoverRuntimeProviderState(providerId);
-  if (recovered) {
-    return {
-      ...managedProviderState(provider), socket: recovered.socket, pid: recovered.pid,
-      status: 'ready', statusText: `独立 Engine 运行中 · PID ${recovered.pid}`,
-    };
+  const state = managedProviderState(provider);
+  const socket = managedCodexRuntimeSocket(providerId) || engine?.socket;
+  if (!provider.enabled || !socket) return state;
+  const probe = await probeCodexEngineSocket(socket);
+  if (probe === 'ready') {
+    const pid = state.pid ?? socketPidSync(socket);
+    return {...state, socket, pid, status:'ready', statusText:pid ? `独立 Engine 运行中 · PID ${pid}` : '独立 Engine 可连接 · 进程身份未知'};
   }
-  return managedProviderState(provider);
+  if (state.status === 'error') return state;
+  return {...state, status:'warning', statusText:state.pid || probe === 'unresponsive'
+    ? 'Engine Socket 无法连接' : '已启用，Engine 尚未运行'};
 }
 
 /** Merge Provider views without repeating an id. The platform-managed native
@@ -1397,7 +1424,7 @@ export function codexManagement(descriptor: AgentDescriptor): AgentManagementPor
       if (action === 'start' || action === 'enable') {
         report?.({ stage: 'enable', message: '启用 Provider 启动配置', progress: 5 });
         updateAgentManagement('codex', current => ({ ...current, providers: current.providers.map(item => item.id === providerId ? { ...item, enabled: true } : item) }));
-        await startProvider({ ...provider, enabled: true }, report);
+        await startProvider({ ...provider, enabled: true }, report, true);
       } else if (action === 'stop' || action === 'disable') {
         report?.({ stage: 'stop', message: '停止 Provider Engine', progress: 25 });
         await stopProvider(providerId);

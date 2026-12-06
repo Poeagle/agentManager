@@ -131,7 +131,7 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'3.119.1',
+    version:'3.119.2',
     updatedAt:'2026-12-05',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted AgentManager projects, project tasks, sessions, scheduled tasks, and configured prompt enhancement. This response is the single source of truth used by the dashboard guide and its copyable prompt.',
@@ -1039,8 +1039,13 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
     });
     try{
       const {initializeManagedCodexEngines}=await import('../services/agents/codex/management.js');
-      await initializeManagedCodexEngines();
-      app.log.info('Codex Engine 启动检查通过，原生 Engine 自动恢复已启用');
+      let providerFailures = 0;
+      await initializeManagedCodexEngines((providerId, message) => {
+        providerFailures++;
+        app.log.warn({providerId, detail: message}, '独立 Codex Provider Engine 启动失败');
+      });
+      if (providerFailures) app.log.warn({providerFailures}, '部分 Codex Provider Engine 未就绪，原生 Engine 自动恢复已启用');
+      else app.log.info('Codex Engine 启动检查通过，原生 Engine 自动恢复已启用');
     }catch(error){
       app.log.error({err:error},'Codex Engine 初始化失败');
     }

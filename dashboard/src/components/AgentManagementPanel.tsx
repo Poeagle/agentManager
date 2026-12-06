@@ -838,11 +838,12 @@ function ProviderEditor({
       void queryClient.invalidateQueries({
         queryKey: ["conversation-controls"],
       });
+      void usage.refetch();
       setEngineOperation((current) => ({
         ...current,
         busy: false,
         success: true,
-        message: operation==='restart'?"Engine 已重启":"Engine 操作完成",
+        message: operation==='restart'?"Engine 已重启":operation==='start'?"Engine 已就绪":"Engine 操作完成",
         progress: 100,
       }));
     } catch (failure) {
@@ -903,6 +904,8 @@ function ProviderEditor({
     setError('');
   };
   const busy = engineOperation.busy || update.isPending || detect.isPending || remove.isPending || rename.isPending;
+  const providerNeedsStart = liveProvider.status !== 'ready';
+  const engineChangeBlock = !usage.verified ? '无法确认标签页执行状态' : usage.busy ? '该 Provider 仍有任务正在执行' : '';
   const operationOpen=!!operationTitle;
   useEffect(() => { onBusyChange(busy||operationOpen); }, [busy,operationOpen,onBusyChange]);
   const displayedProtocol=probeResult?.protocol;
@@ -973,15 +976,15 @@ function ProviderEditor({
             <button
               type="button"
               className="agent-management-button"
-              title="停止并重新启动当前 Provider Engine；不影响其他 Provider。"
-              disabled={busy || readOnly || usage.busy || !usage.verified}
-              onClick={() => void changeEngineState("restart")}
+              title={providerNeedsStart ? '启动当前 Provider Engine，保留配置和会话。' : engineChangeBlock || '停止并重新启动当前 Provider Engine。'}
+              disabled={busy || readOnly || (!providerNeedsStart && !!engineChangeBlock)}
+              onClick={() => void changeEngineState(providerNeedsStart ? "start" : "restart")}
             >
               <RefreshCw
                 size={13}
                 className={engineOperation.busy ? "animate-spin" : ""}
               />
-              重启 Engine
+              {providerNeedsStart ? "启动 Engine" : "重启 Engine"}
             </button>
           ) : null}
           {liveProvider.managed && liveProvider.id !== "native" && (
@@ -991,10 +994,10 @@ function ProviderEditor({
                 className="agent-management-button"
                 title={
                   liveProvider.enabled
-                    ? "停止当前 Provider Engine，并标记为停用。"
+                    ? engineChangeBlock || "停止当前 Provider Engine，并标记为停用。"
                     : "启用 Provider，并启动它的独立 Engine。"
                 }
-                disabled={busy || readOnly || usage.busy || !usage.verified}
+                disabled={busy || readOnly || (liveProvider.enabled && !!engineChangeBlock)}
                 onClick={() =>
                   void changeEngineState(liveProvider.enabled ? "stop" : "start")
                 }

@@ -128,7 +128,7 @@ function processPidForSocket(socket: string): number | null {
 
 type EngineProbe = 'ready' | 'unreachable' | 'unresponsive';
 
-function probeSocket(socket: string): Promise<EngineProbe> {
+export function probeCodexEngineSocket(socket: string): Promise<EngineProbe> {
   return new Promise(resolve => {
     const ws = new WebSocket(`ws+unix://${socket}:/`, { maxPayload: 64 * 1024, handshakeTimeout: ENGINE_PROBE_TIMEOUT_MS });
     let settled = false;
@@ -160,7 +160,7 @@ function probeSocket(socket: string): Promise<EngineProbe> {
 async function waitForSocket(socket: string, canWait: () => boolean, timeoutMs = 6_000): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
   while (canWait() && Date.now() < deadline) {
-    if (await probeSocket(socket) === 'ready') return true;
+    if (await probeCodexEngineSocket(socket) === 'ready') return true;
     await new Promise(resolve => setTimeout(resolve, 100));
   }
   return false;
@@ -204,7 +204,7 @@ function stateFromProcess(pid: number | null, metadata: EngineMetadata | null): 
 
 export async function inspectNativeCodexEngine(): Promise<NativeCodexEngineState> {
   const socket = nativeCodexEngineSocket();
-  const probe = await probeSocket(socket);
+  const probe = await probeCodexEngineSocket(socket);
   if (probe === 'ready') return stateFromProcess(processPidForSocket(socket) || socketPid(socket), readMetadata());
   const pid = processPidForSocket(socket);
   if (!config.isDev && config.takeoverCodexLaunchAgents && launchAgentLoaded(legacyNativeLabel)) {
@@ -260,7 +260,7 @@ function unlinkEngineSocket(socket: string): void {
 async function terminateEngine(pid: number | null): Promise<void> {
   const socket = nativeCodexEngineSocket();
   if (pid) await terminateDetachedProcess(pid, '原生 Codex Engine');
-  else if (await probeSocket(socket) !== 'unreachable') {
+  else if (await probeCodexEngineSocket(socket) !== 'unreachable') {
     throw Object.assign(Error('无法确认原生 Codex Engine 进程归属'), { statusCode: 409 });
   }
   unlinkEngineSocket(socket);
@@ -340,7 +340,7 @@ async function ensureEngine(migrateLegacy: boolean, report?: AgentOperationRepor
     disableLegacyCodexLaunchAgents();
   }
   const socket = nativeCodexEngineSocket();
-  if (await probeSocket(socket) !== 'ready') return launchEngine(report);
+  if (await probeCodexEngineSocket(socket) !== 'ready') return launchEngine(report);
 
   report?.({ stage: 'adopt', message: '接管仍在运行的 Engine', progress: 60 });
   const adopted = await adoptRunningEngine(socket);
@@ -388,7 +388,7 @@ export function startNativeCodexEngineRecovery(
           nextCheckMs = intervalMs;
           return;
         }
-        const status = await probeSocket(nativeCodexEngineSocket());
+        const status = await probeCodexEngineSocket(nativeCodexEngineSocket());
         if (closed) return;
         if (status === 'ready') {
           missedChecks = 0;

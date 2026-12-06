@@ -192,12 +192,19 @@ describe('agent management routes', () => {
     const read = await app.inject({ url: '/api/agent-management/management_fixture/providers/provider-a', headers: member });
     expect(read.statusCode).toBe(200);
     expect(read.json().provider).toMatchObject({ id: 'provider-a', status: 'ready', pid: 42 });
+    const denied = await app.inject({
+      method: 'POST',
+      url: '/api/agent-management/management_fixture/providers/provider-a/action-stream',
+      headers: member,
+      payload: { action: 'start' },
+    });
+    expect(denied.statusCode).toBe(403);
 
     const stream = await app.inject({
       method: 'POST',
       url: '/api/agent-management/management_fixture/providers/provider-a/action-stream',
       headers: admin,
-      payload: { action: 'restart' },
+      payload: { action: 'start' },
     });
     expect(stream.statusCode).toBe(200);
     const events = stream.body.trim().split('\n').map(line => JSON.parse(line));

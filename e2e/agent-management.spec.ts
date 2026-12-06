@@ -1,5 +1,41 @@
 import { expect, test } from '@playwright/test';
 
+test('starts an enabled offline API Engine with bound tab usage unavailable', async ({page}) => {
+  const auth = await (await page.request.get('/api/auth/status')).json();
+  expect((await page.request.post(auth.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
+    data: {username:'e2e-admin', password:'test-password'},
+  })).ok()).toBeTruthy();
+  const state = stateFor('codex');
+  const ready = state.providers[0];
+  let provider = {...ready, status:'warning', statusText:'已启用，Engine 尚未运行', pid:null as number | null};
+  let action: string | undefined;
+  await page.route('**/api/codex/environments/*/usage', route =>
+    route.fulfill({json:{tabs:[], busy:false, verified:false}}));
+  await page.route('**/api/agent-management**', async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith('/action-stream')) {
+      action = route.request().postDataJSON().action;
+      provider = {...ready, pid:123};
+      return route.fulfill({contentType:'application/x-ndjson', body:JSON.stringify({type:'complete', provider})+'\n'});
+    }
+    if (path.endsWith('/providers/xindu')) return route.fulfill({json:{provider}});
+    if (path.endsWith('/model-configs') || path.endsWith('/model-catalog')) return route.fulfill({json:{models:[]}});
+    const current = {...state, providers:[provider]};
+    return route.fulfill({json:path.endsWith('/codex') ? {state:current} : {agents:[{agent:state.agent, state:current}]}});
+  });
+  await page.goto('/');
+  await page.getByTitle('My account').click();
+  await page.getByRole('button', {name:'Agent 配置'}).click();
+  await page.getByRole('button', {name:'编辑 xindu · Codex'}).click();
+  const dialog = page.getByRole('dialog', {name:'编辑 Provider · xindu'});
+  await page.setViewportSize({width:390, height:844});
+  await expect(dialog.getByRole('button', {name:'停用'})).toBeDisabled();
+  await dialog.getByRole('button', {name:'启动 Engine'}).click();
+  await expect(page.getByRole('dialog', {name:'Engine 操作进度'})).toContainText('Engine 已就绪');
+  expect(action).toBe('start');
+  await expect(dialog.getByRole('button', {name:'重启 Engine'})).toBeDisabled();
+});
+
 test('shows Agent-specific settings for Codex and Claude', async ({ page }) => {
   const status = await (await page.request.get('/api/auth/status')).json();
   expect((await page.request.post(status.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
