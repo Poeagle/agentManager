@@ -1,5 +1,5 @@
 import { createServer, type Server } from 'http';
-import { chmodSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'fs';
+import { chmodSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { delimiter, join } from 'path';
 import { createRequire } from 'module';
@@ -12,9 +12,10 @@ import {
   inspectNativeCodexEngine,
   nativeCodexEngineSocket,
   restartNativeCodexEngine,
+  startNativeCodexEngineRecovery,
   stopNativeCodexEngine,
 } from '../src/services/agents/codex/native-engine.js';
-import { resolveUnixSocketPath } from '../src/services/agents/codex/process-lifecycle.js';
+import { resolveUnixSocketPath, terminateDetachedProcess } from '../src/services/agents/codex/process-lifecycle.js';
 import { configuredCodexEngines } from '../src/services/agents/codex/engine-context.js';
 import { codexManagement, restoreManagedCodexProviders } from '../src/services/agents/codex/management.js';
 import { managedCodexSocket } from '../src/services/agents/codex/provider-config.js';
@@ -23,6 +24,10 @@ import { capabilities } from '../src/services/agents/types.js';
 import { createTestDatabase } from './helpers/database.js';
 
 const require = createRequire(import.meta.url);
+const fakeInitialize = `wss.on('connection', client => client.on('message', input => {
+  const request = JSON.parse(input.toString());
+  if (request.method === 'initialize') client.send(JSON.stringify({ id: request.id, result: { userAgent: 'fixture' } }));
+}));`;
 
 describe('AgentManager-managed Codex Engines', () => {
   let root = '';
@@ -30,6 +35,7 @@ describe('AgentManager-managed Codex Engines', () => {
   let sockets: WebSocketServer | null = null;
   let cleanupDatabase: (() => void) | null = null;
   let enginePids: number[] = [];
+  let stopRecovery: (() => Promise<void>) | undefined;
   const priorTakeover = config.takeoverCodexLaunchAgents;
 
   beforeEach(() => {
@@ -39,6 +45,8 @@ describe('AgentManager-managed Codex Engines', () => {
   });
 
   afterEach(async () => {
+    await stopRecovery?.();
+    stopRecovery = undefined;
     if (sockets) {
       for (const socket of sockets.clients) socket.terminate();
       await new Promise<void>(resolve => sockets!.close(() => resolve()));
@@ -46,11 +54,13 @@ describe('AgentManager-managed Codex Engines', () => {
     if (server) {
       await new Promise<void>(resolve => server!.close(() => resolve()));
     }
-    cleanupDatabase?.();
-    vi.unstubAllEnvs();
     for (const pid of enginePids) {
-      try { process.kill(pid, 'SIGKILL'); } catch { /* fixture already stopped */ }
+      await terminateDetachedProcess(pid, 'test Engine');
+      expect(() => process.kill(pid, 0)).toThrow();
     }
+    cleanupDatabase?.();
+    cleanupDatabase = null;
+    vi.unstubAllEnvs();
     config.takeoverCodexLaunchAgents = priorTakeover;
     rmSync(root, { recursive: true, force: true });
   });
@@ -60,6 +70,10 @@ describe('AgentManager-managed Codex Engines', () => {
     vi.stubEnv('AGENTMANAGER_CODEX_STREAM_SOCKET', socket);
     server = createServer();
     sockets = new WebSocketServer({ server });
+    sockets.on('connection', client => client.on('message', input => {
+      const request = JSON.parse(input.toString());
+      client.send(JSON.stringify({ id: request.id, result: { userAgent: 'fixture' } }));
+    }));
     await new Promise<void>(resolve => server!.listen(socket, resolve));
     writeFileSync(join(root, 'engine.json'), JSON.stringify({
       owner: 'agentmanager',
@@ -70,13 +84,33 @@ describe('AgentManager-managed Codex Engines', () => {
     }));
 
     expect(nativeCodexEngineSocket()).toBe(socket);
-    expect(inspectNativeCodexEngine()).toMatchObject({
+    expect(await inspectNativeCodexEngine()).toMatchObject({
       socket,
       pid: process.pid,
       startedAt: '2026-11-09T00:00:00.000Z',
       status: 'ready',
       managed: true,
     });
+  });
+
+  it('does not report an Engine ready when a stale socket and live metadata PID remain', async () => {
+    const socket = join(root, 'codex.sock');
+    vi.stubEnv('AGENTMANAGER_CODEX_STREAM_SOCKET', socket);
+    const listener = createServer();
+    await new Promise<void>(resolve => listener.listen(socket, resolve));
+    // Closing the listener unlinks its original path, so move the inode first.
+    renameSync(socket, socket + '.stale');
+    await new Promise<void>(resolve => listener.close(() => resolve()));
+    renameSync(socket + '.stale', socket);
+    writeFileSync(join(root, 'engine.json'), JSON.stringify({
+      owner: 'agentmanager',
+      pid: process.pid,
+      socket,
+      startedAt: '2026-11-09T00:00:00.000Z',
+      executable: '/test/codex',
+    }));
+
+    expect((await inspectNativeCodexEngine()).status).not.toBe('ready');
   });
 
   it('resolves Codex daemon socket symlinks before process inspection', () => {
@@ -186,6 +220,7 @@ if(process.env.FAKE_ORPHAN==='1'){setInterval(()=>{},1000);}else{
   const listen=args.indexOf('--listen');
   const socket=args[listen+1].replace(/^unix:\\/\\//,'');
   const server=createServer(),wss=new WebSocketServer({server});
+  ${fakeInitialize}
   const close=()=>{for(const client of wss.clients)client.terminate();server.close(()=>{try{unlinkSync(socket)}catch{}process.exit(0)});};
   process.once('SIGTERM',close);process.once('SIGINT',close);server.listen(socket);
 }
@@ -296,7 +331,7 @@ if(process.env.FAKE_ORPHAN==='1'){setInterval(()=>{},1000);}else{
     if (providerState?.pid) enginePids.push(providerState.pid);
   }, 15_000);
 
-  it('starts, adopts, restarts, and stops a detached native Engine', async () => {
+  it('starts, restarts and recovers a detached native Engine while respecting an explicit stop', async () => {
     const bin = join(root, 'bin');
     const socket = join(root, 'engine', 'codex.sock');
     mkdirSync(bin);
@@ -322,6 +357,7 @@ const listen=args.indexOf('--listen');
 const socket=args[listen+1].replace(/^unix:\\/\\//,'');
 const server=createServer();
 const wss=new WebSocketServer({server});
+${fakeInitialize}
 const close=()=>{for(const client of wss.clients)client.terminate();server.close(()=>{try{unlinkSync(socket)}catch{}process.exit(0)});};
 process.once('SIGTERM',close);
 process.once('SIGINT',close);
@@ -343,18 +379,44 @@ server.listen(socket);
       'feature.test=true',
     ]));
 
+    expect((await ensureNativeCodexEngine(false)).pid).toBe(first.pid);
+
     const second = await restartNativeCodexEngine();
     expect(second).toMatchObject({ status: 'ready', managed: true });
     expect(second.pid).not.toBe(first.pid);
     expect(() => process.kill(first.pid!, 0)).toThrow();
     enginePids.push(second.pid!);
 
+    const onError = vi.fn();
+    const onRecovered = vi.fn(({pid}: {pid: number | null}) => {
+      if (pid) enginePids.push(pid);
+    });
+    stopRecovery = startNativeCodexEngineRecovery({onError, onRecovered}, 100);
+    const offline = executable + '.offline';
+    renameSync(executable, offline);
+    process.kill(second.pid!, 'SIGKILL');
+    try {
+      await vi.waitFor(() => expect(onError).toHaveBeenCalledWith(
+        expect.objectContaining({message: expect.stringContaining('命令不可执行')}),
+      ));
+    } finally {
+      renameSync(offline, executable);
+    }
+    await vi.waitFor(() => expect(onRecovered).toHaveBeenCalledTimes(1), {timeout: 5_000});
+    const replacement = await inspectNativeCodexEngine();
+    expect(replacement).toMatchObject({socket, status: 'ready', managed: true});
+    expect(replacement.pid).not.toBe(second.pid);
+    expect(() => process.kill(second.pid!, 0)).toThrow();
+
     await stopNativeCodexEngine();
-    expect(inspectNativeCodexEngine()).toMatchObject({
+    await new Promise(resolve => setTimeout(resolve, 350));
+    expect(await inspectNativeCodexEngine()).toMatchObject({
       socket,
       pid: null,
+      status: 'unavailable',
       managed: false,
     });
-    expect(() => process.kill(second.pid!, 0)).toThrow();
+    expect(onRecovered).toHaveBeenCalledTimes(1);
+    expect(() => process.kill(replacement.pid!, 0)).toThrow();
   }, 15_000);
 });

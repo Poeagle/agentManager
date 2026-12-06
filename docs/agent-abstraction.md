@@ -150,7 +150,9 @@ Codex Engine 属于平台管理资源。默认 Engine 和各 Provider Engine 由
 启动，Socket、PID、日志和启动元数据保存在数据库专属目录；Web 服务重启只重新验证并附着，
 不会创建第二个所有者。生产启动会解除旧的 `com.ymchen.codex-engine*` launchd 作业，
 保存的 Provider 路由优先于环境变量中的外部路由。模型目录在 Engine 启动时读取，
-修改目录后由用户显式重启对应 Engine；共享原生 Engine 的重启入口必须说明会中断其会话。
+修改目录后由用户显式重启对应 Engine。共享原生 Engine 的重启会中断其会话。
+
+平台管理的原生 Codex Engine 启动时通过本机 Socket 完成 Codex 初始化握手。平台在后台探测并恢复失效的 Engine，恢复失败时逐步延长重试间隔。显式停止会暂停当前后端进程的自动恢复，手动启动或重启会恢复监测。自动恢复沿用原有 Socket、配置和会话历史。
 测试和隔离预览通过 `AGENTMANAGER_MANAGE_CODEX_ENGINES=false` 或
 `AGENTMANAGER_TAKEOVER_CODEX_LAUNCH_AGENTS=false` 避免接管真实进程。
 

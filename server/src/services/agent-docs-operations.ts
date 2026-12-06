@@ -160,7 +160,7 @@ const entries = [
     ['POST /api/agent-management/:agentId/action', '执行 Agent 运行时管理动作', 'Body: action'],
     ['POST /api/agent-management/:agentId/providers', '添加 Agent Provider', 'Body: id?, name?, kind?, enabled?, apiKey?, fields?'],
     ['PUT /api/agent-management/:agentId/providers/:providerId', '修改 Agent Provider', 'Body: name?, kind?, enabled?, apiKey?, fields?'],
-    ['GET /api/agent-management/:agentId/providers/:providerId', '读取指定 Agent Provider 配置'],
+    ['GET /api/agent-management/:agentId/providers/:providerId', '读取指定 Agent Provider 配置与 Engine 连接状态，原生 Codex 通过初始化握手确认就绪'],
     ['PUT /api/agent-management/:agentId/providers/:providerId/update-stream', '更新 Agent Provider 并读取进度流', 'Body: name?, kind?, enabled?, apiKey?, fields?', 'http'],
     ['DELETE /api/agent-management/:agentId/providers/:providerId', '移除 Agent Provider'],
     ['POST /api/agent-management/:agentId/providers/:providerId/action', '执行指定 Provider 管理动作', 'Body: action'],

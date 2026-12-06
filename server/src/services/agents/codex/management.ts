@@ -525,8 +525,8 @@ async function updateNativeConnection(input:AgentProviderInput):Promise<{restart
   return {restartRequired:connectionChanged};
 }
 
-function nativeProviders(): AgentProviderState[] {
-  const engine = inspectNativeCodexEngine();
+async function nativeProviders(): Promise<AgentProviderState[]> {
+  const engine = await inspectNativeCodexEngine();
   const codexHome = join(dirname(configPath()));
   const launchConfig = nativeEngineConfig();
   const launch = nativeEngineLaunchDescription();
@@ -1200,7 +1200,7 @@ export function codexManagement(descriptor: AgentDescriptor): AgentManagementPor
           { value: 'high', label: 'High' }, { value: 'xhigh', label: 'XHigh' },
         ] },
       ],
-      providers: uniqueProviderStates([...nativeProviders(), ...external, ...stored.providers.filter(provider => !configuredCodexEngines().some(engine => engine.provider === provider.id)).map(managedProviderState)]),
+      providers: uniqueProviderStates([...await nativeProviders(), ...external, ...stored.providers.filter(provider => !configuredCodexEngines().some(engine => engine.provider === provider.id)).map(managedProviderState)]),
       configFiles: [
         { path: configPath(), exists: existsSync(configPath()), format: 'TOML', description: 'Codex 原生配置', writable: true },
         { path: join(dirname(configPath()), 'model-catalog.json'), exists: existsSync(join(dirname(configPath()), 'model-catalog.json')), format: 'JSON', description: 'Codex 原生模型目录', writable: true },
@@ -1245,7 +1245,7 @@ export function codexManagement(descriptor: AgentDescriptor): AgentManagementPor
     },
     inspect,
     inspectProvider: async providerId => {
-      if (providerId === 'native') return nativeProviders()[0];
+      if (providerId === 'native') return (await nativeProviders())[0];
       let provider = readAgentManagement('codex').providers.find(item => item.id === providerId);
       if (!provider) {
         await externalProviders();

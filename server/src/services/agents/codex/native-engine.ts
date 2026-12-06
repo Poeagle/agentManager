@@ -1,4 +1,4 @@
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, unlinkSync, writeFileSync } from 'fs';
+import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, unlinkSync, writeFileSync } from 'fs';
 import { homedir } from 'os';
 import { dirname, join } from 'path';
 import { spawn, spawnSync } from 'child_process';
@@ -9,7 +9,7 @@ import type { AgentOperationReporter } from '../types.js';
 import { getDb } from '../../../db/index.js';
 import { openAgentSecret } from '../management-store.js';
 import { nativeEngineConfig } from './native-engine-config.js';
-import { durableProcessCommand, processAlive, resolveUnixSocketPath, terminateDetachedProcess } from './process-lifecycle.js';
+import { durableProcessCommand, resolveUnixSocketPath, terminateDetachedProcess } from './process-lifecycle.js';
 
 export interface NativeCodexEngineState {
   socket: string;
@@ -29,6 +29,17 @@ interface EngineMetadata {
 }
 
 const legacyNativeLabel = 'com.ymchen.codex-engine';
+const ENGINE_PROBE_TIMEOUT_MS = 2_000;
+const ENGINE_CHECK_INTERVAL_MS = 5_000;
+const ENGINE_MAX_RETRY_MS = 60_000;
+let engineOperation: Promise<unknown> = Promise.resolve();
+let recoveryPaused = false;
+
+function serializeEngineOperation<T>(operation: () => Promise<T>): Promise<T> {
+  const result = engineOperation.then(operation);
+  engineOperation = result.catch(() => {});
+  return result;
+}
 const shouldTakeOverLaunchAgents = () => !config.isDev && config.takeoverCodexLaunchAgents;
 
 export function nativeCodexEngineSocket(): string {
@@ -103,40 +114,53 @@ function socketPid(socket: string): number | null {
 }
 
 function processPidForSocket(socket: string): number | null {
-  const result = spawnSync('ps', ['-ax', '-o', 'pid=,command='], { encoding: 'utf8' });
-  const expectedListen = `--listen unix://${socket}`;
-  const line = (result.stdout || '').split('\n').find(item =>
-    !item.includes('systemd-run ') && item.includes(' app-server ')
-    && item.includes(expectedListen));
-  const pid = Number(line?.trim().split(/\s+/, 1)[0]);
-  return Number.isInteger(pid) && pid > 0 ? pid : null;
+  const result = spawnSync('ps', ['-ax', '-o', 'uid=,pid=,command='], { encoding: 'utf8' });
+  const listenArg = ` --listen unix://${socket}`;
+  for (const line of (result.stdout || '').split('\n')) {
+    const match = line.match(/^\s*(\d+)\s+(\d+)\s+(.+)$/);
+    if (!match) continue;
+    const [, uid, pid, command] = match;
+    if (Number(uid) !== process.getuid?.() || command.includes('systemd-run ') || !command.includes(' app-server ')) continue;
+    if (command.endsWith(listenArg) || command.includes(listenArg + ' ')) return Number(pid);
+  }
+  return null;
 }
 
-function currentEnginePid(): number | null {
-  const socket = nativeCodexEngineSocket();
-  return socketPid(socket)
-    || processPidForSocket(socket)
-    || (() => {
-      const pid = readMetadata()?.pid;
-      return pid && processAlive(pid) ? pid : null;
-    })();
-}
+type EngineProbe = 'ready' | 'unreachable' | 'unresponsive';
 
-function socketReady(socket: string): Promise<boolean> {
+function probeSocket(socket: string): Promise<EngineProbe> {
   return new Promise(resolve => {
-    const ws = new WebSocket(`ws+unix://${socket}:/`, { handshakeTimeout: 1000 });
-    ws.once('open', () => {
-      ws.close();
-      resolve(true);
+    const ws = new WebSocket(`ws+unix://${socket}:/`, { maxPayload: 64 * 1024, handshakeTimeout: ENGINE_PROBE_TIMEOUT_MS });
+    let settled = false;
+    const finish = (state: EngineProbe) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(state);
+      ws.terminate();
+    };
+    const timer = setTimeout(() => finish('unresponsive'), ENGINE_PROBE_TIMEOUT_MS);
+    ws.once('open', () => ws.send(JSON.stringify({
+      id: 1,
+      method: 'initialize',
+      params: { clientInfo: { name: 'octoally-engine-health', version: '1.0.0' } },
+    })));
+    ws.on('message', raw => {
+      try {
+        const reply = JSON.parse(raw.toString());
+        if (reply.id === 1) finish(reply.result && !reply.error ? 'ready' : 'unresponsive');
+      } catch { finish('unresponsive'); }
     });
-    ws.once('error', () => resolve(false));
+    ws.on('error', (error: NodeJS.ErrnoException) =>
+      finish(error.code === 'ENOENT' || error.code === 'ECONNREFUSED' ? 'unreachable' : 'unresponsive'));
+    ws.once('close', () => finish('unresponsive'));
   });
 }
 
-async function waitForSocket(socket: string, timeoutMs = 6_000): Promise<boolean> {
+async function waitForSocket(socket: string, canWait: () => boolean, timeoutMs = 6_000): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (await socketReady(socket)) return true;
+  while (canWait() && Date.now() < deadline) {
+    if (await probeSocket(socket) === 'ready') return true;
     await new Promise(resolve => setTimeout(resolve, 100));
   }
   return false;
@@ -164,29 +188,25 @@ export function disableLegacyCodexLaunchAgents(providerIds: string[] = []): void
   for (const label of labels) disableLegacyLaunchAgent(label);
 }
 
-function stateFromProcess(pid: number, metadata: EngineMetadata | null): NativeCodexEngineState {
-  const startedAt = metadata?.pid === pid ? metadata.startedAt : null;
+function stateFromProcess(pid: number | null, metadata: EngineMetadata | null): NativeCodexEngineState {
+  const managed = pid !== null && metadata?.pid === pid && metadata.socket === nativeCodexEngineSocket();
+  const startedAt = managed ? metadata.startedAt : null;
   return {
     socket: nativeCodexEngineSocket(),
     pid,
     startedAt,
     status: 'ready',
-    statusText: metadata?.pid === pid
-      ? `Engine 运行中 · PID ${pid} · 由 AgentManager 管理`
-      : `Engine 运行中 · PID ${pid} · 等待 AgentManager 接管`,
-    managed: metadata?.pid === pid,
+    statusText: pid === null ? 'Engine 可连接 · 进程身份未知'
+      : `Engine 运行中 · PID ${pid} · ${managed ? '由 AgentManager 管理' : '等待 AgentManager 接管'}`,
+    managed,
   };
 }
 
-export function inspectNativeCodexEngine(): NativeCodexEngineState {
+export async function inspectNativeCodexEngine(): Promise<NativeCodexEngineState> {
   const socket = nativeCodexEngineSocket();
-  const socketOwner = socketPid(socket);
-  const pid = socketOwner || processPidForSocket(socket);
-  const metadata = readMetadata();
-  if (socketOwner && processAlive(socketOwner)) return stateFromProcess(socketOwner, metadata);
-  if (metadata?.socket === socket && processAlive(metadata.pid) && resolveUnixSocketPath(socket)) {
-    return stateFromProcess(metadata.pid, metadata);
-  }
+  const probe = await probeSocket(socket);
+  if (probe === 'ready') return stateFromProcess(processPidForSocket(socket) || socketPid(socket), readMetadata());
+  const pid = processPidForSocket(socket);
   if (!config.isDev && config.takeoverCodexLaunchAgents && launchAgentLoaded(legacyNativeLabel)) {
     return {
       socket,
@@ -197,22 +217,20 @@ export function inspectNativeCodexEngine(): NativeCodexEngineState {
       managed: false,
     };
   }
+  const unavailable = !pid && probe === 'unreachable';
   return {
     socket,
     pid,
     startedAt: null,
-    status: pid ? 'warning' : 'unavailable',
-    statusText: pid ? `Engine 进程 PID ${pid} 存在但 Socket 未就绪` : 'Engine 尚未启动',
+    status: unavailable ? 'unavailable' : 'warning',
+    statusText: unavailable ? 'Engine 尚未启动' : 'Engine 未通过 Codex 连接检查',
     managed: false,
   };
 }
 
-async function adoptRunningEngine(): Promise<NativeCodexEngineState> {
-  const socket = nativeCodexEngineSocket();
-  const pid = socketPid(socket);
-  if (!pid || !processAlive(pid) || !(await socketReady(socket))) {
-    return inspectNativeCodexEngine();
-  }
+async function adoptRunningEngine(socket: string): Promise<NativeCodexEngineState> {
+  const pid = processPidForSocket(socket);
+  if (!pid) return stateFromProcess(socketPid(socket), null);
   const previous = readMetadata();
   if (previous?.pid !== pid || previous.socket !== socket) {
     const command = nativeEngineConfig().command;
@@ -229,9 +247,23 @@ async function adoptRunningEngine(): Promise<NativeCodexEngineState> {
   return stateFromProcess(pid, readMetadata());
 }
 
+function unlinkEngineSocket(socket: string): void {
+  try {
+    const entry = lstatSync(socket);
+    if (!entry.isSocket() && !entry.isSymbolicLink()) throw Error('Codex Engine 路径不是 Socket');
+    unlinkSync(socket);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  }
+}
+
 async function terminateEngine(pid: number | null): Promise<void> {
+  const socket = nativeCodexEngineSocket();
   if (pid) await terminateDetachedProcess(pid, '原生 Codex Engine');
-  try { unlinkSync(nativeCodexEngineSocket()); } catch { /* socket already absent */ }
+  else if (await probeSocket(socket) !== 'unreachable') {
+    throw Object.assign(Error('无法确认原生 Codex Engine 进程归属'), { statusCode: 409 });
+  }
+  unlinkEngineSocket(socket);
   writeMetadata(null);
 }
 
@@ -241,14 +273,11 @@ async function launchEngine(report?: AgentOperationReporter): Promise<NativeCode
   const executable = await findExecutable(launch.command);
   if (!executable) throw Object.assign(Error(`Codex Engine 命令不可执行：${launch.command}`), { statusCode: 409 });
   const socket = nativeCodexEngineSocket();
-  const stalePid = currentEnginePid();
-  if (stalePid) {
-    report?.({ stage: 'cleanup', message: `清理未就绪的 Engine 进程 PID ${stalePid}`, progress: 25 });
-    await terminateEngine(stalePid);
-  }
+  const stalePid = processPidForSocket(socket);
+  if (stalePid) report?.({ stage: 'cleanup', message: `清理未就绪的 Engine 进程 PID ${stalePid}`, progress: 25 });
+  await terminateEngine(stalePid);
   report?.({ stage: 'prepare', message: '准备 socket、CODEX_HOME 与启动参数', progress: 30 });
   mkdirSync(engineDirectory(), { recursive: true, mode: 0o700 });
-  try { unlinkSync(socket); } catch { /* stale socket absent */ }
   const log = openSync(logPath(), 'a', 0o600);
   const args = [
     'app-server',
@@ -263,26 +292,31 @@ async function launchEngine(report?: AgentOperationReporter): Promise<NativeCode
   report?.({ stage: 'spawn', message: '启动 Codex app-server', progress: 50 });
   const launchCommand = durableProcessCommand(executable, args);
   const apiKey=nativeProviderApiKey();
-  const child = spawn(launchCommand.command, launchCommand.args, {
-    cwd: homedir(),
-    env: {
-      ...process.env,
-      CODEX_HOME: process.env.CODEX_HOME?.trim() || join(homedir(), '.codex'),
-      ...nativeEngineApiKeyEnv(apiKey),
-    },
-    detached: true,
-    stdio: ['ignore', log, log],
-  });
-  closeSync(log);
+  const child = (() => {
+    try {
+      return spawn(launchCommand.command, launchCommand.args, {
+        cwd: homedir(),
+        env: {
+          ...process.env,
+          CODEX_HOME: process.env.CODEX_HOME?.trim() || join(homedir(), '.codex'),
+          ...nativeEngineApiKeyEnv(apiKey),
+        },
+        detached: true,
+        stdio: ['ignore', log, log],
+      });
+    } finally { closeSync(log); }
+  })();
+  let launchFailed = false;
+  child.once('error', () => { launchFailed = true; });
   child.unref();
   if (!child.pid) throw Object.assign(Error('Codex Engine 启动失败'), { statusCode: 502 });
   report?.({ stage: 'socket', message: '等待 Engine socket 就绪', progress: 75 });
-  const ready = await waitForSocket(socket);
+  const ready = await waitForSocket(socket, () => !launchFailed && child.exitCode === null && child.signalCode === null);
   if (!ready) {
-    await terminateEngine(child.pid);
+    await terminateEngine(processPidForSocket(socket) || child.pid);
     throw Object.assign(Error(`Codex Engine 未创建可连接的 socket。启动日志：${logPath()}`), { statusCode: 502 });
   }
-  const pid = socketPid(socket) || processPidForSocket(socket) || child.pid;
+  const pid = processPidForSocket(socket) || socketPid(socket) || child.pid;
   report?.({ stage: 'confirm', message: '记录 PID 并确认 Engine 状态', progress: 95 });
   writeMetadata({
     owner: 'agentmanager',
@@ -298,31 +332,88 @@ async function launchEngine(report?: AgentOperationReporter): Promise<NativeCode
   return stateFromProcess(pid, readMetadata());
 }
 
-export async function ensureNativeCodexEngine(
-  migrateLegacy = shouldTakeOverLaunchAgents(),
-  report?: AgentOperationReporter,
-): Promise<NativeCodexEngineState> {
+async function ensureEngine(migrateLegacy: boolean, report?: AgentOperationReporter): Promise<NativeCodexEngineState> {
   report?.({ stage: 'inspect', message: '检查现有 Engine 进程与 socket', progress: 5 });
   if (migrateLegacy) {
     report?.({ stage: 'migrate', message: '解除旧的 Codex LaunchAgent', progress: 10 });
     disableLegacyCodexLaunchAgents();
   }
-  const current = inspectNativeCodexEngine();
-  if (current.status === 'ready') {
-    report?.({ stage: 'adopt', message: '接管仍在运行的 Engine', progress: 60 });
-    const adopted = await adoptRunningEngine();
-    report?.({ stage: 'complete', message: 'Engine 已就绪', progress: 100 });
-    return adopted;
-  }
-  return launchEngine(report);
+  const socket = nativeCodexEngineSocket();
+  if (await probeSocket(socket) !== 'ready') return launchEngine(report);
+
+  report?.({ stage: 'adopt', message: '接管仍在运行的 Engine', progress: 60 });
+  const adopted = await adoptRunningEngine(socket);
+  report?.({ stage: 'complete', message: 'Engine 已就绪', progress: 100 });
+  return adopted;
 }
 
-export async function restartNativeCodexEngine(report?: AgentOperationReporter): Promise<NativeCodexEngineState> {
-  report?.({ stage: 'inspect', message: '检查当前 Engine 进程', progress: 5 });
-  if (shouldTakeOverLaunchAgents()) disableLegacyCodexLaunchAgents();
-  report?.({ stage: 'stop', message: '停止当前 Engine', progress: 20 });
-  await terminateEngine(currentEnginePid());
-  return launchEngine(progress => report?.({ ...progress, progress: 25 + progress.progress * 0.75 }));
+export function ensureNativeCodexEngine(
+  migrateLegacy = shouldTakeOverLaunchAgents(),
+  report?: AgentOperationReporter,
+): Promise<NativeCodexEngineState> {
+  return serializeEngineOperation(() => {
+    recoveryPaused = false;
+    return ensureEngine(migrateLegacy, report);
+  });
+}
+
+export function restartNativeCodexEngine(report?: AgentOperationReporter): Promise<NativeCodexEngineState> {
+  return serializeEngineOperation(async () => {
+    recoveryPaused = false;
+    report?.({ stage: 'inspect', message: '检查当前 Engine 进程', progress: 5 });
+    if (shouldTakeOverLaunchAgents()) disableLegacyCodexLaunchAgents();
+    report?.({ stage: 'stop', message: '停止当前 Engine', progress: 20 });
+    await terminateEngine(processPidForSocket(nativeCodexEngineSocket()));
+    return launchEngine(progress => report?.({ ...progress, progress: 25 + progress.progress * 0.75 }));
+  });
+}
+
+export function startNativeCodexEngineRecovery(
+  callbacks: { onError: (error: unknown) => void; onRecovered: (state: NativeCodexEngineState) => void },
+  intervalMs = ENGINE_CHECK_INTERVAL_MS,
+): () => Promise<void> {
+  let closed = false;
+  let timer: ReturnType<typeof setTimeout>;
+  let pending: Promise<void> | undefined;
+  let missedChecks = 0;
+  let nextCheckMs = intervalMs;
+
+  function schedule() {
+    if (closed) return;
+    timer = setTimeout(() => {
+      pending = serializeEngineOperation(async () => {
+        if (closed || recoveryPaused) {
+          missedChecks = 0;
+          nextCheckMs = intervalMs;
+          return;
+        }
+        const status = await probeSocket(nativeCodexEngineSocket());
+        if (closed) return;
+        if (status === 'ready') {
+          missedChecks = 0;
+          nextCheckMs = intervalMs;
+          return;
+        }
+        // Give a reachable Engine one more check before interrupting existing sessions.
+        if (status === 'unresponsive' && ++missedChecks < 2) return;
+        const state = await ensureEngine(false);
+        missedChecks = 0;
+        nextCheckMs = intervalMs;
+        callbacks.onRecovered(state);
+      }).catch(error => {
+        nextCheckMs = Math.min(nextCheckMs * 2, ENGINE_MAX_RETRY_MS);
+        callbacks.onError(error);
+      }).finally(schedule);
+    }, nextCheckMs);
+    timer.unref();
+  }
+
+  schedule();
+  return async () => {
+    closed = true;
+    clearTimeout(timer);
+    await pending;
+  };
 }
 
 export function nativeEngineLaunchDescription(): { command: string; args: string[] } {
@@ -340,11 +431,14 @@ export function nativeEngineLaunchDescription(): { command: string; args: string
   return { command: launch.command, args };
 }
 
-export async function stopNativeCodexEngine(report?: AgentOperationReporter): Promise<NativeCodexEngineState> {
-  report?.({ stage: 'inspect', message: '检查当前 Engine 进程', progress: 10 });
-  if (shouldTakeOverLaunchAgents()) disableLegacyCodexLaunchAgents();
-  report?.({ stage: 'stop', message: '停止 Codex app-server', progress: 35 });
-  await terminateEngine(currentEnginePid());
-  report?.({ stage: 'cleanup', message: '清理 socket 与进程元数据', progress: 85 });
-  return inspectNativeCodexEngine();
+export function stopNativeCodexEngine(report?: AgentOperationReporter): Promise<NativeCodexEngineState> {
+  return serializeEngineOperation(async () => {
+    recoveryPaused = true;
+    report?.({ stage: 'inspect', message: '检查当前 Engine 进程', progress: 10 });
+    if (shouldTakeOverLaunchAgents()) disableLegacyLaunchAgent(legacyNativeLabel);
+    report?.({ stage: 'stop', message: '停止 Codex app-server', progress: 35 });
+    await terminateEngine(processPidForSocket(nativeCodexEngineSocket()));
+    report?.({ stage: 'cleanup', message: '清理 socket 与进程元数据', progress: 85 });
+    return inspectNativeCodexEngine();
+  });
 }

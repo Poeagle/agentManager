@@ -81,7 +81,10 @@ Register teardown at startup. Keep the process handle, PID, or service unit
 name and the test-only socket or port. On success, failure, timeout, or runner
 termination, stop the owned processes and wait for them to exit before deleting
 their temporary directories. Verify that the PID or unit is gone and that the
-listener has been released. Apply the same check to detached processes. The E2E
+listener has been released. Apply the same check to detached processes, process
+groups and transient service units, including those created for manual
+verification. Check explicitly owned test databases, accounts, sessions and
+external fixtures after the processes exit. Record cleanup gaps before delivery. The E2E
 launcher gives the Codex terminal bridge the API process lifetime while exercising
 its real protocol forwarding through the fake upstream. Playwright requests a
 graceful shutdown on Unix so the API can close its helpers and checkpoint SQLite.

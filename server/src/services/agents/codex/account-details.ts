@@ -47,7 +47,7 @@ try:pid=int((home/'.agentmanager-codex'/${JSON.stringify(tag)}/'pid').read_text(
 except (OSError,ValueError):pass
 print(json.dumps({'executable':command,'version':result.stdout.strip()[:200],'home':str(directory),'config':{'path':str(path),'exists':path.is_file(),'notice':notice},'settings':settings,'pid':pid}))`;
   const metadata=JSON.parse(native?await localCommandInput(metadataScript,''):await accountCommand(environmentConnection(environment),metadataScript,15000));
-  if(native)metadata.pid=inspectNativeCodexEngine().pid;
+  if(native)metadata.pid=(await inspectNativeCodexEngine()).pid;
   const text=(value:unknown)=>typeof value==='string'?value.slice(0,500):null;
   const live=runtime?.config,provider=live?.model_providers?.[live?.model_provider];
   const safeUrl=(value:unknown)=>{if(typeof value!=='string')return null;try{const url=new URL(value);if(!['http:','https:'].includes(url.protocol))return null;url.username='';url.password='';url.search='';url.hash='';return url.toString().slice(0,500);}catch{return null;}};

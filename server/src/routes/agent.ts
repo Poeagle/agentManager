@@ -6,6 +6,7 @@ import {inspectSendGuard,checkSendGuardSubmission} from '../services/conversatio
 import {validateBatch,rememberBatch} from '../services/conversation-batches.js';
 import {conversationQuestionReply} from '../services/conversation-question-reply.js';
 import {closeAccountTransports} from '../services/agents/codex/account-transport.js';
+import {startNativeCodexEngineRecovery} from '../services/agents/codex/native-engine.js';
 import {canControlEnvironment,assertEnvironmentUse,canUseSessionEnvironment,watchSessionEnvironment} from '../services/agents/environment-access.js';
 import {AgentQuotaExhaustedError,AgentSubmissionError} from '../services/agents/submission.js';
 import {sendAgentQuota} from '../services/agents/quota-response.js';
@@ -1027,12 +1028,19 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
     for(const session of getDb().prepare("SELECT * FROM sessions WHERE status='running' AND created_by_user_id IS NOT NULL").all() as NonNullable<ReturnType<typeof getSession>>[])
       monitorSession(session);
   });
+  let stopNativeEngineRecovery: (() => Promise<void>) | undefined;
+  app.addHook('onClose', async () => { await stopNativeEngineRecovery?.(); });
   app.addHook('onListen',async()=>{
     void import('../services/agents/codex/environments.js').then(({restoreActiveTerminalTransports})=>restoreActiveTerminalTransports()).catch(()=>{});
     if(!config.manageCodexEngines)return;
+    stopNativeEngineRecovery = startNativeCodexEngineRecovery({
+      onError: err => app.log.warn({err}, '原生 Codex Engine 自动恢复失败，将重试'),
+      onRecovered: ({pid}) => app.log.info({pid}, '原生 Codex Engine 已自动恢复'),
+    });
     try{
       const {initializeManagedCodexEngines}=await import('../services/agents/codex/management.js');
       await initializeManagedCodexEngines();
+      app.log.info('Codex Engine 启动检查通过，原生 Engine 自动恢复已启用');
     }catch(error){
       app.log.error({err:error},'Codex Engine 初始化失败');
     }
