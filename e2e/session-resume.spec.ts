@@ -178,6 +178,61 @@ test('Resume shows failure, immediate retry feedback, and progress until termina
   await expect(tab.getByTitle('会话已停止 · 可恢复')).toHaveCSS('background-color', 'rgb(107, 114, 128)');
 });
 
+test('Opening a recoverable ended Codex tab retries a temporary outage and reconnects the same thread', async ({page}) => {
+  const auth=await(await page.request.get('/api/auth/status')).json();
+  expect((await page.request.post(auth.needsSetup?'/api/auth/setup':'/api/auth/login',{
+    data:{username:'e2e-admin',password:'test-password'},
+  })).ok()).toBe(true);
+  const projectPath=join(process.cwd(),'.test-data','e2e','automatic-account-recovery');
+  mkdirSync(projectPath,{recursive:true});
+  const {project}=await(await page.request.post('/api/projects',{data:{name:'Automatic account recovery',path:projectPath}})).json();
+  const {session}=await(await page.request.post('/api/sessions',{data:{
+    project_path:projectPath,project_id:project.id,mode:'terminal',
+  }})).json();
+  const {agents}=await(await page.request.get('/api/agent/providers')).json();
+  const agent=agents.find((item:{id:string})=>item.id==='codex');
+  const native='019ff001-3434-7434-8434-343434343434';
+  const ended={...session,status:'completed',agent_id:'codex',cli_type:'codex',agent,can_recover_on_open:true,
+    native_session_id:native,codex_session_id:native,agent_environment_id:'account:fixture'};
+  const running={...ended,status:'running',can_recover_on_open:false,agent:{...agent,sessionHost:'managed',terminal:{...agent.terminal,onDemand:true}}};
+  let row=ended;
+  const recoveryRequests:unknown[]=[];
+  await page.route('**/api/sessions**',async route=>{
+    const path=new URL(route.request().url()).pathname;
+    if (path===`/api/sessions/${session.id}/resume`) {
+      recoveryRequests.push(route.request().postDataJSON());
+      if(recoveryRequests.length===1)return route.fulfill({status:503,json:{error:'Engine temporarily unavailable'}});
+      row=running;
+      return route.fulfill({json:{ok:true,session:row}});
+    }
+    if(path==='/api/sessions')return route.fulfill({json:{sessions:[row]}});
+    if(path===`/api/sessions/${session.id}`)return route.fulfill({json:{session:row}});
+    return route.continue();
+  });
+  await page.request.put('/api/settings',{data:{settings:{statusline_prompted:'true'}}});
+  await page.request.put('/api/user-state/app',{data:{value:{
+    projectTabs:[{projectId:project.id,projectName:project.name}],activeTab:'project-'+project.id,
+  }}});
+  await page.request.put('/api/user-state/'+encodeURIComponent('project:'+project.id),{data:{value:{
+    terminalInstances:[{id:session.id,label:'自动重连'}],activeTerminalId:session.id,explorerInstances:[],hiddenSessionIds:[],
+  }}});
+  const terminalConnections:string[]=[];
+  page.on('websocket',socket=>{
+    if(new URL(socket.url()).pathname===`/api/terminal/${session.id}`)terminalConnections.push(socket.url());
+  });
+  await page.goto('/');
+  await expect(page.getByRole('status').filter({hasText:'Session resumed'})).toBeVisible();
+  expect(recoveryRequests).toEqual([
+    {automatic:true,expected_native_id:native},{automatic:true,expected_native_id:native},
+  ]);
+  await expect(page.getByRole('button',{name:'恢复会话',exact:true})).toBeHidden();
+  await expect(page.locator(`.workspace-tab[data-session-id="${session.id}"]`)).toHaveCount(1);
+  expect(terminalConnections).toEqual([]);
+  await page.reload();
+  await expect(page.locator(`.workspace-tab[data-session-id="${session.id}"]`)).toHaveCount(1);
+  expect(recoveryRequests).toHaveLength(2);
+});
+
 test('keeps opened Codex and Claude tabs when the saved workspace is temporarily unavailable', async ({ page }) => {
   const { needsSetup } = await (await page.request.get('/api/auth/status')).json();
   const { user } = await (await page.request.post(needsSetup ? '/api/auth/setup' : '/api/auth/login', {

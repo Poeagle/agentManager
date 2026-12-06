@@ -7,7 +7,11 @@ describe('Agent API contract', () => {
     const keys = contract.endpoints.map((endpoint) => `${endpoint.method} ${endpoint.path}`);
 
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('3.122.0');
+    expect(contract.version).toBe('3.123.0');
+    expect(contract.endpoints.find(endpoint=>endpoint.path==='/api/sessions/:id/resume')).toMatchObject({
+      method:'POST',keywords:expect.arrayContaining(['重连原生线程']),
+      request:{automatic:{required:false}},errors:{404:expect.any(String),503:expect.any(String)},
+    });
     expect(contract.endpoints.find(endpoint => endpoint.method === 'POST' && endpoint.path === '/api/scheduled-tasks'))
       .toMatchObject({request:{start_conditions:{description:expect.stringContaining('Managed targets use Agent runtime state')}}});
     expect(contract.endpoints.find(endpoint=>endpoint.method==='POST'&&endpoint.path==='/api/agent-docs/tabs/:id/environments'))

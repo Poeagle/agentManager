@@ -852,6 +852,8 @@ export interface AgentLaunchPort {
   validateCollaborationLaunch?(userId: string, projectId: string, selection: AgentCollaborationSelection): Promise<{preference?: ModelPreference; error?: string}>;
   /** Environments that support starting a conversation without attaching a terminal. */
   managedAvailable?(session: AgentSession): boolean;
+  /** An ended record can reconnect to its saved thread when the user opens it. */
+  canRecoverOnOpen?(session: AgentSession): boolean;
   /** Optional terminal client for an already managed conversation. */
   prepareTerminal?(context: AgentContext): Promise<AgentLaunchPlan>;
   /** Fresh launch preserves a platform-generated UUID for its first user message. */

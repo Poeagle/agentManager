@@ -131,7 +131,7 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'3.122.0',
+    version:'3.123.0',
     updatedAt:'2026-12-06',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted AgentManager projects, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
@@ -272,7 +272,7 @@ export function getAgentApiContract() {
           session_id: { type: 'string', required: false, description: 'Read at most one accessible session, including a directly shared agent. Intersects with status and project_id, and ignores the default recent-history limit.' },
           view: { type: 'summary | full', required: false, default: 'full', description: 'Summary returns identity, stored status, and task metadata without reading native runtime or conversation previews.' },
         },
-        response: { sessions: 'Session[]', view: 'Present as summary when requested.' },
+        response: { sessions: 'Session[]. can_recover_on_open is true when the saved conversation supports automatic reconnect.', view: 'Present as summary when requested.' },
         errors: { 400: 'Invalid view or session ID', 401: 'Authentication required' },
       },
       {
@@ -395,8 +395,14 @@ export function getAgentApiContract() {
         category: 'Sessions',
         method: 'POST',
         path: '/api/sessions/:id/resume',
-        description: 'Resume an ended native conversation in its bound Engine while preserving the AgentManager session id. If another process owns its native writer, resume is rejected without switching accounts or interrupting the owner.',
-        response: { ok: 'true', session: 'Resumed Session' },
+        keywords: ['恢复会话', '重连原生线程', 'Codex 换号后恢复', 'resume saved conversation'],
+        description: 'Requires agent write and permission to use its bound Engine. Reconnect to the exact saved conversation and preserve the agent id. If the thread is already running on that Engine, attach to it without interrupting or submitting a turn. Conflicting native writers are left alone.',
+        request: {
+          automatic: {type:'boolean',required:false,description:'Reconnect on open when the session advertises can_recover_on_open. A manually stopped session needs explicit resume.'},
+          expected_native_id: {type:'string',required:false,description:'Required for automatic reconnect. Use the native session id from the current agent record.'},
+        },
+        response: { ok: 'true', session: 'Resumed Session with the same native identity' },
+        errors: { 404:'Session missing or not visible',403:'Agent write or Engine use denied',409:'Recovery conflicted, failed or requires explicit resume',503:'Temporary Engine outage during automatic reconnect' },
       },
       {
         category: 'Session control',

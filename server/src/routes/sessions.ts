@@ -494,17 +494,20 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
 
   // Resume an ended Claude or Codex conversation in place. The AgentManager
   // session id (and therefore the project tab mapping) remains unchanged.
-  app.post<{ Params: { id: string }; Body: { automatic?: boolean } }>('/sessions/:id/resume', async (req, reply) => {
+  app.post<{ Params: { id: string }; Body: { automatic?: boolean; expected_native_id?: unknown } }>('/sessions/:id/resume', async (req, reply) => {
     const { id } = req.params;
     const session = sessionManager.getSession(id);
     if (!session || !canAccessSessionByRow(req.user!.id, session)) return reply.status(404).send({ error: 'Session not found' });
-    if (req.body?.automatic === true) {
-      return reply.status(409).send({ error: 'Automatic resume is disabled; use Resume to restart this session' });
-    }
+    const automatic=req.body?.automatic===true;
+    if (automatic && (!req.body.expected_native_id || req.body.expected_native_id!==nativeConversationId(session)))
+      return reply.status(409).send({error:'原生会话已变化，请重新读取'});
     let result: {ok:boolean;error?:string};
-    try { result = await sessionManager.resumeSessionById(id); }
-    catch (error) { return reply.status(409).send({error: error instanceof Error ? `会话恢复失败：${error.message}` : '会话恢复失败，历史已保留，请重试'}); }
-    if (!result.ok) return reply.status(400).send({ error: result.error });
+    try { result = automatic ? await sessionManager.resumeSessionById(id,true,true) : await sessionManager.resumeSessionById(id); }
+    catch (error) {
+      const unavailable=automatic && (error as {statusCode?:number})?.statusCode===503;
+      return reply.status(unavailable?503:409).send({error: error instanceof Error ? `会话恢复失败：${error.message}` : '会话恢复失败，历史已保留，请重试'});
+    }
+    if (!result.ok) return reply.status(automatic?409:400).send({ error: result.error });
     return { ok: true, session: sessionManager.getSession(id) };
   });
 

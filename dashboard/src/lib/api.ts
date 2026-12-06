@@ -483,10 +483,10 @@ export const api = {
         `/sessions/${encodeURIComponent(id)}/paste-file?filename=${encodeURIComponent(filename)}`, file, onProgress, signal,
       ),
     // Resume an ended Claude/Codex conversation; reuses the same app session id.
-    resume: (id: string, automatic = false) =>
+    resume: (id: string, automatic = false,expectedNativeId?:string) =>
       fetchJSON<{ ok: boolean; session: Session }>(`/sessions/${id}/resume`, {
         method: 'POST',
-        body: JSON.stringify(automatic ? { automatic: true } : {}),
+        body: JSON.stringify(automatic ? { automatic: true,expected_native_id:expectedNativeId } : {}),
       }),
     newConversation:(id:string,preference?:AgentModelPreference,expectedNativeId?:string,environmentId?:string)=>fetchJSON<{ok:boolean;session:Session;previous_conversation_deletion:'pending'|'failed';history_id?:string;warning?:string}>(`/sessions/${encodeURIComponent(id)}/new-conversation`,{method:'POST',body:JSON.stringify({preference,expected_native_id:expectedNativeId,environment_id:environmentId})}),
     compactConversation:(id:string,expectedNativeId?:string)=>fetchJSON<{ok:boolean}>(`/sessions/${encodeURIComponent(id)}/compact`,{
@@ -977,6 +977,7 @@ export interface Session {
   parent_session_id?: string | null;
   native_title?:string|null;
   agent_environment_id?: string | null;
+  can_recover_on_open?: boolean;
   agent_account_label?: string;
   id: string;
   project_id: string | null;

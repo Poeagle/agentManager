@@ -11,10 +11,11 @@ import {hasPermission,usePermissions} from '../lib/permissions';
 import type {ConversationFocus} from '../lib/notifications';
 import { isSessionEnded } from '../lib/session-signal-model';
 
-export function SessionWorkspacePane({session,userId,active,renderTerminal,onResume,onReload,onNewConversation,onClose,resuming,resumeFailed,controlsHost,readingToolbarHost,shareAction,projectPath,onOpenFile,focusTarget,channelMessages}: {
+export function SessionWorkspacePane({session,userId,active,renderTerminal,onResume,onRecoverOnOpen,onReload,onNewConversation,onClose,resuming,resumeFailed,controlsHost,readingToolbarHost,shareAction,projectPath,onOpenFile,focusTarget,channelMessages}: {
   session:Session;userId:string;active:boolean;
   renderTerminal:(visible:boolean,suspend:boolean,onReady:()=>void)=>ReactNode;
   onResume?:()=>void;onReload?:()=>Promise<void>;onNewConversation?:(preference?:import('../lib/api').AgentModelPreference,expectedNativeId?:string,environmentId?:string)=>Promise<string|void>;onClose?:()=>void;resuming?:boolean;resumeFailed?:boolean;
+  onRecoverOnOpen?:(id:string,nativeId:string)=>Promise<unknown>;
   controlsHost?:HTMLElement|null;
   readingToolbarHost?: HTMLElement | null;
   shareAction?:ReactNode;
@@ -43,6 +44,32 @@ export function SessionWorkspacePane({session,userId,active,renderTerminal,onRes
   useEffect(()=>{if(resuming||session.status==='pending'||session.status==='launching'||session.status==='detached') setReady(false);},[resuming,session.status]);
   const raw=terminalAvailable&&(view==='terminal'||!canChat);
   const ended=isSessionEnded(session.status);
+  const canRecoverOnOpen=ended&&session.can_recover_on_open&&session.my_access_level!=='read'&&hasPermission(permissions.data,'agent_api','write');
+  const nativeId=agentNativeId(session);
+  useEffect(()=>{
+    if(!active||!canRecoverOnOpen||!onRecoverOnOpen||!nativeId)return;
+    let closed=false;
+    let recovering=false;
+    let timer:ReturnType<typeof setTimeout>|undefined;
+    let delay=1000;
+    const recover=()=>{
+      clearTimeout(timer);
+      if(recovering)return;
+      recovering=true;
+      void onRecoverOnOpen(session.id,nativeId).catch(()=>{
+        if(closed)return;
+        timer=setTimeout(recover,delay);
+        delay=Math.min(delay*2,30_000);
+      }).finally(()=>{recovering=false;});
+    };
+    recover();
+    window.addEventListener('online',recover);
+    return ()=>{
+      closed=true;
+      clearTimeout(timer);
+      window.removeEventListener('online',recover);
+    };
+  },[active,canRecoverOnOpen,onRecoverOnOpen,session.id,nativeId]);
   function choose(next:'chat'|'terminal') {
     if(next==='chat' && raw && !ended) {
       let hasDraft=false;

@@ -55,6 +55,19 @@ const get=()=>app.inject({url:'/api/sessions/s/controls',headers:{cookie}});
 const set=(value:any)=>app.inject({method:'PUT',url:'/api/sessions/s/controls',headers:{cookie,'content-type':'application/json'},payload:JSON.stringify(value)});
 const send=()=>app.inject({method:'POST',url:'/api/sessions/s/input',headers:{cookie},payload:{input:'继续',source:'conversation'}});
 describe('native conversation controls',()=>{
+ it('reattaches to the active native thread without changing its model or replaying the turn',async()=>{
+  active=true;
+  await prepareCodexModelRecovery(native,{model:'model-b',effort:'medium',service_tier:'default'});
+  expect(methods).toContain('thread/read');
+  expect(methods).not.toContain('thread/resume');
+  expect(methods).not.toContain('thread/settings/update');
+  expect(inputs).toEqual([]);
+ });
+ it('rejects a different thread returned by the Engine',async()=>{
+  await expect(prepareCodexModelRecovery('019ff001-3434-7434-8434-343434343434',null)).rejects.toThrow('未找到原生会话');
+  expect(methods).not.toContain('thread/resume');
+  expect(inputs).toEqual([]);
+ });
  it.each([null,{model:'model-b',effort:'medium',service_tier:'default' as const}])('retains the agent collaboration scope when cold-resuming Codex with preference %j',async preference=>{
   loaded=false;
   getDb().prepare("UPDATE sessions SET mode='session' WHERE id='s'").run();

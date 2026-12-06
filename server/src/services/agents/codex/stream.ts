@@ -44,7 +44,7 @@ export class CodexRpcError extends Error {
     this.quotaExhausted=codexQuotaExhausted({...data,message:nativeMessage});
   }
 }
-class CodexConnectionLost extends Error {}
+class CodexConnectionLost extends Error { readonly statusCode = 503; }
 class CodexInputTargetChanged extends AgentSubmissionError {
   constructor(){super('恢复的 Codex 会话与原绑定不一致，消息尚未提交','rejected');}
 }
@@ -89,7 +89,7 @@ export async function withCodexConnection<T>(action:(request:CodexRequest,server
   let next=0;
   const request:CodexRequest=(method,params)=>new Promise((resolve,reject)=>{
     if (socket.readyState !== WebSocket.OPEN) { reject(new CodexConnectionLost('Codex 连接已关闭')); return; }
-    const id=++next;const timer=setTimeout(()=>{pending.delete(id);reject(new Error('Codex 会话请求超时'));},10000);
+    const id=++next;const timer=setTimeout(()=>{pending.delete(id);reject(Object.assign(new Error('Codex 会话请求超时'),{statusCode:503}));},10000);
     pending.set(id,{resolve,reject,timer});socket.send(JSON.stringify({id,method,params}));
   });
   const rejectPending = (error: Error) => {

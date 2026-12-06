@@ -25,12 +25,13 @@ import {codexManagement} from './management.js';
 import {codexSessionFacts} from './session-facts.js';
 import {codexHandoffAccounts,codexSubscriptionExhausted,verifyCodexHandoffAccount} from './account-status.js';
 import {codexNativeChildren} from './native-children.js';
+import {AccountConnectionError} from './account-transport.js';
 import {applyManagedCommandDefaults} from '../management-store.js';
 import {getDb} from '../../../db/index.js';
 function managedRecoveryBinding(session: AgentSession, threadId: string): AgentSession | null {
-    if (!session.id || session.agent_session_host !== 'managed' || session.mode === 'terminal') return null;
+    if (!session.id || session.agent_session_host !== 'managed') return null;
     const current = getDb().prepare('SELECT * FROM sessions WHERE id=?').get(session.id) as AgentSession | undefined;
-    if (!current || current.agent_session_host !== 'managed' || current.mode === 'terminal' ||
+    if (!current || current.agent_session_host !== 'managed' ||
         !['running','detached'].includes(current.status ?? '') ||
         (current.native_session_id ?? current.codex_session_id) !== threadId ||
         (current.agent_id ?? current.cli_type) !== 'codex' ||
@@ -182,11 +183,22 @@ export const codexAdapter: AgentAdapter = {
         interrupt: async (context) => { if (context.nativeId && (context.session.agent_session_host==='managed'||context.session.agent_environment_id||process.env.AGENTMANAGER_CODEX_STREAM_SOCKET))
             await inCodexThread(context.nativeId,async()=>(await import('./stream.js')).interruptStreamingCodexThread(context.nativeId!)); },
     },
-    launch: { supportsPlatformTools:true, platformSkillDiscovery:'catalog', collaborationEnvironmentId:sessionEnvironmentId, collaborationOptions:codexCollaborationOptions, validateCollaborationLaunch:validateCodexCollaborationLaunch, supportsInitialClientId:true, managedAvailable:canManageCodexSession, prepareTerminal:prepareCodexTerminal, prepare: async (context, task, resume, initialClientId) => {
+    launch: { supportsPlatformTools:true, platformSkillDiscovery:'catalog', collaborationEnvironmentId:sessionEnvironmentId, collaborationOptions:codexCollaborationOptions, validateCollaborationLaunch:validateCodexCollaborationLaunch, supportsInitialClientId:true, managedAvailable:canManageCodexSession,
+        canRecoverOnOpen: session => (session.status === 'completed' || session.status === 'failed') &&
+            session.mode === 'terminal' && sessionEnvironmentId(session) !== 'native' &&
+            !!(session.native_session_id ?? session.codex_session_id),
+        prepareTerminal:prepareCodexTerminal, prepare: async (context, task, resume, initialClientId) => {
             assertSessionEnvironment(context.session);
             const owner=context.session.created_by_user_id;
             if(context.session.agent_environment_id&&owner&&canControlEnvironment(context.session.agent_environment_id,owner))context={...context,sharedAccess:true};
-            if(context.session.agent_environment_id)return runInCodexEngine(await engineForEnvironment(context.session.agent_environment_id),()=>prepareCodexLaunch(context,task,resume,initialClientId));
+            if(context.session.agent_environment_id){
+                const engine=await engineForEnvironment(context.session.agent_environment_id).catch(error=>{
+                    if(resume && error instanceof AccountConnectionError && ['ssh_connection','codex_socket'].includes(error.stage))
+                        throw Object.assign(error,{statusCode:503});
+                    throw error;
+                });
+                return runInCodexEngine(engine,()=>prepareCodexLaunch(context,task,resume,initialClientId));
+            }
             return prepareCodexLaunch(context,task,resume,initialClientId);
         }, notifyPlatformKnowledge: async (context, update) => {
             const nativeId = requireNative(context);
@@ -208,8 +220,10 @@ export const codexAdapter: AgentAdapter = {
 
 };
 function canManageCodexSession(session:AgentSession):boolean {
-    if (session.mode==='terminal') return false;
     const environment=sessionEnvironmentId(session);
+    // A terminal can adopt a conversation, then switch to an Engine with its own history.
+    if (session.mode==='terminal' && session.agent_session_host!=='managed' &&
+        (environment==='native' || !(session.native_session_id ?? session.codex_session_id))) return false;
     if (environment==='native'&&!currentCodexEngine().socket) return false;
     return !session.created_by_user_id || canUseSessionEnvironment(session,session.created_by_user_id);
 }
@@ -217,7 +231,8 @@ function canManageCodexSession(session:AgentSession):boolean {
 async function prepareCodexLaunch(context:AgentContext,task:string,resume?:boolean,initialClientId?:string):Promise<AgentLaunchPlan> {
     const {session}=context;
     const managed=canManageCodexSession(session)&&!!currentCodexEngine().socket;
-    if (!managed && session.agent_session_host==='managed') throw Error('Codex 原生会话服务暂不可用');
+    if (!managed && (session.agent_session_host==='managed' || (resume && sessionEnvironmentId(session)!=='native')))
+        throw Error('Codex 原生会话服务暂不可用');
     if (managed) {
         const stream=await import('./stream.js');
         const controls=await import('./controls.js');
@@ -231,8 +246,8 @@ async function prepareCodexLaunch(context:AgentContext,task:string,resume?:boole
         // Reconfigure the saved thread on its own engine before publishing readiness.
         try {
             await inCodexThread(nativeId,async()=>{
-                await controls.prepareCodexModelRecovery(nativeId,preference,context.platformToolEnvironment);
-                if (context.platformSkillInstructions) await stream.configureStreamingPlatformSkills(nativeId,context.platformSkillInstructions);
+                const state=await controls.prepareCodexModelRecovery(nativeId,preference,context.platformToolEnvironment);
+                if (state!=='active' && context.platformSkillInstructions) await stream.configureStreamingPlatformSkills(nativeId,context.platformSkillInstructions);
             });
         } catch (error) {
             if (!(error instanceof Error && /already has an active writer/i.test(error.message))) throw error;

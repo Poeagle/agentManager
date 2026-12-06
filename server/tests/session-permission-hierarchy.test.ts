@@ -58,6 +58,9 @@ describe('session permission hierarchy',()=>{
   const detail=await app.inject({url:'/api/sessions/tab',headers:{cookie:cookies.member}});
   expect(detail.statusCode).toBe(200);
   expect(detail.json().session.my_access_level).toBe('read');
+  const resume=vi.spyOn(sessionManager,'resumeSessionById').mockResolvedValue({ok:true});
+  expect((await app.inject({method:'POST',url:'/api/sessions/tab/resume',headers:{cookie:cookies.member},payload:{automatic:true}})).statusCode).toBe(403);
+  expect(resume).not.toHaveBeenCalled();
   expect((await app.inject({method:'POST',url:'/api/sessions/tab/reload',headers:{cookie:cookies.member}})).statusCode).toBe(403);
   expect((await app.inject({method:'DELETE',url:'/api/sessions/tab/record',headers:{cookie:cookies.member}})).statusCode).toBe(403);
   expect(getDb().prepare("SELECT 1 FROM events WHERE type='session.access.changed' AND session_id='tab'").get()).toBeTruthy();

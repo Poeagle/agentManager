@@ -161,6 +161,7 @@ function pushSystemEvent(text: string): void {
 export interface Session {
   agent_environment_id?: string | null;
   agent_session_host?: 'terminal' | 'managed' | null;
+  can_recover_on_open?: boolean;
   id: string;
   project_id: string | null;
   task: string;
@@ -2985,24 +2986,38 @@ export function resumeCrashedSession(staleSession: Session, projectPath: string,
 }
 
 /** User-initiated resume of an ended Claude or Codex conversation. */
-export async function resumeSessionById(sessionId: string, skipCircuitBreaker = true): Promise<{ ok: boolean; error?: string }> {
+export async function resumeSessionById(sessionId: string, skipCircuitBreaker = true, automatic = false): Promise<{ ok: boolean; error?: string }> {
   const session = getSession(sessionId);
   if (!session) return { ok: false, error: 'Session not found' };
   if (isSessionRecordDeleting(sessionId)) {
     return {ok:false,error:'会话正在后台删除'};
   }
   if (activeSessions.has(sessionId) || ['running', 'detached', 'pending', 'released'].includes(session.status)) {
+    if (automatic && sessionAgentHost(session)==='managed' && isManagedAgentActive(sessionId)) return {ok:true};
     return { ok: false, error: 'Session is still active' };
   }
-  if(!agentForSession(session).descriptor.capabilities.resume)return {ok:false,error:'此 Agent 不支持恢复会话'};
-  const cliType = agentForSession(session).descriptor.label;
+  const adapter=agentForSession(session);
+  if (automatic && !adapter.launch.canRecoverOnOpen?.(session)) return {ok:false,error:'该会话需要手动恢复'};
+  if(!adapter.descriptor.capabilities.resume)return {ok:false,error:'此 Agent 不支持恢复会话'};
+  const cliType = adapter.descriptor.label;
   if (!nativeConversationId(session)) return { ok: false, error: `No ${cliType} conversation id was captured — this session cannot be resumed` };
   const workspace = sessionWorkspacePath(session);
   if (!workspace) return { ok: false, error: 'Session workspace not found' };
 
   const recordResume=beginSessionAction(sessionAgentContext(session),'resume');
   try {
-    await resumeCrashedSession(session, workspace, skipCircuitBreaker);
+    await runSessionLifecycle(sessionId,async()=>{
+      const current=getSession(sessionId);
+      if (!current || current.status!==session.status || nativeConversationId(current)!==nativeConversationId(session) ||
+          current.agent_environment_id!==session.agent_environment_id || isSessionRecordDeleting(sessionId))
+        throw Error('会话状态已变化，请重新读取');
+      await resumeCrashedSessionUnlocked(current,workspace,skipCircuitBreaker);
+    },()=>{
+      const current=getSession(sessionId);
+      if(automatic && current && nativeConversationId(current)===nativeConversationId(session) &&
+          current.agent_environment_id===session.agent_environment_id && isManagedAgentActive(sessionId))return;
+      throw Error('会话正在启动或连接，请稍后重试');
+    });
     recordResume('completed');
     return { ok: true };
   } catch(error) {

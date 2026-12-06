@@ -30,9 +30,10 @@ import {config} from '../src/config.js';
 import {createTestDatabase} from './helpers/database.js';
 import { initAccountUsage } from '../src/services/agents/codex/account-usage.js';
 import { stopUsageJobs } from '../src/services/agents/codex/usage-collection-jobs.js';
-import {newSessionConversation,getSession,killSession,compactSessionConversation,purgeSessionRecord,reloadCodexSessionById,isSessionActive,openManagedTerminal,attachTerminal} from '../src/services/session-manager.js';
+import {newSessionConversation,getSession,killSession,compactSessionConversation,purgeSessionRecord,reloadCodexSessionById,resumeSessionById,isSessionActive,openManagedTerminal,attachTerminal} from '../src/services/session-manager.js';
 import {prepareFreshCodexConversation,releaseCodexConversation,compactCodexConversation} from '../src/services/agents/codex/actions.js';
 import {prepareCodexReload} from '../src/services/agents/codex/version.js';
+import {currentCodexEngine} from '../src/services/agents/codex/engine-context.js';
 import {prepareCodexModelRecovery,readConversationControls,validateModelPreference} from '../src/services/agents/codex/controls.js';
 import {getAgent} from '../src/services/agents/index.js';
 import {sessionAgentContext,sessionPlatformTools} from '../src/services/agents/session.js';
@@ -623,6 +624,62 @@ describe('fresh conversation in the same agent',()=>{
 describe('environment replacement lifecycle',()=>{
  const fresh='019ff001-4444-7444-8444-444444444444';
  function target(){getDb().prepare("INSERT INTO agent_environments(id,agent_id,name,kind,enabled,config,allowed_user_ids) VALUES('account:fixture','codex','Fixture','account',1,?, '[]')").run(JSON.stringify({username:'fixture',port:22,identityFile:'',codexCommand:'codex',codexHome:''}));}
+ it.each(['resume','auto-reconnect','reload','switch'] as const)('uses the bound Engine to %s a Codex conversation that began in a terminal',async operation=>{
+  target();
+  getDb().prepare("UPDATE sessions SET mode='terminal',status='completed',agent_environment_id=? WHERE id='new-test'")
+   .run(operation==='switch'?null:'account:fixture');
+  const nativeId=operation==='switch'?fresh:native;
+  vi.mocked(prepareCodexModelRecovery).mockImplementationOnce(async id=>{
+   expect(id).toBe(nativeId);
+   expect(currentCodexEngine()).toMatchObject({environmentId:'account:fixture',socket:'/fake-target'});
+  });
+  if(operation==='auto-reconnect'){
+   const owner=createUser({username:'recovery-owner',password:'password1',role:'admin'}).id;
+   getDb().prepare("UPDATE sessions SET created_by_user_id=? WHERE id='new-test'").run(owner);
+   const app=Fastify();
+   app.addHook('onRequest',authHook);
+   try{
+    await app.register(sessionRoutes,{prefix:'/api'});
+    const cookie='agentmanager_session='+createAuthSession(owner);
+    const recover=(expected_native_id:string)=>app.inject({
+     method:'POST',url:'/api/sessions/new-test/resume',headers:{cookie},payload:{automatic:true,expected_native_id},
+    });
+    expect((await recover(fresh)).statusCode).toBe(409);
+    expect(prepareCodexModelRecovery).not.toHaveBeenCalled();
+    const responses=await Promise.all([recover(native),recover(native)]);
+    for(const response of responses){
+     expect(response.statusCode,response.body).toBe(200);
+     expect(response.json()).toMatchObject({ok:true,session:{id:'new-test',native_session_id:native}});
+    }
+   }finally{await app.close();}
+  }else{
+   const result=operation==='resume'?await resumeSessionById('new-test')
+    :operation==='reload'?await reloadCodexSessionById('new-test')
+    :await newSessionConversation('new-test',undefined,{environmentId:'account:fixture',copiesHistory:true,prepare:async()=>fresh});
+   expect(result).toMatchObject({ok:true});
+  }
+  expect(prepareCodexModelRecovery).toHaveBeenCalledOnce();
+  expect(fork).not.toHaveBeenCalled();
+  expect(getSession('new-test')).toMatchObject({mode:'terminal',status:'running',native_session_id:nativeId,
+   agent_environment_id:'account:fixture',agent:{sessionHost:'managed',terminal:{onDemand:true}}});
+  expect(getDb().prepare("SELECT count(*) n FROM conversation_attachments WHERE session_id='new-test'").get()).toEqual({n:1});
+ });
+ it('keeps an explicitly stopped bound thread stopped until asked to resume',async()=>{
+  target();
+  getDb().prepare("UPDATE sessions SET mode='terminal',status='cancelled',agent_environment_id='account:fixture' WHERE id='new-test'").run();
+  expect(getSession('new-test')?.can_recover_on_open).toBeUndefined();
+  expect(await resumeSessionById('new-test',true,true)).toMatchObject({ok:false});
+  expect(prepareCodexModelRecovery).not.toHaveBeenCalled();
+ });
+ it('keeps the bound history when the account Engine is unavailable',async()=>{
+  target();
+  getDb().prepare("UPDATE sessions SET mode='terminal',status='completed',agent_environment_id='account:fixture' WHERE id='new-test'").run();
+  vi.mocked(prepareCodexModelRecovery).mockRejectedValueOnce(Error('target engine unavailable'));
+  await expect(resumeSessionById('new-test')).rejects.toThrow('target engine unavailable');
+  expect(fork).not.toHaveBeenCalled();
+  expect(getSession('new-test')).toMatchObject({mode:'terminal',status:'completed',native_session_id:native,
+   agent_environment_id:'account:fixture',agent:{sessionHost:'terminal'}});
+ });
  it('commits environment and native identity together, keeping source history and attachments',async()=>{
   target();const prepare=vi.fn(async()=>fresh);const result=await newSessionConversation('new-test',undefined,{environmentId:'account:fixture',prepare});
   expect(result.error).toBeUndefined();expect(result).toMatchObject({ok:true});expect(getSession('new-test')).toMatchObject({agent_environment_id:'account:fixture',codex_session_id:fresh,task:'Do not submit old task'});

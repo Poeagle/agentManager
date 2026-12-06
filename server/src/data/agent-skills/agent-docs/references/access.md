@@ -139,6 +139,14 @@ python3 scripts/platform_api.py call-api <<'JSON'
 JSON
 ```
 
+### 恢复已绑定的原生会话
+
+用 `POST /api/sessions/:id/resume` 恢复指定会话，需要 agent 写权限和绑定 Engine 的使用权限。平台沿用保存的账号与原生线程，已运行的轮次继续执行。会话记录返回 `can_recover_on_open: true` 时，工作区打开会尝试自动重连。显式恢复可省略请求体。按自动重连条件调用时，传 `automatic: true` 和从当前会话记录读到的 `expected_native_id`。收到 503 时 Engine 暂不可用，可重试。收到 409 时按错误核对状态，已主动停止的会话需要显式恢复。成功后用 `GET /api/sessions/:id` 确认原生会话 ID 和状态。
+
+```json
+{"endpoint_id":"POST /api/sessions/:id/resume","path_params":{"id":"agent ID"},"request_id":"恢复操作的唯一 ID"}
+```
+
 ### Codex 消费 Credits 余额
 
 从 `GET /api/codex/environments` 取得账号环境 ID。管理员使用以下请求对象调用 `platform_api.call`，或将它传给 `python3 scripts/platform_api.py call-api`。接口读取五分钟后台缓存，`checked_at` 和 `stale` 表示采集时间和新鲜度。

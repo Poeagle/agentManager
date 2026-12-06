@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { api, type Session } from './api';
+import { api, ApiError, type Session } from './api';
 import {agentNativeId} from './agents';
 
 export interface SessionResumeState {
@@ -17,6 +17,7 @@ export function useSessionResume(projectId: string) {
   const queryClient = useQueryClient();
   const [states, setStates] = useState<Record<string, SessionResumeState>>({});
   const pending = useRef(new Set<string>());
+  const automaticRecovery = useRef(new Map<string,Promise<Session|undefined>>());
   const replacing=useRef(new Set<string>());
   const failedConnections = useRef(new Set<string>());
   const successTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
@@ -38,7 +39,13 @@ export function useSessionResume(projectId: string) {
     const startedAt = Date.now();
     setStates((current) => ({ ...current, [sessionId]: { phase: 'starting', startedAt,action } }));
     try {
-      const result = await (action==='new'?(environmentId?api.sessions.newConversation(sessionId,preference,expectedNativeId,environmentId):expectedNativeId?api.sessions.newConversation(sessionId,preference,expectedNativeId):api.sessions.newConversation(sessionId,preference)):action==='reload'?api.sessions.reload(sessionId):api.sessions.resume(sessionId));
+      let request;
+      if(action==='reload')request=api.sessions.reload(sessionId);
+      else if(action==='resume')request=expectedNativeId?api.sessions.resume(sessionId,true,expectedNativeId):api.sessions.resume(sessionId);
+      else if(environmentId)request=api.sessions.newConversation(sessionId,preference,expectedNativeId,environmentId);
+      else if(expectedNativeId)request=api.sessions.newConversation(sessionId,preference,expectedNativeId);
+      else request=api.sessions.newConversation(sessionId,preference);
+      const result=await request;
       const {session}=result;
       replacing.current.delete(sessionId);
       // Both queries feed ProjectView; an old ended row must not override the
@@ -72,7 +79,7 @@ export function useSessionResume(projectId: string) {
       }));
       void queryClient.invalidateQueries({queryKey:['sessions']});
       void queryClient.invalidateQueries({queryKey:['project-sessions',projectId]});
-      if(action!=='resume')throw error;
+      if(action!=='resume'||expectedNativeId&&(error instanceof TypeError||error instanceof ApiError&&error.status>=500))throw error;
     }
   }, [projectId, queryClient]);
 
@@ -129,9 +136,17 @@ export function useSessionResume(projectId: string) {
   }, []);
 
   const resume=useCallback((id:string)=>run(id,'resume'),[run]);
+  const recoverOnOpen=useCallback((id:string,nativeId:string)=>{
+    const key=JSON.stringify([id,nativeId]);
+    const pending=automaticRecovery.current.get(key);
+    if(pending)return pending;
+    const operation=run(id,'resume',undefined,nativeId).finally(()=>automaticRecovery.current.delete(key));
+    automaticRecovery.current.set(key,operation);
+    return operation;
+  },[run]);
   const reload=useCallback((id:string)=>run(id,'reload'),[run]);
   const newConversation=useCallback(async(id:string,preference?:import('./api').AgentModelPreference,expectedNativeId?:string,environmentId?:string)=>{
     const session=await run(id,'new',preference,expectedNativeId,environmentId);return session?agentNativeId(session)??undefined:undefined;
   },[run]);
-  return { states, resume,reload,newConversation, terminalReady, terminalExited, terminalFailed, forget };
+  return { states, resume,recoverOnOpen,reload,newConversation, terminalReady, terminalExited, terminalFailed, forget };
 }

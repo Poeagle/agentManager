@@ -134,7 +134,7 @@ export async function sessionPlatformTools(session: AgentSession, includeCatalog
 }
 
 export function sessionAgentHost(session: AgentSession, adapter = agentForSession(session)): 'terminal' | 'managed' {
-    return session.mode === 'terminal' ? 'terminal' : session.agent_session_host ?? adapter.descriptor.sessionHost;
+    return session.agent_session_host ?? (session.mode === 'terminal' ? 'terminal' : adapter.descriptor.sessionHost);
 }
 
 export function presentAgentSession(session: AgentSession) {
@@ -146,7 +146,8 @@ export function presentAgentSession(session: AgentSession) {
         ...descriptor, sessionHost: host,
         ...(onDemand && descriptor.terminal ? { terminal: { ...descriptor.terminal, onDemand: true } } : {}),
     };
-    return { agent, agent_id: agent.id, native_session_id: session.native_session_id ?? adapter.identity.read(session) };
+    return { agent, agent_id: agent.id, native_session_id: session.native_session_id ?? adapter.identity.read(session),
+        ...(adapter.launch.canRecoverOnOpen?.(session) ? { can_recover_on_open: true } : {}) };
 }
 export function sessionAccountLabels() {
     const labels = new Map<string, string | undefined>();

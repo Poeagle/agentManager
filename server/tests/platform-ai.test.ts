@@ -11,6 +11,7 @@ import { tabFileDirectory } from '../src/services/tab-storage.js';
 import { getDb } from '../src/db/index.js';
 import { platformAiRoutes } from '../src/routes/platform-ai.js';
 import { authRoutes } from '../src/routes/auth.js';
+import { getAgentApiContract } from '../src/routes/agent.js';
 import { projectRoutes } from '../src/routes/projects.js';
 import { sessionRoutes } from '../src/routes/sessions.js';
 import { scheduledTaskRoutes } from '../src/routes/scheduled-tasks.js';
@@ -608,7 +609,7 @@ describe('platform AI configuration and access boundaries', () => {
   it('publishes the shared capability directory and keeps credential routes out of generic calls', async () => {
     const result = await app.inject({url:'/api/platform-ai/tools',headers:{cookie}});
     const { tools, endpoints, catalog_version } = result.json();
-    expect(catalog_version).toBe('3.121.0');
+    expect(catalog_version).toBe(getAgentApiContract().version);
     expect(tools.map((tool: any) => tool.function.name)).toContain('platform_api');
     expect(tools.map((tool: any) => tool.function.name)).not.toContain('platform_request');
     expect(endpoints).toEqual(expect.arrayContaining([expect.objectContaining({ endpoint_id: 'GET /api/projects', invoke: true })]));

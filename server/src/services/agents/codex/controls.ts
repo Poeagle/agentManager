@@ -254,15 +254,15 @@ export async function readConversationControls(threadId:string,sharedAccess:bool
 /** Explicit recovery selection wins over persisted unavailable model. Never
  * silently swap models or replay a failed user turn. */
 export async function prepareCodexModelRecovery(threadId:string,preference:ModelPreference|null,toolEnvironment?:Record<string,string>) {
- const models=await readEngineModels();
- await withCodexConnection(async request=>{
+ return withCodexConnection(async request=>{
   const {thread}=await request('thread/read',{threadId});
-  if(!thread||thread.id&&thread.id!==threadId)throw Error('未找到原生会话');
+  if(thread?.id!==threadId)throw Error('未找到原生会话');
   const provider=currentCodexEngine().provider;
   if(thread?.modelProvider&&provider&&thread.modelProvider!==provider)throw Error(`此会话使用 ${thread.modelProvider}，引擎当前使用 ${provider}；请接入对应 provider 引擎或新开会话`);
+  if(thread.status?.type==='active')return 'active';
   const value=preference?await validateModelPreference(preference):null;
   if(value?.provider&&thread?.modelProvider&&value.provider!==thread.modelProvider)throw Error('跨模型服务恢复需要新开会话，原会话已保留');
-  if(!value&&thread?.model&&!models.some(m=>m.model===thread.model))throw Error(`原会话模型 ${thread.model} 当前不可用，请在模型选择器中保存可用模型后再恢复`);
+  if(!value&&thread.model&&!(await readEngineModels()).some(m=>m.model===thread.model))throw Error(`原会话模型 ${thread.model} 当前不可用，请在模型选择器中保存可用模型后再恢复`);
   // Codex only applies config overrides when it loads the thread. Load it with
   // the tab's shell environment before the TUI or context refresh can attach.
   if(thread?.status?.type==='notLoaded'){
