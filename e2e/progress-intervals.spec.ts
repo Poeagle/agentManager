@@ -1,9 +1,9 @@
-import {test,expect} from '@playwright/test';
+import {test,expect,type Locator} from '@playwright/test';
 import {createRequire} from 'node:module';
 import {mkdirSync,writeFileSync,appendFileSync} from 'node:fs';
 import {join} from 'node:path';
 const require=createRequire(import.meta.url),Database=require('../server/node_modules/better-sqlite3');
-test('progress badges and folding keep metadata separate from the message content',async({page},info)=>{
+test('progress badges and folding keep metadata separate from the message content',async({page,context},info)=>{
  const root=join(process.cwd(),'.test-data/e2e'),directory=join(root,'progress-interval-project'),docs=join(directory,'docs'),native='019ff001-4141-7414-8414-414141414143';
  mkdirSync(join(docs,'nested'),{recursive:true});mkdirSync(join(docs,'empty'));mkdirSync(join(docs,'reports.md'));writeFileSync(join(docs,'nested','README.md'),'# 从目录打开的文档\n\n目录树中的文件可以直接预览。');writeFileSync(join(docs,'index.html'),'<!doctype html><html><body><h1>目录内网页</h1></body></html>');
  const logs=join(root,'home/.codex/sessions');mkdirSync(logs,{recursive:true});
@@ -17,6 +17,7 @@ test('progress badges and folding keep metadata separate from the message conten
  const db=new Database(join(root,'agentmanager.db'));try{db.prepare('UPDATE sessions SET cli_type=?,codex_session_id=? WHERE id=?').run('codex',native,session.id);}finally{db.close();}
  await page.request.put('/api/settings',{data:{settings:{statusline_prompted:'true',app_theme:'light'}}});await page.request.put('/api/user-state/app',{data:{value:{projectTabs:[{projectId:project.id,projectName:project.name}],activeTab:`project-${project.id}`}}});await page.request.put(`/api/user-state/${encodeURIComponent(`project:${project.id}`)}`,{data:{value:{terminalInstances:[{id:session.id,label:'目录预览'}],activeTerminalId:session.id,explorerInstances:[],hiddenSessionIds:[]}}});
  try{
+  await page.setViewportSize({width:1600,height:900});
   await page.goto('/');const chat=page.getByRole('region',{name:'会话对话'}).filter({visible:true});
   const toggle=chat.getByLabel('展开进展（2 条）');await expect(toggle).toBeVisible();await expect(chat.getByText('First progress',{exact:true})).toBeHidden();await expect(chat.getByText('Finished',{exact:true})).toBeVisible();await toggle.click();
   await expect(chat.getByText('记录不完整 · Total｜Input｜Cache｜Reasoning｜Output｜Est. USD : 100 (—)｜— (—)｜— (—)｜— (—)｜— (—) · 1 round | 1 call',{exact:true})).toBeVisible();
@@ -33,13 +34,38 @@ test('progress badges and folding keep metadata separate from the message conten
     expect(geometry.bottom).toBeLessThanOrEqual(geometry.top);expect(geometry.first).toBe(geometry.final?'SPAN':'TIME');
   }};
   await checkRows();await chat.getByLabel('收起进展（2 条）').click();await expect(chat.getByText('First progress',{exact:true})).toBeHidden();await expect(chat.getByText('Finished',{exact:true})).toBeVisible();await chat.getByLabel('展开进展（2 条）').click();await expect(chat.locator('.conversation-inline-meta')).toHaveCount(0);
-  const finalHeading=chat.locator('.session-chat-final-heading');
-  const finalRow=await finalHeading.evaluate(node=>{const label=node.querySelector('.session-chat-kind')!.getBoundingClientRect(),time=node.querySelector('time')!.getBoundingClientRect();return {labelTop:label.top,labelBottom:label.bottom,timeTop:time.top,timeBottom:time.bottom};});
-  expect(finalRow.timeTop).toBeLessThan(finalRow.labelBottom);expect(finalRow.timeBottom).toBeGreaterThan(finalRow.labelTop);
+  const final=chat.locator('.session-chat-message[data-phase="final"]').filter({hasText:'Finished'});
+  const finalHeading=final.locator('.session-chat-final-heading');
+  const badge=finalHeading.getByText('Final answer',{exact:true});
+  const statistics=finalHeading.locator('.session-chat-message-statistics');
+  const quote=finalHeading.getByRole('button',{name:'引用这条消息'});
+  const copy=finalHeading.getByRole('button',{name:'复制Agent 回复'});
+  const width=chat.getByRole('separator',{name:'右侧阅读宽度'});
+  await width.press('End');
+  await expect(width).toHaveAttribute('aria-valuenow',(await width.getAttribute('aria-valuemax'))!);
+  const centerY=async(locator:Locator)=>{const box=(await locator.boundingBox())!;return box.y+box.height/2;};
+  const baseline=await centerY(badge);
+  for(const element of [finalHeading.locator('time'),finalHeading.getByText(/^Total time:/),statistics,quote,copy]){
+    await expect(element).toBeVisible();
+    expect(Math.abs(await centerY(element)-baseline)).toBeLessThan(3);
+  }
+  const statsEnd=async()=>{const box=(await statistics.boundingBox())!;return box.x+box.width;};
+  expect(await statsEnd()).toBeLessThan((await quote.boundingBox())!.x);
+  await final.screenshot({path:info.outputPath('final-metadata-desktop.png')});
   await expect(chat.locator('.session-chat-message[data-phase="final"] .session-chat-body .session-chat-message-meta')).toHaveCount(0);
   await expect(page.getByRole('button',{name:'对话',exact:true}).first()).toBeVisible();
   await page.screenshot({path:info.outputPath('progress-interval-english.png')});
   await page.setViewportSize({width:390,height:844});await checkRows();expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);await page.screenshot({path:info.outputPath('progress-cards-mobile.png')});
+  expect(await centerY(statistics)).toBeGreaterThan(await centerY(badge)+8);
+  expect(Math.abs(await centerY(copy)-await centerY(quote))).toBeLessThan(3);
+  expect(await statsEnd()).toBeLessThan((await quote.boundingBox())!.x);
+  await final.screenshot({path:info.outputPath('final-metadata-mobile.png')});
+  await context.grantPermissions(['clipboard-read','clipboard-write']);
+  await copy.click();
+  await expect.poll(()=>page.evaluate(()=>navigator.clipboard.readText())).toBe('Finished');
+  await quote.click();
+  await expect(chat.locator('.session-chat-composer').getByText('Finished',{exact:true})).toBeVisible();
+  await chat.getByRole('button',{name:'移除引用'}).click();
   // The new native turn has only 50 tokens. Include the interrupted work from
   // the preceding turn, but exclude the already completed first conclusion.
   const log=join(logs,`rollout-${native}.jsonl`);

@@ -131,7 +131,10 @@
   font-size: 12px;
   font-weight: 600;
 }
-.session-chat-final-meta .session-chat-message-statistics {flex-basis:100%;}
+.session-chat-final-meta .session-chat-message-meta {align-items:flex-start;flex-wrap:nowrap;}
+.session-chat-final-info {display:flex;flex:1;align-items:center;align-content:center;flex-wrap:wrap;min-width:0;min-height:22px;gap:inherit;}
+.session-chat-final-info .session-chat-message-statistics {overflow-wrap:anywhere;}
+.session-chat-final-meta .session-chat-message-meta>button {flex:none;}
 .session-chat-message-final>.session-chat-body {padding:14px;}
 .session-chat-message-final .conversation-markdown {line-height:1.72;}
 .session-chat-message-final .conversation-markdown p:not(:last-child) {margin-bottom:10px;}

@@ -230,6 +230,52 @@ export const ConversationBubble = memo(function ConversationBubble({
       interval={message.phase === "commentary"||!!message.streaming}
     />
   );
+  const metadataFields = <>
+    {headerMetadata && <span className="session-chat-final-identity">{agentHeading}</span>}
+    {deliveredReport && <span className="session-chat-kind">
+      已投递{deliveredReport.delivered_content == null && deliveredReport.content && ' · 历史仅留汇报正文'}
+    </span>}
+    {message.queued && onCancelQueued && (
+      <button
+        type="button"
+        className="conversation-action-button conversation-action-button--compact conversation-action-button--danger"
+        disabled={cancelling}
+        aria-busy={cancelling}
+        aria-label="取消排队"
+        title="从原生队列撤回，尚未执行的消息将不会发送"
+        onClick={() => {
+          setCancelling(true);
+          void onCancelQueued().finally(() => setCancelling(false));
+        }}
+      >
+        {cancelling ? "正在取消…" : "取消排队"}
+      </button>
+    )}
+    {observedAt && Number.isFinite(Date.parse(observedAt)) ? (
+      <time
+        aria-label={compact ? "进展完成时间" : undefined}
+        dateTime={observedAt}
+        title={waitingInput?'提交时间':metadataTimestampTitle({...message,timestamp:observedAt}, compact)}
+      >
+        {formatConversationTimestamp(observedAt)}
+      </time>
+    ) : compact ? (
+      <span className="session-chat-progress-time-unknown">
+        Time pending
+      </span>
+    ) : null}
+    {!headerMetadata && usage}
+    {showStatistics && durationLabel && (
+      <span
+        className="session-chat-message-duration"
+        title={metadataDurationTitle(message.phase)}
+      >
+        {englishMetadataDuration(durationLabel)}
+      </span>
+    )}
+    {message.role==='user'&&<InputDeliveryStatus message={message}/>}
+    {headerMetadata && usage}
+  </>;
   const metadata =
     compact && streaming ? (
       <span className="session-chat-message-meta">
@@ -238,52 +284,7 @@ export const ConversationBubble = memo(function ConversationBubble({
       </span>
     ) : (
       <span className="session-chat-message-meta">
-        {headerMetadata && <span className="session-chat-final-identity">{agentHeading}</span>}
-        {deliveredReport && <span className="session-chat-kind">
-          已投递{deliveredReport.delivered_content == null && deliveredReport.content && ' · 历史仅留汇报正文'}
-        </span>}
-        {message.queued && onCancelQueued && (
-              <button
-                type="button"
-                className="conversation-action-button conversation-action-button--compact conversation-action-button--danger"
-                disabled={cancelling}
-                aria-busy={cancelling}
-                aria-label="取消排队"
-                title="从原生队列撤回，尚未执行的消息将不会发送"
-                onClick={() => {
-                  setCancelling(true);
-                  void onCancelQueued().finally(() => setCancelling(false));
-                }}
-              >
-                {cancelling ? "正在取消…" : "取消排队"}
-              </button>
-        )}
-        {observedAt && Number.isFinite(Date.parse(observedAt)) ? (
-          <time
-            aria-label={compact ? "进展完成时间" : undefined}
-            dateTime={observedAt}
-            title={waitingInput?'提交时间':metadataTimestampTitle({...message,timestamp:observedAt}, compact)}
-          >
-            {formatConversationTimestamp(observedAt)}
-          </time>
-        ) : compact ? (
-          <span className="session-chat-progress-time-unknown">
-            Time pending
-          </span>
-        ) : null}
-        {!headerMetadata && usage}
-        {showStatistics && durationLabel && (
-          <span
-            className="session-chat-message-duration"
-            title={metadataDurationTitle(message.phase)}
-          >
-            {englishMetadataDuration(durationLabel)}
-          </span>
-        )}
-        {compact && streaming && (
-          <span className="session-chat-progress-updating">Streaming</span>
-        )}
-        {message.role==='user'&&<InputDeliveryStatus message={message}/>}
+        {headerMetadata ? <span className="session-chat-final-info">{metadataFields}</span> : metadataFields}
         {quoteButton}
         {!compact && message.role==='assistant' && (
           <button
@@ -295,7 +296,6 @@ export const ConversationBubble = memo(function ConversationBubble({
             {copied ? <Check size={13} /> : <Copy size={13} />}
           </button>
         )}
-        {headerMetadata && usage}
       </span>
     );
   const automatic =
