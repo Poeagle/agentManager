@@ -17,8 +17,9 @@ import {readEngineModelsForEnvironment} from './controls.js';
 import {cachedEngineModelCatalog} from './engine-balance.js';
 import type {ModelPreference} from '../types.js';
 import {agentForSession} from '../index.js';
-import {sessionAgentContext} from '../session.js';
+import {sessionAgentContext,sessionPlatformTools} from '../session.js';
 import {recordUsageImports,recordUsageFork} from './usage-provenance.js';
+import {codexPlatformToolConfig} from './commands.js';
 
 async function turnIds(request:(method:string,params:unknown)=>Promise<any>,threadId:string):Promise<string[]>{
  const ids:string[]=[];let cursor:string|undefined;const seen=new Set<string>();
@@ -54,6 +55,10 @@ export async function transferCodexEnvironment(sessionId:string,userId:string,ta
  let paged:Awaited<ReturnType<typeof preparePagedHistory>>|undefined;
  const targetEngine=await engineForEnvironment(targetId);
  const result=await newSessionConversation(sessionId,undefined,{environmentId:targetId,copiesHistory:true,prepare:async context=>{
+  // An ended source can be replaced by a running thread under the same tab.
+  const platformToolEnvironment=context.platformToolEnvironment ??
+   (await sessionPlatformTools({...context.session,status:'launching'},false)).platformToolEnvironment;
+  const platformConfig=codexPlatformToolConfig(platformToolEnvironment);
   const assertAccess=()=>{assertEnvironmentUse('codex',sourceId,userId);assertEnvironmentUse('codex',targetId,userId);};assertAccess();
   const sourceEngine=await engineForThread(native);
   await verifySource?.();
@@ -64,7 +69,10 @@ export async function transferCodexEnvironment(sessionId:string,userId:string,ta
   if(before.thread?.status?.type==='active')throw Error('当前任务仍在执行，请等待本轮结束后切换 Codex 环境');
   if(!before.thread)throw Error('原会话不存在或无法读取，原会话保持不变');
   const sourceTurns=before.thread.historyMode==='paginated'?await turnIds(sourceRequest,native):null;
-  const settings=await sourceRequest('thread/resume',{threadId:native,excludeTurns:true});
+  const settings=await sourceRequest('thread/resume',{
+   threadId:native,excludeTurns:true,
+   ...(before.thread.status?.type==='notLoaded' && platformToolEnvironment ? {config:platformConfig} : {}),
+  });
   const model=preference?.model??settings.model??before.thread.model;
   const effort=preference?.effort??settings.reasoningEffort??before.thread.reasoningEffort;
   if(typeof model!=='string'||!model||typeof effort!=='string')throw Error('无法确认原会话的模型或推理强度，请读取目标账号模型列表并显式选择');
@@ -100,7 +108,25 @@ export async function transferCodexEnvironment(sessionId:string,userId:string,ta
   const staged=paged?{path:paged.path,cleanup:async()=>{}}:await stageEnvironmentHistory(targetId,source);
   try {
    fresh=await runInCodexEngine(targetEngine,()=>withCodexConnection(async request=>{
-    const fork=await request('thread/fork',{threadId:native,path:staged.path,model:choice.model,...choice.provider?{modelProvider:choice.provider}:{},cwd:context.projectPath,approvalPolicy:settings.approvalPolicy,sandbox,...settings.approvalsReviewer?{approvalsReviewer:settings.approvalsReviewer}:{},...preference?.service_tier!==undefined?{serviceTier:preference.service_tier}:settings.serviceTier?{serviceTier:settings.serviceTier}:{},deferGoalContinuation:true,excludeTurns:true,...settings.runtimeWorkspaceRoots?{runtimeWorkspaceRoots:settings.runtimeWorkspaceRoots}:{},config:{model_reasoning_effort:effort,...sandbox==='workspace-write'?{sandbox_workspace_write:{writable_roots:[...new Set([...(settings.sandbox.writableRoots||[]),tabFileDirectory(sessionId,'artifacts',true)])],network_access:settings.sandbox.networkAccess===true,exclude_tmpdir_env_var:settings.sandbox.excludeTmpdirEnvVar===true,exclude_slash_tmp:settings.sandbox.excludeSlashTmp===true}}:{}}});
+    // Codex reads the tool overrides at load time. A history fork does not carry them over.
+    const fork=await request('thread/fork',{
+     threadId:native,path:staged.path,model:choice.model,...choice.provider?{modelProvider:choice.provider}:{},
+     cwd:context.projectPath,approvalPolicy:settings.approvalPolicy,sandbox,
+     ...settings.approvalsReviewer?{approvalsReviewer:settings.approvalsReviewer}:{},
+     ...preference?.service_tier!==undefined?{serviceTier:preference.service_tier}:settings.serviceTier?{serviceTier:settings.serviceTier}:{},
+     deferGoalContinuation:true,excludeTurns:true,
+     ...settings.runtimeWorkspaceRoots?{runtimeWorkspaceRoots:settings.runtimeWorkspaceRoots}:{},
+     config:{
+      ...platformConfig,
+      model_reasoning_effort:effort,
+      ...sandbox==='workspace-write'?{sandbox_workspace_write:{
+       writable_roots:[...new Set([...(settings.sandbox.writableRoots||[]),tabFileDirectory(sessionId,'artifacts',true)])],
+       network_access:settings.sandbox.networkAccess===true,
+       exclude_tmpdir_env_var:settings.sandbox.excludeTmpdirEnvVar===true,
+       exclude_slash_tmp:settings.sandbox.excludeSlashTmp===true,
+      }}:{},
+     },
+    });
     const id=fork.thread?.id;if(typeof id!=='string'||id===native)throw Error('目标引擎未创建独立的历史副本');
     fresh=id;
     recordUsageFork(targetId,id,forkBoundary);
