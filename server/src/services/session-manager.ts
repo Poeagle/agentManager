@@ -19,7 +19,8 @@ import {getSetting} from '../routes/settings.js';
 import {nanoid} from 'nanoid';
 import type {WebSocket} from 'ws';
 import {getOrCreateTracker,getTracker,removeTracker,recoverFromBuffer} from './session-state.js';
-import {inaccessibleProjectPaths,readOnlyProjectPaths,isAdmin} from '../auth.js';
+import {inaccessibleProjectPaths,readOnlyProjectPaths,isAdmin,userCanUseSessionTool,userCanUseToolForProject} from '../auth.js';
+import {withAgentDocsConversationPromotion} from './agent-docs.js';
 import {tmuxCursorRestoreSequence} from '../lib/terminal-cursor.js';
 import {tmuxClientArgs} from '../lib/terminal-environment.js';
 
@@ -3051,11 +3052,49 @@ async function waitForStoppedTerminalWorker(sessionId: string): Promise<void> {
 
 /** Explicitly replace only this tab's terminal client. Keep the native thread,
  * saved conversation and UI identity, and wait for the old wrapper to die. */
-type SessionReloadResult={ok:boolean;error?:string;client_version?:string;submission?:'rejected'|'unknown'};
+type SessionReloadResult={ok:boolean;error?:string;client_version?:string;submission?:'rejected'|'unknown';awaiting_idle?:boolean;warning?:string};
 const sessionReloads=new Map<string,Promise<SessionReloadResult>>();
-export function reloadAgentSessionById(sessionId:string,options:{idleOnly?:boolean}={}):Promise<SessionReloadResult> {
+export function canPromoteTerminalConversation(session:Session) {
+  return session.mode==='terminal' && !!nativeConversationId(session) && !!agentForSession(session).launch.supportsPlatformTools;
+}
+
+function canPromoteForUser(session:Session,userId:string) {
+  const agent=agentForSession(session).descriptor.id;
+  return session.created_by_user_id===userId && userCanUseToolForProject(userId,session.project_id,'session',agent) &&
+    userCanUseSessionTool(userId,session.id,agent,'session','write');
+}
+
+export function reloadAgentSessionById(sessionId:string,options:{idleOnly?:boolean;promoteForUser?:string}={}):Promise<SessionReloadResult> {
   const pending=sessionReloads.get(sessionId);if(pending)return pending;
   if(sessionLifecyclePromises.has(sessionId))return Promise.resolve({ok:false,error:'会话正在启动或连接，请稍后重载'});
+  const original=getSession(sessionId);
+  const promote=!!original&&!!options.promoteForUser&&canPromoteTerminalConversation(original);
+  if(promote){
+    if(!canPromoteForUser(original,options.promoteForUser!))return Promise.resolve({ok:false,error:'当前用户没有将此终端切换为对话的权限'});
+    const adapter=agentForSession(original);
+    const convert=adapter.lifecycle.promoteTerminalConversation;
+    if(convert){
+      const context=sessionAgentContext(original);
+      const operation=(async()=>{
+        try{
+          const runtime=await adapter.runtime.read(context);
+          if(!canReplaceAgentConversation(runtime)||await adapter.input.hasQueuedFollowUp?.(context))
+            return {ok:false,error:'等待当前任务结束后切换为对话',awaiting_idle:true};
+          const current=getSession(sessionId);
+          if(!current||current.mode!==original.mode||nativeConversationId(current)!==context.nativeId||
+             current.agent_environment_id!==original.agent_environment_id||!canPromoteForUser(current,options.promoteForUser!))
+            return {ok:false,error:'会话已变化，请重新读取'};
+          const result=await convert(context);
+          if(result.ok)insertEvent({session_id:sessionId,type:'session_reload',data:{
+            nativeSessionId:nativeConversationId(getSession(sessionId)!),conversationPromoted:true,
+          }});
+          return result;
+        }catch(error){return {ok:false,error:error instanceof Error?error.message:'无法把旧标签切换为对话'};}
+      })();
+      sessionReloads.set(sessionId,operation);
+      return operation.finally(()=>{if(sessionReloads.get(sessionId)===operation)sessionReloads.delete(sessionId);});
+    }
+  }
   const operation=runSessionLifecycle<SessionReloadResult>(sessionId,async()=>{
     const session=getSession(sessionId);
     if(!session||!nativeConversationId(session)||!agentForSession(session).descriptor.capabilities.reload)return {ok:false,error:'此 agent 没有可重载的原生会话'};
@@ -3066,7 +3105,8 @@ export function reloadAgentSessionById(sessionId:string,options:{idleOnly?:boole
     try {
       const version=await adapter.lifecycle.preflight(context);
       if(cancelledSessionLifecycles.has(sessionId))throw Error('重载已取消');
-      if(options.idleOnly&&(await adapter.runtime.read(context)).state!=='idle'){recordReload('failed');return {ok:false,error:'会话仍在执行或等待交互，已保留当前任务，请完成后再接入实时输出'};}
+      if(promote && !canReplaceAgentConversation(await adapter.runtime.read(context)))return {ok:false,error:'等待当前任务结束后切换为对话',awaiting_idle:true};
+      if(!promote&&options.idleOnly&&(await adapter.runtime.read(context)).state!=='idle'){recordReload('failed');return {ok:false,error:'会话仍在执行或等待交互，已保留当前任务，请完成后再接入实时输出'};}
       await captureTabConversationMemory(context);
       if(cancelledSessionLifecycles.has(sessionId))throw Error('重载已取消');
       const terminalHosted=sessionAgentHost(session,adapter)==='terminal';
@@ -3085,7 +3125,16 @@ export function reloadAgentSessionById(sessionId:string,options:{idleOnly?:boole
         }
       }finally{worker?.off('exit',onExit);}
       if(cancelledSessionLifecycles.has(sessionId)||!getSession(sessionId))throw Error('重载已取消');
-      await resumeCrashedSessionUnlocked(getSession(sessionId)!,project.path,true);
+      if(promote){
+        if(!canPromoteForUser(session,options.promoteForUser!))throw Error('会话权限已变化');
+        getDb().prepare("UPDATE sessions SET mode='session',agent_session_host='managed',status='launching',task=CASE WHEN task='Terminal' THEN '' ELSE task END WHERE id=?").run(sessionId);
+      }
+      try{await resumeCrashedSessionUnlocked(getSession(sessionId)!,project.path,true);}
+      catch(error){
+        if(promote)getDb().prepare("UPDATE sessions SET mode=?,agent_session_host=?,status=?,task=? WHERE id=? AND status='launching'")
+          .run(session.mode,session.agent_session_host??null,session.status==='running'?'failed':session.status,session.task,sessionId);
+        throw error;
+      }
       insertEvent({session_id:sessionId,type:'session_reload',data:{nativeSessionId:nativeConversationId(session),clientVersion:version}});
       recordReload('completed');
       return {ok:true,...version?{client_version:version}:{}};
@@ -3122,7 +3171,7 @@ export function compactSessionConversation(sessionId:string,expectedNativeId?:st
   },()=>({ok:false,error:'此 agent 正在处理其他会话操作，请稍后重试'}));
 }
 
-export function newSessionConversation(sessionId:string,preference?:import('./agents/types.js').ModelPreference,replacement?:{environmentId:string;copiesHistory?:boolean;prepare:(context:import('./agents/types.js').AgentContext)=>Promise<string>},expectedNativeId?:string,targetEnvironmentId?:string,options?:{preserveHistory?:boolean;verifySource?:()=>Promise<void>;deferArchive?:boolean}):Promise<SessionReloadResult&{history_id?:string;previous_conversation_deletion?:'pending'|'failed';warning?:string}> {
+export function newSessionConversation(sessionId:string,preference?:import('./agents/types.js').ModelPreference,replacement?:{environmentId?:string;copiesHistory?:boolean;promoteToConversation?:boolean;prepare:(context:import('./agents/types.js').AgentContext)=>Promise<string>},expectedNativeId?:string,targetEnvironmentId?:string,options?:{preserveHistory?:boolean;verifySource?:()=>Promise<void>;deferArchive?:boolean}):Promise<SessionReloadResult&{history_id?:string;previous_conversation_deletion?:'pending'|'failed'}> {
   if(sessionLifecyclePromises.has(sessionId))return Promise.resolve({ok:false,error:'此 agent 正在处理其他会话操作，请稍后重试'});
   return runSessionLifecycle(sessionId,async()=>{
     const session=getSession(sessionId);
@@ -3161,19 +3210,22 @@ export function newSessionConversation(sessionId:string,preference?:import('./ag
         if(!(adapter.lifecycle.supportsFreshModel ?? (await adapter.controls.read(context)).supports_fresh_model))throw Error('此 Agent 尚不支持为新会话指定模型');
         preference=await adapter.controls.validate(context,preference);
       }
-      const launchSession=replacement?.copiesHistory&&!sessionStatusMayHaveProcess(session.status)
+      const promote=replacement?.promoteToConversation===true;
+      const preparingSession=replacement?.copiesHistory&&!sessionStatusMayHaveProcess(session.status)
         ?{...session,status:'launching'}:session;
+      const launchSession=promote?{...preparingSession,mode:'session' as const}:preparingSession;
       const platformTools=await sessionPlatformTools(launchSession);
+      if(promote&&!platformTools.platformToolEnvironment)throw Error('无法配置平台身份，原会话已保留');
       const launchContext={...context,session:launchSession,projectPath:project.path,...platformTools};
       // Codex connects to MCP during the fork, before the new binding is active.
-      const setLaunchStatus=launchSession!==session&&platformTools.platformToolEnvironment
+      const setLaunchStatus=preparingSession!==session&&platformTools.platformToolEnvironment
         ?getDb().prepare(`UPDATE sessions SET status=? WHERE id=? AND status=?
           AND COALESCE(native_session_id,codex_session_id,claude_session_id)=?`):undefined;
       if(setLaunchStatus&&setLaunchStatus.run('launching',sessionId,session.status,context.nativeId).changes!==1)
         throw Error('agent 状态已变化，切换尚未执行');
       let prepared:string;
       try{
-        prepared=replacement?await replacement.prepare(launchContext):environmentChange
+        prepared=replacement?await (promote?withAgentDocsConversationPromotion(session,()=>replacement.prepare(launchContext)):replacement.prepare(launchContext)):environmentChange
           ?await adapter.lifecycle.prepareFreshInEnvironment!(launchContext,targetEnvironmentId!,preference)
           :await adapter.lifecycle.prepareFresh(launchContext,preference);
       }finally{
@@ -3188,9 +3240,12 @@ export function newSessionConversation(sessionId:string,preference?:import('./ag
         const current=getSession(sessionId);
         if(!current||nativeConversationId(current)!==context.nativeId||
           current.agent_id!==session.agent_id||current.project_id!==session.project_id||
+          current.mode!==session.mode||
           (current.agent_environment_id||'native')!==(session.agent_environment_id||'native')) {
           throw Error(expectedNativeId?'原会话已变化，未发送简要历史':'原会话已变化，请重新打开后重试');
         }
+        if(promote&&(!current.created_by_user_id||current.created_by_user_id!==session.created_by_user_id||
+            !canPromoteForUser(current,current.created_by_user_id)))throw Error('会话权限已变化');
       };
       checkSource();
       if(expectedNativeId){
@@ -3228,7 +3283,7 @@ export function newSessionConversation(sessionId:string,preference?:import('./ag
       getDb().transaction(()=>{
         activateFreshConversation(sessionId,history!,fresh!);
         if(environmentChange)getDb().prepare('UPDATE sessions SET agent_environment_id=? WHERE id=?').run(targetEnvironmentId==='native'?null:targetEnvironmentId,sessionId);
-        if(options?.preserveHistory){
+        if(options?.preserveHistory||promote){
           getDb().prepare('UPDATE sessions SET task=? WHERE id=?').run(session.task,sessionId);
           getDb().prepare(`INSERT OR IGNORE INTO user_ui_state(user_id,key,value,updated_at)
             SELECT user_id,?,value,updated_at FROM user_ui_state WHERE key=?`).run(`session-control:${sessionId}`,`session-control:${history}`);
@@ -3237,6 +3292,7 @@ export function newSessionConversation(sessionId:string,preference?:import('./ag
           if(replacement.environmentId)getDb().prepare('UPDATE sessions SET agent_environment_id=?,task=?,created_at=? WHERE id=?').run(replacement.environmentId,session.task,session.created_at,sessionId);
           else getDb().prepare('UPDATE sessions SET agent_environment_id=NULL,task=?,created_at=? WHERE id=?').run(session.task,session.created_at,sessionId);
           if(replacement.copiesHistory)getDb().prepare("UPDATE sessions SET status='launching' WHERE id=?").run(sessionId);
+          if(promote)getDb().prepare("UPDATE sessions SET mode='session',agent_session_host='managed',task=CASE WHEN task='Terminal' THEN '' ELSE task END WHERE id=?").run(sessionId);
           getDb().prepare('INSERT OR IGNORE INTO conversation_attachments(session_id,client_id,input_key,input_text,attachments) SELECT ?,client_id,input_key,input_text,attachments FROM conversation_attachments WHERE session_id=?').run(sessionId,history);
           getDb().prepare('INSERT OR IGNORE INTO conversation_batches(session_id,client_id,parts,message_id) SELECT ?,client_id,parts,message_id FROM conversation_batches WHERE session_id=?').run(sessionId,history);
           getDb().prepare('INSERT OR IGNORE INTO conversation_input_sources(session_id,client_id,kind,label,message_id) SELECT ?,client_id,kind,label,message_id FROM conversation_input_sources WHERE session_id=?').run(sessionId,history);
@@ -3251,7 +3307,7 @@ export function newSessionConversation(sessionId:string,preference?:import('./ag
       recordNew('completed',{related_native_id:fresh});
       recordSessionBinding(current,fresh,context.nativeId);
       if(replacement)beginSessionAction(sessionAgentContext(current),'environment',{related_native_id:context.nativeId??undefined})('completed');
-      if(replacement?.copiesHistory)await transferTabConversationMemory(context,fresh,replacement.environmentId);
+      if(replacement?.copiesHistory)await transferTabConversationMemory(context,fresh,replacement.environmentId??'native');
     } catch(error) {
       recordNew('unknown');
       try{restoreFresh?.();}catch{/* Preserve the original failure. */}

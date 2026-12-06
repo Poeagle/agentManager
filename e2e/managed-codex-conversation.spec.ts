@@ -1,19 +1,23 @@
 import { expect, test } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
 
-const {WebSocketServer}=createRequire(import.meta.url)('../server/node_modules/ws') as typeof import('../server/node_modules/ws');
+const require=createRequire(import.meta.url);
+const {WebSocketServer}=require('../server/node_modules/ws') as typeof import('../server/node_modules/ws');
 
-test('Codex opens a replacement conversation and accepts input without connecting the terminal', async ({page}) => {
+for(const legacy of [false,true])test(legacy
+  ?'One reload converts a legacy Codex terminal to chat and keeps its draft'
+  :'Codex opens a replacement conversation and accepts input without connecting the terminal', async ({page}) => {
   const root=join(process.cwd(),'.test-data/e2e');
-  const projectPath=join(root,'managed-codex'),historyPath=join(root,'home/.codex/sessions');
+  const projectPath=join(root,legacy?'legacy-managed-codex':'managed-codex'),historyPath=join(root,'home/.codex/sessions');
   mkdirSync(projectPath,{recursive:true});mkdirSync(historyPath,{recursive:true});
   const engine=createServer();
   const sockets=new WebSocketServer({server:engine});
   const created:string[]=[], sent:Array<{threadId:string;input:Array<{text:string}>}>=[];
+  let forkHasPlatformTools=false;
   sockets.on('connection',socket=>socket.on('message',raw=>{
     const {id,method,params}=JSON.parse(raw.toString());
     if (!id) return;
@@ -25,13 +29,19 @@ test('Codex opens a replacement conversation and accepts input without connectin
         type:'session_meta',timestamp:new Date().toISOString(),payload:{id:threadId,cwd:projectPath,model_provider:'openai'},
       })+'\n');
     }
+    if(method==='thread/fork'){
+      threadId=randomUUID();
+      created.push(threadId);
+      copyFileSync(join(historyPath,'rollout-'+params.threadId+'.jsonl'),join(historyPath,'rollout-'+threadId+'.jsonl'));
+      forkHasPlatformTools=!!params.config?.['mcp_servers.agent_manager']&&!!params.config?.shell_environment_policy?.set?.AGENT_MANAGER_COLLABORATION_SESSION;
+    }
     const thread={id:threadId,model:'model-a',reasoningEffort:'high',modelProvider:'openai',status:{type:'idle'},cwd:projectPath};
     if (method==='initialize') result={userAgent:'codex/0.166.0'};
     if (method==='config/read') result={config:{model:'model-a',model_provider:'openai'}};
     if (method==='model/list') result={data:[{model:'model-a',displayName:'Fixture model',
       supportedReasoningEfforts:[{reasoningEffort:'high'}],defaultReasoningEffort:'high'}]};
-    if (method==='thread/read'||method==='thread/resume'||method==='thread/start')
-      result={thread,sandbox:{type:'dangerFullAccess'},approvalPolicy:'never'};
+    if (['thread/read','thread/resume','thread/start','thread/fork'].includes(method))
+      result={thread,model:'model-a',reasoningEffort:'high',sandbox:{type:'dangerFullAccess'},approvalPolicy:'never'};
     if (method==='thread/turns/list'||method==='thread/queue/list') result={data:[]};
     if (method==='turn/start') {sent.push(params);result={turn:{id:randomUUID(),status:'inProgress'}};}
     socket.send(JSON.stringify({id,result}));
@@ -43,7 +53,9 @@ test('Codex opens a replacement conversation and accepts input without connectin
     expect((await page.request.post(auth.needsSetup?'/api/auth/setup':'/api/auth/login',{
       data:{username:'e2e-admin',password:'test-password'},
     })).ok()).toBeTruthy();
-    const {project}=await(await page.request.post('/api/projects',{data:{name:'Managed Codex',path:projectPath}})).json();
+    const projectResponse=await page.request.post('/api/projects',{data:{name:legacy?'Legacy Codex':'Managed Codex',path:projectPath}});
+    expect(projectResponse.ok()).toBeTruthy();
+    const {project}=await projectResponse.json();
     const create=await page.request.post('/api/sessions',{data:{
       project_id:project.id,project_path:projectPath,mode:'session',cli_type:'codex',
     }});
@@ -52,6 +64,12 @@ test('Codex opens a replacement conversation and accepts input without connectin
     sessionId=session.id;
     expect(session).toMatchObject({status:'running',pid:null,native_session_id:created[0],
       agent:{sessionHost:'managed',terminal:{onDemand:true}}});
+    if(legacy){
+      const Database=require('../server/node_modules/better-sqlite3');
+      const db=new Database(join(root,'agentmanager.db'));
+      try{db.prepare("UPDATE sessions SET mode='terminal' WHERE id=?").run(sessionId);}
+      finally{db.close();}
+    }
     await page.request.put('/api/settings',{data:{settings:{statusline_prompted:'true'}}});
     await page.request.put('/api/user-state/app',{data:{value:{
       projectTabs:[{projectId:project.id,projectName:project.name}],activeTab:'project-'+project.id,
@@ -66,6 +84,17 @@ test('Codex opens a replacement conversation and accepts input without connectin
     await page.goto('/');
     const composer=page.getByRole('textbox',{name:'发送给当前 Agent 的消息'});
     await composer.fill('新会话里的草稿');
+    if(legacy){
+      await page.getByRole('button',{name:'重载 agent',exact:true}).click();
+      await expect.poll(async()=>(await(await page.request.get('/api/sessions/'+sessionId)).json()).session?.mode).toBe('session');
+      await expect(page.getByRole('button',{name:'对话',exact:true})).toHaveAttribute('aria-pressed','true');
+      await expect(composer).toHaveText('新会话里的草稿');
+      expect(forkHasPlatformTools).toBe(true);
+      expect(created).toHaveLength(2);
+      expect(terminalConnections).toEqual([]);
+      expect(sent).toEqual([]);
+      return;
+    }
     await page.getByRole('button',{name:'新开',exact:true}).click();
     await expect(page.getByRole('img',{name:/Codex 新会话已就绪/}).first()).toBeVisible();
     expect(created).toHaveLength(2);

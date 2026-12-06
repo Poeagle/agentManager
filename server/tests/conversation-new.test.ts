@@ -624,6 +624,90 @@ describe('fresh conversation in the same agent',()=>{
 describe('environment replacement lifecycle',()=>{
  const fresh='019ff001-4444-7444-8444-444444444444';
  function target(){getDb().prepare("INSERT INTO agent_environments(id,agent_id,name,kind,enabled,config,allowed_user_ids) VALUES('account:fixture','codex','Fixture','account',1,?, '[]')").run(JSON.stringify({username:'fixture',port:22,identityFile:'',codexCommand:'codex',codexHome:''}));}
+ it.each(['idle','busy','rollback'] as const)('reloads a legacy terminal agent in place as a fully connected conversation (%s)',async scenario=>{
+  target();
+  const owner=createUser({username:'promotion-owner',password:'password1',role:'admin'}).id;
+  getDb().prepare("UPDATE projects SET owner_id=? WHERE id='new-project'").run(owner);
+  getDb().prepare("UPDATE sessions SET mode='terminal',agent_session_host='managed',agent_environment_id='account:fixture',created_by_user_id=? WHERE id='new-test'").run(owner);
+  const agent=getAgent('codex');
+  const runtime=vi.spyOn(agent.runtime,'read').mockResolvedValue({state:scenario==='busy'?'running':'idle'} as any);
+  vi.spyOn(agent.input,'hasQueuedFollowUp').mockResolvedValue(false);
+  let emit:((frame:AgentStreamFrame)=>void)|undefined;
+  vi.spyOn(agent.stream,'observe').mockImplementation((_context,notify)=>{
+   emit=notify;
+   return Object.assign(()=>{}, {respond:()=>{}});
+  });
+  const app=Fastify();
+  app.addHook('onRequest',authHook);
+  let authorization='';
+  let forked=false;
+  const rpc=vi.fn(async(method:string,params:any)=>{
+   if(method==='thread/read')return {thread:{id:native,model:'fixture-model',reasoningEffort:'high',modelProvider:'openai',
+    historyMode:'paginated',status:{type:'idle'}}};
+   if(method==='thread/turns/list')return {data:[{id:'old-turn'}]};
+   if(method==='thread/resume')return {thread:{id:params.threadId,status:{type:'idle'}},model:'fixture-model',
+    reasoningEffort:'high',sandbox:{type:'dangerFullAccess'},approvalPolicy:'never'};
+   if(method==='thread/fork'){
+    forked=true;
+    expect(params.threadId).toBe(native);
+    expect(currentCodexEngine().environmentId).toBe('account:fixture');
+    authorization=params.config['mcp_servers.agent_manager'].http_headers.Authorization;
+    expect(authorization==='Bearer '+params.config.shell_environment_policy.set.AGENT_MANAGER_COLLABORATION_SESSION).toBe(true);
+    const handshake=await app.inject({method:'POST',url:'/api/agent-docs/mcp',headers:{authorization,accept:'application/json, text/event-stream'},
+     payload:{jsonrpc:'2.0',id:1,method:'initialize',params:{protocolVersion:'2025-06-18',capabilities:{},clientInfo:{name:'promotion-fixture',version:'1'}}}});
+    expect(handshake.statusCode).toBe(200);
+    expect(getSession('new-test')?.mode).toBe('terminal');
+    return {thread:{id:fresh}};
+   }
+   throw Error('Unexpected request '+method);
+  });
+  vi.mocked(withCodexConnection).mockImplementation(async action=>action(rpc,{userAgent:'codex/0.167.0'}));
+  try{
+   await app.register(sessionRoutes,{prefix:'/api'});
+   await app.register(agentDocsRoutes,{prefix:'/api'});
+   if(scenario==='rollback')vi.mocked(prepareCodexModelRecovery).mockRejectedValueOnce(Error('target startup failed'));
+   const response=await app.inject({method:'POST',url:'/api/sessions/new-test/reload',
+    headers:{cookie:'agentmanager_session='+createAuthSession(owner)}});
+   expect(response.statusCode,response.body).toBe(scenario==='busy'?202:scenario==='rollback'?409:200);
+   if(scenario==='busy'){
+    expect(response.json()).toMatchObject({ok:true,scheduled:true,session:{id:'new-test',mode:'terminal',native_session_id:native}});
+    expect(forked).toBe(false);
+    expect(rpc).not.toHaveBeenCalledWith('turn/interrupt',expect.anything());
+    runtime.mockResolvedValue({state:'idle'} as any);
+    emit?.({type:'snapshot',busy:false,stage:'idle',messages:[]} as AgentStreamFrame);
+    await vi.waitFor(()=>expect(getSession('new-test')).toMatchObject({mode:'session',status:'running'}));
+   }
+   if(scenario==='rollback'){
+    expect(getSession('new-test')).toMatchObject({id:'new-test',mode:'terminal',agent_environment_id:'account:fixture',native_session_id:native});
+    expect((await app.inject({url:'/api/agent-docs/capabilities',headers:{authorization}})).statusCode).toBe(401);
+    return;
+   }
+   expect(getSession('new-test')).toMatchObject({id:'new-test',mode:'session',agent_environment_id:'account:fixture',
+    native_session_id:fresh,status:'running',agent:{sessionHost:'managed'}});
+   expect(forked).toBe(true);
+   const capabilities=await app.inject({url:'/api/agent-docs/capabilities',headers:{authorization}});
+   expect(capabilities.json()).toMatchObject({source_tab_id:'new-test',project_id:'new-project',user:{id:owner}});
+   expect(capabilities.json().operations).toContain('send-message');
+   expect(getDb().prepare("SELECT count(*) n FROM conversation_attachments WHERE session_id='new-test'").get()).toEqual({n:1});
+   expect(rpc).not.toHaveBeenCalledWith('turn/start',expect.anything());
+  }finally{await app.close();}
+ });
+ it('reloads a legacy Claude terminal with the same native conversation and platform tools',async()=>{
+  const owner=createUser({username:'claude-promotion-owner',password:'password1',role:'admin'}).id;
+  getDb().prepare("UPDATE projects SET owner_id=? WHERE id='new-project'").run(owner);
+  getDb().prepare("UPDATE sessions SET mode='terminal',agent_session_host='terminal',cli_type='claude',claude_session_id=?,codex_session_id=NULL,created_by_user_id=? WHERE id='new-test'").run(native,owner);
+  const agent=getAgent('claude');
+  vi.spyOn(agent.lifecycle,'preflight').mockResolvedValue(null);
+  vi.spyOn(agent.runtime,'read').mockResolvedValue({state:'idle'} as any);
+  vi.spyOn(agent.stream,'observe').mockReturnValue(Object.assign(()=>{}, {respond:()=>{}}));
+  const prepare=vi.spyOn(agent.launch,'prepare').mockResolvedValue({nativeId:native});
+  expect(await reloadCodexSessionById('new-test',{promoteForUser:owner})).toMatchObject({ok:true});
+  expect(prepare).toHaveBeenCalledOnce();
+  expect(prepare.mock.calls[0][0]).toMatchObject({nativeId:native,session:{mode:'session'},
+   platformToolInstructions:expect.stringContaining('<octoally_tab_identity>'),
+   platformToolEnvironment:{AGENT_MANAGER_COLLABORATION_SESSION:expect.any(String)}});
+  expect(getSession('new-test')).toMatchObject({id:'new-test',mode:'session',native_session_id:native,status:'running',agent:{sessionHost:'managed'}});
+ });
  it.each(['resume','auto-reconnect','reload','switch'] as const)('uses the bound Engine to %s a Codex conversation that began in a terminal',async operation=>{
   target();
   getDb().prepare("UPDATE sessions SET mode='terminal',status='completed',agent_environment_id=? WHERE id='new-test'")

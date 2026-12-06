@@ -161,6 +161,11 @@ export const codexAdapter: AgentAdapter = {
         } },
     lifecycle: {
         supportsFreshModel: true,
+        promoteTerminalConversation: async context => {
+            const {session}=context;
+            const {transferCodexEnvironment}=await import('./environment-transfer.js');
+            return transferCodexEnvironment(session.id!,session.created_by_user_id!,sessionEnvironmentId(session),undefined,requireNative(context),{promoteTerminal:true});
+        },
         bind: async (context, nativeId) => { if (context.session.id)
             (await import('./identity.js')).persistCodexBinding(context.session.id, nativeId); },
         preflight: async (context) => {

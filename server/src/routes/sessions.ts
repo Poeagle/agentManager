@@ -40,6 +40,7 @@ import {attachExistingSession} from '../services/session-attachment.js';
 import {canManageTabShareLinks, createTabShareLink, listTabShareLinks, MAX_SHARE_LIFETIME_MS,
   revokeTabShareLink, supportsTabShareQuestions} from '../services/tab-share-links.js';
 import {BinaryUploadError,binaryUploadLength,binaryUploadParser,saveBinaryUpload} from '../services/file-upload.js';
+import {notificationSession,putNotification} from '../services/notifications.js';
 
 const MAX_PASTED_IMAGE_BYTES = 10 * 1024 * 1024;
 const MAX_LEGACY_PASTED_FILE_BYTES = 100 * 1024 * 1024;
@@ -147,8 +148,14 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
         const key=keyHash?getDb().prepare('SELECT expires_at FROM api_keys WHERE token_hash=? AND user_id=?').get(keyHash,userId) as {expires_at:string}|undefined:null;
         if(!current||!['running','detached'].includes(current.status)||nativeConversationId(current)!==nativeConversationId(session)||current.created_by_user_id!==userId||!userHasPermission(userId,'agent_api','write')||keyHash&&(!key||Date.parse(key.expires_at)<=Date.now())||!canAccessSessionByRow(userId,current)||!canUseSessionEnvironment(current,userId)){stop();return;}
         if(onlyTimedOut&&await sessionManager.terminalReconnectTimedOut(session.id)!==true){stop();return;}
-        const result=await sessionManager.reloadAgentSessionById(session.id,{idleOnly:true});
-        if(result.ok||!result.error?.includes('会话仍在执行'))stop();
+        const promote=sessionManager.canPromoteTerminalConversation(current);
+        const result=await sessionManager.reloadAgentSessionById(session.id,promote?{idleOnly:true,promoteForUser:userId}:{idleOnly:true});
+        if(result.ok||(!result.awaiting_idle&&!result.error?.includes('会话仍在执行'))){
+          stop();
+          const notice=promote&&!result.ok?notificationSession(current.id):undefined;
+          if(notice)putNotification(notice,{source_id:'terminal:conversation-promotion',kind:'error',state:'pending',
+            title:'旧标签切换为对话失败',body:result.error??'请重新打开标签检查状态后重试。'});
+        }
       }catch{stop();}finally{busy=false;}
     };
     try{unsubscribe=observeAgentConversation(session,frame=>{const state=frame.type==='snapshot'?frame:frame.type==='patch'?frame.state:undefined;if(state&&!state.busy&&state.stage==='idle')queueMicrotask(()=>void changed());});}
@@ -515,9 +522,18 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
     const session=sessionManager.getSession(req.params.id);
     if(!session||!userCanAccessSession(req.user!.id,session.id,'write')||!canAccessSessionByRow(req.user!.id,session))return reply.code(404).send({error:'Session not found'});
     if(!requirePermission(req,reply,'agent_api','write'))return reply;
-    if(req.body?.when_idle===true){const token=req.apiKeyGrants?/^Bearer (\S+)$/.exec(req.headers.authorization||'')?.[1]:undefined;if(!reloadWhenIdle(session,req.user!.id,token?hashApiKey(token):null))return reply.code(409).send({error:'无法安排空闲后恢复'});return reply.code(202).send({ok:true,scheduled:true});}
+    const defer=()=>{
+      if(!['running','detached'].includes(session.status))return reply.code(409).send({error:'会话已结束，暂时无法安排空闲后重载'});
+      const token=req.apiKeyGrants?/^Bearer (\S+)$/.exec(req.headers.authorization||'')?.[1]:undefined;
+      if(!reloadWhenIdle(session,req.user!.id,token?hashApiKey(token):null))return reply.code(409).send({error:'无法安排空闲后恢复'});
+      return reply.code(202).send({ok:true,scheduled:true,session});
+    };
+    if(req.body?.when_idle===true)return defer();
     deferredReloads.get(session.id)?.();
-    const result=await sessionManager.reloadAgentSessionById(session.id);
+    const result=await (sessionManager.canPromoteTerminalConversation(session)
+      ?sessionManager.reloadAgentSessionById(session.id,{promoteForUser:req.user!.id})
+      :sessionManager.reloadAgentSessionById(session.id));
+    if(result.awaiting_idle)return defer();
     if(!result.ok)return reply.code(409).send({error:result.error});
     return {...result,session:sessionManager.getSession(session.id)};
   });

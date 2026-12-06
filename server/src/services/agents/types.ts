@@ -794,6 +794,8 @@ export interface AgentLifecyclePort {
   /** Static capability: preparing a fresh session can accept a model preference. */
   supportsFreshModel?: boolean;
   preflight(context: AgentContext): Promise<string | null>;
+  /** Some Engines must replace the native thread to add conversation tools. */
+  promoteTerminalConversation?(context: AgentContext): Promise<{ok:boolean;error?:string;warning?:string}>;
   bind(context: AgentContext, nativeId: string): Promise<void>;
   compact(context: AgentContext): Promise<void>;
   prepareFresh(

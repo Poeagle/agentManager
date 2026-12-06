@@ -27,6 +27,22 @@ afterEach(()=>{client.clear();vi.unstubAllGlobals();});
 function typeDraft(node:HTMLElement,value:string){node.textContent=value;fireEvent.input(node);}
 function mount(onReload?:()=>Promise<void>) {return render(<QueryClientProvider client={client}><SessionWorkspacePane session={session} userId="u" active onReload={onReload} renderTerminal={(visible,suspended,ready)=><Raw visible={visible} suspended={suspended} ready={ready}/>} /></QueryClientProvider>);}
 describe('chat/raw terminal display',()=>{
+  it('switches a legacy agent to chat in one reload and keeps its draft',async()=>{
+    const legacy={...session,mode:'terminal' as const};
+    const reload=vi.fn(async()=>{});
+    const pane=(row:Session)=><QueryClientProvider client={client}><SessionWorkspacePane session={row} userId="u" active onReload={reload}
+      renderTerminal={(visible,suspended,ready)=><Raw visible={visible} suspended={suspended} ready={ready}/>} /></QueryClientProvider>;
+    const view=render(pane(legacy));
+    const composer=await screen.findByRole('textbox',{name:'发送给当前 Agent 的消息'});
+    typeDraft(composer,'这条草稿继续保留');
+    fireEvent.click(screen.getByRole('button',{name:'原始终端',exact:true}));
+    fireEvent.click(await screen.findByRole('button',{name:'重载 agent',exact:true}));
+    expect(reload).toHaveBeenCalledOnce();
+    view.rerender(pane({...session,native_session_id:'promoted-native',agent:{...sessionAgent(session),sessionHost:'managed'}}));
+    expect(screen.getByRole('button',{name:'对话',exact:true})).toHaveAttribute('aria-pressed','true');
+    expect(screen.getByRole('textbox',{name:'发送给当前 Agent 的消息'})).toHaveTextContent('这条草稿继续保留');
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
   it.each(['full','notification'] as const)('keeps message and progress statistics scoped to the %s presentation',async presentation=>{
     const statistics={turn_id:'turn',sequence:1,complete:true,requests:1,tool_calls:3,tool_rounds:2,tokens:{total_tokens:500,input_tokens:400,output_tokens:100}};
     page.messages=[page.messages[0],{id:'progress',role:'assistant',phase:'commentary',text:'检查进展',timestamp:'2026-11-17T00:00:01Z',turn_id:'turn',statistics},{...page.messages[1],phase:'final',turn_id:'turn',statistics}];

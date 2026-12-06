@@ -8,11 +8,12 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { config } from '../config.js';
 import { CONVERSATION_HISTORY_HINT } from '../shared/conversation-brief.js';
-import { userCanUseSessionTool } from '../auth.js';
+import { userCanUseSessionTool, userCanUseToolForProject } from '../auth.js';
 import { isRetiredEnvironment } from './agents/environment-access.js';
 import { userHasPermission } from './rbac.js';
 import type { AgentSession } from './agents/types.js';
 import { agentDocsApiPath, agentDocsMcpPath } from './agent-docs-mcp.js';
+import { nativeConversationId } from './session-identity.js';
 
 export { agentDocsApiPath } from './agent-docs-mcp.js';
 export const agentDocsLiveStates = ['running', 'pending', 'launching', 'detached', 'released'];
@@ -55,9 +56,23 @@ function installationSecret() {
   return secret;
 }
 
+const preparingConversation = new Map<string, AgentSession>();
+
+/** Permit the new runtime to initialize MCP before the replacement is committed. */
+export async function withAgentDocsConversationPromotion<T>(source: AgentSession & {id:string}, prepare: () => Promise<T>) {
+  preparingConversation.set(source.id, source);
+  try { return await prepare(); }
+  finally { preparingConversation.delete(source.id); }
+}
+
 export function agentDocsTabAccessible(session: AgentSession, level: 'read' | 'write' = 'read') {
   const userId = session.created_by_user_id;
-  return !!(session.id && (session.project_id || channelConversationForSession(session.id)) && userId && session.mode === 'session' &&
+  const source = level === 'read' && session.id ? preparingConversation.get(session.id) : undefined;
+  const preparing = source && session.mode === 'terminal' && source.created_by_user_id === userId &&
+    source.project_id === session.project_id && source.agent_environment_id === session.agent_environment_id &&
+    source.agent_id === session.agent_id && nativeConversationId(source) === nativeConversationId(session) &&
+    !!userId && userCanUseToolForProject(userId,session.project_id,'session',session.agent_id||session.cli_type||'claude');
+  return !!(session.id && (session.project_id || channelConversationForSession(session.id)) && userId && (session.mode === 'session' || preparing) &&
     userHasPermission(userId, 'agent_api', level) &&
     userCanUseSessionTool(userId, session.id, session.agent_id || session.cli_type || 'claude', 'session',level));
 }

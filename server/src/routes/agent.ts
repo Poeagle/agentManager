@@ -131,7 +131,7 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'3.123.0',
+    version:'3.124.0',
     updatedAt:'2026-12-06',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted AgentManager projects, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
@@ -403,6 +403,16 @@ export function getAgentApiContract() {
         },
         response: { ok: 'true', session: 'Resumed Session with the same native identity' },
         errors: { 404:'Session missing or not visible',403:'Agent write or Engine use denied',409:'Recovery conflicted, failed or requires explicit resume',503:'Temporary Engine outage during automatic reconnect' },
+      },
+      {
+        category: 'Sessions',
+        method: 'POST',
+        path: '/api/sessions/:id/reload',
+        keywords: ['重载 agent', '旧终端切换为对话', '加载平台信息', 'reload agent'],
+        description: 'Reload the current agent. For a bound legacy terminal, the owner with project conversation permission can convert the same agent to a conversation and load platform tools. History and attachments are retained. If a legacy turn is still running, conversion waits for it to finish.',
+        request: { when_idle: {type:'boolean',required:false,description:'Schedule reload for an idle turn boundary.'} },
+        response: { ok:'true',session:'Current Session',scheduled:'true on HTTP 202 when reload was deferred' },
+        errors: { 403:'Missing write access or Engine permission',404:'Session missing or not accessible',409:'Reload could not be completed or scheduled' },
       },
       {
         category: 'Session control',

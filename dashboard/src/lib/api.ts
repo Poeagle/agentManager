@@ -492,7 +492,7 @@ export const api = {
     compactConversation:(id:string,expectedNativeId?:string)=>fetchJSON<{ok:boolean}>(`/sessions/${encodeURIComponent(id)}/compact`,{
       method:'POST',...(expectedNativeId?{body:JSON.stringify({expected_native_id:expectedNativeId})}:{}),
     }),
-    reload:(id:string)=>fetchJSON<{ok:boolean;session:Session;client_version?:string}>(`/sessions/${encodeURIComponent(id)}/reload`,{method:'POST'}),
+    reload:(id:string)=>fetchJSON<{ok:boolean;session:Session;client_version?:string;scheduled?:boolean;warning?:string}>(`/sessions/${encodeURIComponent(id)}/reload`,{method:'POST'}),
     deleteRecord: (id: string) =>
       fetchJSON<{ok: boolean}>(`/sessions/${encodeURIComponent(id)}/record`, {method:'DELETE'}),
     queueRecordDeletion: (id: string) =>

@@ -38,7 +38,16 @@ export function SessionWorkspacePane({session,userId,active,renderTerminal,onRes
   const [switchError,setSwitchError]=useState('');
   const [reloadOpen,setReloadOpen]=useState(false),[reloading,setReloading]=useState(false),[reloadError,setReloadError]=useState('');
   const reloadLock=useRef(false),cancel=useRef<HTMLButtonElement>(null),permissions=usePermissions();
-  function openReload(){let rawDraft=false;window.dispatchEvent(new CustomEvent('agentmanager:check-terminal-draft',{detail:{sessionId:session.id,respond:(value:boolean)=>{rawDraft ||= value;}}}));if(rawDraft){setSwitchError('原始终端还有未发送的内容，请先发送或清空后重载。');return;}setSwitchError('');setReloadError('');setReloadOpen(true);}
+  function openReload(){
+    let rawDraft=false;
+    window.dispatchEvent(new CustomEvent('agentmanager:check-terminal-draft',{detail:{sessionId:session.id,respond:(value:boolean)=>{rawDraft ||= value;}}}));
+    if(rawDraft){setSwitchError('原始终端还有未发送的内容，请先发送或清空后重载。');return;}
+    setSwitchError('');setReloadError('');
+    if(legacyConversation){
+      choose('chat');
+      void reload();
+    }else setReloadOpen(true);
+  }
   async function reload(){if(reloadLock.current||!onReload)return;reloadLock.current=true;setReloading(true);setReloadError('');try{await onReload();setReloadOpen(false);}catch(error){setReloadError(error instanceof Error?error.message:'重载失败，请重试');}finally{reloadLock.current=false;setReloading(false);}}
   useEffect(()=>{if(!active&&!reloading)setReloadOpen(false);},[active,reloading]);
   useEffect(()=>{if(resuming||session.status==='pending'||session.status==='launching'||session.status==='detached') setReady(false);},[resuming,session.status]);
@@ -46,6 +55,15 @@ export function SessionWorkspacePane({session,userId,active,renderTerminal,onRes
   const ended=isSessionEnded(session.status);
   const canRecoverOnOpen=ended&&session.can_recover_on_open&&session.my_access_level!=='read'&&hasPermission(permissions.data,'agent_api','write');
   const nativeId=agentNativeId(session);
+  const legacyConversation=session.mode==='terminal'&&!!nativeId;
+  const previousMode=useRef(session.mode);
+  useEffect(()=>{
+    if(previousMode.current==='terminal'&&session.mode==='session'){
+      setView('chat');
+      try{localStorage.setItem(key,'chat');}catch{/* Storage unavailable. */}
+    }
+    previousMode.current=session.mode;
+  },[key,session.mode]);
   useEffect(()=>{
     if(!active||!canRecoverOnOpen||!onRecoverOnOpen||!nativeId)return;
     let closed=false;
@@ -81,12 +99,13 @@ export function SessionWorkspacePane({session,userId,active,renderTerminal,onRes
   const targetRequest=useRef<number|null>(null);
   const chooseFocusView=useRef(choose);chooseFocusView.current=choose;
   useEffect(()=>{if(active&&focusTarget&&targetRequest.current!==focusTarget.requestId){targetRequest.current=focusTarget.requestId;chooseFocusView.current(focusTarget.view||'chat');}},[active,focusTarget]);
-  const controls=<div className="session-pane-switch" role="group" aria-label="会话显示方式"><button disabled={!canChat} title={canChat?'显示你的消息、Agent 进展和回答':'当前为 Shell，绑定 Agent 后可查看对话'} aria-pressed={!raw} onClick={()=>choose('chat')}>对话</button>{terminalAvailable&&<button aria-pressed={raw} onClick={()=>choose('terminal')}>{session.my_access_level==='read'?'终端输出':'原始终端'}</button>}{onReload&&session.my_access_level!=='read'&&agentSupports(session,'reload')&&agentNativeId(session)&&hasPermission(permissions.data,'agent_api','write')&&<button type="button" className="session-pane-reload" disabled={reloading||resuming} title="保留历史，重新启动此 agent 的 Agent 客户端" onClick={openReload}><RotateCw size={12} className={reloading?'animate-spin':''}/>重载 agent</button>}
+  const reloadTitle=legacyConversation?'保留历史，切换到对话并加载平台信息':'保留历史，重新启动此 agent 的 Agent 客户端';
+  const controls=<div className="session-pane-switch" role="group" aria-label="会话显示方式"><button disabled={!canChat} title={canChat?'显示你的消息、Agent 进展和回答':'当前为 Shell，绑定 Agent 后可查看对话'} aria-pressed={!raw} onClick={()=>choose('chat')}>对话</button>{terminalAvailable&&<button aria-pressed={raw} onClick={()=>choose('terminal')}>{session.my_access_level==='read'?'终端输出':'原始终端'}</button>}{onReload&&session.my_access_level!=='read'&&agentSupports(session,'reload')&&agentNativeId(session)&&hasPermission(permissions.data,'agent_api','write')&&<button type="button" className="session-pane-reload" disabled={reloading||resuming} title={reloadTitle} onClick={openReload}><RotateCw size={12} className={reloading?'animate-spin':''}/>重载 agent</button>}
     {raw && shareAction}
   </div>;
   return <div className="session-pane">
     {reloadOpen&&<Dialog title="重载 agent" onClose={()=>setReloadOpen(false)} busy={reloading} initialFocus={cancel}>
-      <p className="text-sm leading-relaxed">重载会中断此会话当前正在执行的任务，并使用对应的 Agent 连接 重新打开同一段对话。历史消息、对话输入框中未发送的文字和附件会保留。</p>
+      <p className="text-sm leading-relaxed">重载会中断此会话当前正在执行的任务，并重新连接对应的 Agent。历史消息、对话草稿和附件会保留。</p>
       <p className="mt-2 text-xs leading-relaxed" style={{color:'var(--text-muted)'}}>会话创建版本是历史记录，重载后仍会保留；实际运行版本可在“详情”中查看。</p>
       {reloadError&&<p role="alert" className="session-chat-error">{reloadError}</p>}
       <footer className="mt-4 flex justify-end gap-2 text-xs"><button ref={cancel} type="button" disabled={reloading} onClick={()=>setReloadOpen(false)} className="rounded border px-3 py-2" style={{borderColor:'var(--border)'}}>取消</button><button type="button" disabled={reloading} onClick={()=>void reload()} className="rounded px-3 py-2 text-white" style={{background:'var(--accent)'}}>{reloading?'正在重载…':'重载并保留对话'}</button></footer>

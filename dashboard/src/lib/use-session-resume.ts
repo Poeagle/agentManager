@@ -9,6 +9,7 @@ export interface SessionResumeState {
   startedAt: number;
   error?: string;
   warning?:string;
+  scheduled?:boolean;
   deletionQueued?:boolean;
 }
 
@@ -48,6 +49,11 @@ export function useSessionResume(projectId: string) {
       const result=await request;
       const {session}=result;
       replacing.current.delete(sessionId);
+      if('scheduled' in result&&result.scheduled){
+        pending.current.delete(sessionId);
+        setStates((current)=>({...current,[sessionId]:{phase:'ready',startedAt,action,scheduled:true,warning:'当前任务结束后将自动切换到对话。'}}));
+        return;
+      }
       // Both queries feed ProjectView; an old ended row must not override the
       // resumed row and leave the user looking at history after a successful POST.
       for (const queryKey of [['sessions'], ['project-sessions', projectId]]) {

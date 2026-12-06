@@ -147,6 +147,12 @@ JSON
 {"endpoint_id":"POST /api/sessions/:id/resume","path_params":{"id":"agent ID"},"request_id":"恢复操作的唯一 ID"}
 ```
 
+原先从终端创建且已绑定原生 Agent 的旧标签，所有者可调用 `POST /api/sessions/:id/reload` 在同一个 agent 上切到对话。调用需要项目对应 Agent 的对话权限、agent 写权限和 Engine 使用权限。切换保留历史并加载平台工具。返回 202 和 `scheduled: true` 表示正在等本轮结束。通过 `GET /api/sessions/:id` 核对 `mode` 已变为 `session`。
+
+```json
+{"endpoint_id":"POST /api/sessions/:id/reload","path_params":{"id":"agent ID"},"request_id":"重载操作的唯一 ID"}
+```
+
 ### Codex 消费 Credits 余额
 
 从 `GET /api/codex/environments` 取得账号环境 ID。管理员使用以下请求对象调用 `platform_api.call`，或将它传给 `python3 scripts/platform_api.py call-api`。接口读取五分钟后台缓存，`checked_at` 和 `stale` 表示采集时间和新鲜度。

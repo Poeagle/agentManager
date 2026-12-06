@@ -94,7 +94,6 @@ const entries = [
     ['POST /api/sessions/adopt', '接管可见的终端会话', 'Body: socket_path, project_id?'],
     ['POST /api/sessions/:id/questions/ignore', '忽略或恢复会话的待回答问题', 'Body: question_ids[], ignored?'],
     ['POST /api/sessions/:id/reconnect', '重新连接现有 agent'],
-    ['POST /api/sessions/:id/reload', '重新加载原生对话会话', 'Body: when_idle?'],
     ['DELETE /api/sessions/:id/record', '一键关闭并永久删除 agent，取消定时任务和分享链接。close_tab=true 需要浏览器登录，返回 202 后后台停止和清理', 'Query: close_tab=true, or stop? and background?'],
     ['POST /api/sessions/records/ended', '把指定已结束会话加入批量删除队列', 'Body: project_id, session_ids[]'],
     ['DELETE /api/sessions/records/ended', '永久删除自己的项目已结束会话记录', 'Query: project_id'],
