@@ -38,3 +38,72 @@ test('a detached chat reconnects independently of the raw terminal and preserves
   await page.request.delete(`/api/sessions/${session.id}`).catch(()=>{});
  }
 });
+
+test('a sidebar question is actionable before conversation history catches up', async ({page}) => {
+  const auth = await (await page.request.get('/api/auth/status')).json();
+  expect((await page.request.post(auth.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
+    data: {username: 'e2e-admin', password: 'test-password'},
+  })).ok()).toBeTruthy();
+  const path = join(process.cwd(), '.test-data/e2e/pending-question-project');
+  mkdirSync(path, {recursive: true});
+  const {project} = await (await page.request.post('/api/projects', {data: {name: '待答事项', path}})).json();
+  const {session} = await (await page.request.post('/api/sessions', {
+    data: {project_id: project.id, project_path: path, mode: 'terminal'},
+  })).json();
+  const native = '019ff001-dead-7bee-8bee-deadbeef1242';
+  const require = createRequire(import.meta.url);
+  const Database = require('../server/node_modules/better-sqlite3');
+  const db = new Database(join(process.cwd(), '.test-data/e2e/agentmanager.db'));
+  try {
+    db.prepare('UPDATE sessions SET cli_type=?,codex_session_id=? WHERE id=?').run('codex', native, session.id);
+  } finally { db.close(); }
+  await page.request.put('/api/settings', {data: {settings: {statusline_prompted: 'true'}}});
+  await page.request.put('/api/user-state/app', {data: {value: {
+    projectTabs: [{projectId: project.id, projectName: project.name}], activeTab: `project-${project.id}`,
+  }}});
+  await page.request.put(`/api/user-state/${encodeURIComponent(`project:${project.id}`)}`, {data: {value: {
+    terminalInstances: [{id: session.id, label: '开发'}], activeTerminalId: session.id,
+  }}});
+
+  const earlier = {
+    source: 'codex_stream', session_id: native, state: 'idle', last_activity_at: null,
+    observed_at: '2026-11-03T00:00:00Z', pending_question_count: 0, pending_questions: [],
+  };
+  const question = {id: 'machine', title: '故障发生在哪台机器？', options: null};
+  let publish: ((runtime: unknown) => void) | undefined;
+  let releaseHistory!: () => void;
+  const initialHistory = new Promise<void>(resolve => { releaseHistory = resolve; });
+  await page.routeWebSocket('**/api/stream', socket => {
+    publish = runtime => socket.send(JSON.stringify({
+      type: 'session.runtime', session_id: session.id, data: JSON.stringify({runtime}),
+    }));
+  });
+  await page.routeWebSocket(`**/api/sessions/${session.id}/conversation/stream?*`, socket =>
+    socket.send(JSON.stringify({type: 'snapshot', messages: [], busy: false, stage: 'idle'})));
+  await page.route(`**/api/sessions/${session.id}/conversation?*`, async route => {
+    const response = await route.fetch();
+    await initialHistory;
+    await route.fulfill({response, json: {...await response.json(), runtime: earlier, messages: [], has_more: true}});
+  });
+
+  try {
+    await page.goto('/');
+    const row = page.locator(`[data-session-id="${session.id}"]`).filter({hasText: '开发'});
+    const chat = page.getByRole('region', {name: '会话对话'}).filter({visible: true});
+    await expect(chat.getByText('Loading conversation…')).toBeVisible();
+    await expect(row.getByRole('img', {name: 'Codex 原生状态未知'})).toBeVisible();
+    await expect.poll(() => !!publish).toBe(true);
+    publish!({...earlier, observed_at: new Date().toISOString(), pending_question_count: 1,
+      pending_questions: [{id: 'old-question', timestamp: '2026-11-02T00:00:00Z', questions: [question]}]});
+    await expect(row.getByRole('img', {name: '有 1 个问题待回答 · 本轮已结束'})).toBeVisible();
+    releaseHistory();
+    await expect(chat.getByRole('region', {name: 'codex 向你提问'})).toContainText(question.title);
+    await expect(chat.getByRole('button', {name: '全部忽略'})).toBeVisible();
+    await page.setViewportSize({width: 390, height: 844});
+    await expect(chat.getByRole('button', {name: '提交回答'})).toBeVisible();
+  } finally {
+    releaseHistory();
+    await page.unrouteAll({behavior: 'wait'});
+    await page.request.delete(`/api/sessions/${session.id}`).catch(() => {});
+  }
+});

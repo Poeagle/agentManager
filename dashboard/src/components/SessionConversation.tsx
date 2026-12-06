@@ -1647,7 +1647,17 @@ export function SessionConversation({
   const stopButton=busy&&canWrite&&agentSupports(session,'stopTurn')?<button type="button" className="session-chat-stop" aria-keyshortcuts="Escape" aria-label={stoppingTurn?'正在停止当前执行':'停止当前执行'} title={stoppingTurn?'停止请求已发送，等待状态更新':'停止当前执行（Esc），保留会话和草稿'} disabled={!!stoppingTurn||liveState!=='connected'||!liveProgress.turn_id} onClick={()=>void stopCurrentTurn()}>{stoppingTurn?<Loader2 size={17} className="animate-spin"/>:<Square size={16}/>}</button>:null;
   const waitingForText =
     !compaction.running && busy && !currentAnswer && !activeError && !waiting;
-  const ignoredKey = JSON.stringify(page?.runtime?.ignored_question_ids || []);
+  const questionNativeId = agentNativeId(session) ?? page?.native_id;
+  function latestQuestionRuntime(conversationRuntime: ConversationPage['runtime']) {
+    const history = questionNativeId && conversationRuntime?.session_id === questionNativeId ? conversationRuntime : null;
+    const sidebar = session.agent_runtime;
+    // The workspace list can receive a new question before the conversation response.
+    return sidebar && questionNativeId && sidebar.session_id === questionNativeId &&
+      Date.parse(sidebar.observed_at) > (history ? Date.parse(history.observed_at) : -Infinity)
+      ? sidebar : history;
+  }
+  const questionRuntime = latestQuestionRuntime(page?.runtime);
+  const ignoredKey = JSON.stringify(questionRuntime?.ignored_question_ids || []);
   const ignoredIds = useMemo(
     () => JSON.parse(ignoredKey) as string[],
     [ignoredKey],
@@ -1921,16 +1931,16 @@ export function SessionConversation({
     [session.id, agentNativeId(session)],
   );
   const questionIndex = questionCache.read(messages),
-    submittedKey = JSON.stringify(page?.runtime?.submitted_question_ids || []);
+    submittedKey = JSON.stringify(questionRuntime?.submitted_question_ids || []);
   const pendingQuestions = useMemo(
     () =>
-      questionIndex.pending(page?.runtime?.pending_questions, [
+      questionIndex.pending(questionRuntime?.pending_questions, [
         ...ignoredIds,
         ...JSON.parse(submittedKey),
       ]),
-    [questionIndex, page?.runtime?.pending_questions, ignoredIds, submittedKey],
+    [questionIndex, questionRuntime?.pending_questions, ignoredIds, submittedKey],
   );
-  const pendingQuestion = childAgent ? null :
+  const pendingQuestion = childAgent || !canRead ? null :
     pendingQuestions.find((message) => message.id === selectedQuestion) ??
     pendingQuestions.at(-1) ??
     null;
@@ -2003,17 +2013,11 @@ export function SessionConversation({
         ids,
         ignored,
       );
-      setPage((previous) =>
-        previous && previous.runtime
-          ? {
-              ...previous,
-              runtime: {
-                ...previous.runtime,
-                ignored_question_ids: result.ignored_question_ids,
-              },
-            }
-          : previous,
-      );
+      setPage((previous) => {
+        if (!previous || previous.native_id !== questionNativeId) return previous;
+        const runtime = latestQuestionRuntime(previous.runtime);
+        return runtime ? { ...previous, runtime: { ...runtime, ignored_question_ids: result.ignored_question_ids } } : previous;
+      });
       void queryClient.invalidateQueries({ queryKey: ["sessions"] });
       void queryClient.invalidateQueries({
         queryKey: ["project-sessions", session.project_id],
@@ -2097,7 +2101,7 @@ export function SessionConversation({
         message={message}
         state={questionIndex.state(
           message,
-          page?.runtime?.submitted_question_ids,
+          questionRuntime?.submitted_question_ids,
         )}
         answers={questionIndex.answers(message)}
         onAnswer={openQuestion}

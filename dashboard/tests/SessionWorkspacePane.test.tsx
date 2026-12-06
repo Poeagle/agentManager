@@ -119,6 +119,36 @@ describe('chat/raw terminal display',()=>{
     expect(screen.getByRole('region',{name:'codex 向你提问'})).toHaveTextContent('新问题');
     expect(vi.mocked(api.agent.conversation).mock.calls).toHaveLength(calls);
   });
+  it('shows a pending question from the sidebar while the loaded conversation is behind', async () => {
+    const question = { id: 'earlier-question', title: '故障发生在哪台机器？', options: null };
+    const earlier = {
+      source: 'codex_stream', session_id: 'native', state: 'idle' as const,
+      last_activity_at: null, observed_at: '2026-11-03T00:00:00Z', reason: 'native',
+      pending_question_count: 0, pending_questions: [],
+    };
+    page = { ...page, has_more: true, runtime: earlier };
+    const sidebar = { ...earlier, observed_at: '2026-11-03T00:00:01Z', pending_question_count: 1,
+      pending_questions: [{ id: 'earlier-call', timestamp: '2026-11-02T00:00:00Z', questions: [question] }] };
+    const pane = (agent_runtime: Session['agent_runtime']) => (
+      <QueryClientProvider client={client}>
+        <SessionWorkspacePane session={{ ...session, agent_runtime }} userId="u" active
+          renderTerminal={(visible, suspended, ready) => <Raw visible={visible} suspended={suspended} ready={ready} />} />
+      </QueryClientProvider>
+    );
+    const view = render(pane({ ...sidebar, session_id: 'previous-native' }));
+    await screen.findByText('检查已完成。');
+    expect(screen.queryByRole('region', { name: 'codex 向你提问' })).toBeNull();
+    view.rerender(pane(sidebar));
+    expect(screen.getByRole('region', { name: 'codex 向你提问' })).toHaveTextContent(question.title);
+    expect(screen.getByText(/1 个问题待回答/)).toBeVisible();
+
+    act(() => window.dispatchEvent(new CustomEvent('agentmanager:session-runtime', { detail: {
+      sessionId: 'chat', runtime: { ...earlier, observed_at: '2026-11-03T00:00:02Z', ignored_question_ids: [question.id] },
+    } })));
+    expect(screen.queryByRole('region', { name: 'codex 向你提问' })).toBeNull();
+    expect(screen.getByTestId('conversation-activity-line')).toHaveTextContent('Ready for your next message');
+    expect(api.agent.conversation).toHaveBeenCalledTimes(1);
+  });
   it('reattaches a detached chat without opening raw terminal or losing its draft',async()=>{
     page={...page,session_active:false,session_status:'detached'};
     let finish!:()=>void;vi.mocked(api.sessions.reconnect).mockImplementation(()=>new Promise(resolve=>{finish=()=>{page={...page,session_active:true,session_status:'running'};resolve({ok:true,session});};}));
