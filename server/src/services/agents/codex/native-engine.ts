@@ -298,6 +298,7 @@ async function launchEngine(report?: AgentOperationReporter): Promise<NativeCode
         cwd: homedir(),
         env: {
           ...process.env,
+          ...launchCommand.env,
           CODEX_HOME: process.env.CODEX_HOME?.trim() || join(homedir(), '.codex'),
           ...nativeEngineApiKeyEnv(apiKey),
         },

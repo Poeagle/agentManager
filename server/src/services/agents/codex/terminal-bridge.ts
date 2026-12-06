@@ -52,7 +52,7 @@ export function ensureCodexTerminalBridge(upstream:string):Promise<string>{
     const workerArgs=[...(script.endsWith('.ts')?['--import',import.meta.resolve('tsx/esm')]:[]),script,'--codex-terminal-bridge-worker',socketPath,upstream];
     const command=durableProcessCommand(process.execPath,workerArgs);
     if(command.scoped){
-      const worker=spawn(command.command,command.args,{detached:true,stdio:'ignore'});worker.on('error',()=>{});worker.unref();
+      const worker=spawn(command.command,command.args,{detached:true,stdio:'ignore',env:{...process.env,...command.env}});worker.on('error',()=>{});worker.unref();
       const deadline=Date.now()+5000;
       while(Date.now()<deadline){
         if(await inspectBridge(socketPath,upstream)==='ready')return socketPath;

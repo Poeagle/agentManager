@@ -3,21 +3,36 @@ import { existsSync, realpathSync, readFileSync } from 'fs';
 import WebSocket from 'ws';
 
 // A detached process still belongs to its parent's systemd service cgroup.
-// A transient user scope lets running engines and terminal bridges survive a
-// platform restart without placing credentials in the process arguments.
-let scopeAvailable:boolean|undefined;
-export function durableProcessCommand(command:string,args:string[]):{command:string;args:string[];scoped:boolean} {
-  if(scopeAvailable===undefined){
-    scopeAvailable=false;
-    if(process.platform==='linux')try{
-      const cgroup=readFileSync('/proc/self/cgroup','utf8');
-      if(/\.service(?:\/|$)/m.test(cgroup)){
-        const probe=spawnSync('systemd-run',['--user','--scope','--quiet','--','/bin/true'],{stdio:'ignore',timeout:3000});
-        scopeAvailable=probe.status===0;
-      }
-    }catch{/* Non-systemd installations retain the normal detached launcher. */}
+// A transient user scope lets engines and terminal bridges survive a platform restart.
+const userScopeArgs = ['--user', '--scope', '--quiet', '--'];
+let scopeEnvironment: NodeJS.ProcessEnv | false | undefined;
+
+export function durableProcessCommand(
+  command: string,
+  args: string[],
+): {command: string; args: string[]; scoped: boolean; env?: NodeJS.ProcessEnv} {
+  if (scopeEnvironment === undefined) {
+    scopeEnvironment = false;
+    if (process.platform === 'linux') {
+      try {
+        const cgroup = readFileSync('/proc/self/cgroup', 'utf8');
+        if (/\.service(?:\/|$)/m.test(cgroup)) {
+          // A system service with User= does not inherit the user's login environment.
+          const env = process.env.XDG_RUNTIME_DIR || process.env.DBUS_SESSION_BUS_ADDRESS
+            ? {} : {XDG_RUNTIME_DIR: `/run/user/${process.getuid!()}`};
+          const probe = spawnSync('systemd-run', [...userScopeArgs, '/bin/true'], {
+            stdio: 'ignore',
+            timeout: 3000,
+            env: {...process.env, ...env},
+          });
+          if (probe.status === 0) scopeEnvironment = env;
+        }
+      } catch { /* Hosts without a user manager keep the detached launcher. */ }
+    }
   }
-  return scopeAvailable?{command:'systemd-run',args:['--user','--scope','--quiet','--',command,...args],scoped:true}:{command,args,scoped:false};
+  return scopeEnvironment
+    ? {command: 'systemd-run', args: [...userScopeArgs, command, ...args], scoped: true, env: scopeEnvironment}
+    : {command, args, scoped: false};
 }
 
 export function resolveUnixSocketPath(path: string): string | null {

@@ -798,7 +798,7 @@ async function startProvider(provider: StoredProvider, report?: AgentOperationRe
   report?.({ stage: 'spawn', message: '启动 Codex app-server', progress: 45 });
   const launchCommand = durableProcessCommand(executable, args);
   const child = spawn(launchCommand.command, launchCommand.args, {
-    env: { ...process.env, CODEX_HOME: codexHome, ...(engineCredential ? { [envKey]: engineCredential } : {}) },
+    env: { ...process.env, ...launchCommand.env, CODEX_HOME: codexHome, ...(engineCredential ? { [envKey]: engineCredential } : {}) },
     detached: true,
     stdio: 'ignore',
   });
