@@ -128,13 +128,13 @@ describe('same-machine account SSH transport',()=>{
   const error=await checkAccountProject(connection,db.dir).catch(e=>e);
   expect(error.message).toContain('只读挂载');expect(error.message).toContain('findmnt -T');expect(error.message).toContain('df -h');expect(error.message).not.toContain('sudo setfacl');expect(error.message).not.toContain('chmod u+');
  });
- it('identifies a blocked tab artifact directory separately from the project',async()=>{
+ it('identifies a blocked agent artifact directory separately from the project',async()=>{
   const path=db.dir+'/artifacts';
   state.execute.mockImplementationOnce((_cmd,_args,_options,callback)=>callback(null,JSON.stringify({
    issues:[{path,reason:'permission'}],repairs:[{path,mode:'acl',permissions:'rwx'}],
   }),''));
   const error=await checkAccountArtifacts(connection,path).catch(e=>e);
-  expect(error).toMatchObject({stage:'artifacts_access',message:expect.stringContaining('目标系统用户无法读写标签页产物目录')});
+  expect(error).toMatchObject({stage:'artifacts_access',message:expect.stringContaining('目标系统用户无法读写 agent 产物目录')});
   expect(error.message).toContain(path);
   expect(error.message).toContain("sudo setfacl -m 'u:fixture:rwx'");
  });

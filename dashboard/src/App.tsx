@@ -672,7 +672,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
     try {
       await Promise.all(runningSessions.map((s) => api.sessions.kill(s.id)));
     } catch {
-      throw new Error('部分会话未能停止，项目标签仍保留，请重试。');
+      throw new Error('部分会话未能停止，项目仍保持打开，请重试。');
     }
     removeProjectTab(projectId);
     setConfirmClose(null);
@@ -795,7 +795,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
 
       <div className="workspace-app-layout" ref={workspaceLayout}>
         <aside id="workspace-navigation" className="workspace-navigation" aria-label="工作区导航" data-mobile-open={mobileProjectsOpen}>
-          <nav aria-label={channelsView ? '渠道标签' : '项目标签'} className="workspace-project-navigation">
+          <nav aria-label={channelsView ? '渠道导航' : '项目导航'} className="workspace-project-navigation">
             <div className="workspace-project-navigation-header">
               <div role="group" aria-label="工作区视图" className="workspace-view-selector">
                 <button type="button" className="workspace-tab-button workspace-tab-standalone rounded"
@@ -868,7 +868,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
                       <button
                         type="button"
                         className="workspace-project-disclosure"
-                        aria-label={`${expanded ? '收起' : '展开'} ${label} 的会话`}
+                        aria-label={`${expanded ? '收起' : '展开'} ${label} 的 agent`}
                         aria-expanded={expanded}
                         aria-controls={`project-session-branch-${tab.projectId}`}
                         onClick={() => {
@@ -909,7 +909,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
                           onDoubleClick={() => beginTabRename(tab)}
                           className="workspace-tab-button"
                           style={{ color: isActive ? 'var(--text-primary)' : 'var(--text-secondary)' }}
-                          title="双击重命名标签"
+                          title="双击重命名"
                         >
                           <ProjectTabLabel label={label} sessions={tabSessions} fallbackAt={project?.updated_at ?? project?.created_at} />
                           {!!notifications.data?.unread_by_project[tab.projectId]&&<span className="notification-tab-count" aria-label={`${notifications.data.unread_by_project[tab.projectId]} 条未读通知`}>{notifications.data.unread_by_project[tab.projectId]}</span>}
@@ -918,9 +918,9 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
                       <button
                         type="button"
                         className="workspace-subtab-action workspace-project-create"
-                        aria-label={`在 ${label} 新建标签页`}
+                        aria-label={`在 ${label} 新建 agent`}
                         aria-haspopup="dialog"
-                        title="新建标签页"
+                        title="新建 agent"
                         disabled={!project || projectOpenModes(project, harnessUrl).length === 0}
                         onClick={() => setCreateSessionProjectId(tab.projectId)}
                       >
@@ -933,7 +933,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
                         }}
                         className="workspace-tab-close"
                         style={{ color: 'var(--text-secondary)' }}
-                        title="Close tab"
+                        title="关闭项目"
                         aria-busy={checkingProjectId === tab.projectId}
                         disabled={checkingProjectId !== null}
                       >
@@ -991,7 +991,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
         {channelsView && !activeChannelTab && <div className="p-4 text-sm" style={{color:'var(--text-secondary)'}}>
           {channelTabs.isError ? <button type="button" className="underline" onClick={() => void channelTabs.refetch()}>渠道加载失败，重试</button>
             : channelTabs.isPending ? <p role="status">正在加载渠道…</p>
-            : <p>还没有渠道标签页。</p>}
+            : <p>还没有 superAgent 或渠道。</p>}
         </div>}
         {activeTool && !fileTool && <div className="h-full">
           <ErrorBoundary label={workspaceTools.find(tool => tool.id === activeTool)?.title ?? 'Workspace'}>
@@ -1088,7 +1088,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
         {createSessionProject && <ProjectSessionCreateDialog
           key={createSessionProject.id}
           project={createSessionProject}
-          title="新建会话"
+          title="新建 agent"
           harnessUrl={harnessUrl}
           onClose={() => setCreateSessionProjectId(null)}
           onSessionCreated={(session) => {

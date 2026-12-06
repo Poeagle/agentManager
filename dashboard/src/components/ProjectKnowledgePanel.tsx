@@ -146,7 +146,7 @@ export function ProjectKnowledgePanel({ projects, currentUserId, onBack }: {
       <summary className="cursor-pointer">保存依据与来源</summary>
       {entry.reason && <p className="mt-2 whitespace-pre-wrap break-words">{entry.reason}</p>}
       <p className="mt-1 break-words">
-        {entry.source?.tab_id && `来源标签 ${entry.source.tab_id} `}
+        {entry.source?.tab_id && `来源 agent ${entry.source.tab_id} `}
         {entry.source?.item_id && `来源 ${entry.source.item_id} `}
         {entry.source?.message_id && `归档消息 ${entry.source.message_id}`}
       </p>

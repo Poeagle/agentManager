@@ -29,7 +29,7 @@ export function ProviderDeleteDialog({environmentId, name, message, onDelete, on
     confirmLabel={working ? '正在删除…' : '确认删除 Provider'} confirmDisabled={working || usage.inUse || usage.isError}
     onCancel={() => { if (!working) onCancel(); }} onConfirm={() => void remove()}>
     <ProviderUsageTable environmentId={environmentId}/>
-    {usage.data && usage.inUse && <p className="agent-management-hint" role="status">还有 {usage.data.tabs.length} 个标签页占用此 Provider，请先关闭全部占用标签页。</p>}
+    {usage.data && usage.inUse && <p className="agent-management-hint" role="status">还有 {usage.data.tabs.length} 个 agent 占用此 Provider，请先关闭全部占用 agent。</p>}
     {error && <p role="alert" className="agent-management-error">{error}</p>}
   </ConfirmModal>;
 }

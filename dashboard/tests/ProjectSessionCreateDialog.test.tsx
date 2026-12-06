@@ -40,14 +40,14 @@ describe('shared project creation dialog', () => {
   it('opens without sending project instructions or a greeting and adds the returned session to the shared cache', async () => {
     const user = userEvent.setup(), mounted = mount();
     try {
-      const submit=screen.getByRole('button',{name:'新建会话'});await waitFor(()=>expect(submit).toBeEnabled());await user.click(submit);
+      const submit=screen.getByRole('button',{name:'新建 agent'});await waitFor(()=>expect(submit).toBeEnabled());await user.click(submit);
       await waitFor(() => expect(mounted.onSessionCreated).toHaveBeenCalledWith(created));
       expect(api.sessions.create).toHaveBeenCalledWith({project_id:'p1',project_path:project.path,mode:'session',cli_type:'codex',environment_id:'native'});
       expect(mounted.client.getQueryData(['sessions'])).toEqual({ sessions: [created] });
       expect(mounted.client.getQueryData(['project-sessions', project.id])).toEqual({ sessions: [created] });
     } finally { mounted.dispose(); }
   });
-  it('refreshes the authoritative lists after the workspace selects the new tab', async () => {
+  it('refreshes the authoritative lists after the workspace selects the new agent', async () => {
     const keys = [['sessions'], ['project-sessions', project.id]];
     const mounted = mount(client => {
       for (const queryKey of keys) expect(client.getQueryData(queryKey)).toEqual({ sessions: [created] });
@@ -60,7 +60,7 @@ describe('shared project creation dialog', () => {
       }).subscribe(() => {});
     });
     try {
-      const submit = screen.getByRole('button', { name: '新建会话' });
+      const submit = screen.getByRole('button', { name: '新建 agent' });
       await waitFor(() => expect(submit).toBeEnabled());
       fireEvent.click(submit);
       await waitFor(() => {
@@ -75,7 +75,7 @@ describe('shared project creation dialog', () => {
     const user = userEvent.setup(), mounted = mount();
     try {
       await user.click(screen.getByRole('checkbox', { name: '使用个人记忆与 Skill' }));
-      const submit = screen.getByRole('button', { name: '新建会话' });
+      const submit = screen.getByRole('button', { name: '新建 agent' });
       await waitFor(() => expect(submit).toBeEnabled());
       await user.click(submit);
       await waitFor(() => expect(api.sessions.create).toHaveBeenCalledWith(expect.objectContaining({ allow_private_knowledge: false })));
@@ -85,7 +85,7 @@ describe('shared project creation dialog', () => {
     const user = userEvent.setup(), mounted = mount();
     try {
       await user.selectOptions(screen.getByRole('combobox', { name: '选择打开方式' }), 'terminal');
-      const submit=screen.getByRole('button',{name:'新建会话'});await waitFor(()=>expect(submit).toBeEnabled());await user.click(submit);
+      const submit=screen.getByRole('button',{name:'新建 agent'});await waitFor(()=>expect(submit).toBeEnabled());await user.click(submit);
       await waitFor(() => expect(api.sessions.create).toHaveBeenCalledWith({ project_id: 'p1', project_path: project.path, mode: 'terminal' }));
     } finally { mounted.dispose(); }
   });
@@ -101,7 +101,7 @@ describe('shared project creation dialog', () => {
     const client = new QueryClient({defaultOptions:{queries:{retry:false},mutations:{retry:false}}});
     const view=render(<QueryClientProvider client={client}><ProjectSessionCreateDialog project={p} onClose={vi.fn()} onSessionCreated={vi.fn()}/></QueryClientProvider>);
     try {
-      const submit = screen.getByRole('button', { name: '新建会话' });
+      const submit = screen.getByRole('button', { name: '新建 agent' });
       await waitFor(() => expect(submit).toBeEnabled());
       fireEvent.change(screen.getByRole('combobox', { name: '选择打开方式' }), { target: { value: 'claude' } });
       expect(submit).toBeDisabled();
@@ -112,8 +112,8 @@ describe('shared project creation dialog', () => {
         environments: [{ id: 'claude-provider:anthropic', name: 'Anthropic', kind: 'native', enabled: true, allowed_user_ids: null }],
       });
       await waitFor(()=>expect(screen.getByRole('combobox',{name:'新会话 Claude Provider'})).toHaveValue('claude-provider:anthropic'));
-      await waitFor(()=>expect(screen.getByRole('button',{name:'新建会话'})).toBeEnabled());
-      fireEvent.click(screen.getByRole('button',{name:'新建会话'}));
+      await waitFor(()=>expect(screen.getByRole('button',{name:'新建 agent'})).toBeEnabled());
+      fireEvent.click(screen.getByRole('button',{name:'新建 agent'}));
       await waitFor(()=>expect(api.sessions.create).toHaveBeenCalledWith(expect.objectContaining({cli_type:'claude',environment_id:'claude-provider:anthropic',client_id:expect.stringMatching(/^[a-f0-9]{32}$/)})));
     } finally {view.unmount();client.clear();}
   });

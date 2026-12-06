@@ -67,7 +67,7 @@ beforeEach(async()=>{
 });
 afterEach(()=>{db.cleanup();});
 describe('full native environment transfer preparation',()=>{
- it.each(['legacy','paginated'])('discovers and reaches collaboration as the same tab after a %s fork',async historyMode=>{
+ it.each(['legacy','paginated'])('discovers and reaches collaboration as the same agent after a %s fork',async historyMode=>{
   paginated=historyMode==='paginated';
   sourceLoaded=!paginated;
   const projectPath=join(db.dir,'project');
@@ -209,7 +209,7 @@ describe('full native environment transfer preparation',()=>{
   vi.stubEnv('AGENTMANAGER_TAB_STORAGE_DIR',join(db.dir,'tabs'));
   try{
    const path=join(db.dir,'tabs','s','artifacts');
-   vi.mocked(checkAccountArtifacts).mockRejectedValueOnce(Error('目标系统用户无法读写标签页产物目录：'+path));
+   vi.mocked(checkAccountArtifacts).mockRejectedValueOnce(Error('目标系统用户无法读写 agent 产物目录：'+path));
    expect(await transferCodexEnvironment('s',owner,targetId,undefined)).toMatchObject({ok:false,error:expect.stringContaining(path)});
    expect(checkAccountArtifacts).toHaveBeenCalledWith(expect.anything(),path);
    expect(fixture.rpc).not.toHaveBeenCalledWith('thread/fork',expect.anything());

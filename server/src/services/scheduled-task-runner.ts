@@ -276,7 +276,7 @@ async function createScheduledSession(task: ScheduledTaskRow, projectPath: strin
   const cliType = getAgent(task.new_cli_type||'claude').descriptor.id;
   if(mode==='session'&&!getAgent(cliType).launch.supportsInitialClientId)throw new Error('此 Agent 不支持关联新会话的定时输入');
   if (!userCanUseToolForProject(task.user_id, task.project_id, mode, mode === 'terminal' ? 'claude' : cliType)) {
-    throw new Error('用户已无权在该项目创建此类标签页');
+    throw new Error('用户已无权在该项目创建此类 agent');
   }
   let preference: import('./agents/types.js').ModelPreference | null = null;
   if (mode === 'session' && cliType === 'codex') {
@@ -291,7 +291,7 @@ async function createScheduledSession(task: ScheduledTaskRow, projectPath: strin
     }
   }
   const usage = getUserTabUsage(task.user_id);
-  if (!usage.allowed) throw new Error(`已达到活动标签页上限（${usage.limit}）`);
+  if (!usage.allowed) throw new Error(`已达到活动 agent 上限（${usage.limit}）`);
 
   const label = mode === 'terminal'
     ? 'Terminal'
@@ -331,7 +331,7 @@ async function createScheduledSession(task: ScheduledTaskRow, projectPath: strin
 
 async function restoreExistingSession(task: ScheduledTaskRow, session: sessionManager.Session): Promise<void> {
   if (sessionManager.isSessionActive(session.id)) return;
-  if (task.inactive_policy === 'fail') throw new Error('目标标签页当前不在运行');
+  if (task.inactive_policy === 'fail') throw new Error('目标 agent 当前不在运行');
 
   if (task.project_id === null && !nativeConversationId(session)) {
     const conversation = channelConversationForSession(session.id);
@@ -346,23 +346,23 @@ async function restoreExistingSession(task: ScheduledTaskRow, session: sessionMa
     restored = await sessionManager.reconnectSession(session.id);
   } else if (['completed', 'failed', 'cancelled'].includes(session.status)) {
     const usage = getUserTabUsage(task.user_id);
-    if (!usage.allowed) throw new Error(`已达到活动标签页上限（${usage.limit}）`);
+    if (!usage.allowed) throw new Error(`已达到活动 agent 上限（${usage.limit}）`);
     const result = await sessionManager.resumeSessionById(session.id);
     restored = result.ok;
-    if (!result.ok) throw new Error(result.error || '目标标签页无法恢复');
+    if (!result.ok) throw new Error(result.error || '目标 agent 无法恢复');
   } else {
     restored = await sessionManager.recoverSessionOnAttach(session.id);
     if (!restored) {
       // A configured scheduled resume is an explicit action, unlike restoring
       // a browser tab after page hydration.
       const usage = getUserTabUsage(task.user_id);
-      if (!usage.allowed) throw new Error(`已达到活动标签页上限（${usage.limit}）`);
+      if (!usage.allowed) throw new Error(`已达到活动 agent 上限（${usage.limit}）`);
       const result = await sessionManager.resumeSessionById(session.id);
       restored = result.ok;
-      if (!result.ok) throw new Error(result.error || '目标标签页无法恢复');
+      if (!result.ok) throw new Error(result.error || '目标 agent 无法恢复');
     }
   }
-  if (!restored || !sessionManager.isSessionActive(session.id)) throw new Error('目标标签页恢复失败');
+  if (!restored || !sessionManager.isSessionActive(session.id)) throw new Error('目标 agent 恢复失败');
 }
 
 async function sendToExistingSession(task: ScheduledTaskRow, sessionId:string): Promise<ScheduledDispatch> {
@@ -370,7 +370,7 @@ async function sendToExistingSession(task: ScheduledTaskRow, sessionId:string): 
   if (!session
     || session.created_by_user_id !== task.user_id
     || session.project_id !== task.project_id) {
-    throw new TargetUnavailableError('目标标签页不存在或不属于任务创建者');
+    throw new TargetUnavailableError('目标 agent 不存在或不属于任务创建者');
   }
   const mode = session.mode === 'terminal' ? 'terminal' : 'session';
   const cliType = agentForSession(session).descriptor.id;
@@ -378,20 +378,20 @@ async function sendToExistingSession(task: ScheduledTaskRow, sessionId:string): 
     : userCanUseToolForProject(task.user_id, task.project_id, mode, mode === 'terminal' ? 'claude' : cliType);
   const unavailable = () => sessionManager.isSessionRecordDeleting(sessionId) ||
     (task.project_id !== null && isSessionTabHidden(sessionId, task.user_id, task.project_id));
-  if (unavailable()) throw new TargetUnavailableError('目标标签页已关闭或正在删除');
-  if (!allowed()) throw new TargetUnavailableError('用户已无权操作该目标标签页');
+  if (unavailable()) throw new TargetUnavailableError('目标 agent 已关闭或正在删除');
+  if (!allowed()) throw new TargetUnavailableError('用户已无权操作该目标 agent');
   try {
     await restoreExistingSession(task, session);
   } catch (error) {
-    throw new TargetUnavailableError(error instanceof Error ? error.message : '目标标签页无法恢复');
+    throw new TargetUnavailableError(error instanceof Error ? error.message : '目标 agent 无法恢复');
   }
   assertExecutionWindow(task);
   await assertStartConditions(task);
   const initial=sessionManager.getSession(session.id);
   if(!initial||initial.created_by_user_id!==task.user_id||initial.project_id!==task.project_id||agentForSession(initial).descriptor.id!==cliType)
-    throw new TargetUnavailableError('目标标签页已变化，本次提示词未发送');
+    throw new TargetUnavailableError('目标 agent 已变化，本次提示词未发送');
   let current=initial;
-  if(!canUseSessionEnvironment(current,task.user_id))throw Error('用户已无权使用目标标签页的 Agent 环境');
+  if(!canUseSessionEnvironment(current,task.user_id))throw Error('用户已无权使用目标 agent 的 Agent 环境');
   let prompt=task.prompt;
   const nativeId=nativeConversationId(current);
   let followUp = !!nativeId && await needsScheduledFollowUp(current);
@@ -423,7 +423,7 @@ async function sendToExistingSession(task: ScheduledTaskRow, sessionId:string): 
       } else {
         if (!next || !nextId || nextId===nativeId || next.created_by_user_id!==task.user_id || next.project_id!==task.project_id ||
           next.agent_environment_id!==current.agent_environment_id || agentForSession(next)!==adapter) {
-          throw new TargetUnavailableError('目标标签页已变化，本次提示词未发送');
+          throw new TargetUnavailableError('目标 agent 已变化，本次提示词未发送');
         }
         current = next;
         prompt = prepared.input;
@@ -441,10 +441,10 @@ async function sendToExistingSession(task: ScheduledTaskRow, sessionId:string): 
       const latest=sessionManager.getSession(session.id);
       if(!latest||nativeConversationId(latest)!==nativeConversationId(expected)||latest.created_by_user_id!==task.user_id||
         latest.project_id!==task.project_id||latest.agent_environment_id!==expected.agent_environment_id||agentForSession(latest).descriptor.id!==cliType){
-        throw new TargetUnavailableError('目标标签页已变化，本次提示词未发送');
+        throw new TargetUnavailableError('目标 agent 已变化，本次提示词未发送');
       }
       if (unavailable() || !canUseSessionEnvironment(latest,task.user_id) || !allowed()) {
-        throw new TargetUnavailableError('目标标签页已关闭或用户已无权操作');
+        throw new TargetUnavailableError('目标 agent 已关闭或用户已无权操作');
       }
       assertExecutionWindow(task);
     }catch(error){
@@ -538,7 +538,7 @@ async function sendToExistingSession(task: ScheduledTaskRow, sessionId:string): 
     }
     if (!sessionManager.writeToSession(session.id, prompt, true)) {
       if(fallback)discardScheduledInput(session.id,fallback.clientId);
-      throw new TargetUnavailableError('目标标签页提示词发送失败');
+      throw new TargetUnavailableError('目标 agent 提示词发送失败');
     }
     await new Promise(resolve=>setTimeout(resolve,50));
     if (!sessionManager.writeToSession(session.id, '\r')) throw new Error('提示词已粘贴，但提交结果未知');
@@ -563,7 +563,7 @@ async function executeTask(task: ScheduledTaskRow): Promise<ScheduledDispatch> {
     if (!project?.path) throw new Error('项目不存在');
     return { sessionId: await createScheduledSession(task, project.path, task.project_id) };
   }
-  if (!task.target_session_id) throw new TargetUnavailableError('未设置目标标签页');
+  if (!task.target_session_id) throw new TargetUnavailableError('未设置目标 agent');
   return sendToExistingSession(task, task.target_session_id);
 }
 
@@ -660,7 +660,7 @@ export async function runScheduledTask(
     }
     const consecutiveFailures = task.consecutive_failures + 1;
     const stopReason = task.stop_on_target_unavailable && error instanceof TargetUnavailableError
-      ? `目标标签页不可用：${message}`
+      ? `目标 agent 不可用：${message}`
       : task.max_consecutive_failures != null && consecutiveFailures >= task.max_consecutive_failures
         ? `已连续失败 ${consecutiveFailures} 次：${message}`
         : null;

@@ -54,11 +54,11 @@ export function SessionWorkspacePane({session,userId,active,renderTerminal,onRes
   const targetRequest=useRef<number|null>(null);
   const chooseFocusView=useRef(choose);chooseFocusView.current=choose;
   useEffect(()=>{if(active&&focusTarget&&targetRequest.current!==focusTarget.requestId){targetRequest.current=focusTarget.requestId;chooseFocusView.current(focusTarget.view||'chat');}},[active,focusTarget]);
-  const controls=<div className="session-pane-switch" role="group" aria-label="会话显示方式"><button disabled={!canChat} title={canChat?'显示你的消息、Agent 进展和回答':'当前为 Shell，绑定 Agent 后可查看对话'} aria-pressed={!raw} onClick={()=>choose('chat')}>对话</button>{terminalAvailable&&<button aria-pressed={raw} onClick={()=>choose('terminal')}>{session.my_access_level==='read'?'终端输出':'原始终端'}</button>}{onReload&&session.my_access_level!=='read'&&agentSupports(session,'reload')&&agentNativeId(session)&&hasPermission(permissions.data,'agent_api','write')&&<button type="button" className="session-pane-reload" disabled={reloading||resuming} title="保留历史，重新启动此标签页的 Agent 客户端" onClick={openReload}><RotateCw size={12} className={reloading?'animate-spin':''}/>重载标签页</button>}
+  const controls=<div className="session-pane-switch" role="group" aria-label="会话显示方式"><button disabled={!canChat} title={canChat?'显示你的消息、Agent 进展和回答':'当前为 Shell，绑定 Agent 后可查看对话'} aria-pressed={!raw} onClick={()=>choose('chat')}>对话</button>{terminalAvailable&&<button aria-pressed={raw} onClick={()=>choose('terminal')}>{session.my_access_level==='read'?'终端输出':'原始终端'}</button>}{onReload&&session.my_access_level!=='read'&&agentSupports(session,'reload')&&agentNativeId(session)&&hasPermission(permissions.data,'agent_api','write')&&<button type="button" className="session-pane-reload" disabled={reloading||resuming} title="保留历史，重新启动此 agent 的 Agent 客户端" onClick={openReload}><RotateCw size={12} className={reloading?'animate-spin':''}/>重载 agent</button>}
     {raw && shareAction}
   </div>;
   return <div className="session-pane">
-    {reloadOpen&&<Dialog title="重载标签页" onClose={()=>setReloadOpen(false)} busy={reloading} initialFocus={cancel}>
+    {reloadOpen&&<Dialog title="重载 agent" onClose={()=>setReloadOpen(false)} busy={reloading} initialFocus={cancel}>
       <p className="text-sm leading-relaxed">重载会中断此会话当前正在执行的任务，并使用对应的 Agent 连接 重新打开同一段对话。历史消息、对话输入框中未发送的文字和附件会保留。</p>
       <p className="mt-2 text-xs leading-relaxed" style={{color:'var(--text-muted)'}}>会话创建版本是历史记录，重载后仍会保留；实际运行版本可在“详情”中查看。</p>
       {reloadError&&<p role="alert" className="session-chat-error">{reloadError}</p>}

@@ -12,12 +12,12 @@ export function TabAccessDialog({sessionId,label,onClose}:{sessionId:string;labe
   const [busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
   const userId=selected||query.data?.users[0]?.id||'';
   async function change(action:()=>Promise<unknown>){if(busy)return;setBusy(true);setError('');setNotice('');try{await action();await query.refetch();await queryClient.invalidateQueries({queryKey:['sessions']});setNotice('授权已更新');}catch(e){setError(e instanceof Error?e.message:'授权更新失败');}finally{setBusy(false);}}
-  return <Dialog title={`标签页授权 · ${label}`} onClose={onClose} busy={busy}>
-    <p className="mb-3 text-xs" style={{color:'var(--text-secondary)'}}>接收者需已有项目访问权限。项目权限会限制标签页最终权限。</p>
-    {query.isPending?<p role="status" className="text-sm">读取中…</p>:query.isError?<p role="alert" className="text-sm">无法读取标签页授权，请关闭后重试。</p>:<>
+  return <Dialog title={`agent 授权 · ${label}`} onClose={onClose} busy={busy}>
+    <p className="mb-3 text-xs" style={{color:'var(--text-secondary)'}}>接收者需已有项目访问权限。项目权限会限制 agent 最终权限。</p>
+    {query.isPending?<p role="status" className="text-sm">读取中…</p>:query.isError?<p role="alert" className="text-sm">无法读取 agent 授权，请关闭后重试。</p>:<>
       <div className="flex flex-wrap items-end gap-2 text-xs">
         <label className="min-w-0 flex-1">用户<select aria-label="授权用户" value={userId} onChange={e=>setSelected(e.target.value)} className="mt-1 block w-full rounded border p-2" style={{borderColor:'var(--border)',background:'var(--bg-primary)'}}>{query.data?.users.map(user=><option key={user.id} value={user.id}>{user.display_name||user.username}</option>)}</select></label>
-        <label>权限<select aria-label="标签页权限级别" value={level} onChange={e=>setLevel(e.target.value as SessionAccessLevel)} className="mt-1 block w-full rounded border p-2" style={{borderColor:'var(--border)',background:'var(--bg-primary)'}}>{Object.entries(labels).map(([value,text])=><option key={value} value={value}>{text}</option>)}</select></label>
+        <label>权限<select aria-label="agent 权限级别" value={level} onChange={e=>setLevel(e.target.value as SessionAccessLevel)} className="mt-1 block w-full rounded border p-2" style={{borderColor:'var(--border)',background:'var(--bg-primary)'}}>{Object.entries(labels).map(([value,text])=><option key={value} value={value}>{text}</option>)}</select></label>
         <button type="button" disabled={!userId||busy} onClick={()=>void change(()=>api.sessions.setAccess(sessionId,userId,level))} className="rounded border px-3 py-2 disabled:opacity-40" style={{borderColor:'var(--border)'}}>保存授权</button>
       </div>
       <div className="mt-4 space-y-2" aria-label="已授权用户">

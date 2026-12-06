@@ -288,16 +288,16 @@ export function ConversationUsageHistory({sessionId,nativeId,cost,billingMode,ge
     ? {view,timezone,from:from||undefined,to:to||undefined,...reportFields(table)} : undefined;
   const scope={sessionId,nativeId,generation,revision,enabled:active&&supported};
   return <section className="conversation-metadata-section">
-    <h4>标签页用量</h4>
+    <h4>agent 用量</h4>
     <div className="conversation-usage-toolbar">
-      <label>统计维度 <select aria-label="标签页用量统计维度" value={view} onChange={event=>{
+      <label>统计维度 <select aria-label="agent 用量统计维度" value={view} onChange={event=>{
         setView(event.target.value as UsageView);table.reset();
       }}>{Object.entries(views).map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label>
       <label>开始日期 <input type="date" aria-label="用量开始日期" value={from} onChange={event=>setFrom(event.target.value)}/></label>
       <label>结束日期 <input type="date" aria-label="用量结束日期" value={to} onChange={event=>setTo(event.target.value)}/></label>
       {(table.active||from||to)&&<button type="button" onClick={()=>{table.reset();setFrom('');setTo('');}}>清除筛选和排序</button>}
     </div>
-    <TableFrame label="标签页用量" className="conversation-metadata-scroll conversation-interval-table" style={{minWidth:1120}}
+    <TableFrame label="agent 用量" className="conversation-metadata-scroll conversation-interval-table" style={{minWidth:1120}}
       header={<TableHeaders model={headers}/>}>
       {reversed ? <TableStateRow columnCount={intervalColumnCount} error>结束日期应晚于或等于开始日期</TableStateRow>
         : <UsageLevel key={JSON.stringify([nativeId,generation,report])} scope={{...scope,report}}/>}

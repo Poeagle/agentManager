@@ -41,7 +41,7 @@ test('keeps right-side reminders actionable across closed projects without a bel
     const db=new Database(join(root,'agentmanager.db'));
     try{
       db.prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,codex_session_id,created_by_user_id) VALUES('notification-work',?,'兼容性修复','running','session','codex',?,?)").run(project.id,native,userId);
-      db.prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id) VALUES('notification-quiet',?,'安静的标签页','running','terminal','claude',?)").run(project.id,userId);
+      db.prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id) VALUES('notification-quiet',?,'安静的 agent','running','terminal','claude',?)").run(project.id,userId);
     }finally{db.close();}
     await page.request.put('/api/settings',{data:{settings:{statusline_prompted:'true',app_theme:'light'}}});
     await page.request.put('/api/user-state/app',{data:{value:{projectTabs:[],activeTab:'home'}}});
@@ -128,7 +128,7 @@ test('excludes child results from right-side reminders and unread counts', async
   const path = join(directory, 'notification-lineage');
   mkdirSync(path, { recursive: true });
   const { project } = await (await page.request.post('/api/projects', {
-    data: { name: '子标签通知验证', path },
+    data: { name: '子 agent 通知验证', path },
   })).json();
   await page.request.put('/api/settings', { data: { settings: { statusline_prompted: 'true' } } });
   await page.request.put('/api/user-state/app', { data: { value: { projectTabs: [], activeTab: 'home' } } });
@@ -141,7 +141,7 @@ test('excludes child results from right-side reminders and unread counts', async
       VALUES(?,?,?,'fixture-final','result','info','完成','验证',datetime('now'),datetime('now'))`);
     for (const [id, name, agent, native, parent] of [
       ['notice-root', '通知主标签', 'codex', '019ff001-9181-7181-8181-111111111111', null],
-      ['notice-child', '通知子标签', 'claude', '019ff001-9181-7181-8181-222222222222', 'notice-root'],
+      ['notice-child', '通知子 agent', 'claude', '019ff001-9181-7181-8181-222222222222', 'notice-root'],
     ] as const) {
       addSession.run(id, project.id, name, agent, native, user.id, parent);
       addNotification.run(user.id, id, native);

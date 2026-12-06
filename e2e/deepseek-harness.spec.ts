@@ -84,26 +84,26 @@ async function chooseHarnessModel(page: Page, provider: string, model: string) {
   const table = page.getByRole('table', { name: 'Agent Provider', exact: true });
   await table.getByRole('button', { name: `Provider ${provider} 的模型` }).click();
   await page.getByRole('table', { name: `Provider ${provider} 的模型`, exact: true })
-    .getByRole('row').filter({ hasText: model }).getByRole('button', { name: '设为新标签页默认' }).click();
-  await expect(page.getByText(`Harness 新标签页默认模型 · ${provider} / ${model}`, { exact: true })).toBeVisible();
+    .getByRole('row').filter({ hasText: model }).getByRole('button', { name: '设为新 agent 默认' }).click();
+  await expect(page.getByText(`Harness 新 agent 默认模型 · ${provider} / ${model}`, { exact: true })).toBeVisible();
 }
 
 async function openHarness(page: Page, name: string, throughPlus = false) {
   if (throughPlus) {
-    await page.getByRole('button', { name: `在 ${name} 新建标签页`, exact: true }).click();
+    await page.getByRole('button', { name: `在 ${name} 新建 agent`, exact: true }).click();
   } else {
     await page.getByRole('button', { name: '项目列表', exact: true }).click();
     await page.getByRole('button', { name: '打开项目 ' + name }).click();
   }
   await page.getByRole('combobox', { name: '选择打开方式' }).selectOption('deepseek-harness');
-  await page.getByRole('button', { name: '打开标签页' }).click();
+  await page.getByRole('button', { name: '打开 agent' }).click();
 }
 
 function visibleHarness(page: Page) {
   return page.locator('iframe[title="DeepSeek Harness"]:visible').contentFrame();
 }
 
-test('configures Harness and restores its workspace, custom tab name and order', async ({ page }) => {
+test('configures Harness and restores its workspace, custom agent name and order', async ({ page }) => {
   const { paths, projectIds, userId } = await prepareProjects(page);
   const otherTabs = [
     { id: 'harness-neighbor-codex', label: 'Codex 工作记录', agent: 'codex' },
@@ -161,7 +161,7 @@ test('configures Harness and restores its workspace, custom tab name and order',
 
     const projectBranch = (name: string) => page.locator('.workspace-project-item')
       .filter({ has: page.getByRole('button', { name, exact: true }) });
-    const strip = projectBranch(projects[0]).getByLabel('会话标签', { exact: true });
+    const strip = projectBranch(projects[0]).getByLabel('agent 列表', { exact: true });
     const tabButtons = strip.locator('.workspace-tab-button');
     const expectTabOrder = async (labels: string[]) => {
       await expect(tabButtons).toHaveCount(labels.length);
@@ -174,7 +174,7 @@ test('configures Harness and restores its workspace, custom tab name and order',
     const harnessTab = strip.getByRole('button', { name: 'DeepSeek Harness', exact: true });
     await expectTabOrder([codexLabel, claudeLabel, 'DeepSeek Harness']);
     await harnessTab.dblclick();
-    const rename = strip.getByRole('textbox', { name: '标签名称' });
+    const rename = strip.getByRole('textbox', { name: 'agent 名称' });
     await expect(rename).toBeVisible({ timeout: 4_000 });
     await rename.fill(`  ${harnessLabel}  `);
     await rename.press('Enter');
@@ -198,7 +198,7 @@ test('configures Harness and restores its workspace, custom tab name and order',
 
     await openHarness(page, projects[1]);
     await expect(visibleHarness(page).getByLabel('Project path')).toHaveText(paths[1]);
-    const projectTabs = page.getByRole('navigation', { name: '项目标签' });
+    const projectTabs = page.getByRole('navigation', { name: '项目导航' });
     await projectTabs.getByText(projects[0], { exact: true }).click();
     await expect(visibleHarness(page).getByLabel('Project path')).toHaveText(paths[0]);
     await expectTabOrder([codexLabel, harnessLabel, claudeLabel]);
@@ -223,7 +223,7 @@ test('configures Harness and restores its workspace, custom tab name and order',
   }
 });
 
-test('manages multiple upstreams and applies the selected model to newly opened project tabs', async ({ page }) => {
+test('manages multiple upstreams and applies the selected model to newly opened project agents', async ({ page }) => {
   await prepareProjects(page);
   const plugin = await readFile(new URL('../integrations/deepseek-harness/client.js', import.meta.url), 'utf8');
   const server = createServer((req, res) => {
@@ -368,7 +368,7 @@ test('opens both projects through the real Harness Web bridge', async ({ page })
   await expect(frame.getByRole('button', { name: /Choose workspace|选择工作区/ }).filter({ hasText: projects[0] })).toBeVisible();
   if (!modelId) await expect(frame.getByRole('button', { name: /^(Select model|选择模型)/ })).toContainText(fixtureModel);
 
-  const tabs = page.getByRole('navigation', { name: '项目标签' });
+  const tabs = page.getByRole('navigation', { name: '项目导航' });
   await openHarness(page, projects[1]);
   await expect(visibleHarness(page).getByRole('button', { name: /Choose workspace|选择工作区/ }).filter({ hasText: projects[1] })).toBeVisible();
   await tabs.getByText(projects[0], { exact: true }).click();

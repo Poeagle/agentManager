@@ -184,7 +184,7 @@ describe('project table interactions', () => {
     expect(within(dialog).queryByRole('option', { name: 'Claude' })).not.toBeInTheDocument();
     expect(within(dialog).getByRole('combobox', { name: '选择打开方式' })).toHaveValue('codex');
     expect(api.sessions.create).not.toHaveBeenCalled();
-    await user.click(within(dialog).getByRole('button', { name: '新建会话' }));
+    await user.click(within(dialog).getByRole('button', { name: '新建 agent' }));
     await waitFor(() => expect(api.sessions.create).toHaveBeenCalledWith(expect.objectContaining({ project_id: 'p2', mode: 'session', cli_type: 'codex' })));
     expect(vi.mocked(api.sessions.create).mock.calls[0][0]).not.toHaveProperty('task');
     await waitFor(() => expect(open).toHaveBeenCalledWith('p2', 'new-session'));
@@ -195,7 +195,7 @@ describe('project table interactions', () => {
     const user = userEvent.setup(); await mount();
     await user.click(screen.getByRole('button', { name: '打开项目 Alpha' }));
     await user.selectOptions(screen.getByRole('combobox', { name: '选择打开方式' }), 'terminal');
-    await user.click(screen.getByRole('button', { name: '新建会话' }));
+    await user.click(screen.getByRole('button', { name: '新建 agent' }));
     await waitFor(() => expect(api.sessions.create).toHaveBeenCalledWith({ project_id: 'p2', project_path: '/workspace/Alpha', mode: 'terminal' }));
   });
 
@@ -224,7 +224,7 @@ describe('project table interactions', () => {
     let reject!: (error: Error) => void;
     vi.mocked(api.sessions.create).mockImplementation(() => new Promise((_resolve, rejectPromise) => { reject = rejectPromise; }));
     await user.click(screen.getByRole('button', { name: '打开项目 Zulu' }));
-    await user.click(screen.getByRole('button', { name: '新建会话' }));
+    await user.click(screen.getByRole('button', { name: '新建 agent' }));
     expect(screen.getByRole('button', { name: '正在创建…' })).toBeDisabled();
     expect(screen.getByRole('button', { name: '取消' })).toBeDisabled();
     await act(async () => reject(new Error('已达到会话额度')));

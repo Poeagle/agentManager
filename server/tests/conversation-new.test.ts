@@ -78,7 +78,7 @@ function observeRecordDeletion(id: string) {
 const saved={useTmux:config.useTmux,useDtach:config.useDtach},native='019ff001-3434-7434-8434-343434343434';
 beforeEach(()=>{vi.useFakeTimers({toFake:['setTimeout','clearTimeout','setInterval','clearInterval']});vi.clearAllMocks();const db=createTestDatabase();cleanup=db.cleanup;vi.stubEnv('CODEX_HOME',db.dir);historyDir=join(db.dir,'sessions');mkdirSync(historyDir);config.useTmux=false;config.useDtach=false;vi.stubEnv('AGENTMANAGER_CODEX_STREAM_SOCKET','/fake');getDb().prepare("INSERT INTO projects(id,name,path) VALUES('new-project','New',?)").run(db.dir);getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,codex_session_id) VALUES('new-test','new-project','Do not submit old task','running','session','codex',?)").run(native);getDb().prepare("INSERT INTO conversation_attachments(session_id,client_id,input_key,input_text,attachments) VALUES('new-test','attachment','k','text','[]')").run();getDb().prepare("INSERT INTO pty_output(session_id,seq,data) VALUES('new-test',1,'old output')").run();initAccountUsage();});
 afterEach(async()=>{await stopUsageJobs();await killSession('new-test');vi.clearAllTimers();vi.useRealTimers();vi.unstubAllEnvs();Object.assign(config,saved);cleanup();});
-describe('fresh conversation in the same tab',()=>{
+describe('fresh conversation in the same agent',()=>{
  it.each([false,true])('authorizes the MCP startup of a history-preserving replacement (failure: %s)',async fails=>{
   const user=createUser({username:'transfer-owner',password:'password1',role:'admin'});
   const projectPath=join(historyDir,'project');
@@ -143,7 +143,7 @@ describe('fresh conversation in the same tab',()=>{
    codexRecord('event_msg',{type:'task_complete',turn_id:'turn'}));
   if(operation!=='brief') await updateSessionFacts(sessionAgentContext(getSession('new-test')!),rollout(native));
   const runtime = vi.spyOn(getAgent('codex').runtime,'read').mockResolvedValue({state:'idle'} as any);
-  const identity = 'Platform tab identity: {"source_tab_id":"new-test","project_id":"new-project"}';
+  const identity = 'Platform agent identity: {"source_tab_id":"new-test","project_id":"new-project"}';
   const replaces = operation === 'new' || operation === 'brief';
   try {
    const result = replaces

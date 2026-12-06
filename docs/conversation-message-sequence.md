@@ -1,15 +1,15 @@
-# 标签页消息的实际时序
+# agent 消息的实际时序
 
-本文以当前工作区的实现为准，描述已接入独立 Codex 服务的标签页“对话”模式。执行服务到模型和工具之间表示职责边界；平台通过原生 RPC 和执行事件观察这一过程。
+本文以当前工作区的实现为准，描述已接入独立 Codex 服务的 agent“对话”模式。执行服务到模型和工具之间表示职责边界；平台通过原生 RPC 和执行事件观察这一过程。
 
-一条消息通常经过：浏览器标签页 → 平台后端 → 该标签页绑定的 Codex 线程 → 所选模型服务。工具执行、排队和上下文压缩按需发生。正文通过已有 WebSocket 返回，HTTP 发送请求只负责提交确认。
+一条消息通常经过：浏览器页面 → 平台后端 → 该 agent 绑定的 Codex 线程 → 所选模型服务。工具执行、排队和上下文压缩按需发生。正文通过已有 WebSocket 返回，HTTP 发送请求只负责提交确认。
 
 **输入之前：会话绑定、上下文和返回通道。**
 
-- 平台标签页保存自己的 `session_id`，后端据此查找 `codex_session_id`，对应原生 `threadId`。不同标签页按各自绑定路由。
+- 平台 agent 保存自己的 `session_id`，后端据此查找 `codex_session_id`，对应原生 `threadId`。不同 agent 按各自绑定路由。
 - 浏览器先读取 `/api/sessions/:id/conversation`，加载一页历史和原生状态；之后用消息游标补齐新增记录。
 - 当前 Codex 对话建立 `/api/sessions/:id/conversation/stream`，订阅该线程的文本、工具阶段、交互、用量和队列变化。后端通过原生连接初始化、读取线程、接入已加载线程并获取当前轮次基线；这个观察过程不提交用户任务。
-- 浏览器另有全局 `/api/stream`，用于标签页和项目汇总状态。正文返回与全局状态更新使用不同的通道。
+- 浏览器另有全局 `/api/stream`，用于 agent 和项目汇总状态。正文返回与全局状态更新使用不同的通道。
 - 平台提供按权限筛选的记忆标题与 Skill 目录。Agent 按任务读取对应正文。原生历史中曾注入的共享资源说明仍可在「自动信息」查看。
 
 **发送到受理。**
@@ -18,7 +18,7 @@
 sequenceDiagram
     autonumber
     actor U as 用户
-    participant B as 浏览器标签页
+    participant B as 浏览器页面
     participant P as 平台后端
     participant C as Codex 执行服务
     U->>B: 输入文字并发送
@@ -54,7 +54,7 @@ sequenceDiagram
 1. 附件在发送前上传到项目的附件目录；发送时使用已上传的路径和展示元数据。图片转换为原生 `localImage` 输入，普通文件提供可读取的文件路径。
 2. 浏览器生成一次提交的 `client_id`，立即插入临时消息并清空已提交的草稿。HTTP 尚未返回时，可以继续编辑下一份草稿。
 3. 后端检查登录和写权限、会话访问范围、正文大小及附件路径。原生输入独立于终端附着；只有需要退回终端输入时才重连已有终端。
-4. 同一标签页的短提交过程串行执行，避免同时粘贴或提交互相交错；不会锁住整个 Agent 执行周期。
+4. 同一 agent 的短提交过程串行执行，避免同时粘贴或提交互相交错；不会锁住整个 Agent 执行周期。
 5. 已接入原生服务时，普通聊天直接调用原生 RPC。有实时订阅时直接复用活动轮次和用户回执；否则只读一轮摘要，禁止为输入准备读取完整工具记录。活动轮次使用 `turn/steer` 实时追加；原轮次刚结束的明确拒绝可以改用原子的 `turn/start`。只有原生明确不可追加（例如手动压缩）才进入原生队列。其他错误不会一律转成排队。
 6. `submitted` 表示输入已受理，`queued` 表示原生队列已接收。两者都不表示任务已完成。
 
@@ -63,7 +63,7 @@ sequenceDiagram
 ```mermaid
 sequenceDiagram
     autonumber
-    participant B as 浏览器标签页
+    participant B as 浏览器页面
     participant P as 平台后端
     participant C as Codex 执行服务
     participant M as 所选模型服务
@@ -99,7 +99,7 @@ sequenceDiagram
 
 模型文本到达时，平台更新公开的进展和答复；工具开始、结束时更新精简活动信息。工具结果和内部推理不会直接作为普通聊天气泡展示。一个用户问题可能经历多次模型请求和多轮工具调用。
 
-原生最终消息完成后，正文可以已经完整显示，而 turn 仍处于收尾阶段。收到 `turn/completed` 才表示该轮执行结束。这不等于业务任务已经验收通过；存在未回答的异步问题时，标签页仍显示黄色提醒。
+原生最终消息完成后，正文可以已经完整显示，而 turn 仍处于收尾阶段。收到 `turn/completed` 才表示该轮执行结束。这不等于业务任务已经验收通过；存在未回答的异步问题时，agent 仍显示黄色提醒。
 
 **正文持久化、状态推送和断线补齐。**
 
@@ -109,18 +109,18 @@ sequenceDiagram
     participant C as Codex 执行服务
     participant L as 原生 JSONL 日志
     participant P as 平台后端
-    participant B as 浏览器标签页
+    participant B as 浏览器页面
     C->>L: 记录消息、工具事件、用量和本轮结束
     par 正文及用量补齐
         L-->>P: 文件变化通知，约 50ms 合并
         P->>L: 按游标增量读取公开记录
         P-->>B: 对话 WebSocket 的 history、usage、statistics
-    and 标签页状态更新
+    and agent 状态更新
         L-->>P: 活跃会话共享观察器，约 80ms 合并
         P->>P: 推导原生状态，计算待回答数量
         P->>P: 按当前账号过滤已忽略的问题
         P-->>B: 全局 WebSocket 的 session.runtime
-        B->>B: 更新会话列表缓存和标签页状态
+        B->>B: 更新会话列表缓存和 agent 状态
     end
     opt 刷新、重连或需要补齐
         B->>P: GET conversation，携带消息游标
@@ -137,7 +137,7 @@ sequenceDiagram
 | 发送 HTTP 请求 | 只确认受理或排队 | 提交任务可能启动模型执行，HTTP 确认本身不生成答复 |
 | 原生文本和阶段事件 | 约 10ms 合并快照后推送 | 否 |
 | 原生日志中的公开正文、用量和统计 | 文件变化后约 50ms 合并处理 | 否 |
-| 标签页原生状态和待回答数量 | 文件变化后约 80ms 合并，变化才推送 | 否 |
+| agent 原生状态和待回答数量 | 文件变化后约 80ms 合并，变化才推送 | 否 |
 | 会话历史兜底读取 | 正常推送可用时约 30 秒；不可用时前台约 2 秒，网页隐藏时约 10 秒 | 否 |
 | Codex 会话列表状态兜底 | 约 5 秒读取 | 否 |
 | 压缩完成提示 | 最多显示 3 秒，继续执行时立即让位 | 该提示不请求模型；实际压缩由原生服务执行 |
@@ -165,8 +165,8 @@ sequenceDiagram
 
 | 标识 | 含义 |
 | --- | --- |
-| 平台 `session_id` | 决定访问哪个标签页会话、执行什么权限校验 |
-| `codex_session_id` / `threadId` | 指向该标签页绑定的原生会话 |
+| 平台 `session_id` | 决定访问哪个 agent 会话、执行什么权限校验 |
+| `codex_session_id` / `threadId` | 指向该 agent 绑定的原生会话 |
 | `client_id` | 关联本次发送、临时气泡、受理回显和排队项，并支持当前提交过程的去重 |
 | `turn_id` | 区分一次执行轮次，用于状态、计时和结束事件校验 |
 | 原生消息或条目 ID | 把实时增量、完成快照和持久化消息归并为同一条内容 |
@@ -181,7 +181,7 @@ sequenceDiagram
 - HTTP 提交和会话 WebSocket：[agent.ts](../server/src/routes/agent.ts)。
 - 原生提交、排队和事件转换：[conversation-stream.ts](../server/src/services/conversation-stream.ts)。
 - 日志补齐：[conversation-file-stream.ts](../server/src/services/conversation-file-stream.ts)、[conversation-reader.ts](../server/src/services/conversation-reader.ts)。
-- 标签页状态推送：[session-runtime-watch.ts](../server/src/services/session-runtime-watch.ts)、[stream.ts](../server/src/routes/stream.ts)。
+- agent 状态推送：[session-runtime-watch.ts](../server/src/services/session-runtime-watch.ts)、[stream.ts](../server/src/routes/stream.ts)。
 
 
 发送前读取/连接失败表示“尚未发送”，恢复草稿并允许重试；写操作发出后失去回执才表示“结果待确认”，不自动重发。晚到的原生用户回显会更新消息并清除未确认提示，保留用户后来编辑的草稿。

@@ -65,7 +65,7 @@ describe('prompt enhancement conversation context', () => {
   });
   it('keeps Claude human prompts and end-turn text while excluding tools, thinking, and unfinished work', () => {
     const turns = extractClaudePromptContext([
-      { type: 'user', origin: { kind: 'human' }, message: { role: 'user', content: '修复标签页黑屏' } },
+      { type: 'user', origin: { kind: 'human' }, message: { role: 'user', content: '修复 agent 黑屏' } },
       { type: 'assistant', message: { role: 'assistant', stop_reason: 'tool_use', content: [{ type: 'thinking', thinking: 'hidden' }, { type: 'text', text: '我先检查。' }] } },
       { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', content: 'secret command output' }] } },
       { type: 'assistant', message: { role: 'assistant', stop_reason: 'end_turn', content: [{ type: 'text', text: '已修复重挂载导致的黑屏。' }] } },
@@ -76,7 +76,7 @@ describe('prompt enhancement conversation context', () => {
     ], 5);
 
     expect(turns).toEqual([
-      { user: '修复标签页黑屏', assistant: '已修复重挂载导致的黑屏。' },
+      { user: '修复 agent 黑屏', assistant: '已修复重挂载导致的黑屏。' },
     ]);
     expect(JSON.stringify(turns)).not.toContain('secret command output');
     expect(JSON.stringify(turns)).not.toContain('我先检查');

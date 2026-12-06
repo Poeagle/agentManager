@@ -13,7 +13,7 @@ export function SessionTabSwitcher({ tabs, activeId, scheduleError, onSelect, on
   const search = query.trim().toLocaleLowerCase();
   const matches = tabs.filter(tab => tab.label.toLocaleLowerCase().includes(search));
 
-  return <Dialog title="切换会话" onClose={onClose}>
+  return <Dialog title="切换 agent" onClose={onClose}>
     <form onSubmit={event => {
       event.preventDefault();
       const first = matches[0];
@@ -21,15 +21,15 @@ export function SessionTabSwitcher({ tabs, activeId, scheduleError, onSelect, on
     }}>
       <input
         type="search"
-        aria-label="搜索会话"
-        placeholder="搜索会话名称"
+        aria-label="搜索 agent"
+        placeholder="搜索 agent 名称"
         value={query}
         onChange={event => setQuery(event.target.value)}
         className="mb-2 w-full rounded-md border border-[var(--border)] bg-[var(--bg-secondary)] px-3 py-2 text-sm focus-visible:outline-[var(--accent)]"
       />
     </form>
     {scheduleError && <p role="alert" className="px-2 py-1 text-xs text-[var(--error)]">{scheduleError}</p>}
-    {matches.length ? <ul aria-label="已打开的会话">
+    {matches.length ? <ul aria-label="已打开的 agent">
       {matches.map(tab => <li key={tab.id} className="flex items-center gap-1">
         <button
           type="button"
@@ -41,6 +41,6 @@ export function SessionTabSwitcher({ tabs, activeId, scheduleError, onSelect, on
         ><span className="truncate">{tab.label}</span><SessionTabBadges account={tab.account} /></button>
         {tab.schedule && <SessionScheduleButton {...tab.schedule} />}
       </li>)}
-    </ul> : <p role="status" className="px-3 py-2 text-sm text-[var(--text-secondary)]">没有匹配的会话</p>}
+    </ul> : <p role="status" className="px-3 py-2 text-sm text-[var(--text-secondary)]">没有匹配的 agent</p>}
   </Dialog>;
 }

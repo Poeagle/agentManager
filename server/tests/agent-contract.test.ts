@@ -7,7 +7,7 @@ describe('Agent API contract', () => {
     const keys = contract.endpoints.map((endpoint) => `${endpoint.method} ${endpoint.path}`);
 
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('3.121.0');
+    expect(contract.version).toBe('3.122.0');
     expect(contract.endpoints.find(endpoint => endpoint.method === 'POST' && endpoint.path === '/api/scheduled-tasks'))
       .toMatchObject({request:{start_conditions:{description:expect.stringContaining('Managed targets use Agent runtime state')}}});
     expect(contract.endpoints.find(endpoint=>endpoint.method==='POST'&&endpoint.path==='/api/agent-docs/tabs/:id/environments'))
@@ -23,7 +23,7 @@ describe('Agent API contract', () => {
       method: 'GET', request: {child_id: {required: false}}, response: {children: expect.any(String), replies: expect.any(String)},
     });
     const readTab = contract.endpoints.find(endpoint => endpoint.method === 'GET' && endpoint.path === '/api/agent-docs/tabs/:id');
-    expect(readTab).toMatchObject({ description: expect.stringContaining('owned or directly shared tab in an accessible project'),
+    expect(readTab).toMatchObject({ description: expect.stringContaining('owned or directly shared agent in an accessible project'),
       errors: { 404: expect.stringContaining('outside the current user’s access') } });
     const skillFiles = contract.endpoints.find(e => e.path === '/api/knowledge/items/skill/:id/files');
     expect(skillFiles).toMatchObject({ method: 'GET', request: { project_id: expect.any(Object), revision: expect.any(Object), file: expect.any(Object) } });
@@ -31,7 +31,7 @@ describe('Agent API contract', () => {
     const closeChild = contract.endpoints.find(e=>e.path==='/api/agent-docs/tabs/:id/delete')?.description;
     expect(closeChild).toContain('reviewed_result_id');
     expect(closeChild).toContain('child_close_not_ready');
-    expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/tab-usage'&&e.method==='GET')?.description).toContain('descendant tabs');
+    expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/tab-usage'&&e.method==='GET')?.description).toContain('descendant agents');
     expect(contract.endpoints.find(e=>e.path==='/api/agent-docs/tabs'&&e.method==='POST')?.description).toContain('same Agent, Provider and account');
     expect(contract.endpoints.find(e=>e.path==='/api/agent-docs/execution-options')?.description).toContain('source_execution');
     expect(contract.endpoints.find(e=>e.path==='/api/agent-docs/tabs'&&e.method==='GET')?.description).toContain('cleanup_review');
@@ -44,8 +44,8 @@ describe('Agent API contract', () => {
     expect(handoff?.description).toContain('guard_action=brief');
     expect(handoff?.description).toContain('an advisory send reminder allows either delivery mode');
     expect(handoff?.description).toContain('An explicit automatic rule still applies before submission');
-    expect(contract.endpoints.find(e=>e.path==='/api/agent-docs/inbox')?.description).toContain('internal blockers for the parent tab');
-    expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/input')?.description).toContain('child Agent tabs is rejected with 403');
+    expect(contract.endpoints.find(e=>e.path==='/api/agent-docs/inbox')?.description).toContain('internal blockers for the parent agent');
+    expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/input')?.description).toContain('child agents is rejected with 403');
     const sendDescription=contract.endpoints.find(e=>e.path==='/api/sessions/:id/input')?.description;
     expect(sendDescription).toContain('Advisory context reminders are skipped while the Agent is running');
     expect(sendDescription).toContain('including at zero displayed quota');
@@ -74,12 +74,12 @@ describe('Agent API contract', () => {
     const intervals=contract.endpoints.find(e=>e.path==='/api/sessions/:id/conversation/usage-intervals');
     expect(intervals?.description).toContain('kind=item with phase=final');
     expect(intervals).toMatchObject({
-      keywords:expect.arrayContaining(['标签页完整生命周期']),
+      keywords:expect.arrayContaining(['agent 完整生命周期']),
       request:{scope:{description:expect.stringContaining('previous native bindings')},parent:expect.any(Object),before:expect.any(Object)},
     });
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/conversation/usage-report')).toMatchObject({
       request:{query:{description:expect.stringContaining('next_offset')}},
-      keywords:expect.arrayContaining(['标签页累计按模型用量']),
+      keywords:expect.arrayContaining(['agent 累计按模型用量']),
     });
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/conversation/stream')?.description).toContain('last_request_at');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/conversation/stream')?.description).toContain('quota_handoff');
@@ -106,7 +106,7 @@ describe('Agent API contract', () => {
     expect(contract.endpoints.find(endpoint=>endpoint.path==='/api/sessions/:id/input')?.request?.client_id?.description).toContain('409');
 
     expect(contract.endpoints.find(endpoint => endpoint.path === '/api/knowledge/tabs/:tabId/changes')?.response)
-      .toEqual({ changes: 'Up to eight changes written by this tab' });
+      .toEqual({ changes: 'Up to eight changes written by this agent' });
     const knowledgeChange = contract.endpoints.find(endpoint => endpoint.path === '/api/knowledge/tabs/:tabId/changes/:scope/:kind/:id/:revision')?.response;
     expect(knowledgeChange).toHaveProperty('marks');
     expect(knowledgeChange).toHaveProperty('is_current');
@@ -174,12 +174,12 @@ describe('Agent API contract', () => {
     ]));
   });
 
-  it('states effective tab write access, creator-only administrator kill, and user-owned schedule boundaries', () => {
+  it('states effective agent write access, creator-only administrator kill, and user-owned schedule boundaries', () => {
     const contract = getAgentApiContract();
     const kill = contract.endpoints.find((endpoint) => endpoint.method === 'DELETE' && endpoint.path === '/api/sessions/:id');
     const scheduledCreate = contract.endpoints.find((endpoint) => endpoint.method === 'POST' && endpoint.path === '/api/scheduled-tasks');
 
-    expect(kill?.description).toContain('effective tab write access');
+    expect(kill?.description).toContain('effective agent write access');
     expect(kill?.description).toContain("cannot kill another user's session");
     expect(kill?.description).toContain('close_tab=true');
     expect(kill?.errors?.[409]).toContain('scheduled_tasks_enabled');
@@ -204,6 +204,6 @@ describe('Agent API contract', () => {
     expect(run?.description).toContain('An occupied queue skips the run');
     expect(run?.response?.run).toContain('HTTP 200 for sent (success) or queued');
     expect(run?.response?.run).toContain('Check the target conversation for the Agent result.');
-    expect(run?.errors?.['409']).toContain('目标标签页已有排队消息，跳过本次发送');
+    expect(run?.errors?.['409']).toContain('目标 agent 已有排队消息，跳过本次发送');
   });
 });

@@ -55,7 +55,7 @@ describe('session activity time', () => {
     expect(sessionActivityMs({...session,agent_runtime:undefined})).toBeNull();
     expect(signalForSession({...session,agent_runtime:undefined})?.title).toBe('Codex 原生状态未知');
   });
-  it('formats compact relative ages for tab labels', () => {
+  it('formats compact relative ages for agent labels', () => {
     const now = Date.UTC(2026, 7, 5, 12, 0, 0);
     expect(formatActivityAge(now - 20_000, now)).toBe('刚刚');
     expect(formatActivityAge(now - 5 * 60_000, now)).toBe('5分');
@@ -63,7 +63,7 @@ describe('session activity time', () => {
     expect(formatActivityAge(now - 4 * 24 * 60 * 60_000, now)).toBe('4天');
   });
 
-  it('refreshes an idle tab’s relative age through the shared clock', () => {
+  it('refreshes an idle agent’s relative age through the shared clock', () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-10-01T10:00:00Z'));
     const view = render(createElement(SessionTabBadges, { activityAt: Date.now() - 50_000 }));

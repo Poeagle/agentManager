@@ -77,11 +77,14 @@ export function taskForUser(id: string, userId: string): ScheduledTaskRow | unde
 }
 
 function dispatchReason(reason: string | null): string | null {
-  return reason?.replace(/^已完成 (\d+) 次成功执行$/, '已成功派发 $1 次') ?? null;
+  return reason?.replace(/^已完成 (\d+) 次成功执行$/, '已成功派发 $1 次')
+    .replaceAll('标签页', ' agent ')
+    .replace(/ agent (?=[，。！？：；、）]|$)/g, ' agent') ?? null;
 }
 
 export function taskResponse(task: ScheduledTaskRow | undefined) {
   return task && { ...task, stop_reason: dispatchReason(task.stop_reason),
+    last_error: dispatchReason(task.last_error), waiting_reason: dispatchReason(task.waiting_reason), daily_pause_reason: dispatchReason(task.daily_pause_reason),
     new_model_preference: task.new_model_preference ? JSON.parse(task.new_model_preference) : null,
     start_conditions: parseTaskConditions(task.start_conditions), daily_stop_conditions: parseTaskConditions(task.daily_stop_conditions) };
 }
@@ -91,34 +94,34 @@ function validateTarget(userId: string, input: ScheduledTaskInput): string | nul
   if (!targetTypes.has(input.target_type)) return '目标类型无效';
 
   if (input.target_type === 'existing') {
-    if (!input.target_session_id) return '请选择目标标签页';
+    if (!input.target_session_id) return '请选择目标 agent';
     const session = getDb().prepare(`
       SELECT project_id, created_by_user_id FROM sessions WHERE id = ?
     `).get(input.target_session_id) as { project_id: string | null; created_by_user_id: string | null } | undefined;
     if (!session || session.project_id !== input.project_id || session.created_by_user_id !== userId) {
-      return '目标标签页不存在或不属于当前用户';
+      return '目标 agent 不存在或不属于当前用户';
     }
     if (input.project_id === null && !canScheduleChannelSession(input.target_session_id, userId)) {
       return '渠道会话不存在或无权发送';
     }
     if (isSessionRecordDeleting(input.target_session_id) || (input.enabled &&
       input.project_id !== null && isSessionTabHidden(input.target_session_id, userId, input.project_id))) {
-      return '目标标签页已关闭或正在删除，请重新选择目标标签页';
+      return '目标 agent 已关闭或正在删除，请重新选择目标 agent';
     }
     return null;
   }
 
-  if (input.project_id === null) return '新建标签页需要指定项目';
+  if (input.project_id === null) return '新建 agent 需要指定项目';
   const mode = input.new_mode ?? 'session';
   if (mode === 'session' && input.new_cli_type === 'codex') {
     try { assertEnvironmentUse('codex', input.new_environment_id || 'native', userId); } catch { return '无权使用该 Codex Engine'; }
     if (input.new_model_preference && !input.new_environment_id) return '请选择 Engine';
   } else if (input.new_environment_id || input.new_model_preference) return 'Engine 和模型配置仅适用于 Codex Session';
   const cliType = input.new_cli_type||'claude';
-  if (!newModes.has(mode)) return '新标签页类型无效';
+  if (!newModes.has(mode)) return '新 agent 类型无效';
   if (input.new_cli_type && !agentDescriptors().some(agent=>agent.id===input.new_cli_type)) return 'CLI 类型无效';
   if (!userCanUseToolForProject(userId, input.project_id, mode, mode === 'terminal' ? 'claude' : cliType)) {
-    return '无权在该项目创建此类标签页';
+    return '无权在该项目创建此类 agent';
   }
   return null;
 }
@@ -160,7 +163,7 @@ function validateInput(userId: string, input: ScheduledTaskInput): string | null
   if (!input.name.trim() || input.name.trim().length > 120) return '任务名称必须为 1–120 个字符';
   if (!input.prompt.trim() || input.prompt.length > 100_000) return '提示词必须为 1–100000 个字符';
   if (!scheduleKinds.has(input.schedule_kind)) return '周期类型无效';
-  if (input.inactive_policy !== 'resume' && input.inactive_policy !== 'fail') return '标签失效策略无效';
+  if (input.inactive_policy !== 'resume' && input.inactive_policy !== 'fail') return 'agent 失效策略无效';
   try {
     validateSchedule(input.schedule_kind, input.schedule_value, input.timezone);
     validateDailyWindow(input.schedule_kind, input);
@@ -198,7 +201,7 @@ function validateInput(userId: string, input: ScheduledTaskInput): string | null
     if (!targetSupportsQuota(input)) return '所选 Agent 不支持额度条件';
   }
   if (input.stop_on_target_unavailable && input.target_type !== 'existing') {
-    return '目标标签页不可用停止条件仅适用于现有标签页';
+    return '目标 agent 不可用停止条件仅适用于现有 agent';
   }
   return null;
 }

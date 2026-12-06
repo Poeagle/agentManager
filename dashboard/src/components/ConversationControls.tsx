@@ -81,10 +81,10 @@ export function ConversationControls({sessionId,active,busy=false,replacing=fals
     return estimate.unit==='credits'||estimate.unit==='USD'||estimate.unit==='CNY'?`${value} ${unit}`:value;
   }).join(' · ');
   const tabTokens=tabUsage?.total_tokens;
-  const tabUsageLabel=tabUsage&&<span className="session-chat-estimated-cost conversation-tab-usage" aria-label="标签页累计用量"
-    title={['包含标签页历次会话及所有子 Agent 的记录',tabTokens!=null?`${tabTokens.toLocaleString()} tokens`:undefined,
+  const tabUsageLabel=tabUsage&&<span className="session-chat-estimated-cost conversation-tab-usage" aria-label="agent 累计用量"
+    title={['包含 agent 历次会话及所有子 Agent 的记录',tabTokens!=null?`${tabTokens.toLocaleString()} tokens`:undefined,
       !tabUsage.complete?'* 部分用量或费率缺失':undefined].filter(Boolean).join(' · ')}>
-    标签页累计 {tabEstimate||(tabTokens!=null?`${compact(tabTokens)} tokens${tabUsage.complete?'':'*'}`:'—')}
+    agent 累计 {tabEstimate||(tabTokens!=null?`${compact(tabTokens)} tokens${tabUsage.complete?'':'*'}`:'—')}
   </span>;
   const countersConsistent=!summary?.reasons.includes('counter_mismatch');
   const tokenMetrics=cumulative?([['Total',cumulative.total_tokens],['Input',countersConsistent?uncachedInputTokens(cumulative):null],['Cache',cumulative.cached_input_tokens],['Reasoning',cumulative.reasoning_output_tokens],['Output',cumulative.output_tokens]] as Array<[string,number|null|undefined]>).filter((entry):entry is [string,number]=>entry[1]!=null):[];
@@ -107,7 +107,7 @@ export function ConversationControls({sessionId,active,busy=false,replacing=fals
   const weeklyRemaining=weekly?Math.round(100-weekly.used_percent):null;
   const shortLimit=limits.find(limit=>limit.minutes>0&&limit.minutes<6*24*60);
   const canEdit=(feature:AgentFeature)=>data?.can_edit_features?.[feature]??data?.can_edit??false;
-  const compactReason=compacting?'上下文正在压缩中，请等待完成':!data?.can_edit?'此会话尚未接入实时控制，请先重载标签页':busy?'停止当前执行后压缩':saving?'正在保存设置':operation?'正在处理会话操作':'压缩当前会话上下文，保留对话记录';
+  const compactReason=compacting?'上下文正在压缩中，请等待完成':!data?.can_edit?'此会话尚未接入实时控制，请先重载 agent':busy?'停止当前执行后压缩':saving?'正在保存设置':operation?'正在处理会话操作':'压缩当前会话上下文，保留对话记录';
   const busyBlocked = blocked || busy && !beforeBusyAction;
   const operating = saving || !!operation || transferring;
   async function save(value:import('../lib/api').AgentModelPreference|null) {

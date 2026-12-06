@@ -4,6 +4,8 @@
 
 AgentManager 是管理多个 AI Agent 的本地协作平台，由 React/Vite dashboard、Fastify server、SQLite 持久层和 WebSocket 实时通道组成。开始工作前先阅读 [开发流程](docs/development-workflow.md)，并检查 `git worktree list`、`git status` 和当前分支。
 
+平台协调角色统一称为 superAgent。项目或渠道里每个可独立操作的工作入口称为 agent，它可关联多次原生会话。界面、提示词、Skill 和文档使用这套术语，浏览器和项目导航按其实际用途命名。兼容既有客户端与历史数据时，沿用已发布的路由、参数和持久化标识。
+
 每个新功能、修复或独立验证任务必须从最新 `main` 创建独立 worktree 和功能分支。主工作区与 `main` worktree 只用于同步和合并，不能承载多个任务的并行开发。已有未提交改动必须保留；发现任务混在同一工作区时，先拆分或说明冲突。
 
 **功能分支合入 `main` 后，必须在同一轮立即清理。** 通过 merge、cherry-pick 或将 worktree 改动迁回 `main` 时均适用。确认本次改动已合入且 worktree 中没有需要保留的内容后，先用 `git worktree remove <path>` 移除任务 worktree，再删除本地功能分支。远程同名分支存在且已获授权时，同一轮一并删除。保留 `main` 和主工作区。典型 worktree 目录为 `/Users/ymchen/sources/agentManager-worktrees/`。

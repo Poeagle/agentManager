@@ -1720,12 +1720,12 @@ export function SessionConversation({
       !(memory && entry.context.kind === 'knowledge' && entry.body.startsWith('Published shared memory for this tab.'))));
     const platformSections = new Map<string, string[]>();
     if (session.mode === 'session' && session.project_id) {
-      platformSections.set('标签页身份', [
-        `- **标签页 ID** \`${session.id}\`\n- **项目 ID** \`${session.project_id}\``,
+      platformSections.set('agent 身份', [
+        `- **agent ID** \`${session.id}\`\n- **项目 ID** \`${session.project_id}\``,
       ]);
     }
     if (page?.artifact_directory) {
-      platformSections.set('标签页产物', [
+      platformSections.set('agent 产物', [
         `- **保存目录** \`${page.artifact_directory}\`
 - 请将交付给用户的图片、PDF、报告等文件保存到此目录，并在最终回复中提供文件链接。`,
       ]);
@@ -1953,7 +1953,7 @@ export function SessionConversation({
     null;
   const canEditDraft = canWrite && !ended && (!waiting || childAgent) && !sendGuard.blocking;
   const canUploadDraft = canAttach && canWrite && !ended && !sending && !sendGuard.blocking;
-  const childSendHint = childAgent ? "请在协调 Agent 标签页发送" : undefined;
+  const childSendHint = childAgent ? "请在协调 agent 发送" : undefined;
   const batchMode = composer.mode === 'batch';
   const composerPlaceholder = childAgent
     ? (batchMode ? "编辑草稿，Enter 加入批量" : "编辑草稿")

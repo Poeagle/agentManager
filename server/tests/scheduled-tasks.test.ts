@@ -276,7 +276,7 @@ describe('scheduled task API', () => {
 
     db.exec("DELETE FROM platform_ai_bindings WHERE id='binding'");
     const rejected = await app.inject({ method: 'POST', url: `/api/scheduled-tasks/${id}/run`, headers: { cookie } });
-    expect(rejected.json().run).toMatchObject({ status: 'failed', error: '用户已无权操作该目标标签页' });
+    expect(rejected.json().run).toMatchObject({ status: 'failed', error: '用户已无权操作该目标 agent' });
     expect(submit).toHaveBeenCalledTimes(3);
     const paused = await app.inject({ method: 'PATCH', url: `/api/scheduled-tasks/${id}`, headers: { cookie }, payload: { enabled: false } });
     expect(paused.json().task.enabled).toBe(0);
@@ -336,7 +336,7 @@ describe('scheduled task API', () => {
     submit.mockRejectedValue(new AgentQueueOccupiedError());
     const skipped = await app.inject({method:'POST',url:`/api/scheduled-tasks/${id}/run`,headers:{cookie}});
     expect(skipped.statusCode).toBe(409);
-    expect(skipped.json().run).toMatchObject({status:'skipped',error:'目标标签页已有排队消息，跳过本次发送'});
+    expect(skipped.json().run).toMatchObject({status:'skipped',error:'目标 agent 已有排队消息，跳过本次发送'});
     const now = Date.now();
     getDb().prepare('UPDATE scheduled_tasks SET next_run_at = ? WHERE id = ?').run(new Date(now).toISOString(), id);
     await tickScheduledTasks(now);
@@ -361,7 +361,7 @@ describe('scheduled task API', () => {
     expect(getDb().prepare('SELECT successful_runs, enabled, stop_reason FROM scheduled_tasks WHERE id = ?').get(id))
       .toEqual({ successful_runs: 2, enabled: 0, stop_reason: '已成功派发 2 次' });
   });
-  it('tracks scheduled input in a terminal tab already bound to an Agent',async()=>{
+  it('tracks scheduled input in a terminal agent already bound to an Agent',async()=>{
     const native='019ff001-1111-7111-8111-111111111111';
     getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,codex_session_id,created_by_user_id) VALUES ('bound-terminal','project-1','Work','running','terminal','codex',?,?)").run(native,ownerId);
     manager.getSession.mockReturnValue({id:'bound-terminal',project_id:'project-1',created_by_user_id:ownerId,status:'running',mode:'terminal',cli_type:'codex',codex_session_id:native});
@@ -416,7 +416,7 @@ describe('scheduled task API', () => {
     getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,native_session_id,created_by_user_id) VALUES ('schedule-tab','project-1','Work','running','session',?,?,?)").run(agent,native,ownerId);
     const context = await sessionPlatformTools(session);
     const instructions = (context.platformSkillInstructions ?? context.platformToolInstructions)!;
-    const identity = JSON.parse(instructions.match(/^Platform tab identity: (.+)$/m)![1]);
+    const identity = JSON.parse(instructions.match(/^Platform agent identity: (.+)$/m)![1]);
     const task = await app.inject({method:'POST',url:'/api/scheduled-tasks',headers:{cookie},payload:{
       project_id:identity.project_id,target_session_id:identity.source_tab_id,target_type:'existing',
       name:'巡检',prompt:'执行本次巡检并返回结论',schedule_kind:'interval',schedule_value:'20',enabled:false,
@@ -710,7 +710,7 @@ describe('scheduled task API', () => {
     const created = await app.inject({
       method: 'POST', url: '/api/scheduled-tasks', headers: { cookie },
       payload: {
-        project_id: 'project-1', name: 'Ping tab', prompt: 'run the checks', schedule_kind: 'interval',
+        project_id: 'project-1', name: 'Ping agent', prompt: 'run the checks', schedule_kind: 'interval',
         schedule_value: '60', timezone: 'UTC', target_type: 'existing', target_session_id: 'owner-tab',
         inactive_policy: 'resume',
       },
@@ -899,6 +899,6 @@ describe('scheduled task API', () => {
     expect(run.statusCode).toBe(409);
     const stopped = getDb().prepare('SELECT enabled, stop_reason FROM scheduled_tasks WHERE id = ?').get(taskId) as any;
     expect(stopped.enabled).toBe(0);
-    expect(stopped.stop_reason).toMatch(/目标标签页不可用/);
+    expect(stopped.stop_reason).toMatch(/目标 agent 不可用/);
   });
 });

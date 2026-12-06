@@ -39,7 +39,7 @@ async function turnIds(request:(method:string,params:unknown)=>Promise<any>,thre
  * rollback; a failed target is never made the active binding. */
 export async function transferCodexEnvironment(sessionId:string,userId:string,targetId:string,preference:ModelPreference|undefined,expectedNativeId?:string) {
  const original=getSession(sessionId);
- if(!original||original.cli_type!=='codex'||original.created_by_user_id!==userId)throw Object.assign(Error('只能切换自己创建的 Codex 标签页'),{statusCode:403});
+ if(!original||original.cli_type!=='codex'||original.created_by_user_id!==userId)throw Object.assign(Error('只能切换自己创建的 Codex agent'),{statusCode:403});
  const sourceId=sessionEnvironmentId(original);assertEnvironmentUse('codex',sourceId,userId);assertEnvironmentUse('codex',targetId,userId);
  if(!canControlEnvironment(targetId,userId))throw Object.assign(Error('该环境尚未授予你会话控制权限'),{statusCode:403});
  const native=nativeConversationId(original);if(!native)throw Object.assign(Error('会话尚未绑定 Codex，请先恢复会话'),{statusCode:409});

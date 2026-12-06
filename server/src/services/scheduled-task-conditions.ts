@@ -49,7 +49,7 @@ export function validateTaskConditions(raw: unknown, timezone: string, phase: 's
       } else if (condition.type === 'weekday') {
         if (condition.value !== 'workday' && condition.value !== 'weekend') throw new Error('请选择工作日或非工作日');
       } else if (condition.type === 'target_idle') {
-        if (!existingTarget) throw new Error('标签页空闲条件仅适用于现有标签页');
+        if (!existingTarget) throw new Error('agent 空闲条件仅适用于现有 agent');
         if (typeof condition.value !== 'boolean') throw new Error('空闲条件无效');
       } else if (['quota_below', 'successes_today', 'failures_today'].includes(condition.type)) {
         if (phase === 'start') throw new Error('该条件仅适用于每天停止条件');

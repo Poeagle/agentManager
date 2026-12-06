@@ -40,7 +40,7 @@ const STOP_CONDITION_OPTIONS: Array<{ value: StopConditionType; label: string }>
   { value: 'success_count', label: '成功派发达到' },
   { value: 'failure_count', label: '连续失败达到' },
   { value: 'quota_floor', label: 'Codex 周额度低于' },
-  { value: 'target_unavailable', label: '目标标签页不可用' },
+  { value: 'target_unavailable', label: '目标 agent 不可用' },
 ];
 
 let stopConditionSequence = 0;
@@ -265,7 +265,7 @@ export function ScheduledTaskEditor({
       if (!channelTarget && (!projectId || projects && !projectMap.has(projectId))) throw new Error('请选择有权操作的项目');
       if (!editor.name.trim()) throw new Error('请输入任务名称');
       if (!editor.prompt.trim()) throw new Error('请输入提示词');
-      if (editor.targetType === 'existing' && !editor.targetSessionId) throw new Error('请选择目标标签页');
+      if (editor.targetType === 'existing' && !editor.targetSessionId) throw new Error('请选择目标 agent');
       if (editor.scheduleKind === 'weekly' && editor.weeklyDays.length === 0) throw new Error('请至少选择一天');
       const parseOptionalInteger = (value: string, label: string, max: number) => {
         if (!value.trim()) throw new Error(`请输入${label}`);
@@ -294,7 +294,7 @@ export function ScheduledTaskEditor({
           ? selectedTask.stop_at : date.toISOString();
       }
       const stopOnTargetUnavailable = conditions.has('target_unavailable');
-      if (stopOnTargetUnavailable && editor.targetType !== 'existing') throw new Error('目标不可用条件只能用于现有标签页');
+      if (stopOnTargetUnavailable && editor.targetType !== 'existing') throw new Error('目标不可用条件只能用于现有 agent');
       const scheduleValue = editor.scheduleKind === 'weekly'
         ? `${[...editor.weeklyDays].sort((a, b) => a - b).join(',')}@${editor.weeklyTime}`
         : editor.scheduleValue;
@@ -382,12 +382,12 @@ export function ScheduledTaskEditor({
     { key: 'started', title: '执行时间', value: (run) => run.started_at, kind: 'date', format: (value) => formatScheduledDate(value == null ? null : String(value), selectedTask?.timezone ?? editor.timezone) },
     { key: 'trigger', title: '触发方式', value: (run) => run.trigger === 'manual' ? '手动执行' : '计划执行' },
     { key: 'status', title: '派发状态', value: (run) => scheduledTaskRunLabels[run.status] },
-    { key: 'session', title: '目标标签页', value: (run) => run.session_id ? tabNames.get(run.session_id) || sessions.find((session) => session.id === run.session_id)?.task || '会话标签页' : null },
+    { key: 'session', title: '目标 agent', value: (run) => run.session_id ? tabNames.get(run.session_id) || sessions.find((session) => session.id === run.session_id)?.task || 'agent' : null },
     { key: 'content', title: '派发详情', value: scheduledRunDetails },
   ]);
 
   const inactivePolicyField = <label className="block w-56 max-w-full space-y-1 text-xs">
-    <span className="text-[var(--text-secondary)]">标签页未运行时</span>
+    <span className="text-[var(--text-secondary)]">agent 未运行时</span>
     <select value={editor.inactivePolicy}
       onChange={event => setEditor({ ...editor, inactivePolicy: event.target.value as 'resume' | 'fail' })}
       className={fieldClass} style={fieldStyle}>
@@ -473,18 +473,18 @@ export function ScheduledTaskEditor({
                 <label className="block w-56 space-y-1 text-xs">
                   <span style={{ color: 'var(--text-secondary)' }}>发送到</span>
                   <select aria-label="发送到" value={editor.targetType} onChange={(event) => setEditor({ ...editor, targetType: event.target.value as 'existing' | 'new' })} className={fieldClass} style={fieldStyle}>
-                    <option value="existing">{channelTarget ? '现有渠道会话' : '现有标签页'}</option>{!channelTarget && <option value="new">新建标签页</option>}
+                    <option value="existing">{channelTarget ? '现有渠道会话' : '现有 agent'}</option>{!channelTarget && <option value="new">新建 agent</option>}
                   </select>
                 </label>
 
                 {editor.targetType === 'existing' ? (
                   <div className="field-grid mt-2">
-                    <label className="space-y-1.5 text-xs"><span style={{ color: 'var(--text-secondary)' }}>目标标签页</span><select value={editor.targetSessionId} onChange={(event) => setEditor({ ...editor, targetSessionId: event.target.value })} className={fieldClass} style={fieldStyle}><option value="">选择标签页</option>{availableTargets.map(session => <option key={session.id} value={session.id} disabled={!session.canSend}>{session.label}</option>)}</select></label>
+                    <label className="space-y-1.5 text-xs"><span style={{ color: 'var(--text-secondary)' }}>目标 agent</span><select value={editor.targetSessionId} onChange={(event) => setEditor({ ...editor, targetSessionId: event.target.value })} className={fieldClass} style={fieldStyle}><option value="">选择 agent</option>{availableTargets.map(session => <option key={session.id} value={session.id} disabled={!session.canSend}>{session.label}</option>)}</select></label>
                     {inactivePolicyField}
                   </div>
                 ) : (
                   <div className="mt-2 flex flex-wrap items-start gap-3">
-                    <label className="block w-44 space-y-1 text-xs"><span style={{ color: 'var(--text-secondary)' }}>标签页类型</span><select aria-label="新建标签页类型" value={editor.newMode} onChange={(event) => setEditor({ ...editor, newMode: event.target.value as ScheduledNewMode })} className={fieldClass} style={fieldStyle}><option value="session">Session</option><option value="terminal">Terminal</option></select></label>
+                    <label className="block w-44 space-y-1 text-xs"><span style={{ color: 'var(--text-secondary)' }}>agent 类型</span><select aria-label="新建 agent 类型" value={editor.newMode} onChange={(event) => setEditor({ ...editor, newMode: event.target.value as ScheduledNewMode })} className={fieldClass} style={fieldStyle}><option value="session">Session</option><option value="terminal">Terminal</option></select></label>
                     {editor.newMode!=='terminal'&&<label className="block w-56 space-y-1 text-xs"><span style={{ color: 'var(--text-secondary)' }}>Agent</span><select aria-label="Agent 类型" value={editor.newCliType} onChange={(event) => setEditor({...editor,newCliType:event.target.value})} className={fieldClass} style={fieldStyle}>{providers.map(agent=><option key={agent.id} value={agent.id}>{agent.label}</option>)}</select></label>}
                     {showCodexSettings && <>
                       <label className="block w-56 space-y-1 text-xs"><span style={{color:'var(--text-secondary)'}}>Engine</span><select aria-label="Engine" className={fieldClass} style={fieldStyle} value={editor.newEnvironmentId} onChange={e=>setEditor({...editor,newEnvironmentId:e.target.value,newModel:'',newProvider:'',newEffort:'',newTier:''})}><option value="">{environmentsQuery.isPending?'读取中…':'请选择 Engine'}</option>{environmentsQuery.data?.environments.map(e=><option key={e.id} value={e.id} disabled={!e.enabled}>{e.name}</option>)}</select></label>
@@ -493,7 +493,7 @@ export function ScheduledTaskEditor({
                       {!!selectedModel?.service_tiers?.length && <label className="block w-40 space-y-1 text-xs"><span style={{color:'var(--text-secondary)'}}>服务档位</span><select aria-label="服务档位" className={fieldClass} style={fieldStyle} value={editor.newTier} onChange={e=>setEditor({...editor,newTier:e.target.value})}><option value="">默认</option>{selectedModel.service_tiers.map(t=><option key={t.id} value={t.id}>{t.name}</option>)}</select></label>}
                       {(environmentsQuery.isError || modelsQuery.isError) && <span role="alert" className="text-xs" style={{color:'var(--error)'}}>读取 Engine 或模型失败，请重新选择或稍后重试。</span>}
                     </>}
-                    {editor.newMode === 'terminal' && <p className="rounded-lg px-3 py-2 text-[10px] leading-relaxed" style={{ background: 'color-mix(in srgb, #f59e0b 9%, transparent)', color: '#f59e0b' }}>Terminal 会把提示词作为终端输入提交；如果标签页处于 Shell，这段文字会被当作命令执行。</p>}
+                    {editor.newMode === 'terminal' && <p className="rounded-lg px-3 py-2 text-[10px] leading-relaxed" style={{ background: 'color-mix(in srgb, #f59e0b 9%, transparent)', color: '#f59e0b' }}>Terminal 会把提示词作为终端输入提交；如果 agent 处于 Shell，这段文字会被当作命令执行。</p>}
                   </div>
                 )}
                 </>}
@@ -501,7 +501,7 @@ export function ScheduledTaskEditor({
 
               <label className="block space-y-1.5 text-xs">
                 <span className="text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>发送内容</span>
-                <textarea aria-label="提示词" value={editor.prompt} onChange={(event) => setEditor({ ...editor, prompt: event.target.value })} rows={7} maxLength={100000} placeholder="到时间后发送给标签页的完整指令…" className={`${fieldClass} min-h-36 resize-y leading-relaxed`} style={fieldStyle} />
+                <textarea aria-label="提示词" value={editor.prompt} onChange={(event) => setEditor({ ...editor, prompt: event.target.value })} rows={7} maxLength={100000} placeholder="到时间后发送给 agent 的完整指令…" className={`${fieldClass} min-h-36 resize-y leading-relaxed`} style={fieldStyle} />
               </label>
 
               <section aria-label="执行配置" className="space-y-2">
@@ -517,7 +517,7 @@ export function ScheduledTaskEditor({
                 <div className="mb-3 flex items-center justify-between gap-3">
                   <div>
                     <h3 className="text-xs font-semibold">停止条件</h3>
-                    <p className="mt-0.5 text-[10px]" style={{ color: 'var(--text-muted)' }}>满足任意一条即永久停止任务，不会关闭标签页。</p>
+                    <p className="mt-0.5 text-[10px]" style={{ color: 'var(--text-muted)' }}>满足任意一条即永久停止任务，不会关闭 agent。</p>
                   </div>
                   <button type="button" onClick={addStopCondition} disabled={editor.stopConditions.length >= STOP_CONDITION_OPTIONS.length} className="flex shrink-0 items-center gap-1 rounded-md border px-2.5 py-1.5 text-[11px] font-medium disabled:cursor-not-allowed disabled:opacity-40" style={{ borderColor: 'color-mix(in srgb, var(--accent) 45%, var(--border))', color: 'var(--accent)', background: 'color-mix(in srgb, var(--accent) 7%, transparent)' }}>
                     <Plus className="h-3.5 w-3.5" />添加停止条件
@@ -586,7 +586,7 @@ export function ScheduledTaskEditor({
                           <td className="font-mono tabular-nums">{formatScheduledDate(run.started_at, selectedTask.timezone, true)}</td>
                           <td >{run.trigger === 'manual' ? '手动执行' : '计划执行'}</td>
                           <td style={{ color: run.status === 'success' ? 'var(--success)' : run.status === 'failed' ? 'var(--error)' : 'var(--text-secondary)' }}>{scheduledTaskRunLabels[run.status]}</td>
-                          <td className="truncate">{run.session_id ? tabNames.get(run.session_id) || sessions.find((session) => session.id === run.session_id)?.task || '会话标签页' : '—'}</td>
+                          <td className="truncate">{run.session_id ? tabNames.get(run.session_id) || sessions.find((session) => session.id === run.session_id)?.task || 'agent' : '—'}</td>
                           <td className="break-words leading-relaxed">{scheduledRunDetails(run)}</td>
                         </tr>)}
                     </DataTable>

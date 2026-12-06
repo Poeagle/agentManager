@@ -133,7 +133,7 @@ describe('manual session resume feedback', () => {
     expect(result.current.states[ended.id]).toBeUndefined();
   });
 
-  it('clears feedback and its timer when the session tab is closed', async () => {
+  it('clears feedback and its timer when the agent is closed', async () => {
     vi.useFakeTimers();
     const { result } = setup();
     await act(() => result.current.resume(ended.id));

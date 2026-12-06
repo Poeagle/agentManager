@@ -165,7 +165,7 @@ it.each(['codex', 'claude'] as const)('keeps %s history authorized, append-only 
   expect(await readTabConversationMemory(id, longId, 24000)).toMatchObject({ text: long.slice(24000, 30000) });
 });
 
-it('copies encrypted archives to a configured tab root and authenticates metadata', async () => {
+it('copies encrypted archives to a configured agent root and authenticates metadata', async () => {
   await enableEncryption();
   const { id, context } = tab();
   vi.spyOn(dialogue, 'readConversation').mockResolvedValue(source([message]));

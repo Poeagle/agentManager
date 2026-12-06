@@ -336,7 +336,7 @@ export const ConversationBubble = memo(function ConversationBubble({
       case 'sent': reportStatus = '已投递'; break;
       case 'failed': reportStatus = '汇报失败'; break;
       case 'cancelled':
-        reportStatus = report.error === '项目经理已保留在网页' ? '留在网页'
+        reportStatus = report.error === 'superAgent 已保留在网页' || report.error === '项目经理已保留在网页' ? '留在网页'
           : report.error === '已在网页查看或处理' ? '网页已查看或处理' : '已跳过';
         break;
     }
@@ -369,7 +369,7 @@ export const ConversationBubble = memo(function ConversationBubble({
               projectId={projectId} projectPath={projectPath} onOpenFile={onOpenFile} onNavigate={onNavigate} />}
             <ConversationMessageAttachments items={parsed.attachments} projectId={projectId} projectPath={projectPath} onOpenFile={onOpenFile} />
             {message.channel_record?.images && <AiMessageImages attachments={message.channel_record.images} />}
-            {report?.status !== 'sent' && report?.content && <ConversationCard summary="Super Agent 汇报">
+            {report?.status !== 'sent' && report?.content && <ConversationCard summary="superAgent 汇报">
               <ConversationMarkdown content={report.content} messageId={message.id + '-report'} projectId={projectId} onNavigate={onNavigate} />
             </ConversationCard>}
             {reportStatus && <p className="session-chat-status">{report?.error || reportStatus}</p>}

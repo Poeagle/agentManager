@@ -29,7 +29,7 @@ it('shares the native observer, coalesces write bursts and emits state and quest
  await new Promise(resolve=>setTimeout(resolve,160));expect(events).toHaveLength(count);expect(JSON.stringify(events)).not.toContain('PRIVATE_TOOL_OUTPUT');
  stopSessionRuntimeWatches();appendFileSync(file,record('task_started',5));await new Promise(resolve=>setTimeout(resolve,160));expect(events).toHaveLength(count);
 });
-it('cancels an obsolete asynchronous attachment when a tab changes its native binding',async()=>{
+it('cancels an obsolete asynchronous attachment when a agent changes its native binding',async()=>{
  const next='019ff001-2323-7232-8232-232323232323',nextFile=join(dir,'sessions',`rollout-${next}.jsonl`);
  writeFileSync(file,record('task_complete',1));writeFileSync(nextFile,record('task_complete',2));
  let release!:(path:string)=>void;const delayed=new Promise<string>(resolve=>{release=resolve;});

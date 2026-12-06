@@ -161,7 +161,7 @@ describe('native Codex conversation streaming',()=>{
     active = true;
     queueEntries = [{id:'existing',clientUserMessageId:'other-client',input:[{type:'text',text:'Already waiting'}]}];
     const submit = () => submitStreamingCodexInput('thread','Run the scheduled check','next-schedule',[],undefined,true);
-    await expect(submit()).rejects.toMatchObject({submission:'rejected',message:'目标标签页已有排队消息，跳过本次发送'});
+    await expect(submit()).rejects.toMatchObject({submission:'rejected',message:'目标 agent 已有排队消息，跳过本次发送'});
     expect(queueEntries).toHaveLength(1);
     expect(queueEntries[0].clientUserMessageId).toBe('other-client');
     expect(requests).not.toContain('thread/queue/add');
@@ -459,8 +459,8 @@ describe('native Codex conversation streaming',()=>{
       .toBe('Latest catalog after missed update');
     expect(submissions).toHaveLength(1);
   });
-  it.each(['platform action', 'native notification'] as const)('restores the tab context after compaction from %s', async mode => {
-    const identity = '<octoally_tab_identity>\nPlatform tab identity: {"source_tab_id":"tab","project_id":"project"}\n</octoally_tab_identity>';
+  it.each(['platform action', 'native notification'] as const)('restores the agent context after compaction from %s', async mode => {
+    const identity = '<octoally_tab_identity>\nPlatform agent identity: {"source_tab_id":"agent","project_id":"project"}\n</octoally_tab_identity>';
     await configureStreamingPlatformSkills('thread', identity);
     if (mode === 'platform action') await compactCodexConversation('thread');
     else {
@@ -471,7 +471,7 @@ describe('native Codex conversation streaming',()=>{
       await vi.waitFor(() => expect(requests.filter(method => method === 'thread/read').length).toBeGreaterThan(reads));
     }
     const afterCompaction = requestParams.length;
-    await submitStreamingCodexInput('thread', 'Operate on this tab', undefined, [], undefined, false, false, identity);
+    await submitStreamingCodexInput('thread', 'Operate on this agent', undefined, [], undefined, false, false, identity);
     const next = requestParams.slice(afterCompaction);
     const context = next.find(frame => frame.method === 'thread/inject_items');
     expect(context?.params.items[0].content[0].text).toBe(identity);
@@ -479,7 +479,7 @@ describe('native Codex conversation streaming',()=>{
     expect(submissions).toHaveLength(1);
   });
   it('loads the platform guidance only once before the first user turn and skips unchanged recovery', async () => {
-    const catalog = 'Discover agent-docs only when needed.\n\nUse these platform tools in this tab.';
+    const catalog = 'Discover agent-docs only when needed.\n\nUse these platform tools in this agent.';
     const thread = await createStreamingCodexThread('/project', 'actual user task', undefined, undefined, undefined, catalog);
     expect(requestParams.find(frame => frame.method === 'thread/start')?.params).not.toHaveProperty('developerInstructions');
     expect(requestParams.filter(frame => frame.method === 'thread/inject_items')).toHaveLength(1);

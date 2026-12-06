@@ -24,13 +24,13 @@ describe('session permission hierarchy',()=>{
   app=Fastify();app.addHook('onRequest',authHook);await app.register(sessionRoutes,{prefix:'/api'});
  });
  afterEach(async()=>{await app.close();db.cleanup();vi.restoreAllMocks();});
- it('revoking agent_api blocks browser reads and deletion of an owned tab',async()=>{
+ it('revoking agent_api blocks browser reads and deletion of an owned agent',async()=>{
   setRoleGrants('member',{settings:'read'});
   expect((await app.inject({url:'/api/sessions/tab',headers:{cookie:cookies.owner}})).statusCode).toBe(403);
   expect((await app.inject({method:'DELETE',url:'/api/sessions/tab/record',headers:{cookie:cookies.owner}})).statusCode).toBe(403);
   expect(getDb().prepare("SELECT 1 FROM sessions WHERE id='tab'").get()).toBeTruthy();
  });
- it('shares one tab at read, write and delete levels without exposing unrelated tabs',async()=>{
+ it('shares one agent at read, write and delete levels without exposing unrelated agents',async()=>{
   const purge=vi.spyOn(sessionManager,'purgeSessionRecord').mockResolvedValue({ok:true} as any);
   getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id,agent_environment_id) VALUES('other-tab','project','Other task','failed','session','codex',?,'native')").run(owner.id);
   expect((await app.inject({url:'/api/sessions/tab',headers:{cookie:cookies.member}})).statusCode).toBe(404);
@@ -47,7 +47,7 @@ describe('session permission hierarchy',()=>{
   expect((await app.inject({method:'DELETE',url:'/api/sessions/tab/record',headers:{cookie:cookies.member}})).statusCode).toBe(200);
   expect(purge).toHaveBeenCalledOnce();
  });
- it('caps a direct tab grant at project access and records effective level',async()=>{
+ it('caps a direct agent grant at project access and records effective level',async()=>{
   setProjectToolAccess({projectId:'project',userId:member.id,accessLevel:'read',canSession:false,canTerminal:false,
     sessionClients:[],grantedBy:admin.id});
   const granted=await app.inject({method:'PUT',url:`/api/sessions/tab/access/${member.id}`,
@@ -62,7 +62,7 @@ describe('session permission hierarchy',()=>{
   expect((await app.inject({method:'DELETE',url:'/api/sessions/tab/record',headers:{cookie:cookies.member}})).statusCode).toBe(403);
   expect(getDb().prepare("SELECT 1 FROM events WHERE type='session.access.changed' AND session_id='tab'").get()).toBeTruthy();
  });
- it('requires project access for a direct share and keeps administrators from stopping another user tab',async()=>{
+ it('requires project access for a direct share and keeps administrators from stopping another user agent',async()=>{
   setProjectToolAccess({projectId:'project',userId:member.id,accessLevel:null,canSession:false,canTerminal:false,
     sessionClients:[],grantedBy:admin.id});
   expect((await app.inject({method:'PUT',url:`/api/sessions/tab/access/${member.id}`,
@@ -70,7 +70,7 @@ describe('session permission hierarchy',()=>{
   expect((await app.inject({method:'DELETE',url:'/api/sessions/tab',headers:{cookie:cookies.admin}})).statusCode).toBe(404);
   expect(getDb().prepare("SELECT 1 FROM sessions WHERE id='tab'").get()).toBeTruthy();
  });
- it('intersects API Key grants with the current tab permission',async()=>{
+ it('intersects API Key grants with the current agent permission',async()=>{
   const key='amk_'+randomBytes(32).toString('base64url');
   getDb().prepare(`INSERT INTO api_keys(id,user_id,name,token_hash,grants,created_at,expires_at)
     VALUES('key',?,'read',?,?,datetime('now'),datetime('now','+1 day'))`)
@@ -90,7 +90,7 @@ describe('session permission hierarchy',()=>{
   expect((await app.inject({method:'DELETE',url:'/api/sessions/tab/record',headers:{cookie:cookies.owner}})).statusCode).toBe(200);
   expect(purge).toHaveBeenCalledOnce();
  });
- it('notifies an active tab observer immediately when its share is revoked',async()=>{
+ it('notifies an active agent observer immediately when its share is revoked',async()=>{
   const url=`/api/sessions/tab/access/${member.id}`;
   expect((await app.inject({method:'PUT',url,headers:{cookie:cookies.owner},payload:{level:'read'}})).statusCode).toBe(200);
   const revoked=vi.fn(),unwatch=watchSessionAccess('tab',member.id,'read',revoked);

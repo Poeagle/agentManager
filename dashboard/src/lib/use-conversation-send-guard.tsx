@@ -136,7 +136,7 @@ export function useConversationSendGuard(sessionId:string,active:boolean,compact
   {check.needs_confirmation&&<p className="text-sm font-medium" style={{color:'var(--error)'}}>
    {cacheMissWarning(check.cache_miss_estimate)}
   </p>}
-  {check.can_new&&onNew&&<p className="text-xs" style={{color:'var(--text-muted)'}}>公开对话归档会留在当前标签页，平台随后清理旧会话记录和 Agent 原始对话文件。</p>}
+  {check.can_new&&onNew&&<p className="text-xs" style={{color:'var(--text-muted)'}}>公开对话归档会留在当前 agent，平台随后清理旧会话记录和 Agent 原始对话文件。</p>}
   {view.error&&<p role="alert" className="my-3 text-xs" style={{color:'var(--error)'}}>{view.error}</p>}
   <div className="mt-4 flex flex-wrap justify-end gap-2"><button className="settings-panel-button" onClick={()=>{if(current.current)finish(current.current,null);}}>取消</button><button className="settings-panel-button" disabled={view.phase!=='choice'||!check.can_new||!onNew} onClick={()=>void choose('new')}>新开后发送</button><button className="settings-panel-button" title="整理已有输入、结论和少量过程，在新会话中发送" disabled={view.phase!=='choice'||!check.can_new||!onNew||!!parseBriefContext(view.payload.input)} onClick={()=>void choose('brief')}>简要压缩后发送</button><button className="settings-panel-button" disabled={view.phase!=='choice'||!check.can_compact} onClick={()=>void choose('compact')}>压缩后发送</button><button className="settings-panel-button settings-panel-button--primary" disabled={view.phase!=='choice'} onClick={()=>void choose('continue')}>原样发送</button></div>
   {(!check.can_compact||!check.can_new)&&<p className="mt-2 text-xs" style={{color:'var(--text-muted)'}}>压缩和新开沿用现有会话权限，并要求当前轮次已结束。</p>}

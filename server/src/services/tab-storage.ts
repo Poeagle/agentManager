@@ -15,12 +15,12 @@ function contains(root: string, path: string): boolean {
 
 export function tabStorageRoot(): string {
   const path = canonicalStoragePath(process.env.AGENTMANAGER_TAB_STORAGE_DIR?.trim() || legacyTabStorageRoot());
-  if (contains(path, canonicalStoragePath(config.dbPath))) throw Error('标签页存储目录不能包含平台数据库');
+  if (contains(path, canonicalStoragePath(config.dbPath))) throw Error('agent 存储目录不能包含平台数据库');
   return path;
 }
 
 function tabPathComponent(id: string) {
-  if (!/^[\w-]{1,100}$/.test(id)) throw Error('无效的标签页标识');
+  if (!/^[\w-]{1,100}$/.test(id)) throw Error('无效的 agent 标识');
   return id;
 }
 
@@ -33,7 +33,7 @@ function ensureDirectory(path: string, mode: number, recursive = false) {
 function ensureChildDirectory(path: string) {
   try { ensureDirectory(path, 0o770); }
   catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
-  if (!lstatSync(path).isDirectory()) throw Error('标签页存储目录无效');
+  if (!lstatSync(path).isDirectory()) throw Error('agent 存储目录无效');
 }
 
 export function tabFileDirectory(id: string, kind: 'attachments' | 'artifacts', create = false): string {
@@ -123,7 +123,7 @@ export async function migrateTabStorage() {
   const root = tabStorageRoot();
   const legacy = canonicalStoragePath(legacyTabStorageRoot());
   if (legacy !== root) {
-    if (contains(root, legacy) || contains(legacy, root)) throw Error('新旧标签页目录必须互相独立');
+    if (contains(root, legacy) || contains(legacy, root)) throw Error('新旧 agent 目录必须互相独立');
     const directories = await readdir(legacy, { withFileTypes: true }).catch(error => {
       if (error.code !== 'ENOENT') throw error;
       return [];

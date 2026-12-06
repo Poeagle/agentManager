@@ -38,7 +38,7 @@ export const feedbackFilters = {
   scope: z.enum(['mine', 'platform']).optional().describe('Defaults to mine. Use platform only on explicit request with settings write permission.'),
   project_id: tabId.optional().describe('Filter by project ID. Use none for records without a project.'),
   user_id: tabId.optional(),
-  tab_id: tabId.optional().describe('Filter by tab ID. Use none for records without a tab.'),
+  tab_id: tabId.optional().describe('Filter by agent ID. Use none for records without an agent.'),
   from: z.iso.date().optional().describe('Inclusive UTC date, YYYY-MM-DD.'),
   to: z.iso.date().optional().describe('Exclusive UTC date, YYYY-MM-DD.'),
   before: z.number().int().positive().optional().describe('Use next_before to read the next page.'),

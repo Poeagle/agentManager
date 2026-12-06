@@ -512,7 +512,7 @@ it('shares only the selected personal item with approved users across Claude, Co
   }
 });
 
-it('finds projects without tabs and reads another accessible project’s published knowledge through MCP and Python', async () => {
+it('finds projects without agents and reads another accessible project’s published knowledge through MCP and Python', async () => {
   const member = createUser({ username: 'workspace-reader', password: 'isolated-password' }).id;
   const allow = (projectId: string, canSession: boolean) => setProjectToolAccess({ projectId, userId: member,
     canSession, canTerminal: false, sessionClients: ['claude'], grantedBy: owner });
@@ -569,7 +569,7 @@ it('finds projects without tabs and reads another accessible project’s publish
   } finally { await clients.close(); }
 });
 
-it('manages several schedules on the current Channels session through the managed tab and channel tool', async () => {
+it('manages several schedules on the current Channels session through the managed agent and channel tool', async () => {
   tab('channel-scheduler', owner, null, 'codex');
   const received = receiveMessage({ userId: owner, channelId: null, chatId: 'manager:schedules',
     messageId: 'schedule-request', externalUserId: owner, content: '在当前会话创建定时任务' });
@@ -616,7 +616,7 @@ it('manages several schedules on the current Channels session through the manage
   expect((await app.inject({ url: base + '/scheduled-tasks/' + ids[0] + '/runs', headers })).json()).toEqual({ runs: [] });
 });
 
-it.each([['claude', 'dev-one'], ['codex', 'dev-two']])('manages %s scheduled tasks through the bound tab with durable receipts', async (_agent, sourceTab) => {
+it.each([['claude', 'dev-one'], ['codex', 'dev-two']])('manages %s scheduled tasks through the bound agent with durable receipts', async (_agent, sourceTab) => {
   const address = await app.listen({ host: '127.0.0.1', port: 0 });
   const clients = mcpClients(address);
   try {
@@ -1037,7 +1037,7 @@ it('returns only the originating tab’s changes while other eligible tabs can r
   const cards = (tabId: string, headers = ownerCookie) => app.inject({ url: `/api/knowledge/tabs/${tabId}/changes`, headers });
   const writer = header('dev-one');
   const note = { operation: 'write', item_id: 'card-fixture', kind: 'memory', base_revision: 0,
-    request_id: 'card-create', reason: 'Fixture', title: '跨标签页记忆', description: 'Fixture', content: 'Body' };
+    request_id: 'card-create', reason: 'Fixture', title: '跨 agent 记忆', description: 'Fixture', content: 'Body' };
   const write = (scope: string) => app.inject({ method: 'POST', url: `${base}/knowledge/${scope}/revisions`, headers: writer, payload: note });
   expect((await write('project')).statusCode).toBe(200);
   expect((await write('platform')).statusCode).toBe(200);
@@ -1057,7 +1057,7 @@ it('returns only the originating tab’s changes while other eligible tabs can r
   expect((await read('card-reader-tab', 'private-project')).statusCode).toBe(404);
 });
 
-it('writes project and platform knowledge immediately and exposes the source tab’s saved diffs', async () => {
+it('writes project and platform knowledge immediately and exposes the source agent’s saved diffs', async () => {
   const member = createUser({ username: 'learner', password: 'isolated-password' }).id;
   setProjectToolAccess({ projectId: 'p', userId: member, canSession: true, canTerminal: false,
     sessionClients: ['claude'], grantedBy: owner });
@@ -1274,7 +1274,7 @@ it('keeps heavily used memory and shared Skills in a bounded startup catalog whi
   expect(popular.json().items[0]).toMatchObject({ id: 'memory-0', agent_read_count: 2 });
 });
 
-it('notifies authorized online tabs with changed entry metadata and skips retried revisions', async () => {
+it('notifies authorized online agents with changed entry metadata and skips retried revisions', async () => {
   const refresh = ['claude', 'codex'].map(id => {
     const adapter = getAgent(id);
     vi.spyOn(adapter.stream, 'observe').mockReturnValue(Object.assign(() => {}, { respond: () => false }));
@@ -1574,7 +1574,7 @@ it.each(['claude', 'codex'])('requires internal handoffs for direct input to a %
     payload: { request_id: 'internal-only', target_tab_ids: [child], text: '请先核对范围' } });
   expect(handoff.json().result.results[0].status).toBe('submitted');
   expect(submit).toHaveBeenCalledTimes(1);
-  expect(agentDocsLaunch(manager.getSession(child)!)?.instructions).toContain('Route questions and requests for approval to your parent tab');
+  expect(agentDocsLaunch(manager.getSession(child)!)?.instructions).toContain('Route questions and requests for approval to your parent agent');
   const handoffText = submit.mock.calls[0][1];
   expect(handoffText).toContain('Use the platform agents MCP tool directly');
   expect(handoffText).toContain('reply_to=message_id from the original task');
@@ -1631,7 +1631,7 @@ it.each([
 ] as const)('injects the authorized platform identity for %s', async (tabId, projectId, instructions) => {
   const session = manager.getSession(tabId)!;
   const context = await sessionPlatformTools(session);
-  const identity = context[instructions]?.match(/^Platform tab identity: (.+)$/m)?.[1];
+  const identity = context[instructions]?.match(/^Platform agent identity: (.+)$/m)?.[1];
   const capabilities = await app.inject({ url: base + '/capabilities', headers: header(tabId) });
   expect(capabilities.statusCode).toBe(200);
   expect(capabilities.json()).toMatchObject({ source_tab_id: tabId, project_id: projectId });
@@ -1663,7 +1663,7 @@ it('discovers agent-docs from the platform Skill catalog without a second launch
   expect(catalog).toMatch(/^<octoally_platform_skills>/);
   expect(catalog).toContain('Available platform skills');
   expect(catalog).toMatch(/source: builtin, id: agent-docs, entry:/);
-  expect(catalog).toContain('Use AgentManager tools for tabs, Codex accounts');
+  expect(catalog).toContain('Use AgentManager tools for agents, Codex accounts');
   const path = catalog.match(/entry: "([^"]+project-workflow-bootstrap[\\/]SKILL\.md)"/)?.[1];
   expect(path).toBeDefined();
   const skill = await readFile(path!, 'utf8');
@@ -1708,7 +1708,7 @@ it('publishes independent completion, escalation and both delivery modes in the 
 
   const mcp = await read('references/mcp.md');
   expect(mcp).toContain('关闭保留对话记录');
-  expect(mcp).toMatch(/## history\s+`search` 查当前标签页归档/);
+  expect(mcp).toMatch(/## history\s+`search` 查当前 agent 归档/);
 });
 
 it('publishes the Codex child dispatch ceiling and standard speed in the built-in skill', async () => {
@@ -1739,11 +1739,11 @@ it('finds the intended API from a task and reads only the selected definition', 
       access: 'tab', description: expect.any(String) });
   }
   expect((await request({ q: runs })).json().endpoints).toHaveLength(1);
-  expect((await request({ q: '调整直属子标签推理强度', limit: '1' })).json().endpoints).toMatchObject([
+  expect((await request({ q: '调整直属子 agent 推理强度', limit: '1' })).json().endpoints).toMatchObject([
     { endpoint_id: 'POST /api/agent-docs/tabs/:id/controls', access: 'tab' },
   ]);
   expect((await request({ q: '查看平台用户列表', limit: '1' })).json().endpoints[0].endpoint_id).toBe('GET /api/users');
-  expect((await request({ q: '查看其他项目标签页在做什么', method: 'GET', limit: '1' })).json().endpoints)
+  expect((await request({ q: '查看其他项目 agent 在做什么', method: 'GET', limit: '1' })).json().endpoints)
     .toMatchObject([{ endpoint_id: 'GET /api/agent-docs/tabs/:id', access: 'tab' }]);
   expect((await request({ q: '按名称找项目', method: 'GET', limit: '1' })).json().endpoints)
     .toMatchObject([{ endpoint_id: 'GET /api/agent-docs/projects', access: 'tab' }]);
@@ -1762,7 +1762,7 @@ it('finds the intended API from a task and reads only the selected definition', 
   expect((await app.inject({ url: '/api/projects', headers })).statusCode).toBe(401);
 });
 
-it('calls published JSON routes as the tab owner and applies the same role and route checks', async () => {
+it('calls published JSON routes as the agent owner and applies the same role and route checks', async () => {
   const headers = header('dev-one');
   const invoke = (payload: object) => app.inject({ method: 'POST', url: base + '/invoke', headers, payload });
   const get = { endpoint_id: 'GET /api/settings' };
@@ -1827,7 +1827,7 @@ it('filters search and details by current role grants, including changes after l
   expect((await request({ q: '项目' })).statusCode).toBe(401);
 });
 
-it('runs search and exact lookup through the bundled tab client', async () => {
+it('runs search and exact lookup through the bundled agent client', async () => {
   const address = await app.listen({ host: '127.0.0.1', port: 0 });
   const client = fileURLToPath(new URL('../src/data/agent-skills/agent-docs/scripts/platform_api.py', import.meta.url));
   const env = { ...process.env, AGENT_MANAGER_COLLABORATION_URL: address + base,
@@ -1836,12 +1836,12 @@ it('runs search and exact lookup through the bundled tab client', async () => {
   const search = await run('search-api', '查看定时任务最近运行记录', '--method', 'get', '--limit', '1');
   expect(search.endpoints).toMatchObject([{ endpoint_id: 'GET /api/agent-docs/scheduled-tasks/:id/runs' }]);
   expect(await run('describe-api', search.endpoints[0].endpoint_id)).toMatchObject({ endpoint: { response: { runs: expect.any(String) } } });
-  const intervals = await run('search-api', '标签页完整生命周期 逐区间用量', '--method', 'get', '--limit', '1');
+  const intervals = await run('search-api', 'agent 完整生命周期 逐区间用量', '--method', 'get', '--limit', '1');
   expect(intervals.endpoints).toMatchObject([{endpoint_id:'GET /api/sessions/:id/conversation/usage-intervals'}]);
   expect(await run('describe-api', intervals.endpoints[0].endpoint_id)).toMatchObject({
     endpoint:{request:{scope:{description:expect.stringContaining('previous native bindings')}}},
   });
-  const report = await run('search-api', '标签页累计按模型用量 多维度用量统计', '--method', 'get', '--limit', '1');
+  const report = await run('search-api', 'agent 累计按模型用量 多维度用量统计', '--method', 'get', '--limit', '1');
   expect(report.endpoints).toMatchObject([{endpoint_id:'GET /api/sessions/:id/conversation/usage-report'}]);
   expect(await run('describe-api', report.endpoints[0].endpoint_id)).toMatchObject({
     endpoint:{request:{query:{description:expect.stringContaining('next_offset')}}},
@@ -1882,7 +1882,7 @@ print('verified')
   expect(result.stdout.trim()).toBe('verified');
 });
 
-it('reports native tab execution and lifecycle consistently even without excerpts', async () => {
+it('reports native agent execution and lifecycle consistently even without excerpts', async () => {
   const sampleAt = '2026-12-02T13:03:00.000Z';
   const readClaude = vi.spyOn(getAgent('claude').runtime, 'read').mockImplementation(async context => {
     if (context.session.id === 'test') throw new Error('native status temporarily unavailable');
@@ -1959,7 +1959,7 @@ it('returns bounded recent progress for the authorized tabs of a named project i
   } finally { await clients.close(); }
 });
 
-it('inherits the creator and limits the credential to Agent Docs and entitled tabs', async () => {
+it('inherits the creator and limits the credential to Agent Docs and entitled agents', async () => {
   const headers = header('dev-one');
   const endpoint = base + '/capabilities';
   expect((await app.inject(endpoint)).statusCode).toBe(401);
@@ -2109,7 +2109,7 @@ it.each([['dev-one','dev-one'], ['dev-one','test'], ['dev-one','different-projec
   } finally { releaseClaudeRuntime(native); }
 });
 
-it('discovers and switches an owned Codex tab through Python and MCP without a platform API key', async () => {
+it('discovers and switches an owned Codex agent through Python and MCP without a platform API key', async () => {
   tab('codex-other-owner', other, 'p', 'codex');
   const target = await saveCodexEnvironment({ name: 'Target account', allowed_user_ids: [owner],
     connection: { username: 'fixture', port: 22, codexCommand: 'codex' } });
@@ -2162,7 +2162,7 @@ it('discovers and switches an owned Codex tab through Python and MCP without a p
   } finally { await clients.close(); }
 });
 
-it('runs independent account switches concurrently and serializes operations on the same tab', async () => {
+it('runs independent account switches concurrently and serializes operations on the same agent', async () => {
   tab('batch-first',owner,'p','codex');
   tab('batch-second',owner,'q','codex');
   tab('batch-foreign',other,'p','codex');
@@ -2487,7 +2487,7 @@ it('keeps the current batch moving and leaves children with unresolved work out 
   expect((await send('independent-work', 'dev-two')).statusCode).toBe(200);
 });
 
-it('reviews a returned child whose ended tab is still visible and excludes it after closing', async () => {
+it('reviews a returned child whose ended agent is still visible and excludes it after closing', async () => {
   const db = getDb(), child = 'test';
   db.prepare("UPDATE sessions SET parent_session_id='dev-one' WHERE id=?").run(child);
   vi.spyOn(getAgent('claude').input, 'submit').mockResolvedValue(true);
@@ -2866,7 +2866,7 @@ it.each([['dev-one', 'claude'], ['dev-two', 'codex']].flatMap(([parent, agent]) 
   });
 });
 
-it('wakes on the deadline after restart, keeps late results in the inbox, and leaves child tabs open', async () => {
+it('wakes on the deadline after restart, keeps late results in the inbox, and leaves child agents open', async () => {
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
   vi.spyOn(getAgent('claude').input, 'submit').mockResolvedValue(true);
   const submit = vi.spyOn(getAgent('codex').input, 'submit').mockResolvedValue(true);

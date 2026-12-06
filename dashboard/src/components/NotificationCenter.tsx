@@ -45,7 +45,7 @@ function NotificationDetail({notification,userId,onOpen,onRead}:{notification:No
   useEffect(()=>{if(current&&agentNativeId(current)!==notification.native_id)ready();},[current,notification.native_id,ready]);
   if(session.isPending)return <div className="notification-empty" role="status"><Loader2 size={18} className="animate-spin"/>正在打开会话…</div>;
   if(session.isError||!current)return <div className="notification-empty" role="alert">{session.error?.message||'会话暂不可用'}<button onClick={()=>void session.refetch()}>重试</button></div>;
-  if(agentNativeId(current)!==notification.native_id)return <div className="notification-historical"><p>此通知来自该标签页之前的对话，当前标签已切换到新的对话。</p><pre>{notification.body}</pre><button onClick={()=>onOpen(notification)}>打开当前标签页</button></div>;
+  if(agentNativeId(current)!==notification.native_id)return <div className="notification-historical"><p>此通知来自该 agent 之前的对话，当前 agent 已切换到新的对话。</p><pre>{notification.body}</pre><button onClick={()=>onOpen(notification)}>打开当前 agent</button></div>;
   return <Suspense fallback={<div className="notification-empty" role="status">正在加载对话…</div>}><SessionConversation
     session={current} userId={userId} draftScope="notifications" presentation="notification" active onRaw={()=>onOpen(notification,true)}
     focusTarget={focus} onFocusTargetVisible={ready}

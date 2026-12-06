@@ -10,7 +10,7 @@ import { createTestDatabase } from './helpers/database.js';
 
 vi.mock('../src/services/conversation-reader.js', () => ({ readConversation: vi.fn() }));
 
-describe('tab conversation archive migration', () => {
+describe('agent conversation archive migration', () => {
   let database: ReturnType<typeof createTestDatabase>;
   let userId: string;
 
@@ -63,7 +63,7 @@ describe('tab conversation archive migration', () => {
     expect(readConversation).not.toHaveBeenCalled();
   });
 
-  it('discards a page if its tab changes native identity during the read', async () => {
+  it('discards a page if its agent changes native identity during the read', async () => {
     addTab('changed-tab', 'readable');
     vi.mocked(readConversation).mockImplementationOnce(async () => {
       getDb().prepare("UPDATE sessions SET native_session_id='replacement' WHERE id='changed-tab'").run();

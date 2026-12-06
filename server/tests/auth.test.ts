@@ -165,7 +165,7 @@ describe('users, cookies and ownership', () => {
     expect(userCanUseSessionTool(member.id, 's-own', 'claude', 'session')).toBe(false);
   });
 
-  it('isolates sessions between members of the same project and enforces tab limits', () => {
+  it('isolates sessions between members of the same project and enforces agent limits', () => {
     ({ cleanup } = createTestDatabase());
     const alice = createUser({ username: 'alice', password: 'password1', max_tabs: 1 });
     const bob = createUser({ username: 'bob', password: 'password2' });

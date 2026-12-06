@@ -115,7 +115,7 @@ export const fileRoutes: FastifyPluginAsync = async (app) => {
           const current = await lstat(candidate.path);
           if (!info.isFile() || current.ino !== info.ino || current.dev !== info.dev
             || await realpath(process.platform === 'linux' ? `/proc/self/fd/${file.fd}` : candidate.path) !== candidate.path)
-            throw Error('标签页文件在读取时发生变化');
+            throw Error('agent 文件在读取时发生变化');
           tabFiles.set(req, file);
           reply.raw.once('close', () => void releaseTabFile(req));
           query.path = candidate.path;
@@ -124,7 +124,7 @@ export const fileRoutes: FastifyPluginAsync = async (app) => {
           await file?.close().catch(() => {});
         }
       }
-      if (aliases.length) return reply.code(403).send({error:'标签页文件不可访问'});
+      if (aliases.length) return reply.code(403).send({error:'agent 文件不可访问'});
     }
     if (paths.some(path => privateResourcePath(path, recursiveOperation))) {
       return reply.code(403).send({ error: '该路径由平台按账号管理，请使用相应的管理入口' });

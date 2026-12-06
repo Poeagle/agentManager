@@ -60,7 +60,7 @@ it('keeps lifetime usage through a native restart, account fork, transcript clea
   expect(readTabUsage(independent)).toBeNull();
 });
 
-it('includes live and deleted descendants once while isolating unrelated tabs and pricing units',async()=>{
+it('includes live and deleted descendants once while isolating unrelated agents and pricing units',async()=>{
   const root=tab('root','root-native');
   tab('child','child-native','root');
   tab('grandchild','grand-native','child','own','claude');
@@ -83,7 +83,7 @@ it('includes live and deleted descendants once while isolating unrelated tabs an
   expect(readTabUsage(root)).toMatchObject({total_tokens:230,costs:[{unit:'credits',amount:30},{unit:'USD',amount:2}]});
 });
 
-it('reconstructs known tab bindings when upgrading a database and protects the public endpoint',async()=>{
+it('reconstructs known agent bindings when upgrading a database and protects the public endpoint',async()=>{
   const current=tab('task','native-now');
   recordSessionBinding(current,'native-previous',null);
   receipt('native-previous',70,5);

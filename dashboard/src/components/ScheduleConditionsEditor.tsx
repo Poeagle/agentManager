@@ -5,7 +5,7 @@ type ConditionType = ScheduledTaskCondition['type'];
 const fields = 'min-w-0 w-full rounded-md border px-2 py-1.5 text-xs outline-none focus:ring-1';
 const fieldStyle = { borderColor: 'var(--border)', background: 'var(--bg-primary)', color: 'var(--text-primary)' };
 const options: Array<{ type: ConditionType; label: string; stopOnly?: boolean }> = [
-  { type: 'target_idle', label: '标签页运行状态' },
+  { type: 'target_idle', label: 'agent 运行状态' },
   { type: 'time_after', label: '当前时间不早于' },
   { type: 'time_range', label: '当前时间在时段内' },
   { type: 'weekday', label: '当天日期类型' },
@@ -29,7 +29,7 @@ export function ScheduleConditionsEditor({ phase, group, onChange, existingTarge
   const title = path ?? (phase === 'start' ? '每次开始条件' : '每天停止条件');
   return <ConditionGroupEditor phase={phase} group={group} onChange={onChange} depth={depth} title={title} heading={phase==='start'?'什么时候发送':'什么时候当天停止'}
     makeCondition={()=>defaultCondition(phase==='start'&&existingTarget?'target_idle':'time_after',phase)}
-    emptyText={phase==='start'?'不限制开始条件，按周期执行。':'不设置当日停止限制。'} help={phase==='start'?'不满足或状态未知时跳过本次，下个周期再检查。':'满足后仅停止当天发送，次日重判，不关闭标签页。'}
+    emptyText={phase==='start'?'不限制开始条件，按周期执行。':'不设置当日停止限制。'} help={phase==='start'?'不满足或状态未知时跳过本次，下个周期再检查。':'满足后仅停止当天发送，次日重判，不关闭 agent。'}
     renderCondition={(condition,change,label)=><>
           <select aria-label={label} value={condition.type} onChange={(event) => change( defaultCondition(event.target.value as ConditionType, phase))} className={fields} style={fieldStyle}>
             {options.filter((option) => phase === 'stop' || !option.stopOnly).map((option) => <option key={option.type} value={option.type} disabled={(option.type === 'target_idle' && !existingTarget) || (option.type === 'quota_below' && !usesCodex)}>{option.label}</option>)}

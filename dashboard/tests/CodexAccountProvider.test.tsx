@@ -17,7 +17,7 @@ describe('saved Codex account Provider page',()=>{
   expect(await screen.findByText('CODEX API')).toBeVisible();expect(await screen.findByText(/66\.81/)).toBeVisible();expect(screen.queryByText('CODEX 登录账号')).not.toBeInTheDocument();expect(screen.queryByText('周额度剩余')).not.toBeInTheDocument();expect(screen.getByText('此认证方式不提供订阅额度')).toBeVisible();
  });
  it('loads the selected user account, defaults and paths and leaves model listings to the Provider table',async()=>{
-  mount();expect(await screen.findByText('fixture@example.invalid')).toBeVisible();expect(screen.getByText('codex-cli 0.fixture')).toBeVisible();expect(screen.getByText('/fixture/.codex')).toBeVisible();expect(screen.getByText('fixture-model')).toBeVisible();expect(screen.queryByText('Fixture model')).not.toBeInTheDocument();expect(api.codexEnvironments.details).toHaveBeenCalledWith(environment.id);expect(screen.queryByRole('textbox',{name:'Codex 命令'})).not.toBeInTheDocument();expect(screen.queryByRole('table',{name:'Provider 占用标签页列表'})).not.toBeInTheDocument();
+  mount();expect(await screen.findByText('fixture@example.invalid')).toBeVisible();expect(screen.getByText('codex-cli 0.fixture')).toBeVisible();expect(screen.getByText('/fixture/.codex')).toBeVisible();expect(screen.getByText('fixture-model')).toBeVisible();expect(screen.queryByText('Fixture model')).not.toBeInTheDocument();expect(api.codexEnvironments.details).toHaveBeenCalledWith(environment.id);expect(screen.queryByRole('textbox',{name:'Codex 命令'})).not.toBeInTheDocument();expect(screen.queryByRole('table',{name:'Provider 占用 agent 列表'})).not.toBeInTheDocument();
  });
  it('shows credential file status without requesting or exposing credential contents',async()=>{
   mount();const files=within(await screen.findByRole('table',{name:'配置文件'}));
@@ -32,7 +32,7 @@ describe('saved Codex account Provider page',()=>{
   const view=mount();await screen.findByText('fixture@example.invalid');const fields=['登录状态','账号身份','登录方式 / 套餐','Codex 引擎','周额度剩余','额度重置时间','执行用户','Codex 版本','默认模型','模型 Provider','默认推理强度','执行确认策略','沙箱模式','本机连接'];
   for(const field of fields)expect(screen.getByText(field,{exact:true})).toBeVisible();view.unmount();
   render(<QueryClientProvider client={client}><CodexAccountProvider environment={{id:'native',name:'Native',kind:'native',enabled:true,allowed_user_ids:null}} onNativeEdit={()=>{}}/></QueryClientProvider>);
-  await screen.findByText('fixture@example.invalid');for(const field of fields)expect(screen.getByText(field,{exact:true})).toBeVisible();expect(screen.getByText('本机直接运行')).toBeVisible();expect(screen.queryByRole('table',{name:'Provider 占用标签页列表'})).not.toBeInTheDocument();
+  await screen.findByText('fixture@example.invalid');for(const field of fields)expect(screen.getByText(field,{exact:true})).toBeVisible();expect(screen.getByText('本机直接运行')).toBeVisible();expect(screen.queryByRole('table',{name:'Provider 占用 agent 列表'})).not.toBeInTheDocument();
  });
  it('opens the selected account configuration in a centered dialog and saves edits',async()=>{
   mount();fireEvent.click(await screen.findByRole('button',{name:/Codex 配置/}));const editor=await screen.findByRole('textbox',{name:'Codex 配置 内容'});fireEvent.change(editor,{target:{value:'model = "updated"'}});fireEvent.click(screen.getByRole('button',{name:'保存文件'}));await waitFor(()=>expect(api.codexEnvironments.writeConfigFile).toHaveBeenCalledWith(environment.id,'config','model = "updated"','version'));

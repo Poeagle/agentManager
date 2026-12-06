@@ -18,7 +18,7 @@ export function savedSessionTabs():SavedSessionTab[] {
 }
 export const scheduledTabCloseConflict = {
   code: 'scheduled_tasks_enabled',
-  error: '此标签页有已启用的定时任务，请先停用所有关联任务，再关闭或删除标签页。',
+  error: '此 agent 有已启用的定时任务，请先停用所有关联任务，再关闭或删除 agent。',
 };
 
 export function isSessionTabPermanentlyClosed(sessionId: string): boolean {

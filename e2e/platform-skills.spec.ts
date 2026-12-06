@@ -109,7 +109,7 @@ test('the existing Skills toolbar shows built-ins and account downloads across p
   await expect(create.getByRole('checkbox')).toHaveCount(0);
   await create.getByLabel('条目 ID').fill('keyboard-review');
   await create.getByLabel('标题', { exact: true }).fill('键盘回归约定');
-  await create.getByLabel('用途', { exact: true }).fill('发布前验证标签切换。');
+  await create.getByLabel('用途', { exact: true }).fill('发布前验证 agent 切换。');
   await create.getByLabel('关键词（逗号分隔）').fill('键盘, 回归');
   await create.getByLabel('Markdown 正文').fill('## 键盘验证步骤\n\n确认键盘可以切换并恢复焦点。');
   await create.getByLabel('变更原因与验证依据').fill('已完成项目内的键盘组合验证。');
@@ -320,7 +320,7 @@ test('an owner can grant and revoke read access to personal knowledge and downlo
 });
 
 for (const client of ['claude', 'codex'] as const) {
-  test(`${client} tab keeps MCP knowledge notices inline through refresh and opens full files`, ({ page }) => verifyKnowledgeCard(page, client));
+  test(`${client} agent keeps MCP knowledge notices inline through refresh and opens full files`, ({ page }) => verifyKnowledgeCard(page, client));
 }
 
 async function verifyKnowledgeCard(page: Page, client: 'claude' | 'codex') {
@@ -356,7 +356,7 @@ async function verifyKnowledgeCard(page: Page, client: 'claude' | 'codex') {
     import { getSession } from './src/services/session-manager.ts';
     initDb();
     const launch = agentDocsLaunch(getSession(process.argv[1]));
-    if (!launch) throw Error('Isolated fixture cannot issue a tab credential');
+    if (!launch) throw Error('Isolated fixture cannot issue a agent credential');
     process.stdout.write(launch.environment.AGENT_MANAGER_COLLABORATION_SESSION + '\\n');
     closeDb();
   `, id], { cwd: join(process.cwd(), 'server'), env: { NODE_ENV: 'test', AGENTMANAGER_DB_PATH: dbPath,
@@ -368,7 +368,7 @@ async function verifyKnowledgeCard(page: Page, client: 'claude' | 'codex') {
     projectTabs: [{ projectId: project.id, projectName: project.name }], activeTab: `project-${project.id}`,
   } } });
   await page.request.put('/api/user-state/' + encodeURIComponent(`project:${project.id}`), { data: { value: {
-    terminalInstances: [{ id: tabId, label: '知识卡片' }], terminalLabels: { [publisherId]: '发布标签页' },
+    terminalInstances: [{ id: tabId, label: '知识卡片' }], terminalLabels: { [publisherId]: '发布 agent' },
     activeTerminalId: tabId, explorerInstances: [], hiddenSessionIds: [],
   } } });
   const conversationPath = `/api/sessions/${tabId}/conversation`;
@@ -441,7 +441,7 @@ async function verifyKnowledgeCard(page: Page, client: 'claude' | 'codex') {
   const revision = await (await page.request.get(`${changePath}/project/skill/focus-workflow/1`)).json();
   const references = join(dirname(revision.body_path), 'references');
   mkdirSync(references);
-  writeFileSync(join(references, 'workflow.md'), '# 焦点流程\n\n按 Tab 键验证焦点。\n');
+  writeFileSync(join(references, 'workflow.md'), '# 焦点流程\n\n按 Agent 键验证焦点。\n');
   const filesPath = `${changePath}/project/skill/focus-workflow/1/files`;
   expect((await page.request.get(filesPath, { params: { file: '../index.json' } })).status()).toBe(404);
   const createdSkill = cards.getByRole('button', { name: '已创建 Skill · 焦点回归流程', exact: true });
@@ -576,7 +576,7 @@ async function verifyKnowledgeCard(page: Page, client: 'claude' | 'codex') {
 
   const publisherCredential = credentialFor(publisherId);
   const incoming = [
-    { kind: client === 'claude' ? 'memory' : 'skill', scope: 'project', id: 'incoming-check', title: '跨标签页检查' },
+    { kind: client === 'claude' ? 'memory' : 'skill', scope: 'project', id: 'incoming-check', title: '跨 agent 检查' },
     { kind: 'memory', scope: client === 'claude' ? 'platform' : 'private-platform', id: `broadcast-${nativeId}`, title: '平台记忆更新' },
   ] as const;
   for (const { kind, scope, id, title } of incoming) {

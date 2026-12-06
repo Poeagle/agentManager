@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { join } from 'path';
 import { mkdirSync } from 'node:fs';
 
-test('Close session releases server resources, removes the tab, and persists the closure', async ({ page }, testInfo) => {
+test('Close session releases server resources, removes the agent, and persists the closure', async ({ page }, testInfo) => {
   const auth = await (await page.request.get('/api/auth/status')).json();
   expect((await page.request.post(auth.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
     data: { username: 'e2e-admin', password: 'test-password' },
@@ -196,7 +196,7 @@ test('keeps opened Codex and Claude tabs when the saved workspace is temporarily
   const claude = { id: 'interrupted-claude', label: '重启前 Claude' };
   const closed = { id: 'interrupted-closed', label: '已关闭历史' };
   const discovered = { id: 'interrupted-discovered', label: '自动发现会话' };
-  const foreign = { id: 'interrupted-other-project', label: '其他项目标签' };
+  const foreign = { id: 'interrupted-other-project', label: '其他项目 agent' };
   const snapshot = { terminalInstances: [codex, claude, foreign], activeTerminalId: codex.id, hiddenSessionIds: [closed.id], explorerInstances: [] };
   await page.request.put('/api/settings', { data: { settings: { statusline_prompted: 'true' } } });
   await page.request.put('/api/user-state/app', { data: { value: app } });

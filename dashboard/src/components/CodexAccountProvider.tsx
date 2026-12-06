@@ -70,7 +70,7 @@ export function CodexAccountProvider({environment,readOnly=false,onDirtyChange,o
       <p className="codex-account-description">最近读取：{details.checked_at?new Date(details.checked_at).toLocaleString():'未提供'}</p>
     </div>}
     <div className="codex-account-detail-sections"><CodexAccountConfigFiles environmentId={environment.id} readOnly={readOnly} onDirtyChange={changed}/></div>
-    {!readOnly&&!native&&<footer className="codex-account-footer"><span className="codex-account-description">删除前会检查所有用户的占用标签页。</span><button type="button" className="agent-management-button agent-management-button-danger" aria-label="删除账号 Provider" onClick={()=>setDeleting(true)}><Trash2 size={14}/>删除 Provider</button></footer>}
+    {!readOnly&&!native&&<footer className="codex-account-footer"><span className="codex-account-description">删除前会检查所有用户的占用 agent。</span><button type="button" className="agent-management-button agent-management-button-danger" aria-label="删除账号 Provider" onClick={()=>setDeleting(true)}><Trash2 size={14}/>删除 Provider</button></footer>}
     {deleting&&<ProviderDeleteDialog environmentId={environment.id} name={environment.name} message="删除此账号 Provider 的平台配置，目标用户的 Codex 登录和会话历史会保留。" onDelete={remove} onCancel={()=>setDeleting(false)}/>}
   </section>;
 }

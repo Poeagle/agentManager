@@ -73,7 +73,7 @@ function HarnessConnection({ url, origin, path, model, onRetry }: {
       <span role={status.phase === 'failed' ? 'alert' : 'status'}>
         {status.phase === 'failed' ? status.message : '正在打开 DeepSeek Harness 工作区…'}
       </span>
-      <a className="underline" href={url} target="_blank" rel="noreferrer">在新标签页打开 Harness</a>
+      <a className="underline" href={url} target="_blank" rel="noreferrer">在浏览器新页面打开 Harness</a>
       {status.phase === 'failed' && <button type="button" className="underline" onClick={onRetry}>重试</button>}
     </div>}
     <iframe ref={frame} title="DeepSeek Harness" src={url} className="w-full min-h-0 flex-1 border-0"

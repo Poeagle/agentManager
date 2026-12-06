@@ -109,7 +109,7 @@ describe('ScheduledTasksPanel', () => {
     expect(await screen.findByRole('button', { name: '查看任务 渠道巡检' })).toBeVisible();
     expect(screen.getByText('总控会话')).toBeVisible();
     await user.click(screen.getByRole('button', { name: '新建任务' }));
-    expect(editor().getByLabelText('目标标签页')).toHaveValue('channel-session');
+    expect(editor().getByLabelText('目标 agent')).toHaveValue('channel-session');
     await user.type(editor().getByPlaceholderText('例如：每日代码巡检'), '第二个渠道任务');
     await user.type(editor().getByLabelText('提示词'), '检查回归结果');
     await user.click(editor().getByRole('button', { name: '创建任务' }));
@@ -146,8 +146,8 @@ describe('ScheduledTasksPanel', () => {
   });
 
   it.each([
-    '目标标签页正在执行或等待交互，跳过本次发送',
-    '目标标签页已有排队消息，跳过本次发送',
+    '目标 agent 正在执行或等待交互，跳过本次发送',
+    '目标 agent 已有排队消息，跳过本次发送',
   ])('keeps a manual skip in run history without showing a warning (%s)', async (reason) => {
     vi.mocked(api.scheduledTasks.run).mockRejectedValueOnce(new ApiError(reason, 409));
     vi.mocked(api.scheduledTasks.runs).mockResolvedValue({ runs: [{
@@ -185,7 +185,7 @@ describe('ScheduledTasksPanel', () => {
 
     await user.click(screen.getByRole('button', { name: '新建任务' }));
     await user.type(editor().getByPlaceholderText('例如：每日代码巡检'), '夜间测试');
-    await user.type(editor().getByPlaceholderText('到时间后发送给标签页的完整指令…'), '运行完整测试并总结失败项');
+    await user.type(editor().getByPlaceholderText('到时间后发送给 agent 的完整指令…'), '运行完整测试并总结失败项');
     await user.click(screen.getByRole('button', { name: '创建任务' }));
 
     await waitFor(() => expect(api.scheduledTasks.create).toHaveBeenCalledWith(expect.objectContaining({
@@ -241,7 +241,7 @@ describe('ScheduledTasksPanel', () => {
     await user.type(screen.getByLabelText('Codex 周额度下限'), '20');
     fireEvent.change(screen.getByLabelText('每天停止条件 1时间'), { target: { value: '18:30' } });
     await user.type(screen.getByPlaceholderText('例如：每日代码巡检'), '受保护任务');
-    await user.type(screen.getByPlaceholderText('到时间后发送给标签页的完整指令…'), '继续工作');
+    await user.type(screen.getByPlaceholderText('到时间后发送给 agent 的完整指令…'), '继续工作');
     await user.click(screen.getByRole('button', { name: '创建任务' }));
 
     await waitFor(() => expect(api.scheduledTasks.create).toHaveBeenCalledWith(expect.objectContaining({
@@ -298,7 +298,7 @@ describe('ScheduledTasksPanel', () => {
     await screen.findByText(task.name);
     await user.click(screen.getByRole('button', { name: '新建任务' }));
     await user.selectOptions(editor().getByLabelText('发送到'), 'existing');
-    await user.selectOptions(editor().getByLabelText('目标标签页'), session.id);
+    await user.selectOptions(editor().getByLabelText('目标 agent'), session.id);
     await user.click(editor().getByRole('button', { name: '每次开始条件添加分组' }));
     await user.click(editor().getByRole('button', { name: '每次开始条件 2分组添加条件' }));
     await user.selectOptions(editor().getByLabelText('每次开始条件 2分组 2'), 'weekday');
@@ -317,7 +317,7 @@ describe('ScheduledTasksPanel', () => {
   it('shows execution time, status and result in a table after the prompt', async () => {
     vi.mocked(api.scheduledTasks.runs).mockResolvedValue({ runs: [{
       id: 'skip', task_id: task.id, trigger: 'scheduled', scheduled_for: task.next_run_at!, status: 'skipped',
-      session_id: session.id, error: '标签页仍忙，跳过本次', started_at: '2026-10-13T01:30:00Z', completed_at: '2026-10-13T01:30:01Z',
+      session_id: session.id, error: 'agent 仍忙，跳过本次', started_at: '2026-10-13T01:30:00Z', completed_at: '2026-10-13T01:30:01Z',
     }, {
       id: 'queued', task_id: task.id, trigger: 'scheduled', scheduled_for: task.next_run_at!, status: 'queued',
       session_id: session.id, error: null, started_at: '2026-10-14T01:30:00Z', completed_at: '2026-10-14T01:30:01Z',
@@ -331,7 +331,7 @@ describe('ScheduledTasksPanel', () => {
     expect(screen.getAllByRole('button', { name: '保存更改' })).toHaveLength(1);
     expect(within(table).getByRole('columnheader', { name: '执行时间' })).toBeVisible();
     expect(await within(table).findByText('已跳过')).toBeVisible();
-    expect(within(table).getByText('标签页仍忙，跳过本次')).toBeVisible();
+    expect(within(table).getByText('agent 仍忙，跳过本次')).toBeVisible();
     expect(within(table).getByText('已排队')).toBeVisible();
     expect(within(table).getByText('提交时已加入后续消息队列')).toBeVisible();
     expect(screen.getByLabelText('提示词').compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();

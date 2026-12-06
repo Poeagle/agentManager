@@ -202,7 +202,7 @@ test('configures a private same-machine account and enforces visibility in brows
 });
 
 
-test('idle tabs appear in the Provider deletion dialog until removed',async({page},testInfo)=>{
+test('idle agents appear in the Provider deletion dialog until removed',async({page},testInfo)=>{
  const status=await(await page.request.get('/api/auth/status')).json();
  expect((await page.request.post(status.needsSetup?'/api/auth/setup':'/api/auth/login',{data:{username:'e2e-admin',password:'test-password'}})).ok()).toBeTruthy();
  const owner=(await(await page.request.get('/api/auth/status')).json()).user;
@@ -240,18 +240,18 @@ test('idle tabs appear in the Provider deletion dialog until removed',async({pag
   await page.route('**/api/codex/environments/*/details',route=>route.fulfill({json:{details:accountDetails(decodeURIComponent(new URL(route.request().url()).pathname.split('/').at(-2)!))}}));
  await page.goto('/');await page.getByTitle('My account').click();await page.getByRole('button',{name:'Agent 配置'}).click();
   await page.getByRole('button',{name:/编辑 Occupancy account/}).click();const form=page.getByRole('region',{name:'Codex 账号 Provider'});
-  await expect(form.getByRole('table',{name:'Provider 占用标签页列表'})).toHaveCount(0);
+  await expect(form.getByRole('table',{name:'Provider 占用 agent 列表'})).toHaveCount(0);
   await expect(form.getByRole('button',{name:'删除账号 Provider'})).toBeEnabled();
   await form.getByRole('button',{name:'编辑配置'}).click();
   await form.getByRole('textbox',{name:'账号 Provider 名称',exact:true}).fill('Adjusted occupancy account');await form.getByRole('button',{name:'保存账号 Provider'}).click();await expect(form).toHaveCount(0);await page.getByRole('button',{name:/编辑 Adjusted occupancy account/}).click();
-  await form.getByRole('button',{name:'删除账号 Provider'}).click();const deletion=page.getByRole('dialog',{name:'删除 Provider · Adjusted occupancy account'}),table=deletion.getByRole('table',{name:'Provider 占用标签页列表'});
+  await form.getByRole('button',{name:'删除账号 Provider'}).click();const deletion=page.getByRole('dialog',{name:'删除 Provider · Adjusted occupancy account'}),table=deletion.getByRole('table',{name:'Provider 占用 agent 列表'});
   await expect(table.getByText('Tab '+owner.username,{exact:true})).toBeVisible();await expect(table.getByText('Tab '+member.username,{exact:true})).toBeVisible();await expect(deletion.getByRole('button',{name:'确认删除 Provider'})).toBeDisabled();
   await page.screenshot({path:testInfo.outputPath('provider-delete-occupancy.png'),fullPage:true});
-  await deletion.getByRole('button',{name:'取消',exact:true}).click();await expect(form.getByRole('table',{name:'Provider 占用标签页列表'})).toHaveCount(0);
+  await deletion.getByRole('button',{name:'取消',exact:true}).click();await expect(form.getByRole('table',{name:'Provider 占用 agent 列表'})).toHaveCount(0);
   await form.getByRole('button',{name:'删除账号 Provider'}).click();
-  await table.getByRole('row').filter({hasText:'Tab '+owner.username}).getByRole('button',{name:'删除标签页',exact:true}).click();await page.getByRole('button',{name:'确认删除标签页',exact:true}).click();
+  await table.getByRole('row').filter({hasText:'Tab '+owner.username}).getByRole('button',{name:'删除 agent',exact:true}).click();await page.getByRole('button',{name:'确认删除 agent',exact:true}).click();
   await expect(table.getByText('Tab '+owner.username,{exact:true})).toHaveCount(0);await expect(table.getByText('Tab '+member.username,{exact:true})).toBeVisible();expect((await page.request.delete(providerPath)).status()).toBe(409);
-  await deletion.getByRole('checkbox',{name:'全选占用标签页'}).check();await deletion.getByRole('button',{name:'批量删除标签页（1）'}).click();await page.getByRole('button',{name:'确认删除标签页',exact:true}).click();
+  await deletion.getByRole('checkbox',{name:'全选占用 agent'}).check();await deletion.getByRole('button',{name:'批量删除 agent（1）'}).click();await page.getByRole('button',{name:'确认删除 agent',exact:true}).click();
   await expect(deletion.getByText('当前没有用户占用此 Provider。')).toBeVisible();await expect(deletion.getByRole('button',{name:'确认删除 Provider'})).toBeEnabled();await deletion.getByRole('button',{name:'确认删除 Provider',exact:true}).click();
   await expect.poll(async()=>{const r=await(await page.request.get('/api/codex/environments?management=true')).json();return r.environments.some((e:any)=>e.id===environment.id)}).toBe(false);
   expect((await page.request.get('/api/sessions/'+sessions[0].id)).ok()).toBeTruthy();expect((await other.get('/api/sessions/'+sessions[1].id)).ok()).toBeTruthy();

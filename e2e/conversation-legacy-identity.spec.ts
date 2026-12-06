@@ -4,7 +4,7 @@ import {createRequire} from 'node:module';
 import {mkdirSync,writeFileSync,appendFileSync} from 'node:fs';
 import {join} from 'node:path';
 
-test('legacy rollout echoes reconcile live conclusions once across turns, tab switches and reload',async({page},info)=>{
+test('legacy rollout echoes reconcile live conclusions once across turns, agent switches and reload',async({page},info)=>{
  const root=join(process.cwd(),'.test-data/e2e'),require=createRequire(import.meta.url),{WebSocketServer}=require('../server/node_modules/ws'),Database=require('../server/node_modules/better-sqlite3'),server=createServer(),wss=new WebSocketServer({server});
  const native='019ff001-1234-7234-8234-123456789abf';
  const emit=(method:string,params:unknown)=>{for(const socket of wss.clients)if(socket.readyState===1)socket.send(JSON.stringify({method,params}));};

@@ -47,7 +47,7 @@ export function ProjectOpenDialog({ project, onClose, onOpen, busy = false, erro
       {choice&&renderOptions?.(choice.mode,choice.cli)}
       {error && <p role="alert" className="mt-3 text-xs" style={{ color: 'var(--error)' }}>{error}</p>}
       <footer className="project-open-footer"><TableActionButton disabled={busy} onClick={onClose}>取消</TableActionButton>
-        <TableActionButton type="submit" disabled={!choice || busy||!(isChoiceReady?.(choice.mode,choice.cli)??true)} style={{ background: 'var(--accent)', borderColor: 'var(--accent)', color: '#fff' }}>{busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}{busy ? '正在创建…' : choice?.mode === 'deepseek-harness' ? '打开标签页' : '新建会话'}</TableActionButton></footer>
+        <TableActionButton type="submit" disabled={!choice || busy||!(isChoiceReady?.(choice.mode,choice.cli)??true)} style={{ background: 'var(--accent)', borderColor: 'var(--accent)', color: '#fff' }}>{busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}{busy ? '正在创建…' : choice?.mode === 'deepseek-harness' ? '打开 agent' : '新建 agent'}</TableActionButton></footer>
     </form>
   </Dialog>;
 }

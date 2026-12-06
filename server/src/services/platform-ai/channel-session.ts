@@ -323,7 +323,7 @@ function finishChannelTransport(conversation: Conversation, message: InboxMessag
       const report = decision || {action:'hold', content:''};
       db.prepare(`UPDATE platform_ai_outbox SET available_at=0,
         reply_context=json_set(reply_context,'$.manager_report',json(?), '$.manager_report_error', ?) WHERE id=?`)
-        .run(JSON.stringify(report), decision ? null : status === 'failed' ? text : 'Super Agent 的汇报格式无效', report_id);
+        .run(JSON.stringify(report), decision ? null : status === 'failed' ? text : 'superAgent 的汇报格式无效', report_id);
     } else if (replyId && conversation.channel_id && canReadChannelConversation(conversation, conversation.user_id)) {
       enqueueChannelReply(conversation.id, replyId, text, message.reply_context);
     }
@@ -420,7 +420,7 @@ export function readOrQueueChannelReport(item: {id:string; content:string; dedup
     '重要交付、关键变化、风险、失败或需要用户决定的事项选 send，简明说明结论、影响和需要用户做什么。常规进展、重复消息和无需关注的结果选 hold。',
     '用户已在网页查看或处理时，仅在仍有重要信息需要提醒时再次汇报。',
     'event 为 channel-handoff 时，项目 Agent 回传的内容是用户委派任务的最终结论。选 send，将结论和关键证据整理后答复用户。若项目未能查明，说明核实结果和实际阻塞。',
-    '仅在 channel-handoff 结论已验收且临时标签无需后续交互时，在 send 决策中附 close_tab:true。平台复核此标签由本会话创建、没有未完成任务或待处理事项并已空闲后才回收。需要后续核实或交互时省略。',
+    '仅在 channel-handoff 结论已验收且临时 agent 无需后续交互时，在 send 决策中附 close_tab:true。平台复核此 agent 由本会话创建、没有未完成任务或待处理事项并已空闲后才回收。需要后续核实或交互时省略。',
     '只返回 JSON {"action":"send","content":"简短汇报","close_tab":true}（close_tab 可省略）或 {"action":"hold","content":""}。',
     JSON.stringify({event:item.dedupe_key.split(':')[0], read_on_web:resultReadOnWeb, result:item.content.slice(0, 12_000)}),
   ].join('\n');

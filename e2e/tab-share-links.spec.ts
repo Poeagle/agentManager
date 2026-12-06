@@ -8,7 +8,7 @@ const require = createRequire(import.meta.url);
 const Database = require('../server/node_modules/better-sqlite3');
 const root = join(process.cwd(), '.test-data/e2e');
 
-test('creates, opens and revokes a tab share link without guest login', async ({ page, browser }) => {
+test('creates, opens and revokes a agent share link without guest login', async ({ page, browser }) => {
   const auth = await (await page.request.get('/api/auth/status')).json();
   const login = await page.request.post(auth.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
     data: { username: 'e2e-admin', password: 'test-password' },
@@ -50,7 +50,7 @@ test('creates, opens and revokes a tab share link without guest login', async ({
   }
   const directory = join(root, 'home/.codex/sessions');
   mkdirSync(directory, { recursive: true });
-  const context = '<octoally_tab_identity>\nInternal tab identity fixture\n</octoally_tab_identity>';
+  const context = '<octoally_tab_identity>\nInternal agent identity fixture\n</octoally_tab_identity>';
   const earlierQuestion = '用目录定位的早期问题';
   const answer = '共享对话正文 43';
   const reply = [answer, '## 验收标题', '**加粗正文**', '| 名称 | 状态 |\n| --- | --- |\n| 样例 | 成功 |', '```text\nshared code\n```', '`/project/private.txt`'].join('\n\n');
@@ -192,7 +192,7 @@ test('creates, opens and revokes a tab share link without guest login', async ({
     await expect(leftHandle).toBeHidden();
     await expect(directoryRail).toBeHidden();
     await expect(guestPage.getByRole('region', { name:'codex 进展' })).toBeVisible();
-    await expect(guestPage.getByText('Internal tab identity fixture')).toHaveCount(0);
+    await expect(guestPage.getByText('Internal agent identity fixture')).toHaveCount(0);
     await expect(guestPage.getByRole('textbox', { name:'向 Agent 提问' })).toHaveCount(0);
     await guestPage.getByRole('button', { name:'加载更早的对话' }).click();
     await expect(guestPage.getByText('共享对话正文 0', { exact:true })).toBeAttached();

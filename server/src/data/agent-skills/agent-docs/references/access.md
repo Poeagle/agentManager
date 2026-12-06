@@ -1,6 +1,6 @@
 # 平台身份、授权和 API
 
-平台新建标签页时记录创建人、项目和标签页 ID。支持的运行时在启动时自动获得这项技能的名称和入口，以及供客户端读取的标签页凭据。技能正文只在 Agent 决定使用时读取。
+平台新建 agent 时记录创建人、项目和 agent ID。支持的运行时在启动时自动获得这项技能的名称和入口，以及供客户端读取的 agent 凭据。技能正文只在 Agent 决定使用时读取。
 
 ```sh
 python3 scripts/platform_api.py capabilities
@@ -8,37 +8,37 @@ python3 scripts/platform_api.py capabilities
 
 客户端自动使用平台注入的本地 API 地址与会话凭据。命令需要位置参数 ID 时，把选项放在 `--` 前面，把 ID 放在 `--` 后面，兼容以连字符开头的 ID。这个命令不需要任何认证参数。凭据留在运行时，禁止打印、读取给用户看或塞入任务消息。只向平台指定的地址发请求。
 
-如果客户端报告「当前运行时未提供 Agent Manager 协作连接」，请求尚未到达平台。Codex 引擎在新建、换号复制历史和冷恢复时读取当前标签页的凭据。已加载的旧会话若缺少连接，可在当前轮结束后切换至有权控制的另一账号，保留对话历史和标签页身份。恢复后用 `agents.whoami` 或 `capabilities` 核对身份，再投递原消息。
+如果客户端报告「当前运行时未提供 Agent Manager 协作连接」，请求尚未到达平台。Codex 引擎在新建、换号复制历史和冷恢复时读取当前 agent 的凭据。已加载的旧会话若缺少连接，可在当前轮结束后切换至有权控制的另一账号，保留对话历史和 agent 身份。恢复后用 `agents.whoami` 或 `capabilities` 核对身份，再投递原消息。
 
-`GET /capabilities` 返回当前有效的 `user`、`source_tab_id`、`parent_tab_id`、`project_id`、`operations` 和 `limits`。`parent_tab_id` 标明创建当前子标签页的父标签，直接创建的根标签返回 `null`。其中的用户就是平台记录的创建人。服务器每次请求重新检查账户、项目、标签页可用性和操作权限。所有写操作按这个身份执行。用户切换浏览器账户与已有标签页的创建人是两回事。关闭标签页或撤销授权后，旧标签页凭据失效。
+`GET /capabilities` 返回当前有效的 `user`、`source_tab_id`、`parent_tab_id`、`project_id`、`operations` 和 `limits`。`parent_tab_id` 标明创建当前子 agent 的父 agent，直接创建的根 agent 返回 `null`。其中的用户就是平台记录的创建人。服务器每次请求重新检查账户、项目、agent 可用性和操作权限。所有写操作按这个身份执行。用户切换浏览器账户与已有 agent 的创建人是两回事。关闭 agent 或撤销授权后，旧 agent 凭据失效。
 
 | 已声明的操作 | 接口 | 用途 |
 |---|---|---|
-| `list-tabs` | `GET /tabs` | 查找自己创建或被直接分享、且仍有项目权限的标签页，支持 `--project-id`。 |
+| `list-tabs` | `GET /tabs` | 查找自己创建或被直接分享、且仍有项目权限的 agent，支持 `--project-id`。 |
 | `read-tab` | `GET /tabs/{tab_id}` | 读取状态和少量近期公开消息。 |
 | `tab-controls` | `GET /tabs/{tab_id}/controls` | 查看目标当前执行设置、待应用设置和绑定内的可用选项。 |
-| `update-tab-controls` | `POST /tabs/{tab_id}/controls` | 原地修改自己有权控制的标签页。 |
+| `update-tab-controls` | `POST /tabs/{tab_id}/controls` | 原地修改自己有权控制的 agent。 |
 | `tab-environments` | `GET /tabs/{tab_id}/environments` | 查看 Codex 当前账号、可切换账号和目标模型。 |
-| `switch-tab-environment` | `POST /tabs/{tab_id}/environments` | 切换自己有权控制的空闲 Codex 标签页，保留原生历史及原模型和推理强度。可成对显式覆盖模型和推理强度。 |
+| `switch-tab-environment` | `POST /tabs/{tab_id}/environments` | 切换自己有权控制的空闲 Codex agent，保留原生历史及原模型和推理强度。可成对显式覆盖模型和推理强度。 |
 | `call-batch` | `POST /invoke-batch` | 批量调用受支持的工具动作，读每项的接口及业务结果。 |
 | `channel-notices`、`continue-channel-notice` | `GET /channel-notices`、`POST /channel-notices/continue` | 查企微通知候选并用返回的消息和路由 ID 续接。 |
 | `inbox` | `GET /inbox` | 按收件顺序核对来信与回传地址。 |
 | `read-message` | `GET /inbox/{message_id}` | 读取自己已收到的指定消息完整正文。 |
-| `execution-options` | `GET /execution-options` | 按需查询当前标签页绑定的 Provider、模型和额度。 |
-| `create-tab` | `POST /tabs` | 以创建者身份启动新标签页并可选投递首条任务。 |
-| `delete-tab` | `POST /tabs/{tab_id}/delete` | 关闭同项目且有效权限为可删除的其他标签页。用已验收的结果 ID 可关闭空闲直属子标签并保留历史。 |
-| `stop-child-turn` | `POST /tabs/{tab_id}/stop` | 按已确认的原生会话和轮次停止直属子标签执行。 |
-| `send-message` | `POST /messages` | 向同一用户在有权访问的项目中的标签页投递工作、问题或结果。 |
+| `execution-options` | `GET /execution-options` | 按需查询当前 agent 绑定的 Provider、模型和额度。 |
+| `create-tab` | `POST /tabs` | 以创建者身份启动新 agent 并可选投递首条任务。 |
+| `delete-tab` | `POST /tabs/{tab_id}/delete` | 关闭同项目且有效权限为可删除的其他 agent。用已验收的结果 ID 可关闭空闲直属子 agent 并保留历史。 |
+| `stop-child-turn` | `POST /tabs/{tab_id}/stop` | 按已确认的原生会话和轮次停止直属子 agent 执行。 |
+| `send-message` | `POST /messages` | 向同一用户在有权访问的项目中的 agent 投递工作、问题或结果。 |
 | `open-batch` | `POST /batches` | 开启本轮并行任务的回传批次。 |
 | `seal-batch` | `POST /batches/{batch_id}/seal` | 结束登记，等待本轮结果。 |
-| `read-batch` | `GET /batches/{batch_id}` | 原派发标签页核对任务、结果和唤醒状态。 |
+| `read-batch` | `GET /batches/{batch_id}` | 原派发 agent 核对任务、结果和唤醒状态。 |
 | `operation` | `GET /operations/{request_id}` | 查询已有操作和逐目标回执。 |
 
-标签页协作读取需要 Agent API 读权限，协作写入需要对应写权限。通用调用承接当前平台用户，授权与资源校验由原接口执行。平台会根据 Agent 的适配能力列出操作和执行配置。配置变更、跨项目授权、对外发送等工作仍分别使用项目原有流程。收到授权失败时，子 Agent 把具体受阻操作回传父 Agent，由协调 Agent 判断是否需要用户决定。当前运行时没有注入协作能力时，仅使用已获授权的当前会话能力。
+agent 协作读取需要 Agent API 读权限，协作写入需要对应写权限。通用调用承接当前平台用户，授权与资源校验由原接口执行。平台会根据 Agent 的适配能力列出操作和执行配置。配置变更、跨项目授权、对外发送等工作仍分别使用项目原有流程。收到授权失败时，子 Agent 把具体受阻操作回传父 Agent，由协调 Agent 判断是否需要用户决定。当前运行时没有注入协作能力时，仅使用已获授权的当前会话能力。
 
 ## 分层权限与分享
 
-平台功能角色、项目实例级别、标签页直授和 Agent 环境使用权共同决定最终权限。项目与标签页级别均为 `read < write < delete`；项目级别是标签页直授的上限。创建者在项目可写时仍可删除自己创建的标签页，项目降为只读后不可修改。同项目成员不会自动看到彼此的标签页。标签页创建者或管理员可以通过网页分享入口，或以“标签页授权 只读 可编辑 删除”在接口目录查找 `GET /api/sessions/:id/access`、`PUT /api/sessions/:id/access/:userId`、`DELETE /api/sessions/:id/access/:userId` 管理直授。授权目标必须有项目访问权和当前 Agent 环境使用权。计划共享的新标签页可用 `allow_private_knowledge: false` 创建。已加载个人记忆或 Skill 的标签页由本人访问。读取授权列表可看到授予级别、有效级别、授权人和时间；授权变更写入事件历史。
+平台功能角色、项目实例级别、agent 直授和 Agent 环境使用权共同决定最终权限。项目与 agent 级别均为 `read < write < delete`；项目级别是 agent 直授的上限。创建者在项目可写时仍可删除自己创建的 agent，项目降为只读后不可修改。同项目成员不会自动看到彼此的 agent。agent 创建者或管理员可以通过网页分享入口，或以“agent 授权 只读 可编辑 删除”在接口目录查找 `GET /api/sessions/:id/access`、`PUT /api/sessions/:id/access/:userId`、`DELETE /api/sessions/:id/access/:userId` 管理直授。授权目标必须有项目访问权和当前 Agent 环境使用权。计划共享的新 agent 可用 `allow_private_knowledge: false` 创建。已加载个人记忆或 Skill 的 agent 由本人访问。读取授权列表可看到授予级别、有效级别、授权人和时间；授权变更写入事件历史。
 
 项目授权由项目所有者、管理员或具备 `project_access` 写权限的人管理。接口为 `GET /api/projects/:id/access`、`PUT /api/projects/:id/access/:userId` 和 `DELETE /api/projects/:id/access/:userId`。写入体包含 `access_level`（`read`、`write`、`delete` 或 `null`）、`can_session`、`can_terminal` 与 `session_clients`。只读项目不能创建会话或终端；终端输入与项目文件、Git 写入需要项目写权限。Agent 环境的“可使用”允许托管会话；“可控制”还允许打开原始终端及账号级控制。撤销环境使用权会停止该用户在该环境运行的会话；已结束的本人记录仍可读取和删除。
 
@@ -48,19 +48,19 @@ python3 scripts/platform_api.py capabilities
 
 ## 常用平台接口
 
-通过 [MCP 工具](mcp.md) 查项目或管理定时任务。工具不可用时，使用 `list-projects`、`read-project` 和[定时任务 Python 命令](scheduled-tasks.md)。下列路径使用当前用户的标签页凭据。需要字段定义时用 `describe-api "METHOD /api/path"`。
+通过 [MCP 工具](mcp.md) 查项目或管理定时任务。工具不可用时，使用 `list-projects`、`read-project` 和[定时任务 Python 命令](scheduled-tasks.md)。下列路径使用当前用户的 agent 凭据。需要字段定义时用 `describe-api "METHOD /api/path"`。
 
 | 任务 | 调用 |
 |---|---|
-| 查看会话状态 | 已有会话 ID 时读 `GET /api/sessions/:id/display`。需要定位会话时调用 `GET /api/sessions`，可传 `"query":{"project_id":"项目 ID","view":"summary"}` 快速读取会话身份和已保存状态。需要原生状态或预览时使用默认视图。只刷新一条自己的会话时传 `"query":{"session_id":"会话 ID"}`。返回 `tab_closed: true` 时，永久关闭已经受理，记录只用于跟踪清理。协作标签的进展可直接用本 Skill 的 `read-tab`。 |
-| 创建对话会话 | 调用 `POST /api/sessions`，传 `project_id`、`project_path`、`mode: "session"` 和授权的 `cli_type`。返回的 `session.agent.sessionHost` 为 `managed` 时，原生线程已就绪。如需输入，直接调用 `POST /api/sessions/:id/input` 并传 `source: "conversation"`。Codex 明确因订阅额度拒绝提交时，平台可在同一标签页逐个尝试授权的备用订阅。切换无需查询额度，其他明确拒绝在当前账号最多指数退避重试 5 次。结果未知时最多核对 5 次原消息回执。成功回执带 `guard_action: "brief"` 和新 `native_id`。通过对话接口读取进度。若提供 `session.agent.terminal.onDemand`，用户可从网页按需打开原始终端。 |
-| 在同一标签页新开 | 调用 `POST /api/sessions/:id/new-conversation`。`previous_conversation_deletion: pending` 表示新会话已就绪，旧会话已提交后台归档和清理。按需用 `history.search` 查询归档进度。 |
-| 一键关闭并永久删除 | 用户在 Dashboard 点击会话标签的「关闭并永久删除」。浏览器使用 `DELETE /api/sessions/:id/record?close_tab=true`，HTTP 202 表示后台受理。这个查询选项需要浏览器登录。Agent 清理由 `delete-tab` 管理。 |
-| 停止当前执行并等待确认 | 调用 `POST /api/sessions/:id/conversation/stop`，传 `{"turn_id":"轮次 ID","expected_native_id":"原生会话 ID","wait_for_idle":true}`。收到 HTTP 200 和 `status: "idle"` 后再执行用户要求的切换或压缩。HTTP 409 或 503 时重新核对会话。停止直属子标签仍用 `stop-child-turn`。 |
+| 查看会话状态 | 已有会话 ID 时读 `GET /api/sessions/:id/display`。需要定位会话时调用 `GET /api/sessions`，可传 `"query":{"project_id":"项目 ID","view":"summary"}` 快速读取会话身份和已保存状态。需要原生状态或预览时使用默认视图。只刷新一条自己的会话时传 `"query":{"session_id":"会话 ID"}`。返回 `tab_closed: true` 时，永久关闭已经受理，记录只用于跟踪清理。协作 agent 的进展可直接用本 Skill 的 `read-tab`。 |
+| 创建对话会话 | 调用 `POST /api/sessions`，传 `project_id`、`project_path`、`mode: "session"` 和授权的 `cli_type`。返回的 `session.agent.sessionHost` 为 `managed` 时，原生线程已就绪。如需输入，直接调用 `POST /api/sessions/:id/input` 并传 `source: "conversation"`。Codex 明确因订阅额度拒绝提交时，平台可在同一 agent 逐个尝试授权的备用订阅。切换无需查询额度，其他明确拒绝在当前账号最多指数退避重试 5 次。结果未知时最多核对 5 次原消息回执。成功回执带 `guard_action: "brief"` 和新 `native_id`。通过对话接口读取进度。若提供 `session.agent.terminal.onDemand`，用户可从网页按需打开原始终端。 |
+| 在同一 agent 新开 | 调用 `POST /api/sessions/:id/new-conversation`。`previous_conversation_deletion: pending` 表示新会话已就绪，旧会话已提交后台归档和清理。按需用 `history.search` 查询归档进度。 |
+| 一键关闭并永久删除 | 用户在 Dashboard 点击 agent 的「关闭并永久删除」。浏览器使用 `DELETE /api/sessions/:id/record?close_tab=true`，HTTP 202 表示后台受理。这个查询选项需要浏览器登录。Agent 清理由 `delete-tab` 管理。 |
+| 停止当前执行并等待确认 | 调用 `POST /api/sessions/:id/conversation/stop`，传 `{"turn_id":"轮次 ID","expected_native_id":"原生会话 ID","wait_for_idle":true}`。收到 HTTP 200 和 `status: "idle"` 后再执行用户要求的切换或压缩。HTTP 409 或 503 时重新核对会话。停止直属子 agent 仍用 `stop-child-turn`。 |
 | 读取切号模型 | `GET /api/sessions/:id/environments/:environment/models` 读取目标账号的后台模型快照，含 `default_model`、`checked_at` 和 `state`。当 `state` 为 `pending` 时等待下一轮采集。Claude 返回已配置的模型目录。 |
 | 准备简要历史 | 调用 `GET /api/sessions/:id/conversation/brief`，传 `expected_native_id` 和草稿的 UTF-8 字节数 `draft_bytes`。返回可拼接到当前草稿前的 `prefix`。接口仅整理授权会话的历史。 |
-| 查询标签页各项预估金额 | `GET /api/sessions/:id/conversation/usage-report` 的 `query.query` 传 JSON 字符串，如 `{"view":"day","timezone":"Asia/Taipei"}`。如有费用分项，从行内 `usage.cost.breakdown` 读取；混币种时读取各自的 `usage.costs[].breakdown`。 |
-| 保存标签页交付物 | 启动的标签页平台信息包含实际产物目录。也可从获授权的 `GET /api/sessions/:id/conversation` 响应读取 `artifact_directory`。把本次交付的文件写到这里，并在回复里链接文件。 |
+| 查询 agent 各项预估金额 | `GET /api/sessions/:id/conversation/usage-report` 的 `query.query` 传 JSON 字符串，如 `{"view":"day","timezone":"Asia/Taipei"}`。如有费用分项，从行内 `usage.cost.breakdown` 读取；混币种时读取各自的 `usage.costs[].breakdown`。 |
+| 保存 agent 交付物 | 启动的 agent 平台信息包含实际产物目录。也可从获授权的 `GET /api/sessions/:id/conversation` 响应读取 `artifact_directory`。把本次交付的文件写到这里，并在回复里链接文件。 |
 | 按行号预览大日志 | 查找并调用 `GET /api/files/read`，查询参数填 `path`、`project_id` 和正整数行号 `line`。超过 5 MiB 时返回有界的上下文，`lineWindow` 给出原文件首行、末行和目标行。5 MiB 以内仍返回全文。 |
 | 查看会话中生成的图片 | 解析 `GET /api/sessions/:id/conversation` 的 `messages[].generated_image`。通过文件传输命令，以对应项目 ID 和返回的 `path` 调用 `GET /api/files/preview?project_id=…&path=…`，`name` 用于显示。实时客户端从 `history` 帧取得同一条目。 |
 | 查询 Codex 周额度 | 全局用 `GET /api/agent-quota/:agent`，`path_params.agent` 填 `codex`。定时任务用 `GET /api/scheduled-tasks/agent-quota`，`query` 传 `project_id` 和 `agent_id: codex`。 |
@@ -83,17 +83,17 @@ MCP 用 `platform_api.call`，Python 备用用 `call-api` 接收同一份 JSON�
 
 ## 查找和读取 Skill
 
-Claude 从当前会话的 Skill 目录按需读取。Codex 按当前标签页的清单调用 `platform_skills.py list` 或 `read <source> <id>`。下载和移除在平台「Skills」面板中操作。
+Claude 从当前会话的 Skill 目录按需读取。Codex 按当前 agent 的清单调用 `platform_skills.py list` 或 `read <source> <id>`。下载和移除在平台「Skills」面板中操作。
 
-## 标签页共享链接
+## agent 共享链接
 
-在对话顶部工具栏点击「章节目录」右侧的链条图标「共享链接」，在有效链接表格上方点击「新增链接」。窄屏对话顶部也有链条图标。具备标签页写权限的创建者或管理员可创建、撤销链接。有效链接可以按权限、短 ID 和到期时间核对。接收方可通过浏览器直接打开链接。只读允许查看该标签页的基本信息和当前对话正文。可提问另允许将文本送到原 Agent 会话，由现有发送保护校验。会话结束或当前无法接收时仍可阅读。发送请求返回明确拒绝时可按原因处理。接收结果未知时先检查对话再决定是否重发。
+在对话顶部工具栏点击「章节目录」右侧的链条图标「共享链接」，在有效链接表格上方点击「新增链接」。窄屏对话顶部也有链条图标。具备 agent 写权限的创建者或管理员可创建、撤销链接。有效链接可以按权限、短 ID 和到期时间核对。接收方可通过浏览器直接打开链接。只读允许查看该 agent 的基本信息和当前对话正文。可提问另允许将文本送到原 Agent 会话，由现有发送保护校验。会话结束或当前无法接收时仍可阅读。发送请求返回明确拒绝时可按原因处理。接收结果未知时先检查对话再决定是否重发。
 
 使用 `platform_api.call` 或 `call-api` 调用 `GET /api/sessions/:id/share-links` 列出有效链接。创建请求包含 `permission`（`read` 或 `ask`）与未来 30 天内的 `expires_at`（UTC Unix 毫秒）。用 `call-transport --output` 保存一次性响应，禁止把凭据写入日志。前端站点地址与响应的 `link.share_path` 组成共享链接。使用 `DELETE /api/sessions/:id/share-links/:linkId`，在 `path_params` 中传入 `id`、`linkId`，随通用写入请求提供 `request_id`。到期和撤销后请求即失效，服务每小时回收过期记录。
 
 ```sh
 python3 scripts/platform_api.py call-transport --output ./tab-share.json <<'JSON'
-{"endpoint_id":"POST /api/sessions/:id/share-links","path_params":{"id":"标签页 ID"},"body":{"permission":"read","expires_at":1796342400000}}
+{"endpoint_id":"POST /api/sessions/:id/share-links","path_params":{"id":"agent ID"},"body":{"permission":"read","expires_at":1796342400000}}
 JSON
 ```
 
@@ -107,7 +107,7 @@ JSON
 - `tab` 对应 Skill 的专用命令，`public` 只需访问公开地址。`user` 是初始化、登录或退出浏览器的交互入口。`internal` 是运行时上报或协议处理入口。
 - 有平台 AI 工具的对话可按 `endpoint_id` 查 `platform_capabilities`，再按定义使用 `platform_request` 或对应专用工具。
 
-### 用当前标签页身份调用
+### 用当前 agent 身份调用
 
 `call-api` 从标准输入接收 JSON 对象。使用目录中的 `endpoint_id`，在 `path_params` 中填路径变量，查询值在 `query` 中用字符串表示，正文放在 `body`。读取返回 `data`。写入须提供独立的 `request_id`，超时先用 `operation` 查原回执，再核对目标。回执的 `responded` 表示接口已响应，按 `data` 的业务字段确认执行或排队状态。接口返回拒绝时从回执读取业务错误。以下命令读取项目详情。
 
@@ -127,7 +127,7 @@ JSON
 
 查看原生 Codex Engine 状态时，调用 `GET /api/agent-management/:agentId/providers/:providerId`，将路径变量分别填为 `codex` 和 `native`。接口需要 Agent API 和设置的读取权限，只有原生协议初始化成功才会报告就绪。短暂断连由平台后台恢复。具备设置写权限的用户可以显式停止 Engine，暂停当前后端进程的恢复，之后用启动或重启恢复监测。
 
-独立 Codex Provider 的 Engine 离线时，把环境 ID `provider:<id>` 中的 `<id>` 填入 `providerId`。先用同一 GET 接口核对 Socket 握手状态。经用户授权并具备 Agent API 和设置写权限后，调用 `POST /api/agent-management/:agentId/providers/:providerId/action`，请求体为 `{"action":"start"}`。启动保留原 Provider 的配置和会话绑定，已有可连接的 Engine 会继续运行。仍有进程但握手失败时返回 409，先查对应 Provider 的运行信息。停止或重启需要确认绑定标签页的任务均已结束。需要读取进度时，使用同路径下的 `action-stream` 端点和文件传输工具。
+独立 Codex Provider 的 Engine 离线时，把环境 ID `provider:<id>` 中的 `<id>` 填入 `providerId`。先用同一 GET 接口核对 Socket 握手状态。经用户授权并具备 Agent API 和设置写权限后，调用 `POST /api/agent-management/:agentId/providers/:providerId/action`，请求体为 `{"action":"start"}`。启动保留原 Provider 的配置和会话绑定，已有可连接的 Engine 会继续运行。仍有进程但握手失败时返回 409，先查对应 Provider 的运行信息。停止或重启需要确认绑定 agent 的任务均已结束。需要读取进度时，使用同路径下的 `action-stream` 端点和文件传输工具。
 
 查询某个 Codex 账号近期的项目消耗时，把同一个请求对象用于 `platform_api.call` 或 `call-api`。日期按响应的 `usage.timezone` 解释，包含开始与结束日。使用 `usage.next_offset` 翻页并保留其余查询参数。每页的 `quota_hours` 都覆盖同一日期范围，汇总时只计一次。项目和模型的 `actual_quota` 是按请求预估费用分摊的百分点。
 
@@ -161,13 +161,13 @@ JSON
 
 ### WebSocket
 
-查询标签页状态时可直接调用 `GET /api/sessions/:id`。订阅 `WS /api/stream` 后，收到 `session.lifecycle`、`session_end` 或 `session_resume` 时，以事件的 `session_id` 重新读取该会话。收到 `scheduled-task.changed` 时，用 `scheduled_tasks.list` 或 `runs` 重新读取本人的定时任务。该事件只发送给任务所有者。断线重连后重新读取关注的会话和任务。
+查询 agent 状态时可直接调用 `GET /api/sessions/:id`。订阅 `WS /api/stream` 后，收到 `session.lifecycle`、`session_end` 或 `session_resume` 时，以事件的 `session_id` 重新读取该会话。收到 `scheduled-task.changed` 时，用 `scheduled_tasks.list` 或 `runs` 重新读取本人的定时任务。该事件只发送给任务所有者。断线重连后重新读取关注的会话和任务。
 
 在 Node.js 22 的受管运行时中使用 `call-socket`。传 `endpoint_id`、`path_params`、`query`，可选 `frames`、`until_type`、`max_messages` 和 `timeout_ms`。客户端输出逐行事件。终端被动观察用 `passive=1`，主动连接要先发送 `resize`，再按原协议提交输入。等待特定确认时使用 `until_type` 或消息数量上限，写入超时后先核对实际状态。
 
 ```sh
 python3 scripts/platform_api.py call-socket <<'JSON'
-{"endpoint_id":"WS /api/terminal/:sessionId","path_params":{"sessionId":"标签页 ID"},"query":{"passive":"1"},"until_type":"ready","timeout_ms":10000}
+{"endpoint_id":"WS /api/terminal/:sessionId","path_params":{"sessionId":"agent ID"},"query":{"passive":"1"},"until_type":"ready","timeout_ms":10000}
 JSON
 ```
 

@@ -42,7 +42,7 @@ claim that only a hand-picked subset has high coverage.
   API payloads, themes and keyboard interaction.
 - `e2e`: Playwright runs Fastify and Vite on ports 43110/43111 by default. The API
   launcher reserves `.test-data/e2e` for its fake home and database. It places
-  uploads, tab data and bridge sockets in a separate per-run directory outside
+  uploads, agent data and bridge sockets in a separate per-run directory outside
   Git and removes both directories after the API exits. Concurrent runs use
   separate worktrees and distinct `E2E_API_PORT` / `E2E_UI_PORT` values.
 
@@ -53,9 +53,9 @@ The initial critical suite verifies:
 - Claude/Codex process recognition and native UUID parsing;
 - rejection of ambiguous Claude log matches and Codex rollout identities;
 - SQLite migration and durable app-session to native-conversation storage;
-- authenticated, per-user tab state persistence;
+- authenticated, per-user agent navigation state persistence;
 - automatic-resume API payloads and circuit-breaker signaling;
-- full browser restoration of project and terminal tabs after localStorage is
+- full browser restoration of project views and terminal agents after localStorage is
   cleared twice.
 
 Tests that require real Claude/OpenAI credentials are intentionally excluded

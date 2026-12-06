@@ -205,7 +205,7 @@ describe('quoted notification quick replies',()=>{
   expect(()=>quotedReplyRoute(first)).toThrow('多条相同通知');
   expect(inputs).toHaveLength(0);
  });
- it('freezes delivered text and its quote identity through a tab rename and delivery retry',async()=>{
+ it('freezes delivered text and its quote identity through a agent rename and delivery retry',async()=>{
   const first=await notice(),route=quotedReplyRoute(first);
   getDb().prepare("UPDATE sessions SET task='renamed' WHERE id='a'").run();
   getDb().prepare("UPDATE platform_ai_outbox SET status='pending' WHERE dedupe_key LIKE 'task:%'").run();
@@ -228,7 +228,7 @@ describe('quoted notification quick replies',()=>{
   expect(delivered.at(-1)).toBe('**Project | a**\n\n好的。');
   expect(fetch).not.toHaveBeenCalled();
  });
- it('routes two tabs by their quoted content, preserves reply text and tracks the follow-up without a model',async()=>{
+ it('routes two agents by their quoted content, preserves reply text and tracks the follow-up without a model',async()=>{
   const a=await notice('a'),b=await notice('b');expect(quotedReplyRoute(a)).not.toBe(quotedReplyRoute(b));
   const received=reply(a);reply(a);await process();
   expect(inputs).toHaveLength(1);expect(inputs[0]).toMatchObject({id:'a',body:{source:'conversation',client_id:'quoted_'+received.message_id,expected_native_id:'native-a'}});
@@ -323,7 +323,7 @@ describe('quoted notification quick replies',()=>{
   getDb().prepare("UPDATE platform_ai_messages SET status='queued' WHERE id=?").run(received.message_id);await process();
   expect(inputs).toHaveLength(2);expect(newCalls).toBe(1);
  });
- it('notifies the Agent follow-up and lets the next quoted notification reach the same tab',async()=>{
+ it('notifies the Agent follow-up and lets the next quoted notification reach the same agent',async()=>{
   const original=await notice(),received=reply(original);await process();
   const task=getDb().prepare("SELECT * FROM platform_ai_tasks WHERE session_id='a' AND status='running'").get() as any;
   currentRef.a='quoted_'+received.message_id;finalText='处理完成，已使用独立环境。';

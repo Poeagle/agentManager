@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { moveItem, moveItemByKey, orderItemsByKeys } from '../src/lib/reorder';
 
 describe('reorder helpers', () => {
-  it('moves a tab without mutating the current order', () => {
+  it('moves a agent without mutating the current order', () => {
     const tabs = ['one', 'two', 'three'];
     expect(moveItem(tabs, 2, 0)).toEqual(['three', 'one', 'two']);
     expect(tabs).toEqual(['one', 'two', 'three']);

@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-test('starts an enabled offline API Engine with bound tab usage unavailable', async ({page}) => {
+test('starts an enabled offline API Engine with bound agent usage unavailable', async ({page}) => {
   const auth = await (await page.request.get('/api/auth/status')).json();
   expect((await page.request.post(auth.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
     data: {username:'e2e-admin', password:'test-password'},

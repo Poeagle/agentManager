@@ -37,7 +37,7 @@ export function DeepSeekHarnessSettings({ url, readOnly = false, onSaved, onBusy
         }} />
     </label>
     <p className="mt-2 text-xs" style={{ color:'var(--text-secondary)' }}>
-      填写 Harness 的访问地址。在 Harness 实例启用 OctoAlly 插件后，项目标签会自动打开对应工作区。
+      填写 Harness 的访问地址。在 Harness 实例启用 OctoAlly 插件后，项目 agent 会自动打开对应工作区。
     </p>
     {save.isError && <p role="alert" className="agent-management-error-box">{save.error.message}</p>}
     {!readOnly && <div className="mt-4 flex justify-end gap-2">

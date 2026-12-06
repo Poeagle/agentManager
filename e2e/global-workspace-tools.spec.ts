@@ -146,7 +146,7 @@ test('workspace tools remain available from the project directory and include un
   for (const control of [pathBox!, sortBox!]) {
     expect(Math.abs(pickerBox!.y + pickerBox!.height / 2 - control.y - control.height / 2)).toBeLessThan(2);
   }
-  await expect(page.getByRole('navigation', { name: '项目标签' }).getByRole('button', { name: beta.name, exact: true })).toHaveCount(0);
+  await expect(page.getByRole('navigation', { name: '项目导航' }).getByRole('button', { name: beta.name, exact: true })).toHaveCount(0);
   await page.setViewportSize({ width: 390, height: 720 });
   await expect(directoryPath).toBeInViewport({ ratio: 1 });
   const moreActions = page.getByRole('button', { name: '更多文件操作' });

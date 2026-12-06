@@ -71,7 +71,7 @@ export function createSessionRecordDeletionWorker(
         const session = job.close_tab && notificationSession(job.session_id);
         if (session) putNotification(session, {
           source_id: tabDeletionNoticeSource, kind: 'error', state: 'pending',
-          title: '标签页清理失败', body: '后台清理未完成。可以重试，已关闭的标签页会继续保持关闭。',
+          title: 'agent 清理失败', body: '后台清理未完成。可以重试，已关闭的 agent 会继续保持关闭。',
         });
       })();
     }

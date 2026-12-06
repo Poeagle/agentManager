@@ -58,7 +58,7 @@ export function mergeExecutionSettings(
 ): ModelPreference {
     const base = pending && (!pending.provider || pending.provider === controls.provider) ? pending : null;
     const model = inPlaceModelChoices(controls).find(item => item.model === (patch.model_id ?? base?.model ?? controls.model));
-    if (!model) throw Error('当前绑定下没有可用的目标模型，请先查询标签页设置');
+    if (!model) throw Error('当前绑定下没有可用的目标模型，请先查询 agent 设置');
     const currentEffort = base?.effort ?? controls.effort;
     const effort = patch.reasoning_effort ?? model.efforts.find(item => item.value === currentEffort)?.value ?? model.defaultEffort;
     if (!model.efforts.some(item => item.value === effort)) throw Error('当前模型不支持所选推理强度');

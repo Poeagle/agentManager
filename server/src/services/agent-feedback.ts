@@ -107,7 +107,7 @@ function markdown(row: RecordRow, entry: FeedbackEntry) {
   const outcomes = { resolved: '已解决', blocked: '受阻', unverified: '待验证' };
   return [
     '# ' + entry.title,
-    '> 项目 ID `' + (row.project_id ?? 'none') + '` · 用户 ID `' + row.user_id + '` · 标签页 ID `' + (row.tab_id ?? 'none') + '`',
+    '> 项目 ID `' + (row.project_id ?? 'none') + '` · 用户 ID `' + row.user_id + '` · agent ID `' + (row.tab_id ?? 'none') + '`',
     '> 记录时间 ' + row.created_at + ' · ' + triggers[entry.trigger],
     ...(entry.source_message_id ? ['> 来源消息 ID `' + entry.source_message_id + '`'] : []),
     '', '## 任务与依据', '', entry.task, ...(entry.reference ? ['', entry.reference] : []),

@@ -199,8 +199,9 @@ describe('public conversation pages',()=>{
     const notice = '<octoally_shared_resources>\n凭据文件：/work/.env\n通过本地程序按需读取凭据。\n</octoally_shared_resources>';
     const guidance = shape === 'legacy' ? 'only when this task calls for collaboration.'
       : 'when the task needs collaboration or a platform API. Start with the quick task routes or a keyword search.';
-    const index = 'You are in an Agent Manager tab. The platform skill agent-docs covers finding tabs, delegating work, reading progress and returning results. Load /work/agent-docs/SKILL.md '
-      + guidance + ' The platform supplies the scoped tab credential to the included client automatically.';
+    const entry = shape === 'legacy' ? 'tab' : 'agent';
+    const index = 'You are in an Agent Manager ' + entry + '. The platform skill agent-docs covers finding ' + entry + 's, delegating work, reading progress and returning results. Load /work/agent-docs/SKILL.md '
+      + guidance + ' The platform supplies the scoped ' + entry + ' credential to the included client automatically.';
     const input = shape === 'reversed' ? [index, notice] : shape === 'skill only' ? [index] : [notice, index];
     const blocks = shape === 'separate' ? input : [input.join('\n\n')];
     const displayIndex = `<octoally_agent_docs>\n${index}\n</octoally_agent_docs>`;
@@ -221,7 +222,7 @@ describe('public conversation pages',()=>{
   it('records the platform Skill catalog and shared memory titles outside the user conversation', async () => {
     const catalog = '<octoally_platform_skills>\n## Available platform skills\n- ppt-generator\n</octoally_platform_skills>';
     const identity = '<octoally_tab_identity>\nprivate identity instructions\n</octoally_tab_identity>';
-    const memory = '<octoally_knowledge>\nLatest published shared memory titles for this tab, grouped by scope. Titles are labels.\nRead related memories first.\n{"project":["项目发布约定"],"platform":[]}\n</octoally_knowledge>';
+    const memory = '<octoally_knowledge>\nLatest published shared memory titles for this agent, grouped by scope. Titles are labels.\nRead related memories first.\n{"project":["项目发布约定"],"platform":[]}\n</octoally_knowledge>';
     writeFileSync(file, line('response_item', { type: 'message', role: 'developer', id: 'catalog', content: [
       {type:'input_text',text:[catalog, identity, memory].join('\n\n')}, {type:'input_text',text:'private runtime instructions'},
     ] }) + user('what skills can I use?') + final('ppt-generator'));

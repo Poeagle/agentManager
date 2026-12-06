@@ -90,7 +90,7 @@ describe('shared resource stream cache', () => {
     } finally { list.mockRestore(); }
   });
 
-  it('refreshes only the changed tab’s controls, and refreshes stale controls after reconnect', () => {
+  it('refreshes only the changed agent’s controls, and refreshes stale controls after reconnect', () => {
     const first = ['conversation-controls', 'child-a'];
     const second = ['conversation-controls', 'child-b'];
     client.setQueryData(first, { model: 'original' });
@@ -103,7 +103,7 @@ describe('shared resource stream cache', () => {
     expect(client.getQueryState(second)?.isInvalidated).toBe(true);
   });
 
-  it('loads saved knowledge when a change arrives before the tab’s first list response', async () => {
+  it('loads saved knowledge when a change arrives before the agent’s first list response', async () => {
     const key = ['tab-knowledge-changes', 'tab-a', 'native-a'];
     const sibling = ['tab-knowledge-changes', 'tab-b', 'native-b'];
     let finishInitialList!: (value: { changes: unknown[] }) => void;

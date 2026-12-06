@@ -3,14 +3,14 @@ import {
   reconcileHydratedTerminalInstances, nextDefaultTabName, uniqueTabName, automaticSessionTabName,
 } from '../src/lib/project-session-state';
 
-it('avoids existing displayed names when creating or renaming tabs', () => {
+it('avoids existing displayed names when creating or renaming agents', () => {
   const tabs = [{id:'a',label:'Session 2'}, {id:'b',label:'Session 3',customLabel:'session 1'}, {id:'c',label:'other',customLabel:'Session 2 (2)'}];
   expect(nextDefaultTabName('Session', tabs)).toBe('Session 3');
   expect(uniqueTabName('Session 2', tabs, 'b')).toBe('Session 2 (3)');
   expect(uniqueTabName('Session 2', tabs, 'a')).toBe('Session 2');
 });
 
-it('names automatic session tabs from the first task instead of a generic ordinal', () => {
+it('names automatic agents from the first task instead of a generic ordinal', () => {
   const tabs = [{id:'a',label:'Session 1'},{id:'b',label:'介绍一下这个项目'}];
   expect(automaticSessionTabName('介绍一下这个项目',tabs,'c')).toBe('介绍一下这个项目 (2)');
   expect(automaticSessionTabName('  检查\n\n构建  ',tabs,'c')).toBe('检查 构建');
@@ -39,7 +39,7 @@ describe('project terminal state hydration', () => {
     ).toEqual(server);
   });
 
-  it('retains a live or just-created local tab that has not been persisted yet', () => {
+  it('retains a live or just-created local agent that has not been persisted yet', () => {
     const server = [{ id: 'saved', label: 'Session 1' }];
     const liveLocal = { id: 'live-local', label: 'Session 2' };
 

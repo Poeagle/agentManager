@@ -156,7 +156,7 @@ export async function closeAccountTransports():Promise<void>{await Promise.all([
  * Report exact blocked ancestors and targets, without changing permissions. */
 async function checkAccountPaths(c:AccountConnection,paths:string[],kind:'project'|'artifacts'|'attachments'):Promise<void> {
  const directory=kind!=='attachments';
- const label={project:'项目目录',artifacts:'标签页产物目录',attachments:'历史附件'}[kind];
+ const label={project:'项目目录',artifacts:'agent 产物目录',attachments:'历史附件'}[kind];
  const output=await accountCommand(c,`import os,sys,stat,json,tempfile,subprocess
 paths=${JSON.stringify(paths)}
 directory=${directory?'True':'False'}
@@ -244,7 +244,7 @@ print(json.dumps({'issues':issues,'repairs':list(repairs.values())}))`);
  if(report.issues.some(i=>i.reason==='write'))commands.push(`df -h -- ${shellSingleQuote(paths[0])}`,`df -i -- ${shellSingleQuote(paths[0])}`,`findmnt -T ${shellSingleQuote(paths[0])}`);
  const maskConflict=report.repairs.some(i=>i.mode==='inspect_mask');
  const needsInspection=maskConflict||report.issues.some(i=>i.reason!=='permission'&&i.reason!=='ancestor')||report.repairs.some(i=>i.mode==='inspect');
- const message=[`目标系统用户无法${directory?'读写':'访问'}${label}。`,
+ const message=[`目标系统用户无法${directory?'读写':'访问'} ${label}。`,
   `目标系统用户：${c.username}`,...report.issues.map(i=>`${reasons[i.reason]||i.reason}：${i.path}`),
   '在平台所在服务器的终端执行以下命令；sudo 需要管理员权限，ACL 命令需要安装 acl 工具。',
   ...commands,needsInspection?'请根据诊断结果恢复原目录或文件，或修复挂载、空间及权限。':'权限命令仅针对以上路径，不递归修改其他文件。',

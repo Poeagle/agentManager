@@ -57,7 +57,7 @@ beforeEach(async () => {
   const insertTab = getDb().prepare(`INSERT INTO sessions(id,project_id,task,status,mode,cli_type,agent_id,native_session_id,created_by_user_id)
     VALUES(?,'project',?,'running','session','codex','codex',?,?)`);
   insertTab.run('tab', 'Shared task', 'bound-thread', owner.id);
-  insertTab.run('private-tab', 'Different tab', 'other-thread', owner.id);
+  insertTab.run('private-tab', 'Different agent', 'other-thread', owner.id);
   app = Fastify();
   app.addHook('onRequest', authHook);
   await app.register(authRoutes, { prefix: '/api' });
@@ -93,7 +93,7 @@ it.each(['codex', 'claude'])('restores and serves only shared %s conversation at
       { id: cursor, role: 'user', text: '查看[Image #1]附件\n\n附件：\n- notes.txt: ' + file,
         client_id: 'sent', image_paths: [image], timestamp: null },
       { id: 'b'.repeat(32), role: 'user', text: '原生图片[Image #1]', image_paths: [image], timestamp: null },
-      { id: 'c'.repeat(32), role: 'user', text: '另一个标签页', timestamp: null,
+      { id: 'c'.repeat(32), role: 'user', text: '另一个 agent', timestamp: null,
         attachments: [{ kind: 'file', name: 'private.txt', path: otherFile }] },
     ], statistics: [], has_more: false, reset: false, available: true, generation: null, metadata: null, cache_drops: [],
   });
@@ -188,7 +188,7 @@ it('authorizes only the creator or administrator, rejects invalid expiration and
   expect(results.filter(response => response.statusCode === 409)).toHaveLength(1);
 });
 
-it('shares an Agent conversation attached to a terminal tab', async () => {
+it('shares an Agent conversation attached to a terminal agent', async () => {
   getDb().prepare("UPDATE sessions SET mode='terminal' WHERE id='tab'").run();
   expect((await create()).statusCode).toBe(201);
   getDb().prepare("UPDATE sessions SET native_session_id=NULL WHERE id='tab'").run();

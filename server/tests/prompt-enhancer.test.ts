@@ -104,7 +104,7 @@ describe('prompt enhancer settings and ownership', () => {
     expect(messages.at(-1)).toEqual({ role: 'user', content: '保持侧栏顺序' });
   });
 
-  it('enhances only the current user’s own terminal tab', async () => {
+  it('enhances only the current user’s own terminal agent', async () => {
     const saved = await app.inject({
       method: 'PUT', url: '/api/prompt-enhancer/config', headers: { 'x-test-role': 'admin' },
       payload: { enabled: true, endpoint: 'https://llm.example/v1', model: 'prompt-model', api_key: 'server-only-key' },

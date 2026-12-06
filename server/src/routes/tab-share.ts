@@ -31,7 +31,7 @@ export const tabShareRoutes: FastifyPluginAsync = async app => {
   app.setErrorHandler<FastifyError>((error, req, reply) => {
     if (error.statusCode && error.statusCode >= 400 && error.statusCode < 500)
       return reply.code(error.statusCode).send({ error: '共享链接请求的格式无效' });
-    req.log.warn({ code: error.code }, 'Tab share request failed');
+    req.log.warn({ code: error.code }, 'Agent share request failed');
     return reply.code(503).send(req.method === 'POST'
       ? { error: '暂时无法确认是否送达，请先查看对话记录', submission: 'unknown' }
       : { error: '共享对话暂不可用，请稍后重试' });

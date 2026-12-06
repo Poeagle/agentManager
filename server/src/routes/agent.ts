@@ -127,14 +127,14 @@ export function validateExecuteRequest(value: unknown): { ok: true; request: Val
 export function getAgentApiContract() {
   const personalItemSelector = {
     scope:{type:'personal | private-platform | private-project',required:true},kind:{type:'memory | skill',required:true},
-    item_id:{type:'string',required:true},project_id:{type:'string',required:false,description:'For private-project. In a tab this defaults to the source project.'},
+    item_id:{type:'string',required:true},project_id:{type:'string',required:false,description:'For private-project. In an agent this defaults to the source project.'},
   };
   return {
     name: 'AgentManager Agent API',
-    version:'3.121.0',
-    updatedAt:'2026-12-05',
+    version:'3.122.0',
+    updatedAt:'2026-12-06',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
-    description: 'Authenticated automation API for permitted AgentManager projects, project tasks, sessions, scheduled tasks, and configured prompt enhancement. This response is the single source of truth used by the dashboard guide and its copyable prompt.',
+    description: 'Authenticated automation API for permitted AgentManager projects, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
     authentication: {
       type: 'HttpOnly session cookie or scoped API Key',
       cookieName: sessionCookieName(),
@@ -142,16 +142,16 @@ export function getAgentApiContract() {
       capabilitiesEndpoint: '/api/agent/capabilities',
       login: 'Use a platform API Key for supported HTTP routes, or POST /api/auth/login with { username, password } and store the returned cookie privately.',
       usage: 'For supported HTTP routes send Authorization: Bearer <API Key> or the session cookie. WebSocket handshakes require a browser session cookie; API Keys do not support WebSocket access.',
-      tabCollaboration: 'Agent Docs routes require the tab credential delivered privately to a platform-launched Agent. The skill client applies it automatically. The platform resolves the tab creator and project on each request.',
+      tabCollaboration: 'Agent Docs routes require the agent credential delivered privately to a platform-launched Agent. The skill client applies it automatically. The platform resolves the agent creator and project on each request.',
       errors: { 401: 'Missing, expired, or invalid login session.' },
       security: 'Keep API Keys, passwords and cookies in a private credential store. API Key grants and the account’s current permissions are both checked for each request.',
     },
     authorization: {
-      platform: 'Platform functions use RBAC role grants. Agent API reads require agent_api read; mutations require agent_api write. Project, tab and Agent environment permissions are checked separately.',
-      projects: 'GET /api/projects returns visible projects plus tool_access. Project instance levels are read, write and delete. The project level caps any direct tab grant; session and terminal creation remain separate flags.',
-      sessions: 'A tab creator with project write access may also delete their own tab; project read access makes it read-only. A direct tab grant gives read, write or delete within the project ceiling. Unshared peer tabs remain private. Tab grants do not confer account control or project-wide access. Administrators can monitor and interact with permitted sessions, but DELETE /api/sessions/:id may kill only their own session.',
+      platform: 'Platform functions use RBAC role grants. Agent API reads require agent_api read; mutations require agent_api write. Project, agent and Agent environment permissions are checked separately.',
+      projects: 'GET /api/projects returns visible projects plus tool_access. Project instance levels are read, write and delete. The project level caps any direct agent grant; session and terminal creation remain separate flags.',
+      sessions: 'An agent creator with project write access may also delete their own agent; project read access makes it read-only. A direct agent grant gives read, write or delete within the project ceiling. Unshared peer agents remain private. Agent grants do not confer account control or project-wide access. Administrators can monitor and interact with permitted sessions, but DELETE /api/sessions/:id may kill only their own session.',
       scheduledTasks: 'Scheduled tasks, their run history, and existing-session targets are always restricted to the logged-in user.',
-      promptEnhancer: 'Prompt enhancement can target only a tab created by the logged-in user. Its LLM configuration and API key require platform settings write permission and are never exposed by this API.',
+      promptEnhancer: 'Prompt enhancement can target only an agent created by the logged-in user. Its LLM configuration and API key require platform settings write permission and are never exposed by this API.',
       createSession: 'The project must already be registered. Supply project_id and its matching project_path; project_path alone is resolved only when it exactly matches a registered project. Codex Engine access is checked against the current user, including per-user overrides.',
     },
     critical: [
@@ -162,9 +162,9 @@ export function getAgentApiContract() {
       'The display and execute response "output" fields contain clean rendered text — trust them.',
       'Use the state embedded in GET /api/sessions/:id/display (or GET /state) to check prompt type and choices before responding.',
       'The state "choices" array gives you exact option text for choice prompts — use it.',
-      'DELETE /api/sessions/:id can kill a tab shared with write access; administrators may kill only their own sessions through this endpoint.',
-      'Scheduled tasks can target only the logged-in user\'s open tabs or create a permitted new tab.',
-      'Prompt enhancement operates only on a supplied draft and never reads native terminal input or another user\'s tab.',
+      'DELETE /api/sessions/:id can kill an agent shared with write access; administrators may kill only their own sessions through this endpoint.',
+      'Scheduled tasks can target only the logged-in user\'s open agents or create a permitted new agent.',
+      'Prompt enhancement operates only on a supplied draft and never reads native terminal input or another user\'s agent.',
     ],
     quickstart: [
       '1. Authenticate HTTP requests with a scoped API Key or POST /api/auth/login and persist the returned cookie securely',
@@ -269,7 +269,7 @@ export function getAgentApiContract() {
         request: {
           status: { type: 'string', required: false, description: 'Filter by persisted session lifecycle status.' },
           project_id: { type: 'string', required: false, description: 'Filter by project.' },
-          session_id: { type: 'string', required: false, description: 'Read at most one accessible session, including a directly shared tab. Intersects with status and project_id, and ignores the default recent-history limit.' },
+          session_id: { type: 'string', required: false, description: 'Read at most one accessible session, including a directly shared agent. Intersects with status and project_id, and ignores the default recent-history limit.' },
           view: { type: 'summary | full', required: false, default: 'full', description: 'Summary returns identity, stored status, and task metadata without reading native runtime or conversation previews.' },
         },
         response: { sessions: 'Session[]', view: 'Present as summary when requested.' },
@@ -279,16 +279,16 @@ export function getAgentApiContract() {
         category: 'Sessions',
         method: 'GET',
         path: '/api/sessions/:id',
-        description: 'Read one owned or directly shared session. my_access_level reports the effective tab level; can_manage_access is true for the owner or administrator. agent.sessionHost describes the effective host. Optional record_deletion, tab_closed, agent_account_label and stop_reason follow session list rules.',
+        description: 'Read one owned or directly shared session. my_access_level reports the effective agent level; can_manage_access is true for the owner or administrator. agent.sessionHost describes the effective host. Optional record_deletion, tab_closed, agent_account_label and stop_reason follow session list rules.',
         response: { session: 'Session' },
         errors: { 404: 'Session not found or not visible' },
       },
-      {category:'Sessions',method:'GET',path:'/api/sessions/:id/share-links',keywords:['查看有效共享链接','管理标签页分享链接','list tab share links'],description:'List active links, creation and expiration times, and available share actions. Requires the tab creator or administrator and current tab read access. Link secrets are returned only at creation.',response:{links:'Array of {id, permission, created_at, expires_at}',can_create:'Current user may create links',can_revoke:'Current user may revoke links',can_ask:'Tab supports question links'}},
-      {category:'Sessions',method:'POST',path:'/api/sessions/:id/share-links',keywords:['生成标签页共享链接','创建只读链接','创建可提问链接','create tab share link'],description:'Create a time-limited bearer link scoped to the current conversation tab. Requires the creator or administrator with tab write access. Tabs that have loaded personal knowledge cannot be shared. Only the creation response includes the link. Save the response as a private file.',request:{permission:{type:'read | ask',required:true,description:'Read the conversation and its attachments, with optional text questions'},expires_at:{type:'number',required:true,description:'Future UTC Unix timestamp in milliseconds, within 30 days'}},response:{link:'{id, permission, created_at, expires_at, share_path}'}},
-      {category:'Sessions',method:'DELETE',path:'/api/sessions/:id/share-links/:linkId',keywords:['撤销共享链接','回收标签页链接','revoke tab share link'],description:'Revoke a link by ID. Requires the creator or administrator with tab write access. Repeated revocation is safe.',response:{ok:'true'}},
-      {category:'Sessions',method:'GET',path:'/api/sessions/:id/access',keywords:['查看标签页授权','标签页共享成员','只读 可编辑 可删除'],description:'List direct tab grants, effective levels, grantors and eligible project members. Only the tab creator or administrator may manage sharing.'},
-      {category:'Sessions',method:'PUT',path:'/api/sessions/:id/access/:userId',keywords:['标签页授权','分享标签页给他人','给用户授权标签页','只读 可编辑 可删除','标签页权限级别'],description:'Share one tab with an eligible project member at read, write or delete level. Requires the creator or administrator with tab write access. Project permission caps the effective level. Tabs that have loaded personal knowledge cannot be shared.',request:{level:{type:'read | write | delete',required:true}}},
-      {category:'Sessions',method:'DELETE',path:'/api/sessions/:id/access/:userId',keywords:['撤销标签页授权','取消分享标签页','收回用户标签页权限'],description:'Revoke one direct tab grant. Requires the creator or administrator with tab write access. Active tab sockets close when access is lost.'},
+      {category:'Sessions',method:'GET',path:'/api/sessions/:id/share-links',keywords:['查看有效共享链接','管理 agent 分享链接','list agent share links'],description:'List active links, creation and expiration times, and available share actions. Requires the agent creator or administrator and current agent read access. Link secrets are returned only at creation.',response:{links:'Array of {id, permission, created_at, expires_at}',can_create:'Current user may create links',can_revoke:'Current user may revoke links',can_ask:'Agent supports question links'}},
+      {category:'Sessions',method:'POST',path:'/api/sessions/:id/share-links',keywords:['生成 agent 共享链接','创建只读链接','创建可提问链接','create agent share link'],description:'Create a time-limited bearer link scoped to the current conversation agent. Requires the creator or administrator with agent write access. Agents that have loaded personal knowledge cannot be shared. Only the creation response includes the link. Save the response as a private file.',request:{permission:{type:'read | ask',required:true,description:'Read the conversation and its attachments, with optional text questions'},expires_at:{type:'number',required:true,description:'Future UTC Unix timestamp in milliseconds, within 30 days'}},response:{link:'{id, permission, created_at, expires_at, share_path}'}},
+      {category:'Sessions',method:'DELETE',path:'/api/sessions/:id/share-links/:linkId',keywords:['撤销共享链接','回收 agent 链接','revoke agent share link'],description:'Revoke a link by ID. Requires the creator or administrator with agent write access. Repeated revocation is safe.',response:{ok:'true'}},
+      {category:'Sessions',method:'GET',path:'/api/sessions/:id/access',keywords:['查看 agent 授权','agent 共享成员','只读 可编辑 可删除'],description:'List direct agent grants, effective levels, grantors and eligible project members. Only the agent creator or administrator may manage sharing.'},
+      {category:'Sessions',method:'PUT',path:'/api/sessions/:id/access/:userId',keywords:['agent 授权','分享 agent 给他人','给用户授权 agent','只读 可编辑 可删除','agent 权限级别'],description:'Share one agent with an eligible project member at read, write or delete level. Requires the creator or administrator with agent write access. Project permission caps the effective level. Agents that have loaded personal knowledge cannot be shared.',request:{level:{type:'read | write | delete',required:true}}},
+      {category:'Sessions',method:'DELETE',path:'/api/sessions/:id/access/:userId',keywords:['撤销 agent 授权','取消分享 agent','收回用户 agent 权限'],description:'Revoke one direct agent grant. Requires the creator or administrator with agent write access. Active agent sockets close when access is lost.'},
       {
         category: 'Sessions', method: 'GET', path: '/api/sessions/:id/controls',
         description: 'Read the accessible session model, runtime controls and available models. Optional ?refresh=true refreshes native data. Model metadata can include release_date, context_window, official_context_window, input_modalities, reference_credits, official api_pricing and separately available provider_pricing. A manually configured provider_multiplier applies to the official tariff fallback.',
@@ -306,7 +306,7 @@ export function getAgentApiContract() {
       },
       {
         category: 'Sessions', method: 'GET', path: '/api/sessions/:id/tab-usage',
-        description: 'Read recorded usage for this tab and its descendant tabs across native conversations. Transferred historical receipts are counted once. Estimates preserve their original units and pricing basis.',
+        description: 'Read recorded usage for this agent and its descendant agents across native conversations. Transferred historical receipts are counted once. Estimates preserve their original units and pricing basis.',
         response: {usage:'{total_tokens: number | null, costs: AgentCostEstimate[], complete: boolean} | null'},
         errors: {404:'Session not found or not accessible'},
       },
@@ -329,10 +329,10 @@ export function getAgentApiContract() {
       },
       {
         category: 'Sessions', method: 'GET', path: '/api/sessions/:id/conversation/usage-intervals',
-        keywords: ['逐区间用量', '标签页完整生命周期', '查看新开或简要压缩前的用量', 'tab lifetime interval usage'],
-        description: 'Read recorded usage in newest-first order within each conversation. Set scope=tab for the current and retained conversations of this same tab, including after reload, starting fresh or brief compaction. Scope tab is limited to the accessible tab and uses its own persisted usage projections. The default scope is the current native conversation. A root row with kind=final is the round total between Final boundaries. Expanding that row returns the reply itself as kind=item with phase=final, alongside its Progress groups. Pass an expandable row id as parent and next_before as before for the next page at that level. Each row carries its own usage and coverage. Progress time uses its latest recorded request, falling back to a known segment boundary.',
+        keywords: ['逐区间用量', 'agent 完整生命周期', '查看新开或简要压缩前的用量', 'agent lifetime interval usage'],
+        description: 'Read recorded usage in newest-first order within each conversation. Set scope=tab for the current and retained conversations of this same agent, including after reload, starting fresh or brief compaction. The agent scope is limited to the accessible agent and uses its own persisted usage projections. The default scope is the current native conversation. A root row with kind=final is the round total between Final boundaries. Expanding that row returns the reply itself as kind=item with phase=final, alongside its Progress groups. Pass an expandable row id as parent and next_before as before for the next page at that level. Each row carries its own usage and coverage. Progress time uses its latest recorded request, falling back to a known segment boundary.',
         request: {
-          scope:{type:'string',required:false,description:'Use tab to include previous native bindings of this tab. Omit for the current conversation.'},
+          scope:{type:'string',required:false,description:'Use scope=tab to include previous native bindings of this agent. Omit for the current conversation.'},
           parent:{type:'string',required:false,description:'Expandable row id from the same scope.'},
           before:{type:'string',required:false,description:'Opaque next_before from the same scope and level.'},
         },
@@ -341,8 +341,8 @@ export function getAgentApiContract() {
       },
       {
         category: 'Sessions', method: 'GET', path: '/api/sessions/:id/conversation/usage-report',
-        keywords: ['标签页累计按模型用量', '多维度用量统计', '逐区间排序筛选', 'tab lifetime usage report'],
-        description: 'Analyze stored usage across the current and retained conversations of one accessible tab. Group native request receipts by local period, model or speed. The models view returns flat lifetime model and speed totals. Interval view sorts and filters Final or open rows across bindings and retains the Final, Progress and Item hierarchy. Copied request receipts marked inherited are excluded from request aggregates.',
+        keywords: ['agent 累计按模型用量', '多维度用量统计', '逐区间排序筛选', 'agent lifetime usage report'],
+        description: 'Analyze stored usage across the current and retained conversations of one accessible agent. Group native request receipts by local period, model or speed. The models view returns flat lifetime model and speed totals. Interval view sorts and filters Final or open rows across bindings and retains the Final, Progress and Item hierarchy. Copied request receipts marked inherited are excluded from request aggregates.',
         request: { query: {type:'JSON-encoded query parameter',required:true,description:
           'view: interval, hour, day, week, month, total, model, speed, or models. Optional timezone (IANA, default UTC), inclusive from/to (YYYY-MM-DD), sort {key,direction:asc|desc}, filters {column:{text?,min?,max?,missing?}}, and offset from next_offset. Columns: label, detail, input, cached, uncached, hit, reasoning, output, total, round, call, cost. Numeric filters apply to root rows. Group label text matches request dimensions before aggregation. Sort applies at each level. Expand using a row’s group array for aggregate views or parent=id for interval view.'} },
         response: {report:'{ rows: UsageReportRow[], next_offset: number | null } | null. Each row has usage coverage and an optional cost breakdown for uncached input, cached input, output, and reasoning. Credits including their breakdown are converted to USD equivalent in grouped views. Mixed currencies are listed separately with their own breakdowns.'},
@@ -356,8 +356,8 @@ export function getAgentApiContract() {
         request: {
           project_id: { type: 'string', required: false, recommended: true, description: 'ID returned by GET /api/projects.' },
           project_path: { type: 'string', required: true, description: 'Must match the registered project path.' },
-          tab_name: {type:'string',required:false,description:'Initial visible name for a Session tab.'},
-          allow_private_knowledge: {type:'boolean',required:false,default:true,description:'Set false for a shareable Session tab that skips personal memory and Skills.'},
+          tab_name: {type:'string',required:false,description:'Initial visible name for an agent.'},
+          allow_private_knowledge: {type:'boolean',required:false,default:true,description:'Set false for a shareable agent that skips personal memory and Skills.'},
           launch_preference: {type:'object',required:false,description:'Optional model_id, reasoning_effort and service_tier. Validated by the selected Agent and environment before launch.'},
           task: { type: 'string', required: false, description: 'Optional initial message for Session mode. Omit or leave blank to open an idle session without sending input; ignored for terminal mode.' },
           mode: { type: 'session | terminal', required: false, default: 'session' },
@@ -365,31 +365,31 @@ export function getAgentApiContract() {
           environment_id: { type:'string', required:false, description:'Authorized Codex Engine ID for a new Codex session. If omitted, the default native environment must be authorized.' },
         },
         response: { ok: 'true', session: 'Created session with its effective agent.sessionHost, native identity when ready, and optional agent_account_label. A managed host can declare terminal.onDemand for an optional browser client. Use session.id for control endpoints.' },
-        errors: { 400: 'Missing required fields', 401: 'Not authenticated', 403: 'Project or requested tool combination is not permitted', 429: 'Active tab/session limit reached' },
+        errors: { 400: 'Missing required fields', 401: 'Not authenticated', 403: 'Project or requested tool combination is not permitted', 429: 'Active agent limit reached' },
       },
       {
         category: 'Sessions',
         method: 'DELETE',
         path: '/api/sessions/:id',
-        description: 'Kill a running session with effective tab write access. Administrators cannot kill another user\'s session through this endpoint. Pass close_tab=true in the query to close the tab and keep its history. Closing requires pausing every enabled scheduled task targeting the tab.',
-        keywords: ['停止并保留会话历史', '定时任务阻止保留历史的关闭', 'stop tab and retain history'],
+        description: 'Kill a running session with effective agent write access. Administrators cannot kill another user\'s session through this endpoint. Pass close_tab=true in the query to close the agent and keep its history. Closing requires pausing every enabled scheduled task targeting the agent.',
+        keywords: ['停止并保留会话历史', '定时任务阻止保留历史的关闭', 'stop agent and retain history'],
         response: { ok: 'true' },
         errors: { 400: 'Invalid close_tab value', 404: 'Session is not writable by the logged-in user or is not running',
-          409: 'scheduled_tasks_enabled: Pause all enabled tasks targeting the tab before closing it.' },
+          409: 'scheduled_tasks_enabled: Pause all enabled tasks targeting the agent before closing it.' },
       },
       {
         category: 'Sessions',
         method: 'DELETE',
         path: '/api/sessions/:id/record',
-        keywords: ['一键关闭并永久删除会话标签页', '永久关闭会话标签', 'delete project session tab'],
-        description: 'With close_tab=true, a browser user with effective tab delete permission permanently closes a project session tab. Acceptance immediately revokes its schedules and share links; background cleanup stops the session and preserves usage before deleting tab-owned data. Use stop and background for the existing history cleanup modes, which require pausing enabled schedules.',
+        keywords: ['一键关闭并永久删除 agent', '永久关闭 agent', 'delete project agent'],
+        description: 'With close_tab=true, a browser user with effective agent delete permission permanently closes a project agent. Acceptance immediately revokes its schedules and share links; background cleanup stops the session and preserves usage before deleting tab-owned data. Use stop and background for the existing history cleanup modes, which require pausing enabled schedules.',
         request: {
           close_tab: { type: 'boolean', required: false, description: 'Use true by itself to queue closure before stopping the session. Requires a browser login.' },
           stop: { type: 'boolean', required: false, description: 'Stop the session first during history cleanup.' },
           background: { type: 'boolean', required: false, description: 'Schedule history cleanup after the session stops. Requires stop=true.' },
         },
         response: { ok: 'true', accepted: 'true for HTTP 202; cleanup continues in the background' },
-        errors: { 400:'Invalid query combination',403:'Browser login or tab permission required',404:'Session missing or inaccessible',409:'History cleanup blocked',503:'Queue full or session stop unavailable' },
+        errors: { 400:'Invalid query combination',403:'Browser login or agent permission required',404:'Session missing or inaccessible',409:'History cleanup blocked',503:'Queue full or session stop unavailable' },
       },
       {
         category: 'Sessions',
@@ -402,8 +402,8 @@ export function getAgentApiContract() {
         category: 'Session control',
         method: 'GET',
         path: '/api/sessions/:id/agent-messages',
-        description: 'Read recent public user/assistant messages, including progress commentary and final replies, from this exact tab native conversation. Excludes tool calls, tool results and reasoning; terminal tabs with a bound agent are supported.',
-        response: { messages: 'Array<{role,phase,text,timestamp}>; empty when native history is unavailable.', available: 'boolean', tab_name: 'Dashboard tab name', project_name: 'Project name' },
+        description: 'Read recent public user/assistant messages, including progress commentary and final replies, from this exact agent native conversation. Excludes tool calls, tool results and reasoning; terminal agents with a bound agent are supported.',
+        response: { messages: 'Array<{role,phase,text,timestamp}>; empty when native history is unavailable.', available: 'boolean', tab_name: 'Dashboard agent name', project_name: 'Project name' },
       },
       {
         category: 'Session control',
@@ -473,7 +473,7 @@ export function getAgentApiContract() {
         category: 'Session control',
         method: 'POST',
         path: '/api/sessions/:id/input',
-        description: 'Submit a follow-up immediately, including while busy or another execute request is waiting. Terminal sessions support bracketed paste plus Enter. Managed sessions use the native conversation source. Does not cancel the current operation, reset output, or wait for an agent reply. Tab write access and project write access are required. Direct input to child Agent tabs is rejected with 403; use an authorized Agent Docs handoff. Advisory context reminders are skipped while the Agent is running. Explicit automatic send rules still apply. Conversation input first uses the current account, including at zero displayed quota. If Codex explicitly rejects submission because its subscription quota is exhausted, the platform tries authorized alternate subscriptions without checking quota snapshots, using the same input identity and brief history. Another explicit subscription quota rejection advances to the next account. Other definite failures retry on the same account up to five times with exponential backoff. Uncertain delivery uses the same backoff to look for a receipt without submitting again. Successful switches return guard_action=brief and the resulting native_id.',
+        description: 'Submit a follow-up immediately, including while busy or another execute request is waiting. Terminal sessions support bracketed paste plus Enter. Managed sessions use the native conversation source. Does not cancel the current operation, reset output, or wait for an agent reply. Agent write access and project write access are required. Direct input to child agents is rejected with 403; use an authorized Agent Docs handoff. Advisory context reminders are skipped while the Agent is running. Explicit automatic send rules still apply. Conversation input first uses the current account, including at zero displayed quota. If Codex explicitly rejects submission because its subscription quota is exhausted, the platform tries authorized alternate subscriptions without checking quota snapshots, using the same input identity and brief history. Another explicit subscription quota rejection advances to the next account. Other definite failures retry on the same account up to five times with exponential backoff. Uncertain delivery uses the same backoff to look for a receipt without submitting again. Successful switches return guard_action=brief and the resulting native_id.',
         request: {
           input: {type:'string',required:true,description:'Text, at most 64 KiB; may be empty when attachments are present.'},
           after_current_turn: {type:'boolean',required:false,description:'Use true with conversation source to dispatch through the native queue without falling back to terminal text. A busy target without queue capacity rejects the input.'},
@@ -499,7 +499,7 @@ export function getAgentApiContract() {
         category: 'Session control',
         method: 'POST',
         path: '/api/sessions/:id/execute',
-        description: 'Send input and get clean rendered output. Output is processed through a virtual terminal that handles all TUI cursor movements, screen redraws, and ANSI codes — you get readable text, not raw terminal data. Only one execute per session at a time (409 if busy). Child Agent tabs accept input through Agent Docs handoffs.',
+        description: 'Send input and get clean rendered output. Output is processed through a virtual terminal that handles all TUI cursor movements, screen redraws, and ANSI codes — you get readable text, not raw terminal data. Only one execute per session at a time (409 if busy). Child agents accept input through Agent Docs handoffs.',
         request: {
           input: { type: 'string', required: true, description: 'Text to send (carriage return appended automatically). An empty string intentionally sends Enter.' },
           waitFor: { type: 'string', required: false, description: 'Literal text — resolve early when matched in output' },
@@ -537,17 +537,17 @@ export function getAgentApiContract() {
         errors:{403:'Environment or Agent API read permission denied',404:'Session or environment not found'}},
       {category:'Session control',method:'GET',path:'/api/sessions/:id/environments',description:'List available environments for the owned Codex or Claude session. Controllable Codex system accounts include system_username for matching an account given by its OS name.',
         response:{current:'Current environment ID',environments:'Available environment IDs, labels, control eligibility and system_username when authorized'}},
-      {category:'Session control',method:'POST',path:'/api/sessions/:id/environment',description:'Switch a session to an authorized environment through the dashboard session API. Read the target model snapshot first. If the user selected a switch during execution, request stop with wait_for_idle before transferring. For Codex, copy and verify native history before replacing the active binding. Agent tabs should use POST /api/agent-docs/tabs/:id/environments.',
+      {category:'Session control',method:'POST',path:'/api/sessions/:id/environment',description:'Switch a session to an authorized environment through the dashboard session API. Read the target model snapshot first. If the user selected a switch during execution, request stop with wait_for_idle before transferring. For Codex, copy and verify native history before replacing the active binding. agents should use POST /api/agent-docs/tabs/:id/environments.',
         request:{environment_id:{type:'string',required:true},model:{type:'string',required:false,description:'Supply with effort for an explicit selection. Required for Claude and for Codex without expected_native_id.'},effort:{type:'string',required:false,description:'Supply with model. For Codex with expected_native_id, omit both to preserve the source settings.'},provider:{type:'string',required:false},expected_native_id:{type:'string',required:false,description:'Compare the current native binding for Codex or Claude and require an idle source. Codex requires this field when preserving model and effort.'}}},
-      {category:'Session control',method:'POST',path:'/api/sessions/:id/new-conversation',description:'Create an empty native conversation in the same tab with guidance to look up earlier dialogue through the platform MCP history tool. Return once the new session is ready. Background cleanup writes the previous public dialogue to the tab archive before deleting old native and platform records. A failed archive leaves the previous history available in its project. During background work the history search can return archive_state=pending. The session owner must have agent write permission and be an administrator. Optional environment_id selects an authorized target environment and requires expected_native_id to match an idle source conversation. Unsupported targets are rejected.',
+      {category:'Session control',method:'POST',path:'/api/sessions/:id/new-conversation',description:'Create an empty native conversation in the same agent with guidance to look up earlier dialogue through the platform MCP history tool. Return once the new session is ready. Background cleanup writes the previous public dialogue to the agent archive before deleting old native and platform records. A failed archive leaves the previous history available in its project. During background work the history search can return archive_state=pending. The session owner must have agent write permission and be an administrator. Optional environment_id selects an authorized target environment and requires expected_native_id to match an idle source conversation. Unsupported targets are rejected.',
         request:{preference:{type:'object',required:false,description:'Optional model, effort, provider and service_tier preference; the current model is used when omitted.'},expected_native_id:{type:'string',required:false,description:'Expected source native conversation identity; required when environment_id is supplied.'},environment_id:{type:'string',required:false,description:'Authorized target Agent environment; omitted uses the current environment.'}},
         response:{session:'Fresh platform session with a new native identity',previous_conversation_deletion:'pending | failed — pending means durably queued for background cleanup',history_id:'Previous platform record ID for tracking the deletion',warning:'Optional warning when the new conversation is ready but deletion could not be scheduled'}},
       {category:'Sessions',method:'GET',path:'/api/sessions/:id/native-children',
         keywords:['查看 Codex 原生子 Agent', '左侧子 Agent 状态', 'native subagent tree'],
-        description:'List the native subagent tree of a readable parent platform tab in its current agent environment. Returns children with id, nullable parent_id, name, role, model, status and updated_at. Pass child_id to read recent assistant replies from a verified descendant. Requires agent_api read and session/environment access. Returns 404 for an inaccessible tab, a changed binding, or a child outside the tree, 409 for an unsupported or unbound session, and 503 if native history cannot be read.',
-        request:{child_id:{type:'string',required:false,description:'Native descendant ID returned by a list for the same parent tab.'}},
+        description:'List the native subagent tree of a readable parent agent in its current agent environment. Returns children with id, nullable parent_id, name, role, model, status and updated_at. Pass child_id to read recent assistant replies from a verified descendant. Requires agent_api read and session/environment access. Returns 404 for an inaccessible agent, a changed binding, or a child outside the tree, 409 for an unsupported or unbound session, and 503 if native history cannot be read.',
+        request:{child_id:{type:'string',required:false,description:'Native descendant ID returned by a list for the same parent agent.'}},
         response:{children:'Native descendant rows, up to 100 for the current parent thread.',replies:'Up to 12 recent assistant excerpts when child_id is provided.'}},
-      {category:'Session control',method:'GET',path:'/api/sessions/:id/conversation',keywords:['读取会话历史','查看会话中生成的图片','标签页产物目录','tab artifact directory','generated images conversation history'],description:'Read paginated conversation history. On a request without after or before, include_context=true adds startup_context with public injected notices from the first history window when file history is available. Notices use their native IDs and sequence and do not affect message pagination. Codex notices include shared resources, agent-docs, platform Skill catalogs and shared memory titles in native injection order. Managed SDK sessions also return their current configured knowledge catalog in managed_knowledge_context. Compaction summary cards may identify an earlier internal assistant echo through compaction.replaces_message_id. User messages may carry verified project attachment references. artifact_directory, when present, is the absolute path for the current tab for deliverables. Store generated reports, PDFs and images there and return file links. A generated image appears as an assistant item with generated_image {path, name, source_path?}. Its PNG is available through the authorized project file preview. source_path is an optional original-name alias. Claude assistant messages may carry visible thinking fragments under the same native message identity as the answer. Claude API errors carry phase=error, including error.code=rate_limit for an upstream 429.'},
+      {category:'Session control',method:'GET',path:'/api/sessions/:id/conversation',keywords:['读取会话历史','查看会话中生成的图片','agent 产物目录','agent artifact directory','generated images conversation history'],description:'Read paginated conversation history. On a request without after or before, include_context=true adds startup_context with public injected notices from the first history window when file history is available. Notices use their native IDs and sequence and do not affect message pagination. Codex notices include shared resources, agent-docs, platform Skill catalogs and shared memory titles in native injection order. Managed SDK sessions also return their current configured knowledge catalog in managed_knowledge_context. Compaction summary cards may identify an earlier internal assistant echo through compaction.replaces_message_id. User messages may carry verified project attachment references. artifact_directory, when present, is the absolute path for the current agent for deliverables. Store generated reports, PDFs and images there and return file links. A generated image appears as an assistant item with generated_image {path, name, source_path?}. Its PNG is available through the authorized project file preview. source_path is an optional original-name alias. Claude assistant messages may carry visible thinking fragments under the same native message identity as the answer. Claude API errors carry phase=error, including error.code=rate_limit for an upstream 429.'},
       {
         category: 'Session control',
         method: 'WS',
@@ -651,7 +651,7 @@ export function getAgentApiContract() {
         method: 'POST',
         path: '/api/scheduled-tasks',
         keywords: ['创建定时任务', '添加计划任务', '设置定时运行'],
-        description: 'Create a periodic task for an existing project tab, an existing Channels session, or a permitted new project tab.',
+        description: 'Create a periodic task for an existing project agent, an existing Channels session, or a permitted new project agent.',
         request: {
           project_id: { type: 'string | null', required: false, description: 'Required for project targets. Omit or pass null for an existing Channels session.' },
           name: { type: 'string', required: true },
@@ -660,7 +660,7 @@ export function getAgentApiContract() {
           schedule_value: { type: 'string', required: true },
           timezone: { type: 'IANA timezone string', required: true },
           target_type: { type: 'existing | new', required: true },
-          target_session_id: { type: 'string | null', required: false, description: 'Required for an existing target. Use the user’s writable project tab or bound Channels session.' },
+          target_session_id: { type: 'string | null', required: false, description: 'Required for an existing target. Use the user’s writable project agent or bound Channels session.' },
           new_mode: { type: 'session | terminal', required: false },
           new_cli_type: { type:'registered Agent ID', required: false },
           new_environment_id: { type:'string | null', required:false, description:'Authorized Codex Engine for a newly created Codex session.' },
@@ -696,30 +696,30 @@ export function getAgentApiContract() {
         category: 'Scheduled tasks',
         method: 'POST',
         path: '/api/scheduled-tasks/:id/run',
-        description: 'Run an owned scheduled task and return its dispatch result. An idle project conversation with history receives brief context for up to five recent turns plus MCP history guidance in a fresh conversation in the same tab; its previous conversation stays in project history. Channels sessions retain their current native conversation. Concurrent submissions to the same tab are serialized. A busy Agent with an empty follow-up queue receives the prompt after its current turn. An occupied queue skips the run. Configured execution conditions still apply.',
+        description: 'Run an owned scheduled task and return its dispatch result. An idle project conversation with history receives brief context for up to five recent turns plus MCP history guidance in a fresh conversation in the same agent; its previous conversation stays in project history. Channels sessions retain their current native conversation. Concurrent submissions to the same agent are serialized. A busy Agent with an empty follow-up queue receives the prompt after its current turn. An occupied queue skips the run. Configured execution conditions still apply.',
         response: { run: '{runId, status, sessionId, error?}. HTTP 200 for sent (success) or queued, 409 for rejected, skipped or stopped, 503 for unknown acceptance. Check the target conversation for the Agent result.' },
-        errors: { '409': 'Example for an occupied queue: run.status is skipped and run.error is 目标标签页已有排队消息，跳过本次发送.' },
+        errors: { '409': 'Example for an occupied queue: run.status is skipped and run.error is 目标 agent 已有排队消息，跳过本次发送.' },
       },
       {
         category: 'Scheduled tasks', method: 'GET', path: '/api/scheduled-tasks/codex-models?project_id=:projectId&environment_id=:environmentId',
         description: 'Read the selected authorized Codex Engine model catalog for a permitted project.',
       },
-      {category:'Agent Docs',method:'GET',path:'/api/agent-docs/capabilities',description:'With a launch-issued tab credential, return the source tab, parent_tab_id, owner, project, callable operations and limits.'},
+      {category:'Agent Docs',method:'GET',path:'/api/agent-docs/capabilities',description:'With a launch-issued agent credential, return the source agent, parent_tab_id, owner, project, callable operations and limits.'},
       {category:'Agent Docs',method:'POST',path:'/api/agent-docs/mcp',keywords:['模型工具 MCP', '子 Agent 协作', 'MCP 创建更新删除 Skill', '查找共享记忆', '搜索项目记忆', 'MCP 会话归档'],
-        description:'Local Streamable HTTP MCP for managed tabs. Use tools/list for action-specific required fields and parameter descriptions. agents manages tabs, projects locates projects, scheduled_tasks manages schedules, memory and skill manage private and shared knowledge, history reads the current tab archive, and feedback records observed failures and reads them when the user requests a review. Existing tab permissions apply.',
+        description:'Local Streamable HTTP MCP for managed agents. Use tools/list for action-specific required fields and parameter descriptions. agents manages agents, projects locates projects, scheduled_tasks manages schedules, memory and skill manage private and shared knowledge, history reads the current agent archive, and feedback records observed failures and reads them when the user requests a review. Existing agent permissions apply.',
         request:{jsonrpc:{type:'2.0',required:true},method:{type:'string',required:true,description:'MCP method, including initialize, tools/list and tools/call'}},
-        response:{result:'MCP protocol result. Tool calls preserve the tab API result and receipts. Invalid arguments return isError, status_code=400 and fields in structuredContent. HTTP errors preserve the status code and available recovery information.'},
-        errors:{401:'Invalid tab credential or permission revoked',403:'Origin or peer outside the local runtime boundary',405:'Only POST is supported for this stateless endpoint',413:'MCP request exceeds 384 KiB'}},
-      {category:'Agent Docs',method:'GET',path:'/api/agent-docs/memory',keywords:['回查标签页对话记忆', '搜索历史对话', '简要压缩前的会话'],
-        description:'List recent archived user, Progress, and Final message previews for the authenticated source tab. Results are chronological within each page. Use the returned next_before token to read older matches.',
+        response:{result:'MCP protocol result. Tool calls preserve the agent API result and receipts. Invalid arguments return isError, status_code=400 and fields in structuredContent. HTTP errors preserve the status code and available recovery information.'},
+        errors:{401:'Invalid agent credential or permission revoked',403:'Origin or peer outside the local runtime boundary',405:'Only POST is supported for this stateless endpoint',413:'MCP request exceeds 384 KiB'}},
+      {category:'Agent Docs',method:'GET',path:'/api/agent-docs/memory',keywords:['回查 agent 对话记忆', '搜索历史对话', '简要压缩前的会话'],
+        description:'List recent archived user, Progress, and Final message previews for the authenticated source agent. Results are chronological within each page. Use the returned next_before token to read older matches.',
         request: { q:{type:'string',required:false,description:'Literal keyword, up to 160 characters. Omit or leave blank to browse.'},
           regex:{type:'string',required:false,description:'Unicode regular expression instead of q, up to 160 characters'},
           from:{type:'ISO date or datetime',required:false}, to:{type:'ISO date or datetime, exclusive',required:false},
           from_entry:{type:'integer',required:false}, to_entry:{type:'integer',required:false,description:'Inclusive 1-based message number'},
           before:{type:'string',required:false}, limit:{type:'integer',required:false,default:12,description:'At most 20 previews'} },
-        response:{messages:'Archived dialogue previews with id, role, phase, timestamp, text_offset, text, and next_offset',next_before:'Cursor for older messages, or null',archive_state:'Optional pending or failed status of a previous conversation being archived to this tab'} },
+        response:{messages:'Archived dialogue previews with id, role, phase, timestamp, text_offset, text, and next_offset',next_before:'Cursor for older messages, or null',archive_state:'Optional pending or failed status of a previous conversation being archived to this agent'} },
       {category:'Agent Docs',method:'GET',path:'/api/agent-docs/memory/:id',keywords:['读取旧对话正文', '查看归档消息'],
-        description:'Read one archived message from the authenticated source tab. Use offset to continue a long message in chunks.',
+        description:'Read one archived message from the authenticated source agent. Use offset to continue a long message in chunks.',
         request:{offset:{type:'integer',required:false,default:0}},
         response:{message:'Archived message identity, role, phase and timestamp',offset:'Start of the current chunk',text:'Markdown text for this chunk',next_offset:'Offset of the next chunk, or null'} },
       {category:'Agent Docs',method:'POST',path:'/api/agent-docs/feedback',keywords:['记录失败经验', '记录指引失效', '绕路复盘', 'Agent 失败报告'],
@@ -729,7 +729,7 @@ export function getAgentApiContract() {
         response:{record:'Saved record ID, project_id, user_id, tab_id, filename, created_at, title and revision'},
         errors:{400:'Invalid fields or record too large',401:'Invalid source credential',403:'Missing write permission',409:'Conflicting issue ID or stale revision'}},
       {category:'Agent Docs',method:'GET',path:'/api/agent-docs/feedback',keywords:['整理失败经验', '按项目复盘', '汇总 Agent 绕路', '列出失败记录'],
-        description:'Use feedback.list on an explicit user request to review failure records. Filter by project, user, tab or UTC date range and page through summaries.',
+        description:'Use feedback.list on an explicit user request to review failure records. Filter by project, user, agent or UTC date range and page through summaries.',
         request:{scope:{type:'mine | platform',required:false,default:'mine',description:'Platform scope requires settings write; both scopes check current project access and private context'},
           project_id:{type:'string',required:false},user_id:{type:'string',required:false},tab_id:{type:'string',required:false},
           from:{type:'UTC date, inclusive',required:false},to:{type:'UTC date, exclusive',required:false},before:{type:'integer',required:false},
@@ -756,16 +756,16 @@ export function getAgentApiContract() {
         request:{project_id:{type:'string',required:false},owner_id:{type:'string',required:false},history:{type:'1',required:false},revision:{type:'integer',required:false}},
         response:{item:'Current entry metadata, change number and agent_read_count',content:'Current Markdown or null for an archived entry',history:'Current metadata only, returned as a one-item array with history=1'}},
       {category:'Agent Docs',method:'POST',path:'/api/agent-docs/knowledge/:scope/revisions',keywords:['学习已验证的经验', '更新项目记忆', '修订项目 Skill', '保存个人记忆', '创建个人 Skill', '发布共享知识', '恢复归档知识', '自动合并记忆', '提高记忆阈值', '永久删除记忆'],
-        description:'Create, replace, archive or restore a memory or Skill. Eligible tabs receive changed entry metadata and read the current body on demand. Use memory.purge for user-requested permanent removal of one memory. Project shared removal requires project delete permission. Use memory.merge for one atomic consolidation or memory.defer to raise the threshold after reviewing for safe candidates. The scope path accepts project, platform, private-project or private-platform. Private scopes use the authenticated user and require Agent API write. Shared platform writes also require settings write. Project scopes require the source project.',
+        description:'Create, replace, archive or restore a memory or Skill. Eligible agents receive changed entry metadata and read the current body on demand. Use memory.purge for user-requested permanent removal of one memory. Project shared removal requires project delete permission. Use memory.merge for one atomic consolidation or memory.defer to raise the threshold after reviewing for safe candidates. The scope path accepts project, platform, private-project or private-platform. Private scopes use the authenticated user and require Agent API write. Shared platform writes also require settings write. Project scopes require the source project.',
         request:{request_id:{type:'string',required:true},item_id:{type:'string',required:false,description:'Required except for defer'},kind:{type:'memory | skill',required:false,description:'Required except for defer. Merge and purge require memory.'},base_revision:{type:'integer',required:false,description:'Required except for defer. Current change number, zero for new items'},
-          operation:{type:'write | archive | restore | merge | defer | purge',required:true},reason:{type:'string',required:true,description:'Briefly state what changed and the evidence'},message_id:{type:'string',required:false,description:'Reference to an archived message in this tab. Omit for purge and defer.'},
+          operation:{type:'write | archive | restore | merge | defer | purge',required:true},reason:{type:'string',required:true,description:'Briefly state what changed and the evidence'},message_id:{type:'string',required:false,description:'Reference to an archived message in this agent. Omit for purge and defer.'},
           title:{type:'string',required:false,description:'Required for write or merge'},description:{type:'string',required:false,description:'Required for write or merge'},keywords:{type:'string[]',required:false},
           content:{type:'Markdown',required:false,description:'Complete Markdown required for write or merge. Keep memory entries focused on the reusable conclusion and revise matching entries in place.'},startup:{type:'boolean',required:false,description:'Deprecated. Published memory titles are discovered automatically.'},revision:{type:'integer',required:false,description:'For restore, the current archived change number, equal to base_revision'},
           merge_sources:{type:'{item_id, revision}[]',required:false,description:'Required for merge. One to seven other published memories in the same writing scope, with identical recipient grants for personal items.'},
           threshold:{type:'integer',required:false,description:'Required for defer. Use the threshold from memory_maintenance after finding no safe merge.'},
         },
         response:{item:'Metadata and change number of the saved entry, with merged_sources for merge',memory_maintenance:'Returned when a memory write leaves the active count at or above its scope threshold. Includes scope, active_count and threshold.',threshold_change:'Returned by defer with active_count, previous_threshold and the new threshold.',deleted:'Purge returns deleted=true and id. Retry with the original request_id and arguments.'},
-        errors:{400:'Invalid operation or merged body is not shorter than the originals',401:'Invalid tab credential',403:'Insufficient rights',404:'Memory to delete not found',409:'Stale revision, threshold or conflicting grants or request ID'}},
+        errors:{400:'Invalid operation or merged body is not shorter than the originals',401:'Invalid agent credential',403:'Insufficient rights',404:'Memory to delete not found',409:'Stale revision, threshold or conflicting grants or request ID'}},
 
       {category:'Agent Docs',method:'GET',path:'/api/agent-docs/knowledge/access',userPermission:['agent_api','write'] as const,
         keywords:['个人记忆授权', '个人 Skill 授权', '按人授权', '可授权用户', '授权名单'],
@@ -779,10 +779,10 @@ export function getAgentApiContract() {
         response:{users:'Eligible users',grants:'Updated recipient list'},errors:{403:'Missing Agent API write or personal context',404:'Item or eligible recipient unavailable'}},
       {category:'Shared knowledge',method:'GET',path:'/api/knowledge',userPermission:['agent_api','read'] as const,description:'Browser-session API to browse shared or personal knowledge. Personal scopes include owned and granted entries. Granted entries carry owner_id and owner_name. Filter by scope, project_id, kind and q. Page with limit and offset. Use preview=1 to include excerpts.'},
       {category:'Shared knowledge',method:'GET',path:'/api/knowledge/tabs/:tabId/changes',
-        description:'Browser-session endpoint for changes written in the owned tab’s current conversation. Opening a new conversation or briefly compacting it starts a new list. Agents discover and read current entries through memory and skill.',
-        response:{changes:'Up to eight changes written by this tab'}},
+        description:'Browser-session endpoint for changes written in the owned agent’s current conversation. Opening a new conversation or briefly compacting it starts a new list. Agents discover and read current entries through memory and skill.',
+        response:{changes:'Up to eight changes written by this agent'}},
       {category:'Shared knowledge',method:'GET',path:'/api/knowledge/tabs/:tabId/changes/:scope/:kind/:id/:revision',
-        description:'Read a knowledge change from its originating tab. Only the latest change has a body and highlight offsets. Browser session of the originating tab owner with current project access is required.',
+        description:'Read a knowledge change from its originating agent. Only the latest change has a body and highlight offsets. Browser session of the originating agent owner with current project access is required.',
         response:{change:'Change summary',reason:'Change reason',is_current:'Whether this is the latest change',after:'Current Markdown or null for a superseded change',
           marks:'Optional added or modified ranges and deletion positions in the current body and keyword array',keywords:'Current keywords with marks',
           body_path:'Fixed absolute Markdown path for the entry'}},
@@ -798,7 +798,7 @@ export function getAgentApiContract() {
         response:{root:'Skill title when listing',files:'Relative file paths',content:'File text or null',file_path:'Actual server path of the selected file'},
         errors:{400:'Invalid parameters',403:'Insufficient rights',404:'Inaccessible project, unavailable Skill version, or invalid file path',413:'File exceeds download limit'}},
       {category:'Shared knowledge',method:'GET',path:'/api/knowledge/tabs/:tabId/changes/:scope/skill/:id/:revision/files',
-        description:'Browse the current Skill package from its latest conversation card. A superseded card returns 404 for file requests. The originating tab owner must use a browser session with access to the tab’s project. Omit file for the file list, pass a relative file for a preview, or pass download=1 with file to retrieve bytes.',
+        description:'Browse the current Skill package from its latest conversation card. A superseded card returns 404 for file requests. The originating agent owner must use a browser session with access to the agent’s project. Omit file for the file list, pass a relative file for a preview, or pass download=1 with file to retrieve bytes.',
         response:{root:'Skill title when listing',files:'Relative file paths',content:'File text or null',file_path:'Actual server path of the selected file'}},
       {category:'Platform Skills',method:'GET',path:'/api/skills',
         description:'List directory-based project and global Skills for an accessible project_id. Each group identifies its source and whether it is read-only. Entries include updated_at from the SKILL.md modification time when available.'},
@@ -816,82 +816,82 @@ export function getAgentApiContract() {
       {category:'Shared knowledge',method:'POST',path:'/api/knowledge/drafts/:id/save',description:'Save an existing legacy draft as a revision in the browser. Requires legacy draft access and the original base revision to remain current.'},
       {category:'Shared knowledge',method:'POST',path:'/api/knowledge/promote',description:'Save a project item as an immediately effective platform revision. Requires project management and platform settings write access. Body includes project_id, source_kind, source_id, source_revision, and a platform write revision as change.'},
       {category:'Agent Docs',method:'GET',path:'/api/agent-docs/apis',keywords:['按关键词查找 API', '搜索接口', '读取接口详情'],
-        description:'With a launch-issued tab credential, search documented platform APIs by keyword or read one entry by exact endpoint_id. Results are filtered by current role grants. Each result states the credential required for the operation.',
+        description:'With a launch-issued agent credential, search documented platform APIs by keyword or read one entry by exact endpoint_id. Results are filtered by current role grants. Each result states the credential required for the operation.',
         request: { q: { type:'string', required:false, description:'Query only. Keyword or exact method and path, 1 to 160 characters. Supply either q or endpoint_id.' },
           endpoint_id: { type:'string', required:false, description:'Query only. Exact identifier from search in METHOD /api/path form, without query parameters.' },
           method: { type:'GET | POST | PUT | PATCH | DELETE | WS', required:false, description:'Optional search filter.' },
           limit: { type:'integer', required:false, default:5, description:'Search result limit, from 1 to 10.' } },
         response: { catalog_version:'Agent API contract version', endpoints:'Ranked endpoint summaries for q', endpoint:'Single endpoint definition for endpoint_id, including access, transport, parameters and invoke when available' },
-        errors: { 400:'Invalid lookup parameters', 401:'Invalid tab credential', 404:'Endpoint unavailable to the current identity' } },
-      {category:'Platform Skills',method:'GET',path:'/api/skills/tab',keywords:['查询可用技能', '技能列表', '列出已下载 Skill'],description:'List Skill metadata visible to the current tab. Skills granted by another user include owner_id and owner_name. Skill contents are read on demand.'},
-      {category:'Platform Skills',method:'GET',path:'/api/skills/tab/:source/:id',description:'List Skill files or read one file from the tab catalog. Include owner_id from the catalog for a granted Skill. Set project_id with source=project or private-project to select an accessible project. Set download=1 with file for original bytes. Reading SKILL.md increments agent_read_count.',
+        errors: { 400:'Invalid lookup parameters', 401:'Invalid agent credential', 404:'Endpoint unavailable to the current identity' } },
+      {category:'Platform Skills',method:'GET',path:'/api/skills/tab',keywords:['查询可用技能', '技能列表', '列出已下载 Skill'],description:'List Skill metadata visible to the current agent. Skills granted by another user include owner_id and owner_name. Skill contents are read on demand.'},
+      {category:'Platform Skills',method:'GET',path:'/api/skills/tab/:source/:id',description:'List Skill files or read one file from the agent catalog. Include owner_id from the catalog for a granted Skill. Set project_id with source=project or private-project to select an accessible project. Set download=1 with file for original bytes. Reading SKILL.md increments agent_read_count.',
         request:{project_id:{type:'string',required:false},owner_id:{type:'string',required:false},file:{type:'string',required:false},download:{type:'1',required:false}}},
       {category:'Agent Docs',method:'GET',path:'/api/agent-docs/projects',keywords:['查找项目', '项目列表', '按名称找项目'],
-        description:'Use projects.list or this tab endpoint to find accessible projects by name, including projects without active tabs.',
+        description:'Use projects.list or this agent-scoped endpoint to find accessible projects by name, including projects without active agents.',
         request:{q:{type:'string',required:false},limit:{type:'integer',required:false,default:20},offset:{type:'integer',required:false,default:0}},
         response:{projects:'Project id, name and description',next_offset:'Offset for the next page or null'}},
-      {category:'Agent Docs',method:'GET',path:'/api/agent-docs/projects/:id',description:'Use projects.read or this tab endpoint to read an accessible project by ID.',
+      {category:'Agent Docs',method:'GET',path:'/api/agent-docs/projects/:id',description:'Use projects.read or this agent-scoped endpoint to read an accessible project by ID.',
         response:{project:'Project id, name and description'},errors:{404:'Unknown or inaccessible project'}},
       {category:'Agent Docs',method:'GET',path:'/api/agent-docs/scheduled-tasks',keywords:['查看定时任务列表', '定时任务 下次执行'],
-        description:'Use scheduled_tasks.list or this tab endpoint to list owned Channels tasks and tasks in accessible projects.',
+        description:'Use scheduled_tasks.list or this agent-scoped endpoint to list owned Channels tasks and tasks in accessible projects.',
         request:{project_id:{type:'string',required:false},q:{type:'string',required:false},limit:{type:'integer',required:false,default:20},offset:{type:'integer',required:false,default:0}},
         response:{tasks:'Task summaries with id, schedule, state and next_run_at. Channels tasks have project_id: null.',next_offset:'Offset for the next page or null'}},
-      {category:'Agent Docs',method:'GET',path:'/api/agent-docs/scheduled-tasks/:id',description:'Use scheduled_tasks.read or this tab endpoint to inspect an owned Channels or accessible project task.',
+      {category:'Agent Docs',method:'GET',path:'/api/agent-docs/scheduled-tasks/:id',description:'Use scheduled_tasks.read or this agent-scoped endpoint to inspect an owned Channels or accessible project task.',
         response:{task:'Full task settings and status'},errors:{404:'Unknown, foreign or inaccessible task'}},
       {category:'Agent Docs',method:'GET',path:'/api/agent-docs/scheduled-tasks/:id/runs',keywords:['查看定时任务最近运行记录', '定时任务运行历史', '计划任务执行记录', 'scheduled task run history'],
-        description:'Use scheduled_tasks.runs with only task_id or this tab endpoint to read the latest 50 runs of an owned task.',
+        description:'Use scheduled_tasks.runs with only task_id or this agent-scoped endpoint to read the latest 50 runs of an owned task.',
         response:{runs:'Dispatch IDs, times and status. success means sent, queued means accepted for a later turn, and unknown means acceptance could not be confirmed.'},errors:{404:'Unknown, foreign or inaccessible task'}},
       {category:'Agent Docs',method:'POST',path:'/api/agent-docs/scheduled-tasks',keywords:['创建定时任务', '添加计划任务', '立即运行定时任务', '启停定时任务', '渠道会话 定时任务', 'Channels session schedule'],
-        description:'Create, update or run an owned scheduled task. Create defaults to the current project tab or bound Channels session. Set task.target_session_id for another writable owned tab; use task.project_id: null for a Channels target. New targets require a project. Tasks sent to a Channels session use its native conversation and existing reply route. A project task created from a channel links results to the source channel. Use update with task.enabled to pause or resume.',
+        description:'Create, update or run an owned scheduled task. Create defaults to the current project agent or bound Channels session. Set task.target_session_id for another writable owned agent; use task.project_id: null for a Channels target. New targets require a project. Tasks sent to a Channels session use its native conversation and existing reply route. A project task created from a channel links results to the source channel. Use update with task.enabled to pause or resume.',
         request:{action:{type:'create | update | run',required:true},request_id:{type:'string',required:true},
           task_id:{type:'string',required:false,description:'Required for update and run.'},
           task:{type:'object',required:false,description:'Create requires name, prompt, schedule_kind, schedule_value and timezone. Update supplies changed scheduled-task fields. For an existing Channels target, project_id may be null.'}},
         response:{request_id:'Use the same ID for retries and operation lookup',state:'pending or settled',result:'Save or run receipt, including queued, skipped, failed, stopped or unknown status when applicable.'},
-        errors:{400:'Invalid request or tab target',403:'Tab is read-only',404:'Unknown or inaccessible task or project',409:'Request ID reused with different arguments'}},
-      {category:'Agent Docs',method:'GET',path:'/api/agent-docs/tabs',keywords:['列出协作标签页', '查找直属子标签', '查找子 Agent', '跨项目查找标签页', '项目概览', '汇总项目标签状态与近期结果', '哪些标签正在执行', 'Agent live execution state'],
-        description:'List owned or directly shared Agent tabs in accessible projects, with verified execution state for each tab. Set include_latest=true and project_name or project_id for a project overview with bounded recent progress in one request. Use children=true for direct children with cleanup_review evidence.',
+        errors:{400:'Invalid request or agent target',403:'Agent is read-only',404:'Unknown or inaccessible task or project',409:'Request ID reused with different arguments'}},
+      {category:'Agent Docs',method:'GET',path:'/api/agent-docs/tabs',keywords:['列出协作 agent', '查找直属子 agent', '查找子 Agent', '跨项目查找 agent', '项目概览', '汇总项目 agent 状态与近期结果', '哪些 agent 正在执行', 'Agent live execution state'],
+        description:'List owned or directly shared agents in accessible projects, with verified execution state for each agent. Set include_latest=true and project_name or project_id for a project overview with bounded recent progress in one request. Use children=true for direct children with cleanup_review evidence.',
         request:{project_id:{type:'string',required:false},project_name:{type:'string',required:false,description:'Exact accessible project name, alternative to project_id'},include_latest:{type:'boolean',required:false,default:false},include_ended:{type:'boolean',required:false,default:false},children:{type:'boolean',required:false,default:false},cursor:{type:'string',required:false}},
-        response:{tabs:'Tab identity, execution state, state_source, state_observed_at, session_status (lifecycle) and permissions. state=unknown means execution could not be confirmed. include_latest adds availability and recent user, agent and earlier final excerpts.',next_cursor:'Next page cursor or null'},
+        response:{tabs:'Agent identity, execution state, state_source, state_observed_at, session_status (lifecycle) and permissions. state=unknown means execution could not be confirmed. include_latest adds availability and recent user, agent and earlier final excerpts.',next_cursor:'Next page cursor or null'},
         errors:{400:'Invalid filter',404:'Named project is inaccessible',409:'Accessible project name is ambiguous'}},
       {category:'Agent Docs',method:'GET',path:'/api/agent-docs/channel-notices',keywords:['企微追问', '查询近期已送达通知'],
-        description:'Use agents.channel_notices only when a WeCom follow-up may refer to a delivered notification. The source tab and current inbound message must match the same authorized chat and native thread.',
+        description:'Use agents.channel_notices only when a WeCom follow-up may refer to a delivered notification. The source agent and current inbound message must match the same authorized chat and native thread.',
         response:{message_id:'The authorized current inbound message ID, or null',notices:'At most five eligible notices with route ID, source, delivery time and excerpt'},
         errors:{404:'The source channel is inaccessible',409:'The message binding changed'}},
       {category:'Agent Docs',method:'POST',path:'/api/agent-docs/channel-notices/continue',keywords:['续接企微任务通知', '继续已送达通知'],
         description:'Use agents.continue_channel_notice to continue one authorized notice from agents.channel_notices with the current user message.',
         request:{message_id:{type:'string',required:true},route_id:{type:'string',required:true}},
-        response:{content:'Continuation result for the original project tab'}},
-      {category:'Agent Docs',method:'GET',path:'/api/agent-docs/tabs/:id',keywords:['查看子标签进展', '标签页状态', '查看 Agent 进度', '查看其他项目标签页在做什么', '跨项目读取标签页进展'],
-        description:'Read parent_tab_id, execution state and up to four recent public conversation entries for an owned or directly shared tab in an accessible project. Use the tab_id from the tabs list. Project, tab and Agent environment access are checked when reading.',
-        response:{state:'Observed execution state or unknown',state_source:'agent_runtime | terminal | unavailable',state_observed_at:'ISO timestamp or null',session_status:'Persisted session lifecycle',has_unreturned_task:'Whether a tracked assignment awaits a result. Returned only for writable tabs. This is dispatch context, not an acceptance guarantee.',messages:'Recent public entries with role, text, timestamp and phase when available'},
-        errors:{404:'The tab is missing or outside the current user’s access.'}},
-      {category:'Agent Docs',method:'GET',path:'/api/agent-docs/tabs/:id/controls',description:'Read the current execution, pending selection, supported fields and model choices for the authorized target tab’s current binding. can_update reflects ownership, write access and editable controls.'},
-      {category:'Agent Docs',method:'POST',path:'/api/agent-docs/tabs/:id/controls',keywords:['调整直属子标签推理强度', '切换子标签模型', '修改推理强度 Fast', '修改当前标签页模型', '修改自己标签页模型'],description:'Update an authorized tab with effective write access in place using its bound account or Provider engine catalog. The current model request continues. Result status is applied, saved for recovery, submitted pending confirmation, unsupported, rejected or unknown.',
+        response:{content:'Continuation result for the original project agent'}},
+      {category:'Agent Docs',method:'GET',path:'/api/agent-docs/tabs/:id',keywords:['查看子 agent 进展', 'agent 状态', '查看 Agent 进度', '查看其他项目 agent 在做什么', '跨项目读取 agent 进展'],
+        description:'Read parent_tab_id, execution state and up to four recent public conversation entries for an owned or directly shared agent in an accessible project. Use the tab_id from the list response. Project, agent and Agent environment access are checked when reading.',
+        response:{state:'Observed execution state or unknown',state_source:'agent_runtime | terminal | unavailable',state_observed_at:'ISO timestamp or null',session_status:'Persisted session lifecycle',has_unreturned_task:'Whether a tracked assignment awaits a result. Returned only for writable agents. This is dispatch context, not an acceptance guarantee.',messages:'Recent public entries with role, text, timestamp and phase when available'},
+        errors:{404:'The agent is missing or outside the current user’s access.'}},
+      {category:'Agent Docs',method:'GET',path:'/api/agent-docs/tabs/:id/controls',description:'Read the current execution, pending selection, supported fields and model choices for the authorized target agent’s current binding. can_update reflects ownership, write access and editable controls.'},
+      {category:'Agent Docs',method:'POST',path:'/api/agent-docs/tabs/:id/controls',keywords:['调整直属子 agent 推理强度', '切换子 agent 模型', '修改推理强度 Fast', '修改当前 agent 模型', '修改自己 agent 模型'],description:'Update an authorized tab with effective write access in place using its bound account or Provider engine catalog. The current model request continues. Result status is applied, saved for recovery, submitted pending confirmation, unsupported, rejected or unknown.',
         request:{request_id:{type:'string',required:true},execution:{type:'object',required:true,description:'At least one of model_id, reasoning_effort or service_tier. Use model and tier IDs returned by GET; default resets the speed tier.'}}},
-      {category:'Agent Docs',method:'GET',path:'/api/agent-docs/tabs/:id/environments',keywords:['列出可切换的 Codex 账号', '查询目标账号模型'],description:'List visible Codex environments for an accessible tab, its current binding and native ID. Optional environment_id returns the background model snapshot for a controllable target. can_switch reports write eligibility. Channels uses its bound platform user directly for target reads. The switch checks whether the native conversation is idle.',
-        response:{tab_id:'Tab ID',current:'Current environment ID',native_id:'Current native conversation ID or null',can_switch:'Write eligibility',environments:'id, name, kind, enabled, can_control and optional system_username for controllable accounts',models:'AgentModel[] when environment_id is supplied',state:'Snapshot state when a target is supplied',default_model:'Configured target default or null',checked_at:'Last successful collection time or null'}},
-      {category:'Agent Docs',method:'POST',path:'/api/agent-docs/tabs/:id/environments',keywords:['切换 Codex 账号', '批量切换标签页账号', '更换 Codex 账户', 'switch codex account'],description:'Switch an authorized idle Codex tab with effective write access using the existing history-preserving transfer. Channels uses its bound platform user directly for target writes. Running conversations and stale native identities are rejected. Check the operation receipt before retrying.',
+      {category:'Agent Docs',method:'GET',path:'/api/agent-docs/tabs/:id/environments',keywords:['列出可切换的 Codex 账号', '查询目标账号模型'],description:'List visible Codex environments for an accessible agent, its current binding and native ID. Optional environment_id returns the background model snapshot for a controllable target. can_switch reports write eligibility. Channels uses its bound platform user directly for target reads. The switch checks whether the native conversation is idle.',
+        response:{tab_id:'Agent ID',current:'Current environment ID',native_id:'Current native conversation ID or null',can_switch:'Write eligibility',environments:'id, name, kind, enabled, can_control and optional system_username for controllable accounts',models:'AgentModel[] when environment_id is supplied',state:'Snapshot state when a target is supplied',default_model:'Configured target default or null',checked_at:'Last successful collection time or null'}},
+      {category:'Agent Docs',method:'POST',path:'/api/agent-docs/tabs/:id/environments',keywords:['切换 Codex 账号', '批量切换 agent 账号', '更换 Codex 账户', 'switch codex account'],description:'Switch an authorized idle Codex agent with effective write access using the existing history-preserving transfer. Channels uses its bound platform user directly for target writes. Running conversations and stale native identities are rejected. Check the operation receipt before retrying.',
         request:{request_id:{type:'string',required:true},environment_id:{type:'string',required:true},expected_native_id:{type:'string',required:true},model:{type:'string',required:false,description:'When omitted together with effort and provider, preserve the source model and reasoning effort.'},effort:{type:'string',required:false,description:'Provide together with model for an explicit target selection.'},provider:{type:'string',required:false,description:'Optional Provider for an explicit model and effort.'}},
         response:{request_id:'Operation ID',state:'pending or settled',result:'applied, unchanged, rejected or unknown. Applied includes the environment_id and native_id.'},
         errors:{400:'Invalid request. fields lists parameters that need correction.'}},
-      {category:'Agent Docs',method:'POST',path:'/api/agent-docs/invoke-batch',keywords:['批量并行操作', '批量切换标签页账号', 'parallel batch operations'],
-        description:'Run up to 32 regular Agent Docs tool calls as the current tab user. Independent targets run with bounded parallelism. Calls sharing a tab, schedule, or explicit sequence run in input order. Readable under the same Agent API permission as MCP. Each call checks its own read or write permissions and write identity.',
+      {category:'Agent Docs',method:'POST',path:'/api/agent-docs/invoke-batch',keywords:['批量并行操作', '批量切换 agent 账号', 'parallel batch operations'],
+        description:'Run up to 32 regular Agent Docs tool calls as the current agent user. Independent targets run with bounded parallelism. Calls sharing an agent, schedule, or explicit sequence run in input order. Readable under the same Agent API permission as MCP. Each call checks its own read or write permissions and write identity.',
         request:{calls:{type:'array',required:true,description:'List of {tool, arguments, sequence?}. Unknown tools and nested batches are rejected per item.'}},
         response:{results:'Per-call entries in input order. Each includes index, status and a result or error. Truncated receipts preserve the available state and error code, including not_started. For agents.controls they also retain the available loaded and execution.service_tier fields.'}},
-      {category:'Agent Docs',method:'POST',path:'/api/agent-docs/invoke',keywords:['按目录调用平台接口', '执行平台 API'],description:'Call a published JSON endpoint marked invoke=true as the tab’s platform user. The actual dashboard handler checks permissions and resources. Reads accept only path and query parameters and return data. Writes require request_id for an operation receipt. The API catalog reports transport and parameter guidance for other endpoints.',
+      {category:'Agent Docs',method:'POST',path:'/api/agent-docs/invoke',keywords:['按目录调用平台接口', '执行平台 API'],description:'Call a published JSON endpoint marked invoke=true as the agent’s platform user. The actual dashboard handler checks permissions and resources. Reads accept only path and query parameters and return data. Writes require request_id for an operation receipt. The API catalog reports transport and parameter guidance for other endpoints.',
         request:{endpoint_id:{type:'string',required:true},path_params:{type:'object',required:false},query:{type:'object',required:false,description:'Map of HTTP query parameters to strings.'},body:{type:'object or null',required:false,description:'Accepted for writes.'},request_id:{type:'string',required:false,description:'Required for writes only.'}},
         errors:{400:'Invalid arguments. fields identifies what to fix and expected_path_params lists template keys for a path error.'}},
-      {category:'Agent Docs',method:'GET',path:'/api/agent-docs/inbox',keywords:['查看协作收件箱', '收取子标签回传结果', '读取子任务阻塞'],description:'Read the current tab’s handoffs in receipt order with verified source, message id, reply reference, optional batch_id and next_cursor. Native child questions, approval requests and errors are stored as internal blockers for the parent tab.'},
-      {category:'Agent Docs',method:'GET',path:'/api/agent-docs/inbox/:id',description:'Read one submitted, queued or stored handoff addressed to the source tab, including batch replies before the parent wakes.'},
-      {category:'Agent Docs',method:'POST',path:'/api/agent-docs/batches',keywords:['并行派工', '新建协作批次', '批量收取子任务结果'],description:'With a write-capable tab credential, open a result collection batch for the current tab. Body: request_id and optional timeout_seconds (default 1800). Result: batch_id and deadline_at.'},
+      {category:'Agent Docs',method:'GET',path:'/api/agent-docs/inbox',keywords:['查看协作收件箱', '收取子 agent 回传结果', '读取子任务阻塞'],description:'Read the current agent’s handoffs in receipt order with verified source, message id, reply reference, optional batch_id and next_cursor. Native child questions, approval requests and errors are stored as internal blockers for the parent agent.'},
+      {category:'Agent Docs',method:'GET',path:'/api/agent-docs/inbox/:id',description:'Read one submitted, queued or stored handoff addressed to the source agent, including batch replies before the parent wakes.'},
+      {category:'Agent Docs',method:'POST',path:'/api/agent-docs/batches',keywords:['并行派工', '新建协作批次', '批量收取子任务结果'],description:'With a write-capable agent credential, open a result collection batch for the current agent. Body: request_id and optional timeout_seconds (default 1800). Result: batch_id and deadline_at.'},
       {category:'Agent Docs',method:'POST',path:'/api/agent-docs/batches/:id/seal',description:'Close batch registration. Body: request_id. Once sealed, all terminal tasks trigger one summary input to the parent. The deadline can also trigger that input.'},
       {category:'Agent Docs',method:'GET',path:'/api/agent-docs/batches/:id',description:'Read an owned batch’s deadline, sealed state, wake_status and wake_reason with per-task message_id, delivery and result_message_id.'},
-      {category:'Agent Docs',method:'GET',path:'/api/agent-docs/execution-options',description:'Return source_execution and launch settings for the source tab’s bound Provider or account only. Optional agent_id filters results and include_quota=true adds available quota.'},
-      {category:'Agent Docs',method:'POST',path:'/api/agent-docs/tabs',keywords:['新建子标签页', '创建子 Agent', '启动子标签'],description:'Create and launch one tab in the source project using the same Agent, Provider and account as the source tab. Body: request_id, name, optional execution, initial_message, batch_id (requires initial_message) and retain_child_tab_ids. A child_cleanup_required 409 includes cleanup_candidates and means the operation has not started. A different agent_id or environment_id is rejected before launch. The platform checks model settings before sending the first task.'},
-      {category:'Agent Docs',method:'POST',path:'/api/agent-docs/tabs/:id/delete',keywords:['关闭协作标签页', '删除子标签页', '关闭前停用定时任务', '回收渠道创建的空闲标签页'],description:'Close another authorized tab belonging to the same user and project. Body: request_id, optional delete_history (default false), or reviewed_result_id to close an idle direct child after reviewing its latest result. A Channel can also close an idle project tab it created with reviewed_result_id and retained history. A rejected child_close_not_ready means the result or current work must be checked again. A rejected scheduled_tasks_enabled result requires pausing all enabled tasks targeting the tab and retrying with a new request ID. Explicit history removal runs in the background and can be tracked via GET /api/agent-docs/operations/:id. No cascade to child tabs.'},
-      {category:'Agent Docs',method:'POST',path:'/api/agent-docs/tabs/:id/stop',description:'Stop a confirmed native turn in a direct child tab using request_id, native_id and turn_id. Use the identities from an internal blocker. Accepted means interruption requested; verify the current turn is finished before reassigning.'},
-      {category:'Agent Docs',method:'POST',path:'/api/agent-docs/messages',keywords:['派发任务', '向子标签发送消息', '回传任务结果', '跨项目发消息', '轮后投递'],description:'Deliver text to target_tab_ids or to the original sender using reply_to. The instance processes up to four ordinary sends concurrently. A target rejected because the delivery queue is full has not been submitted. Both tabs must belong to the same user and remain authorized for their respective project and session. Body: request_id, text, optional intent and batch_id (only with direct task dispatch), retain_child_tab_ids for reviewed children to keep, and after_current_turn=true to queue a direct delivery through the native follow-up API. Direct task dispatch can return child_cleanup_required before submission. While the target is running, an advisory send reminder allows either delivery mode to proceed through native input. An explicit automatic rule still applies before submission. When a matched rule can be resolved, the platform attempts brief compaction of up to five recent turns with MCP history guidance in the target tab, preserves the old history, and retries with the same message ID. After a definitive Codex subscription quota rejection, authorized alternate subscriptions are attempted without checking quota snapshots. Another explicit subscription quota rejection advances to the next account. Other definite failures retry on the same account up to five times with exponential backoff. Uncertain delivery uses the same backoff for receipt lookup without resubmitting. Successful direct deliveries report guard_action=brief. Replies to a batched task are stored immediately. A blocker reply additionally attempts immediate input and reports wake_status. An ordinary reply outside a batch is delivered immediately.'},
-      {category:'Agent Docs',method:'GET',path:'/api/agent-docs/operations/:id',description:'Read settled or partial receipts for a request_id owned by the source tab.'},
+      {category:'Agent Docs',method:'GET',path:'/api/agent-docs/execution-options',description:'Return source_execution and launch settings for the source agent’s bound Provider or account only. Optional agent_id filters results and include_quota=true adds available quota.'},
+      {category:'Agent Docs',method:'POST',path:'/api/agent-docs/tabs',keywords:['新建子 agent', '创建子 Agent', '启动子 agent'],description:'Create and launch one agent in the source project using the same Agent, Provider and account as the source agent. Body: request_id, name, optional execution, initial_message, batch_id (requires initial_message) and retain_child_tab_ids. A child_cleanup_required 409 includes cleanup_candidates and means the operation has not started. A different agent_id or environment_id is rejected before launch. The platform checks model settings before sending the first task.'},
+      {category:'Agent Docs',method:'POST',path:'/api/agent-docs/tabs/:id/delete',keywords:['关闭协作 agent', '删除子 agent', '关闭前停用定时任务', '回收渠道创建的空闲 agent'],description:'Close another authorized agent belonging to the same user and project. Body: request_id, optional delete_history (default false), or reviewed_result_id to close an idle direct child after reviewing its latest result. A Channel can also close an idle project agent it created with reviewed_result_id and retained history. A rejected child_close_not_ready means the result or current work must be checked again. A rejected scheduled_tasks_enabled result requires pausing all enabled tasks targeting the agent and retrying with a new request ID. Explicit history removal runs in the background and can be tracked via GET /api/agent-docs/operations/:id. No cascade to child agents.'},
+      {category:'Agent Docs',method:'POST',path:'/api/agent-docs/tabs/:id/stop',description:'Stop a confirmed native turn in a direct child agent using request_id, native_id and turn_id. Use the identities from an internal blocker. Accepted means interruption requested; verify the current turn is finished before reassigning.'},
+      {category:'Agent Docs',method:'POST',path:'/api/agent-docs/messages',keywords:['派发任务', '向子 agent 发送消息', '回传任务结果', '跨项目发消息', '轮后投递'],description:'Deliver text to target_tab_ids or to the original sender using reply_to. The instance processes up to four ordinary sends concurrently. A target rejected because the delivery queue is full has not been submitted. Both agents must belong to the same user and remain authorized for their respective project and session. Body: request_id, text, optional intent and batch_id (only with direct task dispatch), retain_child_tab_ids for reviewed children to keep, and after_current_turn=true to queue a direct delivery through the native follow-up API. Direct task dispatch can return child_cleanup_required before submission. While the target is running, an advisory send reminder allows either delivery mode to proceed through native input. An explicit automatic rule still applies before submission. When a matched rule can be resolved, the platform attempts brief compaction of up to five recent turns with MCP history guidance in the target agent, preserves the old history, and retries with the same message ID. After a definitive Codex subscription quota rejection, authorized alternate subscriptions are attempted without checking quota snapshots. Another explicit subscription quota rejection advances to the next account. Other definite failures retry on the same account up to five times with exponential backoff. Uncertain delivery uses the same backoff for receipt lookup without resubmitting. Successful direct deliveries report guard_action=brief. Replies to a batched task are stored immediately. A blocker reply additionally attempts immediate input and reports wake_status. An ordinary reply outside a batch is delivered immediately.'},
+      {category:'Agent Docs',method:'GET',path:'/api/agent-docs/operations/:id',description:'Read settled or partial receipts for a request_id owned by the source agent.'},
       {
         category: 'Agents', method: 'GET', path: '/api/codex/environments',
         description: 'List Codex Engines available to the current account. API Key requests also require platform settings read permission.',
@@ -967,13 +967,13 @@ export function getAgentApiContract() {
       },
     ],
     tips: [
-      'Agent Docs lookup: a launched tab can search GET /api/agent-docs/apis?q=scheduled+task+run+history and read a match through the same endpoint with endpoint_id. Use the credential stated for the selected operation.',
-      'Read another project’s tab through the agents MCP tool. Use list with the target project_id, then read with the returned tab_id. The current user must own the target tab and have access to it.',
-      'Knowledge: use scope=private-platform for personal knowledge across projects or scope=private-project for the current project. Owners can grant read access with memory.grant or skill.grant. Search GET /api/agent-docs/knowledge from a launched tab, then read the matching item with owner_id if returned. Search summaries include agent_read_count. Save a verified change with write-knowledge and inspect it in Skills → Shared Knowledge.',
-      'Agent Docs dispatch: GET /api/agent-docs/tabs?children=true&include_ended=true, review cleanup_review entries and reuse suitable tabs. Close finished tabs with history retained or name the children being retained in retain_child_tab_ids. Create a child only if no existing tab fits.',
+      'Agent Docs lookup: a launched agent can search GET /api/agent-docs/apis?q=scheduled+task+run+history and read a match through the same endpoint with endpoint_id. Use the credential stated for the selected operation.',
+      'Read another project’s agent through the agents MCP tool. Use list with the target project_id, then read with the returned tab_id. The current user must own the target agent and have access to it.',
+      'Knowledge: use scope=private-platform for personal knowledge across projects or scope=private-project for the current project. Owners can grant read access with memory.grant or skill.grant. Search GET /api/agent-docs/knowledge from a launched agent, then read the matching item with owner_id if returned. Search summaries include agent_read_count. Save a verified change with write-knowledge and inspect it in Skills → Shared Knowledge.',
+      'Agent Docs dispatch: GET /api/agent-docs/tabs?children=true&include_ended=true, review cleanup_review entries and reuse suitable agents. Close finished agents with history retained or name the children being retained in retain_child_tab_ids. Create a child only if no existing agent fits.',
       'Agent Docs send example: POST /api/agent-docs/messages with '+JSON.stringify({request_id:'send-review',target_tab_ids:['review-tab-id'],intent:'task',text:'Review the change and report the findings'})+'. A submitted receipt with guard_action=brief means the platform continued the target conversation with brief history and delivered the original message. Check the original request_id if the receipt is unknown.',
       'Agent Docs child question example: send a blocker referencing the original task message. The parent resolves it internally or consolidates questions in its own conversation, then answers through an internal handoff.',
-      'Agent Docs child tab example: POST /api/agent-docs/tabs with '+JSON.stringify({request_id:'child-review',name:'Review',initial_message:'Review the change and report the findings'})+'. Omit execution to inherit the source Agent, Provider and account.',
+      'Agent Docs child agent example: POST /api/agent-docs/tabs with '+JSON.stringify({request_id:'child-review',name:'Review',initial_message:'Review the change and report the findings'})+'. Omit execution to inherit the source Agent, Provider and account.',
       'Agent Docs in-place settings example: GET /api/agent-docs/tabs/:id/controls, then POST to the same path with '+JSON.stringify({request_id:'raise-review-effort',execution:{reasoning_effort:'high'}})+' if the target model supports that effort.',
       'Agent Docs batch example: open via POST /api/agent-docs/batches with '+JSON.stringify({request_id:'open-reviews',timeout_seconds:1800})+', reuse result.batch_id on each task dispatch, then POST /api/agent-docs/batches/:id/seal with an independent request_id.',
       'Batch input example: POST /api/sessions/:id/input with '+JSON.stringify({input:'one\n\ntwo',source:'conversation',client_id:'unique-batch-id',batch:[{length:3,attachments:0},{length:3,attachments:0}]}),
@@ -1072,7 +1072,7 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
     const id=(req.params as {id?:unknown}|undefined)?.id;
     if(typeof id==='string'&&req.routeOptions.url?.includes('/sessions/:id')&&getSession(id)&&!userCanAccessSession(req.user!.id,id,required)){
       const visible=userCanAccessSession(req.user!.id,id,'read');
-      reply.code(visible?403:404).send({error:visible?'标签页权限不足':'Session not found',...visible?{required}:{}});
+      reply.code(visible?403:404).send({error:visible?'agent 权限不足':'Session not found',...visible?{required}:{}});
     }
   });
   app.get('/agent/capabilities', async () => ({...getAgentApiContract(),agents:agentDescriptors()}));
@@ -1323,17 +1323,17 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
           patch.expected_native_id===context.nativeId&&patch.expected_environment_id===(current.agent_environment_id||'native')));
     };
     const notify=()=>broadcastEphemeral({type:'session.controls',session_id:id,project_id:session.project_id??undefined});
-    if(updatingControls.has(id))return reply.code(409).send({error:'此标签页正在更新设置，请重新读取后再修改'});
+    if(updatingControls.has(id))return reply.code(409).send({error:'此 agent 正在更新设置，请重新读取后再修改'});
     updatingControls.add(id);
     try {
-      if(!stillCurrent())return reply.code(409).send({error:'标签页已切换对话、账号或运行状态，请重新读取'});
+      if(!stillCurrent())return reply.code(409).send({error:'agent 已切换对话、账号或运行状态，请重新读取'});
       if(req.body===null){saveModelPreference(userId,id,null);notify();return {ok:true,pending:null};}
       const data=await adapter.controls.read(context);
       const merged=patch?mergeExecutionSettings(data,capabilities,patch.execution,readModelPreference(userId,id)):req.body;
       const value=await adapter.controls.validate(context,merged);
       if(adapter.descriptor.id==='codex'&&value.provider&&value.provider!==data.provider)assertEnvironmentUse('codex','provider:'+value.provider,userId);
       if(value.provider&&(data.provider||patch)&&value.provider!==data.provider)return reply.code(409).send({error:'目标模型不属于当前 Provider'});
-      if(!stillCurrent())return reply.code(409).send({error:'标签页已切换对话、账号或运行状态，请重新读取'});
+      if(!stillCurrent())return reply.code(409).send({error:'agent 已切换对话、账号或运行状态，请重新读取'});
       if(!data.loaded&&!data.supports_model_recovery)return reply.code(409).send({error:'当前 Agent 尚不支持保存恢复模型，请先恢复会话'});
       const settingAction=beginSessionAction(context,value.service_tier!==undefined&&value.model===data.model?'speed':'model',{
         dimensions:{model:value.model,speed:value.service_tier??null,environment:session.agent_environment_id??null,account:null},
@@ -1388,9 +1388,9 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
       return reply.code(400).send({error:'after_current_turn requires conversation source',submission:'rejected'});
     const expectedNative=req.body?.expected_native_id,expectedEnvironment=req.body?.expected_environment_id;
     if(expectedEnvironment!==undefined&&(typeof expectedEnvironment!=='string'||!expectedEnvironment||expectedEnvironment.length>2048))return reply.code(400).send({error:'Invalid expected_environment_id',submission:'rejected'});
-    if(typeof expectedEnvironment==='string'&&(getSession(id)?.agent_environment_id||'native')!==expectedEnvironment)return reply.code(409).send({error:'标签页已更换账号，请引用最新通知',submission:'rejected'});
+    if(typeof expectedEnvironment==='string'&&(getSession(id)?.agent_environment_id||'native')!==expectedEnvironment)return reply.code(409).send({error:'agent 已更换账号，请引用最新通知',submission:'rejected'});
     if(expectedNative!==undefined&&(typeof expectedNative!=='string'||!expectedNative||expectedNative.length>2048))return reply.code(400).send({error:'Invalid expected_native_id',submission:'rejected'});
-    if(typeof expectedNative==='string'&&nativeConversationId(getSession(id)!)!==expectedNative)return reply.code(409).send({error:'标签页已更换对话，请引用最新通知',submission:'rejected'});
+    if(typeof expectedNative==='string'&&nativeConversationId(getSession(id)!)!==expectedNative)return reply.code(409).send({error:'agent 已更换对话，请引用最新通知',submission:'rejected'});
     if(clientId!==undefined && (typeof clientId!=='string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(clientId))) return reply.code(400).send({error:'Invalid client_id'});
     if(typeof clientId==='string'&&getDb().prepare('SELECT 1 FROM conversation_input_sources WHERE session_id=? AND client_id=?').get(id,clientId))return reply.code(409).send({error:'该输入标识已用于平台消息',submission:'rejected'});
     let attachments;try{attachments=await validateConversationAttachments(id,req.body?.attachments);}catch(error){return reply.code(400).send({error:error instanceof Error?error.message:'附件不可用'});}
@@ -1416,7 +1416,7 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
     const nativeCandidate=req.body?.source==='conversation'&&!!target&&!!nativeConversationId(target);
     if(!nativeCandidate&&!await attachExistingSession(id))return reply.code(409).send({error:'会话连接尚未就绪，请重新连接；进程已退出时需恢复会话。',submission:'rejected'});
     const current=getSession(id);
-    if((typeof expectedNative==='string'&&(!current||nativeConversationId(current)!==expectedNative))||(typeof expectedEnvironment==='string'&&(!current||(current.agent_environment_id||'native')!==expectedEnvironment)))return reply.code(409).send({error:'标签页已更换对话或账号，请引用最新通知',submission:'rejected'});
+    if((typeof expectedNative==='string'&&(!current||nativeConversationId(current)!==expectedNative))||(typeof expectedEnvironment==='string'&&(!current||(current.agent_environment_id||'native')!==expectedEnvironment)))return reply.code(409).send({error:'agent 已更换对话或账号，请引用最新通知',submission:'rejected'});
     if(current&&nativeConversationId(current))retries.cancel(id,nativeConversationId(current)!,'new_input');
     const preparedInput=formatConversationInput(input,attachments,true);
     const attachmentClientId=typeof clientId==='string'?clientId:randomUUID();
@@ -1431,8 +1431,8 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
     const submission = withConversationInput(id, async () => {
       let session=getSession(id);
       if(session?.parent_session_id&&!handoff)throw new AgentSubmissionError(CHILD_AGENT_INPUT_ERROR,'rejected');
-      if(typeof expectedEnvironment==='string'&&(!session||(session.agent_environment_id||'native')!==expectedEnvironment))throw Object.assign(Error('标签页已更换账号，请引用最新通知'),{submission:'rejected'});
-      if(typeof expectedNative==='string'&&(!session||nativeConversationId(session)!==expectedNative))throw Object.assign(Error('标签页已更换对话，请引用最新通知'),{submission:'rejected'});
+      if(typeof expectedEnvironment==='string'&&(!session||(session.agent_environment_id||'native')!==expectedEnvironment))throw Object.assign(Error('agent 已更换账号，请引用最新通知'),{submission:'rejected'});
+      if(typeof expectedNative==='string'&&(!session||nativeConversationId(session)!==expectedNative))throw Object.assign(Error('agent 已更换对话，请引用最新通知'),{submission:'rejected'});
       let text=input,files=attachments,parts=batch;
       const visitedAccounts=new Set<string>();
       const switchAccount=async()=>{

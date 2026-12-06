@@ -316,10 +316,10 @@ describe('Codex account environments and platform ACLs',()=>{
   const invalidated=vi.fn(),stop=watchSessionEnvironment(r.json().session.id,admin.id,invalidated);
   try{await saveCodexEnvironment({name:e.name,allowed_user_ids:[]},e.id);expect(invalidated).not.toHaveBeenCalled();expect(canUseEnvironment('codex',e.id,admin.id)).toBe(true);}finally{stop();}
  });
- it('binds an authorized new tab without creating a terminal worker',async()=>{
+ it('binds an authorized new agent without creating a terminal worker',async()=>{
   const nativeId=prepareManagedAccount();const e=await create();const r=await app.inject({method:'POST',url:'/api/sessions',headers:{cookie:cookies.owner},payload:{project_path:'/tmp/fixture-project',project_id:'p',cli_type:'codex',task:'work',environment_id:e.id}});expect(r.statusCode,r.body).toBe(200);expect(r.json().session).toMatchObject({agent_environment_id:e.id,native_session_id:nativeId,pid:null,status:'running'});
  });
- it('revokes existing tabs immediately and never contacts another account as a fallback',async()=>{
+ it('revokes existing agents immediately and never contacts another account as a fallback',async()=>{
   const e=await create();getDb().prepare("INSERT INTO sessions(id,project_id,task,status,cli_type,created_by_user_id,agent_environment_id) VALUES('s','p','work','failed','codex',?,?)").run(owner.id,e.id);
   const invalidated=vi.fn();const stop=watchSessionEnvironment('s',owner.id,invalidated);
   try{expect(userCanUseSessionTool(owner.id,'s','codex','session')).toBe(true);await saveCodexEnvironment({name:e.name,allowed_user_ids:[]},e.id);expect(invalidated).toHaveBeenCalledOnce();expect(userCanUseSessionTool(owner.id,'s','codex','session')).toBe(false);const r=await app.inject({url:'/api/sessions/s/environments',headers:{cookie:cookies.owner}});expect(r.statusCode).toBe(403);}finally{stop();}

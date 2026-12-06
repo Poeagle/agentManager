@@ -41,7 +41,7 @@ test('file and session views preserve work and document links navigate with one 
   await tree.getByRole('button',{name:'draft.txt',exact:true}).click();
   const editor=page.locator('.cm-content').filter({visible:true});await expect(editor).toHaveText('Original draft file');
   await expect(terminal).toHaveCount(0);await editor.fill('Keep this unsaved edit');
-  const fileTabs=page.getByLabel('打开的文件标签',{exact:true}),sessionTabs=page.getByLabel('会话标签',{exact:true});
+  const fileTabs=page.getByLabel('打开的文件',{exact:true}),sessionTabs=page.getByLabel('agent',{exact:true});
   const fb=await fileTabs.boundingBox(),sb=await sessionTabs.boundingBox();expect(fb!.x).toBeGreaterThanOrEqual(sb!.x+sb!.width);
   await sessionView.click();
   await expect(sessionView).toHaveAttribute('aria-pressed','true');

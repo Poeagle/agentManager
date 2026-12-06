@@ -332,7 +332,7 @@ function MarketplaceBrowser({
                 {data && <span className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>{data.skills.length} 项</span>}
               </div>
               <p className="mt-1 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                下载到「我的 Skills」，该账号下的标签页可以按需使用。
+                下载到「我的 Skills」，该账号下的 agent 可以按需使用。
               </p>
             </div>
             {data?.providers && (

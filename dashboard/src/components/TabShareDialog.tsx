@@ -56,7 +56,7 @@ export function TabShareDialog({ sessionId, label, onClose }: { sessionId: strin
 
   return <Dialog title={`共享链接 · ${label}`} onClose={onClose} busy={busy} size="lg" width={640} appearance="manager">
     <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-      <p className="flex-1 text-xs text-[var(--text-secondary)]">持有链接的人无需登录即可查看此标签页的对话。</p>
+      <p className="flex-1 text-xs text-[var(--text-secondary)]">持有链接的人无需登录即可查看此 agent 的对话。</p>
       {list.data?.can_create && <button ref={addButton} type="button" disabled={busy} aria-expanded={adding}
         className="flex items-center gap-1 rounded bg-[var(--accent)] px-3 py-2 text-xs text-white disabled:opacity-40"
         onClick={() => adding ? setAdding(false) : openForm()}><Plus size={14} aria-hidden="true" />新增链接</button>}

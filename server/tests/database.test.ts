@@ -78,7 +78,7 @@ describe('database schema and durable session identity', () => {
     cleanup = fixture.cleanup;
     const session = { id: 'legacy-knowledge', cli_type: 'claude' };
     const nativeId = 'stored-native-id';
-    const identity = '<octoally_tab_identity>\nStable tab instructions\n</octoally_tab_identity>';
+    const identity = '<octoally_tab_identity>\nStable agent instructions\n</octoally_tab_identity>';
     const notice = (title: string) => `<octoally_knowledge>\n${MEMORY_TITLE_NOTICE}\n{"project":["${title}"],"platform":[]}\n</octoally_knowledge>`;
     const original = identity + '\n\n' + notice('Original title');
     const updated = identity + '\n\n' + notice('Updated title');
@@ -113,7 +113,7 @@ describe('database schema and durable session identity', () => {
     expect(count('memory', 'fixture')).toBe(2);
     expect(count('skill', 'fixture')).toBe(0);
   });
-  it('adds tab lineage when opening an existing v30 database and preserves it on restart', () => {
+  it('adds agent lineage when opening an existing v30 database and preserves it on restart', () => {
     const fixture = createTestDatabase();
     cleanup = fixture.cleanup;
     getDb().exec(`
@@ -265,7 +265,7 @@ describe('database schema and durable session identity', () => {
     expect(getDb().prepare('SELECT COUNT(*) n FROM conversation_attachments').get()).toEqual({n:0});
     expect(getDb().pragma('user_version',{simple:true})).toBe(38);expect(readdirSync(fixture.dir).some(file=>file.includes('.pre-v38-'))).toBe(true);
   });
-  it('removes retired browser configuration from v11 without losing projects, sessions, login or other tab state', () => {
+  it('removes retired browser configuration from v11 without losing projects, sessions, login or other agent state', () => {
     const database = createTestDatabase();
     cleanup = database.cleanup;
     const user = createUser({ username: 'browser-owner', password: 'password1' });

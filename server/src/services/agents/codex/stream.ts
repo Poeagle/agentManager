@@ -130,7 +130,7 @@ export async function withCodexConnection<T>(action:(request:CodexRequest,server
 /** Flush native storage without a user message or a model turn so the TUI
  * can resume the otherwise empty thread after this RPC connection closes. */
 export async function persistIdleCodexThread(request:CodexRequest,id:string):Promise<void> {
-  await request('thread/inject_items',{threadId:id,items:[{type:'message',role:'developer',content:[{type:'input_text',text:'A fresh conversation was opened in this platform tab. Wait for the user to provide a task. Previous conversation history has not been carried over.'}]}]});
+  await request('thread/inject_items',{threadId:id,items:[{type:'message',role:'developer',content:[{type:'input_text',text:'A fresh conversation was opened in this agent. Wait for the user to provide a task. Previous conversation history has not been carried over.'}]}]});
   const verified=await request('thread/resume',{threadId:id,excludeTurns:true});
   if(verified.thread?.id!==id||verified.thread?.status?.type==='notLoaded')throw Error('新会话尚不可恢复');
 }

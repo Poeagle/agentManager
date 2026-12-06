@@ -153,7 +153,7 @@ export function agentDocsBatchScheduler(wake: Wake, logError: (error: unknown) =
     const unavailable = snapshot.tasks.filter(task => task.state === 'unavailable').length;
     const pending = batch.task_count - resultCount - unavailable;
     const text = `协作批次 ${batch.id}${ready ? '已收齐' : '已到等待时限'}。结果 ${resultCount} 项，待回传 ${pending} 项，未能投递 ${unavailable} 项。\n`
-      + `用 agents 的 read_batch 查询 batch_id=${batch.id} 核对结果，MCP 未加载时用 agent-docs 的 read-batch。验收后立即关闭已空闲且无后续工作的子标签，保留历史，再汇总。`;
+      + `用 agents 的 read_batch 查询 batch_id=${batch.id} 核对结果，MCP 未加载时用 agent-docs 的 read-batch。验收后立即关闭已空闲且无后续工作的子 agent，保留历史，再汇总。`;
     const receipt = await wake(batch, text).catch(error => {
       logError(error);
       return { status: 'unknown', reason: undefined };

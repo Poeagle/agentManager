@@ -67,7 +67,7 @@ function SessionScheduledTasksDialog({ session, projectPath, canManage, onNaviga
   const backToList = () => { mutation.reset(); setView(null); };
   const title = selected
     ? isDeleting ? '删除定时任务' : `定时任务 · ${selected.name}`
-    : '当前标签页定时任务';
+    : '当前 agent 定时任务';
 
   if (view?.kind === 'edit' && canManage) {
     return <ScheduledTaskEditor task={view.task} boundSession={session} onClose={backToList} />;
@@ -88,10 +88,10 @@ function SessionScheduledTasksDialog({ session, projectPath, canManage, onNaviga
         <TableActionButton ref={back} style={{ marginBottom: '0.75rem' }} onClick={backToList}>返回任务列表</TableActionButton>
         <ScheduledTaskDetails task={selected} projectPath={projectPath} onNavigate={onNavigate} />
       </>
-      : <DataTable label="当前标签页定时任务列表" model={table} fitWidth actions className="session-scheduled-tasks-table"
+      : <DataTable label="当前 agent 定时任务列表" model={table} fitWidth actions className="session-scheduled-tasks-table"
         columnWidths={['w-[30%]', '', 'w-[16%]']}
         loading={list.isPending} error={list.error?.message} onRetry={() => void list.refetch()}
-        empty={!table.rows.length} emptyMessage={tasks.length ? '没有匹配的任务' : '此标签页暂无定时任务'}>
+        empty={!table.rows.length} emptyMessage={tasks.length ? '没有匹配的任务' : '此 agent 暂无定时任务'}>
         {table.rows.map(task => <tr key={task.id}>
           <td className="break-words" title={task.name}>{task.name}</td>
           <td className="break-words">

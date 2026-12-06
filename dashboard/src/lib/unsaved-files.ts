@@ -36,7 +36,7 @@ export function confirmDiscardExplorer(instanceId: string): boolean {
 export function confirmDiscardProject(rootPath: string): boolean {
   const dirty = [...dirtyEditors.values()].some((editor) => editor.rootPath === rootPath);
   if (!dirty) return true;
-  return window.confirm('This project contains unsaved file edits. Discard them and close the project tab?');
+  return window.confirm('This project contains unsaved file edits. Discard them and close the project agent?');
 }
 
 export function confirmDiscardAllEditors(): boolean {

@@ -44,12 +44,12 @@ function tabUpdateTime(activity: unknown, messages: Array<{timestamp?: unknown}>
     time_zone: REPORT_TIME_ZONE, utc_offset: '+08:00'};
 }
 export const PLATFORM_TOOLS: ModelTool[] = [
-  {type: 'function', function: {name: 'list_project_tabs', description: 'Read tab names and live state. Set include_latest=false to omit conversation excerpts. For progress use short latest public messages and a small limit; do not read every tab again. Unchanged text is reused from conversation history.', parameters: objectParams({project_id: stringParam, project_name: stringParam, include_ended: {type: 'boolean'}, include_latest: {type:'boolean'}, limit: {type:'integer',minimum:1,maximum:50}})}},
+  {type: 'function', function: {name: 'list_project_tabs', description: 'Read agent names and live state. Set include_latest=false to omit conversation excerpts. For progress use short latest public messages and a small limit; do not read every agent again. Unchanged text is reused from conversation history.', parameters: objectParams({project_id: stringParam, project_name: stringParam, include_ended: {type: 'boolean'}, include_latest: {type:'boolean'}, limit: {type:'integer',minimum:1,maximum:50}})}},
   {type: 'function', function: {name: 'read_tab', description: 'READ ONLY: read the same public conversation as the dashboard. Default: latest progress (1000 characters), brief user request, state and update time; unchanged text is omitted when already in this conversation. Set detail=true ONLY when the user asks for detail or the short excerpt is insufficient. No tools/reasoning or terminal output. Works without tracking.', parameters: objectParams({session_id: stringParam, detail: {type: 'boolean'}}, ['session_id'])}},
   ...platformAgentCapabilities(),
-  { type: 'function', function: { name: 'start_work', description: 'Forward the original user request verbatim into a new registered Agent project tab and register observation. Uses the same permissions and tab limits as manual tab creation; other busy tabs in the project do not block creation.', parameters: objectParams({ project_id: stringParam, requirement: stringParam, cli_type: {type:'string',description:'Registered Agent ID returned by the available work-agent catalog'}, attachment_ids: attachmentParam, source_message_ids: sourceMessagesParam }, ['project_id', 'requirement', 'cli_type']) } },
-  { type: 'function', function: { name: 'send_to_session', description: 'Forward original user text verbatim IMMEDIATELY to the selected running agent tab, even while busy or an execute call is pending. Supports terminal tabs with a live Agent. Does not interrupt the agent; the CLI handles additional input. Track the updated request.', parameters: objectParams({ session_id: stringParam, instruction: stringParam, attachment_ids: attachmentParam, source_message_ids: sourceMessagesParam }, ['session_id', 'instruction']) } },
-  { type: 'function', function: { name: 'track_session', description: 'Subscribe to results/questions from the current agent request in an accessible tab, INCLUDING terminal tabs with bound Agent. Read-only observation: never sends prompts, creates tabs or schedules, or restarts work. Use when the user asks to be notified on completion.', parameters: objectParams({ session_id: stringParam, requirement: stringParam }, ['session_id', 'requirement']) } },
+  { type: 'function', function: { name: 'start_work', description: 'Forward the original user request verbatim into a new registered project agent and register observation. Uses the same permissions and agent limits as manual agent creation; other busy agents in the project do not block creation.', parameters: objectParams({ project_id: stringParam, requirement: stringParam, cli_type: {type:'string',description:'Registered Agent ID returned by the available work-agent catalog'}, attachment_ids: attachmentParam, source_message_ids: sourceMessagesParam }, ['project_id', 'requirement', 'cli_type']) } },
+  { type: 'function', function: { name: 'send_to_session', description: 'Forward original user text verbatim IMMEDIATELY to the selected running agent, even while busy or an execute call is pending. Supports terminal agents with a live Agent. Does not interrupt the agent; the CLI handles additional input. Track the updated request.', parameters: objectParams({ session_id: stringParam, instruction: stringParam, attachment_ids: attachmentParam, source_message_ids: sourceMessagesParam }, ['session_id', 'instruction']) } },
+  { type: 'function', function: { name: 'track_session', description: 'Subscribe to results/questions from the current agent request in an accessible agent, INCLUDING terminal agents with bound Agent. Read-only observation: never sends prompts, creates agents or schedules, or restarts work. Use when the user asks to be notified on completion.', parameters: objectParams({ session_id: stringParam, requirement: stringParam }, ['session_id', 'requirement']) } },
   { type: 'function', function: { name: 'list_tracked_tasks', description: 'Read current user task progress, summaries and completion evidence.', parameters: objectParams({}) } },
 ];
 
@@ -242,7 +242,7 @@ export async function executePlatformTool(app: FastifyInstance, conversation: Co
     const catalog = legacyPlatformCatalog(app);
     if (input.endpoint_id) return catalog.find(item => item.endpoint_id === input.endpoint_id) || { error: 'Unknown endpoint' };
     return { agents: await detectWorkAgents(), total: catalog.length, next_offset: input.offset + input.limit < catalog.length ? input.offset + input.limit : null, endpoints: catalog.slice(input.offset, input.offset + input.limit).map(({ endpoint_id, description, callable }) => ({ endpoint_id, description, callable })),
-      guidance: 'Known tab: read_tab directly. Project overview: list_project_tabs; only read details if insufficient. No tracking required. start_work creates work, send_to_session forwards input. APIs remain permission scoped.' };
+      guidance: 'Known agent: read_tab directly. Project overview: list_project_tabs; only read details if insufficient. No tracking required. start_work creates work, send_to_session forwards input. APIs remain permission scoped.' };
   }
   if (name === 'platform_request') {
     const input = z.object({ endpoint_id: z.string(), path_params: z.record(z.string(),z.string().max(256)).default({}), query: z.record(z.string(),z.string().max(1024)).default({}), body: z.record(z.string(),z.unknown()).optional() }).strict().parse(args);
@@ -272,7 +272,7 @@ export async function executePlatformTool(app: FastifyInstance, conversation: Co
     const tasks = getDb().prepare(`SELECT id,session_id,requirement,status,summary,evidence,updated_at FROM platform_ai_tasks WHERE user_id=? ORDER BY rowid DESC LIMIT 30`).all(userId) as Array<{session_id: string}>;
     const present = sessionPresenter(userId);
     return {tasks: tasks.map(task => {const session = sessionManager.getSession(task.session_id); return {...task, ...(session ? present(session) : {})};}),
-      guidance: 'These are explicitly registered tasks only. An empty list does not mean no work is running; use list_project_tabs and read_tab to inspect existing terminal/session tabs.'};
+      guidance: 'These are explicitly registered tasks only. An empty list does not mean no work is running; use list_project_tabs and read_tab to inspect existing terminal and managed agents.'};
   }
   if (name === 'start_work') {
     const input = z.object({ project_id: z.string().min(1), requirement: z.string().trim().min(1).max(24000), cli_type:z.string().refine(id=>agentDescriptors().some(agent=>agent.id===id),'Unknown Agent'), attachment_ids: z.array(z.string().min(1).max(64)).max(MAX_IMAGES).optional(), source_message_ids: z.array(z.string().min(1).max(64)).max(4).optional() }).strict().parse(args);
@@ -315,13 +315,13 @@ export async function executePlatformTool(app: FastifyInstance, conversation: Co
     if (name === 'track_session') {
       const native = await platformApi(app, userId, 'GET', `/api/sessions/${encodeURIComponent(sessionId)}/agent-messages`);
       const reference = [...(native.messages || [])].reverse().find(message => message.task_reference)?.task_reference;
-      if (!reference) throw new Error('尚未读取到该标签当前 Agent 请求的原生记录，暂时无法绑定完成通知；不会向标签发送指令');
+      if (!reference) throw new Error('尚未读取到该 agent 当前 Agent 请求的原生记录，暂时无法绑定完成通知；不会向 agent 发送指令');
       const task = trackTask(conversation, sessionId, requirement, Number(display.cursor) || 0, reference);
       // An older observation without a native binding can be upgraded safely.
       if (!task.source_ref) getDb().prepare('UPDATE platform_ai_tasks SET source_ref=?,next_observe_at=0 WHERE id=?').run(reference,task.id);
       return {task_id:task.id,session_id:sessionId,...sessionPresenter(userId)(session),monitoring:true};
     }
-    if (session.mode === 'terminal' && !await sessionManager.getLiveWorkAgent(sessionId)) throw new Error('该标签当前没有运行 Codex/Claude，无法将需求发给工作 Agent');
+    if (session.mode === 'terminal' && !await sessionManager.getLiveWorkAgent(sessionId)) throw new Error('该 agent 当前没有运行 Codex/Claude，无法将需求发给工作 Agent');
     const state = getTracker(sessionId);
     if (display.processState === 'waiting_for_input' && (display.promptType === 'confirmation' || display.promptType === 'choice' || state?.state.isPermission)) throw new Error('目标会话正在等待交互确认，请先处理这个提示后发送需求');
     if (!sessionManager.isSessionActive(sessionId)) throw new Error('目标会话当前未运行，请先恢复该会话');

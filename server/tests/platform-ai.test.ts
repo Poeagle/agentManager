@@ -258,7 +258,7 @@ describe('project-wide automatic notifications', () => {
     expect(JSON.parse(outbound![1].body).content).toBe('**Project | 交互体验**\n\n验收通过');
   });
 
-  it('lets the Super Agent send a queued result read on the web before assessment', async () => {
+  it('lets the superAgent send a queued result read on the web before assessment', async () => {
     configure();subscription();seedSession();
     getDb().prepare("UPDATE sessions SET codex_session_id='native-read' WHERE id='session-1'").run();
     let time=Date.now();vi.spyOn(Date,'now').mockImplementation(()=>time);
@@ -299,7 +299,7 @@ describe('project-wide automatic notifications', () => {
     worker.tick();await worker.drain();expect(sent()).toHaveLength(1);
   });
 
-  it('records an already-read result and keeps it on the web when Super Agent holds it', async () => {
+  it('records an already-read result and keeps it on the web when superAgent holds it', async () => {
     configure();subscription();seedSession();getDb().prepare("UPDATE sessions SET codex_session_id='native-read' WHERE id='session-1'").run();
     const message=finalMessage('已查看的答复');nativeMessages=[message];const now=new Date(Date.now()+1000).toISOString();
     getDb().prepare("INSERT INTO notifications(user_id,session_id,native_id,source_id,message_id,kind,state,title,body,read_at,created_at,updated_at) VALUES (?,'session-1','native-read','msg-1','msg-1','result','info','完成',?,?,?,?)").run(member,message.text,now,now,now);
@@ -307,11 +307,11 @@ describe('project-wide automatic notifications', () => {
     vi.mocked(channelSession.readOrQueueChannelReport).mockReturnValue({action:'hold',content:''});
     const fetchMock=provider();await checkAndDeliver();
     expect(channelSession.readOrQueueChannelReport).toHaveBeenCalledWith(expect.anything(),expect.anything(),undefined,true);
-    expect(notices()).toEqual([expect.objectContaining({status:'cancelled',error:'项目经理已保留在网页'})]);
+    expect(notices()).toEqual([expect.objectContaining({status:'cancelled',error:'superAgent 已保留在网页'})]);
     expect(fetchMock.mock.calls.filter(call=>String(call[0]).startsWith('https://notify.example'))).toHaveLength(0);
   });
 
-  it('lets Super Agent hold a question already viewed in the web', async () => {
+  it('lets superAgent hold a question already viewed in the web', async () => {
     configure();subscription();seedSession();getDb().prepare("UPDATE sessions SET codex_session_id='native-read' WHERE id='session-1'").run();
     const message=finalMessage('请选择环境');nativeMessages=[message];const now=new Date(Date.now()+1000).toISOString();
     getDb().prepare("INSERT INTO notifications(user_id,session_id,native_id,source_id,message_id,kind,state,title,body,read_at,created_at,updated_at) VALUES (?,'session-1','native-read','question:q','question-msg','question','pending','问题','选择环境',?,?,?)").run(member,now,now,now);
@@ -346,7 +346,7 @@ describe('project-wide automatic notifications', () => {
     expect(fetchMock.mock.calls.filter(call=>String(call[0]).startsWith('https://notify.example'))).toHaveLength(0);
   });
 
-  it('lets Super Agent send a structured error and hold an already-read question', async () => {
+  it('lets superAgent send a structured error and hold an already-read question', async () => {
     configure();subscription();seedSession();getDb().prepare("UPDATE sessions SET codex_session_id='native-events' WHERE id='session-1'").run();
     const now=new Date(Date.now()+1000).toISOString();
     const insert=getDb().prepare("INSERT INTO notifications(user_id,session_id,native_id,source_id,kind,state,title,body,read_at,created_at,updated_at) VALUES (?,'session-1','native-events',?,?, 'pending','提示',?,?,?,?)");
@@ -359,7 +359,7 @@ describe('project-wide automatic notifications', () => {
     expect(fetchMock.mock.calls.filter(call=>String(call[0]).startsWith('https://model.example'))).toHaveLength(0);
   });
 
-  it('gives Super Agent the handled state of an error after recovery', async () => {
+  it('gives superAgent the handled state of an error after recovery', async () => {
     configure();subscription();seedSession();getDb().prepare("UPDATE sessions SET codex_session_id='native-recovery' WHERE id='session-1'").run();
     const now=new Date(Date.now()+1000).toISOString();
     getDb().prepare("INSERT INTO notifications(user_id,session_id,native_id,source_id,message_id,kind,state,title,body,created_at,updated_at) VALUES (?,'session-1','native-recovery','error:turn','failure-1','error','recovering','出错','失败',?,?)").run(member,now,now);
@@ -446,7 +446,7 @@ describe('project-wide automatic notifications', () => {
     await checkAndDeliver(); expect(notices()).toHaveLength(0); expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('automatically includes newly created tabs through session events and recovers delayed native finals', async () => {
+  it('automatically includes newly created agents through session events and recovers delayed native finals', async () => {
     configure(); subscription(); provider(); worker.start();
     worker.tick(); await worker.drain();
     seedSession('new-tab');
@@ -746,7 +746,7 @@ describe('durable platform AI tool execution', () => {
   it('does not append an unsolicited new-task offer to a status query', async () => {
     configure();seedSession();
     vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce(toolResponse('list_project_tabs',{project_id:'p'}))
-      .mockResolvedValueOnce(providerResponse({content:'当前没有运行任务。\n\n需要我在某个标签页开新任务吗？'})));
+      .mockResolvedValueOnce(providerResponse({content:'当前没有运行任务。\n\n需要我在某个 agent 开新任务吗？'})));
     inbound('有哪些任务正在跑？');worker.tick();await worker.drain();
     expect(getDb().prepare("SELECT content FROM platform_ai_messages WHERE role='assistant'").get()).toEqual({content:'当前没有运行任务。'});
   });
@@ -776,7 +776,7 @@ describe('durable platform AI tool execution', () => {
     await executePlatformTool(app,conversation,'start_work',JSON.stringify({project_id:'p',cli_type:'codex',requirement:'expanded',source_message_ids:[first.message_id]}),'clarified',second.message_id);
     expect(spawn.mock.calls[0][2]).toBe('查看当前未完成的jira\n\n项目是 Project，用 Codex\n\n[Platform task reference: clarified]');
   });
-  it('immediately submits a clarification to a busy tab and tracks the original request plus correction', async () => {
+  it('immediately submits a clarification to a busy agent and tracks the original request plus correction', async () => {
     configure();seedSession('target-tab');seedSession('other-busy-tab');
     vi.spyOn(manager,'isSessionActive').mockReturnValue(true);
     const received=inbound('我说的是 v1.0.1 这个版本的','followup');const conversation=getConversation(received.conversation_id)!;
@@ -787,7 +787,7 @@ describe('durable platform AI tool execution', () => {
     expect(executeRequests).toHaveLength(0);expect(inputRequests).toEqual([{input:'我说的是 v1.0.1 这个版本的\n\n[Platform task reference: clarification]'}]);
     expect(getDb().prepare('SELECT requirement FROM platform_ai_tasks WHERE id=?').get(result.task_id)).toEqual({requirement:'查看项目当前未完成的 Jira\n\n用户补充：我说的是 v1.0.1 这个版本的'});
   });
-  it('forwards to busy terminal tabs with a live agent but never sends natural-language requests to a plain shell',async()=>{
+  it('forwards to busy terminal agents with a live agent but never sends natural-language requests to a plain shell',async()=>{
     configure();seedSession();getDb().prepare("UPDATE sessions SET mode='terminal' WHERE id='session-1'").run();
     vi.spyOn(manager,'isSessionActive').mockReturnValue(true);
     const live=vi.spyOn(manager,'getLiveWorkAgent').mockResolvedValue(null);
@@ -1032,7 +1032,7 @@ describe('session observation and notification reliability', () => {
     expect(task.next_observe_at-Date.now()).toBeGreaterThan(290000);
     expect(getDb().prepare('SELECT COUNT(*) AS n FROM platform_ai_outbox').get()).toEqual({n:0});
   });
-  it('reports an authorization question from a tab event without calling a model', async () => {
+  it('reports an authorization question from a agent event without calling a model', async () => {
     configure();seedSession();const received=inbound();
     const task=trackTask(getConversation(received.conversation_id)!,'session-1','分析项目');
     display={cursor:5,output:'Do you want to allow reading this directory? (y/n)',processState:'waiting_for_input',promptType:'confirmation'};

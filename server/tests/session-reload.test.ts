@@ -21,7 +21,7 @@ let cleanup:()=>void;
 const saved={useTmux:config.useTmux,useDtach:config.useDtach},native='019ff001-3434-7434-8434-343434343434';
 beforeEach(()=>{vi.useFakeTimers({toFake:['setTimeout','clearTimeout','setInterval','clearInterval']});vi.clearAllMocks();vi.mocked(readCodexRuntime).mockResolvedValue({state:'idle'} as any);vi.mocked(prepareCodexReload).mockResolvedValue('0.166.0');const db=createTestDatabase();cleanup=db.cleanup;vi.stubEnv('CODEX_HOME',db.dir);config.useTmux=false;config.useDtach=false;vi.stubEnv('AGENTMANAGER_CODEX_STREAM_SOCKET','');vi.stubEnv('AGENTMANAGER_CODEX_PROVIDER_ENGINES','');getDb().prepare("INSERT INTO projects(id,name,path) VALUES('reload-project','Reload',?)").run(db.dir);getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,codex_session_id) VALUES('reload-test','reload-project','Do not submit this old task','running','session','codex',?)").run(native);getDb().prepare("INSERT INTO conversation_attachments(session_id,client_id,input_key,input_text,attachments) VALUES('reload-test','attachment','k','text','[]')").run();initAccountUsage();});
 afterEach(async()=>{await stopUsageJobs();await killSession('reload-test');vi.clearAllTimers();vi.useRealTimers();vi.unstubAllEnvs();Object.assign(config,saved);cleanup();});
-describe('explicit tab reload',()=>{
+describe('explicit agent reload',()=>{
  it('leaves a busy legacy engine untouched when an automatic streaming upgrade is requested',async()=>{
   vi.mocked(readCodexRuntime).mockResolvedValue({state:'running'} as any);
   expect(await reloadCodexSessionById('reload-test',{idleOnly:true})).toMatchObject({ok:false});expect(fork).not.toHaveBeenCalled();expect(getSession('reload-test')?.status).toBe('running');

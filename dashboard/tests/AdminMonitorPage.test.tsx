@@ -110,7 +110,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(api.admin.monitor).mockResolvedValue(response);
   vi.mocked(api.admin.serverResources).mockResolvedValue({ server_resources: response.server_resources });
-  vi.mocked(api.admin.renameMonitorTab).mockResolvedValue({ ok: true, tab: { id: 'session-live-1234', name: '新标签名' } });
+  vi.mocked(api.admin.renameMonitorTab).mockResolvedValue({ ok: true, tab: { id: 'session-live-1234', name: '新 agent 名称' } });
   vi.mocked(api.admin.deleteMonitorTab).mockResolvedValue({ ok: true, session_continues: false });
 });
 
@@ -215,19 +215,19 @@ describe('administrator monitor page', () => {
     expect(screen.getByText('正在分析慢查询日志…')).toBeInTheDocument();
     expect(screen.queryByText('Old completed task')).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: '打开会话标签 性能排查' }));
+    await user.click(screen.getByRole('button', { name: '打开 agent 性能排查' }));
     expect(onOpenSession).toHaveBeenCalledWith('project-1', 'session-live-1234');
 
     await user.click(screen.getByRole('button', { name: '性能排查 的更多操作' }));
     await user.click(screen.getByRole('menuitem', { name: '重命名' }));
-    const nameInput = screen.getByLabelText('会话标签名称');
+    const nameInput = screen.getByLabelText('agent 名称');
     await user.clear(nameInput);
-    await user.type(nameInput, '新标签名{Enter}');
-    expect(api.admin.renameMonitorTab).toHaveBeenCalledWith('user-1', 'project-1', 'session-live-1234', '新标签名');
+    await user.type(nameInput, '新 agent 名称{Enter}');
+    expect(api.admin.renameMonitorTab).toHaveBeenCalledWith('user-1', 'project-1', 'session-live-1234', '新 agent 名称');
 
     await user.click(await screen.findByRole('button', { name: '性能排查 的更多操作' }));
     await user.click(screen.getByRole('menuitem', { name: '停止并关闭' }));
-    expect(screen.getByText('停止并关闭会话？')).toBeInTheDocument();
+    expect(screen.getByText('停止并关闭 agent？')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '停止并关闭' }));
     expect(api.admin.deleteMonitorTab).toHaveBeenCalledWith('user-1', 'project-1', 'session-live-1234');
 

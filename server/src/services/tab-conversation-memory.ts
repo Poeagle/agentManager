@@ -62,7 +62,7 @@ async function ensureDirectory(path: string, create = false): Promise<boolean> {
     throw error;
   });
   if (!stat) return false;
-  if (!stat.isDirectory()) throw Error('标签页归档目录无效');
+  if (!stat.isDirectory()) throw Error('agent 归档目录无效');
   return true;
 }
 
@@ -70,7 +70,7 @@ async function openRegular(path: string, flags = constants.O_RDONLY): Promise<Fi
   const file = await open(path, flags | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600);
   if ((await file.stat()).isFile()) return file;
   await file.close();
-  throw Error('标签页归档文件无效');
+  throw Error('agent 归档文件无效');
 }
 
 async function syncDirectory(path: string): Promise<void> {
@@ -100,11 +100,11 @@ async function readIndex(path: string, storageRoot = memoryRoot(), migrating = f
     }
     const data = await file.readFile();
     const encrypted = archiveCiphertext(data);
-    if (!encrypted && archiveEncryptionEnabled() && !migrating) throw Error('标签页归档索引尚未完成加密迁移');
+    if (!encrypted && archiveEncryptionEnabled() && !migrating) throw Error('agent 归档索引尚未完成加密迁移');
     const index: Index = JSON.parse((encrypted ? openArchive(data, archiveIdentity(path, 'index')) : data).toString('utf8'));
-    if (encrypted !== (index.encrypted === true)) throw Error('标签页归档索引格式不一致');
+    if (encrypted !== (index.encrypted === true)) throw Error('agent 归档索引格式不一致');
     if (!Number.isSafeInteger(index.bytes) || index.bytes < 0 || !Array.isArray(index.sources) || !Array.isArray(index.entries)) {
-      throw Error('标签页归档索引无效');
+      throw Error('agent 归档索引无效');
     }
     if (encrypted && stat.size <= maxIndexCacheBytes && !migrating) {
       indexCache.set(path, { fingerprint, data: index, bytes: stat.size });
@@ -142,19 +142,19 @@ async function saveIndex(path: string, index: Index) {
 async function writeAt(file: FileHandle, data: Buffer, position: number) {
   for (let offset = 0; offset < data.length;) {
     const { bytesWritten } = await file.write(data, offset, data.length - offset, position + offset);
-    if (!bytesWritten) throw Error('标签页归档写入未完成');
+    if (!bytesWritten) throw Error('agent 归档写入未完成');
     offset += bytesWritten;
   }
 }
 
 async function readAt(file: FileHandle, position: number, bytes: number): Promise<Buffer> {
   if (!Number.isSafeInteger(position) || position < 0 || !Number.isSafeInteger(bytes) || bytes < 0 || bytes > maxMessageBytes) {
-    throw Error('标签页归档位置无效');
+    throw Error('agent 归档位置无效');
   }
   const data = Buffer.alloc(bytes);
   for (let offset = 0; offset < bytes;) {
     const { bytesRead } = await file.read(data, offset, bytes - offset, position + offset);
-    if (!bytesRead) throw Error('标签页归档正文不完整');
+    if (!bytesRead) throw Error('agent 归档正文不完整');
     offset += bytesRead;
   }
   return data;
@@ -180,7 +180,7 @@ async function writeEncryptedEntry(file: FileHandle, path: string, kind: string,
     const ciphertext = sealArchive(plain, identity);
     await writeAt(file, ciphertext, position);
     if (verify && !openArchive(await readAt(file, position, ciphertext.length), identity).equals(plain)) {
-      throw Error('标签页归档迁移校验失败');
+      throw Error('agent 归档迁移校验失败');
     }
     if (blocks) blocks.push({ bytes: plain.length, chars: plain.toString('utf8').length });
     position += ciphertext.length;
@@ -268,12 +268,12 @@ export async function migrateTabArchiveEncryption() {
       const files = await readdir(path, { withFileTypes: true });
       if (files.some(file => file.name === 'conversation.md')) {
         const index = await readIndex(path, root, true);
-        if (!index.entries.length && !index.encrypted) throw Error('旧标签页归档缺少消息索引');
+        if (!index.entries.length && !index.encrypted) throw Error('旧 agent 归档缺少消息索引');
         if (index.encrypted) {
           // The encrypted index is published before retiring the old source.
           const body = await openRegular(dialogueFile(path, index));
           try {
-            if ((await body.stat()).size < index.bytes) throw Error('标签页归档正文不完整');
+            if ((await body.stat()).size < index.bytes) throw Error('agent 归档正文不完整');
             for (const entry of index.entries) await readEncryptedEntry(body, path, 'body', entry);
           } finally { await body.close(); }
           await rm(join(path, 'conversation.md'));
@@ -314,7 +314,7 @@ async function appendDialogue(path: string, index: Index, source: Source, spool:
   };
   try {
     const stat = await file.stat();
-    if (stat.size < position) throw Error('标签页归档正文不完整');
+    if (stat.size < position) throw Error('agent 归档正文不完整');
     // A restart between the append and index commit can leave an unindexed tail.
     if (stat.size > position) await file.truncate(position);
     if (index.encrypted) {
@@ -328,7 +328,7 @@ async function appendDialogue(path: string, index: Index, source: Source, spool:
       index.bytes = position;
       return;
     }
-    if (!position) await append(Buffer.from('# 标签页对话归档\n\n'));
+    if (!position) await append(Buffer.from('# agent 对话归档\n\n'));
     if (!existing.size) await append(Buffer.from(`## 会话阶段 ${source.number}\n\n`));
     for (const entry of pending.reverse()) {
       const label = { user: '用户', progress: 'Progress', final: 'Final' }[entry.kind];
@@ -358,7 +358,7 @@ async function captureDialogue(context: AgentContext, path: string, current: () 
   const { session, nativeId, projectPath } = context;
   const index = structuredClone(await readIndex(path));
   if (archiveEncryptionEnabled() && !index.encrypted) {
-    if (index.entries.length) throw Error('标签页归档需要完成加密迁移');
+    if (index.entries.length) throw Error('agent 归档需要完成加密迁移');
     index.encrypted = true;
   }
   const key = sourceKey(context);

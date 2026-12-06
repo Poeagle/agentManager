@@ -27,7 +27,7 @@ afterEach(async () => {
 });
 
 describe('per-user UI state API', () => {
-  it('persists tab state and isolates it by authenticated user', async () => {
+  it('persists agent state and isolates it by authenticated user', async () => {
     const value = {
       terminalInstances: [{ id: 'session-1', label: 'Terminal 1', customLabel: 'test1' }],
       activeTerminalId: 'session-1',

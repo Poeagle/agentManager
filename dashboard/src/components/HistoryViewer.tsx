@@ -23,7 +23,7 @@ interface HistoryViewerProps {
   resumeFailed?: boolean;
 }
 
-export function HistoryViewer({ sessionId, onClose, ended = false, stopReason, title, closeTitle, closeActionLabel = '关闭会话', onResume, resuming = false, resumeFailed = false }: HistoryViewerProps) {
+export function HistoryViewer({ sessionId, onClose, ended = false, stopReason, title, closeTitle, closeActionLabel = '关闭 agent', onResume, resuming = false, resumeFailed = false }: HistoryViewerProps) {
   const [loading, setLoading] = useState(true);
   const [empty, setEmpty] = useState(false);
   const [closing, setClosing] = useState(false);
@@ -152,7 +152,7 @@ export function HistoryViewer({ sessionId, onClose, ended = false, stopReason, t
     try {
       await onClose();
     } catch (error) {
-      setCloseError(error instanceof Error ? error.message : '关闭会话失败，请重试');
+      setCloseError(error instanceof Error ? error.message : '关闭 agent 失败，请重试');
     } finally {
       closingRef.current = false;
       setClosing(false);

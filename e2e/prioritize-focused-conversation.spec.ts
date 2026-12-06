@@ -52,7 +52,7 @@ test('the focused conversation renders while workspace lists are still loading',
   await page.goto('/');
   const chat = page.getByRole('region', { name: '会话对话' }).filter({ visible: true });
   await expect(chat.getByText('焦点会话的历史', { exact: true })).toBeVisible();
-  const navigation = page.locator(`#project-session-branch-${project.id}`).getByRole('navigation', { name: '会话标签' });
+  const navigation = page.locator(`#project-session-branch-${project.id}`).getByRole('navigation', { name: 'agent 列表' });
   const activeTab = navigation.getByRole('button', { name: '焦点会话的历史', exact: true });
   await expect(activeTab).toHaveAttribute('aria-current', 'true');
   let releaseLists!: () => void;
@@ -80,7 +80,7 @@ test('the focused conversation renders while workspace lists are still loading',
   });
   try {
     await page.reload();
-    await expect(page.getByRole('button', { name: `收起 ${project.name} 的会话` }))
+    await expect(page.getByRole('button', { name: `收起 ${project.name} 的 agent` }))
       .toHaveAttribute('aria-expanded', 'true');
     await expect(activeTab).toHaveAttribute('aria-current', 'true');
     await expect(navigation.getByRole('button', { name: '背景会话的历史', exact: true })).toBeVisible();

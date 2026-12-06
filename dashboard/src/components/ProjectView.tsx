@@ -1339,9 +1339,9 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
   const sessionSwitcher = workspaceTabs.length > 0 && <button
         type="button"
         className="workspace-subtab-action workspace-compact-session-switcher"
-        aria-label="切换会话"
+        aria-label="切换 agent"
         aria-haspopup="dialog"
-        title="切换会话"
+        title="切换 agent"
         onClick={() => setShowTabSwitcher(true)}
       >
         <List className="h-4 w-4" aria-hidden="true" />
@@ -1580,8 +1580,8 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
         <input
           type="search"
           autoFocus={nestedSessionNavigation}
-          aria-label="搜索会话"
-          placeholder="搜索会话"
+          aria-label="搜索 agent"
+          placeholder="搜索 agent"
           value={sessionSearch}
           onChange={event => setSessionSearch(event.target.value)}
           onKeyDown={event => {
@@ -1595,7 +1595,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
         />
       </form>}
       {scheduledToggleError && <p role="alert" className="px-2 py-1 text-xs text-[var(--error)]">{scheduledToggleError}</p>}
-      <nav ref={sessionTabList} aria-label="会话标签" className="workspace-session-list">
+      <nav ref={sessionTabList} aria-label="agent 列表" className="workspace-session-list">
         {visibleWorkspaceTabs.map(({ tab: inst, depth, hasChildren }) => {
           const nativeRow = nativeRows.get(inst.id);
           const expanded = !collapsedSessionBranches.has(inst.id);
@@ -1628,7 +1628,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
           const isHarness = inst.id === HARNESS_TAB.id;
           const isActive = (!nestedSessionNavigation || active) && inst.id === activeWorkspaceTab;
           const schedule = isHarness ? undefined : scheduleForSession(inst.id, label);
-          const parentLabel = depth ? '由上级标签页创建' : '由其他标签页创建，上级当前未打开';
+          const parentLabel = depth ? '由上级 agent 创建' : '由其他 agent 创建，上级当前未打开';
           const session = sessionLookup.get(inst.id) || allSessionLookup.get(inst.id);
           const account = session?.agent_account_label;
           const closeLabel = isHarness ? '关闭' : session?.my_access_level === 'read' || session?.my_access_level === 'write'
@@ -1703,7 +1703,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
                   {tabIcon}
                   <input
                     ref={renameInputRef}
-                    aria-label="标签名称"
+                    aria-label="agent 名称"
                     autoFocus
                     value={editingTabValue}
                     onChange={(e) => setEditingTabValue(e.target.value)}
@@ -1746,7 +1746,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
                 </button>
               )}
               {schedule && editingTabId !== inst.id && <SessionScheduleButton {...schedule} />}
-              {!isHarness&&session?.can_manage_access&&<button type="button" onClick={()=>setSharingTab({id:inst.id,label})} className="workspace-tab-close" aria-label={`授权 ${label}`} title="标签页授权"><Users className="w-3 h-3" /></button>}
+              {!isHarness&&session?.can_manage_access&&<button type="button" onClick={()=>setSharingTab({id:inst.id,label})} className="workspace-tab-close" aria-label={`授权 ${label}`} title="agent 授权"><Users className="w-3 h-3" /></button>}
               <button
                 type="button"
                 onClick={(e) => {
@@ -1770,7 +1770,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
           );
         })}
         {closeError && <p role="alert" className="workspace-session-empty text-[var(--error)]">{closeError}</p>}
-        {sessionFilter && visibleWorkspaceTabs.length === 0 && <p className="workspace-session-empty" role="status">没有匹配的会话</p>}
+        {sessionFilter && visibleWorkspaceTabs.length === 0 && <p className="workspace-session-empty" role="status">没有匹配的 agent</p>}
         {nestedSessionNavigation && workspaceTabs.length === 0 && <p className="workspace-session-empty">
           {projHydrated && projectHistoryLoaded ? '暂无会话' : '正在恢复会话…'}
         </p>}
@@ -1786,9 +1786,9 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
             ref={sessionSearchToggle}
             type="button"
             className="workspace-subtab-action workspace-session-search-toggle"
-            aria-label={showSessionSearch ? '关闭会话搜索' : '搜索会话'}
+            aria-label={showSessionSearch ? '关闭 agent 搜索' : '搜索 agent'}
             aria-expanded={showSessionSearch}
-            title={showSessionSearch ? '关闭会话搜索' : '搜索会话'}
+            title={showSessionSearch ? '关闭 agent 搜索' : '搜索 agent'}
             onClick={() => {
               setShowSessionSearch(open => !open);
               setSessionSearch('');
@@ -1824,14 +1824,14 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
           </aside>
 
           <div className="workspace-project-content flex-1 min-w-0 min-h-0 flex flex-col">
-            <div ref={setFileTabsHost} className="workspace-file-tabs-host" aria-label="打开的文件标签" hidden={!showFileWorkspace} />
+            <div ref={setFileTabsHost} className="workspace-file-tabs-host" aria-label="打开的文件" hidden={!showFileWorkspace} />
 
         {/* Panel content */}
         <div className="flex-1 min-h-0 relative">
           {/* Terminal mode */}
           <div className="h-full absolute inset-0" style={{visibility:activeMode==='terminal'?'visible':'hidden',pointerEvents:activeMode==='terminal'?'auto':'none'}}>
               {terminalInstances.length === 0 && <div role="status" className="flex h-full items-center justify-center text-xs" style={{ color: 'var(--text-secondary)' }}>
-                {projHydrated && projectHistoryLoaded ? '暂无打开的会话，点击项目行右侧的「＋」新建。' : '正在恢复会话…'}
+                {projHydrated && projectHistoryLoaded ? '暂无打开的 agent，点击项目行右侧的「＋」新建。' : '正在恢复会话…'}
               </div>}
 
               {/* Terminal instances stay mounted so tab switches preserve terminal state. */}

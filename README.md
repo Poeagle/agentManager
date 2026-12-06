@@ -115,7 +115,7 @@ picker may omit empty folders depending on browser support.
 Conversation timestamps follow the browser clock and timezone. A timestamp on
 normal settings responses calibrates server/native log times to the browser;
 there is no extra polling or external clock lookup. Historical messages keep
-stable event times across tab switches. Original timestamps and native ordering
+stable event times across agent switches. Original timestamps and native ordering
 are preserved, and active durations use a monotonic clock in the native clock
 domain. Progress metadata appears after completion, with elapsed time since the
 previous completed progress (or the user message). Partial statistics show known
@@ -192,9 +192,9 @@ restore the original draft, or keep it available for recovery when newer input
 already exists. A confirmed native message echo takes precedence over a late
 HTTP error, avoiding duplicate drafts of messages that were already accepted.
 
-Codex tab activity and status use the exact bound native rollout conversation.
+Codex agent activity and status use the exact bound native rollout conversation.
 Native task, message and tool events advance its activity clock; terminal redraws,
-tab changes and reconnects do not. Status distinguishes running, waiting for input,
+agent switches and reconnects do not. Status distinguishes running, waiting for input,
 turn ended, interrupted and unknown. A finished turn is not proof of business task
 completion. Native stream events remain usable before the log exists. Without
 either native events or confirmed history, activity remains unknown. Visible dashboards
@@ -231,7 +231,7 @@ New Codex conversations with valid native metadata show green **Ready** until
 their first turn. Unanswered asynchronous questions show yellow attention even
 after a turn ends, or while the agent continues working. **Ignore all** removes
 the current session's pending question cards permanently for your account,
-including after tab switches, reloads and history replay; it sends no answer to
+including after agent switches, reloads and history replay; it sends no answer to
 the agent. Later questions retain their own reminders.
 
 Chat image previews offer downloads as PNG, JPEG, WebP or the original file;
@@ -360,9 +360,9 @@ Memory uses Linux `MemAvailable`, or on macOS an estimate from the free, inactiv
 After 30 seconds at or above the threshold, the platform can pause one eligible
 session. Memory must remain below the threshold for 30 seconds before automatic
 cleanup can act again. Only resumable local Agent sessions confirmed idle by
-both the terminal tracker and the native runtime are eligible. Shell tabs and
+both the terminal tracker and the native runtime are eligible. Shell agents and
 sessions waiting for input are left open. The saved screen and conversation
-remain accessible, and the tab shows the memory pressure reason and Resume
+remain accessible, and the agent shows the memory pressure reason and Resume
 action.
 
 ### Platform management and roles
@@ -400,9 +400,9 @@ permissions migrate automatically. Legacy Agent sessions and scheduled targets
 become Sessions, while native conversation identities and history are retained.
 Previously assigned extra default roles become custom roles; unused ones are removed.
 
-Ended session tabs show **恢复会话** and **关闭会话** in the center of the terminal.
-Close releases session resources and removes the saved tab; a cleanup failure
-keeps the tab open with a retryable error. Conversation history remains available
+Ended agents show **恢复会话** and **关闭 agent** in the center of the terminal.
+Close releases session resources and removes the saved agent; a cleanup failure
+keeps the agent open with a retryable error. Conversation history remains available
 through the existing history views.
 
 ### Security model

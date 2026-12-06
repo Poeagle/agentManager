@@ -140,7 +140,7 @@ export const sharedKnowledgeRoutes: FastifyPluginAsync = async app => {
   function sourceTab(req: FastifyRequest, tabId: string) {
     const session = getSession(tabId);
     if (!session?.project_id || session.created_by_user_id !== req.user!.id || !agentDocsTabAccessible(session)) {
-      throw new KnowledgeError(404, '标签页不可访问');
+      throw new KnowledgeError(404, 'agent 不可访问');
     }
     return { id: session.id, projectId: session.project_id, conversationStartedAt: session.created_at, userId: req.user!.id };
   }
@@ -156,7 +156,7 @@ export const sharedKnowledgeRoutes: FastifyPluginAsync = async app => {
     const tab = sourceTab(req, tabId);
     const target = resolveKnowledgeScope(scope, tab.projectId, tab.userId)!;
     const data = revision && await readTabKnowledgeChange(target, tab.id, kind, id, revision);
-    if (!data) throw new KnowledgeError(404, '找不到该标签页的变更记录');
+    if (!data) throw new KnowledgeError(404, '找不到该 agent 的变更记录');
     return data;
   }));
 
@@ -225,7 +225,7 @@ export const sharedKnowledgeRoutes: FastifyPluginAsync = async app => {
       return permanentlyDeleteMemory(access.scope, parsed, userId);
     }
     const { message_id, ...input } = parsed;
-    if (message_id) throw new KnowledgeError(400, '归档消息引用必须由所属标签页提交');
+    if (message_id) throw new KnowledgeError(400, '归档消息引用必须由所属 agent 提交');
     return { item: await writeKnowledge(access.scope, input, { user_id: req.user!.id }) };
   }));
 
@@ -321,7 +321,7 @@ export function registerAgentKnowledgeRoutes(app: FastifyInstance, scopeFor: (re
     if (scope === 'platform' && !userHasPermission(userId, 'settings', 'write')) throw new KnowledgeError(403, '缺少平台共享知识写权限');
     const parsed = parse(agentChange, req.body);
     const messageId = 'message_id' in parsed ? parsed.message_id : undefined;
-    if (messageId && (!source || !await readTabConversationMemory(source.id, messageId, 0))) throw new KnowledgeError(400, '找不到本标签页的归档消息');
+    if (messageId && (!source || !await readTabConversationMemory(source.id, messageId, 0))) throw new KnowledgeError(400, '找不到本 agent 的归档消息');
     if (isPrivateKnowledge(scope) && (privateKnowledgeAllowed === false || source && !claimPrivateKnowledgeTab(source.id, userId))) {
       throw new KnowledgeError(403, '当前会话无法使用个人知识');
     }

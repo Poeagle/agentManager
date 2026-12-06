@@ -23,7 +23,7 @@ describe('authentication session retention',()=>{
   await vi.advanceTimersByTimeAsync(AUTH_SESSION_CLEANUP_INTERVAL_MS-1);expect(getDb().prepare('SELECT token FROM auth_sessions WHERE token=?').get(later)).toBeDefined();await vi.advanceTimersByTimeAsync(1);expect(getDb().prepare('SELECT token FROM auth_sessions WHERE token=?').get(later)).toBeUndefined();
   stop();const retained=createSession(user.id);getDb().prepare("UPDATE auth_sessions SET expires_at=datetime('now','-1 minute') WHERE token=?").run(retained);await vi.advanceTimersByTimeAsync(AUTH_SESSION_CLEANUP_INTERVAL_MS);expect(getDb().prepare('SELECT token FROM auth_sessions WHERE token=?').get(retained)).toBeDefined();expect(onError).not.toHaveBeenCalled();
  });
- it('reclaims expired tab links at startup and on the hourly sweep', async () => {
+ it('reclaims expired agent links at startup and on the hourly sweep', async () => {
   const {user}=fixture();
   getDb().prepare("INSERT INTO sessions(id,task,created_by_user_id) VALUES('tab','Retain history',?)").run(user.id);
   vi.useFakeTimers();

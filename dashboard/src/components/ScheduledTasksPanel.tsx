@@ -14,9 +14,9 @@ import './ScheduledTasksPanel.css';
 
 // The manual-run endpoint returns these skips as 409 with the same message saved in run history.
 const BUSY_SKIP_MESSAGES = new Set([
-  '目标标签页正在执行或等待交互，跳过本次发送',
-  '目标标签页已有未完成的工作或正在忙碌，跳过本次发送',
-  '目标标签页已有排队消息，跳过本次发送',
+  '目标 agent 正在执行或等待交互，跳过本次发送',
+  '目标 agent 已有未完成的工作或正在忙碌，跳过本次发送',
+  '目标 agent 已有排队消息，跳过本次发送',
 ]);
 
 export function ScheduledTasksPanel({
@@ -104,7 +104,7 @@ export function ScheduledTasksPanel({
     ...(projects ? [{ key: 'project', title: '所属项目', filterMode: 'enum' as const, value: scopeLabel }] : []),
     { key: 'name', title: '任务名称', value: (task) => task.name },
     { key: 'schedule', title: '执行计划', value: (task) => `${scheduleDescription(task)} ${task.timezone}` },
-    { key: 'target', title: '目标标签页', value: (task) => task.target_type === 'existing' ? tabNames.get(task.target_session_id ?? '') ?? '现有标签页' : `新建 ${task.new_mode === 'terminal' ? 'Terminal' : 'Session'}` },
+    { key: 'target', title: '目标 agent', value: (task) => task.target_type === 'existing' ? tabNames.get(task.target_session_id ?? '') ?? '现有 agent' : `新建 ${task.new_mode === 'terminal' ? 'Terminal' : 'Session'}` },
     { key: 'state', title: '状态', value: scheduledTaskStatus },
     { key: 'next', title: '下次执行', value: (task) => task.next_run_at, kind: 'date', format: (value) => formatScheduledDate(value == null ? null : String(value), Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC') },
   ]);
@@ -148,7 +148,7 @@ export function ScheduledTasksPanel({
                   const stopped = !!task.stop_reason;
                   const dailyPaused = !!task.daily_paused_until && Date.parse(task.daily_paused_until) > Date.now();
                   const targetLabel = task.target_type === 'existing'
-                    ? tabNames.get(task.target_session_id ?? '') ?? '现有标签页'
+                    ? tabNames.get(task.target_session_id ?? '') ?? '现有 agent'
                     : `新建 ${task.new_mode === 'terminal' ? 'Terminal' : 'Session'}`;
                   return (
                     <tr key={task.id}>

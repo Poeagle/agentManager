@@ -31,14 +31,14 @@ describe('Codex environments UI',()=>{
   fireEvent.change(command,{target:{value:'codex'}});expect(command).toHaveAttribute('aria-invalid','false');expect(screen.getByRole('button',{name:'保存账号 Provider'})).toBeEnabled();
  });
  it('keeps occupancy hidden until Delete opens a dialog and closes it without deleting anything on cancel',async()=>{
-  vi.mocked(api.codexEnvironments.usage).mockResolvedValue({tabs:[{id:'s',user_id:'ymchen',username:'ymchen',project_id:'p',project_name:'Project',name:'Busy tab',status:'running',native_id:'n',model:'Model',busy:true}],busy:true,verified:true});
+  vi.mocked(api.codexEnvironments.usage).mockResolvedValue({tabs:[{id:'s',user_id:'ymchen',username:'ymchen',project_id:'p',project_name:'Project',name:'Busy agent',status:'running',native_id:'n',model:'Model',busy:true}],busy:true,verified:true});
   mount(<CodexAccountProviderEditor environment={account} onSaved={vi.fn()}/>);
   await waitFor(()=>expect(api.codexEnvironments.usage).toHaveBeenCalled());
-  expect(screen.queryByRole('table',{name:'Provider 占用标签页列表'})).not.toBeInTheDocument();
+  expect(screen.queryByRole('table',{name:'Provider 占用 agent 列表'})).not.toBeInTheDocument();
   expect(screen.getByRole('button',{name:'保存账号 Provider'})).toBeDisabled();
   fireEvent.click(screen.getByRole('button',{name:'删除账号 Provider'}));
   const dialog=await screen.findByRole('dialog',{name:'删除 Provider · ymchen Codex'});
-  expect(await within(dialog).findByText('Busy tab')).toBeVisible();expect(within(dialog).getByRole('button',{name:'确认删除 Provider'})).toBeDisabled();
+  expect(await within(dialog).findByText('Busy agent')).toBeVisible();expect(within(dialog).getByRole('button',{name:'确认删除 Provider'})).toBeDisabled();
   fireEvent.click(within(dialog).getByRole('button',{name:'取消',exact:true}));
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();expect(screen.queryByRole('table')).not.toBeInTheDocument();expect(api.codexEnvironments.remove).not.toHaveBeenCalled();
  });
@@ -135,9 +135,9 @@ describe('Codex environments UI',()=>{
  it('creates a new Codex tab with the authorized account instead of falling back to native',async()=>{
   const p:Project={id:'p',name:'Project',path:'/fixture/project',description:null,color:'',created_at:'',tool_access:{can_session:true,can_terminal:false,session_clients:['codex']}};
   vi.mocked(api.sessions.create).mockResolvedValueOnce({ok:true,session:{id:'s'} as any});mount(<ProjectSessionCreateDialog project={p} onClose={vi.fn()} onSessionCreated={vi.fn()}/>);
-  await waitFor(()=>expect(screen.getByRole('combobox',{name:'新标签页 Codex 环境'})).toHaveValue(account.id));await waitFor(()=>expect(screen.getByRole('button',{name:'新建会话'})).toBeEnabled());fireEvent.click(screen.getByRole('button',{name:'新建会话'}));await waitFor(()=>expect(api.sessions.create).toHaveBeenCalledWith(expect.objectContaining({environment_id:account.id,cli_type:'codex'})));
+  await waitFor(()=>expect(screen.getByRole('combobox',{name:'新 agent Codex 环境'})).toHaveValue(account.id));await waitFor(()=>expect(screen.getByRole('button',{name:'新建 agent'})).toBeEnabled());fireEvent.click(screen.getByRole('button',{name:'新建 agent'}));await waitFor(()=>expect(api.sessions.create).toHaveBeenCalledWith(expect.objectContaining({environment_id:account.id,cli_type:'codex'})));
  });
- it('blocks new tabs when no Codex environments are authorized',async()=>{vi.mocked(api.codexEnvironments.list).mockResolvedValueOnce({environments:[]});const ready=vi.fn();const {CodexCreateEnvironment}=await import('../src/components/CodexCreateEnvironment');mount(<CodexCreateEnvironment projectId="p" onChange={vi.fn()} onReady={ready}/>);expect(await screen.findByRole('alert')).toHaveTextContent('没有可使用');expect(ready).toHaveBeenLastCalledWith(false);});
+ it('blocks new agents when no Codex environments are authorized',async()=>{vi.mocked(api.codexEnvironments.list).mockResolvedValueOnce({environments:[]});const ready=vi.fn();const {CodexCreateEnvironment}=await import('../src/components/CodexCreateEnvironment');mount(<CodexCreateEnvironment projectId="p" onChange={vi.fn()} onReady={ready}/>);expect(await screen.findByRole('alert')).toHaveTextContent('没有可使用');expect(ready).toHaveBeenLastCalledWith(false);});
  it('creates a Claude tab with the selected Provider through the normal project flow',async()=>{
   const p:Project={id:'p',name:'Project',path:'/fixture/project',description:null,color:'',created_at:'',tool_access:{can_session:true,can_terminal:false,session_clients:['claude']}};
   vi.mocked(api.sessions.create).mockResolvedValueOnce({ok:true,session:{id:'s'} as any});
@@ -145,7 +145,7 @@ describe('Codex environments UI',()=>{
   const select=await screen.findByRole('combobox',{name:'新会话 Claude Provider'});
   await waitFor(()=>expect(select).toHaveValue('anthropic'));
   fireEvent.change(select,{target:{value:'claude-provider:xindu'}});
-  fireEvent.click(screen.getByRole('button',{name:'新建会话'}));
+  fireEvent.click(screen.getByRole('button',{name:'新建 agent'}));
   await waitFor(()=>expect(api.sessions.create).toHaveBeenCalledWith(expect.objectContaining({
    cli_type:'claude',environment_id:'claude-provider:xindu',client_id:expect.stringMatching(/^[a-f0-9]{32}$/),
   })));
@@ -155,8 +155,8 @@ describe('Codex environments UI',()=>{
   vi.mocked(api.sessions.create).mockResolvedValueOnce({ok:true,session:{id:'s'} as any});
   mount(<ProjectSessionCreateDialog project={p} onClose={vi.fn()} onSessionCreated={vi.fn()}/>);
   await waitFor(()=>expect(screen.getByRole('combobox',{name:'新会话 Claude Provider'})).toHaveValue('anthropic'));
-  await waitFor(()=>expect(screen.getByRole('button',{name:'新建会话'})).toBeEnabled());
-  fireEvent.click(screen.getByRole('button',{name:'新建会话'}));
+  await waitFor(()=>expect(screen.getByRole('button',{name:'新建 agent'})).toBeEnabled());
+  fireEvent.click(screen.getByRole('button',{name:'新建 agent'}));
   await waitFor(()=>expect(api.sessions.create).toHaveBeenCalledWith(expect.objectContaining({
    cli_type:'claude',environment_id:'anthropic',client_id:expect.stringMatching(/^[a-f0-9]{32}$/),
   })));

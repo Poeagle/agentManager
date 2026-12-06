@@ -66,7 +66,7 @@ function ProjectSessionRow({
     <tr className="group" style={{ background: isOpen ? 'var(--bg-tertiary)' : 'transparent', boxShadow: isOpen ? 'inset 2px 0 0 var(--accent)' : 'inset 2px 0 0 transparent' }}>
       <td className="w-8 text-center"><input type="checkbox" aria-label={`选择会话 ${title}`} checked={selected} disabled={deleting||!canDeleteRecord(session)} onChange={onSelect}/></td>
       <td>
-        <button type="button" disabled={pending || session.tab_closed} onClick={() => onOpen(session)} className="block w-full truncate text-left text-xs font-semibold transition-colors group-hover:text-[var(--accent)]" title={isOpen ? '跳转到该标签页' : '打开该会话标签页'}>
+        <button type="button" disabled={pending || session.tab_closed} onClick={() => onOpen(session)} className="block w-full truncate text-left text-xs font-semibold transition-colors group-hover:text-[var(--accent)]" title={isOpen ? '跳转到该 agent' : '打开该 agent'}>
           {title}
         </button>
       </td>
@@ -77,7 +77,7 @@ function ProjectSessionRow({
         {pending && <span className="text-[10px]" role="status">后台删除中</span>}
         {failed && <span className="text-[10px]" style={{ color: 'var(--error)' }}>删除失败，可重试</span>}
         <TableActionButton disabled={deleting || !canDeleteRecord(session)}
-        aria-label={`删除会话 ${title}`} title={pending ? '后台删除中' : canDeleteRecord(session) ? '删除会话记录' : '请先关闭会话后再删除'}
+        aria-label={`删除会话 ${title}`} title={pending ? '后台删除中' : canDeleteRecord(session) ? '删除会话记录' : '请先关闭 agent 后再删除'}
         style={{ color: 'var(--error)' }} onClick={() => onDelete(session)}><Trash2 className="h-3.5 w-3.5" />删除</TableActionButton></TableActions></td>
     </tr>
   );

@@ -289,7 +289,7 @@ export const userRoutes: FastifyPluginAsync = async (app) => {
             seenTabs.add(tab.id);
             const customLabel = typeof tab.customLabel === 'string' ? tab.customLabel.trim() : '';
             const syncedLabel = typeof labels[tab.id] === 'string' ? String(labels[tab.id]).trim() : '';
-            const defaultLabel = typeof tab.label === 'string' && tab.label.trim() ? tab.label.trim() : '未命名标签';
+            const defaultLabel = typeof tab.label === 'string' && tab.label.trim() ? tab.label.trim() : '未命名 agent';
             tabs.push({
               id: tab.id,
               name: customLabel || syncedLabel || defaultLabel,
@@ -496,12 +496,12 @@ export const userRoutes: FastifyPluginAsync = async (app) => {
     if (!requirePermission(req, reply, 'monitor', 'write')) return;
     const { userId, projectId, sessionId } = req.params;
     const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
-    if (!name || name.length > 120) return reply.code(400).send({ error: '标签名称必须为 1–120 个字符' });
+    if (!name || name.length > 120) return reply.code(400).send({ error: 'agent 名称必须为 1–120 个字符' });
     if (!findUserById(userId)) return reply.code(404).send({ error: '用户不存在' });
     const state = readStoredProjectTabState(userId, projectId);
-    if (!state) return reply.code(404).send({ error: '项目标签状态不存在' });
+    if (!state) return reply.code(404).send({ error: '项目导航状态不存在' });
     const tab = state.terminalInstances!.find((value) => value?.id === sessionId);
-    if (!tab) return reply.code(404).send({ error: '会话标签不存在' });
+    if (!tab) return reply.code(404).send({ error: 'agent 不存在' });
     tab.customLabel = name;
     state.terminalLabels = state.terminalLabels && typeof state.terminalLabels === 'object' ? state.terminalLabels : {};
     state.terminalLabels[sessionId] = name;
@@ -519,20 +519,20 @@ export const userRoutes: FastifyPluginAsync = async (app) => {
   app.delete<{
     Params: { userId: string; projectId: string; sessionId: string };
   }>('/admin/monitor/users/:userId/projects/:projectId/tabs/:sessionId', {
-    schema: { description: 'Close a monitored tab with monitor delete permission. An enabled scheduled task targeting the tab blocks closure.' },
+    schema: { description: 'Close a monitored agent with monitor delete permission. An enabled scheduled task targeting the agent blocks closure.' },
   }, async (req, reply) => {
     if (!requirePermission(req, reply, 'monitor', 'delete')) return;
     const { userId, projectId, sessionId } = req.params;
     if (!findUserById(userId)) return reply.code(404).send({ error: '用户不存在' });
     const state = readStoredProjectTabState(userId, projectId);
-    if (!state) return reply.code(404).send({ error: '项目标签状态不存在' });
+    if (!state) return reply.code(404).send({ error: '项目导航状态不存在' });
     const current = state.terminalInstances!;
-    if (!current.some((value) => value?.id === sessionId)) return reply.code(404).send({ error: '会话标签不存在' });
+    if (!current.some((value) => value?.id === sessionId)) return reply.code(404).send({ error: 'agent 不存在' });
     const ownedSession=getDb().prepare('SELECT project_id,created_by_user_id,status FROM sessions WHERE id=?').get(sessionId) as {project_id:string|null;created_by_user_id:string|null;status:string}|undefined;
     if(ownedSession&&(ownedSession.project_id!==projectId||ownedSession.created_by_user_id&&ownedSession.created_by_user_id!==userId))return reply.code(404).send({error:'会话与所选用户或项目不匹配'});
     if (hasEnabledScheduledTasks(sessionId)) return reply.code(409).send(scheduledTabCloseConflict);
     if(ownedSession&&['pending','launching','running','detached','released'].includes(ownedSession.status)) {
-      try{await killSession(sessionId);}catch{return reply.code(503).send({error:'停止会话失败，标签已保留'});}
+      try{await killSession(sessionId);}catch{return reply.code(503).send({error:'停止会话失败，agent 已保留'});}
     }
     if (hasEnabledScheduledTasks(sessionId)) return reply.code(409).send(scheduledTabCloseConflict);
     removeSessionTabs(sessionId, { userId, projectId });

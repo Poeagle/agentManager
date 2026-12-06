@@ -344,7 +344,7 @@ export class ProjectNotifications {
         const key = hash(['prompt', latestUser?.task_reference || latestUser?.timestamp || watch.since_ms, state?.choices || display.choices || [], display.promptType]);
         if (!this.seen(watch, key) && !this.alreadyTracked(watch, latestUser)) {
           const choices: string[] = state?.choices || display.choices || [];
-          this.record(watch, key, 'input', `工作 Agent 正在等待${state?.isPermission ? '授权' : '交互'}确认，请打开对应标签页处理。${choices.length ? '\n\n' + choices.join('\n') : ''}`,replyTurnKey(latestUser));
+          this.record(watch, key, 'input', `工作 Agent 正在等待${state?.isPermission ? '授权' : '交互'}确认，请打开对应 agent 处理。${choices.length ? '\n\n' + choices.join('\n') : ''}`,replyTurnKey(latestUser));
         }
       }
       if(nativeId){

@@ -157,7 +157,7 @@ test('creates, discovers, edits and selects the same Claude Provider in a new se
   activeTab:`project-${project.id}`,
  }}});
  await page.goto('/');
- await page.getByRole('button',{name:'在 Claude Provider flow 新建标签页'}).click();
+ await page.getByRole('button',{name:'在 Claude Provider flow 新建 agent'}).click();
  const mode=page.getByRole('combobox',{name:'选择打开方式'});
  await mode.selectOption('claude');
  await expect(mode).toHaveValue('claude');
@@ -166,8 +166,8 @@ test('creates, discovers, edits and selects the same Claude Provider in a new se
  await providerSelect.selectOption('claude-provider:xindu-real');
  const created=page.waitForRequest(request=>
   new URL(request.url()).pathname==='/api/sessions'&&request.method()==='POST');
- await page.getByRole('dialog',{name:'新建会话 · Claude Provider flow'})
-  .getByRole('button',{name:'新建会话',exact:true}).click();
+ await page.getByRole('dialog',{name:'新建 agent · Claude Provider flow'})
+  .getByRole('button',{name:'新建 agent',exact:true}).click();
  expect((await created).postDataJSON()).toMatchObject({
   cli_type:'claude',environment_id:'claude-provider:xindu-real',client_id:expect.stringMatching(/^[a-f0-9]{32}$/),
  });

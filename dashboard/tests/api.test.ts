@@ -100,7 +100,7 @@ describe('dashboard API client', () => {
     }
   });
 
-  it('sends enhancement requests through the server with the active tab id', async () => {
+  it('sends enhancement requests through the server with the active agent id', async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ prompt: 'Improved prompt' }), {
       status: 200,
       headers: { 'Content-Type': 'application/json' },

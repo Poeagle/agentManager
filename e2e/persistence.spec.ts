@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { join } from 'path';
 import { mkdirSync } from 'node:fs';
 
-test('restores project and terminal tabs from server state after browser storage is lost', async ({ page }) => {
+test('restores project and terminal agents from server state after browser storage is lost', async ({ page }) => {
   const status = await (await page.request.get('/api/auth/status')).json();
   const auth = await page.request.post(status.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
     data: { username: 'e2e-admin', display_name: 'E2E Admin', password: 'test-password' },
@@ -30,7 +30,7 @@ test('restores project and terminal tabs from server state after browser storage
   expect((await page.request.put('/api/user-state/app', {
     data: {
       value: {
-        projectTabs: [{ projectId: project.id, projectName: project.name, customName: 'Durable Project Tab' }],
+        projectTabs: [{ projectId: project.id, projectName: project.name, customName: 'Durable Project Agent' }],
         activeTab: `project-${project.id}`,
       },
     },
@@ -48,12 +48,12 @@ test('restores project and terminal tabs from server state after browser storage
   })).ok()).toBeTruthy();
 
   await page.goto('/');
-  await expect(page.getByText('Durable Project Tab', { exact: true })).toBeVisible();
+  await expect(page.getByText('Durable Project Agent', { exact: true })).toBeVisible();
   await expect(page.getByText('persistent-test1', { exact: true }).first()).toBeVisible();
   await page.evaluate(() => localStorage.clear());
   await page.reload();
 
-  await expect(page.getByText('Durable Project Tab', { exact: true })).toBeVisible();
+  await expect(page.getByText('Durable Project Agent', { exact: true })).toBeVisible();
   await expect(page.getByText('persistent-test1', { exact: true }).first()).toBeVisible();
 
   // A second reload proves the first hydration was not a one-off local cache hit.
@@ -68,7 +68,7 @@ test('restores project and terminal tabs from server state after browser storage
 });
 
 
-test('reopening a project restores a tab name saved while that project was closed', async ({ page }) => {
+test('reopening a project restores a agent name saved while that project was closed', async ({ page }) => {
   const status = await (await page.request.get('/api/auth/status')).json();
   expect((await page.request.post(status.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
     data: { username: 'e2e-admin', password: 'test-password' },
@@ -92,7 +92,7 @@ test('reopening a project restores a tab name saved while that project was close
       hiddenSessionIds: [],
     } } })).ok()).toBe(true);
   };
-  await saveTabName('Original saved tab');
+  await saveTabName('Original saved agent');
   await page.request.put('/api/settings', { data: { settings: { statusline_prompted: 'true' } } });
   await page.request.put('/api/user-state/app', { data: { value: {
     projectTabs: [{ projectId: project.id, projectName: project.name }],
@@ -100,16 +100,16 @@ test('reopening a project restores a tab name saved while that project was close
   } } });
 
   await page.goto('/');
-  await expect(page.getByRole('button', { name: 'Original saved tab', exact: true })).toBeVisible();
-  await page.getByTitle('Close tab').click();
+  await expect(page.getByRole('button', { name: 'Original saved agent', exact: true })).toBeVisible();
+  await page.getByTitle('关闭项目').click();
   const projects = page.getByRole('table', { name: '项目列表' });
-  await expect(page.getByRole('button', { name: 'Original saved tab', exact: true })).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Original saved agent', exact: true })).toBeHidden();
   await page.getByRole('button', { name: 'Projects', exact: true }).click();
   await expect(projects).toBeHidden();
   await expect(page.getByText('暂无打开的项目，点击顶部的「项目列表」选择项目。')).toBeVisible();
   await page.getByRole('button', { name: '项目列表', exact: true }).click();
   await expect(projects).toBeVisible();
-  await saveTabName('Updated saved tab');
+  await saveTabName('Updated saved agent');
   await projects.getByRole('button', { name: project.name, exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Updated saved tab', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Updated saved agent', exact: true })).toBeVisible();
 });

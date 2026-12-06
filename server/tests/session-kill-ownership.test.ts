@@ -72,7 +72,7 @@ describe('session kill ownership', () => {
     expect(response.statusCode, response.body).toBe(200);expect(interrupt).not.toHaveBeenCalled();expect(sessionManager.getSession('broken')).toBeNull();
   });
 
-  it.each(['codex', 'claude'])('accepts a permanent %s tab close before stop, revokes tab resources and retries failed cleanup', async agent => {
+  it.each(['codex', 'claude'])('accepts a permanent %s agent close before stop, revokes agent resources and retries failed cleanup', async agent => {
     const id = 'permanent-tab', native = '019ff001-3434-7434-8434-343434343434';
     const db = getDb();
     db.prepare(`INSERT INTO sessions(id,project_id,task,status,mode,cli_type,native_session_id,created_by_user_id)
@@ -112,7 +112,7 @@ describe('session kill ownership', () => {
       expect(purge).not.toHaveBeenCalled();
       finishStop();
       await vi.waitFor(async () => expect((await record()).json().session).toMatchObject({record_deletion:'failed',tab_closed:true}));
-      expect(listNotifications(ownerId).notifications).toMatchObject([{session_id:id,title:'标签页清理失败'}]);
+      expect(listNotifications(ownerId).notifications).toMatchObject([{session_id:id,title:'agent 清理失败'}]);
       if (preserve) expect(purge).not.toHaveBeenCalled();
       expect((await req()).statusCode).toBe(202);
       await vi.waitFor(async () => expect((await record()).statusCode).toBe(404));
@@ -129,14 +129,14 @@ describe('session kill ownership', () => {
     expect(response.statusCode).toBe(503);expect(sessionManager.getSession('uncertain')?.status).toBe('running');
   });
 
-  it('reconnect is idempotent for an already attached tab and returns current session data',async()=>{
+  it('reconnect is idempotent for an already attached agent and returns current session data',async()=>{
     getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id) VALUES('attached','project-1','Work','running','session','codex',?)").run(ownerId);
     vi.spyOn(sessionManager,'isSessionActive').mockReturnValue(true);const reconnect=vi.spyOn(sessionManager,'reconnectSession');
     const result=await app.inject({method:'POST',url:'/api/sessions/attached/reconnect',headers:{cookie:ownerCookie}});
     expect(result.statusCode).toBe(200);expect(result.json()).toMatchObject({ok:true,session:{id:'attached',status:'running'}});expect(reconnect).not.toHaveBeenCalled();
   });
 
-  it('reload requires effective tab write and Agent write permission',async()=>{
+  it('reload requires effective agent write and Agent write permission',async()=>{
     getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,codex_session_id,created_by_user_id) VALUES('reload-owned','project-1','Work','running','session','codex','019ff001-3434-7434-8434-343434343434',?)").run(ownerId);
     const reload=vi.spyOn(sessionManager,'reloadAgentSessionById').mockResolvedValue({ok:true,client_version:'0.166.0'});
     const admin=await app.inject({method:'POST',url:'/api/sessions/reload-owned/reload',headers:{cookie:viewerCookie}});expect(admin.statusCode).toBe(200);expect(reload).toHaveBeenCalledOnce();reload.mockClear();
@@ -199,7 +199,7 @@ describe('session kill ownership', () => {
     });
     const first = await createTask('First task');
     const second = await createTask('Second task');
-    const unrelated = await createTask('New tab task', 'new');
+    const unrelated = await createTask('New agent task', 'new');
     expect([first.statusCode, second.statusCode, unrelated.statusCode]).toEqual([200, 200, 200]);
     const update = (id: string, enabled: boolean) => app.inject({
       method: 'PATCH', url: '/api/scheduled-tasks/' + id, headers, payload: { enabled },
@@ -462,7 +462,7 @@ describe('session kill ownership', () => {
       .toEqual({ status: 'running' });
   });
 
-  it('still lets a user kill their own tab', async () => {
+  it('still lets a user kill their own agent', async () => {
     getDb().prepare(`
       INSERT INTO sessions (id, project_id, task, status, mode, cli_type, created_by_user_id)
       VALUES ('own-session', 'project-1', 'Own work', 'running', 'session', 'claude', ?)

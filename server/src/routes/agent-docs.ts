@@ -327,7 +327,7 @@ async function mutate(scope: RequestScope, kind: string, input: { request_id: st
       const candidates = childCleanupCandidates(scope, options.childReview);
       if (candidates.length) return {
         request_id: requestId, state: 'not_started', code: 'child_cleanup_required',
-        error: '派工前请复核已有子标签，优先沿用匹配的标签，关闭已验收的标签或明确保留待命',
+        error: '派工前请复核已有子 agent，优先沿用匹配的 agent，关闭已验收的 agent 或明确保留待命',
         cleanup_candidates: candidates.slice(0, LIMITS.page_size),
         more_cleanup_candidates: candidates.length > LIMITS.page_size,
       };
@@ -405,7 +405,7 @@ function deliver(app: Parameters<typeof platformApi>[0], scope: Scope, id: strin
 
 function deliveryBlocked(target: Session | undefined, id: string) {
   const tracker = getTracker(id)?.state;
-  if (!target || !nativeConversationId(target) || !['running', 'detached', 'released'].includes(target.status)) return '目标标签不可投递';
+  if (!target || !nativeConversationId(target) || !['running', 'detached', 'released'].includes(target.status)) return '目标 agent 不可投递';
   if (tracker?.isPermission || tracker?.promptType === 'choice' || tracker?.promptType === 'confirmation') return '目标正在等待用户交互';
 }
 
@@ -413,7 +413,7 @@ function handoffText(sourceId: string, messageId: string, text: string, replyTo?
   const fields = [`source_tab_id=${sourceId}`, `message_id=${messageId}`];
   if (replyTo) fields.push(`reply_to=${replyTo}`);
   if (child) fields.push(`child_tab=${childAgentInstructions()}`);
-  if (closeout) fields.push('closeout=验收后用 agents 的 close 立即关闭已空闲且无后续工作的子标签。tab_id 用 source_tab_id，reviewed_result_id 用 message_id，并传 request_id。MCP 未加载时用 agent-docs 的 delete-tab --reviewed-result-id。');
+  if (closeout) fields.push('closeout=验收后用 agents 的 close 立即关闭已空闲且无后续工作的子 agent。tab_id 用 source_tab_id，reviewed_result_id 用 message_id，并传 request_id。MCP 未加载时用 agent-docs 的 delete-tab --reviewed-result-id。');
   return `[Agent Manager handoff · ${fields.join(' · ')}]\n${text}`;
 }
 
@@ -532,11 +532,11 @@ async function deliverOrdered(app: Parameters<typeof platformApi>[0], scope: Sco
   const rejected = (reason: string) => ({ tab_id: id, status: 'rejected', reason });
   const source = ownedTab(scope, scope.source.id);
   const target = accessibleOwnedTab(scope.userId, id, false, 'write');
-  if (!source || !agentDocsAllowed(source, 'write')) return rejected('来源标签权限已变化');
+  if (!source || !agentDocsAllowed(source, 'write')) return rejected('来源 agent 权限已变化');
   const channel = channelConversationForSession(id);
   if (channel && replyTo) return deliverChannelHandoff(source,channel,id,replyTo,requestId,intent,text,batchId);
-  const blocked = id === source.id ? '目标标签不可投递' : deliveryBlocked(target, id);
-  if (blocked || !target) return rejected(blocked || '目标标签不可投递');
+  const blocked = id === source.id ? '目标 agent 不可投递' : deliveryBlocked(target, id);
+  if (blocked || !target) return rejected(blocked || '目标 agent 不可投递');
   const messageId = randomUUID(), db = getDb();
   const label = sessionPresenter(scope.userId)(source).tab_name;
   db.prepare(`INSERT INTO agent_docs_handoffs(id,target_tab_id,source_tab_id,source_label,request_id,reply_to,status,content,intent,batch_id)
@@ -545,7 +545,7 @@ async function deliverOrdered(app: Parameters<typeof platformApi>[0], scope: Sco
     && !!db.prepare(`SELECT 1 FROM agent_docs_handoffs task WHERE ${trackedTask} AND task.id=? AND task.source_tab_id=?`)
       .get(source.id, replyTo, id);
   const channelTask = intent === 'task' && channelConversationForSession(source.id);
-  const routedText = channelTask ? `${text}\n\n拿到有证据的结论后，通过 agents 的 reply 动作回传，使用 reply_to=${messageId}、intent=result 和独立 request_id。Super Agent 会整理后发给用户。常规进展留在项目标签页，有必要协调的阻塞可用 intent=blocker 记录。任务尽量在当前轮完成。` : text;
+  const routedText = channelTask ? `${text}\n\n拿到有证据的结论后，通过 agents 的 reply 动作回传，使用 reply_to=${messageId}、intent=result 和独立 request_id。superAgent 会整理后发给用户。常规进展留在项目 agent，有必要协调的阻塞可用 intent=blocker 记录。任务尽量在当前轮完成。` : text;
   const receipt = await submitHandoff(app, { targetId: id, userId: scope.userId, clientId: messageId, label,
     text: handoffText(source.id, messageId, routedText, replyTo, !!target.parent_session_id, closesChildTask),
     native: nativeConversationId(target)!, afterCurrentTurn,
@@ -572,7 +572,7 @@ export async function relayChildAgentAttention(app: Parameters<typeof platformAp
   const task = tasks.length === 1 ? tasks[0] : undefined;
   const guidance = notice.kind === 'approval' ? '原生工具权限仍需遵守平台授权。请协调已授权的替代做法，必要时在你自己的会话向用户请示。'
     : '请先核查并协调。确需用户决定时，在你的会话集中提问，再用 agents 的 send 将结论发给子 Agent。';
-  const text = `${notice.title}\n\n${notice.body.slice(0, 10000)}\n\n来源子标签页 ID：${child.id}${notice.turn_id ? `\n原生会话 ID：${native}\n执行轮次 ID：${notice.turn_id}` : ''}\n${guidance}`;
+  const text = `${notice.title}\n\n${notice.body.slice(0, 10000)}\n\n来源子 agent ID：${child.id}${notice.turn_id ? `\n原生会话 ID：${native}\n执行轮次 ID：${notice.turn_id}` : ''}\n${guidance}`;
   const stored = db.prepare(`INSERT OR IGNORE INTO agent_docs_handoffs(id,target_tab_id,source_tab_id,source_label,request_id,reply_to,status,content,intent,batch_id)
     VALUES(?,?,?,?,?,?,'stored',?,'blocker',?)`).run(id, parent.id, child.id, label, id, task?.id ?? null, text, task?.batch_id ?? null);
   if (!stored.changes) return;
@@ -592,7 +592,7 @@ async function deliverBatchReply(app: Parameters<typeof platformApi>[0], scope: 
   const source = ownedTab(scope, scope.source.id);
   const target = accessibleOwnedTab(scope.userId, batch.tab_id, true);
   if (!source || !agentDocsAllowed(source, 'write') || !target)
-    return { tab_id: batch.tab_id, status: 'rejected', reason: '来源或目标标签权限已变化' };
+    return { tab_id: batch.tab_id, status: 'rejected', reason: '来源或目标 agent 权限已变化' };
   const channel = channelConversationForSession(batch.tab_id);
   if (channel) return deliverChannelHandoff(source,channel,batch.tab_id,replyTo,input.request_id,input.intent,input.text,batch.id);
   const messageId = randomUUID(), label = sessionPresenter(scope.userId)(source).tab_name;
@@ -614,7 +614,7 @@ function wakeBatchParent(app: Parameters<typeof platformApi>[0], batch: AgentDoc
     const source = scope && ownedTab(scope, scope.source.id);
     if (!current || !target?.created_by_user_id || !agentDocsAllowed(target, 'write')
       || (scope && (!source || !agentDocsAllowed(source, 'write') || target.created_by_user_id !== scope.userId)))
-      return { status: 'rejected', reason: '来源或父标签权限已变化' };
+      return { status: 'rejected', reason: '来源或父 agent 权限已变化' };
     const blocked = deliveryBlocked(target, target.id);
     if (blocked) return { status: 'rejected', reason: blocked };
     return submitHandoff(app, { targetId: target.id, userId: target.created_by_user_id, clientId, label,
@@ -672,7 +672,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       if (channel?.contextTabId) {
         const source = getSession(channel.contextTabId);
         if (!source || source.created_by_user_id !== channel.userId || !source.project_id || !agentDocsAllowed(source))
-          return reply.code(404).send({ error: '找不到当前用户有权使用的活动标签页' });
+          return reply.code(404).send({ error: '找不到当前用户有权使用的活动 agent' });
         scope = { source, userId: channel.userId, projectId: source.project_id, privateKnowledgeAllowed: channel.privateKnowledgeAllowed, messageId: channel.messageId, conversationId: channel.conversationId };
       } else if (channel) scope = channel;
       if (!scope) return reply.code(401).send({ error: 'Agent 协作凭据无效' });
@@ -686,7 +686,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
     const readActor = (req: FastifyRequest) => scopes.get(req)!;
     const readScope = (req: FastifyRequest): Scope => {
       const scope = readActor(req);
-      if (!scope.source) throw Object.assign(new Error('此操作需要 context_tab_id，请选择当前用户的活动标签页'), { statusCode: 422 });
+      if (!scope.source) throw Object.assign(new Error('此操作需要 context_tab_id，请选择当前用户的活动 agent'), { statusCode: 422 });
       return scope;
     };
     registerAgentKnowledgeRoutes(scoped, readActor);
@@ -768,10 +768,10 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       const pausing = current?.project_id === null && changes?.enabled === false && Object.keys(changes).length === 1;
       if (projectId !== null && !userProjectIds(scope.userId).has(projectId)) return reply.code(404).send({ error: '找不到项目' });
       if (targetType === 'new' && projectId === null) {
-        return reply.code(400).send({ error: '新建标签页需要指定项目', fields: ['task.project_id'] });
+        return reply.code(400).send({ error: '新建 agent 需要指定项目', fields: ['task.project_id'] });
       }
       if (targetType === 'existing' && input.action !== 'run' && !pausing && !canScheduleInTab(scope.userId, projectId, target)) {
-        return reply.code(400).send({ error: '请指定有权发送的本人项目标签页或渠道会话', fields: ['task.target_session_id'] });
+        return reply.code(400).send({ error: '请指定有权发送的本人项目 agent 或渠道会话', fields: ['task.target_session_id'] });
       }
       const receipt = await mutate(scope, 'scheduled-task', input, async () => {
         const path = '/api/scheduled-tasks' + (current ? `/${encodeURIComponent(current.id)}` : '');
@@ -864,7 +864,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
 
     scoped.get('/memory', async (req, reply) => {
       const query = memoryQuery.safeParse(req.query);
-      if (!query.success) return reply.code(400).send({ error: '无效的标签页记忆筛选条件', fields: inputErrorFields(query.error) });
+      if (!query.success) return reply.code(400).send({ error: '无效的 agent 记忆筛选条件', fields: inputErrorFields(query.error) });
       const conflict = archiveSearchConflict(query.data);
       if (conflict) return reply.code(400).send(conflict);
       try {
@@ -897,7 +897,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       if (!scope.source) return {
         version: '1.23.0', conversation_id: scope.conversationId, project_id: null, source_tab_id: null,
         user: { id: user?.id, display_name: user?.display_name || user?.username },
-        capabilities: 'Use context_tab_id when an operation needs the context of an active managed tab.',
+        capabilities: 'Use context_tab_id when an operation needs the context of an active managed agent.',
       };
       if (agentDocsAllowed(scope.source, 'write')) operations.push('create-tab', 'update-tab-controls', 'switch-tab-environment', 'send-message', 'delete-tab', 'stop-child-turn', 'open-batch', 'seal-batch', 'continue-channel-notice', 'write-knowledge', 'write-scheduled-task', 'record-feedback', 'delete-feedback');
       if (userHasPermission(scope.userId, 'agent_api', 'write') && scope.privateKnowledgeAllowed !== false)
@@ -913,9 +913,9 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       const result = await mutate(scope, 'open-batch', input, async () => {
         const native = nativeConversationId(scope.source);
         if (!native || !agentForSession(scope.source).input.supportsImmediate)
-          return { status: 'rejected', reason: '当前标签不支持协作唤醒' };
+          return { status: 'rejected', reason: '当前 agent 不支持协作唤醒' };
         return openAgentDocsBatch(scope.source.id, native, scope.source.agent_environment_id || 'native', input.timeout_seconds)
-          ?? { status: 'rejected', reason: '当前标签的协作批次已达上限' };
+          ?? { status: 'rejected', reason: '当前 agent 的协作批次已达上限' };
       });
       batches.schedule();
       return result;
@@ -944,7 +944,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       const scope = readActor(req);
       const cursor = Number(req.query.cursor || 0);
       if (!Number.isSafeInteger(cursor) || cursor < 0) return reply.code(400).send({ error: '分页游标无效', fields: ['cursor'] });
-      if (req.query.children === 'true' && !scope.source) return reply.code(422).send({ error: '列出直属子标签需要 context_tab_id' });
+      if (req.query.children === 'true' && !scope.source) return reply.code(422).send({ error: '列出直属子 agent 需要 context_tab_id' });
       const parent = req.query.children === 'true' ? scope.source?.id : null;
       let requestedProject = req.query.project_id;
       if (requestedProject !== undefined && !tabId.safeParse(requestedProject).success) return reply.code(400).send({ error: '项目标识无效' });
@@ -1008,11 +1008,11 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
     scoped.get<{ Params: { id: string } }>('/tabs/:id', async (req, reply) => {
       const scope = readActor(req);
       const target = accessibleOwnedTab(scope.userId, req.params.id, true);
-      if (!target) return reply.code(404).send({ error: '找不到标签页' });
+      if (!target) return reply.code(404).send({ error: '找不到 agent' });
       const page = await platformApi(app, scope.userId, 'GET', `/api/sessions/${encodeURIComponent(target.id)}/conversation?limit=4`);
       const execution = await sessionExecutionState(target, page.runtime);
       const current = accessibleOwnedTab(scope.userId, req.params.id, true);
-      if (!current || !sameTabBinding(current, target)) return reply.code(404).send({ error: '标签页已切换或不可访问' });
+      if (!current || !sameTabBinding(current, target)) return reply.code(404).send({ error: 'agent 已切换或不可访问' });
       const messages = Array.isArray(page.messages) ? (page.messages as ConversationMessage[]).filter(item =>
         (item.role === 'user' || item.role === 'assistant') && typeof item.text === 'string' && !item.presentation && !automaticConversationContext(item.text))
         .map(item => ({ role: item.role, text: item.text.slice(0, 2400), timestamp: item.timestamp, ...(item.phase ? {phase: item.phase} : {}) })) : [];
@@ -1024,7 +1024,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
 
     scoped.get<{ Params: { id: string } }>('/tabs/:id/controls', async (req, reply) => {
       const scope = readActor(req), target = accessibleOwnedTab(scope.userId, req.params.id, true);
-      if (!target) return reply.code(404).send({ error: '找不到标签页' });
+      if (!target) return reply.code(404).send({ error: '找不到 agent' });
       const capabilities = agentForSession(target).descriptor.capabilities;
       const binding = { tab_id: target.id, parent_tab_id: target.parent_session_id ?? null, ...sourceExecution(target) };
       const supported = { model: !!capabilities.model, reasoning_effort: !!capabilities.effort, service_tier: !!capabilities.serviceTier };
@@ -1034,7 +1034,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       const data: SessionControls = await platformApi(app, scope.userId, 'GET', `/api/sessions/${encodeURIComponent(target.id)}/controls`);
       const current = accessibleOwnedTab(scope.userId, target.id, true);
       if (!current || nativeConversationId(current) !== native || current.agent_environment_id !== target.agent_environment_id)
-        return reply.code(409).send({ error: '标签页已切换对话或账号，请重新读取' });
+        return reply.code(409).send({ error: 'agent 已切换对话或账号，请重新读取' });
       const models = inPlaceModelChoices(data);
       return { ...binding, supported, loaded: data.loaded, execution: executionSelection(data),
         can_update: canControlTab(scope, current) && data.can_edit && models.length > 0,
@@ -1050,14 +1050,14 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
     scoped.post<{ Params: { id: string } }>('/tabs/:id/controls', async (req, reply) => {
       const parsed = updateTabControls.safeParse(req.body);
       if (!parsed.success || !tabId.safeParse(req.params.id).success)
-        return reply.code(400).send({ error: '无效的标签页设置请求', fields: parsed.success ? ['tab_id'] : inputErrorFields(parsed.error) });
+        return reply.code(400).send({ error: '无效的 agent 设置请求', fields: parsed.success ? ['tab_id'] : inputErrorFields(parsed.error) });
       const scope = readActor(req), id = req.params.id, input = { ...parsed.data, tab_id: id };
       return mutate(scope, 'update-tab-controls', input, async () => {
         const target = accessibleOwnedTab(scope.userId, id);
         const rejected = (reason: string) => ({ tab_id: id, status: 'rejected', reason });
-        if (!target || !canControlTab(scope, target)) return rejected('仅可修改自己有权控制的活动标签页');
+        if (!target || !canControlTab(scope, target)) return rejected('仅可修改自己有权控制的活动 agent');
         const native = nativeConversationId(target);
-        if (!native) return rejected('子标签页尚未连接原生会话');
+        if (!native) return rejected('子 agent 尚未连接原生会话');
         recordResult(scope, input.request_id, { tab_id: id });
         try {
           const data: SessionControlUpdate = await platformApi(app, scope.userId, 'PUT', `/api/sessions/${encodeURIComponent(id)}/controls`, {
@@ -1078,7 +1078,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       const query = z.strictObject({ environment_id: environmentId.optional() }).safeParse(req.query);
       if (!query.success) return reply.code(400).send({ error: '无效的环境标识' });
       const scope = readActor(req), target = accessibleOwnedTab(scope.userId, req.params.id);
-      if (!target || target.cli_type !== 'codex') return reply.code(404).send({ error: '找不到可访问的 Codex 标签页' });
+      if (!target || target.cli_type !== 'codex') return reply.code(404).send({ error: '找不到可访问的 Codex agent' });
       const path = `/api/sessions/${encodeURIComponent(target.id)}/environments`;
       const native = nativeConversationId(target);
       const binding = target.agent_environment_id;
@@ -1092,7 +1092,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
         const catalog = environment_id ? await read(`${path}/${encodeURIComponent(environment_id)}/models`) : undefined;
         const latest = accessibleOwnedTab(scope.userId, target.id);
         if (!latest || nativeConversationId(latest) !== native || latest.agent_environment_id !== binding)
-          return reply.code(409).send({ error: '标签页已切换对话或账号，请重新读取' });
+          return reply.code(409).send({ error: 'agent 已切换对话或账号，请重新读取' });
         return { tab_id: target.id, current, native_id: native, can_switch: !!native && canControlTab(scope, latest),
           environments: environments.map(({ id, name, kind, enabled, can_control, system_username }) =>
             ({ id, name, kind, enabled, can_control, ...(system_username && {system_username}) })),
@@ -1117,7 +1117,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
         const target = accessibleOwnedTab(scope.userId, id);
         const rejected = (reason: string) => ({ tab_id: id, status: 'rejected', reason });
         if (!target || target.cli_type !== 'codex' || !canControlTab(scope, target))
-          return rejected('仅可切换自己有权控制的活动 Codex 标签页');
+          return rejected('仅可切换自己有权控制的活动 Codex agent');
         const { request_id, tab_id, ...selection } = input;
         const current = sourceExecution(target).environment_id;
         if (nativeConversationId(target) !== selection.expected_native_id)
@@ -1239,7 +1239,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
     scoped.post<{ Params: { id: string } }>('/tabs/:id/delete', async (req, reply) => {
       const parsed = deleteTab.safeParse(req.body);
       if (!parsed.success || !tabId.safeParse(req.params.id).success) {
-        return reply.code(400).send({ error: '无效的标签页删除请求', fields: parsed.success ? ['tab_id'] : inputErrorFields(parsed.error) });
+        return reply.code(400).send({ error: '无效的 agent 删除请求', fields: parsed.success ? ['tab_id'] : inputErrorFields(parsed.error) });
       }
       const scope = readScope(req), id = req.params.id;
       const input = { ...parsed.data, tab_id: id };
@@ -1249,7 +1249,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
         const channelClose = !scope.projectId && !!channelConversationForSession(scope.source.id) && !!input.reviewed_result_id && !input.delete_history;
         if (!target || !channelClose && (!scope.projectId || target.project_id !== scope.projectId) ||
           target.id === scope.source.id || !agentDocsTabAccessible(target, 'write')) {
-          return { ...result, reason: '目标标签不可删除' };
+          return { ...result, reason: '目标 agent 不可删除' };
         }
         const scheduledBlock = { ...result, code: scheduledTabCloseConflict.code, reason: scheduledTabCloseConflict.error };
         if (hasEnabledScheduledTasks(id)) return scheduledBlock;
@@ -1261,7 +1261,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
               && (channelClose ? channelCleanupReview(scope,current,true)
                 : childCleanupCandidates(scope, { onlyIds: [id], lockedTabId: id })[0]?.cleanup_review)?.result_message_id === input.reviewed_result_id;
           };
-          const deferred = { ...result, code: 'child_close_not_ready', reason: '子标签有后续工作、状态未确认或验收结果已变化，请核对后再关闭' };
+          const deferred = { ...result, code: 'child_close_not_ready', reason: '子 agent 有后续工作、状态未确认或验收结果已变化，请核对后再关闭' };
           if (!reviewed()) return deferred;
           if (['running', 'detached'].includes(target.status)) {
             const idle = await readAgentRuntime(target,true).then(async runtime => runtime.state === 'idle'
@@ -1288,7 +1288,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
         const historyState = sessionRecordDeletionState(id);
         if (!getSession(id)) return { tab_id: id, status: 'closed', history_status: 'deleted' };
         if (historyState === 'pending') return { tab_id: id, status: 'closed', history_status: historyState };
-        if (!canQueueSessionRecordDeletion(id)) throw Error('标签页关闭状态待确认');
+        if (!canQueueSessionRecordDeletion(id)) throw Error('agent 关闭状态待确认');
         removeSessionTabs(id, { userId: scope.userId, projectId: target.project_id! });
         return { tab_id: id, status: 'closed', history_status: 'retained' };
       };
@@ -1297,7 +1297,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
 
     scoped.post('/tabs', async (req, reply) => {
       const parsed = create.safeParse(req.body);
-      if (!parsed.success) return reply.code(400).send({ error: '无效的标签页创建请求', fields: inputErrorFields(parsed.error) });
+      if (!parsed.success) return reply.code(400).send({ error: '无效的 agent 创建请求', fields: inputErrorFields(parsed.error) });
       const input = parsed.data, scope = readScope(req);
       const action = await mutate(scope, 'create', input, async () => {
         const rejected = (reason: string) => ({ launch_status: 'rejected', initial_message_status: input.initial_message ? 'rejected' : null, reason });
@@ -1308,9 +1308,9 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
         const { agent_id: requestedAgent, environment_id: requestedEnvironment, model_id, reasoning_effort, service_tier } = input.execution ?? {};
         const agent_id = !scope.projectId && requestedAgent ? requestedAgent : sourceExecutionSettings.agent_id;
         const agent = getAgent(agent_id);
-        if (scope.projectId && requestedAgent && requestedAgent !== agent_id) return rejected('子标签页必须使用创建者的 Agent');
+        if (scope.projectId && requestedAgent && requestedAgent !== agent_id) return rejected('子 agent 必须使用创建者的 Agent');
         if (scope.projectId && requestedEnvironment && (agent.environment?.storageId?.(requestedEnvironment) ?? requestedEnvironment) !== sourceExecutionSettings.environment_id)
-          return rejected('子标签页必须使用创建者绑定的 Provider 或账号');
+          return rejected('子 agent 必须使用创建者绑定的 Provider 或账号');
         if (!agent.descriptor.capabilities.launch || !userCanUseToolForProject(scope.userId, projectId, 'session', agent_id))
           return rejected('项目未授权此 Agent');
         const launchPreference = model_id || reasoning_effort || service_tier ? { model_id, reasoning_effort, service_tier } : undefined;

@@ -406,10 +406,10 @@ export async function authHook(req: FastifyRequest, reply: FastifyReply) {
       ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(req.hostname) && !req.headers.origin;
     if (!local || !operation || !directOperation(operation.transport) || endpoint !== `${method} ${req.routeOptions.url}` ||
       (operation.transport === 'socket' && (req.method !== 'GET' || req.headers.upgrade?.toLowerCase() !== 'websocket')))
-      return reply.code(403).send({ error: '此接口不接受标签页直连' });
+      return reply.code(403).send({ error: '此接口不接受 agent 直连' });
     const resolve = () => tabTransportUser(authorization!);
     delegated = resolve();
-    if (!delegated) return reply.code(401).send({ error: '标签页凭据无效' });
+    if (!delegated) return reply.code(401).send({ error: 'agent 凭据无效' });
     tabTransportUsers.set(req, resolve);
   }
   // The dedicated Agent Docs router authenticates a launch-issued tab capability.

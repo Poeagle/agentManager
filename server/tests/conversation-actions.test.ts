@@ -11,7 +11,7 @@ beforeEach(async()=>{dir=mkdtempSync(join(tmpdir(),'native-actions-'));vi.stubEn
 afterEach(async()=>{for(const ws of wss.clients)ws.terminate();await new Promise<void>(r=>wss.close(()=>r()));await new Promise<void>(r=>server.close(()=>r()));vi.unstubAllEnvs();rmSync(dir,{recursive:true,force:true});});
 it('uses native compaction only when idle',async()=>{await compactCodexConversation(old);expect(calls.map(c=>c.method)).toContain('thread/compact/start');expect(calls.map(c=>c.method)).not.toContain('turn/start');active=true;await expect(compactCodexConversation(old)).rejects.toThrow('当前任务');expect(calls.filter(c=>c.method==='thread/compact/start')).toHaveLength(1);});
 it('loads one platform context on fresh startup without a user turn', async () => {
-  const catalog = 'Discover agent-docs only when needed.\n\nUse these platform tools in this tab.';
+  const catalog = 'Discover agent-docs only when needed.\n\nUse these platform tools in this agent.';
   await prepareFreshCodexConversation(old, '/work', undefined, undefined, undefined, catalog);
   expect(calls.find(call => call.method === 'thread/start')?.params).not.toHaveProperty('developerInstructions');
   const injections = calls.filter(call => call.method === 'thread/inject_items');

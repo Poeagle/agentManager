@@ -112,7 +112,7 @@ async function start() {
   t = Date.now();
   const migrated = await migrateTabStorage();
   tlog(`[STARTUP] migrateTabStorage: ${Date.now() - t}ms`);
-  if (Object.values(migrated).some(Boolean)) app.log.info(migrated, 'Tab storage migration');
+  if (Object.values(migrated).some(Boolean)) app.log.info(migrated, 'Agent storage migration');
   sweepAllPastes();
   setInterval(sweepAllPastes, 12 * 60 * 60 * 1000).unref();
   // Auto-reconnect detached sessions in background — don't block server startup.
@@ -336,8 +336,8 @@ async function start() {
   });
   void refreshReports();
   void backfillTabConversationMemory(() => !shuttingDown).then(result => {
-    if (result) app.log.info(result,'Tab conversation archive backfill');
-  }, err => app.log.warn({err},'Tab conversation archive backfill failed'));
+    if (result) app.log.info(result,'Agent conversation archive backfill');
+  }, err => app.log.warn({err},'Agent conversation archive backfill failed'));
   console.log(`\n🌊 AgentManager running at http://localhost:${config.port}`);
   console.log(`   API: http://localhost:${config.port}/api`);
   if (config.isDev) {

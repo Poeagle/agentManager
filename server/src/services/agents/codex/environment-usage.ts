@@ -25,11 +25,11 @@ export async function environmentUsage(id:string):Promise<{tabs:EnvironmentTab[]
  }catch{/* Unknown execution state blocks mutation but never hides occupying tabs. */}
  return {tabs,busy:tabs.some(tab=>tab.busy===true),verified:tabs.every(tab=>tab.busy!==null)};
 }
-export async function assertEnvironmentIdle(id:string):Promise<void>{const usage=await environmentUsage(id);if(usage.busy||!usage.verified)throw Object.assign(Error(usage.busy?'该 Provider 有任务正在执行，请等待完成后再调整或重启':'无法确认占用标签页的执行状态，请先检查连接或关闭相关标签页'),{statusCode:409});}
-export function assertEnvironmentUnused(id:string):void {const tabs=environmentTabs(id);if(tabs.length)throw Object.assign(Error(`该 Provider 仍有 ${tabs.length} 个标签页被用户使用，请先关闭所有相关标签页`),{statusCode:409});}
+export async function assertEnvironmentIdle(id:string):Promise<void>{const usage=await environmentUsage(id);if(usage.busy||!usage.verified)throw Object.assign(Error(usage.busy?'该 Provider 有任务正在执行，请等待完成后再调整或重启':'无法确认占用 agent 的执行状态，请先检查连接或关闭相关 agent'),{statusCode:409});}
+export function assertEnvironmentUnused(id:string):void {const tabs=environmentTabs(id);if(tabs.length)throw Object.assign(Error(`该 Provider 仍有 ${tabs.length} 个 agent 被用户使用，请先关闭所有相关 agent`),{statusCode:409});}
 export async function closeEnvironmentTabs(id:string,ids:string[]):Promise<Array<{id:string;ok:boolean;error?:string}>> {
  const {killSession,waitForStoppedSessionLifecycle,isSessionActive}=await import('../../session-manager.js');
- const tabs=new Map(environmentTabs(id).map(tab=>[tab.id, tab]));if(ids.some(id=>!tabs.has(id)))throw Object.assign(Error('所选标签页不属于此 Provider 或已关闭，请刷新列表'),{statusCode:409});
+ const tabs=new Map(environmentTabs(id).map(tab=>[tab.id, tab]));if(ids.some(id=>!tabs.has(id)))throw Object.assign(Error('所选 agent 不属于此 Provider 或已关闭，请刷新列表'),{statusCode:409});
  const results:Array<{id:string;ok:boolean;error?:string}>=[];
  for (const sessionId of ids) {
   const blocked = {id: sessionId, ok: false, error: scheduledTabCloseConflict.error};
@@ -50,7 +50,7 @@ export async function closeEnvironmentTabs(id:string,ids:string[]):Promise<Array
    else removeSessionTabs(sessionId);
    results.push({id: sessionId, ok: true});
   } catch {
-   results.push({id: sessionId, ok: false, error: '停止会话失败，标签页已保留，请检查后台状态后重试'});
+   results.push({id: sessionId, ok: false, error: '停止会话失败，agent 已保留，请检查后台状态后重试'});
   }
  }
  return results;

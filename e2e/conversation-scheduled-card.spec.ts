@@ -78,7 +78,7 @@ for (const agent of ['codex', 'claude']) {
         const received = messages.find((item: { role: string; text: string }) => item.role === 'user' && item.text === incoming);
         expect(received?.id).toBeTruthy();
         db.prepare('INSERT INTO conversation_input_sources(session_id,client_id,kind,label,message_id) VALUES(?,?,?,?,?)')
-          .run(session.id, handoff, 'agent_handoff', '开发 A · OPS 待办审查与跨模块兼容性验证的完整来源标签', received.id);
+          .run(session.id, handoff, 'agent_handoff', '开发 A · OPS 待办审查与跨模块兼容性验证的完整来源 agent', received.id);
       } finally {
         db.close();
       }
@@ -102,16 +102,16 @@ for (const agent of ['codex', 'claude']) {
 
       const schedule = await page.request.post('/api/scheduled-tasks', { data: {
         project_id: project.id, target_type: 'existing', target_session_id: session.id, enabled: false,
-        name: '项目标签巡检计划', prompt: '检查项目测试状态', schedule_kind: 'daily', schedule_value: '09:00', timezone: 'Asia/Taipei',
+        name: '项目 agent 巡检计划', prompt: '检查项目测试状态', schedule_kind: 'daily', schedule_value: '09:00', timezone: 'Asia/Taipei',
       } });
       expect(schedule.ok()).toBeTruthy();
       await page.goto('/');
       const scheduleButton = chat.getByRole('group', { name: '对话阅读工具' }).getByRole('button', { name: '定时任务', exact: true });
       await scheduleButton.click();
-      const schedules = page.getByRole('table', { name: '当前标签页定时任务列表' });
-      const scheduleRow = schedules.getByRole('row').filter({ hasText: '项目标签巡检计划' });
+      const schedules = page.getByRole('table', { name: '当前 agent 定时任务列表' });
+      const scheduleRow = schedules.getByRole('row').filter({ hasText: '项目 agent 巡检计划' });
       await expect(scheduleRow).toContainText('已暂停');
-      await scheduleRow.getByRole('button', { name: '编辑 项目标签巡检计划' }).click();
+      await scheduleRow.getByRole('button', { name: '编辑 项目 agent 巡检计划' }).click();
       const scheduleEditor = page.getByRole('dialog', { name: '编辑定时任务' });
       await scheduleEditor.getByLabel('任务名称').fill('已更新的项目巡检');
       await scheduleEditor.getByRole('button', { name: '保存更改' }).click();
@@ -121,7 +121,7 @@ for (const agent of ['codex', 'claude']) {
       const handoffCard = chat.getByRole('button', { name: /^开发 A/ });
       await expect(handoffCard).toBeVisible();
       await handoffCard.click();
-      const handoffDialog = page.getByRole('dialog', { name: '开发 A · OPS 待办审查与跨模块兼容性验证的完整来源标签' });
+      const handoffDialog = page.getByRole('dialog', { name: '开发 A · OPS 待办审查与跨模块兼容性验证的完整来源 agent' });
       await expect(handoffDialog).toContainText('请验证发行候选版本');
       await expect(handoffDialog).not.toContainText('source_tab_id');
       await page.keyboard.press('Escape');

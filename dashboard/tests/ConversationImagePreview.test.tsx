@@ -53,7 +53,7 @@ describe('conversation image preview',()=>{
     expect(within(dialog).getByLabelText('图片预览区域')).toHaveStyle({height:'240px'});
     expect(full).toHaveStyle({width:'312px',height:'171px'});
   });
-  it('previews files without changing tabs, closes on the backdrop and releases the modal when switching sessions',async()=>{
+  it('previews files without changing agents, closes on the backdrop and releases the modal when switching sessions',async()=>{
     const open=vi.fn();const view=render(<ConversationImagePreviewRoot active><ConversationMessageAttachments items={[image,{kind:'file',name:'说明.txt',path:'/project/note.txt'}]} projectId="p" onOpenFile={open}/></ConversationImagePreviewRoot>);
     fireEvent.click(screen.getByRole('button',{name:'打开附件 说明.txt'}));expect(open).not.toHaveBeenCalled();expect(await screen.findByTestId('preview-file')).toHaveTextContent('/project/note.txt');expect(screen.getByTestId('preview-file')).toHaveAttribute('data-readonly','true');fireEvent.keyDown(screen.getByRole('dialog'),{key:'Escape'});
     fireEvent.click(screen.getByRole('button',{name:'打开附件 截图.png'}));fireEvent.mouseDown(screen.getByRole('dialog').parentElement!);expect(screen.queryByRole('dialog')).not.toBeInTheDocument();

@@ -96,11 +96,11 @@ it('discovers and updates an existing project task through the published MCP wor
   }
 });
 
-it('discovers permanent tab closure and requires a browser session for that mode', async () => {
+it('discovers permanent agent closure and requires a browser session for that mode', async () => {
   const deletion = 'DELETE /api/sessions/:id/record';
   const stop = 'POST /api/sessions/:id/conversation/stop';
   const search = async (query: string) => JSON.parse(await python(['search-api', query, '--limit', '1'], {}));
-  expect(await search('一键关闭并永久删除会话标签页')).toMatchObject({endpoints:[{endpoint_id:deletion}]});
+  expect(await search('一键关闭并永久删除 agent')).toMatchObject({endpoints:[{endpoint_id:deletion}]});
   expect(await search('停止当前执行后压缩')).toMatchObject({endpoints:[{endpoint_id:stop}]});
   const describe = async (endpoint: string) => JSON.parse(await python(['describe-api', endpoint], {}));
   expect(await describe(deletion)).toMatchObject({endpoint:{request:{close_tab:{description:expect.stringContaining('browser login')}}}});
@@ -191,7 +191,7 @@ it('uses the dashboard user and permissions for previously browser-only reads an
   }
 });
 
-it('finds and invokes the lightweight session list using the source tab identity', async () => {
+it('finds and invokes the lightweight session list using the source agent identity', async () => {
   getDb().prepare("INSERT INTO sessions(id,task,status,created_by_user_id) VALUES('other-tab','private','completed',?)").run(other.id);
   const client = new Client({ name: 'session-list-fixture', version: '1' });
   try {
@@ -230,7 +230,7 @@ it('uses the same authenticated batch API from the Agent Docs fallback client', 
   ]);
 });
 
-it('discovers and reads a large project log by line under the current tab identity', async () => {
+it('discovers and reads a large project log by line under the current agent identity', async () => {
   const path = join(fixture.dir, 'project', 'server.log');
   const logLines = Array.from({ length: 1100 }, (_, i) => `entry ${i + 1}`);
   await writeFile(path, [...logLines, 'x'.repeat(5 * 1024 * 1024)].join('\n'));
@@ -266,10 +266,10 @@ it('lists a directly shared tab for the current tab user and removes it on revok
   const list=await app.inject({url:'/api/agent-docs/tabs',headers});
   expect(list.statusCode).toBe(200);
   expect(list.json().tabs).toEqual(expect.arrayContaining([expect.objectContaining({tab_id:'shared-tab',can_receive:false,can_delete:false})]));
-  const catalog=await app.inject({url:'/api/agent-docs/apis?q='+encodeURIComponent('标签页授权')+'&method=PUT&limit=10',headers});
+  const catalog=await app.inject({url:'/api/agent-docs/apis?q='+encodeURIComponent('agent 授权')+'&method=PUT&limit=10',headers});
   expect(catalog.statusCode).toBe(200);
   expect(catalog.json().endpoints).toEqual(expect.arrayContaining([expect.objectContaining({endpoint_id:'PUT /api/sessions/:id/access/:userId'})]));
-  const taskSearch=await app.inject({url:'/api/agent-docs/apis?q='+encodeURIComponent('标签页授权 只读 可编辑 删除')+'&limit=3',headers});
+  const taskSearch=await app.inject({url:'/api/agent-docs/apis?q='+encodeURIComponent('agent 授权 只读 可编辑 删除')+'&limit=3',headers});
   expect(taskSearch.statusCode).toBe(200);
   expect(taskSearch.json().endpoints).toEqual(expect.arrayContaining([expect.objectContaining({endpoint_id:'PUT /api/sessions/:id/access/:userId'})]));
   const directRead=await app.inject({url:'/api/sessions/shared-tab/conversation',headers:{cookie:'agentmanager_session='+createSession(member.id)}});
@@ -411,10 +411,10 @@ it('finds and pages account usage for a date range through MCP when full history
   }
 }, 20000);
 
-it('discovers tab share management and saves its one-time link using the private transport', async () => {
+it('discovers agent share management and saves its one-time link using the private transport', async () => {
   const headers = { authorization: 'Bearer ' + memberToken };
   const endpoint_id = 'POST /api/sessions/:id/share-links';
-  const catalog = await app.inject({ url:'/api/agent-docs/apis?q=' + encodeURIComponent('生成标签页共享链接') + '&method=POST&limit=1', headers });
+  const catalog = await app.inject({ url:'/api/agent-docs/apis?q=' + encodeURIComponent('生成 agent 共享链接') + '&method=POST&limit=1', headers });
   expect(catalog.json().endpoints).toEqual([expect.objectContaining({ endpoint_id, transport:'secret' })]);
   const input = { endpoint_id, path_params:{id:'tab'}, body:{permission:'read',expires_at:Date.now() + 60_000} };
   expect((await invocation({ ...input, request_id:'no-share-secret' })).statusCode).toBe(422);
@@ -512,7 +512,7 @@ it('streams an owned AI conversation through the normal SSE handler', async () =
   expect(denied.statusCode).toBe(404);
 });
 
-it('delivers socket events under the same user and closes when the source tab loses authority', async () => {
+it('delivers socket events under the same user and closes when the source agent loses authority', async () => {
   const url = base.replace(/^http/, 'ws') + '/api/stream';
   const socket = new WebSocket(url, { headers: {
     authorization: 'Bearer ' + memberToken, 'x-agent-docs-endpoint': 'WS /api/stream',

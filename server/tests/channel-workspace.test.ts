@@ -222,7 +222,7 @@ describe('persistent channel workspace', () => {
   });
 
 
-  it('binds a durable native session, uses standard scope and injects the Super Agent role', async () => {
+  it('binds a durable native session, uses standard scope and injects the superAgent role', async () => {
     const launch = vi.spyOn(manager,'spawnSession').mockImplementation(async id => {
       getDb().prepare("UPDATE sessions SET native_session_id='native-fixture',status='running' WHERE id=?").run(id);
     });
@@ -244,6 +244,8 @@ describe('persistent channel workspace', () => {
       VALUES ('migrated-fixture',?,'archived','user','仅在旧渠道出现的内容','done')`).run(id);
     const instructions = (await (await import('../src/services/agents/session.js')).sessionPlatformTools(session)).platformSkillInstructions!;
     expect(instructions).toContain('只汇报已交付的结论');
+    expect(instructions).toContain('你的角色是平台级 superAgent');
+    expect(instructions).toContain('相应项目 agent');
     expect(instructions).toContain('优先用 platform_api.batch');
     expect(instructions.match(/对影响决策或验收的结论/g)).toHaveLength(1);
     expect(instructions).not.toContain('仅在旧渠道出现的内容');
@@ -651,10 +653,10 @@ describe('persistent channel workspace', () => {
   });
 
   it.each([
-    {verdict:'{"action":"hold","content":""}', status:'cancelled', error:'项目经理已保留在网页'},
-    {verdict:'格式无法识别', status:'failed', error:'Super Agent 的汇报格式无效'},
+    {verdict:'{"action":"hold","content":""}', status:'cancelled', error:'superAgent 已保留在网页'},
+    {verdict:'格式无法识别', status:'failed', error:'superAgent 的汇报格式无效'},
   ])('records $status from the native assessment of an already-read result', async ({verdict,status,error}) => {
-    const response = await app.inject({url:endpoint+'/channel-tabs',method:'POST',headers:{cookie},payload:{name:'项目经理'}});
+    const response = await app.inject({url:endpoint+'/channel-tabs',method:'POST',headers:{cookie},payload:{name:'superAgent'}});
     const {id} = response.json();
     vi.spyOn(manager,'spawnSession').mockImplementation(async sessionId => {
       getDb().prepare("UPDATE sessions SET native_session_id='native-report',status='running' WHERE id=?").run(sessionId);

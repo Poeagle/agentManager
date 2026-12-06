@@ -337,7 +337,7 @@ if(process.env.FAKE_ORPHAN==='1'){setInterval(()=>{},1000);}else{
       await terminateDetachedProcess(orphan.pid!, 'test Engine');
       getDb().prepare(`INSERT INTO sessions(id, task, mode, status, cli_type, agent_environment_id, native_session_id)
         VALUES ('bound-provider-tab', 'fixture', 'session', 'running', 'codex', 'provider:provider-a', 'fixture-thread')`).run();
-      await expect(management.providerAction('provider-a', 'restart')).rejects.toThrow('无法确认占用标签页');
+      await expect(management.providerAction('provider-a', 'restart')).rejects.toThrow('无法确认占用 agent');
       await Promise.all([management.providerAction('provider-a', 'start'), management.providerAction('provider-a', 'start')]);
     }
     const providerState = await management.inspectProvider?.('provider-a');

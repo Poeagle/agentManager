@@ -78,7 +78,7 @@ it('adds compact row actions and never exposes self-disable or self-delete', asy
 it('opens existing role and quota editing with details spanning all seven columns', async () => {
   const user = await show();
   await user.click(row('member').getByRole('button', { name: '编辑', exact: true }));
-  const quota = screen.getByRole('spinbutton', { name: '最多活动标签页' });
+  const quota = screen.getByRole('spinbutton', { name: '最多活动 agent' });
   expect(quota.closest('[role=dialog]')).toHaveAttribute('aria-modal', 'true');
   await user.clear(quota);
   await user.type(quota, '20');
@@ -96,7 +96,7 @@ it('opens and focuses password reset without changing it until explicitly submit
   const password = screen.getByLabelText('新密码');
   expect(password).toHaveFocus();
   expect(api.users.update).not.toHaveBeenCalled();
-  await user.click(screen.getByRole('spinbutton', { name: '最多活动标签页' }));
+  await user.click(screen.getByRole('spinbutton', { name: '最多活动 agent' }));
   await user.click(screen.getByRole('button', { name: /关闭用户/ }));
   await user.click(row('member').getByRole('button', { name: '重置密码' }));
   const reopenedPassword = screen.getByLabelText('新密码');

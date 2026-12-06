@@ -905,7 +905,7 @@ function ProviderEditor({
   };
   const busy = engineOperation.busy || update.isPending || detect.isPending || remove.isPending || rename.isPending;
   const providerNeedsStart = liveProvider.status !== 'ready';
-  const engineChangeBlock = !usage.verified ? '无法确认标签页执行状态' : usage.busy ? '该 Provider 仍有任务正在执行' : '';
+  const engineChangeBlock = !usage.verified ? '无法确认 agent 执行状态' : usage.busy ? '该 Provider 仍有任务正在执行' : '';
   const operationOpen=!!operationTitle;
   useEffect(() => { onBusyChange(busy||operationOpen); }, [busy,operationOpen,onBusyChange]);
   const displayedProtocol=probeResult?.protocol;
@@ -1154,7 +1154,7 @@ function ProviderEditor({
         <ProviderDeleteDialog
           environmentId={provider.id==='native'?'native':'provider:'+provider.id}
           name={provider.name}
-          message={`将删除此 Provider 的 Engine、socket、独立 CODEX_HOME（${provider.codexHome || '未配置'}）、加密 API Key 和平台配置。确认前请先关闭所有占用标签页。`}
+          message={`将删除此 Provider 的 Engine、socket、独立 CODEX_HOME（${provider.codexHome || '未配置'}）、加密 API Key 和平台配置。确认前请先关闭所有占用 agent。`}
           onCancel={() => setDeleteOpen(false)}
           onDelete={() => remove.mutateAsync()}
         />
@@ -1550,7 +1550,7 @@ export function AgentManagementPanel({readOnly = false}: {readOnly?:boolean}) {
       <TableActionButton onClick={() => void harness.query.refetch()}>重试</TableActionButton>
     </div>}
     {harnessModel && <div className="agent-provider-toolbar">
-      <span>Harness 新标签页默认模型 · {harnessModel.provider} / {harnessModel.model}</span>
+      <span>Harness 新 agent 默认模型 · {harnessModel.provider} / {harnessModel.model}</span>
       {!readOnly && <TableActionButton onClick={() => setHarnessModel.mutate(null)} disabled={setHarnessModel.isPending}>清除 Harness 默认模型</TableActionButton>}
     </div>}
     {setHarnessModel.isError && <div className="agent-management-error-box" role="alert">{setHarnessModel.error.message}</div>}

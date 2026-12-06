@@ -22,7 +22,7 @@ export const childAgentInstructions = () => [
   'Route questions and approval requests to your parent. For urgent blockers use reply with intent=blocker and the original task ID. If there is no original task, use parent_tab_id from whoami to send a note. Report routine progress only when requested.',
   'Use agent-docs only if the needed MCP tool or action is unavailable.',
 ].join(' ');
-export const CHILD_AGENT_INPUT_ERROR = '子 Agent 通过协作协议接收任务和回复，请在负责协调的 Agent 标签页沟通。';
+export const CHILD_AGENT_INPUT_ERROR = '子 Agent 通过协作协议接收任务和回复，请在负责协调的 agent 沟通。';
 const agentWorkGuidance = [
   '1. 讨论和设计时，找出用户真正想改善的结果，发现更有价值的目标就说明收益。执行时按已确认的范围推进，更大的改进机会顺带提一句。扩大范围由用户决定。',
   '2. 简单明确的任务直接做。复杂但明确的任务，用一句话复述目标和验收标准，然后推进。不同理解会改变交付结果时先澄清。',
@@ -110,17 +110,17 @@ export function agentDocsTabInstructions(session: AgentSession) {
   const artifactDirectory = tabArtifactDirectory(session.id!, true);
   return [
     '<octoally_tab_identity>',
-    `Platform tab identity: ${identity}`,
-    'When a platform request refers to this tab, use source_tab_id for the target tab, including target_session_id for a scheduled task on this tab.',
-    ...(session.project_id ? ['Use project_id for the current project.'] : ['This tab has no default project. Specify a target project when the tool requires one.']),
-    ...(artifactDirectory ? [`Save files produced as user deliverables (images, PDFs and reports) in the tab artifact directory ${JSON.stringify(artifactDirectory)}. Link to the files in your final reply. Edit project source and configuration in the project directory.`] : []),
+    `Platform agent identity: ${identity}`,
+    'When a platform request refers to this agent, use source_tab_id for the target agent, including target_session_id for a scheduled task on this agent.',
+    ...(session.project_id ? ['Use project_id for the current project.'] : ['This agent has no default project. Specify a target project when the tool requires one.']),
+    ...(artifactDirectory ? [`Save files produced as user deliverables (images, PDFs and reports) in the agent artifact directory ${JSON.stringify(artifactDirectory)}. Link to the files in your final reply. Edit project source and configuration in the project directory.`] : []),
     'For platform operations, call the matching MCP tool directly using its action schema. Use agent-docs only when the needed MCP tool or action is unavailable or the connection fails. Handle permission and validation errors as returned.',
     'Save stable, reusable project facts and explicit lasting corrections with memory. Search and read before writing, update matches in place, and use a private scope for user-only knowledge.',
     '收到 memory_maintenance 后，按 agent-docs 的 references/knowledge.md 检查同作用域的重复项。无可安全合并的条目时使用 memory.defer。只有用户明确要求永久删除指定记忆时才使用 memory.purge。',
     '以下是默认工作规则，按项目约定细化。',
     agentWorkGuidance,
     ...(session.parent_session_id
-      ? ['You are a child Agent. Route questions and requests for approval to your parent tab through the collaboration protocol.']
+      ? ['You are a child Agent. Route questions and requests for approval to your parent agent through the collaboration protocol.']
       : []),
     CONVERSATION_HISTORY_HINT,
     ...(agentDocsAllowed(session, 'write') ? ['<octoally_feedback_guidance>', AGENT_FEEDBACK_PROMPT, '</octoally_feedback_guidance>'] : []),

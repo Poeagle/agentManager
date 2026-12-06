@@ -65,8 +65,8 @@ test('Platform management provides role configuration and enforces a monitoring-
   await page.getByTitle('My account').click();
   await expect(nav.getByRole('button', { name: '用户监控', exact: true })).toBeVisible();
   for (const name of ['权限管理', 'Agent API', 'agent-docs']) await expect(nav.getByRole('button', { name, exact: true })).toBeHidden();
-  await expect(dialog.getByRole('button', { name: /^重命名会话标签/ })).toBeHidden();
-  await expect(dialog.getByRole('button', { name: /^删除会话标签/ })).toBeHidden();
+  await expect(dialog.getByRole('button', { name: /^重命名agent/ })).toBeHidden();
+  await expect(dialog.getByRole('button', { name: /^删除agent/ })).toBeHidden();
   await nav.getByRole('button', { name: '平台设置', exact: true }).click();
   await expect(dialog.getByRole('button', { name: '保存', exact: true })).toBeHidden();
   expect((await page.request.put('/api/settings', { data: { settings: { terminal_font_size: '20' } } })).status()).toBe(403);

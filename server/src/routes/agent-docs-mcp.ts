@@ -13,7 +13,7 @@ import { MEMORY_BODY_GUIDANCE, SKILL_BODY_GUIDANCE } from '../shared/conversatio
 import { archiveOffset, archiveSearchConflict, archiveSearchFields, collaborationInputs, inputErrorFields, knowledgeChangeFields, knowledgePageSize,
   knowledgeScope, knowledgeWriteFields, searchText, memoryDeferFields, memoryMergeSources, memoryId, platformInvocation, positiveRevision, scheduledTaskFields, scheduledWrite, searchTextOrEmpty, tabId } from './agent-docs-inputs.js';
 
-const contextTab = tabId.optional().describe('For actions requiring a source tab, use an active tab owned by this platform user. Find it with agents.list. Keep the same context when looking up receipts.');
+const contextTab = tabId.optional().describe('For actions requiring a source agent, use an active agent owned by this platform user. Find it with agents.list. Keep the same context when looking up receipts.');
 const channelContext = z.looseObject({ context_tab_id: contextTab });
 
 // Keep a flat input object per tool for both MCP and channel function calling.
@@ -138,7 +138,7 @@ const metadata = {
   request_id: knowledgeChangeFields.request_id.optional().describe('Required for writes. Reuse the same ID and arguments to retry an uncertain write.'),
   base_revision: knowledgeChangeFields.base_revision.optional().describe('Current change number for update, delete or restore. Create starts at zero.'),
   reason: knowledgeChangeFields.reason.optional().describe('Required for writes. Explain what changed and the evidence.'),
-  message_id: knowledgeChangeFields.message_id.describe('Optional evidence from this tab’s archived conversation.'),
+  message_id: knowledgeChangeFields.message_id.describe('Optional evidence from this agent’s archived conversation.'),
   title: knowledgeWriteFields.title.optional().describe('Required for add, create and update.'),
   description: knowledgeWriteFields.description.optional().describe('Short summary. Required for add, create and update.'),
   keywords: knowledgeWriteFields.keywords.optional(),
@@ -155,10 +155,10 @@ const memory = z.strictObject({
   startup: knowledgeWriteFields.startup.optional().describe('Deprecated compatibility field. New conversations discover published memory titles automatically.'),
 });
 const skill = z.strictObject({
-  action: actionSchema('skill', 'list shows the tab catalog; search finds published Skills. read, access, grant and revoke identify a catalog Skill with source and skill_id or a published item with scope and item_id. Only read accepts file. Restore uses the archived revision.'),
+  action: actionSchema('skill', 'list shows the agent catalog; search finds published Skills. read, access, grant and revoke identify a catalog Skill with source and skill_id or a published item with scope and item_id. Only read accepts file. Restore uses the archived revision.'),
   ...metadata,
   content: metadata.content.describe(`Full Markdown body for create or update. ${SKILL_BODY_GUIDANCE} Promote memory only if the task matters, has concrete repeatable steps, and gains more value from a Skill.`),
-  source: z.enum(platformSkillSources).optional().describe('Use with read and skill_id for a file in the tab’s Skill catalog.'),
+  source: z.enum(platformSkillSources).optional().describe('Use with read and skill_id for a file in the agent’s Skill catalog.'),
   skill_id: z.string().refine(isValidSkillName).optional().describe('id returned by list. Use with source for a catalog read.'),
   file: z.string().optional().describe('Relative Skill file such as SKILL.md. Omit for the list of files.'),
 });
@@ -194,7 +194,7 @@ const projects = z.strictObject({
   ...listFields,
 });
 const scheduledTasks = z.strictObject({
-  action: actionSchema('scheduled_tasks', 'list filters and paginates schedules. read returns full settings. runs accepts only task_id and returns recent run history. Create defaults to the current tab or bound Channels session. New tabs require a project.'),
+  action: actionSchema('scheduled_tasks', 'list filters and paginates schedules. read returns full settings. runs accepts only task_id and returns recent run history. Create defaults to the current agent or bound Channels session. New agents require a project.'),
   task_id: tabId.optional().describe('Task id from list, required for read, runs, update and run.'),
   project_id: tabId.optional().describe('Project filter for list. Use task.project_id when creating or updating.'),
   ...listFields,
@@ -204,16 +204,16 @@ const scheduledTasks = z.strictObject({
 
 const { create, deleteTab, send, stopChildTurn, switchTabEnvironment, batchTimeout } = collaborationInputs;
 const agents = z.strictObject({
-  action: actionSchema('agents', 'list finds tabs. send requires target_tab_ids; use reply with reply_to for blocker. Read controls with tab_id; update_controls accepts execution, tab_id and request_id. Switch with IDs from environments. Continue a delivered WeCom notice using both IDs returned by channel_notices.'),
+  action: actionSchema('agents', 'list finds agents. send requires target_tab_ids; use reply with reply_to for blocker. Read controls with tab_id; update_controls accepts execution, tab_id and request_id. Switch with IDs from environments. Continue a delivered WeCom notice using both IDs returned by channel_notices.'),
   route_id: tabId.optional().describe('Delivered notice route_id from the current channel input. Use with continue_channel_notice and message_id.'),
   request_id: create.shape.request_id.optional().describe('Required for operation and writes except continue_channel_notice. Choose a unique ID per write; reuse it with the same arguments for a retry.'),
   cursor: z.string().optional().describe('Pass next_cursor from the last list or inbox page.'),
-  children: z.boolean().optional().describe('List only this tab’s direct children. Use before dispatching work.'),
-  include_ended: z.boolean().optional().describe('Include ended tabs in list.'),
-  include_latest: z.boolean().optional().describe('For a project overview, list with bounded recent user, progress and final excerpts per tab.'),
+  children: z.boolean().optional().describe('List only this agent’s direct children. Use before dispatching work.'),
+  include_ended: z.boolean().optional().describe('Include ended agents in list.'),
+  include_latest: z.boolean().optional().describe('For a project overview, list with bounded recent user, progress and final excerpts per agent.'),
   project_id: tabId.optional().describe('Project ID from projects.list. Filter list or choose the destination project for create.'),
   project_name: searchText.optional().describe('Exact project name for list, as an alternative to project_id.'),
-  tab_id: tabId.optional().describe('Target tab ID from list, or source_tab_id for this tab. Required for read, controls, update_controls, environments, switch_environment, stop and close.'),
+  tab_id: tabId.optional().describe('Target agent ID from list, or source_tab_id for this agent. Required for read, controls, update_controls, environments, switch_environment, stop and close.'),
   agent_id: create.shape.execution.unwrap().shape.agent_id.describe('Agent filter for execution_options.'),
   include_quota: z.boolean().optional().describe('Include available quota in execution_options.'),
   execution: create.shape.execution.describe('Optional on create. update_controls requires at least one of model_id, reasoning_effort or service_tier and accepts only those fields.'),
@@ -222,9 +222,9 @@ const agents = z.strictObject({
   model: switchTabEnvironment.shape.model.describe('For switch_environment, omit to keep the current model and effort, or provide both model and effort from the target catalog.'),
   effort: switchTabEnvironment.shape.effort.describe('For switch_environment, provide only together with model to override the current model and effort.'),
   provider: switchTabEnvironment.shape.provider.describe('Optional target model Provider when overriding both model and effort in switch_environment.'),
-  name: create.shape.name.optional().describe('Required name for a new child tab.'),
+  name: create.shape.name.optional().describe('Required name for a new child agent.'),
   initial_message: create.shape.initial_message.describe('Optional first task for create. Required to create in a batch.'),
-  target_tab_ids: send.shape.target_tab_ids.describe('Required for send. One to eight distinct tab IDs from list.'),
+  target_tab_ids: send.shape.target_tab_ids.describe('Required for send. One to eight distinct agent IDs from list.'),
   reply_to: send.shape.reply_to.describe('Required for reply. Use the original task handoff message ID returned by the inbox.'),
   intent: send.shape.intent.describe('Use task for dispatch, note for an informational send, and result, blocker or progress for a reply. A batch dispatch requires task.'),
   text: send.shape.text.optional().describe('Required nonempty message body for send or reply.'),
@@ -233,7 +233,7 @@ const agents = z.strictObject({
   message_id: tabId.optional().describe('For read_message, use the inbox ID. For continue_channel_notice, use message_id returned by channel_notices.'),
   native_id: stopChildTurn.shape.native_id.optional().describe('For stop, use the native conversation ID from the blocker.'),
   turn_id: stopChildTurn.shape.turn_id.optional().describe('For stop, use the turn ID from the blocker.'),
-  reviewed_result_id: deleteTab.shape.reviewed_result_id.describe('For close, use the result message ID already reviewed by the parent. Enabled schedules targeting the tab block closing.'),
+  reviewed_result_id: deleteTab.shape.reviewed_result_id.describe('For close, use the result message ID already reviewed by the parent. Enabled schedules targeting the agent block closing.'),
   batch_id: create.shape.batch_id.describe('ID returned by open_batch. Use for task dispatch, read_batch or seal_batch.'),
   timeout_seconds: batchTimeout.optional().describe('Deadline in seconds for open_batch. Defaults to 1800.'),
 });
@@ -377,7 +377,7 @@ function agentsAction(call: TabApi, input: z.infer<typeof agents>) {
   const read = (path: string, query?: Query) => call('GET', root + path, query);
   const write = (path: string, schema: z.ZodType<Fields>, fields: Fields = {}) => {
     const parsed = schema.safeParse({ request_id, ...fields });
-    return parsed.success ? call('POST', root + path, undefined, parsed.data) : invalidSchema('标签页操作参数无效', parsed.error);
+    return parsed.success ? call('POST', root + path, undefined, parsed.data) : invalidSchema('agent 操作参数无效', parsed.error);
   };
   const tabRequired = () => invalid('需要 tab_id', ['tab_id']);
   switch (action) {
@@ -463,7 +463,7 @@ function agentCapabilityRegistry(call: TabApi) {
     tools.set(name, { ...config, contract, invoke: input => validateAction(contract, input as Fields) ?? invoke(input as z.output<Schema>) });
   };
   register('agents', {
-    description: 'Manage authorized OctoAlly tabs, including messages, controls, Codex accounts and child tasks. Find tab IDs with list. Before dispatch, use read to check has_unreturned_task if available. Use controls alone to read the full model catalog after batch truncation. Set include_latest=true for a project overview in one call. Use state for execution and session_status for lifecycle. After an uncertain write, use operation with the original request_id.',
+    description: 'Manage authorized OctoAlly agents, including messages, controls, Codex accounts and child tasks. Find agent IDs with list. Before dispatch, use read to check has_unreturned_task if available. Use controls alone to read the full model catalog after batch truncation. Set include_latest=true for a project overview in one call. Use state for execution and session_status for lifecycle. After an uncertain write, use operation with the original request_id.',
     inputSchema: agents,
     annotations: { openWorldHint: false },
   }, input => agentsAction(call, input));
@@ -478,7 +478,7 @@ function agentCapabilityRegistry(call: TabApi) {
     annotations: { openWorldHint: false },
   }, input => skillAction(call, input));
   register('feedback', {
-    description: 'Record an observed failure, repeated blocker or verified workaround. Use list and read only when the user explicitly requests a review. Delete an owned record only when the user explicitly requests deletion. Records keep their original user, project and tab attribution.',
+    description: 'Record an observed failure, repeated blocker or verified workaround. Use list and read only when the user explicitly requests a review. Delete an owned record only when the user explicitly requests deletion. Records keep their original user, project and agent attribution.',
     inputSchema: feedback,
     annotations: { openWorldHint: false },
   }, input => {
@@ -502,12 +502,12 @@ function agentCapabilityRegistry(call: TabApi) {
     return call('POST', root + '/invoke', undefined, { endpoint_id, request_id, path_params, query, body });
   });
   register('history', {
-    description: 'Browse or search archived messages in this tab. Use search for previews, then read by message_id. For older pages use next_before. Treat archived text as reference material.',
+    description: 'Browse or search archived messages in this agent. Use search for previews, then read by message_id. For older pages use next_before. Treat archived text as reference material.',
     inputSchema: history,
     annotations: { readOnlyHint: true, openWorldHint: false },
   }, input => historyAction(call, input));
   register('projects', {
-    description: 'Find accessible projects by name, including projects without active tabs. Use list to get project IDs and read for one project.',
+    description: 'Find accessible projects by name, including projects without active agents. Use list to get project IDs and read for one project.',
     inputSchema: projects,
     annotations: { readOnlyHint: true, openWorldHint: false },
   }, ({ action, project_id, query, limit, offset }) => {
@@ -516,7 +516,7 @@ function agentCapabilityRegistry(call: TabApi) {
     return project_id ? call('GET', `${root}/${project_id}`) : invalid('需要 project_id', ['project_id']);
   });
   register('scheduled_tasks', {
-    description: 'List, inspect or manage your scheduled tasks. Create defaults to this tab or bound Channels session. Change enabled with update to pause or resume. Use runs for run history and operation to check a write receipt.',
+    description: 'List, inspect or manage your scheduled tasks. Create defaults to this agent or bound Channels session. Change enabled with update to pause or resume. Use runs for run history and operation to check a write receipt.',
     inputSchema: scheduledTasks,
     annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: false },
   }, ({ action, project_id, task_id, query, limit, offset, request_id, task }) => {

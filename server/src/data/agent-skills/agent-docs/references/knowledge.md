@@ -17,11 +17,11 @@
 
 1. 用 `memory.access` 或 `skill.access` 查询自己条目的授权名单和候选用户。个人知识用 `scope` 和 `item_id`，市场下载用 `source: "personal"` 和 `skill_id`。项目条目默认使用当前项目，也可以传 `project_id`。
 2. 用同一工具的 `grant` 或 `revoke`，沿用条目参数并传 `recipient_id`。例如 `memory` 传 `{"action":"grant","scope":"private-platform","item_id":"review-guide","recipient_id":"<用户 ID>"}`。
-3. 接收者搜索记忆或列出 Skills，读取时带回返回的 `owner_id`。接收者只能读取当前内容和 Skill 文件。群聊、禁用个人知识的会话和共享标签页跳过获授权条目。撤销后新的读取会失败，先前已经下载或写入对话的内容仍在原处。
+3. 接收者搜索记忆或列出 Skills，读取时带回返回的 `owner_id`。接收者只能读取当前内容和 Skill 文件。群聊、禁用个人知识的会话和共享 agent 跳过获授权条目。撤销后新的读取会失败，先前已经下载或写入对话的内容仍在原处。
 
 无 MCP 时，从 `agent-docs` 目录执行 `python3 scripts/platform_api.py list-knowledge-access private-platform memory review-guide`。用 `set-knowledge-access private-platform memory review-guide <用户 ID>` 授权，加 `--revoke` 撤销。读取接收的条目时，`read-knowledge` 加 `--owner-id=VALUE`。平台 Skill 客户端的 `files`、`read` 和 `copy` 也用同一写法。等号可让以连字符开头的所有者 ID 按值解析。
 
-启动上下文按权限提供记忆标题与 Skill 目录，正文按需读取。用于个人偏好和交付位置的信息可用 `private-platform`。使用过个人知识的标签页由所有者阅读。创建用于共享的标签页时，可关闭「使用个人记忆与 Skill」。
+启动上下文按权限提供记忆标题与 Skill 目录，正文按需读取。用于个人偏好和交付位置的信息可用 `private-platform`。使用过个人知识的 agent 由所有者阅读。创建用于共享的 agent 时，可关闭「使用个人记忆与 Skill」。
 
 
 个人工作目录、外部服务访问方式和凭据文件位置使用 `private-platform`，正文只保存路径、变量名和用法。项目协作约定使用 `project`。升级时已启用的旧共享资源说明迁入所有者的个人记忆，旧项目提示词迁入对应项目。凭据文件继续由本地维护。
@@ -45,7 +45,7 @@ python3 scripts/platform_api.py find-knowledge --project-id "$project_id" --kind
 python3 scripts/platform_api.py read-knowledge project memory "$item_id" --project-id "$project_id"
 ```
 
-共享 Skill 也出现在当前标签页的 Skills 目录中。可用 `platform_skills.py read project <id>` 或 `read platform <id>` 读取。查询指定项目的 Skill 文件时，对 `files project <id>` 或 `read project <id>` 加 `--project-id`。
+共享 Skill 也出现在当前 agent 的 Skills 目录中。可用 `platform_skills.py read project <id>` 或 `read platform <id>` 读取。查询指定项目的 Skill 文件时，对 `files project <id>` 或 `read project <id>` 加 `--project-id`。
 
 ## 自动精简同主题记忆
 
@@ -96,15 +96,15 @@ python3 scripts/platform_api.py write-knowledge --scope project <<'JSON'
 JSON
 ```
 
-新条目用 `base_revision: 0`。更新用 `write` 覆盖固定路径的正文，提交完整内容和当前 `revision` 作为 `base_revision`。`archive` 将条目从检索和启动目录下线。`restore` 恢复当前归档的条目，`base_revision` 和 `revision` 都填归档后的当前变更编号。查到本标签页的归档消息时，可带上 `message_id`。已发布的记忆自动参与启动目录排序。
+新条目用 `base_revision: 0`。更新用 `write` 覆盖固定路径的正文，提交完整内容和当前 `revision` 作为 `base_revision`。`archive` 将条目从检索和启动目录下线。`restore` 恢复当前归档的条目，`base_revision` 和 `revision` 都填归档后的当前变更编号。查到本 agent 的归档消息时，可带上 `message_id`。已发布的记忆自动参与启动目录排序。
 
-保存成功后，授权标签页下次查询即读取当前正文。如果返回 409，先获取当前条目再决定如何更新。`read-knowledge --history` 为兼容入口，只提供当前元数据，可读取已归档条目的变更编号。旧正文随更新覆盖，旧卡片保留保存原因。
+保存成功后，授权 agent 下次查询即读取当前正文。如果返回 409，先获取当前条目再决定如何更新。`read-knowledge --history` 为兼容入口，只提供当前元数据，可读取已归档条目的变更编号。旧正文随更新覆盖，旧卡片保留保存原因。
 
-网页从 `GET /api/knowledge/tabs/:tabId/changes` 读取本标签页在当前对话里保存的 `changes`。其他标签页发布或更新的条目在「Skills → 共享知识」按权限查看。Agent 用 `memory` 或 `skill` 搜索并读取最新正文。
+网页从 `GET /api/knowledge/tabs/:tabId/changes` 读取本 agent 在当前对话里保存的 `changes`。其他 agent 发布或更新的条目在「Skills → 共享知识」按权限查看。Agent 用 `memory` 或 `skill` 搜索并读取最新正文。
 
 Agent 收到的实时通知列出变更条目的 `scope`、`kind`、`id`、`operation`，以及可用的标题、版本和所有者。工作涉及该条目时，用 `id` 作为 `memory.read` 的 `item_id` 或 `skill.read` 的 `skill_id`，并按通知提供作用域、来源和授权所有者。归档、永久删除和撤销授权后，按读取结果更新当前判断。新建或恢复会话时使用最新目录。
 
-按用途和受众选择作用域。个人范围使用 `write-knowledge --scope private-platform` 或 `--scope private-project`，权限以当前用户的 Agent API 写权限为准。确认经验适用于所有项目，并有平台设置写权限时，可使用 `write-knowledge --scope platform`，或从「Skills → 共享知识」推广现有项目条目。对话历史加载后，标签页在相应轮次显示保存动作和条目名。空会话的记录可从共享知识查看。当前卡片和详情展示固定正文路径。Skill 目录可浏览 `SKILL.md` 及同目录中的参考文件和脚本。旧版待审核内容可从「旧版草稿」读取和保存。
+按用途和受众选择作用域。个人范围使用 `write-knowledge --scope private-platform` 或 `--scope private-project`，权限以当前用户的 Agent API 写权限为准。确认经验适用于所有项目，并有平台设置写权限时，可使用 `write-knowledge --scope platform`，或从「Skills → 共享知识」推广现有项目条目。对话历史加载后，agent 在相应轮次显示保存动作和条目名。空会话的记录可从共享知识查看。当前卡片和详情展示固定正文路径。Skill 目录可浏览 `SKILL.md` 及同目录中的参考文件和脚本。旧版待审核内容可从「旧版草稿」读取和保存。
 
 
 ## 归档与永久删除

@@ -5,7 +5,7 @@ import {join} from 'node:path';
 import {createRequire} from 'node:module';
 const {WebSocketServer}=createRequire(import.meta.url)('../server/node_modules/ws');
 
-test('capacity failures retry in the same tab and can be stopped',async({page},testInfo)=>{
+test('capacity failures retry in the same agent and can be stopped',async({page},testInfo)=>{
  test.setTimeout(65000);
  const root=join(process.cwd(),'.test-data/e2e'),path=join(root,'retry-project');mkdirSync(path,{recursive:true});
  const server=createServer(),wss=new WebSocketServer({server});let turn:any={id:'initial',status:'inProgress',items:[]},state='active';const inputs:any[]=[];

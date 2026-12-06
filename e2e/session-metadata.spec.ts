@@ -173,7 +173,7 @@ test('shows the same persisted Codex estimates, request intervals and dated cach
   await expect(cache).toContainText('11K / 10K (90.91%)');
   await expect(cache).not.toContainText('请求 ID');
   await details.getByRole('tab',{name:'会话详情'}).click();
-  const usage=details.getByRole('table',{name:'标签页用量'});
+  const usage=details.getByRole('table',{name:'agent 用量'});
   await expect(usage.getByRole('columnheader')).toHaveText(['时间','总输入','缓存输入','未缓存输入','缓存率','推理','输出','总量','Round','Call','预估金额']);
   const firstRound=usage.locator('[data-interval-kind="final"]').filter({hasText:'21,040'});
   await expect(firstRound.getByRole('cell',{name:'2',exact:true})).toHaveCount(2);
@@ -208,11 +208,11 @@ test('shows the same persisted Codex estimates, request intervals and dated cach
   await page.screenshot({path:testInfo.outputPath('metadata-narrow.png')});
   await details.getByRole('tab',{name:'会话详情'}).click();
   await expect(usage.locator('[data-interval-depth="2"]')).toContainText('10,020');
-  const usageFrame=details.getByRole('region',{name:'标签页用量，可横向滚动查看全部列'});
+  const usageFrame=details.getByRole('region',{name:'agent 用量，可横向滚动查看全部列'});
   expect(await usageFrame.evaluate(node=>node.scrollWidth>node.clientWidth)).toBeTruthy();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy();
   await page.setViewportSize({width:1200,height:900});
-  await details.getByRole('combobox',{name:'标签页用量统计维度'}).selectOption('model');
+  await details.getByRole('combobox',{name:'agent 用量统计维度'}).selectOption('model');
   await usage.getByRole('button',{name:'展开gpt-6.1-terra',exact:true}).click();
   await expect(usage.getByText('priority',{exact:true})).toBeVisible();
   await page.keyboard.press('Escape');
@@ -248,9 +248,9 @@ test('Claude uses the same session details and persists request facts before rem
   const dialog=page.getByRole('dialog',{name:'会话详情',exact:true});
   await expect(dialog.getByRole('rowheader',{name:'模型请求（Round）'}).locator('..')).toContainText('1');
   await dialog.getByRole('tab',{name:'会话详情'}).click();
-  const usageTable=dialog.getByRole('table',{name:'标签页用量'});
+  const usageTable=dialog.getByRole('table',{name:'agent 用量'});
   await expect(usageTable).toContainText('11,040');
-  await dialog.getByRole('combobox',{name:'标签页用量统计维度'}).selectOption('model');
+  await dialog.getByRole('combobox',{name:'agent 用量统计维度'}).selectOption('model');
   await expect(usageTable.getByText('claude-fixture',{exact:true})).toBeVisible();
   await page.keyboard.press('Escape');
   expect((await page.request.delete(session.api+'/record')).ok()).toBeTruthy();
@@ -357,7 +357,7 @@ test('shows retained interval pages and their details after a same-tab replaceme
   unlinkSync(session.log);
   writeFileSync(join(root,'home/.codex/sessions','rollout-'+next+'.jsonl'),record(540,'session_meta',{id:next})+turn(55));
   await page.goto('/');
-  const table=page.getByRole('table',{name:'标签页用量'});
+  const table=page.getByRole('table',{name:'agent 用量'});
   async function openDetails(){
     await page.getByRole('button',{name:'Details',exact:true}).click();
     await page.getByRole('tab',{name:'会话详情'}).click();
@@ -383,7 +383,7 @@ test('shows retained interval pages and their details after a same-tab replaceme
   await expect(table.locator('tr[data-interval-depth="0"]').last()).toContainText('344');
   await table.getByRole('button',{name:'展开轮次用量'}).first().click();
   await expect(table.locator('tr[data-interval-depth="1"]')).toHaveCount(2);
-  const dimension=page.getByRole('combobox',{name:'标签页用量统计维度'});
+  const dimension=page.getByRole('combobox',{name:'agent 用量统计维度'});
   await dimension.selectOption('model');
   await expect(page.getByRole('tabpanel').getByRole('table')).toHaveCount(1);
   const model=table.getByRole('row').filter({has:page.getByText('gpt-6.1-sol',{exact:true})});
@@ -442,7 +442,7 @@ test('keeps the shown Item counts and usage within their Progress across consecu
   await page.getByRole('button',{name:'Details',exact:true}).click();
   const dialog=page.getByRole('dialog',{name:'会话详情',exact:true});
   await dialog.getByRole('tab',{name:'会话详情'}).click();
-  const table=dialog.getByRole('table',{name:'标签页用量'});
+  const table=dialog.getByRole('table',{name:'agent 用量'});
   await table.getByRole('button',{name:'展开轮次用量'}).click();
   await expect(table.getByText('Final',{exact:true})).toHaveCount(1);
   expect(await table.getByText('Progress',{exact:true}).count()).toBeGreaterThan(1);

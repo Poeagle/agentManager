@@ -36,7 +36,7 @@ interface ProjectAccessRow {
   updated_at: string;
 }
 
-function isProjectManager(userId: string, ownerId: string | null): boolean {
+function isProjectOwnerOrAdmin(userId: string, ownerId: string | null): boolean {
   return !!(ownerId && ownerId === userId) || isAdminUser(userId);
 }
 
@@ -103,7 +103,7 @@ function canReadProject(userId: string, projectId: string): boolean {
 
 function canWriteProject(userId: string, project: Project): boolean {
   if (!project) return false;
-  return isProjectManager(userId, project.owner_id)||userHasProjectLevel(userId,project.id,'write');
+  return isProjectOwnerOrAdmin(userId, project.owner_id)||userHasProjectLevel(userId,project.id,'write');
 }
 
 function parseAccessRow(row: ProjectAccessRow | undefined) {
@@ -316,7 +316,7 @@ export const projectRoutes: FastifyPluginAsync = async (app) => {
   app.delete<{ Params: { id: string } }>('/projects/:id', async (req, reply) => {
     const db = getDb();
     const project = findProjectById(db, req.params.id);
-    if (!project || !(isProjectManager(req.user!.id,project.owner_id)||userHasProjectLevel(req.user!.id,project.id,'delete'))) return reply.status(404).send({ error: 'Project not found' });
+    if (!project || !(isProjectOwnerOrAdmin(req.user!.id,project.owner_id)||userHasProjectLevel(req.user!.id,project.id,'delete'))) return reply.status(404).send({ error: 'Project not found' });
 
     // A live process must never outlive the project registration that defines
     // its filesystem boundary. Stop it before removing the foreign key.
@@ -350,7 +350,7 @@ export const projectRoutes: FastifyPluginAsync = async (app) => {
   }>('/projects/:id/access', async (req, reply) => {
     const db = getDb();
     const project = findProjectById(db, req.params.id);
-    if (!project || (!userHasPermission(req.user!.id, 'project_access', 'read') && !isProjectManager(req.user!.id, project.owner_id))) {
+    if (!project || (!userHasPermission(req.user!.id, 'project_access', 'read') && !isProjectOwnerOrAdmin(req.user!.id, project.owner_id))) {
       return reply.status(404).send({ error: 'Project not found' });
     }
 
@@ -398,7 +398,7 @@ export const projectRoutes: FastifyPluginAsync = async (app) => {
   }>('/projects/:id/access/:userId', async (req, reply) => {
     const db = getDb();
     const project = findProjectById(db, req.params.id);
-    if (!project || (!userHasPermission(req.user!.id, 'project_access', 'write') && !isProjectManager(req.user!.id, project.owner_id))) {
+    if (!project || (!userHasPermission(req.user!.id, 'project_access', 'write') && !isProjectOwnerOrAdmin(req.user!.id, project.owner_id))) {
       return reply.status(404).send({ error: 'Project not found' });
     }
 
@@ -456,7 +456,7 @@ export const projectRoutes: FastifyPluginAsync = async (app) => {
   }>('/projects/:id/access/:userId', async (req, reply) => {
     const db = getDb();
     const project = findProjectById(db, req.params.id);
-    if (!project || (!userHasPermission(req.user!.id, 'project_access', 'write') && !isProjectManager(req.user!.id, project.owner_id))) {
+    if (!project || (!userHasPermission(req.user!.id, 'project_access', 'write') && !isProjectOwnerOrAdmin(req.user!.id, project.owner_id))) {
       return reply.status(404).send({ error: 'Project not found' });
     }
 

@@ -1,5 +1,5 @@
 import { readArchiveSnapshot, snapshotIdentity, writeArchiveSnapshot } from '../archive-encryption.js';
-import { channelConversationForSession, channelManagerPrompt, privateKnowledgeAllowedForTab } from '../platform-ai/channel-tabs.js';
+import { channelConversationForSession, superAgentPrompt, privateKnowledgeAllowedForTab } from '../platform-ai/channel-tabs.js';
 import { tabArtifactDirectory } from '../tab-storage.js';
 import { getDb } from '../../db/index.js';
 import { listGrantedMarketSkills, platformSkillCatalog, platformSkillDirectories } from '../platform-skills.js';
@@ -85,7 +85,7 @@ export function managedKnowledgeContext(sessionId: string, nativeId: string | nu
 
 function channelRoleContext(session: AgentSession) {
     const channel = !session.project_id && session.id ? channelConversationForSession(session.id) : undefined;
-    const role = channel ? channelManagerPrompt(channel) : undefined;
+    const role = channel ? superAgentPrompt(channel) : undefined;
     if (!channel || !role) return '';
     return `\n\n<octoally_channel_role>\n${role.replace(/<\/?octoally_[a-z_]+>/gi, '')}\n</octoally_channel_role>`;
 }

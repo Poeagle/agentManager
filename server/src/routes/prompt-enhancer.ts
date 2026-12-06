@@ -393,7 +393,7 @@ export const promptEnhancerRoutes: FastifyPluginAsync = async (app) => {
       LEFT JOIN projects p ON p.id = s.project_id
       WHERE s.id = ?
     `).get(sessionId) as (PromptContextSession & { created_by_user_id: string | null }) | undefined;
-    if (!session || session.created_by_user_id !== req.user!.id) return reply.status(403).send({ error: 'You can only enhance prompts for your own tabs' });
+    if (!session || session.created_by_user_id !== req.user!.id) return reply.status(403).send({ error: 'You can only enhance prompts for your own agents' });
     const selectedMode = mode === undefined ? undefined : mode;
     if (selectedMode !== undefined && (typeof selectedMode !== 'string' || !PROMPT_ENHANCER_MODES.includes(selectedMode as PromptEnhancerMode))) {
       return reply.status(400).send({ error: 'invalid enhancement mode' });
@@ -403,7 +403,7 @@ export const promptEnhancerRoutes: FastifyPluginAsync = async (app) => {
       const attachments = await validateConversationAttachments(sessionId, req.body?.attachments);
       const context = await loadRecentPromptContext(session, config.context_rounds);
       if (config.context_rounds > 0 && context.length === 0 && attachments.length === 0 && promptRequiresConversationContext(prompt)) {
-        throw new Error('当前提示词依赖之前的对话，但未读取到完整会话上下文。请等待上一轮完成、确认标签页会话已恢复，或补充具体优化对象后重试。');
+        throw new Error('当前提示词依赖之前的对话，但未读取到完整会话上下文。请等待上一轮完成、确认 agent 会话已恢复，或补充具体优化对象后重试。');
       }
       const warnings:string[]=[];
       const enhanced = await callModel(

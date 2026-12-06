@@ -55,7 +55,7 @@ const get=()=>app.inject({url:'/api/sessions/s/controls',headers:{cookie}});
 const set=(value:any)=>app.inject({method:'PUT',url:'/api/sessions/s/controls',headers:{cookie,'content-type':'application/json'},payload:JSON.stringify(value)});
 const send=()=>app.inject({method:'POST',url:'/api/sessions/s/input',headers:{cookie},payload:{input:'继续',source:'conversation'}});
 describe('native conversation controls',()=>{
- it.each([null,{model:'model-b',effort:'medium',service_tier:'default' as const}])('retains the tab collaboration scope when cold-resuming Codex with preference %j',async preference=>{
+ it.each([null,{model:'model-b',effort:'medium',service_tier:'default' as const}])('retains the agent collaboration scope when cold-resuming Codex with preference %j',async preference=>{
   loaded=false;
   getDb().prepare("UPDATE sessions SET mode='session' WHERE id='s'").run();
   getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,codex_session_id,created_by_user_id) VALUES ('peer','p','Peer','running','session','codex','peer-thread',?)").run(owner);
@@ -159,7 +159,7 @@ describe('native conversation controls',()=>{
   expect((await set({model:'model-b',effort:'medium'})).statusCode).toBe(200);expect(inputs).toHaveLength(0);expect(methods).toContain('thread/settings/update');expect((await get()).json()).toMatchObject({model:'model-b',effort:'medium',pending:null});expect(readModelPreference(owner,'s')).toBeNull();
   expect((await send()).statusCode).toBe(202);expect(inputs[0]).not.toHaveProperty('model');expect(manager.writeToSession).not.toHaveBeenCalled();
  });
- it('changes a running child in place through the tab credential, preserving omitted fields',async()=>{
+ it('changes a running child in place through the agent credential, preserving omitted fields',async()=>{
   getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id,native_session_id) VALUES ('parent','p','Parent','running','session','codex',?,?)").run(owner,'parent-native');
   getDb().prepare("UPDATE sessions SET mode='session',parent_session_id='parent' WHERE id='s'").run();
   const token=agentDocsLaunch(manager.getSession('parent')!)!.environment.AGENT_MANAGER_COLLABORATION_SESSION;
@@ -188,7 +188,7 @@ describe('native conversation controls',()=>{
   expect(methods).not.toContain('turn/interrupt');
   expect(inputs).toHaveLength(0);
  });
- it('lets a Codex tab change its own model through its tab credential', async () => {
+ it('lets a Codex agent change its own model through its agent credential', async () => {
   getDb().prepare("UPDATE sessions SET mode='session' WHERE id='s'").run();
   const token = agentDocsLaunch(manager.getSession('s')!)!.environment.AGENT_MANAGER_COLLABORATION_SESSION;
   const headers = { authorization: 'Bearer ' + token };
@@ -266,7 +266,7 @@ describe('native conversation controls',()=>{
  it('allows an unloaded session to save a recovery model without loading a second engine',async()=>{
   loaded=false;const response=await get();expect(response.json()).toMatchObject({loaded:false,can_edit:true,model:'model-a'});const saved=await set({model:'model-b',effort:'low'});expect(saved.statusCode).toBe(200);expect(saved.json()).toMatchObject({pending:{model:'model-b',effort:'low'},pending_status:'saved'});expect(methods).not.toContain('thread/resume');expect(methods).not.toContain('thread/settings/update');expect(inputs).toHaveLength(0);
  });
- it('lets an Engine user change their managed tab settings',async()=>{
+ it('lets an Engine user change their managed agent settings',async()=>{
   getDb().prepare("UPDATE users SET role='member' WHERE id=?").run(owner);getDb().prepare("INSERT INTO rbac_roles(id,name) VALUES ('controls','Controls')").run();setRoleGrants('controls',{agent_api:'write'});setUserRoles(owner,['controls']);setProjectToolAccess({projectId:'p',userId:owner,canSession:true,canTerminal:true,sessionClients:['codex'],grantedBy:owner});
   const response=await get();expect(response.statusCode).toBe(200);expect(response.json()).toMatchObject({can_edit:true,limits:[]});expect(response.json().models).toEqual(expect.arrayContaining([expect.objectContaining({model:'model-a'})]));expect((await set({model:'model-a',effort:'high'})).statusCode).toBe(200);
  });

@@ -1,8 +1,8 @@
 # 平台 MCP 工具
 
-受管标签页自动连接平台 MCP。从运行时工具表按动作和参数直接调用。工具使用标签页身份，服务端按实际操作复核用户、项目和目标权限。以下示例把 `agents.list` 写作工具名 `agents` 加参数 `{"action":"list"}`。工具或动作不可用时按 [agent-docs](../SKILL.md) 使用对应备用命令或查找其他已发布的 API。
+受管 agent 自动连接平台 MCP。从运行时工具表按动作和参数直接调用。工具使用 agent 身份，服务端按实际操作复核用户、项目和目标权限。以下示例把 `agents.list` 写作工具名 `agents` 加参数 `{"action":"list"}`。工具或动作不可用时按 [agent-docs](../SKILL.md) 使用对应备用命令或查找其他已发布的 API。
 
-网页平台 AI 和绑定的外部消息渠道提供相同的工具名与动作。渠道用 `agents.whoami` 确认当前消息对话，`history` 默认回查该对话。需要活动标签页上下文时，先用 `agents.list`，然后在请求中显式带上该用户自己的 `context_tab_id`。例如 `{"action":"inbox","context_tab_id":"目标标签页ID"}`。需要在该上下文查询写回执时，沿用同一个 `context_tab_id` 和原始 `request_id`。受管标签页的 MCP 和备用命令自动使用所在标签页身份。
+网页平台 AI 和绑定的外部消息渠道提供相同的工具名与动作。渠道用 `agents.whoami` 确认当前消息对话，`history` 默认回查该对话。需要活动 agent 上下文时，先用 `agents.list`，然后在请求中显式带上该用户自己的 `context_tab_id`。例如 `{"action":"inbox","context_tab_id":"目标agentID"}`。需要在该上下文查询写回执时，沿用同一个 `context_tab_id` 和原始 `request_id`。受管 agent 的 MCP 和备用命令自动使用所在 agent 身份。
 
 | 工具 | 第一步 | 后续操作 |
 |---|---|---|
@@ -11,7 +11,7 @@
 | `skill` | `{"action":"list"}` 查可用 Skill。 | `read` 传结果中的 `source` 和 `id`（作为 `skill_id`），以及 `file:"SKILL.md"`。 |
 | `platform_api` | 已知允许通用调用的接口可直接调用。读取只传路径和查询参数，如 `{"action":"call","endpoint_id":"GET /api/settings"}`。未知接口用 `search`，传 `query_text`。 | `describe` 传选中的 `endpoint_id`。按 `transport` 调用；`query` 是 `call` 的 HTTP 查询参数。 |
 | `feedback` | `{"action":"record","request_id":"issue-1","entry":{...}}` 主动记录执行中的失败经验。 | 用户明确要求整理时，按范围 `list` 并以返回的 `id` 作 `record_id` 调用 `read`。用户明确要求删除时以同一 ID 和当前 `base_revision` 调用 `delete`。[记录与整理](agent-feedback.md) |
-| `history` | `{"action":"search","limit":5}` 查当前标签页最近归档。 | `read` 传返回的 `id`（作为 `message_id`）。 |
+| `history` | `{"action":"search","limit":5}` 查当前 agent 最近归档。 | `read` 传返回的 `id`（作为 `message_id`）。 |
 | `projects` | `{"action":"list","query":"OctoAlly"}` 按名称查项目。 | `read` 传结果的 `id` 作为 `project_id`。用 `next_offset` 翻页。 |
 | `scheduled_tasks` | `{"action":"list"}` 查有权访问的定时任务。 | `runs` 或 `read` 传结果的 `id`（作为 `task_id`）。[创建和修改](scheduled-tasks.md) |
 
@@ -25,7 +25,7 @@
 
 | 结果待核对的动作 | 如何恢复 |
 |---|---|
-| 标签页写入、定时任务或 `platform_api.call` 写入 | 查 `agents.operation` 或 `scheduled_tasks.operation`，传原 `request_id`。渠道调用沿用同一个 `context_tab_id`。核对业务状态后再决定下一步。 |
+| agent 写入、定时任务或 `platform_api.call` 写入 | 查 `agents.operation` 或 `scheduled_tasks.operation`，传原 `request_id`。渠道调用沿用同一个 `context_tab_id`。核对业务状态后再决定下一步。 |
 | 记忆、Skill 内容写入或失败经验记录 | 用原 `request_id` 和相同参数重试，取得各自的写入回执。 |
 | 失败经验删除 | 用原 `record_id` 和 `base_revision` 重试，再用 `list` 核对指定记录。 |
 | `memory` 或 `skill` 授权变更 | 用 `access` 查看当前授权名单。 |
@@ -37,24 +37,24 @@
 | 工作 | action 和参数 |
 |---|---|
 | 读取身份和权限 | `whoami`。 |
-| 查找可用于协作的标签页 | `list`，按 `project_id` 筛选可访问的项目。查直属子标签页传 `children: true`，查看已结束的标签页传 `include_ended: true`。翻页传 `cursor`。 |
-| 查看标签页在做什么，包括其他项目 | `read`，传 `list` 返回的 `tab_id`，取得状态和少量近期公开消息。有写权限时，`has_unreturned_task` 提示是否有派工待回传。 |
+| 查找可用于协作的 agent | `list`，按 `project_id` 筛选可访问的项目。查直属子 agent 传 `children: true`，查看已结束的 agent 传 `include_ended: true`。翻页传 `cursor`。 |
+| 查看 agent 在做什么，包括其他项目 | `read`，传 `list` 返回的 `tab_id`，取得状态和少量近期公开消息。有写权限时，`has_unreturned_task` 提示是否有派工待回传。 |
 | 查启动选项或当前模型配置 | `execution_options` 可传 `agent_id`、`include_quota`。`controls` 传 `tab_id`。 |
-| 创建直属子 Agent | `create`，传 `name` 和 `request_id`。可带 `initial_message`、`execution`、`batch_id` 和 `retain_child_tab_ids`。默认继承所在标签页的 Agent、Provider 和账号。 |
+| 创建直属子 Agent | `create`，传 `name` 和 `request_id`。可带 `initial_message`、`execution`、`batch_id` 和 `retain_child_tab_ids`。默认继承所在 agent 的 Agent、Provider 和账号。 |
 | 派工或投递跟进 | `send`，传 `target_tab_ids`、`text`、`request_id`。可传 `intent`、`batch_id`、`retain_child_tab_ids`，以及 `after_current_turn: true` 通过支持的会话队列投递。 |
 | 回传结果或阻塞 | `reply`，传原始 `reply_to`、`text`、`request_id`。按情况传 `intent: "result"` 或 `"blocker"`。 |
 | 读取收件箱和正文 | `inbox` 可传 `cursor`。`read_message` 传 `message_id`。 |
-| 调整自己有权控制的标签页模型、强度或服务档位 | `update_controls`，传 `tab_id`、`execution`、`request_id`。先查 `controls`。 |
-| 切换已有 Codex 标签页的账号 | `environments` 传 `tab_id`。`switch_environment` 传 `tab_id`、`request_id`、目标 `environment_id` 和 `expected_native_id`。默认保留模型和强度。[换号与验收](allocation.md#切换已有-codex-标签页的账号) |
+| 调整自己有权控制的 agent 模型、强度或服务档位 | `update_controls`，传 `tab_id`、`execution`、`request_id`。先查 `controls`。 |
+| 切换已有 Codex agent 的账号 | `environments` 传 `tab_id`。`switch_environment` 传 `tab_id`、`request_id`、目标 `environment_id` 和 `expected_native_id`。默认保留模型和强度。[换号与验收](allocation.md#切换已有-codex-agent-的账号) |
 | 查找和接续企微通知 | `channel_notices` 返回符合当前来信的候选。`continue_channel_notice` 传返回的 `message_id` 和 `route_id`。 |
-| 停止已确认的执行轮次 | `stop`，传直属子标签的 `tab_id`、原生 `native_id`、`turn_id`、`request_id`。收到接受状态后查看实际进展。 |
+| 停止已确认的执行轮次 | `stop`，传直属子 agent 的 `tab_id`、原生 `native_id`、`turn_id`、`request_id`。收到接受状态后查看实际进展。 |
 | 验收后回收 | `close`，传 `tab_id`、`request_id`，并用已验收的 `reviewed_result_id` 核对结果。关闭保留对话记录。 |
 | 查询写操作回执 | `operation`，传原始 `request_id`。请求超时或结果未知时先查回执。 |
 | 并行回传汇总 | `open_batch` 传 `request_id`，可传 `timeout_seconds`。`read_batch` 传 `batch_id`。`seal_batch` 传 `batch_id` 和独立的 `request_id`。 |
 
-发消息和回传支持同一用户在有权访问的项目中的标签页。收发时分别校验两个项目及目标标签页权限。创建、停止和回收直属子 Agent 时按各自操作的归属校验执行。
+发消息和回传支持同一用户在有权访问的项目中的 agent。收发时分别校验两个项目及目标 agent 权限。创建、停止和回收直属子 Agent 时按各自操作的归属校验执行。
 
-创建和派工遇到 `child_cleanup_required` 时，根据结果中的 `cleanup_candidates` 验收，决定回收或在原操作中传入 `retain_child_tab_ids`。复用已有子标签页直接用 `send`。完整流程见[协作](collaboration.md)和[批次](batches.md)。
+创建和派工遇到 `child_cleanup_required` 时，根据结果中的 `cleanup_candidates` 验收，决定回收或在原操作中传入 `retain_child_tab_ids`。复用已有子 agent 直接用 `send`。完整流程见[协作](collaboration.md)和[批次](batches.md)。
 
 ## memory
 
@@ -63,7 +63,7 @@
 共享记忆用于可以复用的事实、约定和长期纠正。保存前先搜索现有条目。
 
 - `search` 可传 `query`、`scope` 和 `limit`。遇到相关的启动记忆标题时，用它作为 `query` 并指定对应作用域。省略范围时搜索所有当前可访问的作用域，合计默认最多 5 条。结果包含累计 `agent_read_count`。
-- 用 `projects.list` 返回的 `project_id` 搜索或读取另一个有权访问的项目。写入使用当前标签页的项目或平台作用域。
+- 用 `projects.list` 返回的 `project_id` 搜索或读取另一个有权访问的项目。写入使用当前 agent 的项目或平台作用域。
 - `read` 传 `item_id` 和相应的 `scope`，成功取得正文会增加读取次数。具备写权限时可用 `history: true` 读取当前元数据，包括已归档条目。
 - `add` 和 `update` 写入 `title`、`description` 和完整的 `content`。标题说明适用情形，正文只留结论和必要条件。更新时改原条目并删去重复和过时内容。可带 `keywords` 和 `message_id`。[写法与示例](knowledge.md#提炼并直接保存)
 - `delete` 归档当前条目。`restore` 的 `revision` 和 `base_revision` 都使用归档后的当前变更编号。
@@ -73,7 +73,7 @@
 
 ## skill
 
-- `list` 列出当前标签页能发现的内置、个人和共享 Skill 及其累计 `agent_read_count`。`read` 传 `source` 和 `skill_id` 可列出该 Skill 的文件。应用 Skill 前用 `file: "SKILL.md"` 读取入口文件，成功后读取次数加一。参考文件可按需读取。
+- `list` 列出当前 agent 能发现的内置、个人和共享 Skill 及其累计 `agent_read_count`。`read` 传 `source` 和 `skill_id` 可列出该 Skill 的文件。应用 Skill 前用 `file: "SKILL.md"` 读取入口文件，成功后读取次数加一。参考文件可按需读取。
 - `search` 搜索已发布的项目或平台共享 Skill。`read` 可传 `item_id` 和 `scope` 读取当前正文。使用 `source` 和 `skill_id` 浏览目录，再传 `file` 读取选中的参考文件或脚本。
 - 读取其他项目的已发布 Skill 时，用 `project_id` 搜索，再用 `read` 传 `source:"project"`、`skill_id` 和同一个 `project_id`。省略 `file` 可列文件。
 - `create` 和 `update` 写入 `title`、`description` 和完整的 `content`。输入 Markdown 正文即可，平台生成 `SKILL.md`。
@@ -84,14 +84,14 @@
 
 ## history
 
-`search` 查当前标签页归档的用户消息、进展和最终答复。可选 `query` 或 `regex`，以及时间 `from`／`to` 和条目号范围。向前翻页传 `next_before` 的值作为 `before`。`read` 接受 `message_id` 和可选 `offset`，读到 `next_offset` 时用它继续读取同一条消息。归档消息用作参考。
-## 渠道标签页
+`search` 查当前 agent 归档的用户消息、进展和最终答复。可选 `query` 或 `regex`，以及时间 `from`／`to` 和条目号范围。向前翻页传 `next_before` 的值作为 `before`。`read` 接受 `message_id` 和可选 `offset`，读到 `next_offset` 时用它继续读取同一条消息。归档消息用作参考。
+## 渠道 agent
 
 使用 `platform_api.call` 调用 `GET /api/platform-ai/channel-tabs` 查询当前用户可见的机器人和已授权会话。外部会话返回适用的 `binding_id`。使用聊天的 `session_id` 调用 `GET /api/sessions/:id/conversation`（`query: {"include_context":"true"}`）读取原生历史和上下文。聊天旧历史和项目结果用聊天 ID 调用 `GET /api/platform-ai/conversations/:id`。投递原文在 `messages[].report.delivered_content`，值为 `null` 时可查看 `report.content` 中留存的汇报正文。
 
-后台评估命中自动发送保护时，具备会话新开权限的渠道标签页会自动简要压缩并继续评估。若会话仍在执行，`report.status` 保持 `pending` 直至恢复处理。失败详情可查 `report.error`，原始项目结果仍可在会话记录中读取。
+后台评估命中自动发送保护时，具备会话新开权限的渠道 agent 会自动简要压缩并继续评估。若会话仍在执行，`report.status` 保持 `pending` 直至恢复处理。失败详情可查 `report.error`，原始项目结果仍可在会话记录中读取。
 
-受管 Codex 渠道会话尚未加载时，平台在提交前恢复同一引擎上的原线程，沿用原输入标识。普通渠道消息命中自动「简要压缩」或「新开」时，平台按规则在同一标签页接续，使用原消息 ID。会话忙碌或已有待核对的投递时，普通消息保持 `queued`。根据渠道会话的 `messages[].status` 和 `messages[].error` 核对结果。`native_pending` 等待原生回执。
+受管 Codex 渠道会话尚未加载时，平台在提交前恢复同一引擎上的原线程，沿用原输入标识。普通渠道消息命中自动「简要压缩」或「新开」时，平台按规则在同一 agent 接续，使用原消息 ID。会话忙碌或已有待核对的投递时，普通消息保持 `queued`。根据渠道会话的 `messages[].status` 和 `messages[].error` 核对结果。`native_pending` 等待原生回执。
 
 网页 Channels 侧栏按渠道目录、机器人、会话展开。目录行的「＋」创建机器人，机器人行的齿轮管理连接及 Bot 参数，机器人行的「＋」添加用户绑定。具有设置和角色写权限的用户在网页通过 `POST /api/platform-ai/bindings` 保存 `{channel_id, external_user_id, user_id, open_conversation?: boolean}`。指定 `open_conversation:true` 时创建或复用该用户的私聊，`conversation_id` 只返回给会话归属用户。管理范围内的单个机器人及绑定使用 `GET /api/platform-ai/channels` 并传 `query: {"channel_id":"<id>"}`。已配置的 Bot Secret 由有权限的网页登录用户按需查看。
 
@@ -101,16 +101,16 @@ QQ WebSocket 和签名 Webhook 都支持单聊及已有群 @ 消息的语音附�
 
 双击机器人名或会话名可改显示名。「会话设置」管理当前用户映射和项目订阅。网页使用 `POST /api/platform-ai/channel-tabs` 或 `PUT /api/platform-ai/channel-tabs/:id` 保存 `{channel_id, name, prompt, conversation?: {id, title}, projects: {recipient_id, project_ids}}`，编辑仅提交改动字段。可选的 `conversation` 只修改已授权会话的显示名称。平台网页会话使用 `channel_id: null` 并省略 `recipient_id`。查询当前用户拥有的项目和接收目标使用 `GET /api/platform-ai/project-notifications`，传 `query: {"scope":"owned"}`。网页通过 `POST /api/platform-ai/channel-tabs/conversations/:id/session` 连接原生会话，传 `activate:false` 仅准备只读记录。访问按 `agent_api` 权限、聊天归属和当前绑定校验。
 
-企微原文随普通会话输入提交。用户可能在追问已送达的通知时，用 `agents.channel_notices`，或运行 `platform_api.py channel-notices`。确认目标后，用返回的 `message_id` 和 `route_id` 调 `continue_channel_notice`，备用命令为 `platform_api.py continue-channel-notice --message-id "$message_id" --route-id "$route_id"`。平台复核聊天、轮次、账号与项目权限，再转发用户原话。候选不唯一时按项目和标签澄清。
+企微原文随普通会话输入提交。用户可能在追问已送达的通知时，用 `agents.channel_notices`，或运行 `platform_api.py channel-notices`。确认目标后，用返回的 `message_id` 和 `route_id` 调 `continue_channel_notice`，备用命令为 `platform_api.py continue-channel-notice --message-id "$message_id" --route-id "$route_id"`。平台复核聊天、轮次、账号与项目权限，再转发用户原话。候选不唯一时按项目和 agent 澄清。
 
-Super Agent 缺少领域数据时直接委派给目标项目。用 `agents.send` 发送 `intent:task` 给可复用标签，或用 `agents.create` 传 `project_id` 和 `initial_message` 启动独立工作标签。项目 Agent 用 `agents.reply` 回传 `intent:result`，Super Agent 核对并发出结论。常规进展保留在平台。需要后续交互的标签保持打开。已验收的空闲临时标签可用 `agents.close` 回收，传 `tab_id`、该标签的 `cleanup_review.result_message_id` 和独立 `request_id`。平台只允许回收该渠道创建且没有未完成任务的标签，保留其历史。
+superAgent 缺少领域数据时直接委派给目标项目。用 `agents.send` 发送 `intent:task` 给可复用 agent，或用 `agents.create` 传 `project_id` 和 `initial_message` 启动独立工作 agent。项目 Agent 用 `agents.reply` 回传 `intent:result`，superAgent 核对并发出结论。常规进展保留在平台。需要后续交互的 agent 保持打开。已验收的空闲临时 agent 可用 `agents.close` 回收，传 `tab_id`、该 agent 的 `cleanup_review.result_message_id` 和独立 `request_id`。平台只允许回收该渠道创建且没有未完成任务的 agent，保留其历史。
 
 已知工具动作时直接调用。未知接口用任务关键词调用 `platform_api.search`，只对最匹配的接口调用 `describe`。多个独立操作合成一个 `platform_api.batch`，用返回的回执核对每项结果。History、Memory 和 Skill 按需搜索。
 
 
 ## 批量并行调用
 
-调用 `platform_api` 的 `action:"batch"`。每个 `calls` 元素包含工具名 `tool`、该工具参数 `arguments` 和可选的 `sequence`。一次最多 32 项，最多并行 8 项。相同标签页、定时任务或 `sequence` 的操作按输入顺序执行。如果后一步需要前一步返回的 ID 或状态，等结果后再提交下一批。渠道批量调用需要源标签页时，在批量请求外层指定一个 `context_tab_id`。
+调用 `platform_api` 的 `action:"batch"`。每个 `calls` 元素包含工具名 `tool`、该工具参数 `arguments` 和可选的 `sequence`。一次最多 32 项，最多并行 8 项。相同 agent、定时任务或 `sequence` 的操作按输入顺序执行。如果后一步需要前一步返回的 ID 或状态，等结果后再提交下一批。渠道批量调用需要源 agent 时，在批量请求外层指定一个 `context_tab_id`。
 
 允许使用所列的任一工具。拼错工具名或提交嵌套批量时，该项返回 `rejected`，其他项继续执行。每项结果保留 `index` 和可用的 `request_id`。`status:"returned"` 表示接口返回，写入结果查看 `result.result.status`；`rejected` 表示该调用被拒绝；`unknown` 表示需要核对。`truncated:true` 表示载荷已缩略，读取操作可单独再查，写入按上表核对。批量 `agents.controls` 缩略时保留可用的 `loaded` 和 `execution.service_tier`。要核对模型、支持的档位或待生效设置，单独调用 `agents.controls`，传该项的 `tab_id`。若返回 `result.state:"not_started"` 和 `result.code:"child_cleanup_required"`，该次派工尚未提交。单独调用以读取完整的候选列表。
 
@@ -123,4 +123,4 @@ Super Agent 缺少领域数据时直接委派给目标项目。用 `agents.send`
 ]}
 ```
 
-使用备用客户端时，将同一 `calls` 对象（移除外层 `action`）传给 `python3 scripts/platform_api.py call-batch`。它用当前普通标签页凭据调用 `POST /api/agent-docs/invoke-batch`。
+使用备用客户端时，将同一 `calls` 对象（移除外层 `action`）传给 `python3 scripts/platform_api.py call-batch`。它用当前普通 agent 凭据调用 `POST /api/agent-docs/invoke-batch`。

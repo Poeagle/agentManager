@@ -170,7 +170,7 @@ describe('project session deletion', () => {
     expect(remove).toBeEnabled();
   });
 
-  it('blocks duplicate submissions and closing while pending, and preserves the row and tab on failure', async () => {
+  it('blocks duplicate submissions and closing while pending, and preserves the row and agent on failure', async () => {
     const user = userEvent.setup();
     await mount();
     let reject!: (error: Error) => void;

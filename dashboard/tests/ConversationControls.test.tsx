@@ -233,7 +233,7 @@ describe('compact conversation controls',()=>{
   fireEvent.keyDown(cache,{key:'End'});
   const usage=within(dialog).getByRole('tab',{name:'会话详情'});
   expect(usage).toHaveAttribute('aria-selected','true');
-  expect(within(dialog).getByRole('table',{name:'标签页用量'})).toBeVisible();
+  expect(within(dialog).getByRole('table',{name:'agent 用量'})).toBeVisible();
   fireEvent.keyDown(usage,{key:'Escape'});
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   expect(details).toHaveFocus();
@@ -248,8 +248,8 @@ describe('compact conversation controls',()=>{
     totals,latest:null,user_inputs:1,completed_turns:1,cache_drop_count:0};
   vi.mocked(api.agent.tabUsage).mockResolvedValueOnce({usage:{total_tokens:8000000,costs:[{...cost,amount:45}],complete:true}});
   render(<QueryClientProvider client={client}><ConversationControls sessionId="s" active busy metadata={metadata}/></QueryClientProvider>);
-  const label=await screen.findByLabelText('标签页累计用量');
-  expect(label).toHaveTextContent('标签页累计 1.80 USD 等值');
+  const label=await screen.findByLabelText('agent 累计用量');
+  expect(label).toHaveTextContent('agent 累计 1.80 USD 等值');
   expect(label).toHaveAttribute('title',expect.stringContaining('8,000,000 tokens'));
   expect(label.previousElementSibling).toHaveTextContent('Est. 0.90');
   const footer=screen.getByLabelText('Session information');
@@ -278,13 +278,13 @@ describe('compact conversation controls',()=>{
   expect(screen.getByRole('rowheader',{name:heading}).parentElement).toHaveTextContent(amount);
   fireEvent.click(screen.getByRole('tab',{name:'会话详情'}));
   expect(within(screen.getByRole('tabpanel')).getAllByRole('table')).toHaveLength(1);
-  const table=within(screen.getByRole('table',{name:'标签页用量'}));
+  const table=within(screen.getByRole('table',{name:'agent 用量'}));
   expect(table.getByRole('columnheader',{name:heading})).toBeVisible();
   expect(await table.findByRole('cell',{name:amount,exact:true})).toBeVisible();
   expect(table.getByRole('cell',{name:/^5,010\s*\(/})).toHaveTextContent(`5,010 (${amount})`);
   expect(table.getByRole('cell',{name:/^4,000\s*\(/})).toHaveTextContent('4,000 (<0.01)');
   expect(table.getByRole('cell',{name:/^5\s*\(/})).toHaveTextContent('5 (—)');
-  fireEvent.change(screen.getByRole('combobox',{name:'标签页用量统计维度'}),{target:{value:'model'}});
+  fireEvent.change(screen.getByRole('combobox',{name:'agent 用量统计维度'}),{target:{value:'model'}});
   expect(await table.findByRole('rowheader',{name:'model-a'})).toBeVisible();
   expect(table.getByRole('columnheader',{name:heading})).toBeVisible();
   expect(table.getByRole('cell',{name:amount,exact:true})).toBeVisible();
@@ -303,7 +303,7 @@ describe('compact conversation controls',()=>{
   }}));
   mount();fireEvent.click(await screen.findByRole('button',{name:'Details'}));
   fireEvent.click(screen.getByRole('tab',{name:'会话详情'}));
-  const table=screen.getByRole('table',{name:'标签页用量'});
+  const table=screen.getByRole('table',{name:'agent 用量'});
   expect(await within(table).findByText('未完成答复')).toBeVisible();
   fireEvent.click(within(table).getByRole('button',{name:'更早的用量'}));
   expect(await within(table).findByText('4,030')).toBeVisible();

@@ -3,7 +3,7 @@ import { mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 
-test('project history queues a confirmed ended record and removes its persisted tab after cleanup', async ({ page }, testInfo) => {
+test('project history queues a confirmed ended record and removes its persisted agent after cleanup', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1800, height: 1000 });
   await page.routeWebSocket((url) => url.port === (process.env.E2E_UI_PORT || '43111') && url.pathname === '/', () => {});
   const status = await (await page.request.get('/api/auth/status')).json();
@@ -73,7 +73,7 @@ test('project history queues a confirmed ended record and removes its persisted 
   }).toBe(false);
   await table.getByRole('button', { name: '保留的会话', exact: true }).click();
   await expect(table).toHaveCount(0);
-  await expect(page.getByRole('navigation', { name: '会话标签' }).getByRole('button', { name: '保留的会话', exact: true }))
+  await expect(page.getByRole('navigation', { name: 'agent 列表' }).getByRole('button', { name: '保留的会话', exact: true }))
     .toHaveAttribute('aria-current', 'true');
 });
 

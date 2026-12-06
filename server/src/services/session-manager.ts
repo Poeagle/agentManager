@@ -3043,7 +3043,7 @@ export function reloadAgentSessionById(sessionId:string,options:{idleOnly?:boole
   if(sessionLifecyclePromises.has(sessionId))return Promise.resolve({ok:false,error:'会话正在启动或连接，请稍后重载'});
   const operation=runSessionLifecycle<SessionReloadResult>(sessionId,async()=>{
     const session=getSession(sessionId);
-    if(!session||!nativeConversationId(session)||!agentForSession(session).descriptor.capabilities.reload)return {ok:false,error:'此标签页没有可重载的原生会话'};
+    if(!session||!nativeConversationId(session)||!agentForSession(session).descriptor.capabilities.reload)return {ok:false,error:'此 agent 没有可重载的原生会话'};
     const adapter=agentForSession(session),context=sessionAgentContext(session,{sharedAccess:!session.created_by_user_id||isAdmin(session.created_by_user_id)});
     const project=context.projectPath ? {path:context.projectPath} : undefined;
     if(!project?.path)return {ok:false,error:'找不到会话项目目录，原会话已保留'};
@@ -3090,7 +3090,7 @@ export {CodexStreamingUpgradeError,ensureCodexConversationStreaming} from './age
 
 /** Explicit operations on this tab only; share the existing lifecycle lock. */
 export function compactSessionConversation(sessionId:string,expectedNativeId?:string):Promise<SessionReloadResult> {
-  if(sessionLifecyclePromises.has(sessionId))return Promise.resolve({ok:false,error:'此标签页正在处理其他会话操作，请稍后重试'});
+  if(sessionLifecyclePromises.has(sessionId))return Promise.resolve({ok:false,error:'此 agent 正在处理其他会话操作，请稍后重试'});
   return runSessionLifecycle(sessionId,async()=>{
     const session=getSession(sessionId);
     if(!session||!nativeConversationId(session))return {ok:false,error:'请先连接原生会话'};
@@ -3104,11 +3104,11 @@ export function compactSessionConversation(sessionId:string,expectedNativeId?:st
       recordCompact('accepted');return {ok:true};
     }
     catch(error){const submission=(error as {submission?:'rejected'|'unknown'})?.submission||'rejected';recordCompact(submission==='unknown'?'unknown':'failed');return {ok:false,error:error instanceof Error?error.message:'压缩请求失败',submission};}
-  },()=>({ok:false,error:'此标签页正在处理其他会话操作，请稍后重试'}));
+  },()=>({ok:false,error:'此 agent 正在处理其他会话操作，请稍后重试'}));
 }
 
 export function newSessionConversation(sessionId:string,preference?:import('./agents/types.js').ModelPreference,replacement?:{environmentId:string;copiesHistory?:boolean;prepare:(context:import('./agents/types.js').AgentContext)=>Promise<string>},expectedNativeId?:string,targetEnvironmentId?:string,options?:{preserveHistory?:boolean;verifySource?:()=>Promise<void>;deferArchive?:boolean}):Promise<SessionReloadResult&{history_id?:string;previous_conversation_deletion?:'pending'|'failed';warning?:string}> {
-  if(sessionLifecyclePromises.has(sessionId))return Promise.resolve({ok:false,error:'此标签页正在处理其他会话操作，请稍后重试'});
+  if(sessionLifecyclePromises.has(sessionId))return Promise.resolve({ok:false,error:'此 agent 正在处理其他会话操作，请稍后重试'});
   return runSessionLifecycle(sessionId,async()=>{
     const session=getSession(sessionId);
     if(!session||!nativeConversationId(session))return {ok:false,error:'请先连接原生会话'};
@@ -3155,7 +3155,7 @@ export function newSessionConversation(sessionId:string,preference?:import('./ag
         ?getDb().prepare(`UPDATE sessions SET status=? WHERE id=? AND status=?
           AND COALESCE(native_session_id,codex_session_id,claude_session_id)=?`):undefined;
       if(setLaunchStatus&&setLaunchStatus.run('launching',sessionId,session.status,context.nativeId).changes!==1)
-        throw Error('标签页状态已变化，切换尚未执行');
+        throw Error('agent 状态已变化，切换尚未执行');
       let prepared:string;
       try{
         prepared=replacement?await replacement.prepare(launchContext):environmentChange
@@ -3288,7 +3288,7 @@ export function newSessionConversation(sessionId:string,preference?:import('./ag
     } catch {/* Leave the old record available if enqueueing failed. */}
     return {ok:true,previous_conversation_deletion:'failed',history_id:history,
       warning:'新会话已打开，未能安排旧会话删除，请在项目会话记录中重试。'};
-  },()=>({ok:false,error:'此标签页正在处理其他会话操作，请稍后重试'}));
+  },()=>({ok:false,error:'此 agent 正在处理其他会话操作，请稍后重试'}));
 }
 
 /**
@@ -3381,7 +3381,7 @@ export async function purgeSessionRecord(sessionId: string, options?: {backgroun
     return {ok:false,error:'会话正在后台删除'};
   }
   if (sessionRecordArchiveState(sessionId) === 'pending') {
-    return { ok: false, error: '旧会话正在归档，请等待归档完成后再删除此标签页' };
+    return { ok: false, error: '旧会话正在归档，请等待归档完成后再删除此 agent' };
   }
   if (!canQueueSessionRecordDeletion(sessionId)) return {ok:false,error:'Stop the session before deleting it'};
   purgingSessionRecords.add(sessionId);
@@ -3397,14 +3397,14 @@ export async function purgeSessionRecord(sessionId: string, options?: {backgroun
       sharedHistory = !!options?.closeTab && linked.length > 0;
       if(!sharedHistory && linked.some(row=>sessionStatusMayHaveProcess(row.status)||isSessionActive(row.id)||stoppingWorkers.has(row.id))){
         recordDelete('failed');
-        return {ok:false,error:'同一原生会话仍在其他标签页执行，原始历史已保留'};
+        return {ok:false,error:'同一原生会话仍在其他 agent 执行，原始历史已保留'};
       }
     }
     const archiveTabId = sessionRecordArchiveTarget(sessionId);
     if (archiveTabId) {
       const target = getSession(archiveTabId);
       if (!target || target.created_by_user_id !== session.created_by_user_id || target.project_id !== session.project_id) {
-        throw Error('原标签页不可用，旧会话历史已保留');
+        throw Error('原 agent 不可用，旧会话历史已保留');
       }
       const archived = await captureTabConversationMemory(context, undefined, false, archiveTabId);
       if (archived !== 'saved' && archived !== 'empty') throw Error('无法归档旧会话，原始历史已保留');

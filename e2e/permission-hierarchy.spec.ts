@@ -2,7 +2,7 @@ import {test,expect} from '@playwright/test';
 import {mkdirSync} from 'node:fs';
 import {join} from 'node:path';
 
-test('a project reader sees only a shared tab and cannot create or delete it',async({page})=>{
+test('a project reader sees only a shared agent and cannot create or delete it',async({page})=>{
   const status=await(await page.request.get('/api/auth/status')).json();
   const login=await page.request.post(status.needsSetup?'/api/auth/setup':'/api/auth/login',{
     data:{username:'e2e-admin',password:'test-password'},

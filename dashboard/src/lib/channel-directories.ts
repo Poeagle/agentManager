@@ -18,7 +18,7 @@ export const CHANNEL_DIRECTORIES: readonly ChannelDirectory[] = [
 
 export const channelDirectoryKey = (id: ChannelDirectoryId) => 'channel-directory:' + id;
 export const channelAddLabel = (directory: ChannelDirectory) =>
-  directory.id === 'platform' ? '添加平台会话' : `添加${directory.name}渠道`;
+  directory.id === 'platform' ? '新建 superAgent' : `添加${directory.name}渠道`;
 
 export function channelDirectoryFor(tab: ChannelTab): ChannelDirectoryId {
   if (!tab.channel_id) return 'platform';

@@ -113,10 +113,10 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
     const required:SessionAccessLevel=req.method==='GET'?'read':req.method==='DELETE'&&req.routeOptions.url.endsWith('/record')?'delete':'write';
     if(sessionManager.getSession(id)&&!userCanAccessSession(req.user!.id,id,required)){
       const visible=userCanAccessSession(req.user!.id,id,'read');
-      return reply.code(visible?403:404).send({error:visible?'标签页权限不足':'Session not found',...visible?{required}:{}});
+      return reply.code(visible?403:404).send({error:visible?'agent 权限不足':'Session not found',...visible?{required}:{}});
     }
     if (required !== 'delete' && !(req.method === 'GET' && req.routeOptions.url.endsWith('/sessions/:id')) && sessionRecordDeletion(id)?.close_tab) {
-      return reply.code(409).send({error:'标签页已关闭'});
+      return reply.code(409).send({error:'agent 已关闭'});
     }
   });
   app.addContentTypeParser('application/octet-stream', binaryUploadParser);
@@ -315,11 +315,11 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
         !Number.isSafeInteger(expiresAt) || expiresAt <= now || expiresAt > now + MAX_SHARE_LIFETIME_MS)
       return reply.code(400).send({error:'请选择链接权限和未来 30 天内的到期时间'});
     if (permission === 'ask' && !supportsTabShareQuestions(session))
-      return reply.code(409).send({error:'此标签页当前仅支持创建只读链接'});
-    if (sessionRecordDeletionState(session.id) === 'pending') return reply.code(409).send({error:'标签页正在删除'});
-    if (usedPrivateKnowledge(session.id)) return reply.code(409).send({error:'此标签页已加载个人记忆或 Skill。共享请新开标签页并取消使用个人记忆与 Skill。'});
+      return reply.code(409).send({error:'此 agent 当前仅支持创建只读链接'});
+    if (sessionRecordDeletionState(session.id) === 'pending') return reply.code(409).send({error:'agent 正在删除'});
+    if (usedPrivateKnowledge(session.id)) return reply.code(409).send({error:'此 agent 已加载个人记忆或 Skill。共享请新开 agent 并取消使用个人记忆与 Skill。'});
     const link = createTabShareLink(session.id, req.user!.id, permission, expiresAt);
-    if (!link) return reply.code(409).send({error:'此标签页最多可有 20 个有效链接，请先撤销一个链接'});
+    if (!link) return reply.code(409).send({error:'此 agent 最多可有 20 个有效链接，请先撤销一个链接'});
     insertEvent({type:'session.share_link.changed',session_id:session.id,project_id:session.project_id!,
       data:{actorUserId:req.user!.id,action:'create',linkId:link.id,permission,expiresAt}});
     return reply.header('Cache-Control','private, no-store').code(201).send({link});
@@ -351,15 +351,15 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
   app.put<{Params:{id:string;userId:string};Body:{level?:unknown}}>('/sessions/:id/access/:userId',async(req,reply)=>{
     const session=sessionManager.getSession(req.params.id);
     if(!session||!canManageTabAccess(req.user!.id,session))return reply.code(404).send({error:'Session not found'});
-    if(!session.project_id)return reply.code(409).send({error:'只有项目内的标签页可以分享'});
+    if(!session.project_id)return reply.code(409).send({error:'只有项目内的 agent 可以分享'});
     const level=req.body?.level;
-    if(level!=='read'&&level!=='write'&&level!=='delete')return reply.code(400).send({error:'标签页授权级别无效'});
+    if(level!=='read'&&level!=='write'&&level!=='delete')return reply.code(400).send({error:'agent 授权级别无效'});
     const target=getDb().prepare('SELECT id,disabled FROM users WHERE id=?').get(req.params.userId) as {id:string;disabled:number}|undefined;
     if(!target||target.disabled||target.id===session.created_by_user_id)return reply.code(400).send({error:'目标用户无效'});
     if(session.project_id&&!userHasProjectLevel(target.id,session.project_id,'read'))
       return reply.code(403).send({error:'目标用户尚无项目访问权限'});
     if(!canUseSessionEnvironment(session,target.id))return reply.code(403).send({error:'目标用户尚无 Agent 环境使用权限'});
-    if (usedPrivateKnowledge(session.id)) return reply.code(409).send({error:'此标签页已加载个人记忆或 Skill。共享请新开标签页并取消使用个人记忆与 Skill。'});
+    if (usedPrivateKnowledge(session.id)) return reply.code(409).send({error:'此 agent 已加载个人记忆或 Skill。共享请新开 agent 并取消使用个人记忆与 Skill。'});
     getDb().prepare(`INSERT INTO session_user_access(session_id,user_id,level,granted_by) VALUES(?,?,?,?)
       ON CONFLICT(session_id,user_id) DO UPDATE SET level=excluded.level,granted_by=excluded.granted_by,updated_at=datetime('now')`)
       .run(session.id,target.id,level,req.user!.id);
@@ -390,7 +390,7 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
 
   app.get<{Params: {id: string}; Querystring: {child_id?: string}}>('/sessions/:id/native-children', {
     schema: {
-      description: 'List the native subagent tree for the current binding of an authorized parent tab. Pass child_id to read a verified descendant’s recent assistant replies.',
+      description: 'List the native subagent tree for the current binding of an authorized parent agent. Pass child_id to read a verified descendant’s recent assistant replies.',
       querystring: {type: 'object', properties: {child_id: {type: 'string', minLength: 1, maxLength: 200}}},
     },
   }, async (req, reply) => {
@@ -537,7 +537,7 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
 
   // Dashboard tab closure is accepted before the worker stops the session.
   app.delete<{ Params: { id: string }; Querystring: {stop?: string; background?: string; close_tab?: string} }>('/sessions/:id/record', {
-    schema: { description: 'Dashboard and internal cleanup. The browser can use close_tab=true to close and permanently delete a project tab asynchronously. Other deletion modes require pausing enabled scheduled tasks first.' },
+    schema: { description: 'Dashboard and internal cleanup. The browser can use close_tab=true to close and permanently delete a project agent asynchronously. Other deletion modes require pausing enabled scheduled tasks first.' },
   }, async (req, reply) => {
     const { id } = req.params;
     const session = sessionManager.getSession(id);
@@ -554,7 +554,7 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
         WHERE token=? AND user_id=? AND session_kind='browser' AND expires_at>datetime('now')`)
         .get(readSessionCookie(req), req.user!.id);
       if (req.apiKeyGrants || !browser) return reply.code(403).send({error:'一键关闭并删除需要浏览器登录'});
-      if (!session.project_id || !session.created_by_user_id) return reply.code(404).send({error:'Session tab not found'});
+      if (!session.project_id || !session.created_by_user_id) return reply.code(404).send({error:'agent not found'});
       if (!deletions.closeTab(id, session.project_id, session.created_by_user_id)) {
         return reply.code(503).send({error:'删除请求较多，请稍后重试'});
       }
@@ -726,7 +726,7 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
     const body = (req.body || {}) as { project_id?: string; project_path?: string; claude_session_id?: string; title?: string };
     if (!body.claude_session_id) return reply.status(400).send({ error: 'claude_session_id is required' });
     const usage = getUserTabUsage(req.user!.id);
-    if (!usage.allowed) return reply.status(429).send({ error: `已达到活动标签页上限（${usage.limit}）` });
+    if (!usage.allowed) return reply.status(429).send({ error: `已达到活动 agent 上限（${usage.limit}）` });
     const r = resolveProject(req.user!.id, body.project_id, body.project_path);
     if (!r.ok) return reply.status(r.code).send({ error: r.error });
     if (inaccessiblePrivateClaudeHistory(r.id, req.user!.id).has(body.claude_session_id))
@@ -813,7 +813,7 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
     const requestedMode = mode === 'terminal' ? 'terminal' : 'session';
     if(requestedMode==='session'&&!getAgent(cliType).descriptor.capabilities.launch)return reply.code(409).send({error:'此 Agent 不支持创建会话'});
     const usage = getUserTabUsage(req.user!.id);
-    if (!usage.allowed) return reply.status(429).send({ error: `已达到活动标签页上限（${usage.limit}）` });
+    if (!usage.allowed) return reply.status(429).send({ error: `已达到活动 agent 上限（${usage.limit}）` });
 
     if (!project_path) return reply.status(400).send({ error: 'project_path is required' });
 
@@ -847,7 +847,7 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
     const initialTask = task ?? '';
     const {tab_name: tabName, launch_preference: requested} = req.body;
     if(tabName!==undefined && (typeof tabName!=='string'||!tabName.trim()||tabName.length>120))
-      return reply.code(400).send({error:'无效的标签页名称'});
+      return reply.code(400).send({error:'无效的 agent 名称'});
     let launchPreference;
     if(requested!==undefined){
       if(!requested||typeof requested!=='object'||Array.isArray(requested)||

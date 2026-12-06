@@ -87,14 +87,14 @@ export function quotedReplyRoute(text:string,identity?:{channelId:string;externa
       AND o.status IN ('sending','sent','pending') AND json_extract(o.reply_context,'$.wecom_quote_hash')=? LIMIT 2`)
       .all(identity.channelId,identity.externalUserId,identity.chatId,Date.now(),quoteHash(text)) as Array<{id:string}>;
     if(routes.length===1)return routes[0].id;
-    if(routes.length>1)throw new ChannelError('引用内容对应多条相同通知，无法确定原轮次，请打开原标签页回复。',409,true);
+    if(routes.length>1)throw new ChannelError('引用内容对应多条相同通知，无法确定原轮次，请打开原 agent 回复。',409,true);
   }
   // Exact delivered content wins over marker-like text inside the Agent body.
   // Old visible headers remain readable until their seven-day routes expire.
   const tokens=[...new Set([...text.matchAll(/(?:^|\n)【[^\r\n】]{1,160} · AM-([23456789abcdefghjkmnpqrstuvwxyz]{12})】/g)].map(match=>match[1]))];
   if(tokens.length>1)throw new ChannelError('引用了多个通知目标，请只引用一条通知回复。',400,true);
   if(tokens.length===1&&text.startsWith('【'))return tokens[0];
-  throw new ChannelError('这条引用没有可识别的通知关联，请引用最新通知或打开原标签页回复。',400,true);
+  throw new ChannelError('这条引用没有可识别的通知关联，请引用最新通知或打开原 agent 回复。',400,true);
 }
 
 /** Use only notices that reached this sender's chat before their message. */
@@ -137,11 +137,11 @@ function quotedQuestion(route: ReplyRoute) {
 export async function dispatchQuotedReply(app:FastifyInstance,conversation:Conversation,message:InboxMessage,authorizeProjectNotice:ProjectNoticeAuthorizer,assertAuthorized:()=>void,signal?:AbortSignal, routeId?:string):Promise<string> {
   const id=routeId ?? JSON.parse(message.reply_context).direct_route;
   const route=getDb().prepare('SELECT * FROM platform_ai_reply_routes WHERE id=?').get(id) as ReplyRoute|undefined;
-  if(!route||route.expires_at<Date.now())throw new ChannelError('通知关联已过期，请打开原标签页或引用最新通知。',409,true);
+  if(!route||route.expires_at<Date.now())throw new ChannelError('通知关联已过期，请打开原 agent 或引用最新通知。',409,true);
   if(route.user_id!==conversation.user_id||route.channel_id!==conversation.channel_id||route.external_user_id!==conversation.external_user_id||route.chat_id!==conversation.external_chat_id)throw new ChannelError('这条通知不属于当前用户或聊天，未投递。',403,true);
   const operationId=quotedReplyOperationId(message.id);
   const previous=getDb().prepare('SELECT status,result FROM platform_ai_operations WHERE id=?').get(operationId) as {status:string;result:string|null}|undefined;
-  if(previous)return previous.status==='done'&&previous.result?previous.result:'上次投递结果待核对，为避免重复执行，未再次发送。请查看原标签页。';
+  if(previous)return previous.status==='done'&&previous.result?previous.result:'上次投递结果待核对，为避免重复执行，未再次发送。请查看原 agent。';
   const sourceTaskId=route.notice_key.startsWith('task:')?route.notice_key.split(':')[1]:null;
   const assertSource=()=>{
     // Project rules and tracked tasks remain the source of notification authorization.
@@ -157,17 +157,17 @@ export async function dispatchQuotedReply(app:FastifyInstance,conversation:Conve
   assertSource();
   const checkSession=(expectedNativeId=route.native_id)=>{
     const session=getSession(route.session_id);
-    if(!session||nativeConversationId(session)!==expectedNativeId||(session.agent_environment_id||'native')!==route.environment_id)throw new ChannelError('标签页已更换对话或账号，旧通知不能继续回复，请引用最新通知。',409,true);
-    if(session.created_by_user_id!==conversation.user_id||!userCanUseSessionTool(conversation.user_id,session.id,agentForSession(session).descriptor.id,session.mode==='terminal'?'terminal':'session'))throw new ChannelError('当前账号已无权向该标签页发送消息。',403,true);
+    if(!session||nativeConversationId(session)!==expectedNativeId||(session.agent_environment_id||'native')!==route.environment_id)throw new ChannelError('agent 已更换对话或账号，旧通知不能继续回复，请引用最新通知。',409,true);
+    if(session.created_by_user_id!==conversation.user_id||!userCanUseSessionTool(conversation.user_id,session.id,agentForSession(session).descriptor.id,session.mode==='terminal'?'terminal':'session'))throw new ChannelError('当前账号已无权向该 agent 发送消息。',403,true);
     return session;
   };
   let session=checkSession();
   const expectedQuestionTurn=route.turn_key?.startsWith('turn:')?route.turn_key.slice(5):undefined;
   const question=!route.turn_key||expectedQuestionTurn?quotedQuestion(route):undefined;
   const questionTurn=question?.turn_id;
-  const pendingQuestionError=()=>new ChannelError('原问题已更新、已回答或无法确认，请打开原标签页核对',409,true);
+  const pendingQuestionError=()=>new ChannelError('原问题已更新、已回答或无法确认，请打开原 agent 核对',409,true);
   if(expectedQuestionTurn&&questionTurn!==expectedQuestionTurn)throw pendingQuestionError();
-  if(!route.turn_key&&!questionTurn)throw new ChannelError('原通知缺少任务轮次依据，请打开标签页核对后回复',409,true);
+  if(!route.turn_key&&!questionTurn)throw new ChannelError('原通知缺少任务轮次依据，请打开 agent 核对后回复',409,true);
   if(question?.turn_id&&question.state!=='pending')throw pendingQuestionError();
   await prepareImages(message.id,signal);
   const attachments=messageAttachments(message.id);
@@ -187,11 +187,11 @@ export async function dispatchQuotedReply(app:FastifyInstance,conversation:Conve
   if(!questionTurn) {
     const native=await platformApi(app,conversation.user_id,'GET',`/api/sessions/${encodeURIComponent(session.id)}/agent-messages`);
     const latest=[...(native.messages||[])].reverse().find((m:AgentTextMessage)=>m.role==='user');
-    if(replyTurnKey(latest)!==route.turn_key)throw new ChannelError('标签页已经进入其他任务轮次，请引用最新通知，未投递。',409,true);
+    if(replyTurnKey(latest)!==route.turn_key)throw new ChannelError('agent 已经进入其他任务轮次，请引用最新通知，未投递。',409,true);
   }
   const display=await platformApi(app,conversation.user_id,'GET',`/api/sessions/${encodeURIComponent(session.id)}/display?lines=1`);
-  if(getTracker(session.id)?.state.isPermission||['confirmation','choice'].includes(display.promptType))throw new ChannelError('该标签页正在等待授权或交互选择，请在网页处理；本条文字未投递。',409,true);
-  if(session.mode==='terminal'&&!await getLiveWorkAgent(session.id))throw new ChannelError('标签页当前没有运行工作 Agent，请先恢复会话。',409,true);
+  if(getTracker(session.id)?.state.isPermission||['confirmation','choice'].includes(display.promptType))throw new ChannelError('该 agent 正在等待授权或交互选择，请在网页处理；本条文字未投递。',409,true);
+  if(session.mode==='terminal'&&!await getLiveWorkAgent(session.id))throw new ChannelError('agent 当前没有运行工作 Agent，请先恢复会话。',409,true);
   let answers:ConversationQuestionReply[]|undefined;
   if(question&&questionTurn) {
     const runtime=await readAgentRuntime(session);
@@ -207,7 +207,7 @@ export async function dispatchQuotedReply(app:FastifyInstance,conversation:Conve
   assertSource();
   if(signal?.aborted)throw new Error('图片回复处理已暂停');
   const active=getDb().prepare("SELECT id FROM platform_ai_tasks WHERE session_id=? AND status IN ('running','blocked','uncertain')").get(session.id) as {id:string}|undefined;
-  if(sourceTaskId&&active&&active.id!==sourceTaskId)throw new ChannelError('标签页已有更新的任务，请引用最新通知。',409,true);
+  if(sourceTaskId&&active&&active.id!==sourceTaskId)throw new ChannelError('agent 已有更新的任务，请引用最新通知。',409,true);
   const boundary=notificationInputBoundary(session,conversation.user_id);
   const source=getDb().prepare("SELECT json_extract(reply_context,'$.personal_notification_id') AS id FROM platform_ai_outbox WHERE id=?").get(route.notice_id) as {id:number|null}|undefined;
   const exactId=source?.id&&getDb().prepare('SELECT 1 FROM notifications WHERE id=? AND user_id=? AND session_id=? AND native_id=?').get(source.id,conversation.user_id,session.id,route.native_id)?source.id:null;
@@ -248,10 +248,10 @@ export async function dispatchQuotedReply(app:FastifyInstance,conversation:Conve
       assertAuthorized();assertSource();session=checkSession();
       const current=await platformApi(app,conversation.user_id,'GET',`/api/sessions/${encodeURIComponent(session.id)}/agent-messages`);
       const last=[...(current.messages||[])].reverse().find((m:AgentTextMessage)=>m.role==='user');
-      if(replyTurnKey(last)!==route.turn_key)throw new PlatformApiError('标签页已经进入其他任务轮次，请引用最新通知',409,'rejected');
+      if(replyTurnKey(last)!==route.turn_key)throw new PlatformApiError('agent 已经进入其他任务轮次，请引用最新通知',409,'rejected');
       const currentDisplay=await platformApi(app,conversation.user_id,'GET',`/api/sessions/${encodeURIComponent(session.id)}/display?lines=1`);
       if(getTracker(session.id)?.state.isPermission||['confirmation','choice'].includes(currentDisplay.promptType))
-        throw new PlatformApiError('该标签页正在等待授权或交互选择，请在网页处理',409,'rejected');
+        throw new PlatformApiError('该 agent 正在等待授权或交互选择，请在网页处理',409,'rejected');
       if(signal?.aborted)throw Error('引用回复处理已暂停');
       assertAuthorized();assertSource();session=checkSession();
       const fresh=await platformApi(app,conversation.user_id,'POST',`/api/sessions/${encodeURIComponent(session.id)}/new-conversation`,{expected_native_id:route.native_id});
@@ -280,11 +280,11 @@ export async function dispatchQuotedReply(app:FastifyInstance,conversation:Conve
   }catch(error){
     acceptedOrUnknown=inputMayHaveBeenAccepted();
     const reason=error instanceof Error?error.message:'自动处理失败';
-    result=acceptedOrUnknown?`投递结果待核对，目标是「${location}」。请到该标签页核对送达状态。`:`未投递到「${location}」：${reason}。请到平台核对后重新回复。`;
+    result=acceptedOrUnknown?`投递结果待核对，目标是「${location}」。请到该 agent 核对送达状态。`:`未投递到「${location}」：${reason}。请到平台核对后重新回复。`;
   }
   if(quietSuccess){
     try {settleNotificationsForInput(notificationSession,conversation.user_id,boundary);if(exactId)markNotificationsRead(conversation.user_id,[exactId]);}
-    catch {quietSuccess=false;result+=' 网页通知状态未能更新，请在原标签页核对。';}
+    catch {quietSuccess=false;result+=' 网页通知状态未能更新，请在原 agent 核对。';}
   }
   if(briefWarning){quietSuccess=false;result+=' '+briefWarning;}
   if(acceptedOrUnknown){
@@ -293,7 +293,7 @@ export async function dispatchQuotedReply(app:FastifyInstance,conversation:Conve
       if(sourceTaskId)getDb().prepare("UPDATE platform_ai_tasks SET status='superseded',updated_at=datetime('now') WHERE id=? AND status IN ('running','blocked','uncertain')").run(sourceTaskId);
       const task=trackTask(conversation,session.id,((previous?.requirement||'')+'\n\n用户回复：'+message.content).slice(-24000),trackCursor,answers?questionReplyReference(answers):operationId);
       if(result.startsWith('投递结果待核对'))getDb().prepare("UPDATE platform_ai_tasks SET status='uncertain' WHERE id=?").run(task.id);
-    })();}catch{quietSuccess=false;result+=' 任务跟踪未能更新，请到原标签页核对后续结果。';}
+    })();}catch{quietSuccess=false;result+=' 任务跟踪未能更新，请到原 agent 核对后续结果。';}
   }
   getDb().prepare("UPDATE platform_ai_operations SET status='done',result=?,arguments=json_set(arguments,'$.quiet_success',?) WHERE id=?").run(result,Number(quietSuccess),operationId);
   return result;

@@ -405,7 +405,7 @@ test('Channels has one persistent workspace per bot and can switch chats and add
         manager_report:{content:'早期保留的汇报正文'},
       }), 'sent');
       for (let index=0;index<30;index++) insertResult.run(`notice-${chat}-${index}`,'test-chat-'+chat,'notice-'+index,
-        `**fixture\\_project / 工作标签 ${index+1}**\n\n最新结果 ${index+1}`);
+        `**fixture\\_project / 工作 agent ${index+1}**\n\n最新结果 ${index+1}`);
     }
   } finally {db.close();}
   await page.request.put('/api/settings',{data:{settings:{statusline_prompted:'true'}}});
@@ -423,7 +423,7 @@ test('Channels has one persistent workspace per bot and can switch chats and add
   const sidebar = page.getByRole('complementary',{name:'工作区导航'});
   const projects = sidebar.getByRole('button',{name:'Projects',exact:true});
   const channels = sidebar.getByRole('button',{name:'Channels',exact:true});
-  const nav = sidebar.getByRole('navigation',{name:'渠道标签'});
+  const nav = sidebar.getByRole('navigation',{name:'渠道导航'});
   await expect(projects).toBeVisible();
   await expect(channels).toBeVisible();
   const [projectButton, channelButton] = await Promise.all([projects.boundingBox(), channels.boundingBox()]);
@@ -499,7 +499,7 @@ test('Channels has one persistent workspace per bot and can switch chats and add
   await original.click();
   const originalDialog = page.getByRole('dialog',{name:'fixture_project | 研发交付',exact:true});
   await expect(originalDialog.getByText('长报告段落。',{exact:true})).toHaveCount(60);
-  await expect(originalDialog.getByText('Super Agent 汇报',{exact:true})).toHaveCount(0);
+  await expect(originalDialog.getByText('superAgent 汇报',{exact:true})).toHaveCount(0);
   await originalDialog.getByRole('button',{name:'关闭fixture_project | 研发交付'}).click();
   await expect(delivered.getByText('这是实际投递的正文',{exact:true})).toBeVisible();
   const legacy = workspace.locator('article.session-chat-message.assistant').filter({hasText:'企微已发送的历史原文'});
@@ -576,8 +576,8 @@ test('Channels has one persistent workspace per bot and can switch chats and add
   await directories.getByRole('combobox',{name:'渠道目录'}).selectOption('platform');
   await directories.getByRole('button',{name:'添加目录'}).click();
   await page.reload();
-  await sidebar.getByRole('button',{name:'添加平台会话'}).click();
-  const createSettings = page.getByRole('dialog',{name:'添加平台会话'});
+  await sidebar.getByRole('button',{name:'新建 superAgent'}).click();
+  const createSettings = page.getByRole('dialog',{name:'新建 superAgent'});
   await createSettings.getByLabel('显示名称').fill('研发协调');
   await createSettings.getByText('独立提示词',{exact:true}).click();
   await createSettings.getByLabel('独立提示词').fill('只汇报已交付的结论');
@@ -649,9 +649,9 @@ test('manages only the current Channels session schedules from its conversation 
     };
     await expectToolbarAligned();
     await scheduleButton.click();
-    const dialog = page.getByRole('dialog', { name: '当前标签页定时任务' });
-    const table = dialog.getByRole('table', { name: '当前标签页定时任务列表' });
-    await expect(table.getByText('此标签页暂无定时任务')).toBeVisible();
+    const dialog = page.getByRole('dialog', { name: '当前 agent 定时任务' });
+    const table = dialog.getByRole('table', { name: '当前 agent 定时任务列表' });
+    await expect(table.getByText('此 agent 暂无定时任务')).toBeVisible();
     const desktop = (await dialog.boundingBox())!;
     expect(desktop.width).toBeGreaterThan(900);
     expect(Math.abs(desktop.x + desktop.width / 2 - page.viewportSize()!.width / 2)).toBeLessThan(2);

@@ -47,7 +47,7 @@ function ProjectHarness() {
 }
 const mount=()=>render(<QueryClientProvider client={client}><ProjectHarness /></QueryClientProvider>);
 describe('project file and session views',()=>{
-  it('submits permanent deletion once and removes the tab on acceptance without a dialog', async () => {
+  it('submits permanent deletion once and removes the agent on acceptance without a dialog', async () => {
     let complete!: () => void;
     const accepted = new Promise<void>(resolve => { complete = resolve; });
     const handler = vi.mocked(api.sessions.queueRecordDeletion).mockImplementation(async () => {
@@ -103,7 +103,7 @@ describe('project file and session views',()=>{
     expect(screen.queryByText('Explorer 1')).not.toBeInTheDocument();expect(screen.queryByTitle('New Explorer')).not.toBeInTheDocument();
     fireEvent.click(await within(tree).findByRole('button',{name:'a.txt',exact:true}));
     const editor=await screen.findByLabelText('文件编辑');expect(editor).toHaveValue('disk a.txt');expect(raw).not.toBeVisible();
-    const files=screen.getByLabelText('打开的文件标签'),sessions=screen.getByLabelText('会话标签');
+    const files=screen.getByLabelText('打开的文件'),sessions=screen.getByLabelText('agent 列表');
     expect(sessions).not.toContainElement(files);expect(files).not.toContainElement(sessions);
     fireEvent.change(editor,{target:{value:'unsaved file draft'}});
     fireEvent.click(sessionView);
@@ -122,7 +122,7 @@ describe('project file and session views',()=>{
     mount();const raw=await screen.findByLabelText('终端草稿');fireEvent.change(raw,{target:{value:'keep me'}});
     fireEvent.click(screen.getByRole('button',{name:'Source Control',exact:true}));expect(raw).not.toBeVisible();
     fireEvent.click(screen.getByRole('button',{name:'打开关联文件'}));expect(await screen.findByLabelText('文件编辑')).toBeVisible();
-    expect(screen.getByLabelText('会话标签')).toBeVisible();expect(screen.queryByText('Explorer 1')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByLabelText('会话标签').querySelector('.workspace-tab-button')!);expect(raw).toBeVisible();expect(raw).toHaveValue('keep me');expect(lifecycle.mounts).toBe(1);
+    expect(screen.getByLabelText('agent 列表')).toBeVisible();expect(screen.queryByText('Explorer 1')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText('agent 列表').querySelector('.workspace-tab-button')!);expect(raw).toBeVisible();expect(raw).toHaveValue('keep me');expect(lifecycle.mounts).toBe(1);
   });
 });

@@ -48,7 +48,7 @@ test('compact workspace preserves readable labels, activity details and keyboard
   expect(schedule.ok()).toBeTruthy();
   const secondSchedule = await page.request.post('/api/scheduled-tasks', { data: {
     project_id: projects[0].id, target_type: 'existing', target_session_id: 'compact-23',
-    name: '同一标签页的停用任务', prompt: 'fixture', schedule_kind: 'interval', schedule_value: '60', timezone: 'UTC', enabled: false,
+    name: '同一 agent 的停用任务', prompt: 'fixture', schedule_kind: 'interval', schedule_value: '60', timezone: 'UTC', enabled: false,
   } });
   expect(secondSchedule.ok()).toBeTruthy();
   await page.request.put('/api/user-state/app',{data:{value:{projectTabs:projects.map(project=>({projectId:project.id,projectName:project.name})),activeTab:`project-${projects[0].id}`}}});
@@ -93,9 +93,9 @@ test('compact workspace preserves readable labels, activity details and keyboard
   });
   await page.goto('/');
   const header = page.locator('.workspace-header');
-  const projectTabs = page.getByRole('navigation',{name:'项目标签'});
+  const projectTabs = page.getByRole('navigation',{name:'项目导航'});
   const firstBranch = projectTabs.locator('.workspace-project-item').filter({has:page.getByRole('button',{name:'dolphindb_manager',exact:true})});
-  const sessions = firstBranch.getByRole('navigation',{name:'会话标签'});
+  const sessions = firstBranch.getByRole('navigation',{name:'agent 列表'});
   await expect(sessions.getByRole('button',{name:'jira',exact:true})).toBeVisible();
   const inactiveCodexTab = sessions.locator('[data-session-id="compact-4"]');
   try {
@@ -115,14 +115,14 @@ test('compact workspace preserves readable labels, activity details and keyboard
   const secondProjectRow = (await projectRows.nth(1).boundingBox())!;
   expect(firstProject.x).toBe(secondProjectRow.x);
   expect(secondProjectRow.y).toBeGreaterThan(firstProject.y);
-  const desktopCreate = firstBranch.getByRole('button', { name: '在 dolphindb_manager 新建标签页' });
-  await expect(header.getByRole('button', { name: '新建会话', exact: true })).toHaveCount(0);
+  const desktopCreate = firstBranch.getByRole('button', { name: '在 dolphindb_manager 新建 agent' });
+  await expect(header.getByRole('button', { name: '新建 agent', exact: true })).toHaveCount(0);
   const createBounds = (await desktopCreate.boundingBox())!;
-  const closeBounds = (await projectRows.nth(0).getByTitle('Close tab').boundingBox())!;
+  const closeBounds = (await projectRows.nth(0).getByTitle('关闭项目').boundingBox())!;
   expect(createBounds.x + createBounds.width).toBeLessThanOrEqual(closeBounds.x);
   expect(createBounds.y + createBounds.height / 2).toBe(firstProject.y + firstProject.height / 2);
   await desktopCreate.press('Enter');
-  const desktopCreateDialog = page.getByRole('dialog', { name: '新建会话 · dolphindb_manager' });
+  const desktopCreateDialog = page.getByRole('dialog', { name: '新建 agent · dolphindb_manager' });
   await expect(desktopCreateDialog).toBeVisible();
   const desktopMode = desktopCreateDialog.getByRole('combobox', { name: '选择打开方式' });
   await expect(desktopMode).toBeFocused();
@@ -229,14 +229,14 @@ test('compact workspace preserves readable labels, activity details and keyboard
   });
   const secondBranch = projectTabs.locator('.workspace-project-item').filter({has:page.getByRole('button',{name:'backuprestore',exact:true})});
   const secondProjectButton = secondBranch.getByRole('button',{name:'backuprestore',exact:true});
-  await secondBranch.getByRole('button',{name:'展开 backuprestore 的会话'}).click();
+  await secondBranch.getByRole('button',{name:'展开 backuprestore 的 agent'}).click();
   expect((await secondHistory).ok()).toBe(true);
   await expect(secondProjectButton).not.toHaveAttribute('aria-current','page');
   const backupSession = secondBranch.getByRole('button',{name:'备份验证',exact:true});
   await backupSession.click();
   await expect(secondProjectButton).toHaveAttribute('aria-current','page');
   await expect(backupSession).toHaveAttribute('aria-current','true');
-  await expect(firstBranch.getByRole('button',{name:'收起 dolphindb_manager 的会话'})).toHaveAttribute('aria-expanded','true');
+  await expect(firstBranch.getByRole('button',{name:'收起 dolphindb_manager 的 agent'})).toHaveAttribute('aria-expanded','true');
   await expect(sessionRows).toHaveCount(36);
   const projectsView = projectTabs.getByRole('button', { name: 'Projects', exact: true });
   const projectDirectoryButton = header.getByRole('button', { name: '项目列表', exact: true });
@@ -266,12 +266,12 @@ test('compact workspace preserves readable labels, activity details and keyboard
   await expect(secondProjectButton).toHaveAttribute('aria-current','page');
   await expect(backupSession).toHaveAttribute('aria-current','true');
   await expect(sessionRows).toHaveCount(36);
-  await secondBranch.getByRole('button',{name:'收起 backuprestore 的会话'}).click();
+  await secondBranch.getByRole('button',{name:'收起 backuprestore 的 agent'}).click();
   await expect(backupSession).toBeHidden();
   await projectTabs.getByRole('button', { name: 'dolphindb_manager', exact: true }).click();
   await expect(sessions.getByRole('button', { name: '界面设计', exact: true })).toBeVisible();
   const secondProject = projectRows.filter({ hasText: 'backuprestore' });
-  const closeProject = secondProject.getByTitle('Close tab');
+  const closeProject = secondProject.getByTitle('关闭项目');
   let releaseCheck!: () => void;
   const pendingCheck = new Promise<void>(resolve => { releaseCheck = resolve; });
   await page.route(url => url.pathname === '/api/sessions' && url.searchParams.get('project_id') === projects[1].id
@@ -281,7 +281,7 @@ test('compact workspace preserves readable labels, activity details and keyboard
   });
   try {
     await secondProject.getByRole('button', { name: 'backuprestore', exact: true }).click();
-    await expect(secondBranch.getByRole('button',{name:'展开 backuprestore 的会话'})).toHaveAttribute('aria-expanded','false');
+    await expect(secondBranch.getByRole('button',{name:'展开 backuprestore 的 agent'})).toHaveAttribute('aria-expanded','false');
     await expect(backupSession).toBeHidden();
     await closeProject.click();
     await expect(closeProject).toHaveAttribute('aria-busy', 'true');
@@ -310,9 +310,9 @@ test('compact workspace preserves readable labels, activity details and keyboard
   await page.reload();
   await expect(separator).toHaveAttribute('aria-valuenow', String(savedWidth));
   await expect(sessionRows).toHaveCount(36);
-  const desktopSearch = sidebar.getByRole('searchbox', { name: '搜索会话' });
+  const desktopSearch = sidebar.getByRole('searchbox', { name: '搜索 agent' });
   await expect(desktopSearch).toBeHidden();
-  await sidebar.getByRole('button', { name: '搜索会话', exact: true }).click();
+  await sidebar.getByRole('button', { name: '搜索 agent', exact: true }).click();
   await expect(desktopSearch).toBeFocused();
   await desktopSearch.fill('并行任务 28');
   await expect(sessionRows).toHaveCount(1);
@@ -321,9 +321,9 @@ test('compact workspace preserves readable labels, activity details and keyboard
   const destination = sessions.getByRole('button', { name: '并行任务 28', exact: true });
   await expect(destination.locator('..')).toHaveAttribute('data-active', 'true');
   await expect(destination).toBeInViewport();
-  await firstBranch.getByRole('button', { name: '收起 dolphindb_manager 的会话' }).click();
+  await firstBranch.getByRole('button', { name: '收起 dolphindb_manager 的 agent' }).click();
   await expect(sidebar).toBeHidden();
-  await firstBranch.getByRole('button', { name: '展开 dolphindb_manager 的会话' }).click();
+  await firstBranch.getByRole('button', { name: '展开 dolphindb_manager 的 agent' }).click();
   await expect(destination).toBeInViewport();
   await page.mouse.move(1200,300);
   await page.screenshot({path:testInfo.outputPath('compact-workspace-desktop.png')});
@@ -346,11 +346,11 @@ test('compact workspace preserves readable labels, activity details and keyboard
   await expect(projectTabs).toBeHidden();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
 
-  const switcher = page.getByRole('button', { name: '切换会话', exact: true });
+  const switcher = page.getByRole('button', { name: '切换 agent', exact: true });
   await expect(switcher).toBeInViewport();
   await switcher.click();
-  const dialog = page.getByRole('dialog', { name: '切换会话', exact: true });
-  const search = dialog.getByRole('searchbox', { name: '搜索会话' });
+  const dialog = page.getByRole('dialog', { name: '切换 agent', exact: true });
+  const search = dialog.getByRole('searchbox', { name: '搜索 agent' });
   await expect(search).toBeFocused();
   await expect(dialog.getByRole('button', { name: '并行任务 28', exact: true })).toHaveAttribute('aria-current', 'true');
   await search.fill('并行任务 16');
@@ -387,17 +387,17 @@ test('compact workspace preserves readable labels, activity details and keyboard
   await expect(switcherSchedule).toHaveCSS('background-color', stoppedBackground);
   expect(await enabledStates()).toEqual([0, 0]);
   await search.fill('missing-tab');
-  await expect(dialog.getByText('没有匹配的会话')).toBeVisible();
+  await expect(dialog.getByText('没有匹配的 agent')).toBeVisible();
   await search.press('Escape');
   await expect(switcher).toBeFocused();
 
   await mobileProjects.click();
   const target = projectTabs.getByRole('button', { name: 'octoally-app', exact: true });
-  const targetCreate = projectTabs.getByRole('button', { name: '在 octoally-app 新建标签页' });
+  const targetCreate = projectTabs.getByRole('button', { name: '在 octoally-app 新建 agent' });
   await targetCreate.scrollIntoViewIfNeeded();
   await expect(targetCreate).toBeInViewport();
   await targetCreate.click();
-  const targetDialog = page.getByRole('dialog', { name: '新建会话 · octoally-app' });
+  const targetDialog = page.getByRole('dialog', { name: '新建 agent · octoally-app' });
   await expect(targetDialog).toBeVisible();
   await expect(target).not.toHaveAttribute('aria-current', 'page');
   const targetMode = targetDialog.getByRole('combobox', { name: '选择打开方式' });
@@ -409,7 +409,7 @@ test('compact workspace preserves readable labels, activity details and keyboard
   await targetMode.selectOption('terminal');
   const creation = page.waitForResponse(response =>
     new URL(response.url()).pathname === '/api/sessions' && response.request().method() === 'POST');
-  await targetDialog.getByRole('button', { name: '新建会话', exact: true }).click();
+  await targetDialog.getByRole('button', { name: '新建 agent', exact: true }).click();
   const created = await creation;
   expect(created.ok()).toBe(true);
   expect(created.request().postDataJSON()).toMatchObject({ project_id: projects[2].id, mode: 'terminal' });
@@ -426,7 +426,7 @@ test('compact workspace preserves readable labels, activity details and keyboard
 
 });
 
-test('toggles nested session tabs after refresh and keeps children visible when the parent closes', async ({ page }) => {
+test('toggles nested agents after refresh and keeps children visible when the parent closes', async ({ page }) => {
   const status = await (await page.request.get('/api/auth/status')).json();
   const login = await page.request.post(status.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
     data: { username: 'e2e-admin', password: 'test-password' },
@@ -449,7 +449,7 @@ test('toggles nested session tabs after refresh and keeps children visible when 
     },
   }) + '\n');
   const { project } = await (await page.request.post('/api/projects', {
-    data: { name: 'Tab lineage', path: projectPath },
+    data: { name: 'Agent lineage', path: projectPath },
   })).json();
   const flatPath = join(root, 'flat-tabs');
   mkdirSync(flatPath, {recursive:true});
@@ -486,9 +486,9 @@ test('toggles nested session tabs after refresh and keeps children visible when 
     data:{value:{terminalInstances:[{id:'lineage-flat',label:'平级会话',customLabel:'平级会话'}]}},
   });
   await page.goto('/');
-  const flatToggle = page.getByRole('button',{name:/^(?:展开|收起) Flat tabs 的会话$/});
+  const flatToggle = page.getByRole('button',{name:/^(?:展开|收起) Flat tabs 的 agent$/});
   if (await flatToggle.getAttribute('aria-expanded') === 'false') await flatToggle.click();
-  const nav = page.getByRole('navigation', { name: '会话标签' }).filter({ visible: true });
+  const nav = page.getByRole('navigation', { name: 'agent 列表' }).filter({ visible: true });
   const parent = nav.locator('[data-session-id="lineage-parent"]');
   const child = nav.locator('[data-session-id="lineage-child"]');
   const grandchild = nav.locator('[data-session-id="lineage-grandchild"]');
@@ -502,7 +502,7 @@ test('toggles nested session tabs after refresh and keeps children visible when 
   await expect(childConversation.getByRole('combobox', { name: '选择 Codex 账号环境' })).toBeVisible();
   await expect(childConversation.getByRole('textbox', { name: '发送给当前 Agent 的消息' })).toBeVisible();
   await expect(childConversation.getByRole('button', { name: '发送消息' })).toBeDisabled();
-  await expect(childConversation.getByText('请在协调 Agent 标签页发送')).toBeVisible();
+  await expect(childConversation.getByText('请在协调 agent 发送')).toBeVisible();
   async function expectAligned(first: typeof parent, second: typeof parent) {
     for (const selector of ['.workspace-tab-signal', '.workspace-tab-icon']) {
       const firstBox = (await first.locator(selector).boundingBox())!;
@@ -552,7 +552,7 @@ test('toggles nested session tabs after refresh and keeps children visible when 
   await parentToggle.click();
   await parent.getByRole('button', { name: '关闭并永久删除 委派者', exact: true }).click();
   await expect(parent).toHaveCount(0);
-  await expect(child.getByTitle('由其他标签页创建，上级当前未打开')).toBeVisible();
+  await expect(child.getByTitle('由其他 agent 创建，上级当前未打开')).toBeVisible();
   await expect(grandchild).toBeVisible();
 
   await page.setViewportSize({ width: 390, height: 844 });
@@ -623,7 +623,7 @@ test('sidebar shows the latest activity first and batches parallel runtime updat
   });
   await page.clock.install();
   await page.goto('/');
-  const nav = page.getByRole('navigation', { name: '会话标签' }).filter({ visible: true });
+  const nav = page.getByRole('navigation', { name: 'agent 列表' }).filter({ visible: true });
   const rows = nav.locator('[data-session-id]');
   const order = () => rows.evaluateAll(nodes => nodes.map(node => node.getAttribute('data-session-id')));
   const preview = [2, 0, 1, 3, 4].map(index => tabs[index].id);
@@ -691,7 +691,7 @@ test('hides interrupted, failed and completed Codex native agents and keeps runn
   });
 
   await page.goto('/');
-  const nav = page.getByRole('navigation', {name: '会话标签'}).filter({visible: true});
+  const nav = page.getByRole('navigation', {name: 'agent 列表'}).filter({visible: true});
   const parent = nav.locator('[data-session-id="native-sidebar-parent"]');
   const child = nav.locator('[data-native-child-id="native-sql"]');
   const childButton = child.getByRole('button', {name: 'SQL 统计', exact: true});

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read the Skills available to this platform tab."""
+"""Read the Skills available to this platform agent."""
 import argparse
 import json
 import os

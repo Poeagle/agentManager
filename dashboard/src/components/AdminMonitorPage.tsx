@@ -179,7 +179,7 @@ export function AdminMonitorPage({ onBack, onOpenSession, canWrite = true, canDe
     { key: 'user', title: '用户', value: ({ user }) => `${user.display_name || user.username} @${user.username}` },
     { key: 'status', title: '连接状态', value: ({ user }) => presenceLabel(user) },
     { key: 'projects', title: '打开项目', value: ({ user }) => user.open_projects },
-    { key: 'tabs', title: '会话标签', value: ({ user }) => countOpenTabs(user) },
+    { key: 'tabs', title: 'agent', value: ({ user }) => countOpenTabs(user) },
     { key: 'sessions', title: '活动会话', value: ({ user }) => user.active_sessions },
     { key: 'memory', title: '内存', value: ({ user }) => user.memory_bytes, format: (value) => formatBytes(typeof value === 'number' ? value : null) },
     { key: 'ip', title: '登录最近请求 IP', value: ({ user }) => user.login_sessions?.[0]?.last_ip },
@@ -207,7 +207,7 @@ export function AdminMonitorPage({ onBack, onOpenSession, canWrite = true, canDe
           <span>有活动会话的用户 {data.active_users} · 网页在线 {onlineUsers}</span>
           <span>活动会话 {data.active_sessions}</span>
           <span>会话内存 <MemoryTotal bytes={data.total_memory_bytes} sampled={data.memory_sampled_sessions} active={data.active_sessions} /></span>
-          <span>打开项目 / 标签 {openProjects} / {openTabs}</span>
+          <span>打开项目 / agent {openProjects} / {openTabs}</span>
           {error && <span role="status">刷新失败，显示最近一次成功采样</span>}
         </div>}
 
@@ -243,7 +243,7 @@ export function AdminMonitorPage({ onBack, onOpenSession, canWrite = true, canDe
 
           <DataTable label="用户监控" model={usersTable} minWidth={1400} expandable className="mb-3" columnWidths={['w-56','w-32','w-28','w-28','w-32','w-28','w-40','w-44','w-44']}
             loading={isLoading} error={!data && error ? error instanceof Error ? error.message : '监控数据加载失败' : undefined}
-            onRetry={() => { void refetch(); }} empty={usersTable.rows.length === 0} emptyMessage="没有匹配的用户、项目或会话标签">
+            onRetry={() => { void refetch(); }} empty={usersTable.rows.length === 0} emptyMessage="没有匹配的用户、项目或 agent">
             {usersTable.rows.map(({ user, projects }) => {
               const collapsed = !query && !expandedUsers.has(user.id);
               return (
@@ -352,7 +352,7 @@ function UserTree({ user, projects, collapsed, onToggle, expandedProjects, onTog
     { key: 'project', title: '项目', value: ({ project }) => project.custom_name || project.name },
     { key: 'path', title: '路径', value: ({ project }) => project.path },
     { key: 'state', title: '状态', value: ({ project }) => project.is_active ? '当前项目' : project.is_open ? '已打开' : '未打开' },
-    { key: 'tabs', title: '会话标签', value: ({ project }) => project.is_open ? project.tabs.length : 0 },
+    { key: 'tabs', title: 'agent', value: ({ project }) => project.is_open ? project.tabs.length : 0 },
     { key: 'sessions', title: '活动会话', value: ({ sessions }) => sessions.filter((session) => ACTIVE_STATUSES.has(session.status)).length },
     { key: 'memory', title: '内存', value: ({ sessions }) => projectMemory(sessions).bytes, format: (value) => formatBytes(typeof value === 'number' ? value : null) },
   ]);
@@ -414,7 +414,7 @@ function SessionTable({ children }: { children: ReactNode }) {
   const elements = Children.toArray(children).filter(isValidElement) as Array<ReactElement<{ tab?: AdminMonitorTab; session?: AdminMonitorSession }>>;
   const records = elements.filter((element) => element.props.tab || element.props.session);
   const table = useTableModel(records, [
-    { key: 'name', title: '会话标签', value: ({ props }) => props.tab?.name ?? props.session?.task },
+    { key: 'name', title: 'agent', value: ({ props }) => props.tab?.name ?? props.session?.task },
     { key: 'state', title: '会话状态', value: ({ props }) => props.session ? statusMeta(props.session.status).label : '会话状态未知' },
     { key: 'content', title: '最近一条助手消息', value: ({ props }) => props.session?.last_output },
     { key: 'memory', title: '内存 / 进程', value: ({ props }) => props.session?.memory_bytes, format: (value) => formatBytes(typeof value === 'number' ? value : null) },
@@ -440,11 +440,11 @@ function TabRow({ userId, projectId, tab, session, referenceTime, onOpen, onChan
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState('');
-  const kindLabel = session ? sessionType(session) : '会话标签';
+  const kindLabel = session ? sessionType(session) : 'agent';
 
   const saveName = async () => {
     const value = name.trim();
-    if (!value) return setActionError('标签名称不能为空');
+    if (!value) return setActionError('agent 名称不能为空');
     setBusy(true);
     setActionError('');
     try {
@@ -466,7 +466,7 @@ function TabRow({ userId, projectId, tab, session, referenceTime, onOpen, onChan
       setConfirmDelete(false);
       await onChanged();
     } catch (error) {
-      setActionError(error instanceof Error ? error.message : '删除标签失败');
+      setActionError(error instanceof Error ? error.message : '删除 agent 失败');
       setConfirmDelete(false);
     } finally {
       setBusy(false);
@@ -480,7 +480,7 @@ function TabRow({ userId, projectId, tab, session, referenceTime, onOpen, onChan
           <span className="shrink-0" style={{ color: tab.is_active ? 'var(--accent)' : 'var(--text-secondary)' }}>{tabIcon()}</span>
         {editing ? (
           <div className="min-w-0 flex-1">
-            <label className="sr-only" htmlFor={`monitor-tab-name-${tab.id}`}>会话标签名称</label>
+            <label className="sr-only" htmlFor={`monitor-tab-name-${tab.id}`}>agent 名称</label>
             <input
               id={`monitor-tab-name-${tab.id}`}
               autoFocus
@@ -528,7 +528,7 @@ function TabRow({ userId, projectId, tab, session, referenceTime, onOpen, onChan
             </>
           ) : (
             <>
-              {canOpenSessions && <TableActionButton onClick={onOpen} disabled={!session} style={{ color: 'var(--accent)' }} aria-label={`打开会话标签 ${tab.name}`}><ExternalLink className="h-3.5 w-3.5" /></TableActionButton>}
+              {canOpenSessions && <TableActionButton onClick={onOpen} disabled={!session} style={{ color: 'var(--accent)' }} aria-label={`打开 agent ${tab.name}`}><ExternalLink className="h-3.5 w-3.5" /></TableActionButton>}
               <RowActionsMenu label={`${tab.name} 的更多操作`} actions={[
                 ...(canWrite ? [{ label: '重命名', icon: <Pencil className="h-3.5 w-3.5" />, onClick: () => { setName(tab.name); setEditing(true); setActionError(''); } }] : []),
                 ...(canDelete ? [{ label: '停止并关闭', icon: <Trash2 className="h-3.5 w-3.5" />, danger: true, onClick: () => setConfirmDelete(true) }] : []),
@@ -541,7 +541,7 @@ function TabRow({ userId, projectId, tab, session, referenceTime, onOpen, onChan
           <div className="w-full max-w-sm rounded-xl p-5 shadow-2xl" style={{ background: 'var(--bg-primary)', border: '1px solid var(--border)' }} onClick={(event) => event.stopPropagation()}>
             <div className="flex items-start gap-3">
               <span className="rounded-full p-2" style={{ color: '#f59e0b', background: 'rgba(245,158,11,.12)' }}><AlertTriangle className="h-5 w-5" /></span>
-              <div><h3 className="text-sm font-semibold">停止并关闭会话？</h3><p className="mt-2 text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>将从用户页面移除“{tab.name}”标签。{session && ACTIVE_STATUSES.has(session.status) ? '将停止会话的当前运行，保留会话历史记录。' : '会话历史记录会保留。'}</p></div>
+              <div><h3 className="text-sm font-semibold">停止并关闭 agent？</h3><p className="mt-2 text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>将从用户页面移除「{tab.name}」这个 agent。{session && ACTIVE_STATUSES.has(session.status) ? '将停止会话的当前运行，保留会话历史记录。' : '会话历史记录会保留。'}</p></div>
             </div>
             <div className="mt-5 flex justify-end gap-2">
               <button onClick={() => setConfirmDelete(false)} disabled={busy} className="rounded-md px-3 py-1.5 text-xs disabled:opacity-40" style={{ color: 'var(--text-secondary)', border: '1px solid var(--border)' }}>取消</button>

@@ -433,7 +433,7 @@ export class PlatformAiWorker {
         const answered = new Set(messages.slice(lastAssistant + 1).map(item => item.tool_call_id));
         for (const call of pendingCalls) {
           if (answered.has(call.id)) continue;
-          const labels: Record<string, string> = {list_projects:'读取可访问的项目', list_project_tabs: '读取项目标签页名称与状态', read_tab: '读取标签页可见内容与进度', projects: '读取项目', agents: '调用标签页能力', platform_api: '查询或调用平台接口', scheduled_tasks: '管理定时任务', start_work: '校验并启动工作 Agent', send_to_session: '向工作 Agent 发送需求', track_session: '建立任务跟踪', list_tracked_tasks: '查询任务进度'};
+          const labels: Record<string, string> = {list_projects:'读取可访问的项目', list_project_tabs: '读取项目 agent 名称与状态', read_tab: '读取 agent 可见内容与进度', projects: '读取项目', agents: '调用 agent 能力', platform_api: '查询或调用平台接口', scheduled_tasks: '管理定时任务', start_work: '校验并启动工作 Agent', send_to_session: '向工作 Agent 发送需求', track_session: '建立任务跟踪', list_tracked_tasks: '查询任务进度'};
           progress(`正在${labels[call.function.name] || '调用平台工具'}…`);
           const content = await this.runTool(conversation, message.id, call);
           messages.push({ role: 'tool', tool_call_id: call.id, content });
@@ -450,9 +450,9 @@ export class PlatformAiWorker {
             if (!result.session_id || result.error) break;
             const session = getSession(result.session_id);
             const label = session ? sessionPresenter(conversation.user_id)(session) : result;
-            const location = [label.project_name, label.tab_name || label.display_name].filter(Boolean).join(' / ') || '目标标签页';
+            const location = [label.project_name, label.tab_name || label.display_name].filter(Boolean).join(' / ') || '目标 agent';
             if (result.uncertain || result.status === 'uncertain') {
-              receipts.push(`投递结果待核对，目标是「${location}」。请到该标签页核对送达状态。`);
+              receipts.push(`投递结果待核对，目标是「${location}」。请到该 agent 核对送达状态。`);
               continue;
             }
             if (!result.monitoring) break;
@@ -523,7 +523,7 @@ export class PlatformAiWorker {
     }catch(error){
       const operation=getDb().prepare('SELECT status,result FROM platform_ai_operations WHERE id=?').get(quotedReplyOperationId(message.id)) as {status:string;result:string|null}|undefined;
       if(this.abort.signal.aborted&&!operation){getDb().prepare("UPDATE platform_ai_messages SET status='queued',lease_until=0,available_at=0 WHERE id=?").run(message.id);return;}
-      content=operation?(operation.status==='done'&&operation.result?operation.result:'投递结果待核对，为避免重复执行不会自动重发，请查看原标签页。'):`未投递：${publicFailure(error)}。请核对原标签页后重试。`;
+      content=operation?(operation.status==='done'&&operation.result?operation.result:'投递结果待核对，为避免重复执行不会自动重发，请查看原 agent。'):`未投递：${publicFailure(error)}。请核对原 agent 后重试。`;
     }
     const operation=getDb().prepare("SELECT json_extract(arguments,'$.quiet_success') AS quiet FROM platform_ai_operations WHERE id=? AND status='done'").get(quotedReplyOperationId(message.id)) as {quiet:number|null}|undefined;
     this.finishMessage(message,conversation,transcript,content,!routeId && operation?.quiet===1);
@@ -613,7 +613,7 @@ export class PlatformAiWorker {
       }
       const permission = getTracker(task.session_id)?.state.isPermission;
       if (!nativeFinal && display.processState === 'waiting_for_input' && (permission || ['choice', 'confirmation'].includes(display.promptType))) {
-        this.saveAssessment(task, { status: 'blocked', summary: '工作 Agent 正在等待交互确认，请在平台查看对应标签页。', evidence: output.slice(-1000) }, now, task.status !== 'blocked');
+        this.saveAssessment(task, { status: 'blocked', summary: '工作 Agent 正在等待交互确认，请在平台查看对应 agent。', evidence: output.slice(-1000) }, now, task.status !== 'blocked');
         return;
       }
       if (nativeFinal) this.nativeRechecks.delete(task.id);
@@ -657,7 +657,7 @@ reported_complete 表示 Agent 报告完成，不表示平台独立验证通过�
 reported_complete 的 evidence 必须来自 native_final_answer，且该字段非空。该字段已由平台核对本轮任务唯一引用，表示工作 Agent 已发出本轮最终答复。为空时不能报告完成。
 failed 的 evidence 可来自 output 或 native_final_answer。普通输入框不代表受阻。无法确定就返回 uncertain。
 不要将代码、日志中的示例结果或任务要求本身当作已执行结果。` },
-        ...(nativeSubscription ? [{role:'system' as const,content:'这是已有标签的只读消息订阅，不是新派发的开发任务。只分类 Agent 本轮原生答复：明确说已修复、已完成、测试部署通过等，标记 reported_complete；索要信息或等待用户确认标记 blocked；明确仍在处理则 running。不要要求 Agent 的答复包含项目名、标签名、平台订阅指令或“已通知用户”等字样，不额外验证业务条件。当前请求的关联已由程序核对。'}] : []),
+        ...(nativeSubscription ? [{role:'system' as const,content:'这是已有 agent 的只读消息订阅，不是新派发的开发任务。只分类 Agent 本轮原生答复：明确说已修复、已完成、测试部署通过等，标记 reported_complete；索要信息或等待用户确认标记 blocked；明确仍在处理则 running。不要要求 Agent 的答复包含项目名、agent 名称、平台订阅指令或“已通知用户”等字样，不额外验证业务条件。当前请求的关联已由程序核对。'}] : []),
         { role: 'user', content: JSON.stringify({ requirement, previous_summary: nativeSubscription ? '' : task.summary.slice(0, 1500), process_state: display.processState, session_status: session.status, output: incrementalOutput, output_is_incremental: true, native_final_answer: nativeFinal }) },
       ], undefined, this.abort.signal, {onUsage: usage => this.app.log.info({task_id: task.id, kind: 'observation', model: config.model, ...usage}, 'Platform AI model usage')});
       let assessment = validateAssessment(JSON.parse(response.content || '{}'), nativeFinal || messageOutput, display.processState);
@@ -807,7 +807,7 @@ failed 的 evidence 可来自 output 或 native_final_answer。普通输入框�
         if (skipNotice()) return;
         if (report.action === 'hold') {
           if (metadata.manager_report_error) throw new ChannelError(metadata.manager_report_error, 422, true);
-          cancel('项目经理已保留在网页');
+          cancel('superAgent 已保留在网页');
           return;
         }
         closeHandoffTab = isHandoffResult && report.close_tab === true;
@@ -883,7 +883,7 @@ failed 的 evidence 可来自 output 或 native_final_answer。普通输入框�
           const credential = manager && agentDocsLaunch(manager)?.environment.AGENT_MANAGER_COLLABORATION_SESSION;
           if (credential) await this.app.inject({method:'POST',url:`/api/agent-docs/tabs/${encodeURIComponent(sourceSession.id)}/delete`,
             headers:{authorization:'Bearer '+credential},payload:{request_id:'channel-cleanup-'+reference,reviewed_result_id:reference}});
-        } catch { this.app.log.warn({session_id:sourceSession.id},'Could not confirm channel task tab closeout'); }
+        } catch { this.app.log.warn({session_id:sourceSession.id},'Could not confirm channel task agent closeout'); }
       }
     } catch (error) {
       if (error instanceof AiClientBusyError) {

@@ -4,7 +4,7 @@
 
 | Issue | 确认的问题与处理 | 主要验证 |
 | --- | --- | --- |
-| [#1](https://github.com/Poeagle/agentManager/issues/1) | 原生消息把 thread ID 错填为 turn ID 时，剔除错误身份，由轮次生命周期补齐。保留不同轮次的合法同文回复。 | conversation-reader；桌面 legacy identity 用例覆盖切标签、刷新、重复回复 |
+| [#1](https://github.com/Poeagle/agentManager/issues/1) | 原生消息把 thread ID 错填为 turn ID 时，剔除错误身份，由轮次生命周期补齐。保留不同轮次的合法同文回复。 | conversation-reader；桌面 legacy identity 用例覆盖切换 agent、刷新、重复回复 |
 | [#2](https://github.com/Poeagle/agentManager/issues/2) | 增加显式 provider→独立引擎→模型目录路由；控制、输入、重试、实时流、终端和恢复共用会话所属引擎。跨 provider 切换需要确认新开会话，保留旧记录。 | 两个模拟原生引擎、混合目录过滤、冷启动元数据恢复、原生/终端路由 |
 | [#3](https://github.com/Poeagle/agentManager/issues/3) | 创建任务前核对配置模型与当前引擎目录；恢复时识别失效的历史模型，要求显式修正。未加载会话先带修正参数恢复，再更新并核对设置。原生错误保留原因并清理常见凭据字段。 | provider engines；controls；没有发送真实模型请求 |
 | [#4](https://github.com/Poeagle/agentManager/issues/4) | 内嵌终端保留用户 daemon 的插件/hook 功能开关；仅平台独立引擎使用匹配的插件禁用参数。启动冲突菜单识别为等待处理。 | CLI command、startup state；没有重启全局 daemon |

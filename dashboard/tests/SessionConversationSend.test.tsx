@@ -93,7 +93,7 @@ describe('conversation send transaction', () => {
       {id:'question',turn_id:'turn',kind:'question',title:'Agent 需要回答',detail:'需要用户决定',blocking:true,submitted:false},
     ]}));
     expect(await screen.findByText('已核对交付条件')).toBeInTheDocument();
-    const editor=input('这是保留在子标签页的草稿');
+    const editor=input('这是保留在子 agent 的草稿');
     expect(editor).toHaveAttribute('contenteditable','true');
     const sendButton=screen.getByRole('button',{name:'发送消息'});
     expect(sendButton).toBeDisabled();
@@ -104,7 +104,7 @@ describe('conversation send transaction', () => {
     fireEvent.submit(editor.closest('form')!);
     expect(api.agent.checkSend).not.toHaveBeenCalled();
     expect(submit).not.toHaveBeenCalled();
-    expect(editor).toHaveTextContent('这是保留在子标签页的草稿');
+    expect(editor).toHaveTextContent('这是保留在子 agent 的草稿');
     expect(screen.queryByText('Agent 需要回答')).not.toBeInTheDocument();
 
     const model=await screen.findByRole('combobox',{name:'选择模型'});
@@ -116,12 +116,12 @@ describe('conversation send transaction', () => {
     await waitFor(()=>expect(transfer).toHaveBeenCalledWith(target.id,expect.objectContaining({environment_id:nextEnvironment,model:expect.any(String)})));
     expect(readModels).toHaveBeenCalledWith(target.id,nextEnvironment,expect.any(AbortSignal));
     expect(screen.queryByRole('dialog',{name:agent==='claude'?'切换 Claude Provider':'保留上下文切换 Codex 环境'})).not.toBeInTheDocument();
-    expect(editor).toHaveTextContent('这是保留在子标签页的草稿');
+    expect(editor).toHaveTextContent('这是保留在子 agent 的草稿');
 
     fireEvent.change(screen.getByRole('combobox',{name:'发送模式'}),{target:{value:'batch'}});
     fireEvent.click(screen.getByRole('button',{name:'加入批量'}));
     const batch=screen.getByRole('complementary',{name:'批量待发内容'});
-    expect(batch).toHaveTextContent('这是保留在子标签页的草稿');
+    expect(batch).toHaveTextContent('这是保留在子 agent 的草稿');
     expect(within(batch).getByRole('button',{name:'发送批量内容'})).toBeDisabled();
     fireEvent.keyDown(editor,{key:'Enter',ctrlKey:true});
     expect(api.agent.checkSend).not.toHaveBeenCalled();

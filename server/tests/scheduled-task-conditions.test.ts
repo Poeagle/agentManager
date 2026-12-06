@@ -48,7 +48,7 @@ describe('scheduled condition groups', () => {
   it('rejects invalid types, unsupported target conditions and empty/deep groups', () => {
     const validate = (raw: unknown, phase: 'start' | 'stop' = 'start', existing = true) => validateTaskConditions(raw, context.timezone, phase, existing);
     expect(() => validate({ operator: 'and', conditions: [{ operator: 'or', conditions: [] }] })).toThrow('不能为空');
-    expect(() => validate(mixed, 'start', false)).toThrow('现有标签页');
+    expect(() => validate(mixed, 'start', false)).toThrow('现有 agent');
     expect(() => validate({ operator: 'and', conditions: [{ type: 'quota_below', value: 20 }] })).toThrow('每天停止');
     expect(() => validate({ operator: 'and', conditions: [{ type: 'time_after', value: '24:00' }] })).toThrow();
     expect(() => validate({ operator: 'and', conditions: [{ type: 'weekday', value: 'holiday' }] })).toThrow();

@@ -220,7 +220,7 @@ describe('session creation project identity', () => {
       VALUES (?, ?, ?, 'completed', ?, ?, ?)
     `);
     insert.run('claude-session', 'project-1', 'Review API', 'session', 'claude', adminId);
-    insert.run('codex-session', 'project-1', 'Implement tabs', 'session', 'codex', adminId);
+    insert.run('codex-session', 'project-1', 'Implement agents', 'session', 'codex', adminId);
     insert.run('future-session', 'project-1', 'Run migration', 'session', 'codex', adminId);
     getDb().prepare('INSERT INTO projects (id, name, path, owner_id) VALUES (?, ?, ?, ?)')
       .run('project-2', 'Other project', join(projectPath, 'other'), adminId);

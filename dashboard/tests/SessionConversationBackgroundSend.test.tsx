@@ -74,7 +74,7 @@ it.each([false,true])('automatically sends the original payload in the backgroun
   expect(api.agent.sendInput).toHaveBeenCalledTimes(2);
 });
 
-it('sends brief history only to the original tab after the user switches sessions',async()=>{
+it('sends brief history only to the original agent after the user switches sessions',async()=>{
   vi.mocked(api.agent.conversation).mockImplementation(async(id,query)=>({session_id:id,messages:query?.limit?[{id:'old',role:'user',text:'旧任务',timestamp:null}]:[],statistics:[],has_more:false,reset:false,available:true,generation:id,native_id:`${id}-native`,session_active:true,session_status:'running',runtime:{state:'idle'},interaction:null}) as unknown as ConversationPage);
   vi.mocked(api.agent.sendInput).mockReset().mockRejectedValueOnce(new ApiError('需要发送确认',409,'rejected',{...check,can_new:true})).mockResolvedValue({status:'submitted'});
   vi.mocked(api.agent.checkSend).mockImplementation(async id=>id==='source'?{...check,native_id:'fresh-native',needs_confirmation:false,token:'brief-after'}:{...check,needs_confirmation:false,native_id:'other-native',token:'other'});
@@ -112,7 +112,7 @@ it('does not retry an unknown background submission when switching back',async()
   await mount();await start();const original=Socket.sessions.get('source')!;fireEvent.click(screen.getByRole('button',{name:'其他会话',exact:true}));complete(original);await waitFor(()=>expect(original.close).toHaveBeenCalledOnce());
   expect(api.agent.sendInput).toHaveBeenCalledTimes(2);expect(loadComposer(composerKey('local','source')).draft).toBe('source draft');fireEvent.click(screen.getByRole('button',{name:'源会话',exact:true}));expect(api.agent.sendInput).toHaveBeenCalledTimes(2);
 });
-it('releases a closed source tab without sending its preserved draft',async()=>{
+it('releases a closed source agent without sending its preserved draft',async()=>{
   const view=await mount();await start();const original=Socket.sessions.get('source')!;fireEvent.click(screen.getByRole('button',{name:'其他会话',exact:true}));view.unmount();expect(original.close).toHaveBeenCalledOnce();
   act(()=>original.onmessage?.({data:JSON.stringify({type:'snapshot',messages:[],busy:false,stage:'idle',compaction:{id:'late',status:'completed',started_at:null,completed_at:new Date(Date.now()+1000).toISOString(),duration_ms:1000}})}));
   expect(api.agent.sendInput).toHaveBeenCalledTimes(1);expect(loadComposer(composerKey('local','source')).draft).toBe('source draft');

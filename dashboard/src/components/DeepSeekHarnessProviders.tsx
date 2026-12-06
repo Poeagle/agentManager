@@ -180,9 +180,9 @@ export function HarnessModels({ provider, selection, readOnly, setDefault }: {
         <td><code>{model.id}</code></td>
         <td>{model.name || '—'}</td>
         <td>{model.available ? '可选' : '待 Harness 确认'}</td>
-        <td>{isDefault ? '新标签页默认' : !readOnly && <TableActionButton
+        <td>{isDefault ? '新 agent 默认' : !readOnly && <TableActionButton
           disabled={!model.available || setDefault.isPending}
-          onClick={() => setDefault.mutate({ provider: provider.id, model: model.id })}>设为新标签页默认</TableActionButton>}</td>
+          onClick={() => setDefault.mutate({ provider: provider.id, model: model.id })}>设为新 agent 默认</TableActionButton>}</td>
       </tr>;
     })}
   </DataTable>;

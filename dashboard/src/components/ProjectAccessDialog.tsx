@@ -22,7 +22,7 @@ export function ProjectAccessDialog({projectId,name,ownerId,onClose}:{projectId:
     setNotice('项目权限已更新');
   }catch(e){setError(e instanceof Error?e.message:'项目授权更新失败');}finally{setBusy(false);}}
   return <Dialog title={`项目授权 · ${name}`} onClose={onClose} busy={busy}>
-    <p className="mb-3 text-xs" style={{color:'var(--text-secondary)'}}>项目权限是标签页权限的上限。修改权限会停止该用户正在运行的会话。</p>
+    <p className="mb-3 text-xs" style={{color:'var(--text-secondary)'}}>项目权限是 agent 权限的上限。修改权限会停止该用户正在运行的会话。</p>
     {query.isPending?<p role="status">读取中…</p>:query.isError?<p role="alert">读取项目授权失败，请关闭后重试。</p>:<>
       <div className="flex flex-wrap items-end gap-2 text-xs">
         <label className="min-w-0 flex-1">用户<select aria-label="项目授权用户" value={userId} onChange={e=>setSelected(e.target.value)} className="mt-1 block w-full rounded border p-2" style={{borderColor:'var(--border)',background:'var(--bg-primary)'}}>{users.map(user=><option key={user.id} value={user.id}>{user.display_name||user.username}</option>)}</select></label>

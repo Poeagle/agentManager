@@ -74,7 +74,7 @@ describe('HistoryViewer resume controls', () => {
     const onResume = vi.fn();
     render(<HistoryViewer sessionId="session-1" onClose={onClose} ended onResume={onResume} />);
     const user = userEvent.setup();
-    await user.click(screen.getByRole('button', { name: '关闭会话' }));
+    await user.click(screen.getByRole('button', { name: '关闭 agent' }));
     const closing = screen.getByRole('button', { name: '正在关闭…' });
     expect(closing).toBeDisabled();
     expect(screen.getByRole('button', { name: '恢复会话' })).toBeDisabled();
@@ -82,7 +82,7 @@ describe('HistoryViewer resume controls', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
     await act(async () => reject(new Error('Cleanup failed')));
     expect(screen.getByRole('alert')).toHaveTextContent('Cleanup failed');
-    await user.click(screen.getByRole('button', { name: '关闭会话' }));
+    await user.click(screen.getByRole('button', { name: '关闭 agent' }));
     expect(onClose).toHaveBeenCalledTimes(2);
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
@@ -91,7 +91,7 @@ describe('HistoryViewer resume controls', () => {
     const onClose = vi.fn();
     render(<HistoryViewer sessionId="session-1" onClose={onClose} ended />);
     expect(screen.queryByRole('button', { name: '恢复会话' })).not.toBeInTheDocument();
-    await userEvent.setup().click(screen.getByRole('button', { name: '关闭会话' }));
+    await userEvent.setup().click(screen.getByRole('button', { name: '关闭 agent' }));
     expect(onClose).toHaveBeenCalledOnce();
   });
 

@@ -76,7 +76,7 @@ it('does not create a new conversation if the user cancels while history is load
  await act(async()=>release({session_id:'s',native_id:'native',available:true,generation:'gen',reset:false,has_more:false,messages:[{id:'old',role:'user',text:'旧需求',timestamp:null}]}));
  expect(newSession).not.toHaveBeenCalled();expect(done).toHaveBeenCalledOnce();
 });
-it('continues a confirmed brief send in its original tab after switching away',async()=>{
+it('continues a confirmed brief send in its original agent after switching away',async()=>{
  let release!:(page:any)=>void;
  vi.spyOn(api.agent,'conversation').mockReturnValue(new Promise(resolve=>{release=resolve;}));
  const view=render(<Harness/>);fireEvent.click(screen.getByRole('button',{name:'发送'}));fireEvent.click(await screen.findByRole('button',{name:'简要压缩后发送'}));
@@ -133,7 +133,7 @@ it('keeps a compaction timeout nonmodal and ignores a late completion',async()=>
  try{fireEvent.click(compact);await act(async()=>vi.advanceTimersByTime(120000));expect(screen.getByRole('alert')).toHaveTextContent('操作结果暂未确认');expect(screen.queryByRole('dialog')).not.toBeInTheDocument();view.rerender(<Harness state={{id:'compact',status:'completed',started_at:null,completed_at:new Date().toISOString(),duration_ms:120000,before:80,after:20}}/>);expect(done).not.toHaveBeenCalled();}finally{vi.useRealTimers();}
 });
 
-it('continues confirmed compaction and recheck while the session tab is inactive',async()=>{
+it('continues confirmed compaction and recheck while the agent is inactive',async()=>{
  const view=render(<Harness/>);fireEvent.click(screen.getByRole('button',{name:'发送'}));fireEvent.click(await screen.findByRole('button',{name:'压缩后发送'}));view.rerender(<Harness active={false}/>);expect(done).not.toHaveBeenCalled();expect(screen.getByLabelText('后台等待')).toHaveTextContent('true');
  let release!:(value:SendGuardCheck)=>void;vi.mocked(api.agent.checkSend).mockReturnValueOnce(new Promise(r=>{release=r;}));view.rerender(<Harness active={false} state={{id:'compact',status:'completed',started_at:null,completed_at:new Date(Date.now()+1000).toISOString(),duration_ms:100,before:80,after:20}}/>);await screen.findByText('压缩完成，正在检查后发送…');expect(screen.getByLabelText('后台等待')).toHaveTextContent('true');await act(async()=>release({...check,token:'background-token'}));await waitFor(()=>expect(done).toHaveBeenCalledExactlyOnceWith('background-token'));expect(screen.getByLabelText('后台等待')).toHaveTextContent('false');
 });

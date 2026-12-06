@@ -14,12 +14,12 @@ beforeEach(()=>{
   vi.mocked(api.sessions.removeAccess).mockResolvedValue({ok:true});
 });
 
-it('shares one tab at a selected level and shows the effective grant',async()=>{
+it('shares one agent at a selected level and shows the effective grant',async()=>{
   const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
   const user=userEvent.setup();
   render(<QueryClientProvider client={client}><TabAccessDialog sessionId="tab" label="Task" onClose={()=>{}}/></QueryClientProvider>);
   expect(await screen.findByRole('combobox',{name:'授权用户'})).toHaveValue('recipient');
-  await user.selectOptions(screen.getByRole('combobox',{name:'标签页权限级别'}),'write');
+  await user.selectOptions(screen.getByRole('combobox',{name:'agent 权限级别'}),'write');
   vi.mocked(api.sessions.access).mockResolvedValue({users:[{id:'recipient',username:'recipient',display_name:'Recipient'}],
     grants:[{user_id:'recipient',username:'recipient',display_name:'Recipient',level:'write',effective_level:'read',
       granted_by:'owner',created_at:'2026-12-01',updated_at:'2026-12-01'}]});

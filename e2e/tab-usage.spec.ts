@@ -39,15 +39,15 @@ test('shows lifetime usage with children after tab changes and reload',async({pa
   await page.request.put('/api/settings',{data:{settings:{statusline_prompted:'true',app_theme:'light'}}});
   await page.request.put('/api/user-state/app',{data:{value:{projectTabs:[{projectId:project.id,projectName:project.name}],activeTab:`project-${project.id}`}}});
   await page.request.put(`/api/user-state/${encodeURIComponent(`project:${project.id}`)}`,{data:{value:{
-    terminalInstances:[{id:parent,label:'专项父标签'},{id:child,label:'专项子标签'},{id:independent,label:'独立标签'}],
+    terminalInstances:[{id:parent,label:'专项父 agent'},{id:child,label:'专项子 agent'},{id:independent,label:'独立标签'}],
     activeTerminalId:parent,explorerInstances:[],hiddenSessionIds:[],
   }}});
   await page.goto('/');
-  const total=page.getByLabel('标签页累计用量').filter({visible:true});
-  await expect(total).toHaveText('标签页累计 1.40 USD 等值');
+  const total=page.getByLabel('agent 累计用量').filter({visible:true});
+  await expect(total).toHaveText('agent 累计 1.40 USD 等值');
   await expect(total).toHaveAttribute('title',/6,000,000 tokens/);
   await page.reload();
-  await expect(total).toHaveText('标签页累计 1.40 USD 等值');
+  await expect(total).toHaveText('agent 累计 1.40 USD 等值');
   await page.setViewportSize({width:390,height:844});
   await expect(total).toBeVisible();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy();

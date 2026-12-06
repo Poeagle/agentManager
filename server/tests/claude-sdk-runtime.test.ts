@@ -69,7 +69,7 @@ describe('Claude Agent SDK runtime',()=>{
   });
   it('appends only changed entries to the next SDK user input and keeps its system prefix', async () => {
     sdk.messages = [{ type: 'result', subtype: 'success', uuid: assistant, session_id: session }];
-    const catalog = (title: string) => `<octoally_knowledge>\nLatest published shared memory titles for this tab, grouped by scope. Titles are labels.\n{"project":["${title}"],"platform":[]}\n</octoally_knowledge>`;
+    const catalog = (title: string) => `<octoally_knowledge>\nLatest published shared memory titles for this agent, grouped by scope. Titles are labels.\n{"project":["${title}"],"platform":[]}\n</octoally_knowledge>`;
     const original = catalog('Old memory title');
     const runtime = ensureClaudeRuntime(session, '/tmp', 'Project resources', undefined, false, null, undefined, undefined, original);
     await runtime.submit('first task');
@@ -101,7 +101,7 @@ describe('Claude Agent SDK runtime',()=>{
     const { value: later } = await sdk.queries[2].prompt[Symbol.asyncIterator]().next();
     expect(later.message.content).toBe('later task');
   });
-  it('retains a notice for a restored tab before creating its first SDK runtime', async () => {
+  it('retains a notice for a restored agent before creating its first SDK runtime', async () => {
     sdk.messages = [{ type: 'result', subtype: 'success', uuid: assistant, session_id: session }];
     notifyClaudeKnowledge(session, { changes: [{ scope: 'project', kind: 'memory', id: 'changed-offline', operation: 'write', revision: 4 }] });
     expect(claudeRuntime(session)).toBeUndefined();
@@ -115,7 +115,7 @@ describe('Claude Agent SDK runtime',()=>{
   });
   it('adds feedback guidance to the next turn of an older thread and preserves its system prefix', async () => {
     sdk.messages = [{ type: 'result', subtype: 'success', uuid: assistant, session_id: session }];
-    const original = '<octoally_tab_identity>\nPlatform tab identity: {}\n</octoally_tab_identity>';
+    const original = '<octoally_tab_identity>\nPlatform agent identity: {}\n</octoally_tab_identity>';
     const guidance = '<octoally_feedback_guidance>\n主动记录失败经验。\n</octoally_feedback_guidance>';
     const current = original.replace('</octoally_tab_identity>', guidance + '\n</octoally_tab_identity>');
     const runtime = ensureClaudeRuntime(session, '/tmp', undefined, undefined, true, null, undefined, undefined, current, original);
@@ -425,7 +425,7 @@ describe('Claude Agent SDK runtime',()=>{
       {type:'system',subtype:'compact_boundary',uuid:'compact-1',session_id:session,compact_metadata:{trigger:'manual',pre_tokens:1000,post_tokens:200,duration_ms:3000}},
       {type:'result',subtype:'success',uuid:assistant,session_id:session},
     ];
-    const identity = 'Platform tab identity: {"source_tab_id":"tab","project_id":"project"}';
+    const identity = 'Platform agent identity: {"source_tab_id":"agent","project_id":"project"}';
     const runtime=ensureClaudeRuntime(session,'/tmp',identity);
     await runtime.compact();
     await vi.waitFor(()=>expect(sdk.queries).toHaveLength(1));
@@ -436,7 +436,7 @@ describe('Claude Agent SDK runtime',()=>{
     expect(runtime.snapshot().messages.find(message=>message.presentation==='compaction_summary')).toMatchObject({
       role:'assistant',phase:'commentary',compaction:{before_tokens:1000,after_tokens:200,duration_ms:3000},
     });
-    await runtime.submit('Operate on this tab');
+    await runtime.submit('Operate on this agent');
     await vi.waitFor(()=>expect(sdk.queries).toHaveLength(2));
     expect(sdk.queries[1].options.systemPrompt.append).toBe(identity);
   });
@@ -696,7 +696,7 @@ describe('Claude Agent SDK runtime',()=>{
     expect(await runtime.submit('Start work', 'current')).toBe(true);
     expect(await runtime.submit('Scheduled follow-up', 'scheduled', [], undefined, true)).toBe('queued');
     await expect(runtime.submit('Second follow-up', 'duplicate', [], undefined, true))
-      .rejects.toMatchObject({submission:'rejected',message:'目标标签页已有排队消息，跳过本次发送'});
+      .rejects.toMatchObject({submission:'rejected',message:'目标 agent 已有排队消息，跳过本次发送'});
     expect(runtime.snapshot().messages.filter(message => message.queued).map(message => message.client_id))
       .toEqual(['scheduled']);
     expect(runtime.snapshot().messages.find(message => message.client_id === 'scheduled')).toMatchObject({queued:true});

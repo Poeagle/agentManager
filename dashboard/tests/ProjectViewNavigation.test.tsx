@@ -60,7 +60,7 @@ describe('project workspace navigation', () => {
       expect(screen.queryByRole('img', { name: '正在恢复会话' })).not.toBeInTheDocument();
     } finally { view.unmount(); client.clear(); }
   });
-  it.each(['codex', 'claude'] as const)('orders %s and terminal tabs by activity at one-minute intervals', async cliType => {
+  it.each(['codex', 'claude'] as const)('orders %s and terminal agents by activity at one-minute intervals', async cliType => {
     const agent = sessionAgent({ ...oldSession, cli_type: cliType });
     const sessions: Session[] = [
       { ...oldSession, id: 'unknown-a', task: 'Unknown A' },
@@ -89,7 +89,7 @@ describe('project workspace navigation', () => {
       <ProjectView currentUserId="u1" projectId="p1" projectPath="/workspace/p1" projectName="P1" sessionNavigationExpanded />
     </QueryClientProvider>);
     const expectOrder = (labels: string[]) => {
-      const nav = within(screen.getByRole('navigation', { name: '会话标签' }));
+      const nav = within(screen.getByRole('navigation', { name: 'agent 列表' }));
       expect(nav.getAllByRole('button', { name: /^(Native session|Terminal|Unknown [AB])$/ })
         .map(button => button.querySelector('.truncate')?.textContent)).toEqual(labels);
     };
@@ -166,7 +166,7 @@ describe('project workspace navigation', () => {
     const user = userEvent.setup();
     let view = render(workspace());
     try {
-      const navigation = await screen.findByRole('navigation', {name: '会话标签'});
+      const navigation = await screen.findByRole('navigation', {name: 'agent 列表'});
       const ada = await within(navigation).findByRole('button', {name: 'Ada', exact: true});
       expect(ada).toHaveAccessibleDescription('运行中');
       expect(within(navigation).queryByRole('button', {name: 'Finished', exact: true})).not.toBeInTheDocument();
@@ -210,7 +210,7 @@ describe('project workspace navigation', () => {
       expect(client.getQueryData<{sessions:Session[]}>(['sessions'])?.sessions[0].codex_session_id).toBeNull();
     }finally{view.unmount();client.clear();}
   });
-  it('restores a selected tab when the browser reloads before it reached the server', async () => {
+  it('restores a selected agent when the browser reloads before it reached the server', async () => {
     const left = { ...oldSession, id: 'left', task: 'Left' };
     const focused = { ...oldSession, id: 'focused', task: 'Focused' };
     const terminalInstances = [left, focused].map(session => ({ id: session.id, label: session.task }));

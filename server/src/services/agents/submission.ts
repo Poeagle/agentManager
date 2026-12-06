@@ -9,7 +9,7 @@ export class AgentQuotaExhaustedError extends AgentSubmissionError {
 }
 export class AgentQueueOccupiedError extends AgentSubmissionError {
   constructor() {
-    super('目标标签页已有排队消息，跳过本次发送', 'rejected');
+    super('目标 agent 已有排队消息，跳过本次发送', 'rejected');
   }
 }
 export function submissionFailure(error:unknown,dispatched:boolean):Error {

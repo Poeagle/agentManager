@@ -40,16 +40,16 @@ test('closes a running or failed tab permanently with one click and only rolls u
     projectTabs: [{ projectId: project.id, projectName: project.name }], activeTab: `project-${project.id}`,
   } } });
   await page.request.put(`/api/user-state/${encodeURIComponent(`project:${project.id}`)}`, { data: { value: {
-    terminalInstances: [{ id: running.id, label: '运行中标签' }, { id: failed.id, label: '失败标签' }],
+    terminalInstances: [{ id: running.id, label: '运行中 agent' }, { id: failed.id, label: '失败标签' }],
     activeTerminalId: running.id, explorerInstances: [], hiddenSessionIds: [],
   } } });
 
   await page.goto('/');
-  const tabs = page.getByLabel('会话标签', { exact: true });
+  const tabs = page.getByLabel('agent 列表', { exact: true });
   const rollup = page.locator('.workspace-project-row').filter({ hasText: project.name }).getByRole('img', { name: '出错' });
   await expect(rollup).toBeVisible();
 
-  for (const [session, label] of [[failed, '失败标签'], [running, '运行中标签']] as const) {
+  for (const [session, label] of [[failed, '失败标签'], [running, '运行中 agent']] as const) {
     const close = tabs.getByRole('button', { name: `关闭并永久删除 ${label}` });
     const accepted = page.waitForResponse(response => response.request().method() === 'DELETE'
       && new URL(response.url()).pathname === `/api/sessions/${session.id}/record`);

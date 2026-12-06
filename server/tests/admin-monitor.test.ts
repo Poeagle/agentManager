@@ -127,7 +127,7 @@ describe('administrator monitoring', () => {
       INSERT INTO user_ui_state (user_id, key, value)
       VALUES (?, 'app', ?)
     `).run(member.id, JSON.stringify({
-      projectTabs: [{ projectId: 'p1', projectName: 'Project One', customName: 'Member tab' }],
+      projectTabs: [{ projectId: 'p1', projectName: 'Project One', customName: 'Member agent' }],
       activeTab: 'project-p1',
     }));
     db.prepare(`
@@ -137,7 +137,7 @@ describe('administrator monitoring', () => {
       terminalLabels: { s1: 'Latency investigation' },
       terminalInstances: [
         { id: 's1', label: 'Session 1', customLabel: 'Latency investigation' },
-        { id: 'legacy-session', label: 'Session 2', customLabel: 'Legacy tab' },
+        { id: 'legacy-session', label: 'Session 2', customLabel: 'Legacy agent' },
       ],
       activeTerminalId: 's1',
       explorerInstances: [{ id: 'explorer-1', label: 'Server files' }],
@@ -196,13 +196,13 @@ describe('administrator monitoring', () => {
     expect(monitoredMember.projects[0]).toMatchObject({
       id: 'p1',
       name: 'Project One',
-      custom_name: 'Member tab',
+      custom_name: 'Member agent',
       is_open: true,
       is_active: true,
     });
     expect(monitoredMember.projects[0].tabs).toEqual([
       { id: 's1', name: 'Latency investigation', kind: 'session', is_active: true },
-      { id: 'legacy-session', name: 'Legacy tab', kind: 'session', is_active: false },
+      { id: 'legacy-session', name: 'Legacy agent', kind: 'session', is_active: false },
     ]);
     expect(monitoredMember.projects[0].sessions.find((session: any) => session.id === 's1')).toMatchObject({
       id: 's1',
@@ -225,7 +225,7 @@ describe('administrator monitoring', () => {
     const deniedRename = await app.inject({
       method: 'PATCH',
       url: `/api/admin/monitor/users/${member.id}/projects/p1/tabs/s1`,
-      payload: { name: 'Renamed tab' },
+      payload: { name: 'Renamed agent' },
     });
     expect(deniedRename.statusCode).toBe(403);
 
@@ -233,12 +233,12 @@ describe('administrator monitoring', () => {
       method: 'PATCH',
       url: `/api/admin/monitor/users/${member.id}/projects/p1/tabs/s1`,
       headers: { 'x-test-role': 'admin' },
-      payload: { name: 'Renamed tab' },
+      payload: { name: 'Renamed agent' },
     });
     expect(renamed.statusCode).toBe(200);
     const renamedState = JSON.parse((db.prepare("SELECT value FROM user_ui_state WHERE user_id = ? AND key = 'project:p1'").get(member.id) as any).value);
-    expect(renamedState.terminalInstances.find((tab: any) => tab.id === 's1').customLabel).toBe('Renamed tab');
-    expect(renamedState.terminalLabels.s1).toBe('Renamed tab');
+    expect(renamedState.terminalInstances.find((tab: any) => tab.id === 's1').customLabel).toBe('Renamed agent');
+    expect(renamedState.terminalLabels.s1).toBe('Renamed agent');
 
     db.prepare(`INSERT INTO scheduled_tasks(id,user_id,project_id,name,prompt,schedule_kind,schedule_value,
       target_type,target_session_id) VALUES('monitor-schedule',?,'p1','Fixture','Fixture','daily','09:00','existing','s1')`).run(member.id);

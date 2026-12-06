@@ -111,7 +111,7 @@ export function trackTask(conversation: Conversation, sessionId: string, require
     .get(sessionId) as TrackedTask | undefined;
   if (existing) {
     if (existing.user_id !== conversation.user_id || existing.conversation_id !== conversation.id) {
-      throw new Error('该标签页已有其他对话正在跟踪的任务，请创建新标签页');
+      throw new Error('该 agent 已有其他对话正在跟踪的任务，请创建新 agent');
     }
     return existing;
   }
