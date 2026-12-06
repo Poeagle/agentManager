@@ -74,7 +74,7 @@ def main():
         skill.add_argument("source", choices=("builtin", "personal", "platform", "project", "private-platform", "private-project"))
         skill.add_argument("id")
         skill.add_argument("--project-id", help="Read a Skill from an accessible project")
-        skill.add_argument("--owner-id", help="Owner ID of a Skill granted to you")
+        skill.add_argument("--owner-id", metavar="VALUE", help="Use --owner-id=VALUE for IDs beginning with a hyphen. Owner ID of a Skill granted to you")
         if command == "read":
             skill.add_argument("--file", default="SKILL.md")
         if command == "copy":

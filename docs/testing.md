@@ -15,6 +15,16 @@ npm run test:regression:conversation  # targeted Claude and Codex conversation r
 
 Use `npm --prefix server run test:watch` or
 `npm --prefix dashboard run test:watch` while developing one package.
+For a single dashboard case, pass the filter directly to its Vitest script:
+
+```bash
+npm --prefix dashboard test -- tests/ProjectViewNavigation.test.tsx -t 'case name'
+```
+
+Run Chromium and a production build sequentially when they share one worktree
+and host resources. In standalone knowledge fixtures, use the startup key
+initialization in `scripts/start-e2e-server.mjs` as the reference. Initializing
+SQLite alone does not set up archive encryption.
 
 Coverage reports include the full production TypeScript source (apart from
 generated agent data and the browser entrypoint), including currently untested

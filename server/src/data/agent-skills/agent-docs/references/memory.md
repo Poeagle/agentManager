@@ -8,6 +8,8 @@
 
 优先调用平台 MCP 的 `history`。遇到连接失败时，在本 Skill 目录用当前标签页凭据运行 `read-tab-memory`。本机连接因服务重载被拒绝时，命令最多等待 45 秒。连接错误和查询成功返回空结果分别表示不同状态。查询无需传项目或标签 ID。
 
+`history.search` 每页 1–20 条，默认 12 条。读取更早的记录时把 `next_before` 传回 `before`。
+
 ```sh
 python3 scripts/platform_api.py read-tab-memory --query "表格列宽" --limit 5
 python3 scripts/platform_api.py read-tab-memory --from 2026-11-01 --to 2026-11-08 --limit 5

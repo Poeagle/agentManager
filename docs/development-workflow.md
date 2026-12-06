@@ -21,9 +21,13 @@ git status --short --branch
 
 共享开发目录由其他账号拥有时，由仓库所有者创建 worktree、拉取和合并。确认仓库的真实路径和所有者后，非所有者需要只读查看时，把例外限制在当前命令，例如 `git -c safe.directory=/data/ymchen/octoally-app -C /data/ymchen/octoally-app status --short --branch`。保留 Git 对其他仓库的所有者检查。
 
+共享开发机上，由仓库所有者运行需要写入 worktree 的构建和浏览器测试。账号切换使用本机已授权的项目专用 SSH 身份。先以 `id -un` 和 `git status --short --branch` 核对账号、工作区及当前分支。
+
 已有未提交改动必须保留，并确认它们属于当前 worktree 的任务。发现不同任务混在同一工作区时，先拆分或说明冲突，不能通过覆盖、丢弃或混入无关改动继续。
 
 ## 实现与验证
+
+把锁文件已有的间接依赖提升为生产直接依赖时，提交 `package.json` 和锁文件。优先用 npm 生成锁文件。离线解析因缺少其他平台的可选包而失败时，保留已锁定的版本和完整性值，仅按实际依赖关系调整锁图。用干净目录执行对应包的 `npm ci --omit=dev`，再用 `npm ls --omit=dev --package-lock-only <依赖名>` 核对本次调整的依赖路径，并验证应用入口。也可用 `npm ls --omit=dev --all` 对照全图，区分基线已存在的 peer 冲突与本次引入的问题。
 
 在任务 worktree 中完成实现、回归测试和必要文档更新。每次变更都检查是否影响 Agent API 的认证、权限、路由、请求或响应。有影响时同步更新 `getAgentApiContract()`、页面示例、版本与契约测试，并核对实现与契约一致。
 
@@ -51,6 +55,8 @@ Bug 修复应在能稳定复现问题的最低合理层添加测试。测试必�
 验证通过后，通过代码审查或明确的合并流程把功能分支合入本地 `main`。验证失败时先修复，不以“稍后再测”作为合入依据。
 
 功能分支合入本地 `main` 后，必须在同一轮立即清理。通过 merge、cherry-pick 或将 worktree 改动迁回 `main` 时均适用。确认本次改动已合入且 worktree 中没有需要保留的内容后，先移除任务 worktree，再删除本地功能分支。远程同名分支存在且已获授权时，同一轮一并删除。交付前用 `git worktree list` 和 `git branch --list` 确认清理结果，保留主工作区和 `main`。
+
+清理时逐一核对临时路径的归属。用 `unlink <本轮创建的符号链接>` 移除依赖链接，再用 Git 移除 worktree 和分支。如果安全删除提示分支仍跟踪旧的 `origin/main`，先用 `git merge-base --is-ancestor <任务分支> main` 确认提交已经进入本地主线。然后用 `git branch --unset-upstream <任务分支>` 取消该分支的 upstream 并重试 `git branch -d <任务分支>`。后续任务用本地已同步的 `main` 创建分支，或显式使用 `git worktree add --no-track -b <任务分支> <路径> origin/main`。
 
 合并后先确认 `main` 的提交和工作区状态，再按本机运行实例的加载方式完成交付。
 

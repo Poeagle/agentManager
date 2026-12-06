@@ -41,4 +41,6 @@ description: Use AgentManager tools for tabs, Codex accounts, collaboration, his
 
 消息渠道以绑定用户身份调用。需要活动源标签页的动作传该用户拥有的 `context_tab_id`。核对身份、归属或权限时用 `agents.whoami`，备用命令为 `capabilities`。[MCP 与渠道身份](references/mcp.md)
 
+MCP 与备用 CLI 共用平台 API。MCP 未挂载时可用 CLI，前提是当前标签页有协作连接。平台 API 暂时不可达时两者都可能失败。读操作可稍后重试，写操作保留原请求 ID 查回执。
+
 未配置 MCP 时，可用 `python3 scripts/platform_api.py --help` 查备用命令。搜索 API 用 `search-api "动作 对象"`，查看单条契约用 `describe-api "METHOD /api/path"`。

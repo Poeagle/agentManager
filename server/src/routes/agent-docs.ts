@@ -169,6 +169,13 @@ const matchingTaskResult = `
 const trackedTask = `task.target_tab_id=? AND task.intent='task' AND task.reply_to IS NULL
   AND task.status<>'rejected' AND task.created_at>=datetime('now','-7 days')`;
 
+function hasUnreturnedTask(tabId: string, exceptMessageId: string | null = null): boolean {
+  return !!getDb().prepare(`
+    SELECT 1 FROM agent_docs_handoffs task
+    WHERE ${trackedTask} AND task.id IS NOT ? AND NOT EXISTS (${matchingTaskResult}) LIMIT 1
+  `).get(tabId, exceptMessageId);
+}
+
 function channelCleanupReview(scope: Scope, tab: Session, locked = false) {
   const db = getDb();
   if (tab.created_by_user_id !== scope.userId || !tab.project_id ||
@@ -458,12 +465,8 @@ async function prepareGuardedHandoff(app: Parameters<typeof platformApi>[0], inp
   const agent = agentForSession(target);
   if (!(input.afterCurrentTurn ? agent.input.supportsFollowUp : agent.input.supportsImmediate))
     throw rejectHandoff('目标 Agent 不支持本次投递方式，消息尚未发送');
-  const unfinished = getDb().prepare(`
-    SELECT 1 FROM agent_docs_handoffs task
-    WHERE ${trackedTask} AND task.id<>? AND NOT EXISTS (${matchingTaskResult}) LIMIT 1
-  `);
   const assertNoOtherTasks = () => {
-    if (unfinished.get(target.id, input.clientId)) throw rejectHandoff('目标已有任务待回传，暂缓简要压缩，消息尚未发送');
+    if (hasUnreturnedTask(target.id, input.clientId)) throw rejectHandoff('目标已有任务待回传，暂缓简要压缩，消息尚未发送');
   };
   assertNoOtherTasks();
   const policy = sendGuardPolicy();
@@ -1014,7 +1017,9 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
         (item.role === 'user' || item.role === 'assistant') && typeof item.text === 'string' && !item.presentation && !automaticConversationContext(item.text))
         .map(item => ({ role: item.role, text: item.text.slice(0, 2400), timestamp: item.timestamp, ...(item.phase ? {phase: item.phase} : {}) })) : [];
       return { tab_id: current.id, parent_tab_id: current.parent_session_id ?? null, session_status: current.status,
-        ...(current.status === target.status ? execution : unknownSessionExecutionState), messages };
+        ...(current.status === target.status ? execution : unknownSessionExecutionState),
+        ...(canControlTab(scope, current) ? { has_unreturned_task: hasUnreturnedTask(current.id) } : {}),
+        messages };
     });
 
     scoped.get<{ Params: { id: string } }>('/tabs/:id/controls', async (req, reply) => {

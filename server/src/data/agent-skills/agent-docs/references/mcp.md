@@ -38,7 +38,7 @@
 |---|---|
 | 读取身份和权限 | `whoami`。 |
 | 查找可用于协作的标签页 | `list`，按 `project_id` 筛选可访问的项目。查直属子标签页传 `children: true`，查看已结束的标签页传 `include_ended: true`。翻页传 `cursor`。 |
-| 查看标签页在做什么，包括其他项目 | `read`，传 `list` 返回的 `tab_id`，取得状态和少量近期公开消息。支持当前用户自己创建且仍有权访问的标签页。 |
+| 查看标签页在做什么，包括其他项目 | `read`，传 `list` 返回的 `tab_id`，取得状态和少量近期公开消息。有写权限时，`has_unreturned_task` 提示是否有派工待回传。 |
 | 查启动选项或当前模型配置 | `execution_options` 可传 `agent_id`、`include_quota`。`controls` 传 `tab_id`。 |
 | 创建直属子 Agent | `create`，传 `name` 和 `request_id`。可带 `initial_message`、`execution`、`batch_id` 和 `retain_child_tab_ids`。默认继承所在标签页的 Agent、Provider 和账号。 |
 | 派工或投递跟进 | `send`，传 `target_tab_ids`、`text`、`request_id`。可传 `intent`、`batch_id`、`retain_child_tab_ids`，以及 `after_current_turn: true` 通过支持的会话队列投递。 |
@@ -112,7 +112,7 @@ Super Agent 缺少领域数据时直接委派给目标项目。用 `agents.send`
 
 调用 `platform_api` 的 `action:"batch"`。每个 `calls` 元素包含工具名 `tool`、该工具参数 `arguments` 和可选的 `sequence`。一次最多 32 项，最多并行 8 项。相同标签页、定时任务或 `sequence` 的操作按输入顺序执行。如果后一步需要前一步返回的 ID 或状态，等结果后再提交下一批。渠道批量调用需要源标签页时，在批量请求外层指定一个 `context_tab_id`。
 
-允许使用所列的任一工具。拼错工具名或提交嵌套批量时，该项返回 `rejected`，其他项继续执行。每项结果保留 `index` 和可用的 `request_id`。`status:"returned"` 表示接口返回，写入结果查看 `result.result.status`；`rejected` 表示该调用被拒绝；`unknown` 表示需要核对。`truncated:true` 表示载荷已缩略，读取操作可单独再查，写入按上表核对。若返回 `result.state:"not_started"` 和 `result.code:"child_cleanup_required"`，该次派工尚未提交。单独调用以读取完整的候选列表。
+允许使用所列的任一工具。拼错工具名或提交嵌套批量时，该项返回 `rejected`，其他项继续执行。每项结果保留 `index` 和可用的 `request_id`。`status:"returned"` 表示接口返回，写入结果查看 `result.result.status`；`rejected` 表示该调用被拒绝；`unknown` 表示需要核对。`truncated:true` 表示载荷已缩略，读取操作可单独再查，写入按上表核对。批量 `agents.controls` 缩略时保留可用的 `loaded` 和 `execution.service_tier`。要核对模型、支持的档位或待生效设置，单独调用 `agents.controls`，传该项的 `tab_id`。若返回 `result.state:"not_started"` 和 `result.code:"child_cleanup_required"`，该次派工尚未提交。单独调用以读取完整的候选列表。
 
 批量换号先并行读取各页环境，筛选 `current` 与目标不同且 `can_switch` 的项，将每页返回的 `native_id` 填进下面的请求。示例保留原模型与推理强度。
 

@@ -146,6 +146,11 @@ it('uses the managed tab contracts and authorization from a platform AI conversa
   expect(getDb().prepare('SELECT conversation_id FROM platform_ai_schedule_links WHERE schedule_id=?').get(saved))
     .toEqual({ conversation_id: conversation.id });
   expect(await invoke('scheduled_tasks', batchedTask)).toMatchObject({ result: { status: 'saved', task: { id: saved } } });
+  getDb().prepare(`INSERT INTO scheduled_task_runs (id,task_id,trigger,scheduled_for,status)
+    VALUES ('fixture-queued',?,'scheduled','2026-12-06T01:00:00Z','queued')`).run(saved);
+  expect(await invoke('scheduled_tasks', {action:'runs',task_id:saved})).toMatchObject({
+    runs:[{id:'fixture-queued',status:'queued'}],
+  });
   expect(getDb().prepare('SELECT COUNT(*) AS count FROM platform_ai_schedule_links WHERE conversation_id=?').get(conversation.id)).toEqual({ count: 2 });
 
   expect((await app.inject({ url: base + '/projects', headers: { 'x-platform-conversation': conversation.id } })).statusCode).toBe(401);
@@ -485,7 +490,7 @@ it('shares only the selected personal item with approved users across Claude, Co
       const script = fileURLToPath(new URL('../src/data/agent-skills/' + file, import.meta.url));
       return JSON.parse((await promisify(execFile)('python3', [script, ...args], { env, timeout: 5000 })).stdout);
     };
-    expect(await python('granted-claude', 'platform_skills.py', 'read', 'personal', 'downloaded-handoff', '--owner-id', owner))
+    expect(await python('granted-claude', 'platform_skills.py', 'read', 'personal', 'downloaded-handoff', '--owner-id=' + owner))
       .toMatchObject({ content: expect.stringContaining('Downloaded handoff') });
     expect(await call(ownerClient, 'memory', 'grant', { ...privateMemory, recipient_id: outsider }))
       .toMatchObject({ structuredContent: { grants: [
@@ -777,9 +782,57 @@ it('uses the same search results and live project permissions through MCP', asyn
   }
 });
 
+it('publishes action-specific dispatch, settings and pagination guidance over MCP', async () => {
+  const clients = mcpClients(await app.listen({host:'127.0.0.1',port:0}));
+  try {
+    const client = await clients.connect('dev-one');
+    const {tools} = await client.listTools();
+    const schema = (name: string) => tools.find(tool => tool.name === name)?.inputSchema.properties;
+    expect(schema('agents')?.action).toMatchObject({description:expect.stringContaining('blocker')});
+    expect(schema('agents')?.after_current_turn).toMatchObject({description:expect.stringContaining('send only')});
+    expect(schema('scheduled_tasks')?.action).toMatchObject({description:expect.stringContaining('runs accepts only task_id')});
+    for (const name of ['history','feedback']) {
+      expect(schema(name)?.limit).toMatchObject({maximum:20,description:expect.stringContaining('1–20')});
+      const page = await client.callTool({name,arguments:{action:name === 'history' ? 'search' : 'list',limit:20}});
+      expect(page.isError).not.toBe(true);
+    }
+  } finally { await clients.close(); }
+});
+
+it.each([8, 32])('keeps the current service tier visible in %i truncated controls receipts', async count => {
+  const agent = getAgent('codex');
+  const models = Array.from({length:80}, (_, index) => ({
+    model: 'fixture-model-' + index, name: 'Fixture', description: '', provider: 'openai',
+    efforts: [{value:'high',description:''}], defaultEffort: 'high',
+    service_tiers: [{id:'priority',name:'Fast',description:''}],
+  }));
+  vi.spyOn(agent.controls, 'read').mockResolvedValue({
+    model: models[0].model, provider:'openai', effort:'high', service_tier:'priority', loaded:true, can_edit:true, models,
+    pending:null, pending_status:null,
+  } as Awaited<ReturnType<typeof agent.controls.read>>);
+  const clients = mcpClients(await app.listen({host:'127.0.0.1',port:0}));
+  try {
+    const client = await clients.connect('dev-one');
+    const argumentsFor = {action:'controls',tab_id:'dev-two'};
+    const batch = await client.callTool({name:'platform_api',arguments:{action:'batch',calls:
+      Array.from({length:count}, () => ({tool:'agents',arguments:argumentsFor}))}});
+    const rows = batch.structuredContent?.results as Array<unknown>;
+    expect(rows).toHaveLength(count);
+    for (const row of rows) expect(row).toMatchObject({tab_id:'dev-two',status:'returned',truncated:true,
+      result:{loaded:true,execution:{service_tier:'priority'}}});
+    const single = await client.callTool({name:'agents',arguments:argumentsFor});
+    expect(single.structuredContent).toMatchObject({execution:{service_tier:'priority'},models:expect.arrayContaining([{model_id:models[0].model,reasoning_efforts:['high'],default_reasoning_effort:'high',service_tiers:['default','priority']}])});
+  } finally { await clients.close(); }
+});
+
 it('returns actionable fields for invalid actions through MCP and the shared batch entry', async () => {
   const cases = [
     {tool:'agents',arguments:{action:'create',request_id:'missing-name'},fields:['name']},
+    {tool:'agents',arguments:{action:'send',tab_id:'dev-two',request_id:'wrong-target',text:'test'},fields:['tab_id','target_tab_ids']},
+    {tool:'agents',arguments:{action:'send',target_tab_ids:['dev-two'],request_id:'wrong-intent',text:'test',intent:'blocker'},fields:['intent']},
+    {tool:'agents',arguments:{action:'update_controls',tab_id:'dev-one',request_id:'wrong-queue',execution:{service_tier:'default'},after_current_turn:true},fields:['after_current_turn']},
+    {tool:'history',arguments:{action:'search',limit:21},fields:['limit']},
+    {tool:'feedback',arguments:{action:'list',limit:21},fields:['limit']},
     {tool:'agents',arguments:{action:'list',include_latest:'true'},fields:['include_latest']},
     {tool:'agents',arguments:{action:'reply',reply_to:'fixture',text:'result',request_id:'reply-extra',batch_id:'ignored'},fields:['batch_id']},
     {tool:'agents',arguments:{action:'update_controls',tab_id:'dev-one',request_id:'wrong-execution',execution:{agent_id:'claude'}},fields:['execution.agent_id']},
@@ -2530,10 +2583,13 @@ it('keeps the old child conversation when protected dispatch encounters outstand
   db.prepare("UPDATE sessions SET parent_session_id='dev-one' WHERE id=?").run(child);
   const adapter = getAgent('claude');
   const submit = vi.spyOn(adapter.input, 'submit').mockResolvedValue(true);
-  const post = (request_id: string) => app.inject({
+  const post = (request_id: string, intent: 'task' | 'note' = 'task') => app.inject({
     method: 'POST', url: base + '/messages', headers: header('dev-one'),
-    payload: { request_id, intent: 'task', target_tab_ids: [child], text: request_id },
+    payload: { request_id, intent, target_tab_ids: [child], text: request_id },
   });
+  const read = (tabId: string) => app.inject({url:base + '/tabs/' + tabId,headers:header('dev-one')});
+  expect((await read(child)).json()).toMatchObject({has_unreturned_task:false});
+  expect((await read('different-owner')).statusCode).toBe(404);
   expect((await post('outstanding')).json().result.results[0].status).toBe('submitted');
   db.prepare('INSERT INTO settings(key,value) VALUES(?,?)').run(SEND_GUARD_KEY, JSON.stringify({
     enabled: true, rules: [{ action: 'new', conditions: { operator: 'and', conditions: [{ type: 'context_percent', value: 50 }] } }],
@@ -2544,12 +2600,22 @@ it('keeps the old child conversation when protected dispatch encounters outstand
   vi.spyOn(adapter.runtime, 'read').mockResolvedValue({
     source: 'fixture', session_id: native, state: 'idle', observed_at: new Date().toISOString(), last_activity_at: null, reason: '',
   });
+  expect((await read(child)).json()).toMatchObject({state:'idle',has_unreturned_task:true});
   const replace = vi.spyOn(manager, 'newSessionConversation');
   const receipt = (await post('another')).json().result.results[0];
   expect(receipt).toMatchObject({status: 'rejected', reason: expect.stringContaining('已有任务待回传')});
+  expect((await post('note-while-awaiting','note')).json().result.results[0])
+    .toMatchObject({status:'rejected',reason:expect.stringContaining('已有任务待回传')});
   expect(replace).not.toHaveBeenCalled();
   expect(submit).toHaveBeenCalledTimes(1);
   expect(manager.getSession(child)?.native_session_id).toBe(native);
+  db.prepare("UPDATE users SET role='member' WHERE id=?").run(owner);
+  db.prepare("INSERT INTO rbac_roles(id,name) VALUES ('handoff-reader','Fixture Reader')").run();
+  setRoleGrants('handoff-reader', {agent_api:'read'});
+  setUserRoles(owner, ['handoff-reader']);
+  const allowedRead = await read(child);
+  expect(allowedRead.statusCode).toBe(200);
+  expect(allowedRead.json()).not.toHaveProperty('has_unreturned_task');
 });
 
 it('switches a collaboration target after a definite quota rejection using the same message identity', async()=>{

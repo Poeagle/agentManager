@@ -91,7 +91,7 @@ def parse_args():
     read_knowledge.add_argument("kind", choices=["memory", "skill"])
     read_knowledge.add_argument("item_id")
     read_knowledge.add_argument("--project-id", help="Read an accessible project")
-    read_knowledge.add_argument("--owner-id", help="Owner ID of an item granted to you")
+    read_knowledge.add_argument("--owner-id", metavar="VALUE", help="Use --owner-id=VALUE for IDs beginning with a hyphen. Owner ID of an item granted to you")
     read_knowledge.add_argument("--history", action="store_true", help="Include current metadata and archived entries")
     read_knowledge.add_argument("--revision", type=int, help="Read only if this is the current change number")
     write = commands.add_parser("write-knowledge", help="Write, archive or restore knowledge, merge or permanently delete memory, or defer a memory review from JSON stdin")

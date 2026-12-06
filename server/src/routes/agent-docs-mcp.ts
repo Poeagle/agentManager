@@ -7,6 +7,7 @@ import { CallToolRequestSchema, ListToolsRequestSchema, type CallToolResult, typ
 import { z } from 'zod';
 import { platformCapabilityInvocation, type PlatformConversationScope } from '../services/platform-ai/capability-scope.js';
 import { agentDocsApiPath } from '../services/agent-docs-mcp.js';
+import { tabMemoryLimits } from '../services/tab-conversation-memory.js';
 import { isValidSkillName, platformSkillSources } from '../services/platform-skills.js';
 import { MEMORY_BODY_GUIDANCE, SKILL_BODY_GUIDANCE } from '../shared/conversation-context.js';
 import { archiveOffset, archiveSearchConflict, archiveSearchFields, collaborationInputs, inputErrorFields, knowledgeChangeFields, knowledgePageSize,
@@ -172,7 +173,7 @@ const history = z.strictObject({
   from_entry: archiveFields.from_entry.describe('First archive entry number to include, starting at 1.'),
   to_entry: archiveFields.to_entry.describe('Last archive entry number to include.'),
   before: archiveFields.before.describe('Pass next_before from the previous page.'),
-  limit: archiveFields.limit.describe('Previews to return. Defaults to 12.'),
+  limit: archiveFields.limit.describe(`Search only. Previews per page, 1–${tabMemoryLimits.page_size}. Defaults to 12.`),
   message_id: memoryId.optional().describe('Required for read. Use the ID returned by search.'),
   offset: archiveOffset.optional().describe('Pass next_offset from a partial message read.'),
 });
@@ -184,6 +185,7 @@ const feedback = z.strictObject({
   entry: feedbackWriteFields.entry.optional().describe('Required for record. Describe an observed issue and evidence.'),
   record_id: feedbackId.optional().describe('Required for read and delete. Use the ID returned by list.'),
   ...feedbackFilters,
+  limit: feedbackFilters.limit.describe('List only. Records per page, 1–20. Defaults to 12. Pass next_before for the next page.'),
 });
 
 const projects = z.strictObject({
@@ -192,7 +194,7 @@ const projects = z.strictObject({
   ...listFields,
 });
 const scheduledTasks = z.strictObject({
-  action: actionSchema('scheduled_tasks', 'list filters schedules. read returns full settings and runs returns recent run history. Create defaults to the current tab or bound Channels session. New tabs require a project.'),
+  action: actionSchema('scheduled_tasks', 'list filters and paginates schedules. read returns full settings. runs accepts only task_id and returns recent run history. Create defaults to the current tab or bound Channels session. New tabs require a project.'),
   task_id: tabId.optional().describe('Task id from list, required for read, runs, update and run.'),
   project_id: tabId.optional().describe('Project filter for list. Use task.project_id when creating or updating.'),
   ...listFields,
@@ -202,7 +204,7 @@ const scheduledTasks = z.strictObject({
 
 const { create, deleteTab, send, stopChildTurn, switchTabEnvironment, batchTimeout } = collaborationInputs;
 const agents = z.strictObject({
-  action: actionSchema('agents', 'list finds tabs. Controls use fields returned by controls. Switch with IDs from environments. Continue a delivered WeCom notice using both IDs returned by channel_notices.'),
+  action: actionSchema('agents', 'list finds tabs. send requires target_tab_ids; use reply with reply_to for blocker. Read controls with tab_id; update_controls accepts execution, tab_id and request_id. Switch with IDs from environments. Continue a delivered WeCom notice using both IDs returned by channel_notices.'),
   route_id: tabId.optional().describe('Delivered notice route_id from the current channel input. Use with continue_channel_notice and message_id.'),
   request_id: create.shape.request_id.optional().describe('Required for operation and writes except continue_channel_notice. Choose a unique ID per write; reuse it with the same arguments for a retry.'),
   cursor: z.string().optional().describe('Pass next_cursor from the last list or inbox page.'),
@@ -226,7 +228,7 @@ const agents = z.strictObject({
   reply_to: send.shape.reply_to.describe('Required for reply. Use the original task handoff message ID returned by the inbox.'),
   intent: send.shape.intent.describe('Use task for dispatch, note for an informational send, and result, blocker or progress for a reply. A batch dispatch requires task.'),
   text: send.shape.text.optional().describe('Required nonempty message body for send or reply.'),
-  after_current_turn: send.shape.after_current_turn.describe('Queue send after the target’s active turn when supported. Advisory context reminders allow queueing while the target is running. Automatic send rules still apply.'),
+  after_current_turn: send.shape.after_current_turn.describe('Use with send only to queue after the target’s active turn when supported. Advisory context reminders allow queueing while the target is running. Automatic send rules still apply.'),
   retain_child_tab_ids: send.shape.retain_child_tab_ids.describe('Reviewed children to keep when create or task dispatch requests cleanup.'),
   message_id: tabId.optional().describe('For read_message, use the inbox ID. For continue_channel_notice, use message_id returned by channel_notices.'),
   native_id: stopChildTurn.shape.native_id.optional().describe('For stop, use the native conversation ID from the blocker.'),
@@ -461,7 +463,7 @@ function agentCapabilityRegistry(call: TabApi) {
     tools.set(name, { ...config, contract, invoke: input => validateAction(contract, input as Fields) ?? invoke(input as z.output<Schema>) });
   };
   register('agents', {
-    description: 'Manage authorized OctoAlly tabs, including messages, controls, Codex accounts and child tasks. Find tab IDs with list. Set include_latest=true for a project overview in one call. Use state for execution and session_status for lifecycle. After an uncertain write, use operation with the original request_id.',
+    description: 'Manage authorized OctoAlly tabs, including messages, controls, Codex accounts and child tasks. Find tab IDs with list. Before dispatch, use read to check has_unreturned_task if available. Use controls alone to read the full model catalog after batch truncation. Set include_latest=true for a project overview in one call. Use state for execution and session_status for lifecycle. After an uncertain write, use operation with the original request_id.',
     inputSchema: agents,
     annotations: { openWorldHint: false },
   }, input => agentsAction(call, input));
@@ -600,6 +602,9 @@ async function runBatchCalls(tools: Map<string, AgentCapability>, input: z.infer
         if (Buffer.byteLength(JSON.stringify(result)) <= fullBytes) return {...receipt,status,result};
         const details = result.result && typeof result.result === 'object' ? result.result as Fields : result;
         const reason = details.reason ?? details.error ?? result.error;
+        const isControls = tool === 'agents' && args.action === 'controls';
+        const execution = isControls ? result.execution as Fields | null | undefined : null;
+        const serviceTier = execution?.service_tier;
         return {...receipt,status, truncated:true, result:{
           ...(['pending', 'settled', 'not_started'].includes(String(result.state)) ? {state:result.state} : {}),
           ...(typeof result.code === 'string' && {code:result.code.slice(0,80)}),
@@ -610,6 +615,9 @@ async function runBatchCalls(tools: Map<string, AgentCapability>, input: z.infer
           ...(Array.isArray(result.fields) && {fields:result.fields.slice(0,4)}),
           ...(typeof result.status_code === 'number' && {status_code:result.status_code}),
           ...(typeof details.environment_id === 'string' && {environment_id:details.environment_id}),
+          ...(isControls && typeof result.loaded === 'boolean' && {loaded:result.loaded}),
+          ...(serviceTier === null || typeof serviceTier === 'string' && serviceTier.length <= 50
+            ? {execution:{service_tier:serviceTier}} : {}),
         }};
       } catch {
         return {...receipt,status:'unknown',error:requestId?'操作结果待核对，请沿用原 request_id，按该动作的恢复方式核对':'操作结果待核对，请检查目标状态'};

@@ -30,7 +30,9 @@ test('a project reader sees only a shared tab and cannot create or delete it',as
   await page.request.post('/api/auth/logout');
   expect((await page.request.post('/api/auth/login',{data:{username:'permission-reader',password:'test-password'}})).ok()).toBe(true);
   await page.goto('/');
-  await expect(page.getByText('权限层级验收项目',{exact:true}).first()).toBeVisible();
+  await page.getByRole('button',{name:'项目列表',exact:true}).click();
+  const directory=page.getByRole('table',{name:'项目列表',exact:true});
+  await expect(directory.getByRole('row').filter({hasText:'权限层级验收项目'})).toBeVisible();
   const list=await page.request.get(`/api/sessions?project_id=${project.id}`);
   expect(list.ok()).toBe(true);
   expect((await list.json()).sessions.map((session:{id:string})=>session.id)).toContain(shared);

@@ -18,6 +18,8 @@ This call creates a daily task in the current project tab or bound Channels sess
 }
 ```
 
+Use `scheduled_tasks.runs` with only `task_id` to read recent receipts. Pagination fields such as `limit` and `offset` belong to `list`.
+
 To target a specific Channels session, use its `session_id` from the Channels directory as `task.target_session_id`. Omit `task.project_id` or use `null` when creating a Channels task. For an existing project tab, use its `target_session_id` with the matching project ID. When changing scope in an update, send both fields. To create a project tab on each run, set `task.target_type` to `new` and supply a project explicitly when outside a project tab.
 
 The service checks target ownership and send access at creation and execution. Permanently closing a project tab in the Dashboard removes schedules that target that tab. Scheduled prompts use the current conversation. After a definitive Codex subscription quota rejection, the service may preserve history and try authorized alternate subscriptions in the same tab without querying remaining quota. Other definite submission failures retry on the same account up to five times with exponential backoff. If delivery is uncertain, the service checks the existing receipt up to five times without resubmitting. External channel replies use its existing route. Project schedules created from a channel link their run notifications to that conversation in both single and batched calls. Prompts to the same tab are submitted in sequence. A run can be skipped if the Agent already has a queued input; check `runs` for the result.
