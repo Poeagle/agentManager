@@ -1,11 +1,20 @@
 import { WORKSPACE_STATE_QUERY_KEY } from './workspace-state';
 import { create } from 'zustand';
-import type { QueryClient } from '@tanstack/react-query';
+import { focusManager, type QueryClient } from '@tanstack/react-query';
 import { api, type Event, type Session } from './api';
 import { cacheServerResources, SERVER_RESOURCE_QUERY_KEY, type ServerResourceResponse } from './server-resource-cache';
 import {cacheSessionRuntime} from './session-runtime-cache';
 
 let queryClientRef: QueryClient | null = null;
+export const DAILY_USAGE_QUERY_KEY = ['daily-user-usage'] as const;
+let dailyUsageTimer: ReturnType<typeof setTimeout> | undefined;
+
+function refreshDailyUsage(userId?: string) {
+  void queryClientRef?.invalidateQueries({
+    queryKey: userId ? [...DAILY_USAGE_QUERY_KEY, userId] : DAILY_USAGE_QUERY_KEY,
+    refetchType: focusManager.isFocused() ? 'active' : 'none',
+  });
+}
 let knowledgeCardsTimer: ReturnType<typeof setTimeout> | undefined;
 const knowledgeTabs = new Set<string>();
 const knowledgeProjects = new Set<string>();
@@ -13,6 +22,8 @@ let refreshAllKnowledgeCards = false;
 
 export function setQueryClient(qc: QueryClient) {
   clearKnowledgeCardsRefresh();
+  clearTimeout(dailyUsageTimer);
+  dailyUsageTimer = undefined;
   queryClientRef = qc;
 }
 
@@ -206,6 +217,9 @@ export function connectStream() {
     void queryClientRef?.invalidateQueries({ queryKey: ['shared-knowledge'] });
     void queryClientRef?.invalidateQueries({ queryKey: ['conversation-controls'] });
     void queryClientRef?.invalidateQueries({ queryKey: ['tab-usage'] });
+    clearTimeout(dailyUsageTimer);
+    dailyUsageTimer = undefined;
+    refreshDailyUsage();
     if (queryClientRef) refreshSessionLists(queryClientRef, true);
     void queryClientRef?.invalidateQueries({ queryKey: ['native-agent-children'] });
     void queryClientRef?.invalidateQueries({
@@ -220,6 +234,14 @@ export function connectStream() {
 
       // Heartbeat / handshake frames are keepalive only — nothing to render.
       if (event.type === 'ping' || event.type === 'connected') return;
+      if (event.type === 'user.daily-usage') {
+        const {user_id: userId} = JSON.parse(event.data || '{}');
+        if (typeof userId === 'string' && !dailyUsageTimer) dailyUsageTimer = setTimeout(() => {
+          dailyUsageTimer = undefined;
+          refreshDailyUsage(userId);
+        }, 1500);
+        return;
+      }
       if(event.type==='notification.changed'){
         void queryClientRef?.invalidateQueries({queryKey:['notifications']});return;
       }

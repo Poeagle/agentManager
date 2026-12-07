@@ -162,10 +162,10 @@ function conversationArtifacts(area: HTMLElement) {
   return [...artifacts.values()].reverse();
 }
 
-export function ConversationReadingWorkspace({ enabled, active, messages, scroll, hasMore, loadingOlder, onLoadOlder, onNavigate, width, actions, context, toolbarHost, children }: {
+export function ConversationReadingWorkspace({ enabled, active, messages, scroll, hasMore, loadingOlder, onLoadOlder, onNavigate, width, actions, usage, context, toolbarHost, children }: {
   enabled: boolean; active: boolean; messages: ConversationMessage[]; scroll: RefObject<HTMLDivElement | null>;
   hasMore: boolean; loadingOlder: boolean; onLoadOlder: () => Promise<boolean | undefined>; onNavigate: () => void;
-  width?: ReadingWidthSettings; actions?: ReactNode; context?: ReactNode; toolbarHost?: HTMLElement | null; children: ReactNode;
+  width?: ReadingWidthSettings; actions?: ReactNode; usage?: ReactNode; context?: ReactNode; toolbarHost?: HTMLElement | null; children: ReactNode;
 }) {
   const [panel, setPanel] = useState<ReadingPanel | null>(null);
   const [draft, setDraft] = useState('');
@@ -241,7 +241,7 @@ export function ConversationReadingWorkspace({ enabled, active, messages, scroll
     setRemaining(0);
   }
 
-  const toolbar = (enabled || actions || context) && <div className="conversation-reading-toolbar">
+  const toolbar = (enabled || actions || usage || context) && <div className="conversation-reading-toolbar">
       {(enabled || actions) && <div ref={controls} className="conversation-reading-actions" role="group" aria-label="对话阅读工具">
         {enabled && (Object.keys(readingPanels) as ReadingPanel[]).map(kind => {
           const { action, icon: Icon } = readingPanels[kind];
@@ -253,6 +253,7 @@ export function ConversationReadingWorkspace({ enabled, active, messages, scroll
         })}
         {actions}
       </div>}
+      {usage}
       {context}
     </div>;
 

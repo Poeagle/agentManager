@@ -23,8 +23,9 @@ test('progress badges and folding keep metadata separate from the message conten
   await expect(chat.getByText('记录不完整 · 100 (—)｜— (—)｜— (—)｜— (—)｜— (—) · 1 round | 1 call',{exact:true})).toBeVisible();
   await expect(chat.getByText('记录不完整 · 200 (—)｜— (—)｜— (—)｜— (—)｜— (—) · 1 round | 2 calls',{exact:true})).toBeVisible();
   await expect(chat.locator('[data-phase=final]').getByText('记录不完整 · 600 (—)｜— (—)｜— (—)｜— (—)｜— (—) · 3 rounds | 3 calls',{exact:true})).toBeVisible();
-  expect(await chat.locator('.session-chat-message-statistics').first().getAttribute('title')).toContain('Usage for the Items in this Progress.');
-  await expect(chat.locator('.session-chat-message-statistics').first()).toHaveAttribute('title',/Total 300[;]/);
+  const expandedProgress = chat.getByLabel('收起进展（2 条）').locator('.session-chat-message-statistics');
+  await expect(expandedProgress).toHaveAttribute('title',/Usage for the Items in this Progress/);
+  await expect(expandedProgress).toHaveAttribute('title',/Total 300[;]/);
   await expect(chat.getByRole('region',{name:/^codex 进展$/i}).locator('.session-chat-kind')).toHaveText('progress');
   await expect(chat.locator('.session-chat-message[data-phase="final"] .session-chat-kind')).toHaveText('Final answer');
   await expect(chat.getByRole('region',{name:/^codex 进展$/i})).toHaveCSS('border-left-width','0px');

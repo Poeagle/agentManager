@@ -17,6 +17,7 @@ description: Use AgentManager tools for agents, Codex accounts, collaboration, h
 | 并行执行独立的平台操作 | `platform_api.batch`，每项传原工具名和参数，逐项核对结果。[批量工具调用](references/mcp.md#批量并行调用) |
 | 调整目标 agent 的模型、推理强度或 Fast | `agents.controls` → `agents.update_controls`。[模型设置](references/allocation.md#修改已有-agent-的模型) |
 | 切换已有 Codex agent 的账号 | `agents.environments` → `agents.switch_environment`。传 `tab_id`、`request_id`、目标 `environment_id` 和源 `native_id`（填入 `expected_native_id`）。默认保留模型和推理强度。[换号与验收](references/allocation.md#切换已有-codex-agent-的账号) |
+| 查看我的今日用量和预计消耗额度 | 登录网页，在对话阅读工具栏查看。接口目录查「我的今日用量」。[今日用量](references/access.md#今日用量) |
 | 查询 Codex 消费 Credits 余额 | 管理员在接口目录查「Codex 消费 Credits 余额」，通过 `platform_api.call` 读取该账号的 `usageCredits`。[账号额度与余额](references/access.md#codex-消费-credits-余额) |
 | 使用 Codex 重置卡 | 管理员在网页账号详情的「重置卡」确认「重置额度」，平台随即重新探测该账号。[重置与回执](references/access.md#codex-重置额度) |
 | 停止或关闭子 agent | `agents.stop` 使用已确认的原生轮次。`agents.close` 使用已验收的结果 ID。[停止与关闭](references/tabs.md) |

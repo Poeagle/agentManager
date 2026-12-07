@@ -15,6 +15,7 @@ import { activityContext, modelTotals, newProjection, projectProgress, projectSu
   SessionStatisticsProjection, type ProjectionSink, type SessionProjectionState } from './session-statistics-projection.js';
 import { countRequest, emptyCounter, type StatisticsCounter } from './session-statistics-totals.js';
 import { notifyTabUsage } from './session-tab-usage.js';
+import { notifyDailyUserUsage } from './user-daily-usage.js';
 import {
   readTabRequestUsageReport, readUsageReportPage, registerUsageReportTime, tabUsageSourcesSql,
   type TabUsageReportQuery, type UsageReportPage,
@@ -161,7 +162,7 @@ async function anchor(file: FileHandle, start: number, size: number) {
   return createHash('sha256').update(bytes.subarray(0, bytesRead)).digest('hex');
 }
 
-function projectionSink(source: Source, revision: number, generation: string): ProjectionSink & { flush: () => void } {
+function projectionSink(source: Source, revision: number, generation: string): ProjectionSink & { flush: () => void; dailyUsageChanged: boolean } {
   const {db, key} = source;
   const identity = db.prepare('INSERT OR IGNORE INTO session_statistics_identities VALUES(?,?)');
   const request = db.prepare(`INSERT INTO session_statistics_requests VALUES(?,?,?,?,?,?,?)
@@ -176,9 +177,16 @@ function projectionSink(source: Source, revision: number, generation: string): P
   const lookupModel = db.prepare('SELECT counter FROM session_statistics_models WHERE source=? AND dimensions=?');
   const saveModel = db.prepare('INSERT OR REPLACE INTO session_statistics_models VALUES(?,?,?)');
   const models = new Map<string, StatisticsCounter>();
+  const recent = new Date(Date.now() - 36 * 60 * 60 * 1000).toISOString();
+  let dailyUsageChanged = false;
   return {
+    get dailyUsageChanged() { return dailyUsageChanged; },
     seen: (kind, id) => identity.run(key, kind + ':' + id).changes === 0,
-    request: (fact, offset, inputId, tools) => !!request.run(key, fact.id, generation, offset, inputId, tools, json(fact)).changes,
+    request(fact, offset, inputId, tools) {
+      const changed = !!request.run(key, fact.id, generation, offset, inputId, tools, json(fact)).changes;
+      if (changed && !fact.inherited && fact.at && fact.at >= recent) dailyUsageChanged = true;
+      return changed;
+    },
     readItem(id) {
       const row = readItem.get(key, id) as {facts: string} | undefined;
       return row && readJson<AgentStatistics>(row.facts);
@@ -241,7 +249,7 @@ async function scan(source: Source, context: AgentContext, path: string): Promis
     const receiptTime = batch.records.length ? new Date().toISOString() : prior?.observed_at ?? null;
     const extras: SessionCoverageReason[] = batch.caughtUp ? [] : ['backfill'];
     if (batch.incomplete) extras.push('incomplete_record');
-    db.transaction(() => {
+    const dailyUsageChanged = db.transaction(() => {
       if (!canAppend) {
         // Keep already observed receipts for lifetime consumption. Mutable
         // view projections are rebuilt from the new source generation.
@@ -292,7 +300,9 @@ async function scan(source: Source, context: AgentContext, path: string): Promis
         version, fileId, batch.end, stat.size, stamp, first, end, Number(batch.skipping),
         Number(batch.caughtUp), revision, json(adapterState ?? null), json(state), json(summary), key,
       );
+      return sink.dailyUsageChanged;
     })();
+    if (dailyUsageChanged) notifyDailyUserUsage(db, key);
     notify(source);
     if (tabUsageChanged) {
       notifyTabUsage(key, source.agent, source.environment, source.id);
@@ -801,6 +811,7 @@ export function recordSessionBinding(session: AgentSession, nativeId: string, pr
     ...(previous ? {related_native_id: previous} : {}),
   };
   insertPlatformFact(source, fact);
+  if (rowFor(source)) notifyDailyUserUsage(source.db, source.key);
 }
 
 function insertPlatformFact(source: Source, fact: SessionLifecycleFact) {

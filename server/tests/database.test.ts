@@ -244,7 +244,7 @@ describe('database schema and durable session identity', () => {
     db.prepare("INSERT INTO projects(id,name,path) VALUES('identity-project','Keep',?)").run(fixture.dir);
     db.prepare("INSERT INTO sessions(id,project_id,task,status,cli_type,codex_session_id,created_by_user_id) VALUES('legacy-identity','identity-project','Keep task','running','codex',?,?)").run(native,user.id);
     db.prepare("INSERT INTO conversation_attachments(session_id,client_id,input_key,input_text,attachments) VALUES('legacy-identity','keep-attachment','key','keep','[]')").run();
-    db.exec('DROP TRIGGER sessions_agent_identity_insert; DROP TRIGGER sessions_agent_identity_legacy; ALTER TABLE sessions DROP COLUMN agent_id; ALTER TABLE sessions DROP COLUMN native_session_id;');
+    db.exec('DROP TRIGGER sessions_agent_identity_insert; DROP TRIGGER sessions_agent_identity_legacy; DROP INDEX session_usage_native_owner; ALTER TABLE sessions DROP COLUMN agent_id; ALTER TABLE sessions DROP COLUMN native_session_id;');
     db.pragma(`user_version = ${version}`);closeDb();initDb();
     expect(getSessionUser(token)?.id).toBe(user.id);
     expect(getDb().prepare("SELECT id,task,status,cli_type,codex_session_id,agent_id,native_session_id FROM sessions WHERE id='legacy-identity'").get()).toEqual({id:'legacy-identity',task:'Keep task',status:'running',cli_type:'codex',codex_session_id:native,agent_id:'codex',native_session_id:native});

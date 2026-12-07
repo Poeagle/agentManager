@@ -8,7 +8,7 @@ import { countRequest, emptyCounter, recordedInterval } from './session-statisti
 const view = z.enum(['interval', 'hour', 'day', 'week', 'month', 'total', 'model', 'speed', 'models']);
 const metric = z.enum(['label','detail','input','cached','uncached','hit','reasoning','output','total','round','call','cost']);
 const date = z.iso.date();
-const timezone = z.string().max(80).refine(value => {
+export const usageReportTimezone = z.string().max(80).refine(value => {
   try { new Intl.DateTimeFormat('en', {timeZone:value}); return true; } catch { return false; }
 });
 export const tabUsageReportQuery = z.strictObject({
@@ -22,7 +22,7 @@ export const tabUsageReportQuery = z.strictObject({
   })).optional(),
   from: date.optional(),
   to: date.optional(),
-  timezone: timezone.default('UTC'),
+  timezone: usageReportTimezone.default('UTC'),
   offset: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).default(0),
   group: z.array(z.string().max(160)).min(1).max(2).optional(),
   parent: z.string().max(128).optional(),
@@ -63,6 +63,8 @@ const input = token('input_tokens'), cached = token('cached_input_tokens');
 const validCache = `${cached} BETWEEN 0 AND ${input} AND NOT EXISTS (
   SELECT 1 FROM json_each(usage,'$.reasons') WHERE value='counter_mismatch'
 )`;
+export const CREDITS_PER_USD = 25;
+
 const cost = "json_extract(usage,'$.cost.amount')";
 const unit = "json_extract(usage,'$.cost.unit')";
 const metrics: Record<Metric,string> = {
@@ -72,7 +74,7 @@ const metrics: Record<Metric,string> = {
   reasoning: token('reasoning_output_tokens'), output:token('output_tokens'), total:token('total_tokens'),
   round: "CASE WHEN json_extract(usage,'$.coverage') IS NOT 'pending' OR json_extract(usage,'$.requests')>0 THEN json_extract(usage,'$.requests') END",
   call: "CASE WHEN json_extract(usage,'$.coverage') IS NOT 'pending' OR json_extract(usage,'$.requests')>0 OR json_extract(usage,'$.tool_calls')>0 THEN json_extract(usage,'$.tool_calls') END",
-  cost: `CASE WHEN ${unit}='credits' THEN ${cost}/25.0 ELSE ${cost} END`,
+  cost: `CASE WHEN ${unit}='credits' THEN ${cost}/${CREDITS_PER_USD}.0 ELSE ${cost} END`,
 };
 
 /** Each input row has a unique id and carries only one level of a report. Numeric predicates apply before pagination. */
@@ -141,7 +143,7 @@ function reportCostBreakdown(previous: AgentCostEstimate | undefined, current: A
   };
 }
 
-function registerUsageAggregate(db: Database.Database) {
+export function registerUsageAggregate(db: Database.Database) {
   if (reportAggregate.has(db)) return;
   type State={counter:ReturnType<typeof emptyCounter>; costs:Map<string,AgentCostEstimate>; priced:number};
   db.aggregate<State>('tab_usage_aggregate', {
@@ -151,11 +153,11 @@ function registerUsageAggregate(db: Database.Database) {
       const cost = request.cost ? {...request.cost} : null;
       if (cost?.unit==='credits') {
         cost.unit='USD';
-        if (cost.amount!=null) cost.amount/=25;
+        if (cost.amount!=null) cost.amount/=CREDITS_PER_USD;
         if (cost.breakdown) {
           const { input, cache, output, reasoning } = cost.breakdown;
-          cost.breakdown = { input: input / 25, cache: cache / 25, output: output / 25,
-            reasoning: reasoning === null ? null : reasoning / 25 };
+          cost.breakdown = { input: input / CREDITS_PER_USD, cache: cache / CREDITS_PER_USD, output: output / CREDITS_PER_USD,
+            reasoning: reasoning === null ? null : reasoning / CREDITS_PER_USD };
         }
       }
       if (cost) delete cost.basis;

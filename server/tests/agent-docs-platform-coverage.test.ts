@@ -96,6 +96,18 @@ it('discovers and updates an existing project task through the published MCP wor
   }
 });
 
+it('discovers personal daily usage with a browser-only calling boundary', async () => {
+  const endpoint = 'GET /api/auth/me/daily-usage';
+  const headers = {authorization:'Bearer ' + memberToken};
+  const search = await app.inject({url:'/api/agent-docs/apis?' + new URLSearchParams({q:'我的今日用量 预计消耗额度',limit:'1'}),headers});
+  expect(search.json()).toMatchObject({endpoints:[{endpoint_id:endpoint,access:'user',transport:'user'}]});
+  const detail = await app.inject({url:'/api/agent-docs/apis?' + new URLSearchParams({endpoint_id:endpoint}),headers});
+  expect(detail.json().endpoint).toMatchObject({transport:'user',parameters:expect.stringContaining('timezone')});
+  expect((await invocation({endpoint_id:endpoint,query:{timezone:'UTC'}})).statusCode).toBe(422);
+  const browser = await app.inject({url:'/api/auth/me/daily-usage?timezone=UTC',headers:{cookie:'agentmanager_session='+createSession(member.id)}});
+  expect(browser.json()).toMatchObject({usage:{requests:0},estimated_credits:null});
+});
+
 it('discovers permanent agent closure and requires a browser session for that mode', async () => {
   const deletion = 'DELETE /api/sessions/:id/record';
   const stop = 'POST /api/sessions/:id/conversation/stop';

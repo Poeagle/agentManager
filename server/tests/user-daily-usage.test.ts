@@ -1,0 +1,151 @@
+import { once } from 'node:events';
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import Fastify from 'fastify';
+import websocket from '@fastify/websocket';
+import type { WebSocket } from 'ws';
+import { afterEach, beforeEach, expect, it } from 'vitest';
+import { authHook, createSession, createUser } from '../src/auth.js';
+import { getDb } from '../src/db/index.js';
+import { authRoutes } from '../src/routes/auth.js';
+import { streamRoutes } from '../src/routes/stream.js';
+import { factId } from '../src/services/agents/session-fact-values.js';
+import { sessionAgentContext } from '../src/services/agents/session.js';
+import { broadcastEphemeral } from '../src/services/event-store.js';
+import { getSession } from '../src/services/session-manager.js';
+import { recordSessionBinding, stopSessionStatistics, updateSessionFacts } from '../src/services/session-statistics.js';
+import { readDailyUserUsage } from '../src/services/user-daily-usage.js';
+import { createTestDatabase } from './helpers/database.js';
+
+let fixture: ReturnType<typeof createTestDatabase>;
+let owner: string;
+let other: string;
+
+beforeEach(() => {
+  fixture = createTestDatabase();
+  owner = createUser({username:'daily-owner', password:'test-password'}).id;
+  other = createUser({username:'daily-other', password:'test-password', role:'admin'}).id;
+});
+afterEach(async () => {
+  await stopSessionStatistics();
+  fixture.cleanup();
+});
+
+function tab(id: string, native: string, user: string, agent = 'codex', project = 'one') {
+  const db = getDb();
+  db.prepare('INSERT OR IGNORE INTO projects(id,name,path,owner_id) VALUES(?,?,?,?)')
+    .run(project, project, join(fixture.dir, project), user);
+  db.prepare(`INSERT INTO sessions(id,task,project_id,created_by_user_id,cli_type,native_session_id,status,mode)
+    VALUES(?,?,?,?,?,?,'completed','session')`).run(id, id, project, user, agent, native);
+  return getSession(id)!;
+}
+
+function source(agent: string, native: string) {
+  const key = factId(agent, 'native', native);
+  getDb().prepare("INSERT INTO session_statistics_sources VALUES(?,?,?,'native',100,'file',0,0,'','','',0,1,1,'null','{}','{}')")
+    .run(key, agent, native);
+  return key;
+}
+
+function receipt(key: string, at: string, id: string, options: {inherited?:boolean; cost?:object; amount?:number} = {}) {
+  const tokens = options.amount ?? 50;
+  const fact = {id,at,inherited:options.inherited,tokens:{
+    input_tokens:tokens,cached_input_tokens:tokens / 2,output_tokens:10,reasoning_output_tokens:2,total_tokens:tokens + 10,
+  },cost:options.cost ?? {unit:'USD',basis:'public_usd_reference',amount:1,complete:true,
+    breakdown:{input:0.4,cache:0.3,output:0.3,reasoning:0.05}}};
+  getDb().prepare("INSERT INTO session_statistics_requests VALUES(?,?,'generation',0,NULL,2,?)").run(key, id, JSON.stringify(fact));
+}
+
+it('uses the browser day, deduplicates bindings and combines only the user’s own original receipts', () => {
+  const bound = tab('first', 'codex', owner);
+  recordSessionBinding(bound, 'codex', null);
+  tab('duplicate', 'codex', owner, 'codex', 'two');
+  tab('claude', 'claude', owner, 'claude', 'two');
+  tab('other', 'other', other, 'codex', 'other');
+  tab('ambiguous-a', 'ambiguous', owner);
+  tab('ambiguous-b', 'ambiguous', other, 'codex', 'other');
+  const codex = source('codex', 'codex'), claude = source('claude', 'claude');
+  const at = '2026-11-01T07:00:00.000Z'; // Midnight in Los Angeles; this local day lasts 25 hours.
+  receipt(codex, '2026-11-01T06:59:59.999Z', 'previous');
+  receipt(codex, at, 'first');
+  receipt(codex, '2026-11-02T07:59:59.999Z', 'last');
+  receipt(codex, '2026-11-02T08:00:00.000Z', 'next');
+  receipt(codex, at, 'copied', {inherited:true,amount:400});
+  receipt(claude, at, 'api', {cost:{unit:'CNY',basis:'api',amount:4,complete:true}});
+  receipt(source('codex', 'other'), at, 'foreign', {amount:500});
+  receipt(source('codex', 'native-only'), at, 'unattributed');
+  receipt(source('codex', 'ambiguous'), at, 'shared-identity');
+  getDb().prepare("DELETE FROM sessions WHERE id IN ('first','duplicate')").run();
+  const now = Date.parse('2026-11-01T18:00:00Z');
+  expect(readDailyUserUsage(owner, 'America/Los_Angeles', now)).toMatchObject({
+    start_at:at, end_at:'2026-11-02T08:00:00.000Z',
+    estimated_credits:50, estimated_credits_complete:true,
+    usage:{tokens:{total_tokens:180,cached_input_tokens:75},requests:3,tool_calls:6,costs:[
+      {unit:'CNY',amount:4},{unit:'USD',amount:2},
+    ]},
+  });
+  expect(readDailyUserUsage(other, 'America/Los_Angeles', now).usage.tokens?.total_tokens).toBe(510);
+  expect(readDailyUserUsage(owner, 'America/Los_Angeles', Date.parse('2026-11-02T08:00:00Z')).usage.requests).toBe(1);
+  receipt(codex, at, 'unknown-rate', {cost:{unit:'USD',basis:'public_usd_reference',amount:null,complete:false}});
+  expect(readDailyUserUsage(owner, 'America/Los_Angeles', now)).toMatchObject({
+    estimated_credits:50, estimated_credits_complete:false,
+  });
+});
+
+it.each(['codex','claude'])('publishes committed %s usage once to the signed-in owner and serves their summary', async agent => {
+  const app = Fastify();
+  const sockets: WebSocket[] = [];
+  try {
+    await app.register(websocket);
+    app.addHook('onRequest', authHook);
+    await app.register(authRoutes, {prefix:'/api'});
+    await app.register(streamRoutes, {prefix:'/api'});
+    await app.ready();
+    const headers = (user: string) => ({cookie:`agentmanager_session=${createSession(user)}`});
+    async function connect(user: string) {
+      const types: string[] = [];
+      const socket = await app.injectWS('/api/stream', {headers:headers(user)}, {onInit:ws => {
+        ws.on('message', bytes => types.push(JSON.parse(bytes.toString()).type));
+      }});
+      sockets.push(socket);
+      return types;
+    }
+    const ownerEvents = await connect(owner), otherEvents = await connect(other);
+    const current = tab('tab', 'native', owner, agent);
+    const now = new Date().toISOString();
+    const path = join(fixture.dir, 'native.jsonl');
+    const records = agent === 'codex' ? [
+      {timestamp:now,type:'session_meta',payload:{id:'native',timestamp:now}},
+      {timestamp:now,type:'event_msg',payload:{type:'task_started',turn_id:'turn'}},
+      {timestamp:now,type:'token_usage_record',payload:{response_id:'response',turn_id:'turn',model:'gpt-6.2-sol',
+        usage:{input_tokens:100_000,cached_input_tokens:20_000,output_tokens:10_000,total_tokens:110_000}}},
+    ] : [
+      {timestamp:now,type:'user',uuid:'input',message:{role:'user',content:'Run a check'}},
+      {timestamp:now,type:'assistant',uuid:'answer',message:{id:'response',role:'assistant',model:'claude-sonnet-4-6',
+        stop_reason:'end_turn',content:[{type:'text',text:'Checked'}],usage:{input_tokens:80_000,cache_read_input_tokens:20_000,output_tokens:10_000}}},
+    ];
+    await writeFile(path, records.map(record => JSON.stringify(record)).join('\n')+'\n');
+    const context = sessionAgentContext(current);
+    await updateSessionFacts(context, path);
+    await updateSessionFacts(context, path);
+    broadcastEphemeral({type:'test.barrier'});
+    await expect.poll(() => otherEvents.includes('test.barrier') && ownerEvents.includes('test.barrier')).toBe(true);
+    expect(ownerEvents.filter(type => type === 'user.daily-usage')).toHaveLength(1);
+    expect(otherEvents).not.toContain('user.daily-usage');
+
+    const endpoint = '/api/auth/me/daily-usage?timezone=UTC';
+    const own = await app.inject({url:endpoint,headers:headers(owner)});
+    expect(own.statusCode).toBe(200);
+    expect(own.headers['cache-control']).toBe('private, no-store');
+    expect(own.json()).toMatchObject({usage:{requests:1,tokens:{total_tokens:110_000}}});
+    if (agent === 'codex') expect(own.json().estimated_credits).toBeGreaterThan(0);
+    else expect(own.json().estimated_credits).toBeNull();
+    expect((await app.inject({url:endpoint+'&user_id='+owner,headers:headers(other)})).json().usage.requests).toBe(0);
+    expect((await app.inject({url:endpoint})).statusCode).toBe(401);
+    expect((await app.inject({url:endpoint,headers:{authorization:'Bearer auth-key'}})).statusCode).toBe(403);
+    expect((await app.inject({url:'/api/auth/me/daily-usage?timezone=invalid',headers:headers(owner)})).statusCode).toBe(400);
+  } finally {
+    await Promise.all(sockets.map(async socket => {const closed = once(socket, 'close'); socket.terminate(); await closed;}));
+    await app.close();
+  }
+});

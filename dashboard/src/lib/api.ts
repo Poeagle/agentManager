@@ -386,6 +386,8 @@ export const api = {
       const timeout = AbortSignal.timeout(10_000);
       return fetchJSON<AuthStatus>('/auth/status', { signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
     },
+    dailyUsage: (timezone: string, signal?: AbortSignal) => fetchJSON<DailyUserUsage>(
+      '/auth/me/daily-usage?' + new URLSearchParams({timezone}), {signal}),
     setup: (data: AuthCredentials) => fetchJSON<{ user: AuthUser }>('/auth/setup', { method: 'POST', body: JSON.stringify(data) }),
     login: (data: AuthCredentials) => fetchJSON<{ user: AuthUser }>('/auth/login', { method: 'POST', body: JSON.stringify(data) }),
     logout: () => fetchJSON<{ ok: boolean }>('/auth/logout', { method: 'POST', body: JSON.stringify({}) }),
@@ -1430,6 +1432,13 @@ export interface SessionOutput {
 
 export interface ConversationCostEstimate {amount:number|null;unit:string;complete:boolean;rate_date?:string;basis?:string;breakdown?:{input:number;cache:number;output:number;reasoning:number|null}}
 export interface ConversationInterval {coverage?:StatisticsCoverage;reasons?:StatisticsReason[];cost?:ConversationCostEstimate|null;tokens:Record<string,number|null>|null;requests:number;tool_calls:number;tool_rounds:number;complete:boolean;shared_messages:number;shared_reference?:boolean;unassigned?:ConversationInterval}
+export interface DailyUserUsage {
+  start_at: string;
+  end_at: string;
+  usage: ConversationInterval & { costs?: ConversationCostEstimate[] };
+  estimated_credits: number | null;
+  estimated_credits_complete: boolean;
+}
 export interface ConversationConclusion extends ConversationInterval {start_at:string|null;end_at:string|null;elapsed_ms:number|null}
 export interface ConversationMessage {channel_record?:{status?:string; error?:string|null; report?:{status:string; error:string|null; content:string|null; delivered_content?: string | null}; images?:Array<{id:string;status:string;mime:string;bytes:number;error:string|null}>}; usage?:Record<string,number|null>;batch?:Array<{text:string;attachments:ConversationAttachment[]}>;statistics?:ConversationStatistics;id:string;role:'user'|'assistant';text:string;timestamp:string|null;turn_id?:string;streaming?:boolean;queued?:boolean;phase?:'commentary'|'final'|'error';content_blocks?:Array<{type:'text';index:number;text:string}|{type:'thinking';index:number;text:string}|{type:'tool_use';index:number;id:string;name:string;input:unknown;status:'running'|'completed'|'failed';result?:string;is_error?:boolean}>;presentation?:'compaction_summary';compaction?:{before_tokens:number|null;after_tokens:number|null;duration_ms:number|null;replaces_message_id?:string};error?:{code?:string;will_retry:boolean};client_id?:string;input_source?:{kind:string;label:string};native_client_id?:string;sequence?:number;attachments?:ConversationAttachment[];generated_image?:{path:string;name:string;source_path?:string};async_questions?:Array<{id?:string;title:string;options:string[]|null}>;question_replies?:Array<{question_id:string;question:string;answer:string}>}
 export interface ConversationProgressSegment {last_request_at?:string;coverage?:StatisticsCoverage;reasons?:StatisticsReason[];cost?:ConversationCostEstimate|null;id:string;start_at:string|null;end_at:string|null;elapsed_ms:number|null;end_reason:'input'|'compact'|'completed'|'interrupted'|'unknown'|null;tokens:Record<string,number|null>|null;requests:number;tool_calls:number;tool_rounds:number;complete:boolean;unassigned?:ConversationInterval}

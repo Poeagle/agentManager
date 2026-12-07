@@ -4,11 +4,12 @@ import {nativeConversationId} from '../services/session-identity.js';
 import type {AgentSession} from '../services/agents/types.js';
 import {FastifyPluginAsync} from 'fastify';
 import {subscribe} from '../services/event-store.js';
-import {isAdmin,userOwnsProject,userOwnsSession,userCanUseSessionTool} from '../auth.js';
+import {readSessionCookie,isAdmin,userOwnsProject,userOwnsSession,userCanUseSessionTool} from '../auth.js';
 import {getDb} from '../db/index.js';
 import {personalQuestionRuntime} from '../services/question-attention.js';
 import {registerRequestConnection} from '../services/user-connections.js';
 import {userHasPermission} from '../services/rbac.js';
+import {dailyUsageEvent} from '../services/user-daily-usage.js';
 import {quotaHandoffEvent} from '../services/conversation-quota-handoff.js';
 
 /**
@@ -19,10 +20,15 @@ export const streamRoutes: FastifyPluginAsync = async (app) => {
   app.get('/stream', { websocket: true }, (socket, req) => {
     const userId = req.user?.id;
     if (!userId || !registerRequestConnection(req, socket, true)) return;
+    const browser = !!readSessionCookie(req) && !req.headers.authorization;
     // Subscribe to events
     const unsubscribe = subscribe((event: any) => {
       // Internal recovery observation; personalized notifications carry the UI update.
       if(event.type==='session.retry'||event.type===quotaHandoffEvent)return;
+      if (event.type === dailyUsageEvent) {
+        if (browser && JSON.parse(event.data || '{}').user_id === userId) socket.send(JSON.stringify(event));
+        return;
+      }
       if (event.type === 'session.record-deletion') {
         try { if (JSON.parse(event.data || '{}').user_id === userId) socket.send(JSON.stringify(event)); } catch { /* Closed socket or malformed event. */ }
         return;

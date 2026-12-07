@@ -86,6 +86,7 @@ import {useConversationAttachments} from '../lib/use-conversation-attachments';
 import type {DraftAttachment} from '../lib/conversation-attachments';
 import {ConversationBatchResizeHandle} from "./ConversationBatchResizeHandle";
 import { MarkdownImage } from "./ConversationMarkdown";
+import { DailyUserUsageLabel } from './DailyUserUsageLabel';
 import { ConversationReadingWorkspace } from "./ConversationReadingTools";
 import { hasPermission, usePermissions } from "../lib/permissions";
 import {
@@ -2268,6 +2269,7 @@ export function SessionConversation({
             onNavigate={navigate}
             width={notificationView ? undefined : { root: readingRoot, storageKey: `agentmanager-chat-width:${userId}` }}
             toolbarHost={readingToolbarHost}
+            usage={active && canRead && !notificationView && userId !== "local" && <DailyUserUsageLabel key={userId} userId={userId}/>}
             actions={active && canRead && !notificationView ? <>
               {readingActions}
               <SessionScheduledTasks session={session} projectPath={projectPath}

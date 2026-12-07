@@ -10,6 +10,8 @@ import {userHasPermission,validateGrants,type PermissionKey,type PermissionLevel
 import { config } from '../config.js';
 import { revokeTokenConnections } from '../services/user-connections.js';
 import {requestLoginMetadata} from '../services/login-metadata.js';
+import {readDailyUserUsage} from '../services/user-daily-usage.js';
+import {usageReportTimezone} from '../services/session-usage-report.js';
 import {startAuthSessionCleanup} from '../services/auth-session-cleanup.js';
 
 interface LoginAttemptBucket {
@@ -175,6 +177,14 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
 
   // Authenticated: who am I.
   app.get('/auth/me', async (req) => ({ user: req.user ?? null }));
+
+  app.get<{Querystring:{timezone?:string}}>('/auth/me/daily-usage', async (req, reply) => {
+    if (!readSessionCookie(req) || req.headers.authorization) return reply.code(403).send({error:'请在网页登录后查看今日用量'});
+    const timezone = usageReportTimezone.safeParse(req.query.timezone);
+    if (!timezone.success) return reply.code(400).send({error:'无效的时区'});
+    reply.header('Cache-Control','private, no-store');
+    return readDailyUserUsage(req.user!.id, timezone.data);
+  });
 
   // Key management is available only to a browser session, never a key.
   app.get('/auth/api-keys', async (req,reply) => {

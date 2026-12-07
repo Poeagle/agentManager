@@ -18,6 +18,8 @@ const entries = [
   ...operations('身份与凭据', [
     ['GET /api/auth/status', '查看平台初始化和登录状态'],
     ['GET /api/auth/me', '确认当前平台用户身份'],
+    ['GET /api/auth/me/daily-usage', '查看我的今日用量、Token、轮次、工具调用和预计消耗额度',
+      'Browser session required. Query: timezone (IANA). Returns start_at, end_at, recorded usage with monetary estimates by currency, estimated_credits and estimated_credits_complete. Scope is the signed-in account.', 'user'],
     ['POST /api/auth/setup', '首次初始化平台账号，请通过初始化页面完成', 'Body: username, password', 'user'],
     ['POST /api/auth/login', '登录平台并建立用户浏览器会话', 'Body: username, password', 'user'],
     ['POST /api/auth/logout', '退出当前浏览器会话，请在该浏览器执行', undefined, 'user'],
@@ -57,7 +59,7 @@ const entries = [
     ['PATCH /api/admin/monitor/users/:userId/projects/:projectId/tabs/:sessionId', '从监控页重命名 agent', 'Body: name'],
     ['DELETE /api/admin/monitor/users/:userId/projects/:projectId/tabs/:sessionId', '从监控页移除指定 agent'],
     ['GET /api/events', '查询项目或会话历史事件', 'Query: session_id?, project_id?, project_path?, limit?'],
-    ['WS /api/stream', '订阅平台会话和项目事件流。session.lifecycle 通知授权会话的生命周期已变化，按 session_id 重新读取会话取得最新状态。scheduled-task.changed 仅通知任务所有者重新读取定时任务和运行记录', undefined, 'socket'],
+    ['WS /api/stream', '订阅平台会话和项目事件流。session.lifecycle 通知授权会话的生命周期已变化，按 session_id 重新读取会话取得最新状态。scheduled-task.changed 仅通知任务所有者重新读取定时任务和运行记录。user.daily-usage 仅通知本人浏览器刷新今日用量', undefined, 'socket'],
     ['GET /api/hooks/events-status', '检查 Hook 事件配置状态', 'Query: path'],
     ['POST /api/hooks/events', '安装或调整项目 Hook 事件配置', 'Body: path, action=install|uninstall'],
     ['POST /api/events', 'Claude Hook 事件上报，由运行时发送', undefined, 'internal'],

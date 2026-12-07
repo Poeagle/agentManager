@@ -96,6 +96,16 @@ export function migrateSessionStatistics(db: Database.Database, backfillTabUsage
     CREATE INDEX IF NOT EXISTS session_tab_usage_by_parent ON session_tab_usage_sources(parent_tab_id, project_id, owner_id);
     CREATE INDEX IF NOT EXISTS session_tab_usage_by_source ON session_tab_usage_sources(source);
     CREATE INDEX IF NOT EXISTS session_usage_children ON sessions(parent_session_id, project_id, created_by_user_id);
+    CREATE INDEX IF NOT EXISTS session_statistics_receipts_by_time
+      ON session_statistics_requests(json_extract(fact,'$.at'), source)
+      WHERE json_extract(fact,'$.inherited') IS NOT 1;
+    CREATE INDEX IF NOT EXISTS session_statistics_owner_bindings
+      ON session_statistics_events(source, occurred_at, id)
+      WHERE evidence='platform' AND owner_id IS NOT NULL
+        AND json_extract(fact,'$.action') IN ('create','resume') AND json_extract(fact,'$.state')='accepted';
+    CREATE INDEX IF NOT EXISTS session_usage_native_owner
+      ON sessions(agent_id, COALESCE(agent_environment_id,'native'), native_session_id, created_by_user_id)
+      WHERE created_by_user_id IS NOT NULL;
     CREATE INDEX IF NOT EXISTS session_statistics_inherited_receipts ON session_statistics_requests(source)
       WHERE json_extract(fact, '$.inherited') = 1;
   `);

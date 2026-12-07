@@ -153,7 +153,13 @@ JSON
 {"endpoint_id":"POST /api/sessions/:id/reload","path_params":{"id":"agent ID"},"request_id":"重载操作的唯一 ID"}
 ```
 
-### Codex 消费 Credits 余额
+### 今日用量
+
+登录网页后，在对话阅读工具栏查看「今日用量」和「预计消耗额度」。汇总按浏览器时区计算，包含本人名下各原生会话已记录的模型请求和工具调用，继承的历史请求只计入原会话。预计消耗额度为已记录的 Codex Credits 估算，按已知费率覆盖的请求计算。
+
+在接口目录搜索「我的今日用量」。`GET /api/auth/me/daily-usage?timezone=Asia%2FTaipei` 使用浏览器会话，返回 UTC 日界 `start_at` 和 `end_at`、用量 `usage`、`estimated_credits` 和 `estimated_credits_complete`。本人浏览器收到 `user.daily-usage` 时重新读取摘要。目录将这项操作登记为 `transport: user`，由登录用户在网页查看。
+
+## Codex 消费 Credits 余额
 
 从 `GET /api/codex/environments` 取得账号环境 ID。管理员使用以下请求对象调用 `platform_api.call`，或将它传给 `python3 scripts/platform_api.py call-api`。接口读取五分钟后台缓存，`checked_at` 和 `stale` 表示采集时间和新鲜度。
 
