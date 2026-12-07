@@ -101,6 +101,8 @@ QQ WebSocket 和签名 Webhook 都支持单聊及已有群 @ 消息的语音附�
 
 双击机器人名或会话名可改显示名。「会话设置」管理当前用户映射和项目订阅。网页使用 `POST /api/platform-ai/channel-tabs` 或 `PUT /api/platform-ai/channel-tabs/:id` 保存 `{channel_id, name, prompt, conversation?: {id, title}, projects: {recipient_id, project_ids}}`，编辑仅提交改动字段。可选的 `conversation` 只修改已授权会话的显示名称。平台网页会话使用 `channel_id: null` 并省略 `recipient_id`。查询当前用户拥有的项目和接收目标使用 `GET /api/platform-ai/project-notifications`，传 `query: {"scope":"owned"}`。网页通过 `POST /api/platform-ai/channel-tabs/conversations/:id/session` 连接原生会话，传 `activate:false` 仅准备只读记录。访问按 `agent_api` 权限、聊天归属和当前绑定校验。
 
+QQ、企微等普通渠道消息和后台项目汇报命中发送提醒时，平台自动简要压缩，然后以原消息 ID 继续投递。等待空闲或暂时无法读取历史时保留在队列。调用 `GET /api/platform-ai/conversations/:id` 核对拥有且仍有权访问的渠道会话。普通消息看 `messages[].status` 和 `error`，项目汇报看 `messages[].report`。待投递或结果待确认时沿用原回执。
+
 企微原文随普通会话输入提交。用户可能在追问已送达的通知时，用 `agents.channel_notices`，或运行 `platform_api.py channel-notices`。确认目标后，用返回的 `message_id` 和 `route_id` 调 `continue_channel_notice`，备用命令为 `platform_api.py continue-channel-notice --message-id "$message_id" --route-id "$route_id"`。平台复核聊天、轮次、账号与项目权限，再转发用户原话。候选不唯一时按项目和 agent 澄清。
 
 superAgent 缺少领域数据时直接委派给目标项目。用 `agents.send` 发送 `intent:task` 给可复用 agent，或用 `agents.create` 传 `project_id` 和 `initial_message` 启动独立工作 agent。项目 Agent 用 `agents.reply` 回传 `intent:result`，superAgent 核对并发出结论。常规进展保留在平台。需要后续交互的 agent 保持打开。已验收的空闲临时 agent 可用 `agents.close` 回收，传 `tab_id`、该 agent 的 `cleanup_review.result_message_id` 和独立 `request_id`。平台只允许回收该渠道创建且没有未完成任务的 agent，保留其历史。

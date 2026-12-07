@@ -49,6 +49,7 @@ it('classifies every registered API route and rejects obsolete dashboard operati
       ['查看 Codex 周额度', 'GET /api/agent-quota/:agent'],
       ['查询定时任务 Codex 额度', 'GET /api/scheduled-tasks/agent-quota'],
       ['查看已投递正文', 'GET /api/platform-ai/conversations/:id'],
+      ['渠道消息投递状态', 'GET /api/platform-ai/conversations/:id'],
     ]) {
       expect(catalog.search(query, { agent_api: 'read' }, 1, 'GET')).toMatchObject([{ endpoint_id, invoke: true }]);
     }

@@ -14,7 +14,7 @@ import { preferredChannelCodexAccount } from '../agents/codex/account-status.js'
 import { saveModelPreference } from '../agents/model-preferences.js';
 import { createSession, getSession, newSessionConversation, resumeSessionById, spawnSession } from '../session-manager.js';
 import { nativeConversationId } from '../session-identity.js';
-import { sessionWorkspacePath } from '../agents/session.js';
+import { canReplaceAgentConversation, readAgentRuntime, sessionWorkspacePath } from '../agents/session.js';
 import { readConversation, type ConversationMessage } from '../conversation-reader.js';
 import { withConversationInput } from '../conversation-input-queue.js';
 import { inspectSendGuard, sendGuardPolicy } from '../conversation-send-guard.js';
@@ -126,7 +126,7 @@ export function recordChannelSubmission(session: Session, clientId: string, text
   if (current?.conversation_id === conversation.id) {
     db.transaction(() => {
       const claimed = db.prepare(`UPDATE platform_ai_messages SET status='native_pending',progress='',lease_until=0,available_at=?,
-        reply_context=json_set(reply_context,'$.native_submission',json(?)) WHERE id=? AND status='processing' AND attempts=?`)
+        reply_context=json_set(json_remove(reply_context,'$.send_reminder_native_id'),'$.native_submission',json(?)) WHERE id=? AND status='processing' AND attempts=?`)
         .run(now, binding, id, current.attempts);
       if (!claimed.changes) throw new AgentSubmissionError('渠道消息已由其他尝试接管', 'rejected');
       if (report) rememberInputSource(session.id, clientId, {kind:'channel_report',label:'项目汇报'});
@@ -157,7 +157,7 @@ function channelSendGuard(error: unknown, nativeId: string) {
 }
 
 async function prepareChannelInputReplacement(app: FastifyInstance, conversation: Conversation, message: InboxMessage,
-  session: Session, nativeId: string, payload: BriefPayload, signal: AbortSignal, assertSource: () => void, isReport: boolean) {
+  session: Session, nativeId: string, payload: BriefPayload, signal: AbortSignal, assertSource: () => void, isReport: boolean, reminder: boolean) {
   const { user_id: userId } = conversation;
   const environment = session.agent_environment_id || 'native';
   const adapter = agentForSession(session);
@@ -170,22 +170,26 @@ async function prepareChannelInputReplacement(app: FastifyInstance, conversation
     if (!target || (target.agent_environment_id || 'native') !== environment ||
         agentForSession(target) !== adapter || (expectedNative && nativeConversationId(target) !== expectedNative))
       throw new ChannelInputRetry('渠道会话已变化，等待重新核对');
-    if (target.created_by_user_id !== userId || !isAdmin(userId) ||
+    // A bound channel owner can continue their own standalone conversation
+    // with history preserved. The browser and project agents keep their own permission checks.
+    const ownsChannel = reminder && !!conversation.channel_id && !target.project_id && !target.parent_session_id;
+    if (target.created_by_user_id !== userId || (!isAdmin(userId) && !ownsChannel) ||
         !userCanUseSessionTool(userId, target.id, adapter.descriptor.id, 'session', 'write') ||
         !adapter.descriptor.capabilities.newConversation)
-      throw new ChannelError('当前账号或渠道会话无法自动新开，请在网页处理。消息尚未投递。', 409, true);
+      throw new ChannelError('当前账号没有在此渠道会话自动接续的权限。消息尚未投递。', 403, true);
     return target;
   };
   return withConversationInput(session.id, async () => {
     const policy = sendGuardPolicy();
     const target = assertBinding(nativeId);
     const guard = await inspectSendGuard(target, userId, {...payload, attachments:payload.attachments ?? [], batch:null}, policy);
-    if (!guard.required_action) return {payload, nativeId};
-    // Background evaluations always carry their brief context to the next conversation.
-    const action = isReport ? 'brief' : guard.required_action;
+    if (!guard.required_action && !reminder) return {payload, nativeId};
+    // Both ordinary reminders and background reports carry history forward.
+    const action = isReport || reminder ? 'brief' : guard.required_action;
     if (action === 'compact')
       throw new ChannelError('当前规则要求在原会话执行原生压缩，请在网页处理。消息尚未投递。', 409, true);
-    if (!guard.can_new) throw new ChannelInputRetry('等待渠道会话空闲后自动处理发送保护');
+    const canNew = isAdmin(userId) ? guard.can_new : canReplaceAgentConversation(await readAgentRuntime(target).catch(() => null));
+    if (!canNew) throw new ChannelInputRetry('等待渠道会话空闲后自动处理发送保护');
     const verifySource = async () => {
       assertBinding(nativeId);
       assertSource();
@@ -225,7 +229,10 @@ async function prepareChannelInputReplacement(app: FastifyInstance, conversation
 export async function submitChannelIngress(app: FastifyInstance, conversation: Conversation, message: InboxMessage,
   signal: AbortSignal, verifyReport: (reportId: string) => void) {
   try {
-    const {report_id:reportId} = JSON.parse(message.reply_context) as {report_id?:string};
+    const {report_id:reportId, send_reminder_native_id:reminderNativeId} = JSON.parse(message.reply_context) as {
+      report_id?: string;
+      send_reminder_native_id?: string;
+    };
     const assertReportSource = () => { if (reportId) verifyReport(reportId); };
     assertChannelWrite(conversation, conversation.user_id);
     assertReportSource();
@@ -272,21 +279,30 @@ export async function submitChannelIngress(app: FastifyInstance, conversation: C
       }
     };
     await ingress.run(message, async () => {
-      try {
-        await submitInput(payload, nativeId, !!reportId);
-      } catch (error) {
-        const guard = channelSendGuard(error, nativeId);
-        if (!guard) throw error;
-        if (!guard.required_action)
-          throw new ChannelError('当前会话需要确认发送提醒，请在网页处理。消息尚未投递。', 409, true);
-        const prepared = await prepareChannelInputReplacement(app, conversation, message, session, nativeId, payload, signal, assertReportSource, !!reportId);
+      let reminder = reminderNativeId === nativeId;
+      if (!reminder) {
         try {
-          await submitInput(prepared.payload, prepared.nativeId, !!reportId || prepared.nativeId !== nativeId);
+          await submitInput(payload, nativeId, false);
+          return;
         } catch (error) {
-          if (channelSendGuard(error, prepared.nativeId))
-            throw new ChannelError('会话仍命中发送保护，请在网页处理。消息尚未投递。', 409, true);
-          throw error;
+          const guard = channelSendGuard(error, nativeId);
+          if (!guard) throw error;
+          reminder = !guard.required_action;
+          if (reminder) {
+            const saved = getDb().prepare(`UPDATE platform_ai_messages SET reply_context=json_set(reply_context,'$.send_reminder_native_id',?)
+              WHERE id=? AND status='processing' AND attempts=?`).run(nativeId, message.id, message.attempts);
+            if (!saved.changes) throw new ChannelInputRetry('等待重新认领渠道消息');
+          }
         }
+      }
+      const prepared = await prepareChannelInputReplacement(app, conversation, message, session, nativeId, payload, signal, assertReportSource, !!reportId, reminder);
+      try {
+        await submitInput(prepared.payload, prepared.nativeId, prepared.nativeId !== nativeId);
+      } catch (error) {
+        const guard = channelSendGuard(error, prepared.nativeId);
+        if (guard && !guard.required_action) throw new ChannelInputRetry('等待重新核对渠道会话的发送提醒');
+        if (guard) throw new ChannelError('会话仍命中发送保护，请在网页处理。消息尚未投递。', 409, true);
+        throw error;
       }
     });
   } catch (error) {

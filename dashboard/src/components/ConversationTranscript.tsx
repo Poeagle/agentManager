@@ -97,8 +97,14 @@ function ProgressSummary({agent,agentName,count,active,timestamp,progress,progre
 }
 
 function InputDeliveryStatus({message}:{message:TimelineMessage}) {
+  const channel=message.channel_record;
+  if (channel?.status==='failed'||channel?.error) return <span className="session-chat-input-delivery failed" role="status" aria-label="未投递" title="未投递"><AlertTriangle size={13} aria-hidden="true"/>未投递</span>;
   const pending=message.optimistic;
-  const label=message.queued?'排队中':pending?.uncertain?'发送结果待确认':pending?.accepted?'等待 Agent 接收':pending?'提交中':'已发送';
+  let label='已发送';
+  if (message.queued||channel?.status==='queued') label='排队中';
+  else if (pending?.uncertain||channel?.status==='native_pending') label='发送结果待确认';
+  else if (pending?.accepted) label='等待 Agent 接收';
+  else if (pending||channel?.status==='processing') label='提交中';
   const delivered=label==='已发送';
   return <span className={`session-chat-input-delivery${delivered?' delivered':''}`} role="status" aria-label={label}
     title={delivered?'Agent 已接收':label}>

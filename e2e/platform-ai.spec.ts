@@ -14,7 +14,7 @@ async function fixtureNativeChannelEngine() {
   const {WebSocketServer} = createRequire(import.meta.url)('../server/node_modules/ws') as typeof import('../server/node_modules/ws');
   const sockets = new WebSocketServer({server:engine});
   const directories = new Map<string,string>();
-  const turns: Array<{threadId:string;input:Array<{type:string;text?:string}>}> = [];
+  const turns: Array<{threadId:string;clientUserMessageId:string;input:Array<{type:string;text?:string}>}> = [];
   const queued = new Map<string, any[]>();
   const record = (id: string, type: string, payload: unknown) => appendFileSync(join(history, 'rollout-'+id+'.jsonl'),
     JSON.stringify({type, timestamp:new Date().toISOString(), payload})+'\n');
@@ -40,7 +40,7 @@ async function fixtureNativeChannelEngine() {
       record(threadId,'session_meta',{id:threadId,cwd:params.cwd,model_provider:'openai'});
     }
     if (['thread/start','thread/resume','thread/read'].includes(method)) {
-      result = {thread:{id:threadId,cwd:directories.get(threadId),modelProvider:'openai',status:{type:'idle'}},sandbox:{type:'dangerFullAccess'},approvalPolicy:'never'};
+      result = {thread:{id:threadId,cwd:directories.get(threadId),model:'model-a',modelProvider:'openai',status:{type:'idle'}},sandbox:{type:'dangerFullAccess'},approvalPolicy:'never'};
     }
     if (method==='initialize') result={userAgent:'codex/0.166.0'};
     if (method==='config/read') result={config:{model:'model-a',model_provider:'openai'}};
@@ -57,7 +57,7 @@ async function fixtureNativeChannelEngine() {
     socket.send(JSON.stringify({id,result}));
   }));
   await new Promise<void>(resolveListen => engine.listen(join(root,'codex.sock'),resolveListen));
-  return {turns, close:async () => {
+  return {turns, record, close:async () => {
     for (const socket of sockets.clients) socket.terminate();
     await new Promise<void>(resolveClose => sockets.close(() => resolveClose()));
     await new Promise<void>(resolveClose => engine.close(() => resolveClose()));
@@ -210,12 +210,17 @@ test('Platform AI chats through real platform tools and a signed external gatewa
     await binding.getByRole('button',{name:'保存用户绑定',exact:true}).click();
     await expect(binding).toHaveCount(0);
     await expect(page.getByRole('group',{name:'E2E 外部网关的会话'}).getByRole('button',{name:'私聊',exact:true})).toHaveAttribute('aria-current','page');
-    const raw=JSON.stringify({message_id:'external-message-1',user_id:'external-admin',chat_id:'external-chat',content:'外部渠道：列出我的项目'});
-    const timestamp=String(Math.floor(Date.now()/1000));
-    const signature=createHmac('sha256',secret).update(timestamp+'.'+raw).digest('hex');
-    const callback={data:raw,headers:{'Content-Type':'application/json','X-Platform-Timestamp':timestamp,'X-Platform-Signature':signature}};
-    expect((await page.request.post(channel.callback_path,callback)).ok()).toBeTruthy();
-    expect((await page.request.post(channel.callback_path,callback)).ok()).toBeTruthy();
+    const sendChannelMessage = async (message_id: string, content: string) => {
+      const raw = JSON.stringify({message_id,user_id:'external-admin',chat_id:'external-chat',content});
+      const timestamp = String(Math.floor(Date.now()/1000));
+      const signature = createHmac('sha256',secret).update(timestamp+'.'+raw).digest('hex');
+      const response = await page.request.post(channel.callback_path,{data:raw,
+        headers:{'Content-Type':'application/json','X-Platform-Timestamp':timestamp,'X-Platform-Signature':signature}});
+      expect(response.ok()).toBe(true);
+      expect(await response.json()).toMatchObject({accepted:true});
+    };
+    await sendChannelMessage('external-message-1','外部渠道：列出我的项目');
+    await sendChannelMessage('external-message-1','外部渠道：列出我的项目');
     await expect.poll(() => deliveries.length, {timeout:15000}).toBe(1);
     const delivered=deliveries[0];
     const sentTimestamp = String(delivered.headers['x-platform-timestamp']);
@@ -223,6 +228,33 @@ test('Platform AI chats through real platform tools and a signed external gatewa
     expect(delivered.headers['idempotency-key']).toBe(JSON.parse(delivered.body).delivery_id);
     expect(JSON.parse(delivered.body)).toMatchObject({user_id:'external-admin',chat_id:'external-chat',content:'原生会话已接收'});
     expect(engine.turns).toHaveLength(1);
+    const originalThread = engine.turns[0].threadId;
+    const usage = {input_tokens:850,output_tokens:50,total_tokens:900};
+    engine.record(originalThread,'event_msg',{type:'token_count',info:{
+      total_token_usage:usage,last_token_usage:usage,model_context_window:1000,
+    }});
+    const followup = '外部渠道：继续上一条';
+    await sendChannelMessage('external-message-2',followup);
+    await sendChannelMessage('external-message-2',followup);
+    const {tabs} = await (await page.request.get('/api/platform-ai/channel-tabs')).json();
+    const gateway = tabs.find((item: {channel_id:string}) => item.channel_id === channel.id);
+    const chat = gateway.conversations.find((item: {address:string}) => item.address === 'external-chat');
+    expect(chat?.id).toBeTruthy();
+    const readFollowup = async () => {
+      const archive = await (await page.request.get('/api/platform-ai/conversations/'+chat.id)).json();
+      return archive.messages.filter((message: {content:string}) => message.content === followup);
+    };
+    await expect.poll(readFollowup).toEqual([expect.objectContaining({status:'done',error:null,native_client_id:expect.any(String)})]);
+    await expect.poll(() => deliveries.length).toBe(2);
+    expect(engine.turns).toHaveLength(2);
+    const next = engine.turns[1];
+    expect(next.threadId).not.toBe(originalThread);
+    const content = next.input[0].text;
+    expect(content).toContain('<agentmanager_brief_context>');
+    expect(content).toContain('外部渠道：列出我的项目');
+    expect(content).toContain(followup);
+    expect(await readFollowup()).toEqual([expect.objectContaining({id:next.clientUserMessageId,native_client_id:next.clientUserMessageId})]);
+    await expect(page.getByRole('dialog',{name:'发送前检查'})).toHaveCount(0);
 
   } finally {
     releaseFirstReply?.();
@@ -291,6 +323,8 @@ test('Native Channels displays persisted channel images through the authenticate
     db.prepare("INSERT INTO platform_ai_bindings(id,channel_id,external_user_id,user_id) VALUES('image-binding','image-channel','image-sender',?)").run(user.id);
     db.prepare("INSERT INTO platform_ai_conversations (id,user_id,channel_id,external_chat_id,external_user_id,title) VALUES ('image-conversation',?,'image-channel','image-chat','image-sender','机器人截图需求')").run(user.id);
     db.prepare("INSERT INTO platform_ai_messages (id,conversation_id,external_id,role,content,status) VALUES ('image-message','image-conversation','image-source','user','请按截图修复这个问题','done')").run();
+    db.prepare("INSERT INTO platform_ai_messages (id,conversation_id,external_id,role,content,status,error) VALUES ('old-protected-input','image-conversation','protected-source','user',?,'failed',?)")
+      .run('还有一个问题', '当前会话需要确认发送提醒，请在网页处理。消息尚未投递。');
     db.prepare("INSERT INTO platform_ai_attachments (id,message_id,status,mime,bytes,data) VALUES ('image-fixture','image-message','ready','image/png',?,?)").run(png.length, png);
   } finally {db.close();}
   await page.goto('/');
@@ -352,6 +386,9 @@ test('Native Channels displays persisted channel images through the authenticate
   const image = dialog.getByRole('img', {name: '用户发送的图片 1'});
   await expect(image).toBeVisible();
   await expect.poll(() => image.evaluate(element => (element as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+  const failed = dialog.locator('article').filter({hasText:'还有一个问题'});
+  await expect(failed.getByRole('status',{name:'未投递'})).toBeVisible();
+  await expect(failed.getByTitle('Agent 已接收')).toHaveCount(0);
   const original = await page.request.get('/api/platform-ai/attachments/image-fixture');
   expect(original.ok()).toBe(true); expect((await original.body()).equals(png)).toBe(true);
   await page.setViewportSize({width: 390, height: 844});

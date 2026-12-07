@@ -54,7 +54,7 @@ function ChannelSession({chat, userId, canWrite, controlsHost, readingToolbarHos
       ...(message.native_client_id ? {client_id:message.native_client_id} : {}),
       ...(message.role === 'assistant' ? {phase:'final'} : {}),
       ...(card ? {input_source:{kind:'project_result', label:card.label}} : {}),
-      channel_record:{images:message.attachments, error:message.error, report:message.report},
+      channel_record:{images:message.attachments, status:message.status, error:message.error, report:message.report},
     };
     const report = message.report;
     if (message.role !== 'notice' || report?.status !== 'sent') return [original];

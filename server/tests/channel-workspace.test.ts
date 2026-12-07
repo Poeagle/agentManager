@@ -255,7 +255,7 @@ describe('persistent channel workspace', () => {
     expect(old.statusCode).toBe(409);
   });
 
-  it('delivers a project result when the coordinator hits a send reminder without weakening web input protection', async () => {
+  it('briefly compacts a channel report after a reminder and keeps the normal web confirmation', async () => {
     const channel = boundChannel();
     const chat = incoming(channel,'delegate-chat','Jira 还有哪些待测试？');
     createProject();
@@ -281,9 +281,26 @@ describe('persistent channel workspace', () => {
     const resultId = result.json().result.results[0].message_id;
     const outbox = () => getDb().prepare('SELECT status,reply_context FROM platform_ai_outbox WHERE dedupe_key=?').get('channel-handoff:'+resultId) as {status:string;reply_context:string};
     expect(outbox().status).toBe('pending');
-    vi.spyOn(getAgent('codex').telemetry, 'read').mockResolvedValue({
-      usage:{total:{},last:{total_tokens:800},window:1000},observed_at:null,
-    });
+    const adapter = getAgent('codex');
+    vi.spyOn(adapter.telemetry, 'read').mockImplementation(async context => ({
+      usage:{total:{},last:{total_tokens:context.nativeId === 'native-super-agent' ? 800 : 0},window:1000},observed_at:null,
+    }));
+    vi.spyOn(adapter.runtime,'read').mockImplementation(async context => ({
+      source:'fixture',session_id:context.nativeId,state:'idle',observed_at:null,last_activity_at:null,reason:'',
+    }));
+    vi.spyOn(adapter.input,'hasQueuedFollowUp').mockResolvedValue(false);
+    vi.spyOn(adapter.lifecycle,'preflight').mockResolvedValue(null);
+    vi.spyOn(adapter.lifecycle,'bind').mockImplementation(() => {});
+    vi.spyOn(adapter.lifecycle,'release').mockResolvedValue(undefined);
+    vi.spyOn(adapter.lifecycle,'interrupt').mockResolvedValue(undefined);
+    vi.spyOn(adapter.launch,'prepare').mockResolvedValue({nativeId:'brief-super-agent',sessionHost:'managed'});
+    vi.spyOn(adapter.stream,'observe').mockReturnValue(Object.assign(() => {}, {respond:() => {}}));
+    vi.spyOn(adapter.history.file!,'locate').mockResolvedValue(null);
+    vi.spyOn(adapter.lifecycle,'prepareFresh').mockResolvedValue('brief-super-agent');
+    const read = vi.spyOn(reader,'readConversation').mockResolvedValue({messages:[
+      {id:'earlier-input',role:'user',text:'Jira 还有哪些待测试？',timestamp:null},
+      {id:'earlier-result',role:'assistant',phase:'final',text:'正在跟踪待测工单。',timestamp:null},
+    ],metadata:null,cache_drops:[],statistics:[],available:true,has_more:false,reset:false,generation:'test'});
     const webInput = await app.inject({method:'POST',url:`/api/sessions/${sessionId}/input`,headers:{cookie},
       payload:{input:'普通网页输入',source:'conversation',client_id:'user-input'}});
     expect(webInput.statusCode).toBe(409);
@@ -295,7 +312,9 @@ describe('persistent channel workspace', () => {
     const report = submit.mock.calls[1];
     expect(report[1]).toContain('待测试 2 项');
     expect(report[1]).not.toContain('已开始检查 Jira');
-    vi.spyOn(reader,'readConversation').mockResolvedValue({messages:[
+    expect(report[0].nativeId).toBe('brief-super-agent');
+    expect(parseBriefContext(report[1])?.context.turns).toMatchObject([{input:'Jira 还有哪些待测试？',conclusion:'正在跟踪待测工单。'}]);
+    read.mockResolvedValue({messages:[
       {id:'report-in',role:'user',client_id:report[2],turn_id:'report',text:report[1],timestamp:null},
       {id:'report-out',role:'assistant',phase:'final',turn_id:'report',text:'{"action":"send","content":"Jira 待测试 2 项。","close_tab":true}',timestamp:null},
     ],metadata:null,cache_drops:[],statistics:[],available:true,has_more:false,reset:false,generation:'test'});
@@ -443,10 +462,15 @@ describe('persistent channel workspace', () => {
     }
   });
 
-  it.each(['brief','busy','revoked','new','compact','expired claim'] as const)('handles a guarded QQ message with %s', async scenario => {
-    const channel = saveChannel({name:'QQ', kind:'qq', enabled:true, config:{app_id:'fixture-app'}, secrets:{app_secret:'fixture-secret'}});
-    getDb().prepare('INSERT INTO platform_ai_bindings(id,channel_id,external_user_id,user_id) VALUES(?,?,?,?)')
-      .run('qq-binding',channel.id,'external-owner',userId);
+  it.each(['remind QQ','remind WeCom','remind member','remind history retry','brief','busy','revoked','new','compact','expired claim'] as const)('handles guarded channel input with %s', async scenario => {
+    if (scenario === 'remind member') {
+      userId = createUser({username:'channel-member',password:'test-password',role:'member'}).id;
+      getDb().prepare("INSERT INTO rbac_roles(id,name) VALUES ('channel-member-writer','Channel writer')").run();
+      setRoleGrants('channel-member-writer',{agent_api:'write'});
+      setUserRoles(userId,['channel-member-writer']);
+      cookie = 'agentmanager_session=' + createSession(userId);
+    }
+    const channel = boundChannel(scenario === 'remind WeCom' || scenario === 'remind member' ? 'wecom_bot' : 'qq');
     const chat = incoming(channel,'qq-chat','Earlier request');
     vi.spyOn(manager,'spawnSession').mockImplementation(async id => {
       getDb().prepare("UPDATE sessions SET native_session_id='native-qq',status='running' WHERE id=?").run(id);
@@ -483,14 +507,15 @@ describe('persistent channel workspace', () => {
         {id:'old-result',role:'assistant',phase:'final',text:'Earlier answer',timestamp:null}],
       metadata:null,cache_drops:[],statistics:[],available:true,has_more:false,reset:false,generation:'test',
     });
+    if (scenario === 'remind history retry') read.mockRejectedValueOnce(new Error('暂时读不到历史'));
     getDb().prepare('INSERT INTO settings(key,value) VALUES(?,?)').run(SEND_GUARD_KEY,JSON.stringify({
-      enabled:true,rules:[{action:scenario === 'new' || scenario === 'compact' ? scenario : 'brief',conditions:{operator:'and',conditions:[
+      enabled:true,rules:[{action:scenario.startsWith('remind') ? 'remind' : scenario === 'new' || scenario === 'compact' ? scenario : 'brief',conditions:{operator:'and',conditions:[
         {type:'context_percent',value:50},...(scenario === 'busy' ? [] : [{type:'idle_minutes',value:20}]),
       ]}}],
     }));
     const batch = openAgentDocsBatch(sessionId,'native-qq','native',300)!;
     if (scenario === 'revoked') replace.mockImplementationOnce(async () => {
-      getDb().prepare("DELETE FROM platform_ai_bindings WHERE id='qq-binding'").run();
+      getDb().prepare("DELETE FROM platform_ai_bindings WHERE id='binding1'").run();
       return 'fresh-qq';
     });
     const event = {chatId:'qq-chat',externalUserId:'external-owner',messageId:'qq-guarded',content:'111'};
@@ -505,10 +530,17 @@ describe('persistent channel workspace', () => {
       expect(replace).toHaveBeenCalledTimes(scenario === 'compact' ? 0 : 1);
       return;
     }
-    if (scenario === 'busy') {
+    if (scenario === 'busy' || scenario === 'remind history retry') {
       expect(receipt()).toEqual({status:'queued',error:null,native:null});
       expect(replace).not.toHaveBeenCalled();
       expect(submit).not.toHaveBeenCalled();
+      if (scenario === 'remind history retry') {
+        running = true;
+        expect(wakeChannelSession(sessionId)).toBe(1);
+        worker.tick(); await worker.drain();
+        expect(receipt()).toEqual({status:'queued',error:null,native:null});
+        expect(submit).not.toHaveBeenCalled();
+      }
       running = false;
       expect(wakeChannelSession(sessionId)).toBe(1);
       worker.tick(); await worker.drain();
@@ -528,6 +560,8 @@ describe('persistent channel workspace', () => {
     else expect(parseBriefContext(input)).toMatchObject({input:'111',context:{turns:[{input:'Earlier request',conclusion:'Earlier answer'}]}});
     expect(getAgentDocsBatch(batch.batch_id,sessionId)?.native_id).toBe(scenario === 'new' ? 'native-qq' : 'fresh-qq');
     expect((await listTabConversationMemory(sessionId,{limit:10})).messages.map(item=>item.text)).toEqual(['Earlier request','Earlier answer']);
+    const url = endpoint+'/conversations/'+chat.conversation_id;
+    expect((await app.inject({url,headers:{cookie:otherCookie}})).statusCode).toBe(404);
     expect(acceptChannelMessage({...channel,secrets:{}},event).duplicate).toBe(true);
     worker.tick(); await worker.drain();
     expect(submit).toHaveBeenCalledOnce();

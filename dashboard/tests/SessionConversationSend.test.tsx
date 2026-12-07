@@ -5,7 +5,7 @@ import {sessionAgent} from '../src/lib/agents';
 import { act, fireEvent, render, screen, waitFor,within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { api, ApiError, type ConversationControlsData, type ConversationPage, type ConversationStatistics, type SendGuardCheck, type Session } from '../src/lib/api';
+import { api, ApiError, type ConversationControlsData, type ConversationMessage, type ConversationPage, type ConversationStatistics, type SendGuardCheck, type Session } from '../src/lib/api';
 import { SessionConversation } from '../src/components/SessionConversation';
 import * as metadata from '../src/components/ConversationStatisticsLabel';
 import {parseBriefContext} from '../src/lib/conversation-brief-context';
@@ -41,10 +41,10 @@ function blocked(check:Partial<SendGuardCheck>) {
   return new ApiError('需要发送确认',409,'rejected',check as SendGuardCheck);
 }
 function input(value: string) { const editor = screen.getByRole('textbox', { name: '发送给当前 Agent 的消息' }); editor.textContent = value; fireEvent.input(editor); return editor; }
-async function mount(target:Session=session,onNewConversation?:(preference?:import('../src/lib/api').AgentModelPreference,expectedNativeId?:string)=>Promise<string|void>,resuming=false) {
+async function mount(target:Session=session,onNewConversation?:(preference?:import('../src/lib/api').AgentModelPreference,expectedNativeId?:string)=>Promise<string|void>,resuming=false, channelMessages?:ConversationMessage[]) {
   Socket.latest=undefined as unknown as Socket;
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-  const view=render(<QueryClientProvider client={client}><SessionConversation session={target} active onRaw={() => {}} onNewConversation={onNewConversation} resuming={resuming}/></QueryClientProvider>);
+  const view=render(<QueryClientProvider client={client}><SessionConversation session={target} active onRaw={() => {}} onNewConversation={onNewConversation} resuming={resuming} channelMessages={channelMessages}/></QueryClientProvider>);
   await waitFor(() => expect(Socket.latest?.onmessage).toBeTruthy());
   act(() => Socket.latest.emit({ type: 'snapshot', messages: [], busy: false, stage: 'idle' }));
   if (!target.parent_session_id) await waitFor(() => expect(screen.getByText('Event stream connected')).toBeInTheDocument());
@@ -65,6 +65,26 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals(); });
 
 describe('conversation send transaction', () => {
+  it('shows a rejected channel input as undelivered while keeping the native success receipt', async () => {
+    const timestamp = '2026-11-26T04:03:00Z';
+    const error = '当前会话需要确认发送提醒，请在网页处理。消息尚未投递。';
+    const channelMessages: ConversationMessage[] = [
+      {id:'channel-rejected',role:'user',text:'渠道追问',timestamp,channel_record:{status:'failed',error}},
+      {id:'channel-pending',role:'user',text:'等待压缩的消息',timestamp,channel_record:{status:'queued'}},
+      {id:'channel-unconfirmed',role:'user',text:'等待回执的消息',timestamp,channel_record:{status:'native_pending'}},
+    ];
+    const page = await api.agent.conversation(session.id);
+    vi.mocked(api.agent.conversation).mockResolvedValue({...page,messages:[
+      {id:'native-accepted',role:'user',text:'已投递问题',timestamp},
+    ]});
+    await mount(session,undefined,false,channelMessages);
+    expect(screen.getByText(error)).toBeVisible();
+    expect(screen.getByRole('status',{name:'未投递'})).toBeVisible();
+    expect(screen.getByRole('status',{name:'排队中'})).toBeVisible();
+    expect(screen.getByRole('status',{name:'发送结果待确认'})).toBeVisible();
+    expect(screen.getAllByTitle('Agent 已接收')).toHaveLength(1);
+  });
+
   it.each(['claude','codex'] as const)('keeps the %s child composer and settings available while blocking user sends', async agent => {
     const target:Session={...session,agent_id:agent,cli_type:agent,parent_session_id:'parent',native_session_id:'native'};
     const existing=await api.agent.conversation(session.id);
