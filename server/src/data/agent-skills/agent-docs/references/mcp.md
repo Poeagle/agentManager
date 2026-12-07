@@ -10,7 +10,7 @@
 | `memory` | `{"action":"search","scope":"project"}` 查项目记忆。 | `read` 传结果的 `scope`，以及 `id`（作为 `item_id`）。 |
 | `skill` | `{"action":"list"}` 查可用 Skill。 | `read` 传结果中的 `source` 和 `id`（作为 `skill_id`），以及 `file:"SKILL.md"`。 |
 | `platform_api` | 已知允许通用调用的接口可直接调用。读取只传路径和查询参数，如 `{"action":"call","endpoint_id":"GET /api/settings"}`。未知接口用 `search`，传 `query_text`。 | `describe` 传选中的 `endpoint_id`。按 `transport` 调用；`query` 是 `call` 的 HTTP 查询参数。 |
-| `feedback` | `{"action":"record","request_id":"issue-1","entry":{...}}` 主动记录执行中的失败经验。 | 用户明确要求整理时，按范围 `list` 并以返回的 `id` 作 `record_id` 调用 `read`。用户明确要求删除时以同一 ID 和当前 `base_revision` 调用 `delete`。[记录与整理](agent-feedback.md) |
+| `feedback` | `{"action":"record","request_id":"issue-1","entry":{...}}` 主动记录执行中的失败经验。 | 用户明确要求整理时，按范围 `list` 并以返回的 `id` 作 `record_id` 调用 `read`。本人记录用 `scope: "mine"`。用户明确要求删除时调用 `delete`，只传 `record_id` 和当前 `base_revision`。[记录与整理](agent-feedback.md) |
 | `history` | `{"action":"search","limit":5}` 查当前 agent 最近归档。 | `read` 传返回的 `id`（作为 `message_id`）。 |
 | `projects` | `{"action":"list","query":"OctoAlly"}` 按名称查项目。 | `read` 传结果的 `id` 作为 `project_id`。用 `next_offset` 翻页。 |
 | `scheduled_tasks` | `{"action":"list"}` 查有权访问的定时任务。 | `runs` 或 `read` 传结果的 `id`（作为 `task_id`）。[创建和修改](scheduled-tasks.md) |

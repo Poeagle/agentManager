@@ -21,8 +21,8 @@ description: Use AgentManager tools for agents, Codex accounts, collaboration, h
 | 使用 Codex 重置卡 | 管理员在网页账号详情的「重置卡」确认「重置额度」，平台随即重新探测该账号。[重置与回执](references/access.md#codex-重置额度) |
 | 停止或关闭子 agent | `agents.stop` 使用已确认的原生轮次。`agents.close` 使用已验收的结果 ID。[停止与关闭](references/tabs.md) |
 | 主动记录失败经验 | `feedback.record` 写入已观察的问题、关键尝试和验证结果。按原 `request_id` 和 `revision` 更新同一条。[记录标准](references/agent-feedback.md#主动记录) |
-| 按用户要求整理失败经验 | `feedback.list` 按项目、用户、agent 或日期筛选，再用 `feedback.read` 核对证据。[整理步骤](references/agent-feedback.md#用户触发整理) |
-| 按用户要求删除指定失败记录 | `feedback.delete` 传本人记录的 `record_id` 和当前 `base_revision`。仅在用户明确要求删除后调用。[删除步骤](references/agent-feedback.md#用户触发删除) |
+| 按用户要求整理失败经验 | `feedback.list` 按项目、用户、agent 或日期筛选，再用 `feedback.read` 核对证据。整理本人记录时两步均传 `scope: "mine"`。[整理步骤](references/agent-feedback.md#用户触发整理) |
+| 按用户要求删除指定失败记录 | 先用 `feedback.read` 以 `scope: "mine"` 核对本人记录。仅在用户明确要求删除后调用 `feedback.delete`，该动作只传 `record_id` 和当前 `base_revision`。[删除步骤](references/agent-feedback.md#用户触发删除) |
 | 回查以前的对话 | `history.search` → `history.read`，后者传返回的 ID 作为 `message_id`。[归档和备用命令](references/memory.md) |
 | 查找或更新个人及共享记忆 | `memory.search` 按任务词或启动标题查找，再用 `memory.read`。按返回的作用域和条目 ID 更新已有内容。跨项目仅自己可见用 `private-platform`，限当前项目用 `private-project`。个人工作目录和凭据使用说明用 `private-platform`。[共享知识](references/knowledge.md) |
 | 自动精简已达阈值的记忆 | 收到 `memory_maintenance` 时查本作用域同主题候选。用 `memory.merge` 合并确实重复的条目，无合适候选时用 `memory.defer`。[自动精简步骤](references/knowledge.md#自动精简同主题记忆) |

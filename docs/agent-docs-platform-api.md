@@ -65,7 +65,7 @@ Dashboard 一键永久关闭 agent 时，服务端在受理请求时删除其目
 
 用户明确要求整理时，Agent 按指定范围调用 `feedback.list` 和 `feedback.read`。默认查看本人记录，平台范围要求设置写权限，两种范围都按当前项目访问权过滤。共享会话中读取返回 403。固定提示和共享知识目录仅提供操作说明，历史 Markdown 通过显式读取返回。MCP、平台 AI 和 Python 备用命令共用 Agent Docs 路由。[记录与整理](../server/src/data/agent-skills/agent-docs/references/agent-feedback.md)
 
-用户明确要求删除时，用 `feedback.delete` 逐条传 `record_id` 和当前 `base_revision`。`POST /api/agent-docs/feedback/:id/delete` 要求 Agent API 写权限、个人会话、本人记录以及当前项目访问权。版本变化返回 409。成功回执表示正文和索引均已移除。中断后可以沿用原 ID 和版本重试，并核对列表。Python 备用命令为 `delete-feedback`。
+用户明确要求删除时，用 `feedback.read` 传 `scope: "mine"` 核对本人记录。`feedback.delete` 逐条仅接收 `record_id` 和当前 `base_revision`。`POST /api/agent-docs/feedback/:id/delete` 要求 Agent API 写权限、个人会话、本人记录以及当前项目访问权。版本变化返回 409。成功回执表示正文和索引均已移除，再用相同范围读取该记录应返回 404。中断后可以沿用原 ID 和版本重试。Python 备用命令为 `delete-feedback`。
 
 ## agent 共享链接
 

@@ -179,7 +179,7 @@ const history = z.strictObject({
 });
 
 const feedback = z.strictObject({
-  action: actionSchema('feedback', 'Record proactively; list and read only for a review explicitly requested by the user. Delete an owned record only when the user explicitly requests deletion.'),
+  action: actionSchema('feedback', 'Record proactively. For a review explicitly requested by the user, list and read your own records with scope=mine. On explicit request to remove an owned record, delete accepts only record_id and base_revision.'),
   request_id: feedbackWriteFields.request_id.optional(),
   base_revision: feedbackWriteFields.base_revision,
   entry: feedbackWriteFields.entry.optional().describe('Required for record. Describe an observed issue and evidence.'),

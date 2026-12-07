@@ -7,7 +7,7 @@ describe('Agent API contract', () => {
     const keys = contract.endpoints.map((endpoint) => `${endpoint.method} ${endpoint.path}`);
 
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('3.124.0');
+    expect(contract.version).toBe('3.125.0');
     expect(contract.endpoints.find(endpoint=>endpoint.path==='/api/sessions/:id/reload')).toMatchObject({
       method:'POST',keywords:expect.arrayContaining(['旧终端切换为对话']),
       request:{when_idle:{required:false}},response:{scheduled:expect.any(String)},

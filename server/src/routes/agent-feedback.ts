@@ -35,7 +35,7 @@ export const feedbackWriteFields = {
 const write = z.strictObject(feedbackWriteFields);
 
 export const feedbackFilters = {
-  scope: z.enum(['mine', 'platform']).optional().describe('Defaults to mine. Use platform only on explicit request with settings write permission.'),
+  scope: z.enum(['mine', 'platform']).optional().describe('For list and read only. Use mine for your own records (the default). Use platform only on explicit request with settings write permission.'),
   project_id: tabId.optional().describe('Filter by project ID. Use none for records without a project.'),
   user_id: tabId.optional(),
   tab_id: tabId.optional().describe('Filter by agent ID. Use none for records without an agent.'),

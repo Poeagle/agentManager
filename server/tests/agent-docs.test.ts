@@ -286,6 +286,8 @@ it('records, retries and revises a flat Markdown file, then supports an explicit
     const playbook = await client.callTool({ name: 'skill', arguments: { action: 'read', source: 'builtin', skill_id: 'agent-docs',
       file: 'references/agent-feedback.md' } });
     expect(playbook.structuredContent).toMatchObject({ content: expect.stringContaining('用户触发整理') });
+    expect(playbook.structuredContent?.content).toContain('{"action":"read","record_id":"RECORD_ID","scope":"mine"}');
+    expect(playbook.structuredContent?.content).toContain('{"action":"delete","record_id":"RECORD_ID","base_revision":"REVISION"}');
   } finally { vi.useRealTimers(); await clients.close(); }
 });
 
@@ -358,6 +360,10 @@ it('removes a projectless Channels feedback record only for its owner and curren
       .toMatchObject({ isError: true, structuredContent: { status_code: 404 } });
     expect(await feedback(ownerClient, 'delete', { record_id: id, base_revision: revision }))
       .toMatchObject({ isError: true, structuredContent: { status_code: 409 } });
+    expect(await feedback(ownerClient, 'delete', { record_id: id, base_revision: current, scope: 'mine' }))
+      .toMatchObject({ isError: true, structuredContent: { status_code: 400, fields: ['scope'] } });
+    expect(await feedback(ownerClient, 'read', { scope: 'mine', record_id: id }))
+      .toMatchObject({ structuredContent: { record: { id, revision: current } } });
     expect(await feedback(ownerClient, 'list', scope)).toMatchObject({ structuredContent: { records: [{ id, revision: current }] } });
     expect(await readFile(join(folder, filename), 'utf8')).toContain('Latest manager evidence');
 
@@ -791,6 +797,8 @@ it('publishes action-specific dispatch, settings and pagination guidance over MC
     expect(schema('agents')?.action).toMatchObject({description:expect.stringContaining('blocker')});
     expect(schema('agents')?.after_current_turn).toMatchObject({description:expect.stringContaining('send only')});
     expect(schema('scheduled_tasks')?.action).toMatchObject({description:expect.stringContaining('runs accepts only task_id')});
+    expect(schema('feedback')?.action).toMatchObject({description:expect.stringContaining('delete accepts only record_id and base_revision')});
+    expect(schema('feedback')?.scope).toMatchObject({description:expect.stringContaining('list and read only')});
     for (const name of ['history','feedback']) {
       expect(schema(name)?.limit).toMatchObject({maximum:20,description:expect.stringContaining('1–20')});
       const page = await client.callTool({name,arguments:{action:name === 'history' ? 'search' : 'list',limit:20}});

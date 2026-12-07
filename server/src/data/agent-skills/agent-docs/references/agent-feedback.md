@@ -58,7 +58,17 @@
 
 ## 用户触发删除
 
-用户明确要求删除指定记录时，在个人会话用 `feedback.list` 或 `feedback.read` 核对本人记录的 ID 和版本。对确认的每条记录调用 `feedback.delete`，传 `record_id` 与 `base_revision`。`deleted: true` 表示 Markdown 文件和索引已永久删除。版本冲突时先核对更新内容。结果未知时用原 ID 和版本重试，再按原范围查询，确认指定的记录已消失。
+用户明确要求删除指定记录后，在个人会话调用 `feedback.read`，传 `record_id` 和 `scope: "mine"`，核对 `record.id` 与 `record.revision`。调用 `feedback.delete` 时只传 `record_id` 与 `base_revision`。`scope` 仅用于 `list` 和 `read`。
+
+```json
+{"action":"read","record_id":"RECORD_ID","scope":"mine"}
+```
+
+```json
+{"action":"delete","record_id":"RECORD_ID","base_revision":"REVISION"}
+```
+
+`deleted: true` 表示 Markdown 文件和索引已永久删除。用同一个 `record_id` 和 `scope: "mine"` 读回时，应返回 404。版本冲突时先核对更新内容。结果未知时用原 ID 和版本重试，再读回核对。
 
 ### Python 备用命令
 
@@ -67,7 +77,7 @@ MCP 不可用时在本 Skill 目录运行：
 ```sh
 python3 scripts/platform_api.py record-feedback < feedback.json
 python3 scripts/platform_api.py list-feedback --project-id PROJECT_ID --from 2026-11-04 --to 2026-12-05 --limit 20
-python3 scripts/platform_api.py read-feedback RECORD_ID
+python3 scripts/platform_api.py read-feedback RECORD_ID --scope mine
 python3 scripts/platform_api.py delete-feedback RECORD_ID --base-revision REVISION
 ```
 
