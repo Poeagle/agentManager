@@ -4,7 +4,7 @@ import { expect, it } from 'vitest';
 import { createUser } from '../src/auth.js';
 import { getDb } from '../src/db/index.js';
 import { migrateLegacyPromptSettings } from '../src/services/legacy-prompt-migration.js';
-import { getKnowledge, knowledgeStartupTitles, listKnowledge, writeKnowledge } from '../src/services/shared-knowledge.js';
+import { getKnowledge, knowledgeStartupCatalog, listKnowledge, writeKnowledge } from '../src/services/shared-knowledge.js';
 import { privateResourcePath } from '../src/services/shared-resources/path-guard.js';
 import { createTestDatabase } from './helpers/database.js';
 
@@ -41,13 +41,13 @@ it('moves usage instructions to their owners and preserves old project prompts a
     await migrateLegacyPromptSettings();
     expect((await getKnowledge(personal, 'memory', entries[0].id))?.content).toBe('Owner edited the imported instructions.\n');
 
-    expect((await knowledgeStartupTitles('another-project', owner))['private-platform']).toEqual([entries[0].title]);
-    expect((await knowledgeStartupTitles('another-project', other))['private-platform']).toBeUndefined();
+    expect((await knowledgeStartupCatalog('another-project', owner)).titlesByScope['private-platform']).toEqual([entries[0].title]);
+    expect((await knowledgeStartupCatalog('another-project', other)).titlesByScope['private-platform']).toBeUndefined();
     const project = { scope: 'project', projectId: 'project' } as const;
     const [legacy] = await listKnowledge(project, { kind: 'memory', limit: 10 });
     expect((await getKnowledge(project, 'memory', legacy.id))?.content).toContain('Legacy OpenClaw note');
     expect((await getKnowledge(project, 'memory', legacy.id))?.content).toContain('Legacy session note');
-    expect((await knowledgeStartupTitles('different-project', owner)).project).toEqual([]);
+    expect((await knowledgeStartupCatalog('different-project', owner)).titlesByScope.project).toEqual([]);
     expect(privateResourcePath(env)).toBe(true);
     expect(privateResourcePath(fixture.dir, true)).toBe(true);
     expect(readFileSync(env, 'utf8')).toBe('TOKEN=credential-fixture\n');

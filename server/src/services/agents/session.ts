@@ -6,7 +6,7 @@ import { listGrantedMarketSkills, platformSkillCatalog, platformSkillDirectories
 import { agentContext, agentForSession } from './index.js';
 import { canUseSessionEnvironment } from './environment-access.js';
 import type { AgentSession, AgentContext, AgentRuntime } from './types.js';
-import { knowledgeSkillSummaries, knowledgeStartupTitles } from '../shared-knowledge.js';
+import { knowledgeSkillSummaries, knowledgeStartupCatalog } from '../shared-knowledge.js';
 import { MEMORY_TITLE_NOTICE, SHARED_SKILL_NOTICE, platformKnowledgeNotices, sessionContextParts } from '../../shared/conversation-context.js';
 export function sessionWorkspacePath(session: AgentSession): string | null {
     let projectPath = session.project_path ?? null;
@@ -43,12 +43,15 @@ function knowledgeNotice(heading: string, data: unknown) {
     return `\n\n<octoally_knowledge>\n${heading}\n${json}\n</octoally_knowledge>`;
 }
 
-export async function knowledgeMemoryContext(projectId?: string | null, userId?: string, tabId?: string) {
-    const data = await knowledgeStartupTitles(projectId ?? undefined, userId, tabId);
+export async function knowledgeMemoryContext(projectId?: string | null, userId?: string, tabId?: string, canMaintainProject = false) {
+    const { titlesByScope, projectMaintenance } = await knowledgeStartupCatalog(projectId ?? undefined, userId, tabId);
     return knowledgeNotice([
         MEMORY_TITLE_NOTICE,
         'For relevant titles, use memory.search with the title and scope, then read the matching item_id, scope and owner_id if returned before proceeding. Search by task keywords for other memories.',
-    ].join('\n'), data);
+        ...(canMaintainProject && projectMaintenance ? [
+            `当前项目有 ${projectMaintenance.active_count} 条有效记忆，已达到整理阈值 ${projectMaintenance.threshold} 条。请在当前任务按 agent-docs 的 references/knowledge.md 检查同项目的重复项。没有可安全合并的条目时，用 memory.defer，scope 为 project，threshold 为 ${projectMaintenance.threshold}。`,
+        ] : []),
+    ].join('\n'), titlesByScope);
 }
 
 export function saveManagedKnowledgeContext(context: AgentContext, nativeId: string) {
@@ -91,12 +94,12 @@ function channelRoleContext(session: AgentSession) {
 }
 
 export async function sessionPlatformSkills(session: AgentSession, localEntries = false) {
-    const { agentDocsTabInstructions } = await import('../agent-docs.js');
+    const { agentDocsAllowed, agentDocsTabInstructions } = await import('../agent-docs.js');
     const tabInstructions = agentDocsTabInstructions(session);
     if (tabInstructions) {
         const channelRole = channelRoleContext(session);
         const userId = privateKnowledgeAllowedForTab(session) ? session.created_by_user_id ?? undefined : undefined;
-        const memory = !channelRole || userId ? await knowledgeMemoryContext(session.project_id, userId, session.id) : '';
+        const memory = !channelRole || userId ? await knowledgeMemoryContext(session.project_id, userId, session.id, !!session.project_id && agentDocsAllowed(session, 'write')) : '';
         return platformSkillContext(session, tabInstructions + channelRole + memory, localEntries);
     }
 }
@@ -104,7 +107,8 @@ export async function sessionPlatformSkills(session: AgentSession, localEntries 
 export async function sessionPlatformTools(session: AgentSession, includeCatalog = true): Promise<Partial<AgentContext>> {
     const launch = agentForSession(session).launch;
     if (!launch.supportsPlatformTools) return {};
-    const docs = (await import('../agent-docs.js')).agentDocsLaunch(session);
+    const { agentDocsAllowed, agentDocsLaunch } = await import('../agent-docs.js');
+    const docs = agentDocsLaunch(session);
     if (!docs) return {};
     const userId = session.created_by_user_id!;
     const nativeSkills = launch.platformSkillDiscovery === 'directories';
@@ -123,7 +127,7 @@ export async function sessionPlatformTools(session: AgentSession, includeCatalog
         `${SHARED_SKILL_NOTICE} Use read with source, skill_id, file SKILL.md and owner_id if listed.`, sharedSkills,
     ) : '';
     const channelRole = channelRoleContext(session);
-    const memory = !channelRole || privateUserId ? await knowledgeMemoryContext(session.project_id, privateUserId, session.id) : '';
+    const memory = !channelRole || privateUserId ? await knowledgeMemoryContext(session.project_id, privateUserId, session.id, !!session.project_id && agentDocsAllowed(session, 'write')) : '';
     const instructions = docs.instructions + channelRole + memory;
     return {
         platformToolEnvironment: docs.environment,

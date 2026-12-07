@@ -13,7 +13,7 @@ import { initializeArchiveEncryption } from '../src/services/archive-encryption-
 import { knowledgeMemoryContext, managedKnowledgeContext, managedPlatformPrefix, saveManagedKnowledgeContext, sessionAgentContext } from '../src/services/agents/session.js';
 import type { AgentSession } from '../src/services/agents/types.js';
 import * as dialogue from '../src/services/conversation-reader.js';
-import { getKnowledge, knowledgeStartupTitles, permanentlyDeleteMemory, searchTabKnowledge, writeKnowledge } from '../src/services/shared-knowledge.js';
+import { getKnowledge, knowledgeStartupCatalog, permanentlyDeleteMemory, searchTabKnowledge, writeKnowledge } from '../src/services/shared-knowledge.js';
 import { captureTabConversationMemory, listTabConversationMemory, readTabConversationMemory } from '../src/services/tab-conversation-memory.js';
 import { migrateTabStorage, tabStoragePath } from '../src/services/tab-storage.js';
 import { createTestDatabase } from './helpers/database.js';
@@ -95,20 +95,20 @@ it('migrates existing records, verifies ciphertext and preserves reads after res
   await initializeArchiveEncryption();
   expect(managedPlatformPrefix(claude.id, claude.nativeId, 'latest')).toBe(prefix);
   expect(managedKnowledgeContext(claude.id, claude.nativeId)?.text).toContain(title);
-  expect((await knowledgeStartupTitles('project')).project).toEqual([title]);
+  expect((await knowledgeStartupCatalog('project')).titlesByScope.project).toEqual([title]);
   expect((await searchTabKnowledge('project', { q: '海豚', limit: 5 })).items).toMatchObject([{ title }]);
   expect((await getKnowledge(scope, 'memory', 'fixture'))?.content).toBe(secret + '\n');
   expect((await listTabConversationMemory(codex.id, { q: '海豚𠮷', limit: 10 }))?.messages).toMatchObject([{ text: message }]);
   expect((await listTabConversationMemory(claude.id, { regex: '海豚.+🐬', limit: 10 }))?.messages).toMatchObject([{ text: message }]);
 
   await writeKnowledge(scope, { ...change, keywords: ['新关键词'], base_revision: 1, request_id: 'amend', title: '更新后的标题' }, { user_id: owner });
-  expect((await knowledgeStartupTitles('project')).project).toEqual(['更新后的标题']);
+  expect((await knowledgeStartupCatalog('project')).titlesByScope.project).toEqual(['更新后的标题']);
   expect((await searchTabKnowledge('project', { q: '新关键词', limit: 5 })).items).toHaveLength(1);
   const removal = { item_id: 'fixture', base_revision: 2, request_id: 'remove-fixture', reason: 'Explicit test deletion' };
   expect(await permanentlyDeleteMemory(scope, removal, owner)).toEqual({ id: 'fixture', deleted: true });
   expect(existsSync(memory)).toBe(false);
   expect(archiveCiphertext(readFileSync(join(folder, 'index.json')))).toBe(true);
-  expect((await knowledgeStartupTitles('project')).project).toEqual([]);
+  expect((await knowledgeStartupCatalog('project')).titlesByScope.project).toEqual([]);
   expect((await searchTabKnowledge('project', { q: '新关键词', limit: 5 })).items).toEqual([]);
   expect((await listTabConversationMemory(codex.id, { q: '海豚𠮷', limit: 10 }))?.messages).toMatchObject([{ text: message }]);
   vi.stubEnv('AGENTMANAGER_ARCHIVE_KEY_FILE', '');

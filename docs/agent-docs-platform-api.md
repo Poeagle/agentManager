@@ -55,6 +55,8 @@ Dashboard 一键永久关闭 agent 时，服务端在受理请求时删除其目
 
 ## 自动精简记忆
 
+新会话的启动目录列出当前项目全部有效的共享记忆标题，正文按需读取。项目达到整理阈值时，有写权限的 Agent 会在启动目录看到有效条数和当前阈值，并按同一规则处理。这也覆盖通过网页编辑后已经达到阈值的项目。
+
 `memory` 写入可在回执携带 `memory_maintenance`，包括当前写入作用域、有效条数和阈值。Agent 在当前任务内核对同范围候选。使用 `memory.merge` 原子更新一个已发布条目并归档来源。个人来源必须属于当前用户且逐条授权名单一致。没有可合并的条目时，`memory.defer` 用原阈值和原因提交提升。两个动作和 Python `write-knowledge` 共用 `POST /api/agent-docs/knowledge/:scope/revisions` 及原写权限。 [自动精简步骤](../server/src/data/agent-skills/agent-docs/references/knowledge.md#自动精简同主题记忆)
 
 受管 Codex 对话提交可在后台恢复绑定引擎上尚未加载的原线程，轮后投递沿用原输入标识。派发后结果未知时查询原回执。该流程也适用于后台 Channels 汇报。 [渠道调用说明](../server/src/data/agent-skills/agent-docs/references/mcp.md#渠道-agent)

@@ -1252,7 +1252,7 @@ it('writes project and platform knowledge immediately and exposes the source age
   ]));
 });
 
-it('keeps heavily used memory and shared Skills in a bounded startup catalog while other entries stay searchable', async () => {
+it('ranks frequently read entries and lists all project memories alongside selected shared Skills', async () => {
   const headers = header('dev-two');
   const publish = async (kind: 'memory' | 'skill', count: number) => {
     for (let i = 0; i < count; i++) {
@@ -1273,7 +1273,7 @@ it('keeps heavily used memory and shared Skills in a bounded startup catalog whi
   const context = await sessionPlatformTools(manager.getSession('dev-two')!);
   expect(context.platformSkillInstructions).toContain('"project":["Catalog memory-0",');
   expect(context.platformSkillInstructions).toContain('"Catalog skill-0"');
-  expect(context.platformSkillInstructions).not.toContain('"Catalog memory-1"');
+  expect(context.platformSkillInstructions).toContain('"Catalog memory-1"');
   expect(context.platformSkillInstructions).not.toContain('"Catalog skill-1"');
   expect(context.platformSkillInstructions).not.toContain('Fixture content');
   const search = await app.inject({ url: `${base}/knowledge`, query: { kind: 'memory', q: 'Catalog memory-1' }, headers });
@@ -1680,6 +1680,59 @@ it('discovers agent-docs from the platform Skill catalog without a second launch
   expect(catalog.match(/<octoally_tab_identity>/g)).toHaveLength(1);
   expect(catalog.match(/id: agent-docs, entry:/g)).toHaveLength(1);
   expect(catalog).not.toContain(context.platformToolEnvironment!.AGENT_MANAGER_COLLABORATION_SESSION);
+});
+
+it('lists every active project memory title and signals overdue maintenance to Codex and Claude', async () => {
+  const headers = { cookie: `${sessionCookieName()}=${createSession(owner)}` };
+  const url = '/api/knowledge/revisions?project_id=p';
+  const titles = Array.from({ length: 43 }, (_, i) => `项目约定 ${i + 1} ${'可复用的项目规则'.repeat(8)}`);
+  for (const [i, title] of titles.entries()) {
+    const saved = await app.inject({ method: 'POST', url, headers, payload: {
+      operation: 'write', kind: 'memory', item_id: `project-rule-${i}`, base_revision: 0, request_id: `browser-write-${i}`,
+      title, description: 'A published project rule', content: 'Fixture body stays off the startup catalog.', reason: 'Fixture',
+    } });
+    expect(saved.statusCode).toBe(200);
+  }
+  const archived = await app.inject({ method: 'POST', url, headers, payload: {
+    operation: 'archive', kind: 'memory', item_id: 'project-rule-42', base_revision: 1, request_id: 'archive-project-rule', reason: 'Fixture',
+  } });
+  expect(archived.statusCode).toBe(200);
+
+  const check = async (tabId: string, instructions: 'platformSkillInstructions' | 'platformToolInstructions',
+    expectedTitles: string[], maintenance?: { active_count: number; threshold: number }) => {
+    const context = await sessionPlatformTools(manager.getSession(tabId)!);
+    const notice = context[instructions]?.match(/<octoally_knowledge>\nLatest published shared memory titles[\s\S]*?<\/octoally_knowledge>/)?.[0];
+    expect(notice).toBeDefined();
+    const catalog = JSON.parse(notice!.split('\n').at(-2)!);
+    expect(catalog.project.toSorted()).toEqual(expectedTitles.toSorted());
+    expect(notice).not.toContain('Fixture body stays off the startup catalog.');
+    if (maintenance) {
+      expect(notice).toContain(`${maintenance.active_count} 条有效记忆，已达到整理阈值 ${maintenance.threshold} 条`);
+      expect(notice).toContain('memory.defer');
+    } else expect(notice).not.toContain('已达到整理阈值');
+  };
+
+  const active = titles.slice(0, -1);
+  await check('dev-one', 'platformToolInstructions', active, { active_count: 42, threshold: 40 });
+  await check('dev-two', 'platformSkillInstructions', active, { active_count: 42, threshold: 40 });
+  await check('different-project', 'platformToolInstructions', []);
+
+  setProjectToolAccess({ projectId: 'p', userId: other, canSession: true, canTerminal: false, sessionClients: ['claude'], grantedBy: owner });
+  getDb().prepare("UPDATE users SET role='member' WHERE id=?").run(other);
+  getDb().prepare("INSERT INTO rbac_roles(id,name) VALUES ('memory-reader','Memory reader')").run();
+  setRoleGrants('memory-reader', { agent_api: 'read' });
+  setUserRoles(other, ['memory-reader']);
+  await check('different-owner', 'platformToolInstructions', active);
+
+  const payload = {
+    operation: 'defer', threshold: 40, request_id: 'project-review', reason: 'The entries have distinct uses in this fixture.',
+  };
+  const maintenanceUrl = base + '/knowledge/project/revisions';
+  const blocked = await app.inject({ method: 'POST', url: maintenanceUrl, headers: header('different-owner'), payload });
+  expect(blocked.statusCode).toBe(403);
+  const defer = await app.inject({ method: 'POST', url: maintenanceUrl, headers: header('dev-two'), payload });
+  expect(defer.json()).toEqual({ threshold_change: { active_count: 42, previous_threshold: 40, threshold: 52 } });
+  await check('dev-two', 'platformSkillInstructions', active);
 });
 
 it('publishes independent completion, escalation and both delivery modes in the built-in skill', async () => {

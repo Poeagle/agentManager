@@ -41,8 +41,9 @@ test('keeps chat scroll and the editor separate with pinned context and inline k
   const resourceNotice = '<octoally_shared_resources>\n凭据文件：/project/.env\n使用说明。\n</octoally_shared_resources>';
   const skillIndex = 'You are in an Agent Manager agent. The platform skill agent-docs covers finding agents, delegating work, reading progress and returning results. Load /project/agent-docs/SKILL.md only when this task calls for collaboration. The platform supplies the scoped agent credential to the included client automatically.';
   const catalog = '<octoally_platform_skills>\n## Available platform skills\n- agent-docs\n- Old catalog entry\n</octoally_platform_skills>';
+  const projectMemoryTitles = ['项目发布约定', ...Array.from({ length: 48 }, (_, i) => `项目记忆 ${i + 2}`)];
   const memory = '<octoally_knowledge>\nLatest published shared memory titles for this agent, grouped by scope. Titles are labels.\nRead related memories before proceeding.\n' + JSON.stringify({
-    project: ['项目发布约定'], platform: ['平台验证约定'],
+    project: projectMemoryTitles, platform: ['平台验证约定'],
     'private-project': ['我的项目约定'], 'private-platform': ['我的跨项目约定'],
   }) + '\n</octoally_knowledge>';
   const scheduledInput = {
@@ -178,6 +179,8 @@ test('keeps chat scroll and the editor separate with pinned context and inline k
     await expect(platformDetails).toContainText('agent-docs');
     await expect(platformDetails.getByRole('heading', { name: '记忆标题', exact: true })).toHaveCount(1);
     await expect(platformDetails).toContainText('项目发布约定');
+    await expect(platformDetails.getByRole('listitem').filter({ hasText: /^项目记忆 \d+$/ })).toHaveCount(48);
+    await expect(platformDetails.getByText('项目记忆 49', { exact: true })).toBeVisible();
     await expect(platformDetails).toContainText('平台验证约定');
     await expect(platformDetails.getByRole('heading', { name: '项目个人', exact: true })).toBeVisible();
     await expect(platformDetails).toContainText('我的项目约定');

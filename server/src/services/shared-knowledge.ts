@@ -753,41 +753,45 @@ export async function saveLegacyKnowledgeDraft(scope: KnowledgeScope, id: string
   return result;
 }
 
-export async function listKnowledge(scope: KnowledgeScope, filter: KnowledgeFilter, options: {
+type KnowledgeListOptions = {
   includeArchived?: boolean; includePreview?: boolean; offset?: number; preferRead?: boolean; allowedItems?: ReadonlySet<string>;
-} = {}) {
-  return withCatalog(scope, async ({ items }) => {
-    const words = filter.q?.toLowerCase().split(/\s+/).filter(Boolean) ?? [];
-    const queryTitle = words.join(' ');
-    const offset = options.offset ?? 0;
-    const candidates = items.flatMap(item => {
-      if (options.allowedItems && !options.allowedItems.has(`${item.kind}:${item.id}`)) return [];
-      const version = item.versions.at(-1);
-      if (!version || (version.archived && !options.includeArchived) || (filter.kind && item.kind !== filter.kind)) return [];
-      const fields = [item.id, version.title, version.description, ...version.keywords].map(word => word.toLowerCase());
-      const scores = words.map(word => fields.reduce((score, field) => Math.max(score, field === word ? 2 : field.includes(word) ? 1 : 0), 0));
-      if (scores.some(score => !score)) return [];
-      const exactTitleBonus = fields[1].replace(/\s+/g, ' ') === queryTitle ? words.length * 2 : 0;
-      return [{ score: exactTitleBonus + scores.reduce((sum, score) => sum + score, 0),
-        item: { scope: scope.scope, kind: item.kind, id: item.id, ...publicRevision(version) } }];
-    });
-    const count = options.preferRead ? knowledgeReadCounts(scope, candidates.map(({ item }) => item.id)) : () => 0;
-    const matches = candidates.sort((a, b) => b.score - a.score
-      || count(b.item.kind, b.item.id) - count(a.item.kind, a.item.id)
-      || b.item.published_at.localeCompare(a.item.published_at) || a.item.id.localeCompare(b.item.id))
-      .slice(offset, offset + filter.limit);
-    if (!options.includePreview) return matches.map(({ item }) => item);
-    return Promise.all(matches.map(async ({ item }) => {
-      if (item.archived) return item;
-      const body = await bodyPath(scope, item.kind, item.id).then(readText).catch(error => {
-        if (missing(error)) return '';
-        throw error;
-      });
-      const text = (item.kind === 'skill' ? body.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, '') : body).replace(/\s+/g, ' ').trim();
-      const preview = text.length > 160 ? text.slice(0, 160) + '…' : text;
-      return { ...item, preview };
-    }));
+};
+
+export function listKnowledge(scope: KnowledgeScope, filter: KnowledgeFilter, options: KnowledgeListOptions = {}) {
+  return withCatalog(scope, data => listCatalogKnowledge(scope, data, filter, options));
+}
+
+async function listCatalogKnowledge(scope: KnowledgeScope, { items }: Catalog, filter: KnowledgeFilter, options: KnowledgeListOptions) {
+  const words = filter.q?.toLowerCase().split(/\s+/).filter(Boolean) ?? [];
+  const queryTitle = words.join(' ');
+  const offset = options.offset ?? 0;
+  const candidates = items.flatMap(item => {
+    if (options.allowedItems && !options.allowedItems.has(`${item.kind}:${item.id}`)) return [];
+    const version = item.versions.at(-1);
+    if (!version || (version.archived && !options.includeArchived) || (filter.kind && item.kind !== filter.kind)) return [];
+    const fields = [item.id, version.title, version.description, ...version.keywords].map(word => word.toLowerCase());
+    const scores = words.map(word => fields.reduce((score, field) => Math.max(score, field === word ? 2 : field.includes(word) ? 1 : 0), 0));
+    if (scores.some(score => !score)) return [];
+    const exactTitleBonus = fields[1].replace(/\s+/g, ' ') === queryTitle ? words.length * 2 : 0;
+    return [{ score: exactTitleBonus + scores.reduce((sum, score) => sum + score, 0),
+      item: { scope: scope.scope, kind: item.kind, id: item.id, ...publicRevision(version) } }];
   });
+  const count = options.preferRead ? knowledgeReadCounts(scope, candidates.map(({ item }) => item.id)) : () => 0;
+  const matches = candidates.sort((a, b) => b.score - a.score
+    || count(b.item.kind, b.item.id) - count(a.item.kind, a.item.id)
+    || b.item.published_at.localeCompare(a.item.published_at) || a.item.id.localeCompare(b.item.id))
+    .slice(offset, offset + filter.limit);
+  if (!options.includePreview) return matches.map(({ item }) => item);
+  return Promise.all(matches.map(async ({ item }) => {
+    if (item.archived) return item;
+    const body = await bodyPath(scope, item.kind, item.id).then(readText).catch(error => {
+      if (missing(error)) return '';
+      throw error;
+    });
+    const text = (item.kind === 'skill' ? body.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, '') : body).replace(/\s+/g, ' ').trim();
+    const preview = text.length > 160 ? text.slice(0, 160) + '…' : text;
+    return { ...item, preview };
+  }));
 }
 
 async function grantedKnowledgeGroups(scope: Extract<KnowledgeScope, { userId: string }>, kind?: KnowledgeKind) {
@@ -916,10 +920,19 @@ export async function knowledgeSkillSummaries(projectId: string | null | undefin
   return blocks.flatMap(block => block.status === 'fulfilled' ? block.value : []);
 }
 
-export async function knowledgeStartupTitles(projectId?: string, privateUserId?: string, tabId?: string) {
-  const result: Partial<Record<KnowledgeScopeName, string[]>> = { platform: [], project: [] };
+export async function knowledgeStartupCatalog(projectId?: string, privateUserId?: string, tabId?: string) {
+  const titlesByScope: Partial<Record<KnowledgeScopeName, string[]>> = { platform: [], project: [] };
+  let projectMaintenance: MemoryMaintenance | undefined;
   const scopes = knowledgeScopesFor(projectId, privateUserId);
   const blocks = await Promise.allSettled(scopes.map(async scope => {
+    if (scope.scope === 'project') {
+      return withCatalog(scope, async data => {
+        const maintenance = memoryMaintenance(data);
+        const items = await listCatalogKnowledge(scope, data, { kind: 'memory', limit: maintenance.active_count }, { preferRead: true });
+        return { scope: scope.scope, titles: items.map(item => item.title),
+          maintenance: maintenance.active_count >= maintenance.threshold ? maintenance : undefined };
+      });
+    }
     const filter = { kind: 'memory' as const, limit: 20 };
     const records = [
       ...await listKnowledge(scope, filter, { preferRead: true }),
@@ -935,10 +948,13 @@ export async function knowledgeStartupTitles(projectId?: string, privateUserId?:
       titles.push(title);
     }
     if ('userId' in scope && (!titles.length || tabId && !claimPrivateKnowledgeTab(tabId, scope.userId))) return;
-    return [scope.scope, titles] as const;
+    return { scope: scope.scope, titles };
   }));
   for (const block of blocks) {
-    if (block.status === 'fulfilled' && block.value) result[block.value[0]] = block.value[1];
+    if (block.status !== 'fulfilled' || !block.value) continue;
+    const { scope, titles } = block.value;
+    titlesByScope[scope] = titles;
+    if (scope === 'project') projectMaintenance = block.value.maintenance;
   }
-  return result;
+  return { titlesByScope, projectMaintenance };
 }
