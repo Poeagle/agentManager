@@ -11,16 +11,21 @@ describe('English message metadata',()=>{
  it('uses conclusion interval data instead of native turn totals',()=>{
   render(<ConversationStatisticsLabel statistics={{...base,interval,conclusion:{...interval,start_at:null,end_at:null,elapsed_ms:null}}}/>);expect(label()).not.toHaveTextContent('summary ·');expect(label()).toHaveTextContent('200 (—)｜');expect(label()).not.toHaveTextContent('1K');expect(label()).toHaveAttribute('title',expect.stringContaining('Usage between completed Final boundaries'));
  });
- it('omits redundant interval prefixes and colors only the USD value and tool counts',()=>{
+ it('emphasizes the total cost in the usage row',()=>{
   render(<ConversationStatisticsLabel interval statistics={{...base,interval:{...interval,cost:{amount:1.267,unit:'credits',complete:true}}}}/>);
   expect(label().textContent).toMatch(/^200 \(0.05\)｜/);expect(label()).not.toHaveTextContent('Est. USD');expect(label()).not.toHaveTextContent('step ·');
-  expect(document.querySelector('.session-chat-estimated-cost')).toHaveTextContent('0.05');
+  const total=screen.getByTitle('Estimated total (USD)');
+  expect(total).toHaveTextContent('0.05');
+  expect(total).toHaveClass('session-chat-estimated-cost--total');
   expect(document.querySelector('.session-chat-tool-counts')).toHaveTextContent('1 round | 2 calls');
   expect(document.querySelector('.session-chat-estimated-cost')).not.toHaveTextContent('Est. Cr');
  });
  it('explains an unavailable estimate without substituting zero or cumulative Credit',()=>{
   render(<ConversationStatisticsLabel interval statistics={{...base,cost:{amount:100,unit:'credits',complete:true},interval:{...interval,cost:{amount:null,unit:'credits',complete:false}}}}/>);
-  expect(document.querySelector('.session-chat-estimated-cost')).toHaveTextContent('—');expect(label()).not.toHaveTextContent('100');
+  const total=screen.getByTitle('Estimated total (USD)');
+  expect(total).toHaveTextContent('—');
+  expect(total).not.toHaveClass('session-chat-estimated-cost--total');
+  expect(label()).not.toHaveTextContent('100');
   expect(label()).toHaveAttribute('title',expect.stringContaining('Pricing is unavailable'));
  });
  it('uses the same parentheses for every token count with API currency',()=>{
@@ -59,6 +64,8 @@ describe('English message metadata',()=>{
   render(<ConversationStatisticsLabel statistics={{...base,tokens,cost:{amount:3,unit:'credits',complete:true,breakdown:{input:1,cache:0.5,reasoning:0.3,output:1.5}}}}/>);
   expect(label()).toHaveTextContent('1.1K (0.12)｜100 (0.04)｜900 (0.02 | 90%)｜20 (0.01)｜100 (0.06)');
   expect(document.querySelectorAll('.session-chat-estimated-cost')).toHaveLength(5);
+  expect(document.querySelectorAll('.session-chat-estimated-cost--total')).toHaveLength(1);
+  expect(screen.getByTitle('Estimated uncached input (USD)')).not.toHaveClass('session-chat-estimated-cost--total');
  });
  it('keeps zero-input and invalid cache ratios unknown and suppresses inapplicable Credit fields',()=>{
   const view=render(<ConversationStatisticsLabel statistics={{...base,tokens:{input_tokens:0,cached_input_tokens:0,total_tokens:0},cost:null}}/>);expect(label()).not.toHaveTextContent('Est. Cr');expect(screen.getByTitle(/Cache hit rate/)).toHaveTextContent('—');

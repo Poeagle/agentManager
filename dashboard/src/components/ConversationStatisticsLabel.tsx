@@ -37,7 +37,11 @@ export function ConversationStatisticsLabel({statistics,interval=false,progress=
   'Rounds count recorded model requests. Calls count native tool calls. One request issuing three tools is 1 round | 3 calls.',
   includeCost?`Estimated ${currency}: ${costValue===null?'unknown':formatEstimatedTokenCost(costValue,unit,false)}. ${cost?.rate_date?`Rate date ${cost.rate_date}. `:''}${costValue===null?'Pricing is unavailable until usage and applicable rates are recorded. ':''}* marks incomplete usage or pricing coverage. ${cost?.basis==='api'?'Based on recorded requests and public API tariffs.':cost?.basis==='public_usd_reference'?'USD-equivalent estimate based on public model tariffs, not an invoice.':'Reference estimate based on each request’s model and speed.'}`:'Pricing unavailable for this engine.',
  ].filter(Boolean).join(' ');
- const estimate=(n:number|null|undefined,label:string)=> <span className="session-chat-estimated-cost" title={`Estimated ${label} (${currency})`}>{formatEstimatedTokenCost(n,unit,!cost?.complete||!complete)}</span>;
+ const estimate=(n:number|null|undefined,label:string)=>{
+  const total=label==='total'&&n!=null;
+  return <span className={total?'session-chat-estimated-cost session-chat-estimated-cost--total':'session-chat-estimated-cost'}
+    title={`Estimated ${label} (${currency})`}>{formatEstimatedTokenCost(n,unit,!cost?.complete||!complete)}</span>;
+ };
  const breakdown=cost?.breakdown;
  const fieldEstimates=!!cost&&!!tokens;
  const values=[<Fragment key="total">{formatted(tokens?.total_tokens)}{includeCost&&<> ({estimate(costValue,'total')})</>}</Fragment>,<Fragment key="input">{formatted(input)}{fieldEstimates&&<> ({estimate(breakdown?.input,'uncached input')})</>}</Fragment>,<Fragment key="cache">{formatted(cached)}{(cached!==null||fieldEstimates)&&<> ({fieldEstimates&&estimate(breakdown?.cache,'cached input')}{cached!==null&&<>{fieldEstimates&&' | '}<span className="session-chat-cache-hit" title={`Cache hit rate = cached input / input: ${hitText}${!complete?' (recorded requests only)':''}`} style={{color:cacheHitColor(hit)}}>{hitText}</span></>})</>}</Fragment>,<Fragment key="reasoning">{formatted(tokens?.reasoning_output_tokens)}{fieldEstimates&&<> ({estimate(breakdown?.reasoning,'reasoning, included in output')})</>}</Fragment>,<Fragment key="output">{formatted(output)}{fieldEstimates&&<> ({estimate(breakdown?.output,'output, including reasoning')})</>}</Fragment>];

@@ -703,8 +703,9 @@ test('shows complete estimates with default speed and uses native Fast settings 
   writeFileSync(session.log,record(0,'session_meta',{id:session.nativeId})+round(1,'standard','默认速度答复'));
   await page.goto('/');
   const finalAmount=(text:string)=>session.chat.locator('[data-phase="final"]').filter({hasText:text})
-    .locator('.session-chat-message-statistics .session-chat-estimated-cost').first();
+    .getByTitle('Estimated total (USD)',{exact:true});
   await expect(finalAmount('默认速度答复')).toHaveText('<0.01');
+  await expect(finalAmount('默认速度答复')).toHaveCSS('font-weight','700');
   appendFileSync(session.log,event(7,'thread_settings_applied',{thread_settings:{model:'gpt-6-luna',service_tier:'priority'}})+
     round(8,'fast','Fast 速度答复'));
   await expect(finalAmount('Fast 速度答复')).toHaveText('<0.01');

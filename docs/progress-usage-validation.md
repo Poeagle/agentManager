@@ -1,6 +1,6 @@
 # Progress usage validation — 2026-11-15
 
-Final answer and Progress place timing and usage on the same row when space allows. Usage keeps the order total, uncached input, cached input, reasoning and output, followed by rounds and calls. The usage tooltip identifies the fields, prices and units. On narrow screens the same metadata wraps.
+Final answer and Progress place timing and usage on the same row when space allows. Usage keeps the order total, uncached input, cached input, reasoning and output, followed by rounds and calls. The known total amount is bold red. The usage tooltip identifies the fields, prices and units. On narrow screens the same metadata wraps.
 
 | Case | Verified behavior |
 | --- | --- |

@@ -926,7 +926,8 @@ a:focus-visible .conversation-file-reference {outline:2px solid var(--accent);ou
 :root[data-theme="light"] .session-chat-cache-hit {--cache-hit-lightness:32%;}
 .session-chat-estimated-cost {color:#c4a1ff;font-variant-numeric:tabular-nums;}
 .session-chat-tool-counts {color:#79b4ff;font-variant-numeric:tabular-nums;}
-:root[data-theme="light"] .session-chat-estimated-cost {color:#7e22ce;}
+:root[data-theme="light"] .session-chat-estimated-cost:not(.session-chat-estimated-cost--total) {color:#7e22ce;}
+.session-chat-estimated-cost--total {color:var(--error);font-weight:700;}
 :root[data-theme="light"] .session-chat-tool-counts {color:#1d4ed8;}
 
 /* Notifications share submission behavior but use a compact reading/reply view. */
