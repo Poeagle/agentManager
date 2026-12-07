@@ -90,9 +90,9 @@ function ProgressSummary({agent,agentName,count,active,timestamp,progress,progre
           <span className="session-chat-kind">progress</span>
           {showStatistics&&<span className="session-chat-progress-count">{count} {count === 1 ? "item" : "items"}</span>}
           {showStatistics&&timestamp&&<span className="session-chat-progress-time" aria-label="进展时间"><MetadataTime at={timestamp}/></span>}
-          {showStatistics&&(progress||progressScope==='segment')&&<ConversationStatisticsLabel progress interval={!!progress&&!('segment' in progress)} statistics={progress?{...progress,sequence:0}:null}/>}
           {showStatistics&&!active&&(elapsedMs!=null?<time className="session-chat-progress-time" title="Elapsed time for this progress segment">Elapsed {formatElapsedEnglish(elapsedMs)}</time>:progressScope==='segment'?<span className="session-chat-progress-time" title="Segment timing is unavailable">Elapsed —</span>:null)}
           {active ? <span className="session-chat-progress-live">In progress</span> : interrupted ? <span className="session-chat-progress-time">Interrupted</span> : completed ? <span className="session-chat-progress-time">Completed</span> : null}
+          {showStatistics&&(progress||progressScope==='segment')&&<ConversationStatisticsLabel progress interval={!!progress&&!('segment' in progress)} statistics={progress?{...progress,sequence:0}:null}/>}
   </>;
 }
 
@@ -270,7 +270,6 @@ export const ConversationBubble = memo(function ConversationBubble({
         Time pending
       </span>
     ) : null}
-    {!headerMetadata && usage}
     {showStatistics && durationLabel && (
       <span
         className="session-chat-message-duration"
@@ -280,7 +279,7 @@ export const ConversationBubble = memo(function ConversationBubble({
       </span>
     )}
     {message.role==='user'&&<InputDeliveryStatus message={message}/>}
-    {headerMetadata && usage}
+    {usage}
   </>;
   const metadata =
     compact && streaming ? (

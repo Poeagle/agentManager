@@ -16,8 +16,8 @@
 .session-chat-progress-toggle {cursor:pointer;list-style:none;user-select:none;margin-bottom:0;flex-wrap:wrap;}
 .session-chat-progress-toggle::-webkit-details-marker {display:none;}
 .session-chat-progress-disclosure[open]>.session-chat-progress-toggle {margin-bottom:10px;}
-.session-chat-progress-toggle .session-chat-progress-live {margin-left:8px;}
-.session-chat-progress-chevron {margin-left:auto;color:var(--text-secondary);}
+.session-chat-progress-toggle .session-chat-progress-live {margin-left:0;}
+.session-chat-progress-chevron {flex:none;margin-left:auto;color:var(--text-secondary);}
 .session-chat-progress-disclosure[open]>.session-chat-progress-toggle>.session-chat-progress-chevron {transform:rotate(180deg);}
 .session-chat-progress-count {font-size:11px;font-weight:400;color:var(--text-muted);}
 .session-chat-progress-toggle .session-chat-message-statistics {font-size:11px;font-weight:400;color:var(--text-secondary);}
@@ -132,8 +132,8 @@
   font-weight: 600;
 }
 .session-chat-final-meta .session-chat-message-meta {align-items:flex-start;flex-wrap:nowrap;}
-.session-chat-final-info {display:flex;flex:1;align-items:center;align-content:center;flex-wrap:wrap;min-width:0;min-height:22px;gap:inherit;}
-.session-chat-final-info .session-chat-message-statistics {overflow-wrap:anywhere;}
+.session-chat-final-info {display:flex;flex:1;align-items:center;align-content:center;flex-wrap:wrap;min-width:0;min-height:22px;gap:2px 8px;}
+.session-chat-message-statistics {min-width:0;overflow-wrap:anywhere;}
 .session-chat-final-meta .session-chat-message-meta>button {flex:none;}
 .session-chat-message-final>.session-chat-body {padding:14px;}
 .session-chat-message-final .conversation-markdown {line-height:1.72;}

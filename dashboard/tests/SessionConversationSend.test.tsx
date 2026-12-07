@@ -676,7 +676,7 @@ describe('conversation send transaction', () => {
     const pending=await screen.findByRole('status',{name:'正在执行的进展 5'});
     expect(pending.closest('.session-chat-progress')).toHaveTextContent('5 items');
     expect(pending.querySelector('.session-chat-live-tool>summary')).toHaveTextContent('Run command · npm run build');
-    expect(pending.querySelector('time')).toHaveAttribute('dateTime',stamp);expect(pending.querySelector('.session-chat-metadata-row')).toHaveTextContent('Input');
+    expect(pending.querySelector('time')).toHaveAttribute('dateTime',stamp);expect(pending.querySelector('.session-chat-message-statistics')).toHaveAttribute('title',expect.stringContaining('Input'));
     const timing=screen.getByRole('group',{name:'实时进展计时'});
     expect(timing).toHaveTextContent('calling:');expect(timing).not.toHaveTextContent('npm run build');
     expect(screen.getByText('Event stream connected')).toBeVisible();
@@ -784,7 +784,8 @@ describe('conversation send transaction', () => {
     expect(header).toHaveTextContent('4 items');
     expect(header.querySelector('.session-chat-message-statistics')).toHaveAttribute('title',expect.stringContaining('Total 2,700;'));
     expect(header).toHaveTextContent('3 rounds | 3 calls');
-    expect(header.textContent?.includes('Est. USD')).toBe(cost!==null);
+    expect(header).not.toHaveTextContent('Est. USD');
+    expect(header.querySelector('.session-chat-estimated-cost')?.textContent??null).toBe(cost===null?null:'0.08');
     expect(pending).toHaveTextContent('npm test');
   });
   it('updates the active progress total without mixing other native sessions',async()=>{

@@ -6,14 +6,14 @@ const interval={tokens:{total_tokens:200},requests:1,tool_calls:2,tool_rounds:1,
 const label=()=>document.querySelector('.session-chat-message-statistics')!;
 describe('English message metadata',()=>{
  it('shows fixed field/value ordering and rounds before calls for the current interval',()=>{
-  render(<ConversationStatisticsLabel interval statistics={{...base,interval}}/>);expect(label()).toHaveTextContent('Total｜Input｜Cache｜Reasoning｜Output｜Est. USD : 200 (—)｜—｜—｜—｜— · 1 round | 2 calls');expect(label()).toHaveAttribute('title',expect.stringContaining('Usage for this Item'));
+  render(<ConversationStatisticsLabel interval statistics={{...base,interval}}/>);expect(label()).toHaveTextContent('200 (—)｜—｜—｜—｜— · 1 round | 2 calls');expect(label()).toHaveAttribute('title',expect.stringContaining('Usage for this Item'));
  });
  it('uses conclusion interval data instead of native turn totals',()=>{
   render(<ConversationStatisticsLabel statistics={{...base,interval,conclusion:{...interval,start_at:null,end_at:null,elapsed_ms:null}}}/>);expect(label()).not.toHaveTextContent('summary ·');expect(label()).toHaveTextContent('200 (—)｜');expect(label()).not.toHaveTextContent('1K');expect(label()).toHaveAttribute('title',expect.stringContaining('Usage between completed Final boundaries'));
  });
  it('omits redundant interval prefixes and colors only the USD value and tool counts',()=>{
   render(<ConversationStatisticsLabel interval statistics={{...base,interval:{...interval,cost:{amount:1.267,unit:'credits',complete:true}}}}/>);
-  expect(label().textContent).toMatch(/^Total｜/);expect(label()).not.toHaveTextContent('step ·');
+  expect(label().textContent).toMatch(/^200 \(0.05\)｜/);expect(label()).not.toHaveTextContent('Est. USD');expect(label()).not.toHaveTextContent('step ·');
   expect(document.querySelector('.session-chat-estimated-cost')).toHaveTextContent('0.05');
   expect(document.querySelector('.session-chat-tool-counts')).toHaveTextContent('1 round | 2 calls');
   expect(document.querySelector('.session-chat-estimated-cost')).not.toHaveTextContent('Est. Cr');

@@ -1,6 +1,6 @@
 # Progress usage validation — 2026-11-15
 
-The metadata uses `Total｜Input｜Cache｜Reasoning｜Output｜Est. Cr : ...` and `4 rounds | 7 calls`. Credit is a current-rate subscription reference, not an invoice. API engines suppress subscription Credit.
+Final answer and Progress place timing and usage on the same row when space allows. Usage keeps the order total, uncached input, cached input, reasoning and output, followed by rounds and calls. The usage tooltip identifies the fields, prices and units. On narrow screens the same metadata wraps.
 
 | Case | Verified behavior |
 | --- | --- |

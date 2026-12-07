@@ -28,7 +28,6 @@ export function ConversationStatisticsLabel({statistics,interval=false,progress=
  const formatted=(value:number|null|undefined)=>{const n=valid(value);return n===null?'—':partialPrefix+number(n);};
  const cost=value?.cost,unit=cost?.unit??'USD',includeCost=cost!==null,costValue=valid(cost?.amount);
  const currency=unit==='credits'?'USD':unit;
- const costLabel=currency==='CNY'?'Est. CNY':currency==='USD'?'Est. USD':'Est. cost';
  const exact=(value:number|null|undefined)=>valid(value)===null?'unknown':new Intl.NumberFormat('en').format(value!);
  const title=[
   summary?'Usage between completed Final boundaries.':progress?'Usage for the Items in this Progress.':part?'Usage for this Item.':'Cumulative usage for this native turn (legacy snapshot).',
@@ -42,10 +41,9 @@ export function ConversationStatisticsLabel({statistics,interval=false,progress=
  const breakdown=cost?.breakdown;
  const fieldEstimates=!!cost&&!!tokens;
  const values=[<Fragment key="total">{formatted(tokens?.total_tokens)}{includeCost&&<> ({estimate(costValue,'total')})</>}</Fragment>,<Fragment key="input">{formatted(input)}{fieldEstimates&&<> ({estimate(breakdown?.input,'uncached input')})</>}</Fragment>,<Fragment key="cache">{formatted(cached)}{(cached!==null||fieldEstimates)&&<> ({fieldEstimates&&estimate(breakdown?.cache,'cached input')}{cached!==null&&<>{fieldEstimates&&' | '}<span className="session-chat-cache-hit" title={`Cache hit rate = cached input / input: ${hitText}${!complete?' (recorded requests only)':''}`} style={{color:cacheHitColor(hit)}}>{hitText}</span></>})</>}</Fragment>,<Fragment key="reasoning">{formatted(tokens?.reasoning_output_tokens)}{fieldEstimates&&<> ({estimate(breakdown?.reasoning,'reasoning, included in output')})</>}</Fragment>,<Fragment key="output">{formatted(output)}{fieldEstimates&&<> ({estimate(breakdown?.output,'output, including reasoning')})</>}</Fragment>];
- return <span className="session-chat-message-statistics" title={title}>
+ return <span className="session-chat-message-statistics" role="group" aria-label={title} title={title}>
   {coverage&&coverage!=='complete'&&<span className="session-chat-statistics-coverage">{coverageLabel} · </span>}
   {shared&&<span>Shared request · </span>}
-  <span>Total｜Input｜Cache｜Reasoning｜Output{includeCost?`｜${costLabel}`:''} : </span>
   {values.map((value,index)=><Fragment key={index}>{index>0&&'｜'}{value}</Fragment>)} · <span className="session-chat-tool-counts">
    {count(value?.requests)} {value?.requests===1?'round':'rounds'} | {count(value?.tool_calls)} {value?.tool_calls===1?'call':'calls'}
   </span>
