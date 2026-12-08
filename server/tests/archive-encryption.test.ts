@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import * as fs from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import Fastify from 'fastify';
@@ -17,6 +18,8 @@ import { getKnowledge, knowledgeStartupCatalog, permanentlyDeleteMemory, searchT
 import { captureTabConversationMemory, listTabConversationMemory, readTabConversationMemory } from '../src/services/tab-conversation-memory.js';
 import { migrateTabStorage, tabStoragePath } from '../src/services/tab-storage.js';
 import { createTestDatabase } from './helpers/database.js';
+
+vi.mock('node:fs/promises', { spy: true });
 
 const title = '保密标题 历史迁移验收';
 const secret = 'confidential-memory-body-fixture';
@@ -174,10 +177,23 @@ it('copies encrypted archives to a configured agent root and authenticates metad
   vi.stubEnv('AGENTMANAGER_TAB_STORAGE_DIR', join(keys, 'tabs'));
   expect(await migrateTabStorage()).toMatchObject({ archives: 1, failed: 0 });
   expect(readFileSync(join(tabStoragePath(id), 'conversation.enc'))).toEqual(readFileSync(join(previous, 'conversation.enc')));
-  expect((await listTabConversationMemory(id, { limit: 1 }))?.messages[0].text).toBe(message);
   const index = join(tabStoragePath(id), 'index.json');
-  const value = readFileSync(index);
-  value[value.length - 1] ^= 1;
-  writeFileSync(index, value);
+  const original = readFileSync(index);
+  const fingerprint = statSync(index);
+  const { open } = await vi.importActual<typeof fs>('node:fs/promises');
+  // Same-size in-place writes can share an inode and both filesystem timestamps.
+  vi.spyOn(fs, 'open').mockImplementation(async (...args) => {
+    const file = await open(...args);
+    if (args[0] === index) vi.spyOn(file, 'stat').mockResolvedValue(fingerprint);
+    return file;
+  });
+
+  expect((await listTabConversationMemory(id, { limit: 1 }))?.messages[0].text).toBe(message);
+  const tampered = Buffer.from(original);
+  tampered[tampered.length - 1] ^= 1;
+  writeFileSync(index, tampered);
   await expect(listTabConversationMemory(id, { limit: 1 })).rejects.toThrow('密文校验失败');
+  writeFileSync(index, original);
+  expect((await listTabConversationMemory(id, { limit: 1 }))?.messages[0].text).toBe(message);
+  expect((await listTabConversationMemory(id, { limit: 1 }))?.messages[0].text).toBe(message);
 });

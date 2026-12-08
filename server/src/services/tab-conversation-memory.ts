@@ -32,7 +32,7 @@ const maxMessageBytes = 16 * 1024 * 1024;
 const scanBytes = 2 * maxMessageBytes;
 const memoryRoot = tabStorageRoot;
 const writes = new Map<string, Promise<unknown>>();
-const indexCache = new Map<string, { fingerprint: string; data: Index; bytes: number }>();
+const indexCache = new Map<string, { digest: string; data: Index; bytes: number }>();
 const maxIndexCacheBytes = 16 * 1024 * 1024;
 let indexCacheBytes = 0;
 let activeRegexSearches = 0;
@@ -87,28 +87,29 @@ async function readIndex(path: string, storageRoot = memoryRoot(), migrating = f
   });
   if (!file) return empty;
   try {
-    const stat = await file.stat();
-    const fingerprint = [stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs].join(':');
+    const data = await file.readFile();
+    const encrypted = archiveCiphertext(data);
+    // An in-place overwrite can leave filesystem timestamps and size unchanged.
+    const digest = encrypted && archiveEncryptionEnabled() && !migrating && data.length <= maxIndexCacheBytes
+      ? createHash('sha256').update(data).digest('hex') : null;
     const cached = indexCache.get(path);
     if (cached) {
       indexCache.delete(path);
-      if (cached.fingerprint === fingerprint && archiveEncryptionEnabled()) {
+      if (cached.digest === digest) {
         indexCache.set(path, cached);
         return cached.data;
       }
       indexCacheBytes -= cached.bytes;
     }
-    const data = await file.readFile();
-    const encrypted = archiveCiphertext(data);
     if (!encrypted && archiveEncryptionEnabled() && !migrating) throw Error('agent 归档索引尚未完成加密迁移');
     const index: Index = JSON.parse((encrypted ? openArchive(data, archiveIdentity(path, 'index')) : data).toString('utf8'));
     if (encrypted !== (index.encrypted === true)) throw Error('agent 归档索引格式不一致');
     if (!Number.isSafeInteger(index.bytes) || index.bytes < 0 || !Array.isArray(index.sources) || !Array.isArray(index.entries)) {
       throw Error('agent 归档索引无效');
     }
-    if (encrypted && stat.size <= maxIndexCacheBytes && !migrating) {
-      indexCache.set(path, { fingerprint, data: index, bytes: stat.size });
-      indexCacheBytes += stat.size;
+    if (digest) {
+      indexCache.set(path, { digest, data: index, bytes: data.length });
+      indexCacheBytes += data.length;
       while (indexCacheBytes > maxIndexCacheBytes || indexCache.size > 32) {
         const oldest = indexCache.keys().next().value!;
         indexCacheBytes -= indexCache.get(oldest)!.bytes;
