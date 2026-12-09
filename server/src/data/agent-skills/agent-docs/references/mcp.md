@@ -62,7 +62,7 @@
 
 共享记忆用于可以复用的事实、约定和长期纠正。保存前先搜索现有条目。
 
-- `search` 可传 `query`、`scope` 和 `limit`。遇到相关的启动记忆标题时，用它作为 `query` 并指定对应作用域。省略范围时搜索所有当前可访问的作用域，合计默认最多 5 条。结果包含累计 `agent_read_count`。
+- `search` 用字符串 `query` 查找，可另传 `scope` 和 `limit`。`keywords` 是 `add`、`update` 和 `merge` 可选的条目标签。遇到相关的启动记忆标题时，用它作为 `query` 并指定对应作用域。省略范围时搜索所有当前可访问的作用域，合计默认最多 5 条。结果包含累计 `agent_read_count`。
 - 用 `projects.list` 返回的 `project_id` 搜索或读取另一个有权访问的项目。写入使用当前 agent 的项目或平台作用域。
 - `read` 传 `item_id` 和相应的 `scope`，成功取得正文会增加读取次数。具备写权限时可用 `history: true` 读取当前元数据，包括已归档条目。
 - `add` 和 `update` 写入 `title`、`description` 和完整的 `content`。标题说明适用情形，正文只留结论和必要条件。更新时改原条目并删去重复和过时内容。可带 `keywords` 和 `message_id`。[写法与示例](knowledge.md#提炼并直接保存)
@@ -101,7 +101,9 @@ QQ WebSocket 和签名 Webhook 都支持单聊及已有群 @ 消息的语音附�
 
 双击机器人名或会话名可改显示名。「会话设置」管理当前用户映射和项目订阅。网页使用 `POST /api/platform-ai/channel-tabs` 或 `PUT /api/platform-ai/channel-tabs/:id` 保存 `{channel_id, name, prompt, conversation?: {id, title}, projects: {recipient_id, project_ids}}`，编辑仅提交改动字段。可选的 `conversation` 只修改已授权会话的显示名称。平台网页会话使用 `channel_id: null` 并省略 `recipient_id`。查询当前用户拥有的项目和接收目标使用 `GET /api/platform-ai/project-notifications`，传 `query: {"scope":"owned"}`。网页通过 `POST /api/platform-ai/channel-tabs/conversations/:id/session` 连接原生会话，传 `activate:false` 仅准备只读记录。访问按 `agent_api` 权限、聊天归属和当前绑定校验。
 
-QQ、企微等普通渠道消息和后台项目汇报命中发送提醒时，平台自动简要压缩，然后以原消息 ID 继续投递。等待空闲或暂时无法读取历史时保留在队列。调用 `GET /api/platform-ai/conversations/:id` 核对拥有且仍有权访问的渠道会话。普通消息看 `messages[].status` 和 `error`，项目汇报看 `messages[].report`。待投递或结果待确认时沿用原回执。
+网页平台 AI 输入与追问用 `POST /api/platform-ai/messages`，提交 `content` 和 `request_id`，追问时带网页对话的 `conversation_id`。传入 Channels 原生对话 ID 会收到 `409` 和「请在 Channels 的原生对话中发送」。
+
+QQ、企微普通消息从已绑定的原聊天进线，网页 Channels 打开的原生对话按会话输入流程发送。普通进线和后台项目汇报命中发送提醒时，平台自动简要压缩，以原消息 ID 继续投递。等待空闲或暂时无法读取历史时保留在队列。用 `GET /api/platform-ai/conversations/:id` 查看普通消息的 `messages[].status`、`error` 和 `native_client_id`，以及后台汇报的 `messages[].report`。拿到 `native_client_id` 后可在相应原生会话历史匹配用户消息的 `client_id`。普通渠道每个原生轮次投递一条 Final answer。需要分段展示时把段落写进同一份最终回复。
 
 企微原文随普通会话输入提交。用户可能在追问已送达的通知时，用 `agents.channel_notices`，或运行 `platform_api.py channel-notices`。确认目标后，用返回的 `message_id` 和 `route_id` 调 `continue_channel_notice`，备用命令为 `platform_api.py continue-channel-notice --message-id "$message_id" --route-id "$route_id"`。平台复核聊天、轮次、账号与项目权限，再转发用户原话。候选不唯一时按项目和 agent 澄清。
 
@@ -109,6 +111,13 @@ superAgent 缺少领域数据时直接委派给目标项目。用 `agents.send` 
 
 已知工具动作时直接调用。未知接口用任务关键词调用 `platform_api.search`，只对最匹配的接口调用 `describe`。多个独立操作合成一个 `platform_api.batch`，用返回的回执核对每项结果。History、Memory 和 Skill 按需搜索。
 
+### 跟进项目会话
+
+从渠道直发给已有项目会话时，先确认目标 `session_id`、写权限和当前原生 ID。通过 `platform_api.call` 调用 `POST /api/sessions/:id/input`。正文例如 `{"input":"复验后回传结果","source":"conversation","client_id":"review-01","expected_native_id":"opaque-native-id","after_current_turn":true}`。外层另传本次调用的 `request_id`。仅在要等本轮结束时传 `after_current_turn:true`，给子 agent 派工用 `agents.send`。
+
+目标项目返回 `409` 且带 `submission:"rejected"` 和 `send_guard` 时，按 `send_guard.required_action` 识别目标会话的规则。`POST /api/sessions/:id/input-check` 可复核同一输入。命中 `brief` 时，网页的「简要压缩」会用 `GET /api/sessions/:id/conversation/brief` 准备历史，再通过 `POST /api/sessions/:id/new-conversation` 在同一 agent 接续，新会话有自己的原生 ID。需要保留原生 ID 时，具备写权限的管理员会话所有者可在支持的空闲会话用 `POST /api/sessions/:id/compact`，带 `expected_native_id` 请求原生压缩。等压缩完成后重新检查；规则仍命中时，报告规则和待处理状态。缺少 `send_guard` 的 `409` 按回执错误核对绑定、重复输入或队列状态。
+
+`202` 的 `queued` 或 `submitted` 是平台提交回执。用 `GET /api/sessions/:id/conversation` 核对返回的 `native_id`，以及相同 `client_id` 的用户消息，记录可用的 `turn_id`。要求原会话接收时，原生 ID 必须与预期相同。结果未知时沿用原标识查回执，避免重复投递。
 
 ## 批量并行调用
 

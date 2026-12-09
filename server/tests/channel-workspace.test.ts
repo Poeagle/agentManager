@@ -253,6 +253,15 @@ describe('persistent channel workspace', () => {
       .toBe('<octoally_channel_role>\n角色\n</octoally_channel_role>');
     const old = await app.inject({url:endpoint+'/messages',method:'POST',headers:{cookie},payload:{conversation_id:id,request_id:'removed-path',content:'你好'}});
     expect(old.statusCode).toBe(409);
+    expect(old.json()).toEqual({error:'请在 Channels 的原生对话中发送'});
+    const catalog = (query: string) => app.inject({url:'/api/agent-docs/apis',headers:{authorization},query:{q:query}});
+    const match = await catalog('网页平台 AI 输入');
+    expect(match.json().endpoints).toEqual(expect.arrayContaining([
+      expect.objectContaining({endpoint_id:'POST /api/platform-ai/messages',description:expect.stringContaining('网页平台 AI')}),
+    ]));
+    expect((await catalog('渠道跟进项目会话')).json().endpoints[0]).toMatchObject({endpoint_id:'POST /api/sessions/:id/input'});
+    const details = await app.inject({url:'/api/agent-docs/apis',headers:{authorization},query:{endpoint_id:'POST /api/platform-ai/messages'}});
+    expect(details.json().endpoint.parameters).toContain(old.json().error);
   });
 
   it('briefly compacts a channel report after a reminder and keeps the normal web confirmation', async () => {

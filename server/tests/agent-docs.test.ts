@@ -717,12 +717,16 @@ it('uses the same search results and live project permissions through MCP', asyn
     expect(tools.map(tool => tool.name)).toEqual(['agents', 'memory', 'skill', 'feedback', 'platform_api', 'history', 'projects', 'scheduled_tasks']);
     const memoryTool = tools.find(tool => tool.name === 'memory')!;
     expect(memoryTool.description).toContain('read the selected item_id');
+    expect(memoryTool.inputSchema.properties?.action).toMatchObject({description:expect.stringContaining('search uses query')});
+    expect(memoryTool.inputSchema.properties?.keywords).toMatchObject({description:expect.stringContaining('add, update and merge')});
+    expect(await first.callTool({name:'memory',arguments:{action:'search',scope:'project',keywords:['推送']}}))
+      .toMatchObject({isError:true,structuredContent:{status_code:400,fields:['keywords']}});
     expect(memoryTool.inputSchema.properties?.content).toMatchObject({
       description: expect.stringMatching(/Lead with the conclusion.*revise the existing text in place.*redundant or outdated text/),
     });
     const channelMemoryTool = PLATFORM_TOOLS.find(tool => tool.function.name === 'memory')!.function;
     expect(channelMemoryTool).toMatchObject({ description: memoryTool.description,
-      parameters: { properties: { content: memoryTool.inputSchema.properties?.content } },
+      parameters: { properties: { content: memoryTool.inputSchema.properties?.content, keywords: memoryTool.inputSchema.properties?.keywords } },
     });
     const overview = await first.callTool({ name: 'memory', arguments: { action: 'search', scope: 'project' } });
     expect(overview.structuredContent).toMatchObject({ items: [expect.objectContaining({ id: 'fixture-rule' })] });
@@ -2769,21 +2773,30 @@ it.each(['claude', 'codex'].flatMap(agent => [
 
   const browser = createSession(owner);
   const headers = { cookie: sessionCookieName() + '=' + browser };
-  const check = await app.inject({ method: 'POST', url: '/api/sessions/' + target + '/input-check',
-    headers, payload: { input: '从网页发送' } });
+  const path = '/api/sessions/' + target;
+  const payload = { input: '从网页发送', source: 'conversation', after_current_turn, client_id: 'fixture-direct-input' };
+  const check = await app.inject({ method: 'POST', url: path + '/input-check', headers, payload: { input: payload.input } });
   expect(check.statusCode).toBe(200);
   expect(check.json()).toMatchObject({
-    context_percent: 85, needs_confirmation: action === 'brief',
+    native_id: native, context_percent: 85, needs_confirmation: action === 'brief',
     required_action: action === 'brief' ? 'brief' : null, cache_miss_estimate: null,
   });
-  const direct = await app.inject({ method: 'POST', url: '/api/sessions/' + target + '/input',
-    headers, payload: { input: '从网页发送', source: 'conversation', after_current_turn } });
+  const direct = await app.inject({ method: 'POST', url: path + '/input', headers,
+    payload: { ...payload, expected_native_id: native } });
   if (status === 'rejected') {
     expect(direct.statusCode).toBe(409);
-    expect(direct.json()).toMatchObject({ submission: 'rejected', send_guard: { required_action: 'brief' } });
+    expect(direct.json()).toMatchObject({ submission: 'rejected', send_guard: { native_id: native, required_action: 'brief' } });
+    expect(submit).not.toHaveBeenCalled();
   } else {
     expect(direct.statusCode).toBe(202);
     expect(direct.json()).toMatchObject({ status });
+    expect(submit.mock.lastCall?.slice(0,3)).toEqual([expect.objectContaining({nativeId:native}), payload.input, payload.client_id]);
+    const page = { cache_drops:[], statistics:[], metadata:null, available:true, has_more:false, reset:false, generation:'fixture' };
+    const read = vi.spyOn(history, 'readConversation').mockResolvedValue({...page, messages:[]});
+    expect((await app.inject({url:path + '/conversation',headers})).json()).toMatchObject({native_id:native,messages:[]});
+    const received = {id:'native-receipt',role:'user' as const,text:payload.input,timestamp:null,client_id:payload.client_id,turn_id:'fixture-turn'};
+    read.mockResolvedValue({...page,messages:[received]});
+    expect((await app.inject({url:path + '/conversation',headers})).json()).toMatchObject({native_id:native,messages:[received]});
   }
 });
 

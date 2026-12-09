@@ -673,6 +673,11 @@ describe('platform AI configuration and access boundaries', () => {
     expect(first.statusCode).toBe(202);
     expect(repeated.json()).toMatchObject({duplicate: true, message_id: first.json().message_id});
     expect((getDb().prepare('SELECT COUNT(*) AS n FROM platform_ai_messages').get() as any).n).toBe(1);
+    const followUp = await app.inject({method:'POST',url:'/api/platform-ai/messages',headers:{cookie},
+      payload:{content:'显示最近更新',request_id:'web-follow-up',conversation_id:first.json().conversation_id}});
+    expect(followUp.statusCode).toBe(202);
+    expect(followUp.json()).toMatchObject({conversation_id:first.json().conversation_id});
+    expect(followUp.json().message_id).not.toBe(first.json().message_id);
   });
 });
 

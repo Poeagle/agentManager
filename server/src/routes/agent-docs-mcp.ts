@@ -145,8 +145,9 @@ const metadata = {
   content: knowledgeWriteFields.content.optional().describe('Full Markdown body for add, create or update.'),
 };
 const memory = z.strictObject({
-  action: actionSchema('memory', 'delete archives. Use purge only on an explicit request to permanently delete a specific memory. Restore uses the archived revision. For defer take scope and threshold from the maintenance receipt. Access lists eligible recipients of your personal item.'),
+  action: actionSchema('memory', 'search uses query for a search term. add, update and merge accept optional keywords as entry metadata. delete archives. Use purge only on an explicit request to permanently delete a specific memory. Restore uses the archived revision. For defer take scope and threshold from the maintenance receipt. Access lists eligible recipients of your personal item.'),
   ...metadata,
+  keywords: metadata.keywords.describe('Optional entry tags for add, update and merge. For search, pass query.'),
   merge_sources: memoryMergeSources.optional().describe('For merge, provide the other current memory IDs and revisions from the same scope.'),
   threshold: memoryDeferFields.threshold.optional().describe('For defer, use the threshold returned in memory_maintenance.'),
   description: metadata.description.describe('One sentence describing when the memory applies. Required for add and update.'),
@@ -468,7 +469,7 @@ function agentCapabilityRegistry(call: TabApi) {
     annotations: { openWorldHint: false },
   }, input => agentsAction(call, input));
   register('memory', {
-    description: 'Find, read or update user-private or shared memory. Search using a startup title or task words and its scope, then read the selected item_id. Before adding, search for a matching item and update it in place. If a write returns memory_maintenance, review same-scope duplicates once in the current task; merge only equivalent entries and defer when no safe match exists. Use project_id for another accessible project.',
+    description: 'Find, read or update user-private or shared memory. Use search with query and scope to find a startup title or task words, then read the selected item_id. Before adding, search for a matching item and update it in place. If a write returns memory_maintenance, review same-scope duplicates once in the current task; merge only equivalent entries and defer when no safe match exists. Use project_id for another accessible project.',
     inputSchema: memory,
     annotations: { openWorldHint: false },
   }, input => knowledgeAction(call, 'memory', input));

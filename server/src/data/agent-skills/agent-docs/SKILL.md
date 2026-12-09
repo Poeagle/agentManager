@@ -25,7 +25,7 @@ description: Use AgentManager tools for agents, Codex accounts, collaboration, h
 | 按用户要求整理失败经验 | `feedback.list` 按项目、用户、agent 或日期筛选，再用 `feedback.read` 核对证据。整理本人记录时两步均传 `scope: "mine"`。[整理步骤](references/agent-feedback.md#用户触发整理) |
 | 按用户要求删除指定失败记录 | 先用 `feedback.read` 以 `scope: "mine"` 核对本人记录。仅在用户明确要求删除后调用 `feedback.delete`，该动作只传 `record_id` 和当前 `base_revision`。[删除步骤](references/agent-feedback.md#用户触发删除) |
 | 回查以前的对话 | `history.search` → `history.read`，后者传返回的 ID 作为 `message_id`。[归档和备用命令](references/memory.md) |
-| 查找或更新个人及共享记忆 | `memory.search` 按任务词或启动标题查找，再用 `memory.read`。按返回的作用域和条目 ID 更新已有内容。跨项目仅自己可见用 `private-platform`，限当前项目用 `private-project`。个人工作目录和凭据使用说明用 `private-platform`。[共享知识](references/knowledge.md) |
+| 查找或更新个人及共享记忆 | `memory.search` 用 `query` 按任务词或启动标题查找，再用 `memory.read`。按返回的作用域和条目 ID 更新已有内容。跨项目仅自己可见用 `private-platform`，限当前项目用 `private-project`。个人工作目录和凭据使用说明用 `private-platform`。[共享知识](references/knowledge.md) |
 | 自动精简已达阈值的记忆 | 收到 `memory_maintenance` 时查本作用域同主题候选。用 `memory.merge` 合并确实重复的条目，无合适候选时用 `memory.defer`。[自动精简步骤](references/knowledge.md#自动精简同主题记忆) |
 | 把成熟做法整理成 Skill | 用 `skill.search` 查同作用域的条目，更新或创建后用代表性场景验收。核对原读者权限，再归档被完整覆盖的记忆。[判断与验收](references/knowledge.md#判断记忆是否值得写成-skill) |
 | 归档或永久删除记忆 | `memory.delete` 归档，可恢复。用户明确要求永久删除指定记忆时，用 `memory.purge`。[永久删除与恢复](references/knowledge.md#归档与永久删除) |
@@ -34,6 +34,7 @@ description: Use AgentManager tools for agents, Codex accounts, collaboration, h
 | 查询、创建、调整或运行定时任务 | `scheduled_tasks.create` 默认使用当前项目 agent 或渠道会话。用 `list` 找任务 ID，用 `runs` 查运行记录。[定时任务](references/scheduled-tasks.md) |
 | 接续已送达的企微通知 | `agents.channel_notices` → `agents.continue_channel_notice`，用返回的 `message_id` 和 `route_id`。[渠道工作流](references/mcp.md#渠道-agent) |
 | 查询 Channels agent 和聊天 | `platform_api.call` 使用 `GET /api/platform-ai/channel-tabs`，按返回的 `session_id` 查原生对话。[渠道工作流](references/mcp.md#渠道-agent) |
+| 从渠道跟进既有项目会话 | 对有写权限的目标用 `POST /api/sessions/:id/input`，按目标的发送保护处理，再用原生会话 ID 和 `client_id` 查接收回执。[跟进与回执](references/mcp.md#跟进项目会话) |
 | 共享 agent、管理授权及其他平台操作 | 已知接口用 `platform_api.call`。未知时按任务词 `search`，选中一条后 `describe`。按目录中的 `transport` 调用。[API 与权限](references/access.md) |
 
 平台中的每个工作入口称为 agent，负责协调的角色称为 superAgent。`source_tab_id`、`tab_id` 和 `target_tab_ids` 是定位这些 agent 的现有接口参数。
