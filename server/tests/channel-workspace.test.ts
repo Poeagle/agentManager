@@ -17,14 +17,14 @@ import { skillsRoutes } from '../src/routes/skills.js';
 import { agentDocsRoutes } from '../src/routes/agent-docs.js';
 import { getAgent } from '../src/services/agents/index.js';
 import { detachManagedAgent } from '../src/services/agents/host.js';
-import { AgentSubmissionError } from '../src/services/agents/submission.js';
+import { AgentAccountHandoffError, AgentSubmissionError } from '../src/services/agents/submission.js';
 import { agentDocsLaunch } from '../src/services/agent-docs.js';
 import { getAgentDocsBatch, openAgentDocsBatch } from '../src/services/agent-docs-batches.js';
 import { listTabConversationMemory } from '../src/services/tab-conversation-memory.js';
 import * as manager from '../src/services/session-manager.js';
 import * as reader from '../src/services/conversation-reader.js';
 import { PlatformAiWorker } from '../src/services/platform-ai/worker.js';
-import { reconcileChannelSession, wakeChannelSession } from '../src/services/platform-ai/channel-session.js';
+import { recordChannelContinuation, reconcileChannelSession, wakeChannelSession } from '../src/services/platform-ai/channel-session.js';
 import { getConversation, enqueueNotice, trackTask } from '../src/services/platform-ai/store.js';
 import { createTestDatabase } from './helpers/database.js';
 import { displayablePlatformDeveloperContext } from '../src/shared/conversation-context.js';
@@ -394,6 +394,65 @@ describe('persistent channel workspace', () => {
     expect((await app.inject({url:'/api/sessions/'+sessionId+'/conversation',headers:{cookie}})).statusCode).toBe(404);
   });
 
+  it('uses the shared subscription fallback for a rejected first channel launch', async () => {
+    const channel=boundChannel();
+    const adapter=getAgent('codex');
+    const backup='account:channel-backup';
+    getDb().prepare("INSERT INTO agent_environments(id,agent_id,name,kind,enabled,config) VALUES(?,'codex','Backup','account',1,'{}')").run(backup);
+    vi.spyOn(adapter.quota,'handoffReason').mockImplementation((_context,error)=>error instanceof AgentAccountHandoffError?error.reason:undefined);
+    vi.spyOn(adapter.quota,'handoffAccounts').mockReturnValue([{id:backup,label:'Backup'}]);
+    const verify=vi.spyOn(adapter.quota,'verifyHandoffAccount').mockResolvedValue(undefined);
+    const launch=vi.spyOn(manager,'spawnSession').mockRejectedValueOnce(new AgentAccountHandoffError('model_unsupported'))
+      .mockImplementation(async id=>{
+        expect(manager.getSession(id)?.agent_environment_id).toBe(backup);
+        getDb().prepare("UPDATE sessions SET native_session_id='backup-native',status='running' WHERE id=?").run(id);
+      });
+    const submit=vi.spyOn(adapter.input,'submit').mockResolvedValue(true);
+    const {message_id}=acceptChannelMessage({...channel,secrets:{}},
+      {chatId:'receiver',externalUserId:'external-owner',messageId:'first-launch',content:'你好'});
+    worker.tick(); await worker.drain();
+    expect(launch).toHaveBeenCalledTimes(2);
+    expect(verify).toHaveBeenCalledWith(expect.objectContaining({actorUserId:userId}),backup);
+    expect(submit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({nativeId:'backup-native'}),'你好',message_id,[],{afterCurrentTurn:true});
+  });
+
+  it.each(['capacity','account switch'] as const)('sends only the recovered answer after %s', async recovery => {
+    const channel = boundChannel();
+    vi.spyOn(manager,'spawnSession').mockImplementation(async id => {
+      getDb().prepare("UPDATE sessions SET native_session_id='original',status='running' WHERE id=?").run(id);
+    });
+    const submit=vi.spyOn(getAgent('codex').input,'submit').mockResolvedValue(true);
+    const {conversation_id,message_id}=acceptChannelMessage({...channel,secrets:{}},
+      {chatId:'receiver',externalUserId:'external-owner',messageId:'channel-input',content:'你好'});
+    worker.tick(); await worker.drain();
+    const sessionId=getConversation(conversation_id)!.session_id!;
+    const job={session_id:sessionId,native_id:'original',root_turn_id:'failed',failed_turn_ids:['failed'],user_id:userId,
+      attempt:1,max_attempts:3,status:'submitting',next_retry_at:null,retry_turn_id:null,client_id:'continued'} as const;
+    getDb().prepare('INSERT INTO conversation_retries (session_id,native_id,root_turn_id,data) VALUES (?,?,?,?)')
+      .run(sessionId,'original','failed',JSON.stringify(job));
+    const history=vi.spyOn(reader,'readConversation').mockResolvedValue({messages:[
+      {id:'input',role:'user',turn_id:'failed',client_id:message_id,text:'你好',timestamp:null},
+      {id:'failure',role:'assistant',phase:'error',turn_id:'failed',text:'暂不可用',timestamp:null},
+    ],metadata:null,cache_drops:[],has_more:false,statistics:[],reset:false,generation:'test',available:true});
+    const outbox=()=>getDb().prepare('SELECT content FROM platform_ai_outbox WHERE conversation_id=?').all(conversation_id);
+    const reconcile=async()=>{wakeChannelSession(sessionId);await reconcileChannelSession(sessionId,Date.now());};
+    await reconcile();
+    expect(outbox()).toEqual([]);
+    const target=recovery==='account switch'?'replacement':'original';
+    getDb().prepare('UPDATE sessions SET native_session_id=? WHERE id=?').run(target,sessionId);
+    await reconcile();
+    expect(outbox()).toEqual([]);
+    recordChannelContinuation({...job,failed_turn_ids:[...job.failed_turn_ids]},[message_id],target);
+    history.mockImplementation(async()=>({messages:[
+      {id:'continuation',role:'user',turn_id:'next',client_id:'continued',text:'接续上一任务',timestamp:null},
+      {id:'answer',role:'assistant',phase:'final',turn_id:'next',text:'你好！',timestamp:null},
+    ],metadata:null,cache_drops:[],has_more:false,statistics:[],reset:false,generation:'test',available:true}));
+    await reconcile();
+    await reconcile();
+    expect(outbox()).toEqual([{content:'你好！'}]);
+    expect(submit).toHaveBeenCalledOnce();
+  });
+
   it.each([
     {kind:'qq', legacy:false}, {kind:'wecom_bot', legacy:false}, {kind:'qq', legacy:true},
   ] as const)('delivers a native turn once for $kind (legacy receipt: $legacy)', async ({kind, legacy}) => {
@@ -471,7 +530,7 @@ describe('persistent channel workspace', () => {
     }
   });
 
-  it.each(['remind QQ','remind WeCom','remind member','remind history retry','brief','busy','revoked','new','compact','expired claim'] as const)('handles guarded channel input with %s', async scenario => {
+  it.each(['remind QQ','remind WeCom','remind member','remind history retry','brief','busy','revoked','new','compact','expired claim','submit unavailable','brief submit unavailable'] as const)('handles guarded channel input with %s', async scenario => {
     if (scenario === 'remind member') {
       userId = createUser({username:'channel-member',password:'test-password',role:'member'}).id;
       getDb().prepare("INSERT INTO rbac_roles(id,name) VALUES ('channel-member-writer','Channel writer')").run();
@@ -489,13 +548,22 @@ describe('persistent channel workspace', () => {
     const sessionId = managedSession = opened.json().session_id;
     const adapter = getAgent('codex');
     const submit = vi.spyOn(adapter.input,'submit').mockRejectedValue(new AgentSubmissionError('缺少原生回执','unknown'));
+    if (scenario.endsWith('submit unavailable')) submit.mockRejectedValueOnce(new AgentSubmissionError('原生服务暂不可用','rejected'));
+    let compacted = false;
+    let compactFrame: Parameters<typeof adapter.stream.observe>[1] | undefined;
+    const compact = vi.spyOn(adapter.lifecycle,'compact').mockImplementation(async () => {
+      compacted = true;
+      compactFrame?.({type:'snapshot',messages:[],interactions:[],activities:[],busy:false,connected:true,
+        turn_id:null,started_at:null,completed_at:null,stage:'idle',
+        compaction:{id:'compact-qq',status:'completed',started_at:null,completed_at:new Date().toISOString(),duration_ms:1}});
+    });
     let expireClaim = scenario === 'expired claim';
     vi.spyOn(adapter.telemetry,'read').mockImplementation(async context => {
       if (context.nativeId === 'fresh-qq' && expireClaim) {
         expireClaim = false;
         getDb().prepare("UPDATE platform_ai_messages SET status='queued',lease_until=0,available_at=0 WHERE status='processing' AND external_id='qq-guarded'").run();
       }
-      return {usage:{total:{},last:{total_tokens:context.nativeId === 'native-qq' ? 500 : 0},window:1000},observed_at:null};
+      return {usage:{total:{},last:{total_tokens:context.nativeId === 'native-qq' && !compacted && scenario !== 'submit unavailable' ? 500 : 0},window:1000},observed_at:null};
     });
     let running = scenario === 'busy';
     vi.spyOn(adapter.runtime,'read').mockImplementation(async context => ({
@@ -508,7 +576,10 @@ describe('persistent channel workspace', () => {
     vi.spyOn(adapter.lifecycle,'release').mockResolvedValue(undefined);
     vi.spyOn(adapter.lifecycle,'interrupt').mockResolvedValue(undefined);
     vi.spyOn(adapter.launch,'prepare').mockResolvedValue({nativeId:'fresh-qq',sessionHost:'managed'});
-    vi.spyOn(adapter.stream,'observe').mockReturnValue(Object.assign(() => {}, {respond:() => {}}));
+    vi.spyOn(adapter.stream,'observe').mockImplementation((_context, emit) => {
+      compactFrame = emit;
+      return Object.assign(() => {}, {respond:() => {}});
+    });
     vi.spyOn(adapter.history.file!,'locate').mockResolvedValue(null);
     const replace = vi.spyOn(adapter.lifecycle,'prepareFresh').mockResolvedValue('fresh-qq');
     const read = vi.spyOn(reader,'readConversation').mockResolvedValue({
@@ -529,14 +600,41 @@ describe('persistent channel workspace', () => {
     });
     const event = {chatId:'qq-chat',externalUserId:'external-owner',messageId:'qq-guarded',content:'111'};
     const {message_id} = acceptChannelMessage({...channel,secrets:{}},event);
+    if (scenario === 'submit unavailable')
+      getDb().prepare("UPDATE platform_ai_messages SET created_at=datetime('now','-2 hours') WHERE id=?").run(message_id);
     worker.tick(); await worker.drain();
     const receipt = () => getDb().prepare(`SELECT status,error,json_extract(reply_context,'$.native_submission.native_id') native
       FROM platform_ai_messages WHERE id=?`).get(message_id);
-    if (scenario === 'compact' || scenario === 'revoked') {
-      expect(receipt()).toMatchObject({status:'failed',native:null,error:expect.stringContaining(scenario === 'compact' ? '原生压缩' : '渠道会话不可访问')});
+    if (scenario === 'revoked') {
+      expect(receipt()).toMatchObject({status:'failed',native:null,error:expect.stringContaining('渠道会话不可访问')});
       expect(manager.getSession(sessionId)?.native_session_id).toBe('native-qq');
       expect(submit).not.toHaveBeenCalled();
-      expect(replace).toHaveBeenCalledTimes(scenario === 'compact' ? 0 : 1);
+      expect(replace).toHaveBeenCalledOnce();
+      return;
+    }
+    if (scenario === 'brief submit unavailable') {
+      expect(receipt()).toEqual({status:'queued',error:null,native:null});
+      expect(wakeChannelSession(sessionId)).toBe(1);
+      worker.tick(); await worker.drain();
+      expect(receipt()).toEqual({status:'native_pending',error:null,native:'fresh-qq'});
+      expect(replace).toHaveBeenCalledOnce();
+      expect(submit).toHaveBeenCalledTimes(2);
+      expect(submit.mock.calls[1].slice(1,3)).toEqual(submit.mock.calls[0].slice(1,3));
+      expect(parseBriefContext(submit.mock.calls[1][1])).toMatchObject({input:'111'});
+      return;
+    }
+    if (scenario === 'compact' || scenario === 'submit unavailable') {
+      if (scenario === 'submit unavailable') {
+        expect(receipt()).toEqual({status:'queued',error:null,native:null});
+        expect(wakeChannelSession(sessionId)).toBe(1);
+        worker.tick(); await worker.drain();
+      }
+      expect(receipt()).toEqual({status:'native_pending',error:null,native:'native-qq'});
+      expect(replace).not.toHaveBeenCalled();
+      expect(compact).toHaveBeenCalledTimes(scenario === 'compact' ? 1 : 0);
+      expect(submit.mock.calls.map(([,input,clientId])=>[input,clientId])).toEqual(
+        Array.from({length:scenario === 'compact' ? 1 : 2},()=>['111',message_id]));
+      expect(getDb().prepare('SELECT content FROM platform_ai_outbox WHERE conversation_id=?').all(chat.conversation_id)).toEqual([]);
       return;
     }
     if (scenario === 'busy' || scenario === 'remind history retry') {
@@ -565,7 +663,7 @@ describe('persistent channel workspace', () => {
     const [context, input, clientId] = submit.mock.calls[0];
     expect(context.nativeId).toBe('fresh-qq');
     expect(clientId).toBe(message_id);
-    if (scenario === 'new' || scenario === 'expired claim') expect(input).toBe('111');
+    if (scenario === 'new') expect(input).toBe('111');
     else expect(parseBriefContext(input)).toMatchObject({input:'111',context:{turns:[{input:'Earlier request',conclusion:'Earlier answer'}]}});
     expect(getAgentDocsBatch(batch.batch_id,sessionId)?.native_id).toBe(scenario === 'new' ? 'native-qq' : 'fresh-qq');
     expect((await listTabConversationMemory(sessionId,{limit:10})).messages.map(item=>item.text)).toEqual(['Earlier request','Earlier answer']);

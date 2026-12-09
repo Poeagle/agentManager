@@ -4,6 +4,8 @@ import {getDb} from '../db/index.js';
 import {isAdmin} from '../auth.js';
 import {agentForSession} from './agents/index.js';
 import {sessionAgentContext,canReplaceAgentConversation} from './agents/session.js';
+import {AgentSubmissionError} from './agents/submission.js';
+import type {AgentCompaction} from './agents/events.js';
 import type {AgentAdapter,AgentSession} from './agents/types.js';
 import {normalizeSendGuardPolicy,sendGuardProviderKey,type SendGuardAction,type SendGuardRule} from '../shared/send-guard.js';
 import {nativeConversationId} from './session-identity.js';
@@ -91,4 +93,36 @@ export async function checkSendGuardSubmission(session:AgentSession,userId:strin
  const policyChanged=JSON.stringify(policy)!==JSON.stringify(sendGuardPolicy());
  if(check.required_action||policyChanged)return check;
  return !valid&&(check.needs_confirmation||token!==undefined)?check:null;
+}
+
+
+/** Subscribe before dispatch so even a fast native compaction is observable.
+ * Without a dispatch callback, reconcile a previously started operation. */
+export async function observeSendGuardCompaction(
+ session:AgentSession,userId:string,startedAt:number,signal:AbortSignal|undefined,dispatch?:()=>Promise<void>,
+):Promise<AgentCompaction> {
+ const adapter=agentForSession(session),context=sessionAgentContext(session,{actorUserId:userId,streamFormat:'state'});
+ signal?.throwIfAborted();
+ let complete!:(result:AgentCompaction|null)=>void;
+ const result=new Promise<AgentCompaction|null>(resolve=>{complete=resolve;});
+ const stop=adapter.stream.observe(context,frame=>{
+  const compaction=frame.type==='snapshot'?frame.compaction:frame.type==='patch'?frame.state?.compaction:null;
+  if(!compaction||compaction.status==='running')return;
+  const timestamp=Date.parse(compaction.started_at??compaction.completed_at??'');
+  if(timestamp>=startedAt)complete(compaction);
+ });
+ const interrupt=()=>complete(null);
+ const timer=setTimeout(interrupt,30_000);
+ signal?.addEventListener('abort',interrupt,{once:true});
+ try {
+  await dispatch?.();
+  const compaction=await result;
+  if(!compaction)throw new AgentSubmissionError('等待原生压缩结果','unknown');
+  if(compaction.status!=='completed')throw new AgentSubmissionError('原生压缩未完成','rejected');
+  return compaction;
+ } finally {
+  clearTimeout(timer);
+  signal?.removeEventListener('abort',interrupt);
+  stop();
+ }
 }

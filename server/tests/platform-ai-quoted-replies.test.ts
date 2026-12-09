@@ -15,11 +15,13 @@ import {textCollector} from '../src/services/agents/history-text.js';
 import {parseBriefContext} from '../src/shared/conversation-brief.js';
 import {PlatformAiWorker} from '../src/services/platform-ai/worker.js';
 import {saveProjectNotification} from '../src/services/platform-ai/project-notifications.js';
+import * as sendGuard from '../src/services/conversation-send-guard.js';
 import * as agentSession from '../src/services/agents/session.js';
 import {conversationQuestionReply} from '../src/services/conversation-question-reply.js';
 
 let cleanup:()=>void,app:ReturnType<typeof Fastify>,worker:PlatformAiWorker,user:string,other:string,channel:ReturnType<typeof saveChannel>,conversation:string;
 let inputs:Array<{id:string;body:any}>,delivered:string[],currentRef:Record<string,string>,promptType:string|null,inputStatus:number,inputReceipt:'submitted'|'queued';
+let inputSubmission:string|undefined;
 let finalText:string|null,beforeDisplay:(()=>void)|null;
 let requiredAction:string|null;
 let freshEnvironment:string|undefined;
@@ -38,7 +40,7 @@ beforeEach(async()=>{
  for(const [external,uid] of [['wx-owner',user],['wx-other',other]])getDb().prepare('INSERT INTO platform_ai_bindings(id,channel_id,external_user_id,user_id) VALUES(?,?,?,?)').run(external,channel.id,external,uid);
  conversation=receiveMessage({userId:user,channelId:channel.id,externalUserId:'wx-owner',chatId:'wx-owner',messageId:'initial',content:'hello'}).conversation_id;
  getDb().prepare("UPDATE platform_ai_messages SET status='done'").run();
- inputs=[];delivered=[];currentRef={a:'turn-a',b:'turn-b'};promptType=null;inputStatus=202;inputReceipt='submitted';finalText=null;beforeDisplay=null;
+ inputSubmission=undefined;inputs=[];delivered=[];currentRef={a:'turn-a',b:'turn-b'};promptType=null;inputStatus=202;inputReceipt='submitted';finalText=null;beforeDisplay=null;
  freshEnvironment=undefined;requiredAction=null;guardRejection=false;canNew=true;historyAvailable=true;newCalls=0;historyCalls=0;newStatus=200;freshInputStatus=202;
  beforeHistory=null;beforeFreshCheck=null;historyNative='native-a';checkNative='fresh-a';freshWarning=undefined;freshNeedsConfirmation=false;
  app=Fastify();app.addHook('onRequest',authHook);
@@ -48,9 +50,9 @@ beforeEach(async()=>{
  app.get('/api/sessions/:id/completed-turn',()=>({turns:[]}));
  app.post<{Params:{id:string};Body:any}>('/api/sessions/:id/input',(req,reply)=>{
   inputs.push({id:req.params.id,body:req.body});
-  if(guardRejection&&req.body.expected_native_id==='native-a')return reply.code(409).send({error:'发送保护',submission:'rejected',send_guard:{needs_confirmation:true,can_new:canNew,native_id:'native-a',required_action:requiredAction}});
+  if(guardRejection&&req.body.expected_native_id==='native-a'&&!req.body.guard_token)return reply.code(409).send({error:'发送保护',submission:'rejected',send_guard:{needs_confirmation:true,can_new:canNew,can_compact:canNew,native_id:'native-a',required_action:requiredAction}});
   const status=req.body.expected_native_id==='fresh-a'?freshInputStatus:inputStatus;
-  return reply.code(status).send(status===202?{status:inputReceipt}:{error:'fixture failure'});
+  return reply.code(status).send(status===202?{status:inputReceipt}:{error:'fixture failure',submission:inputSubmission});
  });
  app.get<{Params:{id:string}}>('/api/sessions/:id/conversation',req=>{
   historyCalls++;beforeHistory?.();
@@ -68,6 +70,7 @@ beforeEach(async()=>{
   return {ok:true,session:getDb().prepare('SELECT * FROM sessions WHERE id=?').get(req.params.id),...(freshWarning?{warning:freshWarning}:{}),
     ...(freshEnvironment?{account_handoff:{native_id:nativeId,environment_id:freshEnvironment}}:{})};
  });
+ app.post('/api/sessions/:id/compact',()=>{checkNative='native-a';return {ok:true};});
  app.post('/api/sessions/:id/input-check',()=>{beforeFreshCheck?.();return {native_id:checkNative,needs_confirmation:freshNeedsConfirmation,token:'fresh-token'};});
  app.post('/api/sessions/:id/paste-image',()=>({path:'/fixture/paste.png'}));
  await app.ready();worker=new PlatformAiWorker(app);
@@ -273,11 +276,30 @@ describe('quoted notification quick replies',()=>{
   finalText=null;reply(next,'再继续','next-reply');await process();
   expect(inputs).toHaveLength(3);expect(inputs[2].body.expected_native_id).toBe('fresh-a');
  });
- it('preserves a mandatory action on a quoted reply instead of replacing it with the reminder action',async()=>{
-  const quoted=await notice();guardRejection=true;requiredAction='compact';
-  reply(quoted);await process();
-  expect(inputs).toHaveLength(1);expect(newCalls).toBe(0);expect(historyCalls).toBe(0);
-  expect(response()).toContain('已命中发送保护自动规则');
+ it.each(['compact','new','brief'])('applies the configured %s rule to a quoted reply',async action=>{
+  const compact=vi.spyOn(sendGuard,'observeSendGuardCompaction').mockImplementation(async (_session,_user,_time,_signal,dispatch)=>{
+    await dispatch?.();
+    return {id:'compact',status:'completed',started_at:null,completed_at:null,duration_ms:1};
+  });
+  const quoted=await notice();guardRejection=true;requiredAction=action;
+  const received=reply(quoted);await process();
+  expect(inputs).toHaveLength(2);
+  expect(newCalls).toBe(action==='compact'?0:1);
+  expect(historyCalls).toBe(action==='brief'?1:0);
+  expect(compact).toHaveBeenCalledTimes(action==='compact'?1:0);
+  expect(inputs[1].body).toMatchObject({client_id:'quoted_'+received.message_id,expected_native_id:action==='compact'?'native-a':'fresh-a'});
+  expect(response()).toContain('已提交');
+ });
+ it('queues an explicit transient rejection and reuses the same quoted input identity',async()=>{
+  const quoted=await notice();inputStatus=409;inputSubmission='rejected';
+  const received=reply(quoted);await process();
+  expect(getDb().prepare('SELECT status FROM platform_ai_messages WHERE id=?').get(received.message_id)).toEqual({status:'queued'});
+  expect(response()).toBe('');
+  getDb().prepare('UPDATE platform_ai_messages SET available_at=0 WHERE id=?').run(received.message_id);
+  inputStatus=202;
+  await process();
+  expect(inputs.map(input=>input.body.client_id)).toEqual(Array(2).fill('quoted_'+received.message_id));
+  expect(response()).toContain('已提交');
  });
  it('does not treat an unrelated 409 as a send guard',async()=>{
   const quoted=await notice();inputStatus=409;reply(quoted);await process();

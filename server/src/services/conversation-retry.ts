@@ -23,7 +23,7 @@ export interface RetryDependencies {
   allowed:(sessionId:string,userId:string,nativeId:string)=>boolean;
   inspect?:(nativeId:string)=>Promise<Inspect>;
   retryable?:(nativeId:string,error:unknown)=>boolean;
-  start?:(nativeId:string,failedTurnId:string,clientId:string)=>Promise<string>;
+  start?:(nativeId:string,failedTurnId:string,clientId:string,job:ConversationRetry,sourceClients:Array<string|null>)=>Promise<string>;
   observe?:AgentRetryObserver;
   quotaHandoff?: {
     matches:(sessionId:string,error:unknown)=>boolean;
@@ -257,7 +257,7 @@ export class ConversationRetryManager {
       if(reason){this.finish(job,'cancelled',reason);return;}
       // Commit before dispatch. A crash or lost response cannot reset the budget.
       job.attempt++;job.status='submitting';job.next_retry_at=null;job.client_id=`auto-retry-${randomUUID()}`;this.save(job);
-      const id=await this.start(job.native_id,turn!.id,job.client_id);
+      const id=await this.start(job.native_id,turn!.id,job.client_id,job,turn!.user_client_ids);
       if(!this.current(job))return;
       job.retry_turn_id=id;job.status='running';this.save(job);void this.reconcile(job);
     }catch(error){

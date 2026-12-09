@@ -1,4 +1,4 @@
-import { projectChannelInputs, recordChannelSubmission } from '../services/platform-ai/channel-session.js';
+import { projectChannelInputs, recordChannelContinuation, recordChannelSubmission } from '../services/platform-ai/channel-session.js';
 import { prepareBriefPrefix } from '../shared/conversation-brief.js';
 import {tabArtifactDirectory} from '../services/tab-storage.js';
 import {agentDocsHandoff,CHILD_AGENT_INPUT_ERROR} from '../services/agent-docs.js';
@@ -1041,8 +1041,16 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
   };
   const retries=new ConversationRetryManager(getDb(),{quotaHandoff:{
     matches:(id,error)=>{const session=getSession(id);return !!session&&matchesQuotaHandoff(session,error);},
-    run:resumeQuotaFailedTurn,
-  },inspect:native=>retryAgent(native).adapter.retry.inspect(native),start:(native,failed,client)=>retryAgent(native).adapter.retry.start(native,failed,client),observe:(native,emit,onFailure)=>{const {adapter,context}=retryAgent(native);return adapter.stream.observe({...context,streamFormat:'state'},emit,onFailure);},allowed:(id,userId,nativeId)=>{
+    run:(job,current)=>resumeQuotaFailedTurn(job,current,recordChannelContinuation),
+  },inspect:native=>retryAgent(native).adapter.retry.inspect(native),start:async(native,failed,client,job,sourceClients)=>{
+    const adapter=retryAgent(native).adapter;
+    const rollback=recordChannelContinuation(job,sourceClients,native);
+    try{return await adapter.retry.start(native,failed,client);}
+    catch(error){
+      if(error instanceof RetrySuperseded||(error as {submission?:string}|null)?.submission==='rejected')rollback?.();
+      throw error;
+    }
+  },observe:(native,emit,onFailure)=>{const {adapter,context}=retryAgent(native);return adapter.stream.observe({...context,streamFormat:'state'},emit,onFailure);},allowed:(id,userId,nativeId)=>{
     const session=getSession(id);
     return !!session&&agentForSession(session).descriptor.capabilities.retry&&nativeConversationId(session)===nativeId&&session.status==='running'&&canAccessAgentSession(userId,id)&&userHasPermission(userId,'agent_api','write');
   }});

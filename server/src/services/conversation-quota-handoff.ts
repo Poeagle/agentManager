@@ -166,7 +166,8 @@ export async function switchExhaustedConversation(
 
 const continuation='请依据简要历史接续最后一项尚未完成的任务。先核对已完成和结果未确认的操作，避免重复执行，再继续剩余步骤。';
 
-export async function resumeQuotaFailedTurn(job: ConversationRetry,current:()=>boolean) {
+export async function resumeQuotaFailedTurn(job: ConversationRetry,current:()=>boolean,
+  recordContinuation?:(job:ConversationRetry,sourceClients:Array<string|null>,nativeId:string)=>void|(()=>void)) {
   const session=getSession(job.session_id);
   if(!session||!current()||!canHandoff(session,job.user_id)||nativeConversationId(session)!==job.native_id)
     throw new RetrySuperseded('access_changed');
@@ -198,11 +199,13 @@ export async function resumeQuotaFailedTurn(job: ConversationRetry,current:()=>b
   while(current()){
     rememberInputHandoffAccounts(next.session.id,next.nativeId,job.client_id!,visited);
     const context=sessionAgentContext(next.session,{actorUserId:job.user_id});
+    const rollback=recordContinuation?.(job,state.turn!.user_client_ids,next.nativeId);
     try {
       const sent=await adapter.input.submit(context,next.payload.input,job.client_id!,undefined,{immediate:true});
       if(sent!==true)throw new AgentSubmissionError('换号后的接续消息未被原生会话确认','rejected');
       return;
     }catch(error){
+      if(error instanceof AgentSubmissionError&&error.submission==='rejected')rollback?.();
       if(!canTryAnotherHandoffAccount(next.session,error,true))throw error;
       next=await switchExhaustedConversation(next.session,job.user_id,next.payload,{
         reason:error.reason,visited,relatedTurnId:job.root_turn_id,verify:async()=>{if(!current())throw new RetrySuperseded('new_input');},

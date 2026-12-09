@@ -18,6 +18,7 @@ import {formatTaskNotification,trackTask,type Conversation,type InboxMessage} fr
 import {notificationInputBoundary,settleNotificationsForInput,markNotificationsRead} from '../notifications.js';
 import {encodeConversationQuestionReply,questionReplyReference,type ConversationQuestionReply} from '../conversation-question-reply.js';
 import type {ConversationAttachment} from '../conversation-attachments.js';
+import {observeSendGuardCompaction} from '../conversation-send-guard.js';
 import {prepareBriefSend} from '../../shared/conversation-brief.js';
 
 const token = customAlphabet('23456789abcdefghjkmnpqrstuvwxyz',12);
@@ -215,8 +216,9 @@ export async function dispatchQuotedReply(app:FastifyInstance,conversation:Conve
   const notificationSession=session;
   const label=sessionPresenter(conversation.user_id)(session);
   const location=[label.project_name,label.tab_name].filter(Boolean).join(' / ');
-  let result:string,acceptedOrUnknown=false,quietSuccess=false,autoBrief=false,trackCursor=Number(display.cursor)||0;
+  let result:string,acceptedOrUnknown=false,quietSuccess=false,guardAction:'brief'|'new'|'compact'|undefined,trackCursor=Number(display.cursor)||0;
   let briefWarning:string|undefined;
+  let guardDispatched=false,lastInputError:unknown;
   let inputOutcome:'unattempted'|'unknown'|'rejected'|'accepted'='unattempted';
   const inputMayHaveBeenAccepted=()=>inputOutcome==='accepted'||inputOutcome==='unknown';
   const inputUrl=`/api/sessions/${encodeURIComponent(session.id)}/input`;
@@ -226,7 +228,11 @@ export async function dispatchQuotedReply(app:FastifyInstance,conversation:Conve
   const submit=async(body:Record<string,unknown>)=>{
     inputOutcome='unknown';
     try{const sent=await platformApi(app,conversation.user_id,'POST',inputUrl,body);inputOutcome='accepted';return sent;}
-    catch(error){if(error instanceof PlatformApiError&&error.statusCode<500)inputOutcome='rejected';throw error;}
+    catch(error){
+      lastInputError=error;
+      if(error instanceof PlatformApiError&&(error.submission==='rejected'||error.statusCode<500))inputOutcome='rejected';
+      throw error;
+    }
   };
   try {
     const body={input,source:'conversation',client_id:'quoted_'+message.id,expected_native_id:route.native_id,expected_environment_id:route.environment_id,
@@ -238,47 +244,70 @@ export async function dispatchQuotedReply(app:FastifyInstance,conversation:Conve
       // operation. Only a confirmed guard rejection proves input was not sent.
       if(answers||!(error instanceof PlatformApiError&&error.statusCode===409&&error.submission==='rejected'
         &&error.sendGuard?.needs_confirmation&&error.sendGuard.native_id===route.native_id))throw error;
-      if(error.sendGuard.required_action)throw new PlatformApiError('已命中发送保护自动规则，请从对应的网页会话发送',409,'rejected');
-      if(!error.sendGuard.can_new)throw new PlatformApiError('已触发发送保护，但当前会话尚不能新开，请在平台处理后重试',409,'rejected');
-      const prepared=await prepareBriefSend(session.id,route.native_id,{input},async query=>{
-        if(signal?.aborted)throw Error('引用回复处理已暂停');
-        const params=new URLSearchParams(query);
-        return platformApi(app,conversation.user_id,'GET',`/api/sessions/${encodeURIComponent(session.id)}/conversation?${params}`);
-      });
-      assertAuthorized();assertSource();session=checkSession();
-      const current=await platformApi(app,conversation.user_id,'GET',`/api/sessions/${encodeURIComponent(session.id)}/agent-messages`);
-      const last=[...(current.messages||[])].reverse().find((m:AgentTextMessage)=>m.role==='user');
-      if(replyTurnKey(last)!==route.turn_key)throw new PlatformApiError('agent 已经进入其他任务轮次，请引用最新通知',409,'rejected');
-      const currentDisplay=await platformApi(app,conversation.user_id,'GET',`/api/sessions/${encodeURIComponent(session.id)}/display?lines=1`);
-      if(getTracker(session.id)?.state.isPermission||['confirmation','choice'].includes(currentDisplay.promptType))
-        throw new PlatformApiError('该 agent 正在等待授权或交互选择，请在网页处理',409,'rejected');
-      if(signal?.aborted)throw Error('引用回复处理已暂停');
-      assertAuthorized();assertSource();session=checkSession();
-      const fresh=await platformApi(app,conversation.user_id,'POST',`/api/sessions/${encodeURIComponent(session.id)}/new-conversation`,{expected_native_id:route.native_id});
-      if(typeof fresh.warning==='string'&&fresh.warning)briefWarning=fresh.warning.slice(0,300);
-      const freshId=fresh.session&&nativeConversationId(fresh.session);
-      if(!freshId||freshId===route.native_id)throw Error('新会话身份尚未确认，请在平台检查');
-      const freshEnvironment=fresh.account_handoff?.native_id===freshId?fresh.account_handoff.environment_id:route.environment_id;
-      session=checkSession(freshId,freshEnvironment);trackCursor=0;
+      const action=error.sendGuard.required_action??'brief';
+      if(action!=='brief'&&action!=='new'&&action!=='compact')throw error;
+      if(action==='compact'?!error.sendGuard.can_compact:!error.sendGuard.can_new)
+        throw new PlatformApiError(action==='compact'?'当前会话尚不能压缩':'当前会话尚不能新开',409,'rejected');
+      const prepared=action==='brief'?await prepareBriefSend(session.id,route.native_id,{input},async query=>{
+        signal?.throwIfAborted();
+        return platformApi(app,conversation.user_id,'GET',`/api/sessions/${encodeURIComponent(session.id)}/conversation?${new URLSearchParams(query)}`);
+      }):{input};
+      const verifyOriginal=async()=>{
+        assertAuthorized();assertSource();session=checkSession();
+        const current=await platformApi(app,conversation.user_id,'GET',`/api/sessions/${encodeURIComponent(session.id)}/agent-messages`);
+        const last=[...(current.messages||[])].reverse().find((m:AgentTextMessage)=>m.role==='user');
+        if(replyTurnKey(last)!==route.turn_key)throw new PlatformApiError('agent 已经进入其他任务轮次，请引用最新通知',409,'rejected');
+        const currentDisplay=await platformApi(app,conversation.user_id,'GET',`/api/sessions/${encodeURIComponent(session.id)}/display?lines=1`);
+        if(getTracker(session.id)?.state.isPermission||['confirmation','choice'].includes(currentDisplay.promptType))
+          throw new PlatformApiError('该 agent 正在等待授权或交互选择，请在网页处理',409,'rejected');
+        signal?.throwIfAborted();
+        assertAuthorized();assertSource();session=checkSession();
+      };
+      await verifyOriginal();
+      let expectedNative=route.native_id,expectedEnvironment=route.environment_id;
+      if(action==='compact'){
+        await observeSendGuardCompaction(session,conversation.user_id,Date.now(),signal,async()=>{
+          guardDispatched=true;
+          await platformApi(app,conversation.user_id,'POST',`/api/sessions/${encodeURIComponent(session.id)}/compact`,
+            {expected_native_id:expectedNative});
+        });
+        await verifyOriginal();
+      } else {
+        guardDispatched=true;
+        const fresh=await platformApi(app,conversation.user_id,'POST',`/api/sessions/${encodeURIComponent(session.id)}/new-conversation`,
+          {expected_native_id:expectedNative});
+        if(typeof fresh.warning==='string'&&fresh.warning)briefWarning=fresh.warning.slice(0,300);
+        const freshId=fresh.session&&nativeConversationId(fresh.session);
+        if(!freshId||freshId===expectedNative)throw Error('新会话身份尚未确认，请在平台检查');
+        expectedNative=freshId;
+        expectedEnvironment=fresh.account_handoff?.native_id===freshId?fresh.account_handoff.environment_id:route.environment_id;
+        trackCursor=0;
+      }
+      session=checkSession(expectedNative,expectedEnvironment);
       assertAuthorized();assertSource();
-      if(signal?.aborted)throw Error('引用回复处理已暂停');
+      signal?.throwIfAborted();
       const check=await platformApi(app,conversation.user_id,'POST',`/api/sessions/${encodeURIComponent(session.id)}/input-check`,{input:prepared.input});
-      if(check.native_id!==freshId||check.needs_confirmation||typeof check.token!=='string')throw new PlatformApiError('新会话状态已变化，请在平台检查',409,'rejected');
-      assertAuthorized();assertSource();session=checkSession(freshId,freshEnvironment);
-      if(signal?.aborted)throw Error('引用回复处理已暂停');
-      sent=await submit({...body,input:prepared.input,expected_native_id:freshId,expected_environment_id:freshEnvironment,guard_token:check.token});
-      autoBrief=true;
+      if(check.native_id!==expectedNative||check.required_action||action!=='compact'&&check.needs_confirmation||typeof check.token!=='string')throw new PlatformApiError('发送规则处理后仍需等待会话就绪',409,'rejected');
+      assertAuthorized();assertSource();session=checkSession(expectedNative,expectedEnvironment);
+      signal?.throwIfAborted();
+      sent=await submit({...body,input:prepared.input,expected_native_id:expectedNative,expected_environment_id:expectedEnvironment,guard_token:check.token});
+      guardAction=action;
     }
     acceptedOrUnknown=true;
     if(sent.guard_action==='brief'&&typeof sent.native_id==='string'&&sent.native_id!==route.native_id){
       const current=getSession(session.id);
       if(current&&nativeConversationId(current)===sent.native_id)session=current;
-      trackCursor=0;autoBrief=true;
+      trackCursor=0;guardAction='brief';
     }
     if(!['submitted','queued'].includes(sent.status))throw Error('Unknown input receipt');
     quietSuccess=true;
-    result=`${autoBrief?'已简要压缩并':''}${sent.status==='queued'?'已排队提交':'已提交'}到「${location}」，等待 Agent 处理。`;
+    result=`${guardAction==='brief'?'已简要压缩并':guardAction==='compact'?'已压缩并':guardAction==='new'?'已新开并':''}${sent.status==='queued'?'已排队提交':'已提交'}到「${location}」，等待 Agent 处理。`;
   }catch(error){
+    if(!routeId && !guardDispatched && !inputMayHaveBeenAccepted() && error instanceof PlatformApiError &&
+        (error.statusCode===429 || error.statusCode>=500 || error===lastInputError && error.statusCode===409 && error.submission==='rejected' && !error.sendGuard)) {
+      getDb().prepare("DELETE FROM platform_ai_operations WHERE id=? AND status='started'").run(operationId);
+      throw new ChannelError(error.message,503);
+    }
     acceptedOrUnknown=inputMayHaveBeenAccepted();
     const reason=error instanceof Error?error.message:'自动处理失败';
     result=acceptedOrUnknown?`投递结果待核对，目标是「${location}」。请到该 agent 核对送达状态。`:`未投递到「${location}」：${reason}。请到平台核对后重新回复。`;
