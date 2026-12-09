@@ -659,7 +659,8 @@ export interface AgentControlsPort {
     submittedAt: string,
   ): boolean;
   read(context: AgentContext): Promise<AgentControls>;
-  validate(context: AgentContext, value: unknown): Promise<ModelPreference>;
+  /** Fresh validation may surface a definitive account-specific admission error. */
+  validate(context: AgentContext, value: unknown, options?: {forFresh?:boolean}): Promise<ModelPreference>;
   apply(
     context: AgentContext,
     value: ModelPreference,

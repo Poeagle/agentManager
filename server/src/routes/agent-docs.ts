@@ -451,12 +451,12 @@ interface HandoffSubmission {
 const rejectHandoff = (reason: string) => new PlatformApiError(reason, 409, 'rejected');
 
 async function prepareGuardedHandoff(app: Parameters<typeof platformApi>[0], input: HandoffSubmission, scope?: Scope) {
-  const assertTarget = (expectedNative?: string) => {
+  const assertTarget = (expectedNative?: string,expectedEnvironment=input.environment) => {
     const source = scope && ownedTab(scope, scope.source.id);
     const target = getSession(input.targetId);
     if (!target || !accessibleOwnedTab(input.userId,target.id,false,'write') || !agentDocsAllowed(target, 'write')
       || (scope && (!source || !agentDocsAllowed(source, 'write')))
-      || (target.agent_environment_id || 'native') !== input.environment || !canUseSessionEnvironment(target, input.userId)
+      || (target.agent_environment_id || 'native') !== expectedEnvironment || !canUseSessionEnvironment(target, input.userId)
       || (expectedNative && nativeConversationId(target) !== expectedNative) || deliveryBlocked(target, target.id))
       throw rejectHandoff('消息来源、目标会话或账号已变化，消息尚未发送');
     return target;
@@ -489,22 +489,25 @@ async function prepareGuardedHandoff(app: Parameters<typeof platformApi>[0], inp
     throw rejectHandoff('发送保护规则或会话状态已变化，消息尚未发送');
   assertTarget(input.native);
   assertNoOtherTasks();
-  const fresh = await newSessionConversation(target.id, undefined, undefined, input.native, undefined, { preserveHistory: true });
+  const fresh = await newSessionConversation(target.id,undefined,undefined,input.native,undefined,{
+    preserveHistory:true,autoHandoffUserId:input.userId,verifySource:async()=>{assertTarget(input.native);assertNoOtherTasks();},
+  });
   if (!fresh.ok) throw rejectHandoff(fresh.error || '无法完成简要压缩，消息尚未发送');
-  const next = assertTarget();
+  const environment=fresh.account_handoff?.environment_id??input.environment;
+  const next=assertTarget(fresh.account_handoff?.native_id,environment);
   const native = nativeConversationId(next);
   if (!native || native === input.native || agentForSession(next) !== agent)
     throw rejectHandoff('新会话身份未确认，消息尚未发送');
-  rebindActiveAgentDocsBatches(target.id, input.native, native, input.environment);
+  rebindActiveAgentDocsBatches(target.id,input.native,native,input.environment,environment);
   broadcastEphemeral({ type: 'session.started', session_id: target.id, project_id: target.project_id! });
-  return { text, native };
+  return {text,native,environment};
 }
 
 async function submitHandoff(app: Parameters<typeof platformApi>[0], input: HandoffSubmission, scope?: Scope) {
-  const submit = (text: string, native: string) => withAgentDocsHandoff(input, () =>
+  const submit = (text:string,native:string,environment=input.environment) => withAgentDocsHandoff(input, () =>
     platformApi(app, input.userId, 'POST', `/api/sessions/${encodeURIComponent(input.targetId)}/input`, {
       input: text, source: 'conversation', client_id: input.clientId, expected_native_id: native,
-      expected_environment_id: input.environment, ...(input.afterCurrentTurn && { after_current_turn: true }),
+      expected_environment_id:environment, ...(input.afterCurrentTurn && { after_current_turn: true }),
     }));
   try {
     let response, guardAction: 'brief' | undefined;
@@ -517,7 +520,7 @@ async function submitHandoff(app: Parameters<typeof platformApi>[0], input: Hand
       if (!guard.can_new) throw rejectHandoff('目标会话当前无法简要压缩，请核对会话状态和权限，消息尚未发送');
       const prepared = await prepareGuardedHandoff(app, input, scope);
       guardAction = 'brief';
-      response = await submit(prepared.text, prepared.native);
+      response=await submit(prepared.text,prepared.native,prepared.environment);
     }
     return { status: response.status === 'queued' ? 'queued' : 'submitted',
       ...((guardAction || response.guard_action==='brief') && {guard_action: 'brief' as const}) };

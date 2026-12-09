@@ -132,7 +132,7 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'3.129.0',
+    version:'3.130.0',
     updatedAt:'2026-12-09',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted AgentManager projects, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
@@ -558,9 +558,10 @@ export function getAgentApiContract() {
         response:{current:'Current environment ID',environments:'Available environment IDs, labels, control eligibility and system_username when authorized'}},
       {category:'Session control',method:'POST',path:'/api/sessions/:id/environment',description:'Switch a session to an authorized environment through the dashboard session API. Read the target model snapshot first. If the user selected a switch during execution, request stop with wait_for_idle before transferring. For Codex, copy and verify native history before replacing the active binding. agents should use POST /api/agent-docs/tabs/:id/environments.',
         request:{environment_id:{type:'string',required:true},model:{type:'string',required:false,description:'Supply with effort for an explicit selection. Required for Claude and for Codex without expected_native_id.'},effort:{type:'string',required:false,description:'Supply with model. For Codex with expected_native_id, omit both to preserve the source settings.'},provider:{type:'string',required:false},expected_native_id:{type:'string',required:false,description:'Compare the current native binding for Codex or Claude and require an idle source. Codex requires this field when preserving model and effort.'}}},
-      {category:'Session control',method:'POST',path:'/api/sessions/:id/new-conversation',description:'Create an empty native conversation in the same agent with guidance to look up earlier dialogue through the platform MCP history tool. Return once the new session is ready. Background cleanup writes the previous public dialogue to the agent archive before deleting old native and platform records. A failed archive leaves the previous history available in its project. During background work the history search can return archive_state=pending. The session owner must have agent write permission and be an administrator. Optional environment_id selects an authorized target environment and requires expected_native_id to match an idle source conversation. Unsupported targets are rejected.',
-        request:{preference:{type:'object',required:false,description:'Optional model, effort, provider and service_tier preference; the current model is used when omitted.'},expected_native_id:{type:'string',required:false,description:'Expected source native conversation identity; required when environment_id is supplied.'},environment_id:{type:'string',required:false,description:'Authorized target Agent environment; omitted uses the current environment.'}},
-        response:{session:'Fresh platform session with a new native identity',previous_conversation_deletion:'pending | failed — pending means durably queued for background cleanup',history_id:'Previous platform record ID for tracking the deletion',warning:'Optional warning when the new conversation is ready but deletion could not be scheduled'}},
+      {category:'Session control',method:'POST',path:'/api/sessions/:id/new-conversation',keywords:['新开自动切号','原模型当前不可用','新会话备用订阅账号','fresh conversation automatic account fallback'],description:'Create an empty native conversation in the same agent with guidance to look up earlier dialogue through the platform MCP history tool. Return once the new session is ready. Background cleanup writes the previous public dialogue to the agent archive before deleting old native and platform records. A failed archive leaves the previous history available in its project. During background work the history search can return archive_state=pending. The session owner must have agent write permission and be an administrator. On a confirmed Codex subscription rejection or unavailable model, an implicit environment can switch to an authorized subscription that can create the same model and effort. Optional environment_id selects an authorized target environment and requires expected_native_id to match an idle source conversation. Unsupported targets are rejected.',
+        request:{preference:{type:'object',required:false,description:'Optional model, effort, provider and service_tier preference; the current model is used when omitted.'},expected_native_id:{type:'string',required:false,description:'Expected source native conversation identity; required when environment_id is supplied.'},environment_id:{type:'string',required:false,description:'Authorized target Agent environment; omit to try the current environment first and allow account fallback.'}},
+        response:{session:'Fresh platform session with a new native identity and its environment',account_handoff:'Present after automatic account fallback, with the verified native_id and environment_id',previous_conversation_deletion:'pending | failed — pending means durably queued for background cleanup',history_id:'Previous platform record ID for tracking the deletion',warning:'Optional warning when the new conversation is ready but deletion could not be scheduled'},
+        errors:{409:'The operation was rejected. The original binding is retained when no eligible account can create the requested conversation.',503:'Native conversation creation could not be confirmed. Check the current binding before attempting again.'}},
       {category:'Sessions',method:'GET',path:'/api/sessions/:id/native-children',
         keywords:['查看 Codex 原生子 Agent', '左侧子 Agent 状态', 'native subagent tree'],
         description:'List the native subagent tree of a readable parent agent in its current agent environment. Returns children with id, nullable parent_id, name, role, model, status and updated_at. Pass child_id to read recent assistant replies from a verified descendant. Requires agent_api read and session/environment access. Returns 404 for an inaccessible agent, a changed binding, or a child outside the tree, 409 for an unsupported or unbound session, and 503 if native history cannot be read.',
@@ -1312,9 +1313,21 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
     const data=await adapter.controls.read({...context,actorUserId:req.user!.id,sharedAccess:shared,force:req.query.refresh==='true'});
     let pending=readModelPreference(req.user!.id,session.id);const submittedAt=modelPreferenceSubmittedAt(req.user!.id,session.id);
     if(pending&&adapter.controls.confirmed?.(context,pending,data,submittedAt||'')){saveModelPreference(req.user!.id,session.id,null);pending=null;}
-    const owned=userCanAccessSession(req.user!.id,session.id,'write');
-    return reply.header('Cache-Control','private, no-store').send({...data,agent:adapter.descriptor,can_edit_features:Object.fromEntries(Object.entries(adapter.descriptor.capabilities).map(([feature,supported])=>[feature,supported&&shared&&owned&&(['model','effort','newConversation'].includes(feature)?data.models.length>0&&(data.supports_model_recovery||data.loaded):data.loaded)&&userHasPermission(req.user!.id,'agent_api','write')])),pending,pending_status:pending?(submittedAt?'submitted':'saved'):null,
-      can_edit:adapter.descriptor.capabilities.model&&shared&&owned&&data.models.length>0&&(data.supports_model_recovery||data.loaded)&&userHasPermission(req.user!.id,'agent_api','write')});
+    const userId=req.user!.id;
+    const canEdit=shared&&userHasPermission(userId,'agent_api','write');
+    const canSelectModel=data.models.length>0&&(data.supports_model_recovery||data.loaded);
+    const canNew=session.created_by_user_id===userId&&isAdmin(userId)&&(data.loaded||data.supports_model_recovery&&!!data.model);
+    const canEditFeature=(feature:string)=>{
+      if(feature==='newConversation')return canNew;
+      if(feature==='model'||feature==='effort')return canSelectModel;
+      return data.loaded;
+    };
+    return reply.header('Cache-Control','private, no-store').send({...data,agent:adapter.descriptor,
+      can_edit_features:Object.fromEntries(Object.entries(adapter.descriptor.capabilities)
+        .map(([feature,supported])=>[feature,supported&&canEdit&&canEditFeature(feature)])),
+      pending,pending_status:pending?(submittedAt?'submitted':'saved'):null,
+      can_edit:adapter.descriptor.capabilities.model&&canEdit&&canSelectModel});
+
   });
   app.put<{Params:{id:string};Body:unknown}>('/sessions/:id/controls',async(req,reply)=>{
     const id=req.params.id, userId=req.user!.id, session=getSession(id);

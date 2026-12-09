@@ -155,9 +155,9 @@ export async function dispatchQuotedReply(app:FastifyInstance,conversation:Conve
     }
   };
   assertSource();
-  const checkSession=(expectedNativeId=route.native_id)=>{
+  const checkSession=(expectedNativeId=route.native_id,expectedEnvironment=route.environment_id)=>{
     const session=getSession(route.session_id);
-    if(!session||nativeConversationId(session)!==expectedNativeId||(session.agent_environment_id||'native')!==route.environment_id)throw new ChannelError('agent 已更换对话或账号，旧通知不能继续回复，请引用最新通知。',409,true);
+    if(!session||nativeConversationId(session)!==expectedNativeId||(session.agent_environment_id||'native')!==expectedEnvironment)throw new ChannelError('agent 已更换对话或账号，旧通知不能继续回复，请引用最新通知。',409,true);
     if(session.created_by_user_id!==conversation.user_id||!userCanUseSessionTool(conversation.user_id,session.id,agentForSession(session).descriptor.id,session.mode==='terminal'?'terminal':'session'))throw new ChannelError('当前账号已无权向该 agent 发送消息。',403,true);
     return session;
   };
@@ -258,14 +258,15 @@ export async function dispatchQuotedReply(app:FastifyInstance,conversation:Conve
       if(typeof fresh.warning==='string'&&fresh.warning)briefWarning=fresh.warning.slice(0,300);
       const freshId=fresh.session&&nativeConversationId(fresh.session);
       if(!freshId||freshId===route.native_id)throw Error('新会话身份尚未确认，请在平台检查');
-      session=checkSession(freshId);trackCursor=0;
+      const freshEnvironment=fresh.account_handoff?.native_id===freshId?fresh.account_handoff.environment_id:route.environment_id;
+      session=checkSession(freshId,freshEnvironment);trackCursor=0;
       assertAuthorized();assertSource();
       if(signal?.aborted)throw Error('引用回复处理已暂停');
       const check=await platformApi(app,conversation.user_id,'POST',`/api/sessions/${encodeURIComponent(session.id)}/input-check`,{input:prepared.input});
       if(check.native_id!==freshId||check.needs_confirmation||typeof check.token!=='string')throw new PlatformApiError('新会话状态已变化，请在平台检查',409,'rejected');
-      assertAuthorized();assertSource();session=checkSession(freshId);
+      assertAuthorized();assertSource();session=checkSession(freshId,freshEnvironment);
       if(signal?.aborted)throw Error('引用回复处理已暂停');
-      sent=await submit({...body,input:prepared.input,expected_native_id:freshId,guard_token:check.token});
+      sent=await submit({...body,input:prepared.input,expected_native_id:freshId,expected_environment_id:freshEnvironment,guard_token:check.token});
       autoBrief=true;
     }
     acceptedOrUnknown=true;

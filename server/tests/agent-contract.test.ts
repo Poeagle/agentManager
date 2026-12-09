@@ -7,7 +7,7 @@ describe('Agent API contract', () => {
     const keys = contract.endpoints.map((endpoint) => `${endpoint.method} ${endpoint.path}`);
 
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('3.129.0');
+    expect(contract.version).toBe('3.130.0');
     expect(contract.endpoints.find(endpoint=>endpoint.path==='/api/sessions/:id/reload')).toMatchObject({
       method:'POST',keywords:expect.arrayContaining(['旧终端切换为对话']),
       request:{when_idle:{required:false}},response:{scheduled:expect.any(String)},
@@ -78,6 +78,7 @@ describe('Agent API contract', () => {
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/new-conversation')?.description).toContain('environment_id');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/new-conversation')?.request).toHaveProperty('environment_id');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/new-conversation')?.response).toHaveProperty('previous_conversation_deletion');
+    expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/new-conversation')?.response).toHaveProperty('account_handoff');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/conversation/metadata')?.description).toContain('decreases in recorded cached input tokens');
     const intervals=contract.endpoints.find(e=>e.path==='/api/sessions/:id/conversation/usage-intervals');
     expect(intervals?.description).toContain('kind=item with phase=final');

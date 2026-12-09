@@ -161,13 +161,13 @@ async function prepareChannelInputReplacement(app: FastifyInstance, conversation
   const { user_id: userId } = conversation;
   const environment = session.agent_environment_id || 'native';
   const adapter = agentForSession(session);
-  const assertBinding = (expectedNative?: string) => {
+  const assertBinding = (expectedNative?: string,expectedEnvironment=environment) => {
     signal.throwIfAborted();
     const current = getConversation(conversation.id);
     if (!current) throw new ChannelError('渠道会话不可访问', 404, true);
     assertChannelWrite(current, userId);
     const target = current.session_id === session.id && getSession(session.id);
-    if (!target || (target.agent_environment_id || 'native') !== environment ||
+    if (!target || (target.agent_environment_id || 'native') !== expectedEnvironment ||
         agentForSession(target) !== adapter || (expectedNative && nativeConversationId(target) !== expectedNative))
       throw new ChannelInputRetry('渠道会话已变化，等待重新核对');
     // A bound channel owner can continue their own standalone conversation
@@ -183,7 +183,7 @@ async function prepareChannelInputReplacement(app: FastifyInstance, conversation
     const policy = sendGuardPolicy();
     const target = assertBinding(nativeId);
     const guard = await inspectSendGuard(target, userId, {...payload, attachments:payload.attachments ?? [], batch:null}, policy);
-    if (!guard.required_action && !reminder) return {payload, nativeId};
+    if (!guard.required_action && !reminder) return {payload,nativeId,environment};
     // Both ordinary reminders and background reports carry history forward.
     const action = isReport || reminder ? 'brief' : guard.required_action;
     if (action === 'compact')
@@ -214,15 +214,18 @@ async function prepareChannelInputReplacement(app: FastifyInstance, conversation
         throw new ChannelInputRetry(error instanceof Error ? error.message : '简要历史暂不可用');
       }
     }
-    const fresh = await newSessionConversation(session.id, undefined, undefined, nativeId, undefined, {preserveHistory:true, verifySource});
+    const fresh = await newSessionConversation(session.id,undefined,undefined,nativeId,undefined,
+      {preserveHistory:true,verifySource,autoHandoffUserId:userId});
     if (!fresh.ok) {
+      if(fresh.submission==='unknown')throw new ChannelError(fresh.error || '新开的渠道会话身份尚未确认',503,true);
       await verifySource();
       throw new ChannelInputRetry(fresh.error || '暂时无法新开渠道会话');
     }
-    const nextNative = nativeConversationId(assertBinding());
+    const nextEnvironment=fresh.account_handoff?.environment_id??environment;
+    const nextNative=nativeConversationId(assertBinding(fresh.account_handoff?.native_id,nextEnvironment));
     if (!nextNative || nextNative === nativeId) throw new ChannelInputRetry('新开的渠道会话身份尚未确认');
-    if (action === 'brief') rebindActiveAgentDocsBatches(session.id, nativeId, nextNative, environment);
-    return {payload:prepared, nativeId:nextNative};
+    if (action === 'brief') rebindActiveAgentDocsBatches(session.id,nativeId,nextNative,environment,nextEnvironment);
+    return {payload:prepared,nativeId:nextNative,environment:nextEnvironment};
   });
 }
 
@@ -259,9 +262,9 @@ export async function submitChannelIngress(app: FastifyInstance, conversation: C
     const nativeId = nativeConversationId(session);
     if (!nativeId) throw new ChannelError('渠道原生会话尚未就绪，消息尚未投递。', 409, true);
     const payload = {input:message.content, attachments};
-    const submitInput = async (content: BriefPayload, expectedNative: string, confirmReminder: boolean) => {
+    const submitInput = async (content: BriefPayload,expectedNative: string,expectedEnvironment: string,confirmReminder: boolean) => {
       const body = {...content, source:'conversation', client_id:message.id, after_current_turn:true,
-        expected_native_id:expectedNative, expected_environment_id:session.agent_environment_id || 'native'};
+        expected_native_id:expectedNative, expected_environment_id:expectedEnvironment};
       const submit = (token?: string) => {
         const current = getConversation(conversation.id);
         if (current?.session_id !== session.id) throw new ChannelError('渠道会话已变化，消息尚未投递。', 409, true);
@@ -282,7 +285,7 @@ export async function submitChannelIngress(app: FastifyInstance, conversation: C
       let reminder = reminderNativeId === nativeId;
       if (!reminder) {
         try {
-          await submitInput(payload, nativeId, false);
+          await submitInput(payload,nativeId,session.agent_environment_id||'native',false);
           return;
         } catch (error) {
           const guard = channelSendGuard(error, nativeId);
@@ -297,7 +300,7 @@ export async function submitChannelIngress(app: FastifyInstance, conversation: C
       }
       const prepared = await prepareChannelInputReplacement(app, conversation, message, session, nativeId, payload, signal, assertReportSource, !!reportId, reminder);
       try {
-        await submitInput(prepared.payload, prepared.nativeId, prepared.nativeId !== nativeId);
+        await submitInput(prepared.payload,prepared.nativeId,prepared.environment,prepared.nativeId!==nativeId);
       } catch (error) {
         const guard = channelSendGuard(error, prepared.nativeId);
         if (guard && !guard.required_action) throw new ChannelInputRetry('等待重新核对渠道会话的发送提醒');

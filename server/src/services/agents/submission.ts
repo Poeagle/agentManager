@@ -7,8 +7,8 @@ export class AgentSubmissionError extends Error {
 }
 export class AgentAccountHandoffError extends AgentSubmissionError {
   readonly code: 'usage_limit_exceeded' | 'account_model_unsupported';
-  constructor(readonly reason:AccountHandoffReason) {
-    super(reason==='quota_exhausted'?'当前订阅账号额度已用尽，消息尚未发送':'当前订阅账号不支持所选模型，消息尚未发送','rejected');
+  constructor(readonly reason:AccountHandoffReason,message?:string) {
+    super(message??(reason==='quota_exhausted'?'当前订阅账号额度已用尽，消息尚未发送':'当前订阅账号不支持所选模型，消息尚未发送'),'rejected');
     this.code=reason==='quota_exhausted'?'usage_limit_exceeded':'account_model_unsupported';
   }
 }

@@ -5,6 +5,8 @@ import { getDb } from '../../db/index.js';
 import { listGrantedMarketSkills, platformSkillCatalog, platformSkillDirectories } from '../platform-skills.js';
 import { agentContext, agentForSession } from './index.js';
 import { canUseSessionEnvironment } from './environment-access.js';
+import { isAdmin,userCanUseSessionTool } from '../../auth.js';
+import { userHasPermission } from '../rbac.js';
 import type { AgentSession, AgentContext, AgentRuntime } from './types.js';
 import { knowledgeSkillSummaries, knowledgeStartupCatalog } from '../shared-knowledge.js';
 import { MEMORY_TITLE_NOTICE, SHARED_SKILL_NOTICE, platformKnowledgeNotices, sessionContextParts } from '../../shared/conversation-context.js';
@@ -34,6 +36,40 @@ export function sessionAgentContext(session: AgentSession, options: Partial<Agen
         ...(actor?{environmentAccess:(environmentId:string)=>canUseSessionEnvironment({...session,agent_environment_id:environmentId},actor)}:{}),
     });
 }
+export function canHandoffSessionAccount(session: AgentSession,userId: string) {
+    return !!session.id && session.created_by_user_id===userId && isAdmin(userId) &&
+        userHasPermission(userId,'agent_api','write') &&
+        userCanUseSessionTool(userId,session.id,agentForSession(session).descriptor.id,session.mode==='terminal'?'terminal':'session') &&
+        canUseSessionEnvironment(session,userId);
+}
+
+type HandoffTarget = {id:string;label:string};
+export function sessionHandoffTargets(context: AgentContext,visited: ReadonlySet<string>) {
+    return (agentForSession(context.session).quota.handoffAccounts?.(context)??[]).filter(target=>!visited.has(target.id));
+}
+
+export async function trySessionHandoffTargets<T>(
+    context: AgentContext,targets: ReadonlyArray<HandoffTarget>,visited: Set<string>,verifySource: ()=>Promise<void>,
+    attempt: (target:HandoffTarget,stillEligible:()=>boolean)=>Promise<T|undefined>,
+    onCheck?: (target:HandoffTarget)=>void,
+): Promise<T|undefined> {
+    const {quota}=agentForSession(context.session);
+    for(const target of targets){
+        await verifySource();
+        if(visited.has(target.id))continue;
+        const stillEligible=()=>quota.handoffAccounts?.(context).some(candidate=>candidate.id===target.id)??false;
+        visited.add(target.id);
+        if(!stillEligible())continue;
+        onCheck?.(target);
+        try{await quota.verifyHandoffAccount?.(context,target.id);}
+        catch{continue;}
+        await verifySource();
+        if(!stillEligible())continue;
+        const result=await attempt(target,stillEligible);
+        if(result!==undefined)return result;
+    }
+}
+
 async function platformSkillContext(session: AgentSession, tabInstructions: string, localEntries = false) {
     return `${await platformSkillCatalog(session.created_by_user_id!, localEntries, session.project_id, { allowed: privateKnowledgeAllowedForTab(session), tabId: session.id })}\n\n${tabInstructions}`;
 }

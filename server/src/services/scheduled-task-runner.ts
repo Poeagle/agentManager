@@ -395,6 +395,8 @@ async function sendToExistingSession(task: ScheduledTaskRow, sessionId:string): 
   let prompt=task.prompt;
   const nativeId=nativeConversationId(current);
   let followUp = !!nativeId && await needsScheduledFollowUp(current);
+  const visited=new Set<string>();
+  let switched=false;
   // Channels keep the native thread bound to their external reply receipts.
   if (task.project_id !== null && nativeId && !followUp) {
     const adapter=agentForSession(current);
@@ -410,10 +412,17 @@ async function sendToExistingSession(task: ScheduledTaskRow, sessionId:string): 
     }
     if (prepared.input !== prompt && !followUp) {
       if(!adapter.descriptor.capabilities.newConversation)throw Error('此 Agent 不支持在新会话中发送简要历史');
-      const fresh=await sessionManager.newSessionConversation(session.id,undefined,undefined,nativeId,undefined,{preserveHistory:true});
+      const verifySource=async()=>{
+        if(unavailable()||!allowed())throw new TargetUnavailableError('目标 agent 已关闭或用户已无权操作');
+        await assertStartConditions(task);
+        assertExecutionWindow(task);
+      };
+      const fresh=await sessionManager.newSessionConversation(session.id,undefined,undefined,nativeId,undefined,
+        {preserveHistory:true,autoHandoffUserId:task.user_id,verifySource});
       const next = sessionManager.getSession(session.id);
       const nextId = next && nativeConversationId(next);
       if (!fresh.ok) {
+        if(fresh.submission==='unknown')throw Error(fresh.error || '新会话创建结果待确认');
         // The current turn can start between preparing the brief and acquiring
         // the lifecycle lock. Queue on the original binding if it is now busy.
         if (!next || nextId !== nativeId || !await needsScheduledFollowUp(next)) {
@@ -421,9 +430,17 @@ async function sendToExistingSession(task: ScheduledTaskRow, sessionId:string): 
         }
         followUp = true;
       } else {
+        const sourceEnvironment=current.agent_environment_id||'native';
+        const handoff=fresh.account_handoff;
         if (!next || !nextId || nextId===nativeId || next.created_by_user_id!==task.user_id || next.project_id!==task.project_id ||
-          next.agent_environment_id!==current.agent_environment_id || agentForSession(next)!==adapter) {
+          (next.agent_environment_id||'native')!==(handoff?.environment_id??sourceEnvironment) ||
+          handoff&&nextId!==handoff.native_id || agentForSession(next)!==adapter) {
           throw new TargetUnavailableError('目标 agent 已变化，本次提示词未发送');
+        }
+        if(handoff){
+          visited.add(sourceEnvironment);
+          visited.add(handoff.environment_id);
+          switched=true;
         }
         current = next;
         prompt = prepared.input;
@@ -485,8 +502,7 @@ async function sendToExistingSession(task: ScheduledTaskRow, sessionId:string): 
         }
       };
       let result;
-      const visited=new Set<string>();
-      let switched=false;
+      if(switched)rememberInputHandoffAccounts(session.id,context.nativeId,clientId,visited);
       for(;;){
         try{
           result=await submit();

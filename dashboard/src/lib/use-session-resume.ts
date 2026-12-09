@@ -75,6 +75,8 @@ export function useSessionResume(projectId: string) {
       void queryClient.invalidateQueries({ queryKey: ['sessions'] });
       void queryClient.invalidateQueries({ queryKey: ['project-sessions', projectId] });
       void queryClient.invalidateQueries({queryKey:['conversation-controls',sessionId]});
+      if('account_handoff' in result&&result.account_handoff)
+        void queryClient.invalidateQueries({queryKey:['session-environments',sessionId]});
       return session;
     } catch (error) {
       replacing.current.delete(sessionId);

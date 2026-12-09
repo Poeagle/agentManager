@@ -33,6 +33,7 @@ import { stopUsageJobs } from '../src/services/agents/codex/usage-collection-job
 import {newSessionConversation,getSession,killSession,compactSessionConversation,purgeSessionRecord,reloadCodexSessionById,resumeSessionById,isSessionActive,openManagedTerminal,attachTerminal} from '../src/services/session-manager.js';
 import {prepareFreshCodexConversation,releaseCodexConversation,compactCodexConversation} from '../src/services/agents/codex/actions.js';
 import {prepareCodexReload} from '../src/services/agents/codex/version.js';
+import {AgentAccountHandoffError,AgentSubmissionError} from '../src/services/agents/submission.js';
 import {currentCodexEngine} from '../src/services/agents/codex/engine-context.js';
 import {prepareCodexModelRecovery,readConversationControls,validateModelPreference} from '../src/services/agents/codex/controls.js';
 import {getAgent} from '../src/services/agents/index.js';
@@ -274,6 +275,58 @@ describe('fresh conversation in the same agent',()=>{
   vi.mocked(prepareFreshCodexConversation).mockImplementationOnce(async()=>{getDb().prepare("UPDATE sessions SET agent_environment_id='other' WHERE id='new-test'").run();return '019ff001-3333-7333-8333-333333333333';});
   try{const result=await newSessionConversation('new-test',undefined,undefined,native);expect(result).toMatchObject({ok:false,error:'原会话已变化，未发送简要历史'});expect(discard).toHaveBeenCalledOnce();expect(fork).not.toHaveBeenCalled();}
   finally{getDb().prepare("UPDATE sessions SET agent_environment_id=NULL WHERE id='new-test'").run();runtime.mockRestore();discard.mockRestore();}
+ });
+ it.each(['success','no-match','unknown','other-error','unauthorized'] as const)('handles an unavailable Codex model during new conversation creation (%s)',async scenario=>{
+  initAccountStatus();
+  const owner=createUser({username:'fresh-owner',password:'password1',role:'admin'});
+  const other=createUser({username:'fresh-other',password:'password1',role:'admin'});
+  getDb().prepare("UPDATE sessions SET created_by_user_id=?,agent_session_host='managed' WHERE id='new-test'").run(owner.id);
+  writeFileSync(rollout(native),codexRecord('event_msg',{type:'user_message',message:'Old prompt'}));
+  const candidates=['account:first','account:second'];
+  for(const id of candidates){
+   getDb().prepare("INSERT INTO agent_environments(id,agent_id,name,kind,enabled,config) VALUES(?,'codex',?,'account',1,?)")
+    .run(id,id,JSON.stringify({username:id.slice(8),port:22,codexCommand:'codex',codexHome:''}));
+  }
+  const agent=getAgent('codex');
+  const listed=vi.spyOn(agent.quota,'handoffAccounts').mockReturnValue(candidates.map(id=>({id,label:id})));
+  const verified=vi.spyOn(agent.quota,'verifyHandoffAccount').mockResolvedValue(undefined);
+  const source=vi.spyOn(agent.lifecycle,'prepareFresh').mockRejectedValue(scenario==='other-error'
+   ? Error('模型目录暂时离线') : new AgentAccountHandoffError('model_unsupported'));
+  const target=vi.spyOn(agent.lifecycle,'prepareFreshInEnvironment').mockImplementation(async (_context,id)=>{
+   if(scenario==='unknown')throw new AgentSubmissionError('新原生会话是否创建尚未确认','unknown');
+   if(id===candidates[0]||scenario==='no-match')throw Error('该模型或推理强度当前不可用');
+   return defaultFresh;
+  });
+  const launch=vi.spyOn(agent.launch,'prepare').mockResolvedValue({nativeId:defaultFresh,sessionHost:'managed'});
+  const observe=vi.spyOn(agent.stream,'observe').mockReturnValue(Object.assign(()=>{}, {respond:()=>{}}));
+  const app=Fastify();
+  app.addHook('onRequest',authHook);
+  try{
+   await app.register(sessionRoutes,{prefix:'/api'});
+   const cookie='agentmanager_session='+createAuthSession(scenario==='unauthorized'?other.id:owner.id);
+   const response=await app.inject({method:'POST',url:'/api/sessions/new-test/new-conversation',headers:{cookie},payload:{}});
+   if(scenario==='success'){
+    expect(response.statusCode,response.body).toBe(200);
+    expect(response.json()).toMatchObject({ok:true,session:{id:'new-test',native_session_id:defaultFresh,agent_environment_id:candidates[1]},
+     account_handoff:{native_id:defaultFresh,environment_id:candidates[1]}});
+    expect(target.mock.calls.map(([,id,model])=>[id,model])).toEqual(candidates.map(id=>[id,undefined]));
+    expect(launch).toHaveBeenCalledOnce();
+   }else{
+    expect(response.statusCode,response.body).toBe(scenario==='unauthorized'?404:scenario==='unknown'?503:409);
+    expect(getSession('new-test')).toMatchObject({codex_session_id:native,agent_environment_id:null,status:'running'});
+    expect(existsSync(rollout(native))).toBe(true);
+    expect(getDb().prepare('SELECT count(*) n FROM sessions').get()).toEqual({n:1});
+    expect(launch).not.toHaveBeenCalled();
+    expect(target).toHaveBeenCalledTimes(scenario==='no-match'?2:scenario==='unknown'?1:0);
+   }
+   if(scenario==='unauthorized'){
+    expect(source).not.toHaveBeenCalled();expect(listed).not.toHaveBeenCalled();
+   }
+   expect(submitStreamingCodexInput).not.toHaveBeenCalled();
+  }finally{
+   await app.close();
+   source.mockRestore();target.mockRestore();listed.mockRestore();verified.mockRestore();launch.mockRestore();observe.mockRestore();
+  }
  });
  it('returns a ready conversation while its old history is still being archived', async () => {
   const user = createUser({ username: 'archive-owner', password: 'password1', role: 'admin' });

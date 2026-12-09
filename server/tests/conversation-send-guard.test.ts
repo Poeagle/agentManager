@@ -44,6 +44,14 @@ it('rejects invalid or stale expected identities on the internal new-conversatio
  const denied=await app.inject({method:'POST',url:'/api/sessions/s/new-conversation',headers:{cookie},payload:{environment_id:'account:missing',expected_native_id:'native'}});
  expect(denied.statusCode).toBe(409);expect(manager.getSession('s')?.codex_session_id).toBe('native');
 });
+it('keeps Codex fresh conversation available when the bound account reports an empty model catalog',async()=>{
+ vi.spyOn(codexAdapter.controls,'read').mockResolvedValue({
+  models:[],loaded:true,model:'model-a',effort:'high',supports_fresh_model:true,
+ } as Awaited<ReturnType<typeof codexAdapter.controls.read>>);
+ const response=await app.inject({url:'/api/sessions/s/controls',headers:{cookie}});
+ expect(response.statusCode,response.body).toBe(200);
+ expect(response.json()).toMatchObject({can_edit:false,can_edit_features:{newConversation:true,model:false,effort:false}});
+});
 it('requires confirmation before dispatch and binds tokens to the exact user/native/policy/payload',async()=>{
  const check=await app.inject({method:'POST',url:'/api/sessions/s/input-check',headers:{cookie},payload:{input:'hello'}});expect(check.statusCode).toBe(200);expect(check.json()).toMatchObject({needs_confirmation:true,context_percent:80,can_compact:true,can_new:true});expect(stream.submitStreamingCodexInput).not.toHaveBeenCalled();
  const denied=await app.inject({method:'POST',url:'/api/sessions/s/input',headers:{cookie},payload:input});expect(denied.statusCode).toBe(409);expect(denied.json()).toMatchObject({submission:'rejected',send_guard:{needs_confirmation:true}});expect(stream.submitStreamingCodexInput).not.toHaveBeenCalled();

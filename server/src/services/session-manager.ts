@@ -3,7 +3,10 @@ import {userInfo as hostUserInfo} from 'os';
 import {isManagedAgentActive,attachManagedAgent,detachManagedAgent} from './agents/host.js';
 import {storeAgentNativeId} from './agents/identity-store.js';
 import {agentForSession,getAgent,agentDescriptors} from './agents/index.js';
-import {sessionAgentHost,sessionAgentContext, sessionWorkspacePath, sessionPlatformTools,presentAgentSession,canReplaceAgentConversation,saveManagedKnowledgeContext} from './agents/session.js';
+import {
+  canHandoffSessionAccount,canReplaceAgentConversation,presentAgentSession,saveManagedKnowledgeContext,sessionAgentContext,
+  sessionAgentHost,sessionHandoffTargets,sessionPlatformTools,sessionWorkspacePath,trySessionHandoffTargets,
+} from './agents/session.js';
 import {runtimeNames} from './runtime-namespace.js';
 import {fork,execFile,execFileSync,spawn,type ChildProcess} from 'child_process';
 import {promisify} from 'util';
@@ -31,6 +34,7 @@ import {completeSessionRecordArchive,enqueueSessionRecordDeletion,sessionRecordA
 import {hasEnabledScheduledTasks, removeSessionTabs, scheduledTabCloseConflict} from './session-tabs.js';
 import {beginSessionAction,flushSessionFactsBeforeDelete, recordSessionBinding} from './session-statistics.js';
 import {assertEnvironmentUse,canControlEnvironment} from './agents/environment-access.js';
+import {AgentAccountHandoffError,AgentSubmissionError} from './agents/submission.js';
 
 
 import {cliTypeFromArgv,nativeConversationId} from './session-identity.js';
@@ -3171,18 +3175,50 @@ export function compactSessionConversation(sessionId:string,expectedNativeId?:st
   },()=>({ok:false,error:'此 agent 正在处理其他会话操作，请稍后重试'}));
 }
 
-export function newSessionConversation(sessionId:string,preference?:import('./agents/types.js').ModelPreference,replacement?:{environmentId?:string;copiesHistory?:boolean;promoteToConversation?:boolean;prepare:(context:import('./agents/types.js').AgentContext)=>Promise<string>},expectedNativeId?:string,targetEnvironmentId?:string,options?:{preserveHistory?:boolean;verifySource?:()=>Promise<void>;deferArchive?:boolean}):Promise<SessionReloadResult&{history_id?:string;previous_conversation_deletion?:'pending'|'failed'}> {
+export function newSessionConversation(
+  sessionId:string,
+  preference?:import('./agents/types.js').ModelPreference,
+  replacement?:{
+    environmentId?:string;
+    copiesHistory?:boolean;
+    promoteToConversation?:boolean;
+    prepare:(context:import('./agents/types.js').AgentContext)=>Promise<string>;
+  },
+  expectedNativeId?:string,
+  targetEnvironmentId?:string,
+  options?:{
+    preserveHistory?:boolean;
+    verifySource?:()=>Promise<void>;
+    deferArchive?:boolean;
+    autoHandoffUserId?:string;
+  },
+):Promise<SessionReloadResult&{
+  history_id?:string;
+  previous_conversation_deletion?:'pending'|'failed';
+  account_handoff?:{native_id:string;environment_id:string};
+}> {
   if(sessionLifecyclePromises.has(sessionId))return Promise.resolve({ok:false,error:'此 agent 正在处理其他会话操作，请稍后重试'});
   return runSessionLifecycle(sessionId,async()=>{
     const session=getSession(sessionId);
     if(!session||!nativeConversationId(session))return {ok:false,error:'请先连接原生会话'};
     if(expectedNativeId&&nativeConversationId(session)!==expectedNativeId)return {ok:false,error:'原生会话已变化，请重新检查后再新开'};
     const adapter=agentForSession(session),context=sessionAgentContext(session,{sharedAccess:!session.created_by_user_id||isAdmin(session.created_by_user_id)});
-    const environmentChange=targetEnvironmentId!==undefined && targetEnvironmentId!==(session.agent_environment_id||'native');
-    const checkTarget=()=>{
-      if(!targetEnvironmentId||!session.created_by_user_id)throw Error('无法确认目标账号权限');
-      assertEnvironmentUse(adapter.descriptor.id,targetEnvironmentId,session.created_by_user_id);
-      if(!canControlEnvironment(targetEnvironmentId,session.created_by_user_id,adapter.descriptor.id))throw Error('无权控制目标账号');
+    const sourceEnvironment=session.agent_environment_id||'native';
+    let environmentChange=targetEnvironmentId!==undefined && targetEnvironmentId!==sourceEnvironment;
+    const checkTarget=(id=targetEnvironmentId)=>{
+      if(!id||!session.created_by_user_id)throw Error('无法确认目标账号权限');
+      assertEnvironmentUse(adapter.descriptor.id,id,session.created_by_user_id);
+      if(!canControlEnvironment(id,session.created_by_user_id,adapter.descriptor.id))throw Error('无权控制目标账号');
+    };
+    const checkSource=()=>{
+      const current=getSession(sessionId);
+      if(!current||nativeConversationId(current)!==context.nativeId||
+        current.agent_id!==session.agent_id||current.project_id!==session.project_id||
+        current.mode!==session.mode||(current.agent_environment_id||'native')!==sourceEnvironment)
+        throw Error(expectedNativeId?'原会话已变化，未发送简要历史':'原会话已变化，请重新打开后重试');
+      if(replacement?.promoteToConversation&&(!current.created_by_user_id||current.created_by_user_id!==session.created_by_user_id||
+        !canPromoteForUser(current,current.created_by_user_id)))throw Error('会话权限已变化');
+      return current;
     };
     if(environmentChange){
       if(!expectedNativeId||!adapter.lifecycle.prepareFreshInEnvironment)return {ok:false,error:'此 Agent 不支持在目标账号创建独立会话'};
@@ -3203,13 +3239,11 @@ export function newSessionConversation(sessionId:string,preference?:import('./ag
     let memoryUnavailable = false, usageIncomplete = false;
     const archiveInBackground = options?.deferArchive && !replacement && !options.preserveHistory;
     const binding=(id:string)=>adapter.lifecycle.bind(context,id);
+    let checkHandoffAccess:(()=>void)|undefined;
+    let accountHandoff:{native_id:string;environment_id:string}|undefined;
     try {
       restoreFresh=adapter.lifecycle.freshRollback?.(context);
       await adapter.lifecycle.preflight(context);
-      if(preference&&!replacement&&!environmentChange){
-        if(!(adapter.lifecycle.supportsFreshModel ?? (await adapter.controls.read(context)).supports_fresh_model))throw Error('此 Agent 尚不支持为新会话指定模型');
-        preference=await adapter.controls.validate(context,preference);
-      }
       const promote=replacement?.promoteToConversation===true;
       const preparingSession=replacement?.copiesHistory&&!sessionStatusMayHaveProcess(session.status)
         ?{...session,status:'launching'}:session;
@@ -3225,9 +3259,51 @@ export function newSessionConversation(sessionId:string,preference?:import('./ag
         throw Error('agent 状态已变化，切换尚未执行');
       let prepared:string;
       try{
+        if(preference&&!replacement&&!environmentChange){
+          if(!(adapter.lifecycle.supportsFreshModel ?? (await adapter.controls.read(context)).supports_fresh_model))throw Error('此 Agent 尚不支持为新会话指定模型');
+          preference=options?.autoHandoffUserId&&targetEnvironmentId===undefined
+            ?await adapter.controls.validate(context,preference,{forFresh:true})
+            :await adapter.controls.validate(context,preference);
+        }
         prepared=replacement?await (promote?withAgentDocsConversationPromotion(session,()=>replacement.prepare(launchContext)):replacement.prepare(launchContext)):environmentChange
           ?await adapter.lifecycle.prepareFreshInEnvironment!(launchContext,targetEnvironmentId!,preference)
           :await adapter.lifecycle.prepareFresh(launchContext,preference);
+      }catch(error){
+        const actor=options?.autoHandoffUserId,prepare=adapter.lifecycle.prepareFreshInEnvironment;
+        if(replacement||targetEnvironmentId!==undefined||!actor||!prepare||!(error instanceof AgentAccountHandoffError)||
+          !adapter.quota.handoffReason?.(context,error)||!canHandoffSessionAccount(checkSource(),actor))throw error;
+        const checkAccess=()=>{
+          if(cancelledSessionLifecycles.has(sessionId))throw Error('新开已取消');
+          if(!canHandoffSessionAccount(checkSource(),actor))throw Error('会话权限已变化');
+        };
+        const verifySource=async()=>{
+          checkAccess();
+          await options?.verifySource?.();
+          checkAccess();
+        };
+        const handoffContext={...launchContext,actorUserId:actor};
+        const visited=new Set([sourceEnvironment]);
+        const next=await trySessionHandoffTargets(handoffContext,sessionHandoffTargets(handoffContext,visited),visited,verifySource,
+          async(target,stillEligible)=>{
+            try{
+              checkTarget(target.id);
+              const id=await prepare(handoffContext,target.id,preference);
+              return {id,target,stillEligible};
+            }catch(error){
+              if(error instanceof AgentSubmissionError&&error.submission==='unknown')throw error;
+            }
+          });
+        if(!next)throw Error(error.reason==='model_unsupported'
+          ?'当前账号无法使用所选模型，未找到能用该模型开启会话的备用订阅账号'
+          :'当前账号额度已用尽，备用订阅账号均未能开启会话');
+        targetEnvironmentId=next.target.id;
+        environmentChange=true;
+        prepared=next.id;
+        checkHandoffAccess=()=>{
+          checkAccess();
+          checkTarget();
+          if(!next.stillEligible())throw Error('备用账号权限已变化');
+        };
       }finally{
         setLaunchStatus?.run(session.status,sessionId,'launching',context.nativeId);
       }
@@ -3236,17 +3312,6 @@ export function newSessionConversation(sessionId:string,preference?:import('./ag
       if(!prepared||prepared===context.nativeId||existingIdentity)throw Error('新会话未返回独立的原生标识');
       fresh=prepared;
       if(environmentChange)checkTarget();
-      const checkSource=()=>{
-        const current=getSession(sessionId);
-        if(!current||nativeConversationId(current)!==context.nativeId||
-          current.agent_id!==session.agent_id||current.project_id!==session.project_id||
-          current.mode!==session.mode||
-          (current.agent_environment_id||'native')!==(session.agent_environment_id||'native')) {
-          throw Error(expectedNativeId?'原会话已变化，未发送简要历史':'原会话已变化，请重新打开后重试');
-        }
-        if(promote&&(!current.created_by_user_id||current.created_by_user_id!==session.created_by_user_id||
-            !canPromoteForUser(current,current.created_by_user_id)))throw Error('会话权限已变化');
-      };
       checkSource();
       if(expectedNativeId){
         if(!canReplaceAgentConversation(await adapter.runtime.read(context)) ||
@@ -3255,6 +3320,7 @@ export function newSessionConversation(sessionId:string,preference?:import('./ag
         checkSource();
       }
       await options?.verifySource?.();
+      checkHandoffAccess?.();
       checkSource();
       if(cancelledSessionLifecycles.has(sessionId))throw Error('新开已取消');
       history=snapshotConversation(sessionId);
@@ -3279,6 +3345,8 @@ export function newSessionConversation(sessionId:string,preference?:import('./ag
       }
       if(cancelledSessionLifecycles.has(sessionId))throw Error('新开已取消');
       checkSource();
+      checkHandoffAccess?.();
+      if(environmentChange)checkTarget();
       getDb().prepare('DELETE FROM session_snapshots WHERE session_id=?').run(sessionId);
       getDb().transaction(()=>{
         activateFreshConversation(sessionId,history!,fresh!);
@@ -3308,6 +3376,10 @@ export function newSessionConversation(sessionId:string,preference?:import('./ag
       recordSessionBinding(current,fresh,context.nativeId);
       if(replacement)beginSessionAction(sessionAgentContext(current),'environment',{related_native_id:context.nativeId??undefined})('completed');
       if(replacement?.copiesHistory)await transferTabConversationMemory(context,fresh,replacement.environmentId??'native');
+      if(checkHandoffAccess){
+        accountHandoff={native_id:fresh,environment_id:targetEnvironmentId!};
+        broadcastEphemeral({type:'session.environment',session_id:sessionId,project_id:session.project_id??undefined});
+      }
     } catch(error) {
       recordNew('unknown');
       try{restoreFresh?.();}catch{/* Preserve the original failure. */}
@@ -3328,7 +3400,8 @@ export function newSessionConversation(sessionId:string,preference?:import('./ag
         if(stopped&&!cancelledSessionLifecycles.has(sessionId))await resumeCrashedSessionUnlocked(getSession(sessionId)!,project.path,true).catch(()=>{});
       }
       if(fresh)await ((environmentChange||expectedNativeId)&&adapter.lifecycle.discardFresh?adapter.lifecycle.discardFresh({...context,nativeId:fresh}):adapter.lifecycle.release({...context,nativeId:fresh})).catch(()=>{});
-      return {ok:false,error:error instanceof Error?error.message:'新开失败，原会话历史已保留'};
+      return {ok:false,error:error instanceof Error?error.message:'新开失败，原会话历史已保留',
+        ...(error instanceof AgentSubmissionError&&error.submission==='unknown'?{submission:'unknown' as const}:{})};
     } finally {
       if(history){
         sessionLifecyclePromises.delete(history);
@@ -3337,16 +3410,17 @@ export function newSessionConversation(sessionId:string,preference?:import('./ag
       }
     }
 
+    const handoffReceipt=accountHandoff?{account_handoff:accountHandoff}:{};
     // An automated replacement leaves the original conversation accessible.
     if(replacement||options?.preserveHistory){
       if(!replacement)getDb().prepare('DELETE FROM conversation_input_links WHERE session_id=? AND native_id=?').run(sessionId,context.nativeId);
       const warnings:string[]=[];
       if (usageIncomplete) warnings.push('旧会话的区间用量尚未完整保存，原始历史已保留。');
       try{await adapter.lifecycle.release(context);}catch{warnings.push('新会话已打开，旧会话后台终端回收未确认，请在历史中检查。');}
-      return {ok:true,history_id:history,...warnings.length?{warning:warnings.join(' ')}:{}};
+      return {ok:true,history_id:history,...handoffReceipt,...warnings.length?{warning:warnings.join(' ')}:{}};
     }
     // The old row retains its original native binding for background cleanup.
-    if (memoryUnavailable) return {ok:true,history_id:history,previous_conversation_deletion:'failed',
+    if (memoryUnavailable) return {ok:true,history_id:history,...handoffReceipt,previous_conversation_deletion:'failed',
       warning:'未能读取旧会话进行归档，旧会话仍保留在项目历史中。'};
     try {
       const db=getDb();
@@ -3355,9 +3429,9 @@ export function newSessionConversation(sessionId:string,preference?:import('./ag
           .run(sessionId,context.nativeId);
         return enqueueSessionRecordDeletion(history!, archiveInBackground ? sessionId : undefined);
       })();
-      if(queued)return {ok:true,previous_conversation_deletion:'pending',history_id:history};
+      if(queued)return {ok:true,previous_conversation_deletion:'pending',history_id:history,...handoffReceipt};
     } catch {/* Leave the old record available if enqueueing failed. */}
-    return {ok:true,previous_conversation_deletion:'failed',history_id:history,
+    return {ok:true,previous_conversation_deletion:'failed',history_id:history,...handoffReceipt,
       warning:'新会话已打开，未能安排旧会话删除，请在项目会话记录中重试。'};
   },()=>({ok:false,error:'此 agent 正在处理其他会话操作，请稍后重试'}));
 }

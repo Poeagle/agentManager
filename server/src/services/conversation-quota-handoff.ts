@@ -1,18 +1,16 @@
 import {setTimeout as delay} from 'node:timers/promises';
-import {isAdmin,userCanUseSessionTool} from '../auth.js';
 import {prepareBriefSend,type BriefPayload} from '../shared/conversation-brief.js';
 import type {AccountHandoffReason,QuotaHandoffProgress} from '../shared/quota-handoff-progress.js';
 import {rebindActiveAgentDocsBatches} from './agent-docs-batches.js';
 import {canUseSessionEnvironment} from './agents/environment-access.js';
 import {agentForSession} from './agents/index.js';
-import {sessionAccountLabels,sessionAgentContext} from './agents/session.js';
+import {canHandoffSessionAccount,sessionAccountLabels,sessionAgentContext,sessionHandoffTargets,trySessionHandoffTargets} from './agents/session.js';
 import {AgentAccountHandoffError,AgentSubmissionError} from './agents/submission.js';
 import {decorateConversationAttachments} from './conversation-attachments.js';
 import {linkConversationInputs,readInputHandoffAccounts,rememberInputHandoffAccounts} from './conversation-input-links.js';
 import {readConversation} from './conversation-reader.js';
 import {RetrySuperseded,type ConversationRetry} from './conversation-retry.js';
 import {broadcastEphemeral} from './event-store.js';
-import {userHasPermission} from './rbac.js';
 import {nativeConversationId} from './session-identity.js';
 import {getSession,newSessionConversation,type Session} from './session-manager.js';
 
@@ -65,11 +63,7 @@ function startQuotaHandoffProgress(session:Session,userId:string,native:string,r
 }
 
 function canHandoff(session: Session,userId: string) {
-  return ['running','detached','released'].includes(session.status) &&
-    session.created_by_user_id===userId && isAdmin(userId) &&
-    userHasPermission(userId,'agent_api','write') &&
-    userCanUseSessionTool(userId,session.id,agentForSession(session).descriptor.id,session.mode==='terminal'?'terminal':'session') &&
-    canUseSessionEnvironment(session,userId);
+  return ['running','detached','released'].includes(session.status) && canHandoffSessionAccount(session,userId);
 }
 
 function historyBinding(session: Session) {
@@ -112,8 +106,7 @@ export async function switchExhaustedConversation(
     if(!adapter.lifecycle.prepareFreshInEnvironment)throw new RetrySuperseded('quota_no_account');
     const visited=options.visited??new Set<string>();
     visited.add(environment);
-    const authorizedTargets=()=>adapter.quota.handoffAccounts?.(context)??[];
-    const targets=authorizedTargets().filter(candidate=>!visited.has(candidate.id));
+    const targets=sessionHandoffTargets(context,visited);
     const noTargets=()=>new RetrySuperseded(visited.size>1?'quota_accounts_failed':'quota_no_account');
     if(!targets.length)throw noTargets();
     const binding=historyBinding(session);
@@ -143,26 +136,16 @@ export async function switchExhaustedConversation(
       await options.verify?.();
       validateSource();
     };
-    for(const target of targets){
-      await verifySource();
-      visited.add(target.id);
-      if(!authorizedTargets().some(candidate=>candidate.id===target.id))continue;
-      report('switching',{target});
-      try{
-        await adapter.quota.verifyHandoffAccount?.(context,target.id);
-      }catch{
-        continue;
-      }
-      await verifySource();
-      if(!authorizedTargets().some(candidate=>candidate.id===target.id))continue;
+    const switched=await trySessionHandoffTargets(context,targets,visited,verifySource,async(target,stillEligible)=>{
       const fresh=await newSessionConversation(session.id,undefined,undefined,native!,target.id,
         {preserveHistory:true,verifySource:async()=>{
           await verifySource();
-          if(!authorizedTargets().some(candidate=>candidate.id===target.id))throw new RetrySuperseded('access_changed');
+          if(!stillEligible())throw new RetrySuperseded('access_changed');
         }});
       if(!fresh.ok){
+        if(fresh.submission==='unknown')throw new AgentSubmissionError(fresh.error||'新原生会话是否创建尚未确认','unknown');
         await verifySource();
-        continue;
+        return;
       }
       const next=getSession(session.id),newNative=next&&nativeConversationId(next);
       if(!next||!newNative||newNative===native||(next.agent_environment_id||'native')!==target.id||
@@ -172,8 +155,9 @@ export async function switchExhaustedConversation(
       rebindActiveAgentDocsBatches(session.id,native!,newNative,environment,target.id);
       broadcastEphemeral({type:'session.environment',session_id:session.id,project_id:session.project_id??undefined});
       return {session:next,nativeId:newNative,environmentId:target.id,payload:prepared};
-    }
-    throw noTargets();
+    },target=>report('switching',{target}));
+    if(!switched)throw noTargets();
+    return switched;
   }catch(error){
     report(error instanceof RetrySuperseded&&error.reason==='quota_no_account'?'no_account':'failed');
     throw error;

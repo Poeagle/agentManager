@@ -1,3 +1,4 @@
+import {AgentAccountHandoffError} from '../submission.js';
 import {cachedAccountStatus} from './account-status.js';
 import {canUseEnvironment} from '../environment-access.js';
 import {rememberCodexSettings,codexSettings} from './settings-state.js';
@@ -100,6 +101,9 @@ except Exception:print('[]')`;
 const catalogs=new Map<string,{until:number;data:ModelChoice[];defaultModel:string|null}>();
 const loadingCatalogs=new Map<string,Promise<ModelChoice[]>>();
 const catalogFailures=new Map<string,{until:number;error:unknown}>();
+class EmptyCodexModelCatalog extends Error {
+  constructor(){super('Codex 未返回可用模型，请稍后刷新');}
+}
 async function readEngineModels(force=false,codexContextOnly=false,options:{cacheFailure?:boolean}={}):Promise<ModelChoice[]> {
   const engine=currentCodexEngine(),key=JSON.stringify([engine.socket,engine.models,codexContextOnly]);
   const catalog=catalogs.get(key);if(!force&&catalog&&catalog.until>Date.now())return catalog.data;
@@ -139,9 +143,9 @@ async function readEngineModels(force=false,codexContextOnly=false,options:{cach
       }
       if(!response.nextCursor)break;cursor=response.nextCursor;
     }
-    if(!data.length)throw Error('Codex 未返回可用模型，请稍后刷新');
+    if(!data.length)throw new EmptyCodexModelCatalog();
     catalogs.set(key,{until:Date.now()+300000,data,defaultModel:typeof config.model==='string'?config.model:null});if(catalogs.size>17)catalogs.delete(catalogs.keys().next().value!);return data;
-  });loadingCatalogs.set(key,promise);try{const result=await promise;catalogFailures.delete(key);return result;}catch(error){if(options.cacheFailure!==false&&!(error instanceof Error&&error.message.includes('未返回可用模型')))catalogFailures.set(key,{until:Date.now()+30000,error});if(catalogFailures.size>17)catalogFailures.delete(catalogFailures.keys().next().value!);throw error;}finally{if(loadingCatalogs.get(key)===promise)loadingCatalogs.delete(key);}
+  });loadingCatalogs.set(key,promise);try{const result=await promise;catalogFailures.delete(key);return result;}catch(error){if(options.cacheFailure!==false&&!(error instanceof EmptyCodexModelCatalog))catalogFailures.set(key,{until:Date.now()+30000,error});if(catalogFailures.size>17)catalogFailures.delete(catalogFailures.keys().next().value!);throw error;}finally{if(loadingCatalogs.get(key)===promise)loadingCatalogs.delete(key);}
 }
 
 /** Probe one explicit engine. Provider isolation is preserved; callers that
@@ -174,13 +178,35 @@ export async function readCodexModels(force=false,userId?:string):Promise<ModelC
 }
 
 export {readModelPreference,saveModelPreference} from '../model-preferences.js';
-export async function validateModelPreference(value:unknown, currentEngineOnly=false):Promise<ModelPreference> {
+export async function findFreshCodexModel(matches:(model:ModelChoice)=>boolean):Promise<ModelChoice|undefined> {
+  const read=(force:boolean)=>readEngineModels(force).catch(error=>{
+    if(error instanceof EmptyCodexModelCatalog)return [];
+    throw error;
+  });
+  return (await read(false)).find(matches)??(await read(true)).find(matches);
+}
+
+export async function codexFreshModelUnavailable(message:string,provider?:string):Promise<Error> {
+  const engine=currentCodexEngine();
+  if((provider&&provider!=='openai')||engine.environmentId?.startsWith('provider:'))return Error(message);
+  const {officialSubscription}=await import('./account-status.js');
+  const subscription=await withCodexConnection(async request=>{
+    const [auth,runtime]=await Promise.all([request('account/read',{}),request('config/read',{})]);
+    return officialSubscription(auth.account?.type,runtime?.config)===true;
+  }).catch(()=>false);
+  return subscription?new AgentAccountHandoffError('model_unsupported',message):Error(message);
+}
+
+export async function validateModelPreference(value:unknown, currentEngineOnly=false, forFresh=false):Promise<ModelPreference> {
   if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(k=>!['model','effort','provider','service_tier'].includes(k)))throw Error('请选择模型和推理强度');
   const p=value as ModelPreference;
   const scoped=currentEngineOnly||!!currentCodexEngine().environmentId;
-  const models=scoped?await readEngineModels():await readCodexModels();
-  const model=models.find(m=>m.model===p.model&&(!p.provider||m.provider===p.provider));
-  if(!model||!model.efforts.some(e=>e.value===p.effort))throw Error('该模型或推理强度当前不可用，请刷新后重新选择');
+  const matches=(m:ModelChoice)=>m.model===p.model&&(!p.provider||m.provider===p.provider);
+  const canRetryCatalog=forFresh&&typeof p.model==='string'&&!!p.model&&typeof p.effort==='string'&&!!p.effort;
+  const model=canRetryCatalog?await findFreshCodexModel(matches):(scoped?await readEngineModels():await readCodexModels()).find(matches);
+  const unavailable='该模型或推理强度当前不可用，请刷新后重新选择';
+  if(!model&&canRetryCatalog)throw await codexFreshModelUnavailable(unavailable,p.provider);
+  if(!model||!model.efforts.some(e=>e.value===p.effort))throw Error(unavailable);
   if(p.service_tier!==undefined&&(typeof p.service_tier!=='string'||p.service_tier!=='default'&&!model.service_tiers?.some(tier=>tier.id===p.service_tier)))throw Error('当前模型不支持所选服务档位');
   // The bound Engine's catalog already validates its Provider. Only an
   // unbound selection needs a route to a different Engine.

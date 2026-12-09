@@ -5,9 +5,14 @@ import {mkdtempSync,rmSync} from 'fs';
 import {tmpdir} from 'os';
 import {join} from 'path';
 import {compactCodexConversation,prepareFreshCodexConversation,releaseCodexConversation} from '../src/services/agents/codex/actions.js';
+import {validateModelPreference} from '../src/services/agents/codex/controls.js';
+import {AgentAccountHandoffError} from '../src/services/agents/submission.js';
 let server:Server,wss:WebSocketServer,dir:string,calls:{method:string;params:any}[],active:boolean,systemError:boolean;
+let emptyCatalog:boolean,authType:string,startRejection:string|undefined;
 const old='019ff001-1111-7111-8111-111111111111',fresh='019ff001-2222-7222-8222-222222222222';
-beforeEach(async()=>{dir=mkdtempSync(join(tmpdir(),'native-actions-'));vi.stubEnv('AGENTMANAGER_CODEX_STREAM_SOCKET',join(dir,'s'));calls=[];active=false;systemError=false;server=createServer();wss=new WebSocketServer({server});wss.on('connection',ws=>ws.on('message',bytes=>{const f=JSON.parse(bytes.toString());if(!f.id)return;calls.push(f);const thread={id:f.params.threadId||fresh,status:{type:active?'active':systemError?'systemError':'idle'},model:'model-a',reasoningEffort:'high',modelProvider:'openai'};let result:any={};if(f.method==='config/read')result={config:{model_provider:'openai',model:'model-a'}};if(f.method==='model/list')result={data:[{model:'model-a',displayName:'Model A',supportedReasoningEfforts:[{reasoningEffort:'high'}],defaultReasoningEffort:'high'}]};if(f.method==='thread/read')result={thread};if(f.method==='thread/resume')result={thread,approvalPolicy:'on-request',sandbox:{type:'readOnly',networkAccess:false},runtimeWorkspaceRoots:['/work']};if(f.method==='thread/start')result={thread:{id:fresh}};ws.send(JSON.stringify({id:f.id,result}));}));await new Promise<void>(r=>server.listen(join(dir,'s'),r));});
+beforeEach(async()=>{dir=mkdtempSync(join(tmpdir(),'native-actions-'));vi.stubEnv('AGENTMANAGER_CODEX_STREAM_SOCKET',join(dir,'s'));calls=[];active=false;systemError=false;emptyCatalog=false;authType='chatgpt';startRejection=undefined;server=createServer();wss=new WebSocketServer({server});wss.on('connection',ws=>ws.on('message',bytes=>{const f=JSON.parse(bytes.toString());if(!f.id)return;calls.push(f);const thread={id:f.params.threadId||fresh,status:{type:active?'active':systemError?'systemError':'idle'},model:'model-a',reasoningEffort:'high',modelProvider:'openai'};let result:any={};if(f.method==='config/read')result={config:{model_provider:'openai',model:'model-a'}};if(f.method==='account/read')result={account:{type:authType}};
+if(f.method==='model/list')result={data:emptyCatalog?[]:[{model:'model-a',displayName:'Model A',supportedReasoningEfforts:[{reasoningEffort:'high'}],defaultReasoningEffort:'high'}]};if(f.method==='thread/read')result={thread};if(f.method==='thread/resume')result={thread,approvalPolicy:'on-request',sandbox:{type:'readOnly',networkAccess:false},runtimeWorkspaceRoots:['/work']};if(f.method==='thread/start'&&startRejection){ws.send(JSON.stringify({id:f.id,error:{message:startRejection}}));return;}
+if(f.method==='thread/start')result={thread:{id:fresh}};ws.send(JSON.stringify({id:f.id,result}));}));await new Promise<void>(r=>server.listen(join(dir,'s'),r));});
 afterEach(async()=>{for(const ws of wss.clients)ws.terminate();await new Promise<void>(r=>wss.close(()=>r()));await new Promise<void>(r=>server.close(()=>r()));vi.unstubAllEnvs();rmSync(dir,{recursive:true,force:true});});
 it('uses native compaction only when idle',async()=>{await compactCodexConversation(old);expect(calls.map(c=>c.method)).toContain('thread/compact/start');expect(calls.map(c=>c.method)).not.toContain('turn/start');active=true;await expect(compactCodexConversation(old)).rejects.toThrow('当前任务');expect(calls.filter(c=>c.method==='thread/compact/start')).toHaveLength(1);});
 it('loads one platform context on fresh startup without a user turn', async () => {
@@ -21,6 +26,29 @@ it('loads one platform context on fresh startup without a user turn', async () =
 it('prepares a durable fresh thread preserving settings and permissions without a user turn',async()=>{expect(await prepareFreshCodexConversation(old,'/work')).toBe(fresh);expect(calls.find(c=>c.method==='thread/start')?.params).toMatchObject({model:'model-a',modelProvider:'openai',approvalPolicy:'on-request',sandbox:'read-only',config:{model_reasoning_effort:'high'}});expect(calls.filter(c=>c.method==='thread/resume').map(c=>c.params.threadId)).toEqual([old,fresh]);expect(calls.find(c=>c.method==='thread/inject_items')?.params.items[0].role).toBe('developer');expect(calls.map(c=>c.method)).not.toContain('turn/start');await releaseCodexConversation(old);expect(calls.slice(-2).map(c=>c.method)).toEqual(['thread/backgroundTerminals/clean','thread/unsubscribe']);expect(calls.map(c=>c.method)).not.toContain('thread/archive');});
 
 it('allows recovery compaction in native systemError without creating another user turn',async()=>{systemError=true;await compactCodexConversation(old);expect(calls.map(c=>c.method)).toContain('thread/compact/start');expect(calls.map(c=>c.method)).not.toContain('turn/start');});
+
+it.each(['chatgpt','apiKey'])('classifies a missing original model after checking the native catalog and %s login',async type=>{
+ emptyCatalog=true;authType=type;
+ const caught=await prepareFreshCodexConversation(old,'/work').catch(error=>error);
+ expect(caught.message).toBe('原模型当前不可用，请先选择新会话的模型');
+ expect(caught instanceof AgentAccountHandoffError).toBe(type==='chatgpt');
+ expect(calls.filter(call=>call.method==='model/list')).toHaveLength(2);
+ expect(calls.some(call=>call.method==='thread/start'||call.method==='turn/start')).toBe(false);
+});
+
+it('allows the same explicit model to be checked on a backup when the source catalog no longer lists it',async()=>{
+ emptyCatalog=true;
+ await expect(validateModelPreference({model:'model-a',effort:'high',provider:'openai'},true,true))
+  .rejects.toMatchObject({reason:'model_unsupported',submission:'rejected'});
+ await expect(validateModelPreference({model:'model-a',effort:'high',provider:'custom'},true,true))
+  .rejects.not.toHaveProperty('reason');
+});
+
+it('classifies a native account rejection at thread start without starting a turn',async()=>{
+ startRejection="The 'model-a' model is not supported when using Codex with a ChatGPT account.";
+ await expect(prepareFreshCodexConversation(old,'/work')).rejects.toMatchObject({reason:'model_unsupported',submission:'rejected'});
+ expect(calls.some(call=>call.method==='turn/start'||call.method==='thread/archive')).toBe(false);
+});
 
 it('creates an empty thread on the selected engine using its model catalog and source permissions',async()=>{
  const targetPath=join(dir,'target'),targetServer=createServer(),targetWss=new WebSocketServer({server:targetServer}),targetCalls:{method:string;params:any}[]=[];

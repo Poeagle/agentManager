@@ -23,7 +23,7 @@ type SubscriptionConfig = {
  chatgpt_base_url?: string;
 };
 
-function officialSubscription(type:string,config:SubscriptionConfig|null|undefined):boolean|null {
+export function officialSubscription(type:string,config:SubscriptionConfig|null|undefined):boolean|null {
  if(type!=='chatgpt'&&type!=='chatgptAuthTokens')return false;
  if(!config)return null;
  const provider=config.model_providers?.openai;

@@ -22,6 +22,7 @@ let cleanup:()=>void,app:ReturnType<typeof Fastify>,worker:PlatformAiWorker,user
 let inputs:Array<{id:string;body:any}>,delivered:string[],currentRef:Record<string,string>,promptType:string|null,inputStatus:number,inputReceipt:'submitted'|'queued';
 let finalText:string|null,beforeDisplay:(()=>void)|null;
 let requiredAction:string|null;
+let freshEnvironment:string|undefined;
 let guardRejection:boolean,canNew:boolean,historyAvailable:boolean,newCalls:number,historyCalls:number,newStatus:number,freshInputStatus:number;
 let beforeHistory:(()=>void)|null,beforeFreshCheck:(()=>void)|null,historyNative:string,checkNative:string,freshWarning:string|undefined,freshNeedsConfirmation:boolean;
 beforeEach(async()=>{
@@ -38,7 +39,7 @@ beforeEach(async()=>{
  conversation=receiveMessage({userId:user,channelId:channel.id,externalUserId:'wx-owner',chatId:'wx-owner',messageId:'initial',content:'hello'}).conversation_id;
  getDb().prepare("UPDATE platform_ai_messages SET status='done'").run();
  inputs=[];delivered=[];currentRef={a:'turn-a',b:'turn-b'};promptType=null;inputStatus=202;inputReceipt='submitted';finalText=null;beforeDisplay=null;
- requiredAction=null;guardRejection=false;canNew=true;historyAvailable=true;newCalls=0;historyCalls=0;newStatus=200;freshInputStatus=202;
+ freshEnvironment=undefined;requiredAction=null;guardRejection=false;canNew=true;historyAvailable=true;newCalls=0;historyCalls=0;newStatus=200;freshInputStatus=202;
  beforeHistory=null;beforeFreshCheck=null;historyNative='native-a';checkNative='fresh-a';freshWarning=undefined;freshNeedsConfirmation=false;
  app=Fastify();app.addHook('onRequest',authHook);
  app.get<{Params:{id:string}}>('/api/sessions/:id',req=>({session:getDb().prepare('SELECT * FROM sessions WHERE id=?').get(req.params.id)}));
@@ -62,8 +63,10 @@ beforeEach(async()=>{
   newCalls++;
   if(req.body.expected_native_id!=='native-'+req.params.id)return reply.code(409).send({error:'stale',submission:'rejected'});
   if(newStatus!==200)return reply.code(newStatus).send({error:'new failed',submission:newStatus===503?'unknown':'rejected'});
-  getDb().prepare('UPDATE sessions SET codex_session_id=? WHERE id=?').run('fresh-'+req.params.id,req.params.id);
-  return {ok:true,session:getDb().prepare('SELECT * FROM sessions WHERE id=?').get(req.params.id),...(freshWarning?{warning:freshWarning}:{})};
+  const nativeId='fresh-'+req.params.id;
+  getDb().prepare('UPDATE sessions SET codex_session_id=?,agent_environment_id=? WHERE id=?').run(nativeId,freshEnvironment??null,req.params.id);
+  return {ok:true,session:getDb().prepare('SELECT * FROM sessions WHERE id=?').get(req.params.id),...(freshWarning?{warning:freshWarning}:{}),
+    ...(freshEnvironment?{account_handoff:{native_id:nativeId,environment_id:freshEnvironment}}:{})};
  });
  app.post('/api/sessions/:id/input-check',()=>{beforeFreshCheck?.();return {native_id:checkNative,needs_confirmation:freshNeedsConfirmation,token:'fresh-token'};});
  app.post('/api/sessions/:id/paste-image',()=>({path:'/fixture/paste.png'}));
@@ -237,6 +240,16 @@ describe('quoted notification quick replies',()=>{
   expect(response()).toContain('已提交');expect(fetch).not.toHaveBeenCalled();
   expect(getDb().prepare("SELECT source_ref FROM platform_ai_tasks WHERE session_id='a' AND status='running'").get()).toEqual({source_ref:'quoted_'+received.message_id});
   expect((getDb().prepare('SELECT context FROM platform_ai_conversations WHERE id=?').get(conversation) as {context:string}).context).toBe('[]');
+ });
+ it('uses the account handoff receipt when forwarding a quoted reply after brief compaction',async()=>{
+  const quoted=await notice();guardRejection=true;freshEnvironment='account:backup';
+  getDb().prepare("INSERT INTO agent_environments(id,agent_id,name,kind,enabled,config) VALUES(?,'codex','Backup','account',1,?)")
+    .run(freshEnvironment,JSON.stringify({username:'backup',port:22,codexCommand:'codex',codexHome:''}));
+  const received=reply(quoted,'继续处理');
+  await process();
+  expect(inputs.map(({body})=>[body.client_id,body.expected_native_id,body.expected_environment_id])).toEqual([
+    ['quoted_'+received.message_id,'native-a','native'],['quoted_'+received.message_id,'fresh-a','account:backup'],
+  ]);
  });
  it('briefly compacts after an explicitly rejected guard and tracks the reply in the fresh native conversation',async()=>{
   const quoted=await notice();guardRejection=true;

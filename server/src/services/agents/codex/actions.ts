@@ -1,8 +1,8 @@
-import {submissionFailure,AgentSubmissionError} from '../submission.js';
+import {submissionFailure,AgentAccountHandoffError,AgentSubmissionError} from '../submission.js';
 import {runInCodexEngine,engineForProvider,currentCodexEngine,type CodexEngine} from './engine-context.js';
-import {validateModelPreference,readCodexModels} from './controls.js';
+import {validateModelPreference,findFreshCodexModel,codexFreshModelUnavailable} from './controls.js';
 import type {ModelPreference} from '../types.js';
-import {withCodexConnection,persistIdleCodexThread,injectCodexPlatformSkills,invalidateCodexPlatformSkills} from './stream.js';
+import {CodexRpcError,withCodexConnection,persistIdleCodexThread,injectCodexPlatformSkills,invalidateCodexPlatformSkills} from './stream.js';
 import {codexPlatformToolConfig} from './commands.js';
 
 /** Native RPCs only: no PTY keystrokes and no synthetic model turn. */
@@ -33,11 +33,11 @@ export async function prepareFreshCodexConversation(threadId:string,cwd:string,p
     const model=async()=>{
       if(environmentEngine){
         const requested=preference||{model:current.thread.model,effort:current.thread.reasoningEffort||''};
-        return runInCodexEngine(environmentEngine,()=>validateModelPreference(requested,true));
+        return runInCodexEngine(environmentEngine,()=>validateModelPreference(requested,true,true));
       }
       if(preference)return validateModelPreference(preference);
-      if(!(await readCodexModels()).some(m=>m.model===current.thread.model&&(!m.provider||m.provider===current.thread.modelProvider)))
-        throw Error('原模型当前不可用，请先选择新会话的模型');
+      if(!await findFreshCodexModel(m=>m.model===current.thread.model&&(!m.provider||m.provider===current.thread.modelProvider)))
+        throw await codexFreshModelUnavailable('原模型当前不可用，请先选择新会话的模型',current.thread.modelProvider);
       return undefined;
     };
     const [chosen,settings]=await Promise.all([model(),request('thread/resume',{threadId,excludeTurns:true})]);
@@ -53,14 +53,25 @@ export async function prepareFreshCodexConversation(threadId:string,cwd:string,p
       ...(settings.runtimeWorkspaceRoots?{runtimeWorkspaceRoots:settings.runtimeWorkspaceRoots}:{}),
       config:{...codexPlatformToolConfig(toolEnvironment),...((chosen?.effort||current.thread.reasoningEffort)?{model_reasoning_effort:chosen?.effort||current.thread.reasoningEffort}:{}),
         ...(sandbox==='workspace-write'?{sandbox_workspace_write:{writable_roots:settings.sandbox.writableRoots||[],network_access:settings.sandbox.networkAccess===true,exclude_tmpdir_env_var:settings.sandbox.excludeTmpdirEnvVar===true,exclude_slash_tmp:settings.sandbox.excludeSlashTmp===true}}:{})},
+    }).catch(error=>{
+      if(error instanceof CodexRpcError){
+        if(error.handoffReason)throw new AgentAccountHandoffError(error.handoffReason,error.message);
+        throw error;
+      }
+      throw new AgentSubmissionError('新原生会话是否创建尚未确认，原会话已保留','unknown');
     });
     const id=result.thread?.id;
-    if(typeof id!=='string'||!/^[a-f0-9-]{36}$/i.test(id)||id===threadId)throw Error('新会话未创建，原会话已保留');
+    if(typeof id!=='string'||!/^[a-f0-9-]{36}$/i.test(id)||id===threadId)
+      throw new AgentSubmissionError('新原生会话是否创建尚未确认，原会话已保留','unknown');
     try {
       if (skillInstructions) await injectCodexPlatformSkills(target,id,skillInstructions);
       await persistIdleCodexThread(target,id);
       return id;
-    } catch(error){await target('thread/archive',{threadId:id}).catch(()=>{});throw error;}
+    } catch(error){
+      try{await target('thread/archive',{threadId:id});}
+      catch{throw new AgentSubmissionError('新原生会话清理尚未确认，原会话已保留','unknown');}
+      throw error;
+    }
     };
     // Source and target often share an engine. Reuse the existing initialized
     // connection instead of paying for a second handshake on every fresh tab.
