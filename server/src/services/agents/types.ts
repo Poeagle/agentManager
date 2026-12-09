@@ -1,3 +1,4 @@
+import type { AccountHandoffReason } from "../../shared/quota-handoff-progress.js";
 import type { ConversationAttachment } from "../conversation-attachments.js";
 import type { AgentStreamFrame } from "./events.js";
 import type { AgentSessionFactsPort, SessionCoverage, SessionCoverageReason } from "./session-facts.js";
@@ -686,8 +687,8 @@ export interface AgentStatisticsPort {
 }
 export interface AgentProgressStatistics {turn_id:string;revision?:number;tokens:Record<string,number|null>|null;requests:number;tool_calls:number;tool_rounds:number;complete:boolean;cost?:AgentCostEstimate|null;segment?:AgentProgressSegment;step?:AgentStatisticsInterval&{segment_id:string;after_message_id:string|null;after_sequence:number|null;start_at:string|null}}
 export interface AgentQuotaPort {
-  /** Match a definitive provider-side subscription exhaustion. */
-  exhausted?(context: AgentContext, error: unknown): boolean;
+  /** Classify a definitive account-specific rejection eligible for subscription handoff. */
+  handoffReason?(context: AgentContext, error: unknown): AccountHandoffReason | undefined;
   /** Authorized alternate accounts in submission order for a fresh conversation. */
   handoffAccounts?(context: AgentContext): ReadonlyArray<{id:string;label:string}>;
   /** Confirm the target can receive subscription traffic before transferring history. */
@@ -711,7 +712,7 @@ export interface AgentRetrySnapshot {
     id: string;
     status: "running" | "completed" | "failed" | "interrupted" | "unknown";
     retryable: boolean;
-    quota_exhausted?: boolean;
+    account_handoff_reason?: AccountHandoffReason;
     has_final: boolean;
     user_client_ids: Array<string | null>;
   } | null;

@@ -65,6 +65,15 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals(); });
 
 describe('conversation send transaction', () => {
+  it('shows that an account switch is due to model access', async () => {
+    await mount();
+    act(()=>Socket.latest.emit({type:'quota_handoff',quota_handoff:{
+      reason:'model_unsupported',stage:'preparing',source_account:'现用订阅',
+      target_account:'备用订阅',failed_turn_id:null,remaining_ms:30000,
+    }}));
+    expect(await screen.findByText('「现用订阅」不支持所选模型，正在整理简要历史，准备切换到「备用订阅」…')).toBeInTheDocument();
+  });
+
   it('shows a rejected channel input as undelivered while keeping the native success receipt', async () => {
     const timestamp = '2026-11-26T04:03:00Z';
     const error = '当前会话需要确认发送提醒，请在网页处理。消息尚未投递。';

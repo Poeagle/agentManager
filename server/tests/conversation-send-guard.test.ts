@@ -17,7 +17,7 @@ import {updateAgentManagement} from '../src/services/agents/management-store.js'
 import {initAccountStatus} from '../src/services/agents/codex/account-status.js';
 import * as environments from '../src/services/agents/codex/environments.js';
 import * as history from '../src/services/conversation-reader.js';
-import {AgentQuotaExhaustedError,AgentSubmissionError} from '../src/services/agents/submission.js';
+import {AgentAccountHandoffError,AgentQuotaExhaustedError,AgentSubmissionError} from '../src/services/agents/submission.js';
 import {rememberInputHandoffAccounts,readInputHandoffAccounts} from '../src/services/conversation-input-links.js';
 import {parseBriefContext} from '../src/shared/conversation-brief.js';
 import {readQuotaHandoffProgress,resumeQuotaFailedTurn} from '../src/services/conversation-quota-handoff.js';
@@ -240,7 +240,7 @@ function stubQuotaHandoff() {
    .run(candidate.id,candidate.label,JSON.stringify({username:'fixture'}),JSON.stringify([userId]));
  vi.spyOn(environments,'engineForEnvironment').mockResolvedValue({socket:'/fixture/backup-socket',environmentId:candidate.id});
  vi.spyOn(codexAdapter.quota,'handoffAccounts').mockReturnValue([candidate]);
- vi.spyOn(codexAdapter.quota,'exhausted').mockImplementation((_context,error)=>error instanceof AgentQuotaExhaustedError);
+ vi.spyOn(codexAdapter.quota,'handoffReason').mockImplementation((_context,error)=>error instanceof AgentAccountHandoffError?error.reason:undefined);
  vi.spyOn(codexAdapter.quota,'verifyHandoffAccount').mockResolvedValue(undefined);
  const replace=vi.spyOn(manager,'newSessionConversation').mockImplementation(async(id,_model,_replacement,expected,environment,options)=>{
    expect(read).toHaveBeenCalled();
@@ -253,7 +253,7 @@ function stubQuotaHandoff() {
  return {read,replace,candidate,page};
 }
 
-it.each(['offline candidate','quota rejected','other rejected','unknown'] as const)('tries another account only while the current account is quota exhausted (%s)',async outcome=>{
+it.each(['offline candidate','quota rejected','model rejected','other rejected','unknown'] as const)('tries another account only with a definitive account rejection or unavailable candidate (%s)',async outcome=>{
  const {candidate,replace}=stubQuotaHandoff();
  const db=getDb(),spare={id:'account:second',label:'Second'};
  db.prepare('INSERT INTO settings(key,value) VALUES(?,?)').run(SEND_GUARD_KEY,JSON.stringify({enabled:false,rules:[]}));
@@ -270,10 +270,11 @@ it.each(['offline candidate','quota rejected','other rejected','unknown'] as con
  const submit=vi.mocked(stream.submitStreamingCodexInput);
  submit.mockRejectedValueOnce(new AgentQuotaExhaustedError());
  if(outcome==='quota rejected')submit.mockRejectedValueOnce(new AgentQuotaExhaustedError());
+ if(outcome==='model rejected')submit.mockRejectedValueOnce(new AgentAccountHandoffError('model_unsupported'));
  if(outcome==='other rejected')submit.mockRejectedValueOnce(new AgentSubmissionError('Model access rejected','rejected'));
  if(outcome==='unknown')submit.mockRejectedValueOnce(new AgentSubmissionError('Socket disappeared','unknown'));
  const result=await app.inject({method:'POST',url:'/api/sessions/s/input',headers:{cookie},payload:input});
- const movedToSpare=outcome==='quota rejected'||outcome==='offline candidate';
+ const movedToSpare=['quota rejected','model rejected','offline candidate'].includes(outcome);
  expect(result.statusCode).toBe(movedToSpare?202:outcome==='other rejected'?409:503);
  expect(replace.mock.calls.map(call=>call[4])).toEqual(movedToSpare?[candidate.id,spare.id]:[candidate.id]);
  if(movedToSpare)expect(readInputHandoffAccounts('s','second-native',[input.client_id])).toEqual(new Set(['native',candidate.id,spare.id]));
@@ -283,7 +284,7 @@ it('does not return to an account tried before a later native quota failure',asy
  const {replace,candidate}=stubQuotaHandoff();
  rememberInputHandoffAccounts('s','native','original',new Set(['native',candidate.id]));
  vi.spyOn(codexAdapter.retry,'inspect').mockResolvedValue({state:'idle',queued:false,turn:{
-   id:'last-turn',status:'failed',quota_exhausted:true,retryable:false,has_final:false,user_client_ids:['original'],
+   id:'last-turn',status:'failed',account_handoff_reason:'quota_exhausted' as const,retryable:false,has_final:false,user_client_ids:['original'],
  }});
  const job={session_id:'s',native_id:'native',root_turn_id:'last-turn',failed_turn_ids:['last-turn'],user_id:userId,
    action:'quota_handoff',attempt:1,max_attempts:1,status:'submitting',client_id:'quota-handoff-test',
@@ -293,10 +294,11 @@ it('does not return to an account tried before a later native quota failure',asy
  expect(stream.submitStreamingCodexInput).not.toHaveBeenCalled();
 });
 
-it.each(['native rejection','uncertain'] as const)('recovers eligible quota exhaustion during input with evidence %s',async evidence=>{
+it.each(['native rejection','unsupported model','uncertain'] as const)('handles a Codex input with %s evidence',async evidence=>{
  const {replace,candidate}=stubQuotaHandoff();
  const checked=await app.inject({method:'POST',url:'/api/sessions/s/input-check',headers:{cookie},payload:{input:'hello'}});
  if(evidence==='native rejection')vi.mocked(stream.submitStreamingCodexInput).mockRejectedValueOnce(new AgentQuotaExhaustedError());
+ if(evidence==='unsupported model')vi.mocked(stream.submitStreamingCodexInput).mockRejectedValueOnce(new AgentAccountHandoffError('model_unsupported'));
  if(evidence==='uncertain')vi.mocked(stream.submitStreamingCodexInput).mockRejectedValueOnce(new Error('socket closed'));
  const result=await app.inject({method:'POST',url:'/api/sessions/s/input',headers:{cookie},payload:{...input,expected_native_id:'native',guard_token:checked.json().token}});
  if(evidence==='uncertain'){
@@ -315,10 +317,23 @@ it.each(['native rejection','uncertain'] as const)('recovers eligible quota exha
  expect(parseBriefContext(text)).toMatchObject({input:'hello',context:{turns:[{input:'整理项目文件'}]}});
 });
 
-it('streams the authorized account names during a quota switch and replays the actual outcome after rebind',async()=>{
+it('reports the model rejection when no authorized backup is available',async()=>{
+ const {replace}=stubQuotaHandoff();
+ getDb().prepare('INSERT INTO settings(key,value) VALUES(?,?)').run(SEND_GUARD_KEY,JSON.stringify({enabled:false,rules:[]}));
+ vi.mocked(codexAdapter.quota.handoffAccounts!).mockReturnValue([]);
+ const submit=vi.mocked(stream.submitStreamingCodexInput);
+ submit.mockRejectedValueOnce(new AgentAccountHandoffError('model_unsupported'));
+ const result=await app.inject({method:'POST',url:'/api/sessions/s/input',headers:{cookie},payload:input});
+ expect(result.statusCode).toBe(409);
+ expect(result.json()).toMatchObject({submission:'rejected',error:'当前账号不支持所选模型，没有可尝试的其他订阅账号，消息尚未发送'});
+ expect(replace).not.toHaveBeenCalled();
+ expect(submit).toHaveBeenCalledOnce();
+});
+
+it.each(['quota_exhausted','model_unsupported'] as const)('streams the authorized account names after %s and replays the actual outcome',async reason=>{
  const {read,page}=stubQuotaHandoff();
  getDb().prepare('INSERT INTO settings(key,value) VALUES(?,?)').run(SEND_GUARD_KEY,JSON.stringify({enabled:false,rules:[]}));
- vi.mocked(stream.submitStreamingCodexInput).mockRejectedValueOnce(new AgentQuotaExhaustedError());
+ vi.mocked(stream.submitStreamingCodexInput).mockRejectedValueOnce(new AgentAccountHandoffError(reason));
  vi.spyOn(codexAdapter.identity,'accountLabel').mockReturnValue('原订阅账号');
  vi.spyOn(codexAdapter.stream,'observe').mockImplementation(()=>Object.assign(()=>{}, {respond:async()=>{}}));
  let releaseHistory!:()=>void;
@@ -332,7 +347,7 @@ it('streams the authorized account names during a quota switch and replays the a
  const pending=app.inject({method:'POST',url:'/api/sessions/s/input',headers:{cookie},payload:input}).then(response=>response);
  try{
    await vi.waitFor(()=>expect(frames.filter(Boolean).map(frame=>frame.stage)).toEqual(['checking','preparing']),{timeout:1500});
-   expect(frames.at(-1)).toMatchObject({source_account:'原订阅账号',target_account:'备用账号'});
+   expect(frames.at(-1)).toMatchObject({reason,source_account:'原订阅账号',target_account:'备用账号'});
    const otherAdmin=createUser({username:'other-admin',password:'password1',role:'admin'});
    expect(readQuotaHandoffProgress(manager.getSession('s')!,otherAdmin.id)).toBeNull();
    const resumed:any[]=[];
@@ -362,11 +377,11 @@ it.each(['unfinished','failure details pending','status pending','backup identit
  if(condition==='stale history')read.mockResolvedValue({available:true,has_more:false,reset:false,generation:'fixture',
    messages:[{id:'previous',role:'user',text:'另一个轮次的任务',timestamp:null,turn_id:'older'}],statistics:[],metadata:null,cache_drops:[]});
  const turn={id:condition==='newer turn'?'another':'last-turn',status:'failed' as const,
-   quota_exhausted:true,retryable:false,has_final:condition==='has final',user_client_ids:['original']};
+   account_handoff_reason:'quota_exhausted' as const,retryable:false,has_final:condition==='has final',user_client_ids:['original']};
  const inspect=vi.spyOn(codexAdapter.retry,'inspect').mockResolvedValue({state:'idle',queued:condition==='queued',turn});
  if(condition==='failure details pending'||condition==='status pending'){
    inspect.mockResolvedValueOnce({state:'idle',queued:false,turn:{...turn,
-     status:condition==='status pending'?'unknown':'failed',quota_exhausted:false}});
+     status:condition==='status pending'?'unknown':'failed',account_handoff_reason:undefined}});
  }
  const job={session_id:'s',native_id:'native',root_turn_id:'last-turn',failed_turn_ids:['last-turn'],user_id:userId,
    action:'quota_handoff',attempt:1,max_attempts:1,status:'submitting',client_id:'quota-handoff-test',

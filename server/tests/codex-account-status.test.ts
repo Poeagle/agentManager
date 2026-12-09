@@ -3,7 +3,7 @@ import {createTestDatabase} from './helpers/database.js';
 import {getDb} from '../src/db/index.js';
 import * as stream from '../src/services/agents/codex/stream.js';
 import {currentCodexEngine} from '../src/services/agents/codex/engine-context.js';
-import {initAccountStatus,collectAccountStatus,cachedAccountStatus,stopAccountStatus,codexHandoffAccounts,codexSubscriptionExhausted,verifyCodexHandoffAccount,preferredChannelCodexAccount} from '../src/services/agents/codex/account-status.js';
+import {initAccountStatus,collectAccountStatus,cachedAccountStatus,stopAccountStatus,codexHandoffAccounts,codexSubscriptionHandoffReason,verifyCodexHandoffAccount,preferredChannelCodexAccount} from '../src/services/agents/codex/account-status.js';
 import type {AgentContext} from '../src/services/agents/types.js';
 import {createUser} from '../src/auth.js';
 vi.mock('../src/services/agents/codex/environments.js',async original=>({...await original<typeof import('../src/services/agents/codex/environments.js')>(),engineForEnvironment:vi.fn(async(id:string)=>({environmentId:id,socket:'/fixture/codex.sock'}))}));
@@ -187,14 +187,20 @@ it('limits handoff to confirmed official subscriptions regardless of quota capac
   return {rateLimits:{secondary:{usedPercent:used,windowDurationMins:10080,resetsAt:future}}};
  });
  for(const id of Object.keys(accounts).filter(id=>id!=='account:legacy'))await collectAccountStatus(id);
- const error={codexErrorInfo:'usageLimitExceeded'};
- expect(codexSubscriptionExhausted(context('native'),error)).toBe(true);
+ const quotaError={codexErrorInfo:'usageLimitExceeded'};
+ const modelError={message:"The 'gpt-6.2-sol' model is not supported when using Codex with a ChatGPT account."};
+ expect(codexSubscriptionHandoffReason(context('native'),quotaError)).toBe('quota_exhausted');
+ expect(codexSubscriptionHandoffReason(context('native'),modelError)).toBe('model_unsupported');
+ for(const message of ['The model is not supported by this Provider', 'Selected model is at capacity', 'Invalid model configuration']){
+   expect(codexSubscriptionHandoffReason(context('native'),{message})).toBeUndefined();
+ }
  await expect(verifyCodexHandoffAccount(context('native'),'account:backup')).resolves.toBeUndefined();
  for(const id of ['account:custom','account:proxy','account:api','account:unknown']){
   await expect(verifyCodexHandoffAccount(context('native'),id)).rejects.toThrow('未确认使用官方 Codex 订阅');
  }
  for(const id of ['account:custom','account:proxy','account:api']){
-  expect(codexSubscriptionExhausted(context(id),error)).toBe(false);
+  expect(codexSubscriptionHandoffReason(context(id),quotaError)).toBeUndefined();
+  expect(codexSubscriptionHandoffReason(context(id),modelError)).toBeUndefined();
  }
  read.mockImplementation(async(method:string)=>method==='account/read'?{account:{type:'chatgpt',email:'NATIVE@example.invalid'}}:{config:{}});
  await expect(verifyCodexHandoffAccount(context('native'),'account:backup')).rejects.toThrow('同一个 Codex 订阅账号');

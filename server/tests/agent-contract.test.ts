@@ -7,7 +7,7 @@ describe('Agent API contract', () => {
     const keys = contract.endpoints.map((endpoint) => `${endpoint.method} ${endpoint.path}`);
 
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('3.128.0');
+    expect(contract.version).toBe('3.129.0');
     expect(contract.endpoints.find(endpoint=>endpoint.path==='/api/sessions/:id/reload')).toMatchObject({
       method:'POST',keywords:expect.arrayContaining(['旧终端切换为对话']),
       request:{when_idle:{required:false}},response:{scheduled:expect.any(String)},
@@ -57,7 +57,7 @@ describe('Agent API contract', () => {
     const sendDescription=contract.endpoints.find(e=>e.path==='/api/sessions/:id/input')?.description;
     expect(sendDescription).toContain('Advisory context reminders are skipped while the Agent is running');
     expect(sendDescription).toContain('including at zero displayed quota');
-    expect(sendDescription).toContain('Codex explicitly rejects submission because its subscription quota is exhausted');
+    expect(sendDescription).toContain('Codex explicitly rejects submission because its subscription quota is exhausted or its ChatGPT account does not support the selected model');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/input-check')?.description).toContain('expected_native_id');
     expect(contract.endpoints.find(e=>e.path==='/api/agent-docs/batches/:id/seal')?.description).toContain('one summary input');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/conversation')?.description).toContain('include_context=true adds startup_context');

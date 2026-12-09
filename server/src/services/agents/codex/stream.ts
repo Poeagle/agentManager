@@ -1,5 +1,5 @@
 import {rememberCodexTitle} from './thread-title.js';
-import {AgentQueueOccupiedError,AgentQuotaExhaustedError,AgentSubmissionError,submissionFailure} from '../submission.js';
+import {AgentAccountHandoffError,AgentQueueOccupiedError,AgentQuotaExhaustedError,AgentSubmissionError,submissionFailure} from '../submission.js';
 import {rememberCodexSettings} from './settings-state.js';
 import {currentCodexEngine,rememberCodexThread} from './engine-context.js';
 import {signalCodexNativeChildren} from './native-children.js';
@@ -14,7 +14,7 @@ import {setTimeout as delay} from 'timers/promises';
 import {conversationImagePaths,nativeConversationInput,type ConversationAttachment} from '../../conversation-attachments.js';
 import {extractAgentMessages} from '../../prompt-context.js';
 import {conversationMessageId,type ConversationMessage} from '../../conversation-reader.js';
-import {codexQuotaExhausted} from './quota-error.js';
+import {codexAccountHandoffReason} from './quota-error.js';
 import {conversationErrorMessage} from '../../conversation-error.js';
 import {activityResultPreview,conversationActivity,type ConversationActivity} from '../../conversation-activity.js';
 import {nativeUsageFrame} from '../../conversation-usage.js';
@@ -37,11 +37,11 @@ export function publicCodexRpcMessage(value:string):string {
 }
 export class CodexRpcError extends Error {
   readonly submission='rejected';
-  readonly quotaExhausted:boolean;
+  readonly handoffReason:ReturnType<typeof codexAccountHandoffReason>;
   constructor(readonly nativeMessage:string, details?:unknown) {
     super(publicCodexRpcMessage(nativeMessage));
     const data=details && typeof details==='object'?details:{};
-    this.quotaExhausted=codexQuotaExhausted({...data,message:nativeMessage});
+    this.handoffReason=codexAccountHandoffReason({...data,message:nativeMessage});
   }
 }
 class CodexConnectionLost extends Error { readonly statusCode = 503; }
@@ -328,7 +328,7 @@ export function submitStreamingCodexInput(threadId:string,text:string,clientId?:
       catch(error){
         if(error instanceof CodexRpcError){
           ownCodexQueuedInput(threadId,identity,true);
-          if(error.quotaExhausted)throw new AgentQuotaExhaustedError();
+          if(error.handoffReason)throw error;
           throw new AgentSubmissionError('原生队列拒绝了消息，本次未发送','rejected');
         }
         throw error;
@@ -362,7 +362,7 @@ export function submitStreamingCodexInput(threadId:string,text:string,clientId?:
     }catch(error){
       // Only an explicit rejection permits a second delivery path. Ordinary
       // running work is steered immediately, never put behind the whole turn.
-      if(error instanceof CodexRpcError&&error.quotaExhausted)throw new AgentQuotaExhaustedError();
+      if(error instanceof CodexRpcError&&error.handoffReason)throw error;
       if(error instanceof CodexRpcError&&/cannot steer a compact turn|busy compacting|compact.*(?:active|running|progress)|already.*(?:turn|running|processing)|(?:turn|thread).*(?:active|running|busy)/i.test(error.nativeMessage)){
         dispatched=false;
         if(immediate)throw new AgentSubmissionError('目标会话当前无法插入消息，本次未发送','rejected');
@@ -375,13 +375,17 @@ export function submitStreamingCodexInput(threadId:string,text:string,clientId?:
     const submit=async(confirmTarget?:()=>void)=>{
       dispatched=false;
       try{return await attempt(confirmTarget);}
-      catch(error){throw submissionFailure(error,dispatched);}
+      catch(error){
+        if(error instanceof CodexRpcError&&error.handoffReason)
+          throw error.handoffReason==='quota_exhausted'?new AgentQuotaExhaustedError():new AgentAccountHandoffError(error.handoffReason);
+        throw submissionFailure(error,dispatched);
+      }
     };
     let failure:unknown;
     try{return await submit(afterCurrentTurn||immediate?confirmReconnect:undefined);}
     catch(error){failure=error;}
     for(const wait of submissionRetryDelays){
-      if(failure instanceof AgentQuotaExhaustedError||failure instanceof CodexInputTargetChanged)throw failure;
+      if(failure instanceof AgentAccountHandoffError||failure instanceof CodexInputTargetChanged)throw failure;
       await delay(wait);
       if((failure as {submission?:string}).submission==='unknown'){
         // The original request may have reached Codex. Only reconcile its
@@ -628,10 +632,10 @@ export function observeCodexConversation(threadId:string,emit:(frame:Conversatio
         if(!busy&&!newer)for(const item of turn.items||[])if(item.type==='contextCompaction'){acceptActivity(item,true,true);if(compaction&&turn.status==='interrupted')compaction={...compaction,status:'interrupted'};}
         if(turn.error&&!newer){
           const ended=typeof turn.completedAt==='number'?turn.completedAt*1000:null;
-          // Recover only a recent terminal quota failure if the live frame was missed.
+          // Recover only a recent terminal account rejection if the live frame was missed.
           const age=ended===null?Infinity:Date.now()-ended;
-          const recentQuota=turn.status==='failed'&&age>=0&&age<=5*60_000&&codexQuotaExhausted(turn.error);
-          reportError(turn.id,turn.error,false,ended===null?null:new Date(ended).toISOString(),recentQuota);
+          const recentHandoff=turn.status==='failed'&&age>=0&&age<=5*60_000&&!!codexAccountHandoffReason(turn.error);
+          reportError(turn.id,turn.error,false,ended===null?null:new Date(ended).toISOString(),recentHandoff);
         }
         // The baseline is an ordered prefix; fresh events may already have
         // inserted later items while the request was in flight.

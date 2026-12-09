@@ -1,11 +1,19 @@
+import type {AccountHandoffReason} from '../../shared/quota-handoff-progress.js';
+
 /** Transport failures before dispatch are safe to report as unsent. Once a
  * mutation is dispatched only an explicit native rejection proves non-delivery. */
 export class AgentSubmissionError extends Error {
   constructor(message:string,readonly submission:'rejected'|'unknown'){super(message);}
 }
-export class AgentQuotaExhaustedError extends AgentSubmissionError {
-  readonly code='usage_limit_exceeded';
-  constructor() {super('当前订阅账号额度已用尽，消息尚未发送','rejected');}
+export class AgentAccountHandoffError extends AgentSubmissionError {
+  readonly code: 'usage_limit_exceeded' | 'account_model_unsupported';
+  constructor(readonly reason:AccountHandoffReason) {
+    super(reason==='quota_exhausted'?'当前订阅账号额度已用尽，消息尚未发送':'当前订阅账号不支持所选模型，消息尚未发送','rejected');
+    this.code=reason==='quota_exhausted'?'usage_limit_exceeded':'account_model_unsupported';
+  }
+}
+export class AgentQuotaExhaustedError extends AgentAccountHandoffError {
+  constructor() {super('quota_exhausted');}
 }
 export class AgentQueueOccupiedError extends AgentSubmissionError {
   constructor() {

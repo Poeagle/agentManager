@@ -1,12 +1,12 @@
 import {setTimeout as delay} from 'node:timers/promises';
 import {isAdmin,userCanUseSessionTool} from '../auth.js';
 import {prepareBriefSend,type BriefPayload} from '../shared/conversation-brief.js';
-import type {QuotaHandoffProgress} from '../shared/quota-handoff-progress.js';
+import type {AccountHandoffReason,QuotaHandoffProgress} from '../shared/quota-handoff-progress.js';
 import {rebindActiveAgentDocsBatches} from './agent-docs-batches.js';
 import {canUseSessionEnvironment} from './agents/environment-access.js';
 import {agentForSession} from './agents/index.js';
 import {sessionAccountLabels,sessionAgentContext} from './agents/session.js';
-import {AgentQuotaExhaustedError,AgentSubmissionError} from './agents/submission.js';
+import {AgentAccountHandoffError,AgentSubmissionError} from './agents/submission.js';
 import {decorateConversationAttachments} from './conversation-attachments.js';
 import {linkConversationInputs,readInputHandoffAccounts,rememberInputHandoffAccounts} from './conversation-input-links.js';
 import {readConversation} from './conversation-reader.js';
@@ -42,11 +42,11 @@ export function readQuotaHandoffProgress(session:Session,userId:string):QuotaHan
   return {...record.progress,remaining_ms:remaining};
 }
 
-function startQuotaHandoffProgress(session:Session,userId:string,native:string,failedTurnId?:string) {
+function startQuotaHandoffProgress(session:Session,userId:string,native:string,reason:AccountHandoffReason,failedTurnId?:string) {
   const record:NonNullable<ReturnType<typeof progressBySession.get>>={
     userId,sourceNativeId:native,sourceEnvironmentId:session.agent_environment_id||'native',
     expiresAt:Date.now()+ACTIVE_PROGRESS_MS,
-    progress:{stage:'checking',source_account:sessionAccountLabels()(session).agent_account_label??null,
+    progress:{stage:'checking',reason,source_account:sessionAccountLabels()(session).agent_account_label??null,
       target_account:null,failed_turn_id:failedTurnId??null},
   };
   progressBySession.delete(session.id);
@@ -78,22 +78,25 @@ function historyBinding(session: Session) {
 }
 
 export function matchesQuotaHandoff(session: Session,error: unknown): boolean {
-  return agentForSession(session).quota.exhausted?.(sessionAgentContext(session),error)===true;
+  return !!agentForSession(session).quota.handoffReason?.(sessionAgentContext(session),error);
 }
 
-export function canTryAnotherHandoffAccount(session: Session,error: unknown,switched: boolean): boolean {
-  return error instanceof AgentQuotaExhaustedError&&(switched||matchesQuotaHandoff(session,error));
+export function canTryAnotherHandoffAccount(session: Session,error: unknown,switched: boolean): error is AgentAccountHandoffError {
+  return error instanceof AgentAccountHandoffError&&(switched||matchesQuotaHandoff(session,error));
 }
 
-export function quotaHandoffFailureMessage(reason:string):string {
-  return reason==='quota_no_account'?'当前账号额度已用尽，没有可尝试的其他订阅账号':'备用订阅账号均未能接续';
+export function quotaHandoffFailureMessage(reason:string,trigger:AccountHandoffReason):string {
+  if(reason!=='quota_no_account')return '备用订阅账号均未能接续';
+  return trigger==='model_unsupported'
+    ?'当前账号不支持所选模型，没有可尝试的其他订阅账号'
+    :'当前账号额度已用尽，没有可尝试的其他订阅账号';
 }
 
 /** Continue after a definitive subscription error by changing the tab binding.
  * The existing lifecycle owns rollback and source history. */
 export async function switchExhaustedConversation(
   session: Session,userId: string,payload: BriefPayload,
-  options: {failedTurn?:{id:string; clientIds:Array<string|null>}; relatedTurnId?:string; visited?:Set<string>; verify?:()=>Promise<void>} = {},
+  options: {reason:AccountHandoffReason; failedTurn?:{id:string; clientIds:Array<string|null>}; relatedTurnId?:string; visited?:Set<string>; verify?:()=>Promise<void>},
 ) {
   const adapter=agentForSession(session),native=nativeConversationId(session),environment=session.agent_environment_id||'native';
   const context=sessionAgentContext(session,{actorUserId:userId});
@@ -104,7 +107,7 @@ export async function switchExhaustedConversation(
       throw new RetrySuperseded('access_changed');
   };
   validateSource();
-  const report=startQuotaHandoffProgress(session,userId,native!,options.failedTurn?.id??options.relatedTurnId);
+  const report=startQuotaHandoffProgress(session,userId,native!,options.reason,options.failedTurn?.id??options.relatedTurnId);
   try{
     if(!adapter.lifecycle.prepareFreshInEnvironment)throw new RetrySuperseded('quota_no_account');
     const visited=options.visited??new Set<string>();
@@ -177,7 +180,7 @@ export async function switchExhaustedConversation(
   }
 }
 
-const continuation='上一次执行因订阅账号额度耗尽而中断。请依据简要历史接续最后一项尚未完成的任务。先核对已完成和结果未确认的操作，避免重复执行，再继续剩余步骤。';
+const continuation='请依据简要历史接续最后一项尚未完成的任务。先核对已完成和结果未确认的操作，避免重复执行，再继续剩余步骤。';
 
 export async function resumeQuotaFailedTurn(job: ConversationRetry,current:()=>boolean) {
   const session=getSession(job.session_id);
@@ -191,20 +194,22 @@ export async function resumeQuotaFailedTurn(job: ConversationRetry,current:()=>b
     if(state.state!=='idle')throw new RetrySuperseded('thread_busy');
     if(state.queued)throw new RetrySuperseded('queued_input');
     if(state.turn.has_final)throw new RetrySuperseded('final_answer');
-    if(state.turn.status!=='failed'||!state.turn.quota_exhausted)throw new RetrySuperseded('turn_finished');
+    if(state.turn.status!=='failed'||!state.turn.account_handoff_reason)throw new RetrySuperseded('turn_finished');
   };
   let state=await inspect();
   // The error notification can precede the terminal status or its error details.
   for(let attempt=0;attempt<10&&current()&&state.turn?.id===job.root_turn_id;attempt++){
     if(state.turn.has_final||state.queued||
-       state.state==='idle'&&state.turn.status==='failed'&&state.turn.quota_exhausted)break;
+       state.state==='idle'&&state.turn.status==='failed'&&state.turn.account_handoff_reason)break;
     await delay(500);
     state=await inspect();
   }
   assertFailed(state);
+  const reason=state.turn!.account_handoff_reason!;
+  const interruption=reason==='model_unsupported'?'上一次执行因原账号不支持当前模型而中断。':'上一次执行因订阅账号额度耗尽而中断。';
   const visited=readInputHandoffAccounts(session.id,job.native_id,state.turn!.user_client_ids);
-  let next=await switchExhaustedConversation(session,job.user_id,{input:continuation},{
-    visited,failedTurn:{id:job.root_turn_id,clientIds:state.turn!.user_client_ids},verify:async()=>assertFailed(await inspect()),
+  let next=await switchExhaustedConversation(session,job.user_id,{input:interruption+continuation},{
+    reason,visited,failedTurn:{id:job.root_turn_id,clientIds:state.turn!.user_client_ids},verify:async()=>assertFailed(await inspect()),
   });
   while(current()){
     rememberInputHandoffAccounts(next.session.id,next.nativeId,job.client_id!,visited);
@@ -216,7 +221,7 @@ export async function resumeQuotaFailedTurn(job: ConversationRetry,current:()=>b
     }catch(error){
       if(!canTryAnotherHandoffAccount(next.session,error,true))throw error;
       next=await switchExhaustedConversation(next.session,job.user_id,next.payload,{
-        visited,relatedTurnId:job.root_turn_id,verify:async()=>{if(!current())throw new RetrySuperseded('new_input');},
+        reason:error.reason,visited,relatedTurnId:job.root_turn_id,verify:async()=>{if(!current())throw new RetrySuperseded('new_input');},
       });
     }
   }

@@ -141,7 +141,7 @@ export class ConversationRetryManager {
       return;
     }
     const active=this.jobs.get(sessionId);
-    if(active?.native_id===nativeId)this.finish(active,'cancelled','quota_exhausted');
+    if(active?.native_id===nativeId)this.finish(active,'cancelled','account_handoff');
     const job:ConversationRetry={session_id:sessionId,native_id:nativeId,root_turn_id:turnId,
       failed_turn_ids:[turnId],user_id:userId,action:'quota_handoff',attempt:1,max_attempts:1,status:'submitting',
       next_retry_at:null,retry_turn_id:null,client_id:`quota-handoff-${randomUUID()}`};

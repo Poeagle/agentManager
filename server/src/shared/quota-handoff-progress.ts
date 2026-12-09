@@ -1,4 +1,7 @@
+export type AccountHandoffReason = 'quota_exhausted' | 'model_unsupported';
+
 export interface QuotaHandoffProgress {
+  reason?: AccountHandoffReason;
   stage: 'checking' | 'preparing' | 'switching' | 'switched' | 'no_account' | 'failed';
   source_account: string | null;
   target_account: string | null;

@@ -16,11 +16,11 @@ let missingThread=false,persistFailure=false,preparationDisconnects=0;
 let humanRequests:any[]=[],humanResponses:any[]=[];
 let baselineItems:any[]=[];
 let baselineFailure:any=null;
-let queueEntries:any[]=[],turnStartFailure:string|null=null;
+let queueEntries:any[]=[],turnStartFailure:string|null=null,queueAddFailure:string|null=null;
 let requestParams: Array<{method:string;params:any}> = [];
 beforeEach(async()=>{
   missingThread=false;persistFailure=false;preparationDisconnects=0;dir=mkdtempSync(join(tmpdir(),'chat-stream-'));const path=join(dir,'sock');vi.stubEnv('AGENTMANAGER_CODEX_STREAM_SOCKET',path);
-  server=createServer();wss=new WebSocketServer({server});submissions=[];requests=[];frames=[];loaded=true;active=false;baselineItems=[];baselineFailure=null;queueEntries=[];turnStartFailure=null;humanRequests=[];humanResponses=[];requestParams=[];oversizedSummary=false;dropDispatch=false;
+  server=createServer();wss=new WebSocketServer({server});submissions=[];requests=[];frames=[];loaded=true;active=false;baselineItems=[];baselineFailure=null;queueEntries=[];turnStartFailure=null;queueAddFailure=null;humanRequests=[];humanResponses=[];requestParams=[];oversizedSummary=false;dropDispatch=false;
   wss.on('connection',socket=>{
     peer=socket;socket.on('message',bytes=>{
       const frame=JSON.parse(bytes.toString());const {id,method,params}=frame;if(!method){humanResponses.push(frame);return;}requests.push(method);requestParams.push({method,params});if(method==='thread/resume')for(const request of humanRequests)socket.send(JSON.stringify(request));if(method==='turn/start'||method==='turn/steer')submissions.push(params);if(!id) return;
@@ -28,7 +28,8 @@ beforeEach(async()=>{
       if(method==='thread/read'&&missingThread){socket.send(JSON.stringify({id,error:{message:`thread not loaded: ${params.threadId}`,code:-32600}}));return;}
       if(method==='thread/inject_items'&&persistFailure){socket.send(JSON.stringify({id,error:{message:'Storage unavailable',code:-32600}}));return;}
       if(method==='turn/steer'&&active&&baselineItems.some(item=>item.type==='contextCompaction'&&item.status!=='completed')){socket.send(JSON.stringify({id,error:{message:'cannot steer a compact turn',code:-32600}}));return;}
-      if((method==='turn/start'||method==='turn/steer')&&turnStartFailure){socket.send(JSON.stringify({id,error:{message:turnStartFailure,code:-32600}}));return;}
+      const submissionFailure=method==='thread/queue/add'?queueAddFailure:method==='turn/start'||method==='turn/steer'?turnStartFailure:null;
+      if(submissionFailure){socket.send(JSON.stringify({id,error:{message:submissionFailure,code:-32600}}));return;}
       if((method==='turn/start'||method==='turn/steer')&&dropDispatch){socket.terminate();return;}
       if(method==='thread/queue/add')queueEntries.push({id:`queued-${queueEntries.length}`,clientUserMessageId:params.clientUserMessageId,input:params.input});
       if(method==='thread/queue/add'||method==='thread/queue/list'){socket.send(JSON.stringify({id,result:method==='thread/queue/add'?{queuedSubmission:queueEntries.at(-1)}:{data:queueEntries}}));return;}
@@ -206,6 +207,15 @@ describe('native Codex conversation streaming',()=>{
     turnStartFailure="You've hit your usage limit.";
     await expect(submitStreamingCodexInput('thread','continue','quota-client')).rejects.toMatchObject({code:'usage_limit_exceeded'});
     expect(submissions).toHaveLength(1);
+  });
+  it.each(['turn/start', 'turn/steer', 'thread/queue/add'])('returns a definitive account model rejection from %s', async method => {
+    active=method==='turn/steer';
+    const rejection="The 'gpt-6.2-sol' model is not supported when using Codex with a ChatGPT account.";
+    if(method==='thread/queue/add')queueAddFailure=rejection;
+    else turnStartFailure=rejection;
+    await expect(submitStreamingCodexInput('thread','continue','model-client',[],undefined,method==='thread/queue/add'))
+      .rejects.toMatchObject({code:'account_model_unsupported',submission:'rejected'});
+    expect(requests.filter(request=>request===method)).toHaveLength(1);
   });
   it('recovers a lost submission receipt from the native turn without dispatching again',async()=>{
     active=true;dropDispatch=true;

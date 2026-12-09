@@ -23,7 +23,7 @@ import {ensureCodexTerminalBridge} from './terminal-bridge.js';
 import {codexCollaborationOptions,validateCodexCollaborationLaunch} from './collaboration.js';
 import {codexManagement} from './management.js';
 import {codexSessionFacts} from './session-facts.js';
-import {codexHandoffAccounts,codexSubscriptionExhausted,verifyCodexHandoffAccount} from './account-status.js';
+import {codexHandoffAccounts,codexSubscriptionHandoffReason,verifyCodexHandoffAccount} from './account-status.js';
 import {codexNativeChildren} from './native-children.js';
 import {AccountConnectionError} from './account-transport.js';
 import {applyManagedCommandDefaults} from '../management-store.js';
@@ -89,7 +89,7 @@ export const codexAdapter: AgentAdapter = {
     },
     quota: {
         read: async (force) => (await import('./quota.js')).readCodexWeeklyQuota({ force }),
-        exhausted: codexSubscriptionExhausted,
+        handoffReason: codexSubscriptionHandoffReason,
         handoffAccounts: codexHandoffAccounts,
         verifyHandoffAccount: verifyCodexHandoffAccount,
     },

@@ -856,7 +856,7 @@ it('does not replace a conversation that starts running while the target is prep
  }finally{runtime.mockRestore();prepare.mockRestore();discard.mockRestore();}
 });
 
-it('resumes the latest quota failure on a backup showing zero quota after native queue consumption',async()=>{
+it.each(['quota', 'unsupported model'])('resumes the latest %s failure on a backup showing zero quota after native queue consumption',async(reason)=>{
  const db=getDb(),adapter=getAgent('codex'),owner=createUser({username:'quota-owner',password:'password1',role:'admin'}).id;
  const target='account:quota-backup',queuedClient='queued-client',latestTurn='quota-follow-up';
  db.prepare("UPDATE sessions SET created_by_user_id=? WHERE id='new-test'").run(owner);
@@ -871,7 +871,9 @@ it('resumes the latest quota failure on a backup showing zero quota after native
  sample.run(target,JSON.stringify(['quota-backup','/fixture/backup']),JSON.stringify({official_subscription:true,account:{email:'funded@example.invalid'},windows:[{usedPercent:100,resetsAt:reset}]}),new Date().toISOString());
  db.prepare('INSERT INTO agent_queued_inputs VALUES(?,?,?,?)').run('codex','/fake',native,queuedClient);
  writeFileSync(rollout(native),'{}\n');
- const originalError={codexErrorInfo:'usageLimitExceeded',message:"You've hit your usage limit."};
+ const originalError=reason==='quota'
+   ?{codexErrorInfo:'usageLimitExceeded',message:"You've hit your usage limit."}
+   :{codexErrorInfo:'badRequest',message:"The 'gpt-6.2-sol' model is not supported when using Codex with a ChatGPT account."};
  const latest={id:latestTurn,status:'failed',error:originalError,items:[{type:'userMessage',clientId:queuedClient}]};
  let firstRead=true;
  vi.mocked(withCodexConnection).mockImplementation(action=>action(async method=>{
@@ -911,7 +913,7 @@ it('resumes the latest quota failure on a backup showing zero quota after native
   expect(prepare.mock.calls[0][0].platformSkillInstructions).toContain('<octoally_platform_skills>');
   expect(submitStreamingCodexInput).toHaveBeenCalledExactlyOnceWith(defaultFresh,expect.any(String),job.client_id,undefined,expect.any(Function),undefined,true,expect.any(Function),expect.any(Function));
   expect(parseBriefContext(vi.mocked(submitStreamingCodexInput).mock.calls[0][1])).toMatchObject({
-    context:{turns:[{input:'执行已排队的检查'}]},input:expect.stringContaining('避免重复执行'),
+    context:{turns:[{input:'执行已排队的检查'}]},input:expect.stringContaining(reason==='quota'?'避免重复执行':'当前模型'),
   });
  }finally{retries.close();history.mockRestore();runtime.mockRestore();prepare.mockRestore();verify.mockRestore();}
 });

@@ -15,7 +15,7 @@ import { agentDocsRoutes } from '../src/routes/agent-docs.js';
 import { agentRoutes } from '../src/routes/agent.js';
 import { codexEnvironmentRoutes } from '../src/routes/codex-environments.js';
 import { saveCodexEnvironment } from '../src/services/agents/codex/environments.js';
-import { AgentQuotaExhaustedError } from '../src/services/agents/submission.js';
+import { AgentAccountHandoffError, AgentQuotaExhaustedError } from '../src/services/agents/submission.js';
 import * as environmentTransfer from '../src/services/agents/codex/environment-transfer.js';
 import { sessionRoutes } from '../src/routes/sessions.js';
 import { notificationRoutes } from '../src/routes/notifications.js';
@@ -2691,7 +2691,7 @@ it('switches a collaboration target after a definite quota rejection using the s
   db.prepare('INSERT INTO settings(key,value) VALUES(?,?)').run(SEND_GUARD_KEY,JSON.stringify({enabled:true,rules:[]}));
   vi.spyOn(agent.runtime,'read').mockResolvedValue({source:'fixture',session_id:native,state:'idle',
     observed_at:new Date().toISOString(),last_activity_at:null,reason:''});
-  vi.spyOn(agent.quota,'exhausted').mockImplementation((_context,error)=>error instanceof AgentQuotaExhaustedError);
+  vi.spyOn(agent.quota,'handoffReason').mockImplementation((_context,error)=>error instanceof AgentAccountHandoffError?error.reason:undefined);
   vi.spyOn(agent.quota,'verifyHandoffAccount').mockResolvedValue(undefined);
   const alternate=vi.spyOn(agent.quota,'handoffAccounts').mockReturnValue([{id:environment,label:'Backup'}]);
   vi.spyOn(history,'readConversation').mockResolvedValue({available:true,generation:'fixture',has_more:false,reset:false,

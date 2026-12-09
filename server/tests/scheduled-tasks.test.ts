@@ -35,10 +35,9 @@ import { reconcileChannelSession } from '../src/services/platform-ai/channel-ses
 import { tickScheduledTasks } from '../src/services/scheduled-task-runner.js';
 import {getAgent} from '../src/services/agents/index.js';
 import {sessionPlatformTools} from '../src/services/agents/session.js';
-import {AgentQueueOccupiedError} from '../src/services/agents/submission.js';
+import {AgentAccountHandoffError,AgentQueueOccupiedError,AgentQuotaExhaustedError} from '../src/services/agents/submission.js';
 import { createTestDatabase } from './helpers/database.js';
 import {parseBriefContext} from '../src/shared/conversation-brief.js';
-import {AgentQuotaExhaustedError} from '../src/services/agents/submission.js';
 import {rememberInputSource} from '../src/services/conversation-input-links.js';
 
 describe('scheduled task API', () => {
@@ -373,7 +372,7 @@ describe('scheduled task API', () => {
     expect(source).toMatchObject({kind:'scheduled',label:'终端巡检'});expect(submit.mock.calls[0][2]).toBe(source.client_id);
   });
 
-  it('tries the next scheduled Codex account only after a native quota rejection',async()=>{
+  it.each(['quota_exhausted','model_unsupported'] as const)('tries the next scheduled Codex account after %s',async reason=>{
     const db=getDb(),agent=getAgent('codex'),first='account:backup',second='account:second';
     db.prepare("UPDATE users SET role='admin' WHERE id=?").run(ownerId);
     const add=db.prepare("INSERT INTO agent_environments(id,agent_id,name,kind,enabled,config,allowed_user_ids) VALUES (?,'codex',?,'account',1,?,?)");
@@ -382,7 +381,7 @@ describe('scheduled task API', () => {
     db.prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,native_session_id,created_by_user_id) VALUES (?,?,'Scheduled','running','session','codex',?,?)")
       .run(source.id,source.project_id,source.native_session_id,ownerId);
     manager.getSession.mockReturnValue(source);
-    vi.spyOn(agent.quota,'exhausted').mockImplementation((_context,error)=>error instanceof AgentQuotaExhaustedError);
+    vi.spyOn(agent.quota,'handoffReason').mockImplementation((_context,error)=>error instanceof AgentAccountHandoffError?error.reason:undefined);
     vi.spyOn(agent.quota,'verifyHandoffAccount').mockResolvedValue(undefined);
     const alternate=vi.spyOn(agent.quota,'handoffAccounts').mockReturnValue([{id:'native',label:'Source'},{id:first,label:'First'},{id:second,label:'Second'}]);
     const page={available:true,has_more:false,reset:false,generation:'fixture',
@@ -397,7 +396,7 @@ describe('scheduled task API', () => {
     });
     const submit=vi.spyOn(agent.input,'submit').mockResolvedValue(true).mockImplementationOnce(async()=>{
       expect(alternate).not.toHaveBeenCalled();
-      throw new AgentQuotaExhaustedError();
+      throw new AgentAccountHandoffError(reason);
     }).mockRejectedValueOnce(new AgentQuotaExhaustedError());
     const created=await app.inject({method:'POST',url:'/api/scheduled-tasks',headers:{cookie},payload:{
       project_id:'project-1',name:'配额巡检',prompt:'检查新版本',schedule_kind:'daily',schedule_value:'09:00',

@@ -495,9 +495,10 @@ async function sendToExistingSession(task: ScheduledTaskRow, sessionId:string): 
         }catch(error){
           if(followUp||!canTryAnotherHandoffAccount(expected,error,switched))throw error;
           const verify=async()=>{await assertStartConditions(task);assertExecutionWindow(task);};
-          const next=await switchExhaustedConversation(expected,task.user_id,{input:prompt},{verify,visited}).catch(error=>{
+          const trigger=error.reason;
+          const next=await switchExhaustedConversation(expected,task.user_id,{input:prompt},{reason:trigger,verify,visited}).catch(error=>{
             if(error instanceof RetrySuperseded&&['quota_no_account','quota_accounts_failed'].includes(error.reason))
-              throw new AgentSubmissionError(quotaHandoffFailureMessage(error.reason),'rejected');
+              throw new AgentSubmissionError(quotaHandoffFailureMessage(error.reason,trigger),'rejected');
             throw error;
           });
           expected=current=next.session;

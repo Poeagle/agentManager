@@ -5,7 +5,7 @@ import {runInCodexEngine} from './engine-context.js';
 import {withCodexConnection} from './stream.js';
 import {codexWeeklyQuotaFromResponse} from './quota.js';
 import {canControlEnvironment,canUseEnvironment} from '../environment-access.js';
-import {codexQuotaExhausted} from './quota-error.js';
+import {codexAccountHandoffReason} from './quota-error.js';
 import type {AgentContext} from '../types.js';
 
 const pending=new Map<string,Promise<void>>();
@@ -133,12 +133,13 @@ function subscriptionEmail(environment: CodexEnvironment): string | null {
  return status.official_subscription===true ? status.account?.email?.trim().toLowerCase() || null : null;
 }
 
-export function codexSubscriptionExhausted(context: AgentContext,error: unknown) {
- if(!codexQuotaExhausted(error))return false;
+export function codexSubscriptionHandoffReason(context: AgentContext,error: unknown) {
+ const reason=codexAccountHandoffReason(error);
+ if(!reason)return;
  const environment=getCodexEnvironment(sessionEnvironmentId(context.session));
- if(!environment.enabled||environment.kind==='provider')return false;
+ if(!environment.enabled||environment.kind==='provider')return;
  const status=cachedAccountStatus(environment.id,environment);
- return status.official_subscription!==false&&status.reason!=='not_applicable';
+ if(status.official_subscription!==false&&status.reason!=='not_applicable')return reason;
 }
 
 export function codexHandoffAccounts(context: AgentContext) {
