@@ -27,12 +27,12 @@ it('shows the just-probed quota, reset time and card count after confirming one 
  const invalidate=vi.spyOn(client,'invalidateQueries');
  render(<QueryClientProvider client={client}><CodexAccountInsights id="reset-snapshot" name="Fixture" onClose={()=>{}}/></QueryClientProvider>);
  fireEvent.click(await screen.findByRole('button',{name:'重置卡 (2)'}));
- expect(screen.getByText('剩余 2%')).toBeVisible();
+ expect(screen.getByText('剩余 2.00%')).toBeVisible();
  fireEvent.click(screen.getByRole('button',{name:'重置额度'}));
  expect(calls.mock.calls.some(([url])=>url.endsWith('/redeem'))).toBe(false);
  fireEvent.click(screen.getByRole('button',{name:'重置额度'}));
  expect(confirm).toHaveBeenLastCalledWith(expect.stringContaining('fixture@example.invalid'));
- expect(await screen.findByText('剩余 100%')).toBeVisible();
+ expect(await screen.findByText('剩余 100.00%')).toBeVisible();
  expect(screen.getByText('重置 '+new Date(1900000000*1000).toLocaleString())).toBeVisible();
  expect(screen.getByRole('button',{name:'重置卡 (1)'})).toBeVisible();
  expect(screen.getByRole('status')).toHaveTextContent('额度已重置。 额度与卡片已更新。');
@@ -73,8 +73,8 @@ it('reuses the same request after an uncertain result, including after reopening
 });
 
 it.each([
- [{balance:'1250.075',unlimited:false},false,'1250.075'],
- [{balance:'0',unlimited:false},false,'0'],
+ [{balance:'1250.075',unlimited:false},false,'1250.08'],
+ [{balance:'0',unlimited:false},false,'0.00'],
  [{balance:null,unlimited:true},false,'不限量'],
  [{balance:'35.25',unlimited:false},true,'35.25（上次）'],
  [undefined,false,'未提供'],
@@ -84,7 +84,7 @@ it.each([
   : {account:{email:'fixture@example.invalid',plan:'pro'},windows:[{usedPercent:39,windowDurationMins:10080,resetsAt:null}],usageCredits,stale,resets:null});
  render(<QueryClientProvider client={new QueryClient()}><CodexAccountInsights id="credit-fixture" name="Fixture" onClose={()=>{}}/></QueryClientProvider>);
  const weekly=(await screen.findByText('周额度')).closest('section')!;
- expect(within(weekly).getByText('剩余 61%')).toBeVisible();
+ expect(within(weekly).getByText('剩余 61.00%')).toBeVisible();
  expect(within(weekly).getByTitle('Codex 返回的消费 Credits 余额')).toHaveTextContent(`Credits 余额 ${display}`);
 });
 it('shows the initial background report state until a memory snapshot is available',async()=>{
@@ -181,7 +181,7 @@ it('expands project models and computes weighted cache rates with explicit unkno
  vi.mocked(fetchJSON).mockImplementation(async(path)=>path.endsWith('insights')?{usage:{checked_at:null,error:null,partial:true,timezone:'UTC',progress:{files_complete:3,files_total:10,bytes_read:1048576,bytes_total:2097152},rows:[{date:'2026-01-02',cwd:'/weighted',project_name:'Weighted',estimated_credits:1,tokens:metrics(1000,900),models:[{model:'model-large',estimated_credits:1,tokens:metrics(900,900)},{model:'model-small',estimated_credits:.1,tokens:metrics(100,0)},{model:'model-zero',estimated_credits:0,tokens:metrics(0,0)}]}]}}:{account:{email:null,plan:null},resets:null} as any);
  render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CodexAccountInsights id="b" name="Models" onClose={()=>{}}/></QueryClientProvider>);
  await screen.findByText('/weighted');expect(screen.queryByText(/读取 3 个文件/)).toBeNull();expect(screen.getByRole('columnheader',{name:'工作目录'})).toBeVisible();expect(screen.getByText('/weighted').closest('td')).toHaveAttribute('title','/weighted');expect(within(screen.getByText('2026-01-02').closest('tr')!).getAllByRole('cell')[1]).toBeEmptyDOMElement();
- expect(screen.getAllByText('90.0%')).toHaveLength(3);expect(screen.queryByText('50.0%')).toBeNull();
+ expect(screen.getByLabelText('缓存率 90.00%')).toBeVisible();expect(screen.getAllByText('90.0%')).toHaveLength(2);expect(screen.queryByText('50.0%')).toBeNull();
  fireEvent.click(screen.getByRole('button',{name:'展开 Weighted 模型'}));expect(screen.getByText('model-large')).toBeVisible();expect(within(screen.getByText('model-large').closest('tr')!).getAllByRole('cell')[1]).toBeEmptyDOMElement();expect(screen.getByText('model-small')).toBeVisible();expect(screen.getByText('model-zero')).toBeVisible();
  fireEvent.click(screen.getByRole('button',{name:'收起 Weighted 模型'}));expect(screen.queryByText('model-large')).toBeNull();fireEvent.click(screen.getByRole('button',{name:'展开本页'}));expect(screen.getByText('model-large')).toBeVisible();
 });
@@ -196,7 +196,7 @@ it('filters leaves before grouping and sorts parents and children numerically',a
  const row=(cwd:string,models:Array<{model:string;n:number}>)=>({date:'2026-11-11',cwd,project_name:cwd.split('/').pop(),tokens:metric(models.reduce((s,m)=>s+m.n,0)),estimated_usd:models.reduce((s,m)=>s+m.n,0),models:models.map(m=>({model:m.model,tokens:metric(m.n),estimated_usd:m.n}))});
  vi.mocked(fetchJSON).mockImplementation(async path=>path.endsWith('insights')?{usage:{initialized:true,checked_at:null,partial:false,error:null,timezone:'UTC',rows:[row('/work/dolphindb_manager',[{model:'small',n:9},{model:'large',n:1000}]),row('/work/other',[{model:'other-model',n:200}])]}}:{account:{email:null,plan:null},resets:null} as any);
  render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CodexAccountInsights id="filtered" name="Filter" onClose={()=>{}}/></QueryClientProvider>);
- await screen.findByText('/work/dolphindb_manager');expect(screen.getByText((_,element)=>element?.classList.contains('ci-token-summary')===true)).toBeVisible();expect(screen.getByLabelText('缓存率 0.0%')).toBeVisible();fireEvent.click(screen.getByRole('button',{name:'筛选工作目录'}));const filter=screen.getByRole('dialog',{name:'工作目录筛选'});fireEvent.change(within(filter).getByLabelText('工作目录关键词'),{target:{value:'dolphindb_manager'}});fireEvent.click(within(filter).getByRole('button',{name:'筛选'}));
+ await screen.findByText('/work/dolphindb_manager');expect(screen.getByText((_,element)=>element?.classList.contains('ci-token-summary')===true)).toBeVisible();expect(screen.getByLabelText('缓存率 0.00%')).toBeVisible();fireEvent.click(screen.getByRole('button',{name:'筛选工作目录'}));const filter=screen.getByRole('dialog',{name:'工作目录筛选'});fireEvent.change(within(filter).getByLabelText('工作目录关键词'),{target:{value:'dolphindb_manager'}});fireEvent.click(within(filter).getByRole('button',{name:'筛选'}));
  expect(screen.queryByText('/work/other')).not.toBeInTheDocument();fireEvent.click(screen.getByRole('button',{name:'总量排序'}));fireEvent.click(screen.getByRole('button',{name:'总量排序'}));expect(screen.getByRole('columnheader',{name:'总量'})).toHaveAttribute('aria-sort','descending');
  fireEvent.click(screen.getByRole('button',{name:'展开 dolphindb_manager 模型'}));const large=screen.getByText('large').closest('tr')!,small=screen.getByText('small').closest('tr')!;expect(large.compareDocumentPosition(small)&Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
  fireEvent.click(screen.getByRole('button',{name:'筛选总量'}));const numbers=screen.getByRole('dialog',{name:'总量筛选'});fireEvent.change(within(numbers).getByLabelText('总量最小值'),{target:{value:'10'}});fireEvent.click(within(numbers).getByRole('button',{name:'筛选'}));expect(screen.queryByText('small')).not.toBeInTheDocument();expect(within(screen.getByText('large').closest('tr')!).getAllByRole('cell')[10]).toHaveTextContent('82.7%');

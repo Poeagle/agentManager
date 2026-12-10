@@ -36,6 +36,8 @@ function resetRequestId() {
 
 const numeric=(n:number|null|undefined)=>n==null?'—':n.toLocaleString(undefined,{maximumFractionDigits:2});
 const compact=(n:number|null)=>n===null?'—':new Intl.NumberFormat('en-US',{notation:'compact',maximumFractionDigits:1}).format(n);
+const summaryTokenCount=new Intl.NumberFormat('en-US',{notation:'compact',minimumFractionDigits:2,maximumFractionDigits:2});
+const summaryNumber=new Intl.NumberFormat('en-US',{useGrouping:false,minimumFractionDigits:2,maximumFractionDigits:2});
 const quotaNumber=(n:number|null)=>n===null?'':n.toLocaleString(undefined,{maximumFractionDigits:4});
 const time=(value:number|null)=>value===null?'未提供':new Date(value*1000).toLocaleString();
 const sum=(rows:Metrics[],field:string):number|null=>!rows.length||rows.some(r=>r.tokens[field]==null)?null:rows.reduce((s,r)=>s+r.tokens[field]!,0);
@@ -121,18 +123,41 @@ export function CodexAccountInsights({id,name,onClose,groupId,apiOverview}:{id:s
   redemption.mutate({email:accountEmail,requestId,storageKey:attemptStorageKey});
  };
  const usageCredits=resets.data?.usageCredits;
- const creditBalance=usageCredits?.unlimited?'不限量':usageCredits?.balance;
+ const balance=usageCredits?.balance;
+ const creditBalance=usageCredits?.unlimited?'不限量':balance==null?null:summaryNumber.format(Number(balance));
+ const cacheRateText=cacheRate===null?null:`${summaryNumber.format(cacheRate)}%`;
  const creditBalanceText=creditBalance??(resets.isError||resets.data?.error?'暂不可用':resets.isPending||resets.data?.pending?'读取中…':'未提供');
  const refresh=()=>{void usage.refetch();if(!apiMode)void resets.refetch();};
  const tabs=<nav className="ci-tabs" aria-label="账号详情栏目"><button aria-selected={tab==='usage'} onClick={()=>setTab('usage')}>每日项目用量</button><button aria-selected={tab==='cards'} onClick={()=>setTab('cards')}>重置卡{cards?` (${cards.availableCount})`:''}</button></nav>;
  const usageColumns=<colgroup>{displayTable.columns.map(({key})=><col key={key} className={`ci-usage-col-${key}`}/>)}</colgroup>;
- return <Dialog appearance="manager" title={`${name} ${apiMode?'上游':'账号'}详情`} size="image" width={1450} maxWidth="96vw" onClose={onClose} actions={!apiMode?<div className="ci-header-details"><div className="ci-identity"><span>{resets.data?.account.email||name}</span><span className="ci-tag">{resets.data?.account.plan||'套餐未提供'}</span></div><div className="ci-overview ci-overview-account">
-    <section>
-     {resets.data?.windows?.length?resets.data.windows.map((w,i)=><div className="ci-quota" key={i}><span>{w.windowDurationMins===10080?'周额度':w.windowDurationMins?`${w.windowDurationMins/60} 小时`:'额度'}</span><strong>剩余 {numeric(Math.max(0,100-w.usedPercent))}%</strong><small title="当前额度窗口的下次重置时刻；不是采样统计的起止时间">重置 {time(w.resetsAt)}</small></div>):<p>{resets.isPending?'正在读取…':'额度暂不可用'}</p>}
-     <span className="ci-credit-balance" title="Codex 返回的消费 Credits 余额">Credits 余额 <strong>{creditBalanceText}</strong>{creditBalance!=null&&(resets.data?.stale||resets.isError)&&'（上次）'}</span>
-    </section>
-    <section><span className="ci-token-summary">Token {summaryMetrics.map(({label,key},index)=><Fragment key={key}>{index>0&&'｜'}<span title={usageFieldDescriptions[key]}>{label}</span></Fragment>)}：{summaryMetrics.map(({key,count,cost},index)=><Fragment key={key}>{index>0&&'｜'}<span title={`${numeric(count)} Token · 预估金额 ${cost}`}>{compact(count??null)} ({cost})</span></Fragment>)}</span><span className="ci-cache-rate" title="筛选范围内缓存输入除以输入 Token；输入为零或数据缺失时未知" aria-label={`缓存率 ${cacheRate===null?'未知':`${cacheRate.toFixed(1)}%`}`}><span aria-hidden="true"/>缓存率 <strong>{cacheRate===null?'—':`${cacheRate.toFixed(1)}%`}</strong></span></section>
-   </div><button className="ci-button ci-refresh-action" title="重新读取后台缓存，不触发采集" onClick={refresh} disabled={usage.isFetching||resets.isFetching}><RefreshCw size={14}/>刷新缓存</button></div>:undefined}>
+ const header=!apiMode&&<div className="ci-header-details">
+  <div className="ci-header-summary" role="region" aria-label="账号额度与用量" tabIndex={0}>
+   <div className="ci-identity">
+    <span>{accountEmail||name}</span><span className="ci-tag">{resets.data?.account.plan||'套餐未提供'}</span>
+   </div>
+   <section>
+    {resets.data?.windows?.length?resets.data.windows.map((window,i)=><div className="ci-quota" key={i}>
+     <span>{window.windowDurationMins===10080?'周额度':window.windowDurationMins?`${numeric(window.windowDurationMins/60)} 小时`:'额度'}</span>
+     <strong>剩余 {summaryNumber.format(Math.max(0,100-window.usedPercent))}%</strong>
+     <small title="当前额度窗口的下次重置时刻；不是采样统计的起止时间">重置 {time(window.resetsAt)}</small>
+    </div>):<p>{resets.isPending?'正在读取…':'额度暂不可用'}</p>}
+    <span className="ci-credit-balance" title="Codex 返回的消费 Credits 余额">
+     Credits 余额 <strong>{creditBalanceText}</strong>{creditBalance!=null&&(resets.data?.stale||resets.isError)&&'（上次）'}
+    </span>
+   </section>
+   <section>
+    <span className="ci-token-summary">
+     Token {summaryMetrics.map(({label,key},index)=><Fragment key={key}>{index>0&&'｜'}<span title={usageFieldDescriptions[key]}>{label}</span></Fragment>)}：
+     {summaryMetrics.map(({key,count,cost},index)=><Fragment key={key}>{index>0&&'｜'}<span title={`${numeric(count)} Token · 预估金额 ${cost}`}>{count==null?'—':summaryTokenCount.format(count)} ({cost})</span></Fragment>)}
+    </span>
+    <span className="ci-cache-rate" title="筛选范围内缓存输入除以输入 Token；输入为零或数据缺失时未知" aria-label={`缓存率 ${cacheRateText??'未知'}`}>
+     <span aria-hidden="true"/>缓存率 <strong>{cacheRateText??'—'}</strong>
+    </span>
+   </section>
+  </div>
+  <button className="ci-button ci-refresh-action" title="重新读取后台缓存，不触发采集" onClick={refresh} disabled={usage.isFetching||resets.isFetching}><RefreshCw size={14}/>刷新缓存</button>
+ </div>;
+ return <Dialog appearance="manager" title={`${name} ${apiMode?'上游':'账号'}详情`} size="image" width={1450} maxWidth="96vw" onClose={onClose} actions={header}>
   <div className="codex-insights">
    {apiMode?<>{apiOverview}{pricing&&<p className="ci-observation">今日预估 Token 费用（{pricing.timezone==='Asia/Shanghai'||!pricing.timezone?'北京时间':pricing.timezone} {pricing.today.date}） <strong>{formatApiCost(pricing.today.amount,pricing.currency)}</strong>{pricing.today.partial&&' · 部分统计'}</p>}</>:<>
    {resets.data?.error&&<p className="ci-notice" role="status">{resets.data.error}</p>}

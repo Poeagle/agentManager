@@ -1,7 +1,6 @@
 /* Statistics strip and tree table follow dolphindb_manager's StatisticsCards
  * and SmartTable. Shared colors/control/table metrics live in ManagerUI.css. */
 .codex-insights{font-size:12px;line-height:22px;color:var(--text-primary);min-width:0;}
-.ci-identity{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;color:var(--text-secondary);}
 .ci-snapshot{margin-left:auto;color:var(--text-secondary);font-size:11px;}
 .ci-tag{display:inline-flex;align-items:center;border:1px solid var(--border);border-radius:4px;padding:0 6px;font-size:11px;background:var(--bg-secondary);color:var(--accent);line-height:20px;}
 .ci-overview{display:grid;grid-template-columns:1.4fr 1fr 1fr;min-height:58px;border:1px solid var(--border);border-radius:6px;overflow:hidden;margin-bottom:10px;background:var(--bg-primary);}
@@ -12,10 +11,6 @@
 .ci-value small{font-size:11px;font-weight:400;color:var(--text-secondary);}
 .ci-overview .ci-muted,.ci-overview .ci-link{grid-column:1/-1;margin:0;}
 .ci-muted{color:var(--text-secondary);font-size:12px;}
-.ci-quota{display:grid;grid-template-columns:auto 1fr;gap:0 8px;font-size:11px;min-width:0;}
-.ci-quota>strong{text-align:right;font-weight:500;white-space:nowrap;}
-.ci-quota progress,.ci-quota small{grid-column:1/-1;}
-.ci-quota small{color:var(--text-secondary);font-size:10px;line-height:16px;}
 .codex-insights progress{display:block;appearance:none;height:4px;width:100%;border:0;border-radius:2px;overflow:hidden;background:var(--ops-track);accent-color:var(--accent);}
 .codex-insights progress::-webkit-progress-bar{background:var(--ops-track);}
 .codex-insights progress::-webkit-progress-value{background:var(--accent);}
@@ -79,36 +74,20 @@
 .ci-usage-breakdown span{white-space:nowrap;}
 .ci-usage-breakdown strong{font-variant-numeric:tabular-nums;}
 
-/* Keep the account summary on one line when space allows. */
-.ci-overview-account{display:flex;align-items:center;flex-wrap:wrap;gap:4px 20px;min-height:0;padding:8px 12px;}
-.ci-overview-account>section{display:flex;align-items:center;flex-wrap:wrap;gap:4px 12px;padding:0;}
-.ci-overview-account>section+section{border:0;}
-.ci-overview-account .ci-quota{display:flex;align-items:center;gap:6px;}
-.ci-overview-account .ci-quota small{font-size:11px;}
-.ci-overview-account .ci-usage-breakdown{gap:4px 12px;margin:0;}
-.ci-overview-account .ci-muted{font-size:11px;}
-
 .ci-provider-url{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--accent);}
 .ci-provider-url:focus-visible{outline:2px solid var(--accent);outline-offset:2px;}
-.manager-dialog header:has(.ci-header-details){gap:6px;padding:6px 10px;flex-wrap:wrap;}
-.manager-dialog header:has(.ci-header-details)>h3{flex:0 0 auto;font-size:12px;}
-.ci-header-details{display:flex;align-items:center;flex:1;min-width:0;flex-wrap:wrap;gap:3px 8px;font-size:11px;}
-.ci-header-details .ci-identity,.ci-header-details .ci-overview-account{display:flex;align-items:center;flex-wrap:wrap;gap:3px 7px;margin:0;padding:0;border:0;background:none;}
-.ci-header-details .ci-identity{order:0;}
-.ci-header-details .ci-overview-account{order:1;}
-.ci-header-details .ci-snapshot{margin:0;font-size:10px;}
-.ci-header-details .ci-button{height:24px;padding:0 5px;font-size:11px;gap:3px;}
-.ci-header-details .ci-button svg{width:12px;height:12px;}
-.ci-header-details .ci-tag{line-height:16px;padding:0 4px;}
-.ci-header-details .ci-overview-account>section,.ci-header-details .ci-usage-breakdown{gap:3px 7px;font-size:11px;}
-.ci-header-details .ci-label{font-size:11px;}
-.ci-usage-table th,.ci-usage-table td{padding-left:4px!important;padding-right:4px!important;}
-/* Compact account controls and keep every heading readable. */
+.manager-dialog header:has(.ci-header-details){gap:4px;padding:3px 8px;flex-wrap:nowrap;}
 .manager-dialog header:has(.ci-header-details)>h3{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0;}
-.ci-header-details,.ci-header-details :is(.ci-identity,.ci-tag,.ci-quota,.ci-quota small,.ci-button,.ci-token-summary,.ci-cache-rate){font-size:12px;line-height:20px;font-weight:400;}
-.ci-header-details .ci-quota strong{font-weight:400;}
-.ci-credit-balance{white-space:nowrap;font-variant-numeric:tabular-nums;}
-.ci-token-summary{white-space:nowrap;font-variant-numeric:tabular-nums;}
+.ci-header-details,.ci-header-summary{display:flex;align-items:center;flex:1;min-width:0;gap:5px;}
+.ci-header-summary{overflow-x:auto;white-space:nowrap;scrollbar-width:thin;}
+.ci-header-summary:focus-visible{outline:2px solid var(--accent);outline-offset:-2px;}
+.ci-header-summary :is(.ci-identity,section,.ci-quota){display:flex;align-items:center;gap:5px;flex:none;}
+.ci-header-summary :is(.ci-identity,.ci-quota small){color:var(--text-secondary);}
+.ci-header-details .ci-button{height:24px;gap:3px;}
+.ci-header-details .ci-button svg{width:12px;height:12px;}
+.ci-header-details .ci-tag{padding:0 4px;}
+.ci-credit-balance,.ci-token-summary{font-variant-numeric:tabular-nums;}
+.ci-usage-table th,.ci-usage-table td{padding-left:4px!important;padding-right:4px!important;}
 .ci-cache-rate{display:inline-flex;align-items:center;gap:5px;white-space:nowrap;color:var(--text-secondary);}
 .ci-cache-rate strong{color:#16a34a;font-weight:400;}
 .ci-cache-rate>span{width:11px;height:11px;border:2px solid #16a34a;border-radius:50%;}
@@ -124,12 +103,9 @@
 .ci-usage-table .smart-table-sort{gap:2px;overflow:visible;}
 .ci-usage-table .smart-table-sort>span{overflow:visible;text-overflow:clip;}
 .ci-usage-table .smart-table-filter{padding:1px;}
-@media(max-width:800px){.ci-token-summary{white-space:normal;overflow-wrap:anywhere;}.ci-toolbar .ci-tabs{width:100%;}}
-.manager-ui .ci-header-details,.manager-ui .ci-header-details :is(span,strong,small,button,p){font-family:inherit;font-size:12px;font-weight:400;line-height:20px;}
+@media(max-width:800px){.ci-toolbar .ci-tabs{width:100%;}}
 .manager-ui .ci-toolbar :is(input,select,button){box-sizing:border-box;height:28px;min-height:28px;font-family:inherit;font-size:12px;line-height:20px;}
-.manager-dialog header:has(.ci-header-details){padding:3px 8px;gap:4px;}
-.manager-ui .ci-header-details,.manager-ui .ci-header-details :is(span,strong,small,button,p){font-size:11px;line-height:18px;}
-.ci-header-details,.ci-header-details .ci-identity,.ci-header-details .ci-overview-account,.ci-header-details .ci-overview-account>section{gap:2px 5px;}
+.manager-ui .ci-header-details,.manager-ui .ci-header-details :is(span,strong,small,button,p){font-family:inherit;font-size:11px;font-weight:400;line-height:18px;}
 .ci-toolbar{gap:3px;margin-bottom:3px;}
 .ci-toolbar .ci-tabs{gap:8px;margin-right:3px;}
 .manager-ui .ci-toolbar :is(input,select,button){height:25px;min-height:25px;font-size:11px;line-height:18px;}
@@ -138,7 +114,7 @@
 .ci-model-toggle-spacer{width:16px;height:16px;flex:none;}
 .ci-toolbar select[aria-label="统计维度"]{text-align:center;text-align-last:center;}
 
-.ci-header-details .ci-refresh-action{order:2;margin-left:auto;border:0;background:transparent;padding:0 2px;box-shadow:none;white-space:nowrap;}
+.ci-header-details .ci-refresh-action{flex:none;border:0;background:transparent;padding:0 2px;box-shadow:none;white-space:nowrap;}
 .ci-header-details .ci-refresh-action:hover:not(:disabled){color:var(--accent);}
 .ci-header-details .ci-refresh-action:focus-visible{outline:2px solid var(--accent);outline-offset:2px;}
 

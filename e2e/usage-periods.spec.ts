@@ -1,27 +1,49 @@
 import {test,expect} from '@playwright/test';
-test('shows subscription Credits beside weekly quota and wraps within the narrow header',async({page})=>{
+test('keeps quota, Credits, Tokens and their controls in one row at desktop and mobile widths',async({page})=>{
+ const metrics={
+  estimated_usd:39078.67,
+  usd_breakdown:{input:7930.41,cache:25233.44,reasoning:2185.98,output:5914.82},
+  tokens:{input_tokens:79742000000,cached_input_tokens:78070920352,reasoning_output_tokens:103604000,output_tokens:262357000,total_tokens:80004357000},
+ };
  await page.route('**/api/codex/environments/*/insights',route=>route.fulfill({json:{
-  usage:{rows:[],timezone:'UTC',initialized:true},
+  usage:{rows:[{date:'2026-12-10',cwd:'/project',...metrics}],timezone:'UTC',initialized:true},
  }}));
  await page.route('**/api/codex/environments/*/reset-credits',route=>route.fulfill({json:{
   account:{email:'fixture@example.invalid',plan:'pro'},
-  windows:[{usedPercent:39,windowDurationMins:10080,resetsAt:1796878800}],
-  usageCredits:{balance:'1250.075',unlimited:false},resets:{availableCount:2,credits:null},
+  windows:[{usedPercent:39.875,windowDurationMins:10080,resetsAt:1796878800}],
+  usageCredits:{balance:'58599.9431330000',unlimited:false},resets:{availableCount:2,credits:null},
  }}));
- await page.setViewportSize({width:1450,height:850});
+ await page.setViewportSize({width:1490,height:850});
  await page.goto('/tests/fixtures/usage-insights.html');
- const weekly=page.getByText('周额度',{exact:true});
+ await page.addStyleTag({url:'/src/index.css?direct'});
  const credits=page.getByTitle('Codex 返回的消费 Credits 余额');
- await expect(credits).toHaveText('Credits 余额 1250.075');
- await expect(page.getByText('剩余 61%',{exact:true})).toBeVisible();
+ const summary=page.getByRole('region',{name:'账号额度与用量'});
+ const refresh=page.getByRole('button',{name:'刷新缓存'});
+ const close=page.getByRole('button',{name:'关闭Fixture 账号详情'});
+ const cacheRate=page.getByLabel('缓存率 97.90%');
+ await expect(credits).toHaveText('Credits 余额 58599.94');
+ await expect(page.getByText('剩余 60.13%',{exact:true})).toBeVisible();
+ await expect(summary).toContainText('80.00B (39,078.67)');
+ await expect(cacheRate).toHaveText('缓存率 97.90%');
+
+ for(const width of [1490,390]){
+  await page.setViewportSize({width,height:850});
+  await expect(refresh).toBeInViewport();
+  await expect(close).toBeInViewport();
+  const elements=[summary.getByText('周额度',{exact:true}),credits,summary.getByText('80.00B (39,078.67)'),cacheRate,refresh,close];
+  const boxes=await Promise.all(elements.map(async element=>(await element.boundingBox())!));
+  const centers=boxes.map(({y,height})=>y+height/2);
+  expect(Math.max(...centers)-Math.min(...centers)).toBeLessThan(3);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+ }
+ expect(await summary.evaluate(node=>node.scrollWidth>node.clientWidth)).toBe(true);
+ await summary.focus();
+ await page.keyboard.press('ArrowRight');
+ await expect.poll(()=>summary.evaluate(node=>node.scrollLeft)).toBeGreaterThan(0);
+ await cacheRate.scrollIntoViewIfNeeded();
+ await expect(cacheRate).toBeInViewport();
+ await expect(refresh).toBeEnabled();
  await expect(page.getByRole('button',{name:'重置卡 (2)'})).toBeVisible();
- const quotaRow=await weekly.boundingBox();
- const creditsRow=await credits.boundingBox();
- expect(creditsRow!.x).toBeGreaterThan(quotaRow!.x);
- expect(Math.abs(creditsRow!.y-quotaRow!.y)).toBeLessThan(2);
- await page.setViewportSize({width:390,height:850});
- await expect(credits).toBeInViewport();
- expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
 });
 
 test('period allocations remain coherent across dimensions, expansion and search',async({page})=>{
