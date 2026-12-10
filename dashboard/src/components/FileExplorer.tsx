@@ -3,6 +3,7 @@ import {ImagePreview} from './ConversationImagePreview';
 import {MarkdownDiagramPre} from './MermaidDiagram';
 import { useState, useCallback, useEffect, useLayoutEffect, useId, useRef, useMemo, lazy, Suspense } from 'react';
 import {followDocumentLink,scrollDocumentFragment, type FileSourcePosition} from '../lib/document-links';
+import { documentLineTargetClass, markMarkdownSourceLine } from '../lib/document-line';
 import { createPortal } from 'react-dom';
 import { Folder, FolderOpen, File, ChevronRight, ChevronDown, ChevronUp, Loader2, Save, Circle, Eye, EyeOff, Pencil, Home, X, ArrowLeft, ArrowRight, ArrowUp, ArrowDown, GitCompareArrows, Scissors, Copy as CopyIcon, Clipboard, Trash2, Edit3, Download, RefreshCw, Upload, Ellipsis } from 'lucide-react';
 import { api, scopeProjectFiles, type FileEntry, type FileLineWindow, type FilePreviewType } from '../lib/api';
@@ -190,7 +191,9 @@ interface PersistedExplorerState {
 const MARKDOWN_EXTENSIONS = new Set(['md', 'mdx', 'markdown']);
 
 function isHtmlFile(ext:string){return ['html','htm','xhtml'].includes(ext.toLowerCase());}
-function isPageFile(ext:string){return isMarkdownFile(ext)||isHtmlFile(ext);}
+function defaultFileViewMode({ extension, lineWindow }: Pick<FileTab, 'extension' | 'lineWindow'>): FileTab['viewMode'] {
+  return !lineWindow && (isMarkdownFile(extension) || isHtmlFile(extension)) ? 'preview' : 'edit';
+}
 function isMarkdownFile(ext: string) {
   return MARKDOWN_EXTENSIONS.has(ext);
 }
@@ -239,15 +242,17 @@ function MarkdownImage({ src, alt, documentPath, rootPath, filesApi }: {
 
 /** Stable renderer component identities keep image Blob URLs and scroll
  * position alive when session events rerender the surrounding workspace. */
-function ReadonlyMarkdownPreview({body,documentPath,rootPath,filesApi,onLink}:{body:string;documentPath:string;rootPath:string;filesApi:typeof api.files;onLink:(href:string,container:HTMLElement)=>void}){
+function ReadonlyMarkdownPreview({body,documentPath,rootPath,filesApi,onLink,targetLine}:{body:string;documentPath:string;rootPath:string;filesApi:typeof api.files;onLink:(href:string,container:HTMLElement)=>void;targetLine?:number}){
   const follow=useRef(onLink);
   useLayoutEffect(()=>{follow.current=onLink;},[onLink]);
   const components=useMemo<Components>(()=>({
-    pre:MarkdownDiagramPre,
+    pre:props=>props.className?.split(' ').includes(documentLineTargetClass)
+      ? <div className={documentLineTargetClass}><MarkdownDiagramPre {...props} className={undefined}/></div>
+      : <MarkdownDiagramPre {...props}/>,
     img:({src,alt})=><MarkdownImage src={src} alt={alt} documentPath={documentPath} rootPath={rootPath} filesApi={filesApi}/>,
     a:({href,children})=><a href={href} target={href&&/^(https?:|mailto:|tel:|\/\/)/i.test(href)?'_blank':undefined} rel="noopener noreferrer" onClick={event=>{event.preventDefault();follow.current(href||'',event.currentTarget.closest<HTMLElement>('.explorer-markdown')!);}}>{children}</a>,
   }),[documentPath,rootPath,filesApi]);
-  return <div className="markdown-preview explorer-markdown"><ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>{body}</ReactMarkdown></div>;
+  return <div className="markdown-preview explorer-markdown"><ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={targetLine ? [[markMarkdownSourceLine, targetLine]] : undefined} components={components}>{body}</ReactMarkdown></div>;
 }
 
 /**
@@ -268,9 +273,9 @@ function splitFrontmatter(text: string): { meta: { key: string; value: string }[
   return { meta, body: text.slice(m[0].length) };
 }
 
-function FrontmatterPanel({ meta }: { meta: { key: string; value: string }[] }) {
+function FrontmatterPanel({ meta, highlighted }: { meta: { key: string; value: string }[]; highlighted: boolean }) {
   return (
-    <div className="rounded-lg border overflow-hidden mb-4" style={{ borderColor: 'var(--border)', background: 'var(--bg-secondary)' }}>
+    <div className={'rounded-lg border overflow-hidden mb-4' + (highlighted ? ' ' + documentLineTargetClass : '')} style={{ borderColor: 'var(--border)', background: 'var(--bg-secondary)' }}>
       <div className="px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider border-b" style={{ color: 'var(--text-secondary)', borderColor: 'var(--border)' }}>
         Frontmatter
       </div>
@@ -836,7 +841,7 @@ export function FileExplorer({ rootPath, projectId, instanceId, active = true, r
     const existing = tabs.find(t => t.path === path);
     if (existing && (!existing.lineWindow || !position || existing.lineWindow.targetLine === position.line)) {
       const pinned = existing.pinned || pin;
-      const viewMode = !position && !existing.lineWindow && isPageFile(existing.extension) ? 'preview' : 'edit';
+      const viewMode = defaultFileViewMode(existing);
       if (pinned !== existing.pinned || viewMode !== existing.viewMode) updateTab(path, { pinned, viewMode });
       setActiveTabPath(path);
       setFileLoading(false);
@@ -863,7 +868,7 @@ export function FileExplorer({ rootPath, projectId, instanceId, active = true, r
         size: data.size,
         previewType: data.previewType,
         lineWindow: data.lineWindow,
-        viewMode: !position && isPageFile(data.extension) ? 'preview' : 'edit',
+        viewMode: defaultFileViewMode(data),
       };
 
       setTabs(prev => {
@@ -1263,7 +1268,7 @@ export function FileExplorer({ rootPath, projectId, instanceId, active = true, r
                 extension: fileData.extension,
                 size: fileData.size,
                 previewType: fileData.previewType,
-                viewMode: isPageFile(fileData.extension) ? 'preview' as const : 'edit' as const,
+                viewMode: defaultFileViewMode(fileData),
               };
             } catch {
               return null;
@@ -1282,7 +1287,7 @@ export function FileExplorer({ rootPath, projectId, instanceId, active = true, r
               extension: fileData.extension,
               size: fileData.size,
               previewType: fileData.previewType,
-              viewMode: isPageFile(fileData.extension) ? 'preview' : 'edit',
+              viewMode: defaultFileViewMode(fileData),
             }];
           } catch {
             // The legacy file may have been deleted.
@@ -1662,23 +1667,29 @@ export function FileExplorer({ rootPath, projectId, instanceId, active = true, r
   const activePreviewType = activeTab?.previewType ?? 'text';
   const lineWindow = activeTab?.lineWindow;
   const firstLine = lineWindow?.firstLine ?? 1;
-  const linkPosition = activePreviewType === 'text' && activeTab?.viewMode === 'edit' && openFileRequest?.path === activeTabPath
+  const linkPosition = activePreviewType === 'text' && openFileRequest?.path === activeTabPath
     ? openFileRequest.position : undefined;
-  const localLine = linkPosition && (!lineWindow || lineWindow.targetLine === linkPosition.line)
+  const targetLine = linkPosition && (!lineWindow || lineWindow.targetLine === linkPosition.line)
     ? linkPosition.line - firstLine + 1 : undefined;
+  const localLine = activeTab?.viewMode === 'edit' ? targetLine : undefined;
+  const previewLine = activeTab?.viewMode === 'preview' && !lineWindow ? targetLine : undefined;
   const linkColumn = linkPosition?.column;
   const sourceRequestKey = openFileRequest?.key;
-  const revealedSourceRequest = useRef<number | symbol | undefined>(undefined);
+  const markdownPreview = useRef<HTMLDivElement>(null);
+  const markdownContent = activeTab?.editedContent;
+  useLayoutEffect(() => {
+    if (!previewLine) return;
+    markdownPreview.current?.querySelector('.' + documentLineTargetClass)?.scrollIntoView({ block: 'center' });
+  }, [activeTabPath, markdownContent, previewLine, sourceRequestKey]);
   useEffect(() => {
     if (!localLine || !sourceEditor || sourceEditor.path !== activeTabPath ||
-      !sourceEditor.view.dom.isConnected || revealedSourceRequest.current === sourceRequestKey) return;
+      !sourceEditor.view.dom.isConnected) return;
     const { view } = sourceEditor;
     const frame = requestAnimationFrame(() => {
       if (!view.dom.isConnected || localLine > view.state.doc.lines) return;
       const line = view.state.doc.line(localLine);
       const anchor = Math.min(line.to, line.from + (linkColumn ?? 1) - 1);
       view.dispatch({ selection: { anchor }, effects: EditorView.scrollIntoView(anchor, { y: 'center' }) });
-      revealedSourceRequest.current = sourceRequestKey;
     });
     return () => cancelAnimationFrame(frame);
   }, [activeTabPath, linkColumn, localLine, sourceEditor, sourceRequestKey]);
@@ -2025,7 +2036,7 @@ export function FileExplorer({ rootPath, projectId, instanceId, active = true, r
             >
               <div className="flex min-w-0 flex-1 basis-40 items-center gap-2 truncate">
                 <span className="truncate">{activeTab.path}</span>
-                {localLine && <span className="shrink-0 font-medium" style={{color:'var(--accent)'}}>第 {linkPosition?.line} 行</span>}
+                {(localLine ?? previewLine) && <span className="shrink-0 font-medium" style={{color:'var(--accent)'}}>第 {linkPosition?.line} 行</span>}
                 {lineWindow && <span className="shrink-0" title="本次加载的原文件行范围">预览 {lineWindow.firstLine}–{lineWindow.lastLine} 行</span>}
               </div>
               <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-1">
@@ -2094,18 +2105,22 @@ export function FileExplorer({ rootPath, projectId, instanceId, active = true, r
                 filesApi={filesApi}
                 onDownload={() => void startExportTransfer({ path: activeTab.path, name: activeTab.name, isDirectory: false, ...(projectId ? { projectId } : {}) })}
               />
-            ) : isHtml&&activeTab.viewMode==='preview' ? (<HtmlPreview key={activeTab.path} content={activeTab.editedContent} path={activeTab.path} rootPath={rootPath} filesApi={filesApi} onLink={href=>followDocumentLink(href.startsWith('/')&&!href.startsWith(rootPath+'/')?rootPath+href:href,document.body,resolveMarkdownLocalPath,followDocumentFile)}/>) : isMarkdown && activeTab.viewMode === 'preview' ? (
+            ) : isHtml&&activeTab.viewMode==='preview' ? (<HtmlPreview key={activeTab.path} content={activeTab.editedContent} targetLine={previewLine} path={activeTab.path} rootPath={rootPath} filesApi={filesApi} onLink={href=>followDocumentLink(href.startsWith('/')&&!href.startsWith(rootPath+'/')?rootPath+href:href,document.body,resolveMarkdownLocalPath,followDocumentFile)}/>) : isMarkdown && activeTab.viewMode === 'preview' ? (
               <div
+                ref={markdownPreview}
                 className="flex-1 overflow-auto p-4 prose-invert"
                 style={{ color: 'var(--text-primary)' }}
               >
                 {(() => {
                   const { meta, body } = splitFrontmatter(activeTab.editedContent);
                   const frontmatter = activeTab.editedContent.slice(0, activeTab.editedContent.length - body.length);
+                  const bodyLine = previewLine === undefined ? undefined : previewLine - (frontmatter.match(/\r\n?|\n/g)?.length ?? 0);
+                  const highlightFrontmatter = meta.length > 0 && bodyLine !== undefined && (bodyLine <= 0 || (!body && bodyLine === 1));
+                  const renderedLine = bodyLine === undefined || highlightFrontmatter ? undefined : Math.max(1, bodyLine);
                   return (
                     <>
-                      {meta.length > 0 && <FrontmatterPanel meta={meta} />}
-                      {readOnly || activeTab.extension === 'mdx' ? <ReadonlyMarkdownPreview body={body} documentPath={activeTab.path} rootPath={rootPath} filesApi={filesApi} onLink={(href,container)=>followDocumentLink(href,container,resolveMarkdownLocalPath,followDocumentFile)}/> : <ErrorBoundary key={`${activeTab.path}:${activeTab.previewRevision || 0}`} label="Markdown 可视编辑器" fallback={() => (
+                      {meta.length > 0 && <FrontmatterPanel meta={meta} highlighted={highlightFrontmatter} />}
+                      {readOnly || activeTab.extension === 'mdx' ? <ReadonlyMarkdownPreview body={body} targetLine={renderedLine} documentPath={activeTab.path} rootPath={rootPath} filesApi={filesApi} onLink={(href,container)=>followDocumentLink(href,container,resolveMarkdownLocalPath,followDocumentFile)}/> : <ErrorBoundary key={`${activeTab.path}:${activeTab.previewRevision || 0}`} label="Markdown 可视编辑器" fallback={() => (
                         <div role="alert" className="rounded-md border p-3 text-sm" style={{ borderColor: 'var(--border)', background: 'var(--bg-secondary)' }}>
                           <p>可视编辑器加载失败。当前文件内容已保留，可切换到源码继续编辑。</p>
                           <div className="mt-2 flex flex-wrap gap-3 text-xs">

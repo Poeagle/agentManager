@@ -16,8 +16,11 @@ test('restores the brief-history card and current request after a reload',async(
  expect(upload.ok()).toBeTruthy();
  const {path:attachmentPath}=await upload.json();
  const native='019ff001-abcd-7abc-8abc-abcdefabcd01',file=join(directory,`rollout-${native}.jsonl`);
+ const documentLines = ['# 接入文档', '', ...Array.from({length:40}, (_,index)=>['说明 '+(index+1), '']).flat(), '**目标段落**'];
+ writeFileSync(join(path,'integration.md'),documentLines.join('\n'));
  const context={version:1,turns:[
-  {input:'上一轮需求',scheduled_task:'每日巡检',progress:'确认了问题',conclusion:'上一轮结论',
+  {input:'上一轮需求',scheduled_task:'每日巡检',progress:'确认了问题',
+   conclusion:'上一轮结论\n\n[查看接入文档](integration.md#L'+documentLines.length+')',
    attachments:[{kind:'image',name:'截图.png',path:attachmentPath}]},
   {input:'同第 1 轮定时任务提示词',input_ref:1,scheduled_task:'每日巡检',conclusion:'本次结论'},
  ],truncated:false,older_omitted:false,omitted_turns:0};
@@ -69,6 +72,25 @@ test('restores the brief-history card and current request after a reload',async(
   await expect(dialog.getByText('本次结论',{exact:true})).toBeVisible();
   await expect(dialog.getByText(/请调用平台 MCP 的 .*history.* 工具/)).toBeVisible();
   await page.screenshot({path:testInfo.outputPath('brief-details-desktop.png')});
+  await dialog.getByRole('link',{name:'查看接入文档'}).click();
+  const document=page.getByRole('dialog',{name:'文件预览 · integration.md'});
+  const heading=document.getByRole('heading',{name:'接入文档'});
+  await expect(heading).toBeVisible();
+  const renderedTarget=document.locator('.document-line-target');
+  await expect(renderedTarget).toHaveText('目标段落');
+  await expect(renderedTarget).toHaveCSS('outline-style','solid');
+  await expect(renderedTarget).toBeInViewport();
+  for(let attempt=0;attempt<2;attempt++){
+   await document.getByRole('button',{name:'源码',exact:true}).click();
+   await expect(document.getByText('第 '+documentLines.length+' 行',{exact:true})).toBeVisible();
+   const target=document.locator('.cm-linkedLine');
+   await expect(target).toHaveText('**目标段落**');
+   await expect(target).toBeInViewport();
+   await document.getByRole('button',{name:'渲染预览',exact:true}).click();
+   await expect(renderedTarget).toBeInViewport();
+  }
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeVisible();
   await page.keyboard.press('Escape');
   await page.reload();await expect(card).toBeVisible();await expect(context).toBeVisible();await expect(panel).toBeHidden();
   await expect(chat.getByText('继续新的工作',{exact:true})).toBeVisible();

@@ -66,17 +66,54 @@ describe('Markdown file preview', () => {
     await waitFor(() => expect(api.files.read).toHaveBeenCalledWith('/project/backupRestore.png', 'project-1'));
   });
 
-  it('uses rendered Markdown when an open file is requested again without a source position', async () => {
+  it('defaults to rendered Markdown for a positioned link and when reopening an existing tab', async () => {
     const path = '/project/README.md';
     const { rerender } = render(<FileExplorer rootPath="/project" readOnly openFileRequest={{ path, key: 1, position: { line: 1 } }} />);
-    const source = await screen.findByRole<HTMLTextAreaElement>('textbox', { name: '源码内容' });
-    expect(source.value).toContain('## 先看整体流程');
-    rerender(<FileExplorer rootPath="/project" readOnly openFileRequest={{ path, key: 2 }} />);
     expect(await screen.findByRole('heading', { name: '先看整体流程' })).toBeVisible();
+
     fireEvent.click(screen.getByRole('button', { name: '源码' }));
-    expect(screen.queryByRole('heading', { name: '先看整体流程' })).not.toBeInTheDocument();
+    const source = screen.getByRole<HTMLTextAreaElement>('textbox', { name: '源码内容' });
+    expect(source.value).toContain('## 先看整体流程');
+    expect(screen.getByText('第 1 行')).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: '渲染预览' }));
     expect(await screen.findByRole('heading', { name: '先看整体流程' })).toBeVisible();
+
+    fireEvent.click(screen.getByRole('button', { name: '源码' }));
+    rerender(<FileExplorer rootPath="/project" readOnly openFileRequest={{ path, key: 2, position: { line: 3 } }} />);
+    expect(await screen.findByRole('heading', { name: '先看整体流程' })).toBeVisible();
+    expect(api.files.read).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: '源码' }));
+    expect(screen.getByText('第 3 行')).toBeVisible();
+  });
+
+  it('scrolls to the rendered table row for its original line after frontmatter', async () => {
+    const path = '/project/README.md';
+    const lines = [
+      '---', 'title: 配置说明', '---', '', '# 部署参数', '',
+      '| 入口 | 说明 |', '| --- | --- |', '| 正常入口 | 第一项 |', '| 目标入口 | 第二项 |',
+    ];
+    vi.mocked(api.files.read).mockResolvedValueOnce({
+      path, extension: 'md', size: 100, previewType: 'text', content: lines.join('\n'),
+    });
+    render(<FileExplorer rootPath="/project" readOnly openFileRequest={{ path, key: 1, position: { line: 10 } }} />);
+    const target = await screen.findByRole('row', { name: '目标入口 第二项' });
+    expect(target).toHaveClass('document-line-target');
+    expect(screen.getByRole('row', { name: '正常入口 第一项' })).not.toHaveClass('document-line-target');
+    expect(vi.mocked(Element.prototype.scrollIntoView).mock.contexts).toContain(target);
+    expect(screen.getByText('第 10 行')).toBeVisible();
+  });
+
+  it('defaults to source when only a line range of a Markdown file can be loaded', async () => {
+    const path = '/project/README.md';
+    vi.mocked(api.files.read).mockResolvedValueOnce({
+      path, extension: 'md', size: 6 * 1024 * 1024, previewType: 'text',
+      content: 'partial text\n## 大文档的目标段落',
+      lineWindow: { firstLine: 105, lastLine: 106, targetLine: 106 },
+    });
+    render(<FileExplorer rootPath="/project" readOnly openFileRequest={{ path, key: 1, position: { line: 106 } }} />);
+    expect(await screen.findByRole('textbox', { name: '源码内容' })).toHaveValue('partial text\n## 大文档的目标段落');
+    expect(screen.getByText('第 106 行')).toBeVisible();
+    expect(screen.getByText('预览 105–106 行')).toBeVisible();
   });
 
 });

@@ -207,6 +207,13 @@ select:hover {
 .markdown-preview h4 { font-size: 1em; font-weight: 600; margin: 1em 0 0.5em; }
 .markdown-preview p { margin: 0.75em 0; }
 .explorer-markdown { width: 100%; max-width: none; overflow-wrap: anywhere; }
+.document-line-target {
+  outline: 2px solid var(--warning);
+  outline-offset: 1px;
+}
+.document-line-target, tr.document-line-target > :is(th, td) {
+  background-color: color-mix(in srgb, var(--warning) 18%, var(--bg-primary));
+}
 .explorer-markdown pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .markdown-preview a { color: var(--accent); text-decoration: underline; }
 .markdown-preview ul, .markdown-preview ol { padding-left: 2em; margin: 0.5em 0; }

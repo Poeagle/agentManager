@@ -1,12 +1,42 @@
 import {isWithinExplorerRoot,normalizeExplorerPath} from './explorer-path';
 import type {api} from './api';
+import { defaultTreeAdapter as tree, parse, serialize, type DefaultTreeAdapterTypes } from 'parse5';
+import { findRenderedSourceLine, type RenderedSourceRange } from './document-line';
+
+type HtmlNode = DefaultTreeAdapterTypes.Element;
+const lineMarker = 'data-octoally-line-target';
+const nonRenderedTags = new Set(['base', 'embed', 'iframe', 'link', 'meta', 'noscript', 'object', 'script', 'style', 'template', 'title']);
+
+function* htmlSourceRanges(root: HtmlNode): Generator<RenderedSourceRange<HtmlNode>> {
+  const pending = [...root.childNodes].reverse();
+  while (pending.length) {
+    const node = pending.pop()!;
+    if (!tree.isElementNode(node)) continue;
+    node.attrs = node.attrs.filter(attr => attr.name !== lineMarker);
+    if (nonRenderedTags.has(node.tagName) || node.attrs.some(attr => attr.name === 'hidden')) continue;
+    const location = node.sourceCodeLocation;
+    if (location?.startTag) yield { node, firstLine: location.startLine, lastLine: location.endLine };
+    if (node.tagName === 'svg') continue;
+    for (let index = node.childNodes.length - 1; index >= 0; index--) pending.push(node.childNodes[index]);
+  }
+}
+
+function markHtmlSourceLine(content: string, line: number) {
+  const parsed = parse(content, { sourceCodeLocationInfo: true, scriptingEnabled: false });
+  const html = parsed.childNodes.find((node): node is HtmlNode => tree.isElementNode(node) && node.tagName === 'html');
+  const body = html?.childNodes.find((node): node is HtmlNode => tree.isElementNode(node) && node.tagName === 'body');
+  const target = body && findRenderedSourceLine(htmlSourceRanges(body), line);
+  if (!target) return content;
+  target.attrs.push({ name: lineMarker, value: '' });
+  return serialize(parsed);
+}
 const fontTypes=new Set(['woff','woff2','ttf','otf']);
 const textTypes=new Set(['css','js','mjs','json','html','htm','xhtml']);
 const imageTypes=new Set(['png','jpg','jpeg','gif','svg','webp','bmp','ico','avif']);
 export const isolatedPreviewRestrictions="frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; worker-src 'none'";
 /** Bundle only referenced project assets into opaque Blob URLs. No project web
  * server is started and the iframe receives no platform credentials. */
-export async function buildHtmlPreview(content:string,path:string,root:string,files:typeof api.files,signal:AbortSignal){
+export async function buildHtmlPreview(content:string,path:string,root:string,files:typeof api.files,signal:AbortSignal,targetLine?:number){
  const urls:string[]=[],warnings=new Set<string>(),cache=new Map<string,Promise<string>>();let bytes=content.length,count=0;
  const resolve=(source:string,base:string)=>{
   if(!source||source.startsWith('#')||/^(?:data:|blob:)/i.test(source))return null;
@@ -47,7 +77,7 @@ export async function buildHtmlPreview(content:string,path:string,root:string,fi
   })();cache.set(target,promise);return promise;
  };
  try{
-  const doc=new DOMParser().parseFromString(content,'text/html');
+  const doc=new DOMParser().parseFromString(targetLine ? markHtmlSourceLine(content,targetLine) : content,'text/html');
   if(doc.querySelector('iframe,object,embed'))warnings.add('嵌入页面');
   doc.querySelectorAll('base,meta[http-equiv],iframe,object,embed').forEach(node=>node.remove());
   for(const node of doc.querySelectorAll<HTMLImageElement|HTMLScriptElement|HTMLLinkElement|HTMLSourceElement>('img[src],script[src],link[href],source[src]')){
@@ -62,6 +92,14 @@ export async function buildHtmlPreview(content:string,path:string,root:string,fi
   const csp=doc.createElement('meta');csp.httpEquiv='Content-Security-Policy';csp.content=`default-src 'none'; script-src 'unsafe-inline' blob: data:; style-src 'unsafe-inline' blob: data:; img-src blob: data:; font-src blob: data:; media-src blob: data:; connect-src blob: data:; ${isolatedPreviewRestrictions}`;doc.head.prepend(csp);
   if(!doc.querySelector('meta[name=viewport]')){const viewport=doc.createElement('meta');viewport.name='viewport';viewport.content='width=device-width, initial-scale=1';doc.head.append(viewport);}
   const navigation=doc.createElement('script');navigation.textContent=`window.addEventListener('error',function(e){parent.postMessage({type:'octoally-preview-error',message:e.message||'页面脚本出错'},'*');});window.addEventListener('unhandledrejection',function(e){parent.postMessage({type:'octoally-preview-error',message:String(e.reason&&e.reason.message||e.reason||'资源加载失败')},'*');});document.addEventListener('click',function(e){var a=e.target.closest&&e.target.closest('a');if(!a)return;var href=a.getAttribute('href')||'';if(href.charAt(0)==='#')return;e.preventDefault();parent.postMessage({type:'octoally-preview-link',href:href},'*');},true);`;doc.head.insertBefore(navigation,csp.nextSibling);
+  if(targetLine && doc.body.querySelector('['+lineMarker+']')){
+   const style=doc.createElement('style');
+   style.textContent='['+lineMarker+']{outline:3px solid #b45309!important;outline-offset:2px!important}['+lineMarker+'],tr['+lineMarker+']>:is(th,td){background-color:#facc1540!important}';
+   doc.head.append(style);
+   const reveal=doc.createElement('script');
+   reveal.textContent='window.addEventListener("load",()=>requestAnimationFrame(()=>document.body.querySelector("['+lineMarker+']")?.scrollIntoView({block:"center"})),{once:true});';
+   doc.head.append(reveal);
+  }
   return {html:'<!doctype html>'+doc.documentElement.outerHTML,warnings:[...warnings],dispose:()=>urls.forEach(url=>URL.revokeObjectURL(url))};
  }catch(error){urls.forEach(url=>URL.revokeObjectURL(url));throw error;}
 }
