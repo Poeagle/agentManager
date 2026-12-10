@@ -54,7 +54,7 @@ export function receiveMessage(input: {
 }) {
   assertLiveUser(input.userId);
   const result = getDb().transaction(() => {
-    const conversation = findOrCreateConversation(input, input.content.slice(0, 60));
+    const conversation = findOrCreateConversation(input, input.channelId ? '' : input.content.slice(0, 60));
     const id = nanoid(16);
     const replyContext = JSON.stringify(input.replyContext || {});
     const inserted = getDb().prepare(`INSERT OR IGNORE INTO platform_ai_messages

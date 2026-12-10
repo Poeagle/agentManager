@@ -8,7 +8,6 @@ import { linkConversationInputs } from '../services/conversation-input-links.js'
 import { conversationQuestionReply } from '../services/conversation-question-reply.js';
 import { readConversation } from '../services/conversation-reader.js';
 import { checkSendGuardSubmission } from '../services/conversation-send-guard.js';
-import { rememberFirstSessionTask } from '../services/conversation-session-task.js';
 import { sessionPresenter } from '../services/session-labels.js';
 import { nativeConversationId } from '../services/session-identity.js';
 import { beginSessionAction } from '../services/session-statistics.js';
@@ -189,7 +188,6 @@ export const tabShareRoutes: FastifyPluginAsync = async app => {
           return reply.code(409).send({ error: 'Agent 暂时无法接收提问，请稍后重试', submission: 'rejected' });
         }
         record(accepted === 'queued' ? 'requested' : 'accepted');
-        rememberFirstSessionTask(session.id, input);
         return reply.code(202).send({ status: accepted === 'queued' ? 'queued' : 'submitted' });
       });
     } finally {

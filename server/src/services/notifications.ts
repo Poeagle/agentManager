@@ -16,7 +16,7 @@ export interface Notification {
   message_id:string|null;turn_id:string|null;kind:NotificationKind;state:NotificationState;
   title:string;body:string;read_at:string|null;dismissed_at:string|null;created_at:string;updated_at:string;
 }
-export type NotificationSession=AgentSession&{id:string;project_id:string|null;created_by_user_id:string|null;parent_session_id?:string|null;mode:string;status:string};
+export type NotificationSession=AgentSession&{id:string;project_id:string|null;created_by_user_id:string|null;parent_session_id?:string|null;mode:string;status:string;task?:string|null};
 export type NotificationInput=Pick<Notification,'source_id'|'kind'|'state'|'title'|'body'>&Partial<Pick<Notification,'message_id'|'turn_id'>>;
 
 

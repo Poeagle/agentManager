@@ -27,6 +27,8 @@ python3 scripts/platform_api.py list-tabs --project-name dolphindb_manager --inc
 
 统计当前执行中的 agent 用 `state=running`。空闲 agent 仍可能有待完成的项目事项，需根据任务记录核对。
 
+没有名称的项目会话完成首轮问答后，平台可能用已配置的模型生成简短名称。重新查询可读取最新的 `name`，已有名称和手动保存的名称优先。继续通过 `tab_id` 关联同一个 agent。
+
 按名称和当前任务确认目标。名称重复时，结合 Agent 类型、状态和用户指定的角色确认，仍有歧义时向用户说明可选项。提交消息前使用条目里的 `tab_id`。
 
 ## 派工前核查

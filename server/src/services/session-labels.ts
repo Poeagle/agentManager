@@ -1,6 +1,6 @@
 import {nativeSessionTitle} from './native-session-titles.js';
 import { getDb } from '../db/index.js';
-import { LEGACY_FRESH_SESSION_TASK } from './conversation-session-task.js';
+import { LEGACY_FRESH_SESSION_TASK } from './session-tabs.js';
 
 interface LabelledSession {
   id: string; project_id?: string | null; created_by_user_id?: string | null;

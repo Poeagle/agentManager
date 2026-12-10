@@ -6,6 +6,7 @@ import type {AgentMessage,AgentRuntime} from './agents/types.js';
 import type {AgentStreamFrame} from './agents/events.js';
 import type {ConversationRetry} from './conversation-retry.js';
 import {observeConversationFile} from './conversation-file-stream.js';
+import {nameCompletedConversation} from './conversation-title.js';
 import {activityResultPreview} from './conversation-activity.js';
 import {hasScheduledConversationInput,isConversationInput,linkConversationInputs,precedingScheduledInput} from './conversation-input-links.js';
 import {nativeConversationId} from './session-identity.js';
@@ -18,7 +19,7 @@ import {
 
 const ACTIVE=new Set(['pending','launching','running','detached','released']);
 const MAX_WATCHES=512;
-type Watch={native:string;stop:()=>void;questions:Set<string>;interactions:Set<string>;seen:Set<string>;checkingOutcomes:Set<string>;running:boolean;completed:boolean;outcomes:Map<string,AgentMessage>;turnInputs:Map<string,boolean>;archiveSignals:Set<string>;archivePending:Set<string>;archiving?:Promise<void>;endTimer?:ReturnType<typeof setTimeout>};
+type Watch={native:string;stop:()=>void;questions:Set<string>;interactions:Set<string>;seen:Set<string>;checkingOutcomes:Set<string>;running:boolean;completed:boolean;outcomes:Map<string,AgentMessage>;titleInputs:Map<string,AgentMessage>;turnInputs:Map<string,boolean>;archiveSignals:Set<string>;archivePending:Set<string>;archiving?:Promise<void>;endTimer?:ReturnType<typeof setTimeout>};
 
 /** Shared stream leases observe native events regardless of the selected tab. */
 export class NotificationObserver {
@@ -31,6 +32,8 @@ export class NotificationObserver {
   private pending=new Set<string>();
   private relays=new Set<Promise<void>>();
   private archives=new Set<Promise<void>>();
+  private titleJobs=new Map<string,Promise<void>>();
+  private titleAbort=new AbortController();
   private timer:ReturnType<typeof setTimeout>|undefined;
   constructor(private onError:(error:unknown)=>void, private relayChild:(session:NotificationSession,notice:NotificationInput)=>Promise<void>) {
     const row=getDb().prepare("SELECT value FROM settings WHERE key='notification-center-since'").get() as {value:string}|undefined;
@@ -93,7 +96,7 @@ export class NotificationObserver {
     // A changed native identity makes old pending actions historical.
     const changed=getDb().prepare("UPDATE notifications SET state='resolved',updated_at=? WHERE session_id=? AND native_id!=? AND state!='info' AND state!='resolved'").run(new Date().toISOString(),id,native);
     if(changed.changes)notificationChanged(session.created_by_user_id);
-    const entry:Watch={native,stop:()=>{},questions:new Set(),interactions:new Set(),seen:new Set(),checkingOutcomes:new Set(),running:false,completed:false,outcomes:new Map(),turnInputs:new Map(),archiveSignals:new Set(),archivePending:new Set()};
+    const entry:Watch={native,stop:()=>{},questions:new Set(),interactions:new Set(),seen:new Set(),checkingOutcomes:new Set(),running:false,completed:false,outcomes:new Map(),titleInputs:new Map(),turnInputs:new Map(),archiveSignals:new Set(),archivePending:new Set()};
     this.watches.set(id,entry);
     const context=sessionAgentContext(session),stops:Array<()=>void>=[];
     try {
@@ -171,6 +174,10 @@ export class NotificationObserver {
     for(const message of messages){
       if(isConversationInput(message)){
         scheduled=message.input_source?.kind==='scheduled';
+        if (message.turn_id && message.text.length <= 8192) {
+          entry.titleInputs.set(message.turn_id,message);
+          while (entry.titleInputs.size > 2) entry.titleInputs.delete(entry.titleInputs.keys().next().value!);
+        }
         // A live echo with no submission identity can precede the durable
         // input link. Wait for that link before treating it as manual input.
         if(message.turn_id&&(durable||message.client_id||scheduled))entry.turnInputs.set(message.turn_id,scheduled);
@@ -277,10 +284,19 @@ export class NotificationObserver {
       return;
     }
     entry.seen.add(`outcome:${message.id}`);
+    if(!scheduled)this.nameConversation(session,message,entry);
     if(!scheduled)putNotification(session,{kind:'result',source_id:message.id,message_id:message.id,turn_id:message.turn_id,state:'info',title:'本轮运行完成',body:message.text});
     else updateNotificationState(session,'result',message.id,'resolved');
     const updated=getDb().prepare("UPDATE notifications SET state='resolved',updated_at=? WHERE session_id=? AND native_id=? AND kind='error' AND state IN ('recovering','submitted')").run(new Date().toISOString(),session.id,entry.native);
     if(updated.changes&&session.created_by_user_id)notificationChanged(session.created_by_user_id);
+  }
+  private nameConversation(session:NotificationSession,answer:AgentMessage,entry:Watch) {
+    if (this.titleJobs.has(session.id) || this.titleJobs.size >= 8) return;
+    const input = answer.turn_id ? entry.titleInputs.get(answer.turn_id) : undefined;
+    const job = nameCompletedConversation(session,entry.native,answer,input,this.titleAbort.signal)
+      .catch(() => {/* Naming is optional and must not affect the finished turn. */})
+      .finally(() => this.titleJobs.delete(session.id));
+    this.titleJobs.set(session.id,job);
   }
   private runtime(session:NotificationSession,raw:AgentRuntime,entry:Watch) {
     if(raw.session_id!==entry.native)return;
@@ -328,7 +344,8 @@ export class NotificationObserver {
   async stop() {
     this.stopped=true;this.unsubscribe();clearTimeout(this.timer);this.pending.clear();
     for(const watch of this.watches.values())watch.stop();this.watches.clear();
-    await Promise.all([...this.relays,...this.archives]);
+    this.titleAbort.abort();
+    await Promise.all([...this.relays,...this.archives,...this.titleJobs.values()]);
   }
   limited(userId:string) {
     if(this.watches.size<MAX_WATCHES)return 0;

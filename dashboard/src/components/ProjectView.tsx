@@ -537,19 +537,20 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
   // Track sessions the user explicitly closed so the sync effect doesn't re-add them
   const closedSessionIds = useRef(new Set<string>(initialized?.hiddenSessionIds ?? []));
 
-  // Keep an affected user's already-open page in sync when an administrator
-  // renames or removes one of their session tabs from the monitor page.
+  // Apply names and removals sent by the server to the affected workspace.
   useEffect(() => {
-    const handleAdminTabState = (event: Event) => {
+    const handleServerTabState = (event: Event) => {
       const detail = (event as CustomEvent<{
         targetUserId?: string;
         projectId?: string;
         sessionId?: string;
         action?: 'rename' | 'delete';
         name?: string;
+        automatic?: boolean;
       }>).detail;
       if (detail?.targetUserId !== currentUserId || detail.projectId !== projectId || !detail.sessionId) return;
       if (detail.action === 'rename' && detail.name) {
+        if (detail.automatic && terminalLabelsRef.current[detail.sessionId]) return;
         terminalLabelsRef.current[detail.sessionId] = detail.name;
         setTerminalInstances((prev) => prev.map((tab) => (
           tab.id === detail.sessionId ? { ...tab, customLabel: detail.name } : tab
@@ -565,8 +566,8 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
         setActiveTerminalId((activeId) => activeId === detail.sessionId ? null : activeId);
       }
     };
-    window.addEventListener('agentmanager:user-tab-state', handleAdminTabState);
-    return () => window.removeEventListener('agentmanager:user-tab-state', handleAdminTabState);
+    window.addEventListener('agentmanager:user-tab-state', handleServerTabState);
+    return () => window.removeEventListener('agentmanager:user-tab-state', handleServerTabState);
   }, [activeTerminalId, currentUserId, projectId]);
   // Counter to force re-render when closedSessionIds changes (refs don't trigger re-renders)
   const [closedIdsVersion, setClosedIdsVersion] = useState(0);

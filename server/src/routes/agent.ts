@@ -46,7 +46,6 @@ import {ConversationRetryManager,RetrySuperseded} from '../services/conversation
 import type {AccountHandoffReason} from '../shared/quota-handoff-progress.js';
 import {canTryAnotherHandoffAccount,matchesQuotaHandoff,quotaHandoffEvent,quotaHandoffFailureMessage,readQuotaHandoffProgress,resumeQuotaFailedTurn,switchExhaustedConversation} from '../services/conversation-quota-handoff.js';
 import {ConversationProjection} from '../services/conversation-projection.js';
-import {rememberFirstSessionTask} from '../services/conversation-session-task.js';
 
 import {notificationInputBoundary,settleNotificationsForInput} from '../services/notifications.js';
 import {beginSessionAction, readSessionMetadataDetails, readSessionUsageIntervals, readTabUsageIntervals, readTabUsageReport, updateSessionFacts, type TabUsagePageQuery} from '../services/session-statistics.js';
@@ -1562,8 +1561,6 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
         }
         if(native){
           if(switchedAccount)switchedNativeId=nativeConversationId(session);
-          const taskInput = handoff ? input.slice(input.indexOf('\n') + 1) : conversationQuestionReply(input)?.text ?? input;
-          rememberFirstSessionTask(id,taskInput);
           return native==='queued'?'queued':'submitted';
         }
         if(switchedAccount||sessionAgentHost(session)==='managed')

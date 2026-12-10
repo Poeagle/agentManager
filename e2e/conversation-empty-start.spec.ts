@@ -12,6 +12,13 @@ test('new empty Codex session survives its creation connection, reload and first
  const native='019ff001-5151-7515-8515-515151515151',log=join(logs,`rollout-${native}.jsonl`);
  const row=(type:string,payload:unknown)=>JSON.stringify({timestamp:new Date().toISOString(),type,payload})+'\n';
  const fake=join(path,'fake-codex.mjs');writeFileSync(fake,"process.stdout.write('Ready\\n');setInterval(()=>{},1000);");
+ const titleRequests:{messages:Array<{role:string;content:string}>}[]=[];
+ const model=createServer(async(req,res)=>{
+  const chunks:Buffer[]=[];for await(const chunk of req)chunks.push(Buffer.from(chunk));
+  titleRequests.push(JSON.parse(Buffer.concat(chunks).toString()));
+  res.writeHead(200,{'Content-Type':'application/json'});
+  res.end(JSON.stringify({choices:[{message:{content:'手动输入验证'}}]}));
+ });
  const server=createServer(),wss=new WebSocketServer({server});let persisted=false,sessionId:string|undefined;const inputs:any[]=[],starts:any[]=[],injected:string[]=[];
  const emit=(method:string,params:unknown)=>{for(const client of wss.clients)if(client.readyState===1)client.send(JSON.stringify({method,params}));};
  wss.on('connection',(socket:any)=>socket.on('message',(bytes:any)=>{
@@ -34,8 +41,11 @@ test('new empty Codex session survives its creation connection, reload and first
   socket.send(JSON.stringify({id:f.id,result}));
  }));
  await new Promise<void>(resolve=>server.listen(join(root,'codex.sock'),resolve));
+ await new Promise<void>(resolve=>model.listen(0,'127.0.0.1',resolve));
  try{
   const auth=await(await page.request.get('/api/auth/status')).json();expect((await page.request.post(auth.needsSetup?'/api/auth/setup':'/api/auth/login',{data:{username:'e2e-admin',password:'test-password'}})).ok()).toBe(true);
+  const modelPort=(model.address() as {port:number}).port;
+  expect((await page.request.put('/api/platform-ai/config',{data:{enabled:true,endpoint:`http://127.0.0.1:${modelPort}/v1`,api_key:'fixture',model:'title-test'}})).ok()).toBe(true);
   const created=await page.request.post('/api/projects',{data:{name:'空白会话回归',path}});expect(created.ok()).toBe(true);
   const {project}=await created.json();
   await page.request.put('/api/settings',{data:{settings:{session_codex_command:`node '${fake}'`,statusline_prompted:'true'}}});
@@ -61,11 +71,17 @@ test('new empty Codex session survives its creation connection, reload and first
   await check();await page.reload();await expect(chat.getByText('Event stream connected',{exact:true})).toBeVisible();await check();expect(inputs).toEqual([]);
   await chat.getByRole('textbox',{name:'发送给当前 Agent 的消息'}).fill('这是首次手动输入');await chat.getByRole('button',{name:'发送消息',exact:true}).click();
   await expect.poll(()=>inputs.length).toBe(1);expect(inputs[0].input[0].text).toBe('这是首次手动输入');await expect(chat.getByText('收到手动消息',{exact:true})).toBeVisible();
+  await expect(page.getByRole('button',{name:'手动输入验证',exact:true})).toBeVisible();
+  expect(titleRequests).toHaveLength(1);
+  expect(JSON.parse(titleRequests[0].messages[1].content)).toEqual({question:'这是首次手动输入',answer:'收到手动消息'});
   await page.reload();await expect(chat.getByText('收到手动消息',{exact:true})).toHaveCount(1);expect(inputs).toHaveLength(1);
+  await expect(page.getByRole('button',{name:'手动输入验证',exact:true})).toBeVisible();
   expect(startup()).toHaveLength(1);
  }finally{
   if(sessionId)await page.request.delete(`/api/sessions/${sessionId}`,{timeout:3000}).catch(()=>{});
   await page.request.put('/api/settings',{data:{settings:{session_codex_command:'codex'}},timeout:3000}).catch(()=>{});
+  await page.request.put('/api/platform-ai/config',{data:{enabled:false,clear_api_key:true,endpoint:'',model:''},timeout:3000}).catch(()=>{});
+  model.closeAllConnections();await new Promise<void>(resolve=>model.close(()=>resolve()));
   for(const client of wss.clients)client.terminate();await new Promise<void>(resolve=>wss.close(()=>resolve()));await new Promise<void>(resolve=>server.close(()=>resolve()));
  }
 });

@@ -1,16 +1,29 @@
 import {getDb} from '../db/index.js';
 import {broadcastEphemeral} from './event-store.js';
+
+export const LEGACY_FRESH_SESSION_TASK = '新会话';
 export interface SavedSessionTab {sessionId:string;userId:string;projectId:string;name:string}
 
-export function savedSessionTabName(sessionId: string, userId: string, projectId: string): string | undefined {
+function savedSessionTabLabels(sessionId:string,userId:string,projectId:string) {
  const row = getDb().prepare('SELECT value FROM user_ui_state WHERE user_id=? AND key=?')
   .get(userId, `project:${projectId}`) as {value:string}|undefined;
  try {
   const state = JSON.parse(row?.value || '{}');
   const tab = Array.isArray(state?.terminalInstances) ? state.terminalInstances.find((entry: {id?:string}) => entry?.id === sessionId) : undefined;
-  const name = tab?.customLabel || state?.terminalLabels?.[sessionId] || tab?.label;
-  return typeof name === 'string' ? name : undefined;
- } catch { return undefined; }
+  return {custom:tab?.customLabel || state?.terminalLabels?.[sessionId], automatic:tab?.label};
+ } catch { return {}; }
+}
+
+export function hasNamedSessionTab(sessionId:string,userId:string,projectId:string):boolean {
+ const {custom,automatic} = savedSessionTabLabels(sessionId,userId,projectId);
+ return typeof custom === 'string' && !!custom.trim() ||
+   typeof automatic === 'string' && !!automatic.trim() && !/^(?:(?:Session|Terminal) \d+|新会话|工作会话)$/i.test(automatic.trim());
+}
+
+export function savedSessionTabName(sessionId: string, userId: string, projectId: string): string | undefined {
+ const {custom,automatic} = savedSessionTabLabels(sessionId,userId,projectId);
+ const name = custom || automatic;
+ return typeof name === 'string' ? name : undefined;
 }
 export function savedSessionTabs():SavedSessionTab[] {
  const rows=getDb().prepare("SELECT user_id,key,value FROM user_ui_state WHERE key LIKE 'project:%'").all() as Array<{user_id:string;key:string;value:string}>;
@@ -68,7 +81,7 @@ export function removeSessionTabs(sessionId:string,scope?:{userId:string;project
 }
 
 /** Store platform-created names using the same state that presents browser tabs. */
-export function rememberNewTabName(sessionId: string, userId: string, projectId: string, name: string) {
+export function rememberNewTabName(sessionId: string, userId: string, projectId: string, name: string, automatic = false) {
  const db = getDb(), key = `project:${projectId}`;
  const row = db.prepare('SELECT value FROM user_ui_state WHERE user_id=? AND key=?').get(userId, key) as {value:string}|undefined;
  let state: Record<string, unknown> = {};
@@ -76,5 +89,5 @@ export function rememberNewTabName(sessionId: string, userId: string, projectId:
  state.terminalLabels = {...(state.terminalLabels as Record<string,string> | undefined), [sessionId]: name};
  db.prepare("INSERT INTO user_ui_state(user_id,key,value,updated_at) VALUES(?,?,?,datetime('now')) ON CONFLICT(user_id,key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at")
   .run(userId,key,JSON.stringify(state));
- broadcastEphemeral({session_id:sessionId,project_id:projectId,type:'user.tab_state',data:{targetUserId:userId,projectId,sessionId,action:'rename',name}});
+ broadcastEphemeral({session_id:sessionId,project_id:projectId,type:'user.tab_state',data:{targetUserId:userId,projectId,sessionId,action:'rename',name,...(automatic ? {automatic:true} : {})}});
 }
