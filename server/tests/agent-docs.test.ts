@@ -202,6 +202,8 @@ it('records, retries and revises a flat Markdown file, then supports an explicit
     const call = (action: string, args: object) => client.callTool({ name: 'feedback', arguments: { action, ...args } });
     const feedbackTool = (await client.listTools()).tools.find(tool => tool.name === 'feedback');
     expect(feedbackTool?.inputSchema.properties?.limit).toMatchObject({ description: expect.stringContaining('1–20') });
+    expect(feedbackTool?.description).toContain('workflow');
+    expect(feedbackTool?.description).toContain('Project bugs belong with the project agent');
     expect(await call('list', { limit: 21 })).toMatchObject({
       isError: true, structuredContent: { status_code: 400, fields: ['limit'] },
     });
@@ -227,9 +229,17 @@ it('records, retries and revises a flat Markdown file, then supports an explicit
     expect(await readdir(folder)).toEqual([record.filename]);
 
     // Previously recorded content does not appear in launch context or the published knowledge search.
-    const context = await sessionPlatformTools(manager.getSession('dev-two')!);
-    expect(context.platformSkillInstructions).toContain('feedback.record');
-    expect(context.platformSkillInstructions).not.toContain(feedbackEntry.observed);
+    for (const [agentId, instructions] of [
+      ['dev-one', 'platformToolInstructions'],
+      ['dev-two', 'platformSkillInstructions'],
+    ] as const) {
+      const context = await sessionPlatformTools(manager.getSession(agentId)!);
+      expect(context[instructions]).toContain('feedback.record');
+      expect(context[instructions]).toContain('是否按约定一次完成');
+      expect(context[instructions]).toContain('CI/CD');
+      expect(context[instructions]).toContain('具体产品缺陷由项目 agent 处理');
+      expect(context[instructions]).not.toContain(feedbackEntry.observed);
+    }
     expect((await app.inject({ url: base + '/knowledge', headers: header('dev-two') })).json().items).toEqual([]);
 
     const second = await call('record', { ...input, request_id: 'independent-issue' });
@@ -277,6 +287,10 @@ it('records, retries and revises a flat Markdown file, then supports an explicit
       .toEqual({ deleted: true, record_id: secondRecord.id });
     expect(await readdir(folder)).toEqual([record.filename]);
 
+    const recordCatalog = await app.inject({ url: base + '/apis', headers: header('dev-two'), query: { q: '反馈交付卡点' } });
+    expect(recordCatalog.json().endpoints).toEqual(expect.arrayContaining([expect.objectContaining({
+      endpoint_id: 'POST ' + base + '/feedback',
+    })]));
     const catalog = await app.inject({ url: base + '/apis', headers: header('dev-two'), query: { q: '整理失败经验' } });
     expect(catalog.json().endpoints).toEqual(expect.arrayContaining([expect.objectContaining({ endpoint_id: 'GET ' + base + '/feedback' })]));
     const deleteCatalog = await app.inject({ url: base + '/apis', headers: header('dev-two'), query: { q: '删除失败记录' } });
@@ -286,6 +300,8 @@ it('records, retries and revises a flat Markdown file, then supports an explicit
     const playbook = await client.callTool({ name: 'skill', arguments: { action: 'read', source: 'builtin', skill_id: 'agent-docs',
       file: 'references/agent-feedback.md' } });
     expect(playbook.structuredContent).toMatchObject({ content: expect.stringContaining('用户触发整理') });
+    expect(playbook.structuredContent?.content).toContain('用约定的验收条件判断是否一次完成');
+    expect(playbook.structuredContent?.content).toContain('常规项目缺陷由项目 agent 处理');
     expect(playbook.structuredContent?.content).toContain('{"action":"read","record_id":"RECORD_ID","scope":"mine"}');
     expect(playbook.structuredContent?.content).toContain('{"action":"delete","record_id":"RECORD_ID","base_revision":"REVISION"}');
   } finally { vi.useRealTimers(); await clients.close(); }

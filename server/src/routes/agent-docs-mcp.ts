@@ -180,10 +180,10 @@ const history = z.strictObject({
 });
 
 const feedback = z.strictObject({
-  action: actionSchema('feedback', 'Record proactively. For a review explicitly requested by the user, list and read your own records with scope=mine. On explicit request to remove an owned record, delete accepts only record_id and base_revision.'),
+  action: actionSchema('feedback', 'Record observed gaps in standard workflows, project guidance or delivery gates. For a review explicitly requested by the user, list and read your own records with scope=mine. On explicit request to remove an owned record, delete accepts only record_id and base_revision.'),
   request_id: feedbackWriteFields.request_id.optional(),
   base_revision: feedbackWriteFields.base_revision,
-  entry: feedbackWriteFields.entry.optional().describe('Required for record. Describe an observed issue and evidence.'),
+  entry: feedbackWriteFields.entry.optional().describe('Required for record. Describe whether the task met acceptance on the first pass, the process gap and its evidence, and how to verify the proposed improvement.'),
   record_id: feedbackId.optional().describe('Required for read and delete. Use the ID returned by list.'),
   ...feedbackFilters,
   limit: feedbackFilters.limit.describe('List only. Records per page, 1–20. Defaults to 12. Pass next_before for the next page.'),
@@ -479,7 +479,7 @@ function agentCapabilityRegistry(call: TabApi) {
     annotations: { openWorldHint: false },
   }, input => skillAction(call, input));
   register('feedback', {
-    description: 'Record an observed failure, repeated blocker or verified workaround. Use list and read only when the user explicitly requests a review. Delete an owned record only when the user explicitly requests deletion. Records keep their original user, project and agent attribution.',
+    description: 'Record evidence of a workflow or operating-standard gap, such as avoidable rework, missing project input, misleading prompts or unreliable CI/CD gates. Project bugs belong with the project agent. Cite them only as evidence of a process gap. Use list and read only when the user explicitly requests a review. Delete an owned record only when the user explicitly requests deletion. Records keep their original user, project and agent attribution.',
     inputSchema: feedback,
     annotations: { openWorldHint: false },
   }, input => {

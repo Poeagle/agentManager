@@ -57,7 +57,7 @@ def parse_args():
     memory.add_argument("--limit", type=int, choices=range(1, 21))
     memory.add_argument("--message")
     memory.add_argument("--offset", type=int)
-    commands.add_parser("record-feedback", help="Save an observed issue from JSON stdin")
+    commands.add_parser("record-feedback", help="Record evidence of a workflow or project-standard gap from JSON stdin")
     feedback = commands.add_parser("list-feedback", help="List failures for a review explicitly requested by the user")
     feedback.add_argument("--scope", choices=["mine", "platform"])
     for name in ("project-id", "user-id", "tab-id", "from", "to"):

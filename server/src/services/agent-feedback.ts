@@ -5,7 +5,9 @@ import { config } from '../config.js';
 import { getDb } from '../db/index.js';
 
 export const AGENT_FEEDBACK_PROMPT = [
-  '遇到可复现的指引偏差、两种合理尝试仍遇到同一阻塞，或验证了绕法时，即使任务最终成功也用 feedback.record 记录。同一任务的同一问题留一份，补证据更新原记录。',
+  'feedback.record 用于改进工作机制、规范和标准流程。交付或确认受阻时，检查是否按约定一次完成。发生返工、额外补充或验收中断时，说明卡点、证据、可确认的原因、还缺的信息，以及应改的环节和验证方法。',
+  '主动报告有证据的规则缺口和执行偏差，包括项目规范、CI/CD、任务输入和提示词。具备改进线索时，即使后来交付成功也记录。具体产品缺陷由项目 agent 处理，只有能证明机制或流程问题时才作为反馈证据。',
+  '同一任务的同一机制问题留一份，补证据更新原记录。',
   '字段、示例和例外见 agent-docs 的 references/agent-feedback.md。仅在用户明确要求整理时使用 feedback.list 和 feedback.read。',
 ].join('\n');
 

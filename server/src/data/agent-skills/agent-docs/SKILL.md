@@ -22,7 +22,7 @@ description: Use AgentManager tools for agents, Codex accounts, collaboration, h
 | 查询 Codex 消费 Credits 余额 | 管理员在接口目录查「Codex 消费 Credits 余额」，通过 `platform_api.call` 读取该账号的 `usageCredits`。[账号额度与余额](references/access.md#codex-消费-credits-余额) |
 | 使用 Codex 重置卡 | 管理员在网页账号详情的「重置卡」确认「重置额度」，平台随即重新探测该账号。[重置与回执](references/access.md#codex-重置额度) |
 | 停止或关闭子 agent | `agents.stop` 使用已确认的原生轮次。`agents.close` 使用已验收的结果 ID。[停止与关闭](references/tabs.md) |
-| 主动记录失败经验 | `feedback.record` 写入已观察的问题、关键尝试和验证结果。按原 `request_id` 和 `revision` 更新同一条。[记录标准](references/agent-feedback.md#主动记录) |
+| 主动记录失败经验 | `feedback.record` 写入交付卡点及项目规范、CI/CD、任务输入或提示词的可验证改进。按原 `request_id` 和 `revision` 更新同一条。[记录标准](references/agent-feedback.md#主动记录) |
 | 按用户要求整理失败经验 | `feedback.list` 按项目、用户、agent 或日期筛选，再用 `feedback.read` 核对证据。整理本人记录时两步均传 `scope: "mine"`。[整理步骤](references/agent-feedback.md#用户触发整理) |
 | 按用户要求删除指定失败记录 | 先用 `feedback.read` 以 `scope: "mine"` 核对本人记录。仅在用户明确要求删除后调用 `feedback.delete`，该动作只传 `record_id` 和当前 `base_revision`。[删除步骤](references/agent-feedback.md#用户触发删除) |
 | 回查以前的对话 | `history.search` → `history.read`，后者传返回的 ID 作为 `message_id`。[归档和备用命令](references/memory.md) |

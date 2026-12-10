@@ -64,7 +64,7 @@ Dashboard 一键永久关闭 agent 时，服务端在受理请求时删除其目
 
 ## Agent 失败经验
 
-受管 agent 和平台 AI 的固定提示指导 Agent 在任务执行中主动提交可复现的指引偏差、反复受阻或已验证的绕法。使用 `feedback.record`。平台从当前凭据取得用户、项目和 agent，原子写入实例数据根下的 `agent-feedback/`。同一来源内按 `request_id` 重试，补充证据时带上一次回执的 `revision`。
+受管 agent 和平台 AI 的固定提示要求以约定的交付终点衡量是否一次完成，并用 `feedback.record` 记录可核实的执行偏差、工作机制或标准流程缺口。记录给出卡点、证据、缺失信息和改进后的验收方法，覆盖项目规范、CI/CD、输入和提示词。项目 agent 处理具体产品缺陷，反馈可引用缺陷来证明流程问题。平台从当前凭据取得用户、项目和 agent，原子写入实例数据根下的 `agent-feedback/`。同一来源内按 `request_id` 重试，补充证据时带上一次回执的 `revision`。
 
 用户明确要求整理时，Agent 按指定范围调用 `feedback.list` 和 `feedback.read`。默认查看本人记录，平台范围要求设置写权限，两种范围都按当前项目访问权过滤。共享会话中读取返回 403。固定提示和共享知识目录仅提供操作说明，历史 Markdown 通过显式读取返回。MCP、平台 AI 和 Python 备用命令共用 Agent Docs 路由。[记录与整理](../server/src/data/agent-skills/agent-docs/references/agent-feedback.md)
 
