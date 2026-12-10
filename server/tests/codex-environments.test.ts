@@ -1,4 +1,6 @@
 import * as stream from '../src/services/agents/codex/stream.js';
+import * as usageReports from '../src/services/agents/codex/usage-reports.js';
+import * as collectionJobs from '../src/services/agents/codex/usage-collection-jobs.js';
 import {randomUUID} from 'crypto';
 import Fastify,{type FastifyInstance} from 'fastify';
 import websocket from '@fastify/websocket';
@@ -112,6 +114,24 @@ describe('Codex account environments and platform ACLs',()=>{
   const reset=await app.inject({method:'PUT',url:path,headers:{cookie:cookies.admin},payload:{entries:[{id:'native',access:'inherit'},{id:account.id,access:'inherit'}]}});
   expect(reset.statusCode).toBe(200);expect(canUseEnvironment('codex','native',other.id)).toBe(true);expect(canUseEnvironment('codex',account.id,other.id)).toBe(false);
   expect((await app.inject({method:'PUT',url:path,headers:{cookie:cookies.admin},payload:{entries:[{id:'unknown',access:'allow'}]}})).statusCode).toBe(400);
+ });
+ it('returns a rebuild receipt and retains the existing report while the worker is busy',async()=>{
+  const path='/api/codex/environments/native/insights';
+  vi.stubEnv('CODEX_HOME',join(db.dir,'empty-codex-home'));
+  let release!:()=>void;
+  vi.spyOn(usageReports,'refreshUsageReports').mockResolvedValueOnce();
+  const worker=vi.spyOn(collectionJobs,'tryRunUsageJob').mockImplementationOnce(()=>new Promise<void>(resolve=>{release=resolve;}));
+  try {
+    expect((await app.inject({method:'POST',url:path+'/rebuild?background=true',headers:{cookie:cookies.owner}})).statusCode).toBe(403);
+    for (let attempt=0; attempt<2; attempt++) {
+      const response=await app.inject({method:'POST',url:path+'/rebuild?background=true',headers:{cookie:cookies.admin}});
+      expect(response.statusCode).toBe(202);
+      expect(response.json().rebuild.state).toBe('running');
+    }
+    expect(worker).toHaveBeenCalledOnce();
+    expect((await app.inject({url:path,headers:{cookie:cookies.admin}})).json()).toMatchObject({rebuild:{state:'running'},usage:{rows:[]}});
+  } finally { release?.(); worker.mockRestore(); }
+  await vi.waitFor(async ()=>expect((await app.inject({url:path,headers:{cookie:cookies.admin}})).json().rebuild.state).toBe('completed'),{timeout:3000});
  });
  it('allows only administrators to rebuild cached usage and exposes hourly data',async()=>{
   const path='/api/codex/environments/native/insights/rebuild';

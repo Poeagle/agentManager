@@ -20,11 +20,16 @@ test('new empty Codex session survives its creation connection, reload and first
   res.end(JSON.stringify({choices:[{message:{content:'手动输入验证'}}]}));
  });
  const server=createServer(),wss=new WebSocketServer({server});let persisted=false,sessionId:string|undefined;const inputs:any[]=[],starts:any[]=[],injected:string[]=[];
+ let releaseStart:(()=>void)|undefined;
  const emit=(method:string,params:unknown)=>{for(const client of wss.clients)if(client.readyState===1)client.send(JSON.stringify({method,params}));};
  wss.on('connection',(socket:any)=>socket.on('message',(bytes:any)=>{
   const f=JSON.parse(bytes);if(!f.id||!f.method)return;let result:any={};
   if(['thread/read','thread/resume'].includes(f.method)&&!persisted){socket.send(JSON.stringify({id:f.id,error:{code:-32600,message:`thread not loaded: ${native}`}}));return;}
-  if(f.method==='thread/start'){starts.push(f.params);result={thread:{id:native}};}
+  if(f.method==='thread/start'){
+   starts.push(f.params);
+   releaseStart=()=>socket.send(JSON.stringify({id:f.id,result:{thread:{id:native}}}));
+   return;
+  }
   if(f.method==='thread/inject_items'){
    expect(f.params.items.every((item:any)=>item.role==='developer')).toBe(true);
    if(!persisted)writeFileSync(log,row('session_meta',{id:native}));
@@ -53,8 +58,14 @@ test('new empty Codex session survives its creation connection, reload and first
   await page.goto('/');await page.getByRole('button',{name:'在 空白会话回归 新建 agent',exact:true}).click();
   const dialog=page.getByRole('dialog',{name:'新建 agent · 空白会话回归'});await dialog.getByRole('combobox',{name:'选择打开方式'}).selectOption('codex');
   const creation=page.waitForResponse(response=>response.url().endsWith('/api/sessions')&&response.request().method()==='POST');
-  await dialog.getByRole('button',{name:'新建 agent',exact:true}).click();const response=await creation;expect(response.ok()).toBe(true);expect(response.request().postDataJSON()).not.toHaveProperty('task');sessionId=(await response.json()).session.id;
-  const chat=page.getByRole('region',{name:'会话对话'});await expect(chat.getByText('Event stream connected',{exact:true})).toBeVisible();expect(persisted).toBe(true);expect(inputs).toEqual([]);
+  await dialog.getByRole('button',{name:'新建 agent',exact:true}).click();const response=await creation;expect(response.status()).toBe(202);expect(response.request().postDataJSON()).not.toHaveProperty('task');
+  const starting=(await response.json()).session;sessionId=starting.id;expect(starting.status).toBe('launching');
+  const chat=page.getByRole('region',{name:'会话对话'});
+  await expect(chat).toBeVisible();
+  await expect.poll(()=>!!releaseStart).toBe(true);
+  expect(persisted).toBe(false);
+  releaseStart!();
+  await expect(chat.getByText('Event stream connected',{exact:true})).toBeVisible();expect(persisted).toBe(true);expect(inputs).toEqual([]);
   expect(starts).toHaveLength(1);
   expect(starts[0]).not.toHaveProperty('developerInstructions');
   const startup=()=>injected.filter(text=>text.includes('8–12 个这个领域专家会用的专业词'));
@@ -78,6 +89,7 @@ test('new empty Codex session survives its creation connection, reload and first
   await expect(page.getByRole('button',{name:'手动输入验证',exact:true})).toBeVisible();
   expect(startup()).toHaveLength(1);
  }finally{
+  if (!persisted) releaseStart?.();
   if(sessionId)await page.request.delete(`/api/sessions/${sessionId}`,{timeout:3000}).catch(()=>{});
   await page.request.put('/api/settings',{data:{settings:{session_codex_command:'codex'}},timeout:3000}).catch(()=>{});
   await page.request.put('/api/platform-ai/config',{data:{enabled:false,clear_api_key:true,endpoint:'',model:''},timeout:3000}).catch(()=>{});

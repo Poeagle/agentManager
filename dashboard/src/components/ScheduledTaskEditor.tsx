@@ -252,12 +252,9 @@ export function ScheduledTaskEditor({
     }
   }, [editor.id, editor.targetSessionId, editor.targetType, defaultTargetId]);
 
-  const refresh = async () => {
-    await Promise.all([
-      queryClient.invalidateQueries({ queryKey: ['scheduled-tasks'] }),
-      queryClient.invalidateQueries({ queryKey: ['scheduled-task-runs'] }),
-      queryClient.invalidateQueries({ queryKey: ['sessions'] }),
-    ]);
+  const refresh = () => {
+    void queryClient.invalidateQueries({queryKey:['scheduled-tasks']});
+    if (editor.id) void queryClient.invalidateQueries({queryKey:['scheduled-task-runs',editor.id],exact:true});
   };
 
   const saveMutation = useMutation({
@@ -345,9 +342,12 @@ export function ScheduledTaskEditor({
         ? api.scheduledTasks.update(editor.id, payload)
         : api.scheduledTasks.create(payload);
     },
-    onSuccess: async () => {
-      await refresh();
+    onSuccess: ({task}) => {
+      queryClient.setQueriesData<{tasks:ScheduledTask[]}>({queryKey:['scheduled-tasks']}, old => old && ({
+        tasks:old.tasks.map(row => row.id === task.id ? task : row),
+      }));
       onClose();
+      refresh();
     },
   });
 

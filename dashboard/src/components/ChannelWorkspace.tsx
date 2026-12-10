@@ -3,13 +3,18 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Settings2 } from 'lucide-react';
 import { channelTabsKey, platformAiApi, type ChannelTab, type ChannelTabConversation } from '../lib/platform-ai';
 import { api, type ConversationMessage } from '../lib/api';
-import { agentNativeId } from '../lib/agents';
+import { agentNativeId, sessionAgent } from '../lib/agents';
 import { isSessionEnded } from '../lib/session-signal-model';
 import { useSessionResume } from '../lib/use-session-resume';
 import { SessionResumeFeedback } from './SessionResumeFeedback';
 import { SessionWorkspacePane } from './SessionWorkspacePane';
 import { Terminal } from './Terminal';
 import { ChannelInlineName } from './ChannelInlineName';
+import { ConversationBubble } from './ConversationTranscript';
+import './SessionConversation.css';
+
+const channelAgent = sessionAgent({agent_id:'codex'});
+const noNavigation = () => {};
 
 const field = 'min-w-0 rounded-md border px-2 py-1.5 text-sm disabled:opacity-40';
 const style = {background: 'var(--bg-primary)', borderColor: 'var(--border)'};
@@ -89,12 +94,13 @@ function ChannelSession({chat, userId, canWrite, controlsHost, readingToolbarHos
     refetchOnWindowFocus:false,
     staleTime:Infinity,
   });
-  const session = current.data?.session ?? open.data?.session;
+  const session = open.data?.session && (!current.data || !agentNativeId(current.data.session))
+    ? open.data.session : current.data?.session;
   const resume = useSessionResume('channel:' + chat.id);
   const state = session && resume.states[session.id];
   const resuming = state?.phase === 'starting' || state?.phase === 'connecting';
-  const refresh = async () => {
-    if (session) await queryClient.invalidateQueries({queryKey:['channel-session', session.id]});
+  const refresh = () => {
+    if (session) void queryClient.invalidateQueries({queryKey:['channel-session', session.id]});
   };
   const error = open.error ?? current.error ?? archive.error;
   useEffect(() => { if (open.error) void queryClient.invalidateQueries({queryKey:archiveKey}); }, [open.error, queryClient, archiveKey]);
@@ -103,7 +109,12 @@ function ChannelSession({chat, userId, canWrite, controlsHost, readingToolbarHos
       <p role="alert" className="session-chat-error">{error.message}</p>
       {canWrite && <button type="button" className={field} style={style} onClick={() => void open.refetch()}>重试连接</button>}
     </div>}
-    {!session && !error && <p role="status" className="p-4 text-sm">正在读取对话…</p>}
+    {!session && archive.data && <div className="session-chat min-h-0 flex-1 overflow-auto" aria-label="渠道消息历史">
+      {history.map(message => <ConversationBubble key={message.id} message={message} active streaming={false}
+        agent={channelAgent} agentName={channelAgent.label} allowRaw={false} showStatistics={false}
+        projectId={null} onNavigate={noNavigation} onQuoteJump={id => document.getElementById(id)?.scrollIntoView()} />)}
+    </div>}
+    {!session && !error && <p role="status" className="px-4 py-2 text-sm">{archive.data ? '正在连接 Agent…' : '正在读取对话…'}</p>}
     {session && <div className="relative min-h-0 flex-1">
       <SessionWorkspacePane
         session={canWrite ? session : {...session, my_access_level:'read'}}
@@ -112,10 +123,10 @@ function ChannelSession({chat, userId, canWrite, controlsHost, readingToolbarHos
           passiveResize={!canWrite} cliType={session.cli_type ?? undefined} agent={session.agent} onReady={onReady}
           onExit={() => {resume.terminalExited(session.id); void refresh();}} />}
         onResume={canWrite && isSessionEnded(session.status) && agentNativeId(session) ? () => {void resume.resume(session.id).finally(refresh);} : undefined}
-        onReload={canWrite && agentNativeId(session) ? async () => {await resume.reload(session.id); await refresh();} : undefined}
+        onReload={canWrite && agentNativeId(session) ? async () => {await resume.reload(session.id); refresh();} : undefined}
         onNewConversation={canWrite && agentNativeId(session) ? async (preference,nativeId,environmentId) => {
           const next = await resume.newConversation(session.id, preference, nativeId, environmentId);
-          await refresh();
+          refresh();
           return next;
         } : undefined}
         resuming={resuming} resumeFailed={state?.phase === 'error'}

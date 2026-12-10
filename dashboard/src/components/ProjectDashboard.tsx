@@ -774,6 +774,13 @@ function GitInfoBadge({ projectPath }: { projectPath: string }) {
   });
 
   // gitStatus is null = not a git repo, undefined = still loading
+  const fetchBranches = useMutation({
+    mutationFn: () => api.git.fetch(projectPath),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({queryKey:['git-branches', projectPath]});
+      void queryClient.invalidateQueries({queryKey:['git-status', projectPath]});
+    },
+  });
   if (gitStatus === undefined) return null;
 
   if (gitStatus === null) {
@@ -837,7 +844,11 @@ function GitInfoBadge({ projectPath }: { projectPath: string }) {
         >
           {/* Current branch */}
           <div className="px-3 py-1.5 text-[10px] font-semibold" style={{ color: 'var(--text-secondary)', borderBottom: '1px solid var(--border)' }}>
-            Current: {gitStatus.branch}
+            <span>Current: {gitStatus.branch}</span>
+            <button type="button" className="ml-3" onClick={() => fetchBranches.mutate()} disabled={fetchBranches.isPending}>
+              {fetchBranches.isPending ? '正在获取…' : '获取远端分支'}
+            </button>
+            {fetchBranches.error && <p role="alert">{fetchBranches.error.message}</p> }
           </div>
 
           {!branchData ? (

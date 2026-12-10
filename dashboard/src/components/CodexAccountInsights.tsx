@@ -10,6 +10,7 @@ import {useUsageTable,usageFieldDescriptions} from './use-usage-table';
 import {usageDateRange,usageRangeLabel} from './usage-date-range';
 import {allocateUsagePeriods} from './usage-period-allocation';
 import {formatEstimatedTokenCost} from './estimated-token-cost';
+type UsageRebuild={state:'running'|'completed'|'failed';error?:string};
 type Usage={storage?:{kind:'csv'|'database';path:string};quota_hours?:Array<{hour:string;quota:number}>;quota_range?:{start:string|null;end:string|null;gaps?:number};timezone_pending?:string|null;unassigned?:{tokens:Record<string,number|null>;requests:number;estimated_credits:number|null;estimated_usd?:number|null}|null;initialized?:boolean;report_pending?:boolean;checked_at:string|null;partial:boolean;error:string|null;rows:Row[];timezone:string;credit_rate_date?:string;usd_rate_date?:string;progress?:{history_files?:number;files_selected?:number;mode?:string;day?:string;files_total:number;files_complete:number;bytes_total:number;bytes_read:number}|null};
 type AccountStatus={collection_started_at?:string|null;checked_at?:string|null;error?:string|null;stale?:boolean;pending?:boolean;account:{email:string|null;plan:string|null};windows?:Array<{usedPercent:number;windowDurationMins:number|null;resetsAt:number|null}>;usageCredits?:{balance:string|null;unlimited:boolean}|null;resets:{availableCount:number;credits:Array<{expiresAt:number|null;grantedAt:number|null;status:string|null}>|null}|null};
 type ResetResult={
@@ -52,7 +53,7 @@ function usageCostText(row:Metrics){
  return `${amount===null?'—':formatApiCost(amount,'USD')+(partialMoney(row)?' *':'')} | ${quota===null?'—':quotaNumber(quota)} (${ratio!==null&&Number.isFinite(ratio)?numeric(ratio):'—'})`;
 }
 
-export function CodexAccountInsights({id,name,onClose,groupId,apiOverview}:{id:string;name:string;onClose:()=>void;groupId?:string;apiOverview?:React.ReactNode}){
+export function CodexAccountInsights({id,name,onClose,groupId,apiOverview,canRebuild=false}:{id:string;name:string;onClose:()=>void;groupId?:string;apiOverview?:React.ReactNode;canRebuild?:boolean}){
  const apiMode=!!groupId;
  const [expansion,setExpansion]=useState<Record<string,boolean>>({});
  const [dimension,setDimension]=useState<Dimension>('day');
@@ -61,15 +62,24 @@ export function CodexAccountInsights({id,name,onClose,groupId,apiOverview}:{id:s
  const hourly=dimension==='hour';
  const usage=useQuery({
   queryKey:groupId?['codex-group-insights',groupId,hourly]:['codex-insights',id,hourly],
-  queryFn:({signal})=>fetchJSON<{usage:Usage;sources?:Array<{environment:string;history:string[];cache:string}>}>(
+  queryFn:({signal})=>fetchJSON<{usage:Usage;rebuild?:UsageRebuild;sources?:Array<{environment:string;history:string[];cache:string}>}>(
    (groupId?'/codex/balance-groups/'+encodeURIComponent(groupId)+'/insights':base+'/insights')+(hourly?'?granularity=hour':''),
    {signal:AbortSignal.any([signal,AbortSignal.timeout(20_000)])},
   ),
   retry:false,
-  staleTime:query=>query.state.data?.usage.report_pending!==undefined?0:300_000,
-  refetchInterval:query=>query.state.data?.usage.report_pending!==undefined?5000:300_000,
+  staleTime:query=>query.state.data?.rebuild?.state==='running'||query.state.data?.usage.report_pending!==undefined?0:300_000,
+  refetchInterval:query=>query.state.data?.rebuild?.state==='running'||query.state.data?.usage.report_pending!==undefined?5000:300_000,
  });
  const client=useQueryClient();
+ const rebuild=useMutation({
+  mutationFn:()=>fetchJSON<{rebuild:UsageRebuild}>(base+'/insights/rebuild?background=true',{method:'POST'}),
+  onSuccess:async ({rebuild})=>{
+    await client.cancelQueries({queryKey:['codex-insights',id]});
+    client.setQueriesData<{usage:Usage;rebuild?:UsageRebuild}>({queryKey:['codex-insights',id]}, current=>current&&{...current,rebuild});
+    void client.invalidateQueries({queryKey:['codex-insights',id]});
+  },
+ });
+ const rebuildState=usage.data?.rebuild;
  const resetKey=['codex-reset-credits',id];
  const resets=useQuery({queryKey:resetKey,queryFn:({signal})=>fetchJSON<AccountStatus>(base+'/reset-credits',{signal}),retry:false,refetchInterval:300000,staleTime:300000,enabled:!apiMode});
  const redemption=useMutation({
@@ -159,6 +169,14 @@ export function CodexAccountInsights({id,name,onClose,groupId,apiOverview}:{id:s
  </div>;
  return <Dialog appearance="manager" title={`${name} ${apiMode?'上游':'账号'}详情`} size="image" width={1450} maxWidth="96vw" onClose={onClose} actions={header}>
   <div className="codex-insights">
+   {canRebuild&&tab==='usage'&&<div className="flex flex-wrap items-center gap-2 px-3 py-1 text-xs">
+    <button type="button" className="ci-button" disabled={rebuild.isPending||rebuildState?.state==='running'}
+      onClick={()=>rebuild.mutate()}>重建用量</button>
+    {(rebuild.isPending||rebuildState)&&<span role="status">{rebuild.isPending?'正在提交重建…':
+      rebuildState?.state==='running'?'正在重建，继续显示已有报表':
+      rebuildState?.state==='failed'?rebuildState.error:'用量重建完成'}</span>}
+    {rebuild.error&&<span role="alert">{rebuild.error.message}</span>}
+   </div>}
    {apiMode?<>{apiOverview}{pricing&&<p className="ci-observation">今日预估 Token 费用（{pricing.timezone==='Asia/Shanghai'||!pricing.timezone?'北京时间':pricing.timezone} {pricing.today.date}） <strong>{formatApiCost(pricing.today.amount,pricing.currency)}</strong>{pricing.today.partial&&' · 部分统计'}</p>}</>:<>
    {resets.data?.error&&<p className="ci-notice" role="status">{resets.data.error}</p>}
    {tab==='cards'&&tabs}

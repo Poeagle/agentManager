@@ -1,4 +1,4 @@
-import {render,screen} from '@testing-library/react';
+import {act,render,screen} from '@testing-library/react';
 import {it,expect,vi} from 'vitest';
 import {GitPanel} from '../src/components/GitPanel';
 import {api} from '../src/lib/api';
@@ -21,4 +21,16 @@ it('reads Git only when the source control panel opens and fetches it once', asy
   expect(await screen.findByText('main')).toBeVisible();
   expect(api.git.status).toHaveBeenCalledTimes(1);
   expect(api.git.log).toHaveBeenCalledTimes(1);
+});
+
+it('renders working tree status while the commit log is still loading', async () => {
+  vi.mocked(api.git.status).mockResolvedValue({branch:'local-first',ahead:0,behind:0,files:[]});
+  let resolveLog!: (value: { commits: [] }) => void;
+  vi.mocked(api.git.log).mockImplementationOnce(() => new Promise(resolve => { resolveLog = resolve; }));
+  render(<GitPanel projectPath="/project" isVisible/>);
+  try {
+    expect(await screen.findByText('local-first')).toBeVisible();
+  } finally {
+    await act(async () => resolveLog({commits:[]}));
+  }
 });

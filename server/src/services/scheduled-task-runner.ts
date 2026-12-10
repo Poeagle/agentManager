@@ -588,6 +588,7 @@ export async function runScheduledTask(
   taskId: string,
   trigger: 'scheduled' | 'manual' = 'manual',
   scheduledFor = new Date(Date.now()).toISOString(),
+  onStart?: (runId: string) => void,
 ): Promise<ScheduledRunResult> {
   if (inFlight.has(taskId)) {
     return { runId: '', status: 'failed', sessionId: null, error: '该任务已有一次执行正在进行' };
@@ -598,15 +599,18 @@ export async function runScheduledTask(
     return { runId: '', status: 'failed', sessionId: null, error: '定时任务已暂停' };
   }
 
-  inFlight.add(taskId);
   const runId = nanoid(12);
   getDb().prepare(`
     INSERT INTO scheduled_task_runs (id, task_id, trigger, scheduled_for, status, started_at)
     VALUES (?, ?, ?, ?, 'running', ?)
   `).run(runId, taskId, trigger, scheduledFor, new Date(Date.now()).toISOString());
+  inFlight.add(taskId);
 
   try {
+    onStart?.(runId);
     const perform = async () => {
+      if (!getDb().prepare('SELECT 1 FROM scheduled_tasks WHERE id=?').get(taskId))
+        throw new StartConditionsNotMetError('定时任务已删除');
       if (trigger === 'scheduled' && !getDb().prepare('SELECT 1 FROM scheduled_tasks WHERE id = ? AND enabled = 1').get(taskId)) {
         throw new StartConditionsNotMetError('定时任务已暂停或删除');
       }
@@ -808,6 +812,8 @@ export async function tickScheduledTasks(now = Date.now()): Promise<void> {
 
 export function startScheduledTaskScheduler(intervalMs = 15_000): () => void {
   if (schedulerTimer) return stopScheduledTaskScheduler;
+  getDb().prepare(`UPDATE scheduled_task_runs SET status='unknown',error='服务重启，派发结果待确认',completed_at=datetime('now')
+    WHERE status='running' AND task_id NOT IN (SELECT value FROM json_each(?))`).run(JSON.stringify([...inFlight]));
   void tickScheduledTasks().catch((error) => console.error('[SCHEDULE] Tick failed:', error));
   schedulerTimer = setInterval(() => {
     void tickScheduledTasks().catch((error) => console.error('[SCHEDULE] Tick failed:', error));

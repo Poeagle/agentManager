@@ -7,7 +7,13 @@ describe('Agent API contract', () => {
     const keys = contract.endpoints.map((endpoint) => `${endpoint.method} ${endpoint.path}`);
 
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('3.131.0');
+    expect(contract.version).toBe('3.132.0');
+    expect(contract.endpoints.find(e => e.method==='GET' && e.path==='/api/sessions/:id/conversation')?.request)
+      .toMatchObject({include_runtime:{default:true}});
+    expect(contract.endpoints.find(e => e.method==='POST' && e.path==='/api/sessions')?.request)
+      .toMatchObject({background_start:{default:false}});
+    expect(contract.endpoints.find(e => e.method==='POST' && e.path==='/api/scheduled-tasks/:id/run')?.response?.run)
+      .toContain('HTTP 202');
     expect(contract.endpoints.find(endpoint=>endpoint.path==='/api/sessions/:id/reload')).toMatchObject({
       method:'POST',keywords:expect.arrayContaining(['旧终端切换为对话']),
       request:{when_idle:{required:false}},response:{scheduled:expect.any(String)},

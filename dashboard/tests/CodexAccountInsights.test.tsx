@@ -309,3 +309,24 @@ it('sorts and filters the combined column by numeric amount and preserves the sh
  expect(screen.queryByText('/amount-2')).toBeNull();expect(screen.queryByText('/amount-10')).toBeNull();
  const row=screen.getByText('/amount-20').closest('tr')!;expect(within(row).getAllByRole('cell')[9].textContent).toBe('20.00 | 1 (20)');expect(row.lastElementChild).toHaveTextContent('62.5%');
 });
+
+it('keeps the existing usage report readable during an accepted rebuild', async () => {
+ const calls=vi.mocked(fetchJSON);
+ let submitted=false;
+ calls.mockImplementation(async url => {
+  if (url.includes('/rebuild?background=true')) {
+   submitted=true;
+   return {ok:true,rebuild:{state:'running'}};
+  }
+  if (url.endsWith('/insights')) return {usage:{rows:[],timezone:'UTC'},...(submitted?{rebuild:{state:'running'}}:{})};
+  return status(10,1,1900000000);
+ });
+ const client=new QueryClient();
+ render(<QueryClientProvider client={client}><CodexAccountInsights id="rebuild" name="Fixture" canRebuild onClose={()=>{}}/></QueryClientProvider>);
+ await screen.findByText('剩余 90.00%');
+ fireEvent.click(screen.getByRole('button',{name:'重建用量'}));
+ expect(await screen.findByText('正在重建，继续显示已有报表')).toBeVisible();
+ expect(screen.getByText('剩余 90.00%')).toBeVisible();
+ expect(screen.getByRole('button',{name:'关闭Fixture 账号详情'})).toBeEnabled();
+ expect(screen.getByRole('button',{name:'重建用量'})).toBeDisabled();
+});

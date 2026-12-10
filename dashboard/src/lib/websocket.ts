@@ -80,7 +80,8 @@ async function refreshSessionRow(client:QueryClient,id:string,projectId?:string)
     query.queryKey[0]==='sessions' || query.queryKey[0]==='project-sessions' && (!projectId || query.queryKey[1]===projectId),
   }).filter(([, data])=>data?.sessions.some(session=>session.id===id));
   if (!cached.length) return;
-  const view = cached.every(([key]) => key[0] === 'project-sessions' && key[2] === 'summary') ? 'summary' : undefined;
+  const view = cached.some(([key]) => key[2] === 'previews') ? undefined
+    : projectId && cached.some(([key]) => key[0] === 'project-sessions' && key.length === 2) ? 'workspace' : 'summary';
   const queryKey = ['workspace-session-update', id];
   // Cancel an older read that may have started before this event.
   await client.cancelQueries({queryKey,exact:true});

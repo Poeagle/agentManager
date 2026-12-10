@@ -79,6 +79,7 @@ export function GitPanel({ projectPath, isVisible = true, onFileSaved, onOpenInE
   const [commits, setCommits] = useState<GitCommit[]>([]);
   const [commitMsg, setCommitMsg] = useState('');
   const [loading, setLoading] = useState(true);
+  const [logLoading, setLogLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [pushing, setPushing] = useState(false);
   const [committing, setCommitting] = useState(false);
@@ -149,24 +150,38 @@ export function GitPanel({ projectPath, isVisible = true, onFileSaved, onOpenInE
     return () => setEditorDirty(dirtyRegistryId, projectPath, false);
   }, [diffDirty, dirtyRegistryId, projectPath]);
 
+  const refreshSequence = useRef(0);
   const refresh = useCallback(async () => {
+    const sequence = ++refreshSequence.current;
+    setError(null);
+    setLogLoading(true);
+    const log = api.git.log(projectPath, 20).then(({commits}) => {
+      if (sequence === refreshSequence.current) setCommits(commits);
+    }).catch(err => {
+      if (sequence === refreshSequence.current) setError(current => current ?? errorMessage(err));
+    }).finally(() => {
+      if (sequence === refreshSequence.current) setLogLoading(false);
+    });
     try {
-      setError(null);
-      const [statusRes, logRes] = await Promise.all([
-        api.git.status(projectPath),
-        api.git.log(projectPath, 20).catch(err=>{setError(errorMessage(err));return {commits:[]};}),
-      ]);
-      setBranch(statusRes.branch);
-      setAhead(statusRes.ahead);
-      setBehind(statusRes.behind);
-      setFiles(statusRes.files);
-      setRemoteUrl(statusRes.remoteUrl ?? null);
-      setCommits(logRes.commits);
-    } catch (err) { setError(errorMessage(err)); }
-    finally { setLoading(false); }
+      const status = await api.git.status(projectPath);
+      if (sequence !== refreshSequence.current) return;
+      setBranch(status.branch);
+      setAhead(status.ahead);
+      setBehind(status.behind);
+      setFiles(status.files);
+      setRemoteUrl(status.remoteUrl ?? null);
+    } catch (err) {
+      if (sequence === refreshSequence.current) setError(errorMessage(err));
+    } finally {
+      if (sequence === refreshSequence.current) setLoading(false);
+    }
+    await log;
   }, [projectPath]);
 
-  useEffect(() => { if (isVisible) void refresh(); }, [isVisible, refresh]);
+  useEffect(() => {
+    if (isVisible) void refresh();
+    return () => { refreshSequence.current++; };
+  }, [isVisible, refresh]);
 
   const fetchDiff = useCallback(async (path: string, staged: boolean) => {
     const requestSequence = ++detailRequestSequence.current;
@@ -278,14 +293,32 @@ export function GitPanel({ projectPath, isVisible = true, onFileSaved, onOpenInE
     catch (err) { setError(errorMessage(err)); } finally { setPulling(false); }
   };
 
+  const [fetchingBranches, setFetchingBranches] = useState(false);
+  const [branchError, setBranchError] = useState('');
   const openBranchPicker = async () => {
     if (branchPickerOpen) { setBranchPickerOpen(false); return; }
     setBranchPickerOpen(true);
     setBranchFilter('');
+    setBranchError('');
     try {
       const res = await api.git.branches(projectPath);
       setBranches(res.branches);
-    } catch { setBranches([]); }
+    } catch (error) { setBranchError(errorMessage(error)); }
+  };
+
+  const fetchBranches = async () => {
+    if (fetchingBranches) return;
+    setFetchingBranches(true);
+    setBranchError('');
+    try {
+      await api.git.fetch(projectPath);
+      setBranches((await api.git.branches(projectPath)).branches);
+      void refresh();
+    } catch (error) {
+      setBranchError(errorMessage(error));
+    } finally {
+      setFetchingBranches(false);
+    }
   };
 
   const handleSwitchBranch = async (name: string, isRemote: boolean) => {
@@ -390,7 +423,11 @@ export function GitPanel({ projectPath, isVisible = true, onFileSaved, onOpenInE
                   <input type="text" placeholder="Filter branches..." value={branchFilter} onChange={e => setBranchFilter(e.target.value)} autoFocus
                     className="w-full px-2 py-1 text-xs rounded" style={{ background: 'var(--bg-primary)', border: '1px solid var(--border)', color: 'var(--text-primary)', outline: 'none' }} />
                 </div>
-                <div className="overflow-y-auto" style={{ maxHeight: 280 }}>
+                <div className="flex items-center gap-2 px-2 py-1 text-xs">
+                  <button type="button" onClick={() => void fetchBranches()} disabled={fetchingBranches}>{fetchingBranches ? '正在获取远端分支…' : '获取远端分支'}</button>
+                  {branchError && <span role="alert">{branchError}</span>}
+                </div>
+                <div className="overflow-y-auto" style={{ maxHeight: 255 }}>
                   {(() => {
                     const filter = branchFilter.toLowerCase();
                     const localBranches = branches.filter(b => !b.remote && b.name.toLowerCase().includes(filter));
@@ -515,7 +552,7 @@ export function GitPanel({ projectPath, isVisible = true, onFileSaved, onOpenInE
         <div className="shrink-0 flex flex-col" style={{ borderTop: '1px solid var(--border)', maxHeight: commitsOpen ? '50%' : 'auto' }}>
           <button onClick={() => setCommitsOpen(!commitsOpen)} className="flex items-center w-full px-3 py-1.5 text-xs font-semibold uppercase tracking-wider shrink-0" style={{ color: 'var(--text-secondary)', background: 'var(--bg-secondary)' }}>
             {commitsOpen ? <ChevronDown className="w-3 h-3 mr-1" /> : <ChevronRight className="w-3 h-3 mr-1" />}
-            Commits <span className="ml-1 opacity-60">({commits.length})</span>
+            Commits <span className="ml-1 opacity-60">{logLoading && !commits.length ? '· 读取中' : `(${commits.length})`}</span>
           </button>
           {commitsOpen && (
             <div className="flex-1 min-h-0 overflow-y-auto">

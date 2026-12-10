@@ -62,6 +62,9 @@ agent 协作读取需要 Agent API 读权限，协作写入需要对应写权限
 | 查询 agent 各项预估金额 | `GET /api/sessions/:id/conversation/usage-report` 的 `query.query` 传 JSON 字符串，如 `{"view":"day","timezone":"Asia/Taipei"}`。如有费用分项，从行内 `usage.cost.breakdown` 读取；混币种时读取各自的 `usage.costs[].breakdown`。 |
 | 保存 agent 交付物 | 启动的 agent 平台信息包含实际产物目录。也可从获授权的 `GET /api/sessions/:id/conversation` 响应读取 `artifact_directory`。把本次交付的文件写到这里，并在回复里链接文件。 |
 | 按行号预览大日志 | 查找并调用 `GET /api/files/read`，查询参数填 `path`、`project_id` 和正整数行号 `line`。超过 5 MiB 时返回有界的上下文，`lineWindow` 给出原文件首行、末行和目标行。5 MiB 以内仍返回全文。 |
+| 快速读取会话历史 | 调用 `GET /api/sessions/:id/conversation`，传 `include_runtime=false`。返回消息及分页，`runtime` 为 null。需要执行状态时使用默认读取或订阅现有会话事件。工作区列表可传 `view=workspace&project_id=…` 读取轻量会话记录及已有的原生状态。 |
+| 查看 Git 分支 | `GET /api/git/branches` 读取本地及已同步的远端分支。需要更新远端分支时，先运行 `POST /api/git/fetch`，再读取分支列表。 |
+| 后台重建 Codex 用量 | 管理员调用 `POST /api/codex/environments/:id/insights/rebuild?background=true`。HTTP 202 表示已受理。用 `GET /api/codex/environments/:id/insights` 查看 `rebuild.state` 和已有报表。 |
 | 查看会话中生成的图片 | 解析 `GET /api/sessions/:id/conversation` 的 `messages[].generated_image`。通过文件传输命令，以对应项目 ID 和返回的 `path` 调用 `GET /api/files/preview?project_id=…&path=…`，`name` 用于显示。实时客户端从 `history` 帧取得同一条目。 |
 | 查询 Codex 周额度 | 全局用 `GET /api/agent-quota/:agent`，`path_params.agent` 填 `codex`。定时任务用 `GET /api/scheduled-tasks/agent-quota`，`query` 传 `project_id` 和 `agent_id: codex`。 |
 | 查询 Codex 消费 Credits 余额 | 管理员用 `GET /api/codex/environments/:id/reset-credits`，读取 `usageCredits`。[参数与示例](#codex-消费-credits-余额) |

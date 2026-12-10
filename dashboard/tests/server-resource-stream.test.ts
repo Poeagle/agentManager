@@ -67,7 +67,7 @@ describe('shared resource stream cache', () => {
       client.setQueryData(['project-sessions','other'],{sessions:[]});
       socket.onmessage?.({data:JSON.stringify({type:'session.final',session_id:'a',project_id:'p'})});
       await vi.advanceTimersByTimeAsync(0);
-      expect(list).toHaveBeenCalledExactlyOnceWith(undefined,'p',expect.any(AbortSignal),undefined,'a');
+      expect(list).toHaveBeenCalledExactlyOnceWith(undefined,'p',expect.any(AbortSignal),'workspace','a');
       for(const key of [['sessions'],['project-sessions','p']]){
         expect(client.getQueryData(key)).toEqual({sessions:[updated,sibling]});
         expect(client.getQueryState(key)?.isInvalidated).toBe(false);

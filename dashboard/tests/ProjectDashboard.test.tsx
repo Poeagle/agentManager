@@ -137,7 +137,7 @@ describe('project table interactions', () => {
     await act(async () => { await Promise.all([client.invalidateQueries({ queryKey: ['sessions'] }), client.invalidateQueries({ queryKey: ['project-sessions'] })]); });
     expect(await screen.findByText('该项目暂无活动会话')).toBeVisible();
     expect(screen.getByRole('table', { name: '项目会话' })).toBeVisible();
-    expect(client.getQueryData(['project-sessions', 'p1'])).toEqual({ sessions: rows });
+    expect(client.getQueryData(['project-sessions', 'p1', 'previews'])).toEqual({ sessions: rows });
   });
   it('keeps the shared table structure when expanding a project with no active sessions', async () => {
     const user = userEvent.setup();

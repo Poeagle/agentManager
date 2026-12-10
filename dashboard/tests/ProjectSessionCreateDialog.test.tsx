@@ -42,7 +42,7 @@ describe('shared project creation dialog', () => {
     try {
       const submit=screen.getByRole('button',{name:'新建 agent'});await waitFor(()=>expect(submit).toBeEnabled());await user.click(submit);
       await waitFor(() => expect(mounted.onSessionCreated).toHaveBeenCalledWith(created));
-      expect(api.sessions.create).toHaveBeenCalledWith({project_id:'p1',project_path:project.path,mode:'session',cli_type:'codex',environment_id:'native'});
+      expect(api.sessions.create).toHaveBeenCalledWith({project_id:'p1',project_path:project.path,mode:'session',cli_type:'codex',environment_id:'native',background_start:true});
       expect(mounted.client.getQueryData(['sessions'])).toEqual({ sessions: [created] });
       expect(mounted.client.getQueryData(['project-sessions', project.id])).toEqual({ sessions: [created] });
     } finally { mounted.dispose(); }

@@ -385,9 +385,22 @@ test('Native Channels displays persisted channel images through the authenticate
       .run('还有一个问题', '当前会话需要确认发送提醒，请在网页处理。消息尚未投递。');
     db.prepare("INSERT INTO platform_ai_attachments (id,message_id,status,mime,bytes,data) VALUES ('image-fixture','image-message','ready','image/png',?,?)").run(png.length, png);
   } finally {db.close();}
+  let releaseConnection!: () => void;
+  const connection = new Promise<void>(resolve => { releaseConnection = resolve; });
+  await page.route('**/api/platform-ai/channel-tabs/conversations/image-conversation/session', async route => {
+    await connection;
+    await route.continue();
+  });
   await page.goto('/');
   const sidebar = page.getByRole('complementary',{name:'工作区导航'});
   await sidebar.getByRole('button',{name:'Channels',exact:true}).click();
+  try {
+    await sidebar.getByRole('button',{name:'机器人截图需求',exact:true}).click();
+    await expect(page.getByLabel('渠道消息历史').getByText('请按截图修复这个问题')).toBeVisible();
+    await expect(page.getByText('正在连接 Agent…', {exact:true})).toBeVisible();
+  } finally {
+    releaseConnection();
+  }
   await sidebar.getByRole('button',{name:'添加企微渠道'}).click();
   const addWecom = page.getByRole('dialog',{name:'添加企微渠道'});
   const types = addWecom.getByRole('combobox',{name:'渠道类型'});
@@ -511,7 +524,7 @@ test('Channels has one persistent workspace per bot and can switch chats and add
   const {project} = await projectResponse.json();
   await page.request.put('/api/user-state/app', {data:{value:{projectTabs:[{projectId:project.id,projectName:project.name}],activeTab:'home'}}});
   let blockHistory = true;
-  await page.route(/\/api\/sessions\/[^/]+\/conversation\?include_context=true$/, route => blockHistory
+  await page.route(url => /^\/api\/sessions\/[^/]+\/conversation$/.test(url.pathname) && url.searchParams.get('include_context') === 'true', route => blockHistory
     ? route.fulfill({status:503,json:{error:'模拟会话历史暂时不可用'}})
     : route.continue());
   await page.route('**/api/auth/me/daily-usage?*', route => route.fulfill({json:{

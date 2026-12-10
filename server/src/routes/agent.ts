@@ -131,7 +131,7 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'3.131.0',
+    version:'3.132.0',
     updatedAt:'2026-12-10',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted AgentManager projects, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
@@ -271,9 +271,9 @@ export function getAgentApiContract() {
           status: { type: 'string', required: false, description: 'Filter by persisted session lifecycle status.' },
           project_id: { type: 'string', required: false, description: 'Filter by project.' },
           session_id: { type: 'string', required: false, description: 'Read at most one accessible session, including a directly shared agent. Intersects with status and project_id, and ignores the default recent-history limit.' },
-          view: { type: 'summary | full', required: false, default: 'full', description: 'Summary returns identity, stored status, and task metadata without reading native runtime or conversation previews.' },
+          view: { type: 'summary | workspace | full', required: false, default: 'full', description: 'Summary returns stored identity, status and metadata. Workspace adds an available runtime observation without waiting and starts runtime observation for a scoped project. Full reads live status and previews.' },
         },
-        response: { sessions: 'Session[]. can_recover_on_open is true when the saved conversation supports automatic reconnect.', view: 'Present as summary when requested.' },
+        response: { sessions: 'Session[]. can_recover_on_open is true when the saved conversation supports automatic reconnect.', view: 'Present when a lightweight summary or workspace view is requested.' },
         errors: { 400: 'Invalid view or session ID', 401: 'Authentication required' },
       },
       {
@@ -360,6 +360,7 @@ export function getAgentApiContract() {
           tab_name: {type:'string',required:false,description:'Initial visible name for an agent.'},
           allow_private_knowledge: {type:'boolean',required:false,default:true,description:'Set false for a shareable agent that skips personal memory and Skills.'},
           launch_preference: {type:'object',required:false,description:'Optional model_id, reasoning_effort and service_tier. Validated by the selected Agent and environment before launch.'},
+          background_start: {type:'boolean',required:false,default:false,description:'For an empty Session, accept managed startup with HTTP 202 and a launching session. Follow up by session.id until running or failed. Leave false when sending initial input.'},
           task: { type: 'string', required: false, description: 'Optional initial message for Session mode. Omit or leave blank to open an idle session without sending input; ignored for terminal mode.' },
           mode: { type: 'session | terminal', required: false, default: 'session' },
           cli_type: { type:'registered Agent ID', required: false, default: 'claude', description: 'Used by Session mode.' },
@@ -567,7 +568,9 @@ export function getAgentApiContract() {
         description:'List the native subagent tree of a readable parent agent in its current agent environment. Returns children with id, nullable parent_id, name, role, model, status and updated_at. Pass child_id to read recent assistant replies from a verified descendant. Requires agent_api read and session/environment access. Returns 404 for an inaccessible agent, a changed binding, or a child outside the tree, 409 for an unsupported or unbound session, and 503 if native history cannot be read.',
         request:{child_id:{type:'string',required:false,description:'Native descendant ID returned by a list for the same parent agent.'}},
         response:{children:'Native descendant rows, up to 100 for the current parent thread.',replies:'Up to 12 recent assistant excerpts when child_id is provided.'}},
-      {category:'Session control',method:'GET',path:'/api/sessions/:id/conversation',keywords:['读取会话历史','查看会话中生成的图片','agent 产物目录','agent artifact directory','generated images conversation history'],description:'Read paginated conversation history. On a request without after or before, include_context=true adds startup_context with public injected notices from the first history window when file history is available. Notices use their native IDs and sequence and do not affect message pagination. Codex notices include shared resources, agent-docs, platform Skill catalogs and shared memory titles in native injection order. Managed SDK sessions also return their current configured knowledge catalog in managed_knowledge_context. Compaction summary cards may identify an earlier internal assistant echo through compaction.replaces_message_id. User messages may carry verified project attachment references. artifact_directory, when present, is the absolute path for the current agent for deliverables. Store generated reports, PDFs and images there and return file links. A generated image appears as an assistant item with generated_image {path, name, source_path?}. Its PNG is available through the authorized project file preview. source_path is an optional original-name alias. Claude assistant messages may carry visible thinking fragments under the same native message identity as the answer. Claude API errors carry phase=error, including error.code=rate_limit for an upstream 429.'},
+      {category:'Session control',method:'GET',path:'/api/sessions/:id/conversation',keywords:['读取会话历史','查看会话中生成的图片','agent 产物目录','agent artifact directory','generated images conversation history'],description:'Read paginated conversation history. On a request without after or before, include_context=true adds startup_context with public injected notices from the first history window when file history is available. Notices use their native IDs and sequence and do not affect message pagination. Codex notices include shared resources, agent-docs, platform Skill catalogs and shared memory titles in native injection order. Managed SDK sessions also return their current configured knowledge catalog in managed_knowledge_context. Compaction summary cards may identify an earlier internal assistant echo through compaction.replaces_message_id. User messages may carry verified project attachment references. artifact_directory, when present, is the absolute path for the current agent for deliverables. Store generated reports, PDFs and images there and return file links. A generated image appears as an assistant item with generated_image {path, name, source_path?}. Its PNG is available through the authorized project file preview. source_path is an optional original-name alias. Claude assistant messages may carry visible thinking fragments under the same native message identity as the answer. Claude API errors carry phase=error, including error.code=rate_limit for an upstream 429. Set include_runtime=false for a history-only response with runtime=null.',
+        request:{after:{type:'string',required:false},before:{type:'string',required:false},limit:{type:'integer',required:false,default:40},include_context:{type:'boolean',required:false},include_runtime:{type:'boolean',required:false,default:true}},
+        response:{messages:'Authorized native history page',native_id:'Current native conversation ID',runtime:'Native execution observation or null when omitted',has_more:'Earlier messages are available'}},
       {
         category: 'Session control',
         method: 'WS',
@@ -717,7 +720,8 @@ export function getAgentApiContract() {
         method: 'POST',
         path: '/api/scheduled-tasks/:id/run',
         description: 'Run an owned scheduled task and return its dispatch result. An idle project conversation with history receives brief context for up to five recent turns plus MCP history guidance in a fresh conversation in the same agent; its previous conversation stays in project history. Channels sessions retain their current native conversation. Concurrent submissions to the same agent are serialized. A busy Agent with an empty follow-up queue receives the prompt after its current turn. An occupied queue skips the run. Configured execution conditions still apply.',
-        response: { run: '{runId, status, sessionId, error?}. HTTP 200 for sent (success) or queued, 409 for rejected, skipped or stopped, 503 for unknown acceptance. Check the target conversation for the Agent result.' },
+        request:{background:{type:'boolean query parameter',required:false,default:false,description:'Return after creating the owned run record. Read the same runId with the run history endpoint to confirm dispatch.'}},
+        response: { run: '{runId, status, sessionId, error?}. HTTP 202 with status running when accepted in background. HTTP 200 for sent (success) or queued, 409 for rejected, skipped or stopped, 503 for unknown acceptance. Check the target conversation for the Agent result.' },
         errors: { '409': 'Example for an occupied queue: run.status is skipped and run.error is 目标 agent 已有排队消息，跳过本次发送.' },
       },
       {
@@ -1943,9 +1947,10 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
     return reply.header('Cache-Control','private, no-store').send({report});
   });
 
-  app.get<{Params:{id:string};Querystring:{after?:string;before?:string;limit?:string;include_context?:string}}>('/sessions/:id/conversation',async(req,reply)=>{
+  app.get<{Params:{id:string};Querystring:{after?:string;before?:string;limit?:string;include_context?:string;include_runtime?:string}}>('/sessions/:id/conversation',async(req,reply)=>{
     const id=req.params.id;
     if(!canAccessAgentSession(req.user!.id,id)&&!userCanReadArchivedOwnedSession(req.user!.id,id)) return reply.code(404).send({error:'Session not found'});
+    if(req.query.include_runtime!==undefined&&!['true','false'].includes(req.query.include_runtime)) return reply.code(400).send({error:'include_runtime must be true or false'});
     if(req.query.after && req.query.before) return reply.code(400).send({error:'只能选择一种分页方向'});
     if([req.query.after,req.query.before].some(cursor=>cursor && !/^[a-f0-9]{32}$/.test(cursor))) return reply.code(400).send({error:'分页标识无效'});
     const session=getSession(id);
@@ -1955,9 +1960,10 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
       {after:req.query.after,before:req.query.before,limit:Number(req.query.limit)||40,includeContext:req.query.include_context==='true'});
     const state=getTracker(id)?.state;
     const nativeId=nativeConversationId(session);
-    const observed=await readAgentRuntime(session,true).catch(() => null);
-    const runtime=personalQuestionRuntime(observed ?? {source:'unavailable',session_id:nativeId,state:'unknown',
-      last_activity_at:null,observed_at:new Date().toISOString(),reason:'原生执行状态暂不可用'},req.user!.id);
+    const runtime=req.query.include_runtime==='false' ? null : personalQuestionRuntime(
+      await readAgentRuntime(session,true).catch(() => null) ?? {source:'unavailable',session_id:nativeId,state:'unknown',
+        last_activity_at:null,observed_at:new Date().toISOString(),reason:'原生执行状态暂不可用'},req.user!.id);
+
     const knowledgeContext = agentForSession(session).launch.platformSkillDiscovery === 'directories'
       ? managedKnowledgeContext(id,nativeConversationId(session)) : undefined;
     return reply.header('Cache-Control','private, no-store').send({...page,...presentAgentSession(session),messages:presentConversationMessages(id,nativeConversationId(session),page.messages),session_id:id,session_status:session.status,session_active:isSessionActive(id),

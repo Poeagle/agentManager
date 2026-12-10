@@ -93,6 +93,8 @@
 `search` 查当前 agent 归档的用户消息、进展和最终答复。可选 `query` 或 `regex`，以及时间 `from`／`to` 和条目号范围。向前翻页传 `next_before` 的值作为 `before`。`read` 接受 `message_id` 和可选 `offset`，读到 `next_offset` 时用它继续读取同一条消息。归档消息用作参考。
 ## 渠道 agent
 
+需要快速创建一个空白托管 agent 时，可在 `POST /api/sessions` 请求中传 `background_start: true`。HTTP 202 返回启动中的 `session.id`。通过会话记录后续确认运行状态，带初始任务的创建继续使用默认请求。
+
 使用 `platform_api.call` 调用 `GET /api/platform-ai/channel-tabs` 查询当前用户可见的机器人和已授权会话。外部会话返回适用的 `binding_id`。使用聊天的 `session_id` 调用 `GET /api/sessions/:id/conversation`（`query: {"include_context":"true"}`）读取原生历史和上下文。聊天旧历史和项目结果用聊天 ID 调用 `GET /api/platform-ai/conversations/:id`。投递原文在 `messages[].report.delivered_content`，值为 `null` 时可查看 `report.content` 中留存的汇报正文。
 
 后台评估命中自动发送保护时，具备会话新开权限的渠道 agent 会自动简要压缩并继续评估。若会话仍在执行，`report.status` 保持 `pending` 直至恢复处理。失败详情可查 `report.error`，原始项目结果仍可在会话记录中读取。

@@ -68,6 +68,24 @@ describe('session creation project identity', () => {
     } finally { vi.unstubAllEnvs(); }
   });
 
+  it('acknowledges an idle managed agent before the native thread is ready and reports failure', async () => {
+    let rejectLaunch!: (error:Error)=>void;
+    const adapter = getAgent('claude');
+    vi.spyOn(adapter.launch, 'prepare').mockImplementationOnce(async () =>
+      new Promise((_resolve,reject) => { rejectLaunch = reject; }));
+    const response = await app.inject({method:'POST',url:'/api/sessions',headers:{cookie},
+      payload:{project_id:'project-1',project_path:projectPath,mode:'session',cli_type:'claude',background_start:true}});
+    try {
+      expect(response.statusCode).toBe(202);
+      expect(response.json().session).toMatchObject({status:'launching',agent:{sessionHost:'managed'}});
+      expect(sessionManager.getSession(response.json().session.id)?.status).toBe('launching');
+    } finally {
+      await vi.waitFor(() => expect(rejectLaunch).toBeDefined());
+      rejectLaunch(new Error('fixture native startup failure'));
+    }
+    await vi.waitFor(() => expect(sessionManager.getSession(response.json().session.id)?.status).toBe('failed'));
+  });
+
   it('keeps empty and healthy records visible when one native runtime is unavailable',async()=>{
     vi.spyOn(previews,'readConversationPreview').mockResolvedValue(null);
     vi.spyOn(agentSession,'readAgentRuntime').mockRejectedValue(new Error('Thread has no history yet'));

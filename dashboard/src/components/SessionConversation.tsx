@@ -669,12 +669,16 @@ export function SessionConversation({
     if (!receiveUpdates || !canRead) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
+    let loaded = false;
     const poll = async () => {
       let pageActive = false;
       try {
         let result = await api.agent.conversation(
           session.id,
-          cursor.current ? { after: cursor.current } : { include_context: "true" },
+          {
+            ...(cursor.current ? {after:cursor.current} : {include_context:"true"}),
+            ...(!loaded || pushAvailable.current ? {include_runtime:"false"} : {}),
+          },
           controller.signal,
         );
         if (controller.signal.aborted) return;
@@ -683,10 +687,11 @@ export function SessionConversation({
         // tail: obtain a complete baseline before resetting visible history.
         if (cursor.current && (result.reset ||
           generation.current !== null && result.generation !== generation.current)) {
-          result = await api.agent.conversation(session.id, { include_context: "true" }, controller.signal);
+          result = await api.agent.conversation(session.id, {include_context:"true", include_runtime:"false"}, controller.signal);
           if (controller.signal.aborted) return;
           result = { ...result, reset: true };
         }
+        loaded = true;
         acceptMetadata(result.metadata,result.cache_drops);
         pageActive = result.session_active;
         const reset =
@@ -697,7 +702,7 @@ export function SessionConversation({
         generation.current = result.generation;
         setPage((previous) => {
           const sameNative = previous !== null && previous.native_id === result.native_id;
-          const keepRuntime = sameNative && Date.parse(previous.runtime?.observed_at || "") > Date.parse(result.runtime?.observed_at || "");
+          const keepRuntime = sameNative && (!result.runtime || Date.parse(previous.runtime?.observed_at || "") > Date.parse(result.runtime.observed_at));
           return {
             ...result,
             runtime: keepRuntime ? previous.runtime : result.runtime,
@@ -1236,6 +1241,7 @@ export function SessionConversation({
       const identity = conversationIdentity.current;
       const result = await api.agent.conversation(session.id, {
         before: messages[0]?.id || "0".repeat(32),
+        include_runtime: "false",
       });
       if(conversationIdentity.current.sessionId!==identity.sessionId||conversationIdentity.current.nativeId!==identity.nativeId)return;
       if(result.reset||result.generation!==generation.current){setRefresh(value=>value+1);return;}

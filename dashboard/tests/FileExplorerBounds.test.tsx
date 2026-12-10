@@ -28,7 +28,7 @@ describe('project explorer boundaries', () => {
     expect(screen.getByTitle('Parent directory')).toBeDisabled();
     fireEvent.click(screen.getByTitle('Parent directory'));
     expect(api.files.list).toHaveBeenCalledTimes(1);
-    expect(api.files.list).toHaveBeenCalledWith('/project', true, 'project-1');
+    expect(api.files.list).toHaveBeenCalledWith('/project', true, 'project-1', expect.any(AbortSignal));
   });
 
   it.each(['/home', '/project-other', '/project/../home', '../project', '/'])('refuses manual navigation to %s', async path => {
@@ -48,7 +48,7 @@ describe('project explorer boundaries', () => {
     const input = screen.getByDisplayValue('/project');
     fireEvent.change(input, { target: { value: '/project/reports/./' } });
     fireEvent.submit(input.closest('form')!);
-    await waitFor(() => expect(api.files.list).toHaveBeenCalledWith('/project/reports', true));
+    await waitFor(() => expect(api.files.list).toHaveBeenCalledWith('/project/reports', true, undefined, expect.any(AbortSignal)));
     expect(screen.getByTitle('Parent directory')).toBeEnabled();
     fireEvent.click(screen.getByTitle('Parent directory'));
     await waitFor(() => expect(input).toHaveValue('/project'));
@@ -73,7 +73,7 @@ describe('project explorer boundaries', () => {
     localStorage.setItem('agentmanager-explorer-valid', JSON.stringify({ currentPath: '/project/reports', expandedPaths: [] }));
     render(<FileExplorer rootPath="/project" instanceId="valid" />);
     await screen.findByText('No files found');
-    expect(api.files.list).toHaveBeenCalledWith('/project/reports', true);
+    expect(api.files.list).toHaveBeenCalledWith('/project/reports', true, undefined, expect.any(AbortSignal));
   });
 
   it('ignores external file-open requests', async () => {

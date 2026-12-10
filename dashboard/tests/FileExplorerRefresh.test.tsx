@@ -76,3 +76,27 @@ it('loads an empty workspace file browser only when first opened', async () => {
   view.rerender(<FileExplorer rootPath="/p" instanceId="hidden" active workspace={workspace}/>);
   expect(api.files.list).toHaveBeenCalledTimes(1);
 });
+
+it('restores the root and selected file before saved folders and inactive file contents', async () => {
+  localStorage.setItem('agentmanager-explorer-restored', JSON.stringify({
+    expandedPaths:['/p/slow'], selectedFile:'/p/a.txt', activeTabPath:'/p/a.txt',
+    openTabPaths:[{path:'/p/z.txt',pinned:true},{path:'/p/a.txt',pinned:true}],
+  }));
+  let finishFolder!: (data: {path:string; files:[]}) => void;
+  vi.mocked(api.files.list).mockImplementation(async path => path === '/p/slow'
+    ? new Promise(resolve => { finishFolder = resolve; })
+    : {path,files:[
+      {name:'slow',type:'directory',size:0,extension:''},
+      {name:'a.txt',type:'file',size:3,extension:'txt'},
+    ]});
+  vi.mocked(api.files.read).mockImplementation(async path => ({path,content:path,extension:'txt',size:8}));
+  render(<FileExplorer rootPath="/p" instanceId="restored" />);
+  try {
+    expect(await screen.findByLabelText('文件编辑')).toHaveValue('/p/a.txt');
+    expect(api.files.read).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button',{name:'z.txt'}));
+    await waitFor(() => expect(screen.getByLabelText('文件编辑')).toHaveValue('/p/z.txt'));
+  } finally {
+    await act(async () => finishFolder?.({path:'/p/slow',files:[]}));
+  }
+});

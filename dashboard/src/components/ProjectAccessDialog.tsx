@@ -17,9 +17,11 @@ export function ProjectAccessDialog({projectId,name,ownerId,onClose}:{projectId:
   useEffect(()=>{setDraft(current?{access_level:current.access_level??null,can_session:current.can_session,
     can_terminal:current.can_terminal,session_clients:current.session_clients}:empty());},[query.data,userId]);
   async function change(action:()=>Promise<unknown>){if(busy)return;setBusy(true);setError('');setNotice('');try{
-    await action();await query.refetch();await Promise.all([client.invalidateQueries({queryKey:['projects']}),
-      client.invalidateQueries({queryKey:['sessions']}),client.invalidateQueries({queryKey:['project-sessions',projectId]})]);
+    await action();
     setNotice('项目权限已更新');
+    void query.refetch();
+    void client.invalidateQueries({queryKey:['projects']});
+    void client.invalidateQueries({queryKey:['project-sessions',projectId]});
   }catch(e){setError(e instanceof Error?e.message:'项目授权更新失败');}finally{setBusy(false);}}
   return <Dialog title={`项目授权 · ${name}`} onClose={onClose} busy={busy}>
     <p className="mb-3 text-xs" style={{color:'var(--text-secondary)'}}>项目权限是 agent 权限的上限。修改权限会停止该用户正在运行的会话。</p>

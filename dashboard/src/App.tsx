@@ -469,10 +469,14 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
   }, []);
   async function renameChannel(tabId: string, name: string, chatId?: string) {
     await platformAiApi.saveChannelTab(chatId ? {conversation:{id:chatId, title:name}} : {name}, tabId);
-    await Promise.all([
-      queryClient.invalidateQueries({queryKey:channelTabsKey}),
-      queryClient.invalidateQueries({queryKey:['platform-ai-project-notifications']}),
-    ]);
+    await queryClient.cancelQueries({queryKey:channelTabsKey});
+    queryClient.setQueryData<typeof channelTabs.data>([...channelTabsKey,authUser.id], previous => previous && ({
+      tabs:previous.tabs.map(tab => tab.id !== tabId ? tab : chatId
+        ? {...tab,conversations:tab.conversations.map(chat => chat.id === chatId ? {...chat,title:name} : chat)}
+        : {...tab,name}),
+    }));
+    void queryClient.invalidateQueries({queryKey:channelTabsKey});
+    void queryClient.invalidateQueries({queryKey:['platform-ai-project-notifications']});
   }
   function showChannels() {
     if (!channelsView) {
@@ -680,7 +684,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
     }
     removeProjectTab(projectId);
     setConfirmClose(null);
-    await queryClient.invalidateQueries({ queryKey: ['sessions'] });
+    void queryClient.invalidateQueries({ queryKey: ['sessions'] });
   }
 
   return (

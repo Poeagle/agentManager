@@ -88,6 +88,33 @@ describe('scheduled task API', () => {
     vi.restoreAllMocks();
   });
 
+  it('returns a durable manual receipt while the Agent is still starting', async () => {
+    const created=await app.inject({method:'POST',url:'/api/scheduled-tasks',headers:{cookie},payload:{
+      project_id:'project-1',name:'Manual background',prompt:'inspect',schedule_kind:'daily',schedule_value:'09:00',timezone:'UTC',
+      target_type:'new',new_mode:'session',new_cli_type:'claude',enabled:false}});
+    expect(created.statusCode).toBe(200);
+    const id=created.json().task.id;
+    const base=`/api/scheduled-tasks/${id}`;
+    getDb().prepare("INSERT INTO sessions (id,project_id,task,status,mode,cli_type,created_by_user_id) VALUES ('scheduled-held','project-1','Work','pending','session','claude',?)").run(ownerId);
+    manager.createSession.mockReturnValue({id:'scheduled-held'});
+    let release!:()=>void;
+    manager.spawnSession.mockImplementation(() => new Promise<void>(resolve => {release=resolve;}));
+    const otherCookie=`agentmanager_session=${createAuthSession(otherId)}`;
+    expect((await app.inject({method:'POST',url:base+'/run?background=true',headers:{cookie:otherCookie}})).statusCode).toBe(404);
+    const accepted=await app.inject({method:'POST',url:base+'/run?background=true',headers:{cookie}});
+    try {
+      expect(accepted.statusCode).toBe(202);
+      expect((await app.inject({url:base+'/runs',headers:{cookie}})).json().runs)
+        .toMatchObject([{id:accepted.json().run.runId,status:'running'}]);
+      expect((await app.inject({method:'POST',url:base+'/run?background=true',headers:{cookie}})).statusCode).toBe(409);
+    } finally {
+      await vi.waitFor(() => expect(release).toBeDefined());
+      release();
+    }
+    await vi.waitFor(async () => expect((await app.inject({url:base+'/runs',headers:{cookie}})).json().runs)
+      .toMatchObject([{id:accepted.json().run.runId,status:'success',session_id:'scheduled-held'}]));
+  });
+
   it('saves the selected Codex environment and applies its model before starting a scheduled session', async () => {
     catalog.mockResolvedValue([{model:'test-model',provider:'test-provider',efforts:[{value:'high'}],service_tiers:[{id:'fast'}]}]);
     const preference={model:'test-model',provider:'test-provider',effort:'high',service_tier:'fast'};

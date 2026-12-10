@@ -50,12 +50,17 @@ function SessionScheduledTasksDialog({ session, projectPath, canManage, onNaviga
   const selected = view && view.kind !== 'edit' && tasks.find(task => task.id === view.taskId);
   const mutation = useMutation({
     mutationFn: async ({ task, action }: TaskChange) => {
-      if (action === 'delete') await api.scheduledTasks.delete(task.id);
-      else await api.scheduledTasks.update(task.id, { enabled: !task.enabled });
+      if (action === 'delete') {
+        await api.scheduledTasks.delete(task.id);
+        return null;
+      }
+      return (await api.scheduledTasks.update(task.id, {enabled:!task.enabled})).task;
     },
-    onSuccess: async (_result, { action }) => {
+    onSuccess: (result, {action, task}) => {
+      client.setQueriesData<{tasks:ScheduledTask[]}>({queryKey:['scheduled-tasks']}, old =>
+        old && {tasks:old.tasks.flatMap(row => row.id === task.id ? result ?? [] : [row])});
       if (action === 'delete') setView(null);
-      await client.invalidateQueries({ queryKey: ['scheduled-tasks'] });
+      void client.invalidateQueries({queryKey:['scheduled-tasks']});
     },
   });
   const table = useTableModel(tasks, [

@@ -78,10 +78,7 @@ beforeEach(() => {
   vi.mocked(api.scheduledTasks.runs).mockResolvedValue({ runs: [] });
   vi.mocked(api.scheduledTasks.run).mockResolvedValue({
     ok: true,
-    run: {
-      id: 'run-1', task_id: task.id, trigger: 'manual', scheduled_for: task.next_run_at!, status: 'success',
-      session_id: session.id, error: null, started_at: '2026-08-13T01:00:00Z', completed_at: '2026-08-13T01:00:01Z',
-    },
+    run: {runId:'run-1',status:'running',sessionId:null},
   });
   vi.mocked(api.scheduledTasks.agentQuota).mockResolvedValue({
     quota: {
@@ -142,14 +139,14 @@ describe('ScheduledTasksPanel', () => {
     expect(screen.queryByLabelText('任务运行情况')).not.toBeInTheDocument();
     expect(screen.getByText(/每天 09:30/)).toBeInTheDocument();
     await user.click(screen.getByTitle('立即执行'));
-    await waitFor(() => expect(api.scheduledTasks.run).toHaveBeenCalledWith('schedule-1'));
+    await waitFor(() => expect(api.scheduledTasks.run).toHaveBeenCalledWith('schedule-1', true));
   });
 
   it.each([
     '目标 agent 正在执行或等待交互，跳过本次发送',
     '目标 agent 已有排队消息，跳过本次发送',
   ])('keeps a manual skip in run history without showing a warning (%s)', async (reason) => {
-    vi.mocked(api.scheduledTasks.run).mockRejectedValueOnce(new ApiError(reason, 409));
+    vi.mocked(api.scheduledTasks.run).mockResolvedValueOnce({ok:true,run:{runId:'busy-skip',status:'running',sessionId:null}});
     vi.mocked(api.scheduledTasks.runs).mockResolvedValue({ runs: [{
       id: 'busy-skip', task_id: task.id, trigger: 'manual', scheduled_for: task.next_run_at!, status: 'skipped',
       session_id: null, error: reason, started_at: '2026-10-13T01:30:00Z', completed_at: '2026-10-13T01:30:01Z',
@@ -161,6 +158,7 @@ describe('ScheduledTasksPanel', () => {
     await user.click(run);
     await waitFor(() => expect(api.scheduledTasks.list).toHaveBeenCalledTimes(2));
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(await screen.findByText(`已跳过 · ${reason}`)).toBeVisible();
 
     await user.click(screen.getByRole('button', { name: `查看任务 ${task.name}` }));
     const table = await screen.findByRole('table', { name: '定时任务执行记录' });

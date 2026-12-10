@@ -1,17 +1,16 @@
 import {useState} from 'react';
-import {useQuery,useQueryClient} from '@tanstack/react-query';
+import {useQuery} from '@tanstack/react-query';
 import {api,type SessionAccessLevel} from '../lib/api';
 import {Dialog} from './Dialog';
 
 const labels:Record<SessionAccessLevel,string>={read:'只读',write:'可操作',delete:'可删除'};
 
 export function TabAccessDialog({sessionId,label,onClose}:{sessionId:string;label:string;onClose:()=>void}){
-  const queryClient=useQueryClient();
   const query=useQuery({queryKey:['session-access',sessionId],queryFn:()=>api.sessions.access(sessionId),retry:false});
   const [selected,setSelected]=useState(''),[level,setLevel]=useState<SessionAccessLevel>('read');
   const [busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
   const userId=selected||query.data?.users[0]?.id||'';
-  async function change(action:()=>Promise<unknown>){if(busy)return;setBusy(true);setError('');setNotice('');try{await action();await query.refetch();await queryClient.invalidateQueries({queryKey:['sessions']});setNotice('授权已更新');}catch(e){setError(e instanceof Error?e.message:'授权更新失败');}finally{setBusy(false);}}
+  async function change(action:()=>Promise<unknown>){if(busy)return;setBusy(true);setError('');setNotice('');try{await action();setNotice('授权已更新');void query.refetch();}catch(e){setError(e instanceof Error?e.message:'授权更新失败');}finally{setBusy(false);}}
   return <Dialog title={`agent 授权 · ${label}`} onClose={onClose} busy={busy}>
     <p className="mb-3 text-xs" style={{color:'var(--text-secondary)'}}>接收者需已有项目访问权限。项目权限会限制 agent 最终权限。</p>
     {query.isPending?<p role="status" className="text-sm">读取中…</p>:query.isError?<p role="alert" className="text-sm">无法读取 agent 授权，请关闭后重试。</p>:<>

@@ -21,7 +21,16 @@ it('lets the project owner save read-only access without creation rights',async(
   expect(await screen.findByRole('combobox',{name:'项目授权用户'})).toHaveValue('recipient');
   await user.selectOptions(screen.getByRole('combobox',{name:'项目权限级别'}),'read');
   expect(screen.getByRole('checkbox',{name:'Codex'})).toBeDisabled();
+  // A slow reconciliation read must not hold up the confirmed write.
+  let finishRead!: (value: Awaited<ReturnType<typeof api.projects.access>>) => void;
+  vi.mocked(api.projects.access).mockImplementationOnce(() => new Promise(resolve => { finishRead = resolve; }));
   await user.click(screen.getByRole('button',{name:'保存授权'}));
+  try {
+    expect(await screen.findByText('项目权限已更新')).toBeVisible();
+    expect(screen.getByRole('button',{name:'关闭项目授权 · Project'})).toBeEnabled();
+  } finally {
+    finishRead?.({access:[],clients:[],users:[]});
+  }
   await waitFor(()=>expect(api.projects.setAccess).toHaveBeenCalledWith('project','recipient',{
     access_level:'read',can_session:false,can_terminal:false,session_clients:[],
   }));

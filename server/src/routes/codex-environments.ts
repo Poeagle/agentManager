@@ -1,4 +1,4 @@
-import {runUsageJob} from '../services/agents/codex/usage-collection-jobs.js';
+import {tryRunUsageJob} from '../services/agents/codex/usage-collection-jobs.js';
 import {accountConfigFiles} from '../services/agents/codex/account-config-files.js';
 import {accountUsageSources,initAccountUsage} from '../services/agents/codex/account-usage.js';
 import {readUsageReport,refreshUsageReports,usageReportPageSize,usageReportTarget} from '../services/agents/codex/usage-reports.js';
@@ -60,7 +60,13 @@ const claudeEnvironmentSummary=async(userId:string)=>import('../services/agents/
   ...enabledClaudeProviders().filter(provider=>provider.id!=='anthropic').map(provider=>{const id=claudeEnvironmentName(provider.id);return {id,name:provider.name,kind:'provider' as const,enabled:provider.enabled,auth_mode:'api' as const,provider:provider.id,can_control:canControlClaudeEnvironment(id,userId)};}),
  ],
 }));
+type UsageRebuild = {state:'running'|'completed'|'failed'; error?:string};
+
 export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
+ const rebuilds = new Map<string, {status:UsageRebuild; collection:Promise<void>; completion:Promise<void>}>();
+ app.addHook('onClose', async () => {
+   await Promise.allSettled([...rebuilds.values()].map(rebuild => rebuild.completion));
+ });
  initAccountUsage();
  initAccountStatus();
  initEngineBalance();
@@ -93,7 +99,7 @@ export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
   reply.header('Cache-Control','private, no-store');
   const { granularity = 'day', ...options } = query.data;
   const usage = readUsageReport(usageReportTarget([account.id], false), granularity, options);
-  return { sources: [accountUsageSources(account.id)], usage };
+  return { sources: [accountUsageSources(account.id)], usage, rebuild: rebuilds.get(account.id)?.status };
  });
  app.get<{Params:{id:string}}>('/codex/environments/:id/reset-credits',async(req,reply)=>{
   if(!requirePermission(req,reply,'agent_api','read'))return;
@@ -199,14 +205,39 @@ export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
   }catch(error){return reply.code(errorStatus(error)).send({error:error instanceof Error?error.message:'无法读取该用户的 Codex 详情',stage:(error as {stage?:string}).stage||'account_details'});}
  });
  app.get<{Params:{id:string}}>('/codex/environments/:id/usage',async(req,reply)=>{if(!requirePermission(req,reply,'settings','write'))return;try{getCodexEnvironment(req.params.id);return await environmentUsage(req.params.id);}catch(e){return reply.code(errorStatus(e)).send({error:e instanceof Error?e.message:'读取占用情况失败'});}});
- app.post<{Params:{id:string}}>('/codex/environments/:id/insights/rebuild',async(req,reply)=>{
+ app.post<{Params:{id:string};Querystring:{background?:string}}>('/codex/environments/:id/insights/rebuild',async(req,reply)=>{
   if(!requirePermission(req,reply,'settings','write')||!requirePermission(req,reply,'agent_api','write'))return;
   if(req.user!.role!=='admin')return reply.code(403).send({error:'仅管理员可重建用量统计'});
   try{
-   getCodexEnvironment(req.params.id);
-   await runUsageJob({kind:'collect',account:req.params.id,options:{rebuild:true}});
-   await refreshUsageReports().catch(()=>app.log.warn('Codex usage report will be retried by the collector'));
+   if (req.query.background !== undefined && !['true','false'].includes(req.query.background))
+     return reply.code(400).send({error:'background must be true or false'});
+   const {id} = getCodexEnvironment(req.params.id);
+   let rebuild = rebuilds.get(id);
+   if (rebuild?.status.state !== 'running') {
+     const job = tryRunUsageJob({kind:'collect',account:id,options:{rebuild:true}});
+     if (!job) return reply.code(503).send({error:'用量重建队列暂不可用，请稍后重试'});
+     for (const [key, entry] of rebuilds) {
+       if (rebuilds.size < 64) break;
+       if (entry.status.state !== 'running') rebuilds.delete(key);
+     }
+     const status:UsageRebuild = {state:'running'};
+     const completion = job.then(() => refreshUsageReports()).then(() => {
+       status.state = 'completed';
+     }, error => {
+       status.state = 'failed';
+       status.error = error instanceof Error ? error.message : '重建失败，原统计已保留';
+       throw error;
+     });
+     rebuild = {status, collection:job, completion};
+     rebuilds.set(id, rebuild);
+     void completion.catch(error => app.log.warn({err:error}, 'Codex usage rebuild did not complete'));
+   }
    reply.header('Cache-Control','private, no-store');
+   if (req.query.background === 'true') return reply.code(202).send({ok:true,rebuild:rebuild.status});
+   // This mode historically succeeded once collection completed even if the
+   // report worker needed its existing retry. The background receipt covers both.
+   await rebuild.collection;
+   await rebuild.completion.catch(() => {});
    return {ok:true};
   }
   catch(e){return reply.code(errorStatus(e)).send({error:e instanceof Error?e.message:'重建失败，原统计已保留'});}

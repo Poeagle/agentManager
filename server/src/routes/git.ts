@@ -276,9 +276,6 @@ export const gitRoutes: FastifyPluginAsync = async (app) => {
     if (!(await isGitRepo(path))) return reply.status(400).send({ error: 'Not a git repository' });
 
     try {
-      // Fetch latest remote refs (ignore errors for offline)
-      await git(path, ['fetch', '--prune']).catch(() => {});
-
       const out = await git(path, ['branch', '-a', '--format=%(refname:short)\t%(HEAD)\t%(upstream:short)']);
       const current = (await git(path, ['rev-parse', '--abbrev-ref', 'HEAD'])).trim();
 

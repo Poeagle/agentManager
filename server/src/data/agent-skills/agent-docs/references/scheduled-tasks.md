@@ -1,5 +1,7 @@
 # Scheduled tasks
 
+需要手动触发后马上返回时，调用 `POST /api/scheduled-tasks/:id/run?background=true`。HTTP 202 返回 `run.runId` 和 `status: running`。按同一个 ID 在运行历史中核对派发结果。页面刷新后仍可查询这条记录。
+
 Use `scheduled_tasks` directly. `list` returns your Channels schedules and your schedules in accessible projects. Filter with `project_id` or a name `query`; pass `next_offset` as `offset` for the next page. Use the returned task ID for `read` (settings) or `runs` (latest runs).
 
 This call creates a daily task in the current project agent or bound Channels session. The conversation toolbar opens a table of schedules for that agent, with details and actions to edit, pause, resume or delete owned schedules. Editing there keeps the current agent as the delivery target. Projects and Channels both show a schedule badge in the sidebar for agents with tasks. The transcript shows a scheduled input card once the native Agent receives the prompt, and preserves the schedule label on a verified automatic continuation. Each conversation can have multiple independent tasks. Use one request ID per task.

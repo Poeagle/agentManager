@@ -29,7 +29,7 @@ import {sessionPresenter} from '../services/session-labels.js';
 import {readConversationPreview,humanSessionTask} from '../services/conversation-preview.js';
 
 import {personalQuestionRuntime,setIgnoredQuestions} from '../services/question-attention.js';
-import {watchSessionRuntime,stopSessionRuntimeWatches} from '../services/session-runtime-watch.js';
+import {observedSessionRuntime,watchSessionRuntime,stopSessionRuntimeWatches} from '../services/session-runtime-watch.js';
 import {createSessionRecordDeletionWorker,sessionRecordDeletion,sessionRecordDeletionState} from '../services/session-record-deletion.js';
 import {hasEnabledScheduledTasks, removeSessionTabs, rememberNewTabName, scheduledTabCloseConflict} from '../services/session-tabs.js';
 import {scheduledTasksChanged} from '../services/scheduled-task-runner.js';
@@ -133,6 +133,8 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
   );
   app.addHook('onReady', async () => deletions.wake());
   app.addHook('onClose', () => deletions.close());
+  const startingSessions = new Set<Promise<void>>();
+  app.addHook('onClose', async () => { await Promise.allSettled(startingSessions); });
   const stoppingForDeletion = new Map<string, Promise<void>>();
   const deferredReloads=new Map<string,()=>void>();
   app.addHook('onClose',async()=>{for(const stop of deferredReloads.values())stop();deferredReloads.clear();stopSessionRuntimeWatches();detachManagedAgents();});
@@ -178,12 +180,13 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
   });
   // List sessions
   app.get<{
-    Querystring: { status?: string; project_id?: string; view?: 'summary' | 'full'; session_id?: string };
+    Querystring: { status?: string; project_id?: string; view?: 'summary' | 'full' | 'workspace'; session_id?: string };
   }>('/sessions', async (req, reply) => {
-    if (req.query.view !== undefined && req.query.view !== 'summary' && req.query.view !== 'full') {
+    if (req.query.view !== undefined && req.query.view !== 'summary' && req.query.view !== 'full' && req.query.view !== 'workspace') {
       return reply.code(400).send({ error: 'Invalid session list view' });
     }
-    const summary = req.query.view === 'summary';
+    const workspaceView = req.query.view === 'workspace';
+    const summary = req.query.view === 'summary' || workspaceView;
     const {session_id: sessionId, status, project_id: projectId} = req.query;
     if (sessionId !== undefined && (typeof sessionId !== 'string' || !sessionId || sessionId.length > 128)) {
       return reply.code(400).send({ error: 'Invalid session_id' });
@@ -238,7 +241,16 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
           content_summary: humanSessionTask(s.task),
           ...(st ? { processState: st.processState, promptType: st.promptType, isPermission: st.isPermission } : {}),
         };
-        if (summary) return record;
+        if (summary) {
+          const observation = workspaceView ? observedSessionRuntime(s) : undefined;
+          if (workspaceView && projectId && !deletion?.close_tab && deletion?.state !== 'pending' &&
+              nativeConversationId(s) && sessionManager.sessionStatusMayHaveProcess(s.status)) {
+            // Register the existing event source without awaiting its native read.
+            void watchSessionRuntime(s).catch(() => {});
+          }
+          const runtime = observation && personalQuestionRuntime(observation, req.user!.id);
+          return runtime ? {...record, agent_runtime:runtime,last_activity_at:runtime.last_activity_at} : record;
+        }
         const preview = deletion?.state === 'pending' || deletion?.close_tab ? null : await readConversationPreview(s);
         // Runtime/history can be absent before the first message or after a
         // native process exits. One unavailable runtime must not hide the project.
@@ -254,7 +266,7 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
           content_summary: preview?.text || record.content_summary,
         };
       }));
-    return { sessions, ...(summary ? {view:'summary'} : {}) };
+    return { sessions, ...(summary ? {view:workspaceView ? 'workspace' : 'summary'} : {}) };
   });
 
   // Discover external detached sessions available for adoption
@@ -816,11 +828,15 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
       tab_name?: string;
       allow_private_knowledge?: boolean;
       launch_preference?: { model_id?: string; reasoning_effort?: string; service_tier?: string };
+      background_start?: boolean;
     };
   }>('/sessions', async (req, reply) => {
     const { project_path, task, project_id, mode, cli_type, client_id } = req.body as any;
     if(client_id!==undefined&&(typeof client_id!=='string'||!/^[a-zA-Z0-9_-]{1,100}$/.test(client_id)))return reply.status(400).send({error:'Invalid client_id'});
-    const { allow_private_knowledge: allowPrivateKnowledge } = req.body;
+    const { allow_private_knowledge: allowPrivateKnowledge, background_start: backgroundStart } = req.body;
+    if (backgroundStart !== undefined && (typeof backgroundStart !== 'boolean' || backgroundStart &&
+        (mode === 'terminal' || typeof task === 'string' && task.trim())))
+      return reply.code(400).send({error:'background_start applies to idle agent creation only'});
     if (allowPrivateKnowledge !== undefined && (typeof allowPrivateKnowledge !== 'boolean' || mode === 'terminal'))
       return reply.code(400).send({error:'个人记忆与 Skill 选项仅适用于会话模式'});
     const cliType = getAgent(cli_type||'claude').descriptor.id;
@@ -902,9 +918,26 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
     const adapter=getAgent(cliType);
     const pending=sessionManager.getSession(session.id)!;
     if(adapter.descriptor.sessionHost==='managed'||adapter.launch.managedAvailable?.(pending)){
-      try { await sessionManager.spawnSession(session.id,canonicalProjectPath,initialTask,120,40,cliType,client_id); }
+      const launch = () => sessionManager.spawnSession(session.id,canonicalProjectPath,initialTask,120,40,cliType,client_id);
+      const fail = () => getDb().prepare(`UPDATE sessions SET status='failed',completed_at=datetime('now'),updated_at=datetime('now')
+        WHERE id=? AND status IN ('pending','launching')`).run(session.id).changes > 0;
+      if (backgroundStart) {
+        getDb().prepare("UPDATE sessions SET status='launching',agent_session_host='managed' WHERE id=?").run(session.id);
+        const starting = sessionManager.getSession(session.id)!;
+        const job = launch().catch(error => {
+          if (!fail()) return;
+          sessionManager.broadcastSessionLifecycle(session.id);
+          const notice = notificationSession(session.id);
+          if (notice) putNotification(notice,{source_id:'session:startup',kind:'error',state:'pending',
+            title:'Agent 启动失败',body:error instanceof Error?error.message:'请检查 Agent 连接后重试。'});
+        }).catch(error => app.log.error({err:error,session_id:session.id},'Record background Agent launch failure'))
+          .finally(() => startingSessions.delete(job));
+        startingSessions.add(job);
+        return reply.code(202).send({ok:true,session:{...starting,...presentAgentSession(starting),...sessionAccountLabels()(starting)}});
+      }
+      try { await launch(); }
       catch (error) {
-        getDb().prepare("UPDATE sessions SET status='failed',completed_at=datetime('now'),updated_at=datetime('now') WHERE id=? AND status='pending'").run(session.id);
+        fail();
         return reply.code(409).send({error:error instanceof Error?error.message:'会话启动失败'});
       }
     } else registerPendingSpawn(session.id, { projectPath: canonicalProjectPath, task: initialTask, mode: 'session', projectId: resolvedProjectId, cliType });

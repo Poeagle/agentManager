@@ -394,9 +394,19 @@ export const scheduledTaskRoutes: FastifyPluginAsync = async (app) => {
     return { ok: true };
   });
 
-  app.post<{ Params: { id: string } }>('/scheduled-tasks/:id/run', async (req, reply) => {
+  app.post<{ Params: { id: string }; Querystring: { background?: string } }>('/scheduled-tasks/:id/run', async (req, reply) => {
     if (!taskForUser(req.params.id, req.user!.id)) return reply.status(404).send({ error: '定时任务不存在' });
-    const run = await runScheduledTask(req.params.id, 'manual');
+    if (req.query.background !== undefined && !['true','false'].includes(req.query.background)) {
+      return reply.code(400).send({error:'background must be true or false'});
+    }
+    let acceptedId: string | undefined;
+    const completion = runScheduledTask(req.params.id, 'manual', undefined, req.query.background === 'true'
+      ? runId => { acceptedId = runId; } : undefined);
+    if (acceptedId) {
+      void completion.catch(error => app.log.error({err:error,run_id:acceptedId},'Record manual scheduled dispatch'));
+      return reply.code(202).send({ok:true,run:{runId:acceptedId,status:'running',sessionId:null}});
+    }
+    const run = await completion;
     if (run.status === 'unknown') return reply.status(503).send({ error: run.error, run });
     if (run.status !== 'success' && run.status !== 'queued') return reply.status(409).send({ error: run.error, run });
     return { ok: true, run };

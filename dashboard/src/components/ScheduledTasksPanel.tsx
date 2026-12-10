@@ -6,18 +6,29 @@ import { RowActionsMenu } from './table/RowActionsMenu';
 import { useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Loader2, Pause, Pencil, Play, Plus, Trash2 } from 'lucide-react';
-import { ApiError, api, type Project, type ScheduledTask } from '../lib/api';
+import { api, type Project, type ScheduledTask } from '../lib/api';
 import type { ChannelTab } from '../lib/platform-ai';
 import { formatScheduledDate, scheduleDescription, scheduledTaskStatus } from '../lib/scheduled-tasks';
 import { ScheduledTaskEditor } from './ScheduledTaskEditor';
 import './ScheduledTasksPanel.css';
 
-// The manual-run endpoint returns these skips as 409 with the same message saved in run history.
-const BUSY_SKIP_MESSAGES = new Set([
-  '目标 agent 正在执行或等待交互，跳过本次发送',
-  '目标 agent 已有未完成的工作或正在忙碌，跳过本次发送',
-  '目标 agent 已有排队消息，跳过本次发送',
-]);
+function ScheduledRunReceipt({taskId, runId}: {taskId:string; runId:string}) {
+  const result = useQuery({
+    queryKey:['scheduled-task-runs',taskId], queryFn:() => api.scheduledTasks.runs(taskId),
+    refetchInterval:query => {
+      const run = query.state.data?.runs.find(row => row.id === runId);
+      return query.state.status !== 'error' && (!run || run.status === 'running') ? 3000 : false;
+    },
+  });
+  const run = result.data?.runs.find(row => row.id === runId);
+  const status = result.error ? '暂时无法核对派发结果'
+    : !run || run.status === 'running' ? '已受理 · 派发中'
+    : {success:'已派发',queued:'已排队',unknown:'派发结果待确认',failed:'派发失败',skipped:'已跳过',stopped:'已停止'}[run.status];
+  return <p role="status" className="mt-1 text-[10px]" title={run?.error ?? undefined}>
+    {status}{run?.error && ` · ${run.error}`}
+    {result.error && <button type="button" className="ml-2 underline" onClick={() => void result.refetch()}>重试查询</button>}
+  </p>;
+}
 
 export function ScheduledTasksPanel({
   projectId: scopedProjectId,
@@ -33,7 +44,8 @@ export function ScheduledTasksPanel({
   const queryClient = useQueryClient();
   const [editor, setEditor] = useState<{ task?: ScheduledTask } | null>(null);
   const [formError, setFormError] = useState('');
-  const [runningId, setRunningId] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState<ReadonlySet<string>>(new Set());
+  const [manualRuns, setManualRuns] = useState<Record<string,string>>({});
   const projectMap = new Map(projects?.map(project => [project.id, project]));
   const writableProjects = projects?.filter(project => project.tool_access?.access_level !== 'read' && project.tool_access !== null) ?? [];
 
@@ -54,34 +66,35 @@ export function ScheduledTasksPanel({
     ...channelSessions.map((session) => [session.id, session.label] as const),
   ]), [sessionTabs, channelSessions]);
   const scopeLabel = (task: ScheduledTask) => task.project_id === null ? '渠道会话' : projectMap.get(task.project_id)?.name;
-  const refresh = async () => {
-    await Promise.all([
-      queryClient.invalidateQueries({ queryKey: ['scheduled-tasks'] }),
-      queryClient.invalidateQueries({ queryKey: ['scheduled-task-runs'] }),
-      queryClient.invalidateQueries({ queryKey: ['sessions'] }),
-    ]);
+  const reconcile = () => { void queryClient.invalidateQueries({queryKey:['scheduled-tasks']}); };
+  const updateTaskRow = (id: string, update: (task:ScheduledTask) => ScheduledTask | null) => {
+    queryClient.setQueriesData<{tasks:ScheduledTask[]}>({queryKey:['scheduled-tasks']}, old =>
+      old && {tasks:old.tasks.flatMap(task => task.id === id ? update(task) ?? [] : [task])});
+    reconcile();
   };
 
   const toggleTask = async (task: ScheduledTask) => {
     try {
-      await api.scheduledTasks.update(task.id, { enabled: !task.enabled });
-      await refresh();
+      setFormError('');
+      const result = await api.scheduledTasks.update(task.id, {enabled:!task.enabled});
+      updateTaskRow(task.id, () => result.task);
     } catch (error) {
       setFormError(error instanceof Error ? error.message : '更新失败');
     }
   };
 
   const runNow = async (task: ScheduledTask) => {
-    setRunningId(task.id);
+    setSubmitting(previous => new Set(previous).add(task.id));
     setFormError('');
     try {
-      await api.scheduledTasks.run(task.id);
+      const {run} = await api.scheduledTasks.run(task.id, true);
+      setManualRuns(previous => ({...previous,[task.id]:run.runId}));
+      void queryClient.invalidateQueries({queryKey:['scheduled-task-runs',task.id],exact:true});
     } catch (error) {
-      if (error instanceof ApiError && error.status === 409 && BUSY_SKIP_MESSAGES.has(error.message)) return;
       setFormError(error instanceof Error ? error.message : '执行失败');
     } finally {
-      setRunningId(null);
-      await refresh();
+      setSubmitting(previous => new Set([...previous].filter(id => id !== task.id)));
+      reconcile();
     }
   };
 
@@ -89,7 +102,8 @@ export function ScheduledTasksPanel({
     if (!window.confirm(`删除定时任务“${task.name}”？执行历史也会一并删除。`)) return;
     try {
       await api.scheduledTasks.delete(task.id);
-      await refresh();
+      updateTaskRow(task.id, () => null);
+      void queryClient.removeQueries({queryKey:['scheduled-task-runs',task.id],exact:true});
     } catch (error) {
       setFormError(error instanceof Error ? error.message : '删除失败');
     }
@@ -155,6 +169,7 @@ export function ScheduledTasksPanel({
                       {projects && <td>{scopeLabel(task)}</td>}
                       <td >
                         <button onClick={() => openEditor(task)} className="block max-w-full truncate text-left font-medium hover:underline" style={{ color: 'var(--accent)' }} title={task.name} aria-label={`查看任务 ${task.name}`}>{task.name}</button>
+                        {manualRuns[task.id] && <ScheduledRunReceipt taskId={task.id} runId={manualRuns[task.id]} />}
                         {(task.stop_reason || task.last_error || task.waiting_reason || dailyPaused) && <p className="mt-1 truncate text-[10px]" title={task.stop_reason || task.last_error || task.waiting_reason || task.daily_pause_reason || ''} style={{ color: stopped || dailyPaused ? '#f59e0b' : task.last_error ? 'var(--error)' : 'var(--text-muted)' }}>{task.stop_reason || task.last_error || task.waiting_reason || task.daily_pause_reason}</p>}
                       </td>
                       <td ><div className="text-[11px] leading-relaxed">{scheduleDescription(task)}</div><div className="mt-0.5 text-[10px]" style={{ color: 'var(--text-muted)' }}>{task.timezone}</div></td>
@@ -168,8 +183,8 @@ export function ScheduledTasksPanel({
                             {formatScheduledDate(task.next_run_at, task.timezone)}
                       </time></td>
                       <td ><TableActions>
-                        <TableActionButton onClick={() => void runNow(task)} disabled={runningId === task.id || stopped}  title={stopped ? '请先重新启用任务' : '立即执行'} style={{ color: 'var(--accent)' }}>
-                          {runningId === task.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}
+                        <TableActionButton onClick={() => void runNow(task)} disabled={submitting.has(task.id) || stopped}  title={stopped ? '请先重新启用任务' : '立即执行'} style={{ color: 'var(--accent)' }}>
+                          {submitting.has(task.id) ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}
                         </TableActionButton>
                         <RowActionsMenu label={`${task.name} 的更多操作`} actions={[
                           { label: task.enabled ? '暂停' : stopped ? '重新启用' : '启用', icon: task.enabled ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />, onClick: () => { void toggleTask(task); } },

@@ -29,7 +29,7 @@ export function ProjectSessionCreateDialog({ project, onClose, onSessionCreated,
       return api.sessions.create({ project_id: project.id, project_path: project.path, mode,
         ...(clientId?{client_id:clientId}:{}),
         ...(mode==='session'&&(cli==='codex'||cli==='claude')&&environmentId?{environment_id:environmentId}:{}),
-        ...(mode === 'session' ? { cli_type: cli, ...(!allowPrivateKnowledge && { allow_private_knowledge: false }) } : {}),
+        ...(mode === 'session' ? { cli_type: cli, background_start:true, ...(!allowPrivateKnowledge && { allow_private_knowledge: false }) } : {}),
       });
     },
     onSuccess: ({ session }) => {

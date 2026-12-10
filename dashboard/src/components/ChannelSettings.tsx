@@ -98,7 +98,7 @@ function ChannelPromptForm({tab, busy, onBusyChange}: {tab: ChannelTab; busy: bo
     setError('');
     try {
       await platformAiApi.saveChannelTab({prompt}, tab.id);
-      await client.invalidateQueries({queryKey:channelTabsKey});
+      void client.invalidateQueries({queryKey:channelTabsKey});
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : '保存提示词失败');
     } finally {
@@ -152,11 +152,9 @@ function ChannelProfileForm({tab, chat, userId, busy, onBusyChange, onSaved}: {
         ...(!channelId ? {prompt} : {}),
         ...(projectSelection && canSelectProjects ? {projects:{recipient_id:recipient?.id, project_ids:[...selected]}} : {}),
       }, tab?.id);
-      await Promise.all([
-        client.invalidateQueries({queryKey:channelTabsKey}),
-        client.invalidateQueries({queryKey:notificationSettingsKey}),
-      ]);
       onSaved(id, chat?.id);
+      void client.invalidateQueries({queryKey:channelTabsKey});
+      void client.invalidateQueries({queryKey:notificationSettingsKey});
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : '保存失败');
     } finally {

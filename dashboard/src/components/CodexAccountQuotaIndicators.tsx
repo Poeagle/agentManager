@@ -17,5 +17,5 @@ export function CodexAccountQuotaIndicators({agent,isAdmin=false}:{agent:AgentDe
     read={()=>api.codexEnvironments.quota(account.id)}
     canRefresh={isAdmin} display="header-chip"
     onOpen={isAdmin?()=>setSelected(account):undefined}
-  />)}{isAdmin&&selected&&<CodexAccountInsights id={selected.id} name={selected.name} onClose={()=>setSelected(null)}/>}</>;
+  />)}{isAdmin&&selected&&<CodexAccountInsights canRebuild id={selected.id} name={selected.name} onClose={()=>setSelected(null)}/>}</>;
 }

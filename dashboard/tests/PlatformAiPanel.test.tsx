@@ -49,7 +49,7 @@ function ConnectionsFixture({initialId, initialSection}: {initialId?: string; in
       ? <button type="button" onClick={() => setSection('access')}>打开用户绑定</button>
       : <button type="button" onClick={() => setSection('connection')}>打开机器人设置</button>)}
     {channelId && section === 'access'
-      ? <ChannelUserBinding channelId={channelId} userId="u1" busy={busy} onBusyChange={setBusy} onSaved={() => {}} />
+      ? <ChannelUserBinding channelId={channelId} userId="u1" canBindOtherUsers busy={busy} onBusyChange={setBusy} onSaved={() => {}} />
       : <ChannelConnections channelId={channelId} kinds={CHANNEL_DIRECTORIES[0].kinds}
         userId="u1" onCreated={setChannelId} />}
   </>;
@@ -281,7 +281,7 @@ describe('platform AI user flows', () => {
     expect(screen.queryByLabelText('外部用户 ID')).not.toBeInTheDocument();
     fireEvent.click(await screen.findByRole('button',{name:'打开用户绑定'}));
     fireEvent.change(await screen.findByLabelText('外部用户 ID'),{target:{value:'wecom-member'}});
-    fireEvent.change(screen.getByLabelText('绑定平台用户'),{target:{value:'u1'}});
+    fireEvent.change(await screen.findByLabelText('绑定平台用户'),{target:{value:'u1'}});
     fireEvent.click(screen.getByRole('button',{name:'保存用户绑定'}));
     await waitFor(() => expect(platformAiApi.saveBinding).toHaveBeenCalledWith({channel_id:'channel-1',external_user_id:'wecom-member',user_id:'u1',open_conversation:true}));
   });
@@ -323,7 +323,7 @@ describe('platform AI user flows', () => {
     mountConnections(channel.id, 'access');
     await screen.findByRole('button', {name: '添加通知订阅'});
     expect(screen.queryByLabelText('外部用户 ID')).not.toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText('订阅用户'), {target: {value: 'u1'}});
+    fireEvent.change(await screen.findByLabelText('订阅用户'), {target: {value: 'u1'}});
     fireEvent.click(screen.getByRole('button', {name: '添加通知订阅'}));
     await waitFor(() => expect(platformAiApi.saveNotificationTarget).toHaveBeenCalledWith({channel_id: 'group-1', user_id: 'u1'}));
     fireEvent.click(screen.getByRole('button', {name: '取消订阅'}));

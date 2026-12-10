@@ -81,6 +81,21 @@ describe('command execution boundaries', () => {
     execFileSync('git',['init','-q'],{cwd:projectPath});vi.stubEnv('GIT_TEST_ASSUME_DIFFERENT_OWNER','true');
     try{const response=await app.inject({url:'/api/git/status?path='+encodeURIComponent(projectPath),headers:{cookie:ownerCookie}});expect(response.statusCode).toBe(200);expect(response.json().branch).toBeTruthy();}finally{vi.unstubAllEnvs();}
   });
+  it('lists local and available remote branches without fetching new refs', async () => {
+    const remote = join(projectPath, '..', 'remote.git');
+    execFileSync('git', ['init','-q','--bare',remote],{cwd:projectPath});
+    execFileSync('git', ['init','-q','-b','fixture-local'],{cwd:projectPath});
+    execFileSync('git', ['-c','user.name=Fixture','-c','user.email=fixture@example.test','commit','--allow-empty','-qm','fixture'],{cwd:projectPath});
+    execFileSync('git', ['push',remote,'HEAD:refs/heads/fixture-remote'],{cwd:projectPath});
+    execFileSync('git', ['remote','add','origin',remote],{cwd:projectPath});
+    const url = '/api/git/branches?path='+encodeURIComponent(projectPath);
+    const first = await app.inject({url,headers:{cookie:ownerCookie}});
+    expect(first.json().branches.map((branch:{name:string})=>branch.name)).toEqual(['fixture-local']);
+    expect((await app.inject({method:'POST',url:'/api/git/fetch',headers:{cookie:ownerCookie},payload:{path:projectPath}})).statusCode).toBe(200);
+    expect((await app.inject({url,headers:{cookie:ownerCookie}})).json().branches.map((branch:{name:string})=>branch.name))
+      .toEqual(['fixture-local','origin/fixture-remote']);
+  });
+
   it('distinguishes inaccessible paths from non-repositories',async()=>{
     const response=await app.inject({url:'/api/git/status?path='+encodeURIComponent(join(projectPath,'missing')),headers:{cookie:ownerCookie}});expect(response.statusCode).toBe(503);expect(response.json().error).toContain('无法检测 Git 仓库');
   });

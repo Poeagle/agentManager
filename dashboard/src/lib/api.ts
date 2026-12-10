@@ -433,14 +433,14 @@ export const api = {
       ),
   },
   sessions: {
-    list: (status?: string, projectId?: string, signal?: AbortSignal, view?: 'summary', sessionId?: string) => {
+    list: (status?: string, projectId?: string, signal?: AbortSignal, view?: 'summary' | 'workspace', sessionId?: string) => {
       const query = new URLSearchParams();
       if (status) query.set('status', status);
       if (projectId) query.set('project_id', projectId);
       if (view) query.set('view', view);
       if (sessionId) query.set('session_id', sessionId);
       const suffix = query.size ? `?${query.toString()}` : '';
-      return fetchJSON<{ sessions: Session[]; view?: 'summary' }>(`/sessions${suffix}`, { signal, priority: sessionId ? 'auto' : 'low' });
+      return fetchJSON<{ sessions: Session[]; view?: 'summary' | 'workspace' }>(`/sessions${suffix}`, { signal, priority: sessionId ? 'auto' : 'low' });
     },
     get: (id: string) => fetchJSON<{ session: Session }>(`/sessions/${id}`, { priority: 'high' }),
     access:(id:string)=>fetchJSON<{grants:TabUserAccess[];users:Array<{id:string;username:string;display_name:string}>}>(`/sessions/${encodeURIComponent(id)}/access`),
@@ -449,7 +449,7 @@ export const api = {
     nativeChildren: (id: string, signal?: AbortSignal) => fetchJSON<{children: NativeAgentChild[]}>(`/sessions/${encodeURIComponent(id)}/native-children`, {signal}),
     nativeChildReplies: (id: string, childId: string, signal?: AbortSignal) => fetchJSON<{replies: string[]}>(`/sessions/${encodeURIComponent(id)}/native-children?child_id=${encodeURIComponent(childId)}`, {signal}),
     ignoreQuestions:(id:string,questionIds:string[],ignored=true)=>fetchJSON<{ok:boolean;ignored_question_ids:string[]}>(`/sessions/${encodeURIComponent(id)}/questions/ignore`,{method:'POST',body:JSON.stringify({question_ids:questionIds,ignored})}),
-    create: (data: { project_path: string; allow_private_knowledge?: boolean; task?: string; mode?: 'session' | 'terminal'; project_id?: string; cli_type?: string;environment_id?:string;client_id?:string }) =>
+    create: (data: { project_path: string; allow_private_knowledge?: boolean; task?: string; mode?: 'session' | 'terminal'; project_id?: string; cli_type?: string;environment_id?:string;client_id?:string;background_start?:boolean }) =>
       fetchJSON<{ ok: boolean; session: Session }>('/sessions', {
         method: 'POST',
         body: JSON.stringify(data),
@@ -571,8 +571,10 @@ export const api = {
       }),
     delete: (id: string) =>
       fetchJSON<{ ok: boolean }>(`/scheduled-tasks/${id}`, { method: 'DELETE' }),
-    run: (id: string) =>
-      fetchJSON<{ ok: boolean; run: ScheduledTaskRun }>(`/scheduled-tasks/${id}/run`, { method: 'POST' }),
+    run: (id: string, background = false) =>
+      fetchJSON<{ ok: boolean; run: {runId:string;status:ScheduledTaskRun['status'];sessionId:string|null;error?:string} }>(
+        `/scheduled-tasks/${id}/run${background ? '?background=true' : ''}`, { method: 'POST' },
+      ),
     runs: (id: string) =>
       fetchJSON<{ runs: ScheduledTaskRun[] }>(`/scheduled-tasks/${id}/runs`),
   },
@@ -645,11 +647,11 @@ export const api = {
         fileEndpoint(`/files/upload?path=${encodeURIComponent(path)}&filename=${encodeURIComponent(file.name)}`, projectId),
         file, onProgress,
       ),
-    list: (path: string, showHidden?: boolean, projectId?: string) =>
-      fetchJSON<{ path: string; files: FileEntry[] }>(fileEndpoint(`/files?path=${encodeURIComponent(path)}${showHidden ? '&showHidden=true' : ''}`, projectId)),
-    read: (path: string, projectId?: string, options?: { line: number; signal?: AbortSignal }) =>
+    list: (path: string, showHidden?: boolean, projectId?: string, signal?: AbortSignal) =>
+      fetchJSON<{ path: string; files: FileEntry[] }>(fileEndpoint(`/files?path=${encodeURIComponent(path)}${showHidden ? '&showHidden=true' : ''}`, projectId), {signal}),
+    read: (path: string, projectId?: string, options?: { line?: number; signal?: AbortSignal }) =>
       fetchJSON<{ path: string; content: string; extension: string; size: number; previewType?: FilePreviewType; lineWindow?: FileLineWindow }>(
-        fileEndpoint(`/files/read?path=${encodeURIComponent(path)}${options ? '&line=' + options.line : ''}`, projectId),
+        fileEndpoint(`/files/read?path=${encodeURIComponent(path)}${options?.line === undefined ? '' : '&line=' + options.line}`, projectId),
         options?.signal ? { signal: options.signal } : undefined,
       ),
     previewUrl:(path:string,projectId?:string)=>`${API_BASE}${fileEndpoint(`/files/preview?path=${encodeURIComponent(path)}`,projectId)}`,
@@ -783,7 +785,7 @@ export const api = {
     controls:(sessionId:string,refresh=false)=>fetchJSON<ConversationControlsData>(`/sessions/${encodeURIComponent(sessionId)}/controls${refresh?'?refresh=true':''}`),
     contextBreakdown:(sessionId:string,refresh=false,signal?:AbortSignal)=>fetchJSON<{context:ConversationContextBreakdown}>(`/sessions/${encodeURIComponent(sessionId)}/context-breakdown${refresh?'?refresh=true':''}`,{signal}),
     setControls:(sessionId:string,value:AgentModelPreference|null)=>fetchJSON<{ok:boolean;pending:AgentModelPreference|null;pending_status?:'saved'|'submitted'|null;model?:string;effort?:string;provider?:string;service_tier?:string}>(`/sessions/${encodeURIComponent(sessionId)}/controls`,{method:'PUT',body:JSON.stringify(value)}),
-    conversation:(sessionId:string,query:{after?:string;before?:string;limit?:string;include_context?:'true'}={},signal?:AbortSignal)=>fetchJSON<ConversationPage>(`/sessions/${encodeURIComponent(sessionId)}/conversation?${new URLSearchParams(query)}`,{signal, priority: query.before || query.after ? 'auto' : 'high'}),
+    conversation:(sessionId:string,query:{after?:string;before?:string;limit?:string;include_context?:'true';include_runtime?:'false'}={},signal?:AbortSignal)=>fetchJSON<ConversationPage>(`/sessions/${encodeURIComponent(sessionId)}/conversation?${new URLSearchParams(query)}`,{signal, priority: query.before || query.after ? 'auto' : 'high'}),
     conversationBrief: (sessionId: string, nativeId: string, draftBytes: number, signal?: AbortSignal) =>
       fetchJSON<{prefix:string}>(`/sessions/${encodeURIComponent(sessionId)}/conversation/brief?${new URLSearchParams({
         expected_native_id: nativeId, draft_bytes: String(draftBytes),
@@ -946,7 +948,7 @@ export function scopeProjectFiles(files: typeof api.files, projectId?: string): 
   return {
     createUploadDirectory: (path, child) => files.createUploadDirectory(path,child,projectId),
     createDirectory: (path) => files.createDirectory(path, projectId),
-    list: (path, hidden) => files.list(path, hidden, projectId),
+    list: (path, hidden, _projectId, signal) => signal ? files.list(path, hidden, projectId, signal) : files.list(path, hidden, projectId),
     read: (path, _projectId, options) => options ? files.read(path, projectId, options) : files.read(path, projectId),
     previewUrl: (path) => files.previewUrl(path,projectId),
     preview: (path, signal,_projectId,onFonts) => onFonts?files.preview(path, signal, projectId,onFonts):files.preview(path, signal, projectId),

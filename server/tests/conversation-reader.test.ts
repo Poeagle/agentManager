@@ -6,6 +6,7 @@ import websocket from '@fastify/websocket';
 import {createTestDatabase} from './helpers/database.js';
 import {authHook,createSession,createUser} from '../src/auth.js';
 import {getDb} from '../src/db/index.js';
+import * as agentSession from '../src/services/agents/session.js';
 import {agentRoutes} from '../src/routes/agent.js';
 import {fileRoutes} from '../src/routes/files.js';
 import {conversationMessageId,readConversation,type ConversationMessage} from '../src/services/conversation-reader.js';
@@ -30,6 +31,18 @@ beforeEach(async()=>{
 });
 afterEach(async()=>{await app.close();vi.unstubAllEnvs();cleanup();});
 describe('public conversation pages',()=>{
+  it('serves visible history without asking the native runtime when requested', async () => {
+    writeFileSync(file, user('first screen') + final('ready to display'));
+    const runtime = vi.spyOn(agentSession, 'readAgentRuntime').mockRejectedValue(new Error('engine connecting'));
+    try {
+      const response = await app.inject({url:'/api/sessions/chat/conversation?include_runtime=false',headers:{cookie}});
+      expect(response.statusCode).toBe(200);
+      expect(response.json().messages.map((message: ConversationMessage) => message.text)).toEqual(['first screen','ready to display']);
+      expect(response.json().runtime).toBeNull();
+      expect(runtime).not.toHaveBeenCalled();
+    } finally { runtime.mockRestore(); }
+  });
+
   it('restores a completed Codex image from an incrementally written native extension', async () => {
     const projectPath=join(dbDirPath,'image-project');
     mkdirSync(projectPath);

@@ -166,6 +166,7 @@ interface FileTab {
   previewType?: FilePreviewType;
   lineWindow?: FileLineWindow;
   previewRevision?: number;
+  needsRead?: boolean;
 }
 
 interface CompareState {
@@ -839,7 +840,12 @@ export function FileExplorer({ rootPath, projectId, instanceId, active = true, r
     positionedRead.current = null;
     // A link to another line of a partial file needs a fresh window.
     const existing = tabs.find(t => t.path === path);
-    if (existing && (!existing.lineWindow || !position || existing.lineWindow.targetLine === position.line)) {
+    if (existing?.needsRead && !position) {
+      if (pin && !existing.pinned) updateTab(path, {pinned:true});
+      setActiveTabPath(path);
+      return;
+    }
+    if (existing && !existing.needsRead && (!existing.lineWindow || !position || existing.lineWindow.targetLine === position.line)) {
       const pinned = existing.pinned || pin;
       const viewMode = defaultFileViewMode(existing);
       if (pinned !== existing.pinned || viewMode !== existing.viewMode) updateTab(path, { pinned, viewMode });
@@ -901,6 +907,26 @@ export function FileExplorer({ rootPath, projectId, instanceId, active = true, r
       }
     }
   }
+
+  const awaitingTab = activeTab?.needsRead ? activeTab.path : null;
+  const [retryTabRead, setRetryTabRead] = useState(0);
+  const [tabReadError, setTabReadError] = useState<{path:string; message:string} | null>(null);
+  const activeTabReadError = tabReadError?.path === awaitingTab ? tabReadError.message : null;
+  useEffect(() => {
+    if (!awaitingTab) return;
+    const controller = new AbortController();
+    setTabReadError(null);
+    void filesApi.read(awaitingTab, undefined, {signal:controller.signal}).then(data => {
+      if (!controller.signal.aborted) updateTab(awaitingTab, {
+        content:data.content, editedContent:data.content, extension:data.extension,
+        size:data.size, previewType:data.previewType, lineWindow:data.lineWindow,
+        viewMode:defaultFileViewMode(data), needsRead:false,
+      });
+    }).catch(error => {
+      if (!controller.signal.aborted) setTabReadError({path:awaitingTab, message:getErrorMessage(error, 'Failed to read file')});
+    });
+    return () => controller.abort();
+  }, [awaitingTab, retryTabRead, filesApi, updateTab]);
 
   // A linked document gets its own tab so the source stays one click away.
   function followDocumentFile(path:string,fragment?:string) {
@@ -993,8 +1019,8 @@ export function FileExplorer({ rootPath, projectId, instanceId, active = true, r
       const hunks = parseHunks(diff);
       const leftTab = tabs.find(t => t.path === leftPath);
       const rightTab = tabs.find(t => t.path === rightPath);
-      const leftContent = leftTab?.editedContent ?? (await filesApi.read(leftPath)).content;
-      const rightContent = rightTab?.editedContent ?? (await filesApi.read(rightPath)).content;
+      const leftContent = leftTab && !leftTab.needsRead ? leftTab.editedContent : (await filesApi.read(leftPath)).content;
+      const rightContent = rightTab && !rightTab.needsRead ? rightTab.editedContent : (await filesApi.read(rightPath)).content;
 
       setCompareState({
         leftPath,
@@ -1240,86 +1266,74 @@ export function FileExplorer({ rootPath, projectId, instanceId, active = true, r
     const requestSequence = ++rootLoadSequence.current;
     let cancelled = false;
 
+    const savedState = instanceId ? loadExplorerState(instanceId, rootPath) : null;
+    if (!tabsRestoredRef.current) {
+      tabsRestoredRef.current = true;
+      const savedTabs = savedState?.openTabPaths?.length ? savedState.openTabPaths
+        : savedState?.selectedFile ? [{path:savedState.selectedFile, pinned:true}] : [];
+      const restoredTabs: FileTab[] = savedTabs
+        .filter(({path}) => isWithinExplorerRoot(path, rootPath))
+        .map(({path, pinned}) => ({
+          path, name:path.split('/').pop() || path, pinned, content:'', editedContent:'',
+          extension:'', size:0, viewMode:'edit', needsRead:true,
+        }));
+      if (restoredTabs.length) {
+        setTabs(restoredTabs);
+        setActiveTabPath(restoredTabs.find(tab => tab.path === savedState?.activeTabPath)?.path ?? restoredTabs[0].path);
+      }
+    }
+
+    const controller = new AbortController();
+    const expandedPaths = new Set(savedState?.expandedPaths ?? []);
+    const current = () => !cancelled && requestSequence === rootLoadSequence.current;
+    const toNodes = (path: string, files: FileEntry[]): TreeNode[] => files.map(entry => {
+      const fullPath = `${path}/${entry.name}`;
+      return {entry, fullPath, loaded:false, expanded:entry.type === 'directory' && expandedPaths.has(fullPath)};
+    });
+    const restoreBranch = async (node: TreeNode): Promise<void> => {
+      if (!node.expanded || !current()) return;
+      try {
+        const data = await filesApi.list(node.fullPath, showHidden, undefined, controller.signal);
+        if (!current()) return;
+        const children = toNodes(node.fullPath, data.files);
+        setTree(previous => {
+          const branch = findNodeInTree(previous, node.fullPath);
+          return branch && !branch.loaded ? updateNodeInTree(previous, node.fullPath, {children, loaded:true}) : previous;
+        });
+        await Promise.all(children.map(restoreBranch));
+      } catch {
+        if (current()) setTree(previous => {
+          const branch = findNodeInTree(previous, node.fullPath);
+          return branch && !branch.loaded ? updateNodeInTree(previous, node.fullPath, {expanded:false}) : previous;
+        });
+      }
+    };
     const load = async () => {
       try {
-        const data = await filesApi.list(currentPath, showHidden);
-        const savedState = instanceId ? loadExplorerState(instanceId, rootPath) : null;
-        const expandedPaths = new Set(savedState?.expandedPaths ?? []);
-        const rootNodes: TreeNode[] = data.files.map((file) => ({
-          entry: file,
-          fullPath: `${currentPath}/${file.name}`,
-          children: undefined,
-          loaded: false,
-          expanded: false,
-        }));
-        const restoredTree = await restoreExpandedNodes(rootNodes, expandedPaths, showHidden, filesApi);
-
-        let restoredTabs: FileTab[] = [];
-        if (!tabsRestoredRef.current && savedState?.openTabPaths?.length) {
-          const loadedTabs = await Promise.all(savedState.openTabPaths.map(async ({ path, pinned }) => {
-            try {
-              const fileData = await filesApi.read(path);
-              return {
-                path: fileData.path,
-                name: path.split('/').pop() || path,
-                pinned,
-                content: fileData.content,
-                editedContent: fileData.content,
-                extension: fileData.extension,
-                size: fileData.size,
-                previewType: fileData.previewType,
-                viewMode: defaultFileViewMode(fileData),
-              };
-            } catch {
-              return null;
-            }
-          }));
-          restoredTabs = loadedTabs.filter((tab) => tab !== null);
-        } else if (!tabsRestoredRef.current && savedState?.selectedFile) {
-          try {
-            const fileData = await filesApi.read(savedState.selectedFile);
-            restoredTabs = [{
-              path: fileData.path,
-              name: savedState.selectedFile.split('/').pop() || savedState.selectedFile,
-              pinned: true,
-              content: fileData.content,
-              editedContent: fileData.content,
-              extension: fileData.extension,
-              size: fileData.size,
-              previewType: fileData.previewType,
-              viewMode: defaultFileViewMode(fileData),
-            }];
-          } catch {
-            // The legacy file may have been deleted.
-          }
-        }
-
-        if (cancelled || requestSequence !== rootLoadSequence.current) return;
+        const data = await filesApi.list(currentPath, showHidden, undefined, controller.signal);
+        if (!current()) return;
+        const nodes = toNodes(currentPath, data.files);
         restoringRef.current = true;
-        setTree(restoredTree);
-        if (restoredTabs.length > 0) {
-          setTabs(restoredTabs);
-          const savedActivePath = savedState?.activeTabPath;
-          setActiveTabPath(
-            savedActivePath && restoredTabs.some((tab) => tab.path === savedActivePath)
-              ? savedActivePath
-              : restoredTabs[0].path,
-          );
-        }
-        tabsRestoredRef.current = true;
+        setTree(nodes);
         setRootLoaded(true);
-        restoringRef.current = false;
+        await Promise.all(nodes.map(restoreBranch));
       } catch (error) {
-        if (cancelled || requestSequence !== rootLoadSequence.current) return;
-        restoringRef.current = false;
-        setFileError(getErrorMessage(error, 'Failed to load directory'));
-        setRootLoaded(true);
+        if (current()) {
+          setFileError(getErrorMessage(error, 'Failed to load directory'));
+          setRootLoaded(true);
+        }
+      } finally {
+        if (current()) {
+          restoringRef.current = false;
+          setTree(previous => [...previous]);
+        }
       }
     };
 
     void load();
     return () => {
       cancelled = true;
+      controller.abort();
     };
   }, [loadTree, currentPath, instanceId, showHidden, filesApi, rootPath, fileOnly]);
 
@@ -1432,7 +1446,7 @@ export function FileExplorer({ rootPath, projectId, instanceId, active = true, r
       if(sequence!==rootLoadSequence.current) return;
       setTree(refreshed);
       let keptDraft=!!snapshot && snapshot.editedContent!==snapshot.content;
-      if(snapshot && !keptDraft) {
+      if(snapshot && !snapshot.needsRead && !keptDraft) {
         const line = snapshot.lineWindow?.targetLine ??
           (readOnly && openFileRequest?.path === snapshot.path ? openFileRequest.position?.line : undefined);
         const data = line ? await filesApi.read(snapshot.path, undefined, { line }) : await filesApi.read(snapshot.path);
@@ -2024,7 +2038,7 @@ export function FileExplorer({ rootPath, projectId, instanceId, active = true, r
         )}
 
         {/* Active tab file info bar + editor (hidden during compare) */}
-        {!compareState && activeTab && (
+        {!compareState && activeTab && !activeTab.needsRead && (
           <>
             <div
               className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 px-4 py-1.5 text-xs"
@@ -2168,11 +2182,14 @@ export function FileExplorer({ rootPath, projectId, instanceId, active = true, r
             )}
           </>
         )}
-        {fileLoading && !activeTab && !compareState && (
+        {((fileLoading && !activeTab) || (awaitingTab && !activeTabReadError)) && !compareState && (
           <div className="flex-1 flex items-center justify-center">
             <Loader2 className="w-5 h-5 animate-spin" style={{ color: 'var(--text-secondary)' }} />
           </div>
         )}
+        {activeTabReadError && !compareState && <div role="alert" className="p-4 text-xs">
+          {activeTabReadError} <button type="button" className="ml-3 underline" onClick={() => setRetryTabRead(value => value + 1)}>重试</button>
+        </div>}
         {fileError && (
           <div className="flex-1 flex items-center justify-center text-xs" style={{ color: 'var(--error)' }}>
             {fileError}

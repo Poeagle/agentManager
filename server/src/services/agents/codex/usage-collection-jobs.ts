@@ -37,9 +37,11 @@ function startWorker(): CollectionWorker {
 }
 
 export function runUsageJob(job: UsageJob): Promise<void> {
-  if (stopping || outstanding >= 32) {
-    return Promise.reject(new Error(unavailable.message));
-  }
+  return tryRunUsageJob(job) ?? Promise.reject(new Error(unavailable.message));
+}
+
+export function tryRunUsageJob(job: UsageJob): Promise<void> | undefined {
+  if (stopping || outstanding >= 32) return;
   outstanding++;
   const task = tail.then(async () => {
     if (stopping) throw new Error(unavailable.message);
