@@ -46,7 +46,7 @@ export function ChannelDirectoryDialog({directories, onClose, onSave}: {
 const primaryButton = field + ' border-[var(--accent)] bg-[var(--accent)] font-medium text-white';
 export type ChannelSettingsMode = 'add' | 'bot' | 'binding' | 'conversation';
 
-export function ChannelSettings({mode, tab, directory, chat, userId, canWriteTab, canManageConnections, onClose, onSaved}: {
+export function ChannelSettings({mode, tab, directory, chat, userId, canWriteTab, canManageConnections, canBindOtherUsers, onClose, onSaved}: {
   mode: ChannelSettingsMode;
   tab?: ChannelTab;
   directory?: ChannelDirectory;
@@ -54,6 +54,7 @@ export function ChannelSettings({mode, tab, directory, chat, userId, canWriteTab
   userId: string;
   canWriteTab: boolean;
   canManageConnections: boolean;
+  canBindOtherUsers: boolean;
   onClose: () => void;
   onSaved: (id: string, chatId?: string) => void;
 }) {
@@ -75,7 +76,7 @@ export function ChannelSettings({mode, tab, directory, chat, userId, canWriteTab
       </p>}
       {showConnection && <ChannelConnections channelId={channelId} kinds={directory?.kinds ?? []}
         userId={userId} onCreated={id => onSaved('channel:' + id)} />}
-      {showBinding && channelId && tab && <ChannelUserBinding channelId={channelId} userId={userId} bindingId={chat?.binding_id}
+      {showBinding && channelId && tab && <ChannelUserBinding channelId={channelId} userId={userId} bindingId={chat?.binding_id} canBindOtherUsers={canBindOtherUsers}
         busy={busy} onBusyChange={setBusy} onSaved={id => onSaved(tab.id,id)} />}
       {mode === 'conversation' && chat?.binding_id && !showBinding && <p className="text-sm">此会话绑定到你的平台用户。</p>}
       {showProfile && <div className={showBinding ? 'border-t pt-4' : ''} style={{borderColor:'var(--border)'}}>

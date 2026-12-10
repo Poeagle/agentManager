@@ -1,12 +1,12 @@
 import { ensureChannelSession } from '../services/platform-ai/channel-session.js';
-import type { FastifyPluginAsync } from 'fastify';
+import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 import { nanoid } from 'nanoid';
 import { z, ZodError } from 'zod';
 import { getDb } from '../db/index.js';
 import { findUserById, managedTabTransport, requestSessionUser, sessionAccessChanged } from '../auth.js';
-import { effectivePermissions, requirePermission, userHasPermission } from '../services/rbac.js';
+import { effectivePermissions, grantsAllow, requirePermission, userHasPermission, type PermissionKey } from '../services/rbac.js';
 import { readAiConfig, safeAiConfig, updateAiConfig, publicFailure } from '../services/platform-ai/config.js';
-import { ChannelError, decodeCallback, getChannel, listChannels, isQqWebSocket, safeChannel, saveChannel, testChannelConnection } from '../services/platform-ai/channels.js';
+import { ChannelError, personalChannelIds, decodeCallback, getChannel, listChannels, isQqWebSocket, safeChannel, saveChannel, testChannelConnection } from '../services/platform-ai/channels.js';
 import { acceptChannelMessage } from '../services/platform-ai/ingress.js';
 import { QqBotManager } from '../services/platform-ai/qq-bot.js';
 import { WecomBotManager } from '../services/platform-ai/wecom-bot.js';
@@ -53,6 +53,26 @@ function refreshChannelAccess(channelId: string, externalUserId?: string) {
     WHERE channel_id=? AND session_id IS NOT NULL AND (? IS NULL OR external_user_id=?)`)
     .all(channelId,externalUserId ?? null,externalUserId ?? null) as {session_id:string}[];
   for (const row of rows) sessionAccessChanged(row.session_id);
+}
+
+function channelManagementScope(req: FastifyRequest, reply: FastifyReply) {
+  if (req.user) {
+    const grants = effectivePermissions(req.user.id);
+    const allowed = (key: PermissionKey) => grantsAllow(grants,key,'write')
+      && (!req.apiKeyGrants || grantsAllow(req.apiKeyGrants,key,'write'));
+    if (allowed('settings') && allowed('roles')) return 'all';
+    if (allowed('channels')) return 'personal';
+  }
+  reply.code(403).send({error:'权限不足',permission:'channels',required:'write'});
+}
+
+function requirePersonalChannel(userId: string, channelId: string) {
+  if (!personalChannelIds(userId,channelId).length) throw new ChannelError('渠道不存在或不可管理',404);
+}
+
+function requirePersonalBinding(req: FastifyRequest, channelId: string, userId: string) {
+  if (userId !== req.user!.id) throw new ChannelError('只能为自己的平台账号绑定渠道',403);
+  requirePersonalChannel(userId,channelId);
 }
 
 export const platformAiRoutes: FastifyPluginAsync<{ runWorker?: boolean }> = async (app, options) => {
@@ -119,24 +139,31 @@ export const platformAiRoutes: FastifyPluginAsync<{ runWorker?: boolean }> = asy
   });
 
   app.get('/platform-ai/channels', async (req, reply) => {
-    if (!requirePermission(req, reply, 'settings', 'write') || !requirePermission(req, reply, 'roles', 'write')) return;
+    const scope = channelManagementScope(req,reply);
+    if (!scope) return;
     const {channel_id = null} = z.object({channel_id:idSchema.optional()}).parse(req.query);
+    if (scope === 'personal' && channel_id) requirePersonalChannel(req.user!.id,channel_id);
     const channel = channel_id ? getChannel(channel_id) : undefined;
     if (channel_id && !channel) return reply.code(404).send({error:'渠道不存在'});
+    const ids = channel_id ? [channel_id] : scope === 'personal' ? personalChannelIds(req.user!.id) : undefined;
+    const filter = {ids:ids ? JSON.stringify(ids) : null};
     const bindings = getDb().prepare(`SELECT b.*,u.username,u.display_name FROM platform_ai_bindings b
-      JOIN users u ON u.id=b.user_id WHERE (? IS NULL OR b.channel_id=?) ORDER BY b.rowid`).all(channel_id, channel_id);
+      JOIN users u ON u.id=b.user_id WHERE (@ids IS NULL OR b.channel_id IN (SELECT value FROM json_each(@ids))) ORDER BY b.rowid`).all(filter);
     const senders = getDb().prepare(`SELECT s.* FROM platform_ai_channel_senders s
       LEFT JOIN platform_ai_bindings b ON b.channel_id=s.channel_id AND b.external_user_id=s.external_user_id
-      WHERE b.id IS NULL AND (? IS NULL OR s.channel_id=?) ORDER BY s.last_seen_at DESC LIMIT 200`).all(channel_id, channel_id);
+      WHERE b.id IS NULL AND (@ids IS NULL OR s.channel_id IN (SELECT value FROM json_each(@ids))) ORDER BY s.last_seen_at DESC LIMIT 200`).all(filter);
     const notification_targets = getDb().prepare(`SELECT n.*,u.username,u.display_name FROM platform_ai_notification_targets n
-      JOIN users u ON u.id=n.user_id WHERE (? IS NULL OR n.channel_id=?) ORDER BY n.rowid`).all(channel_id, channel_id);
-    return { channels: channel ? [safeChannel(channel)] : listChannels(), bindings, senders, notification_targets };
+      JOIN users u ON u.id=n.user_id WHERE (@ids IS NULL OR n.channel_id IN (SELECT value FROM json_each(@ids))) ORDER BY n.rowid`).all(filter);
+    const channels = channel ? [safeChannel(channel)] : ids ? ids.map(id=>safeChannel(getChannel(id)!)) : listChannels();
+    return {channels, bindings, senders, notification_targets};
   });
   app.post<{Params: {id: string}}>('/platform-ai/channels/:id/bot-secret', async (req, reply) => {
-    if (!requirePermission(req, reply, 'settings', 'write') || !requirePermission(req, reply, 'roles', 'write')) return;
+    const scope = channelManagementScope(req,reply);
+    if (!scope) return;
     const user = requestSessionUser(req);
     if (!user || user.id !== req.user!.id || managedTabTransport(req)) return reply.code(403).send({error:'请在网页登录后查看 Bot Secret'});
     const id = idSchema.parse(req.params.id);
+    if (scope === 'personal') requirePersonalChannel(user.id,id);
     const visible = getDb().prepare(`SELECT 1 FROM platform_ai_channels ch WHERE ch.id=? AND
       (ch.owner_id=? OR EXISTS (SELECT 1 FROM platform_ai_bindings b WHERE b.channel_id=ch.id AND b.user_id=?))`).get(id, user.id, user.id);
     const channel = visible ? getChannel(id) : undefined;
@@ -144,18 +171,26 @@ export const platformAiRoutes: FastifyPluginAsync<{ runWorker?: boolean }> = asy
     return reply.header('Cache-Control', 'no-store').send({bot_secret: channel.secrets.bot_secret});
   });
   app.post('/platform-ai/channels', async (req, reply) => {
-    if (!requirePermission(req, reply, 'settings', 'write') || !requirePermission(req, reply, 'roles', 'write')) return;
+    const scope = channelManagementScope(req,reply);
+    if (!scope) return;
     const {create_tab} = z.object({create_tab:z.literal('true').optional()}).parse(req.query);
-    return { channel: saveChannel(req.body, undefined, create_tab ? req.user!.id : undefined) };
+    if (scope === 'personal' && z.object({kind:z.string()}).parse(req.body).kind === 'webhook') {
+      throw new ChannelError('通用 Webhook 的自定义出站地址由平台渠道管理员配置',403);
+    }
+    return { channel: saveChannel(req.body, undefined, create_tab || scope === 'personal' ? req.user!.id : undefined) };
   });
   app.put<{Params: {id: string}}>('/platform-ai/channels/:id', async (req, reply) => {
-    if (!requirePermission(req, reply, 'settings', 'write') || !requirePermission(req, reply, 'roles', 'write')) return;
+    const scope = channelManagementScope(req,reply);
+    if (!scope) return;
+    if (scope === 'personal') requirePersonalChannel(req.user!.id,req.params.id);
     const channel = saveChannel(req.body, req.params.id);
     refreshChannelAccess(req.params.id);
     return { channel };
   });
   app.delete<{Params: {id: string}}>('/platform-ai/channels/:id', async (req, reply) => {
-    if (!requirePermission(req, reply, 'settings', 'write') || !requirePermission(req, reply, 'roles', 'write')) return;
+    const scope = channelManagementScope(req,reply);
+    if (!scope) return;
+    if (scope === 'personal') requirePersonalChannel(req.user!.id,req.params.id);
     const linked = getDb().prepare('SELECT 1 FROM platform_ai_conversations WHERE channel_id=? UNION ALL SELECT 1 FROM platform_ai_outbox WHERE destination_channel_id=? LIMIT 1').get(req.params.id, req.params.id);
     if (linked) return reply.code(409).send({ error: '该渠道已有对话记录，请停用渠道以保留任务和历史' });
     getDb().prepare('DELETE FROM platform_ai_channels WHERE id=?').run(req.params.id);
@@ -163,7 +198,9 @@ export const platformAiRoutes: FastifyPluginAsync<{ runWorker?: boolean }> = asy
     return { ok: true };
   });
   app.post<{Params: {id: string}}>('/platform-ai/channels/:id/test', async (req, reply) => {
-    if (!requirePermission(req, reply, 'settings', 'write') || !requirePermission(req, reply, 'roles', 'write')) return;
+    const scope = channelManagementScope(req,reply);
+    if (!scope) return;
+    if (scope === 'personal') requirePersonalChannel(req.user!.id,req.params.id);
     const input=z.object({mode:z.enum(['connection','image_card']).default('connection'),recipient_id:idSchema.optional()}).strict().parse(req.body??{});
     const channel = getChannel(req.params.id);
     if (!channel) return reply.code(404).send({error: '渠道不存在'});
@@ -181,7 +218,9 @@ export const platformAiRoutes: FastifyPluginAsync<{ runWorker?: boolean }> = asy
     return testChannelConnection(channel);
   });
   app.post<{Params: {id: string}}>('/platform-ai/channels/:id/reconnect', async (req, reply) => {
-    if (!requirePermission(req, reply, 'settings', 'write') || !requirePermission(req, reply, 'roles', 'write')) return;
+    const scope = channelManagementScope(req,reply);
+    if (!scope) return;
+    if (scope === 'personal') requirePersonalChannel(req.user!.id,req.params.id);
     const channel = getChannel(req.params.id);
     if (!channel || !channel.enabled || (channel.kind !== 'wecom_bot' && !isQqWebSocket(channel))) {
       return reply.code(400).send({error: '请选择已启用的长连接机器人渠道'});
@@ -192,8 +231,10 @@ export const platformAiRoutes: FastifyPluginAsync<{ runWorker?: boolean }> = asy
     return {ok: true};
   });
   app.post('/platform-ai/notification-targets', async (req, reply) => {
-    if (!requirePermission(req, reply, 'settings', 'write') || !requirePermission(req, reply, 'roles', 'write')) return;
+    const scope = channelManagementScope(req,reply);
+    if (!scope) return;
     const input = z.object({channel_id: idSchema, user_id: idSchema}).strict().parse(req.body);
+    if (scope === 'personal') requirePersonalBinding(req,input.channel_id,input.user_id);
     if (getChannel(input.channel_id)?.kind !== 'wecom_webhook') return reply.code(400).send({error: '通知订阅请选择企业微信群机器人渠道'});
     const user = findUserById(input.user_id);
     if (!user || user.disabled) return reply.code(400).send({error: '请选择有效的平台用户'});
@@ -201,14 +242,23 @@ export const platformAiRoutes: FastifyPluginAsync<{ runWorker?: boolean }> = asy
     return {ok: true};
   });
   app.delete<{Params: {id: string}}>('/platform-ai/notification-targets/:id', async (req, reply) => {
-    if (!requirePermission(req, reply, 'settings', 'write') || !requirePermission(req, reply, 'roles', 'write')) return;
+    const scope = channelManagementScope(req,reply);
+    if (!scope) return;
+    if (scope === 'personal') {
+      const target = getDb().prepare('SELECT channel_id,user_id FROM platform_ai_notification_targets WHERE id=?')
+        .get(req.params.id) as {channel_id:string;user_id:string}|undefined;
+      if (!target || target.user_id !== req.user!.id) throw new ChannelError('通知订阅不存在',404);
+      requirePersonalChannel(target.user_id,target.channel_id);
+    }
     getDb().prepare('DELETE FROM platform_ai_notification_targets WHERE id=?').run(req.params.id);
     return {ok: true};
   });
   app.post('/platform-ai/bindings', async (req, reply) => {
-    if (!requirePermission(req, reply, 'settings', 'write') || !requirePermission(req, reply, 'roles', 'write')) return;
+    const scope = channelManagementScope(req,reply);
+    if (!scope) return;
     const input = z.object({ channel_id: idSchema, external_user_id: idSchema.trim().min(1), user_id: idSchema,
       open_conversation: z.boolean().optional() }).strict().parse(req.body);
+    if (scope === 'personal') requirePersonalBinding(req,input.channel_id,input.user_id);
     const channel = getChannel(input.channel_id);
     if (!channel) return reply.code(404).send({ error: '渠道不存在' });
     if (channel.kind === 'wecom_webhook') return reply.code(400).send({error: '群 Webhook 只接收通知，请使用任务通知订阅'});
@@ -226,7 +276,14 @@ export const platformAiRoutes: FastifyPluginAsync<{ runWorker?: boolean }> = asy
     return {ok: true, ...(conversation && input.user_id === req.user!.id ? {conversation_id:conversation.id} : {})};
   });
   app.delete<{Params: {id: string}}>('/platform-ai/bindings/:id', async (req, reply) => {
-    if (!requirePermission(req, reply, 'settings', 'write') || !requirePermission(req, reply, 'roles', 'write')) return;
+    const scope = channelManagementScope(req,reply);
+    if (!scope) return;
+    if (scope === 'personal') {
+      const binding = getDb().prepare('SELECT channel_id,user_id FROM platform_ai_bindings WHERE id=?')
+        .get(req.params.id) as {channel_id:string;user_id:string}|undefined;
+      if (!binding || binding.user_id !== req.user!.id) throw new ChannelError('身份绑定不存在',404);
+      requirePersonalChannel(binding.user_id,binding.channel_id);
+    }
     const removed = getDb().prepare('DELETE FROM platform_ai_bindings WHERE id=? RETURNING channel_id,external_user_id')
       .get(req.params.id) as {channel_id:string; external_user_id:string}|undefined;
     if (removed) refreshChannelAccess(removed.channel_id,removed.external_user_id);

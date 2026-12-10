@@ -99,7 +99,9 @@
 
 受管 Codex 渠道会话尚未加载时，平台先恢复原线程。普通入站和企微引用回复执行已配置的自动原生压缩、简要压缩或新开。明确的订阅拒绝可触发自动切号。普通入站遇到确认尚未提交的暂时故障时保持 `queued`，平台沿用原消息标识自动重试。用 `GET /api/platform-ai/conversations/:id` 查看 `messages[].status` 与 `messages[].error`。`native_pending` 表示等待原生回执；轮次重试或换号接续时，`native_client_id` 跟随当前待核对的原生输入。
 
-网页 Channels 侧栏按渠道目录、机器人、会话展开。目录行的「＋」创建机器人，机器人行的齿轮管理连接及 Bot 参数，机器人行的「＋」添加用户绑定。具有设置和角色写权限的用户在网页通过 `POST /api/platform-ai/bindings` 保存 `{channel_id, external_user_id, user_id, open_conversation?: boolean}`。指定 `open_conversation:true` 时创建或复用该用户的私聊，`conversation_id` 只返回给会话归属用户。管理范围内的单个机器人及绑定使用 `GET /api/platform-ai/channels` 并传 `query: {"channel_id":"<id>"}`。已配置的 Bot Secret 由有权限的网页登录用户按需查看。
+网页 Channels 侧栏按渠道目录、机器人、会话展开。顶部「＋」在个人侧栏保存目录，目录行的「＋」创建连接，机器人齿轮管理连接参数，机器人行的「＋」添加绑定。管理员可在「权限管理 → 角色定义」授予「管理自己的渠道连接」（`channels:write`）。获授权的用户可以创建和管理自己的企微、QQ、微信公众号等平台连接，绑定自己的平台身份。跨用户身份映射、共享连接和自定义出站地址的通用 Webhook 由具备平台设置与角色写权限的渠道管理员配置。
+
+在网页保存连接后，通过 `GET /api/platform-ai/channels` 传 `query: {"channel_id":"<id>"}` 核对当前管理范围内的连接及绑定。网页通过 `POST /api/platform-ai/bindings` 提交 `{channel_id, external_user_id, user_id, open_conversation?: boolean}`。个人渠道的 `user_id` 取当前用户。指定 `open_conversation:true` 时创建或复用私聊，`conversation_id` 只返回给会话归属用户。群通知订阅用 `POST /api/platform-ai/notification-targets` 提交 `{channel_id,user_id}`。Bot Secret 仅由有相应管理权限的网页登录用户按需查看。
 
 QQ 机器人在 QQ 后台和平台使用相同的接入方式。在网页的机器人设置中配置。创建表单通过 `POST /api/platform-ai/channels?create_tab=true` 保存，已有渠道设置通过 `PUT /api/platform-ai/channels/:id` 更新，传 `{name, kind:"qq", enabled, config:{app_id, transport:"websocket"}, secrets:{app_secret}}`。更新时省略凭据可保留原值。WebSocket 主动连接 QQ，不需要公网回调。已有未指定 transport 的配置按 Webhook 读取，显式指定 `transport:"webhook"` 时使用返回的 `callback_path` 配置 QQ 公网 HTTPS 回调。网页的「测试连接」通过 `POST /api/platform-ai/channels/:id/test` 检查在线认证，「重新连接」通过 `POST /api/platform-ai/channels/:id/reconnect` 重启连接。测试不会额外启动一个连接。先在 QQ 发一条文字，再按返回的 `senders` 绑定 OpenID。
 

@@ -34,6 +34,7 @@ description: Use AgentManager tools for agents, Codex accounts, collaboration, h
 | 按人授权个人记忆或 Skill | 用 `memory.access` 或 `skill.access` 查自己条目的可授权用户。用同一工具的 `grant` 或 `revoke`，传 `recipient_id`。读取获授权条目时传搜索或列表返回的 `owner_id`。[按人授权](references/knowledge.md#按人授权) |
 | 查询、创建、调整或运行定时任务 | `scheduled_tasks.create` 默认使用当前项目 agent 或渠道会话。用 `list` 找任务 ID，用 `runs` 查运行记录。[定时任务](references/scheduled-tasks.md) |
 | 接续已送达的企微通知 | `agents.channel_notices` → `agents.continue_channel_notice`，用返回的 `message_id` 和 `route_id`。[渠道工作流](references/mcp.md#渠道-agent) |
+| 添加渠道目录、配置自己的机器人 | 在网页 Channels 入口操作。侧栏目录是个人布局，创建连接需角色中的「管理自己的渠道连接」。[渠道权限与配置](references/mcp.md#渠道-agent) |
 | 查询 Channels agent 和聊天 | `platform_api.call` 使用 `GET /api/platform-ai/channel-tabs`，按返回的 `session_id` 查原生对话。[渠道工作流](references/mcp.md#渠道-agent) |
 | 从渠道跟进既有项目会话 | 对有写权限的目标用 `POST /api/sessions/:id/input`，按目标的发送保护处理，再用原生会话 ID 和 `client_id` 查接收回执。[跟进与回执](references/mcp.md#跟进项目会话) |
 | 共享 agent、管理授权及其他平台操作 | 已知接口用 `platform_api.call`。未知时按任务词 `search`，选中一条后 `describe`。按目录中的 `transport` 调用。[API 与权限](references/access.md) |

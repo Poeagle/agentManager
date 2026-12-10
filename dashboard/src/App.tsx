@@ -30,7 +30,7 @@ import {AgentQuotaIndicators} from './components/AgentQuotaIndicator';
 import { ServerResourceIndicator } from './components/ServerResourceIndicator';
 import {mergeSessionRuntimeLists} from './lib/session-runtime-cache';
 import { moveItemByKey, orderItemsByKeys } from './lib/reorder';
-import { channelTabsKey, platformAiApi } from './lib/platform-ai';
+import { type ChannelTab, channelTabsKey, platformAiApi } from './lib/platform-ai';
 import {NotificationCenter} from './components/NotificationCenter';
 import {notificationApi,notificationFocus,type Notification,type ConversationFocus} from './lib/notifications';
 
@@ -284,6 +284,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
   const canReadChannels = hasPermission(permissionsQuery.data, 'agent_api');
   const canWriteChannels = hasPermission(permissionsQuery.data, 'agent_api', 'write');
   const canManageChannels = hasPermission(permissionsQuery.data, 'settings', 'write') && hasPermission(permissionsQuery.data, 'roles', 'write');
+  const canManagePersonalChannels = hasPermission(permissionsQuery.data, 'channels', 'write');
   const channelTabs = useQuery({queryKey: [...channelTabsKey, authUser.id], queryFn: platformAiApi.channelTabs,
     enabled: canReadChannels, refetchInterval: 5000});
   const [channelEditor, setChannelEditor] = useState<ChannelEditor | null>(null);
@@ -302,16 +303,18 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
   const editChannelChat = channelEditor?.kind === 'conversation'
     ? editChannelTab?.conversations.find(chat => chat.id === channelEditor.chatId) : undefined;
   const addChannelDirectory = channelEditor?.kind === 'add' ? channelEditor.directory : undefined;
-  const canAddChannel = (directory: ChannelDirectory) => directory.id === 'platform' ? canWriteChannels : canManageChannels;
+  const canAddChannel = (directory: ChannelDirectory) => directory.id === 'platform' ? canWriteChannels
+    : canManageChannels || (canManagePersonalChannels && directory.id !== 'webhook');
+  const canManageChannel = (tab?: ChannelTab) => canManageChannels || canManagePersonalChannels && !!tab?.can_manage_connection;
   const canEditChannelChat = !!activeChannelTab && (
     (canWriteChannels && (!!activeChannelConversation || !activeChannelTab.channel_id || activeChannelTab.kind === 'wecom_webhook'))
-    || (canManageChannels && !!activeChannelConversation?.binding_id)
+    || (canManageChannel(activeChannelTab) && !!activeChannelConversation?.binding_id)
   );
   const channelSettingsMode = channelsView && channelEditor?.kind !== 'directory' ? channelEditor?.kind : undefined;
   const showChannelSettings = channelSettingsMode && (
     (channelSettingsMode === 'add' && !!addChannelDirectory && canAddChannel(addChannelDirectory))
-    || (channelSettingsMode === 'bot' && !!editChannelTab?.channel_id && (canWriteChannels || canManageChannels))
-    || (channelSettingsMode === 'binding' && !!editChannelTab?.channel_id && canManageChannels)
+    || (channelSettingsMode === 'bot' && !!editChannelTab?.channel_id && (canWriteChannels || canManageChannel(editChannelTab)))
+    || (channelSettingsMode === 'binding' && !!editChannelTab?.channel_id && canManageChannel(editChannelTab))
     || (channelSettingsMode === 'conversation' && editChannelTab?.id === activeChannelTab?.id && canEditChannelChat)
   );
   const lastProject = projectTabs.find(tab => tab.projectId === lastProjectId) ?? projectTabs[0];
@@ -386,7 +389,8 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
   const usedDirectories = new Set(channelTabs.data?.tabs.map(channelDirectoryFor));
   const channelDirectories = CHANNEL_DIRECTORIES.filter(directory => usedDirectories.has(directory.id)
     || workspaceState.data?.state[channelDirectoryKey(directory.id)] === true);
-  const availableDirectories = CHANNEL_DIRECTORIES.filter(directory => canAddChannel(directory) && !channelDirectories.includes(directory));
+  const availableDirectories = (canWriteChannels || canManageChannels || canManagePersonalChannels)
+    ? CHANNEL_DIRECTORIES.filter(directory => !channelDirectories.includes(directory)) : [];
   async function saveChannelDirectory(id: ChannelDirectoryId) {
     const key = channelDirectoryKey(id);
     await api.userState.set(key, true);
@@ -951,8 +955,9 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
               activeTab={activeChannelTab} activeChatId={activeChannelConversation?.id} canWrite={canWriteChannels} canAdd={canAddChannel}
               onAdd={directory => setChannelEditor({kind:'add', directory})} onOpen={activateChannel}
               onRename={canWriteChannels ? renameChannel : undefined}
-              onSettings={canWriteChannels || canManageChannels ? tabId => setChannelEditor({kind:'bot', tabId}) : undefined}
-              onBind={canManageChannels ? tabId => setChannelEditor({kind:'binding', tabId}) : undefined} />}
+              canManageConnection={canManageChannel}
+              onSettings={tabId => setChannelEditor({kind:'bot', tabId})}
+              onBind={tabId => setChannelEditor({kind:'binding', tabId})} />}
           </nav>
         </aside>
         <NavigationResizeHandle layout={workspaceLayout} storageKey={`agentmanager-navigation-width:${authUser.id}`} />
@@ -1071,7 +1076,9 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
         {showChannelSettings && <ChannelSettings key={[channelSettingsMode, editChannelTab?.id, editChannelChat?.id, addChannelDirectory?.id].join(':')}
           mode={channelSettingsMode} tab={editChannelTab} directory={addChannelDirectory}
           chat={editChannelChat} userId={authUser.id}
-          canWriteTab={canWriteChannels} canManageConnections={canManageChannels}
+          canWriteTab={canWriteChannels}
+          canManageConnections={channelSettingsMode === 'add' ? !!addChannelDirectory && canAddChannel(addChannelDirectory) : canManageChannel(editChannelTab)}
+          canBindOtherUsers={canManageChannels}
           onClose={() => setChannelEditor(null)} onSaved={activateChannel} />}
       </Suspense>
 

@@ -132,8 +132,8 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'3.130.0',
-    updatedAt:'2026-12-09',
+    version:'3.131.0',
+    updatedAt:'2026-12-10',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted AgentManager projects, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
     authentication: {
@@ -149,6 +149,7 @@ export function getAgentApiContract() {
     },
     authorization: {
       platform: 'Platform functions use RBAC role grants. Agent API reads require agent_api read; mutations require agent_api write. Project, agent and Agent environment permissions are checked separately.',
+      channels: 'Agent API permissions cover channel conversations. The Channels browser connection settings use the separate channels write grant for personal provider connections. Shared connections and custom outbound gateways require platform settings and role-management write grants.',
       projects: 'GET /api/projects returns visible projects plus tool_access. Project instance levels are read, write and delete. The project level caps any direct agent grant; session and terminal creation remain separate flags.',
       sessions: 'An agent creator with project write access may also delete their own agent; project read access makes it read-only. A direct agent grant gives read, write or delete within the project ceiling. Unshared peer agents remain private. Agent grants do not confer account control or project-wide access. Administrators can monitor and interact with permitted sessions, but DELETE /api/sessions/:id may kill only their own session.',
       scheduledTasks: 'Scheduled tasks, their run history, and existing-session targets are always restricted to the logged-in user.',

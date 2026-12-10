@@ -8,6 +8,7 @@ export const PERMISSION_CATALOG = [
   { key: 'roles', label: '角色与权限', levels: ['read', 'write', 'delete'] },
   { key: 'project_access', label: '项目与工具授权', levels: ['read', 'write'] },
   { key: 'settings', label: '平台设置', levels: ['read', 'write'] },
+  { key: 'channels', label: '管理自己的渠道连接', levels: ['write'] },
   { key: 'agent_api', label: 'Agent API', levels: ['read', 'write'] },
   { key: 'projects_create', label: '添加项目', levels: ['write'] },
 ] as const;

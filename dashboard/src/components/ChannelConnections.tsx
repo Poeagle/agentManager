@@ -264,24 +264,25 @@ function ChannelConnectionStatus({channel, refresh}: {channel: AiChannel; refres
   </section>;
 }
 
-export function ChannelUserBinding({channelId, userId, bindingId, busy, onBusyChange, onSaved}: {
+export function ChannelUserBinding({channelId, userId, bindingId, canBindOtherUsers, busy, onBusyChange, onSaved}: {
   channelId: string;
   userId: string;
   bindingId?: string;
+  canBindOtherUsers: boolean;
   busy: boolean;
   onBusyChange: (busy: boolean) => void;
   onSaved: (conversationId?: string) => void;
 }) {
   const query = useChannelConfiguration(userId, channelId);
-  const users = useQuery({queryKey:['users'], queryFn:api.users.list});
+  const users = useQuery({queryKey:['users'], queryFn:api.users.list, enabled:canBindOtherUsers});
   const refresh = useRefreshChannelConfiguration(userId, channelId);
   const [editing, setEditing] = useState<string | undefined>(bindingId);
-  if (query.isPending || users.isPending) return <p role="status" className="text-sm">正在加载用户绑定…</p>;
+  if (query.isPending || canBindOtherUsers && users.isPending) return <p role="status" className="text-sm">正在加载用户绑定…</p>;
   const data = query.data;
   const channel = data?.channels.find(item => item.id === channelId);
-  if (query.error || users.error || !data || !channel) return <p role="alert" className="text-sm text-red-500">
-    {query.error?.message || users.error?.message || '渠道不存在'}{' '}
-    <button type="button" className="underline" onClick={() => void Promise.all([query.refetch(), users.refetch()])}>重试</button>
+  if (query.error || canBindOtherUsers && users.error || !data || !channel) return <p role="alert" className="text-sm text-red-500">
+    {query.error?.message || (canBindOtherUsers && users.error?.message) || '渠道不存在'}{' '}
+    <button type="button" className="underline" onClick={() => void Promise.all([query.refetch(), ...(canBindOtherUsers ? [users.refetch()] : [])])}>重试</button>
   </p>;
   const binding = data.bindings.find(item => item.channel_id === channelId && item.id === editing);
   if (editing && !binding) return <p role="status" className="text-sm" style={muted}>此用户绑定已解除。</p>;
@@ -289,7 +290,7 @@ export function ChannelUserBinding({channelId, userId, bindingId, busy, onBusyCh
   const targets = data.notification_targets?.filter(item => item.channel_id === channelId) ?? [];
   return <section aria-label={group ? '群通知订阅' : '用户绑定'} className="space-y-3">
     <ChannelUserBindingForm key={binding?.id ?? 'new'} channel={channel} userId={userId} binding={binding} openPrivateChat={!bindingId}
-      users={users.data.users} senders={data.senders ?? []} busy={busy} onBusyChange={onBusyChange}
+      users={canBindOtherUsers ? users.data?.users : undefined} senders={data.senders ?? []} busy={busy} onBusyChange={onBusyChange}
       refresh={refresh} onSaved={onSaved} />
     {!bindingId && data.bindings.length > 0 && <details open={editing ? true : undefined} className="text-sm">
       <summary className="cursor-pointer">已绑定用户</summary>
@@ -310,7 +311,7 @@ function ChannelUserBindingForm({channel, userId, binding, openPrivateChat, user
   userId: string;
   binding?: AiBinding;
   openPrivateChat: boolean;
-  users: AuthUser[];
+  users?: AuthUser[];
   senders: NonNullable<Awaited<ReturnType<typeof platformAiApi.channels>>['senders']>;
   busy: boolean;
   onBusyChange: (busy: boolean) => void;
@@ -354,7 +355,7 @@ function ChannelUserBindingForm({channel, userId, binding, openPrivateChat, user
           {binding ? '此会话的外部发送者身份。' : `填写${wecom ? '企业微信' : '该渠道'}的用户 ID。用户发过消息后，也可以从下方选择。`}
         </span>
       </label>}
-      <label className="min-w-0 text-sm">{group ? '订阅用户' : '绑定平台用户'}
+      {users ? <label className="min-w-0 text-sm">{group ? '订阅用户' : '绑定平台用户'}
         <select required disabled={busy} aria-label={group ? '订阅用户' : '绑定平台用户'} aria-describedby={helpId + '-user'} className={fieldClass + ' mt-2'} style={fieldStyle} value={targetUser}
           onChange={event => setTargetUser(event.target.value)}>
           <option value="">选择用户</option>
@@ -363,7 +364,7 @@ function ChannelUserBindingForm({channel, userId, binding, openPrivateChat, user
         <span id={helpId + '-user'} className="mt-1 block text-xs leading-5" style={muted}>
           {group ? '选择可以使用此群机器人配置项目通知的用户。' : '该平台用户可打开对应会话，并为它绑定自己的项目。'}
         </span>
-      </label>
+      </label> : <p className="self-center text-sm">绑定到当前平台账号</p>}
     </div>
     {!group && !binding && senders.length > 0 && <label className="block text-sm">最近发消息的用户
       <select className={fieldClass + ' mt-2'} style={fieldStyle} disabled={busy}

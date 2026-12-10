@@ -33,7 +33,7 @@ export interface AiConversation { id: string; title: string; channel_id: string 
 export interface AiAttachment {id: string; status: string; mime: string; bytes: number; error: string | null}
 export interface ChannelTabConversation {id: string; session_id?: string | null; title: string; updated_at: string; address: string; kind: 'web' | 'single' | 'chat' | 'notification'; can_send: boolean; binding_id?: string}
 export const channelTabsKey = ['platform-ai-channel-tabs'] as const;
-export interface ChannelTab {preferred_account: string | null; id: string; name: string; channel_id: string | null; channel_name?: string; kind: ChannelKind | null; enabled: boolean; prompt: string; conversations: ChannelTabConversation[]}
+export interface ChannelTab {preferred_account: string | null; id: string; name: string; channel_id: string | null; channel_name?: string; can_manage_connection?: boolean; kind: ChannelKind | null; enabled: boolean; prompt: string; conversations: ChannelTabConversation[]}
 export interface AiMessage { id: string; native_client_id?: string | null; role: 'user' | 'assistant' | 'notice'; content: string; status: string; error: string | null; created_at: string; progress?: string; partial_content?: string; attachments?: AiAttachment[]; report?: {status: string; error: string | null; content: string | null; delivered_content?: string | null} }
 export interface WorkAgent { cli_type: string; label: string; status: 'available' | 'unavailable' | 'unknown'; reason: string }
 export interface AiTask { id: string; conversation_id: string; session_id: string; project_id: string | null; requirement: string; status: string; summary: string; evidence: string; updated_at: string }

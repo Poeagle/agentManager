@@ -53,6 +53,19 @@ export function safeChannel(channel: Channel) {
     connection: longConnection ? getChannelConnection(channel.id) || {state: 'disconnected', message: channel.enabled ? '等待连接' : '渠道已停用', updated_at: ''} : undefined };
 }
 
+/** Shared connections and custom outbound gateways keep their administrative scope. */
+export function personalChannelIds(userId: string, channelId?: string): string[] {
+  const rows = getDb().prepare(`
+    SELECT ch.id FROM platform_ai_channels ch
+    WHERE ch.owner_id=@userId AND ch.kind<>'webhook' AND (@channelId IS NULL OR ch.id=@channelId)
+      AND NOT EXISTS (SELECT 1 FROM platform_ai_bindings b WHERE b.channel_id=ch.id AND b.user_id<>@userId)
+      AND NOT EXISTS (SELECT 1 FROM platform_ai_notification_targets t WHERE t.channel_id=ch.id AND t.user_id<>@userId)
+      AND NOT EXISTS (SELECT 1 FROM platform_ai_conversations c WHERE COALESCE(c.channel_id,'')=ch.id AND c.user_id<>@userId)
+    ORDER BY ch.created_at,ch.id
+  `).all({userId,channelId:channelId??null}) as Array<{id:string}>;
+  return rows.map(row=>row.id);
+}
+
 export function listChannels() {
   const rows = getDb().prepare('SELECT id FROM platform_ai_channels ORDER BY created_at,id').all() as Array<{id: string}>;
   return rows.map(row => safeChannel(getChannel(row.id)!));

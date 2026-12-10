@@ -138,6 +138,61 @@ describe('persistent channel workspace', () => {
     expect(revealed.json()).toEqual({bot_secret:botSecret});
   });
 
+  it('delegates management of personal channels across providers without granting administrator access', async () => {
+    const owner = createUser({username:'personal-channel-owner',password:'test-password',role:'member'});
+    const ownerHeaders = {cookie:'agentmanager_session='+createSession(owner.id)};
+    const adminHeaders = {cookie};
+    const request = (method:'GET'|'POST'|'PUT'|'DELETE', path:string, payload?:object, headers=ownerHeaders) =>
+      app.inject({method, url:endpoint+path, headers, ...(payload && {payload})});
+    const bot = {name:'Personal WeCom',kind:'wecom_bot',enabled:false,config:{bot_id:'personal'},secrets:{bot_secret:'fixture-secret'}};
+    const foreign = (await request('POST','/channels?create_tab=true',{...bot,name:'Shared WeCom'},adminHeaders)).json().channel;
+    expect((await request('POST','/channels',bot)).statusCode).toBe(403);
+    getDb().prepare("INSERT INTO rbac_roles(id,name) VALUES ('personal-channels','Personal channel operator')").run();
+    setRoleGrants('personal-channels',{channels:'write'});
+    setUserRoles(owner.id,['member','personal-channels']);
+
+    const created = await request('POST','/channels',bot);
+    expect(created.statusCode).toBe(200);
+    expect(created.body).not.toContain('fixture-secret');
+    const own = created.json().channel;
+    const qq = (await request('POST','/channels?create_tab=true',{name:'Personal QQ',kind:'qq',enabled:false})).json().channel;
+    expect(qq).toMatchObject({kind:'qq'});
+    expect((await request('GET','/channel-tabs')).json().tabs).toEqual(expect.arrayContaining([
+      expect.objectContaining({channel_id:own.id,can_manage_connection:true}),
+      expect.objectContaining({channel_id:qq.id,can_manage_connection:true}),
+    ]));
+    expect((await request('GET','/channels')).json().channels.map((row:{id:string})=>row.id).sort()).toEqual([own.id,qq.id].sort());
+    expect((await request('POST','/channels',{name:'Custom outbound gateway',kind:'webhook',enabled:false})).statusCode).toBe(403);
+    expect((await request('GET','/channels?channel_id='+foreign.id)).statusCode).toBe(404);
+    expect((await request('PUT','/channels/'+foreign.id,bot)).statusCode).toBe(404);
+    expect((await request('POST','/channels/'+foreign.id+'/test',{})).statusCode).toBe(404);
+    expect((await request('POST','/channels/'+foreign.id+'/reconnect',{})).statusCode).toBe(404);
+    expect((await request('DELETE','/channels/'+foreign.id)).statusCode).toBe(404);
+    expect((await request('PUT','/channels/'+own.id,{...bot,name:'Renamed'})).json().channel.name).toBe('Renamed');
+    expect((await request('POST','/channels/'+own.id+'/bot-secret')).json()).toEqual({bot_secret:'fixture-secret'});
+    expect((await request('DELETE','/channels/'+qq.id)).statusCode).toBe(200);
+
+    const binding = {channel_id:own.id,user_id:owner.id,external_user_id:'own-external',open_conversation:true};
+    expect((await request('POST','/bindings',{...binding,user_id:otherUserId})).statusCode).toBe(403);
+    expect((await request('POST','/bindings',{...binding,channel_id:foreign.id})).statusCode).toBe(404);
+    expect((await request('POST','/bindings',binding)).json().conversation_id).toEqual(expect.any(String));
+    const target = (await request('POST','/channels',{name:'Personal group',kind:'wecom_webhook',enabled:false})).json().channel;
+    expect((await request('POST','/notification-targets',{channel_id:target.id,user_id:otherUserId})).statusCode).toBe(403);
+    expect((await request('POST','/notification-targets',{channel_id:target.id,user_id:owner.id})).statusCode).toBe(200);
+    expect((await request('GET','/channels?channel_id='+target.id)).json().notification_targets).toMatchObject([{user_id:owner.id}]);
+
+    await request('POST','/bindings',{...binding,user_id:otherUserId,external_user_id:'shared-external'},adminHeaders);
+    expect((await request('PUT','/channels/'+own.id,bot)).statusCode).toBe(404);
+    expect((await request('POST','/channels/'+own.id+'/bot-secret')).statusCode).toBe(404);
+    expect((await request('POST','/bindings',{...binding,external_user_id:'shared-external'})).statusCode).toBe(404);
+    expect((await request('GET','/channel-tabs')).json().tabs).toEqual(expect.arrayContaining([
+      expect.objectContaining({channel_id:own.id,can_manage_connection:false}),
+    ]));
+    setRoleGrants('personal-channels',{});
+    expect((await request('POST','/channels',bot)).statusCode).toBe(403);
+    expect((await request('GET','/channels?channel_id='+target.id)).statusCode).toBe(403);
+  });
+
   it('updates the display name and owned projects atomically while retaining legacy chat rules', async () => {
     const channel = boundChannel();
     const first = incoming(channel, 'settings-first', '第一条');

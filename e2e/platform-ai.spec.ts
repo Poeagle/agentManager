@@ -264,6 +264,64 @@ test('Platform AI chats through real platform tools and a signed external gatewa
   }
 });
 
+test('Channels lets members pin directories and grants personal connection setup through a custom role', async ({page,playwright,baseURL}) => {
+  const admin = await playwright.request.newContext({baseURL});
+  try {
+    const {needsSetup} = await (await admin.get('/api/auth/status')).json();
+    await expect(await admin.post(needsSetup?'/api/auth/setup':'/api/auth/login',{
+      data:{username:'e2e-admin',password:'test-password'},
+    })).toBeOK();
+    const login = {username:'channel-role-member',password:'test-member-password'};
+    const userResponse = await admin.post('/api/users',{data:{...login,role:'member',can_create_projects:true}});
+    await expect(userResponse).toBeOK();
+    const {user} = await userResponse.json();
+    await expect(await page.request.post('/api/auth/login',{data:login})).toBeOK();
+    await page.goto('/');
+    const sidebar = page.getByRole('complementary',{name:'工作区导航'});
+    await sidebar.getByRole('button',{name:'Channels',exact:true}).click();
+    const pinDirectory = async (id:string) => {
+      await sidebar.getByRole('button',{name:'添加渠道目录'}).click();
+      const dialog = page.getByRole('dialog',{name:'添加渠道目录'});
+      await dialog.getByRole('combobox',{name:'渠道目录'}).selectOption(id);
+      await dialog.getByRole('button',{name:'添加目录'}).click();
+      await expect(dialog).toBeHidden();
+    };
+    await pinDirectory('wecom');
+    const wecomDirectory = sidebar.getByRole('group',{name:'企微渠道目录'});
+    await expect(wecomDirectory.getByText('暂无可用连接')).toBeVisible();
+    await expect(sidebar.getByRole('button',{name:'添加企微渠道'})).toHaveCount(0);
+    const rolesResponse = await admin.get('/api/rbac/roles');
+    await expect(rolesResponse).toBeOK();
+    expect((await rolesResponse.json()).catalog).toContainEqual({key:'channels',label:'管理自己的渠道连接',levels:['write']});
+    const roleResponse = await admin.post('/api/rbac/roles',{data:{
+      name:'个人渠道操作员',permissions:{channels:'write'},
+    }});
+    await expect(roleResponse).toBeOK();
+    const {role} = await roleResponse.json();
+    await expect(await admin.put('/api/rbac/users/'+user.id+'/roles',{data:{role_ids:['member',role.id]}})).toBeOK();
+    await page.reload();
+    await sidebar.getByRole('button',{name:'Channels',exact:true}).click();
+    await expect(sidebar.getByRole('button',{name:'企微',exact:true})).toBeVisible();
+    await sidebar.getByRole('button',{name:'添加企微渠道'}).click();
+    const form = page.getByRole('dialog',{name:'添加企微渠道'});
+    await form.getByRole('textbox',{name:'渠道名称'}).fill('我的企微机器人');
+    await form.getByRole('button',{name:'保存渠道'}).click();
+    await expect(wecomDirectory.getByRole('button',{name:'我的企微机器人',exact:true})).toBeVisible();
+    await sidebar.getByRole('button',{name:'添加会话绑定：我的企微机器人'}).click();
+    const binding = page.getByRole('dialog',{name:'添加会话绑定'});
+    await expect(binding.getByText('绑定到当前平台账号')).toBeVisible();
+    await expect(binding.getByRole('combobox',{name:'绑定平台用户'})).toHaveCount(0);
+    await binding.getByRole('textbox',{name:'外部用户 ID'}).fill('fixture-identity');
+    await binding.getByRole('button',{name:'保存用户绑定'}).click();
+    await expect(binding).toBeHidden();
+    await expect(wecomDirectory.getByRole('button',{name:'私聊',exact:true})).toBeVisible();
+    await pinDirectory('qq');
+    await expect(sidebar.getByRole('button',{name:'添加QQ渠道'})).toBeVisible();
+  } finally {
+    await admin.dispose();
+  }
+});
+
 test('Channels guides QQ robot setup and shows its saved callback on a narrow screen', async ({page}) => {
   const auth = await (await page.request.get('/api/auth/status')).json();
   expect((await page.request.post(auth.needsSetup ? '/api/auth/setup' : '/api/auth/login', {

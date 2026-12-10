@@ -2,7 +2,7 @@ import { preferredChannelCodexAccount } from '../agents/codex/account-status.js'
 import { nanoid } from 'nanoid';
 import { z } from 'zod';
 import { getDb } from '../../db/index.js';
-import { ChannelError, type Channel } from './channels.js';
+import { ChannelError, personalChannelIds, type Channel } from './channels.js';
 import type { Conversation } from './store.js';
 
 interface TabProfile {
@@ -85,6 +85,7 @@ export function channelTabs(userId: string) {
     WHERE c.user_id=@userId
     ORDER BY c.updated_at DESC,c.rowid DESC
   `).all({userId}) as Array<{id: string; title: string; channel_id: string; updated_at: string; external_chat_id: string; external_user_id: string; session_id: string | null; binding_id: string}>;
+  const personal = new Set(personalChannelIds(userId));
   const external = visibleChannels(userId).map(channel => {
     const conversations = externalConversations.filter(conversation => conversation.channel_id === channel.id);
     const groupConversationIds = channel.kind === 'wecom_webhook' ? db.prepare(`
@@ -97,7 +98,7 @@ export function channelTabs(userId: string) {
     `).all(userId, channel.id) as Array<{id: string; title: string; updated_at: string; session_id: string | null}> : [];
     const profile = byChannel.get(channel.id);
     return {id: channelTabId(channel.id), name: profile?.name || channel.name, channel_id: channel.id, channel_name: channel.name, kind: channel.kind,
-      enabled: !!channel.enabled, prompt: profile?.prompt || '',
+      enabled: !!channel.enabled, can_manage_connection: personal.has(channel.id), prompt: profile?.prompt || '',
       conversations: [
         ...conversations.map(({id, title, updated_at, external_chat_id, external_user_id, session_id, binding_id}) => ({
           id, title: channelChatDisplayName(title, external_chat_id === external_user_id), updated_at, session_id, binding_id,

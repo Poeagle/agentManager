@@ -74,6 +74,11 @@ it('classifies every registered API route and rejects obsolete dashboard operati
       .toMatchObject([{endpoint_id:'POST /api/platform-ai/channels/:id/reconnect',transport:'user'}]);
     expect(catalog.describe('PUT /api/platform-ai/channels/:id', bindingGrants))
       .toMatchObject({transport:'user',parameters:expect.stringContaining('config.transport')});
+    const personalGrants = {agent_api:'write',channels:'write'} as const;
+    expect(catalog.search('创建自己的渠道连接', personalGrants, 1, 'POST'))
+      .toMatchObject([{endpoint_id:'POST /api/platform-ai/channels',transport:'user'}]);
+    expect(catalog.describe('GET /api/platform-ai/channels',personalGrants))
+      .toMatchObject({transport:'json',parameters:expect.stringContaining('channels:write')});
     const callbackId = 'POST /api/platform-ai/callbacks/:id';
     expect(catalog.search('查看渠道语音转写失败', {agent_api:'read'}, 1, 'GET'))
       .toMatchObject([{endpoint_id:'GET /api/platform-ai/conversations/:id'}]);

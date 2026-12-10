@@ -6,7 +6,7 @@ import { ChannelInlineName } from './ChannelInlineName';
 import { SessionScheduleButton } from '../lib/session-activity';
 import { useSessionSchedules } from '../lib/use-session-schedules';
 
-export function ChannelNavigation({directories, tabs, activeTab, activeChatId, canWrite, canAdd, onAdd, onOpen, onRename, onSettings, onBind}: {
+export function ChannelNavigation({directories, tabs, activeTab, activeChatId, canWrite, canAdd, onAdd, onOpen, onRename, canManageConnection, onSettings, onBind}: {
   directories: readonly ChannelDirectory[];
   tabs: ChannelTab[];
   activeTab?: ChannelTab;
@@ -16,8 +16,9 @@ export function ChannelNavigation({directories, tabs, activeTab, activeChatId, c
   onAdd: (directory: ChannelDirectory) => void;
   onOpen: (tabId: string, chatId?: string) => void;
   onRename?: (tabId: string, name: string, chatId?: string) => Promise<void>;
-  onSettings?: (tabId: string) => void;
-  onBind?: (tabId: string) => void;
+  canManageConnection: (tab: ChannelTab) => boolean;
+  onSettings: (tabId: string) => void;
+  onBind: (tabId: string) => void;
 }) {
   const [expansion, setExpansion] = useState<Map<string, boolean>>(() => new Map());
   const setExpanded = (id: string, expanded: boolean) =>
@@ -50,6 +51,9 @@ export function ChannelNavigation({directories, tabs, activeTab, activeChatId, c
         </div>
         <div id={branchId} className="workspace-session-navigation-host workspace-channel-directory-branch"
           role="group" aria-label={directory.name + '渠道目录'} hidden={!expanded}>
+          {channels.length===0 && !canAdd(directory) && <p className="px-3 py-1 text-xs text-[var(--text-secondary)]">
+            暂无可用连接
+          </p>}
           {channels.map(tab => {
             const active = tab.id === activeTab?.id;
             const external = !!tab.channel_id;
@@ -76,11 +80,11 @@ export function ChannelNavigation({directories, tabs, activeTab, activeChatId, c
                   icon={external ? <span className="workspace-channel-dot" data-enabled={tab.enabled} aria-hidden="true" />
                     : <Bot size={13} className="workspace-channel-icon" aria-hidden="true" />} />
                 {schedule && <SessionScheduleButton {...schedule} />}
-                {external && onSettings && <button type="button" className="workspace-subtab-action workspace-project-create"
+                {external && (canWrite || canManageConnection(tab)) && <button type="button" className="workspace-subtab-action workspace-project-create"
                   aria-label={settingsLabel} title={settingsLabel + '（连接参数、测试和提示词）'} onClick={() => onSettings(tab.id)}>
                   <Settings2 size={13} aria-hidden="true" />
                 </button>}
-                {external && onBind && <button type="button" className="workspace-subtab-action workspace-project-create"
+                {external && canManageConnection(tab) && <button type="button" className="workspace-subtab-action workspace-project-create"
                   aria-label={bindLabel} title={bindLabel} onClick={() => { setExpanded(tab.id, true); onBind(tab.id); }}>
                   <Plus size={14} aria-hidden="true" />
                 </button>}
