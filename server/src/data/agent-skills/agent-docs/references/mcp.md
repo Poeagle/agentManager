@@ -32,6 +32,12 @@
 | 企微通知续接 | 用 `agents.channel_notices` 核对原消息与路由 ID。 |
 | 批量请求 | 逐项按对应动作核对回执或目标状态。 |
 
+## 核对已有交付
+
+1. 已知源 agent 或历史详情页 ID 时直接读取。有进展摘要但缺原始依据时，用 `agents.read` 定位目标，再以 `platform_api.call` 调用 `GET /api/sessions/:id/conversation`。在 `path_params.id` 传目标 agent ID 或可访问的历史会话记录 ID。核对 `native_id`、原需求和对应轮次的最终消息。当前 agent 自己的归档可用 `history.search` 和 `history.read`。
+2. 从原消息取得附件引用或当时交付的文件链接。项目文件先用 `GET /api/files/stat` 核实 `path` 和 `project_id`，再按 `GET /api/files/preview` 的 HTTP 传输入口预览或下载。用文件大小、页数或完整性核对实际交付。`404`、`403`、归档待处理或找不到文件时记录具体缺项，按已有授权继续查证。
+3. 例如派工回执提示「原模型当前不可用」，但目标只是验收此前已发布的 PDF。用原历史会话读到需求和最终交付消息，再从同一个授权项目打开 PDF 并核对版本和页数。历史读取独立于当前模型。原结论或附件确有缺口、且任务要求补做时，才核对执行权限和模型并派工。提交结果未知时先查原回执。
+
 ## agents
 
 | 工作 | action 和参数 |
@@ -121,9 +127,11 @@ superAgent 缺少领域数据时直接委派给目标项目。用 `agents.send` 
 
 ## 批量并行调用
 
-调用 `platform_api` 的 `action:"batch"`。每个 `calls` 元素包含工具名 `tool`、该工具参数 `arguments` 和可选的 `sequence`。一次最多 32 项，最多并行 8 项。相同 agent、定时任务或 `sequence` 的操作按输入顺序执行。如果后一步需要前一步返回的 ID 或状态，等结果后再提交下一批。渠道批量调用需要源 agent 时，在批量请求外层指定一个 `context_tab_id`。
+调用 `platform_api` 的 `action:"batch"`。每个 `calls` 元素包含工具名 `tool`、该工具参数 `arguments` 和可选的 `sequence`。每次调用最多 32 项，最多并行 8 项。相同 agent、定时任务或 `sequence` 的操作按输入顺序执行。如果后一步需要前一步返回的 ID 或状态，等结果后再提交下一批。渠道批量调用需要源 agent 时，在批量请求外层指定一个 `context_tab_id`。
 
 允许使用所列的任一工具。拼错工具名或提交嵌套批量时，该项返回 `rejected`，其他项继续执行。每项结果保留 `index` 和可用的 `request_id`。`status:"returned"` 表示接口返回，写入结果查看 `result.result.status`；`rejected` 表示该调用被拒绝；`unknown` 表示需要核对。`truncated:true` 表示载荷已缩略，读取操作可单独再查，写入按上表核对。批量 `agents.controls` 缩略时保留可用的 `loaded` 和 `execution.service_tier`。要核对模型、支持的档位或待生效设置，单独调用 `agents.controls`，传该项的 `tab_id`。若返回 `result.state:"not_started"` 和 `result.code:"child_cleanup_required"`，该次派工尚未提交。单独调用以读取完整的候选列表。
+
+32 项是单次调用数量上限。读取反馈、Skill 或历史的完整正文时可从每批 4 条开始，按正文体积调整。逐项查看 `truncated`。遇到 `truncated:true` 时，用原工具和参数单独读取该项，再核对对象 ID、归属或作用域、可用的 `revision` 或 `version`，以及完整正文。
 
 批量换号先并行读取各页环境，筛选 `current` 与目标不同且 `can_switch` 的项，将每页返回的 `native_id` 填进下面的请求。示例保留原模型与推理强度。
 

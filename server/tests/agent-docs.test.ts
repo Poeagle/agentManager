@@ -15,7 +15,7 @@ import { agentDocsRoutes } from '../src/routes/agent-docs.js';
 import { agentRoutes } from '../src/routes/agent.js';
 import { codexEnvironmentRoutes } from '../src/routes/codex-environments.js';
 import { saveCodexEnvironment } from '../src/services/agents/codex/environments.js';
-import { AgentAccountHandoffError, AgentQuotaExhaustedError } from '../src/services/agents/submission.js';
+import { AgentAccountHandoffError } from '../src/services/agents/submission.js';
 import * as environmentTransfer from '../src/services/agents/codex/environment-transfer.js';
 import { sessionRoutes } from '../src/routes/sessions.js';
 import { notificationRoutes } from '../src/routes/notifications.js';
@@ -2684,7 +2684,7 @@ it('keeps the old child conversation when protected dispatch encounters outstand
   expect(allowedRead.json()).not.toHaveProperty('has_unreturned_task');
 });
 
-it('switches a collaboration target after a definite quota rejection using the same message identity', async()=>{
+it.each(['quota_exhausted','model_unsupported'] as const)('switches a collaboration target after %s using the same message identity', async reason=>{
   const target='dev-two',agent=getAgent('codex'),environment='account:backup',freshId='quota-fresh';
   const db=getDb();
   db.prepare("INSERT INTO agent_environments(id,agent_id,name,kind,enabled,config,allowed_user_ids) VALUES (?,'codex','Backup','account',1,?,?)")
@@ -2703,7 +2703,7 @@ it('switches a collaboration target after a definite quota rejection using the s
   });
   const submit=vi.spyOn(agent.input,'submit').mockResolvedValue(true).mockImplementationOnce(async()=>{
     expect(alternate).not.toHaveBeenCalled();
-    throw new AgentQuotaExhaustedError();
+    throw new AgentAccountHandoffError(reason);
   });
   const send=()=>app.inject({method:'POST',url:base+'/messages',headers:header('dev-one'),
     payload:{request_id:'quota-handoff',target_tab_ids:[target],text:'复核新版本'}});

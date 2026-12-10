@@ -358,6 +358,35 @@ describe('quoted notification quick replies',()=>{
   getDb().prepare("UPDATE platform_ai_messages SET status='queued' WHERE id=?").run(received.message_id);await process();
   expect(inputs).toHaveLength(2);expect(newCalls).toBe(1);
  });
+ it.each(['accepted','newer-turn','revoked-binding'])('recovers a confirmed fresh-thread rejection when the next attempt is %s',async outcome=>{
+  const quoted=await notice();guardRejection=true;freshInputStatus=503;inputSubmission='rejected';
+  const received=reply(quoted,'保留原回复','fresh-retry');await process();
+  const db=getDb();
+  expect(inputs).toHaveLength(2);
+  expect(db.prepare('SELECT status FROM platform_ai_messages WHERE id=?').get(received.message_id)).toEqual({status:'queued'});
+  expect(response()).toBe('');
+  db.prepare('UPDATE platform_ai_messages SET available_at=0 WHERE id=?').run(received.message_id);
+  if(outcome==='newer-turn')currentRef.a='unrelated-turn';
+  if(outcome==='revoked-binding')db.prepare("DELETE FROM platform_ai_bindings WHERE external_user_id='wx-owner'").run();
+  await worker.stop();worker=new PlatformAiWorker(app);
+  freshInputStatus=202;await process();
+  expect(newCalls).toBe(1);
+  const reference='quoted_'+received.message_id;
+  if(outcome!=='accepted'){
+    expect(inputs).toHaveLength(2);expect(response()).toContain('未投递');return;
+  }
+  expect(inputs).toHaveLength(3);
+  expect(inputs[2]).toEqual(inputs[1]);
+  expect(response()).toContain('已提交');
+  const task=db.prepare("SELECT * FROM platform_ai_tasks WHERE source_ref=?").get(reference) as any;
+  expect(task).toMatchObject({session_id:'a',conversation_id:conversation});
+  db.prepare("UPDATE platform_ai_messages SET status='queued' WHERE id=?").run(received.message_id);
+  await process();expect(inputs).toHaveLength(3);
+  currentRef.a=reference;finalText='原引用恢复后的最终结果。';
+  await worker.observe(task,readAiConfig());await deliverAfterGrace();
+  expect(delivered.filter(item=>item.includes(finalText!))).toHaveLength(1);
+  expect(delivered).toHaveLength(2);
+ });
  it('notifies the Agent follow-up and lets the next quoted notification reach the same agent',async()=>{
   const original=await notice(),received=reply(original);await process();
   const task=getDb().prepare("SELECT * FROM platform_ai_tasks WHERE session_id='a' AND status='running'").get() as any;

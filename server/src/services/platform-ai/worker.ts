@@ -522,14 +522,18 @@ export class PlatformAiWorker {
       content=await dispatchQuotedReply(this.app,conversation,message,authorizeProjectNotice,()=>this.assertConversation(conversation),this.abort.signal,routeId);
     }catch(error){
       const operation=getDb().prepare('SELECT status,result FROM platform_ai_operations WHERE id=?').get(quotedReplyOperationId(message.id)) as {status:string;result:string|null}|undefined;
-      if(!operation && (this.abort.signal.aborted || !routeId && error instanceof ChannelError && !error.permanent && error.statusCode>=500)){
+      if((!operation || operation.status==='retry') && (this.abort.signal.aborted || !routeId && error instanceof ChannelError && !error.permanent && error.statusCode>=500)){
         const next=this.abort.signal.aborted?0:Date.now()+Math.min(60_000,5_000*2**Math.min(message.attempts-1,4));
         getDb().prepare("UPDATE platform_ai_messages SET status='queued',lease_until=0,available_at=? WHERE id=? AND status='processing' AND attempts=?")
           .run(next,message.id,message.attempts);
         publishMessage(message.id);
         return;
       }
-      content=operation?(operation.status==='done'&&operation.result?operation.result:'投递结果待核对，为避免重复执行不会自动重发，请查看原 agent。'):`未投递：${publicFailure(error)}。请核对原 agent 后重试。`;
+      if(operation?.status==='retry'){
+        content=`未投递：${publicFailure(error)}。请核对原 agent 后重试。`;
+        getDb().prepare("UPDATE platform_ai_operations SET status='done',result=?,arguments=json_remove(arguments,'$.resume') WHERE id=? AND status='retry'")
+          .run(content,quotedReplyOperationId(message.id));
+      }else content=operation?(operation.status==='done'&&operation.result?operation.result:'投递结果待核对，为避免重复执行不会自动重发，请查看原 agent。'):`未投递：${publicFailure(error)}。请核对原 agent 后重试。`;
     }
     const operation=getDb().prepare("SELECT json_extract(arguments,'$.quiet_success') AS quiet FROM platform_ai_operations WHERE id=? AND status='done'").get(quotedReplyOperationId(message.id)) as {quiet:number|null}|undefined;
     this.finishMessage(message,conversation,transcript,content,!routeId && operation?.quiet===1);

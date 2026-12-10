@@ -25,6 +25,15 @@ const token = customAlphabet('23456789abcdefghjkmnpqrstuvwxyz',12);
 export const quotedReplyOperationId=(messageId:string)=>'quoted_'+messageId;
 const ROUTE_TTL = 7*24*60*60*1000;
 export interface ReplyTarget {session_id:string;native_id:string;environment_id:string;turn_key:string|null}
+type QuotedReplyResume = {
+  nativeId: string;
+  environmentId: string;
+  turnKey: string | null;
+  action: 'brief'|'new'|'compact';
+  input: string;
+  cursor: number;
+  warning?: string;
+};
 type ProjectNoticeAuthorizer=(key:string,conversationId:string)=>{channel_id:string;external_user_id:string;chat_id:string};
 interface ReplyRoute extends ReplyTarget {id:string;notice_id:string;user_id:string;channel_id:string;external_user_id:string;chat_id:string;notice_key:string;expires_at:number}
 
@@ -141,8 +150,12 @@ export async function dispatchQuotedReply(app:FastifyInstance,conversation:Conve
   if(!route||route.expires_at<Date.now())throw new ChannelError('通知关联已过期，请打开原 agent 或引用最新通知。',409,true);
   if(route.user_id!==conversation.user_id||route.channel_id!==conversation.channel_id||route.external_user_id!==conversation.external_user_id||route.chat_id!==conversation.external_chat_id)throw new ChannelError('这条通知不属于当前用户或聊天，未投递。',403,true);
   const operationId=quotedReplyOperationId(message.id);
-  const previous=getDb().prepare('SELECT status,result FROM platform_ai_operations WHERE id=?').get(operationId) as {status:string;result:string|null}|undefined;
-  if(previous)return previous.status==='done'&&previous.result?previous.result:'上次投递结果待核对，为避免重复执行，未再次发送。请查看原 agent。';
+  const db=getDb();
+  const previous=db.prepare('SELECT status,result,arguments FROM platform_ai_operations WHERE id=?').get(operationId) as
+    {status:string;result:string|null;arguments:string}|undefined;
+  const saved=previous?.status==='retry' ? JSON.parse(previous.arguments) : undefined;
+  const resume:QuotedReplyResume|undefined=saved?.route_id===route.id ? saved?.resume : undefined;
+  if(previous&&!resume)return previous.status==='done'&&previous.result?previous.result:'上次投递结果待核对，为避免重复执行，未再次发送。请查看原 agent。';
   const sourceTaskId=route.notice_key.startsWith('task:')?route.notice_key.split(':')[1]:null;
   const assertSource=()=>{
     // Project rules and tracked tasks remain the source of notification authorization.
@@ -162,7 +175,8 @@ export async function dispatchQuotedReply(app:FastifyInstance,conversation:Conve
     if(session.created_by_user_id!==conversation.user_id||!userCanUseSessionTool(conversation.user_id,session.id,agentForSession(session).descriptor.id,session.mode==='terminal'?'terminal':'session'))throw new ChannelError('当前账号已无权向该 agent 发送消息。',403,true);
     return session;
   };
-  let session=checkSession();
+  const checkTarget=()=>checkSession(resume?.nativeId,resume?.environmentId);
+  let session=checkTarget();
   const expectedQuestionTurn=route.turn_key?.startsWith('turn:')?route.turn_key.slice(5):undefined;
   const question=!route.turn_key||expectedQuestionTurn?quotedQuestion(route):undefined;
   const questionTurn=question?.turn_id;
@@ -170,10 +184,10 @@ export async function dispatchQuotedReply(app:FastifyInstance,conversation:Conve
   if(expectedQuestionTurn&&questionTurn!==expectedQuestionTurn)throw pendingQuestionError();
   if(!route.turn_key&&!questionTurn)throw new ChannelError('原通知缺少任务轮次依据，请打开 agent 核对后回复',409,true);
   if(question?.turn_id&&question.state!=='pending')throw pendingQuestionError();
-  await prepareImages(message.id,signal);
-  const attachments=messageAttachments(message.id);
+  if(!resume)await prepareImages(message.id,signal);
+  const attachments=resume?[]:messageAttachments(message.id);
   if(attachments.some(image=>image.status!=='ready'))throw new ChannelError('图片接收失败，文字和图片均未投递，请重新发送。',400,true);
-  assertAuthorized();assertSource();session=checkSession();
+  assertAuthorized();assertSource();session=checkTarget();
   const images=attachments.map(image=>ownedImage(image.id,conversation.user_id,conversation.id));
   if(images.some(image=>!image))throw new ChannelError('图片不可用或无权访问，文字和图片均未投递。',403,true);
   let imagePrompt='';
@@ -203,7 +217,7 @@ export async function dispatchQuotedReply(app:FastifyInstance,conversation:Conve
     if(!pending||updated?.source_id!==question.source_id||updated.state!=='pending'||updated.turn_id!==questionTurn)throw pendingQuestionError();
     answers=[{question_id:id,question:pending.title,answer:message.content}];
   }
-  session=checkSession();
+  session=checkTarget();
   assertAuthorized();
   assertSource();
   if(signal?.aborted)throw new Error('图片回复处理已暂停');
@@ -212,13 +226,17 @@ export async function dispatchQuotedReply(app:FastifyInstance,conversation:Conve
   const boundary=notificationInputBoundary(session,conversation.user_id);
   const source=getDb().prepare("SELECT json_extract(reply_context,'$.personal_notification_id') AS id FROM platform_ai_outbox WHERE id=?").get(route.notice_id) as {id:number|null}|undefined;
   const exactId=source?.id&&getDb().prepare('SELECT 1 FROM notifications WHERE id=? AND user_id=? AND session_id=? AND native_id=?').get(source.id,conversation.user_id,session.id,route.native_id)?source.id:null;
-  getDb().prepare("INSERT INTO platform_ai_operations(id,message_id,tool_name,arguments,status) VALUES(?,?, 'quoted_reply',?,'started')").run(operationId,message.id,JSON.stringify({session_id:session.id,route_id:route.id}));
+  if(!resume){
+    db.prepare("INSERT INTO platform_ai_operations(id,message_id,tool_name,arguments,status) VALUES(?,?, 'quoted_reply',?,'started')")
+      .run(operationId,message.id,JSON.stringify({session_id:session.id,route_id:route.id}));
+  }
   const notificationSession=session;
   const label=sessionPresenter(conversation.user_id)(session);
   const location=[label.project_name,label.tab_name].filter(Boolean).join(' / ');
   let result:string,acceptedOrUnknown=false,quietSuccess=false,guardAction:'brief'|'new'|'compact'|undefined,trackCursor=Number(display.cursor)||0;
-  let briefWarning:string|undefined;
-  let guardDispatched=false,lastInputError:unknown;
+  let briefWarning=resume?.warning;
+  let guardDispatched=!!resume,lastInputError:unknown;
+  let retryTarget=resume;
   let inputOutcome:'unattempted'|'unknown'|'rejected'|'accepted'='unattempted';
   const inputMayHaveBeenAccepted=()=>inputOutcome==='accepted'||inputOutcome==='unknown';
   const inputUrl=`/api/sessions/${encodeURIComponent(session.id)}/input`;
@@ -230,15 +248,37 @@ export async function dispatchQuotedReply(app:FastifyInstance,conversation:Conve
     try{const sent=await platformApi(app,conversation.user_id,'POST',inputUrl,body);inputOutcome='accepted';return sent;}
     catch(error){
       lastInputError=error;
-      if(error instanceof PlatformApiError&&(error.submission==='rejected'||error.statusCode<500))inputOutcome='rejected';
+      if(error instanceof PlatformApiError&&error.submission!=='unknown'&&(error.submission==='rejected'||error.statusCode<500))inputOutcome='rejected';
       throw error;
     }
   };
+  const readTurnKey=async()=>{
+    const history=await platformApi(app,conversation.user_id,'GET',`/api/sessions/${encodeURIComponent(session.id)}/agent-messages`);
+    return replyTurnKey([...(history.messages||[])].reverse().find((entry:AgentTextMessage)=>entry.role==='user'));
+  };
+  const body={input,source:'conversation',client_id:operationId,expected_native_id:route.native_id,expected_environment_id:route.environment_id,
+    ...(questionAttachments.length?{attachments:questionAttachments}:{})};
+  const submitAfterGuard=async(target:QuotedReplyResume)=>{
+    session=checkSession(target.nativeId,target.environmentId);
+    const check=await platformApi(app,conversation.user_id,'POST',`/api/sessions/${encodeURIComponent(session.id)}/input-check`,{input:target.input});
+    if(check.native_id!==target.nativeId||check.required_action||target.action!=='compact'&&check.needs_confirmation||typeof check.token!=='string')
+      throw new PlatformApiError('发送规则处理后仍需等待会话就绪',409,'rejected');
+    if(await readTurnKey()!==target.turnKey)
+      throw new PlatformApiError('agent 已经进入其他任务轮次，请引用最新通知',409,'rejected');
+    assertAuthorized();assertSource();session=checkSession(target.nativeId,target.environmentId);
+    signal?.throwIfAborted();
+    if(resume){
+      const claimed=db.prepare("UPDATE platform_ai_operations SET status='started' WHERE id=? AND status='retry'").run(operationId);
+      if(!claimed.changes)throw new ChannelError('原回复已由其他尝试接管',409,true);
+    }
+    return submit({...body,input:target.input,expected_native_id:target.nativeId,expected_environment_id:target.environmentId,guard_token:check.token});
+  };
   try {
-    const body={input,source:'conversation',client_id:'quoted_'+message.id,expected_native_id:route.native_id,expected_environment_id:route.environment_id,
-      ...(questionAttachments.length?{attachments:questionAttachments}:{})};
     let sent;
-    try{sent=await submit(body);}
+    if(resume){
+      guardAction=resume.action;trackCursor=resume.cursor;
+      sent=await submitAfterGuard(resume);
+    }else try{sent=await submit(body);}
     catch(error){
       // A generic 409 may mean stale identity, revoked access, or a busy
       // operation. Only a confirmed guard rejection proves input was not sent.
@@ -254,9 +294,7 @@ export async function dispatchQuotedReply(app:FastifyInstance,conversation:Conve
       }):{input};
       const verifyOriginal=async()=>{
         assertAuthorized();assertSource();session=checkSession();
-        const current=await platformApi(app,conversation.user_id,'GET',`/api/sessions/${encodeURIComponent(session.id)}/agent-messages`);
-        const last=[...(current.messages||[])].reverse().find((m:AgentTextMessage)=>m.role==='user');
-        if(replyTurnKey(last)!==route.turn_key)throw new PlatformApiError('agent 已经进入其他任务轮次，请引用最新通知',409,'rejected');
+        if(await readTurnKey()!==route.turn_key)throw new PlatformApiError('agent 已经进入其他任务轮次，请引用最新通知',409,'rejected');
         const currentDisplay=await platformApi(app,conversation.user_id,'GET',`/api/sessions/${encodeURIComponent(session.id)}/display?lines=1`);
         if(getTracker(session.id)?.state.isPermission||['confirmation','choice'].includes(currentDisplay.promptType))
           throw new PlatformApiError('该 agent 正在等待授权或交互选择，请在网页处理',409,'rejected');
@@ -284,13 +322,9 @@ export async function dispatchQuotedReply(app:FastifyInstance,conversation:Conve
         trackCursor=0;
       }
       session=checkSession(expectedNative,expectedEnvironment);
-      assertAuthorized();assertSource();
-      signal?.throwIfAborted();
-      const check=await platformApi(app,conversation.user_id,'POST',`/api/sessions/${encodeURIComponent(session.id)}/input-check`,{input:prepared.input});
-      if(check.native_id!==expectedNative||check.required_action||action!=='compact'&&check.needs_confirmation||typeof check.token!=='string')throw new PlatformApiError('发送规则处理后仍需等待会话就绪',409,'rejected');
-      assertAuthorized();assertSource();session=checkSession(expectedNative,expectedEnvironment);
-      signal?.throwIfAborted();
-      sent=await submit({...body,input:prepared.input,expected_native_id:expectedNative,expected_environment_id:expectedEnvironment,guard_token:check.token});
+      retryTarget={nativeId:expectedNative,environmentId:expectedEnvironment,turnKey:await readTurnKey(),
+        action,input:prepared.input,cursor:trackCursor,warning:briefWarning};
+      sent=await submitAfterGuard(retryTarget);
       guardAction=action;
     }
     acceptedOrUnknown=true;
@@ -303,6 +337,15 @@ export async function dispatchQuotedReply(app:FastifyInstance,conversation:Conve
     quietSuccess=true;
     result=`${guardAction==='brief'?'已简要压缩并':guardAction==='compact'?'已压缩并':guardAction==='new'?'已新开并':''}${sent.status==='queued'?'已排队提交':'已提交'}到「${location}」，等待 Agent 处理。`;
   }catch(error){
+    if(resume&&signal?.aborted&&!inputMayHaveBeenAccepted())throw error;
+    if(!routeId && retryTarget && !inputMayHaveBeenAccepted() && error instanceof PlatformApiError &&
+        (error===lastInputError
+          ? error.submission==='rejected' && !error.sendGuard && (error.statusCode===409 || error.statusCode===429 || error.statusCode>=500)
+          : error.statusCode===429 || error.statusCode>=500)){
+      db.prepare("UPDATE platform_ai_operations SET status='retry',arguments=json_set(arguments,'$.resume',json(?)) WHERE id=? AND status='started'")
+        .run(JSON.stringify(retryTarget),operationId);
+      throw new ChannelError(error.message,503);
+    }
     if(!routeId && !guardDispatched && !inputMayHaveBeenAccepted() && error instanceof PlatformApiError &&
         (error.statusCode===429 || error.statusCode>=500 || error===lastInputError && error.statusCode===409 && error.submission==='rejected' && !error.sendGuard)) {
       getDb().prepare("DELETE FROM platform_ai_operations WHERE id=? AND status='started'").run(operationId);
@@ -325,6 +368,6 @@ export async function dispatchQuotedReply(app:FastifyInstance,conversation:Conve
       if(result.startsWith('投递结果待核对'))getDb().prepare("UPDATE platform_ai_tasks SET status='uncertain' WHERE id=?").run(task.id);
     })();}catch{quietSuccess=false;result+=' 任务跟踪未能更新，请到原 agent 核对后续结果。';}
   }
-  getDb().prepare("UPDATE platform_ai_operations SET status='done',result=?,arguments=json_set(arguments,'$.quiet_success',?) WHERE id=?").run(result,Number(quietSuccess),operationId);
+  getDb().prepare("UPDATE platform_ai_operations SET status='done',result=?,arguments=json_set(json_remove(arguments,'$.resume'),'$.quiet_success',?) WHERE id=?").run(result,Number(quietSuccess),operationId);
   return result;
 }

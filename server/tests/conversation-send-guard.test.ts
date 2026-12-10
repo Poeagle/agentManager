@@ -378,14 +378,24 @@ it.each(['quota_exhausted','model_unsupported'] as const)('streams the authorize
  } finally {rebound.terminate();}
 });
 
-it.each(['unfinished','failure details pending','status pending','backup identity unavailable','has final','queued','newer turn','stale history'] as const)('resumes a quota-failed task only when safe (%s)',async condition=>{
- const {replace,read,candidate}=stubQuotaHandoff();
+it.each(['unfinished','scheduled model unsupported','scheduled receipt unknown','failure details pending','status pending','backup identity unavailable','has final','queued','newer turn','stale history'] as const)('resumes an account-rejected task only when safe (%s)',async condition=>{
+ const {replace,read}=stubQuotaHandoff();
+ const scheduled=condition==='scheduled model unsupported'||condition==='scheduled receipt unknown';
+ const originalInput='核对调度输入，保留原通知和任务要求。';
+ if(scheduled){
+   getDb().prepare("INSERT INTO conversation_input_sources(session_id,client_id,kind,label) VALUES('s','original','scheduled','早晨巡检')").run();
+   read.mockResolvedValue({available:true,has_more:false,reset:false,generation:'fixture',
+     messages:[{id:'scheduled-input',role:'user',text:originalInput,timestamp:null,turn_id:'last-turn',client_id:'original'}],
+     statistics:[],metadata:null,cache_drops:[]});
+ }
+ if(condition==='scheduled receipt unknown')
+   vi.mocked(stream.submitStreamingCodexInput).mockRejectedValueOnce(new AgentSubmissionError('回执丢失','unknown'));
  if(condition==='backup identity unavailable')
    vi.mocked(codexAdapter.quota.verifyHandoffAccount!).mockRejectedValue(new Error('备用账号不可连接'));
  if(condition==='stale history')read.mockResolvedValue({available:true,has_more:false,reset:false,generation:'fixture',
    messages:[{id:'previous',role:'user',text:'另一个轮次的任务',timestamp:null,turn_id:'older'}],statistics:[],metadata:null,cache_drops:[]});
  const turn={id:condition==='newer turn'?'another':'last-turn',status:'failed' as const,
-   account_handoff_reason:'quota_exhausted' as const,retryable:false,has_final:condition==='has final',user_client_ids:['original']};
+   account_handoff_reason:scheduled?'model_unsupported' as const:'quota_exhausted' as const,retryable:false,has_final:condition==='has final',user_client_ids:['original']};
  const inspect=vi.spyOn(codexAdapter.retry,'inspect').mockResolvedValue({state:'idle',queued:condition==='queued',turn});
  if(condition==='failure details pending'||condition==='status pending'){
    inspect.mockResolvedValueOnce({state:'idle',queued:false,turn:{...turn,
@@ -394,7 +404,13 @@ it.each(['unfinished','failure details pending','status pending','backup identit
  const job={session_id:'s',native_id:'native',root_turn_id:'last-turn',failed_turn_ids:['last-turn'],user_id:userId,
    action:'quota_handoff',attempt:1,max_attempts:1,status:'submitting',client_id:'quota-handoff-test',
    next_retry_at:null,retry_turn_id:null} as const;
- if(!['unfinished','failure details pending','status pending'].includes(condition)){
+ if(condition==='scheduled receipt unknown'){
+   await expect(resumeQuotaFailedTurn({...job,failed_turn_ids:[...job.failed_turn_ids]},()=>true)).rejects.toMatchObject({submission:'unknown'});
+   expect(replace).toHaveBeenCalledOnce();
+   expect(stream.submitStreamingCodexInput).toHaveBeenCalledOnce();
+   return;
+ }
+ if(!['unfinished','failure details pending','status pending','scheduled model unsupported'].includes(condition)){
    await expect(resumeQuotaFailedTurn({...job,failed_turn_ids:[...job.failed_turn_ids]},()=>true)).rejects.toThrow();
    expect(replace).not.toHaveBeenCalled();
    expect(stream.submitStreamingCodexInput).not.toHaveBeenCalled();
@@ -405,7 +421,7 @@ it.each(['unfinished','failure details pending','status pending','backup identit
  expect(replace).toHaveBeenCalledOnce();
  const [native,text,client]=vi.mocked(stream.submitStreamingCodexInput).mock.calls.at(-1)!;
  expect([native,client]).toEqual(['fresh','quota-handoff-test']);
- expect(parseBriefContext(text)).toMatchObject({input:expect.stringContaining('避免重复执行'),context:{turns:[{input:'整理项目文件'}]}});
+ expect(parseBriefContext(text)).toMatchObject({input:expect.stringContaining(scheduled?'原账号不支持当前模型':'避免重复执行'),context:{turns:[scheduled?{input:originalInput,scheduled_task:'早晨巡检'}:{input:'整理项目文件'}]}});
 });
 
 it.each([
