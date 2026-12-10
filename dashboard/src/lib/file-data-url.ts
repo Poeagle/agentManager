@@ -2,8 +2,24 @@ export function readFileAsDataUrl(file: File, signal: AbortSignal): Promise<stri
   return readFile<string>(file, signal, 'readAsDataURL');
 }
 
-export async function snapshotDroppedFile(file: File, signal: AbortSignal): Promise<File> {
-  const bytes = await readFile<ArrayBuffer>(file, signal, 'readAsArrayBuffer');
+export async function snapshotDroppedFile(
+  file: File,
+  signal: AbortSignal,
+  reopen?: FileSystemFileEntry['file'],
+): Promise<File> {
+  let bytes: ArrayBuffer;
+  try {
+    bytes = await readFile<ArrayBuffer>(file, signal, 'readAsArrayBuffer');
+  } catch (error) {
+    signal.throwIfAborted();
+    if (!reopen) throw error;
+
+    // The drop entry can reopen the source after the initial snapshot becomes stale.
+    const fresh = await new Promise<File>((resolve, reject) => reopen(resolve, reject));
+    signal.throwIfAborted();
+    if (fresh.size !== file.size) throw error;
+    bytes = await readFile<ArrayBuffer>(fresh, signal, 'readAsArrayBuffer');
+  }
   signal.throwIfAborted();
   return new File([bytes], file.name, {type: file.type, lastModified: file.lastModified});
 }

@@ -1,5 +1,5 @@
 import {expect,test} from '@playwright/test';
-import {appendFileSync,mkdirSync,writeFileSync,readFileSync,unlinkSync} from 'node:fs';
+import {appendFileSync,mkdirSync,writeFileSync,readFileSync,unlinkSync,utimesSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {join} from 'node:path';
 import {createServer} from 'node:http';
@@ -160,7 +160,7 @@ test('uploads selected and dropped directories as ZIP attachments with nested pa
 });
 
 
-test('keeps dropped desktop file bytes through the upload queue and a network retry', async ({page}) => {
+test('captures dropped desktop file bytes through retries and recovers a stale browser snapshot', async ({page}) => {
   const auth = await (await page.request.get('/api/auth/status')).json();
   expect((await page.request.post(auth.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
     data: {username: 'e2e-admin', password: 'test-password'},
@@ -267,6 +267,48 @@ test('keeps dropped desktop file bytes through the upload queue and a network re
     expect(attempts).toBe(2);
     await expect(chat.getByRole('button', {name: `预览待发送文件 ${filename}`})).toHaveAttribute('data-status', 'ready');
     await expect(editor).toContainText('保留草稿');
+
+    const staleName = '中文表格.xlsx';
+    const stalePath = join(root, staleName);
+    writeFileSync(stalePath, payload);
+    await page.evaluate(() => {
+      const input = document.createElement('input');
+      input.type = 'file';
+      input.id = 'stale-drop-source';
+      input.hidden = true;
+      document.body.append(input);
+    });
+    await page.locator('#stale-drop-source').setInputFiles(stalePath);
+    const lastModified = await editor.evaluate(node => {
+      const input = document.querySelector<HTMLInputElement>('#stale-drop-source')!;
+      const staleFile = input.files![0];
+      input.remove();
+      // Use the stale File in the drop's FileList while keeping Chromium's
+      // native file item, which grants access to reopen the same disk file.
+      node.addEventListener('drop', event => {
+        const transfer = (event as DragEvent).dataTransfer!;
+        Object.defineProperty(transfer, 'files', {value: [staleFile]});
+      }, {capture: true, once: true});
+      return staleFile.lastModified;
+    });
+    const changed = new Date(lastModified + 10_000);
+    utimesSync(stalePath, changed, changed);
+    await editor.scrollIntoViewIfNeeded();
+    const bounds = (await editor.boundingBox())!;
+    const cdp = await page.context().newCDPSession(page);
+    const recovered = page.waitForResponse(response => response.ok() && new URL(response.url()).searchParams.get('filename') === staleName, {timeout: 5000});
+    try {
+      const data = {items: [], files: [stalePath], dragOperationsMask: 1};
+      for (const type of ['dragEnter', 'dragOver', 'drop'] as const) {
+        await cdp.send('Input.dispatchDragEvent', {type, x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2, data});
+      }
+      const result = await (await recovered).json();
+      expect(readFileSync(result.path)).toEqual(payload);
+      await expect(chat.getByRole('button', {name: `预览待发送文件 ${staleName}`})).toHaveAttribute('data-status', 'ready');
+    } finally {
+      await cdp.detach();
+      unlinkSync(stalePath);
+    }
   } finally {
     releaseUpload();
     await page.request.delete(`/api/sessions/${session.id}`).catch(() => {});

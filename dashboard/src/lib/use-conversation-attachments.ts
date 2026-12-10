@@ -30,12 +30,17 @@ export function useConversationAttachments(sessionId:string,initial:DraftAttachm
     urls.current.add(url);
     return url;
   }
-  function enqueue(files:File[],fromDrop=false) {
+  function enqueue(files:File[],dropEntries?:Array<DroppedEntry|null|undefined>) {
     setError('');
-    const directories=new Map<string,File[]>(),plain:File[]=[];
-    for(const file of files){if(file.webkitRelativePath){const name=file.webkitRelativePath.split('/')[0];const group=directories.get(name);if(group)group.push(file);else directories.set(name,[file]);}else plain.push(file);}
+    const directories=new Map<string,File[]>(),plain:Array<{file:File;entry?:DroppedEntry|null}>=[];
+    for(const [index,file] of files.entries()){
+      if(!file.webkitRelativePath){plain.push({file,entry:dropEntries?.[index]});continue;}
+      const name=file.webkitRelativePath.split('/')[0],group=directories.get(name);
+      if(group)group.push(file);
+      else directories.set(name,[file]);
+    }
     for(const [name,files] of directories)enqueueDirectory(name,async()=>files.map(file=>({path:file.webkitRelativePath,file})));
-    for(const file of plain) {
+    for(const {file,entry} of plain) {
       const image=/^image\/(png|jpeg|gif|webp)$/i.test(file.type),name=file.name || (image?'截图.png':'文件');
       const total=current.current.reduce((sum,item)=>sum+item.size,0),images=current.current.filter(item=>item.kind==='image').reduce((sum,item)=>sum+item.size,0);
       if(current.current.length>=8){setError('每条消息最多支持 8 个附件');break;}
@@ -43,12 +48,13 @@ export function useConversationAttachments(sessionId:string,initial:DraftAttachm
       if(total+file.size>MAX_FILE_UPLOAD_BYTES){setError(`附件合计最多 ${MAX_FILE_UPLOAD_MB} MB`);continue;}
       if(image&&images+file.size>10*1024*1024){setError('图片合计最多 10 MB');continue;}
       const id=conversationClientId(),controller=new AbortController();controllers.current.set(id,controller);
-      const thumbnail=image&&!fromDrop?imageThumbnail(file):undefined;
+      const thumbnail=image&&!dropEntries?imageThumbnail(file):undefined;
       publish([...current.current,{id,name,kind:image?'image':'file',size:file.size,thumbnail,status:'queued'}]);
 
       // Desktop apps can expose a temporary file that disappears while the upload is queued.
       // Read it at drop time and use the same captured bytes for network retries.
-      const snapshot=fromDrop?snapshotDroppedFile(file,controller.signal).catch(()=>{
+      const reopen=entry?.name===file.name?entry.file?.bind(entry):undefined;
+      const snapshot=dropEntries?snapshotDroppedFile(file,controller.signal,reopen).catch(()=>{
         if(!controller.signal.aborted&&alive.current) {
           patch(id,{status:'error',retryable:false,error:'无法读取拖入的文件。请移除这个附件，下载或另存为本地文件后重新拖入。'});
         }
@@ -59,7 +65,7 @@ export function useConversationAttachments(sessionId:string,initial:DraftAttachm
           const uploadFile=snapshot?await snapshot:file;
           if(!uploadFile||controller.signal.aborted)return;
           retries.current.set(id,()=>enqueue([uploadFile]));
-          patch(id,{status:'uploading',thumbnail:image&&fromDrop?imageThumbnail(uploadFile):thumbnail});
+          patch(id,{status:'uploading',thumbnail:image&&snapshot?imageThumbnail(uploadFile):thumbnail});
           const uploaded=image
             ? await api.sessions.pasteImage(sessionId,await readFileAsDataUrl(uploadFile,controller.signal),controller.signal)
             : await api.sessions.pasteFile(sessionId,uploadFile,name,controller.signal,
@@ -98,17 +104,27 @@ export function useConversationAttachments(sessionId:string,initial:DraftAttachm
     });
     const hasDirectories=entries.some(({entry})=>entry?.isDirectory);
     const listed=Array.from(transfer.files);
-    const files=!hasDirectories&&listed.length?listed:entries.flatMap(({file})=>file?[file]:[]);
+    const fileItems=entries.flatMap(({entry,file})=>file?[{file,entry}]:[]);
+    const useFileList=!hasDirectories&&listed.length>0;
+    const files=useFileList?listed:fileItems.map(({file})=>file);
     const error=validateFiles?.(files);
     if(error){setError(error);return;}
     if(!hasDirectories){
-      if(files.length)enqueue(files,true);
-      else setError('浏览器未收到可读取的文件。请先下载或另存为本地文件，再拖入。');
+      if(!files.length){
+        setError('浏览器未收到可读取的文件。请先下载或另存为本地文件，再拖入。');
+        return;
+      }
+      // FileList follows item order. If the counts differ, only pair entries
+      // with the File returned by their own item.
+      const dropEntries=useFileList
+        ? entries.length===listed.length?entries.map(({entry})=>entry):[]
+        : fileItems.map(({entry})=>entry);
+      enqueue(files,dropEntries);
       return;
     }
     for(const {entry,file} of entries){
       if(entry?.isDirectory)enqueueDirectory(entry.name,signal=>readDroppedDirectory(entry,signal));
-      else if(file)enqueue([file],true);
+      else if(file)enqueue([file],[entry]);
     }
   }
   // Keep sent previews alive until acknowledgement so a failed send can put

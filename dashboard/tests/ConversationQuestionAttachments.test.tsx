@@ -60,6 +60,30 @@ describe('question reply attachments',()=>{
   await waitFor(()=>expect(screen.getByRole('button',{name:'预览待发送文件 报告.docx'})).toHaveAttribute('data-status','ready'));
   expect(api.sessions.pasteFile).toHaveBeenCalledOnce();
  });
+ it('reopens the same dropped file if its original snapshot cannot be read',async()=>{
+  mount();
+  const filename='测试报告.xlsx';
+  const payload=new Uint8Array([0x50,0x4b,0,0x80,0xff]);
+  const dropped=new File([payload],filename);
+  const reopened=new File([payload],filename,{lastModified:dropped.lastModified+1000});
+  const open=vi.fn((done:(file:File)=>void)=>done(reopened));
+  const read=vi.spyOn(FileReader.prototype,'readAsArrayBuffer').mockImplementationOnce(()=>{
+   throw new DOMException('The file changed','NotReadableError');
+  });
+  try{
+   fireEvent.drop(screen.getByRole('textbox',{name:'补充截图或日志'}),{
+    dataTransfer:{types:['Files'],files:[dropped],items:[{
+     kind:'file',getAsFile:()=>dropped,webkitGetAsEntry:()=>({name:filename,isDirectory:false,file:open}),
+    }]},
+   });
+   await waitFor(()=>expect(screen.getByRole('button',{name:`预览待发送文件 ${filename}`})).toHaveAttribute('data-status','ready'));
+   expect(open).toHaveBeenCalledOnce();
+   expect(api.sessions.pasteFile).toHaveBeenCalledOnce();
+   const uploaded=vi.mocked(api.sessions.pasteFile).mock.calls[0][1] as File;
+   expect(uploaded.name).toBe(filename);
+   expect(new Uint8Array(await uploaded.arrayBuffer())).toEqual(payload);
+  }finally{read.mockRestore();}
+ });
  it('shows how to recover from an unreadable drop without offering a doomed upload retry',async()=>{
   mount();
   const read=vi.spyOn(FileReader.prototype,'readAsArrayBuffer').mockImplementationOnce(()=>{
