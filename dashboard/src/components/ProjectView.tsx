@@ -4,7 +4,7 @@ import {AgentIcon} from './AgentIcon';
 import {sessionAgent,agentNativeId,agentSupports} from '../lib/agents';
 import { useState, useEffect, useCallback, useRef, useMemo, memo } from 'react';
 import { createPortal } from 'react-dom';
-import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { X, Download, TerminalSquare, Globe, Trash2, Loader2, List, Search, CornerDownRight, ChevronRight, Link2, Users } from 'lucide-react';
 import type { FileUploadRequest } from '../lib/file-upload';
 import { Terminal } from './Terminal';
@@ -14,7 +14,7 @@ import { FileExplorer, type FileRefreshRequest } from './FileExplorer';
 import { GitPanel } from './GitPanel';
 import { DeepSeekHarnessFrame } from './DeepSeekHarnessFrame';
 import type { HarnessModelSelection } from '../lib/deepseek-harness';
-import { api, type NativeAgentChild, type ScheduledTask, type Session } from '../lib/api';
+import { api, type NativeAgentChild, type Session } from '../lib/api';
 import { Dialog } from './Dialog';
 import {TabAccessDialog} from './TabAccessDialog';
 import {TabShareDialog} from './TabShareDialog';
@@ -26,7 +26,8 @@ import { useSessionResume } from '../lib/use-session-resume';
 import { isSessionEnded, sessionSignal } from '../lib/session-signal-model';
 import { mergeSessionSnapshots } from '../lib/session-runtime-cache';
 import { LiveSessionSignalDot, SessionSignalDot } from '../lib/session-signal';
-import { SessionScheduleButton, SessionTabTitle, type SessionScheduleAction } from '../lib/session-activity';
+import { SessionScheduleButton, SessionTabTitle } from '../lib/session-activity';
+import { useSessionSchedules } from '../lib/use-session-schedules';
 import { sessionActivityMs } from '../lib/session-activity-model';
 import { sessionTabTree } from '../lib/session-tab-tree';
 import { useStreamStore } from '../lib/websocket';
@@ -1234,71 +1235,9 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
         return true;
       });
     });
-  const scheduledTasksKey = ['scheduled-tasks', projectId];
-  const { data: scheduledData } = useQuery({
-    queryKey: scheduledTasksKey,
-    queryFn: () => api.scheduledTasks.list(projectId),
-    enabled: (active || !!sessionNavigationExpanded) && workspaceTabs.length > 0,
-    retry: false,
-  });
-  const scheduledTasksBySession = useMemo(() => {
-    const bySession = new Map<string, ScheduledTask[]>();
-    for (const task of scheduledData?.tasks ?? []) {
-      const sessionId = task.target_session_id;
-      if (task.target_type !== 'existing' || !sessionId) continue;
-      const tasks = bySession.get(sessionId);
-      if (tasks) tasks.push(task);
-      else bySession.set(sessionId, [task]);
-    }
-    return bySession;
-  }, [scheduledData]);
-  const scheduleToggle = useMutation({
-    mutationFn: async ({ tasks, enabled }: {
-      sessionId: string;
-      label: string;
-      tasks: ScheduledTask[];
-      enabled: boolean;
-    }) => {
-      const updated = new Map<string, ScheduledTask>();
-      const failures: string[] = [];
-      for (const task of tasks) {
-        if (Boolean(task.enabled) === enabled) continue;
-        try {
-          const { task: saved } = await api.scheduledTasks.update(task.id, { enabled });
-          updated.set(saved.id, saved);
-        } catch (error) {
-          failures.push(error instanceof Error ? error.message : '请重试');
-        }
-      }
-      if (updated.size) {
-        queryClient.setQueryData<{ tasks: ScheduledTask[] }>(scheduledTasksKey, current =>
-          current && { tasks: current.tasks.map(task => updated.get(task.id) ?? task) },
-        );
-      }
-      if (failures.length) {
-        const action = enabled ? '启用' : '停用';
-        const summary = updated.size ? `${action}未完成（${failures.length} 项失败）` : `${action}定时任务失败`;
-        throw new Error(`${summary} · ${failures[0]}`);
-      }
-    },
-    onSettled: () => queryClient.invalidateQueries({ queryKey: ['scheduled-tasks'] }),
-  });
-  const scheduledToggleError = scheduleToggle.error && `${scheduleToggle.variables?.label} · ${scheduleToggle.error.message}`;
-  const scheduleForSession = (sessionId: string, label: string): SessionScheduleAction | undefined => {
-    const tasks = scheduledTasksBySession.get(sessionId);
-    if (!tasks) return;
-    const enabled = tasks.some(task => task.enabled);
-    return {
-      label,
-      enabled,
-      multiple: tasks.length > 1,
-      busy: scheduleToggle.isPending && scheduleToggle.variables?.sessionId === sessionId,
-      disabled: scheduleToggle.isPending,
-      onToggle: () => {
-        if (!scheduleToggle.isPending) scheduleToggle.mutate({ sessionId, label, tasks, enabled: !enabled });
-      },
-    };
-  };
+  const { scheduleForSession, scheduledToggleError } = useSessionSchedules(
+    projectId, (active || !!sessionNavigationExpanded) && workspaceTabs.length > 0,
+  );
 
   useEffect(() => {
     if (!active || !sessionSidebarOpen || sessionFilter || !activeWorkspaceTab) return;

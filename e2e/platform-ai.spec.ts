@@ -710,6 +710,11 @@ test('manages only the current Channels session schedules from its conversation 
     await expect(second).toBeVisible();
     await expect(table.getByText('其他会话的任务')).toHaveCount(0);
     await expect(table.locator('tbody tr')).toHaveCount(2);
+    const sidebar = page.getByRole('navigation', { name: '渠道导航' });
+    const sidebarPause = sidebar.getByRole('button', { name: '停用全部定时任务 · ' + names[0] });
+    const sidebarResume = sidebar.getByRole('button', { name: '启用全部定时任务 · ' + names[0] });
+    await expect(sidebarPause).toBeVisible();
+    await expect(sidebar.getByRole('button', { name: '停用定时任务 · ' + names[1] })).toBeVisible();
     await expect(chat.getByText('每日渠道检查', { exact: true })).toHaveCount(0);
     expect(engine.turns).toHaveLength(0);
 
@@ -722,6 +727,14 @@ test('manages only the current Channels session schedules from its conversation 
     await detail.getByRole('button', { name: '返回任务列表' }).click();
     await expect(first).toBeVisible();
     await page.keyboard.press('Escape');
+    await sidebarPause.click();
+    await expect(sidebarResume).toBeVisible();
+    await scheduleButton.click();
+    await expect(first.getByText('已暂停')).toBeVisible();
+    await expect(second.getByText('已暂停')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await sidebarResume.click();
+    await expect(sidebarPause).toBeVisible();
 
     await page.setViewportSize({ width: 390, height: 844 });
     await page.reload();
@@ -767,5 +780,34 @@ test('manages only the current Channels session schedules from its conversation 
     await expect(second).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(inputCard).toBeVisible();
+    await page.reload();
+    await expect(inputCard).toBeVisible();
+
+    // Older account switches retained the schedule only in the generated brief.
+    const resumedClient = 'quota-handoff-scheduled-browser';
+    const resumedThread = engine.turns.at(-1)!.threadId;
+    const originalThread = randomUUID();
+    const Database = createRequire(import.meta.url)('../server/node_modules/better-sqlite3');
+    const db = new Database(join(process.cwd(), '.test-data/e2e/agentmanager.db'));
+    try {
+      db.prepare('INSERT INTO conversation_retries(session_id,native_id,root_turn_id,data) VALUES(?,?,?,?)')
+        .run(tabs[0].session_id, originalThread, 'failed-scheduled', JSON.stringify({
+          action: 'quota_handoff', client_id: resumedClient, status: 'succeeded',
+        }));
+      db.prepare('INSERT INTO conversation_input_links(session_id,native_id,client_id,input_hash,after_offset,handoff_accounts) VALUES(?,?,?,?,?,?)')
+        .run(tabs[0].session_id, resumedThread, resumedClient, '', Number.MAX_SAFE_INTEGER, '["account:old","native"]');
+    } finally { db.close(); }
+    const brief = {version:1, turns:[{input:'原定时提示词',scheduled_task:'历史接续巡检'}], truncated:false, older_omitted:false, omitted_turns:0};
+    const continuation = '以下是上一会话的记录节选，可能不完整，仅供当前需求参考：\n<agentmanager_brief_context>\n'
+      + JSON.stringify(brief) + '\n</agentmanager_brief_context>\n\n当前需求：\n请接续原轮次。';
+    engine.record(resumedThread, 'event_msg', {
+      type:'item_completed', turn_id:'scheduled-continuation',
+      item:{type:'UserMessage', id:'scheduled-continuation-input', client_id:resumedClient, content:[{type:'text', text:continuation}]},
+    });
+    await page.reload();
+    const resumedCard = chat.getByRole('button', { name: /定时任务 历史接续巡检/ });
+    await expect(resumedCard).toBeVisible();
+    await resumedCard.click();
+    await expect(page.getByRole('dialog', { name: '定时任务 · 历史接续巡检' })).toContainText('请接续原轮次。');
   } finally { await engine.close(); }
 });

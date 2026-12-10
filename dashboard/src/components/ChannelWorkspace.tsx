@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Settings2 } from 'lucide-react';
-import { platformAiApi, type ChannelTab, type ChannelTabConversation } from '../lib/platform-ai';
+import { channelTabsKey, platformAiApi, type ChannelTab, type ChannelTabConversation } from '../lib/platform-ai';
 import { api, type ConversationMessage } from '../lib/api';
 import { agentNativeId } from '../lib/agents';
 import { isSessionEnded } from '../lib/session-signal-model';
@@ -22,7 +22,7 @@ export function ChannelWorkspace({tab, selected, canWrite, onEdit, onRenameChat,
   const [readingToolbarHost, setReadingToolbarHost] = useState<HTMLDivElement | null>(null);
   return <section className="flex h-full min-h-0 min-w-0 flex-col" aria-label={tab.name + ' 渠道工作区'}>
     <header className="relative flex shrink-0 flex-wrap items-center gap-2 border-b px-2 py-1" style={{borderColor:'var(--border)'}}>
-      {onEdit && <button type="button" className="workspace-header-button shrink-0 whitespace-nowrap border" style={style} onClick={onEdit}
+      {onEdit && <button type="button" className="workspace-header-button shrink-0 self-start whitespace-nowrap border" style={style} onClick={onEdit}
         title={tab.channel_id ? '管理此会话的用户绑定和项目订阅' : '管理 superAgent 的项目订阅和提示词'}>
         <Settings2 size={14} aria-hidden="true" />{tab.channel_id ? '会话设置' : '渠道设置'}
       </button>}
@@ -81,6 +81,7 @@ function ChannelSession({chat, userId, canWrite, controlsHost, readingToolbarHos
       const session = await api.sessions.get(result.session_id);
       queryClient.setQueryData(['channel-session', result.session_id], session);
       void queryClient.invalidateQueries({queryKey:archiveKey});
+      if (!existingId) void queryClient.invalidateQueries({queryKey:channelTabsKey});
       return session;
     },
     enabled:!existingId || canWrite && !!current.data && !agentNativeId(current.data.session),

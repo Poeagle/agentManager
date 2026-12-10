@@ -3,12 +3,15 @@ import { Bot, ChevronRight, Folder, MessageCircle, Plus, Settings2 } from 'lucid
 import type { ChannelTab } from '../lib/platform-ai';
 import { channelAddLabel, channelDirectoryFor, type ChannelDirectory } from '../lib/channel-directories';
 import { ChannelInlineName } from './ChannelInlineName';
+import { SessionScheduleButton } from '../lib/session-activity';
+import { useSessionSchedules } from '../lib/use-session-schedules';
 
-export function ChannelNavigation({directories, tabs, activeTab, activeChatId, canAdd, onAdd, onOpen, onRename, onSettings, onBind}: {
+export function ChannelNavigation({directories, tabs, activeTab, activeChatId, canWrite, canAdd, onAdd, onOpen, onRename, onSettings, onBind}: {
   directories: readonly ChannelDirectory[];
   tabs: ChannelTab[];
   activeTab?: ChannelTab;
   activeChatId?: string;
+  canWrite: boolean;
   canAdd: (directory: ChannelDirectory) => boolean;
   onAdd: (directory: ChannelDirectory) => void;
   onOpen: (tabId: string, chatId?: string) => void;
@@ -20,7 +23,12 @@ export function ChannelNavigation({directories, tabs, activeTab, activeChatId, c
   const setExpanded = (id: string, expanded: boolean) =>
     setExpansion(current => new Map(current).set(id, expanded));
 
+  const { scheduleForSession, scheduledToggleError } = useSessionSchedules(
+    undefined, tabs.some(tab => tab.conversations.some(chat => !!chat.session_id)),
+  );
+
   return <div className="workspace-project-tabs workspace-channel-tabs">
+    {scheduledToggleError && <p role="alert" className="px-2 text-xs text-[var(--error)]">{scheduledToggleError}</p>}
     {directories.map(directory => {
       const key = 'directory:' + directory.id;
       const expanded = expansion.get(key) ?? true;
@@ -46,6 +54,8 @@ export function ChannelNavigation({directories, tabs, activeTab, activeChatId, c
             const active = tab.id === activeTab?.id;
             const external = !!tab.channel_id;
             const hasChats = external && tab.conversations.length > 0;
+            const webChat = external ? undefined : tab.conversations[0];
+            const schedule = scheduleForSession(webChat?.session_id, tab.name, canWrite && tab.enabled && !!webChat?.can_send);
             const open = expansion.get(tab.id) ?? true;
             const chatBranchId = 'channel-chat-branch-' + tab.id;
             const nameCounts = new Map<string, number>();
@@ -65,6 +75,7 @@ export function ChannelNavigation({directories, tabs, activeTab, activeChatId, c
                   onRename={onRename ? name => onRename(tab.id, name) : undefined}
                   icon={external ? <span className="workspace-channel-dot" data-enabled={tab.enabled} aria-hidden="true" />
                     : <Bot size={13} className="workspace-channel-icon" aria-hidden="true" />} />
+                {schedule && <SessionScheduleButton {...schedule} />}
                 {external && onSettings && <button type="button" className="workspace-subtab-action workspace-project-create"
                   aria-label={settingsLabel} title={settingsLabel + '（连接参数、测试和提示词）'} onClick={() => onSettings(tab.id)}>
                   <Settings2 size={13} aria-hidden="true" />
@@ -79,11 +90,13 @@ export function ChannelNavigation({directories, tabs, activeTab, activeChatId, c
                 {tab.conversations.map(chat => {
                   const selected = active && chat.id === activeChatId;
                   const hasSameName = (nameCounts.get(chat.title) ?? 0) > 1;
+                  const chatSchedule = scheduleForSession(chat.session_id, chat.title, canWrite && tab.enabled && chat.can_send);
                   return <div key={chat.id} className="workspace-tab workspace-project-row" data-active={selected}>
                     <ChannelInlineName name={chat.title} editLabel="编辑会话名称" className="workspace-tab-button" current={selected}
                       detail={chat.address} onOpen={() => onOpen(tab.id,chat.id)}
                       onRename={onRename ? name => onRename(tab.id,name,chat.id) : undefined}
                       icon={<MessageCircle size={12} className="workspace-channel-icon" aria-hidden="true" />} />
+                    {chatSchedule && <SessionScheduleButton {...chatSchedule} />}
                     {hasSameName && chat.address && <span className="workspace-channel-address truncate" title={chat.address}>{chat.address}</span>}
                   </div>;
                 })}

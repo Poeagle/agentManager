@@ -18,7 +18,7 @@ import {agentForSession,agentDescriptors,getAgent} from '../services/agents/inde
 import {readAgentModelCatalog} from '../services/agents/model-catalog.js';
 import {sessionWorkspacePath,sessionAgentContext,sessionAgentHost,canReplaceAgentConversation,readAgentRuntime,presentAgentSession,managedKnowledgeContext} from '../services/agents/session.js';
 import {nativeConversationId} from '../services/session-identity.js';
-import {rememberConversationInput,linkConversationInputs,boundConversationInputs,rememberInputSource,bindInputSourceMessage,rememberInputHandoffAccounts} from '../services/conversation-input-links.js';
+import {rememberConversationInput,linkConversationInputs,boundConversationInputs,rememberInputSource,bindInputSourceMessage,rememberInputHandoffAccounts,prepareScheduledInputContinuation} from '../services/conversation-input-links.js';
 import {FastifyPluginAsync} from 'fastify';
 import {createRequire} from 'module';
 const require = createRequire(import.meta.url);
@@ -1045,9 +1045,13 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
   },inspect:native=>retryAgent(native).adapter.retry.inspect(native),start:async(native,failed,client,job,sourceClients)=>{
     const adapter=retryAgent(native).adapter;
     const rollback=recordChannelContinuation(job,sourceClients,native);
+    const rollbackSchedule=prepareScheduledInputContinuation(job.session_id,sourceClients,client)?.();
     try{return await adapter.retry.start(native,failed,client);}
     catch(error){
-      if(error instanceof RetrySuperseded||(error as {submission?:string}|null)?.submission==='rejected')rollback?.();
+      if(error instanceof RetrySuperseded||(error as {submission?:string}|null)?.submission==='rejected'){
+        rollback?.();
+        rollbackSchedule?.();
+      }
       throw error;
     }
   },observe:(native,emit,onFailure)=>{const {adapter,context}=retryAgent(native);return adapter.stream.observe({...context,streamFormat:'state'},emit,onFailure);},allowed:(id,userId,nativeId)=>{

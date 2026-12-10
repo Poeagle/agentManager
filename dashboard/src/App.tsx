@@ -948,7 +948,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
               })}
             </div>
             {channelsView && <ChannelNavigation directories={channelDirectories} tabs={channelTabs.data?.tabs ?? []}
-              activeTab={activeChannelTab} activeChatId={activeChannelConversation?.id} canAdd={canAddChannel}
+              activeTab={activeChannelTab} activeChatId={activeChannelConversation?.id} canWrite={canWriteChannels} canAdd={canAddChannel}
               onAdd={directory => setChannelEditor({kind:'add', directory})} onOpen={activateChannel}
               onRename={canWriteChannels ? renameChannel : undefined}
               onSettings={canWriteChannels || canManageChannels ? tabId => setChannelEditor({kind:'bot', tabId}) : undefined}

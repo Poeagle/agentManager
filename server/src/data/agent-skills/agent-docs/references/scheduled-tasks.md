@@ -2,7 +2,7 @@
 
 Use `scheduled_tasks` directly. `list` returns your Channels schedules and your schedules in accessible projects. Filter with `project_id` or a name `query`; pass `next_offset` as `offset` for the next page. Use the returned task ID for `read` (settings) or `runs` (latest runs).
 
-This call creates a daily task in the current project agent or bound Channels session. The conversation toolbar opens a table of schedules for that agent, with details and actions to edit, pause, resume or delete owned schedules. Editing there keeps the current agent as the delivery target. The input card appears in the transcript when a run sends its prompt. Each conversation can have multiple independent tasks. Use one request ID per task.
+This call creates a daily task in the current project agent or bound Channels session. The conversation toolbar opens a table of schedules for that agent, with details and actions to edit, pause, resume or delete owned schedules. Editing there keeps the current agent as the delivery target. Projects and Channels both show a schedule badge in the sidebar for agents with tasks. The transcript shows a scheduled input card once the native Agent receives the prompt, and preserves the schedule label on a verified automatic continuation. Each conversation can have multiple independent tasks. Use one request ID per task.
 
 ```json
 {

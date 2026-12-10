@@ -18,8 +18,8 @@ import {initAccountStatus} from '../src/services/agents/codex/account-status.js'
 import * as environments from '../src/services/agents/codex/environments.js';
 import * as history from '../src/services/conversation-reader.js';
 import {AgentAccountHandoffError,AgentQuotaExhaustedError,AgentSubmissionError} from '../src/services/agents/submission.js';
-import {rememberInputHandoffAccounts,readInputHandoffAccounts} from '../src/services/conversation-input-links.js';
-import {parseBriefContext} from '../src/shared/conversation-brief.js';
+import {linkConversationInputs,rememberInputHandoffAccounts,readInputHandoffAccounts} from '../src/services/conversation-input-links.js';
+import {parseBriefContext,prepareBriefSend} from '../src/shared/conversation-brief.js';
 import {readQuotaHandoffProgress,resumeQuotaFailedTurn} from '../src/services/conversation-quota-handoff.js';
 import {setRoleGrants,setUserRoles} from '../src/services/rbac.js';
 let app:ReturnType<typeof Fastify>,cleanup:()=>void,cookie:string,userId:string;
@@ -408,6 +408,8 @@ it.each(['unfinished','scheduled model unsupported','scheduled receipt unknown',
    await expect(resumeQuotaFailedTurn({...job,failed_turn_ids:[...job.failed_turn_ids]},()=>true)).rejects.toMatchObject({submission:'unknown'});
    expect(replace).toHaveBeenCalledOnce();
    expect(stream.submitStreamingCodexInput).toHaveBeenCalledOnce();
+   expect(getDb().prepare("SELECT label FROM conversation_input_sources WHERE session_id='s' AND client_id=?").get(job.client_id))
+     .toEqual({label:'早晨巡检'});
    return;
  }
  if(!['unfinished','failure details pending','status pending','scheduled model unsupported'].includes(condition)){
@@ -421,7 +423,27 @@ it.each(['unfinished','scheduled model unsupported','scheduled receipt unknown',
  expect(replace).toHaveBeenCalledOnce();
  const [native,text,client]=vi.mocked(stream.submitStreamingCodexInput).mock.calls.at(-1)!;
  expect([native,client]).toEqual(['fresh','quota-handoff-test']);
+ if(scheduled){
+   const [message]=linkConversationInputs('s',native,[{id:'received',role:'user',client_id:client,text,timestamp:null}]);
+   expect(message.input_source).toEqual({kind:'scheduled',label:'早晨巡检'});
+ }
  expect(parseBriefContext(text)).toMatchObject({input:expect.stringContaining(scheduled?'原账号不支持当前模型':'避免重复执行'),context:{turns:[scheduled?{input:originalInput,scheduled_task:'早晨巡检'}:{input:'整理项目文件'}]}});
+});
+
+it('restores scheduled attribution for a recorded older handoff, scoped to its native receipt',async()=>{
+ const db=getDb(),client='quota-handoff-legacy';
+ const {input:text}=await prepareBriefSend('s','old',{input:'请接续原轮次'},async()=>({
+   session_id:'s',native_id:'old',available:true,generation:'old',reset:false,has_more:false,
+   messages:[{id:'original',role:'user',text:'旧定时任务提示词',timestamp:null,input_source:{kind:'scheduled',label:'旧巡检'}}],
+ }));
+ db.prepare("INSERT INTO conversation_retries(session_id,native_id,root_turn_id,data) VALUES('s','old','failed-turn',?)")
+   .run(JSON.stringify({action:'quota_handoff',client_id:client,status:'succeeded'}));
+ rememberInputHandoffAccounts('s','native',client,new Set(['account:old','native']));
+ rememberInputHandoffAccounts('s','native','quota-handoff-other',new Set(['account:old','native']));
+ const message={id:'old-continuation',role:'user' as const,text,timestamp:null,client_id:client};
+ expect(linkConversationInputs('s','different-thread',[message])[0].input_source).toBeUndefined();
+ expect(linkConversationInputs('s','native',[{...message,client_id:'quota-handoff-other'}])[0].input_source).toBeUndefined();
+ expect(linkConversationInputs('s','native',[message])[0].input_source).toEqual({kind:'scheduled',label:'旧巡检'});
 });
 
 it.each([

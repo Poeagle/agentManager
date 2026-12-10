@@ -7,7 +7,7 @@ import {agentForSession} from './agents/index.js';
 import {canHandoffSessionAccount,sessionAccountLabels,sessionAgentContext,sessionHandoffTargets,trySessionHandoffTargets} from './agents/session.js';
 import {AgentAccountHandoffError,AgentSubmissionError} from './agents/submission.js';
 import {decorateConversationAttachments} from './conversation-attachments.js';
-import {linkConversationInputs,readInputHandoffAccounts,rememberInputHandoffAccounts} from './conversation-input-links.js';
+import {linkConversationInputs,prepareScheduledInputContinuation,readInputHandoffAccounts,rememberInputHandoffAccounts} from './conversation-input-links.js';
 import {readConversation} from './conversation-reader.js';
 import {RetrySuperseded,type ConversationRetry} from './conversation-retry.js';
 import {broadcastEphemeral} from './event-store.js';
@@ -193,6 +193,7 @@ export async function resumeQuotaFailedTurn(job: ConversationRetry,current:()=>b
   const reason=state.turn!.account_handoff_reason!;
   const interruption=reason==='model_unsupported'?'上一次执行因原账号不支持当前模型而中断。':'上一次执行因订阅账号额度耗尽而中断。';
   const visited=readInputHandoffAccounts(session.id,job.native_id,state.turn!.user_client_ids);
+  const recordSchedule=prepareScheduledInputContinuation(session.id,state.turn!.user_client_ids,job.client_id);
   let next=await switchExhaustedConversation(session,job.user_id,{input:interruption+continuation},{
     reason,visited,failedTurn:{id:job.root_turn_id,clientIds:state.turn!.user_client_ids},verify:async()=>assertFailed(await inspect()),
   });
@@ -200,12 +201,16 @@ export async function resumeQuotaFailedTurn(job: ConversationRetry,current:()=>b
     rememberInputHandoffAccounts(next.session.id,next.nativeId,job.client_id!,visited);
     const context=sessionAgentContext(next.session,{actorUserId:job.user_id});
     const rollback=recordContinuation?.(job,state.turn!.user_client_ids,next.nativeId);
+    const rollbackSchedule=recordSchedule?.();
     try {
       const sent=await adapter.input.submit(context,next.payload.input,job.client_id!,undefined,{immediate:true});
       if(sent!==true)throw new AgentSubmissionError('换号后的接续消息未被原生会话确认','rejected');
       return;
     }catch(error){
-      if(error instanceof AgentSubmissionError&&error.submission==='rejected')rollback?.();
+      if(error instanceof AgentSubmissionError&&error.submission==='rejected'){
+        rollback?.();
+        rollbackSchedule?.();
+      }
       if(!canTryAnotherHandoffAccount(next.session,error,true))throw error;
       next=await switchExhaustedConversation(next.session,job.user_id,next.payload,{
         reason:error.reason,visited,relatedTurnId:job.root_turn_id,verify:async()=>{if(!current())throw new RetrySuperseded('new_input');},

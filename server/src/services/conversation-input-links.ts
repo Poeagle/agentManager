@@ -8,6 +8,7 @@ import {formatConversationInput,nativeConversationInput,type ConversationAttachm
 import {conversationQuestionReply} from './conversation-question-reply.js';
 import {readConversation,type ConversationMessage} from './conversation-reader.js';
 import {automaticConversationContext} from '../shared/conversation-context.js';
+import {parseBriefContext} from '../shared/conversation-brief.js';
 
 function inputHash(text:string){return createHash('sha256').update(text.replace(/\r\n?/g,'\n').trim()).digest('hex');}
 
@@ -38,6 +39,24 @@ export async function precedingScheduledInput(session:PromptContextSession&{id:s
 export function rememberInputSource(sessionId:string,clientId:string,source:{kind:string;label:string}) {
   getDb().prepare('INSERT INTO conversation_input_sources(session_id,client_id,kind,label) VALUES(?,?,?,?)').run(sessionId,clientId,source.kind,source.label);
 }
+// Capture the failed input before a replacement moves it into history.
+export function prepareScheduledInputContinuation(sessionId:string,sourceClients:Array<string|null>,clientId:string|null) {
+  const sourceClient=sourceClients[0];
+  if(!clientId||!sourceClient||sourceClients.some(id=>id!==sourceClient))return;
+  const db=getDb();
+  const source=db.prepare("SELECT label FROM conversation_input_sources WHERE session_id=? AND client_id=? AND kind='scheduled'")
+    .get(sessionId,sourceClient) as {label:string}|undefined;
+  if(!source)return;
+  return ()=>{
+    const recorded=db.prepare("INSERT OR IGNORE INTO conversation_input_sources(session_id,client_id,kind,label) VALUES(?,?,'scheduled',?)")
+      .run(sessionId,clientId,source.label);
+    if(recorded.changes)return ()=>{
+      db.prepare("DELETE FROM conversation_input_sources WHERE session_id=? AND client_id=? AND message_id IS NULL")
+        .run(sessionId,clientId);
+    };
+  };
+}
+
 export function bindInputSourceMessage(sessionId:string,clientId:string,messageId:string) {
   getDb().prepare('UPDATE conversation_input_sources SET message_id=? WHERE session_id=? AND client_id=?').run(messageId,sessionId,clientId);
 }
@@ -71,13 +90,33 @@ export function readInputHandoffAccounts(sessionId:string,nativeId:string,client
   return accounts;
 }
 
-function decorateInputSources(sessionId:string,messages:ConversationMessage[]):ConversationMessage[] {
+// Older account switches journaled the retry and destination but left the
+// original schedule label only in the platform-generated brief history.
+function restoreScheduledHandoffSource(sessionId:string,nativeId:string|null|undefined,message:ConversationMessage) {
+  const clientId=message.client_id;
+  if(!nativeId||message.queued||!clientId?.startsWith('quota-handoff-'))return;
+  const label=parseBriefContext(message.text)?.context.turns.at(-1)?.scheduled_task;
+  if(!label)return;
+  const db=getDb();
+  const confirmed=db.prepare(`SELECT 1 FROM conversation_input_links l JOIN conversation_retries r
+    ON r.session_id=l.session_id AND r.native_id<>l.native_id
+    WHERE l.session_id=? AND l.native_id=? AND l.client_id=? AND l.handoff_accounts IS NOT NULL
+      AND json_extract(r.data,'$.action')='quota_handoff' AND json_extract(r.data,'$.client_id')=?`)
+    .get(sessionId,nativeId,clientId,clientId);
+  if(!confirmed)return;
+  db.prepare("INSERT OR IGNORE INTO conversation_input_sources(session_id,client_id,kind,label,message_id) VALUES(?,?,'scheduled',?,?)")
+    .run(sessionId,clientId,label,message.id);
+  return {kind:'scheduled',label};
+}
+
+function decorateInputSources(sessionId:string,nativeId:string|null|undefined,messages:ConversationMessage[]):ConversationMessage[] {
   const lookup=getDb().prepare('SELECT kind,label FROM conversation_input_sources WHERE session_id=? AND (client_id=? OR message_id=?) LIMIT 1');
   const bind=getDb().prepare('UPDATE conversation_input_sources SET message_id=? WHERE session_id=? AND client_id=? AND message_id IS NULL');
   return decorateBatches(sessionId,messages.map(message=>{
     const {input_source:_source,...visible}=message;
     if(message.role!=='user')return visible;
-    const source=lookup.get(sessionId,message.client_id||'',message.id) as {kind:string;label:string}|undefined;
+    const saved=lookup.get(sessionId,message.client_id||'',message.id) as {kind:string;label:string}|undefined;
+    const source=saved??restoreScheduledHandoffSource(sessionId,nativeId,message);
     // Keep the native record and input fingerprint intact for correlation.
     let suffix=message.client_id?.startsWith('quoted_')?`\n\n[Platform task reference: ${message.client_id}]`:null;
     const run=source?.kind==='scheduled'?/\n\n\[Platform task reference: ([a-zA-Z0-9_-]{12})\]$/.exec(visible.text):null;
@@ -118,7 +157,7 @@ export async function rememberConversationInput(sessionId:string,binding:PromptC
 /** The native record remains authoritative. Repeated user sends are matched
  * one for one, scoped to the platform session and native conversation. */
 export function linkConversationInputs(sessionId:string,nativeId:string|null|undefined,messages:ConversationMessage[]):ConversationMessage[]{
-  if(!nativeId||!messages.some(message=>message.role==='user'&&message.sequence!==undefined))return decorateInputSources(sessionId,messages);
+  if(!nativeId||!messages.some(message=>message.role==='user'&&message.sequence!==undefined))return decorateInputSources(sessionId,nativeId,messages);
   const db=getDb();
   const find=db.prepare(`SELECT client_id,message_id FROM conversation_input_links WHERE session_id=? AND native_id=?
     AND (message_id=? OR (message_id IS NULL AND input_hash=? AND after_offset<=?))
@@ -129,7 +168,7 @@ export function linkConversationInputs(sessionId:string,nativeId:string|null|und
     JOIN conversation_attachments a ON a.session_id=l.session_id AND a.client_id=l.client_id
     WHERE l.session_id=? AND l.native_id=? AND l.message_id IS NULL AND l.after_offset<=?
     ORDER BY l.after_offset DESC,l.rowid ASC LIMIT 256`);
-  return decorateInputSources(sessionId,db.transaction(()=>messages.map(message=>{
+  return decorateInputSources(sessionId,nativeId,db.transaction(()=>messages.map(message=>{
     if(message.role!=='user'||message.sequence===undefined)return message;
     // A browser identity from a different submission is authoritative even if
     // two intentionally repeated prompts have identical content.
