@@ -48,10 +48,12 @@ export function DailyUserUsageLabel({userId}: {userId: string}) {
     : complete ? '按 Codex 请求的模型与速度估算 Credits'
     : '按已知费率估算 Codex Credits，部分请求缺少用量或费率';
   return <div className="conversation-daily-usage" role="group" aria-label="当前用户今日用量">
-    <span className="conversation-daily-usage-heading">今日用量</span>
-    {data?.usage.requests === 0 ? <span>0 tokens · 0 rounds | 0 calls</span>
-      : data ? <UsageStatisticsLabel value={data.usage} description={`Usage recorded today for your platform account (${timezone}).`}/>
-        : <span title={isError ? '今日用量读取失败' : '正在读取今日用量'}>—</span>}
+    <span className="conversation-daily-usage-breakdown">
+      <span className="conversation-daily-usage-heading">今日用量</span>
+      {data?.usage.requests === 0 ? <span>0 tokens · 0 rounds | 0 calls</span>
+        : data ? <UsageStatisticsLabel value={data.usage} description={`Usage recorded today for your platform account (${timezone}).`}/>
+          : <span title={isError ? '今日用量读取失败' : '正在读取今日用量'}>—</span>}
+    </span>
     <span className="conversation-daily-usage-credits" title={creditTitle}>
       预计消耗额度 {estimate}{credits != null && <>{complete ? '' : '*'} Credits</>}
     </span>

@@ -358,13 +358,16 @@
   padding:3px 16px;
 }
 .conversation-reading-actions {display:flex;gap:3px;}
-.conversation-reading-toolbar:has(.conversation-daily-usage) {justify-content:flex-start;flex-wrap:wrap;column-gap:12px;row-gap:2px;}
-.conversation-daily-usage {min-width:0;font-variant-numeric:tabular-nums;}
-.conversation-daily-usage-heading {margin-inline-end:8px;white-space:nowrap;}
-.conversation-daily-usage-credits {display:inline-block;margin-inline-start:8px;padding-inline-start:8px;border-inline-start:1px solid var(--border);white-space:nowrap;}
+.conversation-reading-toolbar:has(.conversation-daily-usage) {justify-content:flex-start;gap:12px;}
+.conversation-daily-usage {display:flex;align-items:center;min-width:0;overflow:hidden;white-space:nowrap;font-variant-numeric:tabular-nums;}
+.conversation-daily-usage-breakdown {min-width:0;overflow:hidden;text-overflow:ellipsis;margin-inline-end:8px;}
+.conversation-daily-usage-heading {margin-inline-end:8px;}
+.conversation-daily-usage-credits {flex:none;max-width:calc(100% - 8px);overflow:hidden;text-overflow:ellipsis;padding-inline-start:8px;border-inline-start:1px solid var(--border);}
 
-.channel-reading-toolbar {flex:1 1 164px;min-width:0;}
-.channel-reading-toolbar .conversation-reading-toolbar {justify-content:flex-start;flex-wrap:wrap;padding:0;}
+.channel-reading-toolbar {flex:1 1 min-content;min-width:0;}
+.channel-reading-toolbar .conversation-reading-toolbar {justify-content:flex-start;padding:0;}
+/* Keep usage out of the header's minimum width so the controls get space first. */
+.channel-reading-toolbar .conversation-daily-usage {flex:1;width:0;}
 .channel-reading-toolbar .session-chat-context-panel {position:static;}
 .channel-reading-toolbar .session-chat-context-list {inset-inline: auto 8px;width:min(400px, calc(100% - 16px));z-index:7;}
 .conversation-reading-actions button,.conversation-reading-panel header button,.conversation-reading-artifact button:last-child,

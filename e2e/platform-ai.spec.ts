@@ -514,6 +514,15 @@ test('Channels has one persistent workspace per bot and can switch chats and add
   await page.route(/\/api\/sessions\/[^/]+\/conversation\?include_context=true$/, route => blockHistory
     ? route.fulfill({status:503,json:{error:'模拟会话历史暂时不可用'}})
     : route.continue());
+  await page.route('**/api/auth/me/daily-usage?*', route => route.fulfill({json:{
+    estimated_credits:1260.23, estimated_credits_complete:true,
+    usage:{
+      complete:true, requests:2144, tool_calls:1965,
+      tokens:{total_tokens:320_200_000,input_tokens:319_100_000,cached_input_tokens:313_300_000,
+        reasoning_output_tokens:350_700,output_tokens:1_100_000},
+      cost:{unit:'USD',amount:50.41,complete:true,breakdown:{input:10.49,cache:30.02,reasoning:2.81,output:9.90}},
+    },
+  }}));
   await page.goto('/');
   const sidebar = page.getByRole('complementary',{name:'工作区导航'});
   const projects = sidebar.getByRole('button',{name:'Projects',exact:true});
@@ -578,6 +587,27 @@ test('Channels has one persistent workspace per bot and can switch chats and add
   // A channel in the main workspace must inherit the same app palette as a project.
   await expect(workspace.locator('.session-chat-message.user .session-chat-body')).not.toHaveCSS('background-color','rgba(0, 0, 0, 0)');
   await expect(workspace.getByRole('group',{name:'会话显示方式'}).getByRole('button',{name:'对话',exact:true})).toBeVisible();
+  const displayMode = workspace.getByRole('group',{name:'会话显示方式'});
+  const daily = workspace.getByRole('group',{name:'当前用户今日用量'});
+  const credits = daily.getByText('预计消耗额度 1,260.23 Credits');
+  const rounds = daily.getByText('2144 rounds | 1965 calls');
+  await expect(credits).toBeVisible();
+  const viewport = page.viewportSize()!;
+  for (const width of [1800, 1060]) {
+    await page.setViewportSize({width,height:viewport.height});
+    const row = await Promise.all([
+      workspace.getByRole('button',{name:'会话设置'}), workspace.getByRole('button',{name:'搜索对话'}),
+      daily, contextSummary, workspace.getByRole('button',{name:/研发企微群/}), displayMode,
+    ].map(control => control.boundingBox()));
+    const centers = row.map(box => box!.y + box!.height / 2);
+    expect(Math.max(...centers) - Math.min(...centers)).toBeLessThan(3);
+    expect((await credits.boundingBox())!.x + (await credits.boundingBox())!.width)
+      .toBeLessThanOrEqual(row[3]!.x);
+    expect(await daily.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+    if (width === 1800) await expect(rounds).toBeInViewport({ratio:1});
+    else await expect(rounds).not.toBeInViewport({ratio:1});
+  }
+  await page.setViewportSize(viewport);
   await expect(workspace.locator('.session-chat-composer form')).toBeVisible();
   const delivered = workspace.locator('article.session-chat-message.assistant').filter({hasText:'已汇报交付结果。'});
   await expect(delivered.getByText('已投递',{exact:true})).toBeVisible();

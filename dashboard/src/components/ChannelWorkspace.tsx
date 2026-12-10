@@ -22,7 +22,7 @@ export function ChannelWorkspace({tab, selected, canWrite, onEdit, onRenameChat,
   const [readingToolbarHost, setReadingToolbarHost] = useState<HTMLDivElement | null>(null);
   return <section className="flex h-full min-h-0 min-w-0 flex-col" aria-label={tab.name + ' 渠道工作区'}>
     <header className="relative flex shrink-0 flex-wrap items-center gap-2 border-b px-2 py-1" style={{borderColor:'var(--border)'}}>
-      {onEdit && <button type="button" className="workspace-header-button shrink-0 self-start whitespace-nowrap border" style={style} onClick={onEdit}
+      {onEdit && <button type="button" className="workspace-header-button shrink-0 whitespace-nowrap border" style={style} onClick={onEdit}
         title={tab.channel_id ? '管理此会话的用户绑定和项目订阅' : '管理 superAgent 的项目订阅和提示词'}>
         <Settings2 size={14} aria-hidden="true" />{tab.channel_id ? '会话设置' : '渠道设置'}
       </button>}
@@ -30,7 +30,7 @@ export function ChannelWorkspace({tab, selected, canWrite, onEdit, onRenameChat,
       {tab.channel_id && selected && <ChannelInlineName key={selected.id} name={selected.title} editLabel="编辑会话名称"
         className="workspace-header-button min-w-0 max-w-64" detail={selected.address}
         onRename={onRenameChat ? name => onRenameChat(selected.id,name) : undefined} />}
-      <div ref={setControlsHost} className="ml-auto" />
+      <div ref={setControlsHost} className="ml-auto shrink-0 whitespace-nowrap" />
     </header>
     <div className="min-h-0 flex-1 overflow-hidden">
       {selected ? <ChannelSession key={selected.id} chat={selected} userId={userId} controlsHost={controlsHost} readingToolbarHost={readingToolbarHost} canWrite={canWrite && selected.can_send && tab.enabled} />
