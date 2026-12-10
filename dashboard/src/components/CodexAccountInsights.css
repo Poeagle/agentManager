@@ -124,3 +124,13 @@
 .ci-provider-tabs button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px;}
 .codex-insights>.ci-header-details{margin-bottom:6px;}
 .ci-api-overview tr[aria-current=true]>td{background:var(--bg-secondary);}
+
+.ci-provider-dialog{height:min(800px,calc(100dvh - 32px));}
+.manager-dialog.ci-provider-dialog>header{min-height:34px;padding:0 12px;gap:10px;}
+.ci-provider-dialog>header h3{flex:0 1 auto;}
+.manager-dialog.ci-provider-dialog>div{display:flex;flex:1;flex-direction:column;overflow:hidden;padding:6px 12px 12px;}
+.ci-provider-dialog [role=tabpanel]:not([hidden]){flex:1;min-height:0;overflow:auto;}
+.ci-provider-dialog .ci-provider-tabs{flex:1;min-width:0;margin:0;border:0;}
+.ci-provider-dialog .ci-provider-tabs button{display:flex;align-items:baseline;gap:3px;max-width:min(14rem,100%);}
+.ci-provider-tab-name{overflow:hidden;text-overflow:ellipsis;}
+.ci-provider-tab-value{flex:none;font-variant-numeric:tabular-nums;}

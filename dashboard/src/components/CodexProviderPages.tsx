@@ -1,26 +1,50 @@
 import {useId, useState, type KeyboardEvent} from 'react';
-import {useQuery} from '@tanstack/react-query';
-import {api, type CodexEnvironment} from '../lib/api';
+import {useQueries, useQuery, type UseQueryResult} from '@tanstack/react-query';
+import {api, type AgentQuotaResponse, type CodexEngineBalance, type CodexEnvironment} from '../lib/api';
 import type {AgentDescriptor} from '../lib/agents';
-import {AgentQuotaIndicator} from './AgentQuotaIndicator';
+import {quotaColor} from '../lib/quota-color';
+import {formatQuotaResetTime, weeklyQuotaOptions, weeklyQuotaTitle} from './AgentQuotaIndicator';
 import {CodexAccountInsights} from './CodexAccountInsights';
-import {CodexEngineBalanceGroupPage, CodexEngineBalancePage} from './CodexEngineBalance';
+import {CodexEngineBalanceGroupPage, CodexEngineBalancePage, engineBalanceOptions, formatWalletBalance} from './CodexEngineBalance';
+import {Dialog} from './Dialog';
 
-function CodexProviderPage({agent, provider, providers, isAdmin}: {
-  agent: AgentDescriptor;
+function tabStatus(name: string, quotaQuery?: UseQueryResult<AgentQuotaResponse>, balanceQuery?: UseQueryResult<CodexEngineBalance>) {
+  const quota = quotaQuery?.data?.quota;
+  if (quota) {
+    return {
+      value: quota.remainingPercent + '%',
+      color: quotaColor(quota.remainingPercent),
+      title: weeklyQuotaTitle(name, quota, quota.stale || quotaQuery?.isError),
+    };
+  }
+  if (quotaQuery) return {title: name + ' · ' + quotaStatusMessage(quotaQuery)};
+
+  const balance = balanceQuery?.data;
+  if (balance?.amount != null) {
+    const status = balance.status === 'stale' || balanceQuery?.isError ? ' · 显示上次成功读取的余额' : '';
+    return {value: formatWalletBalance(balance.amount, balance.currency), title: name + ' · API 余额' + status};
+  }
+  return {title: balanceQuery ? name + (balanceQuery.isPending ? ' · 正在读取余额' : ' · API 余额暂不可用') : name};
+}
+
+function quotaStatusMessage(query?: UseQueryResult<AgentQuotaResponse>) {
+  if (query?.data?.reason === 'not_applicable') return query.data.message ?? '当前认证方式不提供订阅额度';
+  return query?.isPending ? '正在读取周额度…' : '周额度暂不可用';
+}
+
+function CodexProviderPage({provider, providers, isAdmin, quotaQuery}: {
   provider: CodexEnvironment;
   providers: CodexEnvironment[];
   isAdmin: boolean;
+  quotaQuery?: UseQueryResult<AgentQuotaResponse>;
 }) {
   if (provider.auth_mode === 'account') {
-    return <>
-      <div className="mb-2 flex">
-        <AgentQuotaIndicator agent={agent} label={provider.name}
-          queryKey={['agent-weekly-quota', agent.id, provider.id]}
-          read={() => api.codexEnvironments.quota(provider.id)} canRefresh={isAdmin} />
-      </div>
-      {isAdmin && <CodexAccountInsights id={provider.id} name={provider.name} canRebuild />}
-    </>;
+    if (isAdmin) return <CodexAccountInsights id={provider.id} name={provider.name} quotaQuery={quotaQuery} canRebuild />;
+
+    const quota = quotaQuery?.data?.quota;
+    return <p className="ci-observation" role="status">
+      {quota ? formatQuotaResetTime(quota.resetsAt) ?? '周额度重置时间未知' : quotaStatusMessage(quotaQuery)}
+    </p>;
   }
   if (provider.auth_mode !== 'api') return <p role="status">等待确认认证方式。</p>;
   if (!isAdmin) return <p>API 余额与用量仅管理员可查看。</p>;
@@ -32,7 +56,11 @@ function CodexProviderPage({agent, provider, providers, isAdmin}: {
   return <CodexEngineBalanceGroupPage group={group} provider={provider} members={members} />;
 }
 
-export function CodexProviderPages({agent, isAdmin}: {agent: AgentDescriptor; isAdmin: boolean}) {
+export function CodexProviderDialog({agent, isAdmin, onClose}: {
+  agent: AgentDescriptor;
+  isAdmin: boolean;
+  onClose: () => void;
+}) {
   const tabId = useId();
   const [selectedId, setSelectedId] = useState<string>();
   const query = useQuery({
@@ -46,8 +74,14 @@ export function CodexProviderPages({agent, isAdmin}: {agent: AgentDescriptor; is
   const providers = query.data?.environments.filter(provider => provider.enabled) ?? [];
   const selected = providers.find(provider => provider.id === selectedId) ?? providers[0];
 
-  if (query.isPending) return <p role="status" className="text-xs">正在读取 Provider…</p>;
-  if (!selected && !query.isError) return <p className="text-xs">暂无可用 Provider。</p>;
+  const accounts = providers.filter(provider => provider.auth_mode === 'account');
+  const apiProviders = isAdmin ? providers.filter(provider => provider.auth_mode === 'api') : [];
+  const quotaQueries = useQueries({queries: accounts.map(({id}) =>
+    weeklyQuotaOptions(['agent-weekly-quota', agent.id, id], () => api.codexEnvironments.quota(id)),
+  )});
+  const balanceQueries = useQueries({queries: apiProviders.map(({id}) => engineBalanceOptions(id))});
+  const quotas = new Map(accounts.map(({id}, index) => [id, quotaQueries[index]] as const));
+  const balances = new Map(apiProviders.map(({id}, index) => [id, balanceQueries[index]] as const));
 
   function navigate(event: KeyboardEvent<HTMLDivElement>) {
     const current = providers.findIndex(provider => provider === selected);
@@ -61,30 +95,37 @@ export function CodexProviderPages({agent, isAdmin}: {agent: AgentDescriptor; is
     event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus();
   }
 
-  return <>
+  const tabs = selected && <div className="ci-tabs ci-provider-tabs" role="tablist" aria-label="Provider" onKeyDown={navigate}>
+    {providers.map(provider => {
+      const active = provider.id === selected.id;
+      const key = encodeURIComponent(provider.id);
+      const status = tabStatus(provider.name, quotas.get(provider.id), balances.get(provider.id));
+      return <button type="button" role="tab" key={provider.id} id={tabId + '-tab-' + key}
+        aria-controls={tabId + '-panel-' + key} aria-selected={active} tabIndex={active ? 0 : -1}
+        aria-label={status.value ? provider.name + ' (' + status.value + ')' : undefined}
+        title={status.title} onClick={() => setSelectedId(provider.id)}>
+        <span className="ci-provider-tab-name">{provider.name}</span>
+        {status.value && <span className="ci-provider-tab-value" style={{color: status.color}}>({status.value})</span>}
+      </button>;
+    })}
+  </div>;
+
+  return <Dialog title={agent.label} appearance="manager" size="image" width={1450} maxWidth="calc(100vw - 32px)"
+    className="ci-provider-dialog" onClose={onClose} actions={tabs}>
+    {query.isPending && <p role="status">正在读取 Provider…</p>}
+    {!selected && query.isSuccess && <p>暂无可用 Provider。</p>}
     {query.isError && <p role="status" className="mb-2 flex items-center gap-2 text-xs">
       Provider 列表读取失败。
       <button type="button" className="ci-button" disabled={query.isFetching}
         onClick={() => void query.refetch()}>重试</button>
     </p>}
-    {selected && <>
-      <div className="ci-tabs ci-provider-tabs" role="tablist" aria-label="Provider" onKeyDown={navigate}>
-        {providers.map(provider => {
-          const active = provider.id === selected.id;
-          return <button type="button" role="tab" key={provider.id} id={tabId + '-tab-' + encodeURIComponent(provider.id)}
-            aria-controls={tabId + '-panel-' + encodeURIComponent(provider.id)} aria-selected={active} tabIndex={active ? 0 : -1}
-            title={provider.name} onClick={() => setSelectedId(provider.id)}>
-            {provider.name}
-          </button>;
-        })}
-      </div>
-      {providers.map(provider => {
-        const active = provider.id === selected.id;
-        return <section key={provider.id} role="tabpanel" hidden={!active} tabIndex={0}
-          id={tabId + '-panel-' + encodeURIComponent(provider.id)} aria-labelledby={tabId + '-tab-' + encodeURIComponent(provider.id)}>
-          {active && <CodexProviderPage provider={provider} providers={providers} agent={agent} isAdmin={isAdmin} />}
-        </section>;
-      })}
-    </>}
-  </>;
+    {providers.map(provider => {
+      const active = provider.id === selected?.id;
+      const key = encodeURIComponent(provider.id);
+      return <section key={provider.id} role="tabpanel" hidden={!active} tabIndex={0}
+        id={tabId + '-panel-' + key} aria-labelledby={tabId + '-tab-' + key}>
+        {active && <CodexProviderPage provider={provider} providers={providers} isAdmin={isAdmin} quotaQuery={quotas.get(provider.id)} />}
+      </section>;
+    })}
+  </Dialog>;
 }

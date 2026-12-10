@@ -76,11 +76,20 @@ test('keeps a single Codex entry and switches Provider pages on narrow screens',
     releaseAccounts();
   }
   await expect(dialog.getByRole('tab')).toHaveCount(names.length + 1);
-  await expect(dialog.getByRole('tabpanel', { name: names[0], exact: true })).toContainText('63.17');
-  expect(balanceRequests).toEqual(['provider:0']);
+  await expect(dialog.getByRole('tab', {name: names[0] + ' (63.17)', exact: true})).toBeVisible();
+  await expect.poll(() => [...balanceRequests].sort()).toEqual(names.map((_, index) => 'provider:' + index));
   expect(await account.evaluate(button => button.getBoundingClientRect().right)).toBe(initialAccountRight);
   expect((await providers.boundingBox())!.width).toBe(initialRailWidth);
   await expect(codex).toHaveCount(1);
+
+  const firstRow = dialog.getByRole('banner');
+  const title = firstRow.getByRole('heading', {name: 'Codex'});
+  const close = firstRow.getByRole('button', {name: '关闭Codex'});
+  const tabs = firstRow.getByRole('tablist', {name: 'Provider'});
+  const first = tabs.getByRole('tab', {name: names[0] + ' (63.17)', exact: true});
+  const subscription = tabs.getByRole('tab', {name: '测试订阅账号 (75%)', exact: true});
+  const longProvider = tabs.getByRole('tab', {name: names.at(-1) + ' (24.68)', exact: true});
+  const summary = dialog.getByRole('region', {name: '账号额度与用量'});
 
   for (const width of [900, 390, 320]) {
     await page.setViewportSize({ width, height: 900 });
@@ -94,21 +103,32 @@ test('keeps a single Codex entry and switches Provider pages on narrow screens',
     expect(rail.width).toBeGreaterThan(0);
     expect(rail.x + rail.width).toBeLessThan(metrics.x);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+
+    const bounds = await dialog.boundingBox();
+    const headerCenters = await Promise.all([title, tabs, close].map(async element => {
+      const box = (await element.boundingBox())!;
+      return box.y + box.height / 2;
+    }));
+    expect(Math.max(...headerCenters) - Math.min(...headerCenters)).toBeLessThan(2);
+
+    await first.focus();
+    await page.keyboard.press('End');
+    await expect(subscription).toBeFocused();
+    await expect(summary.getByRole('group', {name: 'Token 用量'})).toBeVisible();
+    await expect(summary.getByText('剩余 75.00%', {exact: true})).toHaveCount(0);
+    expect(await dialog.boundingBox()).toEqual(bounds);
+
+    await page.keyboard.press('ArrowLeft');
+    await expect(longProvider).toBeFocused();
+    await expect(longProvider).toBeInViewport();
+    await expect(dialog.getByRole('table', {name: 'Provider 钱包与实际扣费'})).toBeVisible();
+    expect(await dialog.boundingBox()).toEqual(bounds);
+
+    await page.keyboard.press('Home');
+    await expect(first).toBeFocused();
   }
 
-  const first = dialog.getByRole('tab', {name: names[0], exact: true});
-  await first.focus();
-  await page.keyboard.press('End');
-  const subscription = dialog.getByRole('tab', {name: '测试订阅账号'});
-  await expect(subscription).toBeFocused();
-  await expect(dialog.getByRole('tabpanel', {name: '测试订阅账号'}).getByLabel('测试订阅账号 周额度剩余 75%')).toBeVisible();
-  await page.keyboard.press('ArrowLeft');
-  const longProvider = dialog.getByRole('tab', {name: names.at(-1), exact: true});
-  await expect(longProvider).toBeFocused();
-  await expect(longProvider).toBeInViewport();
-  await expect(dialog.getByRole('tabpanel', {name: names.at(-1), exact: true})).toContainText('24.68');
   await expect(page.getByRole('dialog')).toHaveCount(1);
-  expect(balanceRequests).toEqual(['provider:0', 'provider:4']);
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
   await expect(codex).toBeFocused();
@@ -156,7 +176,9 @@ test('redeems one Codex reset and refreshes quota in the Provider page', async (
   await page.goto('/');
   await page.locator('.workspace-header').getByRole('button', {name: 'Codex', exact: true}).click();
   const dialog = page.getByRole('dialog', {name: 'Codex'});
-  await expect(dialog.getByRole('tabpanel', {name: 'Reset fixture'}).getByLabel('Reset fixture 周额度剩余 0%')).toBeVisible();
+  await expect(dialog.getByRole('tab', {name: 'Reset fixture (0%)', exact: true})).toBeVisible();
+  const initialBounds = await dialog.boundingBox();
+  await expect(dialog.getByRole('region', {name: '账号额度与用量'}).getByText(email, {exact: true})).toBeVisible();
   await dialog.getByRole('button', { name: '重置卡 (2)' }).click();
   const reset = dialog.getByRole('button', { name: '重置额度' });
   await expect(reset).toBeInViewport();
@@ -165,8 +187,8 @@ test('redeems one Codex reset and refreshes quota in the Provider page', async (
     await confirmation.accept();
   });
   await reset.click();
-  await expect(dialog.getByRole('region', {name: '账号额度与用量'}).getByText('剩余 100.00%', {exact: true})).toBeVisible();
+  await expect(dialog.getByRole('tab', {name: 'Reset fixture (100%)', exact: true})).toBeVisible();
   await expect(dialog.getByRole('button', { name: '重置卡 (1)' })).toBeVisible();
-  await expect(dialog.getByLabel('Reset fixture 周额度剩余 100%')).toBeVisible();
+  expect(await dialog.boundingBox()).toEqual(initialBounds);
   expect(redemptions).toBe(1);
 });

@@ -35,7 +35,7 @@ const mount = (isAdmin = true, canReadSettings = false) => render(
 );
 const openCodex = () => fireEvent.click(screen.getByRole('button', {name: 'Codex', exact: true}));
 
-it('uses one Codex entry and reads quotas only for the selected Provider', async () => {
+it('shows each Provider quota in its tab and refreshes only the selected Provider', async () => {
   vi.mocked(api.codexEnvironments.list).mockResolvedValue({environments: [provider('a'), provider('b')]});
   vi.mocked(api.codexEnvironments.quota).mockImplementation(async id => quota(id === 'a' ? 80 : 40));
   mount();
@@ -47,20 +47,21 @@ it('uses one Codex entry and reads quotas only for the selected Provider', async
   fireEvent.click(entry);
 
   const dialog = screen.getByRole('dialog', {name: 'Codex'});
-  expect(await within(dialog).findByLabelText('a 周额度剩余 80%')).toBeVisible();
-  expect(within(dialog).getByText('80%')).toHaveStyle({color: 'var(--success)'});
-  expect(api.codexEnvironments.quota).toHaveBeenCalledExactlyOnceWith('a');
-  fireEvent.click(within(dialog).getByRole('tab', {name: 'b'}));
-  expect(within(dialog).getByRole('tab', {name: 'b'})).toHaveAttribute('aria-selected', 'true');
-  const panel = within(dialog).getByRole('tabpanel', {name: 'b'});
-  expect(await within(panel).findByLabelText('b 周额度剩余 40%')).toBeVisible();
-  expect(within(panel).getByText('40%')).toHaveStyle({color: 'rgb(183, 121, 11)'});
-  expect(within(dialog).queryByLabelText('a 周额度剩余 80%')).not.toBeInTheDocument();
+  const first = await within(dialog).findByRole('tab', {name: 'a (80%)'});
+  const second = await within(dialog).findByRole('tab', {name: 'b (40%)'});
+  expect(within(first).getByText('(80%)')).toHaveStyle({color: 'var(--success)'});
+  expect(within(second).getByText('(40%)')).toHaveStyle({color: 'rgb(183, 121, 11)'});
+  expect(vi.mocked(api.codexEnvironments.quota).mock.calls.flat().sort()).toEqual(['a', 'b']);
+  fireEvent.click(second);
+  expect(second).toHaveAttribute('aria-selected', 'true');
+  const panel = within(dialog).getByRole('tabpanel', {name: 'b (40%)'});
+  expect(await within(panel).findByRole('region', {name: '账号额度与用量'})).toBeVisible();
+  await waitFor(() => expect(within(panel).getByRole('button', {name: '刷新缓存'})).toBeEnabled());
 
   vi.mocked(api.codexEnvironments.quota).mockClear();
-  fireEvent.click(within(panel).getByRole('button', {name: '刷新 b 额度'}));
+  fireEvent.click(within(panel).getByRole('button', {name: '刷新缓存'}));
   await waitFor(() => expect(api.codexEnvironments.quota).toHaveBeenCalledExactlyOnceWith('b'));
-  fireEvent.keyDown(within(dialog).getByRole('tab', {name: 'b'}), {key: 'Escape'});
+  fireEvent.keyDown(second, {key: 'Escape'});
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   expect(entry).toHaveFocus();
 });
@@ -73,8 +74,8 @@ it('keeps member quotas visible and restricts account tools and API balance', as
   mount(false);
   openCodex();
 
-  expect(await screen.findByLabelText('成员账号 周额度剩余 75%')).toBeVisible();
-  expect(screen.queryByRole('button', {name: /刷新.*额度|重建用量/})).not.toBeInTheDocument();
+  expect(await screen.findByRole('tab', {name: '成员账号 (75%)'})).toBeVisible();
+  expect(screen.queryByRole('button', {name: /刷新缓存|重建用量/})).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('tab', {name: 'API Engine'}));
   expect(screen.getByRole('tabpanel', {name: 'API Engine'})).toHaveTextContent('仅管理员可查看');
   expect(fetchJSON).not.toHaveBeenCalled();
@@ -89,7 +90,7 @@ it('keeps enabled native, configured and pending Providers and omits disabled on
   mount(false);
   openCodex();
 
-  expect(await screen.findByText('N/A')).toBeVisible();
+  expect(await screen.findByText('当前认证方式不提供订阅额度')).toBeVisible();
   expect(screen.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['本机账号', '其他账号', '待认证']);
   fireEvent.click(screen.getByRole('tab', {name: '待认证'}));
   expect(screen.getByRole('tabpanel', {name: '待认证'})).toHaveTextContent('等待确认认证方式');
@@ -110,10 +111,12 @@ it('keeps the native account visible after a quota error and allows retry', asyn
   vi.mocked(api.codexEnvironments.quota).mockRejectedValueOnce(new Error('unavailable')).mockResolvedValue(quota(70));
   mount();
   openCodex();
-  expect(await screen.findByText('Unavailable')).toBeVisible();
-  expect(screen.getByRole('tab', {name: '本机账号'})).toBeVisible();
-  fireEvent.click(screen.getByRole('button', {name: '刷新 本机账号 额度'}));
-  expect(await screen.findByLabelText('本机账号 周额度剩余 70%')).toBeVisible();
+  const entry = await screen.findByRole('tab', {name: '本机账号'});
+  await waitFor(() => expect(entry).toHaveAttribute('title', expect.stringContaining('周额度暂不可用')));
+  const refresh = await screen.findByRole('button', {name: '刷新缓存'});
+  await waitFor(() => expect(refresh).toBeEnabled());
+  fireEvent.click(refresh);
+  expect(await screen.findByRole('tab', {name: '本机账号 (70%)'})).toBeVisible();
 });
 
 it('keeps the selected Provider after a rename and falls back when it is disabled', async () => {
@@ -125,12 +128,12 @@ it('keeps the selected Provider after a rename and falls back when it is disable
   vi.mocked(api.codexEnvironments.quota).mockResolvedValue(quota(75));
   mount(false);
   openCodex();
-  fireEvent.click(await screen.findByRole('tab', {name: '旧名称'}));
+  fireEvent.click(await screen.findByRole('tab', {name: /^旧名称/}));
   await act(() => client.invalidateQueries({queryKey: ['codex-environments']}));
-  expect(await screen.findByRole('tabpanel', {name: '新名称'})).toBeVisible();
+  expect(await screen.findByRole('tabpanel', {name: /^新名称/})).toBeVisible();
   await act(() => client.invalidateQueries({queryKey: ['codex-environments']}));
-  expect(await screen.findByRole('tabpanel', {name: 'first'})).toBeVisible();
-  expect(screen.queryByRole('tab', {name: '新名称'})).not.toBeInTheDocument();
+  expect(await screen.findByRole('tabpanel', {name: /^first/})).toBeVisible();
+  expect(screen.queryByRole('tab', {name: /^新名称/})).not.toBeInTheDocument();
 });
 
 it('shows the Claude OAuth status in a Claude entry for users with settings access', async () => {

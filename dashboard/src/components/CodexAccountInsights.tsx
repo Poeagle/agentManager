@@ -1,7 +1,7 @@
 import {Fragment,useMemo,useState} from 'react';
-import {useMutation,useQuery,useQueryClient} from '@tanstack/react-query';
+import {useMutation,useQuery,useQueryClient,type UseQueryResult} from '@tanstack/react-query';
 import {ChevronRight,Folder,RefreshCw,Cpu} from 'lucide-react';
-import {fetchJSON} from '../lib/api';
+import {fetchJSON,type AgentQuotaResponse} from '../lib/api';
 import './CodexAccountInsights.css';
 import {TableFrame,TableStateRow,TableHeaders} from './table/DataTable';
 import {aggregateMetrics,dimensionLabels,type ApiCost,type Metrics,type UsageRow as Row,type Dimension,type UsageGroup} from './codex-usage-groups';
@@ -52,7 +52,7 @@ function usageCostText(row:Metrics){
  return `${amount===null?'—':formatApiCost(amount,'USD')+(partialMoney(row)?' *':'')} | ${quota===null?'—':quotaNumber(quota)} (${ratio!==null&&Number.isFinite(ratio)?numeric(ratio):'—'})`;
 }
 
-export function CodexAccountInsights({id,name,groupId,apiOverview,canRebuild=false}:{id:string;name:string;groupId?:string;apiOverview?:React.ReactNode;canRebuild?:boolean}){
+export function CodexAccountInsights({id,name,groupId,apiOverview,quotaQuery,canRebuild=false}:{id:string;name:string;groupId?:string;apiOverview?:React.ReactNode;quotaQuery?:UseQueryResult<AgentQuotaResponse>;canRebuild?:boolean}){
  const apiMode=!!groupId;
  const [expansion,setExpansion]=useState<Record<string,boolean>>({});
  const [dimension,setDimension]=useState<Dimension>('day');
@@ -93,7 +93,9 @@ export function CodexAccountInsights({id,name,groupId,apiOverview,canRebuild=fal
    await client.cancelQueries({queryKey:resetKey,exact:true});
    client.setQueryData(resetKey,result.status);
    void client.invalidateQueries({
-    predicate:({queryKey})=>queryKey[0]==='agent-weekly-quota'&&(queryKey[1]==='codex'||queryKey[2]==='codex'),
+    predicate:({queryKey})=>queryKey[0]==='agent-weekly-quota'&&(
+     queryKey[1]==='codex'&&(queryKey[2]===id||queryKey[2]==='global')||queryKey[2]==='codex'
+    ),
    });
   },
  });
@@ -136,9 +138,16 @@ export function CodexAccountInsights({id,name,groupId,apiOverview,canRebuild=fal
  const creditBalance=usageCredits?.unlimited?'不限量':balance==null?null:summaryNumber.format(Number(balance));
  const cacheRateText=cacheRate===null?null:`${summaryNumber.format(cacheRate)}%`;
  const creditBalanceText=creditBalance??(resets.isError||resets.data?.error?'暂不可用':resets.isPending||resets.data?.pending?'读取中…':'未提供');
- const refresh=()=>{void usage.refetch();if(!apiMode)void resets.refetch();};
+ const refresh=()=>{
+  void usage.refetch();
+  if(!apiMode){
+   void resets.refetch();
+   void quotaQuery?.refetch();
+  }
+ };
  const tabs=<nav className="ci-tabs" aria-label="账号详情栏目"><button aria-selected={tab==='usage'} onClick={()=>setTab('usage')}>每日项目用量</button><button aria-selected={tab==='cards'} onClick={()=>setTab('cards')}>重置卡{cards?` (${cards.availableCount})`:''}</button></nav>;
  const usageColumns=<colgroup>{displayTable.columns.map(({key})=><col key={key} className={`ci-usage-col-${key}`}/>)}</colgroup>;
+ const weeklyQuota=quotaQuery?.data?.quota;
  const header=!apiMode&&<div className="ci-header-details">
   <div className="ci-header-summary" role="region" aria-label="账号额度与用量" tabIndex={0}>
    <div className="ci-identity">
@@ -146,36 +155,35 @@ export function CodexAccountInsights({id,name,groupId,apiOverview,canRebuild=fal
    </div>
    <section>
     {resets.data?.windows?.length?resets.data.windows.map((window,i)=><div className="ci-quota" key={i}>
-     <span>{window.windowDurationMins===10080?'周额度':window.windowDurationMins?`${numeric(window.windowDurationMins/60)} 小时`:'额度'}</span>
-     <strong>剩余 {summaryNumber.format(Math.max(0,100-window.usedPercent))}%</strong>
+     {!(window.windowDurationMins===10080&&weeklyQuota)&&<>
+      <span>{window.windowDurationMins===10080?'周额度':window.windowDurationMins?`${numeric(window.windowDurationMins/60)} 小时`:'额度'}</span>
+      <strong>剩余 {summaryNumber.format(Math.max(0,100-window.usedPercent))}%</strong>
+     </>}
      <small title="当前额度窗口的下次重置时刻；不是采样统计的起止时间">重置 {time(window.resetsAt)}</small>
-    </div>):<p>{resets.isPending?'正在读取…':'额度暂不可用'}</p>}
+    </div>):weeklyQuota?<small>周额度重置 {time(weeklyQuota.resetsAt ?? null)}</small>
+    :<p>{resets.isPending?'正在读取…':'额度暂不可用'}</p>}
     <span className="ci-credit-balance" title="Codex 返回的消费 Credits 余额">
      Credits 余额 <strong>{creditBalanceText}</strong>{creditBalance!=null&&(resets.data?.stale||resets.isError)&&'（上次）'}
     </span>
    </section>
    <section>
-    <span className="ci-token-summary">
-     Token {summaryMetrics.map(({label,key},index)=><Fragment key={key}>{index>0&&'｜'}<span title={usageFieldDescriptions[key]}>{label}</span></Fragment>)}：
-     {summaryMetrics.map(({key,count,cost},index)=><Fragment key={key}>{index>0&&'｜'}<span title={`${numeric(count)} Token · 预估金额 ${cost}`}>{count==null?'—':summaryTokenCount.format(count)} ({cost})</span></Fragment>)}
+    <span className="ci-token-summary" role="group" aria-label="Token 用量">
+     {summaryMetrics.map(({label,key,count,cost},index)=><Fragment key={key}>
+      {index>0&&<span aria-hidden="true"> ｜ </span>}
+      <span title={`${label} · ${usageFieldDescriptions[key]} ${numeric(count)} Token · 预估金额 ${cost}`}>
+       <span className="sr-only">{label} </span>{count==null?'—':summaryTokenCount.format(count)} ({cost})
+      </span>
+     </Fragment>)}
     </span>
     <span className="ci-cache-rate" title="筛选范围内缓存输入除以输入 Token；输入为零或数据缺失时未知" aria-label={`缓存率 ${cacheRateText??'未知'}`}>
      <span aria-hidden="true"/>缓存率 <strong>{cacheRateText??'—'}</strong>
     </span>
    </section>
   </div>
-  <button className="ci-button ci-refresh-action" title="重新读取后台缓存，不触发采集" onClick={refresh} disabled={usage.isFetching||resets.isFetching}><RefreshCw size={14}/>刷新缓存</button>
+  <button className="ci-button ci-refresh-action" title="重新读取后台缓存，不触发采集" onClick={refresh} disabled={usage.isFetching||resets.isFetching||quotaQuery?.isFetching}><RefreshCw size={14}/>刷新缓存</button>
  </div>;
  return <div className="codex-insights">
    {header}
-   {canRebuild&&tab==='usage'&&<div className="flex flex-wrap items-center gap-2 px-3 py-1 text-xs">
-    <button type="button" className="ci-button" disabled={rebuild.isPending||rebuildState?.state==='running'}
-      onClick={()=>rebuild.mutate()}>重建用量</button>
-    {(rebuild.isPending||rebuildState)&&<span role="status">{rebuild.isPending?'正在提交重建…':
-      rebuildState?.state==='running'?'正在重建，继续显示已有报表':
-      rebuildState?.state==='failed'?rebuildState.error:'用量重建完成'}</span>}
-    {rebuild.error&&<span role="alert">{rebuild.error.message}</span>}
-   </div>}
    {apiMode?<>{apiOverview}{pricing&&<p className="ci-observation">今日预估 Token 费用（{pricing.timezone==='Asia/Shanghai'||!pricing.timezone?'北京时间':pricing.timezone} {pricing.today.date}） <strong>{formatApiCost(pricing.today.amount,pricing.currency)}</strong>{pricing.today.partial&&' · 部分统计'}</p>}</>:<>
    {resets.data?.error&&<p className="ci-notice" role="status">{resets.data.error}</p>}
    {tab==='cards'&&tabs}
@@ -194,7 +202,16 @@ export function CodexAccountInsights({id,name,groupId,apiOverview,canRebuild=fal
     {cards?.credits&&<TableFrame label="重置卡列表" className="ci-table-scroll" tableClassName="ci-table" header={<><th>卡片</th><th>状态</th><th>发放时间</th><th>到期时间</th></>}>{cards.credits.map((c,i)=><tr key={i}><td>重置卡 {i+1}</td><td><span className="ci-tag">{c.status==='available'?'可用':c.status||'未提供'}</span></td><td>{time(c.grantedAt)}</td><td>{time(c.expiresAt)}</td></tr>)}</TableFrame>}
     {cards?.credits&&cards.credits.length<cards.availableCount&&<p className="ci-muted">服务未返回全部卡片明细。</p>}
    </section>:<section aria-label="每日项目用量" className="ci-section">
-    <div className="ci-toolbar">{!apiMode&&tabs}<label>统计维度 <select aria-label="统计维度" value={dimension} onChange={e=>{setDimension(e.target.value as Dimension);setPage(0);setExpansion({});}}>{Object.entries(dimensionLabels).map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label><input aria-label="搜索项目或目录" placeholder="搜索项目名称或工作目录" value={search} onChange={e=>{setSearch(e.target.value);setPage(0);}}/><label>日期 <input type="date" aria-label="开始日期" value={from} onChange={e=>{setFrom(e.target.value);setPage(0);}}/>—<input type="date" aria-label="结束日期" value={to} onChange={e=>{setTo(e.target.value);setPage(0);}}/></label><button className="ci-button" onClick={()=>{table.reset();setSearch('');setFrom('');setTo('');setPage(0);}}>清除全部</button><button className="ci-button" onClick={()=>setExpansion(Object.fromEntries(treeKeys(shown).map(key=>[key,true])))}>展开本页</button><button className="ci-button" onClick={()=>setExpansion(Object.fromEntries(treeKeys(groups).map(key=>[key,false])))}>收起全部</button></div>
+    <div className="ci-toolbar">{!apiMode&&tabs}<label>统计维度 <select aria-label="统计维度" value={dimension} onChange={e=>{setDimension(e.target.value as Dimension);setPage(0);setExpansion({});}}>{Object.entries(dimensionLabels).map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label><input aria-label="搜索项目或目录" placeholder="搜索项目名称或工作目录" value={search} onChange={e=>{setSearch(e.target.value);setPage(0);}}/><label>日期 <input type="date" aria-label="开始日期" value={from} onChange={e=>{setFrom(e.target.value);setPage(0);}}/>—<input type="date" aria-label="结束日期" value={to} onChange={e=>{setTo(e.target.value);setPage(0);}}/></label><button className="ci-button" onClick={()=>{table.reset();setSearch('');setFrom('');setTo('');setPage(0);}}>清除全部</button><button className="ci-button" onClick={()=>setExpansion(Object.fromEntries(treeKeys(shown).map(key=>[key,true])))}>展开本页</button><button className="ci-button" onClick={()=>setExpansion(Object.fromEntries(treeKeys(groups).map(key=>[key,false])))}>收起全部</button>
+    {canRebuild&&<>
+      <button type="button" className="ci-button" disabled={rebuild.isPending||rebuildState?.state==='running'}
+        onClick={()=>rebuild.mutate()}>重建用量</button>
+      {(rebuild.isPending||rebuildState)&&<span role="status">{rebuild.isPending?'正在提交重建…':
+        rebuildState?.state==='running'?'正在重建，继续显示已有报表':
+        rebuildState?.state==='failed'?rebuildState.error:'用量重建完成'}</span>}
+      {rebuild.error&&<span role="alert">{rebuild.error.message}</span>}
+    </>}
+    </div>
     <div className="ci-observation" title={[
       data?.error,
       data?.progress && `历史文件 ${numeric(data.progress.history_files)}；本轮读取 ${numeric(data.progress.bytes_read/1048576)} MB`,

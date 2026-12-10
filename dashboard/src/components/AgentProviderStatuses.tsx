@@ -4,23 +4,24 @@ import {ChevronDown} from 'lucide-react';
 import {api} from '../lib/api';
 import {builtinAgentDescriptors, type AgentDescriptor} from '../lib/agents';
 import {AgentQuotaIndicator} from './AgentQuotaIndicator';
-import {CodexProviderPages} from './CodexProviderPages';
+import {CodexProviderDialog} from './CodexProviderPages';
 import {Dialog} from './Dialog';
 
-function AgentStatusEntry({label, children, width}: {
+function AgentStatusEntry({label, children}: {
   label: string;
-  children: ReactNode;
-  width?: number;
+  children: ReactNode | ((onClose: () => void) => ReactNode);
 }) {
   const [open, setOpen] = useState(false);
+
+  const close = () => setOpen(false);
 
   return <>
     <button type="button" className="workspace-header-button workspace-header-chip border font-medium"
       aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>
       {label}<ChevronDown size={12} aria-hidden="true" />
     </button>
-    {open && <Dialog title={label} appearance="manager" size={width ? 'image' : 'md'} width={width}
-      maxWidth="calc(100vw - 32px)" onClose={() => setOpen(false)}>{children}</Dialog>}
+    {open && (typeof children === 'function' ? children(close)
+      : <Dialog title={label} appearance="manager" onClose={close}>{children}</Dialog>)}
   </>;
 }
 
@@ -48,8 +49,8 @@ export function AgentProviderStatuses({agents, isAdmin = false, canReadSettings 
   return <>{(agents ?? builtinAgentDescriptors()).map(agent => {
     if (agent.capabilities.quota) {
       return agent.id === 'codex'
-        ? <AgentStatusEntry key={agent.id} label={agent.label} width={1450}>
-            <CodexProviderPages agent={agent} isAdmin={isAdmin} />
+        ? <AgentStatusEntry key={agent.id} label={agent.label}>
+            {onClose => <CodexProviderDialog agent={agent} isAdmin={isAdmin} onClose={onClose} />}
           </AgentStatusEntry>
         : <AgentStatusEntry key={agent.id} label={agent.label}>
             <AgentQuotaIndicator agent={agent} />

@@ -6,11 +6,11 @@ import './CodexAccountInsights.css';
 
 const errors:Record<string,string>={missing_key:'未配置 API Key',unauthorized:'API Key 无效或没有余额查询权限',unsupported:'该 Provider 未声明余额接口',invalid_response:'余额接口响应无法识别',timeout:'余额查询超时',network:'余额服务连接失败',too_large:'余额接口响应过大',auth_unknown:'认证方式尚未确认'};
 export const balanceError=(error:string)=>errors[error]||'余额暂不可用';
-const money=(amount:number|undefined|null,currency:string|undefined)=>amount==null?'未提供':`${currency&&currency!=='USD'&&currency!=='CNY'?`${currency} `:''}${amount.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})}`;
+export const formatWalletBalance=(amount:number|undefined|null,currency:string|undefined)=>amount==null?'未提供':`${currency&&currency!=='USD'&&currency!=='CNY'?`${currency} `:''}${amount.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})}`;
 function ProviderUrl({value}:{value?:string}){
  try{const url=new URL(value||'');if(!['http:','https:'].includes(url.protocol)||url.username||url.password)return <>未提供</>;return <a className="ci-provider-url" href={url.href} target="_blank" rel="noopener noreferrer" title={value}>{value}</a>;}catch{return <>未提供</>;}
 }
-function engineBalanceOptions(id: string) {
+export function engineBalanceOptions(id: string) {
   return queryOptions({
     queryKey: ['codex-engine-balance', id],
     queryFn: () => fetchJSON<Balance>('/codex/environments/' + encodeURIComponent(id) + '/balance'),
@@ -25,7 +25,7 @@ export function useEngineBalance(id: string, enabled = true) {
 }
 export function BalanceSummary({id}:{id:string}){
  const balance=useEngineBalance(id),data=balance.data;
- return <span>{balance.isPending?'读取中…':balance.isError?'读取失败':data?.amount!==undefined?`${money(data.amount,data.currency)}${data.status==='stale'?' · 已过期':''}`:errors[data?.error||'']||'暂不可用'}</span>;
+ return <span>{balance.isPending?'读取中…':balance.isError?'读取失败':data?.amount!==undefined?`${formatWalletBalance(data.amount,data.currency)}${data.status==='stale'?' · 已过期':''}`:errors[data?.error||'']||'暂不可用'}</span>;
 }
 function ApiTokenHistory({id}:{id:string}){
  const query=useQuery({queryKey:['codex-insights',id],queryFn:()=>fetchJSON<{usage:{initialized?:boolean;partial:boolean;error?:string|null;rows:Array<{date:string;project_name:string;cwd:string;tokens:Record<string,number|null>}>}}>('/codex/environments/'+encodeURIComponent(id)+'/insights'),retry:false,staleTime:300000});
@@ -44,8 +44,8 @@ export function CodexEngineBalancePage({id, name}: Provider) {
   const query = useEngineBalance(id);
   const data = query.data;
   return <div className="codex-insights">
-    <p className="mb-2 flex flex-wrap gap-x-3 text-xs">
-      <span>当前上游余额 <strong>{money(data?.amount, data?.currency)}</strong></span>
+    <p className="ci-observation">
+      <span>当前上游余额 <strong>{formatWalletBalance(data?.amount, data?.currency)}</strong></span>
       <span>{query.isPending ? '读取中…' : query.isError ? '读取失败'
         : data?.status === 'stale' ? '上次成功数据 · 已过期'
         : data?.status === 'available' ? '已更新' : '暂不可用'}</span>
@@ -55,7 +55,7 @@ export function CodexEngineBalancePage({id, name}: Provider) {
         style={{minWidth: 850}} header={<><th>Provider</th><th>URL</th><th>今日实际扣费</th><th>Key 状态</th><th>读取时间</th></>}>
         <tr>
           <td>{name}</td><td><ProviderUrl value={data?.origin} /></td>
-          <td>{money(data?.todayActualCost, data?.currency)}</td>
+          <td>{formatWalletBalance(data?.todayActualCost, data?.currency)}</td>
           <td>{data?.error ? balanceError(data.error) : data?.status === 'available' ? '有效' : '未确认'}</td>
           <td>{balanceTime(data)}</td>
         </tr>
@@ -86,8 +86,8 @@ export function CodexEngineBalanceGroupPage({group, provider, members}: {
           <td>{member.name}</td>
           <td><ProviderUrl value={data?.origin} /></td>
           <td>{ordered.length}</td>
-          <td>{money(data?.amount, data?.currency)}{data?.status === 'stale' && ' · 已过期'}{differentBalances && ' · 余额不一致'}</td>
-          <td>{money(data?.todayActualCost, data?.currency)}</td>
+          <td>{formatWalletBalance(data?.amount, data?.currency)}{data?.status === 'stale' && ' · 已过期'}{differentBalances && ' · 余额不一致'}</td>
+          <td>{formatWalletBalance(data?.todayActualCost, data?.currency)}</td>
           <td>{data?.error ? balanceError(data.error) : data?.status === 'available' ? '有效' : '未确认'}</td>
           <td>{balanceTime(data)}</td>
         </tr>;

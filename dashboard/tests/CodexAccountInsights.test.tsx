@@ -132,6 +132,12 @@ it('renders long token counts compactly while retaining exact counts in titles',
  expect(row).toHaveTextContent('423.2M');
  expect(row).toHaveTextContent('397.7M');
  expect(within(row).getByTitle('423,195,205 Token')).toBeVisible();
+ const summary=screen.getByRole('group',{name:'Token 用量'});
+ expect(within(summary).getByText('424.22M (—)')).toHaveAttribute('title', expect.stringContaining('总量'));
+ expect(within(summary).getByText('423.20M (—)')).toHaveAttribute('title', expect.stringContaining('输入'));
+ expect(within(summary).getByText('340.92K (—)')).toHaveAttribute('title', expect.stringContaining('推理'));
+ expect(within(summary).getByText('总量')).toHaveClass('sr-only');
+
 });
 it('loads and groups precise UTC hourly records without changing daily statistics',async()=>{
  const metric={input_tokens:10,cached_input_tokens:0,output_tokens:0,total_tokens:10};

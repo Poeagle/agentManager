@@ -1,7 +1,7 @@
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
 import {fireEvent, render, screen, within} from '@testing-library/react';
 import {expect, it, vi} from 'vitest';
-import {CodexProviderPages} from '../src/components/CodexProviderPages';
+import {CodexProviderDialog} from '../src/components/CodexProviderPages';
 import {sessionAgent} from '../src/lib/agents';
 
 vi.mock('../src/lib/api', () => ({api: {codexEnvironments: {list: vi.fn(async () => ({environments: [
@@ -10,6 +10,7 @@ vi.mock('../src/lib/api', () => ({api: {codexEnvironments: {list: vi.fn(async ()
   {id: 'provider:y', name: 'API Y', enabled: true, auth_mode: 'api', balance_group: 'different'},
 ]}))}}}));
 vi.mock('../src/components/CodexEngineBalance', () => ({
+  engineBalanceOptions: (id: string) => ({queryKey: ['balance', id], queryFn: async () => ({status: 'unsupported'})}),
   CodexEngineBalanceGroupPage: ({provider, members}: {provider: {name: string}; members: Array<{name: string}>}) =>
     <p>{provider.name}: {members.map(member => member.name).join(', ')}</p>,
 }));
@@ -17,7 +18,7 @@ vi.mock('../src/components/CodexEngineBalance', () => ({
 it('gives shared-wallet Engines individual tabs while preserving the upstream group', async () => {
   const client = new QueryClient({defaultOptions: {queries: {retry: false}}});
   const view = render(<QueryClientProvider client={client}>
-    <CodexProviderPages agent={sessionAgent({cli_type: 'codex'})} isAdmin />
+    <CodexProviderDialog agent={sessionAgent({cli_type: 'codex'})} isAdmin onClose={() => {}} />
   </QueryClientProvider>);
 
   expect(await screen.findByRole('tabpanel', {name: 'Host'})).toHaveTextContent('Host: Host, API X');
