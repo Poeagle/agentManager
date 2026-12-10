@@ -25,7 +25,7 @@ it('shows the just-probed quota, reset time and card count after confirming one 
  });
  const client=new QueryClient();
  const invalidate=vi.spyOn(client,'invalidateQueries');
- render(<QueryClientProvider client={client}><CodexAccountInsights id="reset-snapshot" name="Fixture" onClose={()=>{}}/></QueryClientProvider>);
+ render(<QueryClientProvider client={client}><CodexAccountInsights id="reset-snapshot" name="Fixture"/></QueryClientProvider>);
  fireEvent.click(await screen.findByRole('button',{name:'重置卡 (2)'}));
  expect(screen.getByText('剩余 2.00%')).toBeVisible();
  fireEvent.click(screen.getByRole('button',{name:'重置额度'}));
@@ -55,7 +55,7 @@ it('reuses the same request after an uncertain result, including after reopening
   return status(98,1,1899000000);
  });
  const client=new QueryClient();
- const dialog=()=> <QueryClientProvider client={client}><CodexAccountInsights id="reset-uncertain" name="Fixture" onClose={()=>{}}/></QueryClientProvider>;
+ const dialog=()=> <QueryClientProvider client={client}><CodexAccountInsights id="reset-uncertain" name="Fixture"/></QueryClientProvider>;
  const initial=render(dialog());
  fireEvent.click(await screen.findByRole('button',{name:'重置卡 (1)'}));
  fireEvent.click(screen.getByRole('button',{name:'重置额度'}));
@@ -82,7 +82,7 @@ it.each([
  vi.mocked(fetchJSON).mockImplementation(async path=>path.endsWith('/insights')
   ? {usage:{rows:[],timezone:'UTC'}}
   : {account:{email:'fixture@example.invalid',plan:'pro'},windows:[{usedPercent:39,windowDurationMins:10080,resetsAt:null}],usageCredits,stale,resets:null});
- render(<QueryClientProvider client={new QueryClient()}><CodexAccountInsights id="credit-fixture" name="Fixture" onClose={()=>{}}/></QueryClientProvider>);
+ render(<QueryClientProvider client={new QueryClient()}><CodexAccountInsights id="credit-fixture" name="Fixture"/></QueryClientProvider>);
  const weekly=(await screen.findByText('周额度')).closest('section')!;
  expect(within(weekly).getByText('剩余 61.00%')).toBeVisible();
  expect(within(weekly).getByTitle('Codex 返回的消费 Credits 余额')).toHaveTextContent(`Credits 余额 ${display}`);
@@ -92,7 +92,7 @@ it('shows the initial background report state until a memory snapshot is availab
  vi.mocked(fetchJSON).mockImplementation(async url=>String(url).includes('/insights')?{usage:ready
   ?{initialized:true,partial:false,timezone:'UTC',rows:[{date:'2026-11-30',cwd:'/ready',tokens:{total_tokens:12}}]}
   :{report_pending:true,initialized:false,timezone:'UTC',rows:[]}}:{account:{},resets:null} as any);
- render(<QueryClientProvider client={new QueryClient()}><CodexAccountInsights id="warmup" name="Warmup" onClose={()=>{}}/></QueryClientProvider>);
+ render(<QueryClientProvider client={new QueryClient()}><CodexAccountInsights id="warmup" name="Warmup"/></QueryClientProvider>);
  expect(await screen.findByText('等待后台生成报表')).toBeVisible();
  ready=true;
  fireEvent.click(screen.getByRole('button',{name:'刷新缓存'}));
@@ -103,7 +103,7 @@ it('shows a generation failure when the startup report is unavailable',async()=>
  vi.mocked(fetchJSON).mockImplementation(async url=>String(url).includes('/insights')
   ?{usage:{initialized:false,report_pending:false,partial:true,error:'用量报表生成失败，等待后台重试',rows:[],timezone:'UTC'}}
   :{account:{},resets:null});
- render(<QueryClientProvider client={new QueryClient()}><CodexAccountInsights id="failed-report" name="Fixture" onClose={()=>{}}/></QueryClientProvider>);
+ render(<QueryClientProvider client={new QueryClient()}><CodexAccountInsights id="failed-report" name="Fixture"/></QueryClientProvider>);
  expect(await screen.findByText('用量报表生成失败，等待后台重试')).toBeVisible();
  expect(screen.queryByText('所选范围暂无用量记录')).not.toBeInTheDocument();
 });
@@ -114,7 +114,7 @@ it.each([{mode:'account',unit:'USD'},{mode:'api',unit:'CNY'}])('shows itemized $
  const metrics=mode==='api'?{api_cost}:{usd_breakdown:breakdown,estimated_usd:0.03,usd_coverage:{covered:1,total:1}};
  const pricing=mode==='api'?{api_pricing:{currency:'CNY',today:{...api_cost,date:'2026-11-22',partial:false}}}:{};
  vi.mocked(fetchJSON).mockImplementation(async url=>url.includes('/insights')?{usage:{...pricing,rows:[{date:'2026-11-22',cwd:'/itemized',tokens,models:[{model:'fixture-model',tokens,...metrics}]}]}}:{account:{},resets:null} as any);
- render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CodexAccountInsights id="itemized" name="Itemized" groupId={mode==='api'?'group':undefined} onClose={()=>{}}/></QueryClientProvider>);
+ render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CodexAccountInsights id="itemized" name="Itemized" groupId={mode==='api'?'group':undefined}/></QueryClientProvider>);
  await screen.findByText('/itemized');
  fireEvent.click(screen.getByRole('button',{name:'展开本页'}));
  for(const label of ['2026-11-22','/itemized','fixture-model']){
@@ -127,7 +127,7 @@ it.each([{mode:'account',unit:'USD'},{mode:'api',unit:'CNY'}])('shows itemized $
 it('renders long token counts compactly while retaining exact counts in titles',async()=>{
  const tokens={input_tokens:423195205,cached_input_tokens:397674182,reasoning_output_tokens:340917,output_tokens:1027085,total_tokens:424222290};
  vi.mocked(fetchJSON).mockImplementation(async url=>String(url).includes('/insights')?{usage:{initialized:true,partial:false,timezone:'UTC',rows:[{date:'2026-11-22',cwd:'/compact',tokens,models:[{model:'model',tokens}]}]}}:{account:{},resets:null} as any);
- render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CodexAccountInsights id="compact" name="Compact" onClose={()=>{}}/></QueryClientProvider>);
+ render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CodexAccountInsights id="compact" name="Compact"/></QueryClientProvider>);
  const row=(await screen.findByText('/compact')).closest('tr')!;
  expect(row).toHaveTextContent('423.2M');
  expect(row).toHaveTextContent('397.7M');
@@ -136,38 +136,37 @@ it('renders long token counts compactly while retaining exact counts in titles',
 it('loads and groups precise UTC hourly records without changing daily statistics',async()=>{
  const metric={input_tokens:10,cached_input_tokens:0,output_tokens:0,total_tokens:10};
  vi.mocked(fetchJSON).mockImplementation(async path=>path.includes('/insights')?{usage:{initialized:true,partial:false,timezone:'UTC',rows:[{date:'2026-11-11',...path.includes('granularity=hour')?{hour:'2026-11-11T12:00:00Z'}:{},cwd:'/hour-project',estimated_credits:1,tokens:metric,models:[{model:'model',estimated_credits:1,tokens:metric}]}]}}:{account:{},resets:null} as any);
- render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CodexAccountInsights id="hourly" name="Hourly" onClose={()=>{}}/></QueryClientProvider>);
+ render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CodexAccountInsights id="hourly" name="Hourly"/></QueryClientProvider>);
  expect(await screen.findByText('2026-11-11')).toBeVisible();fireEvent.change(screen.getByRole('combobox',{name:'统计维度'}),{target:{value:'hour'}});
  expect(await screen.findByText('2026-11-11 12:00')).toBeVisible();expect(vi.mocked(fetchJSON).mock.calls.some(([url])=>url.includes('granularity=hour'))).toBe(true);
 });
 it('shows local-day usage, formats collection time in the same zone and explicitly retains unassigned history',async()=>{
  vi.mocked(fetchJSON).mockImplementation(async path=>path.endsWith('insights')?{usage:{initialized:true,partial:true,timezone:'Asia/Taipei',quota_range:{start:'2026-11-11T16:00:00Z',end:'2026-11-11T16:30:00Z'},checked_at:'2026-11-11T16:34:39Z',unassigned:{tokens:{total_tokens:100},requests:1,estimated_credits:1},rows:[{date:'2026-11-12',cwd:'/local',estimated_credits:2,tokens:{input_tokens:20,cached_input_tokens:10,output_tokens:0,total_tokens:20}}]}}:{account:{},resets:null} as any);
- render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CodexAccountInsights id="local" name="Local" onClose={()=>{}}/></QueryClientProvider>);
+ render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CodexAccountInsights id="local" name="Local"/></QueryClientProvider>);
  expect(await screen.findByText('/local')).toBeVisible();expect(screen.getByText(/最新采集：/)).toHaveTextContent('2026/11/12 00:34:39');expect(screen.getByText('数据不完整').closest('.ci-observation')).toHaveAttribute('title',expect.stringContaining('Asia/Taipei'));expect(screen.getByText('2026-11-12')).toBeVisible();expect(screen.queryByText(/已保留 100 Token/)).toBeNull();expect(screen.getByText(/金额按/)).toBeVisible();
 });
 it('orders dollar estimates before spend share and uses amounts rather than Token ratios at each level',async()=>{
  const item=(cwd:string,model:string,n:number,amount:number)=>({date:'2026-11-11',cwd,project_name:cwd.slice(1),estimated_usd:amount,tokens:{input_tokens:n,cached_input_tokens:0,output_tokens:0,total_tokens:n},models:[{model,estimated_usd:amount,usd_coverage:{covered:1,total:1},actual_quota:0.25,tokens:{input_tokens:n,cached_input_tokens:0,output_tokens:0,total_tokens:n}}]});
  vi.mocked(fetchJSON).mockImplementation(async path=>path.endsWith('insights')?{usage:{initialized:true,partial:false,timezone:'UTC',rows:[item('/Alpha','cheap',900,1),item('/Beta','expensive',100,9),item('/Zero','free',0,0)]}}:{account:{},resets:null} as any);
- render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CodexAccountInsights id="credit-share" name="Credits" onClose={()=>{}}/></QueryClientProvider>);
+ render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><div className="manager-ui"><CodexAccountInsights id="credit-share" name="Credits"/></div></QueryClientProvider>);
  await screen.findByText('/Alpha');const headers=screen.getAllByRole('columnheader').map(h=>h.textContent);expect(headers.slice(-2)).toEqual(['预估金额 | 额度','占比']);for(const header of screen.getAllByRole('columnheader'))expect(header).toHaveAttribute('title',expect.any(String));expect(screen.getByRole('columnheader',{name:'预估金额 | 额度'})).toHaveAttribute('title',expect.stringContaining('百分点'));const inputCell=within(screen.getByText('/Alpha').closest('tr')!).getAllByRole('cell')[2];fireEvent.mouseOver(inputCell);expect(inputCell).toHaveAttribute('title',expect.stringContaining('输入 Token'));
  expect(within(screen.getByText('/Alpha').closest('tr')!).getByText('1.00 | 0.25 (4)')).toBeVisible();expect(screen.getByText('/Alpha').closest('tr')!.lastElementChild).toHaveTextContent('10.0%');expect(screen.getByText('/Beta').closest('tr')!.lastElementChild).toHaveTextContent('90.0%');expect(screen.getByText('/Zero').closest('tr')!.lastElementChild).toHaveTextContent('0.0%');
  fireEvent.click(screen.getByRole('button',{name:'展开 Alpha 模型'}));expect(screen.getByText('cheap').closest('tr')!.lastElementChild).toHaveTextContent('10.0%');
  fireEvent.change(screen.getByRole('combobox',{name:'统计维度'}),{target:{value:'model'}});expect(screen.getByText('expensive').closest('tr')!.lastElementChild).toHaveTextContent('90.0%');
  fireEvent.change(screen.getByLabelText('搜索项目或目录'),{target:{value:'Zero'}});expect(screen.getByText('free').closest('tr')!.lastElementChild).toHaveTextContent('0.0%');
 });
-it('opens a centered dialog, exposes reset expiry and expands dates into project usage',async()=>{
+it('exposes reset expiry and expands dates into project usage',async()=>{
  vi.mocked(fetchJSON).mockImplementation(async(path)=>path.endsWith('insights')?{usage:{checked_at:null,error:null,partial:true,timezone:'UTC',rows:[{date:'2026-01-01',cwd:'/project',estimated_usd:1,tokens:{input_tokens:10,cached_input_tokens:null,output_tokens:0,total_tokens:10}}]}}:{account:{email:'fixture@example.invalid',plan:'pro'},resets:{availableCount:2,credits:[{status:'available',expiresAt:1800000000,grantedAt:1700000000}]}} as any);
- const close=vi.fn();render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CodexAccountInsights id="a" name="Fixture" onClose={close}/></QueryClientProvider>);
- expect(screen.getByRole('dialog')).toBeVisible();expect(await screen.findByText('/project')).toBeVisible();const refresh=screen.getByRole('button',{name:'刷新缓存'});const summary=screen.getByText((_,element)=>element?.classList.contains('ci-token-summary')===true);expect(summary.compareDocumentPosition(refresh)&Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();expect(screen.getAllByText('100.0%')).toHaveLength(2);expect(screen.getByText('模型明细不可用')).toBeVisible();expect(screen.queryByText('0 个模型')).toBeNull();
+ render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CodexAccountInsights id="a" name="Fixture"/></QueryClientProvider>);
+ expect(await screen.findByText('/project')).toBeVisible();const refresh=screen.getByRole('button',{name:'刷新缓存'});const summary=screen.getByText((_,element)=>element?.classList.contains('ci-token-summary')===true);expect(summary.compareDocumentPosition(refresh)&Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();expect(screen.getAllByText('100.0%')).toHaveLength(2);expect(screen.getByText('模型明细不可用')).toBeVisible();expect(screen.queryByText('0 个模型')).toBeNull();
  fireEvent.click(screen.getByRole('button',{name:/收起 2026-01-01/}));expect(screen.queryByText('/project')).toBeNull();
  fireEvent.click(screen.getByRole('button',{name:/展开 2026-01-01/}));expect(screen.getByText('/project')).toBeVisible();
  fireEvent.click(screen.getByRole('button',{name:/^重置卡/}));expect(await screen.findByText('重置卡：2 张')).toBeVisible();expect(screen.getByText('服务未返回全部卡片明细。')).toBeVisible();
- fireEvent.click(screen.getByLabelText('关闭Fixture 账号详情'));expect(close).toHaveBeenCalledOnce();
 });
 it('switches dimensions, recomputes range shares and applies dates before grouping',async()=>{
  const item=(date:string,cwd:string,model:string,n:number)=>({date,cwd,project_name:cwd.slice(1),estimated_usd:n/1000,tokens:{input_tokens:n,cached_input_tokens:n/2,output_tokens:0,total_tokens:n},models:[{model,estimated_usd:n/1000,tokens:{input_tokens:n,cached_input_tokens:n/2,output_tokens:0,total_tokens:n}}]});
  vi.mocked(fetchJSON).mockImplementation(async(path)=>path.endsWith('insights')?{usage:{checked_at:null,error:null,partial:false,timezone:'UTC',rows:[item('2026-11-09','/Alpha','model-one',100),item('2026-11-10','/Alpha','model-two',300),item('2026-11-10','/Beta','model-one',100)]}}:{account:{email:null,plan:null},resets:null} as any);
- render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CodexAccountInsights id="c" name="Dimensions" onClose={()=>{}}/></QueryClientProvider>);
+ render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CodexAccountInsights id="c" name="Dimensions"/></QueryClientProvider>);
  await screen.findByText('/Alpha');const dimension=screen.getByRole('combobox',{name:'统计维度'});
  fireEvent.change(dimension,{target:{value:'week'}});expect(screen.getByText('2026-11-09 ~ 2026-11-15')).toBeVisible();expect(screen.getByRole('columnheader',{name:'占比'})).toBeVisible();
  fireEvent.change(dimension,{target:{value:'month'}});expect(screen.getByText('2026-11')).toBeVisible();
@@ -179,7 +178,7 @@ it('switches dimensions, recomputes range shares and applies dates before groupi
 it('expands project models and computes weighted cache rates with explicit unknown and zero handling',async()=>{
  const metrics=(input:number,cached:number|null)=>({input_tokens:input,cached_input_tokens:cached,output_tokens:0,total_tokens:input});
  vi.mocked(fetchJSON).mockImplementation(async(path)=>path.endsWith('insights')?{usage:{checked_at:null,error:null,partial:true,timezone:'UTC',progress:{files_complete:3,files_total:10,bytes_read:1048576,bytes_total:2097152},rows:[{date:'2026-01-02',cwd:'/weighted',project_name:'Weighted',estimated_credits:1,tokens:metrics(1000,900),models:[{model:'model-large',estimated_credits:1,tokens:metrics(900,900)},{model:'model-small',estimated_credits:.1,tokens:metrics(100,0)},{model:'model-zero',estimated_credits:0,tokens:metrics(0,0)}]}]}}:{account:{email:null,plan:null},resets:null} as any);
- render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CodexAccountInsights id="b" name="Models" onClose={()=>{}}/></QueryClientProvider>);
+ render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CodexAccountInsights id="b" name="Models"/></QueryClientProvider>);
  await screen.findByText('/weighted');expect(screen.queryByText(/读取 3 个文件/)).toBeNull();expect(screen.getByRole('columnheader',{name:'工作目录'})).toBeVisible();expect(screen.getByText('/weighted').closest('td')).toHaveAttribute('title','/weighted');expect(within(screen.getByText('2026-01-02').closest('tr')!).getAllByRole('cell')[1]).toBeEmptyDOMElement();
  expect(screen.getByLabelText('缓存率 90.00%')).toBeVisible();expect(screen.getAllByText('90.0%')).toHaveLength(2);expect(screen.queryByText('50.0%')).toBeNull();
  fireEvent.click(screen.getByRole('button',{name:'展开 Weighted 模型'}));expect(screen.getByText('model-large')).toBeVisible();expect(within(screen.getByText('model-large').closest('tr')!).getAllByRole('cell')[1]).toBeEmptyDOMElement();expect(screen.getByText('model-small')).toBeVisible();expect(screen.getByText('model-zero')).toBeVisible();
@@ -188,14 +187,14 @@ it('expands project models and computes weighted cache rates with explicit unkno
 it('distinguishes historical inventory and retains rows with unknown estimates',async()=>{
  const metric={tokens:{input_tokens:100,cached_input_tokens:80,output_tokens:10,total_tokens:110},estimated_credits:1,estimated_usd:1};
  vi.mocked(fetchJSON).mockImplementation(async path=>path.endsWith('insights')?{usage:{initialized:true,checked_at:null,partial:false,error:null,timezone:'UTC',progress:{mode:'daily',history_files:965,files_selected:30,files_total:30,files_complete:30,bytes_total:100,bytes_read:100},rows:[{date:'2026-11-11',cwd:'/known',...metric,models:[{model:'known',...metric}]},{date:'2026-11-11',cwd:'/hidden',tokens:metric.tokens,estimated_credits:null,models:[{model:null,tokens:metric.tokens,estimated_credits:null}]}]}}:{account:{email:null,plan:null},resets:null} as any);
- render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CodexAccountInsights id="scope" name="Scope" onClose={()=>{}}/></QueryClientProvider>);
+ render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CodexAccountInsights id="scope" name="Scope"/></QueryClientProvider>);
  await screen.findByText('/hidden');expect(screen.queryByText(/读取 30 个文件/)).toBeNull();expect(screen.getByText('/hidden')).toBeVisible();expect(screen.queryByText('暂不可估')).toBeNull();expect(screen.getByText('/known')).toBeVisible();expect(screen.getAllByText('100.0%').length).toBeGreaterThan(0);expect(screen.getByText(/2 条日期｜项目记录/)).toBeVisible();
 });
 it('filters leaves before grouping and sorts parents and children numerically',async()=>{
  const metric=(n:number)=>({input_tokens:n,cached_input_tokens:0,output_tokens:0,total_tokens:n});
  const row=(cwd:string,models:Array<{model:string;n:number}>)=>({date:'2026-11-11',cwd,project_name:cwd.split('/').pop(),tokens:metric(models.reduce((s,m)=>s+m.n,0)),estimated_usd:models.reduce((s,m)=>s+m.n,0),models:models.map(m=>({model:m.model,tokens:metric(m.n),estimated_usd:m.n}))});
  vi.mocked(fetchJSON).mockImplementation(async path=>path.endsWith('insights')?{usage:{initialized:true,checked_at:null,partial:false,error:null,timezone:'UTC',rows:[row('/work/dolphindb_manager',[{model:'small',n:9},{model:'large',n:1000}]),row('/work/other',[{model:'other-model',n:200}])]}}:{account:{email:null,plan:null},resets:null} as any);
- render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CodexAccountInsights id="filtered" name="Filter" onClose={()=>{}}/></QueryClientProvider>);
+ render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CodexAccountInsights id="filtered" name="Filter"/></QueryClientProvider>);
  await screen.findByText('/work/dolphindb_manager');expect(screen.getByText((_,element)=>element?.classList.contains('ci-token-summary')===true)).toBeVisible();expect(screen.getByLabelText('缓存率 0.00%')).toBeVisible();fireEvent.click(screen.getByRole('button',{name:'筛选工作目录'}));const filter=screen.getByRole('dialog',{name:'工作目录筛选'});fireEvent.change(within(filter).getByLabelText('工作目录关键词'),{target:{value:'dolphindb_manager'}});fireEvent.click(within(filter).getByRole('button',{name:'筛选'}));
  expect(screen.queryByText('/work/other')).not.toBeInTheDocument();fireEvent.click(screen.getByRole('button',{name:'总量排序'}));fireEvent.click(screen.getByRole('button',{name:'总量排序'}));expect(screen.getByRole('columnheader',{name:'总量'})).toHaveAttribute('aria-sort','descending');
  fireEvent.click(screen.getByRole('button',{name:'展开 dolphindb_manager 模型'}));const large=screen.getByText('large').closest('tr')!,small=screen.getByText('small').closest('tr')!;expect(large.compareDocumentPosition(small)&Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -205,20 +204,20 @@ it('filters leaves before grouping and sorts parents and children numerically',a
 it('leaves missing usage cells blank while retaining an actual zero',async()=>{
  const tokens={input_tokens:10,cached_input_tokens:null,output_tokens:0,total_tokens:10};
  vi.mocked(fetchJSON).mockImplementation(async path=>path.endsWith('insights')?{usage:{initialized:true,partial:false,timezone:'UTC',rows:[{date:'2026-01-01',cwd:'/blank',tokens,models:[{model:'model',tokens,estimated_credits:null,actual_quota:0}]}]}}:{account:{},resets:null} as any);
- render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CodexAccountInsights id="blank" name="Blank" onClose={()=>{}}/></QueryClientProvider>);
+ render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CodexAccountInsights id="blank" name="Blank"/></QueryClientProvider>);
  const row=(await screen.findByText('/blank')).closest('tr')!,cells=within(row).getAllByRole('cell');expect(cells[3]).toHaveTextContent("(—)");expect(cells[4]).toHaveTextContent("(—)");expect(cells[5]).toBeEmptyDOMElement();expect(cells[9]).toHaveTextContent('— | 0 (—)');expect(cells[10]).toBeEmptyDOMElement();expect(cells).toHaveLength(11);
 });
 it('omits account quota and estimated allocation columns for API engines',async()=>{
  const tokens={input_tokens:10,cached_input_tokens:0,output_tokens:0,total_tokens:10};
  vi.mocked(fetchJSON).mockResolvedValue({usage:{initialized:true,partial:false,timezone:'UTC',rows:[{date:'2026-01-01',cwd:'/api',tokens,models:[{model:'api-model',tokens}]}]}} as any);
- render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CodexAccountInsights id="api" name="API" groupId="group" apiOverview={<span>API</span>} onClose={()=>{}}/></QueryClientProvider>);
+ render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CodexAccountInsights id="api" name="API" groupId="group" apiOverview={<span>API</span>}/></QueryClientProvider>);
  const row=(await screen.findByText('/api')).closest('tr')!;expect(within(row).getAllByRole('cell')).toHaveLength(9);expect(within(row).getAllByTitle('预估耗费未知：缺少可核验费率或必需 Token 数据')).toHaveLength(6);expect(row.lastElementChild).toHaveTextContent('10 (—)');expect(screen.queryByRole('columnheader',{name:'预估 Token 费用'})).toBeNull();expect(screen.getByRole('table',{name:'用量统计'})).not.toHaveAttribute('style');for(const label of ['耗用积分 | 额度','耗用额度','预估积分','占比'])expect(screen.queryByRole('columnheader',{name:label})).toBeNull();
 });
 it('shows a provider-multiplied API estimate instead of an unknown marker',async()=>{
  const tokens={input_tokens:1000000,cached_input_tokens:500000,output_tokens:100000,total_tokens:1100000};
  const api_cost={amount:0.455,coverage:{covered:1,total:1},breakdown:{input:0.25,cache:0.005,output:0.2,reasoning:0}};
  vi.mocked(fetchJSON).mockResolvedValue({usage:{initialized:true,partial:false,timezone:'Asia/Shanghai',api_pricing:{currency:'CNY',today:{...api_cost,date:'2026-11-23',partial:false}},rows:[{date:'2026-11-23',cwd:'/api-multiplier',tokens,api_cost,models:[{model:'deepseek-v4.1-flash',tokens,api_cost}]}]}} as any);
- render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CodexAccountInsights id="api-multiplier" name="API" groupId="group" apiOverview={<span>API</span>} onClose={()=>{}}/></QueryClientProvider>);
+ render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CodexAccountInsights id="api-multiplier" name="API" groupId="group" apiOverview={<span>API</span>}/></QueryClientProvider>);
  const row=(await screen.findByText('/api-multiplier')).closest('tr')!;
  expect(within(row).getAllByTitle('预估耗费 (CNY)').map(element=>element.textContent?.trim())).toEqual(['(0.26)','(<0.01)','(0.25)','(0.00)','(0.20)','(0.46)']);
  expect(within(row).queryAllByTitle('预估耗费未知：缺少可核验费率或必需 Token 数据')).toHaveLength(0);
@@ -226,14 +225,14 @@ it('shows a provider-multiplied API estimate instead of an unknown marker',async
 it('hides the historical reconciliation warning while keeping data available',async()=>{
  const tokens={input_tokens:10,cached_input_tokens:0,output_tokens:0,total_tokens:10};
  vi.mocked(fetchJSON).mockImplementation(async path=>path.endsWith('insights')?{usage:{initialized:true,partial:true,error:'历史缓存无法完整核对（部分历史请求无法从原始文件中找到），已保留旧数据；部分估算可能使用旧规则',timezone:'UTC',rows:[{date:'2026-01-01',cwd:'/retained',tokens,models:[{model:'model',tokens}]}]}}:{account:{},resets:null} as any);
- render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CodexAccountInsights id="retained" name="Retained" onClose={()=>{}}/></QueryClientProvider>);
+ render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CodexAccountInsights id="retained" name="Retained"/></QueryClientProvider>);
  expect(await screen.findByText('/retained')).toBeVisible();expect(screen.queryByText(/历史缓存无法完整核对/)).toBeNull();
 });
 it('recomputes quota by the chosen period and does not redistribute after project search',async()=>{
  const item=(date:string,cwd:string,amount:number)=>({date,cwd,project_name:cwd.slice(1),estimated_credits:amount,estimated_usd:amount,tokens:{input_tokens:amount,cached_input_tokens:0,output_tokens:0,total_tokens:amount},models:[{model:'model',estimated_credits:amount,estimated_usd:amount,tokens:{input_tokens:amount,cached_input_tokens:0,output_tokens:0,total_tokens:amount}}]});
  const rows=[item('2026-11-09','/A',90),item('2026-11-09','/B',10),item('2026-11-10','/A',10),item('2026-11-10','/B',90)];
  vi.mocked(fetchJSON).mockImplementation(async <T,>(path:string)=>(path.endsWith('insights')?{usage:{initialized:true,partial:false,timezone:'UTC',quota_hours:[{hour:'2026-11-09T01:00:00+00:00',quota:1},{hour:'2026-11-10T01:00:00+00:00',quota:3}],rows}}:{account:{},resets:null}) as T);
- render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CodexAccountInsights id="period" name="Period" onClose={()=>{}}/></QueryClientProvider>);
+ render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CodexAccountInsights id="period" name="Period"/></QueryClientProvider>);
  await screen.findByText('/A');let project=screen.getByText('/A').closest('tr')!;expect(within(project).getAllByRole('cell')[9]).toHaveTextContent(/\| 0\.3 \(/);
  fireEvent.change(screen.getByRole('combobox',{name:'统计维度'}),{target:{value:'week'}});project=screen.getByText('/A').closest('tr')!;expect(within(project).getAllByRole('cell')[9]).toHaveTextContent(/\| 2 \(/);
  fireEvent.change(screen.getByLabelText('搜索项目或目录'),{target:{value:'A'}});project=screen.getByText('/A').closest('tr')!;expect(within(project).getAllByRole('cell')[9]).toHaveTextContent(/\| 2 \(/);expect(within(project).getAllByRole('cell')[10]).toHaveTextContent('50.0%');
@@ -241,20 +240,20 @@ it('recomputes quota by the chosen period and does not redistribute after projec
 
 it('omits the partial historical rule-refresh banner requested by the user',async()=>{
  vi.mocked(fetchJSON).mockImplementation(async <T,>(path:string)=>(path.endsWith('insights')?{usage:{initialized:true,partial:true,error:'历史部分记录不可读取；已核对的数据已按新规则更新',timezone:'UTC',rows:[]}}:{account:{},resets:null}) as T);
- render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CodexAccountInsights id="partial-banner" name="Partial" onClose={()=>{}}/></QueryClientProvider>);await screen.findByText('所选范围暂无用量记录');expect(screen.queryByText('历史部分记录不可读取；已核对的数据已按新规则更新')).toBeNull();
+ render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CodexAccountInsights id="partial-banner" name="Partial"/></QueryClientProvider>);await screen.findByText('所选范围暂无用量记录');expect(screen.queryByText('历史部分记录不可读取；已核对的数据已按新规则更新')).toBeNull();
 });
 
 it('shows source paths compactly and keeps full log and cache paths available',async()=>{
  vi.mocked(fetchJSON).mockImplementation(async path=>path.endsWith('insights')?{sources:[{environment:'Fixture',history:['/fixture/.codex/sessions','/fixture/.codex/archived_sessions'],cache:'/fixture/usage-csv/account'}],usage:{storage:{kind:'csv',path:'/fixture/usage-csv/account'},progress:{files_complete:6},initialized:true,partial:false,checked_at:null,timezone:'UTC',rows:[]}}:{account:{},resets:null} as any);
  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
- const view=render(<QueryClientProvider client={client}><CodexAccountInsights id="sources" name="Sources" onClose={()=>{}}/></QueryClientProvider>);
+ const view=render(<QueryClientProvider client={client}><CodexAccountInsights id="sources" name="Sources"/></QueryClientProvider>);
  try{const source=await screen.findByText(/CSV 目录：/);expect(source).toHaveTextContent('CSV 目录：/fixture/usage-csv/account');expect(source).toHaveAttribute('title','/fixture/usage-csv/account');expect(screen.queryByText(/读取 6 个文件/)).toBeNull();expect(screen.queryByRole('progressbar')).toBeNull();}finally{view.unmount();client.clear();}
 });
 
 it.each(['csv','database'] as const)('shows the actual %s storage path and latest successful collection time',async kind=>{
  const path=kind==='csv'?'/data/usage-csv/account':'/data/agentmanager.db';
  vi.mocked(fetchJSON).mockImplementation(async <T,>(url:string)=>(url.includes('/insights')?{usage:{storage:{kind,path},initialized:true,partial:false,checked_at:'2026-11-14T08:00:00Z',timezone:'UTC',rows:[]}}:{account:{},resets:null}) as T);
- const client=new QueryClient({defaultOptions:{queries:{retry:false}}});const view=render(<QueryClientProvider client={client}><CodexAccountInsights id="storage" name="Storage" onClose={()=>{}}/></QueryClientProvider>);
+ const client=new QueryClient({defaultOptions:{queries:{retry:false}}});const view=render(<QueryClientProvider client={client}><CodexAccountInsights id="storage" name="Storage"/></QueryClientProvider>);
  try{const source=await screen.findByText(kind==='csv'?/CSV 目录：/:/数据库：/);expect(source).toHaveTextContent(`${kind==='csv'?'CSV 目录':'数据库'}：${path}`);expect(screen.getByText(/最新采集：/)).toHaveTextContent('2026/11/14 08:00:00');expect(source.closest('.ci-observation')).toContainElement(screen.getByText(/最新采集：/));}finally{view.unmount();client.clear();}
 });
 
@@ -264,7 +263,7 @@ it.each([
 ] as const)('combines dollar estimate %s and quota %s without fabricating a ratio',async(amount,quota,expected)=>{
  const metrics={tokens:{input_tokens:10,output_tokens:0,total_tokens:10},estimated_usd:amount,actual_quota:quota};
  vi.mocked(fetchJSON).mockImplementation(async <T,>(path:string)=>(path.endsWith('insights')?{usage:{initialized:true,partial:false,timezone:'UTC',rows:[{date:'2026-11-16',cwd:'/ratio',...metrics,models:[{model:'model',...metrics}]}]}}:{account:{},resets:null}) as T);
- render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CodexAccountInsights id="ratio" name="Ratio" onClose={()=>{}}/></QueryClientProvider>);
+ render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CodexAccountInsights id="ratio" name="Ratio"/></QueryClientProvider>);
  const row=(await screen.findByText('/ratio')).closest('tr')!;
  expect(within(row).getAllByRole('cell')).toHaveLength(11);expect(within(row).getAllByRole('cell')[9].textContent).toBe(expected);
  expect(screen.queryByRole('columnheader',{name:'耗用额度',exact:true})).toBeNull();expect(screen.queryByRole('columnheader',{name:'预估积分',exact:true})).toBeNull();
@@ -279,7 +278,7 @@ it('partitions quota by displayed dollars and shows one common price per point d
   initialized:true,partial:false,timezone:'UTC',quota_hours:[{hour:'2026-11-16T01:00:00Z',quota:0.0004}],
   rows:[{date:'2026-11-16',cwd:'/allocation',tokens:{},models}],
  }}:{account:{},resets:null}) as T);
- render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CodexAccountInsights id="allocation" name="Allocation" onClose={()=>{}}/></QueryClientProvider>);
+ render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CodexAccountInsights id="allocation" name="Allocation"/></QueryClientProvider>);
  await screen.findByText('/allocation');
  fireEvent.click(screen.getByRole('button',{name:'展开 allocation 模型'}));
  const amount=(label:string)=>within(screen.getByText(label,{exact:true}).closest('tr')!).getAllByRole('cell')[9].textContent;
@@ -291,7 +290,7 @@ it('partitions quota by displayed dollars and shows one common price per point d
 it('computes the ratio from aggregate amounts and preserves partial pricing coverage',async()=>{
  const metric=(model:string,quota:number,covered:number)=>({model,tokens:{input_tokens:10,output_tokens:0,total_tokens:10},estimated_usd:1000,actual_quota:quota,usd_coverage:{covered,total:2}});
  vi.mocked(fetchJSON).mockImplementation(async <T,>(path:string)=>(path.endsWith('insights')?{usage:{initialized:true,partial:true,timezone:'UTC',rows:[{date:'2026-11-16',cwd:'/aggregate',tokens:{},models:[metric('partial',20,1),metric('complete',10,2)]}]}}:{account:{},resets:null}) as T);
- render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CodexAccountInsights id="aggregate" name="Aggregate" onClose={()=>{}}/></QueryClientProvider>);
+ render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CodexAccountInsights id="aggregate" name="Aggregate"/></QueryClientProvider>);
  const row=(await screen.findByText('/aggregate')).closest('tr')!;
  expect(within(row).getAllByRole('cell')[9].textContent).toBe('2,000.00 * | 30 (66.67)');
  fireEvent.click(screen.getByRole('button',{name:'展开 aggregate 模型'}));
@@ -301,7 +300,7 @@ it('computes the ratio from aggregate amounts and preserves partial pricing cove
 it('sorts and filters the combined column by numeric amount and preserves the share denominator',async()=>{
  const rows=[2,10,20].map(n=>({date:'2026-11-16',cwd:`/amount-${n}`,tokens:{},models:[{model:'model',tokens:{total_tokens:n},estimated_usd:n,actual_quota:1}]}));
  vi.mocked(fetchJSON).mockImplementation(async <T,>(path:string)=>(path.endsWith('insights')?{usage:{initialized:true,partial:false,timezone:'UTC',rows}}:{account:{},resets:null}) as T);
- render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CodexAccountInsights id="sort-credits" name="Sort" onClose={()=>{}}/></QueryClientProvider>);
+ render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CodexAccountInsights id="sort-credits" name="Sort"/></QueryClientProvider>);
  await screen.findByText('/amount-2');fireEvent.click(screen.getByRole('button',{name:'预估金额 | 额度排序'}));
  expect(screen.getByText('/amount-2').closest('tr')!.compareDocumentPosition(screen.getByText('/amount-10').closest('tr')!)&Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
  fireEvent.click(screen.getByRole('button',{name:'筛选预估金额 | 额度'}));
@@ -322,11 +321,10 @@ it('keeps the existing usage report readable during an accepted rebuild', async 
   return status(10,1,1900000000);
  });
  const client=new QueryClient();
- render(<QueryClientProvider client={client}><CodexAccountInsights id="rebuild" name="Fixture" canRebuild onClose={()=>{}}/></QueryClientProvider>);
+ render(<QueryClientProvider client={client}><CodexAccountInsights id="rebuild" name="Fixture" canRebuild/></QueryClientProvider>);
  await screen.findByText('剩余 90.00%');
  fireEvent.click(screen.getByRole('button',{name:'重建用量'}));
  expect(await screen.findByText('正在重建，继续显示已有报表')).toBeVisible();
  expect(screen.getByText('剩余 90.00%')).toBeVisible();
- expect(screen.getByRole('button',{name:'关闭Fixture 账号详情'})).toBeEnabled();
  expect(screen.getByRole('button',{name:'重建用量'})).toBeDisabled();
 });

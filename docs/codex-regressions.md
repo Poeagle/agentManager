@@ -53,6 +53,7 @@ npm run test:regression:accounts
 
 | 问题 / 触发条件 | 预期结果 | 自动化用例 |
 |---|---|---|
+| Provider 增加时挤占工作区顶栏 | 顶栏保留一个 Codex 入口。窗口内可切换 Provider，窄屏可用键盘切换，共享钱包仍可查看同组数据，重置卡成功后更新当前 Provider 的额度 | [顶栏 E2E](../e2e/workspace-header-accounts.spec.ts)、[额度权限与切换](../dashboard/tests/CodexAccountQuotaIndicators.test.tsx)、[共享钱包](../dashboard/tests/CodexEngineGrouping.test.tsx) |
 | 账号与 API 用量格式不一致，或网关倍率变更 | 时间、项目、模型行逐项附估算。倍率匹配确切模型和请求时间，缺证据时保持未知 | [CodexAccountInsights.test.tsx](../dashboard/tests/CodexAccountInsights.test.tsx)、[usage-periods.spec.ts](../e2e/usage-periods.spec.ts)、[model-pricing.test.ts](../server/tests/model-pricing.test.ts) |
 | Claude 官方模型经兼容网关接入 | 悬停显示发布日期、官方参考价和已配置倍率。编辑与重开 Provider 保留倍率 | [claude-agent.test.ts](../server/tests/claude-agent.test.ts)、[ConversationControls.test.tsx](../dashboard/tests/ConversationControls.test.tsx)、[claude-provider-flow.spec.ts](../e2e/claude-provider-flow.spec.ts) |
 | 两个登录账号都使用 openai Provider | 以环境 ID 路由，不能串到另一个账号 | [codex-environments.test.ts](../server/tests/codex-environments.test.ts) 的 two OpenAI accounts 用例 |

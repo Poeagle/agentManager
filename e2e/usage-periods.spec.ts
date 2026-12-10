@@ -19,7 +19,7 @@ test('keeps quota, Credits, Tokens and their controls in one row at desktop and 
  const credits=page.getByTitle('Codex 返回的消费 Credits 余额');
  const summary=page.getByRole('region',{name:'账号额度与用量'});
  const refresh=page.getByRole('button',{name:'刷新缓存'});
- const close=page.getByRole('button',{name:'关闭Fixture 账号详情'});
+ const close=page.getByRole('button',{name:'关闭Codex'});
  const cacheRate=page.getByLabel('缓存率 97.90%');
  await expect(credits).toHaveText('Credits 余额 58599.94');
  await expect(page.getByText('剩余 60.13%',{exact:true})).toBeVisible();
@@ -30,7 +30,7 @@ test('keeps quota, Credits, Tokens and their controls in one row at desktop and 
   await page.setViewportSize({width,height:850});
   await expect(refresh).toBeInViewport();
   await expect(close).toBeInViewport();
-  const elements=[summary.getByText('周额度',{exact:true}),credits,summary.getByText('80.00B (39,078.67)'),cacheRate,refresh,close];
+  const elements=[summary.getByText('周额度',{exact:true}),credits,summary.getByText('80.00B (39,078.67)'),cacheRate,refresh];
   const boxes=await Promise.all(elements.map(async element=>(await element.boundingBox())!));
   const centers=boxes.map(({y,height})=>y+height/2);
   expect(Math.max(...centers)-Math.min(...centers)).toBeLessThan(3);

@@ -1,7 +1,6 @@
 import {Fragment,useMemo,useState} from 'react';
 import {useMutation,useQuery,useQueryClient} from '@tanstack/react-query';
 import {ChevronRight,Folder,RefreshCw,Cpu} from 'lucide-react';
-import {Dialog} from './Dialog';
 import {fetchJSON} from '../lib/api';
 import './CodexAccountInsights.css';
 import {TableFrame,TableStateRow,TableHeaders} from './table/DataTable';
@@ -53,7 +52,7 @@ function usageCostText(row:Metrics){
  return `${amount===null?'—':formatApiCost(amount,'USD')+(partialMoney(row)?' *':'')} | ${quota===null?'—':quotaNumber(quota)} (${ratio!==null&&Number.isFinite(ratio)?numeric(ratio):'—'})`;
 }
 
-export function CodexAccountInsights({id,name,onClose,groupId,apiOverview,canRebuild=false}:{id:string;name:string;onClose:()=>void;groupId?:string;apiOverview?:React.ReactNode;canRebuild?:boolean}){
+export function CodexAccountInsights({id,name,groupId,apiOverview,canRebuild=false}:{id:string;name:string;groupId?:string;apiOverview?:React.ReactNode;canRebuild?:boolean}){
  const apiMode=!!groupId;
  const [expansion,setExpansion]=useState<Record<string,boolean>>({});
  const [dimension,setDimension]=useState<Dimension>('day');
@@ -167,8 +166,8 @@ export function CodexAccountInsights({id,name,onClose,groupId,apiOverview,canReb
   </div>
   <button className="ci-button ci-refresh-action" title="重新读取后台缓存，不触发采集" onClick={refresh} disabled={usage.isFetching||resets.isFetching}><RefreshCw size={14}/>刷新缓存</button>
  </div>;
- return <Dialog appearance="manager" title={`${name} ${apiMode?'上游':'账号'}详情`} size="image" width={1450} maxWidth="96vw" onClose={onClose} actions={header}>
-  <div className="codex-insights">
+ return <div className="codex-insights">
+   {header}
    {canRebuild&&tab==='usage'&&<div className="flex flex-wrap items-center gap-2 px-3 py-1 text-xs">
     <button type="button" className="ci-button" disabled={rebuild.isPending||rebuildState?.state==='running'}
       onClick={()=>rebuild.mutate()}>重建用量</button>
@@ -218,8 +217,7 @@ export function CodexAccountInsights({id,name,onClose,groupId,apiOverview,canReb
     <div className="ci-pagination"><span>{groups.length} 个{byPeriod?periodName:dimensionLabels[dimension]} · {new Set(rows.map(row=>JSON.stringify([row.date,row.cwd]))).size} 条日期｜项目记录</span><button className="ci-button" disabled={currentPage===0} onClick={()=>setPage(currentPage-1)}>上一页</button><span>{currentPage+1} ｜ {pages}</span><button className="ci-button" disabled={currentPage+1>=pages} onClick={()=>setPage(currentPage+1)}>下一页</button></div>
     {apiMode?<p className="ci-footnote">日期按本地时间，周从周一开始；周、月扩展为完整自然周期，总量严格按所选日期统计。余额与实际扣费来自上游；Token 来自本地历史。</p>:<p className="ci-footnote">金额按 {data?.usd_rate_date||'当前'} 官方模型 API 费率、逐请求上下文档位及 Token 用量估算为 USD 等值；这是用量参考，不是实际账单。Codex Credits 另行统计；带 * 表示部分请求缺少官方费率或逐请求明细，无法完整估算时显示 —。占比以实际统计范围内{byPeriod?`对应${periodName}`:'全部范围'}全部项目及模型的预估金额为分母，搜索与字段筛选不改变分母。<a href="https://learn.chatgpt.com/docs/pricing" target="_blank" rel="noreferrer">费率依据</a></p>}
    </section>}
-  </div>
- </Dialog>;
+ </div>;
 }
 function UsageCostCell({row}:{row:Metrics}){return <td className="ci-usage-cost" data-field-description={usageFieldDescriptions.cost} title={partialMoney(row)?'部分请求无法估价，额度按已知金额分摊。括号内为同期每百分点的参考金额。':usageFieldDescriptions.cost}>{usageCostText(row)}</td>;}
 const formatApiCost=(amount:number|null|undefined,currency:string)=>amount==null?'未提供':`${currency==='USD'||currency==='CNY'?'':`${currency} `}${amount.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})}`;

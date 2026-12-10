@@ -1,72 +1,155 @@
-import {QueryClient,QueryClientProvider} from '@tanstack/react-query';
-import {render,screen,waitFor,fireEvent} from '@testing-library/react';
-import {afterEach,expect,it,vi} from 'vitest';
-import {AgentQuotaIndicators} from '../src/components/AgentQuotaIndicator';
-import {api} from '../src/lib/api';
-vi.mock('../src/lib/api',async original=>{const actual=await original<typeof import('../src/lib/api')>();return {...actual,api:{...actual.api,codexEnvironments:{list:vi.fn(),quota:vi.fn()},agentQuota:{read:vi.fn()},agentManagement:{get:vi.fn()}}};});
-const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
-afterEach(()=>{client.clear();vi.clearAllMocks();});
-const mount=(isAdmin=true,canReadSettings=false)=>render(<QueryClientProvider client={client}><AgentQuotaIndicators isAdmin={isAdmin} canReadSettings={canReadSettings}/></QueryClientProvider>);
-it('keeps member quota visible while exposing no clickable card or refresh controls',async()=>{
- vi.mocked(api.codexEnvironments.list).mockResolvedValue({environments:[{id:'member',name:'成员账号',kind:'account',auth_mode:'account',enabled:true,allowed_user_ids:null}]});
- vi.mocked(api.codexEnvironments.quota).mockResolvedValue({quota:{usedPercent:25,remainingPercent:75,windowDurationMins:10080,resetsAt:null,planType:null,checkedAt:'2026-11-09T00:00:00Z'}});
- mount(false);const card=await screen.findByLabelText('codex · 成员账号 周额度剩余 75%');expect(card).toHaveClass('workspace-header-chip');fireEvent.click(card);expect(screen.queryByRole('dialog')).toBeNull();expect(screen.queryByRole('button',{name:/查看.*账号详情/})).toBeNull();expect(screen.queryByRole('button',{name:/刷新.*额度/})).toBeNull();
-});
-it('shows the account details control to administrators',async()=>{
- vi.mocked(api.codexEnvironments.list).mockResolvedValue({environments:[{id:'admin',name:'管理员账号',kind:'account',auth_mode:'account',enabled:true,allowed_user_ids:null}]});vi.mocked(api.codexEnvironments.quota).mockResolvedValue({quota:null,reason:'not_applicable'});
- mount(true);expect(await screen.findByRole('button',{name:'查看 codex · 管理员账号 账号详情'})).toBeVisible();expect(screen.getByRole('button',{name:'刷新 codex · 管理员账号 额度'})).toBeVisible();expect(screen.getByLabelText('codex · 管理员账号 周额度')).toHaveClass('workspace-header-chip');
-});
-it('hides Codex quota when no enabled account is available',async()=>{
- vi.mocked(api.codexEnvironments.list).mockResolvedValue({environments:[{id:'native',name:'Native',kind:'native',auth_mode:'account',enabled:true,allowed_user_ids:null}]});
- vi.mocked(api.codexEnvironments.quota).mockResolvedValue({quota:null,reason:'not_applicable'});
- const view=mount();await waitFor(()=>expect(client.getQueryData(['codex-environments'])).toBeDefined());
- await waitFor(()=>expect(view.container).toBeEmptyDOMElement());expect(api.agentQuota.read).not.toHaveBeenCalled();expect(api.codexEnvironments.quota).toHaveBeenCalledWith('native');
-});
-it('shows separate account names and quotas and refreshes only the selected account',async()=>{
- vi.mocked(api.codexEnvironments.list).mockResolvedValue({environments:['a','b'].map(id=>({id,name:id,kind:'account',auth_mode:'account',enabled:true,allowed_user_ids:null}))});
- vi.mocked(api.codexEnvironments.quota).mockImplementation(async id=>({quota:{usedPercent:id==='a'?20:60,remainingPercent:id==='a'?80:40,windowDurationMins:10080,resetsAt:null,planType:null,checkedAt:'2026-11-09T00:00:00Z'}}));
- mount();expect(await screen.findByLabelText('codex · a 周额度剩余 80%')).toBeVisible();expect(await screen.findByLabelText('codex · b 周额度剩余 40%')).toBeVisible();
- expect(screen.getByText('80%')).toHaveAttribute('style',expect.stringContaining('var(--success)'));expect(screen.getByText('40%')).toHaveAttribute('style',expect.stringContaining('rgb(183, 121, 11)'));
- vi.mocked(api.codexEnvironments.quota).mockClear();fireEvent.click(screen.getByRole('button',{name:'刷新 codex · b 额度'}));await waitFor(()=>expect(api.codexEnvironments.quota).toHaveBeenCalledExactlyOnceWith('b'));
+import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
+import {act, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
+import {afterEach, expect, it, vi} from 'vitest';
+import {AgentProviderStatuses} from '../src/components/AgentProviderStatuses';
+import {api, fetchJSON, type CodexEnvironment} from '../src/lib/api';
+
+vi.mock('../src/lib/api', async original => {
+  const actual = await original<typeof import('../src/lib/api')>();
+  return {
+    ...actual,
+    fetchJSON: vi.fn(async (path: string) => path.endsWith('/reset-credits')
+      ? {account: {email: 'fixture@example.invalid', plan: 'pro'}, resets: null}
+      : {usage: {rows: [], timezone: 'UTC'}}),
+    api: {...actual.api, codexEnvironments: {list: vi.fn(), quota: vi.fn()},
+      agentQuota: {read: vi.fn()}, agentManagement: {get: vi.fn()}},
+  };
 });
 
-it('includes a logged-in native account alongside configured accounts',async()=>{
- vi.mocked(api.codexEnvironments.list).mockResolvedValue({environments:[{id:'native',name:'本机账号',kind:'native',auth_mode:'account',enabled:true,allowed_user_ids:null},{id:'extra',name:'其他账号',kind:'account',auth_mode:'account',enabled:true,allowed_user_ids:null}]});
- vi.mocked(api.codexEnvironments.quota).mockResolvedValue({quota:{usedPercent:25,remainingPercent:75,windowDurationMins:10080,resetsAt:null,planType:null,checkedAt:'2026-11-09T00:00:00Z'}});
- mount();expect(await screen.findByLabelText('codex · 本机账号 周额度剩余 75%')).toBeVisible();expect(await screen.findByLabelText('codex · 其他账号 周额度剩余 75%')).toBeVisible();
+const client = new QueryClient({defaultOptions: {queries: {retry: false}}});
+afterEach(() => {client.clear(); vi.clearAllMocks();});
+
+function provider(id: string, fields: Partial<CodexEnvironment> = {}): CodexEnvironment {
+  return {id, name: id, kind: 'account', auth_mode: 'account', enabled: true, allowed_user_ids: null, ...fields};
+}
+
+function quota(remainingPercent: number) {
+  return {quota: {usedPercent: 100 - remainingPercent, remainingPercent, windowDurationMins: 10080,
+    resetsAt: null, planType: null, checkedAt: '2026-11-09T00:00:00Z'}};
+}
+
+const mount = (isAdmin = true, canReadSettings = false) => render(
+  <QueryClientProvider client={client}>
+    <AgentProviderStatuses isAdmin={isAdmin} canReadSettings={canReadSettings} />
+  </QueryClientProvider>,
+);
+const openCodex = () => fireEvent.click(screen.getByRole('button', {name: 'Codex', exact: true}));
+
+it('uses one Codex entry and reads quotas only for the selected Provider', async () => {
+  vi.mocked(api.codexEnvironments.list).mockResolvedValue({environments: [provider('a'), provider('b')]});
+  vi.mocked(api.codexEnvironments.quota).mockImplementation(async id => quota(id === 'a' ? 80 : 40));
+  mount();
+
+  const entry = screen.getByRole('button', {name: 'Codex', exact: true});
+  expect(screen.getAllByRole('button')).toEqual([entry]);
+  expect(api.codexEnvironments.list).not.toHaveBeenCalled();
+  entry.focus();
+  fireEvent.click(entry);
+
+  const dialog = screen.getByRole('dialog', {name: 'Codex'});
+  expect(await within(dialog).findByLabelText('a 周额度剩余 80%')).toBeVisible();
+  expect(within(dialog).getByText('80%')).toHaveStyle({color: 'var(--success)'});
+  expect(api.codexEnvironments.quota).toHaveBeenCalledExactlyOnceWith('a');
+  fireEvent.click(within(dialog).getByRole('tab', {name: 'b'}));
+  expect(within(dialog).getByRole('tab', {name: 'b'})).toHaveAttribute('aria-selected', 'true');
+  const panel = within(dialog).getByRole('tabpanel', {name: 'b'});
+  expect(await within(panel).findByLabelText('b 周额度剩余 40%')).toBeVisible();
+  expect(within(panel).getByText('40%')).toHaveStyle({color: 'rgb(183, 121, 11)'});
+  expect(within(dialog).queryByLabelText('a 周额度剩余 80%')).not.toBeInTheDocument();
+
+  vi.mocked(api.codexEnvironments.quota).mockClear();
+  fireEvent.click(within(panel).getByRole('button', {name: '刷新 b 额度'}));
+  await waitFor(() => expect(api.codexEnvironments.quota).toHaveBeenCalledExactlyOnceWith('b'));
+  fireEvent.keyDown(within(dialog).getByRole('tab', {name: 'b'}), {key: 'Escape'});
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  expect(entry).toHaveFocus();
 });
 
-it('keeps the native account visible after a quota error and allows retry',async()=>{
- vi.mocked(api.codexEnvironments.list).mockResolvedValue({environments:[{id:'native',name:'本机账号',kind:'native',auth_mode:'account',enabled:true,allowed_user_ids:null}]});
- vi.mocked(api.codexEnvironments.quota).mockRejectedValueOnce(new Error('unavailable')).mockResolvedValue({quota:{usedPercent:30,remainingPercent:70,windowDurationMins:10080,resetsAt:null,planType:null,checkedAt:'2026-11-09T00:00:00Z'}});
- mount();expect(await screen.findByText('Unavailable')).toBeVisible();expect(screen.getByText('codex · 本机账号')).toBeVisible();
- fireEvent.click(screen.getByRole('button',{name:'刷新 codex · 本机账号 额度'}));expect(await screen.findByLabelText('codex · 本机账号 周额度剩余 70%')).toBeVisible();
+it('keeps member quotas visible and restricts account tools and API balance', async () => {
+  vi.mocked(api.codexEnvironments.list).mockResolvedValue({environments: [
+    provider('成员账号'), provider('API Engine', {kind: 'provider', auth_mode: 'api'}),
+  ]});
+  vi.mocked(api.codexEnvironments.quota).mockResolvedValue(quota(75));
+  mount(false);
+  openCodex();
+
+  expect(await screen.findByLabelText('成员账号 周额度剩余 75%')).toBeVisible();
+  expect(screen.queryByRole('button', {name: /刷新.*额度|重建用量/})).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('tab', {name: 'API Engine'}));
+  expect(screen.getByRole('tabpanel', {name: 'API Engine'})).toHaveTextContent('仅管理员可查看');
+  expect(fetchJSON).not.toHaveBeenCalled();
 });
 
-it('updates the header name immediately after the environment list is invalidated',async()=>{
- vi.mocked(api.codexEnvironments.list).mockResolvedValueOnce({environments:[{id:'native',name:'旧名称',kind:'native',auth_mode:'account',enabled:true,allowed_user_ids:null}]}).mockResolvedValueOnce({environments:[{id:'native',name:'新名称',kind:'native',auth_mode:'account',enabled:true,allowed_user_ids:null}]});
- vi.mocked(api.codexEnvironments.quota).mockResolvedValue({quota:{usedPercent:25,remainingPercent:75,windowDurationMins:10080,resetsAt:null,planType:null,checkedAt:'2026-11-09T00:00:00Z'}});
- mount();expect(await screen.findByLabelText('codex · 旧名称 周额度剩余 75%')).toBeVisible();
- await client.invalidateQueries({queryKey:['codex-environments']});expect(await screen.findByLabelText('codex · 新名称 周额度剩余 75%')).toBeVisible();expect(screen.queryByLabelText('codex · 旧名称 周额度剩余 75%')).not.toBeInTheDocument();
+it('keeps enabled native, configured and pending Providers and omits disabled ones', async () => {
+  vi.mocked(api.codexEnvironments.list).mockResolvedValue({environments: [
+    provider('本机账号', {kind: 'native'}), provider('其他账号'),
+    provider('待认证', {auth_mode: null}), provider('已停用', {enabled: false}),
+  ]});
+  vi.mocked(api.codexEnvironments.quota).mockResolvedValue({quota: null, reason: 'not_applicable'});
+  mount(false);
+  openCodex();
+
+  expect(await screen.findByText('N/A')).toBeVisible();
+  expect(screen.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['本机账号', '其他账号', '待认证']);
+  fireEvent.click(screen.getByRole('tab', {name: '待认证'}));
+  expect(screen.getByRole('tabpanel', {name: '待认证'})).toHaveTextContent('等待确认认证方式');
 });
 
-it('shows the Claude Code OAuth account beside existing quota chips without treating an API Key as an account',async()=>{
- vi.mocked(api.codexEnvironments.list).mockResolvedValue({environments:[]});
- const claudeAuth = (method:string) => ({state:{authentication:{status:'authenticated',method}}}) as Awaited<ReturnType<typeof api.agentManagement.get>>;
- vi.mocked(api.agentManagement.get).mockResolvedValueOnce(claudeAuth('oauth_token')).mockResolvedValueOnce(claudeAuth('api_key'));
- mount(true,true);
- expect(await screen.findByText('Claude Code · 账号')).toBeVisible();
- expect(screen.getByText('已登录')).toBeVisible();
- expect(api.agentManagement.get).toHaveBeenCalledExactlyOnceWith('claude');
- expect(api.agentQuota.read).not.toHaveBeenCalled();
- await client.invalidateQueries({queryKey:['agent-management','claude']});
- await waitFor(()=>expect(screen.queryByText('Claude Code · 账号')).not.toBeInTheDocument());
+it('offers a retry when the Provider list fails and shows the empty state after recovery', async () => {
+  vi.mocked(api.codexEnvironments.list).mockRejectedValueOnce(new Error('unavailable'))
+    .mockResolvedValueOnce({environments: [provider('disabled', {enabled: false})]});
+  mount();
+  openCodex();
+  fireEvent.click(await screen.findByRole('button', {name: '重试'}));
+  expect(await screen.findByText('暂无可用 Provider。')).toBeVisible();
+  expect(api.agentQuota.read).not.toHaveBeenCalled();
 });
 
-it('leaves the Claude native login status private when settings access is unavailable',async()=>{
- vi.mocked(api.codexEnvironments.list).mockResolvedValue({environments:[]});
- mount(false);
- await waitFor(()=>expect(api.codexEnvironments.list).toHaveBeenCalled());
- expect(api.agentManagement.get).not.toHaveBeenCalled();
- expect(screen.queryByText('Claude Code · 账号')).not.toBeInTheDocument();
+it('keeps the native account visible after a quota error and allows retry', async () => {
+  vi.mocked(api.codexEnvironments.list).mockResolvedValue({environments: [provider('本机账号', {kind: 'native'})]});
+  vi.mocked(api.codexEnvironments.quota).mockRejectedValueOnce(new Error('unavailable')).mockResolvedValue(quota(70));
+  mount();
+  openCodex();
+  expect(await screen.findByText('Unavailable')).toBeVisible();
+  expect(screen.getByRole('tab', {name: '本机账号'})).toBeVisible();
+  fireEvent.click(screen.getByRole('button', {name: '刷新 本机账号 额度'}));
+  expect(await screen.findByLabelText('本机账号 周额度剩余 70%')).toBeVisible();
+});
+
+it('keeps the selected Provider after a rename and falls back when it is disabled', async () => {
+  const first = provider('first');
+  vi.mocked(api.codexEnvironments.list)
+    .mockResolvedValueOnce({environments: [first, provider('b', {name: '旧名称'})]})
+    .mockResolvedValueOnce({environments: [first, provider('b', {name: '新名称'})]})
+    .mockResolvedValueOnce({environments: [first, provider('b', {name: '新名称', enabled: false})]});
+  vi.mocked(api.codexEnvironments.quota).mockResolvedValue(quota(75));
+  mount(false);
+  openCodex();
+  fireEvent.click(await screen.findByRole('tab', {name: '旧名称'}));
+  await act(() => client.invalidateQueries({queryKey: ['codex-environments']}));
+  expect(await screen.findByRole('tabpanel', {name: '新名称'})).toBeVisible();
+  await act(() => client.invalidateQueries({queryKey: ['codex-environments']}));
+  expect(await screen.findByRole('tabpanel', {name: 'first'})).toBeVisible();
+  expect(screen.queryByRole('tab', {name: '新名称'})).not.toBeInTheDocument();
+});
+
+it('shows the Claude OAuth status in a Claude entry for users with settings access', async () => {
+  const claudeAuth = (method: string) => ({
+    state: {authentication: {status: 'authenticated', method}},
+  }) as Awaited<ReturnType<typeof api.agentManagement.get>>;
+  vi.mocked(api.agentManagement.get).mockResolvedValueOnce(claudeAuth('oauth_token'))
+    .mockResolvedValueOnce(claudeAuth('api_key'));
+  mount(true, true);
+  fireEvent.click(await screen.findByRole('button', {name: 'Claude', exact: true}));
+  expect(screen.getByRole('dialog', {name: 'Claude'})).toHaveTextContent('Claude Code 原生账号已登录');
+  expect(api.agentManagement.get).toHaveBeenCalledExactlyOnceWith('claude');
+  expect(api.agentQuota.read).not.toHaveBeenCalled();
+  await act(() => client.invalidateQueries({queryKey: ['agent-management', 'claude']}));
+  await waitFor(() => expect(screen.queryByRole('button', {name: 'Claude', exact: true})).not.toBeInTheDocument());
+});
+
+it('leaves the Claude native login status private when settings access is unavailable', () => {
+  mount(false);
+  expect(screen.queryByRole('button', {name: 'Claude', exact: true})).not.toBeInTheDocument();
+  expect(api.agentManagement.get).not.toHaveBeenCalled();
 });

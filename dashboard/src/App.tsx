@@ -26,7 +26,7 @@ import { ExportTransferOverlay } from './components/ExportTransferOverlay';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { NavigationResizeHandle } from './components/WorkspaceNavigationResizeHandle';
 import { WorkspaceProjectPicker } from './components/WorkspaceProjectPicker';
-import {AgentQuotaIndicators} from './components/AgentQuotaIndicator';
+import {AgentProviderStatuses} from './components/AgentProviderStatuses';
 import { ServerResourceIndicator } from './components/ServerResourceIndicator';
 import {mergeSessionRuntimeLists} from './lib/session-runtime-cache';
 import { moveItemByKey, orderItemsByKeys } from './lib/reorder';
@@ -739,7 +739,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
         </div>
         <div className="workspace-header-providers" role="region" aria-label="Agent Provider 状态" tabIndex={0}>
           <NotificationCenter userId={authUser.id} onOpen={openNotification} onDetailChange={setNotificationDetailOpen}/>
-          <AgentQuotaIndicators agents={projectsData?.agents} isAdmin={authUser.role==='admin'} canReadSettings={hasPermission(permissionsQuery.data,'settings')}/>
+          <AgentProviderStatuses agents={projectsData?.agents} isAdmin={authUser.role==='admin'} canReadSettings={hasPermission(permissionsQuery.data,'settings')}/>
         </div>
         <div className="workspace-header-tools">
           {hasPermission(permissionsQuery.data, 'monitor') && <ServerResourceIndicator />}

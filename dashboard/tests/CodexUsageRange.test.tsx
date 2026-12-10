@@ -10,7 +10,7 @@ const rows=[item('2026-11-08','/Before',100),item('2026-11-09','/A',90),item('20
 const quota_hours=[['2026-11-08',5],['2026-11-09',1],['2026-11-14',3],['2026-11-15',2],['2026-11-30',4],['2026-12-01',7]].map(([date,quota])=>({hour:`${date}T01:00:00+08:00`,quota:Number(quota)}));
 function mount(api=false,hours:typeof quota_hours|null=quota_hours){
  vi.mocked(fetchJSON).mockImplementation(async path=>path.includes('/insights')?{usage:{checked_at:'2026-12-01T08:00:00Z',initialized:true,partial:false,timezone:'Asia/Taipei',rows:hours===null?rows.map(row=>({...row,actual_quota:9,models:row.models.map(model=>({...model,actual_quota:9}))})):rows,quota_hours:hours??undefined}}:{account:{},resets:null} as any);
- render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CodexAccountInsights id="range-fixture" name="Fixture" onClose={()=>{}} groupId={api?'provider-fixture':undefined}/></QueryClientProvider>);
+ render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><CodexAccountInsights id="range-fixture" name="Fixture" groupId={api?'provider-fixture':undefined}/></QueryClientProvider>);
 }
 const dimension=(value:string)=>fireEvent.change(screen.getByLabelText('统计维度'),{target:{value}});
 function dates(){fireEvent.change(screen.getByLabelText('开始日期'),{target:{value:'2026-11-14'}});fireEvent.change(screen.getByLabelText('结束日期'),{target:{value:'2026-11-15'}});}

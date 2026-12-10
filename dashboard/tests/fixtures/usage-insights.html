@@ -3,5 +3,16 @@ import React from 'react';
 import {createRoot} from 'react-dom/client';
 import {QueryClient,QueryClientProvider} from '@tanstack/react-query';
 import {CodexAccountInsights} from '../../src/components/CodexAccountInsights';
-createRoot(document.getElementById('root')).render(React.createElement(QueryClientProvider,{client:new QueryClient({defaultOptions:{queries:{retry:false}}})},React.createElement(CodexAccountInsights,{id:'fixture',name:'Fixture',groupId:new URLSearchParams(location.search).has('api')?'fixture-group':undefined,onClose:()=>{}})));
+import {Dialog} from '../../src/components/Dialog';
+
+const client = new QueryClient({defaultOptions: {queries: {retry: false}}});
+const groupId = new URLSearchParams(location.search).has('api') ? 'fixture-group' : undefined;
+createRoot(document.getElementById('root')).render(
+  React.createElement(QueryClientProvider, {client},
+    React.createElement(Dialog, {title: 'Codex', appearance: 'manager', size: 'image', width: 1450,
+      maxWidth: 'calc(100vw - 32px)', onClose: () => {}},
+      React.createElement(CodexAccountInsights, {id: 'fixture', name: 'Fixture', groupId}),
+    ),
+  ),
+);
 </script></body></html>

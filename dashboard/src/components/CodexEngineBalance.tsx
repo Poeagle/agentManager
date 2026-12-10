@@ -1,7 +1,5 @@
-import {useState} from 'react';
-import {useQuery,useQueries} from '@tanstack/react-query';
+import {queryOptions,useQuery,useQueries} from '@tanstack/react-query';
 import {fetchJSON,type CodexEngineBalance as Balance} from '../lib/api';
-import {Dialog} from './Dialog';
 import {TableFrame} from './table/DataTable';
 import {CodexAccountInsights} from './CodexAccountInsights';
 import './CodexAccountInsights.css';
@@ -12,7 +10,19 @@ const money=(amount:number|undefined|null,currency:string|undefined)=>amount==nu
 function ProviderUrl({value}:{value?:string}){
  try{const url=new URL(value||'');if(!['http:','https:'].includes(url.protocol)||url.username||url.password)return <>未提供</>;return <a className="ci-provider-url" href={url.href} target="_blank" rel="noopener noreferrer" title={value}>{value}</a>;}catch{return <>未提供</>;}
 }
-export function useEngineBalance(id:string,enabled=true){return useQuery({queryKey:['codex-engine-balance',id],queryFn:()=>fetchJSON<Balance>('/codex/environments/'+encodeURIComponent(id)+'/balance'),enabled,retry:false,staleTime:300000,refetchInterval:300000});}
+function engineBalanceOptions(id: string) {
+  return queryOptions({
+    queryKey: ['codex-engine-balance', id],
+    queryFn: () => fetchJSON<Balance>('/codex/environments/' + encodeURIComponent(id) + '/balance'),
+    retry: false,
+    staleTime: 300_000,
+    refetchInterval: 300_000,
+  });
+}
+
+export function useEngineBalance(id: string, enabled = true) {
+  return useQuery({...engineBalanceOptions(id), enabled});
+}
 export function BalanceSummary({id}:{id:string}){
  const balance=useEngineBalance(id),data=balance.data;
  return <span>{balance.isPending?'读取中…':balance.isError?'读取失败':data?.amount!==undefined?`${money(data.amount,data.currency)}${data.status==='stale'?' · 已过期':''}`:errors[data?.error||'']||'暂不可用'}</span>;
@@ -24,18 +34,65 @@ function ApiTokenHistory({id}:{id:string}){
  const rows=query.data?.usage.rows||[];
  return <section className="ci-section" aria-label="历史 Token"><h4>历史 Token</h4>{query.data?.usage.partial&&<p className="ci-notice">{query.data.usage.error||'历史统计可能不完整。'}</p>}{rows.length?<TableFrame label="API 历史 Token" className="ci-table-scroll" tableClassName="ci-table" style={{minWidth:1000}} header={<><th>日期</th><th>项目</th><th>工作目录</th><th>输入 Token</th><th>输出 Token</th><th>总 Token</th></>}>{rows.slice(0,100).map((row,i)=><tr key={`${row.date}-${row.cwd}-${i}`}><td>{row.date}</td><td>{row.project_name}</td><td title={row.cwd} style={{maxWidth:280,overflow:'hidden',textOverflow:'ellipsis'}}>{row.cwd}</td>{['input_tokens','output_tokens','total_tokens'].map(field=><td key={field}>{row.tokens[field]?.toLocaleString()??'未提供'}</td>)}</tr>)}</TableFrame>:<p>尚无历史 Token 数据。</p>}{rows.length>100&&<p>仅显示最近 100 条记录。</p>}</section>;
 }
-export function CodexEngineBalanceIndicator({id,name}:{id:string;name:string}){
- const [open,setOpen]=useState(false),query=useEngineBalance(id),data=query.data;
- return <><button type="button" className="workspace-indicator workspace-header-chip workspace-quota flex h-6 shrink-0 items-center gap-1 rounded border px-1.5" onClick={()=>setOpen(true)} aria-label={`查看 ${name} API 余额详情`}><span>codex · {name}</span><strong>{query.isPending?'读取中':query.isError?'不可用':data?.amount!==undefined?money(data.amount,data.currency):'暂不可用'}</strong>{data?.status==='stale'&&<span>已过期</span>}</button>{open&&<Dialog appearance="manager" title={`${name} API 详情`} size="image" width={1000} onClose={()=>setOpen(false)}><div className="codex-insights"><div className="ci-overview"><section><span className="ci-label">当前上游余额</span><strong className="ci-value">{money(data?.amount,data?.currency)}</strong><p>{data?.status==='stale'?'上次成功数据 · 已过期':data?.status==='available'?'已更新':'暂不可用'}</p>{data?.checkedAt&&<small>读取时间：{new Date(data.checkedAt).toLocaleString()}</small>}</section><section><span className="ci-label">Provider 数量</span><strong className="ci-value">1</strong></section></div><section className="ci-section"><TableFrame label="Provider 钱包与实际扣费" className="ci-table-scroll" tableClassName="ci-table" style={{minWidth:850}} header={<><th>Provider</th><th>URL</th><th>钱包余额</th><th>今日实际扣费</th><th>Key 状态</th><th>读取时间</th></>}><tr><td>{name}</td><td><ProviderUrl value={data?.origin}/></td><td>{data?.amount!==undefined?'同上':'未提供'}</td><td>{money(data?.todayActualCost,data?.currency)}</td><td>{data?.error?balanceError(data.error):data?.status==='available'?'有效':'未确认'}</td><td>{data?.checkedAt?'同上':'未提供'}</td></tr></TableFrame></section><ApiTokenHistory id={id}/><p className="ci-footnote">余额与实际扣费来自上游。历史 Token 来自本地会话记录。</p></div></Dialog>}</>;
+type Provider = {id: string; name: string};
+
+function balanceTime(data?: Balance) {
+  return data?.checkedAt ? new Date(data.checkedAt).toLocaleString() : '未提供';
 }
-export function CodexEngineBalanceGroup({group,members}:{group:string;members:Array<{id:string;name:string}>}){
- const [open,setOpen]=useState(false);
- const snapshots=useQueries({queries:members.map(member=>({queryKey:['codex-engine-balance',member.id],queryFn:()=>fetchJSON<Balance>('/codex/environments/'+encodeURIComponent(member.id)+'/balance'),retry:false,staleTime:300000,refetchInterval:300000}))});
- const available=snapshots.map(s=>s.data).filter((v):v is Balance=>v?.amount!==undefined),distinct=new Set(available.map(b=>`${b.currency}:${b.amount}`));
- const incomplete=snapshots.some(s=>s.isError||s.isPending||s.data?.amount===undefined);
- const display=distinct.size>1?'余额不一致':available.length?`${money(available[0].amount,available[0].currency)}${incomplete?' · 部分未确认':''}`:snapshots.some(s=>s.isPending)?'读取中':'暂不可用';
- const stale=snapshots.some(s=>s.data?.status==='stale');
- const titleName=members.find(member=>member.id.startsWith('provider:'))?.name||members[0].name;
- const overview=<section className="ci-section ci-api-overview"><TableFrame label="Provider 钱包与实际扣费" className="ci-table-scroll" tableClassName="ci-table" style={{minWidth:850}} header={<><th>Provider</th><th>URL</th><th>Provider 数量</th><th>钱包余额</th><th>今日实际扣费</th><th>Key 状态</th><th>读取时间</th></>}>{members.map((member,i)=>{const data=snapshots[i].data;return <tr key={member.id}><td>{member.name}</td><td><ProviderUrl value={data?.origin}/></td><td>{members.length}</td><td>{money(data?.amount,data?.currency)}{data?.status==='stale'?' · 已过期':''}{distinct.size>1?' · 余额不一致':''}</td><td>{money(data?.todayActualCost,data?.currency)}</td><td>{data?.error?balanceError(data.error):data?.status==='available'?'有效':'未确认'}</td><td>{data?.checkedAt?new Date(data.checkedAt).toLocaleString():'未提供'}</td></tr>;})}</TableFrame></section>;
- return <><button type="button" className="workspace-indicator workspace-header-chip workspace-quota flex h-6 shrink-0 items-center gap-1 rounded border px-1.5" aria-label={`查看 ${titleName} 上游余额详情`} onClick={()=>setOpen(true)}><span>codex · {titleName}</span><strong>{display}</strong>{stale&&<span>已过期</span>}</button>{open&&<CodexAccountInsights id={members[0].id} name={titleName} groupId={group} apiOverview={overview} onClose={()=>setOpen(false)}/>}</>;
+
+export function CodexEngineBalancePage({id, name}: Provider) {
+  const query = useEngineBalance(id);
+  const data = query.data;
+  return <div className="codex-insights">
+    <p className="mb-2 flex flex-wrap gap-x-3 text-xs">
+      <span>当前上游余额 <strong>{money(data?.amount, data?.currency)}</strong></span>
+      <span>{query.isPending ? '读取中…' : query.isError ? '读取失败'
+        : data?.status === 'stale' ? '上次成功数据 · 已过期'
+        : data?.status === 'available' ? '已更新' : '暂不可用'}</span>
+    </p>
+    <section className="ci-section">
+      <TableFrame label="Provider 钱包与实际扣费" className="ci-table-scroll" tableClassName="ci-table"
+        style={{minWidth: 850}} header={<><th>Provider</th><th>URL</th><th>今日实际扣费</th><th>Key 状态</th><th>读取时间</th></>}>
+        <tr>
+          <td>{name}</td><td><ProviderUrl value={data?.origin} /></td>
+          <td>{money(data?.todayActualCost, data?.currency)}</td>
+          <td>{data?.error ? balanceError(data.error) : data?.status === 'available' ? '有效' : '未确认'}</td>
+          <td>{balanceTime(data)}</td>
+        </tr>
+      </TableFrame>
+    </section>
+    <ApiTokenHistory id={id} />
+    <p className="ci-footnote">余额与实际扣费来自上游。历史 Token 来自本地会话记录。</p>
+  </div>;
+}
+
+export function CodexEngineBalanceGroupPage({group, provider, members}: {
+  group: string; provider: Provider; members: Provider[];
+}) {
+  const ordered = [provider, ...members.filter(member => member.id !== provider.id)];
+  const snapshots = useQueries({queries: ordered.map(member => engineBalanceOptions(member.id))});
+  const amounts = new Set(snapshots.flatMap(({data}) => data?.amount === undefined ? [] : [data.currency + ':' + data.amount]));
+  const differentBalances = amounts.size > 1;
+  const incomplete = snapshots.some(snapshot => snapshot.isError || snapshot.data?.amount === undefined);
+  const overview = <section className="ci-section ci-api-overview">
+    {incomplete && <p className="ci-observation" role="status">
+      {snapshots.some(snapshot => snapshot.isPending) ? '正在读取上游余额…' : '部分上游余额暂不可用。'}
+    </p>}
+    <TableFrame label="Provider 钱包与实际扣费" className="ci-table-scroll" tableClassName="ci-table"
+      style={{minWidth: 850}} header={<><th>Provider</th><th>URL</th><th>Provider 数量</th><th>钱包余额</th><th>今日实际扣费</th><th>Key 状态</th><th>读取时间</th></>}>
+      {ordered.map((member, index) => {
+        const data = snapshots[index].data;
+        return <tr key={member.id} aria-current={member.id === provider.id ? true : undefined}>
+          <td>{member.name}</td>
+          <td><ProviderUrl value={data?.origin} /></td>
+          <td>{ordered.length}</td>
+          <td>{money(data?.amount, data?.currency)}{data?.status === 'stale' && ' · 已过期'}{differentBalances && ' · 余额不一致'}</td>
+          <td>{money(data?.todayActualCost, data?.currency)}</td>
+          <td>{data?.error ? balanceError(data.error) : data?.status === 'available' ? '有效' : '未确认'}</td>
+          <td>{balanceTime(data)}</td>
+        </tr>;
+      })}
+    </TableFrame>
+  </section>;
+  return <CodexAccountInsights id={provider.id} name={provider.name} groupId={group} apiOverview={overview} />;
 }
