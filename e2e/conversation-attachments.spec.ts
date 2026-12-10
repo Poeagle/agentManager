@@ -1,5 +1,5 @@
 import {expect,test} from '@playwright/test';
-import {appendFileSync,mkdirSync,writeFileSync,readFileSync} from 'node:fs';
+import {appendFileSync,mkdirSync,writeFileSync,readFileSync,unlinkSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {join} from 'node:path';
 import {createServer} from 'node:http';
@@ -157,4 +157,118 @@ test('uploads selected and dropped directories as ZIP attachments with nested pa
   const dropResult=await(await dropped).json();await expect(chat.getByRole('button',{name:'预览待发送文件 拖入目录.zip'})).toHaveAttribute('data-status','ready');const second=unzipSync(readFileSync(dropResult.path));expect(strFromU8(second['拖入目录/nested/note.txt'])).toBe('dropped content');expect(Object.keys(second)).toContain('拖入目录/empty/');
   await chat.getByRole('button',{name:'发送消息',exact:true}).click();await expect.poll(()=>nativeInputs.length).toBe(1);expect(nativeInputs[0].input[0].text).toContain('folder-source.zip');expect(nativeInputs[0].input[0].text).toContain('拖入目录.zip');await expect(editor).toHaveText('');
  }finally{await page.request.delete(`/api/sessions/${session.id}`).catch(()=>{});}
+});
+
+
+test('keeps dropped desktop file bytes through the upload queue and a network retry', async ({page}) => {
+  const auth = await (await page.request.get('/api/auth/status')).json();
+  expect((await page.request.post(auth.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
+    data: {username: 'e2e-admin', password: 'test-password'},
+  })).ok()).toBe(true);
+  const root = join(process.cwd(), '.test-data/e2e');
+  const projectPath = join(root, 'native-drop-project');
+  mkdirSync(projectPath, {recursive: true});
+  const {project} = await (await page.request.post('/api/projects', {data: {name: 'Native Drop', path: projectPath}})).json();
+  const {session} = await (await page.request.post('/api/sessions', {
+    data: {project_id: project.id, project_path: projectPath, mode: 'terminal'},
+  })).json();
+  const nativeId = '019ff001-7777-7777-8777-777777777780';
+  const logs = join(root, 'home/.codex/sessions');
+  mkdirSync(logs, {recursive: true});
+  writeFileSync(join(logs, `rollout-${nativeId}.jsonl`), JSON.stringify({
+    timestamp: new Date().toISOString(), type: 'event_msg',
+    payload: {type: 'task_complete', last_agent_message: '可以拖入文件。'},
+  }) + '\n');
+  const Database = createRequire(import.meta.url)('../server/node_modules/better-sqlite3');
+  const db = new Database(join(root, 'agentmanager.db'));
+  try {
+    db.prepare('UPDATE sessions SET cli_type=?,codex_session_id=? WHERE id=?').run('codex', nativeId, session.id);
+  } finally {
+    db.close();
+  }
+  await page.request.put('/api/settings', {data: {settings: {statusline_prompted: 'true'}}});
+  await page.request.put('/api/user-state/app', {data: {value: {
+    projectTabs: [{projectId: project.id, projectName: project.name}], activeTab: `project-${project.id}`,
+  }}});
+  await page.request.put(`/api/user-state/${encodeURIComponent(`project:${project.id}`)}`, {data: {value: {
+    terminalInstances: [{id: session.id, label: 'Native Drop'}], activeTerminalId: session.id,
+    explorerInstances: [], hiddenSessionIds: [],
+  }}});
+
+  const filename = '中文报告.docx';
+  const payload = Buffer.from([0x50, 0x4b, 0, 0x80, 0xff]);
+  const source = join(root, filename);
+  writeFileSync(source, payload);
+  let releaseUpload!: () => void;
+  const blocked = new Promise<void>(resolve => {releaseUpload = resolve;});
+  let firstStarted!: () => void;
+  const started = new Promise<void>(resolve => {firstStarted = resolve;});
+  let attempts = 0;
+  await page.route(`**/api/sessions/${session.id}/paste-file?*`, async route => {
+    if (new URL(route.request().url()).searchParams.get('filename') === 'queue.txt') {
+      firstStarted();
+      await blocked;
+      await route.continue();
+    } else if (++attempts === 1) {
+      await route.abort('failed');
+    } else {
+      await route.continue();
+    }
+  });
+
+  try {
+    await page.goto('/');
+    const chat = page.getByRole('region', {name: '会话对话'}).filter({visible: true});
+    const editor = chat.getByRole('textbox', {name: '发送给当前 Agent 的消息'});
+    await expect(chat.getByText('可以拖入文件。', {exact: true})).toBeVisible();
+    await editor.fill('保留草稿');
+    await chat.getByLabel('选择对话附件').setInputFiles({name: 'queue.txt', mimeType: 'text/plain', buffer: Buffer.from('queue')});
+    await started;
+
+    // Playwright supplies a real disk-backed File via the browser file input.
+    // Remove its backing file before letting the queued upload run.
+    await page.evaluate(() => {
+      const source = document.createElement('input');
+      source.type = 'file';
+      source.id = 'desktop-drop-source';
+      source.hidden = true;
+      document.body.append(source);
+    });
+    await page.locator('#desktop-drop-source').setInputFiles(source);
+    await editor.evaluate(node => {
+      const source = document.querySelector<HTMLInputElement>('#desktop-drop-source')!;
+      const transfer = new DataTransfer();
+      transfer.items.add(source.files![0]);
+      source.remove();
+
+      // Wait for any read started in the drop handler, while the queue is blocked.
+      const reads: Promise<void>[] = [];
+      const original = FileReader.prototype.readAsArrayBuffer;
+      FileReader.prototype.readAsArrayBuffer = function (blob) {
+        reads.push(new Promise(resolve => this.addEventListener('loadend', () => resolve(), {once: true})));
+        original.call(this, blob);
+      };
+      try {
+        node.dispatchEvent(new DragEvent('drop', {bubbles: true, cancelable: true, dataTransfer: transfer}));
+      } finally {
+        FileReader.prototype.readAsArrayBuffer = original;
+      }
+      return Promise.all(reads);
+    });
+    unlinkSync(source);
+    releaseUpload();
+
+    const retry = chat.getByRole('button', {name: `重试上传 ${filename}`});
+    await expect(retry).toBeVisible();
+    const uploaded = page.waitForResponse(response => response.ok() && new URL(response.url()).searchParams.get('filename') === filename, {timeout: 5000});
+    await retry.click();
+    const {path} = await (await uploaded).json();
+    expect(readFileSync(path)).toEqual(payload);
+    expect(attempts).toBe(2);
+    await expect(chat.getByRole('button', {name: `预览待发送文件 ${filename}`})).toHaveAttribute('data-status', 'ready');
+    await expect(editor).toContainText('保留草稿');
+  } finally {
+    releaseUpload();
+    await page.request.delete(`/api/sessions/${session.id}`).catch(() => {});
+  }
 });

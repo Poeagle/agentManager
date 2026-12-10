@@ -24,9 +24,9 @@ export function ConversationQuestionEditor({id,label,value,initial,disabled,cont
  function enqueue(files:File[]){if(!available){setError('当前 Agent 不支持附件');return;}const error=validateFiles(files);setError(error);if(!error)attachments.enqueue(files);}
  return <div className="conversation-question-editor"
   onDragOver={event=>{if(Array.from(event.dataTransfer.types).includes('Files')){event.preventDefault();event.dataTransfer.dropEffect=available?'copy':'none';}}}
-  onDrop={event=>{if(!Array.from(event.dataTransfer.types).includes('Files'))return;event.preventDefault();event.stopPropagation();if(!available)return;if(Array.from(event.dataTransfer.items||[]).some(item=>item.webkitGetAsEntry?.()?.isDirectory))attachments.enqueueTransfer(event.dataTransfer);else enqueue(Array.from(event.dataTransfer.files));}}>
+  onDrop={event=>{if(!Array.from(event.dataTransfer.types).includes('Files'))return;event.preventDefault();event.stopPropagation();if(!available)return;setError('');attachments.enqueueTransfer(event.dataTransfer,validateFiles);}}>
   <ConversationComposerEditor snapshotRef={positions} label={label} value={value} items={attachments.items} disabled={disabled} placeholder={context.enabled?'输入回答，可粘贴图片或文件':'输入回答'} projectId={context.projectId} projectPath={context.projectPath} onChange={text=>onChange(text,locatedItems())} onRemove={attachments.remove} onRetry={attachments.retry} onFiles={enqueue} onSubmit={onSubmit}/>
   {(error||attachments.error)&&<p role="alert" className="session-chat-error">{error||attachments.error}</p>}
-  <div className="conversation-question-editor-tools"><ConversationAttachmentPicker label="回答" disabled={!available} onFiles={enqueue}/><span>{attachments.uploading?'附件处理中…':attachments.failed?'附件上传失败，请重试或移除':attachments.items.length?`${attachments.items.length} 个附件`:'可粘贴、拖入或选择附件'}</span></div>
+  <div className="conversation-question-editor-tools"><ConversationAttachmentPicker label="回答" disabled={!available} onFiles={enqueue}/><span>{attachments.uploading?'附件处理中…':attachments.failed?'附件处理失败':attachments.items.length?`${attachments.items.length} 个附件`:'可粘贴、拖入或选择附件'}</span></div>
  </div>;
 }

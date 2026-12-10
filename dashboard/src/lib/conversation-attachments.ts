@@ -13,4 +13,4 @@ export function parseConversationInput(text:string):{text:string;attachments:Con
   }catch{return {text,attachments:[]};}
 }
 
-export interface DraftAttachment {id:string;name:string;kind:'image'|'file';size:number;path?:string;thumbnail?:string;status:'queued'|'packing'|'uploading'|'ready'|'error';error?:string;offset?:number;progress?:number}
+export interface DraftAttachment {id:string;name:string;kind:'image'|'file';size:number;path?:string;thumbnail?:string;status:'queued'|'packing'|'uploading'|'ready'|'error';error?:string;retryable?:false;offset?:number;progress?:number}

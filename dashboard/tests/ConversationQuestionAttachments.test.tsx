@@ -51,6 +51,31 @@ describe('question reply attachments',()=>{
   expect(decodeQuestionReply(reply.mock.calls[0][0])?.answers[0]).toMatchObject({question_id:'native-question',answer:expect.stringContaining('screenshot.png、report.txt')});
   expect(reply.mock.calls[0][1]).toEqual([{kind:'image',name:'screenshot.png',path:'/project/.agentmanager/pastes/screenshot.png'},{kind:'file',name:'report.txt',path:'/project/.agentmanager/pastes/report.txt'}]);
  });
+ it('captures a dropped file exposed only through data transfer items',async()=>{
+  mount();
+  const dropped=file('报告.docx');
+  fireEvent.drop(screen.getByRole('textbox',{name:'补充截图或日志'}),{
+   dataTransfer:{types:['Files'],files:[],items:[{kind:'file',getAsFile:()=>dropped}]},
+  });
+  await waitFor(()=>expect(screen.getByRole('button',{name:'预览待发送文件 报告.docx'})).toHaveAttribute('data-status','ready'));
+  expect(api.sessions.pasteFile).toHaveBeenCalledOnce();
+ });
+ it('shows how to recover from an unreadable drop without offering a doomed upload retry',async()=>{
+  mount();
+  const read=vi.spyOn(FileReader.prototype,'readAsArrayBuffer').mockImplementationOnce(()=>{
+   throw new DOMException('File unavailable','NotReadableError');
+  });
+  try{
+   fireEvent.drop(screen.getByRole('textbox',{name:'补充截图或日志'}),{
+    dataTransfer:{types:['Files'],files:[file()]},
+   });
+   expect(await screen.findByRole('alert')).toHaveTextContent('无法读取拖入的文件。请移除这个附件，下载或另存为本地文件后重新拖入。');
+   expect(screen.queryByRole('button',{name:'重试上传 report.txt'})).not.toBeInTheDocument();
+   expect(api.sessions.pasteFile).not.toHaveBeenCalled();
+   fireEvent.click(screen.getByRole('button',{name:'移除附件 report.txt'}));
+   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  }finally{read.mockRestore();}
+ });
  it('retries failed uploads and restores a rejected answer after remount without uploading again',async()=>{
   vi.mocked(api.sessions.pasteFile).mockRejectedValueOnce(new Error('网络中断'));const reply=vi.fn().mockRejectedValueOnce(new Error('回答未受理')).mockResolvedValue(undefined);const view=mount(reply);paste([file()]);
   await screen.findByRole('button',{name:'重试上传 report.txt'});expect(screen.getByRole('button',{name:'提交回答'})).toBeDisabled();fireEvent.click(screen.getByRole('button',{name:'重试上传 report.txt'}));
