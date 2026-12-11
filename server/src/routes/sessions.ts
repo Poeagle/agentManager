@@ -6,7 +6,7 @@ import {detachManagedAgents,observeAgentConversation} from '../services/agents/h
 import {agentForSession,getAgent} from '../services/agents/index.js';
 import {readAgentRuntime,presentAgentSession,sessionAccountLabels,sessionAgentContext} from '../services/agents/session.js';
 import {nativeConversationId} from '../services/session-identity.js';
-import {FastifyPluginAsync} from 'fastify';
+import type {FastifyPluginAsync,FastifyRequest} from 'fastify';
 import {createRequire} from 'module';
 const require = createRequire(import.meta.url);
 const { Terminal: HeadlessTerminal } = require('@xterm/headless') as { Terminal: any };
@@ -42,6 +42,8 @@ import {canManageTabShareLinks, createTabShareLink, listTabShareLinks, MAX_SHARE
   revokeTabShareLink, supportsTabShareQuestions} from '../services/tab-share-links.js';
 import {BinaryUploadError,binaryUploadLength,binaryUploadParser,saveBinaryUpload} from '../services/file-upload.js';
 import {notificationSession,putNotification} from '../services/notifications.js';
+import {canReadChannelConversation,channelConversationForSession} from '../services/platform-ai/channel-tabs.js';
+import {getConversation} from '../services/platform-ai/store.js';
 
 const MAX_PASTED_IMAGE_BYTES = 10 * 1024 * 1024;
 const MAX_LEGACY_PASTED_FILE_BYTES = 100 * 1024 * 1024;
@@ -70,6 +72,12 @@ function normalizeMode(mode: string | null | undefined): 'session' | 'terminal' 
 
 function normalizeCliType(cliType: string | null | undefined): string {
   return getAgent(cliType||'claude').descriptor.id;
+}
+
+function browserCanCloseTab(req: FastifyRequest) {
+  return !req.apiKeyGrants && !!getDb().prepare(`SELECT 1 FROM auth_sessions
+    WHERE token=? AND user_id=? AND session_kind='browser' AND expires_at>datetime('now')`)
+    .get(readSessionCookie(req),req.user!.id);
 }
 
 function canAccessSessionByRow(userId: string, row: {
@@ -109,12 +117,20 @@ function memoryPausedSessions(sessions: Pick<sessionManager.Session, 'id' | 'sta
 
 export const sessionRoutes: FastifyPluginAsync = async (app) => {
   registerConversationFeedback(app);
+  function ownsChannelCleanup(sessionId: string, userId: string): boolean {
+    if (!sessionRecordDeletion(sessionId)?.close_tab || !userHasPermission(userId,'agent_api','write')) return false;
+    const session = sessionManager.getSession(sessionId);
+    const chat = channelConversationForSession(sessionId);
+    return !!chat?.channel_id && chat.user_id === userId && session?.project_id === null && session.created_by_user_id === userId;
+  }
+
   app.addHook('preHandler', async (req,reply) => {
     if(!requirePermission(req,reply,'agent_api',req.method==='GET'?'read':'write'))return;
     const id=(req.params as {id?:unknown}|undefined)?.id;
     if(typeof id!=='string'||!req.routeOptions.url?.includes('/sessions/:id'))return;
     const required:SessionAccessLevel=req.method==='GET'?'read':req.method==='DELETE'&&req.routeOptions.url.endsWith('/record')?'delete':'write';
-    if(sessionManager.getSession(id)&&!userCanAccessSession(req.user!.id,id,required)){
+    if (sessionManager.getSession(id) && !userCanAccessSession(req.user!.id,id,required) &&
+        !(required === 'delete' && ownsChannelCleanup(id,req.user!.id))) {
       const visible=userCanAccessSession(req.user!.id,id,'read');
       return reply.code(visible?403:404).send({error:visible?'agent 权限不足':'Session not found',...visible?{required}:{}});
     }
@@ -568,6 +584,26 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
     return {...result,session:sessionManager.getSession(session.id)};
   });
 
+  app.delete<{Params: {id: string}}>('/platform-ai/conversations/:id', {
+    schema: {description:'Browser-only close and delete for a single external channel conversation.'},
+  }, async (req, reply) => {
+    if (!browserCanCloseTab(req)) return reply.code(403).send({error:'删除渠道会话需要浏览器登录'});
+    const chat = getConversation(req.params.id,true);
+    if (!chat?.channel_id || !canReadChannelConversation(chat,req.user!.id))
+      return reply.code(404).send({error:'渠道会话不可访问'});
+    if (!chat.session_id) {
+      getDb().prepare('DELETE FROM platform_ai_conversations WHERE id=?').run(chat.id);
+      return {ok:true};
+    }
+    const session = sessionManager.getSession(chat.session_id);
+    if (!session || session.project_id || session.created_by_user_id !== chat.user_id)
+      return reply.code(404).send({error:'渠道会话不可访问'});
+    if (!deletions.closeTab(session.id,null,chat.user_id)) return reply.code(503).send({error:'删除请求较多，请稍后重试'});
+    sessionAccessChanged(session.id);
+    scheduledTasksChanged(chat.user_id);
+    return reply.code(202).send({ok:true,accepted:true});
+  });
+
   // Dashboard tab closure is accepted before the worker stops the session.
   app.delete<{ Params: { id: string }; Querystring: {stop?: string; background?: string; close_tab?: string} }>('/sessions/:id/record', {
     schema: { description: 'Dashboard and internal cleanup. The browser can use close_tab=true to close and permanently delete a project agent asynchronously. Other deletion modes require pausing enabled scheduled tasks first.' },
@@ -576,18 +612,17 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
     const session = sessionManager.getSession(id);
     // Match the personal session list and close endpoint: monitoring access
     // does not grant permission to delete another user's conversation.
-    if (!session || !userCanAccessSession(req.user!.id,session.id,'delete') || !canAccessSessionByRow(req.user!.id, session)) {
+    const channelCleanup = ownsChannelCleanup(id,req.user!.id);
+    if (!session || !channelCleanup &&
+        (!userCanAccessSession(req.user!.id,session.id,'delete') || !canAccessSessionByRow(req.user!.id, session))) {
       return reply.status(404).send({ error: 'Session not found' });
     }
     if (req.query.close_tab !== undefined) {
       if (req.query.close_tab !== 'true' || req.query.stop !== undefined || req.query.background !== undefined) {
         return reply.code(400).send({error:'close_tab=true must be used by itself'});
       }
-      const browser = getDb().prepare(`SELECT 1 FROM auth_sessions
-        WHERE token=? AND user_id=? AND session_kind='browser' AND expires_at>datetime('now')`)
-        .get(readSessionCookie(req), req.user!.id);
-      if (req.apiKeyGrants || !browser) return reply.code(403).send({error:'一键关闭并删除需要浏览器登录'});
-      if (!session.project_id || !session.created_by_user_id) return reply.code(404).send({error:'agent not found'});
+      if (!browserCanCloseTab(req)) return reply.code(403).send({error:'一键关闭并删除需要浏览器登录'});
+      if ((!session.project_id && !channelCleanup) || !session.created_by_user_id) return reply.code(404).send({error:'agent not found'});
       if (!deletions.closeTab(id, session.project_id, session.created_by_user_id)) {
         return reply.code(503).send({error:'删除请求较多，请稍后重试'});
       }

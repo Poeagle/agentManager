@@ -3,6 +3,8 @@ import { nanoid } from 'nanoid';
 import { getDb } from '../../db/index.js';
 import { announceInboxArrival, publishMessage } from './live.js';
 import { findUserById } from '../../auth.js';
+import { isSessionTabPermanentlyClosed } from '../session-tabs.js';
+import { ChannelError } from './channels.js';
 import { storeImageSources, storeUploadedImages, type ImageSource } from './attachments.js';
 
 export interface Conversation {
@@ -30,8 +32,10 @@ export function formatTaskNotification(location: string, body: string): string {
   return `**${label}**\n\n${body}`;
 }
 
-export function getConversation(id: string): Conversation | undefined {
-  return getDb().prepare('SELECT * FROM platform_ai_conversations WHERE id=?').get(id) as Conversation | undefined;
+export function getConversation(id: string, includeClosed = false): Conversation | undefined {
+  const conversation = getDb().prepare('SELECT * FROM platform_ai_conversations WHERE id=?').get(id) as Conversation | undefined;
+  return !includeClosed && conversation?.session_id && isSessionTabPermanentlyClosed(conversation.session_id)
+    ? undefined : conversation;
 }
 
 export function findOrCreateConversation(input: {userId: string; channelId?: string; externalUserId: string; chatId: string}, title: string): Conversation {
@@ -39,7 +43,11 @@ export function findOrCreateConversation(input: {userId: string; channelId?: str
   const existing = db.prepare(`SELECT * FROM platform_ai_conversations
     WHERE COALESCE(channel_id,'')=? AND external_chat_id=? AND external_user_id=? AND user_id=?`)
     .get(input.channelId || '', input.chatId, input.externalUserId, input.userId) as Conversation | undefined;
-  if (existing) return existing;
+  if (existing) {
+    if (existing.session_id && isSessionTabPermanentlyClosed(existing.session_id))
+      throw new ChannelError('旧会话正在清理，请稍后重新发送。',409);
+    return existing;
+  }
   const id = nanoid(16);
   db.prepare(`INSERT INTO platform_ai_conversations
     (id,user_id,channel_id,external_chat_id,external_user_id,title) VALUES (?,?,?,?,?,?)`)

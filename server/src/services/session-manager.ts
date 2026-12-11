@@ -3573,6 +3573,10 @@ export async function purgeSessionRecord(sessionId: string, options?: {backgroun
       db.prepare('DELETE FROM user_ui_state WHERE key = ?').run(`session-control:${sessionId}`);
       db.prepare('UPDATE tasks SET session_id = NULL WHERE session_id = ?').run(sessionId);
       retainDeletedChildUsage(session);
+      if (options?.closeTab && !session.project_id) {
+        db.prepare('DELETE FROM platform_ai_conversations WHERE session_id=? AND user_id=? AND channel_id IS NOT NULL')
+          .run(sessionId,session.created_by_user_id);
+      }
       db.prepare('DELETE FROM sessions WHERE id = ?').run(sessionId);
       if (options?.background && session.project_id && session.created_by_user_id) {
         removeSessionTabs(sessionId, { projectId: session.project_id, userId: session.created_by_user_id });

@@ -82,7 +82,9 @@ export function channelTabs(userId: string) {
     SELECT c.id,c.title,c.channel_id,c.updated_at,c.external_chat_id,c.external_user_id,c.session_id,b.id AS binding_id
     FROM platform_ai_conversations c JOIN platform_ai_bindings b
       ON b.channel_id=c.channel_id AND b.user_id=c.user_id AND b.external_user_id=c.external_user_id
-    WHERE c.user_id=@userId
+    WHERE c.user_id=@userId AND NOT EXISTS (
+      SELECT 1 FROM session_record_deletions d WHERE d.session_id=c.session_id AND d.close_tab=1
+    )
     ORDER BY c.updated_at DESC,c.rowid DESC
   `).all({userId}) as Array<{id: string; title: string; channel_id: string; updated_at: string; external_chat_id: string; external_user_id: string; session_id: string | null; binding_id: string}>;
   const personal = new Set(personalChannelIds(userId));

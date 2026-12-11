@@ -315,6 +315,7 @@ export class PlatformAiWorker {
     try { assertLiveUser(conversation.user_id); }
     catch { throw new ChannelError('平台用户不存在或已停用', 403, true); }
     if (!userHasPermission(conversation.user_id, 'agent_api')) throw new ChannelError('平台 AI 使用权限已失效', 403, true);
+    if (!getConversation(conversation.id)) throw new ChannelError('渠道会话已关闭', 404, true);
     if (conversation.channel_id) {
       const binding = getDb().prepare('SELECT user_id FROM platform_ai_bindings WHERE channel_id=? AND external_user_id=?')
         .get(conversation.channel_id, conversation.external_user_id) as {user_id: string} | undefined;

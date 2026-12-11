@@ -17,7 +17,7 @@ import {platformApi} from './tools.js';
 import {refreshConversation} from './live.js';
 import {notificationReplyTarget,replyTurnKey} from './quoted-replies.js';
 import {channelChatDisplayName} from './channel-tabs.js';
-import {formatTaskNotification} from './store.js';
+import {formatTaskNotification,getConversation} from './store.js';
 import {nativeConversationId} from '../session-identity.js';
 import {readConversation} from '../conversation-reader.js';
 import {sessionAgentContext} from '../agents/session.js';
@@ -47,7 +47,9 @@ export function notificationRecipients(userId: string): NotificationRecipient[] 
     SELECT c.id,c.channel_id,c.external_user_id,c.external_chat_id AS chat_id,c.title,ch.name AS channel_name
     FROM platform_ai_conversations c JOIN platform_ai_channels ch ON ch.id=c.channel_id
     JOIN platform_ai_bindings b ON b.channel_id=c.channel_id AND b.user_id=c.user_id AND b.external_user_id=c.external_user_id
-    WHERE c.user_id=? AND ch.enabled=1
+    WHERE c.user_id=? AND ch.enabled=1 AND NOT EXISTS (
+      SELECT 1 FROM session_record_deletions d WHERE d.session_id=c.session_id AND d.close_tab=1
+    )
     ORDER BY c.updated_at DESC,c.rowid DESC
   `).all(userId) as Array<{id: string; channel_id: string; external_user_id: string; chat_id: string; title: string; channel_name: string}>;
   const local = getDb().prepare(`
@@ -118,6 +120,7 @@ export function saveProjectNotification(userId: string, value: unknown, id?: str
           (id,user_id,channel_id,external_chat_id,external_user_id,title) VALUES (?,?,?,?,?,?)`)
           .run(conversationId, userId, recipient.group || recipient.local ? null : recipient.channel_id, chatId, recipient.external_user_id, '项目自动通知');
     }
+    if (!conversationId || !getConversation(conversationId)) throw new ChannelError('通知会话不可访问或正在清理',409);
     // Re-enabling starts a new observation window; never replay old completed work.
     const since = changedDestination || (!previous?.enabled && input.enabled) ? Math.max(Date.now(), (previous?.since_ms || 0) + 1) : previous!.since_ms;
     getDb().prepare(`INSERT INTO platform_ai_project_notifications

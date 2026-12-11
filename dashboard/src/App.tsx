@@ -2,7 +2,7 @@ import { HARNESS_URL_SETTING, harnessModelSelection } from './lib/deepseek-harne
 import { useWorkspaceSessionList } from './lib/workspace-session-list';
 import { WORKSPACE_STATE_QUERY_KEY, useWorkspaceState } from './lib/workspace-state';
 import { lazy, Suspense, useEffect, useState, useCallback, useMemo, useRef } from 'react';
-import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { connectStream, useStreamStore, setQueryClient } from './lib/websocket';
 import { api, type AuthUser, type Session } from './lib/api';
 import { AuthGate } from './components/AuthGate';
@@ -13,6 +13,7 @@ import { workspaceTools, workspaceToolFor, type WorkspaceTool } from './lib/work
 import { droppedFiles, isFileDrag, type FileUploadRequest } from './lib/file-upload';
 import { hasPermission, usePermissions } from './lib/permissions';
 import type { PlatformSection } from './components/PlatformCenter';
+import { ConfirmModal } from './components/ConfirmModal';
 import { CloseTabModal } from './components/CloseTabModal';
 import { ChannelNavigation } from './components/ChannelNavigation';
 import { CHANNEL_DIRECTORIES, channelDirectoryFor, channelDirectoryKey, type ChannelDirectory, type ChannelDirectoryId } from './lib/channel-directories';
@@ -288,6 +289,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
   const channelTabs = useQuery({queryKey: [...channelTabsKey, authUser.id], queryFn: platformAiApi.channelTabs,
     enabled: canReadChannels, refetchInterval: 5000});
   const [channelEditor, setChannelEditor] = useState<ChannelEditor | null>(null);
+  const [channelToDelete, setChannelToDelete] = useState<{tabId:string;id:string;title:string}|null>(null);
   const [channelConversationIds, setChannelConversationIds] = useState<Map<string, string>>(() => new Map());
   const lastChannelTabId = useRef<string | undefined>(undefined);
   const channelsView = isChannelWorkspace(activeTabState) && (permissionsQuery.isPending || canReadChannels);
@@ -478,6 +480,30 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
     void queryClient.invalidateQueries({queryKey:channelTabsKey});
     void queryClient.invalidateQueries({queryKey:['platform-ai-project-notifications']});
   }
+  const deleteChannelChat = useMutation({
+    mutationFn: ({id}: {tabId:string;id:string}) => platformAiApi.deleteConversation(id),
+    onSuccess: async (_, {tabId,id}) => {
+      await queryClient.cancelQueries({queryKey:channelTabsKey});
+      queryClient.setQueryData<typeof channelTabs.data>([...channelTabsKey,authUser.id], previous => previous && ({
+        tabs:previous.tabs.map(tab => tab.id === tabId
+          ? {...tab,conversations:tab.conversations.filter(chat => chat.id !== id)} : tab),
+      }));
+      setChannelConversationIds(current => {
+        if (current.get(tabId) !== id) return current;
+        const next = new Map(current);
+        next.delete(tabId);
+        return next;
+      });
+      try {
+        if (loadChannelConversation(tabId) === id) sessionStorage.removeItem(channelConversationKey(tabId));
+      } catch { /* Browser storage is optional. */ }
+      setChannelToDelete(null);
+      void queryClient.invalidateQueries({queryKey:channelTabsKey});
+      void queryClient.invalidateQueries({queryKey:['platform-ai-project-notifications']});
+      void queryClient.invalidateQueries({queryKey:['scheduled-tasks']});
+    },
+  });
+
   function showChannels() {
     if (!channelsView) {
       const last = channelTabs.data?.tabs.find(tab => tab.id === lastChannelTabId.current);
@@ -961,7 +987,8 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
               onRename={canWriteChannels ? renameChannel : undefined}
               canManageConnection={canManageChannel}
               onSettings={tabId => setChannelEditor({kind:'bot', tabId})}
-              onBind={tabId => setChannelEditor({kind:'binding', tabId})} />}
+              onBind={tabId => setChannelEditor({kind:'binding', tabId})}
+              onDelete={(tabId, chat) => {deleteChannelChat.reset();setChannelToDelete({tabId,id:chat.id,title:chat.title});}} />}
           </nav>
         </aside>
         <NavigationResizeHandle layout={workspaceLayout} storageKey={`agentmanager-navigation-width:${authUser.id}`} />
@@ -1085,6 +1112,15 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
           canBindOtherUsers={canManageChannels}
           onClose={() => setChannelEditor(null)} onSaved={activateChannel} />}
       </Suspense>
+
+      {channelToDelete && <ConfirmModal title={`删除「${channelToDelete.title}」？`}
+        message="这条渠道会话的历史和项目订阅将永久删除。关联的 agent 会停止，指向它的定时任务也会删除。"
+        confirmLabel={deleteChannelChat.isPending ? '正在删除…' : '删除会话'} cancelLabel="取消"
+        confirmDisabled={deleteChannelChat.isPending}
+        onCancel={() => {if (!deleteChannelChat.isPending) setChannelToDelete(null);}}
+        onConfirm={() => {if (!deleteChannelChat.isPending) deleteChannelChat.mutate(channelToDelete);}}>
+        {deleteChannelChat.error && <p role="alert" className="mt-2 text-xs text-[var(--error)]">{deleteChannelChat.error.message}</p>}
+      </ConfirmModal>}
 
       {confirmClose && (
         <CloseTabModal

@@ -481,6 +481,20 @@ test('Native Channels displays persisted channel images through the authenticate
   await expect(image).toBeVisible();
   expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
   await page.screenshot({path: testInfo.outputPath('platform-ai-received-image.png')});
+
+  await page.setViewportSize({width:1280,height:800});
+  const removeChat = chats.getByRole('button',{name:'删除会话：机器人截图需求'});
+  await removeChat.click();
+  const confirm = page.getByRole('dialog',{name:'删除「机器人截图需求」？'});
+  await expect(confirm.getByRole('button',{name:'取消'})).toBeFocused();
+  await confirm.getByRole('button',{name:'取消'}).click();
+  await expect(otherChat).toBeVisible();
+  await removeChat.click();
+  await confirm.getByRole('button',{name:'删除会话',exact:true}).click();
+  await expect(confirm).toBeHidden();
+  await expect(otherChat).toHaveCount(0);
+  await expect(channelEntry).toBeVisible();
+  expect((await page.request.get('/api/platform-ai/conversations/image-conversation')).status()).toBe(404);
 });
 
 test('Channels has one persistent workspace per bot and can switch chats and add a manager', async ({page}, testInfo) => {

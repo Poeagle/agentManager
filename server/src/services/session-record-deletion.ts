@@ -105,7 +105,7 @@ export function createSessionRecordDeletionWorker(
     return true;
   }
 
-  function closeTab(id: string, projectId: string, ownerId: string): boolean {
+  function closeTab(id: string, projectId: string | null, ownerId: string): boolean {
     if (closing) return false;
     const db = getDb();
     const existing = sessionRecordDeletion(id);
@@ -120,9 +120,11 @@ export function createSessionRecordDeletionWorker(
       return true;
     })();
     if (accepted) {
-      removeSessionTabs(id, { projectId, userId: ownerId });
-      const granted = db.prepare('SELECT user_id FROM session_user_access WHERE session_id=?').all(id) as {user_id:string}[];
-      for (const {user_id} of granted) removeSessionTabs(id, {projectId, userId:user_id});
+      if (projectId) {
+        removeSessionTabs(id, {projectId, userId:ownerId});
+        const granted = db.prepare('SELECT user_id FROM session_user_access WHERE session_id=?').all(id) as {user_id:string}[];
+        for (const {user_id} of granted) removeSessionTabs(id, {projectId, userId:user_id});
+      }
       notificationChanged(ownerId);
       wake();
     }

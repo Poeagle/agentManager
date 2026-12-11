@@ -13,6 +13,7 @@ import { authorizeProjectNotice, completionNotice, saveProjectNotification } fro
 import { installPlatformApiRegistry } from '../src/services/platform-ai/api-registry.js';
 import websocket from '@fastify/websocket';
 import { agentRoutes } from '../src/routes/agent.js';
+import { sessionRoutes } from '../src/routes/sessions.js';
 import { skillsRoutes } from '../src/routes/skills.js';
 import { agentDocsRoutes } from '../src/routes/agent-docs.js';
 import { getAgent } from '../src/services/agents/index.js';
@@ -50,6 +51,7 @@ beforeEach(async () => {
   installPlatformApiRegistry(app);
   app.addHook('onRequest', authHook);
   await app.register(agentRoutes, {prefix:'/api'});
+  await app.register(sessionRoutes, {prefix:'/api'});
   await app.register(agentDocsRoutes, {prefix:'/api'});
   await app.register(skillsRoutes, {prefix:'/api'});
   await app.register(platformAiRoutes, {prefix: '/api', runWorker: false});
@@ -84,6 +86,71 @@ function createProject() {
 }
 
 describe('persistent channel workspace', () => {
+  it('deletes one unopened channel chat without removing its binding or another chat', async () => {
+    const channel = boundChannel();
+    const removed = incoming(channel,'external-owner','待删除私聊');
+    const retained = incoming(channel,'target-group','保留群聊');
+    const remove = (auth:string) => app.inject({method:'DELETE',url:endpoint+'/conversations/'+removed.conversation_id,headers:{cookie:auth}});
+    expect((await remove(otherCookie)).statusCode).toBe(404);
+    const agentCookie = 'agentmanager_session='+createSession(userId,{kind:'internal',ip:null,userAgent:null});
+    expect((await remove(agentCookie)).statusCode).toBe(403);
+    expect((await remove(cookie)).statusCode).toBe(200);
+    expect(getConversation(removed.conversation_id)).toBeUndefined();
+    expect(getConversation(retained.conversation_id)).toBeDefined();
+    expect(getDb().prepare('SELECT 1 FROM platform_ai_messages WHERE id=?').get(removed.message_id)).toBeUndefined();
+    const next = incoming(channel,'external-owner','新的私聊消息');
+    expect(next.conversation_id).not.toBe(removed.conversation_id);
+  });
+
+  it('closes a bound channel agent, hides its chat during cleanup and can retry a failed stop', async () => {
+    const channel = boundChannel();
+    const removed = incoming(channel,'external-owner','待清理的对话');
+    const chatId = removed.conversation_id;
+    const prepared = await app.inject({method:'POST',url:endpoint+'/channel-tabs/conversations/'+chatId+'/session',
+      headers:{cookie},payload:{activate:false}});
+    expect(prepared.statusCode).toBe(200);
+    const {session_id} = prepared.json();
+    createProject();
+    const rule = saveProjectNotification(userId,{
+      project_id:'p-channel',recipient_id:'chat:'+chatId,enabled:true,on_complete:true,on_input:true,
+    });
+    getDb().prepare(`INSERT INTO scheduled_tasks(id,user_id,target_type,target_session_id,name,prompt,schedule_kind,schedule_value)
+      VALUES('chat-schedule',?,'existing',?,'定时任务','执行','interval','10')`).run(userId,session_id);
+    let finishStop!: () => void;
+    const stopping = new Promise<void>(resolve => {finishStop=resolve;});
+    const stop = vi.spyOn(manager,'killSession');
+    vi.spyOn(manager,'waitForStoppedSessionLifecycle').mockImplementationOnce(async () => {
+      await stopping;
+      throw Error('test stop did not finish');
+    });
+    try {
+      const remove = await app.inject({method:'DELETE',url:endpoint+'/conversations/'+chatId,headers:{cookie}});
+      expect(remove.statusCode).toBe(202);
+      expect(getDb().prepare("SELECT 1 FROM scheduled_tasks WHERE id='chat-schedule'").get()).toBeUndefined();
+      expect(getConversation(chatId)).toBeUndefined();
+      expect(getConversation(chatId,true)?.session_id).toBe(session_id);
+      const snapshot = await app.inject({url:endpoint+'/channel-tabs',headers:{cookie}});
+      expect(snapshot.json().tabs[0].conversations).toEqual([]);
+      expect((await app.inject({url:endpoint+'/conversations/'+chatId,headers:{cookie}})).statusCode).toBe(404);
+      expect(() => incoming(channel,'external-owner','清理期间的私聊消息')).toThrow('旧会话正在清理');
+      const other = incoming(channel,'target-group','不受影响的群聊消息');
+      expect(getConversation(other.conversation_id)).toBeDefined();
+    } finally {finishStop();}
+    await expect.poll(() => getDb().prepare('SELECT state FROM session_record_deletions WHERE session_id=?').get(session_id))
+      .toEqual({state:'failed'});
+    expect(stop).toHaveBeenCalledWith(session_id);
+    expect(getDb().prepare('SELECT 1 FROM notifications WHERE session_id=? AND source_id=?').get(session_id,'tab:deletion-failed')).toBeDefined();
+    const retryUrl = '/api/sessions/'+session_id+'/record?close_tab=true';
+    expect((await app.inject({method:'DELETE',url:retryUrl,headers:{cookie:otherCookie}})).statusCode).toBe(404);
+    expect((await app.inject({method:'DELETE',url:retryUrl,headers:{cookie}})).statusCode).toBe(202);
+    await expect.poll(() => manager.getSession(session_id)).toBeNull();
+    expect(getConversation(chatId,true)).toBeUndefined();
+    expect(getDb().prepare('SELECT 1 FROM platform_ai_project_notifications WHERE id=?').get(rule.id)).toBeUndefined();
+    expect(manager.getSession('s-channel')).not.toBeNull();
+    const next = incoming(channel,'external-owner','清理后的新私聊消息');
+    expect(next.conversation_id).not.toBe(chatId);
+  });
+
   it('binds the observed group chat and reuses it for the sender’s next message', async () => {
     const channel = boundChannel();
     const external_user_id = 'observed-sender';

@@ -57,6 +57,8 @@ export const platformAiApi = {
     projects?: {recipient_id?: string; project_ids: string[]};
   }, id?: string) => fetchJSON<{id: string}>(
     `${base}/channel-tabs${id ? '/' + encodeURIComponent(id) : ''}`, json(id ? 'PUT' : 'POST', value)),
+  deleteConversation: (id: string) =>
+    fetchJSON<{ok:true;accepted?:true}>(`${base}/conversations/${encodeURIComponent(id)}`,{method:'DELETE'}),
   conversations: () => fetchJSON<{conversations: AiConversation[]}>(`${base}/conversations?scope=platform`),
   conversation: (id: string, signal?: AbortSignal) => fetchJSON<{conversation: AiConversation; messages: AiMessage[]}>(`${base}/conversations/${encodeURIComponent(id)}`, {signal}),
   send: (value: {content: string; request_id: string; conversation_id?: string; images?: string[]}) => fetchJSON<{conversation_id: string; message_id: string; duplicate: boolean}>(`${base}/messages`, json('POST', value)),

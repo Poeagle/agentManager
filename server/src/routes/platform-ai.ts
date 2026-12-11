@@ -325,6 +325,7 @@ export const platformAiRoutes: FastifyPluginAsync<{ runWorker?: boolean }> = asy
     return { conversations: getDb().prepare(`SELECT c.id,c.title,c.channel_id,c.updated_at,ch.name AS channel_name
       FROM platform_ai_conversations c LEFT JOIN platform_ai_channels ch ON ch.id=c.channel_id
       WHERE c.user_id=? AND (?=0 OR (c.channel_id IS NULL AND c.external_chat_id LIKE 'web:%'))
+        AND NOT EXISTS (SELECT 1 FROM session_record_deletions d WHERE d.session_id=c.session_id AND d.close_tab=1)
         AND (c.channel_id IS NULL OR EXISTS (SELECT 1 FROM platform_ai_bindings b
           WHERE b.channel_id=c.channel_id AND b.user_id=c.user_id AND b.external_user_id=c.external_user_id))
       ORDER BY c.updated_at DESC,c.rowid DESC LIMIT 100`).all(req.user!.id, req.query.scope === 'platform' ? 1 : 0) };

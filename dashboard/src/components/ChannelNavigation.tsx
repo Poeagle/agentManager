@@ -1,12 +1,12 @@
 import { useState } from 'react';
-import { Bot, ChevronRight, Folder, MessageCircle, Plus, Settings2 } from 'lucide-react';
-import type { ChannelTab } from '../lib/platform-ai';
+import { Bot, ChevronRight, Folder, MessageCircle, Plus, Settings2, Trash2 } from 'lucide-react';
+import type { ChannelTab, ChannelTabConversation } from '../lib/platform-ai';
 import { channelAddLabel, channelDirectoryFor, type ChannelDirectory } from '../lib/channel-directories';
 import { ChannelInlineName } from './ChannelInlineName';
 import { SessionScheduleButton } from '../lib/session-activity';
 import { useSessionSchedules } from '../lib/use-session-schedules';
 
-export function ChannelNavigation({directories, tabs, activeTab, activeChatId, canWrite, canAdd, onAdd, onOpen, onRename, canManageConnection, onSettings, onBind}: {
+export function ChannelNavigation({directories, tabs, activeTab, activeChatId, canWrite, canAdd, onAdd, onOpen, onRename, canManageConnection, onSettings, onBind, onDelete}: {
   directories: readonly ChannelDirectory[];
   tabs: ChannelTab[];
   activeTab?: ChannelTab;
@@ -19,6 +19,7 @@ export function ChannelNavigation({directories, tabs, activeTab, activeChatId, c
   canManageConnection: (tab: ChannelTab) => boolean;
   onSettings: (tabId: string) => void;
   onBind: (tabId: string) => void;
+  onDelete: (tabId: string, chat: ChannelTabConversation) => void;
 }) {
   const [expansion, setExpansion] = useState<Map<string, boolean>>(() => new Map());
   const setExpanded = (id: string, expanded: boolean) =>
@@ -102,6 +103,10 @@ export function ChannelNavigation({directories, tabs, activeTab, activeChatId, c
                       icon={<MessageCircle size={12} className="workspace-channel-icon" aria-hidden="true" />} />
                     {chatSchedule && <SessionScheduleButton {...chatSchedule} />}
                     {hasSameName && chat.address && <span className="workspace-channel-address truncate" title={chat.address}>{chat.address}</span>}
+                    {canWrite && chat.binding_id && <button type="button" className="workspace-subtab-action workspace-project-create shrink-0"
+                      aria-label={'删除会话：'+chat.title} title="删除会话" onClick={() => onDelete(tab.id,chat)}>
+                      <Trash2 size={13} aria-hidden="true" />
+                    </button>}
                   </div>;
                 })}
               </div>}

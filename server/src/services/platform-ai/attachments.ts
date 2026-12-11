@@ -127,6 +127,7 @@ export function ownedImage(id: string, userId: string, conversationId?: string):
     JOIN platform_ai_conversations c ON c.id=m.conversation_id WHERE a.id=? AND c.user_id=? AND (c.channel_id IS NULL OR EXISTS (
       SELECT 1 FROM platform_ai_bindings b WHERE b.channel_id=c.channel_id AND b.user_id=c.user_id AND b.external_user_id=c.external_user_id
     )) AND a.status='ready'
+    AND NOT EXISTS (SELECT 1 FROM session_record_deletions d WHERE d.session_id=c.session_id AND d.close_tab=1)
     ${conversationId ? 'AND c.id=?' : ''}`).get(...(conversationId ? [id,userId,conversationId] : [id,userId])) as {id: string; mime: string; data: Buffer} | undefined;
 }
 

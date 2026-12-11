@@ -67,6 +67,10 @@ it('classifies every registered API route and rejects obsolete dashboard operati
     const reset = catalog.describe(resetId, resetGrants);
     expect(reset).toMatchObject({transport:'user',response:{refreshed:expect.any(String)}});
     expect(reset?.invoke).toBeUndefined();
+    const deleteChat = 'DELETE /api/platform-ai/conversations/:id';
+    expect(catalog.search('删除外部渠道会话', {agent_api:'write'}, 1, 'DELETE'))
+      .toMatchObject([{endpoint_id:deleteChat,transport:'user'}]);
+    expect(catalog.describe(deleteChat, {agent_api:'write'})?.invoke).toBeUndefined();
     const bindingGrants = {settings:'write',roles:'write'} as const;
     expect(catalog.search('绑定机器人会话与平台用户', bindingGrants, 1, 'POST'))
       .toMatchObject([{endpoint_id:'POST /api/platform-ai/bindings',transport:'user'}]);
