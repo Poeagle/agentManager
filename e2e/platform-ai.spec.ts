@@ -201,21 +201,33 @@ test('Platform AI chats through real platform tools and a signed external gatewa
     const channels=await (await page.request.get('/api/platform-ai/channels')).json();
     const channel=channels.channels.find((item: any) => item.name==='E2E 外部网关');
     await expect(page.getByRole('group',{name:'Webhook渠道目录'}).getByRole('button',{name:'E2E 外部网关',exact:true})).toBeVisible();
-    await page.getByRole('button',{name:'添加会话绑定：E2E 外部网关'}).click();
-    const binding = page.getByRole('dialog',{name:'添加会话绑定'});
-    const users=await (await page.request.get('/api/users')).json();
-    const admin=users.users.find((user: any) => user.username==='e2e-admin');
-    await binding.getByLabel('外部用户 ID',{exact:true}).fill('external-admin');
-    await binding.getByLabel('绑定平台用户').selectOption(admin.id);
-    await binding.getByRole('button',{name:'保存用户绑定',exact:true}).click();
-    await expect(binding).toHaveCount(0);
-    await expect(page.getByRole('group',{name:'E2E 外部网关的会话'}).getByRole('button',{name:'私聊',exact:true})).toHaveAttribute('aria-current','page');
-    const sendChannelMessage = async (message_id: string, content: string) => {
+    const channelMessage = async (message_id: string, content: string) => {
       const raw = JSON.stringify({message_id,user_id:'external-admin',chat_id:'external-chat',content});
       const timestamp = String(Math.floor(Date.now()/1000));
       const signature = createHmac('sha256',secret).update(timestamp+'.'+raw).digest('hex');
-      const response = await page.request.post(channel.callback_path,{data:raw,
+      return page.request.post(channel.callback_path,{data:raw,
         headers:{'Content-Type':'application/json','X-Platform-Timestamp':timestamp,'X-Platform-Signature':signature}});
+    };
+    expect((await channelMessage('binding-source','从目标群发出的消息')).status()).toBe(403);
+    await page.getByRole('button',{name:'添加用户绑定：E2E 外部网关'}).click();
+    const binding = page.getByRole('dialog',{name:'添加用户绑定'});
+    const users=await (await page.request.get('/api/users')).json();
+    const admin=users.users.find((user: any) => user.username==='e2e-admin');
+    await binding.getByRole('combobox',{name:'最近消息来源'}).selectOption({label:'external-admin · 群聊'});
+    await binding.getByLabel('绑定平台用户').selectOption(admin.id);
+    await binding.getByRole('button',{name:'保存用户绑定',exact:true}).click();
+    await expect(binding).toHaveCount(0);
+    const chatList = page.getByRole('group',{name:'E2E 外部网关的会话'});
+    await expect(chatList.getByRole('button',{name:'聊天',exact:true})).toHaveAttribute('aria-current','page');
+    const listChats = async () => {
+      const {tabs} = await (await page.request.get('/api/platform-ai/channel-tabs')).json();
+      return tabs.find((tab: {channel_id:string}) => tab.channel_id === channel.id).conversations;
+    };
+    const initialChats = await listChats();
+    expect(initialChats).toEqual([expect.objectContaining({id:expect.any(String),address:'external-chat',kind:'chat'})]);
+    const [chat] = initialChats;
+    const sendChannelMessage = async (messageId: string, content: string) => {
+      const response = await channelMessage(messageId,content);
       expect(response.ok()).toBe(true);
       expect(await response.json()).toMatchObject({accepted:true});
     };
@@ -236,10 +248,7 @@ test('Platform AI chats through real platform tools and a signed external gatewa
     const followup = '外部渠道：继续上一条';
     await sendChannelMessage('external-message-2',followup);
     await sendChannelMessage('external-message-2',followup);
-    const {tabs} = await (await page.request.get('/api/platform-ai/channel-tabs')).json();
-    const gateway = tabs.find((item: {channel_id:string}) => item.channel_id === channel.id);
-    const chat = gateway.conversations.find((item: {address:string}) => item.address === 'external-chat');
-    expect(chat?.id).toBeTruthy();
+    expect(await listChats()).toEqual([expect.objectContaining({id:chat.id,address:'external-chat',kind:'chat'})]);
     const readFollowup = async () => {
       const archive = await (await page.request.get('/api/platform-ai/conversations/'+chat.id)).json();
       return archive.messages.filter((message: {content:string}) => message.content === followup);
@@ -307,14 +316,19 @@ test('Channels lets members pin directories and grants personal connection setup
     await form.getByRole('textbox',{name:'渠道名称'}).fill('我的企微机器人');
     await form.getByRole('button',{name:'保存渠道'}).click();
     await expect(wecomDirectory.getByRole('button',{name:'我的企微机器人',exact:true})).toBeVisible();
-    await sidebar.getByRole('button',{name:'添加会话绑定：我的企微机器人'}).click();
-    const binding = page.getByRole('dialog',{name:'添加会话绑定'});
+    await sidebar.getByRole('button',{name:'添加用户绑定：我的企微机器人'}).click();
+    const binding = page.getByRole('dialog',{name:'添加用户绑定'});
     await expect(binding.getByText('绑定到当前平台账号')).toBeVisible();
     await expect(binding.getByRole('combobox',{name:'绑定平台用户'})).toHaveCount(0);
     await binding.getByRole('textbox',{name:'外部用户 ID'}).fill('fixture-identity');
     await binding.getByRole('button',{name:'保存用户绑定'}).click();
     await expect(binding).toBeHidden();
-    await expect(wecomDirectory.getByRole('button',{name:'私聊',exact:true})).toBeVisible();
+    const {tabs} = await (await page.request.get('/api/platform-ai/channel-tabs')).json();
+    const bot = tabs.find((tab: {name:string}) => tab.name === '我的企微机器人');
+    expect(bot.conversations).toEqual([]);
+    const saved = await (await page.request.get('/api/platform-ai/channels?channel_id='+bot.channel_id)).json();
+    expect(saved.bindings).toEqual([expect.objectContaining({external_user_id:'fixture-identity',user_id:user.id})]);
+    await expect(wecomDirectory.getByRole('button',{name:'私聊',exact:true})).toHaveCount(0);
     await pinDirectory('qq');
     await expect(sidebar.getByRole('button',{name:'添加QQ渠道'})).toBeVisible();
   } finally {
@@ -432,31 +446,24 @@ test('Native Channels displays persisted channel images through the authenticate
   await expect(botSettings.getByRole('textbox',{name:'外部用户 ID'})).toHaveCount(0);
   await botSettings.screenshot({path:testInfo.outputPath('bot-settings.png')});
   await botSettings.getByRole('button',{name:'关闭机器人设置'}).click();
-  await sidebar.getByRole('button',{name:'添加会话绑定：图片机器人'}).click();
-  const binding = page.getByRole('dialog',{name:'添加会话绑定'});
+  await sidebar.getByRole('button',{name:'添加用户绑定：图片机器人'}).click();
+  const binding = page.getByRole('dialog',{name:'添加用户绑定'});
   const externalUser = binding.getByRole('textbox',{name:'外部用户 ID',exact:true});
   await expect(externalUser).toHaveAccessibleDescription(/企业微信的用户 ID/);
   await expect(binding.getByRole('combobox',{name:'绑定平台用户'})).toHaveValue(user.id);
   await externalUser.fill('another-wecom-user');
   await binding.getByRole('button',{name:'保存用户绑定'}).click();
   await expect(binding).toHaveCount(0);
-  const privateChat = chats.getByRole('button',{name:'私聊',exact:true});
-  await expect(privateChat).toHaveAttribute('aria-current','page');
+  await expect(chats.getByRole('button',{name:'私聊',exact:true})).toHaveCount(0);
+  await expect(otherChat).toHaveAttribute('aria-current','page');
   await dialog.getByRole('button',{name:'会话设置'}).click();
   const chatSettings = page.getByRole('dialog',{name:'会话设置'});
-  await expect(chatSettings.getByRole('textbox',{name:'外部用户 ID',exact:true})).toHaveValue('another-wecom-user');
+  await expect(chatSettings.getByRole('textbox',{name:'外部用户 ID',exact:true})).toHaveValue('image-sender');
   await expect(chatSettings.getByRole('combobox',{name:'绑定平台用户'})).toHaveValue(user.id);
   await expect(chatSettings.getByLabel('Bot Secret')).toHaveCount(0);
   await expect(chatSettings.getByRole('textbox',{name:/名称/})).toHaveCount(0);
   await chatSettings.screenshot({path:testInfo.outputPath('bot-chat-binding.png')});
   await chatSettings.getByRole('button',{name:'关闭会话设置'}).click();
-  await privateChat.dblclick();
-  const privateName = chats.getByRole('textbox',{name:'编辑会话名称'});
-  await privateName.fill('绑定用户的私聊');
-  await privateName.press('Enter');
-  await expect(chats.getByRole('button',{name:'绑定用户的私聊',exact:true})).toHaveAttribute('aria-current','page');
-  await otherChat.click();
-  await expect(otherChat).toHaveAttribute('aria-current','page');
   await sidebar.screenshot({path:testInfo.outputPath('bot-conversation-tree.png')});
   const image = dialog.getByRole('img', {name: '用户发送的图片 1'});
   await expect(image).toBeVisible();

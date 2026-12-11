@@ -257,7 +257,8 @@ export const platformAiRoutes: FastifyPluginAsync<{ runWorker?: boolean }> = asy
     const scope = channelManagementScope(req,reply);
     if (!scope) return;
     const input = z.object({ channel_id: idSchema, external_user_id: idSchema.trim().min(1), user_id: idSchema,
-      open_conversation: z.boolean().optional() }).strict().parse(req.body);
+      chat_id: idSchema.optional(), open_conversation: z.boolean().optional() }).strict()
+      .refine(value => !value.chat_id || !value.open_conversation, {message:'请选择一个会话来源'}).parse(req.body);
     if (scope === 'personal') requirePersonalBinding(req,input.channel_id,input.user_id);
     const channel = getChannel(input.channel_id);
     if (!channel) return reply.code(404).send({ error: '渠道不存在' });
@@ -266,11 +267,17 @@ export const platformAiRoutes: FastifyPluginAsync<{ runWorker?: boolean }> = asy
     if (!user || user.disabled) return reply.code(400).send({ error: '请选择有效的平台用户' });
     const db = getDb();
     const conversation = db.transaction(() => {
+      if (input.chat_id && !db.prepare(`SELECT 1 FROM platform_ai_channel_senders
+        WHERE channel_id=? AND external_user_id=? AND last_chat_id=?`)
+        .get(input.channel_id,input.external_user_id,input.chat_id)) {
+        throw new ChannelError('最近的消息来源已变化，请刷新后重新选择。',409);
+      }
       db.prepare(`INSERT INTO platform_ai_bindings (id,channel_id,external_user_id,user_id) VALUES (?,?,?,?)
         ON CONFLICT(channel_id,external_user_id) DO UPDATE SET user_id=excluded.user_id`)
         .run(nanoid(16), input.channel_id, input.external_user_id, input.user_id);
-      if (input.open_conversation) return findOrCreateConversation({userId:input.user_id, channelId:input.channel_id,
-        externalUserId:input.external_user_id, chatId:input.external_user_id}, '');
+      const chatId = input.chat_id ?? (input.open_conversation ? input.external_user_id : undefined);
+      if (chatId) return findOrCreateConversation({userId:input.user_id, channelId:input.channel_id,
+        externalUserId:input.external_user_id, chatId}, '');
     })();
     refreshChannelAccess(input.channel_id,input.external_user_id);
     return {ok: true, ...(conversation && input.user_id === req.user!.id ? {conversation_id:conversation.id} : {})};

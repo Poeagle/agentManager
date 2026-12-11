@@ -39,7 +39,7 @@ export function ChannelWorkspace({tab, selected, canWrite, onEdit, onRenameChat,
     </header>
     <div className="min-h-0 flex-1 overflow-hidden">
       {selected ? <ChannelSession key={selected.id} chat={selected} userId={userId} controlsHost={controlsHost} readingToolbarHost={readingToolbarHost} canWrite={canWrite && selected.can_send && tab.enabled} />
-        : <p className="p-4 text-sm" style={{color:'var(--text-secondary)'}}>此机器人暂无会话。可以从左侧机器人的加号添加用户绑定。</p>}
+        : <p className="p-4 text-sm" style={{color:'var(--text-secondary)'}}>此机器人暂无会话。可在左侧添加用户绑定，选择消息来源或等绑定用户发来消息。</p>}
     </div>
   </section>;
 }

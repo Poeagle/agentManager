@@ -289,7 +289,7 @@ export function ChannelUserBinding({channelId, userId, bindingId, canBindOtherUs
   const group = channel.kind === 'wecom_webhook';
   const targets = data.notification_targets?.filter(item => item.channel_id === channelId) ?? [];
   return <section aria-label={group ? '群通知订阅' : '用户绑定'} className="space-y-3">
-    <ChannelUserBindingForm key={binding?.id ?? 'new'} channel={channel} userId={userId} binding={binding} openPrivateChat={!bindingId}
+    <ChannelUserBindingForm key={binding?.id ?? 'new'} channel={channel} userId={userId} binding={binding}
       users={canBindOtherUsers ? users.data?.users : undefined} senders={data.senders ?? []} busy={busy} onBusyChange={onBusyChange}
       refresh={refresh} onSaved={onSaved} />
     {!bindingId && data.bindings.length > 0 && <details open={editing ? true : undefined} className="text-sm">
@@ -306,11 +306,10 @@ export function ChannelUserBinding({channelId, userId, bindingId, canBindOtherUs
   </section>;
 }
 
-function ChannelUserBindingForm({channel, userId, binding, openPrivateChat, users, senders, busy, onBusyChange, refresh, onSaved}: {
+function ChannelUserBindingForm({channel, userId, binding, users, senders, busy, onBusyChange, refresh, onSaved}: {
   channel: AiChannel;
   userId: string;
   binding?: AiBinding;
-  openPrivateChat: boolean;
   users?: AuthUser[];
   senders: NonNullable<Awaited<ReturnType<typeof platformAiApi.channels>>['senders']>;
   busy: boolean;
@@ -319,6 +318,7 @@ function ChannelUserBindingForm({channel, userId, binding, openPrivateChat, user
   onSaved: (conversationId?: string) => void;
 }) {
   const [externalId, setExternalId] = useState(binding?.external_user_id ?? '');
+  const [source, setSource] = useState<(typeof senders)[number]>();
   const [targetUser, setTargetUser] = useState(binding?.user_id ?? userId);
   const [error, setError] = useState('');
   const helpId = useId();
@@ -335,7 +335,7 @@ function ChannelUserBindingForm({channel, userId, binding, openPrivateChat, user
         await platformAiApi.saveNotificationTarget({channel_id:channel.id, user_id:targetUser});
       } else {
         const result = await platformAiApi.saveBinding({channel_id:channel.id, external_user_id:externalId.trim(),
-          user_id:targetUser, open_conversation:openPrivateChat || binding?.user_id !== targetUser});
+          user_id:targetUser, ...(source && {chat_id:source.last_chat_id})});
         conversationId = result.conversation_id;
       }
       await refresh();
@@ -350,9 +350,9 @@ function ChannelUserBindingForm({channel, userId, binding, openPrivateChat, user
     <div className="grid gap-3 sm:grid-cols-2">
       {!group && <label className="min-w-0 text-sm">外部用户 ID
         <input required maxLength={256} readOnly={!!binding} disabled={busy} aria-label="外部用户 ID" aria-describedby={helpId + '-external'} className={fieldClass + ' mt-2'}
-          style={fieldStyle} value={externalId} onChange={event => setExternalId(event.target.value)} />
+          style={fieldStyle} value={externalId} onChange={event => {setExternalId(event.target.value);setSource(undefined);}} />
         <span id={helpId + '-external'} className="mt-1 block text-xs leading-5" style={muted}>
-          {binding ? '此会话的外部发送者身份。' : `填写${wecom ? '企业微信' : '该渠道'}的用户 ID。用户发过消息后，也可以从下方选择。`}
+          {binding ? '此会话的外部发送者身份。' : `填写${wecom ? '企业微信' : '该渠道'}的用户 ID，或从下方选择消息来源。`}
         </span>
       </label>}
       {users ? <label className="min-w-0 text-sm">{group ? '订阅用户' : '绑定平台用户'}
@@ -366,13 +366,22 @@ function ChannelUserBindingForm({channel, userId, binding, openPrivateChat, user
         </span>
       </label> : <p className="self-center text-sm">绑定到当前平台账号</p>}
     </div>
-    {!group && !binding && senders.length > 0 && <label className="block text-sm">最近发消息的用户
-      <select className={fieldClass + ' mt-2'} style={fieldStyle} disabled={busy}
-        value={senders.some(sender => sender.external_user_id === externalId) ? externalId : ''}
-        onChange={event => setExternalId(event.target.value)}>
-        <option value="">选择已收到消息的用户</option>
-        {senders.map(sender => <option key={sender.external_user_id} value={sender.external_user_id}>{sender.external_user_id}</option>)}
+    {!group && !binding && senders.length > 0 && <label className="block text-sm">最近消息来源
+      <select className={fieldClass + ' mt-2'} style={fieldStyle} disabled={busy} aria-label="最近消息来源" aria-describedby={helpId + '-source'}
+        value={source?.external_user_id ?? ''}
+        onChange={event => {
+          const selected = senders.find(sender => sender.external_user_id === event.target.value);
+          setSource(selected);
+          if (selected) setExternalId(selected.external_user_id);
+        }}>
+        <option value="">仅绑定用户</option>
+        {senders.map(sender => <option key={sender.external_user_id} value={sender.external_user_id}>
+          {sender.external_user_id} · {sender.last_chat_id === sender.external_user_id ? '私聊' : '群聊'}
+        </option>)}
       </select>
+      <span id={helpId + '-source'} className="mt-1 block text-xs leading-5" style={muted}>
+        选择来源会打开对应会话，后续来自同一聊天的消息会进入该会话。
+      </span>
     </label>}
     {binding && targetUser !== binding.user_id && <p className="text-xs" style={muted}>新消息将进入新绑定用户的独立会话，原聊天记录仍属于原用户。</p>}
     {error && <p role="alert" className="text-sm text-red-500">{error}</p>}

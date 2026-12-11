@@ -84,6 +84,62 @@ function createProject() {
 }
 
 describe('persistent channel workspace', () => {
+  it('binds the observed group chat and reuses it for the sender’s next message', async () => {
+    const channel = boundChannel();
+    const external_user_id = 'observed-sender';
+    const send = (messageId: string, chatId: string) => acceptChannelMessage(channel,{
+      externalUserId:external_user_id,chatId,messageId,content:'群聊消息',replyContext:{},
+    });
+    const bind = (chat_id: string, auth = cookie) => app.inject({method:'POST',url:endpoint+'/bindings',
+      headers:{cookie:auth},payload:{channel_id:channel.id,external_user_id,user_id:userId,chat_id}});
+    const chats = async () => (await app.inject({url:endpoint+'/channel-tabs',headers:{cookie}})).json().tabs[0].conversations;
+
+    expect(() => send('before-binding','older-group')).toThrow('外部用户尚未绑定');
+    expect(() => send('latest-source','target-group')).toThrow('外部用户尚未绑定');
+    expect(await chats()).toEqual([]);
+    expect((await bind('older-group')).statusCode).toBe(409);
+    expect(() => send('still-unbound','target-group')).toThrow('外部用户尚未绑定');
+
+    const member = createUser({username:'cannot-bind-group',password:'test-password',role:'member'});
+    expect((await bind('target-group','agentmanager_session='+createSession(member.id))).statusCode).toBe(403);
+    const bound = await bind('target-group');
+    expect(bound.statusCode).toBe(200);
+    const {conversation_id} = bound.json();
+    expect(await chats()).toEqual([expect.objectContaining({id:conversation_id,address:'target-group',kind:'chat'})]);
+    expect((await bind('target-group')).json()).toEqual({ok:true,conversation_id});
+    expect(send('group-followup','target-group').conversation_id).toBe(conversation_id);
+    expect(await chats()).toHaveLength(1);
+  });
+
+  it('saves an identity binding and waits for a message before creating a chat for that user', async () => {
+    const channel = boundChannel();
+    const externalUserId = 'group-member';
+    const bind = (user_id: string) => app.inject({method:'POST',url:endpoint+'/bindings',headers:{cookie},
+      payload:{channel_id:channel.id,external_user_id:externalUserId,user_id}});
+    const send = (messageId: string, chatId = 'wecom-group') => acceptChannelMessage(channel,{
+      externalUserId,chatId,messageId,content:'本群的消息',replyContext:{},
+    });
+    const chats = (auth: string) => app.inject({url:endpoint+'/channel-tabs',headers:{cookie:auth}})
+      .then(response => response.json().tabs[0].conversations);
+
+    expect((await bind(userId)).json()).toEqual({ok:true});
+    expect(await chats(cookie)).toEqual([]);
+    const groupChat = send('group-message').conversation_id;
+    expect(send('group-followup').conversation_id).toBe(groupChat);
+    expect(await chats(cookie)).toEqual([expect.objectContaining({id:groupChat,kind:'chat'})]);
+
+    const privateChat = send('first-private-message',externalUserId).conversation_id;
+    expect(privateChat).not.toBe(groupChat);
+    expect(await chats(cookie)).toContainEqual(expect.objectContaining({id:privateChat,kind:'single'}));
+
+    expect((await bind(otherUserId)).json()).toEqual({ok:true});
+    expect(await chats(otherCookie)).toEqual([]);
+    const rebound = send('after-rebinding').conversation_id;
+    expect(rebound).not.toBe(groupChat);
+    expect(await chats(otherCookie)).toEqual([expect.objectContaining({id:rebound,kind:'chat'})]);
+    expect(getConversation(groupChat)?.user_id).toBe(userId);
+  });
+
   it('opens a private chat on binding creation and keeps each platform user’s chat separate', async () => {
     const channel = boundChannel();
     const bind = (external_user_id: string, user_id: string, auth = cookie) => app.inject({

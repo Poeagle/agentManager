@@ -71,7 +71,7 @@ export const platformAiApi = {
   deleteChannel: (id: string) => fetchJSON<{ok: boolean}>(`${base}/channels/${encodeURIComponent(id)}`, {method: 'DELETE'}),
   saveNotificationTarget: (value: {channel_id: string; user_id: string}) => fetchJSON<{ok: boolean}>(`${base}/notification-targets`, json('POST', value)),
   deleteNotificationTarget: (id: string) => fetchJSON<{ok: boolean}>(`${base}/notification-targets/${encodeURIComponent(id)}`, {method: 'DELETE'}),
-  saveBinding: (value: {channel_id: string; external_user_id: string; user_id: string; open_conversation?: boolean}) =>
+  saveBinding: (value: {channel_id: string; external_user_id: string; user_id: string; chat_id?: string}) =>
     fetchJSON<{ok: boolean; conversation_id?: string}>(`${base}/bindings`, json('POST', value)),
   deleteBinding: (id: string) => fetchJSON<{ok: boolean}>(`${base}/bindings/${encodeURIComponent(id)}`, {method: 'DELETE'}),
   tools: () => fetchJSON<{tools: unknown[]; endpoints: Array<{endpoint_id: string; description: string}>}>(`${base}/tools`),

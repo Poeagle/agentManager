@@ -65,7 +65,7 @@ export function ChannelNavigation({directories, tabs, activeTab, activeChatId, c
             const nameCounts = new Map<string, number>();
             for (const chat of tab.conversations) nameCounts.set(chat.title, (nameCounts.get(chat.title) ?? 0) + 1);
             const settingsLabel = '机器人设置：' + tab.name;
-            const bindLabel = (tab.kind === 'wecom_webhook' ? '添加通知订阅：' : '添加会话绑定：') + tab.name;
+            const bindLabel = (tab.kind === 'wecom_webhook' ? '添加通知订阅：' : '添加用户绑定：') + tab.name;
             return <div key={tab.id} className="workspace-channel-bot">
               <div className="workspace-tab workspace-project-row" data-active={active && (!hasChats || !open)}>
                 {external && <button type="button" className="workspace-channel-disclosure" disabled={!hasChats}

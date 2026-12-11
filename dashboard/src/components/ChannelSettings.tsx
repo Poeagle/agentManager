@@ -63,7 +63,7 @@ export function ChannelSettings({mode, tab, directory, chat, userId, canWriteTab
   const addPlatform = directory?.id === 'platform';
   const title = mode === 'add' && directory ? channelAddLabel(directory)
     : mode === 'bot' ? '机器人设置'
-    : mode === 'binding' ? tab?.kind === 'wecom_webhook' ? '添加通知订阅' : '添加会话绑定'
+    : mode === 'binding' ? tab?.kind === 'wecom_webhook' ? '添加通知订阅' : '添加用户绑定'
     : channelId ? '会话设置' : '渠道设置';
   const showConnection = canManageConnections && (mode === 'bot' || mode === 'add' && !addPlatform);
   const showBinding = canManageConnections && (mode === 'binding' || mode === 'conversation' && !!chat?.binding_id);
@@ -77,7 +77,7 @@ export function ChannelSettings({mode, tab, directory, chat, userId, canWriteTab
       {showConnection && <ChannelConnections channelId={channelId} kinds={directory?.kinds ?? []}
         userId={userId} onCreated={id => onSaved('channel:' + id)} />}
       {showBinding && channelId && tab && <ChannelUserBinding channelId={channelId} userId={userId} bindingId={chat?.binding_id} canBindOtherUsers={canBindOtherUsers}
-        busy={busy} onBusyChange={setBusy} onSaved={id => onSaved(tab.id,id)} />}
+        busy={busy} onBusyChange={setBusy} onSaved={id => id ? onSaved(tab.id,id) : onClose()} />}
       {mode === 'conversation' && chat?.binding_id && !showBinding && <p className="text-sm">此会话绑定到你的平台用户。</p>}
       {showProfile && <div className={showBinding ? 'border-t pt-4' : ''} style={{borderColor:'var(--border)'}}>
         <ChannelProfileForm tab={tab} chat={chat} userId={userId} busy={busy} onBusyChange={setBusy} onSaved={onSaved} />

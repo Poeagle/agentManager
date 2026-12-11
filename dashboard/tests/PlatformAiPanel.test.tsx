@@ -273,7 +273,7 @@ describe('platform AI user flows', () => {
     expect(platformAiApi.saveChannel).toHaveBeenCalledWith({name:channel.name, kind:'qq', enabled:true,
       config:{app_id:'fixture-app',transport:'websocket'}, secrets:{app_secret:'fixture-secret'}}, undefined);
   });
-  it('creates a channel and binds its external identity to a selected platform user', async () => {
+  it('saves a channel user binding without requesting a new chat', async () => {
     const channel={id:'channel-1',name:'团队企业微信',kind:'wecom' as const,enabled:0,config:{},secret_fields_configured:[],callback_path:'/api/platform-ai/callbacks/channel-1'};
     vi.mocked(platformAiApi.saveChannel).mockImplementation(async () => {
       vi.mocked(platformAiApi.channels).mockResolvedValue({channels:[channel],bindings:[]});return {channel};
@@ -292,8 +292,26 @@ describe('platform AI user flows', () => {
     fireEvent.change(await screen.findByLabelText('外部用户 ID'),{target:{value:'wecom-member'}});
     fireEvent.change(await screen.findByLabelText('绑定平台用户'),{target:{value:'u2'}});
     fireEvent.click(screen.getByRole('button',{name:'保存用户绑定'}));
-    await waitFor(() => expect(platformAiApi.saveBinding).toHaveBeenCalledWith({channel_id:'channel-1',external_user_id:'wecom-member',user_id:'u2',open_conversation:true}));
+    await waitFor(() => expect(platformAiApi.saveBinding).toHaveBeenCalledWith({channel_id:'channel-1',external_user_id:'wecom-member',user_id:'u2'}));
   });
+  it('keeps the selected group chat when saving its detected sender', async () => {
+    const channel = {id:'channel-1',name:'企微群机器人',kind:'wecom_bot' as const,enabled:0,
+      config:{},secret_fields_configured:[],callback_path:null};
+    vi.mocked(platformAiApi.channels).mockResolvedValue({channels:[channel],bindings:[],senders:[
+      {channel_id:channel.id,external_user_id:'wecom-sender',last_chat_id:'wecom-group',last_seen_at:''},
+    ]});
+    vi.mocked(platformAiApi.saveBinding).mockResolvedValue({ok:true,conversation_id:'group-conversation'});
+    mountConnections(channel.id,'access',false);
+    const source = await screen.findByRole('combobox',{name:'最近消息来源'});
+    expect(screen.getByRole('option',{name:'wecom-sender · 群聊'})).toBeVisible();
+    fireEvent.change(source,{target:{value:'wecom-sender'}});
+    expect(screen.getByLabelText('外部用户 ID')).toHaveValue('wecom-sender');
+    fireEvent.click(screen.getByRole('button',{name:'保存用户绑定'}));
+    await waitFor(() => expect(platformAiApi.saveBinding).toHaveBeenCalledWith({
+      channel_id:channel.id,external_user_id:'wecom-sender',user_id:'u1',chat_id:'wecom-group',
+    }));
+  });
+
   it('binds a member’s own connection to the signed-in account', async () => {
     const channel = {id:'channel-1', name:'我的企微', kind:'wecom' as const, enabled:0,
       config:{}, secret_fields_configured:[], callback_path:null};
@@ -306,7 +324,7 @@ describe('platform AI user flows', () => {
     fireEvent.change(screen.getByLabelText('外部用户 ID'), {target:{value:'wecom-self'}});
     fireEvent.click(screen.getByRole('button', {name:'保存用户绑定'}));
     await waitFor(() => expect(platformAiApi.saveBinding).toHaveBeenCalledWith({
-      channel_id:channel.id, external_user_id:'wecom-self', user_id:'u1', open_conversation:true,
+      channel_id:channel.id, external_user_id:'wecom-self', user_id:'u1',
     }));
   });
   it('configures a long-connection bot, shows its state and tests the existing connection', async () => {
@@ -335,7 +353,7 @@ describe('platform AI user flows', () => {
     expect(screen.getByLabelText('Bot Secret')).toHaveValue('');
     expect(screen.queryByLabelText('外部用户 ID')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', {name: '打开用户绑定'}));
-    fireEvent.change(await screen.findByLabelText('最近发消息的用户'), {target:{value:'encrypted-member'}});
+    fireEvent.change(await screen.findByLabelText('最近消息来源'), {target:{value:'encrypted-member'}});
     expect(screen.getByLabelText('外部用户 ID')).toHaveValue('encrypted-member');
   });
   it('subscribes group notifications separately from inbound identity bindings', async () => {

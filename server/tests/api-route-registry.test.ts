@@ -70,7 +70,9 @@ it('classifies every registered API route and rejects obsolete dashboard operati
     const bindingGrants = {settings:'write',roles:'write'} as const;
     expect(catalog.search('绑定机器人会话与平台用户', bindingGrants, 1, 'POST'))
       .toMatchObject([{endpoint_id:'POST /api/platform-ai/bindings',transport:'user'}]);
-    expect(catalog.describe('POST /api/platform-ai/bindings', bindingGrants)?.parameters).toContain('open_conversation');
+    expect(catalog.search('绑定企微群聊消息来源', bindingGrants, 1, 'POST'))
+      .toMatchObject([{endpoint_id:'POST /api/platform-ai/bindings',transport:'user'}]);
+    expect(catalog.describe('POST /api/platform-ai/bindings', bindingGrants)?.parameters).toContain('chat_id');
     expect(catalog.search('重新连接 QQ WebSocket', bindingGrants, 1, 'POST'))
       .toMatchObject([{endpoint_id:'POST /api/platform-ai/channels/:id/reconnect',transport:'user'}]);
     expect(catalog.describe('PUT /api/platform-ai/channels/:id', bindingGrants))
