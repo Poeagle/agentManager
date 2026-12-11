@@ -1,7 +1,7 @@
 import {HtmlPreview} from './HtmlPreview';
 import {ImagePreview} from './ConversationImagePreview';
 import {MarkdownDiagramPre} from './MermaidDiagram';
-import { useState, useCallback, useEffect, useLayoutEffect, useId, useRef, useMemo, lazy, Suspense } from 'react';
+import { useState, useCallback, useEffect, useLayoutEffect, useId, useRef, useMemo, lazy, Suspense, type ReactNode } from 'react';
 import {followDocumentLink,scrollDocumentFragment, type FileSourcePosition} from '../lib/document-links';
 import { documentLineTargetClass, markMarkdownSourceLine } from '../lib/document-line';
 import { createPortal } from 'react-dom';
@@ -87,6 +87,7 @@ interface FileExplorerProps {
     treeHost: HTMLElement | null;
     tabsHost: HTMLElement | null;
     toolbarHost?: HTMLElement | null;
+    previewToolbarHost?: HTMLElement | null;
     editorActive: boolean;
     onActivate: () => void;
     onEmpty: () => void;
@@ -2013,6 +2014,93 @@ export function FileExplorer({ rootPath, projectId, instanceId, active = true, r
           </div>
   ) : null;
 
+  function downloadOriginal() {
+    if (!activeTab) return;
+    void startExportTransfer({
+      path: activeTab.path,
+      name: activeTab.name,
+      isDirectory: false,
+      ...(projectId ? { projectId } : {}),
+    });
+  }
+
+  function renderFileToolbar(details?: ReactNode) {
+    if (!activeTab) return null;
+    const toolbar = (
+      <div
+        className="file-preview-info relative flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-[var(--border)] bg-[var(--bg-secondary)] px-4 py-1.5 text-xs"
+        style={{ color: 'var(--text-secondary)' }}
+      >
+        <div className="file-preview-location flex min-w-0 flex-1 basis-40 items-center gap-2">
+          <span className="file-preview-path truncate" title={activeTab.path}>{activeTab.path}</span>
+          {(localLine ?? previewLine) && <span className="shrink-0 font-medium" style={{color:'var(--accent)'}}>第 {linkPosition?.line} 行</span>}
+          {lineWindow && <span className="shrink-0" title="本次加载的原文件行范围">预览 {lineWindow.firstLine}–{lineWindow.lastLine} 行</span>}
+        </div>
+        <div className="file-preview-actions ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-1">
+          {saveMessage && (
+            <span style={{ color: saveMessage === 'Saved' ? 'var(--success)' : 'var(--error)' }}>
+              {saveMessage}
+            </span>
+          )}
+          {readOnly && activePreviewType === 'text' && (
+            <FilePreviewCopyButton
+              key={`${activeTab.path}:${activeTab.previewRevision ?? 0}:${lineWindow?.targetLine ?? ''}`}
+              content={activeTab.content}
+              partial={!!lineWindow}
+            />
+          )}
+          {(readOnly || activePreviewType !== 'text') && (
+            <span className="file-preview-readonly shrink-0 text-[10px] px-1.5 py-0.5 rounded" style={{ background: 'var(--bg-tertiary)', color: 'var(--text-secondary)' }}>
+              只读
+            </span>
+          )}
+          {!readOnly && isDirty && (
+            <button
+              onClick={handleSave}
+              disabled={saving}
+              className="flex items-center gap-1 px-2 py-0.5 rounded text-xs transition-colors"
+              style={{
+                background: 'var(--accent)',
+                color: 'var(--bg-primary)',
+                opacity: saving ? 0.6 : 1,
+              }}
+            >
+              <Save className="w-3 h-3" />
+              {saving ? 'Saving...' : 'Save'}
+            </button>
+          )}
+          {(isMarkdown||isHtml) && activePreviewType === 'text' && (
+            <button
+              onClick={() => updateTab(activeTab.path, {
+                viewMode: activeTab.viewMode === 'preview' ? 'edit' : 'preview',
+              })}
+              className="flex items-center gap-1 px-2 py-0.5 rounded text-xs transition-colors"
+              style={{
+                background: 'var(--bg-tertiary)',
+                color: 'var(--text-primary)',
+              }}
+              title={activeTab.viewMode === 'preview' ? '查看源码' : isHtml ? '网页预览' : readOnly ? '渲染预览' : '可视编辑 Markdown'}
+            >
+              {activeTab.viewMode === 'preview' ? (
+                <><Pencil className="w-3 h-3" /> 源码</>
+              ) : (
+                <><Eye className="w-3 h-3" /> {isHtml ? '网页预览' : readOnly ? '渲染预览' : '可视编辑'}</>
+              )}
+            </button>
+          )}
+          {details}
+          <button type="button" disabled={exportInProgress}
+            className="file-preview-download flex shrink-0 items-center gap-1 px-2 py-0.5 rounded text-xs hover:opacity-75 disabled:opacity-40"
+            aria-label="下载原文件" title="下载原文件" onClick={downloadOriginal}>
+            <Download className="w-3 h-3" /><span>下载原文件</span>
+          </button>
+          <span className="file-preview-size shrink-0">{formatSize(activeTab.size)}</span>
+        </div>
+      </div>
+    );
+    return workspace?.previewToolbarHost ? createPortal(toolbar, workspace.previewToolbarHost) : toolbar;
+  }
+
   return (
     <div ref={containerRef} className={`h-full flex${stackOnNarrow ? ' max-sm:flex-col' : ''}`}>
       {uploadPreview&&<Suspense fallback={null}><UploadDirectoryPreview file={{path:uploadPreview,rootPath:uploadPreview,projectId:projectId||null,name:'上传文件'}} onClose={()=>setUploadPreview(null)}/></Suspense>}
@@ -2040,76 +2128,7 @@ export function FileExplorer({ rootPath, projectId, instanceId, active = true, r
         {/* Active tab file info bar + editor (hidden during compare) */}
         {!compareState && activeTab && !activeTab.needsRead && (
           <>
-            <div
-              className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 px-4 py-1.5 text-xs"
-              style={{
-                borderBottom: '1px solid var(--border)',
-                color: 'var(--text-secondary)',
-                background: 'var(--bg-secondary)',
-              }}
-            >
-              <div className="flex min-w-0 flex-1 basis-40 items-center gap-2 truncate">
-                <span className="truncate">{activeTab.path}</span>
-                {(localLine ?? previewLine) && <span className="shrink-0 font-medium" style={{color:'var(--accent)'}}>第 {linkPosition?.line} 行</span>}
-                {lineWindow && <span className="shrink-0" title="本次加载的原文件行范围">预览 {lineWindow.firstLine}–{lineWindow.lastLine} 行</span>}
-              </div>
-              <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-1">
-                {saveMessage && (
-                  <span style={{ color: saveMessage === 'Saved' ? 'var(--success)' : 'var(--error)' }}>
-                    {saveMessage}
-                  </span>
-                )}
-                {readOnly && activePreviewType === 'text' && (
-                  <FilePreviewCopyButton
-                    key={`${activeTab.path}:${activeTab.previewRevision ?? 0}:${lineWindow?.targetLine ?? ''}`}
-                    content={activeTab.content}
-                    partial={!!lineWindow}
-                  />
-                )}
-                {(readOnly || activePreviewType !== 'text') && (
-                  <span className="text-[10px] px-1.5 py-0.5 rounded" style={{ background: 'var(--bg-tertiary)', color: 'var(--text-secondary)' }}>
-                    只读
-                  </span>
-                )}
-                {!readOnly && isDirty && (
-                  <button
-                    onClick={handleSave}
-                    disabled={saving}
-                    className="flex items-center gap-1 px-2 py-0.5 rounded text-xs transition-colors"
-                    style={{
-                      background: 'var(--accent)',
-                      color: 'var(--bg-primary)',
-                      opacity: saving ? 0.6 : 1,
-                    }}
-                  >
-                    <Save className="w-3 h-3" />
-                    {saving ? 'Saving...' : 'Save'}
-                  </button>
-                )}
-                {(isMarkdown||isHtml) && activePreviewType === 'text' && (
-                  <button
-                    onClick={() => updateTab(activeTab.path, {
-                      viewMode: activeTab.viewMode === 'preview' ? 'edit' : 'preview',
-                    })}
-                    className="flex items-center gap-1 px-2 py-0.5 rounded text-xs transition-colors"
-                    style={{
-                      background: 'var(--bg-tertiary)',
-                      color: 'var(--text-primary)',
-                    }}
-                    title={activeTab.viewMode === 'preview' ? '查看源码' : isHtml ? '网页预览' : readOnly ? '渲染预览' : '可视编辑 Markdown'}
-                  >
-                    {activeTab.viewMode === 'preview' ? (
-                      <><Pencil className="w-3 h-3" /> 源码</>
-                    ) : (
-                      <><Eye className="w-3 h-3" /> {isHtml ? '网页预览' : readOnly ? '渲染预览' : '可视编辑'}</>
-                    )}
-                  </button>
-                )}
-                <button type="button" disabled={exportInProgress} className="flex items-center gap-1 px-2 py-0.5 rounded text-xs hover:opacity-75 disabled:opacity-40" title="下载服务器上的原文件" onClick={()=>void startExportTransfer({path:activeTab.path,name:activeTab.name,isDirectory:false,...projectId?{projectId}:{}})}><Download className="w-3 h-3"/>下载原文件</button>
-                <span>{formatSize(activeTab.size)}</span>
-              </div>
-            </div>
-
+            {activePreviewType === 'text' && renderFileToolbar()}
             {activePreviewType !== 'text' ? (
               <DocumentPreview
                 key={`${activeTab.path}:${activeTab.previewRevision || 0}`}
@@ -2117,7 +2136,8 @@ export function FileExplorer({ rootPath, projectId, instanceId, active = true, r
                 type={activePreviewType}
                 content={activeTab.content}
                 filesApi={filesApi}
-                onDownload={() => void startExportTransfer({ path: activeTab.path, name: activeTab.name, isDirectory: false, ...(projectId ? { projectId } : {}) })}
+                onDownload={downloadOriginal}
+                renderToolbar={renderFileToolbar}
               />
             ) : isHtml&&activeTab.viewMode==='preview' ? (<HtmlPreview key={activeTab.path} content={activeTab.editedContent} targetLine={previewLine} path={activeTab.path} rootPath={rootPath} filesApi={filesApi} onLink={href=>followDocumentLink(href.startsWith('/')&&!href.startsWith(rootPath+'/')?rootPath+href:href,document.body,resolveMarkdownLocalPath,followDocumentFile)}/>) : isMarkdown && activeTab.viewMode === 'preview' ? (
               <div

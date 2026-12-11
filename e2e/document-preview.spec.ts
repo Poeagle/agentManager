@@ -26,3 +26,89 @@ test('document previews fit SVG, retain images and render local HTML with assets
  await expect(target).toBeInViewport();
  }finally{await page.request.delete(`/api/sessions/${session.id}`).catch(()=>{});}
 });
+
+test('Word preview keeps its file tab and actions on one row at desktop and mobile widths', async ({page}) => {
+  const root = join(process.cwd(), '.test-data/e2e');
+  const directory = join(root, 'compact-word-preview');
+  const native = '019ff001-4141-7414-8414-414141414143';
+  const name = '19_流表写入到订阅事件及验证结果.docx';
+  const path = join(directory, name);
+  const logs = join(root, 'home/.codex/sessions');
+  mkdirSync(directory, {recursive: true});
+  mkdirSync(logs, {recursive: true});
+  writeFileSync(path, 'test document');
+  const record = (type: string, payload: unknown) => JSON.stringify({timestamp: new Date().toISOString(), type, payload}) + '\n';
+  writeFileSync(join(logs, 'rollout-' + native + '.jsonl'),
+    record('event_msg', {type: 'user_message', message: '查看 Word'}) +
+    record('event_msg', {type: 'task_complete', last_agent_message: '[查看 Word 报告](' + name + ')'}));
+
+  const {PDFDocument} = createRequire(join(process.cwd(), 'dashboard/package.json'))('pdf-lib');
+  const pdf = await PDFDocument.create();
+  pdf.addPage();
+  await page.route(url => url.pathname === '/api/files/preview' && url.searchParams.get('path') === path, async route => {
+    await route.fulfill({
+      contentType: 'application/pdf',
+      headers: {'X-Preview-Fonts': encodeURIComponent(JSON.stringify({
+        checked: false,
+        substitutions: [{requested: '仿宋', replacement: 'FandolFang'}],
+      }))},
+      body: Buffer.from(await pdf.save()),
+    });
+  });
+
+  const {needsSetup} = await (await page.request.get('/api/auth/status')).json();
+  expect((await page.request.post(needsSetup ? '/api/auth/setup' : '/api/auth/login', {
+    data: {username: 'e2e-admin', password: 'test-password'},
+  })).ok()).toBeTruthy();
+  const {project} = await (await page.request.post('/api/projects', {data: {name: 'Word 预览验证', path: directory}})).json();
+  const {session} = await (await page.request.post('/api/sessions', {data: {project_id: project.id, project_path: directory, mode: 'terminal'}})).json();
+  const db = new Database(join(root, 'agentmanager.db'));
+  try {
+    db.prepare('UPDATE sessions SET cli_type=?,codex_session_id=? WHERE id=?').run('codex', native, session.id);
+  } finally {
+    db.close();
+  }
+
+  try {
+    await page.request.put('/api/settings', {data: {settings: {statusline_prompted: 'true'}}});
+    await page.request.put('/api/user-state/app', {data: {value: {
+      projectTabs: [{projectId: project.id, projectName: project.name}], activeTab: 'project-' + project.id,
+    }}});
+    await page.request.put('/api/user-state/' + encodeURIComponent('project:' + project.id), {data: {value: {
+      terminalInstances: [{id: session.id, label: 'Word 预览'}], activeTerminalId: session.id, explorerInstances: [],
+    }}});
+    await page.addInitScript(() => Object.defineProperty(window, 'showSaveFilePicker', {value: undefined, configurable: true}));
+    await page.setViewportSize({width: 1600, height: 900});
+    await page.goto('/');
+    await page.getByRole('link', {name: '查看 Word 报告'}).click();
+    const preview = page.getByRole('dialog', {name: '文件预览 · ' + name});
+    const file = preview.getByRole('button', {name, exact: true});
+    const download = preview.getByRole('button', {name: '下载原文件', exact: true});
+    const close = preview.getByRole('button', {name: '关闭文件预览 · ' + name});
+    const dock = preview.getByRole('button', {name: '显示到侧边'});
+    const fonts = preview.getByLabel('文档字体提示').locator('summary');
+
+    await expect(download).toHaveCount(1);
+    for (const width of [1600, 390, 320]) {
+      await page.setViewportSize({width, height: 900});
+      await expect(fonts).toBeInViewport({ratio: 1});
+      const row = (await close.boundingBox())!;
+      for (const control of [file, fonts, download, dock]) {
+        await expect(control).toBeInViewport({ratio: 1});
+        const bounds = (await control.boundingBox())!;
+        expect(Math.abs(bounds.y + bounds.height / 2 - row.y - row.height / 2)).toBeLessThan(2);
+      }
+
+      await expect(preview.getByText('仿宋 → FandolFang')).toBeHidden();
+      await fonts.press('Enter');
+      await expect(preview.getByText('仿宋 → FandolFang')).toBeInViewport({ratio: 1});
+      await fonts.press('Enter');
+    }
+
+    const downloaded = page.waitForEvent('download');
+    await download.click();
+    expect((await downloaded).suggestedFilename()).toBe(name);
+  } finally {
+    await page.request.delete('/api/sessions/' + session.id).catch(() => {});
+  }
+});

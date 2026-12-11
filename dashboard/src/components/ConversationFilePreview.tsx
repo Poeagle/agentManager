@@ -85,6 +85,7 @@ function SharedFilePreview({name,load,onClose}:{name:string;load:(signal:AbortSi
 function ScopedFilePreview({file,onClose,dock,onDock,canDock=true}:PreviewProps) {
   const rootPath=file.fileOnly?file.path:file.rootPath;
   const [tabsHost,setTabsHost]=useState<HTMLDivElement|null>(null);
+  const [previewToolbarHost,setPreviewToolbarHost]=useState<HTMLDivElement|null>(null);
   const [result,setResult]=useState<{requestKey:string;info?:PathInfo;error?:string}|null>(null);
   const [revision,setRevision]=useState(0);
   const allowed=isWithinExplorerRoot(file.path,rootPath);
@@ -103,13 +104,24 @@ function ScopedFilePreview({file,onClose,dock,onDock,canDock=true}:PreviewProps)
   const directory=current?.info?.type==='directory';
   const info=current?.info;
   const request=useMemo(()=>info?.type==='file'?{path:info.path,key:Symbol(),position:file.position}:null,[info,file.position]);
-  return <Dialog title={`${directory?'目录':'文件'}预览 · ${file.name}`} size="image" onClose={onClose} dock={dock} actions={onDock&&<button type="button" className="conversation-preview-dock" onClick={onDock} disabled={!dock&&!canDock} title={!canDock&&!dock?'窗口较窄，请使用居中预览':undefined}>{dock?<Maximize2 size={15}/>:<PanelRight size={15}/>}<span>{dock?'居中显示':'显示到侧边'}</span></button>}>
-    {!directory&&<div ref={setTabsHost} className="flex shrink-0 overflow-x-auto border-b" style={{borderColor:'var(--border)'}} aria-label="预览预览文件"/>}
+  const dockLabel=dock?'居中显示':'显示到侧边';
+  return <Dialog title={`${directory?'目录':'文件'}预览 · ${file.name}`} size="image" onClose={onClose} dock={dock}
+    className={directory?undefined:'conversation-file-preview-dialog'}
+    actions={<>
+      {!directory&&<>
+        <div ref={setTabsHost} className="conversation-file-preview-tabs" role="group" aria-label="预览文件"/>
+        <div ref={setPreviewToolbarHost} className="conversation-file-preview-toolbar"/>
+      </>}
+      {onDock&&<button type="button" className="conversation-preview-dock" onClick={onDock} disabled={!dock&&!canDock}
+        aria-label={dockLabel} title={!canDock&&!dock?'窗口较窄，请使用居中预览':dockLabel}>
+        {dock?<Maximize2 size={15}/>:<PanelRight size={15}/>}<span>{dockLabel}</span>
+      </button>}
+    </>}>
     <div className={`conversation-file-preview-stage${directory?' conversation-directory-preview':''}`} style={{height:dock?undefined:'min(74dvh,950px)',flex:dock?1:undefined,minHeight:0,position:'relative',overflow:'hidden'}}>
       {!current&&<p role="status" className="flex items-center gap-2 p-4 text-sm"><Loader2 size={16} className="animate-spin"/>正在读取路径信息…</p>}
       {current?.error&&<div role="alert" className="p-4 text-sm"><p>{current.error}</p><button type="button" className="mt-3 hover:underline" style={{color:'var(--accent)'}} onClick={()=>setRevision(value=>value+1)}>重新加载</button></div>}
       {current?.info&&<Suspense fallback={<p role="status" className="p-4">正在加载预览…</p>}><FileExplorer key={`${directory?'directory':'file'}:${directory?current.info.path:rootPath}`} rootPath={directory?current.info.path:rootPath} projectId={file.projectId||undefined} readOnly openFileRequest={request}
-        workspace={directory?undefined:{treeHost:null,tabsHost,editorActive:true,onActivate:()=>{},onEmpty:onClose}}/></Suspense>}
+        workspace={directory?undefined:{treeHost:null,tabsHost,previewToolbarHost,editorActive:true,onActivate:()=>{},onEmpty:onClose}}/></Suspense>}
     </div>
   </Dialog>;
 }

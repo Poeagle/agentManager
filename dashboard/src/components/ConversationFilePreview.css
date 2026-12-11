@@ -1,2 +1,66 @@
 /* Keep directory navigation and its existing resize handle usable when docked. */
 .conversation-directory-preview [aria-label="文件上传区域"]{max-width:45%}
+
+.conversation-file-preview-dialog { container-type: inline-size; }
+.conversation-file-preview-dialog > header {
+  position: relative;
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--border);
+}
+.conversation-file-preview-dialog > header:has(.conversation-file-preview-tabs:not(:empty)) > h3 {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.conversation-file-preview-dialog > header > button:last-child {
+  margin-inline-start: auto;
+  padding: 4px;
+}
+.conversation-file-preview-tabs {
+  display: flex;
+  align-items: center;
+  min-width: 3.5rem;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.conversation-file-preview-tabs:empty,
+.conversation-file-preview-toolbar:empty { display: none; }
+.conversation-file-preview-tabs .workspace-file-tabs { padding: 0; }
+.conversation-file-preview-tabs .workspace-file-tabs:has(.workspace-tab:only-child) {
+  flex-shrink: 1;
+  min-width: 0;
+}
+.conversation-file-preview-tabs .workspace-tab:only-child {
+  min-width: 0;
+  flex-shrink: 1;
+}
+.conversation-file-preview-tabs .workspace-tab-button { max-width: 20rem; }
+.conversation-file-preview-toolbar { flex: 1; min-width: min-content; }
+.conversation-file-preview-toolbar .file-preview-info {
+  position: static;
+  flex-wrap: nowrap;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.conversation-file-preview-toolbar .file-preview-location { flex-basis: 0; }
+.conversation-file-preview-toolbar .file-preview-actions { flex-wrap: nowrap; min-width: max-content; }
+.conversation-file-preview-dialog .conversation-preview-dock { flex: none; padding: 4px; }
+
+@container (max-width: 640px) {
+  .conversation-file-preview-dialog > header { gap: 4px; padding-inline: 8px; }
+  .conversation-file-preview-tabs { flex: 1; }
+  .conversation-file-preview-toolbar { flex: 0 0 auto; }
+  .conversation-file-preview-toolbar .file-preview-path,
+  .conversation-file-preview-toolbar .file-preview-readonly,
+  .conversation-file-preview-toolbar .file-preview-size,
+  .conversation-file-preview-toolbar .file-preview-download span,
+  .conversation-file-preview-dialog .conversation-preview-dock span { display: none; }
+  .conversation-file-preview-toolbar .file-preview-location { flex: none; }
+  .conversation-file-preview-toolbar .file-preview-location:not(:has(span:not(.file-preview-path))) { display: none; }
+  .conversation-file-preview-toolbar .file-preview-download { padding: 6px; }
+}

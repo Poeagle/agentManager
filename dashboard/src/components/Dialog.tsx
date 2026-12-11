@@ -34,7 +34,7 @@ export function Dialog({ title, children, onClose, busy = false, size = 'md', in
         if (!busy) onClose();
       }
       if (event.key !== 'Tab'||dock) return;
-      const controls = [...node.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], [tabindex="0"]')]
+      const controls = [...node.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], summary, [tabindex="0"]')]
         .filter((control) => !control.closest('[hidden]') && getComputedStyle(control).display !== 'none');
       if (!controls.length) { event.preventDefault(); node.focus(); }
       else if (event.shiftKey && (document.activeElement === controls[0] || document.activeElement === node)) {

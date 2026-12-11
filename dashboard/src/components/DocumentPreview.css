@@ -1,0 +1,15 @@
+.document-preview-font-details {
+  position: absolute;
+  z-index: 10;
+  inset-block-start: 100%;
+  inset-inline-end: 0;
+  width: min(24rem, 100%);
+  max-height: min(50dvh, 22rem);
+  overflow: auto;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  box-shadow: 0 4px 12px rgb(0 0 0 / 18%);
+}
