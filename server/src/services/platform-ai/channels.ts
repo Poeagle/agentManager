@@ -19,6 +19,7 @@ export interface InboundMessage {
   replyContext: Record<string, unknown>;
   images?: ImageSource[];
   rejection?: string;
+  replyInCallback?: boolean;
 }
 export class ChannelError extends Error {
   constructor(message: string, public statusCode = 400, public permanent = false) { super(message); }

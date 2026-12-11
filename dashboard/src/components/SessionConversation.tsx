@@ -1763,7 +1763,15 @@ export function SessionConversation({
   const renderedTranscript = useMemo(() => {
     if (!channelMessages?.length) return transcript;
     const nativeClients = new Set(transcript.flatMap(message => message.client_id ? [message.client_id] : []));
-    return [...channelMessages.filter(message => !message.client_id || !nativeClients.has(message.client_id)), ...transcript]
+    const quotes = new Map(channelMessages.flatMap(message =>
+      message.client_id && message.channel_record?.quote ? [[message.client_id, message.channel_record] as const] : []));
+    const nativeMessages = transcript.map(message => {
+      const channelRecord = message.client_id && quotes.get(message.client_id);
+      if (!channelRecord) return message;
+      // The channel receipt keeps the same images and identifies which ones were quoted.
+      return {...message, channel_record:channelRecord, attachments:[]};
+    });
+    return [...channelMessages.filter(message => !message.client_id || !nativeClients.has(message.client_id)), ...nativeMessages]
       .sort((left, right) => (Date.parse(left.timestamp || '') || Infinity) - (Date.parse(right.timestamp || '') || Infinity));
   }, [transcript, channelMessages]);
   const displayed = useMemo(

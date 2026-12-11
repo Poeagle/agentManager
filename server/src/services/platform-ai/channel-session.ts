@@ -28,7 +28,7 @@ import { ChannelError, getChannel } from './channels.js';
 import { announceInboxArrival, publishMessage, refreshConversation } from './live.js';
 import { authorizeProjectNotice } from './project-notifications.js';
 import { dispatchQuotedReply, recentWecomNotices } from './quoted-replies.js';
-import { enqueueChannelReply, getConversation, type Conversation, type InboxMessage } from './store.js';
+import { channelQuoteHeader, channelQuoteSuffix, enqueueChannelReply, getConversation, type Conversation, type InboxMessage } from './store.js';
 import { PlatformApiError, platformApi } from './tools.js';
 import type { Session } from '../session-manager.js';
 
@@ -43,21 +43,25 @@ const channelNoticeHeader = `\n\n<${channelNoticeTag}>\n`;
 /** The transport receipt holds the original user text. Native history retains
  * the model input for correlation, including notification bodies in older turns. */
 export function projectChannelInputs(sessionId: string, nativeId: string | null, messages: ConversationMessage[]) {
-  if (!nativeId || !messages.some(message => message.role === 'user' && message.text.includes(channelNoticeHeader))) return messages;
-  const original = getDb().prepare(`SELECT m.content FROM platform_ai_messages m
+  const includesContext = (message: ConversationMessage) => message.role === 'user' &&
+    (message.text.includes(channelNoticeHeader) || message.text.includes(channelQuoteHeader));
+  if (!nativeId || !messages.some(includesContext)) return messages;
+  const original = getDb().prepare(`SELECT m.content, json_extract(m.reply_context,'$.quoted_text') AS quoted_text FROM platform_ai_messages m
     JOIN platform_ai_conversations c ON c.id=m.conversation_id
     WHERE m.id=? AND c.session_id=? AND m.role='user' AND c.channel_id IS NOT NULL
       AND json_extract(m.reply_context,'$.native_submission.native_id')=?`);
   return messages.map(message => {
     const clientId = message.client_id;
-    if (message.role !== 'user' || !clientId) return message;
+    if (!clientId || !includesContext(message)) return message;
     const marker = channelNoticeHeader + `{"message_id":${JSON.stringify(clientId)}`;
-    if (!message.text.includes(marker)) return message;
-    const row = original.get(clientId, sessionId, nativeId) as {content:string} | undefined;
+    const row = original.get(clientId, sessionId, nativeId) as {content:string;quoted_text:string|null} | undefined;
     if (!row) return message;
-    const text = row.content;
-    return {...message, text, ...(message.content_blocks ? {content_blocks:message.content_blocks.map(block =>
-      block.type === 'text' && block.text.includes(marker) ? {...block,text} : block)} : {})};
+    const suffix = row.quoted_text ? channelQuoteSuffix(row.quoted_text) : null;
+    const projectText = (value: string) => suffix && value.endsWith(suffix)
+      ? value.slice(0, -suffix.length) : value.includes(marker) ? row.content : value;
+    const text = projectText(message.text);
+    return text === message.text ? message : {...message, text, ...(message.content_blocks ?
+      {content_blocks:message.content_blocks.map(block => block.type === 'text' ? {...block,text:projectText(block.text)} : block)} : {})};
   });
 }
 
@@ -337,8 +341,10 @@ async function prepareChannelInputReplacement(app: FastifyInstance, conversation
 
 export async function submitChannelIngress(app: FastifyInstance, conversation: Conversation, message: InboxMessage,
   signal: AbortSignal, verifyReport: (reportId: string) => void) {
-  const {report_id:reportId, send_reminder_native_id:reminderNativeId, send_guard_payload:preparedInput} = JSON.parse(message.reply_context) as {
+  const {report_id:reportId, send_reminder_native_id:reminderNativeId, send_guard_payload:preparedInput,
+    quoted_text:quotedText} = JSON.parse(message.reply_context) as {
     report_id?: string;
+    quoted_text?: string;
     send_reminder_native_id?: string;
     send_guard_payload?: {native_id:string;input:string};
   };
@@ -370,7 +376,8 @@ export async function submitChannelIngress(app: FastifyInstance, conversation: C
     const nativeId = nativeConversationId(session);
     if (!nativeId) throw new ChannelInputRetry('渠道原生会话尚未就绪');
     const retained = preparedInput?.native_id === nativeId ? preparedInput : undefined;
-    const payload = {input:retained?.input ?? message.content, attachments};
+    const input = message.content + (quotedText ? channelQuoteSuffix(quotedText) : '');
+    const payload = {input:retained?.input ?? input, attachments};
     const submitInput = async (content: BriefPayload,expectedNative: string,expectedEnvironment: string,confirmReminder: boolean) => {
       const body = {...content, source:'conversation', client_id:message.id, after_current_turn:true,
         expected_native_id:expectedNative, expected_environment_id:expectedEnvironment};

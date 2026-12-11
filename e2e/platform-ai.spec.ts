@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { createServer } from 'node:http';
 import { createHmac, randomUUID } from 'node:crypto';
-import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
@@ -381,8 +381,12 @@ test('Native Channels displays persisted channel images through the authenticate
     db.prepare("INSERT INTO platform_ai_bindings(id,channel_id,external_user_id,user_id) VALUES('image-binding','image-channel','image-sender',?)").run(user.id);
     db.prepare("INSERT INTO platform_ai_conversations (id,user_id,channel_id,external_chat_id,external_user_id,title) VALUES ('image-conversation',?,'image-channel','image-chat','image-sender','机器人截图需求')").run(user.id);
     db.prepare("INSERT INTO platform_ai_messages (id,conversation_id,external_id,role,content,status) VALUES ('image-message','image-conversation','image-source','user','请按截图修复这个问题','done')").run();
-    db.prepare("INSERT INTO platform_ai_messages (id,conversation_id,external_id,role,content,status,error) VALUES ('old-protected-input','image-conversation','protected-source','user',?,'failed',?)")
-      .run('还有一个问题', '当前会话需要确认发送提醒，请在网页处理。消息尚未投递。');
+    db.prepare("INSERT INTO platform_ai_messages (id,conversation_id,external_id,role,content,status,error,reply_context) VALUES ('old-protected-input','image-conversation','protected-source','user',?,'failed',?,?)")
+      .run('还有一个问题', '当前会话需要确认发送提醒，请在网页处理。消息尚未投递。',
+        JSON.stringify({bot_message_id:'protected-source',quoted_text:'群里同事发来的排查现场',quoted_image_count:1}));
+    const quotedImage = readFileSync(new URL('../docs/screenshots/source.png',import.meta.url));
+    db.prepare("INSERT INTO platform_ai_attachments (id,message_id,status,mime,bytes,data) VALUES ('quote-image-fixture','old-protected-input','ready','image/png',?,?)")
+      .run(quotedImage.length, quotedImage);
     db.prepare("INSERT INTO platform_ai_attachments (id,message_id,status,mime,bytes,data) VALUES ('image-fixture','image-message','ready','image/png',?,?)").run(png.length, png);
   } finally {db.close();}
   let releaseConnection!: () => void;
@@ -459,6 +463,10 @@ test('Native Channels displays persisted channel images through the authenticate
   await expect.poll(() => image.evaluate(element => (element as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
   const failed = dialog.locator('article').filter({hasText:'还有一个问题'});
   await expect(failed.getByRole('status',{name:'未投递'})).toBeVisible();
+  const quote = failed.getByRole('group',{name:'企微引用'});
+  await expect(quote.getByText('群里同事发来的排查现场')).toBeVisible();
+  await expect.poll(() => quote.getByRole('img',{name:'企微引用图片 1'}).evaluate(element => (element as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+  await failed.screenshot({path:testInfo.outputPath('wecom-group-quote.png')});
   await expect(failed.getByTitle('Agent 已接收')).toHaveCount(0);
   const original = await page.request.get('/api/platform-ai/attachments/image-fixture');
   expect(original.ok()).toBe(true); expect((await original.body()).equals(png)).toBe(true);

@@ -480,9 +480,17 @@ export const ConversationBubble = memo(function ConversationBubble({
       </article>
     );
   }
+  const channelQuote = message.channel_record?.quote;
   const userContent = message.role === 'user' && (
     <div className="session-chat-user-text">
       {quoteCard}
+      {channelQuote && <div className="session-chat-quote" role="group" aria-label="企微引用">
+        <div className="session-chat-quote-text">
+          <strong>企微引用</strong>
+          {channelQuote.text && <span>{channelQuote.text}</span>}
+          <AiMessageImages attachments={channelQuote.images} quoted/>
+        </div>
+      </div>}
       {displayBatch?.length?<ConversationBatchCard sentAt={message.timestamp} parts={displayBatch} projectId={projectId} projectPath={projectPath} onOpenFile={onOpenFile} agentName={agentName} onQuoteJump={onQuoteJump}/>:<ConversationMessageAttachments
         text={
           parsed.attachments.length &&

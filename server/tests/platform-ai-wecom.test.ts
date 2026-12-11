@@ -495,12 +495,14 @@ describe('WeCom quoted notification direct routing',()=>{
     uncertain:'投递结果待核对',stale:'已经进入其他任务轮次','unknown-route':'原通知已变更或不属于当前渠道消息'}[scenario];
   expect(frames.find(frame => frame.headers.req_id === 'request-plain-follow-up' && frame.body?.stream?.finish)?.body.stream.content).toContain(expected);
  });
- it.each(['text','mixed'])('delivers a prefixed notice and routes a %s quote through the quick lane, deduplicating WebSocket replay',async quoteType=>{
+ it.each(['text','mixed','group'])('delivers a prefixed notice and routes a %s quote through the quick lane, deduplicating WebSocket replay',async quoteType=>{
   const channel=bot();bind(channel.id);manager.start();await connected(channel.id);
+  const group=quoteType==='group'?'wx-group':undefined;
+  const image=imageFixture();
   getDb().prepare("INSERT INTO projects(id,name,path,owner_id) VALUES('quick-project','Project','/fixture',?)").run(member);
   setProjectToolAccess({projectId:'quick-project',userId:member,canSession:true,canTerminal:true,sessionClients:['codex'],grantedBy:admin});
   getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,codex_session_id,created_by_user_id) VALUES('quick-tab','quick-project','Work','running','session','codex','native-quick',?)").run(member);
-  const received=receiveMessage({userId:member,channelId:channel.id,externalUserId:'wx-member',chatId:'wx-member',messageId:'original',content:'work'});
+  const received=receiveMessage({userId:member,channelId:channel.id,externalUserId:'wx-member',chatId:group ?? 'wx-member',messageId:'original',content:'work'});
   getDb().prepare("UPDATE platform_ai_messages SET status='done'").run();
   const task=trackTask(getConversation(received.conversation_id)!,'quick-tab','work',0,'turn-quick');
   getDb().prepare("UPDATE platform_ai_tasks SET status='reported_complete' WHERE id=?").run(task.id);
@@ -514,13 +516,35 @@ describe('WeCom quoted notification direct routing',()=>{
    if(method==='POST'&&url.endsWith('/input'))return {status:'submitted'};
    throw Error('Unexpected test API '+url);
   });
-  vi.stubGlobal('fetch',vi.fn(()=>{throw Error('No model expected');}));
-  const frame={...inbound('direct-reply'),body:{...inbound('direct-reply').body,text:{content:'使用测试环境'},quote:quoteType==='text'?{msgtype:'text',text:{content:notification}}:{msgtype:'mixed',mixed:{msg_item:[{msgtype:'text',text:{content:notification}}]}}}};
+  const fetchMock = vi.fn(async (url:string) => {
+    expect(url).toBe(image.source.url);
+    return new Response(image.encrypted,{status:200});
+  });
+  vi.stubGlobal('fetch',fetchMock);
+  const copy = vi.spyOn(platformTools,'copyImagesToSession').mockImplementation(async (_app,_user,_session,files)=>{
+    if (!group) return '';
+    expect(files).toEqual([expect.objectContaining({data:png,mime:'image/png'})]);
+    return '\n\n图片 1：/fixture/group-quote.png';
+  });
+  const incoming=inbound('direct-reply','wx-member',group);
+  const frame={...incoming,body:{...incoming.body,text:{content:'使用测试环境'},quote:quoteType==='text'?
+    {msgtype:'text',text:{content:notification}}:{msgtype:'mixed',mixed:{msg_item:[
+      {msgtype:'text',text:{content:notification}},...(group?[{msgtype:'image',image:image.source}]:[]),
+    ]}}}};
   send(frame as any);send(frame as any);
   await expect.poll(()=>getDb().prepare("SELECT count(*) n FROM platform_ai_messages WHERE external_id='direct-reply'").get()).toEqual({n:1});
   expect((getDb().prepare("SELECT content FROM platform_ai_messages WHERE external_id='direct-reply'").get() as any).content).toBe('使用测试环境');
   worker.tick();await worker.drain();
-  const input=api.mock.calls.find(call=>call[2]==='POST')!;expect(input[3]).toBe('/api/sessions/quick-tab/input');expect(input[4]?.input).toMatch(/^使用测试环境\n\n\[Platform task reference:/);expect(fetch).not.toHaveBeenCalled();
+  const input=api.mock.calls.find(call=>call[2]==='POST')!;
+  expect(input[3]).toBe('/api/sessions/quick-tab/input');
+  expect(input[4]?.input).toMatch(/^使用测试环境/);
+  expect(input[4]?.input).toMatch(/\[Platform task reference: quoted_\w+\]$/);
+  if (group) {
+    expect(input[4]?.input).toContain('> 是否使用测试环境？');
+    expect(input[4]?.input).toContain('/fixture/group-quote.png');
+    expect(copy).toHaveBeenCalledOnce();
+    expect(fetchMock).toHaveBeenCalledOnce();
+  } else expect(fetchMock).not.toHaveBeenCalled();
   worker.tick();await worker.drain();
   expect(frames.some(frame=>frame.cmd==='aibot_respond_msg'&&frame.headers.req_id==='request-direct-reply')).toBe(false);
   expect(getDb().prepare("SELECT count(*) n FROM platform_ai_outbox WHERE dedupe_key LIKE 'reply:%'").get()).toEqual({n:0});
@@ -571,13 +595,66 @@ describe('WeCom quoted notification direct routing',()=>{
     expect(received).toEqual({dataUrl:`data:image/png;base64,${png.toString('base64')}`});expect(prompt).toContain('/fixture/image.png');
   }finally{await target.close();}
  });
- it('rejects a quote without a routing prefix instead of guessing or invoking a model',async()=>{
+ it.each(['mixed','image','expired'])('delivers a group quote to the same native AI turn: %s',async kind=>{
   const channel=bot();bind(channel.id);manager.start();await connected(channel.id);
-  const frame={...inbound('invalid-quote'),body:{...inbound('invalid-quote').body,quote:{msgtype:'text',text:{content:'没有标识的旧通知'}}}};
-  send(frame as any);await expect.poll(()=>frames.some(frame=>frame.body?.stream?.content?.includes('没有可识别的通知关联'))).toBe(true);
-  expect(getDb().prepare("SELECT count(*) n FROM platform_ai_messages WHERE status='failed'").get()).toEqual({n:1});
-  expect(getDb().prepare("SELECT content,reply_context FROM platform_ai_messages WHERE status='failed'").get()).toMatchObject({content:'列出项目',reply_context:expect.stringContaining('没有标识的旧通知')});
-  const fetchMock=vi.fn();vi.stubGlobal('fetch',fetchMock);worker.tick();await worker.drain();expect(fetchMock).not.toHaveBeenCalled();
+  const image=imageFixture();
+  const fetchMock=vi.fn(async()=>kind==='expired'?new Response('',{status:404}):new Response(image.encrypted,{status:200}));
+  vi.stubGlobal('fetch',fetchMock);
+  const reply='@运维机器人 请按这个现象排查';
+  const quoted='节点使用 systemd 单实例运行\n第二行是现场补充信息';
+  const native=channelNativeFixture((_id,text,_clientId,files)=>{
+    expect(text).toBe(kind==='image'?reply:reply+'\n\n企微引用原文（供本次回复参考）：\n> 节点使用 systemd 单实例运行\n> 第二行是现场补充信息');
+    expect(files).toHaveLength(1);
+    expect(readFileSync(files[0].path)).toEqual(png);
+    return '已读取群聊引用并核对截图。';
+  });
+  const frame=inbound('group-quote','wx-member','wx-group');
+  const incoming={...frame,body:{...frame.body,text:{content:reply},quote:kind==='image'?
+    {msgtype:'image',image:image.source}:{msgtype:'mixed',mixed:{msg_item:[
+      {msgtype:'text',text:{content:quoted}},{msgtype:'image',image:image.source},
+    ]}}}};
+  send(incoming);send(incoming);
+  await expect.poll(()=>getDb().prepare("SELECT count(*) n FROM platform_ai_messages WHERE external_id='group-quote'").get()).toEqual({n:1});
+  for (let tick=0;tick<3;tick++) {worker.tick();await worker.drain();}
+  const message=getDb().prepare("SELECT id,conversation_id FROM platform_ai_messages WHERE external_id='group-quote'").get() as {id:string;conversation_id:string};
+  const result=await app.inject({url:'/api/platform-ai/conversations/'+message.conversation_id,headers:{cookie:memberCookie}});
+  expect(result.json().messages[0]).toMatchObject({content:reply,quoted_text:kind==='image'?null:quoted,quoted_image_count:1,
+    attachments:[{status:kind==='expired'?'failed':'ready'}]});
+  if (kind==='expired') {
+    expect(result.json().messages[0]).toMatchObject({status:'failed',error:expect.stringContaining('图片接收失败')});
+    expect(native).not.toHaveBeenCalled();
+  } else {
+    expect(native).toHaveBeenCalledOnce();
+    const sessionId=getConversation(message.conversation_id)!.session_id!;
+    const history=await app.inject({url:`/api/sessions/${sessionId}/conversation`,headers:{cookie:memberCookie}});
+    expect(history.json().messages.filter((item:{role:string})=>item.role==='user')).toMatchObject([{text:reply,client_id:message.id}]);
+  }
+  expect(fetchMock).toHaveBeenCalledOnce();
+ });
+ it('retains the text and image of an unavailable group task notice without routing it',async()=>{
+  const channel=bot();bind(channel.id);manager.start();await connected(channel.id);
+  const image=imageFixture();
+  const fetchMock=vi.fn(async()=>new Response(image.encrypted,{status:200}));vi.stubGlobal('fetch',fetchMock);
+  const frame=inbound('invalid-quote','wx-member','wx-group');
+  const quote='**项目 | 排查任务**\n\n请查看故障截图';
+  send({...frame,body:{...frame.body,quote:{msgtype:'mixed',mixed:{msg_item:[
+    {msgtype:'text',text:{content:quote}},{msgtype:'image',image:image.source},
+  ]}}}});
+  await expect.poll(()=>frames.some(frame=>frame.body?.stream?.content?.includes('没有可识别的通知关联'))).toBe(true);
+  const message=getDb().prepare("SELECT id,conversation_id FROM platform_ai_messages WHERE external_id='invalid-quote'").get() as {id:string;conversation_id:string};
+  const url='/api/platform-ai/conversations/'+message.conversation_id;
+  const history=async()=> (await app.inject({url,headers:{cookie:memberCookie}})).json().messages[0];
+  await expect.poll(history).toMatchObject({content:'列出项目',status:'failed',quoted_text:quote,quoted_image_count:1,
+    attachments:[{id:expect.any(String),status:'ready'}]});
+  const attachment='/api/platform-ai/attachments/'+(await history()).attachments[0].id;
+  const authorized=await app.inject({url:attachment,headers:{cookie:memberCookie}});
+  expect(authorized.rawPayload).toEqual(png);
+  for(const protectedUrl of [url,attachment]) {
+    expect((await app.inject({url:protectedUrl,headers:{cookie:adminCookie}})).statusCode).toBe(404);
+  }
+  worker.tick();await worker.drain();
+  expect(fetchMock).toHaveBeenCalledExactlyOnceWith(image.source.url,expect.anything());
+  expect(getDb().prepare('SELECT count(*) n FROM platform_ai_operations').get()).toEqual({n:0});
  });
 });
 

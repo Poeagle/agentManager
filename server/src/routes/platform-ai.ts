@@ -339,6 +339,7 @@ export const platformAiRoutes: FastifyPluginAsync<{ runWorker?: boolean }> = asy
       LEFT JOIN platform_ai_outbox o ON m.role='notice' AND o.dedupe_key=m.external_id AND o.conversation_id=?
       ORDER BY m.sequence
     `).all(conversation.id, conversation.id) as Array<{id: string; role: string; content: string; sequence: number; external_id: string; native_client_id: string | null;
+      quoted_text: string|null; quoted_image_count: number|null;
       report_status: string|null; report_error: string|null; report_content: string|null; delivered_content: string|null}>;
     // Preserve the audit rows, but show identical historical notices once.
     const notices = new Set<string>();

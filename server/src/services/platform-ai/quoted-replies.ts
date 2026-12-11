@@ -14,7 +14,7 @@ import type {AgentTextMessage} from '../prompt-context.js';
 import {ChannelError,compactText} from './channels.js';
 import {platformApi,PlatformApiError,copyImagesToSession,uploadChannelImages} from './tools.js';
 import {messageAttachments,ownedImage,prepareImages} from './attachments.js';
-import {formatTaskNotification,trackTask,type Conversation,type InboxMessage} from './store.js';
+import {channelQuoteSuffix,formatTaskNotification,trackTask,type Conversation,type InboxMessage} from './store.js';
 import {notificationInputBoundary,settleNotificationsForInput,markNotificationsRead} from '../notifications.js';
 import {encodeConversationQuestionReply,questionReplyReference,type ConversationQuestionReply} from '../conversation-question-reply.js';
 import type {ConversationAttachment} from '../conversation-attachments.js';
@@ -87,7 +87,7 @@ export function prepareReplyNotification(input:{noticeId:string;noticeKey:string
   return content;
 }
 
-export function quotedReplyRoute(text:string,identity?:{channelId:string;externalUserId:string;chatId:string}):string {
+export function quotedReplyRoute(text:string,identity?:{channelId:string;externalUserId:string;chatId:string},allowGroupQuote=false):string|undefined {
   if(text.length>24000)throw new ChannelError('引用内容过长，请只引用一条任务通知。',400,true);
   if(identity){
     const routes=getDb().prepare(`SELECT r.id FROM platform_ai_reply_routes r
@@ -104,6 +104,9 @@ export function quotedReplyRoute(text:string,identity?:{channelId:string;externa
   const tokens=[...new Set([...text.matchAll(/(?:^|\n)【[^\r\n】]{1,160} · AM-([23456789abcdefghjkmnpqrstuvwxyz]{12})】/g)].map(match=>match[1]))];
   if(tokens.length>1)throw new ChannelError('引用了多个通知目标，请只引用一条通知回复。',400,true);
   if(tokens.length===1&&text.startsWith('【'))return tokens[0];
+  const heading = text.trimStart().split(/\r?\n/, 1)[0].replace(/^\*\*|\*\*$/g, '');
+  const looksLikeNotice = heading === '工作会话' || /^[^|\r\n]{1,160} (?:\||\/) [^|\r\n]{1,160}$/.test(heading);
+  if (allowGroupQuote && !tokens.length && !looksLikeNotice) return undefined;
   throw new ChannelError('这条引用没有可识别的通知关联，请引用最新通知或打开原 agent 回复。',400,true);
 }
 
@@ -242,7 +245,10 @@ export async function dispatchQuotedReply(app:FastifyInstance,conversation:Conve
   const inputUrl=`/api/sessions/${encodeURIComponent(session.id)}/input`;
   // The current operation reference must remain the final marker, even when
   // older messages in the brief history contain their own task references.
-  const input=answers?encodeConversationQuestionReply(answers):message.content+imagePrompt+`\n\n[Platform task reference: ${operationId}]`;
+  const quotedText=conversation.external_chat_id!==conversation.external_user_id
+    ? JSON.parse(message.reply_context).quoted_text as string|undefined : undefined;
+  const input=answers?encodeConversationQuestionReply(answers):message.content+
+    (quotedText?channelQuoteSuffix(quotedText):'')+imagePrompt+`\n\n[Platform task reference: ${operationId}]`;
   const submit=async(body:Record<string,unknown>)=>{
     inputOutcome='unknown';
     try{const sent=await platformApi(app,conversation.user_id,'POST',inputUrl,body);inputOutcome='accepted';return sent;}

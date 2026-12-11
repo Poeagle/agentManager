@@ -138,8 +138,22 @@ export class WecomBotManager {
       }
     }
     const quote = voice ? undefined : body.quote;
+    const ownImageCount = images.length;
+    const quotedTexts: string[] = [];
+    if (quote?.msgtype === 'text' && typeof quote.text?.content === 'string') quotedTexts.push(quote.text.content);
     if (quote?.msgtype === 'image') addImage(quote.image);
-    const quotedText=quote?.msgtype==='text'?quote.text?.content:quote?.msgtype==='mixed'?quote.mixed?.msg_item?.filter((item:any)=>item.msgtype==='text').map((item:any)=>item.text?.content||'').join('\n'):undefined;
+    if (quote?.msgtype === 'mixed' && Array.isArray(quote.mixed?.msg_item)) {
+      for (const item of quote.mixed.msg_item) {
+        if (item?.msgtype === 'text' && typeof item.text?.content === 'string') quotedTexts.push(item.text.content);
+        if (item?.msgtype === 'image') addImage(item.image);
+      }
+    }
+    const quotedText = quotedTexts.join('\n');
+    const quotedImageCount = images.length - ownImageCount;
+    const quoteContext = {
+      ...(quotedText && {quoted_text:quotedText.slice(0, MAX_CHANNEL_TEXT_LENGTH)}),
+      ...(quotedImageCount && {quoted_image_count:quotedImageCount}),
+    };
     const text = texts.join('\n') || (images.length ? '请查看我发送的图片。' : '');
     let rejection: string | undefined;
     if (voice && !text) rejection = '企微未提供语音转写，请改发文字或重发语音。';
@@ -149,30 +163,29 @@ export class WecomBotManager {
       this.reject(connection, frame, `消息格式无效，或文字超过 ${MAX_CHANNEL_TEXT_LENGTH} 字符。`); return;
     }
     try {
+      const receiveImages = (id: string) => {
+        void prepareImages(id, connection.abort.signal).then(() => publishMessage(id)).catch(() => {});
+      };
       if (images.length > MAX_IMAGES) {this.reject(connection, frame, `单条消息最多支持 ${MAX_IMAGES} 张图片，请分开发送。`); return;}
       let directRoute: string | undefined;
-      if(typeof quotedText==='string') {
-        try {directRoute=quotedReplyRoute(quotedText,{channelId,externalUserId:userId,chatId});}
+      if (quotedText) {
+        try {directRoute=quotedReplyRoute(quotedText,{channelId,externalUserId:userId,chatId},body.chattype==='group');}
         catch(error) {
           // Keep a bound user's rejected quote in their existing conversation,
           // without allowing it into the ordinary model queue or host logs.
-          const rejected=acceptChannelMessage(channel,{externalUserId:userId,chatId,messageId,content,
-            replyContext:{bot_message_id:messageId,rejected_quote:quotedText.slice(0,24000)}});
-          if(!rejected.duplicate) {
-            getDb().prepare("UPDATE platform_ai_messages SET status='failed',error=? WHERE id=?")
-              .run(error instanceof ChannelError?error.message:'引用通知关联失败',rejected.message_id);
-            publishMessage(rejected.message_id);
-          }
+          const rejection = error instanceof ChannelError ? error.message : '引用通知关联失败';
+          const rejected=acceptChannelMessage(channel,{externalUserId:userId,chatId,messageId,content,images,rejection,
+            replyInCallback:true,replyContext:{bot_message_id:messageId,...quoteContext}});
+          if (images.length) receiveImages(rejected.message_id);
           throw error;
         }
       }
-      const result = acceptChannelMessage(channel, {externalUserId: userId, chatId, messageId, content, images, rejection, replyContext: {bot_message_id: messageId,received_at: now,...directRoute?{direct_route:directRoute}:{}}});
+      const result = acceptChannelMessage(channel, {externalUserId: userId, chatId, messageId, content, images, rejection, replyContext: {bot_message_id: messageId,received_at: now,...quoteContext,...directRoute?{direct_route:directRoute}:{}}});
       if (result.duplicate || rejection) return;
       publishMessage(result.message_id);
-      // Quoted input is delivered directly. Only errors and the Agent's answer
-      // produce messages; do not open an “已收到 / 已提交” reply stream.
       // Download expiring media immediately, independently from model queue load.
-      if (images.length) void prepareImages(result.message_id, connection.abort.signal).then(() => publishMessage(result.message_id)).catch(() => {});
+      if (images.length) receiveImages(result.message_id);
+      // A task notification reply only produces errors or the work Agent's answer.
       if(directRoute)return;
       if (connection.streams.size >= 100) { this.reject(connection, frame, '指令已接收，将通过后续消息返回结果。'); return; }
       const owner = getDb().prepare('SELECT user_id FROM platform_ai_conversations WHERE id=?').get(result.conversation_id) as {user_id: string};

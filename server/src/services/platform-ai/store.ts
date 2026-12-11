@@ -13,6 +13,10 @@ export interface InboxMessage {
   id: string; conversation_id: string; external_id: string; content: string;
   status: string; attempts: number; lease_until: number; checkpoint: string; reply_context: string;
 }
+export const channelQuoteHeader = '\n\n企微引用原文（供本次回复参考）：\n';
+export const channelQuoteSuffix = (quotedText: string) =>
+  channelQuoteHeader + quotedText.split('\n').map(line => '> ' + line).join('\n');
+
 export interface TrackedTask {
   id: string; conversation_id: string; user_id: string; session_id: string;
   requirement: string; source_ref: string; status: string; cursor: number; output: string;
@@ -50,25 +54,27 @@ export function assertLiveUser(userId: string): void {
 
 export function receiveMessage(input: {
   userId: string; channelId?: string; externalUserId: string; chatId: string;
-  messageId: string; content: string; replyContext?: Record<string, unknown>; images?: ImageSource[]; uploads?: string[]; rejection?: string;
+  messageId: string; content: string; replyContext?: Record<string, unknown>; images?: ImageSource[]; uploads?: string[];
+  rejection?: string; replyInCallback?: boolean;
 }) {
   assertLiveUser(input.userId);
   const result = getDb().transaction(() => {
     const conversation = findOrCreateConversation(input, input.channelId ? '' : input.content.slice(0, 60));
     const id = nanoid(16);
     const replyContext = JSON.stringify(input.replyContext || {});
+    const {quoted_text:_quotedText, quoted_image_count:_quotedImages, ...conversationContext} = input.replyContext ?? {};
     const inserted = getDb().prepare(`INSERT OR IGNORE INTO platform_ai_messages
       (id,conversation_id,external_id,role,content,reply_context,status,error) VALUES (?,?,?,'user',?,?,?,?)`)
       .run(id, conversation.id, input.messageId, input.content, replyContext,
         input.rejection ? 'failed' : 'queued', input.rejection ?? null);
     if (inserted.changes) {
-      if (input.rejection) enqueueChannelReply(conversation.id, id, input.rejection, replyContext);
+      if (input.rejection && !input.replyInCallback) enqueueChannelReply(conversation.id, id, input.rejection, replyContext);
       else {
         if (input.images?.length) storeImageSources(id, input.images);
         if (input.uploads?.length) storeUploadedImages(id, input.uploads);
       }
       getDb().prepare(`UPDATE platform_ai_conversations SET reply_context=?,updated_at=datetime('now') WHERE id=?`)
-        .run(replyContext, conversation.id);
+        .run(JSON.stringify(conversationContext), conversation.id);
     }
     const message = getDb().prepare("SELECT id,status FROM platform_ai_messages WHERE conversation_id=? AND external_id=? AND role='user'")
       .get(conversation.id, input.messageId) as { id: string; status: string };

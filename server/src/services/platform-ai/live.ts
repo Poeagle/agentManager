@@ -2,7 +2,11 @@ import { EventEmitter } from 'events';
 import { getDb } from '../../db/index.js';
 import { messageAttachments } from './attachments.js';
 
-export const publicMessageColumns = 'id,role,content,status,error,progress,partial_content,created_at';
+export const publicMessageColumns = `id,role,content,status,error,progress,partial_content,created_at,
+  CASE WHEN role='user' AND json_extract(reply_context,'$.bot_message_id')=external_id
+    THEN COALESCE(json_extract(reply_context,'$.quoted_text'), json_extract(reply_context,'$.rejected_quote')) END AS quoted_text,
+  CASE WHEN role='user' AND json_extract(reply_context,'$.bot_message_id')=external_id
+    THEN json_extract(reply_context,'$.quoted_image_count') END AS quoted_image_count`;
 const bus = new EventEmitter();
 bus.setMaxListeners(0);
 export type LiveEvent = {type: 'message'; message: Record<string, unknown>} | {type: 'refresh'};
