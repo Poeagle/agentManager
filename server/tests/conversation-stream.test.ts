@@ -8,6 +8,7 @@ import {createStreamingCodexThread,interruptStreamingCodexThread,configureStream
 import {codexNativeChildren} from '../src/services/agents/codex/native-children.js';
 import {compactCodexConversation} from '../src/services/agents/codex/actions.js';
 import {conversationMessageId} from '../src/services/conversation-reader.js';
+import {AGENT_FEEDBACK_PROMPT} from '../src/services/agent-feedback.js';
 
 let server:Server,wss:WebSocketServer,peer:WebSocket,dir:string,stop:(()=>void)|undefined;
 let submissions:any[],requests:string[],frames:ConversationStreamFrame[],loaded:boolean;
@@ -500,9 +501,11 @@ describe('native Codex conversation streaming',()=>{
     const before = requestParams.length;
     await configureStreamingPlatformSkills(thread, catalog);
     expect(requestParams).toHaveLength(before);
-    const revised = catalog + ' Updated catalog.';
+    const revised = catalog + '\n' + AGENT_FEEDBACK_PROMPT;
     await Promise.all([configureStreamingPlatformSkills('thread', revised), configureStreamingPlatformSkills('thread', revised)]);
-    expect(requestParams.filter(frame => frame.method === 'thread/inject_items' && frame.params.threadId === 'thread')).toHaveLength(1);
+    expect(requestParams.filter(frame => frame.method === 'thread/inject_items' && frame.params.threadId === 'thread')).toMatchObject([
+      {params: {items: [{role: 'developer', content: [{text: revised}]}]}},
+    ]);
     expect(submissions).toHaveLength(1);
   });
   it('streams real deltas into one stable message, includes intermediate progress, excludes tools/reasoning and settles without duplication',async()=>{

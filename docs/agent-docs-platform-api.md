@@ -66,6 +66,8 @@ Dashboard 一键永久关闭 agent 时，服务端在受理请求时删除其目
 
 受管 agent 和平台 AI 的固定提示要求以约定的交付终点衡量是否一次完成，并用 `feedback.record` 记录可核实的执行偏差、工作机制或标准流程缺口。记录给出卡点、证据、缺失信息和改进后的验收方法，覆盖项目规范、CI/CD、输入和提示词。项目 agent 处理具体产品缺陷，反馈可引用缺陷来证明流程问题。平台从当前凭据取得用户、项目和 agent，原子写入实例数据根下的 `agent-feedback/`。同一来源内按 `request_id` 重试，补充证据时带上一次回执的 `revision`。
 
+直接使用 MCP 或渠道模型的 `feedback` 工具。需要查发布契约时，用「反馈流程缺口」「反馈交付卡点」或「对照产品缺陷与流程缺口」搜索 `POST /api/agent-docs/feedback`。验收分别核对 Skill、运行时指引、能力目录和工具声明，包含已有受管会话的后续输入或恢复路径。
+
 用户明确要求整理时，Agent 按指定范围调用 `feedback.list` 和 `feedback.read`。默认查看本人记录，平台范围要求设置写权限，两种范围都按当前项目访问权过滤。共享会话中读取返回 403。固定提示和共享知识目录仅提供操作说明，历史 Markdown 通过显式读取返回。MCP、平台 AI 和 Python 备用命令共用 Agent Docs 路由。[记录与整理](../server/src/data/agent-skills/agent-docs/references/agent-feedback.md)
 
 用户明确要求删除时，用 `feedback.read` 传 `scope: "mine"` 核对本人记录。`feedback.delete` 逐条仅接收 `record_id` 和当前 `base_revision`。`POST /api/agent-docs/feedback/:id/delete` 要求 Agent API 写权限、个人会话、本人记录以及当前项目访问权。版本变化返回 409。成功回执表示正文和索引均已移除，再用相同范围读取该记录应返回 404。中断后可以沿用原 ID 和版本重试。Python 备用命令为 `delete-feedback`。

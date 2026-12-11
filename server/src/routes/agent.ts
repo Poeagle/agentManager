@@ -131,8 +131,8 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'3.132.0',
-    updatedAt:'2026-12-10',
+    version:'3.133.0',
+    updatedAt:'2026-12-11',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted AgentManager projects, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
     authentication: {
@@ -730,7 +730,7 @@ export function getAgentApiContract() {
       },
       {category:'Agent Docs',method:'GET',path:'/api/agent-docs/capabilities',description:'With a launch-issued agent credential, return the source agent, parent_tab_id, owner, project, callable operations and limits.'},
       {category:'Agent Docs',method:'POST',path:'/api/agent-docs/mcp',keywords:['模型工具 MCP', '子 Agent 协作', 'MCP 创建更新删除 Skill', '查找共享记忆', '搜索项目记忆', 'MCP 会话归档'],
-        description:'Local Streamable HTTP MCP for managed agents. Use tools/list for action-specific required fields and parameter descriptions. agents manages agents, projects locates projects, scheduled_tasks manages schedules, memory and skill manage private and shared knowledge, history reads the current agent archive, and feedback records observed failures and reads them when the user requests a review. Existing agent permissions apply.',
+        description:'Local Streamable HTTP MCP for managed agents. Use tools/list for action-specific required fields and parameter descriptions. agents manages agents, projects locates projects, scheduled_tasks manages schedules, memory and skill manage private and shared knowledge, history reads the current agent archive, and feedback records evidence of workflow or operating-standard gaps, including product defects only as evidence of a process gap. It reads records when the user requests a review. Existing agent permissions apply.',
         request:{jsonrpc:{type:'2.0',required:true},method:{type:'string',required:true,description:'MCP method, including initialize, tools/list and tools/call'}},
         response:{result:'MCP protocol result. Tool calls preserve the agent API result and receipts. Invalid arguments return isError, status_code=400 and fields in structuredContent. HTTP errors preserve the status code and available recovery information.'},
         errors:{401:'Invalid agent credential or permission revoked',403:'Origin or peer outside the local runtime boundary',405:'Only POST is supported for this stateless endpoint',413:'MCP request exceeds 384 KiB'}},
@@ -746,7 +746,7 @@ export function getAgentApiContract() {
         description:'Read one archived message from the authenticated source agent. Use offset to continue a long message in chunks.',
         request:{offset:{type:'integer',required:false,default:0}},
         response:{message:'Archived message identity, role, phase and timestamp',offset:'Start of the current chunk',text:'Markdown text for this chunk',next_offset:'Offset of the next chunk, or null'} },
-      {category:'Agent Docs',method:'POST',path:'/api/agent-docs/feedback',keywords:['记录失败经验', '反馈交付卡点', '反馈工作流程', '反馈 CI/CD 门禁', '反馈提示词偏差', '记录指引失效', '绕路复盘', 'Agent 失败报告'],
+      {category:'Agent Docs',method:'POST',path:'/api/agent-docs/feedback',keywords:['记录失败经验', '反馈交付卡点', '反馈工作流程', '反馈流程缺口', '对照产品缺陷与流程缺口', '反馈交付返工', '反馈 CI/CD 门禁', '反馈提示词偏差', '记录指引失效', '绕路复盘', 'Agent 失败报告'],
         description:'Use feedback.record for evidence of a gap in an Agent workflow, project standard, CI/CD gate, task input or prompt. Cite product bugs only when they expose such a gap. Attribute the Markdown to the authenticated source and reuse request_id and the last revision for updates.',
         request:{request_id:{type:'string',required:true},base_revision:{type:'string',required:false,description:'Previous revision from the saved record, required to change its content'},
           entry:{type:'object',required:true,description:'title, trigger, task, expected, observed, attempts, outcome, verification and improvement are required. reference and source_message_id are optional. See agent-docs.'}},

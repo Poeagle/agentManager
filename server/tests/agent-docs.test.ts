@@ -204,6 +204,9 @@ it('records, retries and revises a flat Markdown file, then supports an explicit
     expect(feedbackTool?.inputSchema.properties?.limit).toMatchObject({ description: expect.stringContaining('1–20') });
     expect(feedbackTool?.description).toContain('workflow');
     expect(feedbackTool?.description).toContain('Project bugs belong with the project agent');
+    expect(feedbackTool?.inputSchema.properties?.entry).toMatchObject({properties: {
+      trigger: {description: expect.stringContaining('two reasonable attempts blocked at the same workflow step')},
+    }});
     expect(await call('list', { limit: 21 })).toMatchObject({
       isError: true, structuredContent: { status_code: 400, fields: ['limit'] },
     });
@@ -287,10 +290,13 @@ it('records, retries and revises a flat Markdown file, then supports an explicit
       .toEqual({ deleted: true, record_id: secondRecord.id });
     expect(await readdir(folder)).toEqual([record.filename]);
 
-    const recordCatalog = await app.inject({ url: base + '/apis', headers: header('dev-two'), query: { q: '反馈交付卡点' } });
-    expect(recordCatalog.json().endpoints).toEqual(expect.arrayContaining([expect.objectContaining({
-      endpoint_id: 'POST ' + base + '/feedback',
-    })]));
+    for (const q of ['反馈交付卡点', '反馈流程缺口', '对照产品缺陷与流程缺口 反馈交付返工']) {
+      const recordCatalog = await app.inject({ url: base + '/apis', headers: header('dev-two'), query: { q } });
+      expect(recordCatalog.json().endpoints[0], q).toMatchObject({endpoint_id: 'POST ' + base + '/feedback'});
+    }
+    const dispatcher = await app.inject({ url: base + '/apis', headers: header('dev-two'),
+      query: { endpoint_id: 'POST ' + base + '/mcp' } });
+    expect(dispatcher.json().endpoint.description).toContain('feedback records evidence of workflow or operating-standard gaps');
     const catalog = await app.inject({ url: base + '/apis', headers: header('dev-two'), query: { q: '整理失败经验' } });
     expect(catalog.json().endpoints).toEqual(expect.arrayContaining([expect.objectContaining({ endpoint_id: 'GET ' + base + '/feedback' })]));
     const deleteCatalog = await app.inject({ url: base + '/apis', headers: header('dev-two'), query: { q: '删除失败记录' } });

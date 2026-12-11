@@ -40,7 +40,11 @@ function mount(permissions = adminPermissions) {
   return {onOpenSession};
 }
 
-function ConnectionsFixture({initialId, initialSection}: {initialId?: string; initialSection: 'connection' | 'access'}) {
+function ConnectionsFixture({initialId, initialSection, canBindOtherUsers}: {
+  initialId?: string;
+  initialSection: 'connection' | 'access';
+  canBindOtherUsers: boolean;
+}) {
   const [channelId, setChannelId] = useState(initialId);
   const [section, setSection] = useState(initialSection);
   const [busy, setBusy] = useState(false);
@@ -49,13 +53,14 @@ function ConnectionsFixture({initialId, initialSection}: {initialId?: string; in
       ? <button type="button" onClick={() => setSection('access')}>打开用户绑定</button>
       : <button type="button" onClick={() => setSection('connection')}>打开机器人设置</button>)}
     {channelId && section === 'access'
-      ? <ChannelUserBinding channelId={channelId} userId="u1" canBindOtherUsers busy={busy} onBusyChange={setBusy} onSaved={() => {}} />
+      ? <ChannelUserBinding channelId={channelId} userId="u1" canBindOtherUsers={canBindOtherUsers} busy={busy} onBusyChange={setBusy} onSaved={() => {}} />
       : <ChannelConnections channelId={channelId} kinds={CHANNEL_DIRECTORIES[0].kinds}
         userId="u1" onCreated={setChannelId} />}
   </>;
 }
-function mountConnections(channelId?: string, section: 'connection' | 'access' = 'connection') {
-  render(<QueryClientProvider client={client}><ConnectionsFixture initialId={channelId} initialSection={section} /></QueryClientProvider>);
+function mountConnections(channelId?: string, section: 'connection' | 'access' = 'connection', canBindOtherUsers = true) {
+  render(<QueryClientProvider client={client}><ConnectionsFixture initialId={channelId} initialSection={section}
+    canBindOtherUsers={canBindOtherUsers} /></QueryClientProvider>);
 }
 
 describe('platform AI user flows', () => {
@@ -274,6 +279,10 @@ describe('platform AI user flows', () => {
       vi.mocked(platformAiApi.channels).mockResolvedValue({channels:[channel],bindings:[]});return {channel};
     });
     vi.mocked(platformAiApi.saveBinding).mockResolvedValue({ok:true});
+    vi.mocked(api.users.list).mockResolvedValue({users:[
+      {id:'u1',username:'administrator',display_name:'管理员',role:'admin'},
+      {id:'u2',username:'member',display_name:'成员',role:'member'},
+    ]});
     mountConnections();
     fireEvent.change(await screen.findByLabelText('渠道名称'),{target:{value:'团队企业微信'}});
     fireEvent.change(screen.getByLabelText('渠道类型'),{target:{value:'wecom'}});
@@ -281,9 +290,24 @@ describe('platform AI user flows', () => {
     expect(screen.queryByLabelText('外部用户 ID')).not.toBeInTheDocument();
     fireEvent.click(await screen.findByRole('button',{name:'打开用户绑定'}));
     fireEvent.change(await screen.findByLabelText('外部用户 ID'),{target:{value:'wecom-member'}});
-    fireEvent.change(await screen.findByLabelText('绑定平台用户'),{target:{value:'u1'}});
+    fireEvent.change(await screen.findByLabelText('绑定平台用户'),{target:{value:'u2'}});
     fireEvent.click(screen.getByRole('button',{name:'保存用户绑定'}));
-    await waitFor(() => expect(platformAiApi.saveBinding).toHaveBeenCalledWith({channel_id:'channel-1',external_user_id:'wecom-member',user_id:'u1',open_conversation:true}));
+    await waitFor(() => expect(platformAiApi.saveBinding).toHaveBeenCalledWith({channel_id:'channel-1',external_user_id:'wecom-member',user_id:'u2',open_conversation:true}));
+  });
+  it('binds a member’s own connection to the signed-in account', async () => {
+    const channel = {id:'channel-1', name:'我的企微', kind:'wecom' as const, enabled:0,
+      config:{}, secret_fields_configured:[], callback_path:null};
+    vi.mocked(platformAiApi.channels).mockResolvedValue({channels:[channel], bindings:[]});
+    vi.mocked(platformAiApi.saveBinding).mockResolvedValue({ok:true});
+    mountConnections(channel.id, 'access', false);
+    await screen.findByText('绑定到当前平台账号');
+    expect(screen.queryByRole('combobox', {name:'绑定平台用户'})).not.toBeInTheDocument();
+    expect(api.users.list).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText('外部用户 ID'), {target:{value:'wecom-self'}});
+    fireEvent.click(screen.getByRole('button', {name:'保存用户绑定'}));
+    await waitFor(() => expect(platformAiApi.saveBinding).toHaveBeenCalledWith({
+      channel_id:channel.id, external_user_id:'wecom-self', user_id:'u1', open_conversation:true,
+    }));
   });
   it('configures a long-connection bot, shows its state and tests the existing connection', async () => {
     const channel = {id: 'bot-1', name: '开发机器人', kind: 'wecom_bot' as const, enabled: 1, config: {bot_id: 'wx-bot'}, secret_fields_configured: ['bot_secret'], callback_path: null, connection: {state: 'connected', message: '已连接并通过认证', updated_at: ''}};

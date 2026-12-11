@@ -17,7 +17,8 @@ export const feedbackWriteFields = {
   base_revision: feedbackRevision.optional().describe('Use the previous save receipt for an update, or the current record revision for an explicitly requested deletion.'),
   entry: z.strictObject({
     title: text(160).regex(/^[^\r\n]+$/),
-    trigger: z.enum(['guidance_mismatch', 'recurring_blocker', 'verified_workaround']),
+    trigger: z.enum(['guidance_mismatch', 'recurring_blocker', 'verified_workaround'])
+      .describe('Use guidance_mismatch for one evidenced deviation from guidance or execution, recurring_blocker for two reasonable attempts blocked at the same workflow step, or verified_workaround when another path met the stated acceptance condition.'),
     task: text(1600).describe('The original task and its agreed delivery endpoint.'),
     reference: text(1600).optional().describe('Relevant Skill, document or tool, with version, section or command.'),
     expected: text(1600).describe('The agreed acceptance condition for a first-pass delivery.'),

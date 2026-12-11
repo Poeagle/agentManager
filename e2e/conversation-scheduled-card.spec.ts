@@ -106,7 +106,8 @@ for (const agent of ['codex', 'claude']) {
       } });
       expect(schedule.ok()).toBeTruthy();
       await page.goto('/');
-      const scheduleButton = chat.getByRole('group', { name: '对话阅读工具' }).getByRole('button', { name: '定时任务', exact: true });
+      const readingTools = chat.getByRole('group', { name: '对话阅读工具' });
+      const scheduleButton = readingTools.getByRole('button', { name: '定时任务', exact: true });
       await scheduleButton.click();
       const schedules = page.getByRole('table', { name: '当前 agent 定时任务列表' });
       const scheduleRow = schedules.getByRole('row').filter({ hasText: '项目 agent 巡检计划' });
@@ -133,6 +134,16 @@ for (const agent of ['codex', 'claude']) {
       ]) {
         await page.setViewportSize({ width, height });
         await expect(brief).toBeVisible();
+        await expect(scheduleButton).toBeInViewport();
+        const scheduleBounds = (await scheduleButton.boundingBox())!;
+        const adjacentActions = width === 390
+          ? ['共享链接']
+          : ['共享链接', '搜索对话', '交付物索引', '固定章节目录'];
+        for (const name of adjacentActions) {
+          const button = readingTools.getByRole('button', {name, exact: true});
+          await expect(button).toBeInViewport();
+          expect(Math.abs((await button.boundingBox())!.y - scheduleBounds.y)).toBeLessThan(3);
+        }
         await expect(brief).toHaveCount(1);
         await expect(brief).toContainText('1 轮');
         await expect(brief).toContainText('部分记录已截取');

@@ -63,6 +63,13 @@ describe('stable platform conversation context', () => {
     expect(bodies[0].messages[0].content).toContain('是否按约定一次完成');
     expect(bodies[0].messages[0].content).toContain('具体产品缺陷由项目 agent 处理');
     expect(bodies[0].messages[0].content).toContain('仅在用户明确要求整理时');
+    const feedbackTool = bodies[0].tools.find((tool: (typeof tools.PLATFORM_TOOLS)[number]) => tool.function.name === 'feedback');
+    expect(feedbackTool?.function).toMatchObject({
+      description: expect.stringContaining('Cite them only as evidence of a process gap'),
+      parameters: {properties: {entry: {properties: {
+        trigger: {description: expect.stringContaining('two reasonable attempts blocked at the same workflow step')},
+      }}}},
+    });
     expect(bodies[1].messages.slice(0,2)).toEqual(bodies[0].messages);
     expect(bodies[1].tools).toEqual(bodies[0].tools);
     expect(bodies[1].tool_choice).toBe('none');

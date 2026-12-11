@@ -1,4 +1,5 @@
 import {afterEach,describe,expect,it,vi} from 'vitest';
+import {AGENT_FEEDBACK_PROMPT} from '../src/services/agent-feedback.js';
 
 const sdk=vi.hoisted(()=>({messages:[] as any[],queries:[] as any[],interrupts:0,launchError:undefined as Error|undefined}));
 vi.mock('@anthropic-ai/claude-agent-sdk',()=>({
@@ -116,7 +117,7 @@ describe('Claude Agent SDK runtime',()=>{
   it('adds feedback guidance to the next turn of an older thread and preserves its system prefix', async () => {
     sdk.messages = [{ type: 'result', subtype: 'success', uuid: assistant, session_id: session }];
     const original = '<octoally_tab_identity>\nPlatform agent identity: {}\n</octoally_tab_identity>';
-    const guidance = '<octoally_feedback_guidance>\n主动记录失败经验。\n</octoally_feedback_guidance>';
+    const guidance = '<octoally_feedback_guidance>\n' + AGENT_FEEDBACK_PROMPT + '\n</octoally_feedback_guidance>';
     const current = original.replace('</octoally_tab_identity>', guidance + '\n</octoally_tab_identity>');
     const runtime = ensureClaudeRuntime(session, '/tmp', undefined, undefined, true, null, undefined, undefined, current, original);
     await runtime.submit('continue work');

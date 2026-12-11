@@ -78,6 +78,13 @@ config tests exercise both the default and the explicit override.
 On loaded hosts, `npm --prefix dashboard run test:coverage -- --maxWorkers=2`
 limits concurrency while running the complete component suite and thresholds.
 
+### Targeted delivery checks
+
+- Channel binding changes use `PlatformAiPanel.test.tsx` for the administrator selecting another account and the delegated member bound to their own account. `channel-workspace.test.ts` checks server enforcement, and `platform-ai.spec.ts` exercises the member's actual Channels entry.
+- Codex quota or reset changes run the account regression entry in [Codex regressions](codex-regressions.md#执行入口). In `workspace-header-accounts.spec.ts`, assert the brief Provider readout and card count after one redemption, then assert the two-decimal account window when the brief snapshot is unavailable. `usage-periods.spec.ts` also checks detail precision at desktop and mobile widths.
+- Shared conversation toolbar changes run `conversation-scheduled-card.spec.ts` for Projects and `platform-ai.spec.ts` for Channels. Check the displayed actions on one row after refresh. At 390 px, Projects retains sharing and scheduling, and Channels retains search, deliverables, outline, scheduling and settings. The Channels cases also check clipping with long daily usage.
+- Attachment changes run `ConversationQuestionAttachments.test.tsx` and `conversation-attachments.spec.ts`. Check four outcomes separately. An unreadable drop shows a local read error before any upload request. A network error after a successful read offers a retry and the uploaded bytes match after the source disappears. A pasted attachment reaches the same composer. For a desktop WeCom drag-and-drop report, verify direct drag, paste, and a saved local copy with the same file on the affected client and deployed page. Record the deployed revision, client and browser version, whether a request started, and the browser error name if available. Keep paths and contents out of the receipt. Browser fixtures cover the application behavior. Real-client drag remains pending when the affected client or file is unavailable. The upload can be verified in the composer without sending a message.
+
 ### Process isolation and cleanup
 
 The Vitest setup and the E2E launcher set

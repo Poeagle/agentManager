@@ -153,6 +153,7 @@ test('redeems one Codex reset and refreshes quota in the Provider page', async (
 
   const email = 'reset-fixture@example.invalid';
   let redemptions = 0;
+  let hasQuotaSnapshot = true;
   const accountStatus = () => ({
     account: { email, plan: 'pro' },
     windows: [{ usedPercent: redemptions ? 0 : 100, windowDurationMins: 10080, resetsAt: redemptions ? 1900000000 : 1899000000 }],
@@ -163,7 +164,9 @@ test('redeems one Codex reset and refreshes quota in the Provider page', async (
   } }));
   await page.route('**/api/codex/environments/*/insights', route => route.fulfill({ json: { usage: { rows: [], timezone: 'UTC' } } }));
   await page.route('**/api/codex/environments/*/quota', route => route.fulfill({ json: {
-    quota: { remainingPercent: redemptions ? 100 : 0, usedPercent: redemptions ? 0 : 100, checkedAt: '2026-01-01T00:00:00.000Z' },
+    quota: hasQuotaSnapshot ? {
+      remainingPercent: redemptions ? 100 : 0, usedPercent: redemptions ? 0 : 100, checkedAt: '2026-01-01T00:00:00.000Z',
+    } : null,
   } }));
   await page.route('**/api/codex/environments/*/reset-credits', route => route.fulfill({ json: accountStatus() }));
   await page.route('**/api/codex/environments/*/reset-credits/redeem', async route => {
@@ -189,6 +192,16 @@ test('redeems one Codex reset and refreshes quota in the Provider page', async (
   await reset.click();
   await expect(dialog.getByRole('tab', {name: 'Reset fixture (100%)', exact: true})).toBeVisible();
   await expect(dialog.getByRole('button', { name: '重置卡 (1)' })).toBeVisible();
+  await expect(dialog.getByRole('heading', { name: '重置卡：1 张' })).toBeVisible();
   expect(await dialog.boundingBox()).toEqual(initialBounds);
+  expect(redemptions).toBe(1);
+
+  // The account window still reports its two-decimal value if the brief snapshot is unavailable.
+  hasQuotaSnapshot = false;
+  await dialog.getByRole('button', {name: '刷新缓存'}).click();
+  const details = dialog.getByRole('region', {name: '账号额度与用量'});
+  await expect(details.getByText('剩余 100.00%', {exact: true})).toBeVisible();
+  await expect(dialog.getByRole('tab', {name: 'Reset fixture', exact: true})).toBeVisible();
+  await expect(dialog.getByRole('heading', {name: '重置卡：1 张'})).toBeVisible();
   expect(redemptions).toBe(1);
 });
