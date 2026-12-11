@@ -453,6 +453,8 @@ function migrateLegacySchema(): void {
   addColumn('sessions', 'cli_type', "TEXT DEFAULT 'claude'");
   addColumn('sessions', 'codex_session_id', 'TEXT');
   addColumn('sessions', 'created_by_user_id', 'TEXT REFERENCES users(id)');
+  addColumn('agent_feedback', 'native_id', 'TEXT');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_agent_feedback_conversation ON agent_feedback(user_id, tab_id, native_id, seq DESC) WHERE published=1');
   addColumn('sessions', 'mode', "TEXT DEFAULT 'session'");
   addColumn('users', 'max_tabs', 'INTEGER NOT NULL DEFAULT 10');
   addColumn('users', 'can_create_projects', 'INTEGER NOT NULL DEFAULT 0');

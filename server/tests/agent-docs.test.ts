@@ -182,6 +182,8 @@ function mcpClients(address: string) {
 
 const feedbackEntry = {
   title: 'Validation instructions omitted the fixture',
+  category: 'skill',
+  impact: 'The delivery gate stopped the release until the fixture was restored.',
   trigger: 'guidance_mismatch',
   task: 'Check the documented behavior',
   reference: 'Fixture Skill, validation step',
@@ -238,9 +240,9 @@ it('records, retries and revises a flat Markdown file, then supports an explicit
     ] as const) {
       const context = await sessionPlatformTools(manager.getSession(agentId)!);
       expect(context[instructions]).toContain('feedback.record');
-      expect(context[instructions]).toContain('是否按约定一次完成');
-      expect(context[instructions]).toContain('CI/CD');
-      expect(context[instructions]).toContain('具体产品缺陷由项目 agent 处理');
+      expect(context[instructions]).toContain('只记录影响明显且有证据的流程或 Skill 问题');
+      expect(context[instructions]).toContain('必须处理完前一天的反馈');
+      expect(context[instructions]).toContain('外部阻塞并立即报告');
       expect(context[instructions]).not.toContain(feedbackEntry.observed);
     }
     expect((await app.inject({ url: base + '/knowledge', headers: header('dev-two') })).json().items).toEqual([]);
@@ -296,7 +298,7 @@ it('records, retries and revises a flat Markdown file, then supports an explicit
     }
     const dispatcher = await app.inject({ url: base + '/apis', headers: header('dev-two'),
       query: { endpoint_id: 'POST ' + base + '/mcp' } });
-    expect(dispatcher.json().endpoint.description).toContain('feedback records evidence of workflow or operating-standard gaps');
+    expect(dispatcher.json().endpoint.description).toContain('feedback records material workflow or Skill improvements');
     const catalog = await app.inject({ url: base + '/apis', headers: header('dev-two'), query: { q: '整理失败经验' } });
     expect(catalog.json().endpoints).toEqual(expect.arrayContaining([expect.objectContaining({ endpoint_id: 'GET ' + base + '/feedback' })]));
     const deleteCatalog = await app.inject({ url: base + '/apis', headers: header('dev-two'), query: { q: '删除失败记录' } });
@@ -306,11 +308,62 @@ it('records, retries and revises a flat Markdown file, then supports an explicit
     const playbook = await client.callTool({ name: 'skill', arguments: { action: 'read', source: 'builtin', skill_id: 'agent-docs',
       file: 'references/agent-feedback.md' } });
     expect(playbook.structuredContent).toMatchObject({ content: expect.stringContaining('用户触发整理') });
-    expect(playbook.structuredContent?.content).toContain('用约定的验收条件判断是否一次完成');
-    expect(playbook.structuredContent?.content).toContain('常规项目缺陷由项目 agent 处理');
+    expect(playbook.structuredContent?.content).toContain('明确问题、明显影响和可验证的改进线索');
+    expect(playbook.structuredContent?.content).toContain('任务时区的前一个自然日');
+    expect(playbook.structuredContent?.content).toContain('不可抗力，立即提出');
     expect(playbook.structuredContent?.content).toContain('{"action":"read","record_id":"RECORD_ID","scope":"mine"}');
     expect(playbook.structuredContent?.content).toContain('{"action":"delete","record_id":"RECORD_ID","base_revision":"REVISION"}');
   } finally { vi.useRealTimers(); await clients.close(); }
+});
+
+it('requires material impact, updates the original card across tasks and filters by the scheduled local day', async () => {
+  const write = (source: string, payload: object) => app.inject({ method: 'POST', url: base + '/feedback', headers: header(source), payload });
+  const browser = (id: string, user: string, query = {}) => app.inject({ url: '/api/sessions/' + id + '/feedback',
+    headers: { cookie: sessionCookieName() + '=' + createSession(user) }, query });
+  const { category, impact, ...oldEntry } = feedbackEntry;
+  expect((await write('dev-one', { request_id: 'small-issue', entry: oldEntry })).statusCode).toBe(400);
+  expect((await write('dev-one', { request_id: 'unsupported-category', entry: { ...feedbackEntry, category: 'product' } })).statusCode).toBe(400);
+
+  vi.useFakeTimers({ toFake: ['Date'] });
+  let record: { id: string; revision: string };
+  try {
+    vi.setSystemTime(new Date('2026-12-09T16:00:00.000Z'));
+    const response = await write('dev-one', { request_id: 'same-cause', entry: { ...feedbackEntry, source_message_id: 'first-source' } });
+    expect(response.statusCode, response.body).toBe(200);
+    record = response.json().record;
+    vi.setSystemTime(new Date('2026-12-10T16:00:00.000Z'));
+    expect((await write('dev-one', { request_id: 'next-day', entry: feedbackEntry })).statusCode).toBe(200);
+    const day = await app.inject({ url: base + '/feedback', headers: header('dev-two'),
+      query: { from: '2026-12-10T00:00:00+08:00', to: '2026-12-11T00:00:00+08:00' } });
+    expect(day.json().records).toEqual([expect.objectContaining({ id: record.id, category })]);
+  } finally {
+    vi.useRealTimers();
+  }
+
+  const update = { record_id: record.id, base_revision: record.revision,
+    entry: { ...feedbackEntry, improvement: 'Add a clean install gate', source_message_id: 'later-source' } };
+  expect((await write('different-owner', update)).statusCode).toBe(404);
+  const amended = await write('dev-two', update);
+  expect(amended.json()).toMatchObject({ record: { id: record.id, tab_id: 'dev-one', revision: expect.not.stringMatching(record.revision) } });
+  expect((await write('dev-two', update)).json()).toEqual(amended.json());
+  expect((await write('dev-two', { ...update, entry: feedbackEntry })).statusCode).toBe(409);
+
+  const cards = await browser('dev-one', owner);
+  expect(cards.json().records).toEqual([expect.objectContaining({ title: feedbackEntry.title }), expect.objectContaining({ id: record.id })]);
+  const detail = await browser('dev-one', owner, { record_id: record.id });
+  expect(detail.json().content).toContain(impact);
+  expect(detail.json().content).toContain('Add a clean install gate');
+  expect(detail.json().content).toContain('first-source');
+  expect(detail.json().content).not.toContain('later-source');
+  expect((await browser('dev-one', other, { record_id: record.id })).statusCode).toBe(404);
+  expect((await browser('dev-one', owner, { native_id: 'stale-native' })).statusCode).toBe(404);
+  expect((await browser('dev-two', owner)).json().records).toEqual([]);
+  const removed = await app.inject({ method: 'POST', url: base + '/feedback/' + record.id + '/delete', headers: header('dev-two'),
+    payload: { base_revision: amended.json().record.revision } });
+  expect(removed.json().deleted).toBe(true);
+  expect((await browser('dev-one', owner, { record_id: record.id })).statusCode).toBe(404);
+  getDb().prepare("UPDATE sessions SET native_session_id='replacement' WHERE id='dev-one'").run();
+  expect((await browser('dev-one', owner)).json().records).toEqual([]);
 });
 
 it('enforces profile, project, shared-context and write permissions when reviewing Agent feedback', async () => {
@@ -763,7 +816,7 @@ it('uses the same search results and live project permissions through MCP', asyn
       ['agents', expect.objectContaining({ description: expect.stringContaining('switch_environment: tab_id, request_id, environment_id, expected_native_id') })],
       ['memory', expect.objectContaining({ description: expect.stringContaining('read: item_id') })],
       ['skill', expect.objectContaining({ description: expect.stringContaining('catalog Skill with source and skill_id') })],
-      ['feedback', expect.objectContaining({ description: expect.stringContaining('explicitly requested by the user') })],
+      ['feedback', expect.objectContaining({ description: expect.stringContaining('record_id and base_revision to update') })],
       ['platform_api', expect.objectContaining({ description: expect.stringContaining('search: query_text') })],
       ['history', expect.objectContaining({ description: expect.stringContaining('read: message_id') })],
       ['projects', expect.objectContaining({ description: expect.stringContaining('read: project_id') })],
@@ -823,7 +876,7 @@ it('publishes action-specific dispatch, settings and pagination guidance over MC
     expect(schema('agents')?.action).toMatchObject({description:expect.stringContaining('blocker')});
     expect(schema('agents')?.after_current_turn).toMatchObject({description:expect.stringContaining('send only')});
     expect(schema('scheduled_tasks')?.action).toMatchObject({description:expect.stringContaining('runs accepts only task_id')});
-    expect(schema('feedback')?.action).toMatchObject({description:expect.stringContaining('delete accepts only record_id and base_revision')});
+    expect(schema('feedback')?.action).toMatchObject({description:expect.stringContaining('Delete with record_id and base_revision')});
     expect(schema('feedback')?.scope).toMatchObject({description:expect.stringContaining('list and read only')});
     for (const name of ['history','feedback']) {
       expect(schema(name)?.limit).toMatchObject({maximum:20,description:expect.stringContaining('1–20')});
@@ -1672,7 +1725,7 @@ it.each([
   expect(identity && JSON.parse(identity)).toEqual({ source_tab_id: tabId, project_id: projectId });
   expect(context[instructions]).toContain('target_session_id');
   expect(context[instructions]).toContain('feedback.record');
-  expect(context[instructions]).toContain('仅在用户明确要求整理时');
+  expect(context[instructions]).toContain('仅在用户明确要求或用户配置的整理任务中');
   expect(capabilities.json().operations).toEqual(expect.arrayContaining(['record-feedback', 'list-feedback', 'read-feedback']));
   expect(context[instructions]).not.toContain(context.platformToolEnvironment!.AGENT_MANAGER_COLLABORATION_SESSION);
   expect(context[instructions === 'platformSkillInstructions' ? 'platformToolInstructions' : 'platformSkillInstructions']).toBeUndefined();

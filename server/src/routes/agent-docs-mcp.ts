@@ -94,7 +94,7 @@ const actionContracts = {
     read: actionFields(['message_id'], ['offset']),
   },
   feedback: {
-    record: actionFields(['request_id', 'entry'], ['base_revision']),
+    record: actionFields(['entry'], ['request_id', 'record_id', 'base_revision']),
     list: actionFields([], Object.keys(feedbackFilters)),
     read: actionFields(['record_id'], ['scope']),
     delete: actionFields(['record_id', 'base_revision']),
@@ -180,11 +180,11 @@ const history = z.strictObject({
 });
 
 const feedback = z.strictObject({
-  action: actionSchema('feedback', 'Record observed gaps in standard workflows, project guidance or delivery gates. For a review explicitly requested by the user, list and read your own records with scope=mine. On explicit request to remove an owned record, delete accepts only record_id and base_revision.'),
+  action: actionSchema('feedback', 'Create or update an evidenced material workflow or Skill improvement. Use request_id for creation or record_id and base_revision to update your existing record. List or read for a user-directed review. Delete with record_id and base_revision when the user has authorized cleanup.'),
   request_id: feedbackWriteFields.request_id.optional(),
   base_revision: feedbackWriteFields.base_revision,
-  entry: feedbackWriteFields.entry.optional().describe('Required for record. Describe whether the task met acceptance on the first pass, the process gap and its evidence, and how to verify the proposed improvement.'),
-  record_id: feedbackId.optional().describe('Required for read and delete. Use the ID returned by list.'),
+  entry: feedbackWriteFields.entry.optional().describe('Required for record. Include category, material impact, evidence, the specific improvement and how to verify it.'),
+  record_id: feedbackId.optional().describe('Use the saved ID to update, read or delete a record.'),
   ...feedbackFilters,
   limit: feedbackFilters.limit.describe('List only. Records per page, 1–20. Defaults to 12. Pass next_before for the next page.'),
 });
@@ -479,13 +479,13 @@ function agentCapabilityRegistry(call: TabApi) {
     annotations: { openWorldHint: false },
   }, input => skillAction(call, input));
   register('feedback', {
-    description: 'Record evidence of a workflow or operating-standard gap, such as avoidable rework, missing project input, misleading prompts or unreliable CI/CD gates. Project bugs belong with the project agent. Cite them only as evidence of a process gap. Use list and read only when the user explicitly requests a review. Delete an owned record only when the user explicitly requests deletion. Records keep their original user, project and agent attribution.',
+    description: 'Record material, evidenced improvements to a workflow or Skill, including project standards, prompts, tools, platform mechanisms and delivery gates. Project bugs belong with the project agent. Cite them as evidence of a broader improvement. Update the same record for a shared root cause. Use list and read for a user-directed review, and delete verified or redundant records when cleanup was authorized.',
     inputSchema: feedback,
     annotations: { openWorldHint: false },
   }, input => {
     const path = `${agentDocsApiPath}/feedback`;
     const { action, request_id, base_revision, entry, record_id, scope, ...filters } = input;
-    if (action === 'record') return call('POST', path, undefined, { request_id, base_revision, entry });
+    if (action === 'record') return call('POST', path, undefined, { request_id, record_id, base_revision, entry });
     if (action === 'list') return call('GET', path, { ...filters, scope });
     if (action === 'delete') return call('POST', `${path}/${record_id}/delete`, undefined, { base_revision });
     return call('GET', path + '/' + record_id, { scope });

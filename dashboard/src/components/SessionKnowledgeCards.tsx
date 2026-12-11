@@ -21,14 +21,14 @@ export function useSessionKnowledgeChanges(tabId: string, nativeId: string | nul
     retry: (count, error) => count < 2 && (error instanceof TypeError || error instanceof ApiError && error.status >= 500) });
 }
 
-export function knowledgeChangesByNextInput(
-  changes: TabKnowledgeChange[], inputs: { id: string; timestamp: string | null }[], hasMore: boolean,
+export function conversationRecordsByNextInput<T extends { published_at: string }>(
+  changes: T[], inputs: { id: string; timestamp: string | null }[], hasMore: boolean,
 ) {
   const boundaries = inputs.flatMap(input => {
     const time = Date.parse(input.timestamp ?? '');
     return Number.isFinite(time) ? [{ id: input.id, time }] : [];
   });
-  const result = new Map<string | null, TabKnowledgeChange[]>();
+  const result = new Map<string | null, T[]>();
   if (!boundaries.length) return result;
   for (const change of [...changes].reverse()) {
     const savedAt = Date.parse(change.published_at);

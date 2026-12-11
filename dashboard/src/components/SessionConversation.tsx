@@ -2,7 +2,8 @@ import {useConversationSendGuard} from '../lib/use-conversation-send-guard';
 import type {QuotaHandoffProgress} from '../../../server/src/shared/quota-handoff-progress';
 import {useConversationNotificationVisibility} from '../lib/use-conversation-notification-visibility';
 import type {ConversationFocus} from '../lib/notifications';
-import {knowledgeChangesByNextInput, SessionKnowledgeCards, useSessionKnowledgeChanges} from './SessionKnowledgeCards';
+import {conversationRecordsByNextInput, SessionKnowledgeCards, useSessionKnowledgeChanges} from './SessionKnowledgeCards';
+import {SessionFeedbackCards, useSessionFeedback} from './SessionFeedbackCards';
 import {composerKey,loadComposer,saveComposer,emptyComposer,combinedBatch,type ComposerState,type BatchEntry} from '../lib/batch-composer';
 import {
   ConversationStreamCursor,
@@ -1827,20 +1828,30 @@ export function SessionConversation({
   const groups = groupConversationProgress(duplicateImages.size ? displayed.filter(message=>!duplicateImages.has(message.id)) : displayed);
   const showKnowledgeChanges = active && canRead && !notificationView && !!session.project_id && session.mode === 'session';
   const { data: knowledgeUpdates } = useSessionKnowledgeChanges(session.id, agentNativeId(session), session.project_id, showKnowledgeChanges);
-  const changesByInput = useMemo(() => {
-    if (!showKnowledgeChanges || loading || !knowledgeUpdates) return;
-    const { changes } = knowledgeUpdates;
-    if (!changes.length) return;
-    return knowledgeChangesByNextInput(changes, displayed.filter(message =>
-      message.role === 'user' && !isWaitingConversationInput(message) && !automaticConversationContext(message.text)), hasMore);
-  }, [showKnowledgeChanges, loading, knowledgeUpdates, displayed, hasMore]);
+  const feedbackNativeId = agentNativeId(session) ?? page?.native_id;
+  const showFeedback = active && canRead && !notificationView && session.mode === 'session' && Boolean(feedbackNativeId);
+  const { data: feedback } = useSessionFeedback(session.id, feedbackNativeId, showFeedback);
+  const inputsForCards = useMemo(() => displayed.filter(message =>
+    message.role === 'user' && !isWaitingConversationInput(message) && !automaticConversationContext(message.text)), [displayed]);
+  const changesByInput = useMemo(() => showKnowledgeChanges && !loading && knowledgeUpdates?.changes?.length
+    ? conversationRecordsByNextInput(knowledgeUpdates.changes, inputsForCards, hasMore) : undefined,
+    [showKnowledgeChanges, loading, knowledgeUpdates, inputsForCards, hasMore]);
+  const feedbackByInput = useMemo(() => showFeedback && !loading && feedback?.records?.length
+    ? conversationRecordsByNextInput(feedback.records.map(record => ({ ...record, published_at: record.created_at })), inputsForCards, hasMore)
+    : undefined, [showFeedback, loading, feedback, inputsForCards, hasMore]);
   const latestKnowledgeChange = changesByInput?.get(null)?.at(-1);
+  const latestFeedback = feedbackByInput?.get(null)?.at(-1)?.id;
   useLayoutEffect(() => {
-    if (latestKnowledgeChange && pinned.current) bottom.current?.scrollIntoView({ block: 'nearest' });
-  }, [latestKnowledgeChange]);
-  const knowledgeCards = (nextInput: string | null) => {
+    if ((latestKnowledgeChange || latestFeedback) && pinned.current) bottom.current?.scrollIntoView({ block: 'nearest' });
+  }, [latestKnowledgeChange, latestFeedback]);
+  const conversationCards = (nextInput: string | null) => {
     const changes = changesByInput?.get(nextInput);
-    return changes && <SessionKnowledgeCards tabId={session.id} changes={changes} />;
+    const records = feedbackByInput?.get(nextInput);
+    if (!changes && !records) return;
+    return <>
+      {changes && <SessionKnowledgeCards tabId={session.id} changes={changes} />}
+      {records && <SessionFeedbackCards tabId={session.id} nativeId={feedbackNativeId!} records={records} />}
+    </>;
   };
   const splitSegments = splitProgressSegments(groups);
   const displayedLastUser=displayed.reduce((index,message,current)=>message.role==='user'&&!isWaitingConversationInput(message)&&!automaticConversationContext(message.text)?current:index,-1);
@@ -2236,7 +2247,7 @@ export function SessionConversation({
     if (message.phase === 'final' && !message.async_questions?.length) {
       return bubble(message, false, group.id, notices.length ? notices : undefined);
     }
-    const updates = knowledgeCards(message.id);
+    const updates = conversationCards(message.id);
     if (updates) return <Fragment key={group.id}>{updates}{bubble(message, false, group.id)}{notices}</Fragment>;
     return notices.length ? <div key={group.id}>{bubble(message, false, group.id)}{notices}</div> : bubble(message, false, group.id);
   };
@@ -2414,7 +2425,7 @@ export function SessionConversation({
                   </ConversationProgressSection>
                 );
               })}
-              {knowledgeCards(null)}
+              {conversationCards(null)}
               {waitingForText && !showLiveProgress && (!continuingAfterFollowup || sending) && (
                 <div className="session-chat-thinking" role="status">
                   <span aria-hidden="true" className="session-chat-thinking-icon"><AgentIcon session={{agent:sessionAgent(session)}} className="h-[13px] w-[13px]" /></span>

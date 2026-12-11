@@ -60,12 +60,12 @@ describe('stable platform conversation context', () => {
     expect(bodies).toHaveLength(2);
     expect(bodies[0].messages[0]).toMatchObject({role:'system', content:expect.stringContaining(PLATFORM_SYSTEM_PROMPT)});
     expect(bodies[0].messages[0].content).toContain('feedback.record');
-    expect(bodies[0].messages[0].content).toContain('是否按约定一次完成');
-    expect(bodies[0].messages[0].content).toContain('具体产品缺陷由项目 agent 处理');
-    expect(bodies[0].messages[0].content).toContain('仅在用户明确要求整理时');
+    expect(bodies[0].messages[0].content).toContain('必须处理完前一天的反馈');
+    expect(bodies[0].messages[0].content).toContain('常规项目缺陷');
+    expect(bodies[0].messages[0].content).toContain('仅在用户明确要求或用户配置的整理任务中');
     const feedbackTool = bodies[0].tools.find((tool: (typeof tools.PLATFORM_TOOLS)[number]) => tool.function.name === 'feedback');
     expect(feedbackTool?.function).toMatchObject({
-      description: expect.stringContaining('Cite them only as evidence of a process gap'),
+      description: expect.stringContaining('material, evidenced improvements to a workflow or Skill'),
       parameters: {properties: {entry: {properties: {
         trigger: {description: expect.stringContaining('two reasonable attempts blocked at the same workflow step')},
       }}}},

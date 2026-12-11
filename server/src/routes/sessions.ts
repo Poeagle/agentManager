@@ -1,3 +1,4 @@
+import { registerConversationFeedback } from './agent-feedback.js';
 import { sessionWorkspacePath } from '../services/agents/session.js';
 import { saveModelPreference } from '../services/agents/model-preferences.js';
 import {canUseSessionEnvironment,assertEnvironmentUse,isRetiredEnvironment} from '../services/agents/environment-access.js';
@@ -107,6 +108,7 @@ function memoryPausedSessions(sessions: Pick<sessionManager.Session, 'id' | 'sta
 }
 
 export const sessionRoutes: FastifyPluginAsync = async (app) => {
+  registerConversationFeedback(app);
   app.addHook('preHandler', async (req,reply) => {
     if(!requirePermission(req,reply,'agent_api',req.method==='GET'?'read':'write'))return;
     const id=(req.params as {id?:unknown}|undefined)?.id;

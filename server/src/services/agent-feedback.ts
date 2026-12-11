@@ -3,12 +3,12 @@ import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSy
 import { dirname, join, resolve } from 'node:path';
 import { config } from '../config.js';
 import { getDb } from '../db/index.js';
+import { broadcastEphemeral } from './event-store.js';
 
 export const AGENT_FEEDBACK_PROMPT = [
-  'feedback.record 用于改进工作机制、规范和标准流程。交付或确认受阻时，检查是否按约定一次完成。发生返工、额外补充或验收中断时，说明卡点、证据、可确认的原因、还缺的信息，以及应改的环节和验证方法。',
-  '主动报告有证据的规则缺口和执行偏差，包括项目规范、CI/CD、任务输入和提示词。具备改进线索时，即使后来交付成功也记录。具体产品缺陷由项目 agent 处理，只有能证明机制或流程问题时才作为反馈证据。',
-  '同一任务的同一机制问题留一份，补证据更新原记录。',
-  '字段、示例和例外见 agent-docs 的 references/agent-feedback.md。仅在用户明确要求整理时使用 feedback.list 和 feedback.read。',
+  'feedback.record 只记录影响明显且有证据的流程或 Skill 问题。流程可以涉及工作规范、提示词、工具、平台机制或交付门禁。写清实际影响、应调整的入口和复验场景。小偏差、正常迭代、常规项目缺陷和可自行恢复的临时故障留在当前任务中。已在本轮修复并验收的改进无需再建待办。',
+  '同一根因和改动点只保留一条，跨任务补证据时按现有 ID 和 revision 更新。整理时推进实际改进、复验和清理。',
+  '仅在用户明确要求或用户配置的整理任务中使用 feedback.list 和 feedback.read。每日整理必须处理完前一天的反馈，终态只有处理完成并清理，或确有自身无法排除的外部阻塞并立即报告。详见 agent-docs 的 references/agent-feedback.md。',
 ].join('\n');
 
 export const agentFeedbackRoot = () => join(dirname(resolve(config.dbPath)), 'agent-feedback');
@@ -21,10 +21,13 @@ interface Source {
   userId: string;
   tabId: string | null;
   projectId: string | null;
+  nativeId?: string | null;
 }
 
 export interface FeedbackEntry {
   title: string;
+  category?: 'workflow' | 'skill';
+  impact?: string;
   trigger: 'guidance_mismatch' | 'recurring_blocker' | 'verified_workaround';
   task: string;
   reference?: string;
@@ -43,6 +46,7 @@ interface RecordRow {
   project_id: string | null;
   user_id: string;
   tab_id: string | null;
+  native_id: string | null;
   filename: string;
   created_at: string;
 }
@@ -112,6 +116,8 @@ function markdown(row: RecordRow, entry: FeedbackEntry) {
     '> 项目 ID `' + (row.project_id ?? 'none') + '` · 用户 ID `' + row.user_id + '` · agent ID `' + (row.tab_id ?? 'none') + '`',
     '> 记录时间 ' + row.created_at + ' · ' + triggers[entry.trigger],
     ...(entry.source_message_id ? ['> 来源消息 ID `' + entry.source_message_id + '`'] : []),
+    ...(entry.category ? ['> 改进范围 ' + (entry.category === 'skill' ? 'Skill' : '流程')] : []),
+    ...(entry.impact ? ['', '## 实际影响', '', entry.impact] : []),
     '', '## 任务与依据', '', entry.task, ...(entry.reference ? ['', entry.reference] : []),
     '', '## 预期与实际', '', '**预期**', '', entry.expected, '', '**实际**', '', entry.observed,
     '', '## 尝试与结果', '', entry.attempts, '', '**' + outcomes[entry.outcome] + '**', '', entry.verification,
@@ -124,20 +130,22 @@ function revision(body: string) {
 }
 
 function summary(row: RecordRow, body: string) {
-  const { seq: _seq, ...identity } = row;
-  return { ...identity, title: body.split('\n', 1)[0].replace(/^# /, ''), revision: revision(body) };
+  const { seq: _seq, native_id: _nativeId, ...identity } = row;
+  const categoryLine = body.split('\n\n', 1)[0].split('\n').find(line => line.startsWith('> 改进范围 '));
+  const category = categoryLine === '> 改进范围 Skill' ? 'skill' : categoryLine === '> 改进范围 流程' ? 'workflow' : undefined;
+  return { ...identity, ...(category ? { category } : {}), title: body.split('\n', 1)[0].replace(/^# /, ''), revision: revision(body) };
 }
 
-const columns = 'seq,id,project_id,user_id,tab_id,filename,created_at';
+const columns = 'seq,id,project_id,user_id,tab_id,native_id,filename,created_at';
 
-function reserve(source: Source, requestId: string, baseRevision?: string) {
+function reserve(source: Source, requestId: string, mayCreate: boolean) {
   const db = getDb();
   return db.transaction(() => {
     const tabKey = source.tabId ?? '';
     const projectKey = source.projectId ?? '';
     const existing = db.prepare(`SELECT ${columns} FROM agent_feedback
       WHERE user_id=? AND project_key=? AND tab_key=? AND request_id=?`).get(source.userId, projectKey, tabKey, requestId) as RecordRow | undefined;
-    if (existing || baseRevision) return existing;
+    if (existing || !mayCreate) return existing;
     const parts = [source.projectId ?? 'none', source.userId, source.tabId ?? 'none'];
     if (parts.some(part => !component.test(part))) throw new Error('失败经验来源标识无效');
     const createdAt = new Date().toISOString();
@@ -152,33 +160,50 @@ function reserve(source: Source, requestId: string, baseRevision?: string) {
     for (let suffix = 2; filenames.has(filename); suffix++) {
       filename = stem + '_' + String(suffix).padStart(2, '0') + '.md';
     }
-    return db.prepare(`INSERT INTO agent_feedback (id,project_id,user_id,tab_id,project_key,tab_key,request_id,filename,created_at)
-      VALUES (?,?,?,?,?,?,?,?,?) RETURNING ${columns}`)
-      .get(randomUUID(), source.projectId, source.userId, source.tabId, projectKey, tabKey, requestId, filename, createdAt) as RecordRow;
+    return db.prepare(`INSERT INTO agent_feedback (id,project_id,user_id,tab_id,project_key,tab_key,request_id,filename,created_at,native_id)
+      VALUES (?,?,?,?,?,?,?,?,?,?) RETURNING ${columns}`)
+      .get(randomUUID(), source.projectId, source.userId, source.tabId, projectKey, tabKey, requestId, filename, createdAt, source.nativeId ?? null) as RecordRow;
   }).immediate();
 }
 
-export function saveAgentFeedback(source: Source, requestId: string, entry: FeedbackEntry, baseRevision?: string) {
+function notifyFeedbackChanged(row: RecordRow) {
+  if (row.tab_id) broadcastEphemeral({ type: 'feedback.changed', session_id: row.tab_id,
+    project_id: row.project_id ?? undefined, data: { user_id: row.user_id } });
+}
+
+export function saveAgentFeedback(source: Source, selector: { requestId: string } | { recordId: string; projectIds: Set<string> },
+  entry: FeedbackEntry, baseRevision?: string) {
   if (Object.values(entry).reduce((sum, value) => sum + Buffer.byteLength(value ?? ''), 0) > 7 * 1024) {
     return { error: '失败经验字段合计超过 7 KiB，请保留关键证据', status: 400 } as const;
   }
+  const actionable = Boolean(entry.category && entry.impact);
   // Commit the filename reservation before writing so retries reuse it after an interrupted write.
-  const row = reserve(source, requestId, baseRevision);
-  if (!row) return { error: '找不到本来源的失败经验，检查原 request_id', status: 404 } as const;
-  const body = markdown(row, entry);
-  if (Buffer.byteLength(body) > maxFileBytes) return { error: '失败经验正文超过 8 KiB', status: 400 } as const;
-  return getDb().transaction(() => {
+  const row = 'recordId' in selector
+    ? getDb().prepare(`SELECT ${columns} FROM agent_feedback WHERE id=? AND user_id=? AND published=1`)
+      .get(selector.recordId, source.userId) as RecordRow | undefined
+    : reserve(source, selector.requestId, actionable && !baseRevision);
+  if (!row && !actionable && !baseRevision) return { error: '填写改进范围和实际影响后再提交', status: 400 } as const;
+  if (!row || ('recordId' in selector && row.project_id && !selector.projectIds.has(row.project_id))) {
+    return { error: '找不到可更新的反馈', status: 404 } as const;
+  }
+  const result = getDb().transaction(() => {
     const state = getDb().prepare('SELECT published FROM agent_feedback WHERE id=?').pluck().get(row.id);
     if (state === undefined || state === deletionPending) return { error: '该失败经验已删除', status: 404 } as const;
     const existing = storedBody(row);
+    const originalMessage = existing?.split('\n\n', 1)[0].match(/^> 来源消息 ID `([\w-]+)`$/m)?.[1];
+    const body = markdown(row, { ...entry, source_message_id: existing === undefined ? entry.source_message_id : originalMessage });
+    if (Buffer.byteLength(body) > maxFileBytes) return { error: '反馈正文超过 8 KiB', status: 400 } as const;
+    if (!actionable && existing !== body) return { error: '填写改进范围和实际影响后再提交', status: 400 } as const;
     if (existing !== undefined && existing !== body && (!baseRevision || revision(existing) !== baseRevision)) {
       return { error: '失败经验已更新或 request_id 已用于其他记录，请核对原写入回执', status: 409 } as const;
     }
     if (existing === undefined && baseRevision) return { error: '找不到失败经验正文', status: 404 } as const;
     if (existing !== body) writeBody(row, body);
     getDb().prepare('UPDATE agent_feedback SET published=1 WHERE seq=? AND published=0').run(row.seq);
-    return { record: summary(row, body), status: 200 } as const;
+    return { record: summary(row, body), status: 200, changed: existing !== body || state === 0 } as const;
   }).immediate();
+  if ('changed' in result && result.changed) notifyFeedbackChanged(row);
+  return result;
 }
 
 export function listAgentFeedback(access: ReviewAccess, filters: FeedbackFilters) {
@@ -193,8 +218,8 @@ export function listAgentFeedback(access: ReviewAccess, filters: FeedbackFilters
     conditions.push(key + (value === 'none' && key !== 'user_id' ? ' IS NULL' : '=?'));
     if (value !== 'none' || key === 'user_id') values.push(value);
   }
-  if (filters.from) { conditions.push('created_at>=?'); values.push(filters.from); }
-  if (filters.to) { conditions.push('created_at<?'); values.push(filters.to); }
+  if (filters.from) { conditions.push('created_at>=?'); values.push(new Date(filters.from).toISOString()); }
+  if (filters.to) { conditions.push('created_at<?'); values.push(new Date(filters.to).toISOString()); }
   if (filters.before) { conditions.push('seq<?'); values.push(filters.before); }
   const rows = getDb().prepare(`SELECT ${columns} FROM agent_feedback WHERE ${conditions.join(' AND ')} ORDER BY seq DESC LIMIT ?`)
     .all(...values, filters.limit + 1) as RecordRow[];
@@ -211,6 +236,23 @@ export function readAgentFeedback(access: ReviewAccess, id: string) {
   if (!row || (!access.allUsers && row.user_id !== access.userId) || (row.project_id && !access.projectIds.has(row.project_id))) return;
   const content = storedBody(row);
   if (content !== undefined) return { record: summary(row, content), content };
+}
+
+export function conversationFeedback(access: { userId: string; tabId: string; nativeId: string }, id?: string) {
+  const matching = 'user_id=? AND tab_id=? AND native_id=? AND published=1';
+  const keys = [access.userId, access.tabId, access.nativeId];
+  if (id) {
+    const row = getDb().prepare(`SELECT ${columns} FROM agent_feedback WHERE ${matching} AND id=?`)
+      .get(...keys, id) as RecordRow | undefined;
+    const content = row && storedBody(row);
+    return row && content !== undefined ? { record: summary(row, content), content } : undefined;
+  }
+  const rows = getDb().prepare(`SELECT ${columns} FROM agent_feedback WHERE ${matching} ORDER BY seq DESC LIMIT 20`)
+    .all(...keys) as RecordRow[];
+  return { records: rows.flatMap(row => {
+    const body = storedBody(row);
+    return body === undefined ? [] : [summary(row, body)];
+  }) };
 }
 
 type FeedbackDeleteError = { error: string; status: 404 | 409 };
@@ -237,11 +279,13 @@ export function deleteAgentFeedback(access: ReviewAccess, id: string, baseRevisi
   if ('error' in pending) return pending;
 
   // The committed marker blocks updates and keeps interrupted cleanup retryable.
-  return db.transaction(() => {
+  const result = db.transaction(() => {
     if (db.prepare('SELECT 1 FROM agent_feedback WHERE id=? AND published=?').get(id, deletionPending)) {
       rmSync(join(agentFeedbackRoot(), pending.row.filename), { force: true });
       db.prepare('DELETE FROM agent_feedback WHERE id=?').run(id);
     }
     return { deleted: true, record_id: id, status: 200 } as const;
   }).immediate();
+  notifyFeedbackChanged(pending.row);
+  return result;
 }

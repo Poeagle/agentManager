@@ -62,15 +62,14 @@ Dashboard 一键永久关闭 agent 时，服务端在受理请求时删除其目
 
 受管 Codex 对话提交可在后台恢复绑定引擎上尚未加载的原线程，轮后投递沿用原输入标识。派发后结果未知时查询原回执。该流程也适用于后台 Channels 汇报。 [渠道调用说明](../server/src/data/agent-skills/agent-docs/references/mcp.md#渠道-agent)
 
-## Agent 失败经验
+## Agent 改进反馈
 
-受管 agent 和平台 AI 的固定提示要求以约定的交付终点衡量是否一次完成，并用 `feedback.record` 记录可核实的执行偏差、工作机制或标准流程缺口。记录给出卡点、证据、缺失信息和改进后的验收方法，覆盖项目规范、CI/CD、输入和提示词。项目 agent 处理具体产品缺陷，反馈可引用缺陷来证明流程问题。平台从当前凭据取得用户、项目和 agent，原子写入实例数据根下的 `agent-feedback/`。同一来源内按 `request_id` 重试，补充证据时带上一次回执的 `revision`。
+`feedback.record` 接收有证据且影响明显的流程或 Skill 改进。流程范围包括规范、提示词、工具、平台机制和交付门禁。新记录填写 `category` 与 `impact`，具体改动和验收方法写入 `improvement` 与 `verification`。用 `request_id` 新增或重试，用 `record_id` 和 `base_revision` 跨任务更新本人可访问的同一条记录。原始归属保持可追踪。历史记录仍可正常读取和清理。
 
-直接使用 MCP 或渠道模型的 `feedback` 工具。需要查发布契约时，用「反馈流程缺口」「反馈交付卡点」或「对照产品缺陷与流程缺口」搜索 `POST /api/agent-docs/feedback`。验收分别核对 Skill、运行时指引、能力目录和工具声明，包含已有受管会话的后续输入或恢复路径。
+用户要求整理或定时触发时，使用 `feedback.list/read`。支持 UTC 日期和带偏移的 ISO 时间边界及分页。每日覆盖任务时区的前一个自然日。处理到实际验收并清理，或对自身无法解决的外部阻塞即时报告。范围权限和删除时的版本核对沿用现有约定。参见 [记录、复验和清理](../server/src/data/agent-skills/agent-docs/references/agent-feedback.md)。
 
-用户明确要求整理时，Agent 按指定范围调用 `feedback.list` 和 `feedback.read`。默认查看本人记录，平台范围要求设置写权限，两种范围都按当前项目访问权过滤。共享会话中读取返回 403。固定提示和共享知识目录仅提供操作说明，历史 Markdown 通过显式读取返回。MCP、平台 AI 和 Python 备用命令共用 Agent Docs 路由。[记录与整理](../server/src/data/agent-skills/agent-docs/references/agent-feedback.md)
+`GET /api/sessions/:id/feedback` 是会话创建者的浏览器入口。返回当前原生会话的近期卡片摘要。带 `record_id` 时读取一张卡的正文。卡片通过现有实时连接接收变更信号，正文在点开详情时加载。MCP 继续使用 `feedback`。
 
-用户明确要求删除时，用 `feedback.read` 传 `scope: "mine"` 核对本人记录。`feedback.delete` 逐条仅接收 `record_id` 和当前 `base_revision`。`POST /api/agent-docs/feedback/:id/delete` 要求 Agent API 写权限、个人会话、本人记录以及当前项目访问权。版本变化返回 409。成功回执表示正文和索引均已移除，再用相同范围读取该记录应返回 404。中断后可以沿用原 ID 和版本重试。Python 备用命令为 `delete-feedback`。
 
 ## agent 共享链接
 

@@ -64,9 +64,17 @@ for (const agent of ['codex', 'claude']) {
 
       const Database = createRequire(import.meta.url)('../server/node_modules/better-sqlite3');
       const db = new Database(join(root, 'agentmanager.db'));
+      const feedbackId = randomUUID();
+      const feedbackFilename = feedbackId + '.md';
+      const feedbackDir = join(root, 'agent-feedback');
+      mkdirSync(feedbackDir, { recursive: true });
+      writeFileSync(join(feedbackDir, feedbackFilename),
+        '# 校验发布候选\n> 改进范围 流程\n\n## 实际影响\n\n干净环境启动失败。\n');
       try {
-        db.prepare('UPDATE sessions SET cli_type=?,agent_id=?,native_session_id=?,codex_session_id=?,claude_session_id=? WHERE id=?')
+        db.prepare("UPDATE sessions SET mode='session',cli_type=?,agent_id=?,native_session_id=?,codex_session_id=?,claude_session_id=? WHERE id=?")
           .run(agent, agent, native, agent === 'codex' ? native : null, agent === 'claude' ? native : null, session.id);
+        db.prepare("INSERT INTO agent_feedback(id,project_id,user_id,tab_id,project_key,tab_key,request_id,filename,created_at,published,native_id) SELECT ?,project_id,created_by_user_id,id,project_id,id,?,?,?,1,native_session_id FROM sessions WHERE id=?")
+          .run(feedbackId, feedbackId, feedbackFilename, '2026-11-01T16:25:00.000Z', session.id);
         // Codex echoes the client ID. Claude keeps a native user message ID.
         const history = await page.request.get(`/api/sessions/${session.id}/conversation`);
         expect(history.ok()).toBeTruthy();
@@ -128,11 +136,18 @@ for (const agent of ['codex', 'claude']) {
       await page.keyboard.press('Escape');
       await page.reload();
       await expect(handoffCard).toBeVisible();
+      const feedbackCard = chat.getByRole('button', { name: '流程反馈 校验发布候选' });
+      await expect(feedbackCard).toBeVisible();
       for (const { width, height, minimumGap } of [
         { width: 1440, height: 900, minimumGap: 48 },
         { width: 390, height: 600, minimumGap: 32 },
       ]) {
         await page.setViewportSize({ width, height });
+        await feedbackCard.click();
+        const feedbackDialog = page.getByRole('dialog', { name: '校验发布候选' });
+        await expect(feedbackDialog).toContainText('干净环境启动失败。');
+        await page.keyboard.press('Escape');
+        await expect(feedbackDialog).toBeHidden();
         await expect(brief).toBeVisible();
         await expect(scheduleButton).toBeInViewport();
         const scheduleBounds = (await scheduleButton.boundingBox())!;

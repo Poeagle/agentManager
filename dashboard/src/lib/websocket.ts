@@ -214,6 +214,8 @@ export function connectStream() {
     if (queryClientRef) refreshScheduledTasks(queryClientRef);
     clearKnowledgeCardsRefresh();
     if (queryClientRef) refreshTabKnowledgeChanges(queryClientRef);
+    void queryClientRef?.invalidateQueries({ queryKey: ['session-feedback'] });
+    void queryClientRef?.invalidateQueries({ queryKey: ['session-feedback-detail'] });
     void queryClientRef?.invalidateQueries({ queryKey: ['tab-knowledge-change'] });
     void queryClientRef?.invalidateQueries({ queryKey: ['shared-knowledge'] });
     void queryClientRef?.invalidateQueries({ queryKey: ['conversation-controls'] });
@@ -248,6 +250,13 @@ export function connectStream() {
       }
       if (event.type === 'scheduled-task.changed') {
         if (queryClientRef) refreshScheduledTasks(queryClientRef);
+        return;
+      }
+      if (event.type === 'feedback.changed' && event.session_id) {
+        const queryKey = ['session-feedback', event.session_id];
+        void queryClientRef?.cancelQueries({ queryKey });
+        void queryClientRef?.invalidateQueries({ queryKey });
+        void queryClientRef?.invalidateQueries({ queryKey: ['session-feedback-detail', event.session_id] });
         return;
       }
       if(event.type==='knowledge.changed' && event.session_id){
