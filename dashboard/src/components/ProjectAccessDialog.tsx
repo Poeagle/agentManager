@@ -6,7 +6,7 @@ import {Dialog} from './Dialog';
 const empty=():ProjectToolPermissions=>({access_level:null,can_session:false,can_terminal:false,session_clients:[]});
 const levels:Record<SessionAccessLevel,string>={read:'只读',write:'可操作',delete:'可删除'};
 
-export function ProjectAccessDialog({projectId,name,ownerId,onClose}:{projectId:string;name:string;ownerId:string|null;onClose:()=>void}){
+export function ProjectAccessDialog({projectId,name,ownerId,onClose,readOnly}:{projectId:string;name:string;ownerId:string|null;onClose?:()=>void;readOnly?:boolean}){
   const client=useQueryClient();
   const query=useQuery({queryKey:['project-access',projectId],queryFn:()=>api.projects.access(projectId),retry:false});
   const [selected,setSelected]=useState(''),[draft,setDraft]=useState<ProjectToolPermissions>(empty);
@@ -23,7 +23,7 @@ export function ProjectAccessDialog({projectId,name,ownerId,onClose}:{projectId:
     void client.invalidateQueries({queryKey:['projects']});
     void client.invalidateQueries({queryKey:['project-sessions',projectId]});
   }catch(e){setError(e instanceof Error?e.message:'项目授权更新失败');}finally{setBusy(false);}}
-  return <Dialog title={`项目授权 · ${name}`} onClose={onClose} busy={busy}>
+  const form = <fieldset className="min-w-0" disabled={readOnly}>
     <p className="mb-3 text-xs" style={{color:'var(--text-secondary)'}}>项目权限是 agent 权限的上限。修改权限会停止该用户正在运行的会话。</p>
     {query.isPending?<p role="status">读取中…</p>:query.isError?<p role="alert">读取项目授权失败，请关闭后重试。</p>:<>
       <div className="flex flex-wrap items-end gap-2 text-xs">
@@ -41,5 +41,6 @@ export function ProjectAccessDialog({projectId,name,ownerId,onClose}:{projectId:
       </div>
     </>}
     {notice&&<p role="status" className="mt-3 text-xs">{notice}</p>}{error&&<p role="alert" className="mt-3 text-xs" style={{color:'var(--error)'}}>{error}</p>}
-  </Dialog>;
+  </fieldset>;
+  return onClose ? <Dialog title={`项目授权 · ${name}`} onClose={onClose} busy={busy}>{form}</Dialog> : form;
 }

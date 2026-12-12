@@ -1,5 +1,15 @@
 # 权限模型
 
+## 权限管理
+
+在「平台管理 → 权限管理」按用户、角色、项目、agent 或个人知识与 Skill 选择资源。用户详情包括角色与额度、功能权限、项目工具、Engine 和账户。只持有项目授权权限的用户可以直接从项目查看或修改授权。个人资源沿用归属和项目范围。「我的 API Key」可配置个人密钥授权范围，「我的账户」保留快捷入口，账号的功能限制同样约束这些 Key。
+
+角色基础授权按最高级别合并。`GET /api/rbac/me` 返回 `catalog`、`permissions`、`features` 和生效的 `feature_limits`。`features` 中每项列出可设置的上限，省略表示继承。多个角色和个人限制取最严的一项，顺序为 `none < read < write < delete`。例如成员角色允许使用 Agent API，审阅角色将 Git 限为只读，个人又禁止文件浏览，则该成员只能查询 Git 且无法使用文件接口。功能限制针对平台操作，项目目录、终端和 agent 创建能力应按各自的权限配置。管理员拥有全部平台权限。
+
+角色创建及更新可传 `feature_limits`，更新时省略会保留已有值。`GET /api/rbac/users/:id/features` 需要用户与角色查看权限，返回 `permissions`、`feature_limits`、`role_limits` 和 `effective_limits`。`PUT` 需要用户查看和角色修改权限，用 `feature_limits` 全量替换个人限制，空对象清除限制。无效键或级别返回 400，管理员目标返回 409。变更会断开受影响的实时连接，重新连接后按最新权限判断。HTTP 操作因功能受限返回 403，agent-docs 目录对当前身份不可见的接口返回 404。
+
+`/api/users/:id/codex-environments` 返回已配置的 Codex 与 Claude 环境，使用响应中的 `agent_id` 和 `id` 区分条目。`PUT` 只提交变更的 `entries`，可选 `inherit`、`deny`、`use`（仅使用）、`allow`（使用和控制）。旧的允许记录保留控制权限。
+
 AgentManager 的授权在服务端按当前用户重新计算。平台功能、项目实例、agent 实例和 Agent 环境各有职责；通过某一层不会自动获得其他层的权限。
 
 ```mermaid

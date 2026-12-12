@@ -11,7 +11,7 @@ import { confirmDiscardProject } from './lib/unsaved-files';
 import { X, LayoutGrid, ArrowUpCircle, Plus, Clock, Loader2, FolderOpen, PanelLeftClose, PanelLeftOpen, ChevronRight, UserRound, Radio, Monitor } from 'lucide-react';
 import { workspaceTools, workspaceToolFor, type WorkspaceTool } from './lib/workspace-tools';
 import { droppedFiles, isFileDrag, type FileUploadRequest } from './lib/file-upload';
-import { hasPermission, usePermissions } from './lib/permissions';
+import { featureAllowed, hasPermission, usePermissions } from './lib/permissions';
 import type { PlatformSection } from './components/PlatformCenter';
 import { ConfirmModal } from './components/ConfirmModal';
 import { CloseTabModal } from './components/CloseTabModal';
@@ -283,8 +283,8 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
     [projectMountOrder, projectTabs],
   );
   const permissionsQuery = usePermissions();
-  const canReadChannels = hasPermission(permissionsQuery.data, 'agent_api');
-  const canWriteChannels = hasPermission(permissionsQuery.data, 'agent_api', 'write');
+  const canReadChannels = hasPermission(permissionsQuery.data, 'agent_api') && featureAllowed(permissionsQuery.data, 'platform_ai');
+  const canWriteChannels = hasPermission(permissionsQuery.data, 'agent_api', 'write') && featureAllowed(permissionsQuery.data, 'platform_ai', 'write');
   const canManageChannels = hasPermission(permissionsQuery.data, 'settings', 'write') && hasPermission(permissionsQuery.data, 'roles', 'write');
   const canManagePersonalChannels = hasPermission(permissionsQuery.data, 'channels', 'write');
   const channelTabs = useQuery({queryKey: [...channelTabsKey, authUser.id], queryFn: platformAiApi.channelTabs,
@@ -325,7 +325,9 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
   const hasActiveProject = projectTabs.some(tab => `project-${tab.projectId}` === activeTabState);
   const canReadSkills = hasPermission(permissionsQuery.data, 'agent_api');
   const canManageProjectAccess = hasPermission(permissionsQuery.data, 'project_access', 'write') || projects.some(project => project.owner_id === authUser.id);
-  const availableTools = workspaceTools.filter(tool => tool.id === 'skills' ? canReadSkills : tool.id !== 'access' || canManageProjectAccess);
+  const toolFeatures = {explorer:'files',git:'git',history:'sessions',scheduled:'scheduled',skills:'skills',access:'projects'};
+  const availableTools = workspaceTools.filter(({id}) => featureAllowed(permissionsQuery.data, toolFeatures[id]) &&
+    (id !== 'skills' || canReadSkills) && (id !== 'access' || canManageProjectAccess));
   const selectedTool = workspaceToolFor(activeTabState);
   const activeTool = selectedTool && (permissionsQuery.isPending || availableTools.some(tool => tool.id === selectedTool)) ? selectedTool : undefined;
   const projectViewTab = activeTabState === PROJECT_DIRECTORY_VIEW || hasActiveProject || activeTool ? activeTabState : lastProjectTab;
@@ -376,7 +378,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
   }, []);
 
   const [platformSection, setPlatformSection] = useState<PlatformSection | null>(null);
-  const notifications=useQuery({queryKey:['notifications',authUser.id],queryFn:()=>notificationApi.list(),enabled:hasPermission(permissionsQuery.data,'agent_api')});
+  const notifications=useQuery({queryKey:['notifications',authUser.id],queryFn:()=>notificationApi.list(),enabled:hasPermission(permissionsQuery.data,'agent_api') && featureAllowed(permissionsQuery.data,'notifications')});
   const showPlatformCenter = platformSection !== null;
   const closePlatformCenter = useCallback(() => {
     setPlatformSection(null);

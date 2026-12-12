@@ -161,6 +161,10 @@ describe('Codex account environments and platform ACLs',()=>{
   expect(canUseEnvironment('codex',account.id,other.id)).toBe(true);
   const list=await app.inject({url:path,headers:{cookie:cookies.admin}});
   expect(list.json().environments).toEqual(expect.arrayContaining([expect.objectContaining({id:'native',access:'deny',effective:false}),expect.objectContaining({id:account.id,access:'allow',effective:true})]));
+  const limited=await app.inject({method:'PUT',url:path,headers:{cookie:cookies.admin},payload:{entries:[{id:account.id,access:'use'}]}});
+  expect(limited.statusCode).toBe(200);
+  const refreshed=await app.inject({url:path,headers:{cookie:cookies.admin}});
+  expect(refreshed.json().environments).toContainEqual(expect.objectContaining({id:account.id,access:'use',effective:true,can_control:false}));
   const reset=await app.inject({method:'PUT',url:path,headers:{cookie:cookies.admin},payload:{entries:[{id:'native',access:'inherit'},{id:account.id,access:'inherit'}]}});
   expect(reset.statusCode).toBe(200);expect(canUseEnvironment('codex','native',other.id)).toBe(true);expect(canUseEnvironment('codex',account.id,other.id)).toBe(false);
   expect((await app.inject({method:'PUT',url:path,headers:{cookie:cookies.admin},payload:{entries:[{id:'unknown',access:'allow'}]}})).statusCode).toBe(400);

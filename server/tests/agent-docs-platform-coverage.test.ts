@@ -14,6 +14,8 @@ import { authHook, createSession, createUser, setProjectToolAccess } from '../sr
 import { getDb } from '../src/db/index.js';
 import { registerApiRoutes, registerApiWebsocket } from '../src/routes/index.js';
 import { agentDocsLaunch } from '../src/services/agent-docs.js';
+import {saveFeatureLimits} from '../src/services/feature-permissions.js';
+import {setUserRoles} from '../src/services/rbac.js';
 import { broadcastEphemeral } from '../src/services/event-store.js';
 import { installPlatformApiRegistry } from '../src/services/platform-ai/api-registry.js';
 import { receiveMessage } from '../src/services/platform-ai/store.js';
@@ -61,6 +63,20 @@ afterEach(async () => {
 function invocation(payload: object) {
   return app.inject({ method: 'POST', url: '/api/agent-docs/invoke', payload, headers: { authorization: 'Bearer ' + memberToken } });
 }
+
+it('discovers personal feature limits only with the required grants and honors the current policy', async()=>{
+  const endpoint_id = 'GET /api/rbac/users/:id/features';
+  const headers = {authorization:'Bearer '+memberToken};
+  const search = async()=> (await app.inject({url:'/api/agent-docs/apis?'+new URLSearchParams({q:endpoint_id}),headers})).json();
+  expect((await search()).endpoints).toHaveLength(0);
+  expect((await invocation({endpoint_id,path_params:{id:other.id}})).statusCode).toBe(404);
+  setUserRoles(member.id,['admin']);
+  expect((await search()).endpoints[0].endpoint_id).toBe(endpoint_id);
+  expect((await invocation({endpoint_id,path_params:{id:other.id}})).statusCode).toBe(200);
+  setUserRoles(member.id,['member']);
+  saveFeatureLimits('user_id',member.id,{tasks:'none'});
+  expect((await invocation({endpoint_id:'GET /api/tasks'})).statusCode).toBe(404);
+});
 
 it('discovers and updates an existing project task through the published MCP workflow', async () => {
   getDb().prepare("INSERT INTO projects (id, name, path, owner_id) VALUES ('another-project', 'Another project', ?, ?)").run(join(fixture.dir, 'another-project'), member.id);

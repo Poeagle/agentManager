@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
-import { Activity, BookOpen, Bot, KeyRound, Settings, Users, X, Loader2, SlidersHorizontal } from 'lucide-react';
+import { Activity, BookOpen, Bot, KeyRound, Settings, Users, X, Loader2, SlidersHorizontal, LayoutGrid, Braces, ChevronRight } from 'lucide-react';
 import type { AuthUser } from '../lib/api';
-import { hasPermission, usePermissions } from '../lib/permissions';
+import { featureAllowed, hasPermission, usePermissions } from '../lib/permissions';
 import { ChangePassword } from './AccountModal';
 import { PermissionCenter } from './PermissionCenter';
 import { ApiKeys } from './ApiKeys';
@@ -24,7 +24,7 @@ const sections = [
   { id: 'assistant', label: '平台 AI', group: '平台', icon: Bot, permission: 'agent_api' },
   { id: 'agents', label: 'Agent 配置', group: '平台', icon: SlidersHorizontal, permission: 'settings' },
   { id: 'settings', label: '平台设置', group: '平台', icon: Settings, permission: 'settings' },
-  { id: 'agent', label: 'Agent API', group: '集成', icon: Bot, permission: 'agent_api' },
+  { id: 'agent', label: 'Agent API', group: '集成', icon: Braces, permission: 'agent_api' },
   { id: 'collaboration-skill', label: 'agent-docs', group: '集成', icon: BookOpen, permission: 'agent_api' },
 ] as const;
 export type PlatformSection = typeof sections[number]['id'];
@@ -39,7 +39,13 @@ export function PlatformCenter({ currentUser, initialSection = 'account', onClos
   const [passwordSaved, setPasswordSaved] = useState(false);
   const dialogRef = useRef<HTMLElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
-  const allowed = sections.filter((section) => section.permission === null || (section.id==='users' ? ['users','roles','project_access'].some(key=>hasPermission(query.data,key)) : hasPermission(query.data, section.permission)));
+  const features:Partial<Record<PlatformSection,string>> = {assistant:'platform_ai', agents:'agent_config', 'collaboration-skill':'agent_docs'};
+  const allowed = sections.filter(section=>{
+    if (section.permission===null) return true;
+    if (section.id==='users') return ['users','roles','project_access','agent_api'].some(key=>hasPermission(query.data,key));
+    const feature = features[section.id];
+    return hasPermission(query.data,section.permission) && (!feature || featureAllowed(query.data,feature));
+  });
   const current = allowed.find((section) => section.id === selected) ?? allowed[0];
   useEffect(() => {
     const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -61,7 +67,11 @@ export function PlatformCenter({ currentUser, initialSection = 'account', onClos
   return (
     <div className="manager-ui-host fixed inset-0 z-40 flex items-center justify-center p-3" style={{ background: 'rgba(0,0,0,.58)' }} onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
       <section ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="platform-center-title" className="manager-ui manager-platform flex h-[calc(100dvh-24px)] w-full max-w-[calc(100vw-24px)] flex-col overflow-hidden rounded border" style={{ background: 'var(--bg-primary)', borderColor: 'var(--border)', color: 'var(--text-primary)' }}>
-        <header className="manager-platform-header flex shrink-0 items-center justify-between border-b" style={{ borderColor: 'var(--border)' }}><h2 id="platform-center-title" className="text-base font-semibold">平台管理</h2><button ref={closeButtonRef} aria-label="关闭平台管理" onClick={onClose} className="rounded-md p-2 hover:opacity-70"><X className="h-5 w-5" /></button></header>
+        <header className="manager-platform-header flex shrink-0 items-center border-b" style={{ borderColor: 'var(--border)' }}>
+          <LayoutGrid size={18} color="var(--accent)"/><h2 id="platform-center-title" className="font-semibold">平台管理</h2>
+          <ChevronRight size={14} color="var(--text-muted)"/><span>{current.label}</span>
+          <button ref={closeButtonRef} aria-label="关闭平台管理" onClick={onClose} className="ml-auto rounded-md"><X size={17}/></button>
+        </header>
         {query.isPending ? <div className="flex flex-1 items-center justify-center gap-2 text-sm"><Loader2 className="h-4 w-4 animate-spin" />正在加载权限…</div> : query.error ? <div role="alert" className="p-6 text-sm">权限加载失败：{query.error.message}<button onClick={() => { void query.refetch(); }} className="ml-3 underline">重试</button></div> : (
           <div className="flex min-h-0 flex-1 flex-col sm:flex-row">
             <nav aria-label="平台管理分类" className="manager-navigation flex shrink-0 overflow-x-auto border-b sm:flex-col sm:overflow-y-auto sm:border-r sm:border-b-0" style={{ borderColor: 'var(--border)', background: 'var(--bg-primary)' }}>
@@ -71,8 +81,7 @@ export function PlatformCenter({ currentUser, initialSection = 'account', onClos
               })}
             </nav>
             <div className="min-h-0 min-w-0 flex-1 flex flex-col">
-              <div className="manager-section-heading shrink-0 border-b font-semibold" style={{ borderColor: 'var(--border)' }}>{current.label}</div>
-              <div className="platform-center-scroll manager-content min-h-0 flex-1 overflow-y-auto">
+              <div key={current.id} data-section={current.id} className="platform-center-scroll manager-content min-h-0 flex-1 overflow-y-auto">
                 <Suspense fallback={<div className="p-6 text-sm">正在加载…</div>}>
                   {current.id === 'account' && <div className="page-content py-3">
                     <div className="account-overview mb-3">
@@ -80,12 +89,12 @@ export function PlatformCenter({ currentUser, initialSection = 'account', onClos
                       <div className="account-actions"><button type="button" onClick={()=>{setPasswordSaved(false);setPasswordOpen(true);}} className="rounded border px-3 py-1.5 text-xs" style={{borderColor:'var(--border)'}}>修改密码</button><button type="button" onClick={onLogout} className="rounded border px-3 py-1.5 text-xs" style={{borderColor:'var(--border)',color:'var(--text-primary)'}}>退出登录</button></div>
                     </div>
                     {passwordSaved&&<p role="status" className="mt-2 text-xs" style={{color:'var(--success)'}}>密码已修改</p>}
-                    {query.data&&<ApiKeys permissions={query.data} />}
+                    {query.data&&featureAllowed(query.data,'api_keys')&&<ApiKeys permissions={query.data} />}
                     {passwordOpen&&<Dialog title="修改密码" appearance="manager" onClose={()=>setPasswordOpen(false)}><ChangePassword inDialog onSuccess={()=>{setPasswordOpen(false);setPasswordSaved(true);}}/></Dialog>}
                   </div>}
                   {current.id === 'users' && query.data && <PermissionCenter currentUser={currentUser} permissions={query.data} />}
                   {current.id === 'settings' && <SettingsPanel administrator={currentUser.role==='admin'} embedded onClose={onClose} readOnly={!hasPermission(query.data, 'settings', 'write')} />}
-                  {current.id === 'agents' && <AgentManagement readOnly={!hasPermission(query.data, 'settings', 'write')} />}
+                  {current.id === 'agents' && <AgentManagement readOnly={!hasPermission(query.data, 'settings', 'write') || !featureAllowed(query.data,'agent_config','write')} />}
                   {current.id === 'assistant' && query.data && <PlatformAi permissions={query.data} onOpenSession={onOpenSession} />}
                   {current.id === 'agent' && <AgentGuide embedded onClose={onClose} />}
                   {current.id === 'collaboration-skill' && <CollaborationSkill />}

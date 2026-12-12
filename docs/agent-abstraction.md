@@ -1,5 +1,7 @@
 # Agent 接入架构
 
+环境授权分别判断 `canUse`（托管会话）和 `canControl`（控制环境）。Codex 与 Claude 的环境均支持按用户继承、禁止、仅使用或允许控制。适配器负责解析环境 ID 和可用状态，平台在权限管理页显示两项结果。见[权限模型](permissions.md)。
+
 平台按功能组合接口，各 Agent 负责自己的协议和实现。注册入口为
 `server/src/services/agents/index.ts`，纯注册表位于 `registry.ts`；注册表不引用具体厂商。
 

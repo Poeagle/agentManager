@@ -101,8 +101,9 @@ test('all platform lists and expanded lists retain the same table structure', as
   const navigation = platform.getByRole('navigation', { name: '平台管理分类' });
   await navigation.getByRole('button', {name:'权限管理',exact:true}).click();
   let managerBaseline: Awaited<ReturnType<typeof structure>> | undefined;
-  for (const [section, table] of [['用户权限', '用户列表'], ['角色定义', '角色列表']] as const) {
+  for (const [section, table] of [['用户权限', '用户角色分配'], ['角色定义', '角色授权']] as const) {
     await platform.getByRole('button', { name: section, exact: true }).click();
+    if (section==='用户权限') await platform.getByRole('button',{name:'角色与额度'}).click();
     const list = platform.getByRole('table', { name: table, exact: true });
     await expect(list.locator('tbody > tr').first()).toBeVisible();
     const current = await structure(list);managerBaseline ??= current;expect(current).toEqual(managerBaseline);

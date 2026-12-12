@@ -14,7 +14,9 @@ import {getDb} from '../db/index.js';
 import {requirePermission,userHasPermission,userRoleIds} from '../services/rbac.js';
 import {userCanUseSessionTool,userCanUseToolForProject} from '../auth.js';
 import {allCodexEnvironments,getCodexEnvironment,environmentConnection,visibleCodexEnvironments,saveCodexEnvironment,deleteCodexEnvironment,preflightEnvironment,sessionEnvironmentId} from '../services/agents/codex/environments.js';
-import {assertEnvironmentUse,canControlEnvironment,canUseEnvironment,canUseSessionEnvironment,environmentUserOverride,environmentAccessChanged} from '../services/agents/environment-access.js';
+import {assertEnvironmentUse,canControlEnvironment,canUseEnvironment,canUseSessionEnvironment,environmentGrant,environmentAccessChanged} from '../services/agents/environment-access.js';
+import {revokeUserConnections} from '../services/user-connections.js';
+import {readAgentManagement} from '../services/agents/management-store.js';
 import {readEngineModelsForEnvironment} from '../services/agents/codex/controls.js';
 import {getSession,killSession} from '../services/session-manager.js';
 import {transferCodexEnvironment} from '../services/agents/codex/environment-transfer.js';
@@ -53,6 +55,15 @@ const resetCreditRequest=z.strictObject({
  expected_email:z.string().trim().min(1).max(320),
  request_id:z.uuid(),
 });
+
+function managedEnvironments() {
+  const codex = allCodexEnvironments().map(({id,name,kind,enabled}) => ({id,name,kind,enabled,agent_id:'codex'}));
+  const claude = readAgentManagement('claude').providers.map(provider => ({
+    id:`claude-provider:${provider.id}`, name:provider.name, enabled:provider.enabled,
+    kind:provider.id==='anthropic'?'native':'provider', agent_id:'claude',
+  }));
+  return [...codex,...claude];
+}
 
 type UsageRebuild = {state:'running'|'completed'|'failed'; error?:string};
 
@@ -119,7 +130,10 @@ export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
   if(!requirePermission(req,reply,'users','read')||!requirePermission(req,reply,'settings','read'))return;
   const user=getDb().prepare('SELECT id,role,disabled FROM users WHERE id=?').get(req.params.id) as {id:string;role:string;disabled:number}|undefined;
   if(!user)return reply.code(404).send({error:'用户不存在'});
-  return {environments:allCodexEnvironments().map(e=>({id:e.id,name:e.name,enabled:e.enabled,kind:e.kind,access:environmentUserOverride(e.id,user.id)===null?'inherit':environmentUserOverride(e.id,user.id)?'allow':'deny',effective:!user.disabled&&e.enabled&&canUseEnvironment('codex',e.id,user.id),can_control:!user.disabled&&e.enabled&&canControlEnvironment(e.id,user.id)})),administrator:user.role==='admin'};
+  return {environments:managedEnvironments().map(e=>({...e,access:environmentGrant(e.id,user.id),
+    effective:!user.disabled&&e.enabled&&canUseEnvironment(e.agent_id,e.id,user.id),
+    can_control:!user.disabled&&e.enabled&&canControlEnvironment(e.id,user.id,e.agent_id),
+  })),administrator:user.role==='admin'};
  });
  app.put<{Params:{id:string};Body:{entries?:unknown}}>('/users/:id/codex-environments',async(req,reply)=>{
   if(!requirePermission(req,reply,'users','write')||!requirePermission(req,reply,'settings','write'))return;
@@ -127,9 +141,19 @@ export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
   if(!user)return reply.code(404).send({error:'用户不存在'});
   if(user.role==='admin')return reply.code(400).send({error:'管理员始终可以使用已配置的 Engine'});
   if(userRoleIds(user.id).some(id=>id!=='member')&&!requirePermission(req,reply,'roles','write'))return;
-  const entries=req.body?.entries, valid=new Set(allCodexEnvironments().map(e=>e.id));
-  if(!Array.isArray(entries)||entries.length>200||entries.some(e=>!e||typeof e!=='object'||typeof e.id!=='string'||!valid.has(e.id)||!['inherit','allow','deny'].includes(e.access))||new Set(entries.map(e=>e.id)).size!==entries.length)return reply.code(400).send({error:'Engine 授权无效'});
-  getDb().transaction(()=>{for(const e of entries){if(e.access==='inherit')getDb().prepare('DELETE FROM agent_environment_user_access WHERE environment_id=? AND user_id=?').run(e.id,user.id);else getDb().prepare('INSERT INTO agent_environment_user_access(environment_id,user_id,allowed) VALUES(?,?,?) ON CONFLICT(environment_id,user_id) DO UPDATE SET allowed=excluded.allowed').run(e.id,user.id,e.access==='allow'?1:0);}})();
+  const entries=req.body?.entries, valid=new Set(managedEnvironments().map(e=>e.id));
+  if(!Array.isArray(entries)||entries.length>200||entries.some(e=>!e||typeof e!=='object'||typeof e.id!=='string'||!valid.has(e.id)||!['inherit','allow','use','deny'].includes(e.access))||new Set(entries.map(e=>e.id)).size!==entries.length)return reply.code(400).send({error:'Engine 授权无效'});
+  const db=getDb();
+  const remove=db.prepare('DELETE FROM agent_environment_user_access WHERE environment_id=? AND user_id=?');
+  const save=db.prepare(`INSERT INTO agent_environment_user_access(environment_id,user_id,allowed,can_control) VALUES(?,?,?,?)
+    ON CONFLICT(environment_id,user_id) DO UPDATE SET allowed=excluded.allowed,can_control=excluded.can_control`);
+  db.transaction(()=>{
+    for(const entry of entries) {
+      if(entry.access==='inherit') remove.run(entry.id,user.id);
+      else save.run(entry.id,user.id,Number(entry.access!=='deny'),Number(entry.access==='allow'));
+    }
+  })();
+  revokeUserConnections(user.id);
   environmentAccessChanged();
   const affected=getDb().prepare(`SELECT id FROM sessions WHERE created_by_user_id=? AND status IN ('pending','running','detached','released')`).all(user.id) as Array<{id:string}>;
   const denied=affected.map(row=>getSession(row.id)).filter((session):session is NonNullable<typeof session>=>

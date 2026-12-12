@@ -1,16 +1,16 @@
 import {useEffect,useState} from 'react';
 import {useQuery,useQueryClient} from '@tanstack/react-query';
 import {api,type AuthUser,type MyPermissions,type ProjectToolPermissions,type UserEngineAccess} from '../lib/api';
-import {hasPermission} from '../lib/permissions';
+import {featureAllowed,hasPermission} from '../lib/permissions';
 
 const fieldStyle={background:'var(--bg-primary)',color:'var(--text-primary)',border:'1px solid var(--border)'};
 const empty=():ProjectToolPermissions=>({access_level:null,can_session:false,can_terminal:false,session_clients:[]});
 
 /** Each save changes only this user and the selected resource. */
-export function UserResourcePermissions({user,permissions}:{user:AuthUser;permissions:MyPermissions}) {
+export function UserResourcePermissions({user,permissions,engine}:{user:AuthUser;permissions:MyPermissions;engine:boolean}) {
   return <>
-    {hasPermission(permissions,'project_access')&&<ProjectPermission user={user} canWrite={hasPermission(permissions,'project_access','write')}/>}
-    {hasPermission(permissions,'settings')&&<EnginePermission user={user} canWrite={hasPermission(permissions,'settings','write')&&hasPermission(permissions,'users','write')&&(!user.role_ids?.some(id=>id!=='member')||hasPermission(permissions,'roles','write'))}/>}
+    {!engine&&hasPermission(permissions,'project_access')&&<ProjectPermission user={user} canWrite={hasPermission(permissions,'project_access','write')}/>}
+    {engine&&hasPermission(permissions,'settings')&&<EnginePermission user={user} canWrite={featureAllowed(permissions,'engine_access','write')&&hasPermission(permissions,'settings','write')&&hasPermission(permissions,'users','write')&&(!user.role_ids?.some(id=>id!=='member')||hasPermission(permissions,'roles','write'))}/>}
   </>;
 }
 function ProjectPermission({user,canWrite}:{user:AuthUser;canWrite:boolean}) {
@@ -55,9 +55,9 @@ function EnginePermission({user,canWrite}:{user:AuthUser;canWrite:boolean}) {
   }catch(e){setError(e instanceof Error?e.message:'保存失败');}finally{setSaving(false);}}
   return <section className="space-y-2 border-t pt-3" style={{borderColor:'var(--border)'}} aria-label="Engine 权限">
     <h4 className="text-sm font-semibold">Engine 权限</h4>
-    <p className="text-xs" style={{color:'var(--text-secondary)'}}>“可使用”允许启动托管会话；“可控制”还允许打开该账号的原始终端。单独允许会授予两者，禁止会撤销两者。</p>
+    <p className="text-xs" style={{color:'var(--text-secondary)'}}>仅使用允许启动托管会话。允许控制还可打开该账号的原始终端。</p>
     {query.isPending?<p className="text-xs">读取中…</p>:query.isError?<p role="alert" className="text-xs">Engine 权限读取失败，请关闭后重试。</p>:<>
-      <div className="space-y-1">{query.data?.environments.map(e=><div key={e.id} className="flex flex-wrap items-center gap-2 text-xs"><span className="min-w-32 flex-1">{e.name}{!e.enabled?' · 已停用':''}</span><span style={{color:'var(--text-secondary)'}}>{e.effective?'可使用':'不可使用'} · {e.can_control?'可控制':'不可控制'}</span><select aria-label={`${e.name} Engine 权限`} value={draft[e.id]??e.access} disabled={!canWrite||saving||query.data?.administrator||!!user.disabled} onChange={event=>setDraft(old=>({...old,[e.id]:event.target.value as UserEngineAccess['access']}))} className="rounded px-2 py-1" style={fieldStyle}><option value="inherit">遵循默认策略</option><option value="allow">允许</option><option value="deny">禁止</option></select></div>)}</div>
+      <div className="space-y-1">{query.data?.environments.map(e=><div key={e.id} className="flex flex-wrap items-center gap-2 text-xs"><span className="min-w-32 flex-1">{e.agent_id && <small>{e.agent_id} · </small>}{e.name}{!e.enabled?' · 已停用':''}</span><span style={{color:'var(--text-secondary)'}}>{e.effective?'可使用':'不可使用'} · {e.can_control?'可控制':'不可控制'}</span><select aria-label={`${e.name} Engine 权限`} value={draft[e.id]??e.access} disabled={!canWrite||saving||query.data?.administrator||!!user.disabled} onChange={event=>setDraft(old=>({...old,[e.id]:event.target.value as UserEngineAccess['access']}))} className="rounded px-2 py-1" style={fieldStyle}><option value="inherit">遵循默认策略</option><option value="use">仅使用</option><option value="allow">允许控制</option><option value="deny">禁止</option></select></div>)}</div>
       {canWrite&&!query.data?.administrator&&<button type="button" disabled={saving||!changed||!!user.disabled} onClick={()=>void save()} className="rounded border px-2 py-1 text-xs disabled:opacity-50" style={fieldStyle}>{saving?'保存中…':'保存 Engine 权限'}</button>}
     </>}
     {notice&&<p role="status" className="text-xs">{notice}</p>}{error&&<p role="alert" className="text-xs" style={{color:'var(--error)'}}>{error}</p>}

@@ -8,6 +8,7 @@ import { userRoutes } from '../src/routes/users.js';
 import { settingsRoutes } from '../src/routes/settings.js';
 import { agentRoutes } from '../src/routes/agent.js';
 import { projectRoutes } from '../src/routes/projects.js';
+import { taskRoutes } from '../src/routes/tasks.js';
 import { effectivePermissions, migrateRbac, setRoleGrants, setUserRoles } from '../src/services/rbac.js';
 import { createTestDatabase } from './helpers/database.js';
 
@@ -29,7 +30,7 @@ describe('platform RBAC', () => {
     app = Fastify();
     await app.register(websocket);
     app.addHook('onRequest', authHook);
-    for (const plugin of [rbacRoutes, userRoutes, settingsRoutes, agentRoutes, projectRoutes]) await app.register(plugin, { prefix: '/api' });
+    for (const plugin of [rbacRoutes, userRoutes, settingsRoutes, agentRoutes, projectRoutes, taskRoutes]) await app.register(plugin, { prefix: '/api' });
   });
   afterEach(async () => { await app.close(); cleanup(); });
 
@@ -41,6 +42,31 @@ describe('platform RBAC', () => {
   async function assign(id: string, roleIds: string[]) {
     return app.inject({ method: 'PUT', url: `/api/rbac/users/${id}/roles`, headers: adminHeaders, payload: { role_ids: roleIds } });
   }
+
+  it('applies role and user limits to existing members and restores inherited access', async () => {
+    const role = await customRole({agent_api:'write'});
+    const url = `/api/rbac/roles/${role.id}`;
+    const payload = {name:role.name, permissions:role.permissions};
+    const update = (limits?:unknown) => app.inject({method:'PUT',url,headers:adminHeaders,payload:{...payload,feature_limits:limits}});
+    expect((await update({tasks:'read',git_push:'none'})).json().role.feature_limits).toEqual({tasks:'read',git_push:'none'});
+    expect((await update()).json().role.feature_limits.tasks).toBe('read');
+    expect((await update({unknown:'none'})).statusCode).toBe(400);
+    expect((await assign(memberId, ['member',role.id])).statusCode).toBe(200);
+    const read = () => app.inject({url:'/api/tasks',headers:memberHeaders});
+    expect((await read()).statusCode).toBe(200);
+    const denied=await app.inject({url:'/api/tasks',headers:memberHeaders,method:'POST',payload:{title:'test'}});
+    expect(denied.statusCode).toBe(403);
+    expect(denied.json()).toMatchObject({permission:'tasks',required:'write'});
+    const features = `/api/rbac/users/${memberId}/features`;
+    const save = (limits:object, headers = adminHeaders) => app.inject({url:features,method:'PUT',headers,payload:{feature_limits:limits}});
+    expect((await save({tasks:'none'},memberHeaders)).statusCode).toBe(403);
+    expect((await save({tasks:'none'})).statusCode).toBe(200);
+    expect((await save({tasks:'invalid'})).statusCode).toBe(400);
+    expect((await read()).statusCode).toBe(403);
+    expect((await app.inject({url:'/api/rbac/me',headers:memberHeaders})).json().feature_limits).toMatchObject({tasks:'none',git_push:'none'});
+    expect((await save({})).json().effective_limits).toEqual({tasks:'read',git_push:'none'});
+    expect((await read()).statusCode).toBe(200);
+  });
 
   it('migrates legacy admin, member and project creation rights once', () => {
     getDb().prepare('DELETE FROM rbac_user_roles').run();

@@ -26,6 +26,7 @@ description: Use AgentManager tools for agents, Codex accounts, collaboration, h
 | 记录、整理或清理反馈 | `feedback.record` 登记有证据的流程或 Skill 改进；按用户任务整理、复验和清理。[反馈闭环](references/agent-feedback.md) |
 | 查对话或核对旧交付 | `history.search` → `history.read`。[归档](references/memory.md) · [只读验收](references/mcp.md#核对已有交付) |
 | 查知识、复用 Skill 或授权 | 用 `memory.search / read` 和 `skill.list / search / read`。同主题原地更新，按权限合并、归档或按人授权。[共享知识](references/knowledge.md) |
+| 管理用户功能、角色、项目、agent 和 Engine 权限 | 搜索「用户功能权限上限」并读当前授权与目录，按用户要求只调整对应限制。[权限与分享](references/access.md#分层权限与分享) |
 | 待办、用量、额度、Provider 模型配置、分享等平台操作 | 用 `platform_api.search` 查任务词，`describe` 读单条定义。独立调用可用 `platform_api.batch`。[平台入口](references/access.md#常用平台接口) |
 
 ## 备用入口

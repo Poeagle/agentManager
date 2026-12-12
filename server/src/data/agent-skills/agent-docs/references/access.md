@@ -38,6 +38,12 @@ agent 协作读取需要 Agent API 读权限，协作写入需要对应写权限
 
 ## 分层权限与分享
 
+用 `platform_api` 搜索「用户功能权限上限」，读详情后通过 `invoke` 调用。先读 `GET /api/rbac/me` 的 `features` 和 `feature_limits`。`GET /api/rbac/users/:id/features` 需要用户和角色查看权，返回个人 `feature_limits`、角色 `role_limits`、生效 `effective_limits` 和基础 `permissions`。多角色基础授权取最高，功能限制取最严。受限操作返回 403，当前身份不可见的目录项返回 404。
+
+例如用户要求只允许某成员查看 Git，先读取个人限制，保留其他项并把 `git` 设为 `read`。用 `PUT /api/rbac/users/:id/features` 提交 `path_params` 中目标 `id`、唯一 `request_id` 和完整 `body`，原限制为空时可用 `{"feature_limits":{"git":"read"}}`。写入需要用户查看和角色修改权。清除单项时移除对应键，空对象清除全部个人限制。管理员目标返回 409，无效键或级别返回 400。创建或更新自定义角色也可提交 `feature_limits`，更新时省略会保留已有设置。
+
+用 `GET /api/users/:id/codex-environments` 查询已配置的 Codex 与 Claude Engine，需用户和设置查看权。确认 `agent_id`、`id` 与 `can_control`。同路径 `PUT` 需用户和设置修改权，额外角色还需角色修改权。仅提交变更项，例如 `{"entries":[{"id":"native","access":"use"}]}`。`inherit` 继承，`deny` 禁止，`use` 仅使用，`allow` 允许使用和控制。
+
 平台功能角色、项目实例级别、agent 直授和 Agent 环境使用权共同决定最终权限。项目与 agent 级别均为 `read < write < delete`；项目级别是 agent 直授的上限。创建者在项目可写时仍可删除自己创建的 agent，项目降为只读后不可修改。同项目成员不会自动看到彼此的 agent。agent 创建者或管理员可以通过网页分享入口，或以“agent 授权 只读 可编辑 删除”在接口目录查找 `GET /api/sessions/:id/access`、`PUT /api/sessions/:id/access/:userId`、`DELETE /api/sessions/:id/access/:userId` 管理直授。授权目标必须有项目访问权和当前 Agent 环境使用权。计划共享的新 agent 可用 `allow_private_knowledge: false` 创建。已加载个人记忆或 Skill 的 agent 由本人访问。读取授权列表可看到授予级别、有效级别、授权人和时间；授权变更写入事件历史。
 
 项目授权由项目所有者、管理员或具备 `project_access` 写权限的人管理。接口为 `GET /api/projects/:id/access`、`PUT /api/projects/:id/access/:userId` 和 `DELETE /api/projects/:id/access/:userId`。写入体包含 `access_level`（`read`、`write`、`delete` 或 `null`）、`can_session`、`can_terminal` 与 `session_clients`。只读项目不能创建会话或终端；终端输入与项目文件、Git 写入需要项目写权限。Agent 环境的“可使用”允许托管会话；“可控制”还允许打开原始终端及账号级控制。撤销环境使用权会停止该用户在该环境运行的会话；已结束的本人记录仍可读取和删除。

@@ -4,6 +4,8 @@ import {Dialog} from './Dialog';
 import {DataTable} from './table/DataTable';
 import {TableActionButton} from './table/TableActions';
 import {useTableModel} from './table/use-table-model';
+import {featureAllowed} from '../lib/permissions';
+import {Plus} from 'lucide-react';
 
 type KeyRecord={id:string;name:string;created_at:string;expires_at:string;last_used_at:string|null;grants:PermissionGrants};
 const rank:Record<PermissionLevel,number>={read:1,write:2,delete:3};
@@ -27,10 +29,10 @@ export function ApiKeys({permissions}:{permissions:MyPermissions}){
   const revoke=async(id:string)=>{setError('');try{await fetchJSON(`/auth/api-keys/${encodeURIComponent(id)}`,{method:'DELETE'});setKeys(current=>current.filter(k=>k.id!==id));}catch(e){setError(e instanceof Error?e.message:'撤销失败');}};
   const input='min-w-0 rounded border px-2 py-1.5 text-sm';
   return <section className="mt-7 flex flex-col gap-3" aria-labelledby="api-keys-title">
-    <div className="flex items-center justify-between gap-3"><h3 id="api-keys-title" className="text-sm font-medium">API Key</h3><button type="button" className="rounded px-3 py-1.5 text-sm" style={{background:'var(--accent)',color:'white'}} onClick={()=>{setError('');setOpen(true);}}>新建 API</button></div>
+    <div className="flex items-center justify-between gap-3"><h3 id="api-keys-title" className="text-sm font-medium">API Key</h3>{featureAllowed(permissions,'api_keys','write') && <button type="button" className="flex items-center gap-1 rounded px-3 py-1.5 text-sm" style={{background:'#165bcd',color:'white'}} onClick={()=>{setError('');setOpen(true);}}><Plus size={14}/>新建 API</button>}</div>
     {error&&!open&&<p role="alert" className="text-xs" style={{color:'var(--error)'}}>{error}</p>}
     <DataTable label="API Key 列表" model={table} actions loading={loading} empty={!table.rows.length} emptyMessage={keys.length?"没有匹配的 API Key":"暂无 API Key"}>
-      {table.rows.map(key=><tr key={key.id}><td>{key.name}</td><td title={describe(key)}>{describe(key)}</td><td>{new Date(key.expires_at).toLocaleString()}</td><td>{key.last_used_at?new Date(key.last_used_at).toLocaleString():'从未使用'}</td><td>{Date.parse(key.expires_at)<=Date.now()?'已过期':'有效'}</td><td><TableActionButton type="button" onClick={()=>void revoke(key.id)}>撤销</TableActionButton></td></tr>)}
+      {table.rows.map(key=><tr key={key.id}><td>{key.name}</td><td title={describe(key)}>{describe(key)}</td><td>{new Date(key.expires_at).toLocaleString()}</td><td>{key.last_used_at?new Date(key.last_used_at).toLocaleString():'从未使用'}</td><td>{Date.parse(key.expires_at)<=Date.now()?'已过期':'有效'}</td><td>{featureAllowed(permissions,'api_keys','delete') && <TableActionButton type="button" onClick={()=>void revoke(key.id)}>撤销</TableActionButton>}</td></tr>)}
     </DataTable>
     {open&&<Dialog appearance="manager" title={secret?'API Key 已创建':'新建 API'} busy={busy} onClose={close}>
       {secret?<div className="flex flex-col gap-3"><p>请立即保存，关闭后无法再次查看。</p><code className="break-all select-all">{secret}</code><div className="flex justify-end"><button type="button" className="rounded px-3 py-1.5 text-sm" style={{background:'var(--accent)',color:'white'}} onClick={close}>完成</button></div></div>:<form onSubmit={create} className="flex flex-col gap-3">

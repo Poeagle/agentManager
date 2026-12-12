@@ -5,13 +5,13 @@ import {Dialog} from './Dialog';
 
 const labels:Record<SessionAccessLevel,string>={read:'只读',write:'可操作',delete:'可删除'};
 
-export function TabAccessDialog({sessionId,label,onClose}:{sessionId:string;label:string;onClose:()=>void}){
+export function TabAccessDialog({sessionId,label,onClose,readOnly}:{sessionId:string;label:string;onClose?:()=>void;readOnly?:boolean}){
   const query=useQuery({queryKey:['session-access',sessionId],queryFn:()=>api.sessions.access(sessionId),retry:false});
   const [selected,setSelected]=useState(''),[level,setLevel]=useState<SessionAccessLevel>('read');
   const [busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
   const userId=selected||query.data?.users[0]?.id||'';
   async function change(action:()=>Promise<unknown>){if(busy)return;setBusy(true);setError('');setNotice('');try{await action();setNotice('授权已更新');void query.refetch();}catch(e){setError(e instanceof Error?e.message:'授权更新失败');}finally{setBusy(false);}}
-  return <Dialog title={`agent 授权 · ${label}`} onClose={onClose} busy={busy}>
+  const form = <fieldset className="min-w-0" disabled={readOnly}>
     <p className="mb-3 text-xs" style={{color:'var(--text-secondary)'}}>接收者需已有项目访问权限。项目权限会限制 agent 最终权限。</p>
     {query.isPending?<p role="status" className="text-sm">读取中…</p>:query.isError?<p role="alert" className="text-sm">无法读取 agent 授权，请关闭后重试。</p>:<>
       <div className="flex flex-wrap items-end gap-2 text-xs">
@@ -24,5 +24,6 @@ export function TabAccessDialog({sessionId,label,onClose}:{sessionId:string;labe
       </div>
     </>}
     {notice&&<p role="status" className="mt-3 text-xs">{notice}</p>}{error&&<p role="alert" className="mt-3 text-xs" style={{color:'var(--error)'}}>{error}</p>}
-  </Dialog>;
+  </fieldset>;
+  return onClose ? <Dialog title={`agent 授权 · ${label}`} onClose={onClose} busy={busy}>{form}</Dialog> : form;
 }

@@ -4,6 +4,7 @@ import { PlatformCenter } from '../src/components/PlatformCenter';
 import type { AuthUser } from '../src/lib/api';
 
 vi.mock('../src/lib/permissions', () => ({
+  featureAllowed: () => true,
   hasPermission: (_data:unknown,key:string) => ['users','roles','project_access'].includes(key),
   usePermissions: () => ({ data: { roles: [], permissions: { users:'read',roles:'read',project_access:'read' } }, isPending: false }),
 }));

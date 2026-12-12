@@ -6,9 +6,15 @@ export interface EnvironmentRecord {id:string;agent_id:string;name:string;kind:s
 export function environmentRecord(id:string):EnvironmentRecord|undefined {
   return getDb().prepare('SELECT * FROM agent_environments WHERE id=?').get(id) as EnvironmentRecord|undefined;
 }
-export function environmentUserOverride(id:string,userId:string):boolean|null {
-  const row=getDb().prepare('SELECT allowed FROM agent_environment_user_access WHERE environment_id=? AND user_id=?').get(id,userId) as {allowed:number}|undefined;
-  return row ? row.allowed===1 : null;
+export function environmentGrant(id:string,userId:string) {
+  const row=getDb().prepare('SELECT allowed,can_control FROM agent_environment_user_access WHERE environment_id=? AND user_id=?').get(id,userId) as {allowed:number;can_control:number}|undefined;
+  if (!row) return 'inherit';
+  if (!row.allowed) return 'deny';
+  return row.can_control ? 'allow' : 'use';
+}
+export function environmentUserOverride(id:string,userId:string,operation:'use'|'control'='use'):boolean|null {
+  const grant=environmentGrant(id,userId);
+  return grant==='inherit' ? null : grant==='allow' || (grant==='use' && operation==='use');
 }
 export function isRetiredEnvironment(id:string|null|undefined):boolean {
  if(!id)return false;const row=environmentRecord(id);if(!row)return false;try{return JSON.parse(row.config).retired===true;}catch{return false;}
@@ -43,7 +49,7 @@ function canUseAdapterEnvironment(agentId:string,id:string|null|undefined,userId
   }
   if(admin)return true;
   if(row&&!row.enabled)return false;
-  const override=agentId==='codex'?environmentUserOverride(id,userId):null;
+  const override=agentId==='codex'?environmentUserOverride(id,userId,operation):null;
   if(override!==null)return override;
   if(row?.allowed_user_ids!==null&&row?.allowed_user_ids!==undefined) {
     try {const users:unknown=JSON.parse(row.allowed_user_ids);return Array.isArray(users)&&users.includes(userId);}catch{return false;}

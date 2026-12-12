@@ -146,13 +146,17 @@ function uploadWithProgress<T>(url: string, file: File, onProgress?: (fraction: 
   });
 }
 
-export interface UserEngineAccess { id:string;name:string;kind:'native'|'provider'|'account';enabled:boolean;access:'inherit'|'allow'|'deny';effective:boolean;can_control:boolean }
+export interface UserEngineAccess { id:string;agent_id?:string;name:string;kind:'native'|'provider'|'account';enabled:boolean;access:'inherit'|'use'|'allow'|'deny';effective:boolean;can_control:boolean }
 export interface AuthUser { id: string; username: string; display_name: string; role: 'admin' | 'member'; role_ids?: string[]; disabled?: number; max_tabs?: number; can_create_projects?: number; created_at?: string; }
 export type PermissionLevel = 'read' | 'write' | 'delete';
 export type PermissionGrants = Record<string, PermissionLevel>;
 export interface PermissionDefinition { key: string; label: string; levels: PermissionLevel[]; }
-export interface PlatformRole { id: string; name: string; description: string; builtin: number; permissions: PermissionGrants; member_count: number; }
-export interface MyPermissions { permissions: PermissionGrants; roles: Array<{ id: string; name: string }>; catalog: PermissionDefinition[]; }
+export type FeatureLimits = Record<string, 'none' | PermissionLevel>;
+export interface FeatureDefinition { key: string; label: string; group: string; levels: Array<'none' | PermissionLevel>; }
+export interface UserFeaturePolicy { permissions: PermissionGrants; feature_limits: FeatureLimits; role_limits: FeatureLimits; effective_limits: FeatureLimits; }
+export interface RoleInput { name: string; description: string; permissions: PermissionGrants; feature_limits?: FeatureLimits; }
+export interface PlatformRole extends RoleInput { id: string; builtin: number; member_count: number; }
+export interface MyPermissions { permissions: PermissionGrants; roles: Array<{ id: string; name: string }>; catalog: PermissionDefinition[]; features?: FeatureDefinition[]; feature_limits?: FeatureLimits; }
 export interface AuthStatus { needsSetup: boolean; authenticated: boolean; user: AuthUser | null; }
 export interface AuthCredentials { username: string; password: string; display_name?: string; }
 export type PromptEnhancerMode = 'base' | 'lite' | 'standard' | 'expert' | 'publish';
@@ -407,11 +411,13 @@ export const api = {
   },
   rbac: {
     me: () => fetchJSON<MyPermissions>('/rbac/me'),
-    roles: () => fetchJSON<{ roles: PlatformRole[]; catalog: PermissionDefinition[] }>('/rbac/roles'),
+    roles: () => fetchJSON<{ roles: PlatformRole[]; catalog: PermissionDefinition[]; features?: FeatureDefinition[] }>('/rbac/roles'),
+    userFeatures: (id:string) => fetchJSON<UserFeaturePolicy>(`/rbac/users/${encodeURIComponent(id)}/features`),
+    saveFeatures: (id:string, feature_limits:FeatureLimits) => fetchJSON<UserFeaturePolicy>(`/rbac/users/${encodeURIComponent(id)}/features`, {method:'PUT', body:JSON.stringify({feature_limits})}),
     assignableRoles: () => fetchJSON<{ roles: Array<Pick<PlatformRole, 'id' | 'name' | 'builtin'>> }>('/rbac/assignable-roles'),
-    createRole: (data: { name: string; description: string; permissions: PermissionGrants }) =>
+    createRole: (data: RoleInput) =>
       fetchJSON<{ role: PlatformRole }>('/rbac/roles', { method: 'POST', body: JSON.stringify(data) }),
-    updateRole: (id: string, data: { name: string; description: string; permissions: PermissionGrants }) =>
+    updateRole: (id: string, data: RoleInput) =>
       fetchJSON<{ role: PlatformRole }>(`/rbac/roles/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
     deleteRole: (id: string) => fetchJSON<{ ok: boolean }>(`/rbac/roles/${id}`, { method: 'DELETE' }),
     assignRoles: (userId: string, roleIds: string[]) =>

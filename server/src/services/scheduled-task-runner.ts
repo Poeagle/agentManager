@@ -1,5 +1,7 @@
 import {broadcastEphemeral} from './event-store.js';
 import {assertEnvironmentUse,canUseSessionEnvironment} from './agents/environment-access.js';
+import { deniedFeature, featureLimits } from './feature-permissions.js';
+import { userHasPermission } from './rbac.js';
 import {readEngineModelsForEnvironment} from './agents/codex/controls.js';
 import {saveModelPreference} from './agents/model-preferences.js';
 import {getAgent,agentForSession} from './agents/index.js';
@@ -209,6 +211,10 @@ async function assertStartConditions(task: ScheduledTaskRow): Promise<void> {
 }
 
 function assertExecutionWindow(task: ScheduledTaskRow): void {
+  if (!userHasPermission(task.user_id,'agent_api','write') ||
+      deniedFeature(featureLimits(task.user_id),['scheduled','scheduled_run','sessions'],'write')) {
+    throw new StartConditionsNotMetError('当前用户没有执行定时任务的权限');
+  }
   if (!isWithinDailyWindow(task, task.timezone)) {
     throw new ExecutionWindowClosedError(`当前不在每日执行时段（${task.daily_start_time}–${task.daily_end_time}，${task.timezone}）`);
   }

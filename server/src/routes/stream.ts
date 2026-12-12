@@ -9,6 +9,7 @@ import {getDb} from '../db/index.js';
 import {personalQuestionRuntime} from '../services/question-attention.js';
 import {registerRequestConnection} from '../services/user-connections.js';
 import {userHasPermission} from '../services/rbac.js';
+import {featureLimits, type Feature} from '../services/feature-permissions.js';
 import {dailyUsageEvent} from '../services/user-daily-usage.js';
 import {quotaHandoffEvent} from '../services/conversation-quota-handoff.js';
 
@@ -21,8 +22,15 @@ export const streamRoutes: FastifyPluginAsync = async (app) => {
     const userId = req.user?.id;
     if (!userId || !registerRequestConnection(req, socket, true)) return;
     const browser = !!readSessionCookie(req) && !req.headers.authorization;
-    // Subscribe to events
+    // Role and personal policy changes close the user's active connections.
+    const limits = featureLimits(userId);
+    const eventFeatures:Record<string,Feature> = {
+      [dailyUsageEvent]:'usage', [codexAccountStatusUpdatedEvent]:'usage', [codexInsightsUpdatedEvent]:'usage',
+      'notification.changed':'notifications','scheduled-task.changed':'scheduled','feedback.changed':'feedback',
+      'knowledge.changed':'knowledge','knowledge.published':'knowledge','session.controls':'session_controls',
+    };
     const unsubscribe = subscribe((event: any) => {
+      if (limits[eventFeatures[event.type]]==='none') return;
       // Internal recovery observation; personalized notifications carry the UI update.
       if(event.type==='session.retry'||event.type===quotaHandoffEvent)return;
       if (event.type === codexAccountStatusUpdatedEvent || event.type === codexInsightsUpdatedEvent) {

@@ -8,6 +8,8 @@ import {capabilities} from '../src/services/agents/types.js';
 import {modelRate} from '../src/services/agents/provider-pricing.js';
 import {
   canUseClaudeEnvironment,
+  canControlClaudeEnvironment,
+  visibleClaudeEnvironments,
   claudeEnvironmentName,
   claudeEnvironmentId,
   claudeProviderEnvironment,
@@ -207,6 +209,10 @@ describe('Claude managed providers',()=>{
    )
    .run(id,owner.id);
   expect(canUseClaudeEnvironment(id,owner.id)).toBe(false);
+  getDb().prepare('UPDATE agent_environment_user_access SET allowed=1,can_control=0 WHERE environment_id=? AND user_id=?').run(id,owner.id);
+  expect(canUseClaudeEnvironment(id,owner.id)).toBe(true);
+  expect(canControlClaudeEnvironment(id,owner.id)).toBe(false);
+  expect(visibleClaudeEnvironments(owner.id)).toContainEqual(expect.objectContaining({id,can_control:false}));
  });
  it('rejects credential mixing and keeps the native environment compatible',()=>{
   create();

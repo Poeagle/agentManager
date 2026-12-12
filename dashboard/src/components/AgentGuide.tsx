@@ -102,7 +102,7 @@ export function AgentGuideModal({
           className="flex items-center justify-between px-6 py-4 border-b shrink-0"
           style={{ borderColor: 'var(--border)' }}
         >
-          <div className="flex items-center gap-2 min-w-0">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
             <Bot className="w-5 h-5 shrink-0" style={{ color: 'var(--accent)' }} />
             <h2 className="text-lg font-semibold truncate" style={{ color: 'var(--text-primary)' }}>
               {context ? `Run ${context.projectName} with Agent API` : 'Agent API'}
@@ -151,7 +151,7 @@ export function AgentGuideModal({
                   style={{ background: 'var(--bg-primary)', border: '1px solid var(--border)' }}
                 >
                   <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
-                  Loaded from <code>{contract.authentication.capabilitiesEndpoint}</code>; this page contains no separate endpoint list.
+                  <span className="min-w-0 break-words">Loaded from <code>{contract.authentication.capabilitiesEndpoint}</code></span>
                 </div>
               </Section>
 

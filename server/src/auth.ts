@@ -17,6 +17,7 @@ import {getDb} from './db/index.js';
 import {config} from './config.js';
 import {runtimeNames} from './services/runtime-namespace.js';
 import {userHasPermission,validateGrants,type PermissionGrants,type PermissionKey,type PermissionLevel} from './services/rbac.js';
+import {deniedFeature, featureLimits, featureRequirement} from './services/feature-permissions.js';
 import {sessionClients,parseSessionClients} from './services/session-clients.js';
 import {requestLoginMetadata,type LoginMetadata} from './services/login-metadata.js';
 import {privateResourcePath} from './services/shared-resources/path-guard.js';
@@ -442,6 +443,12 @@ export async function authHook(req: FastifyRequest, reply: FastifyReply) {
 
   if (PUBLIC_PATHS.has(path)) return;        // public: login not required
   if (!user) return reply.code(401).send({ error: 'Unauthorized' });
+  if (user.role !== 'admin') {
+    const {features,level} = featureRequirement(req.method,req.routeOptions.url ?? path);
+    if (direct || invocation) features.push('agent_docs');
+    const denied = features.length && deniedFeature(featureLimits(user.id),features,level);
+    if (denied) return reply.code(403).send({error:'功能权限不足',permission:denied,required:level});
+  }
   const match=/^\/api\/sessions\/([^/]+)/.exec(path);
   if(match){let id:string;try{id=decodeURIComponent(match[1]);}catch{return reply.code(400).send({error:'无效的会话地址'});}
     const session=getDb().prepare('SELECT agent_id,cli_type,agent_environment_id,created_by_user_id,status FROM sessions WHERE id=?').get(id) as {agent_id:string|null;cli_type:string|null;agent_environment_id:string|null;created_by_user_id:string|null;status:string}|undefined;
@@ -669,7 +676,8 @@ export function sessionAccessLevel(userId:string,sessionId:string):SessionAccess
 
 export function userCanAccessSession(userId:string,sessionId:string,required:SessionAccessLevel='read'):boolean {
   const level=sessionAccessLevel(userId,sessionId);
-  return !!level&&sessionAccessRank[level]>=sessionAccessRank[required]&&userHasPermission(userId,'agent_api',required==='read'?'read':'write');
+  return !!level&&sessionAccessRank[level]>=sessionAccessRank[required]&&userHasPermission(userId,'agent_api',required==='read'?'read':'write')
+    && !deniedFeature(featureLimits(userId),['sessions'],required);
 }
 
 /** Preserve access to one's own finished record after Engine use is revoked. */
@@ -696,6 +704,7 @@ export function userCanUseToolForProject(
 ): boolean {
   const access = getProjectToolAccess(userId, projectId);
   if (!access || sessionAccessRank[access.accessLevel]<sessionAccessRank.write) return false;
+  if (deniedFeature(featureLimits(userId),toolMode === 'terminal' ? ['sessions','session_create','terminal'] : ['sessions','session_create'],'write')) return false;
   return toolMode === 'terminal' ? access.canTerminal : access.canSession && access.sessionClients.includes(cliType);
 }
 
@@ -703,7 +712,8 @@ export function userCanUseSessionTool(userId: string, sessionId: string, cliType
   const row = getDb().prepare('SELECT project_id, mode, created_by_user_id, agent_id, cli_type, agent_environment_id FROM sessions WHERE id = ?').get(sessionId) as
     | { project_id: string | null; mode: string | null; created_by_user_id: string | null;agent_id:string|null;cli_type:string|null;agent_environment_id:string|null }
     | undefined;
-  return !!row&&!isSessionTabPermanentlyClosed(sessionId)&&canUseSessionEnvironment(row,userId)&&userCanAccessSession(userId,sessionId,required);
+  return !!row && (row.mode!=='terminal' || !deniedFeature(featureLimits(userId),['terminal'],required)) &&
+    !isSessionTabPermanentlyClosed(sessionId)&&canUseSessionEnvironment(row,userId)&&userCanAccessSession(userId,sessionId,required);
 }
 
 export function setProjectToolAccess(params: {

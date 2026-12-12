@@ -2,6 +2,7 @@ import { privateKnowledgeAllowedForTab } from '../services/platform-ai/channel-t
 import { isProjectKnowledge, resolveKnowledgeScope, type KnowledgeScopeName } from '../services/shared-knowledge.js';
 import { takePlatformCapabilityScope } from '../services/platform-ai/capability-scope.js';
 import { agentDocsAllowed } from '../services/agent-docs.js';
+import { deniedFeature, featureLimits } from '../services/feature-permissions.js';
 import { FastifyPluginAsync, type FastifyReply } from 'fastify';
 import { readdir, readFile, writeFile, mkdir, rm, mkdtemp, rename, stat } from 'fs/promises';
 import { join, resolve, dirname } from 'path';
@@ -607,6 +608,7 @@ export const skillsRoutes: FastifyPluginAsync = async (app) => {
   app.get('/skills/tab', async (req, reply) => {
     const context = skillContext(req);
     if (!context) return reply.code(401).send({ error: 'Skill 会话身份无效' });
+    if (deniedFeature(featureLimits(context.userId),['skills','agent_docs'],'read')) return reply.code(403).send({error:'没有 Skill 读取权限'});
     reply.header('Cache-Control', 'private, no-store');
     return { skills: await skillCatalogWithReadCounts(context.userId, context.projectId, { allowed: context.privateAllowed, tabId: context.tabId }) };
   });
@@ -615,6 +617,7 @@ export const skillsRoutes: FastifyPluginAsync = async (app) => {
     '/skills/tab/:source/:id', async (req, reply) => {
       const context = skillContext(req);
       if (!context) return reply.code(401).send({ error: 'Skill 会话身份无效' });
+      if (deniedFeature(featureLimits(context.userId),['skills','agent_docs'],'read')) return reply.code(403).send({error:'没有 Skill 读取权限'});
       const userId = context.userId;
       const { project_id } = req.query;
       if (project_id !== undefined) {

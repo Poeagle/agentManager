@@ -426,7 +426,7 @@ export function connectStream() {
 
       if (event.type === 'rbac.changed') {
         void queryClientRef?.invalidateQueries({queryKey:['notifications']});
-        for (const key of ['rbac-me', 'rbac-roles', 'rbac-assignable-roles', 'auth-status', 'users', 'projects']) {
+        for (const key of ['rbac-me', 'rbac-roles', 'rbac-assignable-roles', 'user-features', 'user-engine-access', 'auth-status', 'users', 'projects', 'project-access', 'session-access']) {
           void queryClientRef?.invalidateQueries({ queryKey: [key] });
         }
         return;

@@ -21,6 +21,7 @@ import {callModel,ModelRequestError,PLATFORM_SYSTEM_PROMPT,type ModelMessage,typ
 import {messageAttachments,prepareImages} from './attachments.js';
 import {boundedToolResult,executePlatformTool,isMutatingTool,operationKey,platformApi,PlatformApiError,PLATFORM_TOOLS} from './tools.js';
 import {userHasPermission} from '../rbac.js';
+import {deniedFeature,featureLimits} from '../feature-permissions.js';
 import {assertLiveUser,claimMessage,enqueueNotice,formatTaskNotification,getConversation,trackTask,type Conversation,type InboxMessage,type TrackedTask} from './store.js';
 import {onInboxArrival,publishMessage,refreshConversation} from './live.js';
 import {subscribe,type Event as PlatformEvent} from '../event-store.js';
@@ -315,7 +316,8 @@ export class PlatformAiWorker {
   private assertConversation(conversation: Conversation): void {
     try { assertLiveUser(conversation.user_id); }
     catch { throw new ChannelError('平台用户不存在或已停用', 403, true); }
-    if (!userHasPermission(conversation.user_id, 'agent_api')) throw new ChannelError('平台 AI 使用权限已失效', 403, true);
+    const limits = featureLimits(conversation.user_id);
+    if (!userHasPermission(conversation.user_id, 'agent_api') || deniedFeature(limits,['platform_ai'],'write')) throw new ChannelError('平台 AI 使用权限已失效', 403, true);
     if (!getConversation(conversation.id)) throw new ChannelError('渠道会话已关闭', 404, true);
     if (conversation.channel_id) {
       const binding = getDb().prepare('SELECT user_id FROM platform_ai_bindings WHERE channel_id=? AND external_user_id=?')
@@ -417,7 +419,7 @@ export class PlatformAiWorker {
       }
       let systemPrompt = PLATFORM_SYSTEM_PROMPT;
       if (userHasPermission(conversation.user_id, 'agent_api', 'write')) systemPrompt += '\n\n' + AGENT_FEEDBACK_PROMPT;
-      if (privateKnowledgeAllowedForConversation(conversation) && userHasPermission(conversation.user_id, 'agent_api', 'read')) {
+      if (privateKnowledgeAllowedForConversation(conversation) && !deniedFeature(featureLimits(conversation.user_id),['knowledge'],'read') && userHasPermission(conversation.user_id, 'agent_api', 'read')) {
         const [memory, skills] = await Promise.all([
           knowledgeMemoryContext(undefined, conversation.user_id),
           knowledgeSkillSummaries(undefined, conversation.user_id, undefined, { platform: 4, project: 8 }),

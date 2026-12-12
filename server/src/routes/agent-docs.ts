@@ -38,6 +38,7 @@ import { hasEnabledScheduledTasks, removeSessionTabs, scheduledTabCloseConflict 
 import { sessionRecordDeletionState } from '../services/session-record-deletion.js';
 import { buildAgentDocsApiSearch } from '../services/agent-docs-api-search.js';
 import { effectivePermissions, userHasPermission } from '../services/rbac.js';
+import { deniedFeature, featureLimits, featureRequirement } from '../services/feature-permissions.js';
 import { listTabConversationMemory, readTabConversationMemory, tabMemoryLimits, TabMemoryRegexError } from '../services/tab-conversation-memory.js';
 import { registerAgentKnowledgeRoutes } from './shared-knowledge.js';
 import { registerAgentDocsMcp } from './agent-docs-mcp.js';
@@ -697,6 +698,9 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
         scope = { source, userId: channel.userId, projectId: source.project_id, privateKnowledgeAllowed: channel.privateKnowledgeAllowed, messageId: channel.messageId, conversationId: channel.conversationId };
       } else if (channel) scope = channel;
       if (!scope) return reply.code(401).send({ error: 'Agent 协作凭据无效' });
+      const {features,level} = featureRequirement(req.method,req.routeOptions.url ?? '');
+      const denied = deniedFeature(featureLimits(scope.userId),features,level);
+      if (denied) return reply.code(403).send({error:'功能权限不足',permission:denied,required:level});
       if (req.method === 'POST' && !agentDocsDispatcherPaths.has(req.routeOptions.url ?? '') &&
         !(scope.source ? agentDocsAllowed(scope.source, 'write') : userHasPermission(scope.userId, 'agent_api', 'write'))) {
         return reply.code(403).send({ error: 'Agent 协作写权限不足' });
@@ -825,12 +829,13 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       const query = apiLookup.safeParse(req.query);
       if (!query.success) return reply.code(400).send({ error: '提供关键词或接口 ID，搜索最多返回 10 项' });
       const grants = effectivePermissions(readActor(req).userId);
+      const limits = featureLimits(readActor(req).userId);
       const catalog_version = apiSearch.version;
       if ('q' in query.data) {
         const { q, limit, method } = query.data;
-        return { catalog_version, endpoints: apiSearch.search(q, grants, limit, method) };
+        return { catalog_version, endpoints: apiSearch.search(q, grants, limit, method, limits) };
       }
-      const endpoint = apiSearch.describe(query.data.endpoint_id, grants);
+      const endpoint = apiSearch.describe(query.data.endpoint_id, grants, limits);
       return endpoint ? { catalog_version, endpoint } : reply.code(404).send({ error: '当前身份下找不到该接口' });
     });
 
@@ -838,7 +843,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
       const parsed = platformInvocation.safeParse(req.body);
       if (!parsed.success) return reply.code(400).send({ error: '接口调用参数无效', fields: inputErrorFields(parsed.error) });
       const input = parsed.data, scope = readActor(req);
-      const endpoint = apiSearch.describe(input.endpoint_id, effectivePermissions(scope.userId));
+      const endpoint = apiSearch.describe(input.endpoint_id, effectivePermissions(scope.userId), featureLimits(scope.userId));
       if (!endpoint) return reply.code(404).send({ error: '当前身份下找不到该接口' });
       if (!endpoint.invoke) return reply.code(422).send({ error: '此接口使用其专用入口' });
       const writes = endpoint.method !== 'GET';

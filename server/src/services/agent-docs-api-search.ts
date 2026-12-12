@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify';
+import {deniedFeature,featureRequirement,type FeatureLimits} from './feature-permissions.js';
 import { getAgentApiContract } from '../routes/agent.js';
 import { agentDocsDispatcherPaths } from './agent-docs-mcp.js';
 import { platformApiExtras } from './platform-ai/api-registry.js';
@@ -84,7 +85,13 @@ export function buildAgentDocsApiSearch(app: FastifyInstance) {
     }
   }
 
-  const visible = (entry: Entry, grants: PermissionGrants) => !entry.grant || grantsAllow(grants, ...entry.grant);
+  const visible = (entry: Entry, grants: PermissionGrants, limits:FeatureLimits) => {
+    if (entry.grant && !grantsAllow(grants,...entry.grant)) return false;
+    const {method,path} = entry.endpoint;
+    if (path==='/api/rbac/users/:id/features' && (!grantsAllow(grants,'users','read') || !grantsAllow(grants,'roles',method==='GET'?'read':'write'))) return false;
+    const {features,level} = featureRequirement(method,path);
+    return !deniedFeature(limits,[...features,'agent_docs'],level);
+  };
   const summarize = ({ endpoint }: Entry) => ({
     endpoint_id: endpoint.endpoint_id, category: endpoint.category,
     description: endpoint.description.length > 160 ? endpoint.description.slice(0, 157) + '…' : endpoint.description,
@@ -97,15 +104,15 @@ export function buildAgentDocsApiSearch(app: FastifyInstance) {
     version: contract.version,
     endpointIds: new Set([...catalog.values()].map(({ endpoint }) =>
       `${endpoint.method === 'WS' ? 'GET' : endpoint.method} ${endpoint.path}`)),
-    list(grants: PermissionGrants) {
-      return [...catalog.values()].filter(entry => entry.endpoint.access !== 'internal' && visible(entry, grants)).map(summarize);
+    list(grants: PermissionGrants, limits:FeatureLimits={}) {
+      return [...catalog.values()].filter(entry => entry.endpoint.access !== 'internal' && visible(entry, grants, limits)).map(summarize);
     },
-    describe(id: string, grants: PermissionGrants) {
+    describe(id: string, grants: PermissionGrants, limits:FeatureLimits={}) {
       const entry = catalog.get(normalize(id));
-      return entry && visible(entry, grants) ? entry.endpoint : undefined;
+      return entry && visible(entry, grants, limits) ? entry.endpoint : undefined;
     },
-    search(query: string, grants: PermissionGrants, limit: number, method?: string) {
-      const allowed = (entry: Entry) => entry.endpoint.access !== 'internal' && (!method || entry.endpoint.method === method) && visible(entry, grants);
+    search(query: string, grants: PermissionGrants, limit: number, method?: string, limits:FeatureLimits={}) {
+      const allowed = (entry: Entry) => entry.endpoint.access !== 'internal' && (!method || entry.endpoint.method === method) && visible(entry, grants, limits);
       const exact = catalog.get(normalize(query));
       if (exact) return allowed(exact) ? [summarize(exact)] : [];
       const tokens = terms(query);

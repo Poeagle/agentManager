@@ -12,7 +12,7 @@ import { copyConversationText } from '../lib/conversation-clipboard';
 import { ConversationImagePreviewRoot } from './ConversationImagePreview';
 import { AiMessageImages } from './AiMessageImages';
 import { type MyPermissions } from '../lib/api';
-import { hasPermission } from '../lib/permissions';
+import { featureAllowed, hasPermission } from '../lib/permissions';
 import { platformAiApi, type AiMessage, type ModelProbeResult, type PlatformAiConfig } from '../lib/platform-ai';
 
 const fieldStyle = { background: 'var(--bg-primary)', borderColor: 'var(--border)', color: 'var(--text-primary)' };
@@ -27,8 +27,8 @@ const statusLabels: Record<string, string> = {
 
 export function PlatformAiPanel({ permissions, onOpenSession }: {permissions: MyPermissions; onOpenSession: (projectId: string, sessionId: string) => void}) {
   const [tab, setTab] = useState('chat');
-  const canConfigure = hasPermission(permissions, 'settings', 'write');
-  const canSend = hasPermission(permissions, 'agent_api', 'write');
+  const canSend = hasPermission(permissions, 'agent_api', 'write') && featureAllowed(permissions,'platform_ai','write');
+  const canConfigure = hasPermission(permissions, 'settings', 'write') && featureAllowed(permissions,'platform_ai','write') && featureAllowed(permissions,'ai_sources','write');
   const status = useQuery({ queryKey: ['platform-ai-status'], queryFn: platformAiApi.status, refetchInterval: 15000 });
   const tabs = [{id: 'chat', label: '对话'}, {id: 'tasks', label: '任务跟踪'}, {id: 'deliveries', label: '通知记录'}, {id: 'tools', label: '平台能力'}, ...(canConfigure ? [{id: 'config', label: '模型配置'}] : [])];
   return <div className="flex h-full min-h-0 flex-col">

@@ -40,6 +40,12 @@ export function migrateRbac(db: Database.Database, migrateUsers: boolean): void 
       PRIMARY KEY(user_id, role_id)
     );
     CREATE INDEX IF NOT EXISTS idx_rbac_user_roles_role ON rbac_user_roles(role_id);
+    CREATE TABLE IF NOT EXISTS rbac_feature_limits (
+      user_id TEXT UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+      role_id TEXT UNIQUE REFERENCES rbac_roles(id) ON DELETE CASCADE,
+      limits TEXT NOT NULL,
+      CHECK((user_id IS NULL) <> (role_id IS NULL))
+    );
   `);
   for (const role of BUILTINS) {
     db.prepare('INSERT OR IGNORE INTO rbac_roles (id, name, description, builtin) VALUES (?, ?, ?, 1)').run(role.id, role.name, role.description);

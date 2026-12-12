@@ -5,8 +5,8 @@ import { Dialog } from './Dialog';
 
 const button = 'rounded border border-[var(--border)] px-2.5 py-1.5 hover:bg-[var(--bg-tertiary)] disabled:opacity-50';
 
-export function PersonalKnowledgeAccessDialog({ target, title, archived, onClose }: {
-  target: PersonalKnowledgeAccess; title: string; archived?: boolean; onClose: () => void;
+export function PersonalKnowledgeAccessDialog({ target, title, archived, onClose, readOnly }: {
+  target: PersonalKnowledgeAccess; title: string; archived?: boolean; onClose?: () => void;readOnly?:boolean;
 }) {
   const client = useQueryClient();
   const queryKey = ['personal-knowledge-access', target] as const;
@@ -19,7 +19,7 @@ export function PersonalKnowledgeAccessDialog({ target, title, archived, onClose
   const data = access.data;
   const candidates = data?.users.filter(user => !data.grants.some(grant => grant.id === user.id)) ?? [];
   const selected = candidates.find(user => user.id === selectedId)?.id ?? '';
-  return <Dialog title={`按人授权 · ${title}`} onClose={onClose} busy={edit.isPending} appearance="manager">
+  const form = <fieldset className="min-w-0" disabled={readOnly}>
     <p className="mb-3 text-xs text-[var(--text-secondary)]">
       {archived ? '条目已归档。你可以撤销已有授权。' : `获授权的用户和他们的个人 Agent 可以读取。${target.scope === 'private-project' ? '接收者还需要已有项目访问权限。' : ''}`}
     </p>
@@ -51,5 +51,6 @@ export function PersonalKnowledgeAccessDialog({ target, title, archived, onClose
     </>}
     {edit.isError && <p role="alert" className="mt-2 text-xs text-[var(--error)]">{edit.error.message}</p>}
     {edit.isSuccess && <p role="status" className="mt-2 text-xs">授权已更新</p>}
-  </Dialog>;
+  </fieldset>;
+  return onClose ? <Dialog title={`按人授权 · ${title}`} onClose={onClose} busy={edit.isPending} appearance="manager">{form}</Dialog> : form;
 }

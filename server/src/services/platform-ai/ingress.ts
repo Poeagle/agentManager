@@ -1,6 +1,7 @@
 import { findUserById } from '../../auth.js';
 import { getDb } from '../../db/index.js';
 import { userHasPermission } from '../rbac.js';
+import {deniedFeature,featureLimits} from '../feature-permissions.js';
 import { ChannelError, type Channel, type InboundMessage } from './channels.js';
 import { receiveMessage } from './store.js';
 
@@ -20,6 +21,6 @@ export function acceptChannelMessage(channel: Channel, message: InboundMessage) 
     .get(channel.id, message.externalUserId) as {user_id: string} | undefined;
   const user = binding && findUserById(binding.user_id);
   if (!user || user.disabled) throw new ChannelError('外部用户尚未绑定有效的平台用户，请联系管理员绑定', 403, true);
-  if (!userHasPermission(user.id, 'agent_api', 'write')) throw new ChannelError('平台用户尚无发送 AI 指令的权限', 403, true);
+  if (!userHasPermission(user.id, 'agent_api', 'write') || deniedFeature(featureLimits(user.id),['platform_ai'],'write')) throw new ChannelError('平台用户尚无发送 AI 指令的权限', 403, true);
   return receiveMessage({userId: user.id, channelId: channel.id, ...message});
 }

@@ -802,7 +802,7 @@ export function visibleClaudeEnvironments(userId: string) {
     const native = provider.id === 'anthropic';
     return [{id, name:native ? 'Anthropic 原生' : provider.name,
       kind:native ? 'native' : 'provider', enabled:true, provider:provider.id,
-      auth_mode:provider.authentication.status === 'authenticated' ? 'api' : null, can_control:true}];
+      auth_mode:provider.authentication.status === 'authenticated' ? 'api' : null, can_control:canControlClaudeEnvironment(id,userId)}];
   });
 }
 
@@ -851,14 +851,10 @@ export function canControlClaudeEnvironment(
 ): boolean {
   environmentId = claudeEnvironmentId(environmentId);
   if (!canUseClaudeEnvironment(environmentId, userId)) return false;
-  if (!environmentId) return true;
-  const override = environmentUserOverride(environmentId, userId);
-  if (override !== null) return override;
-  return (
-    (getDb()
-      .prepare('SELECT role FROM users WHERE id=?')
-      .get(userId) as { role?: string } | undefined)?.role === 'admin'
-  );
+  const user = getDb().prepare('SELECT role FROM users WHERE id=? AND disabled=0').get(userId) as {role:string}|undefined;
+  if (user?.role==='admin') return true;
+  const override = environmentUserOverride(environmentId || claudeEnvironmentName('anthropic'), userId, 'control');
+  return override ?? !environmentId;
 }
 
 export function claudeRuntimeProvider(
