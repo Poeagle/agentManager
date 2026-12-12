@@ -2,7 +2,7 @@ import {Fragment} from 'react';
 import type {ConversationCostEstimate,ConversationInterval,ConversationMessage,ConversationStatistics} from '../lib/api';
 import {formatConversationTimestamp} from '../lib/conversation-timing';
 import {cacheHitColor,coverageReason,intervalCoverageText,recordedCachePercent,totalInputTokens,uncachedInputTokens} from '../lib/session-metadata';
-import {formatEstimatedTokenCost} from './estimated-token-cost';
+import {compactUsageCosts,formatEstimatedTokenCost} from './estimated-token-cost';
 const number=(value:number)=>new Intl.NumberFormat('en',{notation:'compact',maximumFractionDigits:1}).format(value);
 const valid=(value:number|null|undefined)=>typeof value==='number'&&Number.isFinite(value)&&value>=0?value:null;
 /** Every displayed field belongs to the same recorded interval. Cache hit is a
@@ -32,7 +32,8 @@ export function UsageStatisticsLabel({value,description,shared=false,quotaPercen
  const partialPrefix=!coverage&&!complete?'≥':'';
  const count=(n:number|null|undefined)=>valid(n)===null||!complete&&!value?.requests&&n===0?'—':partialPrefix+n;
  const formatted=(value:number|null|undefined)=>{const n=valid(value);return n===null?'—':partialPrefix+number(n);};
- const costs=value?.costs?.length?value.costs:value?.cost!==null?[value?.cost]:[];
+ const estimates=value?.costs?.length?value.costs:value?.cost!==null?[value?.cost]:[];
+ const costs=value?.costs?.length?compactUsageCosts(value.costs):estimates;
  const quota = valid(quotaPercent);
  const quotaText = quota === null ? null : quota.toFixed(2)+'%';
  const exact=(value:number|null|undefined)=>valid(value)===null?'unknown':new Intl.NumberFormat('en').format(value!);
@@ -44,14 +45,14 @@ export function UsageStatisticsLabel({value,description,shared=false,quotaPercen
   coverage&&coverage!=='complete'?coverageLabel+'。'+(value?.reasons??[]).map(reason=>coverageReason[reason]).join('、'):!complete?'Partial recorded interval: ≥ marks a lower bound.':'',
   'Rounds count recorded model requests. Calls count native tool calls. One request issuing three tools is 1 round | 3 calls.',
   quotaText ? `今日观测到的周额度耗用估算 ${quotaText}。` : '',
-  ...costs.map(cost=>`Estimated ${currency(cost)}: ${cost?.amount==null?'unknown':formatEstimatedTokenCost(cost.amount,cost.unit,false)}. ${cost?.rate_date?`Rate date ${cost.rate_date}. `:''}${cost?.amount==null?'Pricing is unavailable until usage and applicable rates are recorded. ':''}* marks incomplete usage or pricing coverage. ${cost?.basis==='api'?'Based on recorded requests and public API tariffs.':cost?.basis==='public_usd_reference'?'USD-equivalent estimate based on public model tariffs, not an invoice.':'Reference estimate based on each request’s model and speed.'}`),
+  ...estimates.map(cost=>`Estimated ${currency(cost)}: ${cost?.amount==null?'unknown':formatEstimatedTokenCost(cost.amount,cost.unit,false)}. ${cost?.rate_date?`Rate date ${cost.rate_date}. `:''}${cost?.amount==null?'Pricing is unavailable until usage and applicable rates are recorded. ':''}* marks incomplete usage or pricing coverage. ${cost?.basis==='api'?'Based on recorded requests and public API tariffs.':cost?.basis==='public_usd_reference'?'USD-equivalent estimate based on public model tariffs, not an invoice.':'Reference estimate based on each request’s model and speed.'}`),
   !costs.length?'Pricing unavailable for this engine.':'',
  ].filter(Boolean).join(' ');
  const estimate=(field:'amount'|'input'|'cache'|'reasoning'|'output',label:string)=>costs.map((cost,index)=>{
   const amount=field==='amount'?cost?.amount:cost?.breakdown?.[field];
   const total=field==='amount'&&amount!=null;
   return <Fragment key={index}>{index>0&&' / '}<span className={total?'session-chat-estimated-cost session-chat-estimated-cost--total':'session-chat-estimated-cost'}
-    title={`Estimated ${label} (${currency(cost)})`}>{formatEstimatedTokenCost(amount,cost?.unit??'USD',!cost?.complete||!complete,costs.length>1)}</span></Fragment>;
+    title={cost?.unit===''?`Estimated ${label}`:`Estimated ${label} (${currency(cost)})`}>{formatEstimatedTokenCost(amount,cost?.unit??'USD',!cost?.complete||!complete)}</span></Fragment>;
  });
  const fieldEstimates=costs.some(Boolean)&&!!tokens;
  const values=[<Fragment key="total">{formatted(tokens?.total_tokens)}{costs.length>0&&<> ({estimate('amount','total')}{quotaText && <> | <span title="今日观测到的周额度耗用估算">{quotaText}</span></>})</>}</Fragment>,<Fragment key="input">{formatted(input)}{fieldEstimates&&<> ({estimate('input','uncached input')})</>}</Fragment>,<Fragment key="cache">{formatted(cached)}{(cached!==null||fieldEstimates)&&<> ({fieldEstimates&&estimate('cache','cached input')}{cached!==null&&<>{fieldEstimates&&' | '}<span className="session-chat-cache-hit" title={`Cache hit rate = cached input / input: ${hitText}${!complete?' (recorded requests only)':''}`} style={{color:cacheHitColor(hit)}}>{hitText}</span></>})</>}</Fragment>,<Fragment key="reasoning">{formatted(tokens?.reasoning_output_tokens)}{fieldEstimates&&<> ({estimate('reasoning','reasoning, included in output')})</>}</Fragment>,<Fragment key="output">{formatted(output)}{fieldEstimates&&<> ({estimate('output','output, including reasoning')})</>}</Fragment>];

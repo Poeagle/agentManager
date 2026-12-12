@@ -5,6 +5,15 @@ const base={sequence:1,turn_id:'turn',tokens:{total_tokens:1000},requests:3,tool
 const interval={tokens:{total_tokens:200},requests:1,tool_calls:2,tool_rounds:1,complete:true,shared_messages:1};
 const label=()=>document.querySelector('.session-chat-message-statistics')!;
 describe('English message metadata',()=>{
+ it('sums mixed currencies before rounding the total and token categories',()=>{
+  const costs=[{unit:'CNY',amount:0.01,complete:true,breakdown:{input:0.004,cache:0.006,output:0,reasoning:null}},
+    {unit:'USD',amount:1.51,complete:true,breakdown:{input:0.004,cache:0.006,output:1.5,reasoning:null}}];
+  render(<ConversationStatisticsLabel statistics={{...base,tokens:{total_tokens:12400000},costs}}/>);
+  expect(label()).toHaveTextContent('12.4M (1.52)');
+  expect(screen.getByTitle('Estimated uncached input')).toHaveTextContent('<0.01');
+  expect(screen.getByTitle('Estimated cached input')).toHaveTextContent('0.01');
+  expect(label()).toHaveAttribute('title',expect.stringContaining('Estimated CNY: 0.01'));
+ });
  it('shows fixed field/value ordering and rounds before calls for the current interval',()=>{
   render(<ConversationStatisticsLabel interval statistics={{...base,interval}}/>);expect(label()).toHaveTextContent('200 (—)｜—｜—｜—｜— · 1 round | 2 calls');expect(label()).toHaveAttribute('title',expect.stringContaining('Usage for this Item'));
  });

@@ -295,7 +295,7 @@ test('daily use groups in a centered dialog and updates from another project', a
     await expect(channelTable.getByRole('row',{name:/Backup Engine/})).toBeVisible();
     await checkHeader();
     await expect(dialog.getByRole('button',{name:'关闭今日用量'})).toBeInViewport({ratio:1});
-    await expect(channelTable.getByRole('row',{name:/Metered API/}).getByRole('cell',{name:'CNY 0.03 · 0.02',exact:true})).toBeVisible();
+    await expect(channelTable.getByRole('row',{name:/Metered API/}).getByRole('cell',{name:'0.05',exact:true})).toBeVisible();
     await expect(channelTable.getByRole('row',{name:/本机默认 Codex/}).getByRole('cell',{name:'0.86 (1.9%)',exact:true})).toBeVisible();
     await channelTable.getByRole('button',{name:'展开 本机默认 Codex',exact:true}).click();
     await expect(channelTable.getByRole('row',{name:/Background work/}).getByRole('cell',{name:'0.06 (0.13%)',exact:true})).toBeVisible();
@@ -312,13 +312,14 @@ test('daily use groups in a centered dialog and updates from another project', a
   await page.getByRole('button',{name:'Current work 的会话记录',exact:true}).click();
   const records = page.getByRole('table',{name:'会话历史',exact:true});
   const recordRow = records.getByRole('row').filter({has:page.getByRole('button',{name:'Current work',exact:true})});
-  await expect(records.getByRole('columnheader',{name:'会话用量',exact:true})).toBeVisible();
-  await expect(recordRow.locator('.session-chat-message-statistics').filter({visible:true})).toContainText('4.5M');
-  await expect(recordRow.locator('.session-chat-message-statistics').filter({visible:true})).toContainText('1 round | 0 calls');
-  const recordedQuotaTime = recordRow.locator('time[datetime="'+checkedAt+'"]').filter({visible:true});
-  await expect(recordedQuotaTime).toBeVisible();
-  await page.setViewportSize({width:390,height:844});
-  await expect(recordedQuotaTime).toBeVisible();
-  await expect(recordRow.locator('.session-chat-message-statistics').filter({visible:true})).toBeVisible();
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  for (const width of [1600, 390]) {
+    await page.setViewportSize({width,height:844});
+    for (const [name, value] of [['总 Token','4.5M (0.80)'], ['轮次','1'], ['调用','0']]) {
+      const header = records.getByRole('columnheader',{name,exact:true});
+      await expect(header).toBeVisible();
+      const index = await header.evaluate(cell => (cell as HTMLTableCellElement).cellIndex);
+      await expect(recordRow.getByRole('cell').nth(index)).toHaveText(value);
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  }
 });

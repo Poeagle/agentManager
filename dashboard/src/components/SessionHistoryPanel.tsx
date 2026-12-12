@@ -9,7 +9,7 @@ import { Clock, RefreshCw, Trash2 } from 'lucide-react';
 import { api, type Project, type Session } from '../lib/api';
 import { TableActionButton, TableActions } from './table/TableActions';
 import { Dialog } from './Dialog';
-import { formatEstimatedTokenCost } from './estimated-token-cost';
+import { compactUsageCosts, formatEstimatedTokenCost } from './estimated-token-cost';
 import { recordedCachePercent, uncachedInputTokens } from '../lib/session-metadata';
 
 const DELETABLE = new Set(['completed', 'failed', 'cancelled']);
@@ -68,11 +68,11 @@ function ProjectSessionRow({
   const partial = usage && !usage.complete;
   const formatNumber = (value: number | null | undefined) => value == null ? '—'
     : `${partial ? '≥' : ''}${new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 }).format(value)}`;
+  const costs = compactUsageCosts(usage?.costs?.length ? usage.costs : usage?.cost ? [usage.cost] : []);
   const amount = (field: 'amount' | 'input' | 'cache' | 'reasoning' | 'output') => {
-    const costs = usage?.costs?.length ? usage.costs : usage?.cost ? [usage.cost] : [];
     const values = costs.flatMap(cost => {
       const value = field === 'amount' ? cost.amount : cost.breakdown?.[field];
-      return value == null ? [] : [formatEstimatedTokenCost(value, cost.unit, !cost.complete || !!partial, costs.length > 1)];
+      return value == null ? [] : [formatEstimatedTokenCost(value, cost.unit, !cost.complete || !!partial)];
     });
     return values.length ? <span className="session-chat-estimated-cost"> ({values.join(' / ')})</span> : null;
   };

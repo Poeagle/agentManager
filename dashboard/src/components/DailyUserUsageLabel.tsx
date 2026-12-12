@@ -7,7 +7,7 @@ import { DAILY_USAGE_QUERY_KEY, useStreamStore } from '../lib/websocket';
 import { UsageStatisticsLabel } from './ConversationStatisticsLabel';
 import { Dialog } from './Dialog';
 import { codexProviderPlan, codexProviderStatus, useCodexProviderStatuses } from './CodexProviderPages';
-import { estimatedTokenAmount, formatEstimatedTokenCost } from './estimated-token-cost';
+import { compactUsageCosts, estimatedTokenAmount, formatEstimatedTokenCost } from './estimated-token-cost';
 import { TableFrame, TableHeaders, TableStateRow } from './table/DataTable';
 import { useTableModel, type TableColumn } from './table/use-table-model';
 
@@ -162,16 +162,19 @@ const formatPercent = (value: number) => percent.format(value) + '%';
 
 function usageFee(row: DailyUsageGroup) {
   const {usage, estimated_credits, estimated_credits_complete, estimated_api_costs, estimated_quota_percent} = row;
-  const costs = estimated_api_costs.length || estimated_credits != null ? estimated_api_costs
+  const estimates = estimated_api_costs.length || estimated_credits != null ? estimated_api_costs
     : usage.costs ?? (usage.cost ? [usage.cost] : []);
-  const fees = costs.map(({amount, unit, complete}) => amount == null && unit !== 'USD'
-    ? `${unit} —` : formatEstimatedTokenCost(amount, unit, !complete, unit !== 'USD'));
+  const costs = compactUsageCosts(estimates);
+  const fees = costs.map(({amount, unit, complete}) => formatEstimatedTokenCost(amount, unit, !complete));
   const quota = estimated_quota_percent == null ? '' : ` (${formatPercent(estimated_quota_percent)})`;
   if (estimated_credits != null) fees.push(formatEstimatedTokenCost(estimated_credits, 'credits', !estimated_credits_complete)+quota);
   const priced = new Map<string, number>();
   for (const cost of [...costs, {unit:'credits',amount:estimated_credits}]) {
     const value = estimatedTokenAmount(cost.amount,cost.unit);
-    if (value) priced.set(value.unit,(priced.get(value.unit) ?? 0)+value.amount);
+    if (value) {
+      const key = value.unit === 'CNY' || !value.unit ? 'USD' : value.unit;
+      priced.set(key,(priced.get(key) ?? 0)+value.amount);
+    }
   }
   const unit = priced.has('USD') ? 'USD' : [...priced.keys()].sort()[0];
   return {

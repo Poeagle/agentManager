@@ -6,7 +6,7 @@ import {
   type SessionCacheDrop, type SessionMetadataDetails,
   type SessionUsageIntervalPage, type UsageReportQuery, type UsageReportRow, type UsageView,
 } from '../lib/session-metadata';
-import { conversationCostHeading, formatConversationCost, formatEstimatedTokenCost } from './estimated-token-cost';
+import { compactUsageCosts, conversationCostHeading, formatConversationCost, formatEstimatedTokenCost } from './estimated-token-cost';
 import { CacheDropTable, MetadataTime } from './ConversationCacheDrop';
 import { formatSessionNumber as number } from './ConversationDetailsPanel';
 import { TableDetailRow, TableExpandButton, TableFrame, TableHeaders, TableStateRow } from './table/DataTable';
@@ -121,9 +121,9 @@ function UsageMoney({usage}:{usage:UsageReportRow['usage']}) {
   if (!usage) return null;
   const costs=usage.costs??(usage.cost?.amount!=null?[usage.cost]:[]);
   if (!costs.length) return '—';
-  return costs.map((cost,index)=><Fragment key={cost.unit}>
+  return compactUsageCosts(costs).map((cost,index)=><Fragment key={cost.unit}>
     {index>0&&' / '}<span className="session-chat-estimated-cost" title={cost.unit==='credits'?'USD 等值':cost.unit}>
-      {costs.length>1&&`${cost.unit} `}{formatConversationCost(cost)}
+      {formatConversationCost(cost)}
     </span>
   </Fragment>);
 }
@@ -134,13 +134,12 @@ function TokenAmount({value, metric, usage}: {
 }) {
   if (!usage) return null;
   const costs = usage.costs ?? (usage.cost?.amount != null ? [usage.cost] : []);
-  const amounts = costs.map(cost => {
+  const amounts = compactUsageCosts(costs).map(cost => {
     const breakdown = cost.breakdown;
     const amount = metric === 'total' ? cost.amount : !breakdown ? null
       : metric === 'input' ? breakdown.input + breakdown.cache
       : metric === 'uncached' ? breakdown.input : breakdown[metric];
-    const text = formatEstimatedTokenCost(amount, cost.unit, !cost.complete);
-    return costs.length > 1 && ['CNY', 'USD'].includes(cost.unit) && text !== '—' ? `${cost.unit} ${text}` : text;
+    return formatEstimatedTokenCost(amount, cost.unit, !cost.complete);
   });
   const estimated = amounts.some(amount => amount !== '—');
   return <>{number(value)}{value != null && costs.length > 0 && <span className="conversation-token-cost"
@@ -276,7 +275,7 @@ export function ConversationUsageHistory({sessionId,nativeId,cost,billingMode,ge
   const interval=view==='interval';
   const table=useReportHeaders([
     {key:'label',title:interval?'时间':hierarchy[view],...(interval?{kind:'date',filterMode:'range'}:{filterMode:'text'}),value:row=>row.at??row.label},
-    ...metricColumns,tokenColumn('cost',costHeading,'按币种比较估算值，Codex Credits 按 USD 等值显示。'),
+    ...metricColumns,tokenColumn('cost',costHeading,'CNY 和 USD 按数值合计，Codex Credits 按 USD 等值显示。'),
   ]);
   const headers={...table,filters:{...table.filters,...(interval&&(from||to)?{label:{min:from,max:to}}:{})},
     setFilter:(key:string,filter:ColumnFilter)=>{
