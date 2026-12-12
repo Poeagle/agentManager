@@ -46,29 +46,53 @@ beforeEach(() => {
     return { ok: true, closed_sessions: 0 };
   });
   vi.mocked(api.rbac.assignRoles).mockResolvedValue({ ok: true });
-  vi.mocked(api.users.engineAccess).mockResolvedValue({administrator:false,environments:[{id:'native',name:'Main Engine',kind:'native',enabled:true,access:'inherit',effective:true}]});
+  vi.mocked(api.users.engineAccess).mockResolvedValue({administrator:false,environments:[
+    {id:'native',agent_id:'codex',name:'Main Engine',kind:'native',enabled:true,access:'inherit',effective:true,can_control:false},
+    {id:'provider',agent_id:'claude',name:'Second Engine',kind:'provider',enabled:true,access:'allow',effective:true,can_control:true},
+  ]});
   vi.mocked(api.users.setEngineAccess).mockResolvedValue({ok:true});
   vi.mocked(api.projects.list).mockResolvedValue({projects:[{id:'p',name:'Project',path:'/tmp/p'} as any]});
   vi.mocked(api.projects.access).mockResolvedValue({access:[],clients:[{id:'codex',label:'codex'}],users:[]});
   vi.mocked(api.projects.setAccess).mockResolvedValue({ok:true,access:{user_id:'member',can_session:true,can_terminal:false,session_clients:['codex']} as any});
 });
 
-async function show(permissions = fullPermissions) {
+async function show(permissions = fullPermissions, expand = true) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
   render(<QueryClientProvider client={client}><UserManagementPanel currentUser={admin} permissions={permissions} /></QueryClientProvider>);
-  await screen.findByRole('button', { name: 'member', exact: true });
-  return userEvent.setup();
+  const member = await screen.findByRole('button', { name: 'member', exact: true });
+  const user = userEvent.setup();
+  if (expand) await user.click(member);
+  return user;
 }
 
 function button(name:string) {
   return screen.getByRole('button',{name,exact:true});
 }
 
+it('shows a searchable user table and preserves independent drafts when rows are collapsed or filtered', async () => {
+  const user = await show(fullPermissions, false);
+  const table = screen.getByRole('table', { name: '用户列表' });
+  expect(within(table).getByRole('columnheader', { name: '角色' })).toBeVisible();
+  await user.click(button('展开用户 member'));
+  const quota = screen.getByRole('spinbutton');
+  await user.clear(quota);
+  await user.type(quota, '32');
+  await user.click(button('收起用户 member'));
+  await user.type(screen.getByLabelText('搜索用户'), 'creator');
+  await user.click(button('展开用户 creator'));
+  expect(screen.getByRole('spinbutton')).toHaveValue(10);
+  await user.clear(screen.getByLabelText('搜索用户'));
+  await user.click(button('展开用户 member'));
+  expect(screen.getAllByRole('spinbutton').map(input => (input as HTMLInputElement).value)).toEqual(['32','10']);
+});
+
 it('shows actions for the selected user and protects the current account', async () => {
   const user = await show();
   for (const name of ['重置密码', '禁用', '删除']) expect(button(name)).toBeVisible();
+  await user.click(button('member'));
   await user.click(button('disabled'));
   expect(button('启用')).toBeVisible();
+  await user.click(button('disabled'));
   await user.click(button('ymchen'));
   expect(screen.queryByRole('button', { name: '禁用' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: '删除' })).not.toBeInTheDocument();
@@ -110,7 +134,7 @@ it('updates the selected account status in place', async () => {
   await user.click(button('禁用'));
   await waitFor(() => expect(api.users.update).toHaveBeenCalledWith('member', { disabled: true }));
   await waitFor(() => expect(button('启用')).toBeEnabled());
-  expect(button('member')).toHaveTextContent('已禁用');
+  expect(button('member').closest('tr')).toHaveTextContent('已禁用');
   await user.click(button('启用'));
   await waitFor(() => expect(api.users.update).toHaveBeenCalledWith('member', { disabled: false }));
   await waitFor(() => expect(button('禁用')).toBeEnabled());
@@ -140,6 +164,7 @@ it('only shows viewing for read-only users', async () => {
 it('preserves role-management protection for administrators and users with additional roles', async () => {
   const user = await show({ permissions: { users: 'delete' }, roles: [], catalog: [] });
   expect(button('删除')).toBeVisible();
+  await user.click(button('member'));
   await user.click(button('creator'));
   expect(screen.getByRole('spinbutton')).toBeDisabled();
   for (const name of ['编辑', '重置密码', '禁用', '删除']) expect(screen.queryByRole('button', { name, exact: true })).not.toBeInTheDocument();
@@ -150,7 +175,7 @@ it('reports mutation failures and leaves the account unchanged', async () => {
   vi.mocked(api.users.update).mockRejectedValueOnce(new Error('无权修改此用户'));
   await user.click(button('禁用'));
   expect(await screen.findByRole('alert')).toHaveTextContent('无权修改此用户');
-  expect(screen.getByText('@member · 正常')).toBeVisible();
+  expect(button('member').closest('tr')).toHaveTextContent('正常');
   expect(button('禁用')).toBeEnabled();
 });
 
@@ -159,13 +184,75 @@ it('edits a user project and Engine access together without changing another use
  const user=await show(permissions);
  await user.click(button('项目与工具'));
  const dialog=screen.getByRole('region',{name:'项目与工具权限'});
- expect(await within(dialog).findByRole('combobox',{name:'选择项目'})).toBeVisible();
+ expect(await within(dialog).findByRole('table',{name:'项目与工具权限'})).toBeVisible();
+ await within(dialog).findByRole('checkbox',{name:'codex'});
  await user.selectOptions(within(dialog).getByRole('combobox',{name:'项目权限级别'}),'write');
  await user.click(await within(dialog).findByRole('checkbox',{name:'codex'}));
  await user.click(within(dialog).getByRole('button',{name:'保存项目权限'}));
  await waitFor(()=>expect(api.projects.setAccess).toHaveBeenCalledWith('p','member',{access_level:'write',can_session:true,can_terminal:false,session_clients:['codex']}));
  await user.click(button('Engine'));
+ const engines = await screen.findByRole('table', { name: 'Engine 权限' });
+ for (const name of ['Engine 名称','类型','使用权','控制权','授权策略']) {
+   expect(within(engines).getByRole('columnheader', { name })).toBeVisible();
+ }
+ expect(within(engines).getByRole('row',{name:/Main Engine/})).toHaveTextContent('不可控制');
+ expect(within(engines).getByRole('row',{name:/Second Engine/})).toHaveTextContent('可控制');
  await user.selectOptions(await screen.findByRole('combobox',{name:'Main Engine Engine 权限'}),'use');
  await user.click(button('保存 Engine 权限'));
  await waitFor(()=>expect(api.users.setEngineAccess).toHaveBeenCalledWith('member',[{id:'native',access:'use'}]));
+});
+
+it('loads the administrator project matrix with all tools enabled and locked', async () => {
+  const user = await show({...fullPermissions, permissions:{...fullPermissions.permissions, project_access:'write'}},false);
+  await user.click(button('ymchen'));
+  await user.click(button('项目与工具'));
+  const table = await screen.findByRole('table', {name:'项目与工具权限'});
+  const tool = await within(table).findByRole('checkbox', {name:'codex'});
+  expect(tool).toBeChecked();
+  expect(tool).toBeDisabled();
+  expect(within(table).getByRole('combobox')).toHaveValue('delete');
+  expect(screen.queryByRole('button', {name:'保存项目权限'})).toBeNull();
+});
+
+it('keeps edits across project pages and skips reverted rows', async () => {
+  const projects = Array.from({length:11}, (_,i)=>({id:`p${i}`, name:`Project ${i}`, path:`/tmp/p${i}`, description:null, color:'', created_at:''}));
+  vi.mocked(api.projects.list).mockResolvedValue({projects});
+  const user = await show({...fullPermissions, permissions:{...fullPermissions.permissions, project_access:'write'}});
+  await user.click(button('项目与工具'));
+  const table = await screen.findByRole('table', {name:'项目与工具权限'});
+  const first = within(await within(table).findByRole('row', {name:/Project 0/}));
+  await user.selectOptions(await first.findByRole('combobox'), 'read');
+  const second = within(within(table).getByRole('row', {name:/Project 1/}));
+  await user.selectOptions(second.getByRole('combobox'), 'write');
+  await user.selectOptions(second.getByRole('combobox'), '');
+  await user.click(button('下一页'));
+  await user.selectOptions(await within(table).findByRole('combobox'), 'write');
+  await user.click(button('保存项目权限'));
+  await screen.findByText('项目权限已保存');
+  expect(vi.mocked(api.projects.setAccess).mock.calls.map(([id])=>id)).toEqual(['p0','p10']);
+});
+
+it('edits projects in parallel rows and retries only the failed project', async () => {
+  vi.mocked(api.projects.list).mockResolvedValue({projects:['Alpha','Beta','Gamma'].map(name => ({
+    id:name, name, path:`/tmp/${name}`, description:null, color:'', created_at:'',
+  }))});
+  vi.mocked(api.projects.setAccess).mockRejectedValueOnce(new Error('授权失败'));
+  const user = await show({...fullPermissions, permissions:{...fullPermissions.permissions, project_access:'write'}});
+  await user.click(button('项目与工具'));
+  const table = await screen.findByRole('table', {name:'项目与工具权限'});
+  const alpha = within(await within(table).findByRole('row', {name:/Alpha/}));
+  const beta = within(within(table).getByRole('row', {name:/Beta/}));
+  await user.selectOptions(await alpha.findByRole('combobox'), 'write');
+  await user.click(alpha.getByRole('checkbox', {name:'codex'}));
+  await user.selectOptions(beta.getByRole('combobox'), 'write');
+  await user.click(beta.getByRole('checkbox', {name:'Terminal'}));
+  await user.selectOptions(beta.getByRole('combobox'), 'read');
+  expect(beta.getByRole('checkbox', {name:'Terminal'})).toBeDisabled();
+  expect(beta.getByRole('checkbox', {name:'Terminal'})).not.toBeChecked();
+  await user.click(button('保存项目权限'));
+  expect(await alpha.findByRole('alert')).toHaveTextContent('授权失败');
+  expect(alpha.getByRole('checkbox', {name:'codex'})).toBeChecked();
+  await user.click(button('保存项目权限'));
+  await screen.findByText('项目权限已保存');
+  expect(vi.mocked(api.projects.setAccess).mock.calls.map(([project]) => project)).toEqual(['Alpha','Beta','Alpha']);
 });

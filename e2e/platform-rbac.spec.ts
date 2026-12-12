@@ -47,7 +47,8 @@ test('Platform management provides role configuration and enforces a monitoring-
   await newUser.getByLabel('初始密码', { exact: true }).fill('test-password');
   await newUser.getByRole('button', { name: '创建用户', exact: true }).click();
   const userDialog = dialog.locator('.permission-detail');
-  await expect(userDialog.getByRole('heading', { name: '测试监控用户', exact: true })).toBeVisible();
+  await expect(dialog.getByRole('button', { name: '收起用户 e2e-observer' })).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'e2e-observer', exact:true })).toHaveText('测试监控用户');
   await userDialog.getByRole('button',{name:'角色与额度'}).click();
   await userDialog.getByRole('checkbox', { name: '普通成员', exact: true }).uncheck();
   await userDialog.getByRole('checkbox', { name: '测试观察员', exact: true }).check();
@@ -122,10 +123,10 @@ test('Project ownership, client selection and monitoring all use compact expanda
     await dialog.getByRole('button',{name:'table-member',exact:true}).click();
     const memberDialog = dialog.locator('.permission-detail');
     await memberDialog.getByRole('button',{name:'项目与工具'}).click();
-    await memberDialog.getByLabel('选择项目').selectOption(project.id);
-    await memberDialog.getByLabel('项目权限级别').selectOption('write');
-    await memberDialog.getByRole('checkbox',{name:'Codex',exact:true}).check();
-    await memberDialog.getByRole('checkbox',{name:'Terminal',exact:true}).check();
+    const projectRow = memberDialog.getByRole('table',{name:'项目与工具权限'}).getByRole('row').filter({hasText:project.name});
+    await projectRow.getByLabel('项目权限级别').selectOption('write');
+    await projectRow.getByRole('checkbox',{name:'Codex',exact:true}).check();
+    await projectRow.getByRole('checkbox',{name:'Terminal',exact:true}).check();
     await memberDialog.getByRole('button',{name:'保存项目权限'}).click();
     await expect.poll(async () => (await (await page.request.get(`/api/projects/${project.id}/access`)).json()).access.find((row: { user_id: string }) => row.user_id === member.id)?.session_clients).toEqual(['codex']);
     await page.screenshot({ path: testInfo.outputPath('session-client-permissions.png') });

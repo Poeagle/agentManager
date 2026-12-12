@@ -269,7 +269,7 @@ test('an owner can grant and revoke read access to personal knowledge and downlo
     await page.getByRole('dialog', { name, exact: true }).getByRole('button', { name: '按人授权' }).click();
     await manage(page, name).getByLabel('选择用户').selectOption(recipient.id);
     await manage(page, name).getByRole('button', { name: '授予读取权' }).click();
-    await expect(manage(page, name).getByRole('list', { name: '已授权用户' })).toContainText(recipientLogin.username);
+    await expect(manage(page, name).getByRole('table', { name: '已授权用户' })).toContainText(recipientLogin.username);
     await manage(page, name).getByRole('button', { name: `关闭按人授权 · ${name}` }).click();
     await page.getByRole('dialog', { name, exact: true }).getByRole('button', { name: `关闭${name}` }).click();
   };

@@ -8,7 +8,7 @@ import {featureAllowed,hasPermission} from '../lib/permissions';
 import {UserManagementPanel} from './UserManagementPanel';
 import {RoleManagementPanel} from './RoleManagementPanel';
 import {PermissionDirectory} from './PermissionEditor';
-import {ProjectAccessDialog} from './ProjectAccessDialog';
+import {ProjectMembers} from './ProjectPermissionTable';
 import {TabAccessDialog} from './TabAccessDialog';
 import {PersonalKnowledgeAccessDialog} from './PersonalKnowledgeAccessDialog';
 import './PermissionCenter.css';
@@ -41,29 +41,30 @@ export function PermissionCenter({currentUser,permissions}:{currentUser:AuthUser
 }
 
 function ProjectPermissions({projects,currentUser,permissions}:{projects:Project[];currentUser:AuthUser;permissions:MyPermissions}) {
-  const [selected,setSelected] = useState('');
-  const project = projects.find(item=>item.id===selected) ?? projects[0];
-  return <PermissionDirectory label="项目" items={projects.map(item=>({id:item.id,name:item.name,detail:item.path}))} selected={project?.id} onSelect={setSelected}>
-    {project && <><h3>{project.name}</h3><ProjectAccessDialog projectId={project.id} name={project.name} ownerId={project.owner_id ?? null}
-      readOnly={project.owner_id!==currentUser.id && !hasPermission(permissions,'project_access','write')}/></>}
+  return <PermissionDirectory label="项目" items={projects} columns={[
+    {key:'owner',title:'所属用户',value:item=>item.owner?.display_name || item.owner?.username},
+    {key:'path',title:'目录',value:item=>item.path},
+  ]}>
+    {project => <ProjectMembers project={project} canWrite={project.owner_id===currentUser.id || hasPermission(permissions,'project_access','write')}/>}
   </PermissionDirectory>;
 }
 
 function AgentPermissions({readOnly}:{readOnly:boolean}) {
-  const [selected,setSelected] = useState('');
   const query = useQuery({queryKey:['manageable-sessions'],queryFn:({signal})=>api.sessions.list(undefined,undefined,signal,'summary')});
   if (query.isPending) return <p>正在读取 agent…</p>;
   if (query.error) return <p role="alert">{query.error.message}</p>;
-  const items = query.data.sessions.filter(item=>item.can_manage_access).map(item=>({id:item.id,name:item.native_title || item.task || item.id,detail:item.id}));
-  const agent = items.find(item=>item.id===selected) ?? items[0];
-  return <PermissionDirectory label="agent" items={items} selected={agent?.id} onSelect={setSelected}>
-    {agent && <><h3>{agent.name}</h3><TabAccessDialog label={agent.name} sessionId={agent.id} readOnly={readOnly}/></>}
+  const items = query.data.sessions.filter(item=>item.can_manage_access).map(item=>({
+    id:item.id,name:item.native_title || item.task || item.id, type:item.agent_id || item.cli_type || item.mode,
+  }));
+  return <PermissionDirectory label="agent" items={items} columns={[
+    {key:'type',title:'类型',value:item=>item.type}, {key:'id',title:'ID',value:item=>item.id},
+  ]}>
+    {agent => <TabAccessDialog label={agent.name} sessionId={agent.id} readOnly={readOnly}/>}
   </PermissionDirectory>;
 }
 
 function KnowledgePermissions({projects,skills,readOnly}:{projects:Project[];skills:boolean;readOnly:boolean}) {
   const [projectId,setProjectId] = useState('');
-  const [selected,setSelected] = useState('');
   const scope = projectId ? 'private-project' : 'private-platform';
   const query = useQuery({queryKey:['permission-knowledge',projectId,skills],queryFn:async({signal})=>{
     const items:Array<{id:string;name:string;detail:string;archived?:boolean;target:PersonalKnowledgeAccess}> = [];
@@ -81,12 +82,13 @@ function KnowledgePermissions({projects,skills,readOnly}:{projects:Project[];ski
     return items;
   }});
   const items = query.data ?? [];
-  const item = items.find(entry=>entry.id===selected) ?? items[0];
   return <>
-    <label className="permission-tools px-4 py-2">个人资源范围<select value={projectId} onChange={event=>{setProjectId(event.target.value);setSelected('');}}><option value="">平台个人</option>{projects.map(project=><option key={project.id} value={project.id}>{project.name}</option>)}</select></label>
+    <label className="permission-tools px-4 pt-2">个人资源范围<select value={projectId} onChange={event=>setProjectId(event.target.value)}><option value="">平台个人</option>{projects.map(project=><option key={project.id} value={project.id}>{project.name}</option>)}</select></label>
     {query.isPending ? <p>正在读取个人资源…</p> : query.error ? <p role="alert">{query.error.message}</p> :
-      <PermissionDirectory label="知识与 Skill" items={items} selected={item?.id} onSelect={setSelected}>
-        {item && <><h3>{item.name}</h3><PersonalKnowledgeAccessDialog target={item.target} title={item.name} archived={item.archived} readOnly={readOnly}/></>}
+      <PermissionDirectory key={projectId} label="知识与 Skill" items={items} columns={[
+        {key:'type',title:'类型',value:item=>item.detail}, {key:'status',title:'状态',value:item=>item.archived?'已归档':'正常'},
+      ]}>
+        {item => <PersonalKnowledgeAccessDialog target={item.target} title={item.name} archived={item.archived} readOnly={readOnly}/>}
       </PermissionDirectory>}
   </>;
 }

@@ -25,7 +25,7 @@ it('shares one agent at a selected level and shows the effective grant',async()=
       granted_by:'owner',created_at:'2026-12-01',updated_at:'2026-12-01'}]});
   await user.click(screen.getByRole('button',{name:'保存授权'}));
   await waitFor(()=>expect(api.sessions.setAccess).toHaveBeenCalledWith('tab','recipient','write'));
-  expect(await screen.findByText('授予：可操作 · 有效：只读')).toBeVisible();
+  expect(await screen.findByRole('row',{name:/Recipient 可操作 只读/})).toBeVisible();
   await user.click(screen.getByRole('button',{name:'撤销'}));
   await waitFor(()=>expect(api.sessions.removeAccess).toHaveBeenCalledWith('tab','recipient'));
 });
