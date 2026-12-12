@@ -1,7 +1,7 @@
 import type { FastifyPluginAsync } from 'fastify';
 import { deriveAgentSecret, readAgentManagement } from '../management-store.js';
 import { providerApiKey } from './management.js';
-import { providerApiUrl, providerErrorCode } from './provider-probe.js';
+import { providerApiUrl, providerErrorDetail } from './provider-probe.js';
 
 type JsonObject = Record<string, any>;
 
@@ -35,15 +35,15 @@ export function responsesInputToChatMessages(body: JsonObject): JsonObject[] {
     } else if (item.type === 'function_call_output') {
       messages.push({ role: 'tool', tool_call_id: item.call_id, content: String(item.output ?? '') });
     } else if (item.type === 'function_call') {
-      messages.push({
-        role: 'assistant',
-        content: null,
-        tool_calls: [{
-          id: item.call_id,
-          type: 'function',
-          function: { name: item.name, arguments: typeof item.arguments === 'string' ? item.arguments : JSON.stringify(item.arguments ?? {}) },
-        }],
-      });
+      const call = {
+        id: item.call_id,
+        type: 'function',
+        function: { name: item.name, arguments: typeof item.arguments === 'string' ? item.arguments : JSON.stringify(item.arguments ?? {}) },
+      };
+      // Chat requires all results for an assistant's tool calls before the next assistant message.
+      const batch = messages.at(-1)?.tool_calls;
+      if (batch) batch.push(call);
+      else messages.push({ role: 'assistant', content: null, tool_calls: [call] });
     }
   }
   return messages;
@@ -241,11 +241,11 @@ export const codexProviderProxyPlugin: FastifyPluginAsync = async app => {
         signal: controller.signal,
       });
       if (!upstream.ok) {
-        const code = upstream.status === 401 || upstream.status === 403
-          ? await providerErrorCode(upstream)
+        const detail = [400, 401, 403].includes(upstream.status)
+          ? await providerErrorDetail(upstream)
           : null;
         return reply.code(upstream.status).send({ error: {
-          message: `上游 Chat Completions 请求失败 (${upstream.status}${code ? `: ${code}` : ''})`,
+          message: `上游 Chat Completions 请求失败 (${upstream.status}${detail ? `: ${detail}` : ''})`,
           type: 'upstream_error',
         } });
       }

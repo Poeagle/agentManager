@@ -18,7 +18,16 @@ function trimEndpoint(endpoint: string): string {
   return endpoint.trim().replace(/\/+$/, '');
 }
 
-export async function providerErrorCode(response: Response): Promise<string | null> {
+function badRequestDetail(code: unknown, message: unknown): string | null {
+  // Providers can echo private prompts, tool arguments and identifiers in validation errors.
+  if (typeof message === 'string' && /tool_calls?.*must be followed by|tool_call_id.*(?:missing|did not have|not found)|must be a response to.*tool_calls/i.test(message)) {
+    return '工具调用与结果未配对';
+  }
+  if (code === 'context_length_exceeded' || code === 'invalid_tool_calls' || code === 'invalid_request_error') return code;
+  return null;
+}
+
+export async function providerErrorDetail(response: Response): Promise<string | null> {
   if (!response.body) return null;
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -32,17 +41,22 @@ export async function providerErrorCode(response: Response): Promise<string | nu
       size += chunk.byteLength;
       if (chunk.byteLength !== value.byteLength) break;
     }
+  } catch {
+    return null;
   } finally {
     await reader.cancel().catch(() => {});
   }
   try {
     const body = JSON.parse(new TextDecoder().decode(Buffer.concat(chunks))) as {
-      error?: { code?: unknown } | string;
+      error?: { code?: unknown; message?: unknown } | string;
       code?: unknown;
+      message?: unknown;
     };
-    const code = typeof body.error === 'object' && body.error
-      ? body.error.code
-      : body.code;
+    const error = typeof body.error === 'object' && body.error ? body.error : body;
+    const code = error.code;
+    if (response.status === 400) {
+      return badRequestDetail(code, typeof body.error === 'string' ? body.error : error.message);
+    }
     return typeof code === 'string' && /^[a-z0-9_-]{1,64}$/i.test(code) ? code : null;
   } catch {
     return null;
@@ -101,7 +115,7 @@ export async function probeProviderModels(
   });
   if (!response.ok) {
     const code = response.status === 401 || response.status === 403
-      ? await providerErrorCode(response)
+      ? await providerErrorDetail(response)
       : null;
     throw Error(`模型探测失败 (${response.status}${code ? `: ${code}` : ''})`);
   }
@@ -140,7 +154,7 @@ async function probeGenerationRoute(
     return true;
   }
   if (response.status === 401 || response.status === 403) {
-    const code = await providerErrorCode(response);
+    const code = await providerErrorDetail(response);
     throw Object.assign(
       Error(`模型请求被上游拒绝 (${response.status}${code ? `: ${code}` : ''})`),
       { statusCode: 502 },

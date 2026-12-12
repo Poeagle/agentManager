@@ -115,6 +115,7 @@ JSON
 - `describe-api "METHOD /api/path"` 使用 `GET /apis?endpoint_id=...`，读取单个条目的契约。使用搜索结果中的 `endpoint_id`，例如 `GET /api/agent-docs/scheduled-tasks/:id/runs`。
 - 普通 JSON 接口返回 `transport: json` 和 `invoke: true`。优先用 MCP `platform_api.call`，也可用 `call-api`。文件、事件流以及敏感结果使用 `call-transport`，WebSocket 使用 `call-socket`。
 - `tab` 对应 Skill 的专用命令，`public` 只需访问公开地址。`user` 是初始化、登录或退出浏览器的交互入口。`internal` 是运行时上报或协议处理入口。
+- `POST /api/codex-providers/:providerId/v1/responses` 仅供本机 Codex 运行时使用。Chat Completions 桥接返回 `400: 工具调用与结果未配对` 时，核对同批调用是否共用一条 `assistant` 消息，以及每个 `tool_call_id` 是否有对应结果。
 - 有平台 AI 工具的对话可按 `endpoint_id` 查 `platform_capabilities`，再按定义使用 `platform_request` 或对应专用工具。
 
 ### 用当前 agent 身份调用

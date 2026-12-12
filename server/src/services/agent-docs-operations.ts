@@ -88,7 +88,7 @@ const entries = [
     ['GET /api/sessions/:id/environments/:environment/models', '查看目标账号可选模型和推理档位'],
     ['POST /api/sessions/:id/environments/:environment/preflight', '预检会话切换目标账号或 Claude Provider', 'Body: model?'],
     ['GET /api/agent/providers/:agent/quota', '查看主机默认 Agent 账号额度'],
-    ['POST /api/codex-providers/:providerId/v1/responses', 'Codex Provider 本机兼容转发', undefined, 'internal'],
+    ['POST /api/codex-providers/:providerId/v1/responses', 'Codex Provider 本机兼容转发 Chat Completions 并行工具调用', 'Local runtime only. Consecutive function_call items share one assistant tool_calls array. HTTP 400 preserves the status and may include a sanitized validation category.', 'internal'],
   ]),
   ...operations('agent、对话与终端', [
     ['POST /api/sessions/recover-terminals', '检查已断开的 Codex 终端并安排空闲后恢复', 'Body: confirmed_no_drafts=true'],

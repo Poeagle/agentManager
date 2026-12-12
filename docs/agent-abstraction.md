@@ -449,6 +449,8 @@ Agent 配置页按 Provider 父行和模型子表展示。连接列显示账号�
 
 创建 Codex API Provider、验证连接变更或手动探测时，通过实际生成路由识别协议，并同时读取模型目录。Responses 上游由 Codex 直接访问；仅支持 Chat Completions 的上游由 Codex Responses 请求经本机受限桥接转换为 Chat Completions，再把 JSON 或 SSE 结果映射回 Responses 事件。桥接只监听本机请求、校验按 Provider 派生的凭据，并从服务端加密凭据读取上游 API Key。创建页与编辑页共用模型目录选择及能力编辑；编辑器针对当前地址和凭据探测，地址或密钥变化会清除旧结果。协议转换参考 Sub2API `backend/internal/pkg/apicompat/chatcompletions_responses_bridge.go` 的 Responses 请求到 Chat Completions 映射设计。
 
+桥接将连续的 `function_call` 合并到一条 `assistant` 消息的 `tool_calls` 数组，按 `call_id` 关联各条工具结果。工具结果或新消息会结束当前批次。上游 HTTP 400 保留状态码，仅附加已识别的错误类别，原始错误正文可能含有私有输入，禁止回显。
+
 模型资料页只展示能从官方模型资料中确认的模型；静态目录只收录官方文档确认的 ID，未确认字段保持未知。Provider 网关返回但无法核验的私有别名仍可用于会话，不进入官方模型描述或费率资料；若厂商目录能确认同名官方模型，则保留官方参考元数据并标明第三方参考价。静态目录文件为 `server/src/services/agents/static-model-catalog.json`，修改时同步更新 `version` 与 `last_updated`。
 
 估算逐条使用请求发生时的费率。官方端点按官方规则计价。第三方优先使用服务商目录中确切模型的 Token 费率，缺失时用官方参考价。管理员可在 Agent 配置列表的倍率列填写 `providerRateMultiplier`，该倍率适用于此 Provider 需要回退至官方参考价的所有模型。清空已配置的倍率后使用官方原价。旧版按模型保存的倍率沿用至首次保存 Provider 倍率，既有请求继续按其发生时的规则估算。Sub2API Key 级倍率不能确认模型基础价，因此沿用官方参考价和手填倍率。缺少可用费率、档位或用量时报告覆盖缺口。分币种计算，单一币种视图中其他币种的请求标记为覆盖缺口。

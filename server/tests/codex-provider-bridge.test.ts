@@ -82,6 +82,27 @@ it('lowers Responses instructions, messages, tools and generation settings to Ch
   });
 });
 
+it('round-trips three parallel calls, out-of-order results and a separate next round', () => {
+  const calls = ['a', 'b', 'c'].map(id => ({
+    id, type: 'function', function: { name: 'lookup', arguments: JSON.stringify({ id }) },
+  }));
+  const { output } = chatCompletionToResponse({ id: 'batch', choices: [{ message: { tool_calls: calls } }] });
+  const { messages } = responsesRequestToChat({ input: [
+    ...output,
+    ...['b', 'c', 'a'].map(id => ({ type: 'function_call_output', call_id: id, output: `result-${id}` })),
+    { type: 'function_call', call_id: 'd', name: 'finish', arguments: {} },
+    { type: 'function_call_output', call_id: 'd', output: 'done' },
+  ] });
+  expect(messages).toEqual([
+    { role: 'assistant', content: null, tool_calls: calls },
+    { role: 'tool', tool_call_id: 'b', content: 'result-b' },
+    { role: 'tool', tool_call_id: 'c', content: 'result-c' },
+    { role: 'tool', tool_call_id: 'a', content: 'result-a' },
+    { role: 'assistant', content: null, tool_calls: [{ id: 'd', type: 'function', function: { name: 'finish', arguments: '{}' } }] },
+    { role: 'tool', tool_call_id: 'd', content: 'done' },
+  ]);
+});
+
 it('maps non-stream responses and preserves usage and tool calls', () => {
   expect(chatCompletionToResponse({
     id: 'chat-1', model: 'model-1', created: 42,
