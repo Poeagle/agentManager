@@ -330,8 +330,10 @@ platform-skills/
 
 | Agent | 平台 agent 的发现方式 |
 | --- | --- |
-| Claude | 在系统提示中使用同一授权清单，并通过 `additionalDirectories` 加载内置目录和当前账号获准的本地目录。平台信息从 `managed_knowledge_context` 读取目录快照，旧会话下一次输入及压缩后按需补齐。 |
+| Claude | 在系统提示中使用同一授权清单，并通过 `additionalDirectories` 加载内置目录和当前账号获准的本地目录。平台信息从 `managed_knowledge_context` 读取目录快照，`startup_context` 提供同一原生会话已保存的启动前缀。追加到用户消息的知识更新独立显示，旧会话下一次输入及压缩后按需补齐。 |
 | Codex | App Server 通过当前线程的开发者消息接收最新目录。Agent 通过 agent 凭据用 `platform_skills.py` 按需读取和复制包。本地独立 CLI 由平台在启动参数中提供当前账号的可读入口。 |
+
+「会话上下文 → 平台信息」显示平台指令、记忆、角色和工具等分组。「全部原文」按注入顺序合并已记录的上下文，包含项目规则、运行环境和历次更新。首屏请求使用 `include_context=true`，打开原文时用 `context_before` 逐段补读历史。旧会话以实际留存记录为准。独立的工具环境凭据和原生客户端私有指令不属于平台上下文。
 
 平台启动 agent 时从会话记录注入 `source_tab_id` 和 `project_id`，与 `agent-docs` 的 `capabilities` 返回值一致。用户说「这个 agent」时，Agent 用 `source_tab_id` 定位目标，例如将它填入已有 agent 定时任务的 `target_session_id`。新开和简要压缩在新原生会话中重新注入同一平台身份，重载从原 agent 记录恢复，原生压缩后的平台输入会补齐 Codex 的发现上下文。右上角「会话上下文 → 平台信息」集中展示平台提供的内容，包括 agent 和项目 ID、共享资源及已注入的 Skills 清单。新 agent 在首次发送前即可查看 ID。`agent-docs` 随平台 Skills 发现。API 调用仍由服务端按当前身份和权限校验。
 

@@ -115,11 +115,15 @@ export function managedPlatformPrefix(sessionId: string | undefined, nativeId: s
     return [identity, readArchiveSnapshot(row.notice, snapshotIdentity(sessionId, nativeId, 'notice'))].filter(Boolean).join('\n\n');
 }
 
-export function managedKnowledgeContext(sessionId: string, nativeId: string | null) {
+export function managedKnowledgeContext(sessionId: string, nativeId: string | null, includePrefix = false) {
     if (!nativeId) return;
-    const row = getDb().prepare('SELECT notice FROM managed_knowledge_context WHERE session_id = ? AND native_id = ?')
-      .get(sessionId, nativeId) as { notice: string } | undefined;
-    if (row) return { id: `shared-knowledge:${nativeId}`, role: 'user' as const, text: readArchiveSnapshot(row.notice, snapshotIdentity(sessionId, nativeId, 'notice')), timestamp: null };
+    const row = getDb().prepare('SELECT notice, CASE WHEN ? THEN platform_prefix END AS prefix FROM managed_knowledge_context WHERE session_id = ? AND native_id = ?')
+      .get(Number(includePrefix), sessionId, nativeId) as { notice: string; prefix: string | null } | undefined;
+    if (!row) return;
+    const text = readArchiveSnapshot(row.notice, snapshotIdentity(sessionId, nativeId, 'notice'));
+    const prefix = row.prefix && readArchiveSnapshot(row.prefix, snapshotIdentity(sessionId, nativeId, 'prefix'));
+    return { id: `shared-knowledge:${nativeId}`, role: 'user' as const, text, timestamp: null,
+      startup: prefix ? { id: `platform-prefix:${nativeId}`, role: 'user' as const, text: prefix, timestamp: null, sequence: -1 } : undefined };
 }
 
 function channelRoleContext(session: AgentSession) {

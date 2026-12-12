@@ -35,7 +35,7 @@ import {getDb} from '../db/index.js';
 import {loadRecentAgentMessages,loadRecentPromptContext,nativeConversationFile,type PromptContextSession} from '../services/prompt-context.js';
 import {sessionPresenter} from '../services/session-labels.js';
 import {randomUUID} from 'crypto';
-import {readConversation,type ConversationMessage} from '../services/conversation-reader.js';
+import {readConversation,readEarlierContext,type ConversationMessage} from '../services/conversation-reader.js';
 import {broadcastEphemeral,subscribe} from '../services/event-store.js';
 import {config} from '../config.js';
 
@@ -131,7 +131,7 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'3.150.0',
+    version:'3.151.0',
     updatedAt:'2026-12-13',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted AgentManager projects, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
@@ -569,9 +569,9 @@ export function getAgentApiContract() {
         description:'List the native subagent tree of a readable parent agent in its current agent environment. Returns children with id, nullable parent_id, name, role, model, status and updated_at. Pass child_id to read recent assistant replies from a verified descendant. Requires agent_api read and session/environment access. Returns 404 for an inaccessible agent, a changed binding, or a child outside the tree, 409 for an unsupported or unbound session, and 503 if native history cannot be read.',
         request:{child_id:{type:'string',required:false,description:'Native descendant ID returned by a list for the same parent agent.'}},
         response:{children:'Native descendant rows, up to 100 for the current parent thread.',replies:'Up to 12 recent assistant excerpts when child_id is provided. Claude previews return 503 for local transcripts over 16 MiB or SDK histories over 4096 messages.'}},
-      {category:'Session control',method:'GET',path:'/api/sessions/:id/conversation',keywords:['读取会话历史','查看会话中生成的图片','agent 产物目录','agent artifact directory','generated images conversation history'],description:'Read paginated conversation history. On a request without after or before, include_context=true adds startup_context with public injected notices from the first history window when file history is available. Notices use their native IDs and sequence and do not affect message pagination. Codex notices include shared resources, agent-docs, platform Skill catalogs and shared memory titles in native injection order. Managed SDK sessions also return their current configured knowledge catalog in managed_knowledge_context. Compaction summary cards may identify an earlier internal assistant echo through compaction.replaces_message_id. User messages may carry verified project attachment references. artifact_directory, when present, is the absolute path for the current agent for deliverables. Store generated reports, PDFs and images there and return file links. A generated image appears as an assistant item with generated_image {path, name, source_path?}. Its PNG is available through the authorized project file preview. source_path is an optional original-name alias. Claude assistant messages may carry visible thinking fragments under the same native message identity as the answer. Claude API errors carry phase=error, including error.code=rate_limit for an upstream 429. Set include_runtime=false for a history-only response with runtime=null.',
-        request:{after:{type:'string',required:false},before:{type:'string',required:false},limit:{type:'integer',required:false,default:40},include_context:{type:'boolean',required:false},include_runtime:{type:'boolean',required:false,default:true}},
-        response:{messages:'Authorized native history page',native_id:'Current native conversation ID',runtime:'Native execution observation or null when omitted',has_more:'Earlier messages are available'}},
+      {category:'Session control',method:'GET',path:'/api/sessions/:id/conversation',keywords:['读取会话历史','会话上下文','平台注入提示词','查看会话中生成的图片','agent 产物目录','agent artifact directory','generated images conversation history'],description:'Read paginated conversation history. On a request without after or before, include_context=true adds startup_context with recorded platform instructions, identity, memory rules, Skills, project and environment notices from the initial window and managed launch snapshot. Follow context_before alone until absent, merging by id and ordering by sequence. A stale cursor returns 409. Managed SDK sessions also return their current configured knowledge catalog in managed_knowledge_context. Compaction summary cards may identify an earlier internal assistant echo through compaction.replaces_message_id. User messages may carry verified project attachment references. artifact_directory, when present, is the absolute path for the current agent for deliverables. Store generated reports, PDFs and images there and return file links. A generated image appears as an assistant item with generated_image {path, name, source_path?}. Its PNG is available through the authorized project file preview. source_path is an optional original-name alias. Claude assistant messages may carry visible thinking fragments under the same native message identity as the answer. Claude API errors carry phase=error, including error.code=rate_limit for an upstream 429. Set include_runtime=false for a history-only response with runtime=null.',
+        request:{after:{type:'string',required:false},before:{type:'string',required:false},limit:{type:'integer',required:false,default:40},include_context:{type:'boolean',required:false},context_before:{type:'string',required:false,description:'Return only the next recorded context window using this cursor.'},include_runtime:{type:'boolean',required:false,default:true}},
+        response:{messages:'Authorized native history page. A user item may carry a separate injected_context notice.',startup_context:'Recorded context items with id, sequence and text',context_before:'Optional cursor for remaining context',native_id:'Current native conversation ID',runtime:'Native execution observation or null when omitted',has_more:'Earlier messages are available'}},
       {
         category: 'Session control',
         method: 'WS',
@@ -1969,7 +1969,7 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
     return reply.header('Cache-Control','private, no-store').send({report});
   });
 
-  app.get<{Params:{id:string};Querystring:{after?:string;before?:string;limit?:string;include_context?:string;include_runtime?:string}}>('/sessions/:id/conversation',async(req,reply)=>{
+  app.get<{Params:{id:string};Querystring:{after?:string;before?:string;limit?:string;include_context?:string;include_runtime?:string;context_before?:string}}>('/sessions/:id/conversation',async(req,reply)=>{
     const id=req.params.id;
     if(!canAccessAgentSession(req.user!.id,id)&&!userCanReadArchivedOwnedSession(req.user!.id,id)) return reply.code(404).send({error:'Session not found'});
     if(req.query.include_runtime!==undefined&&!['true','false'].includes(req.query.include_runtime)) return reply.code(400).send({error:'include_runtime must be true or false'});
@@ -1978,7 +1978,16 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
     const session=getSession(id);
     if(!session) return reply.code(404).send({error:'Session not found'});
     const workspace=sessionWorkspacePath(session);
-    const page=await readConversation({...session,cli_type:session.cli_type||'claude',codex_session_id:session.codex_session_id,claude_session_id:session.claude_session_id,project_path:workspace},
+    const binding = {...session,cli_type:session.cli_type||'claude',project_path:workspace};
+    if (req.query.context_before !== undefined) {
+      const cursor = req.query.context_before;
+      if (Object.keys(req.query).length !== 1 || typeof cursor !== 'string' || !/^\d{1,20}:\d{1,16}(?:\.\d{1,10})?:\d{1,16}$/.test(cursor))
+        return reply.code(400).send({error:'无效的上下文游标'});
+      const window = await readEarlierContext(binding, cursor);
+      if (!window) return reply.code(409).send({error:'会话历史已变化，请重新读取上下文'});
+      return reply.header('Cache-Control','private, no-store').send(window);
+    }
+    const page=await readConversation(binding,
       {after:req.query.after,before:req.query.before,limit:Number(req.query.limit)||40,includeContext:req.query.include_context==='true'});
     const state=getTracker(id)?.state;
     const nativeId=nativeConversationId(session);
@@ -1986,11 +1995,14 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
       await readAgentRuntime(session,true).catch(() => null) ?? {source:'unavailable',session_id:nativeId,state:'unknown',
         last_activity_at:null,observed_at:new Date().toISOString(),reason:'原生执行状态暂不可用'},req.user!.id);
 
-    const knowledgeContext = agentForSession(session).launch.platformSkillDiscovery === 'directories'
-      ? managedKnowledgeContext(id,nativeConversationId(session)) : undefined;
+    const includeStartup = req.query.include_context === 'true' && !req.query.after && !req.query.before;
+    const managed = agentForSession(session).launch.platformSkillDiscovery === 'directories'
+      ? managedKnowledgeContext(id,nativeId,includeStartup) : undefined;
+    const { startup, ...knowledgeContext } = managed ?? {};
     return reply.header('Cache-Control','private, no-store').send({...page,...presentAgentSession(session),messages:presentConversationMessages(id,nativeConversationId(session),page.messages),session_id:id,session_status:session.status,session_active:isSessionActive(id),
       native_id:nativeConversationId(session),runtime,
-      ...(knowledgeContext ? { managed_knowledge_context: knowledgeContext } : {}),
+      ...(startup ? {startup_context: [startup, ...('startup_context' in page ? page.startup_context ?? [] : [])]} : {}),
+      ...(managed ? { managed_knowledge_context: knowledgeContext } : {}),
       ...(session.mode==='session'&&workspace?{artifact_directory:tabArtifactDirectory(id)}:{}),
       interaction:state ? {processState:state.processState,promptType:state.promptType,isPermission:state.isPermission,choices:state.choices} : null});
   });

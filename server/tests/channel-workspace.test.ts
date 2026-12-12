@@ -427,8 +427,8 @@ describe('persistent channel workspace', () => {
     expect(instructions).toContain('优先用 platform_api.batch');
     expect(instructions.match(/对影响决策或验收的结论/g)).toHaveLength(1);
     expect(instructions).not.toContain('仅在旧渠道出现的内容');
-    expect(displayablePlatformDeveloperContext('<octoally_channel_archive>\n旧正文\n</octoally_channel_archive>\n\n<octoally_channel_role>\n角色\n</octoally_channel_role>'))
-      .toBe('<octoally_channel_role>\n角色\n</octoally_channel_role>');
+    const historical = '<octoally_channel_archive>\n旧正文\n</octoally_channel_archive>\n\n<octoally_channel_role>\n角色\n</octoally_channel_role>';
+    expect(displayablePlatformDeveloperContext(historical)).toBe(historical);
     const old = await app.inject({url:endpoint+'/messages',method:'POST',headers:{cookie},payload:{conversation_id:id,request_id:'removed-path',content:'你好'}});
     expect(old.statusCode).toBe(409);
     expect(old.json()).toEqual({error:'请在 Channels 的原生对话中发送'});

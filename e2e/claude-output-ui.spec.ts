@@ -42,7 +42,8 @@ for(const agent of ['claude','codex'] as const)test(`renders ${agent} streaming 
   const catalog={id:'catalog',role:'user',timestamp:session.created_at,
     text:'<octoally_platform_skills>\n## Available platform skills\n- agent-docs\n- project-workflow-bootstrap\n</octoally_platform_skills>'};
   await page.route(`**/api/sessions/${sessionId}/conversation**`,route=>route.fulfill({json:{
-    ...(agent==='claude'?{managed_knowledge_context:catalog}:{startup_context:[catalog]}),
+    startup_context:[{...catalog,text:catalog.text+'\n\n<octoally_tab_identity>\n沉淀。稳定事实写短记忆。\n</octoally_tab_identity>'}],
+    ...(agent==='claude'?{managed_knowledge_context:catalog}:{}),
     messages:[
       {id:'u',role:'user',text:'Inspect the project',timestamp:new Date().toISOString()},
       {id:'a',role:'assistant',text:'Inspection complete.',timestamp:new Date().toISOString(),
@@ -110,6 +111,9 @@ for(const agent of ['claude','codex'] as const)test(`renders ${agent} streaming 
   const info=page.getByRole('dialog',{name:'自动信息 · 平台信息'});
   await expect(info).toContainText('agent-docs');
   await expect(info).toContainText('project-workflow-bootstrap');
+  await expect(info).toContainText('沉淀。稳定事实写短记忆。');
+  await info.getByRole('button',{name:'全部原文'}).click();
+  await expect(info.locator('pre')).toContainText('<octoally_tab_identity>');
   await page.keyboard.press('Escape');
   await contextPanel.locator('summary').click();
   await expect(page.getByRole('button',{name:'停止当前执行'})).toHaveCount(0);

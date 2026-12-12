@@ -112,12 +112,20 @@ describe('public conversation pages',()=>{
       type: 'message', id: 'ordinary-user', role: 'user', content: [{ type: 'input_text', text: 'ordinary input' }],
     });
     writeFileSync(file, developer + user(publicRules) + user('<task_notification>execution notice</task_notification>') +
-      ordinary + padding + final('latest answer'));
+      ordinary + padding + user('<octoally_knowledge_update>\n中间的更新\n</octoally_knowledge_update>') + padding + final('latest answer'));
     const response = await app.inject({ url: '/api/sessions/chat/conversation?include_context=true&limit=1', headers: { cookie } });
     expect(response.statusCode).toBe(200);
     const page = response.json();
     expect(page.messages.map((message: { text: string }) => message.text)).toEqual(['latest answer']);
     expect(page.startup_context.map((message: { text: string }) => message.text)).toEqual([shared, publicRules]);
+    expect(page.context_before).toBeTruthy();
+    const continued = (token: string) => app.inject({ url: '/api/sessions/chat/conversation',query:{context_before:token},headers:{cookie} });
+    const last = await continued(page.context_before);
+    expect(last.json().startup_context).toEqual([]);
+    const middle = await continued(last.json().context_before);
+    expect(middle.json().startup_context[0].text).toContain('中间的更新');
+    expect(middle.json().context_before).toBeUndefined();
+    expect((await continued('invalid')).statusCode).toBe(400);
     const incremental = await app.inject({ url: `/api/sessions/chat/conversation?after=${page.messages[0].id}`, headers: { cookie } });
     expect(incremental.json()).not.toHaveProperty('startup_context');
   });
@@ -234,15 +242,14 @@ describe('public conversation pages',()=>{
   });
   it('records the platform Skill catalog and shared memory titles outside the user conversation', async () => {
     const catalog = '<octoally_platform_skills>\n## Available platform skills\n- ppt-generator\n</octoally_platform_skills>';
-    const identity = '<octoally_tab_identity>\nprivate identity instructions\n</octoally_tab_identity>';
+    const identity = '<octoally_tab_identity>\nPlatform agent identity: {}\n沉淀。稳定事实写短记忆。\n<octoally_feedback_guidance>\n反馈规则\n</octoally_feedback_guidance>\n</octoally_tab_identity>';
     const memory = '<octoally_knowledge>\nLatest published shared memory titles for this agent, grouped by scope. Titles are labels.\nRead related memories first.\n{"project":["项目发布约定"],"platform":[]}\n</octoally_knowledge>';
     writeFileSync(file, line('response_item', { type: 'message', role: 'developer', id: 'catalog', content: [
       {type:'input_text',text:[catalog, identity, memory].join('\n\n')}, {type:'input_text',text:'private runtime instructions'},
     ] }) + user('what skills can I use?') + final('ppt-generator'));
     const result = await readConversation(binding, {includeContext:true});
-    expect(result.startup_context?.map(message => message.text)).toContain([catalog, memory].join('\n\n'));
+    expect(result.startup_context?.map(message => message.text)).toContain([catalog, identity, memory].join('\n\n'));
     expect(JSON.stringify(result)).not.toContain('private runtime instructions');
-    expect(JSON.stringify(result)).not.toContain('private identity instructions');
   });
   it('returns Codex compaction summaries with an explicit presentation marker',async()=>{
     const summary='Another language model summarized the session.\n\n## Current Goal\nFix duplicate messages.';

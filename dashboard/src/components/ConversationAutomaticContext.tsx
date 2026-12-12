@@ -1,13 +1,14 @@
 import {useDisplayClock} from '../lib/display-clock';
-import {Copy,Check,Info} from 'lucide-react';
-import { useState, type ReactNode } from 'react';
-import type {ConversationMessage} from '../lib/api';
+import {Copy,Check,Info,CodeXml,List} from 'lucide-react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import {api, type ConversationMessage} from '../lib/api';
 import {formatConversationTimestamp,formatElapsedEnglish} from '../lib/conversation-timing';
 import { copyConversationText } from '../lib/conversation-clipboard';
 import {ConversationMarkdown} from './ConversationMarkdown';
 import {ConversationDialogCard} from './ConversationDialogCard';
 import {automaticContextMarkdown} from '../lib/conversation-context';
-export type ContextEntry = ConversationMessage & { context: { kind: string; label: string; source: string; plainText?: boolean } };
+type RawContext = { sessionId: string; records: ConversationMessage[]; before?: string };
+export type ContextEntry = ConversationMessage & { context: { kind: string; label: string; source: string; plainText?: boolean; raw?: RawContext } };
 type ContextLocation = { projectPath?: string; projectId: string | null; onNavigate: () => void };
 
 const environmentFields = [
@@ -63,11 +64,43 @@ export function ConversationAutomaticContext({message,context,copied,onCopy,proj
   message: ConversationMessage;
   context: ContextEntry['context'];
   copied: boolean;
-  onCopy: () => void;
+  onCopy: (text: string) => void;
   active?: boolean;
   compact?: boolean;
 }) {
   useDisplayClock();
+  const [showRaw, setShowRaw] = useState(false);
+  const [history, setHistory] = useState<ConversationMessage[]>();
+  const [failed, setFailed] = useState(false);
+  const source = showRaw ? context.raw : undefined;
+  const sessionId = source?.sessionId;
+  const before = source?.before;
+  useEffect(() => {
+    if (!sessionId || !before || failed) return;
+    const controller = new AbortController();
+    async function load(id: string, cursor: string | undefined) {
+      const items: ConversationMessage[] = [];
+      while (cursor && !controller.signal.aborted) {
+        const page = await api.agent.conversationContext(id, cursor, controller.signal);
+        items.push(...page.startup_context);
+        cursor = page.context_before;
+      }
+      if (!controller.signal.aborted) setHistory(items);
+    }
+    void load(sessionId, before).catch(() => { if (!controller.signal.aborted) setFailed(true); });
+    return () => controller.abort();
+  }, [sessionId, before, failed]);
+  const raw = useMemo(() => {
+    if (!source || (source.before && !history)) return;
+    const unique = new Map([...source.records, ...history ?? []].map(record => [record.id, record]));
+    return [...unique.values()].sort((a,b) => (a.sequence ?? Infinity) - (b.sequence ?? Infinity))
+      .map(record => record.text).join('\n\n');
+  }, [source, history]);
+  function resetView() {
+    setShowRaw(false);
+    setHistory(undefined);
+    setFailed(false);
+  }
   const isSummary=context.kind==='compaction_summary';
   const heading=isSummary?'Conversation summary':`自动信息 · ${context.label}`;
   const metrics=message.compaction;
@@ -84,13 +117,22 @@ export function ConversationAutomaticContext({message,context,copied,onCopy,proj
     {showTimestamp&&<time dateTime={message.timestamp!}>{formatConversationTimestamp(message.timestamp)}</time>}
   </>;
   return <article className="conversation-auto-context" data-chat-message-id={message.id} data-context-kind={context.kind}>
-    <ConversationDialogCard active={active} title={heading} dialogClassName="conversation-auto-context-dialog"
+    <ConversationDialogCard active={active} title={heading} dialogClassName="conversation-auto-context-dialog" onClose={resetView}
       summary={{icon:<Info size={14}/>,label:compact||isSummary?undefined:'自动信息',title:isSummary&&!compact?heading:context.label,meta}}
-      actions={<button className="conversation-auto-dialog-copy" type="button" onClick={onCopy}
+      actions={<>
+      {context.raw && <button className="conversation-auto-dialog-copy" type="button" onClick={() => showRaw ? resetView() : setShowRaw(true)}>
+        {source ? <><List size={14}/>分组查看</> : <><CodeXml size={14}/>全部原文</>}
+      </button>}
+      <button className="conversation-auto-dialog-copy disabled:opacity-50" type="button" disabled={!!source && !raw} onClick={() => onCopy(raw ?? message.text)}
         aria-label={isSummary?'Copy conversation summary':`复制${heading}`} title={copied?'Copied':'Copy'}>
         {copied?<Check size={14}/>:<Copy size={14}/>} {copied?'Copied':'Copy'}
-      </button>}>
-      <div className="conversation-auto-context-body"><div className="conversation-auto-dialog-meta">{context.source&&<span>{context.source}</span>}{message.timestamp&&<time>{formatConversationTimestamp(message.timestamp)}</time>}</div>{context.kind==='environment' ? <EnvironmentDetails text={message.text} fallback={markdown}/> : markdown}</div>
+      </button></>}>
+      <div className="conversation-auto-context-body"><div className="conversation-auto-dialog-meta">{context.source&&<span>{context.source}</span>}{message.timestamp&&<time>{formatConversationTimestamp(message.timestamp)}</time>}</div>
+        {source && failed && <div role="alert">上下文读取失败 <button type="button" onClick={() => setFailed(false)}>重试</button></div>}
+        {source && !failed && raw === undefined && <span role="status">正在读取会话上下文…</span>}
+        {source && raw !== undefined && <pre className="conversation-context-raw">{raw || '暂无已记录的上下文'}</pre>}
+        {!source && (context.kind==='environment' ? <EnvironmentDetails text={message.text} fallback={markdown}/> : markdown)}
+      </div>
     </ConversationDialogCard>
   </article>;
 }
@@ -114,7 +156,7 @@ export function ConversationSessionContext({entries, onOpenChange, status, ...lo
           message={entry}
           context={entry.context}
           copied={copiedId === entry.id}
-          onCopy={() => void copyConversationText(entry.text)
+          onCopy={text => void copyConversationText(text)
             .then(() => setCopiedId(entry.id))
             .catch(() => setCopiedId(undefined))}
           compact

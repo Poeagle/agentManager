@@ -554,6 +554,8 @@ export interface AgentHistoryPage {
   generation: string | null;
 }
 export interface AgentHistoryRecord {
+  /** A platform notice appended to the original message by the adapter. */
+  injectedContext?: string;
   message: {
     role: "user" | "assistant";
     phase?: "user" | "unknown" | "commentary" | "final" | "error";

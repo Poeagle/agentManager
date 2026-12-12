@@ -7,7 +7,7 @@ describe('Agent API contract', () => {
     const keys = contract.endpoints.map((endpoint) => `${endpoint.method} ${endpoint.path}`);
 
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('3.150.0');
+    expect(contract.version).toBe('3.151.0');
     expect(keys).toContain('GET /api/claude/environments/:id/insights');
     expect(keys).toContain('GET /api/claude/environments/:id/balance');
     expect(contract.endpoints.find(e => e.method==='GET' && e.path==='/api/sessions/:id/conversation')?.request)

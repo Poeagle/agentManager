@@ -1,4 +1,4 @@
-import { decodeClaudeText } from "./text.js";
+import { claudeKnowledgeUpdate, decodeClaudeText } from "./text.js";
 import { createHash } from "node:crypto";
 import { claudeErrorCode } from "./errors.js";
 import { conversationQuestionReply } from "../../conversation-interactions.js";
@@ -144,6 +144,7 @@ export function parseClaudeMessage(line: Buffer, _questionCallId?: string, optio
   ) ? images.map(block => createHash('sha256').update(block.source.data, 'base64').digest('hex')) : undefined;
   return {
     message: reply ? { ...extracted, text: reply.text } : extracted,
+    injectedContext: extracted.role === 'user' ? claudeKnowledgeUpdate(message.content) : undefined,
     recordType: "native_message",
     questionReplies: reply?.answers,
     imagePaths: [],

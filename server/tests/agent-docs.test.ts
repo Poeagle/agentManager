@@ -1288,9 +1288,11 @@ it('writes project and platform knowledge immediately and exposes the source age
     expect(instructions).not.toContain(item.content);
   }
   const claude = manager.getSession('dev-one')!;
-  saveManagedKnowledgeContext(sessionAgentContext(claude, await sessionPlatformTools(claude)), native);
+  const launchTools = await sessionPlatformTools(claude);
+  saveManagedKnowledgeContext(sessionAgentContext(claude, launchTools), native);
   const platformInfo = await cards('/api/sessions/dev-one/conversation?include_context=true', ownerCookie);
   expect(platformInfo.statusCode).toBe(200);
+  expect(platformInfo.json().startup_context).toContainEqual(expect.objectContaining({text: launchTools.platformToolInstructions}));
   expect(platformInfo.json().managed_knowledge_context.text).toContain(memory.title);
   expect(platformInfo.json().managed_knowledge_context.text).toContain('id: agent-docs,');
   expect(platformInfo.json().managed_knowledge_context.text).toContain(item.title);

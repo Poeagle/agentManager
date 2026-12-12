@@ -39,6 +39,17 @@ const record = (uuid: string, messageId: string, text: string) =>
   );
 
 describe("Claude history identity", () => {
+  it('separates injected knowledge updates from the original user text', async () => {
+    paths.directory = mkdtempSync(join(tmpdir(), 'claude-injected-'));
+    const native = '019ff001-1212-7212-8212-121212121212';
+    const update = '<octoally_knowledge_update>\n更新目录\n</octoally_knowledge_update>';
+    writeFileSync(join(paths.directory, `${native}.jsonl`), JSON.stringify({type:'user',uuid:'input',message:{
+      role:'user',content:[{type:'text',text:'我的问题'},{type:'text',text:update}],
+    }})+'\n');
+    const page = await readConversation({cli_type:'claude',claude_session_id:native,codex_session_id:null,project_path:'/fixture'}, {includeContext:true});
+    expect(page.messages.map(item => item.text)).toEqual(['我的问题']);
+    expect(page.startup_context?.map(item => item.text)).toEqual([update]);
+  });
   it("uses the API message ID shared by multiple JSONL records", () => {
     const first = parseClaudeMessage(
       record("record-one", "api-message-one", "回复"),

@@ -2,14 +2,17 @@ import { isRecord, contentText, textCollector } from '../history-text.js';
 
 const knowledgeUpdate = /^<octoally_knowledge_update>\n[\s\S]+\n<\/octoally_knowledge_update>$/;
 
-export function withoutClaudeKnowledgeUpdate(content: unknown) {
+export function claudeKnowledgeUpdate(content: unknown): string | undefined {
     if (Array.isArray(content) && content.length > 1) {
         const last = content.at(-1);
         if (isRecord(last) && last.type === 'text' && typeof last.text === 'string' && knowledgeUpdate.test(last.text)) {
-            return content.slice(0, -1);
+            return last.text;
         }
     }
-    return content;
+}
+
+export function withoutClaudeKnowledgeUpdate(content: unknown) {
+    return Array.isArray(content) && claudeKnowledgeUpdate(content) ? content.slice(0, -1) : content;
 }
 
 export function claudeUserText(content: unknown) {

@@ -1,5 +1,5 @@
 const AGENTS_OPENING = /^# AGENTS\.md instructions(?: for ([^\r\n]+))?\r?\n\s*<INSTRUCTIONS>/;
-const CONTEXT_OPENING = /^<(environment_context|permissions|skills_instructions|task_notification|turn_aborted|octoally_shared_resources|octoally_agent_docs|octoally_tab_identity|octoally_platform_skills|octoally_knowledge|octoally_channel_role|octoally_channel_archive)(?:\s[^>]*)?>/;
+const CONTEXT_OPENING = /^<(environment_context|permissions|skills_instructions|task_notification|turn_aborted|octoally_shared_resources|octoally_agent_docs|octoally_tab_identity|octoally_platform_skills|octoally_knowledge|octoally_knowledge_update|octoally_channel_role|octoally_channel_archive)(?:\s[^>]*)?>/;
 const SHARED_RESOURCES_BLOCK = /^<octoally_shared_resources>\n[\s\S]*?\n<\/octoally_shared_resources>(?=\s|$)/;
 const AGENT_DOCS_BLOCK = /^<octoally_agent_docs>\n[\s\S]*?\n<\/octoally_agent_docs>(?=\s|$)/;
 const TAB_IDENTITY_BLOCK = /^<octoally_tab_identity>\n[\s\S]*?\n<\/octoally_tab_identity>(?=\s|$)/;
@@ -13,7 +13,7 @@ const AGENT_DOCS_SUFFIXES = [
 ];
 const PLATFORM_SKILLS_BLOCK = /^<octoally_platform_skills>\n[\s\S]*?\n<\/octoally_platform_skills>(?=\s|$)/;
 const KNOWLEDGE_BLOCK = /^<octoally_knowledge>\n[\s\S]*?\n<\/octoally_knowledge>(?=\s|$)/;
-const CHANNEL_CONTEXT_BLOCK = /^<(octoally_channel_role|octoally_channel_archive)>\n[\s\S]*?\n<\/\1>(?=\s|$)/;
+const ADDITIONAL_CONTEXT_BLOCK = /^<(octoally_channel_role|octoally_channel_archive|octoally_knowledge_update|environment_context|skills_instructions|permissions)>[\s\S]*?<\/\1>(?=\s|$)/;
 export const MEMORY_TITLE_NOTICE = 'Latest published shared memory titles for this agent, grouped by scope. Titles are labels.';
 export const MEMORY_BODY_GUIDANCE = 'Lead with the conclusion or instruction. Keep only reusable facts and the conditions or commands needed to apply them. On update, revise the existing text in place, retaining still-valid details and removing redundant or outdated text. Omit task recaps and one-off troubleshooting.';
 export const SKILL_BODY_GUIDANCE = 'Use one repeatable workflow. Put applicability, necessary prerequisites, ordered actions and verifiable completion first. Include only exceptions that change a decision. Keep long examples and references in supporting material.';
@@ -26,14 +26,10 @@ export function displayablePlatformDeveloperContext(text: string): string {
   const sections: string[] = [];
   let rest = text.trim();
   while (rest) {
-    const identity = TAB_IDENTITY_BLOCK.exec(rest)?.[0];
-    if (identity) {
-      rest = rest.slice(identity.length).trimStart();
-      continue;
-    }
-    const wrapped = SHARED_RESOURCES_BLOCK.exec(rest)?.[0] ?? PLATFORM_SKILLS_BLOCK.exec(rest)?.[0] ?? KNOWLEDGE_BLOCK.exec(rest)?.[0] ?? CHANNEL_CONTEXT_BLOCK.exec(rest)?.[0];
+    const wrapped = TAB_IDENTITY_BLOCK.exec(rest)?.[0] ?? SHARED_RESOURCES_BLOCK.exec(rest)?.[0]
+      ?? PLATFORM_SKILLS_BLOCK.exec(rest)?.[0] ?? KNOWLEDGE_BLOCK.exec(rest)?.[0] ?? ADDITIONAL_CONTEXT_BLOCK.exec(rest)?.[0];
     if (wrapped) {
-      if (!wrapped.startsWith('<octoally_channel_archive>')) sections.push(wrapped);
+      sections.push(wrapped);
       rest = rest.slice(wrapped.length).trimStart();
       continue;
     }
@@ -131,6 +127,7 @@ export function platformTurnNotices(text: string) {
 }
 function singleContext(text:string):AutomaticContext|null {
   const value=text.trim();
+  if (value.startsWith('<octoally_knowledge_update>')) return {kind:'knowledge_update', label:'知识更新', source:''};
   if (value.startsWith('<octoally_channel_role>')) return {kind:'channel_role', label:'superAgent 角色与提示词', source:''};
   if (value.startsWith('<octoally_channel_archive>')) return {kind:'channel_archive', label:'迁移的渠道历史', source:''};
   if(/^<octoally_shared_resources>\n[\s\S]*\n<\/octoally_shared_resources>$/.test(value)) {
@@ -164,7 +161,7 @@ function singleContext(text:string):AutomaticContext|null {
 export function automaticContextMarkdown(text: string): string {
   const parts = splitAutomaticContext(text);
   if (!parts.length) return text;
-  return parts.filter(({context})=>context.kind!=='channel_archive').map(({ context, body }) => {
+  return parts.map(({ context, body }) => {
     const content = body.startsWith('<') ? '```xml\n' + body + '\n```' : body;
     return `## ${context.label}\n\n${content}`;
   }).join('\n\n');

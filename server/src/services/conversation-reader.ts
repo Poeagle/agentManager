@@ -17,6 +17,7 @@ import type { AgentStatistics as ConversationStatistics } from "./agents/types.j
 
 export type ConversationMessage = import("./agents/types.js").AgentMessage & {
   usage?: Record<string,number|null>;
+  injected_context?: string;
 };
 
 interface IndexedMessage extends Omit<ConversationMessage, "phase"> {
@@ -185,6 +186,7 @@ function scan(
       id,
       role: message.role,
       text: message.text,
+      injected_context: parsed.injectedContext,
       timestamp: message.timestamp,
       turn_id: turnId,
       ...(clientId ? { client_id: clientId } : {}),
@@ -682,21 +684,49 @@ function dedupe(messages: IndexedMessage[], boundaries: TurnBoundary[]): Indexed
   return result.filter((message) => !omit.has(message));
 }
 
-async function readStartupContext(
-  handle: Awaited<ReturnType<typeof open>>,
-  size: number,
-  kind: CliType,
-  nativeId?: string | null,
-): Promise<ConversationMessage[]> {
-  const buffer = Buffer.alloc(Math.min(size, WINDOW));
-  const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+function contextRecords(buffer: Buffer, offset: number, kind: CliType, nativeId?: string | null) {
   const context = new Map<string, ConversationMessage>();
-  for (const item of scan(buffer.subarray(0, bytesRead), 0, kind, [], [], { nativeId })) {
-    if (item.role !== "user" || item.client_id || !sessionContextParts(item.text).length) continue;
+  for (const item of scan(buffer, offset, kind, [], [], { nativeId })) {
     const { id, role, text, timestamp, order } = item;
-    context.set(id, { id, role, text, timestamp, sequence: order });
+    if (role !== 'user') continue;
+    if (!item.client_id && sessionContextParts(text).length) context.set(id, { id, role, text, timestamp, sequence: order });
+    if (item.injected_context) {
+      const key = `injected:${id}`;
+      context.set(key, {id:key, role, text:item.injected_context, timestamp, sequence:order});
+    }
   }
   return [...context.values()];
+}
+
+async function readStartupContext(handle: Awaited<ReturnType<typeof open>>, size: number, kind: CliType, generation: string, nativeId?: string | null) {
+  const buffer = Buffer.alloc(Math.min(size, WINDOW));
+  const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+  return {
+    startup_context: contextRecords(buffer.subarray(0, bytesRead), 0, kind, nativeId),
+    ...(size > bytesRead ? {context_before: `${generation}:${size}`} : {}),
+  };
+}
+
+/** Walk back to the first window on demand. Re-read a record spanning its boundary in full. */
+export async function readEarlierContext(session: PromptContextSession, cursor: string) {
+  const file = await nativeConversationFile(session);
+  if (!file) return;
+  const handle = await open(file.path, 'r');
+  try {
+    const stats = await handle.stat();
+    const generation = `${stats.ino}:${stats.birthtimeMs}`;
+    const end = Number(cursor.split(':').at(-1));
+    if (cursor !== `${generation}:${end}` || end > stats.size || end <= WINDOW) return;
+    const { start, buffer, skip, nextStart } = await previousWindow(handle, end);
+    const offset = start + skip;
+    const entries = contextRecords(buffer.subarray(skip), offset, file.kind, agentContext(session).nativeId);
+    return {
+      startup_context: entries,
+      ...(nextStart > WINDOW ? {context_before:`${generation}:${nextStart}`} : {}),
+    };
+  } finally {
+    await handle.close();
+  }
 }
 
 /** A bounded incremental byte index. Cached metadata never contains message
@@ -982,6 +1012,7 @@ export async function readConversation(
               id: item.id,
               role: item.role,
               text: restored?.text ?? parsed.message.text,
+              ...(parsed.injectedContext ? {injected_context: parsed.injectedContext} : {}),
               ...(restored ? { attachments: restored.attachments } : {}),
               ...(image && generatedImagePath ? {generated_image:{
                 path: generatedImagePath, name: image.name,
@@ -1025,7 +1056,7 @@ export async function readConversation(
         const first = selected[0];
         return {
           messages,
-          ...(includeContext ? { startup_context: await readStartupContext(handle, stats.size, file.kind, context.nativeId) } : {}),
+          ...(includeContext ? await readStartupContext(handle, stats.size, file.kind, index.generation, context.nativeId) : {}),
           statistics,
           metadata,
           cache_drops: query.plainText ? [] : readSessionCacheDrops(context,

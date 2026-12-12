@@ -64,6 +64,18 @@ function invocation(payload: object) {
   return app.inject({ method: 'POST', url: '/api/agent-docs/invoke', payload, headers: { authorization: 'Bearer ' + memberToken } });
 }
 
+it('discovers injected context and applies session access to startup and continuation requests', async () => {
+  const endpoint_id = 'GET /api/sessions/:id/conversation';
+  const catalog = await app.inject({url:'/api/agent-docs/apis',query:{q:'会话上下文'},headers:{authorization:'Bearer '+memberToken}});
+  expect(catalog.json().endpoints[0].endpoint_id).toBe(endpoint_id);
+  const query = {include_context:'true',include_runtime:'false'};
+  expect((await invocation({endpoint_id,path_params:{id:'tab'},query})).statusCode).toBe(200);
+  const headers = {cookie:'agentmanager_session='+createSession(other.id)};
+  for (const params of [query,{context_before:'1:2:3000000'}]) {
+    expect((await app.inject({url:'/api/sessions/tab/conversation',query:params,headers})).statusCode).toBe(404);
+  }
+});
+
 it('discovers personal feature limits only with the required grants and honors the current policy', async()=>{
   const endpoint_id = 'GET /api/rbac/users/:id/features';
   const headers = {authorization:'Bearer '+memberToken};
