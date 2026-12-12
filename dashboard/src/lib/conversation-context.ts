@@ -4,6 +4,27 @@ export {automaticConversationContext, automaticContextMarkdown, omitRepeatedShar
 
 const inlineMarkdown = (value: string) => value.replace(/\s+/g, ' ').replace(/[!-/:-@\[-`{-~]/g, '\\$&');
 
+export function platformInstructionSections(body: string) {
+  const sections = new Map<string, string[]>();
+  let heading = '平台指令';
+  const rules = body.replace(/^Platform (?:agent|tab) identity: .*\n?/, '')
+    .replace(/^<(octoally_(?:feedback|record)_guidance)>\n([\s\S]*?)\n<\/\1>$/gm, '$2');
+  for (const line of rules.split('\n')) {
+    if (!line.trim()) continue;
+    if (line.startsWith('## ')) {
+      heading = inlineMarkdown(line.slice(3));
+      continue;
+    }
+    // Only the prompt's headings and labels are Markdown. Paths and legacy text stay literal.
+    const bullet = /^- \*\*([^*]+)\*\* (.+)$/.exec(line);
+    const text = bullet ? `**${inlineMarkdown(bullet[1])}** ${inlineMarkdown(bullet[2])}` : inlineMarkdown(line);
+    const lines = sections.get(heading) ?? [];
+    lines.push(`- ${text}`);
+    sections.set(heading, lines);
+  }
+  return sections;
+}
+
 const memoryTitleHeadings = {
   project: '当前项目',
   platform: '全平台',

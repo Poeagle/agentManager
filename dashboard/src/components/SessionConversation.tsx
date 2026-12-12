@@ -36,7 +36,7 @@ import { ConversationSessionContext } from "./ConversationAutomaticContext";
 import { ConversationCardSummary } from "./ConversationCard";
 import { ConversationQuote } from "./ConversationQuote";
 import { parseConversationQuote, quotePrefix, shiftInputOffsets, splitQuotedInput, type ConversationQuote as QuoteData } from "../lib/conversation-quote";
-import { automaticConversationContext, memoryTitleMarkdown, omitRepeatedSharedResourceNotices, sessionContextParts, sharedSkillMarkdown } from "../lib/conversation-context";
+import { automaticConversationContext, memoryTitleMarkdown, omitRepeatedSharedResourceNotices, platformInstructionSections, sessionContextParts, sharedSkillMarkdown } from "../lib/conversation-context";
 import { parseBriefContext, prependBriefPayload } from "../lib/conversation-brief-context";
 import {
   ConversationInteraction,
@@ -1742,19 +1742,16 @@ export function SessionConversation({
     const platformSections = new Map<string, string[]>();
     if (session.mode === 'session' && session.project_id) {
       platformSections.set('agent 身份', [
-        `- **agent ID** \`${session.id}\`\n- **项目 ID** \`${session.project_id}\``,
+        `**agent**\u00a0\`${session.id}\` ｜ **项目**\u00a0\`${session.project_id}\``,
       ]);
     }
-    if (page?.artifact_directory) {
-      platformSections.set('agent 产物', [
-        `- **保存目录** \`${page.artifact_directory}\`
-- 请将交付给用户的图片、PDF、报告等文件保存到此目录，并在最终回复中提供文件链接。`,
-      ]);
+    if (page?.artifact_directory && !identity?.body.includes(JSON.stringify(page.artifact_directory))) {
+      platformSections.set('agent 产物', [`**保存目录** \`${page.artifact_directory}\``]);
     }
     if (identity) {
-      const rules = identity.body.replace(/^Platform (?:agent|tab) identity: .*\n?/, '');
-      if (rules) platformSections.set('平台指令', [rules.split('\n').map(line =>
-        line.replace(/[!-/:-@\[-`{-~]/g, '\\$&')).join('  \n')]);
+      for (const [heading, lines] of platformInstructionSections(identity.body)) {
+        platformSections.set(heading, [lines.join('\n')]);
+      }
     }
     if (memory) platformSections.set('记忆标题', [memoryTitleMarkdown(memory.body)]);
     const otherEntries = visible.filter(({ context, text, body }) => {

@@ -65,7 +65,17 @@ test('keeps chat scroll and the editor separate with pinned context and inline k
     message('platform-context', `${resourceNotice}\n\n${skillIndex}`, 'developer'),
     message('rules', rules),
     message('startup-catalog', [catalog.replace('Old catalog entry', 'ppt-generator'),
-      '<octoally_tab_identity>\nPlatform agent identity: {}\nBefore writing memory, search first.\n沉淀。稳定事实写短记忆。\n<octoally_feedback_guidance>\n反馈规则\n</octoally_feedback_guidance>\n</octoally_tab_identity>', memory].join('\n\n'), 'developer'),
+      `<octoally_tab_identity>
+Platform agent identity: {}
+<octoally_record_guidance>
+## 重要记录
+- **记忆** 主动记录长期偏好。
+- **反馈** 记录流程问题及证据。
+- **技能** 保存可复验的步骤。
+</octoally_record_guidance>
+## 工作要求
+- **交付** 核对验收结果。
+</octoally_tab_identity>`, memory].join('\n\n'), 'developer'),
     message('duplicate-resource', resourceNotice, 'developer'),
     message('first-question', '开始处理'),
     message('knowledge-update', '<octoally_knowledge_update>\n启动后的知识更新\n</octoally_knowledge_update>', 'developer'),
@@ -200,18 +210,19 @@ test('keeps chat scroll and the editor separate with pinned context and inline k
     await expect(platformDetails).toContainText('我的跨项目约定');
     await expect(platformDetails).toContainText('Read related memories before proceeding.');
     await expect(platformDetails).not.toContainText('更新后的记忆标题');
-    await expect(platformDetails).toContainText('沉淀。稳定事实写短记忆。');
-    await expect(platformDetails).toContainText('Before writing memory, search first.');
-    await expect(platformDetails).toContainText('反馈规则');
+    await expect(platformDetails.getByRole('heading', { name: '重要记录' })).toBeVisible();
+    await expect(platformDetails.locator('li strong').filter({hasText:/^(记忆|反馈|技能)$/})).toHaveText(['记忆','反馈','技能']);
+    await expect(platformDetails).not.toContainText('octoally_record_guidance');
+    await expect(platformDetails).toContainText('核对验收结果。');
     await expect(platformDetails).not.toContainText('Old catalog entry');
     await expect(platformDetails).toContainText('/project/agent-docs/SKILL.md');
     await platformDetails.getByRole('button', {name:'启动原文'}).click();
     const raw = platformDetails.locator('pre');
-    await expect(raw).toContainText('<octoally_feedback_guidance>');
+    await expect(raw).toContainText('<octoally_record_guidance>');
     await expect(raw).toContainText('项目发布约定');
     await expect(raw).not.toContainText(/later-directory|更新后的记忆标题|知识更新|octoally_knowledge_update/);
     await expect(raw).toContainText('规则正文结束。');
-    await expect(raw).toContainText(/规则正文结束[\s\S]*稳定事实写短记忆/);
+    await expect(raw).toContainText(/规则正文结束[\s\S]*主动记录长期偏好/);
     expect((await raw.innerText()).match(/<octoally_tab_identity>/g)).toHaveLength(1);
     await page.context().grantPermissions(['clipboard-read','clipboard-write']);
     await platformDetails.getByRole('button',{name:'复制自动信息 · 平台信息'}).click();
@@ -220,7 +231,8 @@ test('keeps chat scroll and the editor separate with pinned context and inline k
     await expect(platformDetails.getByRole('button',{name:'分组查看'})).toBeInViewport();
     expect(await raw.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     await platformDetails.getByRole('button',{name:'分组查看'}).click();
-    await expect(platformDetails).toContainText('沉淀。稳定事实写短记忆。');
+    await expect(platformDetails).toContainText('主动记录长期偏好。');
+    expect(await platformDetails.locator('.conversation-auto-context-body').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     await page.keyboard.press('Escape');
 
     await panel.getByRole('button', { name: /运行环境/ }).click();

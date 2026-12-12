@@ -248,10 +248,11 @@ describe('Claude Agent SDK runtime',()=>{
     expect(value.message.content).toEqual([{ type: 'text', text: 'continue' },
       { type: 'text', text: expect.stringContaining('"id":"changed-offline","operation":"write","revision":4') }]);
   });
-  it('adds feedback guidance to the next turn of an older thread and preserves its system prefix', async () => {
+  it.each(['feedback', 'record'])('adds %s guidance to the next turn of an older thread and preserves its system prefix', async kind => {
     sdk.messages = [{ type: 'result', subtype: 'success', uuid: assistant, session_id: session }];
     const original = '<octoally_tab_identity>\nPlatform agent identity: {}\n</octoally_tab_identity>';
-    const guidance = '<octoally_feedback_guidance>\n' + AGENT_FEEDBACK_PROMPT + '\n</octoally_feedback_guidance>';
+    const body = kind === 'record' ? '## 重要记录\n- **记忆** 主动记录长期偏好。\n' + AGENT_FEEDBACK_PROMPT : AGENT_FEEDBACK_PROMPT;
+    const guidance = `<octoally_${kind}_guidance>\n${body}\n</octoally_${kind}_guidance>`;
     const current = original.replace('</octoally_tab_identity>', guidance + '\n</octoally_tab_identity>');
     const runtime = ensureClaudeRuntime(session, '/tmp', undefined, undefined, true, null, undefined, undefined, current, original);
     await runtime.submit('continue work');

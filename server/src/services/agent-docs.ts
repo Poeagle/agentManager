@@ -1,4 +1,4 @@
-import { AGENT_FEEDBACK_PROMPT } from './agent-feedback.js';
+import { feedbackRecording, feedbackReview } from './agent-feedback.js';
 import { getDb } from '../db/index.js';
 import { channelConversationForSession } from './platform-ai/channel-tabs.js';
 import {tabArtifactDirectory} from './tab-storage.js';
@@ -22,11 +22,16 @@ export const childAgentInstructions = () => [
   'Ask the parent for decisions or approval. Use intent=blocker for urgent blockers and progress on request. With no task ID, use whoami.parent_tab_id and send a note.',
 ].join(' ');
 export const CHILD_AGENT_INPUT_ERROR = '子 Agent 通过协作协议接收任务和回复，请在负责协调的 agent 沟通。';
-const agentWorkGuidance = [
-  '范围。先查上下文，明确任务直接做；复杂任务先复述目标和验收。发现更有价值的方向可说明收益，扩大范围由用户决定。',
-  '澄清。只问会改变交付的事项。独立问题合并，依赖按顺序问，说明影响和推荐。继续独立工作。用户表达不清时，先给 8–12 个这个领域专家会用的专业词，再重述需求。',
-  '交付。查相关一手材料，做范围内的关键检查。对影响决策或验收的结论给出证据，待验写明进展和缺项。',
-  '沉淀。稳定事实写短记忆。重要做法可标准化和复验、做成 Skill 比保留为记忆更有收益时，更新同范围 Skill。完整覆盖且原读者可访问时归档冗余记忆。详见 references/knowledge.md。',
+const recordGuidance = [
+  '<octoally_record_guidance>',
+  '## 重要记录',
+  '- **时机** 发现重要信息时及时保存，交付前检查遗漏。符合以下条件就主动记录，核对保存回执，失败时说明原因。',
+  '- **记忆** 用户的长期偏好、影响后续工作的纠正、项目约定和已验证的稳定事实，写成简短记忆并注明依据。先用 memory.search 查找并读取，同主题用 memory.update 原地更新，新主题用 memory.add。个人信息用私有范围。',
+  feedbackRecording,
+  '- **技能** 重要做法能标准化、可复验且比短记忆更便于复用时，先查同范围技能，再创建或更新 Skill，写清适用条件、步骤和验收标准。',
+  '- **记忆整理** Skill 经复验、完整覆盖且原读者可访问时归档冗余记忆。收到 memory_maintenance 时按 references/knowledge.md 整理，无法安全合并时用 memory.defer。仅在用户明确要求永久删除指定记忆时用 memory.purge。',
+  feedbackReview,
+  '</octoally_record_guidance>',
 ].join('\n');
 const audience = 'agent-docs:tab:v1';
 let cachedSecret: { path: string; value: Buffer } | undefined;
@@ -121,17 +126,17 @@ export function agentDocsTabInstructions(session: AgentSession) {
   return [
     '<octoally_tab_identity>',
     `Platform agent identity: ${identity}`,
-    'Use source_tab_id for this agent and target_session_id when scheduling on it. Use project_id for this project; supply a project when an action requires one and project_id is empty.',
-    ...(artifactDirectory ? [`Save files produced as user deliverables (images, PDFs and reports) in the agent artifact directory ${JSON.stringify(artifactDirectory)}. Link to the files in your final reply. Edit project source and configuration in the project directory.`] : []),
-    'Use the matching MCP action. For feedback, history and scheduled_tasks use platform_api.invoke_tool; fetch an unfamiliar action with describe_tool. For fallback see agent-docs. Respect permission and validation errors.',
-    'Before writing memory, search and update matches in place. Link authoritative sources and use private scope for personal facts. For memory_maintenance see references/knowledge.md. Use memory.defer if no safe merge. memory.purge needs an explicit request for a specific memory.',
-    '工作规则按项目约定细化。',
-    agentWorkGuidance,
-    ...(session.parent_session_id
-      ? ['You are a child Agent. Route questions and requests for approval to your parent agent through the collaboration protocol.']
-      : []),
-    CONVERSATION_HISTORY_HINT,
-    ...(agentDocsAllowed(session, 'write') ? ['<octoally_feedback_guidance>', AGENT_FEEDBACK_PROMPT, '</octoally_feedback_guidance>'] : []),
+    ...(agentDocsAllowed(session, 'write') ? [recordGuidance] : []),
+    '## 工作要求',
+    '- **范围** 先查上下文和项目约定。明确任务直接做，复杂任务先复述目标和验收标准。发现更有价值的方向可说明收益，扩大范围由用户决定。',
+    '- **澄清** 只问会改变交付的事项。独立问题合并，依赖问题按顺序问，说明影响和建议，继续可独立推进的工作。用户表达不清时，先给 8–12 个这个领域专家会用的专业词，再重述需求。',
+    '- **交付** 查一手材料，完成关键检查。为影响决策或验收的结论提供证据，待验事项写明进展和缺项。',
+    ...(session.parent_session_id ? ['- **协作** 你是子 agent，通过协作协议向父 agent 提问或请求批准。'] : []),
+    '## 平台操作',
+    '- **身份** source_tab_id 指当前 agent，为它安排定时任务时将该值填入 target_session_id。project_id 指当前项目，若为空且操作需要项目，请指定项目。',
+    ...(artifactDirectory ? [`- **产物** 将交付的图片、PDF 和报告等保存到 ${JSON.stringify(artifactDirectory)}，在最终回复中提供文件链接。项目源码和配置在项目目录修改。`] : []),
+    '- **工具** 优先用对应的 MCP 工具。feedback、history 和 scheduled_tasks 通过 platform_api.invoke_tool 调用。不熟悉的操作先查 describe_tool，备用方式见 agent-docs。遵守权限和参数校验要求。',
+    `- **历史** ${CONVERSATION_HISTORY_HINT}`,
     '</octoally_tab_identity>',
   ].join('\n');
 }

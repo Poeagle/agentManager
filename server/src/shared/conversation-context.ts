@@ -122,8 +122,8 @@ export function platformKnowledgeNotices(text: string) {
 export function platformTurnNotices(text: string) {
   const identity = TAB_IDENTITY_BLOCK.exec(text.trim())?.[0]
     ?? sessionContextParts(text).find(({ context }) => context.kind === 'tab_identity')?.text;
-  const feedback = identity && /^<octoally_feedback_guidance>\n[\s\S]*?\n<\/octoally_feedback_guidance>$/m.exec(identity)?.[0];
-  return [platformKnowledgeNotices(text), feedback].filter(Boolean).join('\n\n');
+  const guidance = identity && /^<(octoally_(?:record|feedback)_guidance)>\n[\s\S]*?\n<\/\1>$/m.exec(identity)?.[0];
+  return [platformKnowledgeNotices(text), guidance].filter(Boolean).join('\n\n');
 }
 function singleContext(text:string):AutomaticContext|null {
   const value=text.trim();

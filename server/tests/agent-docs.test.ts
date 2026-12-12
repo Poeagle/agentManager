@@ -251,7 +251,7 @@ it('records, retries and revises a flat Markdown file, then supports an explicit
     ] as const) {
       const context = await sessionPlatformTools(manager.getSession(agentId)!);
       expect(context[instructions]).toContain('feedback.record');
-      expect(context[instructions]).toContain('只登记影响明显、有证据且尚待改进的流程或 Skill 问题');
+      expect(context[instructions]).toContain('记录影响明显、有证据且尚待改进的流程或 Skill 问题');
       expect(context[instructions]).toContain('必须处理完前一天的反馈');
       expect(context[instructions]).toContain('立即报告确实无法排除的外部阻塞');
       expect(context[instructions]).not.toContain(feedbackEntry.observed);
@@ -409,6 +409,10 @@ it('enforces profile, project, shared-context and write permissions when reviewi
   getDb().prepare("INSERT INTO rbac_roles(id,name) VALUES ('feedback-reader','Feedback reader')").run();
   setRoleGrants('feedback-reader', { agent_api: 'read' });
   setUserRoles(reader, ['feedback-reader']);
+  const readOnly = await sessionPlatformTools(manager.getSession('feedback-member')!);
+  const instructions = readOnly.platformToolInstructions ?? readOnly.platformSkillInstructions;
+  expect(instructions).toContain('target_session_id');
+  expect(instructions).not.toMatch(/重要记录|feedback\.record|memory\.purge/);
   expect((await write('feedback-member', 'read-only')).statusCode).toBe(403);
   expect((await remove('feedback-member', own)).statusCode).toBe(403);
   const revokedCredential = header('feedback-member');
@@ -1727,7 +1731,7 @@ it.each(['claude', 'codex'])('requires internal handoffs for direct input to a %
     payload: { request_id: 'internal-only', target_tab_ids: [child], text: '请先核对范围' } });
   expect(handoff.json().result.results[0].status).toBe('submitted');
   expect(submit).toHaveBeenCalledTimes(1);
-  expect(agentDocsLaunch(manager.getSession(child)!)?.instructions).toContain('Route questions and requests for approval to your parent agent');
+  expect(agentDocsLaunch(manager.getSession(child)!)?.instructions).toContain('通过协作协议向父 agent 提问或请求批准');
   const handoffText = submit.mock.calls[0][1];
   expect(handoffText).toContain('Use agents.reply with intent=result, the original message_id as reply_to');
   expect(handoffText).toContain('intent=blocker for urgent blockers');
@@ -1796,16 +1800,19 @@ it.each([
   expect(context[instructions]).not.toContain(context.platformToolEnvironment!.AGENT_MANAGER_COLLABORATION_SESSION);
   expect(context[instructions === 'platformSkillInstructions' ? 'platformToolInstructions' : 'platformSkillInstructions']).toBeUndefined();
   const prompt = context[instructions]!;
-  expect(prompt).toContain('Use the matching MCP action');
-  expect(prompt).toContain('For fallback see agent-docs');
   const identityBlock = prompt.match(/<octoally_tab_identity>[\s\S]*?<\/octoally_tab_identity>/)?.[0] ?? '';
-  expect(identityBlock.match(/^(范围|澄清|交付|沉淀)。/gm)).toEqual(['范围。','澄清。','交付。','沉淀。']);
+  expect(identityBlock.match(/^## .+$/gm)).toEqual(['## 重要记录', '## 工作要求', '## 平台操作']);
+  expect(identityBlock).toMatch(/交付前.*主动记录.*核对.*回执/);
+  expect(identityBlock).toMatch(/^- \*\*记忆\*\* .*长期偏好.*纠正.*稳定事实.*memory\.search.*原地更新.*个人.*私有/m);
+  expect(identityBlock).toMatch(/^- \*\*反馈\*\* .*feedback\.record.*证据.*改进/m);
+  expect(identityBlock).toMatch(/^- \*\*技能\*\* .*复验.*同范围.*创建或更新 Skill/m);
+  expect(identityBlock).toMatch(/^- \*\*工具\*\* .*MCP.*platform_api\.invoke_tool.*describe_tool.*agent-docs/m);
   expect(identityBlock).toContain('8–12 个这个领域专家会用的专业词，再重述需求');
   expect(identityBlock).toContain('完整覆盖且原读者可访问时归档冗余记忆');
   expect(identityBlock).toContain('memory.defer');
   const memoryNotice = prompt.match(/<octoally_knowledge>\nLatest published shared memory titles[\s\S]*?<\/octoally_knowledge>/)?.[0];
   expect(memoryNotice).toContain('then read the matching item_id, scope and owner_id if returned');
-  expect(prompt.match(/做成 Skill 比保留为记忆更有收益/g)).toHaveLength(1);
+  expect(identityBlock).toContain('memory.purge');
   expect(await sessionPlatformTools({ ...session, mode: 'terminal' })).toEqual({});
 });
 
