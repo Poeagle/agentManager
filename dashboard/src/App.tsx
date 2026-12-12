@@ -767,7 +767,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
         </div>
         <div className="workspace-header-providers" role="region" aria-label="Agent Provider 状态" tabIndex={0}>
           <NotificationCenter userId={authUser.id} onOpen={openNotification} onDetailChange={setNotificationDetailOpen}/>
-          <AgentProviderStatuses agents={projectsData?.agents} isAdmin={authUser.role==='admin'} canReadSettings={hasPermission(permissionsQuery.data,'settings')}/>
+          <AgentProviderStatuses agents={projectsData?.agents} isAdmin={authUser.role==='admin'} canReadAgents={hasPermission(permissionsQuery.data,'agent_api')} canReadSettings={hasPermission(permissionsQuery.data,'settings')}/>
         </div>
         <div className="workspace-header-tools">
           {hasPermission(permissionsQuery.data, 'monitor') && <ServerResourceIndicator />}

@@ -18,8 +18,8 @@ const entries = [
   ...operations('身份与凭据', [
     ['GET /api/auth/status', '查看平台初始化和登录状态'],
     ['GET /api/auth/me', '确认当前平台用户身份'],
-    ['GET /api/auth/me/daily-usage', '查看我的今日用量，按模型、项目或 Codex Engine 账号展开 Token、轮次、工具调用、预计费用和耗用额度',
-      'Browser session required. Query: timezone (IANA), group_by? (model, project, engine), include_engines? (true/false). Returns start_at, end_at, usage, estimated_credits, estimated_credits_complete and estimated_quota_percent (null unless a single Codex quota can be estimated). group_by adds breakdown {dimensions, rows}, with nested children, usage and currency estimates. In Engine grouping, subscription cost apportions the Engine’s estimated_quota_percent across projects when available. If the original project binding is missing, a matching Codex request ledger entry can restore an authorized project by its registered directory. Unavailable project or Engine identities are grouped without disclosing their names or directories. include_engines preserves the flat list of visible Codex Engines. Counts the signed-in user’s original receipts only.', 'user'],
+    ['GET /api/auth/me/daily-usage', '查看我的今日用量，按模型、项目或 Engine 账号（Codex 和 Claude Provider）展开 Token、轮次、工具调用、预计费用和耗用额度',
+      'Browser session required. Query: timezone (IANA), group_by? (model, project, engine), include_engines? (true/false). Returns start_at, end_at, usage, estimated_credits, estimated_credits_complete and estimated_quota_percent (null unless a single Codex quota can be estimated). group_by adds breakdown {dimensions, rows}, with nested children, usage and currency estimates. In Engine grouping, subscription cost apportions the Engine’s estimated_quota_percent across projects when available. If the original project binding is missing, a matching Codex request ledger entry can restore an authorized project by its registered directory. Unavailable project or Engine identities are grouped without disclosing their names or directories. include_engines preserves the flat list of visible Codex Engines and Claude Providers. Claude uses claude-provider:<id> including claude-provider:anthropic for native receipts. Counts the signed-in user’s original receipts only.', 'user'],
     ['POST /api/auth/setup', '首次初始化平台账号，请通过初始化页面完成', 'Body: username, password', 'user'],
     ['POST /api/auth/login', '登录平台并建立用户浏览器会话', 'Body: username, password', 'user'],
     ['POST /api/auth/logout', '退出当前浏览器会话，请在该浏览器执行', undefined, 'user'],
@@ -65,7 +65,7 @@ const entries = [
     ['POST /api/events', 'Claude Hook 事件上报，由运行时发送', undefined, 'internal'],
   ]),
   ...operations('Codex 和 Claude 账号', [
-    ['GET /api/claude/environments', '列出可用的 Claude Provider'],
+    ['GET /api/claude/environments', '列出当前用户获准使用的 Claude Provider', 'Requires agent_api read. Returns enabled, authorized environments only. Native uses anthropic in this list.'],
     ['GET /api/codex/environments', '列出可用的 Codex 账号和 Provider', 'Query: management=true 读取管理视图。普通列表包含 auth_mode 和已授权可读取的 subscription_plan，无法确认时为 null。'],
     ['GET /api/codex/environments/:id/insights', '按日期查询 Codex 账号用量和额度消耗，查看重建状态', 'Returns existing usage and optional rebuild.state (running, completed, failed) with an error when available.'],
     ['GET /api/codex/environments/:id/reset-credits', '查询 Codex 消费 Credits 余额、周额度和重置卡有效期', 'Path: id 为账号环境 ID。管理员读取五分钟后台缓存。usageCredits.balance 保留上游字符串，usageCredits.unlimited 表示不限量。'],
@@ -86,7 +86,7 @@ const entries = [
     ['POST /api/codex/environments/:id/preflight', '预检 Codex 账号和目标项目', 'Body: project_id?'],
     ['GET /api/sessions/:id/environments', '查找当前会话可用的 Codex 或 Claude 账号'],
     ['GET /api/sessions/:id/environments/:environment/models', '查看目标账号可选模型和推理档位'],
-    ['POST /api/sessions/:id/environments/:environment/preflight', '预检会话切换目标账号或 Claude Provider', 'Body: model?'],
+    ['POST /api/sessions/:id/environments/:environment/preflight', '预检会话切换目标账号或 Claude Provider', 'Body: model? Requires access to the target environment, including native Claude. Denied access returns 403.'],
     ['GET /api/agent/providers/:agent/quota', '查看主机默认 Agent 账号额度'],
     ['POST /api/codex-providers/:providerId/v1/responses', 'Codex Provider 本机兼容转发 Chat Completions 并行工具调用', 'Local runtime only. Consecutive function_call items share one assistant tool_calls array. HTTP 400 preserves the status and may include a sanitized validation category.', 'internal'],
   ]),

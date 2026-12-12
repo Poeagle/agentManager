@@ -1,7 +1,7 @@
 import {Fragment} from 'react';
 import {createPortal} from 'react-dom';
 import {ConversationEnvironmentSelector} from './ConversationEnvironmentSelector';
-import type {AgentFeature} from '../lib/agents';
+import {environmentSelector,type AgentFeature} from '../lib/agents';
 import {useEffect,useId,useLayoutEffect,useRef,useState,type KeyboardEvent} from 'react';
 import {useQuery,useQueryClient} from '@tanstack/react-query';
 import {ChevronDown,Info,RefreshCw,Minimize2,Plus,Loader2,Zap,Layers3} from 'lucide-react';
@@ -33,7 +33,8 @@ export function ConversationControls({sessionId,active,busy=false,replacing=fals
     const forceRefresh=useRef(false);
   const tabUsageQuery=useQuery({queryKey:['tab-usage',sessionId],queryFn:({signal})=>api.agent.tabUsage(sessionId,signal),enabled:active,retry:false});
   const query=useQuery({queryKey:['conversation-controls',sessionId],queryFn:()=>{const force=forceRefresh.current;forceRefresh.current=false;return api.agent.controls(sessionId,force);},enabled:active,refetchInterval:active?300000:false,staleTime:300000,refetchOnWindowFocus:false,retry:false});
-  const environments=useQuery({queryKey:['session-environments',sessionId],queryFn:()=>api.codexEnvironments.forSession(sessionId),enabled:active&&(query.data?.agent?.id==='codex'||query.data?.agent?.id==='claude'),retry:false,staleTime:30000});
+  const selector=environmentSelector(query.data?.agent);
+  const environments=useQuery({queryKey:['session-environments',sessionId],queryFn:()=>api.codexEnvironments.forSession(sessionId),enabled:active&&!!selector,retry:false,staleTime:30000});
   // Cache-only subscription: usage events never trigger a model/catalog/quota request.
   const liveUsage=useQuery<ConversationUsageUpdate|null>({queryKey:['conversation-usage',sessionId],queryFn:async()=>null,enabled:false});
   const refresh=()=>{forceRefresh.current=true;void query.refetch();};
@@ -102,7 +103,7 @@ export function ConversationControls({sessionId,active,busy=false,replacing=fals
   useLayoutEffect(()=>{const node=tooltipRef.current;if(!node||!modelInfo)return;const rect=node.getBoundingClientRect();if(rect.bottom>window.innerHeight-8){node.style.bottom='auto';node.style.top=`${Math.max(8,window.innerHeight-8-rect.height)}px`;}if(rect.top<8){node.style.bottom='auto';node.style.top='8px';}},[modelInfo,model]);
   const fastTier=model?.service_tiers?.find(tier=>tier.name.trim().toLowerCase()==='fast');
   const fastEnabled=!!fastTier&&(data?.pending?.service_tier??data?.service_tier??model?.default_service_tier)===fastTier.id;
-  const limits=data?.agent?.id==='codex'&&currentEnvironment?.auth_mode!=='account'?[]:data?.limits||[];
+  const limits=selector==='account'&&currentEnvironment?.auth_mode!=='account'?[]:data?.limits||[];
   const weekly=limits.find(limit=>limit.minutes>=6*24*60);
   const weeklyRemaining=weekly?Math.round(100-weekly.used_percent):null;
   const shortLimit=limits.find(limit=>limit.minutes>0&&limit.minutes<6*24*60);
@@ -118,8 +119,8 @@ export function ConversationControls({sessionId,active,busy=false,replacing=fals
   }
   useEffect(()=>{if(!applied)return;const timer=setTimeout(()=>setApplied(false),4000);return()=>clearTimeout(timer);},[applied]);
   const toolbar=data?<div className="conversation-controls conversation-toolbar" aria-label="会话操作">
-        {(data.agent?.id==='codex'||data.agent?.id==='claude')&&<ConversationEnvironmentSelector sessionId={sessionId} active={active} busy={busyBlocked||compacting||saving||!!operation} beforeTransfer={busy?beforeBusyAction:undefined} onWorkingChange={setTransferring} nativeId={data.native_id} currentModel={data.model} currentEffort={data.effort} requested={environmentRequest} onRequestHandled={()=>setEnvironmentRequest(undefined)}/>}
-        <label className="conversation-control-select conversation-control-model" onMouseEnter={event=>showModelInfo(event.currentTarget)} onMouseLeave={()=>setModelInfo(null)} onFocus={event=>showModelInfo(event.currentTarget)} onBlur={()=>{tooltipDismissed.current=false;setModelInfo(null);}} onPointerDown={()=>{tooltipDismissed.current=true;setModelInfo(null);}} onKeyDown={event=>{if(['Enter',' ','ArrowDown','ArrowUp','Escape'].includes(event.key)){tooltipDismissed.current=true;setModelInfo(null);}}}><span>模型</span><select aria-label="选择模型" aria-describedby={modelInfo&&model?tooltipId:undefined} value={model?choiceKey(model):selected.model} disabled={!data.can_edit||operating} title={model?`${modelLabel(model)}${model.description?` · ${model.description}`:''}`:(!data.can_edit?'此会话暂不可切换模型，可查看原始终端':undefined)} onChange={event=>{const next=data.models.find(m=>choiceKey(m)===event.target.value);if(next){const preference={model:next.model,...(next.provider?{provider:next.provider}:{}),effort:next.efforts.some(e=>e.value===selected.effort)?selected.effort:next.defaultEffort};if(next.provider&&data.provider&&next.provider!==data.provider){if(data.agent?.id==='codex'||data.agent?.id==='claude')setEnvironmentRequest({...preference,provider:next.provider});else setError('请先选择目标模型服务。');}else void save(preference);}}}>
+        {selector&&data.agent&&<ConversationEnvironmentSelector agent={data.agent} sessionId={sessionId} active={active} busy={busyBlocked||compacting||saving||!!operation} beforeTransfer={busy?beforeBusyAction:undefined} onWorkingChange={setTransferring} nativeId={data.native_id} currentModel={data.model} currentEffort={data.effort} requested={environmentRequest} onRequestHandled={()=>setEnvironmentRequest(undefined)}/>}
+        <label className="conversation-control-select conversation-control-model" onMouseEnter={event=>showModelInfo(event.currentTarget)} onMouseLeave={()=>setModelInfo(null)} onFocus={event=>showModelInfo(event.currentTarget)} onBlur={()=>{tooltipDismissed.current=false;setModelInfo(null);}} onPointerDown={()=>{tooltipDismissed.current=true;setModelInfo(null);}} onKeyDown={event=>{if(['Enter',' ','ArrowDown','ArrowUp','Escape'].includes(event.key)){tooltipDismissed.current=true;setModelInfo(null);}}}><span>模型</span><select aria-label="选择模型" aria-describedby={modelInfo&&model?tooltipId:undefined} value={model?choiceKey(model):selected.model} disabled={!data.can_edit||operating} title={model?`${modelLabel(model)}${model.description?` · ${model.description}`:''}`:(!data.can_edit?'此会话暂不可切换模型，可查看原始终端':undefined)} onChange={event=>{const next=data.models.find(m=>choiceKey(m)===event.target.value);if(next){const preference={model:next.model,...(next.provider?{provider:next.provider}:{}),effort:next.efforts.some(e=>e.value===selected.effort)?selected.effort:next.defaultEffort};if(next.provider&&data.provider&&next.provider!==data.provider){if(selector)setEnvironmentRequest({...preference,provider:next.provider});else setError('请先选择目标模型服务。');}else void save(preference);}}}>
           {!model&&<option value={model?choiceKey(model):selected.model}>{selected.model||'未提供'}</option>}{data.models.map(m=><option key={choiceKey(m)} value={choiceKey(m)}>{modelLabel(m)}</option>)}
         </select><ChevronDown size={12}/></label>
         <label className="conversation-control-select"><span>强度</span><select aria-label="选择推理强度" value={selected.effort} disabled={!canEdit('effort')||!model||operating} onChange={event=>void save({model:selected.model,...(model?.provider?{provider:model.provider}:{}),effort:event.target.value})}>

@@ -11,6 +11,7 @@ import { getDb } from '../src/db/index.js';
 import { authRoutes } from '../src/routes/auth.js';
 import { streamRoutes } from '../src/routes/stream.js';
 import { factId } from '../src/services/agents/session-fact-values.js';
+import { updateAgentManagement } from '../src/services/agents/management-store.js';
 import { sessionAgentContext } from '../src/services/agents/session.js';
 import { broadcastEphemeral } from '../src/services/event-store.js';
 import { getSession } from '../src/services/session-manager.js';
@@ -26,11 +27,13 @@ let other: string;
 
 beforeEach(() => {
   fixture = createTestDatabase();
+  vi.stubEnv('CODEX_HOME', join(fixture.dir, 'codex-home'));
   owner = createUser({username:'daily-owner', password:'test-password'}).id;
   other = createUser({username:'daily-other', password:'test-password', role:'admin'}).id;
 });
 afterEach(async () => {
   await stopSessionStatistics();
+  vi.unstubAllEnvs();
   fixture.cleanup();
 });
 
@@ -154,7 +157,47 @@ it('apportions the Engine quota estimate to each project by its subscription cos
   } finally { quota.mockRestore(); }
 });
 
-it('shows only the signed-in user’s recorded Codex use per permitted Engine, including old bindings after a switch', async () => {
+it('groups Claude receipts by their original authorized Provider across all three dimensions', async () => {
+  const db = getDb();
+  updateAgentManagement('claude', current => ({...current, providers:['gateway','private'].map(id => ({
+    id, name:`${id} Engine`, enabled:true, kind:'anthropic-compatible', fields:{},
+  }))}));
+  db.prepare('INSERT INTO agent_environment_user_access(environment_id,user_id,allowed) VALUES(?,?,0)')
+    .run('claude-provider:private',owner);
+  const at = '2026-12-12T08:00:00.000Z';
+  const options = {model:'claude-opus-5-5',cost:{unit:'USD',basis:'api',amount:0.04,complete:true}};
+  const original = tab('switch','before',owner,'claude','one','claude-provider:gateway');
+  recordSessionBinding(original,'before',null);
+  receipt(source('claude','before','claude-provider:gateway'),at,'original',options);
+  db.prepare("UPDATE sessions SET agent_environment_id='anthropic',native_session_id='after' WHERE id='switch'").run();
+  receipt(source('claude','after','anthropic'),at,'after',options);
+  for (const environment of ['native','claude-provider:anthropic','claude-provider:private','claude-provider:deleted']) {
+    tab(environment,environment,owner,'claude','one',environment);
+    receipt(source('claude',environment,environment),at,environment,options);
+  }
+  tab('other-agent','native',owner);
+  receipt(source('codex','native'),at,'other-agent',{model:'gpt-main'});
+  for (const groupBy of ['engine','model','project'] as const) {
+    const report = await readDailyUserUsage(owner,'UTC',{now:Date.parse(at),includeEngines:true,groupBy});
+    expect(report.usage.requests).toBe(7);
+    expect(report.engines).toEqual(expect.arrayContaining([
+      expect.objectContaining({environment_id:'claude-provider:gateway',name:'gateway Engine',estimated_credits:null,
+        estimated_quota_percent:null,estimated_api_costs:[expect.objectContaining({unit:'USD',amount:0.04})]}),
+    ]));
+    let groups = report.breakdown!.rows;
+    for (const dimension of report.breakdown!.dimensions) {
+      if (dimension === 'engine') break;
+      groups = groups.flatMap(row => row.children);
+    }
+    expect(groups.map(row => [row.key,row.usage.requests])).toEqual(expect.arrayContaining([
+      ['native',1],['claude-provider:anthropic',3],['claude-provider:gateway',1],[null,2],
+    ]));
+    expect(groups.reduce((sum,row) => sum + row.usage.requests,0)).toBe(7);
+    expect(JSON.stringify(report)).not.toMatch(/private Engine|claude-provider:(private|deleted)/);
+  }
+});
+
+it('shows only the signed-in user’s recorded use per permitted Engine, including old bindings after a switch', async () => {
   const db = getDb();
   const addEngine = db.prepare("INSERT INTO agent_environments(id,agent_id,name,kind,enabled,config,allowed_user_ids) VALUES(?,'codex',?,'account',1,?,?)");
   const connection = JSON.stringify({username:'test-user',codexHome:'',port:22,codexCommand:'codex'});
@@ -195,6 +238,7 @@ it('shows only the signed-in user’s recorded Codex use per permitted Engine, i
       ]},
       {environment_id:'account:second',name:'Second Engine',usage:{requests:1,tokens:{total_tokens:210}},estimated_credits:25,estimated_api_costs:[]},
       {environment_id:'account:unused',name:'Unused Engine',usage:{requests:0},estimated_credits:null,estimated_api_costs:[]},
+      {environment_id:'claude-provider:anthropic',usage:{requests:1}},
     ]});
     expect(detail.body).not.toContain('Private Engine');
     expect(detail.body).not.toContain('test-user');
@@ -213,7 +257,7 @@ it('shows only the signed-in user’s recorded Codex use per permitted Engine, i
     const byEngine = await app.inject({url:url+'&group_by=engine',headers});
     expect(byEngine.statusCode,byEngine.body).toBe(200);
     expect(byEngine.json().breakdown.rows).toEqual(expect.arrayContaining([
-      expect.objectContaining({key:null,usage:expect.objectContaining({requests:2})}),
+      expect.objectContaining({key:null,usage:expect.objectContaining({requests:1})}),
       expect.objectContaining({key:'account:unused',usage:expect.objectContaining({requests:0})}),
     ]));
     expect((await app.inject({url:url+'&group_by=invalid',headers})).statusCode).toBe(400);

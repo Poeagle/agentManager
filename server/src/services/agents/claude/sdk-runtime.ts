@@ -23,6 +23,7 @@ import {
 import type {
   AgentConnection,
   AgentMessage,
+  AgentNativeChild,
   AgentRuntime,
   AgentStreamPort,
   ModelPreference,
@@ -31,6 +32,8 @@ import type { AgentCompaction, AgentStreamSnapshot } from "../events.js";
 import type { ClaudeProviderRuntime } from "./providers.js";
 import { claudeErrorCode, isClaudeExecutionDiagnostic } from "./errors.js";
 import { withoutClaudeKnowledgeUpdate } from "./text.js";
+import { childEvents, runtimeEvents } from './notifications.js';
+import { ClaudeQuestions } from './questions.js';
 import { platformTurnNotices } from "../../../shared/conversation-context.js";
 import { PendingKnowledgeNotices, renderKnowledgeChanges, type KnowledgeNoticeBatch } from '../../../shared/knowledge-notice.js';
 
@@ -51,6 +54,22 @@ type AssistantEnvelope = {
   inputDeltas: Map<number, string>;
   sawText: boolean;
 };
+
+// Closing the SDK transport does not guarantee that a pending next() settles.
+async function nextMessage(iterator: AsyncIterator<SDKMessage>, signal: AbortSignal, deadline?: number) {
+  const remaining = deadline === undefined ? undefined : deadline - Date.now();
+  if (signal.aborted || (remaining !== undefined && remaining <= 0)) return null;
+  let stop!: () => void;
+  const stopped = new Promise<null>(resolve => { stop = () => resolve(null); });
+  const timer = remaining === undefined ? undefined : setTimeout(stop, remaining);
+  signal.addEventListener('abort', stop, {once:true});
+  try {
+    return await Promise.race([iterator.next(), stopped]);
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener('abort', stop);
+  }
+}
 
 function matchesSubmittedInput(item: Pending, message: SDKUserMessage): boolean {
   const echoedClientId = (message as SDKUserMessage & { client_id?: string }).client_id;
@@ -176,6 +195,11 @@ class ClaudeInputStream {
 }
 
 class ClaudeRuntime {
+  private readonly children = new Map<string, AgentNativeChild>();
+  private readonly questions = new ClaudeQuestions(() => {
+    this.publish();
+    runtimeEvents.changed(this.id);
+  });
   private listeners = new Set<Listener>();
   private messages: AgentMessage[] = [];
   private activities = new Map<string, ConversationActivity>();
@@ -206,6 +230,7 @@ class ClaudeRuntime {
   private queryModel: string | undefined;
   private lastActivity: string | null = null;
   private compaction: AgentCompaction | null = null;
+  private nativeRetry: AgentStreamSnapshot['native_retry'] = null;
   private pendingModelMismatch: string | null = null;
   private providerAliases = new Set<string>();
   private resumeOnNextQuery: boolean;
@@ -341,9 +366,10 @@ class ClaudeRuntime {
               }]
             : [];
         }),
-      interactions: [],
+      interactions: this.questions.cards(),
       activities: [...this.liveActivities.values()],
       compaction: this.compaction,
+      native_retry: this.nativeRetry,
       busy: this.busy,
       connected: true,
       turn_id: this.turnId,
@@ -404,9 +430,7 @@ class ClaudeRuntime {
     this.listeners.add(emit);
     emit(this.snapshot());
     return Object.assign(() => this.listeners.delete(emit), {
-      respond: () => {
-        throw Error("Claude 当前没有待处理的结构化提问");
-      },
+      respond: (id: string, answer: unknown) => this.questions.respond(id, answer),
     });
   }
 
@@ -432,14 +456,17 @@ class ClaudeRuntime {
       clientGenerated: !userId && !uuid,
       nativeUuid: userId ?? uuid ?? resolvedUserId,
     };
-    if (!afterCurrentTurn && this.busy && this.input && this.active) {
+    if (!afterCurrentTurn && this.busy && this.input && this.active && this.compaction?.status !== 'running') {
       // Claude can continue the same streaming query after interrupt(); the
       // next user message starts the continuation turn in that same session.
       let accepted = false;
+      const input = this.input;
+      const active = this.active;
       try {
         const message = await userMessage(pending, this.id);
+        if (this.input !== input || this.active !== active) throw Error('Claude query changed');
         const sent = this.appendKnowledgeUpdate(message);
-        this.input.push(message);
+        input.push(message);
         sent?.();
         this.submitted.push(pending);
         accepted = true;
@@ -448,7 +475,11 @@ class ClaudeRuntime {
       }
       if (!accepted) {
         if (immediate) throw new AgentSubmissionError('目标会话当前无法插入消息，本次未发送','rejected');
-        this.pending.unshift(pending);
+        if (!this.running && !this.busy) {
+          this.start(pending);
+          return true;
+        }
+        this.pending.push(pending);
         this.upsert({
           id: conversationMessageId("", "user", pending.userId),
           role: "user",
@@ -473,12 +504,8 @@ class ClaudeRuntime {
         streaming: false,
       });
       this.publish();
-      const active = this.active;
-      try {
-        await active.interrupt();
-      } catch {
-        // The continuation input is already in the same query stream.
-      }
+      // Submission is already committed even if the interrupt RPC hangs.
+      void Promise.resolve().then(() => active.interrupt()).catch(() => {});
       return true;
     }
     if (this.busy || this.running) {
@@ -866,8 +893,28 @@ class ClaudeRuntime {
     }
   }
 
+  child(id: string) { return this.children.get(id); }
+
   private consume(message: SDKMessage, currentTurnUser = false) {
     this.lastActivity = new Date().toISOString();
+    if (message.type === 'system' && message.subtype === 'task_started' && (message.subagent_type || message.spawn_depth)) {
+      const id = message.task_id;
+      this.children.set(id, {id, parent_id:null, name:message.subagent_type || '子 Agent',
+        role:message.subagent_type ?? null, model:null, status:'running', updated_at:this.lastActivity});
+      if (this.children.size > 100) this.children.delete(this.children.keys().next().value!);
+      childEvents.changed(this.id);
+    }
+    if (message.type === 'system' && message.subtype === 'task_notification') {
+      const child = this.children.get(message.task_id);
+      if (child) {
+        child.status = message.status === 'stopped' ? 'interrupted' : message.status;
+        child.updated_at = this.lastActivity;
+        childEvents.changed(this.id);
+      }
+    }
+    if (message.type === 'assistant' || message.type === 'tool_progress' ||
+        (message.type === 'stream_event' && message.parent_tool_use_id == null &&
+          ['content_block_start','content_block_delta'].includes(message.event.type))) this.nativeRetry = null;
     if (message.type === "system" && message.subtype === "api_retry") {
       const status = message.error_status;
       const detail = message.no_response
@@ -875,7 +922,7 @@ class ClaudeRuntime {
         : status === null ? "无法连接 Provider" : `Provider 请求失败（HTTP ${status}）`;
       this.upsertError(
         `api-retry:${this.turnId}`,
-        `${detail}，Claude 正在重试（${message.attempt}/${message.max_retries}）。`,
+        `${detail}，重试次数 ${message.attempt}/${message.max_retries}。`,
         status === null ? "provider_connection_failed" : claudeErrorCode(String(status), message.error),
         true,
       );
@@ -957,6 +1004,10 @@ class ClaudeRuntime {
       );
       if (submitted) {
         this.submitted.splice(this.submitted.indexOf(submitted), 1);
+        this.finishAssistantEnvelope();
+        this.turnId = message.uuid;
+        this.currentClientId = submitted.clientId;
+        this.nativeRetry = null;
         this.linkNativeUserMessage(submitted, message.uuid);
       }
     }
@@ -1144,14 +1195,15 @@ class ClaudeRuntime {
       return;
     }
     if (message.type === "result") {
-      if (message.subtype === 'success') return;
-      const errors = message.errors ?? [];
+      if (message.subtype === 'success' && !message.is_error) return;
+      const errors = message.subtype === 'success' ? [message.result || ''] : message.errors ?? [];
       const detail = errors.filter(error => !isClaudeExecutionDiagnostic(error)).join('\n').trim();
       const diagnostic = errors.some(isClaudeExecutionDiagnostic);
       if (!detail && diagnostic && (
         message.terminal_reason === 'aborted_tools' || message.terminal_reason === 'aborted_streaming'
       )) return;
-      const code = claudeErrorCode(detail);
+      const status = message.subtype === 'success' ? message.api_error_status : undefined;
+      const code = claudeErrorCode(`${status ?? ''} ${detail}`);
       if (this.messages.some(item => item.turn_id === this.turnId && item.phase === 'error' && !item.error?.will_retry && (
         !detail || item.text === detail || (code && item.error?.code === code)
       ))) return;
@@ -1161,6 +1213,8 @@ class ClaudeRuntime {
 
   private upsertError(nativeId: string, text: string, code?: string, willRetry = false) {
     const id = conversationMessageId('', 'assistant', nativeId);
+    if (willRetry) this.nativeRetry = {message_id:id, started_at:new Date().toISOString()};
+    else this.nativeRetry = null;
     this.upsert({
       id, role: 'assistant', text,
       timestamp: new Date().toISOString(), turn_id: this.turnId || undefined,
@@ -1232,8 +1286,11 @@ class ClaudeRuntime {
     this.currentClientId = pending.clientId;
     this.currentInputUuid = undefined;
     this.currentNativeUserSeen = false;
+    this.submitted = [];
     this.completedTurnId = null;
     this.startedAt = new Date().toISOString();
+    this.lastActivity = this.startedAt;
+    runtimeEvents.changed(this.id);
     this.completedAt = null;
     this.assistantIds.clear();
     this.activities.clear();
@@ -1246,6 +1303,7 @@ class ClaudeRuntime {
       role: "user",
       text: pending.text.trim() || "请查看附件。",
       timestamp: this.startedAt,
+      ...(pending.attachments.length ? { attachments: pending.attachments } : {}),
       turn_id: pending.userId,
       client_id: pending.clientId,
       ...(pending.nativeUuid === pending.userId && pending.clientId && pending.clientId !== pending.userId
@@ -1260,12 +1318,12 @@ class ClaudeRuntime {
     const sessionId = this.id;
     const input = new ClaudeInputStream();
     this.input = input;
-    let completed = false;
     let completedSuccessfully = false;
     try {
       if (!pending.nativeUuid)
         pending.nativeUuid = randomUUID() as Pending["nativeUuid"];
       const currentInput = await userMessage(pending, sessionId, pending.priority);
+      if (abort.signal.aborted) return;
       const resume = this.resumeOnNextQuery;
       const model = this.queryModel = this.model;
       const providerEnvironment = this.provider
@@ -1275,12 +1333,15 @@ class ClaudeRuntime {
           )
         : undefined;
       const platformMcp = agentDocsMcpConnection(this.platformToolEnvironment);
+      if (abort.signal.aborted) return;
       this.setPlatformPrefix('');
       const instructions = [this.instructions, this.systemPlatformInstructions].filter(Boolean).join('\n\n');
       const options: Options = {
         cwd: this.cwd,
         includePartialMessages: true,
         abortController: abort,
+        hooks: { PreToolUse: [{matcher:'AskUserQuestion', timeout:3600,
+          hooks:[this.questions.handler(() => this.abort === abort ? this.turnId : null, abort.signal)]}] },
         permissionMode: "bypassPermissions",
         allowDangerouslySkipPermissions: true,
         settingSources: ["user", "project", "local"],
@@ -1313,13 +1374,22 @@ class ClaudeRuntime {
       sent?.();
       this.resumeOnNextQuery = true;
       this.active = conversation;
-      for await (const message of conversation) {
+      const iterator = conversation[Symbol.asyncIterator]();
+      let receiptDeadline: number | undefined;
+      while (!abort.signal.aborted) {
+        const next = await nextMessage(iterator, abort.signal, receiptDeadline);
+        if (!next || next.done || abort.signal.aborted) break;
+        const message = next.value;
         // An SDK result for interrupted work can arrive before the input
         // already queued in this same query starts. Leave it on that stream.
         if (this.submitted.length && message.type === 'result' && message.subtype === 'error_during_execution' &&
             message.errors?.length && message.errors.every(isClaudeExecutionDiagnostic) &&
             (message.terminal_reason === 'aborted_tools' || message.terminal_reason === 'aborted_streaming' ||
-             message.errors.some(error => error.startsWith('[ede_diagnostic] result_type=user ') && error.endsWith(' stop_reason=tool_use')))) continue;
+             message.errors.some(error => error.startsWith('[ede_diagnostic] result_type=user ') && error.endsWith(' stop_reason=tool_use')))) {
+          receiptDeadline ??= Date.now() + 60_000;
+          continue;
+        }
+        const outstanding = this.submitted.length;
         const followup = message.type === "user" && this.submitted.some((item) => matchesSubmittedInput(item, message));
         const current =
           message.type === "user" &&
@@ -1333,15 +1403,27 @@ class ClaudeRuntime {
               textContent(currentInput.message.content)
           );
         if (current) this.currentNativeUserSeen = true;
+        if ((message.type === 'result' || message.type === 'assistant' || message.type === 'stream_event') && this.submitted.length) {
+          // A result may acknowledge several inputs even when user echoes are disabled.
+          const receipts = new Set([message.user_message_uuid, ...(message.user_message_uuids ?? [])]);
+          for (const item of this.submitted.filter(item => receipts.has(item.userId))) {
+            this.submitted.splice(this.submitted.indexOf(item), 1);
+            this.finishAssistantEnvelope();
+            this.turnId = item.userId;
+            this.currentClientId = item.clientId;
+            this.linkNativeUserMessage(item, item.userId);
+          }
+        }
         this.consume(message, current);
+        if (this.submitted.length < outstanding) receiptDeadline = undefined;
         const nativeTurnCompleted = this.completedNativeTurn(message);
         if (message.type === "result" || nativeTurnCompleted) {
-          if (this.submitted.length && !this.currentNativeUserSeen) {
+          if (this.submitted.length) {
+            receiptDeadline ??= Date.now() + 60_000;
             continue;
           }
-          completed = true;
           completedSuccessfully =
-            message.type === "result" ? message.subtype === "success" : true;
+            message.type === "result" ? message.subtype === "success" && !message.is_error : true;
           // A Claude result is the end of the current native turn. The SDK
           // sometimes omits that result after a native end_turn, and its input
           // stream can remain open after either completion signal. Do not wait
@@ -1355,6 +1437,7 @@ class ClaudeRuntime {
         this.upsertError(`error:${this.turnId}`, text, claudeErrorCode(text));
       }
     } finally {
+      this.questions.clear();
       if (this.pendingModelMismatch && this.queryModel) {
         const observed = this.pendingModelMismatch;
         this.pendingModelMismatch = null;
@@ -1376,7 +1459,7 @@ class ClaudeRuntime {
       this.queryModel = undefined;
       const active = this.active;
       this.active = null;
-      if (completed && active) {
+      if (active) {
         try {
           active.close();
         } catch {
@@ -1388,12 +1471,19 @@ class ClaudeRuntime {
       this.abort = null;
       this.busy = false;
       this.stage = "idle";
-      this.completedAt = new Date().toISOString();
+      this.completedAt ??= new Date().toISOString();
+      this.nativeRetry = null;
+      this.settleCompaction(abort.signal.aborted ? 'interrupted' : 'failed');
+      if (this.submitted.length && !abort.signal.aborted) {
+        this.upsertError(`unconfirmed:${this.turnId}`, '后续消息的执行结果尚未确认，请核对会话记录。', 'submission_unknown');
+      }
+      this.submitted = [];
       this.completedTurnId = this.observedTurnId();
       this.finalizeAssistantMessages(completedSuccessfully);
       for (const [id, activity] of this.activities)
         if (activity.status === "running") this.finishTool(id);
       this.publish();
+      if (!abort.signal.aborted) runtimeEvents.changed(this.id);
     }
   }
 
@@ -1448,10 +1538,13 @@ class ClaudeRuntime {
     this.busy = false;
     this.stage = "idle";
     this.completedAt = new Date().toISOString();
+    this.nativeRetry = null;
+    this.settleCompaction('interrupted');
     this.completedTurnId = this.observedTurnId();
     for (const [id, activity] of this.activities)
       if (activity.status === "running") this.finishTool(id);
     this.publish();
+    runtimeEvents.changed(this.id);
     void Promise.resolve()
       .then(() => active?.interrupt())
       .catch(() => {
@@ -1481,6 +1574,14 @@ class ClaudeRuntime {
     this.pending.length = 0;
     this.busy = false;
     this.stage = "idle";
+    this.questions.clear();
+    runtimeEvents.changed(this.id);
+  }
+  private settleCompaction(status: 'failed' | 'interrupted') {
+    if (this.compaction?.status !== 'running') return;
+    const start = this.compaction.started_at;
+    this.compaction = {...this.compaction, status, completed_at:this.completedAt,
+      duration_ms:start ? Math.max(0, Date.now() - Date.parse(start)) : null};
   }
   async compact() {
     if (this.busy || this.running)
@@ -1502,7 +1603,7 @@ class ClaudeRuntime {
       userId: randomUUID(),
       clientGenerated: true,
     };
-    void this.run(pending);
+    this.start(pending);
   }
   setModel(preference: ModelPreference, nextTurn = false) {
     if (
@@ -1512,26 +1613,28 @@ class ClaudeRuntime {
       throw Error(
         `所选模型 ${preference.model} 不属于当前 Provider ${this.provider.name}`,
       );
-    this.model = preference.model || undefined;
-    const query = this.active as
-      (Query & { setModel?: (model: string) => Promise<void> | void }) | null;
-    if (!nextTurn && query?.setModel && this.model) {
-      this.queryModel = this.model;
-      void Promise.resolve(query.setModel(this.model)).catch(() => {});
+    const query = this.active;
+    if (!nextTurn && query && preference.model) {
+      return query.setModel(preference.model).then(() => {
+        if (query === this.active) this.queryModel = preference.model;
+        this.model = preference.model;
+      });
     }
+    this.model = preference.model || undefined;
   }
   runtime(): AgentRuntime {
+    const questions = this.questions.summary();
     return {
       source: "claude_agent_sdk",
       session_id: this.id,
-      state: this.busy ? "running" : "idle",
+      state: questions.length ? 'waiting_for_input' : this.busy ? "running" : "idle",
       last_activity_at: this.lastActivity,
       last_turn_ended_at: this.completedAt,
       ...(this.completedTurnId ? { completed_turn_id: this.completedTurnId } : {}),
       observed_at: new Date().toISOString(),
       reason: "Claude Agent SDK structured event stream",
-      pending_question_count: 0,
-      pending_questions: [],
+      pending_question_count: questions.length,
+      pending_questions: questions,
     };
   }
   selectedModel(): string | null {

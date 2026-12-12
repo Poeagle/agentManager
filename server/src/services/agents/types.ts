@@ -33,6 +33,7 @@ export const AGENT_FEATURES = [
 export type AgentFeature = (typeof AGENT_FEATURES)[number];
 export type AgentCapabilities = Record<AgentFeature, boolean>;
 export interface AgentDescriptor {
+  environmentSelector?: 'account' | 'provider';
   launchCommand?: string;
   terminal?: {
     composer: boolean;
@@ -682,6 +683,8 @@ export interface AgentContextBreakdown {
   categories:Array<{id:string;name:string;tokens:number|null;count:number;detail:Array<{name:string;tokens:number;count:number}>}>;
 }
 export interface AgentStatisticsPort {
+  /** Public reporting IDs are unique across agents. Aliases belong only to this agent's receipts. */
+  usageEngines?(userId: string): Array<{id:string;name:string;enabled:boolean;aliases?:string[]}>;
   read(context: AgentContext, path: string): Promise<AgentStatistics[]>;
   readProgress?(context: AgentContext, path: string): Promise<AgentProgressStatistics | null>;
   facts?: AgentSessionFactsPort;

@@ -1,5 +1,5 @@
 import { memo, useState, type ReactNode } from 'react';
-import { AlertTriangle, CalendarClock, Check, ChevronDown, CircleCheck, Clock3, Copy, FileText, Loader2, MessagesSquare, Quote, TerminalSquare } from 'lucide-react';
+import { AlertTriangle, CalendarClock, Check, ChevronDown, CircleCheck, Clock3, Copy, FileText, Loader2, MessagesSquare, Quote, RotateCw, TerminalSquare } from 'lucide-react';
 import type { QuotaHandoffProgress } from '../../../server/src/shared/quota-handoff-progress';
 import type { AgentDescriptor } from '../lib/agents';
 import type { ConversationMessage } from '../lib/api';
@@ -120,6 +120,7 @@ export const ConversationBubble = memo(function ConversationBubble({
   autoRetry,
   quotaHandoff,
   onCancelRetry,
+  onRetryTurn,
   onCancelQueued,
   compact = false,
   showStatistics = true,
@@ -146,6 +147,7 @@ export const ConversationBubble = memo(function ConversationBubble({
   autoRetry?: ConversationRetry;
   quotaHandoff?: QuotaHandoffProgress;
   onCancelRetry?: () => Promise<void>;
+  onRetryTurn?: () => void;
   onCancelQueued?: () => Promise<void>;
   onRaw?: () => void;
   message: ConversationMessage;
@@ -421,10 +423,10 @@ export const ConversationBubble = memo(function ConversationBubble({
             ? "无法连接当前 Provider。请检查网络、代理和 Provider 地址，然后重试。"
           : message.error?.code === "provider_unavailable" ||
               /no available accounts|api error:\s*503/i.test(message.text)
-          ? "当前 Claude Provider 暂无可用账号，本轮未执行。请更新 Provider 凭据或切换到其他模型，然后重试。"
+          ? "当前 Provider 暂时不可用，请检查服务状态或切换模型后重试。"
         : message.error?.code === "server_overloaded" ||
               /at capacity/i.test(message.text)
-          ? "当前模型繁忙，本轮已停止。可稍后重试，或在原始终端切换模型。"
+          ? "当前模型繁忙，本轮已停止。可稍后重试，或切换模型。"
           : /selected model.*(?:does not exist|may not exist|access)/i.test(message.text)
             ? "当前模型不存在或该 Provider 无访问权限，请检查 Provider 模型配置。"
             : message.error?.code === "model_mismatch"
@@ -432,8 +434,8 @@ export const ConversationBubble = memo(function ConversationBubble({
             : "本轮已停止。请根据错误信息处理后再试。"
     );
     const retryHint = retrying ? capacityWait
-      ? "模型服务要求等待后再试。Codex 会自动继续，可能需要几分钟，无需再发消息。"
-      : "Codex 正在自动重试，无需再次发送消息。" : undefined;
+      ? "模型服务要求等待后再试。任务会自动继续，可能需要几分钟，无需再发消息。"
+      : "任务正在自动重试，无需再次发送消息。" : undefined;
     const preview = hint && summary ? summary : undefined;
     const renderCard = ({ title = preview ?? label, pending, action, error }: ConversationRetryPresentation) => (
       <article
@@ -464,12 +466,15 @@ export const ConversationBubble = memo(function ConversationBubble({
           }}
         >
           <div className="session-chat-error-detail">
-            {message.text && <p className="session-chat-error-original">{message.text}</p>}
+            {message.text && (retrying || !message.error?.will_retry) && <p className="session-chat-error-original">{message.text}</p>}
             {(retryHint || hint) && <p className="session-chat-error-hint">{retryHint || hint}</p>}
           </div>
         </ConversationCard>
         <div className="session-chat-error-actions">
           {action}
+          {onRetryTurn && <button type="button" onClick={onRetryTurn} aria-label="重试本轮" title="重试本轮">
+            <RotateCw size={14} aria-hidden="true" />
+          </button>}
           {allowRaw && onRaw && (
             <button type="button" onClick={onRaw} aria-label="查看原始终端" title="查看原始终端">
               <TerminalSquare size={14} aria-hidden="true" />

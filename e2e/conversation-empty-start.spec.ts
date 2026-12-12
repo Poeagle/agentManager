@@ -70,7 +70,9 @@ test('new empty Codex session survives its creation connection, reload and first
   expect(starts[0]).not.toHaveProperty('developerInstructions');
   const startup=()=>injected.filter(text=>text.includes('8–12 个这个领域专家会用的专业词'));
   expect(startup()).toHaveLength(1);
-  expect(startup()[0].match(/^\d\. /gm)).toHaveLength(7);
+  expect(startup()[0].match(/<octoally_tab_identity>/g)).toHaveLength(1);
+  expect(startup()[0].match(/<octoally_platform_skills>/g)).toHaveLength(1);
+  expect(startup()[0]).toContain('agent-docs');
   expect(startup()[0].match(/<octoally_knowledge>/g)).toHaveLength(1);
   const check=async()=>{
    const response=await page.request.get(`/api/sessions/${sessionId}/conversation`);

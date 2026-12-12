@@ -48,6 +48,35 @@ async function renderSnapshot(agent: Pick<Session,'id'|'project_id'|'status'|'cl
   act(()=>Socket.latest.emit({type:'snapshot',busy:false,turn_id:'turn',stage:'idle',messages}));
   return view;
 }
+const failedInput={id:'user',role:'user',text:'Inspect this',timestamp:'2026-11-23T16:18:45Z',turn_id:'turn'} as const;
+const failure={id:'error',role:'assistant',phase:'error',error:{will_retry:false,code:'rate_limit'},text:'API Error: 429',timestamp:'2026-11-23T16:18:46Z',turn_id:'turn'} as const;
+it.each(['claude','codex'] as const)('shows only the active retry for %s and clears stale details on recovery',async agent=>{
+  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
+  render(<QueryClientProvider client={client}><SessionConversation session={{...session,native_session_id:'claude-native',agent:sessionAgent({cli_type:agent})}} active onRaw={()=>{}}/></QueryClientProvider>);
+  await waitFor(()=>expect(Socket.latest?.onmessage).toBeTruthy());
+  const messages=[failedInput,{...failure,text:'HTTP 429 · 1/3',error:{will_retry:true,code:'rate_limit'}}];
+  act(()=>Socket.latest.emit({type:'snapshot',busy:true,stage:'waiting',turn_id:'turn',messages}));
+  const card=await screen.findByRole('alert');
+  expect(card).not.toHaveTextContent(agent==='claude'?'Codex':'Claude');
+  expect(card).toHaveTextContent('1/3');
+  expect(within(card).queryByRole('button',{name:'重试本轮'})).toBeNull();
+  act(()=>Socket.latest.emit({type:'snapshot',busy:false,stage:'idle',turn_id:'turn',messages:[...messages,{id:'final',role:'assistant',phase:'final',text:'Done',turn_id:'turn',timestamp:'2026-11-23T16:18:47Z'}]}));
+  await screen.findByText('Done');
+  expect(document.querySelector('.session-chat-error-notice')).not.toHaveTextContent('正在重试');
+});
+it.each(['rate_limit','provider_connection_failed'])('retries the latest %s input once from the error card',async code=>{
+  const send=vi.spyOn(api.agent,'sendInput').mockResolvedValue({status:'submitted'} as never);
+  await renderSnapshot(session,[failedInput,{...failure,error:{will_retry:false,code}}]);
+  const retry=await screen.findByRole('button',{name:'重试本轮'});
+  fireEvent.click(retry);fireEvent.click(retry);
+  await waitFor(()=>expect(send).toHaveBeenCalledTimes(1));
+  expect(send.mock.calls[0].slice(0,2)).toEqual([session.id,failedInput.text]);
+});
+it('keeps uncertain submissions out of manual retry',async()=>{
+  await renderSnapshot(session,[failedInput,{...failure,error:{will_retry:false,code:'submission_unknown'}}]);
+  await screen.findByRole('alert');
+  expect(screen.queryByRole('button',{name:'重试本轮'})).toBeNull();
+});
 function readConversationDom(agentLabel:string){
   const progress=screen.getByLabelText(`${agentLabel} 进展`);
   const tool=within(progress).getByText('Read').closest('details')!;

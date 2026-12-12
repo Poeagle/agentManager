@@ -15,10 +15,19 @@ for(const agent of ['claude','codex'] as const)test(`renders ${agent} streaming 
   })).json();
   const session={
     id:sessionId,project_id:project.id,task:'',status:'running',mode:'session',
+    agent:{id:agent,label:agent==='claude'?'Claude':'Codex',sessionHost:'managed',
+      capabilities:{runtime:true,stream:true,input:true,history:true,controls:true,model:true,usage:true,statistics:true},
+      presentation:{icon:agent,color:'#60a5fa'}},
     cli_type:agent,agent_id:agent,native_session_id:'019ff001-7777-7777-8777-777777777777',
     agent_environment_id:agent==='claude'?'claude-provider:anthropic':'native',pid:null,created_at:new Date().toISOString(),
   };
   let socket:import('@playwright/test').WebSocketRoute|null=null,push:any;
+  let runtime!: (state:string,tick:number)=>void;
+  await page.routeWebSocket('**/api/stream',route=>{
+    runtime=(state,tick)=>route.send(JSON.stringify({type:'session.runtime',session_id:sessionId,
+      data:JSON.stringify({runtime:{session_id:session.native_session_id,source:agent,state,
+        observed_at:new Date(Date.parse(session.created_at)+tick*1000).toISOString(),last_activity_at:session.created_at}})}));
+  });
   await page.routeWebSocket('**/conversation/stream*',route=>{
     socket=route;
     push=value=>route.send(JSON.stringify(value));
@@ -30,7 +39,10 @@ for(const agent of ['claude','codex'] as const)test(`renders ${agent} streaming 
     if(url.pathname===`/api/sessions/${session.id}`&&route.request().method()==='GET')return route.fulfill({json:{session}});
     return route.continue();
   });
+  const catalog={id:'catalog',role:'user',timestamp:session.created_at,
+    text:'<octoally_platform_skills>\n## Available platform skills\n- agent-docs\n- project-workflow-bootstrap\n</octoally_platform_skills>'};
   await page.route(`**/api/sessions/${sessionId}/conversation**`,route=>route.fulfill({json:{
+    ...(agent==='claude'?{managed_knowledge_context:catalog}:{startup_context:[catalog]}),
     messages:[
       {id:'u',role:'user',text:'Inspect the project',timestamp:new Date().toISOString()},
       {id:'a',role:'assistant',text:'Inspection complete.',timestamp:new Date().toISOString(),
@@ -62,6 +74,9 @@ for(const agent of ['claude','codex'] as const)test(`renders ${agent} streaming 
   await page.goto('/');
   await expect(page.getByText('Event stream connected')).toBeVisible();
   expect(socket).not.toBeNull();
+  const row=page.getByRole('navigation',{name:'agent 列表'}).locator(`[data-session-id="${sessionId}"]`);
+  runtime('running',1);
+  await expect(row.getByRole('img',{name:/运行中 · 原生执行记录/})).toBeVisible();
   const stamp=new Date().toISOString();
   push({type:'snapshot',messages:[
     {id:'u',role:'user',text:'Inspect the project',timestamp:stamp},
@@ -86,6 +101,17 @@ for(const agent of ['claude','codex'] as const)test(`renders ${agent} streaming 
      ]},
   ],busy:false,turn_id:'turn',completed_at:new Date().toISOString(),stage:'idle'});
   await expect(page.getByText('Ready for your next message')).toBeVisible();
+  runtime('idle',3);
+  runtime('running',2);
+  await expect(row.getByRole('img',{name:/本轮已结束 · 等待输入/})).toBeVisible();
+  const contextPanel=page.locator('.session-chat-context-panel').filter({visible:true}).first();
+  await contextPanel.locator('summary').click();
+  await contextPanel.getByRole('button',{name:'平台信息',exact:true}).click();
+  const info=page.getByRole('dialog',{name:'自动信息 · 平台信息'});
+  await expect(info).toContainText('agent-docs');
+  await expect(info).toContainText('project-workflow-bootstrap');
+  await page.keyboard.press('Escape');
+  await contextPanel.locator('summary').click();
   await expect(page.getByRole('button',{name:'停止当前执行'})).toHaveCount(0);
   await expect(page.getByText(/esc to interrupt/)).toHaveCount(0);
   const final=page.locator('.session-chat-message.assistant[data-phase="final"]');

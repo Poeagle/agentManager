@@ -19,6 +19,16 @@ beforeEach(()=>{paths.directory=mkdtempSync(join(tmpdir(),'claude-adapter-'));co
 afterEach(()=>{releaseClaudeRuntime(native);database?.cleanup();database=undefined;vi.restoreAllMocks();rmSync(paths.directory,{recursive:true,force:true});});
 const record=(value:unknown)=>JSON.stringify(value)+'\n';
 describe('Claude feature implementation without starting a CLI',()=>{
+ it('counts a split request once across incremental telemetry reads',async()=>{
+  const path=join(paths.directory,`${native}.jsonl`);
+  const row=(id:string,output:number)=>record({type:'assistant',message:{id,usage:{input_tokens:4,cache_read_input_tokens:100,output_tokens:output}}});
+  writeFileSync(path,row('same',5));
+  expect((await readClaudeTelemetry(context)).usage?.total.total_tokens).toBe(109);
+  appendFileSync(path,row('same',10)+row('same',10));
+  expect((await readClaudeTelemetry(context)).usage?.total.total_tokens).toBe(114);
+  appendFileSync(path,row('other',10));
+  expect((await readClaudeTelemetry(context)).usage?.total.total_tokens).toBe(228);
+ });
  it.each([['https://api.anthropic.com',false],['https://gateway.example',true]])('exposes official model information for %s with the correct pricing scope',async(baseUrl,referenceOnly)=>{
   database=createTestDatabase();
   initModelPricing();

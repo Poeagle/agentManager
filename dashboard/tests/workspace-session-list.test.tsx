@@ -43,7 +43,7 @@ it.each([true, false])('keeps history reads lightweight after background polling
   try {
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
-    expect(list).toHaveBeenCalledExactlyOnceWith(undefined, 'project', expect.any(AbortSignal), 'summary');
+    expect(list).toHaveBeenCalledExactlyOnceWith(undefined, 'project', expect.any(AbortSignal), 'summary', undefined, true);
     await act(async () => { await vi.advanceTimersByTimeAsync(14000); });
     expect(list).toHaveBeenCalledTimes(connected ? 1 : 2);
     await act(async () => { await client.invalidateQueries({ queryKey: ['project-sessions', 'project'] }); });

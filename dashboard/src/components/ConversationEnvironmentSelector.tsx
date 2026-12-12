@@ -3,13 +3,15 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type Session } from '../lib/api';
 import { EnvironmentDiagnostic } from './CodexEnvironmentPanel';
+import { environmentSelector, type AgentDescriptor } from '../lib/agents';
 
 type RequestedModel = { provider: string; model: string; effort: string };
 
 export function ConversationEnvironmentSelector({
+  agent,
   sessionId, busy, active = true, beforeTransfer, onWorkingChange, onTransferred, requested, onRequestHandled, nativeId, currentModel, currentEffort,
 }: {
-  sessionId: string; busy: boolean; active?: boolean; onTransferred?: () => void;
+  agent: AgentDescriptor; sessionId: string; busy: boolean; active?: boolean; onTransferred?: () => void;
   beforeTransfer?: () => Promise<string>; onWorkingChange?: (working: boolean) => void;
   requested?: RequestedModel; onRequestHandled?: () => void;
   nativeId?: string | null; currentModel?: string | null; currentEffort?: string | null;
@@ -25,7 +27,7 @@ export function ConversationEnvironmentSelector({
   const [target, setTarget] = useState('');
   const [error, setError] = useState('');
   const transferring = useRef(false);
-  const isClaude = query.data?.environments.some(e => e.id === 'anthropic' || e.id === 'claude-provider:anthropic');
+  const providerSelector = environmentSelector(agent) === 'provider';
 
   const transfer = useCallback(async (environmentId: string, selection?: RequestedModel) => {
     if (busy || transferring.current) return;
@@ -65,8 +67,8 @@ export function ConversationEnvironmentSelector({
       checkDraft();
       const expectedNativeId = await beforeTransfer?.() ?? nativeId;
       const { session } = await api.codexEnvironments.transfer(sessionId, {
-        environment_id: environmentId, model: model.model, effort: isClaude ? '' : effort,
-        ...(!isClaude && model.provider && { provider: model.provider }),
+        environment_id: environmentId, model: model.model, effort: agent.capabilities.effort ? effort : '',
+        ...(!providerSelector && model.provider && { provider: model.provider }),
         ...(expectedNativeId && { expected_native_id: expectedNativeId }),
       });
 
@@ -94,7 +96,7 @@ export function ConversationEnvironmentSelector({
       onWorkingChange?.(false);
       setTarget('');
     }
-  }, [beforeTransfer, busy, client, currentEffort, currentModel, isClaude, nativeId, onTransferred, onWorkingChange, sessionId]);
+  }, [agent.capabilities.effort, beforeTransfer, busy, client, currentEffort, currentModel, providerSelector, nativeId, onTransferred, onWorkingChange, sessionId]);
 
   useEffect(() => {
     if (!active || !requested || !query.data || busy || transferring.current) return;
@@ -113,8 +115,8 @@ export function ConversationEnvironmentSelector({
   const destination = environments.find(environment => environment.id === target);
   return <>
     <label className="conversation-control-select">
-      <span>{isClaude ? 'Provider' : '账号'}</span>
-      <select aria-label={isClaude ? '选择 Claude Provider' : '选择 Codex 账号环境'}
+      <span>{providerSelector ? 'Provider' : '账号'}</span>
+      <select aria-label={`选择 ${agent.label} ${providerSelector ? 'Provider' : '账号环境'}`}
         disabled={busy || !!target || environments.length < 2} value={target || query.data.current}
         onChange={event => void transfer(event.target.value)}>
         {environments.map(environment => <option key={environment.id} value={environment.id}

@@ -119,7 +119,7 @@ export function sessionContextParts(text: string): ContextPart[] {
 
 export function platformKnowledgeNotices(text: string) {
   return sessionContextParts(text)
-    .filter(({ context }) => context.kind === 'memory_titles' || context.kind === 'shared_skill_catalog')
+    .filter(({ context }) => ['memory_titles', 'shared_skill_catalog', 'platform_skills'].includes(context.kind))
     .map(part => part.text).join('\n\n');
 }
 /** Guidance revisions can accompany catalog snapshots on existing managed threads. */

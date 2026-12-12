@@ -104,6 +104,7 @@ it('discovers personal daily usage with a browser-only calling boundary', async 
   expect(search.json()).toMatchObject({endpoints:[{endpoint_id:endpoint,access:'user',transport:'user'}]});
   const detail = await app.inject({url:'/api/agent-docs/apis?' + new URLSearchParams({endpoint_id:endpoint}),headers});
   expect(detail.json().endpoint).toMatchObject({transport:'user',parameters:expect.stringContaining('include_engines')});
+  expect(detail.json().endpoint.parameters).toContain('claude-provider:');
   expect(detail.json().endpoint.parameters).toContain('estimated_quota_percent');
   expect(detail.json().endpoint.parameters).toContain('group_by');
   expect((await invocation({endpoint_id:endpoint,query:{timezone:'UTC',group_by:'model'}})).statusCode).toBe(422);
@@ -562,7 +563,9 @@ it('delivers socket events under the same user and closes when the source agent 
     authorization: 'Bearer ' + memberToken, 'x-agent-docs-endpoint': 'WS /api/stream',
   } });
   try {
+    const connected = once(socket, 'message');
     await once(socket, 'open');
+    expect(JSON.parse(String((await connected)[0]))).toMatchObject({type:'connected'});
     const message = once(socket, 'message');
     broadcastEphemeral({ type: 'codex.account-status.updated' });
     broadcastEphemeral({ type: 'codex.insights.updated' });

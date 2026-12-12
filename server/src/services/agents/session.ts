@@ -2,14 +2,14 @@ import { readArchiveSnapshot, snapshotIdentity, writeArchiveSnapshot } from '../
 import { channelConversationForSession, superAgentPrompt, privateKnowledgeAllowedForTab } from '../platform-ai/channel-tabs.js';
 import { tabArtifactDirectory } from '../tab-storage.js';
 import { getDb } from '../../db/index.js';
-import { listGrantedMarketSkills, platformSkillCatalog, platformSkillDirectories } from '../platform-skills.js';
+import { platformSkillCatalog, platformSkillDirectories } from '../platform-skills.js';
 import { agentContext, agentForSession } from './index.js';
 import { canUseSessionEnvironment } from './environment-access.js';
 import { isAdmin,userCanUseSessionTool } from '../../auth.js';
 import { userHasPermission } from '../rbac.js';
 import type { AgentSession, AgentContext, AgentRuntime } from './types.js';
-import { knowledgeSkillSummaries, knowledgeStartupCatalog } from '../shared-knowledge.js';
-import { MEMORY_TITLE_NOTICE, SHARED_SKILL_NOTICE, platformKnowledgeNotices, sessionContextParts } from '../../shared/conversation-context.js';
+import { knowledgeStartupCatalog } from '../shared-knowledge.js';
+import { MEMORY_TITLE_NOTICE, platformKnowledgeNotices, sessionContextParts } from '../../shared/conversation-context.js';
 export function sessionWorkspacePath(session: AgentSession): string | null {
     let projectPath = session.project_path ?? null;
     if (!projectPath && session.project_id)
@@ -153,23 +153,14 @@ export async function sessionPlatformTools(session: AgentSession, includeCatalog
         ? { platformSkillDirectories: await platformSkillDirectories(userId, { allowed: !!privateUserId, tabId: session.id }) }
         : {};
     if (!includeCatalog) return { platformToolEnvironment: docs.environment, ...directories };
-    const sharedSkills = nativeSkills ? [
-        ...(await knowledgeSkillSummaries(session.project_id, privateUserId, session.id, { project: 8, platform: 4 }))
-            .map(({ scope: source, id: skill_id, title, description, owner_id }) => ({ source, skill_id, title, description: description.slice(0, 120), owner_id })),
-        ...(await listGrantedMarketSkills(privateUserId, session.id, 4))
-            .map(({ source, id: skill_id, name: title, description, owner_id }) => ({ source, skill_id, title, description: description.slice(0, 120), owner_id })),
-    ] : [];
-    const guide = sharedSkills.length ? knowledgeNotice(
-        `${SHARED_SKILL_NOTICE} Use read with source, skill_id, file SKILL.md and owner_id if listed.`, sharedSkills,
-    ) : '';
     const channelRole = channelRoleContext(session);
     const memory = !channelRole || privateUserId ? await knowledgeMemoryContext(session.project_id, privateUserId, session.id, !!session.project_id && agentDocsAllowed(session, 'write')) : '';
-    const instructions = docs.instructions + channelRole + memory;
+    const instructions = await platformSkillContext(session, docs.instructions + channelRole + memory);
     return {
         platformToolEnvironment: docs.environment,
         ...(nativeSkills
-            ? { ...directories, platformToolInstructions: `${instructions}${guide}` }
-            : { platformSkillInstructions: await platformSkillContext(session, instructions) }),
+            ? { ...directories, platformToolInstructions: instructions }
+            : { platformSkillInstructions: instructions }),
     };
 }
 

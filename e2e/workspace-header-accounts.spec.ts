@@ -55,8 +55,13 @@ test('keeps a single Codex entry and switches Provider pages on narrow screens',
   await page.route('**/api/codex/environments/*/quota', route => route.fulfill({
     json: { quota: { remainingPercent, usedPercent: 100 - remainingPercent, checkedAt } },
   }));
+  await page.route('**/api/claude/environments', route=>route.fulfill({json:{environments:[
+    {id:'team',name:'Team Provider',enabled:true,can_control:true,provider:'team'},
+    {id:'hidden',name:'Hidden Provider',enabled:true,can_control:false},
+  ]}}));
   await page.route('**/api/agent-management/claude', route => route.fulfill({
-    json: { state: { authentication: { status: 'authenticated', method: 'oauth_token' } } },
+    json: { state: { authentication: { status: 'authenticated', method: 'oauth_token' },
+      providers:[{id:'team',defaultModel:'claude-test-model',enabled:true,status:'ready'}] } },
   }));
 
   const header = page.locator('.workspace-header');
@@ -70,6 +75,9 @@ test('keeps a single Codex entry and switches Provider pages on narrow screens',
   await expect(claude).toBeVisible();
   await claude.click();
   await expect(page.getByRole('dialog', { name: 'Claude' })).toContainText('Claude Code 原生账号已登录');
+  await expect(page.getByRole('dialog',{name:'Claude'})).toContainText('Team Provider');
+  await expect(page.getByRole('dialog',{name:'Claude'})).toContainText('claude-test-model');
+  await expect(page.getByText('Hidden Provider')).toHaveCount(0);
   await page.keyboard.press('Escape');
   await expect(claude).toBeFocused();
   expect(listRequests).toBe(0);

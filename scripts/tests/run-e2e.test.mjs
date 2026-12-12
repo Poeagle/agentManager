@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
-import {existsSync,mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
+import {existsSync,mkdirSync,mkdtempSync,readFileSync,realpathSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {dirname,join,relative} from 'node:path';
 import {test} from 'node:test';
@@ -72,7 +72,7 @@ test('owns isolated fixtures and refuses a second browser server in the same wor
     if (existsSync(workspace.scratch)) workspace.cleanup();
   });
   writeFileSync(join(workspace.testRoot, 'existing-fixture'), 'keep');
-  assert.equal(dirname(workspace.scratch), outerTemp);
+  assert.equal(realpathSync(dirname(workspace.scratch)), realpathSync(outerTemp));
   assert.throws(() => createE2eWorkspace(repo, outerTemp), /already reserved/);
   assert.ok(existsSync(join(workspace.testRoot, 'existing-fixture')));
   workspace.cleanup();

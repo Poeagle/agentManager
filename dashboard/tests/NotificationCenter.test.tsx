@@ -55,7 +55,7 @@ it('removes an instant reminder when the notice is handled elsewhere',async()=>{
   mount();await screen.findByRole('button',{name:'项目 A｜标签 1'});
   page={...page,notifications:[row(2),row(1)],pending:2,unread:2,through_id:2};
   await act(()=>client.invalidateQueries({queryKey:['notifications','u']}));
-  expect(await screen.findByRole('complementary',{name:'新消息通知'})).toHaveTextContent('标签 2');
+  await waitFor(()=>expect(screen.getByRole('complementary',{name:'新消息通知'})).toHaveTextContent('标签 2'));
   page={...page,notifications:[row(1)],pending:1,unread:1};
   await act(()=>client.invalidateQueries({queryKey:['notifications','u']}));
   await waitFor(()=>expect(within(screen.getByRole('complementary',{name:'新消息通知'})).getAllByRole('button').map(button=>button.textContent)).toEqual(['项目 A｜标签 1']));

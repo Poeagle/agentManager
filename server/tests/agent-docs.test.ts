@@ -1279,6 +1279,10 @@ it('writes project and platform knowledge immediately and exposes the source age
   for (const id of ['dev-one', 'dev-two']) {
     const details = await sessionPlatformTools(manager.getSession(id)!);
     const instructions = details.platformSkillInstructions ?? details.platformToolInstructions;
+    expect(instructions).toContain('<octoally_platform_skills>');
+    expect(instructions).toContain('id: agent-docs,');
+    expect(instructions).toContain('id: project-workflow-bootstrap,');
+    expect(instructions).toContain('id: verify-table,');
     expect(instructions).toContain(JSON.stringify({ platform: [], project: [memory.title] }));
     expect(instructions).not.toContain(memory.content);
     expect(instructions).not.toContain(item.content);
@@ -1288,6 +1292,7 @@ it('writes project and platform knowledge immediately and exposes the source age
   const platformInfo = await cards('/api/sessions/dev-one/conversation?include_context=true', ownerCookie);
   expect(platformInfo.statusCode).toBe(200);
   expect(platformInfo.json().managed_knowledge_context.text).toContain(memory.title);
+  expect(platformInfo.json().managed_knowledge_context.text).toContain('id: agent-docs,');
   expect(platformInfo.json().managed_knowledge_context.text).toContain(item.title);
   expect(platformInfo.body).not.toContain(memory.content);
   expect((await sessionPlatformTools(manager.getSession('different-project')!)).platformToolInstructions).not.toContain(memory.title);

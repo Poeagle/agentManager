@@ -12,7 +12,7 @@ vi.mock('../src/lib/api', async original => {
       ? {account: {email: 'fixture@example.invalid', plan: 'pro'}, resets: null}
       : {usage: {rows: [], timezone: 'UTC'}}),
     api: {...actual.api, codexEnvironments: {list: vi.fn(), quota: vi.fn()},
-      agentQuota: {read: vi.fn()}, agentManagement: {get: vi.fn()}},
+      claudeEnvironments:{list:vi.fn()},agentQuota: {read: vi.fn()}, agentManagement: {get: vi.fn()}},
   };
 });
 
@@ -138,17 +138,30 @@ it('keeps the selected Provider after a rename and falls back when it is disable
 
 it('shows the Claude OAuth status in a Claude entry for users with settings access', async () => {
   const claudeAuth = (method: string) => ({
-    state: {authentication: {status: 'authenticated', method}},
+    state: {authentication: {status: 'authenticated', method},installation:{status:'ready',version:'2.1.1'},
+      providers:[{id:'team',name:'Team',enabled:true,status:'ready',defaultModel:'team-model'}]},
   }) as Awaited<ReturnType<typeof api.agentManagement.get>>;
   vi.mocked(api.agentManagement.get).mockResolvedValueOnce(claudeAuth('oauth_token'))
     .mockResolvedValueOnce(claudeAuth('api_key'));
   mount(true, true);
   fireEvent.click(await screen.findByRole('button', {name: 'Claude', exact: true}));
-  expect(screen.getByRole('dialog', {name: 'Claude'})).toHaveTextContent('Claude Code 原生账号已登录');
+  expect(await screen.findByText(/Claude Code 原生账号已登录/)).toBeVisible();
   expect(api.agentManagement.get).toHaveBeenCalledExactlyOnceWith('claude');
   expect(api.agentQuota.read).not.toHaveBeenCalled();
   await act(() => client.invalidateQueries({queryKey: ['agent-management', 'claude']}));
-  await waitFor(() => expect(screen.queryByRole('button', {name: 'Claude', exact: true})).not.toBeInTheDocument());
+  await waitFor(() => expect(screen.getByRole('dialog',{name:'Claude'})).toHaveTextContent('team-model'));
+  expect(screen.getByRole('dialog',{name:'Claude'})).toHaveTextContent('2.1.1');
+  expect(screen.getByRole('dialog',{name:'Claude'})).not.toHaveTextContent('周额度');
+});
+
+it('shows only authorized Claude environments without reading native account settings',async()=>{
+  vi.mocked(api.claudeEnvironments.list).mockResolvedValue({current:'anthropic',environments:[
+    provider('Team',{kind:'provider',can_control:true}),provider('Private',{kind:'provider',can_control:false})]});
+  render(<QueryClientProvider client={client}><AgentProviderStatuses canReadAgents/></QueryClientProvider>);
+  fireEvent.click(await screen.findByRole('button',{name:'Claude'}));
+  expect(await screen.findByText('Team')).toBeVisible();
+  expect(screen.queryByText('Private')).toBeNull();
+  expect(api.agentManagement.get).not.toHaveBeenCalled();
 });
 
 it('leaves the Claude native login status private when settings access is unavailable', () => {

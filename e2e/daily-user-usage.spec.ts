@@ -69,6 +69,8 @@ test('daily use groups in a centered dialog and updates from another project', a
     if (new URL(socket.url()).pathname === '/api/stream') stream = socket;
   });
   const usagePath = '/api/auth/me/daily-usage';
+  const accounts = await (await page.request.get('/api/codex/environments')).json();
+  const nativeName:string = accounts.environments.find((item:{id:string}) => item.id === 'native').name;
   await page.route(url => url.pathname === usagePath && !url.searchParams.has('group_by'), async route => {
     const response = await route.fetch();
     await route.fulfill({response,json:{...await response.json(),estimated_quota_percent:4.22}});
@@ -132,7 +134,7 @@ test('daily use groups in a centered dialog and updates from another project', a
   const byEngine = dialog.getByRole('button',{name:'按 Engine',exact:true});
   await expect(byEngine).toHaveAttribute('aria-pressed','true');
   await expect(engines.getByRole('columnheader',{name:'Engine 账号',exact:true})).toBeVisible();
-  await expect(engines.getByRole('row',{name:/本机默认 Codex Pro \(66%\)/})).toBeVisible();
+  await expect(engines.getByRole('row',{name:`${nativeName} Pro (66%)`})).toBeVisible();
   await expect(engines.locator('time')).toHaveCount(0);
   const byModel = dialog.getByRole('button',{name:'按模型',exact:true});
   await byModel.click();
@@ -162,7 +164,7 @@ test('daily use groups in a centered dialog and updates from another project', a
   await expect(engines.getByRole('columnheader',{name:'模型',exact:true})).toBeVisible();
   await engines.getByRole('button',{name:'展开 gpt-6.2-sol',exact:true}).click();
   await engines.getByRole('button',{name:'展开 Current work',exact:true}).click();
-  await expect(engines.getByRole('row',{name:/本机默认 Codex Pro \(66%\)/})).toBeVisible();
+  await expect(engines.getByRole('row',{name:`${nativeName} Pro (66%)`})).toBeVisible();
   const desktopBounds = (await dialog.boundingBox())!;
   expect(desktopBounds.x + desktopBounds.width/2).toBeCloseTo(800);
   expect(desktopBounds.y + desktopBounds.height/2).toBeCloseTo(450);
@@ -177,7 +179,7 @@ test('daily use groups in a centered dialog and updates from another project', a
     await expect(engines.getByRole('button',{name:`筛选${heading}`,exact:true})).toBeVisible();
   }
   expect(await dialog.boundingBox()).toEqual(desktopBounds);
-  const nativeEngine = engines.getByRole('row',{name:/本机默认 Codex/});
+  const nativeEngine = engines.getByRole('row',{name:nativeName});
   await expect(nativeEngine).toContainText('4,487,500');
   await expect(nativeEngine.getByRole('cell',{name:'0.80',exact:true})).toBeVisible();
   await expect(engines.getByRole('row',{name:/Backup Engine/})).toContainText('0');
@@ -197,10 +199,10 @@ test('daily use groups in a centered dialog and updates from another project', a
   await expect(statistics).toContainText('0.84 | 4.22%');
   await expect(nativeEngine).toContainText('4,509,500');
   await expect(nativeEngine.getByRole('cell',{name:'0.84',exact:true})).toBeVisible();
-  await engines.getByRole('button',{name:'展开 本机默认 Codex',exact:true}).click();
+  await engines.getByRole('button',{name:`展开 ${nativeName}`,exact:true}).click();
   await engines.getByRole('button',{name:'总 Token排序',exact:true}).click();
   await expect(engines.getByRole('columnheader',{name:'总 Token',exact:true})).toHaveAttribute('aria-sort','ascending');
-  await expect(engines.getByRole('rowheader')).toHaveText([/Backup Engine/,/本机默认 Codex/,/Background work/,/Current work/]);
+  await expect(engines.getByRole('rowheader')).toContainText(['Backup Engine',nativeName,'Background work','Current work']);
   await engines.getByRole('button',{name:'筛选总 Token',exact:true}).click();
   const filter = page.getByRole('dialog',{name:'总 Token筛选',exact:true});
   await filter.getByRole('spinbutton',{name:'总 Token最大值'}).fill('25000');
@@ -255,6 +257,18 @@ test('daily use groups in a centered dialog and updates from another project', a
 
   const apiDb = new Database(join(root, 'agentmanager.db'));
   try {
+    apiDb.prepare(`INSERT INTO settings(key,value) VALUES('agent_management_claude',?)
+      ON CONFLICT(key) DO UPDATE SET value=json_insert(settings.value, '$.providers[#]', json_extract(excluded.value, '$.providers[0]'))`).run(JSON.stringify({
+      defaults:{},providers:[{id:'gateway-usage',name:'Claude Gateway',kind:'anthropic-compatible',enabled:true,fields:{}}],
+    }));
+    apiDb.prepare(`INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id,native_session_id,agent_environment_id)
+      VALUES('claude-usage-tab',?,'Claude work','completed','session','claude',?,'claude-native','claude-provider:gateway-usage')`).run(other.project.id,user.id);
+    apiDb.prepare(`INSERT INTO session_statistics_sources
+      VALUES('claude-source','claude','claude-native','claude-provider:gateway-usage',100,'file',0,0,'','','',0,1,1,'null','{}','{}')`).run();
+    apiDb.prepare(`INSERT INTO session_statistics_requests VALUES('claude-source','claude-receipt','generation',0,NULL,10,?)`)
+      .run(JSON.stringify({id:'claude-receipt',at:new Date().toISOString(),dimensions:{model:'claude-opus-5-5'},
+        tokens:{input_tokens:702000,cached_input_tokens:500000,output_tokens:960,reasoning_output_tokens:0,total_tokens:702960},
+        cost:{unit:'USD',basis:'api',amount:0.04,complete:true}}));
     apiDb.prepare(`INSERT INTO settings(key,value) VALUES('agent_management_codex',?)
       ON CONFLICT(key) DO UPDATE SET value=json_insert(settings.value, '$.providers[#]', json_extract(excluded.value, '$.providers[0]'))`).run(JSON.stringify({
       defaults:{},providers:[{id:'metered',name:'Metered API',kind:'responses',enabled:true,fields:{baseUrl:'https://example.invalid/v1'}}],
@@ -297,8 +311,12 @@ test('daily use groups in a centered dialog and updates from another project', a
     await checkHeader();
     await expect(dialog.getByRole('button',{name:'关闭今日用量'})).toBeInViewport({ratio:1});
     await expect(channelTable.getByRole('row',{name:/Metered API/}).getByRole('cell',{name:'0.05',exact:true})).toBeVisible();
-    await expect(channelTable.getByRole('row',{name:/本机默认 Codex/}).getByRole('cell',{name:'0.86 (1.9%)',exact:true})).toBeVisible();
-    await channelTable.getByRole('button',{name:'展开 本机默认 Codex',exact:true}).click();
+    const claude = channelTable.getByRole('row',{name:/Claude Gateway/});
+    await expect(claude).toContainText('702,960');
+    await expect(claude.getByRole('cell',{name:'0.04',exact:true})).toBeVisible();
+    await expect(channelTable.getByText('未归属 Engine')).toHaveCount(0);
+    await expect(channelTable.getByRole('row',{name:nativeName}).getByRole('cell',{name:'0.86 (1.9%)',exact:true})).toBeVisible();
+    await channelTable.getByRole('button',{name:`展开 ${nativeName}`,exact:true}).click();
     await expect(channelTable.getByRole('row',{name:/Background work/}).getByRole('cell',{name:'0.06 (0.13%)',exact:true})).toBeVisible();
     await expect.poll(() => dialog.evaluate(node => {
       const bounds = node.getBoundingClientRect();

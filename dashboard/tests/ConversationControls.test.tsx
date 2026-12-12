@@ -11,6 +11,16 @@ beforeEach(()=>{client=new QueryClient({defaultOptions:{queries:{retry:false}}})
 afterEach(()=>client.clear());
 const mount=()=>render(<QueryClientProvider client={client}><ConversationControls sessionId="s" active/></QueryClientProvider>);
 describe('compact conversation controls',()=>{
+ it('uses the provider selector even when the native environment is unavailable',async()=>{
+  data.agent=sessionAgent({cli_type:'claude'});
+  const transfer=vi.mocked(api.codexEnvironments.transfer).mockClear();
+  mount();
+  const select=await screen.findByRole('combobox',{name:'选择 Claude Provider'});
+  fireEvent.change(select,{target:{value:'provider:provider-b'}});
+  await waitFor(()=>expect(transfer).toHaveBeenCalledWith('s',{
+    environment_id:'provider:provider-b',model:'model-b',effort:'',expected_native_id:'native',
+  }));
+ });
  it.each(['compact', 'brief', 'account'] as const)('waits for the active turn to settle before %s', async action => {
   let settle!: (id: string) => void;
   const beforeBusyAction = vi.fn(() => new Promise<string>(resolve => { settle = resolve; }));

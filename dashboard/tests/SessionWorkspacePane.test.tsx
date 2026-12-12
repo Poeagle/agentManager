@@ -363,7 +363,7 @@ describe('chat/raw terminal display',()=>{
     const failure={id:'provider-error',role:'assistant' as const,phase:'error' as const,text:'API Error: 503 {"error":{"message":"No available accounts: no available accounts","type":"api_error"},"type":"error"}',turn_id:'provider',timestamp:null,error:{code:'provider_unavailable',will_retry:false}};
     act(()=>sockets[0].onmessage?.({data:JSON.stringify({type:'snapshot',busy:false,stage:'idle',turn_id:'provider',messages:[failure]})}));
     const card=await screen.findByRole('alert');
-    expect(card).toHaveTextContent('当前 Claude Provider 暂无可用账号');
+    expect(card).toHaveTextContent('当前 Provider 暂时不可用');
     expect(card).not.toHaveTextContent('final');
   });
   it('explains an unavailable selected model without suggesting a provider retry loop',async()=>{

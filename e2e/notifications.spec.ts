@@ -43,19 +43,17 @@ test('keeps right-side reminders actionable across closed projects without a bel
       db.prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,codex_session_id,created_by_user_id) VALUES('notification-work',?,'兼容性修复','running','session','codex',?,?)").run(project.id,native,userId);
       db.prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id) VALUES('notification-quiet',?,'安静的 agent','running','terminal','claude',?)").run(project.id,userId);
     }finally{db.close();}
+    // Direct fixture inserts skip lifecycle events. Refresh permissions so the observer discovers both sessions.
+    await expect(await page.request.put(`/api/rbac/users/${userId}/roles`,{data:{role_ids:['admin']}})).toBeOK();
     await page.request.put('/api/settings',{data:{settings:{statusline_prompted:'true',app_theme:'light'}}});
     await page.request.put('/api/user-state/app',{data:{value:{projectTabs:[],activeTab:'home'}}});
-    // The fixture native engine is running without a PTY wrapper. This changes
-    // only the browser's wrapper-ready flag; replies use the real input API.
-    await page.route('**/api/sessions/notification-work/conversation?*',async route=>{
-      const response=await route.fetch();await route.fulfill({response,json:{...await response.json(),session_active:true}});
-    });
     await page.goto('/');
     await expect(page.getByRole('button',{name:'Projects',exact:true})).toBeVisible();
     await expect(page.getByRole('button',{name:/^消息通知/})).toHaveCount(0);
     await expect.poll(()=>wss.clients.size).toBeGreaterThan(0);
     expect((await(await page.request.get('/api/notifications')).json()).notifications).toHaveLength(0);
     appendFileSync(log,record('response_item',{type:'message',id:'work-result',role:'assistant',phase:'final_answer',internal_chat_message_metadata_passthrough:{turn_id:'work'},content:[{type:'output_text',text:'兼容性检查完成，现有接口保持兼容。'}]})+record('event_msg',{type:'task_complete',turn_id:'work'}));
+    send('item/completed',{threadId:native,turnId:'work',item:{type:'agentMessage',id:'work-result',phase:'final_answer',text:'兼容性检查完成，现有接口保持兼容。'}});
     active=false;send('turn/completed',{threadId:native,turn:{id:'work',status:'completed',completedAt:Date.now()/1000}});
     await expect.poll(async()=>{const data=await(await page.request.get('/api/notifications')).json();return data.unread;}).toBe(1);
     const toast=page.getByRole('complementary',{name:'新消息通知'});
@@ -66,6 +64,12 @@ test('keeps right-side reminders actionable across closed projects without a bel
     appendFileSync(log,record('event_msg',{type:'task_started',turn_id:'question-turn'})+record('event_msg',{type:'item_completed',thread_id:native,turn_id:'question-turn',item:question}));
     await expect.poll(async()=>{const data=await(await page.request.get('/api/notifications')).json();return data.pending;}).toBe(1);
     await expect(toast.locator('[data-kind="question"] .notification-toast-dot')).toHaveCSS('background-color','rgb(217, 119, 6)');
+    // The fixture has a native stream but no PTY. Simulate its ready flag only while answering.
+    const history='**/api/sessions/notification-work/conversation?*';
+    await page.route(history,async route=>{
+      const response=await route.fetch();
+      await route.fulfill({response,json:{...await response.json(),session_active:true}});
+    });
     await toast.getByRole('button',{name:'通知验证项目｜兼容性修复'}).click();
     const original=page.locator('.session-chat[data-session-id="notification-work"]').filter({visible:true});
     const card=original.getByRole('region',{name:'Codex 向你提问'});
@@ -80,6 +84,7 @@ test('keeps right-side reminders actionable across closed projects without a bel
     const reply=JSON.parse(inputs[0].text.replace('<send_user_message_question_reply>','').replace('</send_user_message_question_reply>',''));
     expect(reply).toEqual([{questionItemId:questionId,question:'需要继续兼容旧版接口吗？',answer:'兼容旧版'}]);
     await expect.poll(async()=>{const data=await(await page.request.get('/api/notifications')).json();return data.pending;}).toBe(0);
+    await page.unrouteAll({behavior:'wait'});
     expect((await(await page.request.get('/api/sessions')).json()).sessions).toHaveLength(2);
     await page.setViewportSize({width:1280,height:860});
     await page.getByRole('button',{name:'项目列表',exact:true}).click();
@@ -101,9 +106,6 @@ test('keeps right-side reminders actionable across closed projects without a bel
     expect((await(await page.request.get('/api/sessions')).json()).sessions).toHaveLength(2);
   }finally{
     try {
-      // Finish intercepted history reads while the fixture engine is still
-      // available, before closing the browser's API request context.
-      if(!page.isClosed())await page.unrouteAll({behavior:'wait'});
       if(projectId||fixtureUserId){const db=new Database(join(root,'agentmanager.db'));try{
         db.pragma('foreign_keys=ON');
         db.prepare('DELETE FROM notifications WHERE session_id IN (?,?)').run('notification-work','notification-quiet');

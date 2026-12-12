@@ -13,9 +13,9 @@ import {ConversationCard} from './ConversationCard';
 
 export interface ConversationInteractionRequest {
   id:string;turn_id:string;kind:'question'|'command'|'file'|'permissions';title:string;detail:string;blocking:boolean;submitted:boolean;
-  questions?:Array<{id:string;header:string;question:string;isOther:boolean;isSecret:boolean;options:Array<{label:string;description:string}>|null}>;
+  questions?:Array<{id:string;header:string;question:string;isOther:boolean;isSecret:boolean;multiSelect?:boolean;options:Array<{label:string;description:string}>|null}>;
 }
-interface Draft {choice:string;custom:string;attachments?:DraftAttachment[]}
+interface Draft {choice:string;custom:string;choices?:string[];attachments?:DraftAttachment[]}
 function readyAttachments(items:unknown):DraftAttachment[]{
   if(!Array.isArray(items))return [];
   return items.slice(0,8).flatMap((item,index)=>{
@@ -29,7 +29,18 @@ export function ConversationInteraction({request,storageKey,connected,canAnswer,
   onAnswer:(id:string,answer:unknown,attachments?:QuestionAttachmentMap)=>Promise<void>;onRaw:()=>void;inline?:boolean;resolvedLabel?:string;onMinimize?:()=>void;attachmentContext?:QuestionAttachmentContext;attachmentHint?:string;
 }) {
   const [drafts,setDrafts]=useState<Record<string,Draft>>(()=>{
-    try {const value=JSON.parse(sessionStorage.getItem(storageKey)||'{}');return Object.fromEntries((request.questions||[]).filter(q=>!q.isSecret).flatMap(q=>typeof value[q.id]?.choice==='string'&&typeof value[q.id]?.custom==='string'?[[q.id,{choice:value[q.id].choice,custom:value[q.id].custom,attachments:readyAttachments(value[q.id].attachments)}]]:[]));}catch{return {};}
+    try {
+      const value=JSON.parse(sessionStorage.getItem(storageKey)||'{}');
+      const restored:Record<string,Draft>={};
+      for (const q of request.questions ?? []) {
+        const saved=value[q.id];
+        if(q.isSecret || typeof saved?.choice!=='string' || typeof saved.custom!=='string') continue;
+        const choices=q.multiSelect && Array.isArray(saved.choices)
+          ? q.options?.map(option=>option.label).filter(label=>saved.choices.includes(label)) : undefined;
+        restored[q.id]={choice:choices?.join(', ') ?? saved.choice,choices,custom:saved.custom,attachments:readyAttachments(saved.attachments)};
+      }
+      return restored;
+    }catch{return {};}
   });
   const [files,setFiles]=useState<Record<string,QuestionAttachmentState>>({});
   const latestRequest=useRef(request);latestRequest.current=request;
@@ -75,8 +86,20 @@ export function ConversationInteraction({request,storageKey,connected,canAnswer,
         {request.questions?.map((question,index)=>{
           const draft=drafts[question.id]||{choice:'',custom:''};const custom=!question.options?.length||draft.choice==='custom';
           return <fieldset key={question.id} disabled={disabled}><legend><span className="conversation-question-index">{index+1}</span>{question.header&&<span>{question.header} · </span>}{question.question}</legend>
-            {question.options?.map((option,i)=><label key={option.label} className="conversation-question-option" data-selected={draft.choice===option.label}><input type="radio" name={`${storageKey}:${question.id}`} checked={draft.choice===option.label} onChange={()=>update(question.id,{...draft,choice:option.label})}/><span><b>{i+1}. {option.label}</b>{option.description&&<small>{option.description}</small>}</span></label>)}
-            {!!question.options?.length&&question.isOther&&<label className="conversation-question-option" data-selected={custom}><input type="radio" name={`${storageKey}:${question.id}`} checked={draft.choice==='custom'} onChange={()=>update(question.id,{...draft,choice:'custom'})}/><span>其他回答</span></label>}
+            {question.options?.map((option,i)=>{
+              const selected=question.multiSelect ? !!draft.choices?.includes(option.label) : draft.choice===option.label;
+              function select() {
+                if (!question.multiSelect) return update(question.id,{choice:option.label});
+                const choices=question.options!.map(item=>item.label).filter(label=>
+                  label===option.label ? !selected : draft.choices?.includes(label));
+                update(question.id,{choices,choice:choices.join(', ')});
+              }
+              return <label key={option.label} className="conversation-question-option" data-selected={selected}>
+                <input type={question.multiSelect?'checkbox':'radio'} name={`${storageKey}:${question.id}`} checked={selected} onChange={select}/>
+                <span><b>{i+1}. {option.label}</b>{option.description&&<small>{option.description}</small>}</span>
+              </label>;
+            })}
+            {!!question.options?.length&&question.isOther&&<label className="conversation-question-option" data-selected={custom}><input type="radio" name={`${storageKey}:${question.id}`} checked={draft.choice==='custom'} onChange={()=>update(question.id,{choices:undefined,choice:'custom'})}/><span>其他回答</span></label>}
             {custom&&(question.isOther||!question.options?.length)&&<div className="conversation-question-custom"><span>{question.isSecret?'私密回答':'你的回答'}</span>{question.isSecret?<input type="password" autoComplete="off" aria-label={question.question} value={draft.custom} onChange={event=>update(question.id,{choice:'custom',custom:event.target.value})}/>:attachmentContext?<ConversationQuestionEditor id={question.id} label={question.question} value={draft.custom} initial={draft.attachments} disabled={disabled} context={attachmentContext} onChange={(text,items)=>update(question.id,{choice:'custom',custom:text,attachments:readyAttachments(items)})} onAttachments={onAttachments} validateFiles={validateFiles} onSubmit={()=>form.current?.requestSubmit()}/>:<textarea rows={2} aria-label={question.question} value={draft.custom} onChange={event=>update(question.id,{choice:'custom',custom:event.target.value})}/>}</div>}
           </fieldset>;
         })}

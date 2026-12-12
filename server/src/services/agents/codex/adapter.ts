@@ -4,10 +4,10 @@ import {join,dirname} from 'path';
 import {tmpdir} from 'os';
 import {config} from '../../../config.js';
 import {AgentSubmissionError} from '../submission.js';
-import {assertSessionEnvironment,engineForEnvironment,getCodexEnvironment,sessionEnvironmentId} from './environments.js';
+import {assertSessionEnvironment,engineForEnvironment,getCodexEnvironment,sessionEnvironmentId,visibleCodexEnvironments} from './environments.js';
 import {canControlEnvironment,canUseSessionEnvironment} from '../environment-access.js';
 import {runInCodexEngine,inCodexThread,engineForThread,currentCodexEngine} from './engine-context.js';
-import {retryableConversationError} from '../../conversation-retry.js';
+import {retryableConversationError} from '../../conversation-error.js';
 import { unlinkSync } from 'fs';
 import { codexBindingFile, purgeCodexHistory } from './identity.js';
 import { discoverCodexTerminal } from './terminal.js';
@@ -44,7 +44,7 @@ function managedRecoveryBinding(session: AgentSession, threadId: string): AgentS
 
 export const codexAdapter: AgentAdapter = {
     nativeChildren: codexNativeChildren,
-    descriptor: { launchCommand: 'codex --dangerously-bypass-approvals-and-sandbox', terminal: { composer: true, repaintOnResize: true }, sessionHost: 'terminal', id: 'codex', label: 'Codex', presentation: { icon: 'codex', order: 20, color: '#60a5fa' }, capabilities: capabilities(['history', 'runtime', 'input', 'cancelQueuedInput', 'stream', 'controls', 'serviceTier', 'model', 'effort', 'compact', 'newConversation', 'reload', 'interrupt', 'stopTurn', 'questions', 'usage', 'statistics', 'retry', 'launch', 'resume', 'attachments', 'quota', 'nativeChildren']) },
+    descriptor: { environmentSelector: 'account', launchCommand: 'codex --dangerously-bypass-approvals-and-sandbox', terminal: { composer: true, repaintOnResize: true }, sessionHost: 'terminal', id: 'codex', label: 'Codex', presentation: { icon: 'codex', order: 20, color: '#60a5fa' }, capabilities: capabilities(['history', 'runtime', 'input', 'cancelQueuedInput', 'stream', 'controls', 'serviceTier', 'model', 'effort', 'compact', 'newConversation', 'reload', 'interrupt', 'stopTurn', 'questions', 'usage', 'statistics', 'retry', 'launch', 'resume', 'attachments', 'quota', 'nativeChildren']) },
     identity: { read: session => session.codex_session_id ?? null,
         accountLabel: session => getCodexEnvironment(sessionEnvironmentId(session)).name,
         legacyField: 'codex_session_id', purgeHistory: purgeCodexHistory, purge: context => { if (context.session.id)
@@ -74,6 +74,7 @@ export const codexAdapter: AgentAdapter = {
     },
     telemetry: { read: async (context) => inCodexThread(requireNative(context),async()=> (await import('./controls.js')).readConversationTelemetry(requireNative(context))),contextBreakdown:async context=>inCodexThread(requireNative(context),async()=>(await import('./context-breakdown.js')).readCodexContextBreakdown(context)) },
     statistics: {
+        usageEngines: visibleCodexEnvironments,
         facts: codexSessionFacts,
         read: async (context, path) => {
             const environment=context.session.agent_environment_id;

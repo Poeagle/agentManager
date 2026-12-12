@@ -3,6 +3,11 @@ import {AGENT_FEEDBACK_PROMPT} from '../src/services/agent-feedback.js';
 
 const sdk=vi.hoisted(()=>({messages:[] as any[],queries:[] as any[],interrupts:0,launchError:undefined as Error|undefined}));
 vi.mock('@anthropic-ai/claude-agent-sdk',()=>({
+  listSubagents:vi.fn(async()=>['agent-a']),
+  getSubagentMessages:vi.fn(async()=>[
+    {type:'user',message:{content:'hidden'}},
+    {type:'assistant',message:{content:[{type:'thinking',thinking:'private'},{type:'text',text:'answer'}]}},
+  ]),
   query:(request:any)=>{
     if(sdk.launchError)throw sdk.launchError;
     const handle={
@@ -13,7 +18,7 @@ vi.mock('@anthropic-ai/claude-agent-sdk',()=>({
     sdk.queries.push(handle);
     return {
     async *[Symbol.asyncIterator](){for(const message of sdk.messages){await Promise.resolve();yield message;}},
-    setModel:async(model:string)=>{handle.setModel=model;},
+    setModel:async(model:string)=>{if(handle.rejectModel)throw Error('model rejected');handle.setModel=model;},
     interrupt:handle.interrupt,
     close:handle.close,
   };},
@@ -31,6 +36,135 @@ const stream=(event:any)=>({type:'stream_event',uuid:`019ff001-1212-7212-8212-${
 afterEach(()=>{releaseClaudeRuntime(session);sdk.queries=[];sdk.messages=[];sdk.interrupts=0;sdk.launchError=undefined;uuid=0;vi.unstubAllEnvs();});
 
 describe('Claude Agent SDK runtime',()=>{
+  const success={type:'result',subtype:'success',uuid:'result',is_error:false,session_id:session};
+  const done=()=>new Promise(resolve=>setImmediate(resolve));
+  it('settles an unconfirmed follow-up after the previous result without resubmitting', async()=>{
+    vi.useFakeTimers({toFake:['setTimeout','clearTimeout']});
+    try {
+      let finish!:(value:unknown)=>void;
+      sdk.messages=[new Promise(resolve=>{finish=resolve;}),new Promise(()=>{})];
+      const runtime=ensureClaudeRuntime(session,'/fixture');
+      await runtime.submit('initial');await done();
+      await runtime.submit('follow-up');finish(success);await done();
+      await vi.advanceTimersByTimeAsync(60_001);
+      expect(runtime.runtime().state).toBe('idle');
+      expect(runtime.snapshot().messages.at(-1)?.error?.code).toBe('submission_unknown');
+      expect(sdk.queries).toHaveLength(1);
+    } finally { vi.useRealTimers(); }
+  });
+  it('restores the Skill catalog on a legacy thread and after native compaction', async()=>{
+    const old='<octoally_tab_identity>\nOriginal\n</octoally_tab_identity>';
+    const catalog='<octoally_platform_skills>\n## Available platform skills\n- agent-docs\n</octoally_platform_skills>';
+    const runtime=ensureClaudeRuntime(session,'/fixture',undefined,undefined,true,null,undefined,[],catalog+'\n\n'+old,old);
+    sdk.messages=[success];await runtime.submit('continue');await done();
+    sdk.messages=[{type:'system',subtype:'compact_boundary',uuid:'boundary',compact_metadata:{trigger:'manual'}},success];
+    await runtime.compact();await done();
+    sdk.messages=[success];await runtime.submit('after');await done();
+    for (const [index,query] of sdk.queries.entries()) {
+      expect(query.options.systemPrompt.append).toBe(old);
+      const input=(await query.prompt[Symbol.asyncIterator]().next()).value;
+      if (index===1) expect(input.message.content).toBe('/compact');
+      else expect(input.message.content[1].text).toContain(catalog);
+    }
+  });
+  it('notifies the sidebar on start, final answer and stop without file changes or cross-session events', async () => {
+    const {claudeAdapter}=await import('../src/services/agents/claude/adapter.js');
+    const context={session:{id:'tab',cli_type:'claude'},nativeId:session,projectPath:'/fixture'};
+    const states:string[]=[];
+    const stop=claudeAdapter.runtime.subscribe(context,()=>states.push(claudeRuntime(session)!.runtime().state));
+    const other=vi.fn();
+    const stopOther=claudeAdapter.runtime.subscribe({...context,nativeId:assistant},other);
+    try {
+      const runtime=ensureClaudeRuntime(session,'/fixture');
+      sdk.messages=[stream({type:'content_block_delta',index:0,delta:{type:'text_delta',text:'working'}}),success];
+      await runtime.submit('finish');await done();
+      expect(states).toEqual(['running','idle']);
+      await runtime.submit('stop');await runtime.interrupt();await done();
+      expect(states).toEqual(['running','idle','running','idle']);
+      stop();await runtime.submit('unwatched');await done();
+      expect(states).toHaveLength(4);
+      expect(other).not.toHaveBeenCalled();
+    } finally { stop();stopOther(); }
+  });
+  it('scopes child excerpts to the SDK parent directory and verified child',async()=>{
+    const {claudeAdapter}=await import('../src/services/agents/claude/adapter.js');
+    const port=claudeAdapter.nativeChildren!;
+    const context={session:{id:'parent',cli_type:'claude'},nativeId:session,projectPath:'/fixture'};
+    const sdkModule=await import('@anthropic-ai/claude-agent-sdk');
+    expect(await port.list(context)).toMatchObject([{id:'agent-a',status:'unknown'}]);
+    expect(sdkModule.listSubagents).toHaveBeenCalledWith(session,{dir:'/fixture'});
+    expect(await port.recentReplies(context,'unrelated')).toBeNull();
+    expect(sdkModule.getSubagentMessages).not.toHaveBeenCalled();
+    expect(await port.recentReplies(context,'agent-a')).toEqual(['answer']);
+    vi.mocked(sdkModule.getSubagentMessages).mockResolvedValueOnce(Array(4097).fill({type:'assistant',message:{content:'old'}}));
+    await expect(port.recentReplies(context,'agent-a')).rejects.toThrow('超出预览上限');
+  });
+  it('keeps an SDK question across reconnect, validates answers and resolves it once',async()=>{
+    let complete!:(event:unknown)=>void;sdk.messages=[new Promise(r=>{complete=r;})];
+    const runtime=ensureClaudeRuntime(session,'/tmp');await runtime.submit('ask');await done();
+    const registration=sdk.queries[0].options.hooks.PreToolUse[0];
+    expect(registration.matcher).toBe('AskUserQuestion');
+    const ask=(name:string, input:unknown, {toolUseID,signal}:{toolUseID:string;signal:AbortSignal})=>
+      registration.hooks[0]({hook_event_name:'PreToolUse',tool_name:name,tool_input:input,tool_use_id:toolUseID},toolUseID,{signal});
+    const input={questions:[{question:'Which?',header:'Pick',options:[{label:'A',description:'first'}]}]};
+    const controller=new AbortController();
+    const result=ask('AskUserQuestion',input,{toolUseID:'q',signal:controller.signal});
+    expect(runtime.runtime().state).toBe('waiting_for_input');
+    const connection=runtime.observe(()=>{});const card=runtime.snapshot().interactions[0];
+    expect(()=>connection.respond(card.id,{answers:{}})).toThrow();
+    const answer={answers:{[card.questions![0].id]:{answers:['A']}}};
+    connection.respond(card.id,answer);
+    await expect(result).resolves.toMatchObject({hookSpecificOutput:{permissionDecision:'allow',updatedInput:{answers:{'Which?':'A'}}}});
+    expect(()=>connection.respond(card.id,answer)).toThrow();
+    const interrupted=ask('AskUserQuestion',input,{toolUseID:'q2',signal:controller.signal});
+    controller.abort();await expect(interrupted).resolves.toMatchObject({hookSpecificOutput:{permissionDecision:'deny'}});
+    expect(runtime.snapshot().interactions).toEqual([]);connection();complete(success);await done();
+  });
+  it('reports a result-only API error and never promotes preceding progress',async()=>{
+    sdk.messages=[stream({type:'content_block_delta',index:0,delta:{type:'text_delta',text:'Working'}}),
+      {...success,is_error:true,api_error_status:429,result:'Quota exceeded'}];
+    const runtime=ensureClaudeRuntime(session,'/tmp');
+    await runtime.submit('test');await done();
+    expect(runtime.snapshot().messages.filter(m=>m.phase==='error')).toMatchObject([{text:'Quota exceeded',error:{code:'rate_limit',will_retry:false}}]);
+    expect(runtime.snapshot().messages.some(m=>m.phase==='final')).toBe(false);
+  });
+  it('drains queued input on manual compact completion',async()=>{
+    let complete!:(event:unknown)=>void;
+    sdk.messages=[new Promise(resolve=>{complete=resolve;}),success];
+    const runtime=ensureClaudeRuntime(session,'/tmp');
+    await runtime.compact();await done();
+    expect(await runtime.submit('next','queue',[],undefined,true)).toBe('queued');
+    complete({type:'system',subtype:'compact_boundary',uuid:'compact',compact_metadata:{trigger:'manual'}});
+    await done();
+    expect(sdk.queries).toHaveLength(2);
+    expect(runtime.hasQueuedFollowUp()).toBe(false);
+  });
+  it('settles failed compaction without a boundary',async()=>{
+    sdk.messages=[{...success,subtype:'error_during_execution',is_error:true,errors:['service unavailable']}];
+    const runtime=ensureClaudeRuntime(session,'/tmp');await runtime.compact();await done();
+    expect(runtime.snapshot().compaction?.status).toBe('failed');
+  });
+  it('keeps a late follow-up echo and answer after the first user result',async()=>{
+    let firstEcho!:(value:unknown)=>void,finish!:(value:unknown)=>void,lateEcho!:(value:unknown)=>void;
+    sdk.messages=[new Promise(r=>{firstEcho=r;}),new Promise(r=>{finish=r;}),new Promise(r=>{lateEcho=r;}),
+      {type:'assistant',parent_tool_use_id:null,message:{id:'answer',stop_reason:'end_turn',content:[{type:'text',text:'continued'}]}}];
+    const runtime=ensureClaudeRuntime(session,'/tmp');await runtime.submit('first');await done();
+    const inputs=sdk.queries[0].prompt[Symbol.asyncIterator]();const first=(await inputs.next()).value;
+    firstEcho(first);await done();expect(await runtime.submit('follow-up')).toBe(true);
+    const second=(await inputs.next()).value;finish({...success,user_message_uuid:first.uuid});await done();
+    const busy=runtime.snapshot().busy;lateEcho(second);await done();
+    expect(busy).toBe(true);
+    expect(runtime.snapshot().messages.at(-1)).toMatchObject({phase:'final',text:'continued',turn_id:second.uuid});
+  });
+  it('keeps the current model when an active SDK switch rejects',async()=>{
+    let complete!:(event:unknown)=>void;sdk.messages=[new Promise(r=>{complete=r;})];
+    const runtime=ensureClaudeRuntime(session,'/tmp',undefined,{model:'opus',effort:''});
+    await runtime.submit('test');await done();sdk.queries[0].rejectModel=true;
+    try{
+      await expect(runtime.setModel({model:'sonnet',effort:''})).rejects.toThrow('model rejected');
+      expect(runtime.selectedModel()).toBe('opus');
+    }finally{complete(success);await done();}
+  });
   it('binds platform MCP to the managed SDK session without adding credentials to its prompt',async()=>{
     const runtime=ensureClaudeRuntime(session,'/tmp','Discover agent-docs on demand',undefined,false,null,{
       AGENT_MANAGER_COLLABORATION_URL:'http://127.0.0.1:1/api/agent-docs',
@@ -533,6 +667,11 @@ describe('Claude Agent SDK runtime',()=>{
     expect(Date.now()-started).toBeLessThan(100);
     expect(runtime.runtime().state).toBe('idle');
     expect(runtime.snapshot().busy).toBe(false);
+    await done();
+    sdk.messages=[success];
+    expect(await runtime.submit('Continue after stop')).toBe(true);
+    await done();
+    expect(sdk.queries).toHaveLength(2);
     resolve({type:'result',subtype:'success',uuid:assistant,session_id:session});
     await vi.waitFor(()=>expect(runtime.runtime().state).toBe('idle'));
   });

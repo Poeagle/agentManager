@@ -227,7 +227,7 @@ export function ProjectKnowledgePanel({ projects, currentUserId, onBack }: {
     <div className="min-h-0 flex-1 overflow-auto bg-[var(--bg-secondary)] p-3 sm:p-5">
       {tableError && items.length > 0 && <p role="alert" className="mb-2 text-xs">部分项目知识加载失败：{tableError.message}</p>}
       <DataTable label={kind === 'memory' ? '共享记忆' : '共享 Skills'} model={model} actions actionsWidth={156} minWidth={1040}
-        className="bg-[var(--bg-primary)]" columnWidths={['w-[124px]', 'w-1/4', '', 'w-[124px]', 'w-40', 'w-[92px]']}
+        className="bg-[var(--bg-primary)]" columnWidths={['w-[124px]', 'w-[22%]', '', 'w-36', 'w-40', 'w-[92px]']}
         loading={!items.length && queries.some(result => result.isLoading)} empty={!model.rows.length} emptyMessage="暂无匹配条目" error={!items.length ? tableError?.message : undefined}
         onRetry={() => void refresh()}>
         {model.rows.map(item => <tr key={`${item.projectId}:${knowledgeEntryKey(item)}`}>

@@ -148,7 +148,7 @@ test('keeps chat scroll and the editor separate with pinned context and inline k
     const changeDetails = page.getByRole('dialog', { name: '对话布局经验' });
     await expect(changeDetails.getByText('新版本', { exact: true })).toBeVisible();
     await expect(changeDetails.getByText('记录验证结果', { exact: true })).toBeHidden();
-    await expect(changeDetails.locator('header').getByLabel('文件路径')).toHaveText('/project/knowledge/MEMORY.md');
+    await expect(changeDetails.getByLabel('文件路径')).toHaveCount(0);
     await expect(changeDetails.getByRole('region', { name: '正文' })).toContainText('新版本');
     await page.keyboard.press('Escape');
     const rawButton = page.getByRole('button', { name: '原始终端', exact: true });

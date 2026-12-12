@@ -69,6 +69,10 @@ describe('AgentManager-managed Codex Engines', () => {
 
   it('reports a live native Engine as managed when AgentManager owns its metadata', async () => {
     const socket = join(root, 'codex.sock');
+    // lsof on macOS can omit the owner of a temporary Unix socket.
+    const lsof = join(root, 'lsof');
+    writeFileSync(lsof, `#!/bin/sh\n[ "$3" = "${realpathSync(root)}/codex.sock" ] && echo p${process.pid}\n`, {mode:0o755});
+    vi.stubEnv('PATH', `${root}${delimiter}${process.env.PATH || ''}`);
     vi.stubEnv('AGENTMANAGER_CODEX_STREAM_SOCKET', socket);
     server = createServer();
     sockets = new WebSocketServer({ server });

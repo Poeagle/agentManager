@@ -54,12 +54,6 @@ const resetCreditRequest=z.strictObject({
  request_id:z.uuid(),
 });
 
-const claudeEnvironmentSummary=async(userId:string)=>import('../services/agents/claude/providers.js').then(({enabledClaudeProviders,claudeEnvironmentName,canControlClaudeEnvironment})=>({
- environments:[
-  {id:'claude-provider:anthropic',name:'Anthropic 原生',kind:'native' as const,enabled:true,auth_mode:'api' as const,provider:'anthropic',can_control:canControlClaudeEnvironment('claude-provider:anthropic',userId)},
-  ...enabledClaudeProviders().filter(provider=>provider.id!=='anthropic').map(provider=>{const id=claudeEnvironmentName(provider.id);return {id,name:provider.name,kind:'provider' as const,enabled:provider.enabled,auth_mode:'api' as const,provider:provider.id,can_control:canControlClaudeEnvironment(id,userId)};}),
- ],
-}));
 type UsageRebuild = {state:'running'|'completed'|'failed'; error?:string};
 
 export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
@@ -77,20 +71,10 @@ export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
  };
  app.get('/claude/environments',async(req,reply)=>{
   if(!requirePermission(req,reply,'agent_api','read'))return;
-  const {enabledClaudeProviders,claudeEnvironmentName,canUseClaudeEnvironment}=await import('../services/agents/claude/providers.js');
+  const {visibleClaudeEnvironments}=await import('../services/agents/claude/providers.js');
   return {
    current:'anthropic',
-   environments:[
-    {id:'anthropic',name:'Anthropic 原生',kind:'native' as const,enabled:true,auth_mode:'api' as const,provider:'anthropic',can_control:canUseClaudeEnvironment('',req.user!.id)},
-    ...enabledClaudeProviders().filter(provider=>provider.id!=='anthropic').map(provider=>({
-    id:claudeEnvironmentName(provider.id),
-    name:provider.name,
-    kind:'provider' as const,
-    enabled:provider.enabled,
-    auth_mode:provider.authentication.status==='authenticated'?'api' as const:null,
-    provider:provider.id,
-    can_control:canUseClaudeEnvironment(claudeEnvironmentName(provider.id),req.user!.id),
-   }))],
+   environments:visibleClaudeEnvironments(req.user!.id).map(item=>item.kind==='native'?{...item,id:'anthropic'}:item),
   };
  });
  app.get<{Params:{id:string}}>('/codex/environments/:id/insights',{onSend:compressUsageReport},async(req,reply)=>{
@@ -287,9 +271,8 @@ export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
  app.get<{Params:{id:string}}>('/sessions/:id/environments',async(req,reply)=>{
   const s=own(req.params.id,req.user!.id);if(!s)return reply.code(404).send({error:'Session not found'});
   if(s.cli_type==='claude'){
-   const {claudeProviderIdForSession,claudeEnvironmentName}=await import('../services/agents/claude/providers.js');
-   const current=claudeProviderIdForSession(s)?claudeEnvironmentName(claudeProviderIdForSession(s)!):'claude-provider:anthropic';
-   return {current,...await claudeEnvironmentSummary(req.user!.id)};
+   const {claudeEnvironmentId,visibleClaudeEnvironments}=await import('../services/agents/claude/providers.js');
+   return {current:claudeEnvironmentId(s.agent_environment_id || 'anthropic'),environments:visibleClaudeEnvironments(req.user!.id)};
   }
   return {current:sessionEnvironmentId(s),environments:visibleCodexEnvironments(req.user!.id,true).map(e=>({...e,auth_mode:cachedEngineBalance(e.id).auth_mode,source:e.kind==='native'?'managed_host':e.kind==='provider'?'managed_provider':'system_user'}))};
  });
@@ -318,29 +301,19 @@ export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
   if(!requirePermission(req,reply,'agent_api','write'))return;
   try{
    if(session.cli_type==='claude'){
-   const {canUseClaudeEnvironment,claudeProviderModelsForEnvironment,claudeModelChoice}=await import('../services/agents/claude/providers.js');
-   const requestedModel=typeof (req.body as {model?:unknown} | null)?.model==='string'?(req.body as {model:string}).model:'';
-    if(req.params.environment==='anthropic'||req.params.environment==='claude-provider:anthropic'){
-     const models=claudeProviderModelsForEnvironment('claude-provider:anthropic');
-     if(requestedModel){
-      const provider=await import('../services/agents/claude/providers.js');
-      const runtimeProvider=provider.claudeRuntimeProvider({agent_environment_id:'claude-provider:anthropic'});
-      if(!runtimeProvider)throw Error('无法读取目标 Claude Provider');
-      const observed=await provider.verifyClaudeProviderModel(runtimeProvider,requestedModel);
-      return {ok:true,checks:[{stage:'provider',ok:true,message:`模型 ${observed} 与所选模型一致`}],models:models.map(model=>claudeModelChoice('claude-provider:anthropic',model))};
-     }
-     return {ok:true,checks:[{stage:'provider',ok:true,message:`使用原生 Anthropic 配置，已读取 ${models.length} 个模型`}],models:models.map(model=>claudeModelChoice('claude-provider:anthropic',model))};
-    }
-    if(req.params.environment!=='anthropic'&&!canUseClaudeEnvironment(req.params.environment,req.user!.id))throw Object.assign(Error('无权使用所选 Claude Provider'),{statusCode:403});
-    const models=claudeProviderModelsForEnvironment(req.params.environment);
+    const provider=await import('../services/agents/claude/providers.js');
+    const environmentId=provider.claudeEnvironmentId(req.params.environment);
+    assertEnvironmentUse('claude',environmentId,req.user!.id);
+    const requestedModel=typeof (req.body as {model?:unknown} | null)?.model==='string'?(req.body as {model:string}).model:'';
+    const models=provider.claudeProviderModelsForEnvironment(environmentId);
+    let message=`已读取 ${models.length} 个 Claude 模型`;
     if(requestedModel){
-     const provider=await import('../services/agents/claude/providers.js');
-     const runtimeProvider=provider.claudeRuntimeProvider({agent_environment_id:req.params.environment});
+     const runtimeProvider=provider.claudeRuntimeProvider({agent_environment_id:environmentId});
      if(!runtimeProvider)throw Error('无法读取目标 Claude Provider');
      const observed=await provider.verifyClaudeProviderModel(runtimeProvider,requestedModel);
-     return {ok:true,checks:[{stage:'provider',ok:true,message:`模型 ${observed} 与所选模型一致`}],models:models.map(model=>claudeModelChoice(req.params.environment,model))};
+     message=`模型 ${observed} 与所选模型一致`;
     }
-    return {ok:true,checks:[{stage:'provider',ok:true,message:`已读取 ${models.length} 个 Claude 模型`}],models:models.map(model=>claudeModelChoice(req.params.environment,model))};
+    return {ok:true,checks:[{stage:'provider',ok:true,message}],models:models.map(model=>provider.claudeModelChoice(environmentId,model))};
    }
    assertEnvironmentUse('codex',req.params.environment,req.user!.id);
    const path=session.project_id?(getDb().prepare('SELECT path FROM projects WHERE id=?').get(session.project_id) as {path:string}|undefined)?.path:undefined;
@@ -363,13 +336,12 @@ export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
   try{
    if(session.cli_type==='claude'){
     const {readAgentRuntime}=await import('../services/agents/session.js');
-    const {claudeProviderModelsForEnvironment,canUseClaudeEnvironment}=await import('../services/agents/claude/providers.js');
+    const {claudeProviderModelsForEnvironment,claudeEnvironmentId}=await import('../services/agents/claude/providers.js');
     if((await readAgentRuntime(session)).state==='running')return reply.code(409).send({error:'Claude 会话正在执行，请完成后切换 Provider'});
-    const normalizedEnvironment=p.environment_id==='anthropic'?'claude-provider:anthropic':p.environment_id;
-    const providerModels=claudeProviderModelsForEnvironment(normalizedEnvironment);
+    const environmentId=claudeEnvironmentId(p.environment_id);
+    assertEnvironmentUse('claude',environmentId,req.user!.id);
+    const providerModels=claudeProviderModelsForEnvironment(environmentId);
     if(!preference||!providerModels.includes(preference.model))throw Object.assign(Error('模型不属于所选 Claude Provider'),{statusCode:400});
-    const environmentId=normalizedEnvironment==='claude-provider:anthropic'?'':normalizedEnvironment.startsWith('claude-provider:')?normalizedEnvironment:`claude-provider:${normalizedEnvironment}`;
-    if(environmentId&&!canUseClaudeEnvironment(environmentId,req.user!.id))throw Object.assign(Error('无权使用所选 Claude Provider'),{statusCode:403});
     const {newSessionConversation}=await import('../services/session-manager.js');
     const {claudeAdapter}=await import('../services/agents/claude/adapter.js');
     const claudePreference={model:preference.model,effort:''};

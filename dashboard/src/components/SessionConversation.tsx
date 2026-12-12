@@ -1332,6 +1332,7 @@ export function SessionConversation({
     fromBatch = false,
     brief = false,
     expectedBriefNativeId?: string,
+    retryTurn = false,
   ) {
     const fromQuestion = questionReply !== undefined;
     const sendStorageKey=composerRef.current.key;
@@ -1422,7 +1423,7 @@ export function SessionConversation({
       }
     }
     if (brief && !await resolveGuard()) return;
-    const check = await submit(!brief && (!fromQuestion || fromBatch));
+    const check = await submit(!brief && (!fromQuestion || fromBatch || retryTurn));
     if (check && await resolveGuard(check)) await submit(false);
 
     async function submit(canResolveGuard: boolean): Promise<SendGuardCheck | undefined> {
@@ -1572,6 +1573,7 @@ export function SessionConversation({
         const draftUnchanged = composerRef.current.key === sendStorageKey &&
           draftVersion.current === version && !draftRef.current && !attachments.hasDraft();
         const requiresChoice = canResolveGuard && rejected && failure instanceof ApiError && failure.sendGuard;
+        if (retryTurn && requiresChoice) return requiresChoice;
         if (fromBatch && requiresChoice && guardEntries === JSON.stringify(composerRef.current.value.entries.map(e=>e.id))) {
           return requiresChoice;
         }
@@ -2158,6 +2160,15 @@ export function SessionConversation({
   }
   const quotaHandoffRetry=quotaHandoff?.failed_turn_id?autoRetries[quotaHandoff.failed_turn_id]:undefined;
   const quotaHandoffInError=!!quotaHandoffRetry&&assignedRetries.has(quotaHandoffRetry);
+  const retryInput = active && canSend && page?.session_active && !ended && !busy && !liveBusy &&
+    !waiting && !sending && !resuming && !compaction.running && !sendGuard.blocking &&
+    latestAssistant?.phase === 'error' && !latestAssistant.error?.will_retry &&
+    !retriesByMessage.has(latestAssistant.id) &&
+    ['rate_limit','provider_unavailable','provider_connection_failed','server_overloaded','model_unavailable','insufficient_balance'].includes(latestAssistant.error?.code ?? '') &&
+    latestUser && !latestUser.queued && !latestUser.optimistic && !latestUser.input_source &&
+    !latestUser.batch && !latestUser.question_replies && !latestUser.text.startsWith('/') &&
+    (!latestUser.turn_id || !latestAssistant.turn_id || latestUser.turn_id === latestAssistant.turn_id) &&
+    !messages.slice(lastUserIndex + 1).some(item=>item.phase==='final') ? latestUser : null;
   const bubble = (
     message: ConversationMessage,
     compact = false,
@@ -2202,6 +2213,10 @@ export function SessionConversation({
         autoRetry={retriesByMessage.get(message.id)}
         quotaHandoff={quotaHandoffInError&&retriesByMessage.get(message.id)===quotaHandoffRetry?quotaHandoff??undefined:undefined}
         onCancelRetry={canWrite ? cancelRetry : undefined}
+        onRetryTurn={retryInput && message.id === latestAssistant?.id ? () => {
+          void send(retryInput.text, retryInput.attachments, false, false, undefined, true)
+            .catch(error=>setSendError(error instanceof Error ? error.message : '重试失败'));
+        } : undefined}
         onCancelQueued={
           canWrite &&
           message.queued &&

@@ -34,15 +34,18 @@ import {
   captureClaudeFreshRollback,
 } from "./controls.js";
 import { claudeManagement } from "./management.js";
+import { runtimeEvents } from './notifications.js';
+import { claudeNativeChildren } from './native-children.js';
 import { managedModelPreference } from "../management-store.js";
 import {
   canControlClaudeEnvironment,
   canUseClaudeEnvironment,
   claudeEnvironmentId,
+  claudeUsageEngines,
   claudeSessionAccountLabel,
 } from "./providers.js";
-export const claudeAdapter: AgentDefinition = {
-  descriptor: {
+const descriptor: AgentDefinition['descriptor'] = {
+    environmentSelector: 'provider',
     sessionHost: "managed",
     id: "claude",
     label: "Claude",
@@ -65,8 +68,13 @@ export const claudeAdapter: AgentDefinition = {
       "launch",
       "resume",
       "attachments",
+      "questions",
+      "nativeChildren",
     ]),
-  },
+};
+export const claudeAdapter: AgentDefinition = {
+  descriptor,
+  nativeChildren: claudeNativeChildren,
   identity: {
     read: (session) =>
       session.native_session_id ?? session.claude_session_id ?? null,
@@ -103,7 +111,7 @@ export const claudeAdapter: AgentDefinition = {
       (await import("./sdk-runtime.js"))
         .claudeRuntime(requireNative(context))
         ?.runtime() ?? readClaudeRuntime(context),
-    subscribe: () => () => {},
+    subscribe: runtimeEvents.subscribe,
   },
   controls: {
     confirmed: confirmedClaudeControls,
@@ -189,6 +197,7 @@ export const claudeAdapter: AgentDefinition = {
     afterTerminalSubmit: async () => {},
   },
   statistics: {
+    usageEngines: claudeUsageEngines,
     facts: claudeSessionFacts,
     read: async (_context, path) =>
       (await import("./statistics.js")).readClaudeStatistics(path),
@@ -347,31 +356,7 @@ export const claudeAdapter: AgentDefinition = {
     permissions: claudePermissions,
     withInstructions: claudeInstructions,
   },
-  management: claudeManagement({
-    sessionHost: "managed",
-    id: "claude",
-    label: "Claude",
-    presentation: { icon: "claude", order: 10, color: "#D97757" },
-    capabilities: capabilities([
-      "history",
-      "runtime",
-      "input",
-      "cancelQueuedInput",
-      "stream",
-      "controls",
-      "model",
-      "newConversation",
-      "reload",
-      "interrupt",
-      "stopTurn",
-      "compact",
-      "usage",
-      "statistics",
-      "launch",
-      "resume",
-      "attachments",
-    ]),
-  }),
+  management: claudeManagement(descriptor),
 };
 
 function asyncObserve(

@@ -9,6 +9,7 @@ import type { AgentContext, AgentControls, AgentRuntime, ModelPreference } from 
 import { managedEnv } from '../environment-store.js';
 import { readClaudeRuntimeProvider } from './providers.js';
 import { providerModelMetadata } from '../provider-pricing.js';
+type Usage = {input_tokens:number;cached_input_tokens:number;output_tokens:number;total_tokens:number};
 const cache = new Map<string, {
     size: number;
     inode: number;
@@ -17,8 +18,9 @@ const cache = new Map<string, {
     model: string | null;
     modelAt: string | null;
     requestCount: number;
-    lastUsage: {input_tokens:number;cached_input_tokens:number;output_tokens:number;total_tokens:number};
-    totalUsage: {input_tokens:number;cached_input_tokens:number;output_tokens:number;total_tokens:number};
+    lastUsage: Usage;
+    totalUsage: Usage;
+    requests: Map<string, Usage>;
     endedAt:string|null;
     last: string | null;
     state: AgentRuntime['state'];
@@ -94,7 +96,8 @@ async function metadata(context: AgentContext) {
             return previous;
         const resume = previous && previous.inode === stat.ino && previous.size < stat.size;
         const start = resume ? Math.max(previous.size, stat.size - 2 * 1024 * 1024) : Math.max(0, stat.size - 2 * 1024 * 1024);
-        const state = resume ? { ...previous } : { ...empty };
+        const state = resume ? { ...previous, totalUsage:{...previous.totalUsage}, requests:new Map(previous.requests) }
+            : { ...empty, requests:new Map<string, Usage>() };
         const bytes = Buffer.alloc(stat.size - start);
         await file.read(bytes, 0, bytes.length, start);
         const combined = resume && start === previous.size ? Buffer.concat([previous.partial, bytes]) : bytes;
@@ -123,12 +126,17 @@ async function metadata(context: AgentContext) {
                 const usage = record.message?.usage;
                 if (usage) {
                     const input = Number(usage.input_tokens) || 0, read = Number(usage.cache_read_input_tokens) || 0, write = Number(usage.cache_creation_input_tokens) || 0, output = Number(usage.output_tokens) || 0;
-                    state.requestCount++;
+                    const id = record.message.id || record.uuid;
+                    const prior = state.requests.get(id);
+                    if (!prior) state.requestCount++;
                     state.lastUsage = {input_tokens: input + read + write, cached_input_tokens: read, output_tokens: output, total_tokens: input + read + write + output};
-                    state.totalUsage.input_tokens += input + read + write;
-                    state.totalUsage.cached_input_tokens += read;
-                    state.totalUsage.output_tokens += output;
-                    state.totalUsage.total_tokens += input + read + write + output;
+                    for (const key of Object.keys(state.lastUsage) as Array<keyof Usage>) {
+                        state.totalUsage[key] += state.lastUsage[key] - (prior?.[key] ?? 0);
+                    }
+                    if (typeof id === 'string' && id) {
+                        state.requests.set(id, state.lastUsage);
+                        if (state.requests.size > 2048) state.requests.delete(state.requests.keys().next().value!);
+                    }
                 }
                 state.state = record.message?.stop_reason === 'end_turn' ? 'idle' : 'running';
                 state.endedAt=state.state==='idle'&&typeof record.timestamp==='string'?record.timestamp:null;
@@ -227,7 +235,7 @@ export async function applyClaudeControls(context: AgentContext, value: ModelPre
     if(!runtime)throw Error('Claude managed runtime is not connected');
     const provider=readClaudeRuntimeProvider(context.session,context.environmentAccess);
     (await import('./providers.js')).assertClaudeSelectedModel(provider,value.model);
-    runtime.setModel(value, options?.nextTurn);
+    await runtime.setModel(value, options?.nextTurn);
     saveClaudeSessionModelPreference(context,value);
     return {...value,pending:false};
 }

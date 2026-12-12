@@ -33,9 +33,9 @@ export function sharedSkillMarkdown(body: string) {
   const lines = body.split('\n');
   try {
     const entries = JSON.parse(lines.pop() ?? '') as Record<string, unknown>[];
-    const bullets = entries.map(({ title, id, scope, description }) => {
+    const bullets = entries.map(({ title, skill_id, source, id = skill_id, scope = source, description }) => {
       if (typeof title !== 'string' || typeof id !== 'string' || typeof description !== 'string') return '';
-      const label = scope === 'project' ? '当前项目' : '全平台';
+      const label = scope === 'personal' ? '个人' : memoryTitleHeadings[scope as KnowledgeScope] ?? '全平台';
       return `- **${inlineMarkdown(title)}**（${label} · ${inlineMarkdown(id)}） ${inlineMarkdown(description)}`;
     }).filter(Boolean);
     return bullets.length ? [bullets.join('\n'), lines.join('\n')].join('\n\n') : body;

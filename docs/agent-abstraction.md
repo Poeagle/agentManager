@@ -71,7 +71,11 @@ Codex 将原生历史里已经成功完成的生图事件映射为助手图片�
 
 项目左侧会话列表打开时按最后活跃时间从新到旧排列，此后每 60 秒读取已有会话数据并重新排序。时间和状态仍实时更新。父子会话保持成组，同层 agent 按各自的活动时间排列，时间相同或都未知时沿用保存的相对顺序。手动拖动立即生效，下次自动排序时重新按活动时间排列。
 
-Codex 用 `thread/list` 查询最多 100 个原生后代，并核对每条父子链。运行状态使用原生线程状态和已记录的最后一轮状态。详情只返回已验证后代的助理文本摘录。子线程没有独立的平台会话记录和可写入口。Claude 当前没有声明此能力。
+Codex 用 `thread/list` 查询最多 100 个原生后代，并核对每条父子链。运行状态使用原生线程状态和已记录的最后一轮状态。Claude 在当前项目目录用 SDK `listSubagents` 核对父会话，按任务事件更新状态，缺少事件时保留 `unknown`。详情仅返回已验证后代的助理文本摘录。子线程没有独立的平台会话记录和可写入口。
+
+适配器通过 `environmentSelector` 声明账号或 Provider 选择器。Claude 的 `runtime.subscribe` 按原生会话推送开始、提问、回答、停止和结束变化。SDK `PreToolUse` 钩子把 `AskUserQuestion` 转为平台问题卡，支持重连和取消。SDK 退避期间发布 `native_retry`，明确失败后可手动重试最近的普通输入，结果未知时禁止重发。前一轮结束后，已提交的插话等待原生回执最多 60 秒，超时标记 `submission_unknown`。
+
+`statistics.usageEngines` 提供当前用户可见的 Engine 标识、名称和历史别名。平台按原始 Agent 与环境联合匹配统计来源，平面列表与各层分组共用映射。Claude 将旧版 `native` 和 `anthropic` 归入 `claude-provider:anthropic`，自定义 Provider 保留 `claude-provider:<id>`。缺少授权或映射时只保留匿名汇总。
 
 ### 输入来源与折叠卡片
 
@@ -322,7 +326,7 @@ platform-skills/
 
 | Agent | 平台 agent 的发现方式 |
 | --- | --- |
-| Claude | SDK 的 `additionalDirectories` 指向内置目录和当前账号的目录，由 Claude 原生扫描并按需读取。 |
+| Claude | 在系统提示中使用同一授权清单，并通过 `additionalDirectories` 加载内置目录和当前账号获准的本地目录。平台信息从 `managed_knowledge_context` 读取目录快照，旧会话下一次输入及压缩后按需补齐。 |
 | Codex | App Server 通过当前线程的开发者消息接收最新目录。Agent 通过 agent 凭据用 `platform_skills.py` 按需读取和复制包。本地独立 CLI 由平台在启动参数中提供当前账号的可读入口。 |
 
 平台启动 agent 时从会话记录注入 `source_tab_id` 和 `project_id`，与 `agent-docs` 的 `capabilities` 返回值一致。用户说「这个 agent」时，Agent 用 `source_tab_id` 定位目标，例如将它填入已有 agent 定时任务的 `target_session_id`。新开和简要压缩在新原生会话中重新注入同一平台身份，重载从原 agent 记录恢复，原生压缩后的平台输入会补齐 Codex 的发现上下文。右上角「会话上下文 → 平台信息」集中展示平台提供的内容，包括 agent 和项目 ID、共享资源及已注入的 Skills 清单。新 agent 在首次发送前即可查看 ID。`agent-docs` 随平台 Skills 发现。API 调用仍由服务端按当前身份和权限校验。

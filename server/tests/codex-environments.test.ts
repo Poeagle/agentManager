@@ -36,6 +36,35 @@ describe('Codex account environments and platform ACLs',()=>{
  });
  afterEach(async()=>{await app.close();await stopUsageJobs();db.cleanup();vi.restoreAllMocks();vi.unstubAllEnvs();});
  const create=()=>saveCodexEnvironment({name:'ymchen Codex',connection,allowed_user_ids:[owner.id]});
+ it('keeps authorized Claude Providers available without native configuration and honors revocation',async()=>{
+  setProjectToolAccess({projectId:'p',userId:owner.id,canSession:true,canTerminal:false,sessionClients:['claude'],grantedBy:admin.id});
+  const {createClaudeProvider}=await import('../src/services/agents/claude/providers.js');
+  for (const id of ['gateway','hidden']) createClaudeProvider({id,name:id,apiKey:'fixture',
+   fields:{models:['test-model'],baseUrl:'https://example.invalid'}});
+  getDb().prepare(`INSERT INTO sessions(id,project_id,task,status,mode,cli_type,agent_environment_id,created_by_user_id)
+   VALUES('claude-tab','p','task','running','session','claude','claude-provider:gateway',?)`).run(owner.id);
+  const revoke=getDb().prepare('INSERT INTO agent_environment_user_access(environment_id,user_id,allowed) VALUES(?,?,0)');
+  revoke.run('claude-provider:hidden',owner.id);
+  const headers={cookie:cookies.owner};
+  const base='/api/sessions/claude-tab/environments';
+  for(const url of [base,'/api/claude/environments']) {
+   const response=await app.inject({url,headers});
+   expect(response.statusCode,response.body).toBe(200);
+   expect(response.json().environments).toContainEqual(expect.objectContaining({id:'claude-provider:gateway'}));
+   expect(response.body).not.toContain('claude-provider:hidden');
+  }
+  updateAgentManagement('claude',current=>({...current,providers:[...current.providers,
+   {id:'anthropic',name:'Anthropic',enabled:true,kind:'official',fields:{models:['native-model']}}]}));
+  revoke.run('claude-provider:anthropic',owner.id);
+  for(const id of ['anthropic','claude-provider:anthropic','claude-provider:hidden']) {
+   const response=await app.inject({url:`${base}/${id}/preflight`,method:'POST',headers});
+   expect(response.statusCode,response.body).toBe(403);
+   expect((await app.inject({url:`${base}/${id}/models`,headers})).statusCode).toBe(403);
+  }
+  const allowed=await app.inject({url:`${base}/claude-provider:gateway/models`,headers});
+  expect(allowed.statusCode,allowed.body).toBe(200);
+  expect(allowed.json().models[0].model).toBe('test-model');
+ });
  const prepareManagedAccount=()=>{
   const nativeId='019ff001-2222-7222-8222-222222222222';
   vi.spyOn(stream,'createStreamingCodexThread').mockResolvedValue(nativeId);

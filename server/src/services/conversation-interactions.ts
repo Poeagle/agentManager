@@ -1,7 +1,7 @@
 import {formatConversationInput,type ConversationAnswerAttachments} from './conversation-attachments.js';
 /** Only native, explicitly identified human requests become interactive cards. */
 export interface ConversationQuestion {
-  id:string;header:string;question:string;isOther:boolean;isSecret:boolean;
+  id:string;header:string;question:string;isOther:boolean;isSecret:boolean;multiSelect?:boolean;
   options:Array<{label:string;description:string}>|null;
 }
 export interface ConversationInteraction {
@@ -11,20 +11,26 @@ export interface ConversationInteraction {
 }
 const object=(value:unknown):value is Record<string,any>=>!!value && typeof value==='object' && !Array.isArray(value);
 const text=(value:unknown,max=12000)=>typeof value==='string'?value.slice(0,max):'';
+export function conversationQuestions(items: unknown): ConversationQuestion[] | null {
+  if (!Array.isArray(items) || !items.length || items.length > 20) return null;
+  const ids=new Set<string>();const questions:ConversationQuestion[]=[];
+  for(const q of items) {
+    if(!object(q)||typeof q.id!=='string'||!q.id||ids.has(q.id)||typeof q.question!=='string')return null;
+    ids.add(q.id);
+    if(q.options!==null && q.options!==undefined && (!Array.isArray(q.options)||q.options.length>30||q.options.some((o:any)=>!object(o)||typeof o.label!=='string'||o.label.length>1000)))return null;
+    questions.push({id:q.id,header:text(q.header,200),question:text(q.question),isOther:q.isOther===true,isSecret:q.isSecret===true,
+      ...(q.multiSelect === true && {multiSelect:true}),
+      options:q.options?.map((o:any)=>({label:o.label,description:text(o.description,3000)}))||null});
+  }
+  return questions;
+}
 export function nativeInteraction(frame:any,threadId:string):ConversationInteraction|null {
   const p=frame?.params;
   if(!object(p)||p.threadId!==threadId||typeof p.turnId!=='string'||!['number','string'].includes(typeof frame.id))return null;
   const common={id:JSON.stringify(frame.id),turn_id:p.turnId,blocking:true,submitted:false};
   if(frame.method==='item/tool/requestUserInput') {
-    if(!Array.isArray(p.questions)||!p.questions.length||p.questions.length>20)return null;
-    const ids=new Set<string>();const questions:ConversationQuestion[]=[];
-    for(const q of p.questions) {
-      if(!object(q)||typeof q.id!=='string'||!q.id||ids.has(q.id)||typeof q.question!=='string')return null;
-      ids.add(q.id);
-      if(q.options!==null && q.options!==undefined && (!Array.isArray(q.options)||q.options.length>30||q.options.some((o:any)=>!object(o)||typeof o.label!=='string'||o.label.length>1000)))return null;
-      questions.push({id:q.id,header:text(q.header,200),question:text(q.question),isOther:q.isOther===true,isSecret:q.isSecret===true,
-        options:q.options?.map((o:any)=>({label:o.label,description:text(o.description,3000)}))||null});
-    }
+    const questions = conversationQuestions(p.questions);
+    if (!questions) return null;
     return {...common,kind:'question',title:'Agent 需要你的回答',detail:'',blocking:p.isBlocking!==false,questions};
   }
   if(frame.method==='item/commandExecution/requestApproval')return {...common,kind:'command',title:'确认执行命令',detail:[text(p.reason),text(p.command),p.cwd?`工作目录：${text(p.cwd,4000)}`:''].filter(Boolean).join('\n\n')};

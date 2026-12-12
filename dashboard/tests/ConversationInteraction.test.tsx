@@ -5,6 +5,17 @@ const request:ConversationInteractionRequest={id:'7',turn_id:'turn',kind:'questi
 const mount=(card=request,answer=vi.fn().mockResolvedValue(undefined),connected=true,canAnswer=true)=>render(<ConversationInteraction request={card} storageKey="question-test" connected={connected} canAnswer={canAnswer} onAnswer={answer} onRaw={()=>{}}/>);
 beforeEach(()=>sessionStorage.clear());
 describe('human interaction cards',()=>{
+  it('restores multiple choices and sends them together',async()=>{
+    const card={...request,questions:[{...request.questions![0],multiSelect:true}]};
+    const answer=vi.fn().mockResolvedValue(undefined);
+    const view=mount(card,answer);
+    fireEvent.click(screen.getByRole('checkbox',{name:/试用/}));
+    view.unmount();mount(card,answer);
+    expect(screen.getByRole('checkbox',{name:/试用/})).toBeChecked();
+    fireEvent.click(screen.getByRole('checkbox',{name:/正式/}));
+    await act(async()=>{fireEvent.click(screen.getByRole('button',{name:'提交回答'}));});
+    expect(answer).toHaveBeenCalledWith('7',{answers:{scope:{answers:['试用（推荐）, 正式']}}});
+  });
   it('shows real options and descriptions, requires all answers and locks repeated submissions',async()=>{
     let resolve!:()=>void;const answer=vi.fn(()=>new Promise<void>(done=>{resolve=done;}));mount(request,answer);
     const submit=screen.getByRole('button',{name:'提交回答'});expect(submit).toBeDisabled();expect(screen.getByText('隔离环境')).toBeVisible();

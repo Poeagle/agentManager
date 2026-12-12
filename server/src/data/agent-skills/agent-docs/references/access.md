@@ -60,7 +60,7 @@ agent 协作读取需要 Agent API 读权限，协作写入需要对应写权限
 | 一键关闭并永久删除 | 用户在 Dashboard 点击 agent 的「关闭并永久删除」。浏览器使用 `DELETE /api/sessions/:id/record?close_tab=true`，HTTP 202 表示后台受理。这个查询选项需要浏览器登录。Agent 清理由 `delete-tab` 管理。 |
 | 停止当前执行并等待确认 | 调用 `POST /api/sessions/:id/conversation/stop`，传 `{"turn_id":"轮次 ID","expected_native_id":"原生会话 ID","wait_for_idle":true}`。收到 HTTP 200 和 `status: "idle"` 后再执行用户要求的切换或压缩。HTTP 409 或 503 时重新核对会话。停止直属子 agent 仍用 `stop-child-turn`。 |
 | 查看项目会话用量 | 调用 GET /api/sessions，传递 query 中的 project_id、view: "summary" 和 include_usage: "1"。每条可见记录的 recorded_usage 汇总当前及保留的历史原生绑定，排除继承的重复请求，提供累计 Token、预计费用、模型请求数和工具调用数。多币种费用通过 costs 分别返回。没有用量时返回 null。 |
-| 读取切号模型 | `GET /api/sessions/:id/environments/:environment/models` 读取目标账号的后台模型快照，含 `default_model`、`checked_at` 和 `state`。当 `state` 为 `pending` 时等待下一轮采集。Claude 返回已配置的模型目录。 |
+| 读取切号模型 | `GET /api/sessions/:id/environments/:environment/models` 读取目标账号的后台模型快照，含 `default_model`、`checked_at` 和 `state`。当 `state` 为 `pending` 时等待下一轮采集。Claude 返回已配置的模型目录。用 `GET /api/claude/environments` 查询本人有权使用的 Provider，原生条目标识为 `anthropic`。会话列表使用 `claude-provider:anthropic`。模型读取、预检和切换均检查目标权限，拒绝时返回 403。 |
 | 准备简要历史 | 调用 `GET /api/sessions/:id/conversation/brief`，传 `expected_native_id` 和草稿的 UTF-8 字节数 `draft_bytes`。返回可拼接到当前草稿前的 `prefix`。接口仅整理授权会话的历史。 |
 | 查询 agent 各项预估金额 | `GET /api/sessions/:id/conversation/usage-report` 的 `query.query` 传 JSON 字符串，如 `{"view":"day","timezone":"Asia/Taipei"}`。如有费用分项，从行内 `usage.cost.breakdown` 读取；混币种时读取各自的 `usage.costs[].breakdown`。 |
 | 保存 agent 交付物 | 启动的 agent 平台信息包含实际产物目录。也可从获授权的 `GET /api/sessions/:id/conversation` 响应读取 `artifact_directory`。把本次交付的文件写到这里，并在回复里链接文件。 |
@@ -93,7 +93,9 @@ MCP 用 `platform_api.call`，Python 备用用 `call-api` 接收同一份 JSON�
 
 ## 查找和读取 Skill
 
-Claude 从当前会话的 Skill 目录按需读取。Codex 按当前 agent 的清单调用 `platform_skills.py list` 或 `read <source> <id>`。下载和移除在平台「Skills」面板中操作。
+Claude 和 Codex 共用当前 agent 获授权的 Skill 清单。按需调用 `skill.read`，传入 `source`、`skill_id`、`file: SKILL.md`，授权条目同时传 `owner_id`。Claude 也可读取已加载的本地目录。下载和移除在平台「Skills」面板中操作。
+
+在接口目录搜索「查看 Claude 原生子 Agent」或「查看 Codex 原生子 Agent」。有 Agent API 读取权及父会话与环境访问权时，`GET /api/sessions/:id/native-children` 返回最多 100 个子会话。将返回的 `id` 作为同一接口的 `child_id` 查询参数，可读取最多 12 条近期助理回复。Claude 本地子会话文件超过 16 MiB 或 SDK 历史超过 4096 条时，预览返回 503。状态 `unknown` 表示原生记录无法确认状态。切换绑定后重新读取列表。对话页面通过实时流处理当前提问及重试状态，在平台信息中显示已加载的 Skill 目录。
 
 ## agent 共享链接
 
@@ -176,7 +178,7 @@ JSON
 
 登录网页后，在对话阅读工具栏查看今日 Token 用量摘要。汇总按浏览器时区计算，包含本人各原生会话已记录的模型请求和工具调用，继承的历史请求只计入原会话。总 Token 后显示预计费用。单个 Codex Engine 有可用的当天额度观测时，同一括号也显示预计耗用的周额度百分比。有 Agent API 读权限的浏览器在后台写入额度或余额后自动重读账号状态。用量报表发布后，管理员打开的报表也会自动刷新。
 
-点击 Token 用量摘要打开当天明细，可按模型、项目或 Engine 账号分组，再展开其他两级。切号前的请求仍计入原 Engine。没有可确认或可访问的项目、Engine 名称时，用量计入未归属行。Engine 名后的括号显示有权查看的当前周额度余额或 API 钱包余额。
+点击 Token 用量摘要打开当天明细，可按模型、项目或 Engine 账号分组，再展开其他两级。切号前的请求仍计入原 Engine。Claude 按请求原始绑定的 `claude-provider:<id>` 分组，原生和旧版 `native` 记录合并到 `claude-provider:anthropic`。Claude API 费用按原币种汇总。没有可确认或可访问的项目、Engine 名称时，用量计入未归属行。Engine 名后的括号显示有权查看的当前周额度余额或 API 钱包余额。
 
 在接口目录搜索「我的今日用量」。`GET /api/auth/me/daily-usage?timezone=Asia%2FTaipei&group_by=model` 使用浏览器会话，返回 UTC 日界 `start_at` 和 `end_at`、用量 `usage`、`estimated_credits`、`estimated_credits_complete` 和 `estimated_quota_percent`。可选 `group_by=model|project|engine` 返回 `breakdown.dimensions` 和嵌套的 `breakdown.rows`，每行有 `key`、`name`、用量、费用和 `children`。按 Engine 分组时，项目行的 `estimated_quota_percent` 按该账号下的订阅费用分摊。有相同 Codex 请求的账本凭据时，缺失关联的用量可按注册目录归入有访问权的项目。`include_engines=true` 继续提供以 `environment_id` 标识的平面 Engine 列表。浏览器收到本人的 `user.daily-usage` 时刷新摘要和已打开的明细。目录登记为 `transport: user`。
 

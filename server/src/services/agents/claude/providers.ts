@@ -795,16 +795,41 @@ export function claudeSessionAccountLabel(session: { agent_environment_id?: stri
   return id ? configuredProviders().find(provider => provider.id === id)?.name : undefined;
 }
 
+export function visibleClaudeEnvironments(userId: string) {
+  return enabledClaudeProviders().flatMap(provider => {
+    const id = claudeEnvironmentName(provider.id);
+    if (!provider.enabled || !hasClaudeAccess(id, userId)) return [];
+    const native = provider.id === 'anthropic';
+    return [{id, name:native ? 'Anthropic 原生' : provider.name,
+      kind:native ? 'native' : 'provider', enabled:true, provider:provider.id,
+      auth_mode:provider.authentication.status === 'authenticated' ? 'api' : null, can_control:true}];
+  });
+}
+
+export function claudeUsageEngines(userId: string) {
+  const providers = configuredProviders();
+  const native = providers.find(provider => provider.id === 'anthropic');
+  const engines = [native ?? {id:'anthropic', name:'Anthropic 原生', enabled:true},
+    ...providers.filter(provider => provider.id !== 'anthropic')];
+  return engines.flatMap(provider => {
+    const id = claudeEnvironmentName(provider.id);
+    if (!provider.enabled || !hasClaudeAccess(id, userId)) return [];
+    return [{id, name:provider.name, enabled:provider.id !== 'anthropic' || !!native,
+      aliases:provider.id === 'anthropic' ? ['native','anthropic'] : []}];
+  });
+}
+
+function hasClaudeAccess(environmentId: string, userId: string) {
+  const user = getDb().prepare('SELECT role FROM users WHERE id=? AND disabled=0').get(userId) as {role:string}|undefined;
+  return !!user && (user.role === 'admin' || environmentUserOverride(environmentId, userId) !== false);
+}
+
 export function canUseClaudeEnvironment(
   environmentId: string,
   userId: string,
 ): boolean {
   environmentId = claudeEnvironmentId(environmentId);
-  const admin =
-    (getDb()
-      .prepare('SELECT role FROM users WHERE id=? AND disabled=0')
-      .get(userId) as { role?: string } | undefined)?.role === 'admin';
-  if (!environmentId) return true;
+  if (!environmentId) return hasClaudeAccess(claudeEnvironmentName('anthropic'), userId);
   const native = environmentId === claudeEnvironmentName('anthropic');
   if (native) ensureNativeClaudeProvider();
   const providerId = environmentId.startsWith('claude-provider:')
@@ -817,9 +842,7 @@ export function canUseClaudeEnvironment(
     statusCode: 409,
   });
   if (!provider.enabled) return false;
-  if (admin) return true;
-  const override = environmentUserOverride(environmentId, userId);
-  return override === null ? true : override;
+  return hasClaudeAccess(environmentId, userId);
 }
 
 export function canControlClaudeEnvironment(
