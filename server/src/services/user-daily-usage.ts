@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import { userProjectIds } from '../auth.js';
 import { getDb } from '../db/index.js';
@@ -116,22 +117,44 @@ type DailyUsageGroup = ReturnType<typeof dailyTotals> & {
   estimated_quota_percent?:number|null; children:DailyUsageGroup[];
 };
 
+const usageRequestKeyRegistered = new WeakSet<Database.Database>();
+function codexLedgerProject(db: Database.Database) {
+  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='codex_usage_dedup_events'").get()) return 'NULL';
+  if (!usageRequestKeyRegistered.has(db)) {
+    db.function('daily_usage_request_key', {deterministic:true}, (requestId: unknown) =>
+      typeof requestId === 'string' && /^[!-~]{1,256}$/.test(requestId)
+        ? createHash('sha256').update(JSON.stringify(['request', requestId])).digest('hex') : null);
+    usageRequestKeyRegistered.add(db);
+  }
+  // Use the preserved usage receipt only when the original project binding is
+  // missing. The Engine, native thread and request must all agree.
+  return `(SELECT CASE WHEN COUNT(*)=1 THEN MIN(project.id) END
+    FROM codex_usage_dedup_events ledger JOIN projects project ON project.path=ledger.cwd
+    WHERE p.agent='codex' AND p.environment IN (SELECT value FROM json_each(@engineIds))
+      AND ledger.account=p.environment AND ledger.event_key=daily_usage_request_key(r.request_id)
+      AND json_extract(ledger.tokens,'$._session')=p.native_id
+      AND julianday(ledger.at)=julianday(${at}))`;
+}
+
 function readBreakdown(db: Database.Database, params: {owner:string;start:string;end:string}, groupBy: DailyUsageDimension,
-  engines: Array<{environment_id:string;name:string;estimated_quota_percent:number|null}>) {
+  engines: Array<{environment_id:string;name:string;estimated_quota_percent:number|null;estimated_credits:number|null}>) {
   const order = dimensions[groupBy];
   const [first, second, third] = order;
   const allowedProjects = [...userProjectIds(params.owner)];
   const engineNames = new Map(engines.map(row => [row.environment_id, row]));
   const rows = db.prepare(`${ownedToday}, bindings AS (
     SELECT n.*, ${firstBinding('fact')} AS binding FROM owned n
-  ), projects AS MATERIALIZED (
-    SELECT source, ${sourceProject} AS project, agent, environment
+  ), source_projects AS MATERIALIZED (
+    SELECT source, ${sourceProject} AS project, agent, environment, native_id
     FROM (SELECT *, json_extract(binding,'$.platform_session_id') AS binding_tab FROM bindings) b
-  ), receipt_groups AS (
-    SELECT r.fact,r.tool_calls,NULLIF(TRIM(json_extract(r.fact,'$.dimensions.model')),'') AS model,
-      CASE WHEN p.project IN (SELECT value FROM json_each(@projectIds)) THEN p.project END AS project,
+  ), receipts AS (
+    SELECT r.fact,r.tool_calls,COALESCE(p.project, ${codexLedgerProject(db)}) AS project,
       CASE WHEN p.agent='codex' AND p.environment IN (SELECT value FROM json_each(@engineIds)) THEN p.environment END AS engine
-    FROM session_statistics_requests r JOIN projects p USING(source) WHERE ${inDay}
+    FROM session_statistics_requests r JOIN source_projects p USING(source) WHERE ${inDay}
+  ), receipt_groups AS (
+    SELECT fact,tool_calls,NULLIF(TRIM(json_extract(fact,'$.dimensions.model')),'') AS model,
+      CASE WHEN project IN (SELECT value FROM json_each(@projectIds)) THEN project END AS project,engine
+    FROM receipts
   ), levels(depth) AS (VALUES (1),(2),(3))
   SELECT depth,json_array(${first},CASE WHEN depth>=2 THEN ${second} END,CASE WHEN depth=3 THEN ${third} END) AS group_path,
     ${usageTotals}, ${receiptUsage} FILTER (WHERE json_extract(r.fact,'$.cost.basis')='api' AND ${unit}<>'credits') AS api_usage
@@ -150,6 +173,13 @@ function readBreakdown(db: Database.Database, params: {owner:string;start:string
       : dimension === 'project' ? projectNames.get(key ?? '') ?? '未归属项目' : key ?? '未知模型';
     const group: DailyUsageGroup = {key,name,...dailyTotals(row),estimated_api_costs:estimatedApiCosts(row.api_usage),children:[]};
     if (row.depth === 1 && engine) group.estimated_quota_percent = engine.estimated_quota_percent;
+    if (groupBy === 'engine' && dimension === 'project') {
+      const account = engineNames.get(path[0] ?? '');
+      if (account?.estimated_quota_percent != null && account.estimated_credits != null &&
+        account.estimated_credits > 0 && row.credits != null) {
+        group.estimated_quota_percent = account.estimated_quota_percent * row.credits / account.estimated_credits;
+      }
+    }
     groups.set(JSON.stringify(path),group);
     const parent = row.depth > 1 ? groups.get(JSON.stringify(path.slice(0,-1))) : undefined;
     (parent?.children ?? roots).push(group);

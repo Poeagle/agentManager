@@ -10,6 +10,7 @@ export interface TableColumn<T> {
   kind?: 'text' | 'number' | 'date';
   filterMode?: 'range' | 'text' | 'enum';
   format?: (value: TableValue) => string;
+  compare?: (left: T, right: T) => number;
 }
 export type ColumnFilter = { text?: string; values?: string[];min?:string;max?:string };
 const collator = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' });
@@ -25,7 +26,8 @@ export function tableTime(value: TableValue): number | null {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
-export function useTableModel<T>(data: readonly T[], columns: readonly TableColumn<T>[], defaultSort?: { key: string; direction: 'asc' | 'desc' }) {
+export function useTableModel<T>(data: readonly T[], columns: readonly TableColumn<T>[],
+  defaultSort?: { key: string; direction: 'asc' | 'desc' }, parentOf?: (row: T) => T | null) {
   const [sort, setSort] = useState<{ key: string; direction: 'asc' | 'desc' } | null>(defaultSort ?? null);
   const [filters, setFilters] = useState<Record<string, ColumnFilter>>({});
   const rows = useMemo(() => {
@@ -37,21 +39,31 @@ export function useTableModel<T>(data: readonly T[], columns: readonly TableColu
       if(filter.min||filter.max){const n=column.kind==='date'?tableTime(value):value==null||value===''?null:Number(value);const min=filter.min?(column.kind==='date'?tableTime(filter.min):Number(filter.min)):null,max=filter.max?(column.kind==='date'?tableTime(filter.max):Number(filter.max)):null;if(n===null||!Number.isFinite(n)||min!==null&&n<min||max!==null&&n>max)return false;}
       return !filter.text || `${filterLabel(value)} ${column.format?.(value) ?? ''}`.toLocaleLowerCase().includes(filter.text.toLocaleLowerCase());
     }));
+    let visible = filtered;
+    if (parentOf && filtered.length !== data.length) {
+      const included = new Set(filtered);
+      for (const row of filtered) {
+        for (let parent = parentOf(row); parent && !included.has(parent); parent = parentOf(parent)) {
+          included.add(parent);
+        }
+      }
+      visible = data.filter(row => included.has(row));
+    }
     const column = columns.find((item) => item.key === sort?.key);
-    if (!column || !sort) return filtered;
-    return filtered.map((row, index) => ({ row, index })).sort((a, b) => {
+    if (!column || !sort) return visible;
+    return visible.map((row, index) => ({ row, index })).sort((a, b) => {
       const rawLeft = column.value(a.row);
       const rawRight = column.value(b.row);
       const left = column.kind === 'date' ? tableTime(rawLeft) : rawLeft === '' ? null : rawLeft;
       const right = column.kind === 'date' ? tableTime(rawRight) : rawRight === '' ? null : rawRight;
       if (left == null) return right == null ? a.index - b.index : 1;
       if (right == null) return -1;
-      const comparison = typeof left === 'number' && typeof right === 'number' ? left - right
+      const comparison = column.compare ? column.compare(a.row,b.row) : typeof left === 'number' && typeof right === 'number' ? left - right
           : column.kind === 'number' ? Number(left) - Number(right)
             : collator.compare(String(left), String(right));
       return (sort.direction === 'asc' ? comparison : -comparison) || a.index - b.index;
     }).map((item) => item.row);
-  }, [data, columns, sort, filters]);
+  }, [data, columns, sort, filters, parentOf]);
   return {
     rows, columns, sort, filters,
     active: !!sort || Object.keys(filters).length > 0,

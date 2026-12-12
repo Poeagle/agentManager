@@ -44,6 +44,27 @@ describe('Codex account environments and platform ACLs',()=>{
   vi.spyOn(adapter.runtime,'read').mockResolvedValue({state:'idle'} as any);
   return nativeId;
  };
+ it('lists authorized subscription plans from cached account data even without a weekly quota', async()=>{
+  vi.stubEnv('CODEX_HOME',join(db.dir,'fixture-codex'));
+  const account = await create();
+  const insert = getDb().prepare('INSERT INTO codex_account_status(account,identity,data,checked_at) VALUES(?,?,?,?)');
+  const checkedAt = new Date().toISOString();
+  insert.run(account.id, JSON.stringify([connection.username,connection.codexHome]),
+    JSON.stringify({account:{plan:'free',email:'fixture@example.test'},quota:null}),checkedAt);
+  insert.run('native', JSON.stringify(['native',process.env.CODEX_HOME]),
+    JSON.stringify({account:{plan:'pro',email:'private@example.test'},quota:null}),checkedAt);
+  const read = (who:string) => app.inject({url:'/api/codex/environments',headers:{cookie:cookies[who]}});
+  const member = await read('owner');
+  expect(member.json().environments).toEqual(expect.arrayContaining([
+    expect.objectContaining({id:account.id,subscription_plan:'free'}),
+    expect.objectContaining({id:'native',subscription_plan:null}),
+  ]));
+  expect(member.body).not.toContain('fixture@example.test');
+  expect((await read('other')).json().environments).not.toEqual(expect.arrayContaining([expect.objectContaining({id:account.id})]));
+  expect((await read('admin')).json().environments).toEqual(expect.arrayContaining([
+    expect.objectContaining({id:'native',subscription_plan:'pro'}),
+  ]));
+ });
  it('uses native Engine permission for managed launch while reserving raw terminal control',()=>{
   vi.stubEnv('AGENTMANAGER_CODEX_STREAM_SOCKET','/fixture/native.sock');
   try{

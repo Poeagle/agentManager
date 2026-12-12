@@ -1,10 +1,11 @@
 import { once } from 'node:events';
+import { createHash } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import Fastify from 'fastify';
 import websocket from '@fastify/websocket';
 import type { WebSocket } from 'ws';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { authHook, createSession, createUser } from '../src/auth.js';
 import { getDb } from '../src/db/index.js';
 import { authRoutes } from '../src/routes/auth.js';
@@ -15,6 +16,8 @@ import { broadcastEphemeral } from '../src/services/event-store.js';
 import { getSession } from '../src/services/session-manager.js';
 import { recordSessionBinding, stopSessionStatistics, updateSessionFacts } from '../src/services/session-statistics.js';
 import { readDailyUserUsage } from '../src/services/user-daily-usage.js';
+import { initAccountUsage } from '../src/services/agents/codex/account-usage.js';
+import * as usageReports from '../src/services/agents/codex/usage-reports.js';
 import { createTestDatabase } from './helpers/database.js';
 
 let fixture: ReturnType<typeof createTestDatabase>;
@@ -96,6 +99,59 @@ it('uses the browser day, deduplicates bindings and combines only the user’s o
   expect(await readDailyUserUsage(owner, 'America/Los_Angeles', {now})).toMatchObject({
     estimated_credits:50, estimated_credits_complete:false,
   });
+});
+
+it('recovers a deleted tab’s original project from the exact authorized Codex usage receipt', async () => {
+  initAccountUsage();
+  const db = getDb();
+  db.prepare('INSERT INTO projects(id,name,path,owner_id) VALUES(?,?,?,?)').run('temp', 'Temp', join(fixture.dir, 'temp'), owner);
+  db.prepare('INSERT INTO projects(id,name,path,owner_id) VALUES(?,?,?,?)').run('private', 'Private project', join(fixture.dir, 'private'), other);
+  const now = new Date().toISOString();
+  const create = (name: string) => {
+    const session = tab(name, name, owner);
+    db.prepare('UPDATE sessions SET project_id=NULL WHERE id=?').run(session.id);
+    recordSessionBinding(getSession(session.id)!, name, null);
+    receipt(source('codex', name), now, name);
+    db.prepare('DELETE FROM sessions WHERE id=?').run(session.id);
+  };
+  const insert = db.prepare(`INSERT INTO codex_usage_dedup_events(account,event_key,day,cwd,tokens,at)
+    VALUES(?, ?, ?, ?, ?, ?)`);
+  const ledger = (id: string, thread: string, project: string, account = 'native') =>
+    insert.run(account, createHash('sha256').update(JSON.stringify(['request', id])).digest('hex'), now.slice(0,10),
+      join(fixture.dir, project), JSON.stringify({_session:thread}), now);
+  for (const id of ['matched','different-thread','different-request','different-engine','private-project']) create(id);
+  ledger('matched','matched','temp');
+  ledger('different-thread','someone-else','temp');
+  ledger('unrelated','different-request','temp');
+  ledger('different-engine','different-engine','temp','account:another');
+  ledger('private-project','private-project','private');
+
+  const {breakdown} = await readDailyUserUsage(owner, 'UTC', {groupBy:'project'});
+  expect(breakdown?.rows).toHaveLength(2);
+  expect(breakdown?.rows).toEqual(expect.arrayContaining([
+    expect.objectContaining({key:'temp',name:'Temp',usage:expect.objectContaining({requests:1})}),
+    expect.objectContaining({key:null,name:'未归属项目',usage:expect.objectContaining({requests:4})}),
+  ]));
+  expect(JSON.stringify(breakdown)).not.toContain(join(fixture.dir,'private'));
+});
+
+it('apportions the Engine quota estimate to each project by its subscription cost', async () => {
+  const now = new Date().toISOString();
+  tab('large','large',owner,'codex','one');
+  tab('small','small',owner,'codex','two');
+  tab('api','api',owner,'codex','api');
+  receipt(source('codex','large'),now,'large',{cost:{unit:'USD',basis:'public_usd_reference',amount:3,complete:true}});
+  receipt(source('codex','small'),now,'small',{cost:{unit:'USD',basis:'public_usd_reference',amount:1,complete:true}});
+  receipt(source('codex','api'),now,'api',{cost:{unit:'CNY',basis:'api',amount:9,complete:true}});
+  const quota = vi.spyOn(usageReports,'estimateDailyQuotaShare').mockReturnValue(4);
+  try {
+    const {breakdown} = await readDailyUserUsage(owner, 'UTC', {groupBy:'engine'});
+    const engine = breakdown?.rows.find(row=>row.key==='native');
+    expect(engine?.estimated_quota_percent).toBe(4);
+    expect(engine?.children.find(row=>row.key==='one')?.estimated_quota_percent).toBe(3);
+    expect(engine?.children.find(row=>row.key==='two')?.estimated_quota_percent).toBe(1);
+    expect(engine?.children.find(row=>row.key==='api')?.estimated_quota_percent).toBeUndefined();
+  } finally { quota.mockRestore(); }
 });
 
 it('shows only the signed-in user’s recorded Codex use per permitted Engine, including old bindings after a switch', async () => {

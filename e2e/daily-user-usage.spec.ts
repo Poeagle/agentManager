@@ -82,7 +82,7 @@ test('daily use groups in a centered dialog and updates from another project', a
     await route.fulfill({response,json:body});
   });
   await page.route('**/api/codex/environments/native/quota', route => route.fulfill({
-    json:{quota:{remainingPercent:66,usedPercent:34,resetsAt:null,checkedAt:new Date().toISOString()}},
+    json:{quota:{remainingPercent:66,usedPercent:34,resetsAt:null,planType:'pro',checkedAt:new Date().toISOString()}},
   }));
   await page.setViewportSize({width:1600,height:900});
   await page.goto('/');
@@ -113,12 +113,27 @@ test('daily use groups in a centered dialog and updates from another project', a
   await expect(engines).toBeHidden();
   await engineTrigger.press('Enter');
   await expect(engineTrigger).toHaveAttribute('aria-expanded','true');
+  const byEngine = dialog.getByRole('button',{name:'按 Engine',exact:true});
+  await expect(byEngine).toHaveAttribute('aria-pressed','true');
+  await expect(engines.getByRole('columnheader',{name:'Engine 账号',exact:true})).toBeVisible();
   const byModel = dialog.getByRole('button',{name:'按模型',exact:true});
+  await byModel.click();
   await expect(byModel).toHaveAttribute('aria-pressed','true');
+  const checkHeader = async () => {
+    const heading = await dialog.getByRole('heading',{name:'今日用量',exact:true}).boundingBox();
+    expect(heading).not.toBeNull();
+    for (const name of ['按模型','按项目','按 Engine']) {
+      const control = await dialog.getByRole('button',{name,exact:true}).boundingBox();
+      expect(control).not.toBeNull();
+      expect(control!.x).toBeGreaterThanOrEqual(heading!.x + heading!.width);
+      expect(Math.abs(control!.y + control!.height/2 - heading!.y - heading!.height/2)).toBeLessThan(3);
+    }
+  };
+  await checkHeader();
   await expect(engines.getByRole('columnheader',{name:'模型',exact:true})).toBeVisible();
   await engines.getByRole('button',{name:'展开 gpt-6.2-sol',exact:true}).click();
   await engines.getByRole('button',{name:'展开 Current work',exact:true}).click();
-  await expect(engines.getByRole('row',{name:/本机默认 Codex \(66%\)/})).toBeVisible();
+  await expect(engines.getByRole('row',{name:/本机默认 Codex Pro \(66%\)/})).toBeVisible();
   const desktopBounds = (await dialog.boundingBox())!;
   expect(desktopBounds.x + desktopBounds.width/2).toBeCloseTo(800);
   expect(desktopBounds.y + desktopBounds.height/2).toBeCloseTo(450);
@@ -128,6 +143,10 @@ test('daily use groups in a centered dialog and updates from another project', a
   await expect(engines.getByRole('row',{name:/gpt-6.2-sol/})).toBeVisible();
   await dialog.getByRole('button',{name:'按 Engine',exact:true}).click();
   await expect(engines.getByRole('columnheader',{name:'Engine 账号'})).toBeVisible();
+  for (const heading of ['Engine 账号','总 Token','未缓存输入','缓存输入','命中率','输出','推理','轮次','工具调用','预计费用']) {
+    await expect(engines.getByRole('button',{name:`${heading}排序`,exact:true})).toBeVisible();
+    await expect(engines.getByRole('button',{name:`筛选${heading}`,exact:true})).toBeVisible();
+  }
   expect(await dialog.boundingBox()).toEqual(desktopBounds);
   const nativeEngine = engines.getByRole('row',{name:/本机默认 Codex/});
   await expect(nativeEngine).toContainText('4,487,500');
@@ -149,6 +168,17 @@ test('daily use groups in a centered dialog and updates from another project', a
   await expect(statistics).toContainText('0.84 | 4.22%');
   await expect(nativeEngine).toContainText('4,509,500');
   await expect(nativeEngine.getByRole('cell',{name:'0.84',exact:true})).toBeVisible();
+  await engines.getByRole('button',{name:'展开 本机默认 Codex',exact:true}).click();
+  await engines.getByRole('button',{name:'总 Token排序',exact:true}).click();
+  await expect(engines.getByRole('columnheader',{name:'总 Token',exact:true})).toHaveAttribute('aria-sort','ascending');
+  await expect(engines.getByRole('rowheader')).toHaveText([/Backup Engine/,/本机默认 Codex/,/Background work/,/Current work/]);
+  await engines.getByRole('button',{name:'筛选总 Token',exact:true}).click();
+  const filter = page.getByRole('dialog',{name:'总 Token筛选',exact:true});
+  await filter.getByRole('spinbutton',{name:'总 Token最大值'}).fill('25000');
+  await filter.getByRole('button',{name:'筛选',exact:true}).click();
+  await expect(engines.getByRole('rowheader',{name:/Background work/})).toBeVisible();
+  await expect(engines.getByRole('rowheader',{name:/Current work/})).toHaveCount(0);
+  await expect(nativeEngine).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(engines).toBeHidden();
   await expect(engineTrigger).toHaveAttribute('aria-expanded','false');
@@ -164,6 +194,8 @@ test('daily use groups in a centered dialog and updates from another project', a
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await engineTrigger.click();
   await expect(engines).toBeVisible();
+  await expect(byEngine).toHaveAttribute('aria-pressed','true');
+  await checkHeader();
   const popup = dialog.getByRole('region',{name:'可滚动的今日用量明细'});
   await expect.poll(() => popup.evaluate(node => {
     const bounds = node.getBoundingClientRect();
@@ -216,6 +248,7 @@ test('daily use groups in a centered dialog and updates from another project', a
     const data = await response.json();
     const native = data.breakdown.rows.find((engine: {key:string}) => engine.key === 'native');
     native.estimated_quota_percent = 1.9;
+    native.children.find((project: {name:string}) => project.name === 'Background work').estimated_quota_percent = 0.13;
     await route.fulfill({response,json:data});
   });
   await page.setViewportSize({width:1600,height:900});
@@ -227,10 +260,12 @@ test('daily use groups in a centered dialog and updates from another project', a
   for (const width of [1600,390]) {
     await page.setViewportSize({width,height:900});
     await channelTrigger.click();
-    await dialog.getByRole('button',{name:'按 Engine',exact:true}).click();
+    await expect(byEngine).toHaveAttribute('aria-pressed','true');
     await expect(channelTable.getByRole('row',{name:/Backup Engine/})).toBeVisible();
     await expect(channelTable.getByRole('row',{name:/Metered API/}).getByRole('cell',{name:'CNY 0.03 · 0.02',exact:true})).toBeVisible();
     await expect(channelTable.getByRole('row',{name:/本机默认 Codex/}).getByRole('cell',{name:'0.86 (1.9%)',exact:true})).toBeVisible();
+    await channelTable.getByRole('button',{name:'展开 本机默认 Codex',exact:true}).click();
+    await expect(channelTable.getByRole('row',{name:/Background work/}).getByRole('cell',{name:'0.06 (0.13%)',exact:true})).toBeVisible();
     await expect.poll(() => dialog.evaluate(node => {
       const bounds = node.getBoundingClientRect();
       return bounds.left >= 0 && bounds.right <= innerWidth;

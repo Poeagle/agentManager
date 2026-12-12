@@ -19,7 +19,7 @@ const entries = [
     ['GET /api/auth/status', '查看平台初始化和登录状态'],
     ['GET /api/auth/me', '确认当前平台用户身份'],
     ['GET /api/auth/me/daily-usage', '查看我的今日用量，按模型、项目或 Codex Engine 账号展开 Token、轮次、工具调用、预计费用和耗用额度',
-      'Browser session required. Query: timezone (IANA), group_by? (model, project, engine), include_engines? (true/false). Returns start_at, end_at, usage, estimated_credits, estimated_credits_complete and estimated_quota_percent (null unless a single Codex quota can be estimated). group_by adds breakdown {dimensions, rows}, with nested children, usage and currency estimates. Unavailable project or Engine identities are grouped without disclosing their names. include_engines preserves the flat list of visible Codex Engines. Counts the signed-in user’s original receipts only.', 'user'],
+      'Browser session required. Query: timezone (IANA), group_by? (model, project, engine), include_engines? (true/false). Returns start_at, end_at, usage, estimated_credits, estimated_credits_complete and estimated_quota_percent (null unless a single Codex quota can be estimated). group_by adds breakdown {dimensions, rows}, with nested children, usage and currency estimates. In Engine grouping, subscription cost apportions the Engine’s estimated_quota_percent across projects when available. If the original project binding is missing, a matching Codex request ledger entry can restore an authorized project by its registered directory. Unavailable project or Engine identities are grouped without disclosing their names or directories. include_engines preserves the flat list of visible Codex Engines. Counts the signed-in user’s original receipts only.', 'user'],
     ['POST /api/auth/setup', '首次初始化平台账号，请通过初始化页面完成', 'Body: username, password', 'user'],
     ['POST /api/auth/login', '登录平台并建立用户浏览器会话', 'Body: username, password', 'user'],
     ['POST /api/auth/logout', '退出当前浏览器会话，请在该浏览器执行', undefined, 'user'],
@@ -66,7 +66,7 @@ const entries = [
   ]),
   ...operations('Codex 和 Claude 账号', [
     ['GET /api/claude/environments', '列出可用的 Claude Provider'],
-    ['GET /api/codex/environments', '列出可用的 Codex 账号和 Provider', 'Query: management=true 读取管理视图'],
+    ['GET /api/codex/environments', '列出可用的 Codex 账号和 Provider', 'Query: management=true 读取管理视图。普通列表包含 auth_mode 和已授权可读取的 subscription_plan，无法确认时为 null。'],
     ['GET /api/codex/environments/:id/insights', '按日期查询 Codex 账号用量和额度消耗，查看重建状态', 'Returns existing usage and optional rebuild.state (running, completed, failed) with an error when available.'],
     ['GET /api/codex/environments/:id/reset-credits', '查询 Codex 消费 Credits 余额、周额度和重置卡有效期', 'Path: id 为账号环境 ID。管理员读取五分钟后台缓存。usageCredits.balance 保留上游字符串，usageCredits.unlimited 表示不限量。'],
     ['POST /api/codex/environments/:id/reset-credits/redeem', '使用一张 Codex 重置卡并立即探测所选账号的额度。由管理员在网页确认。', 'Body: expected_email, request_id（UUID，同一次尝试复用）。响应包含重置结果、采集状态和额度快照。', 'user'],

@@ -359,9 +359,15 @@
 .conversation-daily-usage-trigger:focus-visible {outline:1px solid var(--accent);outline-offset:-1px;}
 .conversation-daily-usage-dialog {height:min(590px,calc(100dvh - 32px));font-size:12px;font-variant-numeric:tabular-nums;}
 .conversation-daily-usage-dialog > div {display:flex;flex:1;flex-direction:column;overflow:hidden;}
-.daily-usage-dialog-toolbar,.daily-usage-dimensions {display:flex;align-items:center;flex-wrap:wrap;gap:4px;}
-.daily-usage-dialog-toolbar {justify-content:space-between;margin-block-end:8px;}
-.daily-usage-dialog-toolbar time {color:var(--text-secondary);}
+.conversation-daily-usage-dialog > header {justify-content:flex-start;gap:8px;}
+.conversation-daily-usage-dialog > header h3 {flex:none;white-space:nowrap;}
+.conversation-daily-usage-dialog > header time {margin-inline-start:auto;color:var(--text-secondary);}
+.daily-usage-dimensions {display:flex;align-items:center;flex:none;gap:4px;}
+@media (max-width:440px) {
+  .conversation-daily-usage-dialog > header {flex-wrap:wrap;gap:4px;padding-inline:8px;}
+  .conversation-daily-usage-dialog > header time {order:1;flex:0 0 100%;text-align:end;}
+  .conversation-daily-usage-dialog > header > button {margin-inline-start:auto;}
+}
 .daily-usage-dimensions button {min-height:28px;padding:2px 7px;border:1px solid var(--border);border-radius:4px;}
 .daily-usage-dimensions button:is(:hover,[aria-pressed=true]) {background:var(--bg-tertiary);color:var(--text-primary);}
 .daily-usage-dimensions button[aria-pressed=true] {border-color:var(--accent);}
@@ -372,6 +378,9 @@
 .daily-usage-table-scroll th:first-child {position:sticky;inset-inline-start:0;text-align:start;background:var(--bg-primary);z-index:1;}
 .daily-usage-table-scroll thead th {position:sticky;top:0;background:var(--bg-secondary);z-index:2;}
 .daily-usage-table-scroll thead th:first-child {background:var(--bg-secondary);z-index:3;}
+.daily-usage-table-scroll .smart-table-heading {gap:3px;}
+.daily-usage-table-scroll .smart-table-filter {padding:2px;}
+.daily-usage-table-scroll .smart-table-sort {overflow:visible;gap:3px;}
 .daily-usage-table-scroll tbody th {font-weight:500;}
 .daily-usage-table-scroll p {padding:10px;}
 .daily-usage-table-scroll p button {color:var(--accent);}
@@ -379,7 +388,8 @@
 .daily-usage-row-name button,.daily-usage-row-spacer {display:grid;place-items:center;flex:0 0 18px;height:18px;border-radius:3px;}
 .daily-usage-row-name button:hover {background:var(--bg-tertiary);}
 .daily-usage-row-label {overflow:hidden;text-overflow:ellipsis;}
-.daily-usage-balance {flex:none;color:var(--text-secondary);}
+.daily-usage-balance,.daily-usage-account-type {flex:none;color:var(--text-secondary);}
+.daily-usage-account-type {border:1px solid var(--border);border-radius:4px;padding-inline:3px;font-size:10px;}
 
 .channel-reading-toolbar {flex:1 1 min-content;min-width:0;}
 .channel-reading-toolbar .conversation-reading-toolbar {justify-content:flex-start;padding:0;}

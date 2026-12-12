@@ -69,7 +69,7 @@ agent 协作读取需要 Agent API 读权限，协作写入需要对应写权限
 | 查询 Codex 周额度 | 全局用 `GET /api/agent-quota/:agent`，`path_params.agent` 填 `codex`。定时任务用 `GET /api/scheduled-tasks/agent-quota`，`query` 传 `project_id` 和 `agent_id: codex`。 |
 | 查询 Codex 消费 Credits 余额 | 管理员用 `GET /api/codex/environments/:id/reset-credits`，读取 `usageCredits`。[参数与示例](#codex-消费-credits-余额) |
 | 使用 Codex 重置卡并刷新额度 | 管理员在账号详情的「重置卡」中确认「重置额度」。[回执与调用边界](#codex-重置额度) |
-| 查看 Codex 账号的额度消耗分布 | 从 `GET /api/codex/environments` 取得账号 ID，再由管理员按日期分页读取 `GET /api/codex/environments/:id/insights`。 |
+| 查看 Codex 账号的额度消耗分布 | 从 `GET /api/codex/environments` 取得账号 ID。普通列表返回已确认的 `auth_mode` 和有权读取的 `subscription_plan`。管理员再按日期分页读取 `GET /api/codex/environments/:id/insights`。 |
 | 查看平台设置、健康状态或权限 | 分别定位 `GET /api/settings`、`GET /api/health` 或 `GET /api/rbac/me`。`GET /api/health` 可直接查询。 |
 
 ## 项目任务
@@ -162,7 +162,7 @@ JSON
 
 点击 Token 用量摘要打开当天明细，可按模型、项目或 Engine 账号分组，再展开其他两级。切号前的请求仍计入原 Engine。没有可确认或可访问的项目、Engine 名称时，用量计入未归属行。Engine 名后的括号显示有权查看的当前周额度余额或 API 钱包余额。
 
-在接口目录搜索「我的今日用量」。`GET /api/auth/me/daily-usage?timezone=Asia%2FTaipei&group_by=model` 使用浏览器会话，返回 UTC 日界 `start_at` 和 `end_at`、用量 `usage`、`estimated_credits`、`estimated_credits_complete` 和 `estimated_quota_percent`。可选 `group_by=model|project|engine` 返回 `breakdown.dimensions` 和嵌套的 `breakdown.rows`，每行有 `key`、`name`、用量、费用和 `children`。`include_engines=true` 继续提供以 `environment_id` 标识的平面 Engine 列表。浏览器收到本人的 `user.daily-usage` 时刷新摘要和已打开的明细。目录登记为 `transport: user`。
+在接口目录搜索「我的今日用量」。`GET /api/auth/me/daily-usage?timezone=Asia%2FTaipei&group_by=model` 使用浏览器会话，返回 UTC 日界 `start_at` 和 `end_at`、用量 `usage`、`estimated_credits`、`estimated_credits_complete` 和 `estimated_quota_percent`。可选 `group_by=model|project|engine` 返回 `breakdown.dimensions` 和嵌套的 `breakdown.rows`，每行有 `key`、`name`、用量、费用和 `children`。按 Engine 分组时，项目行的 `estimated_quota_percent` 按该账号下的订阅费用分摊。有相同 Codex 请求的账本凭据时，缺失关联的用量可按注册目录归入有访问权的项目。`include_engines=true` 继续提供以 `environment_id` 标识的平面 Engine 列表。浏览器收到本人的 `user.daily-usage` 时刷新摘要和已打开的明细。目录登记为 `transport: user`。
 
 ## Codex 消费 Credits 余额
 

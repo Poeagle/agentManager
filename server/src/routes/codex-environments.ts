@@ -70,7 +70,11 @@ export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
  initAccountUsage();
  initAccountStatus();
  initEngineBalance();
- const describe=(e:ReturnType<typeof allCodexEnvironments>[number])=>({...e,auth_mode:cachedEngineBalance(e.id).auth_mode,balance_group:cachedEngineBalance(e.id).groupKey??null,source:e.kind==='native'?'managed_host':e.kind==='provider'?'managed_provider':'system_user'});
+ const describe=<Environment extends Pick<ReturnType<typeof allCodexEnvironments>[number],'id'|'kind'>>(environment:Environment)=>{
+  const balance=cachedEngineBalance(environment.id);
+  return {...environment,auth_mode:balance.auth_mode,balance_group:balance.groupKey??null,
+   source:environment.kind==='native'?'managed_host':environment.kind==='provider'?'managed_provider':'system_user'};
+ };
  app.get('/claude/environments',async(req,reply)=>{
   if(!requirePermission(req,reply,'agent_api','read'))return;
   const {enabledClaudeProviders,claudeEnvironmentName,canUseClaudeEnvironment}=await import('../services/agents/claude/providers.js');
@@ -157,7 +161,13 @@ export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
    return {environments:allCodexEnvironments().map(describe),users:getDb().prepare('SELECT id,username,display_name,role FROM users WHERE disabled=0 ORDER BY username').all()};
   }
   if(!requirePermission(req,reply,'agent_api','read'))return;
-  return {environments:visibleCodexEnvironments(req.user!.id).map(e=>({...e,auth_mode:cachedEngineBalance(e.id).auth_mode,balance_group:cachedEngineBalance(e.id).groupKey??null,source:e.kind==='native'?'managed_host':e.kind==='provider'?'managed_provider':'system_user'}))};
+  return {environments:visibleCodexEnvironments(req.user!.id).map(environment => {
+   const summary=describe(environment);
+   const canReadPlan=summary.auth_mode!=='api' && environment.kind!=='provider' &&
+     (environment.kind!=='native'||canControlEnvironment(environment.id,req.user!.id));
+   const plan=canReadPlan ? cachedAccountStatus(environment.id).account?.plan : null;
+   return {...summary,subscription_plan:typeof plan==='string'&&plan.trim() ? plan.trim().slice(0,40) : null};
+  })};
  });
  app.get<{Params:{id:string}}>('/codex/environments/:id/balance',async(req,reply)=>{
   if(!requirePermission(req,reply,'agent_api','read'))return;

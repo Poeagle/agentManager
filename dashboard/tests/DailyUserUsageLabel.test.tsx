@@ -1,0 +1,84 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { beforeEach, expect, it, vi } from 'vitest';
+import { DailyUserUsageLabel } from '../src/components/DailyUserUsageLabel';
+import { api, fetchJSON, type DailyUsageGroup } from '../src/lib/api';
+
+vi.mock('../src/lib/api', async (original) => {
+  const actual = await original<typeof import('../src/lib/api')>();
+  return {
+    ...actual,
+    fetchJSON: vi.fn(),
+    api: {
+      ...actual.api,
+      auth: { ...actual.api.auth, dailyUsage: vi.fn() },
+      codexEnvironments: { ...actual.api.codexEnvironments, list: vi.fn(), quota: vi.fn() },
+    },
+  };
+});
+
+const group = (key: string, name: string, amount: number): DailyUsageGroup => ({
+  key, name, children: [],
+  usage: { complete: true, tokens: null, requests: 1, tool_calls: 0, tool_rounds: 0, shared_messages: 0 },
+  estimated_credits: null, estimated_credits_complete: true,
+  estimated_api_costs: [{amount,unit:'USD',complete:true}],
+});
+const apiEngine = group('provider:gpt', 'gpt', 0.90);
+const free = group('account:free', 'account one', 0.80);
+const report = {start_at:'2026-12-12T00:00:00.000Z',end_at:'2026-12-13T00:00:00.000Z',
+  usage:apiEngine.usage,estimated_credits:null,estimated_credits_complete:true};
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.mocked(api.auth.dailyUsage).mockImplementation(async (_zone, _signal, dimension) => ({
+    ...report,
+    ...(dimension === 'engine' && {breakdown:{dimensions:['engine','project','model'],rows:[apiEngine,free]}}),
+  }));
+  vi.mocked(api.codexEnvironments.list).mockResolvedValue({environments:[
+    {id:apiEngine.key!,name:apiEngine.name,kind:'provider',enabled:true,auth_mode:'api',allowed_user_ids:null},
+    {id:free.key!,name:free.name,kind:'account',enabled:true,auth_mode:'account',subscription_plan:'free',allowed_user_ids:null},
+  ]});
+  vi.mocked(api.codexEnvironments.quota).mockResolvedValue({quota:null});
+  vi.mocked(fetchJSON).mockResolvedValue({status:'available',auth_mode:'api',amount:12.34,currency:'USD'});
+});
+
+it.each(['admin','member'] as const)('identifies plans and shows balances only for an authorized %s', async role => {
+  const client = new QueryClient({defaultOptions:{queries:{retry:false}}});
+  client.setQueryData(['auth-status'],{user:{role}});
+  const view = render(<QueryClientProvider client={client}><DailyUserUsageLabel userId="fixture"/></QueryClientProvider>);
+  const user = userEvent.setup();
+  try {
+    await user.click(screen.getByRole('button',{name:'查看今日 Token 用量'}));
+    const dialog = screen.getByRole('dialog',{name:'今日用量'});
+    expect(within(dialog).getByRole('button',{name:'按 Engine'})).toHaveAttribute('aria-pressed','true');
+    const table = await within(dialog).findByRole('table',{name:'今日用量明细'});
+    await within(table).findByText('Free');
+    expect(within(table).getByRole('row',{name:/gpt API/})).toBeVisible();
+    if (role==='admin') {
+      expect(await within(table).findByText('(余额 12.34 USD)')).toBeVisible();
+      expect(fetchJSON).toHaveBeenCalledWith('/codex/environments/provider%3Agpt/balance');
+    } else {
+      expect(within(table).queryByText(/余额/)).not.toBeInTheDocument();
+      expect(fetchJSON).not.toHaveBeenCalled();
+    }
+
+    await user.click(within(table).getByRole('button',{name:'预计费用排序'}));
+    const labels = within(table).getAllByRole('rowheader');
+    expect(labels[0]).toHaveTextContent('account one');
+    expect(labels[1]).toHaveTextContent('gpt');
+    await user.click(within(table).getByRole('button',{name:'筛选预计费用'}));
+    const filter = within(screen.getByRole('dialog',{name:'预计费用筛选'}));
+    await user.type(filter.getByRole('textbox',{name:'预计费用关键词'}),'0.90');
+    await user.click(filter.getByRole('button',{name:'筛选',exact:true}));
+    expect(within(table).queryByRole('rowheader',{name:/account one/})).not.toBeInTheDocument();
+    expect(within(table).getByRole('rowheader',{name:/gpt/})).toBeVisible();
+    await user.click(within(dialog).getByRole('button',{name:'按项目'}));
+    await user.click(within(dialog).getByRole('button',{name:'关闭今日用量'}));
+    await user.click(screen.getByRole('button',{name:'查看今日 Token 用量'}));
+    expect(screen.getByRole('button',{name:'按 Engine'})).toHaveAttribute('aria-pressed','true');
+  } finally {
+    view.unmount();
+    client.clear();
+  }
+});

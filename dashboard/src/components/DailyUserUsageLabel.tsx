@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useId, useMemo, useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { api, type AuthStatus, type DailyUsageDimension, type DailyUsageGroup } from '../lib/api';
@@ -7,7 +7,9 @@ import { DAILY_USAGE_QUERY_KEY, useStreamStore } from '../lib/websocket';
 import { UsageStatisticsLabel } from './ConversationStatisticsLabel';
 import { Dialog } from './Dialog';
 import { codexProviderStatus, useCodexProviderStatuses } from './CodexProviderPages';
-import { formatEstimatedTokenCost } from './estimated-token-cost';
+import { estimatedTokenAmount, formatEstimatedTokenCost } from './estimated-token-cost';
+import { TableFrame, TableHeaders, TableStateRow } from './table/DataTable';
+import { useTableModel, type TableColumn } from './table/use-table-model';
 
 const percent = new Intl.NumberFormat('en', { maximumFractionDigits: 2 });
 const count = new Intl.NumberFormat('en');
@@ -65,11 +67,29 @@ export function DailyUserUsageLabel({userId}: {userId: string}) {
 function DailyUsageDialog({queryKey, timezone, day, connected, onClose}: {
   queryKey:readonly unknown[];timezone:string;day:number;connected:boolean;onClose:()=>void;
 }) {
-  const [groupBy, setGroupBy] = useState<DailyUsageDimension>('model');
-  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  const [groupBy, setGroupBy] = useState<DailyUsageDimension>('engine');
   const tableId = useId();
   const isAdmin = useQueryClient().getQueryData<AuthStatus>(['auth-status'])?.user?.role === 'admin';
-  const {quotas, balances} = useCodexProviderStatuses(isAdmin);
+  const {query:environments, quotas, balances} = useCodexProviderStatuses(isAdmin);
+  const engines = new Map((environments.data?.environments ?? []).map(provider => {
+    const quota = quotas.get(provider.id);
+    const balance = balances.get(provider.id);
+    const status = codexProviderStatus(provider.name, quota, balance);
+    const plan = provider.subscription_plan ?? quota?.data?.quota?.planType;
+    const planLabel = plan && !/^unknown$/i.test(plan)
+      ? plan.replace(/[_-]+/g, ' ').replace(/\b[a-z]/g, char => char.toUpperCase()) : null;
+    const apiMode = provider.auth_mode === 'api';
+    const type = apiMode ? 'API' : planLabel ?? (provider.auth_mode === 'account' ? '订阅' : undefined);
+    const currency = balance?.data?.currency;
+    let value = status.value;
+    if (apiMode && balance) {
+      if (value) {
+        const unit = currency === 'USD' || currency === 'CNY' ? ` ${currency}` : '';
+        value = `余额 ${value}${unit}`;
+      } else value = balance.isPending ? '余额读取中' : '余额暂不可用';
+    }
+    return [provider.id,{type,value,color:status.color,title:status.title}] as const;
+  }));
   const {data, isError, refetch} = useQuery({
     queryKey: [...queryKey, 'breakdown', groupBy],
     queryFn: ({signal}) => api.auth.dailyUsage(timezone, signal, groupBy),
@@ -78,104 +98,180 @@ function DailyUsageDialog({queryKey, timezone, day, connected, onClose}: {
   });
   const breakdown = data?.breakdown;
   const date = new Intl.DateTimeFormat('sv-SE', {timeZone:timezone}).format(day);
-
-  function toggle(key: string) {
-    setExpanded(previous => {
-      const next = new Set(previous);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
-  }
-
-  function renderRows(rows: DailyUsageGroup[], order: DailyUsageDimension[], path: Array<string|null> = []): ReactNode {
-    return rows.map(row => {
-      const branch = [...path, row.key];
-      const key = JSON.stringify(branch);
-      const open = expanded.has(key);
-      const dimension = order[path.length];
-      const status = dimension === 'engine' && row.key
-        ? codexProviderStatus(row.name, quotas.get(row.key), balances.get(row.key)) : undefined;
-      return <UsageBranch key={key} row={row} depth={path.length} open={open} onToggle={() => toggle(key)}
-        dimension={dimension} status={status}>
-        {open && renderRows(row.children, order, branch)}
-      </UsageBranch>;
-    });
-  }
+  const headerActions = <>
+    <div role="group" aria-label="今日用量分组" className="daily-usage-dimensions">
+      {(['model','project','engine'] as const).map(dimension => <button key={dimension} type="button"
+        aria-pressed={groupBy === dimension} aria-controls={tableId} onClick={() => setGroupBy(dimension)}>
+        {dimension === 'engine' ? '按 Engine' : '按'+dimensions[dimension]}
+      </button>)}
+    </div>
+    <time dateTime={date} title={timezone}>{date}</time>
+  </>;
 
   return <Dialog title="今日用量" size="image" maxWidth="min(1080px, calc(100vw - 32px))"
-    className="conversation-daily-usage-dialog" onClose={onClose}>
-    <div className="daily-usage-dialog-toolbar">
-      <div role="group" aria-label="今日用量分组" className="daily-usage-dimensions">
-        {(['model','project','engine'] as const).map(dimension => <button key={dimension} type="button"
-          aria-pressed={groupBy === dimension} aria-controls={tableId} onClick={() => {
-            setGroupBy(dimension);
-            setExpanded(new Set());
-          }}>{dimension === 'engine' ? '按 Engine' : '按'+dimensions[dimension]}</button>)}
-      </div>
-      <time dateTime={date} title={timezone}>{date}</time>
-    </div>
-    <div id={tableId} className="daily-usage-table-scroll" role="region" tabIndex={0} aria-label="可滚动的今日用量明细">
-      {isError ? <p role="alert">今日用量明细读取失败 <button type="button" onClick={() => void refetch()}>重试</button></p>
-        : !breakdown ? <p role="status">{data ? '今日用量明细暂不可用' : '正在读取今日用量明细…'}</p>
-        : !breakdown.rows.length ? <p>今日暂无用量。</p>
-        : <table aria-label="今日用量明细">
-          <thead><tr>
-            <th scope="col">{dimensions[groupBy]}</th><th scope="col">总 Token</th><th scope="col">未缓存输入</th>
-            <th scope="col">缓存输入</th><th scope="col">命中率</th><th scope="col">输出</th>
-            <th scope="col" title="推理 Token 已计入输出">推理</th><th scope="col">轮次</th>
-            <th scope="col">工具调用</th><th scope="col" title="未标币种的金额以美元计">预计费用</th>
-          </tr></thead>
-          <tbody>{renderRows(breakdown.rows, breakdown.dimensions)}</tbody>
-        </table>}
-    </div>
+    className="conversation-daily-usage-dialog" actions={headerActions} onClose={onClose}>
+    {isError ? <p id={tableId} role="alert">今日用量明细读取失败 <button type="button" onClick={() => void refetch()}>重试</button></p>
+      : !breakdown ? <p id={tableId} role="status">{data ? '今日用量明细暂不可用' : '正在读取今日用量明细…'}</p>
+      : <DailyUsageTable key={groupBy} id={tableId} breakdown={breakdown} engines={engines}/>}
   </Dialog>;
 }
 
-function UsageBranch({row, dimension, depth, open, onToggle, children, status}: {
-  row:DailyUsageGroup;dimension:DailyUsageDimension;depth:number;open:boolean;onToggle:()=>void;children:ReactNode;
-  status?:ReturnType<typeof codexProviderStatus>;
-}) {
-  const {name, usage, estimated_credits, estimated_credits_complete, estimated_api_costs, estimated_quota_percent} = row;
-  const tokens = usage.tokens;
+interface EnginePresentation {
+  type?: string;
+  value?: string;
+  color?: string;
+  title: string;
+}
+
+interface DailyUsageRow {
+  id: string;
+  parent: DailyUsageRow | null;
+  depth: number;
+  dimension: DailyUsageDimension;
+  name: string;
+  complete: boolean;
+  engine?: EnginePresentation;
+  metrics: ReturnType<typeof usageMetrics>;
+  fee: ReturnType<typeof usageFee>;
+}
+
+function usageMetrics({usage}: DailyUsageGroup) {
+  const {tokens, requests, tool_calls} = usage;
   const consistent = !usage.reasons?.includes('counter_mismatch');
-  const hit = consistent ? recordedCachePercent(tokens) : null;
-  const format = (value: number | null | undefined) => value == null ? usage.requests === 0 ? '0' : '—'
-    : `${usage.complete ? '' : '≥'}${count.format(value)}`;
+  const tokenValue = (value: number | null | undefined) => value ?? (requests === 0 ? 0 : null);
+  return {
+    total: tokenValue(tokens?.total_tokens),
+    uncached: tokenValue(consistent ? uncachedInputTokens(tokens) : null),
+    cached: tokenValue(tokens?.cached_input_tokens),
+    hit: consistent ? recordedCachePercent(tokens) : null,
+    output: tokenValue(tokens?.output_tokens),
+    reasoning: tokenValue(tokens?.reasoning_output_tokens),
+    requests,
+    tool_calls,
+  };
+}
+
+const metrics = [
+  {key:'total', title:'总 Token'},
+  {key:'uncached', title:'未缓存输入'},
+  {key:'cached', title:'缓存输入'},
+  {key:'hit', title:'命中率'},
+  {key:'output', title:'输出'},
+  {key:'reasoning', title:'推理', description:'推理 Token 已计入输出'},
+  {key:'requests', title:'轮次'},
+  {key:'tool_calls', title:'工具调用'},
+] as const;
+const formatPercent = (value: number) => percent.format(value) + '%';
+
+function usageFee(row: DailyUsageGroup) {
+  const {usage, estimated_credits, estimated_credits_complete, estimated_api_costs, estimated_quota_percent} = row;
   const costs = estimated_api_costs.length || estimated_credits != null ? estimated_api_costs
     : usage.costs ?? (usage.cost ? [usage.cost] : []);
   const fees = costs.map(({amount, unit, complete}) => amount == null && unit !== 'USD'
     ? `${unit} —` : formatEstimatedTokenCost(amount, unit, !complete, unit !== 'USD'));
-  const quota = estimated_quota_percent == null ? '' : ` (${percent.format(estimated_quota_percent)}%)`;
+  const quota = estimated_quota_percent == null ? '' : ` (${formatPercent(estimated_quota_percent)})`;
   if (estimated_credits != null) fees.push(formatEstimatedTokenCost(estimated_credits, 'credits', !estimated_credits_complete)+quota);
-  const incomplete = costs.some(cost => !cost.complete) || estimated_credits != null && !estimated_credits_complete;
-  const feeTitle = [
-    incomplete ? '部分请求缺少用量或费率' : '',
-    quota ? '括号内为按当天观测到的周额度耗用与本人金额占比估算的额度' : '',
-  ].filter(Boolean).join('。');
-  return <>
-    <tr>
-      <th scope="row" title={`${dimensions[dimension]} · ${name}`}>
-        <div className="daily-usage-row-name" style={{paddingInlineStart:depth*12}}>
-          {row.children.length > 0
-            ? <button type="button" aria-label={`${open ? '收起' : '展开'} ${name}`} aria-expanded={open} onClick={onToggle}>
+  const priced = new Map<string, number>();
+  for (const cost of [...costs, {unit:'credits',amount:estimated_credits}]) {
+    const value = estimatedTokenAmount(cost.amount,cost.unit);
+    if (value) priced.set(value.unit,(priced.get(value.unit) ?? 0)+value.amount);
+  }
+  const unit = priced.has('USD') ? 'USD' : [...priced.keys()].sort()[0];
+  return {
+    text:fees.join(' · '),
+    unit,
+    amount:priced.get(unit) ?? 0,
+    title:[
+      costs.some(cost => !cost.complete) || estimated_credits != null && !estimated_credits_complete
+        ? '部分请求缺少用量或费率' : '',
+      quota ? '括号内为预计占用的周额度百分比，项目按该账号下的订阅费用分摊' : '',
+    ].filter(Boolean).join('。'),
+  };
+}
+
+const usageParent = (row: DailyUsageRow) => row.parent;
+
+function DailyUsageTable({id, breakdown, engines}: {
+  id:string;
+  breakdown:{dimensions:DailyUsageDimension[];rows:DailyUsageGroup[]};
+  engines:ReadonlyMap<string,EnginePresentation>;
+}) {
+  const [expanded,setExpanded] = useState<Record<string,boolean>>({});
+  const rows = useMemo(() => {
+    const result: DailyUsageRow[] = [];
+    function visit(groups: DailyUsageGroup[], parent: DailyUsageRow | null, path: Array<string|null>) {
+      const depth = path.length;
+      const dimension = breakdown.dimensions[depth];
+      for (const group of groups) {
+        const nextPath = [...path,group.key];
+        const row = {
+          id:JSON.stringify(nextPath),parent,depth,dimension,name:group.name,complete:group.usage.complete,
+          engine:dimension==='engine' && group.key ? engines.get(group.key) : undefined,
+          metrics:usageMetrics(group),fee:usageFee(group),
+        };
+        result.push(row);
+        visit(group.children,row,nextPath);
+      }
+    }
+    visit(breakdown.rows,null,[]);
+    return result;
+  },[breakdown,engines]);
+  const columns = useMemo<TableColumn<DailyUsageRow>[]>(() => [
+    {key:'name',title:dimensions[breakdown.dimensions[0]],filterMode:'text',
+      value:row=>[row.name,row.engine?.type,row.engine?.value].filter(Boolean).join(' ')},
+    ...metrics.map(metric=>({
+      ...metric, kind:'number' as const, filterMode:'range' as const, value:(row: DailyUsageRow)=>row.metrics[metric.key],
+    })),
+    {key:'cost',title:'预计费用',description:'未标币种的金额以美元计。同币种按金额排序。',
+      value:row=>row.fee.text || null,filterMode:'text',
+      compare:(left,right)=>Number(!left.fee.unit)-Number(!right.fee.unit)
+        || (left.fee.unit ?? '').localeCompare(right.fee.unit ?? '') || left.fee.amount-right.fee.amount},
+  ],[breakdown.dimensions]);
+  const table = useTableModel(rows,columns,undefined,usageParent);
+  const filtering = Object.keys(table.filters).length > 0;
+  useEffect(() => setExpanded({}),[table.filters]);
+  const byParent = new Map<DailyUsageRow|null,DailyUsageRow[]>();
+  for (const row of table.rows) {
+    const siblings = byParent.get(row.parent) ?? [];
+    siblings.push(row);
+    byParent.set(row.parent,siblings);
+  }
+
+  function renderRows(parent: DailyUsageRow|null): ReactNode {
+    return byParent.get(parent)?.map(row => {
+      const open = expanded[row.id] ?? filtering;
+      const hasChildren = byParent.has(row);
+      return <Fragment key={row.id}>
+        <tr>
+          <th scope="row" title={row.engine?.title ?? `${dimensions[row.dimension]} · ${row.name}`}
+            aria-label={row.engine ? [row.name,row.engine.type,row.engine.value && `(${row.engine.value})`].filter(Boolean).join(' ') : undefined}>
+            <div className="daily-usage-row-name" style={{paddingInlineStart:row.depth*12}}>
+              {hasChildren ? <button type="button" aria-label={`${open ? '收起' : '展开'} ${row.name}`}
+                aria-expanded={open} onClick={() => setExpanded(current => ({...current,[row.id]:!open}))}>
                 {open ? <ChevronDown size={13} aria-hidden="true"/> : <ChevronRight size={13} aria-hidden="true"/>}
-              </button>
-            : <span className="daily-usage-row-spacer" />}
-          <span className="daily-usage-row-label">{name}</span>
-          {status?.value && <span className="daily-usage-balance" style={{color:status.color}} title={status.title}>({status.value})</span>}
-        </div>
-      </th>
-      <td>{format(tokens?.total_tokens)}</td>
-      <td>{format(consistent ? uncachedInputTokens(tokens) : null)}</td>
-      <td>{format(tokens?.cached_input_tokens)}</td>
-      <td>{hit == null ? '—' : percent.format(hit)+'%'}</td>
-      <td>{format(tokens?.output_tokens)}</td>
-      <td>{format(tokens?.reasoning_output_tokens)}</td>
-      <td>{count.format(usage.requests)}</td>
-      <td>{count.format(usage.tool_calls)}</td>
-      <td title={feeTitle || undefined}>{fees.join(' · ') || '—'}</td>
-    </tr>
-    {children}
-  </>;
+              </button> : <span className="daily-usage-row-spacer"/>}
+              <span className="daily-usage-row-label">{row.name}</span>
+              {row.engine?.type && <span className="daily-usage-account-type">{row.engine.type}</span>}
+              {row.engine?.value && <span className="daily-usage-balance" style={{color:row.engine.color}}>({row.engine.value})</span>}
+            </div>
+          </th>
+          {metrics.map(({key}) => {
+            const value = row.metrics[key];
+            const counter = key !== 'requests' && key !== 'tool_calls';
+            return <td key={key}>{value == null ? '—' : key==='hit' ? formatPercent(value)
+              : (counter && !row.complete ? '≥' : '') + count.format(value)}</td>;
+          })}
+          <td title={row.fee.title || undefined}>{row.fee.text || '—'}</td>
+        </tr>
+        {open && renderRows(row)}
+      </Fragment>;
+    });
+  }
+
+  return <TableFrame id={id} label="今日用量明细" scrollLabel="可滚动的今日用量明细"
+    className="daily-usage-table-scroll" tableClassName="daily-usage-table" header={<TableHeaders model={table}/>}>
+    {table.rows.length ? renderRows(null) : <TableStateRow columnCount={columns.length}>
+      {rows.length ? '没有匹配的用量记录。' : '今日暂无用量。'}
+    </TableStateRow>}
+  </TableFrame>;
 }
