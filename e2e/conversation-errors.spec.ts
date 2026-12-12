@@ -38,7 +38,13 @@ test('native retries recover on live tool activity and terminal failures survive
   await expect(chat.getByText('Run command · resume work',{exact:true})).toBeVisible();
   await expect(alert).toContainText('重试已结束');
   push(JSON.stringify({type:'snapshot',messages:[failure],busy:false,stage:'idle',turn_id:turn}));
-  await expect(alert).toContainText(text);await expect(alert).toContainText('当前模型繁忙');await expect(alert.locator('time')).toBeVisible();
+  const errorSummary = alert.locator('summary');
+  const hint = alert.getByText('当前模型繁忙', {exact:false});
+  await expect(errorSummary).toContainText(text);
+  await expect(errorSummary.locator('time')).toBeVisible();
+  await expect(hint).toBeHidden();
+  await errorSummary.click();
+  await expect(hint).toBeVisible();
   await expect(chat.getByText('In progress',{exact:true})).toHaveCount(0);await expect(chat.locator('.session-chat-caret')).toHaveCount(0);
   appendFileSync(log,entry({type:'task_complete',turn_id:turn,last_agent_message:null,error:{message:text,codex_error_info:'server_overloaded',additionalDetails:'PRIVATE DETAILS'}}));
   await expect.poll(async()=>{const result=await(await page.request.get(`/api/sessions/${session.id}/conversation`)).json();return result.messages.at(-1)?.phase;}).toBe('error');
@@ -64,7 +70,7 @@ test('native retries recover on live tool activity and terminal failures survive
     error:{code:'usage_limit_exceeded',will_retry:false}}],busy:false,stage:'idle',turn_id:quotaTurn}));
   push(JSON.stringify({type:'retry',retry:{session_id:session.id,native_id:native,root_turn_id:quotaTurn,failed_turn_ids:[quotaTurn],
     attempt:1,max_attempts:1,action:'quota_handoff',status:'submitting',next_retry_at:null}}));
-  await expect(chat.getByText('正在核对订阅额度错误和原会话状态…')).toBeVisible();
+  await expect(chat.getByText('正在核对订阅账号错误和原会话状态…')).toBeVisible();
   quotaProgress('preparing',quotaTurn);
   const quotaError=chat.getByRole('alert').filter({hasText:"You've hit your usage limit."});
   await expect(quotaError).toContainText('「日常订阅」额度已耗尽，正在整理简要历史，准备切换到「备用订阅」');

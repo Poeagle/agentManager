@@ -10,7 +10,7 @@ test('successive native reconnect notices update one compact card and survive re
  const {project}=await(await page.request.post('/api/projects',{data:{name:'重连提示',path}})).json();
  const {session}=await(await page.request.post('/api/sessions',{data:{project_id:project.id,project_path:path,mode:'terminal'}})).json();
  const native='019ff001-dead-7bee-8bee-deadbeef1239',dir=join(root,'home/.codex/sessions');mkdirSync(dir,{recursive:true});
- const file=join(dir,`rollout-${native}.jsonl`),row=(payload:unknown)=>JSON.stringify({type:'event_msg',timestamp:new Date().toISOString(),payload})+'\n';
+ const file=join(dir,`rollout-${native}.jsonl`),row=(payload:unknown,timestamp=new Date().toISOString())=>JSON.stringify({type:'event_msg',timestamp,payload})+'\n';
  writeFileSync(file,row({type:'task_started',turn_id:'retry-turn'})+row({type:'user_message',message:'检查连接'}));
  const require=createRequire(import.meta.url),Database=require('../server/node_modules/better-sqlite3'),db=new Database(join(root,'agentmanager.db'));
  try{db.prepare('UPDATE sessions SET cli_type=?,codex_session_id=? WHERE id=?').run('codex',native,session.id);}finally{db.close();}
@@ -21,17 +21,48 @@ test('successive native reconnect notices update one compact card and survive re
  await page.routeWebSocket('**/conversation/stream*',socket=>{push=value=>socket.send(JSON.stringify(value));push({type:'snapshot',messages:[],busy:true,stage:'waiting',turn_id:'retry-turn'});});
  try{
   await page.goto('/');await expect(page.getByText('检查连接',{exact:true})).toBeVisible();
-  const message=(n:number)=>({id:`retry-${n}`,role:'assistant',phase:'error',text:`Reconnecting... ${n}/5`,turn_id:'retry-turn',timestamp:null,error:{code:'response_stream_disconnected',will_retry:true}});
-  for(let n=2;n<=5;n++){
-   appendFileSync(file,row({type:'error',turn_id:'retry-turn',message:`Reconnecting... ${n}/5`,codex_error_info:'response_stream_disconnected',will_retry:true}));
-   push({type:'snapshot',messages:Array.from({length:n-1},(_,i)=>message(i+2)),busy:true,stage:'waiting',turn_id:'retry-turn'});
-   const card=page.locator('.session-chat-error-notice');await expect(card).toHaveCount(1);await expect(card).toContainText(`重连 ${n}/5`);await expect(card.locator('details')).toHaveCount(0);
+  const message = (n:number) => ({
+   id: `retry-${n}`, role:'assistant', phase:'error', text: `Reconnecting... ${n}/5`, turn_id:'retry-turn',
+   timestamp:new Date().toISOString(), error:{code:'response_stream_disconnected',will_retry:true},
+  });
+  const card = page.locator('.session-chat-error-notice');
+  const details = card.locator('details.conversation-card');
+  const summary = details.locator('summary');
+  const original = details.locator('.session-chat-error-original');
+  const retries:ReturnType<typeof message>[] = [];
+  for (let n=2; n<=5; n++) {
+   const retry = message(n);
+   retries.push(retry);
+   appendFileSync(file,row({type:'error',turn_id:'retry-turn',message:retry.text,codex_error_info:'response_stream_disconnected',will_retry:true},retry.timestamp));
+   push({type:'snapshot',messages:retries,busy:true,stage:'waiting',turn_id:'retry-turn'});
+   await expect(card).toHaveCount(1);
+   await expect(summary).toContainText(`正在重连 ${n}/5`);
+   await expect(summary.locator('time')).toHaveAttribute('datetime', retry.timestamp);
+   await expect(original).toBeHidden();
   }
-  const card=page.locator('.session-chat-error-notice');expect((await card.boundingBox())!.height).toBeLessThan(70);
-  await page.reload();await expect(card).toHaveCount(1);await expect(card).toContainText('重连 5/5');await expect(card.locator('details')).toHaveCount(0);
+  expect((await card.boundingBox())!.height).toBeLessThanOrEqual(32);
+  const copy = card.getByRole('button',{name:'复制错误信息'});
+  await page.context().grantPermissions(['clipboard-read','clipboard-write']);
+  await copy.click();
+  await expect(card.getByRole('button',{name:'已复制'})).toBeVisible();
+  await expect.poll(()=>page.evaluate(()=>navigator.clipboard.readText())).toBe('Reconnecting... 5/5');
+  await expect(original).toBeHidden();
+  await summary.press('Enter');
+  await expect(original).toHaveText('Reconnecting... 5/5');
+  await expect(original).toBeVisible();
+  await summary.press('Space');
+  await expect(original).toBeHidden();
+
+  await page.reload();
+  await expect(card).toHaveCount(1);
+  await expect(summary).toContainText('重连 5/5');
+  await expect(original).toBeHidden();
   await page.setViewportSize({width:390,height:844});
-  expect((await card.boundingBox())!.height).toBeLessThan(42);
-  await expect(card.getByRole('button',{name:'复制错误信息'})).toBeVisible();
+  await expect(summary.locator('time')).toBeVisible();
+  await expect(copy).toBeVisible();
+  expect((await card.boundingBox())!.height).toBeLessThanOrEqual(32);
   expect(await card.evaluate(node=>node.scrollWidth<=node.clientWidth)).toBe(true);
+  await summary.click();
+  await expect(original).toBeVisible();
  }finally{await page.request.delete(`/api/sessions/${session.id}`);await page.request.delete(`/api/projects/${project.id}`);}
 });

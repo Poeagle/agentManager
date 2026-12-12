@@ -1,5 +1,5 @@
 import { memo, useState, type ReactNode } from 'react';
-import { AlertTriangle, CalendarClock, Check, ChevronDown, CircleCheck, Clock3, Copy, FileText, MessagesSquare, Quote, TerminalSquare } from 'lucide-react';
+import { AlertTriangle, CalendarClock, Check, ChevronDown, CircleCheck, Clock3, Copy, FileText, Loader2, MessagesSquare, Quote, TerminalSquare } from 'lucide-react';
 import type { QuotaHandoffProgress } from '../../../server/src/shared/quota-handoff-progress';
 import type { AgentDescriptor } from '../lib/agents';
 import type { ConversationMessage } from '../lib/api';
@@ -24,7 +24,7 @@ import { ConversationDialogCard } from './ConversationDialogCard';
 import { ConversationMarkdown } from './ConversationMarkdown';
 import { ConversationMessageFrame } from './ConversationMessageFrame';
 import { ConversationQuote } from './ConversationQuote';
-import { ConversationRetryStatus, type ConversationRetry } from './ConversationRetryStatus';
+import { ConversationRetryStatus, type ConversationRetry, type ConversationRetryPresentation } from './ConversationRetryStatus';
 import { ConversationStatisticsLabel, englishMetadataDuration, metadataDurationTitle, metadataTimestampTitle } from './ConversationStatisticsLabel';
 import { ConversationThinking } from './ConversationThinking';
 import { ConversationToolCall } from './ConversationToolCall';
@@ -403,68 +403,66 @@ export const ConversationBubble = memo(function ConversationBubble({
   if (message.phase === "error") {
     const summary = message.text.trim().split(/\r?\n/, 1)[0];
     const reconnect = message.error?.will_retry && summary.match(/^Reconnecting(?:\.\.\.|…)\s+(\d+\/\d+)$/i);
-    return (
+    const label = reconnect
+      ? `${retrying ? "正在重连" : "重连"} ${reconnect[1]}${retrying ? "" : " 已结束"}`
+      : message.error?.will_retry
+        ? retrying ? "执行遇到错误，正在自动重试" : "重试已结束"
+        : "本轮执行出错";
+    const hint = !autoRetry && !message.error?.will_retry && (
+      /insufficient_balance|insufficient balance/i.test(message.text)
+        ? "当前 Provider 余额不足，本轮已停止。请在 Agent 配置中充值或切换到其他 Provider，然后新开会话。"
+        : message.error?.code === "rate_limit"
+          ? "上游服务因额度或速率限制拒绝了请求。"
+          : message.error?.code === "provider_connection_failed"
+            ? "无法连接当前 Provider。请检查网络、代理和 Provider 地址，然后重试。"
+          : message.error?.code === "provider_unavailable" ||
+              /no available accounts|api error:\s*503/i.test(message.text)
+          ? "当前 Claude Provider 暂无可用账号，本轮未执行。请更新 Provider 凭据或切换到其他模型，然后重试。"
+        : message.error?.code === "server_overloaded" ||
+              /at capacity/i.test(message.text)
+          ? "当前模型繁忙，本轮已停止。可稍后重试，或在原始终端切换模型。"
+          : /selected model.*(?:does not exist|may not exist|access)/i.test(message.text)
+            ? "当前模型不存在或该 Provider 无访问权限，请检查 Provider 模型配置。"
+            : message.error?.code === "model_mismatch"
+              ? "Provider 实际路由到了不同模型。该结果未被当作所选模型，请检查 Provider 的模型映射或上游路由。"
+            : "本轮已停止。请根据错误信息处理后再试。"
+    );
+    const preview = hint && summary ? summary : undefined;
+    const renderCard = ({ title = preview ?? label, pending, action, error }: ConversationRetryPresentation) => (
       <article
         className="session-chat-message session-chat-error-notice"
         role="alert"
         data-phase="error"
         data-streaming="false"
-        data-recovered={autoRetry?.status === "succeeded"}
-        data-retrying={
-          retrying ||
-          (!!autoRetry &&
-            ["waiting", "submitting", "running"].includes(autoRetry.status))
-        }
-        data-retry-ended={!!message.error?.will_retry && !retrying}
         data-chat-message-id={message.id}
       >
-        <div className="session-chat-error-heading">
-          <AlertTriangle size={16} />
-          {autoRetry ? (
-            <ConversationRetryStatus retry={autoRetry} quotaHandoff={quotaHandoff} onCancel={onCancelRetry} />
-          ) : (
-            <strong title={reconnect ? message.text : undefined}>
-              {reconnect
-                ? `${retrying ? "正在重连" : "重连"} ${reconnect[1]}${retrying ? "" : " 已结束"}`
-                : message.error?.will_retry
-                  ? retrying ? "执行遇到错误，正在自动重试" : "重试已结束"
-                  : "本轮执行出错"}
-            </strong>
-          )}
-          {message.timestamp && (
-            <time
-              dateTime={message.timestamp}
-              title={`原生消息记录时间：${formatConversationTimestamp(message.timestamp)}（浏览器时间 · ${timeZone}）；不代表阶段开始时间`}
-            >
-              {formatConversationTimestamp(message.timestamp)}
-            </time>
-          )}
-        </div>
-        {!reconnect && summary && (
-          <span className="session-chat-error-original" title={message.text}>{summary}</span>
-        )}
-        {!autoRetry && !message.error?.will_retry ? (
-          <span className="session-chat-error-hint">
-            {/insufficient_balance|insufficient balance/i.test(message.text)
-              ? "当前 Provider 余额不足，本轮已停止。请在 Agent 配置中充值或切换到其他 Provider，然后新开会话。"
-              : message.error?.code === "rate_limit"
-                ? "上游服务因额度或速率限制拒绝了请求。"
-                : message.error?.code === "provider_connection_failed"
-                  ? "无法连接当前 Provider。请检查网络、代理和 Provider 地址，然后重试。"
-                : message.error?.code === "provider_unavailable" ||
-                    /no available accounts|api error:\s*503/i.test(message.text)
-                ? "当前 Claude Provider 暂无可用账号，本轮未执行。请更新 Provider 凭据或切换到其他模型，然后重试。"
-              : message.error?.code === "server_overloaded" ||
-                    /at capacity/i.test(message.text)
-                ? "当前模型繁忙，本轮已停止。可稍后重试，或在原始终端切换模型。"
-                : /selected model.*(?:does not exist|may not exist|access)/i.test(message.text)
-                  ? "当前模型不存在或该 Provider 无访问权限，请检查 Provider 模型配置。"
-                  : message.error?.code === "model_mismatch"
-                    ? "Provider 实际路由到了不同模型。该结果未被当作所选模型，请检查 Provider 的模型映射或上游路由。"
-                  : "本轮已停止。请根据错误信息处理后再试。"}
-          </span>
-        ) : null}
+        <ConversationCard
+          className="session-chat-error-card"
+          status={autoRetry?.status === "succeeded" ? "recovered"
+            : retrying || pending ? "retrying"
+            : message.error?.will_retry ? "ended" : "failed"}
+          summary={{
+            icon: pending ? <Loader2 size={14} className="session-chat-retry-spinner" /> : <AlertTriangle size={14} />,
+            label: preview ? label : undefined,
+            title,
+            tooltip: reconnect || preview ? message.text : undefined,
+            meta: message.timestamp && (
+              <time
+                dateTime={message.timestamp}
+                title={`原生消息记录时间：${formatConversationTimestamp(message.timestamp)}（浏览器时间 · ${timeZone}）；不代表阶段开始时间`}
+              >
+                {formatConversationTimestamp(message.timestamp)}
+              </time>
+            ),
+          }}
+        >
+          <div className="session-chat-error-detail">
+            {message.text && <p className="session-chat-error-original">{message.text}</p>}
+            {hint && <p className="session-chat-error-hint">{hint}</p>}
+          </div>
+        </ConversationCard>
         <div className="session-chat-error-actions">
+          {action}
           {allowRaw && onRaw && (
             <button type="button" onClick={onRaw} aria-label="查看原始终端" title="查看原始终端">
               <TerminalSquare size={14} aria-hidden="true" />
@@ -474,7 +472,13 @@ export const ConversationBubble = memo(function ConversationBubble({
             {copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
           </button>
         </div>
+        {error && <p className="session-chat-error-control-error" role="alert">{error}</p>}
       </article>
+    );
+    return (
+      <ConversationRetryStatus retry={autoRetry} quotaHandoff={quotaHandoff} onCancel={onCancelRetry}>
+        {renderCard}
+      </ConversationRetryStatus>
     );
   }
   const channelQuote = message.channel_record?.quote;

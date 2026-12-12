@@ -1,5 +1,4 @@
-import {useEffect,useState} from 'react';
-import {Loader2} from 'lucide-react';
+import {useEffect,useState,type ReactNode} from 'react';
 import type {QuotaHandoffProgress} from '../../../server/src/shared/quota-handoff-progress';
 export interface ConversationRetry {
   session_id:string;native_id:string;root_turn_id:string;failed_turn_ids:string[];
@@ -21,9 +20,27 @@ export function quotaHandoffLabel(progress:QuotaHandoffProgress):string {
     case 'failed':return `${source}${reason}，自动换号未完成`;
   }
 }
-export function ConversationRetryStatus({retry,quotaHandoff,onCancel}:{retry:ConversationRetry;quotaHandoff?:QuotaHandoffProgress;onCancel?:()=>Promise<void>}) {
+export interface ConversationRetryPresentation {
+  title?: ReactNode;
+  pending?: boolean;
+  action?: ReactNode;
+  error?: string;
+}
+
+export function ConversationRetryStatus({retry,quotaHandoff,onCancel,children}:{
+  retry?:ConversationRetry;
+  quotaHandoff?:QuotaHandoffProgress;
+  onCancel?:()=>Promise<void>;
+  children:(status:ConversationRetryPresentation)=>ReactNode;
+}) {
   const [now,setNow]=useState(Date.now),[cancelling,setCancelling]=useState(false),[error,setError]=useState('');
-  useEffect(()=>{if(retry.status!=='waiting')return;setNow(Date.now());const timer=setInterval(()=>setNow(Date.now()),1000);return ()=>clearInterval(timer);},[retry.status,retry.next_retry_at]);
+  useEffect(()=>{
+    if(retry?.status!=='waiting') return;
+    setNow(Date.now());
+    const timer=setInterval(()=>setNow(Date.now()),1000);
+    return ()=>clearInterval(timer);
+  },[retry?.status,retry?.next_retry_at]);
+  if(!retry) return children({});
   const pending=['waiting','submitting','running'].includes(retry.status);
   const attempt=retry.status==='waiting'?retry.attempt+1:retry.attempt;
   const remaining=Math.max(0,Math.ceil((Date.parse(retry.next_retry_at||'')-now)/1000));
@@ -34,10 +51,13 @@ export function ConversationRetryStatus({retry,quotaHandoff,onCancel}:{retry:Con
     : retry.status==='waiting'?`${remaining>0?`${remaining} 秒后`:'即将'}自动重试（${attempt}/3）`:retry.status==='submitting'||retry.status==='running'?`正在自动重试（${attempt}/3）`:retry.status==='succeeded'?`已自动恢复（${attempt}/3）`:retry.status==='exhausted'?'自动重试已达上限（3/3）':retry.status==='unknown'?'提交结果尚未确认，重试已停止':`自动重试已停止（已尝试 ${retry.attempt}/3 次）。`;
   const reason = retry.status === 'cancelled' && retry.stop_reason && !(quotaLabel&&quotaHandoff?.stage==='no_account') ? reasons[retry.stop_reason] : undefined;
   async function cancel(){setCancelling(true);setError('');try{await onCancel?.();}catch(failure){setError(failure instanceof Error?failure.message:'停止失败');}finally{setCancelling(false);}}
-  return <div className="session-chat-retry-status" role="status" aria-live="polite">
-    {pending && <Loader2 size={14} className="session-chat-retry-spinner" aria-hidden="true" />}
-    <p title={reason || label}>{retry.action==='quota_handoff'&&reason?`${label} · ${reason}`:label}</p>
-    {pending&&onCancel&&<button type="button" disabled={cancelling} onClick={()=>void cancel()}>{cancelling?'正在停止…':retry.action==='quota_handoff'?'取消换号':'停止自动重试'}</button>}
-    {error&&<p role="alert">{error}</p>}
-  </div>;
+  const title = <span role="status" aria-live="polite" title={reason || label}>
+    {retry.action==='quota_handoff'&&reason ? `${label} · ${reason}` : label}
+  </span>;
+  const action = pending&&onCancel && (
+    <button className="session-chat-retry-cancel" type="button" disabled={cancelling} onClick={()=>void cancel()}>
+      {cancelling?'正在停止…':retry.action==='quota_handoff'?'取消换号':'停止自动重试'}
+    </button>
+  );
+  return children({title,pending,action,error});
 }

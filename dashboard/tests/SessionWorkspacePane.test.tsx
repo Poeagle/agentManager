@@ -338,9 +338,14 @@ describe('chat/raw terminal display',()=>{
     const current={...session,cli_type:agent,native_session_id:'native',agent:{...sessionAgent(session),id:agent}};
     render(<QueryClientProvider client={client}><SessionConversation session={current} userId="u" active onRaw={()=>{}}/></QueryClientProvider>);
     const card=await screen.findByRole('alert');
-    expect(card.querySelector('details')).toBeNull();
-    expect(within(card).getAllByText(heading,{exact:true})).toHaveLength(1);
-    expect(within(card).getByText(heading,{exact:true})).toHaveAttribute('title',text);
+    const details = card.querySelector('details.conversation-card')!;
+    const summary = details.querySelector('summary')!;
+    expect(details).not.toHaveAttribute('open');
+    expect(summary).toHaveTextContent(heading);
+    expect(within(summary).getByText(heading, {exact:true})).toHaveAttribute('title', text);
+    expect(within(card).getByText(/Upstream returned 503/)).not.toBeVisible();
+    fireEvent.click(summary);
+    expect(within(card).getByText(/Upstream returned 503/)).toBeVisible();
   });
   it('explains provider balance exhaustion and points to switching providers',async()=>{
     const sockets:Array<{onmessage:((event:{data:string})=>void)|null}>=[];
@@ -387,7 +392,13 @@ describe('chat/raw terminal display',()=>{
     const view=mount();await screen.findByText('检查已完成。');await waitFor(()=>expect(sockets).toHaveLength(1));
     const failure=(n:number)=>({id:`reconnect-${n}`,role:'assistant' as const,phase:'error' as const,text:`Reconnecting... ${n}/5`,turn_id:'turn-1',timestamp:null,error:{code:'response_stream_disconnected',will_retry:true}});
     const send=(messages:unknown[])=>act(()=>sockets[0].onmessage?.({data:JSON.stringify({type:'snapshot',busy:true,stage:'waiting',turn_id:'turn-1',messages})}));
-    send([failure(2)]);const card=screen.getByRole('alert');expect(card).toHaveTextContent('重连 2/5');expect(card.querySelector('details')).toBeNull();
+    send([failure(2)]);
+    const card = screen.getByRole('alert');
+    const details = card.querySelector('details.conversation-card');
+    expect(details).toBeInTheDocument();
+    expect(details).not.toHaveAttribute('open');
+    expect(details?.querySelector('summary')).toHaveTextContent('重连 2/5');
+    expect(within(card).getByRole('button', {name:'复制错误信息'})).toBeVisible();
     send([failure(2),failure(3),failure(4)]);expect(screen.getAllByRole('alert')).toHaveLength(1);expect(screen.getByRole('alert')).toBe(card);expect(card).toHaveTextContent('重连 4/5');expect(card).not.toHaveTextContent('重连 2/5');
     page.messages=[...page.messages,failure(2),failure(3),failure(4)];view.unmount();mount();await screen.findByText('检查已完成。');expect(screen.getAllByRole('alert')).toHaveLength(1);expect(screen.getByRole('alert')).toHaveTextContent('重连 4/5');
   });
