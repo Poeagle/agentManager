@@ -45,7 +45,12 @@ test('aligns host telemetry and separates scheduled task display from daily wind
   await page.getByLabel('每次开始条件 1时间', { exact: true }).fill('09:00');
   await page.getByLabel('每天停止条件 1时间', { exact: true }).fill('18:00');
   await page.getByLabel('执行间隔', { exact: true }).fill('30');
-  await page.getByLabel('提示词', { exact: true }).fill('检查最新 JIRA BUG，继续当前修复工作。');
+  await expect(page.getByRole('tab', { name: '执行记录' })).toHaveCount(0);
+  await page.getByRole('button', { name: '创建任务', exact: true }).click();
+  const prompt = page.getByRole('textbox', { name: '提示词' });
+  await expect(prompt).toBeFocused();
+  await prompt.fill('检查最新 JIRA BUG，继续当前修复工作。');
+  await page.getByRole('tab', { name: '设置与触发条件' }).click();
   await page.getByText('任务截止限制（可选，到期后需手动重新启用）').click();
   await page.getByRole('button', { name: '添加停止条件' }).click();
   await page.getByLabel('停止条件 1', { exact: true }).selectOption({ label: '成功派发达到' });
@@ -76,16 +81,25 @@ test('aligns host telemetry and separates scheduled task display from daily wind
   await expect(page.getByLabel('执行间隔', { exact: true })).toHaveValue('30');
   const save = page.getByRole('button', { name: '保存更改', exact: true });
   await expect(save).toHaveCount(1);
-  await expect(page.getByLabel('任务运行情况', { exact: true })).toBeAttached();
-  await page.setViewportSize({ width: 900, height: 1000 });
-  const [narrowName, narrowPrompt] = await Promise.all([
-    page.getByRole('textbox', { name:'任务名称', exact: true }).boundingBox(),
-    page.getByLabel('提示词', { exact: true }).boundingBox(),
-  ]);
-  expect(narrowPrompt!.x).toBe(narrowName!.x);
-  expect(narrowPrompt!.y).toBeGreaterThan(narrowName!.y);
+  const dialog = page.getByRole('dialog', { name: '编辑定时任务' });
+  await page.route(`**/api/scheduled-tasks/${tasks[0].id}/runs`, route => route.fulfill({ json: { runs: [
+    { id: 'scheduled', trigger: 'scheduled', started_at: '2026-12-09T00:00:03Z', status: 'queued' },
+    { id: 'manual', trigger: 'manual', started_at: '2026-12-08T00:00:00Z', status: 'skipped', error: '目标 agent 正在执行' },
+  ] } }));
+  await dialog.screenshot({ path: testInfo.outputPath('settings.png') });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await dialog.screenshot({ path: testInfo.outputPath('mobile.png') });
+  for (const name of ['设置与触发条件', '提示词', '执行记录']) {
+    await dialog.getByRole('tab', { name }).click();
+    expect(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+  }
+  await expect(dialog.getByLabel('任务运行情况')).toBeVisible();
   await page.setViewportSize({ width: 900, height: 600 });
-  await page.getByLabel('任务运行情况', { exact: true }).scrollIntoViewIfNeeded();
+  await expect(dialog.getByText('目标 agent 正在执行')).toBeVisible();
+  await dialog.screenshot({ path: testInfo.outputPath('runs.png') });
+  await dialog.getByRole('tab', { name: '提示词' }).click();
+  await expect(prompt).toHaveValue('检查最新 JIRA BUG，继续当前修复工作。');
+  await dialog.screenshot({ path: testInfo.outputPath('prompt.png') });
   await expect(save).toBeVisible();
   await page.setViewportSize({ width: 1800, height: 1000 });
   await page.getByRole('dialog',{name:'编辑定时任务'}).getByRole('button',{name:'关闭编辑定时任务'}).click();

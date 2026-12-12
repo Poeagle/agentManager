@@ -9,13 +9,36 @@
   border-radius: 0;
   background: transparent;
 }
-.schedule-editor > .compact-form { padding: 4px 0 12px; }
+.schedule-tabs {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  gap: 18px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-primary);
+}
+.schedule-tabs button {
+  padding: 7px 1px;
+  border-bottom: 2px solid transparent;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.schedule-tabs button:hover { color: var(--text-primary); }
+.schedule-tabs button[aria-selected=true] {
+  color: var(--accent);
+  border-color: currentColor;
+  font-weight: 600;
+}
 .schedule-editor :where(.rounded-lg,.rounded-xl) { border-radius: 4px; }
 .schedule-editor :where(button,select,input,textarea):focus-visible { outline-offset: 1px; }
 .schedule-editor .compact-form :where(input:not([type=checkbox]), select, textarea) {
   font-size: 13px;
   line-height: 20px;
 }
+.schedule-timing > label, .schedule-target label { display: flex; flex-direction: column; }
+.schedule-timing input, .schedule-timing select, .schedule-target select { height: 32px; }
 .schedule-editor .condition-workspace {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   border-block: 1px solid var(--border);
@@ -27,7 +50,7 @@
 .schedule-target > .field-grid { display: flex; flex-wrap: wrap; margin: 0; }
 .schedule-target > .field-grid > label { width: 280px; max-width: 100%; }
 .schedule-target > .mt-2 { margin-top: 0; }
-.schedule-editor .compact-form > div > label textarea { min-height: 144px; }
+
 .schedule-cutoffs { padding-block: 6px; }
 .schedule-cutoffs > summary { width: fit-content; }
 .schedule-cutoffs > section { max-width: 760px; }
@@ -35,5 +58,14 @@
   .schedule-editor .condition-workspace { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 600px) {
+  .schedule-timing, .schedule-agent, .schedule-target > .field-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+    gap: 8px;
+  }
+  .schedule-timing > label, .schedule-agent > label, .schedule-target > label { width: 100%; }
+  .schedule-timing > :first-child, .schedule-timing > div,
+  .schedule-agent > p, .schedule-agent > span { grid-column: 1 / -1; }
   .schedule-page-header { align-items: flex-start; }
 }

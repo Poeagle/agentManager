@@ -894,9 +894,10 @@ test('manages only the current Channels session schedules from its conversation 
     expect(await edit.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
     await expect(edit.getByLabel('任务名称')).toHaveValue('每日渠道检查');
     await expect(edit.getByLabel('执行时间')).toHaveValue('09:00');
-    await expect(edit.getByLabel('提示词')).toHaveValue('检查渠道反馈并汇报结果');
     await edit.getByLabel('执行时间').fill('10:15');
-    await edit.getByLabel('提示词').fill('检查渠道反馈并汇报修复结果');
+    await edit.getByRole('tab', { name: '提示词' }).click();
+    await expect(edit.getByRole('textbox', { name: '提示词' })).toHaveValue('检查渠道反馈并汇报结果');
+    await edit.getByRole('textbox', { name: '提示词' }).fill('检查渠道反馈并汇报修复结果');
     await edit.getByRole('button', { name: '保存更改' }).click();
     await expect(first).toContainText('每天 10:15');
     await expect(second).toContainText('每天 09:00');

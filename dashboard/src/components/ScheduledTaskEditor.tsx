@@ -1,6 +1,7 @@
+import { flushSync } from 'react-dom';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Gauge, History, Loader2, Plus, XCircle } from 'lucide-react';
+import { Gauge, Loader2, Plus, XCircle } from 'lucide-react';
 import { agentSupports, builtinAgentDescriptors } from '../lib/agents';
 import { api, type Project, type ScheduleKind, type ScheduledNewMode, type ScheduledTask, type ScheduledTaskInput, type ScheduledTaskRun, type ScheduledConditionGroup, type Session } from '../lib/api';
 import { DAYS, formatScheduledDate, sessionScheduleDialogWidth } from '../lib/scheduled-tasks';
@@ -214,6 +215,13 @@ export function ScheduledTaskEditor({
   const [initialEditor] = useState<EditorState>(() => selectedTask ? editorFromTask(selectedTask)
     : { ...emptyEditor(), targetType: channelOnly ? 'existing' : 'new' });
   const [editor, setEditor] = useState(initialEditor);
+  const [tab, setTab] = useState('settings');
+  const promptInput = useRef<HTMLTextAreaElement>(null);
+  const tabs = [
+    { id: 'settings', label: '设置与触发条件' },
+    { id: 'prompt', label: '提示词' },
+    ...(selectedTask ? [{ id: 'runs', label: '执行记录' }] : []),
+  ];
   const selectedTargetSession = boundSession ?? sessions.find(session => session.id === editor.targetSessionId);
   const project=queryClient.getQueryData<{projects:import('../lib/api').Project[]}>(['projects'])?.projects.find(project=>project.id===projectId);
   const providers=(project?.agent_catalog??builtinAgentDescriptors()).filter(agent=>agent.capabilities.launch&&(!project?.tool_access||project.tool_access.session_clients.includes(agent.id)));
@@ -235,8 +243,8 @@ export function ScheduledTaskEditor({
   const runsQuery = useQuery({
     queryKey: ['scheduled-task-runs', editor.id],
     queryFn: () => api.scheduledTasks.runs(editor.id!),
-    enabled: !boundSession && !!editor.id,
-    refetchInterval: !boundSession && editor.id ? 15_000 : false,
+    enabled: tab === 'runs' && !!editor.id,
+    refetchInterval: 15_000,
   });
 
   const availableTargets = channelTarget
@@ -261,7 +269,6 @@ export function ScheduledTaskEditor({
     mutationFn: async () => {
       if (!channelTarget && (!projectId || projects && !projectMap.has(projectId))) throw new Error('请选择有权操作的项目');
       if (!editor.name.trim()) throw new Error('请输入任务名称');
-      if (!editor.prompt.trim()) throw new Error('请输入提示词');
       if (editor.targetType === 'existing' && !editor.targetSessionId) throw new Error('请选择目标 agent');
       if (editor.scheduleKind === 'weekly' && editor.weeklyDays.length === 0) throw new Error('请至少选择一天');
       const parseOptionalInteger = (value: string, label: string, max: number) => {
@@ -342,6 +349,7 @@ export function ScheduledTaskEditor({
         ? api.scheduledTasks.update(editor.id, payload)
         : api.scheduledTasks.create(payload);
     },
+    onError: () => setTab('settings'),
     onSuccess: ({task}) => {
       queryClient.setQueriesData<{tasks:ScheduledTask[]}>({queryKey:['scheduled-tasks']}, old => old && ({
         tasks:old.tasks.map(row => row.id === task.id ? task : row),
@@ -413,16 +421,43 @@ export function ScheduledTaskEditor({
           </button>
         </div>}
       >
-        {saveMutation.error && <p role="alert" className="mb-3 text-xs text-[var(--error)]">{saveMutation.error.message}</p>}
-        <form id={formId} className="schedule-editor" onSubmit={event => {
+        <div className="schedule-tabs" role="tablist" aria-label="定时任务编辑" onKeyDown={event => {
+          const index = tabs.findIndex(item => item.id === tab);
+          const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1
+            : event.key === 'ArrowRight' ? (index + 1) % tabs.length
+            : event.key === 'ArrowLeft' ? (index + tabs.length - 1) % tabs.length : -1;
+          if (next < 0) return;
           event.preventDefault();
-          if (!saveMutation.isPending) saveMutation.mutate();
+          setTab(tabs[next].id);
+          event.currentTarget.querySelectorAll('button')[next].focus();
+        }}>
+          {tabs.map(({ id, label }) => <button key={id} type="button" role="tab" id={`${formId}-${id}-tab`}
+            aria-selected={tab === id} aria-controls={`${formId}-${id}`} tabIndex={tab === id ? 0 : -1}
+            onClick={() => setTab(id)}>{label}</button>)}
+        </div>
+        {saveMutation.error && <p role="alert" className="mb-3 text-xs text-[var(--error)]">{saveMutation.error.message}</p>}
+        <form id={formId} className="schedule-editor" onInvalid={event => {
+          const invalidTab = event.target === promptInput.current ? 'prompt' : 'settings';
+          if (tab !== invalidTab) flushSync(() => setTab(invalidTab));
+          (event.target as HTMLElement).closest('details')?.setAttribute('open', '');
+        }} onSubmit={event => {
+          event.preventDefault();
+          if (saveMutation.isPending) return;
+          if (!editor.prompt.trim()) {
+            flushSync(() => setTab('prompt'));
+            promptInput.current?.setCustomValidity('请输入提示词');
+            promptInput.current?.reportValidity();
+            return;
+          }
+          saveMutation.mutate();
         }}>
           <fieldset disabled={saveMutation.isPending} className="min-w-0">
+          <div role="tabpanel" id={`${formId}-settings`} aria-labelledby={`${formId}-settings-tab`} hidden={tab !== 'settings'}>
           <section aria-label="定时任务设置" className="min-w-0">
-            <div className="compact-form space-y-3 p-3">
+            <div className="compact-form">
               <div className="min-w-0 space-y-3">
-              <div className="flex flex-wrap items-end gap-3">
+                  <datalist id={timezoneListId}><option value="Asia/Taipei" /><option value="Asia/Shanghai" /><option value="UTC" /><option value="America/Los_Angeles" /><option value="Europe/London" /></datalist>
+              <div className="schedule-timing flex flex-wrap items-end gap-3">
                 <label className="w-[360px] max-w-full space-y-1 text-xs">
                   <span style={{ color: 'var(--text-secondary)' }}>任务名称</span>
                   <input ref={nameInput} value={editor.name} onChange={(event) => setEditor({ ...editor, name: event.target.value })} maxLength={120} placeholder="例如：每日代码巡检" className={fieldClass} style={fieldStyle} />
@@ -443,7 +478,6 @@ export function ScheduledTaskEditor({
                 <label className="w-56 max-w-full space-y-1 text-xs">
                   <span style={{ color: 'var(--text-secondary)' }}>时区</span>
                   <input value={editor.timezone} onChange={(event) => setEditor({ ...editor, timezone: event.target.value })} list={timezoneListId} className={fieldClass} style={fieldStyle} />
-                  <datalist id={timezoneListId}><option value="Asia/Taipei" /><option value="Asia/Shanghai" /><option value="UTC" /><option value="America/Los_Angeles" /><option value="Europe/London" /></datalist>
                 </label>
 
                   <label className="block w-40 space-y-1 text-xs"><span style={{ color: 'var(--text-secondary)' }}>执行周期</span>
@@ -483,7 +517,7 @@ export function ScheduledTaskEditor({
                     {inactivePolicyField}
                   </div>
                 ) : (
-                  <div className="mt-2 flex flex-wrap items-start gap-3">
+                  <div className="schedule-agent mt-2 flex flex-wrap items-start gap-3">
                     <label className="block w-44 space-y-1 text-xs"><span style={{ color: 'var(--text-secondary)' }}>agent 类型</span><select aria-label="新建 agent 类型" value={editor.newMode} onChange={(event) => setEditor({ ...editor, newMode: event.target.value as ScheduledNewMode })} className={fieldClass} style={fieldStyle}><option value="session">Session</option><option value="terminal">Terminal</option></select></label>
                     {editor.newMode!=='terminal'&&<label className="block w-56 space-y-1 text-xs"><span style={{ color: 'var(--text-secondary)' }}>Agent</span><select aria-label="Agent 类型" value={editor.newCliType} onChange={(event) => setEditor({...editor,newCliType:event.target.value})} className={fieldClass} style={fieldStyle}>{providers.map(agent=><option key={agent.id} value={agent.id}>{agent.label}</option>)}</select></label>}
                     {showCodexSettings && <>
@@ -498,11 +532,6 @@ export function ScheduledTaskEditor({
                 )}
                 </>}
               </div>
-
-              <label className="block space-y-1.5 text-xs">
-                <span className="text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>发送内容</span>
-                <textarea aria-label="提示词" value={editor.prompt} onChange={(event) => setEditor({ ...editor, prompt: event.target.value })} rows={7} maxLength={100000} placeholder="到时间后发送给 agent 的完整指令…" className={`${fieldClass} min-h-36 resize-y leading-relaxed`} style={fieldStyle} />
-              </label>
 
               <section aria-label="执行配置" className="space-y-2">
                 <div className="condition-workspace">
@@ -568,19 +597,27 @@ export function ScheduledTaskEditor({
             </div>
 
           </section>
+          </div>
+          <div role="tabpanel" id={`${formId}-prompt`} aria-labelledby={`${formId}-prompt-tab`} hidden={tab !== 'prompt'}>
+            <textarea ref={promptInput} aria-label="提示词" value={editor.prompt}
+              onChange={event => {
+                event.target.setCustomValidity('');
+                setEditor({ ...editor, prompt: event.target.value });
+              }}
+              maxLength={100000} placeholder="到时间后发送给 agent 的完整指令…"
+              className={`${fieldClass} block h-[min(55dvh,600px)] resize-y leading-relaxed`} style={fieldStyle} />
+          </div>
           </fieldset>
           </form>
 
-            {selectedTask && !boundSession && (
-              <section aria-label="任务运行情况" className="rounded-xl border" style={{ borderColor: 'var(--border)', background: 'var(--bg-secondary)' }}>
-                <div className="space-y-1 px-3 py-2">
-                  <h2 className="text-sm font-semibold">运行情况</h2>
+          {selectedTask && (
+            <div role="tabpanel" id={`${formId}-runs`} aria-labelledby={`${formId}-runs-tab`} hidden={tab !== 'runs'}>
+              {tab === 'runs' && <section aria-label="任务运行情况">
+                <div className="mb-2 space-y-1">
                   <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>下次触发：{formatScheduledDate(selectedTask.next_run_at, selectedTask.timezone)} · 上次派发：{selectedTask.last_run_at ? formatScheduledDate(selectedTask.last_run_at, selectedTask.timezone) : '尚未派发'} · 成功派发 {selectedTask.successful_runs} 次 · 连续派发失败 {selectedTask.consecutive_failures} 次</p>
                   {(selectedTask.stop_reason || selectedTask.last_error || selectedTask.daily_pause_reason || selectedTask.waiting_reason) && <p className="text-xs" style={{ color: selectedTask.last_error ? 'var(--error)' : 'var(--text-secondary)' }}>{selectedTask.stop_reason || selectedTask.last_error || selectedTask.daily_pause_reason || selectedTask.waiting_reason}</p>}
                 </div>
-              <div className="border-t px-4 py-3" style={{ borderColor: 'var(--border)' }}>
-                <div className="mb-2 flex items-center gap-2"><History className="h-3.5 w-3.5" style={{ color: 'var(--text-secondary)' }} /><h3 className="text-xs font-semibold">最近执行</h3></div>
-                <DataTable label="定时任务执行记录" model={runTable} minWidth={760} columnWidths={['w-[20%]', 'w-[13%]', 'w-[13%]', 'w-[18%]', 'w-[36%]']} className="max-h-80" loading={runsQuery.isLoading} error={runsQuery.isError ? '执行记录加载失败' : undefined}
+                <DataTable label="定时任务执行记录" model={runTable} minWidth={800} columnWidths={['w-[172px]', 'w-[124px]', 'w-[124px]', 'w-[140px]', 'auto']} className="max-h-[calc(100dvh-210px)]" loading={runsQuery.isLoading} error={runsQuery.isError ? '执行记录加载失败' : undefined}
                   onRetry={() => { void runsQuery.refetch(); }} empty={runTable.rows.length === 0} emptyMessage={runTable.active ? '没有匹配的执行记录' : '还没有执行记录'}>
                       {runTable.rows.map((run) => <tr key={run.id}  >
                           <td className="font-mono tabular-nums">{formatScheduledDate(run.started_at, selectedTask.timezone, true)}</td>
@@ -590,8 +627,8 @@ export function ScheduledTaskEditor({
                           <td className="break-words leading-relaxed">{scheduledRunDetails(run)}</td>
                         </tr>)}
                     </DataTable>
-              </div>
-              </section>
-            )}
+              </section>}
+            </div>
+          )}
   </Dialog>;
 }
