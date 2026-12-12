@@ -10,7 +10,7 @@ import {ProviderAdvancedSettings,ProviderConnectionFields} from './ProviderConne
 import {useProviderUsage} from '../lib/use-provider-usage';
 import {CodexAccountModelExpansion,CodexAccountProvider,useCodexAccountQuota} from './CodexAccountProvider';
 import {ConfigFileTable} from './ConfigFileTable';
-import {BalanceSummary,useEngineBalance} from './CodexEngineBalance';
+import {BalanceSummary} from './CodexEngineBalance';
 import {CodexAccountProviderEditor} from './CodexAccountProviderEditor';
 import {ClaudeProviderEditor} from './ClaudeProviderEditor';
 import { Fragment, useEffect, useRef, useState } from "react";
@@ -603,8 +603,6 @@ function ProviderEditor({
   accountMode?: boolean;
 }) {
   const queryClient = useQueryClient();
-  const nativeDetails=useQuery({queryKey:['codex-account-details','native'],queryFn:()=>api.codexEnvironments.details('native'),enabled:nativeApi,retry:false});
-  const nativeBalance=useEngineBalance('native',nativeApi&&!readOnly);
   const usage=useProviderUsage(initialProvider.id==='native'?'native':'provider:'+initialProvider.id);
   const [provider,setProvider]=useState(initialProvider);
   const [renameOpen,setRenameOpen]=useState(false);
@@ -649,20 +647,20 @@ function ProviderEditor({
   const [selectedModels, setSelectedModels] = useState<string[]>(
     provider.models,
   );
+  const managedModels=provider.id!=='native'||nativeApi;
+  const [defaultsDirty,setDefaultsDirty]=useState(false);
+  const [manualModel,setManualModel]=useState('');
   const modelConfigs=useQuery({queryKey:['agent-model-configs',agentId,provider.id],
-    queryFn:()=>api.agentManagement.modelConfigs(agentId),enabled:provider.id!=='native',retry:false});
+    queryFn:()=>api.agentManagement.modelConfigs(agentId),enabled:managedModels,retry:false});
   const [modelEdits,setModelEdits]=useState<Record<string,{contextWindow?:string;supportsImages?:boolean}>>({});
   const modelEditsDirty=Object.keys(modelEdits).length>0;
   type ProviderProbeResult = {models:DetectedAgentModel[];protocol?:'responses'|'chat_completions'};
   const [probeResult,setProbeResult]=useState<ProviderProbeResult>();
-  const managedModels=provider.id!=='native';
   const connectionChanged=fields.baseUrl?.trim()!==initialFields.baseUrl?.trim()||saveApiKey;
   const rateOnly = rateChanged && !modelEditsDirty && !probeResult && !saveApiKey && displayName.trim()===provider.name &&
     JSON.stringify(selectedModels)===JSON.stringify(provider.models) &&
     provider.fields.every(field=>field.key==='providerRateMultiplier'||fields[field.key]===initialFields[field.key]);
-  const availableModels = provider.id === "native"
-    ? splitLines(fields.models || "")
-    : selectedModels;
+  const availableModels = splitLines(fields.models || '');
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -683,10 +681,10 @@ function ProviderEditor({
   });
   useEffect(() => {
     const original = providerFields(provider);
-    onDirtyChange(provider.fields.some(field=>fields[field.key]!==original[field.key])||
+    onDirtyChange(defaultsDirty||provider.fields.some(field=>fields[field.key]!==original[field.key])||
       displayName!==provider.name||saveApiKey||modelEditsDirty||!!probeResult||
       JSON.stringify(selectedModels)!==JSON.stringify(provider.models));
-  }, [fields, provider, displayName,saveApiKey,selectedModels,modelEditsDirty,probeResult,onDirtyChange]);
+  }, [defaultsDirty,fields, provider, displayName,saveApiKey,selectedModels,modelEditsDirty,probeResult,onDirtyChange]);
   const beginEngineOperation = (title: string, message: string) => {
     setOperationTitle(title);
     setError("");
@@ -725,7 +723,7 @@ function ProviderEditor({
       const retained=selectedModels.filter(model=>discovered.includes(model));
       const nextModels=managedModels
         ? connectionChanged&&!probeResult ? retained.length?retained:discovered : selectedModels
-        : nativeApi&&availableModels.length ? availableModels : discovered.length ? discovered : availableModels;
+        : discovered.length ? discovered : availableModels;
       if(!nextModels.length)throw Error('请至少启用一个模型');
       const configuredDefault=fields.defaultModel||provider.defaultModel||'';
       const nextDefault=nextModels.includes(configuredDefault)?configuredDefault:nextModels[0];
@@ -735,7 +733,7 @@ function ProviderEditor({
         [[model,{context_window:Number(patch.contextWindow)}]]);
       const detectedProtocol=discovery?.protocol;
       const result=await api.agentManagement.updateProviderStream(agentId, provider.id, {
-        ...(provider.id!=='native'&&displayName.trim()!==provider.name?{name:displayName.trim()} : {}),
+        ...(managedModels&&displayName.trim()!==provider.name?{name:displayName.trim()} : {}),
         ...(provider.fields.some((field) => field.key === "envKey") &&
         saveApiKey
           ? { apiKey: fields.envKey || "" }
@@ -875,9 +873,9 @@ function ProviderEditor({
   });
   const probeModels = async (): Promise<ProviderProbeResult> => {
     const endpoint=fields.baseUrl?.trim();
-    const options={providerId:provider.id,...(managedModels||connectionChanged||provider.authentication.mode==='uninitialized'
+    const options={providerId:provider.id,...(provider.id!=='native'||connectionChanged||provider.authentication.mode==='uninitialized'
       ? {endpoint,apiKey:fields.envKey||undefined} : {})};
-    const result=agentId==='codex'&&(managedModels||nativeApi&&connectionChanged)
+    const result=agentId==='codex'&&(provider.id!=='native'||nativeApi&&connectionChanged)
       ? await api.agentManagement.detectProvider(agentId,options)
       : await api.agentManagement.detectModels(agentId,options);
     if(!result.models.length)throw Error('Provider 未返回可用模型');
@@ -931,7 +929,7 @@ function ProviderEditor({
           <p>{liveProvider.statusText}</p>
         </div>
         <div className="agent-management-status-row">
-          {provider.id==='native'&&!readOnly && <button type="button" className="agent-management-button" disabled={busy} onClick={()=>{setRenameValue(liveProvider.name);setRenameError('');setRenameOpen(true);}}>重命名</button>}
+          {provider.id==='native'&&!nativeApi&&!readOnly && <button type="button" className="agent-management-button" disabled={busy} onClick={()=>{setRenameValue(liveProvider.name);setRenameError('');setRenameOpen(true);}}>重命名</button>}
           <span
             className={`agent-management-pill ${statusTone(liveProvider.status)}`}
             title={liveProvider.statusText}
@@ -1021,11 +1019,11 @@ function ProviderEditor({
         </div>
       </header>
       {runtimeOpen&&<Dialog appearance="manager" title="Engine 运行信息" size="lg" onClose={()=>setRuntimeOpen(false)}><dl className="provider-runtime"><dt>实际启动命令</dt><dd><pre>{liveProvider.launchCommand||'未提供'}</pre></dd><dt>CODEX_HOME</dt><dd><code>{liveProvider.codexHome||'未提供'}</code></dd><dt>认证方式</dt><dd>{liveProvider.authentication.method}</dd></dl></Dialog>}
-      {provider.id==='native'&&<AgentDefaultsEditor
+      {provider.id==='native'&&!nativeApi&&<AgentDefaultsEditor
         agentId={agentId}
         defaults={defaults}
         readOnly={readOnly}
-        onDirtyChange={onDirtyChange}
+        onDirtyChange={setDefaultsDirty}
       />}
       <section className="agent-management-section agent-management-engine-settings">
         {!readOnly&&!accountMode&&<p className="codex-account-description">钱包余额：<BalanceSummary id={provider.id==='native'?'native':'provider:'+provider.id}/></p>}
@@ -1056,7 +1054,7 @@ function ProviderEditor({
           error={error} success={saved||detect.isSuccess}
           successMessage={saved?'Provider 已保存':'Provider 模型探测完成'}/>}
 
-          {provider.id!=='native'&&<ProviderConnectionFields name={displayName} endpoint={fields.baseUrl||''} apiKey={fields.envKey||''}
+          {managedModels&&<ProviderConnectionFields name={displayName} endpoint={fields.baseUrl||''} apiKey={fields.envKey||''}
             endpointLabel="OpenAI 兼容 API 地址" configured={provider.fields.some(field=>field.key==='envKey'&&field.configured)} disabled={readOnly||busy}
             onChange={(field,value)=>{
               if(field==='name'){setDisplayName(value);return;}
@@ -1085,13 +1083,6 @@ function ProviderEditor({
             {invalidContext&&<p role="alert">上下文长度须为 1 至 10,000,000 之间的整数。</p>}
             {!readOnly&&!selectedModels.length&&<p role="alert">请至少启用一个模型。</p>}
           </section>}
-          {nativeApi&&<div className="agent-management-form agent-management-engine-form">
-            <label className="agent-management-field agent-management-field-baseUrl"><span>OpenAI 兼容 API 地址<b aria-label="必填">*</b><InfoTip text="保存到 Codex config.toml 当前 Provider；重启 Engine 后生效。" /></span><input aria-label="OpenAI 兼容 API 地址" inputMode="url" value={fields.baseUrl||''} disabled={readOnly||busy} placeholder="https://api.example.com/v1" onChange={event=>{clearProbe();setFields(current=>({...current,baseUrl:event.target.value}));}}/></label>
-            <label className="agent-management-field"><span>API Key{nativeBalance.data?.error!=='missing_key'&&<small className="agent-management-configured">已配置</small>}<InfoTip text="平台加密保存，不写入 config.toml 或前端回显；重启 Engine 后生效。" /></span><input aria-label="API Key" type="password" autoComplete="new-password" value={fields.envKey||''} disabled={readOnly||busy} placeholder={nativeBalance.data?.error==='missing_key'?'输入 API Key':'留空保持当前凭据'} onChange={event=>{clearProbe();setSaveApiKey(!!event.target.value);setFields(current=>({...current,envKey:event.target.value}));}}/></label>
-            <label className="agent-management-field"><span>CODEX_HOME<InfoTip text="原生 Provider 共用当前进程的 Codex 目录；切换目录请新建独立 API Provider。" /></span><input aria-label="CODEX_HOME" value={nativeDetails.data?.details.home||provider.codexHome||''} readOnly /></label>
-            <label className="agent-management-field"><span>模型<b aria-label="必填">*</b><InfoTip text="每行一个模型 ID；保存时同步 Codex 模型目录。" /></span><textarea aria-label="模型" rows={3} value={fields.models||''} disabled={readOnly||busy} onChange={event=>setFields(current=>({...current,models:event.target.value}))}/></label>
-            <label className="agent-management-field"><span>默认模型<InfoTip text="新会话默认模型；必须来自上方模型列表。" /></span><input aria-label="默认模型" value={fields.defaultModel||''} disabled={readOnly||busy} onChange={event=>setFields(current=>({...current,defaultModel:event.target.value}))}/></label>
-          </div>}
           {!accountMode&&provider.id==='native'&&provider.authentication.mode==='uninitialized'&&!readOnly&&saveApiKey&&<div className="agent-management-form agent-management-engine-form">
             <label className="agent-management-field agent-management-field-baseUrl"><span>OpenAI 兼容 API 地址<b aria-label="必填">*</b><InfoTip text="保存到 Codex config.toml 当前 Provider；重启 Engine 后生效。" /></span><input aria-label="OpenAI 兼容 API 地址" inputMode="url" value={fields.baseUrl||''} disabled={readOnly||busy} placeholder="https://api.example.com/v1" onChange={event=>setFields(current=>({...current,baseUrl:event.target.value}))}/></label>
             <label className="agent-management-field"><span>API Key<b aria-label="必填">*</b><InfoTip text="平台加密保存，不写入 config.toml 或前端回显；重启 Engine 后生效。" /></span><input aria-label="API Key" type="password" autoComplete="new-password" value={fields.envKey||''} disabled={readOnly||busy} placeholder="输入 API Key" onChange={event=>{setFields(current=>({...current,envKey:event.target.value}));}}/></label>
@@ -1108,9 +1099,28 @@ function ProviderEditor({
               </button>
             </div>
           </div>}
-          {rateField&&<div className="agent-management-form agent-management-engine-form">
-            <FieldEditor field={rateField} value={fields.providerRateMultiplier||''} disabled={readOnly||busy}
-              onChange={value=>setFields(current=>({...current,providerRateMultiplier:String(value)}))}/>
+          {(rateField||nativeApi)&&<div className="agent-management-form agent-management-engine-form">
+            {rateField&&<FieldEditor field={rateField} value={fields.providerRateMultiplier||''} disabled={readOnly||busy}
+              onChange={value=>setFields(current=>({...current,providerRateMultiplier:String(value)}))}/>}
+            {nativeApi&&<label className="agent-management-field"><span>默认模型</span>
+              <select aria-label="默认模型" disabled={readOnly||busy||!selectedModels.length}
+                value={selectedModels.includes(fields.defaultModel)?fields.defaultModel:selectedModels[0]??''}
+                onChange={event=>setFields(current=>({...current,defaultModel:event.target.value}))}>
+                {selectedModels.map(model=><option key={model}>{model}</option>)}
+              </select>
+            </label>}
+            {nativeApi&&!readOnly&&<form className="agent-management-field" onSubmit={event=>{
+              event.preventDefault();
+              const model=manualModel.trim();
+              if(!model||selectedModels.includes(model))return;
+              setSelectedModels(current=>[...current,model]);
+              setManualModel('');
+            }}>
+              <label htmlFor="native-model-id">手动添加模型</label>
+              <div className="flex gap-2"><input id="native-model-id" className="min-w-0 flex-1" placeholder="模型 ID" maxLength={200} value={manualModel} disabled={busy} onChange={event=>setManualModel(event.target.value)}/>
+                <button type="submit" className="agent-management-button" aria-label="添加模型" title="添加模型" disabled={busy||!manualModel.trim()||selectedModels.includes(manualModel.trim())}><Plus size={14}/></button>
+              </div>
+            </form>}
           </div>}
           {!accountMode&&provider.fields.some(field=>!['models','defaultModel','baseUrl','envKey','providerRateMultiplier'].includes(field.key))&&<ProviderAdvancedSettings label="Codex 设置">
            <div className="agent-management-form agent-management-engine-form">
@@ -1139,10 +1149,11 @@ function ProviderEditor({
               ))}
            </div>
           </ProviderAdvancedSettings>}
-          {nativeApi&&!readOnly&&<div className="agent-management-actions"><button type="button" className="agent-management-button" disabled={busy||!fields.baseUrl} onClick={()=>detect.mutate()}>探测模型</button><button type="button" className="agent-management-button agent-management-button-primary" disabled={busy||!rateOnly&&(usage.busy||!usage.verified)} onClick={()=>update.mutate()}><Save size={13}/>{rateOnly?'保存倍率':'保存连接配置并重启 Engine'}</button></div>}
-          {nativeApi&&!rateOnly&&<p className="agent-management-hint">保存前会校验模型并确认 Provider 没有运行中的任务。更改地址或密钥后会重启 Engine。</p>}
+          {nativeApi&&defaults.some(field=>!field.readOnly)&&<ProviderAdvancedSettings label="会话默认值">
+            <AgentDefaultsEditor agentId={agentId} defaults={defaults} readOnly={readOnly} onDirtyChange={setDefaultsDirty}/>
+          </ProviderAdvancedSettings>}
       </section>
-      {!readOnly&&!nativeApi&&!accountMode&&<div className="agent-management-actions"><button type="button" className="agent-management-button agent-management-button-primary" disabled={busy||!(rateOnly)&&(usage.busy||!usage.verified||invalidContext||!selectedModels.length||modelConfigs.isPending||modelConfigs.isError)} onClick={()=>update.mutate()}><Save size={13}/>{rateOnly?'保存倍率':provider.enabled?'保存并重启':'保存'}</button></div>}
+      {!readOnly&&managedModels&&<div className="agent-management-actions"><button type="button" className="agent-management-button agent-management-button-primary" disabled={busy||!rateOnly&&(usage.busy||!usage.verified||invalidContext||!selectedModels.length||modelConfigs.isPending||modelConfigs.isError)} onClick={()=>update.mutate()}><Save size={13}/>{rateOnly?'保存倍率':provider.enabled?'保存并重启':'保存'}</button></div>}
       {operationOpen&&<Dialog appearance="manager" title={operationTitle} busy={busy} onClose={()=>{setOperationTitle('');setError('');}}>
         <OperationStatus busy={engineOperation.busy} message={engineOperation.message} progress={engineOperation.progress}
           success={engineOperation.success} successMessage={engineOperation.message} error={engineOperation.error}/>
@@ -1429,7 +1440,7 @@ export function AgentManagementPanel({readOnly = false}: {readOnly?:boolean}) {
   });
   const environments = accounts.data?.environments ?? [];
   const nativeApiConfigured = (provider?:AgentProviderState) => provider?.id==='native'
-    && (provider.authentication.mode==='api' || provider.fields.some(field=>field.key==='envKey'&&field.configured)
+    && (provider.authentication.mode==='api' || !provider.authentication.mode && provider.fields.some(field=>field.key==='envKey'&&field.configured)
     && !!valueText(provider.fields.find(field=>field.key==='baseUrl')?.value));
   const allStates = agents.map(({state},index)=>states[index].data?.state ?? state);
   const codex = allStates.find(state=>state.agent.id==='codex');
@@ -1448,7 +1459,7 @@ export function AgentManagementPanel({readOnly = false}: {readOnly?:boolean}) {
         connection:valueText(liveProvider.fields.find(field=>field.key==='baseUrl')?.value),
         auth:mode==='api'?'API Key':mode==='account'?'账号':liveProvider.authentication.mode==='api'?'API Key':provider.kind==='native'||provider.kind==='official'?'原生':'待检测',
         authMode:mode,
-        balanceId:codex && mode==='api' ? environment?.id ?? `provider:${provider.id}` : undefined,
+        balanceId:codex && mode==='api' ? environment?.id ?? (provider.id==='native'?'native':`provider:${provider.id}`) : undefined,
       };
     });
     if (codex) for (const environment of environments.filter(item=>item.kind==='account')) providers.push({
@@ -1566,8 +1577,8 @@ export function AgentManagementPanel({readOnly = false}: {readOnly?:boolean}) {
     {dialog && <Dialog appearance="manager" className="agent-provider-dialog" title={title} size="image" width={1160}
       maxWidth="calc(100vw - 32px)" busy={busy} onClose={close} initialFocus={dialogStart}
       actions={dialog.type==='edit' && editRow?.state?.agent.id==='codex' &&
-        (editEnvironment?.kind==='account'||editProvider?.id==='native') && !dialog.accountDetails &&
-        <button type="button" className="agent-management-button" disabled={busy} onClick={toggleDetails}>{editNativeApi?'账号详情':'配置文件与状态'}</button>}>
+        (editEnvironment?.kind==='account'||editProvider?.id==='native'&&!editNativeApi) && !dialog.accountDetails &&
+        <button type="button" className="agent-management-button" disabled={busy} onClick={toggleDetails}>配置文件与状态</button>}>
       <div ref={dialogStart} tabIndex={-1} className="agent-provider-dialog-content">
       {dialog.type==='add' ? <>
         <div className="agent-provider-dialog-options">

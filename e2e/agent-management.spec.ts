@@ -36,6 +36,46 @@ test('starts an enabled offline API Engine with bound agent usage unavailable', 
   await expect(dialog.getByRole('button', {name:'重启 Engine'})).toBeDisabled();
 });
 
+test('edits native API models in the shared Provider layout on desktop and mobile', async ({page}) => {
+  const auth = await (await page.request.get('/api/auth/status')).json();
+  expect((await page.request.post(auth.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
+    data: {username:'e2e-admin', password:'test-password'},
+  })).ok()).toBeTruthy();
+  const state = stateFor('codex');
+  const provider = {...state.providers[0], id:'native', name:'Native API', kind:'native',
+    authentication:{mode:'api', status:'authenticated', method:'API Key'},
+    models:['model-a','model-b'], defaultModel:'model-a', fields:[...state.providers[0].fields,
+      {key:'models',type:'string-list',value:['model-a','model-b']},
+      {key:'defaultModel',type:'text',value:'model-a'}, {key:'envKey',type:'password',value:'',configured:true},
+    ]};
+  await page.route('**/api/codex/environments?management=true', route => route.fulfill({json:{users:[],
+    environments:[{id:'native',name:provider.name,kind:'native',enabled:true,auth_mode:'api'}]}}));
+  await page.route('**/api/codex/environments/native/usage', route => route.fulfill({json:{tabs:[],busy:false,verified:true}}));
+  await page.route('**/api/agent-management**', route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith('/providers/native')) return route.fulfill({json:{provider}});
+    if (path.endsWith('/model-configs') || path.endsWith('/model-catalog')) return route.fulfill({json:{models:[]}});
+    const current = {...state, providers:[provider]};
+    return route.fulfill({json:path.endsWith('/codex') ? {state:current} : {agents:[{agent:state.agent,state:current}]}});
+  });
+  await page.goto('/');
+  await page.getByTitle('My account').click();
+  await page.getByRole('button', {name:'Agent 配置'}).click();
+  await page.getByRole('button', {name:'编辑 Native API · Codex'}).click();
+  const dialog = page.getByRole('dialog', {name:'编辑 Provider · Native API'});
+  const connection = dialog.locator('.provider-connection-fields input');
+  await expect(connection).toHaveCount(3);
+  expect(await connection.evaluateAll(inputs => new Set(inputs.map(input => input.getBoundingClientRect().top)).size)).toBe(1);
+  await dialog.getByRole('checkbox', {name:'启用 model-a'}).uncheck();
+  await expect(dialog.getByLabel('默认模型', {exact:true})).toHaveValue('model-b');
+  await page.setViewportSize({width:390,height:844});
+  await expect(dialog).toBeInViewport();
+  await dialog.getByLabel('model-b 上下文长度').fill('128000');
+  await dialog.getByLabel('model-b 图片输入').check();
+  await expect(dialog.getByRole('button', {name:'保存并重启'})).toBeEnabled();
+  expect(await dialog.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+});
+
 test('shows Agent-specific settings for Codex and Claude', async ({ page }) => {
   const status = await (await page.request.get('/api/auth/status')).json();
   expect((await page.request.post(status.needsSetup ? '/api/auth/setup' : '/api/auth/login', {

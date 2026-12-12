@@ -255,7 +255,8 @@ test('daily use groups in a centered dialog and updates from another project', a
 
   const apiDb = new Database(join(root, 'agentmanager.db'));
   try {
-    apiDb.prepare("INSERT INTO settings(key,value) VALUES('agent_management_codex',?)").run(JSON.stringify({
+    apiDb.prepare(`INSERT INTO settings(key,value) VALUES('agent_management_codex',?)
+      ON CONFLICT(key) DO UPDATE SET value=json_insert(settings.value, '$.providers[#]', json_extract(excluded.value, '$.providers[0]'))`).run(JSON.stringify({
       defaults:{},providers:[{id:'metered',name:'Metered API',kind:'responses',enabled:true,fields:{baseUrl:'https://example.invalid/v1'}}],
     }));
     apiDb.prepare(`INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id,native_session_id,agent_environment_id)

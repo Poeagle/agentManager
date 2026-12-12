@@ -398,6 +398,8 @@ describe('native Codex Provider connection editing', () => {
   vi.stubEnv('CODEX_HOME',home);
   try{
    const management=codexManagement({id:'codex',label:'Codex'} as any);
+   await expect(management.updateProvider('native',{fields:{models:['model-a']}})).rejects.toMatchObject({statusCode:409});
+   await expect(management.updateModelConfigs!([{provider:'native',model:'model-a',contextWindow:50000}])).rejects.toMatchObject({statusCode:409});
    const state=await management.updateProvider('native',{
     apiKey:'sk-native-secret',
     fields:{baseUrl:'https://new.example/v1',models:['model-a','model-b'],defaultModel:'model-b'},
@@ -480,26 +482,38 @@ describe('native Codex Provider connection editing', () => {
    '',
    '[model_providers.wanzhao]',
    'name = "Wanzhao"',
+   'env_key = "FIXTURE_API_KEY"',
    'base_url = "https://existing.example/v1"',
    'wire_api = "responses"',
    '',
   ].join('\n'));
   writeFileSync(catalog,JSON.stringify({models:[
    {slug:'model-a',display_name:'Model A',context_window:100000},
-   {slug:'model-b',display_name:'Model B',context_window:100000},
+   {slug:'model-b',display_name:'Model B',context_window:100000,input_modalities:['text','image']},
   ]}));
   vi.stubEnv('CODEX_HOME',home);
+  vi.stubEnv('FIXTURE_API_KEY','fixture');
   try{
    const management=codexManagement({id:'codex',label:'Codex'} as any);
    const before=await management.inspectProvider?.('native');
    const state=await management.updateProvider('native',{
-    fields:{models:['model-a'],defaultModel:'model-a'},
+    name:'Native API',fields:{models:['model-a'],defaultModel:'model-a',availableModels:['model-a','model-b'],
+     modelContextOverrides:JSON.stringify({'model-a':{context_window:320000}}),modelImageOverrides:JSON.stringify({'model-a':true})},
    });
    const config=readFileSync(join(home,'config.toml'),'utf8');
    expect(config).toContain('base_url = "https://existing.example/v1"');
    expect(config).toContain('model = "model-a"');
    expect(JSON.parse(readFileSync(catalog,'utf8')).models.map((model:{slug:string})=>model.slug)).toEqual(['model-a']);
+   expect(JSON.parse(readFileSync(catalog,'utf8')).models[0]).toMatchObject({context_window:320000,max_context_window:320000,input_modalities:['text','image']});
+   const models=(await management.readModelConfigs!()).filter(model=>model.provider==='native');
+   expect(models.map(model=>model.model)).toEqual(['model-a','model-b']);
+   expect(models[0]).toMatchObject({contextWindow:320000,supportsImages:true});
+   expect(models[1]).toMatchObject({contextWindow:100000,supportsImages:true});
+   const edited=await management.updateModelConfigs!([{provider:'native',model:'model-a',contextWindow:200000,supportsImages:false}]);
+   expect(edited.filter(model=>model.provider==='native').map(model=>model.model)).toEqual(['model-a','model-b']);
+   expect((await management.readModelConfigs!())[0]).toMatchObject({contextWindow:200000,supportsImages:false});
    expect(state.providers.find(provider=>provider.id==='native')).toMatchObject({
+    name:'Native API',
     status:before?.status,
     fields:expect.arrayContaining([
      expect.objectContaining({key:'baseUrl',value:'https://existing.example/v1'}),

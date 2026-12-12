@@ -151,7 +151,9 @@ Codex Engine 属于平台管理资源。默认 Engine 和各 Provider Engine 由
 启动，Socket、PID、日志和启动元数据保存在数据库专属目录；Web 服务重启只重新验证并附着，
 不会创建第二个所有者。生产启动会解除旧的 `com.ymchen.codex-engine*` launchd 作业，
 保存的 Provider 路由优先于环境变量中的外部路由。模型目录在 Engine 启动时读取，
-修改目录后由用户显式重启对应 Engine。共享原生 Engine 的重启会中断其会话。
+在 Provider 编辑器保存 API 模型表时会检查绑定任务是否空闲并重启已启用的 Engine。单独修改目录文件后需显式重启。共享原生 Engine 的重启会中断其会话。
+
+原生 Codex Provider 按环境认证方式展示，环境尚未确认时读取 Provider 的 `authentication.mode`。账号模式保留账号详情，模型目录只读。API 模式复用独立 API Provider 的连接配置和模型表，支持探测、选择默认模型、编辑上下文长度和图片输入。运行目录只写入启用模型，停用模型的设置按 Provider 和上游地址保留。
 
 平台管理的原生 Codex Engine 启动时通过本机 Socket 完成 Codex 初始化握手。平台在后台探测并恢复失效的 Engine，恢复失败时逐步延长重试间隔。显式停止会暂停当前后端进程的自动恢复，手动启动或重启会恢复监测。自动恢复沿用原有 Socket、配置和会话历史。Linux 系统服务使用本机用户级 systemd 时，从独立用户 scope 启动 Codex Engine 和终端桥接，让仍在运行的原生轮次在平台服务重启期间继续执行。服务缺少登录环境时，通过对应用户的运行目录连接用户级 systemd。
 

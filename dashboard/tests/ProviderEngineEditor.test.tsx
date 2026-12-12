@@ -42,7 +42,10 @@ it('shows the native API engine in the Provider layout using runtime settings',a
  vi.mocked(api.codexEnvironments.details).mockResolvedValue({details:{id:'native',checked_at:'',home:'/fixture/.codex',executable:'codex',version:null,engine:{state:'connected',pid:1},authentication:{status:'authenticated',type:'apiKey',email:null,plan:null},config:{path:null,exists:true,notice:null},settings:{model:'model-a',base_url:'https://fixture.invalid/v1'},models:[{model:'model-a',name:'Model A'}]}});
  vi.stubGlobal('fetch',vi.fn(async()=>new Response(JSON.stringify({auth_mode:'api',status:'available',amount:5,currency:'USD'}))));
  await open('Native API');expect(await screen.findByRole('textbox',{name:'OpenAI 兼容 API 地址'})).toHaveValue('https://fixture.invalid/v1');
- expect(screen.queryByRole('table',{name:'Provider 模型'})).not.toBeInTheDocument();expect(screen.queryByText('CODEX 登录账号')).not.toBeInTheDocument();vi.unstubAllGlobals();
+ expect(await screen.findByRole('checkbox',{name:'启用 model-a'})).toBeChecked();
+ expect(screen.getByRole('textbox',{name:'显示名称'})).toHaveValue('Native API');
+ expect(screen.queryByRole('button',{name:'账号详情'})).not.toBeInTheDocument();
+ expect(screen.queryByText('CODEX 登录账号')).not.toBeInTheDocument();
 });
 it('opens native API settings even while environment authentication is pending',async()=>{
  provider={...provider,id:'native',name:'Native Pending',kind:'native',authentication:{status:'authenticated',method:'API Key',mode:'api'},models:['model-a'],defaultModel:'model-a',codexHome:'/fixture/.codex',fields:[
@@ -61,11 +64,11 @@ it('opens native API settings even while environment authentication is pending',
  expect(within(dialog).queryByText('账号与运行状态')).not.toBeInTheDocument();
 });
 it('keeps a native Codex account in the account details instead of the API form',async()=>{
- provider={...provider,id:'native',name:'Native Account',kind:'native',models:['model-a'],defaultModel:'model-a',codexHome:'/fixture/.codex',fields:[
-  {key:'baseUrl',label:'OpenAI 兼容 API 地址',type:'text',value:'',required:true},
-  {key:'envKey',label:'API Key',type:'password',value:'',configured:false},
+ provider={...provider,id:'native',name:'Native Account',kind:'native',authentication:{status:'authenticated',method:'ChatGPT',mode:'account'},models:['model-a'],defaultModel:'model-a',codexHome:'/fixture/.codex',fields:[
+  {key:'baseUrl',label:'OpenAI 兼容 API 地址',type:'text',value:'https://old.invalid',required:true},
+  {key:'envKey',label:'API Key',type:'password',value:'',configured:true},
  ]};state={...state,providers:[provider]};
- vi.mocked(api.codexEnvironments.management).mockResolvedValue({environments:[{id:'native',name:'Native Account',kind:'native',enabled:true,auth_mode:'account',allowed_user_ids:null}],users:[]});
+ vi.mocked(api.codexEnvironments.management).mockResolvedValue({environments:[{id:'native',name:'Native Account',kind:'native',enabled:true,auth_mode:null,allowed_user_ids:null}],users:[]});
  vi.mocked(api.codexEnvironments.details).mockResolvedValue({details:{id:'native',checked_at:'',home:'/fixture/.codex',executable:'codex',version:'0.test',engine:{state:'connected',pid:1},authentication:{status:'authenticated',type:'chatgpt',email:'account@example.invalid',plan:'plus'},config:{path:'/fixture/.codex/config.toml',exists:true,notice:null},settings:{model:'model-a'},models:[{model:'model-a',name:'Model A'}]}});
  const dialog=await open('Native Account');
  expect(await within(dialog).findByRole('heading',{name:'账号与运行状态'})).toBeInTheDocument();
@@ -74,6 +77,7 @@ it('keeps a native Codex account in the account details instead of the API form'
  fireEvent.click(within(dialog).getByRole('button',{name:'编辑配置'}));
  expect(within(dialog).getByRole('button',{name:'重命名'})).toBeInTheDocument();
  expect(within(dialog).queryByRole('button',{name:/探测模型/})).not.toBeInTheDocument();
+ expect(within(dialog).queryByRole('checkbox',{name:'启用 model-a'})).not.toBeInTheDocument();
 });
 it.each(['native','account'] as const)('uses the Provider model table for the %s Codex environment',async kind=>{
  const id=kind==='native'?'native':'account:fixture',name='Official';
@@ -134,13 +138,17 @@ it('edits native Codex connection settings without exposing the stored API key',
  expect(endpoint).not.toHaveAttribute('readonly');expect(key).toHaveValue('');
  fireEvent.change(endpoint,{target:{value:'https://replacement.invalid/v1'}});
  fireEvent.change(key,{target:{value:'sk-replacement-secret'}});
- const modelsEditor=within(dialog).getAllByLabelText('模型').at(-1)!;
- fireEvent.change(modelsEditor,{target:{value:'model-b'}});
- fireEvent.change(within(dialog).getAllByRole('textbox',{name:'默认模型'}).at(-1)!,{target:{value:'model-b'}});
- fireEvent.click(within(dialog).getByRole('button',{name:'保存连接配置并重启 Engine'}));
+ fireEvent.click(within(dialog).getByRole('button',{name:'探测模型'}));
+ fireEvent.click(await within(dialog).findByRole('checkbox',{name:'启用 model-b'}));
+ fireEvent.click(within(dialog).getByRole('checkbox',{name:'启用 model-a'}));
+ fireEvent.change(within(dialog).getByLabelText('model-b 上下文长度'),{target:{value:'320000'}});
+ fireEvent.click(within(dialog).getByLabelText('model-b 图片输入'));
+ expect(within(dialog).getByRole('combobox',{name:'默认模型'})).toHaveValue('model-b');
+ fireEvent.click(within(dialog).getByRole('button',{name:'保存并重启'}));
  await waitFor(()=>expect(api.agentManagement.updateProviderStream).toHaveBeenCalledWith('codex','native',expect.objectContaining({
   apiKey:'sk-replacement-secret',
-  fields:expect.objectContaining({baseUrl:'https://replacement.invalid/v1',models:['model-b'],defaultModel:'model-b'}),
+  fields:expect.objectContaining({baseUrl:'https://replacement.invalid/v1',models:['model-b'],defaultModel:'model-b',
+    modelContextOverrides:JSON.stringify({'model-b':{context_window:320000}}),modelImageOverrides:JSON.stringify({'model-b':true})}),
  }),expect.any(Function)));
  vi.unstubAllGlobals();
 });

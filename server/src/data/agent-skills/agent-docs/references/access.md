@@ -138,6 +138,14 @@ JSON
 
 查看原生 Codex Engine 状态时，调用 `GET /api/agent-management/:agentId/providers/:providerId`，将路径变量分别填为 `codex` 和 `native`。接口需要 Agent API 和设置的读取权限，只有原生协议初始化成功才会报告就绪。短暂断连由平台后台恢复。具备设置写权限的用户可以显式停止 Engine，暂停当前后端进程的恢复，之后用启动或重启恢复监测。
 
+修改原生 Codex 模型前，核对 `provider.authentication.mode`。`account` 的模型目录只读，直接修改返回 409。`api` 模式用 `GET /api/agent-management/:agentId/model-configs` 读取 `provider=native` 的模型配置，包含保存的停用模型。`PUT` 同路径的 `models` 数组可按 `provider` 和 `model` 修改目录中已有模型的 `contextWindow` 和 `supportsImages`。
+
+保存原生 API 模型表需要 Agent API 和设置写权限，先确认绑定任务空闲。`availableModels` 包含所有保留的模型，`models` 是启用项，`defaultModel` 必须已启用。上下文、图片覆盖以 JSON 字符串传递。以下请求会保存目录并重启 Engine，替换示例模型后通过 `platform_api.call` 提交。需要进度流时使用同路径的 `/update-stream`。
+
+```json
+{"endpoint_id":"PUT /api/agent-management/:agentId/providers/:providerId","path_params":{"agentId":"codex","providerId":"native"},"body":{"fields":{"models":["model-a"],"availableModels":["model-a","model-b"],"defaultModel":"model-a","modelContextOverrides":"{\"model-a\":{\"context_window\":128000}}","modelImageOverrides":"{\"model-a\":true}"}}}
+```
+
 独立 Codex Provider 的 Engine 离线时，把环境 ID `provider:<id>` 中的 `<id>` 填入 `providerId`。先用同一 GET 接口核对 Socket 握手状态。经用户授权并具备 Agent API 和设置写权限后，调用 `POST /api/agent-management/:agentId/providers/:providerId/action`，请求体为 `{"action":"start"}`。启动保留原 Provider 的配置和会话绑定，已有可连接的 Engine 会继续运行。仍有进程但握手失败时返回 409，先查对应 Provider 的运行信息。停止或重启需要确认绑定 agent 的任务均已结束。需要读取进度时，使用同路径下的 `action-stream` 端点和文件传输工具。
 
 查询某个 Codex 账号近期的项目消耗时，把同一个请求对象用于 `platform_api.call` 或 `call-api`。日期按响应的 `usage.timezone` 解释，包含开始与结束日。使用 `usage.next_offset` 翻页并保留其余查询参数。每页的 `quota_hours` 都覆盖同一日期范围，汇总时只计一次。项目和模型的 `actual_quota` 是按请求预估费用分摊的百分点。

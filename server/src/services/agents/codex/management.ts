@@ -173,6 +173,17 @@ async function readModelSettings(providerId:string,fields?:StoredProvider['field
   });
 }
 
+async function readAllModelSettings(): Promise<AgentModelConfig[]> {
+  const providers = readAgentManagement('codex').providers;
+  const current = nativeCodexConnectionConfig();
+  const fields = providers.find(provider => provider.id === 'native')?.fields;
+  const native = current.authMode === 'api' && fields?.baseUrl === current.baseUrl ? fields : undefined;
+  return (await Promise.all([
+    readModelSettings('native', native),
+    ...providers.filter(provider => provider.id !== 'native').map(provider => readModelSettings(provider.id, provider.fields)),
+  ])).flat();
+}
+
 async function updateModelConfigsForProvider(providerId: string, updates: AgentModelConfigUpdate[]): Promise<AgentModelConfig[]> {
   const target = await providerCatalogPath(providerId);
   if (!target) throw Object.assign(Error('该 Provider 没有可读取的模型目录'), { statusCode: 409 });
@@ -393,11 +404,8 @@ function writeNativeConfigAtomically(content:string):void {
   }
 }
 
-async function updateNativeProviderCatalog(settings:{models:string[];defaultModel:string;baseUrl:string}):Promise<void> {
-  const config=existsSync(configPath())?readFileSync(configPath(),'utf8'):'';
-  const catalog=catalogPathFromConfig(config);
-  if(!catalog||!existsSync(catalog))return;
-  const parsed=JSON.parse(readFileSync(catalog,'utf8')) as {models?:Array<Record<string,unknown>>};
+async function updateNativeProviderCatalog(catalog:string, settings:{models:string[];baseUrl:string}, fields:StoredProvider['fields']):Promise<void> {
+  const parsed=existsSync(catalog)?JSON.parse(readFileSync(catalog,'utf8')) as {models?:Array<Record<string,unknown>>}:{};
   const existing=new Map((parsed.models||[]).flatMap(item=>
     typeof item.slug==='string'?[[item.slug,item] as const]:[]));
   const template=[...existing.values()].find(model=>
@@ -405,13 +413,20 @@ async function updateNativeProviderCatalog(settings:{models:string[];defaultMode
     && (typeof model.base_instructions==='string'||model.model_messages&&typeof model.model_messages==='object')
   );
   const instructions=await catalogInstructions();
+  const windows=storedModelCapabilities(fields.modelContextOverrides);
   parsed.models=settings.models.map((model,index)=>{
     const previous=existing.get(model);
+    const metadata=providerModelMetadata(model,settings.baseUrl,fields);
+    const context=windows[model]?.context_window??previous?.context_window??metadata.context_window;
+    const images=modelImageOverride(fields,model);
+    const inputs=previous?.input_modalities??metadata.input_modalities??['text'];
     return {
       ...(template||nativeCatalogModelTemplate(model,settings.baseUrl)),
       ...instructions,
       ...previous,
       ...(previous?{}:{slug:model,display_name:model,description:`${model} via ${settings.baseUrl}`}),
+      ...(context!=null?{context_window:context,max_context_window:windows[model]?.context_window??previous?.max_context_window??context}:{}),
+      input_modalities:images===undefined?inputs:applyImageOverride(inputs,images),
       priority:index,
     };
   });
@@ -451,29 +466,6 @@ function nativeCatalogModelTemplate(model:string,baseUrl:string):Record<string,u
   };
 }
 
-async function updateInferredNativeCatalog(settings:{models:string[];defaultModel:string;baseUrl:string}):Promise<void> {
-  const inferred=join(dirname(configPath()),'model-catalog.json');
-  const existing=existsSync(inferred)?JSON.parse(readFileSync(inferred,'utf8')) as {models?:Array<Record<string,unknown>>}:{models:[]};
-  const byModel=new Map((existing.models||[]).flatMap(item=>
-    typeof item.slug==='string'?[[item.slug,item] as const]:[]));
-  const template=(existing.models||[]).find(model=>
-    typeof model.supported_reasoning_levels!=='undefined'&&typeof model.default_reasoning_level!=='undefined'
-    && (typeof model.base_instructions==='string'||model.model_messages&&typeof model.model_messages==='object')
-  );
-  const instructions=await catalogInstructions();
-  existing.models=settings.models.map((model,index)=>{
-    const previous=byModel.get(model);
-    return {
-      ...(template||nativeCatalogModelTemplate(model,settings.baseUrl)),
-      ...instructions,
-      ...previous,
-      ...(previous?{}:{slug:model,display_name:model,description:`${model} via ${settings.baseUrl}`}),
-      priority:index,
-    };
-  });
-  writeFileSync(inferred,JSON.stringify(existing,null,2)+'\n',{encoding:'utf8',mode:0o600});
-}
-
 function validateNativeConnection(input:AgentProviderInput,current:ReturnType<typeof nativeCodexConnectionConfig>):{
   baseUrl:string;
   models:string[];
@@ -492,14 +484,48 @@ function validateNativeConnection(input:AgentProviderInput,current:ReturnType<ty
   return {baseUrl,models,defaultModel:defaultModel||models[0]};
 }
 
+function preserveDisabledModels(fields: AgentProviderInput['fields'], previous: AgentModelConfig[], baseUrl: unknown) {
+  if (!Array.isArray(fields?.availableModels) || !Array.isArray(fields.models)
+    || (fields.baseUrl !== undefined && fields.baseUrl !== baseUrl)) return fields;
+  // Only enabled models are written to the runtime catalog.
+  const options = new Set(fields.availableModels);
+  const enabled = new Set(fields.models);
+  const disabled = previous.filter(model => options.has(model.model) && !enabled.has(model.model));
+  return {...fields,
+    modelContextOverrides:JSON.stringify({
+      ...Object.fromEntries(disabled.filter(model=>model.contextWindow!=null).map(model=>[model.model,{context_window:model.contextWindow}])),
+      ...storedModelCapabilities(fields.modelContextOverrides),
+    }),
+    modelImageOverrides:JSON.stringify({
+      ...Object.fromEntries(disabled.filter(model=>model.supportsImages!=null).map(model=>[model.model,model.supportsImages])),
+      ...storedModelImageOverrides(fields.modelImageOverrides),
+    }),
+  };
+}
+
+function hasCatalogSettings(input: AgentProviderInput) {
+  const fields = input.fields;
+  return fields?.availableModels !== undefined || fields?.modelImageOverrides !== undefined
+    || fields?.modelContextOverrides !== undefined || fields?.modelCapabilities !== undefined;
+}
+
 async function updateNativeConnection(input:AgentProviderInput):Promise<{restartRequired:boolean}> {
   const current=nativeCodexConnectionConfig();
+  if(current.authMode==='account'&&!input.apiKey?.trim()) {
+    throw Object.assign(Error('账号模式的模型目录只读'),{statusCode:409});
+  }
+  const name=input.name?.trim();
+  if(input.name!==undefined&&(!name||name.length>100))throw Object.assign(Error('名称须为 1–100 个字符'),{statusCode:400});
   const next=validateNativeConnection(input,current);
   const connectionChanged=(input.fields?.baseUrl!==undefined&&next.baseUrl!==current.baseUrl)||input.apiKey!==undefined;
-  if(input.fields?.providerRateMultiplier!==undefined){
-    const previous=readAgentManagement('codex').providers.find(item=>item.id==='native')?.fields;
-    saveModelRates({...previous,...input.fields,baseUrl:next.baseUrl},previous);
+  if (input.fields?.availableModels !== undefined) {
+    const previous = await readModelConfigsForProvider('native');
+    input = {...input,fields:preserveDisabledModels(input.fields,previous,current.baseUrl)};
   }
+  const prior=readAgentManagement('codex').providers.find(item=>item.id==='native');
+  const fields={...prior?.fields,...input.fields,...next};
+  saveProviderModelSettings(fields,prior,input,next.models,next.baseUrl);
+  saveModelRates(fields,prior?.fields);
   let config=existsSync(configPath())?readFileSync(configPath(),'utf8'):'';
   const providerId=config.match(/^\s*model_provider\s*=\s*"([^"]+)"/m)?.[1]||'';
   if(!providerId)throw Object.assign(Error('Codex config.toml 尚未配置 model_provider，无法保存连接设置'),{statusCode:409});
@@ -508,10 +534,9 @@ async function updateNativeConnection(input:AgentProviderInput):Promise<{restart
   config=replaceTomlProviderField(config,providerId,'base_url',next.baseUrl);
   if(connectionChanged)config=replaceTomlProviderField(config,providerId,'env_key','AGENTMANAGER_CODEX_API_KEY');
   if(!catalog)config=replaceTomlRootString(config,'model_catalog_json',join(dirname(configPath()),'model-catalog.json'));
+  await updateNativeProviderCatalog(catalog||join(dirname(configPath()),'model-catalog.json'),next,fields);
   writeNativeConfigAtomically(config);
   saveProviderApiKey('native',input.apiKey);
-  if(catalog)await updateNativeProviderCatalog({...next});
-  else await updateInferredNativeCatalog({...next});
 
   // 保存扩展字段（倍率等）到数据库
   const stored = readAgentManagement('codex');
@@ -520,12 +545,11 @@ async function updateNativeConnection(input:AgentProviderInput):Promise<{restart
     nativeRecord = { id: 'native', name: nativeProviderName(), kind: 'native', enabled: true, fields: {} };
     stored.providers.push(nativeRecord);
   }
-  const priorFields = nativeRecord.fields;
-  nativeRecord.fields = { ...priorFields, ...(input.fields || {}), ...next };
-  saveModelRates(nativeRecord.fields, priorFields);
+  if(name)stored.defaults.nativeDisplayName=name;
+  nativeRecord.fields = fields;
   writeAgentManagement('codex', stored);
 
-  return {restartRequired:connectionChanged};
+  return {restartRequired:connectionChanged||hasCatalogSettings(input)};
 }
 
 async function nativeProviders(): Promise<AgentProviderState[]> {
@@ -733,6 +757,18 @@ function validateProvider(input: AgentProviderInput, prior?: StoredProvider): St
   if(input.fields?.defaultModel!==undefined&&
      (typeof fields.defaultModel!=='string'||fields.defaultModel&&!models.includes(fields.defaultModel)))
     throw Object.assign(Error('默认模型必须来自已选模型'),{statusCode:400});
+  saveProviderModelSettings(fields,prior,input,models,baseUrl);
+  saveModelRates(fields,prior?.fields);
+  return {
+    id,
+    name: input.name?.trim() || prior?.name || id,
+    kind: input.kind?.trim() || prior?.kind || 'responses',
+    enabled: input.enabled ?? prior?.enabled ?? true,
+    fields: { ...fields, baseUrl, models, envKey, command, launchArgs },
+  };
+}
+
+function saveProviderModelSettings(fields:StoredProvider['fields'],prior:StoredProvider|undefined,input:AgentProviderInput,models:string[],baseUrl:string) {
   const previousOptions = baseUrl === prior?.fields.baseUrl && Array.isArray(prior.fields.availableModels)
     ? prior.fields.availableModels : [];
   const requestedOptions = input.fields?.availableModels;
@@ -743,14 +779,6 @@ function validateProvider(input: AgentProviderInput, prior?: StoredProvider): St
   saveModelCapabilities(fields,prior?.fields,input.fields?.modelCapabilities,available);
   saveModelImageOverrides(fields,prior?.fields,input.fields?.modelImageOverrides,available);
   saveModelCapabilities(fields,prior?.fields,input.fields?.modelContextOverrides,available,'modelContextOverrides');
-  saveModelRates(fields,prior?.fields);
-  return {
-    id,
-    name: input.name?.trim() || prior?.name || id,
-    kind: input.kind?.trim() || prior?.kind || 'responses',
-    enabled: input.enabled ?? prior?.enabled ?? true,
-    fields: { ...fields, baseUrl, models, envKey, command, launchArgs },
-  };
 }
 
 function startProvider(provider: StoredProvider, report?: AgentOperationReporter, preserveRunning = false): Promise<void> {
@@ -1340,7 +1368,7 @@ export function codexManagement(descriptor: AgentDescriptor): AgentManagementPor
       if (providerId === 'native') {
         report?.({ stage: 'validate', message: '校验 Engine 启动命令与附加参数', progress: 10 });
         let restartRequired=true;
-        if(input.fields?.baseUrl!==undefined||input.fields?.models!==undefined||input.fields?.defaultModel!==undefined||input.apiKey!==undefined||input.fields?.providerRateMultiplier!==undefined) {
+        if(input.fields?.baseUrl!==undefined||input.fields?.models!==undefined||input.fields?.defaultModel!==undefined||input.apiKey!==undefined||input.fields?.providerRateMultiplier!==undefined||hasCatalogSettings(input)) {
           report?.({ stage: 'save', message: '写入 Codex 连接配置与加密凭据', progress: 20 });
           restartRequired=(await updateNativeConnection(input)).restartRequired;
         }
@@ -1359,25 +1387,7 @@ export function codexManagement(descriptor: AgentDescriptor): AgentManagementPor
       updateAgentManagement('codex', current => {
         const prior = current.providers.find(item => item.id === providerId);
         if (!prior) throw Object.assign(Error('原生 Provider 只能在 Codex config.toml 中编辑'), { statusCode: 409 });
-        let fields=input.fields;
-        if (Array.isArray(fields?.availableModels) && Array.isArray(fields.models)
-          && (fields.baseUrl===undefined || fields.baseUrl===prior.fields.baseUrl)) {
-          const options = new Set(fields.availableModels);
-          const enabled = new Set(fields.models);
-          const disabled = previousModels.filter(model=>options.has(model.model)&&!enabled.has(model.model));
-          // The runtime catalog contains enabled models only. Carry forward
-          // a disabled model's effective settings so it can be enabled again.
-          fields={...fields,
-            modelContextOverrides:JSON.stringify({
-              ...Object.fromEntries(disabled.filter(model=>model.contextWindow!=null).map(model=>[model.model,{context_window:model.contextWindow}])),
-              ...storedModelCapabilities(fields?.modelContextOverrides),
-            }),
-            modelImageOverrides:JSON.stringify({
-              ...Object.fromEntries(disabled.filter(model=>model.supportsImages!=null).map(model=>[model.model,model.supportsImages])),
-              ...storedModelImageOverrides(fields?.modelImageOverrides),
-            }),
-          };
-        }
+        const fields=preserveDisabledModels(input.fields,previousModels,prior.fields.baseUrl);
         updated = validateProvider({ ...input, fields, id: providerId }, prior);
         if (updated.fields.baseUrl !== prior.fields.baseUrl) {
           for (const model of Object.keys(storedModelImageOverrides(prior.fields.modelImageOverrides))) resetImageModels.add(model);
@@ -1507,11 +1517,7 @@ export function codexManagement(descriptor: AgentDescriptor): AgentManagementPor
       }
     },
     refreshProviderBilling:async providerId=>refreshStoredProviderBilling('codex',provider=>providerApiKey(provider.id),{providerId}),
-    readModelConfigs: async () => {
-      const providers=readAgentManagement('codex').providers;
-      const native=await readModelSettings('native');
-      return [...native,...(await Promise.all(providers.map(provider=>readModelSettings(provider.id,provider.fields)))).flat()];
-    },
+    readModelConfigs: readAllModelSettings,
     updateModelConfigs: async updates => {
       const grouped = new Map<string, AgentModelConfigUpdate[]>();
       const available = await Promise.all([
@@ -1529,11 +1535,14 @@ export function codexManagement(descriptor: AgentDescriptor): AgentManagementPor
         const providerId = providerIdFor(config);
         grouped.set(providerId, [...(grouped.get(providerId) || []), update]);
       }
+      if (grouped.has('native') && nativeCodexConnectionConfig().authMode === 'account') {
+        throw Object.assign(Error('账号模式的模型目录只读'), {statusCode:409});
+      }
       for (const [providerId, values] of grouped) {
         await updateModelConfigsForProvider(providerId, values);
         const imageUpdates = values.filter(update => update.supportsImages !== undefined);
         const contextUpdates = values.filter(update => update.contextWindow !== undefined);
-        if (providerId === 'native' || (!imageUpdates.length&&!contextUpdates.length)) continue;
+        if (!imageUpdates.length&&!contextUpdates.length) continue;
         updateAgentManagement('codex', current => ({
           ...current, providers: current.providers.map(provider => {
             if (provider.id !== providerId) return provider;
@@ -1557,8 +1566,7 @@ export function codexManagement(descriptor: AgentDescriptor): AgentManagementPor
           }),
         }));
       }
-      const providers=readAgentManagement('codex').providers;
-      return (await Promise.all([readModelSettings('native'),...providers.map(provider=>readModelSettings(provider.id,provider.fields))])).flat();
+      return readAllModelSettings();
     },
     readConfigFile: async file => {
       const owner = readAgentManagement('codex').providers.find(item => allowedProviderConfigPath(item, file.path));
