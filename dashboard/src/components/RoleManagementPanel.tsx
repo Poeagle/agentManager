@@ -1,43 +1,52 @@
 import { useTableModel } from './table/use-table-model';
 import { DataTable } from './table/DataTable';
 import { useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, Trash2 } from 'lucide-react';
-import { api, type FeatureLimits, type MyPermissions, type PermissionDefinition, type PermissionGrants, type PermissionLevel, type PlatformRole } from '../lib/api';
+import { Check, Pencil, Trash2, X } from 'lucide-react';
+import { api, type AuthUser, type FeatureLimits, type MyPermissions, type PermissionDefinition, type PermissionGrants, type PermissionLevel, type PlatformRole } from '../lib/api';
 import { hasPermission } from '../lib/permissions';
 import { ConfirmModal } from './ConfirmModal';
-import {FeatureEditor, PermissionDirectory} from './PermissionEditor';
+import {EffectivePermissions, FeatureEditor, PermissionTabs} from './PermissionEditor';
 
 const fieldStyle = { background: 'var(--bg-primary)', color: 'var(--text-primary)', border: '1px solid var(--border)' };
 const levelLabels = { read: '查看', write: '修改', delete: '删除' };
 
-export function RoleManagementPanel({ permissions }: { permissions: MyPermissions }) {
-  const query = useQuery({ queryKey: ['rbac-roles'], queryFn: api.rbac.roles });
-  const [notice, setNotice] = useState('');
-  const roles = query.data?.roles ?? [];
-  async function onSaved() { await query.refetch(); setNotice('角色已保存'); }
-  async function onDeleted() { await query.refetch(); setNotice('角色已删除'); }
-  if (query.isPending) return <p role="status">正在读取角色…</p>;
-  if (query.error) return <p role="alert">{query.error.message} <button onClick={()=>void query.refetch()}>重试</button></p>;
-  const props = {catalog:query.data.catalog, permissions, onDeleted};
-  return <PermissionDirectory label="角色" items={roles} message={notice && <span role="status">{notice}</span>}
-    columns={[
-      {key:'type',title:'类型',value:role=>role.builtin?'内置':'自定义'},
-      {key:'members',title:'成员数',value:role=>role.member_count},
-      {key:'grants',title:'基础授权',value:role=>Object.keys(role.permissions).length},
-      {key:'limits',title:'受限功能',value:role=>Object.keys(role.feature_limits ?? {}).length},
-      {key:'description',title:'说明',value:role=>role.description || '—'},
-    ]}
-    create={hasPermission(permissions,'roles','write') ? done => <RoleEditor {...props} onSaved={async id=>{await onSaved();done(id);}}/> : undefined}>
-    {role => <RoleEditor role={role} {...props} onSaved={onSaved}/>}
-  </PermissionDirectory>;
+export function RoleManagementPanel({permissions, role, catalog, members, selectMember, onChanged, notice, resources}: {
+  permissions:MyPermissions; role?:PlatformRole; catalog:PermissionDefinition[]; members:AuthUser[];
+  selectMember:(id:string,tab?:string)=>void; onChanged:(id?:string)=>Promise<void>; notice:string; resources:string[];
+}) {
+  const [editing,setEditing] = useState(false);
+  const [tab,setTab] = useState('功能权限');
+  const canEdit = !role?.builtin && hasPermission(permissions,'roles','write');
+  const memberTable = useTableModel(members,[
+    {key:'name',title:'成员',value:user=>user.display_name || user.username},
+    {key:'username',title:'用户名',value:user=>user.username},
+    {key:'status',title:'状态',value:user=>user.disabled?'已禁用':'正常'},
+  ]);
+  return <div className="space-y-3">
+    <div className="permission-user-heading">
+      <strong>{role?.name ?? '新建角色'}</strong>
+      {role && <><small>{role.builtin?'内置':'自定义'} · {role.member_count} 人</small><small>{role.description}</small></>}
+      {notice && !editing && <span role="status">{notice}</span>}
+      {role && canEdit && <div className="permission-actions"><button className={editing?'':'permission-save'} onClick={()=>setEditing(!editing)}>
+        {editing?<><X size={14}/>退出编辑</>:<><Pencil size={14}/>编辑</>}
+      </button></div>}
+    </div>
+    {!role || (editing && canEdit) ? <RoleEditor role={role} permissions={permissions} catalog={catalog}
+      onSaved={async id=>{await onChanged(id);setEditing(false);setTab('功能权限');}} onDeleted={()=>onChanged()}/> : <>
+      <PermissionTabs names={hasPermission(permissions,'users')?['功能权限','成员',...resources]:['功能权限']} active={tab} select={setTab}/>
+      {tab!=='功能权限' ? <DataTable label="角色成员" model={memberTable} fitWidth empty={!memberTable.rows.length} emptyMessage="暂无成员" actions={tab!=='成员'} actionsWidth={132}>
+        {memberTable.rows.map(user=><tr key={user.id}><td><button className="permission-name" onClick={()=>selectMember(user.id)}>{user.display_name || user.username}</button></td>
+          <td>{user.username}</td><td>{user.disabled?'已禁用':'正常'}</td>
+          {tab!=='成员' && <td><button className="text-[var(--accent)]" onClick={()=>selectMember(user.id,tab)}>查看{tab}</button></td>}</tr>)}
+      </DataTable> : <EffectivePermissions permissions={permissions} role grants={role.permissions} limits={role.feature_limits ?? {}}/>}
+    </>}
+  </div>;
 }
 
 function RoleEditor({ role, catalog, permissions, onSaved, onDeleted }: {
   role?: PlatformRole; catalog: PermissionDefinition[]; permissions: MyPermissions;
   onSaved: (id: string) => Promise<void>; onDeleted: () => Promise<void>;
 }) {
-  const client = useQueryClient();
   const [name, setName] = useState(role?.name ?? '');
   const [description, setDescription] = useState(role?.description ?? '');
   const [grants, setGrants] = useState<PermissionGrants>(role?.permissions ?? {});
@@ -59,16 +68,13 @@ function RoleEditor({ role, catalog, permissions, onSaved, onDeleted }: {
       const data = { name, description, permissions: grants, feature_limits:limits };
       const result = role ? await api.rbac.updateRole(role.id, data) : await api.rbac.createRole(data);
       await onSaved(result.role.id);
-      await client.invalidateQueries({ queryKey: ['rbac-me'] });
-      await client.invalidateQueries({ queryKey: ['rbac-assignable-roles'] });
-      await client.invalidateQueries({ queryKey: ['user-features'] });
     } catch (failure) { setError(failure instanceof Error ? failure.message : '保存角色失败'); }
     finally { setBusy(false); }
   }
   async function remove() {
     if (!role || busy) return;
     setBusy(true); setError('');
-    try { await api.rbac.deleteRole(role.id); await onDeleted(); await client.invalidateQueries({ queryKey: ['rbac-assignable-roles'] }); }
+    try { await api.rbac.deleteRole(role.id); await onDeleted(); }
     catch (failure) { setError(failure instanceof Error ? failure.message : '删除角色失败'); }
     finally { setBusy(false); setConfirmDelete(false); }
   }
@@ -81,11 +87,7 @@ function RoleEditor({ role, catalog, permissions, onSaved, onDeleted }: {
         {role && hasPermission(permissions, 'roles', 'delete') && <button type="button" disabled={busy || role.member_count > 0} title={role.member_count ? '请先解除成员分配' : '删除角色'} className="p-2" style={{ color: 'var(--error)' }} onClick={() => setConfirmDelete(true)} aria-label="删除角色"><Trash2 size={16}/></button>}
       </form>}
       {error && <p role="alert">{error}</p>}
-      <div className="permission-tabs">
-        <button type="button" aria-pressed={!features} onClick={()=>setFeatures(false)}>基础授权</button>
-        <button type="button" aria-pressed={features} onClick={()=>setFeatures(true)}>功能上限</button>
-        {readOnly && <small className="ml-auto">{role?.builtin ? '内置角色 · 只读' : '只读'}</small>}
-      </div>
+      <PermissionTabs names={['基础授权','功能上限']} active={features?'功能上限':'基础授权'} select={name=>setFeatures(name==='功能上限')}/>
       {features ? <FeatureEditor features={permissions.features ?? []} limits={limits} onChange={setLimits} disabled={readOnly || busy}/> :
         <DataTable label="角色授权" model={grantsTable} fitWidth empty={!grantsTable.rows.length} emptyMessage="暂无权限项">
           {grantsTable.rows.map(item => <tr key={item.key}><td>{item.label}</td><td>

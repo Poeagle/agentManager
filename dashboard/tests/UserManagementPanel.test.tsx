@@ -83,37 +83,51 @@ it('opens the permitted resource directly without loading the user directory for
 it('shows one user beside the searchable list and keeps drafts through selection and filtering', async () => {
   const user = await show();
   const list = within(screen.getByRole('complementary', { name: '用户列表' }));
-  expect(list.getByRole('button', { pressed: true })).toHaveAccessibleName('member');
+  expect(list.getByRole('button', { pressed: true, name:'member' })).toBeVisible();
+  expect(screen.queryByRole('spinbutton')).toBeNull();
+  await user.click(button('编辑'));
   const quota = screen.getByRole('spinbutton');
   await user.clear(quota);
   await user.type(quota, '32');
   await user.click(button('creator'));
   expect(screen.getByRole('region', {name:'creator 权限'})).toBeVisible();
+  expect(screen.queryByRole('spinbutton')).toBeNull();
+  await user.click(button('编辑'));
   expect(screen.getByRole('spinbutton')).toHaveValue(10);
   const search = list.getByLabelText('搜索用户');
   await user.type(search, 'missing');
   expect(screen.queryByRole('spinbutton')).toBeNull();
   await user.clear(search);
   await user.click(button('member'));
+  await user.click(button('编辑'));
   expect(screen.getByRole('spinbutton')).toHaveValue(32);
   await user.click(button('新建用户'));
   expect(screen.queryByRole('spinbutton')).toBeNull();
   await user.click(button('取消新建'));
+  await user.click(button('编辑'));
   expect(screen.getByRole('spinbutton')).toHaveValue(32);
+  await user.click(button('退出编辑'));
+  await user.click(button('编辑'));
+  expect(screen.getByRole('spinbutton')).toHaveValue(10);
 });
 
 it('shows actions for the selected user and protects the current account', async () => {
   const user = await show();
+  for (const name of ['重置密码', '禁用', '删除']) expect(screen.queryByRole('button',{name,exact:true})).toBeNull();
+  await user.click(button('编辑'));
   for (const name of ['重置密码', '禁用', '删除']) expect(button(name)).toBeVisible();
   await user.click(button('disabled'));
+  await user.click(button('编辑'));
   expect(button('启用')).toBeVisible();
   await user.click(button('ymchen'));
+  await user.click(button('编辑'));
   expect(screen.queryByRole('button', { name: '禁用' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: '删除' })).not.toBeInTheDocument();
 });
 
 it('edits role and quota inline', async () => {
   const user = await show();
+  await user.click(button('编辑'));
   await user.click(button('角色与额度'));
   const quota = screen.getByRole('spinbutton', { name: '最多活动 agent' });
   expect(quota.closest('[role=dialog]')).toBeNull();
@@ -129,6 +143,7 @@ it('edits role and quota inline', async () => {
 
 it('opens and focuses password reset without changing it until explicitly submitted', async () => {
   const user = await show();
+  await user.click(button('编辑'));
   await user.click(button('重置密码'));
   const password = screen.getByLabelText('新密码');
   expect(password).toHaveFocus();
@@ -145,6 +160,7 @@ it('opens and focuses password reset without changing it until explicitly submit
 
 it('updates the selected account status in place', async () => {
   const user = await show();
+  await user.click(button('编辑'));
   await user.click(button('禁用'));
   await waitFor(() => expect(api.users.update).toHaveBeenCalledWith('member', { disabled: true }));
   await waitFor(() => expect(button('启用')).toBeEnabled());
@@ -156,6 +172,7 @@ it('updates the selected account status in place', async () => {
 
 it('requires deletion confirmation, supports cancellation and refreshes after deletion', async () => {
   const user = await show();
+  await user.click(button('编辑'));
   await user.click(button('删除'));
   expect(screen.getByRole('heading', { name: '删除用户' })).toBeVisible();
   expect(api.users.delete).not.toHaveBeenCalled();
@@ -171,21 +188,23 @@ it('requires deletion confirmation, supports cancellation and refreshes after de
 
 it('only shows viewing for read-only users', async () => {
   await show({ permissions: { users: 'read' }, roles: [], catalog: [] });
-  expect(screen.getByRole('spinbutton')).toBeDisabled();
+  expect(screen.queryByRole('spinbutton')).toBeNull();
   for (const name of ['编辑', '重置密码', '启用', '禁用', '删除']) expect(screen.queryByRole('button', { name, exact: true })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: '新建用户' })).not.toBeInTheDocument();
 });
 
 it('preserves role-management protection for administrators and users with additional roles', async () => {
   const user = await show({ permissions: { users: 'delete' }, roles: [], catalog: [] });
+  await user.click(button('编辑'));
   expect(button('删除')).toBeVisible();
   await user.click(button('creator'));
-  expect(screen.getByRole('spinbutton')).toBeDisabled();
+  expect(screen.queryByRole('spinbutton')).toBeNull();
   for (const name of ['编辑', '重置密码', '禁用', '删除']) expect(screen.queryByRole('button', { name, exact: true })).not.toBeInTheDocument();
 });
 
 it('reports mutation failures and leaves the account unchanged', async () => {
   const user = await show();
+  await user.click(button('编辑'));
   vi.mocked(api.users.update).mockRejectedValueOnce(new Error('无权修改此用户'));
   await user.click(button('禁用'));
   expect(await screen.findByRole('alert')).toHaveTextContent('无权修改此用户');
@@ -196,6 +215,7 @@ it('reports mutation failures and leaves the account unchanged', async () => {
 it('edits a user project and Engine access together without changing another user',async()=>{
  const permissions={...fullPermissions,permissions:{...fullPermissions.permissions,settings:'write' as const,project_access:'write' as const}};
  const user=await show(permissions);
+ await user.click(button('编辑'));
  await user.click(button('项目与工具'));
  const dialog=screen.getByRole('region',{name:'项目与工具权限'});
  expect(await within(dialog).findByRole('table',{name:'项目与工具权限'})).toBeVisible();
@@ -224,14 +244,28 @@ it('loads the administrator project matrix with all tools enabled and locked', a
   const tool = await within(table).findByRole('checkbox', {name:'codex'});
   expect(tool).toBeChecked();
   expect(tool).toBeDisabled();
-  expect(within(table).getByRole('combobox')).toHaveValue('delete');
+  expect(within(table).getByText('可删除')).toBeVisible();
+  expect(within(table).queryByRole('combobox')).toBeNull();
   expect(screen.queryByRole('button', {name:'保存项目权限'})).toBeNull();
+});
+
+it('shows no effective project tools for a disabled account with a saved grant', async () => {
+  vi.mocked(api.projects.access).mockResolvedValue({users:[],clients:[{id:'codex',label:'codex'}],access:[{
+    user_id:'disabled',access_level:'write',can_session:true,can_terminal:true,session_clients:['codex'],
+  } as any]});
+  const user = await show({...fullPermissions,permissions:{...fullPermissions.permissions,project_access:'write'}});
+  await user.click(button('disabled'));
+  await user.click(button('项目与工具'));
+  const table = await screen.findByRole('table',{name:'项目与工具权限'});
+  expect(await within(table).findByText('无权限')).toBeVisible();
+  for (const tool of ['codex','Terminal']) expect(within(table).getByRole('checkbox',{name:tool})).not.toBeChecked();
 });
 
 it('keeps edits across project pages and skips reverted rows', async () => {
   const projects = Array.from({length:11}, (_,i)=>({id:`p${i}`, name:`Project ${i}`, path:`/tmp/p${i}`, description:null, color:'', created_at:''}));
   vi.mocked(api.projects.list).mockResolvedValue({projects});
   const user = await show({...fullPermissions, permissions:{...fullPermissions.permissions, project_access:'write'}});
+  await user.click(button('编辑'));
   await user.click(button('项目与工具'));
   const table = await screen.findByRole('table', {name:'项目与工具权限'});
   const first = within(await within(table).findByRole('row', {name:/Project 0/}));
@@ -252,6 +286,7 @@ it('edits projects in parallel rows and retries only the failed project', async 
   }))});
   vi.mocked(api.projects.setAccess).mockRejectedValueOnce(new Error('授权失败'));
   const user = await show({...fullPermissions, permissions:{...fullPermissions.permissions, project_access:'write'}});
+  await user.click(button('编辑'));
   await user.click(button('项目与工具'));
   const table = await screen.findByRole('table', {name:'项目与工具权限'});
   const alpha = within(await within(table).findByRole('row', {name:/Alpha/}));

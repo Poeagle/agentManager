@@ -29,9 +29,9 @@ test('Platform management provides role configuration and enforces a monitoring-
   await expect(content.locator('pre')).toContainText('name: agent-docs');
   expect((await page.request.get('/api/integrations/agent-docs?file=../statusline.sh')).status()).toBe(404);
   await nav.getByRole('button', { name: '权限管理', exact: true }).click();
-  await dialog.getByRole('button', { name: '角色定义', exact: true }).click();
+  await dialog.getByRole('button', { name: '角色', exact: true }).click();
   await dialog.getByRole('button', { name: '新建角色', exact: true }).click();
-  const roleDialog = dialog.locator('.permission-detail');
+  const roleDialog = dialog.getByRole('region',{name:'角色定义',exact:true});
   await roleDialog.getByLabel('角色名称', { exact: true }).fill('测试观察员');
   await roleDialog.getByLabel('说明', { exact: true }).fill('仅查看用户监控与平台设置');
   await roleDialog.getByLabel('用户监控授权级别').selectOption('read');
@@ -39,6 +39,7 @@ test('Platform management provides role configuration and enforces a monitoring-
   await roleDialog.getByRole('button', { name: '保存角色', exact: true }).click();
   await expect(dialog.getByRole('status')).toHaveText('角色已保存');
   await page.screenshot({ path: testInfo.outputPath('platform-role-matrix.png') });
+  await dialog.getByRole('button', { name: '用户', exact: true }).click();
   await dialog.getByRole('button', { name: '新建用户', exact: true }).click();
   const newUser = dialog.getByRole('region',{name:'新建用户'});
   await newUser.getByLabel('用户名', { exact: true }).fill('e2e-observer');
@@ -48,6 +49,7 @@ test('Platform management provides role configuration and enforces a monitoring-
   const userDialog = dialog.getByRole('region',{name:'e2e-observer 权限'});
   await expect(dialog.getByRole('button', { name: 'e2e-observer', pressed:true })).toContainText('测试监控用户');
   await userDialog.getByRole('button',{name:'角色与额度'}).click();
+  await userDialog.getByRole('button',{name:'编辑',exact:true}).click();
   await userDialog.getByRole('checkbox', { name: '普通成员', exact: true }).uncheck();
   await userDialog.getByRole('checkbox', { name: '测试观察员', exact: true }).check();
   await userDialog.getByRole('button', { name: '保存角色分配', exact: true }).click();
@@ -122,6 +124,7 @@ test('Project ownership, client selection and monitoring all use compact expanda
     await dialog.getByRole('button',{name:'table-member',exact:true}).click();
     const memberDialog = dialog.getByRole('region',{name:'table-member 权限'});
     await memberDialog.getByRole('button',{name:'项目与工具'}).click();
+    await memberDialog.getByRole('button',{name:'编辑',exact:true}).click();
     const projectRow = memberDialog.getByRole('table',{name:'项目与工具权限'}).getByRole('row').filter({hasText:project.name});
     await projectRow.getByLabel('项目权限级别').selectOption('write');
     await projectRow.getByRole('checkbox',{name:'Codex',exact:true}).check();

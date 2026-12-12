@@ -1,7 +1,7 @@
 import {useState, type ReactNode} from 'react';
 import {useQueries, useQuery, useQueryClient} from '@tanstack/react-query';
 import {Check, ChevronLeft, ChevronRight, RotateCcw, Search} from 'lucide-react';
-import {api, type AuthUser, type Project, type ProjectToolPermissions, type SessionClient} from '../lib/api';
+import {api, type AuthUser, type Project, type ProjectToolPermissions, type SessionClient, type UserFeaturePolicy} from '../lib/api';
 import {DataTable} from './table/DataTable';
 import {useTableModel} from './table/use-table-model';
 
@@ -10,14 +10,15 @@ const pageSize = 10;
 type Access = Awaited<ReturnType<typeof api.projects.access>>;
 type Row = {
   id: string; name: string; detail: string; projectId: string; userId: string;
-  access?: Access; inherited?: boolean; error?: Error | null; retry?: () => void;
+  access?: Access; inherited?: boolean; disabled?:boolean; policy?:UserFeaturePolicy; error?: Error | null; retry?: () => void;
 };
 
 function projectAccess(id: string) {
   return {queryKey:['project-access', id], queryFn:() => api.projects.access(id), retry:false};
 }
 
-export function UserProjects({user, canWrite}: {user:AuthUser; canWrite:boolean}) {
+export function UserProjects({user, canWrite,readPolicy}: {user:AuthUser; canWrite:boolean;readPolicy?:boolean}) {
+  const policy = useQuery({queryKey:['user-features',user.id],queryFn:()=>api.rbac.userFeatures(user.id),enabled:!!readPolicy,retry:false});
   const projects = useQuery({queryKey:['projects'], queryFn:() => api.projects.list(), retry:false});
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(0);
@@ -32,11 +33,12 @@ export function UserProjects({user, canWrite}: {user:AuthUser; canWrite:boolean}
     const query = queries[index];
     const owner = project.owner_id === user.id && !query.data?.access.some(item => item.user_id === user.id);
     return {id:project.id, name:project.name, detail:project.path, projectId:project.id, userId:user.id,
-      access:query.data, inherited:user.role === 'admin' || owner, error:query.error, retry:() => void query.refetch()};
+      access:query.data, inherited:user.role === 'admin' || owner, disabled:!!user.disabled, policy:policy.data,
+      error:query.error, retry:() => void query.refetch()};
   });
   return <section aria-label="项目与工具权限">
     <ProjectPermissionTable rows={rows} canWrite={canWrite && user.role !== 'admin' && !user.disabled}
-      loading={projects.isPending} error={projects.error} retry={() => void projects.refetch()}>
+      loading={projects.isPending || (!!readPolicy && policy.isPending)} error={projects.error ?? policy.error} retry={() => void (policy.error?policy.refetch():projects.refetch())}>
       <label className="permission-search"><Search size={15}/><input type="search" className="bg-transparent" placeholder="搜索项目或路径"
         aria-label="搜索项目" value={search} onChange={event => {setSearch(event.target.value); setPage(0);}}/></label>
       {pages > 1 && <div className="permission-actions">
@@ -48,9 +50,9 @@ export function UserProjects({user, canWrite}: {user:AuthUser; canWrite:boolean}
   </section>;
 }
 
-export function ProjectMembers({project, canWrite}: {project:Project; canWrite:boolean}) {
+export function ProjectMembers({project, canWrite, recipient}: {project:Project; canWrite:boolean; recipient?:AuthUser}) {
   const query = useQuery(projectAccess(project.id));
-  const rows = (query.data?.users ?? []).filter(user => user.role === 'member' && user.id !== project.owner_id)
+  const rows = (query.data?.users ?? []).filter(user => (!recipient || user.id===recipient.id) && user.role === 'member' && user.id !== project.owner_id)
     .map(user => ({id:user.id, name:user.display_name || user.username, detail:`@${user.username}`,
       projectId:project.id, userId:user.id, access:query.data}));
   return <ProjectPermissionTable members rows={rows} canWrite={canWrite} loading={query.isPending}
@@ -66,6 +68,16 @@ function currentGrant(row:Row, existing?:ProjectToolPermissions):ProjectToolPerm
 
 type Change = Pick<Row,'projectId'|'userId'|'name'> & {grant:ProjectToolPermissions | null};
 
+function effectiveTools(row:Row, grant:ProjectToolPermissions):ProjectToolPermissions {
+  if (row.disabled) return {access_level:null,can_session:false,can_terminal:false,session_clients:[]};
+  if (!row.policy) return grant;
+  const limits = row.policy.effective_limits;
+  const canCreate = row.policy.permissions.agent_api==='write' && limits.sessions!=='none' && limits.sessions!=='read'
+    && limits.session_create!=='none' && !!grant.access_level && grant.access_level!=='read';
+  return {...grant,can_terminal:canCreate && limits.terminal!=='none' && grant.can_terminal,
+    can_session:canCreate && grant.can_session,session_clients:canCreate && grant.can_session?grant.session_clients:[]};
+}
+
 function ProjectPermissionTable({rows, members = false, canWrite, loading, error, retry, children}: {
   rows:Row[]; members?:boolean; canWrite:boolean; loading:boolean; error:Error | null; retry:() => void; children?:ReactNode;
 }) {
@@ -80,8 +92,8 @@ function ProjectPermissionTable({rows, members = false, canWrite, loading, error
     for (const tool of row.access?.clients ?? []) tools.set(tool.id, tool);
     const existing = grants ? grants.get(row.userId) : row.access?.access.find(item => item.user_id === row.userId);
     const original = currentGrant(row, existing);
-    const draft = drafts[row.id];
-    const grant = draft ? draft.grant ?? currentGrant(row) : original;
+    const draft = canWrite ? drafts[row.id] : undefined;
+    const grant = !canWrite ? effectiveTools(row,original) : draft ? draft.grant ?? currentGrant(row) : original;
     return {...row, existing, original, grant, draft};
   });
   const clients = [...tools.values()];
@@ -129,7 +141,10 @@ function ProjectPermissionTable({rows, members = false, canWrite, loading, error
       await client.invalidateQueries({queryKey:['project-access', id]});
       void client.invalidateQueries({queryKey:['project-sessions', id]});
     }
-    if (updated.size) void client.invalidateQueries({queryKey:['projects']});
+    if (updated.size) {
+      void client.invalidateQueries({queryKey:['projects']});
+      void client.invalidateQueries({queryKey:['session-access']});
+    }
     setDrafts(failed);
     setFailures(errors);
     setSaving(false);
@@ -160,13 +175,13 @@ function ProjectPermissionTable({rows, members = false, canWrite, loading, error
           {row.error || !row.access ? <td colSpan={clients.length + 2 + Number(members && canWrite)}>
             {row.error ? <span role="alert">读取失败 <button onClick={row.retry}>重试</button></span> : '读取中…'}
           </td> : <>
-            <td><select aria-label="项目权限级别" disabled={disabled} value={grant.access_level ?? ''} onChange={event => {
+            <td>{!canWrite ? (grant.access_level ? levels[grant.access_level] : '无权限') : <select aria-label="项目权限级别" disabled={disabled} value={grant.access_level ?? ''} onChange={event => {
               const level = (event.target.value || null) as ProjectToolPermissions['access_level'];
               edit(row, {...grant, access_level:level, ...(!level || level === 'read' ? {can_session:false, can_terminal:false, session_clients:[]} : {})});
             }}>
               <option value="">无权限</option>
               {Object.entries(levels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-            </select></td>
+            </select>}</td>
             {clients.map(tool => <td key={tool.id}><input type="checkbox" aria-label={tool.label}
               disabled={toolsDisabled || !row.access?.clients.some(entry => entry.id === tool.id)}
               checked={grant.session_clients.includes(tool.id)} onChange={event => {

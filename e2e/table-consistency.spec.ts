@@ -109,8 +109,7 @@ test('all platform lists and expanded lists retain the same table structure', as
       await platform.getByRole('button',{name:user.username,exact:true}).click();
       await platform.getByRole('button',{name:'角色与额度'}).click();
     } else {
-      await platform.getByRole('button', { name: section, exact: true }).click();
-      await platform.getByRole('button',{name:/^展开角色 /}).first().click();
+      await platform.getByRole('button', { name: '角色', exact: true }).click();
     }
     const list = platform.getByRole('table', { name: table, exact: true });
     await expect(list.locator('tbody > tr').first()).toBeVisible();

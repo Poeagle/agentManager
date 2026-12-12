@@ -976,6 +976,9 @@ export interface NativeAgentChild {
 }
 
 export interface Session {
+  private_knowledge_state?:string;
+  project_name?: string;
+  tab_name?: string;
   created_by_user_id?:string|null;
   my_access_level?:SessionAccessLevel|null;
   can_manage_access?:boolean;

@@ -8,10 +8,10 @@ import {Check, RotateCcw} from 'lucide-react';
 
 import {UserProjects} from './ProjectPermissionTable';
 
-export function UserResourcePermissions({user,permissions,engine}:{user:AuthUser;permissions:MyPermissions;engine:boolean}) {
+export function UserResourcePermissions({user,permissions,engine,editing}:{user:AuthUser;permissions:MyPermissions;engine:boolean;editing:boolean}) {
   return <>
-    {!engine&&hasPermission(permissions,'project_access')&&<UserProjects user={user} canWrite={hasPermission(permissions,'project_access','write')}/>}
-    {engine&&hasPermission(permissions,'settings')&&<EnginePermission user={user} canWrite={featureAllowed(permissions,'engine_access','write')&&hasPermission(permissions,'settings','write')&&hasPermission(permissions,'users','write')&&(!user.role_ids?.some(id=>id!=='member')||hasPermission(permissions,'roles','write'))}/>}
+    {!engine&&hasPermission(permissions,'project_access')&&<UserProjects user={user} readPolicy={!!permissions.features?.length && hasPermission(permissions,'roles')} canWrite={editing && hasPermission(permissions,'project_access','write')}/>}
+    {engine&&hasPermission(permissions,'settings')&&<EnginePermission user={user} canWrite={editing && featureAllowed(permissions,'engine_access','write')&&hasPermission(permissions,'settings','write')&&hasPermission(permissions,'users','write')&&(!user.role_ids?.some(id=>id!=='member')||hasPermission(permissions,'roles','write'))}/>}
   </>;
 }
 const policies = { inherit: '遵循默认策略', use: '仅使用', allow: '允许控制', deny: '禁止' };
@@ -26,9 +26,9 @@ function EnginePermission({user, canWrite}: {user: AuthUser; canWrite: boolean})
   const [notice, setNotice] = useState('');
   const editable = canWrite && !query.data?.administrator && !user.disabled;
   const rows = (query.data?.environments ?? []).map(engine => ({
-    ...engine, policy: draft[engine.id] ?? engine.access,
-    usage: engine.effective ? '可使用' : '不可使用',
-    control: engine.can_control ? '可控制' : '不可控制',
+    ...engine, policy: editable ? draft[engine.id] ?? engine.access : engine.access,
+    usage: engine.effective && !user.disabled ? '可使用' : '不可使用',
+    control: engine.can_control && !user.disabled ? '可控制' : '不可控制',
   }));
   const changed = rows.filter(row => row.policy !== row.access);
   const model = useTableModel(rows, [
@@ -46,7 +46,7 @@ function EnginePermission({user, canWrite}: {user: AuthUser; canWrite: boolean})
     try {
       await api.users.setEngineAccess(user.id, changed.map(row => ({id: row.id, access: row.policy})));
       await Promise.all([query.refetch(), client.invalidateQueries({queryKey:['codex-environments']}),
-        client.invalidateQueries({queryKey:['session-environments']})]);
+        client.invalidateQueries({queryKey:['session-environments']}),client.invalidateQueries({queryKey:['session-access']})]);
       setDraft({});
       setNotice('Engine 权限已保存');
     } catch (failure) {
@@ -64,7 +64,7 @@ function EnginePermission({user, canWrite}: {user: AuthUser; canWrite: boolean})
         <td><span className="permission-state" data-on={row.effective}>{row.usage}</span>
           <small className="permission-compact narrow">{row.control}</small></td>
         <td><span className="permission-state" data-on={row.can_control}>{row.control}</span></td>
-        <td><select aria-label={`${row.name} Engine 权限`} value={row.policy} disabled={!editable || saving}
+        <td>{!editable ? policies[row.policy] : <select aria-label={`${row.name} Engine 权限`} value={row.policy} disabled={saving}
           onChange={event => {
             setError(''); setNotice('');
             const next = {...draft};
@@ -73,7 +73,7 @@ function EnginePermission({user, canWrite}: {user: AuthUser; canWrite: boolean})
             setDraft(next);
           }}>
           {Object.entries(policies).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-        </select></td>
+        </select>}</td>
       </tr>)}
     </DataTable>
     {editable && rows.length > 0 && <div className="permission-footer">

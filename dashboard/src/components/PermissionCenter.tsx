@@ -1,46 +1,45 @@
 import {useState} from 'react';
 import {useQuery} from '@tanstack/react-query';
-import {BookOpen, Bot, Folder, ShieldCheck} from 'lucide-react';
 import {api,type AuthUser,type MyPermissions} from '../lib/api';
 import {knowledgeApi,type PersonalKnowledgeAccess} from '../lib/shared-knowledge';
 import {featureAllowed,hasPermission} from '../lib/permissions';
 import {UserManagementPanel} from './UserManagementPanel';
-import {RoleManagementPanel} from './RoleManagementPanel';
 import {PermissionDirectory} from './PermissionEditor';
 import {ProjectMembers} from './ProjectPermissionTable';
-import {TabAccessDialog} from './TabAccessDialog';
+import {AgentPermissions} from './AgentPermissions';
 import {PersonalKnowledgeAccessDialog} from './PersonalKnowledgeAccessDialog';
 import './PermissionCenter.css';
 
 export function PermissionCenter({currentUser,permissions}:{currentUser:AuthUser;permissions:MyPermissions}) {
   const canUse = hasPermission(permissions,'agent_api');
   const canEdit = hasPermission(permissions,'agent_api','write');
+  const editAgents = canEdit && featureAllowed(permissions,'sessions','write') && featureAllowed(permissions,'session_access','write');
+  const editKnowledge = canEdit && featureAllowed(permissions,'knowledge','write') && featureAllowed(permissions,'knowledge_access','write');
   const resources = [
     {
-      name:'角色定义', icon:ShieldCheck, allowed:hasPermission(permissions,'roles'),
-      content:<RoleManagementPanel permissions={permissions}/>,
+      name:'项目授权', allowed:(canUse || hasPermission(permissions,'project_access')) && featureAllowed(permissions,'projects'),
+      editable:canUse || hasPermission(permissions,'project_access','write'),
+      content:(editing:boolean,user?:AuthUser)=> <ProjectPermissions currentUser={currentUser} permissions={permissions} editing={editing} recipient={user}/>,
     },
     {
-      name:'项目授权', icon:Folder, allowed:(canUse || hasPermission(permissions,'project_access')) && featureAllowed(permissions,'projects'),
-      content:<ProjectPermissions currentUser={currentUser} permissions={permissions}/>,
+      name:'agent 授权', allowed:canUse && featureAllowed(permissions,'sessions') && featureAllowed(permissions,'session_access'),
+      editable:editAgents,
+      content:(editing:boolean,user?:AuthUser,revision?:number)=> <AgentPermissions user={user} revision={revision} currentUserId={currentUser.id} readOnly={!editing || !editAgents} permissions={permissions}/>,
     },
     {
-      name:'agent 授权', icon:Bot, allowed:canUse && featureAllowed(permissions,'sessions') && featureAllowed(permissions,'session_access'),
-      content:<AgentPermissions readOnly={!canEdit || !featureAllowed(permissions,'sessions','write') || !featureAllowed(permissions,'session_access','write')}/>,
-    },
-    {
-      name:'知识与 Skill', icon:BookOpen, allowed:canUse && featureAllowed(permissions,'knowledge') && featureAllowed(permissions,'knowledge_access'),
-      content:<KnowledgePermissions permissions={permissions} readOnly={!canEdit || !featureAllowed(permissions,'knowledge','write') || !featureAllowed(permissions,'knowledge_access','write')}/>,
+      name:'知识与 Skill', allowed:canUse && featureAllowed(permissions,'knowledge') && featureAllowed(permissions,'knowledge_access'),
+      editable:editKnowledge,
+      content:(editing:boolean,user?:AuthUser)=> <KnowledgePermissions user={user} permissions={permissions} readOnly={!editing || !editKnowledge}/>,
     },
   ].filter(item=>item.allowed);
   return <div className="permission-center">
-    {hasPermission(permissions,'users') || resources.length
+    {hasPermission(permissions,'users') || hasPermission(permissions,'roles') || resources.length
       ? <UserManagementPanel currentUser={currentUser} permissions={permissions} resources={resources}/>
       : <p>当前账号没有可管理的资源</p>}
   </div>;
 }
 
-function ProjectPermissions({currentUser,permissions}:{currentUser:AuthUser;permissions:MyPermissions}) {
+function ProjectPermissions({currentUser,permissions,editing,recipient}:{currentUser:AuthUser;permissions:MyPermissions;editing:boolean;recipient?:AuthUser}) {
   const query = useQuery({queryKey:['projects'],queryFn:()=>api.projects.list()});
   if (query.error) return <p role="alert">{query.error.message}</p>;
   if (query.isPending) return <p>正在读取项目…</p>;
@@ -49,25 +48,11 @@ function ProjectPermissions({currentUser,permissions}:{currentUser:AuthUser;perm
     {key:'owner',title:'所属用户',value:item=>item.owner?.display_name || item.owner?.username},
     {key:'path',title:'目录',value:item=>item.path},
   ]}>
-    {project => <ProjectMembers project={project} canWrite={project.owner_id===currentUser.id || hasPermission(permissions,'project_access','write')}/>}
+    {project => <ProjectMembers project={project} recipient={recipient} canWrite={editing && (project.owner_id===currentUser.id || hasPermission(permissions,'project_access','write'))}/>}
   </PermissionDirectory>;
 }
 
-function AgentPermissions({readOnly}:{readOnly:boolean}) {
-  const query = useQuery({queryKey:['manageable-sessions'],queryFn:({signal})=>api.sessions.list(undefined,undefined,signal,'summary')});
-  if (query.isPending) return <p>正在读取 agent…</p>;
-  if (query.error) return <p role="alert">{query.error.message}</p>;
-  const items = query.data.sessions.filter(item=>item.can_manage_access).map(item=>({
-    id:item.id,name:item.native_title || item.task || item.id, type:item.agent_id || item.cli_type || item.mode,
-  }));
-  return <PermissionDirectory label="agent" items={items} columns={[
-    {key:'type',title:'类型',value:item=>item.type}, {key:'id',title:'ID',value:item=>item.id},
-  ]}>
-    {agent => <TabAccessDialog label={agent.name} sessionId={agent.id} readOnly={readOnly}/>}
-  </PermissionDirectory>;
-}
-
-function KnowledgePermissions({permissions,readOnly}:{permissions:MyPermissions;readOnly:boolean}) {
+function KnowledgePermissions({permissions,readOnly,user}:{permissions:MyPermissions;readOnly:boolean;user?:AuthUser}) {
   const skills = featureAllowed(permissions,'skills');
   const canListProjects = featureAllowed(permissions,'projects');
   const projectQuery = useQuery({queryKey:['projects'],queryFn:()=>api.projects.list(),enabled:canListProjects});
@@ -97,7 +82,7 @@ function KnowledgePermissions({permissions,readOnly}:{permissions:MyPermissions;
       <PermissionDirectory key={projectId} label="知识与 Skill" items={items} columns={[
         {key:'type',title:'类型',value:item=>item.detail}, {key:'status',title:'状态',value:item=>item.archived?'已归档':'正常'},
       ]}>
-        {item => <PersonalKnowledgeAccessDialog target={item.target} title={item.name} archived={item.archived} readOnly={readOnly}/>}
+        {item => <PersonalKnowledgeAccessDialog target={item.target} title={item.name} archived={item.archived} readOnly={readOnly} recipientId={user?.id}/>}
       </PermissionDirectory>}
   </>;
 }

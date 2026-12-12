@@ -1,0 +1,38 @@
+import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
+import {render, screen, within} from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import {expect, it, vi} from 'vitest';
+import {AgentPermissions} from '../src/components/AgentPermissions';
+import {api, type AuthUser, type MyPermissions, type Session} from '../src/lib/api';
+
+it('keeps failed agent edits for retry and caps actual access by the saved session policy', async ()=>{
+  const user = userEvent.setup();
+  const client = new QueryClient({defaultOptions:{queries:{retry:false,gcTime:0}}});
+  const member:AuthUser = {id:'member',role:'member',username:'member',display_name:'成员'};
+  const permissions:MyPermissions = {roles:[],catalog:[],permissions:{roles:'read',agent_api:'write'}};
+  vi.spyOn(api.projects,'list').mockResolvedValue({projects:[]});
+  vi.spyOn(api.sessions,'list').mockResolvedValue({sessions:['claude','codex'].map(id=>({
+    id,project_id:'p',project_name:'项目',agent_id:id,tab_name:id,can_manage_access:true,
+  } as Session))});
+  vi.spyOn(api.rbac,'userFeatures').mockResolvedValue({permissions:{agent_api:'write'},role_limits:{sessions:'read'},
+    effective_limits:{sessions:'read'},feature_limits:{}});
+  vi.spyOn(api.sessions,'access').mockResolvedValue({users:[member],grants:[{
+    user_id:'member',username:'member',display_name:'成员',level:'write',effective_level:'write',granted_by:null,created_at:'',updated_at:'',
+  }]});
+  const save = vi.spyOn(api.sessions,'setAccess').mockRejectedValueOnce(new Error('保存失败')).mockResolvedValue({ok:true});
+  render(<QueryClientProvider client={client}>
+    <AgentPermissions user={member} permissions={permissions} currentUserId="admin" readOnly={false}/>
+  </QueryClientProvider>);
+  for (const id of ['claude','codex']) {
+    const select = await screen.findByRole('combobox',{name:`${id} 授权`});
+    expect(within(select.closest('tr')!).getAllByRole('cell').at(-1)).toHaveTextContent('只读');
+    await user.selectOptions(select,'delete');
+  }
+  const submit = screen.getByRole('button',{name:'保存 agent 授权'});
+  await user.click(submit);
+  expect(await screen.findByText('1 项保存失败')).toBeVisible();
+  expect(screen.getByRole('combobox',{name:'claude 授权'})).toHaveValue('delete');
+  await user.click(submit);
+  expect(await screen.findByText('agent 授权已保存')).toBeVisible();
+  expect(save.mock.calls).toEqual([['claude','member','delete'],['codex','member','delete'],['claude','member','delete']]);
+});
