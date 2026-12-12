@@ -292,6 +292,9 @@
   cursor:pointer;
   white-space:nowrap;
 }
+.conversation-reading-toolbar .session-chat-context-panel > summary {display:inline-flex;align-items:center;padding:0 0 0 8px;line-height:14px;border:0;border-inline-start:1px solid var(--border);border-radius:0;background:transparent;color:var(--text-secondary);list-style:none;cursor:pointer;}
+.conversation-reading-toolbar .session-chat-context-panel > summary::-webkit-details-marker {display:none;}
+.conversation-reading-toolbar .session-chat-context-panel > summary::marker {content:"";}
 .session-chat-context-list {
   position:absolute;
   top:calc(100% + 4px);
@@ -355,10 +358,10 @@
 .conversation-reading-actions {display:flex;gap:3px;}
 .conversation-reading-toolbar:has(.conversation-daily-usage) {justify-content:flex-start;gap:12px;}
 .conversation-daily-usage {display:flex;align-items:center;min-width:0;overflow:hidden;white-space:nowrap;font-variant-numeric:tabular-nums;}
-.conversation-active-account {flex:0 1 auto;min-width:0;max-width:45%;color:color-mix(in srgb,var(--text-primary) 55%,var(--accent));}
+.conversation-active-account {flex:0 1 auto;min-width:0;max-width:45%;color:var(--text-primary);}
 .conversation-active-account span {font-weight:700;line-height:14px;}
-.conversation-active-account time {font-weight:400;line-height:14px;color:color-mix(in srgb,var(--text-primary) 55%,var(--accent));}
-.conversation-active-account .daily-usage-account-type {display:inline-flex;align-items:center;box-sizing:border-box;height:14px;line-height:12px;color:color-mix(in srgb,var(--text-primary) 55%,var(--accent));border-color:color-mix(in srgb,var(--border) 70%,var(--accent));}
+.conversation-active-account time {font-weight:400;line-height:14px;color:var(--text-primary);}
+.conversation-active-account .daily-usage-account-type {display:inline-flex;align-items:center;box-sizing:border-box;height:14px;line-height:14px;font-weight:500;color:var(--text-secondary);border:0;border-radius:0;padding-inline:0;background:transparent;}
 .conversation-active-account:empty {display:none;}
 @media (min-width: 760px) {
   .conversation-active-account:not(:empty):has(+ .session-chat-context-panel) {margin-inline-start:auto;}
