@@ -6,7 +6,7 @@ import { recordedCachePercent, uncachedInputTokens } from '../lib/session-metada
 import { DAILY_USAGE_QUERY_KEY, useStreamStore } from '../lib/websocket';
 import { UsageStatisticsLabel } from './ConversationStatisticsLabel';
 import { Dialog } from './Dialog';
-import { AccountQuotaTime, codexProviderPlan, codexProviderStatus, useCodexProviderStatuses } from './CodexProviderPages';
+import { codexProviderPlan, codexProviderStatus, useCodexProviderStatuses } from './CodexProviderPages';
 import { estimatedTokenAmount, formatEstimatedTokenCost } from './estimated-token-cost';
 import { TableFrame, TableHeaders, TableStateRow } from './table/DataTable';
 import { useTableModel, type TableColumn } from './table/use-table-model';
@@ -85,7 +85,7 @@ function DailyUsageDialog({queryKey, timezone, day, connected, onClose}: {
         value = `余额 ${value}${unit}`;
       } else value = balance.isPending ? '余额读取中' : '余额暂不可用';
     }
-    return [provider.id,{type,value,color:status.color,title:status.title,checkedAt:status.checkedAt}] as const;
+    return [provider.id,{type,value,color:status.color,title:status.title}] as const;
   }));
   const {data, isError, refetch} = useQuery({
     queryKey: [...queryKey, 'breakdown', groupBy],
@@ -118,7 +118,6 @@ interface EnginePresentation {
   value?: string;
   color?: string;
   title: string;
-  checkedAt?: string | null;
 }
 
 interface DailyUsageRow {
@@ -251,7 +250,6 @@ function DailyUsageTable({id, breakdown, engines}: {
               <span className="daily-usage-row-label">{row.name}</span>
               {row.engine?.type && <span className="daily-usage-account-type">{row.engine.type}</span>}
               {row.engine?.value && <span className="daily-usage-balance" style={{color:row.engine.color}}>({row.engine.value})</span>}
-              <AccountQuotaTime checkedAt={row.engine?.checkedAt} />
             </div>
           </th>
           {metrics.map(({key}) => {

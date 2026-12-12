@@ -1,4 +1,4 @@
-import { expect, test, type WebSocket } from '@playwright/test';
+import { expect, test, type Locator, type WebSocket } from '@playwright/test';
 import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
@@ -88,11 +88,25 @@ test('daily use groups in a centered dialog and updates from another project', a
   await page.setViewportSize({width:1600,height:900});
   await page.goto('/');
   const chat = page.getByRole('region',{name:'会话对话'}).filter({visible:true});
+  const checkAccountOrder = async (scope: Locator) => {
+    const account = scope.locator('.conversation-active-account');
+    const context = scope.locator('.session-chat-context-panel > summary');
+    await expect(account.locator('time[datetime="' + checkedAt + '"]')).toBeVisible();
+    await expect(context).toBeVisible();
+    await expect.poll(async () => {
+      const [status, panel] = await Promise.all([account.boundingBox(),context.boundingBox()]);
+      if (!status || !panel) return false;
+      const sameRow = status.y < panel.y + panel.height && panel.y < status.y + status.height;
+      if (!sameRow) return status.y < panel.y;
+      const gap = panel.x - status.x - status.width;
+      return gap >= -1 && ((page.viewportSize()?.width ?? 0) < 760 || gap <= 13);
+    }).toBe(true);
+  };
   const reading = chat.getByRole('group',{name:'对话阅读工具'});
   const daily = chat.getByRole('group',{name:'当前用户今日用量'});
   const statistics = daily.locator('.session-chat-message-statistics');
   await expect(reading.getByRole('button',{name:'搜索对话'})).toBeVisible();
-  await expect(chat.locator('time[datetime="'+checkedAt+'"]').filter({visible:true})).toBeVisible();
+  await checkAccountOrder(chat);
   await expect(statistics).toContainText('4.5M');
   await expect(statistics).toContainText('94.8K');
   await expect(statistics).toContainText('4.4M');
@@ -118,6 +132,8 @@ test('daily use groups in a centered dialog and updates from another project', a
   const byEngine = dialog.getByRole('button',{name:'按 Engine',exact:true});
   await expect(byEngine).toHaveAttribute('aria-pressed','true');
   await expect(engines.getByRole('columnheader',{name:'Engine 账号',exact:true})).toBeVisible();
+  await expect(engines.getByRole('row',{name:/本机默认 Codex Pro \(66%\)/})).toBeVisible();
+  await expect(engines.locator('time')).toHaveCount(0);
   const byModel = dialog.getByRole('button',{name:'按模型',exact:true});
   await byModel.click();
   await expect(byModel).toHaveAttribute('aria-pressed','true');
@@ -201,6 +217,7 @@ test('daily use groups in a centered dialog and updates from another project', a
   await daily.locator('..').screenshot({path:info.outputPath('daily-usage-desktop.png')});
 
   await page.setViewportSize({width:390,height:844});
+  await checkAccountOrder(chat);
   await expect(daily.getByText(/预计消耗额度/)).toHaveCount(0);
   await expect(chat.getByText('Done',{exact:true})).toBeVisible();
   expect(await daily.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
@@ -266,12 +283,13 @@ test('daily use groups in a centered dialog and updates from another project', a
   });
   await page.setViewportSize({width:1600,height:900});
   await page.getByRole('button',{name:'Channels',exact:true}).click();
-  await page.getByRole('button',{name:'Usage Chat',exact:true}).click();
+  await page.getByLabel('企微渠道目录').getByRole('button',{name:'Usage Chat',exact:true}).click();
   const channel = page.getByRole('region',{name:'Usage Bot 渠道工作区'});
   const channelTrigger = channel.getByRole('button',{name:'查看今日 Token 用量',exact:true});
   const channelTable = dialog.getByRole('table',{name:'今日用量明细'});
   for (const width of [1600,390,320]) {
     await page.setViewportSize({width,height:900});
+    await checkAccountOrder(channel);
     await channelTrigger.click();
     await expect(byEngine).toHaveAttribute('aria-pressed','true');
     await expect(channelTable.getByRole('row',{name:/Backup Engine/})).toBeVisible();

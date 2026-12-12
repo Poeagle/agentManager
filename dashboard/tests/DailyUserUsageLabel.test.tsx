@@ -39,8 +39,10 @@ beforeEach(() => {
     {id:apiEngine.key!,name:apiEngine.name,kind:'provider',enabled:true,auth_mode:'api',allowed_user_ids:null},
     {id:free.key!,name:free.name,kind:'account',enabled:true,auth_mode:'account',subscription_plan:'free',allowed_user_ids:null},
   ]});
-  vi.mocked(api.codexEnvironments.quota).mockResolvedValue({quota:null});
-  vi.mocked(fetchJSON).mockResolvedValue({status:'available',auth_mode:'api',amount:12.34,currency:'USD'});
+  vi.mocked(api.codexEnvironments.quota).mockResolvedValue({
+    quota:{remainingPercent:95,usedPercent:5,planType:'free',checkedAt:'2026-12-12T13:01:00Z',windowDurationMins:10080,resetsAt:null},
+  });
+  vi.mocked(fetchJSON).mockResolvedValue({status:'available',auth_mode:'api',amount:12.34,currency:'USD',checkedAt:'2026-12-12T13:01:00Z'});
 });
 
 it.each(['admin','member'] as const)('identifies plans and shows balances only for an authorized %s', async role => {
@@ -53,7 +55,9 @@ it.each(['admin','member'] as const)('identifies plans and shows balances only f
     const dialog = screen.getByRole('dialog',{name:'今日用量'});
     expect(within(dialog).getByRole('button',{name:'按 Engine'})).toHaveAttribute('aria-pressed','true');
     const table = await within(dialog).findByRole('table',{name:'今日用量明细'});
+    await within(table).findByText('(95%)');
     await within(table).findByText('Free');
+    expect(within(table).queryAllByText(/^探测 /)).toHaveLength(0);
     expect(within(table).getByRole('row',{name:/gpt API/})).toBeVisible();
     if (role==='admin') {
       expect(await within(table).findByText('(余额 12.34 USD)')).toBeVisible();

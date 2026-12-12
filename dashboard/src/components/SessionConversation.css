@@ -357,6 +357,10 @@
 .conversation-daily-usage {display:flex;align-items:center;min-width:0;overflow:hidden;white-space:nowrap;font-variant-numeric:tabular-nums;}
 .conversation-active-account {flex:0 1 auto;min-width:0;max-width:45%;}
 .conversation-active-account:empty {display:none;}
+@media (min-width: 760px) {
+  .conversation-active-account:not(:empty):has(+ .session-chat-context-panel) {margin-inline-start:auto;}
+  .conversation-active-account:not(:empty) + .session-chat-context-panel {margin-inline-start:0;}
+}
 .conversation-daily-usage-trigger {min-width:0;overflow:hidden;text-overflow:ellipsis;text-align:start;color:inherit;font:inherit;line-height:1.2;cursor:pointer;}
 .conversation-daily-usage-trigger:hover {text-decoration:underline;text-underline-offset:2px;}
 .conversation-daily-usage-trigger:focus-visible {outline:1px solid var(--accent);outline-offset:-1px;}
@@ -421,7 +425,6 @@
 .daily-usage-table-scroll p {padding:10px;}
 .daily-usage-table-scroll p button {color:var(--accent);}
 .daily-usage-row-name {display:flex;align-items:center;gap:4px;max-width:clamp(130px,36vw,280px);}
-.daily-usage-row-name:has(time) {flex-wrap:wrap;}
 .daily-usage-row-name button,.daily-usage-row-spacer {display:grid;place-items:center;flex:0 0 18px;height:18px;border-radius:3px;}
 .daily-usage-row-name button:hover {background:var(--bg-tertiary);}
 .daily-usage-row-label {overflow:hidden;text-overflow:ellipsis;}
@@ -503,7 +506,7 @@
 @media (max-width: 759px) {
   .conversation-reading-toolbar:has(> .conversation-active-account:not(:empty)) {flex-wrap:wrap;row-gap:4px;}
   .conversation-reading-toolbar > .conversation-daily-usage {flex:1 1 44px;min-width:44px;}
-  .conversation-reading-toolbar > .conversation-active-account {flex:0 0 100%;max-width:none;order:1;}
+  .conversation-reading-toolbar > .conversation-active-account {max-width:100%;}
   .conversation-reading-toolbar:not(:where(.channel-reading-toolbar *)) .conversation-reading-actions:not(:has(.conversation-share-action,.conversation-scheduled-action)),
   .conversation-reading-toolbar:not(:where(.channel-reading-toolbar *)) .conversation-reading-actions button[aria-pressed],
   .conversation-reading-layout:not([data-external-toolbar]) .conversation-reading-panel,
