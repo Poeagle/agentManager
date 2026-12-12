@@ -313,15 +313,23 @@ describe('ScheduledTasksPanel', () => {
     await user.click(editor().getByRole('button', { name: '每次开始条件添加分组' }));
     await user.click(editor().getByRole('button', { name: '每次开始条件 2分组添加条件' }));
     await user.selectOptions(editor().getByLabelText('每次开始条件 2分组 2'), 'weekday');
+    const operator = (name: string) => editor().getByRole('button', { name });
+    await user.click(operator('每次开始条件连接方式'));
+    expect(operator('每次开始条件组合方式')).toHaveTextContent('或');
+    await user.click(operator('每次开始条件 2分组组合方式'));
+    expect(operator('每次开始条件 2分组连接方式')).toHaveTextContent('且');
+    expect(operator('每次开始条件连接方式')).toHaveTextContent('或');
+    await user.click(operator('每天停止条件组合方式'));
+    expect(operator('每天停止条件组合方式')).toHaveTextContent('且');
     await user.type(editor().getByLabelText('任务名称'), '条件巡检');
     await user.click(editor().getByRole('tab', { name: '提示词' }));
     await user.type(editor().getByRole('textbox', { name: '提示词' }), '继续检查');
     await user.click(screen.getByRole('button', { name: '创建任务' }));
     await waitFor(() => expect(api.scheduledTasks.create).toHaveBeenCalledWith(expect.objectContaining({
       condition_unmet_policy: 'skip',
-      start_conditions: { operator: 'and', conditions: [
+      start_conditions: { operator: 'or', conditions: [
         { type: 'time_after', value: '09:00' },
-        { operator: 'or', conditions: [{ type: 'target_idle', value: true }, { type: 'weekday', value: 'workday' }] },
+        { operator: 'and', conditions: [{ type: 'target_idle', value: true }, { type: 'weekday', value: 'workday' }] },
       ] },
     })));
   });

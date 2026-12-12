@@ -190,7 +190,7 @@ export function SendGuardSettings({value,canEdit}:{value:string|undefined;canEdi
             </div>
             {catalog.isError&&<p role="alert" className="text-xs" style={{color:'var(--error)'}}>Provider 列表加载失败</p>}
           </fieldset>}
-          <ConditionGroupEditor<SendGuardCondition> layout="expression" group={editor.rule.conditions}
+          <ConditionGroupEditor<SendGuardCondition> group={editor.rule.conditions}
             onChange={conditions=>setEditor({...editor,rule:{...editor.rule,conditions}})}
             title="触发条件" heading="触发条件" makeCondition={makeCondition} renderCondition={renderCondition}
             emptyText="请添加至少一条触发条件。" help="最多 4 层、50 项。闲置从上一轮结束时开始计算。"/>

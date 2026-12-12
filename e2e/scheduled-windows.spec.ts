@@ -86,8 +86,22 @@ test('aligns host telemetry and separates scheduled task display from daily wind
     { id: 'scheduled', trigger: 'scheduled', started_at: '2026-12-09T00:00:03Z', status: 'queued' },
     { id: 'manual', trigger: 'manual', started_at: '2026-12-08T00:00:00Z', status: 'skipped', error: '目标 agent 正在执行' },
   ] } }));
+  const button = (name: string) => dialog.getByRole('button', { name, exact: true });
+  await button('每次开始条件组合方式').click();
+  for (let i = 2; i <= 4; i++) {
+    await button('每次开始条件添加分组').click();
+    await button(`每次开始条件 ${i}分组添加条件`).click();
+    await dialog.getByLabel(`每次开始条件 ${i}分组 2`, { exact: true }).selectOption('weekday');
+  }
+  const group = dialog.getByRole('region', { name: '每次开始条件 2分组', exact: true });
+  await expect(button('每次开始条件 2分组连接方式')).toHaveText('且');
+  await expect(dialog.getByRole('button', { name: '每次开始条件连接方式' })).toHaveText(['或', '或', '或']);
+  const fields = await group.getByRole('combobox').evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().top));
+  expect(Math.max(...fields) - Math.min(...fields)).toBeLessThan(2);
   await dialog.screenshot({ path: testInfo.outputPath('settings.png') });
   await page.setViewportSize({ width: 390, height: 844 });
+  await group.scrollIntoViewIfNeeded();
+  expect(await group.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
   await dialog.screenshot({ path: testInfo.outputPath('mobile.png') });
   for (const name of ['设置与触发条件', '提示词', '执行记录']) {
     await dialog.getByRole('tab', { name }).click();
