@@ -107,7 +107,7 @@ test('all platform lists and expanded lists retain the same table structure', as
   for (const [section, table] of [['用户权限', '用户角色分配'], ['角色定义', '角色授权']] as const) {
     await platform.getByRole('button', { name: section, exact: true }).click();
     if (section==='用户权限') {
-      await platform.getByRole('button',{name:`展开用户 ${user.username}`}).click();
+      await platform.getByRole('button',{name:user.username,exact:true}).click();
       await platform.getByRole('button',{name:'角色与额度'}).click();
     } else await platform.getByRole('button',{name:/^展开角色 /}).first().click();
     const list = platform.getByRole('table', { name: table, exact: true });

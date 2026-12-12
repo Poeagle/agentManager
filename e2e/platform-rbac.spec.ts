@@ -41,14 +41,13 @@ test('Platform management provides role configuration and enforces a monitoring-
   await page.screenshot({ path: testInfo.outputPath('platform-role-matrix.png') });
   await dialog.getByRole('button', { name: '用户权限', exact: true }).click();
   await dialog.getByRole('button', { name: '新建用户', exact: true }).click();
-  const newUser = dialog.locator('.permission-detail');
+  const newUser = dialog.getByRole('region',{name:'新建用户'});
   await newUser.getByLabel('用户名', { exact: true }).fill('e2e-observer');
   await newUser.getByLabel('显示名称', { exact: true }).fill('测试监控用户');
   await newUser.getByLabel('初始密码', { exact: true }).fill('test-password');
   await newUser.getByRole('button', { name: '创建用户', exact: true }).click();
-  const userDialog = dialog.locator('.permission-detail');
-  await expect(dialog.getByRole('button', { name: '收起用户 e2e-observer' })).toBeVisible();
-  await expect(dialog.getByRole('button', { name: 'e2e-observer', exact:true })).toHaveText('测试监控用户');
+  const userDialog = dialog.getByRole('region',{name:'e2e-observer 权限'});
+  await expect(dialog.getByRole('button', { name: 'e2e-observer', pressed:true })).toContainText('测试监控用户');
   await userDialog.getByRole('button',{name:'角色与额度'}).click();
   await userDialog.getByRole('checkbox', { name: '普通成员', exact: true }).uncheck();
   await userDialog.getByRole('checkbox', { name: '测试观察员', exact: true }).check();
@@ -113,7 +112,8 @@ test('Project ownership, client selection and monitoring all use compact expanda
     await page.getByRole('button', { name: '项目列表', exact: true }).click();
     const projectsTable = page.getByRole('table', { name: '项目列表' });
     await expect(projectsTable.getByRole('columnheader', { name: '所属用户' })).toBeVisible();
-    await expect(projectsTable.getByText(`@${admin.username}`, { exact: true }).first()).toBeVisible();
+    const ownedProject = projectsTable.getByRole('row').filter({hasText:project.name});
+    await expect(ownedProject.getByRole('cell', { name: admin.username, exact: true })).toBeVisible();
     await expect(projectsTable.getByRole('button', { name: /Agent/, exact: false })).toHaveCount(0);
     await page.screenshot({ path: testInfo.outputPath('compact-projects.png') });
     await page.getByTitle('My account').click();
@@ -121,7 +121,7 @@ test('Project ownership, client selection and monitoring all use compact expanda
     const nav = dialog.getByRole('navigation', { name: '平台管理分类' });
     await nav.getByRole('button', { name: '权限管理', exact: true }).click();
     await dialog.getByRole('button',{name:'table-member',exact:true}).click();
-    const memberDialog = dialog.locator('.permission-detail');
+    const memberDialog = dialog.getByRole('region',{name:'table-member 权限'});
     await memberDialog.getByRole('button',{name:'项目与工具'}).click();
     const projectRow = memberDialog.getByRole('table',{name:'项目与工具权限'}).getByRole('row').filter({hasText:project.name});
     await projectRow.getByLabel('项目权限级别').selectOption('write');

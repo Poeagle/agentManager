@@ -6,8 +6,8 @@ import {hasPermission} from '../lib/permissions';
 import {DataTable, TableDetailRow, TableExpandButton} from './table/DataTable';
 import {useTableModel, type TableColumn} from './table/use-table-model';
 
-export function PermissionDirectory<T extends {id:string; name:string; label?:string}>({label, items, columns, create, children, message}: {
-  label:string; items:T[]; columns:(TableColumn<T> & {render?:(item:T)=>ReactNode})[];
+export function PermissionDirectory<T extends {id:string; name:string}>({label, items, columns, create, children, message}: {
+  label:string; items:T[]; columns:TableColumn<T>[];
   create?:(done:(id:string)=>void)=>ReactNode; children:(item:T)=>ReactNode; message?:ReactNode;
 }) {
   const [search,setSearch] = useState('');
@@ -26,7 +26,7 @@ export function PermissionDirectory<T extends {id:string; name:string; label?:st
   }, [columns.length]);
   const shown = columns.slice(0,columnLimit);
   const term = search.trim().toLowerCase();
-  const matches = items.filter(item => !term || [item.name,item.label,...columns.map(column => column.value(item))]
+  const matches = items.filter(item => !term || [item.name,...columns.map(column => column.value(item))]
     .some(value => String(value ?? '').toLowerCase().includes(term)));
   const model = useTableModel(matches, [{key:'name',title:label,value:item=>item.name}, ...shown]);
   const visible = new Set(model.rows.map(item => item.id));
@@ -53,13 +53,12 @@ export function PermissionDirectory<T extends {id:string; name:string; label?:st
         {[...model.rows,...hidden].map(item => {
           const expanded = !!opened.get(item.id) && visible.has(item.id);
           const toggle = () => setOpened(previous => new Map(previous).set(item.id,!expanded));
-          const name = item.label ?? item.name;
+          const name = item.name;
           return <Fragment key={item.id}>
             {visible.has(item.id) && <tr data-open={expanded}>
               <td><TableExpandButton label={`${label} ${name}`} expanded={expanded} onClick={toggle}/></td>
-              <td><button type="button" className="permission-name" title={name===item.name ? name : `${item.name} @${name}`} aria-expanded={expanded} aria-label={name} onClick={toggle}>{item.name}</button>
-                {name!==item.name && <small> @{name}</small>}</td>
-              {shown.map(column => <td key={column.key}>{column.render ? column.render(item) : column.value(item) ?? '—'}</td>)}
+              <td><button type="button" className="permission-name" title={name} aria-expanded={expanded} onClick={toggle}>{name}</button></td>
+              {shown.map(column => <td key={column.key}>{column.value(item) ?? '—'}</td>)}
             </tr>}
             {opened.has(item.id) && <Activity mode={expanded ? 'visible' : 'hidden'}>
               <TableDetailRow columnCount={shown.length+2}>

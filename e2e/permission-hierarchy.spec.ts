@@ -77,7 +77,9 @@ test('projects and engines can be compared and edited in rows on desktop and pho
   await page.getByTitle('My account').click();
   const panel = page.getByRole('dialog',{name:'平台管理'});
   await panel.getByRole('button',{name:'权限管理',exact:true}).click();
-  await panel.getByRole('button',{name:'展开用户 project-member'}).click();
+  const users = panel.getByRole('complementary',{name:'用户列表'});
+  const memberButton = users.getByRole('button',{name:'project-member',exact:true});
+  await memberButton.click();
   await panel.getByRole('button',{name:'项目与工具',exact:true}).click();
   const table = panel.getByRole('table',{name:'项目与工具权限'});
   const first = table.getByRole('row').filter({hasText:'Console'});
@@ -86,6 +88,10 @@ test('projects and engines can be compared and edited in rows on desktop and pho
   await first.getByLabel('Codex').check();
   await first.getByLabel('Terminal').check();
   await second.getByRole('combobox').selectOption('read');
+  await users.getByRole('button',{name:'e2e-admin',exact:true}).click();
+  await expect(panel.getByRole('region',{name:'project-member 权限'})).toHaveCount(0);
+  await memberButton.click();
+  await expect(second.getByRole('combobox')).toHaveValue('read');
   for (const width of [1440,390]) {
     await page.setViewportSize({width,height:900});
     await panel.getByRole('button',{name:'项目与工具',exact:true}).click();
@@ -97,11 +103,15 @@ test('projects and engines can be compared and edited in rows on desktop and pho
       const save = await panel.getByRole('button',{name:'保存项目权限'}).boundingBox();
       expect(Math.abs(search!.y-save!.y)).toBeLessThan(6);
     }
-    const users = panel.getByRole('table',{name:'用户列表'});
-    expect(await users.evaluate(node=>{
-      const last = node.querySelector(':scope > thead th:last-child')!;
-      return node.getBoundingClientRect().right - last.getBoundingClientRect().right;
-    })).toBeLessThan(2);
+    const list = (await users.boundingBox())!;
+    const detail = (await panel.getByRole('region',{name:'project-member 权限'}).boundingBox())!;
+    if (width === 1440) {
+      expect(list.x + list.width).toBeLessThanOrEqual(detail.x);
+      expect(detail.width).toBeGreaterThan(list.width * 2);
+    } else {
+      expect(list.y + list.height).toBeLessThanOrEqual(detail.y);
+      expect(detail.width).toBeGreaterThan(340);
+    }
     await page.screenshot({path:testInfo.outputPath(`permission-projects-${width}.png`)});
     await panel.getByRole('button',{name:'Engine',exact:true}).click();
     const engines = panel.getByRole('table',{name:'Engine 权限'});

@@ -56,43 +56,44 @@ beforeEach(() => {
   vi.mocked(api.projects.setAccess).mockResolvedValue({ok:true,access:{user_id:'member',can_session:true,can_terminal:false,session_clients:['codex']} as any});
 });
 
-async function show(permissions = fullPermissions, expand = true) {
+async function show(permissions = fullPermissions) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
   render(<QueryClientProvider client={client}><UserManagementPanel currentUser={admin} permissions={permissions} /></QueryClientProvider>);
-  const member = await screen.findByRole('button', { name: 'member', exact: true });
-  const user = userEvent.setup();
-  if (expand) await user.click(member);
-  return user;
+  await screen.findByRole('button', { name: 'member', exact: true });
+  return userEvent.setup();
 }
 
 function button(name:string) {
   return screen.getByRole('button',{name,exact:true});
 }
 
-it('shows a searchable user table and preserves independent drafts when rows are collapsed or filtered', async () => {
-  const user = await show(fullPermissions, false);
-  const table = screen.getByRole('table', { name: '用户列表' });
-  expect(within(table).getByRole('columnheader', { name: '角色' })).toBeVisible();
-  await user.click(button('展开用户 member'));
+it('shows one user beside the searchable list and keeps drafts through selection and filtering', async () => {
+  const user = await show();
+  const list = within(screen.getByRole('complementary', { name: '用户列表' }));
+  expect(list.getByRole('button', { pressed: true })).toHaveAccessibleName('member');
   const quota = screen.getByRole('spinbutton');
   await user.clear(quota);
   await user.type(quota, '32');
-  await user.click(button('收起用户 member'));
-  await user.type(screen.getByLabelText('搜索用户'), 'creator');
-  await user.click(button('展开用户 creator'));
+  await user.click(button('creator'));
+  expect(screen.getByRole('region', {name:'creator 权限'})).toBeVisible();
   expect(screen.getByRole('spinbutton')).toHaveValue(10);
-  await user.clear(screen.getByLabelText('搜索用户'));
-  await user.click(button('展开用户 member'));
-  expect(screen.getAllByRole('spinbutton').map(input => (input as HTMLInputElement).value)).toEqual(['32','10']);
+  const search = list.getByLabelText('搜索用户');
+  await user.type(search, 'missing');
+  expect(screen.queryByRole('spinbutton')).toBeNull();
+  await user.clear(search);
+  await user.click(button('member'));
+  expect(screen.getByRole('spinbutton')).toHaveValue(32);
+  await user.click(button('新建用户'));
+  expect(screen.queryByRole('spinbutton')).toBeNull();
+  await user.click(button('取消新建'));
+  expect(screen.getByRole('spinbutton')).toHaveValue(32);
 });
 
 it('shows actions for the selected user and protects the current account', async () => {
   const user = await show();
   for (const name of ['重置密码', '禁用', '删除']) expect(button(name)).toBeVisible();
-  await user.click(button('member'));
   await user.click(button('disabled'));
   expect(button('启用')).toBeVisible();
-  await user.click(button('disabled'));
   await user.click(button('ymchen'));
   expect(screen.queryByRole('button', { name: '禁用' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: '删除' })).not.toBeInTheDocument();
@@ -134,7 +135,7 @@ it('updates the selected account status in place', async () => {
   await user.click(button('禁用'));
   await waitFor(() => expect(api.users.update).toHaveBeenCalledWith('member', { disabled: true }));
   await waitFor(() => expect(button('启用')).toBeEnabled());
-  expect(button('member').closest('tr')).toHaveTextContent('已禁用');
+  expect(button('member')).toHaveTextContent('已禁用');
   await user.click(button('启用'));
   await waitFor(() => expect(api.users.update).toHaveBeenCalledWith('member', { disabled: false }));
   await waitFor(() => expect(button('禁用')).toBeEnabled());
@@ -152,6 +153,7 @@ it('requires deletion confirmation, supports cancellation and refreshes after de
   await waitFor(() => expect(api.users.delete).toHaveBeenCalledWith('member'));
   await waitFor(() => expect(screen.queryByRole('button', { name: 'member', exact: true })).not.toBeInTheDocument());
   expect(await screen.findByText('用户已删除')).toBeVisible();
+  expect(button('creator')).toHaveAttribute('aria-pressed','true');
 });
 
 it('only shows viewing for read-only users', async () => {
@@ -164,7 +166,6 @@ it('only shows viewing for read-only users', async () => {
 it('preserves role-management protection for administrators and users with additional roles', async () => {
   const user = await show({ permissions: { users: 'delete' }, roles: [], catalog: [] });
   expect(button('删除')).toBeVisible();
-  await user.click(button('member'));
   await user.click(button('creator'));
   expect(screen.getByRole('spinbutton')).toBeDisabled();
   for (const name of ['编辑', '重置密码', '禁用', '删除']) expect(screen.queryByRole('button', { name, exact: true })).not.toBeInTheDocument();
@@ -175,7 +176,7 @@ it('reports mutation failures and leaves the account unchanged', async () => {
   vi.mocked(api.users.update).mockRejectedValueOnce(new Error('无权修改此用户'));
   await user.click(button('禁用'));
   expect(await screen.findByRole('alert')).toHaveTextContent('无权修改此用户');
-  expect(button('member').closest('tr')).toHaveTextContent('正常');
+  expect(screen.getByRole('region',{name:'member 权限'})).toHaveTextContent('正常');
   expect(button('禁用')).toBeEnabled();
 });
 
@@ -203,7 +204,7 @@ it('edits a user project and Engine access together without changing another use
 });
 
 it('loads the administrator project matrix with all tools enabled and locked', async () => {
-  const user = await show({...fullPermissions, permissions:{...fullPermissions.permissions, project_access:'write'}},false);
+  const user = await show({...fullPermissions, permissions:{...fullPermissions.permissions, project_access:'write'}});
   await user.click(button('ymchen'));
   await user.click(button('项目与工具'));
   const table = await screen.findByRole('table', {name:'项目与工具权限'});

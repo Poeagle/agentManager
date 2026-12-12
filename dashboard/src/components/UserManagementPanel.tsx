@@ -1,9 +1,9 @@
 import { useTableModel } from './table/use-table-model';
 import { DataTable } from './table/DataTable';
 import { Activity, useEffect, useRef, useState } from 'react';
-import {Ban, Check, CircleCheck, KeyRound, Trash2} from 'lucide-react';
+import { Ban, Check, CircleCheck, KeyRound, Plus, Search, Trash2, X } from 'lucide-react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import {PermissionDirectory, UserFeatures} from './PermissionEditor';
+import { UserFeatures } from './PermissionEditor';
 import { api, type AuthUser, type MyPermissions } from '../lib/api';
 import { featureAllowed, hasPermission } from '../lib/permissions';
 import { ConfirmModal } from './ConfirmModal';
@@ -25,50 +25,102 @@ export function UserManagementPanel({ currentUser, permissions }: { currentUser:
   const client = useQueryClient();
   const query = useQuery({ queryKey: ['users'], queryFn: api.users.list });
   const rolesQuery = useQuery({ queryKey: ['rbac-assignable-roles'], queryFn: api.rbac.assignableRoles });
-  const [notice, setNotice] = useState('');
-  const [actionError, setActionError] = useState('');
+  const [search, setSearch] = useState('');
+  const [creating, setCreating] = useState(false);
+  const [selectedId, setSelectedId] = useState('');
+  const [visited, setVisited] = useState(new Set<string>());
+  const [feedback, setFeedback] = useState<{id: string; message: string; error?: boolean}>();
   const [busyUserId, setBusyUserId] = useState<string | null>(null);
   const [deletingUser, setDeletingUser] = useState<AuthUser | null>(null);
   const users = query.data?.users ?? [];
   const roles = rolesQuery.data?.roles ?? [];
   const error = query.error ?? rolesQuery.error;
-  async function onSaved(id: string) { await query.refetch(); await client.invalidateQueries({queryKey:['user-features',id]}); setNotice('用户信息已保存'); }
+  const term = search.trim().toLowerCase();
+  const items = users.map(user => ({
+    ...user,
+    name: user.display_name || user.username,
+    roleNames: (user.role_ids ?? [user.role]).map(id => roles.find(role => role.id === id)?.name ?? id).join('、') || '无角色',
+    status: user.disabled ? '已禁用' : '正常',
+  }));
+  const matches = items.filter(user => [user.name, user.username, user.roleNames, user.status, user.role === 'admin' ? '不限' : user.max_tabs]
+    .some(value => String(value ?? '').toLowerCase().includes(term)));
+  const selected = matches.find(user => user.id === selectedId) ?? matches.find(user => !user.disabled && user.role !== 'admin') ?? matches[0];
+  const activeId = creating ? undefined : selected?.id;
+  const activeButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!activeId) return;
+    setSelectedId(activeId);
+    setVisited(previous => previous.has(activeId) ? previous : new Set(previous).add(activeId));
+    activeButton.current?.scrollIntoView?.({block:'nearest', inline:'nearest'});
+  }, [activeId]);
+
+  async function onSaved(id: string) {
+    await query.refetch();
+    await client.invalidateQueries({queryKey:['user-features',id]});
+    setFeedback({id, message:'用户信息已保存'});
+  }
   async function runUserAction(user: AuthUser, action: 'toggle' | 'delete') {
     const access = userAccess(user, permissions);
     if (busyUserId || user.id === currentUser.id || !(action === 'delete' ? access.canDelete : access.canWrite)) return;
-    setBusyUserId(user.id); setActionError(''); setNotice('');
+    setBusyUserId(user.id); setFeedback(undefined);
     try {
       if (action === 'delete') await api.users.delete(user.id);
       else await api.users.update(user.id, { disabled: !user.disabled });
       await query.refetch();
       await client.invalidateQueries({ queryKey: ['rbac-me'] });
       await client.invalidateQueries({ queryKey: ['rbac-roles'] });
-      setNotice(action === 'delete' ? '用户已删除' : user.disabled ? '账户已启用' : '账户已禁用');
-    } catch (failure) { setActionError(failure instanceof Error ? failure.message : '操作失败'); }
+      setFeedback({id: action === 'delete' ? '' : user.id, message: action === 'delete' ? '用户已删除' : user.disabled ? '账户已启用' : '账户已禁用'});
+    } catch (failure) { setFeedback({id:user.id, error:true, message:failure instanceof Error ? failure.message : '操作失败'}); }
     finally { setBusyUserId(null); }
   }
   if (query.isPending || rolesQuery.isPending) return <p role="status">正在读取用户…</p>;
   if (error) return <p role="alert">{error.message} <button onClick={()=>{void query.refetch();void rolesQuery.refetch();}}>重试</button></p>;
-  const items = users.map(user => ({...user, label:user.username, name:user.display_name || user.username,
-    roleNames:(user.role_ids ?? [user.role]).map(id=>roles.find(role=>role.id===id)?.name ?? id).join('、') || '无角色',
-    status:user.disabled ? '已禁用' : '正常',
-  }));
-  return <>
-    <PermissionDirectory label="用户" items={items} columns={[
-      {key:'roles',title:'角色',value:user=>user.roleNames},
-      {key:'status',title:'状态',value:user=>user.status,render:user=><span className="permission-state" data-on={!user.disabled}>{user.status}</span>},
-      {key:'quota',title:'agent 额度',value:user=>user.role==='admin'?'不限':user.max_tabs},
-    ]} message={<>{notice && <span role="status">{notice}</span>}{actionError && <span role="alert">{actionError}</span>}</>}
-      create={hasPermission(permissions,'users','write') ? done => <UserDetails roles={roles} permissions={permissions} onSaved={async id=>{await onSaved(id);done(id);}}/> : undefined}>
-      {user => <UserDetails user={user} permissions={permissions} roles={roles} onSaved={onSaved} current={user.id===currentUser.id}
-        actionBusy={!!busyUserId} toggle={()=>void runUserAction(user,'toggle')} remove={()=>setDeletingUser(user)}/>}
-    </PermissionDirectory>
+  const createLabel = creating ? '取消新建' : '新建用户';
+  return <div className="permission-users">
+    <aside aria-label="用户列表" className="permission-users-sidebar">
+      <div className="permission-tools">
+        <label className="permission-search"><Search size={15}/>
+          <input type="search" className="bg-transparent" aria-label="搜索用户" placeholder="搜索用户" value={search}
+            onChange={event => {setSearch(event.target.value); setFeedback(undefined);}}/>
+        </label>
+        {hasPermission(permissions,'users','write') && <button type="button" className="permission-create" title={createLabel} aria-label={createLabel}
+          onClick={() => {setCreating(!creating); setFeedback(undefined);}}>{creating ? <X size={16}/> : <Plus size={16}/>}</button>}
+      </div>
+      <div className="permission-user-list">
+        {!matches.length && <small>暂无匹配的用户</small>}
+        {matches.map(user => <button key={user.id} type="button" aria-label={user.username} aria-pressed={activeId === user.id}
+          ref={activeId === user.id ? activeButton : undefined} title={`${user.name} @${user.username} · ${user.roleNames}`}
+          onClick={() => {setSelectedId(user.id); setCreating(false); setFeedback(undefined);}}>
+          <strong>{user.name}</strong>
+          {!!user.disabled && <small>已禁用</small>}
+          {user.name !== user.username && <small className="permission-user-handle">@{user.username}</small>}
+        </button>)}
+      </div>
+      {feedback?.id === '' && <span role="status">{feedback.message}</span>}
+    </aside>
+    <div className="permission-user-content">
+      {creating && <section className="permission-detail" aria-label="新建用户">
+        <UserDetails roles={roles} permissions={permissions} onSaved={async id => {
+          await onSaved(id);
+          setSearch(''); setSelectedId(id); setCreating(false);
+        }}/>
+      </section>}
+      {items.filter(user => visited.has(user.id) || activeId === user.id).map(user =>
+        <Activity key={user.id} mode={activeId === user.id ? 'visible' : 'hidden'}>
+          <section className="permission-detail" aria-label={`${user.username} 权限`}>
+            <UserDetails user={user} permissions={permissions} roles={roles} onSaved={onSaved} current={user.id===currentUser.id}
+              actionBusy={!!busyUserId} toggle={()=>void runUserAction(user,'toggle')} remove={()=>setDeletingUser(user)}
+              feedback={feedback?.id === user.id ? feedback : undefined}/>
+          </section>
+        </Activity>)}
+    </div>
     {deletingUser && <ConfirmModal title="删除用户" message={`确定删除“${deletingUser.display_name || deletingUser.username}”吗？该用户的活动会话会关闭，历史记录会保留。`} confirmLabel="删除" cancelLabel="取消" variant="danger" onCancel={() => setDeletingUser(null)} onConfirm={() => { setDeletingUser(null); void runUserAction(deletingUser, 'delete'); }} />}
-  </>;
+  </div>;
 }
 
-function UserDetails({ user, permissions, roles, onSaved, current, actionBusy, toggle, remove }: {
-  user?: AuthUser; permissions: MyPermissions;
+function UserDetails({ user, permissions, roles, onSaved, current, actionBusy, toggle, remove, feedback }: {
+  user?: AuthUser & {name: string; roleNames: string; status: string}; permissions: MyPermissions;
+  feedback?: {message: string; error?: boolean};
   roles: Array<{ id: string; name: string }>;
   onSaved: (id: string) => Promise<void>;
   current?:boolean; actionBusy?:boolean; toggle?:()=>void; remove?:()=>void;
@@ -121,11 +173,13 @@ function UserDetails({ user, permissions, roles, onSaved, current, actionBusy, t
   );
   return (
     <div className="w-full space-y-3">
-      <div className="permission-identity">
-        <div className="permission-tabs">{tabs.filter(name=>name!=='重置密码').map(name=><button key={name} aria-pressed={active===name} onClick={()=>{
-          setTab(name); setVisited(previous=>new Set(previous).add(name));
-          setPassword('');
-        }}>{name}</button>)}</div>
+      <div className="permission-user-heading">
+        <strong>{user.name}</strong>
+        {user.name !== user.username && <small>@{user.username}</small>}
+        <span className="permission-state" data-on={!user.disabled}>{user.status}</span>
+        <small>{user.roleNames}</small>
+        <small>agent 额度 {user.role === 'admin' ? '不限' : user.max_tabs ?? '—'}</small>
+        {feedback && <span role={feedback.error ? 'alert' : 'status'}>{feedback.message}</span>}
         <div className="permission-actions">
           {current && <small>当前账户</small>}
           {canWrite && <button aria-label="重置密码" title="重置密码" aria-pressed={active==='重置密码'} onClick={()=>{
@@ -135,6 +189,10 @@ function UserDetails({ user, permissions, roles, onSaved, current, actionBusy, t
           {!current && canDelete && <button disabled={actionBusy} aria-label="删除" title="删除" style={{color:'var(--error)'}} onClick={remove}><Trash2 size={14}/></button>}
         </div>
       </div>
+      <div className="permission-tabs">{tabs.filter(name=>name!=='重置密码').map(name=><button key={name} aria-pressed={active===name} onClick={()=>{
+        setTab(name); setVisited(previous=>new Set(previous).add(name));
+        setPassword('');
+      }}>{name}</button>)}</div>
       {['功能权限','项目与工具','Engine'].filter(name=>tabs.includes(name) && (visited.has(name) || active===name)).map(name=>
         <Activity key={name} mode={active===name?'visible':'hidden'}>
           {name==='功能权限' ? <UserFeatures userId={user.id} permissions={permissions}/> :
