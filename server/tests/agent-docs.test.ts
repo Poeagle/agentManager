@@ -10,7 +10,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { authHook, createSession, createUser, sessionCookieName, setProjectToolAccess } from '../src/auth.js';
-import { getDb } from '../src/db/index.js';
+import { closeDb, getDb, initDb } from '../src/db/index.js';
 import { agentDocsRoutes } from '../src/routes/agent-docs.js';
 import { agentRoutes } from '../src/routes/agent.js';
 import { codexEnvironmentRoutes } from '../src/routes/codex-environments.js';
@@ -404,7 +404,7 @@ it('enforces profile, project, shared-context and write permissions when reviewi
   expect((await app.inject({ url: base + '/feedback/' + own.id, headers: revokedCredential })).statusCode).toBe(401);
 });
 
-it('removes a projectless Channels feedback record only for its owner and current revision', async () => {
+it('upgrades v38 feedback and preserves Channels review, ownership and revision checks', async () => {
   for (const [id, actor] of [['manager-feedback', owner], ['other-manager-feedback', other]]) {
     tab(id, actor, null, 'codex');
     const received = receiveMessage({ userId: actor, channelId: null, chatId: 'manager:' + id,
@@ -430,7 +430,40 @@ it('removes a projectless Channels feedback record only for its owner and curren
     const current = (updated.structuredContent as { record: { revision: string } }).record.revision;
     expect(current).not.toEqual(revision);
     const scope = { scope: 'mine', project_id: 'none', tab_id: 'manager-feedback' };
+    const day = { scope: 'mine', from: '2026-12-11T00:00:00+08:00', to: '2026-12-12T00:00:00+08:00', limit: 1 };
     const folder = join(dirname(config.dbPath), 'agent-feedback');
+    const createRecord = async (client: McpClient, request_id: string) => {
+      const result = await feedback(client, 'record', { ...input, request_id });
+      expect(result.isError).toBeFalsy();
+      return (result.structuredContent as { record: { id: string; filename: string } }).record;
+    };
+    const start = await createRecord(ownerClient, 'inclusive-start');
+    const end = await createRecord(ownerClient, 'exclusive-end');
+    const foreign = await createRecord(otherClient, 'foreign-record');
+    const db = getDb();
+    const date = db.prepare('UPDATE agent_feedback SET created_at=? WHERE id=?');
+    date.run('2026-12-10T16:00:00.000Z', start.id);
+    date.run('2026-12-11T16:00:00.000Z', end.id);
+    date.run('2026-12-11T01:00:00.000Z', id);
+    date.run('2026-12-11T01:00:00.000Z', foreign.id);
+
+    // Affected v38 installations already had the feedback table and bodies.
+    db.exec(`DROP INDEX IF EXISTS idx_agent_feedback_conversation;
+      ALTER TABLE agent_feedback DROP COLUMN native_id;
+      PRAGMA user_version=38;`);
+    closeDb();
+    initDb();
+    const page = await feedback(ownerClient, 'list', day);
+    expect(page).toMatchObject({ structuredContent: { records: [{ id: start.id, user_id: owner }], next_before: expect.any(Number) } });
+    expect(await feedback(ownerClient, 'list', { ...day, before: page.structuredContent!.next_before }))
+      .toMatchObject({ structuredContent: { records: [{ id, revision: current }], next_before: null } });
+    expect(await feedback(otherClient, 'read', { scope: 'mine', record_id: id }))
+      .toMatchObject({ isError: true, structuredContent: { status_code: 404 } });
+    expect(await feedback(otherClient, 'list', day))
+      .toMatchObject({ structuredContent: { records: [{ id: foreign.id, user_id: other }], next_before: null } });
+    expect(await feedback(ownerClient, 'read', { scope: 'mine', record_id: foreign.id }))
+      .toMatchObject({ isError: true, structuredContent: { status_code: 404 } });
+    expect(getDb().prepare('SELECT native_id FROM agent_feedback WHERE id=?').get(id)).toEqual({ native_id: null });
     expect(await feedback(otherClient, 'delete', { record_id: id, base_revision: current }))
       .toMatchObject({ isError: true, structuredContent: { status_code: 404 } });
     expect(await feedback(ownerClient, 'delete', { record_id: id, base_revision: revision }))
@@ -439,15 +472,19 @@ it('removes a projectless Channels feedback record only for its owner and curren
       .toMatchObject({ isError: true, structuredContent: { status_code: 400, fields: ['scope'] } });
     expect(await feedback(ownerClient, 'read', { scope: 'mine', record_id: id }))
       .toMatchObject({ structuredContent: { record: { id, revision: current } } });
-    expect(await feedback(ownerClient, 'list', scope)).toMatchObject({ structuredContent: { records: [{ id, revision: current }] } });
+    expect(await feedback(ownerClient, 'list', { ...scope, limit: 20 })).toMatchObject({
+      structuredContent: { records: [{ id: end.id }, { id: start.id }, { id, revision: current }] },
+    });
     expect(await readFile(join(folder, filename), 'utf8')).toContain('Latest manager evidence');
 
     expect((await feedback(ownerClient, 'delete', { record_id: id, base_revision: current })).structuredContent)
       .toEqual({ deleted: true, record_id: id });
-    expect(await feedback(ownerClient, 'list', scope)).toMatchObject({ structuredContent: { records: [] } });
+    expect(await feedback(ownerClient, 'list', day)).toMatchObject({
+      structuredContent: { records: [{ id: start.id }], next_before: null },
+    });
     expect(await feedback(ownerClient, 'read', { scope: 'mine', record_id: id }))
       .toMatchObject({ isError: true, structuredContent: { status_code: 404 } });
-    expect(await readdir(folder)).toEqual([]);
+    expect((await readdir(folder)).sort()).toEqual([start.filename, end.filename, foreign.filename].sort());
     expect(getDb().prepare('SELECT id FROM agent_feedback WHERE id=?').get(id)).toBeUndefined();
   } finally { await clients.close(); }
 });

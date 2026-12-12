@@ -156,6 +156,7 @@ function createCurrentSchema(): void {
       project_id TEXT,
       user_id TEXT NOT NULL,
       tab_id TEXT,
+      native_id TEXT,
       project_key TEXT NOT NULL,
       tab_key TEXT NOT NULL,
       request_id TEXT NOT NULL,
@@ -396,6 +397,7 @@ function createCurrentSchema(): void {
 
 function createCurrentIndexes(): void {
   db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_agent_feedback_conversation ON agent_feedback(user_id, tab_id, native_id, seq DESC) WHERE published=1;
     CREATE INDEX IF NOT EXISTS idx_events_project ON events(project_id);
     CREATE INDEX IF NOT EXISTS idx_events_session ON events(session_id);
     CREATE INDEX IF NOT EXISTS idx_events_timestamp ON events(timestamp);
@@ -453,8 +455,6 @@ function migrateLegacySchema(): void {
   addColumn('sessions', 'cli_type', "TEXT DEFAULT 'claude'");
   addColumn('sessions', 'codex_session_id', 'TEXT');
   addColumn('sessions', 'created_by_user_id', 'TEXT REFERENCES users(id)');
-  addColumn('agent_feedback', 'native_id', 'TEXT');
-  db.exec('CREATE INDEX IF NOT EXISTS idx_agent_feedback_conversation ON agent_feedback(user_id, tab_id, native_id, seq DESC) WHERE published=1');
   addColumn('sessions', 'mode', "TEXT DEFAULT 'session'");
   addColumn('users', 'max_tabs', 'INTEGER NOT NULL DEFAULT 10');
   addColumn('users', 'can_create_projects', 'INTEGER NOT NULL DEFAULT 0');
@@ -586,6 +586,8 @@ function runMigrations(): void {
   const migrate = db.transaction(() => {
     const schema = db.pragma('schema_version', {simple: true});
     createCurrentSchema();
+    // Feedback cards shipped without advancing user_version, so v38 can lack this column.
+    addColumn('agent_feedback', 'native_id', 'TEXT');
     addColumn('managed_knowledge_context', 'platform_prefix', 'TEXT');
     addColumn('sessions', 'parent_session_id', 'TEXT');
     addColumn('session_record_deletions', 'archive_tab_id', 'TEXT');
@@ -705,6 +707,7 @@ export function initDb(): void {
     const needsSchemaRepair = currentVersion === SCHEMA_VERSION
       && (!tableColumns('users').has('can_create_projects')
         || !tableColumns('sessions').has('parent_session_id')
+        || !tableColumns('agent_feedback').has('native_id')
         || needsAgentIdentityRepair());
     if (databaseExisted && (currentVersion < SCHEMA_VERSION || needsSchemaRepair)) {
       const backupPath = backupBeforeMigration();
