@@ -1,4 +1,5 @@
 import type { Worker } from 'node:worker_threads';
+import { broadcastEphemeral, codexInsightsUpdatedEvent } from '../../event-store.js';
 import { createCodexWorker } from './worker.js';
 import { usageIdentity, usageResponseRowLimit, type cachedAccountUsage, type cachedGroupUsage } from './account-usage.js';
 import { cachedEngineBalance } from './engine-balance.js';
@@ -89,6 +90,7 @@ async function buildReports(runGeneration: number) {
         unavailable.delete(result.key);
         snapshots.set(result.key, result);
         snapshotBytes += result.bytes;
+        broadcastEphemeral({ type: codexInsightsUpdatedEvent });
       });
       child.once('error', reject);
       child.once('exit', code => code === 0 ? resolve() : reject(new Error('Usage report worker stopped')));

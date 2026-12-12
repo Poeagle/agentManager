@@ -59,7 +59,7 @@ const entries = [
     ['PATCH /api/admin/monitor/users/:userId/projects/:projectId/tabs/:sessionId', '从监控页重命名 agent', 'Body: name'],
     ['DELETE /api/admin/monitor/users/:userId/projects/:projectId/tabs/:sessionId', '从监控页移除指定 agent'],
     ['GET /api/events', '查询项目或会话历史事件', 'Query: session_id?, project_id?, project_path?, limit?'],
-    ['WS /api/stream', '订阅平台会话和项目事件流。session.lifecycle 通知授权会话的生命周期已变化，按 session_id 重新读取会话取得最新状态。scheduled-task.changed 仅通知任务所有者重新读取定时任务和运行记录。user.daily-usage 仅通知本人浏览器刷新今日用量', undefined, 'socket'],
+    ['WS /api/stream', '订阅平台会话和项目事件流。session.lifecycle 通知授权会话的生命周期已变化，按 session_id 重新读取会话取得最新状态。scheduled-task.changed 仅通知任务所有者重新读取定时任务和运行记录。user.daily-usage 仅通知本人浏览器刷新今日用量。codex.account-status.updated 通知有 agent_api 读权限的浏览器刷新额度和余额。codex.insights.updated 通知有该权限的管理员浏览器刷新已发布的用量报表。两类通知均不包含账号数据', undefined, 'socket'],
     ['GET /api/hooks/events-status', '检查 Hook 事件配置状态', 'Query: path'],
     ['POST /api/hooks/events', '安装或调整项目 Hook 事件配置', 'Body: path, action=install|uninstall'],
     ['POST /api/events', 'Claude Hook 事件上报，由运行时发送', undefined, 'internal'],

@@ -1,4 +1,5 @@
 import {getDb} from '../../../db/index.js';
+import {broadcastEphemeral,codexAccountStatusUpdatedEvent} from '../../event-store.js';
 import {allCodexEnvironments,getCodexEnvironment,engineForEnvironment,sessionEnvironmentId,type CodexEnvironment} from './environments.js';
 import {localHome} from './account-files.js';
 import {runInCodexEngine} from './engine-context.js';
@@ -75,6 +76,7 @@ export async function collectAccountStatus(id:string,collectionStartedAt=new Dat
   }catch{
    db.prepare("INSERT INTO codex_account_status(account,identity,error) VALUES(?,?,'账号状态采集失败，保留上次成功数据') ON CONFLICT(account) DO UPDATE SET data=CASE WHEN identity=excluded.identity THEN data ELSE NULL END,checked_at=CASE WHEN identity=excluded.identity THEN checked_at ELSE NULL END,identity=excluded.identity,error=excluded.error").run(id,source);
   }
+  broadcastEphemeral({type:codexAccountStatusUpdatedEvent});
  })();pending.set(id,task);try{await task;}finally{pending.delete(id);}
 }
 export function cachedAccountStatus(id:string,environment=getCodexEnvironment(id)){

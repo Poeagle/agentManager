@@ -3,7 +3,7 @@ import {canUseSessionEnvironment} from '../services/agents/environment-access.js
 import {nativeConversationId} from '../services/session-identity.js';
 import type {AgentSession} from '../services/agents/types.js';
 import {FastifyPluginAsync} from 'fastify';
-import {subscribe} from '../services/event-store.js';
+import {subscribe,codexAccountStatusUpdatedEvent,codexInsightsUpdatedEvent} from '../services/event-store.js';
 import {readSessionCookie,isAdmin,userOwnsProject,userOwnsSession,userCanUseSessionTool} from '../auth.js';
 import {getDb} from '../db/index.js';
 import {personalQuestionRuntime} from '../services/question-attention.js';
@@ -25,6 +25,13 @@ export const streamRoutes: FastifyPluginAsync = async (app) => {
     const unsubscribe = subscribe((event: any) => {
       // Internal recovery observation; personalized notifications carry the UI update.
       if(event.type==='session.retry'||event.type===quotaHandoffEvent)return;
+      if (event.type === codexAccountStatusUpdatedEvent || event.type === codexInsightsUpdatedEvent) {
+        if (browser && userHasPermission(userId, 'agent_api') &&
+          (event.type === codexAccountStatusUpdatedEvent || isAdmin(userId))) {
+          socket.send(JSON.stringify(event));
+        }
+        return;
+      }
       if (event.type === dailyUsageEvent) {
         if (browser && JSON.parse(event.data || '{}').user_id === userId) socket.send(JSON.stringify(event));
         return;

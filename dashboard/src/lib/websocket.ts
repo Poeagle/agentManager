@@ -8,6 +8,12 @@ import {cacheSessionRuntime} from './session-runtime-cache';
 let queryClientRef: QueryClient | null = null;
 export const DAILY_USAGE_QUERY_KEY = ['daily-user-usage'] as const;
 let dailyUsageTimer: ReturnType<typeof setTimeout> | undefined;
+const codexQueryGroups = {
+  account: [['agent-weekly-quota', 'codex'], ['codex-reset-credits'], ['codex-engine-balance']],
+  insights: [['codex-insights'], ['codex-group-insights']],
+} as const;
+type CodexQueryGroup = keyof typeof codexQueryGroups;
+const codexRefreshTimers: Partial<Record<CodexQueryGroup, ReturnType<typeof setTimeout>>> = {};
 
 function refreshDailyUsage(userId?: string) {
   void queryClientRef?.invalidateQueries({
@@ -15,6 +21,22 @@ function refreshDailyUsage(userId?: string) {
     refetchType: focusManager.isFocused() ? 'active' : 'none',
   });
 }
+
+function refreshCodexQueries(group: CodexQueryGroup) {
+  clearTimeout(codexRefreshTimers[group]);
+  delete codexRefreshTimers[group];
+  for (const queryKey of codexQueryGroups[group]) {
+    // An initial read may have started before the new snapshot was published.
+    void queryClientRef?.cancelQueries({ queryKey });
+    void queryClientRef?.invalidateQueries({ queryKey });
+  }
+}
+
+function scheduleCodexRefresh(group: CodexQueryGroup) {
+  // Combine updates from accounts collected together without postponing the refresh.
+  codexRefreshTimers[group] ??= setTimeout(() => refreshCodexQueries(group), 50);
+}
+
 let knowledgeCardsTimer: ReturnType<typeof setTimeout> | undefined;
 const knowledgeTabs = new Set<string>();
 const knowledgeProjects = new Set<string>();
@@ -24,6 +46,10 @@ export function setQueryClient(qc: QueryClient) {
   clearKnowledgeCardsRefresh();
   clearTimeout(dailyUsageTimer);
   dailyUsageTimer = undefined;
+  for (const group of ['account', 'insights'] as const) {
+    clearTimeout(codexRefreshTimers[group]);
+    delete codexRefreshTimers[group];
+  }
   queryClientRef = qc;
 }
 
@@ -226,6 +252,8 @@ export function connectStream() {
     void queryClientRef?.invalidateQueries({ queryKey: ['shared-knowledge'] });
     void queryClientRef?.invalidateQueries({ queryKey: ['conversation-controls'] });
     void queryClientRef?.invalidateQueries({ queryKey: ['tab-usage'] });
+    refreshCodexQueries('account');
+    refreshCodexQueries('insights');
     clearTimeout(dailyUsageTimer);
     dailyUsageTimer = undefined;
     refreshDailyUsage();
@@ -243,6 +271,14 @@ export function connectStream() {
 
       // Heartbeat / handshake frames are keepalive only — nothing to render.
       if (event.type === 'ping' || event.type === 'connected') return;
+      if (event.type === 'codex.account-status.updated') {
+        scheduleCodexRefresh('account');
+        return;
+      }
+      if (event.type === 'codex.insights.updated') {
+        scheduleCodexRefresh('insights');
+        return;
+      }
       if (event.type === 'user.daily-usage') {
         const {user_id: userId} = JSON.parse(event.data || '{}');
         if (typeof userId === 'string' && !dailyUsageTimer) dailyUsageTimer = setTimeout(() => {

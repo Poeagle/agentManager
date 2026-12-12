@@ -4,6 +4,7 @@ import {statSync} from 'fs';
 import {homedir} from 'os';
 import {join} from 'path';
 import {getDb} from '../../../db/index.js';
+import {broadcastEphemeral,codexAccountStatusUpdatedEvent} from '../../event-store.js';
 import {readAgentManagement} from '../management-store.js';
 import {allCodexEnvironments,environmentConnection,engineForEnvironment,getCodexEnvironment} from './environments.js';
 import {accountCommandInput,localCommandInput} from './account-transport.js';
@@ -92,6 +93,15 @@ async function apiConfig(id:string,runtime?:{providerId:string;base:string;envke
  const env=e.kind==='native'&&typeof result.envkey==='string'?process.env[result.envkey]||'':'';
  return {base:runtime?.base||(typeof result.base==='string'?result.base:''),providerId:runtime?.providerId||(typeof result.provider==='string'?result.provider:''),key:env||(typeof result.key==='string'?result.key:'')};
 }
+function saveEngineBalance(id: string, identity: string, balance: Cached) {
+  const result = getDb().prepare(`
+    INSERT INTO codex_engine_balance (id, identity, data) VALUES (?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET identity = excluded.identity, data = excluded.data
+    WHERE identity <> excluded.identity OR data <> excluded.data
+  `).run(id, identity, JSON.stringify(balance));
+  if (result.changes) broadcastEphemeral({ type: codexAccountStatusUpdatedEvent });
+}
+
 export async function collectEngineBalance(id:string):Promise<void>{
  if(pending.has(id))return pending.get(id)!;
  const task=(async()=>{
@@ -111,8 +121,8 @@ export async function collectEngineBalance(id:string):Promise<void>{
   if(auth!=='api'){
    const current=cachedEngineBalance(id);
    if(sourceIdentity(id)!==sourceKey)return;
-   if(auth==='account')getDb().prepare('INSERT OR REPLACE INTO codex_engine_balance VALUES(?,?,?)').run(id,sourceKey,JSON.stringify({auth_mode:'account',status:'unsupported'}));
-   else getDb().prepare('INSERT OR REPLACE INTO codex_engine_balance VALUES(?,?,?)').run(id,sourceKey,JSON.stringify(current.auth_mode?{...current,status:current.amount!==undefined?'stale':'unavailable',error:'auth_unknown'}:{auth_mode:null,status:'unavailable',error:'auth_unknown'}));
+   if(auth==='account')saveEngineBalance(id,sourceKey,{auth_mode:'account',status:'unsupported'});
+   else saveEngineBalance(id,sourceKey,current.auth_mode?{...current,status:current.amount!==undefined?'stale':'unavailable',error:'auth_unknown'}:{auth_mode:null,status:'unavailable',error:'auth_unknown'});
    return;
   }
   let cfg:{base:string;key:string;providerId:string};try{cfg=await apiConfig(id,runtimeConfig);}catch{cfg={base:runtimeConfig?.base||'',key:'',providerId:runtimeConfig?.providerId||''};}
@@ -133,7 +143,7 @@ export async function collectEngineBalance(id:string):Promise<void>{
   if(result.status==='available')next={auth_mode:'api',providerId:cfg.providerId,groupKey,origin,...result,checkedAt:new Date().toISOString()};
   else if(previous?.amount!==undefined)next={...previous,status:'stale',error:result.error};
   else next={auth_mode:'api',providerId:cfg.providerId,groupKey,origin,...result};
-  if(getCodexEnvironment(id).enabled&&sourceIdentity(id)===sourceKey)getDb().prepare('INSERT OR REPLACE INTO codex_engine_balance VALUES(?,?,?)').run(id,identity,JSON.stringify(next));
+  if(getCodexEnvironment(id).enabled&&sourceIdentity(id)===sourceKey)saveEngineBalance(id,identity,next);
  })();pending.set(id,task);try{await task;}finally{pending.delete(id);}
 }
 export function cachedEngineBalance(id:string):Cached{

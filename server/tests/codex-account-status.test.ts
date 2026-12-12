@@ -1,6 +1,7 @@
 import {beforeEach,afterEach,it,expect,vi} from 'vitest';
 import {createTestDatabase} from './helpers/database.js';
 import {getDb} from '../src/db/index.js';
+import {subscribe} from '../src/services/event-store.js';
 import * as stream from '../src/services/agents/codex/stream.js';
 import {currentCodexEngine} from '../src/services/agents/codex/engine-context.js';
 import {initAccountStatus,collectAccountStatus,cachedAccountStatus,stopAccountStatus,codexHandoffAccounts,codexSubscriptionHandoffReason,verifyCodexHandoffAccount,preferredChannelCodexAccount} from '../src/services/agents/codex/account-status.js';
@@ -21,7 +22,17 @@ afterEach(async()=>{
 });
 it('keeps all cache reads inert, and sanitizes a shared quota/reset snapshot after one background collection',async()=>{
  for(let n=0;n<5;n++)expect(cachedAccountStatus('native')).toMatchObject({quota:null,resets:null,pending:true});expect(read).not.toHaveBeenCalled();
- await Promise.all([collectAccountStatus('native'),collectAccountStatus('native')]);expect(read).toHaveBeenCalledTimes(3);
+ const observed: number[] = [];
+ const unsubscribe = subscribe(event => {
+  if (event.type === 'codex.account-status.updated') observed.push(cachedAccountStatus('native').quota?.remainingPercent);
+ });
+ try {
+  await Promise.all([collectAccountStatus('native'),collectAccountStatus('native')]);
+  expect(observed).toEqual([70]);
+ } finally {
+  unsubscribe();
+ }
+ expect(read).toHaveBeenCalledTimes(3);
  for(let n=0;n<5;n++)expect(cachedAccountStatus('native')).toMatchObject({pending:false,quota:{remainingPercent:70},resets:{availableCount:2,credits:[{expiresAt:456,grantedAt:123,status:'available'}]}});
  expect(read).toHaveBeenCalledTimes(3);expect((getDb().prepare('SELECT data FROM codex_account_status').get() as any).data).not.toContain('never-cache');
 });

@@ -588,7 +588,16 @@
 .workspace-header .workspace-header-chip:hover, .workspace-header .workspace-header-chip:focus-within {background:var(--bg-secondary)!important;}
 .workspace-header .workspace-header-chip strong {font-weight:500;}
 .workspace-header .workspace-header-chip>button {color:inherit;}
-.workspace-header .server-resource-indicator > button:first-child {border-inline-start:1px solid var(--border);padding-inline-start:6px;}
+.workspace-header:has(.workspace-codex-status) {column-gap:6px;}
+.workspace-header .server-resource-indicator {gap:0;padding-inline:0;}
+.workspace-header .server-resource-indicator > button {padding-inline:6px;}
+.workspace-header .server-resource-indicator > button:last-of-type {padding-inline-end:0;}
+.workspace-header .workspace-codex-status {padding-inline:0;}
+@media (max-width: 639px) {
+  .workspace-header:has(.workspace-codex-status) {column-gap:4px;}
+  .workspace-header .server-resource-indicator > button {padding-inline:3px;}
+}
+
 
 .workspace-channel-directory { padding-inline: 3px; }
 .workspace-channel-directory > svg:first-child { flex-shrink: 0; }

@@ -9,6 +9,9 @@ export interface Event {
   timestamp: string;
 }
 
+export const codexAccountStatusUpdatedEvent = 'codex.account-status.updated';
+export const codexInsightsUpdatedEvent = 'codex.insights.updated';
+
 export interface EventInput {
   session_id?: string;
   project_id?: string;

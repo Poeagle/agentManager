@@ -163,7 +163,7 @@ JSON
 
 ### 今日用量
 
-登录网页后，在对话阅读工具栏查看今日 Token 用量摘要。汇总按浏览器时区计算，包含本人各原生会话已记录的模型请求和工具调用，继承的历史请求只计入原会话。总 Token 后显示预计费用。单个 Codex Engine 有可用的当天额度观测时，同一括号也显示预计耗用的周额度百分比。
+登录网页后，在对话阅读工具栏查看今日 Token 用量摘要。汇总按浏览器时区计算，包含本人各原生会话已记录的模型请求和工具调用，继承的历史请求只计入原会话。总 Token 后显示预计费用。单个 Codex Engine 有可用的当天额度观测时，同一括号也显示预计耗用的周额度百分比。有 Agent API 读权限的浏览器在后台写入额度或余额后自动重读账号状态。用量报表发布后，管理员打开的报表也会自动刷新。
 
 点击 Token 用量摘要打开当天明细，可按模型、项目或 Engine 账号分组，再展开其他两级。切号前的请求仍计入原 Engine。没有可确认或可访问的项目、Engine 名称时，用量计入未归属行。Engine 名后的括号显示有权查看的当前周额度余额或 API 钱包余额。
 
@@ -191,7 +191,7 @@ JSON
 
 ### WebSocket
 
-查询 agent 状态时可直接调用 `GET /api/sessions/:id`。订阅 `WS /api/stream` 后，收到 `session.lifecycle`、`session_end` 或 `session_resume` 时，以事件的 `session_id` 重新读取该会话。收到 `scheduled-task.changed` 时，用 `scheduled_tasks.list` 或 `runs` 重新读取本人的定时任务。该事件只发送给任务所有者。断线重连后重新读取关注的会话和任务。
+查询 agent 状态时可直接调用 `GET /api/sessions/:id`。订阅 `WS /api/stream` 后，收到 `session.lifecycle`、`session_end` 或 `session_resume` 时，以事件的 `session_id` 重新读取该会话。收到 `scheduled-task.changed` 时，用 `scheduled_tasks.list` 或 `runs` 重新读取本人的定时任务。该事件只发送给任务所有者。`user.daily-usage`、`codex.account-status.updated` 和 `codex.insights.updated` 是浏览器专用刷新通知，Agent 凭据不会收到。断线重连后重新读取关注的会话和任务。
 
 在 Node.js 22 的受管运行时中使用 `call-socket`。传 `endpoint_id`、`path_params`、`query`，可选 `frames`、`until_type`、`max_messages` 和 `timeout_ms`。客户端输出逐行事件。终端被动观察用 `passive=1`，主动连接要先发送 `resize`，再按原协议提交输入。等待特定确认时使用 `until_type` 或消息数量上限，写入超时后先核对实际状态。
 

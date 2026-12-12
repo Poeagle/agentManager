@@ -56,6 +56,42 @@ describe('shared resource stream cache', () => {
     expect(useStreamStore.getState().events).toHaveLength(0);
   });
 
+  it('refreshes visible Codex quota and reports on server notices and after reconnect', async () => {
+    const watch = (queryKey: readonly unknown[]) => {
+      const load = vi.fn(async () => snapshot);
+      const observer = new QueryObserver(client, { queryKey, queryFn: load, staleTime: Infinity });
+      return { observer, close: observer.subscribe(() => {}) };
+    };
+    let snapshot = 1;
+    const quota = watch(['agent-weekly-quota', 'codex', 'native']);
+    const resetCredits = watch(['codex-reset-credits', 'native']);
+    const balance = watch(['codex-engine-balance', 'provider']);
+    const report = watch(['codex-insights', 'native', false]);
+    const group = watch(['codex-group-insights', 'group', false]);
+    const other = watch(['agent-weekly-quota', 'claude', 'global']);
+    const queries = [quota, resetCredits, balance, report, group, other];
+    const values = () => queries.map(query => query.observer.getCurrentResult().data);
+    const push = (type: string) => socket.onmessage?.({ data: JSON.stringify({ type }) });
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(values()).toEqual([1, 1, 1, 1, 1, 1]);
+      snapshot = 2;
+      push('codex.account-status.updated');
+      await vi.advanceTimersByTimeAsync(50);
+      expect(values()).toEqual([2, 2, 2, 1, 1, 1]);
+      snapshot = 3;
+      push('codex.insights.updated');
+      await vi.advanceTimersByTimeAsync(50);
+      expect(values()).toEqual([2, 2, 2, 3, 3, 1]);
+      snapshot = 4;
+      socket.onopen?.();
+      await vi.advanceTimersByTimeAsync(50);
+      expect(values()).toEqual([4, 4, 4, 4, 4, 1]);
+    } finally {
+      for (const query of queries) query.close();
+    }
+  });
+
   it('reads only the session that completed a turn and preserves other rows',async()=>{
     const audience={id:'a',project_id:'p',task:'initial'} as Session;
     const sibling={id:'b',project_id:'p',task:'separate'} as Session;
@@ -85,7 +121,7 @@ describe('shared resource stream cache', () => {
     try {
       socket.onmessage?.({ data: JSON.stringify({ type: 'session.title', session_id: row.id, project_id: 'p' }) });
       await vi.advanceTimersByTimeAsync(0);
-      expect(list).toHaveBeenCalledExactlyOnceWith(undefined, 'p', expect.any(AbortSignal), 'summary', row.id);
+      expect(list).toHaveBeenCalledExactlyOnceWith(undefined, 'p', expect.any(AbortSignal), 'summary', row.id, true);
       expect(client.getQueryData(key)).toEqual({ sessions: [updated], view: 'summary' });
     } finally { list.mockRestore(); }
   });

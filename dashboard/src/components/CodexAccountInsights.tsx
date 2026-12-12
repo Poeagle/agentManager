@@ -223,7 +223,7 @@ export function CodexAccountInsights({id,name,groupId,apiOverview,quotaQuery,can
       <span className={`ci-dot${data?.partial?' pending':''}`}/>
       <span>{usage.isError?'读取失败':usage.isPending?'读取中…':reportError?'报表生成失败':data?.report_pending?'等待后台生成报表':data?.initialized===false?'等待首次采集':data?.partial?'数据不完整':'已更新'}</span>
       <span className="ci-source" title={data?.storage?.path}>{data?.storage?<>{data.storage.kind==='csv'?'CSV 目录':'数据库'}：{data.storage.path}</>:'统计来源待确认'}</span>
-      <span title="这份用量统计最近一次成功采集的完成时间；合并多个环境时采用最早检查点">最新采集：{data?.checked_at?collectionTime(data.checked_at):'尚未完成'}</span>
+      <span title="这份用量报表最近一次成功采集的完成时间；合并多个环境时采用最早检查点">用量报表采集：{data?.checked_at?collectionTime(data.checked_at):'尚未完成'}</span>
       {(reportRange.from||reportRange.to)&&<span className="ci-report-range" title={dimension==='week'?'日期选择扩展为完整自然周（周一至周日）':dimension==='month'?'日期选择扩展为完整自然月':'严格按所选起止日期统计，包含起止当天'}>统计范围：{usageRangeLabel(reportRange)}</span>}
     </div>
     {rows.some(row=>!row.models?.length)&&<p className="ci-notice" role="status">部分项目的模型明细未返回，请刷新；若仍未恢复，请检查后台服务版本。</p>}

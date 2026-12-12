@@ -46,6 +46,8 @@ it('pushes host samples only to users with monitor access, including permission 
       socket.on('message', listen);
     }));
     broadcastEphemeral({ type: 'server.resources', data: { server_resources: { sampled_at: '2026-10-13T08:00:00.000Z' } } });
+    broadcastEphemeral({ type: 'codex.account-status.updated' });
+    broadcastEphemeral({ type: 'codex.insights.updated' });
     broadcastEphemeral({ type: 'test.barrier' });
     await Promise.all(barriers);
   }
@@ -59,10 +61,20 @@ it('pushes host samples only to users with monitor access, including permission 
     expect(adminStream.messages.filter((message) => message.type === 'server.resources')).toHaveLength(1);
     expect(observerStream.messages.filter((message) => message.type === 'server.resources')).toHaveLength(1);
     expect(memberStream.messages.filter((message) => message.type === 'server.resources')).toHaveLength(0);
+    const codexRefreshes = (messages: { type: string; data: string }[]) => messages
+      .filter(message => message.type.startsWith('codex.'))
+      .map(({ type, data }) => ({ type, data }));
+    expect(codexRefreshes(adminStream.messages)).toEqual([
+      { type: 'codex.account-status.updated', data: null },
+      { type: 'codex.insights.updated', data: null },
+    ]);
+    expect(codexRefreshes(memberStream.messages)).toEqual([{ type: 'codex.account-status.updated', data: null }]);
+    expect(codexRefreshes(observerStream.messages)).toEqual([]);
     setUserRoles(observer.id, ['member']);
     await publish();
     expect(adminStream.messages.filter((message) => message.type === 'server.resources')).toHaveLength(2);
     expect(observerStream.messages.filter((message) => message.type === 'server.resources')).toHaveLength(1);
+    expect(codexRefreshes(observerStream.messages)).toEqual([{ type: 'codex.account-status.updated', data: null }]);
   } finally {
     await Promise.all(sockets.map(async (socket) => { const closed = once(socket, 'close'); socket.terminate(); await closed; }));
     await app.close();

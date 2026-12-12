@@ -23,6 +23,13 @@ test('keeps a single Codex entry and switches Provider pages on narrow screens',
   let releaseAccounts!: () => void;
   const pendingAccounts = new Promise<void>(resolve => { releaseAccounts = resolve; });
   let listRequests = 0;
+  let remainingPercent = 75;
+  let checkedAt = '2026-01-01T00:00:00.000Z';
+  let reportCheckpoint = '2026-01-01T00:00:00.000Z';
+  let publish: ((type: string) => void) | undefined;
+  await page.routeWebSocket('**/api/stream', socket => {
+    publish = type => socket.send(JSON.stringify({ type }));
+  });
   const balanceRequests: string[] = [];
   await page.route('**/api/codex/environments', async route => {
     listRequests++;
@@ -38,13 +45,13 @@ test('keeps a single Codex entry and switches Provider pages on narrow screens',
       amount: id === 'provider:0' ? 63.17 : 24.68, currency: 'USD'}});
   });
   await page.route('**/api/codex/environments/*/insights', route => route.fulfill({
-    json: {usage: {rows: [], timezone: 'UTC'}},
+    json: {usage: {rows: [], timezone: 'UTC', initialized: true, checked_at: reportCheckpoint}},
   }));
   await page.route('**/api/codex/environments/*/reset-credits', route => route.fulfill({
     json: {account: {email: null, plan: null}, resets: null},
   }));
   await page.route('**/api/codex/environments/*/quota', route => route.fulfill({
-    json: { quota: { remainingPercent: 75, usedPercent: 25, checkedAt: '2026-01-01T00:00:00.000Z' } },
+    json: { quota: { remainingPercent, usedPercent: 100 - remainingPercent, checkedAt } },
   }));
   await page.route('**/api/agent-management/claude', route => route.fulfill({
     json: { state: { authentication: { status: 'authenticated', method: 'oauth_token' } } },
@@ -127,6 +134,19 @@ test('keeps a single Codex entry and switches Provider pages on narrow screens',
     await page.keyboard.press('Home');
     await expect(first).toBeFocused();
   }
+
+  await subscription.click();
+  const collected = dialog.getByText(/用量报表采集：/);
+  await expect(collected).toContainText('2026/01/01');
+  await expect.poll(() => Boolean(publish)).toBe(true);
+  remainingPercent = 70;
+  checkedAt = '2026-01-02T00:01:00.000Z';
+  publish?.('codex.account-status.updated');
+  await expect(tabs.getByRole('tab', {name: '测试订阅账号 (70%)', exact: true})).toBeVisible();
+  await expect(collected).toContainText('2026/01/01');
+  reportCheckpoint = '2026-01-02T00:02:00.000Z';
+  publish?.('codex.insights.updated');
+  await expect(collected).toContainText('2026/01/02');
 
   await expect(page.getByRole('dialog')).toHaveCount(1);
   await page.keyboard.press('Escape');

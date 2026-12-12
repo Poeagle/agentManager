@@ -4,6 +4,7 @@ import type { Worker } from 'node:worker_threads';
 import { expect, it, vi } from 'vitest';
 import { createTestDatabase } from './helpers/database.js';
 import { getDb } from '../src/db/index.js';
+import { subscribe } from '../src/services/event-store.js';
 import { initAccountUsage } from '../src/services/agents/codex/account-usage.js';
 import { initModelPricing } from '../src/services/agents/model-pricing.js';
 import { publishUsageCsv } from '../src/services/agents/codex/usage-csv.js';
@@ -80,11 +81,22 @@ it('retries a failed startup report independently of usage collection', async ()
       });
       return child as unknown as Worker;
     });
-    await expect(refreshUsageReports()).rejects.toThrow('Report worker failed to start');
-    expect(readUsageReport(target, 'day')).toMatchObject({initialized:false, report_pending:false, rows:[]});
-
-    await vi.advanceTimersByTimeAsync(60_000);
-    expect(readUsageReport(target, 'hour')).toMatchObject({...report, report_generated_at:'2026-12-05T00:00:00Z'});
+    const published: string[] = [];
+    const unsubscribe = subscribe(event => {
+      if (event.type === 'codex.insights.updated') {
+        published.push(...readUsageReport(target, 'hour').rows.map(row => row.date));
+      }
+    });
+    try {
+      await expect(refreshUsageReports()).rejects.toThrow('Report worker failed to start');
+      expect(readUsageReport(target, 'day')).toMatchObject({initialized:false, report_pending:false, rows:[]});
+      expect(published).toEqual([]);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(readUsageReport(target, 'hour')).toMatchObject({...report, report_generated_at:'2026-12-05T00:00:00Z'});
+      expect(published).toEqual(['2026-12-05']);
+    } finally {
+      unsubscribe();
+    }
     expect(create).toHaveBeenCalledTimes(2);
     await vi.advanceTimersByTimeAsync(60_000);
     expect(create).toHaveBeenCalledTimes(2);

@@ -564,6 +564,8 @@ it('delivers socket events under the same user and closes when the source agent 
   try {
     await once(socket, 'open');
     const message = once(socket, 'message');
+    broadcastEphemeral({ type: 'codex.account-status.updated' });
+    broadcastEphemeral({ type: 'codex.insights.updated' });
     broadcastEphemeral({ type: 'fixture.event', session_id: 'tab', project_id: 'fixture' });
     expect(JSON.parse(String((await message)[0]))).toMatchObject({ type: 'fixture.event' });
 
