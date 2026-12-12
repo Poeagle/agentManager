@@ -42,7 +42,7 @@ export function AccountQuotaTime({checkedAt}: {checkedAt?:string|null}) {
   if (!checkedAt || !Number.isFinite(Date.parse(checkedAt))) return null;
   const timestamp = formatDisplayTimestamp(checkedAt);
   return <time className="whitespace-nowrap text-[var(--text-secondary)]" dateTime={checkedAt}
-    title={'最近成功探测时间 · ' + timestamp}>探测 {timestamp.slice(5, 16)}</time>;
+    title={'额度最近更新时间 · ' + timestamp}>{timestamp.slice(5, 16)}</time>;
 }
 
 function quotaStatusMessage(query?: UseQueryResult<AgentQuotaResponse>) {

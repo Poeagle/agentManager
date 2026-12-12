@@ -356,6 +356,9 @@
 .conversation-reading-toolbar:has(.conversation-daily-usage) {justify-content:flex-start;gap:12px;}
 .conversation-daily-usage {display:flex;align-items:center;min-width:0;overflow:hidden;white-space:nowrap;font-variant-numeric:tabular-nums;}
 .conversation-active-account {flex:0 1 auto;min-width:0;max-width:45%;}
+.conversation-active-account span {font-weight:700;line-height:14px;}
+.conversation-active-account time {font-weight:400;line-height:14px;}
+.conversation-active-account .daily-usage-account-type {display:inline-flex;align-items:center;box-sizing:border-box;height:14px;line-height:12px;}
 .conversation-active-account:empty {display:none;}
 @media (min-width: 760px) {
   .conversation-active-account:not(:empty):has(+ .session-chat-context-panel) {margin-inline-start:auto;}
