@@ -32,7 +32,7 @@ import { getConversation, receiveMessage } from '../src/services/platform-ai/sto
 import { installPlatformApiRegistry } from '../src/services/platform-ai/api-registry.js';
 import { agentDocsLaunch } from '../src/services/agent-docs.js';
 import { saveManagedKnowledgeContext, sessionAgentContext, sessionPlatformTools } from '../src/services/agents/session.js';
-import { ensureClaudeRuntime, releaseClaudeRuntime } from '../src/services/agents/claude/sdk-runtime.js';
+import { claudeRuntime, ensureClaudeRuntime, releaseClaudeRuntime } from '../src/services/agents/claude/sdk-runtime.js';
 import { createClaudeProvider } from '../src/services/agents/claude/providers.js';
 import * as engineBalance from '../src/services/agents/codex/engine-balance.js';
 import * as codexControls from '../src/services/agents/codex/controls.js';
@@ -1666,11 +1666,13 @@ it.each(['claude', 'codex'])('routes %s child questions and errors to the parent
   getDb().prepare('UPDATE sessions SET parent_session_id=? WHERE id=?').run(parent, child);
   const submit = vi.spyOn(getAgent('claude').input, 'submit').mockResolvedValue(true);
   let emit: ((frame: AgentStreamFrame) => void) | undefined;
-  const adapter = getAgent(agent);
-  vi.spyOn(adapter.stream, 'observe').mockImplementation((context, observe) => {
-    if (context.session.id === child) emit = observe;
-    return Object.assign(() => {}, { respond: vi.fn() });
-  });
+  // The notification observer subscribes to all active tabs, including the parent.
+  for (const id of ['claude', 'codex']) {
+    vi.spyOn(getAgent(id).stream, 'observe').mockImplementation((context, observe) => {
+      if (id === agent && context.session.id === child) emit = observe;
+      return Object.assign(() => {}, { respond: vi.fn() });
+    });
+  }
   const isolated = Fastify();
   await isolated.register(websocket);
   isolated.addHook('onRequest', authHook);
@@ -1701,6 +1703,7 @@ it.each(['claude', 'codex'])('routes %s child questions and errors to the parent
   expect(await inbox()).toHaveLength(3);
   const cookie = `${sessionCookieName()}=${createSession(owner)}`;
   expect((await app.inject({ url: '/api/notifications', headers: { cookie } })).json().notifications).toEqual([]);
+  expect(claudeRuntime(native)).toBeUndefined();
 });
 
 it.each(['claude', 'codex'])('requires internal handoffs for direct input to a %s child', async agent => {
@@ -1745,6 +1748,7 @@ it.each(['claude', 'codex'])('lets only the parent stop a confirmed %s child tur
 
 afterEach(async () => {
   await app.close();
+  releaseClaudeRuntime(native);
   vi.useRealTimers();
   vi.restoreAllMocks();
   cleanup();
@@ -2303,17 +2307,15 @@ it.each([['dev-one','dev-one'], ['dev-one','test'], ['dev-one','different-projec
   const fixture = manager.getSession(target)!;
   const project = getDb().prepare('SELECT path FROM projects WHERE id=?').get(fixture.project_id) as {path: string};
   const runtime = ensureClaudeRuntime(native, project.path, undefined, {model:'opus',effort:''});
-  try {
-    const headers = header(source), url = base + '/tabs/' + target + '/controls';
-    expect((await app.inject({url,headers})).json()).toMatchObject({can_update:true});
-    const update = await app.inject({method:'POST',url,headers,payload:{request_id:'claude-model',execution:{model_id:'haiku'}}});
-    expect(update.json()).toMatchObject({result:{tab_id:target,status:'applied',execution:{
-      model_id:'haiku',reasoning_effort:null,service_tier:null,
-    }}});
-    expect((await app.inject({url,headers})).json()).toMatchObject({loaded:true,execution:{model_id:'haiku'}});
-    expect(runtime.selectedModel()).toBe('haiku');
-    expect(manager.getSession(target)).toMatchObject({native_session_id:native,status:'running'});
-  } finally { releaseClaudeRuntime(native); }
+  const headers = header(source), url = base + '/tabs/' + target + '/controls';
+  expect((await app.inject({url,headers})).json()).toMatchObject({can_update:true});
+  const update = await app.inject({method:'POST',url,headers,payload:{request_id:'claude-model',execution:{model_id:'haiku'}}});
+  expect(update.json()).toMatchObject({result:{tab_id:target,status:'applied',execution:{
+    model_id:'haiku',reasoning_effort:null,service_tier:null,
+  }}});
+  expect((await app.inject({url,headers})).json()).toMatchObject({loaded:true,execution:{model_id:'haiku'}});
+  expect(runtime.selectedModel()).toBe('haiku');
+  expect(manager.getSession(target)).toMatchObject({native_session_id:native,status:'running'});
 });
 
 it('discovers and switches an owned Codex agent through Python and MCP without a platform API key', async () => {
