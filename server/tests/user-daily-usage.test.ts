@@ -31,19 +31,19 @@ afterEach(async () => {
   fixture.cleanup();
 });
 
-function tab(id: string, native: string, user: string, agent = 'codex', project = 'one') {
+function tab(id: string, native: string, user: string, agent = 'codex', project = 'one', environment = 'native') {
   const db = getDb();
   db.prepare('INSERT OR IGNORE INTO projects(id,name,path,owner_id) VALUES(?,?,?,?)')
     .run(project, project, join(fixture.dir, project), user);
-  db.prepare(`INSERT INTO sessions(id,task,project_id,created_by_user_id,cli_type,native_session_id,status,mode)
-    VALUES(?,?,?,?,?,?,'completed','session')`).run(id, id, project, user, agent, native);
+  db.prepare(`INSERT INTO sessions(id,task,project_id,created_by_user_id,cli_type,native_session_id,agent_environment_id,status,mode)
+    VALUES(?,?,?,?,?,?,?,'completed','session')`).run(id, id, project, user, agent, native, environment);
   return getSession(id)!;
 }
 
-function source(agent: string, native: string) {
-  const key = factId(agent, 'native', native);
-  getDb().prepare("INSERT INTO session_statistics_sources VALUES(?,?,?,'native',100,'file',0,0,'','','',0,1,1,'null','{}','{}')")
-    .run(key, agent, native);
+function source(agent: string, native: string, environment = 'native') {
+  const key = factId(agent, environment, native);
+  getDb().prepare("INSERT INTO session_statistics_sources VALUES(?,?,?,?,100,'file',0,0,'','','',0,1,1,'null','{}','{}')")
+    .run(key, agent, native, environment);
   return key;
 }
 
@@ -77,19 +77,63 @@ it('uses the browser day, deduplicates bindings and combines only the user’s o
   receipt(source('codex', 'ambiguous'), at, 'shared-identity');
   getDb().prepare("DELETE FROM sessions WHERE id IN ('first','duplicate')").run();
   const now = Date.parse('2026-11-01T18:00:00Z');
-  expect(readDailyUserUsage(owner, 'America/Los_Angeles', now)).toMatchObject({
+  expect(readDailyUserUsage(owner, 'America/Los_Angeles', {now})).toMatchObject({
     start_at:at, end_at:'2026-11-02T08:00:00.000Z',
     estimated_credits:50, estimated_credits_complete:true,
     usage:{tokens:{total_tokens:180,cached_input_tokens:75},requests:3,tool_calls:6,costs:[
       {unit:'CNY',amount:4},{unit:'USD',amount:2},
     ]},
   });
-  expect(readDailyUserUsage(other, 'America/Los_Angeles', now).usage.tokens?.total_tokens).toBe(510);
-  expect(readDailyUserUsage(owner, 'America/Los_Angeles', Date.parse('2026-11-02T08:00:00Z')).usage.requests).toBe(1);
+  expect(readDailyUserUsage(other, 'America/Los_Angeles', {now}).usage.tokens?.total_tokens).toBe(510);
+  expect(readDailyUserUsage(owner, 'America/Los_Angeles', {now:Date.parse('2026-11-02T08:00:00Z')}).usage.requests).toBe(1);
   receipt(codex, at, 'unknown-rate', {cost:{unit:'USD',basis:'public_usd_reference',amount:null,complete:false}});
-  expect(readDailyUserUsage(owner, 'America/Los_Angeles', now)).toMatchObject({
+  expect(readDailyUserUsage(owner, 'America/Los_Angeles', {now})).toMatchObject({
     estimated_credits:50, estimated_credits_complete:false,
   });
+});
+
+it('shows only the signed-in user’s recorded Codex use per permitted Engine, including old bindings after a switch', async () => {
+  const db = getDb();
+  const addEngine = db.prepare("INSERT INTO agent_environments(id,agent_id,name,kind,enabled,config,allowed_user_ids) VALUES(?,'codex',?,'account',1,?,?)");
+  const connection = JSON.stringify({username:'test-user',codexHome:'',port:22,codexCommand:'codex'});
+  addEngine.run('account:second','Second Engine',connection,JSON.stringify([owner,other]));
+  addEngine.run('account:unused','Unused Engine',connection,JSON.stringify([owner]));
+  addEngine.run('account:private','Private Engine',connection,JSON.stringify([other]));
+  const current = tab('switching-tab','before',owner);
+  recordSessionBinding(current, 'before', null);
+  db.prepare("UPDATE sessions SET native_session_id='after',agent_environment_id='account:second' WHERE id=?").run(current.id);
+  tab('other-user','other',other,'codex','other','account:second');
+  tab('revoked','revoked',owner,'codex','one','account:private');
+  tab('claude-tab','claude',owner,'claude');
+  const now = new Date().toISOString();
+  receipt(source('codex','before'),now,'first',{amount:100});
+  const second = source('codex','after','account:second');
+  receipt(second,now,'second',{amount:200});
+  receipt(second,now,'inherited',{amount:500,inherited:true});
+  receipt(source('codex','other','account:second'),now,'other',{amount:400});
+  receipt(source('codex','revoked','account:private'),now,'revoked',{amount:300});
+  receipt(source('claude','claude'),now,'claude',{amount:60});
+  const app = Fastify();
+  try {
+    app.addHook('onRequest', authHook);
+    await app.register(authRoutes,{prefix:'/api'});
+    const headers = {cookie:'agentmanager_session='+createSession(owner)};
+    const url = '/api/auth/me/daily-usage?timezone=UTC';
+    expect((await app.inject({url,headers})).json()).not.toHaveProperty('engines');
+    const detail = await app.inject({url:url+'&include_engines=true',headers});
+    expect(detail.statusCode, detail.body).toBe(200);
+    expect(detail.json()).toMatchObject({usage:{requests:4},engines:[
+      {environment_id:'native',usage:{requests:1,tokens:{total_tokens:110}},estimated_credits:25},
+      {environment_id:'account:second',name:'Second Engine',usage:{requests:1,tokens:{total_tokens:210}},estimated_credits:25},
+      {environment_id:'account:unused',name:'Unused Engine',usage:{requests:0},estimated_credits:null},
+    ]});
+    expect(detail.body).not.toContain('Private Engine');
+    expect(detail.body).not.toContain('test-user');
+    expect((await app.inject({url:url+'&include_engines=invalid',headers})).statusCode).toBe(400);
+    expect((await app.inject({url:url+'&include_engines=true'})).statusCode).toBe(401);
+  } finally {
+    await app.close();
+  }
 });
 
 it.each(['codex','claude'])('publishes committed %s usage once to the signed-in owner and serves their summary', async agent => {

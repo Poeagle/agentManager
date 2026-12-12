@@ -49,6 +49,12 @@ test('daily use and Credits update in the reading toolbar from another project',
     const insert = db.prepare(`INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id,codex_session_id)
       VALUES(?,?,?,'completed','session','codex',?,?)`);
     for (const row of setups) insert.run(row.tab,row.project.id,row.project.name,user.id,row.native);
+    db.prepare("INSERT INTO agent_environments(id,agent_id,name,kind,enabled,config,allowed_user_ids) VALUES(?,'codex',?,'account',1,?,?)")
+      .run('account:backup','Backup Engine',JSON.stringify({username:'test-backup',codexHome:'',port:22,codexCommand:'codex'}),JSON.stringify([user.id]));
+    db.prepare("INSERT INTO platform_ai_channels(id,name,kind,enabled) VALUES('usage-channel','Usage Bot','wecom_bot',0)").run();
+    db.prepare("INSERT INTO platform_ai_bindings(id,channel_id,external_user_id,user_id) VALUES('usage-binding','usage-channel','usage-sender',?)").run(user.id);
+    db.prepare(`INSERT INTO platform_ai_conversations(id,user_id,channel_id,external_chat_id,external_user_id,title,session_id)
+      VALUES('usage-conversation',?,'usage-channel','usage-chat','usage-sender','Usage Chat',?)`).run(user.id,current.tab);
   } finally { db.close(); }
   await page.request.put('/api/user-state/app', {data:{value:{
     projectTabs:[{projectId:current.project.id,projectName:current.project.name}],
@@ -82,10 +88,20 @@ test('daily use and Credits update in the reading toolbar from another project',
   const toolsBox = (await reading.boundingBox())!, dailyBox = (await daily.boundingBox())!;
   expect(dailyBox.x).toBeGreaterThanOrEqual(toolsBox.x + toolsBox.width);
   expect(Math.abs(dailyBox.y+dailyBox.height/2-toolsBox.y-toolsBox.height/2)).toBeLessThan(3);
+  const engineTrigger = daily.getByRole('button',{name:'今日用量按 Engine 查看'});
+  const engines = daily.getByRole('table',{name:'我的 Codex Engine 今日用量'});
+  await expect(engines).toBeHidden();
+  await engineTrigger.click();
+  await expect(engineTrigger).toHaveAttribute('aria-expanded','true');
+  const nativeEngine = engines.getByRole('row',{name:/本机默认 Codex/});
+  await expect(nativeEngine).toContainText('4,487,500');
+  await expect(nativeEngine).toContainText('20.05');
+  await expect(engines.getByRole('row',{name:/Backup Engine/})).toContainText('0');
 
   let refreshes = 0;
   page.on('request', request => {
-    if (new URL(request.url()).pathname === '/api/auth/me/daily-usage') refreshes++;
+    const url = new URL(request.url());
+    if (url.pathname === '/api/auth/me/daily-usage' && !url.searchParams.has('include_engines')) refreshes++;
   });
   const originalTab = page.url();
   const otherConversation = `/api/sessions/${other.tab}/conversation`;
@@ -95,6 +111,11 @@ test('daily use and Credits update in the reading toolbar from another project',
   }
   await expect(statistics).toContainText('3 rounds | 0 calls');
   await expect(daily).toContainText('预计消耗额度 21.08 Credits');
+  await expect(nativeEngine).toContainText('4,509,500');
+  await expect(nativeEngine).toContainText('21.08');
+  await page.keyboard.press('Escape');
+  await expect(engines).toBeHidden();
+  await expect(engineTrigger).toHaveAttribute('aria-expanded','false');
   expect(refreshes).toBe(1);
   expect(page.url()).toBe(originalTab);
   await daily.locator('..').screenshot({path:info.outputPath('daily-usage-desktop.png')});
@@ -109,6 +130,15 @@ test('daily use and Credits update in the reading toolbar from another project',
     return Math.abs(heading.y - firstLine.y);
   })).toBeLessThan(2);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await engineTrigger.click();
+  await expect(engines).toBeVisible();
+  const popup = daily.getByRole('region',{name:'我的 Codex Engine 今日用量'});
+  await expect.poll(() => popup.evaluate(node => {
+    const bounds = node.getBoundingClientRect();
+    return bounds.left >= 0 && bounds.right <= innerWidth && node.scrollWidth > node.clientWidth;
+  })).toBe(true);
+  await page.keyboard.press('Escape');
+  await expect(engines).toBeHidden();
   expect(refreshes).toBe(1);
   await daily.locator('..').screenshot({path:info.outputPath('daily-usage-mobile.png')});
 
@@ -128,4 +158,22 @@ test('daily use and Credits update in the reading toolbar from another project',
   await visibility('visible');
   await expect(statistics).toContainText('4 rounds | 0 calls');
   expect(refreshes).toBe(2);
+
+  await page.setViewportSize({width:1600,height:900});
+  await page.getByRole('button',{name:'Channels',exact:true}).click();
+  await page.getByRole('button',{name:'Usage Chat',exact:true}).click();
+  const channel = page.getByRole('region',{name:'Usage Bot 渠道工作区'});
+  const channelTrigger = channel.getByRole('button',{name:'今日用量按 Engine 查看'});
+  const channelTable = channel.getByRole('table',{name:'我的 Codex Engine 今日用量'});
+  for (const width of [1600,390]) {
+    await page.setViewportSize({width,height:900});
+    await channelTrigger.click();
+    await expect(channelTable.getByRole('row',{name:/Backup Engine/})).toBeVisible();
+    await expect.poll(() => channel.getByRole('region',{name:'我的 Codex Engine 今日用量'}).evaluate(node => {
+      const bounds = node.getBoundingClientRect();
+      return bounds.left >= 0 && bounds.right <= innerWidth;
+    })).toBe(true);
+    await page.keyboard.press('Escape');
+    await expect(channelTable).toBeHidden();
+  }
 });

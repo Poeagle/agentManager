@@ -84,7 +84,7 @@ agent 创建者和管理员可在其现有权限范围内管理链接。工具�
 
 ## 今日用量
 
-网页对话阅读工具栏通过 `GET /api/auth/me/daily-usage` 读取当前登录用户的当日汇总。接口要求浏览器会话和 IANA 时区。范围按原生请求时间及原会话所有者确定，跨项目合计，排除继承的请求。金额保留币种，预计消耗额度按已记录请求的 Codex Credits 口径估算。平台仅向该用户的浏览器连接发布 `user.daily-usage` 更新通知。 [接口与界面入口](../server/src/data/agent-skills/agent-docs/references/access.md#今日用量)
+网页对话阅读工具栏通过 `GET /api/auth/me/daily-usage` 读取当前登录用户的当日汇总。接口要求浏览器会话和 IANA 时区。范围按原生请求时间及原会话所有者确定，跨项目合计，排除继承的请求。金额保留币种，预计消耗额度按已记录请求的 Codex Credits 口径估算。展开今日用量时传入 `include_engines=true`，把本人的 Codex 请求按记录时的 Engine 分组，仅返回当前用户可访问的 Engine。平台仅向该用户的浏览器连接发布 `user.daily-usage` 更新通知。 [接口与界面入口](../server/src/data/agent-skills/agent-docs/references/access.md#今日用量)
 
 ## 调用路径
 

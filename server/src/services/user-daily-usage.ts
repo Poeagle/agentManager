@@ -1,6 +1,7 @@
 import type Database from 'better-sqlite3';
 import { getDb } from '../db/index.js';
 import { broadcastEphemeral } from './event-store.js';
+import { visibleCodexEnvironments } from './agents/codex/environments.js';
 import { CREDITS_PER_USD, registerUsageAggregate, type UsageReportMetrics } from './session-usage-report.js';
 import { recordedInterval, emptyCounter } from './session-statistics-totals.js';
 
@@ -44,27 +45,47 @@ const unit = "json_extract(r.fact,'$.cost.unit')";
 const amount = "json_extract(r.fact,'$.cost.amount')";
 const reference = `${unit}='USD' AND json_extract(r.fact,'$.cost.basis')='public_usd_reference'`;
 const creditReceipt = `${unit}='credits' OR (${reference})`;
-const countToday = `
+const ownedToday = `
   WITH today AS MATERIALIZED (SELECT DISTINCT r.source FROM session_statistics_requests r WHERE ${inDay}),
   owned AS MATERIALIZED (
-    SELECT n.source FROM today JOIN session_statistics_sources n USING(source) WHERE ${sourceOwner}=@owner
+    SELECT n.source,n.agent,n.environment FROM today JOIN session_statistics_sources n USING(source) WHERE ${sourceOwner}=@owner
   )
-  SELECT tab_usage_aggregate(json_set(r.fact,'$.report_tools',r.tool_calls)) AS usage,
+`;
+const usageTotals = `
+  tab_usage_aggregate(json_set(r.fact,'$.report_tools',r.tool_calls)) AS usage,
     SUM(CASE WHEN ${unit}='credits' THEN ${amount} WHEN ${reference} THEN ${amount}*${CREDITS_PER_USD} END) AS credits,
     COUNT(CASE WHEN ${creditReceipt} THEN 1 END) AS credit_receipts,
     COUNT(CASE WHEN (${creditReceipt}) AND ${amount} IS NOT NULL AND json_extract(r.fact,'$.cost.complete')=1 THEN 1 END) AS priced_credits
+`;
+const countToday = `${ownedToday} SELECT ${usageTotals}
   FROM session_statistics_requests r JOIN owned USING(source) WHERE ${inDay}
 `;
+const countTodayByEngine = `${ownedToday} SELECT owned.environment, ${usageTotals}
+  FROM session_statistics_requests r JOIN owned USING(source)
+  WHERE owned.agent='codex' AND ${inDay} GROUP BY owned.environment
+`;
 
-export function readDailyUserUsage(owner: string, timezone: string, now = Date.now()) {
+interface UsageRow {usage: string|null; credits: number|null; credit_receipts: number; priced_credits: number}
+
+function dailyTotals(row?: UsageRow) {
+  const usage = row?.usage ? JSON.parse(row.usage) as UsageReportMetrics : recordedInterval(emptyCounter(), undefined);
+  return {usage, estimated_credits:row?.credits ?? null, estimated_credits_complete:row?.credit_receipts === row?.priced_credits};
+}
+
+export function readDailyUserUsage(owner: string, timezone: string, {now = Date.now(), includeEngines = false} = {}) {
   const db = getDb();
   registerUsageAggregate(db);
   const bounds = localDayBounds(timezone, now);
-  const row = db.prepare(countToday).get({owner, start:bounds.start_at, end:bounds.end_at}) as {
-    usage: string|null; credits: number|null; credit_receipts: number; priced_credits: number;
-  };
-  const usage = row.usage ? JSON.parse(row.usage) as UsageReportMetrics : recordedInterval(emptyCounter(), undefined);
-  return {...bounds, usage, estimated_credits:row.credits, estimated_credits_complete:row.credit_receipts === row.priced_credits};
+  const params = {owner, start:bounds.start_at, end:bounds.end_at};
+  const summary = {...bounds, ...dailyTotals(db.prepare(countToday).get(params) as UsageRow)};
+  if (!includeEngines) return summary;
+  // The recorded native source keeps its Engine even when the tab switches accounts.
+  const rows = db.prepare(countTodayByEngine).all(params) as Array<UsageRow & {environment:string}>;
+  const byEngine = new Map(rows.map(row => [row.environment,row]));
+  const engines = visibleCodexEnvironments(owner)
+    .filter(engine => engine.enabled || byEngine.has(engine.id))
+    .map(engine => ({environment_id:engine.id, name:engine.name, ...dailyTotals(byEngine.get(engine.id))}));
+  return {...summary, engines};
 }
 
 export const dailyUsageEvent = 'user.daily-usage';

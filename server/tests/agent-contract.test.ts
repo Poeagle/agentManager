@@ -7,7 +7,7 @@ describe('Agent API contract', () => {
     const keys = contract.endpoints.map((endpoint) => `${endpoint.method} ${endpoint.path}`);
 
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('3.137.0');
+    expect(contract.version).toBe('3.138.0');
     expect(contract.endpoints.find(e => e.method==='GET' && e.path==='/api/sessions/:id/conversation')?.request)
       .toMatchObject({include_runtime:{default:true}});
     expect(contract.endpoints.find(e => e.method==='POST' && e.path==='/api/sessions')?.request)

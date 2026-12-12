@@ -364,8 +364,21 @@
 .conversation-reading-toolbar:has(.conversation-daily-usage) {justify-content:flex-start;gap:12px;}
 .conversation-daily-usage {display:flex;align-items:center;min-width:0;overflow:hidden;white-space:nowrap;font-variant-numeric:tabular-nums;}
 .conversation-daily-usage-breakdown {min-width:0;overflow:hidden;text-overflow:ellipsis;margin-inline-end:8px;}
-.conversation-daily-usage-heading {margin-inline-end:8px;}
-.conversation-daily-usage-credits {flex:none;max-width:calc(100% - 8px);overflow:hidden;text-overflow:ellipsis;padding-inline-start:8px;border-inline-start:1px solid var(--border);}
+.conversation-daily-usage-heading {display:inline-flex;align-items:center;gap:3px;flex:none;margin-inline-end:8px;color:inherit;font:inherit;line-height:1.2;cursor:pointer;}
+.conversation-daily-usage-heading:hover,.conversation-daily-usage-heading[aria-expanded=true] {color:var(--accent);}
+.conversation-daily-usage-heading[aria-expanded=true] svg {rotate:180deg;}
+.conversation-daily-usage-heading:focus-visible {outline:1px solid var(--accent);outline-offset:-1px;}
+.conversation-daily-usage-credits {flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;padding-inline-start:8px;border-inline-start:1px solid var(--border);}
+.conversation-daily-engine-popover {position:fixed;inset:auto;margin:0;width:max-content;max-width:calc(100% - 16px);overflow:auto;border:1px solid var(--border);border-radius:6px;background:var(--bg-primary);color:var(--text-primary);box-shadow:0 8px 24px #0003;font-size:12px;font-variant-numeric:tabular-nums;}
+.conversation-daily-engine-popover table {border-collapse:collapse;white-space:nowrap;}
+.conversation-daily-engine-popover caption {padding:10px;text-align:start;font-weight:600;}
+.conversation-daily-engine-popover th,.conversation-daily-engine-popover td {padding:7px 10px;border-block-start:1px solid var(--border);text-align:end;}
+.conversation-daily-engine-popover th:first-child {position:sticky;inset-inline-start:0;text-align:start;background:var(--bg-primary);}
+.conversation-daily-engine-popover thead {background:var(--bg-secondary);}
+.conversation-daily-engine-popover thead th:first-child {background:var(--bg-secondary);}
+.conversation-daily-engine-popover tbody th {font-weight:500;}
+.conversation-daily-engine-popover p {padding:10px;white-space:normal;}
+.conversation-daily-engine-popover p button {color:var(--accent);}
 
 .channel-reading-toolbar {flex:1 1 min-content;min-width:0;}
 .channel-reading-toolbar .conversation-reading-toolbar {justify-content:flex-start;padding:0;}
