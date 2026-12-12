@@ -8,7 +8,7 @@ import { api, type AuthUser, type Session } from './lib/api';
 import { AuthGate } from './components/AuthGate';
 import { cleanupProjectStorage } from './lib/project-view-storage';
 import { confirmDiscardProject } from './lib/unsaved-files';
-import { X, LayoutGrid, ArrowUpCircle, Plus, Loader2, FolderOpen, Folders, ChevronRight, UserRound, Radio, Monitor } from 'lucide-react';
+import { X, LayoutGrid, ArrowUpCircle, Plus, Loader2, FolderOpen, PanelLeftClose, PanelLeftOpen, ChevronRight, UserRound, Radio, Monitor } from 'lucide-react';
 import { workspaceTools, workspaceToolFor, type WorkspaceTool } from './lib/workspace-tools';
 import { droppedFiles, isFileDrag, type FileUploadRequest } from './lib/file-upload';
 import { hasPermission, usePermissions } from './lib/permissions';
@@ -158,6 +158,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
   );
   const [focusSessionId, setFocusSessionId] = useState<string | null>(null);
   const [createSessionProjectId, setCreateSessionProjectId] = useState<string | null>(null);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileProjectsOpen, setMobileProjectsOpen] = useState(false);
   const [projectToolbarHost, setProjectToolbarHost] = useState<HTMLDivElement | null>(null);
   const [sessionSwitcherHost, setSessionSwitcherHost] = useState<HTMLDivElement | null>(null);
@@ -726,8 +727,9 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
           </h1>
           <button type="button" className="workspace-subtab-action workspace-mobile-project-toggle"
             aria-label="项目导航" aria-expanded={mobileProjectsOpen} aria-controls="workspace-navigation"
+            title={mobileProjectsOpen ? '收起侧栏' : '展开侧栏'}
             onClick={() => setMobileProjectsOpen(open => !open)}>
-            <Folders className="h-4 w-4" aria-hidden="true" />
+            {mobileProjectsOpen ? <PanelLeftClose size={16} aria-hidden="true" /> : <PanelLeftOpen size={16} aria-hidden="true" />}
           </button>
           <button type="button" className="workspace-subtab-action workspace-project-directory-button"
             aria-label="项目列表" aria-pressed={showProjectDirectory} title="项目列表" onClick={openProjectDirectory}>
@@ -828,20 +830,29 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
       )}
 
       <div className="workspace-app-layout" ref={workspaceLayout}>
-        <aside id="workspace-navigation" className="workspace-navigation" aria-label="工作区导航" data-mobile-open={mobileProjectsOpen}>
-          <nav aria-label={channelsView ? '渠道导航' : '项目导航'} className="workspace-project-navigation">
+        <aside id="workspace-navigation" className="workspace-navigation" aria-label="工作区导航"
+          data-collapsed={sidebarCollapsed} data-mobile-open={mobileProjectsOpen}>
+          <button type="button" className="workspace-subtab-action workspace-sidebar-toggle"
+            aria-expanded={!sidebarCollapsed} aria-controls="workspace-navigation-content"
+            aria-label={sidebarCollapsed ? '展开侧栏' : '收起侧栏'} title={sidebarCollapsed ? '展开侧栏' : '收起侧栏'}
+            onClick={() => setSidebarCollapsed(collapsed => !collapsed)}>
+            {sidebarCollapsed ? <PanelLeftOpen size={16} aria-hidden="true" /> : <PanelLeftClose size={16} aria-hidden="true" />}
+          </button>
+          <nav id="workspace-navigation-content" aria-label={channelsView ? '渠道导航' : '项目导航'} className="workspace-project-navigation">
             <div className="workspace-project-navigation-header">
               <div role="group" aria-label="工作区视图" className="workspace-view-selector">
                 <button type="button" className="workspace-tab-button workspace-tab-standalone rounded"
+                  aria-label="Projects" title="Projects"
                   aria-current={!channelsView && !showProjectDirectory ? 'page' : undefined}
                   onClick={showProjects}>
                   <LayoutGrid size={14} aria-hidden="true" />
-                  Projects
+                  <span>Projects</span>
                 </button>
                 {canReadChannels && <button type="button" className="workspace-tab-button workspace-tab-standalone rounded"
+                  aria-label="Channels" title="Channels"
                   aria-current={channelsView ? 'page' : undefined} onClick={showChannels}>
                   <Radio size={14} aria-hidden="true" />
-                  Channels
+                  <span>Channels</span>
                 </button>}
               </div>
               {channelsView && availableDirectories.length > 0 && <button type="button"
