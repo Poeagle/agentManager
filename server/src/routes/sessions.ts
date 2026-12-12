@@ -31,7 +31,7 @@ import {readConversationPreview,humanSessionTask} from '../services/conversation
 
 import {personalQuestionRuntime,setIgnoredQuestions} from '../services/question-attention.js';
 import {observedSessionRuntime,watchSessionRuntime,stopSessionRuntimeWatches} from '../services/session-runtime-watch.js';
-import {createSessionRecordDeletionWorker,sessionRecordDeletion,sessionRecordDeletionState} from '../services/session-record-deletion.js';
+import {createSessionRecordDeletionWorker,SESSION_RECORD_DELETION_BATCH_LIMIT,sessionRecordDeletion,sessionRecordDeletionState} from '../services/session-record-deletion.js';
 import {hasEnabledScheduledTasks, removeSessionTabs, rememberNewTabName, scheduledTabCloseConflict} from '../services/session-tabs.js';
 import {scheduledTasksChanged} from '../services/scheduled-task-runner.js';
 import {agentDocsParent} from '../services/agent-docs.js';
@@ -676,9 +676,9 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
     if (req.apiKeyGrants) return reply.code(403).send({ error: '批量删除会话记录需要浏览器登录' });
     const { project_id: projectId, session_ids: sessionIds } = req.body ?? {};
     if (typeof projectId !== 'string' || !projectId.trim() || !Array.isArray(sessionIds)
-      || !sessionIds.length || sessionIds.length > 1000
+      || !sessionIds.length || sessionIds.length > SESSION_RECORD_DELETION_BATCH_LIMIT
       || sessionIds.some(id => typeof id !== 'string' || !id.trim() || id.length > 128)) {
-      return reply.code(400).send({ error: '请选择要删除的会话记录，每次最多提交 1000 条' });
+      return reply.code(400).send({ error: `请选择要删除的会话记录，每次最多提交 ${SESSION_RECORD_DELETION_BATCH_LIMIT} 条` });
     }
     const userId = req.user!.id;
     if (!userOwnsProject(userId, projectId)) return reply.code(404).send({ error: 'Project not found' });

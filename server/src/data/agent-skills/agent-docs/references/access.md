@@ -72,6 +72,10 @@ agent 协作读取需要 Agent API 读权限，协作写入需要对应写权限
 | 查看 Codex 账号的额度消耗分布 | 从 `GET /api/codex/environments` 取得账号 ID。普通列表返回已确认的 `auth_mode` 和有权读取的 `subscription_plan`。管理员再按日期分页读取 `GET /api/codex/environments/:id/insights`。 |
 | 查看平台设置、健康状态或权限 | 分别定位 `GET /api/settings`、`GET /api/health` 或 `GET /api/rbac/me`。`GET /api/health` 可直接查询。 |
 
+## 批量删除会话记录
+
+用户在 Dashboard 打开项目行的「会话记录」，勾选自己的已结束会话并确认批量删除。网页用浏览器登录状态提交 `POST /api/sessions/records/ended`，每个项目一次最多提交 1,000 个会话。HTTP 202 表示至少一条已进入后台队列，网页保留未受理的记录供核对。若队列已满，可待后台清理后再次提交剩余记录。
+
 ## 项目任务
 
 用 `projects.list` 确认项目 ID。`GET /api/tasks` 读取有权访问的最近 50 条待办。把 `project_id` 和可选的 `status` 放在 `query`，两者同时传入时都参与筛选。项目不可访问时返回空列表。

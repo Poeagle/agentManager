@@ -112,6 +112,21 @@ it('discovers personal daily usage with a browser-only calling boundary', async 
   }]});
 });
 
+it('locates bulk deletion of ended project records and directs the agent to the browser', async () => {
+  const endpoint = 'POST /api/sessions/records/ended';
+  const headers = { authorization: 'Bearer ' + memberToken };
+  const search = await app.inject({
+    url: '/api/agent-docs/apis?' + new URLSearchParams({ q: '项目会话记录 批量删除', limit: '1' }), headers,
+  });
+  expect(search.json()).toMatchObject({ endpoints: [{ endpoint_id: endpoint, access: 'user', transport: 'user' }] });
+  const detail = await app.inject({ url: '/api/agent-docs/apis?' + new URLSearchParams({ endpoint_id: endpoint }), headers });
+  expect(detail.json().endpoint).toMatchObject({ transport: 'user', parameters: expect.stringContaining('1,000') });
+  expect(detail.json().endpoint).not.toHaveProperty('invoke');
+  expect((await invocation({ endpoint_id: endpoint, request_id: 'batch-delete-ended',
+    body: { project_id: 'fixture', session_ids: ['tab'] },
+  })).statusCode).toBe(422);
+});
+
 it('discovers permanent agent closure and requires a browser session for that mode', async () => {
   const deletion = 'DELETE /api/sessions/:id/record';
   const stop = 'POST /api/sessions/:id/conversation/stop';

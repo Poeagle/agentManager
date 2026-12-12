@@ -404,6 +404,45 @@ describe('session kill ownership', () => {
     }
   });
 
+  it.each([
+    { count: 172, backlog: 91, accepted: 172 },
+    { count: 1000, backlog: 1000, accepted: 1000 },
+    { count: 1000, backlog: 1100, accepted: 900 },
+  ])('accepts $accepted of $count selected records with $backlog pending', async ({ count, backlog, accepted }) => {
+    const db = getDb();
+    const insert = db.prepare(`INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id)
+      VALUES(?,'project-1','Work','completed','session',?,?)`);
+    const addPending = db.prepare("INSERT INTO session_record_deletions(session_id,state) VALUES(?,'pending')");
+    const selected = Array.from({ length: count }, (_, index) => `selected-${index}`);
+    db.transaction(() => {
+      for (let index = 0; index < backlog; index++) {
+        const id = `backlog-${index}`;
+        insert.run(id, 'codex', ownerId);
+        addPending.run(id);
+      }
+      selected.forEach((id, index) => insert.run(id, index % 2 ? 'claude' : 'codex', ownerId));
+    })();
+    const cleanup = Promise.withResolvers<{ ok: boolean }>();
+    const purge = vi.spyOn(sessionManager, 'purgeSessionRecord')
+      .mockReturnValueOnce(cleanup.promise).mockResolvedValue({ ok: false });
+    try {
+      await app.ready();
+      await vi.waitFor(() => expect(purge).toHaveBeenCalledOnce());
+      const response = await app.inject({
+        method: 'POST', url: '/api/sessions/records/ended', headers: { cookie: ownerCookie },
+        payload: { project_id: 'project-1', session_ids: selected },
+      });
+      expect(response.statusCode).toBe(202);
+      const result = response.json();
+      expect(result).toEqual({ accepted_ids: selected.slice(0, accepted), rejected_ids: selected.slice(accepted) });
+      expect(db.prepare("SELECT count(*) AS total FROM session_record_deletions WHERE state='pending'").get())
+        .toEqual({ total: backlog + accepted });
+    } finally {
+      cleanup.resolve({ ok: false });
+      await app.close();
+    }
+  });
+
   it('cleans up a queued history record when the saved project UI state is null', async () => {
     getDb().prepare("INSERT INTO sessions(id,project_id,task,status,cli_type,created_by_user_id) VALUES('batch-legacy','project-1','Work','completed','claude',?)").run(ownerId);
     getDb().prepare("INSERT INTO user_ui_state(user_id,key,value) VALUES(?,'project:project-1','null')").run(ownerId);

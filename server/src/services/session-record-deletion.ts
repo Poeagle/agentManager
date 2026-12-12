@@ -4,7 +4,9 @@ import {notificationChanged,notificationSession,putNotification,tabDeletionNotic
 import {hasEnabledScheduledTasks,removeSessionTabs} from './session-tabs.js';
 
 type DeletionState = 'pending' | 'failed';
-const QUEUE_LIMIT = 100;
+export const SESSION_RECORD_DELETION_BATCH_LIMIT = 1000;
+// A full history batch can queue behind another full batch while the worker drains jobs serially.
+const QUEUE_LIMIT = 2 * SESSION_RECORD_DELETION_BATCH_LIMIT;
 
 export function sessionRecordDeletion(id: string) {
   return getDb().prepare('SELECT state, close_tab FROM session_record_deletions WHERE session_id=?').get(id) as

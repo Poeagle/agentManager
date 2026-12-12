@@ -100,7 +100,7 @@ test('the project row opens its history and cleans up a confirmed ended record',
   expect(deletes).toBe(2);
 });
 
-test('submits one selection containing 26 and 33 ended records from two projects', async ({ page }) => {
+test('submits one selection containing 146 and 26 ended records from two projects', async ({ page }) => {
   const { needsSetup } = await (await page.request.get('/api/auth/status')).json();
   const login = await page.request.post(needsSetup ? '/api/auth/setup' : '/api/auth/login', {
     data: { username: 'e2e-admin', password: 'test-password' },
@@ -108,7 +108,7 @@ test('submits one selection containing 26 and 33 ended records from two projects
   expect(login.ok()).toBeTruthy();
   const { user } = await login.json();
   const projects: Array<{ id: string; name: string; selectedIds: string[] }> = [];
-  for (const [suffix, count] of [['A', 26], ['B', 33]] as const) {
+  for (const [suffix, count] of [['A', 146], ['B', 26]] as const) {
     const path = join(process.cwd(), '.test-data', 'e2e', `history-bulk-delete-${suffix}`);
     mkdirSync(path, { recursive: true });
     const name = `Bulk Delete Project ${suffix}`;
@@ -161,7 +161,7 @@ test('submits one selection containing 26 and 33 ended records from two projects
   await projectFilter.getByRole('button', { name: '筛选', exact: true }).click();
   await all.check();
   for (const checkbox of await keep.all()) await checkbox.uncheck();
-  await page.getByRole('button', { name: '批量删除 (59)', exact: true }).click();
+  await page.getByRole('button', { name: '批量删除 (172)', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: '批量删除会话记录' });
   const responses = projects.map(({ id }) => page.waitForResponse(result =>
     result.request().method() === 'POST' && new URL(result.url()).pathname === '/api/sessions/records/ended'
@@ -178,7 +178,7 @@ test('submits one selection containing 26 and 33 ended records from two projects
     expect(result.rejected_ids).toEqual([]);
   }
   await expect(dialog).toHaveCount(0);
-  await expect(page.getByText('已提交 59 条后台删除。', { exact: true })).toBeVisible();
+  await expect(page.getByText('已提交 172 条后台删除。', { exact: true })).toBeVisible();
   await expect(table.getByRole('checkbox', { name: /选择会话 批量测试/ })).toHaveCount(0);
   await expect(keep).toHaveCount(2);
   await expect.poll(async () => {
