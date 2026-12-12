@@ -93,6 +93,8 @@ test('daily use and Credits update in the reading toolbar from another project',
   await expect(engines).toBeHidden();
   await engineTrigger.click();
   await expect(engineTrigger).toHaveAttribute('aria-expanded','true');
+  await expect(engines.getByRole('columnheader',{name:'Engine 账号'})).toBeVisible();
+  expect(await engines.getByText('我的 Codex Engine 今日用量',{exact:true}).isVisible()).toBe(false);
   const nativeEngine = engines.getByRole('row',{name:/本机默认 Codex/});
   await expect(nativeEngine).toContainText('4,487,500');
   await expect(nativeEngine.getByRole('cell',{name:'0.80',exact:true})).toBeVisible();

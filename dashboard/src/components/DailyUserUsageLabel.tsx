@@ -115,8 +115,7 @@ function EngineUsageTable({userId, timezone, day, connected}: {
   if (isError) return <p role="alert">Engine 用量读取失败 <button type="button" onClick={() => void refetch()}>重试</button></p>;
   if (!data?.engines) return <p role="status">{data ? 'Engine 用量暂不可用' : '正在读取 Engine 用量…'}</p>;
   if (!data.engines.length) return <p>暂无可查看的 Codex Engine。</p>;
-  return <table>
-    <caption>我的 Codex Engine 今日用量</caption>
+  return <table aria-label="我的 Codex Engine 今日用量">
     <thead><tr>
       <th scope="col">Engine 账号</th><th scope="col">总 Token</th><th scope="col">未缓存输入</th>
       <th scope="col">缓存输入</th><th scope="col">命中率</th><th scope="col">输出</th>

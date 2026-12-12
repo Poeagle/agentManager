@@ -371,7 +371,6 @@
 .conversation-daily-usage-credits {flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;padding-inline-start:8px;border-inline-start:1px solid var(--border);}
 .conversation-daily-engine-popover {position:fixed;inset:auto;margin:0;width:max-content;max-width:calc(100% - 16px);overflow:auto;border:1px solid var(--border);border-radius:6px;background:var(--bg-primary);color:var(--text-primary);box-shadow:0 8px 24px #0003;font-size:12px;font-variant-numeric:tabular-nums;}
 .conversation-daily-engine-popover table {border-collapse:collapse;white-space:nowrap;}
-.conversation-daily-engine-popover caption {padding:10px;text-align:start;font-weight:600;}
 .conversation-daily-engine-popover th,.conversation-daily-engine-popover td {padding:7px 10px;border-block-start:1px solid var(--border);text-align:end;}
 .conversation-daily-engine-popover th:first-child {position:sticky;inset-inline-start:0;text-align:start;background:var(--bg-primary);}
 .conversation-daily-engine-popover thead {background:var(--bg-secondary);}
