@@ -1,5 +1,5 @@
 import type {ReactNode} from 'react';
-import {ChevronRight,Loader2} from 'lucide-react';
+import {Loader2,SquareTerminal} from 'lucide-react';
 import type {ConversationStatistics,ConversationUsageUpdate} from '../lib/api';
 import {elapsedBetween,formatConversationTimestamp,formatElapsedEnglish} from '../lib/conversation-timing';
 import {useDisplayClock} from '../lib/display-clock';
@@ -28,7 +28,10 @@ export function ConversationProgressPending({number,tool,startedAt,statistics,li
       </span>}
     </span></div>
     {thinking}
-    {tool?<ConversationCard key={tool.id} className="session-chat-live-tool" status={tool.status} summary={<><ChevronRight size={12} className="session-chat-live-tool-arrow"/><span className="session-chat-live-tool-label" title={command}>{summary}</span>{tool.status==='running'?<Loader2 size={12} className="animate-spin"/>:<span className="session-chat-live-tool-state">Waiting…</span>}</>}>
+    {tool?<ConversationCard key={tool.id} className="session-chat-live-tool" status={tool.status} summary={{
+      icon:<SquareTerminal size={14}/>,title:summary,tooltip:command,
+      meta:tool.status==='running'?<Loader2 size={12} className="animate-spin" aria-hidden="true"/>:'Waiting…',
+    }}>
       <div className="session-chat-live-tool-details">
         <pre className="session-chat-tool-result">{tool.result_preview??(tool.status==='running'?'Waiting for output…':'No result available')}</pre>
       </div>

@@ -1,8 +1,9 @@
 import {useState,type ReactNode} from 'react';
+import {ConversationCardSummary,type ConversationCardHeading} from './ConversationCard';
 import {Dialog} from './Dialog';
 
 /** Compact conversation entry with a centered, scrollable detail view. */
-type Props={title:string;summary:ReactNode;children?:ReactNode;actions?:ReactNode;active?:boolean;dialogClassName?:string;dialogWidth?:number;
+type Props={title:string;summary:ConversationCardHeading;children?:ReactNode;actions?:ReactNode;active?:boolean;dialogClassName?:string;dialogWidth?:number;
   renderDialog?:(onClose:()=>void)=>ReactNode};
 export function ConversationDialogCard(props:Props) {
   return <DialogCardState key={props.active===false?'inactive':'active'} {...props}/>;
@@ -11,7 +12,9 @@ function DialogCardState({title,summary,children,actions,active=true,dialogClass
   const [open,setOpen]=useState(false);
   const close=()=>setOpen(false);
   return <>
-    <button type="button" className="conversation-card conversation-card-trigger" aria-haspopup="dialog" onClick={()=>setOpen(true)}>{summary}</button>
+    <button type="button" className="conversation-card-trigger" aria-haspopup="dialog" aria-expanded={open&&active} onClick={()=>setOpen(true)}>
+      <ConversationCardSummary {...summary}/>
+    </button>
     {open&&active&&(renderDialog ? renderDialog(close) : <Dialog
       title={title}
       size="image"

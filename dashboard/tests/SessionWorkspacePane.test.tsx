@@ -293,7 +293,7 @@ describe('chat/raw terminal display',()=>{
     expect(document.querySelector('[data-chat-message-id="reply"]')).toBeNull();
     const summary=document.querySelector('.session-chat-question-summary')!;
     expect(summary).toHaveTextContent(question);
-    fireEvent.click(screen.getByText('查看详情'));expect(summary.querySelector('dt')).toHaveTextContent(question);expect(summary).toHaveTextContent(answer);
+    fireEvent.click(summary.querySelector('summary')!);expect(summary.querySelector('dt')).toHaveTextContent(question);expect(summary).toHaveTextContent(answer);
     expect(api.agent.sendInput).not.toHaveBeenCalled();
   });
   it('keeps the answer visible when its question card is not in the loaded history',async()=>{

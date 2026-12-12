@@ -175,11 +175,19 @@ for (const agent of ['codex', 'claude']) {
         const handoffTime = handoffCard.locator('time');
         expect(await handoffTime.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
         const sentAt = (await handoffTime.boundingBox())!;
-        const details = (await handoffCard.getByText('查看详情').boundingBox())!;
+        const details = (await handoffCard.locator('.conversation-card-chevron').boundingBox())!;
         expect(source.x).toBeLessThan(sentAt.x);
         expect(sentAt.x).toBeLessThan(details.x);
         expect(Math.abs(source.y - sentAt.y)).toBeLessThan(3);
         expect(Math.abs(source.y - details.y)).toBeLessThan(3);
+        const cardStyle = (node: HTMLElement) => {
+          const {backgroundColor,borderColor,paddingInlineStart,minHeight,fontSize} = getComputedStyle(node);
+          return {backgroundColor,borderColor,paddingInlineStart,minHeight,fontSize};
+        };
+        await page.mouse.move(0, 0);
+        const feedbackStyle = await feedbackCard.evaluate(cardStyle);
+        expect(await brief.evaluate(cardStyle)).toEqual(feedbackStyle);
+        expect(await card.evaluate(cardStyle)).toEqual(feedbackStyle);
         await expect(historyDialog).toHaveCount(0);
         await expect(taskDialog).toHaveCount(0);
         expect((await brief.boundingBox())!.y).toBeLessThan((await card.boundingBox())!.y);

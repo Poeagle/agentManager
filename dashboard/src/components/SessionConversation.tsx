@@ -33,6 +33,7 @@ import { ConversationControls } from "./ConversationControls";
 import { ConversationCacheDropGroup } from "./ConversationCacheDrop";
 import {mergeCacheTimeline,unassignedUsageDescription,unassignedUsageLabel,type CacheTimeline,type SessionCacheDrop,type SessionMetadata} from '../lib/session-metadata';
 import { ConversationSessionContext } from "./ConversationAutomaticContext";
+import { ConversationCardSummary } from "./ConversationCard";
 import { ConversationQuote } from "./ConversationQuote";
 import { parseConversationQuote, quotePrefix, shiftInputOffsets, splitQuotedInput, type ConversationQuote as QuoteData } from "../lib/conversation-quote";
 import { automaticConversationContext, memoryTitleMarkdown, omitRepeatedSharedResourceNotices, sessionContextParts, sharedSkillMarkdown } from "../lib/conversation-context";
@@ -59,6 +60,7 @@ import {
   ArrowDown,
   ArrowUp,
   Loader2,
+  MessageCircleQuestion,
   Sparkles,
   Square,
   ChevronDown,
@@ -2738,11 +2740,11 @@ export function SessionConversation({
               {!questionActive && (
                 <button
                   type="button"
-                  className="session-chat-question-reminder"
+                  className="conversation-card-trigger"
                   onClick={() => setMinimizedQuestion(null)}
                 >
-                  待回答 · {pendingQuestion.async_questions?.[0].title}
-                  <span>回答问题</span>
+                  <ConversationCardSummary icon={<MessageCircleQuestion size={14}/>} label="待回答"
+                    title={pendingQuestion.async_questions?.[0].title} meta="回答问题"/>
                 </button>
               )}
             </div>

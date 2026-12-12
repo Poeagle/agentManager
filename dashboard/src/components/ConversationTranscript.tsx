@@ -1,5 +1,5 @@
 import { memo, useState, type ReactNode } from 'react';
-import { AlertTriangle, CalendarClock, Check, ChevronDown, CircleCheck, Clock3, Copy, MessagesSquare, Quote, TerminalSquare } from 'lucide-react';
+import { AlertTriangle, CalendarClock, Check, ChevronDown, CircleCheck, Clock3, Copy, FileText, MessagesSquare, Quote, TerminalSquare } from 'lucide-react';
 import type { QuotaHandoffProgress } from '../../../server/src/shared/quota-handoff-progress';
 import type { AgentDescriptor } from '../lib/agents';
 import type { ConversationMessage } from '../lib/api';
@@ -339,27 +339,24 @@ export const ConversationBubble = memo(function ConversationBubble({
         break;
     }
     const sourceLabel = scheduled ? '定时任务' : '平台消息';
+    const showTime = (scheduled || handoff) && message.timestamp && Number.isFinite(Date.parse(message.timestamp));
+    const meta = (reportStatus || showTime || message.queued) && <>
+      {reportStatus && <span>{reportStatus}</span>}
+      {showTime && <time dateTime={message.timestamp!} title="发送时间">{formatConversationTimestamp(message.timestamp)}</time>}
+      {message.queued && <span>已排队</span>}
+    </>;
     return <>
       {briefCard}
       <article className="session-chat-sourced" data-input-source={message.input_source.kind} data-chat-message-id={message.id}>
         <ConversationDialogCard
           active={active}
           title={handoff || projectResult ? message.input_source.label : `${sourceLabel} · ${message.input_source.label}`}
-          summary={
-            <>
-              {!projectResult && (handoff ? <MessagesSquare size={14} /> : <CalendarClock size={14} />)}
-              {!handoff && !projectResult && <span>{sourceLabel}</span>}
-              <strong title={message.input_source.label}>{message.input_source.label}</strong>
-              {reportStatus && <span className="conversation-project-result-state">{reportStatus}</span>}
-              {(scheduled || handoff) && message.timestamp && Number.isFinite(Date.parse(message.timestamp)) && (
-                <time dateTime={message.timestamp} title="发送时间">
-                  {formatConversationTimestamp(message.timestamp)}
-                </time>
-              )}
-              {message.queued && <span>已排队</span>}
-              {!projectResult && <span className="conversation-question-expand">查看详情</span>}
-            </>
-          }
+          summary={{
+            icon:projectResult ? <FileText size={14}/> : handoff ? <MessagesSquare size={14}/> : <CalendarClock size={14}/>,
+            label:handoff || projectResult ? undefined : sourceLabel,
+            title:message.input_source.label,
+            meta,
+          }}
         >
           <div className="session-chat-sourced-content">
             {quoteCard}
@@ -367,7 +364,7 @@ export const ConversationBubble = memo(function ConversationBubble({
               projectId={projectId} projectPath={projectPath} onOpenFile={onOpenFile} onNavigate={onNavigate} />}
             <ConversationMessageAttachments items={parsed.attachments} projectId={projectId} projectPath={projectPath} onOpenFile={onOpenFile} />
             {message.channel_record?.images && <AiMessageImages attachments={message.channel_record.images} />}
-            {report?.status !== 'sent' && report?.content && <ConversationCard summary="superAgent 汇报">
+            {report?.status !== 'sent' && report?.content && <ConversationCard summary={{icon:<FileText size={14}/>,title:'superAgent 汇报'}}>
               <ConversationMarkdown content={report.content} messageId={message.id + '-report'} projectId={projectId} onNavigate={onNavigate} />
             </ConversationCard>}
             {reportStatus && <p className="session-chat-status">{report?.error || reportStatus}</p>}

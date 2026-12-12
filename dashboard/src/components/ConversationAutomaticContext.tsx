@@ -74,8 +74,22 @@ export function ConversationAutomaticContext({message,context,copied,onCopy,proj
   const markdown = context.plainText ? <div className="whitespace-pre-wrap break-words">{message.text}</div> : <ConversationMarkdown content={isSummary?message.text:automaticContextMarkdown(message.text)}
     messageId={`${message.id}-details`} projectPath={projectPath} projectId={projectId} onNavigate={onNavigate}/>;
   const tokenCount=(value:number)=>new Intl.NumberFormat('zh-CN').format(value);
+  const summaryMetrics=isSummary&&metrics?.before_tokens!=null&&metrics.after_tokens!=null
+    ? `${tokenCount(metrics.before_tokens)} tokens → ${tokenCount(metrics.after_tokens)} tokens${metrics.duration_ms!=null?` · ${formatElapsedEnglish(metrics.duration_ms)}`:''}`
+    : null;
+  const showTimestamp=!compact&&!!message.timestamp;
+  const meta=(summaryMetrics||context.source||showTimestamp)&&<>
+    {summaryMetrics&&<span>{summaryMetrics}</span>}
+    {context.source&&<span title={context.source}>{context.source}</span>}
+    {showTimestamp&&<time dateTime={message.timestamp!}>{formatConversationTimestamp(message.timestamp)}</time>}
+  </>;
   return <article className="conversation-auto-context" data-chat-message-id={message.id} data-context-kind={context.kind}>
-    <ConversationDialogCard active={active} title={heading} dialogClassName="conversation-auto-context-dialog" summary={<><Info size={13}/><strong>{compact ? context.label : heading}</strong>{isSummary&&metrics?.before_tokens!=null&&metrics.after_tokens!=null&&<span>{tokenCount(metrics.before_tokens)} tokens → {tokenCount(metrics.after_tokens)} tokens{metrics.duration_ms!=null?` · ${formatElapsedEnglish(metrics.duration_ms)}`:''}</span>}{context.source&&<span title={context.source}>{context.source}</span>}{!compact&&message.timestamp&&<time dateTime={message.timestamp}>{formatConversationTimestamp(message.timestamp)}</time>}{!compact&&<span className="conversation-question-expand">查看详情</span>}</>} actions={<button className="conversation-auto-dialog-copy" type="button" onClick={onCopy} aria-label={isSummary?'Copy conversation summary':`复制${heading}`} title={copied?'Copied':'Copy'}>{copied?<Check size={14}/>:<Copy size={14}/>} {copied?'Copied':'Copy'}</button>}>
+    <ConversationDialogCard active={active} title={heading} dialogClassName="conversation-auto-context-dialog"
+      summary={{icon:<Info size={14}/>,label:compact||isSummary?undefined:'自动信息',title:isSummary&&!compact?heading:context.label,meta}}
+      actions={<button className="conversation-auto-dialog-copy" type="button" onClick={onCopy}
+        aria-label={isSummary?'Copy conversation summary':`复制${heading}`} title={copied?'Copied':'Copy'}>
+        {copied?<Check size={14}/>:<Copy size={14}/>} {copied?'Copied':'Copy'}
+      </button>}>
       <div className="conversation-auto-context-body"><div className="conversation-auto-dialog-meta">{context.source&&<span>{context.source}</span>}{message.timestamp&&<time>{formatConversationTimestamp(message.timestamp)}</time>}</div>{context.kind==='environment' ? <EnvironmentDetails text={message.text} fallback={markdown}/> : markdown}</div>
     </ConversationDialogCard>
   </article>;

@@ -71,7 +71,7 @@ test('live progress owns tool updates and result previews while public history s
   await expect(timing).not.toContainText('npm run build');
   const long='调用工具 · tools / exec_command · '+Array.from({length:18},()=> '本轮实时工具活动').join(' ');
   push?.(frame([activity('one','运行命令 · npm run build'),activity('two',long)]));
-  await expect(ticker.locator('.session-chat-live-tool-label')).toContainText('exec_command');
+  await expect(ticker.locator('.session-chat-live-tool .conversation-card-title')).toContainText('exec_command');
   await expect(ticker.locator('.session-chat-live-tool')).toHaveCount(1);
   await expect(ticker.locator('.session-chat-live-tool>summary')).not.toContainText('npm run build');
   await expect(timing).not.toContainText('本轮实时工具活动');

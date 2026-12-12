@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { ChevronRight, MessageSquareText } from 'lucide-react';
+import { MessageSquareText } from 'lucide-react';
 import { ApiError, fetchJSON } from '../lib/api';
 import { ConversationDialogCard } from './ConversationDialogCard';
 import { KnowledgeFileDialog } from './KnowledgeFileDialog';
@@ -53,9 +53,8 @@ function FeedbackDetail({ tabId, nativeId, record, onClose }: {
 export function SessionFeedbackCards({ tabId, nativeId, records }: { tabId: string; nativeId: string; records: FeedbackRecord[] }) {
   return <section aria-label="改进反馈" className="session-chat-feedback-cards">
     {records.map(record => <ConversationDialogCard key={record.id} title={record.title}
-      summary={<><MessageSquareText size={14} aria-hidden="true" />
-        <span>{record.category === 'skill' ? 'Skill 反馈' : record.category === 'workflow' ? '流程反馈' : '反馈'}</span>
-        <strong title={record.title}>{record.title}</strong><ChevronRight size={14} aria-hidden="true" /></>}
+      summary={{icon:<MessageSquareText size={14}/>,
+        label:record.category === 'skill' ? 'Skill 反馈' : record.category === 'workflow' ? '流程反馈' : '反馈',title:record.title}}
       renderDialog={onClose => <FeedbackDetail tabId={tabId} nativeId={nativeId} record={record} onClose={onClose} />} />)}
   </section>;
 }

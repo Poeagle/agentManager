@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { BookOpen, ChevronRight } from 'lucide-react';
+import { BookOpen } from 'lucide-react';
 import { ApiError } from '../lib/api';
 import { knowledgeApi, type KnowledgeMark, type TabKnowledgeChange } from '../lib/shared-knowledge';
 import { ConversationDialogCard } from './ConversationDialogCard';
@@ -113,8 +113,7 @@ export function SessionKnowledgeCards({ tabId, changes }: { tabId: string; chang
   return <section aria-label="知识更新" className="session-chat-knowledge-changes">
     {changes.map(change => <ConversationDialogCard
       key={`${change.scope}:${change.kind}:${change.id}:${change.revision}`} title={change.title}
-      summary={<><BookOpen size={14} aria-hidden="true" /><span>{label(change)} ·</span>
-        <strong title={change.title}>{change.title}</strong><ChevronRight size={14} aria-hidden="true" /></>}
+      summary={{icon:<BookOpen size={14}/>,label:label(change),title:change.title}}
       renderDialog={onClose => <KnowledgeContentDialog tabId={tabId} change={change} onClose={onClose} />} />)}
   </section>;
 }

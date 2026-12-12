@@ -444,17 +444,17 @@ async function verifyKnowledgeCard(page: Page, client: 'claude' | 'codex') {
   writeFileSync(join(references, 'workflow.md'), '# 焦点流程\n\n按 Agent 键验证焦点。\n');
   const filesPath = `${changePath}/project/skill/focus-workflow/1/files`;
   expect((await page.request.get(filesPath, { params: { file: '../index.json' } })).status()).toBe(404);
-  const createdSkill = cards.getByRole('button', { name: '已创建 Skill · 焦点回归流程', exact: true });
+  const createdSkill = cards.getByRole('button', { name: '已创建 Skill 焦点回归流程', exact: true });
   await expect(createdSkill).toBeInViewport({ ratio: 1 });
   await scroll.evaluate(element => { element.scrollTop = 0; });
   await expect(inputMessage).toBeInViewport();
   const initialBody = ['记录原约定 390 px。', '保留操作列。', '旧视口。', '保留焦点检查。'].join('\n');
   const currentBody = ['更新窄屏集合 360 px 和 390 px。', '保留操作列。', '保留焦点检查。', '增加横向滚动检查。'].join('\n');
   await write('memory', 'viewport', '项目视口约定', initialBody);
-  await expect(cards.getByRole('button', { name: '已创建记忆 · 项目视口约定', exact: true })).toBeVisible();
+  await expect(cards.getByRole('button', { name: '已创建记忆 项目视口约定', exact: true })).toBeVisible();
   await expect(inputMessage).toBeInViewport();
   await write('memory', 'viewport', '项目视口约定', currentBody, 1, ['旧关键词', '视口']);
-  const updated = cards.getByRole('button', { name: '已更新记忆 · 项目视口约定', exact: true }).last();
+  const updated = cards.getByRole('button', { name: '已更新记忆 项目视口约定', exact: true }).last();
   await expect(updated).toBeVisible();
   expect(detailRequests).toBe(0);
   await updated.click();
@@ -472,7 +472,7 @@ async function verifyKnowledgeCard(page: Page, client: 'claude' | 'codex') {
   await detail.getByRole('button', { name: '关闭项目视口约定' }).click();
 
   await write('memory', 'viewport', '项目视口约定', currentBody, 2, ['视口', '怎么推送']);
-  const updates = cards.getByRole('button', { name: '已更新记忆 · 项目视口约定', exact: true });
+  const updates = cards.getByRole('button', { name: '已更新记忆 项目视口约定', exact: true });
   await expect(updates).toHaveCount(2);
   await updates.first().click();
   await expect(detail.getByText('这次保存的正文已被后续更新覆盖。')).toBeVisible();
@@ -503,7 +503,7 @@ async function verifyKnowledgeCard(page: Page, client: 'claude' | 'codex') {
   await expect(skillDetail.getByRole('heading', { name: '焦点流程', exact: true })).toBeVisible();
   await skillDetail.getByRole('button', { name: '关闭焦点回归流程' }).click();
   await write('skill', 'focus-workflow', '焦点回归流程', '使用键盘逐个验证操作控件。\n\n检查恢复。', 1);
-  await cards.getByRole('button', { name: '已更新 Skill · 焦点回归流程', exact: true }).click();
+  await cards.getByRole('button', { name: '已更新 Skill 焦点回归流程', exact: true }).click();
   await expect(skillDetail.getByLabel('文件路径')).toHaveText(/\/skills\/focus-workflow\/SKILL\.md$/);
   await skillDetail.getByRole('button', { name: '查看源码' }).click();
   await expect(fileContent.locator('[data-change=added]')).toContainText(['检查恢复。']);
@@ -568,7 +568,7 @@ async function verifyKnowledgeCard(page: Page, client: 'claude' | 'codex') {
   await expect(cards).toHaveCount(0);
   expect((await (await page.request.get(changePath)).json()).changes).toEqual([]);
   await write('memory', 'fresh-viewport', '新会话视口约定', currentBody);
-  const freshCard = cards.getByRole('button', { name: '已创建记忆 · 新会话视口约定', exact: true });
+  const freshCard = cards.getByRole('button', { name: '已创建记忆 新会话视口约定', exact: true });
   await expect(freshCard).toBeVisible();
   await page.reload();
   await expect(freshCard).toBeVisible();

@@ -83,7 +83,7 @@ await expect(chat.getByText('Ready for your next message',{exact:true})).toBeVis
    element.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:transfer}));
   });
   const ready=chat.locator('.session-chat-question-seat [data-attachment-id][data-status="ready"]');await expect(ready).toHaveCount(2);
-  await chat.getByRole('button',{name:'稍后回答',exact:true}).click();await expect(chat.getByRole('textbox',{name:'发送给当前 Agent 的消息'})).toHaveText('保留主输入框草稿');await chat.locator('.session-chat-question-reminder').click();await expect(ready).toHaveCount(2);
+  await chat.getByRole('button',{name:'稍后回答',exact:true}).click();await expect(chat.getByRole('textbox',{name:'发送给当前 Agent 的消息'})).toHaveText('保留主输入框草稿');await chat.getByRole('button',{name:/^待回答.*回答问题/}).click();await expect(ready).toHaveCount(2);
   await page.screenshot({path:info.outputPath('question-attachments-desktop.png')});await page.setViewportSize({width:390,height:844});expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);await page.screenshot({path:info.outputPath('question-attachments-mobile.png')});await page.setViewportSize({width:1280,height:720});
   await chat.getByRole('button',{name:'提交回答',exact:true}).click();
   await expect(chat.getByText('回答已排队',{exact:true})).toBeVisible({timeout:1500});

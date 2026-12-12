@@ -111,7 +111,7 @@ test('keeps chat scroll and the editor separate with pinned context and inline k
     await expect(scroll.getByRole('button', { name: /自动信息.*项目规则/ })).toHaveCount(0);
     await expect(scheduled).toBeVisible();
     const editor = chat.getByRole('textbox', { name: '发送给当前 Agent 的消息' });
-    const update = scroll.getByRole('button', { name: '已更新记忆 · 对话布局经验', exact: true });
+    const update = scroll.getByRole('button', { name: '已更新记忆 对话布局经验', exact: true });
     const checkUpdateOrder = async () => {
       const elements = [scroll.getByText('请保存这次经验', { exact: true }), update, scheduled];
       for (const element of elements) await expect(element).toHaveCount(1);
@@ -138,6 +138,12 @@ test('keeps chat scroll and the editor separate with pinned context and inline k
     };
     await checkComposer();
     await checkUpdateOrder();
+    await page.mouse.move(0, 0);
+    const visual = (node: HTMLElement) => {
+      const {backgroundColor,borderColor,paddingInlineStart,minHeight,fontSize} = getComputedStyle(node);
+      return {backgroundColor,borderColor,paddingInlineStart,minHeight,fontSize};
+    };
+    expect(await scheduled.evaluate(visual)).toEqual(await update.evaluate(visual));
     await update.click();
     const changeDetails = page.getByRole('dialog', { name: '对话布局经验' });
     await expect(changeDetails.getByText('新版本', { exact: true })).toBeVisible();

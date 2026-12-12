@@ -50,7 +50,7 @@ it('uses the first native step after an insertion without a baseline from the pr
 it('keeps a 100-character command summary in the header while expanded content contains only live results',()=>{
   const command='echo '+ '界'.repeat(100)+' tail';
   const view=render(<ConversationProgressPending number={7} startedAt={startedAt} now={now} statistics={null} connected tool={{...tool,input_preview:command}}/>);
-  const label=document.querySelector('.session-chat-live-tool-label')!;
+  const label=document.querySelector('.session-chat-live-tool .conversation-card-title')!;
   expect(label.textContent).toBe('echo '+ '界'.repeat(95)+'…');expect(label).toHaveAttribute('title',command);
   expect(document.querySelector('.session-chat-tool-input')).toBeNull();
   fireEvent.click(document.querySelector('summary')!);expect(document.querySelector('.session-chat-live-tool-details')).toHaveTextContent('First output');expect(document.querySelector('.session-chat-live-tool-details')).not.toHaveTextContent('echo');
@@ -59,7 +59,7 @@ it('keeps a 100-character command summary in the header while expanded content c
 });
 it('flattens multiline commands and leaves short commands intact',()=>{
   render(<ConversationProgressPending number={7} startedAt={startedAt} now={now} statistics={null} connected tool={{...tool,input_preview:'echo one\n  echo two'}}/>);
-  expect(document.querySelector('.session-chat-live-tool-label')).toHaveTextContent('echo one echo two');expect(document.querySelector('.session-chat-live-tool-label')).not.toHaveTextContent('…');
+  expect(document.querySelector('.session-chat-live-tool .conversation-card-title')).toHaveTextContent('echo one echo two');expect(document.querySelector('.session-chat-live-tool .conversation-card-title')).not.toHaveTextContent('…');
 });
 it('hides unavailable elapsed time instead of displaying an empty timing placeholder',()=>{
  const props={number:7,now,statistics:null,connected:true};
