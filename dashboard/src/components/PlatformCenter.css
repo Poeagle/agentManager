@@ -19,10 +19,12 @@
   background: color-mix(in srgb, var(--text-secondary) 75%, var(--border));
 }
 
-.account-overview { display:flex; align-items:center; flex-wrap:wrap; gap:8px 12px; min-width:0; }
-.account-identity { display:flex; align-items:center; flex-wrap:wrap; gap:8px; min-width:0; overflow-wrap:anywhere; }
-.account-actions { display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin-left:auto; }
-.account-actions button { white-space:nowrap; }
+.account-overview, .account-identity, .account-actions { display:flex; align-items:center; flex-wrap:wrap; gap:6px; min-width:0; }
+.account-identity { overflow-wrap:anywhere; }
+.account-actions { margin-left:auto; }
+.account-actions button { height:28px; padding:0 8px; font-size:12px; white-space:nowrap; }
+.api-keys-table { container-type:inline-size; }
+.api-keys-table .table-state { max-width:calc(100cqi - 16px); }
 .manager-content[data-section="collaboration-skill"] nav {
   align-self:start; max-height:68dvh; overflow:auto; scrollbar-width:thin;
   background:var(--bg-secondary);

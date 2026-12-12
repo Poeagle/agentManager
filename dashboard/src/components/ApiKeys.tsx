@@ -1,4 +1,4 @@
-import {useEffect,useState} from 'react';
+import {useEffect,useState,type ReactNode} from 'react';
 import {fetchJSON,type MyPermissions,type PermissionGrants,type PermissionLevel} from '../lib/api';
 import {Dialog} from './Dialog';
 import {DataTable} from './table/DataTable';
@@ -12,7 +12,7 @@ const rank:Record<PermissionLevel,number>={read:1,write:2,delete:3};
 const labels:Record<PermissionLevel,string>={read:'读取',write:'读写',delete:'读写及删除'};
 function tomorrow(){const d=new Date(Date.now()+86400000);return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,16);}
 
-export function ApiKeys({permissions}:{permissions:MyPermissions}){
+export function ApiKeys({permissions,renderToolbar}:{permissions:MyPermissions;renderToolbar?:(createButton:ReactNode)=>ReactNode}){
   const [keys,setKeys]=useState<KeyRecord[]>([]),[name,setName]=useState(''),[expires,setExpires]=useState(tomorrow);
   const [grants,setGrants]=useState<PermissionGrants>({}),[open,setOpen]=useState(false);
   const [secret,setSecret]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false),[loading,setLoading]=useState(true);
@@ -28,10 +28,17 @@ export function ApiKeys({permissions}:{permissions:MyPermissions}){
   }catch(e){setError(e instanceof Error?e.message:'创建失败');}finally{setBusy(false);}};
   const revoke=async(id:string)=>{setError('');try{await fetchJSON(`/auth/api-keys/${encodeURIComponent(id)}`,{method:'DELETE'});setKeys(current=>current.filter(k=>k.id!==id));}catch(e){setError(e instanceof Error?e.message:'撤销失败');}};
   const input='min-w-0 rounded border px-2 py-1.5 text-sm';
-  return <section className="mt-7 flex flex-col gap-3" aria-labelledby="api-keys-title">
-    <div className="flex items-center justify-between gap-3"><h3 id="api-keys-title" className="text-sm font-medium">API Key</h3>{featureAllowed(permissions,'api_keys','write') && <button type="button" className="flex items-center gap-1 rounded px-3 py-1.5 text-sm" style={{background:'#165bcd',color:'white'}} onClick={()=>{setError('');setOpen(true);}}><Plus size={14}/>新建 API</button>}</div>
+  const createButton = featureAllowed(permissions,'api_keys','write') && (
+    <button type="button" className="flex items-center gap-1 rounded text-xs h-7" style={{background:'#165bcd',color:'white',paddingInline:8}} onClick={()=>{setError('');setOpen(true);}}>
+      <Plus size={14}/>新建 API
+    </button>
+  );
+  return <section className="flex min-w-0 flex-col gap-1.5" aria-label="API Key">
+    {renderToolbar ? renderToolbar(createButton) : <div className="flex items-center justify-between gap-2">
+      <h3 className="text-sm font-medium">API Key</h3>{createButton}
+    </div>}
     {error&&!open&&<p role="alert" className="text-xs" style={{color:'var(--error)'}}>{error}</p>}
-    <DataTable label="API Key 列表" model={table} actions loading={loading} empty={!table.rows.length} emptyMessage={keys.length?"没有匹配的 API Key":"暂无 API Key"}>
+    <DataTable label="API Key 列表" className="api-keys-table" model={table} actions loading={loading} empty={!table.rows.length} emptyMessage={keys.length?"没有匹配的 API Key":"暂无 API Key"}>
       {table.rows.map(key=><tr key={key.id}><td>{key.name}</td><td title={describe(key)}>{describe(key)}</td><td>{new Date(key.expires_at).toLocaleString()}</td><td>{key.last_used_at?new Date(key.last_used_at).toLocaleString():'从未使用'}</td><td>{Date.parse(key.expires_at)<=Date.now()?'已过期':'有效'}</td><td>{featureAllowed(permissions,'api_keys','delete') && <TableActionButton type="button" onClick={()=>void revoke(key.id)}>撤销</TableActionButton>}</td></tr>)}
     </DataTable>
     {open&&<Dialog appearance="manager" title={secret?'API Key 已创建':'新建 API'} busy={busy} onClose={close}>

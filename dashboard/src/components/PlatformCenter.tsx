@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Activity, BookOpen, Bot, KeyRound, Settings, Users, X, Loader2, SlidersHorizontal, LayoutGrid, Braces, ChevronRight } from 'lucide-react';
 import type { AuthUser } from '../lib/api';
 import { featureAllowed, hasPermission, usePermissions } from '../lib/permissions';
@@ -47,6 +47,23 @@ export function PlatformCenter({ currentUser, initialSection = 'account', onClos
     return hasPermission(query.data,section.permission) && (!feature || featureAllowed(query.data,feature));
   });
   const current = allowed.find((section) => section.id === selected) ?? allowed[0];
+  const displayName = currentUser.display_name?.trim();
+  function accountToolbar(createButton?: ReactNode) {
+    return <div className="account-overview">
+      <div className="account-identity">
+        <span>{displayName || currentUser.username}
+          {displayName && displayName !== currentUser.username && <span className="ml-1 text-xs" style={{color:'var(--text-secondary)'}}>@{currentUser.username}</span>}
+        </span>
+        {query.data?.roles.map(role=><span key={role.id} className="px-1.5 text-xs" style={{lineHeight:'22px'}}>{role.name}</span>)}
+      </div>
+      {passwordSaved && <span role="status" style={{color:'var(--success)'}}>密码已修改</span>}
+      <div className="account-actions">
+        <button type="button" onClick={()=>{setPasswordSaved(false);setPasswordOpen(true);}} className="rounded border" style={{borderColor:'var(--border)'}}>修改密码</button>
+        <button type="button" onClick={onLogout} className="rounded border" style={{borderColor:'var(--border)'}}>退出登录</button>
+        {createButton}
+      </div>
+    </div>;
+  }
   useEffect(() => {
     const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     closeButtonRef.current?.focus();
@@ -83,13 +100,10 @@ export function PlatformCenter({ currentUser, initialSection = 'account', onClos
             <div className="min-h-0 min-w-0 flex-1 flex flex-col">
               <div key={current.id} data-section={current.id} className="platform-center-scroll manager-content min-h-0 flex-1 overflow-y-auto">
                 <Suspense fallback={<div className="p-6 text-sm">正在加载…</div>}>
-                  {current.id === 'account' && <div className="page-content py-3">
-                    <div className="account-overview mb-3">
-                      <div className="account-identity text-sm"><span>{currentUser.display_name || currentUser.username} <span className="text-xs" style={{color:'var(--text-secondary)'}}>@{currentUser.username}</span></span>{query.data?.roles.map(role=><span key={role.id} className="rounded border px-2 py-1 text-xs" style={{borderColor:'var(--border)'}}>{role.name}</span>)}</div>
-                      <div className="account-actions"><button type="button" onClick={()=>{setPasswordSaved(false);setPasswordOpen(true);}} className="rounded border px-3 py-1.5 text-xs" style={{borderColor:'var(--border)'}}>修改密码</button><button type="button" onClick={onLogout} className="rounded border px-3 py-1.5 text-xs" style={{borderColor:'var(--border)',color:'var(--text-primary)'}}>退出登录</button></div>
-                    </div>
-                    {passwordSaved&&<p role="status" className="mt-2 text-xs" style={{color:'var(--success)'}}>密码已修改</p>}
-                    {query.data&&featureAllowed(query.data,'api_keys')&&<ApiKeys permissions={query.data} />}
+                  {current.id === 'account' && <div className="page-content">
+                    {query.data && featureAllowed(query.data,'api_keys')
+                      ? <ApiKeys permissions={query.data} renderToolbar={accountToolbar} />
+                      : accountToolbar()}
                     {passwordOpen&&<Dialog title="修改密码" appearance="manager" onClose={()=>setPasswordOpen(false)}><ChangePassword inDialog onSuccess={()=>{setPasswordOpen(false);setPasswordSaved(true);}}/></Dialog>}
                   </div>}
                   {current.id === 'users' && query.data && <PermissionCenter currentUser={currentUser} permissions={query.data} />}

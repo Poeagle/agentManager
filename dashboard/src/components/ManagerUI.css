@@ -108,8 +108,8 @@
 .manager-platform .settings-panel-form-grid,.manager-platform .settings-panel-commands {grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr));gap:16px;}
 .manager-platform .settings-panel-section-heading {padding:0;border:0;margin-bottom:18px;}
 .manager-platform .settings-panel-section+.settings-panel-section {border-top:1px solid var(--border);padding-top:18px;}
-.manager-platform .account-overview {padding:6px 0 18px;border-bottom:1px solid var(--border);margin-bottom:18px;}
-.manager-platform .account-identity>span:first-child {font-size:16px;font-weight:600;}
+.manager-content[data-section="account"]>.page-content {padding:8px 12px;}
+.manager-platform .account-identity>span:first-child {font-size:13px;font-weight:600;}
 .manager-platform .account-identity>span:first-child span {font-weight:400;}
 .manager-platform .account-identity>span+span {background:var(--ops-primary-soft);color:var(--accent);border:0;border-radius:5px;}
 .manager-platform :is(.table-wrap,.ci-table-scroll) {border-radius:7px;}

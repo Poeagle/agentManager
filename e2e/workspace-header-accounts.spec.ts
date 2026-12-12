@@ -2,6 +2,41 @@ import { expect, test } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
+test('keeps account actions on one line directly above the API key table', async ({page}, testInfo) => {
+  const status = await (await page.request.get('/api/auth/status')).json();
+  const login = await page.request.post(status.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
+    data: {username:'e2e-admin',password:'test-password'},
+  });
+  expect(login.ok()).toBeTruthy();
+  await page.request.put('/api/settings', {data:{settings:{statusline_prompted:'true'}}});
+  await page.goto('/');
+  await page.getByTitle('My account').click();
+  const dialog = page.getByRole('dialog',{name:'平台管理'});
+  const actions = ['修改密码','退出登录','新建 API'].map(name=>dialog.getByRole('button',{name,exact:true}));
+  const table = dialog.getByRole('table',{name:'API Key 列表'});
+  await expect(table).toBeVisible();
+  for (const width of [1280,900,390,320]) {
+    await page.setViewportSize({width,height:800});
+    for (const action of actions) await expect(action).toBeInViewport({ratio:1});
+    const boxes = await Promise.all(actions.map(async action=>(await action.boundingBox())!));
+    const centers = boxes.map(box=>box.y+box.height/2);
+    expect(Math.max(...centers)-Math.min(...centers)).toBeLessThan(2);
+    expect(boxes.map(box=>box.height)).toEqual([28,28,28]);
+    await expect(table.getByText('暂无 API Key')).toBeInViewport({ratio:1,timeout:2000});
+    if (width>=900) {
+      const identity = (await dialog.getByText(/e2e-admin/).first().boundingBox())!;
+      expect(Math.abs(identity.y+identity.height/2-centers[0])).toBeLessThan(3);
+    }
+    const gap = (await table.boundingBox())!.y - Math.max(...boxes.map(box=>box.y+box.height));
+    expect(gap).toBeGreaterThanOrEqual(4);
+    expect(gap).toBeLessThanOrEqual(9);
+    expect(await dialog.locator('[data-section="account"]').evaluate(el=>el.scrollWidth-el.clientWidth)).toBe(0);
+    if (width===1280 || width===320) await dialog.screenshot({path:testInfo.outputPath(`account-${width}.png`)});
+  }
+  await actions[2].click();
+  await expect(page.getByRole('dialog',{name:'新建 API'})).toBeVisible();
+});
+
 test('keeps a single Codex entry and switches Provider pages on narrow screens', async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 900 });
   const status = await (await page.request.get('/api/auth/status')).json();
