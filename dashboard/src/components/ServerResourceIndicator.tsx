@@ -60,10 +60,10 @@ export function ServerResourceIndicator() {
   return (
     <>
     <div aria-label="部署服务器资源" title={title}
-      className="workspace-indicator workspace-header-chip flex h-6 shrink-0 items-center gap-1.5 whitespace-nowrap rounded border px-1.5 text-[11px]"
+      className="workspace-indicator server-resource-indicator workspace-header-chip flex h-6 shrink-0 items-center gap-1.5 whitespace-nowrap rounded border px-1.5 text-[11px]"
       style={{ borderColor: 'var(--border)' }}>
-      {resources ? metrics.map(({ label, value, percent, detail }, index) => (
-        <button type="button" key={label} aria-label={`${label} usage ${value}`} onClick={()=>setSelected(label)} title={`${detail}\n检测时间：${sampledTime}`} className={`flex items-center gap-1 ${index ? 'border-l pl-1.5' : ''}`} style={{ borderColor: 'var(--border)' }}>
+      {resources ? metrics.map(({ label, value, percent, detail }) => (
+        <button type="button" key={label} aria-label={`${label} usage ${value}`} onClick={()=>setSelected(label)} title={`${detail}\n检测时间：${sampledTime}`} className="flex items-center gap-1 border-l pl-1.5" style={{ borderColor: 'var(--border)' }}>
           <span>{label}</span>
           <strong className="text-[11px] font-medium tabular-nums" style={{ color: usageColor(percent) }}>{value}</strong>
         </button>

@@ -7,18 +7,19 @@ import {AgentQuotaIndicator} from './AgentQuotaIndicator';
 import {CodexProviderDialog} from './CodexProviderPages';
 import {Dialog} from './Dialog';
 
-function AgentStatusEntry({label, children}: {
+function AgentStatusEntry({label, children, showChevron = true}: {
   label: string;
   children: ReactNode | ((onClose: () => void) => ReactNode);
+  showChevron?: boolean;
 }) {
   const [open, setOpen] = useState(false);
 
   const close = () => setOpen(false);
 
   return <>
-    <button type="button" className="workspace-header-button workspace-header-chip border font-medium"
+    <button type="button" className={`workspace-header-button workspace-header-chip border font-medium${showChevron ? "" : " workspace-codex-status"}`}
       aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>
-      {label}<ChevronDown size={12} aria-hidden="true" />
+      {label}{showChevron && <ChevronDown size={12} aria-hidden="true"/>}
     </button>
     {open && (typeof children === 'function' ? children(close)
       : <Dialog title={label} appearance="manager" onClose={close}>{children}</Dialog>)}
@@ -49,7 +50,7 @@ export function AgentProviderStatuses({agents, isAdmin = false, canReadSettings 
   return <>{(agents ?? builtinAgentDescriptors()).map(agent => {
     if (agent.capabilities.quota) {
       return agent.id === 'codex'
-        ? <AgentStatusEntry key={agent.id} label={agent.label}>
+        ? <AgentStatusEntry key={agent.id} label={agent.label} showChevron={false}>
             {onClose => <CodexProviderDialog agent={agent} isAdmin={isAdmin} onClose={onClose} />}
           </AgentStatusEntry>
         : <AgentStatusEntry key={agent.id} label={agent.label}>

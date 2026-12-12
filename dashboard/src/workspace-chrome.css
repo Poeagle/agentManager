@@ -588,6 +588,8 @@
 .workspace-header .workspace-header-chip:hover, .workspace-header .workspace-header-chip:focus-within {background:var(--bg-secondary)!important;}
 .workspace-header .workspace-header-chip strong {font-weight:500;}
 .workspace-header .workspace-header-chip>button {color:inherit;}
+.workspace-header .workspace-codex-status {border-color:var(--border)!important;background:var(--bg-secondary)!important;}
+.workspace-header .server-resource-indicator > button:first-child {border-inline-start:1px solid var(--border);padding-inline-start:6px;}
 
 .workspace-channel-directory { padding-inline: 3px; }
 .workspace-channel-directory > svg:first-child { flex-shrink: 0; }
