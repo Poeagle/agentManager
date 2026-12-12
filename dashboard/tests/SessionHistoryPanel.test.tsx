@@ -93,6 +93,17 @@ it('shows lifetime usage in sortable columns without the account and handles mis
   expect(within(table).getAllByRole('row')[1]).toBe(row);
 });
 
+it('shows each currency when lifetime usage spans multiple currencies', async () => {
+  records = [{ ...ended, recorded_usage:{
+    tokens:{total_tokens:100,input_tokens:90,cached_input_tokens:40,output_tokens:10},
+    requests:1,tool_calls:0,tool_rounds:0,complete:true,cost:null,
+    costs:[{unit:'CNY',amount:2,complete:true},{unit:'USD',amount:1,complete:true}],
+  }}];
+  await mount();
+  const row = screen.getByRole('button',{name:'已关闭的会话',exact:true}).closest('tr')!;
+  expect(within(row).getAllByRole('cell')[2]).toHaveTextContent('100 (CNY 2.00 / USD 1.00)');
+});
+
 describe('project session deletion', () => {
   it('shows background deletion and enables retry only after failure', async () => {
     records = [{...ended,record_deletion:'pending'}];

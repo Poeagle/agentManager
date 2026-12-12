@@ -10,7 +10,7 @@ import { activateFreshConversation, snapshotConversation } from '../src/services
 import { subscribe } from '../src/services/event-store.js';
 import { getSession, purgeSessionRecord } from '../src/services/session-manager.js';
 import { sessionAgentContext } from '../src/services/agents/session.js';
-import { beginSessionAction, readTabUsageReport, recordSessionBinding, updateSessionFacts } from '../src/services/session-statistics.js';
+import { beginSessionAction, readSessionListUsage, readTabUsageReport, recordSessionBinding, updateSessionFacts } from '../src/services/session-statistics.js';
 import { tabUsageReportQuery } from '../src/services/session-usage-report.js';
 import { notifyTabUsage, readTabUsage } from '../src/services/session-tab-usage.js';
 import { createTestDatabase } from './helpers/database.js';
@@ -58,6 +58,36 @@ it('keeps lifetime usage through a native restart, account fork, transcript clea
   expect(readTabUsage(getSession('work')!)).toMatchObject({total_tokens:150,costs:[{unit:'credits',amount:30}],complete:true});
   const independent=tab('plus','blank');
   expect(readTabUsage(independent)).toBeNull();
+});
+
+it('returns lifetime list usage matching the agent usage report across retained and inherited bindings', () => {
+  tab('lifetime','native-first');
+  const old=receipt('native-first',100,1,'USD');
+  const archived=snapshotConversation('lifetime');
+  activateFreshConversation('lifetime',archived,'native-next');
+  const next=receipt('native-next',250,2,'USD', 'codex','native');
+  const insert=getDb().prepare(`INSERT INTO session_statistics_requests VALUES(?,?,'generation',0,NULL,?,?)`);
+  const fact=(id:string,total:number,amount:number,inherited=false)=>JSON.stringify({id,inherited,
+    at:id==='old'?'2026-11-01T00:00:00Z':'2026-12-01T00:00:00Z',
+    tokens:{total_tokens:total,input_tokens:total-10,cached_input_tokens:total-20,output_tokens:10,reasoning_output_tokens:5},
+    cost:{unit:'USD',amount,complete:true,breakdown:{input:amount/2,cache:amount/4,output:amount/4,reasoning:amount/8}}});
+  insert.run(old,'old',1,fact('old',100,1));
+  insert.run(next,'copied',1,fact('copied',100,1,true));
+  insert.run(next,'new',2,fact('new',150,2));
+  const current=getSession('lifetime')!;
+  const list=readSessionListUsage([current]).get(current.id);
+  const report=readTabUsageReport(sessionAgentContext(current),tabUsageReportQuery.parse({view:'total'}))!.rows[0].usage;
+  expect(list).toMatchObject({tokens:{total_tokens:250},requests:2,tool_calls:3,cost:{amount:3}});
+  expect(list).toEqual(report);
+  expect(readSessionListUsage([getSession(archived)!]).get(archived)).toMatchObject({tokens:{total_tokens:100},requests:1});
+});
+
+it('does not count inherited-only history as new agent usage', () => {
+  const work=tab('inherited-only','inherited-native');
+  const source=receipt('inherited-native',100,1);
+  getDb().prepare(`INSERT INTO session_statistics_requests VALUES(?,?,'generation',0,NULL,0,?)`)
+    .run(source,'inherited',JSON.stringify({inherited:true,tokens:{total_tokens:100},cost:{unit:'USD',amount:1,complete:true}}));
+  expect(readSessionListUsage([work]).get(work.id)).toBeUndefined();
 });
 
 it('includes live and deleted descendants once while isolating unrelated agents and pricing units',async()=>{
@@ -241,6 +271,7 @@ it('groups requests in the selected timezone and totals each currency without mi
   expect(report({view:'hour',from:'2026-11-30',to:'2026-11-30'})).toMatchObject([
     {label:'2026-11-30 00:00',usage:{requests:1,tool_calls:2,cost:{unit:'USD',breakdown:{input:1,cache:0.5,output:0.5,reasoning:null}}}},
   ]);
+  expect(readSessionListUsage([work]).get(work.id)).toEqual(report({view:'total'})[0].usage);
   expect(report({view:'week'}).map(row=>row.label)).toEqual(['2026-11-30','2026-11-23']);
   expect(report({view:'month'}).map(row=>row.label)).toEqual(['2026-12','2026-11']);
   expect(report({view:'speed',group:['fast']}).map(row=>row.label)).toEqual(['second']);

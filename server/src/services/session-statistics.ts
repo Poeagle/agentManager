@@ -18,7 +18,7 @@ import { nativeConversationId } from './session-identity.js';
 import { notifyTabUsage } from './session-tab-usage.js';
 import { notifyDailyUserUsage } from './user-daily-usage.js';
 import {
-  readTabRequestUsageReport, readUsageReportPage, registerUsageReportTime, tabUsageSourcesSql,
+  readTabRequestUsageReport, readUsageReportPage, registerUsageAggregate, registerUsageReportTime, tabUsageSourcesSql,
   type TabUsageReportQuery, type UsageReportPage,
 } from './session-usage-report.js';
 
@@ -378,24 +378,48 @@ export async function collectSessionStatisticsInventory(signal: AbortSignal) {
   }
 }
 
-/** Read only the persisted usage for the requested native bindings. */
+/** Aggregate the same retained, non-inherited requests as the agent usage report. */
 export function readSessionListUsage(sessions: readonly (AgentSession & {id:string})[]) {
-  const sources = sessions.flatMap(session => {
+  const requested = sessions.flatMap(session => {
     const adapter = agentForSession(session);
     const native = nativeConversationId(session);
     return native && adapter.statistics.facts
-      ? [{id:session.id, source:factId(adapter.descriptor.id, session.agent_environment_id || 'native', native)}]
+      ? [{id:session.id, project:session.project_id ?? null, owner:session.created_by_user_id ?? null,
+        source:factId(adapter.descriptor.id, session.agent_environment_id || 'native', native)}]
       : [];
   });
-  const rows = getDb().prepare(
+  const db = getDb();
+  registerUsageAggregate(db);
+  const rows = db.prepare(`
+    WITH requested AS (
+      SELECT json_extract(value,'$.id') AS id, json_extract(value,'$.project') AS project,
+        json_extract(value,'$.owner') AS owner, json_extract(value,'$.source') AS source
+      FROM json_each(?)
+    ), sources AS (
+      SELECT id,source FROM requested
+      UNION
+      SELECT r.id,h.source FROM requested r JOIN session_tab_usage_sources h
+        ON h.tab_id=r.id AND h.project_id IS r.project AND h.owner_id IS r.owner AND h.source<>''
+    )
+    SELECT sources.id,tab_usage_aggregate(json_set(fact,'$.report_tools',tool_calls)) AS usage
+    FROM sources JOIN session_statistics_requests r ON r.source=sources.source
+    WHERE json_extract(fact,'$.inherited') IS NOT 1
+    GROUP BY sources.id
+  `).all(json(requested)) as {id:string;usage:string}[];
+  const result = new Map(rows.map(row => [row.id, readJson<import('./session-usage-report.js').UsageReportMetrics>(row.usage)]));
+  // Legacy summaries can predate individual saved request facts.
+  const missing = requested.filter(row => !result.has(row.id));
+  const summaries = db.prepare(
     "SELECT json_extract(requested.value,'$.id') AS id, s.summary FROM json_each(?) requested " +
-    "JOIN session_statistics_sources s ON s.source=json_extract(requested.value,'$.source')",
-  ).all(json(sources)) as {id:string;summary:string}[];
-  return new Map(rows.flatMap(row => {
+    "JOIN session_statistics_sources s ON s.source=json_extract(requested.value,'$.source') " +
+    "WHERE NOT EXISTS (SELECT 1 FROM session_statistics_requests r WHERE r.source=s.source)",
+  ).all(json(missing)) as {id:string;summary:string}[];
+  for (const row of summaries) {
     const {totals, status, reasons} = readJson<SessionMetadata>(row.summary);
-    if (!totals || !totals.tokens && !totals.requests && !totals.tool_calls && !totals.cost) return [];
-    return [[row.id, {...totals, complete:status==='complete', coverage:status, reasons}] as const];
-  }));
+    if (totals && (totals.tokens || totals.requests || totals.tool_calls || totals.cost))
+      result.set(row.id, {...totals, shared_messages:1, complete:status==='complete', coverage:status, reasons});
+  }
+  return result;
 }
 
 export function readSessionMetadata(context: AgentContext, available = true): SessionMetadata | null {

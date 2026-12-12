@@ -69,9 +69,12 @@ function ProjectSessionRow({
   const formatNumber = (value: number | null | undefined) => value == null ? '—'
     : `${partial ? '≥' : ''}${new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 }).format(value)}`;
   const amount = (field: 'amount' | 'input' | 'cache' | 'reasoning' | 'output') => {
-    const cost = usage?.cost;
-    const value = field === 'amount' ? cost?.amount : cost?.breakdown?.[field];
-    return value == null ? null : <span className="session-chat-estimated-cost"> ({formatEstimatedTokenCost(value, cost!.unit, !cost!.complete || !!partial)})</span>;
+    const costs = usage?.costs?.length ? usage.costs : usage?.cost ? [usage.cost] : [];
+    const values = costs.flatMap(cost => {
+      const value = field === 'amount' ? cost.amount : cost.breakdown?.[field];
+      return value == null ? [] : [formatEstimatedTokenCost(value, cost.unit, !cost.complete || !!partial, costs.length > 1)];
+    });
+    return values.length ? <span className="session-chat-estimated-cost"> ({values.join(' / ')})</span> : null;
   };
   const values = [
     <>{formatNumber(tokens?.total_tokens)}{amount('amount')}</>,

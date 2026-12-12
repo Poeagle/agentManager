@@ -977,7 +977,7 @@ export interface Session {
   agent_environment_id?: string | null;
   can_recover_on_open?: boolean;
   agent_account_label?: string;
-  recorded_usage?: Omit<ConversationInterval,'shared_messages'> | null;
+  recorded_usage?: (Omit<ConversationInterval,'shared_messages'> & { costs?: ConversationCostEstimate[] }) | null;
   id: string;
   project_id: string | null;
   task: string;

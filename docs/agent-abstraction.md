@@ -500,7 +500,7 @@ Claude 的同一请求可能将思考和正文分行写入 JSONL，并在每行�
 
 ### 项目会话用量
 
-项目会话记录通过 GET /api/sessions 的 view=summary 与 include_usage=1 参数读取每条可见记录的 recorded_usage。列表按列展示该原生会话的全部已保存 Token、费用、缓存命中率、轮次和工具调用，不按日期筛选。缺失统计保持未知。旧原生绑定的会话记录可分别查看自己的用量。
+项目会话记录通过 GET /api/sessions 的 view=summary 与 include_usage=1 参数读取每条可见记录的 recorded_usage。列表按列展示该 agent 当前及保留的历史原生会话的已保存 Token、费用、缓存命中率、轮次和工具调用，排除继承历史的重复请求，不按日期筛选，与会话详情的 agent 用量范围一致。缺失统计保持未知。旧原生绑定作为独立记录时可查看自身用量。
 
 ### 删除会话
 
