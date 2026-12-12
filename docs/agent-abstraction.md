@@ -498,6 +498,10 @@ Claude 的同一请求可能将思考和正文分行写入 JSONL，并在每行�
 企业微信通知引用回复通过现有平台权限和输入接口直接提交，调度模型不参与路由。
 `POST /api/sessions/:id/input` 的可选 `expected_native_id`、`expected_environment_id` 将输入绑定到预期原生会话和账号环境，服务端在接收及排队实际发送前均检查；绑定变化返回 `409` 和 `submission=rejected`。标识保持不透明，不限定某个 Agent 的格式；既有调用不传这些字段时保持兼容。通知路由仅使用 Agent 中立的原生绑定与公开消息，不访问适配器内部状态。
 
+### 项目会话用量
+
+项目会话记录通过 GET /api/sessions 的 view=summary 与 include_usage=1 参数读取每条可见记录的 recorded_usage。列表一次读取已保存的原生绑定统计，复用对话的 Token、费用、缓存命中率、轮次和工具调用格式。缺失统计保持未知。切换账号后，显示新绑定的可见账号及最近额度或余额快照，探测时间取自同一快照。旧原生绑定的会话记录仍可查看自己的用量。
+
 ### 删除会话
 
 浏览器用 `DELETE /api/sessions/:id/record?close_tab=true` 一键永久关闭项目 agent。服务端校验删除权限后持久化请求，同一事务取消以该 agent 为目标的定时任务和分享链接，返回 HTTP 202。网页移除 agent，后台停止 Agent 或终端、保存用量、清理 agent 独占的历史、附件、产物和状态。其他 agent 共用的原生历史和附件继续保留。服务重启后继续处理待执行请求。后台失败时通知用户重试，agent 保持关闭。

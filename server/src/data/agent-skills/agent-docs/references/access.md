@@ -57,6 +57,7 @@ agent 协作读取需要 Agent API 读权限，协作写入需要对应写权限
 | 在同一 agent 新开 | 调用 `POST /api/sessions/:id/new-conversation`。省略 `environment_id` 时先用当前账号。确认 Codex 订阅拒绝或模型不可用后，平台尝试有权操作的备用订阅并保留模型和强度。`account_handoff` 返回新绑定的 `native_id` 和 `environment_id`，后续输入应使用该绑定。`previous_conversation_deletion: pending` 表示新会话已就绪，旧会话已提交后台归档和清理。按需用 `history.search` 查询归档进度。 |
 | 一键关闭并永久删除 | 用户在 Dashboard 点击 agent 的「关闭并永久删除」。浏览器使用 `DELETE /api/sessions/:id/record?close_tab=true`，HTTP 202 表示后台受理。这个查询选项需要浏览器登录。Agent 清理由 `delete-tab` 管理。 |
 | 停止当前执行并等待确认 | 调用 `POST /api/sessions/:id/conversation/stop`，传 `{"turn_id":"轮次 ID","expected_native_id":"原生会话 ID","wait_for_idle":true}`。收到 HTTP 200 和 `status: "idle"` 后再执行用户要求的切换或压缩。HTTP 409 或 503 时重新核对会话。停止直属子 agent 仍用 `stop-child-turn`。 |
+| 查看项目会话用量 | 调用 GET /api/sessions，传递 query 中的 project_id、view: "summary" 和 include_usage: "1"。每条可见记录的 recorded_usage 提供当前原生绑定的 Token、预计费用、模型请求数和工具调用数。没有用量时返回 null。 |
 | 读取切号模型 | `GET /api/sessions/:id/environments/:environment/models` 读取目标账号的后台模型快照，含 `default_model`、`checked_at` 和 `state`。当 `state` 为 `pending` 时等待下一轮采集。Claude 返回已配置的模型目录。 |
 | 准备简要历史 | 调用 `GET /api/sessions/:id/conversation/brief`，传 `expected_native_id` 和草稿的 UTF-8 字节数 `draft_bytes`。返回可拼接到当前草稿前的 `prefix`。接口仅整理授权会话的历史。 |
 | 查询 agent 各项预估金额 | `GET /api/sessions/:id/conversation/usage-report` 的 `query.query` 传 JSON 字符串，如 `{"view":"day","timezone":"Asia/Taipei"}`。如有费用分项，从行内 `usage.cost.breakdown` 读取；混币种时读取各自的 `usage.costs[].breakdown`。 |

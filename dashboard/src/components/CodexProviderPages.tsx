@@ -2,6 +2,7 @@ import {useId, useState, type KeyboardEvent} from 'react';
 import {useQueries, useQuery, type UseQueryResult} from '@tanstack/react-query';
 import {api, type AgentQuotaResponse, type CodexEngineBalance, type CodexEnvironment} from '../lib/api';
 import type {AgentDescriptor} from '../lib/agents';
+import {formatDisplayTimestamp} from '../lib/display-clock';
 import {quotaColor} from '../lib/quota-color';
 import {formatQuotaResetTime, weeklyQuotaOptions, weeklyQuotaTitle} from './AgentQuotaIndicator';
 import {CodexAccountInsights} from './CodexAccountInsights';
@@ -14,6 +15,7 @@ export function codexProviderStatus(name: string, quotaQuery?: UseQueryResult<Ag
     return {
       value: quota.remainingPercent + '%',
       color: quotaColor(quota.remainingPercent),
+      checkedAt: quota.checkedAt,
       title: weeklyQuotaTitle(name, quota, quota.stale || quotaQuery?.isError),
     };
   }
@@ -22,9 +24,25 @@ export function codexProviderStatus(name: string, quotaQuery?: UseQueryResult<Ag
   const balance = balanceQuery?.data;
   if (balance?.amount != null) {
     const status = balance.status === 'stale' || balanceQuery?.isError ? ' · 显示上次成功读取的余额' : '';
-    return {value: formatWalletBalance(balance.amount, balance.currency), title: name + ' · API 余额' + status};
+    return {value: formatWalletBalance(balance.amount, balance.currency), checkedAt: balance.checkedAt, title: name + ' · API 余额' + status};
   }
   return {title: balanceQuery ? name + (balanceQuery.isPending ? ' · 正在读取余额' : ' · API 余额暂不可用') : name};
+}
+
+export function codexProviderPlan(provider: CodexEnvironment, quota?: AgentQuotaResponse['quota']) {
+  if (provider.auth_mode === 'api') return 'API';
+  const plan = provider.subscription_plan ?? quota?.planType;
+  if (plan && !/^unknown$/i.test(plan)) {
+    return plan.replace(/[_-]+/g, ' ').replace(/\b[a-z]/g, char => char.toUpperCase());
+  }
+  return provider.auth_mode === 'account' ? '订阅' : undefined;
+}
+
+export function AccountQuotaTime({checkedAt}: {checkedAt?:string|null}) {
+  if (!checkedAt || !Number.isFinite(Date.parse(checkedAt))) return null;
+  const timestamp = formatDisplayTimestamp(checkedAt);
+  return <time className="whitespace-nowrap text-[var(--text-secondary)]" dateTime={checkedAt}
+    title={'最近成功探测时间 · ' + timestamp}>探测 {timestamp.slice(5, 16)}</time>;
 }
 
 function quotaStatusMessage(query?: UseQueryResult<AgentQuotaResponse>) {
@@ -56,7 +74,7 @@ function CodexProviderPage({provider, providers, isAdmin, quotaQuery}: {
   return <CodexEngineBalanceGroupPage group={group} provider={provider} members={members} />;
 }
 
-export function useCodexProviderStatuses(isAdmin: boolean) {
+export function useCodexProviderStatuses(isAdmin: boolean, engineIds?: ReadonlySet<string>) {
   const query = useQuery({
     queryKey: ['codex-environments'],
     queryFn: api.codexEnvironments.list,
@@ -64,8 +82,9 @@ export function useCodexProviderStatuses(isAdmin: boolean) {
     refetchInterval: entry => entry.state.data?.environments.some(provider => provider.enabled && !provider.auth_mode)
       ? 10_000 : 300_000,
     retry: false,
+    enabled: !engineIds || engineIds.size > 0,
   });
-  const providers = query.data?.environments.filter(provider => provider.enabled) ?? [];
+  const providers = query.data?.environments.filter(provider => provider.enabled && (!engineIds || engineIds.has(provider.id))) ?? [];
   const accounts = providers.filter(provider => provider.auth_mode === 'account');
   const apiProviders = isAdmin ? providers.filter(provider => provider.auth_mode === 'api') : [];
   const quotaQueries = useQueries({queries: accounts.map(({id}) =>

@@ -7,7 +7,7 @@ import { api, type Project, type Session } from '../src/lib/api';
 
 vi.mock('../src/lib/api', async (original) => {
   const actual = await original<typeof import('../src/lib/api')>();
-  return { ...actual, api: { ...actual.api, codexEnvironments:{...actual.api.codexEnvironments,list:vi.fn(async()=>({environments:[{id:'native',name:'本机 Engine'}]}))}, sessions: { ...actual.api.sessions, list: vi.fn(), queueEndedRecordDeletions: vi.fn(), output: vi.fn() },agent:{...actual.api.agent,conversation:vi.fn()} } };
+  return { ...actual, api: { ...actual.api, codexEnvironments:{...actual.api.codexEnvironments,list:vi.fn(async()=>({environments:[{id:'native',name:'本机 Engine'}]})),quota:vi.fn()}, sessions: { ...actual.api.sessions, list: vi.fn(), queueEndedRecordDeletions: vi.fn(), output: vi.fn() },agent:{...actual.api.agent,conversation:vi.fn()} } };
 });
 
 const ended: Session = { id: 'ended', project_id: 'project', task: 'Ended task', status: 'cancelled', mode: 'session', cli_type: 'codex',
@@ -55,7 +55,7 @@ it('shows ready projects and only requests lightweight lists even with cached fu
     expect(await within(table).findByRole('button', { name: ended.task, exact: true })).toBeVisible();
     expect(screen.getByText('正在加载其余项目…')).toBeVisible();
     expect(within(table).queryByText('加载中…')).not.toBeInTheDocument();
-    expect(api.sessions.list).toHaveBeenCalledWith(undefined, 'project', expect.any(AbortSignal), 'summary');
+    expect(api.sessions.list).toHaveBeenCalledWith(undefined, 'project', expect.any(AbortSignal), 'summary', undefined, true);
 
     await act(async () => deferredBeta.resolve({ sessions: [beta], view: 'summary' }));
     expect(await within(table).findByRole('button', { name: 'Beta task', exact: true })).toBeVisible();
@@ -67,6 +67,47 @@ it('shows ready projects and only requests lightweight lists even with cached fu
   } finally {
     deferredBeta.resolve({ sessions: [], view: 'summary' });
   }
+});
+
+it('renders saved usage beside the bound account and uses that account’s quota snapshot time', async () => {
+  const timestamp = '2026-12-12T08:05:00.000Z';
+  records = [
+    {...ended, agent_environment_id:'account:backup', agent_account_label:'备用账号',
+      recorded_usage:{tokens:{total_tokens:1000,input_tokens:900,cached_input_tokens:450,output_tokens:100},
+        requests:2,tool_calls:3,tool_rounds:1,complete:true,cost:{amount:0.3,unit:'USD',complete:true}}},
+    active,
+  ];
+  vi.mocked(api.codexEnvironments.list).mockResolvedValue({
+    environments:[
+      {id:'native',name:'本机 Engine',kind:'native',enabled:true,auth_mode:'account',allowed_user_ids:null},
+      {id:'account:backup',name:'备用账号',kind:'account',enabled:true,auth_mode:'account',allowed_user_ids:null},
+    ],
+  });
+  vi.mocked(api.codexEnvironments.quota).mockResolvedValue({
+    quota:{remainingPercent:95,usedPercent:5,planType:'pro',checkedAt:timestamp,windowDurationMins:10080,resetsAt:null},
+  });
+  await mount();
+  const row = screen.getByRole('button',{name:'已关闭的会话',exact:true}).closest('tr')!;
+  await within(row).findAllByText('(95%)');
+  expect(row).toHaveTextContent('备用账号');
+  expect(row).toHaveTextContent('Pro');
+  expect(row).toHaveTextContent('2 rounds | 3 calls');
+  expect(row).toHaveTextContent('50%');
+  expect(row.querySelector('time')).toHaveAttribute('datetime',timestamp);
+  expect(api.codexEnvironments.quota).toHaveBeenCalledExactlyOnceWith('account:backup');
+  expect(screen.getByRole('button',{name:'Active task',exact:true}).closest('tr')).toHaveTextContent('—');
+
+  const switchedAt = '2026-12-12T08:10:00.000Z';
+  vi.mocked(api.codexEnvironments.quota).mockResolvedValueOnce({
+    quota:{remainingPercent:82,usedPercent:18,planType:'pro',checkedAt:switchedAt,windowDurationMins:10080,resetsAt:null},
+  });
+  records = [{...records[0],agent_environment_id:'native',agent_account_label:'本机 Engine'}, active];
+  await act(async () => { await client.invalidateQueries({queryKey:['project-sessions','project']}); });
+  await within(row).findAllByText('(82%)');
+  expect(row).toHaveTextContent('本机 Engine');
+  expect(row).not.toHaveTextContent('备用账号');
+  expect(row.querySelector('time')).toHaveAttribute('datetime',switchedAt);
+  expect(api.codexEnvironments.quota).toHaveBeenLastCalledWith('native');
 });
 
 describe('project session deletion', () => {
@@ -125,7 +166,7 @@ describe('project session deletion', () => {
     await mount(onOpen);
     const table = screen.getByRole('table', { name: '会话历史' });
     expect(within(table).getAllByRole('columnheader').slice(1).map(header => header.getAttribute('aria-label') || header.textContent)).toEqual([
-      '会话名称', '创建时间', '最近更新', '操作',
+      '会话名称', '当前账号', '会话用量', '创建时间', '最近更新', '操作',
     ]);
     expect(screen.getByRole('button', { name: '删除会话 Active task' })).toBeDisabled();
     await user.click(within(table).getByRole('button', { name: '已关闭的会话', exact: true }));

@@ -82,12 +82,15 @@ async function refreshSessionRow(client:QueryClient,id:string,projectId?:string)
   if (!cached.length) return;
   const view = cached.some(([key]) => key[2] === 'previews') ? undefined
     : projectId && cached.some(([key]) => key[0] === 'project-sessions' && key.length === 2) ? 'workspace' : 'summary';
+  const includeUsage = cached.some(([key]) => key[2] === 'summary');
   const queryKey = ['workspace-session-update', id];
   // Cancel an older read that may have started before this event.
   await client.cancelQueries({queryKey,exact:true});
   const {sessions:[row]} = await client.fetchQuery({
     queryKey,
-    queryFn:({signal})=>api.sessions.list(undefined,projectId,signal,view,id),
+    queryFn:({signal})=>includeUsage
+      ? api.sessions.list(undefined,projectId,signal,view,id,true)
+      : api.sessions.list(undefined,projectId,signal,view,id),
     staleTime:0,
     gcTime:0,
     retry:false,
@@ -97,8 +100,11 @@ async function refreshSessionRow(client:QueryClient,id:string,projectId?:string)
       const index = previous?.sessions.findIndex(session=>session.id===id) ?? -1;
       if (!previous || index < 0) return previous;
       const sessions = [...previous.sessions];
-      if (row) sessions[index] = row;
-      else sessions.splice(index,1);
+      if (!row) sessions.splice(index,1);
+      else {
+        const {recorded_usage, ...session} = row;
+        sessions[index] = key[2] === 'summary' ? {...session, recorded_usage} : session;
+      }
       return {...previous,sessions};
     }, { updatedAt: client.getQueryState(key)?.dataUpdatedAt });
   }

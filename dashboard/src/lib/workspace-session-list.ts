@@ -29,7 +29,7 @@ function workspaceSessionListOptions(
 export function projectSessionSummaryOptions(connected: boolean, projectId: string) {
   return queryOptions({
     queryKey: ['project-sessions', projectId, 'summary'],
-    queryFn: ({ signal }) => api.sessions.list(undefined, projectId, signal, 'summary'),
+    queryFn: ({ signal }) => api.sessions.list(undefined, projectId, signal, 'summary', undefined, true),
     staleTime: 1000,
     refetchOnMount: query => !connected || query.state.isInvalidated,
     refetchInterval: connected ? false : 15000,

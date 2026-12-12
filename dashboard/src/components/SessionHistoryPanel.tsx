@@ -9,6 +9,8 @@ import { Clock, RefreshCw, Trash2 } from 'lucide-react';
 import { api, type Project, type Session } from '../lib/api';
 import { TableActionButton, TableActions } from './table/TableActions';
 import { Dialog } from './Dialog';
+import { SessionAccountStatus, useSessionAccountStatuses } from './SessionAccountStatus';
+import { UsageStatisticsLabel } from './ConversationStatisticsLabel';
 
 const DELETABLE = new Set(['completed', 'failed', 'cancelled']);
 
@@ -45,7 +47,7 @@ function ProjectSessionRow({
   displayName,
   onOpen,
   onDelete,
-  deleting, selected, onSelect, projectName,
+  deleting, selected, onSelect, projectName, statuses,
 }: {
   session: Session;
   isOpen: boolean;
@@ -56,11 +58,16 @@ function ProjectSessionRow({
   selected: boolean;
   onSelect: () => void;
   projectName?: string;
+  statuses: ReturnType<typeof useSessionAccountStatuses>;
 }) {
   const activity = sessionActivity(session);
   const pending = session.record_deletion === 'pending';
   const failed = session.record_deletion === 'failed';
   const title = sessionTitle(session, displayName);
+  const account = <SessionAccountStatus session={session} statuses={statuses} />;
+  const usage = session.recorded_usage
+    ? <UsageStatisticsLabel value={session.recorded_usage} description="当前会话记录的已保存用量" />
+    : <span aria-label="暂无会话用量">—</span>;
 
   return (
     <tr className="group" style={{ background: isOpen ? 'var(--bg-tertiary)' : 'transparent', boxShadow: isOpen ? 'inset 2px 0 0 var(--accent)' : 'inset 2px 0 0 transparent' }}>
@@ -69,10 +76,16 @@ function ProjectSessionRow({
         <button type="button" disabled={pending || session.tab_closed} onClick={() => onOpen(session)} className="block w-full truncate text-left text-xs font-semibold transition-colors group-hover:text-[var(--accent)]" title={isOpen ? '跳转到该 agent' : '打开该 agent'}>
           {title}
         </button>
+        <div className="grid gap-1 text-[11px] text-[var(--text-secondary)] sm:hidden">
+          {account}
+          <span className="min-w-0 tabular-nums">{usage}</span>
+        </div>
       </td>
       {projectName !== undefined && <td><span className="block truncate" title={projectName}>{projectName}</span></td>}
-      <td className="whitespace-nowrap text-[11px] tabular-nums" style={{ color: 'var(--text-secondary)' }}>{fmtDateTime(session.created_at)}</td>
-      <td className="whitespace-nowrap text-[11px] tabular-nums" style={{ color: 'var(--text-secondary)' }}>{fmtDateTime(activity)}</td>
+      <td className="hidden sm:table-cell">{account}</td>
+      <td className="hidden text-[11px] tabular-nums text-[var(--text-secondary)] sm:table-cell">{usage}</td>
+      <td className="session-history-created whitespace-nowrap text-[11px] tabular-nums" style={{ color: 'var(--text-secondary)' }}>{fmtDateTime(session.created_at)}</td>
+      <td className="session-history-updated whitespace-nowrap text-[11px] tabular-nums" style={{ color: 'var(--text-secondary)' }}>{fmtDateTime(activity)}</td>
       <td><TableActions>
         {pending && <span className="text-[10px]" role="status">后台删除中</span>}
         {failed && <span className="text-[10px]" style={{ color: 'var(--error)' }}>删除失败，可重试</span>}
@@ -154,10 +167,13 @@ export function SessionHistoryPanel({
   const table = useTableModel(sessions, [
     { key: 'name', title: '会话名称', value: (session) => sessionTitle(session, displayNames[session.id]) },
     ...(projects ? [{ key: 'project', title: '所属项目', filterMode: 'enum' as const, value: (session: Session) => projectMap.get(session.project_id ?? '')?.name }] : []),
+    { key: 'account', title: '当前账号', value: (session) => session.agent_account_label },
+    { key: 'usage', title: '会话用量', kind: 'number', value: (session) => session.recorded_usage?.tokens?.total_tokens },
     { key: 'created', title: '创建时间', value: (session) => session.created_at, kind: 'date', format: (value) => fmtDateTime(String(value ?? '')) },
     { key: 'updated', title: '最近更新', value: sessionActivity, kind: 'date', format: (value) => fmtDateTime(String(value ?? '')) },
   ], { key: 'updated', direction: 'desc' });
   const visibleSessions = table.rows;
+  const statuses = useSessionAccountStatuses(visibleSessions);
   const eligible=visibleSessions.filter(canDeleteRecord);
   const selectedIds=sessions.filter(session=>selected.has(session.id)&&canDeleteRecord(session)).map(session=>session.id);
   const allSelected=eligible.length>0&&eligible.every(session=>selected.has(session.id));
@@ -185,10 +201,10 @@ export function SessionHistoryPanel({
     <div className="flex-1 overflow-auto">
       {error && sessions.length > 0 && <p role="alert" className="p-2 text-xs">部分项目会话加载失败：{error.message}</p>}
       <DataTable label="会话历史" model={table} minWidth={660} actions actionsWidth={projectId ? undefined : 148}
-        className={projectId ? 'workspace-project-history-table' : undefined} selectionHeader={<input type="checkbox" aria-label="全选可删除会话" title="全选当前筛选结果中可删除的会话" ref={node=>{if(node)node.indeterminate=!allSelected&&eligible.some(session=>selected.has(session.id));}} checked={allSelected} disabled={!eligible.length||busy} onChange={()=>setSelected(current=>{const next=new Set(current);for(const session of eligible)if(allSelected)next.delete(session.id);else next.add(session.id);return next;})}/>} columnWidths={['', ...(projects ? ['w-36'] : []), 'w-36', 'w-36']}
+        className={projectId ? 'workspace-project-history-table' : undefined} selectionHeader={<input type="checkbox" aria-label="全选可删除会话" title="全选当前筛选结果中可删除的会话" ref={node=>{if(node)node.indeterminate=!allSelected&&eligible.some(session=>selected.has(session.id));}} checked={allSelected} disabled={!eligible.length||busy} onChange={()=>setSelected(current=>{const next=new Set(current);for(const session of eligible)if(allSelected)next.delete(session.id);else next.add(session.id);return next;})}/>} columnWidths={['', ...(projects ? ['w-36'] : []), 'hidden w-48 sm:table-cell', 'hidden w-[42%] sm:table-cell', 'session-history-created w-36', 'session-history-updated w-36']}
         loading={isLoading && !sessions.length} error={error && !sessions.length ? error.message : undefined} onRetry={() => { void refetch(); }}
         empty={visibleSessions.length === 0} emptyMessage={sessions.length ? '没有匹配的会话' : '还没有会话'}>
-                {visibleSessions.map((session) => <ProjectSessionRow key={session.id} session={session} projectName={projects ? projectMap.get(session.project_id ?? '')?.name ?? '—' : undefined} isOpen={openTabIds.has(session.id)} displayName={displayNames[session.id]} onOpen={onOpen}
+                {visibleSessions.map((session) => <ProjectSessionRow key={session.id} session={session} statuses={statuses} projectName={projects ? projectMap.get(session.project_id ?? '')?.name ?? '—' : undefined} isOpen={openTabIds.has(session.id)} displayName={displayNames[session.id]} onOpen={onOpen}
                   selected={selected.has(session.id)&&canDeleteRecord(session)} onSelect={()=>setSelected(current=>{const next=new Set(current);if(next.has(session.id))next.delete(session.id);else next.add(session.id);return next;})} deleting={busy} onDelete={(target) => { deletion.reset(); setSubmissionResult(null); setDeleteTarget(target); }} />)}
       </DataTable>
     </div>

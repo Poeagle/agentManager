@@ -17,7 +17,7 @@ import {getTracker} from '../services/session-state.js';
 import {getDb} from '../db/index.js';
 import {getUserTabUsage,isAdmin,userCanUseSessionTool,userCanAccessSession,sessionAccessLevel,sessionAccessChanged,userHasProjectLevel,userCanUseToolForProject,userOwnsProject,userOwnsProjectPath,userProjectIds,hashApiKey,readSessionCookie,type SessionAccessLevel} from '../auth.js';
 import {listClaudeSessions,deleteClaudeSession} from '../services/claude-history.js';
-import {beginSessionAction,flushSessionFactsBeforeDelete} from '../services/session-statistics.js';
+import {beginSessionAction,flushSessionFactsBeforeDelete,readSessionListUsage} from '../services/session-statistics.js';
 import {NATIVE_SESSION_ID_RE} from '../services/agents/native-identifiers.js';
 
 import {randomUUID} from 'crypto';
@@ -198,10 +198,14 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
   });
   // List sessions
   app.get<{
-    Querystring: { status?: string; project_id?: string; view?: 'summary' | 'full' | 'workspace'; session_id?: string };
+    Querystring: { status?: string; project_id?: string; view?: 'summary' | 'full' | 'workspace'; session_id?: string; include_usage?: string };
   }>('/sessions', async (req, reply) => {
     if (req.query.view !== undefined && req.query.view !== 'summary' && req.query.view !== 'full' && req.query.view !== 'workspace') {
       return reply.code(400).send({ error: 'Invalid session list view' });
+    }
+    const includeUsage = req.query.include_usage === '1';
+    if (req.query.include_usage !== undefined && !includeUsage) {
+      return reply.code(400).send({error:'Invalid include_usage flag'});
     }
     const workspaceView = req.query.view === 'workspace';
     const summary = req.query.view === 'summary' || workspaceView;
@@ -222,6 +226,7 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
       .filter((s: any) => !s.project_id || owned.has(s.project_id))
       .filter((s: any) => canAccessSessionByRow(req.user!.id, s)&&
         (canUseSessionEnvironment(s,req.user!.id)||s.created_by_user_id===req.user!.id&&['completed','failed','cancelled'].includes(s.status)));
+    const usage = includeUsage ? readSessionListUsage(visible) : undefined;
     const outputActivity = new Map<string, string>();
     if (visible.length > 0) {
       // The (session_id, seq) index can seek directly to the newest chunk per
@@ -257,6 +262,7 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
           ...(paused.has(s.id) ? {stop_reason:'memory_pressure'} : {}),
           last_activity_at: lastActivityAt,
           content_summary: humanSessionTask(s.task),
+          ...(usage ? {recorded_usage:usage.get(s.id) ?? null} : {}),
           ...(st ? { processState: st.processState, promptType: st.promptType, isPermission: st.isPermission } : {}),
         };
         if (summary) {

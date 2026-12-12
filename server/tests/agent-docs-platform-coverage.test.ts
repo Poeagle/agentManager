@@ -23,6 +23,7 @@ import { getSession } from '../src/services/session-manager.js';
 import { publishUsageCsv } from '../src/services/agents/codex/usage-csv.js';
 import { usageDay, usageTimezone } from '../src/services/agents/codex/usage-time.js';
 import { refreshUsageReports, stopUsageReports } from '../src/services/agents/codex/usage-reports.js';
+import { factId } from '../src/services/agents/session-fact-values.js';
 import { initModelPricing } from '../src/services/agents/model-pricing.js';
 
 let app: ReturnType<typeof Fastify>;
@@ -224,21 +225,33 @@ it('uses the dashboard user and permissions for previously browser-only reads an
 
 it('finds and invokes the lightweight session list using the source agent identity', async () => {
   getDb().prepare("INSERT INTO sessions(id,task,status,created_by_user_id) VALUES('other-tab','private','completed',?)").run(other.id);
+  const native = 'recorded-native';
+  getDb().prepare("UPDATE sessions SET native_session_id=? WHERE id='tab'").run(native);
+  getDb().prepare(`INSERT INTO session_statistics_sources
+    VALUES(?,'claude',?,'native',0,'fixture',0,0,'','','',0,1,1,'{}','{}',?)`)
+    .run(factId('claude', 'native', native), native, JSON.stringify({
+      status:'complete',reasons:[],totals:{tokens:{total_tokens:900},requests:2,tool_calls:3,tool_rounds:1,cost:null},
+    }));
   const client = new Client({ name: 'session-list-fixture', version: '1' });
   try {
     await client.connect(new StreamableHTTPClientTransport(new URL(base + '/api/agent-docs/mcp'),
       { requestInit: { headers: { authorization: 'Bearer ' + memberToken } } }));
     const invoke = (arguments_: object) => client.callTool({ name: 'platform_api', arguments: { ...arguments_ } });
     const endpoint_id = 'GET /api/sessions';
-    expect((await invoke({ action: 'search', query_text: '会话列表', limit: 3 })).structuredContent)
+    expect((await invoke({ action: 'search', query_text: '各标签页 Token 用量', limit: 3 })).structuredContent)
       .toMatchObject({ endpoints: expect.arrayContaining([expect.objectContaining({ endpoint_id })]) });
     expect((await invoke({ action: 'describe', endpoint_id })).structuredContent)
       .toMatchObject({ endpoint: { request: { view: { default: 'full' }, session_id: { required: false } } } });
     const result = (await invoke({ action: 'call', endpoint_id, query: { view: 'summary' } })).structuredContent;
     expect(result).toMatchObject({ data: { view: 'summary', sessions: [{ id: 'tab' }] } });
+    expect(result?.data).toMatchObject({ sessions: [expect.not.objectContaining({ recorded_usage: expect.anything() })] });
+    const withUsage = (await invoke({ action: 'call', endpoint_id, query: { view:'summary', project_id:'fixture', include_usage:'1' } })).structuredContent;
+    expect(withUsage).toMatchObject({ data: { sessions: [{ id:'tab',
+      recorded_usage:{tokens:{total_tokens:900},requests:2,tool_calls:3,complete:true},
+    }] } });
     const authorized = (await invoke({ action: 'call', endpoint_id, query: { session_id: 'tab' } })).structuredContent;
     expect(authorized).toMatchObject({ data: { sessions: [{ id: 'tab' }] } });
-    const unauthorized = (await invoke({ action: 'call', endpoint_id, query: { session_id: 'other-tab' } })).structuredContent;
+    const unauthorized = (await invoke({ action: 'call', endpoint_id, query: { view:'summary', session_id:'other-tab', include_usage:'1' } })).structuredContent;
     expect(unauthorized).toMatchObject({ data: { sessions: [] } });
   } finally {
     await client.close();

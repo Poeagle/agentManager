@@ -14,6 +14,7 @@ import type { AgentContext, AgentSession, AgentStatistics } from './agents/types
 import { activityContext, modelTotals, newProjection, projectProgress, projectSummary,
   SessionStatisticsProjection, type ProjectionSink, type SessionProjectionState } from './session-statistics-projection.js';
 import { countRequest, emptyCounter, type StatisticsCounter } from './session-statistics-totals.js';
+import { nativeConversationId } from './session-identity.js';
 import { notifyTabUsage } from './session-tab-usage.js';
 import { notifyDailyUserUsage } from './user-daily-usage.js';
 import {
@@ -375,6 +376,26 @@ export async function collectSessionStatisticsInventory(signal: AbortSignal) {
       await updateSessionFacts(next.value.context, next.value.path, false).catch(() => false);
     }
   }
+}
+
+/** Read only the persisted usage for the requested native bindings. */
+export function readSessionListUsage(sessions: readonly (AgentSession & {id:string})[]) {
+  const sources = sessions.flatMap(session => {
+    const adapter = agentForSession(session);
+    const native = nativeConversationId(session);
+    return native && adapter.statistics.facts
+      ? [{id:session.id, source:factId(adapter.descriptor.id, session.agent_environment_id || 'native', native)}]
+      : [];
+  });
+  const rows = getDb().prepare(
+    "SELECT json_extract(requested.value,'$.id') AS id, s.summary FROM json_each(?) requested " +
+    "JOIN session_statistics_sources s ON s.source=json_extract(requested.value,'$.source')",
+  ).all(json(sources)) as {id:string;summary:string}[];
+  return new Map(rows.flatMap(row => {
+    const {totals, status, reasons} = readJson<SessionMetadata>(row.summary);
+    if (!totals || !totals.tokens && !totals.requests && !totals.tool_calls && !totals.cost) return [];
+    return [[row.id, {...totals, complete:status==='complete', coverage:status, reasons}] as const];
+  }));
 }
 
 export function readSessionMetadata(context: AgentContext, available = true): SessionMetadata | null {

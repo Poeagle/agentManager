@@ -433,12 +433,13 @@ export const api = {
       ),
   },
   sessions: {
-    list: (status?: string, projectId?: string, signal?: AbortSignal, view?: 'summary' | 'workspace', sessionId?: string) => {
+    list: (status?: string, projectId?: string, signal?: AbortSignal, view?: 'summary' | 'workspace', sessionId?: string, includeUsage = false) => {
       const query = new URLSearchParams();
       if (status) query.set('status', status);
       if (projectId) query.set('project_id', projectId);
       if (view) query.set('view', view);
       if (sessionId) query.set('session_id', sessionId);
+      if (includeUsage) query.set('include_usage', '1');
       const suffix = query.size ? `?${query.toString()}` : '';
       return fetchJSON<{ sessions: Session[]; view?: 'summary' | 'workspace' }>(`/sessions${suffix}`, { signal, priority: sessionId ? 'auto' : 'low' });
     },
@@ -976,6 +977,7 @@ export interface Session {
   agent_environment_id?: string | null;
   can_recover_on_open?: boolean;
   agent_account_label?: string;
+  recorded_usage?: Omit<ConversationInterval,'shared_messages'> | null;
   id: string;
   project_id: string | null;
   task: string;

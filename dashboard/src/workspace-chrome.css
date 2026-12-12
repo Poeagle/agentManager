@@ -451,9 +451,9 @@
 @media (max-width: 640px) {
   .workspace-project-history-table { --manager-table-minimum: 0px; }
   .workspace-project-history-table .data-table :is(th, td) { padding-inline: 6px; }
-  .workspace-project-history-table .data-table > :is(thead, tbody) > tr > :nth-child(3) { display: none; }
-  .workspace-project-history-table .data-table > thead > tr > :nth-child(4) { width: 104px; }
-  .workspace-project-history-table .data-table > tbody > tr > :nth-child(4) { white-space: normal; }
+  .workspace-project-history-table .session-history-created { display: none; }
+  .workspace-project-history-table th.session-history-updated { width: 104px; }
+  .workspace-project-history-table td.session-history-updated { white-space: normal; }
   .workspace-project-history-table .table-actions-column { width: 76px; }
   .workspace-project-history-table .table-actions { flex-wrap: wrap; }
 }

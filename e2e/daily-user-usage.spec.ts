@@ -81,8 +81,9 @@ test('daily use groups in a centered dialog and updates from another project', a
     }
     await route.fulfill({response,json:body});
   });
+  const checkedAt = new Date().toISOString();
   await page.route('**/api/codex/environments/native/quota', route => route.fulfill({
-    json:{quota:{remainingPercent:66,usedPercent:34,resetsAt:null,planType:'pro',checkedAt:new Date().toISOString()}},
+    json:{quota:{remainingPercent:66,usedPercent:34,resetsAt:null,planType:'pro',checkedAt}},
   }));
   await page.setViewportSize({width:1600,height:900});
   await page.goto('/');
@@ -91,6 +92,7 @@ test('daily use groups in a centered dialog and updates from another project', a
   const daily = chat.getByRole('group',{name:'当前用户今日用量'});
   const statistics = daily.locator('.session-chat-message-statistics');
   await expect(reading.getByRole('button',{name:'搜索对话'})).toBeVisible();
+  await expect(chat.locator('time[datetime="'+checkedAt+'"]').filter({visible:true})).toBeVisible();
   await expect(statistics).toContainText('4.5M');
   await expect(statistics).toContainText('94.8K');
   await expect(statistics).toContainText('4.4M');
@@ -286,4 +288,19 @@ test('daily use groups in a centered dialog and updates from another project', a
     await page.keyboard.press('Escape');
     await expect(channelTable).toBeHidden();
   }
+
+  await page.setViewportSize({width:1600,height:900});
+  await page.getByRole('button',{name:'Projects',exact:true}).click();
+  await page.getByRole('button',{name:'Current work 的会话记录',exact:true}).click();
+  const records = page.getByRole('table',{name:'会话历史',exact:true});
+  const recordRow = records.getByRole('row').filter({has:page.getByRole('button',{name:'Current work',exact:true})});
+  await expect(records.getByRole('columnheader',{name:'会话用量',exact:true})).toBeVisible();
+  await expect(recordRow.locator('.session-chat-message-statistics').filter({visible:true})).toContainText('4.5M');
+  await expect(recordRow.locator('.session-chat-message-statistics').filter({visible:true})).toContainText('1 round | 0 calls');
+  const recordedQuotaTime = recordRow.locator('time[datetime="'+checkedAt+'"]').filter({visible:true});
+  await expect(recordedQuotaTime).toBeVisible();
+  await page.setViewportSize({width:390,height:844});
+  await expect(recordedQuotaTime).toBeVisible();
+  await expect(recordRow.locator('.session-chat-message-statistics').filter({visible:true})).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
