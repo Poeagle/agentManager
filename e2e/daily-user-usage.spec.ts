@@ -128,6 +128,15 @@ test('daily use groups in a centered dialog and updates from another project', a
       expect(control!.x).toBeGreaterThanOrEqual(heading!.x + heading!.width);
       expect(Math.abs(control!.y + control!.height/2 - heading!.y - heading!.height/2)).toBeLessThan(3);
     }
+    const close = await dialog.getByRole('button',{name:'关闭今日用量'}).boundingBox();
+    expect(close).not.toBeNull();
+    expect(Math.abs(close!.y + close!.height/2 - heading!.y - heading!.height/2)).toBeLessThan(3);
+    const switcher = dialog.getByRole('group',{name:'今日用量分组',exact:true});
+    const tableRegion = dialog.getByRole('region',{name:'可滚动的今日用量明细'});
+    await expect.poll(async () => {
+      const [controls, table] = await Promise.all([switcher.boundingBox(), tableRegion.boundingBox()]);
+      return controls && table ? table.y - (controls.y + controls.height) : null;
+    }, {message:'The dimension switcher and table have separate visual boundaries', timeout:3000}).toBeGreaterThanOrEqual(14);
   };
   await checkHeader();
   await expect(engines.getByRole('columnheader',{name:'模型',exact:true})).toBeVisible();
@@ -257,11 +266,13 @@ test('daily use groups in a centered dialog and updates from another project', a
   const channel = page.getByRole('region',{name:'Usage Bot 渠道工作区'});
   const channelTrigger = channel.getByRole('button',{name:'查看今日 Token 用量',exact:true});
   const channelTable = dialog.getByRole('table',{name:'今日用量明细'});
-  for (const width of [1600,390]) {
+  for (const width of [1600,390,320]) {
     await page.setViewportSize({width,height:900});
     await channelTrigger.click();
     await expect(byEngine).toHaveAttribute('aria-pressed','true');
     await expect(channelTable.getByRole('row',{name:/Backup Engine/})).toBeVisible();
+    await checkHeader();
+    await expect(dialog.getByRole('button',{name:'关闭今日用量'})).toBeInViewport({ratio:1});
     await expect(channelTable.getByRole('row',{name:/Metered API/}).getByRole('cell',{name:'CNY 0.03 · 0.02',exact:true})).toBeVisible();
     await expect(channelTable.getByRole('row',{name:/本机默认 Codex/}).getByRole('cell',{name:'0.86 (1.9%)',exact:true})).toBeVisible();
     await channelTable.getByRole('button',{name:'展开 本机默认 Codex',exact:true}).click();
