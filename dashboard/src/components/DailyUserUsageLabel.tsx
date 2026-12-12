@@ -77,12 +77,10 @@ function DailyUsageDialog({queryKey, timezone, day, connected, onClose}: {
     const status = codexProviderStatus(provider.name, quota, balance);
     const apiMode = provider.auth_mode === 'api';
     const type = codexProviderPlan(provider, quota?.data?.quota);
-    const currency = balance?.data?.currency;
     let value = status.value;
     if (apiMode && balance) {
       if (value) {
-        const unit = currency === 'USD' || currency === 'CNY' ? ` ${currency}` : '';
-        value = `余额 ${value}${unit}`;
+        value = `余额 ${value}`;
       } else value = balance.isPending ? '余额读取中' : '余额暂不可用';
     }
     return [provider.id,{type,value,color:status.color,title:status.title}] as const;

@@ -60,7 +60,7 @@ it.each(['admin','member'] as const)('identifies plans and shows balances only f
     expect(within(table).queryAllByText(/^探测 /)).toHaveLength(0);
     expect(within(table).getByRole('row',{name:/gpt API/})).toBeVisible();
     if (role==='admin') {
-      expect(await within(table).findByText('(余额 12.34 USD)')).toBeVisible();
+      expect(await within(table).findByText('(余额 12.34)')).toBeVisible();
       expect(fetchJSON).toHaveBeenCalledWith('/codex/environments/provider%3Agpt/balance');
     } else {
       expect(within(table).queryByText(/余额/)).not.toBeInTheDocument();

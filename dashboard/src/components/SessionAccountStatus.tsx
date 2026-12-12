@@ -17,9 +17,7 @@ export function useSessionAccountStatuses(sessions: readonly Session[]) {
     const quota = quotas.get(provider.id);
     const balance = balances.get(provider.id);
     const status = codexProviderStatus(provider.name, quota, balance);
-    const currency = balance?.data?.currency;
-    const unit = currency === 'USD' || currency === 'CNY' ? ' ' + currency : '';
-    const value = balance && status.value ? '余额 ' + status.value + unit : status.value;
+    const value = balance ? '余额 ' + (status.value ?? (balance.isPending ? '…' : '暂不可用')) : status.value;
     return [provider.id, {
       ...status, value, name:provider.name, plan:codexProviderPlan(provider, quota?.data?.quota),
     }] as const;

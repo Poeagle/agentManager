@@ -19,12 +19,20 @@ it('shows a shared upstream wallet with the common statistics view',async()=>{
  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
  const view=render(<QueryClientProvider client={client}><CodexEngineBalanceGroupPage group="group" provider={{id:'provider:a',name:'API A'}} members={[{id:'native',name:'Host'},{id:'provider:a',name:'API A'}]}/></QueryClientProvider>);
  const dialog=view.container;await screen.findAllByText(/42\.00/);
- expect(within(dialog).getByRole('row',{name:/API A/})).toHaveAttribute('aria-current','true');expect(within(dialog).getAllByRole('link',{name:'https://api.example.invalid'})).toHaveLength(2);for(const link of within(dialog).getAllByRole('link',{name:'https://api.example.invalid'})){expect(link).toHaveAttribute('href','https://api.example.invalid/');expect(link).toHaveAttribute('target','_blank');expect(link).toHaveAttribute('rel','noopener noreferrer');}expect(within(dialog).getByRole('table',{name:'Provider 钱包与实际扣费'})).toHaveTextContent('Provider 数量');expect(within(dialog).getAllByText(/42\.00/)).toHaveLength(2);expect(screen.queryByText('重置卡')).not.toBeInTheDocument();view.unmount();client.clear();
+ const table=within(dialog).getByRole('table',{name:'Provider 钱包与实际扣费'});
+ expect(within(table).getAllByRole('row')).toHaveLength(2);
+ expect(within(table).getByRole('row',{name:/Host.*API A/})).toHaveTextContent('42.00 · 已过期');
+ const link=within(table).getByRole('link',{name:'https://api.example.invalid'});
+ expect(link).toHaveAttribute('href','https://api.example.invalid/');
+ expect(link).toHaveAttribute('target','_blank');
+ expect(link).toHaveAttribute('rel','noopener noreferrer');
+ expect(within(table).getByText('1.25')).toBeVisible();
+ expect(screen.queryByText('重置卡')).not.toBeInTheDocument();view.unmount();client.clear();
 });
-it('shows each balance when providers disagree',async()=>{
- vi.mocked(fetchJSON).mockImplementation(async(url:string)=>url.endsWith('/balance')?{auth_mode:'api',status:'available',amount:url.includes('provider%3Aa')?18:42,currency:'USD'} as any:{usage:{rows:[],partial:false}} as any);
+it('uses the latest successful upstream reading including a zero balance',async()=>{
+ vi.mocked(fetchJSON).mockImplementation(async(url:string)=>url.endsWith('/balance')?{auth_mode:'api',status:'available',...(url.includes('provider%3Aa')?{amount:18,checkedAt:'2026-01-01T00:00:00Z'}:{amount:0,checkedAt:'2026-01-02T00:00:00Z'}),currency:'USD'} as any:{usage:{rows:[],partial:false}} as any);
  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});const view=render(<QueryClientProvider client={client}><CodexEngineBalanceGroupPage group="group" provider={{id:'provider:a',name:'API A'}} members={[{id:'native',name:'Host'},{id:'provider:a',name:'API A'}]}/></QueryClientProvider>);
- const dialog=view.container;expect(await within(dialog).findAllByText(/余额不一致/)).toHaveLength(2);expect(within(dialog).getByText(/42\.00/)).toBeVisible();expect(within(dialog).getByText(/18\.00/)).toBeVisible();view.unmount();client.clear();vi.restoreAllMocks();
+ const dialog=view.container;expect(await within(dialog).findByText('0.00')).toBeVisible();expect(within(dialog).queryByText(/18\.00/)).toBeNull();view.unmount();client.clear();vi.restoreAllMocks();
 });
 
 it('does not turn an unsafe upstream URL into a link',async()=>{

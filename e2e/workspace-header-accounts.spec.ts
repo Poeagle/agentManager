@@ -36,13 +36,15 @@ test('keeps a single Codex entry and switches Provider pages on narrow screens',
     await pendingAccounts;
     await route.fulfill({ json: { environments: names.map((name, index) => ({
       id: `provider:${index}`, name, kind: 'provider', enabled: true, auth_mode: 'api', allowed_user_ids: null,
+      ...(index < 3 && {balance_group:'shared'}),
     })).concat({ id: 'account:fixture', name: '测试订阅账号', kind: 'account', enabled: true, auth_mode: 'account', allowed_user_ids: null }) } });
   });
   await page.route('**/api/codex/environments/*/balance', route => {
     const id = decodeURIComponent(new URL(route.request().url()).pathname.split('/').at(-2)!);
     balanceRequests.push(id);
+    if (id === 'provider:0') return route.fulfill({json: {auth_mode:'api',status:'unavailable',error:'unauthorized'}});
     return route.fulfill({json: {auth_mode: 'api', status: 'available',
-      amount: id === 'provider:0' ? 63.17 : 24.68, currency: 'USD'}});
+      amount: ['provider:1','provider:2'].includes(id) ? 63.17 : 24.68, currency: 'USD'}});
   });
   await page.route('**/api/codex/environments/*/insights', route => route.fulfill({
     json: {usage: {rows: [], timezone: 'UTC', initialized: true, checked_at: reportCheckpoint}},
@@ -84,6 +86,10 @@ test('keeps a single Codex entry and switches Provider pages on narrow screens',
   }
   await expect(dialog.getByRole('tab')).toHaveCount(names.length + 1);
   await expect(dialog.getByRole('tab', {name: names[0] + ' (63.17)', exact: true})).toBeVisible();
+  const wallet = dialog.getByRole('table', {name:'Provider 钱包与实际扣费'});
+  await expect(wallet.getByRole('row')).toHaveCount(2);
+  await expect(wallet.getByText('63.17', {exact:true})).toHaveCount(1);
+  await expect(wallet.getByText('2/3 有效')).toHaveAttribute('title', /xindu.*没有余额查询权限/);
   await expect.poll(() => [...balanceRequests].sort()).toEqual(names.map((_, index) => 'provider:' + index));
   expect(await account.evaluate(button => button.getBoundingClientRect().right)).toBe(initialAccountRight);
   expect((await providers.boundingBox())!.width).toBe(initialRailWidth);

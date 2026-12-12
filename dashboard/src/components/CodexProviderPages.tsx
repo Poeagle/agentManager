@@ -6,7 +6,7 @@ import {formatDisplayTimestamp} from '../lib/display-clock';
 import {quotaColor} from '../lib/quota-color';
 import {formatQuotaResetTime, weeklyQuotaOptions, weeklyQuotaTitle} from './AgentQuotaIndicator';
 import {CodexAccountInsights} from './CodexAccountInsights';
-import {CodexEngineBalanceGroupPage, CodexEngineBalancePage, engineBalanceOptions, formatWalletBalance} from './CodexEngineBalance';
+import {CodexEngineBalanceGroupPage, CodexEngineBalancePage, engineBalanceOptions, formatWalletBalance, preferredWallet} from './CodexEngineBalance';
 import {Dialog} from './Dialog';
 
 export function codexProviderStatus(name: string, quotaQuery?: UseQueryResult<AgentQuotaResponse>, balanceQuery?: UseQueryResult<CodexEngineBalance>) {
@@ -84,15 +84,26 @@ export function useCodexProviderStatuses(isAdmin: boolean, engineIds?: ReadonlyS
     retry: false,
     enabled: !engineIds || engineIds.size > 0,
   });
-  const providers = query.data?.environments.filter(provider => provider.enabled && (!engineIds || engineIds.has(provider.id))) ?? [];
+  const enabled = query.data?.environments.filter(provider => provider.enabled) ?? [];
+  const providers = engineIds ? enabled.filter(provider => engineIds.has(provider.id)) : enabled;
   const accounts = providers.filter(provider => provider.auth_mode === 'account');
-  const apiProviders = isAdmin ? providers.filter(provider => provider.auth_mode === 'api') : [];
+  const groups = new Set(providers.filter(provider => provider.auth_mode === 'api').map(provider => provider.balance_group));
+  const apiProviders = isAdmin ? enabled.filter(provider => provider.auth_mode === 'api' &&
+    (!engineIds || engineIds.has(provider.id) || (provider.balance_group && groups.has(provider.balance_group)))) : [];
   const quotaQueries = useQueries({queries: accounts.map(({id}) =>
     weeklyQuotaOptions(['agent-weekly-quota', 'codex', id], () => api.codexEnvironments.quota(id)),
   )});
   const balanceQueries = useQueries({queries: apiProviders.map(({id}) => engineBalanceOptions(id))});
   const quotas = new Map(accounts.map(({id}, index) => [id, quotaQueries[index]] as const));
-  const balances = new Map(apiProviders.map(({id}, index) => [id, balanceQueries[index]] as const));
+  const wallets = new Map<string, UseQueryResult<CodexEngineBalance>>();
+  apiProviders.forEach(({balance_group}, index) => {
+    if (!balance_group) return;
+    const previous = wallets.get(balance_group);
+    const current = balanceQueries[index];
+    wallets.set(balance_group, previous ? preferredWallet(previous, current) : current);
+  });
+  const balances = new Map(apiProviders.map(({id, balance_group}, index) =>
+    [id, wallets.get(balance_group ?? '') ?? balanceQueries[index]] as const));
   return {query, providers, quotas, balances};
 }
 

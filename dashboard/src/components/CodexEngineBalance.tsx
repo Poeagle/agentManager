@@ -1,4 +1,4 @@
-import {queryOptions,useQuery,useQueries} from '@tanstack/react-query';
+import {queryOptions,useQuery,useQueries,type UseQueryResult} from '@tanstack/react-query';
 import {fetchJSON,type CodexEngineBalance as Balance} from '../lib/api';
 import {TableFrame} from './table/DataTable';
 import {CodexAccountInsights} from './CodexAccountInsights';
@@ -22,6 +22,18 @@ export function engineBalanceOptions(id: string) {
 
 export function useEngineBalance(id: string, enabled = true) {
   return useQuery({...engineBalanceOptions(id), enabled});
+}
+
+function walletPriority(query: UseQueryResult<Balance>) {
+  if (query.data?.amount == null) return query.isPending ? 1 : 0;
+  return query.data.status === 'available' && !query.isError ? 3 : 2;
+}
+
+export function preferredWallet(a: UseQueryResult<Balance>, b: UseQueryResult<Balance>) {
+  const difference = walletPriority(b) - walletPriority(a);
+  if (difference) return difference > 0 ? b : a;
+  const checkedAt = (data?: Balance) => Date.parse(data?.checkedAt ?? '') || 0;
+  return checkedAt(b.data) > checkedAt(a.data) ? b : a;
 }
 export function BalanceSummary({id}:{id:string}){
  const balance=useEngineBalance(id),data=balance.data;
@@ -69,29 +81,28 @@ export function CodexEngineBalancePage({id, name}: Provider) {
 export function CodexEngineBalanceGroupPage({group, provider, members}: {
   group: string; provider: Provider; members: Provider[];
 }) {
-  const ordered = [provider, ...members.filter(member => member.id !== provider.id)];
-  const snapshots = useQueries({queries: ordered.map(member => engineBalanceOptions(member.id))});
-  const amounts = new Set(snapshots.flatMap(({data}) => data?.amount === undefined ? [] : [data.currency + ':' + data.amount]));
-  const differentBalances = amounts.size > 1;
-  const incomplete = snapshots.some(snapshot => snapshot.isError || snapshot.data?.amount === undefined);
+  const snapshots = useQueries({queries: members.map(member => engineBalanceOptions(member.id))});
+  const wallet = snapshots.reduce(preferredWallet);
+  const data = wallet.data;
+  const valid = snapshots.filter(query => walletPriority(query) === 3).length;
+  const details = snapshots.map((query, index) => {
+    const status = query.isPending ? '读取中…' : query.isError ? '读取失败'
+      : query.data?.error ? balanceError(query.data.error) : query.data?.status === 'available' ? '有效' : '未确认';
+    return `${members[index].name} · ${status}`;
+  }).join('\n');
   const overview = <section className="ci-section ci-api-overview">
-    {incomplete && <p className="ci-observation" role="status">
-      {snapshots.some(snapshot => snapshot.isPending) ? '正在读取上游余额…' : '部分上游余额暂不可用。'}
-    </p>}
     <TableFrame label="Provider 钱包与实际扣费" className="ci-table-scroll" tableClassName="ci-table"
       style={{minWidth: 850}} header={<><th>Provider</th><th>URL</th><th>Provider 数量</th><th>钱包余额</th><th>今日实际扣费</th><th>Key 状态</th><th>读取时间</th></>}>
-      {ordered.map((member, index) => {
-        const data = snapshots[index].data;
-        return <tr key={member.id} aria-current={member.id === provider.id ? true : undefined}>
-          <td>{member.name}</td>
-          <td><ProviderUrl value={data?.origin} /></td>
-          <td>{ordered.length}</td>
-          <td>{formatWalletBalance(data?.amount, data?.currency)}{data?.status === 'stale' && ' · 已过期'}{differentBalances && ' · 余额不一致'}</td>
-          <td>{formatWalletBalance(data?.todayActualCost, data?.currency)}</td>
-          <td>{data?.error ? balanceError(data.error) : data?.status === 'available' ? '有效' : '未确认'}</td>
-          <td>{balanceTime(data)}</td>
-        </tr>;
-      })}
+      <tr>
+        <td>{members.map(member => member.name).join('、')}</td>
+        <td><ProviderUrl value={data?.origin ?? snapshots.find(query => query.data?.origin)?.data?.origin} /></td>
+        <td>{members.length}</td>
+        <td>{data?.amount == null ? (wallet.isPending ? '读取中…' : '暂不可用') : formatWalletBalance(data.amount, data.currency)}
+          {data?.amount != null && (wallet.isError || data.status === 'stale') && ' · 已过期'}</td>
+        <td>{formatWalletBalance(data?.todayActualCost, data?.currency)}</td>
+        <td title={details}>{valid === members.length ? '有效' : `${valid}/${members.length} 有效`}</td>
+        <td>{balanceTime(data)}</td>
+      </tr>
     </TableFrame>
   </section>;
   return <CodexAccountInsights id={provider.id} name={provider.name} groupId={group} apiOverview={overview} />;
