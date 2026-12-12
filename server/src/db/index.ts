@@ -197,6 +197,7 @@ function createCurrentSchema(): void {
       state TEXT NOT NULL CHECK(state IN ('pending','failed')),
       archive_tab_id TEXT,
       close_tab INTEGER NOT NULL DEFAULT 0,
+      platform_only INTEGER NOT NULL DEFAULT 0,
       requested_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
     );
     CREATE INDEX IF NOT EXISTS idx_session_record_deletions_pending
@@ -593,6 +594,7 @@ function runMigrations(): void {
     addColumn('sessions', 'parent_session_id', 'TEXT');
     addColumn('session_record_deletions', 'archive_tab_id', 'TEXT');
     addColumn('session_record_deletions', 'close_tab', 'INTEGER NOT NULL DEFAULT 0');
+    addColumn('session_record_deletions', 'platform_only', 'INTEGER NOT NULL DEFAULT 0');
     addColumn('conversation_input_links','handoff_accounts','TEXT');
     db.exec('CREATE INDEX IF NOT EXISTS idx_session_record_deletions_archive ON session_record_deletions(archive_tab_id,state) WHERE archive_tab_id IS NOT NULL');
     addColumn('auth_sessions', 'login_ip', 'TEXT');
@@ -707,6 +709,7 @@ export function initDb(): void {
     const currentVersion = db.pragma('user_version', { simple: true }) as number;
     const needsSchemaRepair = currentVersion === SCHEMA_VERSION
       && (!tableColumns('users').has('can_create_projects')
+        || !tableColumns('session_record_deletions').has('platform_only')
         || !tableColumns('sessions').has('parent_session_id')
         || !tableColumns('agent_feedback').has('native_id')
         || needsAgentIdentityRepair());

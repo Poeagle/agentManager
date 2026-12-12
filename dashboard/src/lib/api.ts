@@ -504,10 +504,10 @@ export const api = {
     reload:(id:string)=>fetchJSON<{ok:boolean;session:Session;client_version?:string;scheduled?:boolean;warning?:string}>(`/sessions/${encodeURIComponent(id)}/reload`,{method:'POST'}),
     queueRecordDeletion: (id: string) =>
       fetchJSON<{ok: true; accepted: true}>(`/sessions/${encodeURIComponent(id)}/record?close_tab=true`, {method:'DELETE'}),
-    queueEndedRecordDeletions: async (projectId: string, sessionIds: string[]) => {
+    queueEndedRecordDeletions: async (projectId: string, sessionIds: string[], platformOnlyIds?: string[]) => {
       try {
         return await fetchJSON<{ accepted_ids: string[]; rejected_ids: string[] }>('/sessions/records/ended', {
-          method: 'POST', body: JSON.stringify({ project_id: projectId, session_ids: sessionIds }),
+          method: 'POST', body: JSON.stringify({ project_id: projectId, session_ids: sessionIds, platform_only_ids: platformOnlyIds }),
           signal: AbortSignal.timeout(15_000),
         });
       } catch (error) {
@@ -996,6 +996,7 @@ export interface Session {
   updated_at?: string;
   last_activity_at?: string | null;
   content_summary?: string | null;
+  platform_only_deletion?: boolean;
   record_deletion?: 'pending' | 'failed';
   tab_closed?: true;
   stop_reason?: 'memory_pressure';

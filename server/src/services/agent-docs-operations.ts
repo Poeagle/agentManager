@@ -102,7 +102,7 @@ const entries = [
     ['POST /api/sessions/:id/reconnect', '重新连接现有 agent'],
     ['DELETE /api/sessions/:id/record', '一键关闭并永久删除 agent，取消定时任务和分享链接。close_tab=true 需要浏览器登录，返回 202 后后台停止和清理', 'Query: close_tab=true, or stop? and background?'],
     ['POST /api/sessions/records/ended', '在项目会话记录中批量删除指定的已结束会话',
-      'Browser session required. Body: project_id, session_ids[] (up to 1,000). Returns accepted_ids for queued records and rejected_ids for records left in the list. HTTP 202 when at least one record is accepted, otherwise 200.', 'user'],
+      'Browser session required. Body: project_id, session_ids[] (up to 1,000), optional platform_only_ids[] subset for confirmed removal of platform data only when the original provider is gone. Requires ownership and delete access. Returns accepted_ids for queued records and rejected_ids for records left in the list. HTTP 202 when at least one record is accepted, otherwise 200.', 'user'],
     ['DELETE /api/sessions/records/ended', '永久删除自己的项目已结束会话记录', 'Query: project_id'],
     ['GET /api/sessions/claude-history', '查询项目的 Claude 原生历史', 'Query: project_id'],
     ['POST /api/sessions/resume-claude', '从项目 Claude 历史恢复对话', 'Body: project_id, claude_session_id, title?'],

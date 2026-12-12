@@ -174,6 +174,18 @@ describe('project session deletion', () => {
     expect(within(table).getByRole('button', { name: '删除会话 已关闭的会话' })).toBeVisible();
   });
 
+  it('confirms the number of platform-only records and submits only those IDs in a mixed selection', async () => {
+    records = [ended, {...ended, id:'old', task:'Old', platform_only_deletion:true}];
+    const user = userEvent.setup();
+    await mount();
+    await user.click(screen.getByRole('checkbox', {name:'全选可删除会话'}));
+    await user.click(screen.getByRole('button', {name:'批量删除 (2)'}));
+    const dialog = screen.getByRole('dialog', {name:'批量删除会话记录'});
+    expect(dialog).toHaveTextContent('其中 1 条的 Provider 已移除');
+    await user.click(within(dialog).getByRole('button', {name:'确认批量删除'}));
+    await waitFor(() => expect(api.sessions.queueEndedRecordDeletions).toHaveBeenCalledExactlyOnceWith('project', ['ended','old'], ['old']));
+  });
+
   it('closes single confirmation on acceptance and retains the pending row until cleanup', async () => {
     const user = userEvent.setup();
     await mount();

@@ -158,6 +158,7 @@ it('locates bulk deletion of ended project records and directs the agent to the 
   expect(search.json()).toMatchObject({ endpoints: [{ endpoint_id: endpoint, access: 'user', transport: 'user' }] });
   const detail = await app.inject({ url: '/api/agent-docs/apis?' + new URLSearchParams({ endpoint_id: endpoint }), headers });
   expect(detail.json().endpoint).toMatchObject({ transport: 'user', parameters: expect.stringContaining('1,000') });
+  expect(detail.json().endpoint.parameters).toContain('platform_only_ids');
   expect(detail.json().endpoint).not.toHaveProperty('invoke');
   expect((await invocation({ endpoint_id: endpoint, request_id: 'batch-delete-ended',
     body: { project_id: 'fixture', session_ids: ['tab'] },

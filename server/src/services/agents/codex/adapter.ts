@@ -4,6 +4,7 @@ import {join,dirname} from 'path';
 import {tmpdir} from 'os';
 import {config} from '../../../config.js';
 import {AgentSubmissionError} from '../submission.js';
+import {providerRemoved} from '../management-store.js';
 import {assertSessionEnvironment,engineForEnvironment,getCodexEnvironment,sessionEnvironmentId,visibleCodexEnvironments} from './environments.js';
 import {canControlEnvironment,canUseSessionEnvironment} from '../environment-access.js';
 import {runInCodexEngine,inCodexThread,engineForThread,currentCodexEngine} from './engine-context.js';
@@ -46,6 +47,10 @@ export const codexAdapter: AgentAdapter = {
     nativeChildren: codexNativeChildren,
     descriptor: { environmentSelector: 'account', launchCommand: 'codex --dangerously-bypass-approvals-and-sandbox', terminal: { composer: true, repaintOnResize: true }, sessionHost: 'terminal', id: 'codex', label: 'Codex', presentation: { icon: 'codex', order: 20, color: '#60a5fa' }, capabilities: capabilities(['history', 'runtime', 'input', 'cancelQueuedInput', 'stream', 'controls', 'serviceTier', 'model', 'effort', 'compact', 'newConversation', 'reload', 'interrupt', 'stopTurn', 'questions', 'usage', 'statistics', 'retry', 'launch', 'resume', 'attachments', 'quota', 'nativeChildren']) },
     identity: { read: session => session.codex_session_id ?? null,
+        providerRemoved(session) {
+            const id = sessionEnvironmentId(session);
+            return id.startsWith('provider:') && providerRemoved('codex', id.slice('provider:'.length));
+        },
         accountLabel: session => getCodexEnvironment(sessionEnvironmentId(session)).name,
         legacyField: 'codex_session_id', purgeHistory: purgeCodexHistory, purge: context => { if (context.session.id)
             try {

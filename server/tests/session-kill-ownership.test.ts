@@ -319,6 +319,24 @@ describe('session kill ownership', () => {
     } finally { finish?.({ok:false}); }
   });
 
+  it.each([['codex', 'provider:removed'], ['claude', 'claude-provider:removed']])(
+    'cleans up only the owner’s platform data for a removed %s provider', async (agent, environment) => {
+      getDb().prepare(`INSERT INTO sessions(id,project_id,task,status,cli_type,agent_environment_id,native_session_id,created_by_user_id)
+        VALUES('orphan','project-1','Old','cancelled',?,?,'019ff001-3434-7434-8434-343434343434',?)`).run(agent,environment,ownerId);
+      const purge = vi.spyOn(getAgent(agent).identity, 'purgeHistory').mockResolvedValue();
+      const submit = (cookie: string, confirmed = true) => app.inject({
+        method: 'POST', url: '/api/sessions/records/ended', headers: {cookie},
+        payload: {project_id: 'project-1', session_ids: ['orphan'], ...(confirmed ? {platform_only_ids: ['orphan']} : {})},
+      });
+      expect((await submit(viewerCookie)).json().rejected_ids).toEqual(['orphan']);
+      expect((await submit(ownerCookie, false)).json().rejected_ids).toEqual(['orphan']);
+      const list = await app.inject({url: '/api/sessions?project_id=project-1&view=summary&include_usage=1', headers: {cookie:ownerCookie}});
+      expect(list.json().sessions[0]).toMatchObject({id:'orphan', platform_only_deletion:true});
+      expect((await submit(ownerCookie)).json().accepted_ids).toEqual(['orphan']);
+      await vi.waitFor(() => expect(sessionManager.getSession('orphan')).toBeNull());
+      expect(purge).not.toHaveBeenCalled();
+    });
+
   it('accepts batches across projects while native cleanup is pending and scopes each result', async () => {
     const add = getDb().prepare(`INSERT INTO sessions
       (id,project_id,task,status,mode,cli_type,native_session_id,created_by_user_id)

@@ -25,11 +25,12 @@ test('the project row opens its history and cleans up a confirmed ended record',
       VALUES (@id,@project_id,@task,@status,@mode,@cli_type,@created_by_user_id,@created_at,@completed_at)`);
     insert.run(session);
     insert.run(other);
+    db.prepare("UPDATE sessions SET agent_environment_id='provider:removed', native_session_id='019ff001-3434-7434-8434-343434343434' WHERE id=?").run(session.id);
   } finally { db.close(); }
   let deletes = 0;
   await page.route('**/api/sessions/records/ended', async (route) => {
     expect(route.request().method()).toBe('POST');
-    expect(route.request().postDataJSON()).toEqual({ project_id: project.id, session_ids: [session.id] });
+    expect(route.request().postDataJSON()).toEqual({ project_id: project.id, session_ids: [session.id], platform_only_ids: [session.id] });
     deletes++;
     if (deletes === 1) return route.fulfill({ status: 409, json: { error: '删除接口测试失败' } });
     return route.continue();
@@ -63,6 +64,8 @@ test('the project row opens its history and cleans up a confirmed ended record',
   await remove.click();
   const dialog = page.getByRole('dialog', { name: '删除记录', exact: true });
   await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText('仅永久删除平台记录和保存的输出，保留原始对话文件');
+  await page.screenshot({path:testInfo.outputPath('removed-provider.png')});
   expect(deletes).toBe(0);
   await dialog.getByRole('button', { name: '取消', exact: true }).click();
   await expect(remove).toBeVisible();

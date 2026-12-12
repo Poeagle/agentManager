@@ -901,6 +901,8 @@ export interface AgentIdentityPort {
   /** Recover older identities after HTTP starts. Expensive work runs outside the API event loop. */
   recoverInBackground?(signal: AbortSignal): Promise<void>;
   purge?(context: AgentContext): void;
+  /** A removed binding prevents native cleanup. A disabled or restricted binding still exists. */
+  providerRemoved?(session: AgentSession): boolean;
   /** Delete the adapter-owned durable conversation source before purging the platform row. */
   purgeHistory?(context: AgentContext): Promise<void>;
 }

@@ -135,13 +135,16 @@ export function SessionHistoryPanel({
   const error = queries.find(query => query.isError)?.error;
   const refetch = () => Promise.all(queries.map(query => query.refetch()));
   const [selected,setSelected]=useState<Set<string>>(()=>new Set());
-  const [bulkTargets, setBulkTargets] = useState<string[] | null>(null);
+  const [bulkTargets, setBulkTargets] = useState<Session[] | null>(null);
   const [submissionResult, setSubmissionResult] = useState<{ accepted: number; rejected: number } | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Session | null>(null);
   useEffect(() => { setSelected(new Set()); setBulkTargets(null); setDeleteTarget(null); setSubmissionResult(null); }, [projectId]);
+  const platformOnlyCount = bulkTargets?.filter(session => session.platform_only_deletion).length ?? 0;
   const deletion = useMutation({
-    mutationFn: async ({ ids, single }: { ids: string[]; single: boolean }) => {
-      const closed = sessions.filter(session => session.tab_closed && ids.includes(session.id));
+    mutationFn: async ({ targets, single }: { targets: Session[]; single: boolean }) => {
+      const ids = targets.map(target => target.id);
+      const platformOnly = new Set(targets.filter(target => target.platform_only_deletion).map(target => target.id));
+      const closed = sessions.filter(session => session.tab_closed && ids.includes(session.id) && !platformOnly.has(session.id));
       const retries = await Promise.allSettled(closed.map(session => api.sessions.queueRecordDeletion(session.id)));
       const retried = closed.filter((_, index) => retries[index].status === 'fulfilled').map(session => session.id);
       const groups = new Map<string, string[]>();
@@ -151,7 +154,10 @@ export function SessionHistoryPanel({
         group.push(session.id);
         groups.set(session.project_id, group);
       }
-      const results = await Promise.allSettled(Array.from(groups, ([id, group]) => api.sessions.queueEndedRecordDeletions(id, group)));
+      const results = await Promise.allSettled(Array.from(groups, ([id, group]) => {
+        const limited = group.filter(sessionId => platformOnly.has(sessionId));
+        return limited.length ? api.sessions.queueEndedRecordDeletions(id, group, limited) : api.sessions.queueEndedRecordDeletions(id, group);
+      }));
       const failure = results.find(result => result.status === 'rejected');
       if (failure && results.every(result => result.status === 'rejected')) throw failure.reason;
       const accepted_ids = [...retried, ...results.flatMap(result => result.status === 'fulfilled' ? result.value.accepted_ids : [])];
@@ -207,7 +213,7 @@ export function SessionHistoryPanel({
       <TableActionButton disabled={!selectedIds.length||busy} onClick={() => {
         deletion.reset();
         setSubmissionResult(null);
-        setBulkTargets(selectedIds);
+        setBulkTargets(sessions.filter(session => selectedIds.includes(session.id)));
       }}>批量删除{selectedIds.length?` (${selectedIds.length})`:''}</TableActionButton>
       {submissionResult && <span role={submissionResult.rejected ? 'alert' : 'status'} className="text-xs"
         style={{ color: submissionResult.rejected ? 'var(--error)' : 'var(--text-secondary)' }}>
@@ -228,23 +234,28 @@ export function SessionHistoryPanel({
     </div>
     {bulkTargets && <Dialog title="批量删除会话记录" busy={busy} onClose={() => setBulkTargets(null)}>
       <p>确定删除选中的 {bulkTargets.length} 条会话记录？</p>
-      <p className="mt-2 text-xs">平台会话记录、保存的输出和 Agent 原始对话文件将在后台永久删除。</p>
+      <p className="mt-2 text-xs">平台会话记录和保存的输出将在后台永久删除。
+        {platformOnlyCount > 0 && `其中 ${platformOnlyCount} 条的 Provider 已移除，保留原始对话文件。`}
+        {platformOnlyCount < bulkTargets.length && `${platformOnlyCount ? '其余记录的' : ''}Agent 原始对话文件也会永久删除。`}
+      </p>
       {deletion.error && <p role="alert" className="mt-3 text-xs" style={{ color: 'var(--error)' }}>{deletion.error.message}</p>}
       <footer className="mt-4 flex justify-end gap-2">
         <TableActionButton disabled={busy} onClick={() => setBulkTargets(null)}>取消</TableActionButton>
         <TableActionButton disabled={busy} onClick={() => {
-          if (!busy) deletion.mutate({ ids: bulkTargets, single: false });
+          if (!busy) deletion.mutate({ targets: bulkTargets, single: false });
         }}>{busy ? '提交中…' : '确认批量删除'}</TableActionButton>
       </footer>
     </Dialog>}
     {deleteTarget && <Dialog title="删除记录" busy={deletion.isPending} onClose={() => setDeleteTarget(null)}>
       <p className="break-words text-sm">确定删除“{sessionTitle(deleteTarget, displayNames[deleteTarget.id])}”？</p>
-      <p className="mt-2 text-xs" style={{ color: 'var(--text-secondary)' }}>平台会话记录、保存的输出和 Agent 原始对话文件将在后台永久删除。</p>
+      <p className="mt-2 text-xs" style={{ color: 'var(--text-secondary)' }}>
+        {deleteTarget.platform_only_deletion ? 'Provider 已移除。仅永久删除平台记录和保存的输出，保留原始对话文件。' : '平台会话记录、保存的输出和 Agent 原始对话文件将在后台永久删除。'}
+      </p>
       {deletion.error && <p role="alert" className="mt-3 text-xs" style={{ color: 'var(--error)' }}>{deletion.error.message}</p>}
       <footer className="mt-4 flex justify-end gap-2">
         <TableActionButton disabled={deletion.isPending} onClick={() => setDeleteTarget(null)}>取消</TableActionButton>
         <TableActionButton disabled={deletion.isPending} style={{ background: 'var(--error)', borderColor: 'var(--error)', color: '#fff' }}
-          onClick={() => { if (!busy) deletion.mutate({ ids: [deleteTarget.id], single: true }); }}>{busy ? '提交中…' : '删除记录'}</TableActionButton>
+          onClick={() => { if (!busy) deletion.mutate({ targets: [deleteTarget], single: true }); }}>{busy ? '提交中…' : '删除记录'}</TableActionButton>
       </footer>
     </Dialog>}
   </div>;

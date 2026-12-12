@@ -36,13 +36,14 @@ import {
 import { claudeManagement } from "./management.js";
 import { runtimeEvents } from './notifications.js';
 import { claudeNativeChildren } from './native-children.js';
-import { managedModelPreference } from "../management-store.js";
+import { managedModelPreference, providerRemoved } from "../management-store.js";
 import {
   canControlClaudeEnvironment,
   canUseClaudeEnvironment,
   claudeEnvironmentId,
   claudeUsageEngines,
   claudeSessionAccountLabel,
+  claudeProviderIdForSession,
 } from "./providers.js";
 const descriptor: AgentDefinition['descriptor'] = {
     environmentSelector: 'provider',
@@ -79,6 +80,10 @@ export const claudeAdapter: AgentDefinition = {
     read: (session) =>
       session.native_session_id ?? session.claude_session_id ?? null,
     accountLabel: claudeSessionAccountLabel,
+    providerRemoved(session) {
+      const id = claudeProviderIdForSession(session);
+      return !!id && id !== 'anthropic' && providerRemoved('claude', id);
+    },
     legacyField: "claude_session_id",
     purgeHistory: purgeClaudeHistory,
     matchesProcess: (args) =>

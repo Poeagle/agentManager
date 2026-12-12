@@ -60,6 +60,17 @@ export function deriveAgentSecret(scope: string): string {
   return createHmac('sha256', secretKey()).update(scope).digest('base64url');
 }
 
+/** Only a readable provider list can establish that a binding has been removed. */
+export function providerRemoved(agentId: string, providerId: string): boolean {
+  if (!providerId || providerId === 'native') return false;
+  const row = getDb().prepare('SELECT value FROM settings WHERE key = ?').get(key(agentId)) as {value:string} | undefined;
+  if (!row) return true;
+  try {
+    const {providers} = JSON.parse(row.value);
+    return Array.isArray(providers) && providers.every(item => typeof item?.id === 'string' && item.id !== providerId);
+  } catch { return false; }
+}
+
 export function readAgentManagement(agentId: string): StoredAgentManagement {
   try {
     const row = getDb().prepare('SELECT value FROM settings WHERE key = ?').get(key(agentId)) as { value: string } | undefined;

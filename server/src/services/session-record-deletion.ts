@@ -9,8 +9,8 @@ export const SESSION_RECORD_DELETION_BATCH_LIMIT = 1000;
 const QUEUE_LIMIT = 2 * SESSION_RECORD_DELETION_BATCH_LIMIT;
 
 export function sessionRecordDeletion(id: string) {
-  return getDb().prepare('SELECT state, close_tab FROM session_record_deletions WHERE session_id=?').get(id) as
-    {state: DeletionState; close_tab: 0 | 1} | undefined;
+  return getDb().prepare('SELECT state, close_tab, platform_only FROM session_record_deletions WHERE session_id=?').get(id) as
+    {state: DeletionState; close_tab: 0 | 1; platform_only: 0 | 1} | undefined;
 }
 
 export function sessionRecordDeletionState(id: string): DeletionState | undefined {
@@ -101,8 +101,10 @@ export function createSessionRecordDeletionWorker(
     });
   }
 
-  function enqueue(id: string): boolean {
+  function enqueue(id: string, platformOnly = false): boolean {
     if (closing || !enqueueSessionRecordDeletion(id)) return false;
+    // Persist the confirmed scope in the same transaction as the batch request.
+    getDb().prepare('UPDATE session_record_deletions SET platform_only=? WHERE session_id=?').run(Number(platformOnly), id);
     wake();
     return true;
   }

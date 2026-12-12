@@ -31,7 +31,7 @@ import {readConversationPreview,humanSessionTask} from '../services/conversation
 
 import {personalQuestionRuntime,setIgnoredQuestions} from '../services/question-attention.js';
 import {observedSessionRuntime,watchSessionRuntime,stopSessionRuntimeWatches} from '../services/session-runtime-watch.js';
-import {createSessionRecordDeletionWorker,SESSION_RECORD_DELETION_BATCH_LIMIT,sessionRecordDeletion,sessionRecordDeletionState} from '../services/session-record-deletion.js';
+import {createSessionRecordDeletionWorker,sessionRecordArchiveTarget,SESSION_RECORD_DELETION_BATCH_LIMIT,sessionRecordDeletion,sessionRecordDeletionState} from '../services/session-record-deletion.js';
 import {hasEnabledScheduledTasks, removeSessionTabs, rememberNewTabName, scheduledTabCloseConflict} from '../services/session-tabs.js';
 import {scheduledTasksChanged} from '../services/scheduled-task-runner.js';
 import {agentDocsParent} from '../services/agent-docs.js';
@@ -258,6 +258,8 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
         const record = {
           ...s,my_access_level:sessionAccessLevel(req.user!.id,s.id),can_manage_access:canManageTabAccess(req.user!.id,s),
           ...present(s),...presentAgentSession(s),...account(s),
+          ...(includeUsage && s.created_by_user_id === req.user!.id && ['completed','failed','cancelled'].includes(s.status)
+            && !deletion?.close_tab && agentForSession(s).identity.providerRemoved?.(s) ? {platform_only_deletion:true} : {}),
           ...(deletion ? {record_deletion:deletion.state, ...(deletion.close_tab ? {tab_closed:true} : {})} : {}),
           ...(paused.has(s.id) ? {stop_reason:'memory_pressure'} : {}),
           last_activity_at: lastActivityAt,
@@ -678,14 +680,18 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
   });
 
   // Queue only the selected ended records in the user's project history.
-  app.post<{ Body?: { project_id?: unknown; session_ids?: unknown } }>('/sessions/records/ended', async (req, reply) => {
+  app.post<{ Body?: { project_id?: unknown; session_ids?: unknown; platform_only_ids?: unknown } }>('/sessions/records/ended', async (req, reply) => {
     if (req.apiKeyGrants) return reply.code(403).send({ error: '批量删除会话记录需要浏览器登录' });
-    const { project_id: projectId, session_ids: sessionIds } = req.body ?? {};
+    const { project_id: projectId, session_ids: sessionIds, platform_only_ids: platformIds = [] } = req.body ?? {};
     if (typeof projectId !== 'string' || !projectId.trim() || !Array.isArray(sessionIds)
       || !sessionIds.length || sessionIds.length > SESSION_RECORD_DELETION_BATCH_LIMIT
       || sessionIds.some(id => typeof id !== 'string' || !id.trim() || id.length > 128)) {
       return reply.code(400).send({ error: `请选择要删除的会话记录，每次最多提交 ${SESSION_RECORD_DELETION_BATCH_LIMIT} 条` });
     }
+    if (!Array.isArray(platformIds) || platformIds.length > sessionIds.length || platformIds.some(id => !sessionIds.includes(id))) {
+      return reply.code(400).send({error:'仅清理平台记录的 ID 必须属于本次选择'});
+    }
+    const platformOnly = new Set(platformIds);
     const userId = req.user!.id;
     if (!userOwnsProject(userId, projectId)) return reply.code(404).send({ error: 'Project not found' });
 
@@ -696,13 +702,18 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
         const session = sessionManager.getSession(id);
         const eligible = session && session.project_id === projectId && session.created_by_user_id === userId
           && ['completed', 'failed', 'cancelled'].includes(session.status)
-          && canAccessSessionByRow(userId, session) && canUseSessionEnvironment(session, userId);
+          && userCanAccessSession(userId, id, 'delete')
+          && (platformOnly.has(id) ? agentForSession(session).identity.providerRemoved?.(session)
+            : canUseSessionEnvironment(session, userId));
         if (!eligible) {
           rejectedIds.push(id);
           continue;
         }
-        const accepted = !sessionRecordDeletion(id)?.close_tab && (sessionRecordDeletionState(id) === 'pending'
-          || (sessionManager.canQueueSessionRecordDeletion(id) && deletions.enqueue(id)));
+        const existing = sessionRecordDeletion(id);
+        const limited = platformOnly.has(id);
+        const accepted = !existing?.close_tab && !(limited && sessionRecordArchiveTarget(id))
+          && (existing?.state === 'pending' ? !!existing.platform_only === limited
+            : sessionManager.canQueueSessionRecordDeletion(id) && deletions.enqueue(id, limited));
         (accepted ? acceptedIds : rejectedIds).push(id);
       }
     })();

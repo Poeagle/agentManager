@@ -3534,8 +3534,9 @@ export async function purgeSessionRecord(sessionId: string, options?: {backgroun
   const recordDelete=beginSessionAction(context,'delete');
   try {
     const adapter=agentForSession(session);
+    const platformOnly = options?.background && sessionRecordDeletion(sessionId)?.platform_only;
     let sharedHistory = false;
-    if(context.nativeId){
+    if(!platformOnly && context.nativeId){
       const linked=db.prepare(`SELECT id,status FROM sessions WHERE id!=? AND COALESCE(agent_id,cli_type)=?
         AND COALESCE(agent_environment_id,'native')=? AND COALESCE(native_session_id,codex_session_id,claude_session_id)=?`)
         .all(sessionId,adapter.descriptor.id,session.agent_environment_id||'native',context.nativeId) as Array<{id:string;status:string}>;
@@ -3555,9 +3556,11 @@ export async function purgeSessionRecord(sessionId: string, options?: {backgroun
       if (archived !== 'saved' && archived !== 'empty') throw Error('无法归档旧会话，原始历史已保留');
       completeSessionRecordArchive(sessionId, archiveTabId);
     }
-    await flushSessionFactsBeforeDelete(context);
-    await adapter.statistics.facts?.preserveAccountUsage?.(context);
-    if(context.nativeId && !sharedHistory){
+    if (!platformOnly) {
+      await flushSessionFactsBeforeDelete(context);
+      await adapter.statistics.facts?.preserveAccountUsage?.(context);
+    }
+    if(!platformOnly && context.nativeId && !sharedHistory){
       try{await adapter.lifecycle.release(context);}catch{/* An unavailable runtime can still have a deletable history file. */}
       if(!adapter.identity.purgeHistory)throw Error('此 Agent 尚不支持删除原始对话');
       await adapter.identity.purgeHistory(context);
