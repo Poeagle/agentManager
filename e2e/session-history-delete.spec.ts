@@ -3,7 +3,7 @@ import { mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 
-test('project history queues a confirmed ended record and removes its persisted agent after cleanup', async ({ page }, testInfo) => {
+test('the project sidebar exposes ended record deletion and cleans up the persisted agent', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1800, height: 1000 });
   await page.routeWebSocket((url) => url.port === (process.env.E2E_UI_PORT || '43111') && url.pathname === '/', () => {});
   const status = await (await page.request.get('/api/auth/status')).json();
@@ -34,7 +34,7 @@ test('project history queues a confirmed ended record and removes its persisted 
     if (deletes === 1) return route.fulfill({ status: 409, json: { error: '删除接口测试失败' } });
     return route.continue();
   });
-  const snapshot = { activeMode: 'history', terminalInstances: [{ id: session.id, label: 'Session 1', customLabel: '历史测试会话' }],
+  const snapshot = { activeMode: 'terminal', terminalInstances: [{ id: session.id, label: 'Session 1', customLabel: '历史测试会话' }],
     activeTerminalId: session.id, hiddenSessionIds: [], explorerInstances: [], activeExplorerId: null };
   await page.request.put('/api/settings', { data: { settings: { statusline_prompted: 'true', app_theme: 'light' } } });
   await page.request.put('/api/user-state/app', { data: { value: { projectTabs: [{ projectId: project.id, projectName: project.name }], activeTab: `project-${project.id}` } } });
@@ -43,8 +43,10 @@ test('project history queues a confirmed ended record and removes its persisted 
     localStorage.setItem(`agentmanager-project-${userId}-${projectId}`, JSON.stringify(state));
   }, { userId: user.id, projectId: project.id, state: snapshot });
   await page.goto('/');
-  await page.getByRole('button', { name: 'Session 历史', exact: true }).click();
+  const sidebar = page.getByRole('complementary', { name: '会话列表', exact: true });
   const table = page.getByRole('table', { name: '会话历史', exact: true });
+  await expect(table).toHaveCount(0);
+  await sidebar.getByRole('button', { name: '会话记录', exact: true }).click();
   await expect(table.getByRole('columnheader').last()).toHaveText('操作');
   const remove = table.getByRole('button', { name: '删除会话 历史测试会话', exact: true });
   await expect(remove).toBeVisible();
@@ -75,6 +77,16 @@ test('project history queues a confirmed ended record and removes its persisted 
   await expect(table).toHaveCount(0);
   await expect(page.getByRole('navigation', { name: 'agent 列表' }).getByRole('button', { name: '保留的会话', exact: true }))
     .toHaveAttribute('aria-current', 'true');
+
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.getByRole('button', { name: '项目导航', exact: true }).click();
+  await sidebar.getByRole('button', { name: '会话记录', exact: true }).click();
+  const mobileRemove = table.getByRole('button', { name: '删除会话 保留的会话', exact: true });
+  await expect(mobileRemove).toBeInViewport({ ratio: 1 });
+  await mobileRemove.click();
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('button', { name: '取消', exact: true }).click();
+  expect(deletes).toBe(2);
 });
 
 test('submits one selection containing 26 and 33 ended records from two projects', async ({ page }) => {

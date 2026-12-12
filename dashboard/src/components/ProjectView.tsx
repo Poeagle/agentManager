@@ -5,7 +5,7 @@ import {sessionAgent,agentNativeId,agentSupports} from '../lib/agents';
 import { useState, useEffect, useCallback, useRef, useMemo, memo } from 'react';
 import { createPortal } from 'react-dom';
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
-import { X, Download, TerminalSquare, Globe, Trash2, Loader2, List, Search, CornerDownRight, ChevronRight, Link2, Users } from 'lucide-react';
+import { X, Download, TerminalSquare, Globe, Clock, Loader2, List, Search, CornerDownRight, ChevronRight, Link2, Users } from 'lucide-react';
 import type { FileUploadRequest } from '../lib/file-upload';
 import { Terminal } from './Terminal';
 import { SessionWorkspacePane } from './SessionWorkspacePane';
@@ -19,7 +19,7 @@ import { Dialog } from './Dialog';
 import {TabAccessDialog} from './TabAccessDialog';
 import {TabShareDialog} from './TabShareDialog';
 import { composerKey } from '../lib/batch-composer';
-import { ConfirmModal } from './ConfirmModal';
+import { SessionHistoryPanel } from './SessionHistoryPanel';
 import { HistoryViewer } from './HistoryViewer';
 import { SessionResumeFeedback } from './SessionResumeFeedback';
 import { useSessionResume } from '../lib/use-session-resume';
@@ -99,7 +99,7 @@ interface ExplorerInstance {
 
 type SessionMode = 'terminal' | 'harness';
 
-type ActiveMode = SessionMode | 'explorer' | 'events' | 'git';
+type ActiveMode = SessionMode | 'explorer' | 'events' | 'git' | 'history';
 
 const HARNESS_TAB = { id: 'deepseek-harness', label: 'DeepSeek Harness' };
 
@@ -229,10 +229,6 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
     [projectSessions]
   );
 
-  const [confirmBulkDeleteEnded, setConfirmBulkDeleteEnded] = useState(false);
-  const [bulkDeletingEnded, setBulkDeletingEnded] = useState(false);
-  const [bulkDeleteEndedError, setBulkDeleteEndedError] = useState<string | null>(null);
-
   // Initialize from persisted state or defaults
   const [initialized] = useState(() => {
     const saved = loadPersistedState(currentUserId, projectId);
@@ -266,7 +262,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
 
   const [savedViewMode, setViewMode] = useState<ActiveMode>(() => {
     const mode = initialized?.activeMode;
-    if (mode === 'harness' || (!onOpenWorkspaceFiles && (mode === 'explorer' || mode === 'git'))) return mode;
+    if (mode === 'harness' || mode === 'history' || (!onOpenWorkspaceFiles && (mode === 'explorer' || mode === 'git'))) return mode;
     return 'terminal';
   });
   const activeMode = workspaceMode ?? savedViewMode;
@@ -363,7 +359,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
     () => orderItemsByKeys(terminalInstances, terminalMountOrder, (terminal) => terminal.id),
     [terminalInstances, terminalMountOrder],
   );
-  const locallyCreatedSessionIds = useRef(new Set<string>());
+  const locallyOpenedSessionIds = useRef(new Set<string>());
   const [activeTerminalId, setActiveTerminalId] = useState<string | null>(
     initialized?.activeTerminalId ?? null
   );
@@ -559,7 +555,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
       }
       if (detail.action === 'delete') {
         closedSessionIds.current.add(detail.sessionId);
-        locallyCreatedSessionIds.current.delete(detail.sessionId);
+        locallyOpenedSessionIds.current.delete(detail.sessionId);
         delete terminalLabelsRef.current[detail.sessionId];
         setClosedIdsVersion((value) => value + 1);
         setTerminalInstances((prev) => prev.filter((tab) => tab.id !== detail.sessionId));
@@ -580,10 +576,10 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
     const known = new Map([...allSessionLookup.values()]
       .filter(session => session.project_id === projectId)
       .map(session => [session.id, session]));
-    for (const id of known.keys()) locallyCreatedSessionIds.current.delete(id);
+    for (const id of known.keys()) locallyOpenedSessionIds.current.delete(id);
     let prunedHidden = false;
     for (const id of closedSessionIds.current) {
-      if (!known.has(id) && !locallyCreatedSessionIds.current.has(id)) {
+      if (!known.has(id) && !locallyOpenedSessionIds.current.has(id)) {
         closedSessionIds.current.delete(id);
         prunedHidden = true;
       }
@@ -592,7 +588,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
 
     setTerminalInstances(previous => {
       const retained = previous.filter(tab => !known.get(tab.id)?.tab_closed && !closedSessionIds.current.has(tab.id)
-        && (known.has(tab.id) || locallyCreatedSessionIds.current.has(tab.id)));
+        && (known.has(tab.id) || locallyOpenedSessionIds.current.has(tab.id)));
       const instances = applySessionTabTasks(
         retained.map(tab => {
           const customLabel = terminalLabelsRef.current[tab.id];
@@ -770,7 +766,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
     if (Array.isArray(saved?.terminalInstances)) {
       const serverTabs = saved.terminalInstances;
       const retainLocal = new Set(activeProjectSessionIdsRef.current);
-      for (const id of locallyCreatedSessionIds.current) retainLocal.add(id);
+      for (const id of locallyOpenedSessionIds.current) retainLocal.add(id);
       setTerminalInstances(previous => reconcileHydratedTerminalInstances(
         previous, serverTabs, closedSessionIds.current, retainLocal,
       ));
@@ -831,7 +827,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
         sessions: [session, ...(current?.sessions || []).filter(item => item.id !== session.id)],
       }));
     }
-    locallyCreatedSessionIds.current.add(session.id);
+    locallyOpenedSessionIds.current.add(session.id);
     setTerminalInstances((prev) => {
       if (prev.some((t) => t.id === session.id)) return prev;
       return [...prev, { id: session.id, label: nextSessionTabLabel(session, prev), customLabel: terminalLabelsRef.current[session.id] }];
@@ -858,37 +854,20 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
     );
   }, [projectSessions, closedIdsVersion, terminalInstances]);
 
-  // Recently-ended sessions for this project that aren't already open as tabs —
-  // reopening one restores its last screen (from the snapshot) and offers Resume.
-  const endedSessions = useMemo(() => {
-    const openTabIds = new Set(terminalInstances.map((t) => t.id));
-    return (sessionsData?.sessions || [])
-      .filter((session) =>
-        session.project_id === projectId && !session.tab_closed &&
-        (session.status === 'completed' || session.status === 'failed' || session.status === 'cancelled') &&
-        !openTabIds.has(session.id)
-      )
-      .sort((a, b) => (b.completed_at || b.created_at || '').localeCompare(a.completed_at || a.created_at || ''))
-      .slice(0, 12);
-  }, [sessionsData, projectId, terminalInstances]);
-
   function unhideSession(id: string, knownSession?: Session) {
+    const session = knownSession ?? allSessionLookup.get(id);
+    if (!session || session.project_id !== projectId || session.tab_closed || session.record_deletion === 'pending') return;
+
     closedSessionIds.current.delete(id);
-    setClosedIdsVersion((v) => v + 1);
-
-    // Find the session data to determine its type and re-add the tab
-    const allSessions = sessionsData?.sessions || [];
-    const session = knownSession || allSessions.find((candidate) => candidate.id === id);
-    if (session) {
-      setTerminalInstances((prev) => {
-        if (prev.some((t) => t.id === id)) return prev;
-        return [...prev, { id, label: nextSessionTabLabel(session, prev), customLabel: terminalLabelsRef.current[id] }];
-      });
-      setActiveTerminalId(id);
-
+    setClosedIdsVersion(value => value + 1);
+    if (!projHydrated || !projectHistoryLoaded) {
+      locallyOpenedSessionIds.current.add(id);
+      restoreRecord(session);
     }
-
-    queryClient.invalidateQueries({ queryKey: ['sessions'] });
+    setTerminalInstances(previous => previous.some(tab => tab.id === id) ? previous : [
+      ...previous, { id, label: nextSessionTabLabel(session, previous), customLabel: terminalLabelsRef.current[id] },
+    ]);
+    selectWorkspaceTab(id);
     setShowAdoptMenu(false);
   }
 
@@ -912,33 +891,6 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
 
     queryClient.invalidateQueries({ queryKey: ['sessions'] });
     setShowAdoptMenu(false);
-  }
-
-  // Permanently delete an ended session record (row + events + snapshot).
-  async function deleteEndedSession(id: string) {
-    try {
-      await api.sessions.deleteRecord(id);
-    } catch (err) {
-      console.error('Failed to delete session record:', err);
-    }
-    queryClient.invalidateQueries({ queryKey: ['sessions'] });
-  }
-
-  async function deleteAllEndedSessions() {
-    if (bulkDeletingEnded) return;
-    setBulkDeletingEnded(true);
-    setBulkDeleteEndedError(null);
-    try {
-      const result = await api.sessions.deleteEndedRecords(projectId);
-      if (result.failed > 0) throw new Error(`${result.failed} record(s) could not be deleted`);
-      setConfirmBulkDeleteEnded(false);
-      await queryClient.invalidateQueries({ queryKey: ['sessions'] });
-    } catch (err) {
-      console.error('Failed to delete ended session records:', err);
-      setBulkDeleteEndedError((err as Error).message || 'Delete failed');
-    } finally {
-      setBulkDeletingEnded(false);
-    }
   }
 
   const [showAdoptMenu, setShowAdoptMenu] = useState(false);
@@ -1000,7 +952,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
 
   function removeTerminalTabFromState(id: string) {
     closedSessionIds.current.add(id);
-    locallyCreatedSessionIds.current.delete(id);
+    locallyOpenedSessionIds.current.delete(id);
     mountedTerminals.current.delete(id);
     sessionResume.forget(id);
     setTerminalConnectionVersions((current) => {
@@ -1305,7 +1257,7 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
               }
             }}
             className="flex items-center gap-1 px-2 rounded-md shrink-0 transition-colors text-xs"
-            title={hiddenSessions.length > 0 ? `${hiddenSessions.length} hidden session(s) — click to restore` : endedSessions.length > 0 ? `${endedSessions.length} recent ended session(s) — click to reopen` : 'Scan for external sessions to adopt'}
+            title={hiddenSessions.length > 0 ? `${hiddenSessions.length} hidden session(s) — click to restore` : 'Scan for external sessions to adopt'}
             style={{
               height: 24,
               color: hiddenSessions.length > 0 ? '#f59e0b' : showAdoptMenu ? 'var(--warning, #f59e0b)' : 'var(--text-secondary)',
@@ -1433,72 +1385,6 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
                     </button>
                   );
                 })
-              )}
-
-              {/* Ended / recent sessions — reopen to restore the last screen + resume */}
-              {endedSessions.length > 0 && (
-                <>
-                  <div className="mx-3 my-1" style={{ height: 1, background: 'var(--border)' }} />
-                  <div
-                    className="flex items-center justify-between gap-3 px-3 py-1.5"
-                    style={{ color: 'var(--text-secondary)' }}
-                  >
-                    <span className="text-[10px] font-semibold uppercase tracking-wider">Ended / Recent</span>
-                    <button
-                      type="button"
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        setBulkDeleteEndedError(null);
-                        setConfirmBulkDeleteEnded(true);
-                        setShowAdoptMenu(false);
-                      }}
-                      className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium transition-colors hover:bg-red-500/10"
-                      style={{ color: 'var(--error)' }}
-                      title="Delete all ended session records for this project"
-                    >
-                      <Trash2 className="h-3 w-3" />
-                      Delete all
-                    </button>
-                  </div>
-                  {endedSessions.map((s) => {
-                    const isTerminal = s.task === 'Terminal';
-                    const cliLabel=sessionAgent(s).label;
-                    const typeLabel = isTerminal ? 'Terminal' : `${cliLabel} Session`;
-                    const typeColor = isTerminal?'#f59e0b':sessionAgent(s).presentation.color;
-                    const when = s.completed_at || s.created_at;
-                    return (
-                      <div key={s.id} className="flex items-center group/ended hover:bg-[var(--bg-tertiary)] transition-colors">
-                        <button
-                          onClick={() => unhideSession(s.id)}
-                          className="flex-1 min-w-0 text-left px-3 py-2 text-xs"
-                          style={{ color: 'var(--text-primary)' }}
-                          title="Reopen — restore the last screen and resume"
-                        >
-                          <div className="flex items-center gap-1.5">
-                            <span
-                              className="text-[9px] font-semibold px-1.5 py-0.5 rounded"
-                              style={{ background: `${typeColor}20`, color: typeColor }}
-                            >
-                              {typeLabel}
-                            </span>
-                            <span className="truncate">{isTerminal ? 'Interactive shell' : (s.task?.slice(0, 50) || 'Session')}</span>
-                          </div>
-                          <div className="truncate mt-0.5" style={{ color: 'var(--text-secondary)' }}>
-                            {s.status} · {when ? new Date(when + (when.endsWith('Z') ? '' : 'Z')).toLocaleString() : 'unknown'}
-                          </div>
-                        </button>
-                        <button
-                          onClick={() => deleteEndedSession(s.id)}
-                          className="px-2 self-stretch opacity-0 group-hover/ended:opacity-70 hover:!opacity-100 transition-opacity"
-                          style={{ color: 'var(--error)' }}
-                          title="Delete from history"
-                        >
-                          <X className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    );
-                  })}
-                </>
               )}
             </div>,
             document.body
@@ -1715,8 +1601,20 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
           {projHydrated && projectHistoryLoaded ? '暂无会话' : '正在恢复会话…'}
         </p>}
       </nav>
-      {nestedSessionNavigation && (workspaceTabs.length > SESSION_PREVIEW_LIMIT || showSessionSearch) && (
-        <div className="workspace-session-navigation-actions">
+      <div className="workspace-session-navigation-actions">
+        <button
+          type="button"
+          className="workspace-session-more inline-flex shrink-0 items-center gap-1"
+          aria-current={active && activeMode === 'history' ? 'page' : undefined}
+          onClick={() => {
+            onActivateProject?.(projectId);
+            setActiveMode('history');
+          }}
+        >
+          <Clock size={13} aria-hidden="true" />
+          会话记录
+        </button>
+        {nestedSessionNavigation && (workspaceTabs.length > SESSION_PREVIEW_LIMIT || showSessionSearch) && <>
           {!sessionFilter && remainingSessions > 0 && (
             <button type="button" className="workspace-session-more" aria-expanded={showAllSessions} onClick={() => setShowAllSessions(open => !open)}>
               {showAllSessions ? '收起其余会话' : `展开其余 ${remainingSessions} 个会话`}
@@ -1736,8 +1634,8 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
           >
             <Search size={13} aria-hidden="true" />
           </button>
-        </div>
-      )}
+        </>}
+      </div>
     </aside>
   );
 
@@ -1768,6 +1666,14 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
 
         {/* Panel content */}
         <div className="flex-1 min-h-0 relative">
+          {active && activeMode === 'history' && (
+            <SessionHistoryPanel
+              projectId={projectId}
+              openTabIds={new Set(terminalInstances.map(tab => tab.id))}
+              displayNames={Object.fromEntries(terminalInstances.map(tab => [tab.id, tab.customLabel?.trim() || tab.label]))}
+              onOpen={session => unhideSession(session.id, session)}
+            />
+          )}
           {/* Terminal mode */}
           <div className="h-full absolute inset-0" style={{visibility:activeMode==='terminal'?'visible':'hidden',pointerEvents:activeMode==='terminal'?'auto':'none'}}>
               {terminalInstances.length === 0 && <div role="status" className="flex h-full items-center justify-center text-xs" style={{ color: 'var(--text-secondary)' }}>
@@ -1952,27 +1858,6 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
       {sharingLinkTab && <TabShareDialog key={sharingLinkTab.id} sessionId={sharingLinkTab.id}
         label={sharingLinkTab.label} onClose={() => setSharingLinkTab(null)} />}
       {sharingTab&&<TabAccessDialog sessionId={sharingTab.id} label={sharingTab.label} onClose={()=>setSharingTab(null)}/>}
-
-
-      {confirmBulkDeleteEnded && (
-        <ConfirmModal
-          title="Delete all ended sessions?"
-          message="This permanently deletes all completed, cancelled, and failed session records owned by your account in this project. Running sessions are not affected. Saved screens and the associated Agent conversation files are also permanently deleted."
-          confirmLabel={bulkDeletingEnded ? 'Deleting…' : 'Delete all'}
-          onConfirm={() => { void deleteAllEndedSessions(); }}
-          onCancel={() => {
-            if (bulkDeletingEnded) return;
-            setConfirmBulkDeleteEnded(false);
-            setBulkDeleteEndedError(null);
-          }}
-        >
-          {bulkDeleteEndedError && (
-            <p className="mt-3 rounded border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-400">
-              {bulkDeleteEndedError}
-            </p>
-          )}
-        </ConfirmModal>
-      )}
     </div>
   );
 }

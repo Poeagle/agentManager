@@ -495,8 +495,6 @@ export const api = {
       method:'POST',...(expectedNativeId?{body:JSON.stringify({expected_native_id:expectedNativeId})}:{}),
     }),
     reload:(id:string)=>fetchJSON<{ok:boolean;session:Session;client_version?:string;scheduled?:boolean;warning?:string}>(`/sessions/${encodeURIComponent(id)}/reload`,{method:'POST'}),
-    deleteRecord: (id: string) =>
-      fetchJSON<{ok: boolean}>(`/sessions/${encodeURIComponent(id)}/record`, {method:'DELETE'}),
     queueRecordDeletion: (id: string) =>
       fetchJSON<{ok: true; accepted: true}>(`/sessions/${encodeURIComponent(id)}/record?close_tab=true`, {method:'DELETE'}),
     queueEndedRecordDeletions: async (projectId: string, sessionIds: string[]) => {
@@ -510,11 +508,6 @@ export const api = {
         throw new Error('未能确认删除提交结果。请取消后刷新列表，确认哪些记录仍可提交。');
       }
     },
-    // Permanently delete this account's ended records for one project.
-    deleteEndedRecords: (projectId: string) =>
-      fetchJSON<{ ok: boolean; deleted: number; failed: number }>(`/sessions/records/ended?project_id=${encodeURIComponent(projectId)}`, {
-        method: 'DELETE',
-      }),
     // Claude on-disk conversation history for a project (the real, complete history).
     claudeHistory: (projectId: string) =>
       fetchJSON<{ projectId: string | null; sessions: ClaudeHistoryItem[] }>(`/sessions/claude-history?project_id=${encodeURIComponent(projectId)}`),

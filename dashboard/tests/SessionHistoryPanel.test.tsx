@@ -7,7 +7,7 @@ import { api, type Project, type Session } from '../src/lib/api';
 
 vi.mock('../src/lib/api', async (original) => {
   const actual = await original<typeof import('../src/lib/api')>();
-  return { ...actual, api: { ...actual.api, codexEnvironments:{...actual.api.codexEnvironments,list:vi.fn(async()=>({environments:[{id:'native',name:'本机 Engine'}]}))}, sessions: { ...actual.api.sessions, list: vi.fn(), deleteRecord: vi.fn(), queueEndedRecordDeletions: vi.fn(), output: vi.fn() },agent:{...actual.api.agent,conversation:vi.fn()} } };
+  return { ...actual, api: { ...actual.api, codexEnvironments:{...actual.api.codexEnvironments,list:vi.fn(async()=>({environments:[{id:'native',name:'本机 Engine'}]}))}, sessions: { ...actual.api.sessions, list: vi.fn(), queueEndedRecordDeletions: vi.fn(), output: vi.fn() },agent:{...actual.api.agent,conversation:vi.fn()} } };
 });
 
 const ended: Session = { id: 'ended', project_id: 'project', task: 'Ended task', status: 'cancelled', mode: 'session', cli_type: 'codex',
@@ -101,7 +101,6 @@ describe('project session deletion', () => {
     await user.click(screen.getByRole('button', { name: '确认批量删除' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(api.sessions.queueEndedRecordDeletions).toHaveBeenCalledExactlyOnceWith('project', ['ended', 'second']);
-    expect(api.sessions.deleteRecord).not.toHaveBeenCalled();
     expect(await screen.findByText('后台删除中')).toBeVisible();
     expect(screen.getByRole('alert')).toHaveTextContent('1 条未提交');
     expect(screen.getByRole('checkbox', { name: '选择会话 Second task' })).toBeChecked();
@@ -147,7 +146,6 @@ describe('project session deletion', () => {
     await user.click(within(screen.getByRole('dialog', { name: '删除记录' })).getByRole('button', { name: '删除记录', exact: true }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(api.sessions.queueEndedRecordDeletions).toHaveBeenCalledExactlyOnceWith('project', ['ended']);
-    expect(api.sessions.deleteRecord).not.toHaveBeenCalled();
     expect(await screen.findByText('已提交 1 条后台删除。')).toBeVisible();
     expect(screen.getByRole('button', { name: '删除会话 已关闭的会话' })).toBeDisabled();
     expect(screen.getByText('后台删除中')).toBeVisible();

@@ -447,7 +447,16 @@
   color: var(--text-secondary);
   font-size: 11px;
 }
-.workspace-session-more:hover { background: var(--bg-tertiary); color: var(--text-primary); }
+.workspace-session-more:is(:hover, [aria-current="page"]) { background: var(--bg-tertiary); color: var(--text-primary); }
+@media (max-width: 640px) {
+  .workspace-project-history-table { --manager-table-minimum: 0px; }
+  .workspace-project-history-table .data-table :is(th, td) { padding-inline: 6px; }
+  .workspace-project-history-table .data-table > :is(thead, tbody) > tr > :nth-child(3) { display: none; }
+  .workspace-project-history-table .data-table > thead > tr > :nth-child(4) { width: 104px; }
+  .workspace-project-history-table .data-table > tbody > tr > :nth-child(4) { white-space: normal; }
+  .workspace-project-history-table .table-actions-column { width: 76px; }
+  .workspace-project-history-table .table-actions { flex-wrap: wrap; }
+}
 .workspace-navigation-resize {
   position: relative;
   z-index: 1;

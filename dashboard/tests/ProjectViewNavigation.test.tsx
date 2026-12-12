@@ -18,7 +18,7 @@ vi.mock('../src/lib/api', async (original) => {
   const actual = await original<typeof import('../src/lib/api')>();
   return { ...actual, api: { ...actual.api, codexEnvironments: { ...actual.api.codexEnvironments, list: vi.fn(async()=>({environments:[{id:"native",name:"默认 Codex",kind:"native",enabled:true,allowed_user_ids:null}]})) },
     projects: { ...actual.api.projects, list: vi.fn() },
-    sessions: { ...actual.api.sessions, list: vi.fn(), create: vi.fn(), get: vi.fn(), resume: vi.fn(), nativeChildren: vi.fn(), nativeChildReplies: vi.fn() },
+    sessions: { ...actual.api.sessions, list: vi.fn(), create: vi.fn(), get: vi.fn(), resume: vi.fn(), discoverable: vi.fn(), nativeChildren: vi.fn(), nativeChildReplies: vi.fn() },
     userState: { ...actual.api.userState, getAll: vi.fn(), set: vi.fn() },
   } };
 });
@@ -31,12 +31,44 @@ const oldSession: Session = {
 beforeEach(() => {
   vi.clearAllMocks(); localStorage.clear();
   vi.mocked(api.projects.list).mockResolvedValue({ projects: [] });
+  vi.mocked(api.sessions.discoverable).mockResolvedValue({ sessions: [] });
   vi.mocked(api.sessions.list).mockImplementation(async (_status, projectId) => ({ sessions: projectId ? [oldSession] : [] }));
   vi.mocked(api.userState.set).mockResolvedValue({ ok: true });
   vi.mocked(api.userState.getAll).mockResolvedValue({ state: {} });
 });
 
 describe('project workspace navigation', () => {
+  it('keeps cancelled records in their project history with a visible delete action', async () => {
+    const previous = { ...oldSession, status: 'cancelled' as const };
+    const other = { ...previous, id: 'other-session', project_id: 'p2', task: 'Other project record' };
+    vi.mocked(api.sessions.list).mockImplementation(async (_status, projectId) => ({
+      sessions: projectId === 'p1' ? [previous] : [previous, other],
+    }));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = render(<QueryClientProvider client={client}>
+      <ProjectView currentUserId="u1" projectId="p1" projectPath="/workspace/p1" projectName="P1" sessionNavigationExpanded />
+    </QueryClientProvider>);
+    const user = userEvent.setup();
+    try {
+      const sidebar = screen.getByRole('complementary', { name: '会话列表' });
+      const history = within(sidebar).getByRole('button', { name: '会话记录', exact: true });
+      await user.click(history);
+      const records = await screen.findByRole('table', { name: '会话历史' });
+      expect(await within(records).findByRole('button', { name: '删除会话 Earlier conversation' })).toBeVisible();
+      expect(within(records).queryByText('Other project record')).not.toBeInTheDocument();
+      expect(within(sidebar).queryByRole('button', { name: 'Earlier conversation', exact: true })).not.toBeInTheDocument();
+
+      await user.click(screen.getByRole('button', { name: '恢复或接管会话' }));
+      expect(await screen.findByText('No external sessions found')).toBeVisible();
+      expect(screen.queryByText('Ended / Recent')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Delete all' })).not.toBeInTheDocument();
+
+      await user.click(within(records).getByRole('button', { name: 'Earlier conversation', exact: true }));
+      expect(screen.queryByRole('table', { name: '会话历史' })).not.toBeInTheDocument();
+      expect(within(sidebar).getByRole('button', { name: 'Earlier conversation', exact: true })).toHaveAttribute('aria-current', 'true');
+    } finally { view.unmount(); client.clear(); }
+  });
+
   it('clears the restoring indicator as soon as a managed Claude session is ready', async () => {
     const original = { ...oldSession, cli_type: 'claude', native_session_id: 'managed-native' };
     const descriptor = sessionAgent(original);
