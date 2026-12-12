@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api, ApiError, type ConversationControlsData, type ConversationMessage, type ConversationPage, type ConversationStatistics, type SendGuardCheck, type Session } from '../src/lib/api';
 import { SessionConversation } from '../src/components/SessionConversation';
 import * as metadata from '../src/components/ConversationStatisticsLabel';
-import {parseBriefContext} from '../src/lib/conversation-brief-context';
+import {CONVERSATION_HISTORY_HINT,parseBriefContext} from '../src/lib/conversation-brief-context';
 import {parseConversationQuote} from '../src/lib/conversation-quote';
 
 vi.mock('../src/lib/permissions', () => ({ usePermissions: () => ({ data: {}, isPending: false }), hasPermission: () => true }));
@@ -434,7 +434,7 @@ describe('conversation send transaction', () => {
     expect(newSession).toHaveBeenCalledExactlyOnceWith(undefined,'native');
     const sent=submit.mock.calls[1][1],brief=parseBriefContext(sent)!;
     expect(brief.input).toBe('这次的新需求');expect(brief.context.turns.map(turn=>turn.input)).toEqual(['旧需求 2','旧需求 3','旧需求 4','旧需求 5','旧需求 6']);
-    expect(sent).toContain('如需查看更早的对话，请调用平台 MCP 的 `history` 工具。');
+    expect(sent).toContain(CONVERSATION_HISTORY_HINT);
     expect(submit.mock.calls[1][5]).toBe('after');
     const card=await screen.findByRole('button',{name:/简要压缩.*查看详情/});expect(screen.getByText('这次的新需求')).toBeVisible();
     expect(screen.queryByText('旧需求 2')).not.toBeInTheDocument();fireEvent.click(card);

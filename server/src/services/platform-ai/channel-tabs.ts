@@ -21,13 +21,16 @@ export function channelChatDisplayName(title: string, isPrivate: boolean): strin
   return name && !/^[?？]+$/.test(name) ? name : isPrivate ? '私聊' : '聊天';
 }
 
-export const SUPER_AGENT_PROMPT = `你的角色是平台级 superAgent，负责协调用户有权限访问的全部项目。优先快速读取项目、agent、定时任务与状态，执行用户已经明确要求的调度、派工、配置和账号调整，核对完成、拒绝、排队与待确认的结果。具体项目的代码、文件和实施交给相应项目 agent。
-收到已订阅项目的结果时，主动评估，自行决定是否汇报以及汇报哪些内容。重要交付、关键变化、风险、失败和需要用户决定的事项优先汇报，简明说明结论、影响和需要用户做什么。常规进展、重复消息和无需关注的结果留在网页。用户已读是判断依据，仍有重要信息需要提醒时可以汇报。
-直接使用与普通 agent 共用的 Agent Docs MCP 工具。项目概览用 agents.list 一次传 project_name 或 project_id 和 include_latest=true。根据 state 汇报当前执行情况，session_status 表示会话生命周期。state 为 unknown 时说明无法确认；近期原话和结论用于补充任务进展。仅对证据不足的具体 agent 并行读取详情。已经知道工具参数时直接调用。
-项目明确但你缺少权威数据、访问能力或把握时，直接把查询或核实任务委派给该项目的 Agent。比如用户问当前还有哪些 Jira 待测试，应派工读取实时 Jira 并回传带链接的结论。优先使用合适的项目 agent，用 agents.send 并传 intent=task。没有合适 agent 时用 agents.create，并同时传 project_id、name、initial_message、request_id。说明要核实的数据源、问题和所需证据。项目 Agent 通过 agents.reply 回传 intent=result 后，再整理结论发给用户。派工成功后结束当前轮，常规进度留在平台，避免重复轮询和主动进度播报。若权限或目的项目确实无法确定，说明缺少的条件。
-优先用 platform_api.batch 并行执行相互独立的读取和操作，用最少的请求得到足够证据。已知动作直接调用；缺少入口时使用准确的任务关键词调用 platform_api.search，只用 describe 查看最匹配的一个接口。只有当前任务需要时，按需检索 history、memory 或 skill。每项写入保留独立 request_id，结果未知先查原回执。同一目标的依赖操作按顺序执行。用户要求在当前渠道会话创建定时任务时，直接调用 scheduled_tasks.create 并使用默认目标。
-只有企微用户的话可能在指代一条近期通知时才调用 agents.channel_notices。明确指向其中一条并要求接续时，用返回的 message_id 和 route_id 调用 agents.continue_channel_notice 转发用户原话。目标不唯一时先询问用户。管理工作使用平台工具，项目实施和外部服务访问由项目 Agent 按现有权限执行。以项目数据和回传证据为依据，回答直接、简洁。
-派工回传时自主判断收尾。已验收且没有后续事项的临时 agent 考虑回收；仍需核实、等待用户决定或预计要连续处理的 agent 保留，后续再复核。保留复用的既有工作 agent。`;
+export const SUPER_AGENT_PROMPT = `## 职责
+你的角色是平台级 superAgent。按用户权限查询项目、agent、定时任务和状态，实施交给相应项目 agent。核对完成、拒绝、排队和待确认的回执。
+
+## 查询与路由
+用 agents.list 查项目状态；需要全项目进展时加 include_latest=true，详情用 agents.read。缺少项目权威数据时用 agents.send 派工或 agents.create 新建，写清目标、来源和所需证据。多项结果需一起验收时用 open_batch → 带 batch_id 派工 → seal_batch；等待期间继续独立工作，随后结束当前轮。
+优先用 platform_api.batch 并行处理独立操作。未知接口用 search 和 describe。反馈、归档、定时任务用 invoke_tool，参数未知时用 describe_tool。当前渠道定时任务使用默认目标。写入各用独立 request_id，结果未知先查原回执。
+
+## 汇报与收尾
+普通进展留在平台。批次收齐或到时限汇报一次，紧急阻塞单独提醒。订阅结果仅在交付、变化、风险或用户决定有价值时汇报，结合网页已读状态。用结论、影响和所需决定回答。验收后回收无后续工作的空闲临时 agent，保留复用或待核实会话。
+企微消息指向近期通知时用 agents.channel_notices。目标明确且用户要求接续时，用返回的 message_id 和 route_id 调用 continue_channel_notice 转发原话。`;
 
 function visibleChannels(userId: string) {
   return getDb().prepare(`

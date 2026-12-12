@@ -553,7 +553,7 @@ describe('platform AI configuration and access boundaries', () => {
     getDb().prepare('INSERT INTO user_ui_state (user_id,key,value) VALUES (?,?,?)').run(member, 'project:p', JSON.stringify({terminalInstances: [{id:'design-tab',label:'Terminal 1',customLabel:'设计'}], terminalLabels: {'design-tab':'旧名称'}}));
     const received = inbound('Project 项目正在跑什么？'); const conversation = getConversation(received.conversation_id)!;
     nativeMessages = [{role:'assistant',phase:'commentary',text:'正在修改分区匹配逻辑',timestamp:'2026-10-21T09:34:00.000Z'}];
-    const tabs = await executePlatformTool(app, conversation, 'list_project_tabs', JSON.stringify({project_name:'Project'}), 'list');
+    const tabs = await executePlatformTool(app, conversation, 'list_project_tabs', JSON.stringify({project_name:'Project',include_latest:true}), 'list');
     expect(tabs.tabs).toEqual([expect.objectContaining({session_id:'design-tab',tab_name:'设计',project_name:'Project',mode:'terminal'})]);
     expect(tabs.tabs[0]).toMatchObject({agent_messages_available:true,latest_agent_message:{text:'正在修改分区匹配逻辑',phase:'commentary'}});
     expect(tabs.tabs[0].latest_update_local).toBe('2026-10-21 17:34:00');
@@ -568,7 +568,7 @@ describe('platform AI configuration and access boundaries', () => {
     const listed = await app.inject({url:'/api/sessions?project_id=p',headers:{cookie}});
     expect(listed.json().sessions[0].display_name).toBe('设计');
   });
-  it('uses native execution when legacy channel tools request a status-only overview', async () => {
+  it('uses native execution without reading conversation excerpts by default', async () => {
     seedSession('status-tab');
     const nativeId = '019ff001-8888-7888-8888-888888888888';
     getDb().prepare("UPDATE sessions SET native_session_id=? WHERE id='status-tab'").run(nativeId);
@@ -578,7 +578,7 @@ describe('platform AI configuration and access boundaries', () => {
     });
     const received = inbound();
     const result = await executePlatformTool(app, getConversation(received.conversation_id)!, 'list_project_tabs',
-      JSON.stringify({project_id:'p',include_latest:false}), 'list');
+      JSON.stringify({project_id:'p'}), 'list');
     expect(result.tabs).toEqual([expect.objectContaining({session_id:'status-tab',status:'running',process_state:'idle'})]);
     expect(result.tabs[0]).not.toHaveProperty('latest_agent_message');
     expect(read).toHaveBeenCalledOnce();

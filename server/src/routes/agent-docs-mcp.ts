@@ -117,6 +117,8 @@ const actionContracts = {
     describe: actionFields(['endpoint_id']),
     call: actionFields(['endpoint_id'], ['path_params', 'query', 'body', 'request_id']),
     batch: actionFields(['calls']),
+    describe_tool: actionFields(['tool'], ['tool_action']),
+    invoke_tool: actionFields(['tool', 'arguments']),
   },
 } satisfies Record<string, Record<string, ActionFields>>;
 
@@ -211,7 +213,7 @@ const agents = z.strictObject({
   cursor: z.string().optional().describe('Pass next_cursor from the last list or inbox page.'),
   children: z.boolean().optional().describe('List only this agent’s direct children. Use before dispatching work.'),
   include_ended: z.boolean().optional().describe('Include ended agents in list.'),
-  include_latest: z.boolean().optional().describe('For a project overview, list with bounded recent user, progress and final excerpts per agent.'),
+  include_latest: z.boolean().optional().describe('Only for a project-wide progress overview. Adds bounded user, progress and final excerpts per agent.'),
   project_id: tabId.optional().describe('Project ID from projects.list. Filter list or choose the destination project for create.'),
   project_name: searchText.optional().describe('Exact project name for list, as an alternative to project_id.'),
   tab_id: tabId.optional().describe('Target agent ID from list, or source_tab_id for this agent. Required for read, controls, update_controls, environments, switch_environment, stop and close.'),
@@ -427,12 +429,17 @@ const platformBatch = z.strictObject({
     sequence: tabId.optional().describe('Use the same sequence for calls that must run in input order.'),
   })).min(1).max(32),
 });
+const deferredPlatformTool = z.enum(['feedback', 'history', 'scheduled_tasks']);
+const deferredPlatformToolHint = 'On-demand tools: feedback (material, evidenced workflow or Skill improvements; review on request), history (conversation archive), scheduled_tasks (schedules and run receipts). Use describe_tool for one action schema, then invoke_tool with that tool and its arguments. Known arguments can be invoked directly.';
 const platform = platformInvocation.partial().extend({
-  action: actionSchema('platform_api', 'Search by task. describe returns the endpoint contract. call requires request_id for writes; GET accepts path_params and query. batch accepts existing tool calls.'),
+  action: actionSchema('platform_api', 'Search by task. describe returns the endpoint contract. call requires request_id for writes. batch accepts tool calls. describe_tool and invoke_tool load or call a deferred tool.'),
   calls: platformBatch.shape.calls.optional().describe('Batch only: up to 32 existing tool calls. Independent targets run concurrently; preserve a request_id per write.'),
   query_text: z.string().trim().min(1).max(160).optional().describe('Task words for search. The query object is for call.'),
   method: z.enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'WS']).optional(),
   limit: z.number().int().min(1).max(10).optional(),
+  tool: deferredPlatformTool.optional(),
+  tool_action: tabId.optional().describe('Optional specific action for describe_tool.'),
+  arguments: z.record(z.string(), z.unknown()).optional().describe('For invoke_tool, include action and its arguments. Supply channel context_tab_id outside this object.'),
 });
 
 function supplied(input: Fields, keys: readonly string[]) {
@@ -464,7 +471,7 @@ function agentCapabilityRegistry(call: TabApi) {
     tools.set(name, { ...config, contract, invoke: input => validateAction(contract, input as Fields) ?? invoke(input as z.output<Schema>) });
   };
   register('agents', {
-    description: 'Manage authorized OctoAlly agents, including messages, controls, Codex accounts and child tasks. Find agent IDs with list. Before dispatch, use read to check has_unreturned_task if available. Use controls alone to read the full model catalog after batch truncation. Set include_latest=true for a project overview in one call. Use state for execution and session_status for lifecycle. After an uncertain write, use operation with the original request_id.',
+    description: 'Manage authorized OctoAlly agents, messages, controls, Codex accounts and child tasks. Use list for status and agent IDs; set include_latest=true only for project-wide progress. Use read for a specific agent and has_unreturned_task before dispatch. Call controls alone for the full model catalog. For uncertain writes use operation with the original request_id.',
     inputSchema: agents,
     annotations: { openWorldHint: false },
   }, input => agentsAction(call, input));
@@ -491,12 +498,20 @@ function agentCapabilityRegistry(call: TabApi) {
     return call('GET', path + '/' + record_id, { scope });
   });
   register('platform_api', {
-    description: 'Use a dedicated platform tool when it has the action. Otherwise search published APIs by task, describe one endpoint and call it if invoke is enabled. Use batch for independent tool calls and inspect every item. Follow the stated transport for files and streams.',
+    description: 'Use a visible tool for its actions. Search, describe and call published APIs by task; use batch for independent calls. Follow the documented file or stream transport. ' + deferredPlatformToolHint,
     inputSchema: platform,
     annotations: { openWorldHint: false },
   }, input => {
     const root = agentDocsApiPath;
     if (input.action === 'batch') return input.calls ? runToolBatch(tools, {calls:input.calls}) : invalid('批量调用需要 calls', ['calls']);
+    if (input.action === 'describe_tool' || input.action === 'invoke_tool') {
+      const tool = input.tool && tools.get(input.tool);
+      if (!tool) return invalid('找不到按需加载的工具', ['tool']);
+      if (input.action === 'invoke_tool') return invokeCapability(tool, input.arguments ?? {});
+      const action = input.tool_action;
+      if (action && !Object.hasOwn(tool.contract, action)) return invalid('工具不支持此动作', ['tool_action']);
+      return toolResult({name:input.tool, description:tool.description, inputSchema:toolInputSchema(tool, false, action)});
+    }
     if (input.action === 'search') return call('GET', root + '/apis', { q: input.query_text, method: input.method, limit: input.limit });
     if (input.action === 'describe') return call('GET', root + '/apis', { endpoint_id: input.endpoint_id });
     const { endpoint_id, request_id, path_params, query, body } = input;
@@ -596,6 +611,8 @@ async function runBatchCalls(tools: Map<string, AgentCapability>, input: z.infer
       const receipt = {index, ...(requestId && {request_id:requestId}), ...(targetTab && {tab_id:targetTab})};
       if (!capability) return {...receipt,status:'rejected',result:invalid('未知的平台工具', ['tool']).structuredContent};
       if (tool === 'platform_api' && args.action === 'batch') return {...receipt,status:'rejected',error:'批量调用不能嵌套'};
+      if (tool === 'platform_api' && args.action === 'invoke_tool')
+        return {...receipt,status:'rejected',error:'批量调用请直接填写原工具名和参数'};
       try {
         const response = await invokeCapability(capability, args);
         const result = response.structuredContent ?? {};
@@ -633,7 +650,7 @@ async function runBatchCalls(tools: Map<string, AgentCapability>, input: z.infer
 
 const channelDefinitions = agentCapabilityRegistry(async () => invalid('需要会话身份'));
 
-function toolInputSchema(tool: AgentCapability, channel = false): Tool['inputSchema'] {
+function toolInputSchema(tool: AgentCapability, channel = false, action?: string): Tool['inputSchema'] {
   const schema = channel ? tool.inputSchema.extend({ context_tab_id: contextTab }) : tool.inputSchema;
   const { $schema: _schema, ...parameters } = z.toJSONSchema(schema, {
     io: 'input', target: 'draft-7', unrepresentable: 'any',
@@ -641,6 +658,15 @@ function toolInputSchema(tool: AgentCapability, channel = false): Tool['inputSch
     reused: tool.inputSchema === scheduledTasks ? 'ref' : 'inline',
   });
   const properties = parameters.properties as Record<string, { description?: string }>;
+  if (action) {
+    const fields = tool.contract[action];
+    const selected = Object.fromEntries([...fields.required, ...fields.optional].map(field => [field, properties[field]]));
+    const { $defs, definitions, ...base } = parameters;
+    // The schedule mutation's task field is the only deferred input that references definitions.
+    const schemaBase = Object.hasOwn(selected, 'task') ? parameters : base;
+    return { ...schemaBase, type:'object', required:['action', ...fields.required],
+      properties:{action:{type:'string', const:action}, ...selected} };
+  }
   const requiredByAction = Object.entries(tool.contract).filter(([, fields]) => fields.required.length)
     .map(([action, fields]) => `${action}: ${fields.required.join(', ')}`).join('; ');
   properties.action.description += ` Required fields by action: ${requiredByAction}.`;
@@ -648,10 +674,14 @@ function toolInputSchema(tool: AgentCapability, channel = false): Tool['inputSch
 }
 
 export function platformAgentCapabilities() {
-  return Array.from(channelDefinitions, ([name, tool]) => ({
+  return visibleTools(channelDefinitions).map(([name, tool]) => ({
     type: 'function' as const,
     function: { name, description: tool.description, parameters: toolInputSchema(tool, true) },
   }));
+}
+
+function visibleTools(tools: Map<string, AgentCapability>) {
+  return [...tools].filter(([name]) => !deferredPlatformTool.safeParse(name).success);
 }
 
 export async function invokePlatformAgentCapability(app: FastifyInstance, scope: PlatformConversationScope, name: string, raw: unknown) {
@@ -678,10 +708,10 @@ export function registerAgentDocsMcp(app: FastifyInstance) {
     }
     if (req.method !== 'POST') return reply.code(405).header('Allow', 'POST').send();
 
-    const server = new Server({ name: 'AgentManager', version: '1.7.0' }, { capabilities: { tools: {} } });
+    const server = new Server({ name: 'AgentManager', version: '1.8.0' }, { capabilities: { tools: {} } });
     const tools = agentCapabilityRegistry(tabApi(app, req.headers.authorization!));
     server.setRequestHandler(ListToolsRequestSchema, () => ({
-      tools: Array.from(tools, ([name, tool]) => ({
+      tools: visibleTools(tools).map(([name, tool]) => ({
         name, description: tool.description, annotations: tool.annotations, inputSchema: toolInputSchema(tool),
       })),
     }));

@@ -2,6 +2,7 @@ import {expect,test} from '@playwright/test';
 import {appendFileSync,mkdirSync,writeFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {join} from 'node:path';
+import {CONVERSATION_HISTORY_HINT} from '../server/src/shared/conversation-brief';
 
 test('restores the brief-history card and current request after a reload',async({page},testInfo)=>{
  const status=await(await page.request.get('/api/auth/status')).json();
@@ -70,7 +71,7 @@ test('restores the brief-history card and current request after a reload',async(
   await expect(dialog.getByText('上一轮结论',{exact:true})).toBeVisible();
   await expect(dialog.getByText('同第 1 轮定时任务提示词',{exact:true})).toBeVisible();
   await expect(dialog.getByText('本次结论',{exact:true})).toBeVisible();
-  await expect(dialog.getByText(/请调用平台 MCP 的 .*history.* 工具/)).toBeVisible();
+  await expect(dialog.getByText(CONVERSATION_HISTORY_HINT,{exact:true})).toBeVisible();
   await page.screenshot({path:testInfo.outputPath('brief-details-desktop.png')});
   await dialog.getByRole('link',{name:'查看接入文档'}).click();
   const document=page.getByRole('dialog',{name:'文件预览 · integration.md'});

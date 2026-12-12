@@ -533,12 +533,13 @@ describe('WeCom quoted notification direct routing',()=>{
     ]}}}};
   send(frame as any);send(frame as any);
   await expect.poll(()=>getDb().prepare("SELECT count(*) n FROM platform_ai_messages WHERE external_id='direct-reply'").get()).toEqual({n:1});
-  expect((getDb().prepare("SELECT content FROM platform_ai_messages WHERE external_id='direct-reply'").get() as any).content).toBe('使用测试环境');
+  const receipt=getDb().prepare("SELECT id,content FROM platform_ai_messages WHERE external_id='direct-reply'").get() as {id:string;content:string};
+  expect(receipt.content).toBe('使用测试环境');
   worker.tick();await worker.drain();
   const input=api.mock.calls.find(call=>call[2]==='POST')!;
   expect(input[3]).toBe('/api/sessions/quick-tab/input');
   expect(input[4]?.input).toMatch(/^使用测试环境/);
-  expect(input[4]?.input).toMatch(/\[Platform task reference: quoted_\w+\]$/);
+  expect(String(input[4]?.input).endsWith(`[Platform task reference: quoted_${receipt.id}]`)).toBe(true);
   if (group) {
     expect(input[4]?.input).toContain('> 是否使用测试环境？');
     expect(input[4]?.input).toContain('/fixture/group-quote.png');

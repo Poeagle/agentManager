@@ -44,7 +44,7 @@ function tabUpdateTime(activity: unknown, messages: Array<{timestamp?: unknown}>
     time_zone: REPORT_TIME_ZONE, utc_offset: '+08:00'};
 }
 export const PLATFORM_TOOLS: ModelTool[] = [
-  {type: 'function', function: {name: 'list_project_tabs', description: 'Read agent names and live state. Set include_latest=false to omit conversation excerpts. For progress use short latest public messages and a small limit; do not read every agent again. Unchanged text is reused from conversation history.', parameters: objectParams({project_id: stringParam, project_name: stringParam, include_ended: {type: 'boolean'}, include_latest: {type:'boolean'}, limit: {type:'integer',minimum:1,maximum:50}})}},
+  {type: 'function', function: {name: 'list_project_tabs', description: 'Read agent names and live state. Set include_latest=true only for a progress overview; use a small limit. Unchanged excerpts are reused from conversation history.', parameters: objectParams({project_id: stringParam, project_name: stringParam, include_ended: {type: 'boolean'}, include_latest: {type:'boolean'}, limit: {type:'integer',minimum:1,maximum:50}})}},
   {type: 'function', function: {name: 'read_tab', description: 'READ ONLY: read the same public conversation as the dashboard. Default: latest progress (1000 characters), brief user request, state and update time; unchanged text is omitted when already in this conversation. Set detail=true ONLY when the user asks for detail or the short excerpt is insufficient. No tools/reasoning or terminal output. Works without tracking.', parameters: objectParams({session_id: stringParam, detail: {type: 'boolean'}}, ['session_id'])}},
   ...platformAgentCapabilities(),
   { type: 'function', function: { name: 'start_work', description: 'Forward the original user request verbatim into a new registered project agent and register observation. Uses the same permissions and agent limits as manual agent creation; other busy agents in the project do not block creation.', parameters: objectParams({ project_id: stringParam, requirement: stringParam, cli_type: {type:'string',description:'Registered Agent ID returned by the available work-agent catalog'}, attachment_ids: attachmentParam, source_message_ids: sourceMessagesParam }, ['project_id', 'requirement', 'cli_type']) } },
@@ -167,7 +167,7 @@ export async function executePlatformTool(app: FastifyInstance, conversation: Co
   }
   if (name === 'list_project_tabs') {
     const input = z.object({project_id: z.string().min(1).optional(), project_name: z.string().trim().min(1).optional(),
-      include_ended: z.boolean().default(false), include_latest:z.boolean().default(true), limit:z.number().int().min(1).max(50).default(50)}).strict().parse(args);
+      include_ended: z.boolean().default(false), include_latest:z.boolean().default(false), limit:z.number().int().min(1).max(50).default(50)}).strict().parse(args);
     let projectId = input.project_id;
     let projectName: string | undefined;
     if (!projectId && input.project_name) {
@@ -350,9 +350,13 @@ export async function executePlatformTool(app: FastifyInstance, conversation: Co
 export function isMutatingTool(name: string, rawArguments: string): boolean {
   if (['agents', 'memory', 'skill', 'scheduled_tasks', 'platform_api', 'feedback'].includes(name)) {
     try {
-      const { action, endpoint_id } = JSON.parse(rawArguments);
-      if (name === 'feedback') return action === 'record';
-      if (name === 'platform_api') return action === 'batch' || (action === 'call' && !String(endpoint_id).startsWith('GET '));
+      const { action, endpoint_id, tool, arguments: deferredArguments } = JSON.parse(rawArguments);
+      if (name === 'feedback') return action === 'record' || action === 'delete';
+      if (name === 'platform_api') {
+        if (action === 'invoke_tool' && (tool === 'scheduled_tasks' || tool === 'feedback'))
+          return isMutatingTool(tool, JSON.stringify(deferredArguments));
+        return action === 'batch' || (action === 'call' && !String(endpoint_id).startsWith('GET '));
+      }
       return ['add', 'create', 'update', 'delete', 'purge', 'restore', 'merge', 'defer', 'run', 'update_controls', 'switch_environment',
         'send', 'reply', 'stop', 'close', 'open_batch', 'seal_batch'].includes(action);
     } catch { return false; }

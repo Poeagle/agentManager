@@ -1,7 +1,7 @@
 import {afterEach,expect,it,vi} from 'vitest';
 import {webcrypto} from 'node:crypto';
 import {api,type ConversationPage} from '../src/lib/api';
-import {parseBriefContext} from '../src/lib/conversation-brief-context';
+import {CONVERSATION_HISTORY_HINT,parseBriefContext} from '../src/lib/conversation-brief-context';
 import {prepareBriefSend as prepare, type BriefPayload} from '../../server/src/shared/conversation-brief';
 
 function prepareBriefSend(sessionId: string, nativeId: string, payload: BriefPayload, signal: AbortSignal) {
@@ -52,8 +52,10 @@ it('packs only the five newest rounds and adds the history lookup guide before t
     ['需求 3', '答复 3'], ['需求 4', '答复 4'], ['需求 5', '答复 5'], ['需求 6', '答复 6'], ['需求 7', '答复 7'],
   ]);
   expect(parsed.context).toMatchObject({older_omitted: true, omitted_turns: 2});
-  expect(result.input).toMatch(/<\/agentmanager_brief_context>\n\n如需查看更早的对话，请调用平台 MCP 的 `history` 工具。\n\n当前需求：/);
+  expect(result.input).toContain(`</agentmanager_brief_context>\n\n${CONVERSATION_HISTORY_HINT}\n\n当前需求：`);
   expect(parsed.input).toBe('下一项需求');
+  const saved = result.input.replace(CONVERSATION_HISTORY_HINT, '如需查看更早的对话，请调用平台 MCP 的 `history` 工具。');
+  expect(parseBriefContext(saved)).toMatchObject({context:parsed.context,input:parsed.input});
 });
 
 it('collects every available input and conclusion, one visible progress item, and attachment references',async()=>{

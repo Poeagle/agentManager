@@ -78,14 +78,14 @@ describe('compact AI reads reuse the dashboard public conversation',()=>{
     liveProcess.mockResolvedValue('codex');
     const result=await read();expect(result.messages.map((message:any)=>message.text)).toEqual(['新的任务']);
     expect(result.process_state).toBe('busy');expect(JSON.stringify(result)).not.toContain('上轮已完成');
-    const tabs=await executePlatformTool(app,getConversation(conversationId)!,'list_project_tabs',JSON.stringify({project_id:'p'}),'list');
+    const tabs=await executePlatformTool(app,getConversation(conversationId)!,'list_project_tabs',JSON.stringify({project_id:'p',include_latest:true}),'list');
     expect(tabs.tabs[0].latest_agent_message).toBeNull();
   });
   it('retains authorization on repeated reads and reuses project previews without fetching whole histories',async()=>{
     writeFileSync(file,user('部署')+progress('正在部署'.repeat(500)));
-    const first=await executePlatformTool(app,getConversation(conversationId)!,'list_project_tabs',JSON.stringify({project_id:'p'}),'list');
+    const first=await executePlatformTool(app,getConversation(conversationId)!,'list_project_tabs',JSON.stringify({project_id:'p',include_latest:true}),'list');
     expect(first.tabs[0].latest_agent_message.text.length).toBeLessThanOrEqual(240);retain(first);
-    const second=await executePlatformTool(app,getConversation(conversationId)!,'list_project_tabs',JSON.stringify({project_id:'p'}),'list');
+    const second=await executePlatformTool(app,getConversation(conversationId)!,'list_project_tabs',JSON.stringify({project_id:'p',include_latest:true}),'list');
     expect(second.tabs[0].unchanged).toBe(true);expect(second.tabs[0]).not.toHaveProperty('latest_agent_message');
     const member=createUser({username:'not-owner',password:'password1'}).id;
     const received=receiveMessage({userId:member,externalUserId:member,chatId:'private',messageId:'private',content:'进度'});

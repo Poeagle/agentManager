@@ -76,7 +76,7 @@ python3 scripts/platform_api.py send-message
 | `accepted` | 收到 Agent 接收回执。 |
 | `queued` | 追加消息已进入原生队列，等待当前轮结束。 |
 | `submitted` | 已交给运行时，尚无 Agent 接收回执。 |
-| `stored` | 批次回传已进入父 agent 的收件箱，带来源和原任务引用。紧急阻塞另外返回 `wake_status`。 |
+| `stored` | 回传已进入收件箱，带来源和原任务引用。项目内紧急阻塞另外返回 `wake_status`，Channels 的紧急阻塞走优先汇报队列。 |
 | `rejected` | 已确认未交付。查看该目标的原因。 |
 | `unknown` | 交付结果待确认。保留原请求 ID。 |
 

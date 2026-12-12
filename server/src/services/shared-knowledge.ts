@@ -925,28 +925,33 @@ export async function knowledgeStartupCatalog(projectId?: string, privateUserId?
   let projectMaintenance: MemoryMaintenance | undefined;
   const scopes = knowledgeScopesFor(projectId, privateUserId);
   const blocks = await Promise.allSettled(scopes.map(async scope => {
+    const filter = { kind: 'memory' as const, limit: 20 };
+    const budget = 'projectId' in scope ? 1200 : 650;
+    const pickTitles = (records: { title: string }[]) => {
+      let remaining = budget;
+      const titles: string[] = [];
+      for (const {title} of records) {
+        const size = JSON.stringify(title).length + 1;
+        if (size > remaining) continue;
+        titles.push(title);
+        remaining -= size;
+        if (titles.length === filter.limit) break;
+      }
+      return titles;
+    };
     if (scope.scope === 'project') {
       return withCatalog(scope, async data => {
         const maintenance = memoryMaintenance(data);
-        const items = await listCatalogKnowledge(scope, data, { kind: 'memory', limit: maintenance.active_count }, { preferRead: true });
-        return { scope: scope.scope, titles: items.map(item => item.title),
+        const items = await listCatalogKnowledge(scope, data, filter, { preferRead: true });
+        return { scope: scope.scope, titles: pickTitles(items),
           maintenance: maintenance.active_count >= maintenance.threshold ? maintenance : undefined };
       });
     }
-    const filter = { kind: 'memory' as const, limit: 20 };
     const records = [
       ...await listKnowledge(scope, filter, { preferRead: true }),
       ...await listGrantedKnowledge(scope, filter, { preferRead: true }),
     ];
-    const titles: string[] = [];
-    let chars = 0;
-    for (const { title } of records) {
-      if (titles.length >= filter.limit) break;
-      const size = JSON.stringify(title).length + 1;
-      if (chars + size > ('projectId' in scope ? 1200 : 650)) continue;
-      chars += size;
-      titles.push(title);
-    }
+    const titles = pickTitles(records);
     if ('userId' in scope && (!titles.length || tabId && !claimPrivateKnowledgeTab(tabId, scope.userId))) return;
     return { scope: scope.scope, titles };
   }));

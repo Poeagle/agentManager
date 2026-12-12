@@ -115,8 +115,17 @@ it('uses the managed tab contracts and authorization from a platform AI conversa
   const invoke = (name: string, input: object) => executePlatformTool(app, conversation, name,
     JSON.stringify(input), 'fixture-operation', received.message_id);
   expect(PLATFORM_TOOLS.map(tool => tool.function.name)).toEqual(expect.arrayContaining([
-    'agents', 'projects', 'platform_api', 'memory', 'skill', 'history', 'scheduled_tasks',
+    'agents', 'projects', 'platform_api', 'memory', 'skill',
   ]));
+  expect(PLATFORM_TOOLS.map(tool => tool.function.name)).not.toContain('scheduled_tasks');
+  const deferred = await invoke('platform_api', {action:'describe_tool', tool:'scheduled_tasks', tool_action:'read'});
+  expect(deferred).toMatchObject({name:'scheduled_tasks',inputSchema:{required:['action','task_id']}});
+  expect(deferred.inputSchema.properties).not.toHaveProperty('task');
+  expect(deferred.inputSchema).not.toHaveProperty('$defs');
+  expect(await invoke('platform_api', {action:'invoke_tool', tool:'scheduled_tasks', arguments:{action:'list'}}))
+    .toEqual(await invoke('scheduled_tasks', {action:'list'}));
+  expect(await invoke('platform_api', {action:'invoke_tool', tool:'history', arguments:{action:'search',context_tab_id:'different-owner'}}))
+    .toMatchObject({status_code:400,fields:['context_tab_id']});
   const tab = await app.inject({ url: base + '/apis?q=scheduled+tasks', headers: header('dev-one') });
   expect(tab.statusCode).toBe(200);
   expect(await invoke('platform_api', { action: 'search', query_text: 'scheduled tasks' })).toEqual(tab.json());
@@ -201,8 +210,10 @@ it('records, retries and revises a flat Markdown file, then supports an explicit
   vi.setSystemTime(new Date('2026-12-04T09:32:15.000Z'));
   try {
     const client = await clients.connect('dev-two');
-    const call = (action: string, args: object) => client.callTool({ name: 'feedback', arguments: { action, ...args } });
-    const feedbackTool = (await client.listTools()).tools.find(tool => tool.name === 'feedback');
+    const call = (action: string, args: object) => client.callTool({name:'platform_api',
+      arguments:{action:'invoke_tool',tool:'feedback',arguments:{action,...args}}});
+    const feedbackTool = (await client.callTool({name:'platform_api',arguments:{action:'describe_tool',tool:'feedback'}})).structuredContent as unknown as
+      Awaited<ReturnType<typeof client.listTools>>['tools'][number];
     expect(feedbackTool?.inputSchema.properties?.limit).toMatchObject({ description: expect.stringContaining('1–20') });
     expect(feedbackTool?.description).toContain('workflow');
     expect(feedbackTool?.description).toContain('Project bugs belong with the project agent');
@@ -240,9 +251,9 @@ it('records, retries and revises a flat Markdown file, then supports an explicit
     ] as const) {
       const context = await sessionPlatformTools(manager.getSession(agentId)!);
       expect(context[instructions]).toContain('feedback.record');
-      expect(context[instructions]).toContain('只记录影响明显且有证据的流程或 Skill 问题');
+      expect(context[instructions]).toContain('只登记影响明显、有证据且尚待改进的流程或 Skill 问题');
       expect(context[instructions]).toContain('必须处理完前一天的反馈');
-      expect(context[instructions]).toContain('外部阻塞并立即报告');
+      expect(context[instructions]).toContain('立即报告确实无法排除的外部阻塞');
       expect(context[instructions]).not.toContain(feedbackEntry.observed);
     }
     expect((await app.inject({ url: base + '/knowledge', headers: header('dev-two') })).json().items).toEqual([]);
@@ -298,7 +309,8 @@ it('records, retries and revises a flat Markdown file, then supports an explicit
     }
     const dispatcher = await app.inject({ url: base + '/apis', headers: header('dev-two'),
       query: { endpoint_id: 'POST ' + base + '/mcp' } });
-    expect(dispatcher.json().endpoint.description).toContain('feedback records material workflow or Skill improvements');
+    expect(dispatcher.json().endpoint.description).toContain('Feedback covers material workflow or Skill improvements');
+    expect(dispatcher.json().endpoint.description).toContain('invoke_tool');
     const catalog = await app.inject({ url: base + '/apis', headers: header('dev-two'), query: { q: '整理失败经验' } });
     expect(catalog.json().endpoints).toEqual(expect.arrayContaining([expect.objectContaining({ endpoint_id: 'GET ' + base + '/feedback' })]));
     const deleteCatalog = await app.inject({ url: base + '/apis', headers: header('dev-two'), query: { q: '删除失败记录' } });
@@ -826,7 +838,7 @@ it('uses the same search results and live project permissions through MCP', asyn
   try {
     const [first, second] = await Promise.all([clients.connect('mcp-reader-tab'), clients.connect('different-project')]);
     const tools = (await first.listTools()).tools;
-    expect(tools.map(tool => tool.name)).toEqual(['agents', 'memory', 'skill', 'feedback', 'platform_api', 'history', 'projects', 'scheduled_tasks']);
+    expect(tools.map(tool => tool.name)).toEqual(['agents', 'memory', 'skill', 'platform_api', 'projects']);
     const memoryTool = tools.find(tool => tool.name === 'memory')!;
     expect(memoryTool.description).toContain('read the selected item_id');
     expect(memoryTool.inputSchema.properties?.action).toMatchObject({description:expect.stringContaining('search uses query')});
@@ -853,11 +865,8 @@ it('uses the same search results and live project permissions through MCP', asyn
       ['agents', expect.objectContaining({ description: expect.stringContaining('switch_environment: tab_id, request_id, environment_id, expected_native_id') })],
       ['memory', expect.objectContaining({ description: expect.stringContaining('read: item_id') })],
       ['skill', expect.objectContaining({ description: expect.stringContaining('catalog Skill with source and skill_id') })],
-      ['feedback', expect.objectContaining({ description: expect.stringContaining('record_id and base_revision to update') })],
       ['platform_api', expect.objectContaining({ description: expect.stringContaining('search: query_text') })],
-      ['history', expect.objectContaining({ description: expect.stringContaining('read: message_id') })],
       ['projects', expect.objectContaining({ description: expect.stringContaining('read: project_id') })],
-      ['scheduled_tasks', expect.objectContaining({ description: expect.stringContaining('update: request_id, task_id, task') })],
     ]);
     for (const tool of tools) {
       const channel = PLATFORM_TOOLS.find(entry => entry.function.name === tool.name)!.function;
@@ -879,6 +888,10 @@ it('uses the same search results and live project permissions through MCP', asyn
     expect(await first.callTool({ name: 'scheduled_tasks', arguments: { action: 'create', request_id: 'denied-schedule',
       task: { name: 'Denied', prompt: 'fixture', schedule_kind: 'daily', schedule_value: '12:00', timezone: 'UTC' } } }))
       .toMatchObject({ isError: true, structuredContent: { status_code: 403 } });
+    expect(await first.callTool({ name: 'platform_api', arguments: { action: 'invoke_tool', tool: 'scheduled_tasks', arguments: {
+      action: 'create', request_id: 'denied-deferred-schedule',
+      task: { name: 'Denied', prompt: 'fixture', schedule_kind: 'daily', schedule_value: '12:00', timezone: 'UTC' },
+    } } })).toMatchObject({ isError: true, structuredContent: { status_code: 403 } });
     expect(await first.callTool({ name: 'history', arguments: { action: 'search', tab_id: 'dev-one' } })).toMatchObject({ isError: true });
     expect((await app.inject({ url: `${base}/apis`, headers: header('mcp-reader-tab'),
       query: { endpoint_id: `POST ${base}/mcp` } })).statusCode).toBe(200);
@@ -909,6 +922,12 @@ it('publishes action-specific dispatch, settings and pagination guidance over MC
   try {
     const client = await clients.connect('dev-one');
     const {tools} = await client.listTools();
+    const deferred = await Promise.all(['feedback','history','scheduled_tasks'].map(async tool => {
+      const described = await client.callTool({name:'platform_api',arguments:{action:'describe_tool',tool}});
+      expect(described.isError).not.toBe(true);
+      return described.structuredContent as unknown as typeof tools[number];
+    }));
+    tools.push(...deferred);
     const schema = (name: string) => tools.find(tool => tool.name === name)?.inputSchema.properties;
     expect(schema('agents')?.action).toMatchObject({description:expect.stringContaining('blocker')});
     expect(schema('agents')?.after_current_turn).toMatchObject({description:expect.stringContaining('send only')});
@@ -1027,9 +1046,10 @@ it('advertises the actual collaboration limits and rejects the same oversized in
       timeout_seconds: { maximum: caps.limits.batch_timeout_max },
       text: { maxLength: caps.limits.message_bytes },
     });
-    expect(tools.find(tool => tool.name === 'history')?.inputSchema.properties).toMatchObject({
+    const archive = (await client.callTool({name:'platform_api',arguments:{action:'describe_tool',tool:'history',tool_action:'search'}})).structuredContent;
+    expect(archive?.inputSchema).toMatchObject({properties:{
       limit: { maximum: caps.limits.tab_memory.page_size },
-    });
+    }});
     const timeout = { request_id: 'invalid-timeout', timeout_seconds: caps.limits.batch_timeout_max + 1 };
     const message = { request_id: 'invalid-text', target_tab_ids: ['dev-two'], text: '字'.repeat(Math.floor(caps.limits.message_bytes / 3) + 1) };
     for (const [path, action, payload] of [['/batches', 'open_batch', timeout], ['/messages', 'send', message]] as const) {
@@ -1368,7 +1388,7 @@ it('writes project and platform knowledge immediately and exposes the source age
   ]));
 });
 
-it('ranks frequently read entries and lists all project memories alongside selected shared Skills', async () => {
+it('ranks frequently read entries in the bounded project memory and shared Skill catalogs', async () => {
   const headers = header('dev-two');
   const publish = async (kind: 'memory' | 'skill', count: number) => {
     for (let i = 0; i < count; i++) {
@@ -1389,7 +1409,6 @@ it('ranks frequently read entries and lists all project memories alongside selec
   const context = await sessionPlatformTools(manager.getSession('dev-two')!);
   expect(context.platformSkillInstructions).toContain('"project":["Catalog memory-0",');
   expect(context.platformSkillInstructions).toContain('"Catalog skill-0"');
-  expect(context.platformSkillInstructions).toContain('"Catalog memory-1"');
   expect(context.platformSkillInstructions).not.toContain('"Catalog skill-1"');
   expect(context.platformSkillInstructions).not.toContain('Fixture content');
   const search = await app.inject({ url: `${base}/knowledge`, query: { kind: 'memory', q: 'Catalog memory-1' }, headers });
@@ -1700,9 +1719,8 @@ it.each(['claude', 'codex'])('requires internal handoffs for direct input to a %
   expect(submit).toHaveBeenCalledTimes(1);
   expect(agentDocsLaunch(manager.getSession(child)!)?.instructions).toContain('Route questions and requests for approval to your parent agent');
   const handoffText = submit.mock.calls[0][1];
-  expect(handoffText).toContain('Use the platform agents MCP tool directly');
-  expect(handoffText).toContain('reply_to=message_id from the original task');
-  expect(handoffText).toMatch(/Use agent-docs only if the needed MCP tool or action is unavailable\./);
+  expect(handoffText).toContain('Use agents.reply with intent=result, the original message_id as reply_to');
+  expect(handoffText).toContain('intent=blocker for urgent blockers');
   const handed = handoff.json().result.results[0];
   const visible = linkConversationInputs(child, native, [{ id: 'echo', role: 'user', text: submit.mock.calls[0][1],
     timestamp: null, client_id: handed.message_id }]);
@@ -1767,12 +1785,12 @@ it.each([
   expect(context[instructions]).not.toContain(context.platformToolEnvironment!.AGENT_MANAGER_COLLABORATION_SESSION);
   expect(context[instructions === 'platformSkillInstructions' ? 'platformToolInstructions' : 'platformSkillInstructions']).toBeUndefined();
   const prompt = context[instructions]!;
-  expect(prompt).toContain('call the matching MCP tool directly using its action schema');
-  expect(prompt).toContain('Use agent-docs only when the needed MCP tool or action is unavailable');
+  expect(prompt).toContain('Use the matching MCP action');
+  expect(prompt).toContain('For fallback see agent-docs');
   const identityBlock = prompt.match(/<octoally_tab_identity>[\s\S]*?<\/octoally_tab_identity>/)?.[0] ?? '';
-  expect(identityBlock.match(/^\d\. /gm)).toEqual(['1. ', '2. ', '3. ', '4. ', '5. ', '6. ', '7. ']);
-  expect(identityBlock).toContain('4. 如果我表达不清，先给我 8–12 个这个领域专家会用的专业词，再用专业语言重写需求。');
-  expect(identityBlock).toContain('原用途完全覆盖、原读者仍能访问时，再归档原记忆');
+  expect(identityBlock.match(/^(范围|澄清|交付|沉淀)。/gm)).toEqual(['范围。','澄清。','交付。','沉淀。']);
+  expect(identityBlock).toContain('8–12 个这个领域专家会用的专业词，再重述需求');
+  expect(identityBlock).toContain('完整覆盖且原读者可访问时归档冗余记忆');
   expect(identityBlock).toContain('memory.defer');
   const memoryNotice = prompt.match(/<octoally_knowledge>\nLatest published shared memory titles[\s\S]*?<\/octoally_knowledge>/)?.[0];
   expect(memoryNotice).toContain('then read the matching item_id, scope and owner_id if returned');
@@ -1798,7 +1816,7 @@ it('discovers agent-docs from the platform Skill catalog without a second launch
   expect(catalog).not.toContain(context.platformToolEnvironment!.AGENT_MANAGER_COLLABORATION_SESSION);
 });
 
-it('lists every active project memory title and signals overdue maintenance to Codex and Claude', async () => {
+it('bounds Codex and Claude startup memory titles while keeping all entries searchable and maintenance visible', async () => {
   const headers = { cookie: `${sessionCookieName()}=${createSession(owner)}` };
   const url = '/api/knowledge/revisions?project_id=p';
   const titles = Array.from({ length: 43 }, (_, i) => `项目约定 ${i + 1} ${'可复用的项目规则'.repeat(8)}`);
@@ -1820,16 +1838,25 @@ it('lists every active project memory title and signals overdue maintenance to C
     const notice = context[instructions]?.match(/<octoally_knowledge>\nLatest published shared memory titles[\s\S]*?<\/octoally_knowledge>/)?.[0];
     expect(notice).toBeDefined();
     const catalog = JSON.parse(notice!.split('\n').at(-2)!);
-    expect(catalog.project.toSorted()).toEqual(expectedTitles.toSorted());
+    expect(catalog.project.length).toBeLessThanOrEqual(20);
+    expect(JSON.stringify(catalog.project).length).toBeLessThanOrEqual(1202);
+    if (expectedTitles.length) {
+      expect(catalog.project.length).toBeGreaterThan(0);
+      expect(expectedTitles).toEqual(expect.arrayContaining(catalog.project));
+    } else expect(catalog.project).toEqual([]);
     expect(notice).not.toContain('Fixture body stays off the startup catalog.');
     if (maintenance) {
       expect(notice).toContain(`${maintenance.active_count} 条有效记忆，已达到整理阈值 ${maintenance.threshold} 条`);
       expect(notice).toContain('memory.defer');
     } else expect(notice).not.toContain('已达到整理阈值');
+    return { notice, catalog };
   };
 
   const active = titles.slice(0, -1);
-  await check('dev-one', 'platformToolInstructions', active, { active_count: 42, threshold: 40 });
+  const preview = await check('dev-one', 'platformToolInstructions', active, { active_count: 42, threshold: 40 });
+  const missing = active.find(title => !preview?.catalog.project.includes(title))!;
+  const search = await app.inject({url:base+'/knowledge',headers:header('dev-one'),query:{kind:'memory',scope:'project',q:missing}});
+  expect(search.json().items).toEqual(expect.arrayContaining([expect.objectContaining({title:missing})]));
   await check('dev-two', 'platformSkillInstructions', active, { active_count: 42, threshold: 40 });
   await check('different-project', 'platformToolInstructions', []);
 
@@ -1866,11 +1893,13 @@ it('publishes independent completion, escalation and both delivery modes in the 
   expect(entry).toMatch(/查项目.*`projects\.list`/);
   expect(entry).toMatch(/定时任务.*scheduled_tasks.*references\/scheduled-tasks\.md/);
   expect(entry).toMatch(/`python3 scripts\/platform_api.py --help`.*`search-api /);
-  expect(entry).toMatch(/`agents\.switch_environment`.*`expected_native_id`.*保留模型和推理强度/);
+  expect(entry).toMatch(/`agents\.switch_environment`.*references\/allocation\.md/);
+  const allocation = await read('references/allocation.md');
+  expect(allocation).toMatch(/`agents\.switch_environment`.*`expected_native_id`.*原模型和推理强度/);
 
   const collaboration = await read('references/collaboration.md');
   expect(collaboration).toMatch(/自主完成.*一次回传/);
-  expect(collaboration).toMatch(/无法自行解决.*向父 Agent/);
+  expect(collaboration).toMatch(/无法自行解除阻塞.*向父 Agent/);
   expect(collaboration).toMatch(/需要对方立即介入.*才.*联系其他子 Agent/);
   expect(collaboration).toMatch(/先继续.*独立完成/);
 
@@ -1893,11 +1922,12 @@ it('publishes the Codex child dispatch ceiling and standard speed in the built-i
   const url = '/api/integrations/agent-docs';
   const collaboration = await app.inject({ url, query: { file: 'references/collaboration.md' }, headers: { cookie } });
   expect(collaboration.statusCode).toBe(200);
-  expect(collaboration.json().content).toMatch(/`gpt-6\.2-sol`.*`high`.*关闭 Fast/);
-  expect(collaboration.json().content).toMatch(/`gpt-6-luna`.*`max`/);
+  expect(collaboration.json().content).toContain('(allocation.md#派工上限)');
   const reference = await app.inject({ url, query: { file: 'references/allocation.md' }, headers: { cookie } });
   expect(reference.statusCode).toBe(200);
   const guidance = reference.json().content;
+  expect(guidance).toMatch(/`gpt-6\.2-sol`.*`high`/);
+  expect(guidance).toMatch(/`gpt-6-luna`.*`max`/);
   expect(guidance).toContain('--reasoning-effort high --service-tier default');
   expect(guidance).toContain('"model_id": "gpt-6.2-sol", "reasoning_effort": "high", "service_tier": "default"');
   expect(guidance).toContain('"model_id": "gpt-6-luna", "reasoning_effort": "max", "service_tier": "default"');

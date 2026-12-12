@@ -2,7 +2,18 @@
 
 受管 agent 自动连接平台 MCP。从运行时工具表按动作和参数直接调用。工具使用 agent 身份，服务端按实际操作复核用户、项目和目标权限。以下示例把 `agents.list` 写作工具名 `agents` 加参数 `{"action":"list"}`。工具或动作不可用时按 [agent-docs](../SKILL.md) 使用对应备用命令或查找其他已发布的 API。
 
-网页平台 AI 和绑定的外部消息渠道提供相同的工具名与动作。渠道用 `agents.whoami` 确认当前消息对话，`history` 默认回查该对话。需要活动 agent 上下文时，先用 `agents.list`，然后在请求中显式带上该用户自己的 `context_tab_id`。例如 `{"action":"inbox","context_tab_id":"目标agentID"}`。需要在该上下文查询写回执时，沿用同一个 `context_tab_id` 和原始 `request_id`。受管 agent 的 MCP 和备用命令自动使用所在 agent 身份。
+网页平台 AI 和绑定的外部消息渠道共用这些工具名与动作。渠道用 `agents.whoami` 确认当前消息对话，`history` 默认回查该对话。需要活动 agent 上下文时，先用 `agents.list`，然后在请求中显式带上该用户自己的 `context_tab_id`。例如 `{"action":"inbox","context_tab_id":"目标agentID"}`。核对写回执时沿用同一个 `context_tab_id` 和原始 `request_id`。受管 agent 的 MCP 和备用命令自动使用所在 agent 身份。
+
+## 按需加载工具
+
+`feedback`、`history` 和 `scheduled_tasks` 的参数定义按需读取。已知参数可以直接调用。以下两行各是一次 `platform_api` 调用，第二行使用同一发布动作的参数。
+
+```jsonl
+{"action":"describe_tool","tool":"scheduled_tasks","tool_action":"runs"}
+{"action":"invoke_tool","tool":"scheduled_tasks","arguments":{"action":"runs","task_id":"TASK_ID"}}
+```
+
+渠道需要 `context_tab_id` 时放在 `invoke_tool` 外层。反馈和归档同样可用，例如 `{"action":"invoke_tool","tool":"history","arguments":{"action":"search","query":"验收","limit":5}}`。 `describe_tool` 返回工具名、说明和参数定义。省略 `tool_action` 时读取整个工具。已加载旧工具声明的会话可继续使用原工具名。批量调用的每项仍直接使用工具名和其 `arguments`。
 
 | 工具 | 第一步 | 后续操作 |
 |---|---|---|
@@ -91,7 +102,10 @@
 ## history
 
 `search` 查当前 agent 归档的用户消息、进展和最终答复。可选 `query` 或 `regex`，以及时间 `from`／`to` 和条目号范围。向前翻页传 `next_before` 的值作为 `before`。`read` 接受 `message_id` 和可选 `offset`，读到 `next_offset` 时用它继续读取同一条消息。归档消息用作参考。
+
 ## 渠道 agent
+
+### 会话与原生回执
 
 需要快速创建一个空白托管 agent 时，可在 `POST /api/sessions` 请求中传 `background_start: true`。HTTP 202 返回启动中的 `session.id`。通过会话记录后续确认运行状态，带初始任务的创建继续使用默认请求。
 
@@ -100,6 +114,8 @@
 后台评估命中自动发送保护时，具备会话新开权限的渠道 agent 会自动简要压缩并继续评估。若会话仍在执行，`report.status` 保持 `pending` 直至恢复处理。失败详情可查 `report.error`，原始项目结果仍可在会话记录中读取。
 
 企微群聊 @机器人时，普通引用的文字、图片和新指令会一起提交给该群聊的 AI 会话。引用可匹配的任务通知时，平台按通知关联接续原 agent。受管 Codex 渠道会话尚未加载时，平台先恢复原线程。普通入站和企微引用回复执行已配置的自动原生压缩、简要压缩或新开。明确的订阅拒绝可触发自动切号。普通入站遇到确认尚未提交的暂时故障时保持 `queued`，平台沿用原消息标识自动重试。用 `GET /api/platform-ai/conversations/:id` 查看 `messages[].status` 与 `messages[].error`。`native_pending` 表示等待原生回执；轮次重试或换号接续时，`native_client_id` 跟随当前待核对的原生输入。
+
+### 连接和绑定
 
 网页 Channels 侧栏按渠道目录、机器人、会话展开。顶部「＋」在个人侧栏保存目录，目录行的「＋」创建连接，机器人齿轮管理连接参数，机器人行的「＋」添加绑定。管理员可在「权限管理 → 角色定义」授予「管理自己的渠道连接」（`channels:write`）。获授权的用户可以创建和管理自己的企微、QQ、微信公众号等平台连接，绑定自己的平台身份。跨用户身份映射、共享连接和自定义出站地址的通用 Webhook 由具备平台设置与角色写权限的渠道管理员配置。
 
@@ -115,11 +131,15 @@ QQ WebSocket 和签名 Webhook 都支持单聊及已有群 @ 消息的语音附�
 
 QQ、企微普通消息从已绑定的原聊天进线，网页 Channels 打开的原生对话按会话输入流程发送。普通进线和后台项目汇报命中发送提醒时，平台自动简要压缩，以原消息 ID 继续投递。等待空闲或暂时无法读取历史时保留在队列。用 `GET /api/platform-ai/conversations/:id` 查看普通消息的 `messages[].status`、`error` 和 `native_client_id`，以及后台汇报的 `messages[].report`。拿到 `native_client_id` 后可在相应原生会话历史匹配用户消息的 `client_id`。普通渠道每个原生轮次投递一条 Final answer。需要分段展示时把段落写进同一份最终回复。
 
+### 追问通知
+
 企微原文随普通会话输入提交。用户可能在追问已送达的通知时，用 `agents.channel_notices`，或运行 `platform_api.py channel-notices`。确认目标后，用返回的 `message_id` 和 `route_id` 调 `continue_channel_notice`，备用命令为 `platform_api.py continue-channel-notice --message-id "$message_id" --route-id "$route_id"`。平台复核聊天、轮次、账号与项目权限，再转发用户原话。候选不唯一时按项目和 agent 澄清。
+
+### 派工与汇报
 
 superAgent 缺少领域数据时直接委派给目标项目。用 `agents.send` 发送 `intent:task` 给可复用 agent，或用 `agents.create` 传 `project_id` 和 `initial_message` 启动独立工作 agent。项目 Agent 用 `agents.reply` 回传 `intent:result`，superAgent 核对并发出结论。常规进展保留在平台。需要后续交互的 agent 保持打开。已验收的空闲临时 agent 可用 `agents.close` 回收，传 `tab_id`、该 agent 的 `cleanup_review.result_message_id` 和独立 `request_id`。平台只允许回收该渠道创建且没有未完成任务的 agent，保留其历史。
 
-已知工具动作时直接调用。未知接口用任务关键词调用 `platform_api.search`，只对最匹配的接口调用 `describe`。多个独立操作合成一个 `platform_api.batch`，用返回的回执核对每项结果。History、Memory 和 Skill 按需搜索。
+一次委派多个需要合并回复的任务时走[批次流程](batches.md)。例如，用户问两个项目各有哪些 Jira 待测工单，分别派给各项目 agent 用现有接入核实并回传工单链接。收齐后统一回复；项目报告缺项时再转达具体阻塞。
 
 ### 跟进项目会话
 

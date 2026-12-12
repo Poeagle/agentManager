@@ -2,6 +2,7 @@ import {cleanup,render,screen,within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {afterEach,expect,it} from 'vitest';
 import {ConversationBriefContext} from '../src/components/ConversationBriefContext';
+import {CONVERSATION_HISTORY_HINT} from '../src/lib/conversation-brief-context';
 
 afterEach(cleanup);
 it('opens a compact card with readable turns and an explicit truncation notice',async()=>{
@@ -19,7 +20,7 @@ it('opens a compact card with readable turns and an explicit truncation notice',
   expect(within(dialog).getByText('第一个结论')).toBeVisible();
   expect(within(dialog).getByText('正在处理')).toBeVisible();
   expect(within(dialog).getByText('/project/说明.txt')).toBeVisible();
-  expect(within(dialog).getByText(/请调用平台 MCP 的 .*history.* 工具/)).toBeVisible();
+  expect(within(dialog).getByText(CONVERSATION_HISTORY_HINT)).toBeVisible();
   await user.keyboard('{Escape}');expect(screen.queryByRole('dialog')).toBeNull();expect(trigger).toHaveFocus();
 });
 

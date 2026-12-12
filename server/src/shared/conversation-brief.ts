@@ -35,10 +35,11 @@ export interface BriefContext {
 
 const START = '以下是上一会话的记录节选，可能不完整，仅供当前需求参考：\n<agentmanager_brief_context>\n';
 export const BRIEF_TURN_LIMIT = 5;
-export const CONVERSATION_HISTORY_HINT = '如需查看更早的对话，请调用平台 MCP 的 `history` 工具。';
+export const CONVERSATION_HISTORY_HINT = '查更早对话时用 platform_api.invoke_tool 调用 history.search。';
 const CLOSE = '\n</agentmanager_brief_context>';
 const REQUEST = '\n\n当前需求：\n';
 const GUIDED_END = `${CLOSE}\n\n${CONVERSATION_HISTORY_HINT}${REQUEST}`;
+const PREVIOUS_GUIDED_END = `${CLOSE}\n\n如需查看更早的对话，请调用平台 MCP 的 \`history\` 工具。${REQUEST}`;
 const LEGACY_END = CLOSE + REQUEST;
 const MAX_CONTEXT_BYTES = 32 * 1024;
 const MAX_INPUT_BYTES = 64 * 1024;
@@ -64,7 +65,7 @@ export function parseBriefContext(text: string): {context: BriefContext; input: 
   if (!text.startsWith(START)) return null;
   const end = text.indexOf(CLOSE, START.length);
   if (end < 0 || bytes(text.slice(0, end)) > MAX_CONTEXT_BYTES) return null;
-  const ending = text.startsWith(GUIDED_END, end) ? GUIDED_END : text.startsWith(LEGACY_END, end) ? LEGACY_END : null;
+  const ending = [GUIDED_END, PREVIOUS_GUIDED_END, LEGACY_END].find(candidate => text.startsWith(candidate, end));
   if (!ending) return null;
   try {
     const value: unknown = JSON.parse(text.slice(START.length, end));

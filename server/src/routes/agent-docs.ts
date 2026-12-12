@@ -430,11 +430,28 @@ function deliverChannelHandoff(source: Session, channel: NonNullable<ReturnType<
   db.transaction(() => {
     db.prepare(`INSERT INTO agent_docs_handoffs(id,target_tab_id,source_tab_id,source_label,request_id,reply_to,status,content,intent,batch_id)
       VALUES(?,?,?,?,?,?,'stored',?,?,?)`).run(messageId,id,source.id,label.tab_name,requestId,replyTo,text,intent || 'note',batchId ?? null);
-    if (intent === 'result') enqueueNotice(channel.id, 'channel-handoff:' + messageId,
+    if (intent === 'blocker' || intent === 'result' && !batchId)
+      enqueueNotice(channel.id, (intent === 'blocker' ? 'channel-handoff-blocker:' : 'channel-handoff:') + messageId,
       formatTaskNotification([label.project_name,label.tab_name].join(' | '),text), {handoff_session_id:source.id});
   })();
-  if (intent === 'result') refreshConversation(channel.id);
-  return {tab_id:id,message_id:messageId,status:'stored'};
+  if (intent === 'blocker' || intent === 'result' && !batchId) refreshConversation(channel.id);
+  return {tab_id:id,message_id:messageId,status:'stored',...(batchId && {batch_id:batchId})};
+}
+
+function queueChannelBatchReport(batch: AgentDocsBatch, snapshot: ReturnType<typeof agentDocsBatchSnapshot>, reason: 'complete' | 'deadline') {
+  const channel = channelConversationForSession(batch.tab_id);
+  if (!channel) return;
+  const target = getSession(batch.tab_id);
+  if (!target || !agentDocsTabAccessible(target, 'write') || !canReadChannelConversation(channel, channel.user_id)
+      || channel.user_id !== target.created_by_user_id || nativeConversationId(target) !== batch.native_id
+      || (target.agent_environment_id || 'native') !== batch.environment_id)
+    return { status:'rejected' as const, reason:'批次所属渠道会话或访问权限已变化' };
+  const results = snapshot.tasks.flatMap(task => task.result_message_id ? [task.result_message_id] : []);
+  const pending = snapshot.tasks.filter(task => task.state === 'pending').length;
+  const unavailable = snapshot.task_count - results.length - pending;
+  const text = `协作批次 ${batch.id}${reason === 'complete' ? '已收齐' : '已到等待时限'}。结果 ${results.length} 项，待回传 ${pending} 项，未能投递 ${unavailable} 项。`;
+  enqueueNotice(channel.id, 'channel-handoff-batch:' + batch.id, text, {batch_result_ids:results});
+  return { status:'queued' as const };
 }
 
 interface HandoffSubmission {
@@ -650,6 +667,7 @@ export const agentDocsRoutes: FastifyPluginAsync = async app => {
   const batches = agentDocsBatchScheduler(
     (batch, text) => wakeBatchParent(app, batch, batch.id, '协作结果', text),
     error => app.log.warn({ err: error }, 'Agent Docs batch wake could not be confirmed'),
+    queueChannelBatchReport,
   );
   app.addHook('onReady', async () => batches.start());
   app.addHook('onClose', async () => batches.close());

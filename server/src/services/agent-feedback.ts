@@ -6,9 +6,8 @@ import { getDb } from '../db/index.js';
 import { broadcastEphemeral } from './event-store.js';
 
 export const AGENT_FEEDBACK_PROMPT = [
-  'feedback.record 只记录影响明显且有证据的流程或 Skill 问题。流程可以涉及工作规范、提示词、工具、平台机制或交付门禁。写清实际影响、应调整的入口和复验场景。小偏差、正常迭代、常规项目缺陷和可自行恢复的临时故障留在当前任务中。已在本轮修复并验收的改进无需再建待办。',
-  '同一根因和改动点只保留一条，跨任务补证据时按现有 ID 和 revision 更新。整理时推进实际改进、复验和清理。',
-  '仅在用户明确要求或用户配置的整理任务中使用 feedback.list 和 feedback.read。每日整理必须处理完前一天的反馈，终态只有处理完成并清理，或确有自身无法排除的外部阻塞并立即报告。详见 agent-docs 的 references/agent-feedback.md。',
+  'feedback.record 只登记影响明显、有证据且尚待改进的流程或 Skill 问题。同一根因和改动点更新原 ID 和 revision。常规项目缺陷在当前任务处理。',
+  '仅在用户明确要求或用户配置的整理任务中读取反馈。每日整理必须处理完前一天的反馈，落实权威入口、复验并按授权清理，或立即报告确实无法排除的外部阻塞。详见 agent-docs 的 references/agent-feedback.md。',
 ].join('\n');
 
 export const agentFeedbackRoot = () => join(dirname(resolve(config.dbPath)), 'agent-feedback');

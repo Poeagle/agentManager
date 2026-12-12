@@ -1,52 +1,33 @@
 ---
 name: agent-docs
-description: Use AgentManager tools for agents, Codex accounts, collaboration, history, knowledge, schedules, and published APIs. Record task failures and review them on request. Find required inputs, receipts and fallback commands.
+description: Use AgentManager tools for agents, Codex accounts, collaboration, history, knowledge, schedules, and published APIs. Record material workflow or Skill issues and review them on request. Find inputs, receipts and fallback commands.
 ---
 
 # AgentManager 工具指引
 
-从下表选动作。已有目标 ID 时直接调用，缺少 ID 时先用对应的列表或搜索。`agents.list` 表示调用工具 `agents`，传 `{"action":"list"}`。[MCP 动作参考](references/mcp.md)列出了参数和示例。工具不可用时，在本 Skill 目录运行相应的 Python 命令。客户端使用当前 agent 凭据。
+## 调用原则
 
-| 用户任务 | 工具与调用顺序 |
+按当前用户权限使用平台工具。核对身份用 `agents.whoami`，备用命令为 `capabilities`。渠道动作需要源 agent 时，使用本人活动 agent 的 `context_tab_id`。
+
+用已知参数直接调用。反馈、归档和定时任务用 `platform_api.invoke_tool`，未知参数用 `describe_tool` 查看单个动作。[按需调用示例](references/mcp.md#按需加载工具)
+
+写入按动作使用独立的 `request_id`。结果未知时先查原回执，重试沿用原 ID 和参数。校验失败按 `fields` 修正。[回执与恢复](references/mcp.md#回执与恢复)
+
+## 任务入口
+
+| 用户任务 | 首选操作 |
 |---|---|
-| 查项目或汇总进展 | `projects.list` 查项目 ID。`agents.list` 传 `project_name` 或 `project_id` 和 `include_latest:true`。用 `state` 判断是否在执行，`unknown` 表示待确认。需要更多证据时再用 `agents.read`。 |
-| 核对已有交付、原会话和附件 | 先从有权访问的原会话回读需求、结论及附件。原模型不可用时仍可只读核验。确认需要补做时再派工。[只读验收](references/mcp.md#核对已有交付) |
-| 查询、创建或更新项目待办 | 在接口目录查「查询项目任务状态」。通过 `platform_api.call` 调用 `GET /api/tasks`，可传 `project_id` 和 `status`。创建或更新需要项目写权限。[项目任务](references/access.md#项目任务) |
-| 派工、复用或创建子 Agent | `agents.list` 传 `children:true` 查直属子 agent。复用用 `agents.send`，新建用 `agents.create`。[派工与验收](references/collaboration.md#派工与验收) |
-| 读来信或回传 | `agents.inbox` → `agents.read_message`。用 `agents.reply` 回传，把原任务的 `message_id` 填入 `reply_to`。[消息与回执](references/messages.md) |
-| 并行派工并收齐结果 | `agents.open_batch` → 带 `batch_id` 派工 → `agents.seal_batch` → `agents.read_batch`。[协作批次](references/batches.md) |
-| 并行执行独立的平台操作 | `platform_api.batch`，每项传原工具名和参数，逐项核对结果。[批量工具调用](references/mcp.md#批量并行调用) |
-| 调整目标 agent 的模型、推理强度或 Fast | `agents.controls` → `agents.update_controls`。[模型设置](references/allocation.md#修改已有-agent-的模型) |
-| 切换已有 Codex agent 的账号 | `agents.environments` → `agents.switch_environment`。传 `tab_id`、`request_id`、目标 `environment_id` 和源 `native_id`（填入 `expected_native_id`）。默认保留模型和推理强度。[换号与验收](references/allocation.md#切换已有-codex-agent-的账号) |
-| 查看我的今日用量和预计消耗额度 | 登录网页，在对话阅读工具栏查看。接口目录查「我的今日用量」。[今日用量](references/access.md#今日用量) |
-| 查询 Codex 消费 Credits 余额 | 管理员在接口目录查「Codex 消费 Credits 余额」，通过 `platform_api.call` 读取该账号的 `usageCredits`。[账号额度与余额](references/access.md#codex-消费-credits-余额) |
-| 使用 Codex 重置卡 | 管理员在网页账号详情的「重置卡」确认「重置额度」，平台随即重新探测该账号。[重置与回执](references/access.md#codex-重置额度) |
-| 停止或关闭子 agent | `agents.stop` 使用已确认的原生轮次。`agents.close` 使用已验收的结果 ID。[停止与关闭](references/tabs.md) |
-| 提交流程或 Skill 改进 | `feedback.record` 只收有证据、影响明显且可复验的改进。新增用 `request_id`，同一根因用原 `record_id` 和 `base_revision` 更新。[记录标准](references/agent-feedback.md#记录门槛) |
-| 整理改进反馈 | 用户要求或定时任务触发时用 `feedback.list / read`。每日处理完前一天，已完成则验收并清理，不可抗力立即报告。[整理规则](references/agent-feedback.md#用户触发整理) |
-| 按用户要求删除指定失败记录 | 先用 `feedback.read` 以 `scope: "mine"` 核对本人记录。仅在用户明确要求删除后调用 `feedback.delete`，该动作只传 `record_id` 和当前 `base_revision`。[删除步骤](references/agent-feedback.md#用户触发删除) |
-| 回查以前的对话 | `history.search` → `history.read`，后者传返回的 ID 作为 `message_id`。[归档和备用命令](references/memory.md) |
-| 查找或更新个人及共享记忆 | `memory.search` 用 `query` 按任务词或启动标题查找，再用 `memory.read`。按返回的作用域和条目 ID 更新已有内容。跨项目仅自己可见用 `private-platform`，限当前项目用 `private-project`。个人工作目录和凭据使用说明用 `private-platform`。[共享知识](references/knowledge.md) |
-| 自动精简已达阈值的记忆 | 收到 `memory_maintenance` 时查本作用域同主题候选。用 `memory.merge` 合并确实重复的条目，无合适候选时用 `memory.defer`。[自动精简步骤](references/knowledge.md#自动精简同主题记忆) |
-| 把成熟做法整理成 Skill | 用 `skill.search` 查同作用域的条目，更新或创建后用代表性场景验收。核对原读者权限，再归档被完整覆盖的记忆。[判断与验收](references/knowledge.md#判断记忆是否值得写成-skill) |
-| 归档或永久删除记忆 | `memory.delete` 归档，可恢复。用户明确要求永久删除指定记忆时，用 `memory.purge`。[永久删除与恢复](references/knowledge.md#归档与永久删除) |
-| 查找或读取 Skill | `skill.list` 查可用 Skill，`skill.read` 传 `source`、`skill_id` 和 `file:"SKILL.md"`。用 `skill.search` 搜索已发布的共享 Skill。[Skill 动作](references/mcp.md#skill) |
-| 按人授权个人记忆或 Skill | 用 `memory.access` 或 `skill.access` 查自己条目的可授权用户。用同一工具的 `grant` 或 `revoke`，传 `recipient_id`。读取获授权条目时传搜索或列表返回的 `owner_id`。[按人授权](references/knowledge.md#按人授权) |
-| 查询、创建、调整或运行定时任务 | `scheduled_tasks.create` 默认使用当前项目 agent 或渠道会话。用 `list` 找任务 ID，用 `runs` 查运行记录。[定时任务](references/scheduled-tasks.md) |
-| 接续已送达的企微通知 | `agents.channel_notices` → `agents.continue_channel_notice`，用返回的 `message_id` 和 `route_id`。[渠道工作流](references/mcp.md#渠道-agent) |
-| 添加渠道目录、配置自己的机器人 | 在网页 Channels 入口操作。侧栏目录是个人布局，创建连接需角色中的「管理自己的渠道连接」。[渠道权限与配置](references/mcp.md#渠道-agent) |
-| 查询 Channels agent 和聊天 | `platform_api.call` 使用 `GET /api/platform-ai/channel-tabs`，按返回的 `session_id` 查原生对话。[渠道工作流](references/mcp.md#渠道-agent) |
-| 从渠道跟进既有项目会话 | 对有写权限的目标用 `POST /api/sessions/:id/input`，按目标的发送保护处理，再用原生会话 ID 和 `client_id` 查接收回执。[跟进与回执](references/mcp.md#跟进项目会话) |
-| 共享 agent、管理授权及其他平台操作 | 已知接口用 `platform_api.call`。未知时按任务词 `search`，选中一条后 `describe`。按目录中的 `transport` 调用。[API 与权限](references/access.md) |
+| 查项目或汇总进展 | `projects.list` 查项目。用 `agents.list` 查状态，汇总进展才加 `include_latest:true`。具体 agent 用 `agents.read`。[进展与生命周期](references/tabs.md#读取进展) |
+| 派工、追问或验收 | 向已有 agent 用 `agents.send`，新建用 `agents.create`。用 `agents.inbox` 和 `agents.read_message` 核对回传。[派工与验收](references/collaboration.md#派工与验收) |
+| 多项任务集中验收 | `agents.open_batch` → 带 `batch_id` 派工 → `agents.seal_batch` → `agents.read_batch`。[批次流程](references/batches.md) |
+| 停止、关闭或调整 agent | `agents.stop`、`agents.close`、`agents.update_controls` 或 `agents.switch_environment`。[停止与关闭](references/tabs.md) · [模型与账号](references/allocation.md) |
+| 查询渠道或接续企微通知 | `platform_api.call` 查询 Channels；用 `agents.channel_notices` 与 `agents.continue_channel_notice` 接续通知。[渠道工作流](references/mcp.md#渠道-agent) |
+| 管理定时任务 | `scheduled_tasks.list / create / update / run / runs`。当前会话任务使用默认目标。[定时任务](references/scheduled-tasks.md) |
+| 记录、整理或清理反馈 | `feedback.record` 登记有证据的流程或 Skill 改进；按用户任务整理、复验和清理。[反馈闭环](references/agent-feedback.md) |
+| 查对话或核对旧交付 | `history.search` → `history.read`。[归档](references/memory.md) · [只读验收](references/mcp.md#核对已有交付) |
+| 查知识、复用 Skill 或授权 | 用 `memory.search / read` 和 `skill.list / search / read`。同主题原地更新，按权限合并、归档或按人授权。[共享知识](references/knowledge.md) |
+| 待办、用量、额度、分享等平台操作 | 用 `platform_api.search` 查任务词，`describe` 读单条定义。独立调用可用 `platform_api.batch`。[平台入口](references/access.md#常用平台接口) |
 
-平台中的每个工作入口称为 agent，负责协调的角色称为 superAgent。`source_tab_id`、`tab_id` 和 `target_tab_ids` 是定位这些 agent 的现有接口参数。
+## 备用入口
 
-## 参数与回执
-
-每个动作只传该动作使用的字段。校验出错时按 `fields` 修正。需要 `request_id` 的写入使用独立 ID，同一请求的重试沿用原 ID 和参数。结果未知时按动作选回执或核对方式。[回执与恢复](references/mcp.md#回执与恢复)
-
-消息渠道以绑定用户身份调用。需要活动源 agent 的动作传该用户拥有的 `context_tab_id`。核对身份、归属或权限时用 `agents.whoami`，备用命令为 `capabilities`。[MCP 与渠道身份](references/mcp.md)
-
-MCP 与备用 CLI 共用平台 API。MCP 未挂载时可用 CLI，前提是当前 agent 有协作连接。平台 API 暂时不可达时两者都可能失败。读操作可稍后重试，写操作保留原请求 ID 查回执。
-
-未配置 MCP 时，可用 `python3 scripts/platform_api.py --help` 查备用命令。搜索 API 用 `search-api "动作 对象"`，查看单条契约用 `describe-api "METHOD /api/path"`。
+工具不可用时在本 Skill 目录运行 `python3 scripts/platform_api.py --help`。按任务找接口用 `search-api "动作 对象"`，读契约用 `describe-api "METHOD /api/path"`。MCP 与 CLI 共用当前身份和回执。[MCP 动作参考](references/mcp.md)

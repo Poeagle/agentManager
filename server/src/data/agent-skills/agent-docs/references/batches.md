@@ -26,6 +26,8 @@ python3 scripts/platform_api.py seal-batch --request-id="$seal_request_id" -- "$
 
 派发结束后，全部任务已有结果或明确投递失败时，平台唤醒父 agent 一次。到了截止时间也会通知一次，尚无结论的任务仍列为待回传。过时回传依旧入箱，可按需读取。
 
+Channels 的 superAgent 用同样的 `agents.open_batch`、派发带 `batch_id`、`agents.seal_batch` 三步。结果按原委派消息即刻入箱，平台按批次 ID 排队一次汇总交付。紧急阻塞立即排到普通汇报前面。迟到结果保留在 `agents.read_batch` 和 `agents.read_message`，供后续查验。单独派发的任务按原渠道汇报方式返回。
+
 ```sh
 python3 scripts/platform_api.py read-batch -- "$batch_id"
 python3 scripts/platform_api.py read-message -- "$result_message_id"

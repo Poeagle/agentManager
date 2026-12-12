@@ -63,13 +63,10 @@ describe('stable platform conversation context', () => {
     expect(bodies[0].messages[0].content).toContain('必须处理完前一天的反馈');
     expect(bodies[0].messages[0].content).toContain('常规项目缺陷');
     expect(bodies[0].messages[0].content).toContain('仅在用户明确要求或用户配置的整理任务中');
-    const feedbackTool = bodies[0].tools.find((tool: (typeof tools.PLATFORM_TOOLS)[number]) => tool.function.name === 'feedback');
-    expect(feedbackTool?.function).toMatchObject({
-      description: expect.stringContaining('material, evidenced improvements to a workflow or Skill'),
-      parameters: {properties: {entry: {properties: {
-        trigger: {description: expect.stringContaining('two reasonable attempts blocked at the same workflow step')},
-      }}}},
-    });
+    const declared = bodies[0].tools as typeof tools.PLATFORM_TOOLS;
+    expect(declared.map(tool => tool.function.name)).not.toContain('feedback');
+    expect(declared.find(tool => tool.function.name === 'platform_api')?.function.description)
+      .toContain('feedback (material, evidenced workflow or Skill improvements');
     expect(bodies[1].messages.slice(0,2)).toEqual(bodies[0].messages);
     expect(bodies[1].tools).toEqual(bodies[0].tools);
     expect(bodies[1].tool_choice).toBe('none');

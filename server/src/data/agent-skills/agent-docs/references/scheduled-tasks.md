@@ -1,10 +1,16 @@
 # Scheduled tasks
 
+Use [`platform_api.invoke_tool`](mcp.md#按需加载工具) with `tool:"scheduled_tasks"`. Supply the action and its fields inside `arguments`. Use `describe_tool` to inspect a single action.
+
+## Find or run a schedule
+
 需要手动触发后马上返回时，调用 `POST /api/scheduled-tasks/:id/run?background=true`。HTTP 202 返回 `run.runId` 和 `status: running`。按同一个 ID 在运行历史中核对派发结果。页面刷新后仍可查询这条记录。
 
-Use `scheduled_tasks` directly. `list` returns your Channels schedules and your schedules in accessible projects. Filter with `project_id` or a name `query`; pass `next_offset` as `offset` for the next page. Use the returned task ID for `read` (settings) or `runs` (latest runs).
+`list` returns your schedules in Channels and accessible projects. Filter by `project_id` or name `query`, then use `next_offset` to page. The returned task ID is the only argument besides `action` for `read` or `runs`.
 
-This call creates a daily task in the current project agent or bound Channels session. The conversation toolbar opens a table of schedules for that agent, with details and actions to edit, pause, resume or delete owned schedules. Editing there keeps the current agent as the delivery target. Projects and Channels both show a schedule badge in the sidebar for agents with tasks. The transcript shows a scheduled input card once the native Agent receives the prompt, and preserves the schedule label on a verified automatic continuation. Each conversation can have multiple independent tasks. Use one request ID per task.
+## Create or update a schedule
+
+These `arguments` create a daily schedule in the current project agent or bound Channels session. Each task has its own request ID. The conversation toolbar shows schedules for that agent and actions to manage owned tasks.
 
 ```json
 {
@@ -19,8 +25,6 @@ This call creates a daily task in the current project agent or bound Channels se
   }
 }
 ```
-
-Use `scheduled_tasks.runs` with only `task_id` to read recent receipts. Pagination fields such as `limit` and `offset` belong to `list`.
 
 To target a specific Channels session, use its `session_id` from the Channels directory as `task.target_session_id`. Omit `task.project_id` or use `null` when creating a Channels task. For an existing project agent, use its `target_session_id` with the matching project ID. When changing scope in an update, send both fields. To create a project agent on each run, set `task.target_type` to `new` and supply a project explicitly when outside a project agent.
 

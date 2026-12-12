@@ -99,7 +99,7 @@ describe('prompt enhancer settings and ownership', () => {
   it.each(['base', 'lite', 'standard', 'expert', 'publish'] as const)('preserves scope and user decisions in %s mode', mode => {
     const messages = buildMessages('保持侧栏顺序', mode);
     expect(messages[0].content).toContain('Preserve the user’s intent and scope');
-    expect(messages[0].content).toContain('Leave decisions and facts that the source does not establish open');
+    expect(messages[0].content).toContain('Leave unsupported facts and decisions open');
     expect(messages[0].content).toContain('Your only task is rewriting the supplied request');
     expect(messages.at(-1)).toEqual({ role: 'user', content: '保持侧栏顺序' });
   });

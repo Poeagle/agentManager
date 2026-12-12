@@ -442,6 +442,95 @@ describe('persistent channel workspace', () => {
     expect(details.json().endpoint.parameters).toContain(old.json().error);
   });
 
+  it.each(['complete','deadline','revoked'])('settles a Channels batch once through the %s path', async scenario => {
+    const channel = boundChannel();
+    const chat = incoming(channel, 'batch-chat', '核对两项交付');
+    createProject();
+    vi.spyOn(manager,'spawnSession').mockImplementation(async id => {
+      getDb().prepare("UPDATE sessions SET native_session_id='native-batch-manager',status='running' WHERE id=?").run(id);
+    });
+    const opened = await app.inject({url:endpoint+'/channel-tabs/conversations/'+chat.conversation_id+'/session',method:'POST',headers:{cookie}});
+    const managerId = opened.json().session_id;
+    const credentials = (id:string) => ({authorization:'Bearer '+agentDocsLaunch(manager.getSession(id)!)!.environment.AGENT_MANAGER_COLLABORATION_SESSION});
+    const post = (id:string, path:string, payload:object) => app.inject({method:'POST',url:'/api/agent-docs'+path,headers:credentials(id),payload});
+    const submit = vi.spyOn(getAgent('codex').input,'submit').mockResolvedValue(true);
+    const {batch_id} = (await post(managerId, '/batches', {request_id:'batch-open'})).json().result;
+    const dispatch = async (request_id:string) => (await post(managerId, '/messages', {
+      request_id, target_tab_ids:['s-channel'], batch_id, intent:'task', text:request_id,
+    })).json().result.results[0].message_id;
+    const first = await dispatch('task-one');
+    const second = await dispatch('task-two');
+    const send = (reply_to:string, intent:string, text:string) => post('s-channel','/messages',{
+      request_id:reply_to+'-'+intent, reply_to, intent, text,
+    });
+    const reports = () => getDb().prepare("SELECT * FROM platform_ai_outbox WHERE dedupe_key LIKE 'channel-handoff%'").all() as {dedupe_key:string;content:string}[];
+    await post(managerId, '/batches/'+batch_id+'/seal', {request_id:'batch-seal'});
+    await send(first,'progress','普通进展');
+    const one = await send(first, 'result', '第一项已经验收');
+    expect(one.json().result.results[0]).toMatchObject({status:'stored', batch_id});
+    expect(reports()).toEqual([]);
+    if (scenario === 'complete') {
+      await send(second, 'blocker', '需要立即决定验收环境');
+      expect(reports()).toMatchObject([{dedupe_key:expect.stringMatching(/^channel-handoff-blocker:/)}]);
+    }
+    if (scenario === 'deadline') {
+      getDb().prepare('UPDATE agent_docs_batches SET deadline=? WHERE id=?').run(Date.now()-1, batch_id);
+      await send(second, 'progress', '等待最后一项');
+      expect(reports()).toMatchObject([{dedupe_key:'channel-handoff-batch:'+batch_id,content:expect.stringContaining('待回传 1 项')}]);
+    }
+    const two = await send(second, 'result', '第二项已经验收');
+    expect((await send(second, 'result', '第二项已经验收')).json()).toEqual(two.json());
+    expect(reports()).toHaveLength(scenario === 'complete' ? 2 : 1);
+    expect(reports().find(report => report.dedupe_key === 'channel-handoff-batch:'+batch_id)).toBeDefined();
+    const read = await app.inject({url:'/api/agent-docs/batches/'+batch_id,headers:credentials(managerId)});
+    expect(read.json()).toMatchObject({wake_reason:scenario === 'deadline' ? 'deadline' : 'complete',wake_status:'queued',tasks:[
+      {state:'result',result_message_id:one.json().result.results[0].message_id},
+      {state:'result',result_message_id:two.json().result.results[0].message_id},
+    ]});
+    if (scenario === 'revoked') getDb().prepare("UPDATE sessions SET created_by_user_id=? WHERE id='s-channel'").run(otherUserId);
+    const evaluations = () => submit.mock.calls.filter(call => call[0].nativeId === 'native-batch-manager');
+    const settle = async (input: ReturnType<typeof evaluations>[number], content: string) => {
+      vi.mocked(reader.readConversation).mockResolvedValue({messages:[
+        {id:'report-input',role:'user',client_id:input[2],turn_id:'report',text:input[1],timestamp:null},
+        {id:'report-output',role:'assistant',phase:'final',turn_id:'report',text:JSON.stringify({action:'send',content}),timestamp:null},
+      ],metadata:null,cache_drops:[],statistics:[],available:true,has_more:false,reset:false,generation:'test'});
+      wakeChannelSession(managerId);
+      await reconcileChannelSession(managerId, Date.now());
+    };
+    const deliver = vi.fn(async (_chat: string, content: string) => content);
+    setBotTransport(channel.id, {status:{state:'connected',message:'',updated_at:''},deliver});
+    vi.spyOn(reader,'readConversation').mockResolvedValue({messages:[],metadata:null,cache_drops:[],statistics:[],available:true,has_more:false,reset:false,generation:'test'});
+    try {
+      worker.tick(); await worker.drain();
+      worker.tick(); await worker.drain();
+      if (scenario === 'revoked') {
+        expect(evaluations()).toHaveLength(0);
+        expect(deliver).not.toHaveBeenCalled();
+        expect(reports()).toMatchObject([{status:'failed',error:expect.stringContaining('访问权限已失效')}]);
+        return;
+      }
+      if (scenario === 'complete') {
+        const [blocker] = evaluations();
+        expect(blocker[1]).toContain('需要立即决定验收环境');
+        await settle(blocker,'请选择验收环境。');
+      }
+      worker.tick(); await worker.drain();
+      const reportsToModel = evaluations().filter(call => call[1].includes('第一项已经验收'));
+      expect(reportsToModel).toHaveLength(1);
+      const report = reportsToModel[0];
+      if (scenario === 'complete') expect(report[1]).toContain('第二项已经验收');
+      else expect(report[1]).not.toContain('第二项已经验收');
+      expect(report[1]).not.toContain('普通进展');
+      await settle(report,'本批验收汇总。');
+      worker.tick(); await worker.drain();
+      worker.tick(); await worker.drain();
+      expect(evaluations()).toHaveLength(scenario === 'complete' ? 2 : 1);
+      expect(deliver.mock.calls.filter(call => call[1].includes('本批验收汇总'))).toHaveLength(1);
+    } finally {
+      setBotTransport(channel.id);
+    }
+  });
+
   it('briefly compacts a channel report after a reminder and keeps the normal web confirmation', async () => {
     const channel = boundChannel();
     const chat = incoming(channel,'delegate-chat','Jira 还有哪些待测试？');
@@ -999,7 +1088,7 @@ describe('persistent channel workspace', () => {
     expect(submit).toHaveBeenCalledOnce();
     expect(submit.mock.calls[0][1]).toContain('完整原文');
     expect(submit.mock.calls[0][1]).toContain('"read_on_web":true');
-    expect(submit.mock.calls[0][1]).toContain('主动判断这条项目结果是否值得打扰用户');
+    expect(submit.mock.calls[0][1]).toContain('已读结果仅在仍有信息需提醒时发送');
     const clientId = submit.mock.calls[0][2];
     const sessionId = getConversation(id)!.session_id!;
     vi.spyOn(reader,'readConversation').mockResolvedValue({messages:[

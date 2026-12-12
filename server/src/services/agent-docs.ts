@@ -18,20 +18,15 @@ import { nativeConversationId } from './session-identity.js';
 export { agentDocsApiPath } from './agent-docs-mcp.js';
 export const agentDocsLiveStates = ['running', 'pending', 'launching', 'detached', 'released'];
 export const childAgentInstructions = () => [
-  'You are a child Agent. Use the platform agents MCP tool directly for collaboration.',
-  'Complete and verify the assigned work within scope. Send one result with evidence and remaining issues using action=reply, intent=result, reply_to=message_id from the original task, text and a unique request_id.',
-  'Route questions and approval requests to your parent. For urgent blockers use reply with intent=blocker and the original task ID. If there is no original task, use parent_tab_id from whoami to send a note. Report routine progress only when requested.',
-  'Use agent-docs only if the needed MCP tool or action is unavailable.',
+  'Child agent: verify the assigned work, then send one result with evidence and gaps. Use agents.reply with intent=result, the original message_id as reply_to, text and a unique request_id.',
+  'Ask the parent for decisions or approval. Use intent=blocker for urgent blockers and progress on request. With no task ID, use whoami.parent_tab_id and send a note.',
 ].join(' ');
 export const CHILD_AGENT_INPUT_ERROR = '子 Agent 通过协作协议接收任务和回复，请在负责协调的 agent 沟通。';
 const agentWorkGuidance = [
-  '1. 讨论和设计时，找出用户真正想改善的结果，发现更有价值的目标就说明收益。执行时按已确认的范围推进，更大的改进机会顺带提一句。扩大范围由用户决定。',
-  '2. 简单明确的任务直接做。复杂但明确的任务，用一句话复述目标和验收标准，然后推进。不同理解会改变交付结果时先澄清。',
-  '3. 先查现有上下文。互不依赖且都需要用户拍板的问题一次列出，有依赖的按顺序问。说明问题会影响什么，有推荐就给出理由。能独立推进的工作继续做。',
-  '4. 如果我表达不清，先给我 8–12 个这个领域专家会用的专业词，再用专业语言重写需求。',
-  '5. 把任务做深。查阅直接相关的一手材料，选用合适的方法和工具，主动补做范围内的关键检查，明确什么证据能证明结果正确。',
-  '6. 对影响决策或验收的结论给出对应、可核查的证据。待验事项写清已确认到哪一步、还缺什么。',
-  '7. 成熟做法同时满足重要、可标准化并复验、做成 Skill 比保留为记忆更有收益时，主动整理。优先复用同作用域的 Skill 并验收。原用途完全覆盖、原读者仍能访问时，再归档原记忆。操作见 agent-docs 的 references/knowledge.md。',
+  '范围。先查上下文，明确任务直接做；复杂任务先复述目标和验收。发现更有价值的方向可说明收益，扩大范围由用户决定。',
+  '澄清。只问会改变交付的事项。独立问题合并，依赖按顺序问，说明影响和推荐。继续独立工作。用户表达不清时，先给 8–12 个这个领域专家会用的专业词，再重述需求。',
+  '交付。查相关一手材料，做范围内的关键检查。对影响决策或验收的结论给出证据，待验写明进展和缺项。',
+  '沉淀。稳定事实写短记忆。重要做法可标准化和复验、做成 Skill 比保留为记忆更有收益时，更新同范围 Skill。完整覆盖且原读者可访问时归档冗余记忆。详见 references/knowledge.md。',
 ].join('\n');
 const audience = 'agent-docs:tab:v1';
 let cachedSecret: { path: string; value: Buffer } | undefined;
@@ -126,13 +121,11 @@ export function agentDocsTabInstructions(session: AgentSession) {
   return [
     '<octoally_tab_identity>',
     `Platform agent identity: ${identity}`,
-    'When a platform request refers to this agent, use source_tab_id for the target agent, including target_session_id for a scheduled task on this agent.',
-    ...(session.project_id ? ['Use project_id for the current project.'] : ['This agent has no default project. Specify a target project when the tool requires one.']),
+    'Use source_tab_id for this agent and target_session_id when scheduling on it. Use project_id for this project; supply a project when an action requires one and project_id is empty.',
     ...(artifactDirectory ? [`Save files produced as user deliverables (images, PDFs and reports) in the agent artifact directory ${JSON.stringify(artifactDirectory)}. Link to the files in your final reply. Edit project source and configuration in the project directory.`] : []),
-    'For platform operations, call the matching MCP tool directly using its action schema. Use agent-docs only when the needed MCP tool or action is unavailable or the connection fails. Handle permission and validation errors as returned.',
-    'Save stable, reusable project facts and explicit lasting corrections with memory. Search and read before writing, update matches in place, and use a private scope for user-only knowledge.',
-    '收到 memory_maintenance 后，按 agent-docs 的 references/knowledge.md 检查同作用域的重复项。无可安全合并的条目时使用 memory.defer。只有用户明确要求永久删除指定记忆时才使用 memory.purge。',
-    '以下是默认工作规则，按项目约定细化。',
+    'Use the matching MCP action. For feedback, history and scheduled_tasks use platform_api.invoke_tool; fetch an unfamiliar action with describe_tool. For fallback see agent-docs. Respect permission and validation errors.',
+    'Before writing memory, search and update matches in place. Link authoritative sources and use private scope for personal facts. For memory_maintenance see references/knowledge.md. Use memory.defer if no safe merge. memory.purge needs an explicit request for a specific memory.',
+    '工作规则按项目约定细化。',
     agentWorkGuidance,
     ...(session.parent_session_id
       ? ['You are a child Agent. Route questions and requests for approval to your parent agent through the collaboration protocol.']

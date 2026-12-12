@@ -129,9 +129,11 @@ export function agentDocsBatchSnapshot(batch: AgentDocsBatch) {
 }
 
 type Wake = (batch: AgentDocsBatch, text: string) => Promise<{ status: string; reason?: string }>;
+type QueueWake = (batch: AgentDocsBatch, snapshot: ReturnType<typeof agentDocsBatchSnapshot>, reason: 'complete' | 'deadline') =>
+  { status: 'queued' | 'rejected'; reason?: string } | undefined;
 
 /** One deadline timer per server. Reply/seal events handle ready batches without polling. */
-export function agentDocsBatchScheduler(wake: Wake, logError: (error: unknown) => void) {
+export function agentDocsBatchScheduler(wake: Wake, logError: (error: unknown) => void, queueWake?: QueueWake) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let recovery: ReturnType<typeof setImmediate> | undefined;
   let stopped = false;
@@ -146,8 +148,16 @@ export function agentDocsBatchScheduler(wake: Wake, logError: (error: unknown) =
     if (!deadlineReached && !ready) return;
     const reason = ready ? 'complete' : 'deadline';
     const status = batch.task_count ? 'submitting' : 'skipped';
-    if (!db.prepare(`UPDATE agent_docs_batches SET wake_status=?,wake_reason=? WHERE id=? AND wake_status='waiting'`)
-      .run(status, reason, batch.id).changes || status === 'skipped') return;
+    const submit = db.transaction(() => {
+      if (!db.prepare(`UPDATE agent_docs_batches SET wake_status=?,wake_reason=? WHERE id=? AND wake_status='waiting'`)
+        .run(status, reason, batch.id).changes || status === 'skipped') return false;
+      const queued = queueWake?.(batch, snapshot, reason);
+      if (!queued) return true;
+      db.prepare('UPDATE agent_docs_batches SET wake_status=?,wake_error=? WHERE id=?')
+        .run(queued.status, queued.reason ?? null, batch.id);
+      return false;
+    })();
+    if (!submit) return;
 
     const resultCount = snapshot.tasks.filter(task => task.state === 'result').length;
     const unavailable = snapshot.tasks.filter(task => task.state === 'unavailable').length;
