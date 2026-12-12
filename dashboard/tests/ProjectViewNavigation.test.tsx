@@ -45,15 +45,22 @@ describe('project workspace navigation', () => {
       sessions: projectId === 'p1' ? [previous] : [previous, other],
     }));
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    const view = render(<QueryClientProvider client={client}>
-      <ProjectView currentUserId="u1" projectId="p1" projectPath="/workspace/p1" projectName="P1" sessionNavigationExpanded />
-    </QueryClientProvider>);
+    const focusHandled = vi.fn();
+    const project = (focusSessionId: string | null) => <QueryClientProvider client={client}>
+      <ProjectView currentUserId="u1" projectId="p1" projectPath="/workspace/p1" projectName="P1" sessionNavigationExpanded
+        focusSessionId={focusSessionId} onFocusSessionHandled={focusHandled} />
+    </QueryClientProvider>;
+    const view = render(project('__workspace_history:p2'));
     const user = userEvent.setup();
     try {
       const sidebar = screen.getByRole('complementary', { name: '会话列表' });
-      const history = within(sidebar).getByRole('button', { name: '会话记录', exact: true });
-      await user.click(history);
+      expect(screen.queryByRole('table', { name: '会话历史' })).not.toBeInTheDocument();
+      expect(focusHandled).not.toHaveBeenCalled();
+      view.rerender(project('__workspace_history:p1'));
       const records = await screen.findByRole('table', { name: '会话历史' });
+      expect(focusHandled).toHaveBeenCalledOnce();
+      view.rerender(project(null));
+      expect(within(sidebar).queryByRole('button', { name: '会话记录', exact: true })).not.toBeInTheDocument();
       expect(await within(records).findByRole('button', { name: '删除会话 Earlier conversation' })).toBeVisible();
       expect(within(records).queryByText('Other project record')).not.toBeInTheDocument();
       expect(within(sidebar).queryByRole('button', { name: 'Earlier conversation', exact: true })).not.toBeInTheDocument();

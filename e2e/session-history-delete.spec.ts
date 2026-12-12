@@ -3,7 +3,7 @@ import { mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 
-test('the project sidebar exposes ended record deletion and cleans up the persisted agent', async ({ page }, testInfo) => {
+test('the project row opens its history and cleans up a confirmed ended record', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1800, height: 1000 });
   await page.routeWebSocket((url) => url.port === (process.env.E2E_UI_PORT || '43111') && url.pathname === '/', () => {});
   const status = await (await page.request.get('/api/auth/status')).json();
@@ -43,10 +43,19 @@ test('the project sidebar exposes ended record deletion and cleans up the persis
     localStorage.setItem(`agentmanager-project-${userId}-${projectId}`, JSON.stringify(state));
   }, { userId: user.id, projectId: project.id, state: snapshot });
   await page.goto('/');
-  const sidebar = page.getByRole('complementary', { name: '会话列表', exact: true });
+  const projects = page.getByRole('navigation', { name: '项目导航', exact: true });
+  const history = projects.getByRole('button', { name: `${project.name} 的会话记录`, exact: true });
+  const collapsed = projects.getByRole('button', { name: `展开 ${project.name} 的 agent` });
+  const expanded = projects.getByRole('button', { name: `收起 ${project.name} 的 agent` });
   const table = page.getByRole('table', { name: '会话历史', exact: true });
   await expect(table).toHaveCount(0);
-  await sidebar.getByRole('button', { name: '会话记录', exact: true }).click();
+  await expect(history).toBeVisible();
+  await expect(history.locator('+ button')).toHaveAccessibleName(`在 ${project.name} 新建 agent`);
+  await expect(page.getByRole('complementary', { name: '会话列表', exact: true })
+    .getByRole('button', { name: '会话记录', exact: true })).toHaveCount(0);
+  await expanded.click();
+  await history.click();
+  await expect(collapsed).toHaveAttribute('aria-expanded', 'false');
   await expect(table.getByRole('columnheader').last()).toHaveText('操作');
   const remove = table.getByRole('button', { name: '删除会话 历史测试会话', exact: true });
   await expect(remove).toBeVisible();
@@ -75,12 +84,14 @@ test('the project sidebar exposes ended record deletion and cleans up the persis
   }).toBe(false);
   await table.getByRole('button', { name: '保留的会话', exact: true }).click();
   await expect(table).toHaveCount(0);
+  await collapsed.click();
   await expect(page.getByRole('navigation', { name: 'agent 列表' }).getByRole('button', { name: '保留的会话', exact: true }))
     .toHaveAttribute('aria-current', 'true');
 
   await page.setViewportSize({ width: 375, height: 812 });
   await page.getByRole('button', { name: '项目导航', exact: true }).click();
-  await sidebar.getByRole('button', { name: '会话记录', exact: true }).click();
+  await expect(history).toBeInViewport({ ratio: 1 });
+  await history.click();
   const mobileRemove = table.getByRole('button', { name: '删除会话 保留的会话', exact: true });
   await expect(mobileRemove).toBeInViewport({ ratio: 1 });
   await mobileRemove.click();

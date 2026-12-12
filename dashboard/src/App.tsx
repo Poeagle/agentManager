@@ -8,7 +8,7 @@ import { api, type AuthUser, type Session } from './lib/api';
 import { AuthGate } from './components/AuthGate';
 import { cleanupProjectStorage } from './lib/project-view-storage';
 import { confirmDiscardProject } from './lib/unsaved-files';
-import { X, LayoutGrid, ArrowUpCircle, Plus, Loader2, FolderOpen, PanelLeftClose, PanelLeftOpen, ChevronRight, UserRound, Radio, Monitor } from 'lucide-react';
+import { X, LayoutGrid, ArrowUpCircle, Plus, Clock, Loader2, FolderOpen, PanelLeftClose, PanelLeftOpen, ChevronRight, UserRound, Radio, Monitor } from 'lucide-react';
 import { workspaceTools, workspaceToolFor, type WorkspaceTool } from './lib/workspace-tools';
 import { droppedFiles, isFileDrag, type FileUploadRequest } from './lib/file-upload';
 import { hasPermission, usePermissions } from './lib/permissions';
@@ -960,6 +960,18 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
                           {!!notifications.data?.unread_by_project[tab.projectId]&&<span className="notification-tab-count" aria-label={`${notifications.data.unread_by_project[tab.projectId]} 条未读通知`}>{notifications.data.unread_by_project[tab.projectId]}</span>}
                         </button>
                       )}
+                      <button
+                        type="button"
+                        className="workspace-subtab-action workspace-project-history"
+                        aria-label={`${label} 的会话记录`}
+                        title="会话记录"
+                        onClick={() => {
+                          activateProject(tab.projectId);
+                          setFocusSessionId(`__workspace_history:${tab.projectId}`);
+                        }}
+                      >
+                        <Clock size={14} aria-hidden="true" />
+                      </button>
                       <button
                         type="button"
                         className="workspace-subtab-action workspace-project-create"

@@ -5,7 +5,7 @@ import {sessionAgent,agentNativeId,agentSupports} from '../lib/agents';
 import { useState, useEffect, useCallback, useRef, useMemo, memo } from 'react';
 import { createPortal } from 'react-dom';
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
-import { X, Download, TerminalSquare, Globe, Clock, Loader2, List, Search, CornerDownRight, ChevronRight, Link2, Users } from 'lucide-react';
+import { X, Download, TerminalSquare, Globe, Loader2, List, Search, CornerDownRight, ChevronRight, Link2, Users } from 'lucide-react';
 import type { FileUploadRequest } from '../lib/file-upload';
 import { Terminal } from './Terminal';
 import { SessionWorkspacePane } from './SessionWorkspacePane';
@@ -47,7 +47,7 @@ interface ProjectViewProps {
   active?: boolean;
   /** When true, disconnect terminal WebSockets while a global monitor is visible. */
   terminalsSuspended?: boolean;
-  /** When set, switch to this terminal session ID and clear it */
+  /** Workspace navigation request, cleared when handled */
   focusSessionId?: string | null;
   onFocusSessionHandled?: () => void;
   configuredHarnessUrl?: string;
@@ -622,6 +622,11 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
   // Focus a specific session when requested (e.g. from the admin monitor or a quick-launch command)
   useEffect(() => {
     if (!focusSessionId) return;
+    if (focusSessionId === `__workspace_history:${projectId}`) {
+      setActiveMode('history');
+      onFocusSessionHandled?.();
+      return;
+    }
     if (focusSessionId === '__workspace_terminal') {
       setActiveMode(harnessOpen ? lastSessionMode : 'terminal');
       if (activeTerminalId && lastSessionMode === 'terminal') focusTerminalById(activeTerminalId);
@@ -1601,20 +1606,8 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
           {projHydrated && projectHistoryLoaded ? '暂无会话' : '正在恢复会话…'}
         </p>}
       </nav>
-      <div className="workspace-session-navigation-actions">
-        <button
-          type="button"
-          className="workspace-session-more inline-flex shrink-0 items-center gap-1"
-          aria-current={active && activeMode === 'history' ? 'page' : undefined}
-          onClick={() => {
-            onActivateProject?.(projectId);
-            setActiveMode('history');
-          }}
-        >
-          <Clock size={13} aria-hidden="true" />
-          会话记录
-        </button>
-        {nestedSessionNavigation && (workspaceTabs.length > SESSION_PREVIEW_LIMIT || showSessionSearch) && <>
+      {nestedSessionNavigation && (workspaceTabs.length > SESSION_PREVIEW_LIMIT || showSessionSearch) && (
+        <div className="workspace-session-navigation-actions">
           {!sessionFilter && remainingSessions > 0 && (
             <button type="button" className="workspace-session-more" aria-expanded={showAllSessions} onClick={() => setShowAllSessions(open => !open)}>
               {showAllSessions ? '收起其余会话' : `展开其余 ${remainingSessions} 个会话`}
@@ -1634,8 +1627,8 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
           >
             <Search size={13} aria-hidden="true" />
           </button>
-        </>}
-      </div>
+        </div>
+      )}
     </aside>
   );
 
