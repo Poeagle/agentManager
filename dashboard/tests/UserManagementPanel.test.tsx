@@ -3,6 +3,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { UserManagementPanel } from '../src/components/UserManagementPanel';
+import { PermissionCenter } from '../src/components/PermissionCenter';
 import { api, type AuthUser, type MyPermissions } from '../src/lib/api';
 
 vi.mock('../src/lib/api', async (original) => {
@@ -66,6 +67,18 @@ async function show(permissions = fullPermissions) {
 function button(name:string) {
   return screen.getByRole('button',{name,exact:true});
 }
+
+it('opens the permitted resource directly without loading the user directory for project-only managers', async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+  const permissions: MyPermissions = {permissions:{project_access:'read'}, roles:[], catalog:[]};
+  render(<QueryClientProvider client={client}><PermissionCenter currentUser={users[1]} permissions={permissions}/></QueryClientProvider>);
+  expect(await screen.findByRole('table',{name:'项目列表'})).toBeVisible();
+  expect(screen.getByRole('button',{name:'项目授权',pressed:true})).toBeVisible();
+  expect(screen.queryByRole('button',{name:'角色定义'})).toBeNull();
+  expect(screen.queryByLabelText('搜索用户')).toBeNull();
+  expect(api.users.list).not.toHaveBeenCalled();
+  expect(api.rbac.assignableRoles).not.toHaveBeenCalled();
+});
 
 it('shows one user beside the searchable list and keeps drafts through selection and filtering', async () => {
   const user = await show();

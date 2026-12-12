@@ -1,8 +1,7 @@
 import {useState} from 'react';
 import {useQuery} from '@tanstack/react-query';
-import {BookOpen, Bot, Folder, ShieldCheck, Users, KeyRound} from 'lucide-react';
-import {ApiKeys} from './ApiKeys';
-import {api,type AuthUser,type MyPermissions,type Project} from '../lib/api';
+import {BookOpen, Bot, Folder, ShieldCheck} from 'lucide-react';
+import {api,type AuthUser,type MyPermissions} from '../lib/api';
 import {knowledgeApi,type PersonalKnowledgeAccess} from '../lib/shared-knowledge';
 import {featureAllowed,hasPermission} from '../lib/permissions';
 import {UserManagementPanel} from './UserManagementPanel';
@@ -15,32 +14,37 @@ import './PermissionCenter.css';
 
 export function PermissionCenter({currentUser,permissions}:{currentUser:AuthUser;permissions:MyPermissions}) {
   const canUse = hasPermission(permissions,'agent_api');
-  const sections = [
-    {name:'用户权限',icon:Users,allowed:hasPermission(permissions,'users')},
-    {name:'角色定义',icon:ShieldCheck,allowed:hasPermission(permissions,'roles')},
-    {name:'项目授权',icon:Folder,allowed:(canUse || hasPermission(permissions,'project_access')) && featureAllowed(permissions,'projects')},
-    {name:'agent 授权',icon:Bot,allowed:canUse && featureAllowed(permissions,'sessions') && featureAllowed(permissions,'session_access')},
-    {name:'知识与 Skill',icon:BookOpen,allowed:canUse && featureAllowed(permissions,'knowledge') && featureAllowed(permissions,'knowledge_access')},
-    {name:'我的 API Key',icon:KeyRound,allowed:featureAllowed(permissions,'api_keys')},
-  ].filter(item=>item.allowed);
-  const [selected,setSelected] = useState('');
-  const active = sections.find(item=>item.name===selected)?.name ?? sections[0]?.name;
-  const projects = useQuery({queryKey:['projects'],queryFn:()=>api.projects.list(),enabled:['项目授权','知识与 Skill'].includes(active) && featureAllowed(permissions,'projects')});
   const canEdit = hasPermission(permissions,'agent_api','write');
+  const resources = [
+    {
+      name:'角色定义', icon:ShieldCheck, allowed:hasPermission(permissions,'roles'),
+      content:<RoleManagementPanel permissions={permissions}/>,
+    },
+    {
+      name:'项目授权', icon:Folder, allowed:(canUse || hasPermission(permissions,'project_access')) && featureAllowed(permissions,'projects'),
+      content:<ProjectPermissions currentUser={currentUser} permissions={permissions}/>,
+    },
+    {
+      name:'agent 授权', icon:Bot, allowed:canUse && featureAllowed(permissions,'sessions') && featureAllowed(permissions,'session_access'),
+      content:<AgentPermissions readOnly={!canEdit || !featureAllowed(permissions,'sessions','write') || !featureAllowed(permissions,'session_access','write')}/>,
+    },
+    {
+      name:'知识与 Skill', icon:BookOpen, allowed:canUse && featureAllowed(permissions,'knowledge') && featureAllowed(permissions,'knowledge_access'),
+      content:<KnowledgePermissions permissions={permissions} readOnly={!canEdit || !featureAllowed(permissions,'knowledge','write') || !featureAllowed(permissions,'knowledge_access','write')}/>,
+    },
+  ].filter(item=>item.allowed);
   return <div className="permission-center">
-    <div className="permission-tabs" aria-label="权限管理分类">{sections.map(({name,icon:Icon})=><button key={name} type="button" aria-pressed={active===name} onClick={()=>setSelected(name)}><Icon size={15}/>{name}</button>)}</div>
-    {active==='用户权限' && <UserManagementPanel currentUser={currentUser} permissions={permissions}/>}
-    {active==='角色定义' && <RoleManagementPanel permissions={permissions}/>}
-    {active==='我的 API Key' && <div className="page-content min-h-0 overflow-auto"><ApiKeys permissions={permissions}/></div>}
-    {active==='项目授权' && (projects.error ? <p role="alert">{projects.error.message}</p> : projects.isPending ? <p>正在读取项目…</p> :
-      <ProjectPermissions projects={projects.data.projects.filter(project=>project.owner_id===currentUser.id || hasPermission(permissions,'project_access'))} currentUser={currentUser} permissions={permissions}/>)}
-    {active==='agent 授权' && <AgentPermissions readOnly={!canEdit || !featureAllowed(permissions,'sessions','write') || !featureAllowed(permissions,'session_access','write')}/>}
-    {active==='知识与 Skill' && <KnowledgePermissions projects={projects.data?.projects ?? []} skills={featureAllowed(permissions,'skills')} readOnly={!canEdit || !featureAllowed(permissions,'knowledge','write') || !featureAllowed(permissions,'knowledge_access','write')}/>}
-    {!active && <p>当前账号没有可管理的资源</p>}
+    {hasPermission(permissions,'users') || resources.length
+      ? <UserManagementPanel currentUser={currentUser} permissions={permissions} resources={resources}/>
+      : <p>当前账号没有可管理的资源</p>}
   </div>;
 }
 
-function ProjectPermissions({projects,currentUser,permissions}:{projects:Project[];currentUser:AuthUser;permissions:MyPermissions}) {
+function ProjectPermissions({currentUser,permissions}:{currentUser:AuthUser;permissions:MyPermissions}) {
+  const query = useQuery({queryKey:['projects'],queryFn:()=>api.projects.list()});
+  if (query.error) return <p role="alert">{query.error.message}</p>;
+  if (query.isPending) return <p>正在读取项目…</p>;
+  const projects = query.data.projects.filter(project=>project.owner_id===currentUser.id || hasPermission(permissions,'project_access'));
   return <PermissionDirectory label="项目" items={projects} columns={[
     {key:'owner',title:'所属用户',value:item=>item.owner?.display_name || item.owner?.username},
     {key:'path',title:'目录',value:item=>item.path},
@@ -63,8 +67,13 @@ function AgentPermissions({readOnly}:{readOnly:boolean}) {
   </PermissionDirectory>;
 }
 
-function KnowledgePermissions({projects,skills,readOnly}:{projects:Project[];skills:boolean;readOnly:boolean}) {
-  const [projectId,setProjectId] = useState('');
+function KnowledgePermissions({permissions,readOnly}:{permissions:MyPermissions;readOnly:boolean}) {
+  const skills = featureAllowed(permissions,'skills');
+  const canListProjects = featureAllowed(permissions,'projects');
+  const projectQuery = useQuery({queryKey:['projects'],queryFn:()=>api.projects.list(),enabled:canListProjects});
+  const projects = canListProjects ? projectQuery.data?.projects ?? [] : [];
+  const [selectedProject,setProjectId] = useState('');
+  const projectId = projects.some(project=>project.id===selectedProject) ? selectedProject : '';
   const scope = projectId ? 'private-project' : 'private-platform';
   const query = useQuery({queryKey:['permission-knowledge',projectId,skills],queryFn:async({signal})=>{
     const items:Array<{id:string;name:string;detail:string;archived?:boolean;target:PersonalKnowledgeAccess}> = [];

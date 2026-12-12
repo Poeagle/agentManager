@@ -16,16 +16,20 @@ test('permission center edits role and personal limits and loads project access 
     await page.getByRole('button',{name:'权限管理',exact:true}).click();
   };
   await open();
-  await page.getByRole('button',{name:'角色定义'}).click();
+  const sidebar = page.getByRole('complementary',{name:'用户列表'});
+  const resources = sidebar.getByRole('navigation',{name:'资源权限'});
+  await expect(page.getByLabel('权限管理分类')).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'我的 API Key'})).toHaveCount(0);
+  await expect(resources.getByRole('button')).toHaveText(['角色定义','项目授权','agent 授权','知识与 Skill']);
+  await resources.getByRole('button',{name:'角色定义'}).click();
   await page.getByRole('button',{name:'新建角色'}).click();
   await page.getByLabel('角色名称',{exact:true}).fill('协作成员');
   await page.getByRole('button',{name:'功能上限',exact:true}).click();
-  await page.getByLabel('Git 版本管理上限').selectOption('read');
+  await page.getByRole('region',{name:'角色定义'}).getByLabel('Git 版本管理上限').selectOption('read');
   await page.getByRole('button',{name:'保存角色',exact:true}).click();
   await expect(page.getByText('角色已保存')).toBeVisible();
   await expect(page.getByRole('table',{name:'角色授权'})).toBeVisible();
   await page.screenshot({path:testInfo.outputPath('permission-roles.png')});
-  await page.getByRole('button',{name:'用户权限'}).click();
   await page.getByRole('button',{name:username,exact:true}).click();
   await page.getByRole('button',{name:'角色与额度'}).click();
   await page.getByRole('checkbox',{name:'协作成员'}).check();
@@ -34,6 +38,12 @@ test('permission center edits role and personal limits and loads project access 
   await page.getByRole('button',{name:'功能权限'}).click();
   await expect(page.getByLabel('Git 版本管理上限')).toHaveValue('');
   await page.getByLabel('文件浏览与编辑上限').selectOption('none');
+  await resources.getByRole('button',{name:'agent 授权'}).click();
+  await expect(page.getByRole('table',{name:'agent列表'})).toBeVisible();
+  await resources.getByRole('button',{name:'知识与 Skill'}).click();
+  await expect(page.getByRole('table',{name:'知识与 Skill列表'})).toBeVisible();
+  await sidebar.getByRole('button',{name:username,exact:true}).click();
+  await expect(page.getByRole('combobox',{name:'文件浏览与编辑上限'})).toHaveValue('none');
   await page.getByRole('button',{name:'保存功能权限'}).click();
   await expect(page.getByText('功能权限已保存')).toBeVisible();
   const policy = await (await page.request.get(`/api/rbac/users/${user.id}/features`)).json();
@@ -47,7 +57,7 @@ test('permission center edits role and personal limits and loads project access 
     expect(await page.locator('.permission-center').evaluate(node=>node.scrollWidth<=node.clientWidth)).toBe(true);
     await page.screenshot({path:testInfo.outputPath(`permissions-${width}.png`)});
   }
-  await page.getByRole('dialog',{name:'平台管理'}).getByRole('button',{name:'项目授权',exact:true}).click();
+  await sidebar.getByRole('combobox',{name:'权限视图'}).selectOption({label:'项目授权'});
   await expect(page.getByLabel('搜索项目',{exact:true})).toBeVisible();
   const member = await browser.newContext();
   try {
@@ -121,18 +131,18 @@ test('projects and engines can be compared and edited in rows on desktop and pho
   }
   await panel.getByRole('button',{name:'项目与工具',exact:true}).click();
   await panel.getByRole('button',{name:'保存项目权限'}).click();
-  await expect(panel.getByText('项目权限已保存')).toBeVisible();
+  await expect(panel.getByRole('region',{name:'project-member 权限'}).getByText('项目权限已保存')).toBeVisible();
   for (const [index,level] of ['write','read'].entries()) {
     const data = await (await page.request.get(`/api/projects/${projects[index].id}/access`)).json();
     expect(data.access.find((entry:{user_id:string})=>entry.user_id===user.id)).toMatchObject({access_level:level,can_terminal:index===0});
   }
-  await panel.getByRole('button',{name:'项目授权',exact:true}).click();
+  await users.getByRole('combobox',{name:'权限视图'}).selectOption({label:'项目授权'});
   await panel.getByRole('button',{name:'展开项目 Console'}).click();
   const member = panel.getByRole('table',{name:'项目成员授权'}).getByRole('row').filter({hasText:'项目协作者'});
   await expect(member.getByLabel('Codex')).toBeChecked();
   await member.getByRole('button',{name:'撤销授权'}).click();
   await panel.getByRole('button',{name:'保存项目权限'}).click();
-  await expect(panel.getByText('项目权限已保存')).toBeVisible();
+  await expect(panel.getByRole('region',{name:'项目授权',exact:true}).getByText('项目权限已保存')).toBeVisible();
   await expect(member.getByRole('combobox')).toHaveValue('');
   await expect(member.getByRole('button',{name:'撤销授权'})).toHaveCount(0);
 });
@@ -153,6 +163,13 @@ test('management navigation fits desktop and phone in both themes', async ({page
       await page.setViewportSize({width,height:840});
       for (const theme of ['light','midnight']) {
         await page.evaluate(value=>document.documentElement.dataset.theme=value,theme);
+        const heading = page.locator('.manager-platform-header');
+        const styles = await heading.locator(':scope > h2, :scope > span').evaluateAll(nodes=>nodes.map(node=>{
+          const style = getComputedStyle(node);
+          return [style.fontSize,style.fontWeight,style.color];
+        }));
+        expect(styles).toHaveLength(2);
+        expect(styles[1]).toEqual(styles[0]);
         await expect.soft.poll(()=>content.evaluate(node=>node.scrollWidth-node.clientWidth),{message:`${name} ${width}`,timeout:1000}).toBeLessThanOrEqual(1);
         await page.screenshot({path:testInfo.outputPath(`management-${index}-${width}-${theme}.png`)});
       }

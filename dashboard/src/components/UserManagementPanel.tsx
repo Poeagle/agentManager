@@ -1,7 +1,7 @@
 import { useTableModel } from './table/use-table-model';
 import { DataTable } from './table/DataTable';
-import { Activity, useEffect, useRef, useState } from 'react';
-import { Ban, Check, CircleCheck, KeyRound, Plus, Search, Trash2, X } from 'lucide-react';
+import { Activity, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Ban, Check, CircleCheck, KeyRound, Plus, Search, Trash2, X, type LucideIcon } from 'lucide-react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { UserFeatures } from './PermissionEditor';
 import { api, type AuthUser, type MyPermissions } from '../lib/api';
@@ -21,10 +21,16 @@ function userAccess(user: AuthUser | undefined, permissions: MyPermissions) {
   };
 }
 
-export function UserManagementPanel({ currentUser, permissions }: { currentUser: AuthUser; permissions: MyPermissions }) {
+export function UserManagementPanel({ currentUser, permissions, resources = [] }: {
+  currentUser: AuthUser; permissions: MyPermissions;
+  resources?: Array<{name: string; icon: LucideIcon; content: ReactNode}>;
+}) {
   const client = useQueryClient();
-  const query = useQuery({ queryKey: ['users'], queryFn: api.users.list });
-  const rolesQuery = useQuery({ queryKey: ['rbac-assignable-roles'], queryFn: api.rbac.assignableRoles });
+  const canListUsers = hasPermission(permissions, 'users');
+  const query = useQuery({ queryKey: ['users'], queryFn: api.users.list, enabled: canListUsers });
+  const rolesQuery = useQuery({ queryKey: ['rbac-assignable-roles'], queryFn: api.rbac.assignableRoles, enabled: canListUsers });
+  const [view, setView] = useState('');
+  const resource = resources.find(item => item.name === view) ?? (canListUsers ? undefined : resources[0]);
   const [search, setSearch] = useState('');
   const [creating, setCreating] = useState(false);
   const [selectedId, setSelectedId] = useState('');
@@ -32,7 +38,7 @@ export function UserManagementPanel({ currentUser, permissions }: { currentUser:
   const [feedback, setFeedback] = useState<{id: string; message: string; error?: boolean}>();
   const [busyUserId, setBusyUserId] = useState<string | null>(null);
   const [deletingUser, setDeletingUser] = useState<AuthUser | null>(null);
-  const users = query.data?.users ?? [];
+  const users = canListUsers ? query.data?.users ?? [] : [];
   const roles = rolesQuery.data?.roles ?? [];
   const error = query.error ?? rolesQuery.error;
   const term = search.trim().toLowerCase();
@@ -45,7 +51,7 @@ export function UserManagementPanel({ currentUser, permissions }: { currentUser:
   const matches = items.filter(user => [user.name, user.username, user.roleNames, user.status, user.role === 'admin' ? '不限' : user.max_tabs]
     .some(value => String(value ?? '').toLowerCase().includes(term)));
   const selected = matches.find(user => user.id === selectedId) ?? matches.find(user => !user.disabled && user.role !== 'admin') ?? matches[0];
-  const activeId = creating ? undefined : selected?.id;
+  const activeId = creating || resource ? undefined : selected?.id;
   const activeButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (!activeId) return;
@@ -73,33 +79,48 @@ export function UserManagementPanel({ currentUser, permissions }: { currentUser:
     } catch (failure) { setFeedback({id:user.id, error:true, message:failure instanceof Error ? failure.message : '操作失败'}); }
     finally { setBusyUserId(null); }
   }
-  if (query.isPending || rolesQuery.isPending) return <p role="status">正在读取用户…</p>;
-  if (error) return <p role="alert">{error.message} <button onClick={()=>{void query.refetch();void rolesQuery.refetch();}}>重试</button></p>;
+  function selectView(name: string) {
+    setView(name);
+    setCreating(false);
+    setFeedback(undefined);
+  }
   const createLabel = creating ? '取消新建' : '新建用户';
   return <div className="permission-users">
-    <aside aria-label="用户列表" className="permission-users-sidebar">
+    <aside aria-label={canListUsers ? '用户列表' : '权限视图'} className="permission-users-sidebar">
       <div className="permission-tools">
-        <label className="permission-search"><Search size={15}/>
+        {resources.length > 0 && <select className="permission-view-picker" aria-label="权限视图" value={resource?.name ?? ''}
+          onChange={event => selectView(event.target.value)}>
+          {canListUsers && <option value="">用户权限</option>}
+          {resources.map(item => <option key={item.name}>{item.name}</option>)}
+        </select>}
+        {canListUsers && <label className="permission-search"><Search size={15}/>
           <input type="search" className="bg-transparent" aria-label="搜索用户" placeholder="搜索用户" value={search}
-            onChange={event => {setSearch(event.target.value); setFeedback(undefined);}}/>
-        </label>
+            onChange={event => {setSearch(event.target.value); setView(''); setFeedback(undefined);}}/>
+        </label>}
         {hasPermission(permissions,'users','write') && <button type="button" className="permission-create" title={createLabel} aria-label={createLabel}
-          onClick={() => {setCreating(!creating); setFeedback(undefined);}}>{creating ? <X size={16}/> : <Plus size={16}/>}</button>}
+          onClick={() => {setView(''); setCreating(!creating); setFeedback(undefined);}}>{creating ? <X size={16}/> : <Plus size={16}/>}</button>}
       </div>
-      <div className="permission-user-list">
-        {!matches.length && <small>暂无匹配的用户</small>}
+      {canListUsers && <div className="permission-user-list">
+        {error ? <p role="alert">{error.message} <button onClick={()=>{void query.refetch();void rolesQuery.refetch();}}>重试</button></p>
+          : query.isPending || rolesQuery.isPending ? <p role="status">正在读取用户…</p>
+          : !matches.length && <small>暂无匹配的用户</small>}
         {matches.map(user => <button key={user.id} type="button" aria-label={user.username} aria-pressed={activeId === user.id}
           ref={activeId === user.id ? activeButton : undefined} title={`${user.name} @${user.username} · ${user.roleNames}`}
-          onClick={() => {setSelectedId(user.id); setCreating(false); setFeedback(undefined);}}>
+          onClick={() => {setSelectedId(user.id); selectView('');}}>
           <strong>{user.name}</strong>
           {!!user.disabled && <small>已禁用</small>}
           {user.name !== user.username && <small className="permission-user-handle">@{user.username}</small>}
         </button>)}
-      </div>
+      </div>}
       {feedback?.id === '' && <span role="status">{feedback.message}</span>}
+      {resources.length > 0 && <nav className="permission-resource-list" aria-label="资源权限">
+        {resources.map(({name,icon:Icon}) => <button key={name} type="button" aria-pressed={resource?.name === name}
+          onClick={() => selectView(name)}><Icon size={15}/>{name}</button>)}
+      </nav>}
     </aside>
     <div className="permission-user-content">
-      {creating && <section className="permission-detail" aria-label="新建用户">
+      {resource && <section key={resource.name} className="permission-resource" aria-label={resource.name}>{resource.content}</section>}
+      {creating && !resource && hasPermission(permissions,'users','write') && <section className="permission-detail" aria-label="新建用户">
         <UserDetails roles={roles} permissions={permissions} onSaved={async id => {
           await onSaved(id);
           setSearch(''); setSelectedId(id); setCreating(false);

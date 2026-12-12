@@ -39,7 +39,6 @@ test('Platform management provides role configuration and enforces a monitoring-
   await roleDialog.getByRole('button', { name: '保存角色', exact: true }).click();
   await expect(dialog.getByRole('status')).toHaveText('角色已保存');
   await page.screenshot({ path: testInfo.outputPath('platform-role-matrix.png') });
-  await dialog.getByRole('button', { name: '用户权限', exact: true }).click();
   await dialog.getByRole('button', { name: '新建用户', exact: true }).click();
   const newUser = dialog.getByRole('region',{name:'新建用户'});
   await newUser.getByLabel('用户名', { exact: true }).fill('e2e-observer');
