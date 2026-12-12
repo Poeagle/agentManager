@@ -132,11 +132,13 @@ test('daily use groups in a centered dialog and updates from another project', a
     expect(close).not.toBeNull();
     expect(Math.abs(close!.y + close!.height/2 - heading!.y - heading!.height/2)).toBeLessThan(3);
     const switcher = dialog.getByRole('group',{name:'今日用量分组',exact:true});
+    await expect(switcher).toHaveCSS('border-top-width','0px');
+    await expect(switcher).toHaveCSS('background-color','rgba(0, 0, 0, 0)');
     const tableRegion = dialog.getByRole('region',{name:'可滚动的今日用量明细'});
     await expect.poll(async () => {
       const [controls, table] = await Promise.all([switcher.boundingBox(), tableRegion.boundingBox()]);
       return controls && table ? table.y - (controls.y + controls.height) : null;
-    }, {message:'The dimension switcher and table have separate visual boundaries', timeout:3000}).toBeGreaterThanOrEqual(14);
+    }, {message:'The dimension switcher has space above the table', timeout:3000}).toBeGreaterThanOrEqual(14);
   };
   await checkHeader();
   await expect(engines.getByRole('columnheader',{name:'模型',exact:true})).toBeVisible();
