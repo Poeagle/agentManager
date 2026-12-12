@@ -18,7 +18,11 @@ test('successive native reconnect notices update one compact card and survive re
  await page.request.put('/api/user-state/app',{data:{value:{projectTabs:[{projectId:project.id,projectName:project.name}],activeTab:`project-${project.id}`}}});
  await page.request.put(`/api/user-state/${encodeURIComponent(`project:${project.id}`)}`,{data:{value:{terminalInstances:[{id:session.id,label:'重连提示'}],activeTerminalId:session.id,explorerInstances:[],hiddenSessionIds:[]}}});
  let push!:(value:unknown)=>void;
- await page.routeWebSocket('**/conversation/stream*',socket=>{push=value=>socket.send(JSON.stringify(value));push({type:'snapshot',messages:[],busy:true,stage:'waiting',turn_id:'retry-turn'});});
+ let baseline: unknown = {type:'snapshot',messages:[],busy:true,stage:'waiting',turn_id:'retry-turn'};
+ await page.routeWebSocket('**/conversation/stream*',socket=>{
+  push=value=>socket.send(JSON.stringify(value));
+  push(baseline);
+ });
  try{
   await page.goto('/');await expect(page.getByText('检查连接',{exact:true})).toBeVisible();
   const message = (n:number) => ({
@@ -64,5 +68,26 @@ test('successive native reconnect notices update one compact card and survive re
   expect(await card.evaluate(node=>node.scrollWidth<=node.clientWidth)).toBe(true);
   await summary.click();
   await expect(original).toBeVisible();
+
+  const overload = {
+   ...message(1), id:'overload-wait', error:{code:'server_overloaded',will_retry:true},
+   timestamp:'2026-12-12T14:03:08.000Z',
+  };
+  const startedAt = '2026-12-12T14:04:49.000Z';
+  const waiting = {
+   busy:true, stage:'waiting', turn_id:'retry-turn',
+   native_retry:{message_id:overload.id,started_at:startedAt},
+  };
+  baseline = {type:'snapshot',messages:[overload],...waiting};
+  push(baseline);
+  const activeWait = page.locator('[data-chat-message-id="overload-wait"]');
+  await expect(activeWait).toContainText('模型服务繁忙 · 等待自动重试 1/5');
+  await expect(activeWait.locator('time')).toHaveAttribute('datetime',startedAt);
+  await page.reload();
+  await expect(activeWait).toContainText('模型服务繁忙 · 等待自动重试 1/5');
+  await activeWait.locator('summary').click();
+  await expect(activeWait).toContainText('无需再发消息');
+  push({type:'patch',upserts:[],deltas:[],state:{...waiting,stage:'tools',native_retry:null}});
+  await expect(activeWait).toContainText('模型服务重试 1/5 已结束');
  }finally{await page.request.delete(`/api/sessions/${session.id}`);await page.request.delete(`/api/projects/${project.id}`);}
 });

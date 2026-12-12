@@ -30,13 +30,13 @@ test('native retries recover on live tool activity and terminal failures survive
   const failure={id:errorId,role:'assistant',phase:'error',text,turn_id:turn,timestamp:time,streaming:false,error:{code:'server_overloaded',will_retry:false}};
   push(JSON.stringify({type:'snapshot',messages:[{...failure,error:{...failure.error,will_retry:true}}],busy:true,stage:'waiting',turn_id:turn}));
   const alert=chat.getByRole('alert');
-  await expect(alert).toContainText('执行遇到错误，正在自动重试');
+  await expect(alert).toContainText('模型服务繁忙 · 等待自动重试');
   push(JSON.stringify({type:'patch',upserts:[],deltas:[],state:{busy:true,stage:'tools',turn_id:turn,activities:[{
     id:'resumed-tool',label:'Run command · resume work',status:'running',turn_id:turn,
     after_message_id:errorId,started_at:'2026-10-30T07:30:02Z',
   }]}}));
   await expect(chat.getByText('Run command · resume work',{exact:true})).toBeVisible();
-  await expect(alert).toContainText('重试已结束');
+  await expect(alert).toContainText('模型服务重试 已结束');
   push(JSON.stringify({type:'snapshot',messages:[failure],busy:false,stage:'idle',turn_id:turn}));
   const errorSummary = alert.locator('summary');
   const hint = alert.getByText('当前模型繁忙', {exact:false});

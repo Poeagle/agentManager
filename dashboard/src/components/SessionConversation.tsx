@@ -128,6 +128,7 @@ interface LiveProgress {
   started_at: string | null;
   completed_at?: string | null;
   activities?: ConversationActivity[];
+  native_retry?: { message_id: string; started_at: string } | null;
   stage: "waiting" | "tools" | "answering" | "finishing" | "idle";
 }
 
@@ -633,15 +634,20 @@ export function SessionConversation({
     liveProgress.activities?.some((activity) => activityAfterRetry(activity, latestAssistant))
       ? latestAssistant
       : null;
-  const activeError =
+  const currentNativeRetry = liveProgress.native_retry;
+  const activeRetryMessage = currentNativeRetry
+    ? messages.find((message) => message.id === currentNativeRetry.message_id && message.error?.will_retry)
+    : undefined;
+  const activeError = activeRetryMessage ?? (
     latestAssistant?.phase === "error" &&
+    (!latestAssistant.error?.will_retry || currentNativeRetry === undefined) &&
     !resumedAfterRetry &&
     (liveState !== "connected" ||
       !liveProgress.turn_id ||
       !latestAssistant.turn_id ||
       latestAssistant.turn_id === liveProgress.turn_id)
       ? latestAssistant
-      : null;
+      : null);
   // A stream can start a new turn before the corresponding input appears in history.
   const newerLiveTurn = liveState === 'connected' && liveBusy && liveProgress.turn_id &&
     latestAssistant?.turn_id !== liveProgress.turn_id &&
@@ -871,6 +877,7 @@ export function SessionConversation({
           started_at: frame.started_at || null,
           completed_at: frame.completed_at || null,
           activities: Array.isArray(frame.activities) ? frame.activities : [],
+          native_retry: frame.native_retry,
           stage: frame.stage,
         });
       if (!frame.busy && frame.stage && !["waiting", "tools", "answering", "finishing"].includes(frame.stage))
@@ -2183,7 +2190,9 @@ export function SessionConversation({
         active={active}
         beforeAnswer={beforeAnswer}
         generatedImages={message.turn_id ? generatedImagesByTurn.get(message.turn_id) : undefined}
-        message={message.id===streamingId&&streamingStatistics?{...message,statistics:streamingStatistics}:message}
+        message={message.id === currentNativeRetry?.message_id && message.error?.will_retry
+          ? { ...message, timestamp: currentNativeRetry.started_at }
+          : message.id === streamingId && streamingStatistics ? { ...message, statistics: streamingStatistics } : message}
         streaming={message.id === streamingId}
         retrying={
           message.id === activeError?.id &&
@@ -2570,7 +2579,7 @@ export function SessionConversation({
                       : activeError
                         ? activeError.error?.will_retry
                           ? busy
-                            ? "An error occurred; retrying…"
+                            ? "等待模型服务自动重试…"
                             : "Retry ended"
                           : "Turn failed; resolve the error and retry"
                         : ended

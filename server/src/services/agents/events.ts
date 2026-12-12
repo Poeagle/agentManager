@@ -28,6 +28,8 @@ type AgentStreamEvent = {
     turn_id: string | null;
     started_at: string | null;
     completed_at: string | null;
+    /** Current native retry notice. Null confirms the wait ended. */
+    native_retry?: {message_id: string; started_at: string} | null;
     stage: 'waiting' | 'tools' | 'answering' | 'finishing' | 'idle';
 } | {
     type: 'unavailable';

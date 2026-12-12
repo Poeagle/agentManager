@@ -113,7 +113,7 @@ const entries = [
     ['POST /api/sessions/:id/paste-file', '把文件上传为 agent 会话附件', 'Query: filename. Body: raw file bytes', 'http'],
     ['WS /api/terminal/:sessionId', '连接终端，读取屏幕或发送终端输入', 'Query: passive=1 只读, cursor?, attempt?. JSON frames: resize(cols,rows), input(data,paste), refresh, ping', 'socket'],
     ['WS /api/sessions/:id/agent', '连接会话 Agent，观察状态和发送交互事件', undefined, 'socket'],
-    ['WS /api/sessions/:id/conversation/stream', '订阅原生会话实时消息和交互', 'Query: protocol=2 读取增量消息', 'socket'],
+    ['WS /api/sessions/:id/conversation/stream', '订阅原生会话实时消息和交互 模型服务繁忙 自动重试等待', 'Query: protocol=2 读取增量消息。native_retry 标识正在等待的原生重试，null 表示等待结束。', 'socket'],
   ]),
   ...operations('项目文件', [
     ['GET /api/files', '列出项目目录的文件', 'Query: path, project_id?, showHidden?'],

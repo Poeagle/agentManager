@@ -34,13 +34,14 @@ beforeEach(async()=>{
       if((method==='turn/start'||method==='turn/steer')&&dropDispatch){socket.terminate();return;}
       if(method==='thread/queue/add')queueEntries.push({id:`queued-${queueEntries.length}`,clientUserMessageId:params.clientUserMessageId,input:params.input});
       if(method==='thread/queue/add'||method==='thread/queue/list'){socket.send(JSON.stringify({id,result:method==='thread/queue/add'?{queuedSubmission:queueEntries.at(-1)}:{data:queueEntries}}));return;}
-      const result=method==='turn/steer'?{turnId:params.expectedTurnId}:method==='thread/start'?{thread:{id:'019ff001-8888-7888-8888-888888888888'}}:method==='thread/resume'?{thread:{id:params.threadId,status:{type:'idle'}}}:method==='thread/read'?{thread:{status:{type:active?'active':loaded?'idle':'notLoaded'}}}:method==='thread/turns/list'?{data:active?[{id:'turn',status:'inProgress',items:params.itemsView==='summary'&&!oversizedSummary?baselineItems.map(item=>{const {aggregatedOutput,...summary}=item;return summary;}):baselineItems}]:baselineFailure?[{id:'turn',status:'failed',error:baselineFailure,completedAt:1793340000,items:[]}]:[]}:{};
+      const result=method==='turn/steer'?{turnId:params.expectedTurnId}:method==='thread/start'?{thread:{id:'019ff001-8888-7888-8888-888888888888'}}:method==='thread/resume'?{thread:{id:params.threadId,status:{type:'idle'}}}:method==='thread/read'?{thread:{status:{type:active?'active':loaded?'idle':'notLoaded'}}}:method==='thread/turns/list'?{data:active?[{id:'turn',status:'inProgress',items:params.itemsView==='summary'&&!oversizedSummary?baselineItems.map(item=>{const {aggregatedOutput,...summary}=item;return summary;}):baselineItems}]:baselineFailure?[{id:'turn',status:'failed',error:baselineFailure,completedAt:baselineFailureCompletedAt,items:[]}]:[]}:{};
       socket.send(JSON.stringify({id,result}));
     });
   });
   await new Promise<void>(resolve=>server.listen(path,resolve));
 });
 afterEach(async()=>{stop?.();stop=undefined;for(const client of wss.clients) client.terminate();await new Promise<void>(resolve=>wss.close(()=>resolve()));await new Promise<void>(resolve=>server.close(()=>resolve()));vi.unstubAllEnvs();rmSync(dir,{recursive:true,force:true});});
+let baselineFailureCompletedAt = 1793340000;
 const send=(method:string,params:unknown)=>peer.send(JSON.stringify({method,params}));
 describe('native Codex conversation streaming',()=>{
   it('passes only the new thread shell its tab credential and retains model settings',async()=>{
@@ -340,11 +341,49 @@ describe('native Codex conversation streaming',()=>{
     await vi.waitFor(()=>{const frame=frames.at(-1);expect(frame?.type==='snapshot'&&frame.messages.filter(message=>message.phase==='error')).toHaveLength(1);});
     expect(JSON.stringify(frames)).not.toContain('PRIVATE');
   });
+  it('keeps an upstream retry active through older tool completion and clears it on new model output', async () => {
+    const failure = vi.fn();
+    stop = observeCodexConversation('thread', frame => frames.push(frame), failure);
+    await vi.waitFor(() => expect(requests).toContain('thread/turns/list'));
+    send('turn/started', { threadId: 'thread', turn: { id: 'turn' } });
+    const tool = { id: 'running-tool', type: 'commandExecution', command: 'npm test' };
+    send('item/started', { threadId: 'thread', turnId: 'turn', item: tool });
+    const error = { message: 'Reconnecting... 1/5', codexErrorInfo: 'serverOverloaded' };
+    send('error', { threadId: 'thread', turnId: 'turn', error, willRetry: true });
+    await vi.waitFor(() => expect(frames.at(-1)).toMatchObject({
+      busy: true, native_retry: { message_id: expect.any(String), started_at: expect.any(String) },
+    }));
+    const retry = (frames.at(-1) as any).native_retry;
+    send('item/completed', { threadId: 'thread', turnId: 'turn', item: tool });
+    await vi.waitFor(() => expect(frames.at(-1)).toMatchObject({
+      native_retry: retry, activities: [{ id: tool.id, status: 'completed' }],
+    }));
+    send('item/agentMessage/delta', { threadId: 'thread', turnId: 'turn', itemId: 'answer', delta: 'Continuing' });
+    await vi.waitFor(() => expect(frames.at(-1)).toMatchObject({
+      busy: true, native_retry: null, messages: expect.arrayContaining([expect.objectContaining({ text: 'Continuing' })]),
+    }));
+    expect(failure).toHaveBeenCalledExactlyOnceWith('turn', error, true);
+    expect(submissions).toEqual([]);
+  });
   it('restores the latest failed turn on reconnect without executing anything',async()=>{
     baselineFailure={message:'Selected model is at capacity. Please try a different model.',codexErrorInfo:'serverOverloaded'};
-    stop=observeCodexConversation('thread',frame=>frames.push(frame));
+    const failure = vi.fn();
+    stop=observeCodexConversation('thread',frame=>frames.push(frame),failure);
     await vi.waitFor(()=>expect(frames.at(-1)).toMatchObject({type:'snapshot',busy:false,messages:[{phase:'error',error:{code:'server_overloaded',will_retry:false}}]}));
+    expect(failure).not.toHaveBeenCalled();
     expect(requests).not.toContain('turn/start');
+  });
+  it('reports a recent confirmed capacity failure after the native connection missed it', async () => {
+    baselineFailure = { message: 'Selected model is at capacity.', codexErrorInfo: 'serverOverloaded' };
+    baselineFailureCompletedAt = Math.floor(Date.now() / 1000) - 1;
+    const failure = vi.fn();
+    try {
+      stop = observeCodexConversation('thread', frame => frames.push(frame), failure);
+      await vi.waitFor(() => expect(failure).toHaveBeenCalledExactlyOnceWith('turn', baselineFailure, false));
+      expect(requests).not.toContain('turn/start');
+    } finally {
+      baselineFailureCompletedAt = 1793340000;
+    }
   });
   it('keeps native automatic retries busy and updates the same error when retrying finally fails',async()=>{
     stop=observeCodexConversation('thread',frame=>frames.push(frame));await vi.waitFor(()=>expect(requests).toContain('thread/turns/list'));

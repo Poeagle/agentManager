@@ -15,7 +15,7 @@ import {conversationImagePaths,nativeConversationInput,type ConversationAttachme
 import {extractAgentMessages} from '../../prompt-context.js';
 import {conversationMessageId,type ConversationMessage} from '../../conversation-reader.js';
 import {codexAccountHandoffReason} from './quota-error.js';
-import {conversationErrorMessage} from '../../conversation-error.js';
+import {conversationErrorMessage,retryableConversationError} from '../../conversation-error.js';
 import {activityResultPreview,conversationActivity,type ConversationActivity} from '../../conversation-activity.js';
 import {nativeUsageFrame} from '../../conversation-usage.js';
 import {codexMessagePhase} from './text.js';
@@ -429,6 +429,7 @@ export function observeCodexConversation(threadId:string,emit:(frame:Conversatio
   const runtimeSource=randomUUID();let finishedState:CodexState='unknown';
   let turnId:string|null=null,startedAt:string|null=null,completedAt:string|null=null;
   let stage:'waiting'|'tools'|'answering'|'finishing'|'idle'='idle';
+  let nativeRetry: import('../events.js').AgentStreamSnapshot['native_retry'];
   let compaction:ConversationCompaction|null=null;
   let revision=0;
   let retry:ReturnType<typeof setTimeout>|undefined;
@@ -442,7 +443,7 @@ export function observeCodexConversation(threadId:string,emit:(frame:Conversatio
     flush=undefined;
     if(!closed&&(busy||finishedState!=='unknown')){rememberLiveCodexInput(threadId,runtimeSource,busy?turnId:null);setLiveCodexRuntime(threadId,runtimeSource,[...interactions.values()].some(entry=>entry.card.blocking&&!entry.card.submitted)?'waiting_for_input':busy?'running':finishedState);}
     if(closed)return;
-    const state={interactions:[...interactions.values()].map(entry=>entry.card),activities:[...activities.values()],compaction,busy,connected:true as const,turn_id:turnId,started_at:startedAt,completed_at:completedAt,stage};
+    const state={interactions:[...interactions.values()].map(entry=>entry.card),activities:[...activities.values()],compaction,busy,connected:true as const,turn_id:turnId,started_at:startedAt,completed_at:completedAt,stage,...nativeRetry===undefined?{}:{native_retry:nativeRetry}};
     const fingerprint=JSON.stringify(state);
     if(!options.incremental||full){emit({type:'snapshot',...state,messages:[...items.values()].map(item=>item.message).filter(visible)});full=false;}
     else{
@@ -453,11 +454,14 @@ export function observeCodexConversation(threadId:string,emit:(frame:Conversatio
     dirty.clear();deltas.clear();lastState=fingerprint;
   }
   function changed(immediate=false){if(immediate){clearTimeout(flush);snapshot();}else if(!flush)flush=setTimeout(snapshot,25);}
+  function endNativeRetry() {
+    if (nativeRetry) nativeRetry = null;
+  }
   function applyNativeState(state:unknown) {
     if(!['idle','active','systemError'].includes(String(state)))return;
     busy=state==='active';
     if(state==='systemError')finishedState='failed';else if(state==='idle'&&finishedState==='unknown')finishedState='idle';
-    if(!busy){if(compaction?.status==='running')compaction={...compaction,status:state==='systemError'?'failed':'interrupted',completed_at:new Date().toISOString()};stage='idle';for(const item of items.values())if(item.message.streaming){item.message={...item.message,timestamp:null,streaming:false};dirty.add(item.message.id);}}
+    if(!busy){endNativeRetry();if(compaction?.status==='running')compaction={...compaction,status:state==='systemError'?'failed':'interrupted',completed_at:new Date().toISOString()};stage='idle';for(const item of items.values())if(item.message.streaming){item.message={...item.message,timestamp:null,streaming:false};dirty.add(item.message.id);}}
     changed(true);
   }
   async function syncNativeState() {
@@ -477,6 +481,10 @@ export function observeCodexConversation(threadId:string,emit:(frame:Conversatio
   function unavailable(reconnect=false,retrying=false) {if(!closed) emit({type:'unavailable',reconnect,...retrying?{retrying:true}:{},reason:'当前会话尚未连接实时事件，已完成的回复仍会自动更新。'});}
   function reportError(id:string,error:unknown,willRetry:boolean,timestamp:string|null,live=false) {
     const message=conversationErrorMessage(id,error,willRetry,timestamp);if(!message)return;
+    if (willRetry && timestamp) {
+      turnId ??= id;
+      nativeRetry = {message_id: message.id, started_at: timestamp};
+    } else endNativeRetry();
     if(live)onFailure?.(id,error,willRetry);
     items.delete(`error:${message.id}`);items.set(`error:${message.id}`,{message,phase:'error'});dirty.add(message.id);publicItems.set(message.id,`error:${message.id}`);
     if(!willRetry)interactions.clear();
@@ -540,6 +548,7 @@ export function observeCodexConversation(threadId:string,emit:(frame:Conversatio
     const remaining=CODEX_REASONING_LIMIT-group.reduce((sum,part)=>sum+part.length,0);
     if(!remaining)return;
     group[index]=(group[index]??'')+data.delta.slice(0,remaining);
+    endNativeRetry();
     stage='answering';
     publishReasoning(id,turnId,parts,true);
   }
@@ -612,6 +621,7 @@ export function observeCodexConversation(threadId:string,emit:(frame:Conversatio
           if(!busy)finishedState=turn.status==='failed'?'failed':turn.status==='interrupted'?'interrupted':'idle';
           turnId=turn.id;startedAt=typeof turn.startedAt==='number'?new Date(turn.startedAt*1000).toISOString():null;
           completedAt=typeof turn.completedAt==='number'?new Date(turn.completedAt*1000).toISOString():null;
+          if (!busy || !sameTurn) endNativeRetry();
           if(!busy)stage='idle';else if(!sameTurn || stage==='idle')stage='waiting';
         }
         // A recovery response is an older prefix. It may fill missing items,
@@ -632,10 +642,12 @@ export function observeCodexConversation(threadId:string,emit:(frame:Conversatio
         if(!busy&&!newer)for(const item of turn.items||[])if(item.type==='contextCompaction'){acceptActivity(item,true,true);if(compaction&&turn.status==='interrupted')compaction={...compaction,status:'interrupted'};}
         if(turn.error&&!newer){
           const ended=typeof turn.completedAt==='number'?turn.completedAt*1000:null;
-          // Recover only a recent terminal account rejection if the live frame was missed.
-          const age=ended===null?Infinity:Date.now()-ended;
-          const recentHandoff=turn.status==='failed'&&age>=0&&age<=5*60_000&&!!codexAccountHandoffReason(turn.error);
-          reportError(turn.id,turn.error,false,ended===null?null:new Date(ended).toISOString(),recentHandoff);
+          // Recover a recently missed terminal failure. The retry manager still
+          // verifies the latest turn, permissions, queue and durable budget.
+          const age = ended === null ? Infinity : Date.now() - ended;
+          const recover = turn.status === 'failed' && age >= 0 && age <= 5*60_000 &&
+            (!!codexAccountHandoffReason(turn.error) || retryableConversationError(turn.error));
+          if (turn.status === 'failed') reportError(turn.id,turn.error,false,ended===null?null:new Date(ended).toISOString(),recover);
         }
         // The baseline is an ordered prefix; fresh events may already have
         // inserted later items while the request was in flight.
@@ -701,12 +713,22 @@ export function observeCodexConversation(threadId:string,emit:(frame:Conversatio
       // the prior turn first so its accepted user message cannot disappear.
       if(flush){clearTimeout(flush);snapshot();}
       items.clear();publicItems.clear();dirty.clear();deltas.clear();full=true;activities.clear();compaction=null;interactions.clear();busy=true;completedAt=null;turnId=data.turn?.id||null;
+      endNativeRetry();
       finishedState='unknown';
       startedAt=typeof data.turn?.startedAt==='number'?new Date(data.turn.startedAt*1000).toISOString():new Date().toISOString();
       stage='waiting';changed(true);
     }
     else if(frame.method==='item/started'||frame.method==='item/completed') {
       if(data.item?.type==='reasoning'&&(!busy||data.turnId!==turnId))return;
+      if (nativeRetry && data.turnId === turnId) {
+        const item = data.item;
+        const started = data.startedAtMs ?? item?.startedAtMs;
+        const modelItem = ['agentMessage','reasoning'].includes(item?.type);
+        const toolStarted = frame.method === 'item/started' && !!conversationActivity(item, false, undefined, null);
+        // User input and completion of work already running do not confirm a retry.
+        if (toolStarted || (modelItem && (frame.method === 'item/started' ||
+            (typeof started === 'number' ? started >= Date.parse(nativeRetry.started_at) : !items.has(item.id))))) endNativeRetry();
+      }
       if(data.item?.type==='contextCompaction'&&frame.method==='item/started'){busy=true;stage='tools';}
       acceptActivity({...data.item,...(typeof data.startedAtMs==='number'?{startedAtMs:data.startedAtMs}:{}),...(typeof data.completedAtMs==='number'?{completedAtMs:data.completedAtMs}:{})},frame.method==='item/completed');
       acceptItem(data.item,data.turnId,frame.method==='item/started',frame.method==='item/completed'?(data.completedAtMs??data.item?.completedAtMs??Date.now()):(data.startedAtMs??data.item?.startedAtMs));
@@ -723,6 +745,7 @@ export function observeCodexConversation(threadId:string,emit:(frame:Conversatio
       const item=items.get(data.itemId);
       if(item){const offset=item.message.text.length,text=data.delta.slice(0,Math.max(0,128*1024-offset));
         if(!text.length)return;
+        if (data.turnId === turnId) endNativeRetry();
         item.message={...item.message,text:item.message.text+text,streaming:true};
         if(offset===0)dirty.add(item.message.id); // Empty starts are omitted from public frames; seed the first visible text.
         const pending=deltas.get(item.message.id);deltas.set(item.message.id,{id:item.message.id,offset:pending?.offset??offset,text:(pending?.text||'')+text});
@@ -736,6 +759,7 @@ export function observeCodexConversation(threadId:string,emit:(frame:Conversatio
       // A completed compaction is its own step. Later turn completion must not
       // extend its duration or make an old completion look newly finished.
       if(compaction?.status==='running'){const status=data.turn?.status==='interrupted'?'interrupted':data.turn?.status==='failed'?'failed':'completed';compaction={...compaction,status,completed_at:completedAt,duration_ms:compaction.started_at?Math.max(0,Date.parse(completedAt!)-Date.parse(compaction.started_at)):compaction.duration_ms};}
+      endNativeRetry();
       interactions.clear();busy=false;stage='idle';
       if(completed)finalizeImplicitAssistant();
       for(const item of items.values())if(item.message.streaming){item.message={...item.message,timestamp:completedAt,streaming:false};dirty.add(item.message.id);}

@@ -932,6 +932,24 @@ describe('conversation send transaction', () => {
     act(()=>first.emit({type:'snapshot',messages:[{...item,text:'部分输出继续'}],busy:true,stage:'answering'}));
     await waitFor(()=>expect(screen.getByText('Streaming')).toBeInTheDocument());expect(screen.getByText('部分输出继续')).toBeInTheDocument();
   });
+  it('keeps the latest native overload wait visible even when its reused error card is older than tool activity', async () => {
+    await mount();
+    const retry = {
+      id: 'native-retry', role: 'assistant', phase: 'error', text: 'Reconnecting... 1/5', turn_id: 'retry-turn',
+      timestamp: '2026-11-22T07:34:50Z', error: { code: 'server_overloaded', will_retry: true },
+    };
+    const state = {
+      busy: true, stage: 'tools', turn_id: 'retry-turn',
+      native_retry: { message_id: retry.id, started_at: '2026-11-22T07:35:50Z' },
+      activities: [{ id: 'old', label: 'Earlier tool', status: 'completed', turn_id: 'retry-turn', started_at: '2026-11-22T07:35:12Z' }],
+    };
+    act(() => Socket.latest.emit({ type: 'snapshot', messages: [retry], ...state }));
+    const card = await screen.findByRole('alert');
+    expect(card).toHaveTextContent('模型服务繁忙 · 等待自动重试 1/5');
+    expect(card.querySelector('time')).toHaveAttribute('datetime', state.native_retry.started_at);
+    act(() => Socket.latest.emit({ type: 'patch', upserts: [], deltas: [], state: { ...state, native_retry: null } }));
+    expect(card).toHaveTextContent('模型服务重试 1/5 已结束');
+  });
   it('ends a native retry when the same turn starts tools without emitting another message', async () => {
     await mount();
     const socket = Socket.latest;

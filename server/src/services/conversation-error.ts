@@ -12,3 +12,11 @@ export function conversationErrorMessage(turnId:string,error:unknown,willRetry:b
   const id=createHash('sha256').update(JSON.stringify([turnId,'error',code||'',text])).digest('hex').slice(0,32);
   return {id,role:'assistant' as const,phase:'error' as const,text,turn_id:turnId,timestamp,streaming:false,error:{...(code?{code}:{}),will_retry:willRetry}};
 }
+
+/** Deliberately narrow: permanent errors and uncertain transport outcomes never
+ * generate another execution. Native willRetry notifications belong to Codex. */
+export function retryableConversationError(error:unknown):boolean {
+  const message=conversationErrorMessage('retry',error,false,null);
+  if(!message)return false;
+  return /^_?server_overloaded$/.test(message.error?.code||'')||/selected model is at capacity|model (?:is )?(?:at capacity|overloaded)|server (?:is )?(?:overloaded|at capacity)|temporarily (?:overloaded|unavailable)/i.test(message.text);
+}

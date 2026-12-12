@@ -4,7 +4,8 @@ import {randomUUID} from 'crypto';
 import type {AgentStreamFrame as ConversationStreamFrame} from './agents/events.js';
 import {agentForSession} from './agents/index.js';
 import {sessionAgentContext} from './agents/session.js';
-import {conversationErrorMessage} from './conversation-error.js';
+import {retryableConversationError} from './conversation-error.js';
+export {retryableConversationError} from './conversation-error.js';
 import {broadcastEphemeral} from './event-store.js';
 
 const DELAYS=[10_000,20_000,40_000] as const;
@@ -31,13 +32,6 @@ export interface RetryDependencies {
   };
 }
 
-/** Deliberately narrow: permanent errors and uncertain transport outcomes never
- * generate another execution. Native willRetry notifications belong to Codex. */
-export function retryableConversationError(error:unknown):boolean {
-  const message=conversationErrorMessage('retry',error,false,null);
-  if(!message)return false;
-  return /^_?server_overloaded$/.test(message.error?.code||'')||/selected model is at capacity|model (?:is )?(?:at capacity|overloaded)|server (?:is )?(?:overloaded|at capacity)|temporarily (?:overloaded|unavailable)/i.test(message.text);
-}
 export const instruction='<task_notification>\n上一次执行因模型服务暂时繁忙而中断。请在当前会话中继续用户尚未完成的任务。先核对已经完成或结果未确认的操作，避免重复执行；不要重新开始已经完成的工作。\n</task_notification>';
 
 export {inspectRetryThread,startRetryTurn} from './agents/codex/retry.js';

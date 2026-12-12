@@ -403,7 +403,11 @@ export const ConversationBubble = memo(function ConversationBubble({
   if (message.phase === "error") {
     const summary = message.text.trim().split(/\r?\n/, 1)[0];
     const reconnect = message.error?.will_retry && summary.match(/^Reconnecting(?:\.\.\.|…)\s+(\d+\/\d+)$/i);
-    const label = reconnect
+    const capacityWait = message.error?.will_retry && message.error.code === "server_overloaded";
+    const attempt = reconnect ? ` ${reconnect[1]}` : "";
+    const label = capacityWait
+      ? retrying ? `模型服务繁忙 · 等待自动重试${attempt}` : `模型服务重试${attempt} 已结束`
+      : reconnect
       ? `${retrying ? "正在重连" : "重连"} ${reconnect[1]}${retrying ? "" : " 已结束"}`
       : message.error?.will_retry
         ? retrying ? "执行遇到错误，正在自动重试" : "重试已结束"
@@ -427,6 +431,9 @@ export const ConversationBubble = memo(function ConversationBubble({
               ? "Provider 实际路由到了不同模型。该结果未被当作所选模型，请检查 Provider 的模型映射或上游路由。"
             : "本轮已停止。请根据错误信息处理后再试。"
     );
+    const retryHint = retrying ? capacityWait
+      ? "模型服务要求等待后再试。Codex 会自动继续，可能需要几分钟，无需再发消息。"
+      : "Codex 正在自动重试，无需再次发送消息。" : undefined;
     const preview = hint && summary ? summary : undefined;
     const renderCard = ({ title = preview ?? label, pending, action, error }: ConversationRetryPresentation) => (
       <article
@@ -458,7 +465,7 @@ export const ConversationBubble = memo(function ConversationBubble({
         >
           <div className="session-chat-error-detail">
             {message.text && <p className="session-chat-error-original">{message.text}</p>}
-            {hint && <p className="session-chat-error-hint">{hint}</p>}
+            {(retryHint || hint) && <p className="session-chat-error-hint">{retryHint || hint}</p>}
           </div>
         </ConversationCard>
         <div className="session-chat-error-actions">
