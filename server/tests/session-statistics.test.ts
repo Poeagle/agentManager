@@ -6,7 +6,7 @@ import { closeDb, getDb, initDb } from '../src/db/index.js';
 import { agentContext, getAgent } from '../src/services/agents/index.js';
 import { nativeItemId } from '../src/services/agents/session-fact-values.js';
 import { beginSessionAction, collectSessionStatisticsInventory, readChangedSessionStatistics, readSessionCacheDrops, readSessionMetadata, readSessionMetadataDetails,
-  readSessionCacheMissCost, readSessionProgress, readSessionUsageIntervals, stopSessionStatistics, updateSessionFacts, type SessionUsagePageQuery } from '../src/services/session-statistics.js';
+  readSessionCacheMissCost, readSessionListUsage, readSessionProgress, readSessionUsageIntervals, stopSessionStatistics, updateSessionFacts, type SessionUsagePageQuery } from '../src/services/session-statistics.js';
 import type { AgentStatisticsInterval } from '../src/services/agents/types.js';
 import { createTestDatabase } from './helpers/database.js';
 import { updateAgentManagement } from '../src/services/agents/management-store.js';
@@ -51,6 +51,21 @@ beforeEach(async()=>{
 afterEach(async()=>{await stopSessionStatistics();vi.restoreAllMocks();vi.unstubAllEnvs();fixture.cleanup();});
 
 describe('persisted session statistics',()=>{
+  it('includes saved requests across days in the session list usage', async () => {
+    const first=tokens(1000,800), second=tokens(2000,1500);
+    await writeFile(file,
+      row(0,'session_meta',{id:'codex-session'})+
+      event(1,'task_started',{turn_id:'first'})+row(2,'turn_context',{turn_id:'first',model:'gpt-6.1-sol'})+
+      user(3,'first')+answer(4,'first-answer','final_answer')+receipt(5,'r1','first',first)+event(6,'task_complete',{turn_id:'first'})+
+      event(86400,'task_started',{turn_id:'second'})+row(86401,'turn_context',{turn_id:'second',model:'gpt-6.1-sol'})+
+      user(86402,'second')+answer(86403,'second-answer','final_answer')+
+      receipt(86404,'r2','second',second)+event(86405,'task_complete',{turn_id:'second'}));
+    await updateSessionFacts(codex,file);
+    expect(readSessionListUsage([codex.session]).get('tab')).toMatchObject({
+      requests:2,tokens:{total_tokens:first.total_tokens+second.total_tokens,input_tokens:3000,cached_input_tokens:2300},
+    });
+  });
+
   it('projects official API costs onto live Items, Progress and Finals, and persists them',async()=>{
     updateAgentManagement('codex',()=>({defaults:{},providers:[{id:'ds',name:'DS',kind:'responses',enabled:true,fields:{baseUrl:'https://api.deepseek.com/v1',models:['deepseek-flash']}}]}));
     const api=agentContext({...codex.session,agent_environment_id:'provider:ds'});

@@ -69,45 +69,28 @@ it('shows ready projects and only requests lightweight lists even with cached fu
   }
 });
 
-it('renders saved usage beside the bound account and uses that account’s quota snapshot time', async () => {
-  const timestamp = '2026-12-12T08:05:00.000Z';
+it('shows lifetime usage in sortable columns without the account and handles missing data', async () => {
   records = [
-    {...ended, agent_environment_id:'account:backup', agent_account_label:'备用账号',
-      recorded_usage:{tokens:{total_tokens:1000,input_tokens:900,cached_input_tokens:450,output_tokens:100},
-        requests:2,tool_calls:3,tool_rounds:1,complete:true,cost:{amount:0.3,unit:'USD',complete:true}}},
+    {...ended, agent_account_label:'备用账号',
+      recorded_usage:{tokens:{total_tokens:1000,input_tokens:900,cached_input_tokens:450,output_tokens:100,reasoning_output_tokens:30},
+        requests:2,tool_calls:3,tool_rounds:1,complete:true,cost:{amount:0.3,unit:'USD',complete:true,
+          breakdown:{input:0.1,cache:0.05,output:0.15,reasoning:0.04}}}},
     active,
   ];
-  vi.mocked(api.codexEnvironments.list).mockResolvedValue({
-    environments:[
-      {id:'native',name:'本机 Engine',kind:'native',enabled:true,auth_mode:'account',allowed_user_ids:null},
-      {id:'account:backup',name:'备用账号',kind:'account',enabled:true,auth_mode:'account',allowed_user_ids:null},
-    ],
-  });
-  vi.mocked(api.codexEnvironments.quota).mockResolvedValue({
-    quota:{remainingPercent:95,usedPercent:5,planType:'pro',checkedAt:timestamp,windowDurationMins:10080,resetsAt:null},
-  });
   await mount();
+  const table = screen.getByRole('table', {name:'会话历史'});
+  expect(within(table).queryByRole('columnheader', {name:'当前账号'})).not.toBeInTheDocument();
   const row = screen.getByRole('button',{name:'已关闭的会话',exact:true}).closest('tr')!;
-  await within(row).findAllByText('(95%)');
-  expect(row).toHaveTextContent('备用账号');
-  expect(row).toHaveTextContent('Pro');
-  expect(row).toHaveTextContent('2 rounds | 3 calls');
-  expect(row).toHaveTextContent('50%');
-  expect(row.querySelector('time')).toHaveAttribute('datetime',timestamp);
-  expect(api.codexEnvironments.quota).toHaveBeenCalledExactlyOnceWith('account:backup');
-  expect(screen.getByRole('button',{name:'Active task',exact:true}).closest('tr')).toHaveTextContent('—');
-
-  const switchedAt = '2026-12-12T08:10:00.000Z';
-  vi.mocked(api.codexEnvironments.quota).mockResolvedValueOnce({
-    quota:{remainingPercent:82,usedPercent:18,planType:'pro',checkedAt:switchedAt,windowDurationMins:10080,resetsAt:null},
-  });
-  records = [{...records[0],agent_environment_id:'native',agent_account_label:'本机 Engine'}, active];
-  await act(async () => { await client.invalidateQueries({queryKey:['project-sessions','project']}); });
-  await within(row).findAllByText('(82%)');
-  expect(row).toHaveTextContent('本机 Engine');
+  const cells = within(row).getAllByRole('cell');
+  expect(cells.slice(2,10).map(cell=>cell.textContent)).toEqual([
+    '1K (0.30)','450 (0.10)','450 (0.05)','50.00%','30 (0.04)','100 (0.15)','2','3',
+  ]);
   expect(row).not.toHaveTextContent('备用账号');
-  expect(row.querySelector('time')).toHaveAttribute('datetime',switchedAt);
-  expect(api.codexEnvironments.quota).toHaveBeenLastCalledWith('native');
+  expect(api.codexEnvironments.quota).not.toHaveBeenCalled();
+  const missing = screen.getByRole('button',{name:'Active task',exact:true}).closest('tr')!;
+  expect(within(missing).getAllByRole('cell').slice(2,10).map(cell=>cell.textContent)).toEqual(Array(8).fill('—'));
+  await userEvent.click(within(table).getByRole('button', {name:'总 Token排序'}));
+  expect(within(table).getAllByRole('row')[1]).toBe(row);
 });
 
 describe('project session deletion', () => {
@@ -166,7 +149,7 @@ describe('project session deletion', () => {
     await mount(onOpen);
     const table = screen.getByRole('table', { name: '会话历史' });
     expect(within(table).getAllByRole('columnheader').slice(1).map(header => header.getAttribute('aria-label') || header.textContent)).toEqual([
-      '会话名称', '当前账号', '会话用量', '创建时间', '最近更新', '操作',
+      '会话名称', '总 Token', '输入', '缓存', '缓存命中率', '推理', '输出', '轮次', '调用', '创建时间', '最近更新', '操作',
     ]);
     expect(screen.getByRole('button', { name: '删除会话 Active task' })).toBeDisabled();
     await user.click(within(table).getByRole('button', { name: '已关闭的会话', exact: true }));

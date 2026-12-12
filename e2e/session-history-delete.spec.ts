@@ -93,6 +93,7 @@ test('the project row opens its history and cleans up a confirmed ended record',
   await expect(history).toBeInViewport({ ratio: 1 });
   await history.click();
   const mobileRemove = table.getByRole('button', { name: '删除会话 保留的会话', exact: true });
+  await mobileRemove.scrollIntoViewIfNeeded();
   await expect(mobileRemove).toBeInViewport({ ratio: 1 });
   await mobileRemove.click();
   await expect(dialog).toBeVisible();
