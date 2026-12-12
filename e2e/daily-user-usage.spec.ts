@@ -5,7 +5,7 @@ import { join } from 'node:path';
 
 const Database = createRequire(import.meta.url)('../server/node_modules/better-sqlite3');
 
-test('daily use and Credits update in the reading toolbar from another project', async ({page}, info) => {
+test('daily use groups in a centered dialog and updates from another project', async ({page}, info) => {
   const auth = await (await page.request.get('/api/auth/status')).json();
   expect((await page.request.post(auth.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
     data:{username:'e2e-admin',password:'test-password'},
@@ -68,6 +68,22 @@ test('daily use and Credits update in the reading toolbar from another project',
   page.on('websocket', socket => {
     if (new URL(socket.url()).pathname === '/api/stream') stream = socket;
   });
+  const usagePath = '/api/auth/me/daily-usage';
+  await page.route(url => url.pathname === usagePath && !url.searchParams.has('group_by'), async route => {
+    const response = await route.fetch();
+    await route.fulfill({response,json:{...await response.json(),estimated_quota_percent:4.22}});
+  });
+  await page.route(url => url.pathname === '/api/codex/environments', async route => {
+    const response = await route.fetch();
+    const body = await response.json();
+    for (const engine of body.environments ?? []) {
+      if (engine.id === 'native') engine.auth_mode = 'account';
+    }
+    await route.fulfill({response,json:body});
+  });
+  await page.route('**/api/codex/environments/native/quota', route => route.fulfill({
+    json:{quota:{remainingPercent:66,usedPercent:34,resetsAt:null,checkedAt:new Date().toISOString()}},
+  }));
   await page.setViewportSize({width:1600,height:900});
   await page.goto('/');
   const chat = page.getByRole('region',{name:'会话对话'}).filter({visible:true});
@@ -82,19 +98,37 @@ test('daily use and Credits update in the reading toolbar from another project',
   await expect(statistics).toContainText('5.8K');
   await expect(statistics).toContainText('17.5K');
   await expect(statistics).toContainText('1 round | 0 calls');
-  await expect(daily).toContainText('预计消耗额度 20.05 Credits');
+  await expect(statistics).toContainText('4.5M (0.80 | 4.22%)');
+  await expect(daily.getByText(/预计消耗额度/)).toHaveCount(0);
   const progress = chat.locator('.session-chat-progress-toggle .session-chat-message-statistics');
   await expect(statistics).toHaveCSS('color', await progress.evaluate(node => getComputedStyle(node).color));
   const toolsBox = (await reading.boundingBox())!, dailyBox = (await daily.boundingBox())!;
   expect(dailyBox.x).toBeGreaterThanOrEqual(toolsBox.x + toolsBox.width);
   expect(Math.abs(dailyBox.y+dailyBox.height/2-toolsBox.y-toolsBox.height/2)).toBeLessThan(3);
-  const engineTrigger = daily.getByRole('button',{name:'今日用量按 Engine 查看'});
-  const engines = daily.getByRole('table',{name:'我的 Codex Engine 今日用量'});
+  const engineTrigger = daily.getByRole('button',{name:'查看今日 Token 用量',exact:true});
+  await expect(engineTrigger.locator('.session-chat-message-statistics')).toBeVisible();
+  await expect(daily.getByText('今日用量',{exact:true})).toHaveCount(0);
+  const dialog = page.getByRole('dialog',{name:'今日用量',exact:true});
+  const engines = dialog.getByRole('table',{name:'今日用量明细'});
   await expect(engines).toBeHidden();
-  await engineTrigger.click();
+  await engineTrigger.press('Enter');
   await expect(engineTrigger).toHaveAttribute('aria-expanded','true');
+  const byModel = dialog.getByRole('button',{name:'按模型',exact:true});
+  await expect(byModel).toHaveAttribute('aria-pressed','true');
+  await expect(engines.getByRole('columnheader',{name:'模型',exact:true})).toBeVisible();
+  await engines.getByRole('button',{name:'展开 gpt-6.2-sol',exact:true}).click();
+  await engines.getByRole('button',{name:'展开 Current work',exact:true}).click();
+  await expect(engines.getByRole('row',{name:/本机默认 Codex \(66%\)/})).toBeVisible();
+  const desktopBounds = (await dialog.boundingBox())!;
+  expect(desktopBounds.x + desktopBounds.width/2).toBeCloseTo(800);
+  expect(desktopBounds.y + desktopBounds.height/2).toBeCloseTo(450);
+  await dialog.getByRole('button',{name:'按项目',exact:true}).click();
+  await expect(engines.getByRole('columnheader',{name:'项目',exact:true})).toBeVisible();
+  await engines.getByRole('button',{name:'展开 Current work',exact:true}).click();
+  await expect(engines.getByRole('row',{name:/gpt-6.2-sol/})).toBeVisible();
+  await dialog.getByRole('button',{name:'按 Engine',exact:true}).click();
   await expect(engines.getByRole('columnheader',{name:'Engine 账号'})).toBeVisible();
-  expect(await engines.getByText('我的 Codex Engine 今日用量',{exact:true}).isVisible()).toBe(false);
+  expect(await dialog.boundingBox()).toEqual(desktopBounds);
   const nativeEngine = engines.getByRole('row',{name:/本机默认 Codex/});
   await expect(nativeEngine).toContainText('4,487,500');
   await expect(nativeEngine.getByRole('cell',{name:'0.80',exact:true})).toBeVisible();
@@ -103,7 +137,7 @@ test('daily use and Credits update in the reading toolbar from another project',
   let refreshes = 0;
   page.on('request', request => {
     const url = new URL(request.url());
-    if (url.pathname === '/api/auth/me/daily-usage' && !url.searchParams.has('include_engines')) refreshes++;
+    if (url.pathname === usagePath && !url.searchParams.has('group_by')) refreshes++;
   });
   const originalTab = page.url();
   const otherConversation = `/api/sessions/${other.tab}/conversation`;
@@ -112,29 +146,25 @@ test('daily use and Credits update in the reading toolbar from another project',
     expect((await page.request.get(otherConversation)).ok()).toBe(true);
   }
   await expect(statistics).toContainText('3 rounds | 0 calls');
-  await expect(daily).toContainText('预计消耗额度 21.08 Credits');
+  await expect(statistics).toContainText('0.84 | 4.22%');
   await expect(nativeEngine).toContainText('4,509,500');
   await expect(nativeEngine.getByRole('cell',{name:'0.84',exact:true})).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(engines).toBeHidden();
   await expect(engineTrigger).toHaveAttribute('aria-expanded','false');
+  await expect(engineTrigger).toBeFocused();
   expect(refreshes).toBe(1);
   expect(page.url()).toBe(originalTab);
   await daily.locator('..').screenshot({path:info.outputPath('daily-usage-desktop.png')});
 
   await page.setViewportSize({width:390,height:844});
-  await expect(daily).toContainText('预计消耗额度 21.08 Credits');
+  await expect(daily.getByText(/预计消耗额度/)).toHaveCount(0);
   await expect(chat.getByText('Done',{exact:true})).toBeVisible();
   expect(await daily.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
-  expect(await daily.evaluate(node => {
-    const heading = node.querySelector('.conversation-daily-usage-heading')!.getBoundingClientRect();
-    const firstLine = node.querySelector('.session-chat-message-statistics')!.getClientRects()[0];
-    return Math.abs(heading.y - firstLine.y);
-  })).toBeLessThan(2);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await engineTrigger.click();
   await expect(engines).toBeVisible();
-  const popup = daily.getByRole('region',{name:'我的 Codex Engine 今日用量'});
+  const popup = dialog.getByRole('region',{name:'可滚动的今日用量明细'});
   await expect.poll(() => popup.evaluate(node => {
     const bounds = node.getBoundingClientRect();
     return bounds.left >= 0 && bounds.right <= innerWidth && node.scrollWidth > node.clientWidth;
@@ -181,10 +211,10 @@ test('daily use and Credits update in the reading toolbar from another project',
     }
   } finally { apiDb.close(); }
 
-  await page.route(url => url.pathname === '/api/auth/me/daily-usage' && url.searchParams.get('include_engines') === 'true', async route => {
+  await page.route(url => url.pathname === usagePath && url.searchParams.get('group_by') === 'engine', async route => {
     const response = await route.fetch();
     const data = await response.json();
-    const native = data.engines.find((engine: {environment_id:string}) => engine.environment_id === 'native');
+    const native = data.breakdown.rows.find((engine: {key:string}) => engine.key === 'native');
     native.estimated_quota_percent = 1.9;
     await route.fulfill({response,json:data});
   });
@@ -192,15 +222,16 @@ test('daily use and Credits update in the reading toolbar from another project',
   await page.getByRole('button',{name:'Channels',exact:true}).click();
   await page.getByRole('button',{name:'Usage Chat',exact:true}).click();
   const channel = page.getByRole('region',{name:'Usage Bot 渠道工作区'});
-  const channelTrigger = channel.getByRole('button',{name:'今日用量按 Engine 查看'});
-  const channelTable = channel.getByRole('table',{name:'我的 Codex Engine 今日用量'});
+  const channelTrigger = channel.getByRole('button',{name:'查看今日 Token 用量',exact:true});
+  const channelTable = dialog.getByRole('table',{name:'今日用量明细'});
   for (const width of [1600,390]) {
     await page.setViewportSize({width,height:900});
     await channelTrigger.click();
+    await dialog.getByRole('button',{name:'按 Engine',exact:true}).click();
     await expect(channelTable.getByRole('row',{name:/Backup Engine/})).toBeVisible();
     await expect(channelTable.getByRole('row',{name:/Metered API/}).getByRole('cell',{name:'CNY 0.03 · 0.02',exact:true})).toBeVisible();
     await expect(channelTable.getByRole('row',{name:/本机默认 Codex/}).getByRole('cell',{name:'0.86 (1.9%)',exact:true})).toBeVisible();
-    await expect.poll(() => channel.getByRole('region',{name:'我的 Codex Engine 今日用量'}).evaluate(node => {
+    await expect.poll(() => dialog.evaluate(node => {
       const bounds = node.getBoundingClientRect();
       return bounds.left >= 0 && bounds.right <= innerWidth;
     })).toBe(true);

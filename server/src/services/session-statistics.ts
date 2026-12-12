@@ -808,6 +808,7 @@ export function recordSessionBinding(session: AgentSession, nativeId: string, pr
   const fact: SessionLifecycleFact = {
     id: factId('bind', session.id, nativeId), at, action: previous ? 'resume' : 'create',
     state: 'accepted', evidence: 'platform', platform_session_id: session.id,
+    ...(session.project_id ? {platform_project_id: session.project_id} : {}),
     ...(previous ? {related_native_id: previous} : {}),
   };
   insertPlatformFact(source, fact);

@@ -386,8 +386,8 @@ export const api = {
       const timeout = AbortSignal.timeout(10_000);
       return fetchJSON<AuthStatus>('/auth/status', { signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
     },
-    dailyUsage: (timezone: string, signal?: AbortSignal, includeEngines = false) => fetchJSON<DailyUserUsage>(
-      '/auth/me/daily-usage?' + new URLSearchParams({timezone, ...includeEngines && {include_engines:'true'}}), {signal}),
+    dailyUsage: (timezone: string, signal?: AbortSignal, groupBy?: DailyUsageDimension) => fetchJSON<DailyUserUsage>(
+      '/auth/me/daily-usage?' + new URLSearchParams({timezone, ...groupBy && {group_by:groupBy}}), {signal}),
     setup: (data: AuthCredentials) => fetchJSON<{ user: AuthUser }>('/auth/setup', { method: 'POST', body: JSON.stringify(data) }),
     login: (data: AuthCredentials) => fetchJSON<{ user: AuthUser }>('/auth/login', { method: 'POST', body: JSON.stringify(data) }),
     logout: () => fetchJSON<{ ok: boolean }>('/auth/logout', { method: 'POST', body: JSON.stringify({}) }),
@@ -1432,9 +1432,19 @@ interface DailyUsageTotals {
   estimated_credits: number | null;
   estimated_credits_complete: boolean;
 }
+export type DailyUsageDimension = 'model' | 'project' | 'engine';
+export interface DailyUsageGroup extends DailyUsageTotals {
+  key: string | null;
+  name: string;
+  estimated_api_costs: Array<Pick<ConversationCostEstimate,'unit'|'amount'|'complete'>>;
+  estimated_quota_percent?: number | null;
+  children: DailyUsageGroup[];
+}
 export interface DailyUserUsage extends DailyUsageTotals {
   start_at: string;
   end_at: string;
+  estimated_quota_percent?: number | null;
+  breakdown?: {dimensions: DailyUsageDimension[]; rows: DailyUsageGroup[]};
   engines?: Array<DailyUsageTotals & {
     environment_id:string;
     name:string;

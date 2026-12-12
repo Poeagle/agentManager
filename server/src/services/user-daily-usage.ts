@@ -1,18 +1,21 @@
 import type Database from 'better-sqlite3';
+import { userProjectIds } from '../auth.js';
 import { getDb } from '../db/index.js';
 import { broadcastEphemeral } from './event-store.js';
 import { visibleCodexEnvironments } from './agents/codex/environments.js';
+import { canUseEnvironment } from './agents/environment-access.js';
 import { CREDITS_PER_USD, registerUsageAggregate, type UsageReportMetrics } from './session-usage-report.js';
 import { recordedInterval, emptyCounter } from './session-statistics-totals.js';
 
 // A source belongs to its original accepted binding. Older sessions without
 // binding events are attributable only when current and retained bindings agree.
-const sourceOwner = `COALESCE((
-  SELECT owner_id FROM session_statistics_events e WHERE e.source=n.source
+const firstBinding = (column: string) => `(
+  SELECT ${column} FROM session_statistics_events e WHERE e.source=n.source
     AND evidence='platform' AND owner_id IS NOT NULL
     AND json_extract(fact,'$.action') IN ('create','resume') AND json_extract(fact,'$.state')='accepted'
   ORDER BY occurred_at,id LIMIT 1
-),(
+)`;
+const sourceOwner = `COALESCE(${firstBinding('owner_id')},(
   SELECT CASE WHEN MIN(owner)=MAX(owner) THEN MIN(owner) END FROM (
     SELECT created_by_user_id AS owner FROM sessions s WHERE s.agent_id=n.agent
       AND COALESCE(s.agent_environment_id,'native')=n.environment AND s.native_session_id=n.native_id
@@ -21,6 +24,19 @@ const sourceOwner = `COALESCE((
     SELECT owner_id FROM session_tab_usage_sources t WHERE t.source=n.source AND t.owner_id IS NOT NULL
   )
 ))`;
+
+const sourceProject = `CASE WHEN binding_tab IS NOT NULL THEN COALESCE(
+  json_extract(binding, '$.platform_project_id'),
+  (SELECT project_id FROM sessions WHERE id=binding_tab AND created_by_user_id=@owner),
+  (SELECT project_id FROM session_tab_usage_sources WHERE tab_id=binding_tab AND source=b.source AND owner_id=@owner)
+) ELSE (
+  SELECT CASE WHEN MIN(project)=MAX(project) THEN NULLIF(MIN(project),'') END FROM (
+    SELECT COALESCE(project_id,'') AS project FROM sessions s WHERE s.agent_id=b.agent
+      AND COALESCE(s.agent_environment_id,'native')=b.environment AND s.native_session_id=b.native_id AND s.created_by_user_id=@owner
+    UNION ALL
+    SELECT COALESCE(project_id,'') FROM session_tab_usage_sources t WHERE t.source=b.source AND t.owner_id=@owner
+  )
+) END`;
 
 function localDayBounds(timezone: string, now: number) {
   const format = new Intl.DateTimeFormat('en-CA', {timeZone:timezone, dateStyle:'short'});
@@ -49,7 +65,7 @@ const receiptUsage = "tab_usage_aggregate(json_set(r.fact,'$.report_tools',r.too
 const ownedToday = `
   WITH today AS MATERIALIZED (SELECT DISTINCT r.source FROM session_statistics_requests r WHERE ${inDay}),
   owned AS MATERIALIZED (
-    SELECT n.source,n.agent,n.environment FROM today JOIN session_statistics_sources n USING(source) WHERE ${sourceOwner}=@owner
+    SELECT n.source,n.agent,n.environment,n.native_id FROM today JOIN session_statistics_sources n USING(source) WHERE ${sourceOwner}=@owner
   )
 `;
 const usageTotals = `
@@ -58,7 +74,9 @@ const usageTotals = `
     COUNT(CASE WHEN ${creditReceipt} THEN 1 END) AS credit_receipts,
     COUNT(CASE WHEN (${creditReceipt}) AND ${amount} IS NOT NULL AND json_extract(r.fact,'$.cost.complete')=1 THEN 1 END) AS priced_credits
 `;
-const countToday = `${ownedToday} SELECT ${usageTotals}
+const creditEngine = `CASE WHEN owned.agent='codex' AND (${creditReceipt}) THEN owned.environment END`;
+const countToday = `${ownedToday} SELECT ${usageTotals},
+  COUNT(DISTINCT ${creditEngine}) AS credit_engines, MIN(${creditEngine}) AS credit_engine
   FROM session_statistics_requests r JOIN owned USING(source) WHERE ${inDay}
 `;
 const countTodayByEngine = `${ownedToday} SELECT owned.environment, ${usageTotals},
@@ -68,6 +86,8 @@ const countTodayByEngine = `${ownedToday} SELECT owned.environment, ${usageTotal
 `;
 
 interface UsageRow {usage: string|null; credits: number|null; credit_receipts: number; priced_credits: number}
+interface EngineRow extends UsageRow {environment:string;api_usage:string|null}
+interface SummaryRow extends UsageRow {credit_engines:number;credit_engine:string|null}
 
 function dailyTotals(row?: UsageRow) {
   const usage = row?.usage ? JSON.parse(row.usage) as UsageReportMetrics : recordedInterval(emptyCounter(), undefined);
@@ -80,16 +100,79 @@ function estimatedApiCosts(apiUsage?: string|null) {
   return (costs ?? (cost ? [cost] : [])).map(({unit, amount, complete}) => ({unit, amount, complete}));
 }
 
-export async function readDailyUserUsage(owner: string, timezone: string, {now = Date.now(), includeEngines = false} = {}) {
-  const reports = includeEngines ? await import('./agents/codex/usage-reports.js') : null;
+const dimensions = {
+  model: ['model', 'project', 'engine'],
+  project: ['project', 'model', 'engine'],
+  engine: ['engine', 'project', 'model'],
+} as const;
+export type DailyUsageDimension = keyof typeof dimensions;
+export function isDailyUsageDimension(value: unknown): value is DailyUsageDimension {
+  return typeof value === 'string' && Object.hasOwn(dimensions, value);
+}
+
+type BreakdownRow = UsageRow & {group_path:string;depth:number;api_usage:string|null};
+type DailyUsageGroup = ReturnType<typeof dailyTotals> & {
+  key:string|null; name:string; estimated_api_costs:ReturnType<typeof estimatedApiCosts>;
+  estimated_quota_percent?:number|null; children:DailyUsageGroup[];
+};
+
+function readBreakdown(db: Database.Database, params: {owner:string;start:string;end:string}, groupBy: DailyUsageDimension,
+  engines: Array<{environment_id:string;name:string;estimated_quota_percent:number|null}>) {
+  const order = dimensions[groupBy];
+  const [first, second, third] = order;
+  const allowedProjects = [...userProjectIds(params.owner)];
+  const engineNames = new Map(engines.map(row => [row.environment_id, row]));
+  const rows = db.prepare(`${ownedToday}, bindings AS (
+    SELECT n.*, ${firstBinding('fact')} AS binding FROM owned n
+  ), projects AS MATERIALIZED (
+    SELECT source, ${sourceProject} AS project, agent, environment
+    FROM (SELECT *, json_extract(binding,'$.platform_session_id') AS binding_tab FROM bindings) b
+  ), receipt_groups AS (
+    SELECT r.fact,r.tool_calls,NULLIF(TRIM(json_extract(r.fact,'$.dimensions.model')),'') AS model,
+      CASE WHEN p.project IN (SELECT value FROM json_each(@projectIds)) THEN p.project END AS project,
+      CASE WHEN p.agent='codex' AND p.environment IN (SELECT value FROM json_each(@engineIds)) THEN p.environment END AS engine
+    FROM session_statistics_requests r JOIN projects p USING(source) WHERE ${inDay}
+  ), levels(depth) AS (VALUES (1),(2),(3))
+  SELECT depth,json_array(${first},CASE WHEN depth>=2 THEN ${second} END,CASE WHEN depth=3 THEN ${third} END) AS group_path,
+    ${usageTotals}, ${receiptUsage} FILTER (WHERE json_extract(r.fact,'$.cost.basis')='api' AND ${unit}<>'credits') AS api_usage
+  FROM receipt_groups r CROSS JOIN levels GROUP BY depth,group_path ORDER BY depth,credits DESC,group_path
+  `).all({...params, projectIds:JSON.stringify(allowedProjects), engineIds:JSON.stringify([...engineNames.keys()])}) as BreakdownRow[];
+  const projectNames = new Map((db.prepare('SELECT id,name FROM projects WHERE id IN (SELECT value FROM json_each(?))')
+    .all(JSON.stringify(allowedProjects)) as {id:string;name:string}[]).map(({id,name}) => [id,name]));
+  const roots: DailyUsageGroup[] = [];
+  const groups = new Map<string, DailyUsageGroup>();
+  for (const row of rows) {
+    const path = (JSON.parse(row.group_path) as (string|null)[]).slice(0, row.depth);
+    const key = path.at(-1)!;
+    const dimension = order[row.depth-1];
+    const engine = key && dimension === 'engine' ? engineNames.get(key) : undefined;
+    const name = dimension === 'engine' ? engine?.name ?? '未归属 Engine'
+      : dimension === 'project' ? projectNames.get(key ?? '') ?? '未归属项目' : key ?? '未知模型';
+    const group: DailyUsageGroup = {key,name,...dailyTotals(row),estimated_api_costs:estimatedApiCosts(row.api_usage),children:[]};
+    if (row.depth === 1 && engine) group.estimated_quota_percent = engine.estimated_quota_percent;
+    groups.set(JSON.stringify(path),group);
+    const parent = row.depth > 1 ? groups.get(JSON.stringify(path.slice(0,-1))) : undefined;
+    (parent?.children ?? roots).push(group);
+  }
+  return {dimensions:order,rows:roots};
+}
+
+export async function readDailyUserUsage(owner: string, timezone: string, {now = Date.now(), includeEngines = false, groupBy}: {
+  now?:number;includeEngines?:boolean;groupBy?:DailyUsageDimension;
+} = {}) {
   const db = getDb();
   registerUsageAggregate(db);
   const bounds = localDayBounds(timezone, now);
   const params = {owner, start:bounds.start_at, end:bounds.end_at};
-  const summary = {...bounds, ...dailyTotals(db.prepare(countToday).get(params) as UsageRow)};
-  if (!reports) return summary;
+  const summaryRow = db.prepare(countToday).get(params) as SummaryRow;
+  const quotaEngine = summaryRow.credit_engines === 1 ? summaryRow.credit_engine : null;
+  const reports = includeEngines || groupBy || quotaEngine ? await import('./agents/codex/usage-reports.js') : null;
+  const estimated_quota_percent = quotaEngine && summaryRow.credits != null && canUseEnvironment('codex',quotaEngine,owner)
+    ? reports!.estimateDailyQuotaShare(quotaEngine,bounds,summaryRow.credits / CREDITS_PER_USD) : null;
+  const summary = {...bounds, ...dailyTotals(summaryRow), estimated_quota_percent};
+  if (!includeEngines && !groupBy) return summary;
   // The recorded native source keeps its Engine even when the tab switches accounts.
-  const rows = db.prepare(countTodayByEngine).all(params) as Array<UsageRow & {environment:string;api_usage:string|null}>;
+  const rows = db.prepare(countTodayByEngine).all(params) as EngineRow[];
   const byEngine = new Map(rows.map(row => [row.environment,row]));
   const engines = visibleCodexEnvironments(owner)
     .filter(engine => engine.enabled || byEngine.has(engine.id))
@@ -97,10 +180,17 @@ export async function readDailyUserUsage(owner: string, timezone: string, {now =
       const row = byEngine.get(engine.id);
       const total = dailyTotals(row);
       const estimated_quota_percent = total.estimated_credits == null ? null
-        : reports.estimateDailyQuotaShare(engine.id, bounds, total.estimated_credits / CREDITS_PER_USD);
+        : reports!.estimateDailyQuotaShare(engine.id, bounds, total.estimated_credits / CREDITS_PER_USD);
       return {environment_id:engine.id, name:engine.name, ...total, estimated_api_costs:estimatedApiCosts(row?.api_usage), estimated_quota_percent};
     });
-  return {...summary, engines};
+  const breakdown = groupBy ? readBreakdown(db, params, groupBy, engines) : undefined;
+  if (groupBy === 'engine' && breakdown) {
+    const used = new Set(breakdown.rows.map(row => row.key));
+    for (const {environment_id,name,...engine} of engines) {
+      if (!used.has(environment_id)) breakdown.rows.push({key:environment_id,name,...engine,children:[]});
+    }
+  }
+  return {...summary, ...(includeEngines ? {engines} : {}), ...(breakdown ? {breakdown} : {})};
 }
 
 export const dailyUsageEvent = 'user.daily-usage';

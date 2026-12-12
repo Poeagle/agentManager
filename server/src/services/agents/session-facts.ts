@@ -32,6 +32,7 @@ export interface SessionLifecycleFact {
   client_id?: string;
   operation_id?: string;
   platform_session_id?: string;
+  platform_project_id?: string;
   related_native_id?: string;
   dimensions?: RequestDimensions;
   execution?: SessionActivityContext;

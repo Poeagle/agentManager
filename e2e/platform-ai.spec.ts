@@ -642,9 +642,10 @@ test('Channels has one persistent workspace per bot and can switch chats and add
   await expect(workspace.getByRole('group',{name:'会话显示方式'}).getByRole('button',{name:'对话',exact:true})).toBeVisible();
   const displayMode = workspace.getByRole('group',{name:'会话显示方式'});
   const daily = workspace.getByRole('group',{name:'当前用户今日用量'});
-  const credits = daily.getByText('预计消耗额度 1,260.23 Credits');
+  const estimatedCost = daily.getByText('50.41',{exact:true});
   const rounds = daily.getByText('2144 rounds | 1965 calls');
-  await expect(credits).toBeVisible();
+  await expect(estimatedCost).toBeVisible();
+  await expect(daily.getByText(/预计消耗额度/)).toHaveCount(0);
   const viewport = page.viewportSize()!;
   for (const width of [1800, 1060]) {
     await page.setViewportSize({width,height:viewport.height});
@@ -654,7 +655,7 @@ test('Channels has one persistent workspace per bot and can switch chats and add
     ].map(control => control.boundingBox()));
     const centers = row.map(box => box!.y + box!.height / 2);
     expect(Math.max(...centers) - Math.min(...centers)).toBeLessThan(3);
-    expect((await credits.boundingBox())!.x + (await credits.boundingBox())!.width)
+    expect((await estimatedCost.boundingBox())!.x + (await estimatedCost.boundingBox())!.width)
       .toBeLessThanOrEqual(row[3]!.x);
     expect(await daily.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
     if (width === 1800) await expect(rounds).toBeInViewport({ratio:1});

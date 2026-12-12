@@ -89,7 +89,7 @@ agent 创建者和管理员可在其现有权限范围内管理链接。工具�
 
 ## 今日用量
 
-网页对话阅读工具栏通过 `GET /api/auth/me/daily-usage` 读取当前登录用户的当日汇总。接口要求浏览器会话和 IANA 时区。范围按原生请求时间及原会话所有者确定，跨项目合计，排除继承的请求。金额保留币种，预计消耗额度按已记录请求的 Codex Credits 口径估算。展开今日用量时传入 `include_engines=true`，把本人的 Codex 请求按记录时的 Engine 分组，仅返回当前用户可访问的 Engine。每个 Engine 的 `estimated_api_costs` 按币种记录 API 预计金额。表格把订阅 Credits 换算为参考 USD 金额，并用同一天的后台用量报表按本人金额占比分摊已观测的周额度耗用，返回 `estimated_quota_percent`。缺少可匹配的观测或金额时返回 `null`。平台仅向该用户的浏览器连接发布 `user.daily-usage` 更新通知。 [接口与界面入口](../server/src/data/agent-skills/agent-docs/references/access.md#今日用量)
+网页对话阅读工具栏通过 `GET /api/auth/me/daily-usage` 读取当前用户在 IANA 时区中的当日汇总。只计入本人原始请求，排除继承记录。居中明细窗口使用 `group_by=model|project|engine` 获取三个层级的用量和按币种计价。历史归属优先使用原始绑定，归属缺失或访问权失效时计入未归属分组。`include_engines=true` 继续提供已授权 Engine 的平面汇总。订阅 Credits 按参考 USD 显示，单个 Engine 的预计周额度耗用按当天观察值及用户金额占比分摊。用户拥有多个订阅 Engine 的当日请求时，摘要的额度百分比为空。Engine 行的当前余额复用 Provider 的周额度或 API 钱包读数及其权限。仅向该用户的浏览器连接发布 `user.daily-usage` 更新通知。 [接口与界面入口](../server/src/data/agent-skills/agent-docs/references/access.md#今日用量)
 
 ## 调用路径
 

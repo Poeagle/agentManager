@@ -8,7 +8,7 @@ import {CodexAccountInsights} from './CodexAccountInsights';
 import {CodexEngineBalanceGroupPage, CodexEngineBalancePage, engineBalanceOptions, formatWalletBalance} from './CodexEngineBalance';
 import {Dialog} from './Dialog';
 
-function tabStatus(name: string, quotaQuery?: UseQueryResult<AgentQuotaResponse>, balanceQuery?: UseQueryResult<CodexEngineBalance>) {
+export function codexProviderStatus(name: string, quotaQuery?: UseQueryResult<AgentQuotaResponse>, balanceQuery?: UseQueryResult<CodexEngineBalance>) {
   const quota = quotaQuery?.data?.quota;
   if (quota) {
     return {
@@ -56,13 +56,7 @@ function CodexProviderPage({provider, providers, isAdmin, quotaQuery}: {
   return <CodexEngineBalanceGroupPage group={group} provider={provider} members={members} />;
 }
 
-export function CodexProviderDialog({agent, isAdmin, onClose}: {
-  agent: AgentDescriptor;
-  isAdmin: boolean;
-  onClose: () => void;
-}) {
-  const tabId = useId();
-  const [selectedId, setSelectedId] = useState<string>();
+export function useCodexProviderStatuses(isAdmin: boolean) {
   const query = useQuery({
     queryKey: ['codex-environments'],
     queryFn: api.codexEnvironments.list,
@@ -72,16 +66,26 @@ export function CodexProviderDialog({agent, isAdmin, onClose}: {
     retry: false,
   });
   const providers = query.data?.environments.filter(provider => provider.enabled) ?? [];
-  const selected = providers.find(provider => provider.id === selectedId) ?? providers[0];
-
   const accounts = providers.filter(provider => provider.auth_mode === 'account');
   const apiProviders = isAdmin ? providers.filter(provider => provider.auth_mode === 'api') : [];
   const quotaQueries = useQueries({queries: accounts.map(({id}) =>
-    weeklyQuotaOptions(['agent-weekly-quota', agent.id, id], () => api.codexEnvironments.quota(id)),
+    weeklyQuotaOptions(['agent-weekly-quota', 'codex', id], () => api.codexEnvironments.quota(id)),
   )});
   const balanceQueries = useQueries({queries: apiProviders.map(({id}) => engineBalanceOptions(id))});
   const quotas = new Map(accounts.map(({id}, index) => [id, quotaQueries[index]] as const));
   const balances = new Map(apiProviders.map(({id}, index) => [id, balanceQueries[index]] as const));
+  return {query, providers, quotas, balances};
+}
+
+export function CodexProviderDialog({agent, isAdmin, onClose}: {
+  agent: AgentDescriptor;
+  isAdmin: boolean;
+  onClose: () => void;
+}) {
+  const tabId = useId();
+  const [selectedId, setSelectedId] = useState<string>();
+  const {query, providers, quotas, balances} = useCodexProviderStatuses(isAdmin);
+  const selected = providers.find(provider => provider.id === selectedId) ?? providers[0];
 
   function navigate(event: KeyboardEvent<HTMLDivElement>) {
     const current = providers.findIndex(provider => provider === selected);
@@ -99,7 +103,7 @@ export function CodexProviderDialog({agent, isAdmin, onClose}: {
     {providers.map(provider => {
       const active = provider.id === selected.id;
       const key = encodeURIComponent(provider.id);
-      const status = tabStatus(provider.name, quotas.get(provider.id), balances.get(provider.id));
+      const status = codexProviderStatus(provider.name, quotas.get(provider.id), balances.get(provider.id));
       return <button type="button" role="tab" key={provider.id} id={tabId + '-tab-' + key}
         aria-controls={tabId + '-panel-' + key} aria-selected={active} tabIndex={active ? 0 : -1}
         aria-label={status.value ? provider.name + ' (' + status.value + ')' : undefined}

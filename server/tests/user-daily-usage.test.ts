@@ -47,9 +47,9 @@ function source(agent: string, native: string, environment = 'native') {
   return key;
 }
 
-function receipt(key: string, at: string, id: string, options: {inherited?:boolean; cost?:object; amount?:number} = {}) {
+function receipt(key: string, at: string, id: string, options: {inherited?:boolean; cost?:object; amount?:number; model?:string} = {}) {
   const tokens = options.amount ?? 50;
-  const fact = {id,at,inherited:options.inherited,tokens:{
+  const fact = {id,at,inherited:options.inherited,dimensions:{model:options.model},tokens:{
     input_tokens:tokens,cached_input_tokens:tokens / 2,output_tokens:10,reasoning_output_tokens:2,total_tokens:tokens + 10,
   },cost:options.cost ?? {unit:'USD',basis:'public_usd_reference',amount:1,complete:true,
     breakdown:{input:0.4,cache:0.3,output:0.3,reasoning:0.05}}};
@@ -86,6 +86,12 @@ it('uses the browser day, deduplicates bindings and combines only the user’s o
   });
   expect((await readDailyUserUsage(other, 'America/Los_Angeles', {now})).usage.tokens?.total_tokens).toBe(510);
   expect((await readDailyUserUsage(owner, 'America/Los_Angeles', {now:Date.parse('2026-11-02T08:00:00Z')})).usage.requests).toBe(1);
+  expect(await readDailyUserUsage(owner, 'America/Los_Angeles', {now,groupBy:'project'})).toMatchObject({
+    breakdown:{dimensions:['project','model','engine'],rows:[
+      {name:'one',usage:{requests:2},children:[{name:'未知模型',children:[{key:'native',usage:{requests:2}}]}]},
+      {name:'two',usage:{requests:1}},
+    ]},
+  });
   receipt(codex, at, 'unknown-rate', {cost:{unit:'USD',basis:'public_usd_reference',amount:null,complete:false}});
   expect(await readDailyUserUsage(owner, 'America/Los_Angeles', {now})).toMatchObject({
     estimated_credits:50, estimated_credits_complete:false,
@@ -107,12 +113,12 @@ it('shows only the signed-in user’s recorded Codex use per permitted Engine, i
   tab('claude-tab','claude',owner,'claude');
   const now = new Date().toISOString();
   const first = source('codex','before');
-  receipt(first,now,'first',{amount:100});
-  receipt(first,now,'api-usd',{cost:{unit:'USD',basis:'api',amount:1.25,complete:true}});
+  receipt(first,now,'first',{amount:100,model:'gpt-main'});
+  receipt(first,now,'api-usd',{model:'gpt-main',cost:{unit:'USD',basis:'api',amount:1.25,complete:true}});
   receipt(first,now,'api-cny',{cost:{unit:'CNY',basis:'api',amount:2,complete:true}});
   receipt(first,now,'api-missing',{cost:{unit:'CNY',basis:'api',amount:null,complete:false}});
   const second = source('codex','after','account:second');
-  receipt(second,now,'second',{amount:200});
+  receipt(second,now,'second',{amount:200,model:'gpt-main'});
   receipt(second,now,'inherited',{amount:500,inherited:true});
   receipt(source('codex','other','account:second'),now,'other',{amount:400});
   receipt(source('codex','revoked','account:private'),now,'revoked',{amount:300});
@@ -136,6 +142,26 @@ it('shows only the signed-in user’s recorded Codex use per permitted Engine, i
     ]});
     expect(detail.body).not.toContain('Private Engine');
     expect(detail.body).not.toContain('test-user');
+    const byModel = await app.inject({url:url+'&group_by=model',headers});
+    expect(byModel.statusCode,byModel.body).toBe(200);
+    expect(byModel.json()).toMatchObject({estimated_quota_percent:null,breakdown:{
+      dimensions:['model','project','engine'],
+      rows:expect.arrayContaining([expect.objectContaining({key:'gpt-main',name:'gpt-main',usage:expect.objectContaining({requests:3}),
+        children:[expect.objectContaining({name:'one',children:expect.arrayContaining([
+          expect.objectContaining({key:'native',usage:expect.objectContaining({requests:2})}),
+          expect.objectContaining({key:'account:second',usage:expect.objectContaining({requests:1})}),
+        ])})]})]),
+    }});
+    expect(byModel.body).not.toContain('account:private');
+    expect(byModel.body).not.toContain('Private Engine');
+    const byEngine = await app.inject({url:url+'&group_by=engine',headers});
+    expect(byEngine.statusCode,byEngine.body).toBe(200);
+    expect(byEngine.json().breakdown.rows).toEqual(expect.arrayContaining([
+      expect.objectContaining({key:null,usage:expect.objectContaining({requests:2})}),
+      expect.objectContaining({key:'account:unused',usage:expect.objectContaining({requests:0})}),
+    ]));
+    expect((await app.inject({url:url+'&group_by=invalid',headers})).statusCode).toBe(400);
+    expect((await app.inject({url:url+'&group_by=model'})).statusCode).toBe(401);
     expect((await app.inject({url:url+'&include_engines=invalid',headers})).statusCode).toBe(400);
     expect((await app.inject({url:url+'&include_engines=true'})).statusCode).toBe(401);
   } finally {

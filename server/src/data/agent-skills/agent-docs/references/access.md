@@ -158,11 +158,11 @@ JSON
 
 ### 今日用量
 
-登录网页后，在对话阅读工具栏查看「今日用量」和「预计消耗额度」。汇总按浏览器时区计算，包含本人名下各原生会话已记录的模型请求和工具调用，继承的历史请求只计入原会话。预计消耗额度为已记录的 Codex Credits 估算，按已知费率覆盖的请求计算。
+登录网页后，在对话阅读工具栏查看今日 Token 用量摘要。汇总按浏览器时区计算，包含本人各原生会话已记录的模型请求和工具调用，继承的历史请求只计入原会话。总 Token 后显示预计费用。单个 Codex Engine 有可用的当天额度观测时，同一括号也显示预计耗用的周额度百分比。
 
-点击「今日用量」展开 Codex Engine 表格。每行显示本人在该账号的已记录用量。切号前的请求仍计入原 Engine。表格只列当前用户可访问的账号，共用账号中其他平台用户的请求不计入。
+点击 Token 用量摘要打开当天明细，可按模型、项目或 Engine 账号分组，再展开其他两级。切号前的请求仍计入原 Engine。没有可确认或可访问的项目、Engine 名称时，用量计入未归属行。Engine 名后的括号显示有权查看的当前周额度余额或 API 钱包余额。
 
-在接口目录搜索「我的今日用量」。`GET /api/auth/me/daily-usage?timezone=Asia%2FTaipei&include_engines=true` 使用浏览器会话，返回 UTC 日界 `start_at` 和 `end_at`、用量 `usage`、`estimated_credits` 和 `estimated_credits_complete`。`include_engines=true` 时额外返回 `engines`，每行带有 `environment_id`、`name`、上述用量及 Credits 字段、按币种分列的 `estimated_api_costs`（`unit`、`amount`、`complete`）及 `estimated_quota_percent`。表格的「预计费用」列显示 API 预计金额或订阅参考 USD 金额。订阅括号内的百分比来自当天观测到的周额度耗用，按本人参考金额占比估算，数据缺失时不显示。本人浏览器收到 `user.daily-usage` 时刷新摘要和已展开的表格。目录将这项操作登记为 `transport: user`，由登录用户在网页查看。
+在接口目录搜索「我的今日用量」。`GET /api/auth/me/daily-usage?timezone=Asia%2FTaipei&group_by=model` 使用浏览器会话，返回 UTC 日界 `start_at` 和 `end_at`、用量 `usage`、`estimated_credits`、`estimated_credits_complete` 和 `estimated_quota_percent`。可选 `group_by=model|project|engine` 返回 `breakdown.dimensions` 和嵌套的 `breakdown.rows`，每行有 `key`、`name`、用量、费用和 `children`。`include_engines=true` 继续提供以 `environment_id` 标识的平面 Engine 列表。浏览器收到本人的 `user.daily-usage` 时刷新摘要和已打开的明细。目录登记为 `transport: user`。
 
 ## Codex 消费 Credits 余额
 

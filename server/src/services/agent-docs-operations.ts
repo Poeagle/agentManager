@@ -18,8 +18,8 @@ const entries = [
   ...operations('身份与凭据', [
     ['GET /api/auth/status', '查看平台初始化和登录状态'],
     ['GET /api/auth/me', '确认当前平台用户身份'],
-    ['GET /api/auth/me/daily-usage', '查看我的今日用量、各 Codex Engine 账号的 Token、轮次、工具调用和预计消耗额度',
-      'Browser session required. Query: timezone (IANA), include_engines? (true/false). Returns start_at, end_at, usage with monetary estimates by currency, estimated_credits and estimated_credits_complete. When requested, engines contains environment_id, name, usage, the credit fields, estimated_api_costs [{unit, amount, complete}] and estimated_quota_percent per visible Codex Engine. The quota estimate is the signed-in user’s share of observed weekly quota used that day, or null when unavailable. Counts only receipts owned by the signed-in platform user, grouped by their recorded Engine.', 'user'],
+    ['GET /api/auth/me/daily-usage', '查看我的今日用量，按模型、项目或 Codex Engine 账号展开 Token、轮次、工具调用、预计费用和耗用额度',
+      'Browser session required. Query: timezone (IANA), group_by? (model, project, engine), include_engines? (true/false). Returns start_at, end_at, usage, estimated_credits, estimated_credits_complete and estimated_quota_percent (null unless a single Codex quota can be estimated). group_by adds breakdown {dimensions, rows}, with nested children, usage and currency estimates. Unavailable project or Engine identities are grouped without disclosing their names. include_engines preserves the flat list of visible Codex Engines. Counts the signed-in user’s original receipts only.', 'user'],
     ['POST /api/auth/setup', '首次初始化平台账号，请通过初始化页面完成', 'Body: username, password', 'user'],
     ['POST /api/auth/login', '登录平台并建立用户浏览器会话', 'Body: username, password', 'user'],
     ['POST /api/auth/logout', '退出当前浏览器会话，请在该浏览器执行', undefined, 'user'],
