@@ -786,7 +786,6 @@ export const api = {
     contextBreakdown:(sessionId:string,refresh=false,signal?:AbortSignal)=>fetchJSON<{context:ConversationContextBreakdown}>(`/sessions/${encodeURIComponent(sessionId)}/context-breakdown${refresh?'?refresh=true':''}`,{signal}),
     setControls:(sessionId:string,value:AgentModelPreference|null)=>fetchJSON<{ok:boolean;pending:AgentModelPreference|null;pending_status?:'saved'|'submitted'|null;model?:string;effort?:string;provider?:string;service_tier?:string}>(`/sessions/${encodeURIComponent(sessionId)}/controls`,{method:'PUT',body:JSON.stringify(value)}),
     conversation:(sessionId:string,query:{after?:string;before?:string;limit?:string;include_context?:'true';include_runtime?:'false'}={},signal?:AbortSignal)=>fetchJSON<ConversationPage>(`/sessions/${encodeURIComponent(sessionId)}/conversation?${new URLSearchParams(query)}`,{signal, priority: query.before || query.after ? 'auto' : 'high'}),
-    conversationContext:(sessionId:string,cursor:string,signal:AbortSignal)=>fetchJSON<{startup_context:ConversationMessage[];context_before?:string}>(`/sessions/${encodeURIComponent(sessionId)}/conversation?context_before=${encodeURIComponent(cursor)}`,{signal}),
     conversationBrief: (sessionId: string, nativeId: string, draftBytes: number, signal?: AbortSignal) =>
       fetchJSON<{prefix:string}>(`/sessions/${encodeURIComponent(sessionId)}/conversation/brief?${new URLSearchParams({
         expected_native_id: nativeId, draft_bytes: String(draftBytes),

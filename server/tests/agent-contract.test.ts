@@ -7,7 +7,7 @@ describe('Agent API contract', () => {
     const keys = contract.endpoints.map((endpoint) => `${endpoint.method} ${endpoint.path}`);
 
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('3.151.0');
+    expect(contract.version).toBe('3.152.0');
     expect(keys).toContain('GET /api/claude/environments/:id/insights');
     expect(keys).toContain('GET /api/claude/environments/:id/balance');
     expect(contract.endpoints.find(e => e.method==='GET' && e.path==='/api/sessions/:id/conversation')?.request)
@@ -69,7 +69,7 @@ describe('Agent API contract', () => {
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/input-check')?.description).toContain('expected_native_id');
     expect(contract.endpoints.find(e=>e.path==='/api/agent-docs/batches/:id/seal')?.description).toContain('one consolidated report');
     expect(contract.endpoints.find(e=>e.path==='/api/agent-docs/mcp')?.description).toContain('describe_tool');
-    expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/conversation')?.description).toContain('include_context=true adds startup_context');
+    expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/conversation')?.description).toContain('include_context=true adds startup_context with launch prompts only');
     for (const path of ['/api/sessions','/api/sessions/:id']) {
       const description = contract.endpoints.find(endpoint=>endpoint.method==='GET'&&endpoint.path===path)?.description;
       expect(description).toContain('record_deletion');

@@ -222,7 +222,7 @@ describe('chat/raw terminal display',()=>{
     page.messages=[{id:'image-user',role:'user',text:'前文后文',timestamp:null,attachments:[{kind:'image',name:'image.png',path:'/project/image.png',offset}]}];mount();const image=await screen.findByRole('button',{name:'打开附件 image.png'});expect(image.previousSibling?.textContent||'').toBe('前文后文'.slice(0,offset));expect(image.closest('.session-chat-user-text')?.textContent).toBe('前文后文'.slice(0,offset)+'图片 1'+'前文后文'.slice(offset));
   });
   it('folds injected project instructions with a clear automatic category',async()=>{
-    page.messages.splice(1,0,{id:'rules',role:'user',text:'# AGENTS.md instructions for /project\n\n<INSTRUCTIONS>\n'+('项目规则\n'.repeat(50))+'</INSTRUCTIONS>',timestamp:'2026-10-31T03:00:00Z'});
+    page.startup_context=[{id:'rules',role:'user',text:'# AGENTS.md instructions for /project\n\n<INSTRUCTIONS>\n'+('项目规则\n'.repeat(50))+'</INSTRUCTIONS>',timestamp:'2026-10-31T03:00:00Z'}];
     mount();
     const context=await screen.findByText('会话上下文 · 1');
     expect(context.closest('details')).not.toHaveAttribute('open');
@@ -231,11 +231,15 @@ describe('chat/raw terminal display',()=>{
     fireEvent.click(screen.getByRole('button',{name:/项目规则/}));
     expect(screen.getByRole('dialog',{name:'自动信息 · 项目规则'})).toHaveTextContent('项目规则');
   });
-  it.each(['codex','claude'] as const)('shows one current running environment for %s across startup and conversation history',async cli_type=>{
+  it.each(['codex','claude'] as const)('shows only the initial environment and instructions for %s after runtime updates',async cli_type=>{
     const snapshot = (id: string, cwd: string, sequence: number) => ({
       id, role:'user' as const, text:`<environment_context><cwd>${cwd}</cwd></environment_context>`, timestamp:null, sequence,
     });
-    page.startup_context = [snapshot('startup','/previous/workspace',1)];
+    page.startup_context = [snapshot('startup','/previous/workspace',1),{id:'instructions',role:'user',timestamp:null,text:'<octoally_tab_identity>\n启动规则\n</octoally_tab_identity>'}];
+    const update = '<octoally_knowledge_update>\n动态知识\n</octoally_knowledge_update>';
+    page.managed_knowledge_context = {id:'live',role:'user',timestamp:null,text:'<octoally_platform_skills>\n最新目录\n</octoally_platform_skills>'};
+    page.messages[0].injected_context = update;
+    page.messages.push({id:'update',role:'user',timestamp:null,text:update});
     page.messages.unshift(snapshot('replayed','/previous/workspace',2), snapshot('current','/current/workspace',3));
     render(<QueryClientProvider client={client}><SessionConversation session={{...session,cli_type,native_session_id:'native'}}
       userId="u" active onRaw={()=>{}}/></QueryClientProvider>);
@@ -245,8 +249,15 @@ describe('chat/raw terminal display',()=>{
     expect(list.getAllByRole('button',{name:'运行环境',exact:true})).toHaveLength(1);
     fireEvent.click(list.getByRole('button',{name:'运行环境',exact:true}));
     const details = screen.getByRole('dialog',{name:'自动信息 · 运行环境'});
-    expect(within(details).getByText('/current/workspace',{exact:true})).toBeVisible();
-    expect(details).not.toHaveTextContent('/previous/workspace');
+    expect(within(details).getByText('/previous/workspace',{exact:true})).toBeVisible();
+    expect(details).not.toHaveTextContent('/current/workspace');
+    fireEvent.click(within(details).getByRole('button',{name:'关闭自动信息 · 运行环境'}));
+    fireEvent.click(list.getByRole('button',{name:'平台信息'}));
+    const info = screen.getByRole('dialog',{name:'自动信息 · 平台信息'});
+    expect(info).toHaveTextContent('启动规则');
+    expect(info).not.toHaveTextContent(/最新目录|动态知识/);
+    fireEvent.click(within(info).getByRole('button',{name:'启动原文'}));
+    expect(info).not.toHaveTextContent(/最新目录|动态知识|current\/workspace/);
   });
   it('shows verified scheduled inputs as folded cards without folding ordinary messages',async()=>{
     page.messages=[{id:'ordinary',role:'user',text:'普通消息',timestamp:null},{id:'scheduled',role:'user',text:'定时提示正文\n第二行',timestamp:'2026-10-31T03:00:00Z',input_source:{kind:'scheduled',label:'每日检查'}}];

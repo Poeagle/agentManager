@@ -48,7 +48,8 @@ describe("Claude history identity", () => {
     }})+'\n');
     const page = await readConversation({cli_type:'claude',claude_session_id:native,codex_session_id:null,project_path:'/fixture'}, {includeContext:true});
     expect(page.messages.map(item => item.text)).toEqual(['我的问题']);
-    expect(page.startup_context?.map(item => item.text)).toEqual([update]);
+    expect(page.startup_context).toEqual([]);
+    expect(page.messages[0].injected_context).toEqual(update);
   });
   it("uses the API message ID shared by multiple JSONL records", () => {
     const first = parseClaudeMessage(

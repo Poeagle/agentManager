@@ -717,7 +717,6 @@ export function SessionConversation({
             ...result,
             runtime: keepRuntime ? previous.runtime : result.runtime,
             startup_context: result.startup_context ?? (sameNative && previous.generation === result.generation ? previous.startup_context : undefined),
-            context_before: first ? result.context_before : sameNative ? previous.context_before : undefined,
           };
         });
         if (reset || result.statistics)
@@ -1709,27 +1708,22 @@ export function SessionConversation({
       }
     >(),
   );
-  const { transcript, injected } = useMemo(() => {
+  const transcript = useMemo(() => {
     const transcript: TimelineMessage[] = [];
-    const injected: TimelineMessage[] = [];
     const reportTurns = new Set(messages.flatMap(message =>
       message.turn_id && message.input_source?.kind === 'channel_report' ? [message.turn_id] : []));
     for (const message of messages) {
-      if (message.injected_context) injected.push({id:`injected:${message.id}`,role:'user',text:message.injected_context,
-        timestamp:message.timestamp,sequence:message.sequence});
       if (message.input_source?.kind === 'channel_report' || message.turn_id && reportTurns.has(message.turn_id)) continue;
       if (message.role === 'user' && !message.input_source && !isWaitingConversationInput(message)
-        && sessionContextParts(message.text).length > 0) injected.push(message);
-      else transcript.push(message);
+        && sessionContextParts(message.text).length > 0) continue;
+      transcript.push(message);
     }
-    return { transcript, injected };
+    return transcript;
   }, [messages]);
   const contextEntries = useMemo(() => {
-    const managedKnowledge = page?.managed_knowledge_context;
-    const records = mergeConversationTimeline(page?.startup_context ?? [], injected);
-    const rawRecords = records.length || !managedKnowledge ? records : [managedKnowledge];
-    const raw = rawRecords.length || page?.context_before ? {sessionId:session.id,records:rawRecords,before:page?.context_before} : undefined;
-    const entries = (managedKnowledge ? [...records, managedKnowledge] : records).flatMap(message =>
+    const records = page?.startup_context ?? [];
+    const raw = records.map(record => record.text).join('\n\n');
+    const entries = records.flatMap(message =>
       sessionContextParts(message.text)
         .map(({ context, text, body }, index) => ({ ...message, context, text, body, id: `${message.id}:${index}` })),
     );
@@ -1772,7 +1766,7 @@ export function SessionConversation({
       platformSections.set(context.label, contents);
       return false;
     });
-    if (!platformSections.size && !page?.context_before) return otherEntries.map(entry => ({...entry, context: {...entry.context, raw}}));
+    if (!platformSections.size) return otherEntries.map(entry => ({...entry, context: {...entry.context, raw}}));
     return [{
       id: `platform-info:${session.id}:${page?.native_id}:${page?.generation}`,
       role: 'user' as const,
@@ -1782,7 +1776,7 @@ export function SessionConversation({
       ).join('\n\n'),
       context: { kind: 'platform_info', label: '平台信息', source: '', raw },
     }, ...otherEntries];
-  }, [page?.startup_context, page?.managed_knowledge_context, page?.artifact_directory, page?.native_id, page?.generation, page?.context_before, injected, session.id, session.mode, session.project_id]);
+  }, [page?.startup_context, page?.artifact_directory, page?.native_id, page?.generation, session.id, session.mode, session.project_id]);
   const renderedTranscript = useMemo(() => {
     if (!channelMessages?.length) return transcript;
     const nativeClients = new Set(transcript.flatMap(message => message.client_id ? [message.client_id] : []));

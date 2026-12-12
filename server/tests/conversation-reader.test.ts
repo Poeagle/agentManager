@@ -124,10 +124,20 @@ describe('public conversation pages',()=>{
     expect(last.json().startup_context).toEqual([]);
     const middle = await continued(last.json().context_before);
     expect(middle.json().startup_context[0].text).toContain('中间的更新');
-    expect(middle.json().context_before).toBeUndefined();
+    const first = await continued(middle.json().context_before);
+    expect(first.json().context_before).toBeUndefined();
     expect((await continued('invalid')).statusCode).toBe(400);
     const incremental = await app.inject({ url: `/api/sessions/chat/conversation?after=${page.messages[0].id}`, headers: { cookie } });
     expect(incremental.json()).not.toHaveProperty('startup_context');
+  });
+  it('limits startup prompts to the pre-dialogue snapshot even when later instructions fit the first page', async () => {
+    const initial = '<octoally_tab_identity>\n启动规则\n</octoally_tab_identity>';
+    const later = initial.replace('启动规则','后续规则');
+    writeFileSync(file, user(initial) + user('开始处理') + user(later) + final('done'));
+    const page = (await app.inject({url:'/api/sessions/chat/conversation?include_context=true&limit=1', headers:{cookie}})).json();
+    expect(page.startup_context.map((item:{text:string}) => item.text)).toEqual([initial]);
+    const history = await app.inject({url:'/api/sessions/chat/conversation',query:{context_before:page.context_before},headers:{cookie}});
+    expect(history.json().startup_context.map((item:{text:string}) => item.text)).toContain(later);
   });
   it('restores inherited messages from a paginated native fork',async()=>{
     const parent='019ff001-1111-7111-8111-111111111111';

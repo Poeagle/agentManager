@@ -112,7 +112,7 @@ for(const agent of ['claude','codex'] as const)test(`renders ${agent} streaming 
   await expect(info).toContainText('agent-docs');
   await expect(info).toContainText('project-workflow-bootstrap');
   await expect(info).toContainText('沉淀。稳定事实写短记忆。');
-  await info.getByRole('button',{name:'全部原文'}).click();
+  await info.getByRole('button',{name:'启动原文'}).click();
   await expect(info.locator('pre')).toContainText('<octoally_tab_identity>');
   await page.keyboard.press('Escape');
   await contextPanel.locator('summary').click();

@@ -684,9 +684,9 @@ function dedupe(messages: IndexedMessage[], boundaries: TurnBoundary[]): Indexed
   return result.filter((message) => !omit.has(message));
 }
 
-function contextRecords(buffer: Buffer, offset: number, kind: CliType, nativeId?: string | null) {
+function contextRecords(items: IndexedMessage[]) {
   const context = new Map<string, ConversationMessage>();
-  for (const item of scan(buffer, offset, kind, [], [], { nativeId })) {
+  for (const item of items) {
     const { id, role, text, timestamp, order } = item;
     if (role !== 'user') continue;
     if (!item.client_id && sessionContextParts(text).length) context.set(id, { id, role, text, timestamp, sequence: order });
@@ -701,13 +701,34 @@ function contextRecords(buffer: Buffer, offset: number, kind: CliType, nativeId?
 async function readStartupContext(handle: Awaited<ReturnType<typeof open>>, size: number, kind: CliType, generation: string, nativeId?: string | null) {
   const buffer = Buffer.alloc(Math.min(size, WINDOW));
   const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+  const items = scan(buffer.subarray(0, bytesRead), 0, kind, [], [], { nativeId });
+  const startup = new Map<string, ConversationMessage>();
+  let inDialogue = false;
+  let hasUpdates = false;
+  for (const item of items) {
+    const parts = item.role === 'user' && !item.client_id ? sessionContextParts(item.text) : [];
+    if (!parts.length) {
+      inDialogue = true;
+      if (item.injected_context) hasUpdates = true;
+      continue;
+    }
+    if (inDialogue) {
+      hasUpdates = true;
+      break;
+    }
+    const prompts = parts.filter(part => part.context.kind !== 'knowledge_update');
+    if (prompts.length !== parts.length) hasUpdates = true;
+    if (!prompts.length) continue;
+    const text = prompts.length === parts.length ? item.text : prompts.map(part => part.text).join('\n\n');
+    startup.set(item.id, {id:item.id, role:'user', text, timestamp:item.timestamp, sequence:item.order});
+  }
   return {
-    startup_context: contextRecords(buffer.subarray(0, bytesRead), 0, kind, nativeId),
-    ...(size > bytesRead ? {context_before: `${generation}:${size}`} : {}),
+    startup_context: [...startup.values()],
+    ...(hasUpdates || size > bytesRead ? {context_before: `${generation}:${size}`} : {}),
   };
 }
 
-/** Walk back to the first window on demand. Re-read a record spanning its boundary in full. */
+/** History readers can request later injections separately from the launch snapshot. */
 export async function readEarlierContext(session: PromptContextSession, cursor: string) {
   const file = await nativeConversationFile(session);
   if (!file) return;
@@ -716,13 +737,13 @@ export async function readEarlierContext(session: PromptContextSession, cursor: 
     const stats = await handle.stat();
     const generation = `${stats.ino}:${stats.birthtimeMs}`;
     const end = Number(cursor.split(':').at(-1));
-    if (cursor !== `${generation}:${end}` || end > stats.size || end <= WINDOW) return;
+    if (cursor !== `${generation}:${end}` || end > stats.size || end <= 0) return;
     const { start, buffer, skip, nextStart } = await previousWindow(handle, end);
     const offset = start + skip;
-    const entries = contextRecords(buffer.subarray(skip), offset, file.kind, agentContext(session).nativeId);
+    const entries = contextRecords(scan(buffer.subarray(skip), offset, file.kind, [], [], agentContext(session)));
     return {
       startup_context: entries,
-      ...(nextStart > WINDOW ? {context_before:`${generation}:${nextStart}`} : {}),
+      ...(nextStart > 0 ? {context_before:`${generation}:${nextStart}`} : {}),
     };
   } finally {
     await handle.close();
