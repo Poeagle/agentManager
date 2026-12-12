@@ -185,15 +185,18 @@ test('knowledge permissions show effective access and edit the selected user inl
   await page.getByRole('button',{name:user.username,exact:true}).click();
   await page.getByRole('button',{name:'知识与 Skill',exact:true}).click();
   const table = page.getByRole('table',{name:'知识与 Skill列表'});
+  await expect(table.getByRole('columnheader')).toHaveText(['知识与 Skill','类型','读取授权']);
   const row = table.getByRole('row').filter({hasText:'项目使用约定'});
   await expect(row.getByRole('cell').last()).toHaveText('未授权');
   await expect(row.getByRole('button')).toHaveCount(0);
   await expect(row.getByRole('checkbox')).toHaveCount(0);
   await page.getByRole('button',{name:'编辑',exact:true}).click();
+  await expect(table.getByRole('columnheader')).toHaveText(['知识与 Skill','类型','读取授权']);
   for (const allowed of [true,false]) {
     await row.getByRole('checkbox',{name:'项目使用约定 读取授权'}).setChecked(allowed);
     await page.getByRole('button',{name:'保存知识与 Skill 权限'}).click();
-    await expect(row.getByRole('cell').last()).toHaveText(allowed?'可读取':'未授权');
+    await expect(page.getByRole('status').filter({hasText:'读取权限已保存'})).toBeVisible();
+    await expect(row.getByRole('checkbox')).toBeChecked({checked:allowed});
     const access = await page.request.get('/api/knowledge/access?scope=private-platform&kind=memory&item_id=permission-fixture');
     expect((await access.json()).grants.map((grant:{id:string})=>grant.id)).toEqual(allowed?[user.id]:[]);
     if (allowed) for (const width of [1440,390]) {
@@ -272,9 +275,8 @@ test('a project reader sees only a shared agent and cannot create or delete it',
   await expect(table.getByRole('combobox')).toHaveCount(0);
   await page.getByRole('button',{name:'编辑',exact:true}).click();
   await expect(table.getByRole('columnheader')).toHaveText(['agent','类型','授权','生效']);
-  await page.getByRole('searchbox',{name:'搜索 agent'}).fill('评审');
-  await expect(table.getByText('内部记录')).toHaveCount(0);
-  await page.getByRole('searchbox',{name:'搜索 agent'}).clear();
+  await expect(page.getByRole('searchbox',{name:'搜索 agent'})).toHaveCount(0);
+  await expect(table.getByText('内部记录')).toBeVisible();
   const row=table.getByRole('row').filter({hasText:'需求评审'});
   await expect(row).toBeVisible();
   async function grant(level:string,effective:string) {

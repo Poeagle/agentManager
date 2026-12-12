@@ -1,11 +1,11 @@
-import {useState} from 'react';
+import {Fragment,useState} from 'react';
 import {useQueries,useQuery} from '@tanstack/react-query';
-import {ChevronLeft,ChevronRight,Search} from 'lucide-react';
+import {ChevronLeft,ChevronRight,CircleHelp} from 'lucide-react';
 import {api,type AuthUser,type MyPermissions,type SessionAccessLevel,type UserFeaturePolicy} from '../lib/api';
 import {featureAllowed,hasPermission} from '../lib/permissions';
 import {PermissionDirectory} from './PermissionEditor';
 import {TabAccessDialog} from './TabAccessDialog';
-import {DataTable} from './table/DataTable';
+import {DataTable,TableDetailRow} from './table/DataTable';
 import {useTableModel} from './table/use-table-model';
 
 const labels = {read:'只读',write:'可操作',delete:'可删除'};
@@ -27,15 +27,13 @@ export function AgentPermissions({projectId,readOnly,editor}:{projectId:string;r
     name:item.tab_name || item.native_title || item.task || item.id,
     type:item.mode==='terminal'?'Terminal':item.agent_id || item.cli_type || item.mode || '—',
   }));
-  const [search,setSearch] = useState('');
+  const [explained,setExplained] = useState('');
   const [page,setPage] = useState(0);
-  const term = search.trim().toLowerCase();
-  const matches = tabs.filter(tab=>[tab.name,tab.type,tab.id].some(text=>text.toLowerCase().includes(term)));
   const columns = [
     {key:'agent',title:'agent',value:(tab:typeof tabs[number])=>tab.name},
     {key:'type',title:'类型',value:(tab:typeof tabs[number])=>tab.type},
   ];
-  const model = useTableModel(matches,[...columns,
+  const model = useTableModel(tabs,[...columns,
     {key:'grant',title:readOnly?'来源':'授权',interactive:false,value:()=>''},
     {key:'effective',title:'生效',interactive:false,value:()=>''},
   ]);
@@ -65,16 +63,14 @@ export function AgentPermissions({projectId,readOnly,editor}:{projectId:string;r
     return labels[level];
   }
   return <div className="project-agents">
-    <div className="permission-tools">
-      <label className="permission-search"><Search size={15}/><input type="search" aria-label="搜索 agent" placeholder="搜索 agent 或类型"
-        value={search} onChange={event=>{setSearch(event.target.value);setPage(0);}}/></label>
+    {(model.active || pages>1) && <div className="permission-tools">
       {model.active && <button onClick={model.reset}>重置筛选</button>}
       {pages>1 && <div className="permission-actions">
         <button aria-label="上一页" disabled={!current} onClick={()=>setPage(current-1)}><ChevronLeft size={15}/></button>
         {current+1} / {pages}
         <button aria-label="下一页" disabled={current+1>=pages} onClick={()=>setPage(current+1)}><ChevronRight size={15}/></button>
       </div>}
-    </div>
+    </div>}
     <DataTable label="agent列表" model={model} fitWidth className="agent-permission-table" empty={!visible.length} emptyMessage="暂无匹配的 agent">
       {visible.map((tab,index)=>{
         const access = queries[index];
@@ -83,12 +79,17 @@ export function AgentPermissions({projectId,readOnly,editor}:{projectId:string;r
         const original = grant?.level ?? '';
         const draft = readOnly ? undefined : drafts[tab.id];
         const source = tab.owner===user.id?'创建者':user.role==='admin'?'管理员':grant?'个人':'—';
-        return <tr key={tab.id} data-changed={!!draft}>
+        const privateOnly = tab.private && tab.owner!==user.id && !grant;
+        const showReason = privateOnly && explained===tab.id;
+        return <Fragment key={tab.id}><tr data-changed={!!draft}>
           <td title={tab.name}>{tab.name}<small className="permission-compact">{tab.type}</small>
             {draft?.error && <span role="alert" className="block">{draft.error}</span>}</td>
           <td>{tab.type}</td>
           {access.error || !access.data ? <td colSpan={2}>{access.error?<span role="alert">读取失败 <button onClick={()=>void access.refetch()}>重试</button></span>:'读取中…'}</td> : <>
-            <td>{readOnly || tab.owner===user.id ? source : !allowed && !grant ? <small>{tab.private?'含个人知识':user.disabled?'已禁用':'需项目或 Engine 权限'}</small> :
+            <td>{privateOnly ? <button type="button" className="inline-flex items-center gap-1 text-[var(--text-secondary)] hover:text-[var(--accent)]"
+              title="已加载个人记忆或 Skill，仅创建者可访问" aria-expanded={showReason} onClick={()=>setExplained(showReason?'':tab.id)}>
+              仅创建者<CircleHelp size={14} aria-hidden="true"/>
+            </button> : readOnly || tab.owner===user.id ? source : !allowed && !grant ? <small>{user.disabled?'已禁用':'需项目或 Engine 权限'}</small> :
               <select aria-label={`${tab.name} 授权`} disabled={saving} value={draft?.level ?? original}
                 onChange={event=>onEdit({id:tab.id,name:tab.name,projectId,level:event.target.value as Level},original)}>
                 <option value="">未授权</option>
@@ -96,7 +97,11 @@ export function AgentPermissions({projectId,readOnly,editor}:{projectId:string;r
               </select>}</td>
             <td>{result(tab,grant?.effective_level)}</td>
           </>}
-        </tr>;
+        </tr>
+          {showReason && <TableDetailRow columnCount={model.columns.length}>
+            <small className="whitespace-normal">此 agent 已加载个人记忆或 Skill，仅创建者可访问。共享时请新建 agent 并取消勾选「使用个人记忆与 Skill」。</small>
+          </TableDetailRow>}
+        </Fragment>;
       })}
     </DataTable>
   </div>;

@@ -163,8 +163,8 @@
   .agent-permission-table th:first-child,.knowledge-permission-table th:first-child {width:auto}
   .agent-permission-table th:nth-child(3) {width:90px}
   .knowledge-permission-table th:nth-child(2) {width:64px}
-  .knowledge-permission-table th:nth-child(3) {width:68px}
-  :is(.agent-permission-table,.knowledge-permission-table) th:last-child {width:76px}
+  .knowledge-permission-table th:last-child {width:98px}
+  .agent-permission-table th:last-child {width:76px}
   .manager-ui :is(.agent-permission-table,.knowledge-permission-table) .data-table tr>:is(th,td) {padding-inline:4px}
   .permission-directory {padding:8px}
   .permission-list>.data-table>thead>tr>th:nth-child(4) {width:76px}

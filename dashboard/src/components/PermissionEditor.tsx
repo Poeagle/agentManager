@@ -165,6 +165,7 @@ export function FeatureEditor({features, limits, inherited, saved, onChange, dis
 }) {
   const [search,setSearch] = useState('');
   const [restricted,setRestricted] = useState(false);
+  const defaultLimit = inherited ? '跟随角色' : '未限制';
   const rows = features.map(item => {
     const role = inherited?.[item.key];
     const personal = limits[item.key];
@@ -175,8 +176,8 @@ export function FeatureEditor({features, limits, inherited, saved, onChange, dis
   const model = useTableModel(rows, [
     {key:'group', title:'分组', value:item=>item.group},
     {key:'feature', title:'功能', value:item=>item.label},
-    ...(inherited ? [{key:'role', title:'角色上限', value:(item:Row)=>item.role ? labels[item.role] : '继承'}] : []),
-    {key:'personal', title:inherited ? '个人设置' : '角色上限', value:item=>item.personal ? labels[item.personal] : '继承'},
+    ...(inherited ? [{key:'role', title:'角色上限', description:'多个角色取最严格的功能上限', value:(item:Row)=>item.role ? labels[item.role] : '未限制'}] : []),
+    {key:'personal', title:inherited ? '个人设置' : '角色上限', description:inherited?'跟随角色时，个人不额外限制。单独设置时，取个人与角色中更严格的上限。':'未限制时，按基础权限和资源授权判断。',value:item=>item.personal ? labels[item.personal] : defaultLimit},
     ...(inherited ? [{key:'effective', title:'生效上限', value:(item:Row)=>item.effective ? labels[item.effective] : '按资源授权'}] : []),
   ]);
   return <div className="feature-editor">
@@ -190,13 +191,13 @@ export function FeatureEditor({features, limits, inherited, saved, onChange, dis
         <tr key={key} data-limited={!!effective}>
           <td><small>{group}</small></td>
           <td>{label}<small className="permission-compact">{group}{role && ` · 角色${labels[role]}`}</small></td>
-          {inherited && <td>{role ? labels[role] : '继承'}</td>}
+          {inherited && <td>{role ? labels[role] : '未限制'}</td>}
           <td><select aria-label={`${label}上限`} value={personal ?? ''} disabled={disabled} onChange={event=>{
             const next = {...limits};
             if (event.target.value) next[key] = event.target.value as FeatureLimits[string];
             else delete next[key];
             onChange(next);
-          }}><option value="">继承</option>{levels.map(level=><option key={level} value={level}>{labels[level]}</option>)}</select></td>
+          }}><option value="">{defaultLimit}</option>{levels.map(level=><option key={level} value={level}>{labels[level]}</option>)}</select></td>
           {inherited && <td><span className="feature-result" data-denied={saved?.[key]==='none'}>{saved?.[key] ? labels[saved[key]] : '按资源授权'}</span></td>}
         </tr>)}
     </DataTable>

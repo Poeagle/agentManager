@@ -3,7 +3,29 @@ import {render, screen, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {expect, it, vi} from 'vitest';
 import {UserProjects} from '../src/components/ProjectPermissionTable';
+import {AgentPermissions} from '../src/components/AgentPermissions';
 import {api, type AuthUser, type MyPermissions, type Session} from '../src/lib/api';
+
+it('explains the private knowledge restriction on individual Claude and Codex rows',async()=>{
+  const client = new QueryClient({defaultOptions:{queries:{retry:false,gcTime:0}}});
+  const member:AuthUser = {id:'member',role:'member',username:'member',display_name:'成员'};
+  vi.spyOn(api.sessions,'list').mockResolvedValue({sessions:['claude','codex'].map(id=>({
+    id,project_id:'p',agent_id:id,tab_name:id,can_manage_access:true,created_by_user_id:'admin',private_knowledge_state:'used',
+  } as Session))});
+  vi.spyOn(api.sessions,'access').mockResolvedValue({users:[member],grants:[]});
+  render(<QueryClientProvider client={client}>
+    <AgentPermissions projectId="p" readOnly={false} editor={{user:member,currentUserId:'admin',drafts:{},saving:false,onEdit:vi.fn()}}/>
+  </QueryClientProvider>);
+  for (const id of ['claude','codex']) {
+    const row = within(await screen.findByRole('row',{name:new RegExp(id)}));
+    const help = await row.findByRole('button',{name:'仅创建者'});
+    expect(row.queryByRole('combobox')).toBeNull();
+    expect(row.getAllByRole('cell').at(-1)).toHaveTextContent('无权限');
+    await userEvent.click(help);
+    expect(screen.getByText(/取消勾选「使用个人记忆与 Skill」/)).toBeVisible();
+    await userEvent.click(help);
+  }
+});
 
 it('keeps failed agent edits for retry and caps actual access by the saved session policy', async ()=>{
   const user = userEvent.setup();

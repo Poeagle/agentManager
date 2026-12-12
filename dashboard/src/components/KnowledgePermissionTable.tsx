@@ -24,8 +24,7 @@ export function KnowledgePermissionTable({items,user,owner,readOnly,picker,loadi
   const model = useTableModel<Item>(matches,[
     {key:'name',title:'知识与 Skill',value:item=>item.name},
     {key:'type',title:'类型',value:item=>item.detail},
-    ...(editable?[{key:'grant',title:'读取授权',interactive:false,value:()=>''}]:[]),
-    {key:'effective',title:'生效',interactive:false,value:()=>''},
+    {key:'grant',title:'读取授权',interactive:false,value:()=>''},
   ]);
   const pages = Math.ceil(model.rows.length/10);
   const current = Math.max(0,Math.min(page,pages-1));
@@ -80,19 +79,19 @@ export function KnowledgePermissionTable({items,user,owner,readOnly,picker,loadi
         const state = user.disabled?'已禁用':item.archived?'已归档':owner?'本人拥有':!grant?'未授权':grant.active?'可读取':'当前不可用';
         return <tr key={key} data-changed={!!draft}>
           <td>{item.name}{draft?.error && <span role="alert" className="block">{draft.error}</span>}</td><td>{item.detail}</td>
-          {!owner && (query.error || !query.data) ? <td colSpan={editable?2:1}>
+          {!owner && (query.error || !query.data) ? <td>
             {query.error?<span role="alert">读取失败 <button onClick={()=>void query.refetch()}>重试</button></span>:'读取中…'}
-          </td> : <>
-            {editable && <td><input type="checkbox" aria-label={`${item.name} 读取授权`} checked={draft?.allowed ?? !!grant}
+          </td> : <td>
+            {editable && <input type="checkbox" aria-label={`${item.name} 读取授权`} checked={draft?.allowed ?? !!grant}
               disabled={saving || (!eligible && !grant)} onChange={event=>{
                 const allowed = event.target.checked;
                 const next = {...drafts};
                 if (allowed===!!grant) delete next[key];
                 else next[key]={item,allowed};
                 setDrafts(next);setNotice('');
-              }}/></td>}
-            <td>{state}</td>
-          </>}
+              }}/>}
+            {(!editable || item.archived || user.disabled || (grant && !grant.active)) && <span className={editable?'ml-1':''}>{state}</span>}
+          </td>}
         </tr>;
       })}
     </DataTable>
