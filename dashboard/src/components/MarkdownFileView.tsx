@@ -8,6 +8,14 @@ const fileComponents: Components = {
   img: ({ alt }) => <span>{alt}</span>,
 };
 
+export function MarkdownFilePreview({ content, components }: { content: string; components?: Components }) {
+  return <article className="markdown-preview min-w-0 max-w-4xl break-words [&_pre]:max-w-full [&_pre]:overflow-x-auto">
+    <ReactMarkdown skipHtml remarkPlugins={[remarkGfm]} components={{ ...fileComponents, ...components }}>
+      {content}
+    </ReactMarkdown>
+  </article>;
+}
+
 export function MarkdownFileView({ content, previewContent = content, sourceContent = content, components }: {
   content: string;
   previewContent?: string;
@@ -24,10 +32,6 @@ export function MarkdownFileView({ content, previewContent = content, sourceCont
     </div>
     {source
       ? <pre className="source-code m-0 max-w-full overflow-x-auto whitespace-pre-wrap [overflow-wrap:anywhere]"><code>{sourceContent}</code></pre>
-      : <article className="markdown-preview min-w-0 max-w-4xl break-words [&_pre]:max-w-full [&_pre]:overflow-x-auto">
-        <ReactMarkdown skipHtml remarkPlugins={[remarkGfm]} components={{ ...fileComponents, ...components }}>
-          {previewContent}
-        </ReactMarkdown>
-      </article>}
+      : <MarkdownFilePreview content={previewContent} components={components} />}
   </>;
 }

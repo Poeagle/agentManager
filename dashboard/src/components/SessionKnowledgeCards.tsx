@@ -5,7 +5,7 @@ import { knowledgeApi, type KnowledgeMark, type TabKnowledgeChange } from '../li
 import { ConversationDialogCard } from './ConversationDialogCard';
 import { KnowledgeFileDialog } from './KnowledgeFileDialog';
 import { SkillPackagePreview } from './CollaborationSkillPanel';
-import { MarkdownFileView } from './MarkdownFileView';
+import { MarkdownFilePreview } from './MarkdownFileView';
 
 function label(change: TabKnowledgeChange) {
   const personal = change.scope === 'private-project' || change.scope === 'private-platform';
@@ -82,19 +82,21 @@ function KnowledgeContentDialog({ tabId, change, onClose }: { tabId: string; cha
   const update = useQuery({ queryKey: ['tab-knowledge-change', tabId, change.scope, change.kind, change.id, change.revision],
     queryFn: () => knowledgeApi.tabChange(tabId, change) });
   const data = update.isFetching ? undefined : update.data;
-  const marks = data?.marks;
-  const summary = marks && <>
-    {(marks.body.length > 0 || marks.keywords.length > 0) && <ChangeLegend />}
-    {marks.keywords.length > 0 && <ChangedKeywords keywords={data.keywords ?? []} marks={marks.keywords} />}
-  </>;
-  if (change.kind === 'skill' && data?.is_current) return <SkillPackagePreview
-    endpoint={knowledgeApi.tabChangeFiles(tabId, change)} download
-    renderContent={(file, content) => file === 'SKILL.md' && content === data.after && marks
-      ? <MarkedText content={content} marks={marks.body} /> : content}
-    renderLayout={(children, path) => <KnowledgeFileDialog title={change.title} path={path ?? data.body_path} onClose={onClose} wide>
-      {summary}{children}
-    </KnowledgeFileDialog>} />;
-  return <KnowledgeFileDialog title={change.title} path={data?.body_path} onClose={onClose}>
+  if (change.kind === 'skill' && data?.is_current) {
+    const marks = data.marks;
+    return <SkillPackagePreview
+      endpoint={knowledgeApi.tabChangeFiles(tabId, change)} download
+      renderContent={(file, content) => file === 'SKILL.md' && content === data.after && marks
+        ? <MarkedText content={content} marks={marks.body} /> : content}
+      renderLayout={(children, path) => <KnowledgeFileDialog title={change.title} path={path ?? data.body_path} onClose={onClose} wide>
+        {marks && <>
+          {(marks.body.length > 0 || marks.keywords.length > 0) && <ChangeLegend />}
+          {marks.keywords.length > 0 && <ChangedKeywords keywords={data.keywords ?? []} marks={marks.keywords} />}
+        </>}
+        {children}
+      </KnowledgeFileDialog>} />;
+  }
+  return <KnowledgeFileDialog title={change.title} path={change.kind === 'skill' ? data?.body_path : undefined} onClose={onClose}>
     {update.isFetching || update.isPending ? <p role="status" className="text-sm text-[var(--text-secondary)]">正在读取文件…</p>
       : update.isError ? <div className="flex items-center gap-2 text-xs" role="alert">
         <span>{update.error.message}</span><button type="button" className="underline" onClick={() => void update.refetch()}>重试</button>
@@ -102,9 +104,7 @@ function KnowledgeContentDialog({ tabId, change, onClose }: { tabId: string; cha
         <p className="text-[var(--text-secondary)]">这次保存的正文已被后续更新覆盖。</p>
         <p className="whitespace-pre-wrap break-words">{data?.reason}</p>
       </div> : <section aria-label="正文">
-        {summary}
-        {data.after != null && <MarkdownFileView content={data.after}
-          sourceContent={<MarkedText content={data.after} marks={marks?.body ?? []} />} />}
+        {data.after != null && <MarkdownFilePreview content={data.after} />}
       </section>}
   </KnowledgeFileDialog>;
 }
