@@ -1446,6 +1446,7 @@ export interface DailyUserUsage extends DailyUsageTotals {
     environment_id:string;
     name:string;
     estimated_api_costs?: Array<Pick<ConversationCostEstimate,'unit'|'amount'|'complete'>>;
+    estimated_quota_percent?: number | null;
   }>;
 }
 export interface ConversationConclusion extends ConversationInterval {start_at:string|null;end_at:string|null;elapsed_ms:number|null}

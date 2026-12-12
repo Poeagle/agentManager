@@ -3,7 +3,7 @@ import { createCodexWorker } from './worker.js';
 import { usageIdentity, usageResponseRowLimit, type cachedAccountUsage, type cachedGroupUsage } from './account-usage.js';
 import { cachedEngineBalance } from './engine-balance.js';
 import { allCodexEnvironments, getCodexEnvironment, type CodexEnvironment } from './environments.js';
-import { usageTimezone } from './usage-time.js';
+import { usageDay, usageTimezone } from './usage-time.js';
 import { usageReportCacheLimit } from './usage-report-cache.js';
 
 export type UsageReport = ReturnType<typeof cachedAccountUsage> | ReturnType<typeof cachedGroupUsage>;
@@ -146,6 +146,43 @@ export async function stopUsageReports() {
   snapshots.clear();
   unavailable.clear();
   snapshotBytes = 0;
+}
+
+/** Allocate observed weekly-quota percentage points by the day's USD estimates. */
+export function estimateDailyQuotaShare(id: string, bounds: {start_at:string;end_at:string}, personalUsd: number) {
+  const snapshot = snapshots.get(usageReportTarget([id], false).key);
+  if (!snapshot || !('timezone' in snapshot.day) || !Number.isFinite(personalUsd) || personalUsd < 0) return null;
+  const start = Date.parse(bounds.start_at), end = Date.parse(bounds.end_at);
+  const timezone = snapshot.day.timezone;
+  const day = usageDay(start, timezone);
+  const sameDay = usageDay(start - 1, timezone) !== day
+    && usageDay(end - 1, timezone) === day && usageDay(end, timezone) !== day;
+  const report = sameDay ? snapshot.day : snapshot.hour;
+  if (!('quota_hours' in report) || !report.initialized || report.timezone !== timezone) return null;
+  if (report.rows.length >= reportSnapshotRowLimit && report.rows.at(-1)?.date === day) return null;
+
+  const hourMs = 60 * 60 * 1000;
+  const inside = (at: number) => at >= start && at + hourMs <= end;
+  const overlaps = (at: number) => at < end && at + hourMs > start;
+  // A different browser timezone can split a cached hour. Skip that estimate
+  // when either the account's costs or its quota observations cross the boundary.
+  const observations = (report.quota_hours ?? []).filter(({hour}) => overlaps(Date.parse(hour)));
+  if (!observations.length || observations.some(({hour}) => !inside(Date.parse(hour)))) return null;
+  let accountUsd = 0;
+  for (const row of report.rows) {
+    if (sameDay) {
+      if (row.date !== day) continue;
+    } else {
+      const at = 'hour' in row && row.hour ? Date.parse(row.hour) : NaN;
+      if (!Number.isFinite(at) && row.date >= day && row.date <= usageDay(end - 1, timezone)) return null;
+      if (!overlaps(at)) continue;
+      if (!inside(at)) return null;
+    }
+    accountUsd += row.estimated_usd ?? 0;
+  }
+  // The background report may still lack the current user's latest requests.
+  if (accountUsd <= 0 || personalUsd > accountUsd + 1e-6) return null;
+  return observations.reduce((sum, item) => sum + item.quota, 0) * Math.min(personalUsd / accountUsd, 1);
 }
 
 export function readUsageReport(target: ReportTarget, granularity: 'day' | 'hour',

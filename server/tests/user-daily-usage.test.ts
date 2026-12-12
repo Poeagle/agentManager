@@ -56,7 +56,7 @@ function receipt(key: string, at: string, id: string, options: {inherited?:boole
   getDb().prepare("INSERT INTO session_statistics_requests VALUES(?,?,'generation',0,NULL,2,?)").run(key, id, JSON.stringify(fact));
 }
 
-it('uses the browser day, deduplicates bindings and combines only the user’s own original receipts', () => {
+it('uses the browser day, deduplicates bindings and combines only the user’s own original receipts', async () => {
   const bound = tab('first', 'codex', owner);
   recordSessionBinding(bound, 'codex', null);
   tab('duplicate', 'codex', owner, 'codex', 'two');
@@ -77,17 +77,17 @@ it('uses the browser day, deduplicates bindings and combines only the user’s o
   receipt(source('codex', 'ambiguous'), at, 'shared-identity');
   getDb().prepare("DELETE FROM sessions WHERE id IN ('first','duplicate')").run();
   const now = Date.parse('2026-11-01T18:00:00Z');
-  expect(readDailyUserUsage(owner, 'America/Los_Angeles', {now})).toMatchObject({
+  expect(await readDailyUserUsage(owner, 'America/Los_Angeles', {now})).toMatchObject({
     start_at:at, end_at:'2026-11-02T08:00:00.000Z',
     estimated_credits:50, estimated_credits_complete:true,
     usage:{tokens:{total_tokens:180,cached_input_tokens:75},requests:3,tool_calls:6,costs:[
       {unit:'CNY',amount:4},{unit:'USD',amount:2},
     ]},
   });
-  expect(readDailyUserUsage(other, 'America/Los_Angeles', {now}).usage.tokens?.total_tokens).toBe(510);
-  expect(readDailyUserUsage(owner, 'America/Los_Angeles', {now:Date.parse('2026-11-02T08:00:00Z')}).usage.requests).toBe(1);
+  expect((await readDailyUserUsage(other, 'America/Los_Angeles', {now})).usage.tokens?.total_tokens).toBe(510);
+  expect((await readDailyUserUsage(owner, 'America/Los_Angeles', {now:Date.parse('2026-11-02T08:00:00Z')})).usage.requests).toBe(1);
   receipt(codex, at, 'unknown-rate', {cost:{unit:'USD',basis:'public_usd_reference',amount:null,complete:false}});
-  expect(readDailyUserUsage(owner, 'America/Los_Angeles', {now})).toMatchObject({
+  expect(await readDailyUserUsage(owner, 'America/Los_Angeles', {now})).toMatchObject({
     estimated_credits:50, estimated_credits_complete:false,
   });
 });
@@ -127,7 +127,7 @@ it('shows only the signed-in user’s recorded Codex use per permitted Engine, i
     const detail = await app.inject({url:url+'&include_engines=true',headers});
     expect(detail.statusCode, detail.body).toBe(200);
     expect(detail.json()).toMatchObject({usage:{requests:7},engines:[
-      {environment_id:'native',usage:{requests:4,tokens:{total_tokens:290}},estimated_credits:25,estimated_api_costs:[
+      {environment_id:'native',usage:{requests:4,tokens:{total_tokens:290}},estimated_credits:25,estimated_quota_percent:null,estimated_api_costs:[
         {unit:'CNY',amount:2,complete:false},
         {unit:'USD',amount:1.25,complete:false},
       ]},

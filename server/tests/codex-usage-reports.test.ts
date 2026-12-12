@@ -9,7 +9,59 @@ import { initModelPricing } from '../src/services/agents/model-pricing.js';
 import { publishUsageCsv } from '../src/services/agents/codex/usage-csv.js';
 import { usageTimezone } from '../src/services/agents/codex/usage-time.js';
 import * as workers from '../src/services/agents/codex/worker.js';
-import { readUsageReport, refreshUsageReports, stopUsageReports, usageReportTarget } from '../src/services/agents/codex/usage-reports.js';
+import { estimateDailyQuotaShare, readUsageReport, refreshUsageReports, stopUsageReports, usageReportTarget } from '../src/services/agents/codex/usage-reports.js';
+
+it('allocates observed quota to personal usage using the matching local day or full hours', async () => {
+  const fixture = createTestDatabase();
+  const sameDay = {start_at:'2026-12-11T16:00:00.000Z',end_at:'2026-12-12T16:00:00.000Z'};
+  const utcDay = {start_at:'2026-12-12T00:00:00.000Z',end_at:'2026-12-13T00:00:00.000Z'};
+  const quota_hours = [
+    {hour:'2026-12-11T19:00:00+08:00',quota:9},
+    {hour:'2026-12-12T00:00:00+08:00',quota:1.8},
+    {hour:'2026-12-12T13:00:00+08:00',quota:2},
+    {hour:'2026-12-13T00:00:00+08:00',quota:0},
+  ];
+  const create = vi.spyOn(workers, 'createCodexWorker').mockImplementation(() => {
+    const child = Object.assign(new EventEmitter(),{terminate:async () => 0});
+    const target = usageReportTarget(['native'], false);
+    queueMicrotask(() => {
+      child.emit('message',{key:target.key,bytes:1000,generatedAt:'2026-12-13T00:15:00Z',
+        day:{initialized:true,timezone:'Asia/Taipei',quota_hours,rows:[
+          {date:'2026-12-11',estimated_usd:60},
+          {date:'2026-12-12',estimated_usd:35},
+          {date:'2026-12-12',estimated_usd:5},
+          {date:'2026-12-13',estimated_usd:0},
+        ]},
+        hour:{initialized:true,timezone:'Asia/Taipei',quota_hours,rows:[
+          {date:'2026-12-11',hour:quota_hours[0].hour,estimated_usd:60},
+          {date:'2026-12-12',hour:quota_hours[1].hour,estimated_usd:20},
+          {date:'2026-12-12',hour:quota_hours[2].hour,estimated_usd:20},
+          {date:'2026-12-13',hour:quota_hours[3].hour,estimated_usd:5},
+        ]},
+      });
+      child.emit('exit',0);
+    });
+    return child as unknown as Worker;
+  });
+  try {
+    expect(estimateDailyQuotaShare('native',sameDay,20)).toBeNull();
+    await refreshUsageReports();
+    expect(estimateDailyQuotaShare('native',sameDay,20)).toBeCloseTo(1.9);
+    expect(estimateDailyQuotaShare('native',utcDay,20)).toBeCloseTo(1.6);
+    expect(estimateDailyQuotaShare('native',sameDay,0)).toBe(0);
+    expect(estimateDailyQuotaShare('native',sameDay,50)).toBeNull();
+    expect(estimateDailyQuotaShare('native',{
+      start_at:'2026-12-11T16:30:00.000Z',end_at:'2026-12-12T16:30:00.000Z',
+    },20)).toBeNull();
+    expect(estimateDailyQuotaShare('native',{
+      start_at:'2026-12-14T16:00:00.000Z',end_at:'2026-12-15T16:00:00.000Z',
+    },20)).toBeNull();
+  } finally {
+    await stopUsageReports();
+    create.mockRestore();
+    fixture.cleanup();
+  }
+});
 
 it('retries a failed startup report independently of usage collection', async () => {
   const fixture = createTestDatabase();

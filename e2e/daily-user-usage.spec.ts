@@ -95,7 +95,7 @@ test('daily use and Credits update in the reading toolbar from another project',
   await expect(engineTrigger).toHaveAttribute('aria-expanded','true');
   const nativeEngine = engines.getByRole('row',{name:/本机默认 Codex/});
   await expect(nativeEngine).toContainText('4,487,500');
-  await expect(nativeEngine).toContainText('20.05');
+  await expect(nativeEngine.getByRole('cell',{name:'USD 0.80',exact:true})).toBeVisible();
   await expect(engines.getByRole('row',{name:/Backup Engine/})).toContainText('0');
 
   let refreshes = 0;
@@ -112,7 +112,7 @@ test('daily use and Credits update in the reading toolbar from another project',
   await expect(statistics).toContainText('3 rounds | 0 calls');
   await expect(daily).toContainText('预计消耗额度 21.08 Credits');
   await expect(nativeEngine).toContainText('4,509,500');
-  await expect(nativeEngine).toContainText('21.08');
+  await expect(nativeEngine.getByRole('cell',{name:'USD 0.84',exact:true})).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(engines).toBeHidden();
   await expect(engineTrigger).toHaveAttribute('aria-expanded','false');
@@ -175,6 +175,13 @@ test('daily use and Credits update in the reading toolbar from another project',
     }));
   } finally { apiDb.close(); }
 
+  await page.route(url => url.pathname === '/api/auth/me/daily-usage' && url.searchParams.get('include_engines') === 'true', async route => {
+    const response = await route.fetch();
+    const data = await response.json();
+    const native = data.engines.find((engine: {environment_id:string}) => engine.environment_id === 'native');
+    native.estimated_quota_percent = 1.9;
+    await route.fulfill({response,json:data});
+  });
   await page.setViewportSize({width:1600,height:900});
   await page.getByRole('button',{name:'Channels',exact:true}).click();
   await page.getByRole('button',{name:'Usage Chat',exact:true}).click();
@@ -186,7 +193,7 @@ test('daily use and Credits update in the reading toolbar from another project',
     await channelTrigger.click();
     await expect(channelTable.getByRole('row',{name:/Backup Engine/})).toBeVisible();
     await expect(channelTable.getByRole('row',{name:/Metered API/}).getByRole('cell',{name:'USD 0.02',exact:true})).toBeVisible();
-    await expect(channelTable.getByRole('row',{name:/本机默认 Codex/}).getByRole('cell',{name:/ Credits$/})).toBeVisible();
+    await expect(channelTable.getByRole('row',{name:/本机默认 Codex/}).getByRole('cell',{name:'USD 0.86 (1.9%)',exact:true})).toBeVisible();
     await expect.poll(() => channel.getByRole('region',{name:'我的 Codex Engine 今日用量'}).evaluate(node => {
       const bounds = node.getBoundingClientRect();
       return bounds.left >= 0 && bounds.right <= innerWidth;

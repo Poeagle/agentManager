@@ -80,13 +80,14 @@ function estimatedApiCosts(apiUsage?: string|null) {
   return (costs ?? (cost ? [cost] : [])).map(({unit, amount, complete}) => ({unit, amount, complete}));
 }
 
-export function readDailyUserUsage(owner: string, timezone: string, {now = Date.now(), includeEngines = false} = {}) {
+export async function readDailyUserUsage(owner: string, timezone: string, {now = Date.now(), includeEngines = false} = {}) {
+  const reports = includeEngines ? await import('./agents/codex/usage-reports.js') : null;
   const db = getDb();
   registerUsageAggregate(db);
   const bounds = localDayBounds(timezone, now);
   const params = {owner, start:bounds.start_at, end:bounds.end_at};
   const summary = {...bounds, ...dailyTotals(db.prepare(countToday).get(params) as UsageRow)};
-  if (!includeEngines) return summary;
+  if (!reports) return summary;
   // The recorded native source keeps its Engine even when the tab switches accounts.
   const rows = db.prepare(countTodayByEngine).all(params) as Array<UsageRow & {environment:string;api_usage:string|null}>;
   const byEngine = new Map(rows.map(row => [row.environment,row]));
@@ -94,7 +95,10 @@ export function readDailyUserUsage(owner: string, timezone: string, {now = Date.
     .filter(engine => engine.enabled || byEngine.has(engine.id))
     .map(engine => {
       const row = byEngine.get(engine.id);
-      return {environment_id:engine.id, name:engine.name, ...dailyTotals(row), estimated_api_costs:estimatedApiCosts(row?.api_usage)};
+      const total = dailyTotals(row);
+      const estimated_quota_percent = total.estimated_credits == null ? null
+        : reports.estimateDailyQuotaShare(engine.id, bounds, total.estimated_credits / CREDITS_PER_USD);
+      return {environment_id:engine.id, name:engine.name, ...total, estimated_api_costs:estimatedApiCosts(row?.api_usage), estimated_quota_percent};
     });
   return {...summary, engines};
 }

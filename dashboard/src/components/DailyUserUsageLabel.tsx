@@ -123,7 +123,7 @@ function EngineUsageTable({userId, timezone, day, connected}: {
       <th scope="col" title="推理 Token 已计入输出">推理</th><th scope="col">轮次</th>
       <th scope="col">工具调用</th><th scope="col">预计费用</th>
     </tr></thead>
-    <tbody>{data.engines.map(({environment_id, name, usage, estimated_credits, estimated_credits_complete, estimated_api_costs = []}) => {
+    <tbody>{data.engines.map(({environment_id, name, usage, estimated_credits, estimated_credits_complete, estimated_api_costs = [], estimated_quota_percent}) => {
       const tokens = usage.tokens;
       const consistent = !usage.reasons?.includes('counter_mismatch');
       const hit = consistent ? recordedCachePercent(tokens) : null;
@@ -131,8 +131,13 @@ function EngineUsageTable({userId, timezone, day, connected}: {
         : `${usage.complete ? '' : '≥'}${count.format(value)}`;
       const fees = estimated_api_costs.map(({amount, unit, complete}) => amount == null
         ? `${unit} —` : formatEstimatedTokenCost(amount, unit, !complete, true));
-      if (estimated_credits != null) fees.push(`${estimateText(estimated_credits)}${estimated_credits_complete ? '' : '*'} Credits`);
+      const quota = estimated_quota_percent == null ? '' : ` (${creditNumber.format(estimated_quota_percent)}%)`;
+      if (estimated_credits != null) fees.push(formatEstimatedTokenCost(estimated_credits, 'credits', !estimated_credits_complete, true)+quota);
       const incomplete = estimated_api_costs.some(cost => !cost.complete) || estimated_credits != null && !estimated_credits_complete;
+      const feeTitle = [
+        incomplete ? '部分请求缺少用量或费率' : '',
+        estimated_quota_percent != null ? '括号内为按当天观测到的周额度耗用与本人金额占比估算的额度' : '',
+      ].filter(Boolean).join('。');
       return <tr key={environment_id}>
         <th scope="row">{name}</th>
         <td>{format(tokens?.total_tokens)}</td>
@@ -143,7 +148,7 @@ function EngineUsageTable({userId, timezone, day, connected}: {
         <td>{format(tokens?.reasoning_output_tokens)}</td>
         <td>{count.format(usage.requests)}</td>
         <td>{count.format(usage.tool_calls)}</td>
-        <td title={incomplete ? '部分请求缺少用量或费率' : undefined}>{fees.join(' · ') || '—'}</td>
+        <td title={feeTitle || undefined}>{fees.join(' · ') || '—'}</td>
       </tr>;
     })}</tbody>
   </table>;
