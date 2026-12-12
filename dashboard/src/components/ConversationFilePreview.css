@@ -6,7 +6,7 @@
   position: relative;
   justify-content: flex-start;
   gap: 8px;
-  padding: 8px 16px;
+  padding: 4px 8px;
   border-bottom: 1px solid var(--border);
 }
 .conversation-file-preview-dialog > header:has(.conversation-file-preview-tabs:not(:empty)) > h3 {

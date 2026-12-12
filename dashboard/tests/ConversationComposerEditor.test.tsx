@@ -9,6 +9,16 @@ const first:DraftAttachment={id:'one',kind:'image',name:'first.png',size:100,sta
 function mount(){const submit=vi.fn();function Harness(){const [text,setText]=useState('我的问题'),[items,setItems]=useState([first,second]);return <ConversationImagePreviewRoot><ConversationComposerEditor value={text} items={items} disabled={false} placeholder="输入" projectId="p" projectPath="/project" onChange={setText} onRemove={id=>setItems(current=>current.filter(item=>item.id!==id))} onFiles={()=>{}} onSubmit={submit}/></ConversationImagePreviewRoot>;}render(<Harness/>);return submit;}
 function caret(node:Node,offset:number){const selection=window.getSelection()!,range=document.createRange();range.setStart(node,offset);range.collapse(true);selection.removeAllRanges();selection.addRange(range);}
 describe('attachment text in the composer',()=>{
+ it('keeps the filename ending and the full accessible name without changing the submitted text', () => {
+   const name = '季度报告-2026-各地区客户数据汇总-修订版-12月.xlsx';
+   const item: DraftAttachment = {...first, kind: 'file', name};
+   render(<ConversationComposerEditor value="正文" items={[item]} disabled={false} placeholder="输入" projectId="p"
+     onChange={vi.fn()} onRemove={vi.fn()} onFiles={vi.fn()} onSubmit={vi.fn()} />);
+   const file = screen.getByRole('button', {name: `预览待发送文件 ${name}`});
+   expect(file).toHaveTextContent(/^季度报告.*….*12月\.xlsx$/);
+   expect(file).toHaveAttribute('title', name);
+   expect(composerPlainText(screen.getByRole('textbox'))).toBe('正文');
+ });
  it('uses the latest committed text and callbacks when removing an existing token',()=>{
   const oldChange=vi.fn(),oldRemove=vi.fn(),onChange=vi.fn(),onRemove=vi.fn();
   const props={value:'原文',items:[first],disabled:false,placeholder:'输入',projectId:'p',onFiles:()=>{},onSubmit:()=>{}};

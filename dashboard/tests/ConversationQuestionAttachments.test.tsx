@@ -39,8 +39,8 @@ describe('question reply attachments',()=>{
   const view=mount();const editor=screen.getByRole('textbox',{name:'补充截图或日志'});editor.textContent='前文后文';fireEvent.input(editor);
   const range=document.createRange();range.setStart(editor.firstChild!,2);range.collapse(true);const selection=window.getSelection()!;selection.removeAllRanges();selection.addRange(range);fireEvent.mouseUp(editor);paste([file()]);
   await waitFor(()=>expect(screen.getByRole('button',{name:'预览待发送文件 report.txt'})).toHaveAttribute('data-status','ready'));
-  expect(editor.textContent?.replaceAll('\u200b','')).toBe('前文文件 1后文');view.unmount();mount();const restored=screen.getByRole('textbox',{name:'补充截图或日志'});
-  expect(restored.textContent?.replaceAll('\u200b','')).toBe('前文文件 1后文');expect(api.sessions.pasteFile).toHaveBeenCalledOnce();
+  expect(editor.textContent?.replaceAll('\u200b','')).toBe('前文report.txt后文');view.unmount();mount();const restored=screen.getByRole('textbox',{name:'补充截图或日志'});
+  expect(restored.textContent?.replaceAll('\u200b','')).toBe('前文report.txt后文');expect(api.sessions.pasteFile).toHaveBeenCalledOnce();
  });
  it('pastes images and files, waits for uploads and submits them in the same answer',async()=>{
   let finish!:(value:{path:string})=>void;vi.mocked(api.sessions.pasteImage).mockReturnValue(new Promise(resolve=>{finish=resolve;}));const reply=vi.fn().mockResolvedValue(undefined);mount(reply);

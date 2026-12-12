@@ -1240,8 +1240,8 @@ export function ProjectDashboard({ onOpenProject, onOpenSession, onOpenHarness, 
     <div className="h-full flex flex-col">
       <div className="w-full flex-1 overflow-y-auto" style={{ scrollbarGutter: 'stable' }}>
         {/* Sticky Header */}
-        <div className="page-content sticky top-0 z-10 py-3" style={{ background: 'var(--bg-primary)' }}>
-          <div className="flex items-center justify-between">
+        <div className="page-content sticky top-0 z-10 py-2" style={{ background: 'var(--bg-primary)' }}>
+          <div className="flex flex-wrap items-center gap-2">
             <div className="flex items-center gap-3">
               <h2 className="text-base font-semibold" style={{ color: 'var(--text-primary)' }}>
                 项目
@@ -1269,41 +1269,40 @@ export function ProjectDashboard({ onOpenProject, onOpenSession, onOpenHarness, 
                 </span>
               </button>
             </div>
+            <div className="relative min-w-0 flex-[1_1_12rem] max-w-md max-sm:order-last max-sm:basis-full">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5" style={{ color: 'var(--text-secondary)' }} />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                aria-label="筛选项目" placeholder="筛选项目..."
+                className="w-full pl-9 pr-8 py-1.5 rounded-md text-xs outline-none"
+                style={{
+                  background: 'var(--bg-secondary)',
+                  color: 'var(--text-primary)',
+                  border: '1px solid var(--border)',
+                }}
+                onFocus={(e) => (e.target.style.borderColor = 'var(--accent)')}
+                onBlur={(e) => (e.target.style.borderColor = 'var(--border)')}
+              />
+              {searchQuery && (
+                <button
+                  onClick={() => setSearchQuery('')}
+                  aria-label="清除项目筛选" className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded hover:bg-white/10"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
             {canCreateProjects && <button
               onClick={() => setView({ mode: 'add' })}
-              className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium"
+              className="flex items-center ml-auto gap-1 px-3 py-1.5 rounded-md text-xs font-medium"
               style={{ background: 'var(--accent)', color: 'white' }}
             >
               <Plus className="w-4 h-4" />
               新增项目
             </button>}
-          </div>
-          {/* Search / filter bar */}
-          <div className="relative mt-3">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5" style={{ color: 'var(--text-secondary)' }} />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="筛选项目..."
-              className="w-full pl-9 pr-3 py-2 rounded-lg text-sm outline-none"
-              style={{
-                background: 'var(--bg-secondary)',
-                color: 'var(--text-primary)',
-                border: '1px solid var(--border)',
-              }}
-              onFocus={(e) => (e.target.style.borderColor = 'var(--accent)')}
-              onBlur={(e) => (e.target.style.borderColor = 'var(--border)')}
-            />
-            {searchQuery && (
-              <button
-                onClick={() => setSearchQuery('')}
-                className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded hover:bg-white/10"
-                style={{ color: 'var(--text-secondary)' }}
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
           </div>
         </div>
 
@@ -1314,7 +1313,7 @@ export function ProjectDashboard({ onOpenProject, onOpenSession, onOpenHarness, 
             {projectTable.active && <div className="flex items-center gap-3 text-xs" style={{ color: 'var(--text-secondary)' }}>
               <span>{projectTable.rows.length} / {projects.length} 个项目</span><TableActionButton  onClick={projectTable.reset}>清除排序和筛选</TableActionButton>
             </div>}
-            <DataTable label="项目列表" model={projectTable} minWidth={1600} expandable actions columnWidths={['w-[360px]', 'w-[280px]', 'w-[160px]', '', 'w-[224px]', 'w-[140px]']}
+            <DataTable label="项目列表" model={projectTable} minWidth={980} expandable actions columnWidths={['w-[190px]', 'w-[144px]', 'w-[120px]', '', 'w-[164px]', 'w-[128px]']}
               loading={loadingProjects} error={projectsError?.message} onRetry={() => { void queryClient.invalidateQueries({ queryKey: ['projects'] }); }}
               empty={projectTable.rows.length === 0} emptyMessage={searchQuery || projectTable.active ? '没有匹配的项目' : canCreateProjects ? '暂无项目，添加项目目录后即可开始。' : '你目前没有被分配任何项目，请联系管理员。'}>{projectTable.rows.map((project) => {
                   const expanded = expandedProjects.has(project.id);
@@ -1330,7 +1329,7 @@ export function ProjectDashboard({ onOpenProject, onOpenSession, onOpenHarness, 
                       <button className="flex min-w-0 items-center gap-2 text-left font-medium" title={project.name} onClick={() => onOpenProject(project.id, project.name)}><Folder className="h-3.5 w-3.5 shrink-0" style={{ color: project.color || 'var(--accent)' }} /><span className="min-w-0 break-words [overflow-wrap:anywhere]">{project.name}</span></button>
                     </div></td>
                     <td><div className="line-clamp-2 break-words" style={{color:'var(--text-secondary)'}} title={project.description || undefined}>{project.description || '—'}</div></td>
-                    <td><div className="truncate" title={project.owner ? `${project.owner.display_name || project.owner.username} @${project.owner.username}` : undefined}>{project.owner ? <><span>{project.owner.display_name || project.owner.username}</span><span className="ml-1 text-[11px]" style={{ color: 'var(--text-secondary)' }}>@{project.owner.username}</span></> : '未分配'}</div></td>
+                    <td><div className="truncate" title={project.owner ? `${project.owner.display_name || project.owner.username} @${project.owner.username}` : undefined}>{project.owner ? <><span>{project.owner.display_name || project.owner.username}</span>{project.owner.display_name && project.owner.display_name !== project.owner.username && <span className="ml-1 text-[11px]" style={{ color: 'var(--text-secondary)' }}>@{project.owner.username}</span>}</> : '未分配'}</div></td>
                     <td><div className="truncate" title={project.path}>{project.path}</div></td>
                     <td>{projectOpenModes(project).length ? <GitInfoBadge projectPath={project.path} /> : '未授权'}</td>
                     <td>{activeSessionsByProject[project.id]?.total ?? 0}</td>

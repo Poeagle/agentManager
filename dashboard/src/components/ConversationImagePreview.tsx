@@ -122,6 +122,11 @@ export function ImagePreview({image,onClose}:{image:PreviewImage;onClose:()=>voi
   const selectedFormat=formats.some(option=>option.value===format)?format:'png';
   const exportController=useRef<AbortController|null>(null);
   useEffect(()=>()=>exportController.current?.abort(),[]);
+  useEffect(() => {
+    if (!exportNotice) return;
+    const timer = window.setTimeout(() => setExportNotice(''), 3000);
+    return () => window.clearTimeout(timer);
+  }, [exportNotice]);
   async function exportImageTo(destination:'copy'|'download') {
     if(exportController.current||!source.src)return;
     const controller=new AbortController();exportController.current=controller;setExporting(destination);setExportError('');setExportNotice('');
@@ -195,8 +200,8 @@ export function ImagePreview({image,onClose}:{image:PreviewImage;onClose:()=>voi
       <button type="button" disabled={!natural.width||scale>=4} aria-label="放大图片" onClick={()=>setZoom(Math.min(4,scale*1.25))}><Plus size={15}/></button>
       <button type="button" disabled={!natural.width} onClick={()=>setZoom(null)}><Scan size={15}/>适应窗口</button>
       <ImageExportFormatPicker formats={formats} value={selectedFormat} disabled={!!exporting} onChange={value=>{setFormat(value);setExportNotice('');setExportError('');}}/>
-      <button type="button" aria-label="复制图片" disabled={exportDisabled} onClick={()=>void exportImageTo('copy')}>{exporting==='copy'?<Loader2 size={15} className="animate-spin"/>:<Copy size={15}/>}复制</button>
-      <button type="button" aria-label="下载图片" disabled={exportDisabled} onClick={()=>void exportImageTo('download')}>{exporting==='download'?<Loader2 size={15} className="animate-spin"/>:<Download size={15}/>}下载</button>
+      <button type="button" aria-label="复制图片" title="按原始尺寸复制" disabled={exportDisabled} onClick={()=>void exportImageTo('copy')}>{exporting==='copy'?<Loader2 size={15} className="animate-spin"/>:<Copy size={15}/>}复制</button>
+      <button type="button" aria-label="下载图片" title="按原始尺寸下载" disabled={exportDisabled} onClick={()=>void exportImageTo('download')}>{exporting==='download'?<Loader2 size={15} className="animate-spin"/>:<Download size={15}/>}下载</button>
     </div>
   );
   return <Dialog title={`图片预览 · ${image.name}`} size="image" maxWidth={maximized?'none':`${imageDialogWidth}px`} onClose={onClose} busy={!!exporting}
@@ -210,6 +215,6 @@ export function ImagePreview({image,onClose}:{image:PreviewImage;onClose:()=>voi
       </div>:<p role="status">正在读取图片…</p>}
     </div>
     {exportError&&<p role="alert" className="conversation-image-export-error">{exportError}</p>}
-    <p role="status" className="conversation-image-preview-hint">{exportNotice||'复制和下载使用原始尺寸 · Esc 或点击遮罩关闭'}</p>
+    <p role="status" className="conversation-image-preview-hint">{exportNotice}</p>
   </Dialog>;
 }

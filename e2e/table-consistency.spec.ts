@@ -86,6 +86,9 @@ test('all platform lists and expanded lists retain the same table structure', as
   await page.getByRole('button', { name: '项目列表', exact: true }).click();
   const projects = page.getByRole('table', { name: '项目列表', exact: true });
   await expect(projects.getByRole('button', { name: `打开项目 ${project.name}` })).toBeVisible();
+  await page.setViewportSize({width: 1280, height: 720});
+  await expect.poll(() => projects.evaluate(table => table.getBoundingClientRect().right <= table.parentElement!.getBoundingClientRect().right + 1)).toBe(true);
+  await page.setViewportSize({width: 1800, height: 1000});
   const baseline = await structure(projects);
   expect(baseline.headersDoNotOverlap).toBe(true);
   const projectRow = projects.getByRole('button', { name: `打开项目 ${project.name}` }).locator('xpath=ancestor::tr');
@@ -115,7 +118,7 @@ test('all platform lists and expanded lists retain the same table structure', as
   const monitor = platform.getByRole('table', { name: '用户监控', exact: true });
   await expect(monitor.getByRole('button', { name: `展开用户 ${user.username}` })).toBeVisible();
   const monitoringBaseline = await structure(monitor);
-  expect(monitoringBaseline).toEqual({...managerBaseline,headerPadding:'5px 4px',cellPadding:'5px 4px'});
+  expect(monitoringBaseline).toEqual({...managerBaseline,headerPadding:'3px 4px',cellPadding:'3px 4px'});
   await monitor.getByRole('button', { name: `展开用户 ${user.username}` }).click();
   const monitoredProjects = platform.getByRole('table', { name: `${user.username} 的项目`, exact: true });
   await expect(monitoredProjects).toBeVisible();

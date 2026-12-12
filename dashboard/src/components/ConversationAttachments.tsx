@@ -2,7 +2,7 @@ import {ConversationImagePreviewRoot,useConversationImagePreview,useConversation
 import {useRef} from 'react';
 import {Paperclip,FolderOpen} from 'lucide-react';
 import {api} from '../lib/api';
-import type {ConversationAttachment} from '../lib/conversation-attachments';
+import {attachmentLabel, type ConversationAttachment} from '../lib/conversation-attachments';
 
 
 export function ConversationAttachmentPicker({disabled,onFiles,label='对话',accept}:{label?:string;disabled:boolean;onFiles:(files:File[])=>void;accept?:string}) {
@@ -32,11 +32,11 @@ function MessageAttachments({items,projectId,projectPath,text}:{text?:string;ite
   return <span className="session-chat-message-attachments">{ordered.map(({item,index,offset},position)=>{
   const prefix=body.slice(position?ordered[position-1].offset:0,offset);
   const key=`${loadShared?item.name:item.path}-${index}`;
-  if(!allowLocalFiles&&!loadShared)return <span key={key}>{prefix}<span className="session-chat-message-attachment">{item.name}</span></span>;
+  if(!allowLocalFiles&&!loadShared)return <span key={key}>{prefix}<span className="session-chat-message-attachment" title={item.name}>{item.kind === 'file' ? attachmentLabel(items, index) : item.name}</span></span>;
   const load=loadShared && ((signal:AbortSignal)=>loadShared(item.path,signal));
   const image={src:load?item.path:api.files.previewUrl(item.path,projectId||undefined),name:item.name,load};
   const showHover=(anchor:HTMLElement)=>{if(item.kind==='image')hover?.show(image,anchor);};
   return <span key={key}>{prefix}<button type="button" className="session-chat-message-attachment" title={item.kind==='image'?undefined:item.name} aria-label={`打开附件 ${item.name}`} onMouseEnter={event=>showHover(event.currentTarget)} onMouseLeave={()=>hover?.hide()} onFocus={event=>showHover(event.currentTarget)} onBlur={()=>hover?.hide()} onClick={()=>item.kind==='image'?preview?.(image):previewFile?.({path:item.path,rootPath:load?'':projectPath||item.path.slice(0,item.path.lastIndexOf('/'))||'/',projectId,name:item.name,fileOnly:true,load})}>
-    {item.kind==='image'?'图片':'文件'} {items.slice(0,index+1).filter(other=>other.kind===item.kind).length}
+    {attachmentLabel(items, index)}
   </button></span>;})}{body.slice(ordered.at(-1)?.offset??0)}</span>;
 }

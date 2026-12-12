@@ -1077,10 +1077,10 @@ describe('conversation send transaction', () => {
     const selection = window.getSelection()!; selection.removeAllRanges(); selection.addRange(range); fireEvent.mouseUp(editor);
     fireEvent.change(screen.getByLabelText('选择对话附件'), { target: { files: [new File(['note'], 'note.txt', { type: 'text/plain' })] } });
     await waitFor(() => expect(editor.querySelector('[data-status="ready"]')).toBeTruthy());
-    expect(editor.textContent?.replaceAll('\u200b', '')).toBe('前文文件 1后文');
+    expect(editor.textContent?.replaceAll('\u200b', '')).toBe('前文note.txt后文');
     fireEvent.click(screen.getByRole('button', { name: '发送消息', exact: true }));
     await waitFor(()=>expect(submit).toHaveBeenCalledOnce());expect(editor.textContent).toBe(''); expect(submit.mock.calls[0][3]?.[0]).toMatchObject({ path: '/project/note.txt', offset: 2 });
     await act(async () => send.reject(new ApiError('消息未受理', 409, 'rejected')));
-    expect(editor.textContent?.replaceAll('\u200b', '')).toBe('前文文件 1后文'); expect(upload).toHaveBeenCalledOnce();
+    expect(editor.textContent?.replaceAll('\u200b', '')).toBe('前文note.txt后文'); expect(upload).toHaveBeenCalledOnce();
   });
 });
