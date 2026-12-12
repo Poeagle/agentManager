@@ -591,7 +591,7 @@
 .workspace-header {--status-spacing:6px;}
 .workspace-header:has(.workspace-provider-status) {column-gap:var(--status-spacing);}
 .workspace-header .workspace-header-providers {gap:var(--status-spacing);}
-.workspace-header .workspace-provider-status {border:0;padding-inline:0;}
+.workspace-header .workspace-provider-status {border:0;padding-inline:0;line-height:16px;}
 .workspace-header .workspace-provider-status + .workspace-provider-status {
   position:relative;
   padding-inline-start:calc(var(--status-spacing) + 1px);

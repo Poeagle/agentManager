@@ -37,14 +37,14 @@ test('keeps account actions on one line directly above the API key table', async
   await expect(page.getByRole('dialog',{name:'新建 API'})).toBeVisible();
 });
 
-test('keeps a single Codex entry and switches Provider pages on narrow screens', async ({ page }) => {
+test('keeps a single Codex entry and switches Provider pages on narrow screens', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 900, height: 900 });
   const status = await (await page.request.get('/api/auth/status')).json();
   const login = await page.request.post(status.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
     data: { username: 'e2e-admin', password: 'test-password' },
   });
   expect(login.ok()).toBeTruthy();
-  await page.request.put('/api/settings', { data: { settings: { statusline_prompted: 'true' } } });
+  await page.request.put('/api/settings', { data: { settings: { statusline_prompted: 'true', app_theme: 'light' } } });
   const path = join(process.cwd(), '.test-data', 'e2e', 'header-accounts');
   mkdirSync(path, { recursive: true });
   const created = await page.request.post('/api/projects', { data: { name: 'Header accounts', path } });
@@ -122,15 +122,28 @@ test('keeps a single Codex entry and switches Provider pages on narrow screens',
   await expect(claude).toBeVisible();
   await expect(claude.locator('svg')).toHaveCount(0);
   await expect(resources.getByRole('button')).toHaveCount(3);
-  const gaps=await header.evaluate(element=>{
-    const controls=Array.from(element.querySelectorAll('.workspace-header-providers > button[aria-haspopup="dialog"], .server-resource-indicator > button'));
-    const bounds=controls.map(control=>{
-      const range=document.createRange();
+  await page.evaluate(() => document.fonts.ready);
+  const {gaps, textTops, clip} = await header.evaluate(element => {
+    const controls = Array.from(element.querySelectorAll('.workspace-header-providers > button[aria-haspopup="dialog"], .server-resource-indicator > button'));
+    const textTops: number[] = [];
+    const bounds = controls.map(control => {
+      const range = document.createRange();
+      const walker = document.createTreeWalker(control, NodeFilter.SHOW_TEXT);
+      while (walker.nextNode()) {
+        range.selectNodeContents(walker.currentNode);
+        textTops.push(range.getBoundingClientRect().top);
+      }
       range.selectNodeContents(control);
       return range.getBoundingClientRect();
     });
-    return bounds.slice(1).map((rect,index)=>rect.left-bounds[index].right);
+    const gaps = bounds.slice(1).map((rect, index) => rect.left - bounds[index].right);
+    const {y, height} = element.getBoundingClientRect();
+    const clip = {x: bounds[0].left - 4, y, width: bounds.at(-1)!.right - bounds[0].left + 8, height};
+    return {gaps, textTops, clip};
   });
+  await page.screenshot({clip, path: testInfo.outputPath('header-status.png')});
+  expect(textTops).toHaveLength(8);
+  expect(new Set(textTops).size, `文字顶部坐标 ${textTops}`).toBe(1);
   expect(gaps).toHaveLength(4);
   expect(Math.max(...gaps)-Math.min(...gaps)).toBeLessThan(1);
   await claude.click();
