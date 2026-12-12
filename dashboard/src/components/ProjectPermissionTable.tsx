@@ -1,8 +1,10 @@
-import {useState, type ReactNode} from 'react';
+import {Fragment,useState, type ReactNode} from 'react';
 import {useQueries, useQuery, useQueryClient} from '@tanstack/react-query';
-import {Check, ChevronLeft, ChevronRight, RotateCcw, Search} from 'lucide-react';
-import {api, type AuthUser, type Project, type ProjectToolPermissions, type SessionClient, type UserFeaturePolicy} from '../lib/api';
-import {DataTable} from './table/DataTable';
+import {Check, ChevronLeft, ChevronRight, RotateCcw, Search,Undo2} from 'lucide-react';
+import {api, type AuthUser, type MyPermissions, type Project, type ProjectToolPermissions, type SessionClient, type UserFeaturePolicy} from '../lib/api';
+import {featureAllowed,hasPermission} from '../lib/permissions';
+import {DataTable,TableDetailRow,TableExpandButton} from './table/DataTable';
+import {AgentPermissions,canViewAgents,type AgentChange} from './AgentPermissions';
 import {useTableModel} from './table/use-table-model';
 
 const levels = {read:'只读', write:'可操作', delete:'可删除'};
@@ -11,33 +13,72 @@ type Access = Awaited<ReturnType<typeof api.projects.access>>;
 type Row = {
   id: string; name: string; detail: string; projectId: string; userId: string;
   access?: Access; inherited?: boolean; disabled?:boolean; policy?:UserFeaturePolicy; error?: Error | null; retry?: () => void;
+  readAccess?:boolean;writeAccess?:boolean;owner?:boolean;
 };
 
 function projectAccess(id: string) {
   return {queryKey:['project-access', id], queryFn:() => api.projects.access(id), retry:false};
 }
 
-export function UserProjects({user, canWrite,readPolicy}: {user:AuthUser; canWrite:boolean;readPolicy?:boolean}) {
+type PermissionProject = Pick<Project,'id'|'name'|'path'|'owner'|'owner_id'> & {readAccess:boolean;writeAccess:boolean};
+
+export function canViewProjectPermissions(permissions:MyPermissions) {
+  const projects = hasPermission(permissions,'project_access') || hasPermission(permissions,'agent_api');
+  return canViewAgents(permissions) || (projects && featureAllowed(permissions,'projects'));
+}
+
+export function usePermissionProjects(permissions:MyPermissions,currentUserId:string) {
+  const directory = featureAllowed(permissions,'projects');
+  const projects = useQuery({queryKey:['projects'],queryFn:()=>api.projects.list(),enabled:directory,retry:false});
+  const sessions = useQuery({queryKey:['manageable-sessions',''],enabled:!directory && canViewAgents(permissions),
+    queryFn:({signal})=>api.sessions.list(undefined,undefined,signal,'summary'),retry:false});
+  if (!directory) {
+    const names = new Map<string,string>();
+    for (const tab of sessions.data?.sessions ?? []) {
+      if (tab.can_manage_access && !tab.tab_closed && tab.project_id) names.set(tab.project_id,tab.project_name || tab.project_id);
+    }
+    return {...sessions,projects:[...names].map<PermissionProject>(([id,name])=>({id,name,path:'',readAccess:false,writeAccess:false}))};
+  }
+  const allowed = (projects.data?.projects ?? []).map<PermissionProject>(project=>{
+    const owner = project.owner_id===currentUserId;
+    return {...project,readAccess:owner || hasPermission(permissions,'project_access'),writeAccess:owner || hasPermission(permissions,'project_access','write')};
+  }).filter(project=>project.readAccess || canViewAgents(permissions));
+  return {...projects,projects:allowed};
+}
+
+type Agents = {user:AuthUser;currentUserId:string;editable:boolean;expanded:Set<string>;toggle:(id:string)=>void};
+
+export function UserProjects({user,permissions,editing,currentUserId,revision}: {user:AuthUser;permissions:MyPermissions;editing:boolean;currentUserId:string;revision?:number}) {
+  const readPolicy = hasPermission(permissions,'roles') && (!!permissions.features?.length || canViewAgents(permissions));
   const policy = useQuery({queryKey:['user-features',user.id],queryFn:()=>api.rbac.userFeatures(user.id),enabled:!!readPolicy,retry:false});
-  const projects = useQuery({queryKey:['projects'], queryFn:() => api.projects.list(), retry:false});
+  const projects = usePermissionProjects(permissions,currentUserId);
+  const [expanded,setExpanded] = useState(new Set<string>());
+  function toggle(id:string) {
+    const next = new Set(expanded);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    setExpanded(next);
+  }
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(0);
-  const matches = (projects.data?.projects ?? []).filter(project =>
+  const matches = projects.projects.filter(project =>
     `${project.name} ${project.path}`.toLowerCase().includes(search.trim().toLowerCase()));
   const pages = Math.ceil(matches.length / pageSize);
   const current = Math.max(0, Math.min(page, pages - 1));
   // Each project has its own access endpoint. Bound the number of active requests.
   const visible = matches.slice(current * pageSize, (current + 1) * pageSize);
-  const queries = useQueries({queries:visible.map(project => projectAccess(project.id))});
+  const queries = useQueries({queries:visible.map(project => ({...projectAccess(project.id),enabled:project.readAccess}))});
   const rows = visible.map((project, index) => {
     const query = queries[index];
     const owner = project.owner_id === user.id && !query.data?.access.some(item => item.user_id === user.id);
     return {id:project.id, name:project.name, detail:project.path, projectId:project.id, userId:user.id,
-      access:query.data, inherited:user.role === 'admin' || owner, disabled:!!user.disabled, policy:policy.data,
+      access:project.readAccess?query.data:undefined, inherited:user.role === 'admin' || owner, disabled:!!user.disabled, policy:policy.data,
+      owner:project.owner_id===user.id,readAccess:project.readAccess,writeAccess:project.writeAccess,
       error:query.error, retry:() => void query.refetch()};
   });
   return <section aria-label="项目与工具权限">
-    <ProjectPermissionTable rows={rows} canWrite={canWrite && user.role !== 'admin' && !user.disabled}
+    <ProjectPermissionTable key={revision} rows={rows} canWrite={editing && user.role !== 'admin' && !user.disabled && projects.projects.some(project=>project.writeAccess)}
+      agents={canViewAgents(permissions)?{user,currentUserId,expanded,toggle,editable:editing && user.role!=='admin' && canViewAgents(permissions,'write')}:undefined}
       loading={projects.isPending || (!!readPolicy && policy.isPending)} error={projects.error ?? policy.error} retry={() => void (policy.error?policy.refetch():projects.refetch())}>
       <label className="permission-search"><Search size={15}/><input type="search" className="bg-transparent" placeholder="搜索项目或路径"
         aria-label="搜索项目" value={search} onChange={event => {setSearch(event.target.value); setPage(0);}}/></label>
@@ -50,9 +91,9 @@ export function UserProjects({user, canWrite,readPolicy}: {user:AuthUser; canWri
   </section>;
 }
 
-export function ProjectMembers({project, canWrite, recipient}: {project:Project; canWrite:boolean; recipient?:AuthUser}) {
+export function ProjectMembers({project, canWrite}: {project:Pick<Project,'id'|'owner_id'>; canWrite:boolean}) {
   const query = useQuery(projectAccess(project.id));
-  const rows = (query.data?.users ?? []).filter(user => (!recipient || user.id===recipient.id) && user.role === 'member' && user.id !== project.owner_id)
+  const rows = (query.data?.users ?? []).filter(user => user.role === 'member' && user.id !== project.owner_id)
     .map(user => ({id:user.id, name:user.display_name || user.username, detail:`@${user.username}`,
       projectId:project.id, userId:user.id, access:query.data}));
   return <ProjectPermissionTable members rows={rows} canWrite={canWrite} loading={query.isPending}
@@ -78,11 +119,12 @@ function effectiveTools(row:Row, grant:ProjectToolPermissions):ProjectToolPermis
     can_session:canCreate && grant.can_session,session_clients:canCreate && grant.can_session?grant.session_clients:[]};
 }
 
-function ProjectPermissionTable({rows, members = false, canWrite, loading, error, retry, children}: {
-  rows:Row[]; members?:boolean; canWrite:boolean; loading:boolean; error:Error | null; retry:() => void; children?:ReactNode;
+function ProjectPermissionTable({rows, members = false, canWrite, loading, error, retry, children,agents}: {
+  rows:Row[]; members?:boolean; canWrite:boolean; loading:boolean; error:Error | null; retry:() => void; children?:ReactNode;agents?:Agents;
 }) {
   const client = useQueryClient();
   const [drafts, setDrafts] = useState<Record<string, Change>>({});
+  const [agentDrafts,setAgentDrafts] = useState<Record<string,AgentChange>>({});
   const [failures, setFailures] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState('');
   const [saving, setSaving] = useState(false);
@@ -92,9 +134,10 @@ function ProjectPermissionTable({rows, members = false, canWrite, loading, error
     for (const tool of row.access?.clients ?? []) tools.set(tool.id, tool);
     const existing = grants ? grants.get(row.userId) : row.access?.access.find(item => item.user_id === row.userId);
     const original = currentGrant(row, existing);
-    const draft = canWrite ? drafts[row.id] : undefined;
-    const grant = !canWrite ? effectiveTools(row,original) : draft ? draft.grant ?? currentGrant(row) : original;
-    return {...row, existing, original, grant, draft};
+    const editable = canWrite && row.writeAccess!==false;
+    const draft = editable ? drafts[row.id] : undefined;
+    const grant = !editable ? effectiveTools(row,original) : draft ? draft.grant ?? currentGrant(row) : original;
+    return {...row,existing,original,grant,draft,editable};
   });
   const clients = [...tools.values()];
   const model = useTableModel(data, [
@@ -104,7 +147,17 @@ function ProjectPermissionTable({rows, members = false, canWrite, loading, error
       value:(row:typeof data[number]) => row.grant.session_clients.includes(tool.id)})),
     {key:'terminal', title:'Terminal', interactive:false, value:row => row.grant.can_terminal},
   ]);
-  const changes = Object.entries(drafts);
+  const changes = canWrite ? Object.entries(drafts) : [];
+  const agentChanges = agents?.editable ? Object.values(agentDrafts) : [];
+  const count = changes.length + agentChanges.length;
+  const failedNames = [...Object.keys(failures).map(id=>drafts[id].name),...agentChanges.filter(change=>change.error).map(change=>change.name)];
+  function editAgent(change:AgentChange,original:AgentChange['level']) {
+    const next = {...agentDrafts};
+    if (original===change.level) delete next[change.id];
+    else next[change.id]=change;
+    setAgentDrafts(next);
+    setNotice('');
+  }
   function edit(row:typeof data[number], grant:ProjectToolPermissions | null) {
     const original = row.original;
     const same = grant && original.access_level === grant.access_level && original.can_terminal === grant.can_terminal
@@ -120,7 +173,7 @@ function ProjectPermissionTable({rows, members = false, canWrite, loading, error
     setNotice('');
   }
   async function save() {
-    if (!canWrite || saving || !changes.length) return;
+    if (saving || !count) return;
     setSaving(true);
     setNotice('');
     const failed:Record<string, Change> = {};
@@ -137,29 +190,47 @@ function ProjectPermissionTable({rows, members = false, canWrite, loading, error
         errors[id] = failure instanceof Error ? failure.message : '保存失败';
       }
     }
+    const pending:Record<string,AgentChange> = {};
+    if (agents) for (const change of agentChanges) {
+      const {id,projectId,level} = change;
+      if (failed[projectId]) {
+        pending[id]={...change,error:'请先保存项目权限'};
+        continue;
+      }
+      try {
+        if (level) await api.sessions.setAccess(id,agents.user.id,level);
+        else await api.sessions.removeAccess(id,agents.user.id);
+        if (!updated.size) await client.invalidateQueries({queryKey:['session-access',id]});
+      } catch (failure) {
+        pending[id]={...change,error:failure instanceof Error ? failure.message : '保存失败'};
+      }
+    }
     for (const id of updated) {
       await client.invalidateQueries({queryKey:['project-access', id]});
       void client.invalidateQueries({queryKey:['project-sessions', id]});
     }
     if (updated.size) {
       void client.invalidateQueries({queryKey:['projects']});
-      void client.invalidateQueries({queryKey:['session-access']});
+      void client.invalidateQueries({queryKey:['personal-knowledge-access']});
+      void client.invalidateQueries({queryKey:['manageable-sessions']});
+      await client.invalidateQueries({queryKey:['session-access']});
     }
+    setAgentDrafts(pending);
     setDrafts(failed);
     setFailures(errors);
     setSaving(false);
-    if (!Object.keys(errors).length) setNotice('项目权限已保存');
+    if (!Object.keys(errors).length && !Object.keys(pending).length) setNotice('项目权限已保存');
   }
   return <>
     {(children || canWrite) && <div className="permission-tools">
       {children}
       {notice && <span role="status">{notice}</span>}
-      {Object.keys(failures).length > 0 && <span role="alert">保存失败 · {Object.keys(failures).map(id => drafts[id].name).join('、')}</span>}
-      {canWrite && <div className="permission-footer ml-auto">
-        {!!changes.length && <><small>保存会关闭相关用户的活动会话</small>
-          <button disabled={saving} title="撤销更改" aria-label="撤销更改" onClick={() => {setDrafts({}); setFailures({});}}><RotateCcw size={14}/></button></>}
-        <button className="permission-save" aria-label="保存项目权限" disabled={saving || !changes.length} onClick={() => void save()}>
-          <Check size={15}/>{saving ? '保存中…' : changes.length ? `保存（${changes.length}）` : '保存'}</button>
+      {!!failedNames.length && <span role="alert">保存失败 · {failedNames.join('、')}</span>}
+      {(canWrite || agents?.editable) && <div className="permission-footer ml-auto">
+        {!!changes.length && <small>保存会关闭相关用户的活动会话</small>}
+        {!!count && <button disabled={saving} title="撤销更改" aria-label="撤销更改" onClick={() => {setDrafts({});setAgentDrafts({});setFailures({});}}><RotateCcw size={14}/></button>}
+        <button className="permission-save" aria-label="保存项目权限" disabled={saving || !count} onClick={() => void save()}>
+          <Check size={15}/>{saving ? '保存中…' : count ? `保存（${count}）` : '保存'}</button>
       </div>}
     </div>}
     <DataTable label={members ? '项目成员授权' : '项目与工具权限'} model={model} className="project-permission-table"
@@ -167,15 +238,22 @@ function ProjectPermissionTable({rows, members = false, canWrite, loading, error
       empty={!model.rows.length} emptyMessage={members ? '暂无可授权成员' : '暂无匹配的项目'}>
       {model.rows.map(row => {
         const {grant} = row;
-        const disabled = !canWrite || saving || !!row.error;
+        const disabled = !row.editable || saving || !!row.error;
+        const open = agents?.expanded.has(row.id);
+        const revoke = row.draft?.grant===null?'取消撤销':'撤销授权';
         const toolsDisabled = disabled || !grant.access_level || grant.access_level === 'read';
-        return <tr key={row.id} data-changed={!!row.draft}>
-          <td title={row.detail}><strong>{row.name}</strong>{members && row.detail!==`@${row.name}` && <small> {row.detail}</small>}
+        return <Fragment key={row.id}><tr data-open={open} data-changed={!!row.draft || agentChanges.some(change=>change.projectId===row.id)}>
+          <td title={row.detail}><div className="project-permission-name">
+            {agents && <TableExpandButton expanded={!!open} label={`项目 ${row.name}`} onClick={()=>agents.toggle(row.id)}/>}
+            <strong>{row.name}</strong>{members && row.detail!==`@${row.name}` && <small> {row.detail}</small>}
+            {!members && row.editable && row.existing && !row.owner && <button disabled={disabled} title={revoke} aria-label={revoke}
+              onClick={()=>edit(row,row.draft?.grant===null?row.original:null)}><Undo2 size={14}/></button>}
+            </div>
             {failures[row.id] && <span className="block" role="alert">{failures[row.id]}</span>}</td>
-          {row.error || !row.access ? <td colSpan={clients.length + 2 + Number(members && canWrite)}>
+          {row.readAccess===false ? <td colSpan={clients.length+2}>仅可管理 agent</td> : row.error || !row.access ? <td colSpan={clients.length + 2 + Number(members && canWrite)}>
             {row.error ? <span role="alert">读取失败 <button onClick={row.retry}>重试</button></span> : '读取中…'}
           </td> : <>
-            <td>{!canWrite ? (grant.access_level ? levels[grant.access_level] : '无权限') : <select aria-label="项目权限级别" disabled={disabled} value={grant.access_level ?? ''} onChange={event => {
+            <td>{!row.editable ? (grant.access_level ? levels[grant.access_level] : '无权限') : <select aria-label="项目权限级别" disabled={disabled} value={grant.access_level ?? ''} onChange={event => {
               const level = (event.target.value || null) as ProjectToolPermissions['access_level'];
               edit(row, {...grant, access_level:level, ...(!level || level === 'read' ? {can_session:false, can_terminal:false, session_clients:[]} : {})});
             }}>
@@ -194,7 +272,12 @@ function ProjectPermissionTable({rows, members = false, canWrite, loading, error
               onClick={() => edit(row, row.draft?.grant === null ? row.original : null)}>
               {row.draft?.grant === null ? '取消撤销' : '撤销授权'}</button>}</td>}
           </>}
-        </tr>;
+        </tr>
+          {agents && open && <TableDetailRow columnCount={model.columns.length}>
+            <AgentPermissions projectId={row.projectId} readOnly={!agents.editable} editor={{user:agents.user,currentUserId:agents.currentUserId,
+              policy:row.policy,projectLevel:row.access?row.original.access_level:undefined,drafts:agentDrafts,saving,onEdit:editAgent}}/>
+          </TableDetailRow>}
+        </Fragment>;
       })}
     </DataTable>
   </>;

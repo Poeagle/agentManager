@@ -8,9 +8,9 @@ import {Check, RotateCcw} from 'lucide-react';
 
 import {UserProjects} from './ProjectPermissionTable';
 
-export function UserResourcePermissions({user,permissions,engine,editing}:{user:AuthUser;permissions:MyPermissions;engine:boolean;editing:boolean}) {
+export function UserResourcePermissions({user,permissions,engine,editing,currentUserId,revision}:{user:AuthUser;permissions:MyPermissions;engine:boolean;editing:boolean;currentUserId:string;revision:number}) {
   return <>
-    {!engine&&hasPermission(permissions,'project_access')&&<UserProjects user={user} readPolicy={!!permissions.features?.length && hasPermission(permissions,'roles')} canWrite={editing && hasPermission(permissions,'project_access','write')}/>}
+    {!engine && <UserProjects user={user} permissions={permissions} editing={editing} currentUserId={currentUserId} revision={revision}/>}
     {engine&&hasPermission(permissions,'settings')&&<EnginePermission user={user} canWrite={editing && featureAllowed(permissions,'engine_access','write')&&hasPermission(permissions,'settings','write')&&hasPermission(permissions,'users','write')&&(!user.role_ids?.some(id=>id!=='member')||hasPermission(permissions,'roles','write'))}/>}
   </>;
 }

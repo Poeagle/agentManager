@@ -106,18 +106,26 @@
 .permission-detail .table-wrap {max-height:clamp(240px,46dvh,540px);scrollbar-width:thin}
 .permission-user-content .permission-detail .table-wrap {max-height:max(220px,calc(100cqh - 150px))}
 .permission-detail .data-table select {width:100%;max-width:148px;font-size:12px;min-height:26px;height:26px;padding:1px 6px}
-.manager-ui .permission-detail :is(.feature-table,.engine-access-table,.project-permission-table)>.data-table>tbody>tr:not(.table-detail-row)>td {padding-block:3px}
+.manager-ui .permission-detail :is(.feature-table,.engine-access-table,.project-permission-table,.agent-permission-table,.knowledge-permission-table)>.data-table>tbody>tr:not(.table-detail-row)>td {padding-block:3px}
 .permission-detail .data-table input[type=checkbox] {width:15px;height:15px;vertical-align:middle;cursor:pointer}
 .permission-detail .data-table input:disabled {opacity:.55;cursor:not-allowed}
 .permission-detail .data-table tr[data-changed=true]>td {background:color-mix(in srgb,var(--accent) 6%,var(--bg-primary))}
 .permission-detail .data-table tr[data-changed=true]>td:first-child {box-shadow:inset 3px 0 var(--accent)}
 .permission-state,.feature-result {color:var(--text-secondary);font-size:12px}
 .permission-state[data-on=true] {color:var(--success)}
-.permission-results th:nth-child(2),.agent-permission-table th:nth-child(2) {width:34%}
+.permission-results th:nth-child(2) {width:34%}
 .permission-results .feature-result {color:var(--text-primary)}
 .permission-results .feature-result[data-denied=true] {color:var(--text-secondary)}
-.agent-permission-table th:first-child {width:24%}
-.agent-permission-table .data-table td:nth-child(-n+2) {white-space:normal;overflow-wrap:anywhere}
+.agent-permission-table th:first-child,.knowledge-permission-table th:first-child {width:42%}
+:is(.agent-permission-table,.knowledge-permission-table) .data-table td:nth-child(-n+2) {white-space:normal;overflow-wrap:anywhere}
+.project-permission-name {display:flex;align-items:center;gap:6px}
+.project-permission-name button {flex:none}
+.project-permission-name button:not(.row-expand) {color:var(--text-secondary);padding:3px}
+.project-permission-name button:not(.row-expand):hover {color:var(--error)}
+.project-permission-table>.data-table>tbody>tr[data-open=true]>td {background:var(--ops-primary-soft)}
+.manager-ui .project-permission-table>.data-table>tbody>.table-detail-row>.detail-cell {padding:6px 10px 8px 28px}
+.permission-detail .project-agents .permission-tools {margin-bottom:5px}
+.project-agents {white-space:normal;text-align:left}
 .permission-center .permission-users-sidebar .permission-search {min-width:0}
 .permission-user-content .permission-resource>.permission-tools {padding-bottom:0}
 .permission-resource .permission-tools>select {max-width:min(170px,32%);text-overflow:ellipsis}
@@ -135,10 +143,10 @@
 .permission-detail small.permission-compact {font-size:11px;line-height:16px}
 .engine-access-table th:first-child {width:25%}
 .engine-access-table th:last-child {width:156px}
-.project-permission-table th:first-child {width:34%}
-.project-permission-table th:nth-child(2) {width:20%}
-.project-permission-table .data-table tr>:nth-child(n+3) {text-align:center}
-.project-permission-table .data-table>tbody>tr:not(.table-detail-row)>td:first-child {white-space:normal;overflow-wrap:anywhere}
+.project-permission-table>.data-table>thead>tr>th:first-child {width:34%}
+.project-permission-table>.data-table>thead>tr>th:nth-child(2) {width:20%}
+.project-permission-table>.data-table>:is(thead,tbody)>tr>:nth-child(n+3) {text-align:center}
+.project-permission-table>.data-table>tbody>tr:not(.table-detail-row)>td:first-child {white-space:normal;overflow-wrap:anywhere}
 @container (max-width:780px) {
   .permission-tabs {gap:12px}
   .engine-access-table .data-table tr>:is(:nth-child(2),:nth-child(3)) {display:none}
@@ -147,14 +155,17 @@
   .feature-table.personal .permission-compact {display:block}
 }
 @container (max-width:560px) {
-  .permission-categories>[role=group] {gap:10px}
-  .permission-results .data-table tr>:first-child:not([colspan]),.agent-permission-table .data-table tr>:nth-child(3) {display:none}
+  .permission-categories,.permission-categories>[role=group] {gap:8px}
+  .permission-categories button {padding-inline:0}
+  .permission-results .data-table tr>:first-child:not([colspan]),.agent-permission-table .data-table tr>:nth-child(2) {display:none}
   .permission-results th:nth-child(2) {width:46%}
   .agent-permission-table .permission-compact {display:block}
-  .agent-permission-table th:nth-child(2) {width:auto}
-  .agent-permission-table th:nth-child(4) {width:87px}
-  .agent-permission-table th:last-child {width:64px}
-  .manager-ui .agent-permission-table .data-table tr>:is(th,td) {padding-inline:4px}
+  .agent-permission-table th:first-child,.knowledge-permission-table th:first-child {width:auto}
+  .agent-permission-table th:nth-child(3) {width:90px}
+  .knowledge-permission-table th:nth-child(2) {width:64px}
+  .knowledge-permission-table th:nth-child(3) {width:68px}
+  :is(.agent-permission-table,.knowledge-permission-table) th:last-child {width:76px}
+  .manager-ui :is(.agent-permission-table,.knowledge-permission-table) .data-table tr>:is(th,td) {padding-inline:4px}
   .permission-directory {padding:8px}
   .permission-list>.data-table>thead>tr>th:nth-child(4) {width:76px}
   .permission-list>.data-table>tbody>tr[data-open]>td {white-space:normal;overflow-wrap:anywhere}
@@ -178,12 +189,15 @@
   .feature-table:not(.personal) .data-table tr>:first-child:not([colspan]) {display:none}
   .feature-table:not(.personal) .permission-compact {display:block}
   .feature-table th:nth-child(2) {width:39%}
-  .project-permission-table th:first-child {width:auto}
-  .project-permission-table th:nth-child(2) {width:84px}
-  .project-permission-table th:nth-child(n+3) {width:52px}
-  .project-permission-table th:last-child:not(.table-actions-column) {width:62px}
-  .project-permission-table .data-table {min-width:314px}
-  .project-permission-table .data-table:has(.table-actions-column) {min-width:440px}
-  .manager-ui .project-permission-table .data-table>thead>tr>th,
-  .manager-ui .project-permission-table .data-table>tbody>tr:not(.table-detail-row)>td {padding-inline:3px}
+  .project-permission-name {gap:3px;flex-wrap:wrap}
+  .project-permission-name strong {flex:1;min-width:42px}
+  .manager-ui .project-permission-table>.data-table>tbody>.table-detail-row>.detail-cell {padding:5px}
+  .project-permission-table>.data-table>thead>tr>th:first-child {width:auto}
+  .project-permission-table>.data-table>thead>tr>th:nth-child(2) {width:84px}
+  .project-permission-table>.data-table>thead>tr>th:nth-child(n+3) {width:52px}
+  .project-permission-table>.data-table>thead>tr>th:last-child:not(.table-actions-column) {width:62px}
+  .project-permission-table>.data-table {min-width:314px}
+  .project-permission-table>.data-table:has(.table-actions-column) {min-width:440px}
+  .manager-ui .project-permission-table>.data-table>thead>tr>th,
+  .manager-ui .project-permission-table>.data-table>tbody>tr:not(.table-detail-row)>td {padding-inline:3px}
 }

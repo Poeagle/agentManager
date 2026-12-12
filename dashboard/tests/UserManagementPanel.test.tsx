@@ -73,7 +73,7 @@ it('opens the permitted resource directly without loading the user directory for
   const permissions: MyPermissions = {permissions:{project_access:'read'}, roles:[], catalog:[]};
   render(<QueryClientProvider client={client}><PermissionCenter currentUser={users[1]} permissions={permissions}/></QueryClientProvider>);
   expect(await screen.findByRole('table',{name:'项目列表'})).toBeVisible();
-  expect(screen.getByRole('button',{name:'项目授权',pressed:true})).toBeVisible();
+  expect(screen.getByRole('button',{name:'项目与工具',pressed:true})).toBeVisible();
   expect(screen.queryByRole('button',{name:'角色定义'})).toBeNull();
   expect(screen.queryByLabelText('搜索用户')).toBeNull();
   expect(api.users.list).not.toHaveBeenCalled();

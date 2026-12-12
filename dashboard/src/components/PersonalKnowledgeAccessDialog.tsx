@@ -7,8 +7,7 @@ import {useTableModel} from './table/use-table-model';
 
 const button = 'rounded border border-[var(--border)] px-2.5 py-1.5 hover:bg-[var(--bg-tertiary)] disabled:opacity-50';
 
-export function PersonalKnowledgeAccessDialog({ target, title, archived, onClose, readOnly, recipientId }: {
-  recipientId?: string;
+export function PersonalKnowledgeAccessDialog({ target, title, archived, onClose, readOnly }: {
   target: PersonalKnowledgeAccess; title: string; archived?: boolean; onClose?: () => void;readOnly?:boolean;
 }) {
   const client = useQueryClient();
@@ -20,13 +19,13 @@ export function PersonalKnowledgeAccessDialog({ target, title, archived, onClose
     onSuccess: data => { client.setQueryData(queryKey, data); setSelectedId(''); },
   });
   const data = access.data;
-  const grants = data?.grants.filter(grant=>!recipientId || grant.id===recipientId) ?? [];
+  const grants = data?.grants ?? [];
   const table = useTableModel(grants, [
     {key:'user', title:'已授权用户', value:user=>user.display_name || user.username},
     {key:'access', title:'读取状态', value:user=>user.active ? '可读取' : '当前不可用'},
   ]);
-  const candidates = data?.users.filter(user => (!recipientId || user.id===recipientId) && !data.grants.some(grant => grant.id === user.id)) ?? [];
-  const selected = candidates.find(user => user.id === (recipientId ?? selectedId))?.id ?? '';
+  const candidates = data?.users.filter(user => !data.grants.some(grant => grant.id === user.id)) ?? [];
+  const selected = candidates.find(user => user.id === selectedId)?.id ?? '';
   const form = <fieldset className="min-w-0" disabled={readOnly}>
     {(onClose || archived) && <p className="mb-2 text-xs text-[var(--text-secondary)]">
       {archived ? '条目已归档。你可以撤销已有授权。' : `获授权的用户和他们的个人 Agent 可以读取。${target.scope === 'private-project' ? '接收者还需要已有项目访问权限。' : ''}`}
@@ -38,13 +37,13 @@ export function PersonalKnowledgeAccessDialog({ target, title, archived, onClose
         event.preventDefault();
         if (selected) edit.mutate({ id: selected, allowed: true });
       }}>
-        {!recipientId && <label className="min-w-0 flex-1">选择用户
+        <label className="min-w-0 flex-1">选择用户
           <select value={selected} onChange={event => setSelectedId(event.target.value)} disabled={!candidates.length || edit.isPending}
             className="mt-1 block w-full rounded border border-[var(--border)] bg-[var(--bg-primary)] p-1.5">
             <option value="">{candidates.length ? '请选择' : '没有可添加的用户'}</option>
             {candidates.map(user => <option key={user.id} value={user.id}>{user.display_name || user.username}{user.display_name && ` (${user.username})`}</option>)}
           </select>
-        </label>}
+        </label>
         <button type="submit" className={button} disabled={!selected || edit.isPending}>授予读取权</button>
       </form>}
       <DataTable label="已授权用户" model={table} fitWidth actions actionsWidth={62} empty={!table.rows.length}

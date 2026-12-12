@@ -9,6 +9,7 @@ import { api, type AuthUser, type MyPermissions } from '../lib/api';
 import { featureAllowed, hasPermission } from '../lib/permissions';
 import { ConfirmModal } from './ConfirmModal';
 import { UserResourcePermissions } from './UserResourcePermissions';
+import {canViewProjectPermissions} from './ProjectPermissionTable';
 
 const fieldStyle = { background: 'var(--bg-primary)', color: 'var(--text-primary)', border: '1px solid var(--border)' };
 
@@ -22,11 +23,11 @@ function userAccess(user: AuthUser | undefined, permissions: MyPermissions) {
   };
 }
 
-type PermissionView = {name: string; editable: boolean; content: (editing:boolean, user?: AuthUser, revision?:number) => ReactNode};
+type PermissionView = {name: string; editable: boolean; content: (editing:boolean, user?: AuthUser) => ReactNode};
 
 function resourceTabs(permissions:MyPermissions,resources:PermissionView[]) {
   return [
-    ...(hasPermission(permissions,'project_access') && featureAllowed(permissions,'projects') ? ['项目与工具'] : []),
+    ...(hasPermission(permissions,'users') && canViewProjectPermissions(permissions) ? ['项目与工具'] : []),
     ...(hasPermission(permissions,'settings') && featureAllowed(permissions,'engine_access') ? ['Engine'] : []),
     ...resources.map(item=>item.name),
   ];
@@ -181,7 +182,7 @@ export function UserManagementPanel({ currentUser, permissions, resources = [] }
         <section key={resource.name+editingId} className="permission-resource" aria-label={resource.name}>{resource.content(editingId===resource.name)}</section>
       </>}
       {creating && !roleMode && hasPermission(permissions,'users','write') && <section className="permission-detail" aria-label="新建用户">
-        <UserDetails roles={roles} permissions={permissions} onSaved={async id => {
+        <UserDetails currentUserId={currentUser.id} roles={roles} permissions={permissions} onSaved={async id => {
           await onSaved(id);
           setSearch(''); setSelectedId(id); setCreating(false);
         }}/>
@@ -189,7 +190,7 @@ export function UserManagementPanel({ currentUser, permissions, resources = [] }
       {items.filter(user => visited.has(user.id) || activeId === user.id).map(user =>
         <Activity key={user.id} mode={activeId === user.id ? 'visible' : 'hidden'}>
           <section className="permission-detail" aria-label={`${user.username} 权限`}>
-            <UserDetails user={user} permissions={permissions} roles={roles} onSaved={onSaved} current={user.id===currentUser.id}
+            <UserDetails user={user} permissions={permissions} roles={roles} onSaved={onSaved} currentUserId={currentUser.id}
               resources={resources} editing={editingId===user.id} setEditing={value=>setEditingId(value?user.id:'')}
               memberView={memberView?.id===user.id?memberView:undefined}
               actionBusy={!!busyUserId} toggle={()=>void runUserAction(user,'toggle')} remove={()=>setDeletingUser(user)}
@@ -201,15 +202,16 @@ export function UserManagementPanel({ currentUser, permissions, resources = [] }
   </div>;
 }
 
-function UserDetails({ user, permissions, roles, onSaved, current, actionBusy, toggle, remove, feedback, resources = [], editing=false, setEditing, memberView }: {
+function UserDetails({ user, permissions, roles, onSaved, currentUserId, actionBusy, toggle, remove, feedback, resources = [], editing=false, setEditing, memberView }: {
   memberView?:{tab:string};
   resources?: PermissionView[]; editing?:boolean; setEditing?:(value:boolean)=>void;
   user?: AuthUser & {name: string; roleNames: string; status: string}; permissions: MyPermissions;
   feedback?: {message: string; error?: boolean};
   roles: Array<{ id: string; name: string }>;
   onSaved: (id: string) => Promise<void>;
-  current?:boolean; actionBusy?:boolean; toggle?:()=>void; remove?:()=>void;
+  currentUserId:string; actionBusy?:boolean; toggle?:()=>void; remove?:()=>void;
 }) {
+  const current = user?.id===currentUserId;
   const client = useQueryClient();
   const [username, setUsername] = useState('');
   const [displayName, setDisplayName] = useState('');
@@ -230,7 +232,8 @@ function UserDetails({ user, permissions, roles, onSaved, current, actionBusy, t
   const [tab,setTab] = useState(tabs[0]);
   const active = tabs.includes(tab) ? tab : tabs[0];
   const [revision,setRevision] = useState(0);
-  const canEdit = canRoles || canWrite || canDelete || hasPermission(permissions,'project_access','write') || resources.some(item=>item.editable);
+  const canEdit = canRoles || canWrite || canDelete || hasPermission(permissions,'project_access','write') ||
+    (tabs.includes('项目与工具') && hasPermission(permissions,'agent_api')) || resources.some(item=>item.editable);
   const [visited,setVisited] = useState(new Set([active]));
   useEffect(()=>{
     if (!memberView) return;
@@ -293,10 +296,10 @@ function UserDetails({ user, permissions, roles, onSaved, current, actionBusy, t
         setPassword('');
       }}/>
       {tabs.filter(name=>!['角色与额度','重置密码'].includes(name) && (visited.has(name) || active===name)).map(name=>
-        <Activity key={name==='agent 授权'?name:name+revision} mode={active===name?'visible':'hidden'}>
+        <Activity key={name==='项目与工具'?name:name+revision} mode={active===name?'visible':'hidden'}>
           {name==='功能权限' ? <UserFeatures userId={user.id} permissions={permissions} editing={editing && user.role!=='admin'} disabled={!!user.disabled}/> :
-            ['项目与工具','Engine'].includes(name) ? <UserResourcePermissions user={user} permissions={permissions} editing={editing} engine={name==='Engine'}/> :
-              <section className="permission-resource" aria-label={name}>{resources.find(item=>item.name===name)?.content(editing,user,revision)}</section>}
+            ['项目与工具','Engine'].includes(name) ? <UserResourcePermissions user={user} currentUserId={currentUserId} revision={revision} permissions={permissions} editing={editing} engine={name==='Engine'}/> :
+              <section className="permission-resource" aria-label={name}>{resources.find(item=>item.name===name)?.content(editing,user)}</section>}
         </Activity>)}
       {active==='角色与额度' && <section>
         {editing && <div className="permission-tools">

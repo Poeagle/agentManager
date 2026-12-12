@@ -23,7 +23,7 @@ test('permission center edits role and personal limits and loads project access 
   await expect(page.getByRole('button',{name:'我的 API Key'})).toHaveCount(0);
   await expect(sidebar.getByRole('button',{name:'角色定义'})).toHaveCount(0);
   await expect(tabs.getByRole('group',{name:'功能权限'}).getByRole('button')).toHaveText(['功能权限','角色与额度']);
-  await expect(resources.getByRole('button')).toHaveText(['项目与工具','Engine','项目授权','agent 授权','知识与 Skill']);
+  await expect(resources.getByRole('button')).toHaveText(['项目与工具','Engine','知识与 Skill']);
   await expect(page.getByRole('table',{name:'功能权限'}).getByRole('combobox')).toHaveCount(0);
   await sidebar.getByRole('button',{name:'角色',exact:true}).click();
   await page.getByRole('button',{name:'新建角色'}).click();
@@ -47,8 +47,8 @@ test('permission center edits role and personal limits and loads project access 
   await page.getByRole('button',{name:'功能权限'}).click();
   await expect(page.getByLabel('Git 版本管理上限')).toHaveValue('');
   await page.getByLabel('文件浏览与编辑上限').selectOption('none');
-  await resources.getByRole('button',{name:'agent 授权'}).click();
-  await expect(page.getByRole('table',{name:'agent列表'})).toBeVisible();
+  await resources.getByRole('button',{name:'项目与工具'}).click();
+  await expect(page.getByRole('table',{name:'项目与工具权限'})).toBeVisible();
   await resources.getByRole('button',{name:'知识与 Skill'}).click();
   await expect(page.getByRole('table',{name:'知识与 Skill列表'})).toBeVisible();
   await tabs.getByRole('button',{name:'功能权限',exact:true}).click();
@@ -66,10 +66,10 @@ test('permission center edits role and personal limits and loads project access 
   await expect(results.getByRole('combobox')).toHaveCount(0);
   await sidebar.getByRole('button',{name:'角色',exact:true}).click();
   await page.getByRole('button',{name:'协作成员',exact:true}).click();
-  await expect(resources.getByRole('button')).toHaveText(['项目与工具','Engine','项目授权','agent 授权','知识与 Skill']);
-  await resources.getByRole('button',{name:'agent 授权'}).click();
-  await page.getByRole('table',{name:'角色成员'}).getByRole('button',{name:'查看agent 授权'}).click();
-  await expect(page.getByRole('region',{name:`${username} 权限`}).getByRole('table',{name:'agent列表'})).toBeVisible();
+  await expect(resources.getByRole('button')).toHaveText(['项目与工具','Engine','知识与 Skill']);
+  await resources.getByRole('button',{name:'项目与工具'}).click();
+  await page.getByRole('table',{name:'角色成员'}).getByRole('button',{name:'查看项目与工具'}).click();
+  await expect(page.getByRole('region',{name:`${username} 权限`}).getByRole('table',{name:'项目与工具权限'})).toBeVisible();
   await expect(page.getByRole('button',{name:'编辑',exact:true})).toBeVisible();
   await tabs.getByRole('button',{name:'功能权限',exact:true}).click();
   for (const width of [1440,390]) {
@@ -78,7 +78,7 @@ test('permission center edits role and personal limits and loads project access 
     expect(await page.locator('.permission-center').evaluate(node=>node.scrollWidth<=node.clientWidth)).toBe(true);
     await page.screenshot({path:testInfo.outputPath(`permissions-${width}.png`)});
   }
-  await resources.getByRole('button',{name:'项目授权'}).click();
+  await resources.getByRole('button',{name:'项目与工具'}).click();
   await expect(page.getByRole('searchbox',{name:'搜索项目',exact:true})).toBeVisible();
   const member = await browser.newContext();
   try {
@@ -162,15 +162,46 @@ test('projects and engines can be compared and edited in rows on desktop and pho
     const data = await (await page.request.get(`/api/projects/${projects[index].id}/access`)).json();
     expect(data.access.find((entry:{user_id:string})=>entry.user_id===user.id)).toMatchObject({access_level:level,can_terminal:index===0});
   }
-  await panel.getByRole('button',{name:'项目授权',exact:true}).click();
-  await panel.getByRole('button',{name:'展开项目 Console'}).click();
-  const member = panel.getByRole('table',{name:'项目成员授权'}).getByRole('row').filter({hasText:'项目协作者'});
-  await expect(member.getByLabel('Codex')).toBeChecked();
-  await member.getByRole('button',{name:'撤销授权'}).click();
+  await expect(first.getByLabel('Codex')).toBeChecked();
+  await first.getByRole('button',{name:'撤销授权'}).click();
   await panel.getByRole('button',{name:'保存项目权限'}).click();
-  await expect(panel.getByRole('region',{name:'项目授权',exact:true}).getByText('项目权限已保存')).toBeVisible();
-  await expect(member.getByRole('combobox')).toHaveValue('');
-  await expect(member.getByRole('button',{name:'撤销授权'})).toHaveCount(0);
+  await expect(panel.getByRole('region',{name:'项目与工具权限',exact:true}).getByText('项目权限已保存')).toBeVisible();
+  await expect(first.getByRole('combobox')).toHaveValue('');
+  await expect(first.getByRole('button',{name:'撤销授权'})).toHaveCount(0);
+});
+
+test('knowledge permissions show effective access and edit the selected user inline',async({page},testInfo)=>{
+  const status = await (await page.request.get('/api/auth/status')).json();
+  await page.request.post(status.needsSetup?'/api/auth/setup':'/api/auth/login',{data:{username:'e2e-admin',password:'test-password'}});
+  await page.request.put('/api/settings',{data:{settings:{statusline_prompted:'true',app_theme:'light'}}});
+  const {user} = await (await page.request.post('/api/users',{data:{username:'knowledge-reader',password:'test-password'}})).json();
+  const create = await page.request.post('/api/knowledge/revisions?scope=private-platform',{data:{operation:'write',
+    item_id:'permission-fixture',kind:'memory',title:'项目使用约定',description:'Fixture',content:'Test ownership',
+    reason:'Test fixture',base_revision:0,request_id:'permission-create'}});
+  expect(create.ok()).toBe(true);
+  await page.goto('/');
+  await page.getByTitle('My account').click();
+  await page.getByRole('button',{name:'权限管理',exact:true}).click();
+  await page.getByRole('button',{name:user.username,exact:true}).click();
+  await page.getByRole('button',{name:'知识与 Skill',exact:true}).click();
+  const table = page.getByRole('table',{name:'知识与 Skill列表'});
+  const row = table.getByRole('row').filter({hasText:'项目使用约定'});
+  await expect(row.getByRole('cell').last()).toHaveText('未授权');
+  await expect(row.getByRole('button')).toHaveCount(0);
+  await expect(row.getByRole('checkbox')).toHaveCount(0);
+  await page.getByRole('button',{name:'编辑',exact:true}).click();
+  for (const allowed of [true,false]) {
+    await row.getByRole('checkbox',{name:'项目使用约定 读取授权'}).setChecked(allowed);
+    await page.getByRole('button',{name:'保存知识与 Skill 权限'}).click();
+    await expect(row.getByRole('cell').last()).toHaveText(allowed?'可读取':'未授权');
+    const access = await page.request.get('/api/knowledge/access?scope=private-platform&kind=memory&item_id=permission-fixture');
+    expect((await access.json()).grants.map((grant:{id:string})=>grant.id)).toEqual(allowed?[user.id]:[]);
+    if (allowed) for (const width of [1440,390]) {
+      await page.setViewportSize({width,height:880});
+      await expect(row.getByRole('cell').last()).toBeInViewport();
+      await page.screenshot({path:testInfo.outputPath(`knowledge-grant-${width}.png`)});
+    }
+  }
 });
 
 test('management navigation fits desktop and phone in both themes', async ({page},testInfo)=>{
@@ -232,20 +263,26 @@ test('a project reader sees only a shared agent and cannot create or delete it',
   await page.getByTitle('My account').click();
   await page.getByRole('button',{name:'权限管理',exact:true}).click();
   await page.getByRole('button',{name:member.username,exact:true}).click();
-  await page.getByRole('button',{name:'agent 授权',exact:true}).click();
+  await page.getByRole('button',{name:'项目与工具',exact:true}).click();
+  await page.getByRole('searchbox',{name:'搜索项目'}).fill(project.name);
+  const expand=page.getByRole('button',{name:`展开项目 ${project.name}`});
+  await expand.click();
   const table=page.getByRole('table',{name:'agent列表'});
-  await expect(table.getByRole('columnheader')).toHaveText(['项目','agent','类型','来源','生效']);
+  await expect(table.getByRole('columnheader')).toHaveText(['agent','类型','来源','生效']);
   await expect(table.getByRole('combobox')).toHaveCount(0);
   await page.getByRole('button',{name:'编辑',exact:true}).click();
-  await expect(table.getByRole('columnheader')).toHaveText(['项目','agent','类型','授权','生效']);
-  await page.getByRole('combobox',{name:'筛选项目'}).selectOption(project.id);
-  await page.getByRole('searchbox',{name:'搜索 agent'}).fill(project.name);
+  await expect(table.getByRole('columnheader')).toHaveText(['agent','类型','授权','生效']);
+  await page.getByRole('searchbox',{name:'搜索 agent'}).fill('评审');
+  await expect(table.getByText('内部记录')).toHaveCount(0);
+  await page.getByRole('searchbox',{name:'搜索 agent'}).clear();
   const row=table.getByRole('row').filter({hasText:'需求评审'});
-  await expect(row.getByText(project.name)).toBeVisible();
+  await expect(row).toBeVisible();
   async function grant(level:string,effective:string) {
     await row.getByRole('combobox').selectOption(level);
-    await page.getByRole('button',{name:'保存 agent 授权'}).click();
-    await expect(page.getByRole('status').filter({hasText:'agent 授权已保存'})).toBeVisible();
+    await page.getByRole('button',{name:`收起项目 ${project.name}`}).click();
+    await page.getByRole('button',{name:'保存项目权限'}).click();
+    await expect(page.getByRole('status').filter({hasText:'项目权限已保存'})).toBeVisible();
+    await expand.click();
     await expect(row.getByRole('cell').last()).toHaveText(effective);
   }
   await grant('read','只读');
@@ -268,7 +305,7 @@ test('a project reader sees only a shared agent and cannot create or delete it',
     expect((await reader.request.delete(`/api/sessions/${shared}/record`)).status()).toBe(403);
     await grant('write','只读');
     await page.getByRole('button',{name:'退出编辑'}).click();
-    await expect(page.getByRole('combobox',{name:'筛选项目'})).toHaveValue(project.id);
+    await expect(page.getByRole('searchbox',{name:'搜索项目'})).toHaveValue(project.name);
     await expect(row.getByRole('cell').last()).toHaveText('只读');
     await expect(row.getByRole('combobox')).toHaveCount(0);
     await page.getByRole('button',{name:'编辑',exact:true}).click();
@@ -277,9 +314,9 @@ test('a project reader sees only a shared agent and cannot create or delete it',
       await expect(row.getByRole('combobox')).toBeInViewport();
       await page.screenshot({path:testInfo.outputPath(`agent-grant-${width}.png`)});
     }
-    expect((await page.request.put(`/api/projects/${project.id}/access/${member.id}`,{
-      data:{access_level:'write',can_session:true,can_terminal:true,session_clients:['codex']},
-    })).ok()).toBe(true);
+    await page.getByRole('combobox',{name:'项目权限级别'}).selectOption('write');
+    await page.getByRole('button',{name:'保存项目权限'}).click();
+    await expect(row.getByRole('cell').last()).toHaveText('可操作');
     expect((await (await reader.request.get(`/api/sessions/${shared}`)).json()).session.my_access_level).toBe('write');
     await grant('','未授权');
     expect((await reader.request.get(`/api/sessions/${shared}`)).status()).toBe(404);
