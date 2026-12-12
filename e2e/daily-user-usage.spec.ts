@@ -95,7 +95,7 @@ test('daily use and Credits update in the reading toolbar from another project',
   await expect(engineTrigger).toHaveAttribute('aria-expanded','true');
   const nativeEngine = engines.getByRole('row',{name:/本机默认 Codex/});
   await expect(nativeEngine).toContainText('4,487,500');
-  await expect(nativeEngine.getByRole('cell',{name:'USD 0.80',exact:true})).toBeVisible();
+  await expect(nativeEngine.getByRole('cell',{name:'0.80',exact:true})).toBeVisible();
   await expect(engines.getByRole('row',{name:/Backup Engine/})).toContainText('0');
 
   let refreshes = 0;
@@ -112,7 +112,7 @@ test('daily use and Credits update in the reading toolbar from another project',
   await expect(statistics).toContainText('3 rounds | 0 calls');
   await expect(daily).toContainText('预计消耗额度 21.08 Credits');
   await expect(nativeEngine).toContainText('4,509,500');
-  await expect(nativeEngine.getByRole('cell',{name:'USD 0.84',exact:true})).toBeVisible();
+  await expect(nativeEngine.getByRole('cell',{name:'0.84',exact:true})).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(engines).toBeHidden();
   await expect(engineTrigger).toHaveAttribute('aria-expanded','false');
@@ -168,11 +168,15 @@ test('daily use and Credits update in the reading toolbar from another project',
       VALUES('metered-tab',?,'API work','completed','session','codex',?,'metered-native','provider:metered')`).run(other.project.id,user.id);
     apiDb.prepare(`INSERT INTO session_statistics_sources
       VALUES('metered-source','codex','metered-native','provider:metered',100,'file',0,0,'','','',0,1,1,'null','{}','{}')`).run();
-    apiDb.prepare(`INSERT INTO session_statistics_requests VALUES('metered-source','metered-receipt','generation',0,NULL,0,?)`).run(JSON.stringify({
-      id:'metered-receipt',at:new Date().toISOString(),
-      tokens:{input_tokens:1000,cached_input_tokens:100,output_tokens:200,reasoning_output_tokens:20,total_tokens:1200},
-      cost:{unit:'USD',basis:'api',amount:0.02,complete:true},
-    }));
+    const insertReceipt = apiDb.prepare(`INSERT INTO session_statistics_requests VALUES('metered-source',?,'generation',0,NULL,0,?)`);
+    for (const [unit, amount] of [['USD',0.02],['CNY',0.03]] as const) {
+      const id = 'metered-receipt-'+unit;
+      insertReceipt.run(id,JSON.stringify({
+        id,at:new Date().toISOString(),
+        tokens:{input_tokens:1000,cached_input_tokens:100,output_tokens:200,reasoning_output_tokens:20,total_tokens:1200},
+        cost:{unit,basis:'api',amount,complete:true},
+      }));
+    }
   } finally { apiDb.close(); }
 
   await page.route(url => url.pathname === '/api/auth/me/daily-usage' && url.searchParams.get('include_engines') === 'true', async route => {
@@ -192,8 +196,8 @@ test('daily use and Credits update in the reading toolbar from another project',
     await page.setViewportSize({width,height:900});
     await channelTrigger.click();
     await expect(channelTable.getByRole('row',{name:/Backup Engine/})).toBeVisible();
-    await expect(channelTable.getByRole('row',{name:/Metered API/}).getByRole('cell',{name:'USD 0.02',exact:true})).toBeVisible();
-    await expect(channelTable.getByRole('row',{name:/本机默认 Codex/}).getByRole('cell',{name:'USD 0.86 (1.9%)',exact:true})).toBeVisible();
+    await expect(channelTable.getByRole('row',{name:/Metered API/}).getByRole('cell',{name:'CNY 0.03 · 0.02',exact:true})).toBeVisible();
+    await expect(channelTable.getByRole('row',{name:/本机默认 Codex/}).getByRole('cell',{name:'0.86 (1.9%)',exact:true})).toBeVisible();
     await expect.poll(() => channel.getByRole('region',{name:'我的 Codex Engine 今日用量'}).evaluate(node => {
       const bounds = node.getBoundingClientRect();
       return bounds.left >= 0 && bounds.right <= innerWidth;

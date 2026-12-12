@@ -121,7 +121,7 @@ function EngineUsageTable({userId, timezone, day, connected}: {
       <th scope="col">Engine 账号</th><th scope="col">总 Token</th><th scope="col">未缓存输入</th>
       <th scope="col">缓存输入</th><th scope="col">命中率</th><th scope="col">输出</th>
       <th scope="col" title="推理 Token 已计入输出">推理</th><th scope="col">轮次</th>
-      <th scope="col">工具调用</th><th scope="col">预计费用</th>
+      <th scope="col">工具调用</th><th scope="col" title="未标币种的金额以美元计">预计费用</th>
     </tr></thead>
     <tbody>{data.engines.map(({environment_id, name, usage, estimated_credits, estimated_credits_complete, estimated_api_costs = [], estimated_quota_percent}) => {
       const tokens = usage.tokens;
@@ -129,10 +129,10 @@ function EngineUsageTable({userId, timezone, day, connected}: {
       const hit = consistent ? recordedCachePercent(tokens) : null;
       const format = (value: number | null | undefined) => value == null ? usage.requests === 0 ? '0' : '—'
         : `${usage.complete ? '' : '≥'}${count.format(value)}`;
-      const fees = estimated_api_costs.map(({amount, unit, complete}) => amount == null
-        ? `${unit} —` : formatEstimatedTokenCost(amount, unit, !complete, true));
+      const fees = estimated_api_costs.map(({amount, unit, complete}) => amount == null && unit !== 'USD'
+        ? `${unit} —` : formatEstimatedTokenCost(amount, unit, !complete, unit !== 'USD'));
       const quota = estimated_quota_percent == null ? '' : ` (${creditNumber.format(estimated_quota_percent)}%)`;
-      if (estimated_credits != null) fees.push(formatEstimatedTokenCost(estimated_credits, 'credits', !estimated_credits_complete, true)+quota);
+      if (estimated_credits != null) fees.push(formatEstimatedTokenCost(estimated_credits, 'credits', !estimated_credits_complete)+quota);
       const incomplete = estimated_api_costs.some(cost => !cost.complete) || estimated_credits != null && !estimated_credits_complete;
       const feeTitle = [
         incomplete ? '部分请求缺少用量或费率' : '',
