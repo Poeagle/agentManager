@@ -131,7 +131,7 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'3.148.0',
+    version:'3.149.0',
     updatedAt:'2026-12-13',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted AgentManager projects, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
@@ -925,6 +925,22 @@ export function getAgentApiContract() {
       {
         category: 'Agents', method: 'GET', path: '/api/codex/environments',
         description: 'List Codex Engines available to the current account. API Key requests also require platform settings read permission.',
+      },
+      {
+        category:'Agents', method:'GET', path:'/api/claude/environments/:id/insights',
+        keywords:['查询 Claude Provider 用量报表','Claude Code 按项目查询 Token 费用'],
+        description:'Read local Claude Provider usage by project and model. Requires administrator, agent_api read and an enabled, visible environment. Excludes inherited requests. Local USD and CNY labels share one numeric display scale.',
+        request:{id:{type:'string',required:true,description:'ID from GET /api/claude/environments.'},granularity:{type:'day | hour',default:'day'}},
+        response:{usage:'Up to 20000 newest period/project/model groups in rows, timezone, checked_at, partial, error and api_pricing.today. Missing prices remain unknown.'},
+        errors:{400:'Invalid granularity',403:'Administrator and Agent API read required',404:'Provider unavailable'},
+      },
+      {
+        category:'Agents', method:'GET', path:'/api/claude/environments/:id/balance',
+        keywords:['查询 Claude Provider 钱包余额','Claude Code 今日实际扣费'],
+        description:'Read the wallet of a supported Claude Provider. Requires administrator, agent_api read and an enabled, visible environment.',
+        request:{id:{type:'string',required:true,description:'ID from GET /api/claude/environments.'}},
+        response:{status:'available, unsupported or unavailable. Optional origin, amount, currency, todayActualCost, checkedAt and error. Missing amounts are unknown.'},
+        errors:{403:'Administrator and Agent API read required',404:'Provider unavailable'},
       },
       {
         category: 'Agents', method: 'GET', path: '/api/codex/environments/:id/insights',

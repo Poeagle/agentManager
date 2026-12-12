@@ -10,7 +10,7 @@ import { recordedInterval, emptyCounter } from './session-statistics-totals.js';
 
 // A source belongs to its original accepted binding. Older sessions without
 // binding events are attributable only when current and retained bindings agree.
-const firstBinding = (column: string) => `(
+export const firstBinding = (column: 'owner_id'|'fact') => `(
   SELECT ${column} FROM session_statistics_events e WHERE e.source=n.source
     AND evidence='platform' AND owner_id IS NOT NULL
     AND json_extract(fact,'$.action') IN ('create','resume') AND json_extract(fact,'$.state')='accepted'
@@ -26,16 +26,16 @@ const sourceOwner = `COALESCE(${firstBinding('owner_id')},(
   )
 ))`;
 
-const sourceProject = `CASE WHEN binding_tab IS NOT NULL THEN COALESCE(
+export const sourceProject = (owner:'@owner'|'b.binding_owner') => `CASE WHEN binding_tab IS NOT NULL THEN COALESCE(
   json_extract(binding, '$.platform_project_id'),
-  (SELECT project_id FROM sessions WHERE id=binding_tab AND created_by_user_id=@owner),
-  (SELECT project_id FROM session_tab_usage_sources WHERE tab_id=binding_tab AND source=b.source AND owner_id=@owner)
+  (SELECT project_id FROM sessions WHERE id=binding_tab AND created_by_user_id=${owner}),
+  (SELECT project_id FROM session_tab_usage_sources WHERE tab_id=binding_tab AND source=b.source AND owner_id=${owner})
 ) ELSE (
   SELECT CASE WHEN MIN(project)=MAX(project) THEN NULLIF(MIN(project),'') END FROM (
     SELECT COALESCE(project_id,'') AS project FROM sessions s WHERE s.agent_id=b.agent
-      AND COALESCE(s.agent_environment_id,'native')=b.environment AND s.native_session_id=b.native_id AND s.created_by_user_id=@owner
+      AND COALESCE(s.agent_environment_id,'native')=b.environment AND s.native_session_id=b.native_id ${owner==='@owner'?'AND s.created_by_user_id=@owner':''}
     UNION ALL
-    SELECT COALESCE(project_id,'') FROM session_tab_usage_sources t WHERE t.source=b.source AND t.owner_id=@owner
+    SELECT COALESCE(project_id,'') FROM session_tab_usage_sources t WHERE t.source=b.source ${owner==='@owner'?'AND t.owner_id=@owner':''}
   )
 ) END`;
 
@@ -150,7 +150,7 @@ function readBreakdown(db: Database.Database, params: {owner:string;start:string
   const rows = db.prepare(`${attributedToday}, bindings AS (
     SELECT n.*, ${firstBinding('fact')} AS binding FROM engine_sources n
   ), source_projects AS MATERIALIZED (
-    SELECT source, ${sourceProject} AS project, agent, environment, native_id, engine
+    SELECT source, ${sourceProject('@owner')} AS project, agent, environment, native_id, engine
     FROM (SELECT *, json_extract(binding,'$.platform_session_id') AS binding_tab FROM bindings) b
   ), receipts AS (
     SELECT r.fact,r.tool_calls,COALESCE(p.project, ${codexLedgerProject(db)}) AS project,

@@ -46,7 +46,9 @@ it('shows the Beijing daily estimate and coverage alongside the official wallet'
  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
  const view=render(<QueryClientProvider client={client}><CodexEngineBalanceGroupPage group="deepseek" provider={{id:'provider:ds',name:'ds'}} members={[{id:'provider:ds',name:'ds'}]}/></QueryClientProvider>);
  const dialog=view.container;
- const daily=await within(dialog).findByText('今日预估 Token 费用（北京时间 2026-11-22）', {exact:false});
+ const wallet=within(dialog).getByRole('table',{name:'Provider 钱包与实际扣费'});
+ expect(within(wallet).getByRole('columnheader',{name:'今日预估费用'})).toBeVisible();
+ const daily=await within(wallet).findByTitle('今日预估 Token 费用（北京时间 2026-11-22）');
  expect(daily).toHaveTextContent(/2\.73.*部分统计/);
  const table=within(dialog).getByRole('table',{name:'用量统计'});
  expect(within(table).queryByRole('columnheader',{name:'预估 Token 费用'})).toBeNull();

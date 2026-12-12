@@ -10,7 +10,7 @@ import {nativeInteraction,nativeInteractionAnswer,conversationAsyncQuestions,con
 import {homedir} from 'os';
 import {join} from 'path';
 import {randomUUID,createHash} from 'crypto';
-import {setTimeout as delay} from 'timers/promises';
+import {setTimeout as delay} from 'node:timers/promises';
 import {conversationImagePaths,nativeConversationInput,type ConversationAttachment} from '../../conversation-attachments.js';
 import {extractAgentMessages} from '../../prompt-context.js';
 import {conversationMessageId,type ConversationMessage} from '../../conversation-reader.js';

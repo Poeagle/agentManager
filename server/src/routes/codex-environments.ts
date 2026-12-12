@@ -11,6 +11,8 @@ import { gzip } from 'node:zlib';
 import type { FastifyPluginAsync, onSendHookHandler } from 'fastify';
 import {z} from 'zod';
 import {getDb} from '../db/index.js';
+import {readProviderUsage} from '../services/provider-usage.js';
+import {claudeEnvironmentId,claudeUsageEngines,readClaudeBalance,visibleClaudeEnvironments} from '../services/agents/claude/providers.js';
 import {requirePermission,userHasPermission,userRoleIds} from '../services/rbac.js';
 import {userCanUseSessionTool,userCanUseToolForProject} from '../auth.js';
 import {allCodexEnvironments,getCodexEnvironment,environmentConnection,visibleCodexEnvironments,saveCodexEnvironment,deleteCodexEnvironment,preflightEnvironment,sessionEnvironmentId} from '../services/agents/codex/environments.js';
@@ -82,11 +84,28 @@ export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
  };
  app.get('/claude/environments',async(req,reply)=>{
   if(!requirePermission(req,reply,'agent_api','read'))return;
-  const {visibleClaudeEnvironments}=await import('../services/agents/claude/providers.js');
   return {
    current:'anthropic',
    environments:visibleClaudeEnvironments(req.user!.id).map(item=>item.kind==='native'?{...item,id:'anthropic'}:item),
   };
+ });
+ const claudeProvider = (id:string,userId:string) => visibleClaudeEnvironments(userId).find(item=>item.id===claudeEnvironmentId(id));
+ app.get<{Params:{id:string}}>('/claude/environments/:id/insights',{onSend:compressUsageReport},async(req,reply)=>{
+  if(!requirePermission(req,reply,'agent_api','read'))return;
+  if(req.user!.role!=='admin')return reply.code(403).send({error:'仅管理员可查看 Provider 用量'});
+  const provider=claudeProvider(req.params.id,req.user!.id);
+  if(!provider)return reply.code(404).send({error:'Provider 不存在或无权访问'});
+  const query=z.strictObject({granularity:z.enum(['day','hour']).default('day')}).safeParse(req.query);
+  if(!query.success)return reply.code(400).send({error:'无效的报表粒度'});
+  const engine=claudeUsageEngines(req.user!.id).find(item=>item.id===provider.id);
+  return {usage:readProviderUsage(getDb(),'claude',[provider.id,...(engine?.aliases??[])],query.data.granularity)};
+ });
+ app.get<{Params:{id:string}}>('/claude/environments/:id/balance',async(req,reply)=>{
+  if(!requirePermission(req,reply,'agent_api','read'))return;
+  if(req.user!.role!=='admin')return reply.code(403).send({error:'仅管理员可查看 Provider 余额'});
+  const provider=claudeProvider(req.params.id,req.user!.id);
+  if(!provider)return reply.code(404).send({error:'Provider 不存在或无权访问'});
+  return readClaudeBalance(provider.provider);
  });
  app.get<{Params:{id:string}}>('/codex/environments/:id/insights',{onSend:compressUsageReport},async(req,reply)=>{
   if(!requirePermission(req,reply,'agent_api','read'))return;

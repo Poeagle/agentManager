@@ -113,6 +113,25 @@ it('discovers and updates an existing project task through the published MCP wor
   }
 });
 
+it('discovers and invokes Claude Provider reports with the caller’s permissions', async () => {
+  const {createClaudeProvider}=await import('../src/services/agents/claude/providers.js');
+  createClaudeProvider({id:'gateway',name:'Team',apiKey:'fixture',fields:{models:['test-model'],baseUrl:'https://example.invalid'}});
+  const admin=createUser({username:'provider-admin',password:'fixture-password',role:'admin'});
+  getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id) VALUES('report-tab','fixture','Usage','running','session','claude',?)").run(admin.id);
+  const launch=agentDocsLaunch(getSession('report-tab')!)!;
+  const headers={authorization:'Bearer '+launch.environment.AGENT_MANAGER_COLLABORATION_SESSION};
+  for(const [q,action] of [['查询 Claude Provider 用量报表','insights'],['查询 Claude Provider 钱包余额','balance']]) {
+    const endpoint_id=`GET /api/claude/environments/:id/${action}`;
+    const payload={endpoint_id,path_params:{id:'claude-provider:gateway'}};
+    const search=await app.inject({url:'/api/agent-docs/apis?'+new URLSearchParams({q,limit:'1'}),headers});
+    expect(search.json().endpoints[0].endpoint_id).toBe(endpoint_id);
+    const response=await app.inject({method:'POST',url:'/api/agent-docs/invoke',headers,payload});
+    expect(response.statusCode,response.body).toBe(200);
+    expect(response.json().data).toMatchObject(action==='balance'?{status:'unsupported'}:{usage:{rows:[]}});
+    expect((await invocation(payload)).statusCode).toBe(403);
+  }
+});
+
 it('discovers personal daily usage with a browser-only calling boundary', async () => {
   const endpoint = 'GET /api/auth/me/daily-usage';
   const headers = {authorization:'Bearer ' + memberToken};

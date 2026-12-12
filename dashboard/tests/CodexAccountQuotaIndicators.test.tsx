@@ -154,6 +154,25 @@ it('shows the Claude OAuth status in a Claude entry for users with settings acce
   expect(screen.getByRole('dialog',{name:'Claude'})).not.toHaveTextContent('周额度');
 });
 
+it('opens the shared Provider dialog for Claude and loads only the selected usage report',async()=>{
+  vi.mocked(api.claudeEnvironments.list).mockResolvedValue({current:'anthropic', environments:[
+    provider('anthropic',{kind:'native',can_control:true}),provider('claude-provider:team',{kind:'provider',can_control:true})]});
+  render(<QueryClientProvider client={client}><AgentProviderStatuses isAdmin canReadAgents/></QueryClientProvider>);
+  fireEvent.click(screen.getByRole('button',{name:'Claude'}));
+  const dialog=within(screen.getByRole('dialog',{name:'Claude'}));
+  const first=await dialog.findByRole('tab',{name:'anthropic'});
+  expect(first).toHaveAttribute('aria-selected','true');
+  expect(await dialog.findByLabelText('统计维度')).toBeVisible();
+  expect(vi.mocked(fetchJSON).mock.calls.map(([path])=>path).filter(path=>path.includes('/insights')))
+    .toEqual(['/claude/environments/anthropic/insights']);
+  fireEvent.keyDown(first,{key:'ArrowRight'});
+  expect(dialog.getByRole('tabpanel',{name:'claude-provider:team'})).toBeVisible();
+  fireEvent.change(dialog.getByLabelText('统计维度'),{target:{value:'hour'}});
+  await waitFor(()=>expect(vi.mocked(fetchJSON).mock.calls.map(([path])=>path))
+    .toContain('/claude/environments/claude-provider%3Ateam/insights?granularity=hour'));
+  expect(vi.mocked(fetchJSON).mock.calls.every(([path])=>path.startsWith('/claude/'))).toBe(true);
+});
+
 it('shows only authorized Claude environments without reading native account settings',async()=>{
   vi.mocked(api.claudeEnvironments.list).mockResolvedValue({current:'anthropic',environments:[
     provider('Team',{kind:'provider',can_control:true}),provider('Private',{kind:'provider',can_control:false})]});
@@ -162,6 +181,7 @@ it('shows only authorized Claude environments without reading native account set
   expect(await screen.findByText('Team')).toBeVisible();
   expect(screen.queryByText('Private')).toBeNull();
   expect(api.agentManagement.get).not.toHaveBeenCalled();
+  expect(fetchJSON).not.toHaveBeenCalled();
 });
 
 it('leaves the Claude native login status private when settings access is unavailable', () => {

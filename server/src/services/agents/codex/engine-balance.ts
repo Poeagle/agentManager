@@ -11,7 +11,7 @@ import {accountCommandInput,localCommandInput} from './account-transport.js';
 import {runInCodexEngine} from './engine-context.js';
 import {withCodexConnection} from './stream.js';
 import {nativeCodexConnectionConfig,providerApiKey} from './management.js';
-import {readWallet,type BalanceFailure} from './balance-protocol.js';
+import {readWallet,type BalanceFailure} from '../balance-protocol.js';
 
 type AuthMode='account'|'api';
 type Cached={auth_mode:AuthMode|null;providerId?:string;groupKey?:string;origin?:string;status:'available'|'unavailable'|'unsupported'|'stale';amount?:number;currency?:string;mode?:string|null;todayActualCost?:number|null;todayRequests?:number|null;totalActualCost?:number|null;checkedAt?:string|null;error?:BalanceFailure|'auth_unknown'};

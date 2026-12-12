@@ -188,6 +188,13 @@ JSON
 
 在接口目录搜索「我的今日用量」。`GET /api/auth/me/daily-usage?timezone=Asia%2FTaipei&group_by=model` 使用浏览器会话，返回 UTC 日界 `start_at` 和 `end_at`、用量 `usage`、`estimated_credits`、`estimated_credits_complete` 和 `estimated_quota_percent`。可选 `group_by=model|project|engine` 返回 `breakdown.dimensions` 和嵌套的 `breakdown.rows`，每行有 `key`、`name`、用量、费用和 `children`。按 Engine 分组时，项目行的 `estimated_quota_percent` 按该账号下的订阅费用分摊。有相同 Codex 请求的账本凭据时，缺失关联的用量可按注册目录归入有访问权的项目。`include_engines=true` 继续提供以 `environment_id` 标识的平面 Engine 列表。浏览器收到本人的 `user.daily-usage` 时刷新摘要和已打开的明细。目录登记为 `transport: user`。
 
+## Claude Provider 用量和余额
+
+有 `agent_api` 读权限的管理员先调 `GET /api/claude/environments`，将返回的 `id` 传给下列接口。权限不足返回 403，环境不可用返回 404。
+
+- 搜索「查询 Claude Provider 用量报表」。例如 `GET /api/claude/environments/anthropic/insights?granularity=hour`。`granularity` 可取 `day`（默认）或 `hour`，无效值返回 400。`usage.rows` 按时间、项目和模型分组，最多返回最近 20000 组。检查 `partial` 和 `error`。`api_pricing.today` 给出今日预估，历史 USD 与 CNY 标记按原值合计，界面只展示数字。
+- 搜索「查询 Claude Provider 钱包余额」。例如 `GET /api/claude/environments/anthropic/balance`。`status=available` 时读取 `amount` 和可选的 `todayActualCost`。`unsupported` 表示上游缺少受支持的余额协议，`unavailable` 表示读取失败，缺失金额保持未知。
+
 ## Codex 消费 Credits 余额
 
 从 `GET /api/codex/environments` 取得账号环境 ID。管理员使用以下请求对象调用 `platform_api.call`，或将它传给 `python3 scripts/platform_api.py call-api`。接口读取五分钟后台缓存，`checked_at` 和 `stale` 表示采集时间和新鲜度。

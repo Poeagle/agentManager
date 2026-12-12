@@ -79,6 +79,8 @@ Codex 用 `thread/list` 查询最多 100 个原生后代，并核对每条父子
 
 `statistics.usageEngines` 提供当前用户可见的 Engine 标识、名称和历史别名。平台按原始 Agent 与环境联合匹配统计来源，平面列表与各层分组共用映射。Claude 将旧版 `native` 和 `anthropic` 归入 `claude-provider:anthropic`，自定义 Provider 保留 `claude-provider:<id>`。缺少授权或映射时只保留匿名汇总。
 
+顶部 Provider 弹窗共用 `ProviderDialog` 和 `useProviderUsage`，按标签加载管理员可见的报表。Codex 读取后台报表，Claude 按原始绑定从平台请求统计中分组，剔除继承请求。Claude 报表按原值合计 USD 和 CNY 标记的 API 费用，界面只显示数字。适配器通过共用的余额协议读取上游钱包和实际扣费，缺失字段保持未知。余额请求和用量报表独立加载。
+
 ### 输入来源与折叠卡片
 
 ```mermaid

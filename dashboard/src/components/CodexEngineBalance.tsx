@@ -7,7 +7,7 @@ import './CodexAccountInsights.css';
 const errors:Record<string,string>={missing_key:'未配置 API Key',unauthorized:'API Key 无效或没有余额查询权限',unsupported:'该 Provider 未声明余额接口',invalid_response:'余额接口响应无法识别',timeout:'余额查询超时',network:'余额服务连接失败',too_large:'余额接口响应过大',auth_unknown:'认证方式尚未确认'};
 export const balanceError=(error:string)=>errors[error]||'余额暂不可用';
 export const formatWalletBalance=(amount:number|undefined|null,currency:string|undefined)=>amount==null?'未提供':`${currency&&currency!=='USD'&&currency!=='CNY'?`${currency} `:''}${amount.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})}`;
-function ProviderUrl({value}:{value?:string}){
+export function ProviderUrl({value}:{value?:string}){
  try{const url=new URL(value||'');if(!['http:','https:'].includes(url.protocol)||url.username||url.password)return <>未提供</>;return <a className="ci-provider-url" href={url.href} target="_blank" rel="noopener noreferrer" title={value}>{value}</a>;}catch{return <>未提供</>;}
 }
 export function engineBalanceOptions(id: string) {
@@ -90,9 +90,9 @@ export function CodexEngineBalanceGroupPage({group, provider, members}: {
       : query.data?.error ? balanceError(query.data.error) : query.data?.status === 'available' ? '有效' : '未确认';
     return `${members[index].name} · ${status}`;
   }).join('\n');
-  const overview = <section className="ci-section ci-api-overview">
+  const overview = (estimate:React.ReactNode) => <section className="ci-section ci-api-overview">
     <TableFrame label="Provider 钱包与实际扣费" className="ci-table-scroll" tableClassName="ci-table"
-      style={{minWidth: 850}} header={<><th>Provider</th><th>URL</th><th>Provider 数量</th><th>钱包余额</th><th>今日实际扣费</th><th>Key 状态</th><th>读取时间</th></>}>
+      style={{minWidth: 960}} header={<><th>Provider</th><th>URL</th><th>Provider 数量</th><th>钱包余额</th><th>今日实际扣费</th><th>今日预估费用</th><th>Key 状态</th><th>读取时间</th></>}>
       <tr>
         <td>{members.map(member => member.name).join('、')}</td>
         <td><ProviderUrl value={data?.origin ?? snapshots.find(query => query.data?.origin)?.data?.origin} /></td>
@@ -100,6 +100,7 @@ export function CodexEngineBalanceGroupPage({group, provider, members}: {
         <td>{data?.amount == null ? (wallet.isPending ? '读取中…' : '暂不可用') : formatWalletBalance(data.amount, data.currency)}
           {data?.amount != null && (wallet.isError || data.status === 'stale') && ' · 已过期'}</td>
         <td>{formatWalletBalance(data?.todayActualCost, data?.currency)}</td>
+        <td>{estimate}</td>
         <td title={details}>{valid === members.length ? '有效' : `${valid}/${members.length} 有效`}</td>
         <td>{balanceTime(data)}</td>
       </tr>

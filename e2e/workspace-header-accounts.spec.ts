@@ -57,8 +57,20 @@ test('keeps a single Codex entry and switches Provider pages on narrow screens',
   }));
   await page.route('**/api/claude/environments', route=>route.fulfill({json:{environments:[
     {id:'team',name:'Team Provider',enabled:true,can_control:true,provider:'team'},
+    {id:'other',name:'Other',enabled:true,can_control:true,provider:'other'},
     {id:'hidden',name:'Hidden Provider',enabled:true,can_control:false},
   ]}}));
+  let walletAvailable = true;
+  await page.route('**/api/claude/environments/*/balance',route=>walletAvailable
+    ? route.fulfill({json:{status:'available',amount:44.72,currency:'CNY',todayActualCost:1.05}})
+    : route.fulfill({status:503,json:{error:'余额暂不可用'}}));
+  await page.route('**/api/claude/environments/*/insights*',route=>{
+    const tokens={input_tokens:100,cached_input_tokens:70,output_tokens:30,reasoning_output_tokens:null,total_tokens:130};
+    const api_cost={amount:5.56,coverage:{covered:1,total:1}};
+    const project_name=route.request().url().includes('/team/')?'Team history':'Other history';
+    return route.fulfill({json:{usage:{timezone:'Asia/Shanghai',api_pricing:{currency:'USD',today:{...api_cost,date:'2026-12-01'}},
+      rows:[{date:'2026-12-01',cwd:'/fixture',project_name,tokens,models:[{model:'claude-test',tokens,api_cost}]}]}}});
+  });
   await page.route('**/api/agent-management/claude', route => route.fulfill({
     json: { state: { authentication: { status: 'authenticated', method: 'oauth_token' },
       providers:[{id:'team',defaultModel:'claude-test-model',enabled:true,status:'ready'}] } },
@@ -73,11 +85,56 @@ test('keeps a single Codex entry and switches Provider pages on narrow screens',
   await page.goto('/');
   await expect(codex).toHaveCount(1);
   await expect(claude).toBeVisible();
+  await expect(claude.locator('svg')).toHaveCount(0);
+  await expect(resources.getByRole('button')).toHaveCount(3);
+  const gaps=await header.evaluate(element=>{
+    const controls=Array.from(element.querySelectorAll('.workspace-header-providers > button[aria-haspopup="dialog"], .server-resource-indicator > button'));
+    const bounds=controls.map(control=>{
+      const range=document.createRange();
+      range.selectNodeContents(control);
+      return range.getBoundingClientRect();
+    });
+    return bounds.slice(1).map((rect,index)=>rect.left-bounds[index].right);
+  });
+  expect(gaps).toHaveLength(4);
+  expect(Math.max(...gaps)-Math.min(...gaps)).toBeLessThan(1);
   await claude.click();
   await expect(page.getByRole('dialog', { name: 'Claude' })).toContainText('Claude Code 原生账号已登录');
   await expect(page.getByRole('dialog',{name:'Claude'})).toContainText('Team Provider');
   await expect(page.getByRole('dialog',{name:'Claude'})).toContainText('claude-test-model');
   await expect(page.getByText('Hidden Provider')).toHaveCount(0);
+  const claudeDialog=page.getByRole('dialog',{name:'Claude'});
+  await expect(claudeDialog.getByRole('tab',{name:'Team Provider (44.72)'})).toHaveAttribute('aria-selected','true');
+  const claudeWallet = claudeDialog.getByRole('table',{name:'Provider 钱包与实际扣费'});
+  await expect(claudeWallet).toContainText('1.05');
+  await expect(claudeWallet.getByRole('columnheader',{name:'今日预估费用'})).toBeVisible({timeout:3000});
+  await expect(claudeWallet.getByRole('cell',{name:'5.56'})).toBeVisible();
+  const walletBox = (await claudeWallet.boundingBox())!;
+  const filtersBox = (await claudeDialog.getByLabel('统计维度').boundingBox())!;
+  expect(filtersBox.y - walletBox.y - walletBox.height).toBeLessThanOrEqual(10);
+  await expect(claudeDialog.getByRole('table',{name:'用量统计'})).toContainText('Team history');
+  await expect(claudeDialog).not.toContainText(/CNY|USD|[$¥]/);
+  await expect(claudeDialog.locator('[title*="USD"], [title*="CNY"]')).toHaveCount(0);
+  const refresh = claudeDialog.getByRole('button',{name:'刷新 Claude 状态'});
+  walletAvailable = false;
+  await refresh.click();
+  await expect(claudeDialog.getByText('读取失败',{exact:true})).toBeVisible();
+  await expect(claudeDialog.getByText('Team history')).toBeVisible();
+  walletAvailable = true;
+  await refresh.click();
+  await expect(claudeDialog.getByRole('tab',{name:'Team Provider (44.72)'})).toBeVisible();
+  await claudeDialog.getByRole('button',{name:'展开本页'}).click();
+  await expect(claudeDialog.getByText('claude-test',{exact:true})).toBeVisible();
+  await claudeDialog.getByLabel('搜索项目或目录').fill('missing');
+  await expect(claudeDialog.getByText('所选范围暂无用量记录')).toBeVisible();
+  await claudeDialog.getByRole('tab',{name:/Other/}).click();
+  await expect(claudeDialog.getByText('Other history')).toBeVisible();
+  for(const width of [1600,390,320,900]) {
+    await page.setViewportSize({width,height:900});
+    await expect(claudeDialog).toBeInViewport({ratio:1});
+    expect(Math.round((await claudeDialog.boundingBox())!.width)).toBe(Math.min(1450,width-32));
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(width);
+  }
   await page.keyboard.press('Escape');
   await expect(claude).toBeFocused();
   expect(listRequests).toBe(0);

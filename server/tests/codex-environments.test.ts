@@ -36,6 +36,38 @@ describe('Codex account environments and platform ACLs',()=>{
  });
  afterEach(async()=>{await app.close();await stopUsageJobs();db.cleanup();vi.restoreAllMocks();vi.unstubAllEnvs();});
  const create=()=>saveCodexEnvironment({name:'ymchen Codex',connection,allowed_user_ids:[owner.id]});
+ it('reports authorized Claude Provider history independently from wallet availability and Codex', async()=>{
+  const {createClaudeProvider}=await import('../src/services/agents/claude/providers.js');
+  createClaudeProvider({id:'gateway',name:'Team',apiKey:'fixture',fields:{models:['test-model'],baseUrl:'https://example.invalid/v1'}});
+  const environment='claude-provider:gateway';
+  const db=getDb();
+  for(const [source,agent,env] of [['a','claude',environment],['b','codex',environment],['c','claude','native']]) {
+   db.prepare("INSERT INTO session_statistics_sources VALUES(?,?,?,?,100,'file',0,0,'','','',0,1,1,'null','{}','{}')").run(source,agent,source,env);
+   db.prepare("INSERT INTO session_tab_usage_sources(tab_id,source,project_id,owner_id) VALUES(?,?,?,?)").run(source,source,'p',owner.id);
+   for(const id of ['normal','alternate','copy']) {
+    const fact={id,at:'2026-12-01T10:05:00Z',inherited:id==='copy',dimensions:{model:'test-model'},
+     tokens:{input_tokens:120,cached_input_tokens:80,output_tokens:10,reasoning_output_tokens:null,total_tokens:130},
+     cost:{basis:'api',unit:id==='alternate'?'USD':'CNY',amount:0.42,complete:true,breakdown:{input:0.2,cache:0.1,output:0.12,reasoning:null}}};
+    db.prepare("INSERT INTO session_statistics_requests VALUES(?,?,'generation',0,NULL,0,?)").run(source,id,JSON.stringify(fact));
+   }
+  }
+  const base='/api/claude/environments/claude-provider%3Agateway';
+  const headers={cookie:cookies.admin};
+  for(const action of ['insights','balance']) {
+   expect((await app.inject({url:`${base}/${action}`,headers:{cookie:cookies.owner}})).statusCode).toBe(403);
+   expect((await app.inject({url:`/api/claude/environments/missing/${action}`,headers})).statusCode).toBe(404);
+  }
+  const balance=await app.inject({url:base+'/balance',headers});
+  expect(balance.json()).toMatchObject({origin:'https://example.invalid',status:'unsupported'});
+  expect(balance.body).not.toContain('fixture');
+  const report=await app.inject({url:base+'/insights?granularity=hour',headers});
+  expect(report.statusCode,report.body).toBe(200);
+  expect(report.json().usage).toMatchObject({api_pricing:{currency:'CNY'},rows:[{project_name:'Project',hour:expect.stringContaining('T'),
+   tokens:{total_tokens:260,reasoning_output_tokens:null},models:[{model:'test-model',api_cost:{amount:0.84}}]}]});
+  const native=await app.inject({url:'/api/claude/environments/anthropic/insights',headers});
+  expect(native.json().usage.rows).toMatchObject([{tokens:{total_tokens:260}}]);
+  expect((await app.inject({url:base+'/insights?granularity=bogus',headers})).statusCode).toBe(400);
+ });
  it('keeps authorized Claude Providers available without native configuration and honors revocation',async()=>{
   setProjectToolAccess({projectId:'p',userId:owner.id,canSession:true,canTerminal:false,sessionClients:['claude'],grantedBy:admin.id});
   const {createClaudeProvider}=await import('../src/services/agents/claude/providers.js');

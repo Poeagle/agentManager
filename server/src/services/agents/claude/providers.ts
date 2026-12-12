@@ -12,6 +12,7 @@ import type {
   AgentProviderState,
 } from '../types.js';
 import { environmentUserOverride } from '../environment-access.js';
+import { balanceProtocol, readWallet } from '../balance-protocol.js';
 import { readManagedEnvironment, updateManagedEnvironment } from '../environment-store.js';
 import {detectedModelMetadata,providerRateFields,providerModelMetadata,saveModelRates} from '../provider-pricing.js';
 import {saveModelImageOverrides,saveModelCapabilities} from '../model-capabilities.js';
@@ -804,6 +805,15 @@ export function visibleClaudeEnvironments(userId: string) {
       kind:native ? 'native' : 'provider', enabled:true, provider:provider.id,
       auth_mode:provider.authentication.status === 'authenticated' ? 'api' : null, can_control:canControlClaudeEnvironment(id,userId)}];
   });
+}
+
+export async function readClaudeBalance(providerId: string) {
+  const provider = configuredProviders().find(item => item.id === providerId);
+  const baseUrl = provider ? stringField(provider, 'baseUrl') : '';
+  const origin = URL.canParse(baseUrl) ? new URL(baseUrl).origin : undefined;
+  if (!balanceProtocol(baseUrl)) return {origin, status:'unsupported', error:'unsupported'};
+  const result = await readWallet(baseUrl, claudeProviderApiKey(providerId));
+  return {origin, ...result, checkedAt:new Date().toISOString()};
 }
 
 export function claudeUsageEngines(userId: string) {

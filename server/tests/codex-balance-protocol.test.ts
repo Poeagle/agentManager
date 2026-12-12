@@ -1,5 +1,5 @@
 import {describe,it,expect,vi} from 'vitest';
-import {balanceProtocol,parseWallet,readWallet} from '../src/services/agents/codex/balance-protocol.js';
+import {balanceProtocol,parseWallet,readWallet} from '../src/services/agents/balance-protocol.js';
 
 describe('wallet provider protocols',()=>{
  it('requires an explicitly registered origin',()=>{
