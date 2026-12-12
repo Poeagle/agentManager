@@ -159,6 +159,22 @@ test('daily use and Credits update in the reading toolbar from another project',
   await expect(statistics).toContainText('4 rounds | 0 calls');
   expect(refreshes).toBe(2);
 
+  const apiDb = new Database(join(root, 'agentmanager.db'));
+  try {
+    apiDb.prepare("INSERT INTO settings(key,value) VALUES('agent_management_codex',?)").run(JSON.stringify({
+      defaults:{},providers:[{id:'metered',name:'Metered API',kind:'responses',enabled:true,fields:{baseUrl:'https://example.invalid/v1'}}],
+    }));
+    apiDb.prepare(`INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id,native_session_id,agent_environment_id)
+      VALUES('metered-tab',?,'API work','completed','session','codex',?,'metered-native','provider:metered')`).run(other.project.id,user.id);
+    apiDb.prepare(`INSERT INTO session_statistics_sources
+      VALUES('metered-source','codex','metered-native','provider:metered',100,'file',0,0,'','','',0,1,1,'null','{}','{}')`).run();
+    apiDb.prepare(`INSERT INTO session_statistics_requests VALUES('metered-source','metered-receipt','generation',0,NULL,0,?)`).run(JSON.stringify({
+      id:'metered-receipt',at:new Date().toISOString(),
+      tokens:{input_tokens:1000,cached_input_tokens:100,output_tokens:200,reasoning_output_tokens:20,total_tokens:1200},
+      cost:{unit:'USD',basis:'api',amount:0.02,complete:true},
+    }));
+  } finally { apiDb.close(); }
+
   await page.setViewportSize({width:1600,height:900});
   await page.getByRole('button',{name:'Channels',exact:true}).click();
   await page.getByRole('button',{name:'Usage Chat',exact:true}).click();
@@ -169,6 +185,8 @@ test('daily use and Credits update in the reading toolbar from another project',
     await page.setViewportSize({width,height:900});
     await channelTrigger.click();
     await expect(channelTable.getByRole('row',{name:/Backup Engine/})).toBeVisible();
+    await expect(channelTable.getByRole('row',{name:/Metered API/}).getByRole('cell',{name:'USD 0.02',exact:true})).toBeVisible();
+    await expect(channelTable.getByRole('row',{name:/本机默认 Codex/}).getByRole('cell',{name:/ Credits$/})).toBeVisible();
     await expect.poll(() => channel.getByRole('region',{name:'我的 Codex Engine 今日用量'}).evaluate(node => {
       const bounds = node.getBoundingClientRect();
       return bounds.left >= 0 && bounds.right <= innerWidth;

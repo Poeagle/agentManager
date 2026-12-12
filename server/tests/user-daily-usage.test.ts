@@ -106,7 +106,11 @@ it('shows only the signed-in user’s recorded Codex use per permitted Engine, i
   tab('revoked','revoked',owner,'codex','one','account:private');
   tab('claude-tab','claude',owner,'claude');
   const now = new Date().toISOString();
-  receipt(source('codex','before'),now,'first',{amount:100});
+  const first = source('codex','before');
+  receipt(first,now,'first',{amount:100});
+  receipt(first,now,'api-usd',{cost:{unit:'USD',basis:'api',amount:1.25,complete:true}});
+  receipt(first,now,'api-cny',{cost:{unit:'CNY',basis:'api',amount:2,complete:true}});
+  receipt(first,now,'api-missing',{cost:{unit:'CNY',basis:'api',amount:null,complete:false}});
   const second = source('codex','after','account:second');
   receipt(second,now,'second',{amount:200});
   receipt(second,now,'inherited',{amount:500,inherited:true});
@@ -122,10 +126,13 @@ it('shows only the signed-in user’s recorded Codex use per permitted Engine, i
     expect((await app.inject({url,headers})).json()).not.toHaveProperty('engines');
     const detail = await app.inject({url:url+'&include_engines=true',headers});
     expect(detail.statusCode, detail.body).toBe(200);
-    expect(detail.json()).toMatchObject({usage:{requests:4},engines:[
-      {environment_id:'native',usage:{requests:1,tokens:{total_tokens:110}},estimated_credits:25},
-      {environment_id:'account:second',name:'Second Engine',usage:{requests:1,tokens:{total_tokens:210}},estimated_credits:25},
-      {environment_id:'account:unused',name:'Unused Engine',usage:{requests:0},estimated_credits:null},
+    expect(detail.json()).toMatchObject({usage:{requests:7},engines:[
+      {environment_id:'native',usage:{requests:4,tokens:{total_tokens:290}},estimated_credits:25,estimated_api_costs:[
+        {unit:'CNY',amount:2,complete:false},
+        {unit:'USD',amount:1.25,complete:false},
+      ]},
+      {environment_id:'account:second',name:'Second Engine',usage:{requests:1,tokens:{total_tokens:210}},estimated_credits:25,estimated_api_costs:[]},
+      {environment_id:'account:unused',name:'Unused Engine',usage:{requests:0},estimated_credits:null,estimated_api_costs:[]},
     ]});
     expect(detail.body).not.toContain('Private Engine');
     expect(detail.body).not.toContain('test-user');

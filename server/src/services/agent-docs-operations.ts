@@ -19,7 +19,7 @@ const entries = [
     ['GET /api/auth/status', '查看平台初始化和登录状态'],
     ['GET /api/auth/me', '确认当前平台用户身份'],
     ['GET /api/auth/me/daily-usage', '查看我的今日用量、各 Codex Engine 账号的 Token、轮次、工具调用和预计消耗额度',
-      'Browser session required. Query: timezone (IANA), include_engines? (true/false). Returns start_at, end_at, usage with monetary estimates by currency, estimated_credits and estimated_credits_complete. When requested, engines contains environment_id, name and the same usage and credit fields per visible Codex Engine. Counts only receipts owned by the signed-in platform user, grouped by their recorded Engine.', 'user'],
+      'Browser session required. Query: timezone (IANA), include_engines? (true/false). Returns start_at, end_at, usage with monetary estimates by currency, estimated_credits and estimated_credits_complete. When requested, engines contains environment_id, name, usage, the credit fields and estimated_api_costs [{unit, amount, complete}] per visible Codex Engine. API costs and subscription Credits are separate. Counts only receipts owned by the signed-in platform user, grouped by their recorded Engine.', 'user'],
     ['POST /api/auth/setup', '首次初始化平台账号，请通过初始化页面完成', 'Body: username, password', 'user'],
     ['POST /api/auth/login', '登录平台并建立用户浏览器会话', 'Body: username, password', 'user'],
     ['POST /api/auth/logout', '退出当前浏览器会话，请在该浏览器执行', undefined, 'user'],

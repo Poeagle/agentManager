@@ -5,6 +5,7 @@ import { api } from '../lib/api';
 import { recordedCachePercent, uncachedInputTokens } from '../lib/session-metadata';
 import { DAILY_USAGE_QUERY_KEY, useStreamStore } from '../lib/websocket';
 import { UsageStatisticsLabel } from './ConversationStatisticsLabel';
+import { formatEstimatedTokenCost } from './estimated-token-cost';
 
 const creditNumber = new Intl.NumberFormat('en', { maximumFractionDigits: 2 });
 const count = new Intl.NumberFormat('en');
@@ -120,14 +121,18 @@ function EngineUsageTable({userId, timezone, day, connected}: {
       <th scope="col">Engine 账号</th><th scope="col">总 Token</th><th scope="col">未缓存输入</th>
       <th scope="col">缓存输入</th><th scope="col">命中率</th><th scope="col">输出</th>
       <th scope="col" title="推理 Token 已计入输出">推理</th><th scope="col">轮次</th>
-      <th scope="col">工具调用</th><th scope="col">预计 Credits</th>
+      <th scope="col">工具调用</th><th scope="col">预计费用</th>
     </tr></thead>
-    <tbody>{data.engines.map(({environment_id, name, usage, estimated_credits, estimated_credits_complete}) => {
+    <tbody>{data.engines.map(({environment_id, name, usage, estimated_credits, estimated_credits_complete, estimated_api_costs = []}) => {
       const tokens = usage.tokens;
       const consistent = !usage.reasons?.includes('counter_mismatch');
       const hit = consistent ? recordedCachePercent(tokens) : null;
       const format = (value: number | null | undefined) => value == null ? usage.requests === 0 ? '0' : '—'
         : `${usage.complete ? '' : '≥'}${count.format(value)}`;
+      const fees = estimated_api_costs.map(({amount, unit, complete}) => amount == null
+        ? `${unit} —` : formatEstimatedTokenCost(amount, unit, !complete, true));
+      if (estimated_credits != null) fees.push(`${estimateText(estimated_credits)}${estimated_credits_complete ? '' : '*'} Credits`);
+      const incomplete = estimated_api_costs.some(cost => !cost.complete) || estimated_credits != null && !estimated_credits_complete;
       return <tr key={environment_id}>
         <th scope="row">{name}</th>
         <td>{format(tokens?.total_tokens)}</td>
@@ -138,9 +143,7 @@ function EngineUsageTable({userId, timezone, day, connected}: {
         <td>{format(tokens?.reasoning_output_tokens)}</td>
         <td>{count.format(usage.requests)}</td>
         <td>{count.format(usage.tool_calls)}</td>
-        <td title={estimated_credits != null && !estimated_credits_complete ? '部分请求缺少用量或费率' : undefined}>
-          {estimateText(estimated_credits)}{estimated_credits != null && !estimated_credits_complete ? '*' : ''}
-        </td>
+        <td title={incomplete ? '部分请求缺少用量或费率' : undefined}>{fees.join(' · ') || '—'}</td>
       </tr>;
     })}</tbody>
   </table>;

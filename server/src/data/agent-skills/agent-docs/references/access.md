@@ -162,7 +162,7 @@ JSON
 
 点击「今日用量」展开 Codex Engine 表格。每行显示本人在该账号的已记录用量。切号前的请求仍计入原 Engine。表格只列当前用户可访问的账号，共用账号中其他平台用户的请求不计入。
 
-在接口目录搜索「我的今日用量」。`GET /api/auth/me/daily-usage?timezone=Asia%2FTaipei&include_engines=true` 使用浏览器会话，返回 UTC 日界 `start_at` 和 `end_at`、用量 `usage`、`estimated_credits` 和 `estimated_credits_complete`。`include_engines=true` 时额外返回 `engines`，每行带有 `environment_id`、`name` 和上述用量及 Credits 字段。本人浏览器收到 `user.daily-usage` 时刷新摘要和已展开的表格。目录将这项操作登记为 `transport: user`，由登录用户在网页查看。
+在接口目录搜索「我的今日用量」。`GET /api/auth/me/daily-usage?timezone=Asia%2FTaipei&include_engines=true` 使用浏览器会话，返回 UTC 日界 `start_at` 和 `end_at`、用量 `usage`、`estimated_credits` 和 `estimated_credits_complete`。`include_engines=true` 时额外返回 `engines`，每行带有 `environment_id`、`name`、上述用量及 Credits 字段，以及按币种分列的 `estimated_api_costs`（`unit`、`amount`、`complete`）。表格的「预计费用」列按记录显示 API 预计金额和订阅 Credits。本人浏览器收到 `user.daily-usage` 时刷新摘要和已展开的表格。目录将这项操作登记为 `transport: user`，由登录用户在网页查看。
 
 ## Codex 消费 Credits 余额
 

@@ -103,9 +103,12 @@ it('discovers personal daily usage with a browser-only calling boundary', async 
   expect(search.json()).toMatchObject({endpoints:[{endpoint_id:endpoint,access:'user',transport:'user'}]});
   const detail = await app.inject({url:'/api/agent-docs/apis?' + new URLSearchParams({endpoint_id:endpoint}),headers});
   expect(detail.json().endpoint).toMatchObject({transport:'user',parameters:expect.stringContaining('include_engines')});
+  expect(detail.json().endpoint.parameters).toContain('estimated_api_costs');
   expect((await invocation({endpoint_id:endpoint,query:{timezone:'UTC',include_engines:'true'}})).statusCode).toBe(422);
   const browser = await app.inject({url:'/api/auth/me/daily-usage?timezone=UTC&include_engines=true',headers:{cookie:'agentmanager_session='+createSession(member.id)}});
-  expect(browser.json()).toMatchObject({usage:{requests:0},estimated_credits:null,engines:[{environment_id:'native',usage:{requests:0}}]});
+  expect(browser.json()).toMatchObject({usage:{requests:0},estimated_credits:null,engines:[{
+    environment_id:'native',usage:{requests:0},estimated_api_costs:[],
+  }]});
 });
 
 it('discovers permanent agent closure and requires a browser session for that mode', async () => {

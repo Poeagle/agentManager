@@ -1442,7 +1442,11 @@ interface DailyUsageTotals {
 export interface DailyUserUsage extends DailyUsageTotals {
   start_at: string;
   end_at: string;
-  engines?: Array<DailyUsageTotals & {environment_id:string;name:string}>;
+  engines?: Array<DailyUsageTotals & {
+    environment_id:string;
+    name:string;
+    estimated_api_costs?: Array<Pick<ConversationCostEstimate,'unit'|'amount'|'complete'>>;
+  }>;
 }
 export interface ConversationConclusion extends ConversationInterval {start_at:string|null;end_at:string|null;elapsed_ms:number|null}
 export interface ConversationMessage {channel_record?:{status?:string; error?:string|null; quote?:{text?:string|null; images?:import('./platform-ai').AiAttachment[]}; report?:{status:string; error:string|null; content:string|null; delivered_content?: string | null}; images?:Array<{id:string;status:string;mime:string;bytes:number;error:string|null}>}; usage?:Record<string,number|null>;batch?:Array<{text:string;attachments:ConversationAttachment[]}>;statistics?:ConversationStatistics;id:string;role:'user'|'assistant';text:string;timestamp:string|null;turn_id?:string;streaming?:boolean;queued?:boolean;phase?:'commentary'|'final'|'error';content_blocks?:Array<{type:'text';index:number;text:string}|{type:'thinking';index:number;text:string}|{type:'tool_use';index:number;id:string;name:string;input:unknown;status:'running'|'completed'|'failed';result?:string;is_error?:boolean}>;presentation?:'compaction_summary';compaction?:{before_tokens:number|null;after_tokens:number|null;duration_ms:number|null;replaces_message_id?:string};error?:{code?:string;will_retry:boolean};client_id?:string;input_source?:{kind:string;label:string};native_client_id?:string;sequence?:number;attachments?:ConversationAttachment[];generated_image?:{path:string;name:string;source_path?:string};async_questions?:Array<{id?:string;title:string;options:string[]|null}>;question_replies?:Array<{question_id:string;question:string;answer:string}>}

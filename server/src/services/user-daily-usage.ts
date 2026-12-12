@@ -45,6 +45,7 @@ const unit = "json_extract(r.fact,'$.cost.unit')";
 const amount = "json_extract(r.fact,'$.cost.amount')";
 const reference = `${unit}='USD' AND json_extract(r.fact,'$.cost.basis')='public_usd_reference'`;
 const creditReceipt = `${unit}='credits' OR (${reference})`;
+const receiptUsage = "tab_usage_aggregate(json_set(r.fact,'$.report_tools',r.tool_calls))";
 const ownedToday = `
   WITH today AS MATERIALIZED (SELECT DISTINCT r.source FROM session_statistics_requests r WHERE ${inDay}),
   owned AS MATERIALIZED (
@@ -52,7 +53,7 @@ const ownedToday = `
   )
 `;
 const usageTotals = `
-  tab_usage_aggregate(json_set(r.fact,'$.report_tools',r.tool_calls)) AS usage,
+  ${receiptUsage} AS usage,
     SUM(CASE WHEN ${unit}='credits' THEN ${amount} WHEN ${reference} THEN ${amount}*${CREDITS_PER_USD} END) AS credits,
     COUNT(CASE WHEN ${creditReceipt} THEN 1 END) AS credit_receipts,
     COUNT(CASE WHEN (${creditReceipt}) AND ${amount} IS NOT NULL AND json_extract(r.fact,'$.cost.complete')=1 THEN 1 END) AS priced_credits
@@ -60,7 +61,8 @@ const usageTotals = `
 const countToday = `${ownedToday} SELECT ${usageTotals}
   FROM session_statistics_requests r JOIN owned USING(source) WHERE ${inDay}
 `;
-const countTodayByEngine = `${ownedToday} SELECT owned.environment, ${usageTotals}
+const countTodayByEngine = `${ownedToday} SELECT owned.environment, ${usageTotals},
+  ${receiptUsage} FILTER (WHERE json_extract(r.fact,'$.cost.basis')='api' AND ${unit}<>'credits') AS api_usage
   FROM session_statistics_requests r JOIN owned USING(source)
   WHERE owned.agent='codex' AND ${inDay} GROUP BY owned.environment
 `;
@@ -72,6 +74,12 @@ function dailyTotals(row?: UsageRow) {
   return {usage, estimated_credits:row?.credits ?? null, estimated_credits_complete:row?.credit_receipts === row?.priced_credits};
 }
 
+function estimatedApiCosts(apiUsage?: string|null) {
+  if (!apiUsage) return [];
+  const {costs, cost} = JSON.parse(apiUsage) as UsageReportMetrics;
+  return (costs ?? (cost ? [cost] : [])).map(({unit, amount, complete}) => ({unit, amount, complete}));
+}
+
 export function readDailyUserUsage(owner: string, timezone: string, {now = Date.now(), includeEngines = false} = {}) {
   const db = getDb();
   registerUsageAggregate(db);
@@ -80,11 +88,14 @@ export function readDailyUserUsage(owner: string, timezone: string, {now = Date.
   const summary = {...bounds, ...dailyTotals(db.prepare(countToday).get(params) as UsageRow)};
   if (!includeEngines) return summary;
   // The recorded native source keeps its Engine even when the tab switches accounts.
-  const rows = db.prepare(countTodayByEngine).all(params) as Array<UsageRow & {environment:string}>;
+  const rows = db.prepare(countTodayByEngine).all(params) as Array<UsageRow & {environment:string;api_usage:string|null}>;
   const byEngine = new Map(rows.map(row => [row.environment,row]));
   const engines = visibleCodexEnvironments(owner)
     .filter(engine => engine.enabled || byEngine.has(engine.id))
-    .map(engine => ({environment_id:engine.id, name:engine.name, ...dailyTotals(byEngine.get(engine.id))}));
+    .map(engine => {
+      const row = byEngine.get(engine.id);
+      return {environment_id:engine.id, name:engine.name, ...dailyTotals(row), estimated_api_costs:estimatedApiCosts(row?.api_usage)};
+    });
   return {...summary, engines};
 }
 
