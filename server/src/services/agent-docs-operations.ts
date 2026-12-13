@@ -154,7 +154,7 @@ const entries = [
   ]),
   ...operations('Agent 模型与 Provider 管理', [
     ['GET /api/agent-management', '列出 Agent 运行时和服务管理能力'],
-    ['GET /api/agent-management/model-catalog', '读取平台模型价目和模型元数据'],
+    ['GET /api/agent-management/model-catalog', '读取平台模型价目、模型资料和每个模型的更新时间 updated_at'],
     ['GET /api/agent-management/:agentId', '读取指定 Agent 的管理配置'],
     ['POST /api/agent-management/:agentId/detect-models', '从 Agent 服务探测可用模型', 'Body: refresh?, all?, providerId?, endpoint?, apiKey?'],
     ['POST /api/agent-management/:agentId/detect-provider', '探测指定 Agent Provider 的类型和能力', 'Body: providerId?, endpoint?, apiKey?'],

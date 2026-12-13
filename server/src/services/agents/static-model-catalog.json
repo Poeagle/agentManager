@@ -5,6 +5,7 @@
     {
       "vendor": "OpenAI",
       "model": "gpt-6.2-sol",
+      "updated_at": "2026-11-22T13:14:08.000Z",
       "catalog": "openai",
       "release_date": "2026-11-17",
       "context_window": 1050000,
@@ -37,6 +38,7 @@
     {
       "vendor": "OpenAI",
       "model": "gpt-6.2-astra",
+      "updated_at": "2026-11-22T13:14:08.000Z",
       "catalog": "openai",
       "release_date": "2026-11-17",
       "context_window": 1050000,
@@ -69,6 +71,7 @@
     {
       "vendor": "OpenAI",
       "model": "gpt-6.1-sol",
+      "updated_at": "2026-11-22T13:14:08.000Z",
       "catalog": "openai",
       "release_date": "2026-09-29",
       "context_window": 1050000,
@@ -101,6 +104,7 @@
     {
       "vendor": "OpenAI",
       "model": "gpt-6.1-terra",
+      "updated_at": "2026-11-22T13:14:08.000Z",
       "catalog": "openai",
       "release_date": "2026-10-26",
       "context_window": 1050000,
@@ -133,6 +137,7 @@
     {
       "vendor": "Anthropic",
       "model": "claude-fable-5-2",
+      "updated_at": "2026-11-22T13:14:08.000Z",
       "catalog": "claude",
       "release_date": "2026-11-09",
       "context_window": 1000000,
@@ -156,6 +161,7 @@
     {
       "vendor": "Anthropic",
       "model": "claude-opus-5-5",
+      "updated_at": "2026-11-22T13:14:08.000Z",
       "catalog": "claude",
       "release_date": "2026-09-22",
       "context_window": 1000000,
@@ -179,6 +185,7 @@
     {
       "vendor": "Anthropic",
       "model": "claude-sonnet-5-5",
+      "updated_at": "2026-11-22T13:14:08.000Z",
       "catalog": "claude",
       "release_date": "2026-09-28",
       "context_window": 1000000,
@@ -202,6 +209,7 @@
     {
       "vendor": "Anthropic",
       "model": "claude-haiku-5-5",
+      "updated_at": "2026-11-22T13:14:08.000Z",
       "catalog": "claude",
       "release_date": "2026-10-07",
       "context_window": 1000000,
@@ -238,6 +246,7 @@
     {
       "vendor": "Anthropic",
       "model": "claude-opus-5",
+      "updated_at": "2026-11-22T13:14:08.000Z",
       "catalog": "claude",
       "release_date": "2026-07-24",
       "context_window": 1000000,
@@ -261,6 +270,7 @@
     {
       "vendor": "Anthropic",
       "model": "claude-sonnet-5",
+      "updated_at": "2026-11-22T13:14:08.000Z",
       "catalog": "claude",
       "release_date": "2026-06-30",
       "context_window": 1000000,
@@ -284,6 +294,7 @@
     {
       "vendor": "DeepSeek",
       "model": "deepseek-flash",
+      "updated_at": "2026-11-22T13:14:08.000Z",
       "catalog": "deepseek",
       "release_date": "2026-10-17",
       "context_window": 1000000,
@@ -308,6 +319,7 @@
     {
       "vendor": "DeepSeek",
       "model": "deepseek-v4-pro",
+      "updated_at": "2026-11-22T13:14:08.000Z",
       "catalog": "deepseek",
       "release_date": "2026-08-13",
       "context_window": 1000000,
@@ -332,6 +344,7 @@
     {
       "vendor": "Moonshot",
       "model": "kimi-k3.1-pro",
+      "updated_at": "2026-11-22T13:14:08.000Z",
       "catalog": "kimi",
       "release_date": "2026-10-23",
       "context_window": 1048576,
@@ -355,6 +368,7 @@
     {
       "vendor": "Moonshot",
       "model": "kimi-k3",
+      "updated_at": "2026-11-22T13:14:08.000Z",
       "catalog": "kimi",
       "release_date": "2026-07-16",
       "context_window": 1048576,
@@ -378,6 +392,7 @@
     {
       "vendor": "xAI",
       "model": "grok-4.7",
+      "updated_at": "2026-11-22T13:14:08.000Z",
       "catalog": "xai",
       "release_date": "2026-09-21",
       "context_window": 500000,
@@ -410,6 +425,7 @@
     {
       "vendor": "Google",
       "model": "gemini-4-carbon",
+      "updated_at": "2026-11-22T13:14:08.000Z",
       "catalog": "gemini",
       "release_date": "2026-11-10",
       "context_window": 1048576,
@@ -431,6 +447,7 @@
     {
       "vendor": "Google",
       "model": "gemini-4-argon",
+      "updated_at": "2026-11-22T13:14:08.000Z",
       "catalog": "gemini",
       "release_date": "2026-10-13",
       "context_window": 1048576,
@@ -452,6 +469,7 @@
     {
       "vendor": "Google",
       "model": "gemini-4-neon",
+      "updated_at": "2026-11-22T13:14:08.000Z",
       "catalog": "gemini",
       "release_date": "2026-11-18",
       "context_window": 1048576,
@@ -473,6 +491,7 @@
     {
       "vendor": "Google",
       "model": "gemini-4-hydrogen",
+      "updated_at": "2026-11-22T13:14:08.000Z",
       "catalog": "gemini",
       "release_date": "2026-11-12",
       "context_window": 1048576,
@@ -494,6 +513,7 @@
     {
       "vendor": "Google",
       "model": "gemini-3.8-flash",
+      "updated_at": "2026-11-30T00:14:29.000Z",
       "catalog": "gemini",
       "release_date": "2026-09-02",
       "context_window": 1048576,
@@ -515,6 +535,7 @@
     {
       "vendor": "Google",
       "model": "gemini-3.5-flash-lite",
+      "updated_at": "2026-11-22T13:14:08.000Z",
       "catalog": "gemini",
       "release_date": "2026-07-21",
       "context_window": 1048576,
@@ -536,6 +557,7 @@
     {
       "vendor": "Z.ai",
       "model": "glm-5.3",
+      "updated_at": "2026-11-22T13:14:08.000Z",
       "catalog": "glm",
       "release_date": "2026-08-18",
       "context_window": 1048576,
@@ -557,6 +579,7 @@
     {
       "vendor": "Z.ai",
       "model": "glm-5.3-flash",
+      "updated_at": "2026-11-22T13:14:08.000Z",
       "catalog": "glm",
       "release_date": "2026-08-26",
       "context_window": 1048576,

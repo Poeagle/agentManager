@@ -90,7 +90,7 @@ test('shows Agent-specific settings for Codex and Claude', async ({ page }) => {
   await page.route('**/api/agent-management**', async route => {
     const path = new URL(route.request().url()).pathname;
     if (path === '/api/agent-management/model-catalog') return route.fulfill({ json: { models: [{
-      vendor: 'OpenAI', model: 'gpt-6.2-sol', providers: ['xindu'], release_date: '2026-11-17', context_window: 1_050_000,
+      vendor: 'OpenAI', model: 'gpt-6.2-sol', providers: ['xindu'], release_date: '2026-11-17', updated_at:'2026-12-04T12:00:00Z', context_window: 1_050_000,
       api_pricing: { currency: 'USD', source: 'official', bands: [
         { label: '≤ 272K 输入 Token', min_input_tokens: 0, rates: { input: 2, cached: 0.1, output: 10 } },
         { label: '> 272K 输入 Token', min_input_tokens: 272_001, rates: { input: 4, cached: 0.2, output: 15 } },
@@ -105,9 +105,9 @@ test('shows Agent-specific settings for Codex and Claude', async ({ page }) => {
   await page.goto('/');
   await page.getByTitle('My account').click();
   await page.getByRole('button', { name: 'Agent 配置' }).click();
-  await expect(page.locator('.manager-section-heading')).toHaveText('Agent 配置');
   const navigation = page.locator('.agent-management-navigation');
   const tabs = navigation.getByRole('tablist', { name: 'Agent 配置页面' });
+  await expect(tabs).toBeVisible();
   const desktop = page.viewportSize()!;
   for (const width of [desktop.width, 768, 390]) {
     await page.setViewportSize({width, height: desktop.height});
@@ -152,6 +152,8 @@ test('shows Agent-specific settings for Codex and Claude', async ({ page }) => {
   for (const width of [desktop.width, 768, 390]) {
     await page.setViewportSize({width, height: desktop.height});
     await expect.poll(fitsWidth).toBe(true);
+    await expect(gptRow.locator('time')).toBeVisible();
+    await expect(catalog.getByText('更新时间')).toBeVisible();
     const tabBox = await tabs.boundingBox(), refreshBox = await refreshButton.boundingBox();
     if (width >= 768) {
       expect(Math.abs(tabBox!.y + tabBox!.height / 2 - refreshBox!.y - refreshBox!.height / 2)).toBeLessThan(2);

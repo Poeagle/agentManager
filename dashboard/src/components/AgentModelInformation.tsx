@@ -4,7 +4,12 @@ import {api,type AgentModelMetadata,type AgentModelPricing} from '../lib/api';
 import {DataTable} from './table/DataTable';
 import {useTableModel} from './table/use-table-model';
 
-type ModelRow=AgentModelMetadata&{vendor:string;model:string;providers:string[]};
+type ModelRow=AgentModelMetadata&{vendor:string;model:string;providers:string[];updated_at?:string};
+const localTime=new Intl.DateTimeFormat('sv-SE',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'});
+function updatedTime(row:ModelRow){
+ const time=Date.parse(row.updated_at??'');
+ return Number.isFinite(time)?localTime.format(time):null;
+}
 type RateKey='input'|'output'|'cached';
 
 function amount(value:number,currency:string){
@@ -57,6 +62,8 @@ const columns=[
   key,title,description:`${title}费率（${rateUnit}）`,
   value:(row:ModelRow)=>priceLines(row.api_pricing,key,row.reference_credits).map(line=>[line.rule,line.amount].filter(Boolean).join(' ')).join(' · ')||null,
  })),
+ {key:'updated',title:'更新时间',kind:'date',value:(row:ModelRow)=>updatedTime(row)?.slice(0,10),
+  compare:(a:ModelRow,b:ModelRow)=>Date.parse(a.updated_at!)-Date.parse(b.updated_at!)},
 ] as const;
 
 export function AgentModelInformation({active=true,navigation}:{active?:boolean;navigation?:ReactNode}){
@@ -81,6 +88,7 @@ export function AgentModelInformation({active=true,navigation}:{active?:boolean;
     empty={!table.rows.length} emptyMessage="暂无模型资料">
     {table.rows.map(row=>{
      const context=row.official_context_window??row.context_window;
+     const updated=updatedTime(row);
      return <tr key={`${row.vendor}:${row.model}`}>
       <td>{row.vendor}</td>
       <td title={row.providers.length?row.providers.join('、'):'官方模型资料'}><code>{row.model}</code></td>
@@ -95,6 +103,7 @@ export function AgentModelInformation({active=true,navigation}:{active?:boolean;
         </div>):missing}
        </td>;
       })}
+      <td>{updated?<time dateTime={row.updated_at}>{updated}</time>:missing}</td>
      </tr>;
     })}
    </DataTable>

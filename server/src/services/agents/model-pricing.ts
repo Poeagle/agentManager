@@ -1,5 +1,6 @@
 import {getDb} from '../../db/index.js';
 import {readFileSync} from 'node:fs';
+import {isDeepStrictEqual} from 'node:util';
 import {parseModelCapabilities,type ModelCapabilities} from './model-capabilities.js';
 import type {AgentModelMetadata} from './types.js';
 
@@ -14,6 +15,7 @@ type TokenCatalog=PublicApiCatalog|'openrouter';
 type Catalog=TokenCatalog|'codex'|'deepseek';
 
 export interface BundledModelRecord {
+ updated_at?:string;
  vendor:string;
  model:string;
  catalog?:PublicApiCatalog|'deepseek';
@@ -104,6 +106,22 @@ let run:Promise<void>|undefined,controller:AbortController|undefined;
 
 export function pricingSnapshot(catalog:Catalog,at=Infinity):Snapshot|undefined{
  return current.get(catalog)?.find(snapshot=>snapshot.from<=at);
+}
+
+export function modelUpdatedAt(catalog:PublicApiCatalog|'deepseek'|undefined,model:string,baseline?:string){
+ if(!catalog)return baseline;
+ const id=catalog==='deepseek'?model:apiModelId(catalog,model);
+ const history=current.get(catalog)??[];
+ const latest=history[0]?.data;
+ if(!latest||!Object.hasOwn(latest.models,id))return baseline;
+ // Snapshots are newest first. A refresh or another model's change keeps this row's date.
+ for(const [index,snapshot] of history.entries()){
+  const older=history[index+1]?.data;
+  if(!older&&history.length===128)return undefined;
+  if(!older||!isDeepStrictEqual(older.models[id],latest.models[id])||!isDeepStrictEqual(older.peak_hours,latest.peak_hours)){
+   return baseline&&Date.parse(baseline)>snapshot.from?baseline:new Date(snapshot.from).toISOString();
+  }
+ }
 }
 export function publishedHolidays(year:number){return calendars.get(year);}
 function apiModelId(catalog:TokenCatalog,model:string){

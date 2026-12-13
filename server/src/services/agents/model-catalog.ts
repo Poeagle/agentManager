@@ -1,13 +1,14 @@
 import {agentDescriptors,getAgent} from './index.js';
-import {providerModelMetadata} from './provider-pricing.js';
+import {modelApiCatalog,officialModelId,providerModelMetadata} from './provider-pricing.js';
 import {
  confirmedClaudeContextWindow,confirmedClaudeInputModalities,confirmedClaudeMetadata,
- bundledModelRecords,publicApiModel,type BundledModelRecord,
+ bundledModelRecords,modelUpdatedAt,publicApiModel,type BundledModelRecord,
 } from './model-pricing.js';
 import {deepseekCatalogModel} from './deepseek-pricing.js';
 import type {AgentModelConfig,AgentModelMetadata,AgentProviderState} from './types.js';
 
 export interface AgentModelCatalogEntry extends AgentModelMetadata {
+ updated_at?:string;
  vendor:string;
  model:string;
  providers:string[];
@@ -86,7 +87,11 @@ export function buildAgentModelCatalog(sources:Array<{agent:string;providers:Age
    if(current){
     Object.assign(current,mergeMetadata(current,metadata));
     if(!current.providers.includes(provider.name))current.providers.push(provider.name);
-   }else entries.set(key,{...metadata,vendor,model:canonical,providers:[provider.name]});
+   }else {
+    const id=officialModelId(canonical);
+    const catalog=id.startsWith('deepseek-')?'deepseek':modelApiCatalog(id);
+    entries.set(key,{...metadata,vendor,model:canonical,providers:[provider.name],updated_at:modelUpdatedAt(catalog,id)});
+   }
   }
  }
  return [...entries.values()].sort((a,b)=>a.vendor.localeCompare(b.vendor)||a.model.localeCompare(b.model));
@@ -154,7 +159,8 @@ export async function loadStaticModelCatalog():Promise<AgentModelCatalogEntry[]>
   try{official=officialStaticMetadata(record);}catch{/* Keep the bundled baseline when the official snapshot is unavailable. */}
   const metadata=mergeFreshMetadata(staticMetadata(record),official);
   const model=metadata.canonical_model??record.model;
-  entries.set(`${record.vendor}\u0000${model}`,{...metadata,vendor:record.vendor,model,providers:[]});
+  const updated_at=modelUpdatedAt(record.catalog,model,record.updated_at);
+  entries.set(`${record.vendor}\u0000${model}`,{...metadata,vendor:record.vendor,model,providers:[],updated_at});
  }
  return [...entries.values()].sort((a,b)=>a.vendor.localeCompare(b.vendor)||a.model.localeCompare(b.model));
 }
@@ -173,6 +179,7 @@ export function mergeCatalogEntries(base:AgentModelCatalogEntry,update:AgentMode
   ...base,
   ...update,
   vendor:base.vendor,
+  updated_at:base.updated_at??update.updated_at,
   model:base.model,
   providers,
   release_date:update.release_date??base.release_date,

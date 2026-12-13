@@ -13,7 +13,7 @@ afterEach(()=>vi.clearAllMocks());
 
 it('shows the vendor, release, context, and separated official token rates in one table',async()=>{
  vi.mocked(api.agentManagement.modelCatalog).mockResolvedValue({models:[{
-  vendor:'DeepSeek',model:'deepseek-flash',providers:['DeepSeek API'],release_date:'2026-10-17',context_window:1_000_000,
+  vendor:'DeepSeek',model:'deepseek-flash',providers:['DeepSeek API'],release_date:'2026-10-17',updated_at:'2026-12-01T12:30:00.000Z',context_window:1_000_000,
   api_pricing:{currency:'CNY',source:'official',peak:{input:2,cached:0.04,output:8},off_peak:{input:1,cached:0.02,output:4},timezone:'Asia/Shanghai'},
  }]});
  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
@@ -21,6 +21,8 @@ it('shows the vendor, release, context, and separated official token rates in on
  const table=await screen.findByRole('table',{name:'模型资料'});await within(table).findByText('deepseek-flash');const row=within(table).getByRole('row',{name:/DeepSeek/});
  expect(row).toHaveTextContent('deepseek-flash');expect(row).not.toHaveTextContent('deepseek-v4.1-flash');expect(row).toHaveTextContent('2026-10-17');expect(row).toHaveTextContent('1,000,000');
  expect(within(row).getByText('¥2')).toBeInTheDocument();
+ expect(within(table).getByText('更新时间')).toBeVisible();
+ expect(row.querySelector('time')).toHaveAttribute('datetime','2026-12-01T12:30:00.000Z');
  expect(within(row).getByText('¥4')).toBeInTheDocument();
  expect(within(row).getByText('¥0.04')).toBeInTheDocument();
  expect(within(row).getAllByText('高峰')).toHaveLength(3);
@@ -52,7 +54,7 @@ it('keeps missing official prices explicit instead of displaying a fabricated va
  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
  render(<QueryClientProvider client={client}><AgentModelInformation/></QueryClientProvider>);
  const table=await screen.findByRole('table',{name:'模型资料'});await within(table).findByText('private-model');const row=within(table).getByRole('row',{name:/private-model/});
- expect(within(row).getAllByLabelText('未提供')).toHaveLength(5);
+ expect(within(row).getAllByLabelText('未提供')).toHaveLength(6);
  client.clear();
 });
 

@@ -89,10 +89,12 @@
   text-overflow:clip;
 }
 .agent-model-information-table th:nth-child(1) { width:10%; }
-.agent-model-information-table th:nth-child(2) { width:23%; }
-.agent-model-information-table th:nth-child(3) { width:13%; }
-.agent-model-information-table th:nth-child(4) { width:12%; }
-.agent-model-information-table th:nth-child(n+5) { width:14%; }
+.agent-model-information-table th:nth-child(2) { width:18%; }
+.agent-model-information-table th:nth-child(3) { width:12%; }
+.agent-model-information-table th:nth-child(4) { width:10%; }
+.agent-model-information-table th:nth-child(n+5) { width:12%; }
+.agent-model-information-table th:nth-child(8) { width:14%; }
+.agent-model-information-table time { font-variant-numeric:tabular-nums; }
 .agent-model-information-table .smart-table-heading { gap:2px; }
 .agent-model-information-table .smart-table-sort { white-space:normal; overflow:visible; }
 .agent-model-information-table .smart-table-sort > span { overflow:visible; }
@@ -107,7 +109,7 @@
   font-variant-numeric:tabular-nums;
 }
 .agent-model-price-line small { color:var(--text-secondary); font-size:10px; line-height:14px; }
-@container (width < 600px) {
+@container (width < 760px) {
   .agent-model-information-table .data-table,
   .agent-model-information-table :is(thead,tbody) { display:block; }
   .agent-model-information-table .data-table tr {
@@ -120,7 +122,7 @@
     padding:4px 5px;
   }
   .agent-model-information .agent-model-information-table :is(th,td):first-child { grid-column:span 2; }
-  .agent-model-information .agent-model-information-table :is(th,td):is(:nth-child(2),:nth-child(n+5)) { grid-column:span 4; }
+  .agent-model-information .agent-model-information-table :is(th,td):nth-child(2) { grid-column:span 4; }
   .agent-model-information .agent-model-information-table td[colspan] { grid-column:1/-1; }
   .agent-model-information .agent-model-information-table tbody td:nth-child(-n+4):not([colspan]) { border-bottom:0; }
 }

@@ -154,7 +154,7 @@ export function officialApiCatalog(base:unknown):PublicApiCatalog|undefined {
   }catch{return undefined;}
 }
 
-function modelApiCatalog(model:string|null):PublicApiCatalog|undefined {
+export function modelApiCatalog(model:string|null):PublicApiCatalog|undefined {
   if(!model)return;
   const prefix=model.split('-')[0];
   switch(prefix){
@@ -168,7 +168,7 @@ function modelApiCatalog(model:string|null):PublicApiCatalog|undefined {
 }
 
 const modelNamespaces:Record<string,string>={openai:'gpt-',anthropic:'claude-','x-ai':'grok-',google:'gemini-',moonshotai:'kimi-', 'z-ai':'glm-',deepseek:'deepseek-'};
-function officialModelId(model:string){
+export function officialModelId(model:string){
   const [namespace,id,...rest]=model.split('/');
   return id&&rest.length===0&&Object.hasOwn(modelNamespaces,namespace)&&id.startsWith(modelNamespaces[namespace])?id:model;
 }

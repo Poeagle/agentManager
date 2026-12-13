@@ -1,5 +1,6 @@
 import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 import {createTestDatabase} from './helpers/database.js';
+import {getDb} from '../src/db/index.js';
 import {initModelPricing,pricingSources,refreshModelPricing} from '../src/services/agents/model-pricing.js';
 import {buildAgentModelCatalog,loadStaticModelCatalog,mergeCatalogEntries,type AgentModelCatalogEntry} from '../src/services/agents/model-catalog.js';
 import type {AgentProviderState} from '../src/services/agents/types.js';
@@ -7,6 +8,19 @@ import type {AgentProviderState} from '../src/services/agents/types.js';
 let fixture:ReturnType<typeof createTestDatabase>;
 beforeEach(()=>{fixture=createTestDatabase();initModelPricing();});
 afterEach(()=>{vi.unstubAllGlobals();fixture.cleanup();});
+
+it('dates each model by its own change across catalog snapshots',async()=>{
+ const tariff=(input:number)=>({bands:[{rates:{input,output:5,cached:0}}]});
+ const first=Date.parse('2026-12-01T12:00:00Z');
+ for(const index of [0,1]){
+  const models={'gpt-6.2-sol':tariff(1),'gpt-6.2-astra':tariff(2+index)};
+  getDb().prepare('INSERT INTO agent_model_pricing VALUES (?,?,?,?)').run('openai',first+index*60000,first+120000,JSON.stringify({models}));
+ }
+ initModelPricing();
+ const rows=await loadStaticModelCatalog();
+ expect(rows.find(row=>row.model==='gpt-6.2-sol')?.updated_at).toBe(new Date(first).toISOString());
+ expect(rows.find(row=>row.model==='gpt-6.2-astra')?.updated_at).toBe(new Date(first+60000).toISOString());
+});
 
 function provider(id:string,name:string,models:string[],baseUrl:string):AgentProviderState{
  return {id,name,kind:'api',enabled:true,managed:true,status:'ready',statusText:'',authentication:{status:'authenticated',method:'API Key'},models,defaultModel:models[0]??null,

@@ -124,11 +124,12 @@ describe('agent management routes', () => {
   });
 
   it('returns the bundled official model catalog without configured Provider models', async () => {
+    expect((await app.inject({url:'/api/agent-management/model-catalog'})).statusCode).toBe(401);
     const response = await app.inject({ url: '/api/agent-management/model-catalog', headers: admin });
     expect(response.statusCode).toBe(200);
     const models = response.json().models as Array<{ vendor: string; model: string; providers: string[]; official_context_window?: number; api_pricing?: { currency: string } }>;
     expect(models.find(model => model.model === 'gpt-6.2-sol')).toMatchObject({
-      vendor: 'OpenAI', providers: [], official_context_window: 1_050_000, api_pricing: { currency: 'USD' },
+      vendor: 'OpenAI', updated_at:expect.stringMatching(/^2026-11-/), providers: [], official_context_window: 1_050_000, api_pricing: { currency: 'USD' },
     });
     expect(models.find(model => model.model === 'claude-haiku-5-5')).toMatchObject({
       vendor: 'Anthropic', providers: [], official_context_window: 1_000_000,
