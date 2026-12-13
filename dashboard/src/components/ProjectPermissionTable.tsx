@@ -142,10 +142,10 @@ function ProjectPermissionTable({rows, members = false, canWrite, loading, error
   const clients = [...tools.values()];
   const model = useTableModel(data, [
     {key:'name', title:members ? '成员' : '项目', value:row => row.name, interactive:members},
-    {key:'level', title:'权限级别', value:row => row.grant.access_level ? levels[row.grant.access_level] : '无权限', interactive:members},
-    ...clients.map(tool => ({key:`client-${tool.id}`, title:tool.label, interactive:false,
+    {key:'level', title:'项目权限', value:row => row.grant.access_level ? levels[row.grant.access_level] : '无权限', interactive:members},
+    ...clients.map(tool => ({key:`client-${tool.id}`, title:`新建 ${tool.label}`, interactive:false,
       value:(row:typeof data[number]) => row.grant.session_clients.includes(tool.id)})),
-    {key:'terminal', title:'Terminal', interactive:false, value:row => row.grant.can_terminal},
+    {key:'terminal', title:'新建 Terminal', interactive:false, value:row => row.grant.can_terminal},
   ]);
   const changes = canWrite ? Object.entries(drafts) : [];
   const agentChanges = agents?.editable ? Object.values(agentDrafts) : [];
@@ -246,6 +246,7 @@ function ProjectPermissionTable({rows, members = false, canWrite, loading, error
           <td title={row.detail}><div className="project-permission-name">
             {agents && <TableExpandButton expanded={!!open} label={`项目 ${row.name}`} onClick={()=>agents.toggle(row.id)}/>}
             <strong>{row.name}</strong>{members && row.detail!==`@${row.name}` && <small> {row.detail}</small>}
+            {row.draft && <small className="permission-pending">待保存</small>}
             {!members && row.editable && row.existing && !row.owner && <button disabled={disabled} title={revoke} aria-label={revoke}
               onClick={()=>edit(row,row.draft?.grant===null?row.original:null)}><Undo2 size={14}/></button>}
             </div>

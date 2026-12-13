@@ -6,7 +6,7 @@ import {UserProjects} from '../src/components/ProjectPermissionTable';
 import {AgentPermissions} from '../src/components/AgentPermissions';
 import {api, type AuthUser, type MyPermissions, type Session} from '../src/lib/api';
 
-it('explains the private knowledge restriction on individual Claude and Codex rows',async()=>{
+it('shows why private Claude and Codex agents cannot be shared even with project write access',async()=>{
   const client = new QueryClient({defaultOptions:{queries:{retry:false,gcTime:0}}});
   const member:AuthUser = {id:'member',role:'member',username:'member',display_name:'成员'};
   vi.spyOn(api.sessions,'list').mockResolvedValue({sessions:['claude','codex'].map(id=>({
@@ -14,17 +14,18 @@ it('explains the private knowledge restriction on individual Claude and Codex ro
   } as Session))});
   vi.spyOn(api.sessions,'access').mockResolvedValue({users:[member],grants:[]});
   render(<QueryClientProvider client={client}>
-    <AgentPermissions projectId="p" readOnly={false} editor={{user:member,currentUserId:'admin',drafts:{},saving:false,onEdit:vi.fn()}}/>
+    <AgentPermissions projectId="p" readOnly={false} editor={{user:member,currentUserId:'admin',projectLevel:'write',drafts:{},saving:false,onEdit:vi.fn()}}/>
   </QueryClientProvider>);
+  expect(await screen.findByText('2 个 agent 无法共享给 成员')).toBeVisible();
+  expect(screen.getByText(/已使用个人记忆或 Skill，仅创建者可访问/)).toBeVisible();
   for (const id of ['claude','codex']) {
     const row = within(await screen.findByRole('row',{name:new RegExp(id)}));
-    const help = await row.findByRole('button',{name:'仅创建者'});
+    expect(await row.findByText('不可共享')).toBeVisible();
     expect(row.queryByRole('combobox')).toBeNull();
     expect(row.getAllByRole('cell').at(-1)).toHaveTextContent('无权限');
-    await userEvent.click(help);
-    expect(screen.getByText(/取消勾选「使用个人记忆与 Skill」/)).toBeVisible();
-    await userEvent.click(help);
   }
+  await userEvent.click(screen.getByRole('button',{name:'共享条件'}));
+  expect(screen.getByText(/关闭「使用个人记忆与 Skill」/)).toBeVisible();
 });
 
 it('keeps failed agent edits for retry and caps actual access by the saved session policy', async ()=>{
@@ -50,10 +51,12 @@ it('keeps failed agent edits for retry and caps actual access by the saved sessi
   expect(list).not.toHaveBeenCalled();
   await user.click(expand);
   expect(list).toHaveBeenCalledWith(undefined,'p',expect.anything(),'summary');
+  expect(screen.queryByText(/无法共享给/)).toBeNull();
   for (const id of ['claude','codex']) {
     const select = await screen.findByRole('combobox',{name:`${id} 授权`});
     expect(within(select.closest('tr')!).getAllByRole('cell').at(-1)).toHaveTextContent('只读');
     await user.selectOptions(select,'delete');
+    expect(within(select.closest('tr')!).getByText('待保存')).toBeVisible();
   }
   expect(screen.queryByText('other')).toBeNull();
   await user.click(screen.getByRole('button',{name:'收起项目 项目'}));

@@ -1,11 +1,11 @@
-import {Fragment,useState} from 'react';
+import {useState} from 'react';
 import {useQueries,useQuery} from '@tanstack/react-query';
-import {ChevronLeft,ChevronRight,CircleHelp} from 'lucide-react';
+import {ChevronLeft,ChevronRight,CircleHelp,LockKeyhole} from 'lucide-react';
 import {api,type AuthUser,type MyPermissions,type SessionAccessLevel,type UserFeaturePolicy} from '../lib/api';
 import {featureAllowed,hasPermission} from '../lib/permissions';
 import {PermissionDirectory} from './PermissionEditor';
 import {TabAccessDialog} from './TabAccessDialog';
-import {DataTable,TableDetailRow} from './table/DataTable';
+import {DataTable} from './table/DataTable';
 import {useTableModel} from './table/use-table-model';
 
 const labels = {read:'只读',write:'可操作',delete:'可删除'};
@@ -27,15 +27,15 @@ export function AgentPermissions({projectId,readOnly,editor}:{projectId:string;r
     name:item.tab_name || item.native_title || item.task || item.id,
     type:item.mode==='terminal'?'Terminal':item.agent_id || item.cli_type || item.mode || '—',
   }));
-  const [explained,setExplained] = useState('');
+  const [showSharing,setShowSharing] = useState(false);
   const [page,setPage] = useState(0);
   const columns = [
-    {key:'agent',title:'agent',value:(tab:typeof tabs[number])=>tab.name},
+    {key:'agent',title:'已有 agent',value:(tab:typeof tabs[number])=>tab.name},
     {key:'type',title:'类型',value:(tab:typeof tabs[number])=>tab.type},
   ];
   const model = useTableModel(tabs,[...columns,
-    {key:'grant',title:readOnly?'来源':'授权',interactive:false,value:()=>''},
-    {key:'effective',title:'生效',interactive:false,value:()=>''},
+    {key:'grant',title:readOnly?'权限来源':'单独授权',interactive:false,value:()=>''},
+    {key:'effective',title:'当前权限',interactive:false,value:()=>''},
   ]);
   const pages = Math.ceil(model.rows.length/12);
   const current = Math.max(0,Math.min(page,pages-1));
@@ -47,6 +47,7 @@ export function AgentPermissions({projectId,readOnly,editor}:{projectId:string;r
     {item=><TabAccessDialog sessionId={item.id} label={item.name} readOnly={readOnly}/>}
   </PermissionDirectory>;
   const {user,currentUserId,projectLevel,policy,drafts,saving,onEdit} = editor;
+  const privateCount = visible.filter(tab=>tab.private && tab.owner!==user.id).length;
   function result(tab:typeof tabs[number],level:SessionAccessLevel|null|undefined) {
     if (user.disabled) return '已禁用';
     if (tab.private && tab.owner!==user.id) return '无权限';
@@ -71,6 +72,14 @@ export function AgentPermissions({projectId,readOnly,editor}:{projectId:string;r
         <button aria-label="下一页" disabled={current+1>=pages} onClick={()=>setPage(current+1)}><ChevronRight size={15}/></button>
       </div>}
     </div>}
+    {privateCount>0 && <div className="agent-sharing-status">
+      <strong>{pages>1 && '本页 '}{privateCount} 个 agent 无法共享给 {user.display_name || user.username}</strong>
+      <span>已使用个人记忆或 Skill，仅创建者可访问。</span>
+      <button type="button" aria-expanded={showSharing} onClick={()=>setShowSharing(!showSharing)}>
+        <CircleHelp size={14} aria-hidden="true"/>共享条件
+      </button>
+      {showSharing && <span className="basis-full">可共享的新 agent 需关闭「使用个人记忆与 Skill」。接收人需有项目访问权和对应 Engine 的使用权。</span>}
+    </div>}
     <DataTable label="agent列表" model={model} fitWidth className="agent-permission-table" empty={!visible.length} emptyMessage="暂无匹配的 agent">
       {visible.map((tab,index)=>{
         const access = queries[index];
@@ -80,16 +89,14 @@ export function AgentPermissions({projectId,readOnly,editor}:{projectId:string;r
         const draft = readOnly ? undefined : drafts[tab.id];
         const source = tab.owner===user.id?'创建者':user.role==='admin'?'管理员':grant?'个人':'—';
         const privateOnly = tab.private && tab.owner!==user.id && !grant;
-        const showReason = privateOnly && explained===tab.id;
-        return <Fragment key={tab.id}><tr data-changed={!!draft}>
-          <td title={tab.name}>{tab.name}<small className="permission-compact">{tab.type}</small>
+        return <tr key={tab.id} data-changed={!!draft}>
+          <td title={tab.name}>{tab.name}{draft && <small className="permission-pending">待保存</small>}<small className="permission-compact">{tab.type}</small>
             {draft?.error && <span role="alert" className="block">{draft.error}</span>}</td>
           <td>{tab.type}</td>
           {access.error || !access.data ? <td colSpan={2}>{access.error?<span role="alert">读取失败 <button onClick={()=>void access.refetch()}>重试</button></span>:'读取中…'}</td> : <>
-            <td>{privateOnly ? <button type="button" className="inline-flex items-center gap-1 text-[var(--text-secondary)] hover:text-[var(--accent)]"
-              title="已加载个人记忆或 Skill，仅创建者可访问" aria-expanded={showReason} onClick={()=>setExplained(showReason?'':tab.id)}>
-              仅创建者<CircleHelp size={14} aria-hidden="true"/>
-            </button> : readOnly || tab.owner===user.id ? source : !allowed && !grant ? <small>{user.disabled?'已禁用':'需项目或 Engine 权限'}</small> :
+            <td>{privateOnly ? <span className="inline-flex items-center gap-1 text-[var(--text-secondary)]">
+              <LockKeyhole size={13} aria-hidden="true"/>不可共享
+            </span> : readOnly || tab.owner===user.id ? source : !allowed && !grant ? <small>{user.disabled?'已禁用':'需项目或 Engine 权限'}</small> :
               <select aria-label={`${tab.name} 授权`} disabled={saving} value={draft?.level ?? original}
                 onChange={event=>onEdit({id:tab.id,name:tab.name,projectId,level:event.target.value as Level},original)}>
                 <option value="">未授权</option>
@@ -97,11 +104,7 @@ export function AgentPermissions({projectId,readOnly,editor}:{projectId:string;r
               </select>}</td>
             <td>{result(tab,grant?.effective_level)}</td>
           </>}
-        </tr>
-          {showReason && <TableDetailRow columnCount={model.columns.length}>
-            <small className="whitespace-normal">此 agent 已加载个人记忆或 Skill，仅创建者可访问。共享时请新建 agent 并取消勾选「使用个人记忆与 Skill」。</small>
-          </TableDetailRow>}
-        </Fragment>;
+        </tr>;
       })}
     </DataTable>
   </div>;

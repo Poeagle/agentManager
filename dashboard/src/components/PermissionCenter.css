@@ -126,6 +126,10 @@
 .manager-ui .project-permission-table>.data-table>tbody>.table-detail-row>.detail-cell {padding:6px 10px 8px 28px}
 .permission-detail .project-agents .permission-tools {margin-bottom:5px}
 .project-agents {white-space:normal;text-align:left}
+.agent-sharing-status {display:flex;align-items:center;flex-wrap:wrap;gap:2px 8px;margin-bottom:6px;line-height:20px;color:var(--text-secondary);overflow-wrap:anywhere}
+.agent-sharing-status strong {color:var(--text-primary)}
+.agent-sharing-status button {display:inline-flex;align-items:center;gap:4px;color:var(--accent)}
+.permission-detail small.permission-pending {color:var(--accent);white-space:nowrap;margin-inline-start:4px}
 .permission-center .permission-users-sidebar .permission-search {min-width:0}
 .permission-user-content .permission-resource>.permission-tools {padding-bottom:0}
 .permission-resource .permission-tools>select {max-width:min(170px,32%);text-overflow:ellipsis}
@@ -146,6 +150,7 @@
 .project-permission-table>.data-table>thead>tr>th:first-child {width:34%}
 .project-permission-table>.data-table>thead>tr>th:nth-child(2) {width:20%}
 .project-permission-table>.data-table>:is(thead,tbody)>tr>:nth-child(n+3) {text-align:center}
+.project-permission-table>.data-table>thead>tr>th:nth-child(n+3) {white-space:normal;line-height:16px}
 .project-permission-table>.data-table>tbody>tr:not(.table-detail-row)>td:first-child {white-space:normal;overflow-wrap:anywhere}
 @container (max-width:780px) {
   .permission-tabs {gap:12px}

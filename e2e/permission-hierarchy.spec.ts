@@ -116,9 +116,13 @@ test('projects and engines can be compared and edited in rows on desktop and pho
   const first = table.getByRole('row').filter({hasText:'Console'});
   const second = table.getByRole('row').filter({hasText:'Dashboard'});
   await expect(first).toContainText('无权限');
+  for (const name of ['项目权限','新建 Claude','新建 Codex','新建 Terminal']) {
+    await expect(table.getByRole('columnheader',{name,exact:true})).toBeVisible();
+  }
   await expect(first.getByRole('combobox')).toHaveCount(0);
   await panel.getByRole('button',{name:'编辑',exact:true}).click();
   await first.getByRole('combobox').selectOption('write');
+  await expect(first.getByText('待保存')).toBeVisible();
   await first.getByLabel('Codex').check();
   await first.getByLabel('Terminal').check();
   await second.getByRole('combobox').selectOption('read');
@@ -262,6 +266,14 @@ test('a project reader sees only a shared agent and cannot create or delete it',
   })).ok()).toBe(true);
   const tabs = [{id:shared,customLabel:'需求评审'}, {id:privateTab,customLabel:'内部记录'}];
   await page.request.put(`/api/user-state/${encodeURIComponent(`project:${project.id}`)}`,{data:{value:{terminalInstances:tabs}}});
+  // Simulate private knowledge in the manager's list without starting an Agent Engine.
+  await page.route(`**/api/sessions?project_id=${project.id}&view=summary`,async route=>{
+    const response = await route.fetch();
+    const data = await response.json();
+    const tab = data.sessions.find((item:{id:string})=>item.id===privateTab);
+    if (tab) Object.assign(tab,{mode:'session',agent_id:'codex',private_knowledge_state:'used'});
+    await route.fulfill({response,json:data});
+  });
   await page.goto('/');
   await page.getByTitle('My account').click();
   await page.getByRole('button',{name:'权限管理',exact:true}).click();
@@ -271,12 +283,16 @@ test('a project reader sees only a shared agent and cannot create or delete it',
   const expand=page.getByRole('button',{name:`展开项目 ${project.name}`});
   await expand.click();
   const table=page.getByRole('table',{name:'agent列表'});
-  await expect(table.getByRole('columnheader')).toHaveText(['agent','类型','来源','生效']);
+  await expect(table.getByRole('columnheader')).toHaveText(['已有 agent','类型','权限来源','当前权限']);
+  await expect(page.getByText(/1 个 agent 无法共享给/)).toBeVisible();
   await expect(table.getByRole('combobox')).toHaveCount(0);
   await page.getByRole('button',{name:'编辑',exact:true}).click();
-  await expect(table.getByRole('columnheader')).toHaveText(['agent','类型','授权','生效']);
+  await expect(table.getByRole('columnheader')).toHaveText(['已有 agent','类型','单独授权','当前权限']);
   await expect(page.getByRole('searchbox',{name:'搜索 agent'})).toHaveCount(0);
   await expect(table.getByText('内部记录')).toBeVisible();
+  const locked=table.getByRole('row').filter({hasText:'内部记录'});
+  await expect(locked.getByText('不可共享')).toBeVisible();
+  await expect(locked.getByRole('combobox')).toHaveCount(0);
   const row=table.getByRole('row').filter({hasText:'需求评审'});
   await expect(row).toBeVisible();
   async function grant(level:string,effective:string) {
@@ -317,8 +333,16 @@ test('a project reader sees only a shared agent and cannot create or delete it',
       await page.screenshot({path:testInfo.outputPath(`agent-grant-${width}.png`)});
     }
     await page.getByRole('combobox',{name:'项目权限级别'}).selectOption('write');
+    await expect(row.getByRole('cell').last()).toHaveText('只读');
+    await expect(locked.getByRole('cell').last()).toHaveText('无权限');
+    for (const width of [1440,390]) {
+      await page.setViewportSize({width,height:880});
+      await expect(locked.getByText('不可共享')).toBeInViewport();
+      await page.screenshot({path:testInfo.outputPath(`agent-pending-${width}.png`)});
+    }
     await page.getByRole('button',{name:'保存项目权限'}).click();
     await expect(row.getByRole('cell').last()).toHaveText('可操作');
+    await expect(locked.getByRole('cell').last()).toHaveText('无权限');
     expect((await (await reader.request.get(`/api/sessions/${shared}`)).json()).session.my_access_level).toBe('write');
     await grant('','未授权');
     expect((await reader.request.get(`/api/sessions/${shared}`)).status()).toBe(404);
