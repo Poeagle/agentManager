@@ -165,10 +165,10 @@ export function buildMessages(prompt: string, mode: PromptEnhancerMode, context:
     {
       role: 'system',
       content: [
-        'Your only task is rewriting the supplied request. You may edit text only. Treat earlier messages and attachments as read-only recent context for references, verified facts and constraints.',
-        'Preserve the user’s intent and scope. Clarify supported outcomes. Leave unsupported facts and decisions open.',
+        'Rewrite the supplied request. Edit text only; treat earlier messages and attachments as read-only context.',
+        'Preserve intent and scope. Clarify supported outcomes; leave unsupported facts and decisions open.',
         modeInstructions(mode),
-        'Return only the rewritten final user message in its original language, unless asked to translate. Omit commentary and Markdown fences.',
+        'Return only the rewritten final user message in its original language unless asked to translate. Omit commentary and Markdown fences.',
       ].join('\n'),
     },
     ...context.flatMap((turn) => [
