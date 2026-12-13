@@ -5,6 +5,7 @@ import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
+import {configureTransferTarget} from './engine-transfer';
 
 async function fixtureNativeChannelEngine() {
   const root = join(process.cwd(), '.test-data/e2e');
@@ -512,6 +513,7 @@ test('Channels has one persistent workspace per bot and can switch chats and add
   expect(saved.ok()).toBe(true);
   const {channel} = await saved.json();
   const channelId = channel.id as string;
+  await configureTransferTarget(page,'channel-transfer');
   expect((await page.request.post('/api/platform-ai/bindings', {data: {
     channel_id: channelId, external_user_id: 'fixture-owner', user_id: user.id,
   }})).ok()).toBe(true);
@@ -637,6 +639,13 @@ test('Channels has one persistent workspace per bot and can switch chats and add
   await retryContext.click();
   await expect(workspace.getByRole('button',{name:/平台信息/})).toBeVisible();
   await contextSummary.click();
+  const engineSelect = workspace.getByRole('combobox',{name:'选择 Engine'});
+  await engineSelect.selectOption('claude');
+  const transferDialog = page.getByRole('dialog',{name:/Codex → Claude/});
+  await expect(transferDialog.getByLabel('简要迁移')).toBeChecked();
+  await expect(transferDialog.getByLabel('目标模型')).toBeEnabled();
+  await page.screenshot({path:testInfo.outputPath('channel-engine-desktop.png')});
+  await transferDialog.getByRole('button',{name:'取消'}).click();
   const userCard = workspace.locator('.session-chat-message.user .session-chat-body');
   await expect(userCard).toHaveCSS('background-color','rgba(0, 0, 0, 0)');
   await expect(userCard.getByRole('button',{name:'查看消息全文'})).toBeVisible();
@@ -739,6 +748,11 @@ test('Channels has one persistent workspace per bot and can switch chats and add
   const scroll = workspace.locator('.session-chat-scroll');
   const composer = workspace.getByRole('textbox',{name:'发送给当前 Agent 的消息'});
   await expect(composer).toBeInViewport();
+  await engineSelect.selectOption('claude');
+  await expect(transferDialog).toBeInViewport({ratio:1});
+  await page.screenshot({path:testInfo.outputPath('channel-engine-mobile.png')});
+  await page.keyboard.press('Escape');
+  await expect(engineSelect).toHaveValue('codex');
   await expect.poll(() => scroll.evaluate(node => node.scrollTop)).toBeGreaterThan(0);
   await scroll.hover();
   await page.mouse.wheel(0,-650);
@@ -786,6 +800,19 @@ test('Channels has one persistent workspace per bot and can switch chats and add
   const native = await (await page.request.get(`/api/sessions/${sessionId}/conversation?include_context=true`)).json();
   expect(native.native_id).toBe(engine.turns[0].threadId);
   expect(JSON.stringify(native.startup_context)).toContain('只汇报已交付的结论');
+  const managerEngine = manager.getByRole('combobox',{name:'选择 Engine'});
+  await managerEngine.selectOption('claude');
+  const changed = page.waitForResponse(response=>response.url().endsWith(`/sessions/${sessionId}/engine`));
+  await transferDialog.getByRole('button',{name:'切换 Engine',exact:true}).click();
+  const transferReceipt = await changed;
+  expect(transferReceipt.status(),await transferReceipt.text()).toBe(200);
+  await expect(managerEngine).toHaveValue('claude');
+  await page.reload();
+  await expect(managerEngine).toHaveValue('claude');
+  const controls = await (await page.request.get(`/api/sessions/${sessionId}/controls`)).json();
+  expect(controls.engine_transfer).toMatchObject({mode:'brief',source_label:'Codex'});
+  expect(controls.engine_transfer.history_bytes).toBeGreaterThan(0);
+  expect(engine.turns).toHaveLength(1);
   } finally {await engine.close();}
 });
 

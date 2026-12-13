@@ -530,6 +530,14 @@ Claude Provider 按原生绑定保留来源。SQLite 请求明细是对账依据
 
 用户在执行中点击切换账号、压缩或简要压缩时，网页提交当前原生会话和轮次的停止请求，并等待同一绑定的停止确认。确认后才调用原有操作。轮次或绑定变化、停止结果不明确时保留草稿和会话。切账号先核对目标模型，Codex 继续校验目标的历史副本，再启用新的原生绑定。
 
+### 同一 agent 跨 Engine 切换
+
+Projects 和 Channels 共用会话工具栏。`launch.transferEnvironments` 声明支持跨 Engine 转换的账号，平台结合项目、会话和目标账号权限生成 `controls.engine_targets`。创建该 agent 的管理员可在普通对话空闲且无排队输入时切换。`GET /api/sessions/:id/engine-models` 和 `POST /api/sessions/:id/engine` 复用目标适配器的模型目录和启动校验。提交携带来源 Engine 和原生 ID，生命周期锁内再次核对来源、权限和运行状态。
+
+`brief` 默认带入最近 5 轮节选，`full` 按时间顺序序列化平台可读的对话、可用工具记录和附件引用，跳过自动注入内容与内部推理。完整迁移上限为 256 KiB 和 100 页，超限时保留原会话并提示重新选择。`empty` 使用空白上下文。转换结果随原生绑定按平台归档策略保存，支持连续切换和首次输入前恢复。
+
+目标适配器按 `engineTransfer` 准备空闲受管会话。Codex 注入历史并验证线程可恢复，Claude Code 在首次用户输入前附加独立的历史文本块。原生历史解析时过滤这些引用。切换本身不触发推理。平台保留 agent ID、草稿、记忆和累计用量，将原会话保存在 `history_id`。激活失败时恢复原绑定，结果未知时先复查当前身份。
+
 在项目会话记录中单条删除或批量删除时，网页通过 `POST /api/sessions/records/ended` 一次提交 `project_id` 和 `session_ids`。服务端校验项目、会话归属、工具及环境权限和结束状态，并把受理的记录持久化到同一个队列。`accepted_ids` 返回已入队的记录，`rejected_ids` 返回未受理的记录。至少一条受理时返回 HTTP 202，全部未受理时返回 HTTP 200。单个项目每次可提交最多 1,000 条，实例最多保留 2,000 条待清理记录。后台逐条处理，重启后接续已有任务。达到队列上限时，未提交的记录留在列表中，可待后台清理后重试。
 
 已移除 Provider 的个人已结束会话在 `GET /api/sessions?view=summary&include_usage=1` 中标记 `platform_only_deletion=true`。网页确认后在 `session_ids` 中选中该记录，并将它同时列入 `platform_only_ids`，例如 `{"project_id":"p","session_ids":["old","normal"],"platform_only_ids":["old"]}`。服务端复核归属、删除权限、结束状态及 Provider 缺失，按入队时确认的范围持久化。`old` 仅清理平台记录和保存的输出，保留原始对话文件。`normal` 继续校验环境使用权限并清理原始历史。范围不匹配时拒绝对应记录，重新打开列表确认。

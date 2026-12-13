@@ -25,11 +25,12 @@ export function snapshotConversation(sessionId:string) {
   return id;
 }
 
-export function activateFreshConversation(sessionId:string,historyId:string,nativeId:string) {
+export function activateFreshConversation(sessionId:string,historyId:string,nativeId:string,target?:AgentSession & {id:string}) {
   const db=getDb();db.transaction(()=>{
     const session=db.prepare('SELECT * FROM sessions WHERE id=?').get(sessionId) as AgentSession&{id:string};
     retainTabUsage(session);
-    storeAgentNativeId(session,nativeId);
+    storeAgentNativeId(target ?? session,nativeId);
+    db.prepare('UPDATE engine_transfers SET session_id=? WHERE session_id=?').run(historyId,sessionId);
     db.prepare(`INSERT OR IGNORE INTO conversation_input_links(session_id,native_id,client_id,input_hash,after_offset,message_id)
       SELECT ?,l.native_id,l.client_id,l.input_hash,l.after_offset,l.message_id FROM conversation_input_links l
       WHERE l.session_id=? AND (EXISTS (SELECT 1 FROM conversation_input_sources s WHERE s.session_id=l.session_id AND s.client_id=l.client_id) OR EXISTS (SELECT 1 FROM conversation_batches b WHERE b.session_id=l.session_id AND b.client_id=l.client_id))`).run(historyId,sessionId);
@@ -44,6 +45,8 @@ export function activateFreshConversation(sessionId:string,historyId:string,nati
 
 export function restoreConversationSnapshot(sessionId:string,historyId:string) {
   const db=getDb();db.transaction(()=>{
+    db.prepare('DELETE FROM engine_transfers WHERE session_id=?').run(sessionId);
+    db.prepare('UPDATE engine_transfers SET session_id=? WHERE session_id=?').run(sessionId,historyId);
     db.prepare('DELETE FROM conversation_attachments WHERE session_id=?').run(sessionId);
     db.prepare('DELETE FROM conversation_batches WHERE session_id=?').run(sessionId);
     db.prepare('DELETE FROM conversation_input_sources WHERE session_id=?').run(sessionId);

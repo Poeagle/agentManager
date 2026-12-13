@@ -314,6 +314,8 @@ export interface AgentContext {
   platformToolEnvironment?: Record<string, string>;
   platformToolInstructions?: string;
   platformSkillInstructions?: string;
+  /** Prepare an idle managed conversation on a different engine. */
+  engineTransfer?: { preference: ModelPreference; history: string };
   /** Session-scoped roots an adapter can pass to native Skill discovery. */
   platformSkillDirectories?: string[];
   environmentAccess?: (environmentId: string) => boolean;
@@ -852,6 +854,8 @@ export interface AgentCollaborationEnvironment {
   status?: string;
 }
 export interface AgentLaunchPort {
+  /** An opt-in target must prepare without submitting a task and preserve imported context. */
+  transferEnvironments?(userId: string): Array<{id: string; name: string}>;
   supportsPlatformTools?: boolean;
   platformSkillDiscovery?: 'catalog' | 'directories';
   /** Deliver changed entries to the native runtime without rebuilding its discovery catalog. */

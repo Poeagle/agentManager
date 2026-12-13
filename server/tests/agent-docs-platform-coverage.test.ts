@@ -76,6 +76,23 @@ it('discovers injected context and applies session access to startup and continu
   }
 });
 
+it('discovers engine switching and applies the invoking user’s agent permissions', async()=>{
+  const headers = {authorization:'Bearer '+memberToken};
+  const endpoint_id = 'POST /api/sessions/:id/engine';
+  const catalog = await app.inject({url:'/api/agent-docs/apis',query:{q:'切换 Engine'},headers});
+  expect(catalog.json().endpoints[0]).toMatchObject({endpoint_id,invoke:true});
+  getDb().prepare("UPDATE sessions SET claude_session_id='original' WHERE id='tab'").run();
+  const query = {agent_id:'codex',environment_id:'native'};
+  const path_params = {id:'tab'};
+  const models = await invocation({endpoint_id:'GET /api/sessions/:id/engine-models',path_params,query});
+  expect(models.statusCode).toBe(403);
+  const transfer = await invocation({endpoint_id,path_params,request_id:'transfer-denied',body:{
+    ...query,expected_native_id:'original',expected_agent_id:'claude',model_id:'sample',mode:'empty',
+  }});
+  expect(transfer.json()).toMatchObject({result:{status:'rejected',status_code:403}});
+  expect(getSession('tab')?.claude_session_id).toBe('original');
+});
+
 it('discovers personal feature limits only with the required grants and honors the current policy', async()=>{
   const endpoint_id = 'GET /api/rbac/users/:id/features';
   const headers = {authorization:'Bearer '+memberToken};

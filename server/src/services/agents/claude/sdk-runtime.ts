@@ -1,3 +1,4 @@
+import { engineHistoryBlock } from '../../../shared/conversation-context.js';
 import {
   query,
   type Options,
@@ -250,6 +251,7 @@ class ClaudeRuntime {
     private skillDirectories?: string[],
     private platformInstructions?: string,
     systemPlatformInstructions = platformInstructions,
+    private transferHistory?: string,
   ) {
     this.model = preference?.model || undefined;
     this.resumeOnNextQuery = resume;
@@ -1333,6 +1335,13 @@ class ClaudeRuntime {
       const currentInput = await userMessage(pending, sessionId, pending.priority);
       if (abort.signal.aborted) return;
       const resume = this.resumeOnNextQuery;
+      if (!resume && this.transferHistory) {
+        const content = currentInput.message.content;
+        currentInput.message.content = [
+          {type: 'text', text: engineHistoryBlock(this.transferHistory)},
+          ...typeof content === 'string' ? [{type: 'text' as const, text: content}] : content,
+        ];
+      }
       const model = this.queryModel = this.model;
       const providerEnvironment = this.provider
         ? (await import("./providers.js")).claudeProviderEnvironment(
@@ -1699,10 +1708,11 @@ export function ensureClaudeRuntime(
   skillDirectories?: string[],
   platformInstructions?: string,
   systemPlatformInstructions = platformInstructions,
+  transferHistory?: string,
 ) {
   let runtime = runtimes.get(id);
   if (!runtime) {
-    runtime = new ClaudeRuntime(id, cwd, instructions, preference, resume, provider, platformToolEnvironment, skillDirectories, platformInstructions, systemPlatformInstructions);
+    runtime = new ClaudeRuntime(id, cwd, instructions, preference, resume, provider, platformToolEnvironment, skillDirectories, platformInstructions, systemPlatformInstructions, transferHistory);
     runtimes.set(id, runtime);
     const pending = waitingKnowledge.get(id);
     if (pending) {

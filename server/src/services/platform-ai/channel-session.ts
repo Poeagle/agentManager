@@ -99,7 +99,8 @@ export function ensureChannelSession(conversation: Conversation, userId: string,
       return getSession(created.id)!;
     })();
     if (!activate) return session;
-    if (!userCanUseSessionTool(userId, session.id, 'codex', 'session', 'write'))
+    const engine = agentForSession(session).descriptor.id;
+    if (!userCanUseSessionTool(userId, session.id, engine, 'session', 'write'))
       throw new ChannelError('没有渠道会话或账号的使用权限', 403, true);
     if (nativeConversationId(session)) return session;
     const workspace = sessionWorkspacePath(session);
@@ -107,7 +108,7 @@ export function ensureChannelSession(conversation: Conversation, userId: string,
     const setEnvironment=db.prepare('UPDATE sessions SET agent_environment_id=? WHERE id=? AND native_session_id IS NULL');
     const start=async()=>{
       db.prepare("UPDATE sessions SET status='launching' WHERE id=?").run(session.id);
-      try { await spawnSession(session.id,workspace,'',180,40,'codex'); }
+      try { await spawnSession(session.id,workspace,'',180,40,engine); }
       catch(error) {
         db.prepare("UPDATE sessions SET status='failed' WHERE id=? AND status='launching'").run(session.id);
         throw error;
@@ -497,9 +498,10 @@ export async function reconcileChannelSession(sessionId: string, now: number) {
   if (!receipts.length) return;
   for (const receipt of receipts) db.prepare('UPDATE platform_ai_messages SET available_at=? WHERE id=?').run(now + replyWait, receipt.id);
   const nativeId = nativeConversationId(session);
-  const authorized = userCanUseSessionTool(conversation.user_id, sessionId, 'codex', 'session', 'write');
+  const engine = agentForSession(session).descriptor.id;
+  const authorized = userCanUseSessionTool(conversation.user_id, sessionId, engine, 'session', 'write');
   const page = authorized && nativeId ? await readConversation({...session, project_path:sessionWorkspacePath(session),
-    codex_session_id:session.codex_session_id ?? null, claude_session_id:session.claude_session_id ?? null, cli_type:'codex'},
+    codex_session_id:session.codex_session_id ?? null, claude_session_id:session.claude_session_id ?? null, cli_type:engine},
     {limit:120, plainText:true}) : null;
   const history = page ? linkConversationInputs(sessionId, nativeId, page.messages) : [];
   const outputs = new Map<string,ConversationMessage>();
@@ -522,7 +524,7 @@ export async function reconcileChannelSession(sessionId: string, now: number) {
       native_submission:{client_id:string; native_id:string; started_at:number}; report_id?:string;
     };
     const current = getSession(sessionId);
-    if (!current || !authorized || !userCanUseSessionTool(conversation.user_id, sessionId, 'codex', 'session', 'write')) {
+    if (!current || !authorized || !userCanUseSessionTool(conversation.user_id, sessionId, engine, 'session', 'write')) {
       finishChannelTransport(conversation, receipt, '渠道会话访问权限已变化', 'failed', null);
       continue;
     }

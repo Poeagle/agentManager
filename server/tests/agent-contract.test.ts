@@ -7,7 +7,7 @@ describe('Agent API contract', () => {
     const keys = contract.endpoints.map((endpoint) => `${endpoint.method} ${endpoint.path}`);
 
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('3.155.0');
+    expect(contract.version).toBe('3.156.0');
     expect(contract.endpoints.find(e=>e.method==='PUT'&&e.path==='/api/sessions/:id/access/:userId')?.request).toHaveProperty('shared_history');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/resume')?.request).toHaveProperty('initial_input');
     expect(keys).toContain('GET /api/claude/environments/:id/insights');
@@ -98,6 +98,11 @@ describe('Agent API contract', () => {
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/new-conversation')?.request).toHaveProperty('environment_id');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/new-conversation')?.response).toHaveProperty('previous_conversation_deletion');
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/new-conversation')?.response).toHaveProperty('account_handoff');
+    expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/controls')?.response).toHaveProperty('engine_targets');
+    expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/engine-models')?.request).toHaveProperty('environment_id');
+    expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/engine')?.request).toMatchObject({
+      expected_native_id:{required:true},mode:{type:'full | brief | empty',required:true},
+    });
     expect(contract.endpoints.find(e=>e.path==='/api/sessions/:id/conversation/metadata')?.description).toContain('decreases in recorded cached input tokens');
     const intervals=contract.endpoints.find(e=>e.path==='/api/sessions/:id/conversation/usage-intervals');
     expect(intervals?.description).toContain('kind=item with phase=final');

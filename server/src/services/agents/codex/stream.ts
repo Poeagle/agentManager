@@ -129,15 +129,17 @@ export async function withCodexConnection<T>(action:(request:CodexRequest,server
 
 /** Flush native storage without a user message or a model turn so the TUI
  * can resume the otherwise empty thread after this RPC connection closes. */
-export async function persistIdleCodexThread(request:CodexRequest,id:string):Promise<void> {
-  await request('thread/inject_items',{threadId:id,items:[{type:'message',role:'developer',content:[{type:'input_text',text:'A fresh conversation was opened in this agent. Wait for the user to provide a task. Previous conversation history has not been carried over.'}]}]});
+export async function persistIdleCodexThread(request:CodexRequest,id:string,history?:string):Promise<void> {
+  const text = history ? (await import('../../../shared/conversation-context.js')).engineHistoryBlock(history)
+    : 'A fresh conversation was opened in this agent. Wait for the user to provide a task. Previous conversation history has not been carried over.';
+  await request('thread/inject_items',{threadId:id,items:[{type:'message',role:history?'user':'developer',content:[{type:'input_text',text}]}]});
   const verified=await request('thread/resume',{threadId:id,excludeTurns:true});
   if(verified.thread?.id!==id||verified.thread?.status?.type==='notLoaded')throw Error('新会话尚不可恢复');
 }
 
 /** Create the thread without a model turn when no initial task was supplied.
  * The terminal attaches to the same native identity. */
-export async function createStreamingCodexThread(cwd:string,task:string,preference?:import('../types.js').ModelPreference|null,initialClientId?:string,toolEnvironment?:Record<string,string>,skillInstructions?:string):Promise<string> {
+export async function createStreamingCodexThread(cwd:string,task:string,preference?:import('../types.js').ModelPreference|null,initialClientId?:string,toolEnvironment?:Record<string,string>,skillInstructions?:string,history?:string):Promise<string> {
   return withCodexConnection(async request=>{
     if (!preference) await (await import('./controls.js')).assertCodexLaunchModel(request);
     const config={...preference?{model_reasoning_effort:preference.effort}:{},
@@ -152,7 +154,7 @@ export async function createStreamingCodexThread(cwd:string,task:string,preferen
       catch (error) { await request('thread/archive', {threadId:id}).catch(()=>{}); throw error; }
     }
     if(!task.trim()){
-      try{await persistIdleCodexThread(request,id);}catch(error){await request('thread/archive',{threadId:id}).catch(()=>{});throw error;}
+      try{await persistIdleCodexThread(request,id,history);}catch(error){await request('thread/archive',{threadId:id}).catch(()=>{});throw error;}
     }else await request('turn/start',{threadId:id,...initialClientId?{clientUserMessageId:initialClientId}:{},input:[{type:'text',text:task,text_elements:[]}],...(preference?{model:preference.model,effort:preference.effort,...preference.service_tier?{serviceTier:preference.service_tier}:{}}:{})});
     return id;
   });

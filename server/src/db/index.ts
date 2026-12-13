@@ -272,6 +272,15 @@ function createCurrentSchema(): void {
       PRIMARY KEY (scope, owner_id, kind, item_id)
     );
 
+    CREATE TABLE IF NOT EXISTS engine_transfers (
+      session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+      native_id TEXT NOT NULL,
+      source_label TEXT NOT NULL,
+      mode TEXT NOT NULL,
+      history_bytes INTEGER NOT NULL,
+      history TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS managed_knowledge_context (
       session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
       native_id TEXT NOT NULL,

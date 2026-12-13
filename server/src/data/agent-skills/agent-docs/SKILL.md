@@ -27,6 +27,7 @@ description: Use AgentManager tools for agents, Codex accounts, collaboration, h
 | 查对话或核对旧交付 | `history.search` → `history.read`。[归档](references/memory.md) · [只读验收](references/mcp.md#核对已有交付) |
 | 查知识、复用 Skill 或授权 | 用 `memory.search / read` 和 `skill.list / search / read`。同主题原地更新，按权限合并、归档或按人授权。[共享知识](references/knowledge.md) |
 | 管理用户功能、角色、项目、agent 和 Engine 权限 | 搜索「用户功能权限上限」或「分享有个人记忆的 agent」，读取当前授权，按要求调整限制或确认分享正文。[权限与分享](references/access.md#分层权限与分享) |
+| 在同一 agent 切换 Codex 和 Claude Code | 搜索「切换 Engine」，核对来源、目标账号和模型，按用户选择迁移历史。[切换 Engine](references/access.md#切换-engine) |
 | 待办、用量、额度、Provider 模型配置、分享等平台操作 | 用 `platform_api.search` 查任务词，`describe` 读单条定义。独立调用可用 `platform_api.batch`。[平台入口](references/access.md#常用平台接口) |
 | Claude 用量、估价覆盖与钱包 | [按日期分页查询和核对采集状态](references/access.md#claude-provider-用量和余额) |
 

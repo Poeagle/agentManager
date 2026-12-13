@@ -437,6 +437,13 @@ describe('native Codex conversation streaming',()=>{
     active=true;await interruptStreamingCodexThread('thread');
     expect(requests).toContain('turn/interrupt');expect(requests).not.toContain('thread/resume');expect(requests).not.toContain('turn/start');
   });
+  it('persists imported history as quoted user content without starting a Codex turn',async()=>{
+    await createStreamingCodexThread('/project','',undefined,undefined,undefined,undefined,'previous context');
+    expect(requestParams.find(frame=>frame.method==='thread/inject_items')?.params.items).toMatchObject([
+      {role:'user',content:[{type:'input_text',text:expect.stringContaining('previous context')}]},
+    ]);
+    expect(requests).not.toContain('turn/start');
+  });
   it.each(['', '   '])('creates an idle thread without submitting blank input %j',async task=>{
     const id=await createStreamingCodexThread('/project',task);
     expect(id).toBe('019ff001-8888-7888-8888-888888888888');

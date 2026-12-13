@@ -38,6 +38,17 @@ afterEach(()=>{releaseClaudeRuntime(session);sdk.queries=[];sdk.messages=[];sdk.
 describe('Claude Agent SDK runtime',()=>{
   const success={type:'result',subtype:'success',uuid:'result',is_error:false,session_id:session};
   const done=()=>new Promise(resolve=>setImmediate(resolve));
+  it('adds imported history to the first user request only and restores the original text from its echo',async()=>{
+    sdk.messages=[success];
+    const runtime=ensureClaudeRuntime(session,'/fixture',undefined,undefined,false,null,undefined,undefined,undefined,undefined,'Earlier task');
+    expect(sdk.queries).toHaveLength(0);
+    await runtime.submit('Continue');await done();
+    const first=(await sdk.queries[0].prompt[Symbol.asyncIterator]().next()).value;
+    expect(first.message.content).toEqual([{type:'text',text:expect.stringContaining('Earlier task')},{type:'text',text:'Continue'}]);
+    expect(parseClaudeMessage(Buffer.from(JSON.stringify({...first,uuid:assistant})))?.message.text).toBe('Continue');
+    await runtime.submit('Next');await done();
+    expect((await sdk.queries[1].prompt[Symbol.asyncIterator]().next()).value.message.content).toBe('Next');
+  });
   it('settles an unconfirmed follow-up after the previous result without resubmitting', async()=>{
     vi.useFakeTimers({toFake:['setTimeout','clearTimeout']});
     try {

@@ -201,6 +201,8 @@ export function SessionConversation({
   const permissions = usePermissions();
   const queryClient = useQueryClient();
   const liveUsageQuery=useQuery<ConversationUsageUpdate|null>({queryKey:["conversation-usage",session.id],queryFn:async()=>null,enabled:false});
+  const controls=useQuery({queryKey:['conversation-controls',session.id],queryFn:()=>api.agent.controls(session.id),enabled:false}).data;
+  const imported=controls?.native_id===agentNativeId(session) ? controls?.engine_transfer : undefined;
   const canRead = hasPermission(permissions.data, "agent_api");
   const childAgent = !!session.parent_session_id;
   const canWrite = hasPermission(permissions.data, "agent_api", "write") && session.my_access_level!=='read';
@@ -2507,6 +2509,8 @@ export function SessionConversation({
               )}
               {!loading && canRead && !messages.length && (
                 <div className="session-chat-empty">
+                  {imported ? <p>已从 {imported.source_label} 切换到 {controls?.agent?.label}，{imported.history_bytes
+                    ? `已带入${imported.mode==='full'?'完整':'简要'}历史。` : '当前会话为空。'}</p> : <>
                   <p>这里显示你的消息、Agent 的进展说明和回答。</p>
                   <p>
                     {page?.available
@@ -2516,6 +2520,7 @@ export function SessionConversation({
                       <button onClick={onRaw}>查看原始终端</button>
                     )}
                   </p>
+                  </>}
                 </div>
               )}
               {error && (

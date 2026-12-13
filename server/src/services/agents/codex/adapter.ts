@@ -180,7 +180,9 @@ export const codexAdapter: AgentAdapter = {
         preflight: async (context) => {
             const {prepareCodexReload}=await import('./version.js');
             const prepare=()=>prepareCodexReload(!!context.sharedAccess&&!!currentCodexEngine().socket,canManageCodexSession(context.session));
-            return context.nativeId?inCodexThread(context.nativeId,prepare):prepare();
+            if (context.nativeId) return inCodexThread(context.nativeId,prepare);
+            if (context.session.agent_environment_id) return runInCodexEngine(await engineForEnvironment(context.session.agent_environment_id),prepare);
+            return prepare();
         },
         compact: async (context) => inCodexThread(requireNative(context),async()=>(await import('./actions.js')).compactCodexConversation(requireNative(context))),
         prepareFresh: async (context, preference) => inCodexThread(requireNative(context),async()=>(await import('./actions.js')).prepareFreshCodexConversation(requireNative(context), context.projectPath!, preference,undefined,context.platformToolEnvironment,context.platformSkillInstructions)),
@@ -198,6 +200,7 @@ export const codexAdapter: AgentAdapter = {
             await inCodexThread(context.nativeId,async()=>(await import('./stream.js')).interruptStreamingCodexThread(context.nativeId!)); },
     },
     launch: { supportsPlatformTools:true, platformSkillDiscovery:'catalog', collaborationEnvironmentId:sessionEnvironmentId, collaborationOptions:codexCollaborationOptions, validateCollaborationLaunch:validateCodexCollaborationLaunch, supportsInitialClientId:true, managedAvailable:canManageCodexSession,
+        transferEnvironments: user => visibleCodexEnvironments(user, true).filter(env => env.enabled && env.can_control),
         canRecoverOnOpen: session => (session.status === 'completed' || session.status === 'failed') &&
             session.mode === 'terminal' && sessionEnvironmentId(session) !== 'native' &&
             !!(session.native_session_id ?? session.codex_session_id),
@@ -206,6 +209,13 @@ export const codexAdapter: AgentAdapter = {
             const owner=context.session.created_by_user_id;
             if(context.session.agent_environment_id&&owner&&canControlEnvironment(context.session.agent_environment_id,owner))context={...context,sharedAccess:true};
             if(context.session.agent_environment_id){
+                if(context.engineTransfer){
+                    const target = getCodexEnvironment(context.session.agent_environment_id);
+                    if(target.kind === 'account') {
+                        const {environmentConnection} = await import('./environments.js');
+                        await (await import('./account-transport.js')).checkAccountProject(environmentConnection(target),context.projectPath!);
+                    }
+                }
                 const engine=await engineForEnvironment(context.session.agent_environment_id).catch(error=>{
                     if(resume && error instanceof AccountConnectionError && ['ssh_connection','codex_socket'].includes(error.stage))
                         throw Object.assign(error,{statusCode:503});
@@ -250,10 +260,10 @@ async function prepareCodexLaunch(context:AgentContext,task:string,resume?:boole
     if (managed) {
         const stream=await import('./stream.js');
         const controls=await import('./controls.js');
-        const preference=session.created_by_user_id&&session.id?controls.readModelPreference(session.created_by_user_id,session.id):null;
+        const preference=context.engineTransfer?.preference ?? (session.created_by_user_id&&session.id?controls.readModelPreference(session.created_by_user_id,session.id):null);
         if (!resume) {
             const nativeId=await stream.createStreamingCodexThread(context.projectPath!,task,preference,initialClientId,
-                context.platformToolEnvironment,context.platformSkillInstructions);
+                context.platformToolEnvironment,context.platformSkillInstructions,context.engineTransfer?.history);
             return {nativeId,sessionHost:'managed'};
         }
         const nativeId=requireNative(context);

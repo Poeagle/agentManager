@@ -1,5 +1,6 @@
 import { projectChannelInputs, recordChannelContinuation, recordChannelSubmission } from '../services/platform-ai/channel-session.js';
 import { prepareBriefPrefix } from '../shared/conversation-brief.js';
+import { engineTargets, engineTransferInfo } from '../services/engine-transfer.js';
 import {tabArtifactDirectory} from '../services/tab-storage.js';
 import {agentDocsHandoff,CHILD_AGENT_INPUT_ERROR} from '../services/agent-docs.js';
 import {inspectSendGuard,checkSendGuardSubmission} from '../services/conversation-send-guard.js';
@@ -131,7 +132,7 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'3.155.0',
+    version:'3.156.0',
     updatedAt:'2026-12-13',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted AgentManager projects, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
@@ -295,9 +296,24 @@ export function getAgentApiContract() {
         response:{ok:'true',shared_session_id:'Recipient session ID for reviewed grants'},errors:{409:'Review required or existing scope changed',403:'Missing project or Engine access'}},
       {category:'Sessions',method:'DELETE',path:'/api/sessions/:id/access/:userId',keywords:['撤销 agent 授权','取消分享 agent','收回用户 agent 权限'],description:'Revoke one direct agent grant. Requires the creator or administrator with agent write access. Active agent sockets close when access is lost.'},
       {
+        category: 'Session control', method:'GET', path:'/api/sessions/:id/engine-models',
+        keywords:['跨 Engine 目标模型','引擎账号可用模型'],
+        description:'List target models for an authorized engine_targets entry from session controls. Requires the administrator owner of a writable agent.',
+        request:{agent_id:{type:'string',required:true},environment_id:{type:'string',required:true}},
+        response:{models:'Array of model_id, reasoning_efforts and optional default_reasoning_effort'},
+      },
+      {
+        category:'Session control', method:'POST', path:'/api/sessions/:id/engine',
+        keywords:['切换 Engine','跨引擎切换','Codex 切换 Claude Code','完整迁移','简要迁移','空白切换'],
+        description:'Switch an idle agent between Codex and Claude Code. Administrator owner, write access and target controls required. Read controls.engine_targets then engine-models. Keeps the tab and old history, sends no draft. Full imports up to 256 KiB of public history, brief imports up to five turns, empty starts fresh.',
+        request:{expected_agent_id:{type:'string',required:true},expected_native_id:{type:'string',required:true},agent_id:{type:'string',required:true},environment_id:{type:'string',required:true},model_id:{type:'string',required:true},reasoning_effort:{type:'string',required:false},mode:{type:'full | brief | empty',required:true}},
+        response:{session:'Updated agent and native binding',history_id:'Retained source session',warning:'Optional recovery warning'},
+        errors:{400:'Invalid selection',403:'Access denied',404:'Session unavailable',409:'Busy, stale source or startup failed',503:'Unknown result. Read current controls before retrying.'},
+      },
+      {
         category: 'Sessions', method: 'GET', path: '/api/sessions/:id/controls',
         description: 'Read the accessible session model, runtime controls and available models. Optional ?refresh=true refreshes native data. Model metadata can include release_date, context_window, official_context_window, input_modalities, reference_credits, official api_pricing and separately available provider_pricing. A manually configured provider_multiplier applies to the official tariff fallback.',
-        response: {models: 'AgentModel[]; optional api_pricing and provider_pricing include currency, source, and prices per million Tokens for each documented band. api_pricing.reference_only identifies an official reference tariff for a subscription or gateway. api_pricing.provider_multiplier is the manual multiplier for the official tariff fallback.'},
+        response: {engine_targets:'Authorized alternative engines with id, label and environments[{id,name}]',engine_transfer:'Optional source_label, mode and history_bytes for the current binding',models: 'AgentModel[]; optional api_pricing and provider_pricing include currency, source, and prices per million Tokens for each documented band. api_pricing.reference_only identifies an official reference tariff for a subscription or gateway. api_pricing.provider_multiplier is the manual multiplier for the official tariff fallback.'},
         errors: { 400: 'Invalid refresh flag', 404: 'Session not found or not accessible', 409: 'Session has no native identity' },
       },
       {
@@ -1375,6 +1391,8 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
       return data.loaded;
     };
     return reply.header('Cache-Control','private, no-store').send({...data,agent:adapter.descriptor,
+      engine_targets:canEdit && canNew ? engineTargets(session,userId) : [],
+      engine_transfer:engineTransferInfo(session.id,context.nativeId),
       can_edit_features:Object.fromEntries(Object.entries(adapter.descriptor.capabilities)
         .map(([feature,supported])=>[feature,supported&&canEdit&&canEditFeature(feature)])),
       pending,pending_status:pending?(submittedAt?'submitted':'saved'):null,

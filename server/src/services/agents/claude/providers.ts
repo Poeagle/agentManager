@@ -800,6 +800,7 @@ export function claudeSessionAccountLabel(session: { agent_environment_id?: stri
 export function visibleClaudeEnvironments(userId: string) {
   return enabledClaudeProviders().flatMap(provider => {
     const id = claudeEnvironmentName(provider.id);
+    if (provider.id === 'anthropic' && provider.status !== 'ready') return [];
     if (!provider.enabled || !hasClaudeAccess(id, userId)) return [];
     const native = provider.id === 'anthropic';
     return [{id, name:native ? 'Anthropic 原生' : provider.name,

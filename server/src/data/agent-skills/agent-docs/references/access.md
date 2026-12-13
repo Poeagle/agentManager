@@ -60,6 +60,20 @@ agent 协作读取需要 Agent API 读权限，协作写入需要对应写权限
 
 写操作及其状态查询使用同一响应结构。外层有 `request_id`、`state` 和 `result`。超时先查原请求。请求还在进行或结论未知时等待证据。已找到同一请求时平台会返回已记录的结果。相同请求 ID 对应不同请求时返回 HTTP 409。权限、限额以及单个接收方拒绝的处理见相应操作参考。
 
+## 切换 Engine
+
+在 Projects 或 Channels 中，创建该 agent 的管理员可在会话空闲、队列清空后切换。需要会话写入、新建、控制和目标账号控制权限。子 agent 和隔离分享会话不支持。用 `platform_api.search` 搜索「切换 Engine」，再用 `describe` 核对接口。
+
+1. 用 `GET /api/sessions/:id/controls` 读取 `agent.id`、`native_id` 和 `engine_targets`。从目标的 `environments` 选账号。空列表表示当前没有可切换目标。
+2. 用 `GET /api/sessions/:id/engine-models` 查询 `agent_id` 和 `environment_id` 对应的 `models`。按返回值选 `model_id`，仅在 `reasoning_efforts` 提供选项时传 `reasoning_effort`。
+3. 调用 `POST /api/sessions/:id/engine`。网页默认 `brief` 带入最近 5 轮节选，`full` 带入最多 256 KiB 公开对话、可用工具记录和附件引用，`empty` 从空白上下文开始。将下面的示例值换成查询结果。
+
+```json
+{"action":"call","endpoint_id":"POST /api/sessions/:id/engine","request_id":"switch-engine-1","path_params":{"id":"agent-id"},"body":{"expected_agent_id":"codex","expected_native_id":"source-id","agent_id":"claude","environment_id":"claude-provider:anthropic","model_id":"selected-model","mode":"brief"}}
+```
+
+成功后核对 `session` 新绑定、原会话 `history_id` 和可选的 `warning`，通过 `controls.engine_transfer` 查看来源、方式和字节数。切换保留草稿，等待用户发送。400 检查参数，403 检查权限，404 检查可见范围，409 核对来源、执行状态、历史大小和目标可用性。503 或响应丢失时先查当前绑定与原请求回执，避免重复切换。
+
 ## 常用平台接口
 
 通过 [MCP 工具](mcp.md) 查项目或管理定时任务。工具不可用时，使用 `list-projects`、`read-project` 和[定时任务 Python 命令](scheduled-tasks.md)。下列路径使用当前用户的 agent 凭据。需要字段定义时用 `describe-api "METHOD /api/path"`。

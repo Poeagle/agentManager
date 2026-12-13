@@ -1,3 +1,4 @@
+import { engineHistoryStart } from '../../../shared/conversation-context.js';
 import { claudeKnowledgeUpdate, decodeClaudeText } from "./text.js";
 import { createHash } from "node:crypto";
 import { claudeErrorCode } from "./errors.js";
@@ -53,6 +54,8 @@ export function parseClaudeMessage(line: Buffer, _questionCallId?: string, optio
   if (!message || (entry.type !== "user" && entry.type !== "assistant"))
     return null;
   if (entry.isSidechain === true || entry.isMeta === true) return null;
+  if (entry.type === 'user' && Array.isArray(message.content) && message.content.length > 1 &&
+      message.content[0]?.text?.startsWith?.(engineHistoryStart)) message.content = message.content.slice(1);
   const content = message.content;
   if (entry.type === 'assistant' && entry.isApiErrorMessage === true) {
     const extracted = decodeClaudeText([entry], 8000)[0];

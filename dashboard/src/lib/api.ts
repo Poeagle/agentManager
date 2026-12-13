@@ -498,6 +498,8 @@ export const api = {
         method: 'POST',
         body: JSON.stringify(automatic ? { automatic: true,expected_native_id:expectedNativeId } : {}),
       }),
+    engineModels:(id:string,agent_id:string,environment_id:string) => fetchJSON<{models:EngineModel[]}>(`/sessions/${encodeURIComponent(id)}/engine-models?${new URLSearchParams({agent_id,environment_id})}`),
+    switchEngine:(id:string,input:EngineTransfer) => fetchJSON<{session:Session;history_id:string;warning?:string}>(`/sessions/${encodeURIComponent(id)}/engine`,{method:'POST',body:JSON.stringify(input)}),
     newConversation:(id:string,preference?:AgentModelPreference,expectedNativeId?:string,environmentId?:string)=>fetchJSON<{ok:boolean;session:Session;previous_conversation_deletion:'pending'|'failed';history_id?:string;warning?:string;account_handoff?:{native_id:string;environment_id:string}}>(`/sessions/${encodeURIComponent(id)}/new-conversation`,{method:'POST',body:JSON.stringify({preference,expected_native_id:expectedNativeId,environment_id:environmentId})}),
     compactConversation:(id:string,expectedNativeId?:string)=>fetchJSON<{ok:boolean}>(`/sessions/${encodeURIComponent(id)}/compact`,{
       method:'POST',...(expectedNativeId?{body:JSON.stringify({expected_native_id:expectedNativeId})}:{}),
@@ -1488,7 +1490,15 @@ export interface EnvironmentPreflight {ok:boolean;checks:EnvironmentCheck[];mode
 export interface AgentModelPreference {service_tier?:string;model:string;effort:string;provider?:string}
 type ApiTokenRates={input:number;cached:number|null;output:number;cache_write_5m?:number;cache_write_1h?:number};
 export interface ConversationTabUsage {total_tokens:number|null;costs:ConversationCostEstimate[];complete:boolean}
+export interface EngineTarget {id:string; label:string; environments:Array<{id:string;name:string}>}
+interface EngineModel {model_id:string;reasoning_efforts:string[];default_reasoning_effort?:string}
+export interface EngineTransfer {
+  expected_agent_id:string; expected_native_id:string; agent_id:string; environment_id:string;
+  model_id:string; reasoning_effort?:string; mode:'full'|'brief'|'empty';
+}
 export interface ConversationControlsData {
+  engine_targets?:EngineTarget[];
+  engine_transfer?:{source_label:string;mode:EngineTransfer['mode'];history_bytes:number};
   supports_model_recovery?:boolean;supports_fresh_model?:boolean;
   agent?:AgentDescriptor;can_edit_features?:Partial<Record<import('./agents').AgentFeature,boolean>>;
   engine_version?:string|null;installed_cli_version?:string|null;git?:{branch:string;changes:number}|null;state?:string|null;

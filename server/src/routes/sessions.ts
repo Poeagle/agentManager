@@ -2,6 +2,7 @@ import { registerConversationFeedback } from './agent-feedback.js';
 import { sessionWorkspacePath } from '../services/agents/session.js';
 import {readArchiveSnapshot,writeArchiveSnapshot} from '../services/archive-encryption.js';
 import { saveModelPreference } from '../services/agents/model-preferences.js';
+import {engineTransferRequest, engineTargets, canTransferTo} from '../services/engine-transfer.js';
 import {canUseSessionEnvironment,assertEnvironmentUse,isRetiredEnvironment} from '../services/agents/environment-access.js';
 import {detachManagedAgents,observeAgentConversation} from '../services/agents/host.js';
 import {agentForSession,getAgent} from '../services/agents/index.js';
@@ -646,6 +647,34 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
       :sessionManager.reloadAgentSessionById(session.id));
     if(result.awaiting_idle)return defer();
     if(!result.ok)return reply.code(409).send({error:result.error});
+    return {...result,session:sessionManager.getSession(session.id)};
+  });
+
+  app.get<{Params:{id:string};Querystring:{agent_id:string;environment_id:string}}>('/sessions/:id/engine-models', async(req,reply)=>{
+    const session = sessionManager.getSession(req.params.id), user = req.user!.id;
+    if (!session || !canAccessSessionByRow(user,session)) return reply.code(404).send({error:'Session not found'});
+    const {agent_id,environment_id} = req.query;
+    if (!engineTargets(session,user).some(target => target.id === agent_id && target.environments.some(env=>env.id===environment_id)))
+      return reply.code(403).send({error:'目标 Engine 或账号不可用'});
+    const options = await getAgent(agent_id).launch.collaborationOptions!(user,session.project_id ?? '',false,environment_id);
+    return {models: options.find(env=>env.environment_id===environment_id)?.models ?? []};
+  });
+
+  app.post<{Params:{id:string}}>('/sessions/:id/engine', async(req,reply)=>{
+    const session = sessionManager.getSession(req.params.id), user = req.user!.id;
+    if (!session || !canAccessSessionByRow(user,session)) return reply.code(404).send({error:'Session not found'});
+    if (!requirePermission(req,reply,'agent_api','write')) return reply;
+    const parsed = engineTransferRequest.safeParse(req.body);
+    if (!parsed.success) return reply.code(400).send({error:'请核对来源会话、目标 Engine、模型和迁移方式'});
+    const transfer = parsed.data;
+    if (transfer.expected_agent_id !== agentForSession(session).descriptor.id || transfer.expected_native_id !== nativeConversationId(session))
+      return reply.code(409).send({error:'会话已变化，请刷新后重试'});
+    if (!canTransferTo(session,user,transfer)) return reply.code(403).send({error:'请检查目标 Engine 和会话操作权限'});
+    const checked = await getAgent(transfer.agent_id).launch.validateCollaborationLaunch!(user,session.project_id ?? '',transfer);
+    if (!checked.preference) return reply.code(409).send({error:checked.error || '目标模型不可用'});
+    const result = await sessionManager.newSessionConversation(session.id,checked.preference,undefined,transfer.expected_native_id,
+      undefined,{preserveHistory:true,transfer});
+    if (!result.ok) return reply.code(result.submission==='unknown'?503:409).send(result);
     return {...result,session:sessionManager.getSession(session.id)};
   });
 

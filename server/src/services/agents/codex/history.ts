@@ -2,7 +2,7 @@ import { createHash } from 'crypto';
 import { conversationAsyncQuestions, conversationQuestionReply } from '../../conversation-interactions.js';
 import { conversationErrorMessage } from '../../conversation-error.js';
 import { conversationImagePaths } from '../../conversation-attachments.js';
-import { displayablePlatformDeveloperContext } from '../../../shared/conversation-context.js';
+import { displayablePlatformDeveloperContext, engineHistoryStart } from '../../../shared/conversation-context.js';
 import type { AgentHistoryRecord } from '../types.js';
 import { decodeCodexText } from './text.js';
 import { codexCompactionSummaryBody } from './compaction.js';
@@ -154,6 +154,7 @@ export function parseCodexMessage(line: Buffer, questionCallId?: string, context
         return null;
     try {
         const entry = parsedRecords.get(line) ?? JSON.parse(text);
+        if (entry.payload?.role === 'user' && entry.payload.content?.[0]?.text?.startsWith?.(engineHistoryStart)) return null;
         if (entry.type === 'compacted') parsedRecords.set(line, entry);
         if (compactionSummary && entry.type === 'compacted') {
             const nativeId = typeof entry.payload.compaction_response_id === 'string' ? entry.payload.compaction_response_id : typeof entry.payload.window_id === 'string' ? `compaction:${entry.payload.window_id}` : undefined;

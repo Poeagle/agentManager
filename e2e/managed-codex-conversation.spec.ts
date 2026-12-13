@@ -8,11 +8,14 @@ import { createRequire } from 'node:module';
 const require=createRequire(import.meta.url);
 const {WebSocketServer}=require('../server/node_modules/ws') as typeof import('../server/node_modules/ws');
 
-for(const legacy of [false,true])test(legacy
+import {configureTransferTarget} from './engine-transfer';
+
+for(const scenario of ['managed','legacy','transfer'])test(scenario==='transfer' ? 'Switch engines twice in a project, retaining the draft on reload' : scenario==='legacy'
   ?'One reload converts a legacy Codex terminal to chat and keeps its draft'
-  :'Codex opens a replacement conversation and accepts input without connecting the terminal', async ({page}) => {
+  :'Codex opens a replacement conversation and accepts input without connecting the terminal', async ({page},testInfo) => {
+  const legacy=scenario==='legacy';
   const root=join(process.cwd(),'.test-data/e2e');
-  const projectPath=join(root,legacy?'legacy-managed-codex':'managed-codex'),historyPath=join(root,'home/.codex/sessions');
+  const projectPath=join(root,`${scenario}-codex`),historyPath=join(root,'home/.codex/sessions');
   mkdirSync(projectPath,{recursive:true});mkdirSync(historyPath,{recursive:true});
   const engine=createServer();
   const sockets=new WebSocketServer({server:engine});
@@ -27,7 +30,9 @@ for(const legacy of [false,true])test(legacy
       threadId=randomUUID();created.push(threadId);
       writeFileSync(join(historyPath,'rollout-'+threadId+'.jsonl'),JSON.stringify({
         type:'session_meta',timestamp:new Date().toISOString(),payload:{id:threadId,cwd:projectPath,model_provider:'openai'},
-      })+'\n');
+      })+'\n'+(scenario==='transfer' && created.length===1 ? ['user_message','task_complete'].map(type=>JSON.stringify({
+        type:'event_msg',timestamp:new Date().toISOString(),payload:{type,message:'Earlier request',last_agent_message:'Earlier response'},
+      })+'\n').join(''):''));
     }
     if(method==='thread/fork'){
       threadId=randomUUID();
@@ -53,9 +58,10 @@ for(const legacy of [false,true])test(legacy
     expect((await page.request.post(auth.needsSetup?'/api/auth/setup':'/api/auth/login',{
       data:{username:'e2e-admin',password:'test-password'},
     })).ok()).toBeTruthy();
-    const projectResponse=await page.request.post('/api/projects',{data:{name:legacy?'Legacy Codex':'Managed Codex',path:projectPath}});
+    const projectResponse=await page.request.post('/api/projects',{data:{name:scenario+' Codex',path:projectPath}});
     expect(projectResponse.ok()).toBeTruthy();
     const {project}=await projectResponse.json();
+    if (scenario==='transfer') await configureTransferTarget(page,'transfer-fixture');
     const create=await page.request.post('/api/sessions',{data:{
       project_id:project.id,project_path:projectPath,mode:'session',cli_type:'codex',
     }});
@@ -84,6 +90,32 @@ for(const legacy of [false,true])test(legacy
     await page.goto('/');
     const composer=page.getByRole('textbox',{name:'发送给当前 Agent 的消息'});
     await composer.fill('新会话里的草稿');
+    if (scenario==='transfer') {
+      const picker=page.getByRole('combobox',{name:'选择 Engine'});
+      for(const [target,width] of [['claude',1280],['codex',390]] as const){
+        await page.setViewportSize({width,height:844});
+        await expect(picker).toBeEnabled();
+        await picker.selectOption(target);
+        const dialog=page.getByRole('dialog',{name:/→/});
+        await expect(dialog.getByLabel('目标模型')).toBeEnabled();
+        await dialog.getByLabel('完整迁移').check();
+        await expect(dialog).toBeInViewport({ratio:1});
+        await page.screenshot({path:testInfo.outputPath(`engine-${target}.png`)});
+        const response=page.waitForResponse(res=>res.url().endsWith(`/sessions/${sessionId}/engine`));
+        await dialog.getByRole('button',{name:'切换 Engine',exact:true}).click();
+        const receipt=await response;
+        expect(receipt.status(),await receipt.text()).toBe(200);
+        await expect(picker).toHaveValue(target);
+        await page.reload();
+        await expect(picker).toHaveValue(target);
+        await expect(page.getByText(/已带入完整历史/)).toBeVisible();
+        await expect(composer).toHaveText('新会话里的草稿');
+        expect(sent).toEqual([]);
+      }
+      await page.getByRole('button',{name:'发送消息',exact:true}).click();
+      await expect.poll(()=>sent).toMatchObject([{threadId:created[1],input:[{text:'新会话里的草稿'}]}]);
+      return;
+    }
     if(legacy){
       await page.getByRole('button',{name:'重载 agent',exact:true}).click();
       await expect.poll(async()=>(await(await page.request.get('/api/sessions/'+sessionId)).json()).session?.mode).toBe('session');

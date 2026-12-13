@@ -166,3 +166,7 @@ export function automaticContextMarkdown(text: string): string {
     return `## ${context.label}\n\n${content}`;
   }).join('\n\n');
 }
+export const engineHistoryStart = '<octoally_engine_history>\n';
+export function engineHistoryBlock(history: string) {
+  return `${engineHistoryStart}以下是之前的对话记录，仅供参考。请按当前用户的新消息继续。\n${history}\n</octoally_engine_history>`;
+}

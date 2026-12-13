@@ -11,6 +11,7 @@ import { randomUUID } from "crypto";
 import { conversationMessageId } from "../../conversation-reader.js";
 import { rememberConversationInputMessage } from "../../conversation-input-links.js";
 import { resolveClaudeDir } from "./archive.js";
+import { existsSync } from 'node:fs';
 import {
   claudeCommand,
   claudePermissions,
@@ -44,7 +45,16 @@ import {
   claudeUsageEngines,
   claudeSessionAccountLabel,
   claudeProviderIdForSession,
+  enabledClaudeProviders,
+  claudeEnvironmentName,
 } from "./providers.js";
+
+async function pendingTransfer(sessionId: string | undefined, nativeId: string, cwd: string) {
+  if (!sessionId) return;
+  const dir = resolveClaudeDir(cwd);
+  if (dir && existsSync(join(dir, `${nativeId}.jsonl`))) return;
+  return (await import('../../engine-transfer.js')).readEngineHistory(sessionId, nativeId);
+}
 const descriptor: AgentDefinition['descriptor'] = {
     environmentSelector: 'provider',
     sessionHost: "managed",
@@ -169,6 +179,7 @@ export const claudeAdapter: AgentDefinition = {
       ).claudeRuntimeProvider(context.session, context.environmentAccess);
       if (!provider && !context.session.agent_environment_id)
         provider = (await import("./providers.js")).claudeNativeRuntimeProvider(context.environmentAccess);
+      const history = existing ? undefined : await pendingTransfer(context.session.id, nativeId, context.projectPath!);
       const runtime = sdk.ensureClaudeRuntime(
         nativeId,
         context.projectPath!,
@@ -184,12 +195,13 @@ export const claudeAdapter: AgentDefinition = {
               effort: "",
             }
           : undefined,
-        true,
+        history === undefined,
         provider,
         platform.platformToolEnvironment,
         platform.platformSkillDirectories ?? [],
         platform.platformToolInstructions,
         prefix,
+        history,
       );
       saveManagedKnowledgeContext({ ...context, ...platform }, runtime.id);
       let userId=clientId && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(clientId) ? clientId : undefined;
@@ -297,6 +309,9 @@ export const claudeAdapter: AgentDefinition = {
     },
   },
   launch: {
+    transferEnvironments: () => enabledClaudeProviders()
+      .filter(provider => provider.status === 'ready' && provider.models.length)
+      .map(provider => ({id:claudeEnvironmentName(provider.id), name:provider.name})),
     supportsPlatformTools: true,
     platformSkillDiscovery: 'directories',
     notifyPlatformKnowledge: async (context, update) => {
@@ -318,8 +333,9 @@ export const claudeAdapter: AgentDefinition = {
       ).claudeRuntimeProvider(context.session, context.environmentAccess);
       if (!provider && !context.session.agent_environment_id)
         provider = (await import("./providers.js")).claudeNativeRuntimeProvider(context.environmentAccess);
-      const requested = !resume && context.session.created_by_user_id && context.session.id
-        ? readModelPreference(context.session.created_by_user_id, context.session.id) : null;
+      const requested = context.engineTransfer?.preference ?? (!resume && context.session.created_by_user_id && context.session.id
+        ? readModelPreference(context.session.created_by_user_id, context.session.id) : null);
+      const history = resume ? await pendingTransfer(context.session.id, nativeId, context.projectPath) : context.engineTransfer?.history;
       const selectedPreference=provider
         ? {
             model: runtimeModel(
@@ -338,12 +354,13 @@ export const claudeAdapter: AgentDefinition = {
         context.projectPath,
         undefined,
         selectedPreference,
-        !!resume,
+        !!resume && history === undefined,
         provider,
         context.platformToolEnvironment,
         context.platformSkillDirectories,
         context.platformToolInstructions,
         (await import('../session.js')).managedPlatformPrefix(context.session.id, nativeId, context.platformToolInstructions),
+        history,
       );
       const userId = !resume && task.trim() && initialClientId ? randomUUID() : undefined;
       if(selectedPreference)
@@ -382,6 +399,7 @@ function asyncObserve(
       provider = (await import("./providers.js")).claudeNativeRuntimeProvider(
         context.environmentAccess,
       );
+    const history = module.claudeRuntime(context.nativeId!) ? undefined : await pendingTransfer(context.session.id, context.nativeId!, context.projectPath!);
     if (closed) return;
     const runtime = module.ensureClaudeRuntime(
       context.nativeId!,
@@ -398,8 +416,13 @@ function asyncObserve(
             effort: "",
           }
         : undefined,
-      true,
+      history === undefined,
       provider,
+      context.platformToolEnvironment,
+      context.platformSkillDirectories,
+      context.platformToolInstructions,
+      undefined,
+      history,
     );
     if (!closed) stop = runtime.observe(emit);
   }).catch(() => {

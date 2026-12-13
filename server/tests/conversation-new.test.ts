@@ -16,6 +16,7 @@ import {join} from 'node:path';
 import Fastify from 'fastify';
 import * as claudeArchive from '../src/services/agents/claude/archive.js';
 import {sessionRoutes} from '../src/routes/sessions.js';
+import {prepareEngineHistory,readEngineHistory,saveEngineHistory} from '../src/services/engine-transfer.js';
 import {agentDocsRoutes} from '../src/routes/agent-docs.js';
 import {sharedKnowledgeRoutes} from '../src/routes/shared-knowledge.js';
 import {agentDocsLaunch} from '../src/services/agent-docs.js';
@@ -81,6 +82,109 @@ const saved={useTmux:config.useTmux,useDtach:config.useDtach},native='019ff001-3
 beforeEach(()=>{vi.useFakeTimers({toFake:['setTimeout','clearTimeout','setInterval','clearInterval']});vi.clearAllMocks();const db=createTestDatabase();cleanup=db.cleanup;vi.stubEnv('CODEX_HOME',db.dir);historyDir=join(db.dir,'sessions');mkdirSync(historyDir);config.useTmux=false;config.useDtach=false;vi.stubEnv('AGENTMANAGER_CODEX_STREAM_SOCKET','/fake');getDb().prepare("INSERT INTO projects(id,name,path) VALUES('new-project','New',?)").run(db.dir);getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,codex_session_id) VALUES('new-test','new-project','Do not submit old task','running','session','codex',?)").run(native);getDb().prepare("INSERT INTO conversation_attachments(session_id,client_id,input_key,input_text,attachments) VALUES('new-test','attachment','k','text','[]')").run();getDb().prepare("INSERT INTO pty_output(session_id,seq,data) VALUES('new-test',1,'old output')").run();initAccountUsage();});
 afterEach(async()=>{await stopUsageJobs();await killSession('new-test');vi.clearAllTimers();vi.useRealTimers();vi.unstubAllEnvs();Object.assign(config,saved);cleanup();});
 describe('fresh conversation in the same agent',()=>{
+ it('carries public context across successive transfers and fails closed on missing or oversized history', async()=>{
+  const context=sessionAgentContext(getSession('new-test')!);
+  const page={available:true,has_more:false,reset:false,generation:'source',messages:[
+   {role:'user',id:'1',text:'previous input',timestamp:null},
+   {role:'assistant',id:'2',text:'previous answer',phase:'final',timestamp:null,content_blocks:[
+    {type:'thinking',text:'internal reasoning',index:0}, {type:'tool_use',name:'public tool',id:'sample',index:1},
+   ]},
+  ]};
+  const reader=vi.spyOn(conversationReader,'readConversation').mockResolvedValue(page as any);
+  try {
+   const full=await prepareEngineHistory(context,'full');
+   expect(full).toContain('public tool');
+   expect(full).not.toContain('internal reasoning');
+   saveEngineHistory('new-test',native,full,'Previous','full');
+   reader.mockResolvedValue({...page,available:false,messages:[]} as any);
+   const brief=await prepareEngineHistory(context,'brief');
+   expect(parseBriefContext(brief)?.context.turns).toMatchObject([{input:'previous input',conclusion:'previous answer'}]);
+   getDb().prepare('INSERT INTO conversation_input_links(session_id,native_id,client_id,input_hash,after_offset) VALUES(?,?,?,?,0)')
+    .run('new-test',native,'later-input','hash');
+   await expect(prepareEngineHistory(context,'full')).rejects.toThrow('历史读取不完整');
+   reader.mockResolvedValue({...page,messages:[{...page.messages[0],text:'字'.repeat(90000)}]} as any);
+   await expect(prepareEngineHistory(context,'full')).rejects.toThrow('256 KiB');
+  } finally {reader.mockRestore();}
+ });
+ it.each(['full','brief','empty','rollback','denied','queued','stale'])('transfers an idle agent across engines: %s',async scenario=>{
+  const owner=createUser({username:'engine-owner',password:'password1',role:'admin'});
+  const other=createUser({username:'engine-other',password:'password1',role:'admin'});
+  const db=getDb();
+  db.prepare("UPDATE sessions SET created_by_user_id=?,agent_session_host='managed',agent_id='codex' WHERE id='new-test'").run(owner.id);
+  writeFileSync(rollout(native),codexRecord('event_msg',{type:'user_message',message:'Old prompt'})+
+    codexMessage('answer','final_answer','Old answer'));
+  const source=getAgent('codex'), target=getAgent('claude');
+  const environment='claude-provider:anthropic';
+  const spies=[
+   vi.spyOn(source.runtime,'read').mockResolvedValue({state:'idle'} as any),
+   vi.spyOn(source.input,'hasQueuedFollowUp').mockResolvedValue(scenario==='queued'),
+   vi.spyOn(source.launch,'prepare').mockResolvedValue({nativeId:native,sessionHost:'managed'}),
+   vi.spyOn(source.stream,'observe').mockReturnValue(Object.assign(()=>{}, {respond:()=>{}})),
+   vi.spyOn(target.stream,'observe').mockReturnValue(Object.assign(()=>{}, {respond:()=>{}})),
+   vi.spyOn(target.lifecycle,'preflight').mockResolvedValue(null),
+   vi.spyOn(target.launch,'transferEnvironments').mockReturnValue([{id:environment,name:'Test'}]),
+   vi.spyOn(target.launch,'collaborationOptions').mockResolvedValue([{agent_id:'claude',environment_id:environment,name:'Test',models:[{model_id:'selected',reasoning_efforts:[],service_tiers:[]}]}]),
+   vi.spyOn(target.launch,'validateCollaborationLaunch').mockResolvedValue({preference:{model:'selected',effort:''}}),
+  ];
+  const prepare=vi.spyOn(target.launch,'prepare').mockImplementation(async(context,task,resume)=>{
+   if (scenario==='rollback' && resume) throw Error('fixture failed activation');
+   return {nativeId:defaultFresh,sessionHost:'managed'};
+  });
+  const app=Fastify();
+  app.addHook('onRequest',authHook);
+  try {
+   await app.register(sessionRoutes,{prefix:'/api'});
+   const headers={cookie:'agentmanager_session='+createAuthSession(scenario==='denied'?other.id:owner.id)};
+   const models=await app.inject({url:`/api/sessions/new-test/engine-models?agent_id=claude&environment_id=${environment}`,headers});
+   if (scenario!=='denied') expect(models.json(),models.body).toMatchObject({models:[{model_id:'selected'}]});
+   const response=await app.inject({method:'POST',url:'/api/sessions/new-test/engine',headers,payload:{
+    expected_agent_id:'codex',expected_native_id:scenario==='stale'?'stale':native,agent_id:'claude',environment_id:environment,
+    model_id:'selected',mode:['empty','brief'].includes(scenario)?scenario:'full',
+   }});
+   if (['denied','queued','stale','rollback'].includes(scenario)) {
+    expect(response.statusCode,response.body).toBe(scenario==='denied'?403:409);
+    if (scenario==='rollback') expect(response.json().error).toContain('fixture failed activation');
+    else expect(prepare).not.toHaveBeenCalled();
+    expect(getSession('new-test')).toMatchObject({agent_id:'codex',codex_session_id:native});
+    expect(readEngineHistory('new-test',defaultFresh)).toBeUndefined();
+    return;
+   }
+   expect(response.statusCode,response.body).toBe(200);
+   expect(response.json().session).toMatchObject({id:'new-test',agent_id:'claude',cli_type:'claude',agent_environment_id:environment,
+    native_session_id:defaultFresh,claude_session_id:defaultFresh,codex_session_id:null,status:'running'});
+   expect(getSession(response.json().history_id)).toMatchObject({agent_id:'codex',codex_session_id:native});
+   const [context,task]=prepare.mock.calls[0];
+   expect(task).toBe('');
+   expect(context.engineTransfer?.preference.model).toBe('selected');
+   const history=readEngineHistory('new-test',defaultFresh);
+   expect(history).toBe(context.engineTransfer?.history);
+   if (scenario==='empty') expect(history).toBe('');
+   else {
+    expect(history).toContain('Old prompt');
+    expect(history).toContain('Old answer');
+    if (scenario==='brief') expect(parseBriefContext(history!)?.context.turns).toHaveLength(1);
+   }
+   if (scenario==='full') {
+    const back='019ff001-4444-7444-8444-444444444444';
+    const runtime=vi.spyOn(target.runtime,'read').mockResolvedValue({state:'ready'} as any);
+    const validate=vi.spyOn(source.launch,'validateCollaborationLaunch').mockResolvedValue({preference:{model:'reverse',effort:'high'}});
+    const launch=vi.mocked(source.launch.prepare).mockResolvedValue({nativeId:back,sessionHost:'managed'});
+    try {
+     const reverse=await app.inject({method:'POST',url:'/api/sessions/new-test/engine',headers,payload:{
+      expected_agent_id:'claude',expected_native_id:defaultFresh,agent_id:'codex',environment_id:'native',
+      model_id:'reverse',mode:'full',
+     }});
+     expect(reverse.statusCode,reverse.body).toBe(200);
+     expect(reverse.json().session).toMatchObject({id:'new-test',agent_id:'codex',native_session_id:back,claude_session_id:null});
+     expect(launch.mock.calls[0][0].engineTransfer?.history).toBe(history);
+    } finally {runtime.mockRestore();validate.mockRestore();}
+   }
+  } finally {
+   await app.close();
+   prepare.mockRestore();
+   for (const spy of spies) spy.mockRestore();
+  }
+ });
  it.each([false,true])('authorizes the MCP startup of a history-preserving replacement (failure: %s)',async fails=>{
   const user=createUser({username:'transfer-owner',password:'password1',role:'admin'});
   const projectPath=join(historyDir,'project');

@@ -3,6 +3,7 @@ import {userInfo as hostUserInfo} from 'os';
 import {isManagedAgentActive,attachManagedAgent,detachManagedAgent} from './agents/host.js';
 import {storeAgentNativeId} from './agents/identity-store.js';
 import {agentForSession,getAgent,agentDescriptors} from './agents/index.js';
+import {canTransferTo, prepareEngineHistory, saveEngineHistory, type EngineTransfer} from './engine-transfer.js';
 import {
   canHandoffSessionAccount,canReplaceAgentConversation,presentAgentSession,saveManagedKnowledgeContext,sessionAgentContext,
   sessionAgentHost,sessionHandoffTargets,sessionPlatformTools,sessionWorkspacePath,trySessionHandoffTargets,
@@ -3192,6 +3193,7 @@ export function newSessionConversation(
     verifySource?:()=>Promise<void>;
     deferArchive?:boolean;
     autoHandoffUserId?:string;
+    transfer?: EngineTransfer;
   },
 ):Promise<SessionReloadResult&{
   history_id?:string;
@@ -3206,6 +3208,22 @@ export function newSessionConversation(
     if(expectedNativeId&&nativeConversationId(session)!==expectedNativeId)return {ok:false,error:'原生会话已变化，请重新检查后再新开'};
     const adapter=agentForSession(session),context=sessionAgentContext(session,{sharedAccess:!session.created_by_user_id||isAdmin(session.created_by_user_id)});
     const sourceEnvironment=session.agent_environment_id||'native';
+    const transfer = options?.transfer;
+    if (transfer && (!preference || !options?.preserveHistory || expectedNativeId !== transfer.expected_native_id))
+      return {ok:false,error:'缺少目标模型或来源会话信息'};
+    const target = transfer ? getAgent(transfer.agent_id) : adapter;
+    const targetSession = transfer ? {
+      ...session, agent_id: transfer.agent_id, cli_type: transfer.agent_id, agent: target.descriptor,
+      agent_environment_id: transfer.environment_id, agent_session_host: 'managed' as const,
+      native_session_id: null, codex_session_id: null, claude_session_id: null,
+    } : undefined;
+    let imported = '';
+    const checkTransfer = () => {
+      if (!transfer) return;
+      const current = checkSource();
+      if (!session.created_by_user_id || adapter.descriptor.id !== transfer.expected_agent_id ||
+          !canTransferTo(current, session.created_by_user_id, transfer)) throw Error('会话或目标 Engine 权限已变化');
+    };
     let environmentChange=targetEnvironmentId!==undefined && targetEnvironmentId!==sourceEnvironment;
     const checkTarget=(id=targetEnvironmentId)=>{
       if(!id||!session.created_by_user_id)throw Error('无法确认目标账号权限');
@@ -3244,15 +3262,17 @@ export function newSessionConversation(
     let checkHandoffAccess:(()=>void)|undefined;
     let accountHandoff:{native_id:string;environment_id:string}|undefined;
     try {
-      restoreFresh=adapter.lifecycle.freshRollback?.(context);
-      await adapter.lifecycle.preflight(context);
+      checkTransfer();
+      const destination = targetSession ? sessionAgentContext(targetSession, {sharedAccess:true}) : context;
+      restoreFresh=target.lifecycle.freshRollback?.(destination);
+      await target.lifecycle.preflight(destination);
       const promote=replacement?.promoteToConversation===true;
       const preparingSession=replacement?.copiesHistory&&!sessionStatusMayHaveProcess(session.status)
         ?{...session,status:'launching'}:session;
-      const launchSession=promote?{...preparingSession,mode:'session' as const}:preparingSession;
+      const launchSession=targetSession ?? (promote?{...preparingSession,mode:'session' as const}:preparingSession);
       const platformTools=await sessionPlatformTools(launchSession);
       if(promote&&!platformTools.platformToolEnvironment)throw Error('无法配置平台身份，原会话已保留');
-      const launchContext={...context,session:launchSession,projectPath:project.path,...platformTools};
+      const launchContext={...destination,session:launchSession,projectPath:project.path,...platformTools};
       // Codex connects to MCP during the fork, before the new binding is active.
       const setLaunchStatus=preparingSession!==session&&platformTools.platformToolEnvironment
         ?getDb().prepare(`UPDATE sessions SET status=? WHERE id=? AND status=?
@@ -3261,13 +3281,20 @@ export function newSessionConversation(
         throw Error('agent 状态已变化，切换尚未执行');
       let prepared:string;
       try{
-        if(preference&&!replacement&&!environmentChange){
+        if(preference&&!replacement&&!environmentChange&&!transfer){
           if(!(adapter.lifecycle.supportsFreshModel ?? (await adapter.controls.read(context)).supports_fresh_model))throw Error('此 Agent 尚不支持为新会话指定模型');
           preference=options?.autoHandoffUserId&&targetEnvironmentId===undefined
             ?await adapter.controls.validate(context,preference,{forFresh:true})
             :await adapter.controls.validate(context,preference);
         }
-        prepared=replacement?await (promote?withAgentDocsConversationPromotion(session,()=>replacement.prepare(launchContext)):replacement.prepare(launchContext)):environmentChange
+        if (transfer && preference) {
+          imported = await prepareEngineHistory(context, transfer.mode);
+          checkSource();
+          checkTransfer();
+          const plan = await target.launch.prepare({...launchContext, engineTransfer:{preference, history:imported}}, '', false);
+          if (!plan.nativeId || (plan.sessionHost ?? target.descriptor.sessionHost) !== 'managed') throw Error('目标 Engine 未就绪');
+          prepared = plan.nativeId;
+        } else prepared=replacement?await (promote?withAgentDocsConversationPromotion(session,()=>replacement.prepare(launchContext)):replacement.prepare(launchContext)):environmentChange
           ?await adapter.lifecycle.prepareFreshInEnvironment!(launchContext,targetEnvironmentId!,preference)
           :await adapter.lifecycle.prepareFresh(launchContext,preference);
       }catch(error){
@@ -3310,7 +3337,7 @@ export function newSessionConversation(
         setLaunchStatus?.run(session.status,sessionId,'launching',context.nativeId);
       }
       const existingIdentity=getDb().prepare(`SELECT 1 FROM sessions WHERE COALESCE(agent_id,cli_type)=?
-        AND COALESCE(native_session_id,codex_session_id,claude_session_id)=? LIMIT 1`).get(adapter.descriptor.id,prepared);
+        AND COALESCE(native_session_id,codex_session_id,claude_session_id)=? LIMIT 1`).get(target.descriptor.id,prepared);
       if(!prepared||prepared===context.nativeId||existingIdentity)throw Error('新会话未返回独立的原生标识');
       fresh=prepared;
       if(environmentChange)checkTarget();
@@ -3322,6 +3349,7 @@ export function newSessionConversation(
         checkSource();
       }
       await options?.verifySource?.();
+      checkTransfer();
       checkHandoffAccess?.();
       checkSource();
       if(cancelledSessionLifecycles.has(sessionId))throw Error('新开已取消');
@@ -3349,11 +3377,17 @@ export function newSessionConversation(
       checkSource();
       checkHandoffAccess?.();
       if(environmentChange)checkTarget();
+      checkTransfer();
       getDb().prepare('DELETE FROM session_snapshots WHERE session_id=?').run(sessionId);
       getDb().transaction(()=>{
-        activateFreshConversation(sessionId,history!,fresh!);
+        activateFreshConversation(sessionId,history!,fresh!,targetSession);
+        if (targetSession && transfer) {
+          getDb().prepare(`UPDATE sessions SET agent_environment_id=?, agent_session_host='managed', task=?, created_at=?, status='launching' WHERE id=?`)
+            .run(targetSession.agent_environment_id,session.task,session.created_at,sessionId);
+          saveEngineHistory(sessionId,fresh!,imported,adapter.descriptor.label,transfer.mode);
+        }
         if(environmentChange)getDb().prepare('UPDATE sessions SET agent_environment_id=? WHERE id=?').run(targetEnvironmentId==='native'?null:targetEnvironmentId,sessionId);
-        if(options?.preserveHistory||promote){
+        if(!transfer && (options?.preserveHistory||promote)){
           getDb().prepare('UPDATE sessions SET task=? WHERE id=?').run(session.task,sessionId);
           getDb().prepare(`INSERT OR IGNORE INTO user_ui_state(user_id,key,value,updated_at)
             SELECT user_id,?,value,updated_at FROM user_ui_state WHERE key=?`).run(`session-control:${sessionId}`,`session-control:${history}`);
@@ -3369,10 +3403,15 @@ export function newSessionConversation(
           getDb().prepare('UPDATE conversation_input_links SET native_id=? WHERE session_id=?').run(fresh,sessionId);
         }
       })();activated=true;
-      await binding(fresh);
+      if (targetSession) await target.lifecycle.bind(destination, fresh);
+      else await binding(fresh);
       await resumeCrashedSessionUnlocked(getSession(sessionId)!,project.path,true,true);
       const current=getSession(sessionId);
       if(!current||nativeConversationId(current)!==fresh||!isSessionActive(sessionId))throw Error('新会话尚未就绪');
+      if (transfer) {
+        sessionAccessChanged(sessionId);
+        broadcastEphemeral({type:'session.environment', session_id:sessionId, project_id:session.project_id??undefined});
+      }
       insertEvent({session_id:sessionId,type:'conversation_new',data:{previousSessionId:history,nativeSessionId:fresh}});
       recordNew('completed',{related_native_id:fresh});
       recordSessionBinding(current,fresh,context.nativeId);
@@ -3401,7 +3440,11 @@ export function newSessionConversation(
         // concurrent Close. Never undo an explicit user cancellation.
         if(stopped&&!cancelledSessionLifecycles.has(sessionId))await resumeCrashedSessionUnlocked(getSession(sessionId)!,project.path,true).catch(()=>{});
       }
-      if(fresh)await ((environmentChange||expectedNativeId)&&adapter.lifecycle.discardFresh?adapter.lifecycle.discardFresh({...context,nativeId:fresh}):adapter.lifecycle.release({...context,nativeId:fresh})).catch(()=>{});
+      if(fresh){
+        const failed = targetSession ? sessionAgentContext({...targetSession,native_session_id:fresh}) : {...context,nativeId:fresh};
+        const discard = (environmentChange||expectedNativeId) && target.lifecycle.discardFresh || target.lifecycle.release;
+        await discard(failed).catch(()=>{});
+      }
       return {ok:false,error:error instanceof Error?error.message:'新开失败，原会话历史已保留',
         ...(error instanceof AgentSubmissionError&&error.submission==='unknown'?{submission:'unknown' as const}:{})};
     } finally {
