@@ -50,7 +50,7 @@ function accessEndpoint(target: PersonalKnowledgeAccess) {
 }
 
 export const personalKnowledgeAccessApi = {
-  list: (target: PersonalKnowledgeAccess) => fetchJSON<AccessList>(accessEndpoint(target)),
+  list: (target: PersonalKnowledgeAccess, signal?: AbortSignal) => fetchJSON<AccessList>(accessEndpoint(target), {signal}),
   set: (target: PersonalKnowledgeAccess, userId: string, allowed: boolean) => fetchJSON<AccessList>(accessEndpoint(target), {
     method: 'PUT', body: JSON.stringify({ user_id: userId, allowed }),
   }),

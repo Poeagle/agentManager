@@ -1,11 +1,13 @@
 import {StatusToggle} from './StatusToggle';
 import {useState,type ReactNode} from 'react';
 import {useQueries,useQueryClient} from '@tanstack/react-query';
-import {Check,ChevronLeft,ChevronRight,RotateCcw,Search} from 'lucide-react';
+import {Check,RotateCcw,Search} from 'lucide-react';
 import type {AuthUser} from '../lib/api';
 import {personalKnowledgeAccessApi,type PersonalKnowledgeAccess} from '../lib/shared-knowledge';
 import {DataTable} from './table/DataTable';
 import {useTableModel} from './table/use-table-model';
+import {tablePageRows,useTablePagination} from './table/TablePagination';
+import {readTablePermission} from '../lib/table-permission-reads';
 
 type Item = {id:string;name:string;detail:string;archived?:boolean;target:PersonalKnowledgeAccess};
 type Change = {item:Item;allowed:boolean;error?:string};
@@ -15,7 +17,6 @@ export function KnowledgePermissionTable({items,user,owner,readOnly,picker,loadi
 }) {
   const client = useQueryClient();
   const [search,setSearch] = useState('');
-  const [page,setPage] = useState(0);
   const [drafts,setDrafts] = useState<Record<string,Change>>({});
   const [saving,setSaving] = useState(false);
   const [notice,setNotice] = useState('');
@@ -27,11 +28,10 @@ export function KnowledgePermissionTable({items,user,owner,readOnly,picker,loadi
     {key:'type',title:'类型',value:item=>item.detail},
     {key:'grant',title:'读取授权',interactive:false,value:()=>''},
   ]);
-  const pages = Math.ceil(model.rows.length/10);
-  const current = Math.max(0,Math.min(page,pages-1));
-  const visible = model.rows.slice(current*10,(current+1)*10);
+  const pagination = useTablePagination(model.rows.length, {resetKey:JSON.stringify([search,model.sort,model.filters])});
+  const visible = tablePageRows(model.rows,pagination);
   const queries = useQueries({queries:visible.map(({target})=>({queryKey:['personal-knowledge-access',target],
-    queryFn:()=>personalKnowledgeAccessApi.list(target),enabled:!owner,retry:false}))});
+    queryFn:({signal})=>readTablePermission(signal,()=>personalKnowledgeAccessApi.list(target,signal)),enabled:!owner,retry:false}))});
   const changes = Object.entries(drafts);
   const failed = Object.values(drafts).filter(change=>change.error);
   async function save() {
@@ -54,13 +54,8 @@ export function KnowledgePermissionTable({items,user,owner,readOnly,picker,loadi
     <div className="permission-tools">
       {picker}
       <label className="permission-search"><Search size={15}/><input type="search" aria-label="搜索知识与 Skill" placeholder="搜索知识与 Skill"
-        value={search} onChange={event=>{setSearch(event.target.value);setPage(0);}}/></label>
+        value={search} onChange={event=>setSearch(event.target.value)}/></label>
       {model.active && <button onClick={model.reset}>重置筛选</button>}
-      {pages>1 && <div className="permission-actions">
-        <button aria-label="上一页" disabled={!current} onClick={()=>setPage(current-1)}><ChevronLeft size={15}/></button>
-        {current+1} / {pages}
-        <button aria-label="下一页" disabled={current+1>=pages} onClick={()=>setPage(current+1)}><ChevronRight size={15}/></button>
-      </div>}
       {editable && <div className="permission-footer ml-auto">
         {notice && <span role="status">{notice}</span>}
         {!!failed.length && <span role="alert">保存失败 · {failed.map(change=>change.item.name).join('、')}</span>}
@@ -69,7 +64,7 @@ export function KnowledgePermissionTable({items,user,owner,readOnly,picker,loadi
           <Check size={15}/>{saving?'保存中…':changes.length?`保存（${changes.length}）`:'保存'}</button>
       </div>}
     </div>
-    <DataTable label="知识与 Skill列表" model={model} fitWidth className="knowledge-permission-table" loading={loading}
+    <DataTable label="知识与 Skill列表" model={model} pagination={pagination} fitWidth className="knowledge-permission-table" loading={loading}
       error={error?.message} onRetry={retry} empty={!visible.length} emptyMessage="暂无匹配的知识与 Skill">
       {visible.map((item,index)=>{
         const key = JSON.stringify(item.target);

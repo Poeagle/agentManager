@@ -1,6 +1,7 @@
 import {render,screen,fireEvent,within} from '@testing-library/react';
 import {QueryClient,QueryClientProvider} from '@tanstack/react-query';
 import {afterEach,it,expect,vi} from 'vitest';
+import {useProviderUsage} from '../src/components/ProviderUsageReport';
 import {CodexAccountInsights} from '../src/components/CodexAccountInsights';
 import {fetchJSON} from '../src/lib/api';
 vi.mock('../src/lib/api',()=>({fetchJSON:vi.fn()}));
@@ -333,4 +334,36 @@ it('keeps the existing usage report readable during an accepted rebuild', async 
  expect(await screen.findByText('正在重建，继续显示已有报表')).toBeVisible();
  expect(screen.getByText('剩余 90.00%')).toBeVisible();
  expect(screen.getByRole('button',{name:'重建用量'})).toBeDisabled();
+});
+
+it('loads all report groups in bounded requests and changes the remote page size', async()=>{
+ const version='a'.repeat(24);
+ const read=vi.mocked(fetchJSON);
+ read.mockClear();
+ const groups=Array.from({length:101},(_,index)=>({
+   key:String(index),kind:'date',label:'报表日期 '+(index+1),children:[],metrics:{tokens:{}},
+ }));
+ read.mockImplementation(async path=>{
+   const {searchParams}=new URL(path,'http://localhost');
+   const page=Number(searchParams.get('page')??0);
+   const limit=Number(searchParams.get('limit'));
+   return {usage:{groups:groups.slice(page*limit,(page+1)*limit),page,version,total:groups.length,rows:[],timezone:'UTC'}};
+ });
+ function Report(){
+   return useProviderUsage(['remote-page'],'/fixture',true,{live:true}).tableContent();
+ }
+ render(<QueryClientProvider client={new QueryClient()}><Report/></QueryClientProvider>);
+ const table=within(screen.getByRole('table',{name:'用量统计'}));
+ expect(await table.findByText('报表日期 101',{exact:true})).toBeVisible();
+ expect(read.mock.calls.map(([url])=>url)).toEqual([
+   '/fixture?dimension=day&limit=100',
+   '/fixture?dimension=day&limit=100&page=1&version='+version,
+ ]);
+ const pagination=within(screen.getByRole('group',{name:'用量统计分页'}));
+ fireEvent.change(pagination.getByRole('combobox',{name:'每页条数'}),{target:{value:'25'}});
+ expect(await table.findByText('报表日期 25',{exact:true})).toBeVisible();
+ expect(table.queryByText('报表日期 26',{exact:true})).not.toBeInTheDocument();
+ fireEvent.click(pagination.getByRole('button',{name:'下一页'}));
+ expect(await table.findByText('报表日期 26',{exact:true})).toBeVisible();
+ expect(table.queryByText('报表日期 25',{exact:true})).not.toBeInTheDocument();
 });

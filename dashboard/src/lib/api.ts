@@ -450,7 +450,7 @@ export const api = {
       return fetchJSON<{ sessions: Session[]; view?: 'summary' | 'workspace' }>(`/sessions${suffix}`, { signal, priority: sessionId ? 'auto' : 'low' });
     },
     get: (id: string) => fetchJSON<{ session: Session }>(`/sessions/${id}`, { priority: 'high' }),
-    access:(id:string)=>fetchJSON<{requires_review?:boolean;grants:TabUserAccess[];users:Array<{id:string;username:string;display_name:string}>}>(`/sessions/${encodeURIComponent(id)}/access`),
+    access:(id:string,signal?:AbortSignal)=>fetchJSON<{requires_review?:boolean;grants:TabUserAccess[];users:Array<{id:string;username:string;display_name:string}>}>(`/sessions/${encodeURIComponent(id)}/access`,{signal}),
     setAccess:(id:string,userId:string,level:SessionAccessLevel,shared_history?:string)=>fetchJSON<{ok:boolean;shared_session_id?:string}>(`/sessions/${encodeURIComponent(id)}/access/${encodeURIComponent(userId)}`,{method:'PUT',body:JSON.stringify({level,shared_history})}),
     startShared:(id:string,initial_input:string)=>fetchJSON<{ok:boolean;session:Session}>(`/sessions/${encodeURIComponent(id)}/resume`,{method:'POST',body:JSON.stringify({initial_input})}),
     removeAccess:(id:string,userId:string)=>fetchJSON<{ok:boolean}>(`/sessions/${encodeURIComponent(id)}/access/${encodeURIComponent(userId)}`,{method:'DELETE'}),
@@ -598,8 +598,8 @@ export const api = {
       fetchJSON<{ ok: boolean }>(`/projects/${id}`, { method: 'DELETE' }),
     browse: (path?: string) =>
       fetchJSON<BrowseResult>(`/browse${path ? `?path=${encodeURIComponent(path)}` : ''}`),
-    access: (id: string) =>
-      fetchJSON<{ access: ProjectUserAccess[]; clients: SessionClient[]; users:Array<{id:string;username:string;display_name:string;role:'admin'|'member'}> }>(`/projects/${id}/access`),
+    access: (id: string, signal?: AbortSignal) =>
+      fetchJSON<{ access: ProjectUserAccess[]; clients: SessionClient[]; users:Array<{id:string;username:string;display_name:string;role:'admin'|'member'}> }>(`/projects/${id}/access`, {signal}),
     setAccess: (id: string, userId: string, access: ProjectToolPermissions) =>
       fetchJSON<{ ok: boolean; access: ProjectUserAccess }>(`/projects/${id}/access/${userId}`, {
         method: 'PUT',

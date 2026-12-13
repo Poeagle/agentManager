@@ -44,8 +44,8 @@ it('keeps the saved result visible while changing a personal limit', async () =>
 it('distinguishes an unrestricted role from following the role on a user',()=>{
   const props = {features:permissions.features!,limits:{},onChange:vi.fn(),disabled:false};
   const {rerender} = render(<FeatureEditor {...props}/>);
-  expect(screen.getByRole('combobox')).toHaveDisplayValue('未限制');
+  expect(within(screen.getByRole('table',{name:'功能权限'})).getByRole('combobox')).toHaveDisplayValue('未限制');
   rerender(<FeatureEditor {...props} inherited={{}} saved={{}}/>);
-  expect(screen.getByRole('combobox')).toHaveDisplayValue('跟随角色');
+  expect(within(screen.getByRole('table',{name:'功能权限'})).getByRole('combobox')).toHaveDisplayValue('跟随角色');
   expect(screen.getByRole('cell',{name:'未限制'})).toBeVisible();
 });

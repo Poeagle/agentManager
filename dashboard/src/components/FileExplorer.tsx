@@ -1,6 +1,7 @@
 import {HtmlPreview} from './HtmlPreview';
 import {ImagePreview} from './ConversationImagePreview';
 import {MarkdownDiagramPre} from './MermaidDiagram';
+import {MarkdownTable} from './AiReply';
 import { useState, useCallback, useEffect, useLayoutEffect, useId, useRef, useMemo, lazy, Suspense, type ReactNode } from 'react';
 import {followDocumentLink,resolveDocumentPath,scrollDocumentFragment, type FileSourcePosition} from '../lib/document-links';
 import { documentLineTargetClass, markMarkdownSourceLine } from '../lib/document-line';
@@ -235,6 +236,7 @@ function ReadonlyMarkdownPreview({body,documentPath,rootPath,filesApi,onLink,tar
   const follow=useRef(onLink);
   useLayoutEffect(()=>{follow.current=onLink;},[onLink]);
   const components=useMemo<Components>(()=>({
+    table:({children})=><MarkdownTable>{children}</MarkdownTable>,
     pre:props=>props.className?.split(' ').includes(documentLineTargetClass)
       ? <div className={documentLineTargetClass}><MarkdownDiagramPre {...props} className={undefined}/></div>
       : <MarkdownDiagramPre {...props}/>,

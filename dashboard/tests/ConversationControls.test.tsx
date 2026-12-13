@@ -335,7 +335,7 @@ describe('compact conversation controls',()=>{
   fireEvent.click(screen.getByRole('tab',{name:'会话详情'}));
   const table=screen.getByRole('table',{name:'agent 用量'});
   expect(await within(table).findByText('未完成答复')).toBeVisible();
-  fireEvent.click(within(table).getByRole('button',{name:'更早的用量'}));
+  expect(within(screen.getByRole('group',{name:'agent 用量分页'})).getByRole('combobox',{name:'每页条数'})).toHaveValue('all');
   expect(await within(table).findByText('4,030')).toBeVisible();
   settled=true;
   await act(async()=>{await client.invalidateQueries({queryKey:['conversation-usage-intervals','s']});});

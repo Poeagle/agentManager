@@ -1,15 +1,16 @@
 import {StatusToggle} from './StatusToggle';
 import {Fragment,useState, type ReactNode} from 'react';
 import {useQueries, useQuery, useQueryClient} from '@tanstack/react-query';
-import {Check, ChevronLeft, ChevronRight, RotateCcw, Search,Undo2} from 'lucide-react';
+import {Check, RotateCcw, Search,Undo2} from 'lucide-react';
 import {api, type AuthUser, type MyPermissions, type Project, type ProjectToolPermissions, type SessionClient, type UserFeaturePolicy} from '../lib/api';
 import {featureAllowed,hasPermission} from '../lib/permissions';
-import {DataTable,TableDetailRow,TableExpandButton} from './table/DataTable';
+import {DataTable,TableDetailRow,TableExpandButton,TableSpanningCell} from './table/DataTable';
 import {AgentPermissions,canViewAgents,type AgentChange} from './AgentPermissions';
 import {useTableModel} from './table/use-table-model';
+import {tablePageRows,useTablePagination,type TablePaginationState} from './table/TablePagination';
+import {readTablePermission} from '../lib/table-permission-reads';
 
 const levels = {read:'只读', write:'可操作', delete:'可删除'};
-const pageSize = 10;
 type Access = Awaited<ReturnType<typeof api.projects.access>>;
 type Row = {
   id: string; name: string; detail: string; projectId: string; userId: string;
@@ -18,7 +19,7 @@ type Row = {
 };
 
 function projectAccess(id: string) {
-  return {queryKey:['project-access', id], queryFn:() => api.projects.access(id), retry:false};
+  return {queryKey:['project-access', id], queryFn:({signal}:{signal:AbortSignal}) => readTablePermission(signal,()=>api.projects.access(id,signal)), retry:false};
 }
 
 type PermissionProject = Pick<Project,'id'|'name'|'path'|'owner'|'owner_id'> & {readAccess:boolean;writeAccess:boolean};
@@ -61,13 +62,10 @@ export function UserProjects({user,permissions,editing,currentUserId,revision}: 
     setExpanded(next);
   }
   const [search, setSearch] = useState('');
-  const [page, setPage] = useState(0);
   const matches = projects.projects.filter(project =>
     `${project.name} ${project.path}`.toLowerCase().includes(search.trim().toLowerCase()));
-  const pages = Math.ceil(matches.length / pageSize);
-  const current = Math.max(0, Math.min(page, pages - 1));
-  // Each project has its own access endpoint. Bound the number of active requests.
-  const visible = matches.slice(current * pageSize, (current + 1) * pageSize);
+  const pagination = useTablePagination(matches.length, {resetKey:search});
+  const visible = tablePageRows(matches,pagination);
   const queries = useQueries({queries:visible.map(project => ({...projectAccess(project.id),enabled:project.readAccess}))});
   const rows = visible.map((project, index) => {
     const query = queries[index];
@@ -78,16 +76,11 @@ export function UserProjects({user,permissions,editing,currentUserId,revision}: 
       error:query.error, retry:() => void query.refetch()};
   });
   return <section aria-label="项目与工具权限">
-    <ProjectPermissionTable key={revision} rows={rows} canWrite={editing && user.role !== 'admin' && !user.disabled && projects.projects.some(project=>project.writeAccess)}
+    <ProjectPermissionTable key={revision} rows={rows} pagination={pagination} canWrite={editing && user.role !== 'admin' && !user.disabled && projects.projects.some(project=>project.writeAccess)}
       agents={canViewAgents(permissions)?{user,currentUserId,expanded,toggle,editable:editing && user.role!=='admin' && canViewAgents(permissions,'write')}:undefined}
       loading={projects.isPending || (!!readPolicy && policy.isPending)} error={projects.error ?? policy.error} retry={() => void (policy.error?policy.refetch():projects.refetch())}>
       <label className="permission-search"><Search size={15}/><input type="search" className="bg-transparent" placeholder="搜索项目或路径"
-        aria-label="搜索项目" value={search} onChange={event => {setSearch(event.target.value); setPage(0);}}/></label>
-      {pages > 1 && <div className="permission-actions">
-        <button aria-label="上一页" disabled={!current} onClick={() => setPage(current - 1)}><ChevronLeft size={15}/></button>
-        {current + 1} / {pages}
-        <button aria-label="下一页" disabled={current + 1 >= pages} onClick={() => setPage(current + 1)}><ChevronRight size={15}/></button>
-      </div>}
+        aria-label="搜索项目" value={search} onChange={event => setSearch(event.target.value)}/></label>
     </ProjectPermissionTable>
   </section>;
 }
@@ -120,8 +113,8 @@ function effectiveTools(row:Row, grant:ProjectToolPermissions):ProjectToolPermis
     can_session:canCreate && grant.can_session,session_clients:canCreate && grant.can_session?grant.session_clients:[]};
 }
 
-function ProjectPermissionTable({rows, members = false, canWrite, loading, error, retry, children,agents}: {
-  rows:Row[]; members?:boolean; canWrite:boolean; loading:boolean; error:Error | null; retry:() => void; children?:ReactNode;agents?:Agents;
+function ProjectPermissionTable({rows, members = false, canWrite, loading, error, retry, children,agents,pagination}: {
+  rows:Row[]; members?:boolean; canWrite:boolean; loading:boolean; error:Error | null; retry:() => void; children?:ReactNode;agents?:Agents;pagination?:TablePaginationState;
 }) {
   const client = useQueryClient();
   const [drafts, setDrafts] = useState<Record<string, Change>>({});
@@ -235,7 +228,7 @@ function ProjectPermissionTable({rows, members = false, canWrite, loading, error
           <Check size={15}/>{saving ? '保存中…' : count ? `保存（${count}）` : '保存'}</button>
       </div>}
     </div>}
-    <DataTable label={members ? '项目成员授权' : '项目与工具权限'} model={model} className="project-permission-table"
+    <DataTable label={members ? '项目成员授权' : '项目与工具权限'} model={model} className="project-permission-table" pagination={pagination}
       fitWidth actions={members && canWrite} actionsWidth={94} loading={loading} error={error?.message} onRetry={retry}
       empty={!model.rows.length} emptyMessage={members ? '暂无可授权成员' : '暂无匹配的项目'}>
       {model.rows.map(row => {
@@ -253,9 +246,9 @@ function ProjectPermissionTable({rows, members = false, canWrite, loading, error
               onClick={()=>edit(row,row.draft?.grant===null?row.original:null)}><Undo2 size={14}/></button>}
             </div>
             {failures[row.id] && <span className="block" role="alert">{failures[row.id]}</span>}</td>
-          {row.readAccess===false ? <td colSpan={clients.length+2}>仅可管理 agent</td> : row.error || !row.access ? <td colSpan={clients.length + 2 + Number(members && canWrite)}>
+          {row.readAccess===false ? <TableSpanningCell columnCount={clients.length+2}>仅可管理 agent</TableSpanningCell> : row.error || !row.access ? <TableSpanningCell columnCount={clients.length + 2 + Number(members && canWrite)}>
             {row.error ? <span role="alert">读取失败 <button onClick={row.retry}>重试</button></span> : '读取中…'}
-          </td> : <>
+          </TableSpanningCell> : <>
             <td>{!row.editable ? (grant.access_level ? levels[grant.access_level] : '无权限') : <select aria-label="项目权限级别" disabled={disabled} value={grant.access_level ?? ''} onChange={event => {
               const level = (event.target.value || null) as ProjectToolPermissions['access_level'];
               edit(row, {...grant, access_level:level, ...(!level || level === 'read' ? {can_session:false, can_terminal:false, session_clients:[]} : {})});

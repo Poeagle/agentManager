@@ -46,12 +46,12 @@ function CacheDropCause({drop}: {drop: SessionCacheDrop}) {
 }
 
 export function CacheDropTable({drops, loading, error, onRetry}: {
-  drops: SessionCacheDrop[];
+  drops: readonly SessionCacheDrop[];
   loading?: boolean;
   error?: string;
   onRetry?: () => void;
 }) {
-  return <TableFrame label="缓存命中输入减少明细" className="conversation-metadata-scroll conversation-cache-table" loading={loading}
+  return <TableFrame label="缓存命中输入减少明细" className="conversation-metadata-scroll conversation-cache-table" loading={loading} pagination={false}
     header={<>{['异常时间', '前次总输入 / 命中', '本次总输入 / 命中', '间隔', '原因']
       .map(label => <th key={label} scope="col">{label}</th>)}</>} style={{minWidth: 660}}>
       {loading ? <TableStateRow columnCount={5} loading>加载中…</TableStateRow>

@@ -1,13 +1,14 @@
 import {useState} from 'react';
 import {useQueries,useQuery} from '@tanstack/react-query';
-import {ChevronLeft,ChevronRight} from 'lucide-react';
 import {SharedHistoryReview} from './SharedHistory';
 import {api,type AuthUser,type MyPermissions,type SessionAccessLevel,type UserFeaturePolicy} from '../lib/api';
 import {featureAllowed,hasPermission} from '../lib/permissions';
 import {PermissionDirectory} from './PermissionEditor';
 import {TabAccessDialog} from './TabAccessDialog';
-import {DataTable} from './table/DataTable';
+import {DataTable,TableSpanningCell} from './table/DataTable';
 import {useTableModel} from './table/use-table-model';
+import {tablePageRows,useTablePagination} from './table/TablePagination';
+import {readTablePermission} from '../lib/table-permission-reads';
 
 const labels = {read:'只读',write:'可操作',delete:'可删除'};
 type Level = SessionAccessLevel | '';
@@ -29,7 +30,6 @@ export function AgentPermissions({projectId,readOnly,editor}:{projectId:string;r
     type:item.mode==='terminal'?'Terminal':item.agent_id || item.cli_type || item.mode || '—',
   }));
   const [review,setReview] = useState<AgentChange>();
-  const [page,setPage] = useState(0);
   const columns = [
     {key:'agent',title:'已有 agent',value:(tab:typeof tabs[number])=>tab.name},
     {key:'type',title:'类型',value:(tab:typeof tabs[number])=>tab.type},
@@ -38,10 +38,9 @@ export function AgentPermissions({projectId,readOnly,editor}:{projectId:string;r
     {key:'grant',title:readOnly?'权限来源':'单独授权',interactive:false,value:()=>''},
     {key:'effective',title:'当前权限',interactive:false,value:()=>''},
   ]);
-  const pages = Math.ceil(model.rows.length/12);
-  const current = Math.max(0,Math.min(page,pages-1));
-  const visible = model.rows.slice(current*12,(current+1)*12);
-  const queries = useQueries({queries:editor ? visible.map(tab=>({queryKey:['session-access',tab.id],queryFn:()=>api.sessions.access(tab.id),retry:false})) : []});
+  const pagination = useTablePagination(model.rows.length, {resetKey:JSON.stringify([model.sort,model.filters])});
+  const visible = tablePageRows(model.rows,pagination);
+  const queries = useQueries({queries:editor ? visible.map(tab=>({queryKey:['session-access',tab.id],queryFn:({signal})=>readTablePermission(signal,()=>api.sessions.access(tab.id,signal)),retry:false})) : []});
   if (query.isPending) return <p role="status">正在读取 agent…</p>;
   if (query.error) return <p role="alert">{query.error.message} <button onClick={()=>void query.refetch()}>重试</button></p>;
   if (!editor) return <PermissionDirectory label="agent" items={tabs} columns={[columns[1]]}>
@@ -63,17 +62,12 @@ export function AgentPermissions({projectId,readOnly,editor}:{projectId:string;r
     return labels[level];
   }
   return <div className="project-agents">
-    {(model.active || pages>1) && <div className="permission-tools">
-      {model.active && <button onClick={model.reset}>重置筛选</button>}
-      {pages>1 && <div className="permission-actions">
-        <button aria-label="上一页" disabled={!current} onClick={()=>setPage(current-1)}><ChevronLeft size={15}/></button>
-        {current+1} / {pages}
-        <button aria-label="下一页" disabled={current+1>=pages} onClick={()=>setPage(current+1)}><ChevronRight size={15}/></button>
-      </div>}
+    {model.active && <div className="permission-tools">
+      <button onClick={model.reset}>重置筛选</button>
     </div>}
     {review && !readOnly && <SharedHistoryReview id={review.id} recipient={user.display_name||user.username}
       initial={review.history} onClose={()=>setReview(undefined)} onConfirm={history=>{onEdit({...review,history},'');setReview(undefined);}}/>}
-    <DataTable label="agent列表" model={model} fitWidth className="agent-permission-table" empty={!visible.length} emptyMessage="暂无匹配的 agent">
+    <DataTable label="agent列表" model={model} pagination={pagination} fitWidth className="agent-permission-table" empty={!visible.length} emptyMessage="暂无匹配的 agent">
       {visible.map((tab,index)=>{
         const access = queries[index];
         const grant = access.data?.grants.find(item=>item.user_id===user.id);
@@ -86,7 +80,7 @@ export function AgentPermissions({projectId,readOnly,editor}:{projectId:string;r
             {draft?.history && <button type="button" className="ml-2 text-[var(--accent)]" onClick={()=>setReview(draft)}>查看正文</button>}
             {draft?.error && <span role="alert" className="block">{draft.error}</span>}</td>
           <td>{tab.type}</td>
-          {access.error || !access.data ? <td colSpan={2}>{access.error?<span role="alert">读取失败 <button onClick={()=>void access.refetch()}>重试</button></span>:'读取中…'}</td> : <>
+          {access.error || !access.data ? <TableSpanningCell columnCount={2}>{access.error?<span role="alert">读取失败 <button onClick={()=>void access.refetch()}>重试</button></span>:'读取中…'}</TableSpanningCell> : <>
             <td>{readOnly || tab.owner===user.id ? source : !allowed && !grant ? <small>{user.disabled?'已禁用':'需项目或 Engine 权限'}</small> :
               <select aria-label={`${tab.name} 授权`} disabled={saving} value={draft?.level ?? original}
                 onChange={event=>{

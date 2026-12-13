@@ -241,7 +241,7 @@ export function AdminMonitorPage({ onBack, onOpenSession, canWrite = true, canDe
 
         {showStatusHelp && <StatusGuide />}
 
-          <DataTable label="用户监控" model={usersTable} minWidth={1400} expandable className="mb-3" columnWidths={['w-56','w-32','w-28','w-28','w-32','w-28','w-40','w-44','w-44']}
+          <DataTable label="用户监控" model={usersTable} resetPageKey={search} minWidth={1400} expandable className="mb-3" columnWidths={['w-56','w-32','w-28','w-28','w-32','w-28','w-40','w-44','w-44']}
             loading={isLoading} error={!data && error ? error instanceof Error ? error.message : '监控数据加载失败' : undefined}
             onRetry={() => { void refetch(); }} empty={usersTable.rows.length === 0} emptyMessage="没有匹配的用户、项目或 agent">
             {usersTable.rows.map(({ user, projects }) => {

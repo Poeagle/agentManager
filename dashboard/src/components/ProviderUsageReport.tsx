@@ -3,7 +3,8 @@ import {useQuery} from '@tanstack/react-query';
 import {ChevronRight,Folder,Cpu} from 'lucide-react';
 import {fetchJSON} from '../lib/api';
 import './CodexAccountInsights.css';
-import {TableFrame,TableStateRow,TableHeaders} from './table/DataTable';
+import {TableFrame,TableStateRow,TableHeaders,TableDetailRow} from './table/DataTable';
+import {TablePagination,tablePageCount,tablePageRows,useTablePagination,type TablePageSize} from './table/TablePagination';
 import {aggregateMetrics,dimensionLabels,type ApiCost,type Metrics,type UsageRow as Row,type Dimension,type UsageGroup} from './codex-usage-groups';
 import {useUsageTable,usageFieldDescriptions} from './use-usage-table';
 import {usageDateRange,usageRangeLabel} from './usage-date-range';
@@ -18,7 +19,7 @@ const quotaNumber=(n:number|null)=>n===null?'':n.toLocaleString(undefined,{maxim
 const sum=(rows:Metrics[],field:string):number|null=>!rows.length||rows.some(r=>r.tokens[field]==null)?null:rows.reduce((s,r)=>s+r.tokens[field]!,0);
 const estimatedMoney=(rows:Metrics[])=>{const known=rows.filter(r=>r.estimated_usd!=null);return known.length?known.reduce((s,r)=>s+r.estimated_usd!,0):null;};
 const partialMoney=(row:Metrics)=>row.estimated_usd==null||row.usd_coverage&&row.usd_coverage.covered<row.usd_coverage.total;
-const treeKeys=(nodes:UsageGroup[]):string[]=>nodes.flatMap(n=>[n.key,...treeKeys(n.children)]);
+const treeKeys=(nodes:readonly UsageGroup[]):string[]=>nodes.flatMap(n=>[n.key,...treeKeys(n.children)]);
 
 function usageCostText(row:Metrics){
  const amount=row.estimated_usd??null,quota=row.actual_quota??null;
@@ -27,10 +28,34 @@ function usageCostText(row:Metrics){
  return `${amount===null?'—':formatApiCost(amount,'USD')+(partialMoney(row)?' *':'')} | ${quota===null?'—':quotaNumber(quota)} (${ratio!==null&&Number.isFinite(ratio)?numeric(ratio):'—'})`;
 }
 
+async function readProviderReport<T extends {usage: Partial<ProviderPage>}>(root:string, size:TablePageSize, page:number, version:string, signal:AbortSignal) {
+ const limit=size==='all'?100:size;
+ const read=(index:number,snapshot:string)=>fetchJSON<T>(root+'&'+new URLSearchParams({
+   limit:String(limit),...(index?{page:String(index)}:{}),...(snapshot?{version:snapshot}:{}),
+ }),{signal});
+ const first=await read(page,version);
+ const {total,groups,version:snapshot}=first.usage;
+ if(size!=='all'||!groups||total==null||!snapshot||version&&version!==snapshot||groups.length>=total)return first;
+ const rows=[...groups];
+ for(let index=1;rows.length<total;index++){
+   signal.throwIfAborted();
+   const next:Partial<ProviderPage>=(await read(index,snapshot)).usage;
+   if(next.version!==snapshot||next.page!==index||!next.groups?.length)throw Error('用量报表已更新，请重试');
+   rows.push(...next.groups);
+ }
+ return {...first,usage:{...first.usage,groups:rows}};
+}
+
+type UsageResponse={
+ usage:Usage&Partial<ProviderPage>;
+ rebuild?:UsageRebuild;
+ sources?:Array<{environment:string;history:string[];cache:string}>;
+};
+
 export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean, {numericOnly=false,live=false}={}) {
  const [expansion,setExpansion]=useState<Record<string,boolean>>({});
  const [dimension,setDimension]=useState<Dimension>('day');
- const [search,setSearch]=useState(''),[from,setFrom]=useState(''),[to,setTo]=useState(''),[page,setPage]=useState(0);
+ const [search,setSearch]=useState(''),[from,setFrom]=useState(''),[to,setTo]=useState('');
  const hourly=dimension==='hour';
  const remote=useUsageTable([],dimension);
  const [version,setVersion]=useState('');
@@ -43,13 +68,16 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
  if(remote.table.sort){params.set('sort',remote.table.sort.key);params.set('direction',remote.table.sort.direction);}
  if(Object.keys(remote.table.filters).length)params.set('filters',JSON.stringify(remote.table.filters));
  const root=path+'?'+params;
- const url=live?root+(page?`&page=${page}&version=${version}`:''):path+(hourly?'?granularity=hour':'');
+ const pagination=useTablePagination(undefined,{resetKey:live?root:''});
+ const {page,pageSize,setPage}=pagination;
+ const url=path+(hourly?'?granularity=hour':'');
  const usage=useQuery({
-  queryKey:[...queryKey,live?url:hourly],
-  queryFn:({signal})=>fetchJSON<{usage:Usage&Partial<ProviderPage>;rebuild?:UsageRebuild;sources?:Array<{environment:string;history:string[];cache:string}>}>(
-   url,
-   {signal:AbortSignal.any([signal,AbortSignal.timeout(20_000)])},
-  ),
+  queryKey:[...queryKey,live?[root,page,pageSize,page?version:'']:url],
+  queryFn:({signal})=>{
+   const bounded=AbortSignal.any([signal,AbortSignal.timeout(20_000)]);
+   return live?readProviderReport<UsageResponse>(root,pageSize,page,page?version:'',bounded)
+     :fetchJSON<UsageResponse>(url,{signal:bounded});
+  },
   retry:false,
   staleTime:query=>query.state.data?.rebuild?.state==='running'||query.state.data?.usage.report_pending!==undefined?0:300_000,
   refetchInterval:query=>query.state.data?.rebuild?.state==='running'||query.state.data?.usage.report_pending!==undefined?5000:300_000,
@@ -69,15 +97,23 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
  const filteredRows=useMemo(()=>{const dated=datedRows;const hours=(data?.quota_hours||[]).filter(h=>(!reportRange.from||h.hour.slice(0,10)>=reportRange.from)&&(!reportRange.to||h.hour.slice(0,10)<=reportRange.to));const allocated=!apiMode&&(data?.quota_hours||dimension==='total')?allocateUsagePeriods(dated,hours,dimension):dated;return allocated.filter(r=>!search||`${r.cwd} ${r.project_name||''}`.toLowerCase().includes(search.toLowerCase()));},[data,datedRows,reportRange,search,apiMode,dimension]);
  const local=useUsageTable(filteredRows,dimension,datedRows,reportRange);
  const {rows,amountTotals}=local;
- const table=live?{...remote.table,
-   toggleSort(key:string){setPage(0);remote.table.toggleSort(key);},
-   setFilter(...args:Parameters<typeof remote.table.setFilter>){setPage(0);remote.table.setFilter(...args);},
- }:local.table;
+ const model=live?remote.table:local.table;
+ const table={...model,
+   toggleSort(key:string){setPage(0);model.toggleSort(key);},
+   setFilter(...args:Parameters<typeof model.setFilter>){setPage(0);model.setFilter(...args);},
+ };
+ const remoteGroups=live&&data?.groups!==undefined;
  const groups=data?.groups??local.groups;
  const count=data?.total??groups.length;
- const pages=Math.max(1,Math.ceil(count/10)),currentPage=data?.page??Math.min(page,pages-1),shown=live?groups:groups.slice(currentPage*10,currentPage*10+10);
- const children=live&&data?.version?{root,version:data.version,queryKey,refresh:()=>void usage.refetch()}:undefined;
- function move(next:number){setVersion(data?.version??'');setPage(next);setExpansion({});}
+ const pages=tablePageCount(count,pageSize)!;
+ const currentPage=data?.page??Math.min(page,pages-1);
+ const shown=remoteGroups?groups:tablePageRows(groups,{page:currentPage,pageSize});
+ const children=remoteGroups&&data?.version?{root,version:data.version,queryKey,refresh:()=>void usage.refetch()}:undefined;
+ const footerPagination={
+   ...pagination,page:usage.isPending ? page : currentPage,pages:usage.isPending ? undefined : pages,total:data ? count : undefined,
+   setPage(next:number){setVersion(data?.version??'');setPage(next);setExpansion({});},
+   setPageSize(size:TablePageSize){pagination.setPageSize(size);setExpansion({});},
+ };
  const input=sum(rows,'input_tokens'),cached=sum(rows,'cached_input_tokens'),cacheRate=input!==null&&input>0&&cached!==null&&cached<=input?cached/input*100:null;
  const incompletePricing=!!data?.rows.some(row=>row.models?.length?row.models.some(model=>model.estimated_usd==null||!!model.usd_coverage&&model.usd_coverage.covered<model.usd_coverage.total):row.estimated_usd==null||!!row.usd_coverage&&row.usd_coverage.covered<row.usd_coverage.total);
  const summaryMetrics=useMemo(()=>{
@@ -113,11 +149,13 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
       {(reportRange.from||reportRange.to)&&<span className="ci-report-range" title={dimension==='week'?'日期选择扩展为完整自然周（周一至周日）':dimension==='month'?'日期选择扩展为完整自然月':'严格按所选起止日期统计，包含起止当天'}>统计范围：{usageRangeLabel(reportRange)}</span>}
     </div>}
     {rows.some(row=>!row.models?.length)&&<p className="ci-notice" role="status">部分项目的模型明细未返回，请刷新；若仍未恢复，请检查后台服务版本。</p>}
-    <TableFrame label="用量统计" className="ci-table-scroll ci-usage-table-scroll" tableClassName={`ci-table ci-usage-table${apiMode?' ci-usage-table-api':''}`} columns={usageColumns} header={<TableHeaders model={displayTable}/> }>
+    <TableFrame label="用量统计" className="ci-table-scroll ci-usage-table-scroll" tableClassName={`ci-table ci-usage-table${apiMode?' ci-usage-table-api':''}`} columns={usageColumns} header={<TableHeaders model={displayTable}/>} pagination={false}
+      footer={<div className="ci-pagination"><span>{live?`${numeric(data?.summary?.tokens.total_tokens)} Token`:`${new Set(rows.map(row=>JSON.stringify([row.date,row.cwd]))).size} 条日期｜项目记录`}</span>
+        <TablePagination label="用量统计" pagination={footerPagination}/>
+      </div>}>
      {!groups.length&&<TableStateRow columnCount={displayTable.columns.length}>{usage.isPending?'正在读取缓存…':usage.isError?<span role="alert">读取用量报表失败。<button className="ci-button ml-2" onClick={()=>refresh()}>重试</button></span>:reportError??(data?.report_pending?'后台报表生成后自动显示':'所选范围暂无用量记录')}</TableStateRow>}
-     {shown.map((node,index)=><Group key={node.key} remote={children} node={node} amountTotal={byPeriod?amountTotals.get(node.key)??null:rangeTotal} depth={0} apiMode={apiMode} currency={currency} defaultOpen={!live&&currentPage===0&&index===0} expansion={expansion} setExpansion={setExpansion}/>)}
+     {shown.map((node,index)=><Group key={node.key} remote={children} node={node} amountTotal={byPeriod?amountTotals.get(node.key)??null:rangeTotal} depth={0} apiMode={apiMode} currency={currency} defaultOpen={!remoteGroups&&currentPage===0&&index===0} expansion={expansion} setExpansion={setExpansion}/>)}
     </TableFrame>
-    <div className="ci-pagination"><span>{count} 个{byPeriod?periodName:dimensionLabels[dimension]} · {live?`${numeric(data?.summary?.tokens.total_tokens)} Token`:`${new Set(rows.map(row=>JSON.stringify([row.date,row.cwd]))).size} 条日期｜项目记录`}</span><button className="ci-button" disabled={currentPage===0} onClick={()=>move(currentPage-1)}>上一页</button><span>{currentPage+1} ｜ {pages}</span><button className="ci-button" disabled={currentPage+1>=pages} onClick={()=>move(currentPage+1)}>下一页</button></div>
     {apiMode?<p className="ci-footnote">日期按本地时间，周从周一开始；周、月扩展为完整自然周期，总量严格按所选日期统计。余额与实际扣费来自上游；Token 来自本地历史。</p>:<p className="ci-footnote">金额按 {data?.usd_rate_date||'当前'} 官方模型 API 费率、逐请求上下文档位及 Token 用量估算为 USD 等值；这是用量参考，不是实际账单。Codex Credits 另行统计；带 * 表示部分请求缺少官方费率或逐请求明细，无法完整估算时显示 —。占比以实际统计范围内{byPeriod?`对应${periodName}`:'全部范围'}全部项目及模型的预估金额为分母，搜索与字段筛选不改变分母。<a href="https://learn.chatgpt.com/docs/pricing" target="_blank" rel="noreferrer">费率依据</a></p>}
    </section>;
  }
@@ -147,17 +185,24 @@ type Remote={root:string;version:string;queryKey:string[];refresh:()=>void};
 type GroupProps={node:UsageGroup;remote?:Remote;amountTotal:number|null;depth:number;apiMode:boolean;currency?:string;defaultOpen?:boolean;expansion:Record<string,boolean>;setExpansion:React.Dispatch<React.SetStateAction<Record<string,boolean>>>};
 function ChildPage(props:GroupProps&{remote:Remote}){
  const {remote,node}=props;
- const [page,setPage]=useState(0);
- const url=remote.root+'&'+new URLSearchParams({version:remote.version,parent:node.key,page:String(page),limit:'25'});
- const result=useQuery({queryKey:[...remote.queryKey,url],queryFn:({signal})=>fetchJSON<{usage:ProviderPage}>(url,{signal}),retry:false,staleTime:300_000});
+ const pagination=useTablePagination();
+ const {page,pageSize}=pagination;
+ const root=remote.root+'&'+new URLSearchParams({parent:node.key});
+ const result=useQuery({
+   queryKey:[...remote.queryKey,root,remote.version,page,pageSize],
+   queryFn:({signal})=>readProviderReport<{usage:ProviderPage}>(root,pageSize,page,remote.version,signal),retry:false,staleTime:300_000,
+ });
  const data=result.data?.usage;
  const obsolete=data&&data.version!==remote.version;
  useEffect(()=>{if(obsolete)remote.refresh();},[obsolete]);
- if(result.isError)return <TableStateRow columnCount={9}><button onClick={()=>void result.refetch()}>明细读取失败，重试</button></TableStateRow>;
- if(!data||obsolete)return <TableStateRow columnCount={9}>读取明细中…</TableStateRow>;
- return <>{data.groups.map(child=><Group {...props} node={child} depth={props.depth+1} defaultOpen={false} key={child.key}/>)}
-   {data.total>25&&<tr><td colSpan={9}><div className="ci-pagination"><button className="ci-button" disabled={!page} onClick={()=>setPage(page-1)}>上一页明细</button>
-     {page+1} / {Math.ceil(data.total/25)}<button className="ci-button" disabled={(page+1)*25>=data.total} onClick={()=>setPage(page+1)}>下一页明细</button></div></td></tr>}
+ const columnCount=props.apiMode?9:11;
+ return <>
+   {result.isError?<TableStateRow columnCount={columnCount} error onRetry={()=>void result.refetch()}>明细读取失败</TableStateRow>
+    : !data||obsolete?<TableStateRow columnCount={columnCount} loading>读取明细中…</TableStateRow>
+    : data.groups.map(child=><Group {...props} node={child} depth={props.depth+1} defaultOpen={false} key={child.key}/>)}
+   {!obsolete&&data?.total!==0&&<TableDetailRow columnCount={columnCount}>
+     <TablePagination label={node.label+'明细'} pagination={{...pagination,page:data?.page??page,total:data?.total,pages:tablePageCount(data?.total,pageSize)}}/>
+   </TableDetailRow>}
  </>;
 }
 function Group(props:GroupProps){

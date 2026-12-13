@@ -1,7 +1,10 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { FileExplorer } from '../src/components/FileExplorer';
+import { MarkdownFilePreview } from '../src/components/MarkdownFileView';
+import { SpreadsheetPreview } from '../src/components/SpreadsheetPreview';
 import { api } from '../src/lib/api';
+import type { PreviewCell } from '../src/lib/spreadsheet-preview';
 
 vi.mock('@uiw/react-codemirror', async importOriginal => ({
   ...await importOriginal<typeof import('@uiw/react-codemirror')>(),
@@ -116,4 +119,32 @@ describe('Markdown file preview', () => {
     expect(screen.getByText('预览 105–106 行')).toBeVisible();
   });
 
+});
+
+it('changes the page of a Markdown table without removing the header', () => {
+  const content = ['| 项目 |','| --- |',...Array.from({length:12},(_,index)=>`| 项目 ${index+1} |`)].join('\n');
+  render(<MarkdownFilePreview content={content}/>);
+  const table = within(screen.getByRole('table'));
+  const footer = within(screen.getByRole('group',{name:'表格分页'}));
+  expect(table.getByText('项目 12',{exact:true})).toBeVisible();
+  fireEvent.change(footer.getByRole('combobox',{name:'每页条数'}),{target:{value:'10'}});
+  expect(table.queryByText('项目 12',{exact:true})).not.toBeInTheDocument();
+  fireEvent.click(footer.getByRole('button',{name:'下一页'}));
+  expect(table.getByRole('columnheader',{name:'项目'})).toBeVisible();
+  expect(table.getByText('项目 12',{exact:true})).toBeVisible();
+});
+
+it('keeps original row numbers and repeats merged cells across worksheet pages', () => {
+  const rows:PreviewCell[][] = Array.from({length:12},(_,index)=>[{text:'内容 '+(index+1)}]);
+  rows[9]=[{text:'合并列',rowSpan:3},{text:'内容 10'}];
+  render(<SpreadsheetPreview sheets={[{name:'表一',rows,truncated:false}]}/>);
+  const table = within(screen.getByRole('table'));
+  const footer = within(screen.getByRole('group',{name:'工作表分页'}));
+  fireEvent.change(footer.getByRole('combobox',{name:'每页条数'}),{target:{value:'10'}});
+  expect(table.getByRole('cell',{name:'合并列'})).toHaveAttribute('rowspan','1');
+  fireEvent.click(footer.getByRole('button',{name:'下一页'}));
+  expect(table.getByRole('columnheader',{name:'11',exact:true})).toBeVisible();
+  expect(table.getByRole('cell',{name:'合并列'})).toHaveAttribute('rowspan','2');
+  expect(table.queryByText('内容 10',{exact:true})).not.toBeInTheDocument();
+  expect(table.getByRole('cell',{name:'内容 12'})).toBeVisible();
 });

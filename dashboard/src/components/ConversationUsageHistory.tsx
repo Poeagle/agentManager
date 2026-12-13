@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api, type ConversationCostEstimate } from '../lib/api';
 import {
@@ -10,6 +10,7 @@ import { compactUsageCosts, conversationCostHeading, formatConversationCost, for
 import { CacheDropTable, MetadataTime } from './ConversationCacheDrop';
 import { formatSessionNumber as number } from './ConversationDetailsPanel';
 import { TableDetailRow, TableExpandButton, TableFrame, TableHeaders, TableStateRow } from './table/DataTable';
+import { TablePagination, tablePageRows, useTablePagination } from './table/TablePagination';
 import { useTableModel, type ColumnFilter, type TableColumn, type TableModel } from './table/use-table-model';
 
 type HistoryPage<T> = {rows: T[]; next: string | null};
@@ -20,33 +21,63 @@ function mergeRows<T extends {id:string}>(current:T[], older:T[]) {
 }
 
 function useEarlierRows<T extends {id: string}>(current: HistoryPage<T>,
-  read: (before: string, signal: AbortSignal) => Promise<HistoryPage<T>>) {
-  const [older, setOlder] = useState<HistoryPage<T> | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
+  read: (before: string, signal: AbortSignal) => Promise<HistoryPage<T>>, key = '') {
+  const [state, setState] = useState<{key:string;older:(HistoryPage<T>&{seen:Set<string>})|null;loading:boolean;error:string}>(
+    {key,older:null,loading:false,error:''},
+  );
+  const page = state.key === key ? state : {key,older:null,loading:false,error:''};
+  if (state !== page) setState(page);
+  const {older,loading,error} = page;
   const pending = useRef<AbortController | null>(null);
-  useEffect(() => () => pending.current?.abort(), []);
+  useEffect(() => () => {
+    pending.current?.abort();
+    pending.current = null;
+  }, [key]);
   const before = older ? older.next : current.next;
 
   async function load() {
     if (!before || pending.current) return;
     const controller = new AbortController();
     pending.current = controller;
-    setLoading(true);
-    setError('');
+    setState({...page,loading:true,error:''});
     try {
       const next = await read(before, controller.signal);
-      if (!controller.signal.aborted)
-        setOlder({rows:mergeRows(current.rows, mergeRows(older?.rows ?? [], next.rows)), next:next.next});
+      if (controller.signal.aborted) return;
+      const seen = new Set(older?.seen).add(before);
+      if (next.next && seen.has(next.next)) throw Error('Repeated cursor');
+      setState({key,older:{rows:mergeRows(current.rows,mergeRows(older?.rows ?? [],next.rows)),next:next.next,seen},loading:false,error:''});
     } catch {
-      if (!controller.signal.aborted) setError('无法读取更早的记录');
+      if (!controller.signal.aborted) setState({...page,loading:false,error:'无法读取更早的记录'});
     } finally {
-      pending.current = null;
-      if (!controller.signal.aborted) setLoading(false);
+      if (pending.current === controller) pending.current = null;
     }
   }
 
   return {rows:mergeRows(current.rows, older?.rows ?? []), before, loading, error, load};
+}
+
+function useHistoryPagination<T extends {id:string}>(history: ReturnType<typeof useEarlierRows<T>>,
+  rows = history.rows, enabled = true, resetKey = '') {
+  const pagination = useTablePagination(history.before ? undefined : rows.length, {resetKey});
+  const {page,pageSize} = pagination;
+  const end = pageSize === 'all' ? Infinity : (page + 1) * pageSize;
+  const needsRows = enabled && !!history.before && rows.length < end;
+  useEffect(() => {
+    if (needsRows && !history.loading && !history.error) void history.load();
+  }, [needsRows,history.loading,history.error,history.load]);
+  return {pagination,visible:tablePageRows(rows,pagination),hasNext:rows.length>end || !!history.before};
+}
+
+function HistoryFooter<T extends {id:string}>({label,history,page}: {
+  label:string;history: ReturnType<typeof useEarlierRows<T>>;page:ReturnType<typeof useHistoryPagination<T>>;
+}) {
+  return <>
+    {history.loading && <p role="status" className="conversation-details-note">正在读取更多记录…</p>}
+    {history.error && <p role="alert" className="conversation-details-note">{history.error}{' '}
+      <button type="button" onClick={()=>void history.load()}>重试</button>
+    </p>}
+    <TablePagination label={label} pagination={page.pagination} hasNext={page.hasNext}/>
+  </>;
 }
 
 export function ConversationCacheHistory({sessionId, details, loading, error, onRetry}: {
@@ -63,14 +94,14 @@ export function ConversationCacheHistory({sessionId, details, loading, error, on
         throw new Error('Cache history changed');
       return {rows: metadata.cache_drops, next: metadata.next_cache_drop};
     });
+  const page = useHistoryPagination(history,history.rows,!loading&&!error);
   const count = details?.summary.cache_drop_count;
   return <section className="conversation-metadata-section">
     <h4>缓存命中输入减少{count == null ? '' : `（${count} 次）`}</h4>
-    <CacheDropTable drops={history.rows} loading={loading} error={error} onRetry={onRetry} />
-    {history.before && <button className="session-chat-older" type="button" disabled={history.loading} onClick={()=>void history.load()}>
-      {history.loading ? '正在读取…' : '更早的缓存异常'}
-    </button>}
-    {history.error && <p role="alert" className="conversation-details-note">{history.error}</p>}
+    <CacheDropTable drops={page.visible} loading={loading || history.loading && !page.visible.length}
+      error={error} onRetry={onRetry} />
+    {!loading&&!error&&(history.rows.length>0||history.before)&&
+      <HistoryFooter label="缓存命中输入减少明细" history={history} page={page}/>}
   </section>;
 }
 
@@ -106,15 +137,6 @@ function useReportHeaders(columns: TableColumn<UsageReportRow>[]) {
   const model=useTableModel(emptyRows,columns);
   return {...model,options:(key:string)=>columns.find(col=>col.key===key)?.kind==='number'
     ? [{key:'empty:',label:'（空）',value:null}] : []};
-}
-
-function ReportPageButtons({offset,next,onChange}:{offset:number;next:number|null;onChange:(offset:number)=>void}) {
-  if (!offset && next==null) return null;
-  return <div className="conversation-usage-pagination" aria-label="用量分页">
-    <button type="button" disabled={offset===0} onClick={()=>onChange(Math.max(0,offset-50))}>上一页</button>
-    <span>第 {Math.floor(offset/50)+1} 页</span>
-    <button type="button" disabled={next==null} onClick={()=>next!=null&&onChange(next)}>下一页</button>
-  </div>;
 }
 
 function UsageMoney({usage}:{usage:UsageReportRow['usage']}) {
@@ -166,26 +188,31 @@ interface UsageScope {
   report?:UsageReportQuery;
 }
 
-function UsageLevel({scope,parent,depth=0}: {
-  scope:UsageScope; parent?:UsageReportRow; depth?:number;
-}) {
+function UsageTableFrame({header,footer,children}:{header?:ReactNode;footer?:ReactNode;children:ReactNode}) {
+  return <TableFrame label="agent 用量" className="conversation-metadata-scroll conversation-interval-table"
+    style={{minWidth:1120}} header={header} pagination={false} footer={footer}>{children}</TableFrame>;
+}
+
+function useUsageLevel(scope:UsageScope,parent?:UsageReportRow,depth=0) {
   const {sessionId,nativeId,generation,revision,enabled,report}=scope;
-  const [offset,setOffset]=useState(0);
   const parentId=parent?.id;
+  const historyKey=JSON.stringify([sessionId,nativeId,generation,parentId,report]);
   const matches = (page: SessionUsageIntervalPage | null | undefined) =>
     page?.native_id === nativeId && (!generation || page.generation === generation) ? page : null;
+  async function read(before:string|undefined,signal:AbortSignal) {
+    if (report) {
+      const {report:page}=await api.agent.conversationUsageReport(sessionId,
+        {...report,offset:before===undefined?0:Number(before),...(parent?.group?{group:parent.group}:parentId?{parent:parentId}:{})},signal);
+      return page&&{rows:page.rows,next:page.next_offset?.toString()??null,revision:undefined};
+    }
+    const {intervals}=await api.agent.conversationUsageIntervals(sessionId,
+      {scope:'tab',...(parentId?{parent:parentId}:{}),...(before?{before}:{})},signal);
+    const page=matches(intervals);
+    return page&&{rows:page.rows as UsageReportRow[],next:page.next_before,revision:page.revision};
+  }
   const query = useQuery({
-    queryKey: ['conversation-usage-intervals', sessionId, nativeId, generation, parentId, report, offset],
-    queryFn: async ({signal}) => {
-      if (report) {
-        const {report:page}=await api.agent.conversationUsageReport(sessionId,
-          {...report,offset,...(parent?.group?{group:parent.group}:parentId?{parent:parentId}:{})},signal);
-        return page&&{rows:page.rows,next:null,nextOffset:page.next_offset,revision:undefined};
-      }
-      const {intervals}=await api.agent.conversationUsageIntervals(sessionId, {scope:'tab',...(parentId ? {parent:parentId} : {})}, signal);
-      const page=matches(intervals);
-      return page&&{rows:page.rows as UsageReportRow[],next:page.next_before,nextOffset:null,revision:page.revision};
-    },
+    queryKey: ['conversation-usage-intervals', sessionId, nativeId, generation, parentId, report],
+    queryFn: ({signal})=>read(undefined,signal),
     enabled: enabled && !!nativeId, retry: false, refetchOnWindowFocus:false,
   });
   const first = query.data;
@@ -195,29 +222,29 @@ function UsageLevel({scope,parent,depth=0}: {
     return () => clearTimeout(timer);
   }, [enabled, revision, first?.revision, query.refetch]);
   const history = useEarlierRows({rows: first?.rows ?? [], next: first?.next ?? null}, async (before, signal) => {
-    const result = matches((await api.agent.conversationUsageIntervals(sessionId, {scope:'tab',before,...(parentId ? {parent:parentId} : {})}, signal)).intervals);
+    const result = await read(before,signal);
     if (!result) throw new Error('Interval history changed');
-    return {rows:result.rows as UsageReportRow[],next:result.next_before};
-  });
+    return result;
+  },historyKey);
   const rows = history.rows.filter(row => row.historical || row.kind!=='open' && row.kind!=='unassigned' ||
     first?.rows.some(current => current.id===row.id));
-  if (enabled && query.isFetching && !first) return <TableStateRow columnCount={intervalColumnCount} loading>加载中…</TableStateRow>;
-  if (query.isError && !first) return <TableStateRow columnCount={intervalColumnCount} error onRetry={()=>void query.refetch()}>无法读取区间用量</TableStateRow>;
   const finalReply = !report?.sort && parent?.kind === 'final' ? rows.find(row => row.phase === 'final') : undefined;
-  return <>
-    {!rows.length && !history.before && <TableStateRow columnCount={intervalColumnCount}>暂无匹配的用量记录</TableStateRow>}
-    {finalReply&&<UsageRow key={finalReply.id} scope={scope} row={finalReply} depth={depth}/>}
-    {rows.filter(row=>row!==finalReply).map(row=><UsageRow key={row.id} scope={scope} row={row} depth={depth}/>)}
-    {history.error && <TableStateRow columnCount={intervalColumnCount} error>{history.error}</TableStateRow>}
-    {history.before && <TableDetailRow columnCount={intervalColumnCount}>
-      <button className="session-chat-older" type="button" style={{marginInlineStart:14*depth}} disabled={history.loading} onClick={()=>void history.load()}>
-        {history.loading ? '正在读取…' : parent ? '更多子项' : '更早的用量'}
-      </button>
-    </TableDetailRow>}
-    {(offset>0 || first?.nextOffset!=null)&&<TableDetailRow columnCount={intervalColumnCount}>
-      <ReportPageButtons offset={offset} next={first?.nextOffset??null} onChange={setOffset}/>
-    </TableDetailRow>}
-  </>;
+  const ordered = finalReply ? [finalReply,...rows.filter(row=>row!==finalReply)] : rows;
+  const page = useHistoryPagination(history,ordered,enabled,historyKey);
+  const loading = enabled && query.isFetching && !first || history.loading && !page.visible.length;
+  const body = loading ? <TableStateRow columnCount={intervalColumnCount} loading>加载中…</TableStateRow>
+    : query.isError && !first ? <TableStateRow columnCount={intervalColumnCount} error onRetry={()=>void query.refetch()}>无法读取区间用量</TableStateRow>
+    : page.visible.length ? page.visible.map(row=><UsageRow key={row.id} scope={scope} row={row} depth={depth}/>)
+    : !history.before ? <TableStateRow columnCount={intervalColumnCount}>暂无匹配的用量记录</TableStateRow>
+    : null;
+  const footer = (rows.length>0||history.before) && <HistoryFooter
+    label={parent?'用量明细':'agent 用量'} history={history} page={page}/>;
+  return {body,footer};
+}
+
+function UsageLevel({scope,parent,depth}: {scope:UsageScope;parent:UsageReportRow;depth:number}) {
+  const {body,footer}=useUsageLevel(scope,parent,depth);
+  return <>{body}{footer&&<TableDetailRow columnCount={intervalColumnCount}>{footer}</TableDetailRow>}</>;
 }
 
 function UsageRow({scope,row,depth}: {
@@ -285,7 +312,8 @@ export function ConversationUsageHistory({sessionId,nativeId,cost,billingMode,ge
   const reversed=!!from&&!!to&&from>to;
   const report:UsageReportQuery|undefined=!interval||table.active||from||to
     ? {view,timezone,from:from||undefined,to:to||undefined,...reportFields(table)} : undefined;
-  const scope={sessionId,nativeId,generation,revision,enabled:active&&supported};
+  const scope={sessionId,nativeId,generation,revision,enabled:active&&supported&&!reversed,report};
+  const {body,footer}=useUsageLevel(scope);
   return <section className="conversation-metadata-section">
     <h4>agent 用量</h4>
     <div className="conversation-usage-toolbar">
@@ -296,10 +324,8 @@ export function ConversationUsageHistory({sessionId,nativeId,cost,billingMode,ge
       <label>结束日期 <input type="date" aria-label="用量结束日期" value={to} onChange={event=>setTo(event.target.value)}/></label>
       {(table.active||from||to)&&<button type="button" onClick={()=>{table.reset();setFrom('');setTo('');}}>清除筛选和排序</button>}
     </div>
-    <TableFrame label="agent 用量" className="conversation-metadata-scroll conversation-interval-table" style={{minWidth:1120}}
-      header={<TableHeaders model={headers}/>}>
-      {reversed ? <TableStateRow columnCount={intervalColumnCount} error>结束日期应晚于或等于开始日期</TableStateRow>
-        : <UsageLevel key={JSON.stringify([nativeId,generation,report])} scope={{...scope,report}}/>}
-    </TableFrame>
+    <UsageTableFrame header={<TableHeaders model={headers}/>} footer={reversed?undefined:footer}>
+      {reversed ? <TableStateRow columnCount={intervalColumnCount} error>结束日期应晚于或等于开始日期</TableStateRow> : body}
+    </UsageTableFrame>
   </section>;
 }

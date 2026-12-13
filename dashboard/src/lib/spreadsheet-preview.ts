@@ -82,3 +82,25 @@ export function columnName(index: number): string {
   for (let number = index + 1; number > 0; number = Math.floor((number - 1) / 26)) result = String.fromCharCode(65 + (number - 1) % 26) + result;
   return result;
 }
+
+/** Repeat and clip merged cells where a page cuts through their row span. */
+export function spreadsheetPageRows(rows: readonly PreviewCell[][], start: number, end: number) {
+  if (start === 0 && end >= rows.length) return rows;
+  const occupied = new Map<number,number>();
+  const carried: Array<{column:number;cell:PreviewCell}> = [];
+  const visible: PreviewCell[][] = [];
+  for (let rowIndex=0; rowIndex<Math.min(rows.length,end); rowIndex++) {
+    const cells = rowIndex===start ? [...carried] : [];
+    let column = 0;
+    for (const cell of rows[rowIndex]) {
+      while ((occupied.get(column) ?? 0)>rowIndex) column++;
+      const last = rowIndex+(cell.rowSpan || 1);
+      if (last>rowIndex+1) for (let offset=0;offset<(cell.colSpan || 1);offset++) occupied.set(column+offset,last);
+      if (rowIndex>=start) cells.push({column,cell:{...cell,rowSpan:Math.min(last,end)-rowIndex}});
+      else if (last>start) carried.push({column,cell:{...cell,rowSpan:Math.min(last,end)-start}});
+      column += cell.colSpan || 1;
+    }
+    if (rowIndex>=start) visible.push(cells.sort((left,right)=>left.column-right.column).map(({cell})=>cell));
+  }
+  return visible;
+}

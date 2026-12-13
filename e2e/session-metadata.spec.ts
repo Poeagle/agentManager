@@ -365,10 +365,14 @@ test('shows retained interval pages and their details after a same-tab replaceme
     await expect(table.getByRole('button',{name:'展开历史未完成答复',exact:true})).toBeVisible();
   }
   await openDetails();
+  const pageSize = page.getByRole('group',{name:'agent 用量分页'}).getByRole('combobox',{name:'每页条数'});
+  await expect(pageSize).toHaveValue('all');
+  await expect(table.locator('tr[data-interval-kind="final"]')).toHaveCount(52);
+  await pageSize.selectOption('50');
   await expect(table.locator('tr[data-interval-kind="final"]')).toHaveCount(49);
   await table.getByRole('button',{name:'展开历史未完成答复',exact:true}).click();
   await expect(tokenCell(table, '172')).toBeVisible();
-  await table.getByRole('button',{name:'更早的用量'}).click();
+  await pageSize.selectOption('all');
   await expect(table.locator('tr[data-interval-kind="final"]')).toHaveCount(52);
   const earliest=table.locator('tr[data-interval-kind="final"]').last();
   await earliest.getByRole('button',{name:'轮次用量'}).click();

@@ -314,6 +314,16 @@ select:hover {
 
 /* Shared compact tables for platform lists and expandable detail rows. */
 .table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 6px; }
+.table-pagination { display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: 6px 12px; padding: 6px 0; min-width: 0; font-size: 12px; color: var(--text-secondary); }
+.table-pagination label, .table-page-navigation { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.table-page-navigation { font-variant-numeric: tabular-nums; }
+.table-pagination :is(select, button) { min-height: 28px; border: 1px solid var(--border); border-radius: 5px; background: var(--bg-primary); color: var(--text-primary); }
+.table-pagination select { padding-inline: 6px; }
+.table-pagination button { display: inline-grid; place-items: center; min-width: 30px; }
+.table-pagination :is(select, button):not(:disabled) { cursor: pointer; }
+.table-pagination button:not(:disabled):hover { background: var(--bg-tertiary); }
+.table-pagination button:disabled { opacity: .4; }
+
 .data-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 12px; color: var(--text-primary); }
 .data-table > thead > tr > th { position: sticky; top: 0; z-index: 1; background: var(--bg-tertiary); color: var(--text-secondary); font-weight: 500; text-align: left; white-space: nowrap; }
 .data-table > thead > tr > th,

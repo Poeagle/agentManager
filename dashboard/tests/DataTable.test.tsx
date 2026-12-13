@@ -1,3 +1,4 @@
+import { Fragment } from 'react';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
@@ -33,4 +34,36 @@ it('preserves headers and nested row structure through loading, empty, and faile
 });
 it('provides complete plain cell text on hover in management tables',async()=>{
  const user=userEvent.setup();render(<div className="manager-ui"><List/></div>);const cell=screen.getByText('B').closest('td')!;await user.hover(cell);expect(cell).toHaveAttribute('title','B');
+});
+
+it('paginates sorted parent records together with their expanded details', async () => {
+  const user = userEvent.setup();
+  function ExpandedList() {
+    const model = useTableModel(Array.from({length:12},(_,index)=>12-index),[
+      {key:'name',title:'名称',kind:'number',value:id=>id},
+    ]);
+    return <DataTable label="项目" model={model}>
+      {model.rows.map(id=><Fragment key={id}><tr><td>项目 {id}</td></tr>
+        <TableDetailRow columnCount={1}>详情 {id}</TableDetailRow>
+      </Fragment>)}
+    </DataTable>;
+  }
+  render(<ExpandedList/>);
+  const table = within(screen.getByRole('table',{name:'项目'}));
+  const controls = within(screen.getByRole('group',{name:'项目分页'}));
+  const size = controls.getByRole('combobox',{name:'每页条数'});
+  expect(size).toHaveValue('all');
+  expect(table.getAllByRole('row')).toHaveLength(25);
+  await user.selectOptions(size,'10');
+  expect(controls.getByText('共 12 条')).toBeVisible();
+  expect(table.queryByText('详情 1',{exact:true})).not.toBeInTheDocument();
+  await user.click(controls.getByRole('button',{name:'下一页'}));
+  expect(table.getByText('详情 1',{exact:true})).toBeVisible();
+  expect(table.queryByText('项目 12',{exact:true})).not.toBeInTheDocument();
+  await user.click(table.getByRole('button',{name:'名称排序'}));
+  expect(controls.getByRole('button',{name:'上一页'})).toBeDisabled();
+  expect(table.getAllByRole('row')[1]).toHaveTextContent('项目 1');
+  expect(table.queryByText('详情 12',{exact:true})).not.toBeInTheDocument();
+  await user.selectOptions(size,'all');
+  expect(table.getByText('详情 12',{exact:true})).toBeVisible();
 });

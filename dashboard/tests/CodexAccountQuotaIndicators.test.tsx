@@ -164,12 +164,12 @@ it('opens the shared Provider dialog for Claude and loads only the selected usag
   expect(first).toHaveAttribute('aria-selected','true');
   expect(await dialog.findByLabelText('统计维度')).toBeVisible();
   expect(vi.mocked(fetchJSON).mock.calls.map(([path])=>path).filter(path=>path.includes('/insights')))
-    .toEqual(['/claude/environments/anthropic/insights?dimension=day']);
+    .toEqual(['/claude/environments/anthropic/insights?dimension=day&limit=100']);
   fireEvent.keyDown(first,{key:'ArrowRight'});
   expect(dialog.getByRole('tabpanel',{name:'claude-provider:team'})).toBeVisible();
   fireEvent.change(dialog.getByLabelText('统计维度'),{target:{value:'hour'}});
   await waitFor(()=>expect(vi.mocked(fetchJSON).mock.calls.map(([path])=>path))
-    .toContain('/claude/environments/claude-provider%3Ateam/insights?dimension=hour'));
+    .toContain('/claude/environments/claude-provider%3Ateam/insights?dimension=hour&limit=100'));
   expect(vi.mocked(fetchJSON).mock.calls.every(([path])=>path.startsWith('/claude/'))).toBe(true);
 });
 

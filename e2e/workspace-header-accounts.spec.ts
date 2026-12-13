@@ -96,7 +96,7 @@ test('keeps a single Codex entry and switches Provider pages on narrow screens',
     {id:'hidden',name:'Hidden Provider',enabled:true,can_control:false},
   ]}}));
   let walletAvailable = true;
-  await page.route('**/api/claude/environments/*/balance',route=>walletAvailable
+  await page.route(/\/api\/claude\/environments\/[^/]+\/balance(?:\?.*)?$/,route=>walletAvailable
     ? route.fulfill({json:{status:'available',amount:44.72,currency:'CNY',todayActualCost:1.05}})
     : route.fulfill({status:503,json:{error:'余额暂不可用'}}));
   await page.route('**/api/claude/environments/*/insights*',route=>{

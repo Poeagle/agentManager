@@ -95,7 +95,7 @@ test('projects and engines can be compared and edited in rows on desktop and pho
   await page.request.put('/api/settings',{data:{settings:{statusline_prompted:'true',app_theme:'light'}}});
   const {user} = await (await page.request.post('/api/users',{data:{username:'project-member',display_name:'项目协作者',password:'test-password'}})).json();
   const projects = [];
-  for (const name of ['Console','Dashboard','Design System','Workspace']) {
+  for (const name of ['Console','Dashboard','Design System','Workspace',...Array.from({length:11},(_,index)=>'分页项目 '+(index+1))]) {
     const path = join(process.cwd(),'.test-data','e2e','matrix',name);
     mkdirSync(path,{recursive:true});
     const {project} = await (await page.request.post('/api/projects',{data:{name,path}})).json();
@@ -121,6 +121,21 @@ test('projects and engines can be compared and edited in rows on desktop and pho
     await expect(table.getByRole('columnheader',{name,exact:true})).toBeVisible();
   }
   await expect(first.getByRole('combobox')).toHaveCount(0);
+  const pagination = panel.getByRole('group',{name:'项目与工具权限分页'});
+  const size = pagination.getByRole('combobox',{name:'每页条数'});
+  const search = panel.getByRole('searchbox',{name:'搜索项目'});
+  await expect(size).toHaveValue('all');
+  await expect(table.getByText('分页项目 11',{exact:true})).toBeVisible();
+  await search.fill('分页项目');
+  await expect(table.locator('tbody > tr')).toHaveCount(11);
+  await size.selectOption('10');
+  await expect(table.locator('tbody > tr')).toHaveCount(10);
+  await pagination.getByRole('button',{name:'下一页'}).click();
+  await expect(table.locator('tbody > tr')).toHaveCount(1);
+  await expect(pagination.getByRole('button',{name:'下一页'})).toBeDisabled();
+  expect(await pagination.evaluate(node=>node.previousElementSibling?.querySelector('table')?.getAttribute('aria-label'))).toBe('项目与工具权限');
+  await size.selectOption('all');
+  await search.clear();
   await panel.getByRole('button',{name:'编辑',exact:true}).click();
   await first.getByRole('combobox').selectOption('write');
   await expect(first.getByText('待保存')).toBeVisible();
@@ -154,6 +169,10 @@ test('projects and engines can be compared and edited in rows on desktop and pho
       expect(detail.width).toBeGreaterThan(340);
     }
     await page.screenshot({path:testInfo.outputPath(`permission-projects-${width}.png`)});
+    await size.scrollIntoViewIfNeeded();
+    await expect(size).toBeInViewport();
+    expect(await pagination.evaluate(node=>node.scrollWidth<=node.clientWidth)).toBe(true);
+    await search.scrollIntoViewIfNeeded();
     await panel.getByRole('button',{name:'Engine',exact:true}).click();
     const engines = panel.getByRole('table',{name:'Engine 权限'});
     await expect(engines.getByRole('combobox')).toHaveCount(5);

@@ -111,7 +111,7 @@
   .conversation-detail-tabs button { padding-inline: 8px; }
 }
 
-.conversation-usage-toolbar,.conversation-usage-pagination {
+.conversation-usage-toolbar {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -120,7 +120,7 @@
 }
 .conversation-usage-toolbar { margin-bottom: 8px; }
 .conversation-usage-toolbar label { display: inline-flex; align-items: center; gap: 5px; }
-.conversation-usage-toolbar :is(input,select,button),.conversation-usage-pagination button {
+.conversation-usage-toolbar :is(input,select,button) {
   min-height: 29px;
   padding: 3px 7px;
   border: 1px solid var(--border);
@@ -129,8 +129,6 @@
   color: var(--text-primary);
 }
 .conversation-usage-toolbar select { min-width: 68px; }
-.conversation-usage-pagination { justify-content: flex-end; margin: 5px 0; }
-.conversation-usage-pagination button:disabled { opacity: .45; }
 .conversation-interval-table .data-table thead th { padding-inline: 6px; }
 .conversation-interval-table .smart-table-heading { gap: 4px; }
 .conversation-interval-table .smart-table-sort { gap: 3px; }

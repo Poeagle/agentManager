@@ -1,10 +1,28 @@
 import {MarkdownDiagramPre} from './MermaidDiagram';
-import { memo,type ReactNode } from 'react';
+import { Children, cloneElement, isValidElement, memo, useState, type ReactNode } from 'react';
+import { documentLineTargetClass } from '../lib/document-line';
+import { TablePagination, tablePageRows, useTablePagination } from './table/TablePagination';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
 export function MarkdownTable({children,className='my-3 max-w-full overflow-x-auto rounded-md'}:{children:ReactNode;className?:string}) {
-  return <div role="region" aria-label="横向滚动表格" tabIndex={0} className={className}><table style={{width:'max-content',minWidth:'100%',margin:0}}>{children}</table></div>;
+  const sections = Children.toArray(children);
+  const body = sections.find(section=>isValidElement<{children?:ReactNode}>(section)&&section.type==='tbody');
+  const rows = isValidElement<{children?:ReactNode}>(body) ? Children.toArray(body.props.children).filter(isValidElement) : [];
+  const pagination = useTablePagination(rows.length);
+  const targetRow = rows.findIndex(row=>isValidElement<{className?:string}>(row)&&row.props.className?.split(' ').includes(documentLineTargetClass));
+  const [lastTarget,setLastTarget] = useState(targetRow);
+  if (lastTarget!==targetRow) {
+    setLastTarget(targetRow);
+    if (targetRow>=0 && pagination.pageSize!=='all') pagination.setPage(Math.floor(targetRow/pagination.pageSize));
+  }
+  const paged = isValidElement<{children?:ReactNode}>(body)&&pagination.pageSize!=='all'
+    ? sections.map(section=>section===body?cloneElement(body,{},tablePageRows(rows,pagination)):section)
+    : children;
+  return <>
+    <div role="region" aria-label="横向滚动表格" tabIndex={0} className={className}><table style={{width:'max-content',minWidth:'100%',margin:0}}>{paged}</table></div>
+    {rows.length>0&&<TablePagination label="表格" pagination={pagination}/>}
+  </>;
 }
 
 const components: Components = {

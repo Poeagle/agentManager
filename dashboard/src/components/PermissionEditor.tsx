@@ -3,7 +3,8 @@ import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {Check, Plus, RotateCcw, Search, X} from 'lucide-react';
 import {api, type FeatureDefinition, type FeatureLimits, type MyPermissions, type PermissionGrants} from '../lib/api';
 import {hasPermission} from '../lib/permissions';
-import {DataTable, TableDetailRow, TableExpandButton} from './table/DataTable';
+import {DataTable, TableDetailRow, TableExpandButton, TableStateRow} from './table/DataTable';
+import {tablePageRows,useTablePagination} from './table/TablePagination';
 import {useTableModel, type TableColumn} from './table/use-table-model';
 
 export function PermissionDirectory<T extends {id:string; name:string}>({label, items, columns, create, children, message}: {
@@ -29,8 +30,10 @@ export function PermissionDirectory<T extends {id:string; name:string}>({label, 
   const matches = items.filter(item => !term || [item.name,...columns.map(column => column.value(item))]
     .some(value => String(value ?? '').toLowerCase().includes(term)));
   const model = useTableModel(matches, [{key:'name',title:label,value:item=>item.name}, ...shown]);
-  const visible = new Set(model.rows.map(item => item.id));
-  // Keep edited rows mounted through filtering. Activity suspends hidden query subscriptions.
+  const pagination = useTablePagination(model.rows.length, {resetKey:JSON.stringify([search,model.sort,model.filters])});
+  const pageRows = tablePageRows(model.rows,pagination);
+  const visible = new Set(pageRows.map(item => item.id));
+  // Keep edited rows mounted off-page and through filtering. Activity suspends hidden subscriptions.
   const hidden = items.filter(item => opened.has(item.id) && !visible.has(item.id));
   function created(id:string) {
     setCreating(false); setSearch(''); model.reset();
@@ -39,7 +42,6 @@ export function PermissionDirectory<T extends {id:string; name:string}>({label, 
   return <div className="permission-directory" ref={directory}>
     <div className="permission-tools">
       <label className="permission-search"><Search size={15}/><input type="search" className="bg-transparent" aria-label={`搜索${label}`} placeholder={`搜索${label}`} value={search} onChange={event=>setSearch(event.target.value)}/></label>
-      <small>共 {model.rows.length} 项</small>
       {model.active && <button type="button" onClick={model.reset}>重置筛选</button>}
       {message}
       {create && <button type="button" className="permission-create ml-auto" onClick={()=>setCreating(!creating)}>
@@ -48,9 +50,9 @@ export function PermissionDirectory<T extends {id:string; name:string}>({label, 
     </div>
     <div className="permission-scroll">
       {creating && create && <div className="permission-detail permission-new">{create(created)}</div>}
-      <DataTable label={`${label}列表`} model={model} expandable fitWidth className="permission-list">
-        {!model.rows.length && <tr><td colSpan={shown.length+2}>暂无匹配的{label}</td></tr>}
-        {[...model.rows,...hidden].map(item => {
+      <DataTable label={`${label}列表`} model={model} pagination={pagination} expandable fitWidth className="permission-list">
+        {!model.rows.length && <TableStateRow columnCount={shown.length+2}>暂无匹配的{label}</TableStateRow>}
+        {[...pageRows,...hidden].map(item => {
           const expanded = !!opened.get(item.id) && visible.has(item.id);
           const toggle = () => setOpened(previous => new Map(previous).set(item.id,!expanded));
           const name = item.name;
@@ -149,7 +151,7 @@ export function EffectivePermissions({permissions, grants, limits, personal, dis
       <label className="permission-search"><Search size={15}/><input type="search" placeholder="搜索功能" aria-label="搜索功能" value={search} onChange={event=>setSearch(event.target.value)}/></label>
       {model.active && <button onClick={model.reset}>重置筛选</button>}
     </div>
-    <DataTable label={role?'角色授权':'功能权限'} model={model} fitWidth className="permission-results" empty={!model.rows.length} emptyMessage="没有匹配的功能">
+    <DataTable label={role?'角色授权':'功能权限'} model={model} resetPageKey={search} fitWidth className="permission-results" empty={!model.rows.length} emptyMessage="没有匹配的功能">
       {model.rows.map(item=><tr key={item.key}>
         <td><small>{item.group}</small></td><td>{item.label}</td><td>{item.source}</td>
         <td><span className="feature-result" data-denied={['禁止','无权限'].includes(item.result)}>{item.result}</span></td>
@@ -186,7 +188,7 @@ export function FeatureEditor({features, limits, inherited, saved, onChange, dis
       <label className="flex items-center gap-2"><input type="checkbox" checked={restricted} onChange={event=>setRestricted(event.target.checked)}/>只看受限项</label>
       {actions}
     </div>
-    <DataTable label="功能权限" model={model} fitWidth className={`feature-table ${inherited ? 'personal' : ''}`} empty={!model.rows.length} emptyMessage="没有匹配的功能">
+    <DataTable label="功能权限" model={model} resetPageKey={JSON.stringify([search,restricted])} fitWidth className={`feature-table ${inherited ? 'personal' : ''}`} empty={!model.rows.length} emptyMessage="没有匹配的功能">
       {model.rows.map(({key,group,label,levels,personal,role,effective})=>
         <tr key={key} data-limited={!!effective}>
           <td><small>{group}</small></td>

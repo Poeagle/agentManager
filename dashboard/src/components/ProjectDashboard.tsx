@@ -5,7 +5,8 @@ import { createPortal } from 'react-dom';
 import { useQuery, useQueries, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, type Project } from '../lib/api';
 import { hasPermission, usePermissions } from '../lib/permissions';
-import ReactMarkdown from 'react-markdown';
+import ReactMarkdown, { type Components } from 'react-markdown';
+import {MarkdownTable} from './AiReply';
 import remarkGfm from 'remark-gfm';
 import {
   Plus,
@@ -60,6 +61,8 @@ function prevFolderName(path: string): string {
 function errorMessage(error: unknown, fallback: string): string {
   return error instanceof Error && error.message ? error.message : fallback;
 }
+
+const projectMarkdownComponents: Components = {table:({children})=><MarkdownTable>{children}</MarkdownTable>};
 
 const inputStyle = {
   background: 'var(--bg-tertiary)',
@@ -609,7 +612,7 @@ function ProjectForm({
                           </div>
                           <div className="flex-1 overflow-y-auto px-8 py-6">
                             <div className="markdown-preview" style={{ color: 'var(--text-primary)' }}>
-                              <ReactMarkdown remarkPlugins={[remarkGfm]}>{claudeMd || '*No content*'}</ReactMarkdown>
+                              <ReactMarkdown remarkPlugins={[remarkGfm]} components={projectMarkdownComponents}>{claudeMd || '*No content*'}</ReactMarkdown>
                             </div>
                           </div>
                         </div>
@@ -664,7 +667,7 @@ function ProjectForm({
                           </div>
                           <div className="flex-1 overflow-y-auto px-8 py-6">
                             <div className="markdown-preview" style={{ color: 'var(--text-primary)' }}>
-                              <ReactMarkdown remarkPlugins={[remarkGfm]}>{agentsMd || '*No content*'}</ReactMarkdown>
+                              <ReactMarkdown remarkPlugins={[remarkGfm]} components={projectMarkdownComponents}>{agentsMd || '*No content*'}</ReactMarkdown>
                             </div>
                           </div>
                         </div>
@@ -1313,7 +1316,7 @@ export function ProjectDashboard({ onOpenProject, onOpenSession, onOpenHarness, 
             {projectTable.active && <div className="flex items-center gap-3 text-xs" style={{ color: 'var(--text-secondary)' }}>
               <span>{projectTable.rows.length} / {projects.length} 个项目</span><TableActionButton  onClick={projectTable.reset}>清除排序和筛选</TableActionButton>
             </div>}
-            <DataTable label="项目列表" model={projectTable} minWidth={980} expandable actions columnWidths={['w-[190px]', 'w-[144px]', 'w-[120px]', '', 'w-[164px]', 'w-[128px]']}
+            <DataTable label="项目列表" model={projectTable} resetPageKey={searchQuery} minWidth={980} expandable actions columnWidths={['w-[190px]', 'w-[144px]', 'w-[120px]', '', 'w-[164px]', 'w-[128px]']}
               loading={loadingProjects} error={projectsError?.message} onRetry={() => { void queryClient.invalidateQueries({ queryKey: ['projects'] }); }}
               empty={projectTable.rows.length === 0} emptyMessage={searchQuery || projectTable.active ? '没有匹配的项目' : canCreateProjects ? '暂无项目，添加项目目录后即可开始。' : '你目前没有被分配任何项目，请联系管理员。'}>{projectTable.rows.map((project) => {
                   const expanded = expandedProjects.has(project.id);
