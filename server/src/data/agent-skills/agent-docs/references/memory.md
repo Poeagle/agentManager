@@ -6,7 +6,17 @@ agent 归档在磁盘按消息加密。按当前 agent 权限使用 `history` �
 
 「新开」会在新会话就绪后返回，旧记录随后归档和清理。查询历史时，`archive_state: pending` 表示旧记录尚在归档，看到空结果时可稍后重查。`archive_state: failed` 表示归档失败，旧记录仍保留在项目会话历史中。
 
-用 [`platform_api.invoke_tool`](mcp.md#按需加载工具) 调用 `history`，查询当前 agent 时只传搜索或读取参数。连接失败时用当前 agent 凭据运行下方 `read-tab-memory`。服务重载期间客户端最多等待 45 秒，连接错误和无匹配结果由回执区分。
+用 [`platform_api.invoke_tool`](mcp.md#按需加载工具) 回查本 agent 的对话归档。以下两组参数分别浏览最近消息和读取选中的正文，将搜索返回的 `id` 填入 `message_id`。带 `query` 时按关键词搜索。
+
+```json
+{"action":"invoke_tool","tool":"history","arguments":{"action":"search","limit":5}}
+```
+
+```json
+{"action":"invoke_tool","tool":"history","arguments":{"action":"read","message_id":"<搜索返回的 id>"}}
+```
+
+连接失败时用当前 agent 凭据运行下方 `read-tab-memory`。服务重载期间客户端最多等待 45 秒，连接错误和无匹配结果由回执区分。
 
 `history.search` 每页 1–20 条，默认 12 条。读取更早的记录时把 `next_before` 传回 `before`。
 

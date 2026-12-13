@@ -54,8 +54,16 @@ it('packs only the five newest rounds and adds the history lookup guide before t
   expect(parsed.context).toMatchObject({older_omitted: true, omitted_turns: 2});
   expect(result.input).toContain(`</agentmanager_brief_context>\n\n${CONVERSATION_HISTORY_HINT}\n\n当前需求：`);
   expect(parsed.input).toBe('下一项需求');
-  const saved = result.input.replace(CONVERSATION_HISTORY_HINT, '如需查看更早的对话，请调用平台 MCP 的 `history` 工具。');
-  expect(parseBriefContext(saved)).toMatchObject({context:parsed.context,input:parsed.input});
+  expect(result.input).toContain('tool=history');
+  expect(result.input).toContain('arguments.action=search');
+  expect(result.input).toContain('arguments.action=read 按 message_id');
+  for (const savedGuide of [
+    '查更早对话时用 platform_api.invoke_tool 调用 history.search。',
+    '如需查看更早的对话，请调用平台 MCP 的 `history` 工具。',
+  ]) {
+    const saved = result.input.replace(CONVERSATION_HISTORY_HINT, savedGuide);
+    expect(parseBriefContext(saved)).toMatchObject({context:parsed.context,input:parsed.input});
+  }
 });
 
 it('collects every available input and conclusion, one visible progress item, and attachment references',async()=>{
