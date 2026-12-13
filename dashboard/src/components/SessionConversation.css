@@ -910,11 +910,18 @@ button.session-chat-message-attachment:hover,.session-chat-inline-attachment-pre
 .session-chat-batch .session-batch-send:disabled {background:var(--bg-secondary);border-color:var(--border);color:var(--text-muted);opacity:1;cursor:default;}
 .session-batch-send:not(:disabled):hover {filter:brightness(1.08);}
 .session-batch-send:focus-visible {outline:2px solid var(--accent);outline-offset:3px;}
-.session-chat-message.user:has(> .session-chat-body--batch) {width:max(50%, 228px);container-type:inline-size;}
-.session-chat-message.user .session-chat-body--batch {width:fit-content;max-width:100%;flex-wrap:nowrap;align-items:center;padding:0;background:transparent;}
-.session-chat-message.user .session-chat-body--batch:has(.conversation-action-button) {flex-wrap:wrap;}
-.session-chat-message.user .session-chat-body--batch:has(.conversation-action-button) .session-chat-user-text {flex-basis:10rem;}
-@container(max-width:320px) {.session-chat-body--batch .session-chat-message-meta time {display:none;}}
+.session-chat-message.user:has(> .session-chat-body--card) {width:max(50%, 228px);container-type:inline-size;}
+.session-chat-message.user .session-chat-body--card {width:fit-content;max-width:100%;margin-left:auto;flex-wrap:nowrap;align-items:center;padding:0;background:transparent;}
+.session-chat-body--card > :first-child {min-width:0;}
+.session-chat-message.user .session-chat-body--card:has(.conversation-action-button) {flex-wrap:wrap;}
+.session-chat-message.user .session-chat-body--card:has(.conversation-action-button) > :first-child {flex:1 1 10rem;}
+@container(max-width:320px) {.session-chat-body--card .session-chat-message-meta time {display:none;}}
+.conversation-user-card {position:relative;isolation:isolate;margin-left:auto;}
+.conversation-user-card > button::after {content:"";position:absolute;inset:0;cursor:pointer;}
+.conversation-user-card:has(> button:focus-visible) {outline:2px solid var(--accent);outline-offset:-2px;}
+.conversation-user-card :is(.session-chat-user-text,.session-chat-message-attachments,.session-chat-message-attachment) {white-space:nowrap;}
+.conversation-user-card button.session-chat-message-attachment {position:relative;z-index:1;}
+.conversation-batch-details .session-chat-message-attachments {white-space:pre-wrap;}
 .conversation-batch-details {display:flex;flex-direction:column;gap:16px;}
 .conversation-batch-details>section {padding:0 0 16px;border-bottom:1px solid var(--border);overflow-wrap:anywhere;}
 .conversation-batch-details>section:last-child {border:0;padding-bottom:0;}

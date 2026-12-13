@@ -637,8 +637,9 @@ test('Channels has one persistent workspace per bot and can switch chats and add
   await retryContext.click();
   await expect(workspace.getByRole('button',{name:/平台信息/})).toBeVisible();
   await contextSummary.click();
-  // A channel in the main workspace must inherit the same app palette as a project.
-  await expect(workspace.locator('.session-chat-message.user .session-chat-body')).not.toHaveCSS('background-color','rgba(0, 0, 0, 0)');
+  const userCard = workspace.locator('.session-chat-message.user .session-chat-body');
+  await expect(userCard).toHaveCSS('background-color','rgba(0, 0, 0, 0)');
+  await expect(userCard.getByRole('button',{name:'查看消息全文'})).toBeVisible();
   await expect(workspace.getByRole('group',{name:'会话显示方式'}).getByRole('button',{name:'对话',exact:true})).toBeVisible();
   const displayMode = workspace.getByRole('group',{name:'会话显示方式'});
   const daily = workspace.getByRole('group',{name:'当前用户今日用量'});

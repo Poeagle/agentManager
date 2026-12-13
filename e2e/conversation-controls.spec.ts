@@ -233,7 +233,13 @@ test('model controls use native capabilities and a docked file stays readable wh
    if(width > 390) expect(Math.abs(longBounds.width - contentWidth / 2)).toBeLessThan(1);
    expect(overflow).toBeLessThanOrEqual(1);
    for(const card of [sentBatch,longBatch]){
-    const timestamp=card.locator('xpath=ancestor::article').locator('.session-chat-message-meta time');
+    const article=card.locator('xpath=ancestor::article');
+    const timestamp=article.locator('.session-chat-message-meta time');
+    const rightGap=await article.evaluate(row=>{
+     const feed=row.closest('.session-chat-feed')!;
+     return feed.getBoundingClientRect().right-row.querySelector('.session-chat-message-meta')!.getBoundingClientRect().right;
+    });
+    expect(Math.abs(rightGap)).toBeLessThan(1);
     if(width>390){
      await expect(timestamp).toBeVisible();
      const button=(await card.boundingBox())!;

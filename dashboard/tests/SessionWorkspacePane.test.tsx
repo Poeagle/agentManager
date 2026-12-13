@@ -215,6 +215,17 @@ describe('chat/raw terminal display',()=>{
     const get=vi.spyOn(api.agent,'controls').mockResolvedValue({...cached,can_edit:true} as any);
     try{render(<QueryClientProvider client={client}><SessionWorkspacePane session={session} userId="u" active renderTerminal={(_visible,_suspended,ready)=><button onClick={ready}>测试终端就绪</button>}/></QueryClientProvider>);const select=await screen.findByRole('combobox',{name:'选择模型'});expect(select).toBeDisabled();fireEvent.click(screen.getByText('测试终端就绪'));await waitFor(()=>expect(select).toBeEnabled());expect(get).toHaveBeenCalledTimes(1);}finally{get.mockRestore();}
   });
+  it('opens the complete ordinary message while keeping the attachment independently accessible',async()=>{
+    page.messages=[{id:'image-user',role:'user',text:'查看结果\n第二行',timestamp:null,attachments:[{kind:'image',name:'image.png',path:'/project/image.png',offset:0}]}];
+    mount();
+    const image=await screen.findByRole('button',{name:'打开附件 image.png'});
+    const open=screen.getByRole('button',{name:'查看消息全文'});
+    expect(open).not.toContainElement(image);
+    fireEvent.click(open);
+    const dialog=screen.getByRole('dialog',{name:'消息详情'});
+    expect(dialog.textContent).toContain('图片 1查看结果\n第二行');
+    expect(within(dialog).getByRole('button',{name:'打开附件 image.png'})).toBeVisible();
+  });
   it('does not preserve native trailing newlines before inline image text',async()=>{
     page.messages=[{id:'image-user',role:'user',text:'这段正文\n\n',timestamp:null,attachments:[{kind:'image',name:'image.png',path:'/project/image.png'}]}];mount();const image=await screen.findByRole('button',{name:'打开附件 image.png'});const parent=image.closest('.session-chat-user-text')!;expect(image.previousSibling?.textContent).toBe('这段正文');expect(parent).toHaveTextContent('这段正文图片 1');expect(parent.querySelector('img')).toBeNull();
   });

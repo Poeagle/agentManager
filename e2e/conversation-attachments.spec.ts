@@ -109,7 +109,9 @@ test('chat uploads pasted images and dropped files, retains drafts, and restores
   expect(readFileSync(posted.attachments[1].path,'utf8')).toBe('attachment payload');
   await expect.poll(()=>nativeInputs.length).toBe(1);
   const text=nativeInputs.at(-1).input[0].text;expect(text).toContain('前文[Image #1]后文');expect(nativeInputs.at(-1).input[0].text_elements).toEqual([{byteRange:{start:6,end:16},placeholder:'[Image #1]'}]);
-  appendFileSync(log,entry('response_item',{type:'message',role:'user',content:[{type:'input_text',text},...posted.attachments.filter((item:any)=>item.kind==='image').flatMap((item:any,index:number)=>[{type:'input_text',text:`<image name=[Image #${index+1}] path="${item.path}">`},{type:'input_image',image_url:'data:image/png;base64,'}])]})+entry('event_msg',{type:'task_complete',last_agent_message:'已接收图片和文件。'}));
+  appendFileSync(log,entry('response_item',{type:'message',role:'user',content:[{type:'input_text',text},...posted.attachments.filter((item:any)=>item.kind==='image').flatMap((item:any,index:number)=>[{type:'input_text',text:`<image name=[Image #${index+1}] path="${item.path}">`},{type:'input_image',image_url:'data:image/png;base64,'}])]})+
+    entry('response_item',{type:'message',id:'attachment-final',role:'assistant',phase:'final_answer',internal_chat_message_metadata_passthrough:{turn_id:'attachment-turn'},content:[{type:'output_text',text:'已接收图片和文件。'}]})+
+    entry('event_msg',{type:'task_complete',turn_id:'attachment-turn'}));
   publishFinal(id,'attachment-turn','attachment-final','已接收图片和文件。');
   await expect(chat.getByText('已接收图片和文件。',{exact:true})).toBeVisible();
   await expect(chat.getByRole('button',{name:'打开附件 截图.png'})).toHaveCount(1);
@@ -122,6 +124,23 @@ test('chat uploads pasted images and dropped files, retains drafts, and restores
   await input.fill('预览后保留草稿');
   const thumb=chat.getByRole('button',{name:'打开附件 截图.png'});await thumb.scrollIntoViewIfNeeded();await expect(thumb).toHaveText('图片 1');await expect(thumb.locator('xpath=ancestor::*[contains(@class,"session-chat-user-text")]')).toContainText('前文图片 1说明.txt后文');const sentLayout=await thumb.evaluate(node=>{const text=node.previousSibling!,range=document.createRange();range.setStart(text,(text.textContent?.length||1)-1);range.setEnd(text,text.textContent?.length||1);const label=document.createRange();label.selectNodeContents(node);return {text:range.getBoundingClientRect().y,image:label.getBoundingClientRect().y};});expect(Math.abs(sentLayout.text-sentLayout.image)).toBeLessThan(3);await page.screenshot({path:testInfo.outputPath('sent-inline-image.png')});await expect(thumb.locator('img')).toHaveCount(0);
   const location=page.url(),tabs=page.context().pages().length,area=chat.locator('.session-chat-scroll'),position=await area.evaluate(node=>node.scrollTop);
+  const sentRow=thumb.locator('xpath=ancestor::article');
+  await expect(sentRow.locator('.session-chat-body')).toHaveCSS('background-color','rgba(0, 0, 0, 0)');
+  await expect(sentRow.locator('.conversation-card-chevron')).toBeVisible();
+  const messageDialog=page.getByRole('dialog',{name:'消息详情'});
+  for (const size of [{width:390,height:844}, desktop]) {
+    await page.setViewportSize(size);
+    const gap=await sentRow.evaluate(row=>{
+      const feed=row.closest('.session-chat-feed')!;
+      return feed.getBoundingClientRect().right-row.querySelector('.session-chat-message-meta')!.getBoundingClientRect().right;
+    });
+    expect(Math.abs(gap)).toBeLessThan(1);
+    await page.screenshot({path:testInfo.outputPath(`message-card-${size.width}.png`)});
+    await sentRow.getByRole('button',{name:'查看消息全文'}).click({timeout:4000});
+    await expect(messageDialog).toContainText('前文图片 1说明.txt后文');
+    await page.keyboard.press('Escape');
+    await expect(messageDialog).toHaveCount(0);
+  }
   await thumb.hover();const sentHover=page.getByRole('tooltip',{name:'图片缩略预览 · 截图.png'});await expect(sentHover).toBeVisible();await expect.poll(()=>sentHover.getByRole('img').evaluate((img:HTMLImageElement)=>img.naturalWidth)).toBe(1008);expect(page.url()).toBe(location);await expect(input).toHaveText('预览后保留草稿');await thumb.click();await expect(sentHover).toHaveCount(0);const image=page.getByRole('dialog',{name:'图片预览 · 截图.png'});await expect(image).toBeVisible();await image.getByRole('button',{name:'放大图片'}).click();await expect(image.getByLabel('图片缩放比例')).toContainText('%');await page.screenshot({path:testInfo.outputPath('image-centered.png')});await page.keyboard.press('Escape');await expect(image).toHaveCount(0);expect(page.url()).toBe(location);expect(page.context().pages()).toHaveLength(tabs);await expect(input).toHaveText('预览后保留草稿');expect(await area.evaluate(node=>node.scrollTop)).toBe(position);
   await chat.getByRole('button',{name:'打开附件 说明.txt'}).click();const file=page.getByRole('dialog',{name:'文件预览 · 说明.txt'});await expect(file).toContainText('attachment payload');await page.keyboard.press('Control+w');await expect(file).toHaveCount(0);await expect(input).toHaveText('预览后保留草稿');
   writeFileSync(join(path,'REPORT.md'),'# 完整审查报告\n\n结果已经核对。\n');appendFileSync(log,entry('response_item',{type:'message',id:'report-link',role:'assistant',phase:'final_answer',internal_chat_message_metadata_passthrough:{turn_id:'report-turn'},content:[{type:'output_text',text:'报告已生成：[查看完整报告](REPORT.md)'}]}));publishFinal(id,'report-turn','report-link','报告已生成：[查看完整报告](REPORT.md)');await chat.getByRole('link',{name:'查看完整报告'}).click();const report=page.getByRole('dialog',{name:'文件预览 · REPORT.md'});await expect(report.getByRole('heading',{name:'完整审查报告'})).toBeVisible();await page.screenshot({path:testInfo.outputPath('file-centered.png')});await page.keyboard.press('Escape');await expect(report).toHaveCount(0);await expect(input).toHaveText('预览后保留草稿');

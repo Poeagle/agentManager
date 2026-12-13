@@ -55,7 +55,9 @@ test('chat hides tool logs, sends to the same live session and switches to its o
 
 await expect(progress).not.toContainText('检查已完成。');
   await page.screenshot({path:testInfo.outputPath('progress-timeline.png')});
-  expect(await chat.locator('.session-chat-message.user .session-chat-body').evaluate(node=>getComputedStyle(node).backgroundColor)).not.toBe(await chat.locator('.session-chat-message.assistant').first().evaluate(node=>getComputedStyle(node).backgroundColor));
+  const userCard=chat.locator('.session-chat-message.user .session-chat-body');
+  await expect(userCard).toHaveCSS('background-color','rgba(0, 0, 0, 0)');
+  await expect(userCard.getByRole('button',{name:'查看消息全文'})).toBeVisible();
   await expect.poll(async()=>{const data=await(await page.request.get('/api/sessions')).json();return data.sessions.find((item:{id:string})=>item.id===session.id)?.status;}).toBe('running');
   const pid=(await(await page.request.get('/api/sessions')).json()).sessions.find((item:{id:string})=>item.id===session.id).pid;
   await expect(chat.getByRole('status').last()).toContainText('Ready for your next message');
