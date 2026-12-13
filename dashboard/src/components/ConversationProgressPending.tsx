@@ -1,4 +1,6 @@
 import type {ReactNode} from 'react';
+import type {AgentDescriptor} from '../lib/agents';
+import {AgentIcon} from './AgentIcon';
 import {Loader2,SquareTerminal} from 'lucide-react';
 import type {ConversationStatistics,ConversationUsageUpdate} from '../lib/api';
 import {elapsedBetween,formatConversationTimestamp,formatElapsedEnglish} from '../lib/conversation-timing';
@@ -7,7 +9,15 @@ import {ConversationCard} from './ConversationCard';
 import {ConversationStatisticsLabel} from './ConversationStatisticsLabel';
 import {englishActivity,type ConversationActivity} from './ConversationActivityLine';
 
-export function ConversationProgressPending({number,tool,startedAt,statistics,liveUsage,now,connected,showStatistics=true,thinking}:{number:number;tool?:ConversationActivity;startedAt:string|null;statistics:ConversationStatistics|null;liveUsage?:ConversationUsageUpdate|null;now:number;connected:boolean;showStatistics?:boolean;thinking?:ReactNode}) {
+type ProgressMarkerProps = {agent:AgentDescriptor;number:number};
+
+export function ProgressMarker({agent,number}:ProgressMarkerProps) {
+  return <span className="session-chat-progress-marker" role="img" aria-label={`进展序号 ${number}`} title={agent.label}>
+    <AgentIcon session={{agent}} className="h-[13px] w-[13px]"/>
+  </span>;
+}
+
+export function ConversationProgressPending({agent,number,tool,startedAt,statistics,liveUsage,now,connected,showStatistics=true,thinking}:ProgressMarkerProps & {tool?:ConversationActivity;startedAt:string|null;statistics:ConversationStatistics|null;liveUsage?:ConversationUsageUpdate|null;now:number;connected:boolean;showStatistics?:boolean;thinking?:ReactNode}) {
   useDisplayClock();
   const elapsed=elapsedBetween(startedAt,now);
   const command=tool?(tool.input_preview||englishActivity(tool.label)).replace(/\s+/g,' ').trim():'';
@@ -18,7 +28,7 @@ export function ConversationProgressPending({number,tool,startedAt,statistics,li
     ?new Intl.NumberFormat('en',{notation:'compact',maximumFractionDigits:1}).format(value):'—';
   const hasLatestUsage=!(statistics?.interval??statistics)?.tokens&&!!latest&&Object.values(latest).some(value=>typeof value==='number'&&Number.isFinite(value));
   return <div className="session-chat-progress-entry session-chat-progress-pending" data-active="true" role="status" aria-label={`正在执行的进展 ${number}`}>
-    <span className="session-chat-progress-number" aria-label={`进展序号 ${number}`}>{number}</span>
+    <ProgressMarker agent={agent} number={number}/>
     <div className="session-chat-metadata-row"><span className="session-chat-message-meta">
       {startedAt&&Number.isFinite(Date.parse(startedAt))?<time dateTime={startedAt} title="Progress start time; this update is still running">{formatConversationTimestamp(startedAt)}</time>:<span>Time pending</span>}
       {showStatistics&&elapsed!==null&&<span className="session-chat-message-duration" title="Elapsed time since this progress update started">Elapsed: {formatElapsedEnglish(elapsed)}</span>}

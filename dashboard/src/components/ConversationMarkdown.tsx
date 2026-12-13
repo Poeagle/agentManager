@@ -7,7 +7,7 @@ import {ConversationImagePreviewRoot,useConversationImagePreview,useConversation
 import {Children,createContext,isValidElement,lazy,memo,Suspense,useContext,useEffect,useMemo,useRef,useState,type ReactNode} from 'react';
 import ReactMarkdown,{defaultUrlTransform,type Components} from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import {Check,Copy,Download,FileCode2,Maximize2,WrapText} from 'lucide-react';
+import {Check,Copy,Download,Maximize2,WrapText} from 'lucide-react';
 import {api} from '../lib/api';
 import type {FileSourcePosition} from '../lib/document-links';
 import {isWithinExplorerRoot,normalizeExplorerPath} from '../lib/explorer-path';
@@ -116,7 +116,7 @@ function FileReference({path,position,href,projectPath,projectId,label,fallback,
   const name=path.split('/').pop()||path;
   const suffix=position?`:${position.line}${position.column?`:${position.column}`:''}`:'';
   const reference=<span className="conversation-file-reference" aria-hidden={label!=null||undefined}>
-    <FileCode2 size={12} aria-hidden="true"/><span>{name}{suffix}</span>
+    {name}{suffix}
   </span>;
   const rootPath=inProject?projectPath:path.slice(0,path.lastIndexOf('/'))||'/';
   return <a href={href||path} data-chat-artifact={path} data-chat-artifact-name={name} title={title?`${path}${suffix} · ${title}`:`${path}${suffix}`} onClick={event=>{

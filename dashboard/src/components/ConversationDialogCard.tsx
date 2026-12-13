@@ -3,12 +3,12 @@ import {ConversationCardSummary,type ConversationCardHeading} from './Conversati
 import {Dialog} from './Dialog';
 
 /** Compact conversation entry with a centered, scrollable detail view. */
-type Props={title:string;summary:ConversationCardHeading;children?:ReactNode;actions?:ReactNode;active?:boolean;dialogClassName?:string;dialogWidth?:number;
+type Props={title:string;summary:ConversationCardHeading;children?:ReactNode;actions?:ReactNode;active?:boolean;dialogWidth?:number;
   onClose?:()=>void;renderDialog?:(onClose:()=>void)=>ReactNode};
 export function ConversationDialogCard(props:Props) {
   return <DialogCardState key={props.active===false?'inactive':'active'} {...props}/>;
 }
-function DialogCardState({title,summary,children,actions,active=true,dialogClassName,dialogWidth=1120,renderDialog,onClose}:Props) {
+function DialogCardState({title,summary,children,actions,active=true,dialogWidth=1120,renderDialog,onClose}:Props) {
   const [open,setOpen]=useState(false);
   const close=()=>{setOpen(false);onClose?.();};
   return <>
@@ -22,7 +22,7 @@ function DialogCardState({title,summary,children,actions,active=true,dialogClass
       maxHeight="calc(100dvh - 2 * clamp(24px, 6dvh, 64px))"
       onClose={close}
       actions={actions}
-      className={dialogClassName}
+      className="conversation-detail-dialog"
     >{children}</Dialog>)}
   </>;
 }

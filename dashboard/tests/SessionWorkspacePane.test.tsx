@@ -598,7 +598,11 @@ describe('chat/raw terminal display',()=>{
     const progress={id:'progress-two',role:'assistant',phase:'commentary',text:'正在核对日志',turn_id:'turn',streaming:true,timestamp:'2026-10-30T06:59:05Z'};
     act(()=>sockets[0].onmessage?.({data:JSON.stringify({type:'snapshot',messages:[progress],busy:true,stage:'answering',turn_id:'turn'})}));
     expect(screen.getByRole('region',{name:'codex 进展'})).toBe(region);expect(region).toHaveTextContent('开始检查');expect(region).toHaveTextContent('正在核对日志');
-    expect(screen.getByLabelText('进展序号 1')).toHaveTextContent('1');expect(screen.getByLabelText('进展序号 2')).toHaveTextContent('2');
+    for (const number of [1,2]) {
+      const marker = screen.getByLabelText(`进展序号 ${number}`);
+      expect(marker.querySelector('svg')).toBeVisible();
+      expect(marker.textContent).toBe('');
+    }
     expect(screen.getAllByLabelText('进展完成时间').map(node=>node.getAttribute('datetime'))).toEqual(['2026-10-30T06:59:01Z']);
     for(const time of screen.getAllByLabelText('进展完成时间'))expect(time).toHaveTextContent(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
     const final={id:'final-answer',role:'assistant',phase:'final',text:'最终结论：检查通过',turn_id:'turn',timestamp:null};

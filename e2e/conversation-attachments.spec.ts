@@ -54,7 +54,7 @@ test('chat uploads pasted images and dropped files, retains drafts, and restores
   await page.goto('/');
   const chat=page.getByRole('region',{name:'会话对话'}).filter({visible:true}),input=chat.getByRole('textbox',{name:'发送给当前 Agent 的消息'}),send=chat.getByRole('button',{name:'发送消息',exact:true});
   await expect(chat.getByText('可以发附件。',{exact:true})).toBeVisible();
-  await expect(page.getByRole('button',{name:'对话',exact:true})).toHaveCSS('color','rgb(255, 255, 255)');
+  await expect(page.getByRole('button',{name:'对话',exact:true})).toHaveAttribute('aria-pressed','true');
   await expect(send).toBeDisabled();
   await input.fill('前文后文');await input.evaluate(node=>{const range=document.createRange();range.setStart(node.firstChild!,2);range.collapse(true);const selection=window.getSelection()!;selection.removeAllRanges();selection.addRange(range);node.dispatchEvent(new MouseEvent('mouseup',{bubbles:true}));});
   await input.evaluate(node=>{
@@ -139,6 +139,7 @@ test('chat uploads pasted images and dropped files, retains drafts, and restores
   await input.fill('预览后保留草稿');
   const thumb=chat.getByRole('button',{name:'打开附件 截图.png'});await thumb.scrollIntoViewIfNeeded();await expect(thumb).toHaveText('图片 1');await expect(thumb.locator('xpath=ancestor::*[contains(@class,"session-chat-user-text")]')).toContainText('前文图片 1说明.txt后文');const sentLayout=await thumb.evaluate(node=>{const text=node.previousSibling!,range=document.createRange();range.setStart(text,(text.textContent?.length||1)-1);range.setEnd(text,text.textContent?.length||1);const label=document.createRange();label.selectNodeContents(node);return {text:range.getBoundingClientRect().y,image:label.getBoundingClientRect().y};});expect(Math.abs(sentLayout.text-sentLayout.image)).toBeLessThan(3);await page.screenshot({path:testInfo.outputPath('sent-inline-image.png')});await expect(thumb.locator('img')).toHaveCount(0);
   const location=page.url(),tabs=page.context().pages().length,area=chat.locator('.session-chat-scroll'),position=await area.evaluate(node=>node.scrollTop);
+  await expect(thumb).toHaveCSS('font-weight','400');
   const sentRow=thumb.locator('xpath=ancestor::article');
   await expect(sentRow.locator('.session-chat-body')).toHaveCSS('background-color','rgba(0, 0, 0, 0)');
   await expect(sentRow.locator('.conversation-card-chevron')).toBeVisible();

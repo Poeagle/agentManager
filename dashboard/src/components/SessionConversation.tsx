@@ -118,7 +118,7 @@ import {
   conversationActivityDuration,
   type ConversationActivity,
 } from "./ConversationActivityLine";
-import { ConversationProgressPending } from "./ConversationProgressPending";
+import { ConversationProgressPending, ProgressMarker } from "./ConversationProgressPending";
 import { conversationHistoryCursor } from '../../../server/src/shared/conversation-history-cursor';
 import { ConversationThinking } from "./ConversationThinking";
 import { estimatedServerNow, formatDisplayTimestamp } from "../lib/display-clock";
@@ -2443,12 +2443,13 @@ export function SessionConversation({
                   ...messages.map(message => message.id),
                   ...(pending && pendingCacheAnchor ? [pendingCacheAnchor] : []),
                 ]);
+                const progressAgent = sessionAgent(session);
                 return (
                   <ConversationProgressSection
                     key={`progress-${group.id}`}
                     cacheNotices={notices.length > 0 && <div className="session-chat-progress-cache-notices">{notices}</div>}
                     showStatistics={!notificationView}
-                    agent={sessionAgent(session)}
+                    agent={progressAgent}
                     agentName={agentName}
                     count={steps.length+Number(pending||showExecution)}
                     active={activeGroup}
@@ -2466,22 +2467,17 @@ export function SessionConversation({
                         className="session-chat-progress-entry"
                         data-active={message.id === streamingId}
                       >
-                        <span
-                          className="session-chat-progress-number"
-                          aria-label={`进展序号 ${index + 1}`}
-                        >
-                          {index + 1}
-                        </span>
+                        <ProgressMarker agent={progressAgent} number={index + 1}/>
                         {bubble(message, true, key)}
                       </div>
                     ))}
-                    {pending&&<ConversationProgressPending number={steps.length+1} tool={latestSlotActivity}
+                    {pending&&<ConversationProgressPending agent={progressAgent} number={steps.length+1} tool={latestSlotActivity}
                       thinking={pendingThinking && <ConversationThinking agentName={agentName} text={pendingThinking.body} previewText={pendingThinking.text}
                         streaming={lastThought?.id===streamingId}/>}
                       startedAt={tailMessage?.turn_id&&tailMessage.turn_id!==liveTurn?liveProgress.started_at:tailMessage?.timestamp||liveProgress.started_at}
                       statistics={withObservedToolCounts(recordedPending??(liveMatches?executionStats:null),slotActivities.length,liveTurn||'',requestCount(slotActivities))} liveUsage={pendingLiveUsage} now={now} connected={liveState==='connected'} showStatistics={!notificationView}/>}
                     {showExecution&&executionStats&&<div className="session-chat-progress-entry">
-                      <span className="session-chat-progress-number" aria-label={`进展序号 ${steps.length+1}`}>{steps.length+1}</span>
+                      <ProgressMarker agent={progressAgent} number={steps.length+1}/>
                       <div className="session-chat-message-meta">
                         <span title={unassignedUsageDescription}>{unassignedUsageLabel}</span>
                         <ConversationStatisticsLabel interval statistics={executionStats}/>

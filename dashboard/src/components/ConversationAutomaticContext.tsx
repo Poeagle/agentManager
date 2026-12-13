@@ -86,7 +86,7 @@ export function ConversationAutomaticContext({message,context,copied,onCopy,proj
     {showTimestamp&&<time dateTime={message.timestamp!}>{formatConversationTimestamp(message.timestamp)}</time>}
   </>;
   return <article className="conversation-auto-context" data-chat-message-id={message.id} data-context-kind={context.kind}>
-    <ConversationDialogCard active={active} title={heading} dialogClassName="conversation-auto-context-dialog" onClose={() => setShowRaw(false)}
+    <ConversationDialogCard active={active} title={heading} onClose={() => setShowRaw(false)}
       summary={{icon:<Info size={14}/>,label:compact||isSummary?undefined:'自动信息',title:isSummary&&!compact?heading:context.label,meta}}
       actions={<>
       {context.raw && <button className="conversation-auto-dialog-copy" type="button" onClick={() => setShowRaw(!showRaw)}>

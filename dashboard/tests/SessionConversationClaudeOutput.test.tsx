@@ -266,8 +266,11 @@ it('does not reserve numbered items for Claude thinking-only request snapshots',
   expect(entries).toHaveLength(2);
   expect(within(entries[0] as HTMLElement).getByText('I found the relevant files.')).toBeVisible();
   expect(within(entries[1] as HTMLElement).getByText('Read')).toBeVisible();
-  expect(entries[0].querySelector('.session-chat-progress-number')).toHaveTextContent('1');
-  expect(entries[1].querySelector('.session-chat-progress-number')).toHaveTextContent('2');
+  for (const [index,entry] of entries.entries()) {
+    const marker = within(entry).getByLabelText(`进展序号 ${index+1}`);
+    expect(marker.querySelector('svg')).toBeVisible();
+    expect(marker.textContent).toBe('');
+  }
   expect(within(progress).getByLabelText('进展序号 2')).toBeInTheDocument();
   expect(entries[0].querySelector('.session-chat-thinking-preview')).toHaveTextContent('First private reasoning.');
   expect(entries[1].querySelector('.session-chat-thinking-preview')).toHaveTextContent('Second private reasoning.');

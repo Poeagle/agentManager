@@ -392,7 +392,9 @@ test('does not show empty numbers for Claude thinking-only request items',async(
   ]});
   const progress=page.getByLabel('Claude 进展').last();
   await expect(progress.locator('.session-chat-progress-entry:not(.session-chat-progress-pending)')).toHaveCount(2);
-  await expect(progress.locator('.session-chat-progress-entry:not(.session-chat-progress-pending) .session-chat-progress-number')).toHaveText(['1','2']);
+  const markers = progress.locator('.session-chat-progress-entry:not(.session-chat-progress-pending) .session-chat-progress-marker');
+  await expect(markers).toHaveText(['','']);
+  await expect(markers.locator('svg')).toHaveCount(2);
   await expect(progress.locator('.session-chat-thinking-preview')).toHaveText(['Private reasoning one.','Private reasoning two.']);
   await expect(progress.locator(':scope > details > summary')).toContainText('2 items');
   await page.screenshot({path:testInfo.outputPath('claude-thinking-compact-items.png'),fullPage:true});

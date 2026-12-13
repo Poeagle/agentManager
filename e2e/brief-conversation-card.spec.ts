@@ -21,7 +21,7 @@ test('restores the brief-history card and current request after a reload',async(
  writeFileSync(join(path,'integration.md'),documentLines.join('\n'));
  const context={version:1,turns:[
   {input:'上一轮需求',scheduled_task:'每日巡检',progress:'确认了问题',
-   conclusion:'上一轮结论\n\n[查看接入文档](integration.md#L'+documentLines.length+')',
+   conclusion:'上一轮结论\n\n`integration.md` 和 [查看接入文档](integration.md#L'+documentLines.length+')',
    attachments:[{kind:'image',name:'截图.png',path:attachmentPath}]},
   {input:'同第 1 轮定时任务提示词',input_ref:1,scheduled_task:'每日巡检',conclusion:'本次结论'},
  ],truncated:false,older_omitted:false,omitted_turns:0};
@@ -46,6 +46,8 @@ test('restores the brief-history card and current request after a reload',async(
   await page.goto('/');
   const chat=page.getByRole('region',{name:'会话对话'}).filter({visible:true});
   const card=chat.locator('[data-context-kind="brief_compaction"] button');
+  const summary = chat.locator('.conversation-user-card .session-chat-user-text');
+  await expect(summary).toHaveCSS('font-weight','400');
   await expect(card).toBeVisible();await expect(card).toHaveText('简要压缩');
   await expect(card.locator('.conversation-card-icon svg')).toBeVisible();
   await expect(card.locator('.conversation-card-chevron')).toBeVisible();
@@ -61,6 +63,9 @@ test('restores the brief-history card and current request after a reload',async(
   await expect(chat.getByText('启动时注入的项目说明。',{exact:false})).toHaveCount(0);
   await automatic.click();
   const automaticDialog=page.getByRole('dialog',{name:automaticTitle});
+  const autoTitle = automaticDialog.getByRole('heading',{name:automaticTitle});
+  expect(await autoTitle.evaluate(node => getComputedStyle(node).fontSize)).toBe('14px');
+  expect(await autoTitle.evaluate(node => node.getBoundingClientRect().top - node.closest('[role="dialog"]')!.getBoundingClientRect().top)).toBeLessThanOrEqual(10);
   await expect(automaticDialog.getByText('启动时注入的项目说明。',{exact:true})).toBeVisible();
   await page.keyboard.press('Escape');
   await panel.getByRole('button',{name:'运行环境',exact:true}).click();
@@ -77,8 +82,26 @@ test('restores the brief-history card and current request after a reload',async(
   await expect(dialog.getByText('同第 1 轮定时任务提示词',{exact:true})).toBeVisible();
   await expect(dialog.getByText('本次结论',{exact:true})).toBeVisible();
   await expect(dialog.getByText(CONVERSATION_HISTORY_HINT,{exact:true})).toBeVisible();
+  const checkDetails = async () => {
+    const link = dialog.getByRole('link',{name:'integration.md',exact:true});
+    await expect(link).toBeVisible();
+    await expect(link.locator('svg')).toHaveCount(0);
+    const filename = link.locator('.conversation-file-reference');
+    await expect(filename).toHaveCSS('background-color','rgba(0, 0, 0, 0)');
+    await expect(filename).toHaveCSS('border-width','0px');
+    for (const heading of await dialog.getByRole('heading').all()) {
+      await expect(heading).toHaveCSS('font-size','14px');
+      await expect(heading).toHaveCSS('font-weight','700');
+    }
+    for (const text of ['用户输入','上一轮需求','确认了问题','上一轮结论']) {
+      for (const field of await dialog.getByText(text,{exact:true}).all()) {
+        await expect(field).toHaveCSS('font-size','13px');
+      }
+    }
+  };
+  await checkDetails();
   await page.screenshot({path:testInfo.outputPath('brief-details-desktop.png')});
-  await dialog.getByRole('link',{name:'查看接入文档'}).click();
+  await dialog.getByRole('link',{name:'查看接入文档'}).press('Enter');
   const document=page.getByRole('dialog',{name:'文件预览 · integration.md'});
   const heading=document.getByRole('heading',{name:'接入文档'});
   await expect(heading).toBeVisible();
@@ -108,6 +131,7 @@ test('restores the brief-history card and current request after a reload',async(
   await card.click();
   dialog=page.getByRole('dialog',{name:'简要压缩详情'});
   await expect(dialog.getByText('上一轮结论',{exact:true})).toBeVisible();
+  await checkDetails();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
   await page.screenshot({path:testInfo.outputPath('brief-details-mobile.png')});
   await dialog.getByRole('button',{name:'打开附件 截图.png'}).click();
