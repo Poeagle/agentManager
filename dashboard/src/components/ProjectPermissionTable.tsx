@@ -1,3 +1,4 @@
+import {StatusToggle} from './StatusToggle';
 import {Fragment,useState, type ReactNode} from 'react';
 import {useQueries, useQuery, useQueryClient} from '@tanstack/react-query';
 import {Check, ChevronLeft, ChevronRight, RotateCcw, Search,Undo2} from 'lucide-react';
@@ -268,8 +269,8 @@ function ProjectPermissionTable({rows, members = false, canWrite, loading, error
                 const ids = event.target.checked ? [...grant.session_clients, tool.id] : grant.session_clients.filter(id => id !== tool.id);
                 edit(row, {...grant, session_clients:ids, can_session:ids.length > 0});
               }}/></td>)}
-            <td><input type="checkbox" aria-label="Terminal" disabled={toolsDisabled} checked={grant.can_terminal}
-              onChange={event => edit(row, {...grant, can_terminal:event.target.checked})}/></td>
+            <td><label><StatusToggle states={['禁止','允许']} aria-label="Terminal" disabled={toolsDisabled} checked={grant.can_terminal}
+              onChange={event => edit(row, {...grant, can_terminal:event.target.checked})}/></label></td>
             {members && canWrite && <td>{row.existing && <button disabled={saving} className="text-[var(--error)]"
               onClick={() => edit(row, row.draft?.grant === null ? row.original : null)}>
               {row.draft?.grant === null ? '取消撤销' : '撤销授权'}</button>}</td>}

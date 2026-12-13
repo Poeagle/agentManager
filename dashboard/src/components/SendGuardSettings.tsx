@@ -1,3 +1,4 @@
+import {StatusToggle} from './StatusToggle';
 import './SettingsPanel.css';
 import {useState} from 'react';
 import {ArrowDown,ArrowUp,Trash2} from 'lucide-react';
@@ -105,8 +106,8 @@ export function SendGuardSettings({value,canEdit}:{value:string|undefined;canEdi
     {!canEdit&&<p className="mb-3 text-xs" style={{color:'var(--text-muted)'}}>只有管理员可以修改此平台规则。</p>}
     <div className="space-y-3">
       <fieldset disabled={!editable} className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
-        <label className="flex items-center gap-2"><input type="checkbox" checked={policy.enabled} onChange={event=>setPolicy({...policy,enabled:event.target.checked})}/>启用发送保护</label>
-        <label className="flex items-center gap-2"><input type="checkbox" checked={policy.reminder_enabled!==false} onChange={event=>setPolicy({...policy,reminder_enabled:event.target.checked})}/>启用发送提醒</label>
+        <label className="flex items-center gap-2">发送保护<StatusToggle aria-label="启用发送保护" checked={policy.enabled} onChange={event=>setPolicy({...policy,enabled:event.target.checked})}/></label>
+        <label className="flex items-center gap-2">发送提醒<StatusToggle aria-label="启用发送提醒" checked={policy.reminder_enabled!==false} onChange={event=>setPolicy({...policy,reminder_enabled:event.target.checked})}/></label>
         <button type="button" className="settings-panel-button sm:ml-auto" disabled={rules.length>=MAX_REMINDER_SEND_RULES+MAX_AUTOMATIC_SEND_RULES}
           onClick={()=>setEditor({index:rules.length,rule:{action:'remind',conditions:defaultGroup()}})}>添加规则</button>
       </fieldset>

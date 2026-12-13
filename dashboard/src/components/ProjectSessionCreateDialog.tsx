@@ -1,3 +1,4 @@
+import {StatusToggle} from './StatusToggle';
 import {useCallback,useRef,useState} from 'react';
 import {CodexCreateEnvironment} from './CodexCreateEnvironment';
 import {ClaudeCreateEnvironment} from './ClaudeCreateEnvironment';
@@ -54,9 +55,7 @@ export function ProjectSessionCreateDialog({ project, onClose, onSessionCreated,
       {cli === 'codex' ? <CodexCreateEnvironment projectId={project.id} onChange={chooseEnvironment} onReady={markEnvironmentReady} />
         : cli === 'claude' ? <ClaudeCreateEnvironment onChange={chooseEnvironment} onReady={markEnvironmentReady} /> : null}
       <label className="flex items-center gap-2 text-sm">
-        <input type="checkbox" checked={allowPrivateKnowledge} onChange={event => setAllowPrivateKnowledge(event.target.checked)} />
-        使用个人记忆与 Skill
-      </label>
+        使用个人记忆与 Skill<StatusToggle aria-label="使用个人记忆与 Skill" checked={allowPrivateKnowledge} onChange={event => setAllowPrivateKnowledge(event.target.checked)} /></label>
     </>}
     isChoiceReady={(mode,cli)=>
       mode!=='session'||(cli!=='codex'&&cli!=='claude')||environmentReady}

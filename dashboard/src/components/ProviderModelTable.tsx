@@ -1,4 +1,5 @@
 import {useEffect,useState} from 'react';
+import {ImageInputToggle} from './StatusToggle';
 import {useMutation,useQuery} from '@tanstack/react-query';
 import {Pencil,Save,X} from 'lucide-react';
 import {api,type AgentModelConfig,type DetectedAgentModel} from '../lib/api';
@@ -49,12 +50,9 @@ export function ProviderModelTable({agentId,providerId,options,selected,readOnly
    <ModelCatalogTable rows={rows} selected={selected} locked={displayLocked} loading={query.isPending} error={query.isError?query.error.message:undefined} onRetry={()=>void query.refetch()}
    onSelectedChange={!readOnly&&!selectionReadOnly?onSelectedChange:undefined}
    renderContext={row=>(editing&&row.config?numberField(row,'contextWindow','上下文长度'):undefined)??row.context?.toLocaleString()??'未提供'}
-   renderImages={row=>editing&&row.config?<span className="provider-model-image-control">
-    <input type="checkbox" aria-label={`${row.model} 图片输入`} checked={row.config.supportsImages===true}
+   renderImages={row=>editing&&row.config?<ImageInputToggle model={row.model} value={row.config.supportsImages}
       disabled={locked||!selected.includes(row.model)}
-      onChange={event=>edit(row.model,{supportsImages:event.target.checked})}/>
-    {row.config.supportsImages==null?'未知':row.config.supportsImages?'支持':'不支持'}
-   </span>:row.images==null?'未提供':row.images?'支持':'不支持'}
+      onChange={supportsImages=>edit(row.model,{supportsImages})}/>:undefined}
    renderActions={()=> <TableActions>
     {!readOnly&&!editing&&<TableActionButton onClick={()=>setEditing(true)}><Pencil size={12}/>编辑</TableActionButton>}
     {editing&&<><TableActionButton onClick={()=>{setPatches({});setEditing(false);}}><X size={12}/>取消</TableActionButton><TableActionButton onClick={()=>save.mutate()} disabled={locked||!canSave}><Save size={12}/>{save.isPending?'保存中…':'保存并重启'}</TableActionButton></>}

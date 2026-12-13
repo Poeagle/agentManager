@@ -1,3 +1,4 @@
+import {StatusToggle} from './StatusToggle';
 import { useId, useState } from 'react';
 import { Eye, EyeOff } from 'lucide-react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -161,9 +162,8 @@ function ChannelForm({channel, kinds, canRevealStored, onSaved}: {
           </label>)}
       </div>
       <label className="flex items-center gap-2 text-sm">
-        <input type="checkbox" aria-describedby={helpId + '-enabled'} checked={value.enabled}
-          onChange={event => setValue({...value, enabled: event.target.checked})} />启用此渠道
-      </label>
+        渠道<StatusToggle aria-label="启用此渠道" aria-describedby={helpId + '-enabled'} checked={value.enabled}
+          onChange={event => setValue({...value, enabled: event.target.checked})} /></label>
       <p id={helpId + '-enabled'} className="text-xs" style={muted}>停用后暂停收发消息，已绑定用户和聊天历史保留。</p>
       {error && <p role="alert" className="text-sm text-red-500">{error}</p>}
       <div className="flex flex-wrap items-center gap-2">

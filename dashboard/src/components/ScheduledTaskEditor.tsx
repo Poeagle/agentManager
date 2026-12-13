@@ -1,3 +1,4 @@
+import {StatusToggle} from './StatusToggle';
 import { flushSync } from 'react-dom';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -413,7 +414,7 @@ export function ScheduledTaskEditor({
         initialFocus={nameInput}
         busy={saveMutation.isPending}
         actions={<div className="flex shrink-0 items-center gap-3">
-          <label className="flex items-center gap-1.5 whitespace-nowrap text-xs"><input type="checkbox" checked={editor.enabled} onChange={(event) => setEditor({ ...editor, enabled: event.target.checked })} className="accent-[var(--accent)]" />启用</label>
+          <label className="flex items-center gap-1.5 whitespace-nowrap text-xs"><StatusToggle aria-label="启用" checked={editor.enabled} onChange={(event) => setEditor({ ...editor, enabled: event.target.checked })} /></label>
           {boundSession && <TableActionButton disabled={saveMutation.isPending} onClick={onClose}>取消</TableActionButton>}
           <button type="submit" form={formId} disabled={saveMutation.isPending} className="flex h-8 items-center gap-1.5 rounded border px-3 text-xs font-medium disabled:opacity-50" style={{ background: 'var(--accent)', borderColor: 'var(--accent)', color: 'white' }}>
             {saveMutation.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}

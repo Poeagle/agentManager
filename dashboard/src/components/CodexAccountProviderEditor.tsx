@@ -1,3 +1,4 @@
+import {StatusToggle} from './StatusToggle';
 import {useEffect,useId,useState} from 'react';
 import {useQuery,useQueryClient} from '@tanstack/react-query';
 import {KeyRound,Loader2,PlugZap,Save,Server,TerminalSquare,Trash2,UserRound} from 'lucide-react';
@@ -82,7 +83,6 @@ export function CodexAccountProviderEditor({environment,onSaved,onDirtyChange,on
     {!inDialog&&<header className="codex-account-heading">
       <div className="codex-account-heading-icon"><UserRound size={21}/></div>
       <div className="codex-account-heading-copy"><span className="agent-management-eyebrow">CODEX 登录账号</span><h3>{environment?.name||'新增账号 Provider'}</h3><p>使用本机系统用户已经登录的 Codex，执行身份与账号保持一致。</p></div>
-      <span className={`agent-management-pill ${enabled?'ready':''}`}>{enabled?'已启用':'已停用'}</span>
     </header>}
 
 
@@ -116,7 +116,7 @@ export function CodexAccountProviderEditor({environment,onSaved,onDirtyChange,on
 
       {error&&<p role="alert" className="agent-management-error">{error}</p>}
       {environment&&(usage.busy||!usage.verified)&&<p className="agent-management-hint">{usage.isPending?'正在检查 Provider 运行状态…':usage.busy&&usage.verified?'有任务正在执行，完成后可保存设置。':'暂时无法确认运行状态，请检查连接后再保存。'}</p>}
-      <footer className="codex-account-footer"><label className="codex-account-enabled"><input type="checkbox" checked={enabled} disabled={readOnly||!!working} onChange={event=>{setEnabled(event.target.checked);setChecks([]);setModels([]);}}/>启用此 Provider</label><div>{onCancel&&<button type="button" className="agent-management-button" disabled={!!working} onClick={onCancel}>取消编辑</button>}{environment&&<button type="button" className="agent-management-button agent-management-button-danger" aria-label="删除账号 Provider" disabled={readOnly||!!working} onClick={()=>setRemoveConfirm(true)}><Trash2 size={14}/>删除 Provider</button>}<button type="submit" className="agent-management-button agent-management-button-primary" aria-label="保存账号 Provider" disabled={readOnly||!!working||!name||!ready||!!environment&&(usage.busy||!usage.verified)}>{working==='save'?<Loader2 size={14} className="animate-spin"/>:<Save size={14}/>} {working==='save'?'正在保存…':'保存 Provider'}</button></div></footer>
+      <footer className="codex-account-footer"><label className="codex-account-enabled"><StatusToggle aria-label="启用此 Provider" checked={enabled} disabled={readOnly||!!working} onChange={event=>{setEnabled(event.target.checked);setChecks([]);setModels([]);}}/></label><div>{onCancel&&<button type="button" className="agent-management-button" disabled={!!working} onClick={onCancel}>取消编辑</button>}{environment&&<button type="button" className="agent-management-button agent-management-button-danger" aria-label="删除账号 Provider" disabled={readOnly||!!working} onClick={()=>setRemoveConfirm(true)}><Trash2 size={14}/>删除 Provider</button>}<button type="submit" className="agent-management-button agent-management-button-primary" aria-label="保存账号 Provider" disabled={readOnly||!!working||!name||!ready||!!environment&&(usage.busy||!usage.verified)}>{working==='save'?<Loader2 size={14} className="animate-spin"/>:<Save size={14}/>} {working==='save'?'正在保存…':'保存 Provider'}</button></div></footer>
     </form>
     {removeConfirm&&environment&&<ProviderDeleteDialog environmentId={environment.id} name={environment.name} message="删除此账号 Provider 的平台配置，目标系统用户的 Codex 登录和会话历史会保留。" onCancel={()=>setRemoveConfirm(false)} onDelete={remove}/>}
   </section>;

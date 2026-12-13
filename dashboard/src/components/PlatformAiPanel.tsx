@@ -1,3 +1,4 @@
+import {StatusToggle} from './StatusToggle';
 import {AiSourceFields} from './AiSourceFields';
 import './PlatformAiConfiguration.css';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -267,7 +268,7 @@ function AiConfigForm({initial}: {initial: PlatformAiConfig}) {
   }
   const dirty=!!key||JSON.stringify(config)!==JSON.stringify(savedConfig);
   return <form className="platform-ai-config" onSubmit={event=>{event.preventDefault();void save();}}>
-    <header className="ai-config-heading"><div><h3>模型与连接</h3><p>选择来源和模型，测试后保存即可使用。</p></div><label className="ai-config-enable"><input type="checkbox" checked={config.enabled} disabled={!!busy} onChange={event=>{setConfig({...config,enabled:event.target.checked});setNotice('');}}/>启用平台 AI</label></header>
+    <header className="ai-config-heading"><div><h3>模型与连接</h3><p>选择来源和模型，测试后保存即可使用。</p></div><label className="ai-config-enable">平台 AI<StatusToggle aria-label="启用平台 AI" checked={config.enabled} disabled={!!busy} onChange={event=>{setConfig({...config,enabled:event.target.checked});setNotice('');}}/></label></header>
     <fieldset disabled={!!busy} className="ai-config-body"><section className="ai-config-card">
     <AiSourceFields value={config.source} model={config.model} onModelChange={model=>updateConnection({model})} onChange={(source,defaultModel)=>{setModels(null);updateConnection({source,...(source.kind!==(config.source?.kind||'api')?{model:defaultModel||''}:{})});}}/>
     {!local&&<><label className="block text-sm">模型 API 地址<input className={fieldClass + ' mt-2'} style={fieldStyle} value={config.endpoint} onChange={event => updateConnection({endpoint: event.target.value})} placeholder="https://provider.example/v1" /></label>

@@ -1,3 +1,4 @@
+import {StatusToggle} from './StatusToggle';
 import {useState,type ReactNode} from 'react';
 import {useQueries,useQueryClient} from '@tanstack/react-query';
 import {Check,ChevronLeft,ChevronRight,RotateCcw,Search} from 'lucide-react';
@@ -82,14 +83,14 @@ export function KnowledgePermissionTable({items,user,owner,readOnly,picker,loadi
           {!owner && (query.error || !query.data) ? <td>
             {query.error?<span role="alert">读取失败 <button onClick={()=>void query.refetch()}>重试</button></span>:'读取中…'}
           </td> : <td>
-            {editable && <input type="checkbox" aria-label={`${item.name} 读取授权`} checked={draft?.allowed ?? !!grant}
+            {editable && <label><StatusToggle states={['未授权','已授权']} aria-label={`${item.name} 读取授权`} checked={draft?.allowed ?? !!grant}
               disabled={saving || (!eligible && !grant)} onChange={event=>{
                 const allowed = event.target.checked;
                 const next = {...drafts};
                 if (allowed===!!grant) delete next[key];
                 else next[key]={item,allowed};
                 setDrafts(next);setNotice('');
-              }}/>}
+              }}/></label>}
             {(!editable || item.archived || user.disabled || (grant && !grant.active)) && <span className={editable?'ml-1':''}>{state}</span>}
           </td>}
         </tr>;

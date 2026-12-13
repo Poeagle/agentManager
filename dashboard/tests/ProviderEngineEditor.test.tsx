@@ -321,7 +321,9 @@ it.each([true, false])('shows a saved Provider image setting (%s) after reloadin
  const row = await expand();
  fireEvent.click(row.getByRole('button', { name: '编辑' }));
  const input = row.getByRole('checkbox', { name: 'model-a 图片输入' });
- fireEvent.click(input);
+ fireEvent.click(row.getByText(supportsImages?'不支持':'支持',{exact:true}));
+ expect(input).toHaveProperty('checked',supportsImages);
+ expect(row.getByText(supportsImages?'支持':'不支持',{exact:true})).toBeVisible();
  fireEvent.click(row.getByRole('button', { name: '保存并重启' }));
  await waitFor(() => expect(api.agentManagement.updateProvider).toHaveBeenCalledWith('codex', 'fixture', {
   fields: { models: ['model-a', 'model-b'], defaultModel: 'model-a', modelImageOverrides: JSON.stringify({ 'model-a': supportsImages }) },

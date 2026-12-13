@@ -1,3 +1,4 @@
+import {StatusToggle} from './StatusToggle';
 import type {ReactNode} from 'react';
 import {Loader2,Search} from 'lucide-react';
 import type {AgentModelMetadata} from '../lib/api';
@@ -42,10 +43,10 @@ export function ModelCatalogTable<Row extends ModelCatalogRow>({rows,selected=[]
   {table.rows.map(row=>{
    const enabled=chosen.has(row.model),officialWindow=row.metadata?.official_context_window;
    return <tr key={row.model}>
-    {onSelectedChange&&<td><input type="checkbox" aria-label={`启用 ${row.model}`} checked={enabled} disabled={locked} onChange={event=>{
+    {onSelectedChange&&<td><label><StatusToggle aria-label={`启用 ${row.model}`} checked={enabled} disabled={locked} onChange={event=>{
      const next=event.target.checked?[...selected,row.model]:selected.filter(model=>model!==row.model);
      onSelectedChange(next);
-    }}/></td>}
+    }}/></label></td>}
     <td title={row.model}><code>{row.model}</code></td>
     <td title={row.name}>{row.name || '—'}</td>
     <td>{renderContext?.(row)??row.context?.toLocaleString()??'未提供'}</td>

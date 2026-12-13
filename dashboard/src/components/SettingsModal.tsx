@@ -1,3 +1,4 @@
+import {StatusToggle} from './StatusToggle';
 import {SendGuardSettings} from './SendGuardSettings';
 import {AiSourceFields} from './AiSourceFields';
 import type {AiSource} from '../lib/ai-source';
@@ -286,9 +287,7 @@ export function SettingsModal({ onClose, readOnly = false, embedded = false, adm
                   <div className="space-y-4">
                     <div className="space-y-3" style={{ borderColor: 'var(--border)' }}>
                       <label className="flex items-center gap-2 text-sm font-medium" style={{ color: 'var(--text-primary)' }}>
-                        <input type="checkbox" checked={memoryCleanupEnabled} onChange={(event) => setMemoryCleanupEnabled(event.target.checked)} />
-                        内存压力持续时暂停空闲会话
-                      </label>
+                        内存压力持续时暂停空闲会话<StatusToggle aria-label="内存压力持续时暂停空闲会话" checked={memoryCleanupEnabled} onChange={(event) => setMemoryCleanupEnabled(event.target.checked)} /></label>
                       <p className="text-xs leading-5" style={{ color: 'var(--text-secondary)' }}>
                         内存持续达到阈值 30 秒后，最多暂停一个空闲会话。内存持续低于阈值 30 秒后，才可再次回收。保存后生效，无需重启。
                       </p>
@@ -542,9 +541,7 @@ function PromptEnhancerSettings({ readOnly }: { readOnly: boolean }) {
           <p>选择服务器已有 AI 客户端、通用适配器或外部 API。</p>
         </div>
         <label className="settings-panel-toggle">
-          <input type="checkbox" checked={enabled} onChange={(event) => setEnabled(event.target.checked)} />
-          启用
-        </label>
+          <StatusToggle aria-label="启用" checked={enabled} onChange={(event) => setEnabled(event.target.checked)} /></label>
       </div>
 
       {isLoading ? (

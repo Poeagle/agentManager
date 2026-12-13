@@ -1,3 +1,4 @@
+import {StatusToggle} from './StatusToggle';
 import { TableActionButton } from './table/TableActions';
 import { useTableModel } from './table/use-table-model';
 import { DataTable } from './table/DataTable';
@@ -95,7 +96,7 @@ export function ProjectAccessAdmin({ readOnly = false }: { readOnly?: boolean })
         return <tr key={user.id}>
           <td><span>{user.display_name || user.username}</span><span className="ml-1 text-[11px]" style={{ color: 'var(--text-secondary)' }}>@{user.username}</span>{user.role === 'admin' && <span className="ml-2 text-[10px]" style={{ color: 'var(--text-secondary)' }}>管理员</span>}</td>
           <td><TableActionButton disabled={disabled} aria-expanded={openClients === user.id} aria-label={`配置 ${user.username} 的 Session 客户端`} onClick={() => setOpenClients(openClients === user.id ? null : user.id)}  style={{ color: selected.length ? 'var(--accent)' : 'var(--text-secondary)' }}>{selected.length ? selected.map((id) => clients.find((client) => client.id === id)?.label ?? id).join('、') : '选择客户端'}</TableActionButton>{openClients === user.id && <fieldset aria-label={`${user.username} 的 Session 客户端`} disabled={disabled} className="mt-2 flex flex-wrap gap-3 py-1">{clients.map((client) => <label key={client.id} className="flex items-center gap-1.5 text-xs"><input type="checkbox" checked={selected.includes(client.id)} onChange={() => toggleClient(user.id, client.id)} />{client.label}</label>)}</fieldset>}</td>
-          <td><input type="checkbox" aria-label={`允许 ${user.username} 使用 Terminal`} disabled={disabled} checked={user.role === 'admin' || value.can_terminal} onChange={(event) => setDrafts((current) => ({ ...current, [user.id]: { ...(current[user.id] ?? EMPTY_ACCESS), can_terminal: event.target.checked } }))} /></td>
+          <td><label><StatusToggle states={['禁止','允许']} aria-label={`允许 ${user.username} 使用 Terminal`} disabled={disabled} checked={user.role === 'admin' || value.can_terminal} onChange={(event) => setDrafts((current) => ({ ...current, [user.id]: { ...(current[user.id] ?? EMPTY_ACCESS), can_terminal: event.target.checked } }))} /></label></td>
           <td>{user.role !== 'admin' && <TableActionButton disabled={disabled || !changed} onClick={() => { void save(user.id); }} ><Check className="h-3 w-3" />{busyUser === user.id ? '保存中…' : '保存'}</TableActionButton>}</td>
         </tr>;
       })}</DataTable>

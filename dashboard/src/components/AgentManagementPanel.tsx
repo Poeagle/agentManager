@@ -6,6 +6,7 @@ import {AgentModelInformation} from './AgentModelInformation';
 import {ProviderModelsExpansion} from './ProviderModelsExpansion';
 import {ModelCatalogTable,ProviderModelActions} from './ModelCatalogTable';
 import {modelCapabilitiesPayload,modelImageOverridesPayload} from './ModelPricing';
+import {ImageInputToggle,StatusToggle} from './StatusToggle';
 import {ProviderAdvancedSettings,ProviderConnectionFields} from './ProviderConnectionFields';
 import {useProviderUsage} from '../lib/use-provider-usage';
 import {CodexAccountModelExpansion,CodexAccountProvider,useCodexAccountQuota} from './CodexAccountProvider';
@@ -150,15 +151,13 @@ function FieldEditor({
         </select>
       ) : field.type === "toggle" ? (
         <span className="agent-management-toggle">
-          <input
+          <StatusToggle
             aria-label={field.label}
             title={help}
-            type="checkbox"
             checked={value === "true"}
             disabled={disabled}
             onChange={(event) => onChange(event.target.checked)}
           />
-          {value === "true" ? "已启用" : "未启用"}
         </span>
       ) : (
         <input
@@ -1074,11 +1073,8 @@ function ProviderEditor({
                 aria-label={`${row.model} 上下文长度`} disabled={busy} placeholder="未提供"
                 value={modelEdits[row.model]?.contextWindow??row.context??''}
                 onChange={event=>setModelEdits(current=>({...current,[row.model]:{...current[row.model],contextWindow:event.target.value}}))}/>}
-              renderImages={readOnly?undefined:row=><span className="provider-model-image-control">
-                <input type="checkbox" aria-label={`${row.model} 图片输入`} disabled={busy} checked={row.images===true}
-                  onChange={event=>setModelEdits(current=>({...current,[row.model]:{...current[row.model],supportsImages:event.target.checked}}))}/>
-                {row.images==null?'未知':row.images?'支持':'不支持'}
-              </span>}
+              renderImages={readOnly?undefined:row=><ImageInputToggle model={row.model} value={row.images} disabled={busy}
+                onChange={supportsImages=>setModelEdits(current=>({...current,[row.model]:{...current[row.model],supportsImages}}))}/>}
             />
             {invalidContext&&<p role="alert">上下文长度须为 1 至 10,000,000 之间的整数。</p>}
             {!readOnly&&!selectedModels.length&&<p role="alert">请至少启用一个模型。</p>}
@@ -1192,7 +1188,7 @@ function AddCodexProvider({
   const [name, setName] = useState("");
   const [baseUrl, setBaseUrl] = useState("");
   const [apiKey, setApiKey] = useState("");
-  const [models, setModels] = useState<DetectedAgentModel[]>([]);
+  const [models, setModels] = useState<Array<DetectedAgentModel & {supportsImages?:boolean}>>([]);
   const [protocol, setProtocol] = useState<'responses'|'chat_completions'|null>(null);
   const [selectedModels, setSelectedModels] = useState<string[]>([]);
   const [defaultModel, setDefaultModel] = useState("");
@@ -1248,6 +1244,7 @@ function AddCodexProvider({
           defaultModel,
           protocol: protocol || 'responses',
           ...modelCapabilitiesPayload(models),
+          ...modelImageOverridesPayload(models),
           codexHome: `~/.codex-agentmanager/${id}`,
         },
       }),
@@ -1280,11 +1277,12 @@ function AddCodexProvider({
       <section className="provider-models" aria-label="Provider 模型配置">
         <ProviderModelActions selected={selectedModels.length} total={models.length} detecting={detect.isPending} disabled={readOnly||create.isPending||!baseUrl||!apiKey}
           onDetect={()=>{probeRequestVersion.current=probeVersion.current;detect.mutate();}}/>
-        <ModelCatalogTable rows={models.map(model=>({model:model.model,name:model.name,metadata:model,context:model.context_window,images:model.input_modalities?.length?model.input_modalities.includes('image'):null}))}
+        <ModelCatalogTable rows={models.map(model=>({model:model.model,name:model.name,metadata:model,context:model.context_window,images:model.supportsImages??(model.input_modalities?.length?model.input_modalities.includes('image'):null)}))}
           selected={selectedModels} locked={readOnly||busy} loading={detect.isPending}
           onSelectedChange={selected=>{setSelectedModels(selected);setDefaultModel(current=>selected.includes(current)?current:selected[0]||'');}}
           renderContext={row=><input type="number" min={1} aria-label={`${row.model} 上下文长度`} disabled={readOnly||busy} value={row.metadata?.context_window??''} placeholder="未提供" onChange={event=>setModels(current=>current.map(model=>model.model===row.model?{...model,context_window:event.target.value?Number(event.target.value):null}:model))}/>}
-          renderImages={row=><input type="checkbox" aria-label={`${row.model} 图片输入`} disabled={readOnly||busy} checked={row.images===true} onChange={event=>setModels(current=>current.map(model=>model.model===row.model?{...model,input_modalities:event.target.checked?['image']:[]}:model))}/>}
+          renderImages={row=><ImageInputToggle model={row.model} value={row.images} disabled={readOnly||busy}
+            onChange={supportsImages=>setModels(current=>current.map(model=>model.model===row.model?{...model,supportsImages}:model))}/>}
         />
         {protocol&&<p role="status">已识别为 {protocol==='chat_completions'?'OpenAI Chat Completions，将通过兼容桥接接入 Codex':'OpenAI Responses'}。</p>}
         {detect.isError&&probeRequestVersion.current===probeVersion.current&&<OperationStatus busy={false} message="正在探测 Provider 模型…" error={detect.error}/>}
