@@ -390,7 +390,10 @@ describe('Claude Agent SDK runtime',()=>{
     ]);
     expect(sdk.queries).toHaveLength(1);
   });
-  it('retains deployment proxy settings alongside the bound Provider credentials and model',async()=>{
+  it('retains the deployment command path and proxies alongside the bound Provider credentials and model',async()=>{
+    vi.stubEnv('PATH','/opt/tools/bin:/usr/bin:/bin');
+    vi.stubEnv('USER','fixture-user');
+    vi.stubEnv('HOME','/tmp/fixture-home');
     vi.stubEnv('HTTPS_PROXY','http://127.0.0.1:4567');
     vi.stubEnv('http_proxy','http://127.0.0.1:4568');
     vi.stubEnv('NO_PROXY','localhost');
@@ -409,6 +412,10 @@ describe('Claude Agent SDK runtime',()=>{
       model:'claude-a',
       thinking:{type:'adaptive'},
       env:{
+        PATH:'/opt/tools/bin:/usr/bin:/bin',
+        USER:'fixture-user',
+        HOME:'/tmp/fixture-home',
+        ENABLE_TOOL_SEARCH:'false',
         HTTPS_PROXY:'http://127.0.0.1:4567',
         http_proxy:'http://127.0.0.1:4568',
         NO_PROXY:'localhost',
@@ -445,6 +452,7 @@ describe('Claude Agent SDK runtime',()=>{
     }finally{stop();database.cleanup();}
   });
   it('uses an updated Provider key on the next request in the same session',async()=>{
+    vi.stubEnv('PATH','/opt/tools/bin:/usr/bin:/bin');
     const {createTestDatabase}=await import('./helpers/database.js');
     const database=createTestDatabase();
     try{
@@ -465,7 +473,10 @@ describe('Claude Agent SDK runtime',()=>{
       expect(await input.submit(context,'Next request')).toBe(true);
       await vi.waitFor(()=>expect(sdk.queries).toHaveLength(2));
       await vi.waitFor(()=>expect(claudeRuntime(session)?.runtime().state).toBe('idle'));
-      expect(sdk.queries[1].options).toMatchObject({resume:session,env:{ANTHROPIC_AUTH_TOKEN:'fixture-new-key'}});
+      expect(sdk.queries[1].options).toMatchObject({
+        resume:session,
+        env:{ANTHROPIC_AUTH_TOKEN:'fixture-new-key',PATH:'/opt/tools/bin:/usr/bin:/bin',ENABLE_TOOL_SEARCH:'false'},
+      });
     }finally{
       releaseClaudeRuntime(session);
       database.cleanup();

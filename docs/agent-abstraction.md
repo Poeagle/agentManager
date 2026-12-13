@@ -283,7 +283,10 @@ Claude 的原生 API 错误以 `phase: error` 投影到实时流和历史，429 
 托管输入的附件通过稳定的原生消息身份恢复。旧 Claude 记录仅存嵌入图片时，平台在同一会话中验证输入文本及图片字节，再恢复项目附件引用。文件缺失或存在多个可能的引用时跳过恢复。
 Claude 支持多个 Anthropic 兼容 Provider，每个 Provider 保存独立的地址、加密凭据、模型目录，
 以及可选的上下文和输出上限。新会话及会话内切换通过 `agent_environment_id` 绑定 Provider；
-适配器在对应 SDK 调用中注入凭据，并透传部署环境的 HTTP、HTTPS 和代理排除变量。原生 Anthropic 环境继续
+SDK 的 `env` 会整体替换子进程环境。适配器在新建和恢复时按白名单传入部署环境的命令搜索路径、
+用户与主目录、Shell、语言、临时目录和代理变量，凭据及模型映射取自绑定的 Provider。
+自定义兼容 Provider 在首个请求直接接收工具定义，避免依赖网关转发 `ToolSearch` 的 `tool_reference`。
+`WebSearch` 的实际搜索能力仍取决于上游服务。原生 Anthropic 环境继续
 使用现有配置，兼容未绑定 Provider 的旧会话。Provider 管理、模型探测、环境授权和 SDK 映射
 都留在 Claude 适配器内；中立 `environment` 接口仅暴露环境和控制权限，通用路由不识别 Claude
 Provider ID。切换复用平台的新会话生命周期，保留旧历史并等待运行中的任务完成，不把新凭据

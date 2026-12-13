@@ -168,7 +168,9 @@ describe('Claude managed providers',()=>{
   const stored=readAgentManagement('claude').providers.find(provider=>provider.id==='anthropic');
   expect(stored).toMatchObject({fields:{baseUrl:'https://native.example',models:['claude-fable-5','opus','sonnet','haiku'],defaultModel:'claude-fable-5'}});
   expect(nativeClaudeProviderState()).toMatchObject({status:'ready',authentication:{status:'authenticated',mode:'api'}});
-  expect(claudeProviderForEnvironment('claude-provider:anthropic')).toMatchObject({authToken:'native-token',defaultModel:'claude-fable-5'});
+  const native = claudeProviderForEnvironment('claude-provider:anthropic');
+  expect(native).toMatchObject({authToken:'native-token',defaultModel:'claude-fable-5'});
+  expect(claudeProviderEnvironment(native)).not.toHaveProperty('ENABLE_TOOL_SEARCH');
   expect(ensureNativeClaudeProvider()).toBeUndefined();
  });
  it('applies row edits to the stored native gateway without replacing its credentials or settings',()=>{

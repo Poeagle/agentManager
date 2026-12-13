@@ -62,13 +62,14 @@ export function claudeContextWindow(provider: ClaudeModelConfig | null, model: s
   return providerModelMetadata(model, provider?.baseUrl, provider?.billingFields).context_window ?? null;
 }
 
-const proxyEnvironmentKeys = [
+// SDK env replaces the whole child environment. Preserve the shell's execution
+// context without inheriting unrelated service credentials or model overrides.
+const inheritedEnvironmentKeys = [
+  'PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TMPDIR',
   'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY',
   'http_proxy', 'https_proxy', 'all_proxy', 'no_proxy',
 ] as const;
 
-/** The SDK replaces the child environment when custom Provider settings are
- * supplied. Carry deployment proxy settings into that environment explicitly. */
 export function claudeProviderEnvironment(
   provider: ClaudeProviderRuntime | null,
   model?: string,
@@ -80,6 +81,9 @@ export function claudeProviderEnvironment(
     ? 'adaptive_thinking'
     : undefined;
   const environment: Record<string, string> = {
+    // Compatible gateways may lose tool_reference results after ToolSearch.
+    // Send the tool definitions in the initial request instead.
+    ...(provider.id !== 'anthropic' ? { ENABLE_TOOL_SEARCH: 'false' } : {}),
     ANTHROPIC_BASE_URL: provider.baseUrl,
     ANTHROPIC_AUTH_TOKEN: provider.authToken,
     ANTHROPIC_API_KEY: '',
@@ -110,7 +114,7 @@ export function claudeProviderEnvironment(
       ? { CLAUDE_CODE_MAX_OUTPUT_TOKENS: String(provider.maxOutputTokens) }
       : {}),
   };
-  for (const key of proxyEnvironmentKeys) {
+  for (const key of inheritedEnvironmentKeys) {
     const value = process.env[key];
     if (value !== undefined) environment[key] = value;
   }
