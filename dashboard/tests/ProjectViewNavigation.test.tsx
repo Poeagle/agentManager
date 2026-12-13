@@ -65,11 +65,7 @@ describe('project workspace navigation', () => {
       expect(within(records).queryByText('Other project record')).not.toBeInTheDocument();
       expect(within(sidebar).queryByRole('button', { name: 'Earlier conversation', exact: true })).not.toBeInTheDocument();
 
-      await user.click(screen.getByRole('button', { name: '恢复或接管会话' }));
-      expect(await screen.findByText('No external sessions found')).toBeVisible();
-      expect(screen.queryByText('Ended / Recent')).not.toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: 'Delete all' })).not.toBeInTheDocument();
-
+      expect(screen.queryByRole('button', { name: '恢复或接管会话' })).not.toBeInTheDocument();
       await user.click(within(records).getByRole('button', { name: 'Earlier conversation', exact: true }));
       expect(screen.queryByRole('table', { name: '会话历史' })).not.toBeInTheDocument();
       expect(within(sidebar).getByRole('button', { name: 'Earlier conversation', exact: true })).toHaveAttribute('aria-current', 'true');

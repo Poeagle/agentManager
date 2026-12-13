@@ -17,7 +17,6 @@
   border: 0;
   background: transparent;
 }
-.workspace-header-project-tools .workspace-session-actions { margin-left: 4px; }
 .workspace-header-project-tools > .workspace-project-toolbar { width: max-content; }
 .workspace-session-tools-host:empty { display: none; }
 .workspace-compact-session-host { display: none; }
@@ -255,7 +254,6 @@
   scrollbar-width: none;
 }
 .workspace-project-tool { width: 28px; height: 26px; flex-shrink: 0; }
-.workspace-session-actions { display: flex; flex-shrink: 0; align-items: center; margin-left: auto; }
 .workspace-project-toolbar .workspace-compact-session-switcher { display: none; }
 .workspace-session-sidebar {
   display: flex;

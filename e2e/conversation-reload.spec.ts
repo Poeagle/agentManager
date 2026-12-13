@@ -4,7 +4,7 @@ import {createRequire} from 'module';
 import {mkdirSync,writeFileSync,appendFileSync} from 'fs';
 import {join} from 'path';
 const require=createRequire(import.meta.url),{WebSocketServer}=require('../server/node_modules/ws'),Database=require('../server/node_modules/better-sqlite3');
-test('reload preserves the same conversation, draft and atomic picture text while replacing only its client',async({page},testInfo)=>{
+test('a legacy session without known permissions retains its client, draft and images on rejected reload',async({page},testInfo)=>{
  const root=join(process.cwd(),'.test-data/e2e'),path=join(root,'reload-project'),native='019ff001-dead-7bee-8bee-deadbeef1238';mkdirSync(path,{recursive:true});mkdirSync(join(root,'home/.codex/sessions'),{recursive:true});
  const version='0.167.0',record=(payload:any)=>JSON.stringify({type:'event_msg',timestamp:new Date().toISOString(),payload})+'\n',log=join(root,'home/.codex/sessions',`rollout-${native}.jsonl`);
  const auto='# AGENTS.md instructions for /test\n\n<INSTRUCTIONS>\n项目规则，自动上下文。\n</INSTRUCTIONS>';
@@ -23,11 +23,14 @@ test('reload preserves the same conversation, draft and atomic picture text whil
   await input.fill('保留草稿并预览图片');await input.evaluate(node=>{const canvas=document.createElement('canvas');canvas.width=24;canvas.height=24;canvas.getContext('2d')!.fillRect(0,0,24,24);const bytes=Uint8Array.from(atob(canvas.toDataURL().split(',')[1]),c=>c.charCodeAt(0));const data=new DataTransfer();data.items.add(new File([bytes],'first.png',{type:'image/png'}));data.items.add(new File([bytes],'second.png',{type:'image/png'}));node.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:data}));});
   await expect(input.locator('[data-attachment-id][data-status=ready]')).toHaveCount(2);await expect(input).toContainText('图片 1');await expect(input).toContainText('图片 2');await expect(input.getByRole('button',{name:/移除/})).toHaveCount(2);await expect(input.locator('img')).toHaveCount(0);
   await input.getByRole('button',{name:'预览待发送图片 second.png'}).click();const image=page.getByRole('dialog',{name:'图片预览 · second.png'});await expect.poll(()=>image.getByRole('img').evaluate(node=>(node as HTMLImageElement).naturalWidth)).toBe(24);await page.keyboard.press('Escape');
-  const reload=page.getByRole('button',{name:'重载 agent',exact:true});await reload.click();let dialog=page.getByRole('dialog',{name:'重载 agent'});await expect(dialog.getByRole('button',{name:'取消',exact:true})).toBeFocused();await dialog.getByRole('button',{name:'取消',exact:true}).click();await expect(input).toContainText('保留草稿并预览图片');
-  const old=(await(await page.request.get(`/api/sessions/${id}`)).json()).session;await reload.click();await dialog.getByRole('button',{name:'重载并保留对话'}).click();await expect(dialog).toHaveCount(0);
-  await expect.poll(async()=>{const value=await(await page.request.get(`/api/sessions/${id}`)).json();return value.session.pid;}).not.toBe(old.pid);
+  await expect(page.getByRole('button',{name:'重载 agent',exact:true})).toHaveCount(0);
+  const old=(await(await page.request.get(`/api/sessions/${id}`)).json()).session;
+  const response=await page.request.post(`/api/sessions/${id}/reload`);
+  expect(response.status()).toBe(409);
+  expect((await response.json()).error).toContain('无法确认原会话权限');
+  expect((await (await page.request.get(`/api/sessions/${id}`)).json()).session.pid).toBe(old.pid);
   const current=(await(await page.request.get(`/api/sessions/${id}`)).json()).session;expect(current.codex_session_id).toBe(native);expect(current.status).toBe('running');await expect(input).toContainText('保留草稿并预览图片');await expect(input.locator('[data-attachment-id][data-status=ready]')).toHaveCount(2);await expect(chat.getByText('结果已经核对。',{exact:true})).toBeVisible();expect(inputs).toBe(0);
-  await page.screenshot({path:testInfo.outputPath('inline-images-reloaded.png')});
+  await page.screenshot({path:testInfo.outputPath('inline-images-retained.png')});
   await input.evaluate(node=>{const token=node.querySelectorAll('[data-attachment-id]')[1],range=document.createRange();range.setStartAfter(token);range.collapse(true);const selection=window.getSelection()!;selection.removeAllRanges();selection.addRange(range);(node as HTMLElement).focus();});await page.keyboard.press('Backspace');await expect(input.locator('[data-attachment-id]')).toHaveCount(1);await expect(input).toContainText('图片 1');await expect(input).not.toContainText('图片 2');
   const before=reads;await page.getByRole('button',{name:'Refresh session status'}).click();await expect.poll(()=>reads).toBeGreaterThan(before);
   await expect(chat.getByText('Event stream connected',{exact:true})).toBeVisible();

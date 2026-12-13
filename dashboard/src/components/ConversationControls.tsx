@@ -109,7 +109,7 @@ export function ConversationControls({sessionId,active,busy=false,replacing=fals
   const weeklyRemaining=weekly?Math.round(100-weekly.used_percent):null;
   const shortLimit=limits.find(limit=>limit.minutes>0&&limit.minutes<6*24*60);
   const canEdit=(feature:AgentFeature)=>data?.can_edit_features?.[feature]??data?.can_edit??false;
-  const compactReason=compacting?'上下文正在压缩中，请等待完成':!data?.can_edit?'此会话尚未接入实时控制，请先重载 agent':busy?'停止当前执行后压缩':saving?'正在保存设置':operation?'正在处理会话操作':'压缩当前会话上下文，保留对话记录';
+  const compactReason=compacting?'上下文正在压缩中，请等待完成':!data?.can_edit?'此会话尚未接入实时控制，暂时无法压缩':busy?'停止当前执行后压缩':saving?'正在保存设置':operation?'正在处理会话操作':'压缩当前会话上下文，保留对话记录';
   const busyBlocked = blocked || busy && !beforeBusyAction;
   const operating = saving || !!operation || transferring;
   async function save(value:import('../lib/api').AgentModelPreference|null) {

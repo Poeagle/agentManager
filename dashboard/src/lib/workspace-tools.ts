@@ -1,4 +1,4 @@
-import { CalendarClock, FolderTree, GitBranch, History, Sparkles, Users } from 'lucide-react';
+import { CalendarClock, FolderTree, GitBranch, History, Sparkles } from 'lucide-react';
 
 export const workspaceTools = [
   { id: 'explorer', title: 'File Explorer', icon: FolderTree },
@@ -6,7 +6,6 @@ export const workspaceTools = [
   { id: 'history', title: 'Session 历史', icon: History },
   { id: 'scheduled', title: '定时任务', icon: CalendarClock },
   { id: 'skills', title: 'Skills', icon: Sparkles },
-  { id: 'access', title: '项目授权', icon: Users },
 ] as const;
 
 export type WorkspaceTool = typeof workspaceTools[number]['id'];

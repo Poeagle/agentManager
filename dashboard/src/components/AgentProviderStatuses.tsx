@@ -14,7 +14,7 @@ function AgentStatusEntry({agent, children}: {
   return <>
     <button type="button" className="workspace-header-button workspace-header-chip workspace-provider-status font-medium"
       aria-label={agent.label} title={agent.label} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>
-      <AgentIcon session={{agent}} className="h-4 w-4"/>
+      <AgentIcon session={{agent}} className="h-3 w-3"/>
     </button>
     {open && children(() => setOpen(false))}
   </>;

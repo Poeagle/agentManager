@@ -324,10 +324,9 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
   const lastProjectTab = lastProject ? `project-${lastProject.projectId}` : 'home';
   const hasActiveProject = projectTabs.some(tab => `project-${tab.projectId}` === activeTabState);
   const canReadSkills = hasPermission(permissionsQuery.data, 'agent_api');
-  const canManageProjectAccess = hasPermission(permissionsQuery.data, 'project_access', 'write') || projects.some(project => project.owner_id === authUser.id);
-  const toolFeatures = {explorer:'files',git:'git',history:'sessions',scheduled:'scheduled',skills:'skills',access:'projects'};
+  const toolFeatures = {explorer:'files',git:'git',history:'sessions',scheduled:'scheduled',skills:'skills'};
   const availableTools = workspaceTools.filter(({id}) => featureAllowed(permissionsQuery.data, toolFeatures[id]) &&
-    (id !== 'skills' || canReadSkills) && (id !== 'access' || canManageProjectAccess));
+    (id !== 'skills' || canReadSkills));
   const selectedTool = workspaceToolFor(activeTabState);
   const activeTool = selectedTool && (permissionsQuery.isPending || availableTools.some(tool => tool.id === selectedTool)) ? selectedTool : undefined;
   const projectViewTab = activeTabState === PROJECT_DIRECTORY_VIEW || hasActiveProject || activeTool ? activeTabState : lastProjectTab;
@@ -1057,7 +1056,6 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
           <ErrorBoundary label={workspaceTools.find(tool => tool.id === activeTool)?.title ?? 'Workspace'}>
             <Suspense fallback={<div role="status" className="p-3 text-xs">正在加载工具…</div>}>
               <WorkspaceToolsPanel key={activeTool} tool={activeTool} projects={projects} userId={authUser.id}
-                canManageProjectAccess={hasPermission(permissionsQuery.data, 'project_access', 'write')}
                 workspaceState={workspaceState.data?.state} channelTabs={channelTabs.data?.tabs} onOpenSession={openWorkspaceSession} />
             </Suspense>
           </ErrorBoundary>

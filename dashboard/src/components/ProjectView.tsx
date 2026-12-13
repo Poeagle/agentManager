@@ -5,7 +5,7 @@ import {sessionAgent,agentNativeId,agentSupports} from '../lib/agents';
 import { useState, useEffect, useCallback, useRef, useMemo, memo } from 'react';
 import { createPortal } from 'react-dom';
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
-import { X, Download, TerminalSquare, Globe, Loader2, List, Search, CornerDownRight, ChevronRight, Link2, Users } from 'lucide-react';
+import { X, TerminalSquare, Globe, Loader2, List, Search, CornerDownRight, ChevronRight, Link2, Users } from 'lucide-react';
 import type { FileUploadRequest } from '../lib/file-upload';
 import { Terminal } from './Terminal';
 import { SessionWorkspacePane } from './SessionWorkspacePane';
@@ -292,14 +292,6 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
   }, [fileTreeReveal]);
   const [fileTreeHost,setFileTreeHost]=useState<HTMLDivElement|null>(null);
   const [fileTabsHost,setFileTabsHost]=useState<HTMLDivElement|null>(null);
-
-  // Discover external sessions available for adoption (on-demand only, no polling)
-  const { data: discoverableData, refetch: refetchDiscoverable } = useQuery({
-    queryKey: ['discoverable-sessions', projectPath],
-    queryFn: () => api.sessions.discoverable(projectPath),
-    enabled: false, // on-demand only — triggered by user clicking "Scan"
-  });
-  const discoverableSessions = discoverableData?.sessions || [];
 
   // Terminal instances — restored from persisted state + synced with server sessions
   const [terminalInstances, setTerminalInstances] = useState<TerminalInstance[]>(
@@ -842,24 +834,6 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
     setActiveTerminalId(session.id);
   }
 
-  // Track when an adopt is in flight to suppress the hidden list during the race
-  const adoptingRef = useRef(false);
-
-  // Compute hidden sessions (user hid the tab but process is still running)
-  // Use all sessions (not projectSessions) because project_id filtering may not match
-  // closedSessionIds is already scoped to this ProjectView instance
-  const hiddenSessions = useMemo(() => {
-    void closedIdsVersion; // depend on version counter so this recomputes when sessions are hidden/unhidden
-    // Suppress hidden list while adopt is in flight (avoids race with SSE-driven refetch)
-    if (adoptingRef.current) return [];
-    if (closedSessionIds.current.size === 0) return [];
-    // Only show hidden sessions for this project, and exclude sessions with open tabs
-    const openTabIds = new Set(terminalInstances.map((t) => t.id));
-    return projectSessions.filter((session) =>
-      closedSessionIds.current.has(session.id) &&
-      !openTabIds.has(session.id)
-    );
-  }, [projectSessions, closedIdsVersion, terminalInstances]);
 
   function unhideSession(id: string, knownSession?: Session) {
     const session = knownSession ?? allSessionLookup.get(id);
@@ -875,86 +849,6 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
       ...previous, { id, label: nextSessionTabLabel(session, previous), customLabel: terminalLabelsRef.current[id] },
     ]);
     selectWorkspaceTab(id);
-    setShowAdoptMenu(false);
-  }
-
-  function unhideAll() {
-    const ids = [...closedSessionIds.current];
-    closedSessionIds.current.clear();
-    setClosedIdsVersion((v) => v + 1);
-
-    const allSessions = sessionsData?.sessions || [];
-    setTerminalInstances((prev) => {
-      const updated = [...prev];
-      for (const id of ids) {
-        if (updated.some((t) => t.id === id)) continue;
-        const session = allSessions.find((candidate) => candidate.id === id && (candidate.status === 'running' || candidate.status === 'detached'));
-        if (!session) continue;
-        updated.push({ id, label: nextSessionTabLabel(session, updated), customLabel: terminalLabelsRef.current[id] });
-      }
-      return updated;
-    });
-
-
-    queryClient.invalidateQueries({ queryKey: ['sessions'] });
-    setShowAdoptMenu(false);
-  }
-
-  const [showAdoptMenu, setShowAdoptMenu] = useState(false);
-  const adoptMenuRef = useRef<HTMLDivElement>(null);
-  const adoptDropdownRef = useRef<HTMLDivElement>(null);
-
-  // Close adopt menu on outside click
-  useEffect(() => {
-    if (!showAdoptMenu) return;
-    function handleClick(e: MouseEvent) {
-      const target = e.target as Node;
-      if (adoptMenuRef.current?.contains(target)) return;
-      if (adoptDropdownRef.current?.contains(target)) return;
-      setShowAdoptMenu(false);
-    }
-    document.addEventListener('mousedown', handleClick);
-    return () => document.removeEventListener('mousedown', handleClick);
-  }, [showAdoptMenu]);
-
-  async function handleAdoptSession(socketPath: string) {
-    setShowAdoptMenu(false);
-    adoptingRef.current = true;
-    try {
-      const result = await api.sessions.adopt(socketPath, projectId);
-      const sid = result.session.id;
-
-      // Clear from hidden sessions so it doesn't show up in the adopt dropdown
-      closedSessionIds.current.delete(sid);
-      setClosedIdsVersion((v) => v + 1);
-
-      // Refresh sessions data so projectSessions includes the re-adopted session
-      // (needed for hideCursor prop which enables the force-resize redraw trick)
-      await queryClient.invalidateQueries({ queryKey: ['sessions'] });
-      queryClient.invalidateQueries({ queryKey: ['discoverable-sessions'] });
-
-      // If an adopted session already has a tab,
-      // force remount the Terminal component to reset its WebSocket state
-      const existing = terminalInstances.find((t) => t.id === sid);
-      if (existing) {
-        setTerminalInstances((prev) =>
-          prev.map((t) => (t.id === sid ? { ...t, id: sid + '_readopting' } : t))
-        );
-        setTimeout(() => {
-          setTerminalInstances((prev) =>
-            prev.map((t) => (t.id === sid + '_readopting' ? { ...t, id: sid } : t))
-          );
-          setActiveTerminalId(sid);
-        }, 100);
-      } else {
-        handleSessionCreated(result.session);
-      }
-    } catch (err) {
-      console.error('Failed to adopt session:', err);
-    } finally {
-      adoptingRef.current = false;
-      setClosedIdsVersion((v) => v + 1); // force recompute now that adopt is done
-    }
   }
 
   function removeTerminalTabFromState(id: string) {
@@ -1231,9 +1125,6 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
     focusTerminalById(id);
   }
 
-  const adoptAnchor = showAdoptMenu ? adoptMenuRef.current?.getBoundingClientRect() : undefined;
-  const adoptWidth = showAdoptMenu ? Math.min(360, window.innerWidth - 16) : 0;
-  const adoptRight = adoptAnchor ? Math.min(window.innerWidth - 8, adoptAnchor.right) : 8;
 
   const sessionSwitcher = workspaceTabs.length > 0 && <button
         type="button"
@@ -1248,157 +1139,6 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
   const projectToolbar = (
     <div className="workspace-project-toolbar">
       {sessionSwitcherHost === undefined && sessionSwitcher}
-      <div className="workspace-session-actions">
-        {/* Adopt external session button — on-demand scan */}
-        <div ref={adoptMenuRef}>
-          <button
-            type="button"
-            aria-label="恢复或接管会话"
-            aria-expanded={showAdoptMenu}
-            onClick={async () => {
-              if (showAdoptMenu) {
-                setShowAdoptMenu(false);
-              } else {
-                await refetchDiscoverable();
-                setShowAdoptMenu(true);
-              }
-            }}
-            className="flex items-center gap-1 px-2 rounded-md shrink-0 transition-colors text-xs"
-            title={hiddenSessions.length > 0 ? `${hiddenSessions.length} hidden session(s) — click to restore` : 'Scan for external sessions to adopt'}
-            style={{
-              height: 24,
-              color: hiddenSessions.length > 0 ? '#f59e0b' : showAdoptMenu ? 'var(--warning, #f59e0b)' : 'var(--text-secondary)',
-              background: showAdoptMenu ? 'var(--bg-tertiary)' : 'transparent',
-            }}
-          >
-            <Download className="w-3.5 h-3.5" />
-            {hiddenSessions.length > 0 && (
-              <span
-                className="text-[9px] font-bold rounded-full w-4 h-4 flex items-center justify-center"
-                style={{ background: '#f59e0b', color: '#000' }}
-              >
-                {hiddenSessions.length}
-              </span>
-            )}
-          </button>
-
-          {showAdoptMenu && createPortal(
-            <div
-              ref={adoptDropdownRef}
-              className="fixed z-[9999] max-h-[60dvh] overflow-y-auto rounded-lg border py-1 shadow-lg"
-              style={{
-                background: 'var(--bg-primary)',
-                borderColor: 'var(--border)',
-                top: (adoptAnchor?.bottom ?? 0) + 4,
-                width: adoptWidth,
-                left: Math.max(8, adoptRight - adoptWidth),
-              }}
-            >
-              {/* Hidden sessions (tabs the user hid but processes still running) */}
-              {hiddenSessions.length > 0 && (
-                <>
-                  <div className="flex items-center justify-between px-3 py-1.5">
-                    <span
-                      className="text-[10px] font-semibold uppercase tracking-wider"
-                      style={{ color: 'var(--text-secondary)' }}
-                    >
-                      Hidden
-                    </span>
-                    {hiddenSessions.length > 1 && (
-                      <button
-                        onClick={unhideAll}
-                        className="text-[10px] font-medium px-1.5 py-0.5 rounded hover:opacity-80 transition-opacity"
-                        style={{ color: 'var(--accent)', background: 'var(--bg-tertiary)' }}
-                      >
-                        Restore All
-                      </button>
-                    )}
-                  </div>
-                  {hiddenSessions.map((s) => {
-                    const isTerminal = s.task === 'Terminal';
-                    const cliLabel=sessionAgent(s).label;
-                    const typeLabel = isTerminal ? 'Terminal' : `${cliLabel} Session`;
-                    const typeColor = isTerminal?'#f59e0b':sessionAgent(s).presentation.color;
-                    return (
-                      <button
-                        key={s.id}
-                        onClick={() => unhideSession(s.id)}
-                        className="w-full text-left px-3 py-2 text-xs hover:bg-[var(--bg-tertiary)] transition-colors"
-                        style={{ color: 'var(--text-primary)' }}
-                      >
-                        <div className="flex items-center gap-1.5">
-                          <span
-                            className="text-[9px] font-semibold px-1.5 py-0.5 rounded"
-                            style={{ background: `${typeColor}20`, color: typeColor }}
-                          >
-                            {typeLabel}
-                          </span>
-                          <span className="truncate">{s.task === 'Terminal' ? 'Interactive shell' : s.task?.slice(0, 50)}</span>
-                        </div>
-                        <div className="truncate mt-0.5" style={{ color: 'var(--text-secondary)' }}>
-                          {s.status} · {s.created_at ? new Date(s.created_at + (s.created_at.endsWith('Z') ? '' : 'Z')).toLocaleString() : 'unknown'}
-                        </div>
-                      </button>
-                    );
-                  })}
-                </>
-              )}
-
-              {/* Divider between sections */}
-              {hiddenSessions.length > 0 && discoverableSessions.length > 0 && (
-                <div className="mx-3 my-1" style={{ height: 1, background: 'var(--border)' }} />
-              )}
-
-              {/* External sessions (tmux sessions not tracked by AgentManager) */}
-              <div
-                className="px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider"
-                style={{ color: 'var(--text-secondary)' }}
-              >
-                External
-              </div>
-              {discoverableSessions.length === 0 ? (
-                <div
-                  className="px-3 py-2 text-xs"
-                  style={{ color: 'var(--text-secondary)' }}
-                >
-                  No external sessions found
-                </div>
-              ) : (
-                discoverableSessions.map((s) => {
-                  const isTerminal = !s.task || s.task === 'Terminal';
-                  const descriptor=project?.agent_catalog?.find(agent=>agent.id===s.cliType)??sessionAgent({cli_type:s.cliType});
-                  const cliLabel=descriptor.label;
-                  const typeLabel = isTerminal ? 'Terminal' : `${cliLabel ? cliLabel + ' ' : ''}Session`;
-                  const typeColor=isTerminal?'#f59e0b':descriptor.presentation.color;
-                  return (
-                    <button
-                      key={s.socketPath}
-                      onClick={() => handleAdoptSession(s.socketPath)}
-                      className="w-full text-left px-3 py-2 text-xs hover:bg-[var(--bg-tertiary)] transition-colors"
-                      style={{ color: 'var(--text-primary)' }}
-                    >
-                      <div className="flex items-center gap-1.5">
-                        <span
-                          className="text-[9px] font-semibold px-1.5 py-0.5 rounded"
-                          style={{ background: `${typeColor}20`, color: typeColor }}
-                        >
-                          {typeLabel}
-                        </span>
-                        <span className="truncate">{s.task?.slice(0, 60) || 'Session'}</span>
-                      </div>
-                      <div className="truncate mt-0.5" style={{ color: 'var(--text-secondary)' }}>
-                        {s.startedAt ? new Date(s.startedAt + (String(s.startedAt).endsWith('Z') ? '' : 'Z')).toLocaleString() : 'unknown time'}
-                      </div>
-                    </button>
-                  );
-                })
-              )}
-            </div>,
-            document.body
-          )}
-        </div>
-
-      </div>
       {activeMode === 'terminal' && <div ref={setSessionControlsHost} className="session-pane-controls-slot" />}
     </div>
   );
@@ -1761,9 +1501,6 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
                         onResume={canResume || resuming ? () => { void sessionResume.resume(term.id); } : undefined}
                         onRecoverOnOpen={sessionResume.recoverOnOpen}
                         onNewConversation={endedSession.my_access_level!=='read'&&agentSupports(endedSession,'newConversation')&&agentNativeId(endedSession)?async(preference,expectedNativeId,environmentId)=>{const nativeId=await sessionResume.newConversation(term.id,preference,expectedNativeId,environmentId);setTerminalConnectionVersions(current=>({...current,[term.id]:(current[term.id]??0)+1}));return nativeId;}:undefined}
-                        onReload={endedSession.my_access_level!=='read'&&agentSupports(endedSession,'reload')&&agentNativeId(endedSession)?async()=>{
-                          if(await sessionResume.reload(term.id))setTerminalConnectionVersions(current=>({...current,[term.id]:(current[term.id]??0)+1}));
-                        }:undefined}
                         onClose={isEnded&&endedSession.my_access_level!=='read' ? () => closeTerminal(term.id, term.customLabel || term.label) : undefined}
                       /> : <RestoreSessionRecord sessionId={term.id} projectId={projectId} onRestore={restoreRecord}/>)}
                       {shouldMount && resumeState && (!resumeState.scheduled||endedSession?.mode==='terminal') &&

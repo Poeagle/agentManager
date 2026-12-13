@@ -25,19 +25,17 @@ beforeEach(()=>{
 });
 afterEach(()=>{client.clear();vi.unstubAllGlobals();});
 function typeDraft(node:HTMLElement,value:string){node.textContent=value;fireEvent.input(node);}
-function mount(onReload?:()=>Promise<void>) {return render(<QueryClientProvider client={client}><SessionWorkspacePane session={session} userId="u" active onReload={onReload} renderTerminal={(visible,suspended,ready)=><Raw visible={visible} suspended={suspended} ready={ready}/>} /></QueryClientProvider>);}
+function mount() {return render(<QueryClientProvider client={client}><SessionWorkspacePane session={session} userId="u" active renderTerminal={(visible,suspended,ready)=><Raw visible={visible} suspended={suspended} ready={ready}/>} /></QueryClientProvider>);}
 describe('chat/raw terminal display',()=>{
-  it('switches a legacy agent to chat in one reload and keeps its draft',async()=>{
+  it('keeps the draft on legacy migration without a reload button',async()=>{
     const legacy={...session,mode:'terminal' as const};
-    const reload=vi.fn(async()=>{});
-    const pane=(row:Session)=><QueryClientProvider client={client}><SessionWorkspacePane session={row} userId="u" active onReload={reload}
+    const pane=(row:Session)=><QueryClientProvider client={client}><SessionWorkspacePane session={row} userId="u" active
       renderTerminal={(visible,suspended,ready)=><Raw visible={visible} suspended={suspended} ready={ready}/>} /></QueryClientProvider>;
     const view=render(pane(legacy));
     const composer=await screen.findByRole('textbox',{name:'发送给当前 Agent 的消息'});
     typeDraft(composer,'这条草稿继续保留');
     fireEvent.click(screen.getByRole('button',{name:'原始终端',exact:true}));
-    fireEvent.click(await screen.findByRole('button',{name:'重载 agent',exact:true}));
-    expect(reload).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('button',{name:'重载 agent'})).not.toBeInTheDocument();
     view.rerender(pane({...session,native_session_id:'promoted-native',agent:{...sessionAgent(session),sessionHost:'managed'}}));
     expect(screen.getByRole('button',{name:'对话',exact:true})).toHaveAttribute('aria-pressed','true');
     expect(screen.getByRole('textbox',{name:'发送给当前 Agent 的消息'})).toHaveTextContent('这条草稿继续保留');
@@ -294,10 +292,6 @@ describe('chat/raw terminal display',()=>{
     const view=render(pane(true));fireEvent.click(await screen.findByRole('button',{name:/切换检查/}));expect(screen.getByRole('dialog',{name:'定时任务 · 切换检查'})).toBeVisible();
     view.rerender(pane(false));expect(screen.queryByRole('dialog')).toBeNull();view.rerender(pane(true));expect(screen.queryByRole('dialog')).toBeNull();
   });
-  it('confirms reload once, retains draft text, and keeps a failed reload reviewable',async()=>{
-    let finish!:()=>void;const reload=vi.fn(()=>new Promise<void>(resolve=>finish=resolve));mount(reload);await screen.findByText('检查已完成。');const input=screen.getByRole('textbox',{name:'发送给当前 Agent 的消息'});typeDraft(input,'尚未发送的反馈');fireEvent.click(screen.getByRole('button',{name:'重载 agent',exact:true}));expect(screen.getByRole('button',{name:'取消',exact:true})).toHaveFocus();expect(reload).not.toHaveBeenCalled();fireEvent.click(screen.getByRole('button',{name:'重载并保留对话'}));expect(reload).toHaveBeenCalledTimes(1);expect(screen.getByRole('button',{name:'正在重载…'})).toBeDisabled();await act(async()=>finish());expect(screen.queryByRole('dialog')).not.toBeInTheDocument();expect(input).toHaveTextContent('尚未发送的反馈');
-  });
-
   it('renders real async question messages as choice cards and replies without clearing the composer draft',async()=>{
     page.messages=[page.messages[0],{id:'question-message',role:'assistant',phase:'final',text:'免费旅行，你最想去哪里？',timestamp:null,async_questions:[{id:'native-question',title:'免费旅行，你最想去哪里？',options:['太空','深海','森林']}]},{id:'after-question',role:'assistant',text:'问题已发出。',timestamp:null}];
     mount();await screen.findByRole('radio',{name:/太空/});fireEvent.click(screen.getByRole('button',{name:'稍后回答'}));const draft=screen.getByRole('textbox',{name:'发送给当前 Agent 的消息'});typeDraft(draft,'这份草稿先留着');

@@ -4,7 +4,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 
-const toolNames = ['File Explorer', 'Source Control', 'Session 历史', '定时任务', 'Skills', '项目授权'];
+const toolNames = ['File Explorer', 'Source Control', 'Session 历史', '定时任务', 'Skills'];
 
 test('workspace tools remain available from the project directory and include unopened projects', async ({ page, browser }) => {
   const { needsSetup } = await (await page.request.get('/api/auth/status')).json();
@@ -106,13 +106,6 @@ test('workspace tools remain available from the project directory and include un
   const schedules = page.getByRole('table', { name: '定时任务列表' });
   await expect(schedules.getByRole('row', { name: /Workspace task a/ })).toContainText(alpha.name);
   await expect(schedules.getByRole('row', { name: /Workspace task b/ })).toContainText(beta.name);
-  await header.getByRole('button', { name: '项目授权' }).click();
-  const access = page.getByRole('table', { name: '项目授权' });
-  await expect(access.getByRole('row', { name: /Workspace Alpha/ })).toContainText(member.username);
-  await access.getByRole('button', { name: '管理 Workspace Beta 的授权' }).click();
-  await expect(page.getByRole('dialog', { name: '项目授权 · Workspace Beta' })).toBeVisible();
-  await page.getByRole('button', { name: '关闭项目授权 · Workspace Beta' }).click();
-
   await header.getByRole('button', { name: 'Source Control' }).click();
   const projectPicker = page.getByRole('button', { name: '切换项目', exact: true });
   const projectSearch = page.getByRole('combobox', { name: '搜索项目' });

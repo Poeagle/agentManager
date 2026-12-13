@@ -132,8 +132,9 @@ test('compact workspace preserves readable labels, activity details and keyboard
   await expect(desktopCreate).toBeFocused();
   const toolbar = page.getByRole('toolbar', { name: '项目工具栏' });
   const toolBounds = await Promise.all((await toolbar.getByRole('button').all()).map(button => button.boundingBox()));
-  await expect(toolbar.getByRole('button', { name: '项目授权', exact: true })).toBeVisible();
-  expect(toolBounds).toHaveLength(7);
+  await expect(toolbar.getByRole('button', { name: '项目授权', exact: true })).toHaveCount(0);
+  await expect(header.getByRole('button', { name: '恢复或接管会话' })).toHaveCount(0);
+  expect(toolBounds).toHaveLength(6);
   expect(toolBounds.every(box => box?.y === toolBounds[0]?.y)).toBe(true);
   expect(toolBounds.at(-1)!.x).toBeGreaterThan(toolBounds[0]!.x);
   expect(toolBounds[0]!.y).toBeLessThan((await header.boundingBox())!.height);

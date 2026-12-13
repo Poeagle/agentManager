@@ -129,7 +129,6 @@ function ChannelSession({chat, userId, canWrite, controlsHost, readingToolbarHos
           passiveResize={!canWrite} cliType={session.cli_type ?? undefined} agent={session.agent} onReady={onReady}
           onExit={() => {resume.terminalExited(session.id); void refresh();}} />}
         onResume={canWrite && isSessionEnded(session.status) && agentNativeId(session) ? () => {void resume.resume(session.id).finally(refresh);} : undefined}
-        onReload={canWrite && agentNativeId(session) ? async () => {await resume.reload(session.id); refresh();} : undefined}
         onNewConversation={canWrite && agentNativeId(session) ? async (preference,nativeId,environmentId) => {
           const next = await resume.newConversation(session.id, preference, nativeId, environmentId);
           refresh();

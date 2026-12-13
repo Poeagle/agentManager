@@ -117,7 +117,8 @@ for(const scenario of ['managed','legacy','transfer'])test(scenario==='transfer'
       return;
     }
     if(legacy){
-      await page.getByRole('button',{name:'重载 agent',exact:true}).click();
+      await expect(page.getByRole('button',{name:'重载 agent',exact:true})).toHaveCount(0);
+      await expect(await page.request.post(`/api/sessions/${sessionId}/reload`)).toBeOK();
       await expect.poll(async()=>(await(await page.request.get('/api/sessions/'+sessionId)).json()).session?.mode).toBe('session');
       await expect(page.getByRole('button',{name:'对话',exact:true})).toHaveAttribute('aria-pressed','true');
       await expect(composer).toHaveText('新会话里的草稿');

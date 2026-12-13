@@ -127,6 +127,9 @@ test('keeps a single Codex entry and switches Provider pages on narrow screens',
   expect(await resize.evaluate(node=>getComputedStyle(node,'::before').backgroundImage)).toContain('linear-gradient');
   for (const button of [codex,claude]) {
     await expect(button.locator('svg')).toBeVisible();
+    await expect(button.locator('svg')).toHaveCSS('width', '12px');
+    await expect(button.locator('svg')).toHaveCSS('height', '12px');
+    await expect(button).toHaveCSS('width', '24px');
     await expect(button).toHaveText('');
     await expect(button).toHaveAttribute('title',(await button.getAttribute('aria-label'))!);
   }

@@ -729,7 +729,6 @@ button.session-chat-message-attachment:hover,.session-chat-inline-attachment-pre
 .session-chat-question-seat .conversation-interaction-body {max-height:min(42vh,340px);}
 
 
-.session-pane-switch .session-pane-reload {display:flex;align-items:center;gap:4px;margin-left:4px;}
 .conversation-auto-context {color:var(--text-secondary);font-size:11px;}
 :is(.conversation-detail-dialog,.conversation-message-dialog)>header {padding-block:8px 6px;}
 :is(.conversation-detail-dialog,.conversation-message-dialog)>header h3,
