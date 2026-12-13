@@ -176,6 +176,31 @@ test('chat uploads pasted images and dropped files, retains drafts, and restores
   await expect(chat.getByRole('alert')).toContainText('模拟上传失败');await expect(send).toBeDisabled();await expect(input).toContainText('保留这个草稿');
   await chat.getByRole('button',{name:'移除附件 failed.txt'}).click();await expect(send).toBeEnabled();
   await page.screenshot({path:testInfo.outputPath('attachments.png')});
+  await page.route(`**/api/sessions/${session.id}/conversation?*`,async route=>{
+    const response=await route.fetch();
+    const body=await response.json();
+    const message=body.messages.find((item:any)=>item.role==='user'&&item.attachments?.length);
+    const image=message.attachments[0];
+    message.text='第一组\n第二组';
+    message.attachments=[{...image,offset:3},{...image,name:'对照.png',offset:3},{...image,name:'详情.png',offset:7}];
+    await route.fulfill({response,json:body});
+  });
+  await page.reload();
+  await chat.getByRole('article').filter({hasText:'第一组'}).getByRole('button',{name:'查看消息全文'}).click();
+  const images=messageDialog.getByRole('img');
+  await expect(images).toHaveCount(3);
+  for (const size of [desktop,{width:390,height:844}]) {
+    await page.setViewportSize(size);
+    for (const image of await images.all()) await expect(image).toHaveJSProperty('naturalWidth',1008);
+    const [first,second,third]=await images.evaluateAll(nodes=>nodes.map(node=>node.getBoundingClientRect().toJSON()));
+    if (size.width===390) expect(second.top).toBeGreaterThan(first.bottom);
+    else {
+      expect(second.top).toEqual(first.top);
+      expect(second.left).toBeGreaterThan(first.right);
+    }
+    expect(third.top).toBeGreaterThan(second.bottom);
+    await messageDialog.screenshot({path:testInfo.outputPath(`gallery-${size.width}.png`)});
+  }
   await page.request.delete(`/api/sessions/${session.id}`);
 });
 

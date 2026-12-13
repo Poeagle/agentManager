@@ -1,5 +1,5 @@
 import { memo, useState, type ComponentProps, type ReactNode } from 'react';
-import { AlertTriangle, CalendarClock, Check, ChevronDown, ChevronRight, CircleCheck, Clock3, Copy, FileText, Loader2, MessageSquareText, MessagesSquare, Quote, RotateCw, TerminalSquare } from 'lucide-react';
+import { AlertTriangle, CalendarClock, Check, ChevronDown, ChevronRight, Clock3, Copy, FileText, Loader2, MessageSquareText, MessagesSquare, Quote, RotateCw, TerminalSquare } from 'lucide-react';
 import type { QuotaHandoffProgress } from '../../../server/src/shared/quota-handoff-progress';
 import type { AgentDescriptor } from '../lib/agents';
 import type { ConversationMessage } from '../lib/api';
@@ -249,7 +249,7 @@ export const ConversationBubble = memo(function ConversationBubble({
   const agentHeading = <>
     <span aria-hidden="true"><AgentIcon session={{agent}} className="h-[13px] w-[13px]" /></span>
     <span>{agentName}</span>
-    {headerMetadata && <span className="session-chat-kind"><CircleCheck size={13} aria-hidden="true" />Final answer</span>}
+    {headerMetadata && <span className="session-chat-kind"><Check size={13} aria-hidden="true" />Final answer</span>}
     {streaming && <span className="session-chat-writing">正在输出</span>}
   </>;
   const usage = showStatistics && message.role === "assistant" && (message.statistics || compact || message.phase === "final") && (

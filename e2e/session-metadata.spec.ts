@@ -539,7 +539,7 @@ test('uses adjacent cached-input counts and ignores a ratio drop caused by new i
   await expect(details.getByRole('table',{name:'缓存命中输入减少明细'})).toContainText('请求间隔 2.484秒');
 });
 
-test('aligns scheduled inputs on the right and the compaction summary on the left', async ({ page }) => {
+test('aligns scheduled inputs on the right and the compaction summary on the left', async ({ page },testInfo) => {
   const session = await setup(page, 'codex', 'detached');
   writeFileSync(session.log, record(0, 'session_meta', { id: session.nativeId }));
   let emit: ((frame: unknown) => void) | undefined;
@@ -573,6 +573,17 @@ test('aligns scheduled inputs on the right and the compaction summary on the lef
       [summary, scheduled, queued, input, output].map(locator => locator.boundingBox()),
     );
     expect(left!.x).toBeCloseTo(assistant!.x, 0);
+    const icon = await summary.locator('.conversation-card-icon').boundingBox();
+    await session.chat.screenshot({path:testInfo.outputPath(`alignment-${width}.png`)});
+    const title = await summary.locator('.conversation-card-title').boundingBox();
+    for (const heading of [progress.first().locator('summary').first(), output.locator('.session-chat-final-identity')]) {
+      const agentIcon = await heading.locator(':scope > span').first().boundingBox();
+      const agentName = await heading.locator(':scope > span').nth(1).boundingBox();
+      expect(icon!.x).toBeCloseTo(agentIcon!.x, 0);
+      expect(title!.x).toBeCloseTo(agentName!.x, 0);
+      await expect(heading.locator('.session-chat-kind')).toHaveCSS('border-width','0px');
+      await expect(heading.locator('.session-chat-kind')).toHaveCSS('background-color','rgba(0, 0, 0, 0)');
+    }
     expect(left!.width).toBeLessThan(assistant!.width * 0.95);
     expect(left!.height).toBeLessThanOrEqual(30);
     expect(await summary.evaluate(card => card.scrollWidth <= card.clientWidth)).toBe(true);
