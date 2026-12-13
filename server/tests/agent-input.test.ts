@@ -10,9 +10,14 @@ import * as manager from '../src/services/session-manager.js';
 import * as state from '../src/services/session-state.js';
 import * as conversation from '../src/services/agents/codex/stream.js';
 import * as fileStream from '../src/services/conversation-file-stream.js';
+import * as claudeArchive from '../src/services/agents/claude/archive.js';
+import {getAgent} from '../src/services/agents/index.js';
+import {detachManagedAgent} from '../src/services/agents/host.js';
+import {ensureClaudeRuntime,releaseClaudeRuntime} from '../src/services/agents/claude/sdk-runtime.js';
+import {createClaudeProvider,readClaudeRuntimeProvider} from '../src/services/agents/claude/providers.js';
 import {setIgnoredQuestions} from '../src/services/question-attention.js';
 import {createTestDatabase} from './helpers/database.js';
-import {mkdirSync,realpathSync,writeFileSync} from 'fs';
+import {appendFileSync,mkdirSync,realpathSync,writeFileSync} from 'fs';
 import {join} from 'path';
 import {createHash} from 'crypto';
 import {createServer} from 'http';
@@ -69,6 +74,43 @@ describe('immediate session input',()=>{
     getDb().prepare('INSERT INTO conversation_input_sources(session_id,client_id,kind,label) VALUES(?,?,?,?)').run('own','platform-id','scheduled','巡检');
     const result=await app.inject({method:'POST',url:'/api/sessions/own/input',headers:{cookie},payload:{input:'伪造',source:'conversation',client_id:'platform-id'}});
     expect(result.statusCode).toBe(409);expect(result.json().submission).toBe('rejected');expect(manager.writeToSession).not.toHaveBeenCalled();
+  });
+  it('pushes Claude context occupancy from the transcript while SDK snapshots are connected',async()=>{
+    const native='019ff001-8888-7888-8888-888888888888';
+    const owner=notificationSession('own')!.created_by_user_id!;
+    setProjectToolAccess({projectId:'p',userId:owner,canSession:true,canTerminal:true,sessionClients:['claude'],grantedBy:owner});
+    createClaudeProvider({id:'fixture',apiKey:'fixture',fields:{baseUrl:'https://gateway.example',models:['claude-sonnet-5-5','custom'],
+      modelCapabilities:JSON.stringify({custom:{context_window:128000}})}});
+    const session={id:'own',agent_environment_id:'claude-provider:fixture'};
+    getDb().prepare("UPDATE sessions SET cli_type='claude',agent_id='claude',mode='session',native_session_id=?,claude_session_id=?,agent_environment_id=? WHERE id='own'").run(native,native,session.agent_environment_id);
+    vi.spyOn(claudeArchive,'resolveClaudeDir').mockReturnValue(fixtureDir);
+    const log=join(fixtureDir,`${native}.jsonl`);
+    const receipt=(id:string,input:number)=>JSON.stringify({type:'assistant',uuid:id,timestamp:'2026-11-04T01:00:00Z',
+      message:{id,role:'assistant',model:'claude-sonnet-5-5',content:[{type:'text',text:'done'}],stop_reason:'end_turn',usage:{input_tokens:input,output_tokens:10}}})+'\n';
+    writeFileSync(log,receipt('first',40000));
+    vi.spyOn(getAgent('claude').stream,'observe').mockImplementation((_context,emit)=>{
+      queueMicrotask(()=>emit({type:'snapshot',messages:[],interactions:[],activities:[],compaction:null,busy:false,connected:true,turn_id:null,started_at:null,completed_at:null,stage:'idle'}));
+      return Object.assign(vi.fn(),{respond:vi.fn()});
+    });
+    const frames:any[]=[];
+    const socket=await app.injectWS('/api/sessions/own/conversation/stream?protocol=2',{headers:{cookie}},
+      {onInit:ws=>ws.on('message',bytes=>frames.push(JSON.parse(bytes.toString())))});
+    try {
+      await vi.waitFor(()=>expect(frames.map(f=>f.type)).toContain('snapshot'));
+      await vi.waitFor(()=>expect(frames.find(f=>f.type==='usage')?.usage).toMatchObject({window:1000000,last:{total_tokens:40010}}));
+      appendFileSync(log,receipt('second',50000));
+      await vi.waitFor(()=>expect(frames.filter(f=>f.type==='usage').at(-1)?.usage).toMatchObject({window:1000000,last:{total_tokens:50010}}));
+      const controls=await app.inject({url:'/api/sessions/own/controls',headers:{cookie}});
+      expect(controls.json().usage).toEqual(frames.filter(f=>f.type==='usage').at(-1).usage);
+      ensureClaudeRuntime(native,fixtureDir,undefined,undefined,true,readClaudeRuntimeProvider(session));
+      await getAgent('claude').controls.apply({session,nativeId:native,projectPath:fixtureDir},{model:'custom',effort:''});
+      await vi.waitFor(()=>expect(frames.filter(f=>f.type==='usage').at(-1)?.usage).toMatchObject({window:128000,last:{total_tokens:50010}}));
+      expect((await app.inject({url:'/api/sessions/other/controls',headers:{cookie}})).statusCode).toBe(404);
+    } finally {
+      if(socket.readyState===socket.OPEN)await new Promise<void>(resolve=>{socket.once('close',()=>resolve());socket.close();});
+      detachManagedAgent('own');
+      releaseClaudeRuntime(native);
+    }
   });
   it('forwards late statistics while the native event stream remains connected',async()=>{
     getDb().prepare("UPDATE sessions SET codex_session_id='native' WHERE id='own'").run();

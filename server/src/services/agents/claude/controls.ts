@@ -7,8 +7,9 @@ import { publicTokenCounters } from '../../conversation-usage.js';
 import type { AgentCompaction } from '../events.js';
 import type { AgentContext, AgentControls, AgentRuntime, ModelPreference } from '../types.js';
 import { managedEnv } from '../environment-store.js';
-import { readClaudeRuntimeProvider } from './providers.js';
+import { claudeContextWindow, claudeProviderChoiceForEnvironment, readClaudeRuntimeProvider, type ClaudeModelConfig } from './providers.js';
 import { providerModelMetadata } from '../provider-pricing.js';
+import { runtimeEvents } from './notifications.js';
 type Usage = {input_tokens:number;cached_input_tokens:number;output_tokens:number;total_tokens:number};
 const cache = new Map<string, {
     size: number;
@@ -197,14 +198,20 @@ function configuredModels(context?:Pick<AgentContext,'session'|'environmentAcces
         .map(key => managedEnv(key).trim())
         .filter((value): value is string => !!value && !value.startsWith('<') && !aliases.includes(value)))];
 }
-export async function readClaudeControls(context: AgentContext): Promise<AgentControls> {
-    let value = await metadata(context);
+async function sessionUsage(context: AgentContext, provider: ClaudeModelConfig | null) {
+    const value = await metadata(context);
     const runtime=context.nativeId?(await import('./sdk-runtime.js')).claudeRuntime(context.nativeId):undefined;
-    const loaded=!!runtime;
+    const persisted=readClaudeSessionModelPreference(context);
+    const selected=persisted&&(!provider||provider.models.includes(persisted.model))
+        ? persisted.model : runtime?.selectedModel() || provider?.defaultModel || value.model;
+    // A model change can update capacity without appending to the transcript.
+    const usage = value.usage && {...value.usage, window: claudeContextWindow(provider, selected)};
+    return {value, runtime, selected, usage};
+}
+export async function readClaudeControls(context: AgentContext): Promise<AgentControls> {
     const provider=readClaudeRuntimeProvider(context.session,context.environmentAccess);
-    if(value.usage&&value.usage.window==null&&provider?.contextWindow){
-        value={...value,usage:{total:value.usage.total,last:value.usage.last,window:provider.contextWindow}};
-    }
+    const {value, runtime, selected, usage} = await sessionUsage(context, provider);
+    const loaded=!!runtime;
     const seen = new Set<string>();
     const providerModels=provider?.models||[];
     const models:AgentControls['models'] = [...providerModels, ...(provider?[]:aliases)]
@@ -216,9 +223,7 @@ export async function readClaudeControls(context: AgentContext): Promise<AgentCo
         const details=providerModelMetadata(model.model,provider?.baseUrl,provider?.billingFields);
         Object.assign(model,details,{context_window:model.context_window??details.context_window,input_modalities:details.input_modalities??(!provider?['text','image']:undefined)});
     }
-    const persisted=readClaudeSessionModelPreference(context);
-    const selected=persisted&&(!provider||provider.models.includes(persisted.model))?persisted.model:runtime?.selectedModel()||provider?.defaultModel||value.model;
-    return { supports_fresh_model:true, model_observed_at: value.modelAt, model: selected, effort: '', provider: provider?.id||'anthropic', cwd: context.projectPath, cli_version: null, engine_version: null, installed_cli_version: null, git: null, state: loaded ? runtime!.runtime().state : 'notLoaded', permission: 'bypassPermissions', approval: null, service_tier: null, usage: value.usage, limits: [], usage_observed_at: value.last, models, loaded, warning: loaded ? null : 'Claude managed runtime is not connected; durable history remains available.', native_id: context.nativeId || '', checked_at: new Date().toISOString() };
+    return { supports_fresh_model:true, model_observed_at: value.modelAt, model: selected, effort: '', provider: provider?.id||'anthropic', cwd: context.projectPath, cli_version: null, engine_version: null, installed_cli_version: null, git: null, state: loaded ? runtime!.runtime().state : 'notLoaded', permission: 'bypassPermissions', approval: null, service_tier: null, usage, limits: [], usage_observed_at: value.last, models, loaded, warning: loaded ? null : 'Claude managed runtime is not connected; durable history remains available.', native_id: context.nativeId || '', checked_at: new Date().toISOString() };
 }
 export async function validateClaudeControls(context: AgentContext, value: unknown): Promise<ModelPreference> {
     const p = value && typeof value === 'object' ? value as Partial<ModelPreference> : null;
@@ -237,6 +242,7 @@ export async function applyClaudeControls(context: AgentContext, value: ModelPre
     (await import('./providers.js')).assertClaudeSelectedModel(provider,value.model);
     await runtime.setModel(value, options?.nextTurn);
     saveClaudeSessionModelPreference(context,value);
+    runtimeEvents.changed(context.nativeId);
     return {...value,pending:false};
 }
 export async function compactClaudeConversation(context: AgentContext) {
@@ -245,8 +251,19 @@ export async function compactClaudeConversation(context: AgentContext) {
     if(!runtime) throw Error('Claude managed runtime is not connected');
     await runtime.compact();
 }
-/** Usage events only read the bounded native metadata cache; no process-tree scan. */
-export async function readClaudeTelemetry(context: AgentContext) { const value = await metadata(context); return { usage: value.usage, observed_at: value.last }; }
+export async function readClaudeTelemetry(context: AgentContext) {
+    const environment = context.session.agent_environment_id;
+    let provider: ClaudeModelConfig | null = null;
+    if (environment && (!context.environmentAccess || context.environmentAccess(environment))) {
+        try {
+            provider = claudeProviderChoiceForEnvironment(environment);
+        } catch {
+            // A removed provider still has readable native usage records.
+        }
+    }
+    const {value, usage} = await sessionUsage(context, provider);
+    return {usage, observed_at: value.last};
+}
 export function confirmedClaudeControls(_context: AgentContext, value: ModelPreference, controls: AgentControls, submittedAt: string): boolean {
     if (!controls.model_observed_at || Date.parse(controls.model_observed_at) < Date.parse(submittedAt))
         return false;

@@ -54,6 +54,10 @@ agent 协作读取需要 Agent API 读权限，协作写入需要对应写权限
 
 项目授权由项目所有者、管理员或具备 `project_access` 写权限的人管理。接口为 `GET /api/projects/:id/access`、`PUT /api/projects/:id/access/:userId` 和 `DELETE /api/projects/:id/access/:userId`。写入体包含 `access_level`（`read`、`write`、`delete` 或 `null`）、`can_session`、`can_terminal` 与 `session_clients`。只读项目不能创建会话或终端；终端输入与项目文件、Git 写入需要项目写权限。Agent 环境的“可使用”允许托管会话；“可控制”还允许打开原始终端及账号级控制。撤销环境使用权会停止该用户在该环境运行的会话；已结束的本人记录仍可读取和删除。
 
+## 上下文占用
+
+搜索「上下文占用」，用 `platform_api.call` 调用 `GET /api/sessions/:id/controls`，传 `path_params: {"id":"<agent ID>"}`。用 `usage.last.total_tokens` 除以 `usage.window`，例如 43,340 / 1,000,000 约为 4.3%。缺少任一读数时占用未知。Claude 优先使用 Provider 显式窗口，再读取所选模型容量。浏览器按 `native_id` 接收对话实时流的 `usage` 帧。
+
 ## 回执与重试边界
 
 对话实时流 `WS /api/sessions/:id/conversation/stream?protocol=2`（浏览器读取）可在 `snapshot` 或 `patch.state` 中返回 `native_retry`。由 `message_id` 找到当前重试提示，`started_at` 是平台收到本次提示的时间，`null` 表示本次等待已结束。Codex 会按上游要求自动重试，通知没有预计重试时间。运行中的原生轮次无需追加消息来恢复。

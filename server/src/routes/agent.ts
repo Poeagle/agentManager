@@ -132,7 +132,7 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'3.156.0',
+    version:'3.157.0',
     updatedAt:'2026-12-13',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted AgentManager projects, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
@@ -312,8 +312,10 @@ export function getAgentApiContract() {
       },
       {
         category: 'Sessions', method: 'GET', path: '/api/sessions/:id/controls',
+        keywords: ['上下文占用', '上下文窗口', 'Claude Code 上下文', 'context usage'],
         description: 'Read the accessible session model, runtime controls and available models. Optional ?refresh=true refreshes native data. Model metadata can include release_date, context_window, official_context_window, input_modalities, reference_credits, official api_pricing and separately available provider_pricing. A manually configured provider_multiplier applies to the official tariff fallback.',
-        response: {engine_targets:'Authorized alternative engines with id, label and environments[{id,name}]',engine_transfer:'Optional source_label, mode and history_bytes for the current binding',models: 'AgentModel[]; optional api_pricing and provider_pricing include currency, source, and prices per million Tokens for each documented band. api_pricing.reference_only identifies an official reference tariff for a subscription or gateway. api_pricing.provider_multiplier is the manual multiplier for the official tariff fallback.'},
+        response: {usage:'Nullable token counters. Divide last.total_tokens by window for context occupancy when both are known. Claude uses the configured Provider window or the selected model capacity.',
+          engine_targets:'Authorized alternative engines with id, label and environments[{id,name}]',engine_transfer:'Optional source_label, mode and history_bytes for the current binding',models: 'AgentModel[]; optional api_pricing and provider_pricing include currency, source, and prices per million Tokens for each documented band. api_pricing.reference_only identifies an official reference tariff for a subscription or gateway. api_pricing.provider_multiplier is the manual multiplier for the official tariff fallback.'},
         errors: { 400: 'Invalid refresh flag', 404: 'Session not found or not accessible', 409: 'Session has no native identity' },
       },
       {
@@ -596,6 +598,7 @@ export function getAgentApiContract() {
         category: 'Session control',
         method: 'WS',
         path: '/api/sessions/:id/conversation/stream',
+        response: {usage:'Usage frames carry native_id, observed_at and usage with the same last.total_tokens and window as session controls. Claude forwards transcript usage while the SDK stream is connected.'},
         description: 'Cookie-authenticated conversation stream. An optional native_retry in snapshot or patch.state identifies the current agent-managed retry notice by message_id and started_at. Null confirms the wait ended. The retry deadline is unavailable from the native event. No input is needed to let the native retry proceed. Optional UI-only activities carry turn_id, after_message_id, an optional request_message_id, and bounded, redacted input_preview and result_preview. User messages may include batch and verified input_source. Statistics carry Item and Final intervals and optional progress segment and cost estimate. cost.breakdown reports uncached input, cache hits, output and nullable reasoning in cost.unit (credits or currency). Reasoning is included in output. The dashboard displays Round as requests and Call as tool_calls. Progress segments may carry last_request_at. Asynchronous assistant updates are commentary and do not close a Final interval. A history frame can deliver durable generated_image items and compaction summary cards during a live turn. Generated images use the same item IDs and project file references as paginated history. Its optional compaction.replaces_message_id supersedes the earlier assistant echo. Claude API errors carry phase=error, including error.code=rate_limit for an upstream 429. progress_statistics.step identifies the open Item interval through segment_id, after_message_id, after_sequence and start_at. session_metadata carries the persisted native_id, generation and revision with session totals and cache_drops. Cache drops can carry the public message_id of the owning item and an optional signed extra_cost with amount and unit. Coverage marks pending and partial intervals. input_reconciliation carries journal-verified durable user messages, with native_client_id when terminal and browser identities differ. For supported sessions, quota_handoff carries the owner’s current or recent automatic account switch progress. The quota_handoff field is null or contains stage (checking, preparing, switching, switched, no_account or failed), nullable source_account, target_account and failed_turn_id, and remaining_ms. Optional reason is quota_exhausted or model_unsupported. The account labels are configured display names. switched confirms the new binding.',
       },
       {
@@ -1882,7 +1885,8 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
       : undefined;
     if(stopQuotaHandoff)publishQuotaHandoff();
     const stopProgress=adapter.history.file?observeConversationFile({...session,cli_type:adapter.descriptor.id,project_path:context.projectPath},frame=>{
-      if(frame.type==='progress_statistics'||frame.type==='statistics'||frame.type==='session_metadata')send(frame);
+      if(frame.type==='progress_statistics'||frame.type==='statistics'||frame.type==='session_metadata'||
+        (frame.type==='usage'&&adapter.telemetry.liveUsageFromFile))send(frame);
       else if(frame.type==='history'){
         if(!stopFile) {
           const durable=frame.messages.filter(message=>message.compaction?.replaces_message_id||message.generated_image);

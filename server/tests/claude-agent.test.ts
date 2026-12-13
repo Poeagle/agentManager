@@ -4,13 +4,13 @@ import {join} from 'path';
 import {tmpdir} from 'os';
 import * as manager from '../src/services/session-manager.js';
 import {getOrCreateTracker,removeTracker} from '../src/services/session-state.js';
-import {readClaudeControls,readClaudeRuntime,readClaudeTelemetry,validateClaudeControls,applyClaudeControls,compactClaudeConversation,confirmedClaudeControls} from '../src/services/agents/claude/controls.js';
+import {readClaudeControls,readClaudeRuntime,readClaudeTelemetry,validateClaudeControls,applyClaudeControls,compactClaudeConversation,confirmedClaudeControls,saveClaudeSessionModelPreference} from '../src/services/agents/claude/controls.js';
 import {ensureClaudeRuntime,releaseClaudeRuntime} from '../src/services/agents/claude/sdk-runtime.js';
 import {readConversation} from '../src/services/conversation-reader.js';
 import type {AgentContext} from '../src/services/agents/types.js';
 import {createTestDatabase} from './helpers/database.js';
 import {initModelPricing,pricingSources,refreshModelPricing} from '../src/services/agents/model-pricing.js';
-import {createClaudeProvider} from '../src/services/agents/claude/providers.js';
+import {createClaudeProvider,updateClaudeProvider} from '../src/services/agents/claude/providers.js';
 const paths=vi.hoisted(()=>({directory:''}));
 vi.mock('../src/services/agents/claude/archive.js',async()=>({...await vi.importActual('../src/services/agents/claude/archive.js'),resolveClaudeDir:()=>paths.directory}));
 const native='019ff001-1212-7212-8212-121212121212';
@@ -19,6 +19,26 @@ beforeEach(()=>{paths.directory=mkdtempSync(join(tmpdir(),'claude-adapter-'));co
 afterEach(()=>{releaseClaudeRuntime(native);database?.cleanup();database=undefined;vi.restoreAllMocks();rmSync(paths.directory,{recursive:true,force:true});});
 const record=(value:unknown)=>JSON.stringify(value)+'\n';
 describe('Claude feature implementation without starting a CLI',()=>{
+ it.each([['controls',readClaudeControls],['telemetry',readClaudeTelemetry]] as const)('resolves the selected model window for %s on restore and updates',async(_,read)=>{
+  database=createTestDatabase();
+  const model='claude-sonnet-5-5';
+  context.session.agent_environment_id='claude-provider:fixture';
+  createClaudeProvider({id:'fixture',apiKey:'fixture',fields:{baseUrl:'https://gateway.example',
+   models:['custom',model,'unknown'],defaultModel:'custom',modelCapabilities:JSON.stringify({custom:{context_window:128000}})}});
+  saveClaudeSessionModelPreference(context,{model,effort:''});
+  const path=join(paths.directory,`${native}.jsonl`);
+  writeFileSync(path,record({type:'assistant',message:{id:'first',model,usage:{input_tokens:43000,output_tokens:340}}}));
+  expect((await read(context)).usage).toMatchObject({last:{total_tokens:43340},window:1000000});
+  saveClaudeSessionModelPreference(context,{model:'custom',effort:''});
+  expect((await read(context)).usage?.window).toBe(128000);
+  appendFileSync(path,record({type:'assistant',message:{id:'next',model:'custom',usage:{input_tokens:50000,output_tokens:100}}}));
+  expect((await read(context)).usage).toMatchObject({last:{total_tokens:50100},window:128000});
+  saveClaudeSessionModelPreference(context,{model:'unknown',effort:''});
+  expect((await read(context)).usage?.window).toBeNull();
+  updateClaudeProvider('fixture',{fields:{contextWindow:'200000'}});
+  saveClaudeSessionModelPreference(context,{model,effort:''});
+  expect((await read(context)).usage?.window).toBe(200000);
+ });
  it('counts a split request once across incremental telemetry reads',async()=>{
   const path=join(paths.directory,`${native}.jsonl`);
   const row=(id:string,output:number)=>record({type:'assistant',message:{id,usage:{input_tokens:4,cache_read_input_tokens:100,output_tokens:output}}});

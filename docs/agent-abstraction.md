@@ -53,6 +53,8 @@ Codex 将原生历史里已经成功完成的生图事件映射为助手图片�
 
 ### 发送前上下文保护
 
+Claude 的启动参数、会话控件和 `telemetry.read` 共用窗口取值顺序，依次读取 Provider 显式窗口、所选模型的配置和模型目录。窗口未知时保留空值。`telemetry.liveUsageFromFile` 允许适配器在原生消息流连接期间继续从文件推送 `usage` 帧。Claude 从原生记录读取最近请求和累计用量，切换模型后重新解析窗口。Codex 优先使用原生流的用量事件，断开时由文件补充。
+
 平台使用适配器的可选 `management.providerForSession` 从会话绑定解析已配置的 Provider，与 Agent ID 一起匹配规则范围。平台统一评估管理员配置的且／或规则，使用 `telemetry.read` 的最近原生上下文用量和 `runtime.read` 的可选 `last_turn_ended_at`。适配器无法提供的指标保持未知。首条明确命中的自动规则可要求在当前账号原生压缩、新开或简要压缩。操作完成后复核目标会话，再提交原草稿。[发送保护](conversation-send-guard.md)
 
 原生适配器通过 `quota.handoffReason` 识别可触发自动换号的明确账号拒绝，并把原因映射到 `retry.inspect` 的 `account_handoff_reason`。平台在原生轮次或原生提交确认这类失败后，使用失败监控、简要历史和生命周期接续。Codex 区分订阅额度用尽、当前 ChatGPT 账号不支持所选模型、普通限流与临时过载。`quota.handoffAccounts` 返回按尝试顺序排列的合格账号。Codex 独立核对环境权限、订阅身份和官方路由，无需查询额度。平台在无法建立备用会话或再次收到明确的账号拒绝时尝试下一账号。同一输入不会再次尝试已经用过的账号。其他明确提交错误在原账号最多重试 5 次，结果未知时最多核对 5 次原输入回执。两者均按指数退避。接续前复核原会话身份、账号、轮次及权限。平台根据实际进展通过会话流的 `quota_handoff` 帧向会话所有者显示阶段和账号配置名。[订阅账号自动接续](conversation-auto-retry.md#codex-订阅额度耗尽)

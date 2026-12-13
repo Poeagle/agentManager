@@ -54,6 +54,14 @@ export interface ClaudeProviderRuntime {
   billingFields?: Pick<StoredProvider['fields'],'modelRateVersions'|'modelCapabilities'>;
 }
 
+export type ClaudeModelConfig = Pick<ClaudeProviderRuntime, 'models' | 'defaultModel' | 'baseUrl' | 'contextWindow' | 'billingFields'>;
+
+export function claudeContextWindow(provider: ClaudeModelConfig | null, model: string | null) {
+  if (provider?.contextWindow) return provider.contextWindow;
+  if (!model) return null;
+  return providerModelMetadata(model, provider?.baseUrl, provider?.billingFields).context_window ?? null;
+}
+
 const proxyEnvironmentKeys = [
   'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY',
   'http_proxy', 'https_proxy', 'all_proxy', 'no_proxy',
@@ -67,7 +75,7 @@ export function claudeProviderEnvironment(
 ): Record<string, string> | undefined {
   if (!provider) return undefined;
   const selected = model || provider.defaultModel || '';
-  const contextWindow=provider.contextWindow??providerModelMetadata(selected,provider.baseUrl,provider.billingFields).context_window;
+  const contextWindow = claudeContextWindow(provider, selected);
   const capabilities = provider.adaptiveThinking
     ? 'adaptive_thinking'
     : undefined;
@@ -1000,18 +1008,14 @@ export function readClaudeRuntimeProvider(
 /** Read the bound provider without materializing credentials for status routes. */
 export function claudeProviderChoiceForEnvironment(
   environmentId: string,
-): {
+): ClaudeModelConfig & {
   id: string;
   name: string;
-  baseUrl: string;
-  models: string[];
-  defaultModel: string | null;
   haikuModel: string | null;
   subagentModel: string | null;
   effort: string | null;
   autoCompactWindow: number | null;
   adaptiveThinking: boolean;
-  contextWindow: number | null;
 } | null {
   if (environmentId === 'anthropic') return null;
   const providerId = environmentId.startsWith('claude-provider:')
@@ -1031,6 +1035,7 @@ export function claudeProviderChoiceForEnvironment(
     id: provider.id,
     name: provider.name,
     baseUrl: stringField(provider, 'baseUrl'),
+    billingFields: {modelRateVersions: null, modelCapabilities: provider.fields.modelCapabilities},
     models,
     defaultModel: models.includes(requested) ? requested : models[0] || null,
     ...providerOptions,

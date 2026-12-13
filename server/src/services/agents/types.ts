@@ -676,6 +676,8 @@ export interface AgentControlsPort {
   ): Promise<AgentControlResult>;
 }
 export interface AgentTelemetryPort {
+  /** Forward transcript usage even while the native stream supplies messages. */
+  liveUsageFromFile?: boolean;
   contextBreakdown?(context:AgentContext):Promise<AgentContextBreakdown>;
   read(context: AgentContext): Promise<{
     usage: AgentControls["usage"];

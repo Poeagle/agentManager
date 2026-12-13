@@ -76,6 +76,19 @@ it('discovers injected context and applies session access to startup and continu
   }
 });
 
+it('discovers context occupancy and enforces access to the bound session',async()=>{
+  const endpoint_id='GET /api/sessions/:id/controls';
+  const headers={authorization:'Bearer '+memberToken};
+  const catalog=await app.inject({url:'/api/agent-docs/apis',query:{q:'上下文占用'},headers});
+  expect(catalog.json().endpoints[0]).toMatchObject({endpoint_id,invoke:true});
+  getDb().prepare("UPDATE sessions SET claude_session_id='original' WHERE id='tab'").run();
+  const result=await invocation({endpoint_id,path_params:{id:'tab'}});
+  expect(result.statusCode).toBe(200);
+  expect(result.body).toContain('"usage":null');
+  const denied=await app.inject({url:'/api/sessions/tab/controls',headers:{cookie:'agentmanager_session='+createSession(other.id)}});
+  expect(denied.statusCode).toBe(404);
+});
+
 it('discovers engine switching and applies the invoking user’s agent permissions', async()=>{
   const headers = {authorization:'Bearer '+memberToken};
   const endpoint_id = 'POST /api/sessions/:id/engine';

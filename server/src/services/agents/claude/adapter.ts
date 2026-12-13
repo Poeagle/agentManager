@@ -142,6 +142,7 @@ export const claudeAdapter: AgentDefinition = {
     canControl: canControlClaudeEnvironment,
   },
     telemetry: {
+      liveUsageFromFile: true,
       read: readClaudeTelemetry,
       contextBreakdown: async (context) =>
         (await import("./context-breakdown.js")).readClaudeContextBreakdown(
