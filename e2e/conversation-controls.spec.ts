@@ -204,16 +204,16 @@ test('model controls use native capabilities and a docked file stays readable wh
   await page.setViewportSize({width:1280,height:720});await expect(divider).toHaveAttribute('aria-valuenow',String(wider));
   await page.screenshot({path:testInfo.outputPath('batch-resized.png')});
   await batch.getByRole('button',{name:'删除第 1 条消息'}).click();await expect(batch).toHaveCount(0);
-  await input.fill('批量发送后自动收起');await input.press('Enter');await expect(divider).toHaveAttribute('aria-valuenow',String(wider));
+  await input.fill('请确认');await input.press('Enter');await expect(divider).toHaveAttribute('aria-valuenow',String(wider));
   await batch.getByRole('button',{name:'发送批量内容',exact:true}).click();await expect.poll(()=>inputs.length).toBe(4);await expect(batch).toHaveCount(0);await expect(mode).toHaveValue('batch');
-  const sentBatch=page.getByRole('button',{name:/批量消息.*批量发送后自动收起/});
+  const sentBatch=page.getByRole('button',{name:/批量消息.*请确认/});
   const longBatchText='长批量消息摘要需要使用时间戳前的全部可用空间。'.repeat(24);
   await input.fill(longBatchText);await input.press('Enter');
   await input.fill('补充第二条');await input.press('Enter');
   await batch.getByRole('button',{name:'发送批量内容',exact:true}).click();
   await expect.poll(()=>inputs.length).toBe(5);
   const longBatch=page.getByRole('button',{name:/^批量消息.*长批量消息摘要/});
-  for(const width of [1280,390]){
+  for(const width of [1920,1280,390]){
    await page.setViewportSize({width,height:844});
    await expect(sentBatch).toBeVisible();
    await expect(longBatch).toBeVisible();
@@ -230,17 +230,22 @@ test('model controls use native capabilities and a docked file stays readable wh
      overflow: row.scrollWidth - row.clientWidth,
     };
    });
-   if(width === 1280) expect(Math.abs(longBounds.width - contentWidth / 2)).toBeLessThan(1);
+   if(width > 390) expect(Math.abs(longBounds.width - contentWidth / 2)).toBeLessThan(1);
    expect(overflow).toBeLessThanOrEqual(1);
-   const timestamp=longRow.locator('.session-chat-message-meta time');
-   if(width===1280){
-    await expect(timestamp).toBeVisible();
-    const longButton=(await longBatch.boundingBox())!;
-    const metadata=(await timestamp.boundingBox())!;
-    expect(metadata.x-longButton.x-longButton.width).toBeLessThanOrEqual(12);
-   }else await expect(timestamp).toBeHidden();
+   for(const card of [sentBatch,longBatch]){
+    const timestamp=card.locator('xpath=ancestor::article').locator('.session-chat-message-meta time');
+    if(width>390){
+     await expect(timestamp).toBeVisible();
+     const button=(await card.boundingBox())!;
+     const metadata=(await timestamp.boundingBox())!;
+     const gap=metadata.x-button.x-button.width;
+     expect(gap).toBeGreaterThanOrEqual(0);
+     expect(gap).toBeLessThanOrEqual(12);
+     expect(Math.abs(metadata.y+metadata.height/2-button.y-button.height/2)).toBeLessThan(2);
+    }else await expect(timestamp).toBeHidden();
+   }
    const title=(await sentBatch.getByText('批量消息',{exact:false}).boundingBox())!;
-   const preview=(await sentBatch.getByText('批量发送后自动收起',{exact:true}).boundingBox())!;
+   const preview=(await sentBatch.getByText('请确认',{exact:true}).boundingBox())!;
    expect(Math.abs(title.y + title.height/2 - preview.y - preview.height/2)).toBeLessThan(2);
    expect(preview.width).toBeGreaterThan(20);
    await longRow.scrollIntoViewIfNeeded();
@@ -254,7 +259,7 @@ test('model controls use native capabilities and a docked file stays readable wh
   }
   await sentBatch.click();
   const sentDetails=page.getByRole('dialog',{name:'批量消息 · 1 条'});
-  await expect(sentDetails).toContainText('批量发送后自动收起');
+  await expect(sentDetails).toContainText('请确认');
   await page.keyboard.press('Escape');
   await page.setViewportSize({width:1280,height:720});
   await mode.selectOption('immediate');

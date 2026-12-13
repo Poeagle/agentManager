@@ -911,7 +911,7 @@ button.session-chat-message-attachment:hover,.session-chat-inline-attachment-pre
 .session-batch-send:not(:disabled):hover {filter:brightness(1.08);}
 .session-batch-send:focus-visible {outline:2px solid var(--accent);outline-offset:3px;}
 .session-chat-message.user:has(> .session-chat-body--batch) {width:max(50%, 228px);container-type:inline-size;}
-.session-chat-message.user .session-chat-body--batch {flex-wrap:nowrap;align-items:center;padding:0;background:transparent;}
+.session-chat-message.user .session-chat-body--batch {width:fit-content;max-width:100%;flex-wrap:nowrap;align-items:center;padding:0;background:transparent;}
 .session-chat-message.user .session-chat-body--batch:has(.conversation-action-button) {flex-wrap:wrap;}
 .session-chat-message.user .session-chat-body--batch:has(.conversation-action-button) .session-chat-user-text {flex-basis:10rem;}
 @container(max-width:320px) {.session-chat-body--batch .session-chat-message-meta time {display:none;}}
