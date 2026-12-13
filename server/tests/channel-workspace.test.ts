@@ -425,7 +425,7 @@ describe('persistent channel workspace', () => {
     expect(instructions).toContain('你的角色是平台级 superAgent');
     expect(instructions).toContain('相应项目 agent');
     expect(instructions).toContain('优先用 platform_api.batch');
-    expect(instructions.match(/对影响决策或验收的结论/g)).toHaveLength(1);
+    expect(instructions.match(/影响决策或验收的结论[^。]*证据/g)).toHaveLength(1);
     expect(instructions).not.toContain('仅在旧渠道出现的内容');
     const historical = '<octoally_channel_archive>\n旧正文\n</octoally_channel_archive>\n\n<octoally_channel_role>\n角色\n</octoally_channel_role>';
     expect(displayablePlatformDeveloperContext(historical)).toBe(historical);
@@ -554,6 +554,9 @@ describe('persistent channel workspace', () => {
     const result = await response('result','核对 Jira 后，待测试 2 项。');
     expect(result.json().result.results).toMatchObject([{tab_id:sessionId,status:'stored'}]);
     expect((await response('result','核对 Jira 后，待测试 2 项。')).json()).toEqual(result.json());
+    const duplicate = await post('s-channel', { request_id: 'later-result', reply_to: taskId, intent: 'result', text: '不同结论' });
+    expect(duplicate.json().result.results[0]).toMatchObject({ status: 'rejected', code: 'result_already_reported' });
+    expect(getDb().prepare("SELECT id FROM platform_ai_outbox WHERE dedupe_key LIKE 'channel-handoff:%'").all()).toHaveLength(1);
     const resultId = result.json().result.results[0].message_id;
     const outbox = () => getDb().prepare('SELECT status,reply_context FROM platform_ai_outbox WHERE dedupe_key=?').get('channel-handoff:'+resultId) as {status:string;reply_context:string};
     expect(outbox().status).toBe('pending');

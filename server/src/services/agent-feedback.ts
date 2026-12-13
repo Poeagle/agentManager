@@ -47,9 +47,11 @@ interface RecordRow {
   native_id: string | null;
   filename: string;
   created_at: string;
+  updated_at: string;
 }
 
 export interface FeedbackFilters {
+  time_field?: 'created_at' | 'updated_at';
   project_id?: string;
   user_id?: string;
   tab_id?: string;
@@ -134,7 +136,7 @@ function summary(row: RecordRow, body: string) {
   return { ...identity, ...(category ? { category } : {}), title: body.split('\n', 1)[0].replace(/^# /, ''), revision: revision(body) };
 }
 
-const columns = 'seq,id,project_id,user_id,tab_id,native_id,filename,created_at';
+const columns = 'seq,id,project_id,user_id,tab_id,native_id,filename,created_at,COALESCE(updated_at,created_at) AS updated_at';
 
 function reserve(source: Source, requestId: string, mayCreate: boolean) {
   const db = getDb();
@@ -185,8 +187,9 @@ export function saveAgentFeedback(source: Source, selector: { requestId: string 
     return { error: '找不到可更新的反馈', status: 404 } as const;
   }
   const result = getDb().transaction(() => {
-    const state = getDb().prepare('SELECT published FROM agent_feedback WHERE id=?').pluck().get(row.id);
-    if (state === undefined || state === deletionPending) return { error: '该失败经验已删除', status: 404 } as const;
+    const state = getDb().prepare('SELECT published,updated_at FROM agent_feedback WHERE id=?').get(row.id) as
+      { published: number; updated_at: string | null } | undefined;
+    if (!state || state.published === deletionPending) return { error: '该失败经验已删除', status: 404 } as const;
     const existing = storedBody(row);
     const originalMessage = existing?.split('\n\n', 1)[0].match(/^> 来源消息 ID `([\w-]+)`$/m)?.[1];
     const body = markdown(row, { ...entry, source_message_id: existing === undefined ? entry.source_message_id : originalMessage });
@@ -196,9 +199,14 @@ export function saveAgentFeedback(source: Source, selector: { requestId: string 
       return { error: '失败经验已更新或 request_id 已用于其他记录，请核对原写入回执', status: 409 } as const;
     }
     if (existing === undefined && baseRevision) return { error: '找不到失败经验正文', status: 404 } as const;
-    if (existing !== body) writeBody(row, body);
-    getDb().prepare('UPDATE agent_feedback SET published=1 WHERE seq=? AND published=0').run(row.seq);
-    return { record: summary(row, body), status: 200, changed: existing !== body || state === 0 } as const;
+    const changed = existing !== body || state.published === 0;
+    row.updated_at = state.updated_at ?? row.created_at;
+    if (changed) {
+      row.updated_at = state.published === 0 ? row.created_at : new Date().toISOString();
+      getDb().prepare('UPDATE agent_feedback SET published=1,updated_at=? WHERE seq=?').run(row.updated_at, row.seq);
+      if (existing !== body) writeBody(row, body);
+    }
+    return { record: summary(row, body), status: 200, changed } as const;
   }).immediate();
   if ('changed' in result && result.changed) notifyFeedbackChanged(row);
   return result;
@@ -216,8 +224,9 @@ export function listAgentFeedback(access: ReviewAccess, filters: FeedbackFilters
     conditions.push(key + (value === 'none' && key !== 'user_id' ? ' IS NULL' : '=?'));
     if (value !== 'none' || key === 'user_id') values.push(value);
   }
-  if (filters.from) { conditions.push('created_at>=?'); values.push(new Date(filters.from).toISOString()); }
-  if (filters.to) { conditions.push('created_at<?'); values.push(new Date(filters.to).toISOString()); }
+  const timeField = filters.time_field === 'updated_at' ? 'COALESCE(updated_at,created_at)' : 'created_at';
+  if (filters.from) { conditions.push(`${timeField}>=?`); values.push(new Date(filters.from).toISOString()); }
+  if (filters.to) { conditions.push(`${timeField}<?`); values.push(new Date(filters.to).toISOString()); }
   if (filters.before) { conditions.push('seq<?'); values.push(filters.before); }
   const rows = getDb().prepare(`SELECT ${columns} FROM agent_feedback WHERE ${conditions.join(' AND ')} ORDER BY seq DESC LIMIT ?`)
     .all(...values, filters.limit + 1) as RecordRow[];

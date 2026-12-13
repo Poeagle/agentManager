@@ -72,7 +72,8 @@ type Revision = Summary & Body & {
   merged_sources?: MergeSource[];
   source: KnowledgeSource; published_by: string; published_at: string;
 };
-type Item = { kind: KnowledgeKind; id: string; versions: Revision[]; marks?: ChangeMarks };
+type Item = { kind: KnowledgeKind; id: string; versions: Revision[]; marks?: ChangeMarks;
+  beforeMerge?: { revision: number; content: string; recipients?: string[] } };
 type Change = { item_id: string; kind: KnowledgeKind; base_revision: number; reason: string } &
   ({ operation: 'write' | 'merge'; merge_sources?: MergeSource[]; title: string; description: string; keywords: string[]; startup: boolean; content: string }
   | { operation: 'archive' }
@@ -551,6 +552,12 @@ export async function changeManagedPersonalKnowledgeGrant(scope: KnowledgeScope,
   });
 }
 
+function memoryRecipients(scope: KnowledgeScope, itemId: string) {
+  if ('userId' in scope) return personalKnowledgeGrantRecipients(scope.userId, {
+    scope: scope.scope, kind: 'memory', itemId, projectId: 'projectId' in scope ? scope.projectId : undefined,
+  }).sort();
+}
+
 async function mergeInputs(scope: KnowledgeScope, data: Catalog, primary: Item | undefined, sources: MergeSource[] | undefined,
   content: string) {
   if (!primary || primary.kind !== 'memory' || primary.versions.at(-1)?.archived) {
@@ -572,13 +579,11 @@ async function mergeInputs(scope: KnowledgeScope, data: Catalog, primary: Item |
   if (Buffer.byteLength(content.trim()) >= original.reduce((total, body) => total + Buffer.byteLength(body.trim()), 0)) {
     throw new KnowledgeError(400, '合并后的正文须短于来源正文总量');
   }
-  if ('userId' in scope) {
-    const grants = (itemId: string) => JSON.stringify(personalKnowledgeGrantRecipients(scope.userId, {
-      scope: scope.scope, kind: 'memory', itemId, projectId: 'projectId' in scope ? scope.projectId : undefined,
-    }).sort());
-    const allowed = grants(primary.id);
-    if (items.some(({ item }) => grants(item.id) !== allowed)) throw new KnowledgeError(409, '授权对象不同的个人记忆不能合并');
+  const recipients = memoryRecipients(scope, primary.id);
+  if (recipients && items.some(({ item }) => JSON.stringify(memoryRecipients(scope, item.id)) !== JSON.stringify(recipients))) {
+    throw new KnowledgeError(409, '授权对象不同的个人记忆不能合并');
   }
+  primary.beforeMerge = { revision: primary.versions.at(-1)!.revision, content: original[0], recipients };
   return { items, before: original[0] };
 }
 
@@ -680,11 +685,28 @@ export async function writeKnowledge(scope: KnowledgeScope, input: KnowledgeChan
       stage({ body: { id: input.item_id, kind: input.kind, content } });
     } else {
       if (!current) throw new KnowledgeError(404, '找不到要变更的条目');
-      if (input.operation === 'restore' && (!current.archived || input.revision !== current.revision)) {
-        throw new KnowledgeError(400, '只能恢复当前已归档的条目');
+      let selected = current;
+      if (input.operation === 'restore' && input.revision !== current.revision) {
+        const backup = item?.beforeMerge;
+        const previous = item?.versions.find(version => version.revision === input.revision);
+        if (input.kind !== 'memory' || !previous || backup?.revision !== input.revision) {
+          throw new KnowledgeError(400, '找不到可恢复的合并前记忆版本');
+        }
+        if (memoryRecipients(scope, input.item_id)?.some(id => !backup.recipients?.includes(id))) {
+          throw new KnowledgeError(409, '合并后新增了授权对象，请先核对个人记忆授权');
+        }
+        selected = previous;
+        if (source.tab_id) {
+          const before = await readText(await bodyPath(scope, input.kind, input.item_id));
+          marks = { body: bodyMarks(before, backup.content),
+            keywords: markChanges(diffArrays(current.keywords, previous.keywords), words => words.length) };
+        }
+        stage({ body: { id: input.item_id, kind: input.kind, content: backup.content } });
+      } else if (input.operation === 'restore' && !current.archived) {
+        throw new KnowledgeError(400, '只能恢复当前归档或保留的合并前版本');
       }
       if (input.operation === 'archive' && current.archived) throw new KnowledgeError(409, '条目已归档');
-      const { title, description, keywords, startup } = current;
+      const { title, description, keywords, startup } = selected;
       summary = { title, description, keywords, startup };
     }
     if (!item) {
@@ -761,20 +783,29 @@ export function listKnowledge(scope: KnowledgeScope, filter: KnowledgeFilter, op
   return withCatalog(scope, data => listCatalogKnowledge(scope, data, filter, options));
 }
 
-async function listCatalogKnowledge(scope: KnowledgeScope, { items }: Catalog, filter: KnowledgeFilter, options: KnowledgeListOptions) {
-  const words = filter.q?.toLowerCase().split(/\s+/).filter(Boolean) ?? [];
+function knowledgeScore(query?: string) {
+  const words = query?.toLowerCase().split(/\s+/).filter(Boolean) ?? [];
   const queryTitle = words.join(' ');
+  return (id: string, version: Summary) => {
+    if (!words.length) return 0;
+    const fields = [id, version.title, version.description, ...version.keywords].map(word => word.toLowerCase());
+    const scores = words.map(word => fields.reduce((score, field) => Math.max(score, field === word ? 2 : field.includes(word) ? 1 : 0), 0));
+    if (scores.some(score => !score)) return -1;
+    const exactTitleBonus = fields[1].replace(/\s+/g, ' ') === queryTitle ? words.length * 2 : 0;
+    return exactTitleBonus + scores.reduce((sum, score) => sum + score, 0);
+  };
+}
+
+async function listCatalogKnowledge(scope: KnowledgeScope, { items }: Catalog, filter: KnowledgeFilter, options: KnowledgeListOptions) {
+  const scoreOf = knowledgeScore(filter.q);
   const offset = options.offset ?? 0;
   const candidates = items.flatMap(item => {
     if (options.allowedItems && !options.allowedItems.has(`${item.kind}:${item.id}`)) return [];
     const version = item.versions.at(-1);
     if (!version || (version.archived && !options.includeArchived) || (filter.kind && item.kind !== filter.kind)) return [];
-    const fields = [item.id, version.title, version.description, ...version.keywords].map(word => word.toLowerCase());
-    const scores = words.map(word => fields.reduce((score, field) => Math.max(score, field === word ? 2 : field.includes(word) ? 1 : 0), 0));
-    if (scores.some(score => !score)) return [];
-    const exactTitleBonus = fields[1].replace(/\s+/g, ' ') === queryTitle ? words.length * 2 : 0;
-    return [{ score: exactTitleBonus + scores.reduce((sum, score) => sum + score, 0),
-      item: { scope: scope.scope, kind: item.kind, id: item.id, ...publicRevision(version) } }];
+    const score = scoreOf(item.id, version);
+    if (score < 0) return [];
+    return [{ score, item: { scope: scope.scope, kind: item.kind, id: item.id, ...publicRevision(version) } }];
   });
   const count = options.preferRead ? knowledgeReadCounts(scope, candidates.map(({ item }) => item.id)) : () => 0;
   const matches = candidates.sort((a, b) => b.score - a.score
@@ -815,36 +846,61 @@ export async function listGrantedKnowledge(scope: KnowledgeScope, filter: Knowle
     const entries = await listKnowledge(ownerScope, filter, { ...options, allowedItems: keys });
     items.push(...withKnowledgeReadCounts(ownerScope, entries).map(item => ({ ...item, owner_id: ownerId, owner_name: name })));
   }
-  return items.sort((a, b) => (options.preferRead ? b.agent_read_count - a.agent_read_count : 0)
-    || b.published_at.localeCompare(a.published_at) || a.id.localeCompare(b.id)).slice(0, filter.limit);
+  const scoreOf = knowledgeScore(filter.q);
+  return items.sort((a, b) => scoreOf(b.id, b) - scoreOf(a.id, a)
+    || (options.preferRead ? b.agent_read_count - a.agent_read_count : 0)
+    || b.published_at.localeCompare(a.published_at) || a.id.localeCompare(b.id)
+    || a.owner_id.localeCompare(b.owner_id)).slice(0, filter.limit);
 }
 
 export async function searchTabKnowledge(projectId: string | undefined, filter: KnowledgeFilter & {
-  scope?: KnowledgeScopeName; projectOnly?: boolean;
+  scope?: KnowledgeScopeName; projectOnly?: boolean; offset?: number;
 }, privateUserId?: string, tabId?: string) {
   const scopes = knowledgeScopesFor(projectId, privateUserId).filter(({ scope }) =>
     (!filter.scope || scope === filter.scope) && (!filter.projectOnly || isProjectKnowledge(scope)));
+  const offset = filter.offset ?? 0;
+  const end = offset + filter.limit;
+  const candidates = { ...filter, limit: end + 1 };
   const groups = await Promise.all(scopes.map(async scope => {
-    const items = await listKnowledge(scope, filter);
-    const granted = await listGrantedKnowledge(scope, filter);
+    const items = await listKnowledge(scope, candidates);
+    const granted = await listGrantedKnowledge(scope, candidates);
     if ('userId' in scope && tabId && (items.length || granted.length) && !claimPrivateKnowledgeTab(tabId, scope.userId)) return [];
     return [...withKnowledgeReadCounts(scope, items), ...granted];
   }));
-  return { items: groups.flat().slice(0, filter.limit) };
+  // Stable sorting keeps the scope and ownership priority for equally relevant matches.
+  const scoreOf = knowledgeScore(filter.q);
+  const ranked = groups.flat().map(item => ({ item, score: scoreOf(item.id, item) }))
+    .sort((a, b) => b.score - a.score);
+  return { items: ranked.slice(offset, end).map(entry => entry.item), ...(ranked.length > end && { next_offset: end }) };
 }
 
 export async function getKnowledge(scope: KnowledgeScope, kind: KnowledgeKind, id: string,
   options: { history?: boolean; revision?: number; includeBodyPath?: boolean } = {}) {
   return withCatalog(scope, async data => {
-    const version = itemFor(data, kind, id)?.versions.at(-1);
+    const item = itemFor(data, kind, id);
+    const current = item?.versions.at(-1);
+    if (!item || !current) return null;
     const { history, revision } = options;
-    if (!version || (revision !== undefined && revision !== version.revision) || (version.archived && !history && revision === undefined)) return null;
-    const path = !version.archived || options.includeBodyPath ? await bodyPath(scope, kind, id) : undefined;
-    const content = !version.archived && path ? await readText(path) : null;
-    const { reference: _body, conversation_started_at: _conversation, ...details } = version;
-    return { item: { scope: scope.scope, kind, id, ...(history || revision !== undefined ? details : publicRevision(version)) }, content,
-      ...(options.includeBodyPath ? { body_path: path } : {}), ...(history ? { history: [details] } : {}) };
+    const backup = history && kind === 'memory' ? item.beforeMerge : undefined;
+    const earlier = backup && item.versions.find(entry => entry.revision === backup.revision);
+    const versions = history ? { history: (earlier ? [current, earlier] : [current]).map(revisionDetails) } : {};
+    if (revision !== undefined && revision !== current.revision) {
+      if (!backup || !earlier || earlier.revision !== revision) return null;
+      return { item: { scope: scope.scope, kind, id, ...revisionDetails(earlier) },
+        content: backup.content, body_path: undefined, ...versions };
+    }
+    if (current.archived && !history && revision === undefined) return null;
+    const path = !current.archived || options.includeBodyPath ? await bodyPath(scope, kind, id) : undefined;
+    const content = !current.archived && path ? await readText(path) : null;
+    const details = history || revision !== undefined ? revisionDetails(current) : publicRevision(current);
+    return { item: { scope: scope.scope, kind, id, ...details }, content, ...versions,
+      ...(options.includeBodyPath ? { body_path: path } : {}) };
   });
+}
+
+function revisionDetails(version: Revision) {
+  const { reference: _body, conversation_started_at: _conversation, ...details } = version;
+  return details;
 }
 
 const tabUpdateLimit = 8;

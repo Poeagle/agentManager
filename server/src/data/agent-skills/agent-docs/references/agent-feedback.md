@@ -49,7 +49,8 @@
 仅在用户明确要求或用户配置的整理任务中读取反馈。查询范围、处理动作和交付要求由任务指定。
 
 - `feedback.list` 默认查本人记录（`scope: "mine"`）。用户明确要求跨用户查看且具备设置写权限时可用 `scope: "platform"`。两种范围都按可访问项目过滤，均可按 `project_id`、`user_id`、`tab_id` 筛选。
-- `from`（含）和 `to`（不含）按创建时间筛选，可传 UTC 日期或带时区偏移的 ISO 时间。更新记录沿用原创建时间。翻页时保留筛选条件，把 `next_before` 传给下一页的 `before`，返回 `null` 表示已到末页。
+- `from`（含）和 `to`（不含）接受 UTC 日期或带时区偏移的 ISO 时间。默认按创建时间 `created_at` 筛选。要包含旧记录的新证据，用 `time_field: "updated_at"` 按最后一次变更筛选。新增记录和升级前缺少更新时间的记录以创建时间为起点。重复保存相同内容沿用原时间。
+- 翻页时保留筛选条件，把 `next_before` 传给下一页的 `before`，返回 `null` 表示已到末页。例如 `{"action":"list","time_field":"updated_at","from":"2026-12-01","to":"2026-12-08"}`。
 - `feedback.read` 使用相同的 `scope` 和选中的 `record_id` 读取正文与版本。需要补充复验结果时，用 `feedback.record` 更新原记录，在 `verification` 写明改动位置、版本、验证结果和待验项。更新和删除限个人会话里的本人记录。
 
 ## 用户触发删除
@@ -72,7 +73,7 @@ MCP 不可用时在本 Skill 目录运行：
 
 ```sh
 python3 scripts/platform_api.py record-feedback < feedback.json
-python3 scripts/platform_api.py list-feedback --project-id PROJECT_ID --from 2026-11-04 --to 2026-12-05 --limit 20
+python3 scripts/platform_api.py list-feedback --project-id PROJECT_ID --time-field updated_at --from 2026-11-04 --to 2026-12-05 --limit 20
 python3 scripts/platform_api.py read-feedback RECORD_ID --scope mine
 python3 scripts/platform_api.py delete-feedback RECORD_ID --base-revision REVISION
 ```

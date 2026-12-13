@@ -8,7 +8,7 @@ import {migrateNotifications} from '../services/notification-schema.js';
 import {migrateSessionStatistics} from './session-statistics.js';
 
 let db: Database.Database;
-const SCHEMA_VERSION = 38;
+const SCHEMA_VERSION = 39;
 
 function tableColumns(table: string): Set<string> {
   const rows = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
@@ -162,6 +162,7 @@ function createCurrentSchema(): void {
       request_id TEXT NOT NULL,
       filename TEXT NOT NULL UNIQUE,
       created_at TEXT NOT NULL,
+      updated_at TEXT,
       published INTEGER NOT NULL DEFAULT 0,
       UNIQUE(user_id, project_key, tab_key, request_id)
     );
@@ -590,6 +591,8 @@ function runMigrations(): void {
     createCurrentSchema();
     // Feedback cards shipped without advancing user_version, so v38 can lack this column.
     addColumn('agent_feedback', 'native_id', 'TEXT');
+    addColumn('agent_feedback', 'updated_at', 'TEXT');
+    if (current < 39) db.exec('UPDATE agent_feedback SET updated_at=created_at WHERE updated_at IS NULL');
     addColumn('managed_knowledge_context', 'platform_prefix', 'TEXT');
     addColumn('sessions', 'parent_session_id', 'TEXT');
     addColumn('session_record_deletions', 'archive_tab_id', 'TEXT');
@@ -712,6 +715,7 @@ export function initDb(): void {
         || !tableColumns('session_record_deletions').has('platform_only')
         || !tableColumns('sessions').has('parent_session_id')
         || !tableColumns('agent_feedback').has('native_id')
+        || !tableColumns('agent_feedback').has('updated_at')
         || needsAgentIdentityRepair());
     if (databaseExisted && (currentVersion < SCHEMA_VERSION || needsSchemaRepair)) {
       const backupPath = backupBeforeMigration();

@@ -83,7 +83,8 @@
 - 用 `projects.list` 返回的 `project_id` 搜索或读取另一个有权访问的项目。写入使用当前 agent 的项目或平台作用域。
 - `read` 传 `item_id` 和相应的 `scope`，成功取得正文会增加读取次数。具备写权限时可用 `history: true` 读取当前元数据，包括已归档条目。
 - `add` 和 `update` 写入 `title`、`description` 和完整的 `content`。标题说明适用情形，正文只留结论和必要条件。更新时改原条目并删去重复和过时内容。可带 `keywords` 和 `message_id`。[写法与示例](knowledge.md#提炼并直接保存)
-- `delete` 归档当前条目。`restore` 的 `revision` 和 `base_revision` 都使用归档后的当前变更编号。
+- `delete` 归档当前条目。恢复归档时 `restore` 的 `revision` 和 `base_revision` 都使用当前变更编号。[恢复合并前的记忆](knowledge.md#恢复合并前的记忆)时，`revision` 使用 `history` 中保留的旧编号。
+- `memory.search` 和 `skill.search` 收到 `next_offset` 后，保留查询条件并传 `offset` 继续查询。
 - `access` 传自己的 `scope`、`item_id`，列出可授权用户和现有授权。`grant` 或 `revoke` 另传 `recipient_id`。接收者获得当前条目的读取权限。[按人授权](knowledge.md#按人授权)
 
 写入传 `item_id`、`request_id` 和 `reason`。新建时填 `base_revision: 0`。更新、归档和恢复用当前的 `revision` 作为 `base_revision`。写入默认当前项目，平台写入需要设置写权限。发生冲突时重新读取当前条目。
@@ -94,7 +95,7 @@
 - `search` 搜索已发布的项目或平台共享 Skill。`read` 可传 `item_id` 和 `scope` 读取当前正文。使用 `source` 和 `skill_id` 浏览目录，再传 `file` 读取选中的参考文件或脚本。
 - 读取其他项目的已发布 Skill 时，用 `project_id` 搜索，再用 `read` 传 `source:"project"`、`skill_id` 和同一个 `project_id`。省略 `file` 可列文件。
 - `create` 和 `update` 写入 `title`、`description` 和完整的 `content`。输入 Markdown 正文即可，平台生成 `SKILL.md`。
-- `delete` 归档共享 Skill，目录和搜索结果会移除它。`restore` 重新启用当前归档的 Skill，参数规则同 `memory`。
+- `delete` 归档共享 Skill，目录和搜索结果会移除它。`restore` 重新启用当前归档的 Skill，`revision` 和 `base_revision` 都填当前归档版本。
 - `access`、`grant` 和 `revoke` 同样适用于个人 Skill。市场下载用 `source: "personal"` 和 `skill_id`，个人发布条目也可用 `scope` 和 `item_id`。
 
 共享 Skill 的写入范围和变更编号规则与 `memory` 相同。内置 Skill 随平台版本发布，个人下载包通过 Skills 面板管理。

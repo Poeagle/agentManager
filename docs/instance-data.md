@@ -6,7 +6,7 @@
 |---|---|---|
 | 平台业务状态 | `agentmanager.db` | SQLite 保存用户、权限、项目登记、agent 和原生会话绑定、任务、通知、配置和会话统计。`-wal` 和 `-shm` 由 SQLite 管理。 |
 | agent 对话归档 | `<agent 存储根>/<agent ID>/conversation.enc` | 用户消息、Progress 和 Final 按消息分块加密追加。`index.json` 同样加密，保存消息位置和附件关联。 |
-| 项目共享记忆与 Skill | `knowledge/projects/<项目 ID>/` | `memory/<条目 ID>.md` 保存加密的当前正文，`skills/<Skill ID>/SKILL.md` 保存 Skill 正文。Skill 目录可带 `references/`、`scripts/` 等文件。`index.json` 加密保存标题、变更编号、来源、回执和高亮位置。 |
+| 项目共享记忆与 Skill | `knowledge/projects/<项目 ID>/` | `memory/<条目 ID>.md` 保存加密的当前正文，`skills/<Skill ID>/SKILL.md` 保存 Skill 正文。Skill 目录可带 `references/`、`scripts/` 等文件。`index.json` 加密保存标题、变更编号、来源、回执、高亮位置和每条记忆最近一次合并前的正文。 |
 | 平台共享记忆与 Skill | `knowledge/platform/` | 使用同一目录结构和索引格式。平台发布后对所有项目的授权 agent 可用。 |
 | 项目个人记忆与 Skill | `knowledge/projects/<项目 ID>/<用户 ID>/` | 与共享知识使用相同的正文结构和索引格式。读取和自动注入限该用户在对应项目的会话。 |
 | 平台个人记忆与 Skill | `knowledge/platform/<用户 ID>/` | 与共享知识使用相同的正文结构和索引格式。读取和自动注入跟随当前用户跨项目生效。 |

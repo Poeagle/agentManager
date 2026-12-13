@@ -47,6 +47,7 @@ const write = z.strictObject(feedbackWriteFields)
   .refine(input => !input.record_id || Boolean(input.base_revision), { path: ['base_revision'], message: 'An update by record ID requires a revision.' });
 
 export const feedbackFilters = {
+  time_field: z.enum(['created_at', 'updated_at']).optional().describe('Time field for from and to. Defaults to created_at. Use updated_at to include new records and revisions of older records.'),
   scope: z.enum(['mine', 'platform']).optional().describe('For list and read only. Use mine for your own records (the default). Use platform only on explicit request with settings write permission.'),
   project_id: tabId.optional().describe('Filter by project ID. Use none for records without a project.'),
   user_id: tabId.optional(),

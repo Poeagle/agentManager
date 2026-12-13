@@ -40,6 +40,8 @@ python3 scripts/platform_api.py send-message
 
 ## 查看收件箱并回传
 
+每条委派接受一次 `result`。同一 `request_id` 和相同参数重试返回原回执。原结果已接收或投递待确认时，换 ID 重复回传会得到 `status: "rejected"` 和 `code: "result_already_reported"`。用原请求 ID 查 `agents.operation`。原投递明确被拒绝后，排除原因再用新 ID 回传。已提交的结论需要紧急更正时，引用同一 `reply_to` 发 `blocker`，说明原结论和更正证据，复验使用新的委派消息。
+
 `GET /inbox` 对应 `inbox`，按收件顺序返回近期协作消息。每条包含 `message_id`、`source_tab_id`、`source_label`、正文预览、投递状态和可选的原消息引用。要比较多个请求的范围时，按需用 `read-message` 读取已进入当前 agent 队列的完整正文。标记为待确认的记录用于核对投递状态，等收到完整来信再开展任务。多项测试可以依次执行，也可以合并共同步骤。要为每个原消息分别保留结果和证据。
 
 ```sh

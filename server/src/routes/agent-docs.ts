@@ -418,6 +418,26 @@ function handoffText(sourceId: string, messageId: string, text: string, replyTo?
   return `[Agent Manager handoff · ${fields.join(' · ')}]\n${text}`;
 }
 
+function insertHandoff(sourceId: string, label: string, targetId: string, requestId: string,
+  status: 'stored' | 'unknown', text: string, intent = 'note', replyTo?: string, batchId?: string) {
+  const messageId = randomUUID();
+  // Reserve a result in the insert itself, including while native delivery is uncertain.
+  const inserted = getDb().prepare(`INSERT INTO agent_docs_handoffs
+    (id,target_tab_id,source_tab_id,source_label,request_id,reply_to,status,content,intent,batch_id)
+    SELECT @messageId,@targetId,@sourceId,@label,@requestId,@replyTo,@status,@text,@intent,@batchId
+    WHERE @intent <> 'result' OR @replyTo IS NULL OR NOT EXISTS (
+      SELECT 1 FROM agent_docs_handoffs WHERE reply_to=@replyTo AND source_tab_id=@sourceId
+        AND target_tab_id=@targetId AND intent='result' AND status<>'rejected'
+    )`).run({ messageId, targetId, sourceId, label, requestId, replyTo: replyTo ?? null,
+      status, text, intent, batchId: batchId ?? null });
+  return inserted.changes ? messageId : undefined;
+}
+
+function duplicateResult(tab_id: string) {
+  return { tab_id, status: 'rejected', code: 'result_already_reported',
+    reason: '原委派已有结果或投递待确认，请核对原请求回执。更正请引用原委派发送 blocker。' };
+}
+
 function deliverChannelHandoff(source: Session, channel: NonNullable<ReturnType<typeof channelConversationForSession>>,
   id: string, replyTo: string, requestId: string, intent: string | undefined, text: string, batchId?: string) {
   const db = getDb();
@@ -426,15 +446,16 @@ function deliverChannelHandoff(source: Session, channel: NonNullable<ReturnType<
   if (!source.project_id || channel.user_id !== source.created_by_user_id ||
       !canReadChannelConversation(channel, channel.user_id) || original?.intent !== 'task')
     return {tab_id:id,status:'rejected',reason:'原渠道任务不可回传'};
-  const messageId = randomUUID();
   const label = sessionPresenter(channel.user_id)(source);
-  db.transaction(() => {
-    db.prepare(`INSERT INTO agent_docs_handoffs(id,target_tab_id,source_tab_id,source_label,request_id,reply_to,status,content,intent,batch_id)
-      VALUES(?,?,?,?,?,?,'stored',?,?,?)`).run(messageId,id,source.id,label.tab_name,requestId,replyTo,text,intent || 'note',batchId ?? null);
+  const messageId = db.transaction(() => {
+    const messageId = insertHandoff(source.id, label.tab_name, id, requestId, 'stored', text, intent, replyTo, batchId);
+    if (!messageId) return;
     if (intent === 'blocker' || intent === 'result' && !batchId)
       enqueueNotice(channel.id, (intent === 'blocker' ? 'channel-handoff-blocker:' : 'channel-handoff:') + messageId,
       formatTaskNotification([label.project_name,label.tab_name].join(' | '),text), {handoff_session_id:source.id});
+    return messageId;
   })();
+  if (!messageId) return duplicateResult(id);
   if (intent === 'blocker' || intent === 'result' && !batchId) refreshConversation(channel.id);
   return {tab_id:id,message_id:messageId,status:'stored',...(batchId && {batch_id:batchId})};
 }
@@ -558,10 +579,10 @@ async function deliverOrdered(app: Parameters<typeof platformApi>[0], scope: Sco
   if (channel && replyTo) return deliverChannelHandoff(source,channel,id,replyTo,requestId,intent,text,batchId);
   const blocked = id === source.id ? '目标 agent 不可投递' : deliveryBlocked(target, id);
   if (blocked || !target) return rejected(blocked || '目标 agent 不可投递');
-  const messageId = randomUUID(), db = getDb();
+  const db = getDb();
   const label = sessionPresenter(scope.userId)(source).tab_name;
-  db.prepare(`INSERT INTO agent_docs_handoffs(id,target_tab_id,source_tab_id,source_label,request_id,reply_to,status,content,intent,batch_id)
-    VALUES(?,?,?,?,?,?, 'unknown', ?,?,?)`).run(messageId, id, source.id, label, requestId, replyTo || null, text, intent || 'note', batchId ?? null);
+  const messageId = insertHandoff(source.id, label, id, requestId, 'unknown', text, intent, replyTo, batchId);
+  if (!messageId) return duplicateResult(id);
   const closesChildTask = intent === 'result' && !!replyTo && source.parent_session_id === id
     && !!db.prepare(`SELECT 1 FROM agent_docs_handoffs task WHERE ${trackedTask} AND task.id=? AND task.source_tab_id=?`)
       .get(source.id, replyTo, id);
@@ -616,10 +637,9 @@ async function deliverBatchReply(app: Parameters<typeof platformApi>[0], scope: 
     return { tab_id: batch.tab_id, status: 'rejected', reason: '来源或目标 agent 权限已变化' };
   const channel = channelConversationForSession(batch.tab_id);
   if (channel) return deliverChannelHandoff(source,channel,batch.tab_id,replyTo,input.request_id,input.intent,input.text,batch.id);
-  const messageId = randomUUID(), label = sessionPresenter(scope.userId)(source).tab_name;
-  getDb().prepare(`INSERT INTO agent_docs_handoffs(id,target_tab_id,source_tab_id,source_label,request_id,reply_to,status,content,intent,batch_id)
-    VALUES(?,?,?,?,?,?,'stored',?,?,?)`).run(messageId, batch.tab_id, source.id, label, input.request_id,
-    replyTo, input.text, input.intent || 'note', batch.id);
+  const label = sessionPresenter(scope.userId)(source).tab_name;
+  const messageId = insertHandoff(source.id, label, batch.tab_id, input.request_id, 'stored', input.text, input.intent, replyTo, batch.id);
+  if (!messageId) return duplicateResult(batch.tab_id);
   const stored = { tab_id: batch.tab_id, message_id: messageId, status: 'stored', batch_id: batch.id };
   if (input.intent !== 'blocker') return stored;
 

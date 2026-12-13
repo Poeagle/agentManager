@@ -65,11 +65,15 @@ Dashboard 一键永久关闭 agent 时，服务端在受理请求时删除其目
 
 受管 Codex 对话提交可在后台恢复绑定引擎上尚未加载的原线程，轮后投递沿用原输入标识。派发后结果未知时查询原回执。该流程也适用于后台 Channels 汇报。 [渠道调用说明](../server/src/data/agent-skills/agent-docs/references/mcp.md#渠道-agent)
 
+同一委派的 `result` 按 `reply_to` 在写入时去重，适用于即时回传、协作批次和渠道。原回传已存储、已提交、已排队或结果待确认时，重复请求使用新 ID 会收到 `result_already_reported`。同 ID 同参数重试复用回执。详见[消息回传](../server/src/data/agent-skills/agent-docs/references/messages.md#查看收件箱并回传)。
+
+`memory.search` 与 `skill.search` 跨范围按相关性排序，收到 `next_offset` 后以 `offset` 翻页。`memory.read` 使用 `history: true` 查看可恢复的合并前版本，可按版本读取并通过 `memory.restore` 恢复。[恢复合并前的记忆](../server/src/data/agent-skills/agent-docs/references/knowledge.md#恢复合并前的记忆)
+
 ## Agent 改进反馈
 
 `feedback.record` 接收有证据且影响明显的流程或 Skill 改进。流程范围包括规范、提示词、工具、平台机制和交付门禁。新记录填写 `category` 与 `impact`，具体改动和验收方法写入 `improvement` 与 `verification`。用 `request_id` 新增或重试，用 `record_id` 和 `base_revision` 跨任务更新本人可访问的同一条记录。原始归属保持可追踪。历史记录仍可正常读取和清理。
 
-用户请求或用户配置的定时任务决定查询范围、处理动作和交付要求。`feedback.list` 按创建时间筛选并支持分页，`feedback.read` 读取正文与版本，`feedback.record` 可补充复验证据。用户授权清理时，使用本人记录的当前版本调用 `feedback.delete`。参见[反馈操作](../server/src/data/agent-skills/agent-docs/references/agent-feedback.md)。
+用户请求或用户配置的定时任务决定查询范围、处理动作和交付要求。`feedback.list` 默认按创建时间筛选，传 `time_field: "updated_at"` 可按最近变更时间筛选并分页。`feedback.read` 读取正文与版本，`feedback.record` 可补充复验证据。用户授权清理时，使用本人记录的当前版本调用 `feedback.delete`。参见[反馈操作](../server/src/data/agent-skills/agent-docs/references/agent-feedback.md)。
 
 `GET /api/sessions/:id/feedback` 是会话创建者的浏览器入口。返回当前原生会话的近期卡片摘要。带 `record_id` 时读取一张卡的正文。卡片通过现有实时连接接收变更信号，正文在点开详情时加载。MCP 继续使用 `feedback`。
 

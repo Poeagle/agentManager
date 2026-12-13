@@ -7,7 +7,7 @@ describe('Agent API contract', () => {
     const keys = contract.endpoints.map((endpoint) => `${endpoint.method} ${endpoint.path}`);
 
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('3.152.0');
+    expect(contract.version).toBe('3.153.0');
     expect(keys).toContain('GET /api/claude/environments/:id/insights');
     expect(keys).toContain('GET /api/claude/environments/:id/balance');
     expect(contract.endpoints.find(e => e.method==='GET' && e.path==='/api/sessions/:id/conversation')?.request)
@@ -33,6 +33,14 @@ describe('Agent API contract', () => {
     expect(contract.endpoints.find(endpoint => endpoint.method === 'POST' && endpoint.path === '/api/agent-docs/scheduled-tasks'))
       .toMatchObject({ request: { request_id: { required: true }, task: { type: 'object' } } });
     expect(contract.endpoints.find(endpoint => endpoint.path === '/api/agent-docs/knowledge')?.request).toHaveProperty('project_id');
+    expect(contract.endpoints.find(endpoint => endpoint.path === '/api/agent-docs/knowledge')).toMatchObject({
+      request: { offset: { default: 0 } }, response: { next_offset: expect.any(String) },
+    });
+    expect(contract.endpoints.find(endpoint => endpoint.method === 'GET' && endpoint.path === '/api/agent-docs/feedback'))
+      .toMatchObject({ request: { time_field: { default: 'created_at', type: expect.stringContaining('updated_at') } } });
+    expect(contract.endpoints.find(endpoint => endpoint.path === '/api/agent-docs/knowledge/:scope/revisions')?.request?.revision.description)
+      .toContain('pre-merge');
+    expect(contract.endpoints.find(endpoint => endpoint.path === '/api/agent-docs/messages')?.description).toContain('result_already_reported');
     expect(contract.endpoints.find(endpoint => endpoint.path === '/api/agent-docs/knowledge')?.response)
       .toHaveProperty('items', expect.stringContaining('agent_read_count'));
     expect(contract.endpoints.find(e => e.path === '/api/sessions/:id/native-children')).toMatchObject({

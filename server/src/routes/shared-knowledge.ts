@@ -32,7 +32,7 @@ const detailQuery = z.object({ ...selector, revision: revisionQuery, owner_id: s
 const fileQuery = { file: z.string().max(500).optional(), download: z.literal('1').optional() };
 const agentDetail = z.object({ revision: revisionQuery, history: z.literal('1').optional(), project_id: safeId.optional(), owner_id: safeId.optional() }).strict();
 const changeParams = itemParams.extend({ tabId: safeId, scope: selector.scope, revision: revisionQuery });
-const abilityQuery = z.object({ scope: knowledgeScope.optional(), project_id: safeId.optional(), ...browse,
+const abilityQuery = z.object({ scope: knowledgeScope.optional(), project_id: safeId.optional(), ...browse, offset: listOffset,
   q: searchTextOrEmpty.optional(), limit: browse.limit.default(5) }).strict();
 const changeBase = { ...knowledgeChangeFields, kind };
 const writeFields = { ...knowledgeWriteFields, keywords: knowledgeWriteFields.keywords.default([]), startup: knowledgeWriteFields.startup.default(false) };

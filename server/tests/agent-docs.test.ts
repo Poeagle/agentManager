@@ -273,6 +273,7 @@ it('records, retries and revises a flat Markdown file, then supports an explicit
       AGENT_MANAGER_COLLABORATION_SESSION: header('dev-two').authorization.slice('Bearer '.length) };
     const python = async (...args: string[]) => JSON.parse((await promisify(execFile)('python3', [script, ...args], { env, timeout: 5000 })).stdout);
     expect(await python('list-feedback', '--project-id', 'p', '--limit', '1')).toEqual(page.structuredContent);
+    expect(await python('list-feedback', '--project-id', 'p', '--time-field', 'updated_at', '--limit', '1')).toEqual(page.structuredContent);
     expect(await python('read-feedback', record.id)).toMatchObject({ content: expect.stringContaining('Fresh worktree now verified') });
     const pythonWrite = await new Promise<string>((resolve, reject) => {
       const child = execFile('python3', [script, 'record-feedback'], { env, timeout: 5000 },
@@ -379,6 +380,34 @@ it('requires material impact, updates the original card across tasks and filters
   expect((await browser('dev-one', owner)).json().records).toEqual([]);
 });
 
+it('filters feedback by last change across days without moving retries or the creation window', async () => {
+  const url = base + '/feedback';
+  const write = async (tabId: string, payload: object) => {
+    const response = await app.inject({ method: 'POST', url, headers: header(tabId), payload });
+    expect(response.statusCode, response.body).toBe(200);
+    return response.json().record;
+  };
+  vi.setSystemTime(new Date('2026-12-10T02:00:00Z'));
+  const first = await write('dev-one', { request_id: 'old-feedback', entry: feedbackEntry });
+  vi.setSystemTime(new Date('2026-12-11T16:00:00Z'));
+  const update = { record_id: first.id, base_revision: first.revision, entry: { ...feedbackEntry, observed: 'New evidence' } };
+  const changed = await write('dev-two', update);
+  vi.setSystemTime(new Date('2026-12-12T16:00:00Z'));
+  expect(await write('dev-two', update)).toEqual(changed);
+  await write('dev-two', { request_id: 'end', entry: feedbackEntry });
+  const window = { from: '2026-12-12T00:00:00+08:00', to: '2026-12-13T00:00:00+08:00' };
+  const clients = mcpClients(await app.listen({ host: '127.0.0.1', port: 0 }));
+  try {
+    const client = await clients.connect('dev-two');
+    const list = (fields: object) => client.callTool({ name: 'platform_api', arguments: {
+      action: 'invoke_tool', tool: 'feedback', arguments: { action: 'list', ...window, ...fields } } });
+    expect((await list({})).structuredContent).toMatchObject({ records: [] });
+    expect((await list({ time_field: 'updated_at' })).structuredContent).toMatchObject({ records: [{
+      id: first.id, created_at: first.created_at, updated_at: '2026-12-11T16:00:00.000Z', revision: changed.revision }] });
+    expect((await list({ time_field: 'invalid' })).isError).toBe(true);
+  } finally { await clients.close(); }
+});
+
 it('enforces profile, project, shared-context and write permissions when reviewing Agent feedback', async () => {
   const reader = createUser({ username: 'feedback-reader', password: 'isolated-password' }).id;
   const allow = (canSession: boolean) => setProjectToolAccess({ projectId: 'p', userId: reader, canSession, canTerminal: false,
@@ -467,11 +496,12 @@ it('upgrades v38 feedback and preserves Channels review, ownership and revision 
     // Affected v38 installations already had the feedback table and bodies.
     db.exec(`DROP INDEX IF EXISTS idx_agent_feedback_conversation;
       ALTER TABLE agent_feedback DROP COLUMN native_id;
+      ALTER TABLE agent_feedback DROP COLUMN updated_at;
       PRAGMA user_version=38;`);
     closeDb();
     initDb();
     const page = await feedback(ownerClient, 'list', day);
-    expect(page).toMatchObject({ structuredContent: { records: [{ id: start.id, user_id: owner }], next_before: expect.any(Number) } });
+    expect(page).toMatchObject({ structuredContent: { records: [{ id: start.id, user_id: owner, updated_at: '2026-12-10T16:00:00.000Z' }], next_before: expect.any(Number) } });
     expect(await feedback(ownerClient, 'list', { ...day, before: page.structuredContent!.next_before }))
       .toMatchObject({ structuredContent: { records: [{ id, revision: current }], next_before: null } });
     expect(await feedback(otherClient, 'read', { scope: 'mine', record_id: id }))
@@ -693,6 +723,8 @@ it('finds projects without agents and reads another accessible project’s publi
     expect(await python('agent-docs/scripts/platform_api.py', 'read-project', 'no-tab')).toMatchObject({ project: { id: 'no-tab' } });
     expect(await python('agent-docs/scripts/platform_api.py', 'find-knowledge', '--project-id', 'q', '--kind', 'memory'))
       .toMatchObject({ items: [{ id: 'remote-entry' }] });
+    expect(await python('agent-docs/scripts/platform_api.py', 'find-knowledge', '--project-id', 'q', '--kind', 'memory', '--offset', '1'))
+      .toEqual({ items: [] });
     expect(await python('agent-docs/scripts/platform_api.py', 'read-knowledge', 'project', 'memory', 'remote-entry', '--project-id', 'q'))
       .toMatchObject({ content: expect.stringContaining('Published in the selected project.') });
     expect(await python('platform_skills.py', 'read', 'project', 'remote-entry', '--project-id', 'q'))
@@ -1062,6 +1094,51 @@ it('advertises the actual collaboration limits and rejects the same oversized in
       expect(await client.callTool({ name: 'agents', arguments: { action, ...payload } })).toMatchObject({ isError: true });
       expect((await app.inject({ url: `${base}/operations/${payload.request_id}`, headers })).statusCode).toBe(404);
     }
+  } finally { await clients.close(); }
+});
+
+it('discovers recovery, pagination, revised feedback and duplicate result handling by task', async () => {
+  for (const [q, endpoint] of [['恢复合并前记忆', 'POST /knowledge/:scope/revisions'], ['分页检索技能', 'GET /knowledge'],
+    ['按更新时间查询反馈', 'GET /feedback'], ['重复回传结果', 'POST /messages']]) {
+    const response = await app.inject({ url: base + '/apis', headers: header('dev-one'), query: { q } });
+    expect(response.json().endpoints).toContainEqual(expect.objectContaining({ endpoint_id: endpoint.replace(' /', ` ${base}/`) }));
+  }
+});
+
+it.each(['memory', 'skill'])('ranks exact %s matches across scopes and pages all visible identities', async kind => {
+  const clients = mcpClients(await app.listen({ host: '127.0.0.1', port: 0 }));
+  try {
+    const client = await clients.connect('dev-one');
+    const title = 'Release verification';
+    const add = async (scope: string, item_id: string, label: string) => {
+      const saved = await client.callTool({ name: kind, arguments: { action: kind === 'memory' ? 'add' : 'create', scope,
+        item_id, title: label, request_id: scope + item_id, description: 'Release steps', content: 'Use the release gate.', reason: 'Verified' } });
+      expect(saved.isError).toBeFalsy();
+    };
+    await add('platform', 'exact', title);
+    await add('private-project', 'exact', title + ' secondary');
+    const count = kind === 'memory' ? 51 : 6;
+    for (let i = 0; i < count; i++) await add('project', 'step-' + i, title + ' step ' + i);
+    const search = async (offset?: number) => {
+      const page = await client.callTool({ name: kind, arguments: { action: 'search', query: title, offset } });
+      expect(page.isError).toBeFalsy();
+      return page.structuredContent as {items: { scope: string; id: string }[]; next_offset?: number};
+    };
+    const first = await search();
+    expect(first.items[0]).toMatchObject({ scope: 'platform', id: 'exact' });
+    expect(first.next_offset).toBe(5);
+    const all = [...first.items];
+    let page = first;
+    while (page.next_offset !== undefined) {
+      expect(page.next_offset).toBe(all.length);
+      expect(page.next_offset).toBeLessThan(count + 2);
+      page = await search(page.next_offset);
+      all.push(...page.items);
+    }
+    expect(all).toHaveLength(count + 2);
+    expect(new Set(all.map(item => item.scope + item.id)).size).toBe(count + 2);
+    const invalid = await app.inject({ url: base + '/knowledge?offset=-1', headers: header('dev-one') });
+    expect(invalid.statusCode).toBe(400);
   } finally { await clients.close(); }
 });
 
@@ -3077,7 +3154,7 @@ it.each([['dev-one', 'claude'], ['dev-two', 'codex']].flatMap(([parent, agent]) 
     expect(submit.mock.calls[0][0].nativeId).toBe(freshId);
     expect(submit.mock.calls[0][1]).toContain('验收两个事项');
   }
-  await reply('result-second', second, 'result');
+  const secondResult = await reply('result-second', second, 'result');
   expect(submit).toHaveBeenCalledTimes(1);
   const replacedForSummary = guard === 'summary' ? protectParent() : undefined;
   const seal = { request_id: 'seal' };
@@ -3086,7 +3163,10 @@ it.each([['dev-one', 'claude'], ['dev-two', 'codex']].flatMap(([parent, agent]) 
   expect((await post(parent, '/messages', {
     request_id: 'too-late', target_tab_ids: [child], batch_id: batchId, intent: 'task', text: 'later',
   })).statusCode).toBe(409);
-  await reply('result-repeat', second, 'result');
+  const duplicate = await reply('result-repeat', second, 'result');
+  expect(duplicate.json().result.results[0]).toMatchObject({ status: 'rejected', code: 'result_already_reported' });
+  const repeated = await reply('result-first', first, 'result');
+  expect(repeated.json()).toEqual(result.json());
   expect(submit).toHaveBeenCalledTimes(2);
   const wakeNative = guard === 'ordinary' ? native : freshId;
   expect(submit.mock.calls[1][0].nativeId).toBe(wakeNative);
@@ -3099,8 +3179,51 @@ it.each([['dev-one', 'claude'], ['dev-two', 'codex']].flatMap(([parent, agent]) 
     .toMatchObject([{ text: wake, input_source: { kind: 'agent_handoff', label: '协作结果' } }]);
   expect((await app.inject({ url: base + '/batches/' + batchId, headers: header(parent) })).json()).toMatchObject({
     batch_id: batchId, wake_reason: 'complete', wake_status: 'submitted',
-    tasks: [{ message_id: first, state: 'result' }, { message_id: second, state: 'result' }],
+    tasks: [{ message_id: first, state: 'result' },
+      { message_id: second, state: 'result', result_message_id: secondResult.json().result.results[0].message_id }],
   });
+  if (guard === 'ordinary') {
+    const correction = await reply('correction', second, 'blocker');
+    expect(correction.json().result.results[0]).toMatchObject({ status: 'stored', wake_status: 'submitted' });
+    expect(submit).toHaveBeenCalledTimes(3);
+    expect(submit.mock.calls[2][1]).toContain('correction');
+    const batch = await app.inject({ url: base + '/batches/' + batchId, headers: header(parent) });
+    expect(batch.json().tasks[1].result_message_id).toBe(secondResult.json().result.results[0].message_id);
+  }
+});
+
+it.each(['dev-one', 'dev-two'])('accepts a single concurrent final reply per task from %s', async child => {
+  const submit = vi.spyOn(getAgent('claude').input, 'submit').mockResolvedValue(true);
+  vi.spyOn(getAgent('codex').input, 'submit').mockResolvedValue(true);
+  const post = async (id: string, payload: object) => (await app.inject({ method: 'POST', url: base + '/messages',
+    headers: header(id), payload })).json().result.results[0];
+  const task = await post('test', { request_id: 'assign', target_tab_ids: [child], intent: 'task', text: 'Verify' });
+  submit.mockClear();
+  const report = (text: string) => post(child, { request_id: text, reply_to: task.message_id, intent: 'result', text });
+  const results = await Promise.all([report('passed'), report('failed')]);
+  expect(results.map(item => item.status).sort()).toEqual(['rejected', 'submitted']);
+  expect(submit).toHaveBeenCalledTimes(1);
+  const inbox = await app.inject({ url: base + '/inbox', headers: header('test') });
+  expect(inbox.json().messages).toHaveLength(1);
+});
+
+it.each(['unknown', 'rejected'])('handles a new result after a persisted %s delivery', async status => {
+  const submit = vi.spyOn(getAgent('claude').input, 'submit').mockResolvedValue(true);
+  const post = async (id: string, payload: object) => (await app.inject({ method: 'POST', url: base + '/messages',
+    headers: header(id), payload })).json().result.results[0];
+  const task = await post('test', { request_id: 'assign', target_tab_ids: ['dev-one'], intent: 'task', text: 'Verify' });
+  getDb().prepare(`INSERT INTO agent_docs_handoffs
+    (id, target_tab_id, source_tab_id, source_label, request_id, reply_to, status, content, intent)
+    VALUES ('first', 'test', 'dev-one', 'Child', 'previous', ?, ?, 'First result', 'result')`).run(task.message_id, status);
+  submit.mockClear();
+  const reply = await post('dev-one', { request_id: 'new', reply_to: task.message_id, intent: 'result', text: 'Retry' });
+  if (status === 'unknown') {
+    expect(reply).toMatchObject({ status: 'rejected', code: 'result_already_reported' });
+    expect(submit).not.toHaveBeenCalled();
+  } else {
+    expect(reply.status).toBe('submitted');
+    expect(submit).toHaveBeenCalledTimes(1);
+  }
 });
 
 it('wakes on the deadline after restart, keeps late results in the inbox, and leaves child agents open', async () => {
@@ -3312,6 +3435,61 @@ it('recovers persisted creation receipts only within the original user and proje
   expect(manager.getSession('test')?.parent_session_id).toBe('dev-one');
   expect(manager.getSession('different-project')?.parent_session_id).toBeNull();
   expect(manager.getSession('different-owner')?.parent_session_id).toBeNull();
+});
+
+it('recovers the primary before a merge and purges its retained body with the memory', async () => {
+  const clients = mcpClients(await app.listen({ host: '127.0.0.1', port: 0 }));
+  try {
+    const client = await clients.connect('dev-two');
+    const scope = 'private-project';
+    const call = (action: string, fields: object) => client.callTool({ name: 'memory', arguments: { action, scope, ...fields } });
+    const primary = { item_id: 'initial', title: 'Initial conditions', description: 'Release rules', keywords: ['initial'],
+      content: 'Keep the special initial condition.', reason: 'Fixture', request_id: 'save-primary' };
+    await call('add', primary);
+    await call('add', { ...primary, request_id: 'save-other', item_id: 'other', content: 'Keep the other condition.' });
+    const merge = { ...primary, title: 'Merged', request_id: 'merge', base_revision: 1, content: 'Keep both.',
+      merge_sources: [{ item_id: 'other', revision: 1 }] };
+    expect((await call('merge', merge)).structuredContent).toMatchObject({ item: { revision: 2 } });
+    const read = { item_id: primary.item_id, history: true };
+    expect((await call('read', read)).structuredContent).toMatchObject({ history: [{ revision: 2 }, { revision: 1 }] });
+    expect((await call('read', { ...read, revision: 1 })).structuredContent).toMatchObject({ content: primary.content + '\n' });
+    const restore = { item_id: primary.item_id, request_id: 'restore', base_revision: 2, revision: 1, reason: 'Recover exception' };
+    const grant = { item_id: primary.item_id, recipient_id: other };
+    expect((await call('grant', grant)).isError).toBeFalsy();
+    const browser = (user: string, query: Record<string, string>) => app.inject({
+      url: '/api/knowledge/items/memory/' + primary.item_id, query: { scope, project_id: 'p', ...query },
+      headers: { cookie: `${sessionCookieName()}=${createSession(user)}` },
+    });
+    const old = await browser(owner, { revision: '1' });
+    expect(old.json()).toMatchObject({ content: primary.content + '\n', item: { revision: 1 } });
+    expect(old.json()).not.toHaveProperty('body_path');
+    expect((await browser(other, { owner_id: owner, revision: '1' })).statusCode).toBe(403);
+    const granted = await browser(other, { owner_id: owner });
+    expect(granted.json().content).toBe(merge.content + '\n');
+    expect(granted.json()).not.toHaveProperty('history');
+    const recipient = await clients.connect('different-owner');
+    const denied = await recipient.callTool({ name: 'memory', arguments: { action: 'read', scope, owner_id: owner, ...read, revision: 1 } });
+    expect(denied.structuredContent).toMatchObject({ status_code: 403 });
+    expect((await call('restore', restore)).structuredContent).toMatchObject({ status_code: 409 });
+    expect((await call('revoke', grant)).isError).toBeFalsy();
+    const restored = await call('restore', restore);
+    expect(restored.structuredContent).toMatchObject({ item: { revision: 3, title: primary.title, keywords: primary.keywords } });
+    expect(await call('restore', restore)).toEqual(restored);
+    expect((await call('read', read)).structuredContent).toMatchObject({ content: primary.content + '\n' });
+    expect((await call('restore', { ...restore, request_id: 'stale' })).structuredContent).toMatchObject({ status_code: 409 });
+    expect((await call('restore', { ...restore, item_id: 'other', request_id: 'restore-other', revision: 2 })).isError).toBeFalsy();
+    expect((await call('read', { item_id: 'other' })).structuredContent).toMatchObject({ content: 'Keep the other condition.\n' });
+    expect((await call('merge', { ...merge, base_revision: 3, request_id: 'merge-again',
+      merge_sources: [{ item_id: 'other', revision: 3 }] })).isError).toBeFalsy();
+    expect((await call('read', read)).structuredContent).toMatchObject({ history: [{ revision: 4 }, { revision: 3 }] });
+    expect((await call('read', { ...read, revision: 1 })).structuredContent).toMatchObject({ status_code: 404 });
+    expect((await call('read', { ...read, revision: 3 })).structuredContent).toMatchObject({ content: primary.content + '\n' });
+    expect((await call('purge', { item_id: primary.item_id, request_id: 'purge', base_revision: 4, reason: 'Test purge' })).structuredContent)
+      .toMatchObject({ deleted: true });
+    const index = join(dirname(config.dbPath), 'knowledge', 'projects', 'p', owner, 'index.json');
+    expect(await readFile(index, 'utf8')).not.toContain(primary.content);
+    expect((await call('read', { ...read, revision: 3 })).structuredContent).toMatchObject({ status_code: 404 });
+  } finally { await clients.close(); }
 });
 
 it('signals memory maintenance at the threshold and completes a same-topic merge through MCP', async () => {

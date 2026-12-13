@@ -60,6 +60,7 @@ def parse_args():
     commands.add_parser("record-feedback", help="Create or update an evidenced workflow or Skill improvement from JSON stdin")
     feedback = commands.add_parser("list-feedback", help="List feedback for a user-directed or scheduled review")
     feedback.add_argument("--scope", choices=["mine", "platform"])
+    feedback.add_argument("--time-field", choices=["created_at", "updated_at"], help="Apply from/to to creation (default) or last change")
     for name in ("project-id", "user-id", "tab-id", "from", "to"):
         feedback.add_argument("--" + name)
     feedback.add_argument("--before", type=int)
@@ -86,14 +87,15 @@ def parse_args():
     knowledge.add_argument("--project-id", help="Read an accessible project")
     knowledge.add_argument("--kind", choices=["memory", "skill"])
     knowledge.add_argument("--limit", type=int, choices=range(1, 51))
+    knowledge.add_argument("--offset", type=int, help="Pass next_offset with the same search filters")
     read_knowledge = commands.add_parser("read-knowledge", help="Read one visible knowledge item")
     read_knowledge.add_argument("scope", choices=["project", "platform", "private-project", "private-platform"])
     read_knowledge.add_argument("kind", choices=["memory", "skill"])
     read_knowledge.add_argument("item_id")
     read_knowledge.add_argument("--project-id", help="Read an accessible project")
     read_knowledge.add_argument("--owner-id", metavar="VALUE", help="Use --owner-id=VALUE for IDs beginning with a hyphen. Owner ID of an item granted to you")
-    read_knowledge.add_argument("--history", action="store_true", help="Include current metadata and archived entries")
-    read_knowledge.add_argument("--revision", type=int, help="Read only if this is the current change number")
+    read_knowledge.add_argument("--history", action="store_true", help="Include current metadata and any retained pre-merge memory revision")
+    read_knowledge.add_argument("--revision", type=int, help="Current change number or retained pre-merge memory revision with --history")
     write = commands.add_parser("write-knowledge", help="Write, archive or restore knowledge, merge or permanently delete memory, or defer a memory review from JSON stdin")
     write.add_argument("--scope", choices=["project", "platform", "private-project", "private-platform"], default="project")
     for command in ("list-knowledge-access", "set-knowledge-access"):
@@ -230,7 +232,7 @@ def make_request(args):
         if command == "read-feedback":
             route += "/" + quote(args.record_id, safe="")
         else:
-            for key in ("project_id", "user_id", "tab_id", "from", "to", "before", "limit"):
+            for key in ("project_id", "user_id", "tab_id", "time_field", "from", "to", "before", "limit"):
                 value = getattr(args, key)
                 if value is not None:
                     query[key] = value
@@ -240,7 +242,7 @@ def make_request(args):
     elif command == "find-knowledge":
         route = "/knowledge"
         query = {key: value for key, value in {"q": args.query, "scope": args.scope, "kind": args.kind, "limit": args.limit,
-                 "project_id": args.project_id}.items() if value is not None}
+                 "project_id": args.project_id, "offset": args.offset}.items() if value is not None}
     elif command == "read-knowledge":
         if not args.item_id or args.item_id in (".", ".."):
             raise ValueError("需要有效的知识条目标识")

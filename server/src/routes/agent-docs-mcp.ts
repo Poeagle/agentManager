@@ -29,7 +29,7 @@ function actionFields(required: readonly string[] = [], optional: readonly strin
   return { required, optional };
 }
 
-const knowledgeSearch = actionFields([], ['query', 'scope', 'project_id', 'limit']);
+const knowledgeSearch = actionFields([], ['query', 'scope', 'project_id', 'limit', 'offset']);
 const knowledgeRead = ['scope', 'project_id', 'owner_id', 'revision', 'history'];
 const knowledgeWrite = ['request_id', 'item_id', 'reason'];
 const knowledgeBody = ['title', 'description', 'content'];
@@ -134,6 +134,7 @@ const metadata = {
   owner_id: tabId.optional().describe('For read, use owner_id returned by search or list when another user granted access.'),
   recipient_id: tabId.optional().describe('For grant or revoke, use a user ID returned by access.'),
   limit: knowledgePageSize.optional().describe('Search results to return. Defaults to 5.'),
+  offset: z.number().int().nonnegative().optional().describe('Search only. Pass next_offset with the same filters to continue. Omitted next_offset means the last page.'),
   item_id: knowledgeChangeFields.item_id.optional().describe('Entry ID from search for read, update, delete or restore. Choose a new ID for add or create.'),
   revision: positiveRevision.optional().describe('For restore, the current archived revision. Optional for read to require the current revision.'),
   history: z.boolean().optional().describe('Include current metadata, including archived entries. Requires write permission in the scope.'),
@@ -147,8 +148,10 @@ const metadata = {
   content: knowledgeWriteFields.content.optional().describe('Full Markdown body for add, create or update.'),
 };
 const memory = z.strictObject({
-  action: actionSchema('memory', 'search uses query for a search term. add, update and merge accept optional keywords as entry metadata. delete archives. Use purge only on an explicit request to permanently delete a specific memory. Restore uses the archived revision. For defer take scope and threshold from the maintenance receipt. Access lists eligible recipients of your personal item.'),
+  action: actionSchema('memory', 'search uses query for a search term. add, update and merge accept optional keywords as entry metadata. delete archives. Use purge only on an explicit request to permanently delete a specific memory. Restore uses an archived or retained pre-merge revision. For defer take scope and threshold from the maintenance receipt. Access lists eligible recipients of your personal item.'),
   ...metadata,
+  revision: positiveRevision.optional().describe('For restore, select the current archive or the retained pre-merge revision. For read, use history=true to access a retained revision.'),
+  history: z.boolean().optional().describe('Return current metadata and the latest retained pre-merge revision when available. Requires write permission in this scope.'),
   keywords: metadata.keywords.describe('Optional entry tags for add, update and merge. For search, pass query.'),
   merge_sources: memoryMergeSources.optional().describe('For merge, provide the other current memory IDs and revisions from the same scope.'),
   threshold: memoryDeferFields.threshold.optional().describe('For defer, use the threshold returned in memory_maintenance.'),
@@ -229,7 +232,7 @@ const agents = z.strictObject({
   initial_message: create.shape.initial_message.describe('Optional first task for create. Required to create in a batch.'),
   target_tab_ids: send.shape.target_tab_ids.describe('Required for send. One to eight distinct agent IDs from list.'),
   reply_to: send.shape.reply_to.describe('Required for reply. Use the original task handoff message ID returned by the inbox.'),
-  intent: send.shape.intent.describe('Use task for dispatch, note for an informational send, and result, blocker or progress for a reply. A batch dispatch requires task.'),
+  intent: send.shape.intent.describe('Use task for dispatch, note for information and result, blocker or progress for a reply. A batch dispatch requires task. Send one result per task. On result_already_reported check the original receipt. Use blocker for urgent corrections.'),
   text: send.shape.text.optional().describe('Required nonempty message body for send or reply.'),
   after_current_turn: send.shape.after_current_turn.describe('Use with send only to queue after the target’s active turn when supported. Advisory context reminders allow queueing while the target is running. Automatic send rules still apply.'),
   retain_child_tab_ids: send.shape.retain_child_tab_ids.describe('Reviewed children to keep when create or task dispatch requests cleanup.'),
@@ -302,7 +305,7 @@ function knowledgeAction(call: TabApi, kind: 'memory' | 'skill', input: z.infer<
   }
   if (action === 'purge' && !input.scope) return invalid('永久删除需要显式 scope', ['scope']);
   if (action === 'merge' && (!mergeSources || !input.scope)) return invalid('合并需要同一 scope 的 merge_sources', ['scope', 'merge_sources']);
-  if (action === 'search') return call('GET', root, { kind, scope: input.scope, project_id, q: input.query, limit: input.limit });
+  if (action === 'search') return call('GET', root, { kind, scope: input.scope, project_id, q: input.query, limit: input.limit, offset: input.offset });
   if (!item_id) return invalid('需要 item_id', ['item_id']);
   if (action === 'read') return call('GET', `${root}/${selectedScope}/${kind}/${item_id}`, {
     project_id, owner_id, revision, history: input.history ? 1 : undefined,

@@ -28,7 +28,7 @@
 
 ## 快速查找
 
-受管会话已加载 MCP 时，使用 [`memory` 和 `skill`](mcp.md)。搜索时省略范围会先返回本项目条目，再返回平台条目，每个范围内个人条目优先。未加载 MCP 时可以使用以下 Python 命令。
+受管会话使用 [`memory` 和 `skill`](mcp.md)。`memory.search` 和 `skill.search` 按相关性跨范围排序，完整标题优先。同分时项目优先于平台，同一范围内个人优先。收到 `next_offset` 时沿用筛选条件，将它传给下一页的 `offset`，末页省略该字段。例如首次 `{"action":"search","query":"验收","limit":5}` 返回 `next_offset: 5`，下一次加 `"offset":5`。Python 备用命令用 `--offset 5`。
 
 盘点本项目记忆时省略关键字。查具体主题时使用动作和对象作为关键字。已知条目 ID 时可直接读取。列表返回作用域、类型、ID、用途、当前 `revision` 和 `agent_read_count`。平台上的 Agent 正文读取会增加次数。清理时将读取次数作为重要依据，并核对条目是否仍然适用或已被其他知识覆盖。
 
@@ -60,6 +60,12 @@ python3 scripts/platform_api.py read-knowledge project memory "$item_id" --proje
 5. 原结果未知时，用相同 `request_id` 和参数重试。409 表示条目、授权或阈值已变化，先核对，再决定是否需要继续。
 
 Python 备用使用 `write-knowledge --scope <scope>`。合并 JSON 的 `operation` 为 `merge`，此外传 `kind: "memory"` 和上述合并参数。确认无需合并时，传 `operation: "defer"`、`threshold`、`request_id` 和 `reason`，作用域用 `--scope`。
+
+## 恢复合并前的记忆
+
+平台为每个保留条目保存最近一次合并前的正文和元数据。具备写权限时，用 `memory.read` 加 `history: true` 查询，`history` 首项为当前版本，第二项为可恢复版本。升级前的合并可能只有当前版本。用 `history: true` 和第二项的 `revision` 读回旧正文。Python 备用为 `read-knowledge project memory rule --history --revision 2`。
+
+确认恢复时，用 `memory.restore` 提交当前 `base_revision` 和旧 `revision`，例如 `{"action":"restore","scope":"project","item_id":"rule","base_revision":3,"revision":2,"request_id":"restore-rule-2","reason":"恢复合并遗漏的验收条件"}`。回执给出新版本，读回核对正文。来源条目按各自的归档版本分别恢复。个人记忆新增授权对象时，先核对授权再恢复。永久删除记忆会清除保留副本。
 
 ## 判断记忆是否值得写成 Skill
 
@@ -104,7 +110,7 @@ JSON
 
 新条目用 `base_revision: 0`。更新用 `write` 覆盖固定路径的正文，提交完整内容和当前 `revision` 作为 `base_revision`。`archive` 将条目从检索和启动目录下线。`restore` 恢复当前归档的条目，`base_revision` 和 `revision` 都填归档后的当前变更编号。查到本 agent 的归档消息时，可带上 `message_id`。已发布的记忆自动参与启动目录排序。
 
-保存成功后，授权 agent 下次查询即读取当前正文。如果返回 409，先获取当前条目再决定如何更新。`read-knowledge --history` 为兼容入口，只提供当前元数据，可读取已归档条目的变更编号。旧正文随更新覆盖，旧卡片保留保存原因。
+保存成功后，授权 agent 下次查询即读取当前正文。如果返回 409，先获取当前条目再决定如何更新。`read-knowledge --history` 可查归档编号和[合并前的可恢复版本](#恢复合并前的记忆)。普通更新覆盖旧正文，旧卡片保留保存原因。
 
 网页从 `GET /api/knowledge/tabs/:tabId/changes` 读取本 agent 在当前对话里保存的 `changes`。其他 agent 发布或更新的条目在「Skills → 共享知识」按权限查看。Agent 用 `memory` 或 `skill` 搜索并读取最新正文。
 
