@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { FileText, FolderOpen } from 'lucide-react';
 import { fetchJSON } from '../lib/api';
@@ -62,6 +62,10 @@ export function SkillPackagePreview({ endpoint, ownerKey, download, renderLayout
 }) {
   const [selection, setSelection] = useState({ file: 'SKILL.md', openCount: 0 });
   const { file, openCount } = selection;
+  const contentPane = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (contentPane.current) contentPane.current.scrollTop = 0;
+  }, [openCount]);
   const select = (path: string) => setSelection(current => ({ file: path, openCount: current.openCount + 1 }));
   const fileEndpoint = `${endpoint}${endpoint.includes('?') ? '&' : '?'}file=${encodeURIComponent(file)}`;
   const granted = new URLSearchParams(endpoint.split('?')[1]).has('owner_id');
@@ -85,14 +89,14 @@ export function SkillPackagePreview({ endpoint, ownerKey, download, renderLayout
       <span>加载失败。{failure.error?.message}</span>
       <button type="button" className="underline" onClick={() => { void failure.refetch(); }}>重试</button>
     </div>}
-    {manifest.data && !(granted && manifest.isError) && <div className="grid min-w-0 gap-3 md:grid-cols-[minmax(10rem,15rem)_minmax(0,1fr)]">
-      <nav aria-label={`${manifest.data.root} 文件目录`} className="min-w-0 rounded border p-2" style={{ borderColor: 'var(--border)' }}>
+    {manifest.data && !(granted && manifest.isError) && <div className="grid min-w-0 gap-3 md:max-h-[calc(100dvh-8rem)] md:grid-cols-[minmax(10rem,15rem)_minmax(0,1fr)] md:grid-rows-[minmax(0,1fr)]">
+      <nav aria-label={`${manifest.data.root} 文件目录`} className="min-h-0 min-w-0 max-h-[35dvh] self-start overflow-y-auto overscroll-contain rounded border p-2 md:max-h-full" style={{ borderColor: 'var(--border)' }}>
         <details open>
           <summary className="cursor-pointer font-semibold"><FolderOpen className="mx-1 inline h-4 w-4" aria-hidden="true" />{manifest.data.root}/</summary>
           <FileTree nodes={buildTree(manifest.data.files)} selected={file} onSelect={select} />
         </details>
       </nav>
-      <section className="min-w-0" aria-label="文件内容">
+      <section ref={contentPane} className="min-h-0 min-w-0 md:overflow-y-auto md:overscroll-contain" tabIndex={0} aria-label="文件内容">
         {!renderLayout && <KnowledgeFilePath path={document.data?.file_path ?? `${manifest.data.root}/${file}`} />}
         {document.isLoading && <p role="status">正在加载文件…</p>}
         {document.data && !(granted && document.isError) && (document.data.content === null

@@ -7,6 +7,32 @@ import { execFileSync } from 'node:child_process';
 
 const Database = createRequire(import.meta.url)('../server/node_modules/better-sqlite3');
 
+test('keeps the agent-docs directory visible while scrolling a reference',async({page})=>{
+  await page.setViewportSize({width:1295,height:900});
+  const status=await(await page.request.get('/api/auth/status')).json();
+  const auth=await page.request.post(status.needsSetup?'/api/auth/setup':'/api/auth/login',{
+    data:{username:'e2e-admin',password:'test-password'},
+  });
+  expect(auth.ok()).toBeTruthy();
+  await page.request.put('/api/settings',{data:{settings:{statusline_prompted:'true'}}});
+  await page.goto('/');
+  await page.getByTitle('My account').click();
+  const platform=page.getByRole('dialog',{name:'平台管理'});
+  await platform.getByRole('navigation',{name:'平台管理分类'}).getByRole('button',{name:'agent-docs',exact:true}).click();
+  const directory=platform.getByRole('navigation',{name:'agent-docs 文件目录'});
+  const content=platform.getByRole('region',{name:'文件内容'});
+  await directory.getByRole('button',{name:'access.md',exact:true}).click();
+  await expect(content.getByRole('heading',{name:'平台身份、授权和 API'})).toBeVisible();
+  const original=await directory.boundingBox();
+  await content.hover({position:{x:20,y:100}});
+  await page.mouse.wheel(0,440);
+  await expect.poll(()=>content.evaluate(node=>node.scrollTop)).toBeGreaterThan(300);
+  expect((await directory.boundingBox())!.y).toBeCloseTo(original!.y,0);
+  await directory.getByRole('button',{name:'SKILL.md',exact:true}).click();
+  await expect(directory.getByRole('button',{name:'SKILL.md',exact:true})).toHaveAttribute('aria-current','page');
+  await expect.poll(()=>content.evaluate(node=>node.scrollTop)).toBe(0);
+});
+
 test('the existing Skills toolbar shows built-ins and account downloads across projects', async ({ page }) => {
   const status = await (await page.request.get('/api/auth/status')).json();
   const auth = await page.request.post(status.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
@@ -22,7 +48,10 @@ test('the existing Skills toolbar shows built-ins and account downloads across p
   const fixture = join(testRoot, 'platform-skills', 'personal', user.id, '.claude', 'skills', 'fixture-skill');
   mkdirSync(join(fixture, 'references'), { recursive: true });
   writeFileSync(join(fixture, 'SKILL.md'), '---\nname: Fixture Skill\ndescription: Used by the browser test\n---\n# Fixture entry\n\n[Read the guide](references/guide.md)\n');
-  writeFileSync(join(fixture, 'references', 'guide.md'), '# Fixture guide\n');
+  writeFileSync(join(fixture, 'references', 'guide.md'), '# Fixture guide\n\n'+Array.from({length:70},(_,index)=>'Guide paragraph '+(index+1)).join('\n\n'));
+  for (let index=0;index<36;index++) {
+    writeFileSync(join(fixture,'references',`reference-${index}.md`), 'Reference '+index);
+  }
   const projectTabs = [];
   for (const name of ['Skills Project One', 'Skills Project Two']) {
     const path = join(testRoot, name);
@@ -74,9 +103,21 @@ test('the existing Skills toolbar shows built-ins and account downloads across p
   await expect(personal.getByRole('heading', { name: 'Fixture guide' })).toBeVisible();
   const personalBounds = (await personal.boundingBox())!;
   expect(Math.abs(personalBounds.x + personalBounds.width / 2 - page.viewportSize()!.width / 2)).toBeLessThan(2);
-  const filesBounds = (await personal.getByRole('navigation', { name: /文件目录/ }).boundingBox())!;
-  const contentBounds = (await personal.getByRole('region', { name: '文件内容' }).boundingBox())!;
+  const directory = personal.getByRole('navigation', { name: /文件目录/ });
+  const content = personal.getByRole('region', { name: '文件内容' });
+  const filesBounds = (await directory.boundingBox())!;
+  const contentBounds = (await content.boundingBox())!;
   expect(filesBounds.x + filesBounds.width).toBeLessThan(contentBounds.x);
+  await content.hover({position:{x:20,y:100}});
+  await page.mouse.wheel(0,360);
+  await expect.poll(()=>content.evaluate(node=>node.scrollTop)).toBeGreaterThan(200);
+  expect((await directory.boundingBox())!.y).toBeCloseTo(filesBounds.y,0);
+  expect(await directory.evaluate(node=>node.scrollTop)).toBe(0);
+  const documentScroll = await content.evaluate(node=>node.scrollTop);
+  await directory.hover({position:{x:20,y:100}});
+  await page.mouse.wheel(0,250);
+  await expect.poll(()=>directory.evaluate(node=>node.scrollTop)).toBeGreaterThan(100);
+  expect(await content.evaluate(node=>node.scrollTop)).toBe(documentScroll);
   await expect(personal.getByLabel('文件路径')).toHaveText(/\/fixture-skill\/references\/guide\.md$/);
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(personal.getByRole('heading', { name: 'Fixture guide' })).toBeVisible();
@@ -310,7 +351,7 @@ test('an owner can grant and revoke read access to personal knowledge and downlo
     await row.getByRole('button', { name: '详情' }).click();
     await page.getByRole('dialog', { name: '个人交接记忆', exact: true }).getByRole('button', { name: '按人授权' }).click();
     await manage(page, '个人交接记忆').getByRole('button', { name: `撤销 ${recipientLogin.username} 的授权` }).click();
-    await expect(manage(page, '个人交接记忆').getByText('尚未授权给其他用户')).toBeVisible();
+    await expect(manage(page, '个人交接记忆').getByRole('table', { name: '已授权用户' }).getByRole('status')).toHaveText('尚未授权');
     await expect(receiving.getByRole('dialog').getByRole('alert')).toContainText('找不到共享知识条目');
     await expect(receiving.getByRole('dialog').getByText('个人交接记忆的正文')).toHaveCount(0);
     await expect(granted).toHaveCount(0);
