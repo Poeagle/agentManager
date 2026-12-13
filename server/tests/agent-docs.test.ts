@@ -2005,7 +2005,9 @@ it('publishes independent completion, escalation and both delivery modes in the 
   const messages = await read('references/messages.md');
   expect(messages).toMatch(/即时投递.*after_current_turn.*false/);
   expect(messages).toMatch(/轮后投递.*after_current_turn.*true/);
-  expect(messages).toMatch(/队列不可用.*等到空闲.*改成即时投递/);
+  expect(messages).toMatch(/队列不可用[^。；\n]*返回拒绝/);
+  expect(messages).toMatch(/普通事项[^。；\n]*等到空闲/);
+  expect(messages).toMatch(/确需立即介入时才[^。；\n]*即时投递/);
 
   const batches = await read('references/batches.md');
   expect(batches).toContain('"after_current_turn":true');
