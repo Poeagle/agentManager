@@ -1,5 +1,6 @@
 /* Workspace chrome has its own density; terminal and document fonts stay independent. */
 .workspace-header {
+  background: linear-gradient(transparent calc(100% - 5px), color-mix(in srgb, var(--border) 32%, transparent)) var(--bg-primary);
   height: 32px;
   min-height: 32px;
   padding: 0 10px;
@@ -463,11 +464,16 @@
   position: relative;
   z-index: 1;
   flex: 0 0 1px;
-  background: var(--border);
+  background: transparent;
   cursor: col-resize;
   touch-action: none;
 }
-.workspace-navigation-resize::before { position: absolute; inset: 0 -4px; content: ''; }
+.workspace-navigation-resize::before {
+  position: absolute;
+  inset: 0 -4px;
+  content: '';
+  background: linear-gradient(to right, transparent, color-mix(in srgb, var(--border) 30%, transparent), transparent);
+}
 .workspace-navigation-resize:hover,
 .workspace-navigation-resize:focus-visible { background: var(--accent); outline: none; }
 .workspace-header button:focus-visible,
@@ -537,7 +543,7 @@
     width: 100%;
     max-height: 52dvh;
     flex: 0 1 auto;
-    border-bottom: 1px solid var(--border);
+    background: linear-gradient(transparent calc(100% - 6px), var(--bg-primary)) var(--bg-secondary);
   }
   .workspace-navigation[data-mobile-open="true"] { display: flex; }
   .workspace-navigation-resize { display: none; }
@@ -593,18 +599,7 @@
 .workspace-header {--status-spacing:6px;}
 .workspace-header:has(.workspace-provider-status) {column-gap:var(--status-spacing);}
 .workspace-header .workspace-header-providers {gap:var(--status-spacing);}
-.workspace-header .workspace-provider-status {border:0;padding-inline:0;line-height:16px;}
-.workspace-header .workspace-provider-status + .workspace-provider-status {
-  position:relative;
-  padding-inline-start:calc(var(--status-spacing) + 1px);
-}
-.workspace-provider-status + .workspace-provider-status::before {
-  content:'';
-  position:absolute;
-  inset-inline-start:0;
-  height:16px;
-  border-inline-start:1px solid var(--border);
-}
+.workspace-header .workspace-provider-status {display:grid;place-items:center;width:24px;border:0;padding:0;}
 .workspace-header .server-resource-indicator {gap:0;padding-inline:0;border:0;}
 .workspace-header .server-resource-indicator > button {padding-inline:var(--status-spacing);}
 .workspace-header .server-resource-indicator > button:last-of-type {padding-inline-end:0;}

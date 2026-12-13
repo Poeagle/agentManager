@@ -120,7 +120,16 @@ test('keeps a single Codex entry and switches Provider pages on narrow screens',
   await page.goto('/');
   await expect(codex).toHaveCount(1);
   await expect(claude).toBeVisible();
-  await expect(claude.locator('svg')).toHaveCount(0);
+  await expect(header).toHaveCSS('border-bottom-width','0px',{timeout:1500});
+  await expect(header).toHaveCSS('background-image',/linear-gradient/);
+  const resize = page.locator('.workspace-navigation-resize');
+  await expect(resize).toHaveCSS('background-color','rgba(0, 0, 0, 0)');
+  expect(await resize.evaluate(node=>getComputedStyle(node,'::before').backgroundImage)).toContain('linear-gradient');
+  for (const button of [codex,claude]) {
+    await expect(button.locator('svg')).toBeVisible();
+    await expect(button).toHaveText('');
+    await expect(button).toHaveAttribute('title',(await button.getAttribute('aria-label'))!);
+  }
   await expect(resources.getByRole('button')).toHaveCount(3);
   await page.evaluate(() => document.fonts.ready);
   const {gaps, textTops, clip} = await header.evaluate(element => {
@@ -133,6 +142,7 @@ test('keeps a single Codex entry and switches Provider pages on narrow screens',
         range.selectNodeContents(walker.currentNode);
         textTops.push(range.getBoundingClientRect().top);
       }
+      if (control.matches('.workspace-provider-status')) return control.getBoundingClientRect();
       range.selectNodeContents(control);
       return range.getBoundingClientRect();
     });
@@ -142,10 +152,11 @@ test('keeps a single Codex entry and switches Provider pages on narrow screens',
     return {gaps, textTops, clip};
   });
   await page.screenshot({clip, path: testInfo.outputPath('header-status.png')});
-  expect(textTops).toHaveLength(8);
+  expect(textTops).toHaveLength(6);
   expect(new Set(textTops).size, `文字顶部坐标 ${textTops}`).toBe(1);
   expect(gaps).toHaveLength(4);
-  expect(Math.max(...gaps)-Math.min(...gaps)).toBeLessThan(1);
+  expect(Math.min(...gaps)).toBeGreaterThanOrEqual(0);
+  expect(Math.abs(gaps[2]-gaps[3])).toBeLessThan(1);
   await claude.click();
   await expect(page.getByRole('dialog', { name: 'Claude' })).toContainText('Claude Code 原生账号已登录');
   await expect(page.getByRole('dialog',{name:'Claude'})).toContainText('Team Provider');

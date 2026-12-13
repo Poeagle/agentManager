@@ -720,8 +720,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
     <div className="h-screen flex flex-col" style={{ background: 'var(--bg-primary)' }}>
       {/* Header */}
       <header
-        className="workspace-header flex items-center border-b shrink-0"
-        style={{ borderColor: 'var(--border)', background: 'var(--bg-primary)' }}
+        className="workspace-header flex items-center shrink-0"
       >
         <div className="workspace-header-primary">
           <h1 className="workspace-brand shrink-0 font-bold">
