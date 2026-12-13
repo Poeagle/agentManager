@@ -140,7 +140,9 @@ test('creates, opens and revokes a agent share link without guest login', async 
     await expect.poll(() => picture.getByRole('img').evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(1);
     await picture.getByRole('button', { name: '关闭图片预览 · screen.png' }).click();
     await expect(picture).toBeHidden();
-    await guestQuestion.getByRole('button', { name: '打开附件 ' + attachmentName }).click();
+    const fileButton = guestQuestion.getByRole('button', { name: '打开附件 ' + attachmentName });
+    await expect(fileButton).toBeInViewport({ratio: 0.95});
+    await fileButton.click({timeout: 4000});
     const file = guestPage.getByRole('dialog', { name: '文件预览 · ' + attachmentName });
     await expect(file.getByRole('heading', { name: '共享附件正文' })).toBeVisible();
     await file.getByRole('button', { name: '查看源码' }).click();

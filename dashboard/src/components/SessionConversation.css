@@ -907,6 +907,7 @@ button.session-chat-message-attachment:hover,.session-chat-inline-attachment-pre
 .session-batch-send:not(:disabled):hover {filter:brightness(1.08);}
 .session-batch-send:focus-visible {outline:2px solid var(--accent);outline-offset:3px;}
 .session-chat-message.user:has(> .session-chat-body--card) {width:max(50%, 228px);container-type:inline-size;}
+.session-chat-message.user:has(> .session-chat-body--card .session-chat-message-attachment) {width:max(50%, 320px);}
 .session-chat-message.user .session-chat-body--card {width:fit-content;max-width:100%;margin-left:auto;flex-wrap:nowrap;align-items:center;padding:0;background:transparent;}
 .session-chat-body--card > :first-child {min-width:0;}
 .session-chat-message.user .session-chat-body--card:has(.conversation-action-button) {flex-wrap:wrap;}
