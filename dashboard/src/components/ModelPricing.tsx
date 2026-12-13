@@ -26,10 +26,11 @@ export function ModelPricing({pricing,credits,multiplier=1}: {
 }
 
 export function modelMultiplierLabel(model?:AgentModelMetadata,providerMultiplier?:number) {
-  const multiplier=model?.api_pricing?.provider_multiplier;
-  if(model?.reference_credits||model?.api_pricing?.reference_only===false)return '1×';
-  if(multiplier==null&&providerMultiplier!=null)return `${providerMultiplier.toLocaleString()}×`;
-  return multiplier!=null?`${multiplier.toLocaleString()}×`:model?.api_pricing?.reference_only&&!model.provider_pricing?'未填写':'—';
+  const pricing=model?.api_pricing;
+  if(pricing?.reference_only===false||(!pricing&&model?.reference_credits))return '1×';
+  const multiplier=pricing?.provider_multiplier??providerMultiplier;
+  if(multiplier!=null)return `${multiplier}×`;
+  return pricing?.reference_only&&!model?.provider_pricing?'未填写':'—';
 }
 
 export function modelCapabilitiesPayload(models:Array<AgentModelMetadata & {model:string}>):Record<string,string> {

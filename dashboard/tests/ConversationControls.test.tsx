@@ -137,6 +137,26 @@ describe('compact conversation controls',()=>{
   fireEvent.blur(select);expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
  });
 
+ it.each(['codex','claude'])('shows the API multiplier used for converted prices even with account credits for %s',async agent=>{
+  data.agent=sessionAgent({cli_type:agent});
+  data.provider='provider-a';
+  data.models[0]={...data.models[0],provider:'provider-a',
+    reference_credits:{input:25,cached:1.25,output:125,as_of:'2026-11-11'},
+    api_pricing:{currency:'USD',source:'official',reference_only:true,provider_multiplier:0.07,
+      bands:[{rates:{input:8,cached:0.4,output:40}},{rates:{input:16,cached:0.8,output:60}}]}};
+  vi.mocked(api.codexEnvironments.forSession).mockResolvedValueOnce({current:'provider:a',environments:[
+    {id:'provider:a',name:'API',kind:'provider',provider:'provider-a',auth_mode:'api',enabled:true,allowed_user_ids:null,can_control:true},
+  ]});
+  mount();
+  const select=await screen.findByRole('combobox',{name:'选择模型'});
+  await within(select).findByRole('option',{name:'Model A'});
+  fireEvent.mouseEnter(select.closest('label')!);
+  const tooltip=screen.getByRole('tooltip');
+  expect(tooltip).toHaveTextContent('服务商倍率0.07×');
+  expect(tooltip).toHaveTextContent('输入 0.56 · 缓存命中 0.028 · 输出 2.8');
+  expect(tooltip).toHaveTextContent('输入 1.12 · 缓存命中 0.056 · 输出 4.2');
+ });
+
  it('shows the Claude release date, reference tariff and configured gateway multiplier',async()=>{
   const model='claude-sonnet-5-5[1m]';
   data={...data,model,models:[{...data.models[0],model,name:model,release_date:'2026-09-28',
