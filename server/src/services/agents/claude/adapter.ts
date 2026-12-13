@@ -49,6 +49,8 @@ import {
   claudeEnvironmentName,
 } from "./providers.js";
 
+const isUserUuid = (id: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id);
+
 async function pendingTransfer(sessionId: string | undefined, nativeId: string, cwd: string) {
   if (!sessionId) return;
   const dir = resolveClaudeDir(cwd);
@@ -153,7 +155,7 @@ export const claudeAdapter: AgentDefinition = {
     supportsImmediate: true,
     hasQueuedFollowUp: async context => !!(await import("./sdk-runtime.js"))
       .claudeRuntime(requireNative(context))?.hasQueuedFollowUp(),
-    messageId: clientId => /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(clientId) ? conversationMessageId('', 'user', clientId) : undefined,
+    messageId: clientId => isUserUuid(clientId) ? conversationMessageId('', 'user', clientId) : undefined,
     cancelQueued: async (context, clientId) => {
       const runtime = (await import("./sdk-runtime.js")).claudeRuntime(
         requireNative(context),
@@ -169,10 +171,17 @@ export const claudeAdapter: AgentDefinition = {
       if (options?.afterCurrentTurn && !existing) return false;
       const platform = await sessionPlatformTools(context.session, !existing?.hasPlatformKnowledge());
       const prefix = managedPlatformPrefix(context.session.id, nativeId, platform.platformToolInstructions);
+      const submit = (runtime: NonNullable<typeof existing>) => {
+        saveManagedKnowledgeContext({ ...context, ...platform }, nativeId);
+        // The first input can precede the JSONL file, including a queued channel message.
+        const userId = clientId && (isUserUuid(clientId) ? clientId : randomUUID());
+        if (context.session.id && clientId && userId)
+          rememberConversationInputMessage(context.session.id, nativeId, clientId, conversationMessageId('', 'user', userId));
+        return runtime.submit(text, clientId, attachments, userId, options?.afterCurrentTurn, options?.immediate);
+      };
       if (options?.afterCurrentTurn) {
         existing!.configurePlatformContext(undefined, platform.platformToolEnvironment, platform.platformSkillDirectories ?? [], platform.platformToolInstructions, prefix);
-        saveManagedKnowledgeContext({ ...context, ...platform }, nativeId);
-        return existing!.submit(text, clientId, attachments, undefined, true);
+        return submit(existing!);
       }
       let provider = (
         await import("./providers.js")
@@ -203,13 +212,7 @@ export const claudeAdapter: AgentDefinition = {
         prefix,
         history,
       );
-      saveManagedKnowledgeContext({ ...context, ...platform }, runtime.id);
-      let userId=clientId && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(clientId) ? clientId : undefined;
-      if (context.session.id && clientId && attachments?.length) {
-        userId ??= randomUUID();
-        rememberConversationInputMessage(context.session.id, requireNative(context), clientId, conversationMessageId('', 'user', userId));
-      }
-      return runtime.submit(text, clientId, attachments, userId, false, options?.immediate);
+      return submit(runtime);
     },
     afterTerminalSubmit: async () => {},
   },

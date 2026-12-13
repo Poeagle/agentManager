@@ -21,7 +21,7 @@ import { readConversation, type ConversationMessage } from '../conversation-read
 import type { ConversationRetry } from '../conversation-retry.js';
 import { withConversationInput } from '../conversation-input-queue.js';
 import { inspectSendGuard, observeSendGuardCompaction, sendGuardPolicy } from '../conversation-send-guard.js';
-import { linkConversationInputs, rememberInputSource } from '../conversation-input-links.js';
+import { linkConversationInputs, rememberConversationInputMessage, rememberInputSource } from '../conversation-input-links.js';
 import { tabFileDirectory } from '../tab-storage.js';
 import { messageAttachments, ownedImage, prepareImages } from './attachments.js';
 import { canReadChannelConversation, channelConversationForSession, nativeChannelConversation, notificationChannelId } from './channel-tabs.js';
@@ -488,6 +488,29 @@ export function wakeChannelSession(sessionId: string) {
     AND conversation_id=(SELECT id FROM platform_ai_conversations WHERE session_id=?)`).run(channelInputWait, sessionId).changes;
 }
 
+// Before queued inputs had durable IDs, the first input after a transfer could
+// precede the history file. Only repair a unique, contemporaneous original receipt.
+function recoverFirstTransferInput(sessionId: string, nativeId: string, receipt: InboxMessage,
+  startedAt: number, history: ConversationMessage[]) {
+  const inputs = history.filter(item => item.role === 'user' && item.text === receipt.content);
+  const input = inputs[0];
+  if (inputs.length !== 1 || input !== history.find(item => item.role === 'user') ||
+      input.client_id || !input.turn_id || !input.timestamp || input.queued || input.streaming) return;
+  const elapsed = Date.parse(input.timestamp) - startedAt;
+  if (!Number.isFinite(elapsed) || elapsed < 0 || elapsed > 10_000) return;
+  const db = getDb();
+  const unique = db.prepare(`SELECT 1 FROM engine_transfers t WHERE session_id=? AND native_id=?
+    AND NOT EXISTS (SELECT 1 FROM conversation_input_links l WHERE l.session_id=t.session_id
+      AND l.native_id=t.native_id AND (l.client_id=? OR l.message_id=?))
+    AND NOT EXISTS (SELECT 1 FROM platform_ai_messages m WHERE m.conversation_id=? AND m.id<>?
+      AND m.role='user' AND m.content=? AND json_extract(m.reply_context,'$.native_submission.native_id')=t.native_id)`)
+    .get(sessionId,nativeId,receipt.id,input.id,receipt.conversation_id,receipt.id,receipt.content);
+  if (!unique) return;
+  rememberConversationInputMessage(sessionId,nativeId,receipt.id,input.id);
+  input.client_id = receipt.id;
+  return input;
+}
+
 export async function reconcileChannelSession(sessionId: string, now: number) {
   const conversation = channelConversationForSession(sessionId);
   const session = conversation && getSession(sessionId);
@@ -528,16 +551,20 @@ export async function reconcileChannelSession(sessionId: string, now: number) {
       finishChannelTransport(conversation, receipt, '渠道会话访问权限已变化', 'failed', null);
       continue;
     }
-    const input = binding.native_id === nativeId && history.find(item => item.role === 'user' && item.client_id === binding.client_id);
+    // A continuation may have rewritten the receipt while history was loading.
+    const currentReceipt = db.prepare('SELECT status,reply_context FROM platform_ai_messages WHERE id=?').get(receipt.id) as
+      {status:string;reply_context:string}|undefined;
+    if (currentReceipt?.status !== 'native_pending' || currentReceipt.reply_context !== receipt.reply_context) continue;
+    let input = binding.native_id === nativeId && history.find(item => item.role === 'user' && item.client_id === binding.client_id);
+    if (!input && nativeId && binding.native_id === nativeId && nativeConversationId(current) === nativeId &&
+        binding.client_id === receipt.id && !reportId && page?.available && !page.has_more) {
+      input = recoverFirstTransferInput(sessionId,nativeId,receipt,binding.started_at,history);
+    }
     const turnId = input ? input.turn_id : undefined;
     const output = turnId ? outputs.get(turnId) : undefined;
     if (now - binding.started_at < inputDeadline &&
         ((output?.phase === 'error' && channelRecoveryActive(sessionId,binding.native_id,turnId)) ||
         (binding.native_id !== nativeId && channelRecoveryActive(sessionId,binding.native_id)))) continue;
-    // A continuation may have rewritten the receipt while history was loading.
-    const currentReceipt = db.prepare('SELECT status,reply_context FROM platform_ai_messages WHERE id=?').get(receipt.id) as
-      {status:string;reply_context:string}|undefined;
-    if (currentReceipt?.status !== 'native_pending' || currentReceipt.reply_context !== receipt.reply_context) continue;
     if (nativeId && turnId && output) {
       let replyId: string | null = null;
       if (!reportId && conversation.channel_id && !replyTurns.has(turnId)) {

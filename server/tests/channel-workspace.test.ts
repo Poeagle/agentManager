@@ -1,4 +1,10 @@
 import Fastify, { type FastifyInstance } from 'fastify';
+import {writeFileSync} from 'node:fs';
+import {join} from 'node:path';
+import * as claudeArchive from '../src/services/agents/claude/archive.js';
+import {ensureClaudeRuntime, releaseClaudeRuntime} from '../src/services/agents/claude/sdk-runtime.js';
+import {saveEngineHistory} from '../src/services/engine-transfer.js';
+import {engineHistoryBlock} from '../src/shared/conversation-context.js';
 import { afterEach,beforeEach,describe,expect,it,vi } from 'vitest';
 import { authHook,createSession,createUser } from '../src/auth.js';
 import { getDb } from '../src/db/index.js';
@@ -25,13 +31,14 @@ import { listTabConversationMemory } from '../src/services/tab-conversation-memo
 import * as manager from '../src/services/session-manager.js';
 import * as reader from '../src/services/conversation-reader.js';
 import { PlatformAiWorker } from '../src/services/platform-ai/worker.js';
-import { recordChannelContinuation, reconcileChannelSession, wakeChannelSession } from '../src/services/platform-ai/channel-session.js';
+import { ensureChannelSession, recordChannelContinuation, reconcileChannelSession, wakeChannelSession } from '../src/services/platform-ai/channel-session.js';
 import { getConversation, enqueueNotice, trackTask } from '../src/services/platform-ai/store.js';
 import { createTestDatabase } from './helpers/database.js';
 import { displayablePlatformDeveloperContext } from '../src/shared/conversation-context.js';
 import { parseBriefContext } from '../src/shared/conversation-brief.js';
 
 let cleanup: () => void;
+let directory: string;
 let managedSession: string | undefined;
 let app: FastifyInstance;
 let worker: PlatformAiWorker;
@@ -40,7 +47,7 @@ let otherUserId: string;
 let cookie: string;
 let otherCookie: string;
 beforeEach(async () => {
-  ({cleanup} = createTestDatabase());
+  ({cleanup,dir:directory} = createTestDatabase());
   managedSession = undefined;
   userId = createUser({username: 'channels-owner', password: 'test-password', role:'admin'}).id;
   otherUserId = createUser({username: 'other-owner', password: 'test-password', role:'admin'}).id;
@@ -86,6 +93,61 @@ function createProject() {
 }
 
 describe('persistent channel workspace', () => {
+  it.each(['first','legacy','ambiguous'] as const)('returns the first Claude answer to QQ after an Engine switch (%s)', async scenario => {
+    const channel = boundChannel('qq');
+    const {conversation_id, message_id} = acceptChannelMessage(channel, {
+      chatId:'receiver', externalUserId:'external-owner', messageId:'qq-after-switch', content:'hellohello',
+      replyContext:{kind:'c2c',msg_id:'qq-after-switch',received_at:Date.now()},
+    });
+    const session = await ensureChannelSession(getConversation(conversation_id)!,userId,false);
+    const native = '019ff001-1212-7212-8212-121212121212';
+    const db = getDb();
+    db.prepare(`UPDATE sessions SET agent_id='claude',cli_type='claude',native_session_id=?,claude_session_id=?,
+      agent_environment_id=NULL,status='running' WHERE id=?`).run(native,native,session.id);
+    saveEngineHistory(session.id,native,'previous context','Codex','full');
+    vi.spyOn(claudeArchive,'resolveClaudeDir').mockReturnValue(directory);
+    const runtime = ensureClaudeRuntime(native,directory);
+    const submit = vi.spyOn(runtime,'submit').mockResolvedValue(true);
+    const delivered = vi.fn();
+    vi.stubGlobal('fetch',async (url:string, options:RequestInit)=>{
+      if (url.includes('getAppAccessToken')) return Response.json({access_token:'test-token'});
+      delivered(url,JSON.parse(options.body as string));
+      return Response.json({id:'qq-reply'});
+    });
+    try {
+      worker.tick(); await worker.drain();
+      expect(submit).toHaveBeenCalledOnce();
+      const [text,clientId,,userId,queued] = submit.mock.calls[0];
+      expect([text,clientId,queued]).toEqual(['hellohello',message_id,true]);
+      if (scenario==='first') expect(userId).toEqual(expect.any(String));
+      else db.prepare('DELETE FROM conversation_input_links WHERE session_id=?').run(session.id);
+      const uuid = userId ?? 'old-user';
+      const timestamp = new Date().toISOString();
+      const user = {type:'user',uuid,timestamp,message:{role:'user',content:[
+        {type:'text',text:engineHistoryBlock('previous context')},{type:'text',text},
+      ]}};
+      const rows = [user,
+        {type:'attachment',uuid:'attached',parentUuid:uuid},
+        {type:'assistant',uuid:'reason',parentUuid:'attached',timestamp,message:{role:'assistant',id:'reply',stop_reason:'end_turn',content:[{type:'thinking',thinking:'internal'}]}},
+        {type:'assistant',uuid:'answer',parentUuid:'reason',timestamp,message:{role:'assistant',id:'reply',stop_reason:'end_turn',content:[{type:'text',text:'你好！'}]}},
+      ];
+      if (scenario==='ambiguous') rows.push({...user,uuid:'another-user'});
+      writeFileSync(join(directory,native+'.jsonl'),rows.map(row=>JSON.stringify(row)+'\n').join(''));
+      for (let attempt=0;attempt<2;attempt++) {
+        wakeChannelSession(session.id);
+        await reconcileChannelSession(session.id,Date.now());
+        worker.tick(); await worker.drain();
+      }
+      expect(submit).toHaveBeenCalledOnce();
+      expect(delivered).toHaveBeenCalledTimes(scenario==='ambiguous'?0:1);
+      if (scenario!=='ambiguous') {
+        expect(delivered).toHaveBeenCalledWith('https://api.sgroup.qq.com/v2/users/receiver/messages',
+          expect.objectContaining({msg_id:'qq-after-switch',markdown:{content:'你好！'}}));
+        expect(db.prepare('SELECT status FROM platform_ai_messages WHERE id=?').get(message_id)).toEqual({status:'done'});
+      }
+    } finally {releaseClaudeRuntime(native);}
+  });
+
   it('deletes one unopened channel chat without removing its binding or another chat', async () => {
     const channel = boundChannel();
     const removed = incoming(channel,'external-owner','待删除私聊');

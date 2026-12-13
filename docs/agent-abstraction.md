@@ -538,6 +538,8 @@ Projects 和 Channels 共用会话工具栏。`launch.transferEnvironments` 声�
 
 目标适配器按 `engineTransfer` 准备空闲受管会话。Codex 注入历史并验证线程可恢复，Claude Code 在首次用户输入前附加独立的历史文本块。原生历史解析时过滤这些引用。切换本身不触发推理。平台保留 agent ID、草稿、记忆和累计用量，将原会话保存在 `history_id`。激活失败时恢复原绑定，结果未知时先复查当前身份。
 
+Claude Code 在即时和排队提交前将平台输入 ID 与原生用户消息 UUID 绑定，覆盖首条输入早于历史文件创建的情况。历史记录可通过 `startsTurn` 声明轮次起点。Claude 的用户消息开启轮次，附件、工具结果和分段输出沿用该轮次。渠道按原生会话、输入和轮次匹配最终回答，沿用发件箱的按轮去重。旧版本遗留的待回复首条消息仅在历史完整、原生会话一致、正文唯一且提交后 10 秒内出现时恢复关联。旧回执全部完成或超时后可移除此兼容路径。
+
 在项目会话记录中单条删除或批量删除时，网页通过 `POST /api/sessions/records/ended` 一次提交 `project_id` 和 `session_ids`。服务端校验项目、会话归属、工具及环境权限和结束状态，并把受理的记录持久化到同一个队列。`accepted_ids` 返回已入队的记录，`rejected_ids` 返回未受理的记录。至少一条受理时返回 HTTP 202，全部未受理时返回 HTTP 200。单个项目每次可提交最多 1,000 条，实例最多保留 2,000 条待清理记录。后台逐条处理，重启后接续已有任务。达到队列上限时，未提交的记录留在列表中，可待后台清理后重试。
 
 已移除 Provider 的个人已结束会话在 `GET /api/sessions?view=summary&include_usage=1` 中标记 `platform_only_deletion=true`。网页确认后在 `session_ids` 中选中该记录，并将它同时列入 `platform_only_ids`，例如 `{"project_id":"p","session_ids":["old","normal"],"platform_only_ids":["old"]}`。服务端复核归属、删除权限、结束状态及 Provider 缺失，按入队时确认的范围持久化。`old` 仅清理平台记录和保存的输出，保留原始对话文件。`normal` 继续校验环境使用权限并清理原始历史。范围不匹配时拒绝对应记录，重新打开列表确认。

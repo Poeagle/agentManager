@@ -166,6 +166,8 @@ export function parseClaudeMessage(line: Buffer, _questionCallId?: string, optio
     message: reply ? { ...extracted, text: reply.text } : extracted,
     injectedContext: extracted.role === 'user' ? claudeKnowledgeUpdate(message.content) : undefined,
     recordType: "native_message",
+    // parentUuid can point to an attachment, tool result or another assistant block.
+    startsTurn: extracted.role === 'user',
     questionReplies: reply?.answers,
     imagePaths: [],
     ...(imageDigests ? { imageDigests } : {}),

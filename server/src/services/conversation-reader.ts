@@ -160,6 +160,10 @@ function scan(
     });
     if (!parsed) return false;
     const { message, failure, recordType, turnId, itemId, clientId } = parsed;
+    if (parsed.startsTurn && turnId && !boundaryOffsets.has(offset)) {
+      turnBoundaries.push({kind:'start',turnId,offset});
+      boundaryOffsets.add(offset);
+    }
     const id =
       failure?.id ||
       (itemId

@@ -576,6 +576,8 @@ export interface AgentHistoryRecord {
   clientId?: string;
   turnId?: string;
   recordType: string;
+  /** This projected record starts the native turn for subsequent records. */
+  startsTurn?: boolean;
   asyncQuestions?: AgentMessage["async_questions"];
   questionReplies?: AgentMessage["question_replies"];
   imagePaths: string[];
