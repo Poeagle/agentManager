@@ -60,7 +60,7 @@ describe('stable platform conversation context', () => {
     expect(bodies).toHaveLength(2);
     expect(bodies[0].messages[0]).toMatchObject({role:'system', content:expect.stringContaining(PLATFORM_SYSTEM_PROMPT)});
     expect(bodies[0].messages[0].content).toContain('feedback.record');
-    expect(bodies[0].messages[0].content).toContain('必须处理完前一天的反馈');
+    expect(bodies[0].messages[0].content).not.toMatch(/每日整理|前一天的反馈|立即报告确实无法排除的外部阻塞/);
     expect(bodies[0].messages[0].content).toContain('常规项目缺陷');
     expect(bodies[0].messages[0].content).toContain('仅在用户明确要求或用户配置的整理任务中');
     const declared = bodies[0].tools as typeof tools.PLATFORM_TOOLS;

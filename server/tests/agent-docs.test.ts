@@ -252,8 +252,8 @@ it('records, retries and revises a flat Markdown file, then supports an explicit
       const context = await sessionPlatformTools(manager.getSession(agentId)!);
       expect(context[instructions]).toContain('feedback.record');
       expect(context[instructions]).toContain('记录影响明显、有证据且尚待改进的流程或 Skill 问题');
-      expect(context[instructions]).toContain('必须处理完前一天的反馈');
-      expect(context[instructions]).toContain('立即报告确实无法排除的外部阻塞');
+      expect(context[instructions]).toContain('仅在用户明确要求或用户配置的整理任务中读取反馈');
+      expect(context[instructions]).not.toMatch(/每日整理|前一天的反馈|立即报告确实无法排除的外部阻塞/);
       expect(context[instructions]).not.toContain(feedbackEntry.observed);
     }
     expect((await app.inject({ url: base + '/knowledge', headers: header('dev-two') })).json().items).toEqual([]);
@@ -319,10 +319,11 @@ it('records, retries and revises a flat Markdown file, then supports an explicit
     })]));
     const playbook = await client.callTool({ name: 'skill', arguments: { action: 'read', source: 'builtin', skill_id: 'agent-docs',
       file: 'references/agent-feedback.md' } });
-    expect(playbook.structuredContent).toMatchObject({ content: expect.stringContaining('用户触发整理') });
+    expect(playbook.structuredContent?.content).toContain('feedback.list');
     expect(playbook.structuredContent?.content).toContain('明确问题、明显影响和可验证的改进线索');
-    expect(playbook.structuredContent?.content).toContain('任务时区的前一个自然日');
-    expect(playbook.structuredContent?.content).toContain('不可抗力，立即提出');
+    expect(playbook.structuredContent?.content).toContain('创建时间');
+    expect(playbook.structuredContent?.content).toContain('next_before');
+    expect(playbook.structuredContent?.content).not.toMatch(/每日整理|日常定时整理|前一个自然日|不可抗力，立即提出/);
     expect(playbook.structuredContent?.content).toContain('{"action":"read","record_id":"RECORD_ID","scope":"mine"}');
     expect(playbook.structuredContent?.content).toContain('{"action":"delete","record_id":"RECORD_ID","base_revision":"REVISION"}');
   } finally { vi.useRealTimers(); await clients.close(); }
@@ -1835,6 +1836,9 @@ it('discovers agent-docs from the platform Skill catalog without a second launch
 });
 
 it('bounds Codex and Claude startup memory titles while keeping all entries searchable and maintenance visible', async () => {
+  const guide = await readFile(join(import.meta.dirname, '../src/data/agent-skills/agent-docs/references/knowledge.md'), 'utf8');
+  expect(guide).not.toContain('全部有效的共享记忆标题');
+  expect(guide).toContain('最多 20 个记忆标题');
   const headers = { cookie: `${sessionCookieName()}=${createSession(owner)}` };
   const url = '/api/knowledge/revisions?project_id=p';
   const titles = Array.from({ length: 43 }, (_, i) => `项目约定 ${i + 1} ${'可复用的项目规则'.repeat(8)}`);

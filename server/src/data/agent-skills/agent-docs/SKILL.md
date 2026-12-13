@@ -23,7 +23,7 @@ description: Use AgentManager tools for agents, Codex accounts, collaboration, h
 | 停止、关闭或调整 agent | `agents.stop`、`agents.close`、`agents.update_controls` 或 `agents.switch_environment`。[停止与关闭](references/tabs.md) · [模型与账号](references/allocation.md) |
 | 查询渠道或接续企微通知 | `platform_api.call` 查询 Channels；用 `agents.channel_notices` 与 `agents.continue_channel_notice` 接续通知。[渠道工作流](references/mcp.md#渠道-agent) |
 | 管理定时任务 | `scheduled_tasks.list / create / update / run / runs`。当前会话任务使用默认目标。[定时任务](references/scheduled-tasks.md) |
-| 记录、整理或清理反馈 | `feedback.record` 登记有证据的流程或 Skill 改进；按用户任务整理、复验和清理。[反馈闭环](references/agent-feedback.md) |
+| 记录、查询或清理反馈 | `feedback.record` 新增或更新，`feedback.list / read` 按用户任务查询，`feedback.delete` 按授权删除。[反馈操作](references/agent-feedback.md) |
 | 查对话或核对旧交付 | `history.search` → `history.read`。[归档](references/memory.md) · [只读验收](references/mcp.md#核对已有交付) |
 | 查知识、复用 Skill 或授权 | 用 `memory.search / read` 和 `skill.list / search / read`。同主题原地更新，按权限合并、归档或按人授权。[共享知识](references/knowledge.md) |
 | 管理用户功能、角色、项目、agent 和 Engine 权限 | 搜索「用户功能权限上限」并读当前授权与目录，按用户要求只调整对应限制。[权限与分享](references/access.md#分层权限与分享) |

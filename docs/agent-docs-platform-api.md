@@ -69,9 +69,7 @@ Dashboard 一键永久关闭 agent 时，服务端在受理请求时删除其目
 
 `feedback.record` 接收有证据且影响明显的流程或 Skill 改进。流程范围包括规范、提示词、工具、平台机制和交付门禁。新记录填写 `category` 与 `impact`，具体改动和验收方法写入 `improvement` 与 `verification`。用 `request_id` 新增或重试，用 `record_id` 和 `base_revision` 跨任务更新本人可访问的同一条记录。原始归属保持可追踪。历史记录仍可正常读取和清理。
 
-用户要求整理或定时触发时，使用 `feedback.list/read`。支持 UTC 日期和带偏移的 ISO 时间边界及分页。每日覆盖任务时区的前一个自然日。处理到实际验收并清理，或对自身无法解决的外部阻塞即时报告。范围权限和删除时的版本核对沿用现有约定。参见 [记录、复验和清理](../server/src/data/agent-skills/agent-docs/references/agent-feedback.md)。
-
-复验结果写入原整改回执。项目约束和验收断言更新到现有规范及测试入口，通用操作步骤就地更新已有 Skill。对以后有独立价值的稳定事实，可按可见范围保存短记忆并链接权威出处。
+用户请求或用户配置的定时任务决定查询范围、处理动作和交付要求。`feedback.list` 按创建时间筛选并支持分页，`feedback.read` 读取正文与版本，`feedback.record` 可补充复验证据。用户授权清理时，使用本人记录的当前版本调用 `feedback.delete`。参见[反馈操作](../server/src/data/agent-skills/agent-docs/references/agent-feedback.md)。
 
 `GET /api/sessions/:id/feedback` 是会话创建者的浏览器入口。返回当前原生会话的近期卡片摘要。带 `record_id` 时读取一张卡的正文。卡片通过现有实时连接接收变更信号，正文在点开详情时加载。MCP 继续使用 `feedback`。
 
