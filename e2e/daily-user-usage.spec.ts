@@ -347,3 +347,60 @@ test('daily use groups in a centered dialog and updates from another project', a
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   }
 });
+
+test('Claude wallet follows the bound session in Projects and Channels', async ({page}, info) => {
+  const auth = await (await page.request.get('/api/auth/status')).json();
+  const login = await page.request.post(auth.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
+    data:{username:'e2e-admin',password:'test-password'},
+  });
+  expect(login.ok()).toBe(true);
+  const {user} = await (await page.request.get('/api/auth/status')).json();
+  const root = join(process.cwd(), '.test-data/e2e');
+  const path = join(root, 'wallet-project');
+  mkdirSync(path, {recursive:true});
+  const {project} = await (await page.request.post('/api/projects', {data:{name:'Wallet project',path}})).json();
+  const tab = 'wallet-claude-tab';
+  const db = new Database(join(root, 'agentmanager.db'));
+  try {
+    db.prepare(`INSERT INTO settings(key,value) VALUES('agent_management_claude',?)
+      ON CONFLICT(key) DO UPDATE SET value=json_insert(settings.value, '$.providers[#]', json_extract(excluded.value, '$.providers[0]'))`).run(JSON.stringify({
+      defaults:{},providers:[{id:'wallet-test',name:'Gateway',kind:'anthropic-compatible',enabled:true,fields:{}}],
+    }));
+    db.prepare(`INSERT INTO sessions(id,project_id,task,status,mode,cli_type,agent_id,created_by_user_id,native_session_id,agent_environment_id)
+      VALUES(?,?,'Wallet','completed','session','claude','claude',?,'wallet-native','claude-provider:wallet-test')`).run(tab,project.id,user.id);
+    db.prepare("INSERT INTO platform_ai_channels(id,name,kind,enabled) VALUES('wallet-channel','Wallet Bot','wecom_bot',0)").run();
+    db.prepare("INSERT INTO platform_ai_bindings(id,channel_id,external_user_id,user_id) VALUES('wallet-binding','wallet-channel','wallet-sender',?)").run(user.id);
+    db.prepare(`INSERT INTO platform_ai_conversations(id,user_id,channel_id,external_chat_id,external_user_id,title,session_id)
+      VALUES('wallet-conversation',?,'wallet-channel','wallet-chat','wallet-sender','Wallet Chat',?)`).run(user.id,tab);
+  } finally { db.close(); }
+  await page.request.put('/api/settings',{data:{settings:{statusline_prompted:'true',app_theme:'light'}}});
+  await page.request.put('/api/user-state/app',{data:{value:{
+    projectTabs:[{projectId:project.id,projectName:project.name}],activeTab:`project-${project.id}`,
+  }}});
+  await page.request.put(`/api/user-state/project:${project.id}`,{data:{value:{
+    terminalInstances:[{id:tab,label:'Wallet'}],activeTerminalId:tab,
+  }}});
+  await page.route('**/api/claude/environments/claude-provider%3Awallet-test/balance', route => route.fulfill({
+    json:{status:'available',amount:8.1067,currency:'USD',todayActualCost:1.25,checkedAt:'2026-11-09T00:00:00Z'},
+  }));
+  const checkWallet = async (scope:Locator, view:string) => {
+    const account = scope.locator('.conversation-active-account');
+    for (const width of [1600,390,320]) {
+      await page.setViewportSize({width,height:900});
+      await expect(account.getByText('Gateway')).toBeVisible();
+      await expect(account.getByText('(余额 8.11)')).toBeInViewport({ratio:1});
+      await expect(account.locator('time')).toBeVisible();
+      await expect(scope.locator('.session-chat-context-panel > summary')).toBeInViewport({ratio:1});
+      await account.locator('..').screenshot({path:info.outputPath(`${view}-${width}.png`)});
+    }
+  };
+  await page.goto('/');
+  const chat = page.getByRole('region',{name:'会话对话'}).filter({visible:true});
+  await checkWallet(chat,'projects');
+  await page.setViewportSize({width:1600,height:900});
+  await page.reload();
+  await expect(chat.getByText('(余额 8.11)')).toBeVisible();
+  await page.getByRole('button',{name:'Channels',exact:true}).click();
+  await page.getByLabel('企微渠道目录').getByRole('button',{name:'Wallet Chat',exact:true}).click();
+  await checkWallet(page.getByRole('region',{name:'Wallet Bot 渠道工作区'}),'channels');
+});

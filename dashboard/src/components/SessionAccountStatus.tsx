@@ -1,34 +1,38 @@
-import { useQueryClient } from '@tanstack/react-query';
+import { skipToken, useQuery } from '@tanstack/react-query';
 import { agentNativeId, sessionAgent } from '../lib/agents';
 import type { AuthStatus, Session } from '../lib/api';
+import { useClaudeSessionStatus } from './ClaudeProviderDialog';
 import { AccountQuotaTime, codexProviderPlan, codexProviderStatus, useCodexProviderStatuses } from './CodexProviderPages';
 
-function engineId(session: Session) {
-  if (sessionAgent(session).id !== 'codex') return undefined;
-  if (!session.agent_environment_id && !session.agent_account_label && !agentNativeId(session)) return undefined;
-  return session.agent_environment_id || 'native';
+type AccountStatus = {
+  name: string;
+  title: string;
+  plan?: string;
+  value?: string;
+  color?: string;
+  checkedAt?: string | null;
+};
+
+function CodexAccount({session, isAdmin}: {session:Session; isAdmin:boolean}) {
+  const id = session.agent_environment_id || 'native';
+  const {providers, quotas, balances} = useCodexProviderStatuses(isAdmin, new Set([id]));
+  const provider = providers[0];
+  if (!provider) return <SessionAccountStatus session={session} />;
+  const quota = quotas.get(id);
+  const balance = balances.get(id);
+  const status = codexProviderStatus(provider.name, quota, balance);
+  const value = balance ? '余额 ' + (status.value ?? (balance.isPending ? '…' : '暂不可用')) : status.value;
+  return <SessionAccountStatus session={session} status={{
+    ...status, value, name:provider.name, plan:codexProviderPlan(provider, quota?.data?.quota),
+  }} />;
 }
 
-export function useSessionAccountStatuses(sessions: readonly Session[]) {
-  const ids = new Set(sessions.map(engineId).filter(id => id !== undefined));
-  const isAdmin = useQueryClient().getQueryData<AuthStatus>(['auth-status'])?.user?.role === 'admin';
-  const {providers, quotas, balances} = useCodexProviderStatuses(isAdmin, ids);
-  return new Map(providers.map(provider => {
-    const quota = quotas.get(provider.id);
-    const balance = balances.get(provider.id);
-    const status = codexProviderStatus(provider.name, quota, balance);
-    const value = balance ? '余额 ' + (status.value ?? (balance.isPending ? '…' : '暂不可用')) : status.value;
-    return [provider.id, {
-      ...status, value, name:provider.name, plan:codexProviderPlan(provider, quota?.data?.quota),
-    }] as const;
-  }));
+function ClaudeAccount({session, id}: {session:Session; id:string}) {
+  const status = useClaudeSessionStatus(id);
+  return <SessionAccountStatus session={session} status={status} />;
 }
 
-export function SessionAccountStatus({session, statuses}: {
-  session: Session;
-  statuses: ReturnType<typeof useSessionAccountStatuses>;
-}) {
-  const status = statuses.get(engineId(session) ?? '');
+function SessionAccountStatus({session, status}: {session:Session; status?:AccountStatus}) {
   const name = session.agent_account_label ?? status?.name;
   if (!name) return null;
   return <span className="inline-flex min-w-0 flex-wrap items-center gap-x-1.5 text-[11px] tabular-nums"
@@ -41,6 +45,13 @@ export function SessionAccountStatus({session, statuses}: {
 }
 
 export function ActiveSessionAccountStatus({session}: {session:Session}) {
-  const statuses = useSessionAccountStatuses([session]);
-  return <SessionAccountStatus session={session} statuses={statuses} />;
+  const auth = useQuery<AuthStatus>({queryKey:['auth-status'], queryFn:skipToken});
+  const isAdmin = auth.data?.user?.role === 'admin';
+  const agent = sessionAgent(session);
+  const id = session.agent_environment_id;
+  if (agent.id === 'claude' && isAdmin && id) return <ClaudeAccount session={session} id={id} />;
+  if (agent.id === 'codex' && (id || session.agent_account_label || agentNativeId(session))) {
+    return <CodexAccount session={session} isAdmin={isAdmin} />;
+  }
+  return <SessionAccountStatus session={session} />;
 }

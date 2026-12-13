@@ -2,7 +2,8 @@ import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
 import {act, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import {afterEach, expect, it, vi} from 'vitest';
 import {AgentProviderStatuses} from '../src/components/AgentProviderStatuses';
-import {api, fetchJSON, type CodexEnvironment} from '../src/lib/api';
+import {ActiveSessionAccountStatus} from '../src/components/SessionAccountStatus';
+import {api, fetchJSON, type CodexEnvironment, type Session} from '../src/lib/api';
 
 vi.mock('../src/lib/api', async original => {
   const actual = await original<typeof import('../src/lib/api')>();
@@ -188,4 +189,63 @@ it('leaves the Claude native login status private when settings access is unavai
   mount(false);
   expect(screen.queryByRole('button', {name: 'Claude', exact: true})).not.toBeInTheDocument();
   expect(api.agentManagement.get).not.toHaveBeenCalled();
+});
+
+function claudeHeader(name: string) {
+  const session = {cli_type: 'claude', agent_account_label: name, agent_environment_id: 'claude-provider:' + name} as Session;
+  return <QueryClientProvider client={client}><ActiveSessionAccountStatus session={session} /></QueryClientProvider>;
+}
+
+it('shows only the bound Claude wallet and drops the previous amount on switching or failed refresh', async () => {
+  client.setQueryData(['auth-status'], {user:{role:'admin'}});
+  client.setQueryData(['rbac-me'], {permissions:{agent_api:'read'}});
+  vi.mocked(api.claudeEnvironments.list).mockResolvedValue({current:'anthropic', environments:
+    ['team', 'other'].map(name => provider('claude-provider:' + name, {name, kind:'provider', auth_mode:'api', can_control:true}))});
+  const checkedAt = '2026-11-09T00:00:00Z';
+  vi.mocked(fetchJSON).mockResolvedValueOnce({status:'available', amount:8.1067, todayActualCost:1.25, checkedAt})
+    .mockResolvedValueOnce({status:'available', amount:0, stale:true, checkedAt})
+    .mockRejectedValueOnce(new Error('Forbidden'));
+  const view = render(claudeHeader('team'));
+  expect(await screen.findByText('(余额 8.11)')).toBeVisible();
+  expect(view.container.querySelector('time')).toHaveAttribute('datetime', checkedAt);
+  expect(vi.mocked(fetchJSON).mock.calls.map(([url]) => url)).toEqual(['/claude/environments/claude-provider%3Ateam/balance']);
+  view.rerender(claudeHeader('other'));
+  expect(screen.queryByText(/8.11/)).toBeNull();
+  expect(await screen.findByText('(余额 0.00 · 过期)')).toBeVisible();
+  await act(() => client.invalidateQueries({queryKey:['claude-balance']}));
+  expect(await screen.findByText('(余额 暂不可用)')).toBeVisible();
+  expect(screen.queryByText(/0.00/)).toBeNull();
+});
+
+it.each([['member', 'read'], ['admin', undefined]])('keeps cached Claude amounts private for %s with agent_api=%s', (role, level) => {
+  client.setQueryData(['auth-status'], {user:{role}});
+  client.setQueryData(['rbac-me'], {permissions:{agent_api:level}});
+  client.setQueryData(['claude-balance','claude-provider:team'], {status:'available', amount:23});
+  client.setQueryData(['claude-environments'], {environments:[provider('claude-provider:team',{kind:'provider',can_control:true})]});
+  render(claudeHeader('team'));
+  expect(screen.getByText('team')).toBeVisible();
+  expect(screen.queryByText(/余额/)).toBeNull();
+  expect(fetchJSON).not.toHaveBeenCalled();
+});
+
+it('refreshes the session wallet from the Claude dialog and hides it on permission loss', async () => {
+  client.setQueryData(['auth-status'], {user:{role:'admin'}});
+  client.setQueryData(['rbac-me'], {permissions:{agent_api:'read'}});
+  const team = provider('claude-provider:team', {name:'Team',kind:'provider',auth_mode:'api',can_control:true});
+  vi.mocked(api.claudeEnvironments.list).mockResolvedValue({current:'anthropic', environments:[team]});
+  vi.mocked(fetchJSON).mockResolvedValueOnce({status:'available', amount:15});
+  const header = render(claudeHeader('team'));
+  expect(await screen.findByText('(余额 15.00)')).toBeVisible();
+  render(<QueryClientProvider client={client}><AgentProviderStatuses isAdmin canReadAgents /></QueryClientProvider>);
+  fireEvent.click(screen.getByRole('button',{name:'Claude'}));
+  const refresh = await screen.findByRole('button',{name:'刷新 Claude 状态'});
+  await waitFor(() => expect(refresh).toBeEnabled());
+  vi.mocked(fetchJSON).mockResolvedValueOnce({status:'available',amount:12});
+  fireEvent.click(refresh);
+  expect(await within(header.container).findByText('(余额 12.00)')).toBeVisible();
+  expect(vi.mocked(fetchJSON).mock.calls.map(([url]) => url).filter(url => url.includes('/balance'))).toEqual([
+    '/claude/environments/claude-provider%3Ateam/balance', '/claude/environments/claude-provider%3Ateam/balance?refresh=1',
+  ]);
+  act(() => { client.setQueryData(['rbac-me'], {permissions:{}}); });
+  await waitFor(() => expect(header.container).toHaveTextContent(/^team$/));
 });

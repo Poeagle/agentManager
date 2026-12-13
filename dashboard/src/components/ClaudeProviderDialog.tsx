@@ -1,7 +1,8 @@
-import {useIsFetching, useQueries, useQuery, useQueryClient, type UseQueryResult} from '@tanstack/react-query';
+import {queryOptions, skipToken, useIsFetching, useQueries, useQuery, useQueryClient, type UseQueryResult} from '@tanstack/react-query';
 import {RefreshCw} from 'lucide-react';
-import {useEffect,useRef,type ReactNode} from 'react';
-import {api, fetchJSON, type CodexEngineBalance} from '../lib/api';
+import {useEffect,type ReactNode} from 'react';
+import {api, fetchJSON, type CodexEngineBalance, type MyPermissions} from '../lib/api';
+import {hasPermission} from '../lib/permissions';
 import type {AgentDescriptor} from '../lib/agents';
 import {balanceError, formatWalletBalance, ProviderUrl} from './CodexEngineBalance';
 import {ProviderDialog} from './ProviderDialog';
@@ -10,6 +11,44 @@ import {TableFrame} from './table/DataTable';
 
 const base = (id:string) => '/claude/environments/' + encodeURIComponent(id);
 type Wallet = Omit<CodexEngineBalance,'auth_mode'>&{stale?:boolean;lastSuccessAt?:string};
+
+function walletOptions(id: string, refresh = false) {
+  return queryOptions({
+    queryKey: ['claude-balance', id],
+    queryFn: ({signal}) => fetchJSON<Wallet>(base(id) + '/balance' + (refresh ? '?refresh=1' : ''), {signal}),
+    retry: false,
+    staleTime: refresh ? 0 : 60_000,
+    refetchInterval: 300_000,
+  });
+}
+
+function useClaudeEnvironments(enabled: boolean) {
+  return useQuery({queryKey:['claude-environments'], queryFn:api.claudeEnvironments.list, enabled, retry:false});
+}
+
+function walletAmount(wallet?: UseQueryResult<Wallet>) {
+  const data = wallet?.isError ? undefined : wallet?.data;
+  if (data?.amount == null) return undefined;
+  return formatWalletBalance(data.amount, undefined) + (data.stale ? ' · 过期' : '');
+}
+
+export function useClaudeSessionStatus(id: string) {
+  const permissions = useQuery<MyPermissions>({queryKey:['rbac-me'], queryFn:skipToken});
+  const allowed = !permissions.isError && hasPermission(permissions.data, 'agent_api');
+  const environments = useClaudeEnvironments(allowed);
+  const provider = allowed && !environments.isError ? environments.data?.environments.find(item =>
+    item.id === id && item.enabled && item.can_control && item.kind === 'provider') : undefined;
+  const wallet = useQuery({...walletOptions(id), enabled: !!provider});
+  if (!provider || wallet.data?.status === 'unsupported') return undefined;
+  const amount = walletAmount(wallet);
+  return {
+    name: provider.name,
+    plan: 'API',
+    value: '余额 ' + (amount ?? (wallet.isPending ? '…' : '暂不可用')),
+    checkedAt: amount ? wallet.data?.checkedAt : undefined,
+    title: provider.name + ' · API 余额',
+  };
+}
 
 function ClaudeReport({id,name,wallet,actions}: {id:string;name:string;wallet:UseQueryResult<Wallet>;actions:ReactNode}) {
   const report = useProviderUsage(['claude-insights',id], base(id)+'/insights', true, {numericOnly:true, live:true});
@@ -42,10 +81,7 @@ export function ClaudeProviderDialog({agent,isAdmin,canReadAgents,canReadSetting
     queryKey:['agent-management','claude'], queryFn:()=>api.agentManagement.get('claude'),
     enabled:canReadSettings, retry:false,
   });
-  const environments = useQuery({
-    queryKey:['claude-environments'], queryFn:api.claudeEnvironments.list,
-    enabled:canReadAgents, retry:false,
-  });
+  const environments = useClaudeEnvironments(canReadAgents);
   const state = canReadSettings && !management.isError ? management.data?.state : undefined;
   const auth = state?.authentication;
   const providers = state?.providers?.filter(item=>item.enabled) ?? [];
@@ -54,20 +90,13 @@ export function ClaudeProviderDialog({agent,isAdmin,canReadAgents,canReadSetting
     .map(item=>({id:item.id,name:item.name,provider:providers.find(p=>p.id===item.provider)}))
     : providers.map(provider=>({id:provider.id,name:provider.name,provider}));
   const reports = isAdmin && canReadAgents;
-  const manual=useRef('');
   useEffect(()=>{
     if(!reports||environments.isError){
       client.removeQueries({queryKey:['claude-balance']});
       client.removeQueries({queryKey:['claude-insights']});
     }
   },[reports,environments.isError,client]);
-  const balances = useQueries({queries: reports ? rows.map(({id})=>({
-    queryKey:['claude-balance',id],queryFn:({signal}:{signal:AbortSignal})=>{
-      const refresh=manual.current===id;
-      if(refresh)manual.current='';
-      return fetchJSON<Wallet>(base(id)+'/balance'+(refresh?'?refresh=1':''),{signal});
-    },retry:false,staleTime:60_000,refetchInterval:300_000,
-  })) : []});
+  const balances = useQueries({queries: reports ? rows.map(({id}) => walletOptions(id)) : []});
   const wallets = new Map(rows.map(({id},index)=>[id,balances[index]]));
   const readingUsage = useIsFetching({queryKey:['claude-insights']});
   const loading = management.isFetching || environments.isFetching || readingUsage>0;
@@ -75,8 +104,7 @@ export function ClaudeProviderDialog({agent,isAdmin,canReadAgents,canReadSetting
     if (canReadSettings) void management.refetch();
     if (canReadAgents) void environments.refetch();
     if (reports&&id) {
-      manual.current=id;
-      void client.invalidateQueries({queryKey:['claude-balance',id]});
+      void client.prefetchQuery(walletOptions(id, true));
       void client.invalidateQueries({queryKey:['claude-insights',id]});
     }
   }
@@ -95,9 +123,7 @@ export function ClaudeProviderDialog({agent,isAdmin,canReadAgents,canReadSetting
   </div>;
   return <ProviderDialog agent={agent} providers={rows} query={canReadAgents ? environments : management}
     onClose={onClose} summary={summary} statusFor={({id,name})=>{
-      const wallet = wallets.get(id);
-      const amount = wallet?.isError ? undefined : wallet?.data?.amount;
-      return {title:name, value:amount == null ? undefined : formatWalletBalance(amount,undefined)+(wallet?.data?.stale?' · 过期':'')};
+      return {title:name, value:walletAmount(wallets.get(id))};
     }} renderPage={({id,name})=>{
       const wallet = wallets.get(id);
       return wallet ? <ClaudeReport id={id} name={name} wallet={wallet} actions={refreshButton(id)}/> : <p className="ci-observation">余额与用量仅管理员可查看。</p>;
