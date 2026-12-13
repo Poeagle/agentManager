@@ -34,7 +34,23 @@ describe('Codex account environments and platform ACLs',()=>{
   setProjectToolAccess({projectId:'p',userId:owner.id,canSession:true,canTerminal:true,sessionClients:['codex'],grantedBy:admin.id});
   app=Fastify();await app.register(websocket);app.addHook('onRequest',authHook);await app.register(codexEnvironmentRoutes,{prefix:'/api'});await app.register(sessionRoutes,{prefix:'/api'});
  });
- afterEach(async()=>{await app.close();await stopUsageJobs();db.cleanup();vi.restoreAllMocks();vi.unstubAllEnvs();});
+ afterEach(async()=>{await app.close();await stopUsageJobs();db.cleanup();vi.restoreAllMocks();vi.unstubAllEnvs();vi.unstubAllGlobals();});
+ it('coalesces wallet reads, expires stale values on upstream denial and rechecks roles',async()=>{
+  const {createClaudeProvider}=await import('../src/services/agents/claude/providers.js');
+  createClaudeProvider({id:'wallet',name:'Test',apiKey:'fixture',fields:{models:['test-model'],baseUrl:'https://xindu.xyz'}});
+  const fetch=vi.fn().mockImplementation(async()=>Response.json({balance:12,usage:{today:{actual_cost:0}}}));
+  vi.stubGlobal('fetch',fetch);
+  const read=(suffix='')=>app.inject({url:'/api/claude/environments/claude-provider:wallet/balance'+suffix,headers:{cookie:cookies.admin}});
+  await Promise.all([read(),read()]);
+  expect((await read()).json()).toMatchObject({amount:12,todayActualCost:0});
+  expect(fetch).toHaveBeenCalledTimes(1);
+  fetch.mockRejectedValueOnce(Error('offline'));
+  expect((await read('?refresh=1')).json()).toMatchObject({amount:12,stale:true,error:'network',lastSuccessAt:expect.any(String)});
+  fetch.mockResolvedValueOnce(new Response(null,{status:403}));
+  expect((await read('?refresh=1')).json()).not.toHaveProperty('amount');
+  getDb().prepare("UPDATE users SET role='user' WHERE id=?").run(admin.id);
+  expect((await read()).statusCode).toBe(403);
+ });
  const create=()=>saveCodexEnvironment({name:'ymchen Codex',connection,allowed_user_ids:[owner.id]});
  it('reports authorized Claude Provider history independently from wallet availability and Codex', async()=>{
   const {createClaudeProvider}=await import('../src/services/agents/claude/providers.js');

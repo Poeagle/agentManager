@@ -24,7 +24,7 @@ function scheduleCollection(signal: AbortSignal, collect: () => Promise<void>) {
   };
 }
 
-export function startAccountUsage(afterCollection?: (signal: AbortSignal) => Promise<void>) {
+export function startAccountUsage(afterCollection?: (signal: AbortSignal) => Promise<void>, inventory?: (signal:AbortSignal)=>Promise<unknown>) {
   if (controller) return;
   initAccountUsage();
   initAccountStatus();
@@ -36,12 +36,13 @@ export function startAccountUsage(afterCollection?: (signal: AbortSignal) => Pro
       if (enabled && kind !== 'provider') await collectAccountStatus(id).catch(() => {});
     }
   });
+  const stopInventory = inventory && scheduleCollection(signal, async () => { await inventory(signal); });
   const stopUsage = scheduleCollection(signal, async () => {
     const environments = allCodexEnvironments();
     for (const { id, enabled } of environments) {
       if (signal.aborted) return;
       if (!enabled) {
-        await runUsageJob({ kind: 'publish-pending', account: id });
+        await runUsageJob({ kind: 'publish-pending', account: id }).catch(() => {});
         continue;
       }
       try {
@@ -50,16 +51,16 @@ export function startAccountUsage(afterCollection?: (signal: AbortSignal) => Pro
         continue;
       }
       if (signal.aborted) return;
-      await runUsageJob({ kind: 'publish', account: id });
+      await runUsageJob({ kind: 'publish', account: id }).catch(() => {});
     }
     for (const { id, enabled } of environments) {
       if (signal.aborted) return;
-      if (enabled) await runUsageJob({ kind: 'backfill', account: id });
+      if (enabled) await runUsageJob({ kind: 'backfill', account: id }).catch(() => {});
     }
     if (!signal.aborted) await afterCollection?.(signal);
   });
   stopCollections = async () => {
-    await Promise.all([stopQuota(), stopUsage()]);
+    await Promise.all([stopQuota(), stopUsage(), stopInventory?.()]);
   };
 }
 

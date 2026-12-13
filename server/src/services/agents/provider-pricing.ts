@@ -1,5 +1,5 @@
 import type {StoredProvider} from './management-store.js';
-import {apiTariffAt,confirmedClaudeMetadata,estimatePublicApiCost,publicApiModel,type PublicApiCatalog} from './model-pricing.js';
+import {apiTariffAt,confirmedClaudeMetadata,estimatePublicApiCost,publicApiModel,pricingSnapshot,type PublicApiCatalog} from './model-pricing.js';
 import {deepseekCatalogModel,estimateDeepseekBreakdown,isOfficialDeepSeek} from './deepseek-pricing.js';
 import type {AgentModelMetadata} from './types.js';
 import {storedModelCapabilities,parseModelCapabilities} from './model-capabilities.js';
@@ -229,6 +229,9 @@ export function estimateProviderApiCost(base:unknown,fields:Fields|undefined,mod
   const fallbackRate=official||deepseek||useProvider?1:providerRate??modelRate??version?.fallbackRate??configuredRate(fields);
   const multiplier=fallbackRate*peak;
   const {input,cache,output,reasoning}=breakdown;
-  return {unit:useDeepseek?'CNY' as const:'USD' as const,amount:(input+cache+output)*multiplier,breakdown:{input:input*multiplier,cache:cache*multiplier,
+  const source=useDeepseek?'deepseek':useProvider?'openrouter':catalog;
+  const snapshot=source&&pricingSnapshot(source,epoch);
+  const rateVersion=`${source}@${snapshot?.from??'bundled'}/${version?.at??0}`;
+  return {rateVersion,multiplier,unit:useDeepseek?'CNY' as const:'USD' as const,amount:(input+cache+output)*multiplier,breakdown:{input:input*multiplier,cache:cache*multiplier,
     output:output*multiplier,reasoning:reasoning===null?null:reasoning*multiplier}};
 }

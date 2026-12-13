@@ -59,6 +59,7 @@ export interface NativeRequestFact {
   cost: AgentCostEstimate | null;
   cache_input_pricing?: CacheInputPricing;
   cache_write_tokens?: CacheWriteTokens;
+  pricing?: {version?:string;multiplier?:number;configuration?:string;reason?:string};
 }
 
 export type NativeSessionFact = (
@@ -90,7 +91,9 @@ export interface AgentSessionFactsPort {
   /** Oversized records are skipped without storing transcript contents. */
   oversized?(header: Buffer, context: AgentContext): NativeSessionFact[];
   /** Inventory of authorized local native sessions, including those without tabs. */
-  discover?(): AsyncIterable<{ path: string; context: AgentContext }>;
+  discover?(): AsyncIterable<{ path: string; context: AgentContext } | null>;
+  acceptInventoryFile?(path:string):boolean;
+  providerEnvironment?(environment:string):string;
   /** A provider may retain usage in its existing account ledger before deletion. */
   preserveAccountUsage?(context: AgentContext): Promise<void>;
 }

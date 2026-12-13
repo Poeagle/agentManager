@@ -5,10 +5,11 @@ import { NATIVE_SESSION_ID_RE } from '../native-identifiers.js';
 import { getDb } from '../../../db/index.js';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
-import { readClaudeRuntimeProvider } from './providers.js';
+import { readClaudeRuntimeProvider,type ClaudeProviderRuntime } from './providers.js';
 import {apiPricingCurrency,estimateProviderApiCost} from '../provider-pricing.js';
 import {cacheInputPricing} from '../cache-read-pricing.js';
 import {isClaudeInterruption} from './text.js';
+import {broadcastEphemeral,providerUsageEvent} from '../../event-store.js';
 
 interface Assistant {
   id: string;
@@ -54,17 +55,61 @@ export function claudeRequestUsage(usage: Record<string, unknown> | null | undef
   };
 }
 
+const pricingIdentity=(provider:ClaudeProviderRuntime)=>factId(provider.id,provider.baseUrl,provider.billingFields,provider.models);
+function pricingProvider(environment:string,access?:(id:string)=>boolean){
+  try{return readClaudeRuntimeProvider({agent_environment_id:environment},access);}
+  catch{return null;}
+}
+
+export async function repairClaudePrices(signal?:AbortSignal){
+  const db=getDb();
+  const read=db.prepare(`SELECT r.source,request_id,fact,environment FROM session_statistics_requests r INDEXED BY statistics_missing_price
+    JOIN session_statistics_sources s USING(source) WHERE json_extract(fact,'$.pricing.reason')='rate_unavailable'
+    AND agent='claude' AND (r.source,request_id)>(?,?) ORDER BY r.source,request_id LIMIT 100`);
+  const save=db.prepare('UPDATE session_statistics_requests SET fact=? WHERE source=? AND request_id=? AND fact=?');
+  let source='',request='',changed=0;
+  while(!signal?.aborted){
+    const rows=read.all(source,request) as {source:string;request_id:string;fact:string;environment:string}[];
+    if(!rows.length)break;
+    const updated=new Set<string>();
+    const providers=new Map<string,ClaudeProviderRuntime|null>();
+    db.transaction(()=>{
+      for(const row of rows){
+        source=row.source;request=row.request_id;
+        const f=JSON.parse(row.fact) as NativeRequestFact;
+        if(!f.cache_write_tokens||f.cost?.complete||f.inherited||f.dimensions.environment!==row.environment)continue;
+        if(!providers.has(row.environment))providers.set(row.environment,pricingProvider(row.environment));
+        const p=providers.get(row.environment);
+        if(!p||pricingIdentity(p)!==f.pricing?.configuration)continue;
+        const price=estimateProviderApiCost(p.baseUrl,p.billingFields,f.dimensions.model,f.at,f.tokens,f.cache_write_tokens);
+        if(!price||price.unit!==apiPricingCurrency(p.baseUrl,p.models))continue;
+        f.cost={basis:'api',unit:price.unit,amount:price.amount,complete:true,breakdown:price.breakdown};
+        f.pricing={version:price.rateVersion,multiplier:price.multiplier,configuration:f.pricing.configuration};
+        if(save.run(JSON.stringify(f),source,request,row.fact).changes){changed++;updated.add(row.environment);}
+      }
+    })();
+    for(const id of updated)broadcastEphemeral({type:providerUsageEvent,data:{agent:'claude',environment:claudeSessionFacts.providerEnvironment!(id)}});
+    if(rows.length<100)break;
+    await new Promise<void>(resolve=>setImmediate(resolve));
+  }
+  return changed;
+}
 export const claudeSessionFacts: AgentSessionFactsPort = {
   revision: 6,
+  providerEnvironment:id=>['native','anthropic','claude-provider:anthropic'].includes(id)?'anthropic':id,
   async *discover() {
-    const bindings = getDb().prepare(`SELECT DISTINCT COALESCE(native_session_id,claude_session_id) AS id,
-      agent_environment_id AS environment FROM sessions WHERE COALESCE(agent_id,cli_type)='claude'
-      AND COALESCE(native_session_id,claude_session_id) IS NOT NULL`).all() as Array<{id:string;environment:string|null}>;
-    const byId = new Map(bindings.map(binding => [binding.id, binding.environment]));
+    const binding = getDb().prepare(`SELECT DISTINCT environment FROM (
+      SELECT environment FROM session_statistics_sources WHERE agent='claude' AND native_id=@id
+      UNION ALL SELECT COALESCE(agent_environment_id,'native') FROM sessions WHERE COALESCE(agent_id,cli_type)='claude'
+      AND COALESCE(native_session_id,claude_session_id)=@id) LIMIT 2`);
     for await(const path of statisticsFiles(join(homedir(),'.claude','projects'), 1)){
+      if (!path) { yield null; continue; }
       const id = basename(path,'.jsonl');
       if (!NATIVE_SESSION_ID_RE.test(id)) continue;
-      yield {path, context: {session:{agent_id:'claude',agent_environment_id:byId.get(id)}, nativeId:id, projectPath:null}};
+      const matches=binding.all({id}) as {environment:string}[];
+      if(matches.length>1)continue;
+      const environment=matches[0]?.environment;
+      yield {path, context: {session:{agent_id:'claude',agent_environment_id:environment==='native'?null:environment}, nativeId:id, projectPath:null}};
     }
   },
   recordLimit: header => recordType(header) === 'user' ? 16 * 1024 * 1024 : 512 * 1024,
@@ -99,7 +144,7 @@ export const claudeSessionFacts: AgentSessionFactsPort = {
         phase: phase === 'unknown' && group.tools.length ? 'progress' : phase, source_offset: group.offset,
       });
       for (const id of group.tools) facts.push({kind: 'tool', id, turn_id: group.turn});
-      const provider=declared?readClaudeRuntimeProvider(context.session,context.environmentAccess):null;
+      const provider=declared?pricingProvider(declared,context.environmentAccess):null;
       const unit=provider&&apiPricingCurrency(provider.baseUrl,provider.models);
       const cacheWrites=group.cacheWrites;
       const price=(tokens:NativeRequestFact['tokens'],writes:CacheWriteTokens)=>{
@@ -108,10 +153,14 @@ export const claudeSessionFacts: AgentSessionFactsPort = {
         return estimate?.unit===unit ? estimate : null;
       };
       const priced=cacheWrites ? price(group.tokens,cacheWrites) : null;
+      const pricing=priced?{version:priced.rateVersion,multiplier:priced.multiplier,configuration:provider?pricingIdentity(provider):undefined}:
+        {reason:!declared||!provider?'provider_unknown':!group.at?'time_unknown':!group.model?'model_unknown':
+          !group.tokens?'missing_usage':!cacheWrites?'writes_unknown':group.speed&&group.speed!=='standard'?'unsupported_tier':'rate_unavailable',
+          configuration:provider?pricingIdentity(provider):undefined};
       const inputPricing=priced ? cacheInputPricing(group.tokens,(usage,writes)=>price(usage,writes)?.breakdown,true) : undefined;
       facts.push({kind: 'request', source_offset: group.offset, request: {
         id: group.id, at: group.at, turn_id: group.turn, tokens: group.tokens, dimensions, cost: unit?{unit,basis:'api',amount:priced?.amount??null,breakdown:priced?.breakdown,complete:priced!==null}:null, evidence: 'request',
-        cache_write_tokens:cacheWrites??undefined,
+        cache_write_tokens:cacheWrites??undefined,pricing,
         ...(inputPricing ? {cache_input_pricing:inputPricing} : {}),
       }});
       for (const id of group.endedTools ?? []) facts.push({kind: 'tool_end', id, turn_id: group.turn});

@@ -83,6 +83,14 @@ describe('shared resource stream cache', () => {
       push('codex.insights.updated');
       await vi.advanceTimersByTimeAsync(50);
       expect(values()).toEqual([2, 2, 2, 3, 3, 1]);
+      const native=watch(['claude-insights','anthropic']),otherProvider=watch(['claude-insights','other']);
+      await vi.advanceTimersByTimeAsync(0);
+      snapshot=7;
+      for(let i=0;i<3;i++)socket.onmessage?.({data:JSON.stringify({type:'provider.usage.updated',data:JSON.stringify({agent:'claude',environment:'anthropic'})})});
+      await vi.advanceTimersByTimeAsync(1500);
+      expect(native.observer.getCurrentResult().data).toBe(7);
+      expect(otherProvider.observer.getCurrentResult().data).toBe(3);
+      native.close();otherProvider.close();
       snapshot = 4;
       socket.onopen?.();
       await vi.advanceTimersByTimeAsync(50);

@@ -3,7 +3,7 @@ import {canUseSessionEnvironment} from '../services/agents/environment-access.js
 import {nativeConversationId} from '../services/session-identity.js';
 import type {AgentSession} from '../services/agents/types.js';
 import {FastifyPluginAsync} from 'fastify';
-import {subscribe,codexAccountStatusUpdatedEvent,codexInsightsUpdatedEvent} from '../services/event-store.js';
+import {subscribe,codexAccountStatusUpdatedEvent,codexInsightsUpdatedEvent,providerUsageEvent} from '../services/event-store.js';
 import {readSessionCookie,isAdmin,userOwnsProject,userOwnsSession,userCanUseSessionTool} from '../auth.js';
 import {getDb} from '../db/index.js';
 import {personalQuestionRuntime} from '../services/question-attention.js';
@@ -25,6 +25,7 @@ export const streamRoutes: FastifyPluginAsync = async (app) => {
     // Role and personal policy changes close the user's active connections.
     const limits = featureLimits(userId);
     const eventFeatures:Record<string,Feature> = {
+      [providerUsageEvent]:'usage',
       [dailyUsageEvent]:'usage', [codexAccountStatusUpdatedEvent]:'usage', [codexInsightsUpdatedEvent]:'usage',
       'notification.changed':'notifications','scheduled-task.changed':'scheduled','feedback.changed':'feedback',
       'knowledge.changed':'knowledge','knowledge.published':'knowledge','session.controls':'session_controls',
@@ -33,7 +34,7 @@ export const streamRoutes: FastifyPluginAsync = async (app) => {
       if (limits[eventFeatures[event.type]]==='none') return;
       // Internal recovery observation; personalized notifications carry the UI update.
       if(event.type==='session.retry'||event.type===quotaHandoffEvent)return;
-      if (event.type === codexAccountStatusUpdatedEvent || event.type === codexInsightsUpdatedEvent) {
+      if (event.type === codexAccountStatusUpdatedEvent || event.type === codexInsightsUpdatedEvent || event.type===providerUsageEvent) {
         if (browser && userHasPermission(userId, 'agent_api') &&
           (event.type === codexAccountStatusUpdatedEvent || isAdmin(userId))) {
           socket.send(JSON.stringify(event));

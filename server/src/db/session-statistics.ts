@@ -1,6 +1,8 @@
 import type Database from 'better-sqlite3';
 
-export function migrateSessionStatistics(db: Database.Database, backfillTabUsage: boolean) {
+export const receiptHour = (fact:string) => `COALESCE(strftime('%Y-%m-%dT%H',json_extract(${fact},'$.at')),'')`;
+
+export function migrateSessionStatistics(db: Database.Database, backfillTabUsage: boolean, backfillProviders=false) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS session_statistics_sources (
       source TEXT PRIMARY KEY,
@@ -108,7 +110,37 @@ export function migrateSessionStatistics(db: Database.Database, backfillTabUsage
       WHERE created_by_user_id IS NOT NULL;
     CREATE INDEX IF NOT EXISTS session_statistics_inherited_receipts ON session_statistics_requests(source)
       WHERE json_extract(fact, '$.inherited') = 1;
+    CREATE INDEX IF NOT EXISTS statistics_native ON session_statistics_sources(agent,native_id,environment);
+    CREATE INDEX IF NOT EXISTS statistics_claude_sessions ON sessions(COALESCE(native_session_id,claude_session_id))
+      WHERE COALESCE(agent_id,cli_type)='claude';
+    CREATE TABLE IF NOT EXISTS statistics_inventory(agent TEXT PRIMARY KEY,success_at TEXT,result TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS statistics_attribution(
+      source TEXT PRIMARY KEY,project_id TEXT,environment TEXT NOT NULL,evidence TEXT NOT NULL,recorded_at TEXT NOT NULL
+    );
+    CREATE TRIGGER IF NOT EXISTS retain_statistics_attribution BEFORE DELETE ON session_tab_usage_sources
+    WHEN OLD.project_id IS NOT NULL BEGIN
+      INSERT INTO statistics_attribution
+        SELECT source,OLD.project_id,environment,'retained',datetime('now') FROM session_statistics_sources WHERE source=OLD.source
+        ON CONFLICT(source) DO UPDATE SET project_id=NULL WHERE project_id IS NOT OLD.project_id;
+    END;
+    CREATE TABLE IF NOT EXISTS provider_usage_hours(
+      source TEXT REFERENCES session_statistics_sources(source) ON DELETE CASCADE,
+      hour TEXT NOT NULL,revision TEXT NOT NULL,timezone TEXT,metrics TEXT,PRIMARY KEY(source,hour)
+    ) WITHOUT ROWID;
+    CREATE INDEX IF NOT EXISTS statistics_by_hour ON session_statistics_requests(source,${receiptHour('fact')})
+      WHERE json_extract(fact,'$.inherited') IS NOT 1;
+    CREATE INDEX IF NOT EXISTS statistics_missing_price ON session_statistics_requests(source,request_id)
+      WHERE json_extract(fact,'$.pricing.reason')='rate_unavailable';
   `);
+  for(const action of ['INSERT','UPDATE','DELETE']) {
+    const sides=action==='INSERT'?['NEW']:action==='DELETE'?['OLD']:['OLD','NEW'];
+    db.exec(`CREATE TRIGGER IF NOT EXISTS provider_hour_${action} AFTER ${action} ON session_statistics_requests BEGIN
+      ${sides.map(side=>`INSERT INTO provider_usage_hours(source,hour,revision)
+        SELECT source,${receiptHour(side+'.fact')},hex(randomblob(12)) FROM session_statistics_sources
+        WHERE source=${side}.source AND agent='claude' AND json_extract(${side}.fact,'$.inherited') IS NOT 1
+        ON CONFLICT(source,hour) DO UPDATE SET revision=excluded.revision,metrics=NULL;`).join('\n')}
+    END;`);
+  }
   if (backfillTabUsage) db.exec(`
     INSERT OR IGNORE INTO session_tab_usage_sources(tab_id, source, parent_tab_id, project_id, owner_id)
     SELECT s.id, e.source, s.parent_session_id, s.project_id, s.created_by_user_id
@@ -132,5 +164,14 @@ export function migrateSessionStatistics(db: Database.Database, backfillTabUsage
       AND e.evidence='platform' AND e.owner_id=parent.created_by_user_id
       AND json_extract(e.fact,'$.action') IN ('create','resume') AND json_extract(e.fact,'$.state')='accepted'
       AND EXISTS (SELECT 1 FROM session_statistics_sources recorded WHERE recorded.source=e.source);
+  `);
+  if(backfillProviders) db.exec(`
+    INSERT OR IGNORE INTO provider_usage_hours(source,hour,revision)
+      SELECT source,${receiptHour('fact')},hex(randomblob(12)) FROM session_statistics_requests
+      JOIN session_statistics_sources USING(source) WHERE agent='claude' AND json_extract(fact,'$.inherited') IS NOT 1
+      GROUP BY source,${receiptHour('fact')};
+    INSERT OR IGNORE INTO statistics_attribution
+      SELECT source,CASE WHEN MIN(project_id)=MAX(project_id) THEN MIN(project_id) END,environment,'retained',datetime('now')
+      FROM session_tab_usage_sources JOIN session_statistics_sources USING(source) WHERE project_id IS NOT NULL GROUP BY source;
   `);
 }

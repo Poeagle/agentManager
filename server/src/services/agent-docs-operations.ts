@@ -68,8 +68,8 @@ const entries = [
   ]),
   ...operations('Codex 和 Claude 账号', [
     ['GET /api/claude/environments', '列出当前用户获准使用的 Claude Provider', 'Requires agent_api read. Returns enabled, authorized environments only. Native uses anthropic in this list.'],
-    ['GET /api/claude/environments/:id/insights', '查询 Claude Provider 用量报表，按日期、项目和模型统计 Token 和预估费用', 'Administrator with agent_api read. Use the visible environment id. Optional granularity=day|hour. Returns usage.rows, partial and api_pricing.today.'],
-    ['GET /api/claude/environments/:id/balance', '查询 Claude Provider 钱包余额和今日实际扣费', 'Administrator with agent_api read. Use the visible environment id. Returns status, optional amount and todayActualCost.'],
+    ['GET /api/claude/environments/:id/insights', '查询 Claude Provider 用量报表，按日期分页查询 Claude 用量、项目和模型 Token、采集异常和估价覆盖率', 'Admin with agent_api read. Visible id, dimension, from/to, search, project, model, filters, sort, direction, page, limit, version, parent. Returns groups, summary, sources, inventory, version and api_pricing.today. Legacy granularity=day|hour returns rows.'],
+    ['GET /api/claude/environments/:id/balance', '查询 Claude Provider 钱包余额和今日实际扣费', 'Administrator with agent_api read. Visible id and optional refresh=1. Returns status, optional amount, todayActualCost, stale and lastSuccessAt.'],
     ['GET /api/codex/environments', '列出可用的 Codex 账号和 Provider', 'Query: management=true 读取管理视图。普通列表包含 auth_mode 和已授权可读取的 subscription_plan，无法确认时为 null。'],
     ['GET /api/codex/environments/:id/insights', '按日期查询 Codex 账号用量和额度消耗，查看重建状态', 'Returns existing usage and optional rebuild.state (running, completed, failed) with an error when available.'],
     ['GET /api/codex/environments/:id/reset-credits', '查询 Codex 消费 Credits 余额、周额度和重置卡有效期', 'Path: id 为账号环境 ID。管理员读取五分钟后台缓存。usageCredits.balance 保留上游字符串，usageCredits.unlimited 表示不限量。'],

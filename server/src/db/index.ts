@@ -8,7 +8,7 @@ import {migrateNotifications} from '../services/notification-schema.js';
 import {migrateSessionStatistics} from './session-statistics.js';
 
 let db: Database.Database;
-const SCHEMA_VERSION = 39;
+const SCHEMA_VERSION = 40;
 
 function tableColumns(table: string): Set<string> {
   const rows = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
@@ -654,7 +654,7 @@ function runMigrations(): void {
     }
     migratePlatformAi(db);
     migrateNotifications(db);
-    migrateSessionStatistics(db, current < 31);
+    migrateSessionStatistics(db, current < 31, current < 40);
     if (current < 37) migrateScheduledTaskProjectScope();
     createCurrentIndexes();
     // Validate the whole database after an upgrade or schema repair. SQLite

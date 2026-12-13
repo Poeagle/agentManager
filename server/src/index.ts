@@ -5,6 +5,7 @@ import {refreshUsageReports,stopUsageReports} from './services/agents/codex/usag
 import {collectSessionStatisticsInventory,stopSessionStatistics} from './services/session-statistics.js';
 import {startEngineBalance,stopEngineBalance} from './services/agents/codex/engine-balance.js';
 import {startModelPricing,stopModelPricing} from './services/agents/model-pricing.js';
+import {repairClaudePrices} from './services/agents/claude/session-facts.js';
 import {startProviderBillingSync,stopProviderBillingSync} from './services/agents/provider-billing-sync.js';
 import { installApiFallback } from './http-fallback.js';
 // Increase libuv thread pool for async execFile / fs operations
@@ -125,7 +126,7 @@ async function start() {
   startPendingSessionWatchdog();
   startScheduledTaskScheduler();
   startEngineBalance();
-  startModelPricing();
+  startModelPricing(repairClaudePrices);
   startProviderBillingSync();
   serverResourceSampler.start();
   memorySessionReaper.start();
@@ -330,10 +331,7 @@ async function start() {
   }));
   const refreshReports = () => refreshUsageReports().catch((error: NodeJS.ErrnoException) =>
     app.log.warn({code: error.code, errorType: error.name}, 'Codex usage reports unavailable; background retry scheduled'));
-  startAccountUsage(async signal => {
-    await refreshReports();
-    if (!signal.aborted) await collectSessionStatisticsInventory(signal);
-  });
+  startAccountUsage(async () => { await refreshReports(); }, collectSessionStatisticsInventory);
   void refreshReports();
   void backfillTabConversationMemory(() => !shuttingDown).then(result => {
     if (result) app.log.info(result,'Agent conversation archive backfill');

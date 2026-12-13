@@ -59,6 +59,7 @@ print(json.dumps(matches[0] if matches else None))`;
  }
  let found:string|null=null;
  for(const directory of ['sessions','archived_sessions'])for await(const path of statisticsFiles(join(localHome(environment),directory),5)){
+  if(!path)throw Error('会话历史目录超过查找上限');
   const name=basename(path);
   if(!name.startsWith('rollout-')||!name.toLowerCase().endsWith(suffix))continue;
   if(found)throw Error('存在多个同名原生会话文件，无法确认历史来源');

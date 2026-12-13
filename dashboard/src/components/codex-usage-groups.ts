@@ -7,7 +7,7 @@ export type ModelUsage=Metrics&{model:string|null};
 export type UsageRow=Metrics&{date:string;hour?:string|null;cwd:string;project_name?:string;models?:ModelUsage[]};
 export type Dimension='hour'|'day'|'week'|'month'|'total'|'project'|'model';
 export const dimensionLabels:Record<Dimension,string>={hour:'小时',day:'日',week:'周',month:'月',total:'总量',project:'项目',model:'模型'};
-export type UsageGroup={key:string;label:string;title?:string;detail?:string;kind:'date'|'project'|'model';metrics:Metrics;children:UsageGroup[];missingModels:boolean};
+export type UsageGroup={key:string;label:string;title?:string;detail?:string;kind:'date'|'project'|'model';metrics:Metrics;children:UsageGroup[];missingModels:boolean;childCount?:number;childKind?:'date'|'project'|'model'};
 type Leaf={date:string;hour?:string|null;cwd:string;project:string;model:string|null;missing:boolean;metrics:Metrics};
 function aggregateBreakdown<T>(priced:T[],read:(value:T)=>Breakdown|undefined):Breakdown|undefined{
  if(!priced.length)return undefined;

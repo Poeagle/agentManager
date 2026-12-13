@@ -126,6 +126,18 @@
 .ci-api-overview tr[aria-current=true]>td{background:var(--bg-secondary);}
 
 .ci-provider-dialog{height:min(800px,calc(100dvh - 32px));}
+.ci-provider-details{font-size:11px;line-height:20px;color:var(--text-secondary);overflow-wrap:anywhere;margin:3px 0;}
+.ci-provider-details summary{cursor:pointer;}
+.ci-provider-details summary span{display:inline-block;margin-right:12px;}
+.ci-provider-summary:empty{display:none;}
+.ci-claude-report .ci-api-overview th:nth-child(5){width:162px;}
+@media(max-width:640px){
+  .ci-claude-report .ci-usage-table .ci-usage-col-label{width:202px;}
+  .ci-claude-report .ci-usage-table :is(td,th):last-child:not([colspan]){position:sticky;right:0;background:var(--bg-secondary);box-shadow:-1px 0 var(--border);}
+  .ci-claude-report .ci-usage-table th:last-child{z-index:2;}
+}
+.ci-provider-dialog .ci-pagination{flex-wrap:wrap;gap:5px;}
+.ci-provider-dialog .ci-toolbar input[type=date]{min-width:0;max-width:126px;}
 .manager-dialog.ci-provider-dialog>header{min-height:34px;padding:0 12px;gap:10px;}
 .ci-provider-dialog>header h3{flex:0 1 auto;}
 .manager-dialog.ci-provider-dialog>div{display:flex;flex:1;flex-direction:column;overflow:hidden;padding:6px 12px 12px;}

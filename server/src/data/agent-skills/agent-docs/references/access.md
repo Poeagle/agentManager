@@ -203,8 +203,9 @@ JSON
 
 有 `agent_api` 读权限的管理员先调 `GET /api/claude/environments`，将返回的 `id` 传给下列接口。权限不足返回 403，环境不可用返回 404。
 
-- 搜索「查询 Claude Provider 用量报表」。例如 `GET /api/claude/environments/anthropic/insights?granularity=hour`。`granularity` 可取 `day`（默认）或 `hour`，无效值返回 400。`usage.rows` 按时间、项目和模型分组，最多返回最近 20000 组。检查 `partial` 和 `error`。`api_pricing.today` 给出今日预估，历史 USD 与 CNY 标记按原值合计，界面只展示数字。
-- 搜索「查询 Claude Provider 钱包余额」。例如 `GET /api/claude/environments/anthropic/balance`。`status=available` 时读取 `amount` 和可选的 `todayActualCost`。`unsupported` 表示上游缺少受支持的余额协议，`unavailable` 表示读取失败，缺失金额保持未知。
+- 搜索「查询 Claude Provider 用量报表」，用 `platform_api.call` 调用 `GET /api/claude/environments/:id/insights`，例如 `path_params={"id":"anthropic"}`、`query={"dimension":"day","from":"2026-11-01","to":"2026-11-30","page":"0"}`。`dimension` 支持 `hour/day/week/month/total/project/model`。本地日期含首尾，周从周一开始，周和月扩展到自然周期。`search` 查项目、目录或模型，`project` 和 `model` 精确匹配 ID。用 `sort=total&direction=desc` 排序，`filters` 传 JSON 字符串，例如 `{"total":{"min":"1000"}}`。旧调用 `granularity=day|hour` 读取平铺的 `rows`。
+- 读取 `usage.groups`，按 `total` 翻页，`limit` 默认 10，最多 100。带回 `version` 和从 0 开始的 `page`，展开时用 `parent` 传分组 `key` 并重置页码。版本变化后从新首页读取。`summary` 覆盖所选范围，`sources` 反映全部来源，`inventory` 记录 Claude 扫描。核对 `partial`、缺价原因、未归属和原生来源待确认数。`api_pricing.today` 独立统计今日，历史 USD 与 CNY 按原值合计。
+- 搜索「查询 Claude Provider 钱包余额」。例如 `GET /api/claude/environments/anthropic/balance?refresh=1` 强制刷新，默认复用 60 秒内的成功值。`status=available` 时读取 `amount` 和可选的 `todayActualCost`。`stale` 时标明 `lastSuccessAt`。`unsupported` 表示缺少余额协议，`unavailable` 表示读取失败。无效参数返回 400，读取期间配置变化返回 409，队列繁忙返回 503。`provider.usage.updated` 仅向有权的管理员浏览器通知变化的环境。
 
 ## Codex 消费 Credits 余额
 

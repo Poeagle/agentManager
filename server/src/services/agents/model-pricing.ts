@@ -532,12 +532,14 @@ export function loadModelPricing(){
  for(const row of getDb().prepare('SELECT year,data FROM agent_model_pricing_calendars').all() as Array<{year:number;data:string}>)calendars.set(row.year,JSON.parse(row.data));
 }
 
-export function startModelPricing(){
+export function startModelPricing(afterRefresh?:(signal:AbortSignal)=>Promise<unknown>){
  if(controller)return;
  initModelPricing();
  const active=new AbortController();controller=active;
  const tick=async()=>{
-  run=Promise.all([refreshModelPricing(fetch,active.signal),refreshCalendars(active.signal)]).then(()=>{});
+  run=Promise.all([refreshModelPricing(fetch,active.signal),refreshCalendars(active.signal)]).then(async()=>{
+    if(!active.signal.aborted)await afterRefresh?.(active.signal).catch(error=>console.error('Price repair failed',error.code));
+  });
   await run;
   if(!active.signal.aborted)interval=setTimeout(()=>void tick(),3600000).unref();
  };

@@ -51,6 +51,24 @@ beforeEach(async()=>{
 afterEach(async()=>{await stopSessionStatistics();vi.restoreAllMocks();vi.unstubAllEnvs();fixture.cleanup();});
 
 describe('persisted session statistics',()=>{
+  it('checks idle files by metadata, backs off and resumes without replaying either adapter',async()=>{
+    await writeFile(file,'{}\n');
+    for(const context of [claude,codex]){
+      const codec=getAgent(context.session.agent_id!).statistics.facts!;
+      vi.spyOn(codec,'discover').mockImplementation(async function*(){yield {context,path:file};});
+    }
+    const sweep=()=>collectSessionStatisticsInventory(new AbortController().signal);
+    await sweep();
+    const idle=await sweep();
+    for(const agent of ['claude','codex'])expect(idle[agent]).toMatchObject({checked:1,changed:0,bytes:0});
+    expect(await sweep()).toEqual({});
+    await appendFile(file,'{}\n');
+    const clock=vi.spyOn(Date,'now').mockReturnValue(Date.now()+3600_000);
+    try{
+      const resumed=await sweep();
+      for(const agent of ['claude','codex'])expect(resumed[agent]).toMatchObject({checked:1,changed:1,bytes:3});
+    }finally{clock.mockRestore();}
+  });
   it('includes saved requests across days in the session list usage', async () => {
     const first=tokens(1000,800), second=tokens(2000,1500);
     await writeFile(file,
@@ -345,6 +363,20 @@ describe('persisted session statistics',()=>{
     });
     await writeFile(file,human(1,'first')+reply(2,'before',21953,192,0,577));
     await updateSessionFacts(context,file);
+    const saved=getDb().prepare(`SELECT fact FROM session_statistics_requests WHERE request_id='before'`).get() as {fact:string};
+    const other=agentContext({...claude.session,agent_environment_id:null});
+    await updateSessionFacts(other,file);
+    expect(getDb().prepare(`SELECT COUNT(*) n FROM session_statistics_requests WHERE request_id='before'`).get()).toEqual({n:1});
+    expect(JSON.parse(saved.fact).pricing).toMatchObject({version:expect.stringContaining('claude@'),multiplier:1});
+    const original=JSON.parse(saved.fact);
+    const price=original.cost.amount;
+    original.cost=null;
+    original.pricing.reason='rate_unavailable';
+    getDb().prepare(`UPDATE session_statistics_requests SET fact=? WHERE request_id='before'`).run(JSON.stringify(original));
+    const {repairClaudePrices}=await import('../src/services/agents/claude/session-facts.js');
+    expect(await repairClaudePrices()).toBe(1);
+    expect(await repairClaudePrices()).toBe(0);
+    expect(getDb().prepare(`SELECT json_extract(fact,'$.cost.amount') amount FROM session_statistics_requests WHERE request_id='before'`).get()).toEqual({amount:price});
     const surcharge=readSessionCacheMissCost(context,4+21953+192,21953);
     expect(surcharge?.unit).toBe('USD');
     expect(surcharge?.amount).toBeCloseTo(21953*(2-0.10)/1e6,12);

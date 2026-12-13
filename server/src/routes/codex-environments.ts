@@ -11,10 +11,10 @@ import { gzip } from 'node:zlib';
 import type { FastifyPluginAsync, onSendHookHandler } from 'fastify';
 import {z} from 'zod';
 import {getDb} from '../db/index.js';
-import {readProviderUsage} from '../services/provider-usage.js';
+import {providerReports} from '../services/provider-reports.js';
 import {claudeEnvironmentId,claudeUsageEngines,readClaudeBalance,visibleClaudeEnvironments} from '../services/agents/claude/providers.js';
 import {requirePermission,userHasPermission,userRoleIds} from '../services/rbac.js';
-import {userCanUseSessionTool,userCanUseToolForProject} from '../auth.js';
+import {isAdmin,userCanUseSessionTool,userCanUseToolForProject} from '../auth.js';
 import {allCodexEnvironments,getCodexEnvironment,environmentConnection,visibleCodexEnvironments,saveCodexEnvironment,deleteCodexEnvironment,preflightEnvironment,sessionEnvironmentId} from '../services/agents/codex/environments.js';
 import {assertEnvironmentUse,canControlEnvironment,canUseEnvironment,canUseSessionEnvironment,environmentGrant,environmentAccessChanged} from '../services/agents/environment-access.js';
 import {revokeUserConnections} from '../services/user-connections.js';
@@ -44,6 +44,19 @@ const compressUsageReport: onSendHookHandler = async (request, reply, payload) =
 
 const errorStatus=(e:unknown)=>Number((e as {statusCode?:number})?.statusCode)||409;
 const usageDate = z.iso.date().optional();
+const column=z.enum(['label','cwd','input','cached','uncached','hit','reasoning','output','total']);
+const encoded=z.string().max(4096).transform((text,ctx)=>{
+  try{return JSON.parse(text) as unknown;}catch{ctx.addIssue({code:'custom',message:'Invalid JSON'});return z.NEVER;}
+});
+const bound=z.string().max(32).refine(value=>Number.isFinite(Number(value))).optional();
+const providerQuery=z.strictObject({
+  granularity:z.enum(['day','hour']).default('day'),dimension:z.enum(['hour','day','week','month','total','project','model']).optional(),
+  from:usageDate,to:usageDate,search:z.string().max(256).optional(),project:z.string().max(256).optional(),model:z.string().max(256).optional(),
+  sort:column.optional(),direction:z.enum(['asc','desc']).optional(),page:z.coerce.number().int().min(0).max(10_000_000).optional(),
+  limit:z.coerce.number().int().min(1).max(100).optional(),version:z.string().regex(/^[a-f0-9]{24}$/).optional(),
+  filters:encoded.pipe(z.partialRecord(column,z.strictObject({min:bound,max:bound,text:z.string().max(256).optional()}))).optional(),
+  parent:encoded.pipe(z.array(z.string().max(512)).max(2)).optional(),
+}).refine(q=>(!q.from||!q.to||q.from<=q.to)&&(!q.parent?.length||q.version));
 const usagePageNumber = z.string().regex(/^\d{1,4}$/).transform(Number);
 const accountInsightsQuery = z.object({
  granularity: z.enum(['day', 'hour']).optional(),
@@ -70,8 +83,10 @@ function managedEnvironments() {
 type UsageRebuild = {state:'running'|'completed'|'failed'; error?:string};
 
 export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
+ const reports=providerReports();
  const rebuilds = new Map<string, {status:UsageRebuild; collection:Promise<void>; completion:Promise<void>}>();
  app.addHook('onClose', async () => {
+   await reports.stop();
    await Promise.allSettled([...rebuilds.values()].map(rebuild => rebuild.completion));
  });
  initAccountUsage();
@@ -95,17 +110,28 @@ export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
   if(req.user!.role!=='admin')return reply.code(403).send({error:'仅管理员可查看 Provider 用量'});
   const provider=claudeProvider(req.params.id,req.user!.id);
   if(!provider)return reply.code(404).send({error:'Provider 不存在或无权访问'});
-  const query=z.strictObject({granularity:z.enum(['day','hour']).default('day')}).safeParse(req.query);
-  if(!query.success)return reply.code(400).send({error:'无效的报表粒度'});
+  const query=providerQuery.safeParse(req.query);
+  if(!query.success)return reply.code(400).send({error:'无效的报表范围、筛选或分页参数'});
+  reply.header('Cache-Control','private, no-store');
   const engine=claudeUsageEngines(req.user!.id).find(item=>item.id===provider.id);
-  return {usage:readProviderUsage(getDb(),'claude',[provider.id,...(engine?.aliases??[])],query.data.granularity)};
+  const {granularity,...options}=query.data;
+  const body=await reports.read(req.user!.id,[provider.id,...(engine?.aliases??[])],granularity,options);
+  if(!isAdmin(req.user!.id)||!userHasPermission(req.user!.id,'agent_api')||!claudeProvider(req.params.id,req.user!.id))
+    return reply.code(403).send({error:'Provider 访问权限已变更'});
+  return reply.type('application/json').send(body);
  });
  app.get<{Params:{id:string}}>('/claude/environments/:id/balance',async(req,reply)=>{
   if(!requirePermission(req,reply,'agent_api','read'))return;
   if(req.user!.role!=='admin')return reply.code(403).send({error:'仅管理员可查看 Provider 余额'});
   const provider=claudeProvider(req.params.id,req.user!.id);
   if(!provider)return reply.code(404).send({error:'Provider 不存在或无权访问'});
-  return readClaudeBalance(provider.provider);
+  const query=z.strictObject({refresh:z.literal('1').optional()}).safeParse(req.query);
+  if(!query.success)return reply.code(400).send({error:'无效的刷新参数'});
+  reply.header('Cache-Control','private, no-store');
+  const wallet=await readClaudeBalance(provider.provider,req.user!.id,!!query.data.refresh);
+  if(!isAdmin(req.user!.id)||!userHasPermission(req.user!.id,'agent_api')||!claudeProvider(req.params.id,req.user!.id))
+    return reply.code(403).send({error:'Provider 访问权限已变更'});
+  return wallet;
  });
  app.get<{Params:{id:string}}>('/codex/environments/:id/insights',{onSend:compressUsageReport},async(req,reply)=>{
   if(!requirePermission(req,reply,'agent_api','read'))return;

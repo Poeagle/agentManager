@@ -48,6 +48,7 @@ it('pushes host samples only to users with monitor access, including permission 
     broadcastEphemeral({ type: 'server.resources', data: { server_resources: { sampled_at: '2026-10-13T08:00:00.000Z' } } });
     broadcastEphemeral({ type: 'codex.account-status.updated' });
     broadcastEphemeral({ type: 'codex.insights.updated' });
+    broadcastEphemeral({type:'provider.usage.updated',data:{agent:'claude',environment:'anthropic'}});
     broadcastEphemeral({ type: 'test.barrier' });
     await Promise.all(barriers);
   }
@@ -64,6 +65,8 @@ it('pushes host samples only to users with monitor access, including permission 
     const codexRefreshes = (messages: { type: string; data: string }[]) => messages
       .filter(message => message.type.startsWith('codex.'))
       .map(({ type, data }) => ({ type, data }));
+    expect(adminStream.messages.filter(m=>m.type==='provider.usage.updated')).toHaveLength(1);
+    expect([...memberStream.messages,...observerStream.messages].filter(m=>m.type==='provider.usage.updated')).toHaveLength(0);
     expect(codexRefreshes(adminStream.messages)).toEqual([
       { type: 'codex.account-status.updated', data: null },
       { type: 'codex.insights.updated', data: null },

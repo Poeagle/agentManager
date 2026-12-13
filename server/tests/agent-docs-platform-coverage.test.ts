@@ -132,14 +132,14 @@ it('discovers and invokes Claude Provider reports with the caller’s permission
   getDb().prepare("INSERT INTO sessions(id,project_id,task,status,mode,cli_type,created_by_user_id) VALUES('report-tab','fixture','Usage','running','session','claude',?)").run(admin.id);
   const launch=agentDocsLaunch(getSession('report-tab')!)!;
   const headers={authorization:'Bearer '+launch.environment.AGENT_MANAGER_COLLABORATION_SESSION};
-  for(const [q,action] of [['查询 Claude Provider 用量报表','insights'],['查询 Claude Provider 钱包余额','balance']]) {
+  for(const [q,action] of [['查询 Claude Provider 用量报表','insights'],['Claude 采集异常和估价覆盖率','insights'],['查询 Claude Provider 钱包余额','balance']]) {
     const endpoint_id=`GET /api/claude/environments/:id/${action}`;
-    const payload={endpoint_id,path_params:{id:'claude-provider:gateway'}};
+    const payload={endpoint_id,path_params:{id:'claude-provider:gateway'},query:action==='insights'?{dimension:'day',page:'0'}:{refresh:'1'}};
     const search=await app.inject({url:'/api/agent-docs/apis?'+new URLSearchParams({q,limit:'1'}),headers});
     expect(search.json().endpoints[0].endpoint_id).toBe(endpoint_id);
     const response=await app.inject({method:'POST',url:'/api/agent-docs/invoke',headers,payload});
     expect(response.statusCode,response.body).toBe(200);
-    expect(response.json().data).toMatchObject(action==='balance'?{status:'unsupported'}:{usage:{rows:[]}});
+    expect(response.json().data).toMatchObject(action==='balance'?{status:'unsupported'}:{usage:{groups:[],sources:{total:0}}});
     expect((await invocation(payload)).statusCode).toBe(403);
   }
 });

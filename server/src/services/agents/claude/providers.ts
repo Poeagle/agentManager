@@ -12,7 +12,8 @@ import type {
   AgentProviderState,
 } from '../types.js';
 import { environmentUserOverride } from '../environment-access.js';
-import { balanceProtocol, readWallet } from '../balance-protocol.js';
+import { balanceProtocol, readWallet, type WalletResult } from '../balance-protocol.js';
+import {createHash} from 'node:crypto';
 import { readManagedEnvironment, updateManagedEnvironment } from '../environment-store.js';
 import {detectedModelMetadata,providerRateFields,providerModelMetadata,saveModelRates} from '../provider-pricing.js';
 import {saveModelImageOverrides,saveModelCapabilities} from '../model-capabilities.js';
@@ -807,13 +808,57 @@ export function visibleClaudeEnvironments(userId: string) {
   });
 }
 
-export async function readClaudeBalance(providerId: string) {
+type Wallet=WalletResult & {checkedAt:string;origin?:string;lastSuccessAt?:string;stale?:boolean;error?:string};
+const walletCache=new Map<string,{identity:string;value:Wallet}>();
+const walletJobs=new Map<string,Promise<Wallet>>();
+const waiting:Array<()=>void>=[];
+let reading=0;
+function walletConfig(providerId:string){
   const provider = configuredProviders().find(item => item.id === providerId);
   const baseUrl = provider ? stringField(provider, 'baseUrl') : '';
   const origin = URL.canParse(baseUrl) ? new URL(baseUrl).origin : undefined;
-  if (!balanceProtocol(baseUrl)) return {origin, status:'unsupported', error:'unsupported'};
-  const result = await readWallet(baseUrl, claudeProviderApiKey(providerId));
-  return {origin, ...result, checkedAt:new Date().toISOString()};
+  const key=balanceProtocol(baseUrl)?claudeProviderApiKey(providerId):'';
+  const identity=createHash('sha256').update(JSON.stringify([provider,key,new Date().toDateString()])).digest('hex');
+  return {origin,baseUrl,key,identity};
+}
+export async function readClaudeBalance(providerId:string,owner:string,refresh=false){
+  const {origin,baseUrl,key,identity}=walletConfig(providerId);
+  const scope=JSON.stringify([getDb().name,owner,providerId]);
+  const id=scope+identity;
+  const inFlight=walletJobs.get(id);
+  if(inFlight)return inFlight;
+  const saved=walletCache.get(scope);
+  const cached=saved?.identity===identity?saved.value:undefined;
+  if(!cached)walletCache.delete(scope);
+  if(!balanceProtocol(baseUrl))return {origin,status:'unsupported',error:'unsupported'};
+  if(!refresh&&cached&&Date.now()-Date.parse(cached.checkedAt)<60_000)return cached;
+  if(waiting.length>=32)throw Object.assign(Error('钱包队列已满'),{statusCode:503});
+  async function load():Promise<Wallet>{
+    if(reading>=3)await new Promise<void>(resolve=>waiting.push(resolve));
+    else reading++;
+    try{
+      const result=await readWallet(baseUrl,key);
+      const checkedAt=new Date().toISOString();
+      if(walletConfig(providerId).identity!==identity)throw Object.assign(Error('钱包配置已变更'),{statusCode:409});
+      const value={origin,...result,checkedAt};
+      walletCache.delete(scope);
+      if(result.status==='available'){
+        walletCache.set(scope,{identity,value});
+        if(walletCache.size>128)walletCache.delete(walletCache.keys().next().value!);
+      }else if(cached && ['timeout','network'].includes(result.error) && Date.now()-Date.parse(cached.checkedAt)<900_000){
+        walletCache.set(scope,{identity,value:cached});
+        return {...cached,stale:true,error:result.error,lastSuccessAt:cached.checkedAt};
+      }
+      return value;
+    }finally{
+      const next=waiting.shift();
+      if(next)next();else reading--;
+      walletJobs.delete(id);
+    }
+  }
+  const job=load();
+  walletJobs.set(id,job);
+  return job;
 }
 
 export function claudeUsageEngines(userId: string) {

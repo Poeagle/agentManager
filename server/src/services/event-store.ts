@@ -11,6 +11,7 @@ export interface Event {
 
 export const codexAccountStatusUpdatedEvent = 'codex.account-status.updated';
 export const codexInsightsUpdatedEvent = 'codex.insights.updated';
+export const providerUsageEvent = 'provider.usage.updated';
 
 export interface EventInput {
   session_id?: string;

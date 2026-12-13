@@ -1,5 +1,5 @@
 import { constants } from 'node:fs';
-import { open, type FileHandle } from 'node:fs/promises';
+import { open, lstat, type FileHandle } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import { getDb } from '../db/index.js';
@@ -17,6 +17,7 @@ import { countRequest, emptyCounter, type StatisticsCounter } from './session-st
 import { nativeConversationId } from './session-identity.js';
 import { notifyTabUsage } from './session-tab-usage.js';
 import { notifyDailyUserUsage } from './user-daily-usage.js';
+import {broadcastEphemeral,providerUsageEvent} from './event-store.js';
 import {
   readTabRequestUsageReport, readUsageReportPage, registerUsageAggregate, registerUsageReportTime, tabUsageSourcesSql,
   type TabUsageReportQuery, type UsageReportPage,
@@ -84,10 +85,17 @@ const listeners = new Map<string, Set<() => void>>();
 const backlog = new Map<string, CachedFile>();
 let backfill: Promise<void> | undefined;
 let stopping = false;
-const inventory = new Map<string, AsyncIterator<CachedFile>>();
+type Sweep = {checked:number;changed:number;failed:number;limited:boolean;bytes:number};
+type Inventory = {iterator?:AsyncIterator<CachedFile|null>;idle:number;due:number;busy:boolean;pending:Map<string,CachedFile>};
+const inventory = new Map<string, Inventory>();
 
 function notify(source: Source) {
   for (const changed of listeners.get(workKey(source)) ?? []) changed();
+}
+
+function notifyProvider(source:Source){
+  const environment=source.codec.providerEnvironment?.(source.environment);
+  if(environment)broadcastEphemeral({type:providerUsageEvent,data:{agent:source.agent,environment}});
 }
 
 export function subscribeSessionFacts(context: AgentContext, changed: () => void) {
@@ -111,7 +119,7 @@ interface Batch {
   incomplete: boolean;
 }
 
-async function readBatch(file: FileHandle, codec: AgentSessionFactsPort, start: number, size: number, skip: boolean): Promise<Batch> {
+async function readBatch(file: FileHandle, codec: AgentSessionFactsPort, start: number, size: number, skip: boolean, sweep?:Sweep): Promise<Batch> {
   const records: Batch['records'] = [];
   let position = start, end = start, lineStart = start, pieces: Buffer[] = [];
   let length = 0, limit = RECORD_MAX, header = Buffer.alloc(0);
@@ -119,6 +127,7 @@ async function readBatch(file: FileHandle, codec: AgentSessionFactsPort, start: 
   while (position < size && !stop && (position - start < BATCH || length > 0)) {
     const chunk = Buffer.allocUnsafe(Math.min(CHUNK, size - position));
     const {bytesRead} = await file.read(chunk, 0, chunk.length, position);
+    if(sweep)sweep.bytes+=bytesRead;
     if (!bytesRead) break;
     for (let i = 0; i < bytesRead;) {
       const newline = chunk.indexOf(10, i);
@@ -166,6 +175,9 @@ async function anchor(file: FileHandle, start: number, size: number) {
 function projectionSink(source: Source, revision: number, generation: string): ProjectionSink & { flush: () => void; dailyUsageChanged: boolean } {
   const {db, key} = source;
   const identity = db.prepare('INSERT OR IGNORE INTO session_statistics_identities VALUES(?,?)');
+  const priorReceipt=source.codec.providerEnvironment && db.prepare(`SELECT 1 FROM session_statistics_sources s
+    JOIN session_statistics_requests r USING(source) WHERE s.agent=? AND s.native_id=? AND s.source<>?
+    AND r.request_id=? AND json_extract(fact,'$.inherited') IS NOT 1 LIMIT 1`);
   const request = db.prepare(`INSERT INTO session_statistics_requests VALUES(?,?,?,?,?,?,?)
     ON CONFLICT(source,request_id) DO UPDATE SET generation=excluded.generation, position=excluded.position,
       input_id=excluded.input_id, tool_calls=excluded.tool_calls, fact=excluded.fact
@@ -184,6 +196,7 @@ function projectionSink(source: Source, revision: number, generation: string): P
     get dailyUsageChanged() { return dailyUsageChanged; },
     seen: (kind, id) => identity.run(key, kind + ':' + id).changes === 0,
     request(fact, offset, inputId, tools) {
+      if(priorReceipt && !fact.inherited && priorReceipt.get(source.agent,source.id,key,fact.id))return false;
       const changed = !!request.run(key, fact.id, generation, offset, inputId, tools, json(fact)).changes;
       if (changed && !fact.inherited && fact.at && fact.at >= recent) dailyUsageChanged = true;
       return changed;
@@ -215,7 +228,7 @@ function projectionSink(source: Source, revision: number, generation: string): P
   };
 }
 
-async function scan(source: Source, context: AgentContext, path: string): Promise<boolean> {
+async function scan(source: Source, context: AgentContext, path: string,sweep?:Sweep): Promise<boolean> {
   const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const stat = await handle.stat();
@@ -233,7 +246,7 @@ async function scan(source: Source, context: AgentContext, path: string): Promis
       old.first_anchor === await anchor(handle, 0, Math.min(256, old.offset)) &&
       old.end_anchor === await anchor(handle, Math.max(0, old.offset - 256), Math.min(256, old.offset)));
     const start = canAppend ? old.offset : 0;
-    const batch = await readBatch(handle, codec, start, stat.size, !!(canAppend && old.skipping));
+    const batch = await readBatch(handle, codec, start, stat.size, !!(canAppend && old.skipping),sweep);
     const first = await anchor(handle, 0, Math.min(256, batch.end));
     const end = await anchor(handle, Math.max(0, batch.end - 256), Math.min(256, batch.end));
     const check = await handle.stat();
@@ -304,6 +317,7 @@ async function scan(source: Source, context: AgentContext, path: string): Promis
       return sink.dailyUsageChanged;
     })();
     if (dailyUsageChanged) notifyDailyUserUsage(db, key);
+    notifyProvider(source);
     notify(source);
     if (tabUsageChanged) {
       notifyTabUsage(key, source.agent, source.environment, source.id);
@@ -333,13 +347,13 @@ function queue(source: Source, file: CachedFile) {
 
 /** Only the reader of this native binding or the shared collector advances its
  * checkpoint. Observer updates, request facts and aggregates commit together. */
-export async function updateSessionFacts(context: AgentContext, path: string, background = true): Promise<boolean> {
+export async function updateSessionFacts(context: AgentContext, path: string, background = true,sweep?:Sweep): Promise<boolean> {
   const source = sourceFor(context);
   if (!source) return false;
   const key = workKey(source);
   const existing = locks.get(key);
   if (existing) { await existing; return true; }
-  const work = scan(source, context, path).then(more => {
+  const work = scan(source, context, path,sweep).then(more => {
     if (more && background) queue(source, {context, path});
   });
   locks.set(key, work);
@@ -356,7 +370,7 @@ export async function stopSessionStatistics() {
   backlog.clear();
   await Promise.allSettled([...locks.values(), ...(backfill ? [backfill] : [])]);
   backlog.clear();
-  for (const iterator of inventory.values()) await iterator.return?.();
+  for (const state of inventory.values()) await state.iterator?.return?.();
   inventory.clear();
   stopping = false;
 }
@@ -364,18 +378,59 @@ export async function stopSessionStatistics() {
 /** Called by the existing background usage clock. One bounded sweep advances
  * shared checkpoints for sessions with no observers. */
 export async function collectSessionStatisticsInventory(signal: AbortSignal) {
-  const deadline = Date.now() + 15_000;
-  for (const agent of agentDescriptors()) {
-    const discover = getAgent(agent.id).statistics.facts?.discover;
-    if (!discover || signal.aborted) continue;
-    const traversal = inventory.get(agent.id) ?? discover()[Symbol.asyncIterator]();
-    inventory.set(agent.id, traversal);
-    for (let count = 0; count < 400 && Date.now() < deadline && !signal.aborted; count++) {
-      const next = await traversal.next().catch(() => ({done:true,value:undefined} as const));
-      if (next.done) { inventory.delete(agent.id); break; }
-      await updateSessionFacts(next.value.context, next.value.path, false).catch(() => false);
+  const results:Record<string,Sweep>={};
+  const agents=agentDescriptors();
+  const db=getDb();
+  const checkpoint=db.prepare('SELECT codec_version,file_id,stamp,length,caught_up FROM session_statistics_sources WHERE source=?');
+  for (const {id} of agents) {
+    const codec=getAgent(id).statistics.facts;
+    if (!codec?.discover || signal.aborted) continue;
+    const state:Inventory=inventory.get(id)??{idle:0,due:0,busy:false,pending:new Map()};
+    if (state.due>Date.now()) continue;
+    inventory.set(id,state);
+    const sweep:Sweep=results[id]={checked:0,changed:0,failed:0,limited:true,bytes:0};
+    const deadline=Date.now()+Math.floor(15_000/agents.length);
+    const queued=[...state.pending.values()].slice(0,1);
+    const visited=new Set<string>();
+    try {
+      state.iterator??=codec.discover()[Symbol.asyncIterator]();
+      while (!signal.aborted && Date.now()<deadline && sweep.checked<400 && sweep.bytes<4*BATCH) {
+        const next=queued.length?{value:queued.shift(),done:false}:await state.iterator.next();
+        if (next.done) {state.iterator=undefined;sweep.limited=false;break;}
+        const file=next.value;
+        if (!file) break;
+        if (visited.has(file.path)) continue;
+        visited.add(file.path);
+        state.pending.delete(file.path);
+        sweep.checked++;
+        try {
+          const source=sourceFor(file.context);
+          if(!source)continue;
+          const stat=await lstat(file.path);
+          if(!stat.isFile())continue;
+          const old=checkpoint.get(source.key) as SourceRow|undefined;
+          if(old?.caught_up && old.codec_version===checkpointVersion(codec) && old.length===stat.size &&
+            old.file_id===json([stat.dev,stat.ino]) && old.stamp===json([stat.mtimeMs,stat.ctimeMs]))continue;
+          if(codec.acceptInventoryFile && !codec.acceptInventoryFile(file.path))continue;
+          sweep.changed++;
+          await updateSessionFacts(file.context,file.path,false,sweep);
+          if(!(checkpoint.get(source.key) as SourceRow|undefined)?.caught_up && state.pending.size<128)
+            state.pending.set(file.path,file);
+        } catch { sweep.failed++; }
+      }
+    } catch { state.iterator=undefined;sweep.failed++; }
+    if(signal.aborted)break;
+    state.busy ||= !!(sweep.changed || sweep.failed || state.pending.size);
+    if(!sweep.limited){
+      state.idle=state.busy?0:Math.min(4,state.idle+1);
+      state.due=state.idle?Date.now()+Math.min(3600_000,300_000*2**state.idle):0;
+      state.busy=false;
     }
+    db.prepare(`INSERT INTO statistics_inventory(agent,success_at,result) VALUES(?,?,?)
+      ON CONFLICT(agent) DO UPDATE SET result=excluded.result,success_at=COALESCE(excluded.success_at,success_at)`)
+      .run(id,sweep.failed?null:new Date().toISOString(),json(sweep));
   }
+  return results;
 }
 
 /** Aggregate the same retained, non-inherited requests as the agent usage report. */
@@ -837,6 +892,7 @@ export function beginSessionAction(context: AgentContext, action: SessionAction,
       ? activityContext(readJson<SessionProjectionState>(row.projection_state)) : undefined;
     const fact: SessionLifecycleFact = {
       id: factId(operationId, state), at, action, state, evidence: 'platform',
+      ...(binding.project_id && state==='accepted' && (action==='create'||action==='resume') ? {platform_project_id:binding.project_id} : {}),
       operation_id: operationId, platform_session_id: binding.id, ...details, ...more, ...(execution ? {execution} : {}),
     };
     insertPlatformFact(source, fact);
@@ -868,6 +924,7 @@ function insertPlatformFact(source: Source, fact: SessionLifecycleFact) {
   );
   const row = rowFor(source);
   if (row) {
+    if(fact.state==='accepted'&&(fact.action==='create'||fact.action==='resume'))notifyProvider(source);
     const summary = readJson<SessionMetadata>(row.summary);
     summary.revision = Math.max(Date.now(), row.revision + 1);
     source.db.prepare('UPDATE session_statistics_sources SET revision=?,summary=? WHERE source=?')

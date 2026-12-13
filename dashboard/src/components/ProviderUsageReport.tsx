@@ -1,4 +1,4 @@
-import {useMemo,useState,type ReactNode} from 'react';
+import {useEffect,useMemo,useState,type ReactNode} from 'react';
 import {useQuery} from '@tanstack/react-query';
 import {ChevronRight,Folder,Cpu} from 'lucide-react';
 import {fetchJSON} from '../lib/api';
@@ -9,6 +9,7 @@ import {useUsageTable,usageFieldDescriptions} from './use-usage-table';
 import {usageDateRange,usageRangeLabel} from './usage-date-range';
 import {allocateUsagePeriods} from './usage-period-allocation';
 import {formatEstimatedTokenCost} from './estimated-token-cost';
+import {ProviderDiagnostics, type ProviderPage} from './ProviderDiagnostics';
 export type UsageRebuild={state:'running'|'completed'|'failed';error?:string};
 export type Usage={storage?:{kind:'csv'|'database';path:string};quota_hours?:Array<{hour:string;quota:number}>;quota_range?:{start:string|null;end:string|null;gaps?:number};timezone_pending?:string|null;unassigned?:{tokens:Record<string,number|null>;requests:number;estimated_credits:number|null;estimated_usd?:number|null}|null;initialized?:boolean;report_pending?:boolean;checked_at:string|null;partial:boolean;error:string|null;rows:Row[];timezone:string;credit_rate_date?:string;usd_rate_date?:string;progress?:{history_files?:number;files_selected?:number;mode?:string;day?:string;files_total:number;files_complete:number;bytes_total:number;bytes_read:number}|null};
 export const numeric=(n:number|null|undefined)=>n==null?'—':n.toLocaleString(undefined,{maximumFractionDigits:2});
@@ -31,10 +32,22 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
  const [dimension,setDimension]=useState<Dimension>('day');
  const [search,setSearch]=useState(''),[from,setFrom]=useState(''),[to,setTo]=useState(''),[page,setPage]=useState(0);
  const hourly=dimension==='hour';
+ const remote=useUsageTable([],dimension);
+ const [version,setVersion]=useState('');
+ const [term,setTerm]=useState('');
+ useEffect(()=>{const timer=setTimeout(()=>setTerm(search),250);return ()=>clearTimeout(timer);},[search]);
+ const params=new URLSearchParams({dimension});
+ if(from)params.set('from',from);
+ if(to)params.set('to',to);
+ if(term)params.set('search',term);
+ if(remote.table.sort){params.set('sort',remote.table.sort.key);params.set('direction',remote.table.sort.direction);}
+ if(Object.keys(remote.table.filters).length)params.set('filters',JSON.stringify(remote.table.filters));
+ const root=path+'?'+params;
+ const url=live?root+(page?`&page=${page}&version=${version}`:''):path+(hourly?'?granularity=hour':'');
  const usage=useQuery({
-  queryKey:[...queryKey,hourly],
-  queryFn:({signal})=>fetchJSON<{usage:Usage;rebuild?:UsageRebuild;sources?:Array<{environment:string;history:string[];cache:string}>}>(
-   path+(hourly?'?granularity=hour':''),
+  queryKey:[...queryKey,live?url:hourly],
+  queryFn:({signal})=>fetchJSON<{usage:Usage&Partial<ProviderPage>;rebuild?:UsageRebuild;sources?:Array<{environment:string;history:string[];cache:string}>}>(
+   url,
    {signal:AbortSignal.any([signal,AbortSignal.timeout(20_000)])},
   ),
   retry:false,
@@ -42,17 +55,29 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
   refetchInterval:query=>query.state.data?.rebuild?.state==='running'||query.state.data?.usage.report_pending!==undefined?5000:300_000,
  });
  const data=usage.isError && live ? undefined : usage.data?.usage;
+ useEffect(()=>{
+   if(live&&data?.version&&data.page!==undefined&&data.page!==page){setPage(data.page);setExpansion({});}
+ },[live,data,page]);
  const reportError=data?.report_pending===false?data.error:null;
  const pricing=(data as (Usage&{api_pricing?:{currency:string;timezone?:string;today:ApiCost&{date:string;partial:boolean}}})|undefined)?.api_pricing;
  const currency=numericOnly?'':pricing?.currency;
  const timezone=data?.timezone||Intl.DateTimeFormat().resolvedOptions().timeZone;
  const collectionTime=(value:string)=>new Intl.DateTimeFormat('zh-CN',{timeZone:timezone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).format(new Date(value));
  const zoneLabel=data?.timezone_pending?`原缓存 ${timezone} · 本地日期重建中`:`本地时间（${timezone}）`;
- const reportRange=useMemo(()=>usageDateRange(from,to,dimension,[...(data?.rows||[]).map(row=>row.date),...(data?.quota_hours||[]).map(sample=>sample.hour.slice(0,10))]),[data,from,to,dimension]);
+ const reportRange=useMemo(()=>data?.range??usageDateRange(from,to,dimension,[...(data?.rows||[]).map(row=>row.date),...(data?.quota_hours||[]).map(sample=>sample.hour.slice(0,10))]),[data,from,to,dimension]);
  const datedRows=useMemo(()=>(data?.rows||[]).filter(r=>(!reportRange.from||r.date>=reportRange.from)&&(!reportRange.to||r.date<=reportRange.to)),[data,reportRange]);
  const filteredRows=useMemo(()=>{const dated=datedRows;const hours=(data?.quota_hours||[]).filter(h=>(!reportRange.from||h.hour.slice(0,10)>=reportRange.from)&&(!reportRange.to||h.hour.slice(0,10)<=reportRange.to));const allocated=!apiMode&&(data?.quota_hours||dimension==='total')?allocateUsagePeriods(dated,hours,dimension):dated;return allocated.filter(r=>!search||`${r.cwd} ${r.project_name||''}`.toLowerCase().includes(search.toLowerCase()));},[data,datedRows,reportRange,search,apiMode,dimension]);
- const {rows,groups,table,amountTotals}=useUsageTable(filteredRows,dimension,datedRows,reportRange);
- const pages=Math.max(1,Math.ceil(groups.length/10)),currentPage=Math.min(page,pages-1),shown=groups.slice(currentPage*10,currentPage*10+10);
+ const local=useUsageTable(filteredRows,dimension,datedRows,reportRange);
+ const {rows,amountTotals}=local;
+ const table=live?{...remote.table,
+   toggleSort(key:string){setPage(0);remote.table.toggleSort(key);},
+   setFilter(...args:Parameters<typeof remote.table.setFilter>){setPage(0);remote.table.setFilter(...args);},
+ }:local.table;
+ const groups=data?.groups??local.groups;
+ const count=data?.total??groups.length;
+ const pages=Math.max(1,Math.ceil(count/10)),currentPage=data?.page??Math.min(page,pages-1),shown=live?groups:groups.slice(currentPage*10,currentPage*10+10);
+ const children=live&&data?.version?{root,version:data.version,queryKey,refresh:()=>void usage.refetch()}:undefined;
+ function move(next:number){setVersion(data?.version??'');setPage(next);setExpansion({});}
  const input=sum(rows,'input_tokens'),cached=sum(rows,'cached_input_tokens'),cacheRate=input!==null&&input>0&&cached!==null&&cached<=input?cached/input*100:null;
  const incompletePricing=!!data?.rows.some(row=>row.models?.length?row.models.some(model=>model.estimated_usd==null||!!model.usd_coverage&&model.usd_coverage.covered<model.usd_coverage.total):row.estimated_usd==null||!!row.usd_coverage&&row.usd_coverage.covered<row.usd_coverage.total);
  const summaryMetrics=useMemo(()=>{
@@ -64,7 +89,7 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
  const periodName=dimension==='total'?'范围':dimension==='hour'?'小时':dimension==='day'?'日期':dimension==='week'?'周期':'月份';
  const usageColumns=<colgroup>{displayTable.columns.map(({key})=><col key={key} className={`ci-usage-col-${key}`}/>)}</colgroup>;
  const estimate = pricing ? <span title={`今日预估 Token 费用（${pricing.timezone==='Asia/Shanghai'||!pricing.timezone?'北京时间':pricing.timezone} ${pricing.today.date}）`}>
-   {formatApiCost(pricing.today.amount,currency??'')}{pricing.today.partial&&' · 部分统计'}
+   {live&&!pricing.today.coverage.total?(data?.initialized?'今日无请求':'待采集'):live&&pricing.today.amount==null?'缺少估价':formatApiCost(pricing.today.amount,currency??'')}{pricing.today.partial&&pricing.today.amount!=null&&' · 部分统计'}
  </span> : usage.isPending ? '读取中…' : '未提供';
  function tableContent({tabs,actions,refresh=usage.refetch}: {
   tabs?:ReactNode; actions?:ReactNode; refresh?:()=>void;
@@ -73,7 +98,7 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
     <div className="ci-toolbar">{!apiMode&&tabs}<label>统计维度 <select aria-label="统计维度" value={dimension} onChange={e=>{setDimension(e.target.value as Dimension);setPage(0);setExpansion({});}}>{Object.entries(dimensionLabels).map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label><input aria-label="搜索项目或目录" placeholder="搜索项目名称或工作目录" value={search} onChange={e=>{setSearch(e.target.value);setPage(0);}}/><label>日期 <input type="date" aria-label="开始日期" value={from} onChange={e=>{setFrom(e.target.value);setPage(0);}}/>—<input type="date" aria-label="结束日期" value={to} onChange={e=>{setTo(e.target.value);setPage(0);}}/></label><button className="ci-button" onClick={()=>{table.reset();setSearch('');setFrom('');setTo('');setPage(0);}}>清除全部</button><button className="ci-button" onClick={()=>setExpansion(Object.fromEntries(treeKeys(shown).map(key=>[key,true])))}>展开本页</button><button className="ci-button" onClick={()=>setExpansion(Object.fromEntries(treeKeys(groups).map(key=>[key,false])))}>收起全部</button>
     {actions}
     </div>
-    <div className="ci-observation" title={[
+    {live&&data?.sources&&data.summary?<ProviderDiagnostics data={data as Usage&ProviderPage} time={collectionTime}/>:<div className="ci-observation" title={[
       data?.error,
       data?.progress && `历史文件 ${numeric(data.progress.history_files)}；本轮读取 ${numeric(data.progress.bytes_read/1048576)} MB`,
       !apiMode && data?.quota_range?.start && data.quota_range.end && `额度采样 ${collectionTime(data.quota_range.start)} ～ ${collectionTime(data.quota_range.end)}`,
@@ -86,13 +111,13 @@ export function useProviderUsage(queryKey:string[], path:string, apiMode:boolean
       <span className="ci-source" title={data?.storage?.path}>{data?.storage?<>{data.storage.kind==='csv'?'CSV 目录':'数据库'}：{data.storage.path}</>:'统计来源待确认'}</span>
       {live ? <span>报表读取：{data?.checked_at?collectionTime(data.checked_at):'尚未完成'}</span> : <span title="这份用量报表最近一次成功采集的完成时间；合并多个环境时采用最早检查点">用量报表采集：{data?.checked_at?collectionTime(data.checked_at):'尚未完成'}</span>}
       {(reportRange.from||reportRange.to)&&<span className="ci-report-range" title={dimension==='week'?'日期选择扩展为完整自然周（周一至周日）':dimension==='month'?'日期选择扩展为完整自然月':'严格按所选起止日期统计，包含起止当天'}>统计范围：{usageRangeLabel(reportRange)}</span>}
-    </div>
+    </div>}
     {rows.some(row=>!row.models?.length)&&<p className="ci-notice" role="status">部分项目的模型明细未返回，请刷新；若仍未恢复，请检查后台服务版本。</p>}
     <TableFrame label="用量统计" className="ci-table-scroll ci-usage-table-scroll" tableClassName={`ci-table ci-usage-table${apiMode?' ci-usage-table-api':''}`} columns={usageColumns} header={<TableHeaders model={displayTable}/> }>
      {!groups.length&&<TableStateRow columnCount={displayTable.columns.length}>{usage.isPending?'正在读取缓存…':usage.isError?<span role="alert">读取用量报表失败。<button className="ci-button ml-2" onClick={()=>refresh()}>重试</button></span>:reportError??(data?.report_pending?'后台报表生成后自动显示':'所选范围暂无用量记录')}</TableStateRow>}
-     {shown.map((node,index)=><Group key={node.key} node={node} amountTotal={byPeriod?amountTotals.get(node.key)??null:rangeTotal} depth={0} apiMode={apiMode} currency={currency} defaultOpen={currentPage===0&&index===0} expansion={expansion} setExpansion={setExpansion}/>)}
+     {shown.map((node,index)=><Group key={node.key} remote={children} node={node} amountTotal={byPeriod?amountTotals.get(node.key)??null:rangeTotal} depth={0} apiMode={apiMode} currency={currency} defaultOpen={!live&&currentPage===0&&index===0} expansion={expansion} setExpansion={setExpansion}/>)}
     </TableFrame>
-    <div className="ci-pagination"><span>{groups.length} 个{byPeriod?periodName:dimensionLabels[dimension]} · {new Set(rows.map(row=>JSON.stringify([row.date,row.cwd]))).size} 条日期｜项目记录</span><button className="ci-button" disabled={currentPage===0} onClick={()=>setPage(currentPage-1)}>上一页</button><span>{currentPage+1} ｜ {pages}</span><button className="ci-button" disabled={currentPage+1>=pages} onClick={()=>setPage(currentPage+1)}>下一页</button></div>
+    <div className="ci-pagination"><span>{count} 个{byPeriod?periodName:dimensionLabels[dimension]} · {live?`${numeric(data?.summary?.tokens.total_tokens)} Token`:`${new Set(rows.map(row=>JSON.stringify([row.date,row.cwd]))).size} 条日期｜项目记录`}</span><button className="ci-button" disabled={currentPage===0} onClick={()=>move(currentPage-1)}>上一页</button><span>{currentPage+1} ｜ {pages}</span><button className="ci-button" disabled={currentPage+1>=pages} onClick={()=>move(currentPage+1)}>下一页</button></div>
     {apiMode?<p className="ci-footnote">日期按本地时间，周从周一开始；周、月扩展为完整自然周期，总量严格按所选日期统计。余额与实际扣费来自上游；Token 来自本地历史。</p>:<p className="ci-footnote">金额按 {data?.usd_rate_date||'当前'} 官方模型 API 费率、逐请求上下文档位及 Token 用量估算为 USD 等值；这是用量参考，不是实际账单。Codex Credits 另行统计；带 * 表示部分请求缺少官方费率或逐请求明细，无法完整估算时显示 —。占比以实际统计范围内{byPeriod?`对应${periodName}`:'全部范围'}全部项目及模型的预估金额为分母，搜索与字段筛选不改变分母。<a href="https://learn.chatgpt.com/docs/pricing" target="_blank" rel="noreferrer">费率依据</a></p>}
    </section>;
  }
@@ -118,8 +143,33 @@ function MetricCells({row,amountTotal,apiMode,currency}:{row:Metrics;amountTotal
  const cell=({key,count,cost}:ReturnType<typeof tokenMetrics>[number])=><td key={key} data-field-description={usageFieldDescriptions[key]} title={count==null?undefined:`${count.toLocaleString()} Token`}>{count==null?'':compact(count)}<span className="ci-token-cost" title={costTitle}> ({cost})</span></td>;
  return <>{metrics.slice(0,3).map(cell)}<td data-field-description={usageFieldDescriptions.hit}>{input!=null&&cached!=null&&cached<=input&&input>0?`${(cached/input*100).toFixed(1)}%`:''}</td>{metrics.slice(3).map(cell)}{!apiMode&&<><UsageCostCell row={row}/><td data-field-description={usageFieldDescriptions.share}>{amountTotal&&amount!==null?`${(amount/amountTotal*100).toFixed(1)}%`:''}</td></>}</>;
 }
-function Group({node,amountTotal,depth,apiMode,currency,defaultOpen=false,expansion,setExpansion}:{node:UsageGroup;amountTotal:number|null;depth:number;apiMode:boolean;currency?:string;defaultOpen?:boolean;expansion:Record<string,boolean>;setExpansion:React.Dispatch<React.SetStateAction<Record<string,boolean>>>}){
- const open=expansion[node.key]??defaultOpen,childKind=node.children[0]?.kind;
- const count=node.missingModels&&childKind==='model'?'模型明细不可用':node.children.length?`${node.children.length} ${childKind==='project'?'项目':childKind==='model'?'模型':'日期'}`:'';
- return <><tr className={depth===0?'ci-day':node.kind==='model'?'ci-model':'ci-project'}><td data-field-description={usageFieldDescriptions.label}><div className="ci-group-label" style={{paddingLeft:depth*20}}>{node.children.length>0?<button className="ci-model-toggle" aria-label={`${open?'收起':'展开'} ${node.label}${node.kind==='project'&&childKind==='model'?' 模型':''}`} aria-expanded={open} onClick={()=>setExpansion(p=>({...p,[node.key]:!open}))}><ChevronRight size={13} style={{transform:open?'rotate(90deg)':undefined}}/></button>:<span className="ci-model-toggle-spacer" aria-hidden="true"/>}{node.kind==='project'?<Folder size={14}/>:node.kind==='model'?<Cpu size={14}/>:null}<span className="ci-group-title" title={node.title||node.label}>{node.label}</span>{count&&<span className="ci-count">{count}</span>}</div></td><td data-field-description={usageFieldDescriptions.cwd} className="ci-directory-cell" title={node.kind==='project'?node.detail:undefined}>{node.kind==='project'?node.detail||'':null}</td><MetricCells row={node.metrics} amountTotal={amountTotal} apiMode={apiMode} currency={currency}/></tr>{open&&node.children.map(child=><Group key={child.key} node={child} amountTotal={amountTotal} depth={depth+1} apiMode={apiMode} currency={currency} expansion={expansion} setExpansion={setExpansion}/>)}</>;
+type Remote={root:string;version:string;queryKey:string[];refresh:()=>void};
+type GroupProps={node:UsageGroup;remote?:Remote;amountTotal:number|null;depth:number;apiMode:boolean;currency?:string;defaultOpen?:boolean;expansion:Record<string,boolean>;setExpansion:React.Dispatch<React.SetStateAction<Record<string,boolean>>>};
+function ChildPage(props:GroupProps&{remote:Remote}){
+ const {remote,node}=props;
+ const [page,setPage]=useState(0);
+ const url=remote.root+'&'+new URLSearchParams({version:remote.version,parent:node.key,page:String(page),limit:'25'});
+ const result=useQuery({queryKey:[...remote.queryKey,url],queryFn:({signal})=>fetchJSON<{usage:ProviderPage}>(url,{signal}),retry:false,staleTime:300_000});
+ const data=result.data?.usage;
+ const obsolete=data&&data.version!==remote.version;
+ useEffect(()=>{if(obsolete)remote.refresh();},[obsolete]);
+ if(result.isError)return <TableStateRow columnCount={9}><button onClick={()=>void result.refetch()}>明细读取失败，重试</button></TableStateRow>;
+ if(!data||obsolete)return <TableStateRow columnCount={9}>读取明细中…</TableStateRow>;
+ return <>{data.groups.map(child=><Group {...props} node={child} depth={props.depth+1} defaultOpen={false} key={child.key}/>)}
+   {data.total>25&&<tr><td colSpan={9}><div className="ci-pagination"><button className="ci-button" disabled={!page} onClick={()=>setPage(page-1)}>上一页明细</button>
+     {page+1} / {Math.ceil(data.total/25)}<button className="ci-button" disabled={(page+1)*25>=data.total} onClick={()=>setPage(page+1)}>下一页明细</button></div></td></tr>}
+ </>;
+}
+function Group(props:GroupProps){
+ const {node,amountTotal,depth,apiMode,currency,defaultOpen=false,expansion,setExpansion,remote}=props;
+ const open=expansion[node.key]??defaultOpen,childKind=node.childKind??node.children[0]?.kind;
+ const size=node.childCount??node.children.length;
+ const count=node.missingModels&&childKind==='model'?'模型明细不可用':size?`${size} ${childKind==='project'?'项目':childKind==='model'?'模型':'日期'}`:'';
+ return <><tr className={depth===0?'ci-day':node.kind==='model'?'ci-model':'ci-project'}>
+   <td data-field-description={usageFieldDescriptions.label}><div className="ci-group-label" style={{paddingLeft:depth*20}}>
+    {size>0?<button className="ci-model-toggle" aria-label={`${open?'收起':'展开'} ${node.label}${node.kind==='project'&&childKind==='model'?' 模型':''}`} aria-expanded={open} onClick={()=>setExpansion(p=>({...p,[node.key]:!open}))}><ChevronRight size={13} style={{transform:open?'rotate(90deg)':undefined}}/></button>:<span className="ci-model-toggle-spacer" aria-hidden="true"/>}
+    {node.kind==='project'?<Folder size={14}/>:node.kind==='model'?<Cpu size={14}/>:null}<span className="ci-group-title" title={node.title||node.label}>{node.label}</span>{count&&<span className="ci-count">{count}</span>}
+   </div></td><td data-field-description={usageFieldDescriptions.cwd} className="ci-directory-cell" title={node.kind==='project'?node.detail:undefined}>{node.kind==='project'?node.detail||'':null}</td>
+   <MetricCells row={node.metrics} amountTotal={amountTotal} apiMode={apiMode} currency={currency}/></tr>
+   {open&&size>0&&(remote?<ChildPage {...props} remote={remote} key={remote.root+remote.version}/>:node.children.map(child=><Group {...props} key={child.key} node={child} defaultOpen={false} depth={depth+1}/>))}</>;
 }

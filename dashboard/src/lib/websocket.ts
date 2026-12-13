@@ -8,6 +8,7 @@ import {cacheSessionRuntime} from './session-runtime-cache';
 let queryClientRef: QueryClient | null = null;
 export const DAILY_USAGE_QUERY_KEY = ['daily-user-usage'] as const;
 let dailyUsageTimer: ReturnType<typeof setTimeout> | undefined;
+const providerTimers=new Map<string,ReturnType<typeof setTimeout>>();
 const codexQueryGroups = {
   account: [['agent-weekly-quota', 'codex'], ['codex-reset-credits'], ['codex-engine-balance']],
   insights: [['codex-insights'], ['codex-group-insights']],
@@ -43,6 +44,8 @@ const knowledgeProjects = new Set<string>();
 let refreshAllKnowledgeCards = false;
 
 export function setQueryClient(qc: QueryClient) {
+  for(const timer of providerTimers.values())clearTimeout(timer);
+  providerTimers.clear();
   clearKnowledgeCardsRefresh();
   clearTimeout(dailyUsageTimer);
   dailyUsageTimer = undefined;
@@ -277,6 +280,18 @@ export function connectStream() {
       }
       if (event.type === 'codex.insights.updated') {
         scheduleCodexRefresh('insights');
+        return;
+      }
+      if(event.type==='provider.usage.updated'){
+        const {agent,environment}=JSON.parse(event.data||'{}');
+        if(agent==='claude'&&typeof environment==='string'&&!providerTimers.has(environment)){
+          providerTimers.set(environment,setTimeout(()=>{
+            providerTimers.delete(environment);
+            const queryKey=['claude-insights',environment];
+            void queryClientRef?.cancelQueries({queryKey});
+            void queryClientRef?.invalidateQueries({queryKey,refetchType:focusManager.isFocused()?'active':'none'});
+          },1500));
+        }
         return;
       }
       if (event.type === 'user.daily-usage') {

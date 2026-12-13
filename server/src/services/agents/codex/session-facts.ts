@@ -63,16 +63,16 @@ export const codexSessionFacts: AgentSessionFactsPort = {
       if (!root || homes.filter(candidate => candidate.root === root).length !== 1) continue;
       for (const directory of ['sessions','archived_sessions']) {
         for await (const path of statisticsFiles(join(root,directory), 5)) {
+          if (!path) { yield null; continue; }
           const id = /^rollout-.*?([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\.jsonl$/i.exec(basename(path))?.[1];
           if (!id) continue;
-          // A paged fork is projected from its authorized flattened mirror.
-          const sample = readFilePrefix(path, 4096);
-          if (sample.split('\n',1)[0].includes('"history_base"')) continue;
           yield {path, context: {session: {agent_id:'codex', agent_environment_id:environment.id}, nativeId:id, projectPath:null}};
         }
       }
     }
   },
+  // A paged fork is projected from its authorized flattened mirror.
+  acceptInventoryFile: path => !readFilePrefix(path,4096).split('\n',1)[0].includes('"history_base"'),
   async preserveAccountUsage(context) {
     if (!context.nativeId || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(context.nativeId)) return;
     const { runUsageJob } = await import('./usage-collection-jobs.js');
