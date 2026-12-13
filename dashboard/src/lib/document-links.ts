@@ -1,4 +1,18 @@
+import {isWithinExplorerRoot, normalizeExplorerPath} from './explorer-path';
+
 export interface FileSourcePosition { line: number; column?: number }
+
+export function resolveDocumentPath(source: string | undefined, directory: string, rootPath = directory): string | null {
+  if (!source || source.startsWith('//') || source.startsWith('#') || source.startsWith('?')
+    || /^[a-z][a-z\d+.-]*:/i.test(source)) return null;
+  try {
+    const decoded = decodeURIComponent(source.split(/[?#]/, 1)[0]);
+    const path = normalizeExplorerPath(decoded.startsWith('/') ? decoded : `${directory}/${decoded}`);
+    return path && isWithinExplorerRoot(path, rootPath) ? path : null;
+  } catch {
+    return null;
+  }
+}
 
 /** Match the heading anchors commonly emitted in Markdown, including CJK
  * text and the numbered suffixes used for repeated headings. */

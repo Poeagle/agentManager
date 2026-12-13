@@ -7,7 +7,7 @@ import { conversationClientId } from '../lib/conversation-timeline';
 import { SkillPackagePreview } from './CollaborationSkillPanel';
 import { KnowledgeArchiveDialog } from './KnowledgeArchiveDialog';
 import { KnowledgeFileDialog } from './KnowledgeFileDialog';
-import { MarkdownFileView } from './MarkdownFileView';
+import { KnowledgeMarkdown } from './KnowledgeMarkdown';
 import { PersonalKnowledgeAccessDialog } from './PersonalKnowledgeAccessDialog';
 import { DataTable } from './table/DataTable';
 import { useTableModel, type TableColumn } from './table/use-table-model';
@@ -181,7 +181,8 @@ export function ProjectKnowledgePanel({ projects, currentUserId, onBack }: {
           </div> : legacyDraftId ? (legacy.isFetching && <p role="status" className="text-xs">正在读取草稿…</p>)
           : entry ? <article className="min-w-0">
             {actions}{reads}
-            {detail.data?.content != null ? <MarkdownFileView key={entry.id} content={detail.data.content} /> : <KnowledgeText content={null} />}
+            {detail.data?.content != null ? <KnowledgeMarkdown key={entry.id} content={detail.data.content}
+              projectId={projectId} projectPath={projects.find(project => project.id === projectId)?.path} showSource /> : <KnowledgeText content={null} />}
             {provenance}
           </article> : detail.isFetching && <p role="status" className="text-xs">正在读取条目…</p>}
       </KnowledgeFileDialog>;

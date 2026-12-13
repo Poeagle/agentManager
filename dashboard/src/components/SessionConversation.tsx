@@ -1874,7 +1874,7 @@ export function SessionConversation({
     const records = feedbackByInput?.get(nextInput);
     if (!changes && !records) return;
     return <>
-      {changes && <SessionKnowledgeCards tabId={session.id} changes={changes} />}
+      {changes && <SessionKnowledgeCards tabId={session.id} changes={changes} projectId={session.project_id} projectPath={projectPath} />}
       {records && <SessionFeedbackCards tabId={session.id} nativeId={feedbackNativeId!} records={records} />}
     </>;
   };
