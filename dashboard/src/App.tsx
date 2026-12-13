@@ -983,7 +983,7 @@ function Dashboard({ authUser, onLogout }: { authUser: AuthUser; onLogout: () =>
                         disabled={!project || projectOpenModes(project, harnessUrl).length === 0}
                         onClick={() => setCreateSessionProjectId(tab.projectId)}
                       >
-                        <Plus size={15} aria-hidden="true" />
+                        <Plus size={14} aria-hidden="true" />
                       </button>
                       <button
                         onClick={(e) => {

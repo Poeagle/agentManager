@@ -315,7 +315,7 @@ it('renders Claude through the same conversation structure as every other agent'
   expect(screen.getByText('Read')).toBeVisible();
   expect(screen.getByText('Read')).toBeVisible();
   expect(screen.getByText('The project is ready.')).toBeVisible();
-  expect(screen.getByText('Claude')).toBeInTheDocument();
+  expect(screen.getAllByRole('img',{name:'Claude'})[0]).toBeVisible();
   expect(document.querySelector('.session-chat-tool-compact')).toBeNull();
   expect(document.querySelector('.session-chat-tool summary')).toHaveTextContent('Read完成');
   expect(document.querySelector('.session-chat-message.assistant')).toBeInTheDocument();

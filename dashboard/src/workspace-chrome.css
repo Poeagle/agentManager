@@ -403,7 +403,9 @@
 .workspace-project-item { flex-shrink: 0; min-width: 0; }
 .workspace-project-row { min-width: 0; height: 28px; gap: 4px; padding-left: 2px; }
 .workspace-project-row .workspace-tab-button { flex: 1; max-width: none; height: 100%; }
-.workspace-project-row .workspace-tab-close { top: 3px; }
+.workspace-project-row:has(> .workspace-project-history) { padding-right: 2px; gap: 0; }
+.workspace-project-row:has(> .workspace-project-history) .workspace-tab-button { margin-inline: 4px; }
+.workspace-project-row .workspace-project-create + .workspace-tab-close { position: static; flex: 0 0 22px; }
 :is(.workspace-project-create, .workspace-project-history) { width: 22px; height: 22px; }
 :is(.workspace-project-create, .workspace-project-history):hover:not(:disabled) { background: var(--bg-primary); color: var(--accent); }
 :is(.workspace-project-disclosure, .workspace-session-disclosure) {

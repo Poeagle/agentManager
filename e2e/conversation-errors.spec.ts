@@ -24,7 +24,7 @@ test('native retries recover on live tool activity and terminal failures survive
     messages:[],busy:true,stage:'tools',turn_id:turn,activities:[{id:'test-tool',label:'Run command · verify',status:'running',
       turn_id:turn,after_message_id:null,started_at:'2026-10-30T07:30:01Z'}]}));});
   await page.goto('/');const chat=page.getByRole('region',{name:'会话对话'}).filter({visible:true});
-  await expect(chat.getByText('执行验证任务',{exact:true})).toBeVisible();await expect(chat.getByText('In progress',{exact:true})).toBeVisible();
+  await expect(chat.getByText('执行验证任务',{exact:true})).toBeVisible();await expect(chat.getByRole('img',{name:'In progress'})).toBeVisible();
   const text='Selected model is at capacity. Please try a different model.';
   const errorId=createHash('sha256').update(JSON.stringify([turn,'error','server_overloaded',text])).digest('hex').slice(0,32);
   const failure={id:errorId,role:'assistant',phase:'error',text,turn_id:turn,timestamp:time,streaming:false,error:{code:'server_overloaded',will_retry:false}};
@@ -45,7 +45,7 @@ test('native retries recover on live tool activity and terminal failures survive
   await expect(hint).toBeHidden();
   await errorSummary.click();
   await expect(hint).toBeVisible();
-  await expect(chat.getByText('In progress',{exact:true})).toHaveCount(0);await expect(chat.locator('.session-chat-caret')).toHaveCount(0);
+  await expect(chat.getByRole('img',{name:'In progress'})).toHaveCount(0);await expect(chat.locator('.session-chat-caret')).toHaveCount(0);
   appendFileSync(log,entry({type:'task_complete',turn_id:turn,last_agent_message:null,error:{message:text,codex_error_info:'server_overloaded',additionalDetails:'PRIVATE DETAILS'}}));
   await expect.poll(async()=>{const result=await(await page.request.get(`/api/sessions/${session.id}/conversation`)).json();return result.messages.at(-1)?.phase;}).toBe('error');
   await expect(alert).toHaveCount(1);await expect(chat).not.toContainText('PRIVATE DETAILS');

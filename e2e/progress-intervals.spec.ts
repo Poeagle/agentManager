@@ -26,8 +26,8 @@ test('progress badges and folding keep metadata separate from the message conten
   const expandedProgress = chat.getByLabel('收起进展（2 条）').locator('.session-chat-message-statistics');
   await expect(expandedProgress).toHaveAttribute('title',/Usage for the Items in this Progress/);
   await expect(expandedProgress).toHaveAttribute('title',/Total 300[;]/);
-  await expect(chat.getByRole('region',{name:/^codex 进展$/i}).locator('.session-chat-kind')).toHaveText('progress');
-  await expect(chat.locator('.session-chat-message[data-phase="final"] .session-chat-kind')).toHaveText('Final answer');
+  await expect(chat.getByRole('region',{name:/^codex 进展$/i}).locator('.session-chat-kind')).toHaveAttribute('aria-label','Progress');
+  await expect(chat.locator('.session-chat-message[data-phase="final"] .session-chat-kind')).toHaveAttribute('aria-label','Final answer');
   await expect(chat.getByRole('region',{name:/^codex 进展$/i})).toHaveCSS('border-left-width','0px');
   await expect(chat.locator('.session-chat-message[data-phase="final"]')).toHaveCSS('border-left-width','0px');
   for (const label of [expandedProgress,chat.locator('[data-phase=final] .session-chat-message-statistics')]) {
@@ -47,7 +47,7 @@ test('progress badges and folding keep metadata separate from the message conten
   await checkRows();await chat.getByLabel('收起进展（2 条）').click();await expect(chat.getByText('First progress',{exact:true})).toBeHidden();await expect(chat.getByText('Finished',{exact:true})).toBeVisible();await chat.getByLabel('展开进展（2 条）').click();await expect(chat.locator('.conversation-inline-meta')).toHaveCount(0);
   const final=chat.locator('.session-chat-message[data-phase="final"]').filter({hasText:'Finished'});
   const finalHeading=final.locator('.session-chat-final-heading');
-  const badge=finalHeading.getByText('Final answer',{exact:true});
+  const badge=finalHeading.getByRole('img',{name:'Final answer'});
   const statistics=finalHeading.locator('.session-chat-message-statistics');
   const quote=finalHeading.getByRole('button',{name:'引用这条消息'});
   const copy=finalHeading.getByRole('button',{name:'复制Agent 回复'});
@@ -61,7 +61,7 @@ test('progress badges and folding keep metadata separate from the message conten
     expect(Math.abs(await centerY(element)-baseline)).toBeLessThan(3);
   }
   const progressHeading=chat.getByLabel('收起进展（2 条）');
-  const progressBadge=progressHeading.getByText('progress',{exact:true});
+  const progressBadge=progressHeading.getByRole('img',{name:'Progress',exact:true});
   const progressStatistics=progressHeading.locator('.session-chat-message-statistics');
   await expect(progressStatistics).toBeVisible();
   expect(Math.abs(await centerY(progressStatistics)-await centerY(progressBadge))).toBeLessThan(3);
@@ -74,7 +74,7 @@ test('progress badges and folding keep metadata separate from the message conten
   await expect(page.getByRole('button',{name:'对话',exact:true}).first()).toBeVisible();
   await page.screenshot({path:info.outputPath('progress-interval-english.png')});
   await page.setViewportSize({width:390,height:844});await checkRows();expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);await page.screenshot({path:info.outputPath('progress-cards-mobile.png')});
-  expect(await centerY(statistics)).toBeGreaterThan(await centerY(badge)+8);
+  expect(await statsEnd()).toBeLessThan((await finalHeading.locator('time').boundingBox())!.x);
   await expect(progressStatistics).toBeVisible();
   expect(Math.abs(await centerY(copy)-await centerY(quote))).toBeLessThan(3);
   expect(await statsEnd()).toBeLessThan((await quote.boundingBox())!.x);

@@ -565,7 +565,7 @@ describe('chat/raw terminal display',()=>{
     frame([]);typeDraft(screen.getByRole('textbox'),'请用通俗语言解释');
     fireEvent.click(screen.getByRole('button',{name:'发送消息',exact:true}));await waitFor(()=>expect(api.agent.sendInput).toHaveBeenCalled());
     expect(await screen.findByRole('status',{name:'等待 Agent 接收'})).toBeVisible();
-    expect(screen.getByRole('region',{name:/codex 进展/i})).toHaveTextContent('In progress');
+    expect(within(screen.getByRole('region',{name:/codex 进展/i})).getByRole('img',{name:'In progress'})).toBeVisible();
     expect(screen.queryByRole('status',{name:'正在执行的进展 1'})).not.toBeInTheDocument();
     const [,text,clientId]=vi.mocked(api.agent.sendInput).mock.calls[0];
     const echo={id:'followup-echo',role:'user',text,client_id:clientId,turn_id:'active',timestamp:new Date().toISOString()};

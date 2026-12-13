@@ -84,16 +84,26 @@ export function ConversationProgressSection({
   );
 }
 
+function MessageIdentity({agent,agentName,phase,active}:Pick<ProgressSummaryProps,'agent'|'agentName'> & {phase?:'progress'|'final';active?:boolean}) {
+  const label=phase==='final'?'Final answer':active?'In progress':'Progress';
+  return <>
+    <span className="session-chat-agent-icon" role="img" title={agentName} aria-label={agentName}>
+      <AgentIcon session={{agent}} className="h-[13px] w-[13px]"/>
+    </span>
+    {phase && <span className="session-chat-kind" role="img" title={label} aria-label={label}>
+      {phase==='final'?<Check size={13} aria-hidden="true"/>:<Loader2 size={13} aria-hidden="true" className={active?'motion-safe:animate-spin text-[var(--accent)]':undefined}/>}
+    </span>}
+  </>;
+}
+
 function ProgressSummary({agent,agentName,count,active,timestamp,progress,progressScope='total',completed,interrupted,elapsedMs,showStatistics=true}:ProgressSummaryProps) {
   return <>
-          <span aria-hidden="true"><AgentIcon session={{agent}} className="h-[13px] w-[13px]" /></span>
-          <span>{agentName}</span>
-          <span className="session-chat-kind">progress</span>
+          <MessageIdentity agent={agent} agentName={agentName} phase="progress" active={active}/>
           {showStatistics&&<span className="session-chat-progress-count">{count} {count === 1 ? "item" : "items"}</span>}
-          {showStatistics&&timestamp&&<span className="session-chat-progress-time" aria-label="进展时间"><MetadataTime at={timestamp}/></span>}
           {showStatistics&&!active&&(elapsedMs!=null?<time className="session-chat-progress-time" title="Elapsed time for this progress segment">Elapsed {formatElapsedEnglish(elapsedMs)}</time>:progressScope==='segment'?<span className="session-chat-progress-time" title="Segment timing is unavailable">Elapsed —</span>:null)}
-          {active ? <span className="session-chat-progress-live">In progress</span> : interrupted ? <span className="session-chat-progress-time">Interrupted</span> : completed ? <span className="session-chat-progress-time">Completed</span> : null}
+          {!active && (interrupted||completed) && <span className="session-chat-progress-time">{interrupted?'Interrupted':'Completed'}</span>}
           {showStatistics&&(progress||progressScope==='segment')&&<ConversationStatisticsLabel progress interval={!!progress&&!('segment' in progress)} statistics={progress?{...progress,sequence:0}:null}/>}
+          {showStatistics&&timestamp&&<span className="session-chat-timestamp" aria-label="进展时间"><MetadataTime at={timestamp}/></span>}
   </>;
 }
 
@@ -247,9 +257,7 @@ export const ConversationBubble = memo(function ConversationBubble({
   const deliveredReport = message.role === 'assistant' && channelReport?.status === 'sent' ? channelReport : undefined;
   const headerMetadata = message.role === "assistant" && !compact && message.phase === "final";
   const agentHeading = <>
-    <span aria-hidden="true"><AgentIcon session={{agent}} className="h-[13px] w-[13px]" /></span>
-    <span>{agentName}</span>
-    {headerMetadata && <span className="session-chat-kind"><Check size={13} aria-hidden="true" />Final answer</span>}
+    <MessageIdentity agent={agent} agentName={agentName} phase={headerMetadata?'final':undefined}/>
     {streaming && <span className="session-chat-writing">正在输出</span>}
   </>;
   const usage = showStatistics && message.role === "assistant" && (message.statistics || compact || message.phase === "final") && (
@@ -258,6 +266,14 @@ export const ConversationBubble = memo(function ConversationBubble({
       interval={message.phase === "commentary"||!!message.streaming}
     />
   );
+  const timestamp = observedAt && Number.isFinite(Date.parse(observedAt)) ? (
+    <time className={headerMetadata?'session-chat-timestamp':undefined}
+      aria-label={compact ? '进展完成时间' : undefined}
+      dateTime={observedAt}
+      title={waitingInput?'提交时间':metadataTimestampTitle({...message,timestamp:observedAt},compact)}>
+      {formatConversationTimestamp(observedAt)}
+    </time>
+  ) : compact ? <span className="session-chat-progress-time-unknown">Time pending</span> : null;
   const metadataFields = <>
     {headerMetadata && <span className="session-chat-final-identity">{agentHeading}</span>}
     {deliveredReport && <span className="session-chat-kind">
@@ -279,19 +295,7 @@ export const ConversationBubble = memo(function ConversationBubble({
         {cancelling ? "正在取消…" : "取消排队"}
       </button>
     )}
-    {observedAt && Number.isFinite(Date.parse(observedAt)) ? (
-      <time
-        aria-label={compact ? "进展完成时间" : undefined}
-        dateTime={observedAt}
-        title={waitingInput?'提交时间':metadataTimestampTitle({...message,timestamp:observedAt}, compact)}
-      >
-        {formatConversationTimestamp(observedAt)}
-      </time>
-    ) : compact ? (
-      <span className="session-chat-progress-time-unknown">
-        Time pending
-      </span>
-    ) : null}
+    {!headerMetadata && timestamp}
     {showStatistics && durationLabel && (
       <span
         className="session-chat-message-duration"
@@ -312,6 +316,7 @@ export const ConversationBubble = memo(function ConversationBubble({
     ) : (
       <span className="session-chat-message-meta">
         {headerMetadata ? <span className="session-chat-final-info">{metadataFields}</span> : metadataFields}
+        {headerMetadata && timestamp}
         {quoteButton}
         {!compact && message.role==='assistant' && (
           <button

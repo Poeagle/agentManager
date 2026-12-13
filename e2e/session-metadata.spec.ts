@@ -576,11 +576,18 @@ test('aligns scheduled inputs on the right and the compaction summary on the lef
     const icon = await summary.locator('.conversation-card-icon').boundingBox();
     await session.chat.screenshot({path:testInfo.outputPath(`alignment-${width}.png`)});
     const title = await summary.locator('.conversation-card-title').boundingBox();
-    for (const heading of [progress.first().locator('summary').first(), output.locator('.session-chat-final-identity')]) {
-      const agentIcon = await heading.locator(':scope > span').first().boundingBox();
-      const agentName = await heading.locator(':scope > span').nth(1).boundingBox();
+    for (const heading of [progress.first().locator('summary').first(), output.locator('.session-chat-final-meta')]) {
+      const agentIcon = await heading.locator('.session-chat-agent-icon').boundingBox();
+      const phase = await heading.locator('.session-chat-kind').boundingBox();
       expect(icon!.x).toBeCloseTo(agentIcon!.x, 0);
-      expect(title!.x).toBeCloseTo(agentName!.x, 0);
+      expect(title!.x).toBeCloseTo(phase!.x, 0);
+      const timestamp=heading.locator('.session-chat-timestamp');
+      await expect(timestamp).toHaveCSS('font-size','9px');
+      const date=(await timestamp.boundingBox())!;
+      const box=(await heading.boundingBox())!;
+      expect(box.x+box.width-date.x-date.width).toBeLessThan(65);
+      expect(Math.abs(agentIcon!.y+agentIcon!.height/2-phase!.y-phase!.height/2)).toBeLessThan(1);
+      await expect(heading).not.toContainText(/codex|progress|Final answer/i);
       await expect(heading.locator('.session-chat-kind')).toHaveCSS('border-width','0px');
       await expect(heading.locator('.session-chat-kind')).toHaveCSS('background-color','rgba(0, 0, 0, 0)');
     }

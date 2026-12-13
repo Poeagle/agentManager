@@ -16,13 +16,14 @@
 .session-chat-progress-toggle {cursor:pointer;list-style:none;user-select:none;margin-bottom:0;flex-wrap:wrap;}
 .session-chat-progress-toggle::-webkit-details-marker {display:none;}
 .session-chat-progress-disclosure[open]>.session-chat-progress-toggle {margin-bottom:10px;}
-.session-chat-progress-toggle .session-chat-progress-live {margin-left:0;}
+.session-chat-agent-icon {display:inline-flex;align-items:center;flex:none;min-height:20px;}
+.session-chat-timestamp {flex:none;margin-left:auto;white-space:nowrap;font-size:9px;line-height:20px;font-weight:400;color:var(--text-muted);font-variant-numeric:tabular-nums;}
+.session-chat-timestamp+.session-chat-progress-chevron {margin-left:0;}
 .session-chat-progress-chevron {flex:none;align-self:flex-start;margin:3px 0 0 auto;color:var(--text-secondary);}
 .session-chat-progress-disclosure[open]>.session-chat-progress-toggle>.session-chat-progress-chevron {transform:rotate(180deg);}
 .session-chat-progress-count {font-size:11px;font-weight:400;color:var(--text-muted);}
 .session-chat-progress-toggle .session-chat-message-statistics,.conversation-daily-usage {font-size:11px;font-weight:400;color:var(--text-secondary);}
 .session-chat-progress-time {font-size:11px;font-weight:400;color:var(--text-secondary);font-variant-numeric:tabular-nums;white-space:nowrap;}
-.session-chat-progress-live {margin-left:auto;font-size:11px;font-weight:400;color:var(--accent);}
 .session-chat-progress-entry {position:relative;padding:0 0 10px 28px;}
 .session-chat-progress-entry:last-child {padding-bottom:0;}
 .session-chat-progress-entry:not(:last-child)::before {content:'';position:absolute;left:8px;top:20px;bottom:2px;width:1px;background:var(--border);}
@@ -108,7 +109,7 @@
   margin-bottom: 4px;
 }
 .session-chat-progress-toggle>.session-chat-kind,.session-chat-final-identity>.session-chat-kind {
-  gap: 3px;
+  height: 20px;
   padding: 0;
   border: 0;
   background: transparent;
@@ -126,12 +127,14 @@
   font-size: 12px;
   font-weight: 600;
 }
-.session-chat-final-meta .session-chat-message-meta {align-items:flex-start;flex-wrap:nowrap;}
+.session-chat-final-meta .session-chat-message-meta {align-items:flex-start;flex-wrap:nowrap;gap:5px;}
+.session-chat-final-meta .session-chat-message-meta>button {margin-left:0;}
+.session-chat-final-meta .session-chat-timestamp {line-height:22px;}
 .session-chat-final-info {display:flex;flex:1;align-items:center;align-content:center;flex-wrap:wrap;min-width:0;min-height:22px;gap:2px 8px;}
 .session-chat-message-statistics {min-width:0;overflow-wrap:anywhere;}
 .session-chat-final-meta .session-chat-message-meta>button {flex:none;}
 .conversation-usage-slot {min-width:0;flex:1 1 4rem;line-height:20px;}
-.session-chat-progress-toggle:has(.conversation-usage-slot) {align-items:flex-start;}
+.session-chat-agent.session-chat-progress-toggle {align-items:flex-start;line-height:20px;}
 .session-chat-message-statistics[tabindex] {cursor:help;display:inline-block;max-width:100%;vertical-align:top;}
 .session-chat-message-statistics[tabindex]:not(:hover,:focus) .usage-detail {display:none;}
 .session-chat-message-final:has(.conversation-usage-slot):not(:has(.session-chat-message-statistics:is(:hover,:focus),.conversation-cache-drop-group:is(:hover,:focus-within))) .session-chat-body>:is(.conversation-cache-notice,.conversation-cache-drop-group),
@@ -264,9 +267,11 @@
 .session-chat-action button {margin-top:5px;text-decoration:underline;color:var(--accent);}
 .session-pane {display:flex;height:100%;min-height:0;flex-direction:column;}
 .session-pane-toolbar {display:flex;align-items:center;justify-content:space-between;height:34px;flex-shrink:0;border-bottom:1px solid color-mix(in srgb,var(--border) 55%,transparent);padding:0 12px;background:var(--bg-primary);font-size:11px;color:var(--text-muted);}
-.session-pane-switch {display:flex;gap:2px;background:var(--bg-secondary);border-radius:6px;padding:2px;}
-.session-pane-switch button {height:23px;padding:0 10px;border-radius:4px;color:var(--text-secondary);font-size:11px;}
-.session-pane-switch button[aria-pressed=true] {background:var(--bg-primary);color:var(--text-primary);box-shadow:0 1px 3px #0000000c;}
+.session-pane-switch {display:flex;align-items:center;gap:2px;}
+.session-pane-switch button {height:24px;padding:0 8px;color:var(--text-secondary);font-size:11px;}
+.session-pane-switch button[aria-pressed=true] {color:var(--accent);font-weight:600;}
+.session-pane-switch button:hover:not(:disabled) {color:var(--accent);}
+.session-pane-switch button:focus-visible {outline:2px solid var(--accent);outline-offset:-1px;}
 .session-pane-content {position:relative;min-height:0;flex:1;}
 .session-pane-warning {padding:5px 10px;background:var(--bg-secondary);color:var(--text-secondary);font-size:12px;border-bottom:1px solid var(--border);}
 @media(hover:none) {.session-chat-message-meta {opacity:1;}}
@@ -632,8 +637,6 @@ a:focus-visible .conversation-file-reference {outline:2px solid var(--accent);ou
 .session-pane-controls-slot {display:flex;align-items:center;flex-shrink:0;padding:0 5px;}
 .session-pane-controls-slot:empty {display:none;}
 .session-pane-inline-controls {position:absolute;right:5px;top:2px;z-index:9;}
-.session-pane-controls-slot .session-pane-switch {height:24px;padding:1px;}
-.session-pane-controls-slot .session-pane-switch button {height:22px;}
 @container(max-width:759px) {.conversation-width-handle,.conversation-navigator {display:none;}.session-chat-feed {width:calc(100% - 32px);padding:10px 0;}.session-chat-composer {padding:0 12px 5px;}.session-chat-composer>* {max-width:none;}.session-chat-action {width:calc(100% - 24px);}}
 @media(prefers-reduced-motion:reduce) {.conversation-nav-mark>span {transition:none;animation:none!important;}}
 .session-chat-input-tools {flex-wrap:wrap;}
@@ -727,9 +730,6 @@ button.session-chat-message-attachment:hover,.session-chat-inline-attachment-pre
 .session-chat-question-seat .conversation-interaction-body {max-height:min(42vh,340px);}
 
 
-.session-pane-switch button[aria-pressed="true"] {background:var(--accent,#3566eb);color:#fff;font-weight:600;box-shadow:0 1px 3px #0002;}
-.session-pane-switch button[aria-pressed="false"] {color:var(--text-secondary);}
-.session-pane-switch button[aria-pressed="false"]:hover {background:var(--bg-tertiary);color:var(--accent);}
 .session-pane-switch .session-pane-reload {display:flex;align-items:center;gap:4px;margin-left:4px;}
 .conversation-auto-context {color:var(--text-secondary);font-size:11px;}
 .conversation-auto-context-dialog {padding-block:8px 12px;}

@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 
-test('keeps chat scroll and the editor separate with pinned context and inline knowledge updates', async ({ page }) => {
+test('keeps chat scroll and the editor separate with pinned context and inline knowledge updates', async ({ page },testInfo) => {
   const auth = await (await page.request.get('/api/auth/status')).json();
   const login = await page.request.post(auth.needsSetup ? '/api/auth/setup' : '/api/auth/login', {
     data: { username: 'e2e-admin', password: 'test-password' },
@@ -88,6 +88,7 @@ Platform agent identity: {}
     message('current-catalog', [catalog, memory.replace('项目发布约定', '更新后的记忆标题')].join('\n\n'), 'developer'),
     message('long-input', '长消息\n' + Array.from({ length: 100 }, (_, index) => `历史内容 ${index + 1}`).join('\n'), 'user'),
     message('knowledge-input', '请保存这次经验', 'user'),
+    JSON.stringify({type:'response_item',timestamp:'2026-11-23T08:40:42.300Z',payload:{type:'message',id:'knowledge-answer',role:'assistant',phase:'final_answer',content:[{type:'output_text',text:'已完成验证。\n\n'+ '测试记录。\n\n'.repeat(24)+'已保存这次经验。'}]}}),
     JSON.stringify(scheduledInput),
   ].join('\n') + '\n');
   const change = { scope: 'project', kind: 'memory', id: 'layout', revision: 2, title: '对话布局经验',
@@ -123,6 +124,17 @@ Platform agent identity: {}
     const scheduled = chat.getByRole('button', { name: /定时任务 每日会话布局与详情弹窗巡检/ });
     const scroll = chat.locator('.session-chat-scroll');
     await expect(header).toBeVisible();
+    const projectRow=page.locator('.workspace-project-row:has(.workspace-project-history)').first();
+    await projectRow.hover();
+    const actions=projectRow.locator('.workspace-project-history svg,.workspace-project-create svg,.workspace-tab-close svg');
+    const [clock,plus,close]=await actions.evaluateAll(nodes=>nodes.map(node=>{
+      const rect=node.getBoundingClientRect();
+      return {x:rect.x+rect.width/2,y:rect.y+rect.height/2};
+    }));
+    expect(clock.y).toEqual(plus.y);
+    expect(close.y).toEqual(plus.y);
+    expect(plus.x-clock.x).toEqual(close.x-plus.x);
+    await page.screenshot({path:testInfo.outputPath('workspace-header.png')});
     await expect(panel).toBeHidden();
     await expect(scroll.getByRole('button', { name: /自动信息.*项目规则/ })).toHaveCount(0);
     await expect(scheduled).toBeVisible();
@@ -160,6 +172,19 @@ Platform agent identity: {}
       return {backgroundColor,borderColor,paddingInlineStart,minHeight,fontSize};
     };
     expect(await scheduled.evaluate(visual)).toEqual(await update.evaluate(visual));
+    const viewport=page.viewportSize()!;
+    for (const width of [1440,390]) {
+      await page.setViewportSize({width,height:800});
+      await update.scrollIntoViewIfNeeded();
+      const body=scroll.getByText('已保存这次经验。',{exact:true});
+      const icon=update.locator('.conversation-card-icon');
+      const label=update.locator('.conversation-card-label');
+      const left=(await body.boundingBox())!.x;
+      expect((await icon.boundingBox())!.x).toBeCloseTo(left,0);
+      expect((await label.boundingBox())!.x).toBeCloseTo(left+19,0);
+      await scroll.screenshot({path:testInfo.outputPath(`knowledge-${width}.png`)});
+    }
+    await page.setViewportSize(viewport);
     await update.click();
     const changeDetails = page.getByRole('dialog', { name: '对话布局经验' });
     await expect(changeDetails.getByText('新版本', { exact: true })).toBeVisible();
@@ -168,7 +193,11 @@ Platform agent identity: {}
     await expect(changeDetails.getByRole('region', { name: '正文' })).toContainText('新版本');
     await page.keyboard.press('Escape');
     const rawButton = page.getByRole('button', { name: '原始终端', exact: true });
+    const modes=page.getByRole('group',{name:'会话显示方式'});
+    await expect(modes).toHaveCSS('background-color','rgba(0, 0, 0, 0)');
+    await expect(modes.locator('[aria-pressed=true]')).toHaveCSS('background-color','rgba(0, 0, 0, 0)');
     await rawButton.click();
+    await expect(rawButton).toHaveCSS('box-shadow','none');
     const terminal = page.locator('.session-pane-content .xterm').filter({ visible: true });
     await expect(terminal).toBeVisible();
     await expect.poll(() => terminal.evaluate(node => {
