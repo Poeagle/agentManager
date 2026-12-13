@@ -273,6 +273,9 @@
 .session-pane-switch button:focus-visible {outline:2px solid var(--accent);outline-offset:-1px;}
 .session-pane-content {position:relative;min-height:0;flex:1;}
 .session-pane-warning {padding:5px 10px;background:var(--bg-secondary);color:var(--text-secondary);font-size:12px;border-bottom:1px solid var(--border);}
+.session-notification-error {display:flex;align-items:flex-start;gap:8px;color:var(--error);}
+.session-notification-error span {flex:1;max-height:25vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;}
+.session-notification-error button {display:grid;place-items:center;width:24px;height:24px;flex:none;}
 @media(hover:none) {.session-chat-message-meta {opacity:1;}}
 @media(prefers-reduced-motion:reduce) {.session-chat-caret,.session-chat-dots {animation:none;}}
 @media(max-width:639px) {.session-chat-feed {padding:20px 16px;}.session-chat-message {margin-bottom:20px;}.session-chat-message.user {max-width:92%;}.session-chat-message .markdown-preview {font-size:14px;}.session-chat-composer {padding:0 12px 5px;}.session-chat-action {width:calc(100% - 24px);}.session-pane-toolbar>span {max-width:45%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}}

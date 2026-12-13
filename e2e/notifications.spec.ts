@@ -103,6 +103,12 @@ test('keeps right-side reminders actionable across closed projects without a bel
     expect(toastBox!.x+toastBox!.width).toBeLessThanOrEqual(320);
     await errorToast.click();
     await expect(original).toBeVisible();
+    const failure = original.locator('[data-notification-focus] .session-chat-error-original');
+    await expect(failure).toHaveText('验证右侧报错提醒。');
+    await expect(failure).toBeInViewport();
+    await expect(errorToast).toHaveCount(0);
+    await page.setViewportSize({width:1280,height:860});
+    await expect(failure).toBeInViewport();
     expect((await(await page.request.get('/api/sessions')).json()).sessions).toHaveLength(2);
   }finally{
     try {

@@ -64,6 +64,7 @@ import {
   Sparkles,
   Square,
   ChevronDown,
+  X,
 } from "lucide-react";
 import {
   api,
@@ -2040,7 +2041,7 @@ export function SessionConversation({
   const submitDraft = batchMode ? stageBatch : canSend ? () => void send() : undefined;
   const questionActive =
     !!pendingQuestion && minimizedQuestion !== pendingQuestion.id;
-  const focusProgress=useRef({request:0,pages:0,done:false});
+  const focusProgress=useRef({request:0,pages:0,refreshed:false,done:false});
   const quoteRequest=useRef(0);
   const [quoteFocus,setQuoteFocus]=useState<{sessionId:string;target:ConversationFocus;previous?:ConversationFocus|null}|null>(null);
   const focusNativeId=agentNativeId(session)??page?.native_id;
@@ -2051,16 +2052,17 @@ export function SessionConversation({
     if(!focusNativeId)return;
     setQuoteFocus({sessionId:session.id,previous:focusTarget,target:{nativeId:focusNativeId,messageId,requestId:--quoteRequest.current}});
   },[session.id,focusTarget,focusNativeId]);
-  const [notificationFocusMissing,setNotificationFocusMissing]=useState(false);
+  const [missingFocus,setMissingFocus]=useState<ConversationFocus|null>(null);
+  const missingTarget = canRead && missingFocus === messageFocus && missingFocus?.nativeId === focusNativeId ? missingFocus : null;
   const focusVisible=useRef(onFocusTargetVisible);focusVisible.current=onFocusTargetVisible;
   const loadNotificationHistory=useRef(loadOlder);loadNotificationHistory.current=loadOlder;
   useConversationNotificationVisibility(readingRoot,session.id,agentNativeId(session),active,
-    JSON.stringify([messages.map(m=>[m.id,m.phase]),requests.map(r=>r.id),pendingQuestion?.id,questionActive]));
+    JSON.stringify([messages.map(m=>[m.id,m.phase]),requests.map(r=>r.id),pendingQuestion?.id,questionActive,missingTarget?.requestId]));
   useEffect(()=>{
     const focusTarget=messageFocus;
-    if(!active||!focusTarget||focusTarget.nativeId!==focusNativeId||loading)return;
+    if(!active||!canRead||!focusTarget||focusTarget.nativeId!==focusNativeId||loading)return;
     if(focusProgress.current.request!==focusTarget.requestId){
-      focusProgress.current={request:focusTarget.requestId,pages:0,done:false};setNotificationFocusMissing(false);
+      focusProgress.current={request:focusTarget.requestId,pages:0,refreshed:false,done:false};setMissingFocus(null);
       readingRoot.current?.querySelectorAll<HTMLElement>('[data-notification-focus]').forEach(node=>delete node.dataset.notificationFocus);
     }
     const progress=focusProgress.current;if(progress.done)return;
@@ -2069,22 +2071,33 @@ export function SessionConversation({
     if(pending&&(selectedQuestion!==pending.id||minimizedQuestion===pending.id)){
       setSelectedQuestion(pending.id);setMinimizedQuestion(null);return;
     }
-    const node=[...(readingRoot.current?.querySelectorAll<HTMLElement>('[data-chat-message-id],[data-interaction-id]')||[])].find(node=>
+    const node=[...(readingRoot.current?.querySelectorAll<HTMLElement>('[data-chat-message-id]:not(.session-notification-error),[data-interaction-id]')||[])].find(node=>
       !!focusTarget.messageId&&(node.dataset.chatMessageId===focusTarget.messageId||node.dataset.interactionId===focusTarget.messageId)
       ||!!source&&JSON.parse(node.dataset.questionIds||'[]').includes(source));
     if(node){
-      pinned.current=false;setNotificationFocusMissing(false);
+      pinned.current=false;setMissingFocus(null);
       const frame=requestAnimationFrame(()=>{
         if(focusedQuote)node.closest<HTMLDetailsElement>('details:not([open])')?.setAttribute('open','');
+        const errorCard = node.querySelector<HTMLDetailsElement>('details.session-chat-error-card');
+        if (errorCard) errorCard.open = true;
         node.scrollIntoView({block:'center'});
         node.dataset.notificationFocus='true';progress.done=true;
         if(!focusedQuote)focusVisible.current?.();
       });
       return()=>cancelAnimationFrame(frame);
     }
-    if(!older&&hasMore&&focusTarget.messageId&&!focusTarget.sourceId?.startsWith('interaction:')&&progress.pages<20){progress.pages++;void loadNotificationHistory.current();}
-    else if(!older&&!pending&&!requests.some(request=>request.id===focusTarget.messageId))setNotificationFocusMissing(true);
-  },[active,messageFocus,focusedQuote,loading,older,hasMore,messages,requests,pendingQuestions,selectedQuestion,minimizedQuestion,focusNativeId]);
+    if (older) return;
+    // A recovered error can fall between the oldest loaded message and the incremental cursor.
+    if (focusTarget.errorBody && focusTarget.messageId && cursor.current && !progress.refreshed) {
+      progress.refreshed = true;
+      cursor.current = undefined;
+      setLoading(true);
+      setRefresh(value => value + 1);
+      return;
+    }
+    if(hasMore&&focusTarget.messageId&&!focusTarget.sourceId?.startsWith('interaction:')&&progress.pages<20){progress.pages++;void loadNotificationHistory.current();}
+    else if(!pending&&!requests.some(request=>request.id===focusTarget.messageId))setMissingFocus(focusTarget);
+  },[active,canRead,messageFocus,focusedQuote,loading,older,hasMore,messages,requests,pendingQuestions,selectedQuestion,minimizedQuestion,focusNativeId]);
   async function ignoreQuestions(ids: string[], ignored = true) {
     if (ignoringQuestions || !ids.length) return;
     setIgnoringQuestions(true);
@@ -2301,7 +2314,15 @@ export function SessionConversation({
         event.preventDefault();event.stopPropagation();if(!event.repeat)submitWithShortcut();
       }}><div ref={chatLayout} className="session-chat-layout">
       <section ref={readingRoot} className="session-chat" aria-label="会话对话" data-session-id={session.id} data-presentation={presentation}>
-        {notificationFocusMissing&&messageFocus&&<p className="session-pane-warning" role="status">{focusedQuote?'引用的原消息不在当前可读历史中。':'通知对应的消息不在当前可读历史中，可继续加载更早的对话核对。'}</p>}
+        {missingTarget && (missingTarget.errorBody ? (
+          <div className="session-pane-warning session-notification-error" role="alert" data-chat-message-id={missingTarget.messageId}>
+            <span>{missingTarget.errorBody}</span>
+            <button type="button" aria-label="关闭报错通知" title="关闭报错通知" onClick={()=>{
+              focusProgress.current.done = true;
+              setMissingFocus(null);
+            }}><X size={14}/></button>
+          </div>
+        ) : <p className="session-pane-warning" role="status">{focusedQuote?'引用的原消息不在当前可读历史中。':'通知对应的消息不在当前可读历史中，可继续加载更早的对话核对。'}</p>)}
         {(!notificationView||composerOptionsOpen)&&<ConversationPromptEnhancer
           sessionId={session.id}
           active={active}

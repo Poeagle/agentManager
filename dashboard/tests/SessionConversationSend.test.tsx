@@ -10,6 +10,7 @@ import { SessionConversation } from '../src/components/SessionConversation';
 import * as metadata from '../src/components/ConversationStatisticsLabel';
 import {CONVERSATION_HISTORY_HINT,parseBriefContext} from '../src/lib/conversation-brief-context';
 import {parseConversationQuote} from '../src/lib/conversation-quote';
+import {notificationFocus} from '../src/lib/notifications';
 
 vi.mock('../src/lib/permissions', () => ({ usePermissions: () => ({ data: {}, isPending: false }), hasPermission: () => true }));
 vi.mock('../src/lib/use-conversation-compaction', () => ({ useConversationCompaction: () => ({ state: null, running: false, start: vi.fn(), usage: vi.fn(), observe: vi.fn(), disconnected: vi.fn() }) }));
@@ -65,6 +66,46 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals(); });
 
 describe('conversation send transaction', () => {
+  it.each(['claude','codex'] as const)('recovers a skipped %s error behind the history cursor and expands it on each notification click', async agent => {
+    const target: Session = agent === 'claude' ? {...session, cli_type:agent, codex_session_id:null, claude_session_id:'native'} : session;
+    const page = await api.agent.conversation(session.id);
+    const failure = {id:'failure', role:'assistant', phase:'error', error:{code:'submission_unknown',will_retry:false},
+      text:'本轮未收到回复，执行结果未知。\n请核对后再决定是否重试。', timestamp:null, sequence:2} as const;
+    const latest = {id:'latest', role:'assistant', phase:'final', text:'后续回复', timestamp:null, sequence:3} as const;
+    const notice = notificationFocus({kind:'error', native_id:'native', source_id:'failed-turn', message_id:failure.id, body:failure.text});
+    vi.mocked(api.agent.conversation).mockResolvedValue({...page, messages:[latest]});
+    const client = new QueryClient();
+    const pane = (requestId?:number) => <QueryClientProvider client={client}>
+      <SessionConversation session={target} active onRaw={()=>{}} focusTarget={requestId ? {...notice,requestId} : null}/>
+    </QueryClientProvider>;
+    const view = render(pane());
+    await screen.findByText(latest.text);
+    vi.mocked(api.agent.conversation).mockImplementation(async (_,query) => ({...page, messages:query?.after ? [] : [failure,latest]}));
+    view.rerender(pane(1));
+    const error = await screen.findByRole('alert');
+    await waitFor(()=>expect(error).toHaveAttribute('data-notification-focus','true'));
+    const details = error.querySelector('details')!;
+    expect(details.open).toBe(true);
+    expect(error.querySelector('.session-chat-error-original')).toHaveTextContent('请核对后再决定是否重试。');
+    expect(error).not.toHaveTextContent('本轮已停止');
+    details.open = false;
+    view.rerender(pane(2));
+    await waitFor(()=>expect(details.open).toBe(true));
+    expect(screen.getAllByText(latest.text)).toHaveLength(1);
+  });
+
+  it('shows the notification error text if the original message is unavailable and clears it on a new conversation', async () => {
+    const notice = notificationFocus({kind:'error', native_id:'native', source_id:'missing-turn', message_id:'missing', body:'服务暂时不可用'});
+    const client = new QueryClient();
+    const pane = (native:string) => <QueryClientProvider client={client}>
+      <SessionConversation session={{...session,codex_session_id:native}} active onRaw={()=>{}} focusTarget={notice}/>
+    </QueryClientProvider>;
+    const view = render(pane('native'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('服务暂时不可用');
+    view.rerender(pane('next'));
+    expect(screen.queryByText(/服务暂时不可用/)).not.toBeInTheDocument();
+  });
+
   it('shows that an account switch is due to model access', async () => {
     await mount();
     act(()=>Socket.latest.emit({type:'quota_handoff',quota_handoff:{

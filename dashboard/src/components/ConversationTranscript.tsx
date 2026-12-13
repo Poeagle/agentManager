@@ -430,6 +430,7 @@ export const ConversationBubble = memo(function ConversationBubble({
     const summary = message.text.trim().split(/\r?\n/, 1)[0];
     const reconnect = message.error?.will_retry && summary.match(/^Reconnecting(?:\.\.\.|…)\s+(\d+\/\d+)$/i);
     const capacityWait = message.error?.will_retry && message.error.code === "server_overloaded";
+    const outcomeUnknown = message.error?.code === "submission_unknown";
     const attempt = reconnect ? ` ${reconnect[1]}` : "";
     const label = capacityWait
       ? retrying ? `模型服务繁忙 · 等待自动重试${attempt}` : `模型服务重试${attempt} 已结束`
@@ -437,8 +438,8 @@ export const ConversationBubble = memo(function ConversationBubble({
       ? `${retrying ? "正在重连" : "重连"} ${reconnect[1]}${retrying ? "" : " 已结束"}`
       : message.error?.will_retry
         ? retrying ? "执行遇到错误，正在自动重试" : "重试已结束"
-        : "本轮执行出错";
-    const hint = !autoRetry && !message.error?.will_retry && (
+        : outcomeUnknown ? "本轮执行结果未知" : "本轮执行出错";
+    const hint = !autoRetry && !message.error?.will_retry && !outcomeUnknown && (
       /insufficient_balance|insufficient balance/i.test(message.text)
         ? "当前 Provider 余额不足，本轮已停止。请在 Agent 配置中充值或切换到其他 Provider，然后新开会话。"
         : message.error?.code === "rate_limit"

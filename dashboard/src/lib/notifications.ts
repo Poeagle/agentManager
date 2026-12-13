@@ -19,9 +19,12 @@ export const notificationApi={
   readVisible:(input:{session_id:string;native_id:string;message_ids:string[];question_ids:string[]})=>fetchJSON<{ok:boolean}>('/notifications/read-visible',{method:'POST',body:JSON.stringify(input)}),
   read:(input:{ids?:number[];through_id?:number;project_id?:string})=>fetchJSON<{ok:boolean}>('/notifications/read',{method:'POST',body:JSON.stringify(input)}),
 };
-export interface ConversationFocus {messageId?:string|null;sourceId?:string;nativeId:string;requestId:number;view?:'chat'|'terminal'}
-export function notificationFocus(notification:Notification):ConversationFocus {
-  return {messageId:notification.message_id,sourceId:notification.source_id,nativeId:notification.native_id,requestId:Date.now()};
+export interface ConversationFocus {messageId?:string|null;sourceId?:string;nativeId:string;requestId:number;view?:'chat'|'terminal';errorBody?:string}
+export function notificationFocus(notification:Pick<Notification,'message_id'|'source_id'|'native_id'|'kind'|'body'>):ConversationFocus {
+  return {
+    messageId:notification.message_id, sourceId:notification.source_id, nativeId:notification.native_id, requestId:Date.now(),
+    errorBody:notification.kind==='error' ? notification.body : undefined,
+  };
 }
 
 type Visible={sessionId:string;nativeId:string;messageIds:Set<string>;questionIds:Set<string>};
