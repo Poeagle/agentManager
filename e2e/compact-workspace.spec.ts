@@ -342,7 +342,11 @@ test('compact workspace preserves readable labels, activity details and keyboard
   expect(await main.boundingBox()).toEqual(expandedMain);
   await page.mouse.move(1200,300);
   await page.screenshot({path:testInfo.outputPath('compact-workspace-desktop.png')});
-  await page.setViewportSize({width:390,height:844});
+  for (const width of [1024, 768, 700, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    await expect(header).toHaveJSProperty('scrollLeft', 0);
+  }
   await expect(sidebar).toBeHidden();
   await expect(projectTabs).toBeHidden();
   await expect(header.getByLabel('部署服务器资源')).toBeInViewport({ ratio: 1 });
