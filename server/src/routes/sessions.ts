@@ -151,7 +151,7 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
     },
     error => app.log.error({err:error}, 'Background session deletion worker failed'),
   );
-  app.addHook('onReady', async () => deletions.wake());
+  app.addHook('onReady', async () => deletions.start());
   app.addHook('onClose', () => deletions.close());
   async function purgeRecord(id:string) {
     const result=await sessionManager.purgeSessionRecord(id);
@@ -673,7 +673,7 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
     const checked = await getAgent(transfer.agent_id).launch.validateCollaborationLaunch!(user,session.project_id ?? '',transfer);
     if (!checked.preference) return reply.code(409).send({error:checked.error || '目标模型不可用'});
     const result = await sessionManager.newSessionConversation(session.id,checked.preference,undefined,transfer.expected_native_id,
-      undefined,{preserveHistory:true,transfer});
+      undefined,{transfer});
     if (!result.ok) return reply.code(result.submission==='unknown'?503:409).send(result);
     return {...result,session:sessionManager.getSession(session.id)};
   });
@@ -690,7 +690,6 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
     if(environment!==undefined&&(action!=='new-conversation'||typeof expected!=='string'))return reply.code(400).send({error:'Target environment requires expected_native_id'});
     const result=await (action==='compact'?sessionManager.compactSessionConversation(session.id,expected):sessionManager.newSessionConversation(session.id,req.body?.preference,undefined,expected as string|undefined,environment as string|undefined,{deferArchive:true,autoHandoffUserId:req.user!.id}));
     if(!result.ok)return reply.code(result.submission==='unknown'?503:409).send({error:result.error,...result.submission?{submission:result.submission}:{}});
-    if('previous_conversation_deletion' in result&&result.previous_conversation_deletion==='pending')deletions.wake();
     return {...result,session:sessionManager.getSession(session.id)};
   });
 

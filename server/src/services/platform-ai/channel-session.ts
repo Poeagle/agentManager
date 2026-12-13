@@ -324,7 +324,7 @@ async function prepareChannelInputReplacement(app: FastifyInstance, conversation
       }
     }
     const fresh = await newSessionConversation(session.id,undefined,undefined,nativeId,undefined,
-      {preserveHistory:true,verifySource,autoHandoffUserId:userId});
+      {automated:true,verifySource,autoHandoffUserId:userId});
     if (!fresh.ok) {
       if(fresh.submission==='unknown')throw new ChannelError(fresh.error || '新开的渠道会话身份尚未确认',503,true);
       await verifySource();

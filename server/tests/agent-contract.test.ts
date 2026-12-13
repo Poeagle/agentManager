@@ -7,7 +7,11 @@ describe('Agent API contract', () => {
     const keys = contract.endpoints.map((endpoint) => `${endpoint.method} ${endpoint.path}`);
 
     expect(new Set(keys).size).toBe(keys.length);
-    expect(contract.version).toBe('3.157.0');
+    expect(contract.version).toBe('3.158.0');
+    for (const path of ['/api/scheduled-tasks/:id/run','/api/agent-docs/messages']) {
+      expect(contract.endpoints.find(e=>e.method==='POST' && e.path===path)?.description)
+        .toContain('archives and deletes the previous conversation');
+    }
     for (const path of ['/api/sessions/:id/controls','/api/sessions/:id/conversation/stream']) {
       expect(contract.endpoints.find(e=>e.path===path && e.method!=='PUT')?.response?.usage).toContain('last.total_tokens');
     }

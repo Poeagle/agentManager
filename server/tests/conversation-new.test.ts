@@ -154,7 +154,12 @@ describe('fresh conversation in the same agent',()=>{
    expect(response.statusCode,response.body).toBe(200);
    expect(response.json().session).toMatchObject({id:'new-test',agent_id:'claude',cli_type:'claude',agent_environment_id:environment,
     native_session_id:defaultFresh,claude_session_id:defaultFresh,codex_session_id:null,status:'running'});
-   expect(getSession(response.json().history_id)).toMatchObject({agent_id:'codex',codex_session_id:native});
+   if (scenario==='full') {
+    expect(getSession(response.json().history_id)).toMatchObject({agent_id:'codex',codex_session_id:native});
+   } else {
+    expect(response.json().previous_conversation_deletion).toBe('pending');
+    await vi.waitFor(()=>expect(getSession(response.json().history_id)).toBeNull());
+   }
    const [context,task]=prepare.mock.calls[0];
    expect(task).toBe('');
    expect(context.engineTransfer?.preference.model).toBe('selected');
@@ -255,7 +260,7 @@ describe('fresh conversation in the same agent',()=>{
   const replaces = operation === 'new' || operation === 'brief';
   try {
    const result = replaces
-     ? await newSessionConversation('new-test',undefined,undefined,native,undefined,{preserveHistory:operation==='brief'})
+     ? await newSessionConversation('new-test',undefined,undefined,native,undefined,{automated:operation==='brief'})
      : operation === 'reload' ? await reloadCodexSessionById('new-test')
      : await compactSessionConversation('new-test',native);
    expect(result).toMatchObject({ok:true});
@@ -325,7 +330,7 @@ describe('fresh conversation in the same agent',()=>{
     expect.objectContaining({id:'old-memory'}), expect.objectContaining({id:'old-skill'}),
     expect.objectContaining({id:'legacy-memory',scope:'platform'}),
    ]));
-   const result = await newSessionConversation('new-test',undefined,undefined,native,undefined,{preserveHistory:operation==='brief'});
+   const result = await newSessionConversation('new-test',undefined,undefined,native,undefined,{automated:operation==='brief'});
    expect(result.ok).toBe(true);
    expect(await cards()).toEqual([]);
    expect((await write('memory','old-memory')).statusCode).toBe(200);
@@ -701,17 +706,23 @@ describe('fresh conversation in the same agent',()=>{
    expect(readFileSync(archivePath(),'utf8')).not.toContain('原生摘要，不归档');
   }finally{await observer.stop();stream.mockRestore();runtime.mockRestore();claude.mockRestore();}
  });
- it('keeps the old conversation and its attachments in project history after scheduled compaction',async()=>{
+ it('cleans up the old conversation and attachments after scheduled brief compaction',async()=>{
   writeFileSync(rollout(native),'{}\n');
   const reader=vi.spyOn(getAgent('codex').runtime,'read').mockResolvedValue({state:'idle'} as any);
   try{
-   const result=await newSessionConversation('new-test',undefined,undefined,native,undefined,{preserveHistory:true});
+   const result=await newSessionConversation('new-test',undefined,undefined,native,undefined,{automated:true});
    expect(result).toMatchObject({ok:true,history_id:expect.any(String)});
    expect(getSession('new-test')).toMatchObject({status:'running',codex_session_id:defaultFresh});
    expect(getSession(result.history_id!)).toMatchObject({status:'cancelled',codex_session_id:native});
-   expect(sessionRecordDeletionState(result.history_id!)).toBeUndefined();
-   expect(getDb().prepare('SELECT session_id FROM conversation_attachments').get()).toEqual({session_id:result.history_id});
-   expect(existsSync(rollout(native))).toBe(true);
+   expect(sessionRecordDeletionState(result.history_id!)).toBe('pending');
+   const worker=startCleanupWorker();
+   try {
+    expect(await worker.result).toEqual({ok:true});
+    expect(getSession(result.history_id!)).toBeNull();
+    expect(existsSync(rollout(native))).toBe(false);
+    expect(getDb().prepare('SELECT session_id FROM conversation_attachments').get()).toBeUndefined();
+    expect(getSession('new-test')?.codex_session_id).toBe(defaultFresh);
+   } finally {await worker.close();}
   }finally{reader.mockRestore();}
  });
  it('restores the original thread, file and attachments if the replacement worker fails',async()=>{

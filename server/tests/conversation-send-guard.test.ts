@@ -253,7 +253,7 @@ function stubQuotaHandoff() {
  const replace=vi.spyOn(manager,'newSessionConversation').mockImplementation(async(id,_model,_replacement,expected,environment,options)=>{
    expect(read).toHaveBeenCalled();
    expect(expected).toBe('native');
-   expect(options?.preserveHistory).toBe(true);
+   expect(options?.automated).toBe(true);
    await options?.verifySource?.();
    getDb().prepare("UPDATE sessions SET native_session_id='fresh',codex_session_id='fresh',agent_environment_id=? WHERE id=?").run(environment,id);
    return {ok:true};

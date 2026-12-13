@@ -2868,7 +2868,7 @@ it.each(['claude', 'codex'].flatMap(agent => ([
   const receipt = result.json().result.results[0];
   expect(receipt, JSON.stringify(receipt)).toMatchObject({ tab_id: target, status: 'submitted', guard_action: 'brief', message_id: expect.any(String) });
   expect(replace).toHaveBeenCalledExactlyOnceWith(target,undefined,undefined,oldId,undefined,
-    expect.objectContaining({preserveHistory:true,autoHandoffUserId:owner}));
+    expect.objectContaining({automated:true,autoHandoffUserId:owner}));
   expect(submit).toHaveBeenCalledTimes(1);
   expect(submit.mock.calls[0][0].nativeId).toBe(freshId);
   const text = submit.mock.calls[0][1];

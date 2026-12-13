@@ -4,6 +4,8 @@ Use [`platform_api.invoke_tool`](mcp.md#按需加载工具) with `tool:"schedule
 
 ## Find or run a schedule
 
+定时任务对已有历史的空闲项目 agent 执行简要压缩。新会话就绪后平台归档并删除旧会话，历史内容通过原 agent 的 `history.search` 回查。按任务 ID 查询执行记录。
+
 需要手动触发后马上返回时调用 `POST /api/scheduled-tasks/:id/run?background=true`。HTTP 202 返回 `run.runId` 和 `status: running`。按同一个 ID 在运行历史中核对派发结果。页面刷新后仍可查询这条记录。
 
 `list` returns your schedules in Channels and accessible projects. Filter by `project_id` or name `query`, then use `next_offset` to page. The returned task ID is the only argument besides `action` for `read` or `runs`.
@@ -39,7 +41,7 @@ Use `update` with `task_id` and changed fields under `task`. Set `enabled:false`
 ### Check whether a scheduled prompt actually ran
 
 1. Use `scheduled_tasks.runs` with only `task_id`. Match the run `id`, `scheduled_for`, and `session_id`. A `queued` receipt remains a record of queue acceptance even when the later turn fails or continues on another account.
-2. Read `GET /api/sessions/:id/conversation` through `platform_api.call` using the run's `session_id`, which may now refer to history. Find the scheduled user input by its timestamp and `input_source`. Record its message ID, `client_id` if present, and native turn ID. Check the same turn for a native error, progress or final answer.
+2. When the run's `session_id` is available, read `GET /api/sessions/:id/conversation` through `platform_api.call`. Find the scheduled input by timestamp and `input_source`. Check its message ID, `client_id`, native turn and result. After cleanup the run may have a null `session_id`. Use the original agent's `history.search` to look up archived dialogue by time and task text.
 3. For a confirmed Codex account rejection also read the current `target_session_id` from `scheduled_tasks.read`. The platform can continue a failed turn once the original is idle, has no final answer, and has no queued input. Its verified backup keeps the selected model and reasoning effort. A continuation uses a new input identity with brief history of the original task. Match the topic and original request in that history, then look for progress or a final answer under the continuation turn. Check `agents.environments` with `tab_id` for the current binding if needed. The current account list only shows present availability.
 4. If no turn or receipt confirms the outcome continue with read-only checks. For a manual write use `scheduled_tasks.operation` with the original `request_id`. Running the schedule again creates a new run.
 

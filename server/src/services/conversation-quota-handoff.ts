@@ -138,7 +138,7 @@ export async function switchExhaustedConversation(
     };
     const switched=await trySessionHandoffTargets(context,targets,visited,verifySource,async(target,stillEligible)=>{
       const fresh=await newSessionConversation(session.id,undefined,undefined,native!,target.id,
-        {preserveHistory:true,verifySource:async()=>{
+        {automated:true,verifySource:async()=>{
           await verifySource();
           if(!stillEligible())throw new RetrySuperseded('access_changed');
         }});

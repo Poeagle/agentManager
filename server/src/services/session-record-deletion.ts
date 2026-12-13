@@ -7,6 +7,7 @@ type DeletionState = 'pending' | 'failed';
 export const SESSION_RECORD_DELETION_BATCH_LIMIT = 1000;
 // A full history batch can queue behind another full batch while the worker drains jobs serially.
 const QUEUE_LIMIT = 2 * SESSION_RECORD_DELETION_BATCH_LIMIT;
+const activeWorkers = new Set<() => void>();
 
 export function sessionRecordDeletion(id: string) {
   return getDb().prepare('SELECT state, close_tab, platform_only FROM session_record_deletions WHERE session_id=?').get(id) as
@@ -29,6 +30,8 @@ export function enqueueSessionRecordDeletion(id: string, archiveTabId?: string, 
     getDb().prepare(`INSERT INTO session_record_deletions(session_id,state,archive_tab_id)
       VALUES (?,'failed',?) ON CONFLICT(session_id) DO NOTHING`).run(id, archiveTabId);
   }
+  // wake schedules a setImmediate, so the transaction finishes before the job runs.
+  if (result.changes) for (const wake of activeWorkers) wake();
   return result.changes > 0;
 }
 
@@ -149,10 +152,15 @@ export function createSessionRecordDeletionWorker(
   }
 
   return {
+    start() {
+      activeWorkers.add(wake);
+      wake();
+    },
     wake,
     enqueue,
     closeTab,
     async close() {
+      activeWorkers.delete(wake);
       closing = true;
       if (scheduled) clearImmediate(scheduled);
       await running;

@@ -76,7 +76,7 @@ agent 协作读取需要 Agent API 读权限，协作写入需要对应写权限
 {"action":"call","endpoint_id":"POST /api/sessions/:id/engine","request_id":"switch-engine-1","path_params":{"id":"agent-id"},"body":{"expected_agent_id":"codex","expected_native_id":"source-id","agent_id":"claude","environment_id":"claude-provider:anthropic","model_id":"selected-model","mode":"brief"}}
 ```
 
-成功后核对 `session` 新绑定、原会话 `history_id` 和可选的 `warning`，通过 `controls.engine_transfer` 查看来源、方式和字节数。切换保留草稿，等待用户发送。400 检查参数，403 检查权限，404 检查可见范围，409 核对来源、执行状态、历史大小和目标可用性。503 或响应丢失时先查当前绑定与原请求回执，避免重复切换。
+`full` 保留来源。`brief` 和 `empty` 在归档后删除旧平台记录和原生文件，`previous_conversation_deletion` 返回 `pending` 或 `failed`。成功后核对 `session` 新绑定、原会话 `history_id` 和可选的 `warning`，通过 `controls.engine_transfer` 查看来源、方式和字节数。切换保留草稿，等待用户发送。400 检查参数，403 检查权限，404 检查可见范围，409 核对来源、执行状态、历史大小和目标可用性。503 或响应丢失时先查当前绑定与原请求回执，避免重复切换。
 
 ## 常用平台接口
 

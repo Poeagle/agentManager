@@ -424,7 +424,7 @@ async function sendToExistingSession(task: ScheduledTaskRow, sessionId:string): 
         assertExecutionWindow(task);
       };
       const fresh=await sessionManager.newSessionConversation(session.id,undefined,undefined,nativeId,undefined,
-        {preserveHistory:true,autoHandoffUserId:task.user_id,verifySource});
+        {automated:true,autoHandoffUserId:task.user_id,verifySource});
       const next = sessionManager.getSession(session.id);
       const nextId = next && nativeConversationId(next);
       if (!fresh.ok) {

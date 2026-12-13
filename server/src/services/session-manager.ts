@@ -3189,7 +3189,7 @@ export function newSessionConversation(
   expectedNativeId?:string,
   targetEnvironmentId?:string,
   options?:{
-    preserveHistory?:boolean;
+    automated?:boolean;
     verifySource?:()=>Promise<void>;
     deferArchive?:boolean;
     autoHandoffUserId?:string;
@@ -3209,7 +3209,7 @@ export function newSessionConversation(
     const adapter=agentForSession(session),context=sessionAgentContext(session,{sharedAccess:!session.created_by_user_id||isAdmin(session.created_by_user_id)});
     const sourceEnvironment=session.agent_environment_id||'native';
     const transfer = options?.transfer;
-    if (transfer && (!preference || !options?.preserveHistory || expectedNativeId !== transfer.expected_native_id))
+    if (transfer && (!preference || expectedNativeId !== transfer.expected_native_id))
       return {ok:false,error:'缺少目标模型或来源会话信息'};
     const target = transfer ? getAgent(transfer.agent_id) : adapter;
     const targetSession = transfer ? {
@@ -3244,10 +3244,11 @@ export function newSessionConversation(
       if(!expectedNativeId||!adapter.lifecycle.prepareFreshInEnvironment)return {ok:false,error:'此 Agent 不支持在目标账号创建独立会话'};
       try{checkTarget();}catch(error){return {ok:false,error:error instanceof Error?error.message:'目标账号不可用'};}
     }
+    const checkFollowUps = options?.automated || transfer;
     if(expectedNativeId){
       try{
         if(!canReplaceAgentConversation(await adapter.runtime.read(context)) ||
-          options?.preserveHistory && await adapter.input.hasQueuedFollowUp?.(context))
+          checkFollowUps && await adapter.input.hasQueuedFollowUp?.(context))
           return {ok:false,error:'原会话尚未结束，请等待当前任务完成后再新开'};
       }
       catch{return {ok:false,error:'无法确认原会话状态，请稍后再试'};}
@@ -3257,7 +3258,9 @@ export function newSessionConversation(
     const recordNew=beginSessionAction(context,replacement?'environment':'new');
     let fresh:string|undefined,history:string|undefined,activated=false,stopped=false,restoreFresh:(()=>void)|undefined;
     let memoryUnavailable = false, usageIncomplete = false;
-    const archiveInBackground = options?.deferArchive && !replacement && !options.preserveHistory;
+    // Only environment changes and full history transfers keep the source binding.
+    const keepSource = !!replacement || transfer?.mode === 'full';
+    const archiveInBackground = options?.deferArchive && !keepSource;
     const binding=(id:string)=>adapter.lifecycle.bind(context,id);
     let checkHandoffAccess:(()=>void)|undefined;
     let accountHandoff:{native_id:string;environment_id:string}|undefined;
@@ -3344,7 +3347,7 @@ export function newSessionConversation(
       checkSource();
       if(expectedNativeId){
         if(!canReplaceAgentConversation(await adapter.runtime.read(context)) ||
-          options?.preserveHistory && await adapter.input.hasQueuedFollowUp?.(context))
+          checkFollowUps && await adapter.input.hasQueuedFollowUp?.(context))
           throw Error('准备期间原会话开始运行，未发送简要历史');
         checkSource();
       }
@@ -3369,8 +3372,7 @@ export function newSessionConversation(
       await waitForSessionReplayFinalization(sessionId);
       checkSource();
       if (!replacement?.copiesHistory && !archiveInBackground) memoryUnavailable = await captureTabConversationMemory(context) === 'unavailable';
-      if (replacement || options?.preserveHistory) {
-        // Brief replacement keeps the old history, so there is no deletion job to flush its receipts.
+      if (keepSource || options?.automated || transfer) {
         await flushSessionFactsBeforeDelete(context).catch(() => { usageIncomplete = true; });
       }
       if(cancelledSessionLifecycles.has(sessionId))throw Error('新开已取消');
@@ -3387,7 +3389,7 @@ export function newSessionConversation(
           saveEngineHistory(sessionId,fresh!,imported,adapter.descriptor.label,transfer.mode);
         }
         if(environmentChange)getDb().prepare('UPDATE sessions SET agent_environment_id=? WHERE id=?').run(targetEnvironmentId==='native'?null:targetEnvironmentId,sessionId);
-        if(!transfer && (options?.preserveHistory||promote)){
+        if(!transfer && (options?.automated||promote)){
           getDb().prepare('UPDATE sessions SET task=? WHERE id=?').run(session.task,sessionId);
           getDb().prepare(`INSERT OR IGNORE INTO user_ui_state(user_id,key,value,updated_at)
             SELECT user_id,?,value,updated_at FROM user_ui_state WHERE key=?`).run(`session-control:${sessionId}`,`session-control:${history}`);
@@ -3456,8 +3458,7 @@ export function newSessionConversation(
     }
 
     const handoffReceipt=accountHandoff?{account_handoff:accountHandoff}:{};
-    // An automated replacement leaves the original conversation accessible.
-    if(replacement||options?.preserveHistory){
+    if(keepSource){
       if(!replacement)getDb().prepare('DELETE FROM conversation_input_links WHERE session_id=? AND native_id=?').run(sessionId,context.nativeId);
       const warnings:string[]=[];
       if (usageIncomplete) warnings.push('旧会话的区间用量尚未完整保存，原始历史已保留。');
