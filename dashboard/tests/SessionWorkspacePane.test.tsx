@@ -478,7 +478,7 @@ describe('chat/raw terminal display',()=>{
     mount();await screen.findByText('检查已完成。');const input=screen.getByRole('textbox');
     fireEvent.paste(input,{clipboardData:{files:[new File(['image'],'截图.png',{type:'image/png'})]}});
     await waitFor(()=>expect(api.sessions.pasteImage).toHaveBeenCalledTimes(1));await waitFor(()=>expect(screen.queryByText('正在上传…')).not.toBeInTheDocument());
-    fireEvent.change(screen.getByLabelText('选择对话附件'),{target:{files:[new File(['report'],'报告.txt',{type:'text/plain'})]}});
+    fireEvent.paste(input,{clipboardData:{files:[new File(['report'],'报告.txt',{type:'text/plain'})]}});
     await waitFor(()=>expect(api.sessions.pasteFile).toHaveBeenCalledTimes(1));await waitFor(()=>expect(screen.queryByText('正在上传…')).not.toBeInTheDocument());
     fireEvent.click(screen.getByRole('button',{name:'原始终端',exact:true}));fireEvent.click(screen.getByRole('button',{name:'对话',exact:true}));
     expect(screen.getByRole('button',{name:'预览待发送图片 截图.png'})).toHaveTextContent('图片 1');expect(screen.getByRole('button',{name:'预览待发送文件 报告.txt'})).toHaveTextContent('报告.txt');
@@ -489,7 +489,7 @@ describe('chat/raw terminal display',()=>{
   it('keeps failed uploads and unsent drafts visible and never sends before upload completion',async()=>{
     vi.mocked(api.sessions.pasteFile).mockRejectedValue(new Error('上传失败'));
     mount();await screen.findByText('检查已完成。');typeDraft(screen.getByRole('textbox'),'保留文字');
-    fireEvent.change(screen.getByLabelText('选择对话附件'),{target:{files:[new File(['report'],'报告.txt',{type:'text/plain'})]}});
+    fireEvent.paste(screen.getByRole('textbox'),{clipboardData:{files:[new File(['report'],'报告.txt',{type:'text/plain'})]}});
     expect(await screen.findByRole('alert')).toHaveTextContent('上传失败');expect(screen.getByRole('button',{name:'发送消息',exact:true})).toBeDisabled();expect(screen.getByRole('textbox')).toHaveTextContent('保留文字');expect(api.agent.sendInput).not.toHaveBeenCalled();
     fireEvent.keyDown(screen.getByRole('button',{name:'预览待发送文件 报告.txt'}),{key:'Backspace'});expect(screen.queryByLabelText('待发送附件')).not.toBeInTheDocument();expect(screen.getByRole('button',{name:'发送消息',exact:true})).toBeEnabled();
   });

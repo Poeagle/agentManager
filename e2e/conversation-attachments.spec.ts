@@ -1,4 +1,4 @@
-import {expect,test} from '@playwright/test';
+import {expect,test,type Locator} from '@playwright/test';
 import {appendFileSync,mkdirSync,writeFileSync,readFileSync,unlinkSync,utimesSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {join} from 'node:path';
@@ -6,6 +6,21 @@ import {createServer} from 'node:http';
 let nativeServer:any,nativeWss:any,nativeInputs:any[]=[];
 test.beforeEach(async()=>{nativeInputs=[];const require=createRequire(import.meta.url),{WebSocketServer}=require('../server/node_modules/ws');nativeServer=createServer();nativeWss=new WebSocketServer({server:nativeServer});nativeWss.on('connection',(socket:any)=>socket.on('message',(bytes:any)=>{const f=JSON.parse(bytes.toString());if(!f.method)return;if(f.method==='turn/start')nativeInputs.push(f.params);socket.send(JSON.stringify({id:f.id,result:f.method==='thread/read'?{thread:{status:{type:'idle'}}}:f.method==='thread/turns/list'?{data:[]}: {}}));}));await new Promise<void>(resolve=>nativeServer.listen(join(process.cwd(),'.test-data/e2e/codex.sock'),resolve));});
 test.afterEach(async()=>{for(const client of nativeWss.clients)client.terminate();await new Promise<void>(resolve=>nativeWss.close(()=>resolve()));await new Promise<void>(resolve=>nativeServer.close(()=>resolve()));});
+
+async function dropPath(editor: Locator, path: string) {
+  await editor.scrollIntoViewIfNeeded();
+  const bounds = (await editor.boundingBox())!;
+  const page = editor.page();
+  const cdp = await page.context().newCDPSession(page);
+  try {
+    const data = {items: [], files: [path], dragOperationsMask: 1};
+    for (const type of ['dragEnter', 'dragOver', 'drop'] as const) {
+      await cdp.send('Input.dispatchDragEvent', {type, x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2, data});
+    }
+  } finally {
+    await cdp.detach();
+  }
+}
 
 function publishFinal(threadId: string, turnId: string, itemId: string, text: string) {
   for (const client of nativeWss.clients) {
@@ -152,14 +167,15 @@ test('chat uploads pasted images and dropped files, retains drafts, and restores
   const enhanceButton=chat.getByRole('button',{name:'优化当前输入',exact:true}),enhanceBox=await enhanceButton.boundingBox(),sendBox=await send.boundingBox();expect(enhanceBox!.x+enhanceBox!.width).toBeLessThanOrEqual(sendBox!.x);expect(Math.abs(enhanceBox!.y-sendBox!.y)).toBeLessThan(2);await expect(page.locator('.workspace-sidebar-button[aria-label="优化当前输入"]')).toHaveCount(0);let enhanceRequest:any;await page.route('**/api/prompt-enhancer/enhance',async route=>{enhanceRequest=route.request().postDataJSON();await route.fulfill({json:{prompt:'优化后的反馈',context:{requested_rounds:2,included_rounds:1}}});});await page.getByRole('button',{name:'优化当前输入',exact:true}).click();const enhance=page.getByRole('dialog',{name:'优化当前输入'});await expect(enhance.getByRole('textbox',{name:'优化结果'})).toHaveValue('优化后的反馈');expect(enhanceRequest).toMatchObject({session_id:session.id,prompt:'预览后保留草稿'});await expect(input).toHaveText('预览后保留草稿');await enhance.getByRole('button',{name:'应用到输入框'}).click();await expect(input).toHaveText('优化后的反馈');await expect(enhance).toHaveCount(0);
   await input.fill('保留这个草稿');
   await page.route(`**/api/sessions/${session.id}/paste-file?*`,route=>route.fulfill({status:500,json:{error:'模拟上传失败'}}));
-  await chat.getByLabel('选择对话附件').setInputFiles({name:'failed.txt',mimeType:'text/plain',buffer:Buffer.from('failed upload')});
+  writeFileSync(join(path,'failed.txt'),'failed upload');
+  await dropPath(input,join(path,'failed.txt'));
   await expect(chat.getByRole('alert')).toContainText('模拟上传失败');await expect(send).toBeDisabled();await expect(input).toContainText('保留这个草稿');
   await chat.getByRole('button',{name:'移除附件 failed.txt'}).click();await expect(send).toBeEnabled();
   await page.screenshot({path:testInfo.outputPath('attachments.png')});
   await page.request.delete(`/api/sessions/${session.id}`);
 });
 
-test('uploads selected and dropped directories as ZIP attachments with nested paths intact',async({page})=>{
+test('uploads dropped directories as ZIP attachments with nested paths intact',async({page})=>{
  const auth=await(await page.request.get('/api/auth/status')).json();expect((await page.request.post(auth.needsSetup?'/api/auth/setup':'/api/auth/login',{data:{username:'e2e-admin',password:'test-password'}})).ok()).toBeTruthy();
  const root=join(process.cwd(),'.test-data/e2e'),projectPath=join(root,'directory-upload-project'),source=join(root,'folder-source');mkdirSync(projectPath,{recursive:true});mkdirSync(join(source,'子目录'),{recursive:true});writeFileSync(join(source,'说明.txt'),'目录说明');writeFileSync(join(source,'子目录','data.csv'),'a,b\n1,2');
  const {project}=await(await page.request.post('/api/projects',{data:{name:'目录上传',path:projectPath}})).json();const {session}=await(await page.request.post('/api/sessions',{data:{project_id:project.id,project_path:projectPath,mode:'terminal'}})).json();
@@ -168,7 +184,9 @@ test('uploads selected and dropped directories as ZIP attachments with nested pa
  await page.request.put('/api/settings',{data:{settings:{statusline_prompted:'true',app_theme:'light'}}});await page.request.put('/api/user-state/app',{data:{value:{projectTabs:[{projectId:project.id,projectName:project.name}],activeTab:`project-${project.id}`}}});await page.request.put(`/api/user-state/${encodeURIComponent(`project:${project.id}`)}`,{data:{value:{terminalInstances:[{id:session.id,label:'目录上传'}],activeTerminalId:session.id,explorerInstances:[],hiddenSessionIds:[]}}});
  try{
   await page.goto('/');const chat=page.getByRole('region',{name:'会话对话'}).filter({visible:true}),editor=chat.getByRole('textbox',{name:'发送给当前 Agent 的消息'});await expect(chat.getByText('可以上传目录。')).toBeVisible();await editor.fill('请检查这些目录');
-  const uploaded=page.waitForResponse(response=>new URL(response.url()).pathname.endsWith(`/sessions/${session.id}/paste-file`)&&response.request().method()==='POST');await chat.getByLabel('选择对话目录').setInputFiles(source);const result=await(await uploaded).json();
+  const uploaded=page.waitForResponse(response=>new URL(response.url()).pathname.endsWith(`/sessions/${session.id}/paste-file`)&&response.request().method()==='POST');
+  await dropPath(editor,source);
+  const result=await(await uploaded).json();
   await expect(chat.getByRole('button',{name:'预览待发送文件 folder-source.zip'})).toHaveAttribute('data-status','ready');
   const zip=unzipSync(readFileSync(result.path));expect(strFromU8(zip['folder-source/说明.txt'])).toBe('目录说明');expect(strFromU8(zip['folder-source/子目录/data.csv'])).toContain('1,2');await expect(editor).toContainText('请检查这些目录');
   const dropped=page.waitForResponse(response=>new URL(response.url()).pathname.endsWith(`/sessions/${session.id}/paste-file`)&&response.request().method()==='POST');
@@ -246,7 +264,8 @@ test('captures dropped desktop file bytes through retries and recovers a stale b
     const editor = chat.getByRole('textbox', {name: '发送给当前 Agent 的消息'});
     await expect(chat.getByText('可以拖入文件。', {exact: true})).toBeVisible();
     await editor.fill('保留草稿');
-    await chat.getByLabel('选择对话附件').setInputFiles({name: 'queue.txt', mimeType: 'text/plain', buffer: Buffer.from('queue')});
+    writeFileSync(join(projectPath,'queue.txt'),'queue');
+    await dropPath(editor,join(projectPath,'queue.txt'));
     await started;
 
     // Playwright supplies a real disk-backed File via the browser file input.
@@ -317,20 +336,13 @@ test('captures dropped desktop file bytes through retries and recovers a stale b
     });
     const changed = new Date(lastModified + 10_000);
     utimesSync(stalePath, changed, changed);
-    await editor.scrollIntoViewIfNeeded();
-    const bounds = (await editor.boundingBox())!;
-    const cdp = await page.context().newCDPSession(page);
     const recovered = page.waitForResponse(response => response.ok() && new URL(response.url()).searchParams.get('filename') === staleName, {timeout: 5000});
     try {
-      const data = {items: [], files: [stalePath], dragOperationsMask: 1};
-      for (const type of ['dragEnter', 'dragOver', 'drop'] as const) {
-        await cdp.send('Input.dispatchDragEvent', {type, x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2, data});
-      }
+      await dropPath(editor,stalePath);
       const result = await (await recovered).json();
       expect(readFileSync(result.path)).toEqual(payload);
       await expect(chat.getByRole('button', {name: `预览待发送文件 ${staleName}`})).toHaveAttribute('data-status', 'ready');
     } finally {
-      await cdp.detach();
       unlinkSync(stalePath);
     }
   } finally {

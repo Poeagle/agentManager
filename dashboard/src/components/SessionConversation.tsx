@@ -84,7 +84,7 @@ import {
 import {
   type ConversationAttachment,
 } from "../lib/conversation-attachments";
-import {ConversationAttachmentPicker, ConversationMessageAttachments} from "./ConversationAttachments";
+import {ConversationMessageAttachments} from "./ConversationAttachments";
 import {useConversationAttachments} from '../lib/use-conversation-attachments';
 import type {DraftAttachment} from '../lib/conversation-attachments';
 import {ConversationBatchResizeHandle} from "./ConversationBatchResizeHandle";
@@ -2831,10 +2831,6 @@ export function SessionConversation({
             )}
 
             <div className="session-chat-input-tools">
-              <ConversationAttachmentPicker
-                disabled={!canUploadDraft}
-                onFiles={attachments.enqueue}
-              />
               {notificationView&&<button type="button" className="session-chat-more" aria-label="更多回复选项" aria-expanded={composerOptionsOpen} aria-controls={`notification-composer-options-${session.id}`} onClick={()=>setComposerOptionsOpen(value=>!value)}>{composer.mode==='batch'?'批量 · 更多':'更多'}<ChevronDown size={12}/></button>}
               {(!notificationView||composerOptionsOpen)&&<div id={`notification-composer-options-${session.id}`} className="session-chat-controls-slot conversation-toolbar"><label className="conversation-control-select conversation-composer-mode"><span>模式</span><select aria-label="发送模式" value={composer.mode} disabled={sending||sendGuard.blocking||!!composer.pending} onChange={e=>persistComposer({mode:e.target.value as ComposerState['mode']})}><option value="immediate">立即发送</option><option value="batch">批量发送</option></select><ChevronDown size={12}/></label><div ref={setToolbarTarget}/></div>}
               {!sending&&!sendGuard.checking&&<span className="session-chat-send-hint">{childSendHint??(resuming?'会话连接后可以发送':composer.mode==='batch'?'Enter 加入批量 · Ctrl+Enter 发送':'Enter 发送 · Shift+Enter 换行')}</span>}
