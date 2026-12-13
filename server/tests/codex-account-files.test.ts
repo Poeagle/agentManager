@@ -13,6 +13,18 @@ const native='019ff001-9999-7999-8999-999999999999',context={nativeId:native,ses
 beforeEach(async()=>{vi.clearAllMocks();fixture.native=false;fixture.error=null;db=createTestDatabase();fixture.home=join(db.dir,'home');vi.stubEnv('CODEX_HOME',fixture.home);await mkdir(join(fixture.home,'sessions'),{recursive:true});fixture.path=join(fixture.home,'sessions','rollout-'+native+'.jsonl');await writeFile(fixture.path,'FULL NATIVE HISTORY\n');fixture.command.mockRejectedValue(Error('history_access: history outside target sessions'));});
 afterEach(()=>{vi.unstubAllEnvs();db.cleanup();});
 describe('account history file boundaries',()=>{
+ it('filters incompatible reasoning only in the legacy copy staged for xindu',async()=>{
+  const reasoning={type:'response_item',payload:{type:'reasoning',content:[{type:'reasoning_text',text:'private'}]}};
+  const reply={type:'response_item',payload:{type:'message',role:'assistant',content:[{type:'output_text',text:'answer'}]}};
+  const original=[reasoning,reply].map(item=>JSON.stringify(item)+'\n').join('');
+  await writeFile(fixture.path,original);
+  const staged=await stageEnvironmentHistory('native',fixture.path,true);
+  try{
+   expect((await readFile(staged.path,'utf8')).trim().split('\n').map(row=>JSON.parse(row))).toEqual([reply]);
+   expect(await readFile(fixture.path,'utf8')).toBe(original);
+  }finally{await staged.cleanup();}
+  await expect(access(staged.path)).rejects.toThrow();
+ });
  it('preserves the mirror generation for appended turns so loaded older pages remain visible',async()=>{const before=await stat(fixture.path);const temporary=fixture.path+'.new';await writeFile(temporary,'FULL NATIVE HISTORY\nNEW TURN\n');await publishHistoryMirror(temporary,fixture.path);expect((await stat(fixture.path)).ino).toBe(before.ino);expect(await readFile(fixture.path,'utf8')).toBe('FULL NATIVE HISTORY\nNEW TURN\n');await expect(access(temporary)).rejects.toThrow();});
  it('changes the mirror generation for an actual transcript rewrite so removed content is not retained',async()=>{const before=await stat(fixture.path);const temporary=fixture.path+'.new';await writeFile(temporary,'REWRITTEN HISTORY\n');await publishHistoryMirror(temporary,fixture.path);expect((await stat(fixture.path)).ino).not.toBe(before.ino);expect(await readFile(fixture.path,'utf8')).toBe('REWRITTEN HISTORY\n');});
  it('returns no history for an unloaded account thread without hiding other RPC failures',async()=>{

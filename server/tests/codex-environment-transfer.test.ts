@@ -22,12 +22,21 @@ import {currentCodexEngine} from '../src/services/agents/codex/engine-context.js
 import {transferCodexEnvironment} from '../src/services/agents/codex/environment-transfer.js';
 import {checkAccountProject,checkAccountArtifacts,checkAccountAttachments} from '../src/services/agents/codex/account-transport.js';
 import {usageOrigins} from '../src/services/agents/codex/usage-provenance.js';
+import {updateAgentManagement} from '../src/services/agents/management-store.js';
+import {preparePagedHistory} from '../src/services/agents/codex/history-bundle.js';
+import {stageEnvironmentHistory} from '../src/services/agents/codex/account-files.js';
 const fixture=vi.hoisted(()=>({sourceFile:'',targetFile:'',cleanup:vi.fn(),rpc:vi.fn(),lifecycle:vi.fn()}));
-vi.mock('../src/services/agents/codex/history-bundle.js',()=>({omitAdditionalToolsForEndpoint:vi.fn(()=>false),preparePagedHistory:vi.fn(async()=>{await copyFile(fixture.sourceFile,fixture.targetFile);return {path:fixture.targetFile,importedIds:['import-parent'],finish:async(keep:boolean)=>fixture.cleanup(keep)};})}));
+vi.mock(import('../src/services/agents/codex/history-bundle.js'),async original=>({
+ ...await original(),
+ preparePagedHistory:vi.fn(async()=>{await copyFile(fixture.sourceFile,fixture.targetFile);return {path:fixture.targetFile,importedIds:['import-parent'],finish:async(keep:boolean)=>fixture.cleanup(keep)};}),
+}));
 vi.mock('../src/services/agents/codex/account-transport.js',async original=>({...await original<typeof import('../src/services/agents/codex/account-transport.js')>(),ensureAccountTransport:vi.fn(async(id:string)=>({socket:'/fixture/'+id,home:'/fixture/home'})),closeAccountTransport:vi.fn(),checkAccountProject:vi.fn(),checkAccountArtifacts:vi.fn(),checkAccountAttachments:vi.fn()}));
 vi.mock('../src/services/agents/codex/controls.js',()=>({readEngineModelsForEnvironment:vi.fn(async()=>[{model:'fixture-model',provider:'openai',efforts:[{value:'high'}],defaultEffort:'high'}])}));
 vi.mock('../src/services/prompt-context.js',()=>({findCodexRollout:vi.fn(async()=>fixture.sourceFile)}));
-vi.mock('../src/services/agents/codex/account-files.js',()=>({stageEnvironmentHistory:vi.fn(async()=>{await copyFile(fixture.sourceFile,fixture.targetFile);return {path:fixture.targetFile,cleanup:async()=>{fixture.cleanup();await unlink(fixture.targetFile);}};})}));
+vi.mock(import('../src/services/agents/codex/account-files.js'),async original=>({
+ ...await original(),
+ stageEnvironmentHistory:vi.fn(async()=>{await copyFile(fixture.sourceFile,fixture.targetFile);return {path:fixture.targetFile,cleanup:async()=>{fixture.cleanup();await unlink(fixture.targetFile);}};}),
+}));
 vi.mock('../src/services/agents/codex/stream.js',()=>({withCodexConnection:vi.fn(async(action:any)=>action(fixture.rpc))}));
 vi.mock('../src/services/session-manager.js',async original=>({
  ...await original<typeof import('../src/services/session-manager.js')>(),
@@ -65,8 +74,47 @@ beforeEach(async()=>{
   return {};
  });
 });
-afterEach(()=>{db.cleanup();});
+afterEach(()=>{vi.unstubAllEnvs();db.cleanup();});
 describe('full native environment transfer preparation',()=>{
+ it.each(['legacy','paginated'])('switches a %s conversation to a renamed xindu provider with compatible history',async mode=>{
+  paginated=mode==='paginated';
+  const home=join(db.dir,'source');
+  vi.stubEnv('CODEX_HOME',home);
+  await mkdir(join(home,'sessions'),{recursive:true});
+  fixture.sourceFile=join(home,'sessions',`rollout-source-${native}.jsonl`);
+  const rows=[
+   {type:'session_meta',payload:{id:native,history_mode:mode}},
+   {type:'response_item',payload:{type:'reasoning',content:[{type:'reasoning_text',text:'prior reasoning'}]}},
+   {type:'response_item',payload:{type:'message',role:'assistant',content:[{type:'output_text',text:'answer'}]}},
+  ];
+  const original=rows.map((row,ordinal)=>JSON.stringify(paginated?{...row,ordinal}:row)+'\n').join('');
+  await writeFile(fixture.sourceFile,original);
+  await saveCodexEnvironment({allowed_user_ids:[owner]},'native');
+  getDb().prepare("UPDATE sessions SET agent_environment_id='native' WHERE id='s'").run();
+  targetId='provider:gateway';
+  updateAgentManagement('codex',()=>({defaults:{},providers:[{id:'gateway',name:'Gateway',kind:'responses',enabled:true,
+   fields:{models:[preference.model],baseUrl:'https://xindu.xyz/v1',codexHome:join(db.dir,'target')}}]}));
+  await saveCodexEnvironment({allowed_user_ids:[owner]},targetId);
+  if(paginated){
+   const real=await vi.importActual<typeof import('../src/services/agents/codex/history-bundle.js')>('../src/services/agents/codex/history-bundle.js');
+   vi.mocked(preparePagedHistory).mockImplementationOnce(real.preparePagedHistory);
+  }else{
+   const real=await vi.importActual<typeof import('../src/services/agents/codex/account-files.js')>('../src/services/agents/codex/account-files.js');
+   vi.mocked(stageEnvironmentHistory).mockImplementationOnce(real.stageEnvironmentHistory);
+  }
+  const base=fixture.rpc.getMockImplementation()!;
+  let staged='';
+  fixture.rpc.mockImplementation(async(method,params)=>{
+   if(method!=='thread/fork')return base(method,params);
+   staged=await readFile(params.path,'utf8');
+   return {thread:{id:fresh}};
+  });
+  const result=await transferCodexEnvironment('s',owner,targetId,preference);
+  expect(result).toMatchObject({ok:true});
+  expect(staged).toContain('answer');
+  expect(staged).not.toContain('reasoning_text');
+  expect(await readFile(fixture.sourceFile,'utf8')).toBe(original);
+ });
  it.each(['legacy','paginated'])('discovers and reaches collaboration as the same agent after a %s fork',async historyMode=>{
   paginated=historyMode==='paginated';
   sourceLoaded=!paginated;

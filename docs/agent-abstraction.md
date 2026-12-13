@@ -530,6 +530,8 @@ Claude Provider 按原生绑定保留来源。SQLite 请求明细是对账依据
 
 用户在执行中点击切换账号、压缩或简要压缩时，网页提交当前原生会话和轮次的停止请求，并等待同一绑定的停止确认。确认后才调用原有操作。轮次或绑定变化、停止结果不明确时保留草稿和会话。切账号先核对目标模型，Codex 继续校验目标的历史副本，再启用新的原生绑定。
 
+Codex 适配器按目标接口处理迁移副本中的原生协议差异。切到 xindu 时自动过滤不兼容的工具声明和推理项，详见[账号与 Provider 切换](codex-environments.md#新建与切换)。
+
 ### 同一 agent 跨 Engine 切换
 
 Projects 和 Channels 共用会话工具栏。`launch.transferEnvironments` 声明支持跨 Engine 转换的账号，平台结合项目、会话和目标账号权限生成 `controls.engine_targets`。创建该 agent 的管理员可在普通对话空闲且无排队输入时切换。`GET /api/sessions/:id/engine-models` 和 `POST /api/sessions/:id/engine` 复用目标适配器的模型目录和启动校验。提交携带来源 Engine 和原生 ID，生命周期锁内再次核对来源、权限和运行状态。

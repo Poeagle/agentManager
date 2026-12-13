@@ -5,11 +5,40 @@ import {config} from '../../../config.js';
 import {getCodexEnvironment,environmentConnection} from './environments.js';
 import {accountCommand,ensureAccountTransport} from './account-transport.js';
 import {historyFileCommand,localHome} from './account-files.js';
-/** Only gateways verified to reject this native protocol item opt in. */
-export function omitAdditionalToolsForEndpoint(endpoint:unknown):boolean {
+export function needsXinduHistoryFilter(endpoint:unknown):boolean {
  if(typeof endpoint!=='string')return false;
  try{return new URL(endpoint).origin==='https://xindu.xyz';}catch{return false;}
 }
+// Codex can replay either individual response items or the snapshot at compaction.
+// A foreign reasoning item's encrypted payload belongs to the same provider as its text.
+const XINDU_HISTORY_FILTER=String.raw`
+def compatible_response(response):
+ if not isinstance(response,dict):return True
+ if response.get('type')=='additional_tools':return False
+ content=response.get('content')
+ if response.get('type')!='reasoning' or not isinstance(content,list):return True
+ return not any(isinstance(part,dict) and part.get('type')=='reasoning_text' for part in content)
+
+def filter_xindu_record(item):
+ payload=item.get('payload')
+ if item.get('type')=='response_item':return compatible_response(payload)
+ if item.get('type')=='compacted' and isinstance(payload,dict):
+  history=payload.get('replacement_history')
+  if isinstance(history,list):payload['replacement_history']=[r for r in history if compatible_response(r)]
+ return True
+`;
+export const COPY_XINDU_HISTORY=XINDU_HISTORY_FILTER+String.raw`
+def copy_history(source,out):
+ while True:
+  line=source.readline(64*1024*1024+1)
+  if not line:break
+  if len(line)>64*1024*1024:raise ValueError('history record exceeds limit')
+  if not line.strip():continue
+  item=json.loads(line)
+  if not filter_xindu_record(item):continue
+  if item.get('type')=='compacted':line=(json.dumps(item,separators=(',',':'),allow_nan=False)+'\n').encode()
+  out.write(line)
+`;
 /** Copy immutable lineage prefixes. Only native metadata IDs change, always
  * UUID -> UUID of identical byte length, so native byte cutoffs remain valid.
  * Raw messages, tools, context and compaction records are retained verbatim. */
@@ -136,7 +165,7 @@ with tarfile.open(fileobj=sys.stdin.buffer,mode='r|') as archive:
 /** Build one self-contained paginated root for the destination. Native Codex
  * may otherwise resolve only the nearest parent of an imported fork. The
  * original files remain untouched; message and tool payloads are retained. */
-export const NORMALIZE_TRANSFER_HISTORY=EXPORT_HISTORY_BUNDLE.slice(0,EXPORT_HISTORY_BUNDLE.indexOf('mapping={'))+String.raw`
+export const NORMALIZE_TRANSFER_HISTORY=EXPORT_HISTORY_BUNDLE.slice(0,EXPORT_HISTORY_BUNDLE.indexOf('mapping={'))+XINDU_HISTORY_FILTER+String.raw`
 import tempfile
 new_id=str(uuid.uuid4())
 meta=json.loads(entries[root]['header']);payload=meta['payload'];payload['id']=new_id;payload['session_id']=new_id
@@ -167,8 +196,7 @@ with tempfile.TemporaryFile() as out:
     item=json.loads(line)
     if not isinstance(item,dict) or item.get('ordinal')!=expected:raise ValueError('history ordinal mismatch')
     expected+=1
-    payload=item.get('payload')
-    if options.get('omit_additional') and item.get('type')=='response_item' and isinstance(payload,dict) and payload.get('type')=='additional_tools':continue
+    if options.get('filter_xindu') and not filter_xindu_record(item):continue
     item['ordinal']=ordinal;ordinal+=1;append(item)
  size=out.tell();out.seek(0);name=entries[root]['path'].name.replace(root,new_id)
  manifest={'root':name,'ids':[new_id]}
@@ -191,13 +219,13 @@ def emit(ident):
 emit(root)
 `;
 function script(options:unknown,body:string){return `import json\noptions=json.loads(${JSON.stringify(JSON.stringify(options))})\n`+body;}
-export async function preparePagedHistory(sourceId:string,sourcePath:string,targetId:string,options:{omitAdditionalTools?:boolean}={}):Promise<{path:string;importedIds:string[];finish:(keep:boolean)=>Promise<void>}> {
+export async function preparePagedHistory(sourceId:string,sourcePath:string,targetId:string,filterXindu=false):Promise<{path:string;importedIds:string[];finish:(keep:boolean)=>Promise<void>}> {
  const source=getCodexEnvironment(sourceId),target=getCodexEnvironment(targetId);
  const directory=join(dirname(config.dbPath),'history-transfers');await mkdir(directory,{recursive:true,mode:0o700});
  const archive=join(directory,randomUUID()+'.tar');let targetDirectory:string|undefined;
  const sourceConnection=source.kind==='account'?environmentConnection(source):null,targetConnection=target.kind==='account'?environmentConnection(target):null;
  try{
-  await historyFileCommand(sourceConnection,script({home:source.kind==='account'?source.connection!.codexHome:localHome(source),path:sourcePath,omit_additional:options.omitAdditionalTools===true},NORMALIZE_TRANSFER_HISTORY),'',archive,'read');
+  await historyFileCommand(sourceConnection,script({home:source.kind==='account'?source.connection!.codexHome:localHome(source),path:sourcePath,filter_xindu:filterXindu},NORMALIZE_TRANSFER_HISTORY),'',archive,'read');
   const handle=await open(archive,'r');let manifest:{root:string;ids:string[]};
   try{const header=Buffer.alloc(512);await handle.read(header,0,512,0);const size=Number.parseInt(header.subarray(124,136).toString().replace(/\0/g,'').trim(),8);if(header.subarray(0,100).toString().replace(/\0/g,'')!=='manifest.json'||!Number.isFinite(size)||size>65536)throw Error('历史包索引无效');const content=Buffer.alloc(size);await handle.read(content,0,size,512);manifest=JSON.parse(content.toString());if(!/^rollout-[^/\\]+\.jsonl$/.test(manifest.root)||!Array.isArray(manifest.ids)||manifest.ids.length>65||manifest.ids.some(id=>!/^[-a-f0-9]{36}$/i.test(id)))throw Error('历史包路径无效');}finally{await handle.close();}
   const home=target.kind==='account'?(await ensureAccountTransport(target.id,targetConnection!)).home:localHome(target);

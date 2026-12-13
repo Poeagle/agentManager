@@ -169,16 +169,33 @@ export async function environmentRollout(context:{nativeId:string|null;session:{
   return destination;
  })();pending.set(key,work);try{return await work;}finally{pending.delete(key);}
 }
-export async function stageEnvironmentHistory(id:string,file:string):Promise<{path:string;cleanup:()=>Promise<void>}> {
+export async function stageEnvironmentHistory(id:string,file:string,filterXindu=false):Promise<{path:string;cleanup:()=>Promise<void>}> {
  const e=getCodexEnvironment(id);const name=randomUUID()+'.jsonl';
  if((await stat(file)).size>MAX_BYTES)throw Error('会话历史超过 1 GiB，本次迁移未执行');
- if(e.kind==='account'){
-  const c=environmentConnection(e);const {home}=await (await import('./account-transport.js')).ensureAccountTransport(id,c);
-  const path=home+'/.agentmanager-imports/'+name;
-  const script=`import os,pathlib,sys,shutil\np=pathlib.Path(${JSON.stringify(path)});p.parent.mkdir(parents=True,exist_ok=True,mode=0o700)\nwith p.open('xb') as f:\n os.chmod(p,0o600);shutil.copyfileobj(sys.stdin.buffer,f)`;
-  try{await historyFileCommand(c,script,file,'','write');}catch(error){await accountCommand(c,`import pathlib\npathlib.Path(${JSON.stringify(path)}).unlink(missing_ok=True)`).catch(()=>{});throw error;}
-  return {path,cleanup:async()=>{await accountCommand(c,`import pathlib\npathlib.Path(${JSON.stringify(path)}).unlink(missing_ok=True)`).catch(()=>{});}};
- }
- const directory=join(localHome(e),'.agentmanager-imports');await mkdir(directory,{recursive:true,mode:0o700});const path=join(directory,name);await copyFile(file,path);await chmod(path,0o600);
- return {path,cleanup:()=>unlink(path).catch(()=>{})};
+ const connection=e.kind==='account'?environmentConnection(e):null;
+ const home=connection?(await (await import('./account-transport.js')).ensureAccountTransport(id,connection)).home:localHome(e);
+ const directory=join(home,'.agentmanager-imports');
+ const path=join(directory,name);
+ const cleanup=async()=>{
+  if(connection)await accountCommand(connection,`import pathlib\npathlib.Path(${JSON.stringify(path)}).unlink(missing_ok=True)`).catch(()=>{});
+  else await unlink(path).catch(()=>{});
+ };
+ try{
+  if(connection||filterXindu){
+   const copy=filterXindu?(await import('./history-bundle.js')).COPY_XINDU_HISTORY:'copy_history=shutil.copyfileobj';
+   const script=`import os,pathlib,sys,shutil,json
+${copy}
+p=pathlib.Path(${JSON.stringify(path)})
+p.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
+with p.open('xb') as f:
+ os.chmod(p,0o600)
+ copy_history(sys.stdin.buffer,f)`;
+   await historyFileCommand(connection,script,file,'','write');
+  }else{
+   await mkdir(directory,{recursive:true,mode:0o700});
+   await copyFile(file,path);
+   await chmod(path,0o600);
+  }
+  return {path,cleanup};
+ }catch(error){await cleanup();throw error;}
 }
