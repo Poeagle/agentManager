@@ -39,6 +39,27 @@ const record = (uuid: string, messageId: string, text: string) =>
   );
 
 describe("Claude history identity", () => {
+  it('omits native interruption markers from incremental and restored Claude messages', async () => {
+    paths.directory = mkdtempSync(join(tmpdir(), 'claude-interruption-'));
+    const native = '019ff001-1212-7212-8212-121212121212';
+    const file = join(paths.directory, `${native}.jsonl`);
+    const session = {cli_type:'claude', claude_session_id:native, codex_session_id:null, project_path:'/fixture'};
+    const user = (uuid:string, content:unknown) => JSON.stringify({type:'user',uuid,message:{role:'user',content}})+'\n';
+    const marker = '[Request interrupted by user]';
+    const question = `What does ${marker} mean?`;
+    writeFileSync(file, user('first','Start'));
+    const first = await readConversation(session);
+    appendFileSync(file, user('stop',[{type:'text',text:marker}]) +
+      user('stop-tool','[Request interrupted by user for tool use]') + user('next',question));
+    const delta = await readConversation(session,{after:first.messages[0].id});
+    expect(delta.messages.map(item=>item.text)).toEqual([question]);
+    const restored = await readConversation(session);
+    expect(restored.messages.map(item=>item.text)).toEqual(['Start',question]);
+    expect(parseClaudeMessage(record('reply','response',marker))?.message.text).toBe(marker);
+    const human = {...JSON.parse(user('literal',marker)),promptSource:'user'};
+    expect(parseClaudeMessage(Buffer.from(JSON.stringify(human)))?.message.text).toBe(marker);
+  });
+
   it('separates injected knowledge updates from the original user text', async () => {
     paths.directory = mkdtempSync(join(tmpdir(), 'claude-injected-'));
     const native = '019ff001-1212-7212-8212-121212121212';

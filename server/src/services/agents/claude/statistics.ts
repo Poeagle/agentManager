@@ -1,4 +1,5 @@
 import { open } from "fs/promises";
+import { isClaudeInterruption } from "./text.js";
 import { publicTokenCounters } from "../../conversation-usage.js";
 import { conversationMessageId } from "../../conversation-reader.js";
 import type {
@@ -60,6 +61,7 @@ export async function readClaudeStatistics(
         continue;
       const parent = typeof entry.parentUuid === "string" ? entry.parentUuid : null;
       if (entry.type === "user") {
+        if (isClaudeInterruption(entry.message?.content, entry)) continue;
         const toolResult =
           Array.isArray(entry.message?.content) &&
           entry.message.content.some((block: any) => block?.type === "tool_result");

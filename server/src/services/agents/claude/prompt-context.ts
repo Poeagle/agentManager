@@ -21,7 +21,7 @@ export function extractClaudePromptContext(entries: Iterable<unknown>, rounds: n
             const origin = isRecord(value.origin) ? value.origin : null;
             if (origin && typeof origin.kind === 'string' && origin.kind !== 'human')
                 continue;
-            const text = claudeUserText(message.content);
+            const text = claudeUserText(message.content, value);
             // Array-valued tool_result records contain no direct text blocks and are
             // ignored; a real next prompt closes the preceding completed turn.
             if (!text)

@@ -8,6 +8,7 @@ import { basename, join } from 'node:path';
 import { readClaudeRuntimeProvider } from './providers.js';
 import {apiPricingCurrency,estimateProviderApiCost} from '../provider-pricing.js';
 import {cacheInputPricing} from '../cache-read-pricing.js';
+import {isClaudeInterruption} from './text.js';
 
 interface Assistant {
   id: string;
@@ -140,7 +141,7 @@ export const claudeSessionFacts: AgentSessionFactsPort = {
       }
       const visible = typeof message.content === 'string' ? message.content :
         blocks.filter(block => block.type === 'text').map(block => block.text).join('\n');
-      if (/^\[Request interrupted by user(?: for tool use)?\]\s*$/.test(visible)) {
+      if (isClaudeInterruption(message.content, record)) {
         settle();
         if (state.turn) facts.push({kind: 'end', turn_id: state.turn, at, outcome: 'interrupted'});
         state.turn = null;

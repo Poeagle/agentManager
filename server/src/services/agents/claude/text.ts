@@ -15,7 +15,14 @@ export function withoutClaudeKnowledgeUpdate(content: unknown) {
     return Array.isArray(content) && claudeKnowledgeUpdate(content) ? content.slice(0, -1) : content;
 }
 
-export function claudeUserText(content: unknown) {
+export function isClaudeInterruption(content: unknown, entry: Record<string, unknown>) {
+    if (entry.promptSource || entry.turnOrigin || (isRecord(entry.origin) && entry.origin.kind === 'human')) return false;
+    if (Array.isArray(content) && content.length !== 1) return false;
+    return /^\[Request interrupted by user(?: for tool use)?\]$/.test(contentText(content, 'text'));
+}
+
+export function claudeUserText(content: unknown, entry: Record<string, unknown>) {
+    if (isClaudeInterruption(content, entry)) return '';
     return contentText(withoutClaudeKnowledgeUpdate(content), 'text');
 }
 
@@ -28,7 +35,7 @@ export function decodeClaudeText(entries: Iterable<unknown>, limit = 8000) {
         if (entry.type === 'user' && m.role === 'user') {
             const origin = isRecord(entry.origin) ? entry.origin : null;
             if (!origin || !origin.kind || origin.kind === 'human')
-                append('user', 'user', claudeUserText(m.content), entry.timestamp);
+                append('user', 'user', claudeUserText(m.content, entry), entry.timestamp);
         }
         if (entry.type === 'assistant' && m.role === 'assistant')
             append('assistant', m.stop_reason === 'end_turn' ? 'final' : 'commentary', contentText(m.content, 'text'), entry.timestamp);
