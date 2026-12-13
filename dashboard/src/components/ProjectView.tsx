@@ -9,6 +9,7 @@ import { X, Download, TerminalSquare, Globe, Loader2, List, Search, CornerDownRi
 import type { FileUploadRequest } from '../lib/file-upload';
 import { Terminal } from './Terminal';
 import { SessionWorkspacePane } from './SessionWorkspacePane';
+import {SharedHistoryPane} from './SharedHistory';
 import { SessionTabSwitcher } from './SessionTabSwitcher';
 import { FileExplorer, type FileRefreshRequest } from './FileExplorer';
 import { GitPanel } from './GitPanel';
@@ -219,7 +220,8 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
     return records;
   },[sessionsData,projectHistoryData,sessionsUpdatedAt,projectHistoryUpdatedAt,restoredRecords,projectHistoryLoaded]);
   const projectSessions = useMemo(
-    () => [...allSessionLookup.values()].filter(s=>s.project_id===projectId&&!s.tab_closed&&isLiveSessionStatus(s.status)),
+    () => [...allSessionLookup.values()].filter(s=>s.project_id===projectId&&!s.tab_closed&&
+      (isLiveSessionStatus(s.status)||s.private_knowledge_state==='isolated')),
     [allSessionLookup,projectId],
   );
 
@@ -1742,7 +1744,8 @@ function ProjectViewImpl({ currentUserId, projectId, projectPath, active = true,
                         zIndex: isSingleActive ? 1 : 0,
                       }}
                     >
-                      {shouldMount && (endedSession ? <SessionWorkspacePane
+                      {shouldMount && (endedSession?.private_knowledge_state==='isolated' && !agentNativeId(endedSession) ?
+                        <SharedHistoryPane session={endedSession}/> : endedSession ? <SessionWorkspacePane
                         session={endedSession} userId={currentUserId} active={termVisible}
                         focusTarget={conversationTarget?.sessionId===term.id?conversationTarget.focus:null}
                         controlsHost={sessionControlsHost}

@@ -450,8 +450,9 @@ export const api = {
       return fetchJSON<{ sessions: Session[]; view?: 'summary' | 'workspace' }>(`/sessions${suffix}`, { signal, priority: sessionId ? 'auto' : 'low' });
     },
     get: (id: string) => fetchJSON<{ session: Session }>(`/sessions/${id}`, { priority: 'high' }),
-    access:(id:string)=>fetchJSON<{grants:TabUserAccess[];users:Array<{id:string;username:string;display_name:string}>}>(`/sessions/${encodeURIComponent(id)}/access`),
-    setAccess:(id:string,userId:string,level:SessionAccessLevel)=>fetchJSON<{ok:boolean}>(`/sessions/${encodeURIComponent(id)}/access/${encodeURIComponent(userId)}`,{method:'PUT',body:JSON.stringify({level})}),
+    access:(id:string)=>fetchJSON<{requires_review?:boolean;grants:TabUserAccess[];users:Array<{id:string;username:string;display_name:string}>}>(`/sessions/${encodeURIComponent(id)}/access`),
+    setAccess:(id:string,userId:string,level:SessionAccessLevel,shared_history?:string)=>fetchJSON<{ok:boolean;shared_session_id?:string}>(`/sessions/${encodeURIComponent(id)}/access/${encodeURIComponent(userId)}`,{method:'PUT',body:JSON.stringify({level,shared_history})}),
+    startShared:(id:string,initial_input:string)=>fetchJSON<{ok:boolean;session:Session}>(`/sessions/${encodeURIComponent(id)}/resume`,{method:'POST',body:JSON.stringify({initial_input})}),
     removeAccess:(id:string,userId:string)=>fetchJSON<{ok:boolean}>(`/sessions/${encodeURIComponent(id)}/access/${encodeURIComponent(userId)}`,{method:'DELETE'}),
     nativeChildren: (id: string, signal?: AbortSignal) => fetchJSON<{children: NativeAgentChild[]}>(`/sessions/${encodeURIComponent(id)}/native-children`, {signal}),
     nativeChildReplies: (id: string, childId: string, signal?: AbortSignal) => fetchJSON<{replies: string[]}>(`/sessions/${encodeURIComponent(id)}/native-children?child_id=${encodeURIComponent(childId)}`, {signal}),
@@ -976,6 +977,7 @@ export interface NativeAgentChild {
 
 export interface Session {
   private_knowledge_state?:string;
+  shared_history?:string;
   project_name?: string;
   tab_name?: string;
   created_by_user_id?:string|null;

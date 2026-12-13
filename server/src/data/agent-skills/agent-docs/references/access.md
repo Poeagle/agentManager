@@ -44,7 +44,13 @@ agent 协作读取需要 Agent API 读权限，协作写入需要对应写权限
 
 用 `GET /api/users/:id/codex-environments` 查询已配置的 Codex 与 Claude Engine，需用户和设置查看权。确认 `agent_id`、`id` 与 `can_control`。同路径 `PUT` 需用户和设置修改权，额外角色还需角色修改权。仅提交变更项，例如 `{"entries":[{"id":"native","access":"use"}]}`。`inherit` 继承，`deny` 禁止，`use` 仅使用，`allow` 允许使用和控制。
 
-平台功能角色、项目实例级别、agent 直授和 Agent 环境使用权共同决定最终权限。项目与 agent 级别均为 `read < write < delete`；项目级别是 agent 直授的上限。创建者在项目可写时仍可删除自己创建的 agent，项目降为只读后不可修改。同项目成员不会自动看到彼此的 agent。agent 创建者或管理员可以通过网页分享入口，或以“agent 授权 只读 可编辑 删除”在接口目录查找 `GET /api/sessions/:id/access`、`PUT /api/sessions/:id/access/:userId`、`DELETE /api/sessions/:id/access/:userId` 管理直授。授权目标必须有项目访问权和当前 Agent 环境使用权。计划共享的新 agent 可用 `allow_private_knowledge: false` 创建。已加载个人记忆或 Skill 的 agent 由本人访问。读取授权列表可看到授予级别、有效级别、授权人和时间；授权变更写入事件历史。
+平台功能角色、项目权限、agent 直授和 Engine 使用权共同决定最终权限。项目与 agent 级别为 `read < write < delete`，项目级别限制直授上限。项目可写时创建者可删除自己的普通 agent。成员需有项目和 Engine 权限。创建者或管理员搜索「agent 授权 只读 可编辑 删除」，用 `GET /api/sessions/:id/access` 查看候选成员、授予级别、有效级别、授权人和时间。用 `PUT /api/sessions/:id/access/:userId` 授权，`DELETE` 撤销。变更写入事件历史。
+
+`requires_review=true` 时，仅创建者可以首次分享已确认的 `shared_history` 正文（1 至 32000 字符）。接收者用返回的 `shared_session_id` 读取 `GET /api/sessions/:id` 的 `shared_history`。有写权限者用 `POST /api/sessions/:id/resume` 发送 `initial_input` 启动独立对话。个人记忆、Skill、原生上下文和附件留在原会话，删除权限仅适用于独立对话。调整级别时省略正文，换正文先撤销再分享。409 时重新读取授权和会话状态。按人授权和匿名链接分别管理，已加载个人知识的原会话仅支持按人分享摘录。
+
+```json
+{"endpoint_id":"PUT /api/sessions/:id/access/:userId","path_params":{"id":"原 agent ID","userId":"成员 ID"},"body":{"level":"read","shared_history":"已确认的评审结论"},"request_id":"本次分享唯一 ID"}
+```
 
 项目授权由项目所有者、管理员或具备 `project_access` 写权限的人管理。接口为 `GET /api/projects/:id/access`、`PUT /api/projects/:id/access/:userId` 和 `DELETE /api/projects/:id/access/:userId`。写入体包含 `access_level`（`read`、`write`、`delete` 或 `null`）、`can_session`、`can_terminal` 与 `session_clients`。只读项目不能创建会话或终端；终端输入与项目文件、Git 写入需要项目写权限。Agent 环境的“可使用”允许托管会话；“可控制”还允许打开原始终端及账号级控制。撤销环境使用权会停止该用户在该环境运行的会话；已结束的本人记录仍可读取和删除。
 

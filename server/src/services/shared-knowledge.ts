@@ -46,7 +46,7 @@ export async function readableKnowledgeScope(scope: KnowledgeScopeName, kind: Kn
 
 // A transcript can contain knowledge the Agent used. An already shared tab
 // cannot load private knowledge, and a tab that loaded it cannot be shared later.
-const privateKnowledgeTabCondition = `id = ? AND created_by_user_id = ? AND private_knowledge_state <> 'disabled'
+const privateKnowledgeTabCondition = `id = ? AND created_by_user_id = ? AND private_knowledge_state IN ('available','used')
   AND NOT EXISTS (SELECT 1 FROM session_user_access WHERE session_id = sessions.id)
   AND NOT EXISTS (SELECT 1 FROM session_share_links WHERE session_id = sessions.id AND expires_at > ?)`;
 

@@ -7,6 +7,8 @@ import {getDb} from '../src/db/index.js';
 import {sessionRoutes} from '../src/routes/sessions.js';
 import * as sessionManager from '../src/services/session-manager.js';
 import {setRoleGrants} from '../src/services/rbac.js';
+import {agentDocsLaunch,authenticatedPlatformTab} from '../src/services/agent-docs.js';
+import {claimPrivateKnowledgeTab} from '../src/services/shared-knowledge.js';
 
 describe('session permission hierarchy',()=>{
  let db:ReturnType<typeof createTestDatabase>,app:FastifyInstance;
@@ -24,6 +26,70 @@ describe('session permission hierarchy',()=>{
   app=Fastify();app.addHook('onRequest',authHook);await app.register(sessionRoutes,{prefix:'/api'});
  });
  afterEach(async()=>{await app.close();db.cleanup();vi.restoreAllMocks();});
+ it.each(['claude','codex'])('shares reviewed text in a separate %s conversation bound to the recipient',async agent=>{
+  const db=getDb();
+  db.prepare("UPDATE sessions SET private_knowledge_state='used',cli_type=?,agent_environment_id=NULL WHERE id='tab'").run(agent);
+  db.prepare("UPDATE sessions SET native_session_id='private-original' WHERE id='tab'").run();
+  const url=`/api/sessions/tab/access/${member.id}`;
+  const grant=(level:string,shared_history?:string)=>app.inject({method:'PUT',url,headers:{cookie:cookies.owner},payload:{level,shared_history}});
+  expect((await grant('read')).statusCode).toBe(409);
+  const first=await grant('read','Approved text');
+  expect(first.statusCode).toBe(200);
+  const id=first.json().shared_session_id;
+  expect(id).toBeTruthy();
+  expect(id).not.toBe('tab');
+  expect((await grant('read','Approved text')).json().shared_session_id).toBe(id);
+  expect((await grant('read','Different text')).statusCode).toBe(409);
+  const headers={cookie:cookies.member};
+  const read=()=>app.inject({url:`/api/sessions/${id}`,headers});
+  const start=()=>app.inject({method:'POST',url:`/api/sessions/${id}/resume`,headers,payload:{initial_input:'Continue'}});
+  expect((await read()).json().session).toMatchObject({shared_history:'Approved text',my_access_level:'read',can_manage_access:false,native_session_id:null});
+  expect((await app.inject({url:'/api/sessions/tab',headers})).statusCode).toBe(404);
+  expect((await app.inject({url:`/api/sessions/${id}/access`,headers})).statusCode).toBe(404);
+  expect((await app.inject({url:`/api/sessions/${id}`,headers:{cookie:cookies.admin}})).statusCode).toBe(404);
+  const list=await app.inject({url:'/api/sessions?view=summary&project_id=project',headers});
+  expect(list.json().sessions.map((s:any)=>s.id)).toEqual([id]);
+  expect(list.body).not.toContain('Private task');
+  expect((await start()).statusCode).toBe(403);
+  expect((await grant('write')).json().shared_session_id).toBe(id);
+  expect(claimPrivateKnowledgeTab('tab',owner.id)).toBe(true);
+  expect(claimPrivateKnowledgeTab(id,member.id)).toBe(false);
+  const spawn=vi.spyOn(sessionManager,'spawnSession').mockImplementation(async()=>{
+   db.prepare("UPDATE sessions SET status='running',native_session_id='clean' WHERE id=?").run(id);
+  });
+  expect((await start()).statusCode).toBe(200);
+  expect((await start()).statusCode).toBe(409);
+  expect(spawn).toHaveBeenCalledOnce();
+  expect(spawn.mock.calls[0][2]).toContain('Approved text');
+  expect(spawn.mock.calls[0][2]).not.toContain('Private task');
+  await expect(sessionManager.newSessionConversation(id)).resolves.toMatchObject({ok:false,error:'共享对话仅支持在当前会话中继续'});
+  const tab=sessionManager.getSession(id)!;
+  const auth='Bearer '+agentDocsLaunch(tab)!.environment.AGENT_MANAGER_COLLABORATION_SESSION;
+  expect(authenticatedPlatformTab(auth,sessionManager.getSession)?.created_by_user_id).toBe(member.id);
+  const stop=vi.spyOn(sessionManager,'killSession').mockResolvedValue(true);
+  expect((await grant('read')).statusCode).toBe(200);
+  expect(stop).toHaveBeenCalledWith(id);
+  expect(authenticatedPlatformTab(auth,sessionManager.getSession)).toBeUndefined();
+  const revoked=vi.fn(),unwatch=watchSessionAccess(id,member.id,'read',revoked);
+  try{
+   expect((await app.inject({method:'DELETE',url,headers:{cookie:cookies.owner}})).statusCode).toBe(200);
+   expect(revoked).toHaveBeenCalledOnce();
+   expect((await read()).statusCode).toBe(404);
+   expect(sessionManager.getSession('tab')?.native_session_id).toBe('private-original');
+  }finally{unwatch();}
+ });
+ it('removes recipient conversations when the source is deleted',async()=>{
+  getDb().prepare("UPDATE sessions SET private_knowledge_state='used',agent_environment_id=NULL WHERE id='tab'").run();
+  const headers={cookie:cookies.owner};
+  const grant=await app.inject({method:'PUT',url:`/api/sessions/tab/access/${member.id}`,headers,payload:{level:'read',shared_history:'Approved'}});
+  const id=grant.json().shared_session_id;
+  expect(id).toBeTruthy();
+  const removed=await app.inject({method:'DELETE',url:'/api/sessions/tab/record?close_tab=true',headers});
+  expect(removed.statusCode).toBe(202);
+  expect((await app.inject({url:`/api/sessions/${id}`,headers:{cookie:cookies.member}})).statusCode).toBe(404);
+  await vi.waitFor(()=>expect(sessionManager.getSession(id)).toBeNull());
+  await vi.waitFor(()=>expect(sessionManager.getSession('tab')).toBeNull());
+ });
  it('revoking agent_api blocks browser reads and deletion of an owned agent',async()=>{
   setRoleGrants('member',{settings:'read'});
   expect((await app.inject({url:'/api/sessions/tab',headers:{cookie:cookies.owner}})).statusCode).toBe(403);

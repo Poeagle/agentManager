@@ -78,6 +78,10 @@ Dashboard 一键永久关闭 agent 时，服务端在受理请求时删除其目
 `GET /api/sessions/:id/feedback` 是会话创建者的浏览器入口。返回当前原生会话的近期卡片摘要。带 `record_id` 时读取一张卡的正文。卡片通过现有实时连接接收变更信号，正文在点开详情时加载。MCP 继续使用 `feedback`。
 
 
+## 按人分享个人会话
+
+搜索「分享有个人记忆的 agent」。当 `GET /api/sessions/:id/access` 返回 `requires_review=true` 时，创建者确认摘录后，通过 `PUT /api/sessions/:id/access/:userId` 提交 `level` 和 `shared_history`。接收者用自己的账号访问返回的 `shared_session_id`，读取正文或在具备写权限时提交 `initial_input` 启动独立对话。平台工具按接收者、独立 agent 和当前授权复核身份。降为只读后工具授权失效，撤销后独立对话进入清理队列。[操作示例](../server/src/data/agent-skills/agent-docs/references/access.md#分层权限与分享)
+
 ## agent 共享链接
 
 | 权限 | 接收方可执行的操作 |

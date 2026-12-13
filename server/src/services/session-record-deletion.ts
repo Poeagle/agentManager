@@ -37,6 +37,19 @@ export function sessionRecordArchiveTarget(id: string): string | undefined {
     { archive_tab_id: string | null } | undefined)?.archive_tab_id ?? undefined;
 }
 
+/** Queue copies before deleting the source, while its cascading grants still exist. */
+export function enqueueRecipientClosures(sourceId:string) {
+  const db=getDb();
+  const copies=db.prepare('SELECT session_id,user_id FROM session_user_access WHERE source_session_id=?')
+    .all(sourceId) as {session_id:string;user_id:string}[];
+  for (const {session_id} of copies) {
+    if (!enqueueSessionRecordDeletion(session_id,undefined,true)) throw Error('共享对话清理队列已满，请稍后重试');
+    db.prepare("DELETE FROM scheduled_tasks WHERE target_type='existing' AND target_session_id=?").run(session_id);
+    db.prepare('DELETE FROM notifications WHERE session_id=?').run(session_id);
+  }
+  return copies;
+}
+
 export function completeSessionRecordArchive(id: string, archiveTabId: string): void {
   getDb().prepare('UPDATE session_record_deletions SET archive_tab_id=NULL WHERE session_id=? AND archive_tab_id=?').run(id, archiveTabId);
 }

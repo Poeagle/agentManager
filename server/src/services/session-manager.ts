@@ -22,7 +22,7 @@ import {getSetting} from '../routes/settings.js';
 import {nanoid} from 'nanoid';
 import type {WebSocket} from 'ws';
 import {getOrCreateTracker,getTracker,removeTracker,recoverFromBuffer} from './session-state.js';
-import {inaccessibleProjectPaths,readOnlyProjectPaths,isAdmin,userCanUseSessionTool,userCanUseToolForProject} from '../auth.js';
+import {inaccessibleProjectPaths,readOnlyProjectPaths,isAdmin,sessionAccessChanged,userCanUseSessionTool,userCanUseToolForProject} from '../auth.js';
 import {withAgentDocsConversationPromotion} from './agent-docs.js';
 import {tmuxCursorRestoreSequence} from '../lib/terminal-cursor.js';
 import {tmuxClientArgs} from '../lib/terminal-environment.js';
@@ -30,7 +30,7 @@ import {tmuxClientArgs} from '../lib/terminal-environment.js';
 import {snapshotConversation,activateFreshConversation,restoreConversationSnapshot} from './conversation-history.js';
 import {captureTabConversationMemory,removeTabConversationMemory,transferTabConversationMemory} from './tab-conversation-memory.js';
 import {retainDeletedChildUsage,retainTabUsage} from './session-tab-usage.js';
-import {completeSessionRecordArchive,enqueueSessionRecordDeletion,sessionRecordArchiveState,sessionRecordArchiveTarget,sessionRecordDeletion,sessionRecordDeletionState} from './session-record-deletion.js';
+import {completeSessionRecordArchive,enqueueRecipientClosures,enqueueSessionRecordDeletion,sessionRecordArchiveState,sessionRecordArchiveTarget,sessionRecordDeletion,sessionRecordDeletionState} from './session-record-deletion.js';
 import {hasEnabledScheduledTasks, removeSessionTabs, scheduledTabCloseConflict} from './session-tabs.js';
 import {beginSessionAction,flushSessionFactsBeforeDelete, recordSessionBinding} from './session-statistics.js';
 import {assertEnvironmentUse,canControlEnvironment} from './agents/environment-access.js';
@@ -164,6 +164,7 @@ function pushSystemEvent(text: string): void {
 }
 
 export interface Session {
+  private_knowledge_state?: string;
   agent_environment_id?: string | null;
   agent_session_host?: 'terminal' | 'managed' | null;
   can_recover_on_open?: boolean;
@@ -3201,6 +3202,7 @@ export function newSessionConversation(
   return runSessionLifecycle(sessionId,async()=>{
     const session=getSession(sessionId);
     if(!session||!nativeConversationId(session))return {ok:false,error:'请先连接原生会话'};
+    if(session.private_knowledge_state==='isolated')return {ok:false,error:'共享对话仅支持在当前会话中继续'};
     if(expectedNativeId&&nativeConversationId(session)!==expectedNativeId)return {ok:false,error:'原生会话已变化，请重新检查后再新开'};
     const adapter=agentForSession(session),context=sessionAgentContext(session,{sharedAccess:!session.created_by_user_id||isAdmin(session.created_by_user_id)});
     const sourceEnvironment=session.agent_environment_id||'native';
@@ -3489,10 +3491,11 @@ export async function resumeAgentConversation(projectPath:string,projectId:strin
  const context={session:{agent_id:agentId,cli_type:agentId},nativeId,projectPath};await adapter.lifecycle.preflight(context);
  const db=getDb(),id=nanoid(12);
  const privateSource = db.prepare(`
-   SELECT created_by_user_id FROM sessions WHERE project_id IS ? AND private_knowledge_state='used'
-     AND COALESCE(agent_id,cli_type)=? AND COALESCE(native_session_id,claude_session_id,codex_session_id)=? LIMIT 1
- `).get(projectId || null, agentId, nativeId) as { created_by_user_id: string | null } | undefined;
- if (privateSource && privateSource.created_by_user_id !== createdByUserId) throw Error('Conversation not found');
+   SELECT created_by_user_id,private_knowledge_state FROM sessions WHERE project_id IS ? AND private_knowledge_state IN ('used','isolated')
+     AND COALESCE(agent_id,cli_type)=? AND COALESCE(native_session_id,claude_session_id,codex_session_id)=?
+   ORDER BY private_knowledge_state='isolated' DESC LIMIT 1
+ `).get(projectId || null, agentId, nativeId) as { created_by_user_id: string | null; private_knowledge_state:string } | undefined;
+ if (privateSource && (privateSource.private_knowledge_state==='isolated' || privateSource.created_by_user_id !== createdByUserId)) throw Error('Conversation not found');
  db.prepare(`INSERT INTO sessions(id,project_id,task,status,cli_type,native_session_id,created_by_user_id,private_knowledge_state)
    VALUES(?,?,?,'completed',?,?,?,?)`).run(id,projectId||null,task||'Resumed session',agentId,nativeId,createdByUserId||null,privateSource ? 'used' : 'available');
  const session=getSession(id)!;storeAgentNativeId(session,nativeId);
@@ -3569,7 +3572,8 @@ export async function purgeSessionRecord(sessionId: string, options?: {backgroun
     if(!current||activeSessions.has(sessionId)||sessionStatusMayHaveProcess(current.status)){recordDelete('unknown');return {ok:false,error:'会话状态已变化，原记录已保留，请确认会话已停止后重试'};}
     await removeTabConversationMemory(sessionId);
     try{adapter.identity.purge?.(context);}catch{/* non-fatal platform binding cleanup */}
-    db.transaction(()=>{
+    const copies=db.transaction(()=>{
+      const copies=enqueueRecipientClosures(sessionId);
       try { db.prepare('DELETE FROM pty_output WHERE session_id = ?').run(sessionId); } catch { /* ignore */ }
       try { db.prepare('DELETE FROM session_snapshots WHERE session_id = ?').run(sessionId); } catch { /* ignore */ }
       try { db.prepare('DELETE FROM events WHERE session_id = ?').run(sessionId); } catch { /* ignore */ }
@@ -3584,7 +3588,13 @@ export async function purgeSessionRecord(sessionId: string, options?: {backgroun
       if (options?.background && session.project_id && session.created_by_user_id) {
         removeSessionTabs(sessionId, { projectId: session.project_id, userId: session.created_by_user_id });
       }
+      return copies;
     })();
+    for(const copy of copies){
+      sessionAccessChanged(copy.session_id);
+      broadcastEphemeral({type:'session.access.changed',session_id:copy.session_id,project_id:session.project_id??undefined,
+        data:{targetUserId:copy.user_id,action:'revoke'}});
+    }
     recordDelete('completed');
     return { ok: true };
   } catch(error) {

@@ -198,7 +198,8 @@ function ProjectPermissionTable({rows, members = false, canWrite, loading, error
         continue;
       }
       try {
-        if (level) await api.sessions.setAccess(id,agents.user.id,level);
+        if (level && change.history) await api.sessions.setAccess(id,agents.user.id,level,change.history);
+        else if (level) await api.sessions.setAccess(id,agents.user.id,level);
         else await api.sessions.removeAccess(id,agents.user.id);
         if (!updated.size) await client.invalidateQueries({queryKey:['session-access',id]});
       } catch (failure) {

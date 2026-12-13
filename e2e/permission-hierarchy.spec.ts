@@ -1,6 +1,7 @@
 import {test,expect} from '@playwright/test';
 import {mkdirSync} from 'node:fs';
 import {join} from 'node:path';
+import {createRequire} from 'node:module';
 
 test('permission center edits role and personal limits and loads project access inline', async ({page, browser}, testInfo) => {
   const status = await (await page.request.get('/api/auth/status')).json();
@@ -266,14 +267,10 @@ test('a project reader sees only a shared agent and cannot create or delete it',
   })).ok()).toBe(true);
   const tabs = [{id:shared,customLabel:'需求评审'}, {id:privateTab,customLabel:'内部记录'}];
   await page.request.put(`/api/user-state/${encodeURIComponent(`project:${project.id}`)}`,{data:{value:{terminalInstances:tabs}}});
-  // Simulate private knowledge in the manager's list without starting an Agent Engine.
-  await page.route(`**/api/sessions?project_id=${project.id}&view=summary`,async route=>{
-    const response = await route.fetch();
-    const data = await response.json();
-    const tab = data.sessions.find((item:{id:string})=>item.id===privateTab);
-    if (tab) Object.assign(tab,{mode:'session',agent_id:'codex',private_knowledge_state:'used'});
-    await route.fulfill({response,json:data});
-  });
+  const Database=createRequire(import.meta.url)('../server/node_modules/better-sqlite3');
+  const db=new Database(join(process.cwd(),'.test-data/e2e/agentmanager.db'));
+  try {db.prepare("UPDATE sessions SET mode='session',cli_type='codex',private_knowledge_state='used' WHERE id=?").run(privateTab);}
+  finally {db.close();}
   await page.goto('/');
   await page.getByTitle('My account').click();
   await page.getByRole('button',{name:'权限管理',exact:true}).click();
@@ -284,15 +281,13 @@ test('a project reader sees only a shared agent and cannot create or delete it',
   await expand.click();
   const table=page.getByRole('table',{name:'agent列表'});
   await expect(table.getByRole('columnheader')).toHaveText(['已有 agent','类型','权限来源','当前权限']);
-  await expect(page.getByText(/1 个 agent 无法共享给/)).toBeVisible();
   await expect(table.getByRole('combobox')).toHaveCount(0);
   await page.getByRole('button',{name:'编辑',exact:true}).click();
   await expect(table.getByRole('columnheader')).toHaveText(['已有 agent','类型','单独授权','当前权限']);
   await expect(page.getByRole('searchbox',{name:'搜索 agent'})).toHaveCount(0);
   await expect(table.getByText('内部记录')).toBeVisible();
   const locked=table.getByRole('row').filter({hasText:'内部记录'});
-  await expect(locked.getByText('不可共享')).toBeVisible();
-  await expect(locked.getByRole('combobox')).toHaveCount(0);
+  await expect(locked.getByRole('combobox')).toBeEnabled();
   const row=table.getByRole('row').filter({hasText:'需求评审'});
   await expect(row).toBeVisible();
   async function grant(level:string,effective:string) {
@@ -334,17 +329,50 @@ test('a project reader sees only a shared agent and cannot create or delete it',
     }
     await page.getByRole('combobox',{name:'项目权限级别'}).selectOption('write');
     await expect(row.getByRole('cell').last()).toHaveText('只读');
-    await expect(locked.getByRole('cell').last()).toHaveText('无权限');
+    await expect(locked.getByRole('cell').last()).toHaveText('未授权');
     for (const width of [1440,390]) {
       await page.setViewportSize({width,height:880});
-      await expect(locked.getByText('不可共享')).toBeInViewport();
+      await expect(locked.getByRole('combobox')).toBeInViewport();
       await page.screenshot({path:testInfo.outputPath(`agent-pending-${width}.png`)});
     }
     await page.getByRole('button',{name:'保存项目权限'}).click();
     await expect(row.getByRole('cell').last()).toHaveText('可操作');
-    await expect(locked.getByRole('cell').last()).toHaveText('无权限');
+    await expect(locked.getByRole('cell').last()).toHaveText('未授权');
     expect((await (await reader.request.get(`/api/sessions/${shared}`)).json()).session.my_access_level).toBe('write');
     await grant('','未授权');
     expect((await reader.request.get(`/api/sessions/${shared}`)).status()).toBe(404);
+    await locked.getByRole('combobox').selectOption('read');
+    const review=page.getByRole('dialog',{name:'确认分享内容'});
+    await review.getByLabel('分享正文').fill('项目评审结果：通过。');
+    for(const width of [390,1440]) {
+      await page.setViewportSize({width,height:880});
+      await review.screenshot({path:testInfo.outputPath(`share-review-${width}.png`)});
+    }
+    await review.getByRole('button',{name:'确认正文'}).click();
+    await page.getByRole('button',{name:'保存项目权限'}).click();
+    await expect(locked.getByRole('cell').last()).toHaveText('只读');
+    const access=await (await page.request.get(`/api/sessions/${privateTab}/access`)).json();
+    const id=access.grants[0].shared_session_id;
+    expect(id).toBeTruthy();
+    expect((await reader.request.get(`/api/sessions/${privateTab}`)).status()).toBe(404);
+    await recipient.reload();
+    await directory.getByRole('button',{name:project.name,exact:true}).click();
+    const pane=recipient.getByRole('region',{name:'共享对话'});
+    await expect(pane).toContainText('项目评审结果：通过。');
+    await expect(pane.getByRole('textbox')).toHaveCount(0);
+    await locked.getByRole('combobox').selectOption('write');
+    await page.getByRole('button',{name:'保存项目权限'}).click();
+    await expect(locked.getByRole('cell').last()).toHaveText('可操作');
+    await expect(pane.getByRole('textbox',{name:'首条消息'})).toBeVisible();
+    await locked.getByRole('combobox').selectOption('read');
+    await page.getByRole('button',{name:'保存项目权限'}).click();
+    await expect(locked.getByRole('cell').last()).toHaveText('只读');
+    await expect(pane).toContainText('分享正文 · 只读');
+    await expect(pane.getByRole('textbox')).toHaveCount(0);
+    await locked.getByRole('combobox').selectOption('');
+    await page.getByRole('button',{name:'保存项目权限'}).click();
+    await expect(locked.getByRole('cell').last()).toHaveText('未授权');
+    expect((await reader.request.get(`/api/sessions/${id}`)).status()).toBe(404);
+    await expect(pane).toHaveCount(0);
   } finally { await reader.close(); }
 });

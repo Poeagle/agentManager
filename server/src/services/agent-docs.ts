@@ -67,6 +67,7 @@ export async function withAgentDocsConversationPromotion<T>(source: AgentSession
 
 export function agentDocsTabAccessible(session: AgentSession, level: 'read' | 'write' = 'read') {
   const userId = session.created_by_user_id;
+  if (session.private_knowledge_state === 'isolated') level = 'write';
   const source = level === 'read' && session.id ? preparingConversation.get(session.id) : undefined;
   const preparing = source && session.mode === 'terminal' && source.created_by_user_id === userId &&
     source.project_id === session.project_id && source.agent_environment_id === session.agent_environment_id &&

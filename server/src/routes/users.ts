@@ -321,6 +321,7 @@ export const userRoutes: FastifyPluginAsync = async (app) => {
                ) AS recent_rank
         FROM sessions s
         WHERE (s.created_by_user_id IS NOT NULL OR s.id IN (${tabSessionPlaceholders}))
+          AND s.private_knowledge_state <> 'isolated'
           AND (s.private_knowledge_state <> 'used' OR s.created_by_user_id = ?)
       )
       SELECT id, project_id, task, status, mode, cli_type, agent_id,agent_environment_id,native_session_id,claude_session_id, codex_session_id, pid, terminal_cols,

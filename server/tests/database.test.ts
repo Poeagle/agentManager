@@ -60,6 +60,16 @@ describe('database schema and durable session identity', () => {
     expect(pragma).toHaveBeenCalledWith('foreign_key_check');
   });
 
+  it('adds reviewed sharing to existing databases at the current schema version',()=>{
+    const fixture=createTestDatabase();cleanup=fixture.cleanup;
+    getDb().exec(`DROP INDEX idx_session_isolated_recipient;
+      ALTER TABLE session_user_access DROP COLUMN shared_history;
+      ALTER TABLE session_user_access DROP COLUMN source_session_id`);
+    closeDb();initDb();
+    expect(getDb().prepare('SELECT source_session_id,shared_history FROM session_user_access').all()).toEqual([]);
+    expect(getDb().pragma('index_list(session_user_access)')).toContainEqual(expect.objectContaining({name:'idx_session_isolated_recipient',unique:1}));
+  });
+
   it('migrates old project tool grants without reducing the owner or expanding members',()=>{
     const fixture=createTestDatabase();cleanup=fixture.cleanup;
     const owner=createUser({username:'migration-owner',password:'password1'});

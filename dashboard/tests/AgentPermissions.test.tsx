@@ -6,26 +6,28 @@ import {UserProjects} from '../src/components/ProjectPermissionTable';
 import {AgentPermissions} from '../src/components/AgentPermissions';
 import {api, type AuthUser, type MyPermissions, type Session} from '../src/lib/api';
 
-it('shows why private Claude and Codex agents cannot be shared even with project write access',async()=>{
+it('requires an explicit text review before sharing private Claude and Codex agents',async()=>{
   const client = new QueryClient({defaultOptions:{queries:{retry:false,gcTime:0}}});
   const member:AuthUser = {id:'member',role:'member',username:'member',display_name:'成员'};
   vi.spyOn(api.sessions,'list').mockResolvedValue({sessions:['claude','codex'].map(id=>({
     id,project_id:'p',agent_id:id,tab_name:id,can_manage_access:true,created_by_user_id:'admin',private_knowledge_state:'used',
   } as Session))});
   vi.spyOn(api.sessions,'access').mockResolvedValue({users:[member],grants:[]});
+  const onEdit=vi.fn();
+  vi.spyOn(api.agent,'conversation').mockResolvedValue({messages:[{id:'answer',role:'assistant',phase:'final',text:'可分享的答复'},{id:'internal',role:'assistant',phase:'commentary',text:'内部推理'}]} as any);
   render(<QueryClientProvider client={client}>
-    <AgentPermissions projectId="p" readOnly={false} editor={{user:member,currentUserId:'admin',projectLevel:'write',drafts:{},saving:false,onEdit:vi.fn()}}/>
+    <AgentPermissions projectId="p" readOnly={false} editor={{user:member,currentUserId:'admin',projectLevel:'write',drafts:{},saving:false,onEdit}}/>
   </QueryClientProvider>);
-  expect(await screen.findByText('2 个 agent 无法共享给 成员')).toBeVisible();
-  expect(screen.getByText(/已使用个人记忆或 Skill，仅创建者可访问/)).toBeVisible();
   for (const id of ['claude','codex']) {
     const row = within(await screen.findByRole('row',{name:new RegExp(id)}));
-    expect(await row.findByText('不可共享')).toBeVisible();
-    expect(row.queryByRole('combobox')).toBeNull();
-    expect(row.getAllByRole('cell').at(-1)).toHaveTextContent('无权限');
+    await userEvent.selectOptions(await row.findByRole('combobox'),'write');
+    const dialog=within(await screen.findByRole('dialog',{name:'确认分享内容'}));
+    expect(dialog.getByRole('button',{name:'确认正文'})).toBeDisabled();
+    await userEvent.click(await dialog.findByText(/可分享的答复/));
+    expect(dialog.queryByText(/内部推理/)).toBeNull();
+    await userEvent.click(dialog.getByRole('button',{name:'确认正文'}));
+    expect(onEdit).toHaveBeenLastCalledWith(expect.objectContaining({id,level:'write',history:'agent · 可分享的答复'}),'');
   }
-  await userEvent.click(screen.getByRole('button',{name:'共享条件'}));
-  expect(screen.getByText(/关闭「使用个人记忆与 Skill」/)).toBeVisible();
 });
 
 it('keeps failed agent edits for retry and caps actual access by the saved session policy', async ()=>{

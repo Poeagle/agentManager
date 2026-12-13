@@ -21,7 +21,7 @@
 
 无 MCP 时，从 `agent-docs` 目录执行 `python3 scripts/platform_api.py list-knowledge-access private-platform memory review-guide`。用 `set-knowledge-access private-platform memory review-guide <用户 ID>` 授权，加 `--revoke` 撤销。读取接收的条目时，`read-knowledge` 加 `--owner-id=VALUE`。平台 Skill 客户端的 `files`、`read` 和 `copy` 也用同一写法。等号可让以连字符开头的所有者 ID 按值解析。
 
-启动上下文按权限提供记忆标题与 Skill 目录，正文按需读取。用于个人偏好和交付位置的信息可用 `private-platform`。使用过个人知识的 agent 由所有者阅读。创建用于共享的 agent 时，可关闭「使用个人记忆与 Skill」。
+启动上下文按权限提供记忆标题与 Skill 目录，正文按需读取。用于个人偏好和交付位置的信息可用 `private-platform`。已使用个人知识的 agent 可按[分层权限与分享](access.md#分层权限与分享)向指定成员分享确认过的正文。计划直接共用对话时，创建时可关闭「使用个人记忆与 Skill」。
 
 
 个人工作目录、外部服务访问方式和凭据文件位置使用 `private-platform`，正文只保存路径、变量名和用法。项目协作约定使用 `project`。升级时已启用的旧共享资源说明迁入所有者的个人记忆，旧项目提示词迁入对应项目。凭据文件继续由本地维护。

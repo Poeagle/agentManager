@@ -63,7 +63,8 @@ export function privateKnowledgeAllowedForConversation(conversation: Conversatio
     : !notificationChannelId(conversation.id);
 }
 
-export function privateKnowledgeAllowedForTab(session: { id?: string; project_id?: string | null }) {
+export function privateKnowledgeAllowedForTab(session: { id?: string; project_id?: string | null; private_knowledge_state?: string }) {
+  if (session.private_knowledge_state === 'isolated') return false;
   if (session.project_id || !session.id) return true;
   const conversation = channelConversationForSession(session.id);
   return !!conversation && privateKnowledgeAllowedForConversation(conversation);

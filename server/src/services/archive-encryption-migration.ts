@@ -38,6 +38,17 @@ export async function initializeArchiveEncryption() {
     const update = db.prepare('UPDATE managed_knowledge_context SET notice=?, platform_prefix=? WHERE session_id=?');
     const list = db.prepare('SELECT * FROM managed_knowledge_context WHERE session_id>? ORDER BY session_id LIMIT 64');
     db.transaction(() => {
+      const shares = db.prepare('SELECT session_id,shared_history FROM session_user_access WHERE shared_history IS NOT NULL AND session_id>? ORDER BY session_id LIMIT 64');
+      const encrypt = db.prepare('UPDATE session_user_access SET shared_history=? WHERE session_id=? AND source_session_id IS NOT NULL');
+      let lastShare = '';
+      for (;;) {
+        const rows = shares.all(lastShare) as Array<{session_id:string;shared_history:string}>;
+        if (!rows.length) break;
+        for (const row of rows) {
+          lastShare = row.session_id;
+          if (!archiveSnapshotEncrypted(row.shared_history)) encrypt.run(writeArchiveSnapshot(row.shared_history, `shared-history:${lastShare}`), lastShare);
+        }
+      }
       let cursor = '';
       for (;;) {
         const rows = list.all(cursor) as Snapshot[];

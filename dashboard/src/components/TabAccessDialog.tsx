@@ -2,6 +2,7 @@ import {useState} from 'react';
 import {useQuery} from '@tanstack/react-query';
 import {api,type SessionAccessLevel} from '../lib/api';
 import {Dialog} from './Dialog';
+import {SharedHistoryReview} from './SharedHistory';
 import {DataTable} from './table/DataTable';
 import {useTableModel} from './table/use-table-model';
 
@@ -12,6 +13,9 @@ export function TabAccessDialog({sessionId,label,onClose,readOnly}:{sessionId:st
   const [selected,setSelected]=useState(''),[level,setLevel]=useState<SessionAccessLevel>('read');
   const [busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
   const userId=selected||query.data?.users[0]?.id||'';
+  const [review,setReview]=useState(false);
+  const recipient=query.data?.users.find(item=>item.id===userId);
+  const needsReview=query.data?.requires_review && !query.data.grants.some(item=>item.user_id===userId);
   const table = useTableModel(query.data?.grants ?? [], [
     {key:'user',title:'已授权用户',value:grant=>grant.display_name || grant.username},
     {key:'level',title:'授予',value:grant=>labels[grant.level],interactive:false},
@@ -24,7 +28,9 @@ export function TabAccessDialog({sessionId,label,onClose,readOnly}:{sessionId:st
       <div className="access-controls mb-2 flex flex-wrap items-end gap-2 text-xs">
         <label className="min-w-0 flex-1">用户<select aria-label="授权用户" value={userId} onChange={e=>setSelected(e.target.value)} className="mt-1 block w-full rounded border p-2" style={{borderColor:'var(--border)',background:'var(--bg-primary)'}}>{query.data?.users.map(user=><option key={user.id} value={user.id}>{user.display_name||user.username}</option>)}</select></label>
         <label>权限<select aria-label="agent 权限级别" value={level} onChange={e=>setLevel(e.target.value as SessionAccessLevel)} className="mt-1 block w-full rounded border p-2" style={{borderColor:'var(--border)',background:'var(--bg-primary)'}}>{Object.entries(labels).map(([value,text])=><option key={value} value={value}>{text}</option>)}</select></label>
-        <button type="button" disabled={!userId||busy} onClick={()=>void change(()=>api.sessions.setAccess(sessionId,userId,level))} className="rounded border px-3 py-2 disabled:opacity-40" style={{borderColor:'var(--border)'}}>保存授权</button>
+        <button type="button" disabled={!userId||busy} onClick={()=>needsReview?setReview(true):void change(()=>api.sessions.setAccess(sessionId,userId,level))} className="rounded border px-3 py-2 disabled:opacity-40" style={{borderColor:'var(--border)'}}>{needsReview?'确认分享内容':'保存授权'}</button>
+        {review && recipient && <SharedHistoryReview id={sessionId} recipient={recipient.display_name||recipient.username} confirmLabel="确认并授权"
+          onClose={()=>setReview(false)} onConfirm={text=>{setReview(false);void change(()=>api.sessions.setAccess(sessionId,userId,level,text));}}/>}
       </div>
       <DataTable label="agent 已授权用户" model={table} fitWidth actions actionsWidth={62} columnWidths={['w-2/5','','']}
         empty={!table.rows.length} emptyMessage={query.data.grants.length?'没有匹配的用户':'尚未单独授权'}>

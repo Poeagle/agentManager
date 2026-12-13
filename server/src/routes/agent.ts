@@ -131,7 +131,7 @@ export function getAgentApiContract() {
   };
   return {
     name: 'AgentManager Agent API',
-    version:'3.153.0',
+    version:'3.154.0',
     updatedAt:'2026-12-13',
     scope: 'Supported external automation API for authentication, project discovery and management, project tasks, session lifecycle/control, scheduled tasks, agent quota and account usage reads, and configured prompt enhancement. Other internal dashboard, administration, filesystem, Git, settings, and UI-state routes are outside this contract.',
     description: 'Authenticated automation API for permitted AgentManager projects, project tasks, sessions, scheduled tasks, and configured prompt enhancement. Each independently managed project or Channels entry is an agent. A superAgent coordinates work. Published fields such as source_tab_id and tab_id identify these agents. This response supplies the dashboard guide and copyable prompt.',
@@ -281,15 +281,18 @@ export function getAgentApiContract() {
         category: 'Sessions',
         method: 'GET',
         path: '/api/sessions/:id',
-        description: 'Read one owned or directly shared session. my_access_level reports the effective agent level; can_manage_access is true for the owner or administrator. agent.sessionHost describes the effective host. Optional record_deletion, tab_closed, agent_account_label and stop_reason follow session list rules.',
+        description: 'Read one owned or directly shared session. my_access_level reports effective access. Reviewed recipient sessions include shared_history and can_manage_access=false. agent.sessionHost describes the effective host. Optional record_deletion, tab_closed, agent_account_label and stop_reason follow session list rules.',
         response: { session: 'Session' },
         errors: { 404: 'Session not found or not visible' },
       },
       {category:'Sessions',method:'GET',path:'/api/sessions/:id/share-links',keywords:['查看有效共享链接','管理 agent 分享链接','list agent share links'],description:'List active links, creation and expiration times, and available share actions. Requires the agent creator or administrator and current agent read access. Link secrets are returned only at creation.',response:{links:'Array of {id, permission, created_at, expires_at}',can_create:'Current user may create links',can_revoke:'Current user may revoke links',can_ask:'Agent supports question links'}},
-      {category:'Sessions',method:'POST',path:'/api/sessions/:id/share-links',keywords:['生成 agent 共享链接','创建只读链接','创建可提问链接','create agent share link'],description:'Create a time-limited bearer link scoped to the current conversation agent. Requires the creator or administrator with agent write access. Agents that have loaded personal knowledge cannot be shared. Only the creation response includes the link. Save the response as a private file.',request:{permission:{type:'read | ask',required:true,description:'Read the conversation and its attachments, with optional text questions'},expires_at:{type:'number',required:true,description:'Future UTC Unix timestamp in milliseconds, within 30 days'}},response:{link:'{id, permission, created_at, expires_at, share_path}'}},
+      {category:'Sessions',method:'POST',path:'/api/sessions/:id/share-links',keywords:['生成 agent 共享链接','创建只读链接','创建可提问链接','create agent share link'],description:'Create a time-limited bearer link scoped to the current conversation agent. Requires the creator or administrator with agent write access. Private agents require reviewed per-user grants. Recipient copies cannot be reshared. Only the creation response includes the link. Save the response as a private file.',request:{permission:{type:'read | ask',required:true,description:'Read the conversation and its attachments, with optional text questions'},expires_at:{type:'number',required:true,description:'Future UTC Unix timestamp in milliseconds, within 30 days'}},response:{link:'{id, permission, created_at, expires_at, share_path}'}},
       {category:'Sessions',method:'DELETE',path:'/api/sessions/:id/share-links/:linkId',keywords:['撤销共享链接','回收 agent 链接','revoke agent share link'],description:'Revoke a link by ID. Requires the creator or administrator with agent write access. Repeated revocation is safe.',response:{ok:'true'}},
-      {category:'Sessions',method:'GET',path:'/api/sessions/:id/access',keywords:['查看 agent 授权','agent 共享成员','只读 可编辑 可删除'],description:'List direct agent grants, effective levels, grantors and eligible project members. Only the agent creator or administrator may manage sharing.'},
-      {category:'Sessions',method:'PUT',path:'/api/sessions/:id/access/:userId',keywords:['agent 授权','分享 agent 给他人','给用户授权 agent','只读 可编辑 可删除','agent 权限级别'],description:'Share one agent with an eligible project member at read, write or delete level. Requires the creator or administrator with agent write access. Project permission caps the effective level. Agents that have loaded personal knowledge cannot be shared.',request:{level:{type:'read | write | delete',required:true}}},
+      {category:'Sessions',method:'GET',path:'/api/sessions/:id/access',keywords:['查看 agent 授权','agent 共享成员','只读 可编辑 可删除'],description:'List direct grants, effective levels, grantors and eligible members. requires_review marks private agents. Each reviewed grant includes shared_session_id.',response:{grants:'Agent grants',users:'Eligible members',requires_review:'boolean'}},
+      {category:'Sessions',method:'PUT',path:'/api/sessions/:id/access/:userId',keywords:['agent 授权','分享 agent 给他人','给用户授权 agent','只读 可编辑 可删除','agent 权限级别','分享有个人记忆的 agent'],
+        description:'Share with an eligible project member. Project access caps the grant. For requires_review only the creator can share approved text into a separate recipient-bound conversation. No original attachments, private knowledge or native context are included. Delete applies only to the recipient copy.',
+        request:{level:{type:'read | write | delete',required:true},shared_history:{type:'string',required:false,description:'Creator-approved text (1–32000 characters). Required for the first reviewed grant. Omit for level changes. Revoke before replacing the text.'}},
+        response:{ok:'true',shared_session_id:'Recipient session ID for reviewed grants'},errors:{409:'Review required or existing scope changed',403:'Missing project or Engine access'}},
       {category:'Sessions',method:'DELETE',path:'/api/sessions/:id/access/:userId',keywords:['撤销 agent 授权','取消分享 agent','收回用户 agent 权限'],description:'Revoke one direct agent grant. Requires the creator or administrator with agent write access. Active agent sockets close when access is lost.'},
       {
         category: 'Sessions', method: 'GET', path: '/api/sessions/:id/controls',
@@ -398,9 +401,10 @@ export function getAgentApiContract() {
         category: 'Sessions',
         method: 'POST',
         path: '/api/sessions/:id/resume',
-        keywords: ['恢复会话', '重连原生线程', 'Codex 换号后恢复', 'resume saved conversation'],
+        keywords: ['恢复会话', '启动共享对话', '重连原生线程', 'Codex 换号后恢复', 'resume saved conversation'],
         description: 'Requires agent write and permission to use its bound Engine. Reconnect to the exact saved conversation and preserve the agent id. If the thread is already running on that Engine, attach to it without interrupting or submitting a turn. Conflicting native writers are left alone.',
         request: {
+          initial_input:{type:'string',required:false,description:'First message (1–32000 characters) for an isolated share without a native thread. Starts a fresh recipient-owned conversation with the reviewed excerpt. A second start returns 409.'},
           automatic: {type:'boolean',required:false,description:'Reconnect on open when the session advertises can_recover_on_open. A manually stopped session needs explicit resume.'},
           expected_native_id: {type:'string',required:false,description:'Required for automatic reconnect. Use the native session id from the current agent record.'},
         },
@@ -1015,6 +1019,7 @@ export function getAgentApiContract() {
       },
     ],
     tips: [
+      'Reviewed sharing: GET /api/sessions/:id/access. For requires_review=true, confirm the excerpt with the creator, then PUT /api/sessions/:id/access/:userId with '+JSON.stringify({level:'read',shared_history:'Approved excerpt'})+'. The recipient opens shared_session_id.',
       'Agent Docs lookup: a launched agent can search GET /api/agent-docs/apis?q=scheduled+task+run+history and read a match through the same endpoint with endpoint_id. Use the credential stated for the selected operation.',
       'Read another project’s agent through the agents MCP tool. Use list with the target project_id, then read with the returned tab_id. The current user must own the target agent and have access to it.',
       'Knowledge: use scope=private-platform for personal knowledge across projects or scope=private-project for the current project. Owners can grant read access with memory.grant or skill.grant. Search GET /api/agent-docs/knowledge from a launched agent, then read the matching item with owner_id if returned. Search summaries include agent_read_count. Continue with offset=next_offset. For memory recovery read history=1, then restore the pre-merge revision with the current base_revision. Save a verified change with write-knowledge and inspect it in Skills → Shared Knowledge.',
@@ -1357,7 +1362,7 @@ export const agentRoutes: FastifyPluginAsync = async (app) => {
     const userId=req.user!.id;
     const canEdit=shared&&userHasPermission(userId,'agent_api','write');
     const canSelectModel=data.models.length>0&&(data.supports_model_recovery||data.loaded);
-    const canNew=session.created_by_user_id===userId&&isAdmin(userId)&&(data.loaded||data.supports_model_recovery&&!!data.model);
+    const canNew=session.private_knowledge_state!=='isolated'&&session.created_by_user_id===userId&&isAdmin(userId)&&(data.loaded||data.supports_model_recovery&&!!data.model);
     const canEditFeature=(feature:string)=>{
       if(feature==='newConversation')return canNew;
       if(feature==='model'||feature==='effort')return canSelectModel;

@@ -106,10 +106,12 @@ describe('administrator monitoring', () => {
         last_activity_at: when,
         last_output: message,
       });
-      db.prepare("UPDATE sessions SET private_knowledge_state='used' WHERE id='active'").run();
-      const monitor = await app.inject({ url: '/api/admin/monitor', headers: { 'x-fixture-actor': 'other' } });
-      expect(monitor.statusCode).toBe(200);
-      expect(monitor.body).not.toContain(message);
+      for (const state of ['used','isolated']) {
+        db.prepare("UPDATE sessions SET private_knowledge_state=? WHERE id='active'").run(state);
+        const monitor = await app.inject({ url: '/api/admin/monitor', headers: { 'x-fixture-actor': 'other' } });
+        expect(monitor.statusCode).toBe(200);
+        expect(monitor.body).not.toContain(message);
+      }
     } finally {
       vi.mocked(resolveClaudeDir).mockReset();
       await app.close();

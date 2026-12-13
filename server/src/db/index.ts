@@ -589,6 +589,10 @@ function runMigrations(): void {
   const migrate = db.transaction(() => {
     const schema = db.pragma('schema_version', {simple: true});
     createCurrentSchema();
+    addColumn('session_user_access','source_session_id','TEXT REFERENCES sessions(id) ON DELETE CASCADE');
+    addColumn('session_user_access','shared_history','TEXT');
+    db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_session_isolated_recipient
+      ON session_user_access(source_session_id,user_id) WHERE source_session_id IS NOT NULL`);
     // Feedback cards shipped without advancing user_version, so v38 can lack this column.
     addColumn('agent_feedback', 'native_id', 'TEXT');
     addColumn('agent_feedback', 'updated_at', 'TEXT');

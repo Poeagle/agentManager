@@ -28,7 +28,7 @@ export interface TabShareAccess {
 }
 
 export function canManageTabShareLinks(userId: string, session: Session, write = false): boolean {
-  return !!session.project_id && (session.mode !== 'terminal' || !!nativeConversationId(session))
+  return session.private_knowledge_state !== 'isolated' && !!session.project_id && (session.mode !== 'terminal' || !!nativeConversationId(session))
     && (session.created_by_user_id === userId || isAdmin(userId))
     && userCanAccessSession(userId, session.id, write ? 'write' : 'read')
     && canUseSessionEnvironment(session, userId);

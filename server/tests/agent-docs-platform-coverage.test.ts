@@ -348,6 +348,29 @@ it('discovers and reads a large project log by line under the current agent iden
   }
 });
 
+it('discovers reviewed sharing and denies personal knowledge in the recipient runtime',async()=>{
+  setProjectToolAccess({projectId:'fixture',userId:other.id,canSession:true,canTerminal:false,sessionClients:['claude'],grantedBy:member.id});
+  getDb().prepare("UPDATE sessions SET private_knowledge_state='used' WHERE id='tab'").run();
+  const endpoint_id='PUT /api/sessions/:id/access/:userId';
+  const path_params={id:'tab',userId:other.id};
+  const catalog=await app.inject({url:'/api/agent-docs/apis',query:{q:'分享有个人记忆的 agent',limit:'5'},headers:{authorization:'Bearer '+memberToken}});
+  expect(catalog.json().endpoints.map((item:any)=>item.endpoint_id)).toContain(endpoint_id);
+  const shared=await invocation({endpoint_id,path_params,request_id:'review-share',body:{level:'write',shared_history:'Approved'}});
+  expect(shared.statusCode,shared.body).toBe(200);
+  const grant=getDb().prepare('SELECT session_id FROM session_user_access WHERE source_session_id=? AND user_id=?').get('tab',other.id) as {session_id:string};
+  getDb().prepare("UPDATE sessions SET status='running' WHERE id=?").run(grant.session_id);
+  const headers={authorization:'Bearer '+agentDocsLaunch(getSession(grant.session_id)!)!.environment.AGENT_MANAGER_COLLABORATION_SESSION};
+  expect((await app.inject({url:'/api/agent-docs/tabs/tab',headers})).statusCode).toBe(404);
+  for (const kind of ['memory','skill']) {
+    const payload={operation:'write',kind,item_id:'fixture-note',base_revision:0,request_id:'share-'+kind,title:'Test',description:'Test',reason:'Test isolation',content:'Fixture'};
+    const denied=await app.inject({method:'POST',url:'/api/agent-docs/knowledge/private-platform/revisions',headers,payload});
+    expect(denied.statusCode,denied.body).toBe(403);
+  }
+  const downgrade=await invocation({endpoint_id,path_params,request_id:'review-downgrade',body:{level:'read'}});
+  expect(downgrade.statusCode,downgrade.body).toBe(200);
+  expect((await app.inject({url:'/api/agent-docs/tabs',headers})).statusCode).toBe(401);
+});
+
 it('lists a directly shared tab for the current tab user and removes it on revoke', async () => {
   setProjectToolAccess({projectId:'fixture',userId:other.id,canSession:true,canTerminal:false,
     sessionClients:['claude'],grantedBy:member.id});

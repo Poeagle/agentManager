@@ -285,6 +285,7 @@ export interface AgentSession {
   mode?: string | null;
   agent_environment_id?: string | null;
   agent_session_host?: AgentDescriptor["sessionHost"] | null;
+  private_knowledge_state?: string;
   id?: string;
   agent_id?: string | null;
   cli_type?: string | null;

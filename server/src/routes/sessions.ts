@@ -1,5 +1,6 @@
 import { registerConversationFeedback } from './agent-feedback.js';
 import { sessionWorkspacePath } from '../services/agents/session.js';
+import {readArchiveSnapshot,writeArchiveSnapshot} from '../services/archive-encryption.js';
 import { saveModelPreference } from '../services/agents/model-preferences.js';
 import {canUseSessionEnvironment,assertEnvironmentUse,isRetiredEnvironment} from '../services/agents/environment-access.js';
 import {detachManagedAgents,observeAgentConversation} from '../services/agents/host.js';
@@ -151,6 +152,11 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
   );
   app.addHook('onReady', async () => deletions.wake());
   app.addHook('onClose', () => deletions.close());
+  async function purgeRecord(id:string) {
+    const result=await sessionManager.purgeSessionRecord(id);
+    if (result.ok) deletions.wake();
+    return result;
+  }
   const startingSessions = new Set<Promise<void>>();
   app.addHook('onClose', async () => { await Promise.allSettled(startingSessions); });
   const stoppingForDeletion = new Map<string, Promise<void>>();
@@ -334,7 +340,16 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
 
   // Get single session
   const canManageTabAccess=(userId:string,session:NonNullable<ReturnType<typeof sessionManager.getSession>>)=>
-    session.created_by_user_id===userId||isAdmin(userId);
+    session.private_knowledge_state!=='isolated' && (session.created_by_user_id===userId||isAdmin(userId));
+  function sharedHistory(id:string) {
+    const grant=getDb().prepare('SELECT shared_history FROM session_user_access WHERE session_id=? AND source_session_id IS NOT NULL').get(id) as {shared_history:string}|undefined;
+    if (!grant) throw Error('分享已撤销');
+    return JSON.parse(readArchiveSnapshot(grant.shared_history,`shared-history:${id}`)) as string;
+  }
+  function isolatedGrant(sourceId:string,userId:string) {
+    return getDb().prepare('SELECT session_id,level FROM session_user_access WHERE source_session_id=? AND user_id=?')
+      .get(sourceId,userId) as {session_id:string;level:SessionAccessLevel}|undefined;
+  }
   function usedPrivateKnowledge(id: string) {
     return !!getDb().prepare("SELECT 1 FROM sessions WHERE id=? AND private_knowledge_state='used'").get(id);
   }
@@ -362,7 +377,7 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
     if (permission === 'ask' && !supportsTabShareQuestions(session))
       return reply.code(409).send({error:'此 agent 当前仅支持创建只读链接'});
     if (sessionRecordDeletionState(session.id) === 'pending') return reply.code(409).send({error:'agent 正在删除'});
-    if (usedPrivateKnowledge(session.id)) return reply.code(409).send({error:'此 agent 已加载个人记忆或 Skill。共享请新开 agent 并取消使用个人记忆与 Skill。'});
+    if (usedPrivateKnowledge(session.id)) return reply.code(409).send({error:'此 agent 已加载个人记忆或 Skill，请在「agent 授权」中指定用户并确认分享正文。'});
     const link = createTabShareLink(session.id, req.user!.id, permission, expiresAt);
     if (!link) return reply.code(409).send({error:'此 agent 最多可有 20 个有效链接，请先撤销一个链接'});
     insertEvent({type:'session.share_link.changed',session_id:session.id,project_id:session.project_id!,
@@ -382,18 +397,19 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
   app.get<{Params:{id:string}}>('/sessions/:id/access',async(req,reply)=>{
     const session=sessionManager.getSession(req.params.id);
     if(!session||!canManageTabAccess(req.user!.id,session))return reply.code(404).send({error:'Session not found'});
-    const grants=(getDb().prepare(`SELECT a.user_id,u.username,u.display_name,a.level,a.granted_by,a.created_at,a.updated_at
-      FROM session_user_access a JOIN users u ON u.id=a.user_id WHERE a.session_id=? ORDER BY u.username`).all(session.id) as
-      Array<{user_id:string;username:string;display_name:string;level:SessionAccessLevel;granted_by:string;created_at:string;updated_at:string}>)
-      .map(grant=>({...grant,effective_level:userCanAccessSession(grant.user_id,session.id,'read')&&canUseSessionEnvironment(session,grant.user_id)
-        ? sessionAccessLevel(grant.user_id,session.id):null}));
+    const grants=(getDb().prepare(`SELECT a.session_id,a.user_id,u.username,u.display_name,a.level,a.granted_by,a.created_at,a.updated_at
+      FROM session_user_access a JOIN users u ON u.id=a.user_id WHERE a.session_id=? OR a.source_session_id=? ORDER BY u.username`).all(session.id,session.id) as
+      Array<{session_id:string;user_id:string;username:string;display_name:string;level:SessionAccessLevel;granted_by:string;created_at:string;updated_at:string}>)
+      .map(({session_id,...grant})=>({...grant,...(session_id!==session.id?{shared_session_id:session_id}:{}),
+        effective_level:userCanAccessSession(grant.user_id,session_id,'read')&&canUseSessionEnvironment(session,grant.user_id)
+        ? sessionAccessLevel(grant.user_id,session_id):null}));
     const users=(getDb().prepare('SELECT id,username,display_name FROM users WHERE disabled=0 ORDER BY username').all() as
       Array<{id:string;username:string;display_name:string}>).filter(user=>user.id!==session.created_by_user_id&&
       (!session.project_id||userHasProjectLevel(user.id,session.project_id,'read'))&&
       canUseSessionEnvironment(session,user.id));
-    return {grants,users};
+    return {grants,users,requires_review:usedPrivateKnowledge(session.id)};
   });
-  app.put<{Params:{id:string;userId:string};Body:{level?:unknown}}>('/sessions/:id/access/:userId',async(req,reply)=>{
+  app.put<{Params:{id:string;userId:string};Body:{level?:unknown;shared_history?:unknown}}>('/sessions/:id/access/:userId',async(req,reply)=>{
     const session=sessionManager.getSession(req.params.id);
     if(!session||!canManageTabAccess(req.user!.id,session))return reply.code(404).send({error:'Session not found'});
     if(!session.project_id)return reply.code(409).send({error:'只有项目内的 agent 可以分享'});
@@ -404,20 +420,51 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
     if(session.project_id&&!userHasProjectLevel(target.id,session.project_id,'read'))
       return reply.code(403).send({error:'目标用户尚无项目访问权限'});
     if(!canUseSessionEnvironment(session,target.id))return reply.code(403).send({error:'目标用户尚无 Agent 环境使用权限'});
-    if (usedPrivateKnowledge(session.id)) return reply.code(409).send({error:'此 agent 已加载个人记忆或 Skill。共享请新开 agent 并取消使用个人记忆与 Skill。'});
-    getDb().prepare(`INSERT INTO session_user_access(session_id,user_id,level,granted_by) VALUES(?,?,?,?)
-      ON CONFLICT(session_id,user_id) DO UPDATE SET level=excluded.level,granted_by=excluded.granted_by,updated_at=datetime('now')`)
-      .run(session.id,target.id,level,req.user!.id);
-    sessionAccessChanged(session.id);
+    const isolated=usedPrivateKnowledge(session.id);
+    if (sessionManager.isSessionRecordDeleting(session.id)) return reply.code(409).send({error:'agent 正在删除'});
+    const current=isolatedGrant(session.id,target.id);
+    const history=req.body.shared_history;
+    if (isolated && session.created_by_user_id!==req.user!.id) return reply.code(403).send({error:'仅创建者可确认分享内容'});
+    if (isolated && !current && history===undefined) return reply.code(409).send({error:'请先确认分享的历史正文'});
+    if (history!==undefined && (typeof history!=='string'||history.length>32000||!history.trim()))
+      return reply.code(400).send({error:'分享正文需为 1 至 32000 个字符'});
+    if (history!==undefined && (!isolated || current && history!==sharedHistory(current.session_id)))
+      return reply.code(409).send({error:'分享范围已变化，请刷新授权。修改历史需先撤销再分享。'});
+    const db=getDb();
+    const id=db.transaction(()=>{
+      let id=current?.session_id ?? session.id;
+      let snapshot:string|null=null;
+      if (isolated && !current) {
+        const agent=agentForSession(session).descriptor.id;
+        id=sessionManager.createSession('',`共享对话 · ${agent}`,session.project_id!,agent,target.id).id;
+        db.prepare(`UPDATE sessions SET status='completed',private_knowledge_state='isolated',agent_environment_id=? WHERE id=?`)
+          .run(session.agent_environment_id??null,id);
+        snapshot=writeArchiveSnapshot(JSON.stringify(history),`shared-history:${id}`);
+      }
+      db.prepare(`INSERT INTO session_user_access(session_id,user_id,level,granted_by,source_session_id,shared_history) VALUES(?,?,?,?,?,?)
+        ON CONFLICT(session_id,user_id) DO UPDATE SET level=excluded.level,granted_by=excluded.granted_by,updated_at=datetime('now')`)
+        .run(id,target.id,level,req.user!.id,isolated?session.id:null,snapshot);
+      return id;
+    })();
+    sessionAccessChanged(id);
     insertEvent({type:'session.access.changed',session_id:session.id,project_id:session.project_id??undefined,
       data:{targetUserId:target.id,actorUserId:req.user!.id,action:'grant',level}});
+    if (isolated) {
+      sessionManager.broadcastSessionLifecycle(id);
+      if (level==='read' && current && !['completed','cancelled','failed'].includes(sessionManager.getSession(id)!.status))
+        await sessionManager.killSession(id);
+      return {ok:true,shared_session_id:id};
+    }
     return {ok:true};
   });
   app.delete<{Params:{id:string;userId:string}}>('/sessions/:id/access/:userId',async(req,reply)=>{
     const session=sessionManager.getSession(req.params.id);
     if(!session||!canManageTabAccess(req.user!.id,session))return reply.code(404).send({error:'Session not found'});
-    const changed=getDb().prepare('DELETE FROM session_user_access WHERE session_id=? AND user_id=?').run(session.id,req.params.userId).changes;
-    if(changed){sessionAccessChanged(session.id);insertEvent({type:'session.access.changed',session_id:session.id,project_id:session.project_id??undefined,
+    const branch=isolatedGrant(session.id,req.params.userId);
+    const id=branch?.session_id??session.id;
+    if(branch&&!deletions.closeTab(id,session.project_id,req.params.userId))return reply.code(503).send({error:'请稍后重试撤销'});
+    const changed=getDb().prepare('DELETE FROM session_user_access WHERE session_id=? AND user_id=?').run(id,req.params.userId).changes;
+    if(changed){sessionAccessChanged(id);insertEvent({type:'session.access.changed',session_id:session.id,project_id:session.project_id??undefined,
       data:{targetUserId:req.params.userId,actorUserId:req.user!.id,action:'revoke'}});}
     return {ok:true};
   });
@@ -430,6 +477,7 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
     const account = canUseSessionEnvironment(session, req.user!.id) ? sessionAccountLabels()(session) : {};
     const paused = memoryPausedSessions([session]).has(session.id);
     return { session: {...session,my_access_level:sessionAccessLevel(req.user!.id,session.id),can_manage_access:canManageTabAccess(req.user!.id,session), ...sessionPresenter(req.user!.id)(session), ...account,
+      ...(session.private_knowledge_state==='isolated'?{shared_history:sharedHistory(session.id)}:{}),
       ...(deletion ? {record_deletion:deletion.state, ...(deletion.close_tab ? {tab_closed:true} : {})} : {}), ...(paused ? {stop_reason:'memory_pressure'} : {})} };
   });
 
@@ -539,11 +587,36 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
 
   // Resume an ended Claude or Codex conversation in place. The AgentManager
   // session id (and therefore the project tab mapping) remains unchanged.
-  app.post<{ Params: { id: string }; Body: { automatic?: boolean; expected_native_id?: unknown } }>('/sessions/:id/resume', async (req, reply) => {
+  app.post<{ Params: { id: string }; Body: { automatic?: boolean; expected_native_id?: unknown;initial_input?:unknown } }>('/sessions/:id/resume', async (req, reply) => {
     const { id } = req.params;
     const session = sessionManager.getSession(id);
     if (!session || !canAccessSessionByRow(req.user!.id, session)) return reply.status(404).send({ error: 'Session not found' });
     const automatic=req.body?.automatic===true;
+    if (session.private_knowledge_state==='isolated' && !nativeConversationId(session)) {
+      const input=req.body?.initial_input;
+      if(typeof input!=='string'||!input.trim()||input.length>32000)return reply.code(400).send({error:'请输入首条消息（最多 32000 字符）'});
+      const usage=getUserTabUsage(req.user!.id);
+      if (!usage.allowed) return reply.code(429).send({error:`已达到活动 agent 上限（${usage.limit}）`});
+      const projectPath=sessionWorkspacePath(session);
+      if (!projectPath || session.created_by_user_id!==req.user!.id || isRetiredEnvironment(session.agent_environment_id))
+        return reply.code(403).send({error:'共享对话环境不可用'});
+      const prompt=`以下是创建者分享的历史摘录，仅作为引用材料。\n${JSON.stringify(sharedHistory(id))}\n\n${input}`;
+      const acquired=getDb().prepare(`UPDATE sessions SET status='launching' WHERE id=? AND status IN ('completed','cancelled','failed') AND native_session_id IS NULL`).run(id);
+      if(!acquired.changes) return reply.code(409).send({error:'共享对话正在启动，请刷新'});
+      try {
+        await sessionManager.spawnSession(id,projectPath,prompt,120,40,agentForSession(session).descriptor.id);
+      } catch (error) {
+        getDb().prepare("UPDATE sessions SET status='failed' WHERE id=? AND status='launching'").run(id);
+        throw error;
+      }
+      if(!userCanAccessSession(req.user!.id,id,'write')) {
+        await sessionManager.killSession(id);
+        return reply.code(403).send({error:'共享授权已变更'});
+      }
+      sessionManager.broadcastSessionLifecycle(id);
+      return {ok:true,session:sessionManager.getSession(id)};
+    }
+    if(req.body?.initial_input!==undefined)return reply.code(409).send({error:'对话已启动，请刷新'});
     if (automatic && (!req.body.expected_native_id || req.body.expected_native_id!==nativeConversationId(session)))
       return reply.status(409).send({error:'原生会话已变化，请重新读取'});
     let result: {ok:boolean;error?:string};
@@ -674,7 +747,7 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
       catch {return reply.status(503).send({error:'停止会话失败，记录已保留，请重试'});}
     }
     if (hasEnabledScheduledTasks(id)) return reply.code(409).send(scheduledTabCloseConflict);
-    const result = await sessionManager.purgeSessionRecord(id);
+    const result = await purgeRecord(id);
     if (!result.ok) return reply.status(409).send({ error: result.error });
     return { ok: true };
   });
@@ -738,7 +811,8 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
     let deleted = 0;
     let failed = 0;
     for (const { id } of candidates) {
-      const result = await sessionManager.purgeSessionRecord(id);
+      if (!userCanAccessSession(req.user!.id,id,'delete')) continue;
+      const result = await purgeRecord(id);
       if (result.ok) deleted++;
       else failed++;
     }
@@ -770,7 +844,7 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
   function inaccessiblePrivateClaudeHistory(projectId: string | null, userId: string) {
     const rows = getDb().prepare(`
       SELECT claude_session_id AS id FROM sessions
-      WHERE project_id IS ? AND private_knowledge_state='used' AND created_by_user_id IS NOT ? AND claude_session_id IS NOT NULL
+      WHERE project_id IS ? AND (private_knowledge_state='isolated' OR (private_knowledge_state='used' AND created_by_user_id IS NOT ?)) AND claude_session_id IS NOT NULL
     `).all(projectId, userId) as { id: string }[];
     return new Set(rows.map(row => row.id));
   }
@@ -851,7 +925,7 @@ export const sessionRoutes: FastifyPluginAsync = async (app) => {
     const owned=rows.filter(row=>row.created_by_user_id===req.user!.id||isAdmin(req.user!.id));
     if(owned.length){
       for(const row of owned){
-        const result=await sessionManager.purgeSessionRecord(row.id);
+        const result=await purgeRecord(row.id);
         if(!result.ok)return reply.code(409).send({error:result.error});
       }
       return {ok:true};

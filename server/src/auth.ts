@@ -650,9 +650,22 @@ const sessionAccessRank: Record<SessionAccessLevel,number> = {read:1,write:2,del
 
 /** The creator retains ownership; a direct grant never bypasses project access. */
 export function sessionAccessLevel(userId:string,sessionId:string):SessionAccessLevel|null {
-  const session=getDb().prepare('SELECT project_id,mode,cli_type,created_by_user_id,private_knowledge_state FROM sessions WHERE id=?').get(sessionId) as
-    {project_id:string|null;mode:string|null;cli_type:string|null;created_by_user_id:string|null;private_knowledge_state:string}|undefined;
+  const session=getDb().prepare('SELECT project_id,agent_id,agent_environment_id,cli_type,created_by_user_id,private_knowledge_state FROM sessions WHERE id=?').get(sessionId) as
+    {project_id:string|null;agent_id:string|null;agent_environment_id:string|null;cli_type:string|null;created_by_user_id:string|null;private_knowledge_state:string}|undefined;
   if(!session || (session.private_knowledge_state === 'used' && session.created_by_user_id !== userId))return null;
+  // An isolated runtime belongs to exactly one recipient. Its grant always caps ownership.
+  if (session.private_knowledge_state === 'isolated') {
+    if (session.created_by_user_id !== userId || !session.project_id) return null;
+    const grant = getDb().prepare(`SELECT a.level FROM session_user_access a
+      JOIN sessions source ON source.id=a.source_session_id JOIN users u ON u.id=a.user_id
+      WHERE a.session_id=? AND a.user_id=? AND u.disabled=0 AND source.project_id=?
+        AND source.private_knowledge_state='used' AND source.created_by_user_id=a.granted_by
+        AND NOT EXISTS(SELECT 1 FROM session_record_deletions d WHERE d.session_id=source.id AND d.close_tab=1)`)
+      .get(sessionId,userId,session.project_id) as {level:SessionAccessLevel}|undefined;
+    const ceiling = getProjectToolAccess(userId,session.project_id)?.accessLevel;
+    if (!grant || !ceiling || !canUseSessionEnvironment(session,userId)) return null;
+    return sessionAccessRank[grant.level] <= sessionAccessRank[ceiling] ? grant.level : ceiling;
+  }
   if(!session.project_id){
     const channel=channelConversationForSession(sessionId);
     if(channel){
