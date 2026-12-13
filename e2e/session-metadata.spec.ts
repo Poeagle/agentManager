@@ -584,8 +584,13 @@ test('aligns scheduled inputs on the right and the compaction summary on the lef
       const timestamp=heading.locator('.session-chat-timestamp');
       await expect(timestamp).toHaveCSS('font-size','9px');
       const date=(await timestamp.boundingBox())!;
-      const box=(await heading.boundingBox())!;
-      expect(box.x+box.width-date.x-date.width).toBeLessThan(65);
+      const result=await timestamp.evaluate(element=>{
+        const previous=element.previousElementSibling!;
+        return (previous.querySelector('.session-chat-message-statistics')??previous).getBoundingClientRect().toJSON();
+      });
+      expect(date.x-result.right).toBeGreaterThanOrEqual(4);
+      expect(date.x-result.right).toBeLessThanOrEqual(10);
+      expect(Math.abs(date.y+date.height/2-result.y-result.height/2)).toBeLessThanOrEqual(1);
       expect(Math.abs(agentIcon!.y+agentIcon!.height/2-phase!.y-phase!.height/2)).toBeLessThan(1);
       await expect(heading).not.toContainText(/codex|progress|Final answer/i);
       await expect(heading.locator('.session-chat-kind')).toHaveCSS('border-width','0px');

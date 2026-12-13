@@ -315,8 +315,7 @@ export const ConversationBubble = memo(function ConversationBubble({
       </span>
     ) : (
       <span className="session-chat-message-meta">
-        {headerMetadata ? <span className="session-chat-final-info">{metadataFields}</span> : metadataFields}
-        {headerMetadata && timestamp}
+        {headerMetadata ? <span className="session-chat-final-info">{metadataFields}{timestamp}</span> : metadataFields}
         {quoteButton}
         {!compact && message.role==='assistant' && (
           <button

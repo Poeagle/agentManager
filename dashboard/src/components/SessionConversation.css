@@ -17,8 +17,7 @@
 .session-chat-progress-toggle::-webkit-details-marker {display:none;}
 .session-chat-progress-disclosure[open]>.session-chat-progress-toggle {margin-bottom:10px;}
 .session-chat-agent-icon {display:inline-flex;align-items:center;flex:none;min-height:20px;}
-.session-chat-timestamp {flex:none;margin-left:auto;white-space:nowrap;font-size:9px;line-height:20px;font-weight:400;color:var(--text-muted);font-variant-numeric:tabular-nums;}
-.session-chat-timestamp+.session-chat-progress-chevron {margin-left:0;}
+.session-chat-timestamp {flex:none;white-space:nowrap;font-size:9px;line-height:20px;font-weight:400;color:var(--text-muted);font-variant-numeric:tabular-nums;}
 .session-chat-progress-chevron {flex:none;align-self:flex-start;margin:3px 0 0 auto;color:var(--text-secondary);}
 .session-chat-progress-disclosure[open]>.session-chat-progress-toggle>.session-chat-progress-chevron {transform:rotate(180deg);}
 .session-chat-progress-count {font-size:11px;font-weight:400;color:var(--text-muted);}
@@ -133,7 +132,7 @@
 .session-chat-final-info {display:flex;flex:1;align-items:center;align-content:center;flex-wrap:wrap;min-width:0;min-height:22px;gap:2px 8px;}
 .session-chat-message-statistics {min-width:0;overflow-wrap:anywhere;}
 .session-chat-final-meta .session-chat-message-meta>button {flex:none;}
-.conversation-usage-slot {min-width:0;flex:1 1 4rem;line-height:20px;}
+.conversation-usage-slot {min-width:0;line-height:20px;}
 .session-chat-agent.session-chat-progress-toggle {align-items:flex-start;line-height:20px;}
 .session-chat-message-statistics[tabindex] {cursor:help;display:inline-block;max-width:100%;vertical-align:top;}
 .session-chat-message-statistics[tabindex]:not(:hover,:focus) .usage-detail {display:none;}
