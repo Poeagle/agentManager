@@ -151,8 +151,8 @@ _force_kill_port() {
   elif command -v lsof >/dev/null 2>&1; then
     lsof -ti "tcp:${port}" 2>/dev/null | xargs -r kill -TERM 2>/dev/null || true
   fi
-  # Wait up to 3s for graceful exit
-  for _ in 1 2 3 4 5 6; do
+  # Allow the active-turn drain and final server cleanup to finish.
+  for _ in $(seq 1 140); do
     _port_in_use "$port" || return 0
     sleep 0.5
   done
@@ -214,7 +214,7 @@ cmd_stop() {
     if kill -0 "$pid" 2>/dev/null; then
       log_info "Stopping AgentManager (PID $pid)..."
       kill "$pid"
-      for i in $(seq 1 10); do
+      for i in $(seq 1 140); do
         if ! kill -0 "$pid" 2>/dev/null; then break; fi
         sleep 0.5
       done
@@ -243,6 +243,25 @@ cmd_stop() {
 }
 
 cmd_restart() {
+  local service="gui/$(id -u)/${AGENTMANAGER_LAUNCHD_LABEL:-com.aigenius.agentmanager}"
+  local job pid
+  if job=$(launchctl print "$service" 2>/dev/null); then
+    pid=$(awk '$1 == "pid" && $2 == "=" {print $3; exit}' <<< "$job")
+    if [[ "$pid" =~ ^[1-9][0-9]*$ ]]; then
+      # Signal the server alone so its SDK children can finish their turns.
+      launchctl kill SIGTERM "$service" || return 1
+      for _ in $(seq 1 140); do
+        kill -0 "$pid" 2>/dev/null || break
+        sleep 0.5
+      done
+      if kill -0 "$pid" 2>/dev/null; then
+        log_error "Timed out waiting for AgentManager (PID $pid) to exit"
+        return 1
+      fi
+    fi
+    launchctl kickstart "$service"
+    return
+  fi
   cmd_stop
   cmd_start
 }

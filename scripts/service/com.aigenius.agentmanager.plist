@@ -26,6 +26,9 @@
   <key>RunAtLoad</key>
   <true/>
 
+  <key>ExitTimeOut</key>
+  <integer>70</integer>
+
   <key>KeepAlive</key>
   <dict>
     <key>SuccessfulExit</key>

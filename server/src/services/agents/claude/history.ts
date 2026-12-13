@@ -70,7 +70,24 @@ export function parseClaudeMessage(line: Buffer, _questionCallId?: string, optio
       itemId, turnId: entry.parentUuid, recordType: 'native_message', imagePaths: [],
     };
   }
-  if (message.model === '<synthetic>') return null;
+  if (message.model === '<synthetic>') {
+    if (entry.type !== 'assistant' || !entry.parentUuid || message.stop_reason !== 'stop_sequence' ||
+        !Array.isArray(content) || content.length !== 1 || content[0]?.type !== 'text' ||
+        content[0].text !== 'No response requested.') return null;
+    const itemId = message.id ?? entry.uuid;
+    if (typeof itemId !== 'string') return null;
+    const missing = {
+      role: 'assistant' as const, phase: 'error' as const,
+      text: '本轮未收到回复，执行结果未知。请核对后再决定是否重试。',
+      timestamp: entry.timestamp ?? null,
+    };
+    return {
+      message: missing,
+      failure: {...missing, id: conversationMessageId('', 'assistant', itemId), streaming: false,
+        error: {code:'submission_unknown', will_retry:false}},
+      itemId, turnId: entry.parentUuid, recordType:'native_message', imagePaths:[],
+    };
+  }
   if (
     Array.isArray(content) &&
     content.some((block) => block?.type === "tool_result")

@@ -799,6 +799,8 @@ export interface AgentStreamSeed {
   generation: string | null;
 }
 export interface AgentLifecyclePort {
+  /** Stop accepting local work and finish already accepted turns before the server detaches. */
+  drainForShutdown?(signal: AbortSignal): Promise<void>;
   /** Static capability: preparing a fresh session can accept a model preference. */
   supportsFreshModel?: boolean;
   preflight(context: AgentContext): Promise<string | null>;

@@ -54,7 +54,6 @@ SERVER_NEXT="$INSTALL_DIR/server/dist.next-$STAMP"
 SERVER_PREVIOUS="$INSTALL_DIR/server/dist.previous-$STAMP"
 DASHBOARD_NEXT="$INSTALL_DIR/dashboard/dist.next-$STAMP"
 DASHBOARD_PREVIOUS="$INSTALL_DIR/dashboard/dist.previous-$STAMP"
-LAUNCHD_LABEL="${AGENTMANAGER_LAUNCHD_LABEL:-com.aigenius.agentmanager}"
 
 rollback() {
   local reason="$1"
@@ -75,11 +74,10 @@ rollback() {
 }
 
 restart_service() {
-  "$INSTALL_DIR/bin/agentmanager" stop >/dev/null 2>&1 || true
-  if launchctl print "gui/$(id -u)/$LAUNCHD_LABEL" >/dev/null 2>&1; then
-    launchctl kickstart -k "gui/$(id -u)/$LAUNCHD_LABEL"
+  if launchctl print "gui/$(id -u)/${AGENTMANAGER_LAUNCHD_LABEL:-com.aigenius.agentmanager}" >/dev/null 2>&1; then
+    "$SRC_DIR/bin/agentmanager" restart
   else
-    "$INSTALL_DIR/bin/agentmanager" start
+    "$INSTALL_DIR/bin/agentmanager" restart
   fi
 }
 

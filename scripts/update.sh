@@ -77,8 +77,7 @@ if [ "$(uname -s)" = "Linux" ] && systemctl is-active --quiet agentmanager 2>/de
   log_ok "Service restarted"
 elif [ "$(uname -s)" = "Darwin" ] && launchctl list com.aigenius.agentmanager &>/dev/null; then
   log_info "Restarting launchd service..."
-  launchctl stop com.aigenius.agentmanager 2>/dev/null || true
-  launchctl start com.aigenius.agentmanager 2>/dev/null || true
+  "$AGENTMANAGER_DIR/bin/agentmanager" restart
   log_ok "Service restarted"
 else
   # Manual/CLI-managed. The hardened cmd_stop in bin/agentmanager clears the user's

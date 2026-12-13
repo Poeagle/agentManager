@@ -39,6 +39,29 @@ const record = (uuid: string, messageId: string, text: string) =>
   );
 
 describe("Claude history identity", () => {
+  it('reports a synthetic missing response once on resume without treating it as an answer', async () => {
+    paths.directory = mkdtempSync(join(tmpdir(), 'claude-no-response-'));
+    const native = '019ff001-1212-7212-8212-121212121212';
+    const file = join(paths.directory, `${native}.jsonl`);
+    const session = {cli_type:'claude', claude_session_id:native, codex_session_id:null, project_path:'/fixture'};
+    const user = (uuid:string, content:string) => JSON.stringify({type:'user',uuid,message:{role:'user',content}})+'\n';
+    const text = 'No response requested.';
+    const marker = JSON.parse(record('placeholder','synthetic-id',text).toString());
+    Object.assign(marker.message,{model:'<synthetic>',stop_reason:'stop_sequence'});
+    writeFileSync(file,user('user-turn','Question'));
+    const first = await readConversation(session);
+    appendFileSync(file,JSON.stringify(marker)+'\n'+user('next','What happened?'));
+    const delta = await readConversation(session,{after:first.messages[0].id});
+    expect(delta.messages).toMatchObject([
+      {role:'assistant',phase:'error',turn_id:'user-turn',error:{will_retry:false,code:'submission_unknown'}},
+      {role:'user',text:'What happened?'},
+    ]);
+    expect(delta.messages[0].text).toContain('未收到回复');
+    expect((await readConversation(session)).messages.slice(1)).toEqual(delta.messages);
+    expect(parseClaudeMessage(record('real','real-id',text))?.message.phase).toBe('final');
+    marker.message.content[0].text='Other internal record';
+    expect(parseClaudeMessage(Buffer.from(JSON.stringify(marker)))).toBeNull();
+  });
   it('omits native interruption markers from incremental and restored Claude messages', async () => {
     paths.directory = mkdtempSync(join(tmpdir(), 'claude-interruption-'));
     const native = '019ff001-1212-7212-8212-121212121212';

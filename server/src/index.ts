@@ -355,12 +355,28 @@ async function shutdown(exitCode = 0): Promise<void> {
   if (shuttingDown) return;
   shuttingDown = true;
   console.log('\n🌊 Shutting down AgentManager...');
-  const forceExit = setTimeout(() => process.exit(exitCode || 1), 5000);
-  forceExit.unref();
   const recordFailure = (step: string, error: unknown) => {
     console.error(`Shutdown ${step} failed:`, error);
     exitCode ||= 1;
   };
+
+  // Local SDK turns still need their tools and live connections while draining.
+  stopScheduledTaskScheduler();
+  if (exitCode === 0) {
+    const deadline = AbortSignal.timeout(60_000);
+    const drained = agentDescriptors().map(async ({id}) => {
+      try { await getAgent(id).lifecycle.drainForShutdown?.(deadline); }
+      catch (error) { recordFailure(`${id} turn drain`, error); }
+    });
+    await Promise.race([Promise.all(drained), new Promise<void>(resolve => {
+      deadline.addEventListener('abort', () => {
+        console.warn('Timed out waiting for active agent turns during shutdown');
+        resolve();
+      }, {once:true});
+    })]);
+  }
+  const forceExit = setTimeout(() => process.exit(exitCode || 1), 5000);
+  forceExit.unref();
 
   // Start closing listeners first, then tear down the long-lived terminal
   // workers that may otherwise keep WebSocket requests open.
@@ -373,7 +389,7 @@ async function shutdown(exitCode = 0): Promise<void> {
       recordFailure('PTY flush', new Error('queued terminal output could not be persisted after retries'));
     }
   } catch (error) { recordFailure('PTY flush', error); }
-  try { await Promise.all([stopAccountUsage(),stopUsageReports(),stopEngineBalance(),stopModelPricing(),stopProviderBillingSync()]);stopScheduledTaskScheduler(); } catch (error) { recordFailure('scheduler stop', error); }
+  try { await Promise.all([stopAccountUsage(),stopUsageReports(),stopEngineBalance(),stopModelPricing(),stopProviderBillingSync()]); } catch (error) { recordFailure('scheduler stop', error); }
   try { killAllSessions(); } catch (error) { recordFailure('session detach', error); }
   try { detachManagedAgents();for(const descriptor of agentDescriptors())await getAgent(descriptor.id).quota.shutdown?.(); } catch (error) { recordFailure('quota reader stop', error); }
   if (closeServer) await closeServer;

@@ -236,6 +236,7 @@ export const claudeAdapter: AgentDefinition = {
     observe: asyncObserve,
   },
   lifecycle: {
+    drainForShutdown: async signal => (await import('./sdk-runtime.js')).drainClaudeRuntimes(signal),
     freshRollback: context => captureClaudeFreshRollback(context),
     supportsFreshModel: true,
     bind: async () => {},

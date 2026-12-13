@@ -442,6 +442,7 @@ class ClaudeRuntime {
     afterCurrentTurn = false,
     immediate = false,
   ): Promise<boolean | "queued"> {
+    requireAcceptingWork();
     if (afterCurrentTurn && this.hasQueuedFollowUp()) throw new AgentQueueOccupiedError();
     const uuid = clientId &&
       /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(clientId)
@@ -464,6 +465,7 @@ class ClaudeRuntime {
       const active = this.active;
       try {
         const message = await userMessage(pending, this.id);
+        requireAcceptingWork();
         if (this.input !== input || this.active !== active) throw Error('Claude query changed');
         const sent = this.appendKnowledgeUpdate(message);
         input.push(message);
@@ -474,6 +476,7 @@ class ClaudeRuntime {
         // Fall through to the queue path without creating a second identity.
       }
       if (!accepted) {
+        requireAcceptingWork();
         if (immediate) throw new AgentSubmissionError('目标会话当前无法插入消息，本次未发送','rejected');
         if (!this.running && !this.busy) {
           this.start(pending);
@@ -542,6 +545,11 @@ class ClaudeRuntime {
 
   hasQueuedFollowUp(): boolean {
     return this.pending.length > 0;
+  }
+
+  async waitForIdle() {
+    // Each completion can start a previously accepted follow-up in finally.
+    while (this.running) await this.running;
   }
 
   async cancelQueued(clientId: string) {
@@ -1584,6 +1592,7 @@ class ClaudeRuntime {
       duration_ms:start ? Math.max(0, Date.now() - Date.parse(start)) : null};
   }
   async compact() {
+    requireAcceptingWork();
     if (this.busy || this.running)
       throw Object.assign(
         Error("当前任务仍在运行，请在本轮结束后再压缩"),
@@ -1644,6 +1653,26 @@ class ClaudeRuntime {
 
 const runtimes = new Map<string, ClaudeRuntime>();
 const waitingKnowledge = new Map<string, PendingKnowledgeNotices>();
+let draining = false;
+
+function requireAcceptingWork() {
+  if (draining) throw new AgentSubmissionError('服务正在重启，本次未发送，请稍后重试', 'rejected');
+}
+
+export async function drainClaudeRuntimes(signal: AbortSignal) {
+  draining = true;
+  const active = [...runtimes.values()];
+  const close = () => {
+    for (const runtime of active) runtime.close();
+  };
+  if (signal.aborted) return close();
+  signal.addEventListener('abort', close, {once:true});
+  try {
+    await Promise.all(active.map(runtime => runtime.waitForIdle()));
+  } finally {
+    signal.removeEventListener('abort', close);
+  }
+}
 
 export function notifyClaudeKnowledge(id: string, update: KnowledgeNoticeBatch) {
   const runtime = runtimes.get(id);

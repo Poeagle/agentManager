@@ -87,3 +87,21 @@ test("shell installer keeps verification and rollback gates", () => {
   execFileSync("bash", ["-n", join(rootDir, "scripts", "install.sh")]);
   execFileSync("bash", ["-n", join(rootDir, "scripts", "build-archive.sh")]);
 });
+
+test('launchd restart waits for the old server before starting the replacement', () => {
+  const commands = execFileSync('bash', ['-c', `
+    running=1
+    launchctl() {
+      case "$1" in
+        print) echo 'pid = 12345' ;;
+        kill) echo "signal $2" ;;
+        kickstart) [[ "$running" == 0 && "$2" != -k ]] || exit 1; echo start ;;
+        *) exit 1 ;;
+      esac
+    }
+    kill() { [[ "$1" == -0 && "$2" == 12345 && "$running" == 1 ]]; }
+    sleep() { echo wait; running=0; }
+    source "$1" restart
+  `, 'test', join(rootDir, 'bin', 'agentmanager')], {encoding:'utf8'});
+  assert.deepEqual(commands.trim().split('\n'), ['signal SIGTERM', 'wait', 'start']);
+});
