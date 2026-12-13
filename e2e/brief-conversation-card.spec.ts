@@ -1,5 +1,5 @@
 import {expect,test} from '@playwright/test';
-import {appendFileSync,mkdirSync,writeFileSync} from 'node:fs';
+import {mkdirSync,writeFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {join} from 'node:path';
 import {CONVERSATION_HISTORY_HINT} from '../server/src/shared/conversation-brief';
@@ -27,7 +27,9 @@ test('restores the brief-history card and current request after a reload',async(
  ],truncated:false,older_omitted:false,omitted_turns:0};
  const text='以下是上一会话的记录节选，可能不完整，仅供当前需求参考：\n<agentmanager_brief_context>\n'+JSON.stringify(context)+'\n</agentmanager_brief_context>\n\n如需查看更早的对话，请调用平台 MCP 的 `history` 工具。\n\n当前需求：\n继续新的工作';
  const userItem=(id:string,text:string)=>JSON.stringify({type:'response_item',timestamp:'2026-11-21T04:00:00Z',payload:{type:'message',id,role:'user',content:[{type:'input_text',text}]}})+'\n';
- writeFileSync(file,userItem('brief-user',text));
+ const startup=userItem('startup','# AGENTS.md instructions\n\n<INSTRUCTIONS>\n启动时注入的项目说明。\n</INSTRUCTIONS>\n<environment_context><cwd>/project</cwd></environment_context>');
+ const laterContext=userItem('later-context','<environment_context><cwd>/later-project</cwd></environment_context>');
+ writeFileSync(file,startup+userItem('brief-user',text)+laterContext);
  const require=createRequire(import.meta.url),Database=require('../server/node_modules/better-sqlite3'),db=new Database(join(root,'agentmanager.db'));
  try{db.prepare('UPDATE sessions SET cli_type=?,codex_session_id=? WHERE id=?').run('codex',native,session.id);}finally{db.close();}
  try{
@@ -51,17 +53,18 @@ test('restores the brief-history card and current request after a reload',async(
   const context=chat.getByText('会话上下文 · 2',{exact:true});
   const panel=chat.getByRole('list',{name:'已注入的上下文'});
   const automatic=panel.getByRole('button',{name:/项目规则/});
-  appendFileSync(file,userItem('switched-startup','# AGENTS.md instructions\n\n<INSTRUCTIONS>\n换号后注入的项目说明。\n</INSTRUCTIONS>\n<environment_context><cwd>/project</cwd></environment_context>'));
   await expect(context).toBeVisible();
   await context.click();
   await expect(automatic).toBeVisible();
-  await expect(chat.getByText('换号后注入的项目说明。',{exact:false})).toHaveCount(0);
+  await expect(chat.getByText('启动时注入的项目说明。',{exact:false})).toHaveCount(0);
   await automatic.click();
   const automaticDialog=page.getByRole('dialog',{name:automaticTitle});
-  await expect(automaticDialog.getByText('换号后注入的项目说明。',{exact:true})).toBeVisible();
+  await expect(automaticDialog.getByText('启动时注入的项目说明。',{exact:true})).toBeVisible();
   await page.keyboard.press('Escape');
   await panel.getByRole('button',{name:'运行环境',exact:true}).click();
-  await expect(page.getByRole('dialog',{name:'自动信息 · 运行环境'})).toContainText('/project');
+  const environmentDialog=page.getByRole('dialog',{name:'自动信息 · 运行环境'});
+  await expect(environmentDialog.getByText('/project',{exact:true})).toBeVisible();
+  await expect(environmentDialog.getByText('/later-project',{exact:true})).toHaveCount(0);
   await page.keyboard.press('Escape');
   await context.click();
   await card.click();
@@ -95,7 +98,7 @@ test('restores the brief-history card and current request after a reload',async(
   await page.keyboard.press('Escape');
   await page.reload();await expect(card).toBeVisible();await expect(context).toBeVisible();await expect(panel).toBeHidden();
   await expect(chat.getByText('继续新的工作',{exact:true})).toBeVisible();
-  await expect(chat.getByText('换号后注入的项目说明。',{exact:false})).toHaveCount(0);
+  await expect(chat.getByText('启动时注入的项目说明。',{exact:false})).toHaveCount(0);
   await page.setViewportSize({width:390,height:844});await card.click();
   dialog=page.getByRole('dialog',{name:'简要压缩详情'});
   await expect(dialog.getByText('上一轮结论',{exact:true})).toBeVisible();
