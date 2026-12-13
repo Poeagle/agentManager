@@ -2,6 +2,7 @@ import {createContext,useCallback,useContext,useEffect,useLayoutEffect,useRef,us
 import {Copy,Download,Loader2,Maximize2,Minimize2,Minus,Plus,Scan} from 'lucide-react';
 import {createPortal} from 'react-dom';
 import {Dialog} from './Dialog';
+import {api} from '../lib/api';
 import {ConversationFilePreview,type ConversationPreviewFile} from './ConversationFilePreview';
 import {ImageExportFormatPicker} from './ImageExportFormatPicker';
 import {exportBlobToLocalFolder} from '../lib/file-export';
@@ -28,6 +29,22 @@ function usePreviewImageSource(image:PreviewImage) {
     return ()=>{controller.abort();if(url)URL.revokeObjectURL(url);};
   },[image.load]);
   return image.load?source:{src:image.src,mimeType:image.mimeType};
+}
+export function MessageDetailImage({path,name,projectId}:{path:string;name:string;projectId:string|null}) {
+  const preview=useConversationImagePreview();
+  const loadShared=useConversationAttachmentLoader();
+  const image=useMemo(()=>({
+    name,
+    src:loadShared ? path : api.files.previewUrl(path,projectId||undefined),
+    load:loadShared && ((signal:AbortSignal)=>loadShared(path,signal)),
+  }),[loadShared,path,name,projectId]);
+  const source=usePreviewImageSource(image);
+  const [failed,setFailed]=useState(false);
+  return <button type="button" aria-label={`打开附件 ${name}`} onClick={()=>preview?.(image)}>
+    {failed||source.failed ? <span>{name} 加载失败</span> : source.src
+      ? <img src={source.src} alt={name} decoding="async" onError={()=>setFailed(true)}/>
+      : <Loader2 aria-label="正在加载图片" size={16}/>}
+  </button>;
 }
 function HoverImagePreview({image}:{image:PreviewImage&{anchor:DOMRect}}) {
   const [natural,setNatural]=useState({width:0,height:0}),[failed,setFailed]=useState(false);

@@ -8,6 +8,20 @@ import {api,ApiError,fetchJSON} from '../src/lib/api';
 vi.mock('../src/components/FileExplorer',()=>({FileExplorer:({openFileRequest,readOnly}:{openFileRequest:{path:string};readOnly:boolean})=><div data-testid="preview-file" data-readonly={readOnly}>{openFileRequest.path}</div>}));
 const image={kind:'image' as const,name:'截图.png',path:'/project/.agentmanager/pastes/test.png'};
 describe('conversation image preview',()=>{
+  it('groups adjacent detail images and keeps captions in reading order',()=>{
+    const items=[image,{...image,name:'第二张.png'},{...image,name:'第三张.png',offset:4}];
+    render(<ConversationMessageAttachments detail projectId="p" text="前文说明后文" items={items.map(item=>({offset:2,...item}))}/>);
+    const pictures=screen.getAllByRole('img');
+    expect(pictures.map(node=>node.getAttribute('alt'))).toEqual(['截图.png','第二张.png','第三张.png']);
+    const groups=screen.getAllByRole('group',{name:'消息图片'});
+    expect(within(groups[0]).getAllByRole('img')).toHaveLength(2);
+    expect(groups[0].previousSibling?.textContent).toBe('前文');
+    expect(groups[1].previousSibling?.textContent).toBe('说明');
+    expect(groups[1].nextSibling?.textContent).toBe('后文');
+    fireEvent.error(pictures[0]);
+    expect(screen.getByText(/截图.png 加载失败/)).toBeVisible();
+    expect(screen.getAllByRole('img')).toHaveLength(2);
+  });
   it('explains when the page cannot write an image to the clipboard',async()=>{
     render(<ImagePreview image={{name:'截图.png',src:'/test.png'}} onClose={()=>{}}/>);
     const dialog=screen.getByRole('dialog');

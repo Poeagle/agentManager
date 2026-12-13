@@ -223,7 +223,8 @@ describe('chat/raw terminal display',()=>{
     expect(open).not.toContainElement(image);
     fireEvent.click(open);
     const dialog=screen.getByRole('dialog',{name:'消息详情'});
-    expect(dialog.textContent).toContain('图片 1查看结果\n第二行');
+    expect(dialog.textContent).toContain('查看结果\n第二行');
+    expect(within(dialog).getByRole('img',{name:'image.png'})).toBeVisible();
     expect(within(dialog).getByRole('button',{name:'打开附件 image.png'})).toBeVisible();
   });
   it('does not preserve native trailing newlines before inline image text',async()=>{

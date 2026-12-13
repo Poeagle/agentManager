@@ -152,7 +152,11 @@ test('chat uploads pasted images and dropped files, retains drafts, and restores
     expect(Math.abs(gap)).toBeLessThan(1);
     await page.screenshot({path:testInfo.outputPath(`message-card-${size.width}.png`)});
     await sentRow.getByRole('button',{name:'查看消息全文'}).click({timeout:4000});
-    await expect(messageDialog).toContainText('前文图片 1说明.txt后文');
+    await expect(messageDialog).toContainText('前文说明.txt后文');
+    const picture=messageDialog.getByRole('img',{name:'截图.png'});
+    await expect(picture).toHaveJSProperty('naturalWidth',1008);
+    await expect(picture).toBeVisible();
+    expect(await messageDialog.evaluate(node=>node.scrollWidth<=node.clientWidth)).toBe(true);
     await expect(messageDialog.locator('header time')).toBeVisible();
     await expect(messageDialog.locator('h3')).toHaveCSS('font-size','14px');
     await expect(messageDialog.locator('section')).toHaveCSS('font-size','13px');

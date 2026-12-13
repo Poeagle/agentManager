@@ -20,7 +20,7 @@ export function ConversationBatchCard({parts,sentAt,projectId,projectPath,onOpen
       <div className="conversation-batch-details">{entries.map((part,index)=><section key={index} aria-label={`第 ${index+1} 条消息`}>
         <header>消息 {index+1}</header>
         {part.quote&&<ConversationQuote quote={part.quote} agentName={agentName} onJump={id=>{close();onQuoteJump(id);}}/>}
-        <ConversationMessageAttachments text={part.text} items={part.attachments} projectId={projectId} projectPath={projectPath} onOpenFile={onOpenFile}/>
+        <ConversationMessageAttachments detail text={part.text} items={part.attachments} projectId={projectId} projectPath={projectPath} onOpenFile={onOpenFile}/>
       </section>)}</div>
     </Dialog>}/>
 }

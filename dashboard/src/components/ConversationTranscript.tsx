@@ -1,4 +1,4 @@
-import { memo, useState, type ReactNode } from 'react';
+import { memo, useState, type ComponentProps, type ReactNode } from 'react';
 import { AlertTriangle, CalendarClock, Check, ChevronDown, ChevronRight, CircleCheck, Clock3, Copy, FileText, Loader2, MessageSquareText, MessagesSquare, Quote, RotateCw, TerminalSquare } from 'lucide-react';
 import type { QuotaHandoffProgress } from '../../../server/src/shared/quota-handoff-progress';
 import type { AgentDescriptor } from '../lib/agents';
@@ -113,12 +113,12 @@ function InputDeliveryStatus({message}:{message:TimelineMessage}) {
   </span>;
 }
 
-function UserMessageCard({children, sentAt}: {children:ReactNode; sentAt?:string|null}) {
+function UserMessageCard({sentAt, ...content}: ComponentProps<typeof ConversationMessageAttachments> & {sentAt?:string|null}) {
   const [open,setOpen] = useState(false);
   return <>
     <div className="conversation-card-trigger conversation-user-card">
       <MessageSquareText className="conversation-card-icon" size={14} aria-hidden="true"/>
-      <strong className="conversation-card-title session-chat-user-text">{children}</strong>
+      <strong className="conversation-card-title session-chat-user-text"><ConversationMessageAttachments {...content}/></strong>
       {/* Keep the full-message action separate from inline attachment buttons. */}
       <button className="conversation-card-chevron" type="button" aria-label="查看消息全文" title="查看消息全文"
         aria-haspopup="dialog" aria-expanded={open} onClick={()=>setOpen(true)}><ChevronRight size={14} aria-hidden="true"/></button>
@@ -126,7 +126,7 @@ function UserMessageCard({children, sentAt}: {children:ReactNode; sentAt?:string
     {open && <Dialog title="消息详情" size="lg" className="conversation-message-dialog" onClose={()=>setOpen(false)}
       actions={sentAt && Number.isFinite(Date.parse(sentAt)) && <time dateTime={sentAt}>{formatConversationTimestamp(sentAt)}</time>}>
       <div className="conversation-batch-details"><section>
-        {children}
+        <ConversationMessageAttachments {...content} detail/>
       </section></div>
     </Dialog>}
   </>;
@@ -526,11 +526,9 @@ export const ConversationBubble = memo(function ConversationBubble({
       </div>}
       {displayBatch?.length ? <ConversationBatchCard sentAt={message.timestamp} parts={displayBatch} projectId={projectId}
         projectPath={projectPath} onOpenFile={onOpenFile} agentName={agentName} onQuoteJump={onQuoteJump}/> :
-        <UserMessageCard key={active ? 'active' : 'inactive'} sentAt={observedAt}>
-          <ConversationMessageAttachments
+        <UserMessageCard key={active ? 'active' : 'inactive'} sentAt={observedAt}
             text={parsed.attachments.length && !parsed.attachments.some(item=>item.offset!==undefined) ? parsed.text.trimEnd() : parsed.text}
-            items={parsed.attachments} projectId={projectId} projectPath={projectPath} onOpenFile={onOpenFile}/>
-        </UserMessageCard>}
+            items={parsed.attachments} projectId={projectId} projectPath={projectPath} onOpenFile={onOpenFile}/>}
     </div>
   );
   return <>
