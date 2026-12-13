@@ -46,7 +46,8 @@ test('restores the brief-history card and current request after a reload',async(
   await page.goto('/');
   const chat=page.getByRole('region',{name:'会话对话'}).filter({visible:true});
   const card=chat.locator('[data-context-kind="brief_compaction"] button');
-  await expect(card).toBeVisible();await expect(card).toContainText('2 轮');
+  await expect(card).toBeVisible();await expect(card).toHaveText('简要压缩');
+  await expect(card.locator('svg')).toHaveCount(0);
   await expect(chat.getByText('继续新的工作',{exact:true})).toBeVisible();
   await expect(chat.getByText('上一轮需求',{exact:true})).toHaveCount(0);
   const automaticTitle='自动信息 · 项目规则';

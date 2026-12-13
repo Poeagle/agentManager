@@ -104,7 +104,7 @@ for (const agent of ['codex', 'claude']) {
 
       const chat = page.getByRole('region', { name: '会话对话' }).filter({ visible: true });
       const card = chat.getByRole('button', { name: /定时任务 每日巡检/ });
-      const brief = chat.getByRole('button', { name: /简要压缩 1 轮/ });
+      const brief = chat.locator('[data-context-kind="brief_compaction"]').getByRole('button', { name: '简要压缩', exact: true });
       const taskDialog = page.getByRole('dialog', { name: '定时任务 · 每日巡检' });
       const historyDialog = page.getByRole('dialog', { name: '简要压缩详情' });
 
@@ -160,8 +160,7 @@ for (const agent of ['codex', 'claude']) {
           expect(Math.abs((await button.boundingBox())!.y - scheduleBounds.y)).toBeLessThan(3);
         }
         await expect(brief).toHaveCount(1);
-        await expect(brief).toContainText('1 轮');
-        await expect(brief).toContainText('部分记录已截取');
+        await expect(brief).toHaveText('简要压缩');
         await expect(card).toBeVisible();
         await expect(handoffCard).toBeVisible();
         const handoffBounds = (await handoffCard.boundingBox())!;
@@ -199,6 +198,7 @@ for (const agent of ['codex', 'claude']) {
         expect(await card.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
 
         await brief.click();
+        await expect(historyDialog.getByRole('status')).toHaveText('部分文字或较早轮次已截取。');
         await expect(historyDialog.getByText('上一轮巡检结论', { exact: true })).toBeVisible();
         await expect(historyDialog.getByText('上一轮巡检提示', { exact: true })).toBeVisible();
         await page.keyboard.press('Escape');
