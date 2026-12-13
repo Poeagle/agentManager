@@ -9,8 +9,8 @@ import {engineForThread,runInCodexEngine} from './engine-context.js';
 import {withCodexConnection} from './stream.js';
 import {engineForEnvironment,getCodexEnvironment,sessionEnvironmentId,environmentConnection} from './environments.js';
 import {stageEnvironmentHistory} from './account-files.js';
-import {preparePagedHistory,needsXinduHistoryFilter} from './history-bundle.js';
-import {readAgentManagement} from '../management-store.js';
+import {preparePagedHistory} from './history-bundle.js';
+import {historyTarget,omittedHistoryItems,type HistoryExtension} from './history-compatibility.js';
 import {findCodexRollout} from '../../prompt-context.js';
 import {checkAccountArtifacts,checkAccountProject,checkAccountAttachments} from './account-transport.js';
 import {readEngineModelsForEnvironment} from './controls.js';
@@ -95,21 +95,19 @@ export async function transferCodexEnvironment(sessionId:string,userId:string,ta
   const sandbox=({readOnly:'read-only',workspaceWrite:'workspace-write',dangerFullAccess:'danger-full-access'} as Record<string,string>)[settings.sandbox?.type];
   if(!sandbox||!settings.approvalPolicy)throw Error('无法确认原会话权限，迁移尚未执行');
   if(sandbox==='read-only'&&settings.sandbox.networkAccess===true)throw Error('该只读会话包含自定义网络权限，暂不能完整复制权限配置，原会话保持不变');
-  let filterXindu=false;
+  let omit:HistoryExtension[]=[];
   if(!promote){
-   let endpoint:unknown;
-   if(target.kind==='provider')endpoint=readAgentManagement('codex').providers.find(p=>p.id===target.provider)?.fields.baseUrl;
-   else {
-    const result=await runInCodexEngine(targetEngine,()=>withCodexConnection(r=>r('config/read',{}))).catch(()=>null);
-    const config=result?.config,provider=config?.model_provider;endpoint=provider?config?.model_providers?.[provider]?.base_url:undefined;
-    if(!endpoint)try{const status=(await import('./engine-balance.js')).cachedEngineBalance(targetId);if(status.auth_mode==='api')endpoint=status.origin;}catch{/* Unknown compatibility never enables rewriting. */}
-   }
-   filterXindu=needsXinduHistoryFilter(endpoint);
-   if(before.thread.historyMode==='paginated')paged=await preparePagedHistory(sourceId,source,targetId,filterXindu);
+   const provider=targetEngine.provider||choice.provider;
+   const sourceModel=settings.model??before.thread.model;
+   const sourceProvider=sourceEngine.provider||before.thread.modelProvider;
+   const sameProvider=provider&&sourceProvider?provider===sourceProvider:sourceId===targetId;
+   const destination=historyTarget(targetId,provider,choice.model);
+   omit=omittedHistoryItems(destination,!sameProvider||sourceModel!==choice.model);
+   if(before.thread.historyMode==='paginated')paged=await preparePagedHistory(sourceId,source,targetId,omit);
   }
   if(paged)recordUsageImports(targetId,paged.importedIds);
   const forkBoundary=new Date().toISOString();
-  const staged=promote?undefined:paged?{path:paged.path,cleanup:async()=>{}}:await stageEnvironmentHistory(targetId,source,filterXindu);
+  const staged=promote?undefined:paged?{path:paged.path,cleanup:async()=>{}}:await stageEnvironmentHistory(targetId,source,omit);
   try {
    fresh=await runInCodexEngine(targetEngine,()=>withCodexConnection(async request=>{
     // Codex reads the tool overrides at load time. A history fork does not carry them over.

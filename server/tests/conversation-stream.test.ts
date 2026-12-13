@@ -9,6 +9,9 @@ import {codexNativeChildren} from '../src/services/agents/codex/native-children.
 import {compactCodexConversation} from '../src/services/agents/codex/actions.js';
 import {conversationMessageId} from '../src/services/conversation-reader.js';
 import {AGENT_FEEDBACK_PROMPT} from '../src/services/agent-feedback.js';
+import {createTestDatabase} from './helpers/database.js';
+import {historyTarget,omittedHistoryItems} from '../src/services/agents/codex/history-compatibility.js';
+import {runInCodexEngine} from '../src/services/agents/codex/engine-context.js';
 
 let server:Server,wss:WebSocketServer,peer:WebSocket,dir:string,stop:(()=>void)|undefined;
 let submissions:any[],requests:string[],frames:ConversationStreamFrame[],loaded:boolean;
@@ -44,6 +47,28 @@ afterEach(async()=>{stop?.();stop=undefined;for(const client of wss.clients) cli
 let baselineFailureCompletedAt = 1793340000;
 const send=(method:string,params:unknown)=>peer.send(JSON.stringify({method,params}));
 describe('native Codex conversation streaming',()=>{
+  it('learns a definitive rejection for the original turn model exactly once without resubmitting',async()=>{
+    const db=createTestDatabase();
+    try {
+      const engine={socket:join(dir,'sock'),environmentId:'provider:test',provider:'test'};
+      const original=historyTarget(engine.environmentId,engine.provider,'one');
+      stop=runInCodexEngine(engine,()=>observeCodexConversation('thread',frame=>frames.push(frame)));
+      await vi.waitFor(()=>expect(requests).toContain('thread/turns/list'));
+      const update=(model:string)=>send('thread/settings/updated',{threadId:'thread',threadSettings:{model}});
+      update('one');
+      send('turn/started',{threadId:'thread',turn:{id:'turn'}});
+      update('two');
+      const error={message:JSON.stringify({error:{type:'invalid_request_error',message:'unsupported upstream content block "reasoning_text"; input was not sent upstream'}})};
+      send('error',{threadId:'thread',turnId:'turn',error,willRetry:true});
+      await vi.waitFor(()=>expect(frames.some(frame=>frame.type==='snapshot'&&frame.native_retry)).toBe(true));
+      expect(omittedHistoryItems(original,false)).toEqual([]);
+      send('error',{threadId:'thread',turnId:'turn',error,willRetry:false});
+      send('turn/completed',{threadId:'thread',turn:{id:'turn',status:'failed',error}});
+      await vi.waitFor(()=>expect(omittedHistoryItems(original,false)).toEqual(['reasoning_text']));
+      expect(omittedHistoryItems(historyTarget(engine.environmentId,engine.provider,'two'),false)).toEqual([]);
+      expect(submissions).toEqual([]);
+    }finally{stop?.();stop=undefined;db.cleanup();}
+  });
   it('passes only the new thread shell its tab credential and retains model settings',async()=>{
     await createStreamingCodexThread('/project','initial',{model:'chosen',effort:'high'},undefined,{
       AGENT_MANAGER_COLLABORATION_SESSION:'private-fixture',

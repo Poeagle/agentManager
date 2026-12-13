@@ -2,6 +2,7 @@ import {rememberCodexTitle} from './thread-title.js';
 import {AgentAccountHandoffError,AgentQueueOccupiedError,AgentQuotaExhaustedError,AgentSubmissionError,submissionFailure} from '../submission.js';
 import {rememberCodexSettings} from './settings-state.js';
 import {currentCodexEngine,rememberCodexThread} from './engine-context.js';
+import {historyTarget,rememberHistoryRejection} from './history-compatibility.js';
 import {signalCodexNativeChildren} from './native-children.js';
 import {readCodexBaseline,markOversizedBaseline} from './baseline.js';
 import {readCodexQueue,ownCodexQueuedInput,startOwnedCodexQueue} from './queue.js';
@@ -340,7 +341,19 @@ export function submitStreamingCodexInput(threadId:string,text:string,clientId?:
       return started===identity?true:'queued' as const;
     };
     if(afterCurrentTurn)return queue();
-    const submit=async()=>{await dispatch('turn/start',{threadId,clientUserMessageId:identity,input});return true;};
+    const submit=async()=>{
+      try {await dispatch('turn/start',{threadId,clientUserMessageId:identity,input});}
+      catch(error){
+        if(error instanceof CodexRpcError && current.thread?.model){
+          const engine=currentCodexEngine();
+          const provider=engine.provider??current.thread.modelProvider;
+          const environment=engine.environmentId??(engine.provider?`provider:${engine.provider}`:'native');
+          rememberHistoryRejection(historyTarget(environment,provider,current.thread.model),error.nativeMessage);
+        }
+        throw error;
+      }
+      return true;
+    };
     try {
       if(current.thread?.status?.type==='active'){
         // A summary retains user receipts but excludes unbounded tool output.
@@ -420,7 +433,10 @@ export function observeCodexConversation(threadId:string,emit:(frame:Conversatio
   incremental?:boolean;
   recoverManagedThread?: ManagedThreadRecovery;
 }={}) {
-  const path=currentCodexEngine().socket
+  const engine=currentCodexEngine();
+  let provider=engine.provider;
+  let selectedModel:string|undefined, turnModel:string|undefined;
+  const path=engine.socket
     || join(process.env.CODEX_HOME||join(homedir(),'.codex'),'app-server-control','app-server-control.sock');
   const socket=new WebSocket(`ws+unix://${path}:/`,{maxPayload:2*1024*1024,handshakeTimeout:4000});
   const pending=new Map<number,{resolve:(value:any)=>void;reject:(error:Error)=>void;timer:ReturnType<typeof setTimeout>}>();
@@ -482,6 +498,10 @@ export function observeCodexConversation(threadId:string,emit:(frame:Conversatio
   }
   function unavailable(reconnect=false,retrying=false) {if(!closed) emit({type:'unavailable',reconnect,...retrying?{retrying:true}:{},reason:'当前会话尚未连接实时事件，已完成的回复仍会自动更新。'});}
   function reportError(id:string,error:unknown,willRetry:boolean,timestamp:string|null,live=false) {
+    if(live&&!willRetry&&turnId===id&&turnModel){
+      const environment=engine.environmentId??(engine.provider?`provider:${engine.provider}`:'native');
+      rememberHistoryRejection(historyTarget(environment,provider,turnModel),error);
+    }
     const message=conversationErrorMessage(id,error,willRetry,timestamp);if(!message)return;
     if (willRetry && timestamp) {
       turnId ??= id;
@@ -610,6 +630,8 @@ export function observeCodexConversation(threadId:string,emit:(frame:Conversatio
         : await request('thread/resume', {threadId,excludeTurns:true});
       if(closed) return;
       rememberCodexSettings(threadId,settings);
+      provider??=settings.thread?.modelProvider??thread?.modelProvider;
+      selectedModel=settings.model??settings.thread?.model??thread?.model;
       void readQueue();
       const baselineRevision=revision;
       const baseline=await readCodexBaseline(request,threadId);
@@ -620,6 +642,7 @@ export function observeCodexConversation(threadId:string,emit:(frame:Conversatio
         const sameTurn=turnId===turn.id;
         if(!newer){
           busy=turn.status==='inProgress';
+          if(busy)turnModel=turn.model??selectedModel;
           if(!busy)finishedState=turn.status==='failed'?'failed':turn.status==='interrupted'?'interrupted':'idle';
           turnId=turn.id;startedAt=typeof turn.startedAt==='number'?new Date(turn.startedAt*1000).toISOString():null;
           completedAt=typeof turn.completedAt==='number'?new Date(turn.completedAt*1000).toISOString():null;
@@ -699,6 +722,7 @@ export function observeCodexConversation(threadId:string,emit:(frame:Conversatio
     if(frame.method==='thread/status/changed') {revision++;applyNativeState(data.status?.type);if(data.status?.type==='idle')void startOwnedCodexQueue(request,threadId).catch(()=>{});return;}
     if(frame.method==='thread/compacted') {invalidateCodexPlatformSkills(threadId);void syncNativeState();return;}
     if(frame.method==='thread/settings/updated'&&typeof data.threadSettings?.model==='string') {
+      selectedModel=data.threadSettings.model;
       rememberCodexSettings(threadId,data.threadSettings);
       if(!closed)emit({type:'settings',model:data.threadSettings.model,effort:data.threadSettings.effort??null,...Object.hasOwn(data.threadSettings,'serviceTier')?{service_tier:data.threadSettings.serviceTier}:{}});return;
     }
@@ -711,6 +735,7 @@ export function observeCodexConversation(threadId:string,emit:(frame:Conversatio
       acceptReasoningDelta(data,frame.method==='item/reasoning/summaryTextDelta'?'summary':'content');return;
     }
     if(frame.method==='turn/started') {
+      turnModel=data.turn?.model??selectedModel;
       // A queued next turn can start before the text batch is emitted. Flush
       // the prior turn first so its accepted user message cannot disappear.
       if(flush){clearTimeout(flush);snapshot();}

@@ -13,12 +13,12 @@ const native='019ff001-9999-7999-8999-999999999999',context={nativeId:native,ses
 beforeEach(async()=>{vi.clearAllMocks();fixture.native=false;fixture.error=null;db=createTestDatabase();fixture.home=join(db.dir,'home');vi.stubEnv('CODEX_HOME',fixture.home);await mkdir(join(fixture.home,'sessions'),{recursive:true});fixture.path=join(fixture.home,'sessions','rollout-'+native+'.jsonl');await writeFile(fixture.path,'FULL NATIVE HISTORY\n');fixture.command.mockRejectedValue(Error('history_access: history outside target sessions'));});
 afterEach(()=>{vi.unstubAllEnvs();db.cleanup();});
 describe('account history file boundaries',()=>{
- it('filters incompatible reasoning only in the legacy copy staged for xindu',async()=>{
+ it('filters incompatible reasoning only in the legacy copy',async()=>{
   const reasoning={type:'response_item',payload:{type:'reasoning',content:[{type:'reasoning_text',text:'private'}]}};
   const reply={type:'response_item',payload:{type:'message',role:'assistant',content:[{type:'output_text',text:'answer'}]}};
   const original=[reasoning,reply].map(item=>JSON.stringify(item)+'\n').join('');
   await writeFile(fixture.path,original);
-  const staged=await stageEnvironmentHistory('native',fixture.path,true);
+  const staged=await stageEnvironmentHistory('native',fixture.path,['reasoning_text']);
   try{
    expect((await readFile(staged.path,'utf8')).trim().split('\n').map(row=>JSON.parse(row))).toEqual([reply]);
    expect(await readFile(fixture.path,'utf8')).toBe(original);

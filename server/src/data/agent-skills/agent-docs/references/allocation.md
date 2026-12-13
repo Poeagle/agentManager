@@ -33,7 +33,7 @@ HTTP 接口是 `GET /tabs/{tab_id}/controls` 和 `POST /tabs/{tab_id}/controls`�
 2. 用 `agents.switch_environment` 传 `tab_id`、独立的 `request_id`、目标 `environment_id` 和刚读到的 `native_id`（填在 `expected_native_id`）。平台校验原模型和推理强度，验证历史副本后再切换绑定。用户同时要求调整模型时，用 `agents.environments` 加目标 `environment_id` 读取模型选项，再同时传 `model` 和 `effort`。`provider` 用于区分目标模型来源。
 3. 查看每项的 `result.status`。`applied` 后复核绑定，`unchanged` 表示已绑定目标账号。`rejected` 带原因。目标不支持原配置时，先确认用户需要的替代配置。结果未知时用 `agents.operation` 查原 `request_id`，并读取当前绑定。批量结果有 `truncated:true` 时可用对应回执读取完整的权限诊断。
 
-切换到 xindu 时，平台自动从迁移副本过滤 `additional_tools` 声明和含 `reasoning_text` 的推理项。对话正文、工具调用和结果随会话迁移，完整记录可在原会话查看。
+平台按目标协议和模型已明确拒绝的类型处理迁移副本中的推理项与工具声明。对话正文、工具调用和结果随会话迁移，完整记录可在原会话查看。新发现的兼容限制在后续迁移时生效。
 
 跨系统账号要能进入工作目录、读取历史附件并写入此 agent 的 `artifacts`。收到权限诊断时，由部署管理员核对报错用户和路径的有效 ACL，针对该路径修复。
 

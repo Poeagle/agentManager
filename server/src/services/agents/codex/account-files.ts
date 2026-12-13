@@ -14,6 +14,7 @@ import {readAgentManagement} from '../management-store.js';
 import {runInCodexEngine,engineForThread} from './engine-context.js';
 import {findCodexRollout} from '../../prompt-context.js';
 import {statisticsFiles} from '../statistics-inventory.js';
+import type {HistoryExtension} from './history-compatibility.js';
 const MAX_BYTES=1024*1024*1024;
 const cached=new Map<string,{until:number;path:string;signature:string}>();
 const pending=new Map<string,Promise<string|null>>();
@@ -169,7 +170,7 @@ export async function environmentRollout(context:{nativeId:string|null;session:{
   return destination;
  })();pending.set(key,work);try{return await work;}finally{pending.delete(key);}
 }
-export async function stageEnvironmentHistory(id:string,file:string,filterXindu=false):Promise<{path:string;cleanup:()=>Promise<void>}> {
+export async function stageEnvironmentHistory(id:string,file:string,omit:HistoryExtension[]=[]):Promise<{path:string;cleanup:()=>Promise<void>}> {
  const e=getCodexEnvironment(id);const name=randomUUID()+'.jsonl';
  if((await stat(file)).size>MAX_BYTES)throw Error('会话历史超过 1 GiB，本次迁移未执行');
  const connection=e.kind==='account'?environmentConnection(e):null;
@@ -181,8 +182,8 @@ export async function stageEnvironmentHistory(id:string,file:string,filterXindu=
   else await unlink(path).catch(()=>{});
  };
  try{
-  if(connection||filterXindu){
-   const copy=filterXindu?(await import('./history-bundle.js')).COPY_XINDU_HISTORY:'copy_history=shutil.copyfileobj';
+  if(connection||omit.length){
+   const copy=omit.length?(await import('./history-bundle.js')).legacyHistoryCopy(omit):'copy_history=shutil.copyfileobj';
    const script=`import os,pathlib,sys,shutil,json
 ${copy}
 p=pathlib.Path(${JSON.stringify(path)})

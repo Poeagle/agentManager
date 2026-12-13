@@ -25,6 +25,7 @@ import {usageOrigins} from '../src/services/agents/codex/usage-provenance.js';
 import {updateAgentManagement} from '../src/services/agents/management-store.js';
 import {preparePagedHistory} from '../src/services/agents/codex/history-bundle.js';
 import {stageEnvironmentHistory} from '../src/services/agents/codex/account-files.js';
+import {historyTarget,omittedHistoryItems,rememberHistoryRejection} from '../src/services/agents/codex/history-compatibility.js';
 const fixture=vi.hoisted(()=>({sourceFile:'',targetFile:'',cleanup:vi.fn(),rpc:vi.fn(),lifecycle:vi.fn()}));
 vi.mock(import('../src/services/agents/codex/history-bundle.js'),async original=>({
  ...await original(),
@@ -76,7 +77,35 @@ beforeEach(async()=>{
 });
 afterEach(()=>{vi.unstubAllEnvs();db.cleanup();});
 describe('full native environment transfer preparation',()=>{
- it.each(['legacy','paginated'])('switches a %s conversation to a renamed xindu provider with compatible history',async mode=>{
+ it('keeps the original delivery failure available when history hints cannot be saved',()=>{
+  const target=historyTarget('native','fixture','one');
+  const warning=vi.spyOn(console,'warn').mockImplementation(()=>{});
+  getDb().pragma('query_only = ON');
+  try{
+   rememberHistoryRejection(target,{type:'invalid_request_error',message:'unsupported input item "reasoning"'});
+   expect(warning).toHaveBeenCalledOnce();
+   expect(omittedHistoryItems(target,false)).toEqual([]);
+  }finally{getDb().pragma('query_only = OFF');warning.mockRestore();}
+ });
+ it('uses declared bridge capabilities and scopes optional history rejections to the target configuration',()=>{
+  const configure=(baseUrl:string,protocol:string)=>{
+   updateAgentManagement('codex',()=>({defaults:{},providers:[{id:'gateway',name:'Gateway',kind:'responses',enabled:true,
+    fields:{models:[preference.model],baseUrl,protocol}}]}));
+   return historyTarget('provider:gateway','gateway',preference.model);
+  };
+  const endpoint='https://new-gateway.invalid/v1';
+  const target=configure(endpoint,'responses');
+  expect(omittedHistoryItems(target,false)).toEqual([]);
+  rememberHistoryRejection(target,'unsupported item type "reasoning"');
+  rememberHistoryRejection(target,{type:'invalid_request_error',message:'unsupported input item "message"'});
+  expect(omittedHistoryItems(target,false)).toEqual([]);
+  rememberHistoryRejection(target,{type:'invalid_request_error',message:'unsupported input item "reasoning"'});
+  const restored=historyTarget('provider:gateway','gateway',preference.model);
+  expect(omittedHistoryItems(restored,false)).toEqual(['reasoning']);
+  expect(omittedHistoryItems(configure(endpoint,'chat_completions'),true)).toEqual(['reasoning_text']);
+  expect(omittedHistoryItems(configure('https://other.invalid/v1','responses'),false)).toEqual([]);
+ });
+ it.each(['legacy','paginated'])('switches a %s conversation to a new Responses provider with portable history',async mode=>{
   paginated=mode==='paginated';
   const home=join(db.dir,'source');
   vi.stubEnv('CODEX_HOME',home);
@@ -93,7 +122,7 @@ describe('full native environment transfer preparation',()=>{
   getDb().prepare("UPDATE sessions SET agent_environment_id='native' WHERE id='s'").run();
   targetId='provider:gateway';
   updateAgentManagement('codex',()=>({defaults:{},providers:[{id:'gateway',name:'Gateway',kind:'responses',enabled:true,
-   fields:{models:[preference.model],baseUrl:'https://xindu.xyz/v1',codexHome:join(db.dir,'target')}}]}));
+   fields:{models:[preference.model],baseUrl:'https://new-gateway.invalid/v1',codexHome:join(db.dir,'target')}}]}));
   await saveCodexEnvironment({allowed_user_ids:[owner]},targetId);
   if(paginated){
    const real=await vi.importActual<typeof import('../src/services/agents/codex/history-bundle.js')>('../src/services/agents/codex/history-bundle.js');
