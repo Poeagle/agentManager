@@ -272,6 +272,9 @@ describe('fresh conversation in the same agent',()=>{
     const launchInstructions = vi.mocked(prepareFreshCodexConversation).mock.calls[0][5];
     expect(launchInstructions).toContain(identity);
     expect(launchInstructions).toContain(CONVERSATION_HISTORY_HINT);
+    expect(launchInstructions).toContain('tool=history');
+    expect(launchInstructions).toContain('arguments.action=search');
+    expect(launchInstructions).toContain('arguments.action=read 按 message_id');
     expect(launchInstructions).not.toContain('归档问题');
    }
    if (operation === 'reload') expect(configureStreamingPlatformSkills).toHaveBeenCalledWith(native,expect.stringContaining(identity));
@@ -590,7 +593,8 @@ describe('fresh conversation in the same agent',()=>{
    expect((await app.inject({url:'/api/agent-docs/memory'})).statusCode).toBe(401);
    const historyTool=async(args:Record<string,unknown>)=>(await app.inject({method:'POST',url:'/api/agent-docs/mcp',
     headers:{authorization:'Bearer '+credentials,accept:'application/json, text/event-stream'},
-    payload:{jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'history',arguments:args}}})).json().result;
+    payload:{jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'platform_api',
+     arguments:{action:'invoke_tool',tool:'history',arguments:args}}}})).json().result;
    const recent = (await historyTool({action:'search',limit:2})).structuredContent;
    expect(recent.messages).toHaveLength(2);
    expect((await historyTool({action:'search',query:' ',limit:2})).structuredContent).toEqual(recent);

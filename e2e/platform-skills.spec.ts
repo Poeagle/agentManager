@@ -449,7 +449,12 @@ async function verifyKnowledgeCard(page: Page, client: 'claude' | 'codex') {
   await scroll.evaluate(element => { element.scrollTop = 0; });
   await expect(inputMessage).toBeInViewport();
   const initialBody = ['记录原约定 390 px。', '保留操作列。', '旧视口。', '保留焦点检查。'].join('\n');
-  const currentBody = ['更新窄屏集合 360 px 和 390 px。', '保留操作列。', '保留焦点检查。', '增加横向滚动检查。'].join('\n');
+  mkdirSync(join(path, 'docs'));
+  writeFileSync(join(path, 'docs', 'development-workflow.md'),
+    '# 开发流程\n\n' + Array.from({ length: 60 }, (_, i) => `校验步骤 ${i + 1}。\n\n`).join('') + '## 内置提示词与 Skill\n\n确认项目文件链接。\n');
+  const currentBodyLines = ['更新窄屏集合 360 px 和 390 px。', '保留操作列。', '保留焦点检查。', '增加横向滚动检查。'];
+  const currentBody = [...currentBodyLines, '参见 [开发流程](docs/development-workflow.md#内置提示词与-skill)。'].join('\n');
+  const renderedBody = [...currentBodyLines, '参见 开发流程。'].join('\n');
   await write('memory', 'viewport', '项目视口约定', initialBody);
   await expect(cards.getByRole('button', { name: '已创建记忆 项目视口约定', exact: true })).toBeVisible();
   await expect(inputMessage).toBeInViewport();
@@ -463,12 +468,22 @@ async function verifyKnowledgeCard(page: Page, client: 'claude' | 'codex') {
   const preview = body.locator('.markdown-preview');
   const closeMemory = detail.getByRole('button', { name: '关闭项目视口约定' });
   await expect(detail.getByRole('heading', { name: '项目视口约定', exact: true })).toBeVisible();
-  await expect(preview).toHaveText(currentBody);
+  await expect(preview).toHaveText(renderedBody);
   await expect(detail.getByLabel('文件路径')).toHaveCount(0);
   await expect(detail.getByLabel('变更颜色')).toHaveCount(0);
   await expect(detail.getByText('关键词', { exact: false })).toHaveCount(0);
   await expect(detail.getByRole('button')).toHaveCount(1);
   expect(detailRequests).toBe(1);
+  const originalUrl = page.url();
+  const workflowLink = detail.getByRole('link', { name: '开发流程' });
+  await workflowLink.click();
+  await expect(page).toHaveURL(originalUrl);
+  const workflow = page.getByRole('dialog', { name: /文件预览.*development-workflow\.md/ });
+  await expect(workflow.getByRole('heading', { name: '内置提示词与 Skill' })).toBeInViewport();
+  await expect(workflow.getByText('确认项目文件链接。')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(workflow).toBeHidden();
+  await expect(workflowLink).toBeFocused();
   await closeMemory.click();
 
   await write('memory', 'viewport', '项目视口约定', currentBody, 2, ['视口', '怎么推送']);
@@ -480,7 +495,7 @@ async function verifyKnowledgeCard(page: Page, client: 'claude' | 'codex') {
   await closeMemory.click();
   const metadataOnly = updated;
   await metadataOnly.click();
-  await expect(preview).toHaveText(currentBody);
+  await expect(preview).toHaveText(renderedBody);
   await expect(detail.getByText('怎么推送', { exact: true })).toHaveCount(0);
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await detail.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);

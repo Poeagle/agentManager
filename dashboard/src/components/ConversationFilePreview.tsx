@@ -9,7 +9,7 @@ import {MarkdownFileView} from './MarkdownFileView';
 import './ConversationFilePreview.css';
 const FileExplorer=lazy(()=>import('./FileExplorer').then(module=>({default:module.FileExplorer})));
 const PdfPreview=lazy(()=>import('./PdfPreview').then(module=>({default:module.PdfPreview})));
-export interface ConversationPreviewFile {path:string;rootPath:string;projectId:string|null;name:string;fileOnly?:boolean;position?:FileSourcePosition;load?:(signal:AbortSignal)=>Promise<Response>}
+export interface ConversationPreviewFile {path:string;rootPath:string;projectId:string|null;name:string;fileOnly?:boolean;position?:FileSourcePosition;fragment?:string;load?:(signal:AbortSignal)=>Promise<Response>}
 interface PathInfo {path:string;type:'file'|'directory'|'other'}
 
 export function getConversationPathInfo(path:string,projectId:string|null,signal:AbortSignal) {
@@ -103,7 +103,7 @@ function ScopedFilePreview({file,onClose,dock,onDock,canDock=true}:PreviewProps)
   const current=!allowed?{error:'只能访问当前项目目录及其子目录',info:undefined}:result?.requestKey===requestKey?result:null;
   const directory=current?.info?.type==='directory';
   const info=current?.info;
-  const request=useMemo(()=>info?.type==='file'?{path:info.path,key:Symbol(),position:file.position}:null,[info,file.position]);
+  const request=useMemo(()=>info?.type==='file'?{path:info.path,key:Symbol(),position:file.position,fragment:file.fragment}:null,[info,file.position,file.fragment]);
   const dockLabel=dock?'居中显示':'显示到侧边';
   return <Dialog title={`${directory?'目录':'文件'}预览 · ${file.name}`} size="image" onClose={onClose} dock={dock}
     className={directory?undefined:'conversation-file-preview-dialog'}

@@ -5,7 +5,7 @@ import { knowledgeApi, type KnowledgeMark, type TabKnowledgeChange } from '../li
 import { ConversationDialogCard } from './ConversationDialogCard';
 import { KnowledgeFileDialog } from './KnowledgeFileDialog';
 import { SkillPackagePreview } from './CollaborationSkillPanel';
-import { MarkdownFilePreview } from './MarkdownFileView';
+import { KnowledgeMarkdown } from './KnowledgeMarkdown';
 
 function label(change: TabKnowledgeChange) {
   const personal = change.scope === 'private-project' || change.scope === 'private-platform';
@@ -78,7 +78,9 @@ function ChangedKeywords({ keywords, marks }: { keywords: string[]; marks: Knowl
   return <p className="mb-2 text-xs">关键词 <MarkedText content={content} marks={textMarks} /></p>;
 }
 
-function KnowledgeContentDialog({ tabId, change, onClose }: { tabId: string; change: TabKnowledgeChange; onClose: () => void }) {
+function KnowledgeContentDialog({ tabId, change, projectId, projectPath, onClose }: {
+  tabId: string; change: TabKnowledgeChange; projectId?: string | null; projectPath?: string; onClose: () => void;
+}) {
   const update = useQuery({ queryKey: ['tab-knowledge-change', tabId, change.scope, change.kind, change.id, change.revision],
     queryFn: () => knowledgeApi.tabChange(tabId, change) });
   const data = update.isFetching ? undefined : update.data;
@@ -104,16 +106,18 @@ function KnowledgeContentDialog({ tabId, change, onClose }: { tabId: string; cha
         <p className="text-[var(--text-secondary)]">这次保存的正文已被后续更新覆盖。</p>
         <p className="whitespace-pre-wrap break-words">{data?.reason}</p>
       </div> : <section aria-label="正文">
-        {data.after != null && <MarkdownFilePreview content={data.after} />}
+        {data.after != null && <KnowledgeMarkdown content={data.after} projectId={projectId} projectPath={projectPath} />}
       </section>}
   </KnowledgeFileDialog>;
 }
 
-export function SessionKnowledgeCards({ tabId, changes }: { tabId: string; changes: TabKnowledgeChange[] }) {
+export function SessionKnowledgeCards({ tabId, changes, projectId, projectPath }: {
+  tabId: string; changes: TabKnowledgeChange[]; projectId?: string | null; projectPath?: string;
+}) {
   return <section aria-label="知识更新" className="session-chat-knowledge-changes">
     {changes.map(change => <ConversationDialogCard
       key={`${change.scope}:${change.kind}:${change.id}:${change.revision}`} title={change.title}
       summary={{icon:<BookOpen size={14}/>,label:label(change),title:change.title}}
-      renderDialog={onClose => <KnowledgeContentDialog tabId={tabId} change={change} onClose={onClose} />} />)}
+      renderDialog={onClose => <KnowledgeContentDialog tabId={tabId} change={change} projectId={projectId} projectPath={projectPath} onClose={onClose} />} />)}
   </section>;
 }

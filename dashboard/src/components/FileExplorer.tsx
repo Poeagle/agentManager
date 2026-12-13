@@ -2,7 +2,7 @@ import {HtmlPreview} from './HtmlPreview';
 import {ImagePreview} from './ConversationImagePreview';
 import {MarkdownDiagramPre} from './MermaidDiagram';
 import { useState, useCallback, useEffect, useLayoutEffect, useId, useRef, useMemo, lazy, Suspense, type ReactNode } from 'react';
-import {followDocumentLink,scrollDocumentFragment, type FileSourcePosition} from '../lib/document-links';
+import {followDocumentLink,resolveDocumentPath,scrollDocumentFragment, type FileSourcePosition} from '../lib/document-links';
 import { documentLineTargetClass, markMarkdownSourceLine } from '../lib/document-line';
 import { createPortal } from 'react-dom';
 import { Folder, FolderOpen, File, ChevronRight, ChevronDown, ChevronUp, Loader2, Save, Circle, Eye, EyeOff, Pencil, Home, X, ArrowLeft, ArrowRight, ArrowUp, ArrowDown, GitCompareArrows, Scissors, Copy as CopyIcon, Clipboard, Trash2, Edit3, Download, RefreshCw, Upload, Ellipsis } from 'lucide-react';
@@ -78,7 +78,7 @@ interface FileExplorerProps {
   instanceId?: string; // unique ID for localStorage persistence
   active?: boolean;
   refreshFileRequest?: FileRefreshRequest | null; // reload matching clean tabs whenever revision changes
-  openFileRequest?: { path: string; key: number | symbol; position?: FileSourcePosition } | null; // when key changes, open & reveal this file
+  openFileRequest?: { path: string; key: number | symbol; position?: FileSourcePosition; fragment?: string } | null; // when key changes, open & reveal this file
   onFileSaved?: (filePath: string) => void; // notify parent when a file is saved
   readOnly?: boolean; // when true, disable all writes (save/rename/delete/paste) — view-only
   uploadRequest?: FileUploadRequest | null;
@@ -200,20 +200,6 @@ function isMarkdownFile(ext: string) {
   return MARKDOWN_EXTENSIONS.has(ext);
 }
 
-function markdownLocalPath(source: string | undefined, documentPath: string, rootPath: string): string | null {
-  if (!source || source.startsWith('//') || source.startsWith('#') || source.startsWith('?')
-    || /^[a-z][a-z\d+.-]*:/i.test(source)) return null;
-  try {
-    const decoded = decodeURIComponent(source.split(/[?#]/, 1)[0]);
-    const directory = documentPath.slice(0, documentPath.lastIndexOf('/')) || '/';
-    if(decoded.includes('\0'))return null;
-    const path = normalizeExplorerPath(decoded.startsWith('/')?decoded:`${directory}/${decoded}`);
-    return path && isWithinExplorerRoot(path, rootPath) ? path : null;
-  } catch {
-    return null;
-  }
-}
-
 function MarkdownImage({ src, alt, documentPath, rootPath, filesApi }: {
   src?: string;
   alt?: string;
@@ -222,7 +208,8 @@ function MarkdownImage({ src, alt, documentPath, rootPath, filesApi }: {
   filesApi: typeof api.files;
 }) {
   const [expanded,setExpanded]=useState(false);
-  const localPath = markdownLocalPath(src, documentPath, rootPath);
+  const directory = documentPath.slice(0, documentPath.lastIndexOf('/')) || '/';
+  const localPath = resolveDocumentPath(src, directory, rootPath);
   const [preview, setPreview] = useState<{ path: string; url: string } | null>(null);
   useEffect(() => {
     if (!localPath) return;
@@ -761,8 +748,10 @@ export function FileExplorer({ rootPath, projectId, instanceId, active = true, r
   const isDirty = activeTab ? activeTab.editedContent !== activeTab.content : false;
   const isHtml=!!activeTab&&isHtmlFile(activeTab.extension);
   const isMarkdown = activeTab ? isMarkdownFile(activeTab.extension) : false;
-  const resolveMarkdownLocalPath = useCallback((source: string) =>
-    markdownLocalPath(source, activeTabPath ?? rootPath, rootPath), [activeTabPath, rootPath]);
+  const resolveMarkdownLocalPath = useCallback((source: string) => {
+    const directory = activeTabPath ? activeTabPath.slice(0, activeTabPath.lastIndexOf('/')) || '/' : rootPath;
+    return resolveDocumentPath(source, directory, rootPath);
+  }, [activeTabPath, rootPath]);
 
   // Helper to update a specific tab
   const updateTab = useCallback((path: string, updates: Partial<FileTab>) => {
@@ -1198,7 +1187,7 @@ export function FileExplorer({ rootPath, projectId, instanceId, active = true, r
     if (!openFileRequest || !rootLoaded) return;
     if (openFileRequest.key === lastOpenRequestKey.current) return;
     lastOpenRequestKey.current = openFileRequest.key;
-    void openFile(openFileRequest.path,true,undefined,openFileRequest.position);
+    void openFile(openFileRequest.path,true,openFileRequest.fragment,openFileRequest.position);
     // openFile sets activeTabPath, which the existing reveal effect picks up
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openFileRequest, rootLoaded]);

@@ -995,8 +995,12 @@ describe('persistent channel workspace', () => {
     const [context, input, clientId] = submit.mock.calls[0];
     expect(context.nativeId).toBe('fresh-qq');
     expect(clientId).toBe(message_id);
+    expect(replace.mock.calls[0][0].platformSkillInstructions).toContain('arguments.action=read 按 message_id');
     if (scenario === 'new') expect(input).toBe('111');
-    else expect(parseBriefContext(input)).toMatchObject({input:'111',context:{turns:[{input:'Earlier request',conclusion:'Earlier answer'}]}});
+    else {
+      expect(input).toContain('arguments.action=read 按 message_id');
+      expect(parseBriefContext(input)).toMatchObject({input:'111',context:{turns:[{input:'Earlier request',conclusion:'Earlier answer'}]}});
+    }
     expect(getAgentDocsBatch(batch.batch_id,sessionId)?.native_id).toBe(scenario === 'new' ? 'native-qq' : 'fresh-qq');
     expect((await listTabConversationMemory(sessionId,{limit:10})).messages.map(item=>item.text)).toEqual(['Earlier request','Earlier answer']);
     const url = endpoint+'/conversations/'+chat.conversation_id;
