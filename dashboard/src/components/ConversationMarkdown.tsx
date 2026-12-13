@@ -15,7 +15,7 @@ import {highlightConversationCode,type CodeToken} from '../lib/conversation-high
 import {ConversationMarkdownBlocks} from '../lib/conversation-markdown-blocks';
 import {conversationCjkStrong} from '../lib/conversation-cjk-strong';
 import {conversationSvgImage,startsWithSvg} from '../lib/conversation-svg';
-import {MarkdownTable} from './AiReply';
+import {ScrollableTable} from './AiReply';
 import {Dialog} from './Dialog';
 import {getConversationPathInfo} from './ConversationFilePreview';
 
@@ -317,7 +317,7 @@ export const ConversationMarkdown=memo(function ConversationMarkdown({content,me
         const source=String(child.props.children??'');const language=(child.props.className||'').replace(/^language-/,'').split(/\s/)[0];
         return <CodeBlock source={source} language={language}/>;
       },
-      table:({children})=><MarkdownTable className="conversation-table-scroll">{children}</MarkdownTable>,
+      table:({children})=><ScrollableTable className="conversation-table-scroll">{children}</ScrollableTable>,
       code:({children,className})=>{
         const insideLink=useContext(InsideLink);
         const value=String(children??'');

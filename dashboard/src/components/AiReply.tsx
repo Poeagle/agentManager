@@ -5,7 +5,13 @@ import { TablePagination, tablePageRows, useTablePagination } from './table/Tabl
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
-export function MarkdownTable({children,className='my-3 max-w-full overflow-x-auto rounded-md'}:{children:ReactNode;className?:string}) {
+export function ScrollableTable({children,className='my-3 max-w-full overflow-x-auto rounded-md'}:{children:ReactNode;className?:string}) {
+  return <div role="region" aria-label="横向滚动表格" tabIndex={0} className={className}>
+    <table style={{width:'max-content',minWidth:'100%',margin:0}}>{children}</table>
+  </div>;
+}
+
+export function MarkdownTable({children}:{children:ReactNode}) {
   const sections = Children.toArray(children);
   const body = sections.find(section=>isValidElement<{children?:ReactNode}>(section)&&section.type==='tbody');
   const rows = isValidElement<{children?:ReactNode}>(body) ? Children.toArray(body.props.children).filter(isValidElement) : [];
@@ -20,14 +26,14 @@ export function MarkdownTable({children,className='my-3 max-w-full overflow-x-au
     ? sections.map(section=>section===body?cloneElement(body,{},tablePageRows(rows,pagination)):section)
     : children;
   return <>
-    <div role="region" aria-label="横向滚动表格" tabIndex={0} className={className}><table style={{width:'max-content',minWidth:'100%',margin:0}}>{paged}</table></div>
+    <ScrollableTable>{paged}</ScrollableTable>
     {rows.length>0&&<TablePagination label="表格" pagination={pagination}/>}
   </>;
 }
 
 const components: Components = {
   pre:MarkdownDiagramPre,
-  table: ({ children }) => <MarkdownTable>{children}</MarkdownTable>,
+  table: ({ children }) => <ScrollableTable>{children}</ScrollableTable>,
   a: ({ href, children, title }) => <a href={href} title={title} target="_blank" rel="noopener noreferrer">{children}</a>,
 };
 

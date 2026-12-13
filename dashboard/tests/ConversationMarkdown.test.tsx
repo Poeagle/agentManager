@@ -2,6 +2,7 @@ import {fireEvent,render,screen,waitFor,within} from '@testing-library/react';
 import {beforeEach,describe,expect,it,vi} from 'vitest';
 import {ConversationMarkdown,conversationLocalPath,conversationFileLink} from '../src/components/ConversationMarkdown';
 import {ConversationImagePreviewRoot} from '../src/components/ConversationImagePreview';
+import {AiReply} from '../src/components/AiReply';
 import * as apiModule from '../src/lib/api';
 import {ConversationMarkdownBlocks} from '../src/lib/conversation-markdown-blocks';
 
@@ -139,6 +140,13 @@ describe('conversation Markdown',()=>{
     expect(await screen.findByRole('link',{name:'main.ts:17'})).toBeVisible();
     expect(screen.getByRole('link',{name:'README.md'})).toHaveAttribute('href','https://example.com');
     expect(document.querySelectorAll('a a')).toHaveLength(0);
+  });
+  it.each(['agent','superAgent'])('shows every %s reply table row without pagination',kind=>{
+    const content = ['| 项目 |','| --- |',...Array.from({length:12},(_,index)=>`| 项目 ${index+1} |`)].join('\n');
+    render(kind==='agent' ? <ConversationMarkdown {...props} content={content}/> : <AiReply content={content}/>);
+    const table = within(screen.getByRole('region',{name:'横向滚动表格'}));
+    expect(table.getAllByRole('cell')).toHaveLength(12);
+    expect(screen.queryByRole('group',{name:'表格分页'})).not.toBeInTheDocument();
   });
   it('renders tables, task lists and file links while treating raw HTML as inert',async()=>{
     const onOpenFile=vi.fn();const view=render(<ConversationMarkdown {...props} onOpenFile={onOpenFile} content={'## 内容\n\n| 列名 | 数值 |\n| --- | --- |\n| 测试 | 42 |\n\n- [x] 完成\n- [ ] 待处理\n\n[说明](README.md)\n\n<script>window.bad=1</script>'}/>);
