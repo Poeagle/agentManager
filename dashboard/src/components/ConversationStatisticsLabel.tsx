@@ -12,11 +12,11 @@ export function ConversationStatisticsLabel({statistics,interval=false,progress=
  const part=interval?recorded:summary,value=part??statistics,shared=!!part&&part.shared_messages>1;
  const description=summary?'Usage between completed Final boundaries.':progress?'Usage for the Items in this Progress.':part?'Usage for this Item.':'Cumulative usage for this native turn (legacy snapshot).';
  if(interval&&recorded?.shared_reference)return <span className="session-chat-message-statistics" title="请求用量已计入同组 Item">共享请求</span>;
- return <UsageStatisticsLabel value={value} description={description} shared={shared}/>;
+ return <span className="conversation-usage-slot"><UsageStatisticsLabel value={value} description={description} shared={shared} collapsible/></span>;
 }
 
 type Usage = Omit<ConversationInterval,'shared_messages'> & {shared_messages?:number; costs?:ConversationCostEstimate[]};
-export function UsageStatisticsLabel({value,description,shared=false,quotaPercent}:{value:Usage|null|undefined;description:string;shared?:boolean;quotaPercent?:number|null}) {
+export function UsageStatisticsLabel({value,description,shared=false,quotaPercent,collapsible=false}:{value:Usage|null|undefined;description:string;shared?:boolean;quotaPercent?:number|null;collapsible?:boolean}) {
  const complete=value?.complete??false,tokens=value?.tokens;
  const coverage=value?.coverage, pending=coverage==='pending';
  const coverageLabel=coverage&&intervalCoverageText(coverage,value?.reasons);
@@ -56,12 +56,14 @@ export function UsageStatisticsLabel({value,description,shared=false,quotaPercen
  });
  const fieldEstimates=costs.some(Boolean)&&!!tokens;
  const values=[<Fragment key="total">{formatted(tokens?.total_tokens)}{costs.length>0&&<> ({estimate('amount','total')}{quotaText && <> | <span title="今日观测到的周额度耗用估算">{quotaText}</span></>})</>}</Fragment>,<Fragment key="input">{formatted(input)}{fieldEstimates&&<> ({estimate('input','uncached input')})</>}</Fragment>,<Fragment key="cache">{formatted(cached)}{(cached!==null||fieldEstimates)&&<> ({fieldEstimates&&estimate('cache','cached input')}{cached!==null&&<>{fieldEstimates&&' | '}<span className="session-chat-cache-hit" title={`Cache hit rate = cached input / input: ${hitText}${!complete?' (recorded requests only)':''}`} style={{color:cacheHitColor(hit)}}>{hitText}</span></>})</>}</Fragment>,<Fragment key="reasoning">{formatted(tokens?.reasoning_output_tokens)}{fieldEstimates&&<> ({estimate('reasoning','reasoning, included in output')})</>}</Fragment>,<Fragment key="output">{formatted(output)}{fieldEstimates&&<> ({estimate('output','output, including reasoning')})</>}</Fragment>];
- return <span className="session-chat-message-statistics" role="group" aria-label={title} title={title}>
-  {coverage&&coverage!=='complete'&&<span className="session-chat-statistics-coverage">{coverageLabel} · </span>}
-  {shared&&<span>Shared request · </span>}
-  {values.map((value,index)=><Fragment key={index}>{index>0&&'｜'}{value}</Fragment>)} · <span className="session-chat-tool-counts">
+ return <span className="session-chat-message-statistics" role="group" aria-label={title} title={title}
+  tabIndex={collapsible?0:undefined} onClick={collapsible?event=>{event.preventDefault();event.currentTarget.focus();}:undefined}
+  onKeyDown={collapsible?event=>{if(event.key==='Escape')event.currentTarget.blur();}:undefined}>
+  {coverage&&coverage!=='complete'&&<span className="session-chat-statistics-coverage usage-detail">{coverageLabel} · </span>}
+  {shared&&<span className="usage-detail">Shared request · </span>}
+  {values[0]}<span className="usage-detail">{values.slice(1).map((value,index)=><Fragment key={index}>｜{value}</Fragment>)} · <span className="session-chat-tool-counts">
    {count(value?.requests)} {value?.requests===1?'round':'rounds'} | {count(value?.tool_calls)} {value?.tool_calls===1?'call':'calls'}
-  </span>
+  </span></span>
  </span>;
 }
 export function englishMetadataDuration(label:string){return label.replace('本轮耗时 ','Total time: ').replace('耗时 ','Elapsed: ').replace('距上次更新 ','Since last update: ').replace(/(\d+)时/g,'$1h ').replace(/(\d+)分/g,'$1m ').replace(/(\d+)秒/g,'$1s').trim();}

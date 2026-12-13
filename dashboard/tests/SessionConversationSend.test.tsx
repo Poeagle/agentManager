@@ -571,7 +571,8 @@ describe('conversation send transaction', () => {
     const sentAt='2026-11-14T06:00:00Z';act(()=>Socket.latest.emit({type:'snapshot',messages:[{id:'sent-batch',client_id:submit.mock.calls[0][2],role:'user',text:'one\n\ntwo',timestamp:sentAt}],busy:false,stage:'idle'}));
     fireEvent.click(screen.getByRole('button',{name:/批量消息/}));
     const dialog=screen.getByRole('dialog',{name:'批量消息 · 2 条'});expect(within(dialog).getByLabelText('第 1 条消息')).toHaveTextContent('one');expect(within(dialog).getByLabelText('第 2 条消息')).toHaveTextContent('two');
-    expect([...dialog.querySelectorAll('time')].map(t=>t.dateTime)).toEqual([sentAt,sentAt]);
+    expect(dialog.querySelector('header time')).toHaveAttribute('datetime',sentAt);
+    expect(dialog.querySelectorAll('time')).toHaveLength(1);
     fireEvent.keyDown(dialog,{key:'Escape'});expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
   it('sends the staged batch with Ctrl+Enter when the editor is empty',async()=>{

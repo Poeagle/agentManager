@@ -29,7 +29,17 @@ test('progress badges and folding keep metadata separate from the message conten
   await expect(chat.getByRole('region',{name:/^codex 进展$/i}).locator('.session-chat-kind')).toHaveText('progress');
   await expect(chat.locator('.session-chat-message[data-phase="final"] .session-chat-kind')).toHaveText('Final answer');
   await expect(chat.getByRole('region',{name:/^codex 进展$/i})).toHaveCSS('border-left-width','0px');
-  await expect(chat.locator('.session-chat-message[data-phase="final"]')).toHaveCSS('border-left-width','1px');
+  await expect(chat.locator('.session-chat-message[data-phase="final"]')).toHaveCSS('border-left-width','0px');
+  for (const label of [expandedProgress,chat.locator('[data-phase=final] .session-chat-message-statistics')]) {
+    await expect(label).toHaveText(/^(300|600) \(—\)$/,{useInnerText:true});
+    await label.hover();
+    await expect(label).toHaveText(/rounds \| 3 calls/,{useInnerText:true});
+    await page.mouse.move(0,0);
+    await label.focus();
+    await expect(label).toHaveText(/rounds \| 3 calls/,{useInnerText:true});
+    await label.press('Escape');
+    await expect(label).toHaveText(/^(300|600) \(—\)$/,{useInnerText:true});
+  }
   const checkRows=async()=>{for(const article of await chat.locator('.session-chat-message.assistant').all()){
     const geometry=await article.evaluate(node=>{const meta=node.querySelector('.session-chat-metadata-row')!,content=node.querySelector('.conversation-markdown')!;return {bottom:meta.getBoundingClientRect().bottom,top:content.getBoundingClientRect().top,first:meta.querySelector('.session-chat-message-meta')!.firstElementChild?.tagName,final:node.classList.contains('session-chat-message-final')};});
     expect(geometry.bottom).toBeLessThanOrEqual(geometry.top);expect(geometry.first).toBe(geometry.final?'SPAN':'TIME');

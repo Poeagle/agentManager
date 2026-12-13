@@ -138,6 +138,10 @@ test('chat uploads pasted images and dropped files, retains drafts, and restores
     await page.screenshot({path:testInfo.outputPath(`message-card-${size.width}.png`)});
     await sentRow.getByRole('button',{name:'查看消息全文'}).click({timeout:4000});
     await expect(messageDialog).toContainText('前文图片 1说明.txt后文');
+    await expect(messageDialog.locator('header time')).toBeVisible();
+    await expect(messageDialog.locator('h3')).toHaveCSS('font-size','14px');
+    await expect(messageDialog.locator('section')).toHaveCSS('font-size','13px');
+    await messageDialog.screenshot({path:testInfo.outputPath(`message-detail-${size.width}.png`)});
     await page.keyboard.press('Escape');
     await expect(messageDialog).toHaveCount(0);
   }

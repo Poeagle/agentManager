@@ -15,9 +15,10 @@ export function ConversationBatchCard({parts,sentAt,projectId,projectPath,onOpen
   const preview=entries.map(part=>part.text||part.attachments.map(attachment=>attachment.name).join('、')).join(' · ');
   const title=`批量消息 · ${parts.length} 条`;
   return <ConversationDialogCard title={title} summary={{icon:<Layers size={14}/>,label:`批量消息 ${parts.length} 条`,title:preview}}
-    renderDialog={close=><Dialog title={title} size="lg" onClose={close}>
+    renderDialog={close=><Dialog title={title} size="lg" className="conversation-message-dialog" onClose={close}
+      actions={<time dateTime={sentAt||undefined} title="发送时间">{formatDisplayTimestamp(sentAt)}</time>}>
       <div className="conversation-batch-details">{entries.map((part,index)=><section key={index} aria-label={`第 ${index+1} 条消息`}>
-        <header><span>消息 {index+1}</span><time dateTime={sentAt||undefined} title="发送时间">发送于 {formatDisplayTimestamp(sentAt)}</time></header>
+        <header>消息 {index+1}</header>
         {part.quote&&<ConversationQuote quote={part.quote} agentName={agentName} onJump={id=>{close();onQuoteJump(id);}}/>}
         <ConversationMessageAttachments text={part.text} items={part.attachments} projectId={projectId} projectPath={projectPath} onOpenFile={onOpenFile}/>
       </section>)}</div>

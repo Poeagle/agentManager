@@ -123,9 +123,9 @@ function UserMessageCard({children, sentAt}: {children:ReactNode; sentAt?:string
       <button className="conversation-card-chevron" type="button" aria-label="查看消息全文" title="查看消息全文"
         aria-haspopup="dialog" aria-expanded={open} onClick={()=>setOpen(true)}><ChevronRight size={14} aria-hidden="true"/></button>
     </div>
-    {open && <Dialog title="消息详情" size="lg" onClose={()=>setOpen(false)}>
+    {open && <Dialog title="消息详情" size="lg" className="conversation-message-dialog" onClose={()=>setOpen(false)}
+      actions={sentAt && Number.isFinite(Date.parse(sentAt)) && <time dateTime={sentAt}>{formatConversationTimestamp(sentAt)}</time>}>
       <div className="conversation-batch-details"><section>
-        {sentAt && Number.isFinite(Date.parse(sentAt)) && <header><time dateTime={sentAt}>{formatConversationTimestamp(sentAt)}</time></header>}
         {children}
       </section></div>
     </Dialog>}

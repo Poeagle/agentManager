@@ -797,8 +797,11 @@ test('shows dated cache drops under each Progress header before its Items and be
   await expect(session.chat.getByText('建立缓存基线')).toBeAttached();
   appendFileSync(session.log,message(6,'first-drop','assistant','第一处下降','commentary')+request(7,turn,'r2',10000,1000));
   const progress=session.chat.getByRole('region',{name:'codex 进展'});
-  const notice=progress.getByRole('group',{name:'缓存命中输入减少'});
+  const notice=progress.locator('[data-cache-drop-id]');
   await expect(notice).toHaveCount(1);
+  await expect(notice.first()).toBeHidden();
+  const totals=progress.locator('.session-chat-progress-toggle .session-chat-message-statistics');
+  await totals.hover();
   await expect(notice.first()).toBeVisible();
   appendFileSync(session.log,
     message(8,'restored','assistant','缓存恢复','commentary')+request(9,turn,'r3',11000,10600)+
@@ -812,14 +815,17 @@ test('shows dated cache drops under each Progress header before its Items and be
     await expect(session.chat.locator('[data-cache-drop-id]')).toHaveCount(2);
     await expect(notice).toHaveCount(1);
     await expect(notice.nth(0).locator('time').first()).toHaveAttribute('datetime',at(7));
-    if(await toggle.getAttribute('aria-expanded')==='true') await toggle.click();
+    const arrow=toggle.locator('.session-chat-progress-chevron');
+    if(await toggle.getAttribute('aria-expanded')==='true') await arrow.click();
     await expect(toggle).toHaveAttribute('aria-expanded','false');
     await expect(firstItem).toBeHidden();
+    await totals.focus();
     await expect(notice.last()).toBeVisible();
     expect(await toggle.evaluate(before,await notice.first().elementHandle())).toBe(true);
-    await toggle.click();
+    await arrow.click();
     await expect(toggle).toHaveAttribute('aria-expanded','true');
     await expect(firstItem).toBeVisible();
+    await totals.focus();
     await expect(notice).toHaveCount(1);
     expect(await toggle.evaluate(before,await notice.first().elementHandle())).toBe(true);
     expect(await notice.last().evaluate(before,await firstItem.elementHandle())).toBe(true);
@@ -836,6 +842,8 @@ test('shows dated cache drops under each Progress header before its Items and be
 
     const final=session.chat.locator('[data-phase="final"]').filter({hasText:'核对完成'});
     const finalNotice=final.locator('[data-cache-drop-id]');
+    await final.locator('.session-chat-final-heading .session-chat-message-statistics').hover();
+    await expect(finalNotice).toBeVisible();
     await expect(finalNotice.locator('time').first()).toHaveAttribute('datetime',at(13));
     expect(await finalNotice.evaluate(before,await final.getByText('核对完成',{exact:true}).elementHandle())).toBe(true);
 
@@ -856,6 +864,7 @@ test('shows dated cache drops under each Progress header before its Items and be
   await page.reload();
   await verify();
   await progress.evaluate(node=>{node.style.maxWidth='320px';});
+  await totals.focus();
   const narrowNotice=notice.first();
   const layout=await narrowNotice.evaluate(row=>({
     width:row.clientWidth,
