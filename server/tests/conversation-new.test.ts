@@ -15,6 +15,7 @@ import {appendFileSync,existsSync,mkdirSync,readFileSync,writeFileSync} from 'no
 import {join} from 'node:path';
 import Fastify from 'fastify';
 import * as claudeArchive from '../src/services/agents/claude/archive.js';
+import {createClaudeProvider} from '../src/services/agents/claude/providers.js';
 import {sessionRoutes} from '../src/routes/sessions.js';
 import {prepareEngineHistory,readEngineHistory,saveEngineHistory} from '../src/services/engine-transfer.js';
 import {agentDocsRoutes} from '../src/routes/agent-docs.js';
@@ -114,7 +115,10 @@ describe('fresh conversation in the same agent',()=>{
   writeFileSync(rollout(native),codexRecord('event_msg',{type:'user_message',message:'Old prompt'})+
     codexMessage('answer','final_answer','Old answer'));
   const source=getAgent('codex'), target=getAgent('claude');
-  const environment='claude-provider:anthropic';
+  createClaudeProvider({id:'switch-fixture',name:'Test',apiKey:'fixture',fields:{
+   models:['selected'],baseUrl:'https://example.invalid',
+  }});
+  const environment='claude-provider:switch-fixture';
   const spies=[
    vi.spyOn(source.runtime,'read').mockResolvedValue({state:'idle'} as any),
    vi.spyOn(source.input,'hasQueuedFollowUp').mockResolvedValue(scenario==='queued'),
@@ -122,9 +126,6 @@ describe('fresh conversation in the same agent',()=>{
    vi.spyOn(source.stream,'observe').mockReturnValue(Object.assign(()=>{}, {respond:()=>{}})),
    vi.spyOn(target.stream,'observe').mockReturnValue(Object.assign(()=>{}, {respond:()=>{}})),
    vi.spyOn(target.lifecycle,'preflight').mockResolvedValue(null),
-   vi.spyOn(target.launch,'transferEnvironments').mockReturnValue([{id:environment,name:'Test'}]),
-   vi.spyOn(target.launch,'collaborationOptions').mockResolvedValue([{agent_id:'claude',environment_id:environment,name:'Test',models:[{model_id:'selected',reasoning_efforts:[],service_tiers:[]}]}]),
-   vi.spyOn(target.launch,'validateCollaborationLaunch').mockResolvedValue({preference:{model:'selected',effort:''}}),
   ];
   const prepare=vi.spyOn(target.launch,'prepare').mockImplementation(async(context,task,resume)=>{
    if (scenario==='rollback' && resume) throw Error('fixture failed activation');
@@ -136,7 +137,8 @@ describe('fresh conversation in the same agent',()=>{
    await app.register(sessionRoutes,{prefix:'/api'});
    const headers={cookie:'agentmanager_session='+createAuthSession(scenario==='denied'?other.id:owner.id)};
    const models=await app.inject({url:`/api/sessions/new-test/engine-models?agent_id=claude&environment_id=${environment}`,headers});
-   if (scenario!=='denied') expect(models.json(),models.body).toMatchObject({models:[{model_id:'selected'}]});
+   expect(models.statusCode,models.body).toBe(scenario==='denied'?403:200);
+   if (scenario!=='denied') expect(models.json()).toMatchObject({models:[{model_id:'selected'}]});
    const response=await app.inject({method:'POST',url:'/api/sessions/new-test/engine',headers,payload:{
     expected_agent_id:'codex',expected_native_id:scenario==='stale'?'stale':native,agent_id:'claude',environment_id:environment,
     model_id:'selected',mode:['empty','brief'].includes(scenario)?scenario:'full',
