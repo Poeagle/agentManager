@@ -13,7 +13,8 @@ it('opens a compact card with readable turns and an explicit truncation notice',
   ]}}/>);
   const trigger=screen.getByRole('button',{name:'简要压缩',exact:true});
   expect(trigger).toHaveTextContent(/^简要压缩$/);
-  expect(trigger.querySelector('svg')).toBeNull();
+  expect(trigger.querySelector('.conversation-card-icon svg')).toBeInTheDocument();
+  expect(trigger.querySelector('.conversation-card-chevron')).toBeInTheDocument();
   expect(screen.queryByText('第一个问题')).toBeNull();
   await user.click(trigger);
   const dialog=screen.getByRole('dialog',{name:'简要压缩详情'});

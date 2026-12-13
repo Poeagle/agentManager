@@ -1,3 +1,4 @@
+import {Layers3} from 'lucide-react';
 import {CONVERSATION_HISTORY_HINT, type BriefContext} from '../lib/conversation-brief-context';
 import {ConversationDialogCard} from './ConversationDialogCard';
 import {ConversationMarkdown} from './ConversationMarkdown';
@@ -9,7 +10,11 @@ export function ConversationBriefContext({context,messageId,active,projectId,pro
 }) {
   const partial = context.truncated || context.older_omitted || context.omitted_turns > 0;
   return <article className="conversation-auto-context conversation-brief-context" data-context-kind="brief_compaction">
-    <ConversationDialogCard active={active} title="简要压缩详情" summary="简要压缩">
+    <ConversationDialogCard
+      active={active}
+      title="简要压缩详情"
+      summary={{icon:<Layers3 size={14}/>,title:'简要压缩'}}
+    >
       <div className="conversation-brief-details">
         <p>根据旧对话记录整理的输入、结论和少量过程。历史附件仅保留引用，没有重新发送附件内容。</p>
         {partial&&<p role="status" className="conversation-brief-partial">部分文字或较早轮次已截取。</p>}

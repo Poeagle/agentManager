@@ -3,7 +3,7 @@ import {ConversationCardSummary,type ConversationCardHeading} from './Conversati
 import {Dialog} from './Dialog';
 
 /** Compact conversation entry with a centered, scrollable detail view. */
-type Props={title:string;summary:ConversationCardHeading|string;children?:ReactNode;actions?:ReactNode;active?:boolean;dialogClassName?:string;dialogWidth?:number;
+type Props={title:string;summary:ConversationCardHeading;children?:ReactNode;actions?:ReactNode;active?:boolean;dialogClassName?:string;dialogWidth?:number;
   onClose?:()=>void;renderDialog?:(onClose:()=>void)=>ReactNode};
 export function ConversationDialogCard(props:Props) {
   return <DialogCardState key={props.active===false?'inactive':'active'} {...props}/>;
@@ -13,7 +13,7 @@ function DialogCardState({title,summary,children,actions,active=true,dialogClass
   const close=()=>{setOpen(false);onClose?.();};
   return <>
     <button type="button" className="conversation-card-trigger" aria-haspopup="dialog" aria-expanded={open&&active} onClick={()=>setOpen(true)}>
-      {typeof summary === 'string' ? summary : <ConversationCardSummary {...summary}/>}
+      <ConversationCardSummary {...summary}/>
     </button>
     {open&&active&&(renderDialog ? renderDialog(close) : <Dialog
       title={title}

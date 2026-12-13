@@ -47,7 +47,8 @@ test('restores the brief-history card and current request after a reload',async(
   const chat=page.getByRole('region',{name:'会话对话'}).filter({visible:true});
   const card=chat.locator('[data-context-kind="brief_compaction"] button');
   await expect(card).toBeVisible();await expect(card).toHaveText('简要压缩');
-  await expect(card.locator('svg')).toHaveCount(0);
+  await expect(card.locator('.conversation-card-icon svg')).toBeVisible();
+  await expect(card.locator('.conversation-card-chevron')).toBeVisible();
   await expect(chat.getByText('继续新的工作',{exact:true})).toBeVisible();
   await expect(chat.getByText('上一轮需求',{exact:true})).toHaveCount(0);
   const automaticTitle='自动信息 · 项目规则';
@@ -100,7 +101,11 @@ test('restores the brief-history card and current request after a reload',async(
   await page.reload();await expect(card).toBeVisible();await expect(context).toBeVisible();await expect(panel).toBeHidden();
   await expect(chat.getByText('继续新的工作',{exact:true})).toBeVisible();
   await expect(chat.getByText('启动时注入的项目说明。',{exact:false})).toHaveCount(0);
-  await page.setViewportSize({width:390,height:844});await card.click();
+  await page.setViewportSize({width:390,height:844});
+  await expect(card).toHaveText('简要压缩');
+  await expect(card.locator('.conversation-card-icon svg')).toBeVisible();
+  await expect(card.locator('.conversation-card-chevron')).toBeVisible();
+  await card.click();
   dialog=page.getByRole('dialog',{name:'简要压缩详情'});
   await expect(dialog.getByText('上一轮结论',{exact:true})).toBeVisible();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);

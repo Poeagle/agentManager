@@ -477,7 +477,10 @@ describe('conversation send transaction', () => {
     expect(brief.input).toBe('这次的新需求');expect(brief.context.turns.map(turn=>turn.input)).toEqual(['旧需求 2','旧需求 3','旧需求 4','旧需求 5','旧需求 6']);
     expect(sent).toContain(CONVERSATION_HISTORY_HINT);
     expect(submit.mock.calls[1][5]).toBe('after');
-    const card=await screen.findByText('简要压缩',{selector:'[data-context-kind="brief_compaction"] button'});expect(screen.getByText('这次的新需求')).toBeVisible();
+    const card=await screen.findByRole('button',{
+      name:(name,element)=>name==='简要压缩'&&!!element?.closest('[data-context-kind="brief_compaction"]'),
+    });
+    expect(screen.getByText('这次的新需求')).toBeVisible();
     expect(screen.queryByText('旧需求 2')).not.toBeInTheDocument();fireEvent.click(card);
     const details=screen.getByRole('dialog',{name:'简要压缩详情'});expect(within(details).getByText('旧需求 2')).toBeVisible();expect(within(details).getByText('旧结论 6')).toBeVisible();
   });
