@@ -40,10 +40,10 @@ for(const format of ['item_completed','agent_message'] as const) test(`Codex asy
     await page.goto('/');
     const card=page.getByRole('region',{name:'Codex 向你提问'}).filter({visible:true}),submit=card.getByRole('button',{name:'提交回答',exact:true});
     await expect(card).toContainText('免费旅行，你最想去哪里？');await expect(card.getByRole('radio')).toHaveCount(4);
-    const context=page.getByText('会话上下文 · 1',{exact:true});
-    const automatic=page.locator('[data-context-kind=platform_info]');
-    await expect(automatic).toHaveCount(1);await expect(page.getByRole('dialog',{name:'自动信息 · 平台信息'})).toHaveCount(0);
-    await context.click();await automatic.getByRole('button',{name:'平台信息',exact:true}).click();await expect(page.getByRole('dialog',{name:'自动信息 · 平台信息'})).toContainText('凭据文件：/work/.env');await expect(page.locator('body')).not.toContainText('PRIVATE_SETTINGS_MUST_NOT_APPEAR');await page.getByRole('button',{name:'关闭自动信息 · 平台信息'}).click();await context.click();
+    const context=page.getByText('会话上下文',{exact:true});
+    const automatic=page.locator('.session-chat-context-panel');
+    await expect(automatic).toHaveCount(1);await expect(page.getByRole('dialog',{name:'系统提示词 · 平台'})).toHaveCount(0);
+    await context.click();await automatic.getByRole('button',{name:/^平台/}).click();await expect(page.getByRole('dialog',{name:'系统提示词 · 平台'})).toContainText('凭据文件：/work/.env');await expect(page.locator('body')).not.toContainText('PRIVATE_SETTINGS_MUST_NOT_APPEAR');await page.getByRole('button',{name:'关闭系统提示词 · 平台'}).click();await context.click();
 
     const attention=page.locator('.session-chat-pending-attention');
     await expect(attention).toContainText('有 1 个问题待回答 · 本轮已结束');
@@ -99,7 +99,7 @@ for(const format of ['item_completed','agent_message'] as const) test(`Codex asy
     await expect(summary.locator('details')).toHaveJSProperty('open',false);
     expect(inputs).toHaveLength(1);
     await expect(automatic).toHaveCount(1);
-    await expect(page.getByRole('dialog',{name:'自动信息 · 平台信息'})).toHaveCount(0);
+    await expect(page.getByRole('dialog',{name:'系统提示词 · 平台'})).toHaveCount(0);
     await expect(answerBubble).toHaveCount(0);
     await disclosure.click();
     await expect(summary.locator('dd')).toHaveText('回答：太空');

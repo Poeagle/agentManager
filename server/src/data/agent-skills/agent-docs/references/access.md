@@ -130,7 +130,7 @@ MCP 用 `platform_api.call`，Python 备用用 `call-api` 接收同一份 JSON�
 
 Claude 和 Codex 共用当前 agent 获授权的 Skill 清单。按需调用 `skill.read`，传入 `source`、`skill_id`、`file: SKILL.md`，授权条目同时传 `owner_id`。Claude 也可读取已加载的本地目录。下载和移除在平台「Skills」面板中操作。
 
-在接口目录搜索「查看 Claude 原生子 Agent」或「查看 Codex 原生子 Agent」。有 Agent API 读取权及父会话与环境访问权时，`GET /api/sessions/:id/native-children` 返回最多 100 个子会话。将返回的 `id` 作为同一接口的 `child_id` 查询参数可读取最多 12 条近期助理回复。Claude 本地子会话文件超过 16 MiB 或 SDK 历史超过 4096 条时预览返回 503。状态 `unknown` 表示原生记录无法确认状态。切换绑定后重新读取列表。对话页面通过实时流处理当前提问及重试状态，「会话上下文 → 平台 Skills」显示启动时记录的 Skill 目录。
+在接口目录搜索「查看 Claude 原生子 Agent」或「查看 Codex 原生子 Agent」。有 Agent API 读取权及父会话与环境访问权时，`GET /api/sessions/:id/native-children` 返回最多 100 个子会话。将返回的 `id` 作为同一接口的 `child_id` 查询参数可读取最多 12 条近期助理回复。Claude 本地子会话文件超过 16 MiB 或 SDK 历史超过 4096 条时预览返回 503。状态 `unknown` 表示原生记录无法确认状态。切换绑定后重新读取列表。对话页面通过实时流处理当前提问及重试状态，「会话上下文 → 平台 → 平台 Skills」显示启动时记录的 Skill 目录。
 
 ## agent 共享链接
 

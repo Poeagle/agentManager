@@ -53,10 +53,10 @@ test('restores the brief-history card and current request after a reload',async(
   await expect(card.locator('.conversation-card-chevron')).toBeVisible();
   await expect(chat.getByText('继续新的工作',{exact:true})).toBeVisible();
   await expect(chat.getByText('上一轮需求',{exact:true})).toHaveCount(0);
-  const automaticTitle='自动信息 · 项目规则';
-  const context=chat.getByText('会话上下文 · 2',{exact:true});
+  const automaticTitle='系统提示词 · 其他';
+  const context=chat.getByText('会话上下文',{exact:true});
   const panel=chat.getByRole('list',{name:'已注入的上下文'});
-  const automatic=panel.getByRole('button',{name:/项目规则/});
+  const automatic=panel.getByRole('button',{name:/^其他/});
   await expect(context).toBeVisible();
   await context.click();
   await expect(automatic).toBeVisible();
@@ -68,8 +68,8 @@ test('restores the brief-history card and current request after a reload',async(
   expect(await autoTitle.evaluate(node => node.getBoundingClientRect().top - node.closest('[role="dialog"]')!.getBoundingClientRect().top)).toBeLessThanOrEqual(10);
   await expect(automaticDialog.getByText('启动时注入的项目说明。',{exact:true})).toBeVisible();
   await page.keyboard.press('Escape');
-  await panel.getByRole('button',{name:'运行环境',exact:true}).click();
-  const environmentDialog=page.getByRole('dialog',{name:'自动信息 · 运行环境'});
+  await panel.getByRole('button',{name:/^agent 自带/}).click();
+  const environmentDialog=page.getByRole('dialog',{name:'系统提示词 · agent 自带'});
   await expect(environmentDialog.getByText('/project',{exact:true})).toBeVisible();
   await expect(environmentDialog.getByText('/later-project',{exact:true})).toHaveCount(0);
   await page.keyboard.press('Escape');

@@ -331,7 +331,44 @@
 }
 .conversation-context-status {display:block;padding:6px 8px;}
 .conversation-context-status button {color:var(--accent);}
-.session-chat-context-list .conversation-auto-context {margin:0;}
+.prompt-overview,.prompt-section-heading {
+  display:flex;
+  align-items:center;
+  gap:8px;
+  min-width:0;
+  color:var(--text-secondary);
+  font-size:11px;
+  line-height:18px;
+}
+.prompt-overview {padding:4px 8px 6px;border-bottom:1px solid var(--border);}
+.prompt-overview strong,.prompt-section-heading h4 {color:var(--text-primary);font-size:12px;font-weight:600;}
+.prompt-overview button {margin-inline-start:auto;color:var(--accent);}
+.session-chat-context-list ul {list-style:none;padding:3px 0;margin:0;}
+.session-chat-context-list li button {
+  display:grid;
+  grid-template-columns:68px minmax(0,1fr) minmax(94px,max-content) 44px 14px;
+  gap:6px;
+  align-items:center;
+  width:100%;
+  padding:7px 8px;
+  border-radius:5px;
+  font-size:12px;
+  font-variant-numeric:tabular-nums;
+  text-align:right;
+}
+.session-chat-context-list li button:enabled:hover {background:var(--bg-secondary);}
+.session-chat-context-list li strong {text-align:left;color:var(--text-primary);font-weight:500;}
+.session-chat-context-list li svg {color:var(--accent);}
+.prompt-share {height:5px;border-radius:4px;background:var(--bg-tertiary);overflow:hidden;}
+.prompt-share span {display:block;height:100%;background:var(--accent);border-radius:inherit;}
+.prompt-unavailable {grid-column:2 / 5;}
+.session-chat-context-list p {margin:0;padding:0 8px 4px;font-size:11px;white-space:normal;}
+.prompt-section + .prompt-section {margin-top:16px;}
+.prompt-section-heading {border-bottom:1px solid var(--border);padding-bottom:4px;margin-bottom:6px;}
+.prompt-section-heading h4 {flex-shrink:0;}
+.prompt-section-heading > :is(span,time) {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.prompt-section-heading > span:last-child {margin-inline-start:auto;flex-shrink:0;}
+.prompt-section > .conversation-markdown {max-width:none;overflow-wrap:anywhere;}
 .session-chat-scroll {scroll-padding-top:20px;}
 .session-chat-feed {width:min(var(--chat-reading-width,784px),calc(100% - 96px));max-width:none;padding:14px 0;}
 .session-chat-composer>* {max-width:calc(var(--chat-reading-width,784px) + 32px);}

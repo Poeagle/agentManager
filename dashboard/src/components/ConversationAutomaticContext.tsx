@@ -1,13 +1,14 @@
 import {useDisplayClock} from '../lib/display-clock';
-import {Copy,Check,Info,CodeXml,List} from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import {Copy,Check,Info,CodeXml,List,ChevronRight} from 'lucide-react';
+import { useMemo, useState, type ReactNode } from 'react';
 import type {ConversationMessage} from '../lib/api';
 import {formatConversationTimestamp,formatElapsedEnglish} from '../lib/conversation-timing';
 import { copyConversationText } from '../lib/conversation-clipboard';
 import {ConversationMarkdown} from './ConversationMarkdown';
+import {Dialog} from './Dialog';
 import {ConversationDialogCard} from './ConversationDialogCard';
 import {automaticContextMarkdown} from '../lib/conversation-context';
-export type ContextEntry = ConversationMessage & { context: { kind: string; label: string; source: string; plainText?: boolean; raw?: string } };
+export type ContextEntry = ConversationMessage & { original?: string; context: { kind: string; label: string; source: string; plainText?: boolean } };
 type ContextLocation = { projectPath?: string; projectId: string | null; onNavigate: () => void };
 
 const environmentFields = [
@@ -59,18 +60,14 @@ function EnvironmentDetails({ text, fallback }: { text: string; fallback: ReactN
   </>;
 }
 
-export function ConversationAutomaticContext({message,context,copied,onCopy,projectPath,projectId,onNavigate,active=true,compact=false}:ContextLocation & {
+export function ConversationAutomaticContext({message,context,copied,onCopy,projectPath,projectId,onNavigate,active=true}:ContextLocation & {
   message: ConversationMessage;
   context: ContextEntry['context'];
   copied: boolean;
   onCopy: (text: string) => void;
   active?: boolean;
-  compact?: boolean;
 }) {
   useDisplayClock();
-  const [showRaw, setShowRaw] = useState(false);
-  const raw = showRaw ? context.raw : undefined;
-  const rawAction = raw ? '分组查看' : '启动原文';
   const timestamp = message.timestamp ? formatConversationTimestamp(message.timestamp) : undefined;
   const isSummary=context.kind==='compaction_summary';
   const heading=isSummary?'Conversation summary':`自动信息 · ${context.label}`;
@@ -81,62 +78,144 @@ export function ConversationAutomaticContext({message,context,copied,onCopy,proj
   const summaryMetrics=isSummary&&metrics?.before_tokens!=null&&metrics.after_tokens!=null
     ? `${tokenCount(metrics.before_tokens)} tokens → ${tokenCount(metrics.after_tokens)} tokens${metrics.duration_ms!=null?` · ${formatElapsedEnglish(metrics.duration_ms)}`:''}`
     : null;
-  const showTimestamp=!compact&&!!timestamp;
-  const meta=(summaryMetrics||context.source||showTimestamp)&&<>
+  const meta=(summaryMetrics||context.source||timestamp)&&<>
     {summaryMetrics&&<span>{summaryMetrics}</span>}
     {context.source&&<span title={context.source}>{context.source}</span>}
-    {showTimestamp&&<time dateTime={message.timestamp!}>{timestamp}</time>}
+    {timestamp&&<time dateTime={message.timestamp!}>{timestamp}</time>}
   </>;
   return <article className="conversation-auto-context" data-chat-message-id={message.id} data-context-kind={context.kind}>
-    <ConversationDialogCard active={active} title={heading} onClose={() => setShowRaw(false)}
-      summary={{icon:<Info size={14}/>,label:compact||isSummary?undefined:'自动信息',title:isSummary&&!compact?heading:context.label,meta}}
+    <ConversationDialogCard active={active} title={heading}
+      summary={{icon:<Info size={14}/>,label:isSummary?undefined:'自动信息',title:isSummary?heading:context.label,meta}}
       actions={<>
         <div className="conversation-auto-dialog-meta">
           {context.source && <span title={context.source}>{context.source}</span>}
           {timestamp && <time dateTime={message.timestamp!} title={timestamp}>{timestamp}</time>}
         </div>
-        {context.raw && <button className="conversation-auto-dialog-copy" type="button" onClick={() => setShowRaw(!showRaw)}
-          aria-label={rawAction} title={rawAction}>
-          {raw ? <List size={14}/> : <CodeXml size={14}/>} <span>{rawAction}</span>
-        </button>}
-        <button className="conversation-auto-dialog-copy" type="button" onClick={() => onCopy(raw ?? message.text)}
+        <button className="conversation-auto-dialog-copy" type="button" onClick={() => onCopy(message.text)}
           aria-label={isSummary?'Copy conversation summary':`复制${heading}`} title={copied?'Copied':'Copy'}>
           {copied?<Check size={14}/>:<Copy size={14}/>} <span>{copied?'Copied':'Copy'}</span>
         </button>
       </>}>
       <div className="conversation-auto-context-body">
-        {raw ? <pre className="conversation-context-raw">{raw}</pre> :
-          context.kind==='environment' ? <EnvironmentDetails text={message.text} fallback={markdown}/> : markdown}
+        {context.kind==='environment' ? <EnvironmentDetails text={message.text} fallback={markdown}/> : markdown}
       </div>
     </ConversationDialogCard>
   </article>;
 }
 
-export function ConversationSessionContext({entries, onOpenChange, status, ...location}: ContextLocation & {
-  entries: ContextEntry[]; onOpenChange?: (open: boolean) => void; status?: ReactNode;
+const platformKinds = new Set([
+  'platform_info', 'platform_skills', 'agent_docs', 'shared_resources', 'memory_titles',
+  'shared_skill_catalog', 'knowledge', 'channel_role',
+]);
+const nativeKinds = new Set(['skills', 'permissions', 'environment']);
+const groupNames = ['平台', 'agent 自带', '其他'] as const;
+type GroupName = typeof groupNames[number];
+type PromptSection = ContextEntry & { tokens: number };
+const formatTokens = (tokens: number) => `约 ${tokens.toLocaleString('zh-CN')} tokens`;
+
+function groupPrompts(entries: ContextEntry[]) {
+  const groups = groupNames.map(name => ({name, sections: [] as PromptSection[], tokens: 0}));
+  const [platform, native, other] = groups;
+  let total = 0;
+  for (const entry of entries) {
+    const kind = entry.context.kind;
+    const group = platformKinds.has(kind) ? platform : nativeKinds.has(kind) ? native : other;
+    // Match the context breakdown's character estimate. Display-only session metadata costs no prompt tokens.
+    const tokens = entry.original ? Math.ceil(Array.from(entry.original).length / 3) : 0;
+    group.sections.push({...entry, tokens});
+    group.tokens += tokens;
+    total += tokens;
+  }
+  return { groups, total };
+}
+
+function PromptContent({entry, ...location}: ContextLocation & {entry: PromptSection}) {
+  const {context, text, original, timestamp, tokens} = entry;
+  const markdown = <ConversationMarkdown content={text} messageId={entry.id} {...location} preserveFilePaths/>;
+  return <section className="prompt-section">
+    <div className="prompt-section-heading">
+      <h4>{context.label}</h4>
+      {context.source && <span title={context.source}>{context.source}</span>}
+      {timestamp && <time dateTime={timestamp}>{formatConversationTimestamp(timestamp)}</time>}
+      <span>{tokens ? formatTokens(tokens) : '会话资料 · 未计入'}</span>
+    </div>
+    {context.kind === 'environment' ? <EnvironmentDetails text={original ?? text} fallback={markdown}/> : markdown}
+  </section>;
+}
+
+function PromptDialog({title, sections, raw, close, ...location}: ContextLocation & {
+  title: string; sections?: PromptSection[]; raw: string; close: () => void;
 }) {
-  const [copiedId, setCopiedId] = useState<string>();
-  return <details className="session-chat-context-panel" onToggle={event => onOpenChange?.(event.currentTarget.open)} onKeyDown={event => {
+  useDisplayClock();
+  const [showRaw, setShowRaw] = useState(false);
+  const [copyStatus, setCopyStatus] = useState('复制原文');
+  const toggle = showRaw ? '分段查看' : '本组原文';
+  return <Dialog title={title} size="image" width={1120} onClose={close} className="conversation-detail-dialog"
+    actions={<>
+      {sections && raw && <button type="button" className="conversation-auto-dialog-copy" aria-label={toggle} title={toggle}
+        onClick={() => setShowRaw(!showRaw)}>
+        {showRaw ? <List size={14}/> : <CodeXml size={14}/>}<span>{toggle}</span>
+      </button>}
+      {raw && <button type="button" className="conversation-auto-dialog-copy" aria-label={copyStatus} title={copyStatus}
+        onClick={() => void copyConversationText(raw).then(() => setCopyStatus('已复制')).catch(() => setCopyStatus('复制失败'))}>
+        {copyStatus === '已复制' ? <Check size={14}/> : <Copy size={14}/>}<span>{copyStatus}</span>
+      </button>}
+    </>}>
+    <div className="conversation-auto-context-body">
+      {showRaw || !sections ? <pre className="conversation-context-raw">{raw}</pre> :
+        sections.map(entry => <PromptContent key={entry.id} entry={entry} {...location}/>)}
+    </div>
+  </Dialog>;
+}
+
+export function ConversationSessionContext({entries, records, status, ...location}: ContextLocation & {
+  entries: ContextEntry[]; records?: ConversationMessage[]; status?: ReactNode;
+}) {
+  const [selected, setSelected] = useState<GroupName | '原文'>();
+  const {groups, total} = useMemo(() => groupPrompts(entries), [entries]);
+  const current = groups.find(group => group.name === selected);
+  const raw = useMemo(() => {
+    if (current) return current.sections.map(section => section.original).filter(Boolean).join('\n\n');
+    if (selected === '原文') return records?.map(record => record.text).join('\n\n') ?? '';
+    return '';
+  }, [current, selected, records]);
+  return <details className="session-chat-context-panel" onKeyDown={event => {
     if (event.key !== 'Escape' || !event.currentTarget.open
       || !(event.target instanceof Node) || !event.currentTarget.contains(event.target)) return;
     event.stopPropagation();
     event.currentTarget.open = false;
     event.currentTarget.querySelector('summary')?.focus();
   }}>
-    <summary>会话上下文{entries.length > 0 && ` · ${entries.length}`}</summary>
-    <ul className="session-chat-context-list" aria-label="已注入的上下文">
-      {status && <li>{status}</li>}
-      {entries.map(entry => <li key={entry.id}>
-        <ConversationAutomaticContext {...location}
-          message={entry}
-          context={entry.context}
-          copied={copiedId === entry.id}
-          onCopy={text => void copyConversationText(text)
-            .then(() => setCopiedId(entry.id))
-            .catch(() => setCopiedId(undefined))}
-          compact
-        />
-      </li>)}
-    </ul>
+    <summary>会话上下文</summary>
+    <div className="session-chat-context-list">
+      {status}
+      {entries.length > 0 && <>
+        <div className="prompt-overview">
+          <strong>首轮系统提示词</strong>
+          <span>{total ? formatTokens(total) : '用量未知'}</span>
+          {!!records?.length && <button type="button" aria-haspopup="dialog" onClick={() => setSelected('原文')}>启动原文</button>}
+        </div>
+        <ul aria-label="已注入的上下文">
+          {groups.map(({name, sections, tokens}) => {
+            const percentage = total ? tokens / total * 100 : 0;
+            return <li key={name}>
+              <button type="button" disabled={!sections.length} aria-haspopup="dialog" onClick={() => setSelected(name)}>
+                <strong>{name}</strong>
+                {tokens ? <>
+                  <span className="prompt-share" aria-hidden="true"><span style={{width: `${percentage}%`}}/></span>
+                  <span>{formatTokens(tokens)}</span>
+                  <span>{percentage.toFixed(1)}%</span>
+                </> : <span className="prompt-unavailable">{sections.length ? '仅会话资料' : '暂无记录'}</span>}
+                {sections.length > 0 && <ChevronRight size={14} aria-hidden="true"/>}
+              </button>
+            </li>;
+          })}
+        </ul>
+        {total > 0 && <p>仅统计可见原文，每 3 个字符约 1 Token。未含底层指令和完整工具定义。</p>}
+      </>}
+    </div>
+    {selected && <PromptDialog {...location} title={selected === '原文' ? '启动原文' : `系统提示词 · ${selected}`}
+      close={() => setSelected(undefined)} sections={current?.sections}
+      raw={raw}/>}
   </details>;
 }

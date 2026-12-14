@@ -119,7 +119,7 @@ Platform agent identity: {}
     await page.goto('/');
 
     const chat = page.getByRole('region', { name: '会话对话' }).filter({ visible: true });
-    const header = chat.getByText('会话上下文 · 7', { exact: true });
+    const header = chat.getByText('会话上下文', { exact: true });
     const panel = chat.getByRole('list', { name: '已注入的上下文' });
     const scheduled = chat.getByRole('button', { name: /定时任务 每日会话布局与详情弹窗巡检/ });
     const scroll = chat.locator('.session-chat-scroll');
@@ -216,31 +216,22 @@ Platform agent identity: {}
     await header.press('Enter');
     await expect(panel).toBeVisible();
     await expect(panel.getByRole('button')).toHaveText([
-      /^共享资源/, '平台工具说明', /项目规则/, '运行环境', '平台 Skills', '平台信息', '共享记忆标题',
+      /^平台约 [\d,]+ tokens[\d.]+%$/, /^agent 自带约 [\d,]+ tokens[\d.]+%$/, /^其他约 [\d,]+ tokens[\d.]+%$/,
     ]);
-
-    await panel.getByRole('button',{name:/^共享资源/}).click();
-    const resources=page.getByRole('dialog',{name:'自动信息 · 共享资源'});
+    const platformInfo = panel.getByRole('button',{name:/^平台/});
+    await platformInfo.click();
+    const platformDetails = page.getByRole('dialog',{name:'系统提示词 · 平台'});
+    await expect(platformDetails.locator('h4')).toHaveText(['共享资源','平台工具说明','平台 Skills','平台信息','共享记忆标题']);
+    const resources = platformDetails.locator('section').filter({has:page.getByRole('heading',{name:'共享资源',exact:true})});
     await expect(resources).toContainText('凭据文件：/project/.env');
     await expect(resources).toContainText('使用说明。');
     await expect(resources).not.toContainText(/更新后的说明|知识更新/);
-    await page.keyboard.press('Escape');
-
-    await panel.getByRole('button',{name:'平台工具说明',exact:true}).click();
-    const tools=page.getByRole('dialog',{name:'自动信息 · 平台工具说明'});
-    await expect(tools).toContainText('/project/agent-docs/SKILL.md');
-    await page.keyboard.press('Escape');
-
-    await panel.getByRole('button',{name:'平台 Skills',exact:true}).click();
-    const skills=page.getByRole('dialog',{name:'自动信息 · 平台 Skills'});
-    await expect(skills).toContainText('ppt-generator');
-    await expect(skills).toContainText('agent-docs');
-    await expect(skills).not.toContainText('Old catalog entry');
-    await page.keyboard.press('Escape');
-
-    const memoryCard=panel.getByRole('button',{name:'共享记忆标题',exact:true});
-    const memories=page.getByRole('dialog',{name:'自动信息 · 共享记忆标题'});
-    await memoryCard.click();
+    await expect(platformDetails).toContainText('/project/agent-docs/SKILL.md');
+    await expect(platformDetails).toContainText('ppt-generator');
+    await expect(platformDetails).toContainText('agent-docs');
+    await expect(platformDetails).not.toContainText('Old catalog entry');
+    const memories = platformDetails.locator('section').filter({has:page.getByRole('heading',{name:'共享记忆标题',exact:true})});
+    await expect(memories.getByRole('heading',{name:'当前项目',exact:true})).toBeVisible();
     await expect(memories).toContainText('项目发布约定');
     await expect(memories.getByRole('listitem').filter({hasText:/^项目记忆 \d+$/})).toHaveCount(48);
     await expect(memories.getByText('项目记忆 49',{exact:true})).toBeVisible();
@@ -251,38 +242,37 @@ Platform agent identity: {}
     await expect(memories).toContainText('我的跨项目约定');
     await expect(memories).toContainText('Read related memories before proceeding.');
     await expect(memories).not.toContainText('更新后的记忆标题');
-    await page.keyboard.press('Escape');
-
-    const platformInfo=panel.getByRole('button',{name:'平台信息',exact:true});
-    await platformInfo.click();
-    const platformDetails=page.getByRole('dialog',{name:'自动信息 · 平台信息'});
     await expect(platformDetails).toContainText(session.id);
     await expect(platformDetails).toContainText(project.id);
     await expect(platformDetails.getByRole('heading', { name: '重要记录' })).toBeVisible();
     await expect(platformDetails.locator('li strong').filter({hasText:/^(记忆|反馈|技能)$/})).toHaveText(['记忆','反馈','技能']);
     await expect(platformDetails).not.toContainText('octoally_record_guidance');
     await expect(platformDetails).toContainText('核对验收结果。');
-    await platformDetails.getByRole('button', {name:'启动原文'}).click();
+    await platformDetails.getByRole('button', {name:'本组原文'}).click();
     const raw = platformDetails.locator('pre');
     await expect(raw).toContainText('<octoally_record_guidance>');
     await expect(raw).toContainText('项目发布约定');
     await expect(raw).not.toContainText(/later-directory|更新后的记忆标题|知识更新|octoally_knowledge_update/);
-    await expect(raw).toContainText('规则正文结束。');
-    await expect(raw).toContainText(/规则正文结束[\s\S]*主动记录长期偏好/);
+    await expect(raw).not.toContainText(/规则正文结束|environment_context/);
     expect((await raw.innerText()).match(/<octoally_tab_identity>/g)).toHaveLength(1);
     await page.context().grantPermissions(['clipboard-read','clipboard-write']);
-    await platformDetails.getByRole('button',{name:'复制自动信息 · 平台信息'}).click();
+    await platformDetails.getByRole('button',{name:'复制原文'}).click();
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(await raw.textContent());
     await page.setViewportSize({ width:390, height:680 });
-    await expect(platformDetails.getByRole('button',{name:'分组查看'})).toBeInViewport();
+    await expect(platformDetails.getByRole('button',{name:'分段查看'})).toBeInViewport();
     expect(await raw.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
-    await platformDetails.getByRole('button',{name:'分组查看'}).click();
+    await platformDetails.getByRole('button',{name:'分段查看'}).click();
     await expect(platformDetails).toContainText('主动记录长期偏好。');
     expect(await platformDetails.locator('.conversation-auto-context-body').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     await page.keyboard.press('Escape');
 
-    await panel.getByRole('button', { name: /运行环境/ }).click();
-    const environment = page.getByRole('dialog', { name: '自动信息 · 运行环境' });
+    await chat.getByRole('button',{name:'启动原文'}).click();
+    const startup = page.getByRole('dialog',{name:'启动原文'});
+    await expect(startup.locator('pre')).toContainText(/规则正文结束[\s\S]*主动记录长期偏好/);
+    await expect(startup).not.toContainText(/later-directory|更新后的记忆标题|知识更新|开始处理/);
+    await page.keyboard.press('Escape');
+    await panel.getByRole('button', { name: /^agent 自带/ }).click();
+    const environment = page.getByRole('dialog', { name: '系统提示词 · agent 自带' });
     await page.setViewportSize({ width: 390, height: 680 });
     await expect(environment.getByText('当前工作目录', { exact: true })).toBeVisible();
     await expect(environment.getByText('/project', { exact: true }).first()).toBeVisible();
@@ -295,25 +285,27 @@ Platform agent identity: {}
     await expect(environment.locator('pre')).toContainText('<permission_profile type="disabled">');
     await page.keyboard.press('Escape');
 
-    const rulesCard = panel.getByRole('button', { name: /项目规则/ });
-    const dialog = page.getByRole('dialog', { name: '自动信息 · 项目规则' });
+    const rulesCard = panel.getByRole('button', { name: /^其他/ });
+    const dialog = page.getByRole('dialog', { name: '系统提示词 · 其他' });
     for (const width of [1440, 390]) {
       await page.setViewportSize({ width, height: 680 });
       expect((await header.boundingBox())!.height).toBeLessThanOrEqual(30);
       const panelBox = (await panel.boundingBox())!;
       expect(panelBox.x).toBeGreaterThanOrEqual(0);
       expect(panelBox.x + panelBox.width).toBeLessThanOrEqual(width);
+      expect(await panel.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+      await chat.locator('.session-chat-context-list').screenshot({path:testInfo.outputPath(`prompt-groups-${width}.png`)});
       await rulesCard.click();
       const dialogHeader=dialog.locator('header');
-      const title=dialogHeader.getByRole('heading',{name:'自动信息 · 项目规则',exact:true});
-      const source=dialogHeader.getByText('AGENTS.md · '+projectPath,{exact:true});
-      const time=dialogHeader.locator('time');
-      const copy=dialogHeader.getByRole('button',{name:'复制自动信息 · 项目规则'});
+      const title=dialogHeader.getByRole('heading',{name:'系统提示词 · 其他',exact:true});
+      const source=dialog.getByText('AGENTS.md · '+projectPath,{exact:true});
+      const time=dialog.locator('time');
+      const copy=dialogHeader.getByRole('button',{name:'复制原文'});
       await expect(title).toHaveCSS('font-size','13px');
       await expect(source).toBeVisible();
       await expect(time).toBeVisible();
       await expect(copy).toBeInViewport();
-      const parts=[title,source,time,copy];
+      const parts=[title,copy];
       const centers=await Promise.all(parts.map(async part=>{
         const box=(await part.boundingBox())!;
         return box.y+box.height/2;
@@ -338,11 +330,9 @@ Platform agent identity: {}
     await checkUpdateOrder();
     await header.click();
     await expect(platformInfo).toHaveCount(1);
-    await expect(panel.getByRole('button', { name: '运行环境', exact: true })).toHaveCount(1);
+    await expect(panel.getByRole('button', { name: /^agent 自带/ })).toHaveCount(1);
     await platformInfo.click();
     await expect(platformDetails).toContainText(session.id);
-    await page.keyboard.press('Escape');
-    await memoryCard.click();
     await expect(memories).toContainText('我的跨项目约定');
   } finally {
     await page.request.delete(`/api/sessions/${session.id}`);

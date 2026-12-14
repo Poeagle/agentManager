@@ -1726,7 +1726,6 @@ export function SessionConversation({
   }, [messages]);
   const contextEntries = useMemo(() => {
     const records = page?.startup_context ?? [];
-    const raw = records.map(record => record.text).join('\n\n');
     const entries = records.flatMap(message =>
       sessionContextParts(message.text)
         .map(({ context, text, body }, index) => ({ ...message, context, text, body, id: `${message.id}:${index}` })),
@@ -1760,7 +1759,8 @@ export function SessionConversation({
       role: 'user' as const,
       timestamp: identity?.timestamp ?? null,
       text: [...platformSections].map(([heading, body]) => `## ${heading}\n\n${body}`).join('\n\n'),
-      context: {kind:'platform_info',label:'平台信息',source:'',raw},
+      original: identity?.text,
+      context: {kind:'platform_info',label:'平台信息',source:''},
     } : null;
     // The API provides startup records in native order. Keep each recorded
     // section at its original position, including the platform tool notice.
@@ -1770,11 +1770,12 @@ export function SessionConversation({
       const rendered = context.kind === 'platform_skills' ? body.replace(/^## Available platform skills\n+/, '')
         : context.kind === 'memory_titles' ? memoryTitleMarkdown(body)
         : context.kind === 'shared_skill_catalog' ? sharedSkillMarkdown(body)
-        : context.kind === 'agent_docs' ? body : entry.text;
+        : body.startsWith('<') ? '```xml\n' + body + '\n```' : body;
       return [{
         ...entry,
+        original: entry.text,
         text: rendered,
-        context: {...context, label:context.kind === 'agent_docs' ? '平台工具说明' : context.label, raw},
+        context: {...context, label:context.kind === 'agent_docs' ? '平台工具说明' : context.label},
       }];
     });
     if (!identity && identityCard) ordered.push(identityCard);
@@ -2375,7 +2376,9 @@ export function SessionConversation({
                 canManage={canWrite} onNavigate={navigate} />
             </> : readingActions}
             context={active && canRead && (!notificationView || contextEntries.length > 0) && <ConversationSessionContext
+            key={session.id}
             entries={contextEntries}
+            records={page?.startup_context}
             projectPath={projectPath}
             projectId={session.project_id}
             onNavigate={navigate}

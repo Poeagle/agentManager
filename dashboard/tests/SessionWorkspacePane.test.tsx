@@ -234,18 +234,22 @@ describe('chat/raw terminal display',()=>{
   it('folds injected project instructions with a clear automatic category',async()=>{
     page.startup_context=[{id:'rules',role:'user',text:'# AGENTS.md instructions for /project\n\n<INSTRUCTIONS>\n'+('项目规则\n'.repeat(50))+'</INSTRUCTIONS>',timestamp:'2026-10-31T03:00:00Z'}];
     mount();
-    const context=await screen.findByText('会话上下文 · 1');
+    const context=await screen.findByText('会话上下文');
     expect(context.closest('details')).not.toHaveAttribute('open');
     fireEvent.click(context);
     expect(context.closest('details')).toHaveAttribute('open');
-    fireEvent.click(screen.getByRole('button',{name:/项目规则/}));
-    expect(screen.getByRole('dialog',{name:'自动信息 · 项目规则'})).toHaveTextContent('项目规则');
+    fireEvent.click(await screen.findByRole('button',{name:/^其他/}));
+    expect(screen.getByRole('dialog',{name:'系统提示词 · 其他'})).toHaveTextContent('项目规则');
   });
   it.each(['codex','claude'] as const)('shows only the initial environment and instructions for %s after runtime updates',async cli_type=>{
     const snapshot = (id: string, cwd: string, sequence: number) => ({
       id, role:'user' as const, text:`<environment_context><cwd>${cwd}</cwd></environment_context>`, timestamp:null, sequence,
     });
-    page.startup_context = [snapshot('startup','/previous/workspace',1),{id:'instructions',role:'user',timestamp:null,text:'<octoally_tab_identity>\n启动规则\n</octoally_tab_identity>'}];
+    const environment = snapshot('startup','/previous/workspace',1);
+    const platform = '<octoally_tab_identity>\n启动规则\n</octoally_tab_identity>';
+    const skills = '<skills_instructions>内置技能</skills_instructions>';
+    const rules = '# AGENTS.md instructions for /project\n<INSTRUCTIONS>项目要求</INSTRUCTIONS>';
+    page.startup_context = [environment,{id:'instructions',role:'user',timestamp:null,text:[platform,skills,rules].join('\n\n')}];
     const update = '<octoally_knowledge_update>\n动态知识\n</octoally_knowledge_update>';
     page.managed_knowledge_context = {id:'live',role:'user',timestamp:null,text:'<octoally_platform_skills>\n最新目录\n</octoally_platform_skills>'};
     page.messages[0].injected_context = update;
@@ -256,17 +260,27 @@ describe('chat/raw terminal display',()=>{
     await screen.findByText('检查已完成。');
     fireEvent.click(screen.getByText(/^会话上下文/));
     const list = within(screen.getByRole('list',{name:'已注入的上下文'}));
-    expect(list.getAllByRole('button',{name:'运行环境',exact:true})).toHaveLength(1);
-    fireEvent.click(list.getByRole('button',{name:'运行环境',exact:true}));
-    const details = screen.getByRole('dialog',{name:'自动信息 · 运行环境'});
+    const buttons = list.getAllByRole('button');
+    expect(buttons).toHaveLength(3);
+    const estimates = [Math.ceil(platform.length/3),Math.ceil(environment.text.length/3)+Math.ceil(skills.length/3),Math.ceil(rules.length/3)];
+    const total = estimates.reduce((sum,count)=>sum+count,0);
+    for (const [index,label] of ['平台','agent 自带','其他'].entries()) {
+      expect(buttons[index]).toHaveTextContent(label);
+      expect(buttons[index]).toHaveTextContent(estimates[index]+' tokens');
+      expect(buttons[index]).toHaveTextContent((estimates[index]*100/total).toFixed(1)+'%');
+    }
+    fireEvent.click(buttons[1]);
+    const details = screen.getByRole('dialog',{name:'系统提示词 · agent 自带'});
     expect(within(details).getByText('/previous/workspace',{exact:true})).toBeVisible();
-    expect(details).not.toHaveTextContent('/current/workspace');
-    fireEvent.click(within(details).getByRole('button',{name:'关闭自动信息 · 运行环境'}));
-    fireEvent.click(list.getByRole('button',{name:'平台信息'}));
-    const info = screen.getByRole('dialog',{name:'自动信息 · 平台信息'});
+    expect(details).toHaveTextContent('内置技能');
+    expect(details).not.toHaveTextContent(/current\/workspace|启动规则|项目要求/);
+    fireEvent.click(within(details).getByRole('button',{name:'关闭系统提示词 · agent 自带'}));
+    fireEvent.click(buttons[0]);
+    const info = screen.getByRole('dialog',{name:'系统提示词 · 平台'});
     expect(info).toHaveTextContent('启动规则');
     expect(info).not.toHaveTextContent(/最新目录|动态知识/);
-    fireEvent.click(within(info).getByRole('button',{name:'启动原文'}));
+    fireEvent.click(within(info).getByRole('button',{name:'本组原文'}));
+    expect(info.querySelector('pre')?.textContent).toEqual(platform);
     expect(info).not.toHaveTextContent(/最新目录|动态知识|current\/workspace/);
   });
   it('shows verified scheduled inputs as folded cards without folding ordinary messages',async()=>{
