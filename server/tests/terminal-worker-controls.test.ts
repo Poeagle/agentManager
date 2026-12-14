@@ -248,6 +248,7 @@ describe('PTY persistence races', () => {
     const here = dirname(fileURLToPath(import.meta.url));
     const source = readFileSync(join(here, '..', 'src', 'services', 'session-manager.ts'), 'utf8');
     const prune = source.slice(source.indexOf('function prunePtyOutput'), source.indexOf('function readRecentOutput'));
+    expect(source).not.toMatch(/db\.exec\(['"]VACUUM['"]\)/);
     expect(prune).not.toContain("status IN ('completed', 'cancelled', 'failed')");
   });
 });

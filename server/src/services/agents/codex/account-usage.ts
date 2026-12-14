@@ -76,21 +76,15 @@ export function initAccountUsage(){initUsageProvenance();getDb().exec(`
  CREATE TABLE IF NOT EXISTS codex_usage_scan_boundary(account TEXT PRIMARY KEY,started_at TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS codex_usage_sources(account TEXT PRIMARY KEY,identity TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS codex_usage_progress(account TEXT PRIMARY KEY,data TEXT NOT NULL);
- CREATE TABLE IF NOT EXISTS codex_usage_event_ids(account TEXT NOT NULL,event_id BLOB NOT NULL,day TEXT NOT NULL,PRIMARY KEY(account,event_id));
- CREATE INDEX IF NOT EXISTS codex_usage_event_id_days ON codex_usage_event_ids(account,day);
  CREATE TABLE IF NOT EXISTS codex_usage_ledger(account TEXT PRIMARY KEY,baseline_at TEXT,last_day TEXT NOT NULL);
- CREATE TABLE IF NOT EXISTS codex_usage_dedup_events(account TEXT NOT NULL,event_key TEXT NOT NULL,day TEXT NOT NULL,cwd TEXT NOT NULL,model TEXT,tier TEXT,provider TEXT,tokens TEXT NOT NULL,PRIMARY KEY(account,event_key));
  CREATE TABLE IF NOT EXISTS codex_usage_dedup_status(account TEXT PRIMARY KEY,ready INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS codex_usage_file_checkpoints(account TEXT NOT NULL,file_id TEXT NOT NULL,checkpoint TEXT NOT NULL,PRIMARY KEY(account,file_id));
  CREATE INDEX IF NOT EXISTS codex_usage_target_checkpoints ON codex_usage_file_checkpoints(account,lower(json_extract(checkpoint,'$.settings[8]'))) WHERE json_valid(checkpoint);
  CREATE TABLE IF NOT EXISTS codex_usage_csv_pending(account TEXT PRIMARY KEY,from_day TEXT NOT NULL,revision INTEGER NOT NULL);
- CREATE INDEX IF NOT EXISTS codex_usage_detail_days ON codex_usage_dedup_events(account,day);
 `);
  initUsageTimeStorage();
  const db=getDb();
  if(!(db.prepare('PRAGMA table_info(codex_usage_rule_versions)').all() as {name:string}[]).some(column=>column.name==='reason'))db.exec('ALTER TABLE codex_usage_rule_versions ADD COLUMN reason TEXT');
- if(!(db.prepare('PRAGMA table_info(codex_usage_dedup_events)').all() as {name:string}[]).some(column=>column.name==='hour'))db.exec('ALTER TABLE codex_usage_dedup_events ADD COLUMN hour TEXT');
- if(!(db.prepare('PRAGMA table_info(codex_usage_dedup_events)').all() as {name:string}[]).some(column=>column.name==='at'))db.exec('ALTER TABLE codex_usage_dedup_events ADD COLUMN at TEXT');
  if(!(db.prepare('PRAGMA table_info(codex_usage_dedup_status)').all() as {name:string}[]).some(column=>column.name==='hour_backfilled'))db.exec('ALTER TABLE codex_usage_dedup_status ADD COLUMN hour_backfilled INTEGER NOT NULL DEFAULT 0');
 }
 export async function collectAccountUsage(id:string,options:{rebuild?:boolean;preserveExisting?:boolean;nativeId?:string}={}):Promise<void>{
@@ -221,7 +215,7 @@ export async function collectAccountUsage(id:string,options:{rebuild?:boolean;pr
      db.prepare('DELETE FROM codex_usage_archived_aggregates WHERE account=?').run(id);
      db.prepare('DELETE FROM codex_usage_events WHERE account=?').run(id);
     }
-    const record=db.prepare(rebin?'INSERT INTO codex_usage_event_ids(account,event_id,day,timezone) VALUES(?,?,?,?) ON CONFLICT(account,event_id) DO UPDATE SET day=excluded.day,timezone=excluded.timezone':'INSERT INTO codex_usage_event_ids(account,event_id,day,timezone) VALUES(?,?,?,?)');
+    const record=db.prepare(rebin?'INSERT INTO codex_usage_records(account,event_id,seen_day,timezone) VALUES(?,?,?,?) ON CONFLICT(account,event_id) DO UPDATE SET seen_day=excluded.seen_day,timezone=excluded.timezone':'INSERT INTO codex_usage_event_ids(account,event_id,day,timezone) VALUES(?,?,?,?)');
     for(const event of events)for(let i=0;i<event.keys.length;i+=32)record.run(id,event.keys.subarray(i,i+32),event.day,timezone);
     const insert=db.prepare('INSERT OR REPLACE INTO codex_usage_events VALUES(?,?,?,?,?,?,?)');
     for(const row of result.rows){
@@ -231,12 +225,21 @@ export async function collectAccountUsage(id:string,options:{rebuild?:boolean;pr
      const tokens=old?Object.fromEntries(tokenFields.map(k=>[k,old[k]==null||row.tokens[k]===null?null:old[k]+row.tokens[k]])):row.tokens;
      insert.run(id,key,row.day,row.cwd,row.model||null,row.tier||null,JSON.stringify({...tokens,requests:row.requests+(old?.requests??0)}));
     }
-    const eventInsert=db.prepare('INSERT INTO codex_usage_dedup_events(account,event_key,day,cwd,model,tier,provider,tokens,hour,at) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(account,event_key) DO UPDATE SET day=excluded.day,cwd=excluded.cwd,model=excluded.model,tier=excluded.tier,provider=excluded.provider,tokens=excluded.tokens,hour=COALESCE(excluded.hour,hour),at=COALESCE(excluded.at,at)');
+    const eventInsert=db.prepare('INSERT INTO codex_usage_dedup_events(account,event_key,day,cwd,model,tier,provider,tokens,hour,at) VALUES(?,?,?,?,?,?,?,?,?,?)');
     for(const event of result.events)eventInsert.run(id,event.key,event.day,event.cwd,event.model||null,event.tier||null,event.provider||null,JSON.stringify({
       ...event.tokens,_timezone:timezone,...event.legacy_key?{_legacy_key:event.legacy_key}:{},
       ...typeof event.request_key==='string'&&/^[a-f0-9]{64}$/.test(event.request_key)?{_request_key:event.request_key}:{},
       _session:typeof event.session==='string'?event.session.slice(0,200):null,
     }),event.hour||null,event.at||null);
+    const inventory: unknown = result.inventory_ids;
+    if(incremental && !result.partial && !result.errors && !result.events_truncated &&
+       Array.isArray(inventory) && inventory.length>0 && inventory.length<=20000 &&
+       inventory.length===result.progress?.files_complete && inventory.length===result.progress?.history_files &&
+       inventory.every(key=>typeof key==='string' && /^[a-f0-9]{64}$/.test(key))){
+      const live = new Set(inventory);
+      const remove = db.prepare('DELETE FROM codex_usage_file_checkpoints WHERE account=? AND file_id=? AND checkpoint=?');
+      for(const row of checkpointRows) if(!live.has(row.file_id))remove.run(id,row.file_id,row.checkpoint);
+    }
     if(!result.events_truncated&&nextCheckpoints.length){
      const save=db.prepare('INSERT OR REPLACE INTO codex_usage_file_checkpoints VALUES(?,?,?)');
      for(const [key,value] of nextCheckpoints)save.run(id,key,JSON.stringify(value));
@@ -495,7 +498,7 @@ export async function backfillUsageHours(id:string):Promise<void>{
    const data=JSON.parse(raw);if(!Array.isArray(data.events)||data.events.length>USAGE_EVENT_LIMIT)throw Error('Invalid hourly backfill');
    if(usageIdentity(getCodexEnvironment(id))!==identity)return;
    db.transaction(()=>{
-    const update=db.prepare('UPDATE codex_usage_dedup_events SET hour=? WHERE account=? AND event_key=? AND day=? AND hour IS NULL');
+    const update=db.prepare('UPDATE codex_usage_records SET hour=? WHERE account=? AND event_id=unhex(?) AND day=? AND hour IS NULL');
     for(const event of data.events){if(typeof event.key==='string'&&/^[a-f0-9]{64}$/.test(event.key)&&typeof event.day==='string'&&typeof event.hour==='string'&&/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):00:00(?:Z|[+-]\d{2}:\d{2})$/.test(event.hour)&&event.hour.startsWith(event.day))update.run(event.hour,id,event.key,event.day);}
     db.prepare('UPDATE codex_usage_dedup_status SET hour_backfilled=1 WHERE account=?').run(id);
    })();

@@ -80,7 +80,10 @@ describe('Codex account environments and platform ACLs',()=>{
   expect(report.statusCode,report.body).toBe(200);
   expect(report.json().usage).toMatchObject({api_pricing:{currency:'CNY'},rows:[{project_name:'Project',hour:expect.stringContaining('T'),
    tokens:{total_tokens:260,reasoning_output_tokens:null},models:[{model:'test-model',api_cost:{amount:0.84}}]}]});
+  const {updateNativeClaudeProvider}=await import('../src/services/agents/claude/providers.js');
+  updateNativeClaudeProvider({apiKey:'fixture',fields:{models:['test-model'],baseUrl:'https://example.invalid/v1'}});
   const native=await app.inject({url:'/api/claude/environments/anthropic/insights',headers});
+  expect(native.statusCode,native.body).toBe(200);
   expect(native.json().usage.rows).toMatchObject([{tokens:{total_tokens:260}}]);
   expect((await app.inject({url:base+'/insights?granularity=bogus',headers})).statusCode).toBe(400);
  });

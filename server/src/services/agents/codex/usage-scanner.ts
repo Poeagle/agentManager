@@ -275,6 +275,10 @@ for path,st in paths:
   errors+=state_errors
 result={'rows':list(groups.values()),'event_keys':{d:base64.b64encode(keys).decode('ascii') for d,keys in new_events.items()},'mode':mode,'day':day,'errors':errors,'partial':errors>0 or incomplete,'progress':{'mode':mode,'day':day,'history_files':history_files,'history_bytes':history_bytes,'files_selected':len(paths),'files_total':len(paths),'files_complete':files_complete,'bytes_total':sum(st.st_size for _,st in paths),'bytes_read':read,'lineage_bytes_read':baseline_bytes}}
 if incremental or o.get('save_checkpoints') or target_candidates:result['checkpoints']=checkpoints
+# Unchanged files intentionally have no replacement checkpoint. Report the
+# inventory separately so a targeted, interrupted or filtered run cannot prune it.
+if not target and incremental and not incomplete and not errors and len(paths)==inventory==files_complete and inventory>0:
+ result['inventory_ids']=[fingerprint([st.st_dev,st.st_ino]).hex() for _,st in paths]
 if target_candidates:result.update({'candidates':candidates,'candidates_truncated':candidates_truncated})
 if o.get('includeEvents'):
  for event in events:event['timezone']=o.get('timezone') or 'UTC'

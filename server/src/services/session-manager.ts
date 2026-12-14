@@ -870,7 +870,7 @@ function prunePtyOutput(): void {
   try {
     const db = getDb();
     // For active sessions, keep only the last MAX_PTY_ROWS_PER_SESSION rows
-    const trimmed = db.prepare(`
+    db.prepare(`
       DELETE FROM pty_output WHERE rowid IN (
         SELECT p.rowid FROM pty_output p
         JOIN sessions s ON p.session_id = s.id
@@ -880,18 +880,6 @@ function prunePtyOutput(): void {
         )
       )
     `).run(MAX_PTY_ROWS_PER_SESSION);
-
-    // Periodic VACUUM when we deleted a lot of data
-    const totalDeleted = trimmed.changes;
-    if (totalDeleted > 500) {
-      const freePages = (db.pragma('freelist_count') as { freelist_count: number }[])[0].freelist_count;
-      const pageSize = (db.pragma('page_size') as { page_size: number }[])[0].page_size;
-      const freeMB = freePages * pageSize / 1048576;
-      if (freeMB > 10) {
-        db.exec('VACUUM');
-        console.log(`  VACUUM reclaimed ~${freeMB.toFixed(1)}MB after pruning ${totalDeleted} rows`);
-      }
-    }
   } catch (err) {
     console.error('Failed to prune pty_output:', err);
   }
@@ -2757,21 +2745,6 @@ export async function cleanupStaleRunningSessions(): Promise<void> {
       console.log(`  Purged ${purged.changes} pty_output row(s) from dead sessions`);
     }
   } catch { /* ignore */ }
-
-  // Reclaim disk space after purging — VACUUM rewrites the DB file without dead pages.
-  try {
-    const before = (db.pragma('page_count') as { page_count: number }[])[0].page_count;
-    const freePages = (db.pragma('freelist_count') as { freelist_count: number }[])[0].freelist_count;
-    if (freePages > 100) {
-      db.exec('VACUUM');
-      const after = (db.pragma('page_count') as { page_count: number }[])[0].page_count;
-      const pageSize = (db.pragma('page_size') as { page_size: number }[])[0].page_size;
-      const savedMB = ((before - after) * pageSize / 1048576).toFixed(1);
-      console.log(`  VACUUM reclaimed ${savedMB}MB (${before - after} pages)`);
-    }
-  } catch (err) {
-    console.error('  VACUUM failed:', err);
-  }
 }
 
 /* ================================================================

@@ -53,7 +53,7 @@ export function readTabUsage(tab: Tab): TabUsage | null {
         JOIN session_statistics_sources n ON n.agent=${agentIdSql} AND n.environment=${environmentSql} AND n.native_id=${nativeIdSql}
     )
     SELECT a.source,a.summary,EXISTS (
-      SELECT 1 FROM session_statistics_requests r WHERE r.source=a.source AND json_extract(r.fact,'$.inherited')=1
+      SELECT 1 FROM statistics_receipts r WHERE r.source=a.source AND r.inherited=1
     ) AS inherited
     FROM sources s LEFT JOIN session_statistics_sources a ON a.source=s.source
   `).all({id:tab.id, project:tab.project_id ?? null, owner:tab.created_by_user_id ?? null}) as
@@ -85,7 +85,7 @@ export function readTabUsage(tab: Tab): TabUsage | null {
         json_extract(fact,'$.cost.basis') AS basis,
         COUNT(*)=COUNT(json_extract(fact,'$.tokens.total_tokens')) AND
         COUNT(*)=SUM(CASE WHEN json_extract(fact,'$.cost.complete')=1 AND json_extract(fact,'$.cost.amount') IS NOT NULL THEN 1 ELSE 0 END) AS complete
-      FROM session_statistics_requests WHERE source=? AND json_extract(fact,'$.inherited') IS NOT 1
+      FROM statistics_request_details WHERE source=? AND inherited IS NOT 1
       GROUP BY unit,basis
     `).all(row.source) as Array<{tokens:number|null; amount:number|null; unit:string|null; basis:string|null; complete:number}>;
     for (const group of groups) {

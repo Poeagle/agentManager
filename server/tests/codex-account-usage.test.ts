@@ -44,6 +44,11 @@ it('recovers recorded hours from real history while retaining unknown deleted hi
   await mkdir(join(home,'sessions'));const path=join(home,'sessions','sample.jsonl');await writeFile(path,header+turn('a','2026-01-01T01:12:00Z',10,10)+turn('b','2026-01-01T02:03:00Z',30,20));
   vi.mocked(localCommandInput).mockImplementation((script,input)=>new Promise((resolve,reject)=>{const child=execFile('python3',['-c',script],{maxBuffer:1024*1024},(error,out)=>error?reject(error):resolve(out));child.stdin!.end(input);}));
   await collectAccountUsage('native');const original=cachedAccountUsage('native').rows[0].tokens.total_tokens;expect(original).toBe(30);
+  const stale = 'f'.repeat(64);
+  getDb().prepare("INSERT INTO codex_usage_file_checkpoints VALUES('native',?,'{}')").run(stale);
+  await collectAccountUsage('native');
+  expect(getDb().prepare("SELECT file_id FROM codex_usage_file_checkpoints WHERE account='native'").all()).toHaveLength(1);
+  expect(getDb().prepare("SELECT 1 FROM codex_usage_file_checkpoints WHERE file_id=?").get(stale)).toBeUndefined();
   getDb().prepare('UPDATE codex_usage_dedup_events SET hour=NULL WHERE account=?').run('native');
   await backfillUsageHours('native');const hours=cachedGroupUsage(['native'],'hour',true);
   expect(hours.partial).toBe(false);expect(hours.rows.map(r=>[r.hour,r.tokens.total_tokens])).toEqual([['2026-01-01T02:00:00+00:00',20],['2026-01-01T01:00:00+00:00',10]]);

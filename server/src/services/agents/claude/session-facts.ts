@@ -63,10 +63,10 @@ function pricingProvider(environment:string,access?:(id:string)=>boolean){
 
 export async function repairClaudePrices(signal?:AbortSignal){
   const db=getDb();
-  const read=db.prepare(`SELECT r.source,request_id,fact,environment FROM session_statistics_requests r INDEXED BY statistics_missing_price
-    JOIN session_statistics_sources s USING(source) WHERE json_extract(fact,'$.pricing.reason')='rate_unavailable'
+  const read=db.prepare(`SELECT r.source,request_id,fact,environment FROM statistics_request_details r
+    JOIN session_statistics_sources s USING(source) WHERE missing_price=1
     AND agent='claude' AND (r.source,request_id)>(?,?) ORDER BY r.source,request_id LIMIT 100`);
-  const save=db.prepare('UPDATE session_statistics_requests SET fact=? WHERE source=? AND request_id=? AND fact=?');
+  const save=db.prepare('UPDATE session_statistics_requests SET fact=? WHERE source=? AND request_id=? AND fact=? RETURNING request_id');
   let source='',request='',changed=0;
   while(!signal?.aborted){
     const rows=read.all(source,request) as {source:string;request_id:string;fact:string;environment:string}[];
@@ -85,7 +85,7 @@ export async function repairClaudePrices(signal?:AbortSignal){
         if(!price||price.unit!==apiPricingCurrency(p.baseUrl,p.models))continue;
         f.cost={basis:'api',unit:price.unit,amount:price.amount,complete:true,breakdown:price.breakdown};
         f.pricing={version:price.rateVersion,multiplier:price.multiplier,configuration:f.pricing.configuration};
-        if(save.run(JSON.stringify(f),source,request,row.fact).changes){changed++;updated.add(row.environment);}
+        if(save.get(JSON.stringify(f),source,request,row.fact)){changed++;updated.add(row.environment);}
       }
     })();
     for(const id of updated)broadcastEphemeral({type:providerUsageEvent,data:{agent:'claude',environment:claudeSessionFacts.providerEnvironment!(id)}});

@@ -27,7 +27,7 @@ import {startWalCheckpointWorker} from './db/wal-checkpoint.js';
 import {initProjects} from './routes/projects.js';
 import {installPlatformApiRegistry} from './services/platform-ai/api-registry.js';
 import {startScheduledTaskScheduler,stopScheduledTaskScheduler} from './services/scheduled-task-runner.js';
-import {initializePlatformSkills} from './services/platform-skills.js';
+import {initializePlatformSkills, watchBuiltinSkills} from './services/platform-skills.js';
 import {migrateLegacyPromptSettings} from './services/legacy-prompt-migration.js';
 import {memorySessionReaper} from './services/memory-session-reaper.js';
 import {serverResourceSampler} from './services/server-resources.js';
@@ -49,6 +49,7 @@ const tlog = (message: string) => {
 const __dirname = dirname(fileURLToPath(import.meta.url));
 let server: FastifyInstance | null = null;
 let shuttingDown = false;
+let stopSkillWatcher: (() => Promise<void>) | undefined;
 let stopWalCheckpoint: (() => Promise<void>) | undefined;
 const identityRecovery = new AbortController();
 let backgroundIdentityRecovery: Promise<void[]> | undefined;
@@ -105,7 +106,11 @@ async function start() {
   t = Date.now();
   await initProjects();
   await migrateLegacyPromptSettings();
-  await initializePlatformSkills();
+  const skillsRoot = await initializePlatformSkills();
+  if (process.env.npm_lifecycle_event === 'dev') {
+    try { stopSkillWatcher = watchBuiltinSkills(skillsRoot); }
+    catch (error) { console.warn('Builtin Skill watcher unavailable', error); }
+  }
   tlog(`[STARTUP] initProjects: ${Date.now() - t}ms`);
   t = Date.now();
   await cleanupStaleRunningSessions();
@@ -354,6 +359,7 @@ start().catch((err) => {
 async function shutdown(exitCode = 0): Promise<void> {
   if (shuttingDown) return;
   shuttingDown = true;
+  await stopSkillWatcher?.();
   console.log('\n🌊 Shutting down AgentManager...');
   const recordFailure = (step: string, error: unknown) => {
     console.error(`Shutdown ${step} failed:`, error);

@@ -9,10 +9,8 @@ export interface MatchedUsage {day:string;cwd:string;model:string|null;tier:stri
 export const usageAggregateKey=(row:Omit<MatchedUsage,'legacy'>,legacy=false)=>JSON.stringify([row.day,row.cwd,row.model,row.tier,...legacy?[]:[tokenFields.map(k=>row.tokens[k]===null?0:1).join('')]]);
 export function initUsageTimeStorage(){
  const db=getDb();
- for(const table of ['codex_usage_ledger','codex_usage_event_ids']){
-  const columns=db.prepare(`PRAGMA table_info(${table})`).all() as {name:string}[];
-  if(!columns.some(c=>c.name==='timezone'))db.exec(`ALTER TABLE ${table} ADD COLUMN timezone TEXT NOT NULL DEFAULT 'UTC'`);
- }
+ const columns=db.prepare('PRAGMA table_info(codex_usage_ledger)').all() as {name:string}[];
+ if(!columns.some(c=>c.name==='timezone'))db.exec("ALTER TABLE codex_usage_ledger ADD COLUMN timezone TEXT NOT NULL DEFAULT 'UTC'");
  db.exec('CREATE TABLE IF NOT EXISTS codex_usage_unassigned(account TEXT NOT NULL,event_key TEXT NOT NULL,timezone TEXT NOT NULL,day TEXT NOT NULL,cwd TEXT NOT NULL,model TEXT,tier TEXT,tokens TEXT NOT NULL,PRIMARY KEY(account,event_key))');
 }
 export function usageStoredTimezone(account:string){

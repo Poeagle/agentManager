@@ -223,11 +223,11 @@ export function readTabRequestUsageReport(db: Database.Database, scope: TabUsage
   const expandable = !flat && depth+1<path.length;
   const group = `json_array(${[...Array.from({length:depth},(_,i)=>'@level'+i),groupedColumns].join(',')})`;
   const sql = `${tabUsageSourcesSql}, receipts AS (
-    SELECT fact, tool_calls, json_extract(fact,'$.at') AS at,
+    SELECT fact, tool_calls, at AS at,
       COALESCE(json_extract(fact,'$.dimensions.model'),'') AS model,
       COALESCE(json_extract(fact,'$.dimensions.speed'),'') AS speed
-    FROM tab_sources t JOIN session_statistics_requests r ON r.source=t.source
-    WHERE json_extract(fact,'$.inherited') IS NOT 1
+    FROM tab_sources t JOIN statistics_request_details r ON r.source=t.source
+    WHERE inherited IS NOT 1
   ), buckets AS (
     SELECT *,tab_usage_period(at,'day') AS day,${period} AS period FROM receipts
   ), grouped AS (

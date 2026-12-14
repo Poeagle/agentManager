@@ -1,5 +1,5 @@
 import type Database from 'better-sqlite3';
-import {receiptHour} from '../db/session-statistics.js';
+import {decodedFact} from '../db/statistics-storage.js';
 import type {NativeRequestFact} from './agents/session-facts.js';
 
 type Breakdown={input:number;cache:number;output:number;reasoning:number|null};
@@ -58,9 +58,9 @@ function receipt(fact:NativeRequestFact){
 export type Hour={source:string;hour:string;revision:string;metrics:string|null};
 type Aggregate={local:string;model:string|null;unit:string;metrics:Metrics};
 export function hourReader(db:Database.Database,timezone:string){
-  const select=db.prepare(`SELECT fact,strftime('%Y-%m-%dT%H:00',json_extract(fact,'$.at'),'localtime') AS local
-    FROM session_statistics_requests INDEXED BY statistics_by_hour
-    WHERE source=? AND ${receiptHour('fact')}=? AND json_extract(fact,'$.inherited') IS NOT 1`);
+  const select=db.prepare(`SELECT ${decodedFact} AS fact,strftime('%Y-%m-%dT%H:00',at,'localtime') AS local
+    FROM statistics_receipts r INDEXED BY statistics_by_hour JOIN statistics_templates t ON t.id=r.template
+    WHERE source=? AND provider_hour=?`);
   const pending:Hour[]=[];
   function get(row:Hour):Aggregate[]{
     if(row.metrics)return JSON.parse(row.metrics);

@@ -1,6 +1,8 @@
+import {registerStatisticsCodec} from './statistics-storage.js';
+import {stageStatistics} from './statistics-migration.js';
 import Database from 'better-sqlite3';
 import {dirname,join} from 'path';
-import {existsSync,mkdirSync} from 'fs';
+import {closeSync,existsSync,mkdirSync,openSync} from 'fs';
 import {config} from '../config.js';
 import {migrateRbac} from '../services/rbac.js';
 import {migratePlatformAi} from '../services/platform-ai/schema.js';
@@ -8,7 +10,7 @@ import {migrateNotifications} from '../services/notification-schema.js';
 import {migrateSessionStatistics} from './session-statistics.js';
 
 let db: Database.Database;
-const SCHEMA_VERSION = 40;
+const SCHEMA_VERSION = 41;
 
 function tableColumns(table: string): Set<string> {
   const rows = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
@@ -595,6 +597,7 @@ function runMigrations(): void {
     throw new Error(`Database schema version ${current} is newer than supported version ${SCHEMA_VERSION}`);
   }
 
+  if (current < 41) stageStatistics(db);
   const migrate = db.transaction(() => {
     const schema = db.pragma('schema_version', {simple: true});
     createCurrentSchema();
@@ -676,13 +679,14 @@ function runMigrations(): void {
   // Parent table rebuilds preserve child rows with FK actions disabled.
   // Validate all references before commit and restore enforcement afterwards.
   if (current < 37) db.pragma('foreign_keys = OFF');
-  try { migrate(); } finally { db.pragma('foreign_keys = ON'); }
+  try { migrate.immediate(); } finally { db.pragma('foreign_keys = ON'); }
 }
 
 function backupBeforeMigration(): string {
   const suffix = new Date().toISOString().replace(/[:.]/g, '-');
   const backupPath = `${config.dbPath}.pre-v${SCHEMA_VERSION}-${suffix}.bak`;
   db.pragma('wal_checkpoint(TRUNCATE)');
+  closeSync(openSync(backupPath,'wx',0o600));
   db.prepare('VACUUM INTO ?').run(backupPath);
   return backupPath;
 }
@@ -706,9 +710,11 @@ export function openWorkerDatabase(path: string, readonly: boolean): void {
   if (db) throw new Error('Database already initialized');
   config.dbPath = path;
   db = new Database(path, { readonly, fileMustExist: true, timeout: 5000 });
+  registerStatisticsCodec(db);
   if (!readonly) {
     db.pragma('foreign_keys = ON');
     db.pragma('synchronous = NORMAL');
+    db.pragma('journal_size_limit = 67108864');
   }
 }
 
@@ -716,10 +722,12 @@ export function initDb(): void {
   mkdirSync(dirname(config.dbPath), { recursive: true, mode: 0o700 });
   const databaseExisted = existsSync(config.dbPath);
   db = new Database(config.dbPath);
+  registerStatisticsCodec(db);
   db.pragma('journal_mode = WAL');
   db.pragma('foreign_keys = ON');
   db.pragma('busy_timeout = 5000');
   db.pragma('synchronous = NORMAL');
+  db.pragma('journal_size_limit = 67108864');
 
   try {
     const currentVersion = db.pragma('user_version', { simple: true }) as number;
@@ -738,7 +746,7 @@ export function initDb(): void {
   } catch (error) {
     db.close();
     db = undefined as unknown as Database.Database;
-    throw new Error('Database migration failed; no partial migration was committed', { cause: error });
+    throw new Error('Database migration failed; schema cutover was rolled back', { cause: error });
   }
 
   // Note: orphaned process cleanup is handled by cleanupStaleRunningSessions()

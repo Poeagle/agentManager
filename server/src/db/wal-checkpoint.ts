@@ -12,6 +12,7 @@ export function startWalCheckpointWorker(db: Database.Database, warn: (error: Er
   try {
     worker = new Worker(`
       const { parentPort, workerData } = require('node:worker_threads');
+      const { statSync } = require('node:fs');
       const Database = require(workerData.driver);
       const db = new Database(workerData.path, { fileMustExist: true, timeout: 0 });
       db.pragma('synchronous = NORMAL');
@@ -23,6 +24,10 @@ export function startWalCheckpointWorker(db: Database.Database, warn: (error: Er
           if (!remaining && next === version) return;
           const [result] = db.pragma('wal_checkpoint(PASSIVE)');
           remaining = result.busy !== 0 || result.checkpointed < result.log;
+          // A reader can pin old frames. Never wait on that reader or an active writer.
+          if (!remaining && statSync(workerData.path + '-wal', {throwIfNoEntry:false})?.size > 64 * 1024 * 1024) {
+            remaining = db.pragma('wal_checkpoint(TRUNCATE)')[0].busy !== 0;
+          }
           version = next;
         } catch (error) {
           if (!/^(SQLITE_BUSY|SQLITE_LOCKED)(_|$)/.test(error.code ?? '')) throw error;

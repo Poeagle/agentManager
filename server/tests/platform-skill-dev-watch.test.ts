@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 
-it.skipIf(process.platform === 'win32')('reloads the development backend when only a bundled Skill changes', async () => {
+it.skipIf(process.platform === 'win32')('keeps the development backend running when only a bundled Skill changes', async () => {
   const root = await mkdtemp(join(tmpdir(), 'agent-skill-dev-watch-'));
   try {
     const reference = 'src/data/agent-skills/fixture/references/workflow.md';
@@ -33,7 +33,8 @@ it.skipIf(process.platform === 'win32')('reloads the development backend when on
     try {
       await vi.waitFor(() => expect(output).toContain('initial-skill-reference'), { timeout: 5_000 });
       await writeFile(skill, 'updated-skill-reference');
-      await vi.waitFor(() => expect(output).toContain('updated-skill-reference'), { timeout: 5_000 });
+      await new Promise(resolve => setTimeout(resolve, 1500));
+      expect(output).not.toContain('updated-skill-reference');
     } finally {
       if (server.pid) {
         try { process.kill(-server.pid, 'SIGTERM'); }
@@ -45,3 +46,22 @@ it.skipIf(process.platform === 'win32')('reloads the development backend when on
     await rm(root, { recursive: true, force: true });
   }
 }, 15_000);
+
+it('publishes the latest Skill contents after a burst of edits', async () => {
+  const { watchBuiltinSkills } = await import('../src/services/platform-skills.js');
+  const root = await mkdtemp(join(tmpdir(), 'agent-skill-refresh-'));
+  const source = join(root, 'source');
+  const skill = join(source, 'fixture', 'SKILL.md');
+  await mkdir(join(source, 'fixture'), { recursive: true });
+  const stop = watchBuiltinSkills(root, source);
+  try {
+    await writeFile(skill, 'first');
+    await writeFile(skill, 'latest');
+    await vi.waitFor(async () => {
+      expect(await readFile(join(root, 'builtin/.claude/skills/fixture/SKILL.md'), 'utf8')).toBe('latest');
+    });
+  } finally {
+    await stop();
+    await rm(root, { recursive: true, force: true });
+  }
+});

@@ -1,3 +1,4 @@
+import { refreshDailyStatistics } from '../db/statistics-daily.js';
 import { createHash } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import { userProjectIds } from '../auth.js';
@@ -56,15 +57,18 @@ function localDayBounds(timezone: string, now: number) {
   return {start_at:findBoundary(second - margin, second, false), end_at:findBoundary(second, second + margin, true)};
 }
 
-const at = "json_extract(r.fact,'$.at')";
-const inDay = `${at}>=@start AND ${at}<@end AND json_extract(r.fact,'$.inherited') IS NOT 1`;
-const unit = "json_extract(r.fact,'$.cost.unit')";
-const amount = "json_extract(r.fact,'$.cost.amount')";
-const reference = `${unit}='USD' AND json_extract(r.fact,'$.cost.basis')='public_usd_reference'`;
+const at = "r.at";
+const inDay = `r.at_ms>=@start AND r.at_ms<@end AND r.inherited IS NOT 1`;
+const unit = "r.unit";
+const amount = "r.amount";
+const reference = `${unit}='USD' AND r.basis='public_usd_reference'`;
 const creditReceipt = `${unit}='credits' OR (${reference})`;
 const receiptUsage = "tab_usage_aggregate(json_set(r.fact,'$.report_tools',r.tool_calls))";
 const ownedToday = `
-  WITH today AS MATERIALIZED (SELECT DISTINCT r.source FROM session_statistics_requests r WHERE ${inDay}),
+  WITH today AS MATERIALIZED (
+    SELECT DISTINCT source FROM statistics_daily
+    WHERE day BETWEEN CAST(@start/86400000 AS INTEGER) AND CAST((@end-1)/86400000 AS INTEGER) AND last_ms>=@start AND first_ms<@end
+  ),
   owned AS MATERIALIZED (
     SELECT n.source,n.agent,n.environment,n.native_id FROM today JOIN session_statistics_sources n USING(source) WHERE ${sourceOwner}=@owner
   )
@@ -73,12 +77,12 @@ const usageTotals = `
   ${receiptUsage} AS usage,
     SUM(CASE WHEN ${unit}='credits' THEN ${amount} WHEN ${reference} THEN ${amount}*${CREDITS_PER_USD} END) AS credits,
     COUNT(CASE WHEN ${creditReceipt} THEN 1 END) AS credit_receipts,
-    COUNT(CASE WHEN (${creditReceipt}) AND ${amount} IS NOT NULL AND json_extract(r.fact,'$.cost.complete')=1 THEN 1 END) AS priced_credits
+    COUNT(CASE WHEN (${creditReceipt}) AND ${amount} IS NOT NULL AND r.complete=1 THEN 1 END) AS priced_credits
 `;
 const creditEngine = `CASE WHEN owned.agent='codex' AND (${creditReceipt}) THEN owned.environment END`;
 const countToday = `${ownedToday} SELECT ${usageTotals},
   COUNT(DISTINCT ${creditEngine}) AS credit_engines, MIN(${creditEngine}) AS credit_engine
-  FROM session_statistics_requests r JOIN owned USING(source) WHERE ${inDay}
+  FROM statistics_request_details r JOIN owned USING(source) WHERE ${inDay}
 `;
 const attributedToday = `${ownedToday}, engine_sources AS MATERIALIZED (
   SELECT owned.*, mapping.value ->> 2 AS engine FROM owned
@@ -86,8 +90,8 @@ const attributedToday = `${ownedToday}, engine_sources AS MATERIALIZED (
     ON mapping.value ->> 0 = owned.agent AND mapping.value ->> 1 = owned.environment
 )`;
 const countTodayByEngine = `${attributedToday} SELECT n.engine AS environment, ${usageTotals},
-  ${receiptUsage} FILTER (WHERE json_extract(r.fact,'$.cost.basis')='api' AND ${unit}<>'credits') AS api_usage
-  FROM session_statistics_requests r JOIN engine_sources n USING(source)
+  ${receiptUsage} FILTER (WHERE r.basis='api' AND ${unit}<>'credits') AS api_usage
+  FROM statistics_request_details r JOIN engine_sources n USING(source)
   WHERE n.engine IS NOT NULL AND ${inDay} GROUP BY n.engine
 `;
 
@@ -124,7 +128,7 @@ type DailyUsageGroup = ReturnType<typeof dailyTotals> & {
 
 const usageRequestKeyRegistered = new WeakSet<Database.Database>();
 function codexLedgerProject(db: Database.Database) {
-  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='codex_usage_dedup_events'").get()) return 'NULL';
+  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='codex_usage_records'").get()) return 'NULL';
   if (!usageRequestKeyRegistered.has(db)) {
     db.function('daily_usage_request_key', {deterministic:true}, (requestId: unknown) =>
       typeof requestId === 'string' && /^[!-~]{1,256}$/.test(requestId)
@@ -134,14 +138,14 @@ function codexLedgerProject(db: Database.Database) {
   // Use the preserved usage receipt only when the original project binding is
   // missing. The Engine, native thread and request must all agree.
   return `(SELECT CASE WHEN COUNT(*)=1 THEN MIN(project.id) END
-    FROM codex_usage_dedup_events ledger JOIN projects project ON project.path=ledger.cwd
+    FROM codex_usage_records ledger JOIN projects project ON project.path=ledger.cwd
     WHERE p.agent='codex' AND p.engine IS NOT NULL
-      AND ledger.account=p.environment AND ledger.event_key=daily_usage_request_key(r.request_id)
-      AND json_extract(ledger.tokens,'$._session')=p.native_id
+      AND ledger.account=p.environment AND ledger.event_id=unhex(daily_usage_request_key(r.request_id)) AND ledger.day IS NOT NULL
+      AND json_extract(ledger.metadata,'$._session')=p.native_id
       AND julianday(ledger.at)=julianday(${at}))`;
 }
 
-function readBreakdown(db: Database.Database, params: {owner:string;start:string;end:string;engineSources:string}, groupBy: DailyUsageDimension,
+function readBreakdown(db: Database.Database, params: {owner:string;start:number;end:number;engineSources:string}, groupBy: DailyUsageDimension,
   engines: Array<{environment_id:string;name:string;estimated_quota_percent:number|null;estimated_credits:number|null}>) {
   const order = dimensions[groupBy];
   const [first, second, third] = order;
@@ -153,16 +157,16 @@ function readBreakdown(db: Database.Database, params: {owner:string;start:string
     SELECT source, ${sourceProject('@owner')} AS project, agent, environment, native_id, engine
     FROM (SELECT *, json_extract(binding,'$.platform_session_id') AS binding_tab FROM bindings) b
   ), receipts AS (
-    SELECT r.fact,r.tool_calls,COALESCE(p.project, ${codexLedgerProject(db)}) AS project,
+    SELECT r.fact,r.tool_calls,r.unit,r.amount,r.basis,r.complete,COALESCE(p.project, ${codexLedgerProject(db)}) AS project,
       p.engine
-    FROM session_statistics_requests r JOIN source_projects p USING(source) WHERE ${inDay}
+    FROM statistics_request_details r JOIN source_projects p USING(source) WHERE ${inDay}
   ), receipt_groups AS (
-    SELECT fact,tool_calls,NULLIF(TRIM(json_extract(fact,'$.dimensions.model')),'') AS model,
+    SELECT fact,tool_calls,unit,amount,basis,complete,NULLIF(TRIM(json_extract(fact,'$.dimensions.model')),'') AS model,
       CASE WHEN project IN (SELECT value FROM json_each(@projectIds)) THEN project END AS project,engine
     FROM receipts
   ), levels(depth) AS (VALUES (1),(2),(3))
   SELECT depth,json_array(${first},CASE WHEN depth>=2 THEN ${second} END,CASE WHEN depth=3 THEN ${third} END) AS group_path,
-    ${usageTotals}, ${receiptUsage} FILTER (WHERE json_extract(r.fact,'$.cost.basis')='api' AND ${unit}<>'credits') AS api_usage
+    ${usageTotals}, ${receiptUsage} FILTER (WHERE r.basis='api' AND ${unit}<>'credits') AS api_usage
   FROM receipt_groups r CROSS JOIN levels GROUP BY depth,group_path ORDER BY depth,credits DESC,group_path
   `).all({...params, projectIds:JSON.stringify(allowedProjects)}) as BreakdownRow[];
   const projectNames = new Map((db.prepare('SELECT id,name FROM projects WHERE id IN (SELECT value FROM json_each(?))')
@@ -198,7 +202,8 @@ export async function readDailyUserUsage(owner: string, timezone: string, {now =
   const db = getDb();
   registerUsageAggregate(db);
   const bounds = localDayBounds(timezone, now);
-  const params = {owner, start:bounds.start_at, end:bounds.end_at};
+  const params = {owner, start:Date.parse(bounds.start_at), end:Date.parse(bounds.end_at)};
+  refreshDailyStatistics(db);
   const summaryRow = db.prepare(countToday).get(params) as SummaryRow;
   const quotaEngine = summaryRow.credit_engines === 1 ? summaryRow.credit_engine : null;
   const reports = includeEngines || groupBy || quotaEngine ? await import('./agents/codex/usage-reports.js') : null;

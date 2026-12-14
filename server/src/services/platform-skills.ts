@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { constants } from 'node:fs';
+import { constants, watch } from 'node:fs';
 import { lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rename, rm, rmdir, writeFile } from 'node:fs/promises';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -59,8 +59,35 @@ async function ensureDirectory(path: string) {
   return path;
 }
 
-async function provisionBuiltins(root: string) {
-  const source = fileURLToPath(bundledSkillsRoot);
+// Serialize replacements so a burst of writes cannot publish an older bundle last.
+export function watchBuiltinSkills(root: string, source = fileURLToPath(bundledSkillsRoot)) {
+  let timer: NodeJS.Timeout | undefined;
+  let pending = false;
+  let running: Promise<void> | undefined;
+  const report = (error: unknown) => console.warn('Builtin Skill refresh failed', error);
+  async function refresh() {
+    while (pending) {
+      pending = false;
+      await provisionBuiltins(root, source).catch(report);
+    }
+  }
+  const watcher = watch(source, { recursive: true, persistent: false }, () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      pending = true;
+      running ??= refresh().finally(() => { running = undefined; });
+    }, 200);
+  });
+  watcher.on('error', report);
+  return async () => {
+    watcher.close();
+    clearTimeout(timer);
+    pending = false;
+    await running;
+  };
+}
+
+async function provisionBuiltins(root: string, source = fileURLToPath(bundledSkillsRoot)) {
   const parent = await ensureDirectory(join(await ensureDirectory(builtinProject(root)), '.claude'));
   const target = join(parent, 'skills');
   const entries = (await readdir(source, { withFileTypes: true }))

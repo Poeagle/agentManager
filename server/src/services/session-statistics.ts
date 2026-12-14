@@ -176,15 +176,13 @@ function projectionSink(source: Source, revision: number, generation: string): P
   const {db, key} = source;
   const identity = db.prepare('INSERT OR IGNORE INTO session_statistics_identities VALUES(?,?)');
   const priorReceipt=source.codec.providerEnvironment && db.prepare(`SELECT 1 FROM session_statistics_sources s
-    JOIN session_statistics_requests r USING(source) WHERE s.agent=? AND s.native_id=? AND s.source<>?
-    AND r.request_id=? AND json_extract(fact,'$.inherited') IS NOT 1 LIMIT 1`);
-  const request = db.prepare(`INSERT INTO session_statistics_requests VALUES(?,?,?,?,?,?,?)
-    ON CONFLICT(source,request_id) DO UPDATE SET generation=excluded.generation, position=excluded.position,
-      input_id=excluded.input_id, tool_calls=excluded.tool_calls, fact=excluded.fact
-    WHERE generation!=excluded.generation`);
-  const readItem = db.prepare('SELECT facts FROM session_statistics_items WHERE source=? AND item_id=?');
-  const saveItem = db.prepare(`INSERT INTO session_statistics_items VALUES(?,?,?,?,?)
-    ON CONFLICT(source,item_id) DO UPDATE SET facts=excluded.facts,revision=excluded.revision`);
+    JOIN statistics_receipts r USING(source) WHERE s.agent=? AND s.native_id=? AND s.source<>?
+    AND r.request_id=? AND r.inherited IS NOT 1 LIMIT 1`);
+  const request = db.prepare(`INSERT INTO session_statistics_requests SELECT ?1,?2,?3,?4,?5,?6,?7
+    WHERE NOT EXISTS(SELECT 1 FROM statistics_receipts WHERE source=?1 AND request_id=?2 AND generation=?3)
+    RETURNING request_id`);
+  const readItem = db.prepare('SELECT facts FROM statistics_message_details WHERE source=? AND item_id=?');
+  const saveItem = db.prepare('INSERT INTO session_statistics_items VALUES(?,?,?,?,?)');
   const event = db.prepare('INSERT OR IGNORE INTO session_statistics_events VALUES(?,?,?,?,?,NULL,?)');
   const anomaly = db.prepare('INSERT OR IGNORE INTO session_statistics_cache_drops VALUES(?,?,?,?,?,?)');
   const lookupModel = db.prepare('SELECT counter FROM session_statistics_models WHERE source=? AND dimensions=?');
@@ -197,7 +195,7 @@ function projectionSink(source: Source, revision: number, generation: string): P
     seen: (kind, id) => identity.run(key, kind + ':' + id).changes === 0,
     request(fact, offset, inputId, tools) {
       if(priorReceipt && !fact.inherited && priorReceipt.get(source.agent,source.id,key,fact.id))return false;
-      const changed = !!request.run(key, fact.id, generation, offset, inputId, tools, json(fact)).changes;
+      const changed = !!request.get({1:key,2:fact.id,3:generation,4:offset,5:inputId,6:tools,7:json(fact)});
       if (changed && !fact.inherited && fact.at && fact.at >= recent) dailyUsageChanged = true;
       return changed;
     },
@@ -299,7 +297,7 @@ async function scan(source: Source, context: AgentContext, path: string,sweep?:S
       }
       sink.flush();
       if (state.replacingSource && batch.caughtUp) {
-        const missing = db.prepare('SELECT 1 FROM session_statistics_requests WHERE source=? AND generation!=? LIMIT 1')
+        const missing = db.prepare('SELECT 1 FROM statistics_receipts WHERE source=? AND generation!=? LIMIT 1')
           .get(key, generation);
         if (missing) state.reasons.push('source_replaced');
         delete state.replacingSource;
@@ -457,8 +455,8 @@ export function readSessionListUsage(sessions: readonly (AgentSession & {id:stri
         ON h.tab_id=r.id AND h.project_id IS r.project AND h.owner_id IS r.owner AND h.source<>''
     )
     SELECT sources.id,tab_usage_aggregate(json_set(fact,'$.report_tools',tool_calls)) AS usage
-    FROM sources JOIN session_statistics_requests r ON r.source=sources.source
-    WHERE json_extract(fact,'$.inherited') IS NOT 1
+    FROM sources JOIN statistics_request_details r ON r.source=sources.source
+    WHERE r.inherited IS NOT 1
     GROUP BY sources.id
   `).all(json(requested)) as {id:string;usage:string}[];
   const result = new Map(rows.map(row => [row.id, readJson<import('./session-usage-report.js').UsageReportMetrics>(row.usage)]));
@@ -467,7 +465,7 @@ export function readSessionListUsage(sessions: readonly (AgentSession & {id:stri
   const summaries = db.prepare(
     "SELECT json_extract(requested.value,'$.id') AS id, s.summary FROM json_each(?) requested " +
     "JOIN session_statistics_sources s ON s.source=json_extract(requested.value,'$.source') " +
-    "WHERE NOT EXISTS (SELECT 1 FROM session_statistics_requests r WHERE r.source=s.source)",
+    "WHERE NOT EXISTS (SELECT 1 FROM statistics_receipts r WHERE r.source=s.source)",
   ).all(json(missing)) as {id:string;summary:string}[];
   for (const row of summaries) {
     const {totals, status, reasons} = readJson<SessionMetadata>(row.summary);
@@ -528,8 +526,8 @@ export function readSessionProgress(context: AgentContext) {
 export function readSessionItemStatistics(context: AgentContext, items: Array<{id: string; offset: number}>): AgentStatistics[] {
   const source = sourceFor(context);
   if (!source || !items.length) return [];
-  const lookup = source.db.prepare('SELECT facts FROM session_statistics_items WHERE source=? AND item_id=?');
-  const byOffset = source.db.prepare("SELECT facts FROM session_statistics_items WHERE source=? AND position=? AND json_type(facts,'$.interval')='object' LIMIT 1");
+  const lookup = source.db.prepare('SELECT facts FROM statistics_message_details WHERE source=? AND item_id=?');
+  const byOffset = source.db.prepare("SELECT facts FROM statistics_message_details WHERE source=? AND position=? AND has_interval=1 LIMIT 1");
   return items.flatMap(item => {
     const row = (lookup.get(source.key, item.id) ?? byOffset.get(source.key, item.offset)) as {facts: string} | undefined;
     return row ? [readJson<AgentStatistics>(row.facts)] : [];
@@ -540,7 +538,7 @@ export function readChangedSessionStatistics(context: AgentContext, since: numbe
   const source = sourceFor(context);
   if (!source) return [];
   const where = since ? ' AND revision>?' : '';
-  return (source.db.prepare("SELECT facts FROM session_statistics_items WHERE source=? AND json_type(facts,'$.interval')='object'"+where+
+  return (source.db.prepare("SELECT facts FROM statistics_message_details WHERE source=? AND has_interval=1"+where+
     ' ORDER BY position DESC LIMIT 160').all(...(since ? [source.key, since] : [source.key])) as {facts: string}[])
     .reverse().map(row => readJson<AgentStatistics>(row.facts));
 }
@@ -568,12 +566,12 @@ interface TabIntervalRoot {
 }
 interface IntervalLevel { rows: SessionUsageIntervalRow[]; before: IntervalCursor | null }
 
-const finalBoundary = "json_type(facts, '$.conclusion') = 'object'";
+const finalBoundary = "is_final=1";
 const upperBound = {position: Number.MAX_SAFE_INTEGER, item_id: ''};
 const lowerBound = {position:-1, item_id:''};
 
 function previousFinal(source: IntervalSource, before: IntervalAnchor): IntervalAnchor {
-  return source.db.prepare(`SELECT position,item_id FROM session_statistics_items WHERE source=@source
+  return source.db.prepare(`SELECT position,item_id FROM statistics_message_details WHERE source=@source
     AND ${finalBoundary} AND (position,item_id) < (@position,@item_id) ORDER BY position DESC,item_id DESC LIMIT 1`)
     .get({source:source.key,...before}) as IntervalAnchor | undefined ?? lowerBound;
 }
@@ -587,23 +585,23 @@ function intervalChildren(source: IntervalSource, parent: string) {
   const [kind, boundary, segment] = parent.split(':');
   const rootId = kind === 'final' ? boundary : kind === 'progress' ? boundary : 'open';
   const upper = rootId === 'open' ? upperBound :
-    source.db.prepare(`SELECT position,item_id FROM session_statistics_items
+    source.db.prepare(`SELECT position,item_id FROM statistics_message_details
       WHERE source=? AND item_id=? AND ${finalBoundary}`).get(source.key, rootId) as IntervalAnchor | undefined;
   if (!upper) return null;
   const lower = previousFinal(source, upper);
-  const segmentId = (alias: string) => `json_extract(${alias}.facts, '$.segment.id')`;
+  const segmentId = (alias: string) => `${alias}.segment_id`;
   // Multiple Items can carry snapshots of a Progress. Choose the latest one.
   const progress = `WITH progress AS (
     SELECT i.position,i.item_id,i.facts,'progress' kind,${segmentId('i')} segment_id,
-      (SELECT MAX(s.position) FROM session_statistics_items s WHERE ${intervalWithin('s')}
-        AND json_extract(s.facts, '$.progress_id')=${segmentId('i')}) last_item
-    FROM session_statistics_items i WHERE ${intervalWithin('i')} AND ${segmentId('i')} IS NOT NULL
-      AND i.item_id=(SELECT s.item_id FROM session_statistics_items s WHERE s.source=i.source
+      (SELECT MAX(s.position) FROM statistics_message_details s WHERE ${intervalWithin('s')}
+        AND s.progress_id=${segmentId('i')}) last_item
+    FROM statistics_message_details i WHERE ${intervalWithin('i')} AND ${segmentId('i')} IS NOT NULL
+      AND i.item_id=(SELECT s.item_id FROM statistics_message_details s WHERE s.source=i.source
         AND ${segmentId('s')}=${segmentId('i')} ORDER BY s.revision DESC,s.position DESC,s.item_id DESC LIMIT 1)
   )`;
-  const member = "json_extract(i.facts, '$.progress_id')=p.segment_id";
+  const member = "i.progress_id=p.segment_id";
   const items = `SELECT i.position,i.item_id,i.facts,'item' kind,NULL segment_id,NULL last_item
-    FROM session_statistics_items i WHERE ${intervalWithin('i')} AND json_type(i.facts, '$.interval')='object'`;
+    FROM statistics_message_details i WHERE ${intervalWithin('i')} AND i.has_interval=1`;
   const select = kind === 'progress'
     ? `${items} AND EXISTS(SELECT 1 FROM progress p WHERE p.segment_id=@segment AND ${member})`
     : `SELECT p.position,p.item_id,p.facts,p.kind,p.segment_id,
@@ -634,12 +632,12 @@ function readUsageLevel(source: IntervalSource, {parent,before}:SessionUsagePage
     ? {original:tabRoot.copiedFrom,through:tabRoot.copiedThrough} : null;
   const copiedItem = (terminal: boolean) => copy ? `AND NOT (
     i.position<=@through AND EXISTS (
-      SELECT 1 FROM session_statistics_items original WHERE original.source=@original AND original.item_id=i.item_id
+      SELECT 1 FROM statistics_message_details original WHERE original.source=@original AND original.item_id=i.item_id
         ${terminal ? 'AND '+finalBoundary : ''}
     )
   )` : '';
   const select = children?.select ?? `SELECT position,item_id,facts,'final' kind,NULL segment_id,NULL last_item
-    FROM session_statistics_items i WHERE source=@source AND ${finalBoundary} ${copiedItem(true)}`;
+    FROM statistics_message_details i WHERE source=@source AND ${finalBoundary} ${copiedItem(true)}`;
   const cursor = before ? 'WHERE (position,item_id,kind) < (@cursor_position,@cursor_id,@cursor_kind)' : '';
   const results = source.db.prepare(`${children?.progress ?? ''} SELECT * FROM (${select}) ${cursor}
     ORDER BY position DESC,item_id DESC,kind DESC LIMIT @limit`)
@@ -650,7 +648,7 @@ function readUsageLevel(source: IntervalSource, {parent,before}:SessionUsagePage
   if (!parent && !before) {
     // Copied Finals still separate the original prefix from this binding's open tail.
     const latest = (copy ? previousFinal(source,upperBound) : results[0]) ?? lowerBound;
-    const open = source.db.prepare(`SELECT facts FROM session_statistics_items i WHERE source=@source
+    const open = source.db.prepare(`SELECT facts FROM statistics_message_details i WHERE source=@source
       AND (position,item_id) > (@position,@item_id) ${copiedItem(false)} ORDER BY position DESC,item_id DESC LIMIT 1`)
       .get({source:source.key,position:latest.position,item_id:latest.item_id,...copy}) as {facts:string}|undefined;
     if (open) {
@@ -696,9 +694,9 @@ const tabIntervalBindings = `${tabUsageSourcesSql}, ordered AS (
       SELECT occurred_at FROM session_statistics_events e WHERE e.source=s.source AND e.occurred_at IS NOT NULL
       ORDER BY occurred_at LIMIT 1
     ),'') AS started,
-    (SELECT MAX(r.position) FROM session_statistics_requests r
+    (SELECT MAX(r.position) FROM statistics_receipts r
       WHERE r.source=s.source AND r.generation=json_extract(s.summary,'$.generation')
-        AND json_extract(r.fact,'$.inherited')=1) AS copiedThrough,
+        AND r.inherited=1) AS copiedThrough,
     (SELECT original.source FROM session_statistics_events e
       JOIN session_statistics_sources original ON original.agent=s.agent
         AND original.native_id=json_extract(e.fact,'$.related_native_id')
@@ -709,7 +707,7 @@ const tabIntervalBindings = `${tabUsageSourcesSql}, ordered AS (
         AND original.source<>s.source
       ORDER BY e.occurred_at DESC LIMIT 1) AS copiedFrom
     FROM tab_sources t JOIN session_statistics_sources s ON s.source=t.source
-    WHERE EXISTS (SELECT 1 FROM session_statistics_items i WHERE i.source=s.source)
+    WHERE EXISTS (SELECT 1 FROM statistics_message_details i WHERE i.source=s.source)
   )`;
 
 /** Read previous bindings from their saved projections, independently of the native files. */
@@ -777,7 +775,7 @@ export function readTabUsageReport(context: AgentContext, query: TabUsageReportQ
         kind,${stamp} AS at,NULL AS label,position,
         CASE WHEN kind='progress' THEN json_set(json_extract(facts,'$.segment'),'$.shared_messages',1)
           ELSE json_extract(facts,'$.interval') END AS usage,
-        CASE WHEN kind='item' AND ${finalBoundary} THEN 'final' END AS phase,
+        CASE WHEN kind='item' AND json_type(facts,'$.conclusion')='object' THEN 'final' END AS phase,
         kind='progress' AND (last_item IS NOT NULL OR json_type(facts,'$.segment.unassigned')='object') AS expandable
       FROM (${children.select})${parentTail}
     ), report_rows AS (
@@ -790,23 +788,23 @@ export function readTabUsageReport(context: AgentContext, query: TabUsageReportQ
   registerUsageReportTime(db,query.timezone);
   const copied=(terminal:boolean)=>`NOT (
     b.copiedFrom IS NOT NULL AND b.copiedThrough IS NOT NULL AND i.position<=b.copiedThrough
-    AND EXISTS (SELECT 1 FROM session_statistics_items original WHERE original.source=b.copiedFrom
+    AND EXISTS (SELECT 1 FROM statistics_message_details original WHERE original.source=b.copiedFrom
       AND original.item_id=i.item_id ${terminal?'AND '+finalBoundary:''})
   )`;
   const sql=`${tabIntervalBindings}, intervals AS (
     SELECT b.source||':final:'||i.item_id AS id,'final' AS kind,json_extract(i.facts,'$.conclusion.end_at') AS at,
       json_extract(i.facts,'$.conclusion') AS usage,0 AS historical
-    FROM ordered b JOIN session_statistics_items i ON i.source=b.source
+    FROM ordered b JOIN statistics_message_details i ON i.source=b.source
     WHERE ${finalBoundary} AND ${copied(true)}
     UNION ALL
     SELECT b.source||':open','open',
       COALESCE(json_extract(i.facts,'$.segment.last_request_at'),json_extract(i.facts,'$.item_at'),
         json_extract(i.facts,'$.segment.end_at'),json_extract(i.facts,'$.segment.start_at')),
       NULL,b.source<>@current
-    FROM ordered b JOIN session_statistics_items i ON i.source=b.source AND i.item_id=(
-      SELECT i.item_id FROM session_statistics_items i WHERE i.source=b.source AND ${copied(false)}
+    FROM ordered b JOIN statistics_message_details i ON i.source=b.source AND i.item_id=(
+      SELECT i.item_id FROM statistics_message_details i WHERE i.source=b.source AND ${copied(false)}
         AND NOT EXISTS (
-          SELECT 1 FROM session_statistics_items f WHERE f.source=b.source AND ${finalBoundary}
+          SELECT 1 FROM statistics_message_details f WHERE f.source=b.source AND ${finalBoundary}
             AND (f.position,f.item_id)>=(i.position,i.item_id)
         )
       ORDER BY i.position DESC,i.item_id DESC LIMIT 1

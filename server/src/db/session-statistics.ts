@@ -1,6 +1,6 @@
+import {installDailyStatistics} from './statistics-daily.js';
+import {installStatisticsStorage} from './statistics-migration.js';
 import type Database from 'better-sqlite3';
-
-export const receiptHour = (fact:string) => `COALESCE(strftime('%Y-%m-%dT%H',json_extract(${fact},'$.at')),'')`;
 
 export function migrateSessionStatistics(db: Database.Database, backfillTabUsage: boolean, backfillProviders=false) {
   db.exec(`
@@ -23,36 +23,21 @@ export function migrateSessionStatistics(db: Database.Database, backfillTabUsage
       projection_state TEXT NOT NULL,
       summary TEXT NOT NULL
     );
-    CREATE TABLE IF NOT EXISTS session_statistics_requests (
-      source TEXT NOT NULL REFERENCES session_statistics_sources(source) ON DELETE CASCADE,
-      request_id TEXT NOT NULL,
-      generation TEXT NOT NULL,
-      position INTEGER NOT NULL,
-      input_id TEXT,
-      tool_calls INTEGER NOT NULL,
-      fact TEXT NOT NULL,
-      PRIMARY KEY(source, request_id)
-    ) WITHOUT ROWID;
+  `);
+  installStatisticsStorage(db);
+  db.exec(`
     CREATE INDEX IF NOT EXISTS session_statistics_source_scope ON session_statistics_sources(agent,environment,native_id);
-    CREATE TABLE IF NOT EXISTS session_statistics_items (
-      source TEXT NOT NULL REFERENCES session_statistics_sources(source) ON DELETE CASCADE,
-      item_id TEXT NOT NULL,
-      position INTEGER NOT NULL,
-      revision INTEGER NOT NULL,
-      facts TEXT NOT NULL,
-      PRIMARY KEY(source, item_id)
-    ) WITHOUT ROWID;
-    CREATE INDEX IF NOT EXISTS session_statistics_timeline ON session_statistics_items(source, position);
-    CREATE INDEX IF NOT EXISTS session_statistics_live ON session_statistics_items(source, revision, position);
-    CREATE INDEX IF NOT EXISTS session_statistics_finals ON session_statistics_items(source, position DESC, item_id DESC)
-      WHERE json_type(facts, '$.conclusion') = 'object';
-    CREATE INDEX IF NOT EXISTS session_statistics_progress_timeline ON session_statistics_items(source, position DESC, item_id DESC)
-      WHERE json_extract(facts, '$.segment.id') IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS session_statistics_timeline ON statistics_messages(source, position);
+    CREATE INDEX IF NOT EXISTS session_statistics_live ON statistics_messages(source, revision, position);
+    CREATE INDEX IF NOT EXISTS session_statistics_finals ON statistics_messages(source, position DESC, item_id DESC)
+      WHERE is_final=1;
+    CREATE INDEX IF NOT EXISTS session_statistics_progress_timeline ON statistics_messages(source, position DESC, item_id DESC)
+      WHERE segment_id IS NOT NULL;
     CREATE INDEX IF NOT EXISTS session_statistics_progress_identity
-      ON session_statistics_items(source, json_extract(facts, '$.segment.id'), revision DESC, position DESC, item_id DESC)
-      WHERE json_extract(facts, '$.segment.id') IS NOT NULL;
+      ON statistics_messages(source, segment_id, revision DESC, position DESC, item_id DESC)
+      WHERE segment_id IS NOT NULL;
     CREATE INDEX IF NOT EXISTS session_statistics_progress_items
-      ON session_statistics_items(source, json_extract(facts, '$.progress_id'), position);
+      ON statistics_messages(source, progress_id, position);
     CREATE TABLE IF NOT EXISTS session_statistics_identities (
       source TEXT NOT NULL REFERENCES session_statistics_sources(source) ON DELETE CASCADE,
       identity TEXT NOT NULL,
@@ -99,8 +84,8 @@ export function migrateSessionStatistics(db: Database.Database, backfillTabUsage
     CREATE INDEX IF NOT EXISTS session_tab_usage_by_source ON session_tab_usage_sources(source);
     CREATE INDEX IF NOT EXISTS session_usage_children ON sessions(parent_session_id, project_id, created_by_user_id);
     CREATE INDEX IF NOT EXISTS session_statistics_receipts_by_time
-      ON session_statistics_requests(json_extract(fact,'$.at'), source)
-      WHERE json_extract(fact,'$.inherited') IS NOT 1;
+      ON statistics_receipts(source, at_ms)
+      WHERE inherited IS NOT 1;
     CREATE INDEX IF NOT EXISTS session_statistics_owner_bindings
       ON session_statistics_events(source, occurred_at, id)
       WHERE evidence='platform' AND owner_id IS NOT NULL
@@ -108,8 +93,8 @@ export function migrateSessionStatistics(db: Database.Database, backfillTabUsage
     CREATE INDEX IF NOT EXISTS session_usage_native_owner
       ON sessions(agent_id, COALESCE(agent_environment_id,'native'), native_session_id, created_by_user_id)
       WHERE created_by_user_id IS NOT NULL;
-    CREATE INDEX IF NOT EXISTS session_statistics_inherited_receipts ON session_statistics_requests(source)
-      WHERE json_extract(fact, '$.inherited') = 1;
+    CREATE INDEX IF NOT EXISTS session_statistics_inherited_receipts ON statistics_receipts(source)
+      WHERE inherited = 1;
     CREATE INDEX IF NOT EXISTS statistics_native ON session_statistics_sources(agent,native_id,environment);
     CREATE INDEX IF NOT EXISTS statistics_claude_sessions ON sessions(COALESCE(native_session_id,claude_session_id))
       WHERE COALESCE(agent_id,cli_type)='claude';
@@ -127,17 +112,18 @@ export function migrateSessionStatistics(db: Database.Database, backfillTabUsage
       source TEXT REFERENCES session_statistics_sources(source) ON DELETE CASCADE,
       hour TEXT NOT NULL,revision TEXT NOT NULL,timezone TEXT,metrics TEXT,PRIMARY KEY(source,hour)
     ) WITHOUT ROWID;
-    CREATE INDEX IF NOT EXISTS statistics_by_hour ON session_statistics_requests(source,${receiptHour('fact')})
-      WHERE json_extract(fact,'$.inherited') IS NOT 1;
-    CREATE INDEX IF NOT EXISTS statistics_missing_price ON session_statistics_requests(source,request_id)
-      WHERE json_extract(fact,'$.pricing.reason')='rate_unavailable';
+    CREATE INDEX IF NOT EXISTS statistics_by_hour ON statistics_receipts(source,provider_hour)
+      WHERE provider_hour IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS statistics_missing_price ON statistics_receipts(source,request_id)
+      WHERE missing_price=1;
   `);
+  installDailyStatistics(db);
   for(const action of ['INSERT','UPDATE','DELETE']) {
     const sides=action==='INSERT'?['NEW']:action==='DELETE'?['OLD']:['OLD','NEW'];
-    db.exec(`CREATE TRIGGER IF NOT EXISTS provider_hour_${action} AFTER ${action} ON session_statistics_requests BEGIN
+    db.exec(`CREATE TRIGGER IF NOT EXISTS provider_hour_${action} AFTER ${action} ON statistics_receipts BEGIN
       ${sides.map(side=>`INSERT INTO provider_usage_hours(source,hour,revision)
-        SELECT source,${receiptHour(side+'.fact')},hex(randomblob(12)) FROM session_statistics_sources
-        WHERE source=${side}.source AND agent='claude' AND json_extract(${side}.fact,'$.inherited') IS NOT 1
+        SELECT source,${side}.provider_hour,hex(randomblob(12)) FROM session_statistics_sources
+        WHERE source=${side}.source AND ${side}.provider_hour IS NOT NULL
         ON CONFLICT(source,hour) DO UPDATE SET revision=excluded.revision,metrics=NULL;`).join('\n')}
     END;`);
   }
@@ -167,9 +153,9 @@ export function migrateSessionStatistics(db: Database.Database, backfillTabUsage
   `);
   if(backfillProviders) db.exec(`
     INSERT OR IGNORE INTO provider_usage_hours(source,hour,revision)
-      SELECT source,${receiptHour('fact')},hex(randomblob(12)) FROM session_statistics_requests
-      JOIN session_statistics_sources USING(source) WHERE agent='claude' AND json_extract(fact,'$.inherited') IS NOT 1
-      GROUP BY source,${receiptHour('fact')};
+      SELECT source,provider_hour,hex(randomblob(12)) FROM statistics_receipts
+      JOIN session_statistics_sources USING(source) WHERE provider_hour IS NOT NULL
+      GROUP BY source,provider_hour;
     INSERT OR IGNORE INTO statistics_attribution
       SELECT source,CASE WHEN MIN(project_id)=MAX(project_id) THEN MIN(project_id) END,environment,'retained',datetime('now')
       FROM session_tab_usage_sources JOIN session_statistics_sources USING(source) WHERE project_id IS NOT NULL GROUP BY source;
