@@ -79,7 +79,7 @@ it('keeps uncertain submissions out of manual retry',async()=>{
 });
 function readConversationDom(agentLabel:string){
   const progress=screen.getByLabelText(`${agentLabel} 进展`);
-  const tool=within(progress).getByText('Read').closest('details')!;
+  const tool=within(progress).getByText('Read').closest('.session-chat-tool')!;
   return {
     progressClass:progress.className,
     progressHeading:progress.querySelector('.session-chat-progress-toggle')?.textContent?.replace(/^(?:Claude|codex)/,'').replace(/\s+/g,' ').trim(),
@@ -195,7 +195,7 @@ it('renders identical tool and thinking structure for Claude and Codex',async()=
   const codexView=readConversationDom('codex');
   second.unmount();
   expect(claude).toEqual(codexView);
-  expect(claude.toolClass).toBe('conversation-card session-chat-tool');
+  expect(claude.toolClass).toBe('session-chat-tool');
   expect(claude.hasCompactTool).toBe(false);
   expect(claude.progressContent).toContain('I should inspect the repository first.');
   expect(claude.progressContent).toContain('Read');
@@ -320,7 +320,7 @@ it('renders Claude through the same conversation structure as every other agent'
   expect(screen.getByText('The project is ready.')).toBeVisible();
   expect(screen.getAllByRole('img',{name:'Claude'})[0]).toBeVisible();
   expect(document.querySelector('.session-chat-tool-compact')).toBeNull();
-  expect(document.querySelector('.session-chat-tool summary')).toHaveTextContent('Read完成');
+  expect(document.querySelector('.session-chat-tool button')).toHaveTextContent('Read完成');
   expect(document.querySelector('.session-chat-message.assistant')).toBeInTheDocument();
   expect(document.querySelector('.claudian-message')).not.toBeInTheDocument();
   expect(screen.getByRole('button',{name:'复制Agent 回复'})).toBeInTheDocument();
@@ -356,8 +356,8 @@ it('groups Claude tool rounds with the final answer using the shared progress st
     ],
   }));
   const progress=await screen.findByLabelText('Claude 进展');
-  const tool=within(progress).getAllByText('Read')[0].closest('details')!;
-  expect(tool).not.toHaveAttribute('open');
+  const tool=within(progress).getAllByText('Read')[0].closest('.session-chat-tool')!;
+  expect(tool.querySelector('button')).toHaveAttribute('aria-expanded','false');
   expect(tool).toHaveClass('session-chat-tool');
   expect(tool.querySelector('.session-chat-tool-detail')).toBeNull();
   expect(screen.getByText('项目介绍已完成。')).toBeVisible();

@@ -1,4 +1,4 @@
-import {fireEvent,render,screen} from '@testing-library/react';
+import {fireEvent,render,screen,within} from '@testing-library/react';
 import {expect,it} from 'vitest';
 import {ConversationToolCall} from '../src/components/ConversationToolCall';
 
@@ -8,37 +8,40 @@ const block={
   result:'# Project',
 };
 
-it('uses the shared tool disclosure and reveals input and result on demand',()=>{
-  const {container}=render(<ConversationToolCall block={block}/>);
-  const card=container.querySelector('details');
-  expect(card).toHaveAttribute('data-status','completed');
-  expect(screen.getByText('Read')).toBeVisible();
-  expect(screen.queryByText('工具调用完成')).not.toBeInTheDocument();
-  expect(card).not.toHaveAttribute('open');
-  fireEvent.click(screen.getByText('Read'));
-  expect(card).toHaveAttribute('open');
-  expect(screen.getByText(/"file_path": "\/project\/README.md"/)).toBeVisible();
-  expect(screen.getByText('# Project')).toBeVisible();
+it('opens a centered dialog with the original tool input and result',()=>{
+  const {container}=render(<ConversationToolCall block={block} active/>);
+  const trigger=screen.getByRole('button',{name:/Read/});
+  expect(trigger).toHaveAttribute('aria-expanded','false');
+  expect(screen.queryByText('# Project')).not.toBeInTheDocument();
+  trigger.focus();
+  fireEvent.click(trigger);
+  const dialog=screen.getByRole('dialog',{name:'工具调用详情'});
+  expect(dialog).toHaveAttribute('aria-modal','true');
+  expect(container).not.toContainElement(dialog);
+  expect(within(dialog).getByRole('region',{name:'传入参数'})).toHaveTextContent('"file_path": "/project/README.md"');
+  expect(within(dialog).getByRole('region',{name:'输出结果'})).toHaveTextContent('# Project');
+  fireEvent.keyDown(dialog,{key:'Escape'});
+  expect(dialog).not.toBeInTheDocument();
+  expect(trigger).toHaveFocus();
 });
 
-it('keeps running tools collapsed like every other tool row',()=>{
-  const {container}=render(<ConversationToolCall block={{...block,status:'running',result:undefined}}/>);
-  const card=container.querySelector('details');
-  expect(card).toHaveClass('session-chat-tool');
-  expect(card).not.toHaveAttribute('open');
-  expect(screen.getByText('运行中')).toBeVisible();
-  expect(card.querySelector('.session-chat-tool-input')).not.toBeVisible();
-  expect(screen.queryByText('正在调用工具')).not.toBeInTheDocument();
-  fireEvent.click(screen.getByText('Read'));
-  expect(card).toHaveAttribute('open');
-  expect(screen.getByText(/"file_path": "\/project\/README.md"/)).toBeVisible();
+it.each([
+  {status:'running',result:undefined,display:'等待工具输出…'},
+  {status:'completed',result:undefined,display:'暂无结果记录'},
+  {status:'completed',result:'',display:'无输出'},
+  {status:'failed',result:'Permission denied',display:'Permission denied'},
+] as const)('distinguishes $status with result $result',({status,result,display})=>{
+  render(<ConversationToolCall block={{...block,status,result,input:{}}} active/>);
+  fireEvent.click(screen.getByRole('button',{name:/Read/}));
+  const dialog=within(screen.getByRole('dialog',{name:'工具调用详情'}));
+  expect(dialog.getByRole('region',{name:'传入参数'})).toHaveTextContent('{}');
+  expect(dialog.getByRole('region',{name:'输出结果'})).toHaveTextContent(display);
 });
 
-it.each(['running','completed','failed'] as const)('keeps %s tool rows in the same single-line disclosure shape', status=>{
-  const {container}=render(<ConversationToolCall block={{...block,status,result:status==='running'?undefined:'output'}}/>);
-  const card=container.querySelector('details')!;
-  expect(card).not.toHaveAttribute('open');
-  expect(card.querySelector('.session-chat-tool-input')).not.toBeVisible();
-  const result=card.querySelector('.session-chat-tool-result');
-  if(result)expect(result).not.toBeVisible();
+it('dismisses the tool dialog when the conversation becomes inactive',()=>{
+  const view=render(<ConversationToolCall block={block} active/>);
+  fireEvent.click(screen.getByRole('button',{name:/Read/}));
+  expect(screen.getByRole('dialog')).toBeVisible();
+  view.rerender(<ConversationToolCall block={block} active={false}/>);
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 });

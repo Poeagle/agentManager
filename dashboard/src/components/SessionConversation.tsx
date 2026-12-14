@@ -114,11 +114,13 @@ import {
 } from "../lib/conversation-timing";
 import {
   ConversationActivityLine,
+  englishActivity,
   currentConversationActivity,
   conversationActivityDuration,
   type ConversationActivity,
 } from "./ConversationActivityLine";
 import { ConversationProgressPending, ProgressMarker } from "./ConversationProgressPending";
+import { ToolCallDialog } from "./ConversationToolCall";
 import { conversationHistoryCursor } from '../../../server/src/shared/conversation-history-cursor';
 import { ConversationThinking } from "./ConversationThinking";
 import { estimatedServerNow, formatDisplayTimestamp } from "../lib/display-clock";
@@ -1937,6 +1939,17 @@ export function SessionConversation({
     if(!tailMessage)return true;
     return !!tailMessage.timestamp&&startedAt>Date.parse(tailMessage.timestamp);
   });
+  const toolSession = `${session.id}:${agentNativeId(session)}`;
+  const [toolSelection, setToolSelection] = useState<{session:string; turn:string|null|undefined; tool:ConversationActivity}|null>(null);
+  const selectedTool = active && canRead && toolSelection?.session === toolSession
+    ? latestActivities.find(item => item.id === toolSelection.tool.id &&
+      (item.turn_id ?? liveTurn) === toolSelection.turn) ?? toolSelection.tool
+    : null;
+  useEffect(() => {
+    if (!toolSelection) return;
+    if (!selectedTool) setToolSelection(null);
+    else if (selectedTool !== toolSelection.tool) setToolSelection({...toolSelection, tool:selectedTool});
+  }, [selectedTool,toolSelection]);
   const latestSlotActivity=[...slotActivities].reverse().find(item=>item.status==='running')||slotActivities.at(-1);
   const showLiveProgress=canShowLiveProgress&&slotActivities.length>0;
   let pendingGroupId:string|null=null;
@@ -2310,6 +2323,9 @@ export function SessionConversation({
 
   return (
     <ConversationImagePreviewRoot active={active} onOpen={navigate}>
+      {selectedTool && <ToolCallDialog name={selectedTool.tool_name ?? englishActivity(selectedTool.label)}
+        status={selectedTool.status} input={selectedTool.arguments_preview ?? selectedTool.input_preview}
+        result={selectedTool.result_preview} onClose={()=>setToolSelection(null)}/>}
       <div className="session-chat-container" onKeyDownCapture={event=>{
         if(!active||!canSend||event.key!=='Enter'||!(event.ctrlKey||event.metaKey)||event.nativeEvent.isComposing||document.querySelector('[aria-modal="true"]'))return;
         if(!(event.target instanceof HTMLElement)||event.target.closest('.session-chat-editor,input,textarea,select,[contenteditable],.session-batch-send'))return;
@@ -2472,6 +2488,8 @@ export function SessionConversation({
                       </div>
                     ))}
                     {pending&&<ConversationProgressPending agent={progressAgent} number={steps.length+1} tool={latestSlotActivity}
+                      toolOpen={selectedTool === latestSlotActivity}
+                      onOpenTool={tool => setToolSelection({session:toolSession, turn:tool.turn_id ?? liveTurn, tool})}
                       thinking={pendingThinking && <ConversationThinking agentName={agentName} text={pendingThinking.body} previewText={pendingThinking.text}
                         streaming={lastThought?.id===streamingId}/>}
                       startedAt={tailMessage?.turn_id&&tailMessage.turn_id!==liveTurn?liveProgress.started_at:tailMessage?.timestamp||liveProgress.started_at}

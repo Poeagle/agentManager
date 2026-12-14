@@ -121,10 +121,10 @@ for(const agent of ['claude','codex'] as const)test(`renders ${agent} streaming 
   const final=page.locator('.session-chat-message.assistant[data-phase="final"]');
   await expect(final.getByLabel(`${agentLabel} 的思考过程`)).toBeAttached();
   await expect(page.getByLabel(`${agentLabel} 正在思考`)).toHaveCount(0);
-  await expect(page.locator('.session-chat-tool summary').last()).toContainText('Read');
+  await expect(page.locator('.session-chat-tool button').last()).toContainText('Read');
   await expect(page.getByRole('img',{name:'Final answer'})).toBeVisible();
   await expect(page.locator('.session-chat-tool-compact')).toHaveCount(0);
-  await expect(page.locator('.session-chat-message[data-phase="final"] .session-chat-tool summary').last()).toContainText('Read完成');
+  await expect(page.locator('.session-chat-message[data-phase="final"] .session-chat-tool button').last()).toContainText('Read完成');
   await expect(page.getByText('Inspection complete.',{exact:true}).last()).toBeVisible();
   await expect(page.locator('.claudian-message')).toHaveCount(0);
   await expect(final).toBeVisible();
@@ -145,9 +145,12 @@ for(const agent of ['claude','codex'] as const)test(`renders ${agent} streaming 
   await expect(summary).toHaveCSS('color','rgb(173, 178, 184)');
   await expect(reasoningBody).toHaveCSS('color','rgb(173, 178, 184)');
   await expect(answer).not.toHaveCSS('color','rgb(173, 178, 184)');
-  await final.locator('.session-chat-tool summary').click();
-  await expect(page.getByText('# Project')).toBeVisible();
+  await final.locator('.session-chat-tool button').click();
+  const toolDetails=page.getByRole('dialog',{name:'工具调用详情'});
+  await expect(toolDetails.getByRole('region',{name:'传入参数'})).toContainText('"file_path": "README.md"');
+  await expect(toolDetails.getByRole('region',{name:'输出结果'})).toContainText('# Project');
   await page.screenshot({path:testInfo.outputPath(`${agent}-output.png`),fullPage:true});
+  await page.keyboard.press('Escape');
   if(agent==='claude'){
     const started_at=new Date().toISOString();
     const input={id:'retry-user',role:'user',text:'Check the provider',timestamp:started_at,turn_id:'retry-turn'};

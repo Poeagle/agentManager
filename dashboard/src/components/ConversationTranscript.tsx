@@ -559,7 +559,7 @@ export const ConversationBubble = memo(function ConversationBubble({
                 block.type === "tool_use" ? (
                   <ConversationToolCall
                     key={`${message.id}:tool:${block.id}`}
-                    block={block}
+                    block={block} active={active}
                   />
                 ) : (
                   <ConversationMarkdown

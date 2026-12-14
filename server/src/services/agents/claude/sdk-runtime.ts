@@ -18,6 +18,7 @@ import {
 } from "../../conversation-attachments.js";
 import type { ConversationActivity } from "../../conversation-activity.js";
 import {
+  activityArgumentsPreview,
   activityResultPreview,
   type ConversationActivity as AgentActivity,
 } from "../../conversation-activity.js";
@@ -787,7 +788,9 @@ class ClaudeRuntime {
       after_message_id: boundary?.id ?? requestId,
       request_message_id: requestId,
       ...previous,
-      label: toolLabel(name, input),
+      label: activityResultPreview(toolLabel(name, input)) ?? '调用工具',
+      tool_name: activityResultPreview(name),
+      arguments_preview: activityArgumentsPreview(input),
       ...(typeof detail === "string" && detail.trim()
         ? { input_preview: activityResultPreview(detail.trim()) }
         : {}),

@@ -22,3 +22,26 @@ it('includes only bounded redacted text results and ignores non-text or malforme
   expect(activityResultPreview('x'.repeat(10000)+'newest result')).toContain('newest result');
   expect(activityResultPreview('https://user:pass@example.test/path?token=hidden')).toBe('https://example.test/path');
 });
+
+it('keeps readable arguments and outcomes for dynamic calls while redacting nested credentials', () => {
+  const item={id:'call',type:'dynamicToolCall',tool:'lookup',arguments:{query:'docs',max_tokens:100,
+    credentials:{password:'line one\nline two'},url:'https://user:pass@example.test/doc?token=hidden'}};
+  const started=conversationActivity(item,false)!;
+  expect(started.tool_name).toBe('lookup');
+  expect(JSON.parse(started.arguments_preview!)).toEqual({
+    query:'docs',max_tokens:100,credentials:'[隐藏]',url:'https://example.test/doc',
+  });
+  const done=conversationActivity({id:'call',type:'dynamicToolCall',
+    success:false,contentItems:[{type:'inputText',text:'first line\nsecond line'}]},true,started)!;
+  expect(done).toMatchObject({tool_name:'lookup',status:'failed',arguments_preview:started.arguments_preview,
+    result_preview:'first line\nsecond line'});
+});
+
+it('bounds multiline previews and keeps empty tool output distinct from unavailable output', () => {
+  const item={id:'tool',type:'mcpToolCall',server:'tools',tool:'read',arguments:{path:'x'.repeat(3000)},
+    result:{content:[{type:'text',text:''}]}};
+  const activity=conversationActivity(item,true)!;
+  expect(activity.arguments_preview).toHaveLength(2000);
+  expect(activity.arguments_preview).toMatch(/…$/);
+  expect(activity.result_preview).toBe('');
+});

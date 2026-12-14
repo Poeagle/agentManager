@@ -64,6 +64,29 @@ function invocation(payload: object) {
   return app.inject({ method: 'POST', url: '/api/agent-docs/invoke', payload, headers: { authorization: 'Bearer ' + memberToken } });
 }
 
+it('finds live tool details through the authorized conversation socket', async () => {
+  const endpoint_id = 'WS /api/sessions/:id/conversation/stream';
+  const headers = {authorization:'Bearer '+memberToken};
+  const catalog = await app.inject({url:'/api/agent-docs/apis',query:{q:'查看工具调用详情'},headers});
+  expect(catalog.json().endpoints[0]).toMatchObject({endpoint_id, transport:'socket'});
+  const detail = await app.inject({url:'/api/agent-docs/apis',query:{endpoint_id},headers});
+  expect(JSON.stringify(detail.json().endpoint)).toContain('arguments_preview');
+  const url = base.replace(/^http/, 'ws') + '/api/sessions/tab/conversation/stream?protocol=2';
+  const allowed = new WebSocket(url, {headers:{...headers,'x-agent-docs-endpoint':endpoint_id}});
+  const denied = new WebSocket(url, {headers:{cookie:'agentmanager_session='+createSession(other.id)}});
+  try {
+    const [message] = await Promise.all([
+      once(allowed, 'message'),
+      expect(once(denied, 'open')).rejects.toThrow('Unexpected server response: 404'),
+    ]);
+    // This authorized agent has no bound native session in the fixture.
+    expect(JSON.parse(String(message[0]))).toMatchObject({type:'unavailable'});
+  } finally {
+    allowed.terminate();
+    denied.terminate();
+  }
+});
+
 it('discovers injected context and applies session access to startup and continuation requests', async () => {
   const endpoint_id = 'GET /api/sessions/:id/conversation';
   const catalog = await app.inject({url:'/api/agent-docs/apis',query:{q:'会话上下文'},headers:{authorization:'Bearer '+memberToken}});

@@ -1017,6 +1017,8 @@ describe('Claude Agent SDK runtime',()=>{
     expect(frames.at(-1)?.activities).toEqual([
       expect.objectContaining({
         id:'tool-late',
+        tool_name:'Bash',
+        arguments_preview:JSON.stringify({command:'pwd'},null,2),
         status:'completed',
         result_preview:'/tmp/demo',
         after_message_id:conversationMessageId('','assistant','late-native-message'),

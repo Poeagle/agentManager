@@ -1,5 +1,5 @@
 import {fireEvent,render,screen} from '@testing-library/react';
-import {expect,it} from 'vitest';
+import {expect,it,vi} from 'vitest';
 import {sessionAgent} from '../src/lib/agents';
 import {ConversationProgressPending} from '../src/components/ConversationProgressPending';
 import {pendingProgressStatistics,withObservedToolCounts} from '../src/lib/conversation-progress';
@@ -8,20 +8,23 @@ import type {ConversationProgressSegment,ConversationProgressStatistics} from '.
 const agent = sessionAgent({agent_id:'codex'});
 const startedAt='2026-11-15T00:00:00Z',now=Date.parse(startedAt)+12000;
 const tool={id:'one',label:'Run command · npm test',status:'running' as const,started_at:startedAt,completed_at:null,duration_ms:null,input_preview:'npm test -- --run',result_preview:'First output'};
-it('renders standard metadata and one collapsed tool, waits after completion, and resets disclosure for the next tool',()=>{
+it('renders one tool trigger with standard metadata and passes the selected invocation to the detail view',()=>{
   const props={number:7,startedAt,now,statistics:null,connected:true};
-  const view=render(<ConversationProgressPending agent={agent} {...props} tool={tool}/>);
-  expect(screen.getByLabelText('进展序号 7')).toBeVisible();expect(document.querySelector('time')).toHaveAttribute('datetime',startedAt);
-  expect(screen.getByLabelText('进展序号 7').querySelector('svg')).toBeVisible();
+  const onOpenTool=vi.fn();
+  const view=render(<ConversationProgressPending agent={agent} {...props} tool={tool} onOpenTool={onOpenTool}/>);
+  expect(screen.getByLabelText('进展序号 7')).toBeVisible();
+  expect(document.querySelector('time')).toHaveAttribute('datetime',startedAt);
   const metadata=document.querySelector('.session-chat-metadata-row')!;
   expect(metadata).toHaveTextContent('— rounds | — calls');
-  expect(metadata).not.toHaveTextContent('Est. USD');expect(screen.getByText('Elapsed: 12s')).toBeVisible();
-  const summary=document.querySelector('summary')!;expect(summary).toHaveTextContent('npm test');expect(screen.getByText('First output')).not.toBeVisible();
-  fireEvent.click(summary);expect(screen.getByText('First output')).toBeVisible();expect(screen.getByText('npm test -- --run')).toBeVisible();expect(document.querySelector('.session-chat-live-tool-details')).toHaveTextContent('First output');expect(document.querySelector('.session-chat-live-tool-details')).not.toHaveTextContent('npm test');
-  view.rerender(<ConversationProgressPending agent={agent} {...props} tool={{...tool,status:'completed',result_preview:'Tests passed'}}/>);
-  expect(summary).toHaveTextContent('Waiting');expect(summary).toHaveTextContent('npm test');expect(screen.getByText('Tests passed')).toBeVisible();
-  view.rerender(<ConversationProgressPending agent={agent} {...props} tool={{...tool,id:'two',label:'Run command · npm run build',input_preview:'npm run build',result_preview:'Compiling'}}/>);
-  expect(document.querySelectorAll('details')).toHaveLength(1);expect(document.querySelector('details')).not.toHaveAttribute('open');expect(document.querySelector('summary')).toHaveTextContent('npm run build');expect(screen.queryByText('Tests passed')).not.toBeInTheDocument();
+  expect(metadata).not.toHaveTextContent('Est. USD');
+  expect(screen.getByText('Elapsed: 12s')).toBeVisible();
+  const trigger=screen.getByRole('button',{name:/npm test/});
+  expect(trigger).toHaveAttribute('aria-haspopup','dialog');
+  expect(screen.queryByText('First output')).not.toBeInTheDocument();
+  fireEvent.click(trigger);
+  expect(onOpenTool).toHaveBeenCalledWith(tool);
+  view.rerender(<ConversationProgressPending agent={agent} {...props} tool={{...tool,status:'completed'}}/>);
+  expect(trigger).toHaveTextContent('Waiting');
 });
 const previous:ConversationProgressSegment={id:'segment',start_at:startedAt,end_at:null,end_reason:null,elapsed_ms:null,tokens:{total_tokens:1000},requests:1,tool_calls:2,tool_rounds:1,complete:true};
 const live:ConversationProgressStatistics={turn_id:'turn',tokens:null,requests:2,tool_calls:4,tool_rounds:2,complete:true,segment:{...previous,tokens:{total_tokens:1200},requests:2,tool_calls:4,tool_rounds:2}};
@@ -50,15 +53,12 @@ it('uses the first native step after an insertion without a baseline from the pr
   expect(pendingProgressStatistics({...live,segment,step},previous,true,{id:'previous-item'})).toBeNull();
 });
 
-it('keeps a 100-character command summary in the header while expanded content contains only live results',()=>{
+it('shows a 100-character summary with the full preview available on hover',()=>{
   const command='echo '+ '界'.repeat(100)+' tail';
-  const view=render(<ConversationProgressPending agent={agent} number={7} startedAt={startedAt} now={now} statistics={null} connected tool={{...tool,input_preview:command}}/>);
+  render(<ConversationProgressPending agent={agent} number={7} startedAt={startedAt} now={now} statistics={null} connected tool={{...tool,input_preview:command}}/>);
   const label=document.querySelector('.session-chat-live-tool .conversation-card-title')!;
-  expect(label.textContent).toBe('echo '+ '界'.repeat(95)+'…');expect(label).toHaveAttribute('title',command);
-  expect(document.querySelector('.session-chat-tool-input')).toBeNull();
-  fireEvent.click(document.querySelector('summary')!);expect(document.querySelector('.session-chat-live-tool-details')).toHaveTextContent('First output');expect(document.querySelector('.session-chat-live-tool-details')).not.toHaveTextContent('echo');
-  view.rerender(<ConversationProgressPending agent={agent} number={7} startedAt={startedAt} now={now} statistics={null} connected tool={{...tool,input_preview:command,status:'completed',result_preview:'Final result'}}/>);
-  expect(label.textContent).toBe('echo '+ '界'.repeat(95)+'…');expect(document.querySelector('summary')).toHaveTextContent('Waiting');expect(screen.getByText('Final result')).toBeVisible();
+  expect(label.textContent).toBe('echo '+ '界'.repeat(95)+'…');
+  expect(label).toHaveAttribute('title',command);
 });
 it('flattens multiline commands and leaves short commands intact',()=>{
   render(<ConversationProgressPending agent={agent} number={7} startedAt={startedAt} now={now} statistics={null} connected tool={{...tool,input_preview:'echo one\n  echo two'}}/>);

@@ -5,7 +5,7 @@ import {Loader2,SquareTerminal} from 'lucide-react';
 import type {ConversationStatistics,ConversationUsageUpdate} from '../lib/api';
 import {elapsedBetween,formatConversationTimestamp,formatElapsedEnglish} from '../lib/conversation-timing';
 import {useDisplayClock} from '../lib/display-clock';
-import {ConversationCard} from './ConversationCard';
+import {ConversationCardSummary} from './ConversationCard';
 import {ConversationStatisticsLabel} from './ConversationStatisticsLabel';
 import {englishActivity,type ConversationActivity} from './ConversationActivityLine';
 
@@ -17,7 +17,7 @@ export function ProgressMarker({agent,number}:ProgressMarkerProps) {
   </span>;
 }
 
-export function ConversationProgressPending({agent,number,tool,startedAt,statistics,liveUsage,now,connected,showStatistics=true,thinking}:ProgressMarkerProps & {tool?:ConversationActivity;startedAt:string|null;statistics:ConversationStatistics|null;liveUsage?:ConversationUsageUpdate|null;now:number;connected:boolean;showStatistics?:boolean;thinking?:ReactNode}) {
+export function ConversationProgressPending({agent,number,tool,onOpenTool,toolOpen=false,startedAt,statistics,liveUsage,now,connected,showStatistics=true,thinking}:ProgressMarkerProps & {tool?:ConversationActivity;onOpenTool?:(tool:ConversationActivity)=>void;toolOpen?:boolean;startedAt:string|null;statistics:ConversationStatistics|null;liveUsage?:ConversationUsageUpdate|null;now:number;connected:boolean;showStatistics?:boolean;thinking?:ReactNode}) {
   useDisplayClock();
   const elapsed=elapsedBetween(startedAt,now);
   const command=tool?(tool.input_preview||englishActivity(tool.label)).replace(/\s+/g,' ').trim():'';
@@ -38,13 +38,10 @@ export function ConversationProgressPending({agent,number,tool,startedAt,statist
       </span>}
     </span></div>
     {thinking}
-    {tool?<ConversationCard key={tool.id} className="session-chat-live-tool" status={tool.status} summary={{
-      icon:<SquareTerminal size={14}/>,title:summary,tooltip:command,
-      meta:tool.status==='running'?<Loader2 size={12} className="animate-spin" aria-hidden="true"/>:'Waiting…',
-    }}>
-      <div className="session-chat-live-tool-details">
-        <pre className="session-chat-tool-result">{tool.result_preview??(tool.status==='running'?'Waiting for output…':'No result available')}</pre>
-      </div>
-    </ConversationCard>:<div className="session-chat-progress-execution"><Loader2 size={12} className={connected?'animate-spin':undefined}/><span>{connected?'Waiting for update…':'Reconnecting…'}</span></div>}
+    {tool?<button type="button" className="conversation-card-trigger session-chat-live-tool" aria-haspopup="dialog"
+      aria-expanded={toolOpen} onClick={()=>onOpenTool?.(tool)}>
+      <ConversationCardSummary icon={<SquareTerminal size={14}/>} title={summary} tooltip={command}
+        meta={tool.status==='running'?<Loader2 size={12} className="animate-spin" aria-hidden="true"/>:'Waiting…'}/>
+    </button>:<div className="session-chat-progress-execution"><Loader2 size={12} className={connected?'animate-spin':undefined}/><span>{connected?'Waiting for update…':'Reconnecting…'}</span></div>}
   </div>;
 }
