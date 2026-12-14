@@ -7,7 +7,7 @@ const sum = (key:string) => `CASE WHEN ${key} IS NOT NULL OR excluded.${key} IS 
 const day = 86_400_000;
 const aggregate = `INSERT INTO statistics_daily
   SELECT at_ms/${day},source,template,min(at_ms),max(at_ms),count(*),sum(tool_calls),sum(tool_calls>0),
-    ${tokenColumns.map(k=>`sum(${k})`)},sum(amount),count(amount) FROM statistics_receipts
+    ${tokenColumns.map(k=>`sum(${k})`)},sum(amount),count(amount),daily_evidence_total(details,${tokenColumns}) FROM statistics_receipts
   WHERE at_ms IS NOT NULL AND inherited IS NOT 1`;
 const group = ' GROUP BY at_ms/86400000,source,template';
 
@@ -15,12 +15,20 @@ const group = ' GROUP BY at_ms/86400000,source,template';
 // rights are resolved when reading so revocation also applies to older days.
 export function installDailyStatistics(db: Database.Database) {
   const backfill = !db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='statistics_daily'").get();
+  if(!backfill&&!db.prepare("SELECT 1 FROM pragma_table_info('statistics_daily') WHERE name='evidence'").get()){
+    db.transaction(()=>{
+      db.exec(`ALTER TABLE statistics_daily ADD COLUMN evidence TEXT;
+        DROP TRIGGER IF EXISTS daily_append;
+        INSERT OR IGNORE INTO statistics_day_changes SELECT day,source FROM statistics_daily
+          WHERE day>=CAST(unixepoch()/86400 AS INTEGER)-2`);
+    })();
+  }
   db.exec(`
     CREATE TABLE IF NOT EXISTS statistics_daily(
       day INTEGER,source TEXT REFERENCES session_statistics_sources(source) ON DELETE CASCADE,
       template INTEGER REFERENCES statistics_templates(id),first_ms INTEGER,last_ms INTEGER,
       requests INTEGER,tool_calls INTEGER,tool_rounds INTEGER,${tokenColumns.map(k=>k+' INTEGER')},
-      amount REAL,priced INTEGER,PRIMARY KEY(day,source,template)
+      amount REAL,priced INTEGER,evidence TEXT,PRIMARY KEY(day,source,template)
     ) WITHOUT ROWID;
     CREATE TABLE IF NOT EXISTS statistics_day_changes(
       day INTEGER,source TEXT REFERENCES session_statistics_sources(source) ON DELETE CASCADE,
@@ -29,9 +37,11 @@ export function installDailyStatistics(db: Database.Database) {
     CREATE TRIGGER IF NOT EXISTS daily_append AFTER INSERT ON statistics_receipts
     WHEN NEW.at_ms IS NOT NULL AND NEW.inherited IS NOT 1 BEGIN
       INSERT INTO statistics_daily VALUES(NEW.at_ms/${day},NEW.source,NEW.template,NEW.at_ms,NEW.at_ms,
-        1,NEW.tool_calls,NEW.tool_calls>0,${tokenColumns.map(k=>'NEW.'+k)},NEW.amount,NEW.amount IS NOT NULL)
+        1,NEW.tool_calls,NEW.tool_calls>0,${tokenColumns.map(k=>'NEW.'+k)},NEW.amount,NEW.amount IS NOT NULL,
+        daily_evidence_add(NULL,NEW.details,${tokenColumns.map(k=>'NEW.'+k)}))
       ON CONFLICT(day,source,template) DO UPDATE SET
         first_ms=min(first_ms,excluded.first_ms),last_ms=max(last_ms,excluded.last_ms),
+        evidence=CASE WHEN evidence IS NOT NULL THEN daily_evidence_add(evidence,NEW.details,${tokenColumns.map(k=>'NEW.'+k)}) END,
         ${fields.map(k=>k+'='+sum(k))};
     END;
   `);
@@ -49,20 +59,18 @@ export function installDailyStatistics(db: Database.Database) {
 // Recompute corrected days once after a bulk reprice or source replacement.
 // Repeated subtraction of floating-point charges would lose precision.
 export function refreshDailyStatistics(db: Database.Database) {
-  if (!db.prepare('SELECT 1 FROM statistics_day_changes LIMIT 1').get()) return;
-  db.transaction(()=>{
+  if (!db.prepare('SELECT 1 FROM statistics_day_changes LIMIT 1').get()) return 0;
+  return db.transaction(()=>{
     const clear = db.prepare('DELETE FROM statistics_daily WHERE day=? AND source=?');
     const rebuild = db.prepare(aggregate+' AND source=? AND at_ms>=? AND at_ms<?'+group);
     const done = db.prepare('DELETE FROM statistics_day_changes WHERE day=? AND source=?');
-    const rows = db.prepare('SELECT day,source FROM statistics_day_changes LIMIT 256');
-    for (;;) {
-      const batch = rows.all() as {day:number;source:string}[];
-      if (!batch.length) break;
-      for (const row of batch) {
-        clear.run(row.day,row.source);
-        rebuild.run(row.source,row.day*day,(row.day+1)*day);
-        done.run(row.day,row.source);
-      }
+    const rows = db.prepare('SELECT day,source FROM statistics_day_changes ORDER BY day DESC LIMIT 16');
+    const batch = rows.all() as {day:number;source:string}[];
+    for (const row of batch) {
+      clear.run(row.day,row.source);
+      rebuild.run(row.source,row.day*day,(row.day+1)*day);
+      done.run(row.day,row.source);
     }
+    return batch.length;
   }).immediate();
 }

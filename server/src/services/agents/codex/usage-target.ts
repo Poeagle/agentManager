@@ -4,6 +4,9 @@ import { tokenFields } from '../../conversation-usage.js';
 type Tokens = Record<(typeof tokenFields)[number], number | null>;
 type Candidate = {
   key: string;
+  hour?:string;
+  previous_day?: string;
+  before_baseline?: boolean;
   alias_key: string | null;
   request_key: string | null;
   day: string;
@@ -17,13 +20,13 @@ const identity = /^[a-f0-9]{64}$/;
 
 /** Resolve the scanner's native and legacy aliases against the existing ledger.
  * Only identities in this rollout cross the SQLite boundary. */
-export function resolveTargetUsage(db: Database.Database, account: string, candidates: Candidate[]) {
+export function resolveTargetUsage(db: Database.Database, account: string, candidates: Candidate[], replay = false) {
   const requested = new Set<string>();
   for (const event of candidates) {
     if (!identity.test(event.key) || event.alias_key !== null && !identity.test(event.alias_key)
       || event.request_key !== null && !identity.test(event.request_key)
       || event.key !== (event.request_key ?? event.alias_key) || !event.tokens
-      || tokenFields.some(field => event.tokens[field] !== null && !Number.isSafeInteger(event.tokens[field]))) {
+      || tokenFields.some(field => event.tokens[field] !== null && (!Number.isSafeInteger(event.tokens[field]) || event.tokens[field]! < 0))) {
       throw Error('Invalid target usage identities');
     }
     requested.add(event.key);
@@ -46,9 +49,9 @@ export function resolveTargetUsage(db: Database.Database, account: string, candi
     // Alias choice uses the ledger at the start of the scan. A duplicate
     // encountered later within this rollout must not change that choice.
     const key = event.request_key && alias && known.has(alias) && !known.has(event.request_key) ? alias : event.key;
-    if (known.has(key) || added.has(key)) continue;
+    if ((!replay && known.has(key)) || added.has(key)) continue;
     added.add(key);
-    events.push({ ...event, key });
+    events.push({ ...event, key, ...(event.previous_day ? {previously_seen:known.has(key)} : {}) });
     const keys = dayKeys.get(event.day) ?? [];
     if (!dayKeys.has(event.day)) dayKeys.set(event.day, keys);
     keys.push(Buffer.from(key, 'hex'));

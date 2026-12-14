@@ -1,7 +1,9 @@
+import {UsageIndex} from './usage-index.js';
 import {config} from '../../../config.js';
 import {usageAggregates} from './usage-aggregates.js';
 import {usageCsvDirectory} from './usage-csv.js';
 import {getDb} from '../../../db/index.js';
+import {openUsageReplay,ReplayFailure} from './usage-replay.js';
 import {assertUsageRebuildPreserves} from './usage-rule-guard.js';
 // Increment when persisted interpretation of native usage records changes.
 export const USAGE_RULE_VERSION=6;
@@ -87,7 +89,7 @@ export function initAccountUsage(){initUsageProvenance();getDb().exec(`
  if(!(db.prepare('PRAGMA table_info(codex_usage_rule_versions)').all() as {name:string}[]).some(column=>column.name==='reason'))db.exec('ALTER TABLE codex_usage_rule_versions ADD COLUMN reason TEXT');
  if(!(db.prepare('PRAGMA table_info(codex_usage_dedup_status)').all() as {name:string}[]).some(column=>column.name==='hour_backfilled'))db.exec('ALTER TABLE codex_usage_dedup_status ADD COLUMN hour_backfilled INTEGER NOT NULL DEFAULT 0');
 }
-export async function collectAccountUsage(id:string,options:{rebuild?:boolean;preserveExisting?:boolean;nativeId?:string}={}):Promise<void>{
+export async function collectAccountUsage(id:string,options:{rebuild?:boolean;preserveExisting?:boolean;nativeId?:string;deferExport?:boolean}={}):Promise<void>{
  if(!options.rebuild&&!options.nativeId&&pending.has(id))return pending.get(id)!;
  while(pending.has(id))await pending.get(id)!.catch(()=>{});
  if(options.rebuild&&hourlyPending.has(id)){controllers.get('hourly:'+id)?.abort();await hourlyPending.get(id);}
@@ -101,7 +103,8 @@ export async function collectAccountUsage(id:string,options:{rebuild?:boolean;pr
   if(!options.rebuild&&source?.identity!==identity){
    if(source&&options.nativeId)throw Error('账号历史来源已变化，原始历史已保留');
    db.transaction(()=>{
-    for(const table of ['codex_usage_snapshots','codex_usage_archived_aggregates','codex_usage_events','codex_usage_status','codex_usage_scan_boundary','codex_usage_progress','codex_usage_event_ids','codex_usage_ledger','codex_usage_dedup_events','codex_usage_dedup_status','codex_usage_unassigned','codex_usage_file_checkpoints'])db.prepare(`DELETE FROM ${table} WHERE account=?`).run(id);
+    db.prepare('DELETE FROM codex_usage_records WHERE account=?').run(id);
+    for(const table of ['codex_usage_snapshots','codex_usage_archived_aggregates','codex_usage_events','codex_usage_status','codex_usage_scan_boundary','codex_usage_progress','codex_usage_ledger','codex_usage_dedup_status','codex_usage_unassigned','codex_usage_file_checkpoints'])db.prepare(`DELETE FROM ${table} WHERE account=?`).run(id);
     if(source)db.prepare('DELETE FROM codex_usage_origins WHERE account=?').run(id);
     db.prepare('INSERT OR REPLACE INTO codex_usage_sources VALUES(?,?)').run(id,identity);
    })();
@@ -120,6 +123,8 @@ export async function collectAccountUsage(id:string,options:{rebuild?:boolean;pr
   const mode=options.nativeId?'full':recoveryFrom?'catchup':initialized&&dedupStatus?.ready===1&&!rebin?'daily':'full';
   const targeted=!!options.nativeId&&!options.rebuild&&!options.preserveExisting;
   const controller=new AbortController();controllers.set(id,controller);
+  let replay:ReturnType<typeof openUsageReplay>|undefined,discard=false;
+  let phase='准备',stageNumber=0;
   try{
    const home=e.kind==='account'?e.connection?.codexHome:usageHome(e);
    if(e.kind==='provider'&&(!home||providerHistoryIsShared(id,home)))throw Error('历史目录无法独立归属');
@@ -130,8 +135,9 @@ export async function collectAccountUsage(id:string,options:{rebuild?:boolean;pr
    const yesterday=new Date(Date.parse(day+'T00:00:00Z')-86400000).toISOString().slice(0,10);
    const lastDay=ledger?.last_day??prior?.checked_at?.slice(0,10);
    const days=mode==='daily'&&lastDay&&lastDay<day?[yesterday,day]:[day];
-   const incremental=!options.rebuild&&!rebin&&!options.nativeId&&(!initialized||dedupStatus?.ready===1);
-   const checkpointRows=incremental?db.prepare('SELECT file_id,checkpoint FROM codex_usage_file_checkpoints WHERE account=? LIMIT 20000').all(id) as Array<{file_id:string;checkpoint:string}>:[];
+   const repairProjection=initialized&&dedupStatus?.ready!==1&&!options.nativeId&&!rebin;
+   const incremental=!options.rebuild&&!rebin&&!options.nativeId;
+   const checkpointRows=incremental&&!repairProjection?db.prepare('SELECT file_id,checkpoint FROM codex_usage_file_checkpoints WHERE account=? LIMIT 20000').all(id) as Array<{file_id:string;checkpoint:string}>:[];
    const checkpoints=incremental?Object.fromEntries(checkpointRows.map(row=>[row.file_id,JSON.parse(row.checkpoint)])):undefined;
    const knownEvents=()=>{
     const known=options.rebuild&&!options.preserveExisting?[]:db.prepare('SELECT event_id FROM codex_usage_event_ids WHERE account=? AND (? OR timezone!=? OR day>=? AND day<=?) LIMIT 2000001').all(id,rebin||mode==='full'||incremental?1:0,timezone,recoveryFrom??days[0],day) as {event_id:Buffer}[];
@@ -143,7 +149,7 @@ export async function collectAccountUsage(id:string,options:{rebuild?:boolean;pr
      .all(id,options.nativeId) as {file_id:string;checkpoint:string}[]:[];
    const input={home,mode,day,days,since_day:recoveryFrom,timezone,previous_timezone:previousTimezone,
     rebin,baseline_at:baseline,checkpoint_version:USAGE_RULE_VERSION,
-    origins:usageOrigins(id),includeEvents:true,rebuildEvents:initialized&&dedupStatus?.ready!==1&&!options.nativeId,
+    origins:usageOrigins(id),includeEvents:true,rebuildEvents:repairProjection,
     native_id:options.nativeId,checkpoints,reconcile:!!options.preserveExisting,save_checkpoints:!options.nativeId};
    const commandOptions={timeoutMs:mode!=='daily'?300000:120000,maxOutputBytes:256*1024*1024,signal:controller.signal};
    const scanStartedAt=new Date().toISOString();
@@ -151,6 +157,13 @@ export async function collectAccountUsage(id:string,options:{rebuild?:boolean;pr
     const payload=JSON.stringify({...input,...parameters});
     return JSON.parse(await (e.kind==='account'?accountCommandInput(environmentConnection(e),USAGE_SCAN,payload,commandOptions):localCommandInput(USAGE_SCAN,payload,commandOptions)));
    };
+   if(options.rebuild||rebin)replay=openUsageReplay(db,id,JSON.stringify([identity,input.origins,timezone,input.checkpoint_version,input.reconcile,rebin,previousTimezone,baseline]),timezone);
+   let bytes=0;
+   const lastProgress=db.prepare('SELECT data FROM codex_usage_progress WHERE account=?').pluck().get(id) as string|undefined;
+   const lastHistory=lastProgress?JSON.parse(lastProgress).history:null;
+   for(;;){
+   if(controller.signal.aborted)throw Error('Stopped');
+   phase='扫描';stageNumber++;
    let result;
    if(targeted){
     result=await scan({target_candidates:true,target_checkpoints:Object.fromEntries(targetCheckpoints.map(row=>[row.file_id,JSON.parse(row.checkpoint)]))});
@@ -160,7 +173,26 @@ export async function collectAccountUsage(id:string,options:{rebuild?:boolean;pr
      const resolved=resolveTargetUsage(db,id,result.candidates);
      result=resolved?{...result,...resolved}:await scan({known_events:knownEvents()});
     }
+   }else if(incremental||replay){
+    result=await scan({candidate_page:true,checkpoints:replay?.checkpoints??checkpoints,replay:!!replay});
+    phase='检查回执';
+    if(result.candidates!==undefined){
+     if(!Array.isArray(result.candidates)||result.candidates_truncated||result.candidates.length>8192)throw Error('Invalid usage page');
+     const eligible=repairProjection&&baseline
+      ?result.candidates.filter((event:{at:string})=>Date.parse(event.at)>Date.parse(baseline)):result.candidates;
+     const resolved=resolveTargetUsage(db,id,eligible,!!replay);
+     if(!resolved)throw Error('历史计数超限');
+     // Legacy counters already include pre-baseline requests. Recover their
+     // projections without charging them or registering new identities.
+     if(repairProjection){
+      const projection=resolveTargetUsage(db,id,result.candidates,true);
+      if(!projection)throw Error('历史计数超限');
+      resolved.events=projection.events;
+     }
+     Object.assign(result,resolved);
+    }else if(replay){replay.close(true);replay=undefined;}
    }else result=await scan({known_events:knownEvents()});
+   if(rebin&&result.events_truncated)throw Error('Incomplete timezone rebin');
    if(!Array.isArray(result.rows)||result.rows.length>50000||result.mode!==mode||result.day!==day)throw Error('Invalid usage response');
    const inWindow=(date:string)=>incremental||mode==='full'||(mode==='daily'?days.includes(date):date>=recoveryFrom!&&date<=day);
    const requestsPerDay=new Map<string,number>();
@@ -179,16 +211,48 @@ export async function collectAccountUsage(id:string,options:{rebuild?:boolean;pr
     events.push({day:eventDay,keys});
    }
    if(result.rows.reduce((n:number,r:any)=>n+r.requests,0)!==count)throw Error('Usage identity count mismatch');
-   if(rebin&&(!Array.isArray(result.matched_rows)||result.matched_rows.length>50000||result.matched_rows.some((r:MatchedUsage)=>typeof r.legacy!=='boolean'||!/^\d{4}-\d{2}-\d{2}$/.test(r.day)||typeof r.cwd!=='string'||r.cwd.length>4096||!Number.isSafeInteger(r.requests)||r.requests<1||!r.tokens||tokenFields.some(k=>r.tokens[k]!==null&&(!Number.isFinite(r.tokens[k])||r.tokens[k]!<0)))))throw Error('Invalid timezone reconciliation');
+   if(rebin&&!replay&&(!Array.isArray(result.matched_rows)||result.matched_rows.length>50000||result.matched_rows.some((r:MatchedUsage)=>typeof r.legacy!=='boolean'||!/^\d{4}-\d{2}-\d{2}$/.test(r.day)||typeof r.cwd!=='string'||r.cwd.length>4096||!Number.isSafeInteger(r.requests)||r.requests<1||!r.tokens||tokenFields.some(k=>r.tokens[k]!==null&&(!Number.isFinite(r.tokens[k])||r.tokens[k]!<0)))))throw Error('Invalid timezone reconciliation');
    if(!Array.isArray(result.events)||result.events.length>USAGE_EVENT_LIMIT||result.events.some((event:any)=>!/^\w{64}$/.test(event.key)||event.legacy_key!=null&&!/^[a-f0-9]{64}$/.test(event.legacy_key)||!/^\d{4}-\d{2}-\d{2}$/.test(event.day)||event.at!=null&&(typeof event.at!=='string'||!Number.isFinite(Date.parse(event.at)))||event.hour!=null&&(!/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):00:00(?:Z|[+-]\d{2}:\d{2})$/.test(event.hour)||!event.hour.startsWith(event.day))||!inWindow(event.day)||typeof event.cwd!=='string'||event.cwd.length>4096||[event.provider,event.model,event.tier].some(v=>v!=null&&(typeof v!=='string'||v.length>120))||!event.tokens||tokenFields.some(k=>event.tokens[k]!==null&&(!Number.isFinite(event.tokens[k])||event.tokens[k]<0))))throw Error('Invalid deduplication response');
    if(options.preserveExisting&&(result.events_truncated||result.events.length!==count||result.events.some((event:any)=>!event.hour)||previousTimezone!==timezone))throw Error('历史重读不完整');
-   if(options.rebuild&&(result.events_truncated||result.events.length!==count||result.events.some((event:any)=>!event.hour)||(result.errors&&count===0)))throw Error('Rebuild incomplete');
-   const nextCheckpoints=Object.entries(result.checkpoints??{});
+   if((options.rebuild||replay)&&(result.events_truncated||result.events.length!==count||result.events.some((event:any)=>!event.hour)||(!replay&&result.errors&&count===0)))throw Error('Rebuild incomplete');
+   let nextCheckpoints=Object.entries(result.checkpoints??{});
    if(nextCheckpoints.length>20000||nextCheckpoints.some(([key,value])=>!/^[a-f0-9]{64}$/.test(key)||!value||typeof value!=='object'||JSON.stringify(value).length>8192))throw Error('Invalid usage checkpoints');
    const current=getCodexEnvironment(id);if((!current.enabled&&!options.rebuild&&!options.nativeId)||usageIdentity(current)!==identity){if(options.rebuild||options.nativeId)throw Error('Environment changed');return;}
    // Only the collection worker mutates these ledgers. Verify and load archived
    // totals before the write transaction so readers and unrelated writers can proceed.
-   if(options.preserveExisting)assertUsageRebuildPreserves(db,id,result.events,USAGE_EVENT_LIMIT);
+   if(result.progress)bytes+=result.progress.bytes_read??0;
+   const previousCursors=replay?.checkpoints??checkpoints;
+   if(result.more&&(!result.progress?.bytes_read||!nextCheckpoints.some(([key,value])=>
+    JSON.stringify(previousCursors?.[key])!==JSON.stringify(value))))throw new ReplayFailure('扫描中断 · 文件游标未推进');
+   const more=!!result.more;
+   if(replay){
+    phase='暂存';
+    replay.append(result.events,nextCheckpoints,result.file_ids,result.invalidated);
+    if(more)continue;
+    discard=true;
+    if(!result.inventory_complete)throw new ReplayFailure('扫描中断 · 文件盘点不完整');
+    phase='汇总';
+    const totals=replay.prepare();
+    if(rebin)result.matched_rows=replay.matches();
+    if(result.errors&&!totals.length)throw new ReplayFailure('扫描中断 · 无可验证回执');
+    result.rows=totals.map(row=>({...row,tokens:JSON.parse(row.tokens),requests:JSON.parse(row.tokens).requests}));
+    events.length=0;result.events=[];
+    nextCheckpoints=Object.entries(replay.checkpoints);
+   }
+   if(result.progress){
+    result.progress.bytes_read=bytes;
+    result.progress.pages=stageNumber;
+    result.progress.errors=result.errors??0;
+    result.progress.history=lastHistory;
+    if((replay||!initialized)&&result.inventory_complete&&!more){
+      const dates=(result.rows as {day:string}[]).map(row=>row.day).sort();
+      const bounds={first_day:dates[0]??null,last_day:dates.at(-1)??null};
+      result.progress.history={...bounds,verified_at:new Date().toISOString(),partial:!!result.partial};
+    }
+   }
+   phase='核对';
+   if(options.preserveExisting&&source&&source.identity!==identity)throw new ReplayFailure('校验中断 · 账号来源已变化');
+   if(options.preserveExisting)assertUsageRebuildPreserves(db,id,replay?null:result.events);
    const unassigned=rebin?planUnassignedUsage(id,previousTimezone,result.matched_rows):[];
    const archived=new Map<string,Map<string,{tokens:string}>>();
    const usageKey=(row:{day:string;cwd:string;model:string|null;tier:string|null;tokens:Record<string,number|null>})=>
@@ -202,9 +266,11 @@ export async function collectAccountUsage(id:string,options:{rebuild?:boolean;pr
      archived.set(historicalDay,new Map(usageAggregates(id,historicalDay,nextDay).map(entry=>[entry.event_key,entry])));
     }
    }
+   phase='提交';
    db.transaction(()=>{
     if(options.rebuild){
-     for(const table of ['codex_usage_snapshots','codex_usage_archived_aggregates','codex_usage_events','codex_usage_status','codex_usage_scan_boundary','codex_usage_progress','codex_usage_event_ids','codex_usage_ledger','codex_usage_dedup_events','codex_usage_dedup_status','codex_usage_unassigned','codex_usage_file_checkpoints'])db.prepare(`DELETE FROM ${table} WHERE account=?`).run(id);
+     db.prepare('DELETE FROM main.codex_usage_records WHERE account=?').run(id);
+     for(const table of ['codex_usage_snapshots','codex_usage_archived_aggregates','codex_usage_events','codex_usage_status','codex_usage_scan_boundary','codex_usage_progress','codex_usage_ledger','codex_usage_dedup_status','codex_usage_unassigned','codex_usage_file_checkpoints'])db.prepare(`DELETE FROM ${table} WHERE account=?`).run(id);
      db.prepare('INSERT OR REPLACE INTO codex_usage_sources VALUES(?,?)').run(id,identity);
     }
     // Request identities and aggregates commit together. Missing/truncated files
@@ -215,6 +281,7 @@ export async function collectAccountUsage(id:string,options:{rebuild?:boolean;pr
      db.prepare('DELETE FROM codex_usage_archived_aggregates WHERE account=?').run(id);
      db.prepare('DELETE FROM codex_usage_events WHERE account=?').run(id);
     }
+    replay?.publish();
     const record=db.prepare(rebin?'INSERT INTO codex_usage_records(account,event_id,seen_day,timezone) VALUES(?,?,?,?) ON CONFLICT(account,event_id) DO UPDATE SET seen_day=excluded.seen_day,timezone=excluded.timezone':'INSERT INTO codex_usage_event_ids(account,event_id,day,timezone) VALUES(?,?,?,?)');
     for(const event of events)for(let i=0;i<event.keys.length;i+=32)record.run(id,event.keys.subarray(i,i+32),event.day,timezone);
     const insert=db.prepare('INSERT OR REPLACE INTO codex_usage_events VALUES(?,?,?,?,?,?,?)');
@@ -232,7 +299,7 @@ export async function collectAccountUsage(id:string,options:{rebuild?:boolean;pr
       _session:typeof event.session==='string'?event.session.slice(0,200):null,
     }),event.hour||null,event.at||null);
     const inventory: unknown = result.inventory_ids;
-    if(incremental && !result.partial && !result.errors && !result.events_truncated &&
+    if(incremental && (result.inventory_complete || !result.partial && !result.errors) && !result.events_truncated &&
        Array.isArray(inventory) && inventory.length>0 && inventory.length<=20000 &&
        inventory.length===result.progress?.files_complete && inventory.length===result.progress?.history_files &&
        inventory.every(key=>typeof key==='string' && /^[a-f0-9]{64}$/.test(key))){
@@ -245,9 +312,10 @@ export async function collectAccountUsage(id:string,options:{rebuild?:boolean;pr
      for(const [key,value] of nextCheckpoints)save.run(id,key,JSON.stringify(value));
     }
     const firstChangedDay=events.map(event=>event.day).sort()[0];
-    if(firstChangedDay&&(options.nativeId||firstChangedDay<previousDay))markUsageCsvPending(id,firstChangedDay);
+    if(options.deferExport&&(options.rebuild||rebin||missedDays||mode==='full'))markUsageCsvPending(id,'0001-01-01');
+    else if(firstChangedDay&&(options.deferExport||options.nativeId||more||firstChangedDay<previousDay))markUsageCsvPending(id,firstChangedDay);
     if(options.nativeId)return;
-    db.prepare('INSERT INTO codex_usage_dedup_status(account,ready) VALUES(?,?) ON CONFLICT(account) DO UPDATE SET ready=excluded.ready').run(id,!result.events_truncated&&(mode==='full'||dedupStatus?.ready===1)?1:0);
+    db.prepare('INSERT INTO codex_usage_dedup_status(account,ready) VALUES(?,?) ON CONFLICT(account) DO UPDATE SET ready=excluded.ready').run(id,!result.events_truncated&&(!repairProjection||!more)&&(mode==='full'||dedupStatus?.ready===1)?1:0);
     if(options.rebuild)db.prepare('UPDATE codex_usage_dedup_status SET hour_backfilled=1 WHERE account=?').run(id);
     db.prepare('INSERT INTO codex_usage_ledger(account,baseline_at,last_day,timezone) VALUES(?,?,?,?) ON CONFLICT(account) DO UPDATE SET last_day=excluded.last_day,timezone=excluded.timezone').run(id,baseline,previousLedger&&(result.partial||result.errors||result.events_truncated)?previousLedger.last_day:day,timezone);
     db.prepare('INSERT OR REPLACE INTO codex_usage_snapshots VALUES(?,1)').run(id);
@@ -256,12 +324,30 @@ export async function collectAccountUsage(id:string,options:{rebuild?:boolean;pr
     const historicalIncomplete=mode==='daily'&&prior?.error==='部分记录不可读取或缺少统计字段'&&ruleState?.state!=='ready_partial';
     db.prepare('INSERT OR REPLACE INTO codex_usage_status VALUES(?,?,?,?)').run(id,new Date().toISOString(),result.errors||historicalIncomplete?'部分记录不可读取或缺少统计字段':null,result.partial||result.errors||historicalIncomplete?1:0);
     db.prepare('INSERT OR REPLACE INTO codex_usage_scan_boundary VALUES(?,?)').run(id,scanStartedAt);
+    if(result.progress?.history&&!initialized&&!replay&&!more){
+     const bounds=db.prepare('SELECT min(day) first_day,max(day) last_day FROM codex_usage_events WHERE account=?').get(id);
+     Object.assign(result.progress.history,bounds);
+    }
     if(result.progress)db.prepare('INSERT OR REPLACE INTO codex_usage_progress VALUES(?,?)').run(id,JSON.stringify(result.progress));
    })();
-   if(!options.nativeId)exportUsageCsv(id,{rebuild:!!options.rebuild||rebin||missedDays||mode==='full'});
+   if(more&&incremental){Object.assign(checkpoints!,result.checkpoints);continue;}
+   const rebuild=!!options.rebuild||rebin||missedDays||mode==='full';
+   phase='发布 CSV';
+   if(!options.nativeId&&!options.deferExport)exportUsageCsv(id,{rebuild});
    if(options.nativeId&&(result.errors||result.partial||result.events_truncated))throw Error('最后的账号用量不完整，原始历史已保留');
-  }catch(error){const message=error instanceof Error&&error.message==='历史目录无法独立归属'?'历史目录与其他 Engine 共用或无法确认，未统计以避免重复':'采集失败，保留上次成功数据';if(options.preserveExisting){const reasons=new Set(['历史重读不完整','历史记录存在未归属数据','历史请求身份不完整','重读请求身份重复','部分历史请求无法从原始文件中找到','历史请求的归属或 Token 与缓存不一致','历史计数不可验证','历史计数超限','历史请求身份缺失','历史聚合无法核对']);const reason=error instanceof Error&&reasons.has(error.message)?error.message:'无法完整扫描或验证原始历史';throw Object.assign(Error(reason),{statusCode:409});}if(options.nativeId)throw Error('最后的账号用量无法完整核对，原始历史已保留');if(options.rebuild)throw Object.assign(Error(message),{statusCode:409});db.prepare('INSERT INTO codex_usage_status(account,error,partial) VALUES(?,?,1) ON CONFLICT(account) DO UPDATE SET error=excluded.error,partial=1').run(id,message);}
-  finally{controllers.delete(id);}
+   break;
+   }
+  }catch(error){if(error instanceof ReplayFailure)discard=true;
+   const message=error instanceof Error&&error.message==='历史目录无法独立归属'?'历史目录与其他 Engine 共用或无法确认，未统计以避免重复':'采集失败，保留上次成功数据';
+   if(options.preserveExisting){
+    const reasons=new Set(['历史重读不完整','历史记录存在未归属数据','历史请求身份不完整','重读请求身份重复','部分历史请求无法从原始文件中找到','历史请求的归属或 Token 与缓存不一致','历史计数不可验证','历史计数超限','历史请求身份缺失','历史聚合无法核对']);
+    const reason=error instanceof ReplayFailure||error instanceof Error&&reasons.has(error.message)?error.message:`无法完整扫描或验证原始历史（${phase}，第 ${stageNumber} 批）`;
+    throw Object.assign(Error(reason),{statusCode:409});
+   }
+   if(options.nativeId)throw Error('最后的账号用量无法完整核对，原始历史已保留');
+   if(options.rebuild)throw Object.assign(Error(message),{statusCode:409});
+   db.prepare('INSERT INTO codex_usage_status(account,error,partial) VALUES(?,?,1) ON CONFLICT(account) DO UPDATE SET error=excluded.error,partial=1').run(id,message);}
+  finally{controllers.delete(id);replay?.close(discard);}
  })();pending.set(id,task);try{await task;}finally{pending.delete(id);}
 }
 function allocatedQuota(id:string,range?:{start:string|null;end:string|null;gaps?:number},periods?:Array<{hour:string;quota:number}>,timezone=usageStoredTimezone(id),projection?:UsageCsvSnapshot|null){
@@ -276,8 +362,7 @@ function allocatedQuota(id:string,range?:{start:string|null;end:string|null;gaps
  // allocation weights may be incomplete; individual intervals still require
  // matching samples, known credits and a completed subsequent scan.
  if(!ready?.ready||!status)return restoreArchive();
- const events=db.prepare('SELECT at,day,hour,cwd,model,tier,tokens FROM codex_usage_dedup_events WHERE account=? AND at IS NOT NULL AND julianday(at)>julianday(?) AND julianday(at)<=julianday(?) ORDER BY at LIMIT ?').all(id,samples[0].checked_at,samples[samples.length-1].checked_at,USAGE_EVENT_LIMIT+1) as Array<{at:string;day:string;hour:string|null;cwd:string;model:string|null;tier:string|null;tokens:string}>;
- if(events.length>USAGE_EVENT_LIMIT)return restoreArchive();
+ const events=db.prepare('SELECT at,day,hour,cwd,model,tier,tokens FROM codex_usage_dedup_events WHERE account=? AND at IS NOT NULL AND julianday(at)>julianday(?) AND julianday(at)<=julianday(?) ORDER BY julianday(at)').iterate(id,samples[0].checked_at,samples[samples.length-1].checked_at) as Iterable<{at:string;day:string;hour:string|null;cwd:string;model:string|null;tier:string|null;tokens:string}>;
  const boundary=db.prepare('SELECT started_at FROM codex_usage_scan_boundary WHERE account=?').get(id) as {started_at:string}|undefined;
  if(periods){const observed=quotaHours(samples,events,boundary?.started_at??null,timezone);const saved=readSnapshot();periods.push(...(saved?.observed?.length&&saved.checkpoint===status.checked_at?saved.observed.map(([hour,quota])=>({hour:hour as string,quota:quota as number})):observed.hours));if(range)Object.assign(range,observed.range,{gaps:observed.gaps});return new Map<string,number>();}
  const hourly=allocateQuota(samples,events,boundary?.started_at??null,(start,end)=>{if(range&&!periods){range.start??=start;range.end=end;}}),result=new Map(hourly);
@@ -347,13 +432,11 @@ function officialApiEstimates(id:string,timezone:string,rows:Array<Record<string
   }else estimate.breakdown.reasoning=null;
   estimates.set(estimateKey,estimate);
  }
- let detailsIncomplete=false;
  if(tieredModels.size){
   const models=[...tieredModels.keys()],placeholders=models.map(()=>'?').join(',');
-  const query=getDb().prepare(`SELECT day,cwd,model,tier,tokens FROM codex_usage_dedup_events WHERE account=? AND model IN (${placeholders}) LIMIT ?`);
-  let scanned=0;
-  for(const event of query.iterate(id,...models,USAGE_EVENT_LIMIT+1) as Iterable<{day:string;cwd:string;model:string;tier:string|null;tokens:string}>){
-   if(++scanned>USAGE_EVENT_LIMIT){detailsIncomplete=true;break;}
+  const query=getDb().prepare(`SELECT day,cwd,model,tier,tokens FROM codex_usage_dedup_events WHERE account=? AND model IN (${placeholders}) AND day IN (SELECT value FROM json_each(?))`);
+  const selected=JSON.stringify([...new Set(rows.map(r=>r.day))]);
+  for(const event of query.iterate(id,...models,selected) as Iterable<{day:string;cwd:string;model:string;tier:string|null;tokens:string}>){
    if(!tieredModels.get(event.model)?.has(event.tier))continue;
    const tokens=JSON.parse(event.tokens) as Record<string,number|null>&{_timezone?:string};
    if((tokens._timezone??'UTC')!==timezone)continue;
@@ -370,7 +453,7 @@ function officialApiEstimates(id:string,timezone:string,rows:Array<Record<string
    const time=pricingSnapshot(catalog)?.checked;
    return time!==undefined&&(latest===undefined||time>latest)?time:latest;
   },undefined);
- return {estimates,detailsIncomplete,rateDate:checked?new Date(checked).toISOString().slice(0,10):undefined};
+ return {estimates,rateDate:checked?new Date(checked).toISOString().slice(0,10):undefined};
 }
 type ModelUsage={model:string|null;tokens:Record<string,number|null>;estimated_credits:number|null;credit_coverage:{covered:number;total:number};estimated_usd:number|null;usd_coverage:{covered:number;total:number};usd_breakdown?:TokenCostBreakdown;cost_breakdown?:TokenCostBreakdown;api_cost?:ApiCost};
 function accountApiEstimate(id:string,model:string|null,at:string|null,tokens:Record<string,number|null>|null){
@@ -387,10 +470,10 @@ function accountRequestEventEstimates(id:string,days:Set<string>){
  const pricing=codexApiPricing(id,authMode),providerId=pricing?.provider;
  if(!pricing||!providerId)return {groups,models};
  const query=id==='native'
-  ?getDb().prepare('SELECT day,cwd,model,at,tokens FROM codex_usage_dedup_events WHERE account=? AND COALESCE(json_extract(tokens,\'$._timezone\'),\'UTC\')=COALESCE((SELECT timezone FROM codex_usage_ledger WHERE account=?),\'UTC\') ORDER BY at LIMIT ?')
-  :getDb().prepare('SELECT day,cwd,model,at,tokens FROM codex_usage_dedup_events WHERE account=? AND provider=? AND COALESCE(json_extract(tokens,\'$._timezone\'),\'UTC\')=COALESCE((SELECT timezone FROM codex_usage_ledger WHERE account=?),\'UTC\') ORDER BY at LIMIT ?');
- const events=(id==='native'?query.all(id,id,USAGE_EVENT_LIMIT+1):query.all(id,providerId,id,USAGE_EVENT_LIMIT+1)) as Array<{day:string;cwd:string;model:string|null;at:string|null;tokens:string}>;
- if(events.length>USAGE_EVENT_LIMIT)return {groups,models};
+  ?getDb().prepare('SELECT day,cwd,model,at,tokens FROM codex_usage_dedup_events WHERE account=? AND day IN (SELECT value FROM json_each(?)) AND COALESCE(json_extract(tokens,\'$._timezone\'),\'UTC\')=COALESCE((SELECT timezone FROM codex_usage_ledger WHERE account=?),\'UTC\') ORDER BY at')
+  :getDb().prepare('SELECT day,cwd,model,at,tokens FROM codex_usage_dedup_events WHERE account=? AND provider=? AND day IN (SELECT value FROM json_each(?)) AND COALESCE(json_extract(tokens,\'$._timezone\'),\'UTC\')=COALESCE((SELECT timezone FROM codex_usage_ledger WHERE account=?),\'UTC\') ORDER BY at');
+ const selected=JSON.stringify([...days]);
+ const events=(id==='native'?query.iterate(id,selected,id):query.iterate(id,providerId,selected,id)) as Iterable<{day:string;cwd:string;model:string|null;at:string|null;tokens:string}>;
  for(const event of events){
   if(!days.has(event.day))continue;
   const eventTokens=JSON.parse(event.tokens) as Record<string,number|null>;
@@ -469,7 +552,7 @@ export function cachedAccountUsage(id:string,input?:UsageInput,range:UsageDateRa
 
  const progress=db.prepare('SELECT data FROM codex_usage_progress WHERE account=?').get(id) as {data:string}|undefined;
  const initialized=!!db.prepare('SELECT account FROM codex_usage_snapshots WHERE account=? AND initialized=1').get(id);
- return {storage:fileBreakdown!==null&&published?csvStorage(id):databaseStorage(),initialized,checked_at:status?.checked_at??null,quota_range,quota_hours,error:ruleWarning??status?.error??(timezone_pending?'正在按本地时间重建历史统计':unassigned?'部分历史原始日志缺失，已保留用量但无法按本地日期归属':null),partial:!!ruleWarning||status?.partial!==0||dayRows.length>rowLimit||!!timezone_pending||!!unassigned||!!officialApi?.detailsIncomplete,timezone_pending,unassigned,progress:progress?JSON.parse(progress.data):null,timezone,credit_rate_date:creditRateDate(),usd_rate_date:officialApi?(officialApi.rateDate??'未提供'):usdReferenceRateDate(),rows:dayRows.slice(0,rowLimit).map(row=>{
+ return {storage:fileBreakdown!==null&&published?csvStorage(id):databaseStorage(),initialized,checked_at:status?.checked_at??null,quota_range,quota_hours,error:ruleWarning??status?.error??(timezone_pending?'正在按本地时间重建历史统计':unassigned?'部分历史原始日志缺失，已保留用量但无法按本地日期归属':null),partial:!!ruleWarning||status?.partial!==0||dayRows.length>rowLimit||!!timezone_pending||!!unassigned,timezone_pending,unassigned,progress:progress?{...JSON.parse(progress.data),history_state:rule?.state??'pending',history_error:rule?.reason??null,collection_error:status?.error??null}:null,timezone,credit_rate_date:creditRateDate(),usd_rate_date:officialApi?(officialApi.rateDate??'未提供'):usdReferenceRateDate(),rows:dayRows.slice(0,rowLimit).map(row=>{
 
   const estimate=estimates.get(JSON.stringify([row.day,row.cwd]));
   const modelRows=[...(models.get(JSON.stringify([row.day,row.cwd]))?.values()||[])];
@@ -492,16 +575,27 @@ export async function backfillUsageHours(id:string):Promise<void>{
   const controller=new AbortController();controllers.set('hourly:'+id,controller);
   try{
    const timezone=usageTimezone();if(usageStoredTimezone(id)!==timezone)return;
-   const day=usageDay(Date.now(),timezone),input=JSON.stringify({home,mode:'full',day,days:[day],timezone,baseline_at:new Date().toISOString(),known_events:'',origins:usageOrigins(id),includeEvents:true,rebuildEvents:true});
+   const day=usageDay(Date.now(),timezone),checkpoints:Record<string,unknown>={};
+   const request={home,mode:'full',day,days:[day],timezone,origins:usageOrigins(id),candidate_page:true,checkpoints};
    const options={timeoutMs:300000,maxOutputBytes:256*1024*1024,signal:controller.signal};
-   const raw=await(e.kind==='account'?accountCommandInput(environmentConnection(e),USAGE_SCAN,input,options):localCommandInput(USAGE_SCAN,input,options));
-   const data=JSON.parse(raw);if(!Array.isArray(data.events)||data.events.length>USAGE_EVENT_LIMIT)throw Error('Invalid hourly backfill');
-   if(usageIdentity(getCodexEnvironment(id))!==identity)return;
-   db.transaction(()=>{
-    const update=db.prepare('UPDATE codex_usage_records SET hour=? WHERE account=? AND event_id=unhex(?) AND day=? AND hour IS NULL');
-    for(const event of data.events){if(typeof event.key==='string'&&/^[a-f0-9]{64}$/.test(event.key)&&typeof event.day==='string'&&typeof event.hour==='string'&&/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):00:00(?:Z|[+-]\d{2}:\d{2})$/.test(event.hour)&&event.hour.startsWith(event.day))update.run(event.hour,id,event.key,event.day);}
-    db.prepare('UPDATE codex_usage_dedup_status SET hour_backfilled=1 WHERE account=?').run(id);
-   })();
+   for(;;){
+    if(controller.signal.aborted)return;
+    const input=JSON.stringify(request);
+    const raw=await(e.kind==='account'?accountCommandInput(environmentConnection(e),USAGE_SCAN,input,options):localCommandInput(USAGE_SCAN,input,options));
+    const data=JSON.parse(raw);
+    if(!Array.isArray(data.candidates)||data.candidates.length>8192||data.candidates_truncated)throw Error('Invalid hourly backfill');
+    const resolved=resolveTargetUsage(db,id,data.candidates,true);
+    if(!resolved||data.more&&(!data.progress?.bytes_read||!Object.entries(data.checkpoints).some(([k,v])=>
+       JSON.stringify(checkpoints[k])!==JSON.stringify(v))))throw Error('Invalid hourly cursor');
+    Object.assign(checkpoints,data.checkpoints);
+    if(usageIdentity(getCodexEnvironment(id))!==identity)return;
+    db.transaction(()=>{
+     const update=db.prepare('UPDATE codex_usage_records SET hour=? WHERE account=? AND event_id=unhex(?) AND day=? AND hour IS NULL');
+     for(const event of resolved.events){if(typeof event.key==='string'&&/^[a-f0-9]{64}$/.test(event.key)&&typeof event.day==='string'&&typeof event.hour==='string'&&/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):00:00(?:Z|[+-]\d{2}:\d{2})$/.test(event.hour)&&event.hour.startsWith(event.day))update.run(event.hour,id,event.key,event.day);}
+     if(!data.more&&data.inventory_complete)db.prepare('UPDATE codex_usage_dedup_status SET hour_backfilled=1 WHERE account=?').run(id);
+    })();
+    if(!data.more)break;
+   }
    exportUsageCsv(id,{rebuild:true});
   }catch{/* Keep original totals; a later scheduled pass may retry. */}
   finally{controllers.delete('hourly:'+id);}
@@ -534,15 +628,19 @@ export function cachedGroupUsage(ids:string[],granularity:'day'|'hour'='day',sin
  const basis=single&&getCodexEnvironment(ids[0]).kind!=='provider'?'subscription':'credits';
  let storage:ReturnType<typeof databaseStorage>|ReturnType<typeof csvStorage>=databaseStorage();
  let singleAccountUsage:ReturnType<typeof cachedAccountUsage>|undefined;
- const db=getDb(),events=new Map<string,GroupEvent|null>(),legacy:Array<{key:string;event:GroupEvent;unassigned?:boolean}>=[],aliases=new Map<string,string|null>();let partial=false,processed=0;const checked:string[]=[],unassignedEvents=new Map<string,GroupEvent|null>();
+ const db=getDb(),events=new UsageIndex<GroupEvent|null>(),legacy=new UsageIndex<{key:string;event:GroupEvent;unassigned?:boolean}>(),aliases=new UsageIndex<string|null>();
+ let partial=false,index=0;const checked:string[]=[],unassignedEvents=new UsageIndex<GroupEvent|null>();
+ try{
  const merge=(key:string,event:GroupEvent)=>{
-  if(!events.has(key)){events.set(key,event);return;}
-  const current=events.get(key);if(!current)return;
+  const current=events.get(key);
+  if(current===undefined){events.set(key,event);return;}
+  if(!current)return;
   const {hour:a,at:leftAt,...left}=current,{hour:b,at:rightAt,...right}=event;
   if(JSON.stringify(left)!==JSON.stringify(right)||a&&b&&a!==b){events.set(key,null);partial=true;return;}
   current.hour??=b;
   if(currency&&leftAt&&rightAt&&Date.parse(leftAt)!==Date.parse(rightAt))ambiguousTimes.add(key);
   current.at??=rightAt;
+  events.set(key,current);
  };
  const all=allCodexEnvironments().filter(e=>e.enabled);
  const canonical=(path:string)=>{try{return realpathSync(path);}catch{return resolve(path);}};
@@ -558,32 +656,30 @@ export function cachedGroupUsage(ids:string[],granularity:'day'|'hour'='day',sin
   if(!snapshot.initialized||!ready?.ready||snapshot.timezone!==timezone){partial=true;continue;}if(snapshot.partial)partial=true;if(snapshot.checked_at)checked.push(snapshot.checked_at);
   const fileRows=input&&snapshot.checked_at?csvHourlyEvents(id,snapshot.checked_at,timezone,input.csv):null;
   if(fileRows!==null&&input?.published)storage=csvStorage(id);
-  const rows=fileRows??db.prepare(`SELECT event_key,day,hour,at,cwd,model,tier,provider,tokens FROM codex_usage_dedup_events WHERE account=? LIMIT ${USAGE_EVENT_LIMIT+1}`).all(id) as Array<GroupEvent&{event_key:string}>;
-  if(rows.length>USAGE_EVENT_LIMIT){partial=true;continue;}
+  const rows=fileRows??db.prepare('SELECT event_key,day,hour,at,cwd,model,tier,provider,tokens FROM codex_usage_dedup_events WHERE account=?').iterate(id) as Iterable<GroupEvent&{event_key:string}>;
   for(const {event_key,...raw} of rows){
    if(!single&&!raw.provider){partial=true;continue;}if(!single&&raw.provider!==providerId)continue;
-   if(++processed>USAGE_EVENT_LIMIT)return {partial:true,error:'统计记录过多，无法安全合并',rows:[]};
    const parsed=JSON.parse(raw.tokens),legacyKey=typeof parsed._legacy_key==='string'?parsed._legacy_key:null;
    const requestKey=typeof parsed._request_key==='string'?parsed._request_key:null;
    const event={...raw,tokens:JSON.stringify({...Object.fromEntries(tokenFields.map(k=>[k,parsed[k]??null])),requests:parsed.requests??1})};
    const unassigned=(parsed._timezone??'UTC')!==timezone;
    const canonical=requestKey??event_key;
    if(requestKey)aliases.set(event_key,canonical);
-   if(legacyKey){if(!aliases.has(legacyKey))aliases.set(legacyKey,canonical);else if(aliases.get(legacyKey)!==canonical)aliases.set(legacyKey,null);}
-   if(unassigned||!legacyKey&&!requestKey)legacy.push({key:canonical,event,unassigned});else merge(canonical,event);
+   if(legacyKey){if(aliases.get(legacyKey)===undefined)aliases.set(legacyKey,canonical);else if(aliases.get(legacyKey)!==canonical)aliases.set(legacyKey,null);}
+   if(unassigned||!legacyKey&&!requestKey)legacy.set(String(index++).padStart(16,'0'),{key:canonical,event,unassigned});else merge(canonical,event);
   }
  }
  // Old caches used timestamp-based identities. Bridge only unambiguous aliases;
  // two verified native turns remain separate even at identical timestamps.
- for(const {key,event,unassigned} of legacy){
+ for(const [,{key,event,unassigned}] of legacy){
   const alias=aliases.get(key);if(alias===null){partial=true;continue;}const resolved=alias??key;
   if(!unassigned){merge(resolved,event);continue;}
   const recovered=events.get(resolved);
   if(recovered&&JSON.stringify({...recovered,day:'',hour:null,at:null})===JSON.stringify({...event,day:'',hour:null,at:null}))continue;
-  partial=true;if(!unassignedEvents.has(resolved))unassignedEvents.set(resolved,event);else if(JSON.stringify(unassignedEvents.get(resolved))!==JSON.stringify(event))unassignedEvents.set(resolved,null);
+  partial=true;if(unassignedEvents.get(resolved)===undefined)unassignedEvents.set(resolved,event);else if(JSON.stringify(unassignedEvents.get(resolved))!==JSON.stringify(event))unassignedEvents.set(resolved,null);
  }
  const retained={tokens:Object.fromEntries(tokenFields.map(k=>[k,0])) as Record<string,number|null>,requests:0,estimated_credits:null as number|null,estimated_usd:null as number|null};
- for(const event of unassignedEvents.values())if(event){const counters=JSON.parse(event.tokens);retained.requests++;for(const k of tokenFields)retained.tokens[k]=retained.tokens[k]===null||counters[k]===null?null:retained.tokens[k]!+counters[k];const amount=estimateUsageCredits(event.model,event.tier,counters,basis),usd=estimateUsageUsd(event.model,event.tier,counters);if(amount!==null)retained.estimated_credits=(retained.estimated_credits??0)+amount;if(usd!==null)retained.estimated_usd=(retained.estimated_usd??0)+usd;}
+ for(const [,event] of unassignedEvents)if(event){const counters=JSON.parse(event.tokens);retained.requests++;for(const k of tokenFields)retained.tokens[k]=retained.tokens[k]===null||counters[k]===null?null:retained.tokens[k]!+counters[k];const amount=estimateUsageCredits(event.model,event.tier,counters,basis),usd=estimateUsageUsd(event.model,event.tier,counters);if(amount!==null)retained.estimated_credits=(retained.estimated_credits??0)+amount;if(usd!==null)retained.estimated_usd=(retained.estimated_usd??0)+usd;}
  const directoryFor=usageDirectoryPresenter();
  const grouped=new Map<string,{date:string;hour?:string|null;cwd:string;tokens:Record<string,number|null>;requests:number;models:Map<string,ModelUsage>;api_cost?:ApiCost}>();
  let unknownTodayTime=false;
@@ -636,6 +732,7 @@ export function cachedGroupUsage(ids:string[],granularity:'day'|'hour'='day',sin
 
   const api_pricing=currency&&today.coverage.covered?{currency,timezone:billingTimezone,today:{...today,date:todayDate,partial:partial||unknownTodayTime||today.coverage.covered<today.coverage.total}}:undefined;
   return {storage,initialized:checked.length>0,checked_at:checked.sort()[0]??null,quota_range,quota_hours,timezone,unassigned:single?unassignedUsage(ids[0],basis):retained.requests?retained:null,credit_rate_date:creditRateDate(),usd_rate_date:usdReferenceRateDate(),partial,...api_pricing?{api_pricing}:{},error:partial?(granularity==='hour'?'小时统计尚未完整：部分历史记录不可读取或时间未知；按日统计不受影响。':'部分环境尚未完成采集或存在无法去重的记录'):null,rows:[...grouped.values()].sort((a,b)=>b.date.localeCompare(a.date)||(b.hour||'').localeCompare(a.hour||'')||a.cwd.localeCompare(b.cwd)).slice(0,rowLimit).map(({models,...row})=>{const entries=[...models.values()].map(model=>({...model,actual_quota:quotaByModel(allocation,row.date,row.cwd,model.model,row.hour)})),known=entries.filter(m=>m.estimated_credits!==null),money=entries.filter(m=>m.estimated_usd!==null);return {...row,...directoryFor(row.cwd),models:entries,estimated_credits:known.length?known.reduce((s,m)=>s+m.estimated_credits!,0):null,credit_coverage:{covered:entries.reduce((s,m)=>s+m.credit_coverage.covered,0),total:entries.reduce((s,m)=>s+m.credit_coverage.total,0)},estimated_usd:money.length?money.reduce((s,m)=>s+m.estimated_usd!,0):null,usd_coverage:{covered:entries.reduce((s,m)=>s+m.usd_coverage.covered,0),total:entries.reduce((s,m)=>s+m.usd_coverage.total,0)}};})};
+ }finally{events.close();legacy.close();aliases.close();unassignedEvents.close();}
 }
 export function buildAccountUsageReports(id: string, rowLimit: number) {
  const input = readUsageInput(id);
@@ -646,12 +743,12 @@ export function buildAccountUsageReports(id: string, rowLimit: number) {
 
 /** Re-read with the current rule version, replacing only a proven superset of
  * the existing cache. A failed check retains all old data and retries later. */
-export async function refreshUsageRules(id:string):Promise<void>{
+export async function refreshUsageRules(id:string,deferExport=false):Promise<void>{
  const db=getDb();
  const current=db.prepare('SELECT version,state,retry_at FROM codex_usage_rule_versions WHERE account=?').get(id) as {version:number;state:string;retry_at:string|null}|undefined;
  if(current?.version===USAGE_RULE_VERSION&&(current.state==='ready'||['blocked','ready_partial'].includes(current.state)&&current.retry_at&&Date.parse(current.retry_at)>Date.now()))return;
  db.prepare("INSERT OR REPLACE INTO codex_usage_rule_versions(account,version,state,retry_at,reason) VALUES(?,?,'pending',NULL,NULL)").run(id,USAGE_RULE_VERSION);
- try{await collectAccountUsage(id,{rebuild:true,preserveExisting:true});}
+ try{await collectAccountUsage(id,{rebuild:true,preserveExisting:true,deferExport});}
  catch(error){const reason=error instanceof Error?error.message:'无法完整扫描或验证原始历史';db.prepare("INSERT OR REPLACE INTO codex_usage_rule_versions(account,version,state,retry_at,reason) VALUES(?,?,'blocked',?,?)").run(id,USAGE_RULE_VERSION,new Date(Date.now()+86400000).toISOString(),reason);}
 }
 export async function stopUsageScans(): Promise<void> {

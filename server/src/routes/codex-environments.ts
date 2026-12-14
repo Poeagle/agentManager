@@ -277,7 +277,7 @@ export const codexEnvironmentRoutes:FastifyPluginAsync=async app=>{
    const {id} = getCodexEnvironment(req.params.id);
    let rebuild = rebuilds.get(id);
    if (rebuild?.status.state !== 'running') {
-     const job = tryRunUsageJob({kind:'collect',account:id,options:{rebuild:true}});
+     const job = tryRunUsageJob({kind:'collect',account:id,options:{rebuild:true,preserveExisting:true}});
      if (!job) return reply.code(503).send({error:'用量重建队列暂不可用，请稍后重试'});
      for (const [key, entry] of rebuilds) {
        if (rebuilds.size < 64) break;

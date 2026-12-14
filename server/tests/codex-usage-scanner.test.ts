@@ -167,3 +167,33 @@ it('prefers native request receipts over stale echoes and resumes from the commi
  expect(next.events.map((event:any)=>event.tokens.total_tokens)).toEqual([170,250]);
  expect(next.errors).toBe(0);
 });
+
+it('pages history without losing a receipt or its following echo',async()=>{
+ const contents = Array.from({length:6},(_,i)=>JSON.stringify({type:'token_usage_record',timestamp:'2026-01-02T00:01:00Z',payload:{response_id:'r'+i,usage:{total_tokens:10,input_tokens:10,output_tokens:0}}})+'\n'+record('2026-01-02T00:01:00Z',(i+1)*10,10)).join('');
+ await writeFile(file,meta+context+contents);
+ const pages=[],checkpoints={};
+ for(let i=0;i<10;i++){
+  const result=await scan('full','2026-01-02',{candidate_page:true,page_size:2,checkpoints,save_checkpoints:true});
+  expect(result.candidates.length).toBeLessThanOrEqual(2);
+  pages.push(...result.candidates);
+  Object.assign(checkpoints,result.checkpoints);
+  if(!result.more)break;
+ }
+ expect(pages).toHaveLength(6);
+ expect(new Set(pages.map(e=>e.key)).size).toBe(6);
+ expect(pages.every(e=>e.alias_key)).toBe(true);
+});
+
+it('ends a page on an unpaired primary without flushing the next primary past the limit',async()=>{
+ const primary=(i:number)=>JSON.stringify({type:'token_usage_record',timestamp:'2026-01-02T00:00:00Z',
+   payload:{response_id:'private-'+i,usage:{total_tokens:i}}})+'\n';
+ await writeFile(file,meta+primary(1)+primary(2)+primary(3));
+ const options={candidate_page:true,page_size:2,checkpoints:{}};
+ const first=await scan('full','2026-01-02',options);
+ expect(first.candidates.map((e:any)=>e.tokens.total_tokens)).toEqual([1,2]);
+ expect(first.more).toBe(true);
+ expect(JSON.stringify(first)).not.toContain('private-');
+ const last=await scan('full','2026-01-02',{...options,checkpoints:first.checkpoints});
+ expect(last.candidates.map((e:any)=>e.tokens.total_tokens)).toEqual([3]);
+ expect(last.more).toBe(false);
+});

@@ -92,6 +92,7 @@ function DailyUsageDialog({queryKey, timezone, day, connected, onClose}: {
     retry: false,
   });
   const breakdown = data?.breakdown;
+  const audit = isAdmin && data?.reconciliation;
   const date = new Intl.DateTimeFormat('sv-SE', {timeZone:timezone}).format(day);
   const headerActions = <>
     <div role="group" aria-label="今日用量分组" className="daily-usage-dimensions">
@@ -105,6 +106,11 @@ function DailyUsageDialog({queryKey, timezone, day, connected, onClose}: {
 
   return <Dialog title="今日用量" size="image" maxWidth="min(1080px, calc(100vw - 32px))"
     className="conversation-daily-usage-dialog" actions={headerActions} onClose={onClose}>
+    {audit && <small className="muted" aria-label="平台用量对账">
+      全平台请求 · 已归属 {count.format(audit.assigned)}（其中缺少项目 {count.format(audit.missing_project)}）
+      {' · '}未归属 {count.format(audit.unassigned)}（{audit.unassigned_tokens == null ? 'Token 未知' : count.format(audit.unassigned_tokens)+' Token'}）
+      {' · '}已排除继承 {count.format(audit.inherited)}
+    </small>}
     {isError ? <p id={tableId} role="alert">今日用量明细读取失败 <button type="button" onClick={() => void refetch()}>重试</button></p>
       : !breakdown ? <p id={tableId} role="status">{data ? '今日用量明细暂不可用' : '正在读取今日用量明细…'}</p>
       : <DailyUsageTable key={groupBy} id={tableId} breakdown={breakdown} engines={engines}/>}

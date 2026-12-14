@@ -47,6 +47,7 @@ it('recovers recorded hours from real history while retaining unknown deleted hi
   const stale = 'f'.repeat(64);
   getDb().prepare("INSERT INTO codex_usage_file_checkpoints VALUES('native',?,'{}')").run(stale);
   await collectAccountUsage('native');
+  expect(JSON.parse(vi.mocked(localCommandInput).mock.calls.at(-1)![1])).not.toHaveProperty('known_events');
   expect(getDb().prepare("SELECT file_id FROM codex_usage_file_checkpoints WHERE account='native'").all()).toHaveLength(1);
   expect(getDb().prepare("SELECT 1 FROM codex_usage_file_checkpoints WHERE file_id=?").get(stale)).toBeUndefined();
   getDb().prepare('UPDATE codex_usage_dedup_events SET hour=NULL WHERE account=?').run('native');
@@ -68,6 +69,10 @@ it('recovers recorded hours from real history while retaining unknown deleted hi
 });
 function response(input:string,rows:any[],options:Record<string,unknown>={}){
  const request=JSON.parse(input),known=Buffer.from(request.known_events||'','base64'),seen=new Set<string>();for(let i=0;i<known.length;i+=32)seen.add(known.subarray(i,i+32).toString('hex'));
+ if(request.candidate_page&&!request.replay&&!options.events&&rows.every(r=>r.requests===1)){
+  const candidates=rows.map(r=>{const key=createHash('sha256').update(JSON.stringify([r,0])).digest('hex');return {...r,key,alias_key:key,request_key:null};});
+  return JSON.stringify({...request,candidates,checkpoints:{},errors:0,partial:false,events_truncated:false,...options});
+ }
  const eventKeys:Record<string,Buffer[]>={},fresh=rows.filter(r=>{const keys=Array.from({length:r.requests},(_,i)=>createHash('sha256').update(JSON.stringify([r,i])).digest());if(keys.every(k=>seen.has(k.toString('hex'))))return false;(eventKeys[r.day]??=[]).push(...keys);return true;});
  return JSON.stringify({...request,rows:fresh,event_keys:Object.fromEntries(Object.entries(eventKeys).map(([day,keys])=>[day,Buffer.concat(keys).toString('base64')])),events:[],events_truncated:false,partial:false,errors:0,...options});
 }
@@ -412,7 +417,7 @@ it('merges distinct provider histories while counting a copied session event onl
  respond([row],{events:[event]});await collectAccountUsage('provider:a');
  respond([row],{events:[event,{...event,key:'b'.repeat(64)},{...event,key:'c'.repeat(64),provider:'another-upstream'}]});await collectAccountUsage('provider:b');
  expect(cachedGroupUsage(['provider:a','provider:b'])).toMatchObject({partial:false,rows:[{date:'2026-01-01',cwd:'/project',requests:2,tokens:{total_tokens:20}}]});
- const conflict={...event,tokens:{...tokens,total_tokens:15}};respond([row],{events:[conflict,{...event,key:'b'.repeat(64)}]});await collectAccountUsage('provider:b');
+ const conflict={...event,tokens:{...tokens,total_tokens:15}};respond([],{events:[conflict,{...event,key:'b'.repeat(64)}]});await collectAccountUsage('provider:b');
  expect(cachedGroupUsage(['provider:a','provider:b'])).toMatchObject({partial:true,rows:[{requests:1,tokens:{total_tokens:10}}]});
 });
 it('estimates official DeepSeek usage per request before grouping and skips unknown usage',async()=>{
@@ -633,4 +638,57 @@ it('prices a known gateway model through the provider multiplier in API usage',a
  expect(model.api_cost?.breakdown?.input).toBeCloseTo(0.25,10);
  expect(model.api_cost?.breakdown?.cache).toBeCloseTo(0.005,10);
  expect(model.api_cost?.breakdown?.output).toBeCloseTo(0.2,10);
+});
+
+it('keeps the old generation through interruption, resumes a replay, and rejects a replaced input',async()=>{
+ const home=join(fixture.dir,'resumable');
+ vi.stubEnv('CODEX_HOME',home);
+ await mkdir(join(home,'sessions'),{recursive:true});
+ const path=join(home,'sessions','sample.jsonl');
+ const line=(n:number)=>JSON.stringify({type:'event_msg',timestamp:'2026-01-01T12:00:00Z',payload:{type:'token_count',
+   info:{total_token_usage:{total_tokens:n*10},last_token_usage:tokens}}})+'\n';
+ await writeFile(path,line(1));
+ let fail=false;
+ const scanner=vi.mocked(localCommandInput);
+ scanner.mockImplementation(async(script,input)=>{
+  const req=JSON.parse(input);
+  expect(req).not.toHaveProperty('known_events');
+  if(fail&&Object.keys(req.checkpoints).length)throw Error('interrupted');
+  return runUsageScanner(script,JSON.stringify({...req,page_size:1}));
+ });
+ await collectAccountUsage('native');
+ await appendFile(path,line(2)+line(3));
+ const resume=()=>collectAccountUsage('native',{rebuild:true,preserveExisting:true});
+ fail=true;
+ await expect(resume()).rejects.toThrow(/扫描，第 2 批/);
+ expect(cachedAccountUsage('native').rows[0].tokens.total_tokens).toBe(10);
+ fail=false;
+ await resume();
+ expect(cachedAccountUsage('native')).toMatchObject({progress:{pages:2,history:{first_day:'2026-01-01'}},rows:[{tokens:{total_tokens:30}}]});
+ fail=true;
+ await expect(resume()).rejects.toThrow();
+ fail=false;
+ await writeFile(path,line(4)+line(5));
+ await expect(resume()).rejects.toThrow(/文件被替换/);
+ expect(cachedAccountUsage('native').rows[0].tokens.total_tokens).toBe(30);
+});
+
+it('rolls the scheduled checkpoint forward and repairs corrupt CSV even on an empty scan',async()=>{
+ const account='native';
+ await collectAccountUsage(account,{deferExport:true});
+ expect(usageCsvPending(account)).toBeDefined();
+ exportUsageCsv(account,{scheduled:true});
+ const snapshot=readUsageCsv(account)!;
+ const {readFileSync,writeFileSync}=await import('node:fs');
+ const root=usageCsvDirectory(account),manifest=()=>JSON.parse(readFileSync(join(root,'manifest.json'),'utf8'));
+ const before=manifest();
+ expect(before.projection).toBeTruthy();
+ const stamp=new Date(Date.now()+1000).toISOString();
+ getDb().prepare('UPDATE codex_usage_status SET checked_at=? WHERE account=?').run(stamp,account);
+ exportUsageCsv(account,{scheduled:true});
+ expect(readUsageCsv(account)).toEqual({...snapshot,checkpoint:stamp});
+ expect(manifest().files).toEqual(before.files);
+ writeFileSync(join(root,manifest().files.history),'corrupt');
+ exportUsageCsv(account,{scheduled:true});
+ expect(readUsageCsv(account)).toEqual({...snapshot,checkpoint:stamp});
 });

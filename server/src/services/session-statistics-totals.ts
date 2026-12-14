@@ -39,20 +39,20 @@ export function copyCounter(source: StatisticsCounter): StatisticsCounter {
   return {...source, values: [...source.values], known: [...source.known], gaps: {...source.gaps}, cost: {...source.cost}};
 }
 
-export function countRequest(total: StatisticsCounter, request: NativeRequestFact, tools: number) {
-  total.requests++;
+export function countRequest(total: StatisticsCounter, request: NativeRequestFact, tools: number, count=1, rounds=Number(tools>0)) {
+  total.requests+=count;
   total.tools += tools;
-  total.rounds += Number(tools > 0);
+  total.rounds += rounds;
   for (const [index, key] of tokenFields.entries()) {
     const token = request.tokens?.[key];
     if (token == null) continue;
     total.values[index] += token;
-    total.known[index]++;
+    total.known[index]+=count;
   }
   const cost = request.cost;
   if (!cost) return;
-  total.cost.applicable++;
-  if (!cost.complete) total.cost.incomplete++;
+  total.cost.applicable+=count;
+  if (!cost.complete) total.cost.incomplete+=count;
   if(!total.cost.unit){total.cost.unit=cost.unit;total.cost.basis=cost.basis;}
   if (cost.amount === null) return;
   if(total.cost.priced&&(total.cost.unit!==cost.unit||total.cost.basis!==cost.basis)){
@@ -61,7 +61,7 @@ export function countRequest(total: StatisticsCounter, request: NativeRequestFac
   }
   total.cost.unit=cost.unit;
   total.cost.basis=cost.basis;
-  total.cost.priced++;
+  total.cost.priced+=count;
   total.cost.amount += cost.amount;
   total.cost.rateDate = cost.rate_date;
   if (cost.breakdown) {

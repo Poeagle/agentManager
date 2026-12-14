@@ -24,8 +24,35 @@ function template(raw: unknown) {
   return JSON.stringify(f);
 }
 
+// Only homogeneous, valid receipts can be combined without losing evidence.
+// Mixed pricing, missing counters and anomalous rows keep the exact detail path.
+type DailyEvidence={known:number[];invalid:number;parts:number;input:number;cache:number;output:number;reasoning:number;reasoningKnown:number};
+function dailyEvidence():DailyEvidence{
+  return {known:tokenColumns.map(()=>0),invalid:0,parts:0,input:0,cache:0,output:0,reasoning:0,reasoningKnown:0};
+}
+function addEvidence(state:DailyEvidence,details:unknown,values:unknown[]){
+  const parts=(Buffer.isBuffer(details)?unpack(details):JSON.parse(String(details)))[2];
+  if(parts){
+    state.parts++;
+    for(const key of ['input','cache','output'] as const)state[key]+=parts[key];
+    if(parts.reasoning!=null){state.reasoning+=parts.reasoning;state.reasoningKnown++;}
+  }
+  const [input,cached,output,reasoning,total]=values as (number|null)[];
+  values.forEach((v,i)=>{if(v!=null)state.known[i]++;});
+  if(input==null||cached==null||output==null||input+output!==total||cached>input||reasoning!=null&&reasoning>output)state.invalid++;
+  return state;
+}
+
 export function registerStatisticsCodec(db: Database.Database) {
   const options = {deterministic:true};
+  db.function('daily_evidence_add',{...options,varargs:true},(...args:unknown[])=>{
+    const [prior,details,...values]=args;
+    return JSON.stringify(addEvidence(prior?JSON.parse(String(prior)):dailyEvidence(),details,values));
+  });
+  db.aggregate<DailyEvidence>('daily_evidence_total',{
+    start:dailyEvidence,varargs:true,
+    step:(state,details,...values)=>addEvidence(state,details,values),result:state=>JSON.stringify(state)
+  });
   db.function('receipt_epoch', options, (at: unknown) => {
     const ms = typeof at==='string' ? Date.parse(at) : NaN;
     return Number.isFinite(ms) ? ms : null;

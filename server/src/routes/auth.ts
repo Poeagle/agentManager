@@ -189,7 +189,7 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
     const groupBy = req.query.group_by;
     if (groupBy !== undefined && !isDailyUsageDimension(groupBy)) return reply.code(400).send({error:'无效的 group_by 参数'});
     reply.header('Cache-Control','private, no-store');
-    return readDailyUserUsage(req.user!.id, timezone.data, {includeEngines:includeEngines === 'true',groupBy});
+    return readDailyUserUsage(req.user!.id, timezone.data, {includeEngines:includeEngines === 'true',groupBy,admin:req.user!.role==='admin'});
   });
 
   // Key management is available only to a browser session, never a key.

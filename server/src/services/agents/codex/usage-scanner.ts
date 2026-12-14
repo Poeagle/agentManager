@@ -12,7 +12,11 @@ if mode not in ['full','daily','catchup']:raise ValueError('invalid mode')
 if mode=='daily':datetime.date.fromisoformat(day)
 target=o.get('native_id')
 target_candidates=bool(target and o.get('target_candidates'))
-incremental=o.get('checkpoints') is not None and not rebin and not o.get('reconcile') and not target
+paged=bool(o.get('candidate_page') and not target)
+page_size=min(8192,max(1,int(o.get('page_size',8192))))
+incremental=o.get('checkpoints') is not None and (paged or not rebin and not o.get('reconcile')) and not target
+more=False
+def page_full():return paged and (len(candidates)>=page_size or candidate_bytes>=8*1024*1024)
 saved=(o.get('target_checkpoints') if target_candidates else o.get('checkpoints')) or {};checkpoints={};budget=256*1024*1024
 since=o.get('since_day')
 if mode=='catchup' and (not since or datetime.date.fromisoformat(since)>datetime.date.fromisoformat(day)):raise ValueError('invalid catchup window')
@@ -110,7 +114,7 @@ def emit(candidate,echo=None):
   legacy_key=fingerprint([stamp_echo,cwd_echo,total]).hex()
   echo_tokens=token_values(legacy_last) if response_id else None
  if response_id:
-  request=fingerprint(['request',response_id]);request_key=request.hex()
+  request=bytes.fromhex(response_id);request_key=response_id
   # Existing ledgers used the changed cumulative echo as identity. Its old
   # counters are carried only to verify reconciliation during a rule upgrade.
   key=alias if alias and alias in previous_known and request not in previous_known else request
@@ -119,9 +123,11 @@ def emit(candidate,echo=None):
  if key is None:return
  local_at=at.astimezone(zone);event_day=local_at.date().isoformat();event_hour=local_at.replace(minute=0,second=0,microsecond=0).isoformat()
  if not incremental and not target and (mode=='daily' and event_day not in days or mode=='catchup' and not since<=event_day<=day):return
- if target_candidates:
-  if candidates_truncated or cutoff and at<=cutoff:return
+ if target_candidates or paged:
+  if candidates_truncated or not rebin and not o.get('rebuildEvents') and cutoff and at<=cutoff:return
   entry={'key':key.hex(),'alias_key':alias.hex() if alias else None,'legacy_key':legacy_key,'echo_tokens':echo_tokens,'request_key':request_key,'day':event_day,'hour':event_hour,'at':at.astimezone(datetime.timezone.utc).isoformat(),'session':session,'cwd':cwd or '','model':model,'tier':tier,'provider':provider,'tokens':tokens,'timezone':str(zone)}
+  if rebin:
+   entry.update({'previous_day':at.astimezone(previous_zone).date().isoformat(),'before_baseline':bool(cutoff and at<=cutoff)})
   candidate_bytes+=len(json.dumps(entry))+2
   if candidate_bytes>16*1024*1024 or len(candidates)>=${USAGE_EVENT_LIMIT}:candidates_truncated=True;candidates.clear();return
   candidates.append(entry)
@@ -160,9 +166,8 @@ def verified_scope(st,session):return [str(st.st_ctime_ns),o.get('checkpoint_ver
 for path,st in paths:
  size=st.st_size;identity=fingerprint([st.st_dev,st.st_ino]).hex()
  previous_file=saved.get(identity)
- if incremental and read>=budget:
-  incomplete=True
-  continue
+ if incremental and (read>=budget or page_full()):
+  incomplete=True;more=True;break
  file_errors=errors
  # Persist only receipt settings and counters. The source bytes, including
  # prompts and tool results, remain in the account that owns the history.
@@ -173,7 +178,7 @@ for path,st in paths:
   target_checkpoint=target_candidates and previous_file and previous_file.get('errors')==0 and previous_file.get('verification')==verified_scope(st,previous_file['settings'][8]) and previous_file['length']==size and previous_file['modified']==str(st.st_mtime_ns)
   if (incremental or target_checkpoint) and previous_file and previous_file['offset']<=size:
    offset=previous_file['offset']
-   unchanged=previous_file['length']==size and previous_file['modified']==str(st.st_mtime_ns)
+   unchanged=previous_file['length']==size and previous_file['modified']==str(st.st_mtime_ns) and (not o.get('replay') or previous_file.get('ctime')==str(st.st_ctime_ns))
    if unchanged and previous_file.get('eof'):
     files_complete+=1
     errors+=previous_file.get('errors',0)
@@ -182,6 +187,7 @@ for path,st in paths:
    if unchanged or appended:
     cwd,model,tier,provider,previous,turn,after,inherited_ordinal,session,sent_primary,closed=previous_file['settings']
     recent=previous_file.get('recent',[])
+    pending=previous_file.get('pending')
     state_errors=previous_file.get('errors',0)
     # An append observed by the general collector can still use its normal
     # cursor, but only an unchanged, verified snapshot is safe for deletion.
@@ -189,7 +195,7 @@ for path,st in paths:
     f.seek(offset)
   while f.tell()<size and not closed:
    position=f.tell()
-   if incremental and read>=budget:break
+   if incremental and (read>=budget or page_full()):more=True;break
    limit=4194304 if f.tell()==0 else 262144
    line=f.readline(min(limit+1,size-f.tell()));read+=len(line)
    first_type=re.search(rb'"type"\s*:\s*"([^"\\]+)"',line[:1024])
@@ -234,12 +240,16 @@ for path,st in paths:
      timestamp(stamp)
      response_key=fingerprint(['request',p['response_id']]).hex()
      if response_key in recent:continue
-     recent=(recent+[response_key])[-16:]
      emit(pending)
+     if page_full():
+      # The previous primary filled this page. Re-read the current line so
+      # the next page can still associate it with a later cumulative echo.
+      pending=None;more=True;f.seek(position);break
+     recent=(recent+[response_key])[-16:]
      request_model=p.get('model',model);request_tier=p.get('service_tier',tier)
      request_model=request_model[:120] if isinstance(request_model,str) else None
      request_tier=request_tier[:120] if isinstance(request_tier,str) else None
-     pending=(stamp,p['usage'],p['response_id'],r.get('ordinal'),cwd,request_model,request_tier,provider,p.get('turn_id') or turn,session,after,inherited_ordinal)
+     pending=(stamp,token_values(p['usage']),response_key,r.get('ordinal') if type(r.get('ordinal'))==int else None,cwd,request_model,request_tier,provider,turn,session,after,inherited_ordinal)
      sent_primary=False
      continue
     if kind!='event_msg' or p.get('type')!='token_count' or not p.get('info'):continue
@@ -261,8 +271,8 @@ for path,st in paths:
    except (ValueError,TypeError,AttributeError,OverflowError):
     errors+=1
     if first_type and first_type[1]==b'session_meta':closed=True;break
-  if pending:
-   emit(pending)
+  if pending and not (paged and more):
+   emit(pending);pending=None
    sent_primary=True
   eof=closed or f.tell()==size
   if target_candidates and file_stamp(os.fstat(f.fileno()))!=file_stamp(st):incomplete=True;verified=False
@@ -271,14 +281,22 @@ for path,st in paths:
   if incremental or o.get('save_checkpoints') or target_candidates:
    offset=f.tell()
    checkpoints[identity]={'offset':offset,'length':size,'modified':str(st.st_mtime_ns),'head':sampled(f,0,min(128,offset)),'tail':sampled(f,max(0,offset-128),min(128,offset)),'eof':eof,'errors':state_errors+errors-file_errors,'recent':recent,'settings':[cwd,model,tier,provider,previous,turn,after,inherited_ordinal,session,sent_primary,closed]}
+   if o.get('replay'):checkpoints[identity]['ctime']=str(st.st_ctime_ns)
+   if o.get('replay') and previous_file and previous_file['offset']<=size and (unchanged or appended):checkpoints[identity]['resumed']=True
+   if pending:checkpoints[identity]['pending']=pending
    if verified and session and not closed:checkpoints[identity]['verification']=verified_scope(st,session)
   errors+=state_errors
 result={'rows':list(groups.values()),'event_keys':{d:base64.b64encode(keys).decode('ascii') for d,keys in new_events.items()},'mode':mode,'day':day,'errors':errors,'partial':errors>0 or incomplete,'progress':{'mode':mode,'day':day,'history_files':history_files,'history_bytes':history_bytes,'files_selected':len(paths),'files_total':len(paths),'files_complete':files_complete,'bytes_total':sum(st.st_size for _,st in paths),'bytes_read':read,'lineage_bytes_read':baseline_bytes}}
 if incremental or o.get('save_checkpoints') or target_candidates:result['checkpoints']=checkpoints
 # Unchanged files intentionally have no replacement checkpoint. Report the
 # inventory separately so a targeted, interrupted or filtered run cannot prune it.
-if not target and incremental and not incomplete and not errors and len(paths)==inventory==files_complete and inventory>0:
+if not target and incremental and not incomplete and (paged or not errors) and len(paths)==inventory==files_complete and inventory>0:
  result['inventory_ids']=[fingerprint([st.st_dev,st.st_ino]).hex() for _,st in paths]
+if paged:
+ result.update({'more':more,'inventory_complete':not incomplete and len(paths)==inventory==files_complete,'candidates':candidates,'candidates_truncated':candidates_truncated})
+ if o.get('replay'):
+  result['file_ids']=[fingerprint([st.st_dev,st.st_ino]).hex() for _,st in paths]
+  result['invalidated']=any(k in saved and saved[k]['offset']>0 and k in checkpoints and not checkpoints[k].get('resumed') for k in result['file_ids'])
 if target_candidates:result.update({'candidates':candidates,'candidates_truncated':candidates_truncated})
 if o.get('includeEvents'):
  for event in events:event['timezone']=o.get('timezone') or 'UTC'

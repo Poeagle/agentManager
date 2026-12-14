@@ -40,7 +40,7 @@ it('removes verified cold summaries without changing reports, preserves live day
  const events=[add('2026-01-01',100),add('2026-01-04',200),add('2026-01-05',300)];const before=cachedAccountUsage('native');expect(before.storage.kind).toBe('database');
  exportUsageCsv('native');expect(getDb().prepare('SELECT day FROM codex_usage_events ORDER BY day').all()).toEqual([{day:'2026-01-04'},{day:'2026-01-05'}]);
  expect(cachedAccountUsage('native').rows).toEqual(before.rows);expect(cachedAccountUsage('native').storage).toEqual({kind:'csv',path:usageCsvDirectory('native')});getDb().prepare('UPDATE codex_usage_status SET partial=1').run();expect(cachedAccountUsage('native').storage.kind).toBe('csv');expect(cachedAccountUsage('native').rows).toEqual(before.rows);getDb().prepare('UPDATE codex_usage_status SET partial=0').run();expect(usageAggregates('native')).toHaveLength(3);
- expect(()=>assertUsageRebuildPreserves(getDb(),'native',events,500000)).not.toThrow();
+ expect(()=>assertUsageRebuildPreserves(getDb(),'native',events)).not.toThrow();
  exportUsageCsv('native');exportUsageCsv('native',{rebuild:true});expect(cachedAccountUsage('native').rows).toEqual(before.rows);expect(getDb().prepare('SELECT COUNT(*) n FROM codex_usage_archived_aggregates').get()).toEqual({n:1});
 });
 it.each(['checkpoint','source','timezone','corrupt','projection','counter'] as const)('does not delete anything when %s verification fails',kind=>{

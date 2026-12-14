@@ -252,6 +252,11 @@ it('shows only the signed-in user’s recorded use per permitted Engine, includi
           expect.objectContaining({key:'account:second',usage:expect.objectContaining({requests:1})}),
         ])})]})]),
     }});
+    expect(byModel.json()).not.toHaveProperty('reconciliation');
+    receipt(source('codex','unattached'),now,'unattached');
+    const audit=await app.inject({url:url+'&group_by=model',headers:{cookie:'agentmanager_session='+createSession(other)}});
+    expect(audit.json().reconciliation).toMatchObject({assigned:8,unassigned:1,inherited:1,unassigned_tokens:60});
+    expect(audit.body).not.toContain('unattached');
     expect(byModel.body).not.toContain('account:private');
     expect(byModel.body).not.toContain('Private Engine');
     const byEngine = await app.inject({url:url+'&group_by=engine',headers});
@@ -325,4 +330,61 @@ it.each(['codex','claude'])('publishes committed %s usage once to the signed-in 
     await Promise.all(sockets.map(async socket => {const closed = once(socket, 'close'); socket.terminate(); await closed;}));
     await app.close();
   }
+});
+
+it('answers complete local buckets without decompressing receipts and ignores unrelated dirty days',async()=>{
+ tab('fast','fast',owner);
+ const key=source('codex','fast'),at='2026-11-01T17:20:00.000Z';
+ for(let i=0;i<30;i++)receipt(key,at,String(i));
+ const db=getDb();
+ db.prepare('INSERT INTO statistics_day_changes VALUES(1,?)').run(key);
+ db.function('decode_receipt',{varargs:true},()=>{throw Error('unexpected full receipt decode');});
+ const summary=await readDailyUserUsage(owner,'America/Los_Angeles',{now:Date.parse(at)});
+ expect(summary).toMatchObject({usage:{requests:30,tool_calls:60,tool_rounds:30,tokens:{total_tokens:1800},cost:{amount:30}},estimated_credits:750});
+ expect(db.prepare('SELECT day FROM statistics_day_changes').pluck().get()).toBe(1);
+});
+
+it('matches detail replay on a 23-hour day and sees corrected receipts before the worker catches up',async()=>{
+ const {refreshDailyStatistics}=await import('../src/db/statistics-daily.js');
+ tab('spring','spring',owner);
+ const key=source('codex','spring'),db=getDb();
+ const zone='America/Los_Angeles',at='2026-03-08T12:00:00.000Z',now=Date.parse(at);
+ receipt(key,'2026-03-08T07:59:59.999Z','before',{model:'boundary'});
+ receipt(key,'2026-03-08T08:00:00.000Z','first',{model:'boundary'});
+ receipt(key,'2026-03-09T07:00:00.000Z','after');
+ for(let i=0;i<8;i++)receipt(key,at,'paid'+i,{model:'paid',cost:{unit:'USD',basis:'api',amount:0.125,complete:true,
+   breakdown:{input:.0625,cache:.03125,output:.03125,reasoning:null}}});
+ receipt(key,at,'unknown',{model:'unknown',cost:{unit:'CNY',basis:'api',amount:null,complete:false}});
+ receipt(key,at,'inherited',{inherited:true});
+ const reports=async()=>Promise.all((['project','model','engine'] as const).map(groupBy=>
+   readDailyUserUsage(owner,zone,{now,includeEngines:true,groupBy})));
+ const fast=await reports();
+ expect(fast[0]).toMatchObject({start_at:'2026-03-08T08:00:00.000Z',end_at:'2026-03-09T07:00:00.000Z',usage:{requests:10}});
+ db.prepare('INSERT OR IGNORE INTO statistics_day_changes SELECT day,source FROM statistics_daily WHERE source=?').run(key);
+ expect(await reports()).toEqual(fast);
+ db.prepare("UPDATE session_statistics_requests SET fact=json_set(fact,'$.inherited',1) WHERE source=? AND request_id='paid1'").run(key);
+ const corrected=await reports();
+ expect(corrected[0].usage.requests).toBe(9);
+ expect(refreshDailyStatistics(db)).toBeGreaterThan(0);
+ expect(await reports()).toEqual(corrected);
+});
+
+it('upgrades an existing v41 daily table without charging inherited receipts or flushing all pending days',async()=>{
+ const {installDailyStatistics,refreshDailyStatistics}=await import('../src/db/statistics-daily.js');
+ const db=getDb(),at=new Date().toISOString();
+ for(let i=0;i<17;i++){
+  const id='legacy'+i;
+  tab(id,id,owner);
+  const key=source('codex',id);
+  receipt(key,at,'original');
+  receipt(key,at,'copy',{inherited:true});
+ }
+ db.exec('DROP TRIGGER daily_append; ALTER TABLE statistics_daily DROP COLUMN evidence');
+ installDailyStatistics(db);
+ installDailyStatistics(db);
+ expect(refreshDailyStatistics(db)).toBe(16);
+ const report=await readDailyUserUsage(owner,'UTC',{now:Date.parse(at)});
+ expect(report.usage.requests).toBe(17);
+ expect(refreshDailyStatistics(db)).toBe(1);
+ expect(await readDailyUserUsage(owner,'UTC',{now:Date.parse(at)})).toEqual(report);
 });

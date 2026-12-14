@@ -148,7 +148,9 @@ export function registerUsageAggregate(db: Database.Database) {
   type State={counter:ReturnType<typeof emptyCounter>; costs:Map<string,AgentCostEstimate>; priced:number};
   db.aggregate<State>('tab_usage_aggregate', {
     start:()=>({counter:emptyCounter(),costs:new Map(),priced:0}),
-    step(state, value) {
+    varargs:true,
+    step(state, value, ...weights:unknown[]) {
+      const count=Number(weights[0]??1),rounds=weights[1]==null?undefined:Number(weights[1]);
       const {report_tools:tools,...request} = JSON.parse(value as unknown as string) as NativeRequestFact&{report_tools:number};
       const cost = request.cost ? {...request.cost} : null;
       if (cost?.unit==='credits') {
@@ -161,14 +163,14 @@ export function registerUsageAggregate(db: Database.Database) {
         }
       }
       if (cost) delete cost.basis;
-      countRequest(state.counter,{...request,cost},tools);
+      countRequest(state.counter,{...request,cost},tools,count,rounds);
       if (!consistentUsage(request.tokens)) {
         const required: (keyof SessionTokens)[] = ['input_tokens','cached_input_tokens','output_tokens','total_tokens'];
         const reason = required.every(key=>request.tokens?.[key]!=null) ? 'counter_mismatch' : 'missing_usage';
         state.counter.gaps[reason]=(state.counter.gaps[reason]??0)+1;
       }
       if (cost?.amount!=null) {
-        state.priced++;
+        state.priced+=count;
         const previous = state.costs.get(cost.unit);
         state.costs.set(cost.unit,{unit:cost.unit,amount:(previous?.amount??0)+cost.amount,
           breakdown: reportCostBreakdown(previous, cost),

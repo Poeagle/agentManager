@@ -1,5 +1,6 @@
 import { parentPort, workerData } from 'node:worker_threads';
-import { closeDb, openWorkerDatabase } from '../../../db/index.js';
+import {refreshDailyStatistics} from '../../../db/statistics-daily.js';
+import { getDb, closeDb, openWorkerDatabase } from '../../../db/index.js';
 import { backfillUsageHours, collectAccountUsage, refreshUsageRules, stopUsageScans } from './account-usage.js';
 import { exportUsageCsv, usageCsvPending } from './usage-csv-export.js';
 import type { UsageJob, UsageJobResult } from './usage-collection-jobs.js';
@@ -10,13 +11,18 @@ openWorkerDatabase(workerData.path, false);
 let stopping = false;
 
 async function run(job: UsageJob) {
+  if(job.kind==='publish-pending'||job.kind==='collect'&&!job.options){
+    for(let i=0;i<4&&!stopping&&refreshDailyStatistics(getDb())===16;i++)
+      await new Promise<void>(resolve=>setImmediate(resolve));
+    if(stopping)return;
+  }
   switch (job.kind) {
     case 'collect':
-      await collectAccountUsage(job.account, job.options);
+      await collectAccountUsage(job.account, job.options ?? {deferExport:true});
       break;
     case 'publish':
-      await refreshUsageRules(job.account);
-      if (!stopping) exportUsageCsv(job.account);
+      await refreshUsageRules(job.account,true);
+      if (!stopping) exportUsageCsv(job.account,{scheduled:true});
       break;
     case 'publish-pending':
       if (usageCsvPending(job.account)) exportUsageCsv(job.account);

@@ -3,6 +3,7 @@ import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 
+import {registerStatisticsCodec} from '../server/src/db/statistics-storage';
 const Database = createRequire(import.meta.url)('../server/node_modules/better-sqlite3');
 
 test('daily use groups in a centered dialog and updates from another project', async ({page}, info) => {
@@ -262,6 +263,7 @@ test('daily use groups in a centered dialog and updates from another project', a
 
   const apiDb = new Database(join(root, 'agentmanager.db'));
   try {
+    registerStatisticsCodec(apiDb);
     apiDb.prepare(`INSERT INTO settings(key,value) VALUES('agent_management_claude',?)
       ON CONFLICT(key) DO UPDATE SET value=json_insert(settings.value, '$.providers[#]', json_extract(excluded.value, '$.providers[0]'))`).run(JSON.stringify({
       defaults:{},providers:[{id:'gateway-usage',name:'Claude Gateway',kind:'anthropic-compatible',enabled:true,fields:{}}],

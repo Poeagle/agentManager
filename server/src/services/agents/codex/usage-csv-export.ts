@@ -2,7 +2,9 @@ import {usageAggregates} from './usage-aggregates.js';
 import {pruneUsageCsvDuplicates} from './usage-csv-prune.js';
 import {getDb} from '../../../db/index.js';
 import {quotaHours} from './quota-periods.js';
-import {readUsageCsv,publishUsageCsv,type UsageCsvSnapshot} from './usage-csv.js';
+import {createHash} from 'node:crypto';
+import {creditRateDate,usdReferenceRateDate} from './usage-credits.js';
+import {advanceUsageCsv,readUsageCsv,publishUsageCsv,type UsageCsvSnapshot} from './usage-csv.js';
 import {usageDay,usageTimezone} from './usage-time.js';
 import {usageStoredTimezone} from './usage-time-migration.js';
 import {tokenFields} from '../../conversation-usage.js';
@@ -30,7 +32,7 @@ export function projectUsageCsv(account:string,options:{rebuild?:boolean;fromDay
  const quotaFrom=from?new Date(Date.parse(from+'T00:00:00Z')-86400000).toISOString().slice(0,10):null;
  const detailFrom=quotaFrom?new Date(Date.parse(quotaFrom+'T00:00:00Z')-86400000).toISOString().slice(0,10):null;
  const rows=db.prepare(`SELECT day,hour,at,cwd,model,tier,provider,tokens FROM codex_usage_dedup_events WHERE account=?${detailFrom?' AND day>=?':''}`)
-  .all(account,...(detailFrom?[detailFrom]:[])) as Array<{day:string;hour:string|null;at:string|null;cwd:string;model:string|null;tier:string|null;provider?:string|null;tokens:string}>;
+  .iterate(account,...(detailFrom?[detailFrom]:[])) as Iterable<{day:string;hour:string|null;at:string|null;cwd:string;model:string|null;tier:string|null;provider?:string|null;tokens:string}>;
  for(const row of rows){const tokens=JSON.parse(row.tokens);if(from&&row.day<from||tokens._timezone&&tokens._timezone!==timezone)continue;const session=tokens._session??null,bucket=row.day===today?row.at:row.hour,key=JSON.stringify([row.day,bucket,row.cwd,row.model,row.tier,session,row.provider??null,tokenFields.map(k=>tokens[k]==null?0:1)]);let entry=groups.get(key);
   if(!entry){entry=[row.day,bucket,row.cwd,row.model,row.tier,Object.fromEntries(tokenFields.map(k=>[k,tokens[k]??null])),1,session,row.provider??null];groups.set(key,entry);}
   else{entry[6]++;for(const field of tokenFields)entry[5][field]=entry[5][field]==null||tokens[field]==null?null:entry[5][field]+tokens[field];}
@@ -51,7 +53,11 @@ export function projectUsageCsv(account:string,options:{rebuild?:boolean;fromDay
  const quota=(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='codex_quota_samples'").get()?db.prepare('SELECT checked_at,used,reset_at,email FROM codex_quota_samples WHERE account=? AND (identity=(SELECT identity FROM codex_account_status WHERE account=?) OR NOT EXISTS(SELECT 1 FROM codex_account_status WHERE account=?)) ORDER BY checked_at').all(account,account,account):[]) as Array<{checked_at:string;used:number;reset_at:number;email:string}>;
  const boundary=db.prepare('SELECT started_at FROM codex_usage_scan_boundary WHERE account=?').get(account) as {started_at:string}|undefined;
  const first=quotaFrom?quota.findIndex(q=>usageDay(Date.parse(q.checked_at),timezone)>=quotaFrom):-1,selected=quotaFrom?(first<0?quota.slice(-1):quota.slice(Math.max(0,first-1))):quota;
- const observed=quotaHours(selected,rows.filter(r=>r.at).map(r=>({...r,at:r.at!})),boundary?.started_at??null,timezone);
+ const timed=selected.length<2?[]:db.prepare(`SELECT day,hour,at,cwd,model,tier,tokens FROM codex_usage_dedup_events
+   WHERE account=? AND at IS NOT NULL ${detailFrom?' AND day>=?':''}
+     AND julianday(at)>julianday(?) AND julianday(at)<=julianday(?) ORDER BY julianday(at)`)
+   .iterate(account,...(detailFrom?[detailFrom]:[]),selected[0].checked_at,selected.at(-1)!.checked_at) as Iterable<import('./quota-allocation.js').QuotaEvent>;
+ const observed=quotaHours(selected,timed,boundary?.started_at??null,timezone);
  const hours=new Map<string,number>();
  const firstSample=quota[0]?Date.parse(quota[0].checked_at):Infinity;
  if(prior?.timezone===timezone&&(prior.source??null)===source)for(const [hour,value] of prior.observed??[])if(typeof hour==='string'&&typeof value==='number'&&(quotaFrom?hour.slice(0,10)<quotaFrom:Date.parse(hour)<firstSample))hours.set(hour,value);
@@ -60,9 +66,23 @@ export function projectUsageCsv(account:string,options:{rebuild?:boolean;fromDay
  return {day:today,timezone,checkpoint,source,current,history,quota:quota.filter(r=>usageDay(Date.parse(r.checked_at),timezone)===today).map(r=>[r.checked_at,r.used,r.reset_at,r.email]),observed:[...hours]};
 }
 
-export function exportUsageCsv(account:string,options:{rebuild?:boolean}={}) {
- const pending = usageCsvPending(account);
- publishUsageCsv(account,projectUsageCsv(account,{...options,fromDay:pending?.from_day,timezone:pending?usageStoredTimezone(account):undefined}));
+export function exportUsageCsv(account:string,options:{rebuild?:boolean;scheduled?:boolean}={}) {
+ const db=getDb(),pending=usageCsvPending(account);
+ const timezone=pending?usageStoredTimezone(account):usageTimezone();
+ const status=db.prepare(`SELECT checked_at,identity,started_at FROM codex_usage_status
+   LEFT JOIN codex_usage_sources USING(account) LEFT JOIN codex_usage_scan_boundary USING(account)
+   WHERE account=?`).get(account) as {checked_at:string;identity:string;started_at:string}|undefined;
+ const samples=db.prepare("SELECT 1 FROM sqlite_master WHERE name='codex_quota_samples'").get()?
+   db.prepare(`SELECT checked_at,used,reset_at,email,checked_at<=? closed FROM codex_quota_samples
+    WHERE account=? AND (identity=(SELECT identity FROM codex_account_status WHERE account=?)
+      OR NOT EXISTS(SELECT 1 FROM codex_account_status WHERE account=?)) ORDER BY checked_at`)
+    .all(status?.started_at??null,account,account,account):[];
+ const projection=createHash('sha256').update(JSON.stringify([status?.identity,timezone,usageDay(Date.now(),timezone),
+   creditRateDate(),usdReferenceRateDate(),samples])).digest('hex');
+ if(options.scheduled&&!pending&&!options.rebuild&&status?.checked_at){
+  try{if(advanceUsageCsv(account,projection,status.checked_at))return;}catch{/* Rebuild a damaged generation. */}
+ }
+ publishUsageCsv(account,projectUsageCsv(account,{...options,rebuild:options.rebuild||pending?.from_day==='0001-01-01',fromDay:pending?.from_day,timezone}),projection);
  if (pending) getDb().prepare('DELETE FROM codex_usage_csv_pending WHERE account=? AND revision=?').run(account,pending.revision);
  pruneUsageCsvDuplicates(account);
 }
