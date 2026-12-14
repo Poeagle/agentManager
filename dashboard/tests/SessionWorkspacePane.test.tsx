@@ -282,6 +282,13 @@ describe('chat/raw terminal display',()=>{
     fireEvent.click(within(info).getByRole('button',{name:'本组原文'}));
     expect(info.querySelector('pre')?.textContent).toEqual(platform);
     expect(info).not.toHaveTextContent(/最新目录|动态知识|current\/workspace/);
+    fireEvent.click(within(info).getByRole('button',{name:'关闭系统提示词 · 平台'}));
+    const context=screen.getByText('会话上下文').closest('details')!;
+    expect(context.open).toBe(true);
+    fireEvent.click(screen.getByText('首轮系统提示词'));
+    expect(context.open).toBe(true);
+    fireEvent.click(screen.getByText('检查已完成。'));
+    expect(context.open).toBe(false);
   });
   it('shows verified scheduled inputs as folded cards without folding ordinary messages',async()=>{
     page.messages=[{id:'ordinary',role:'user',text:'普通消息',timestamp:null},{id:'scheduled',role:'user',text:'定时提示正文\n第二行',timestamp:'2026-10-31T03:00:00Z',input_source:{kind:'scheduled',label:'每日检查'}}];

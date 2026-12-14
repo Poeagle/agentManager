@@ -638,7 +638,9 @@ test('Channels has one persistent workspace per bot and can switch chats and add
   blockHistory = false;
   await retryContext.click();
   await expect(workspace.getByRole('list',{name:'已注入的上下文'}).getByRole('button',{name:/^平台/})).toBeVisible();
-  await contextSummary.click();
+  const composer = workspace.getByRole('textbox',{name:'发送给当前 Agent 的消息'});
+  await composer.click();
+  await expect(workspace.getByRole('list',{name:'已注入的上下文'})).toBeHidden();
   const engineSelect = workspace.getByRole('combobox',{name:'选择 Engine'});
   await engineSelect.selectOption('claude');
   const transferDialog = page.getByRole('dialog',{name:/Codex → Claude/});
@@ -746,8 +748,12 @@ test('Channels has one persistent workspace per bot and can switch chats and add
   await expect(original).toBeVisible();
   await expect(delivered.getByText('这是实际投递的正文',{exact:true})).toBeVisible();
   const scroll = workspace.locator('.session-chat-scroll');
-  const composer = workspace.getByRole('textbox',{name:'发送给当前 Agent 的消息'});
   await expect(composer).toBeInViewport();
+  await contextSummary.click();
+  await expect(workspace.getByRole('list',{name:'已注入的上下文'})).toBeVisible();
+  await composer.click();
+  await expect(workspace.getByRole('list',{name:'已注入的上下文'})).toBeHidden();
+  await expect(composer).toBeFocused();
   await engineSelect.selectOption('claude');
   await expect(transferDialog).toBeInViewport({ratio:1});
   await page.screenshot({path:testInfo.outputPath('channel-engine-mobile.png')});

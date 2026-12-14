@@ -1,6 +1,6 @@
 import {useDisplayClock} from '../lib/display-clock';
 import {Copy,Check,Info,CodeXml,List,ChevronRight} from 'lucide-react';
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type {ConversationMessage} from '../lib/api';
 import {formatConversationTimestamp,formatElapsedEnglish} from '../lib/conversation-timing';
 import { copyConversationText } from '../lib/conversation-clipboard';
@@ -172,6 +172,17 @@ export function ConversationSessionContext({entries, records, status, ...locatio
   entries: ContextEntry[]; records?: ConversationMessage[]; status?: ReactNode;
 }) {
   const [selected, setSelected] = useState<GroupName | '原文'>();
+  const panel = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    const element = panel.current;
+    // The prompt dialog is rendered in a portal outside the panel.
+    if (!element || selected) return;
+    const dismiss = (event: MouseEvent) => {
+      if (element.open && !event.composedPath().includes(element)) element.open = false;
+    };
+    document.addEventListener('click', dismiss, true);
+    return () => document.removeEventListener('click', dismiss, true);
+  }, [selected]);
   const {groups, total} = useMemo(() => groupPrompts(entries), [entries]);
   const current = groups.find(group => group.name === selected);
   const raw = useMemo(() => {
@@ -179,7 +190,7 @@ export function ConversationSessionContext({entries, records, status, ...locatio
     if (selected === '原文') return records?.map(record => record.text).join('\n\n') ?? '';
     return '';
   }, [current, selected, records]);
-  return <details className="session-chat-context-panel" onKeyDown={event => {
+  return <details ref={panel} className="session-chat-context-panel" onKeyDown={event => {
     if (event.key !== 'Escape' || !event.currentTarget.open
       || !(event.target instanceof Node) || !event.currentTarget.contains(event.target)) return;
     event.stopPropagation();

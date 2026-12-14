@@ -317,6 +317,11 @@ Platform agent identity: {}
       await page.keyboard.press('Escape');
       await expect(dialog).toBeHidden();
       await expect(rulesCard).toBeFocused();
+      await editor.click();
+      await expect(panel).toBeHidden();
+      await expect(editor).toBeFocused();
+      await header.click();
+      await expect(panel).toBeVisible();
     }
 
     await header.click();
