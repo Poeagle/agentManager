@@ -5,6 +5,8 @@ import {rememberCodexSettings,codexSettings} from './settings-state.js';
 import {currentCodexEngine,defaultCodexEngine,configuredCodexEngines,runInCodexEngine,rememberCodexProvider,engineForProvider,type CodexEngine} from './engine-context.js';
 import type {AgentModelMetadata,ModelPreference} from '../types.js';
 import {open,readFile,stat} from 'fs/promises';
+import {join} from 'path';
+import {homedir} from 'os';
 import {creditRate} from './usage-credits.js';
 import {readAgentManagement} from '../management-store.js';
 import {providerModelMetadata} from '../provider-pricing.js';
@@ -12,7 +14,6 @@ import {providerModelMetadata} from '../provider-pricing.js';
 import {findCodexRollout} from '../../prompt-context.js';
 import {withCodexConnection} from './stream.js';
 import {installedCodexVersion} from './version.js';
-import {nativeCodexModelCachePath} from './native-engine.js';
 import {execFile} from 'child_process';
 import {promisify} from 'util';
 import {publicTokenCounters} from '../../conversation-usage.js';
@@ -92,7 +93,7 @@ except Exception:print('[]')`;
    const {readModelConfigsForProvider}=await import('./management.js');
    return (await readModelConfigsForProvider(engine.provider!)).map(m=>({slug:m.model,context_window:m.contextWindow??undefined,max_context_window:m.maxContextWindow??undefined,input_modalities:m.inputModalities}));
   }
-  const path=nativeCodexModelCachePath();
+  const path=join(process.env.CODEX_HOME||join(homedir(),'.codex'),'models_cache.json');
   if((await stat(path)).size>4194304)return [];
   const data=JSON.parse(await readFile(path,'utf8'));return Array.isArray(data?.models)?data.models.slice(0,300):[];
  } catch{return [];}
